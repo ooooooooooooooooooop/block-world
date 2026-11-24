@@ -1,0 +1,54 @@
+import {SCENIC_DATA} from './scenic-data.mjs';
+import {registerWalkConnection,clipGroundWalkPath} from './walk-connections.mjs';
+
+export {SCENIC_DATA};
+export const scenicAreaFor=poi=>SCENIC_DATA.areas.find(a=>a.poiId===poi?.id||a.objectId===poi?.objectId||a.id===poi?.scenicAreaId)??null;
+export const scenicOwnsPoi=poi=>SCENIC_DATA.areas.some(a=>a.poiId===poi.id);
+export function scenicForestAppearance(x,z,y){
+ const area=SCENIC_DATA.areas.find(a=>x>a.bounds[0]&&x<a.bounds[1]&&z>a.bounds[2]&&z<a.bounds[3]);
+ if(!area||area.id==='yuelu-mountain'&&y<90)return null;
+ return {kind:'tree',profile:'woodland-tree',variant:'mature-broadleaf',dimensions:{height:area.id==='yuelu-mountain'?16:11,crownDiameter:area.id==='yuelu-mountain'?12:8,trunkDiameter:.55}};
+}
+const anchorId=(area,stop)=>area.id+':'+stop.id+':arrival';
+
+// Navigation may use a retained source walking node before the tile is loaded.
+// Arrival always requires its loaded, physically qualified counterpart below.
+export function scenicDestination(poi,from,bindings){
+ const area=scenicAreaFor(poi);if(!area)return null;
+ const requested=poi.destinationAnchorId,stops=requested?area.stops.filter(s=>anchorId(area,s)===requested):area.stops;
+ const stop=[...stops].sort((a,b)=>Math.hypot(a.world.x-from.x,a.world.z-from.z)-Math.hypot(b.world.x-from.x,b.world.z-from.z))[0];
+ if(!stop)return null;
+ const current=bindings.get(area.poiId)?.anchors.get(anchorId(area,stop));
+ if(current?.public)return {...current,objectId:area.objectId};
+ return {id:anchorId(area,stop),role:stop.role,objectId:area.objectId,world:{...stop.world},connectionId:null,public:null,source:{url:area.source,graphNode:stop.nodeId},sourceVersion:SCENIC_DATA.version,qualification:'source-walking-node-awaiting-loaded-support'};
+}
+
+export function prepareScenicRoutes(entry,heightAt){
+ entry.scenicStops=[];
+ for(const area of SCENIC_DATA.areas)for(const stop of area.stops){
+  const {x,z}=stop.world,size=entry.terrain.size;
+  if(x<entry.originX||x>=entry.originX+size||z<entry.originZ||z>=entry.originZ+size)continue;
+  const leg=area.legs.find(l=>l.to===stop.id)??area.legs.find(l=>l.from===stop.id);
+  const original=leg.to===stop.id?leg.points.slice(-2):leg.points.slice(0,2).reverse();
+  const clipped=clipGroundWalkPath(original.map(([x,y,z])=>({x,y,z})),{minX:entry.originX+.01,maxX:entry.originX+size-.01,minZ:entry.originZ+.01,maxZ:entry.originZ+size-.01},heightAt);
+  if(clipped.length!==1||clipped[0].length<2)throw new RangeError('Scenic observation has no single source owner approach');
+  const id=anchorId(area,stop),points=clipped[0].map(p=>({...p,bind:'outdoor-ground',level:'ground',roadAccess:true}));
+  const source={url:area.source,graphSha256:SCENIC_DATA.graphSha256,graphNode:stop.nodeId,basis:stop.basis,dimensionsEstimated:true};
+  const route={id,kind:'footway',width:2.4,points,authored:true,source};entry.navigationPaths??=[];entry.navigationPaths.push(route);
+  registerWalkConnection(entry,{...route,objectId:area.objectId,spaceId:area.id+':public-ground',kind:'public-approach',sourceVersion:SCENIC_DATA.version});
+  entry.scenicStops.push({area,stop,id,source});
+ }
+}
+
+export function registerScenicPlaces(entry,bindings,standingAt){
+ entry.scenicArrivalEvidence=[];
+ for(const {area,stop,id,source} of entry.scenicStops??[]){
+  const support=standingAt({...stop.world,bind:'outdoor-ground'}),world={...stop.world,...(support?{y:support.y}:{})};
+  const parent=bindings.ensure({objectId:area.objectId,name:area.name,poiIds:[area.poiId],source});
+  const record={id,role:stop.role,world,owner:entry.key,public:Boolean(support),connectionId:id,source,sourceVersion:SCENIC_DATA.version,positionContext:'outdoor-ground'};
+  bindings.addAnchor(parent.objectId,record);
+  const child=stop.poiId&&bindings.get(stop.poiId);
+  if(child&&child.objectId!==parent.objectId)bindings.addAnchor(child.objectId,{...record,id:id+':child',role:'observation'});
+  entry.scenicArrivalEvidence.push({areaId:area.id,stopId:stop.id,objectId:area.objectId,world,public:record.public,source});
+ }
+}

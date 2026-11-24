@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "authoring": "Self-authored from primary published photos and the existing source footprint; not an acquired exact model",
+  "sourceKey": "way/466202947",
+  "sourceChunk": "data/chunks/-3_-5.json",
+  "sourceFootprintSha256": "100d24810e2fa715be8eb6deba92538ef0a8319e4c6fcd24174493892db73106",
+  "references": [
+    "https://whhlyt.hunan.gov.cn/whhlyt/Museum/202205/t20220527_24655309.html",
+    "https://whhlyt.hunan.gov.cn/whhlyt/Museum/202205/t20220527_24655309.html"
+  ],
+  "voxelMetres": 0.5,
+  "height": {
+    "metres": 20,
+    "basis": "Existing OSM height tag 20m, not independent measurement",
+    "rawSourceHeightRetained": 20.0
+  },
+  "publicApproach": "Primary photograph form; precise public finish, pool extent and ground datum are authored estimates",
+  "colour": "Primary colour photo stone/glass/roof relationship, palette values estimated; no photographic texture",
+  "knownRemaining": [
+    "Full interior and precise surveyed frontage/ground levels",
+    "All-direction proportion and material refinement against more recent imagery"
+  ],
+  "metres": [
+    105.0,
+    20.0,
+    210.0
+  ],
+  "triangles": 52956,
+  "colliderCount": 5397,
+  "occupiedCells": 1183179,
+  "anchor": [
+    0.0,
+    0.0,
+    21.0
+  ]
+}

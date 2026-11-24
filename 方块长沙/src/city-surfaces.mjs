@@ -1,0 +1,121 @@
+import * as THREE from 'three';
+import {regionContains} from './surface-openings.mjs';
+
+// Land use describes function, not pavement. Physical cover claims take priority.
+// Class-based road defaults remain labelled approximations in scene evidence.
+const physical={asphalt:'asphalt',concrete:'paving','concrete:plates':'paving',paved:'paving',paving_stones:'paving',sett:'paving',cobblestone:'paving',gravel:'gravel',fine_gravel:'gravel',compacted:'gravel',dirt:'earth',earth:'earth',ground:'earth',unpaved:'earth',sand:'earth',grass:'grass'};
+export function roadSurfaceProfile(road){
+  const explicit=physical[road.surface];
+  return {texture:explicit??(/^(footway|pedestrian|steps|cycleway)$/.test(road.kind)?'paving':/^(path|track|bridleway)$/.test(road.kind)?'earth':'asphalt'),
+    basis:road.surfaceProvenance?.method??(explicit?'osm-surface-tag':'labelled-highway-class-default'),sourceValue:road.surface??road.kind,...(road.surfaceColor==null?{}:{color:road.surfaceColor}),...(road.surfaceProvenance?{source:road.surfaceProvenance.source,rawSourceValue:road.surfaceProvenance.rawSurface}: {})};
+}
+export function landSurfaceProfile(area){
+  const tags=area.tags??{},explicit=physical[tags.surface],cover=tags.landcover??tags.natural??area.kind;
+  if(explicit)return{texture:explicit,basis:'osm-surface-tag',color:0xffffff};
+  if(['wood','forest','trees'].includes(cover))return{texture:'grass',basis:'osm-tree-cover',color:0x9bac8c};
+  if(['grass','meadow','grassland','greenfield','recreation_ground'].includes(cover))return{texture:'grass',basis:'osm-vegetated-cover',color:0xffffff};
+  return null;
+}
+
+// Clip each polygon triangle to the same source terrain triangles as collision
+// sampling. Merely moving polygon corners to the DEM leaves hills protruding
+// through large triangles and makes actors appear to float above visible land.
+function clip(subject,triangle){
+  let result=subject;
+  for(let i=0;i<3&&result.length;i++){
+    const a=triangle[i],b=triangle[(i+1)%3],side=p=>(b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]);
+    const input=result;result=[];
+    for(let j=0;j<input.length;j++){
+      const p=input[j],q=input[(j+1)%input.length],sp=side(p),sq=side(q),pin=sp>=-1e-7,qin=sq>=-1e-7;
+      if(pin)result.push(p);
+      if(pin!==qin){const t=sp/(sp-sq);result.push([p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t]);}
+    }
+  }
+  return result;
+}
+export function conformGroundGeometry(geometry,entry,sampleGround,offset=.055){
+  const p=geometry.attributes.position,index=geometry.index,step=entry.terrain.size/(entry.terrain.resolution-1),last=entry.terrain.resolution-2;
+  const positions=[],indices=[],count=index?.count??p.count,clamp=i=>Math.max(0,Math.min(last,Math.floor(i/step)));
+  for(let i=0;i<count;i+=3){
+    const triangle=[0,1,2].map(n=>{const k=index?index.getX(i+n):i+n;return[p.getX(k),p.getZ(k)];});
+    const xs=triangle.map(v=>v[0]),zs=triangle.map(v=>v[1]);
+    for(let z=clamp(Math.min(...zs));z<=clamp(Math.max(...zs));z++)for(let x=clamp(Math.min(...xs));x<=clamp(Math.max(...xs));x++){
+      const grading=entry.siteGrading,refine=grading?.touches(x*step+entry.originX,z*step+entry.originZ,(x+1)*step+entry.originX,(z+1)*step+entry.originZ),fine=refine?grading.step:step,n=Math.round(step/fine);
+      for(let j=0;j<n;j++)for(let k=0;k<n;k++){
+      const sx=x*step+k*fine,sz=z*step+j*fine,a=[sx,sz],b=[sx+fine,sz],c=[sx,sz+fine],d=[sx+fine,sz+fine];
+      for(const cell of [[a,b,c],[b,d,c]]){
+        const cut=clip(triangle,cell);if(cut.length<3)continue;
+        // Normalize X/Z winding; a positive X/Z triangle points down in 3D.
+        const area=cut.reduce((sum,v,n)=>{const q=cut[(n+1)%cut.length];return sum+v[0]*q[1]-q[0]*v[1];},0);
+        if(Math.abs(area)<1e-7)continue;if(area<0)cut.reverse();
+        const start=positions.length/3;
+        for(const [px,pz] of cut)positions.push(px,sampleGround(entry,px+entry.originX,pz+entry.originZ)+offset,pz);
+        for(let n=1;n<cut.length-1;n++)indices.push(start,start+n+1,start+n);
+      }}
+    }
+  }
+  const result=new THREE.BufferGeometry();result.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));result.setIndex(indices);result.computeVertexNormals();geometry.dispose();return result;
+}
+// Resolve height on the shared fine terrain triangles before clipping. Cuts
+// then interpolate within those actual 3D faces, preserving the finished edge
+// height rather than subdividing newly cut coarse-overlay triangles.
+export function finishedGroundGeometry(positions,indices,entry,sampleGround,openings,offset){
+ let g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));g.setIndex(indices);if(entry.siteGrading?.fields.length)g=conformGroundGeometry(g,entry,sampleGround,offset);
+ return cutGroundGeometry(g,entry,openings);
+}
+// Already conformed public-ground skins use the same bounded 3D cutter.
+export function cutGroundGeometry(g,entry,openings){
+ // Reuse the bounded compiled cutter. The legacy unbounded cutter splits
+ // distant triangles on every opening's infinite planes and fragments a fine
+ // ground mesh even where no opening can overlap it.
+ const cutter=openings.compileCut({originX:entry.originX,originZ:entry.originZ,layer:'ground'}),p=g.attributes.position,index=g.index,out=[],outIndex=[];
+ for(let i=0;i<(index?.count??p.count);i+=3){const tri=[0,1,2].map(k=>{const j=index?index.getX(i+k):i+k;return[p.getX(j),p.getY(j),p.getZ(j)];});for(const poly of cutter.cutPolygon(tri))for(let j=1;j+1<poly.length;j++){const a=poly[0],b=poly[j],c=poly[j+1];if(Math.abs((b[0]-a[0])*(c[2]-a[2])-(b[2]-a[2])*(c[0]-a[0]))<=1e-8)continue;const n=out.length/3;out.push(...a,...b,...c);outIndex.push(n,n+1,n+2);}}
+ g.dispose();g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(out,3));g.setIndex(outIndex);g.computeVertexNormals();return g;
+}
+export function horizontalSurfaceUV(geometry,entry,repeatMetres){
+  const p=geometry.attributes.position,uv=new Float32Array(p.count*2);
+  for(let i=0;i<p.count;i++){uv[i*2]=(p.getX(i)+entry.originX)/repeatMetres;uv[i*2+1]=(p.getZ(i)+entry.originZ)/repeatMetres;}
+  geometry.setAttribute('uv',new THREE.BufferAttribute(uv,2));return geometry;
+}
+// Actual edges of the common (a,c,b)/(b,c,d) terrain triangles. Reused by
+// foundations, revetments and kerbs so each side follows the visible surface.
+export function terrainEdgeCuts(a,b,entry,{lo=0,hi=1}={}){
+  const coarse=entry.terrain.size/(entry.terrain.resolution-1),grading=entry.siteGrading,refined=grading?.touches(Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])),step=refined?grading.step:coarse,dx=b[0]-a[0],dz=b[1]-a[1],cuts=[lo,hi];
+  for(const[v,d]of [[a[0]-entry.originX,dx],[a[1]-entry.originZ,dz],[a[0]+a[1]-entry.originX-entry.originZ,dx+dz]]){
+    if(Math.abs(d)<1e-12)continue;
+    const start=v+d*lo,end=v+d*hi;
+    for(let k=Math.floor(Math.min(start,end)/step)+1;k*step<Math.max(start,end)-1e-8;k++){
+      const t=(k*step-v)/d;if(t>lo+1e-9&&t<hi-1e-9)cuts.push(t);
+    }
+  }
+  return cuts.sort((x,y)=>x-y).filter((t,i,list)=>i===0||t-list[i-1]>1e-9);
+}
+// Wall-plane metres for non-indexed vertical faces: U runs along each face's
+// own world-space edge direction, V is world height. Courses stay level and
+// continue across chunks; a top-down projection would smear them into streaks.
+export function verticalSurfaceUV(geometry,entry,repeatMetres){
+  const p=geometry.attributes.position,uv=new Float32Array(p.count*2);
+  for(let t=0;t<p.count;t+=3){
+    let dx=0,dz=0;
+    for(const [a,b]of [[0,1],[1,2],[0,2]]){const ex=p.getX(t+b)-p.getX(t+a),ez=p.getZ(t+b)-p.getZ(t+a);if(ex*ex+ez*ez>dx*dx+dz*dz){dx=ex;dz=ez;}}
+    const length=Math.hypot(dx,dz)||1;dx/=length;dz/=length;
+    if(dx<0||(dx===0&&dz<0)){dx=-dx;dz=-dz;}
+    for(let k=t;k<t+3;k++){uv[k*2]=((p.getX(k)+entry.originX)*dx+(p.getZ(k)+entry.originZ)*dz)/repeatMetres;uv[k*2+1]=p.getY(k)/repeatMetres;}
+  }
+  geometry.setAttribute('uv',new THREE.BufferAttribute(uv,2));return geometry;
+}
+
+export function terrainFootprintRange(region,entry,heightAt){
+ const terrain=entry.terrain;
+ if(!terrain||!Number.isFinite(terrain.size)||!Number.isInteger(terrain.resolution)||terrain.resolution<2||typeof heightAt!=='function')throw new TypeError('Planting terrain requires the actual support grid');
+ const points=[];
+ // The rendered DEM is piecewise triangular. Its extrema on this footprint
+ // occur at clipped boundary intersections or at grid vertices inside it.
+ for(const ring of[region.polygon,...region.holes])ring.forEach((a,i)=>{const b=ring[(i+1)%ring.length];for(const t of terrainEdgeCuts(a,b,entry))points.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]);});
+ const step=terrain.size/(terrain.resolution-1),xs=region.polygon.map(p=>p[0]),zs=region.polygon.map(p=>p[1]);
+ for(let iz=Math.ceil((Math.min(...zs)-entry.originZ)/step);iz<=Math.floor((Math.max(...zs)-entry.originZ)/step);iz++)for(let ix=Math.ceil((Math.min(...xs)-entry.originX)/step);ix<=Math.floor((Math.max(...xs)-entry.originX)/step);ix++){
+  const p=[entry.originX+ix*step,entry.originZ+iz*step];if(regionContains(region,...p))points.push(p);
+ }
+ const heights=points.map(p=>heightAt(...p));if(!heights.length||!heights.every(Number.isFinite))throw new RangeError('Planting bed has no finite terrain support');
+ return{minY:Math.min(...heights),maxY:Math.max(...heights),samples:points.length};
+}

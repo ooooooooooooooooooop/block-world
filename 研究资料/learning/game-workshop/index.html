@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>海湾摄影散步 · 教学案例</title><link rel="stylesheet" href="./styles.css">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js","three/addons/":"./vendor/addons/"}}</script></head>
+<body><canvas id="view" aria-label="海湾游戏画面"></canvas>
+<div id="hud" hidden><section class="place panel"><small>海湾步道</small><h1 id="location">南岸入口</h1><p id="task">为灯塔、集市小屋和海湾大树各拍一张照片</p><div id="progress"></div></section><canvas id="minimap" width="180" height="210" aria-label="小地图"></canvas><span id="crosshair" aria-hidden="true">+</span><div id="photo-frame" hidden><span>取景模式</span></div><nav class="hotbar panel" aria-label="工具"><button data-tool="walk" aria-pressed="true">1　漫步</button><button data-tool="camera" aria-pressed="false">2　相机</button><button data-tool="album" aria-pressed="false">3　相册</button></nav></div>
+<p id="toast" role="status" hidden></p>
+<section id="menu" class="overlay"><div class="dialog"><small>一段可以完成的海湾旅程</small><h2>海湾摄影散步</h2><p>沿步道探索，找到灯塔、集市小屋和海湾大树。用相机留下三种景物，组成你的海湾相册。</p><p class="controls">WASD 行走 · Shift 快走 · 鼠标转头<br>2 打开相机 · 空格拍照 · 3 相册 · Esc 暂停<br>点击画面锁定鼠标；也可按住鼠标右键拖动视角</p><button id="start" disabled>正在准备场景…</button><details><summary>设置与重新开始</summary><label><input id="sound" type="checkbox" checked> 拍照提示音</label><button id="reset">清空本案例的进度和相册</button></details><p id="load-error" role="alert"></p><a href="./hello.html">先看第一课：一个立方体</a></div></section>
+<section id="album" class="overlay" hidden><div class="dialog album-dialog"><div class="album-heading"><h2>海湾相册</h2><button id="close-album">返回漫步</button></div><p>照片保存在此浏览器、此网址下；最多保留最近 12 张。下载可另存一份。</p><div id="photos"></div></div></section>
+<script type="module" src="./app.mjs"></script></body></html>

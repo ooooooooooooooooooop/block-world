@@ -1,0 +1,454 @@
+{
+  "round": "R132",
+  "registration": [
+    {
+      "name": "stage",
+      "gcj02": [
+        112.971931,
+        28.193609
+      ],
+      "wgs84": [
+        112.96640843910654,
+        28.19705707811964
+      ],
+      "world": {
+        "x": -3291.8590270821046,
+        "z": 327.2384346074084
+      }
+    },
+    {
+      "name": "tian-ni-lu",
+      "gcj02": [
+        112.974235,
+        28.201326
+      ],
+      "wgs84": [
+        112.96870435269577,
+        28.204768287091365
+      ],
+      "world": {
+        "x": -3066.8672829338284,
+        "z": -530.2100657009748
+      }
+    }
+  ],
+  "sourceBuildings": {
+    "way/1548347858": {
+      "id": "1548347858",
+      "name": null,
+      "height": 6.0,
+      "heightSource": "default-estimate",
+      "heightProvenance": {
+        "schemaVersion": 1,
+        "source": "OpenStreetMap",
+        "sourceType": "way",
+        "sourceId": "1548347858",
+        "rawHeightTag": null,
+        "rawBuildingLevelsTag": null,
+        "normalizedHeightMeters": null,
+        "adoptedHeightMeters": 6.0,
+        "method": "default-estimate",
+        "independentMeasurement": false,
+        "evidenceNote": "OSM tags are source claims and are not independent field measurements.",
+        "reviewRequired": true,
+        "reviewReasons": [
+          "no-valid-height-or-levels"
+        ]
+      },
+      "polygon": [
+        [
+          -3291.03,
+          321.46
+        ],
+        [
+          -3291.34,
+          331.49
+        ],
+        [
+          -3286.74,
+          331.63
+        ],
+        [
+          -3278.65,
+          331.68
+        ],
+        [
+          -3278.51,
+          329.3
+        ],
+        [
+          -3278.29,
+          319.06
+        ],
+        [
+          -3285.3,
+          318.85
+        ],
+        [
+          -3285.38,
+          321.63
+        ],
+        [
+          -3291.03,
+          321.46
+        ]
+      ],
+      "assetSource": {
+        "schemaVersion": 1,
+        "key": "way/1548347858",
+        "tags": {
+          "building": "yes"
+        },
+        "independentMeasurement": false
+      },
+      "baseDatum": {
+        "x": -3284.82,
+        "z": 325.27,
+        "elevation": 47.625342,
+        "basis": "source-footprint-centre; shared triangulated terrain; not survey",
+        "reference": "ungraded-source-DEM; estimate, not survey"
+      }
+    }
+  },
+  "sourceObjects": [
+    {
+      "key": "way/1548347858",
+      "tags": {
+        "building": "yes"
+      },
+      "polygon": [
+        [
+          -3291.0298882224047,
+          321.46497695494355
+        ],
+        [
+          -3291.3434773676922,
+          331.49477319228424
+        ],
+        [
+          -3286.737636789244,
+          331.62820728854365
+        ],
+        [
+          -3278.6529166236137,
+          331.68380482852007
+        ],
+        [
+          -3278.5059217118915,
+          329.3042301113676
+        ],
+        [
+          -3278.29032917442,
+          319.0631632218795
+        ],
+        [
+          -3285.297086651299,
+          318.85189256973223
+        ],
+        [
+          -3285.3754839372727,
+          321.63176957526775
+        ],
+        [
+          -3291.0298882224047,
+          321.46497695494355
+        ]
+      ],
+      "nodeIds": [
+        14082551693,
+        14082551694,
+        14082551636,
+        14082551695,
+        14082551637,
+        14082551696,
+        14082551697,
+        14082551698,
+        14082551693
+      ]
+    },
+    {
+      "key": "way/542992631",
+      "tags": {
+        "highway": "pedestrian",
+        "name": "西牌楼",
+        "name:en": "Xipailou Street"
+      },
+      "polygon": [
+        [
+          -3304.7102147076434,
+          313.24766052565286
+        ],
+        [
+          -3248.401363715632,
+          315.9830594993653
+        ],
+        [
+          -3227.292894338797,
+          316.6502299810573
+        ],
+        [
+          -3223.7258178054158,
+          316.7614250610101
+        ],
+        [
+          -3192.9548828735074,
+          317.86225635554507
+        ],
+        [
+          -3182.6554393662445,
+          318.22920012025844
+        ],
+        [
+          -3168.1127427297274,
+          318.7518169975377
+        ],
+        [
+          -3162.9189225016044,
+          318.7518169975377
+        ],
+        [
+          -3149.56198482327,
+          318.77405601344924
+        ],
+        [
+          -3107.217650479718,
+          320.4419822170866
+        ]
+      ],
+      "nodeIds": [
+        4431625168,
+        5249439909,
+        13923973384,
+        13772616715,
+        13924026553,
+        13924366075,
+        5249468848,
+        13924366054,
+        13924366050,
+        4448731556
+      ]
+    },
+    {
+      "key": "way/445814171",
+      "tags": {
+        "bicycle": "dismount",
+        "foot": "yes",
+        "highway": "pedestrian",
+        "motor_vehicle": "no",
+        "name": "太平街",
+        "name:en": "Taiping Street",
+        "name:zh": "太平街",
+        "oneway": "no",
+        "surface": "cobblestone"
+      },
+      "polygon": [
+        [
+          -3301.848713752202,
+          130.85437041878203
+        ],
+        [
+          -3302.2407001848555,
+          150.33574847581275
+        ],
+        [
+          -3302.7992808510717,
+          178.09004050211058
+        ],
+        [
+          -3303.32846253383,
+          191.2555380015469
+        ],
+        [
+          -3303.4264591416454,
+          193.56839567056966
+        ],
+        [
+          -3303.7106493048655,
+          204.16528681661774
+        ],
+        [
+          -3303.8870432000467,
+          209.12458739531172
+        ],
+        [
+          -3304.171233363268,
+          220.81119032774149
+        ],
+        [
+          -3304.210432006951,
+          225.65929582569254
+        ],
+        [
+          -3304.3574269186734,
+          238.66912021335298
+        ],
+        [
+          -3304.2790296327,
+          250.73378641864934
+        ],
+        [
+          -3304.2790296327,
+          263.92152293439227
+        ],
+        [
+          -3304.2300313287924,
+          266.03422945863093
+        ],
+        [
+          -3304.298628954541,
+          284.11454950454305
+        ],
+        [
+          -3304.337827596832,
+          304.6745198398022
+        ],
+        [
+          -3304.7102147076434,
+          313.24766052565286
+        ],
+        [
+          -3307.8069075223966,
+          345.6165483818429
+        ],
+        [
+          -3310.7762047472697,
+          386.7587280682727
+        ],
+        [
+          -3311.4915799854334,
+          406.4624962856041
+        ],
+        [
+          -3312.4127481008445,
+          423.3752679892466
+        ],
+        [
+          -3314.137488403402,
+          443.77956521193966
+        ],
+        [
+          -3316.558004622283,
+          469.12092399702027
+        ],
+        [
+          -3320.7522594476295,
+          521.3270141668011
+        ]
+      ],
+      "nodeIds": [
+        5302305235,
+        13924026551,
+        13772616708,
+        13924026420,
+        13915298167,
+        13772616706,
+        13915298164,
+        13915298162,
+        13924026290,
+        13915298232,
+        4431625158,
+        13920697638,
+        13924026286,
+        13924026281,
+        13923973354,
+        4431625168,
+        13772527183,
+        5249468853,
+        4431625160,
+        13772616719,
+        13918376407,
+        5249468871,
+        13890968108
+      ]
+    },
+    {
+      "key": "way/185145080",
+      "tags": {
+        "highway": "residential",
+        "name": "三贵街",
+        "source": "Bing"
+      },
+      "polygon": [
+        [
+          -3062.5311972032587,
+          -606.6914772621749
+        ],
+        [
+          -3063.0995775296997,
+          -595.1049499019397
+        ],
+        [
+          -3063.54056226626,
+          -569.2409742395798
+        ],
+        [
+          -3064.5499273292617,
+          -549.4704889741188
+        ],
+        [
+          -3057.7881613733125,
+          -518.4693006049825
+        ],
+        [
+          -3063.2563721030388,
+          -471.16691347352423
+        ],
+        [
+          -3064.520528347195,
+          -456.9228236958595
+        ]
+      ],
+      "nodeIds": [
+        1957172181,
+        2740741677,
+        1957172244,
+        1957171755,
+        1957172233,
+        9612243856,
+        13771849538
+      ]
+    }
+  ],
+  "stage": {
+    "key": "way/1548347858",
+    "centre": [
+      -3285.9,
+      325.35
+    ],
+    "front": "west",
+    "widthMetres": 12.6,
+    "depthMetres": 10.5,
+    "totalHeightMetres": 10.8,
+    "dimensionSource": "https://m.thepaper.cn/baijiahao_8362482",
+    "source": "https://www.csudgroup.com/portal/article/index/navId/61/id/2528/cid/44.html",
+    "photo": "https://commons.wikimedia.org/wiki/File:Taiping_Street,_Changsha.jpg",
+    "registrationBasis": "Converted Trip GCJ02 point lies at the west face of the retained southeast corner footprint; source intersection, frontage orientation and 12.6x10.5m dimension checked together. Reconstruction extent is an estimate, original footprint retained.",
+    "publicAccess": "Forecourt and Xipailou street passage; raised performance deck is closed behind its visible balustrade."
+  },
+  "gate": {
+    "key": "reference/tian-ni-lu-gate",
+    "centre": [
+      -3066.87,
+      -530.21
+    ],
+    "widthMetresEstimated": 5.6,
+    "depthMetresEstimated": 3.6,
+    "totalHeightMetresEstimated": 5.2,
+    "thresholdRiseEstimated": 0.32,
+    "source": "https://cs.rednet.cn/content/2019/01/28/4746972.html",
+    "photo": "https://aos-comment.amap.com/B0J3PH0HSI/comment/content_media_external_file_1000059977_ss__1763275812079_90335391.jpg",
+    "pointId": "B0J3PH0HSI",
+    "publicAccess": "Public lane, doorway steps and short vestibule. Wider estate is not inferred from a point.",
+    "registrationBasis": "AMap public POI GCJ02 transformed to WGS84, matches west side of Sangui street and south of Liansheng junction. Source map contains no building footprint at this point; gate is an attributed reconstruction, not a renamed neighbouring building."
+  },
+  "estimates": [
+    "Stage alignment, platform rise, column bay spacing and decorative timber bands",
+    "Tian Ni Lu gate extent, roof profile, level and public vestibule depth; photo-estimated rather than surveyed",
+    "Current gate photograph shows a green tiled cap, red brick, stone plaque and vine cover; no whole-estate footprint fabricated"
+  ],
+  "deferred": {
+    "hostel": "梓园旅社照片和文字确认南侧戏台、西侧三层和北侧二层，但公开点位尚未可靠绑定来源轮廓；保持源建筑与梓园公共巷道，继续查位置，不以相似院落代替。",
+    "tianNiLuEstate": "门楼已定位；400余平方米描述并不提供可靠全院轮廓，主体院落继续补实景。"
+  },
+  "reuseDecision": "Use existing source compound prism/column/curved roof/portal/floor/stair assembly; two small reusable authoring functions avoid external model conversion and parallel collision geometry. No reference photo pixels shipped in game."
+}

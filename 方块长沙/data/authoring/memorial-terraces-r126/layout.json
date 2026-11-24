@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "source": "https://changsha.voc.com.cn/news/202407/20253862.html",
+  "photo": "https://zt.voc.com.cn/Topic/csbj/mobile/article/201911/201911172209465877.html",
+  "sourceSnapshot": "data/raw/changsha-world.osm.json",
+  "sites": [{
+    "id": "huang-xing-memorial", "name": "黄兴墓", "poiId": "osm-node-4810794224",
+    "node": {"id":4810794224,"lon":112.92661,"lat":28.183986,"tags":{"historic":"tomb","memorial":"yes","name":"黄兴墓","name:en":"Tomb of Huang Xing","tomb":"mausoleum","wikidata":"Q11177083"}},
+    "sourceFootway": {"id":1545897814,"entryPoint":[-7148.57,1781.58],"arrivalPoint":[-7142.05,1790.49]},
+    "layoutEstimated": {"halfWidth":17,"front":12,"back":-23,"axis":-0.902,"bottomFront":42,"landingLength":2.4,"flightCount":3,"flightWidth":4.8,"maxRiser":0.16,"stairLanding":0.36,"monumentV":-5},
+    "heightTextClaim": {"approximatelyMetres":10,"source":"https://changsha.voc.com.cn/news/202407/20253862.html"},
+    "profileEstimated": [{"y":0,"width":3.4,"depth":3.4},{"y":1.4,"width":3.4,"depth":3.4},{"y":1.6,"width":3.8,"depth":3.8},{"y":1.9,"width":3.0,"depth":3.0},{"y":2.2,"width":2.1,"depth":2.1},{"y":9.25,"width":1.25,"depth":1.25},{"y":10,"width":0,"depth":0}],
+    "provenance":"Typed source node is a representative, not a surveyed shaft centre or precinct boundary. East-facing entry, three main flights, square stone-base fence and approximately 10m shaft follow primary text/photos. Local dimensions, shaft offset and step counts remain reconstruction estimates. Cai E tomb and its lodge are not conflated."
+  }]
+}

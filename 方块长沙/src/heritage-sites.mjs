@@ -1,0 +1,59 @@
+import {createBuildingLevels} from './building-levels.mjs';
+import {rectangleFrame} from './building-roofs.mjs';
+import {SCENIC_HERITAGE_BINDINGS,scenicHeritageSites} from './scenic-sites.mjs';
+import {COMPOUND_BINDINGS,compoundSitesForEntry} from './scenic-compounds.mjs';
+import {terrainFootprintRange} from './city-surfaces.mjs';
+import {poiObjectId} from './place-bindings.mjs';
+
+const AIWAN_SOURCE='https://whhlyt.hunan.gov.cn/ggwh/201408/t20140804_5430585.html';
+const DUFU_SOURCE='https://www.csudgroup.com/portal/article/index/navId/59/id/2589/cid/43.html';
+const APPEARANCE={
+ aiwan:{frontAxis:'u',infill:'painted-lattice',ceiling:true,palette:{roof:0x729a80,wood:0x8a3c32,soffit:0xc8d6cd,stone:0xe0e3dc,masonry:0xd1cbbf,wall:0xd3d9d0,dark:0x34443d,lattice:0xb8ccc2,gold:0xdac580},basis:'Official east/west plaques and painted caisson ceiling; 2021 restored and 2026 official multi-season photographs. Colours and coffer pattern are editable reference estimates, not measured albedos or an exact painting.'},
+ dufu:{frontAxis:'v',infill:'pale-panel',ceiling:true,palette:{roof:0x505a59,wood:0x513631,soffit:0xa8a295,stone:0xe3e4dd,masonry:0xd0cec4,wall:0xe5e1d8,dark:0x313632,lattice:0xc0c4bc,gold:0xd4b878},basis:'2022 side, 2023 street/river and 2024 operator entry views: dark timber/tile, pale infill and balustrades; dates retained per image. Interior-facing soffit treatment is a simplified visible construction estimate.'}
+};
+export const HERITAGE_BINDINGS=Object.freeze({
+ aiwan:Object.freeze({id:'aiwan-pavilion',objectId:'osm:node/4394591392',poiId:'cs-prd-4bedd46839',name:'爱晚亭',sourceKeys:[],observation:{offset:{x:20,z:0},source:'artifacts/experience-layout-r101/layout.json#B1'},source:AIWAN_SOURCE,photo:'https://www.hunan.gov.cn/hnszf/hnyw/jdt2/202110/t20211002_20704681.html'}),
+ dufu:Object.freeze({id:'dufu-pavilion',objectId:'osm:way/1304229071',poiId:'cs-prd-8fd28c3acb',name:'杜甫江阁',mainSourceKeys:['way/1304229071','way/1304229072','way/1304229073','way/1554827506'],sourceKeys:['way/1304229071','way/1304229072','way/1304229073','way/1554827506','way/1554824410','way/1554824408','way/1554824409'],publicRealmSourceKey:'way/1555181677',observation:{offset:{x:35,z:0},source:'R104 physical camera probe; authored observation, not a surveyed entrance'},source:DUFU_SOURCE,photo:'https://www.csudgroup.com/portal/article/index/navId/62/id/1730/cid/45.html'})
+});
+export const HERITAGE_SOURCE_KEYS=new Set([...Object.values(HERITAGE_BINDINGS),...Object.values(SCENIC_HERITAGE_BINDINGS),...COMPOUND_BINDINGS].flatMap(b=>b.sourceKeys));
+export const HERITAGE_POI_IDS=new Set([...Object.values(HERITAGE_BINDINGS),...Object.values(SCENIC_HERITAGE_BINDINGS),...COMPOUND_BINDINGS].map(b=>b.poiId));
+export function heritageBindingForPoi(poi){
+ const id=poiObjectId(poi);return [...Object.values(HERITAGE_BINDINGS),...Object.values(SCENIC_HERITAGE_BINDINGS),...COMPOUND_BINDINGS].find(b=>b.poiId===poi.id||b.objectId===id||b.sourceKeys.some(key=>'osm:'+key===id))??null;
+}
+const localPoint=(frame,x,z)=>{const dx=x-frame.centre[0],dz=z-frame.centre[1];return[dx*frame.u[0]+dz*frame.u[1],dx*frame.v[0]+dz*frame.v[1]];};
+const worldPoint=(frame,x,z)=>({x:frame.centre[0]+frame.u[0]*x+frame.v[0]*z,z:frame.centre[1]+frame.u[1]*x+frame.v[1]*z});
+const rectangle=(frame,u,v)=>[[-u,-v],[u,-v],[u,v],[-u,v]].map(p=>{const w=worldPoint(frame,...p);return[w.x,w.z];});
+const levels=(id,points)=>createBuildingLevels({id:id+'-visual-levels',ownerId:HERITAGE_BINDINGS[id].objectId,datum:'public-floor',dimensionsEstimated:true,metricBasis:'Visible exterior bands calibrated to primary photographs; not a claim of surveyed storey elevations',points:points.map(([id,elevationMeters,kind='cap'])=>({id,elevationMeters,kind,...(id==='public-floor'?{displayName:'公共平台'}:{})}))});
+
+// Exact source identity chooses the adapter. An attraction name never invents
+// another building. Raw source heights/floor counts remain separate claims.
+export function heritageSitesForEntry(entry,data,pois,heightAt){
+ const sites=[];
+const mount=(site,polygon)=>{const region={polygon,holes:[]},terrain=terrainFootprintRange(region,entry,heightAt);return{...site,appearance:site.appearance??(site.objectId===HERITAGE_BINDINGS.aiwan.objectId?APPEARANCE.aiwan:APPEARANCE.dufu),platform:{region,bottomY:Math.min(terrain.minY-.06,(site.sharedLanding?.floorY??terrain.maxY+.4)-.4),mountY:(site.sharedLanding?.floorY??terrain.maxY+.4)-.4,topY:site.sharedLanding?.floorY??terrain.maxY+.4,terrain},worldPoint:(x,z)=>worldPoint(site.frame,x,z)};};
+ const aiwan=pois.find(p=>p.id===HERITAGE_BINDINGS.aiwan.poiId)??pois.find(p=>heritageBindingForPoi(p)?.id===HERITAGE_BINDINGS.aiwan.id);
+ if(aiwan?.world&&Math.floor(aiwan.world.x/entry.terrain.size)===entry.ix&&Math.floor(aiwan.world.z/entry.terrain.size)===entry.iz){
+  const frame={centre:[aiwan.world.x,aiwan.world.z],u:[1,0],v:[0,1]},side=6.23,site={...HERITAGE_BINDINGS.aiwan,poiId:aiwan.id,frame,shape:'open-double-pyramid',columnSpan:side,
+   claims:{selected:{heightMeters:12,outerColumns:4,innerColumns:4,columnSpanMeters:side,plinthMeters:.4,source:AIWAN_SOURCE},alternatives:[{areaM2:50,source:AIWAN_SOURCE},{areaM2:100,source:'https://sdaj.hunan.gov.cn/sdaj/ggfw/hnts/lyzy/202105/t20210510_16528293.html'}],decision:'The stated side is used for the column square; area scope/orientation differ between articles. Roof, terrace and inner-column sizes are photo estimates.'},
+   levels:levels('aiwan',[['public-floor',0,'floor'],['lower-eave',4.65],['upper-wall',6.5],['upper-eave',8.1],['roof-top',11.6]]),
+   roofs:[{id:'lower',halfU:5,halfV:5,from:'lower-eave',to:'upper-wall',innerU:1.85,innerV:1.85,cornerLift:.85},{id:'upper',halfU:3.25,halfV:3.25,from:'upper-eave',to:'roof-top',innerU:0,innerV:0,cornerLift:.65}],
+   port:{side:'west',width:2.4},publicPath:{axis:'x',offset:0,halfLength:3.4,width:2.4},dimensionsEstimated:['roof extents','inner column span','terrace extent','orientation','visual band elevations','unmeasured terrain datum']};
+  sites.push(mount(site,rectangle(frame,3.65,3.65)));
+ }
+ const parts=HERITAGE_BINDINGS.dufu.mainSourceKeys.map(key=>data.buildings?.find(b=>b.assetSource?.key===key));
+ if(parts.some(Boolean)){
+  if(parts.some(p=>!p))throw new RangeError('Incomplete Du Fu source assembly: keep all source parts in their owning chunk');
+  const frames=parts.slice(1).map(p=>rectangleFrame(p.polygon));if(frames.some(f=>!f))throw new RangeError('Du Fu roof source is no longer rectangular; review the binding');
+  const frame=frames[0],roofs=frames.map((f,i)=>({id:['lower','middle','upper'][i],halfU:f.halfU,halfV:f.halfV,centre:localPoint(frame,...f.centre),sourceKey:parts[i+1].assetSource.key,from:['lower-eave','middle-eave','upper-eave'][i],to:['lower-throat','middle-throat','roof-top'][i],innerU:i<2?frames[i+1].halfU*.77:f.halfU*.70,innerV:i<2?frames[i+1].halfV*.77:0,cornerLift:i<2?.75:.6,gable:i===2}));
+  const site={...HERITAGE_BINDINGS.dufu,poiId:pois.find(p=>heritageBindingForPoi(p)?.id===HERITAGE_BINDINGS.dufu.id)?.id??HERITAGE_BINDINGS.dufu.poiId,frame,shape:'enclosed-three-eaves',roofs,
+   levels:levels('dufu',[['public-floor',0,'floor'],['base-balcony',4.6,'terrace'],['lower-eave',10.4],['lower-throat',14.2],['middle-eave',18.8],['middle-throat',22.1],['upper-eave',25.6],['roof-top',31.6]]),
+   claims:{selected:{heightMeters:32,storeys:7,source:DUFU_SOURCE},alternatives:[{heightMeters:33,source:'https://whhlyt.hunan.gov.cn/whhlyt/news/sxxw/201909/t20190910_5475088.html'}],rawParts:parts.map(p=>({key:p.assetSource.key,height:p.height,structure:p.structure,source:'https://www.openstreetmap.org/'+p.assetSource.key})),decision:'Current operator total height is selected; seven storeys are not seven visible roofs. Three eave extents retain actual source part rectangles. Exterior band heights are estimates from photographs, without invented upper-floor access.'},
+   port:{side:'east',width:3.6},publicPath:{axis:'x',offset:frame.halfV-2.8,halfLength:frame.halfU-2.8,width:2.4},dimensionsEstimated:['exterior band elevations','enclosure inset','door and column bays','terrace datum from unmeasured DEM'],publicSource:'https://www.csudgroup.com/portal/article/index/navId/59/id/2595/cid/43.html'};
+  const galleryRecipes=[{id:'north-gallery',sourceKey:'way/1554824410',path:[[-3620.98,1267.04],[-3620.98,1250.1],[-3608.8,1250.1],[-3605.2,1246.3],[-3601.1,1243.4],[-3597.4,1241.8],[-3597.4,1237.0]]},{id:'south-gallery',sourceKey:'way/1554824408',path:[[-3622.77,1299.9],[-3623.0,1311.3],[-3628.8,1316.6],[-3629.0,1326.0],[-3620.3,1326.0],[-3620.3,1343.0],[-3621.4,1360.0]]},{id:'south-pavilion',sourceKey:'way/1554824409',path:[[-3620.3,1343.0],[-3606.0,1343.6],[-3604.2,1343.6]],jointParent:'south-gallery'}];
+  site.annexes=galleryRecipes.map(recipe=>{const source=data.buildings.find(b=>b.assetSource?.key===recipe.sourceKey);if(!source)throw new RangeError('Missing exact gallery source: '+recipe.sourceKey);return{...recipe,polygon:source.polygon.map(p=>[...p]),source:'https://www.openstreetmap.org/'+recipe.sourceKey,sourceTags:{...source.assetSource.tags},sourceHeight:source.height,guard:true,roof:{eave:3.4,rise:1.4,halfSpan:recipe.id==='south-pavilion'?3.3:2.4},routeWidth:1.5,estimated:true,basis:'2022 gallery and 2024 operator photographs with exact source outline; common public floor is an authored estimate, layer=1 is not a measured elevation'};});
+  site.externalPorts=[{id:'north-gallery-entry',width:2.4,roadFrom:[-3586.9,1240.85],approach:[[-3588.2,1230.4],[-3597.4,1230.4]],from:[-3597.4,1231.6],to:[-3597.4,1235.3],inside:[-3597.4,1238.0]},{id:'south-pavilion-entry',width:2.4,roadFrom:[-3590.05,1335.15],from:[-3600.8,1343.6],to:[-3603.4,1343.6],inside:[-3606.0,1343.6]}].map(p=>({...p,id:site.id+':'+p.id,source:'https://www.hunantoday.cn/news/xhn/202412/21474287.html',basis:'Physical gallery/pavilion connection reconstructed from source geometry and dated forecourt/entry photos; exact route and dimensions estimated, no claim of current ticket operations'}));
+  sites.push(mount(site,parts[0].polygon));
+ }
+  for(const site of scenicHeritageSites(entry,data))sites.push(mount(site,site.sourcePolygon));
+  sites.push(...compoundSitesForEntry(entry));
+  return sites;
+}

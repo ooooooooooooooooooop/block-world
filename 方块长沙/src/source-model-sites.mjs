@@ -1,0 +1,169 @@
+import * as THREE from 'three';
+import {loadCityModels} from './model-assets.mjs';
+import {registerWalkConnection} from './walk-connections.mjs';
+
+// Integrate polygon area, not its vertices: adding map nodes must not rotate
+// an object. Work near a local origin before taking second moments.
+export function sourcePolygonFrame(polygon) {
+  if (!polygon?.length || polygon.length < 3) throw new TypeError('Source footprint needs a polygon');
+  const origin=polygon[0],p=polygon.map(([x,z])=>[x-origin[0],z-origin[1]]);
+  let area2=0,cx=0,cz=0,xx=0,zz=0,xz=0;
+  for(let i=0;i<p.length;i++){
+    const a=p[i],b=p[(i+1)%p.length],q=a[0]*b[1]-b[0]*a[1];area2+=q;
+    cx+=(a[0]+b[0])*q;cz+=(a[1]+b[1])*q;
+    xx+=(a[0]*a[0]+a[0]*b[0]+b[0]*b[0])*q;zz+=(a[1]*a[1]+a[1]*b[1]+b[1]*b[1])*q;
+    xz+=(2*a[0]*a[1]+a[0]*b[1]+b[0]*a[1]+2*b[0]*b[1])*q;
+  }
+  if(Math.abs(area2)<1e-8)throw new RangeError('Degenerate source footprint');
+  cx/=3*area2;cz/=3*area2;xx=xx/(6*area2)-cx*cx;zz=zz/(6*area2)-cz*cz;xz=xz/(12*area2)-cx*cz;
+  const angle=.5*Math.atan2(2*xz,xx-zz);
+  return {centre:[origin[0]+cx,origin[1]+cz],angle,axis:[Math.cos(angle),Math.sin(angle)]};
+}
+
+export function alignSourceModelPose(supportPolygon,sourceFootprint,sourceFront,worldFrontQuadrant) {
+  if(sourceFront?.length!==2||!sourceFront.every(Number.isFinite)||Math.hypot(...sourceFront)<1e-8)throw new TypeError('Source model needs an observed front vector');
+  if(worldFrontQuadrant?.length!==2||!worldFrontQuadrant.every(n=>n===1||n===-1))throw new TypeError('Source model needs a documented world front quadrant');
+  const local=sourcePolygonFrame(supportPolygon),world=sourcePolygonFrame(sourceFootprint);
+  for(const yaw of[local.angle-world.angle,local.angle-world.angle+Math.PI]){
+    const front=sourceModelPoint({x:0,z:0,yaw},...sourceFront);
+    if(front.x*worldFrontQuadrant[0]>0&&front.z*worldFrontQuadrant[1]>0){
+      const offset=sourceModelPoint({x:0,z:0,yaw},...local.centre);
+      return{centre:[world.centre[0]-offset.x,world.centre[1]-offset.z],yaw,front,
+        sourceFootprintCentre:world.centre,modelFootprintCentre:local.centre,worldFrontQuadrant,
+        localAxis:local.axis,worldAxis:world.axis,
+        basis:'Area-weighted source/model footprint centres and axes; observed source front selects the documented world quadrant; bearing remains estimated'};
+    }
+  }
+  throw new RangeError('Observed front and footprint axes conflict with the documented world front quadrant');
+}
+
+// Geometry and physical boxes have the same bottom-centred metre frame.
+// Placement rotates that frame once; it never stretches a loaded instance.
+export function sourceModelPoint(site, x, z) {
+  const c = Math.cos(site.yaw), s = Math.sin(site.yaw);
+  return {x: site.x + c * x + s * z, z: site.z - s * x + c * z};
+}
+
+export function sourceModelColliders(site, boxes, baseY) {
+  if (![site.x, site.z, site.yaw, baseY].every(Number.isFinite)) throw new TypeError('Invalid source model placement');
+  const alongX = Math.cos(site.yaw), alongZ = -Math.sin(site.yaw);
+  return boxes.map((b, index) => {
+    if (b.length !== 6 || !b.every(Number.isFinite) || b.slice(0, 3).some((n, i) => n >= b[i + 3])) throw new TypeError('Invalid source model solid');
+    const p = sourceModelPoint(site, (b[0] + b[3]) / 2, (b[2] + b[5]) / 2);
+    return {...p, alongX, alongZ, halfAlong: (b[3] - b[0]) / 2, halfAcross: (b[5] - b[2]) / 2,
+      minY: baseY + b[1], maxY: baseY + b[4], kind: 'source-model-solid',
+      id: `${site.id}:solid:${index}`, objectId: site.objectId, sourceModelId: site.modelId};
+  });
+}
+
+// Replacement is explicit: a source reference alone does not claim ownership
+// of its original building. This also keeps the sculpture's source untouched.
+export function sourceModelOwnership(sites) {
+  const buildings = new Set(), pois = new Set();
+  for (const site of sites) {
+    for (const key of site.replaces?.buildings ?? []) {
+      if (!/^(way|relation)\/\d+$/.test(key) || buildings.has(key)) throw new TypeError('Invalid or duplicate source model building owner');
+      buildings.add(key);
+    }
+    for (const id of site.replaces?.pois ?? []) {
+      if (!site.poiIds?.includes(id) || pois.has(id)) throw new TypeError('Invalid or duplicate source model POI owner');
+      pois.add(id);
+    }
+  }
+  return {ownsBuilding: building => buildings.has(building.assetSource?.key), ownsPoi: poi => pois.has(poi.id)};
+}
+
+export function prepareSourceModelSite(site, model, entry, heightAt) {
+  if (!site.id || !site.objectId || !site.sourceKey || !site.supportPolygon?.length ||
+      ![site.x, site.z, site.yaw].every(Number.isFinite)) throw new TypeError('Invalid source model site');
+  const polygon = site.supportPolygon.map(p => {const q = sourceModelPoint(site, ...p); return [q.x, q.z];});
+  const blend = site.ground.blend;
+  // The current grading interface owns a complete site in one source chunk.
+  // Reject a split owner rather than giving its halves different datums.
+  if (!(blend > 0) || polygon.some(([x, z]) => x - blend < entry.originX || x + blend > entry.originX + entry.terrain.size || z - blend < entry.originZ || z + blend > entry.originZ + entry.terrain.size)) throw new RangeError('Source model grading needs one complete source owner');
+  const samples = polygon.map(([x, z]) => heightAt(entry, x, z)).sort((a, b) => a - b);
+  if (!samples.every(Number.isFinite)) throw new RangeError('Source model has no supporting source terrain');
+  const middle = Math.floor(samples.length / 2);
+  const baseY = samples.length % 2 ? samples[middle] : (samples[middle - 1] + samples[middle]) / 2;
+  return {site, baseY, polygon, modelSize: [...model.size],
+    grading: {id: site.id + ':base-ground', objectId: site.objectId, targetY: baseY, blend,
+      regions: [{polygon, holes: []}], exclusions: [], sourceKeys: [site.sourceKey], source: site.source,
+      classification: 'authored-grading-scope', basis: 'Built source-model site; median perimeter DEM datum, derived finish and blend are estimates'}};
+}
+
+export function sourceModelApproaches(prepared, entry, heightAt) {
+  const {site}=prepared;
+  for (const path of site.approaches ?? []) {
+    const points=path.points.map(p=>{const q=sourceModelPoint(site,...p);return {...q,y:heightAt(q.x,q.z),level:'ground',bind:'outdoor-ground',roadAccess:path.street===true};});
+    const id=site.id+':'+path.id;
+    const route={id,kind:'footway',width:path.width,points,authored:true,source:site.source};
+    entry.navigationPaths??=[];entry.navigationPaths.push(route);
+    registerWalkConnection(entry,{...route,objectId:site.objectId,spaceId:site.id+':public-ground',kind:'public-approach',anchorRole:path.role==='entrance'?'entrance':null,dimensionsEstimated:true,sourceVersion:site.assemblyVersion});
+  }
+}
+
+export async function createSourceModelKit({catalogUrl = '/assets/models/landmarks/catalog.json', anisotropy = 1} = {}) {
+  const library = await loadCityModels({catalogUrl, anisotropy});
+  const solids = new Map();
+  try {
+    for (const definition of library.catalog.models) {
+      const model = library.get(definition.id);
+      if (!definition.metres?.every((n, i) => Number.isFinite(n) && Math.abs(n - model.size[i]) < 1e-4)) throw new RangeError('Source model calibration differs from loaded geometry');
+      const response = await fetch(definition.collisionUrl);
+      if (!response.ok) throw new Error('Source model collision HTTP ' + response.status);
+      const collision = await response.json();
+      if (collision.schemaVersion !== 1 || collision.units !== 'metres' || !collision.boxes?.length) throw new TypeError('Invalid source model collision data');
+      solids.set(definition.id, collision.boxes);
+    }
+  } catch (error) { library.dispose(); throw error; }
+  const sites = library.catalog.sites;
+  if (!Array.isArray(sites) || new Set(sites.map(s => s.id)).size !== sites.length) {library.dispose(); throw new TypeError('Invalid source model site catalogue');}
+  let ownership;
+  try { ownership = sourceModelOwnership(sites); } catch (error) { library.dispose(); throw error; }
+  return {
+    ...ownership,
+    destinationPoints(objectId) {
+      return sites.filter(s=>s.objectId===objectId).flatMap(s=>[{x:s.x,z:s.z},...(s.approaches??[]).flatMap(a=>a.points.map(p=>sourceModelPoint(s,p[0],p[1])))]);
+    },
+    prepare(entry, heightAt) {
+      entry.sourceModelSites = sites.filter(s => s.x >= entry.originX && s.x < entry.originX + entry.terrain.size && s.z >= entry.originZ && s.z < entry.originZ + entry.terrain.size)
+        .map(s => prepareSourceModelSite(s, library.get(s.modelId), entry, heightAt));
+      entry.sourceModelFootprints = entry.sourceModelSites.map(p => ({polygon: p.polygon, holes: [], objectId: p.site.objectId}));
+      return entry.sourceModelSites.map(p => p.grading);
+    },
+    decorate(entry, heightAt) {
+      entry.sourceModels = [];
+      for (const prepared of entry.sourceModelSites ?? []) {
+        const {site, baseY} = prepared, model = library.get(site.modelId), group = new THREE.Group();
+        group.name = site.id; group.position.set(site.x - entry.originX, baseY, site.z - entry.originZ); group.rotation.y = site.yaw;
+        for (const part of model.parts) {
+          const mesh = new THREE.Mesh(part.geometry, part.material);
+          mesh.castShadow = mesh.receiveShadow = true; mesh.userData.sharedGeometry = true; group.add(mesh);
+        }
+        const collision = sourceModelColliders(site, solids.get(site.modelId), baseY);
+        group.userData.sourceModel = {id: site.id, objectId: site.objectId, modelId: site.modelId,
+          dimensionsMetres: model.size, source: site.source, sourceVersion: library.catalog.version,
+          pose: {x: site.x, y: baseY, z: site.z, yaw: site.yaw}, poseBasis: site.poseBasis,
+          sourceKey: site.sourceKey, colliderCount: collision.length};
+        entry.group.add(group); entry.furniture ??= []; entry.furniture.push(...collision);
+        entry.sourceModels.push({...group.userData.sourceModel, root: group, prepared});
+        sourceModelApproaches(prepared,entry,heightAt);
+      }
+    },
+    definitions(entry) {
+      return (entry.sourceModels ?? []).map(({root, prepared}) => ({root, objectId: prepared.site.objectId,
+        name: prepared.site.name, kind: 'source-model', poiIds: prepared.site.poiIds,
+        sourceKeys: [prepared.site.sourceKey], source: prepared.site.source, observation: prepared.site.observation,
+        sourceVersion:library.catalog.version}));
+    },
+    mapBuildings(entry) {
+      return (entry.sourceModels??[]).filter(p=>p.prepared.site.replaces?.buildings?.length)
+        .map(({prepared})=>({id:prepared.site.sourceKey,objectId:prepared.site.objectId,polygon:prepared.site.sourceFootprint,
+          representation:'source-model-exterior',minY:prepared.baseY,maxY:prepared.baseY+prepared.modelSize[1]}));
+    },
+    evidence(entries) {
+      return {version: library.catalog.version, library: library.evidence(), instances: entries.flatMap(e => (e.sourceModels ?? []).map(({root, prepared, ...record}) => ({...record, owner: e.key, groundPolygon: prepared.polygon}))) };
+    },
+    dispose() { library.dispose(); },
+  };
+}

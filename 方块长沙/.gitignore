@@ -1,0 +1,10 @@
+node_modules/
+dist/
+build/
+.python-deps/
+__pycache__/
+data/raw/*.pbf
+data/raw/*.part
+data/raw/changsha-world.osm.json
+
+data/raw/worldcover/*.tif

@@ -1,0 +1,138 @@
+{
+  "round": "R144",
+  "id": "festival-white-beach",
+  "name": "白沙滩",
+  "objectId": "osm:way/1350621387",
+  "poiId": "scene:osm:way/1350621387",
+  "sourceKey": "way/1350621387",
+  "source": "https://changsha.voc.com.cn/news/202604/32509825.html",
+  "photo": "https://www.hunantoday.cn/news/xhn/202512/31230724.html",
+  "landing": {
+    "sourceKey": "way/1350612777",
+    "point": [
+      -9420.09,
+      265.79
+    ]
+  },
+  "walkWidth": 4.0,
+  "steps": {
+    "rise": 0.6,
+    "width": 5,
+    "run": 6.0,
+    "landingLength": 0.6
+  },
+  "sandOuterAboveLakeEstimated": 0.65,
+  "sandColor": 15262414,
+  "playColor": 6658984,
+  "playCircle": {
+    "centre": [
+      -9314.4,
+      290.0
+    ],
+    "radius": 10.8,
+    "playRadius": 8.5,
+    "domeRadius": 4.7,
+    "domeHeight": 4.3
+  },
+  "playLobes": [
+    [
+      -9330,
+      263
+    ],
+    [
+      -9331,
+      252
+    ],
+    [
+      -9342,
+      254
+    ]
+  ],
+  "shadeCanopies": [
+    [
+      [
+        -9331,
+        302
+      ],
+      [
+        -9328,
+        310
+      ],
+      [
+        -9337,
+        309
+      ]
+    ],
+    [
+      [
+        -9338,
+        300
+      ],
+      [
+        -9343,
+        305
+      ],
+      [
+        -9345,
+        298
+      ]
+    ]
+  ],
+  "trees": [
+    [
+      -9396,
+      279
+    ],
+    [
+      -9382,
+      281
+    ],
+    [
+      -9366,
+      278
+    ],
+    [
+      -9357,
+      303
+    ],
+    [
+      -9347,
+      296
+    ],
+    [
+      -9341,
+      282
+    ],
+    [
+      -9330,
+      275
+    ],
+    [
+      -9348,
+      240
+    ],
+    [
+      -9328,
+      234
+    ],
+    [
+      -9307,
+      262
+    ],
+    [
+      -9312,
+      309
+    ],
+    [
+      -9332,
+      320
+    ]
+  ],
+  "estimates": [
+    "Native bridge endpoint plus common road finish fixes upper public datum; raw DEM andlake level remain unchanged",
+    "Four15cm risers andcurved public boundary follow photo form; local dimensions are reconstruction estimates",
+    "Sand slope joins source upper edge andshared lake+0.65m shoreline estimate; absolute elevation not independently surveyed",
+    "Play surfaces,climbing frame,shade geometry,tree positions andsizes interpreted from2023/2025 photos andz19 imagery; no invented mapped individual trees",
+    "Public exterior recreation space only; no newplay minigame,shop orNPC behavior"
+  ]
+}

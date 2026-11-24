@@ -1,0 +1,130 @@
+{
+  "round": "R143",
+  "source": "https://www.csmxh.com/project/10135/49335",
+  "star": {
+    "id": "festival-changsha-star",
+    "name": "长沙之星",
+    "objectId": "osm:way/1350613155",
+    "poiId": "scene:osm:way/1350613155",
+    "sourceKey": "way/1350613155",
+    "height": 18,
+    "diameter": 30,
+    "modules": 5,
+    "planeRadius": 12,
+    "halfWidth": 9,
+    "innerRatio": 0.4,
+    "hubRadius": 4.2,
+    "hubHeight": 5,
+    "spokesPerEdge": 6,
+    "wireWidth": 0.055,
+    "contourWidth": 0.09,
+    "pavedInner": 21.5,
+    "pavedOuter": 31.5,
+    "loopRadius": 26.5,
+    "orientation": -1.5707963267948966,
+    "source": "https://www.icswb.com/h/151/20240416/866536.html",
+    "photo": "https://www.icswb.com/h/151/20240416/866536.html"
+  },
+  "diamond": {
+    "id": "festival-diamond-palace",
+    "name": "钻石宫",
+    "objectId": "osm:way/1350613156",
+    "poiId": "scene:osm:way/1350613156",
+    "sourceKey": "way/1350613156",
+    "length": 26,
+    "width": 18,
+    "publishedFloorArea": 350,
+    "heightEstimated": 10,
+    "baysEstimated": 7,
+    "rowsEstimated": 4,
+    "platformRise": 0.36,
+    "source": "https://www.icswb.com/h/100046/20210713/720791_m.html",
+    "photo": "https://k.sina.com.cn/article_2254109222_p865afa26001002b81.html"
+  },
+  "approachLanding": {
+    "sourceKey": "way/1324296835",
+    "point": [-9963.21, 312.3],
+    "finishedOffsetSource": "data/road-profiles.json#section.surfaceY"
+  },
+  "approach": [
+    [
+      -9963.21,
+      312.3
+    ],
+    [-9963.51, 323.39],
+    [-9963.81, 334.47],
+    [
+      -9964.12,
+      345.44
+    ],
+    [-9951.53, 352.77],
+    [-9949.7, 358.49],
+    [-9948.1, 363.52],
+    [-9949.64, 370.08],
+    [-9950.84, 375.18],
+    [-9961.6, 380.68],
+    [-9968.81, 388.69],
+    [-9976.02, 396.7],
+    [-9982.76, 400.02],
+    [-9989.51, 403.34],
+    [
+      -10000.73,
+      398.98
+    ],
+    [-10013.53, 399.91],
+    [-10021.08, 406.89],
+    [-10024.05, 409.29],
+    [-10035.84, 404.26],
+    [-10042.31, 408.32],
+    [-10048.77, 412.38],
+    [-10058.04, 410.55],
+    [-10067.19, 408.83],
+    [-10069.47, 394.99],
+    [-10059.45, 391.82],
+    [-10049.42, 388.66],
+    [
+      -10039.39,
+      385.49
+    ]
+  ],
+  "starConnector": [
+    [
+      -10039.39,
+      385.49
+    ],
+    [
+      -10049.42,
+      388.66
+    ],
+    [
+      -10059.45,
+      391.82
+    ],
+    [
+      -10069.47,
+      394.99
+    ],
+    [
+      -10082.74,
+      400.71
+    ],
+    [
+      -10094.19,
+      426.8
+    ]
+  ],
+  "sources": {
+    "operator": "https://www.csmxh.com/project/10135/49335",
+    "star": "https://www.icswb.com/h/151/20240416/866536.html",
+    "diamond": "https://www.icswb.com/h/100046/20210713/720791_m.html",
+    "diamondPhoto": "https://k.sina.com.cn/article_2254109222_p865afa26001002b81.html",
+    "renewal": "https://travel.voc.com.cn/news/202305/27834047.html",
+    "latestBeach": "https://www.hunantoday.cn/news/xhn/202512/31230724.html"
+  },
+  "estimates": [
+    "Star wire topology,member sizes,orientation,landscape rings",
+    "Diamond folded roof/glazing subdivisions,pitch,front panels,brace locations andcolour",
+    "Native local source-ground datum,platform rise andpublic-path widths;no surveyed absolute elevation",
+    "Exterior public scope;closed hallinterior andlight-show controls deferred"
+  ]
+}

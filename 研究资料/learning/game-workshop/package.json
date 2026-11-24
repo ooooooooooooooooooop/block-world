@@ -1,0 +1,8 @@
+{
+  "name": "island-photo-workshop",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {"start": "node server.mjs", "test": "node --test core.test.mjs", "build": "node build.mjs"},
+  "dependencies": {"three": "0.186.1"}
+}

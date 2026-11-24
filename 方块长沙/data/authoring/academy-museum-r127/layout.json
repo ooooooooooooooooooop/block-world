@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "source": "https://www.wamp.com.cn/post/69",
+  "drawing": "https://jzgc.cug.edu.cn/__local/C/EB/88/FB13B038469A277B9FB05217504_C50F443D_227603.pdf?e=.pdf",
+  "guide": "https://ylsy.hnu.edu.cn/wbly/cgdn/dld_.htm",
+  "sourceKey": "way/321958795",
+  "poiId": "osm-way-321958795",
+  "name": "中国书院博物馆",
+  "estimated": true,
+  "basis": "Exact OSM outside footprint; relative layout inferred from WA 2017/03 pp40-43 plans, sections and photographs. Illustrated official guide establishes garden relationships, not metric orientation. No surveyed indoor coordinates or exhibition collections claimed.",
+  "roofBands": [
+    [
+      -17.46,
+      -6.7
+    ],
+    [
+      -5.5,
+      5.1
+    ],
+    [
+      6.3,
+      16.27
+    ]
+  ],
+  "height": {
+    "court": -3.2,
+    "upper": 3.9,
+    "halfLanding": 1.95,
+    "eave": 6.6,
+    "ridge": 8.5,
+    "screen": 8.8
+  },
+  "court": [
+    17.4,
+    -17.4,
+    28,
+    -6.7
+  ],
+  "patio": [
+    -6,
+    -4.5,
+    3,
+    2
+  ],
+  "bridge": {
+    "centreU": 22.2,
+    "width": 2.1,
+    "northV": -20.8,
+    "insideV": -5.6
+  },
+  "stair": {
+    "westU": 8.8,
+    "eastU": 15.6,
+    "across": 1.8,
+    "width": 1.7,
+    "landingLength": 0.75,
+    "maxRiser": 0.16
+  },
+  "stairOpening": [
+    6.8,
+    -3.1,
+    15.5,
+    3.1
+  ],
+  "courtStair": {
+    "u": 26.5,
+    "bottomV": -8.6,
+    "upperV": -17.5,
+    "width": 1.8,
+    "exitClearance": 0.75
+  },
+  "appearance": {
+    "wall": 12828340,
+    "roof": 8551792,
+    "stone": 12302767,
+    "frame": 4606281
+  },
+  "openingsAndPublicUse": "Side bridge enters the public first-floor hall; source-plan stair connects its upper gallery. Sunken court is an exterior architectural space. Basement service/exhibition rooms are not fabricated. Relative widths, heights, aperture and stair allocations are editable reconstruction estimates.",
+  "courtBoundaryBasis": "Excavation envelope overlaps the source building; final public court is clipped against the exact source footprint, leaving no unexcavated sliver at its wall.",
+  "gardenCrossings": [
+    {
+      "id": "academy-garden-water-crossing",
+      "name": "书院园林过水步道",
+      "roadId": "1557932320",
+      "waterKey": "way/1544638584",
+      "clearWidth": 2.4,
+      "bankOverlap": 1.2,
+      "slabThickness": 0.22,
+      "source": "https://ylsy.hnu.edu.cn/wbly/cgdn/dld_.htm",
+      "basis": "Official guide shows accessible garden paths crossing the garden watercourse; source footway and mapped stream establish the exact crossing. Stone deck profile, clear width and bank overlap remain reconstruction estimates."
+    }
+  ]
+}

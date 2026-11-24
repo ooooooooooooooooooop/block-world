@@ -1,0 +1,103 @@
+{
+  "id": "yanghu-egret-tower",
+  "name": "洋湖白鹭塔与塔前公共空间",
+  "poiId": "landmark-yanghu-egret-tower",
+  "key": "way/1014491356",
+  "annexKeys": [
+    "way/1545900073",
+    "way/1545900074"
+  ],
+  "source": "https://hn.rednet.cn/c/2014/06/06/4217899.htm",
+  "photo": "https://images.rednet.cn/articleimage/2014/06/06/2319423291.jpg",
+  "aerial": "https://news.cri.cn/hunan/hnxjxq",
+  "totalHeightMetres": 55.99,
+  "storeys": 7,
+  "facets": 8,
+  "heightDecision": "Construction/operator report and current aerial/2026 operator description take precedence over generic8levels-times3m. Raw24m and8-level tags retained. Reported height, not independent survey.",
+  "publicAccess": "Exterior forecourt, plinth veranda and native park paths; tower interior/upper access not reconstructed without opening evidence.",
+  "plazaCorners": [
+    [
+      -7305.05,
+      8014.6
+    ],
+    [
+      -7256.68,
+      8013.01
+    ],
+    [
+      -7254.78,
+      8062.84
+    ],
+    [
+      -7303.94,
+      8065.05
+    ]
+  ],
+  "plazaBasis": "Mapped perimeter paths1113311330/1331/1332 and aerial hardscape; north edge, floor datum and stair dimensions estimated.",
+  "plinthRiseEstimated": 0.9,
+  "tiersEstimated": [
+    {
+      "floor": 0,
+      "eave": 5.8,
+      "ridge": 8.2,
+      "radius": 14.5,
+      "bodyRadius": 8.8
+    },
+    {
+      "floor": 8.4,
+      "eave": 12.5,
+      "ridge": 14.4,
+      "radius": 10.9,
+      "bodyRadius": 7.6
+    },
+    {
+      "floor": 14.7,
+      "eave": 17.7,
+      "ridge": 19.6,
+      "radius": 10,
+      "bodyRadius": 7
+    },
+    {
+      "floor": 19.9,
+      "eave": 22.9,
+      "ridge": 24.8,
+      "radius": 9.3,
+      "bodyRadius": 6.5
+    },
+    {
+      "floor": 25.1,
+      "eave": 28.1,
+      "ridge": 30,
+      "radius": 8.7,
+      "bodyRadius": 6
+    },
+    {
+      "floor": 30.3,
+      "eave": 33.5,
+      "ridge": 35.5,
+      "radius": 8.2,
+      "bodyRadius": 5.5
+    },
+    {
+      "floor": 35.8,
+      "eave": 40,
+      "ridge": 42.4,
+      "radius": 9.1,
+      "bodyRadius": 4.9
+    }
+  ],
+  "crownEstimated": {
+    "from": 42.4,
+    "eave": 46,
+    "apex": 49,
+    "radius": 6.5,
+    "bodyRadius": 2.9
+  },
+  "estimates": [
+    "Tier heights/radii against reported total and source footprint",
+    "Photo exterior colours, not measured albedo",
+    "North plaza edge and stair reconstruction, not survey",
+    "Companion identities unnamed; roof heights photo-estimated"
+  ],
+  "parentPoiId": "cs-a-2025-0068"
+}

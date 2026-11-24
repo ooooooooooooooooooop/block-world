@@ -1,0 +1,134 @@
+import * as THREE from 'three';
+import {partitionRenderItems,renderCellKey} from './render-batches.mjs';
+import {positiveMetres} from './building-dimensions.mjs';
+import {useInstancedSurfaceUV} from './pixel-surfaces.mjs';
+import {fontStack} from './typography.mjs';
+import {createSceneSignTexture} from './scene-signs.mjs';
+import {chunkKey} from './geo.mjs';
+import {createPlanarIndex} from './planar-index.mjs';
+import {ENVIRONMENT_VARIANTS,resolveEnvironmentVariant,treeVariantParts,environmentCrownRadius} from './environment-variants.mjs';
+import {FURNITURE_PROFILES,FURNITURE_VARIANTS,resolveFurnitureVariant,validateFurnitureDimensions,furnitureParts,groundFurniture,furnitureEmitters} from './street-furniture.mjs';
+export {ENVIRONMENT_VARIANTS,environmentCrownRadius} from './environment-variants.mjs';
+export {FURNITURE_VARIANTS,furnitureEmitters} from './street-furniture.mjs';
+
+export const ENVIRONMENT_VERSION=3;
+// Presentation estimates, feet at (0,0,0), +Y up, front towards local -Z.
+export const ENVIRONMENT_PROFILES=Object.freeze({
+ 'canopy-proxy':Object.freeze({height:5.7,crownDiameter:3.7,trunkDiameter:.65}),
+ tree:Object.freeze({height:7.5,crownDiameter:5,trunkDiameter:.35}),
+ 'woodland-tree':Object.freeze({height:16,crownDiameter:12,trunkDiameter:.55}),
+ understorey:Object.freeze({height:1.3,width:2.5,depth:2.2}),
+ 'rock-outcrop':Object.freeze({height:2,width:4,depth:3}),
+ 'plaza-tree':Object.freeze({scale:1,height:9.5,crownDiameter:6,trunkDiameter:.28,supportHeight:2.15,supportRadius:.9,supportWidth:.065}),
+ ...FURNITURE_PROFILES,
+ guidepost:Object.freeze({height:2.4,width:1.2})
+});
+const directions={N:0,NNE:22.5,NE:45,ENE:67.5,E:90,ESE:112.5,SE:135,SSE:157.5,S:180,SSW:202.5,SW:225,WSW:247.5,W:270,WNW:292.5,NW:315,NNW:337.5};
+export function sourceBearing(value){
+ if(typeof value!=='string')return null;const v=value.trim().toUpperCase();if(v in directions)return directions[v];
+ if(!/^(\d+(?:\.\d+)?)$/.test(v))return null;const n=Number(v);return n>=0&&n<=360?n%360:null;
+}
+export function validateEnvironmentCatalog(catalog,manifest){
+ const binding=manifest.environmentObjects;if(!binding){if(catalog)throw new TypeError('Environment catalog has no manifest binding');return null;}
+ if(!catalog||catalog.schemaVersion!==1||catalog.units!=='metres'||catalog.sourceSha256!==binding.sourceSha256||catalog.boundarySha256!==binding.boundarySha256||catalog.boundarySha256!==manifest.productionScope?.boundarySha256||JSON.stringify(catalog.origin)!==JSON.stringify(manifest.origin)||JSON.stringify(catalog.activeChunkKeys)!==JSON.stringify(Object.keys(manifest.chunks).sort()))throw new TypeError('Environment catalog/source/scope mismatch');
+ const ids=new Set(),byChunk=new Map();
+ for(const row of catalog.objects){
+  if(!/^node\/\d+$/.test(row.id)||ids.has(row.id)||!['tree','bench','lamp','guidepost'].includes(row.kind)||![row.x,row.z].every(Number.isFinite)||chunkKey(row.x,row.z,manifest.chunkSize)!==row.chunkKey||!manifest.chunks[row.chunkKey]||!row.source?.url)throw new TypeError('Invalid environment source object');
+  ids.add(row.id);if(!byChunk.has(row.chunkKey))byChunk.set(row.chunkKey,[]);byChunk.get(row.chunkKey).push(row);
+ }
+ if(JSON.stringify([...byChunk.keys()].sort())!==JSON.stringify(Object.keys(catalog.byChunk).sort()))throw new TypeError('Environment chunk ownership mismatch');
+ for(const [key,rows]of byChunk)if(JSON.stringify(rows.map(r=>r.id).sort())!==JSON.stringify([...(catalog.byChunk[key]??[])].sort()))throw new TypeError('Environment chunk ownership mismatch');
+ for(const kind of ['tree','bench','lamp','guidepost'])if(catalog.counts[kind]!==catalog.objects.filter(r=>r.kind===kind).length)throw new TypeError('Environment source counts mismatch');
+ const treeRows=catalog.objects.filter(r=>r.kind==='tree'),treeIndex=createPlanarIndex(treeRows,r=>{const radius=environmentCrownRadius(resolveEnvironmentObject(r));return{minX:r.x-radius,maxX:r.x+radius,minZ:r.z-radius,maxZ:r.z+radius};});
+ return {forChunk:key=>byChunk.get(key)??[],suppressesProxy:(x,z,radius=0)=>treeIndex.query(x-radius,z-radius,x+radius,z+radius).some(r=>Math.hypot(r.x-x,r.z-z)<environmentCrownRadius(resolveEnvironmentObject(r))+radius),source:catalog.source,unresolved:catalog.unresolved};
+}
+export function resolveEnvironmentObject(record,{profiles=ENVIRONMENT_PROFILES,variants=ENVIRONMENT_VARIANTS,furnitureVariants=FURNITURE_VARIANTS}={}){
+ const profile=record.profile??record.kind,base=profiles[profile];if(!base||![record.x,record.z].every(Number.isFinite))throw new RangeError('Invalid environment profile/position');
+ const tags=record.tags??{},claims={},warnings=[],form=['bench','lamp'].includes(record.kind)?resolveFurnitureVariant(record,{variants:furnitureVariants}):resolveEnvironmentVariant(record,{variants}),dimensions={...base,...form?.shape.dimensions,...record.dimensions};
+ const metric=(name,value)=>{const n=positiveMetres(value);if(n!=null){dimensions[name]=n;claims[name]={value,source:record.source?.url??null,state:'source-claim'};}else if(value!=null)warnings.push({field:name,value,reason:'unparsed dimension'});};
+ if(record.kind==='tree'){
+  metric('height',tags.height??tags.est_height);if(tags.est_height&&!tags.height&&claims.height)claims.height.state='source-estimate';metric('crownDiameter',tags.diameter_crown);
+  if(tags.circumference!=null){const circumference=positiveMetres(tags.circumference);if(circumference){dimensions.trunkDiameter=circumference/Math.PI;claims.trunkDiameter={value:tags.circumference,interpretation:'circumference metres divided by pi',source:record.source?.url??null,state:'source-claim'};}else warnings.push({field:'circumference',value:tags.circumference,reason:'unparsed dimension'});}
+  else if(tags.diameter!=null&&/^\d+(?:\.\d+)?$/.test(tags.diameter)){dimensions.trunkDiameter=Number(tags.diameter)/1000;claims.trunkDiameter={value:tags.diameter,units:'millimetres DBH',source:record.source?.url??null,state:'source-claim'};}
+ }
+ if(record.kind==='bench'){metric('length',tags.length);if(['yes','no'].includes(tags.backrest)){dimensions.backrest=tags.backrest==='yes';claims.backrest={value:tags.backrest,source:record.source?.url??null,state:'source-claim'};}}
+ if(record.kind==='lamp')metric('height',tags.height);
+ for(const [name,value]of Object.entries(dimensions))if(name==='backrest'?typeof value!=='boolean':!Number.isFinite(value)||value<=0)throw new RangeError(`Invalid environment dimension ${name}`);
+ const stabilisation=record.stabilisation??(profile==='plaza-tree'?'tripod':'none');
+ if(!['none','tripod'].includes(stabilisation)||stabilisation==='tripod'&&(!form||record.kind!=='tree'))throw new RangeError('Invalid environment stabilisation');
+ for(const name of record.kind==='tree'&&form?['height','crownDiameter','trunkDiameter',...(stabilisation==='tripod'?['supportHeight','supportRadius','supportWidth']:[])]:[])if(!(dimensions[name]>0&&Number.isFinite(dimensions[name])))throw new RangeError(`Missing environment dimension ${name}`);
+ validateFurnitureDimensions({kind:record.kind,dimensions});
+ if(record.scale!=null&&!(Number.isFinite(record.scale)&&record.scale>0))throw new RangeError('Invalid environment scale');
+ const bearing=sourceBearing(tags.direction),yaw=record.yaw??(bearing==null?0:-bearing*Math.PI/180);
+ if(!Number.isFinite(yaw))throw new RangeError('Invalid environment yaw');
+ return {...record,profile,version:ENVIRONMENT_VERSION,form,stabilisation,dimensions,dimensionClaims:claims,dimensionsEstimated:Object.keys(dimensions).filter(k=>!claims[k]),yaw,
+  orientationBasis:record.orientationBasis??(bearing==null?'authored default orientation; estimate':'OSM direction clockwise from north; rotationY=-bearing'),
+  warnings,source:record.source??{state:'authored-estimate',observedAt:null,basis:'existing authored/procedural placement'}};
+}
+export function environmentParts(object){
+ const furniture=furnitureParts(object);if(furniture)return furniture;
+ const variant=treeVariantParts(object);if(variant)return variant;
+ const d=object.dimensions,s=object.scale??d.scale??1,parts=[];
+ const box=(role,x,y,z,w,h,depth,solid=false)=>parts.push({role,position:[x*s,(y+h/2)*s,z*s],size:[w*s,h*s,depth*s],solid});
+ if(object.profile==='canopy-proxy'){box('bark',0,0,0,d.trunkDiameter,d.height*3/5.7,d.trunkDiameter,true);box('leaf',0,d.height*2.3/5.7,0,d.crownDiameter,d.height*3.4/5.7,d.crownDiameter);}
+ else if(object.profile==='tree'){
+  const h=d.height,w=d.crownDiameter;box('bark',0,0,0,d.trunkDiameter,h*.64,d.trunkDiameter,true);box('leaf',0,h*.4,0,w*.72,h*.6,w*.8);
+  for(const sign of [-1,1])box('leaf',sign*w*.22,h*.43,0,w*.56,h*.42,w*.7);
+ }else if(object.kind==='shrub'){
+  box('leaf',0,0,0,d.width*.78,d.height*.72,d.depth*.78);box('leaf',0,d.height*.43,0,d.width*.60,d.height*.57,d.depth*.64);
+  for(const side of[-1,1])box('leaf',side*d.width*.31,d.height*.12,side*d.depth*.13,d.width*.38,d.height*.54,d.depth*.58);
+ }else if(object.kind==='rock'){
+  box('stone',0,0,0,d.width,d.height*.42,d.depth,true);box('stone',-d.width*.13,d.height*.42,-d.depth*.06,d.width*.74,d.height*.37,d.depth*.77,true);box('stone',d.width*.09,d.height*.79,-d.depth*.1,d.width*.45,d.height*.21,d.depth*.57,true);
+ }else if(object.profile==='guidepost'){const post=.12,depth=.08;box('metal',0,0,0,post,d.height,post,true);box('sign',0,d.height-.5,-(post+depth)/2,d.width,.34,depth,true);}
+ return parts;
+}
+export function environmentLabel(object){
+ const board=environmentParts(object).find(p=>p.role==='sign'),text=object.tags?.name;if(!board||!text)return null;
+ return {text,width:board.size[0]*.94,height:board.size[1]*.88,position:[board.position[0],board.position[1],board.position[2]-board.size[2]/2-.003],yaw:Math.PI};
+}
+function componentTransform(part){
+ const position=new THREE.Vector3(),rotation=new THREE.Quaternion(),size=new THREE.Vector3();
+ if(part.from){const a=new THREE.Vector3(...part.from),b=new THREE.Vector3(...part.to),delta=b.clone().sub(a);position.copy(a).add(b).multiplyScalar(.5);size.set(part.width,delta.length(),part.width);rotation.setFromUnitVectors(new THREE.Vector3(0,1,0),delta.normalize());}
+ else{position.fromArray(part.position);size.fromArray(part.size);}
+ return {position,rotation,size};
+}
+// Store finished solid dimensions. The shared actor sweep adds body clearance.
+export function environmentColliders(object,{baseElevation=0}={}){
+ const rotation=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),object.yaw),result=[];
+ for(const part of environmentParts(object).filter(p=>p.solid)){
+  const t=componentTransform(part),bounds=new THREE.Box3().setFromPoints(Array.from({length:8},(_,i)=>new THREE.Vector3((i&1?1:-1)*t.size.x/2,(i&2?1:-1)*t.size.y/2,(i&4?1:-1)*t.size.z/2).applyQuaternion(t.rotation).add(t.position)));
+  const center=bounds.getCenter(new THREE.Vector3()),size=bounds.getSize(new THREE.Vector3());center.applyQuaternion(rotation);
+  result.push({x:object.x+center.x,z:object.z+center.z,alongX:Math.cos(object.yaw),alongZ:-Math.sin(object.yaw),halfAlong:size.x/2,halfAcross:size.z/2,
+   minY:baseElevation+bounds.min.y,maxY:baseElevation+bounds.max.y,kind:object.kind,environmentId:object.id,physicalSize:[size.x,size.y,size.z]});
+ }
+ return result;
+}
+export function createEnvironmentKit({materialFor,profiles=ENVIRONMENT_PROFILES,variants=ENVIRONMENT_VARIANTS,furnitureVariants=FURNITURE_VARIANTS}={}){
+ const materials=new Map(),labels=new Map(),unit=new THREE.BoxGeometry(1,1,1);let disposed=false,time='day';
+ const material=role=>{if(!materials.has(role)){const m=materialFor(role);m.userData.worldShared=true;if(m.map)useInstancedSurfaceUV(m,m.map.userData.repeatMetres);if(role==='light')m.emissiveIntensity=time==='night'?2:.15;materials.set(role,m);}return materials.get(role);};
+ function build(entry,records,{heightAt=null}={}){
+  if(disposed)throw new Error('Environment kit disposed');const root=new THREE.Group();root.name='shared-environment';const batches=new Map(),objects=[];
+  for(const row of records){
+   const object=groundFurniture(resolveEnvironmentObject(row,{profiles,variants,furnitureVariants}),heightAt);if(!Number.isFinite(object.y))throw new RangeError('Environment object has no finite ground elevation');const q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),object.yaw);objects.push(object);
+   for(const part of environmentParts(object)){
+    const t=componentTransform(part);t.position.applyQuaternion(q).add(new THREE.Vector3(object.x-entry.originX,object.y,object.z-entry.originZ));t.rotation.premultiply(q);
+    if(!batches.has(part.role))batches.set(part.role,[]);
+    batches.get(part.role).push({matrix:new THREE.Matrix4().compose(t.position,t.rotation,t.size),size:t.size,tint:part.role==='leaf'?object.leafTint??0xffffff:0xffffff,id:object.id});
+   }
+   entry.furniture??=[];entry.furniture.push(...environmentColliders(object,{baseElevation:object.y}));
+   entry.environmentLightEmitters??=[];entry.environmentLightEmitters.push(...furnitureEmitters(object));
+   const labelSpec=object.kind==='guidepost'?environmentLabel(object):null;
+   if(labelSpec){
+    const text=labelSpec.text,key=JSON.stringify([text,labelSpec.width,labelSpec.height,fontStack()]);if(!labels.has(key)){const texture=createSceneSignTexture(text,{width:labelSpec.width,height:labelSpec.height,background:'#e1e6dc',color:'#233d43'});const m=new THREE.MeshBasicMaterial({map:texture});m.userData.worldShared=true;m.userData.sign={...texture.userData.sign};labels.set(key,{texture,material:m});}
+    const label=new THREE.Mesh(new THREE.PlaneGeometry(labelSpec.width,labelSpec.height),labels.get(key).material);label.position.fromArray(labelSpec.position);label.rotation.y=labelSpec.yaw;
+    const group=new THREE.Group();group.position.set(object.x-entry.originX,object.y,object.z-entry.originZ);group.rotation.y=object.yaw;group.add(label);root.add(group);
+   }
+  }
+  const evidence=[];
+  for(const [role,all]of batches)for(const parts of partitionRenderItems(all,p=>[p.matrix.elements[12],p.matrix.elements[13],p.matrix.elements[14]],{trianglesPerItem:12})){
+   const geometry=unit.clone();geometry.setAttribute('instancePartSize',new THREE.InstancedBufferAttribute(new Float32Array(parts.flatMap(p=>p.size.toArray())),3));const mesh=new THREE.InstancedMesh(geometry,material(role),parts.length);mesh.name=`environment-${role}`;parts.forEach((p,i)=>{mesh.setMatrixAt(i,p.matrix);mesh.setColorAt(i,new THREE.Color(p.tint));});mesh.castShadow=mesh.receiveShadow=true;mesh.computeBoundingBox();mesh.computeBoundingSphere();const centre=mesh.boundingBox.getCenter(new THREE.Vector3()),cell=renderCellKey(centre.x,centre.y,centre.z);mesh.userData.environment=true;mesh.userData.renderCell=cell;mesh.userData.instanceOwners=parts.map(p=>p.id);root.add(mesh);evidence.push({role,cell,instances:parts.length,metreUv:!!mesh.material.map,dimensionEntries:geometry.attributes.instancePartSize.count});
+  }
+  entry.group.add(root);return {root,objects,batches:evidence};
+ }
+ return {build,setTime(mode){time=mode;if(materials.has('light'))materials.get('light').emissiveIntensity=mode==='night'?2:.15;},evidence:()=>({version:ENVIRONMENT_VERSION,materials:materials.size,labelTextures:labels.size,disposed,roles:[...materials].map(([role,m])=>({role,metreUv:!!m.map,emissiveIntensity:m.emissiveIntensity,worldShared:m.userData.worldShared}))}),dispose(){for(const m of materials.values())m.dispose();for(const v of labels.values()){v.material.dispose();v.texture.dispose();}materials.clear();labels.clear();unit.dispose();disposed=true;}};
+}

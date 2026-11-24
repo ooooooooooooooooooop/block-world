@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "version": "r26-1",
+  "units": "metres after instance calibration",
+  "authoring": "Original CC0 GLB and OBJ preserved; runtime uses instanced static meshes",
+  "models": [
+    {
+      "id": "window-standard",
+      "url": "/assets/models/city-kit/window-standard.glb",
+      "unitsPerMetre": 1,
+      "sourceUnits": "authoring coordinates; actual facade dimensions set on instances",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "anchor": "bottom-centre",
+      "front": "+Z",
+      "source": "https://kenney.nl/assets/modular-buildings",
+      "author": "Kenney",
+      "packVersion": "2.1",
+      "sourceFile": "window-white.glb",
+      "license": "CC0-1.0",
+      "licenseFile": "License.txt",
+      "sha256": "2bb5161351c1660fc619af68d2ef5db9b2c4296a991ba1d2ef882cd3bda08a62",
+      "adaptation": "Original geometry retained; hierarchy baked once, pivot normalised, physical dimensions and facade orientation authored on instances.",
+      "requiredTextures": 1
+    },
+    {
+      "id": "window-wide",
+      "url": "/assets/models/city-kit/window-wide.glb",
+      "unitsPerMetre": 1,
+      "sourceUnits": "authoring coordinates; actual facade dimensions set on instances",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "anchor": "bottom-centre",
+      "front": "+Z",
+      "source": "https://kenney.nl/assets/modular-buildings",
+      "author": "Kenney",
+      "packVersion": "2.1",
+      "sourceFile": "window-white-wide.glb",
+      "license": "CC0-1.0",
+      "licenseFile": "License.txt",
+      "sha256": "f63dc64f1dfcabaedcc655aaf586ede2bf5e3e1b19d355b20428ef3aefb1c382",
+      "adaptation": "Original geometry retained; hierarchy baked once, pivot normalised, physical dimensions and facade orientation authored on instances.",
+      "requiredTextures": 1
+    },
+    {
+      "id": "window-tall",
+      "url": "/assets/models/city-kit/window-tall.glb",
+      "unitsPerMetre": 1,
+      "sourceUnits": "authoring coordinates; actual facade dimensions set on instances",
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "anchor": "bottom-centre",
+      "front": "+Z",
+      "source": "https://kenney.nl/assets/modular-buildings",
+      "author": "Kenney",
+      "packVersion": "2.1",
+      "sourceFile": "window-white-large.glb",
+      "license": "CC0-1.0",
+      "licenseFile": "License.txt",
+      "sha256": "9a2aeb9bd2e61bb6199bf8419c2a1b40f7c89032f5788bd800e30afdee0d9cfb",
+      "adaptation": "Original geometry retained; hierarchy baked once, pivot normalised, physical dimensions and facade orientation authored on instances.",
+      "requiredTextures": 1
+    }
+  ],
+  "dependencies": [
+    {
+      "path": "Textures/colormap.png",
+      "sha256": "66fd49be148f32e88f6c8cace67120250d1943a7856601158ad0ff24651db0b0"
+    },
+    {
+      "path": "License.txt",
+      "sha256": "84002607f647b608c2861d8413bd9136a36d4063d74bf1af79347e3a012abeb5"
+    }
+  ]
+}

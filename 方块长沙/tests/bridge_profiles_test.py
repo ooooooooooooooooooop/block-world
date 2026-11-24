@@ -1,0 +1,336 @@
+import json
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT/'.python-deps'), str(ROOT/'scripts')]
+from shapely.geometry import LineString
+from bridge_profiles import compile_bridge_profiles, resolved_height
+
+OPTIONS = json.loads((ROOT/'data/road-profiles.json').read_text('utf8'))['bridge']
+
+
+def road(key, nodes, bridge=False, layer=0, kind='footway', width=2):
+    line = LineString([(n[1], n[2]) for n in nodes])
+    return {'id': key, 'sourceNodes': nodes, 'bridge': bridge, 'geometry': line, 'worldLine': line,
+            'width': width, 'renderMargin': width*1.25,
+            'tags': {'highway': kind, 'layer': str(layer)}}
+
+
+class BridgeProfilesTests(unittest.TestCase):
+    def compile(self, roads):
+        return compile_bridge_profiles(roads, lambda x,z: 10, lambda x,z:(x,z), OPTIONS)
+
+    def test_crossing_clearance_covers_full_road_width_and_preserves_bridge_banks(self):
+        upper=road(1, [(1,0,0),(2,100,0)], True, 1)
+        lower=road(2, [(3,50,-20),(4,50,20)], width=8)
+        profiles, nodes, evidence=self.compile([upper, lower])
+        self.assertGreater(profiles[1]['arch'], 1.5)
+        self.assertEqual(nodes[1],10);self.assertEqual(nodes[2],10)
+        self.assertTrue(all(c['passed'] for c in evidence['constraints']))
+        self.assertGreater(len(evidence['constraints']),2)
+        self.assertGreaterEqual(resolved_height(upper,profiles[1],50,nodes)-OPTIONS['deckDepth']-10,OPTIONS['pedestrianClearance'])
+
+    def test_native_join_propagates_into_another_bridge_without_inventing_a_crossing(self):
+        main=road(1,[(1,0,0),(2,50,0),(3,100,0)],True,1)
+        ramp=road(2,[(2,50,0),(4,50,30)],True,1)
+        lower=road(3,[(5,25,-20),(6,25,20)])
+        profiles,nodes,evidence=self.compile([main,ramp,lower])
+        self.assertAlmostEqual(resolved_height(main,profiles[1],50,nodes),resolved_height(ramp,profiles[2],0,nodes))
+        self.assertGreater(nodes[2],11.5)
+        self.assertFalse(any(c['lower']==2 for c in evidence['constraints']))
+
+    def test_shared_ground_landing_and_same_layer_crossings_are_not_underpasses(self):
+        bridge=road(1,[(1,0,0),(2,100,0)],True,1)
+        landing=road(2,[(1,0,0),(3,0,30)])
+        same_layer=road(3,[(4,50,-20),(5,50,20)],False,1)
+        profiles,nodes,evidence=self.compile([bridge,landing,same_layer])
+        self.assertEqual(evidence['constraints'],[])
+        self.assertEqual(profiles[1]['arch'],1.5)
+
+    def test_impossible_near_bank_clearance_remains_explicit_instead_of_a_steep_spike(self):
+        bridge=road(1,[(1,0,0),(2,10,0)],True,1)
+        lower=road(2,[(3,1,-10),(4,1,10)],kind='residential',width=5)
+        profiles,nodes,evidence=self.compile([bridge,lower])
+        self.assertTrue(evidence['unresolved'])
+        self.assertLessEqual(4*(profiles[1]['arch']-1.5)/10,OPTIONS['maximumAddedGrade'])
+
+    def test_upper_bridge_tracks_a_lower_bridge_after_its_clearance_is_repaired(self):
+        lower=road(1,[(1,0,0),(2,200,0)],True,1)
+        ground=road(2,[(3,100,-30),(4,100,30)],kind='residential')
+        upper=road(3,[(5,-100,-200),(6,300,200)],True,2)
+        profiles,nodes,evidence=self.compile([lower,ground,upper])
+        self.assertFalse(evidence['unresolved'])
+        self.assertGreater(profiles[3]['arch'],profiles[1]['arch'])
+        self.assertTrue(any(c['clearance']==OPTIONS['roadClearance'] for c in evidence['constraints']))
+        self.assertTrue(any(c['upper']==3 and c['lower']==1 for c in evidence['constraints']))
+
+    def test_invalid_numeric_contract_fails_before_production(self):
+        with self.assertRaisesRegex(ValueError,'sampleMetres'):
+            compile_bridge_profiles([],lambda x,z:10,lambda x,z:(x,z),{**OPTIONS,'sampleMetres':0})
+
+    def test_split_bridge_junction_is_not_a_ground_bank_and_propagates_bounded_lift(self):
+        spans=[road(1,[(1,0,0),(2,80,0)],True,1),road(2,[(2,80,0),(3,90,0)],True,1),road(3,[(3,90,0),(4,200,0)],True,1)]
+        ground=[road(4,[(1,0,0),(5,-10,0)]),road(5,[(4,200,0),(6,210,0)])]
+        lower=road(6,[(7,85,-20),(8,85,20)],kind='residential',width=5)
+        p,n,e=self.compile(spans+ground+[lower])
+        self.assertFalse(e['unresolved'])
+        self.assertEqual(n[1],10);self.assertEqual(n[4],10)
+        self.assertGreater(n[2],10);self.assertGreater(n[3],10)
+        self.assertTrue(any(not c['priorPassed'] and c['passed'] for c in e['constraints']))
+        for r in spans:
+            profile=p[r['id']]
+            for i,node in enumerate(r['sourceNodes']):
+                self.assertAlmostEqual(resolved_height(r,profile,profile['cumulative'][i],n),n[node[0]])
+            knots=profile.get('networkCorrection',[])
+            for a,b in zip(knots,knots[1:]):
+                self.assertLessEqual(abs(a[1]-b[1]),OPTIONS['maximumAddedGrade']*(b[0]-a[0])+1e-6)
+
+    def test_network_rejects_impossible_bank_without_changing_ground_or_previous_passes(self):
+        spans=[road(1,[(1,0,0),(2,4,0)],True,1),road(2,[(2,4,0),(3,8,0)],True,1)]
+        ground=[road(3,[(1,0,0),(4,-10,0)]),road(4,[(3,8,0),(5,18,0)])]
+        lower=road(5,[(6,4,-20),(7,4,20)],kind='residential',width=5)
+        p,n,e=self.compile(spans+ground+[lower])
+        self.assertTrue(e['unresolved'])
+        self.assertTrue(all(not t['accepted'] for t in e['network']['attempts']))
+        self.assertFalse(e['network']['changed']);self.assertEqual(n[1],10);self.assertEqual(n[3],10)
+
+    def test_unanchored_bridge_component_stays_explicit_instead_of_floating(self):
+        a=road(1,[(1,0,0),(2,4,0)],True,1);b=road(2,[(2,4,0),(3,8,0)],True,1)
+        lower=road(3,[(6,4,-20),(7,4,20)],kind='residential',width=5)
+        p,n,e=self.compile([a,b,lower])
+        self.assertTrue(e['unresolved']);self.assertFalse(e['network']['changed'])
+
+    def test_network_does_not_join_different_native_ids_at_identical_coordinates(self):
+        a=road(1,[(1,0,0),(2,4,0)],True,1);b=road(2,[(9,4,0),(3,8,0)],True,1)
+        lower=road(3,[(6,4,-20),(7,4,20)],kind='residential',width=5)
+        ground=road(4,[(1,0,0),(4,-20,0)])
+        p,n,e=self.compile([a,b,lower,ground])
+        self.assertFalse(e['network']['changed'])
+
+    def test_lifting_a_lower_bridge_cannot_destroy_a_previously_clear_upper_crossing(self):
+        spans=[road(1,[(1,0,0),(2,80,0)],True,1),road(2,[(2,80,0),(3,90,0)],True,1),road(3,[(3,90,0),(4,200,0)],True,1)]
+        banks=[road(4,[(1,0,0),(5,-10,0)]),road(5,[(4,200,0),(6,210,0)])]
+        ground=road(6,[(7,85,-30),(8,85,30)],kind='residential',width=5)
+        upper=road(7,[(9,85,-2),(10,85,2)],True,2)
+        height=lambda x,z:15 if abs(z)<=2.001 and abs(z)>.001 else 10
+        p,n,e=compile_bridge_profiles(spans+banks+[ground,upper],height,lambda x,z:(x,z),OPTIONS)
+        valid=[c for c in e['constraints'] if c['priorPassed']]
+        self.assertTrue(valid)
+        self.assertTrue(all(c['passed'] for c in valid))
+        self.assertTrue(any(not t['accepted'] for t in e['network']['attempts']))
+        self.assertTrue(e['unresolved'],'Impossible bank remains explicit rather than bypassing the upper deck')
+
+    def test_vehicle_structural_owner_is_kept_without_creating_pedestrian_permission(self):
+        owner=road(1,[(1,0,0),(2,100,0),(3,200,0)],True,1,kind='trunk')
+        connector=road(2,[(4,100,-30),(2,100,0)],True,1)
+        _,filtered,_=self.compile([connector])
+        p,n,e=self.compile([owner,connector])
+        self.assertGreater(n[2],filtered[2])
+        self.assertEqual(owner['tags']['highway'],'trunk')
+        self.assertAlmostEqual(resolved_height(connector,p[2],p[2]['length'],n),n[2])
+
+    def test_covered_connector_is_not_a_terrain_anchor_and_uses_one_profile(self):
+        spans=[road(1,[(1,0,0),(2,80,0)],True,1),road(2,[(2,80,0),(3,90,0)],True,1),road(3,[(3,90,0),(4,200,0)],True,1)]
+        banks=[road(4,[(1,0,0),(5,-10,0)]),road(5,[(4,200,0),(6,210,0)])]
+        covered=road(6,[(2,80,0),(7,80,60)],False,-1);covered['tags']['tunnel']='yes'
+        bank=road(7,[(7,80,60),(8,80,70)])
+        lower=road(8,[(9,85,-20),(10,85,20)])
+        p,n,e=self.compile(spans+banks+[covered,bank,lower])
+        self.assertFalse(e['unresolved']);self.assertGreater(n[2],10);self.assertEqual(n[7],10)
+        self.assertGreater(resolved_height(covered,p[6],0,n),10)
+        self.assertGreater(resolved_height(covered,p[6],20,n),10)
+
+    def test_short_same_deck_tail_uses_the_long_public_deck_and_preserves_native_end(self):
+        parent=road(1,[(1,80,0),(2,280,0)],True,1)
+        member=road(2,[(3,80,-30),(1,80,0),(4,100,2)],True,1)
+        host=road(3,[(5,0,2),(4,100,2),(6,300,2)],True,1,kind='trunk')
+        bank=road(4,[(2,280,0),(6,300,2)])
+        p,n,e=compile_bridge_profiles([parent,member,host,bank],lambda x,z:8 if z==2 else 10,lambda x,z:(x,z),OPTIONS)
+        self.assertEqual(len(e['deckLinks']['applied']),1)
+        for d in [30,35,40,45,p[2]['length']]:
+            q=member['worldLine'].interpolate(d);s=parent['worldLine'].project(q)
+            self.assertAlmostEqual(resolved_height(member,p[2],d,n),resolved_height(parent,p[1],s,n),delta=.02)
+        self.assertAlmostEqual(n[4],resolved_height(member,p[2],p[2]['length'],n))
+
+    def test_complete_deck_binding_never_pulls_an_isolated_notch_into_vehicle_owner(self):
+        parent=road(1,[(1,80,0),(2,480,0)],True,1)
+        member=road(2,[(3,80,-30),(1,80,0),(4,100,2)],True,1)
+        host=road(3,[(5,0,2),(4,100,2),(6,300,2)],True,1,kind='trunk')
+        banks=[road(4,[(2,480,0),(7,510,0)]),road(5,[(5,0,2),(8,-20,2)]),road(6,[(6,300,2),(9,320,2)])]
+        height=lambda x,z:15 if z==2 else 10
+        p,n,e=compile_bridge_profiles([parent,member,host]+banks,height,lambda x,z:(x,z),OPTIONS)
+        self.assertEqual(len(e['deckLinks']['applied']),1)
+        self.assertGreater(n[4],10,'A signed fit reconciles both decks instead of copying the low side-lane point')
+        for k,r in [(1,parent),(2,member),(3,host)]:
+            knots=p[k].get('networkCorrection',[])
+            for a,b in zip(knots,knots[1:]):
+                ya=resolved_height(r,p[k],a[0],n);yb=resolved_height(r,p[k],b[0],n)
+                self.assertLessEqual(abs(ya-yb),OPTIONS['maximumAddedGrade']*(b[0]-a[0])+1e-5)
+            for d,node in zip(p[k]['cumulative'],r['sourceNodes']):
+                self.assertAlmostEqual(resolved_height(r,p[k],d,n),n[node[0]],places=5)
+        self.assertEqual(n[5],15);self.assertEqual(n[6],15);self.assertEqual(n[2],10)
+        for step in range(41):
+            d=30+step*.5
+            q=member['worldLine'].interpolate(d)
+            s=host['worldLine'].project(q)
+            self.assertAlmostEqual(resolved_height(member,p[2],d,n),
+                                   resolved_height(host,p[3],s,n),delta=.01)
+        json.dumps(e)  # Solver scalars must remain a publishable JSON contract.
+
+    def test_complete_deck_binding_rejects_a_nearby_unjoined_owner(self):
+        parent=road(1,[(1,80,0),(2,280,0)],True,1)
+        member=road(2,[(3,80,-30),(1,80,0),(4,100,2)],True,1)
+        host=road(3,[(99,0,2),(98,300,2)],True,1,kind='trunk')
+        _,_,e=self.compile([parent,member,host])
+        self.assertFalse(e['deckLinks']['applied'])
+
+    def test_infeasible_shared_deck_keeps_fixed_banks_and_rolls_back_all_fields(self):
+        from unittest.mock import patch
+        parent=road(1,[(1,80,0),(2,280,0)],True,1)
+        member=road(2,[(3,80,-30),(1,80,0),(4,100,2)],True,1)
+        host=road(3,[(5,0,2),(4,100,2),(6,300,2)],True,1,kind='trunk')
+        banks=[road(4,[(2,280,0),(7,310,0)]),road(5,[(5,0,2),(8,-20,2)]),road(6,[(6,300,2),(9,320,2)])]
+        height=lambda x,z:15 if z==2 else 10
+        def compile():return compile_bridge_profiles([parent,member,host]+banks,height,lambda x,z:(x,z),OPTIONS)
+        with patch('bridge_profiles.discover_deck_assemblies',return_value=[]):
+            before,original,_=compile()
+        after,n,e=compile()
+        self.assertFalse(e['deckLinks']['applied']);self.assertTrue(e['deckLinks']['rejected'])
+        self.assertEqual(n,original)
+        for k in before:self.assertEqual(before[k].get('networkCorrection'),after[k].get('networkCorrection'))
+
+    def test_unjoined_nearby_bridge_does_not_become_a_deck_binding(self):
+        parent=road(1,[(1,80,0),(2,280,0)],True,1)
+        member=road(2,[(3,80,-30),(99,80,0),(4,100,2)],True,1)
+        host=road(3,[(4,100,2),(5,300,2)],True,1,kind='trunk')
+        _,_,e=self.compile([parent,member,host])
+        self.assertFalse(e['deckLinks']['applied'])
+
+    def test_source_bound_side_path_shares_the_owner_only_over_its_real_overlap(self):
+        host=road(1,[(1,-50,0),(12,180,0),(2,200,0)],True,2,kind='primary',width=6)
+        approach=road(2,[(3,-75,20),(4,-40,4),(5,100,4)],True,1,kind='cycleway',width=2.5)
+        tail=road(3,[(5,100,4),(6,180,4)],True,1,kind='cycleway',width=2.5)
+        anchors=[road(4,[(1,-50,0),(7,-60,0)]),road(5,[(2,200,0),(8,210,0)]),road(6,[(3,-75,20),(9,-85,20)])]
+        binding={'id':'documented-side','host':1,'members':[2,3],'side':'right',
+                 'maxDistanceMetres':6.5,'minimumOverlapMetres':10,
+                 'evidence':['https://example.org/documented-side'],
+                 'verticalOffsetMetres':.14,
+                 'graphJoins':[{'member':3,'memberNode':6,'hostNode':12}]}
+        p,n,e=compile_bridge_profiles([host,approach,tail]+anchors,lambda x,z:10,lambda x,z:(x,z),OPTIONS,[binding])
+        self.assertTrue(any(a.get('sourceBinding',{}).get('id')=='documented-side' for a in e['deckLinks']['applied']),e['deckLinks'])
+        self.assertEqual(n[3],10,'The mapped ground end must remain a ground anchor')
+        self.assertAlmostEqual(n[6]-n[12],.14,delta=.015,msg='The path base includes the owner sidewalk rise')
+        for member,distance in [(approach,90),(tail,45)]:
+            q=member['worldLine'].interpolate(distance);owner=host['worldLine'].project(q)
+            self.assertAlmostEqual(resolved_height(member,p[member['id']],distance,n)-resolved_height(host,p[1],owner,n),.14,delta=.02)
+
+    def test_estimated_height_control_is_applied_only_to_an_accepted_shared_span(self):
+        host=road(1,[(1,0,0),(2,160,0)],True,2,kind='primary')
+        member=road(2,[(3,160,6),(4,0,6)],True,2,kind='primary')
+        host['tags']['name']=member['tags']['name']='Shared bridge'
+        banks=[road(3,[(1,0,0),(5,-10,0)]),road(4,[(2,160,0),(6,170,0)]),
+               road(5,[(3,160,6),(7,170,6)]),road(6,[(4,0,6),(8,-10,6)])]
+        under=road(7,[(9,80,-10),(10,80,15)])
+        control={'ground':[80,-8],'deck':[80,0],'minimumRiseMetres':3.2,'maximumRiseMetres':4,
+                 'basis':'Four levels shown in fixture reference'}
+        binding={'id':'same-bridge','host':1,'members':[2],'memberKind':'parallel-carriageway','side':'right',
+                 'maxDistanceMetres':8,'minimumOverlapMetres':80,'ownerEndMarginMetres':12,
+                 'evidence':['https://example.org/bridge'],'heightControls':[control]}
+        independent=[road(20,[(20,80,1000),(21,480,1000)],True,1),
+                     road(21,[(22,80,970),(20,80,1000),(23,100,1002)],True,1),
+                     road(22,[(24,0,1002),(23,100,1002),(25,300,1002)],True,1,kind='trunk'),
+                     road(23,[(21,480,1000),(26,510,1000)]),
+                     road(24,[(24,0,1002),(27,-20,1002)]),
+                     road(25,[(25,300,1002),(28,320,1002)])]
+        roads=[host,member,under]+banks+independent
+        ground=lambda x,z:15 if z==1002 else 10
+        baseline,old_nodes,old_evidence=compile_bridge_profiles(roads,ground,lambda x,z:(x,z),OPTIONS)
+        self.assertEqual(len(old_evidence['deckLinks']['applied']),1)
+        def compile(control):
+            return compile_bridge_profiles(roads,ground,lambda x,z:(x,z),OPTIONS,
+                                           [{**binding,'heightControls':[control]}])
+        p,n,e=compile(control)
+        self.assertEqual(e['deckLinks']['applied'][-1]['heightControls'][0]['groundReference']['y'],10)
+        self.assertEqual(e['deckLinks']['applied'][0],old_evidence['deckLinks']['applied'][0])
+        self.assertEqual(e['deckLinks']['heightControlledWays'],['way/1','way/2'])
+        for r in independent:
+            self.assertEqual(p[r['id']],baseline[r['id']])
+            for node,*_ in r['sourceNodes']:
+                self.assertEqual(n.get(node),old_nodes.get(node))
+        self.assertAlmostEqual(resolved_height(host,p[1],80,n),13.6,delta=.02)
+        self.assertAlmostEqual(resolved_height(member,p[2],80,n),13.6,delta=.02)
+        self.assertAlmostEqual(resolved_height(host,p[1],40,n),11.8,delta=.02)
+        self.assertEqual([n[k] for k in (1,2,3,4)],[10]*4)
+        self.assertTrue(all(c['passed'] for c in e['constraints']))
+        _,_,failed=compile({**control,'minimumRiseMetres':1,'maximumRiseMetres':2})
+        self.assertEqual(failed['deckLinks']['applied'],old_evidence['deckLinks']['applied'])
+        self.assertTrue(all(c['passed'] for c in failed['constraints']))
+        with self.assertRaisesRegex(ValueError,'outside its shared section'):
+            compile({**control,'ground':[1,-8],'deck':[1,0]})
+
+    def test_declared_side_path_requires_identity_side_and_source_evidence(self):
+        from bridge_deck_links import declared_deck_assemblies
+        host=road(1,[(1,0,0),(2,120,0)],True,2,kind='primary',width=6)
+        member=road(2,[(3,0,4),(4,100,4)],True,1,kind='cycleway',width=2.5)
+        disconnected=road(3,[(5,100,4),(6,110,4)],True,1,kind='cycleway',width=2.5)
+        roads={r['id']:r for r in [host,member,disconnected]};p,_,_=self.compile(list(roads.values()))
+        binding={'id':'side','host':1,'members':[2],'side':'right','maxDistanceMetres':6.5,'minimumOverlapMetres':10,'evidence':['https://example.org/side']}
+        self.assertEqual(len(declared_deck_assemblies(roads,p,[binding])),1)
+        with self.assertRaisesRegex(ValueError,'same-side overlap'):declared_deck_assemblies(roads,p,[{**binding,'side':'left'}])
+        with self.assertRaisesRegex(ValueError,'not source-connected'):declared_deck_assemblies(roads,p,[{**binding,'members':[2,3]}])
+        with self.assertRaisesRegex(ValueError,'Invalid source-backed'):declared_deck_assemblies(roads,p,[{**binding,'evidence':[]}])
+        with self.assertRaisesRegex(ValueError,'Unvalidated bridge clearance model'):declared_deck_assemblies(roads,p,[{**binding,'clearanceModel':'bounded-local'}])
+
+    def test_unbound_stair_anchor_remains_fixed_until_the_whole_route_is_checked(self):
+        spans=[road(1,[(1,0,0),(2,80,0)],True,1),road(2,[(2,80,0),(3,160,0)],True,1)]
+        banks=[road(3,[(1,0,0),(4,-10,0)]),road(4,[(3,160,0),(5,170,0)])]
+        stairs=road(5,[(2,80,0),(6,80,20)],kind='steps')
+        without=self.compile(spans+banks)[2]['network']['fixedGroundJoins']
+        with_stairs=self.compile(spans+banks+[stairs])[2]['network']['fixedGroundJoins']
+        self.assertEqual(with_stairs,without+1)
+
+    def test_steps_do_not_pin_a_bridge_top_to_terrain_and_keep_the_real_ground_end(self):
+        host=road(1,[(1,-50,0),(2,200,0)],True,2,kind='primary',width=6)
+        member=road(2,[(3,-75,20),(4,50,4),(5,180,4)],True,1,kind='cycleway',width=2.5)
+        stairs=road(3,[(4,50,4),(10,50,30)],kind='steps')
+        anchors=[road(4,[(1,-50,0),(7,-60,0)]),road(5,[(2,200,0),(8,210,0)]),
+                 road(6,[(3,-75,20),(9,-85,20)]),road(7,[(10,50,30),(11,50,40)])]
+        underpass=road(8,[(12,50,-10),(13,50,10)],kind='residential',width=5)
+        binding={'id':'stair-top','host':1,'members':[2],'side':'right',
+                 'maxDistanceMetres':6.5,'minimumOverlapMetres':10,'evidence':['https://example.org/stair-top']}
+        height=lambda x,z:15 if z==0 and x in (-60,-50,200,210) else 10
+        p,n,e=compile_bridge_profiles([host,member,stairs,underpass]+anchors,height,lambda x,z:(x,z),OPTIONS,[binding])
+        self.assertTrue(any(a.get('sourceBinding',{}).get('id')=='stair-top' for a in e['deckLinks']['applied']),e['deckLinks'])
+        self.assertGreater(n[4],14)
+        self.assertAlmostEqual(resolved_height(stairs,p[3],0,n),n[4])
+        self.assertAlmostEqual(resolved_height(stairs,p[3],p[3]['length'],n),10)
+
+    def test_declared_carriageways_need_matching_bridge_identity_and_exclude_end_banks(self):
+        from bridge_deck_links import declared_deck_assemblies
+        host=road(1,[(1,0,0),(2,150,0)],True,2,kind='primary',width=6)
+        member=road(2,[(3,150,-6),(4,0,-6)],True,2,kind='primary',width=6)
+        host['tags']['name']=member['tags']['name']='Same Bridge'
+        roads={1:host,2:member};p,_,_=self.compile([host,member])
+        binding={'id':'both-carriageways','host':1,'members':[2],'side':'left','memberKind':'parallel-carriageway',
+                 'maxDistanceMetres':9,'minimumOverlapMetres':20,'ownerEndMarginMetres':20,'evidence':['https://example.org/bridge']}
+        result=declared_deck_assemblies(roads,p,[binding]);self.assertEqual(len(result),1)
+        for _,s,_,t in result[0]['ties']:
+            self.assertGreaterEqual(t,20);self.assertLessEqual(t,130)
+        member['tags']['name']='Different Bridge'
+        with self.assertRaisesRegex(ValueError,'matching bridge identity'):declared_deck_assemblies(roads,p,[binding])
+
+    def test_finished_sidewalk_role_tracks_the_shared_kerb_and_explicit_source_override(self):
+        from bridge_deck_links import resolve_declared_deck_offsets
+        host=road(1,[(1,0,0),(2,100,0)],True,2,kind='primary')
+        declaration={'id':'side','host':1,'side':'right','verticalOffsetRole':'owner-sidewalk-rise'}
+        resolve=lambda rise:resolve_declared_deck_offsets([declaration],{1:host},{'kerbRise':rise})[0]['verticalOffsetMetres']
+        self.assertEqual(resolve(.14),.14);self.assertEqual(resolve(.19),.19)
+        self.assertNotIn('verticalOffsetMetres',declaration)
+        host['tags']['sidewalk:right:kerb']='flush';self.assertEqual(resolve(.19),0)
+        host['tags']['sidewalk:right:kerb']='lowered';self.assertEqual(resolve(.19),.03)
+        with self.assertRaisesRegex(ValueError,'height role'):resolve_declared_deck_offsets([{**declaration,'verticalOffsetMetres':.14}],{1:host},{'kerbRise':.14})
+
+if __name__=='__main__':
+    unittest.main()

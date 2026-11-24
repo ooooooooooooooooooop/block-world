@@ -1,0 +1,138 @@
+{
+  "amap": {
+    "id": "B0IAFC8XTG",
+    "name": "梅溪海洋公园",
+    "source": "https://www.amap.com/place/B0IAFC8XTG",
+    "coordinateSystem": "GCJ02",
+    "gcj": [
+      112.860008,
+      28.198953
+    ],
+    "wgs84Approx": [
+      112.85458118279483,
+      28.2024567120925
+    ],
+    "worldApprox": [
+      -14250.550834560896,
+      -273.17429823613935
+    ],
+    "coordinateMethod": "wandergis/coordtransform MIT gcj02towgs84; approximate point, not an entrance or surveyed building boundary"
+  },
+  "adjacentHost": {
+    "id": "1089577501",
+    "name": null,
+    "height": 6,
+    "heightSource": "default-estimate",
+    "heightProvenance": {
+      "schemaVersion": 1,
+      "source": "OpenStreetMap",
+      "sourceType": "way",
+      "sourceId": "1089577501",
+      "rawHeightTag": null,
+      "rawBuildingLevelsTag": null,
+      "normalizedHeightMeters": null,
+      "adoptedHeightMeters": 6,
+      "method": "default-estimate",
+      "independentMeasurement": false,
+      "evidenceNote": "OSM tags are source claims and are not independent field measurements.",
+      "reviewRequired": true,
+      "reviewReasons": [
+        "no-valid-height-or-levels"
+      ]
+    },
+    "polygon": [
+      [
+        -13983.92,
+        -127.5
+      ],
+      [
+        -14009.53,
+        -256.25
+      ],
+      [
+        -14018.33,
+        -327.04
+      ],
+      [
+        -14021.82,
+        -344.37
+      ],
+      [
+        -14034.24,
+        -367.92
+      ],
+      [
+        -14076.68,
+        -399.25
+      ],
+      [
+        -14108.52,
+        -409.08
+      ],
+      [
+        -14146.44,
+        -410.63
+      ],
+      [
+        -14262.01,
+        -391.1
+      ],
+      [
+        -14245.97,
+        -322.38
+      ],
+      [
+        -14232.38,
+        -324.06
+      ],
+      [
+        -14224.15,
+        -292.35
+      ],
+      [
+        -14168.46,
+        -301.35
+      ],
+      [
+        -14090.96,
+        -248.33
+      ],
+      [
+        -14059.18,
+        -111.48
+      ],
+      [
+        -13983.92,
+        -127.5
+      ]
+    ],
+    "assetSource": {
+      "schemaVersion": 1,
+      "key": "way/1089577501",
+      "tags": {
+        "building": "yes"
+      },
+      "independentMeasurement": false
+    },
+    "baseDatum": {
+      "x": -14122.97,
+      "z": -261.06,
+      "elevation": 42.572087,
+      "basis": "source-footprint-centre; shared triangulated terrain; not survey",
+      "reference": "ungraded-source-DEM; estimate, not survey"
+    }
+  },
+  "nativeNode": [
+    7345787236,
+    -14338.69,
+    55.55,
+    -471.88
+  ],
+  "urbanBoundarySha256": "0d9da884d970016739b07420d2cda20345bf98f58453608e9902c36005d9c0eb",
+  "scopeHistory": [
+    {
+      "round": "R146",
+      "priorUrbanBoundarySha256": "e46060398bdd2163ea2e86be7e5c2a036af99ec4aeed3037ec4761291ba31db5"
+    }
+  ]
+}

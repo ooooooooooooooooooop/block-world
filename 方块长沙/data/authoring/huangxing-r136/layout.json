@@ -1,0 +1,130 @@
+{
+  "id": "huangxing-central-square",
+  "name": "黄兴路步行街中心广场",
+  "poiId": "scene:amap:B0FFHJ43SA",
+  "objectId": "amap:B0FFHJ43SA",
+  "source": "https://icms.icswb.com/h/106002/20260717/987445.html",
+  "photo": "https://commons.wikimedia.org/wiki/File:黄兴路步行街_人民西路_交汇.jpg",
+  "registration": {
+    "gcj02": [
+      112.976424,
+      28.188459
+    ],
+    "basis": "Amap centre-square at Renmin West Road, kept distinct from unlocated whole-street PRD POI and north Huangxing statue node12800637868"
+  },
+  "buildings": [
+    {
+      "key": "way/1527815407",
+      "name": "E区",
+      "heightEstimated": 14.5,
+      "levelsVisual": 4
+    },
+    {
+      "key": "relation/20954651",
+      "name": "D区",
+      "heightEstimated": 14.5,
+      "levelsVisual": 4
+    },
+    {
+      "key": "relation/20954650",
+      "name": "C区",
+      "heightEstimated": 14,
+      "levelsVisual": 4
+    }
+  ],
+  "retailBoundary": "relation/17922566",
+  "lowerRoadIds": [
+    "389383155",
+    "184960664"
+  ],
+  "minimumRoadHeadroomEstimated": 4.5,
+  "slabThickness": 0.35,
+  "dome": {
+    "centre": [
+      -2892.2,
+      966.1
+    ],
+    "radius": 15.25,
+    "eaveAboveFloor": 14.8,
+    "riseEstimated": 4.4,
+    "basis": "Source circular outline + 2021 daytime umbrella roof, 2026 wraparound media bands; not surveyed"
+  },
+  "publicPath": [
+    [
+      -2856,
+      778
+    ],
+    [
+      -2857,
+      835
+    ],
+    [
+      -2854,
+      877
+    ],
+    [
+      -2853,
+      912
+    ],
+    [
+      -2857,
+      949
+    ],
+    [
+      -2860,
+      1000
+    ],
+    [
+      -2861,
+      1058
+    ],
+    [
+      -2864,
+      1120
+    ],
+    [
+      -2865,
+      1159
+    ]
+  ],
+  "centralLoop": [
+    [
+      -2854,
+      877
+    ],
+    [
+      -2838,
+      884
+    ],
+    [
+      -2831,
+      905
+    ],
+    [
+      -2830,
+      931
+    ],
+    [
+      -2840,
+      941
+    ],
+    [
+      -2857,
+      949
+    ],
+    [
+      -2853,
+      912
+    ],
+    [
+      -2854,
+      877
+    ]
+  ],
+  "estimates": [
+    "Facade heights, colour, window rhythms, parapets and media-panel content are photo estimates; no invented shops or current commercial advertising",
+    "Public corridor follows visible street and source boundaries; full retail landuse is not treated as public ground",
+    "Deck level derives from retained lower-road claim and explicit clearance; not survey",
+    "Station doorway/paid interiors and whole838m walking street remain separate production items"
+  ]
+}

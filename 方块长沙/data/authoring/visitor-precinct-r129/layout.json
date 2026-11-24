@@ -1,0 +1,165 @@
+{
+  "source": "https://enghunan.gov.cn/hneng/Tourism/TourHunan/Changsha_55545/TouristAttractions/201507/t20150723_1805303.html",
+  "photo": "https://commons.wikimedia.org/wiki/File:Shanmen_of_Kaifu_Temple_in_Changsha,_picture1.jpg",
+  "id": "kaifu-temple",
+  "name": "开福寺",
+  "parent": "way/448727040",
+  "poiId": "cs-prd-ea5ea0dc05",
+  "palette": {
+    "roof": 6321755,
+    "wood": 9256498,
+    "wall": 13020796,
+    "stone": 13026487,
+    "dark": 3353639,
+    "gold": 13081413,
+    "ochreRoof": 12224059,
+    "gateWall": 12353645
+  },
+  "halls": [
+    {
+      "key": "way/448727038",
+      "name": "三圣殿",
+      "eaves": [
+        [
+          5.9,
+          10.4,
+          0
+        ]
+      ],
+      "roof": "ochreRoof",
+      "photo": "https://commons.wikimedia.org/wiki/File:Hall_of_Three_Sages,_Kaifu_Temple,_picture2.jpg"
+    },
+    {
+      "key": "way/448802432",
+      "name": "大雄宝殿",
+      "eaves": [
+        [
+          6.4,
+          8.5,
+          0
+        ],
+        [
+          10.2,
+          14.5,
+          2.1
+        ]
+      ],
+      "roof": "roof"
+    },
+    {
+      "key": "way/448802444",
+      "name": "毗卢殿",
+      "eaves": [
+        [
+          5.8,
+          10.7,
+          0
+        ]
+      ],
+      "roof": "roof",
+      "photo": "https://commons.wikimedia.org/wiki/File:Pilu_Hall,_Kaifu_Temple.jpg"
+    },
+    {
+      "key": "way/448727032",
+      "name": "钟楼",
+      "eaves": [
+        [
+          3.7,
+          5.4,
+          0
+        ],
+        [
+          6.6,
+          9.4,
+          1
+        ]
+      ],
+      "roof": "ochreRoof"
+    },
+    {
+      "key": "way/448727041",
+      "name": "鼓楼",
+      "eaves": [
+        [
+          3.7,
+          5.4,
+          0
+        ],
+        [
+          6.6,
+          9.4,
+          1
+        ]
+      ],
+      "roof": "ochreRoof"
+    },
+    {
+      "key": "way/1561499874",
+      "name": "山门西侧廊房",
+      "eaves": [
+        [
+          3.3,
+          4.8,
+          0
+        ]
+      ],
+      "roof": "ochreRoof",
+      "forecourt": true
+    },
+    {
+      "key": "way/1561499875",
+      "name": "山门东侧廊房",
+      "eaves": [
+        [
+          3.3,
+          4.8,
+          0
+        ]
+      ],
+      "roof": "ochreRoof",
+      "forecourt": true
+    }
+  ],
+  "visitorPaths": [
+    "way/448802431",
+    "way/448802433",
+    "way/448802434",
+    "way/448802435",
+    "way/448802436",
+    "way/448802437",
+    "way/448802438",
+    "way/448802440",
+    "way/448802441",
+    "way/448802442"
+  ],
+  "gate": {
+    "point": [
+      -2705.52,
+      -3001.1
+    ],
+    "width": 18,
+    "depth": 0.75,
+    "height": 8.4,
+    "openingCentres": [
+      -5.6,
+      0,
+      5.6
+    ],
+    "openingWidths": [
+      3.0,
+      3.6,
+      3.0
+    ],
+    "springHeights": [
+      2.1,
+      2.3,
+      2.1
+    ]
+  },
+  "estimates": [
+    "Gate dimensions/proportions and exterior heights inferred from dated photos; not survey",
+    "Public visitor admission is an authored game decision on source foot=private routes; original source tags retained",
+    "Public paving widths and continuous finish levels estimated, no inferred private shrine interior"
+  ],
+  "reuseDecision": "Reuse existing compound compiler, source shells/columns, metre roofs, grading, circulation, entrances, scene identity and photography. No verifiable ready-to-use complete Kaifu game model found in bounded public search; source reconstruction is cheaper than waiting for an unrelated model."
+}

@@ -1,8 +1,11 @@
 node_modules/
 dist/
+.vite/
 artifacts/
 __pycache__/
 .python-deps/
+*.log
+.lan-*
 
 # Raw large geographic datasets (>50MB)
 data/raw/*.pbf

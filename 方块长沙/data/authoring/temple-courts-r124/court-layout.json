@@ -1,0 +1,94 @@
+{
+  "source": "Retained source footprints and DEM; attributed as-built images. Coordinates and local finish levels are reconstruction estimates.",
+  "sites": [
+    {
+      "id": "lushan-courts",
+      "name": "麓山寺前坪",
+      "parent": "way/532664601",
+      "poiId": "cs-prd-7b295601e3",
+      "peer": "way/1545897805",
+      "court": [
+        -16,
+        13.2,
+        16,
+        23.8
+      ],
+      "photo": "https://commons.wikimedia.org/wiki/File:Lushan_Temple_20230904.jpg",
+      "source": "https://whhlyt.hunan.gov.cn/ggwh/201408/t20140804_5430589.html",
+      "frame": {
+        "centre": [
+          -6970.515000000001,
+          1809.3049999999998
+        ],
+        "u": [
+          0.23940488750067274,
+          -0.9709198215304858
+        ],
+        "v": [
+          0.9709198215304858,
+          0.23940488750067274
+        ],
+        "halfU": 14.287750187397478,
+        "halfV": 10.871708448193203,
+        "sourceCornerDeviationMeters": 0.004655095034877377
+      },
+      "peerY": 168.89976093749996,
+      "frontSide": "south",
+      "estimated": [
+        "court extent within source site",
+        "entry alignment and width",
+        "local finished levels",
+        "anonymous main hall correspondence"
+      ],
+      "riserCountEstimated": 7,
+      "peerRun": 3.6
+    },
+    {
+      "id": "yunlu-courts",
+      "name": "云麓宫前坪",
+      "parent": "way/532664606",
+      "poiId": "cs-prd-d54d76d804",
+      "peer": "way/1545897817",
+      "court": [
+        -12,
+        8.5,
+        12,
+        24
+      ],
+      "photo": "https://commons.wikimedia.org/wiki/File:Yunlu_Palace2.jpg",
+      "source": "https://hn.rednet.cn/c/2015/08/09/3759184.htm",
+      "frame": {
+        "centre": [
+          -7049.858488778508,
+          2097.9894043068725
+        ],
+        "u": [
+          0.9303320716692242,
+          -0.36671819756271934
+        ],
+        "v": [
+          0.36671819756271934,
+          0.9303320716692242
+        ],
+        "halfU": 8.126130690557147,
+        "halfV": 4.386171150486689,
+        "sourceCornerDeviationMeters": 0.007078538205447778
+      },
+      "peerY": 240.75631406250002,
+      "frontSide": "south",
+      "estimated": [
+        "court extent within source site",
+        "entry alignment and width",
+        "local finished levels",
+        "anonymous main hall correspondence"
+      ],
+      "riserCountEstimated": 8,
+      "peerRun": 5.2
+    }
+  ],
+  "profile": {
+    "riserMetresEstimated": 0.16,
+    "courtWidth": 2,
+    "peerWidth": 1.5
+  }
+}

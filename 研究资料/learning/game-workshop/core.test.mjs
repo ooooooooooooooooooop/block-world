@@ -1,0 +1,14 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {moveAxes,circleHitsRect,stepPlayer,stepNpc,angleDifference,eligibleSubjects,readProgress,canStand} from './core.mjs';
+import {METRICS,BOUNDS,SPAWN,makeColliders} from './config.mjs';
+const wide={minX:-100,maxX:100,minZ:-100,maxZ:100};
+test('diagonal input has the same magnitude as straight input',()=>{for(const yaw of [0,0.7,-2]){const v=moveAxes(1,1,yaw);assert.ok(Math.abs(Math.hypot(v.x,v.z)-1)<1e-10);}});
+test('forward direction follows yaw; mouse rotation and world axes agree',()=>{const f=moveAxes(1,0,-Math.PI/2);assert.ok(Math.abs(f.x-1)<1e-10);assert.ok(Math.abs(f.z)<1e-10);});
+test('time-based motion remains close at 30 and 144 simulation samples per second',()=>{const positions=[30,144].map(hz=>{const p={...SPAWN,vx:0,vz:0};for(let i=0;i<hz*2;i++)stepPlayer(p,{forward:1,right:0,run:false},1/hz,METRICS,[],wide);return p.z;});assert.ok(Math.abs(positions[0]-positions[1])<0.07,positions.join(','));});
+test('a fast one-second move cannot tunnel through a thin wall',()=>{const p={x:0,z:0,yaw:0,vx:0,vz:0};stepPlayer(p,{forward:1,right:0,run:true},1,{...METRICS,run:80},[{minX:-5,maxX:5,minZ:-3.1,maxZ:-3}],wide);assert.ok(p.z>-2.71&&p.z<-2.4,p.z);});
+test('circle contact and a corner near miss differ',()=>{const r={minX:1,maxX:2,minZ:1,maxZ:2};assert.equal(circleHitsRect(0.8,0.8,0.3,r),true);assert.equal(circleHitsRect(0.7,0.7,0.3,r),false);});
+test('same family generates collision extents and spawn stays clear',()=>{assert.equal(canStand(SPAWN.x,SPAWN.z,METRICS.radius,makeColliders(),BOUNDS),true);assert.equal(canStand(-13,-8,METRICS.radius,makeColliders(),BOUNDS),false);});
+test('NPC turns continuously and remains outside another agent',()=>{const p={x:0,z:0,yaw:Math.PI/2,next:0,wait:0,speed:0,phase:0};for(let i=0;i<120;i++){const old=p.yaw;stepNpc(p,1/60,[[0,5]],[{x:0,z:2}]);assert.ok(Math.abs(angleDifference(p.yaw,old))<=2.8/60+1e-9);assert.ok(Math.hypot(p.x,p.z-2)>=0.62-1e-9);}assert.ok(p.z>1.5);});
+test('photo rule rejects off-frame, behind/occluded and too distant subjects',()=>{const base={id:'a',visible:true,distance:12,ndcX:0,ndcY:0};assert.deepEqual(eligibleSubjects([base,{...base,id:'b',visible:false},{...base,id:'c',distance:46},{...base,id:'d',ndcX:0.8}]),['a']);});
+test('corrupt and unknown saves recover; completed IDs are filtered',()=>{for(const raw of ['broken','null','{"version":2}',JSON.stringify({version:1,pose:{x:1e9,z:0,yaw:0,pitch:0}})])assert.deepEqual(readProgress(raw,SPAWN,BOUNDS,['a']).completed,[]);const saved=readProgress(JSON.stringify({version:1,pose:SPAWN,completed:['a','a','bogus']}),SPAWN,BOUNDS,['a']);assert.deepEqual(saved.completed,['a']);});

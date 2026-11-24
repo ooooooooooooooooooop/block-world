@@ -1,0 +1,136 @@
+{
+  "id": "dabei",
+  "name": "大悲殿",
+  "key": "way/448802445",
+  "source": "https://commons.wikimedia.org/wiki/File:Dabei_Hall,_Kaifu_Temple,_picture2.jpg",
+  "photoPosition": {
+    "lon": 112.973198,
+    "lat": 28.227863,
+    "basis": "Author camera GPS; not surveyed building point"
+  },
+  "sourceObjects": [
+    {
+      "key": "way/448802443",
+      "tags": {
+        "bicycle": "no",
+        "foot": "private",
+        "highway": "pedestrian",
+        "horse": "no",
+        "motor_vehicle": "no",
+        "oneway": "no",
+        "surface": "paving_stones"
+      },
+      "polygon": [
+        [
+          -2706.7055133286153,
+          -3098.962408076351
+        ],
+        [
+          -2651.406027398214,
+          -3099.8630882264965
+        ],
+        [
+          -2606.11199515163,
+          -3100.029880846821
+        ],
+        [
+          -2594.852184885273,
+          -3100.074358879039
+        ],
+        [
+          -2595.9889455395482,
+          -3151.224095786503
+        ],
+        [
+          -2651.817613152708,
+          -3151.101781198002
+        ]
+      ],
+      "nodeIds": [
+        4457785791,
+        4457785792,
+        14208295779,
+        4457785487,
+        14208295778,
+        4457785462
+      ]
+    },
+    {
+      "key": "way/448802445",
+      "tags": {
+        "building": "yes",
+        "name:en": "Dabei palace",
+        "name:zh": "大悲殿"
+      },
+      "polygon": [
+        [
+          -2600.6731834053617,
+          -3110.304306260374
+        ],
+        [
+          -2643.772091630761,
+          -3109.292431030275
+        ],
+        [
+          -2644.595263138357,
+          -3144.3967178597827
+        ],
+        [
+          -2601.496354912958,
+          -3145.4197125980345
+        ],
+        [
+          -2600.6731834053617,
+          -3110.304306260374
+        ]
+      ],
+      "nodeIds": [
+        4457785461,
+        4457785478,
+        4457785464,
+        4457785465,
+        4457785461
+      ]
+    }
+  ],
+  "terraceRiseMetresEstimated": 1.52,
+  "stairRunMetresEstimated": 5.5,
+  "stairWidthMetresEstimated": 10,
+  "roofBandsMetresEstimated": {
+    "lowerEave": 6.8,
+    "lowerThroat": 8.9,
+    "upperEave": 11.1,
+    "top": 17.4
+  },
+  "singleHighHall": true,
+  "estimated": [
+    "Local terrace and entrance dimensions",
+    "Reduced painted bands, columns, lattice and roof ornament",
+    "Roof bands derived from attributed photographs; raw6m source height remains default-estimate"
+  ],
+  "reuse": "Existing curvedRoofGeometry, roofProfileSections, gablePanelGeometry, compound floors/steps/public paths and source identity. Video footage was not adopted as a 3D model.",
+  "courtDatum": {
+    "sourceRoad": "1561499866",
+    "pointIndex": 0,
+    "decision": "Preserve the already-walkable native bridge datum; do not extend the higher western court across its crossing"
+  },
+  "colonnade": {
+    "wallInset": 2.35,
+    "wallProjection": 0.235,
+    "columnInset": 0.45,
+    "columnRadius": 0.35,
+    "footOverhang": 0.08
+  },
+  "heightDecision": {
+    "rawOSMDefaultMetres": 6,
+    "remoteAtlas": {
+      "heightMeters": 13.017982482910156,
+      "varianceMeters2": 4.1866455078125,
+      "footprintIoU": 1.0,
+      "recordId": "osm448802445CHN",
+      "sourceFootprintSha256": "d6d6ca2d3db10daf4b08730d3afaae70ed4fa89b27979b10f5534c9c82a07e10"
+    },
+    "photoEnvelopeMetresEstimated": 17.4,
+    "decision": "Source default, remote envelope estimate and photo-derived roof bands are retained separately; no independent surveyed total height is claimed"
+  }
+}

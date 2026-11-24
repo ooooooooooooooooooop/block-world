@@ -1,0 +1,26 @@
+import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import * as T from 'three';
+import {SCENIC_COMPOUNDS,compoundRoadProfile,profileRoadElevation} from '../src/scenic-compounds.mjs';
+import {SCENIC_DATA} from '../src/scenic-data.mjs';import {prepareRoadSection,roadSectionSurfaceAt,roadBandGeometry} from '../src/road-sections.mjs';import {linearMemberGeometry} from '../src/source-architecture.mjs';
+import {compoundSitesForEntry} from '../src/scenic-compounds.mjs';import {createHeritageKit} from '../src/heritage-kit.mjs';import {createSiteGrading,heritageGradingFields} from '../src/site-grading.mjs';import {sampleBaseTerrain} from '../src/world.mjs';import {createWalkSurfaceIndex} from '../src/walk-spaces.mjs';
+const raw=JSON.parse(fs.readFileSync('data/chunks/-6_3.json')),s=SCENIC_COMPOUNDS.sites.find(s=>s.id==='houhu-cloud-bridge'),input=JSON.parse(fs.readFileSync('data/authoring/houhu-r137/resolved-source.json'));
+test('reference bridge keeps every native endpoint and XZ centreline, resets dependent caches and leaves source immutable',()=>{
+ const r=raw.roads.find(r=>r.id==='1094105676'),before=JSON.stringify(r),p=compoundRoadProfile(r);assert.equal(JSON.stringify(r),before);assert.deepEqual(p.points[0],r.points[0]);assert.deepEqual(p.points.at(-1),r.points.at(-1));assert.ok(p.points.length>90);assert.equal(p.frames,undefined);assert.equal(p.points.length,p.stations.length);assert.equal(p.bridge,true);assert.equal(p.width,4.2);assert.ok(Math.max(...p.points.map(p=>p[1]))>35.6);
+ assert.deepEqual(p.sourceClaims.points,r.points);for(let i=1;i<p.stations.length;i++)assert.ok(p.stations[i]>p.stations[i-1]);
+ assert.throws(()=>profileRoadElevation(r,{knots:[[0,1],[1,0]]}),/Invalid/);assert.throws(()=>profileRoadElevation(r,{knots:[[0,0],[.5,2],[.4,1],[1,0]]}),/Invalid/);
+});
+test('rendered bridge triangles and standing height agree over the full crest, both ends and deck edges',()=>{
+ const r=compoundRoadProfile(raw.roads.find(r=>r.id==='1094105676')),entry={originX:-6144,originZ:3072},road=prepareRoadSection({...r,points:r.points.map(([x,y,z])=>({x,y,z})),groundConforming:false},entry),mesh=new T.Mesh(roadBandGeometry(road,road.crossSection.bands[0],entry),new T.MeshBasicMaterial({side:T.DoubleSide}));mesh.position.set(entry.originX,0,entry.originZ);mesh.updateMatrixWorld();
+ for(const p of road.points.slice(1,-1))for(const side of[-1.6,0,1.6]){const x=p.x+road.frames[0][0]*side,z=p.z+road.frames[0][1]*side,hit=new T.Raycaster(new T.Vector3(x,60,z),new T.Vector3(0,-1,0)).intersectObject(mesh)[0],support=roadSectionSurfaceAt(road,x,z,31.9);assert.ok(hit&&support);assert.ok(Math.abs(hit.point.y+.03-support.y)<.00001);}
+ assert.equal(road.crossSection.bands[0].profile.color,0xb34e47);mesh.geometry.dispose();mesh.material.dispose();
+});
+test('island public connection uses retained adjacent source nodes, independent hall/water/bridge identities and no park-wide land fill',()=>{
+ const a=SCENIC_DATA.areas.find(a=>a.id==='houhu-art-park'),ids=input.islandAccess.nodes.map(n=>n[0]),pairs=new Set(ids.slice(1).flatMap((id,i)=>[ids[i]+':'+id,id+':'+ids[i]]));assert.ok(a.sourceEdges.length>0);for(const e of a.sourceEdges){assert.ok(pairs.has(e.from+':'+e.to));assert.equal(e.sourceKey,'way/1094105673');}
+ assert.equal(a.stops.find(s=>s.id==='bridge-north').nodeId,10020630381);assert.ok(a.stops.filter(s=>s.id.startsWith('bridge-')).every(s=>s.snapMetres<.01));assert.equal(s.objectId,'osm:way/1094105676');assert.deepEqual(s.buildingRegions,[]);assert.ok(!s.dryGroundRegions);const hall=SCENIC_COMPOUNDS.sites.find(s=>s.id==='houhu-t-art');assert.equal(hall.objectId,'osm:way/1094105672');assert.ok(!hall.dryGroundRegions);assert.equal(compoundRoadProfile(raw.roads.find(r=>r.id==='1094105673')).elevationMode,'elevated');
+});
+test('batched members retain closed rotated faces, metre thickness and open gaps instead of one bounding mass',()=>{
+ const e={originX:100,originZ:200},g=linearMemberGeometry([{from:[100,10,200],to:[110,20,200],width:.1},{from:[100,10,205],to:[100,20,205],width:.1}],e),mesh=new T.Mesh(g,new T.MeshBasicMaterial({side:T.DoubleSide}));mesh.updateMatrixWorld();assert.equal(g.index.count,72);assert.ok(new T.Raycaster(new T.Vector3(5,15,2),new T.Vector3(0,0,-1)).intersectObject(mesh).length>0);assert.equal(new T.Raycaster(new T.Vector3(5,11,2),new T.Vector3(0,0,-1)).intersectObject(mesh).length,0);assert.throws(()=>linearMemberGeometry([{from:[0,0,0],to:[0,0,0],width:.1}],e),/Empty/);g.dispose();mesh.material.dispose();
+});
+test('complete art hall and bridge build the production walking index with finite profiled member thickness',()=>{
+ const e={...raw,key:'-6_3',originX:-6144,originZ:3072,roads:[],furniture:[],navigationPaths:[],pedestrianPaths:[],group:new T.Group()},kit=createHeritageKit({signs:false});e.group.position.set(e.originX,0,e.originZ);const sites=compoundSitesForEntry(e).filter(s=>s.id.startsWith('houhu'));e.siteGrading=createSiteGrading(heritageGradingFields(sites,raw),e,(x,z)=>sampleBaseTerrain(e,x,z));
+ try{for(const s of sites)e.group.add(kit.assemble(s,e,(x,z)=>e.siteGrading.sample(x,z)).group);const index=createWalkSurfaceIndex(e.group);assert.ok(index.obstacles.length>100);assert.ok(index.obstacles.filter(o=>o.heightTriangle).every(o=>o.maxY>o.minY));index.dispose();}finally{kit.dispose();}
+});

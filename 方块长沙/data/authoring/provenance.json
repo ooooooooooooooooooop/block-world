@@ -1,0 +1,203 @@
+{
+  "purpose": "Exact formal production inputs and test fixtures; original research archives are retained",
+  "files": [
+    {
+      "source": "研究资料\\artifacts\\indoor-network-r36\\official-areas-L1.json",
+      "target": "方块长沙\\data\\authoring\\indoor-network-r36\\official-areas-L1.json",
+      "sha256": "2e1a3d385d7b7f9a5778a1f4ca4687608d846f6dc7787aa0f9bebf0b83123c2c",
+      "bytes": 234118
+    },
+    {
+      "source": "研究资料\\artifacts\\indoor-network-r36\\official-areas-L2.json",
+      "target": "方块长沙\\data\\authoring\\indoor-network-r36\\official-areas-L2.json",
+      "sha256": "8f4d956564a21aa3fe86188b3c15f457b249a607a70761fccdbf8ddb3e057a1d",
+      "bytes": 184933
+    },
+    {
+      "source": "研究资料\\artifacts\\indoor-network-r36\\official-areas-L3.json",
+      "target": "方块长沙\\data\\authoring\\indoor-network-r36\\official-areas-L3.json",
+      "sha256": "35da2de0ebf24746184896db4df85ac847c3ca6f418f56962b599e14cd59a5a8",
+      "bytes": 209669
+    },
+    {
+      "source": "研究资料\\artifacts\\indoor-network-r36\\official-areas-L4.json",
+      "target": "方块长沙\\data\\authoring\\indoor-network-r36\\official-areas-L4.json",
+      "sha256": "12576afd61f6e322ccb0718abd34a8c44cb2085583ff11c2017464300a4822cf",
+      "bytes": 186230
+    },
+    {
+      "source": "研究资料\\artifacts\\indoor-network-r36\\official-areas-L5.json",
+      "target": "方块长沙\\data\\authoring\\indoor-network-r36\\official-areas-L5.json",
+      "sha256": "f2c90587dde44405b9c326a387cf743e7424144110060e748c59d3f9be3d7a0d",
+      "bytes": 107514
+    },
+    {
+      "source": "研究资料\\artifacts\\indoor-network-r36\\official-areas-L6.json",
+      "target": "方块长沙\\data\\authoring\\indoor-network-r36\\official-areas-L6.json",
+      "sha256": "901abd769e37e7487c34a0a43aec07885567bb9cfc7ffe54c71e3dedaa44c500",
+      "bytes": 80803
+    },
+    {
+      "source": "研究资料\\artifacts\\indoor-network-r36\\official-areas-L7.json",
+      "target": "方块长沙\\data\\authoring\\indoor-network-r36\\official-areas-L7.json",
+      "sha256": "dc059250fb780c743a52ec3865491fd880db3af1755444dcef930110b5972bfe",
+      "bytes": 80313
+    },
+    {
+      "source": "研究资料\\artifacts\\indoor-network-r36\\official-building.json",
+      "target": "方块长沙\\data\\authoring\\indoor-network-r36\\official-building.json",
+      "sha256": "0f7f3dd17c9a90186fb7430e746c3fd349b4c621e090fe2a1c923bb6ec3f4ad4",
+      "bytes": 285125
+    },
+    {
+      "source": "研究资料\\artifacts\\indoor-network-r36\\official-graph.json",
+      "target": "方块长沙\\data\\authoring\\indoor-network-r36\\official-graph.json",
+      "sha256": "731b97c8713e06044f682ececa8ee5ad099ecff78e72bfa895d94d502965d4ce",
+      "bytes": 1037900
+    },
+    {
+      "source": "研究资料\\artifacts\\place-volumes-r31\\official-getAreaInfo-865.json",
+      "target": "方块长沙\\data\\authoring\\place-volumes-r31\\official-getAreaInfo-865.json",
+      "sha256": "64ccb2e134c66fc94f2fac0f4fb57a85fc5bf6dde4ffa2ace01f813d8d9c9019",
+      "bytes": 146056
+    },
+    {
+      "source": "研究资料\\artifacts\\place-volumes-r31\\official-getAreaInfo-866.json",
+      "target": "方块长沙\\data\\authoring\\place-volumes-r31\\official-getAreaInfo-866.json",
+      "sha256": "d782096e1230eb82fcf06005de5992a7c95e75a79845e74e3a857170b7ce92f5",
+      "bytes": 202815
+    },
+    {
+      "source": "研究资料\\artifacts\\place-volumes-r31\\official-getAreaInfo-867.json",
+      "target": "方块长沙\\data\\authoring\\place-volumes-r31\\official-getAreaInfo-867.json",
+      "sha256": "7d1cc2f0fbee2ad9b2daddb04090f9225271c407af2883c02e61b6caa716c1d4",
+      "bytes": 2237450
+    },
+    {
+      "source": "研究资料\\artifacts\\place-volumes-r31\\official-getAreaInfo-868.json",
+      "target": "方块长沙\\data\\authoring\\place-volumes-r31\\official-getAreaInfo-868.json",
+      "sha256": "69a4ce91726ff3b74e5140b28343cda1a15771a42537714ecdcce273d13d0fd0",
+      "bytes": 731500
+    },
+    {
+      "source": "研究资料\\artifacts\\place-volumes-r31\\official-getAreaInfo-869.json",
+      "target": "方块长沙\\data\\authoring\\place-volumes-r31\\official-getAreaInfo-869.json",
+      "sha256": "6ed0fbacf8b7fe6fe459712818893d2b54ab09c90543ba14726aff043ab985ba",
+      "bytes": 339704
+    },
+    {
+      "source": "研究资料\\artifacts\\place-volumes-r31\\official-getAreaInfo-870.json",
+      "target": "方块长沙\\data\\authoring\\place-volumes-r31\\official-getAreaInfo-870.json",
+      "sha256": "cd9bbb8d5cb26d26ba8a7eb2d455ef4be4f693a5072bccdb2f2d14585cf3f653",
+      "bytes": 1100822
+    },
+    {
+      "source": "研究资料\\artifacts\\place-volumes-r31\\official-getAreaInfo-871.json",
+      "target": "方块长沙\\data\\authoring\\place-volumes-r31\\official-getAreaInfo-871.json",
+      "sha256": "70f3a4d414e2b421570e01ecaaa91f623e1a6bf061368a936f84ea15732571f6",
+      "bytes": 615194
+    },
+    {
+      "source": "研究资料\\artifacts\\place-volumes-r31\\official-getAreaInfo-872.json",
+      "target": "方块长沙\\data\\authoring\\place-volumes-r31\\official-getAreaInfo-872.json",
+      "sha256": "b4dce623297d830dfee337d8c54e26f47df5b5f41577be912c47cf193ccec393",
+      "bytes": 392394
+    },
+    {
+      "source": "研究资料\\artifacts\\place-volumes-r31\\official-getAreaInfo-873.json",
+      "target": "方块长沙\\data\\authoring\\place-volumes-r31\\official-getAreaInfo-873.json",
+      "sha256": "063b68ba88f2526ed9c3c1f0c12bf2148b90ed62b24c372b55e011149b7b1cb2",
+      "bytes": 442199
+    },
+    {
+      "source": "研究资料\\artifacts\\place-volumes-r31\\official-getAreaInfo-874.json",
+      "target": "方块长沙\\data\\authoring\\place-volumes-r31\\official-getAreaInfo-874.json",
+      "sha256": "2d903966be0b0b07c21973c432ef7725d57f4129cad65c36566b22874b4551bd",
+      "bytes": 148802
+    },
+    {
+      "source": "研究资料\\artifacts\\place-volumes-r31\\official-getAreaInfo-875.json",
+      "target": "方块长沙\\data\\authoring\\place-volumes-r31\\official-getAreaInfo-875.json",
+      "sha256": "24d3379590594381a9051932dd1342e87d0f1cb343fe37318dedca928de5638f",
+      "bytes": 1971305
+    },
+    {
+      "source": "研究资料\\artifacts\\place-volumes-r31\\official-getAreaInfo-876.json",
+      "target": "方块长沙\\data\\authoring\\place-volumes-r31\\official-getAreaInfo-876.json",
+      "sha256": "aec6cb6768e5cfbb00867178e47ab7441b834d9c54c951b587200d5287fd5989",
+      "bytes": 345409
+    },
+    {
+      "source": "研究资料\\artifacts\\place-volumes-r31\\official-getAreaInfo-877.json",
+      "target": "方块长沙\\data\\authoring\\place-volumes-r31\\official-getAreaInfo-877.json",
+      "sha256": "6865585ac8827f904cf62e8084e152ab27ed77db66d992dd131e1f221f8ed0b9",
+      "bytes": 392104
+    },
+    {
+      "source": "研究资料\\artifacts\\place-volumes-r31\\official-getAreaType.json",
+      "target": "方块长沙\\data\\authoring\\place-volumes-r31\\official-getAreaType.json",
+      "sha256": "1dcac86a01ac91d6f1be49921a4e5950982aba9a47204d1cf940d37199623432",
+      "bytes": 29382
+    },
+    {
+      "source": "研究资料\\artifacts\\place-volumes-r31\\official-GetMapBuildingInfo.json",
+      "target": "方块长沙\\data\\authoring\\place-volumes-r31\\official-GetMapBuildingInfo.json",
+      "sha256": "55e4f5730debc2b3e77abf25c536f135b3abcacf1607a1fd85c56e96929955c6",
+      "bytes": 980776
+    },
+    {
+      "source": "研究资料\\artifacts\\place-volumes-r31\\official-getPointInfo.json",
+      "target": "方块长沙\\data\\authoring\\place-volumes-r31\\official-getPointInfo.json",
+      "sha256": "6086b6b0bf874b31c2759b6c51dc6446639d9b6177406b9bd71ebdb4038a826c",
+      "bytes": 3198936
+    },
+    {
+      "source": "研究资料\\artifacts\\place-volumes-r31\\official-map-responses.json",
+      "target": "方块长沙\\data\\authoring\\place-volumes-r31\\official-map-responses.json",
+      "sha256": "b6835bd90b754d424e37bbd1eb3d8beffd760cbe4288e0eac57223df5cc73c47",
+      "bytes": 5544
+    },
+    {
+      "source": "研究资料\\artifacts\\place-volumes-r31\\official-query3dModelAttributeByPid.json",
+      "target": "方块长沙\\data\\authoring\\place-volumes-r31\\official-query3dModelAttributeByPid.json",
+      "sha256": "873a0676c58732702e5e8e9b82baf707c51d34fecb682389f2e78a9cdd903d9b",
+      "bytes": 40
+    },
+    {
+      "source": "研究资料\\artifacts\\indoor-network-r36\\retail-shell-input.json",
+      "target": "方块长沙\\data\\authoring\\indoor-network-r36\\retail-shell-input.json",
+      "sha256": "7f9561a5bf0415bd8aae4d282a355e51b60627ce4481fbe61fd6a53a1d0df4ab",
+      "bytes": 44195
+    },
+    {
+      "source": "研究资料\\artifacts\\indoor-circulation-r35\\official-getAreaInfo-868.json",
+      "target": "方块长沙\\data\\authoring\\indoor-circulation-r35\\official-getAreaInfo-868.json",
+      "sha256": "f057ef1a0187529eac81fc6c798697a603b3e0e2a5af11e298e8099f825cf4d1",
+      "bytes": 388681
+    },
+    {
+      "source": "研究资料\\artifacts\\source-space-ownership-r90\\retail-shell-input.json",
+      "target": "方块长沙\\data\\authoring\\source-space-ownership-r90\\retail-shell-input.json",
+      "sha256": "400769de28d2c6010c0746005bf37f5b4f5c04922bdba2cb1148b47f2a76d0a6",
+      "bytes": 45048
+    },
+    {
+      "source": "研究资料\\artifacts\\environment-variants-r68\\before-and-after.json",
+      "target": "方块长沙\\data\\authoring\\environment-variants-r68\\before-and-after.json",
+      "sha256": "948f8bd0cf91d6df6e31a2259913ce7ae02c8d9a58755f92e920eacfa955823f",
+      "bytes": 290815
+    },
+    {
+      "source": "研究资料\\docs\\archive\\长沙方块城市漫游-PRD-v1.15-20261018.md",
+      "target": "方块长沙\\data\\authoring\\poi-prd-v1.15.md",
+      "sha256": "20af8c374899de9d1ce06d17a52c5297897137cf3b49972da62fb85413a31699",
+      "bytes": 147009
+    },
+    {
+      "source": "研究资料\\docs\\景点清单核对.md",
+      "target": "方块长沙\\data\\authoring\\catalog-audit-template.md",
+      "sha256": "0d71ca70cd748ae66d44f1f91f2bf015d7f128944aefbfbdfc9f4e501c228819",
+      "bytes": 7194
+    }
+  ]
+}

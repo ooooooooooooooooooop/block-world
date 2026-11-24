@@ -1,0 +1,13 @@
+{
+ "id":"qiatongxue-square","name":"恰同学少年广场","poiId":"scene:amap:B0JGBU77AI","objectId":"amap:B0JGBU77AI",
+ "source":"https://www.csudgroup.com/portal/article/index/navId/59/id/3076/cid/43.html",
+ "photo":"https://www.hunan.gov.cn/hnszf/hnyw/jdt2/202412/t20241229_33539250.html",
+ "wallPhoto":"https://www.csudgroup.com/upload/default/20250113/7b71844289a808a5ce99e73120d2bc3b.png",
+ "buildings":[{"key":"way/1554824388","name":"南栋游客服务主体","eaveEstimated":6.4,"ridgeEstimated":9.1,"floorsVisual":1},{"key":"way/1554824389","name":"北栋主体","eaveEstimated":6.7,"ridgeEstimated":9.5,"floorsVisual":2}],
+ "galleryKey":"way/1554824396","plazaKey":"way/1554824397","crossingKey":"way/1554824399",
+ "registration":{"gcj02":[112.965425,28.164342],"wgs84":[112.9599249940864,28.167804951785186],"world":[-3927.2146476149956,3579.9309693686173],"basis":"Amap GCJ point iteratively transformed, cross-checked with source pedestrian precinct, two main halls and gallery; not survey"},
+ "datum":{"sourceRoad":"1554824399","pointIndex":0,"basis":"Native street-side public crossing height, not building-centre DEM; shared hardscape reconstructed from actual level plaza photographs"},
+ "claims":{"operator2024Planning":{"southFloorArea":800,"northFloorArea":500,"plazaArea":16000},"operator2025AsBuilt":{"totalFloorArea":910,"totalSiteArea":13000,"opening":"2025-01-23"},"decision":"Different planning/as-built scopes retained, not used to stretch source footprints. Individual source regions and photo-estimated heights remain explicit."},
+ "publicPath":[[-3867,3526],[-3882,3554],[-3919,3570],[-3930,3594],[-3939,3623],[-3942,3643]],
+ "estimated":["Photo façade/roof heights, colours, pilaster/window spacing and decorative gables","Source building identity registration against aerial; map outlines are not an as-built survey","Public terrace height tied to source street; final riverbank elevation unmeasured","Piano/rail paving motif and gallery text placement approximate, no shop content"]
+}

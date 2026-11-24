@@ -1,0 +1,107 @@
+// Physical input is mapped once. Menus and photo mode cannot retain walking keys.
+export const ACTION_KEYS = Object.freeze({ Escape:'back', KeyM:'map', KeyC:'camera',
+  KeyP:'album', KeyB:'journey', KeyN:'guide', KeyJ:'tasks', KeyH:'help',
+  KeyV:'view', KeyF:'shutter', KeyE:'interact' });
+const MOVEMENT = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown',
+  'ArrowLeft','ArrowRight','Space','ShiftLeft','ShiftRight']);
+export function bindGameInput({ canvas, getContext, onAction, onManualMove, onLockError }) {
+  const win = canvas.ownerDocument.defaultView, doc = canvas.ownerDocument;
+  const keys = new Set(), sampledKeys = new Set(), changes = [], removers = [];
+  const now = () => win.performance?.now() ?? performance.now();
+  let sampledAt = now();
+  let drag = false, travel = 0, lastX = 0, lastY = 0, yaw = 0, pitch = 0;
+  function listen(target, type, fn, options) { target.addEventListener(type, fn, options);
+    removers.push(() => target.removeEventListener(type, fn, options)); }
+  function clear() { keys.clear(); sampledKeys.clear(); changes.length = 0; sampledAt = now();
+    drag = false; yaw = pitch = 0; canvas.style.cursor = ''; }
+  function changeKey(e, down) {
+    if (keys.has(e.code) === down) return;
+    if (down) keys.add(e.code); else keys.delete(e.code);
+    const clock = now(), stamp = Number(e.timeStamp);
+    // Event and frame timestamps share the page's monotonic clock. Late events
+    // cannot rewrite a frame already simulated; repeated keydowns add no time.
+    const at = Number.isFinite(stamp) && stamp >= 0 && stamp <= clock + 1 ? stamp : clock;
+    changes.push({ at: Math.max(sampledAt, changes.at(-1)?.at ?? 0, at), code: e.code, down });
+  }
+  function typing(target) { return target?.isContentEditable ||
+    target?.tagName==='TEXTAREA' || (target?.tagName==='INPUT' && !['range','checkbox','button'].includes(target.type)); }
+  listen(win, 'keydown', e => {
+    const action = ACTION_KEYS[e.code];
+    if (action === 'back') { e.preventDefault(); clear(); onAction(action); return; }
+    if (typing(doc.activeElement)) return;
+    const context = getContext();
+    if (!context.started) return;
+    if (action) { if (e.repeat) return; e.preventDefault(); onAction(action); return; }
+    if (MOVEMENT.has(e.code) && context.movement) {
+      e.preventDefault(); changeKey(e, true); onManualMove?.();
+    }
+  });
+  listen(win, 'keyup', e => { if (MOVEMENT.has(e.code)) changeKey(e, false); });
+  listen(canvas, 'mousedown', e => {
+    if (!getContext().look || ![0,2].includes(e.button)) return;
+    if (e.button === 2 && doc.pointerLockElement) doc.exitPointerLock();
+    drag = true; travel = 0; lastX = e.clientX; lastY = e.clientY;
+    canvas.focus({preventScroll:true}); canvas.style.cursor = 'grabbing';
+  });
+  listen(canvas, 'contextmenu', e => e.preventDefault());
+  listen(win, 'mouseup', () => { drag = false; canvas.style.cursor = ''; });
+  listen(win, 'mousemove', e => {
+    if (!getContext().look) return;
+    if (doc.pointerLockElement === canvas) {
+      yaw += (Number(e.movementX)||0)*.0026; pitch -= (Number(e.movementY)||0)*.002;
+    } else if (drag) {
+      const dx = e.clientX-lastX, dy = e.clientY-lastY; travel += Math.hypot(dx,dy);
+      yaw += dx*.0026; pitch -= dy*.002;
+    }
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  listen(canvas, 'click', async () => {
+    const context = getContext();
+    if (!context.movement || travel > 4 || doc.hidden) return;
+    try { await canvas.requestPointerLock?.(); } catch { onLockError?.(); }
+  });
+  listen(doc, 'pointerlockchange', () => { if (!doc.pointerLockElement) clear(); });
+  listen(win, 'blur', clear);
+  listen(doc, 'visibilitychange', () => { if (doc.hidden) clear(); });
+  function movement(held, context) {
+    return {
+      forward: context.movement ? Number(held.has('KeyW')||held.has('ArrowUp'))-Number(held.has('KeyS')||held.has('ArrowDown')) : 0,
+      right: context.movement ? Number(held.has('KeyD')||held.has('ArrowRight'))-Number(held.has('KeyA')||held.has('ArrowLeft')) : 0,
+      run: context.movement && (held.has('ShiftLeft')||held.has('ShiftRight')),
+      jump: context.movement && held.has('Space'),
+    };
+  }
+  function sample() {
+    const context = getContext(), result = {
+      ...movement(keys, context),
+      yawDelta: context.look ? yaw : 0, pitchDelta: context.look ? pitch : 0,
+    };
+    yaw = pitch = 0; return result;
+  }
+  function consumeFrame(start, end) {
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end < sampledAt)
+      throw new RangeError('Input frame must advance the monotonic clock');
+    const context = getContext(), look = sample(), intervals = [];
+    // Keep every pending transition. Compress its chronological time into the
+    // capped simulation budget instead of dropping an early completed tap.
+    const sourceStart = Math.min(start, sampledAt), scale = end > sourceStart ? (end-start)/(end-sourceStart) : 0;
+    let at = sourceStart, used = 0;
+    const add = until => {
+      if (until > at && scale > 0) intervals.push({ dt: (until-at)/1000*scale, input: {
+        ...movement(sampledKeys, context), yawDelta: 0, pitchDelta: 0 } });
+      at = Math.max(at, until);
+    };
+    // Explicit menu, focus and visibility clearing still discard stale intent.
+    // A slow active frame retains short taps and carries the final held state.
+    for (const change of changes) {
+      if (change.at > end) break;
+      add(Math.max(sourceStart, change.at));
+      if (change.down) sampledKeys.add(change.code); else sampledKeys.delete(change.code);
+      used++;
+    }
+    add(end); changes.splice(0, used); sampledAt = end;
+    if (intervals.length) Object.assign(intervals[0].input, {yawDelta:look.yawDelta,pitchDelta:look.pitchDelta});
+    return intervals;
+  }
+  return { clear, sample, consumeFrame, dispose() { clear(); for (const remove of removers) remove(); } };
+}

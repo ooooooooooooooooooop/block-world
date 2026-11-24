@@ -1,0 +1,324 @@
+{
+  "round": "R139",
+  "id": "meixi-ocean-park",
+  "objectId": "amap:B0IAFC8XTG",
+  "poiId": "scene:amap:B0IAFC8XTG",
+  "name": "梅溪海洋公园",
+  "sources": {
+    "amap": "https://www.amap.com/place/B0IAFC8XTG",
+    "address": "https://you.ctrip.com/sight/changsha148/5103401.html",
+    "currentEntrance": "https://club.autohome.com.cn/bbs/thread/dd259578f4cde3ab/107952164-1.html",
+    "historicEntrance": "https://you.ctrip.com/sight/changsha148/5103401.html",
+    "complexAerial": "https://www.xjjt.com.cn/businessshow/1958062",
+    "imagery": "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer"
+  },
+  "region": {
+    "polygon": [
+      [
+        -14350.287359632646,
+        -371.88598883921793
+      ],
+      [
+        -14319.271368134912,
+        -382.3995505223246
+      ],
+      [
+        -14299.820661602436,
+        -374.5143801324499
+      ],
+      [
+        -14292.986629577512,
+        -361.3724178520283
+      ],
+      [
+        -14296.1407982044,
+        -346.1277233948343
+      ],
+      [
+        -14284.575513239144,
+        -330.3573292323558
+      ],
+      [
+        -14273.535923045036,
+        -321.42076324804
+      ],
+      [
+        -14268.804670104704,
+        -293.0339796494589
+      ],
+      [
+        -14253.033826970262,
+        -277.7891975011251
+      ],
+      [
+        -14258.816469452891,
+        -258.33892980828136
+      ],
+      [
+        -14295.089408662103,
+        -257.28756307972594
+      ],
+      [
+        -14307.180388398509,
+        -265.69849430166715
+      ],
+      [
+        -14319.271368134912,
+        -268.3269090873925
+      ],
+      [
+        -14334.516516498208,
+        -280.4176096112156
+      ],
+      [
+        -14335.042211269354,
+        -294.0853432144997
+      ],
+      [
+        -14337.144990353945,
+        -303.0219297600804
+      ],
+      [
+        -14343.453327607724,
+        -315.63827579385287
+      ],
+      [
+        -14347.13319100576,
+        -327.2032478875365
+      ],
+      [
+        -14346.081801463462,
+        -340.87092766643224
+      ],
+      [
+        -14353.441528259535,
+        -357.692665808841
+      ],
+      [
+        -14350.287359632646,
+        -371.88598883921793
+      ]
+    ],
+    "holes": []
+  },
+  "frame": {
+    "centre": [
+      -14255.662300826003,
+      -268.8525919748518
+    ],
+    "u": [
+      -0.647657094524177,
+      -0.7619319444100643
+    ],
+    "v": [
+      0.7619319444100643,
+      -0.647657094524177
+    ]
+  },
+  "baseY": 50.312975,
+  "entry": {
+    "outside": [
+      -14252.424015353383,
+      -265.0429322528015
+    ],
+    "threshold": [
+      -14255.662300826003,
+      -268.8525919748518
+    ],
+    "inside": [
+      -14259.548243393148,
+      -273.4241836413122
+    ],
+    "width": 4.2
+  },
+  "approach": [
+    [
+      -14338.687297803714,
+      -471.87856198703935
+    ],
+    [
+      -14269.330364875852,
+      -408.15773732445285
+    ],
+    [
+      -14270.907449189295,
+      -389.7590381645858
+    ],
+    [
+      -14260.91924853748,
+      -366.10352594769915
+    ],
+    [
+      -14261.970638079778,
+      -331.9343695905078
+    ],
+    [
+      -14253.033826970262,
+      -300.3935226508555
+    ],
+    [
+      -14247.251184487634,
+      -284.623067779947
+    ],
+    [
+      -14242.519931547302,
+      -274.63510220057645
+    ],
+    [
+      -14245.148405403039,
+      -264.12144515140966
+    ],
+    [
+      -14252.424015353383,
+      -265.0429322528015
+    ],
+    [
+      -14255.662300826003,
+      -268.8525919748518
+    ],
+    [
+      -14259.548243393148,
+      -273.4241836413122
+    ]
+  ],
+  "nativeNode": [
+    7345787236,
+    -14338.687297803714,
+    55.54518900729034,
+    -471.87856198703935
+  ],
+  "publishedAreaClaim": 15000,
+  "authoredFootprintArea": 7465.255192059418,
+  "heightsEstimated": {
+    "indoorStoreys": 3,
+    "floorHeights": [
+      0,
+      4.6,
+      9.2
+    ],
+    "roofTerrace": 13.8,
+    "parapet": 1.1,
+    "entranceCanopy": 4.25
+  },
+  "identity": {
+    "urban": true,
+    "hostComplex": "步步高梅溪新天地",
+    "blockClaim": "B10",
+    "addressLevel": "L1",
+    "adjacentSourceKey": "way/1089577501",
+    "adjacentSourceIsNotVenue": true,
+    "entranceEvidence": "2024 photo confirms name, glass doors and sheltered entrance. Historic facade photo confirms curved upper terrace. Exact threshold/outline traced from imagery and nearby map marker are authoring estimates, not a surveyed registration."
+  },
+  "imageRegistration": {
+    "file": "sources/imagery-tiles.json",
+    "polygonPixels": [
+      [
+        117,
+        134
+      ],
+      [
+        176,
+        114
+      ],
+      [
+        213,
+        129
+      ],
+      [
+        226,
+        154
+      ],
+      [
+        220,
+        183
+      ],
+      [
+        242,
+        213
+      ],
+      [
+        263,
+        230
+      ],
+      [
+        272,
+        284
+      ],
+      [
+        302,
+        313
+      ],
+      [
+        291,
+        350
+      ],
+      [
+        222,
+        352
+      ],
+      [
+        199,
+        336
+      ],
+      [
+        176,
+        331
+      ],
+      [
+        147,
+        308
+      ],
+      [
+        146,
+        282
+      ],
+      [
+        142,
+        265
+      ],
+      [
+        130,
+        241
+      ],
+      [
+        123,
+        219
+      ],
+      [
+        125,
+        193
+      ],
+      [
+        111,
+        161
+      ]
+    ],
+    "portalPixels": [
+      297,
+      330
+    ],
+    "crs": "WGS84/WebMercator",
+    "acquisitionDate": null,
+    "scope": "Visible western wing and frontage inferred from venue marker/entrance photographs; block partition and full internal tenancy not independently surveyed"
+  },
+  "reuseDecision": {
+    "selected": "Adapt existing source-compound slabs, shell regions, windows, linear-member batches and circulation for an independently owned venue",
+    "rejected": [
+      "No verified exact downloadable model found in bounded public search",
+      "Do not rename or rescale the adjacent38900sqm mapped shopping-centre footprint as the15000sqm attraction"
+    ],
+    "publicScope": "Meixi Street approach, entrance forecourt and L1 vestibule; upper terrace is a physical exterior body, no invented public stairs or detailed exhibit navigation"
+  },
+  "nativeBindingHistory": [
+    {
+      "round": "R146",
+      "priorNode": [
+        7345787236,
+        -14338.69,
+        55.55,
+        -471.88
+      ],
+      "reason": "Refresh same source node after full-precision graph regeneration"
+    }
+  ]
+}

@@ -1,0 +1,206 @@
+{
+  "at": "2026-10-17T05:45:43.218Z",
+  "source": "https://www.csifs.cn/cn/directory",
+  "responses": [
+    {
+      "url": "https://ifs.cloudindoormap.com/chaunve-ids/map/getAreaType?pid=58&lan=sc&SnapshootVesion=",
+      "status": 200,
+      "file": "official-getAreaType.json",
+      "keys": [
+        "msg",
+        "c",
+        "v"
+      ],
+      "bytes": 21220
+    },
+    {
+      "url": "https://ifs.cloudindoormap.com/chaunve-ids/map/query3dModelAttributeByPid?pid=58",
+      "status": 200,
+      "file": "official-query3dModelAttributeByPid.json",
+      "keys": [
+        "msg",
+        "c",
+        "v"
+      ],
+      "bytes": 27
+    },
+    {
+      "url": "https://ifs.cloudindoormap.com/chaunve-ids/map/GetMapBuildingInfo?pid=58&lan=SC&buildingID=&SnapshootVesion=&haveArea=1",
+      "status": 200,
+      "file": "official-GetMapBuildingInfo.json",
+      "keys": [
+        "msg",
+        "c",
+        "v"
+      ],
+      "bytes": 283109
+    },
+    {
+      "url": "https://ifs.cloudindoormap.com/chaunve-ids/map/getAreaInfo?pid=58&lan=sc&buildingID=&floorID=873&SnapshootVesion=&queryType=",
+      "status": 200,
+      "file": "official-getAreaInfo-873.json",
+      "keys": [
+        "msg",
+        "c",
+        "v",
+        "mapVersion"
+      ],
+      "bytes": 229974
+    },
+    {
+      "url": "https://ifs.cloudindoormap.com/chaunve-ids/map/getAreaInfo?pid=58&lan=sc&buildingID=&floorID=865&SnapshootVesion=&queryType=",
+      "status": 200,
+      "file": "official-getAreaInfo-865.json",
+      "keys": [
+        "msg",
+        "c",
+        "v",
+        "mapVersion"
+      ],
+      "bytes": 78994
+    },
+    {
+      "url": "https://ifs.cloudindoormap.com/chaunve-ids/map/getAreaInfo?pid=58&lan=sc&buildingID=&floorID=867&SnapshootVesion=&queryType=",
+      "status": 200,
+      "file": "official-getAreaInfo-867.json",
+      "keys": [
+        "msg",
+        "c",
+        "v",
+        "mapVersion"
+      ],
+      "bytes": 1161579
+    },
+    {
+      "url": "https://ifs.cloudindoormap.com/chaunve-ids/map/getPointInfo?pid=58&lan=SC&buildingID=&SnapshootVesion=",
+      "status": 200,
+      "file": "official-getPointInfo.json",
+      "keys": [
+        "msg",
+        "c",
+        "v"
+      ],
+      "bytes": 1037120
+    },
+    {
+      "url": "https://ifs.cloudindoormap.com/chaunve-ids/map/getAreaInfo?pid=58&lan=sc&buildingID=&floorID=875&SnapshootVesion=&queryType=",
+      "status": 200,
+      "file": "official-getAreaInfo-875.json",
+      "keys": [
+        "msg",
+        "c",
+        "v",
+        "mapVersion"
+      ],
+      "bytes": 1024588
+    },
+    {
+      "url": "https://ifs.cloudindoormap.com/chaunve-ids/map/getAreaInfo?pid=58&lan=sc&buildingID=&floorID=870&SnapshootVesion=&queryType=",
+      "status": 200,
+      "file": "official-getAreaInfo-870.json",
+      "keys": [
+        "msg",
+        "c",
+        "v",
+        "mapVersion"
+      ],
+      "bytes": 573607
+    },
+    {
+      "url": "https://ifs.cloudindoormap.com/chaunve-ids/map/getAreaInfo?pid=58&lan=sc&buildingID=&floorID=868&SnapshootVesion=&queryType=",
+      "status": 200,
+      "file": "official-getAreaInfo-868.json",
+      "keys": [
+        "msg",
+        "c",
+        "v",
+        "mapVersion"
+      ],
+      "bytes": 382613
+    },
+    {
+      "url": "https://ifs.cloudindoormap.com/chaunve-ids/map/getAreaInfo?pid=58&lan=sc&buildingID=&floorID=871&SnapshootVesion=&queryType=",
+      "status": 200,
+      "file": "official-getAreaInfo-871.json",
+      "keys": [
+        "msg",
+        "c",
+        "v",
+        "mapVersion"
+      ],
+      "bytes": 322617
+    },
+    {
+      "url": "https://ifs.cloudindoormap.com/chaunve-ids/map/getAreaInfo?pid=58&lan=sc&buildingID=&floorID=872&SnapshootVesion=&queryType=",
+      "status": 200,
+      "file": "official-getAreaInfo-872.json",
+      "keys": [
+        "msg",
+        "c",
+        "v",
+        "mapVersion"
+      ],
+      "bytes": 209488
+    },
+    {
+      "url": "https://ifs.cloudindoormap.com/chaunve-ids/map/getAreaInfo?pid=58&lan=sc&buildingID=&floorID=869&SnapshootVesion=&queryType=",
+      "status": 200,
+      "file": "official-getAreaInfo-869.json",
+      "keys": [
+        "msg",
+        "c",
+        "v",
+        "mapVersion"
+      ],
+      "bytes": 181960
+    },
+    {
+      "url": "https://ifs.cloudindoormap.com/chaunve-ids/map/getAreaInfo?pid=58&lan=sc&buildingID=&floorID=877&SnapshootVesion=&queryType=",
+      "status": 200,
+      "file": "official-getAreaInfo-877.json",
+      "keys": [
+        "msg",
+        "c",
+        "v",
+        "mapVersion"
+      ],
+      "bytes": 206027
+    },
+    {
+      "url": "https://ifs.cloudindoormap.com/chaunve-ids/map/getAreaInfo?pid=58&lan=sc&buildingID=&floorID=876&SnapshootVesion=&queryType=",
+      "status": 200,
+      "file": "official-getAreaInfo-876.json",
+      "keys": [
+        "msg",
+        "c",
+        "v",
+        "mapVersion"
+      ],
+      "bytes": 183094
+    },
+    {
+      "url": "https://ifs.cloudindoormap.com/chaunve-ids/map/getAreaInfo?pid=58&lan=sc&buildingID=&floorID=866&SnapshootVesion=&queryType=",
+      "status": 200,
+      "file": "official-getAreaInfo-866.json",
+      "keys": [
+        "msg",
+        "c",
+        "v",
+        "mapVersion"
+      ],
+      "bytes": 105576
+    },
+    {
+      "url": "https://ifs.cloudindoormap.com/chaunve-ids/map/getAreaInfo?pid=58&lan=sc&buildingID=&floorID=874&SnapshootVesion=&queryType=",
+      "status": 200,
+      "file": "official-getAreaInfo-874.json",
+      "keys": [
+        "msg",
+        "c",
+        "v",
+        "mapVersion"
+      ],
+      "bytes": 79373
+    }
+  ]
+}

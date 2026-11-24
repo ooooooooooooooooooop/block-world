@@ -1,0 +1,76 @@
+{
+  "frame": {
+    "centre": [
+      -5643.286570018816,
+      3955.4147148049688
+    ],
+    "u": [
+      -0.7693057425965882,
+      0.6388807982776693
+    ],
+    "v": [
+      -0.6388807982776693,
+      -0.7693057425965882
+    ]
+  },
+  "halfU": 20.31124725955669,
+  "halfV": 7.59438885742031,
+  "publicSide": -1,
+  "perimeterPath": [
+    [
+      -5619.992728565331,
+      3948.541505789931
+    ],
+    [
+      -5654.32106984787,
+      3977.0499607094425
+    ]
+  ],
+  "bridgeProfile": {
+    "knots": [
+      [
+        0,
+        0
+      ],
+      [
+        0.12,
+        0.15
+      ],
+      [
+        0.3,
+        2.3
+      ],
+      [
+        0.48,
+        3.6
+      ],
+      [
+        0.62,
+        3.6
+      ],
+      [
+        0.82,
+        0.7
+      ],
+      [
+        1,
+        0
+      ]
+    ],
+    "sampleMetres": 0.45
+  },
+  "bridgeWidth": 4.2,
+  "lakeLevelClaim": 31.9,
+  "estimates": {
+    "hallEave": 6.7,
+    "hallRidge": 8.1,
+    "scaffoldTop": 11.3,
+    "bridgePeakAboveEndpoints": 3.6,
+    "scope": "Photo-based exterior dimensions; source footprint and endpoint locations retained; no current exhibition or roof-access claim"
+  },
+  "sources": {
+    "T": "https://amma.artron.net/observation_shownews.php?newid=1095753",
+    "bridge": "https://news.hnu.edu.cn/info/1023/15515.htm",
+    "currentBridge": "https://www.icswb.com/h/105705/20241107/898549.html"
+  }
+}

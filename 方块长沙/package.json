@@ -1,0 +1,19 @@
+{
+  "name": "block-changsha",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/serve.mjs",
+    "preview": "node scripts/serve.mjs dist",
+    "lan": "npm run build && node scripts/start.mjs --lan",
+    "lan:stop": "node scripts/start.mjs --lan --stop",
+    "build": "node scripts/check-building-assets.mjs && node scripts/build.mjs",
+    "check:assets": "node scripts/check-building-assets.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "data": "python scripts/prepare_project.py"
+  },
+  "dependencies": {
+    "three": "0.186.1"
+  }
+}

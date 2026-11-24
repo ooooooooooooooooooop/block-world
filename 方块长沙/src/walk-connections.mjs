@@ -1,0 +1,311 @@
+import {buildGraphAsync,routeProjections,findRouteAsync} from './routes.mjs';
+import {ACTOR_BODY} from './actor-motion.mjs';
+import {regionClearance} from './space-boundaries.mjs';
+
+const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+const horizontal=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+
+// A public approach may follow actual exterior ground, but a body touching the
+// building must be supported by that space's own named public floor. A ground
+// triangle underneath a private room or an unrelated level cannot satisfy it.
+export function publicApproachSupport(record,p,{standingAt,floorFits}){
+ const domain=record?.supportDomain;if(!domain)return standingAt(p);
+ if(domain.kind!=='indoor-outdoor'||typeof domain.level!=='string'||!domain.level||domain.host?.polygon?.length<3)throw new TypeError('Invalid public approach support domain');
+ const hit=standingAt({...p,bind:'outdoor-ground'});if(!hit)return null;
+ const radius=ACTOR_BODY.radius+ACTOR_BODY.gap/2;
+ if(floorFits({...p,y:hit.y},radius,domain.level))return hit;
+ if(p.supportRole==='indoor')return null;
+ return regionClearance(domain.host,p.x,p.z)>=radius?hit:null;
+}
+
+// Ground-path plans use explicit X/Z objects. Clip each source segment before
+// resolving its real elevation; filtering vertices could join separate visits
+// to a tile with a new chord outside the source path.
+export function clipGroundWalkPath(points,bounds,heightAt){
+ if(points?.length<2||typeof heightAt!=='function'||!['minX','maxX','minZ','maxZ'].every(k=>Number.isFinite(bounds?.[k]))||bounds.minX>=bounds.maxX||bounds.minZ>=bounds.maxZ||points.some(p=>![p.x,p.z].every(Number.isFinite)))throw new TypeError('Invalid ground walking path');
+ const parts=[];let part=null;
+ for(let i=1;i<points.length;i++){
+  const a=points[i-1],b=points[i];let low=0,high=1;
+  for(const [axis,min,max]of[['x',bounds.minX,bounds.maxX],['z',bounds.minZ,bounds.maxZ]]){
+   const delta=b[axis]-a[axis];if(Math.abs(delta)<1e-12){if(a[axis]<min||a[axis]>max){low=1;high=0;}continue;}
+   const t=[(min-a[axis])/delta,(max-a[axis])/delta].sort((a,b)=>a-b);low=Math.max(low,t[0]);high=Math.min(high,t[1]);
+  }
+  if(high-low<1e-9){part=null;continue;}
+  const at=t=>{const x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t,y=heightAt(x,z);if(!Number.isFinite(y))throw new RangeError('Ground path requires loaded finite support height');return{x,y,z,sourceSegment:i-1,sourceT:t};},from=at(low),to=at(high);
+  if(!part||horizontal(part.at(-1),from)>1e-7){part=[from];parts.push(part);}part.push(to);if(high<1-1e-9)part=null;
+ }
+ return parts;
+}
+
+/** Validate every loaded interval, including loaded islands beyond a missing
+ * chunk. Adjacent loaded chunks share one trace so seams retain step checks.
+ * Clipped road endpoints bind to the same actual finished road as the overlay.
+ */
+export function traceLoadedWalk(from,to,{trace,isLoaded,heightAt,chunkSize}={}){
+ if(!(chunkSize>0)||!Number.isFinite(chunkSize))throw new RangeError('Invalid route chunk size');
+ const cuts=new Set([0,1]),at=t=>({x:from.x+(to.x-from.x)*t,y:from.y+(to.y-from.y)*t,z:from.z+(to.z-from.z)*t});
+ for(const axis of ['x','z']){
+  const a=from[axis],b=to[axis];if(a===b)continue;
+  for(let cell=Math.floor(Math.min(a,b)/chunkSize)+1;cell<=Math.floor(Math.max(a,b)/chunkSize);cell++){const t=(cell*chunkSize-a)/(b-a);if(t>0&&t<1)cuts.add(t);}
+ }
+ const sorted=[...cuts].sort((a,b)=>a-b),ranges=[];
+ for(let i=1;i<sorted.length;i++){
+  const fromT=sorted[i-1],toT=sorted[i],loaded=Boolean(isLoaded(at((fromT+toT)/2))),last=ranges.at(-1);
+  if(last?.loaded===loaded)last.toT=toT;else ranges.push({fromT,toT,loaded});
+ }
+ const deferred=ranges.filter(r=>!r.loaded).map(({fromT,toT})=>({fromT,toT})),checked=[];
+ for(const range of ranges.filter(r=>r.loaded)){
+  const bind=(t,inside)=>{
+   const endpoint=at(t),loaded=isLoaded(endpoint),p=loaded?endpoint:at(inside);
+   // Chunk ownership is half-open. Its exact boundary may belong to the
+   // absent neighbour; that point is pending, not a physical obstruction.
+   if(!loaded&&!deferred.some(r=>t>=r.fromT&&t<=r.toT))deferred.push({fromT:t,toT:t});
+   if(t!==0&&t!==1||!loaded)p.y=heightAt(p)??heightAt(at(inside))??p.y;return p;
+  };
+  const epsilon=Math.min(1e-7,(range.toT-range.fromT)/4),a=bind(range.fromT,range.fromT+epsilon),b=bind(range.toT,range.toT-epsilon),result=trace(a,b);
+  checked.push({fromT:range.fromT,toT:range.toT,from:a,to:b,allowed:result.allowed,reason:result.reason});
+  if(!result.allowed)return{...result,at:range.fromT+(range.toT-range.fromT)*(result.at??1),checked,deferred};
+ }
+ return{allowed:true,reason:null,checked,deferred};
+}
+
+/** Lazy physical validation on the explicit graph, never new shortcut edges.
+ * Rejected directed intervals are excluded from this query. Partial start and
+ * target intervals retain their own validity and source fractional costs.
+ * A cache belongs to exactly one graph/environment snapshot.
+ */
+export async function findWalkRoute(graph,start,target,{trace,isCurrent=()=>true,cache=new Map(),budgetMs=24,...options}={}){
+ if(typeof trace!=='function')throw new TypeError('A walking route requires a physical trace');
+ if(!(budgetMs>0)||!Number.isFinite(budgetMs))throw new RangeError('Invalid route work budget');
+ const excluded=new Set(),evidence={attempts:0,computed:0,reused:0,rejected:[],deferred:[],yieldCount:0},now=()=>performance.now();let slice=now();
+ const check=()=>{if(!isCurrent())throw new Error('navigation-environment-changed');};
+ const checkpoint=async()=>{check();if(now()-slice<budgetMs)return;await new Promise(resolve=>setTimeout(resolve,0));evidence.yieldCount++;slice=now();check();};
+ const key=(edgeId,fromT,toT)=>JSON.stringify([edgeId,fromT,toT]);
+ while(true){
+  await checkpoint();evidence.attempts++;
+  const route=await findRouteAsync(graph,start,target,{...options,checkpoint,segmentAccept:(edge,fromT,toT)=>!excluded.has(key(edge.id,fromT,toT))&&(!options.segmentAccept||options.segmentAccept(edge,fromT,toT))});
+  check();if(!route.reachable)return{...route,physicalValidation:evidence};
+  let invalid=false;const deferred=[];
+  for(const segment of route.segments){
+   await checkpoint();const k=key(segment.edgeId,segment.fromT,segment.toT);let result;
+   if(cache.has(k)){result=cache.get(k);evidence.reused++;}else{result=await trace(segment.from,segment.to,segment);check();if(typeof result?.allowed!=='boolean')throw new TypeError('Invalid route physical result');cache.set(k,result);evidence.computed++;}
+   if(!result.allowed){excluded.add(k);invalid=true;evidence.rejected.push({...segment,reason:result.reason,at:result.last});}
+   if(result.deferred?.length)deferred.push({edgeId:segment.edgeId,sourceEdge:segment.sourceEdge,ranges:result.deferred});
+  }
+  check();if(!invalid){evidence.deferred=deferred;return{...route,physicalValidation:evidence};}
+ }
+}
+
+/** An entry owns these records, just as it owns the surfaces they refer to. */
+function connectionJoins(record){
+ const joins=record.joins??[],ids=new Set();if(!Array.isArray(joins))throw new TypeError('Invalid walk connection joints');
+ for(const j of joins){
+  const validSource=j.sourcePointId!=null?typeof j.sourcePointId==='string'&&j.sourcePointId.length>0&&j.pointIndex==null:Number.isInteger(j.pointIndex)&&j.pointIndex>=0&&j.pointIndex<record.points.length;
+  if(typeof j.id!=='string'||!j.id||ids.has(j.id)||typeof j.targetRecord!=='string'||!j.targetRecord||!validSource||j.targetPointIndex!=null&&(!Number.isInteger(j.targetPointIndex)||j.targetPointIndex<0)||j.targetSourcePointId!=null&&(typeof j.targetSourcePointId!=='string'||!j.targetSourcePointId||j.targetPointIndex!=null)||j.maxDistance!=null&&(!(j.maxDistance>0)||!Number.isFinite(j.maxDistance))||j.oneWay!=null&&typeof j.oneWay!=='boolean')throw new TypeError('Invalid walk connection joint');
+  ids.add(j.id);
+ }return joins;
+}
+export function registerWalkConnection(entry,record){
+ if(!record.id||!record.spaceId||!record.source||!(record.width>0)||record.points?.length<2)throw new TypeError('A walk connection needs identity, source, clear width and endpoints');
+ if(!record.points.every(p=>[p.x,p.y,p.z].every(Number.isFinite)))throw new TypeError('Invalid three-dimensional walk connection');
+ entry.walkConnections??=[];
+ if(entry.walkConnections.some(c=>c.id===record.id))throw new RangeError('Duplicate walk connection: '+record.id);
+ const joins=connectionJoins(record),value={...record,owner:entry.key,points:record.points.map(p=>({...p})),...(record.joins?{joins:joins.map(j=>({...j}))}:{})};entry.walkConnections.push(value);return value;
+}
+
+/** Source coordinates are route intent. Reuse the finished-model corridor to
+ * bind executable knots without rewriting the evidence-bearing source record.
+ * A later whole-segment trace still decides whether knots actually connect.
+ */
+export function fitWalkConnection(record,{corridor,standingAt}){
+ if(!corridor)return record;
+ let distance=0;const bindings=[],points=[];
+ for(let index=0;index<record.points.length;index++){
+  const raw=record.points[index];if(index)distance+=horizontal(raw,record.points[index-1]);
+  const original=standingAt(raw);if(original&&Number.isFinite(original.y)&&(raw.bind==='outdoor-ground'||Math.abs(original.y-raw.y)<=.2)){points.push({...raw,y:original.y});continue;}
+  const terminal=index===0||index===record.points.length-1,inward=index===0?1:-1,adjacent=terminal?horizontal(raw,record.points[index===0?1:index-1]):0,maxInset=terminal?Math.min(ACTOR_BODY.radius+ACTOR_BODY.gap,adjacent/2):0,stations=[distance];
+  for(let inset=.1;inset<maxInset;inset+=.1)stations.push(distance+inward*inset);if(maxInset>0)stations.push(distance+inward*maxInset);
+  let bound=null,hadCorridor=false;
+  for(const station of stations){
+   const at=corridor.at(station,0),lane=at.usable?Math.max(at.minLane,Math.min(at.maxLane,0)):null;
+   if(lane==null||!corridor.allows(station,lane))continue;hadCorridor=true;
+   const point={...raw,x:at.x+at.nx*lane,z:at.z+at.nz*lane},support=standingAt(point);
+   if(!support||!Number.isFinite(support.y)||raw.bind!=='outdoor-ground'&&Math.abs(support.y-raw.y)>.2)continue;
+   point.y=support.y;bound={index,distance:station,longitudinalOffset:station-distance,lane,sourcePoint:{...raw},point};break;
+  }
+  if(!bound)return{...record,layoutStatus:'blocked',layoutReason:hadCorridor?'missing-fitted-support':'no-body-safe-corridor',layoutPoint:index};
+  points.push(bound.point);bindings.push(bound);
+ }
+ return{...record,points,sourcePoints:record.points.map(p=>({...p})),layoutStatus:'fitted',layoutBasis:'same finished-model body corridor used by pedestrian lanes',pointBindings:bindings};
+}
+
+// Navigation and natural pedestrians consume the same execution knots. Source
+// frames belong to the original curve and must not survive a corrected turn.
+export function executionWalkPath(path,connection){
+ if(connection.layoutStatus!=='fitted')return null;
+ const source=connection.sourcePoints??connection.points;
+ if(path.id!==connection.id||path.points.length!==source.length||path.points.some((p,i)=>distance(p,source[i])>1e-6||p.level!==source[i].level||p.sourcePointId!==source[i].sourcePointId))throw new RangeError('Walking execution/source mismatch: '+path.id);
+ return{...path,points:connection.points.map(p=>({...p})),frames:null,sourcePoints:path.points.map(p=>({...p})),executionBasis:connection.layoutBasis};
+}
+
+/** Runtime overlay: source roads keep their identity, direction and costs.
+ * Local contact edges exist only after a complete physical walk succeeds.
+ * It does not invent a station beyond an exit's closed modeled end.
+ */
+export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,standingAt,roadHeight,prepareConnections,nativeAreaEdges=new Map(),nativeAreaNodes=new Map(),joinRadius=24,roadRadius=150,isCurrent=()=>true,budgetMs=24}={}){
+ const now=()=>performance.now(),began=now(),timings={},nodes=[],edges=[],local=[],ports=new Map(),byContact=new Map(),accepted=[],rejected=[],parents=new Map();
+ // Results belong to this immutable construction only. Direction and exact
+ // XYZ stay in the key: stairs and stacked floors are not interchangeable.
+ const traceCache=new Map(),bodyTraceCache=new Map(),standingCache=new Map(),traceChecks={requests:0,computed:0,reused:0},standingChecks={requests:0,computed:0,reused:0},liveRoadNodes=new Map();
+ const key=p=>JSON.stringify([p.x,p.y??null,p.z]);
+ const checkedTrace=async(a,b)=>{await yieldFrame();traceChecks.requests++;const k=key(a)+'>'+key(b);if(traceCache.has(k)){traceChecks.reused++;return traceCache.get(k);}traceChecks.computed++;const value=await trace(a,b);checkCurrent();traceCache.set(k,value);return value;};
+ const checkedBodyTrace=async(a,b)=>{await yieldFrame();const k=key(a)+'>'+key(b);if(bodyTraceCache.has(k))return bodyTraceCache.get(k);const value=await bodyTrace(a,b);checkCurrent();bodyTraceCache.set(k,value);return value;};
+ const checkedStanding=(p,c)=>{standingChecks.requests++;const k=key(p)+'/'+(p.bind??'')+'/'+(c.supportDomain?JSON.stringify([c.owner,c.spaceId,c.supportDomain]):'');if(standingCache.has(k)){standingChecks.reused++;return standingCache.get(k);}standingChecks.computed++;const value=standingAt(p,c);standingCache.set(k,value);return value;};
+ if(!(budgetMs>0)||!Number.isFinite(budgetMs))throw new RangeError('Invalid navigation work budget');
+ let yieldedAt=now(),yieldCount=0,fairYieldCount=0,computeMs=0,yieldWaitMs=0,maxSliceMs=0;
+ const checkCurrent=()=>{if(!isCurrent())throw new Error('navigation-environment-changed');};
+ const nativeYield=typeof globalThis.scheduler?.yield==='function';
+ const recordSlice=()=>{const elapsed=now()-yieldedAt;computeMs+=elapsed;maxSliceMs=Math.max(maxSliceMs,elapsed);};
+ const yieldFrame=async()=>{
+  checkCurrent();if(now()-yieldedAt<budgetMs)return;
+  recordSlice();const waiting=now();
+  // Bound the boosted continuation burst so ordinary chunk I/O and other
+  // tasks can commit a new environment and invalidate this work promptly.
+  if(nativeYield&&(yieldCount+1)%8!==0)await globalThis.scheduler.yield();
+  else{fairYieldCount++;await new Promise(resolve=>setTimeout(resolve,0));}
+  yieldWaitMs+=now()-waiting;yieldedAt=now();yieldCount++;checkCurrent();
+ };
+ checkCurrent();
+ const preparation=prepareConnections?await prepareConnections(connections,{checkpoint:yieldFrame,trace:checkedTrace}):{connections};checkCurrent();connections=preparation.connections;timings.connectionLayout=now()-began;
+ const root=id=>{let p=parents.get(id)??id;while((parents.get(p)??p)!==p)p=parents.get(p);return p;};
+ const merge=(a,b)=>parents.set(root(a),root(b));
+ const evidence={records:connections.map(c=>({id:c.id,spaceId:c.spaceId,kind:c.kind,owner:c.owner,source:c.source,terminal:c.terminal,levels:[...new Set(c.points.map(p=>p.level).filter(Boolean))]})),layout:preparation.evidence,accepted,rejected,traceChecks,standingChecks,roadHeightBindings:0};
+ for(const n of roads.nodes.values()){
+  const y=roadHeight(n);if(Number.isFinite(y)&&Math.abs(y-n.y)>1e-6)evidence.roadHeightBindings++;
+  const actualY=Number.isFinite(y)?y:n.y;nodes.push([n.id,n.x,actualY,n.z,{network:'road'}]);liveRoadNodes.set(n.id,{...n,y:actualY,network:'road'});
+  if(nodes.length%512===0)await yieldFrame();
+ }
+ timings.roadHeights=now()-began-timings.connectionLayout;
+ const vertex=(raw,c)=>{
+  const resolved=checkedStanding(raw,c);if(!resolved||raw.bind!=='outdoor-ground'&&Math.abs(resolved.y-raw.y)>.2){rejected.push({record:c.id,reason:'endpoint-missing-or-wrong-level',point:raw,actualY:resolved?.y});return null;}
+  const p={...raw,y:resolved.y},key=[p.x,p.y,p.z].map(v=>v.toFixed(4)).join('/')+(p.nativeNodeId==null?'':'/native:'+String(p.nativeSource)+'#'+String(p.nativeNodeId));
+  if(byContact.has(key)){const n=byContact.get(key);if(!n.recordIds.includes(c.id))n.recordIds.push(c.id);n.roadAccess||=raw.roadAccess;return n;}
+  const n={...p,id:`walk:${local.length}`,spaceId:c.spaceId,network:'local',recordIds:[c.id]};nodes.push([n.id,n.x,n.y,n.z,{spaceId:n.spaceId,level:n.level,network:n.network}]);local.push(n);byContact.set(key,n);return n;
+ };
+ const link=async(a,b,meta)=>{
+  if(!a||!b||a.id===b.id)return false;
+  const check=meta.physicalValidation==='body'?checkedBodyTrace:checkedTrace,forward=await check(a,b),back=meta.oneWay?null:forward.allowed?await check(b,a):null;
+  if(!forward.allowed||back&&!back.allowed){rejected.push({...meta,reason:!forward.allowed?forward.reason:back.reason,at:!forward.allowed?forward.last:back.last});return false;}
+  const row=[a.id,b.id,distance(a,b),meta.oneWay===true,{network:'local',...meta}],acceptance={from:a.id,to:b.id,...meta};edges.push(row);accepted.push(acceptance);if(!meta.oneWay)merge(a.id,b.id);return{row,acceptance};
+ };
+ const states=[],declaredPairs=[],joints=[];evidence.joints=joints;
+ for(const c of connections){
+  const state={c,joins:connectionJoins(c),points:[],parts:[]};states.push(state);
+  if(c.layoutStatus==='blocked'){rejected.push({record:c.id,reason:c.layoutReason,pointIndex:c.layoutPoint});continue;}
+  state.points=c.points.map(p=>vertex(p,c));
+  for(let i=1;i<state.points.length;i++){const a=state.points[i-1],b=state.points[i],linked=await link(a,b,{record:c.id,kind:c.kind,source:c.source,oneWay:c.oneWay,...(c.physicalValidation?{physicalValidation:c.physicalValidation}:{})});state.parts[i-1]=linked?[{a,b,fromT:0,toT:1,linked}]:[];await yieldFrame();}
+ }
+ // Assembly declarations are independent of component connectivity: an existing
+ // route via other floors must not erase a real doorway or landing connection.
+ for(const state of states)for(const joint of state.joins){
+  await yieldFrame();const c=state.c,sourceIndices=joint.sourcePointId!=null?c.points.flatMap((p,index)=>p.sourcePointId===joint.sourcePointId?[index]:[]):[joint.pointIndex],a=sourceIndices.length===1?state.points[sourceIndices[0]]:null,meta={kind:'authored-joint',joint:joint.id,record:c.id,targetRecord:joint.targetRecord,source:joint.source??c.source,oneWay:joint.oneWay};
+  const reject=(reason,extra={})=>{const item={...meta,reason,...extra};rejected.push(item);joints.push({...item,status:'rejected'});};
+  if(sourceIndices.length!==1){reject(sourceIndices.length?'ambiguous-joint-source-point':'missing-joint-source-point');continue;}
+  const targets=states.filter(s=>s.c.id===joint.targetRecord&&s.c.spaceId===(joint.targetSpaceId??c.spaceId)&&(joint.targetOwner==null||s.c.owner===joint.targetOwner));
+  if(targets.length!==1){reject(targets.length?'ambiguous-joint-target':'missing-joint-target');continue;}
+  const target=targets[0];Object.assign(meta,{owner:c.owner,targetOwner:target.c.owner,spaceId:c.spaceId,targetSpaceId:target.c.spaceId});declaredPairs.push([c.id,target.c.id]);if(!a){reject('joint-source-unavailable');continue;}
+  let candidate;
+  if(joint.targetSourcePointId!=null){const matches=target.c.points.flatMap((p,index)=>p.sourcePointId===joint.targetSourcePointId?[index]:[]);if(matches.length!==1){reject(matches.length?'ambiguous-joint-source-point':'missing-joint-source-point');continue;}const index=matches[0],p=target.points[index];if(p)candidate={p,index:Math.max(0,index-1),t:index?1:0};}
+  else if(joint.targetPointIndex!=null){const p=target.points[joint.targetPointIndex];if(p)candidate={p,index:Math.max(0,joint.targetPointIndex-1),t:joint.targetPointIndex?1:0};}
+  else for(let i=1;i<target.points.length;i++){
+   const p=target.points[i-1],q=target.points[i];if(!p||!q)continue;
+   const dx=q.x-p.x,dy=q.y-p.y,dz=q.z-p.z,t=Math.max(0,Math.min(1,((a.x-p.x)*dx+(a.y-p.y)*dy+(a.z-p.z)*dz)/(dx*dx+dy*dy+dz*dz||1))),point={x:p.x+dx*t,y:p.y+dy*t,z:p.z+dz*t,level:p.level===q.level?p.level:undefined,roadAccess:false};
+   if(!candidate||distance(a,point)<distance(a,candidate.p))candidate={p:point,index:i-1,t};
+  }
+  if(!candidate){reject('joint-target-unavailable');continue;}
+  if(distance(a,candidate.p)>(joint.maxDistance??joinRadius)){reject('joint-target-too-far',{distance:distance(a,candidate.p)});continue;}
+  const support=checkedStanding(candidate.p,target.c);if(!support||Math.abs(support.y-candidate.p.y)>.2){reject('joint-target-missing-or-wrong-level');continue;}const resolved={...candidate.p,y:support.y},existing=byContact.get([resolved.x,resolved.y,resolved.z].map(v=>v.toFixed(4)).join('/')),p=existing??resolved,forward=await checkedTrace(a,p),back=joint.oneWay?null:forward.allowed?await checkedTrace(p,a):null;
+  if(!forward.allowed||back&&!back.allowed){reject(!forward.allowed?forward.reason:back.reason,{at:!forward.allowed?forward.last:back.last});continue;}
+  const pieces=target.parts[candidate.index]??[],piece=pieces.find(s=>candidate.t>s.fromT+1e-7&&candidate.t<s.toT-1e-7),atSplit=pieces.some(s=>Math.abs(candidate.t-s.fromT)<=1e-7||Math.abs(candidate.t-s.toT)<=1e-7);let splitAllowed=true;
+  if(candidate.t>1e-7&&candidate.t<1-1e-7&&!piece&&!atSplit){reject('joint-target-segment-unavailable');continue;}
+  if(piece){for(const [u,v]of [[piece.a,p],[p,piece.b],...(!target.c.oneWay?[[p,piece.a],[piece.b,p]]:[])]){const result=await checkedTrace(u,v);if(!result.allowed){reject(result.reason,{at:result.last,targetSegment:candidate.index});splitAllowed=false;break;}}if(!splitAllowed)continue;}
+  const b=vertex(p,target.c);if(!b){reject('joint-target-unavailable');continue;}
+  if(piece&&b.id!==piece.a.id&&b.id!==piece.b.id){
+   edges.splice(edges.indexOf(piece.linked.row),1);accepted.splice(accepted.indexOf(piece.linked.acceptance),1);
+   const left=await link(piece.a,b,{record:target.c.id,kind:target.c.kind,source:target.c.source,oneWay:target.c.oneWay}),right=await link(b,piece.b,{record:target.c.id,kind:target.c.kind,source:target.c.source,oneWay:target.c.oneWay});
+   pieces.splice(pieces.indexOf(piece),1,{a:piece.a,b,fromT:piece.fromT,toT:candidate.t,linked:left},{a:b,b:piece.b,fromT:candidate.t,toT:piece.toT,linked:right});
+  }
+  const linked=a.id===b.id?true:await link(a,b,meta);if(!linked){reject('joint-physical-link-rejected');continue;}
+  joints.push({...meta,status:'accepted',from:a.id,to:b.id,fromPoint:{x:a.x,y:a.y,z:a.z},targetPoint:{x:b.x,y:b.y,z:b.z},targetSegment:candidate.index,targetT:candidate.t,coincident:a.id===b.id});
+ }
+ timings.authoredPaths=now()-began-timings.connectionLayout-timings.roadHeights;
+ // Join short visible contacts, never all nodes sharing a textual floor name.
+ // Crossing stairs/floors at the same XZ still need a complete standing walk.
+ const contacts=[],bodyRecords=new Set(connections.filter(c=>c.physicalValidation==='body').map(c=>c.id));
+ for(let i=0;i<local.length;i++)for(let j=i+1;j<local.length;j++){
+  const a=local[i],b=local[j];if(horizontal(a,b)>joinRadius||distance(a,b)<.01)continue;
+  if(declaredPairs.some(([from,to])=>a.recordIds.includes(from)&&b.recordIds.includes(to)||a.recordIds.includes(to)&&b.recordIds.includes(from)))continue;
+  if(a.recordIds.some(id=>bodyRecords.has(id)&&b.recordIds.includes(id)))continue;
+  if(a.recordIds.some(id=>b.recordIds.includes(id)&&connections.find(c=>c.id===id)?.oneWay))continue;
+  contacts.push({a,b,distance:distance(a,b)});
+ }
+ contacts.sort((a,b)=>a.distance-b.distance);
+ for(const {a,b}of contacts)if(root(a.id)!==root(b.id)){await link(a,b,{kind:'verified-contact',basis:'necessary contact between authored path components; loaded-model physical walk, not a surveyed footway',...([...a.recordIds,...b.recordIds].some(id=>bodyRecords.has(id))?{physicalValidation:'body'}:{})});await yieldFrame();}
+ timings.localContacts=now()-began-timings.connectionLayout-timings.roadHeights-timings.authoredPaths;
+ // Explicit area anchors attach only to the identical original source node.
+ // The full actor is checked in both directions before adding this contact.
+ for(const n of local){
+  if(n.nativeNodeId==null)continue;
+  const target=liveRoadNodes.get(n.nativeNodeId),meta={kind:'native-area-contact',sourceNodeId:n.nativeNodeId,record:n.recordIds[0]},proof=nativeAreaNodes.get(String(n.nativeSource)+'#'+String(n.nativeNodeId));
+  if(!proof||proof.id!==n.nativeNodeId||horizontal(n,proof)>.02){rejected.push({...meta,reason:'unverified-native-anchor'});continue;}
+  if(!target||horizontal(n,target)>.02||Math.abs(n.y-target.y)>.2){rejected.push({...meta,reason:'native-anchor-mismatch'});continue;}
+  const forward=await checkedBodyTrace(n,target),back=forward.allowed?await checkedBodyTrace(target,n):null;
+  if(!forward.allowed||!back?.allowed){rejected.push({...meta,reason:!forward.allowed?forward.reason:back.reason});continue;}
+  edges.push([n.id,target.id,distance(n,target),false,{network:'local',...meta}]);accepted.push({from:n.id,to:target.id,...meta});
+ }
+ // Roads use their own finished surfaces, never an overlapping mall floor.
+ // Test each proposed attachment all the way to the physical road surface.
+ const roadCandidates=[];
+ for(const n of local){
+  if(!n.roadAccess)continue;
+  const candidates=routeProjections(roads,n,roadRadius,{horizontal:true});
+  for(const p of candidates){
+   const y=roadHeight(p.point);if(!Number.isFinite(y)||Math.abs(y-n.y)>1.25)continue;
+   roadCandidates.push({n,p,point:{...p.point,y},component:root(n.id)});
+  }
+  await yieldFrame();
+ }
+ roadCandidates.sort((a,b)=>distance(a.n,a.point)-distance(b.n,b.point));
+ const attached=new Map(),attachedEndpoints=new Map(),usedContacts=new Set();
+ // Give distinct public endpoints their first physical road contact before
+ // using the second slot on another road at an already connected endpoint.
+ // Otherwise a two-level stair may spend both slots on ground roads and never
+ // attach its bridge end. The second pass preserves two-road access for a
+ // component which has only one usable terminal.
+ for(const pass of [0,1])for(const {n,p,point,component}of roadCandidates){
+   if((attached.get(component)??0)>=2)continue;
+   const endpoints=attachedEndpoints.get(component)??new Set(),contactKey=n.id+':'+p.edge.id+':'+p.t.toFixed(8);
+   if(usedContacts.has(contactKey)||pass===0&&endpoints.has(n.id))continue;
+   const forward=await checkedTrace(n,point),back=forward.allowed?await checkedTrace(point,n):null;await yieldFrame();if(!forward.allowed||!back.allowed)continue;
+   const key=p.edge.id+':'+p.t.toFixed(8);let port=ports.get(key);
+   if(!port){port={...point,id:`road-contact:${key}`,edge:p.edge,t:p.t};ports.set(key,port);nodes.push([port.id,port.x,port.y,port.z,{network:'road'}]);}
+   if(!await link(n,port,{kind:'road-contact',roadEdge:p.edge.id,basis:'source road projection on finished road; loaded-model physical walk'}))continue;
+   attached.set(component,(attached.get(component)??0)+1);endpoints.add(n.id);attachedEndpoints.set(component,endpoints);usedContacts.add(contactKey);
+ }
+ timings.roadContacts=now()-began-timings.connectionLayout-timings.roadHeights-timings.authoredPaths-timings.localContacts;
+ const assemblyBegan=now();
+ const portGroups=new Map();for(const p of ports.values()){if(!portGroups.has(p.edge.id))portGroups.set(p.edge.id,[]);portGroups.get(p.edge.id).push(p);}
+ let sourceEdges=0;
+ for(const e of roads.edges){
+  if(++sourceEdges%512===0)await yieldFrame();
+  const area=nativeAreaEdges.get([String(e.fromId),String(e.toId)].sort().join('/')),source={network:'road',sourceEdge:e.id,...(e.sourceBinding?{sourceBinding:e.sourceBinding,physicalValidation:e.physicalValidation}: {}),...(area?{sourceBinding:area,physicalValidation:'required-at-runtime'}:{})};
+  const group=portGroups.get(e.id);if(!group){edges.push([e.fromId,e.toId,e.distance,!e.reverse,source]);continue;}
+  const chain=[{id:e.fromId,t:0},...group.sort((a,b)=>a.t-b.t),{id:e.toId,t:1}];
+  for(let i=1;i<chain.length;i++)edges.push([chain[i-1].id,chain[i].id,e.distance*(chain[i].t-chain[i-1].t),!e.reverse,source]);
+ }
+ const graph=await buildGraphAsync({nodes,edges,snapRadius:roads.snapRadius},{checkpoint:yieldFrame});
+ checkCurrent();recordSlice();timings.graphAssembly=now()-assemblyBegan;
+ timings.total=now()-began;evidence.timings=timings;evidence.yieldCount=yieldCount;evidence.scheduling={budgetMs,method:nativeYield?'scheduler.yield+timer-fairness':'setTimeout',fairYieldEvery:8,fairYieldCount,computeMs,yieldWaitMs,maxSliceMs};
+ evidence.localNodes=local.length;evidence.roadContacts=ports.size;evidence.localEdges=edges.filter(e=>e[4]?.network==='local').length;
+ return {graph,evidence,connections};
+}

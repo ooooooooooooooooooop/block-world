@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "units": "metres",
+  "section": {
+    "surfaceY": 0.12,
+    "feetClearance": 0.03,
+    "sidewalkWidth": 2,
+    "kerbWidth": 0.18,
+    "kerbRise": 0.14,
+    "miterLimit": 2.5
+  },
+  "laneWidthEstimate": 3.1,
+  "maximumSourceSpacing": 15,
+  "bridge": {
+    "archEstimate": 1.5,
+    "deckDepth": 0.36,
+    "pedestrianClearance": 2.5,
+    "roadClearance": 4.5,
+    "bodyMargin": 0.6,
+    "numericMargin": 0.08,
+    "sampleMetres": 3,
+    "maximumAddedGrade": 0.12,
+    "maximumArch": 30,
+    "maxIterations": 8,
+    "basis": "Reconstruction minimum clearances and grade bounds; not surveyed heights or regulatory certification"
+  },
+  "deckBindings": [
+    {
+      "id": "orange-bridge-main-carriageway-section",
+      "host": 52072501,
+      "members": [52072535],
+      "memberKind": "parallel-carriageway",
+      "side": "left",
+      "maxDistanceMetres": 12,
+      "minimumOverlapMetres": 800,
+      "ownerEndMarginMetres": 65,
+      "basis": "The two named source ways carry opposite traffic on one deck in the completion aerial photographs. The shared run excludes the independently mapped approaches.",
+      "evidence": ["https://www.icswb.com/h/151/20250430/924369.html", "https://www.hnjtsjy.com/2023/qlgc_0805/277.html"],
+      "heightControls": [
+        {
+          "ground": [-4260, 108],
+          "deck": [-4260, 85],
+          "minimumRiseMetres": 9,
+          "maximumRiseMetres": 13,
+          "basis": "The four-level south stair in the construction and completion photographs gives an approximate rise above the island plaza. The mapped position and rise interval are estimates, not survey control. https://epaper.icswb.com/h/100046/20250412/921325.html"
+        }
+      ]
+    }
+  ],
+  "defaultRoadWidth": 3.5,
+  "defaultWidths": {
+    "footway": 2,
+    "path": 1.8,
+    "steps": 1.8,
+    "cycleway": 2.5,
+    "bridleway": 2,
+    "pedestrian": 6,
+    "track": 3,
+    "residential": 5.5,
+    "living_street": 4.5,
+    "primary": 6,
+    "secondary": 6,
+    "tertiary": 6,
+    "unclassified": 5.5
+  }
+}
