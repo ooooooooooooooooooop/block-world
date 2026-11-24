@@ -10,6 +10,7 @@ import {
   surfaceExitPolygons
 } from '../src/wuyi-metro-exits.mjs';
 import {hitsFurniture} from '../src/world.mjs';
+import {ACTOR_BODY} from '../src/actor-motion.mjs';
 import { decorateSurfaceMetroExits } from '../src/wuyi-metro-render.mjs';
 
 function pointAt(exit, along, lateral = 0) {
@@ -159,4 +160,178 @@ test('5 and 7 use dated photograph context and distinct profiles without claimin
  const added=SURFACE_METRO_EXITS.filter(e=>['5','7'].includes(e.id));assert.equal(added.length,2);
  for(const e of added){assert.equal(e.gcj02,null);assert.equal(e.wgs84,null);assert.equal(e.photographerWgs84.length,2);assert.match(e.sourceKind,/reconstructed/);assert.equal(e.positionAccuracyProven,false);assert.notEqual(e.profile,SURFACE_METRO_EXIT_PROFILE);assert.ok(e.profile.width>=5);assert.ok(e.profile.topRise/e.profile.plinthSteps<=.18);}
  assert.deepEqual(added.map(e=>[e.dx,e.dz]),[[-1,0],[0,1]]);
+});
+
+test('custom profiles for exits 5 and 7 monotonically step across plinth, 0.72m landing, and descending treads to -3.6m', () => {
+  const expectedSpecs = [
+    { id: '5', width: 8.4, length: 16, topRise: 0.72, plinthSteps: 6 },
+    { id: '7', width: 5.4, length: 14, topRise: 0.72, plinthSteps: 5 }
+  ];
+  for (const spec of expectedSpecs) {
+    const exit = SURFACE_METRO_EXITS.find((e) => e.id === spec.id);
+    const p = exit.profile;
+    assert.equal(p.width, spec.width);
+    assert.equal(p.length, spec.length);
+    assert.equal(p.topRise, spec.topRise);
+    assert.equal(p.plinthSteps, spec.plinthSteps);
+    assert.equal(exit.positionAccuracyProven, false);
+    assert.equal(exit.surveyed, false);
+
+    // Approach plinth: strictly ascending step by step to 0.72m
+    const plinthRun = p.approach / p.plinthSteps;
+    let prev = 0;
+    for (let i = 0; i < p.plinthSteps; i++) {
+      const along = -p.approach + (i + 0.5) * plinthRun;
+      const q = pointAt(exit, along);
+      const offset = surfaceExitOffset(q.x, q.z);
+      const expected = (p.topRise * (i + 1)) / p.plinthSteps;
+      assert.ok(Math.abs(offset - expected) < 1e-12, `exit ${exit.id} plinth step ${i}`);
+      assert.ok(offset > prev, `exit ${exit.id} plinth must strictly rise at step ${i}`);
+      prev = offset;
+    }
+    assert.ok(Math.abs(prev - 0.72) < 1e-12);
+
+    // Landing plateau at 0.72m across custom width
+    for (const along of [0.1, p.landingLength / 2, p.landingLength - 0.1]) {
+      const q = pointAt(exit, along);
+      assert.equal(surfaceExitOffset(q.x, q.z), 0.72);
+    }
+    for (const side of [-1, 1]) {
+      const inside = pointAt(exit, p.landingLength / 2, side * (p.width / 2 - 0.1));
+      const outside = pointAt(exit, p.landingLength / 2, side * (p.width / 2 + 0.1));
+      assert.equal(surfaceExitOffset(inside.x, inside.z), 0.72);
+      assert.equal(surfaceExitAt(inside.x, inside.z).exit.id, exit.id);
+      assert.equal(surfaceExitOffset(outside.x, outside.z), null);
+    }
+
+    // Descending treads: strictly decreasing step by step from 0.72m down to -3.6m
+    const stairRun = (p.length - p.landingLength) / p.stairSteps;
+    prev = p.topRise;
+    for (let i = 0; i < p.stairSteps; i++) {
+      const along = p.landingLength + (i + 0.5) * stairRun;
+      const q = pointAt(exit, along);
+      const offset = surfaceExitOffset(q.x, q.z);
+      const expected = p.topRise - ((p.topRise + p.depth) * (i + 1)) / p.stairSteps;
+      assert.ok(Math.abs(offset - expected) < 1e-12, `exit ${exit.id} descent step ${i}`);
+      assert.ok(offset < prev, `exit ${exit.id} descent must strictly drop at step ${i}`);
+      prev = offset;
+    }
+    assert.ok(Math.abs(prev - -3.6) < 1e-12);
+
+    // Outside longitudinal bounds returns null
+    const ahead = pointAt(exit, -p.approach - 0.2);
+    const beyond = pointAt(exit, p.length + 0.2);
+    assert.equal(surfaceExitOffset(ahead.x, ahead.z), null);
+    assert.equal(surfaceExitOffset(beyond.x, beyond.z), null);
+  }
+
+  // Exit 5 extends to 16m (past default 14m)
+  const exit5 = SURFACE_METRO_EXITS.find((e) => e.id === '5');
+  const deep5 = pointAt(exit5, 15.0);
+  assert.equal(surfaceExitAt(deep5.x, deep5.z).exit.id, '5');
+  assert.ok(surfaceExitOffset(deep5.x, deep5.z) < -2.5);
+});
+
+test('exits 5 and 7 enforce below-grade side and back boundaries at custom dimensions while staying open at grade', () => {
+  for (const id of ['5', '7']) {
+    const exit = SURFACE_METRO_EXITS.find((e) => e.id === id);
+    const p = exit.profile;
+    const halfW = p.width / 2;
+
+    // Both side walls: blocked below grade within boundaryBand, open at grade and beyond band
+    for (const side of [-1, 1]) {
+      const sideBand = pointAt(exit, p.length / 2, side * (halfW + 0.3));
+      const farSide = pointAt(exit, p.length / 2, side * (halfW + p.boundaryBand + 0.3));
+      const besidePlinth = pointAt(exit, -0.5, side * (halfW + 0.3));
+      assert.equal(surfaceExitBoundary(sideBand.x, sideBand.z, -1), true, `exit ${id} side ${side} blocks below grade`);
+      assert.equal(surfaceExitBoundary(sideBand.x, sideBand.z, 0), false, `exit ${id} side ${side} allows surface`);
+      assert.equal(surfaceExitBoundary(sideBand.x, sideBand.z, -0.72), false, `exit ${id} side ${side} threshold open`);
+      assert.equal(surfaceExitBoundary(farSide.x, farSide.z, -1), false, `exit ${id} far side ${side} open`);
+      assert.equal(surfaceExitBoundary(besidePlinth.x, besidePlinth.z, -1), false, `exit ${id} plinth side ${side} open`);
+    }
+
+    // Back wall: blocked below grade within boundaryBand, open at grade and beyond band
+    for (const lateral of [0, halfW - 0.2, -(halfW - 0.2)]) {
+      const backBand = pointAt(exit, p.length + 0.3, lateral);
+      const farBack = pointAt(exit, p.length + p.boundaryBand + 0.3, lateral);
+      assert.equal(surfaceExitBoundary(backBand.x, backBand.z, -1), true, `exit ${id} back blocks below grade`);
+      assert.equal(surfaceExitBoundary(backBand.x, backBand.z, 0), false, `exit ${id} back allows surface`);
+      assert.equal(surfaceExitBoundary(farBack.x, farBack.z, -1), false, `exit ${id} far back open`);
+    }
+
+    // Front approach outside and interior never trigger boundary
+    const frontOutside = pointAt(exit, -p.approach - 0.3);
+    const interior = pointAt(exit, p.length / 2, halfW - 0.2);
+    assert.equal(surfaceExitBoundary(frontOutside.x, frontOutside.z, -1), false);
+    assert.equal(surfaceExitBoundary(interior.x, interior.z, -1), false);
+  }
+
+  // Custom-dimension verification against default 6.4m x 14m footprint
+  const exit5 = SURFACE_METRO_EXITS.find((e) => e.id === '5');
+  const exit5InsidePast14 = pointAt(exit5, 14.3);
+  assert.equal(surfaceExitBoundary(exit5InsidePast14.x, exit5InsidePast14.z, -1), false);
+
+  const exit7 = SURFACE_METRO_EXITS.find((e) => e.id === '7');
+  const exit7NarrowSide = pointAt(exit7, 7, 3.0); // 2.7 + 0.3: outside 5.4m width, inside default 6.4m
+  assert.equal(surfaceExitBoundary(exit7NarrowSide.x, exit7NarrowSide.z, -1), true);
+  assert.equal(surfaceExitBoundary(exit7NarrowSide.x, exit7NarrowSide.z, 0), false);
+});
+
+test('rendered exits 5 and 7 keep scaled stair centerlines clear while rails, sidewalls, and back walls block only their height layer', () => {
+  const g = new THREE.Group();
+  const e = { originX: -3072, originZ: 0, furniture: [] };
+  const m = new THREE.MeshLambertMaterial();
+  const materials = Object.fromEntries(
+    ['pavement', 'cream', 'dark', 'trim', 'clearGlass', 'orange', 'glow', 'leaf', 'hedge'].map((k) => [k, m])
+  );
+  decorateSurfaceMetroExits(g, e, () => 50, materials, () => {});
+
+  for (const id of ['5', '7']) {
+    const exit = SURFACE_METRO_EXITS.find((item) => item.id === id);
+    const p = exit.profile;
+    const widthScale = p.width / 6.4;
+    const laneCenter = -2.15 * widthScale;
+    const leftRail = (-2.15 - 0.86) * widthScale;
+    const rightRail = (-2.15 + 0.86) * widthScale;
+    const leftWall = -p.width / 2 + 0.12;
+    const rightWall = p.width / 2 - 0.12;
+
+    // Scaled stair lane centerline stays passable from plinth through landing and descent
+    for (let along = -p.approach + 0.05; along <= p.length - 0.2; along += 0.2) {
+      const q = pointAt(exit, along, laneCenter);
+      const y = 50.1 + surfaceExitOffset(q.x, q.z);
+      assert.equal(hitsFurniture(e, q.x, q.z, y), false, `exit ${id} centerline point blocked at along=${along}`);
+      if (along <= p.length - 0.7) {
+        assert.equal(hitsFurniture(e, q.x, q.z, y, ACTOR_BODY), false, `exit ${id} centerline body blocked at along=${along}`);
+      }
+    }
+
+    // Both stair rails block at passage height and stay isolated from unrelated height layers
+    for (const along of [p.landingLength + 1, (p.landingLength + p.length) / 2, p.length - 1]) {
+      for (const railLateral of [leftRail, rightRail]) {
+        const rail = pointAt(exit, along, railLateral);
+        const y = 50.1 + surfaceExitOffset(rail.x, rail.z);
+        assert.equal(hitsFurniture(e, rail.x, rail.z, y), true, `exit ${id} rail should block at along=${along}, lateral=${railLateral}`);
+        assert.equal(hitsFurniture(e, rail.x, rail.z, 60), false, `exit ${id} rail must not block above canopy`);
+        assert.equal(hitsFurniture(e, rail.x, rail.z, 40), false, `exit ${id} rail must not block below floor`);
+      }
+    }
+
+    // Both sidewalls block at passage height and stay isolated from unrelated height layers
+    for (const along of [1.0, p.length / 2, p.length - 1.0]) {
+      for (const wallLateral of [leftWall, rightWall]) {
+        const wall = pointAt(exit, along, wallLateral);
+        const y = 50.1 + surfaceExitOffset(wall.x, wall.z);
+        assert.equal(hitsFurniture(e, wall.x, wall.z, y), true, `exit ${id} sidewall should block at along=${along}, lateral=${wallLateral}`);
+        assert.equal(hitsFurniture(e, wall.x, wall.z, 60), false, `exit ${id} sidewall must not block above canopy`);
+        assert.equal(hitsFurniture(e, wall.x, wall.z, 40), false, `exit ${id} sidewall must not block below floor`);
+      }
+    }
+
+    // Back end wall blocks at bottom elevation and stays isolated from unrelated height layers
+    const back = pointAt(exit, p.length, laneCenter);
+    assert.equal(hitsFurniture(e, back.x, back.z, 50.1 - p.depth), true, `exit ${id} back wall should block`);
+    assert.equal(hitsFurniture(e, back.x, back.z, 60), false, `exit ${id} back wall must not block above canopy`);
+    assert.equal(hitsFurniture(e, back.x, back.z, 40), false, `exit ${id} back wall must not block below floor`);
+  }
 });
