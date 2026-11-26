@@ -210,6 +210,66 @@ export function validWalkStories(data) {
   return true;
 }
 
+export function validWalkStoriesEn(data) {
+  if (!isPlainObject(data)) return false;
+  if (data.schemaVersion !== WALK_STORIES_SCHEMA_VERSION) return false;
+  if (data.contentScope !== PACKC_CONTENT_SCOPE) return false;
+  if (data.lang !== 'en') return false;
+  if (!Array.isArray(data.routes) || data.routes.length === 0) return false;
+
+  for (const route of data.routes) {
+    if (!isPlainObject(route)
+      || !isNonEmptyString(route.routeId)
+      || !isNonEmptyString(route.title)
+      || !Array.isArray(route.poiIds)
+      || route.poiIds.length === 0
+      || !Array.isArray(route.episodes)
+      || route.episodes.length === 0) {
+      return false;
+    }
+    for (const episode of route.episodes) {
+      if (!isPlainObject(episode)
+        || !isNonEmptyString(episode.key)
+        || !isNonEmptyString(episode.title)
+        || !isNonEmptyString(episode.summary)
+        || !Array.isArray(episode.clips)
+        || episode.clips.length === 0) {
+        return false;
+      }
+      for (const clip of episode.clips) {
+        if (!isPlainObject(clip)
+          || !isNonEmptyString(clip.speaker)
+          || !isNonEmptyString(clip.voice)
+          || !isNonEmptyString(clip.text)
+          || !isNonEmptyString(clip.audioPath)
+          || !/^assets\/audio\/radio-en\/[^/\\]+\/[^/\\]+\.ogg$/.test(clip.audioPath)) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+export function validPoiNarrativesEn(data) {
+  if (!isPlainObject(data)) return false;
+  if (data.schemaVersion !== 1) return false;
+  if (data.contentScope !== 'expressive-narrative-only') return false;
+  if (data.lang !== 'en') return false;
+  if (!isPlainObject(data.byId) || Object.keys(data.byId).length === 0) return false;
+  for (const entry of Object.values(data.byId)) {
+    if (!isPlainObject(entry)
+      || !isNonEmptyString(entry.id)
+      || !isNonEmptyString(entry.englishName)
+      || !isNonEmptyString(entry.tagline)
+      || !isNonEmptyString(entry.culturalIntro)
+      || !isNonEmptyString(entry.detail)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function validChronicleRecord(record) {
   if (!isPlainObject(record)) return false;
   if (!isNonEmptyString(record.id)

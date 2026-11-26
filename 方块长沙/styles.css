@@ -192,3 +192,8 @@ body.photo-mode #guide-player{display:none}
 .album-viewer-meta{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
 .album-viewer-meta .album-caption{margin:0;font-size:12px}
 @media(max-width:700px){.npc-portrait-frame{width:62px;height:62px}.walk-radio-head{flex-direction:column}.walk-radio-thumb{width:100%;height:auto;aspect-ratio:3/2}.walk-episode-row{flex-direction:column}.walk-episode-play{width:100%}}
+
+.walk-radio-lang-tabs{display:flex;gap:8px;margin-bottom:10px}
+.walk-radio-lang-tabs button{padding:5px 12px;font-size:13px}
+.poi-narrative-en{margin:10px 0;padding:8px 10px;border:1px solid rgba(255,255,255,.12);border-radius:8px;font-size:13px;line-height:1.55}
+.poi-narrative-en summary{cursor:pointer;font-weight:600}

@@ -161,6 +161,25 @@ if(walkStoriesText!==null){
  }
  await cp(resolve(root,'data/walk-stories.json'),walkStoriesOut);
 }else await rm(walkStoriesOut,{force:true});
+const walkStoriesEnText=await readOptionalPack2('walk-stories-en.json'),walkStoriesEnOut=resolve(out,'data/walk-stories-en.json');
+if(walkStoriesEnText!==null){
+ let storiesEn;try{storiesEn=JSON.parse(walkStoriesEnText);}catch(e){throw new Error(`Invalid data/walk-stories-en.json: ${e.message}`);}
+ const {validWalkStoriesEn}=await import('../src/city-stories.mjs');
+ if(!validWalkStoriesEn(storiesEn))throw new Error('Invalid data/walk-stories-en.json structure');
+ for(const route of storiesEn.routes){
+  for(const ep of route.episodes){
+   for(const [ci,clip]of ep.clips.entries())await assertAssetFile(clip.audioPath,'assets/audio/radio-en',`${ep.key}:${ci+1}`);
+  }
+ }
+ await cp(resolve(root,'data/walk-stories-en.json'),walkStoriesEnOut);
+}else await rm(walkStoriesEnOut,{force:true});
+const narrativesEnText=await readOptionalPack2('poi-narratives-en.json'),narrativesEnOut=resolve(out,'data/poi-narratives-en.json');
+if(narrativesEnText!==null){
+ let narrEn;try{narrEn=JSON.parse(narrativesEnText);}catch(e){throw new Error(`Invalid data/poi-narratives-en.json: ${e.message}`);}
+ const {validPoiNarrativesEn}=await import('../src/city-stories.mjs');
+ if(!validPoiNarrativesEn(narrEn))throw new Error('Invalid data/poi-narratives-en.json structure');
+ await cp(resolve(root,'data/poi-narratives-en.json'),narrativesEnOut);
+}else await rm(narrativesEnOut,{force:true});
 const chroniclesText=await readOptionalPack2('poi-chronicles.json'),chroniclesOut=resolve(out,'data/poi-chronicles.json');
 if(chroniclesText!==null){
  let chronicles;try{chronicles=JSON.parse(chroniclesText);}catch(e){throw new Error(`Invalid data/poi-chronicles.json: ${e.message}`);}

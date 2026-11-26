@@ -27,6 +27,7 @@ export const AUDIO_DIRECTORIES = [
   'assets/audio/guides-en',
   'assets/audio/npc',
   'assets/audio/radio',
+  'assets/audio/radio-en',
 ];
 
 export const AUDIO_MANIFESTS = [
@@ -34,6 +35,7 @@ export const AUDIO_MANIFESTS = [
   'data/audio-guides-en.json',
   'data/npc-dialogues-v2.json',
   'data/walk-stories.json',
+  'data/walk-stories-en.json',
 ];
 
 function parseArgs(argv) {
