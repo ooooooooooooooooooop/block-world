@@ -338,6 +338,37 @@ class BridgeProfilesTests(unittest.TestCase):
         with_stairs=self.compile(spans+banks+[stairs])[2]['network']['fixedGroundJoins']
         self.assertEqual(with_stairs,without+1)
 
+    def test_isolated_underpass_fit_uses_native_approaches_without_moving_an_external_bridge(self):
+        host=road(1,[(1,0,0),(2,160,0)],True,1,kind='primary')
+        member=road(2,[(3,160,6),(4,0,6)],True,1,kind='primary')
+        host['tags']['name']=member['tags']['name']='Shared bridge'
+        approaches=[road(3,[(5,-80,0),(1,0,0)]),road(4,[(4,0,6),(8,-80,6)])]
+        banks=[road(5,[(2,160,0),(9,180,0)]),road(6,[(3,160,6),(10,180,6)])]
+        lower=road(7,[(11,8,-20),(12,8,20)],kind='residential',width=5)
+        external=road(8,[(13,-140,0),(5,-80,0)],True,1)
+        clear=road(9,[(14,-110,-20),(15,-110,20)])
+        roads=[host,member,*approaches,*banks,lower,external,clear]
+        ground=lambda x,z:14 if x<=-80 and z==0 else 10
+        binding={'id':'isolated-pair','host':1,'members':[2],'memberKind':'parallel-carriageway',
+                 'side':'right','maxDistanceMetres':8,'minimumOverlapMetres':80,
+                 'evidence':['https://example.org/bridge'],'clearanceLowerWays':[7],
+                 'isolatedClearanceRepair':True}
+        compile=lambda bindings:compile_bridge_profiles(roads,ground,lambda x,z:(x,z),OPTIONS,bindings)
+        original,old_nodes,old=compile([])
+        self.assertTrue(any(not c['passed'] for c in old['constraints'] if c['lower']==7))
+        self.assertTrue(all(c['passed'] for c in old['constraints'] if c['upper']==8))
+        with self.assertRaisesRegex(ValueError,'Isolated clearance batch rejected'):
+            compile([binding])
+        profiles,nodes,new=compile([{**binding,'approachWays':[3,4]}])
+        self.assertTrue(all(c['passed'] for c in new['constraints']))
+        self.assertEqual([c for c in new['constraints'] if c['upper']==8],
+                         [c for c in old['constraints'] if c['upper']==8])
+        self.assertEqual(profiles[8],original[8]);self.assertEqual(nodes[5],old_nodes[5])
+        self.assertGreater(nodes[1],old_nodes[1]);self.assertGreater(nodes[4],old_nodes[4])
+        for s in (6,9,12):
+            self.assertAlmostEqual(resolved_height(host,profiles[1],s,nodes),
+                                   resolved_height(member,profiles[2],160-s,nodes),delta=.01)
+
     def test_steps_do_not_pin_a_bridge_top_to_terrain_and_keep_the_real_ground_end(self):
         host=road(1,[(1,-50,0),(2,200,0)],True,2,kind='primary',width=6)
         member=road(2,[(3,-75,20),(4,50,4),(5,180,4)],True,1,kind='cycleway',width=2.5)

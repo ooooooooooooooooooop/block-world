@@ -147,10 +147,12 @@ def declared_deck_assemblies(roads, profiles, declarations, sample_metres=3, hei
                                     'groundReference':{'point':ground,'y':floor},'basis':control['basis']})
         approaches=declaration.get('approachWays',[])
         clearance_lowers=declaration.get('clearanceLowerWays',[])
+        isolated=declaration.get('isolatedClearanceRepair',False)
         deck_nodes={n[0] for k in [host_id,*members] for n in roads[k]['sourceNodes']}
         if (not isinstance(approaches,list) or len(set(approaches))!=len(approaches) or
             not isinstance(clearance_lowers,list) or len(set(clearance_lowers))!=len(clearance_lowers) or
-            (approaches or clearance_lowers) and not height_controls):
+            not isinstance(isolated,bool) or isolated and (not clearance_lowers or height_controls) or
+            (approaches or clearance_lowers) and not (height_controls or isolated)):
             raise ValueError('Approach fit requires controlled deck evidence: '+str(ident))
         for k in approaches:
             r=roads.get(k)
@@ -162,8 +164,8 @@ def declared_deck_assemblies(roads, profiles, declarations, sample_metres=3, hei
             raise ValueError('Invalid controlled lower road: '+str(ident))
         out.append({'connector':members[0],'parent':members[0],'host':host_id,
                     'nativeJoin':None,'nativeTerminal':None,'ties':ties,'members':spans,
-                    'nodeTies':node_ties,'verticalOffset':offset,'heightControls':height_controls,
-                    'approachWays':approaches,'clearanceLowerWays':clearance_lowers,
+                     'nodeTies':node_ties,'verticalOffset':offset,'heightControls':height_controls,
+                     'approachWays':approaches,'clearanceLowerWays':clearance_lowers,'isolatedClearanceRepair':isolated,
                     'sourceBinding':{'id':ident,'memberKind':member_kind,'verticalOffsetMetres':offset,
                                      'verticalOffsetRole':declaration.get('verticalOffsetRole'), 'evidence':sources,'estimated':True,
                                      'basis':declaration.get('basis','source-backed side path ownership')}})

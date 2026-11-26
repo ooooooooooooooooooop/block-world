@@ -66,6 +66,43 @@ def resolved_height(road, profile, distance, node_heights):
     return profile_height(profile, distance)+delta[0]*(1-u)+delta[1]*u+added-endpoint
 
 
+def fit_isolated_clearance(roads, profiles, node_heights, constraints, assembly,
+                           options, height, required):
+    """Run one bounded native assembly against the finished legacy profiles."""
+    owners={assembly['host'],*(m['road'] for m in assembly['members'])}
+    editable=owners|set(assembly['approachWays'])
+    attached=[c for c in constraints if c['upper'] in editable or c['lower'] in editable]
+
+    def deck(c):
+        k=c['upper']
+        return height(roads[k],profiles[k],c['station'],node_heights)
+
+    before=[];repair=[]
+    for c in attached:
+        y,needed=deck(c),required(c)
+        row={**c,'adoptedDeckY':y,'requiredDeckY':needed,'passed':y>=needed-.015}
+        before.append(row)
+        if c['upper'] in owners and c['lower'] in assembly['clearanceLowerWays']:
+            repair.append(row)
+
+    protected=[c for c in before if c['passed']]
+    if not any(not c['passed'] for c in repair):
+        raise ValueError('Isolated clearance batch contains no failed target samples')
+
+    def valid():
+        return (all(deck(c)>=required(c)-.015 for c in protected) and
+                all(deck(c)>=required(c)-1e-6 for c in repair))
+
+    verdict=resolve_deck_assemblies(roads,profiles,node_heights,before,[assembly],options,
+                                    height,valid,editable=editable,isolated=True)
+    if verdict['rejected']:
+        raise ValueError('Isolated clearance batch rejected: '+str(verdict['rejected']))
+    evidence=verdict['applied'][0]
+    evidence['recoveredTargetSamples']=sum(not c['passed'] for c in repair)
+    evidence['preservedAffectedSamples']=len(protected)
+    return evidence
+
+
 def compile_bridge_profiles(roads, height_at, to_world, options, deck_bindings=()):
     for key in ['archEstimate','deckDepth','pedestrianClearance','roadClearance','bodyMargin','numericMargin','sampleMetres','maximumAddedGrade','maximumArch']:
         if not isinstance(options.get(key),(int,float)) or not math.isfinite(options[key]) or options[key]<=0:
@@ -78,7 +115,7 @@ def compile_bridge_profiles(roads, height_at, to_world, options, deck_bindings=(
             unique[road['id']] = dict(road)
         else:
             unique[road['id']]['geometry'] = unary_union([unique[road['id']]['geometry'],road['geometry']])
-    bound_roads={k for b in deck_bindings for k in [b.get('host'),*b.get('members',[])]}
+    bound_roads={k for b in deck_bindings if not b.get('isolatedClearanceRepair') for k in [b.get('host'),*b.get('members',[])]}
     stair_top_nodes={n[0] for k in bound_roads if k in unique and unique[k]['bridge'] for n in unique[k]['sourceNodes']}
     profiles = {}
     for key, road in unique.items():
@@ -176,7 +213,9 @@ def compile_bridge_profiles(roads, height_at, to_world, options, deck_bindings=(
     def clearance_ok():
         return all(resolved_height(unique[c['upper']],profiles[c['upper']],c['station'],node_heights)>=required(c)-.015 for c in protected)
     assemblies=discover_deck_assemblies(unique,profiles,options['sampleMetres'],options['bodyMargin'])
-    assemblies+=declared_deck_assemblies(unique,profiles,deck_bindings,options['sampleMetres'],height_at)
+    declared=declared_deck_assemblies(unique,profiles,deck_bindings,options['sampleMetres'],height_at)
+    isolated=[a for a in declared if a['isolatedClearanceRepair']]
+    assemblies += [a for a in declared if not a['isolatedClearanceRepair']]
     def fit(assemblies, editable=None):
         deck_constraints=[]
         for c in constraints:
@@ -207,6 +246,9 @@ def compile_bridge_profiles(roads, height_at, to_world, options, deck_bindings=(
         deck_links['changedNativeNodes']=sum(n not in before_deck_nodes or abs(y-before_deck_nodes[n])>1e-7 for n,y in node_heights.items())
         deck_links['heightControlledWays']=['way/'+str(k) for k in sorted(editable)]
     stair_approaches=fit_area_stair_approaches(unique,profiles,node_heights,clearance_ok)
+    for assembly in isolated:
+        deck_links['applied'].append(fit_isolated_clearance(unique,profiles,node_heights,constraints,assembly,
+                                                            options,resolved_height,required))
     for c in constraints:
         c['priorDeckY'], c['priorRequiredDeckY'], c['priorPassed'] = c['adoptedDeckY'], c['requiredDeckY'], c['passed']
         c['adoptedDeckY'] = resolved_height(unique[c['upper']], profiles[c['upper']], c['station'], node_heights)

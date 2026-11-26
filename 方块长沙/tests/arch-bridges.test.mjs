@@ -111,7 +111,7 @@ test('all currently passing city topology-clearance samples remain free of newly
    const body={...ACTOR_BODY,height:row.clearance};
    if(hitsFurniture(e,row.x,row.z,ground,body))conflicts.push([row.upper,row.lower,row.x,row.z,...new Set(e.furniture.filter(o=>hitsFurniture({furniture:[o]},row.x,row.z,ground,body)).map(o=>o.spaceId))]);
  }}finally{for(const e of entries)dispose(e);}
- assert.equal(checked,16020);assert.ok(local>0);assert.deepEqual(conflicts,[]);
+ assert.ok(checked>=16020);assert.ok(local>0);assert.deepEqual(conflicts,[]);
  t.diagnostic(`${checked} catalogue passes, ${local} samples in the two affected chunks`);
 });
 

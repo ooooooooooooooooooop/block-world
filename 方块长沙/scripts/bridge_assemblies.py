@@ -3,7 +3,8 @@ from bridge_networks import correction_at
 
 
 def resolve_deck_assemblies(roads, profiles, node_heights, constraints, assemblies,
-                            options, height, clearance_ok, stair_top_nodes=frozenset(), editable=None):
+                            options, height, clearance_ok, stair_top_nodes=frozenset(), editable=None,
+                            isolated=False):
     if not assemblies:
         return {'method':'native-complete-deck-assembly','applied':[],'rejected':[]}
     import numpy as np
@@ -11,11 +12,13 @@ def resolve_deck_assemblies(roads, profiles, node_heights, constraints, assembli
     from scipy.sparse import coo_matrix
     structural=lambda r:r['bridge'] or r['tags'].get('tunnel') not in {None,'','no'}
     approaches={k for a in assemblies for k in a.get('approachWays',[])}
-    members={k:r for k,r in roads.items() if structural(r) or k in approaches}
+    members={k:r for k,r in roads.items() if (structural(r) or k in approaches) and (not isolated or k in editable)}
+    if isolated:
+        constraints=[c for c in constraints if c['upper'] in members or c['lower'] in members]
     stations={k:{round(s,7) for s in profiles[k]['cumulative']}
               | {round(s,7) for s,_ in profiles[k].get('networkCorrection',[])} for k in members}
     for c in constraints:
-        stations[c['upper']].add(round(c['station'],7))
+        if c['upper'] in members:stations[c['upper']].add(round(c['station'],7))
         if c['lower'] in members:stations[c['lower']].add(round(c['lowerStation'],7))
     for assembly in assemblies:
         for a,s,b,t in assembly['ties']:
@@ -48,6 +51,10 @@ def resolve_deck_assemblies(roads, profiles, node_heights, constraints, assembli
     # anchors keep their previous behavior until their whole route is checked.
     anchors={n[0] for k,r in roads.items() if not structural(r) and k not in approaches for n in r['sourceNodes']
               if r['tags'].get('highway')!='steps' or n[0] not in stair_top_nodes}
+    if isolated:
+        # Even an omitted structural way may share an abutment. Do not hand
+        # it a changed native node through the global node-height table.
+        anchors.update(n[0] for k,r in roads.items() if k not in members for n in r['sourceNodes'])
     deck_nodes={n[0] for k,r in members.items() if k not in approaches for n in r['sourceNodes']}
     anchors.update(n[0] for k in approaches for n in (roads[k]['sourceNodes'][0],roads[k]['sourceNodes'][-1]) if n[0] not in deck_nodes)
     keys={};indices={};native={};adj=[];fixed=set();base=[]
@@ -88,12 +95,18 @@ def resolve_deck_assemblies(roads, profiles, node_heights, constraints, assembli
             # gradient in the correction field itself.
             cap=max(options['maximumAddedGrade']*(b-a),abs(base[i]-base[j]))
             row({i:1,j:-1},cap-base[i]+base[j]);row({j:1,i:-1},cap-base[j]+base[i])
-    for c in constraints:
-        hi=indices[c['upper'],round(c['station'],7)];terms={hi:-1}
+    def clearance_terms(c):
+        terms={}
+        if c['upper'] in members:terms[indices[c['upper'],round(c['station'],7)]]=-1
         if c['lower'] in members:
             lo=indices[c['lower'],round(c['lowerStation'],7)];terms[lo]=terms.get(lo,0)+1
+        return terms
+    for c in constraints:
         margin=c['adoptedDeckY']-c['requiredDeckY']
-        row(terms,max(0,margin)+tolerance-.001)
+        # An isolated trial may spend surplus headroom, but cannot worsen an
+        # existing deficit or consume the rounding tolerance of a prior pass.
+        limit=max(0,margin)+tolerance-.001 if not isolated else max(0,margin)
+        row(clearance_terms(c),limit)
     before_nodes=dict(node_heights);before_knots={k:profiles[k].get('networkCorrection') for k in members}
     before_fields={k:{s:correction_at(profiles[k],s) for s in stations[k]} for k in members}
     variable_bounds=[(0,0) if i in fixed or i not in eligible else (-options['maximumArch'],options['maximumArch']) for i in range(count)]+[(0,None)]*count
@@ -123,10 +136,7 @@ def resolve_deck_assemblies(roads, profiles, node_heights, constraints, assembli
         if lower_ways-{c['lower'] for c in repair}:
             raise ValueError('Controlled lower road has no source crossing')
         for c in repair:
-            hi=indices[c['upper'],round(c['station'],7)];terms={hi:-1}
-            if c['lower'] in members:
-                lo=indices[c['lower'],round(c['lowerStation'],7)];terms[lo]=terms.get(lo,0)+1
-            row(terms,c['adoptedDeckY']-c['requiredDeckY'])
+            row(clearance_terms(c),c['adoptedDeckY']-c['requiredDeckY'])
         for control in controls:
             i=indices[host,round(control['station'],7)]
             row({i:1},control['maximumY']-base[i]);row({i:-1},base[i]-control['minimumY'])
@@ -171,7 +181,11 @@ def resolve_deck_assemblies(roads, profiles, node_heights, constraints, assembli
         if controls:evidence['heightControls']=controls
         if assembly.get('approachWays'):
             evidence['approachWays']=['way/'+str(k) for k in assembly['approachWays']]
+        if assembly.get('approachWays') or isolated:
             evidence['clearanceRepairSamples']=len(repair)
+        if isolated:
+            evidence['isolatedClearanceRepair']=True
+            evidence['editableWays']=['way/'+str(k) for k in sorted(editable)]
         if reason is None:solution=candidate;preferred=trial;accepted.append(evidence)
         else:
             del limits[old_rows:];del rr[old_nnz:];del cc[old_nnz:];del vv[old_nnz:]

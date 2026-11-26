@@ -47,6 +47,20 @@
           "basis": "The four-level south stair in the construction and completion photographs gives an approximate rise above the island plaza. The mapped position and rise interval are estimates, not survey control. https://epaper.icswb.com/h/100046/20250412/921325.html"
         }
       ]
+    },
+    {
+      "id": "yuanda-east-binhe-underpass",
+      "host": 185294784,
+      "members": [389257488],
+      "memberKind": "parallel-carriageway",
+      "side": "left",
+      "maxDistanceMetres": 12,
+      "minimumOverlapMetres": 145,
+      "approachWays": [59124686, 389257513],
+      "clearanceLowerWays": [1042621798, 395670282],
+      "isolatedClearanceRepair": true,
+      "basis": "The two layer-1 mapped carriageways named Yuanda First Road run side by side over both Binhe Road directions east of Dongtundu Bridge. Fit a common reconstruction section across their shared run. Approach ways enter through their existing native joints; retain other source joints as anchors. Deck elevations and common section are model estimates, not a survey or a claim of a single physical slab.",
+      "evidence": ["https://www.openstreetmap.org/way/185294784", "https://www.openstreetmap.org/way/389257488", "https://www.openstreetmap.org/way/59124686", "https://www.openstreetmap.org/way/389257513", "https://www.openstreetmap.org/way/1042621798", "https://www.openstreetmap.org/way/395670282"]
     }
   ],
   "defaultRoadWidth": 3.5,

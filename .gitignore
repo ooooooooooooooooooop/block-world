@@ -19,3 +19,12 @@ data/raw/changsha-world.osm.json
 
 # OpenAI asset generation temporary cache & batch artifacts
 .openai-cache/
+
+# R171 reproducible diagnostics and compact verification records only.
+!/研究资料/artifacts/
+/研究资料/artifacts/*
+!/研究资料/artifacts/clearance-r171/
+/研究资料/artifacts/clearance-r171/*
+!/研究资料/artifacts/clearance-r171/*.py
+!/研究资料/artifacts/clearance-r171/*.md
+!/研究资料/artifacts/clearance-r171/verification.json
