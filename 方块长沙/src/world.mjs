@@ -14,6 +14,8 @@ import {validatePublicAreas,createPublicAreaMesh,publicAreaContains,publicAreaSt
 import {compactAreaDecks,assembleCompactAreaDeck} from './public-decks.mjs';
 import {assemblePublicBridgeAccesses} from './public-bridge-access.mjs';
 import {PUBLIC_BRIDGE_ACCESSES} from './public-bridge-access-data.mjs';
+import {assembleArchBridges} from './arch-bridges.mjs';
+import {ARCH_BRIDGES} from './arch-bridge-data.mjs';
 import {spanningPublicDecks,assembleSpanningPublicDeck,sourceAreaBindings} from './spanning-decks.mjs';
 import {regionContains} from './surface-openings.mjs';
 import {ROAD_SECTION_DEFAULTS,prepareRoadSection,roadBandGeometry,roadBandSides,roadJointPatches,roadLandingCuts,roadSectionSurfaceAt,roadPedestrianLayout,roadStation,roadBridgeSection,closeRoadDeckGeometry} from './road-sections.mjs';
@@ -374,6 +376,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const bridgeReference={state:'reference-estimate',source:'https://www.icswb.com/h/160/20210224/700075.html'};
   const bridgeStructureMaterials={frame:colorMaterial(0xb6a27e,{colourSource:bridgeReference}),brace:colorMaterial(0x6f7372,{colourSource:bridgeReference}),pier:colorMaterial(0xa2a398,{colourSource:bridgeReference}),rail:colorMaterial(0x9ca9a5,{colourSource:bridgeReference}),underside:colorMaterial(0x686b68,{side:THREE.DoubleSide,colourSource:bridgeReference}),marking:colorMaterial(0xdfbd5a,{colourSource:bridgeReference})};
   for(const material of Object.values(bridgeStructureMaterials))material.userData.worldShared=true;
+  const archStructureMaterial=ARCH_BRIDGES.length?colorMaterial(0xa2a398,{colourSource:{state:'reference-estimate',source:ARCH_BRIDGES[0].source}}):null;
+  if(archStructureMaterial)archStructureMaterial.userData.worldShared=true;
   const lighting=createCityLighting(scene,sun,{renderer,materials});
   const surfaces=createPixelPalette({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy())});
   const [sourceModelKit]=await Promise.all([
@@ -734,6 +738,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       groundAt:(x,z)=>{const ground=sampleTerrain(entry,x,z),road=nearestRoadSurface(entry,x,z,ground);return road&&Math.abs(road.y-ground)<1.25?road.y-ROAD_SECTION_DEFAULTS.feetClearance:ground;},
       materials:{floor:surfaceMaterial({texture:'paving'}),metal:surfaceMaterial({texture:'paving'}),glass:bridgeStructureMaterials.rail,light:bridgeStructureMaterials.rail,hedge:surfaceMaterial({texture:'grass',color:0x8da578})}
     });
+    assembleArchBridges(entry,ARCH_BRIDGES,{groundAt:(x,z)=>sampleTerrain(entry,x,z),material:archStructureMaterial});
     const mapped=[],conflicts=[];
     for(const source of environmentSource?.forChunk(entry.key)??[]){
       const y=sampleTerrain(entry,source.x,source.z);
