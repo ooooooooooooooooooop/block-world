@@ -75,6 +75,20 @@
       "isolatedClearanceRepair": true,
       "basis": "The two layer-1 Xiangpu Road carriageways cross the mapped walking and cycling greenway within park relation/15867482. Fit a common reconstruction section with the native approaches; retain external joints and the greenway surface. Elevations are reconstruction estimates, not survey measurements or a claim of one physical slab.",
       "evidence": ["https://www.openstreetmap.org/way/901983306", "https://www.openstreetmap.org/way/901983307", "https://www.openstreetmap.org/way/1524819771", "https://www.openstreetmap.org/way/1524819769", "https://www.openstreetmap.org/way/901983304", "https://www.openstreetmap.org/way/901983305", "https://www.openstreetmap.org/way/1460899391", "https://www.openstreetmap.org/relation/15867482"]
+    },
+    {
+      "id": "heshun-greenway-underpass",
+      "host": 1383681244,
+      "members": [1383681245],
+      "memberKind": "parallel-carriageway",
+      "side": "left",
+      "maxDistanceMetres": 12,
+      "minimumOverlapMetres": 40,
+      "approachWays": [901983298, 901983300, 1383681242, 1383681243],
+      "clearanceLowerWays": [1460899391],
+      "isolatedClearanceRepair": true,
+      "basis": "The two layer-1 Heshun Road carriageways cross the mapped Changsha Greenway. Fit a common longitudinal profile with the four native approaches, preserving external joints, the greenway surface, and the nearby crossing constraints. Elevations are reconstruction estimates, not survey measurements or a claim of one physical slab.",
+      "evidence": ["https://www.openstreetmap.org/way/1383681244", "https://www.openstreetmap.org/way/1383681245", "https://www.openstreetmap.org/way/901983298", "https://www.openstreetmap.org/way/901983300", "https://www.openstreetmap.org/way/1383681242", "https://www.openstreetmap.org/way/1383681243", "https://www.openstreetmap.org/way/1460899391"]
     }
   ],
   "defaultRoadWidth": 3.5,

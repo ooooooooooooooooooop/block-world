@@ -34,3 +34,8 @@ data/raw/changsha-world.osm.json
 /研究资料/artifacts/clearance-r172/*
 !/研究资料/artifacts/clearance-r172/README.md
 !/研究资料/artifacts/clearance-r172/verification.json
+
+# R173 compact evidence; keep staging output ignored.
+!/研究资料/artifacts/clearance-r173/
+/研究资料/artifacts/clearance-r173/*
+!/研究资料/artifacts/clearance-r173/verification.json

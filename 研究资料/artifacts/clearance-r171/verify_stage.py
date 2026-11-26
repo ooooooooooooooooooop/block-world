@@ -34,15 +34,25 @@ def verify(stage, live, binding_id='yuanda-east-binhe-underpass', predecessor=No
         require(digest(old_catalogue) == predecessor['candidateCatalogueSha256'], 'Unexpected installed baseline')
     require(delta['preserved'] == expected and delta['recovered'] > 0 and not delta['regressed'], str(delta))
     require(all(key(a) == key(b) for a, b in zip(old, new)), 'Sample ordering changed')
-    require(all(a == b or a['upper'] in decks and a['lower'] in lowers for a, b in zip(old, new)),
-            'Unrelated clearance evidence changed')
-    target = [r for r in new if r['upper'] in decks and r['lower'] in lowers]
+    def is_target(row):
+        return row['upper'] in decks and row['lower'] in lowers
+
+    def is_affected(row):
+        return row['upper'] in ways or row['lower'] in ways
+
+    require(all(a == b or is_affected(a) for a, b in zip(old, new)), 'Unrelated clearance evidence changed')
+    require(all(a['passed'] == b['passed'] or is_target(a) for a, b in zip(old, new)),
+            'Non-target sample changed pass status')
+    target = [r for r in new if is_target(r)]
     require(target and all(r['passed'] for r in target), 'Target batch has failing rows')
     old_links, new_links = before['deckLinks'], after['deckLinks']
     require(old_links['applied'] == new_links['applied'][:-1], 'Legacy deck fit changed')
     require(new_links['applied'][-1]['sourceBinding']['id'] == binding_id, 'Unexpected new deck fit')
     require({k:v for k,v in old_links.items() if k != 'applied'} ==
             {k:v for k,v in new_links.items() if k != 'applied'}, 'Legacy solver evidence changed')
+    preserved_affected = sum(r['passed'] and is_affected(r) for r in old)
+    require(new_links['applied'][-1]['preservedAffectedSamples'] == preserved_affected,
+            'Affected sample count differs from solver evidence')
 
     manifests = [load(p/'world-manifest.json') for p in (live, stage)]
     require(all({k:v for k,v in m.items() if k not in {'roadSections', 'buildingExteriors'}} ==
@@ -108,7 +118,8 @@ def verify(stage, live, binding_id='yuanda-east-binhe-underpass', predecessor=No
                 sampleIdentitySha256=sha256(b''.join(pack('<7d',*key(r)) for r in old)).hexdigest(),
                 passingIndexSha256=sha256('\n'.join(map(str,(i for i,r in enumerate(old) if r['passed']))).encode()).hexdigest(),
                 recoveredIndices=[i for i,(a,b) in enumerate(zip(old,new)) if not a['passed'] and b['passed']],
-                targetSamples=len(target), evaluatedChunks=len(chunks), changedChunks=changed_chunks,
+                 targetSamples=len(target), preservedAffectedSamples=preserved_affected,
+                 evaluatedChunks=len(chunks), changedChunks=changed_chunks,
                 changedGraphNodes=changed_nodes, unchangedGraphEdges=len(graphs[0]['edges']),
                 candidateChunkAggregateSha256=staged_chunks_digest.hexdigest(), installedFiles=sorted(names))
 

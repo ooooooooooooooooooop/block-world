@@ -19,13 +19,14 @@ test('R171 recovers all four road pairs and keeps the original 16,020 passing sa
   // Frozen index fingerprint and recovered occurrences from the R170→R171 staging audit.
   const recovered=new Set([3758,3759,3760,3761,3762,3763,3764,3765,3766,3767,3768,
     5933,5934,5935,5936,5937,5938,5941,5942,5943,5944]);
-  const laterRepair=r=>[901983306,901983307].includes(r.upper)&&r.lower===1460899391;
+  const heshunRecovered=new Set([17339,17340,17341,17349,17350,17351]);
+  const laterRepair=(r,i)=>heshunRecovered.has(i)||([901983306,901983307].includes(r.upper)&&r.lower===1460899391);
   const preserved=[], fields=['upper','lower','x','z','station','lowerStation','clearance'];
   const identity=Buffer.alloc(catalogue.constraints.length*fields.length*8);
   for(const [i,r] of catalogue.constraints.entries()){
     fields.forEach((k,j)=>identity.writeDoubleLE(r[k],(i*fields.length+j)*8));
     if(recovered.has(i))assert.ok(r.passed&&target.includes(r),`recovered sample ${i}`);
-    else if(r.passed&&!laterRepair(r))preserved.push(i);
+    else if(r.passed&&!laterRepair(r,i))preserved.push(i);
   }
   assert.equal(createHash('sha256').update(identity).digest('hex'),
     '93a990b6fe8963e09a7598262650542e161fa98995e8ef9da8b1428716469c6e');
