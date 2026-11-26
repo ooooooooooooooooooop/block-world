@@ -103,6 +103,11 @@ function bandVertices(road,band,entry=road.sectionOrigin??{originX:0,originZ:0})
   const frames=road.frames??ribbonFrames(road.points);
   return road.points.map((p,i)=>[band.min,band.max].map(offset=>({x:Math.fround(p.x+frames[i][0]*offset-entry.originX)+entry.originX,y:Math.fround(p.y+band.y),z:Math.fround(p.z+frames[i][1]*offset-entry.originZ)+entry.originZ})));
 }
+export function roadSidewalkEdge(road,band){
+  if(band.role!=='sidewalk')throw new RangeError('Expected a sidewalk band');
+  const side=band.side==='right'?1:0;
+  return bandVertices(road,band).map(row=>row[side]);
+}
 export function roadBandGeometry(road,band,entry){
   const vertices=bandVertices(road,band,entry),positions=[],indices=[];
   for(const row of vertices)for(const p of row)positions.push(p.x-entry.originX,p.y,p.z-entry.originZ);

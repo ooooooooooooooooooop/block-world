@@ -160,7 +160,7 @@ export function walkFootprintFits(entries,x,z,referenceHeight,radius,{maxStep=.7
 // A body's leading foot can meet a tread before its centre enters that face.
 // Use only finished, public, solid caps that actually intersect the footprint;
 // a nearby roof, wall or the far side of a floor opening is not a step.
-export function walkStepContact(entries,from,to,{radius,maxStep=.72,baseY=from.y,clearSweep,onCandidate=null}={}){
+export function walkStepContact(entries,from,to,{radius,maxStep=.72,baseY=from.y,clearSweep,clearDescent=null,onCandidate=null}={}){
  if(!(radius>0&&maxStep>0)||typeof clearSweep!=='function')throw new TypeError('Step contact needs a body and swept clearance');
  const owners=Array.from(entries),contacts=[];
  for(const entry of owners)for(const t of entry.walkSurfaceIndex?.stepCaps?.(to.x,to.z,radius)??[]){
@@ -174,14 +174,25 @@ export function walkStepContact(entries,from,to,{radius,maxStep=.72,baseY=from.y
   const riseLimit=Math.min(maxStep,t.metadata.maxLeadingRise??maxStep);
   if(y>baseY+1e-5&&y-baseY<=riseLimit&&Math.abs(y-from.y)<=maxStep)contacts.push({y,solidId:t.metadata.solidId});
  }
- for(const contact of contacts.sort((a,b)=>a.y-b.y)){
+  for(const contact of contacts.sort((a,b)=>a.y-b.y)){
   if(!walkFootprintFits(owners,from.x,from.z,baseY,radius,{maxStep})){onCandidate?.({...contact,reason:'unsupported-start-footprint'});continue;}
   if(!walkFootprintFits(owners,to.x,to.z,baseY,radius,{maxStep})){onCandidate?.({...contact,reason:'unsupported-target-footprint'});continue;}
   const allowedCaps=new Set(contacts.filter(c=>c.y<=contact.y+1e-5).map(c=>c.solidId));
   if(clearSweep({...to,y:contact.y},allowedCaps))return{...contact,kind:'leading-foot-step',supportReferenceY:baseY};
   onCandidate?.({...contact,reason:'swept-body-blocked'});
- }
- return null;
+  }
+  // A trailing foot on a closed tread must clear the nosing before descending.
+  // A diagonal feet sweep would enter that nosing midway through the probe,
+  // even when both poses are clear. Hold the upper height, then lower at the
+  // destination, checking both complete body envelopes against existing solids.
+  if(clearDescent&&from.y>baseY+1e-5&&from.y-baseY<=maxStep){
+   for(const entry of owners)for(const t of entry.walkSurfaceIndex?.stepCaps?.(from.x,from.z,radius)??[]){
+    if(!t.metadata.steppedTread||Math.abs(t.a[1]-from.y)>1e-5||footprintClearance({triangle:[t.a,t.b,t.c].map(p=>[p[0],p[2]])},from.x,from.z)>=radius)continue;
+    if(walkFootprintFits(owners,to.x,to.z,baseY,radius,{maxStep})&&clearDescent({...to,y:baseY}))return{y:baseY,solidId:t.metadata.solidId,kind:'trailing-foot-release',supportReferenceY:baseY};
+    break;
+   }
+  }
+  return null;
 }
 function validateFootprint(x,z,y,radius,maxStep){if(![x,z,y,radius,maxStep].every(Number.isFinite)||radius<=0||maxStep<0)throw new RangeError('Invalid walking footprint');}
 function footprintPositions(x,z,r){return Array.from({length:12},(_,i)=>{const a=(i+.5)*Math.PI*2/12;return[x+Math.cos(a)*r,0,z+Math.sin(a)*r];}).flat();}

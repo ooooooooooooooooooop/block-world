@@ -11,24 +11,28 @@ import {registerWalkConnection} from './walk-connections.mjs';
 // bank elevations. Publish the already rendered sidewalk's intermediate 3D
 // stations as navigation-only geometry, preserving source identity and the
 // actual walking surface. This does not spawn a second set of pedestrians.
-export function registerProfiledBridgeSidewalk(entry,host,layout){
+export function registerProfiledBridgeSidewalk(entry,host,layout,{contacts=[],localRadius=null,sourceVersion='public-bridge-access-r162',contactPolicy=null}={}){
  const id='source-bridge-sidewalk:'+host.id;
  if(entry.walkConnections?.some(p=>p.id===id))return entry.walkConnections.find(p=>p.id===id);
  if(!host.bridge||!layout.usable||layout.bandRole!=='sidewalk'||host.points.length<2)return null;
  const distances=[0];for(let i=1;i<host.points.length;i++)distances.push(distances.at(-1)+Math.hypot(host.points[i].x-host.points[i-1].x,host.points[i].z-host.points[i-1].z));
  const length=distances.at(-1);if(length<1)return null;
- const stations=[.06,...distances.slice(1,-1),length-.06].filter((d,i,a)=>!i||d-a[i-1]>1e-4);
+ const contactStations=contacts.map(p=>p.station);
+ if(localRadius!=null&&(!(localRadius>0)||!contacts.length)||contactStations.some(d=>!Number.isFinite(d)||d<=.06||d>=length-.06))return null;
+ const low=localRadius==null?.06:Math.max(.06,Math.min(...contactStations)-localRadius),high=localRadius==null?length-.06:Math.min(length-.06,Math.max(...contactStations)+localRadius);
+ const stations=[low,...distances.filter(d=>d>low&&d<high),...contactStations,high].sort((a,b)=>a-b).filter((d,i,a)=>!i||d-a[i-1]>1e-4);
  const points=[];
  for(let i=0;i<stations.length;i++){
   const frame=roadStation(host.points,host.frames,stations[i]),x=frame.x+frame.nx*layout.laneOffset,z=frame.z+frame.nz*layout.laneOffset,
    surface=roadSectionSurfaceAt(host,x,z,frame.y);
   if(!surface||surface.role!=='sidewalk')return null;
-  points.push({x,y:surface.y-ROAD_SECTION_DEFAULTS.feetClearance,z,level:'bridge-sidewalk',roadAccess:i===0||i===stations.length-1});
+  const contact=contacts.find(p=>Math.abs(p.station-stations[i])<=1e-4);
+  points.push({x:contact?.point.x??x,y:contact?.point.y??surface.y-ROAD_SECTION_DEFAULTS.feetClearance,z:contact?.point.z??z,level:'bridge-sidewalk',roadAccess:Boolean(contact)||localRadius==null&&(i===0||i===stations.length-1)});
  }
  const source='https://www.openstreetmap.org/way/'+host.id,
   path={id,kind:'bridge-sidewalk',name:host.name??'桥面人行道',authored:true,width:layout.pathWidth,source,points};
  entry.navigationPaths??=[];entry.navigationPaths.push(path);
- return registerWalkConnection(entry,{...path,spaceId:id,objectId:'osm:way/'+host.id,sourceVersion:'public-bridge-access-r162',physicalValidation:'body'});
+ return registerWalkConnection(entry,{...path,spaceId:id,objectId:'osm:way/'+host.id,sourceVersion,physicalValidation:'body',...(contactPolicy?{contactPolicy}:{})});
 }
 
 // Bind an estimated public stair to its explicit source bridge, not to the

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import {levelElevation,levelReference,finishedFloorAnchor} from './building-levels.mjs';
 import {buildingObjectId} from './place-bindings.mjs';
-import {walkSurface} from './walk-spaces.mjs';
+import {walkSolid,walkSurface} from './walk-spaces.mjs';
+import {closeRoadDeckGeometry} from './road-sections.mjs';
 import {regionShape} from './surface-openings.mjs';
 import {boundarySegment} from './space-boundaries.mjs';
 import {registerWalkConnection} from './walk-connections.mjs';
@@ -79,10 +80,11 @@ export function createCirculation(plan,{levels,baseElevation,heightAt=null}){
   if(s.handrails!=null&&!['both','none'].includes(s.handrails))throw new RangeError('Invalid stair handrail policy');
   if(s.construction!=null&&!['grounded','open'].includes(s.construction))throw new RangeError('Invalid stair construction');
   if(s.sourceAccess&&(!['public','tenant','unresolved'].includes(s.sourceAccess.kind)||s.sourceAccess.publicNavigation!==(s.sourceAccess.kind==='public')||s.sourceAccess.endpoints?.length!==2||s.sourceAccess.endpoints.some((p,i)=>p.level!==(i?s.to:s.from).level||p.sourcePointId!==(i?s.to:s.from).sourcePointId)))throw new RangeError('Invalid circulation source access');
-  const dx=s.to.x-s.from.x,dz=s.to.z-s.from.z,length=Math.hypot(dx,dz),fromY=pointElevation(s.from),toY=pointElevation(s.to),rise=toY-fromY;
+   const dx=s.to.x-s.from.x,dz=s.to.z-s.from.z,arc=s.arc,length=arc?arc.radius*Math.abs(arc.sweep):Math.hypot(dx,dz),fromY=pointElevation(s.from),toY=pointElevation(s.to),rise=toY-fromY;
+   if(arc&&(![arc.x,arc.z,arc.radius,arc.start,arc.sweep].every(Number.isFinite)||arc.radius<=s.width/2||Math.abs(arc.sweep)>2*Math.PI+1e-8||s.construction==='grounded'||[[s.from,arc.start],[s.to,arc.start+arc.sweep]].some(([p,a])=>Math.hypot(p.x-arc.x-arc.radius*Math.cos(a),p.z-arc.z-arc.radius*Math.sin(a))>1e-6)))throw new RangeError('Invalid circulation arc');
   if(!(rise>0&&s.width>1&&s.landingLength>0&&length>2*s.landingLength+1&&s.maxRiser>0))throw new RangeError('Invalid circulation connector');
   const steps=Math.ceil(rise/s.maxRiser),run=length-2*s.landingLength;
-  return {...s,length,fromY,toY,steps,tread:run/steps,riser:rise/steps,tx:dx/length,tz:dz/length,nx:-dz/length,nz:dx/length,...(s.construction==='grounded'?{baseY:s.baseY??fromY-.22}:{})};
+   return {...s,length,fromY,toY,steps,tread:run/steps,riser:rise/steps,...(!arc?{tx:dx/length,tz:dz/length,nx:-dz/length,nz:dx/length}:{}),...(s.construction==='grounded'?{baseY:s.baseY??fromY-.22}:{})};
  });
  validateLevelSections(plan,levels);
  const path=route=>({...route,kind:'footway',authored:true,placement:plan.basis,points:route.points.map(p=>({...p,y:pointElevation(p)})),...(route.layoutPoints?{layoutPoints:route.layoutPoints.map(p=>({...p,y:pointElevation(p)}))}:{})});
@@ -106,7 +108,14 @@ export function bindPublicApproaches(c,entry,{heightAt}){
  }
  return paths;
 }
-export function stairCoordinates(s,x,z){const dx=x-s.from.x,dz=z-s.from.z;return {along:dx*s.tx+dz*s.tz,lateral:dx*s.nx+dz*s.nz};}
+export function stairCoordinates(s,x,z){
+ if(s.arc){const a=s.arc,tau=2*Math.PI,theta=(Math.atan2(z-a.z,x-a.x)-a.start)*Math.sign(a.sweep);return{along:((theta%tau+tau)%tau)*a.radius,lateral:Math.hypot(x-a.x,z-a.z)-a.radius};}
+ const dx=x-s.from.x,dz=z-s.from.z;return {along:dx*s.tx+dz*s.tz,lateral:dx*s.nx+dz*s.nz};
+}
+export function stairStation(s,along,lateral=0){
+ if(s.arc){const a=s.arc,t=a.start+Math.sign(a.sweep)*along/a.radius,r=a.radius+lateral;return{x:a.x+r*Math.cos(t),z:a.z+r*Math.sin(t)};}
+ return{x:s.from.x+s.tx*along+s.nx*lateral,z:s.from.z+s.tz*along+s.nz*lateral};
+}
 export function stairElevation(s,along){
  const step=clamp(Math.ceil((along-s.landingLength)/s.tread-1e-7),0,s.steps);
  return s.fromY+step*s.riser;
@@ -114,7 +123,11 @@ export function stairElevation(s,along){
 export function circulationSurfaceAt(circulations,x,z,referenceHeight=null){
  const candidates=[];
  for(const c of circulations??[]){
-  for(const s of c.stairs){const p=stairCoordinates(s,x,z);if(p.along>=-1e-5&&p.along<=s.length+1e-5&&Math.abs(p.lateral)<=s.width/2)candidates.push({id:s.id,kind:s.kind,priority:0,placeName:c.name,placeId:c.buildingId,level:s.from.level+' → '+s.to.level,y:stairElevation(s,p.along)});}
+   for(const s of c.stairs){
+    const p=stairCoordinates(s,x,z);if(p.along< -1e-5||p.along>s.length+1e-5||Math.abs(p.lateral)>s.width/2)continue;
+    const fullTurnSeam=s.arc&&Math.abs(Math.abs(s.arc.sweep)-2*Math.PI)<1e-8&&Math.min(p.along,s.length-p.along)<1e-6;
+    for(const y of fullTurnSeam?[s.fromY,s.toY]:[stairElevation(s,p.along)])candidates.push({id:s.id,kind:s.kind,priority:0,placeName:c.name,placeId:c.buildingId,level:s.from.level+' → '+s.to.level,y});
+   }
   for(const f of c.floors)if((referenceHeight==null||Math.abs(f.y-referenceHeight)<=1.25)&&f.regions.some(r=>inRegion(x,z,r)))candidates.push({id:f.id,kind:'floor',priority:1,placeName:c.name,placeId:c.buildingId,level:f.level,y:f.y});
  }
  const usable=candidates.filter(c=>referenceHeight==null||Math.abs(c.y-referenceHeight)<=1.25);
@@ -125,22 +138,62 @@ export function circulationSurfaceAt(circulations,x,z,referenceHeight=null){
 // The same stair profile creates actual treads, handrails, physical barriers
 // and actor support. Furniture records use world coordinates, meshes tile local.
 export function stairFootprint(s,{margin=0}={}){
+ if(s.arc)throw new RangeError('A linear stair footprint cannot represent an arc');
  const overlap=s.landingOverlapMetres??0,w=s.width/2+margin,a=-overlap-margin,b=s.length+overlap+margin;
  if(![s.from.x,s.from.z,s.tx,s.tz,s.nx,s.nz,w,a,b].every(Number.isFinite)||w<=0||b<=a)throw new RangeError('Invalid resolved stair footprint');
  return{polygon:[[a,-w],[b,-w],[b,w],[a,w]].map(([t,l])=>[s.from.x+s.tx*t+s.nx*l,s.from.z+s.tz*t+s.nz*l]),holes:[]};
+}
+function guardBeam(group,entry,a,b,width,material){
+ const av=new THREE.Vector3(a.x-entry.originX,a.y,a.z-entry.originZ),bv=new THREE.Vector3(b.x-entry.originX,b.y,b.z-entry.originZ),d=bv.clone().sub(av),o=new THREE.Mesh(new THREE.BoxGeometry(width,d.length(),width),material);o.position.copy(av.add(bv).multiplyScalar(.5));o.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize());o.castShadow=o.receiveShadow=true;group.add(o);
+}
+// Open metal guarding: drawing and occupied strip use the same end stations.
+export function renderOpenGuard(group,entry,points,material,{id,kind,source}){
+ entry.furniture??=[];
+ for(let i=1;i<points.length;i++){
+  const a=points[i-1],b=points[i],lerp=t=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,z:a.z+(b.z-a.z)*t});
+  if(Math.hypot(b.x-a.x,b.z-a.z)<1e-6)continue;
+  for(const height of [.12,1.08])guardBeam(group,entry,{...a,y:a.y+height},{...b,y:b.y+height},.065,material);
+  const n=Math.ceil(Math.hypot(b.x-a.x,b.z-a.z)/.22);
+  for(let j=i===1?0:1;j<=n;j++){const p=lerp(j/n);guardBeam(group,entry,p,{...p,y:p.y+1.08},.042,material);}
+  entry.furniture.push(boundarySegment({...a,minY:a.y,maxY:a.y+1.12},{...b,minY:b.y,maxY:b.y+1.12},.12,{id:id+':'+i,kind,source}));
+ }
+}
+
+// Closed caps for non-rectangular treads/landings. The same triangles provide
+// contact and underside occupancy, including the inner edge of the stairwell.
+export function renderCirculationSlab(group,entry,rows,material,{depth,metadata,contactGroup,kind='walking-solid',footContactSkin=0}){
+ const positions=rows.flatMap(row=>row.flatMap(p=>[p.x-entry.originX,p.y,p.z-entry.originZ])),indices=[];
+ for(let i=1;i<rows.length;i++){const a=2*(i-1);indices.push(a,a+1,a+2,a+1,a+3,a+2);}
+ const top=new THREE.BufferGeometry();top.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));top.setIndex(indices);top.userData.roadBandTopology='shared-indexed-strip';
+ const mesh=new THREE.Mesh(closeRoadDeckGeometry(top,entry,depth),material);mesh.name=metadata.id;mesh.castShadow=mesh.receiveShadow=true;
+ walkSurface(mesh,metadata);walkSolid(mesh,{id:metadata.id,mode:'profiled-solid',kind,contactGroup,walkableCap:true,footContactSkin});group.add(mesh);return mesh;
 }
 export function renderCirculation(c,entry,{floor,metal,glass,light}){
  entry.furniture??=[];
  const group=new THREE.Group();group.name=c.id;
  let boundaryIndex=0;
  const obstacle=(a,b,width,minY,maxY,kind,endMinY=minY,endMaxY=maxY,options={})=>entry.furniture.push(boundarySegment({...a,minY,maxY},{...b,minY:endMinY,maxY:endMaxY},width,{...options,id:`${c.id}:${kind}:${boundaryIndex++}`,kind,circulationId:c.id,source:c.source}));
- const beam=(a,b,width,material)=>{const av=new THREE.Vector3(a.x-entry.originX,a.y,a.z-entry.originZ),bv=new THREE.Vector3(b.x-entry.originX,b.y,b.z-entry.originZ),d=bv.clone().sub(av),o=new THREE.Mesh(new THREE.BoxGeometry(width,d.length(),width),material);o.position.copy(av.add(bv).multiplyScalar(.5));o.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize());o.castShadow=o.receiveShadow=true;group.add(o);return o;};
+  const beam=(a,b,width,material)=>guardBeam(group,entry,a,b,width,material);
  for(const f of c.floors)for(const [index,r]of f.regions.entries()){
   const shape=regionShape(r,entry);
   const g=new THREE.ShapeGeometry(shape);g.rotateX(-Math.PI/2);const p=g.attributes.position,uv=new Float32Array(p.count*2);for(let i=0;i<p.count;i++){uv[i*2]=p.getX(i)/3;uv[i*2+1]=p.getZ(i)/3;}g.setAttribute('uv',new THREE.BufferAttribute(uv,2));
   const mesh=new THREE.Mesh(g,floor);mesh.position.y=f.anchor.y;mesh.name=`circulation-floor-${f.id}-${index}`;mesh.userData.circulationFloor={id:f.id,y:f.y};mesh.receiveShadow=true;walkSurface(mesh,{id:`${c.id}:${f.id}`,objectId:c.objectId,spaceId:c.id,levelRef:f.anchor.levelRef,mountAnchor:f.anchor,kind:'floor',placeName:c.name,placeId:c.buildingId,level:f.level,source:c.source});group.add(mesh);
  }
- for(const s of c.stairs){
+  for(const s of c.stairs){
+   if(s.arc){
+    const cuts=[0,...Array.from({length:s.steps+1},(_,i)=>s.landingLength+s.tread*i),s.length];
+    const meta={objectId:c.objectId,spaceId:c.id,levelRefs:[c.levelReferences[s.from.level],c.levelReferences[s.to.level]],levels:[s.from.level,s.to.level],kind:s.kind,priority:0,placeName:c.name,level:s.from.level+' → '+s.to.level,source:c.source,public:true,steppedTread:true};
+    for(let i=1;i<cuts.length;i++){
+     const a=cuts[i-1],b=cuts[i],n=Math.ceil((b-a)/.24),y=stairElevation(s,(a+b)/2),rows=Array.from({length:n+1},(_,j)=>[-s.width/2,s.width/2].map(w=>({...stairStation(s,a+(b-a)*j/n,w),y})));
+     const mesh=renderCirculationSlab(group,entry,rows,floor,{depth:.22,metadata:{...meta,id:s.id+':tread-'+(i-1)}});
+     mesh.userData.circulationTread={connector:s.id,index:i-1,topY:y,bottomY:y-.22,construction:'open'};
+    }
+    if(s.handrails!=='none')for(const side of[-1,1]){
+     const count=Math.ceil(s.length/.32),points=Array.from({length:count+1},(_,i)=>{const d=s.length*i/count,y=s.fromY+(s.toY-s.fromY)*clamp((d-s.landingLength)/(s.length-2*s.landingLength),0,1);return{...stairStation(s,d,side*s.width/2),y};});
+     renderOpenGuard(group,entry,points,glass,{id:s.id+':rail:'+side,kind:'circulation-handrail',source:c.source});
+    }
+    continue;
+   }
   const position=(along,lateral=0)=>({x:s.from.x+s.tx*along+s.nx*lateral,z:s.from.z+s.tz*along+s.nz*lateral});
   if(s.construction==='grounded'&&(!Number.isFinite(s.baseY)||s.baseY>=s.fromY))throw new RangeError('Grounded stair needs a lower foundation');
   const tread=(a,b,y,index)=>{const thickness=s.construction==='grounded'?y-s.baseY:s.treadThicknessRatio==null?.16:Math.min(.16,s.riser*s.treadThicknessRatio),p=position((a+b)/2),o=new THREE.Mesh(new THREE.BoxGeometry(s.width,thickness,b-a),metal);o.position.set(p.x-entry.originX,y-thickness/2,p.z-entry.originZ);o.rotation.y=Math.atan2(s.tx,s.tz);o.name=`circulation-tread-${s.id}-${index}`;o.userData.circulationTread={connector:s.id,index,topY:y,construction:s.construction??'open',bottomY:y-thickness};o.castShadow=o.receiveShadow=true;walkSurface(o,{id:`${c.id}:${s.id}`,objectId:c.objectId,spaceId:c.id,levelRefs:[c.levelReferences[s.from.level],c.levelReferences[s.to.level]].filter(Boolean),levels:[s.from.level,s.to.level],kind:s.kind,priority:0,solid:true,placeName:c.name,placeId:c.buildingId,level:s.from.level+' → '+s.to.level,source:c.source});group.add(o);
@@ -173,9 +226,9 @@ export function renderCirculation(c,entry,{floor,metal,glass,light}){
   const dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);if(len>.1){const mesh=new THREE.Mesh(new THREE.BoxGeometry(len,.93,.035),glass);mesh.position.set((a.x+b.x)/2-entry.originX,f.y+.53,(a.z+b.z)/2-entry.originZ);mesh.rotation.y=-Math.atan2(dz,dx);group.add(mesh);}
   for(const p of[a,b])beam({...p,y:f.y},{...p,y:f.y+1.05},.045,metal);
  }
- entry.circulations??=[];entry.circulations.push(c);entry.pedestrianPaths??=[];entry.pedestrianPaths.unshift(...c.paths);
- for(const path of c.paths)registerWalkConnection(entry,{id:path.id,objectId:c.objectId,sourceVersion:c.mapVersion,anchorRole:c.entryPathIds.includes(path.id)?'entrance':null,spaceId:c.id,kind:'public-floor-path',width:path.width,source:c.source,points:path.points.map(p=>({...p,roadAccess:p.roadAccess??(p.level===c.datumLevel)}))});
-  entry.navigationPaths??=[];entry.navigationPaths.push(...c.navigation??[]);
+  entry.circulations??=[];entry.circulations.push(c);entry.pedestrianPaths??=[];entry.pedestrianPaths.unshift(...c.paths.filter(path=>path.ambientPatrol!==false));
+  for(const path of c.paths)registerWalkConnection(entry,{id:path.id,objectId:c.objectId,sourceVersion:c.mapVersion,anchorRole:c.entryPathIds.includes(path.id)?'entrance':null,spaceId:c.id,kind:'public-floor-path',width:path.width,source:c.source,...(path.physicalValidation?{physicalValidation:path.physicalValidation}:{}),...(path.contactPolicy?{contactPolicy:path.contactPolicy}:{}),points:path.points.map(p=>({...p,roadAccess:p.roadAccess??(p.level===c.datumLevel)}))});
+   entry.navigationPaths??=[];entry.navigationPaths.push(...c.paths.filter(path=>path.ambientPatrol===false),...c.navigation??[]);
   for(const path of c.navigation??[])registerWalkConnection(entry,{id:path.id,objectId:c.objectId,sourceVersion:c.mapVersion,spaceId:c.id,kind:'public-floor-source-edge',layoutPolicy:'source-corridor',width:path.width,oneWay:path.oneWay,source:c.source,sourcePointIds:path.sourcePointIds,...(path.layoutPoints?{layoutPoints:path.layoutPoints}:{}),points:path.points.map(p=>({...p,roadAccess:p.level===c.datumLevel}))});
  return group;
 }

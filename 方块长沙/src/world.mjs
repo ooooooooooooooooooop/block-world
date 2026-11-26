@@ -13,7 +13,8 @@ import {landSurfaceProfile,roadSurfaceProfile,conformGroundGeometry,cutGroundGeo
 import {validatePublicAreas,createPublicAreaMesh,publicAreaContains,publicAreaStandingHeight} from './public-areas.mjs';
 import {compactAreaDecks,assembleCompactAreaDeck} from './public-decks.mjs';
 import {assemblePublicBridgeAccesses} from './public-bridge-access.mjs';
-import {PUBLIC_BRIDGE_ACCESSES} from './public-bridge-access-data.mjs';
+import {ORANGE_BRIDGE_ACCESSES,PUBLIC_BRIDGE_ACCESSES} from './public-bridge-access-data.mjs';
+import {assembleIslandBridgeAccesses} from './island-bridge-access.mjs';
 import {assembleArchBridges} from './arch-bridges.mjs';
 import {ARCH_BRIDGES} from './arch-bridge-data.mjs';
 import {spanningPublicDecks,assembleSpanningPublicDeck,sourceAreaBindings} from './spanning-decks.mjs';
@@ -117,6 +118,10 @@ export function clearStepSweep(entries,from,to,allowedCaps,body=ACTOR_BODY,baseY
   }
  }
  return true;
+}
+export function clearStepDescent(entries,from,to,body=ACTOR_BODY){
+ const owners=Array.from(entries),high={...to,y:from.y},noIgnoredCaps=new Set();
+ return clearStepSweep(owners,from,high,noIgnoredCaps,body)&&clearStepSweep(owners,high,to,noIgnoredCaps,body);
 }
 // A bridge deck or tree crown above an actor is not the standing surface.
 // Examine all upward-facing hits and retain the contact nearest to the feet;
@@ -734,10 +739,13 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     wuyiKit.decorate(entry,data,sampleTerrain);
     sourceModelKit.decorate(entry,(x,z)=>sampleTerrain(entry,x,z));
     prepareScenicRoutes(entry,(x,z)=>sampleTerrain(entry,x,z));
-    assemblePublicBridgeAccesses(entry,PUBLIC_BRIDGE_ACCESSES,{
-      groundAt:(x,z)=>{const ground=sampleTerrain(entry,x,z),road=nearestRoadSurface(entry,x,z,ground);return road&&Math.abs(road.y-ground)<1.25?road.y-ROAD_SECTION_DEFAULTS.feetClearance:ground;},
-      materials:{floor:surfaceMaterial({texture:'paving'}),metal:surfaceMaterial({texture:'paving'}),glass:bridgeStructureMaterials.rail,light:bridgeStructureMaterials.rail,hedge:surfaceMaterial({texture:'grass',color:0x8da578})}
-    });
+     const accessMaterials={floor:surfaceMaterial({texture:'paving'}),metal:surfaceMaterial({texture:'paving'}),glass:bridgeStructureMaterials.rail,light:bridgeStructureMaterials.rail,hedge:surfaceMaterial({texture:'grass',color:0x8da578})};
+     assemblePublicBridgeAccesses(entry,PUBLIC_BRIDGE_ACCESSES,{
+       groundAt:(x,z)=>{const ground=sampleTerrain(entry,x,z),road=nearestRoadSurface(entry,x,z,ground);return road&&Math.abs(road.y-ground)<1.25?road.y-ROAD_SECTION_DEFAULTS.feetClearance:ground;},
+       materials:accessMaterials
+     });
+     const islandAccess=assembleIslandBridgeAccesses(entry,ORANGE_BRIDGE_ACCESSES,{groundAt:(x,z)=>sampleTerrain(entry,x,z),materials:{...accessMaterials,structure:archStructureMaterial}});
+     entry.surfaceEvidence.push(...islandAccess.map(fact=>({...fact,role:'island-bridge-access'})));
     assembleArchBridges(entry,ARCH_BRIDGES,{groundAt:(x,z)=>sampleTerrain(entry,x,z),material:archStructureMaterial});
     const mapped=[],conflicts=[];
     for(const source of environmentSource?.forChunk(entry.key)??[]){
@@ -985,7 +993,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   }
 
   function stepContact(from,to,baseY=from.y,checks=null){
-    return walkStepContact(entries.values(),from,to,{radius:ACTOR_BODY.radius+ACTOR_BODY.gap/2,baseY,onCandidate:checks?row=>checks.push(row):null,clearSweep:(landing,allowedCaps)=>clearStepSweep(entries.values(),from,landing,allowedCaps,ACTOR_BODY,baseY)&&!waterAt(findEntry(to.x,to.z),to.x,to.z,landing.y)});
+     const dry=landing=>!waterAt(findEntry(to.x,to.z),to.x,to.z,landing.y);
+     return walkStepContact(entries.values(),from,to,{radius:ACTOR_BODY.radius+ACTOR_BODY.gap/2,baseY,onCandidate:checks?row=>checks.push(row):null,clearSweep:(landing,allowedCaps)=>clearStepSweep(entries.values(),from,landing,allowedCaps,ACTOR_BODY,baseY)&&dry(landing),clearDescent:landing=>clearStepDescent(entries.values(),from,landing)&&dry(landing)});
   }
   function walkStep(from,to,{jump=false,loadMissing=false,query=null}={}){
     const y=query?query.surfaceAt(to.x,to.z,from.y):walkingSurface(findEntry(to.x,to.z),to.x,to.z,from.y);
@@ -1030,7 +1039,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       trace:(a,b,segment)=>segment.network==='road'?traceLoadedWalk(a,b,{trace:segment.physicalValidation==='required-at-runtime'?(from,to)=>bodyWalk(from,to,{countProbes:false}):staticWalk,chunkSize:size,isLoaded:p=>Boolean(findEntry(p.x,p.z))||!chunkSources[keyAt(p.x,p.z)],heightAt:p=>walkingSurface(findEntry(p.x,p.z),p.x,p.z,p.y)}):staticWalk(a,b),
       maxTargetVertical:routeTargetVerticalLimit(target,connectionId),maxStartDistance:24,targetRadius:connectionId?4:roads.snapRadius,
       startAccept:c=>staticWalk(from,c.point).allowed,
-      targetAccept:c=>connectionId?c.edge.record===connectionId&&staticWalk(c.point,target).allowed:c.edge.network==='road'||Number.isFinite(target?.y)&&c.edge.kind==='bridge-sidewalk',
+       targetAccept:c=>connectionId?c.edge.record===connectionId&&staticWalk(c.point,target).allowed:c.edge.network==='road'||Number.isFinite(target?.y)&&['bridge-sidewalk','source-ground-road'].includes(c.edge.kind),
     });
     if(result.reachable){const p=result.points[0];if(Math.hypot(from.x-p.x,from.y-p.y,from.z-p.z)>1e-6){result.points.unshift(from);result.distance+=Math.hypot(from.x-p.x,from.y-p.y,from.z-p.z);}result.accessBasis='source roads plus modeled connections; all loaded route intervals physically verified';result.targetKind=connectionId?'modeled-connection':'road-vicinity';}
     return result;

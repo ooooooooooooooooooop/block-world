@@ -240,10 +240,13 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
  }
  timings.authoredPaths=now()-began-timings.connectionLayout-timings.roadHeights;
  // Join short visible contacts, never all nodes sharing a textual floor name.
- // Crossing stairs/floors at the same XZ still need a complete standing walk.
- const contacts=[],bodyRecords=new Set(connections.filter(c=>c.physicalValidation==='body').map(c=>c.id));
+  // Crossing stairs/floors at the same XZ still need a complete standing walk.
+  // A closed, stacked route may opt out of proximity contacts: its identical
+  // XYZ mouths are already shared vertices, as are any authored joints.
+  const contacts=[],bodyRecords=new Set(connections.filter(c=>c.physicalValidation==='body').map(c=>c.id)),coincidentOnly=new Set(connections.filter(c=>c.contactPolicy==='coincident-only').map(c=>c.id));
  for(let i=0;i<local.length;i++)for(let j=i+1;j<local.length;j++){
-  const a=local[i],b=local[j];if(horizontal(a,b)>joinRadius||distance(a,b)<.01)continue;
+   const a=local[i],b=local[j];if(horizontal(a,b)>joinRadius||distance(a,b)<.01)continue;
+   if(a.recordIds.some(id=>coincidentOnly.has(id))||b.recordIds.some(id=>coincidentOnly.has(id)))continue;
   if(declaredPairs.some(([from,to])=>a.recordIds.includes(from)&&b.recordIds.includes(to)||a.recordIds.includes(to)&&b.recordIds.includes(from)))continue;
   if(a.recordIds.some(id=>bodyRecords.has(id)&&b.recordIds.includes(id)))continue;
   if(a.recordIds.some(id=>b.recordIds.includes(id)&&connections.find(c=>c.id===id)?.oneWay))continue;
