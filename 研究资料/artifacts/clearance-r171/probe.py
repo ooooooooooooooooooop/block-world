@@ -24,9 +24,10 @@ def main():
     data = ROOT / 'data'
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('baseline', type=Path, help='R170 data directory (catalogue and affected chunks)')
+    parser.add_argument('--binding', default='yuanda-east-binhe-underpass')
     args = parser.parse_args()
     config = load(data / 'road-profiles.json')
-    decl = next(d for d in config['deckBindings'] if d.get('isolatedClearanceRepair'))
+    decl = next(d for d in config['deckBindings'] if d.get('isolatedClearanceRepair') and d['id'] == args.binding)
     ids = {decl['host'], *decl['members'], *decl['approachWays']}
     document = load(args.baseline / 'bridge-elevations.json')
     rows = [c for c in document['constraints'] if ids.intersection((c['upper'], c['lower']))]

@@ -61,6 +61,20 @@
       "isolatedClearanceRepair": true,
       "basis": "The two layer-1 mapped carriageways named Yuanda First Road run side by side over both Binhe Road directions east of Dongtundu Bridge. Fit a common reconstruction section across their shared run. Approach ways enter through their existing native joints; retain other source joints as anchors. Deck elevations and common section are model estimates, not a survey or a claim of a single physical slab.",
       "evidence": ["https://www.openstreetmap.org/way/185294784", "https://www.openstreetmap.org/way/389257488", "https://www.openstreetmap.org/way/59124686", "https://www.openstreetmap.org/way/389257513", "https://www.openstreetmap.org/way/1042621798", "https://www.openstreetmap.org/way/395670282"]
+    },
+    {
+      "id": "xiangpu-greenway-underpass",
+      "host": 901983306,
+      "members": [901983307],
+      "memberKind": "parallel-carriageway",
+      "side": "left",
+      "maxDistanceMetres": 9,
+      "minimumOverlapMetres": 18,
+      "approachWays": [1524819771, 1524819769, 901983304, 901983305],
+      "clearanceLowerWays": [1460899391],
+      "isolatedClearanceRepair": true,
+      "basis": "The two layer-1 Xiangpu Road carriageways cross the mapped walking and cycling greenway within park relation/15867482. Fit a common reconstruction section with the native approaches; retain external joints and the greenway surface. Elevations are reconstruction estimates, not survey measurements or a claim of one physical slab.",
+      "evidence": ["https://www.openstreetmap.org/way/901983306", "https://www.openstreetmap.org/way/901983307", "https://www.openstreetmap.org/way/1524819771", "https://www.openstreetmap.org/way/1524819769", "https://www.openstreetmap.org/way/901983304", "https://www.openstreetmap.org/way/901983305", "https://www.openstreetmap.org/way/1460899391", "https://www.openstreetmap.org/relation/15867482"]
     }
   ],
   "defaultRoadWidth": 3.5,

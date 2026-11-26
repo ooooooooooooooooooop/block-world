@@ -1,4 +1,4 @@
-"""Verify R171 staging against the installed baseline; optionally install the guarded files."""
+"""Verify an isolated clearance stage against the installed baseline."""
 import argparse
 from hashlib import sha256
 import json
@@ -18,9 +18,9 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def verify(stage, live):
+def verify(stage, live, binding_id='yuanda-east-binhe-underpass', predecessor=None):
     profile = load(live / 'road-profiles.json')
-    binding, = (b for b in profile['deckBindings'] if b.get('isolatedClearanceRepair'))
+    binding, = (b for b in profile['deckBindings'] if b.get('isolatedClearanceRepair') and b['id'] == binding_id)
     decks = {binding['host'], *binding['members']}
     ways = decks | set(binding['approachWays'])
     lowers = set(binding['clearanceLowerWays'])
@@ -29,7 +29,10 @@ def verify(stage, live):
     before, after = load(old_catalogue), load(new_catalogue)
     old, new = before['constraints'], after['constraints']
     delta = compare(before, after)
-    require(delta['preserved'] == 16020 and delta['recovered'] > 0 and not delta['regressed'], str(delta))
+    expected = 16020 if predecessor is None else predecessor['after']['passed']
+    if predecessor is not None:
+        require(digest(old_catalogue) == predecessor['candidateCatalogueSha256'], 'Unexpected installed baseline')
+    require(delta['preserved'] == expected and delta['recovered'] > 0 and not delta['regressed'], str(delta))
     require(all(key(a) == key(b) for a, b in zip(old, new)), 'Sample ordering changed')
     require(all(a == b or a['upper'] in decks and a['lower'] in lowers for a, b in zip(old, new)),
             'Unrelated clearance evidence changed')
@@ -37,6 +40,9 @@ def verify(stage, live):
     require(target and all(r['passed'] for r in target), 'Target batch has failing rows')
     old_links, new_links = before['deckLinks'], after['deckLinks']
     require(old_links['applied'] == new_links['applied'][:-1], 'Legacy deck fit changed')
+    require(new_links['applied'][-1]['sourceBinding']['id'] == binding_id, 'Unexpected new deck fit')
+    require({k:v for k,v in old_links.items() if k != 'applied'} ==
+            {k:v for k,v in new_links.items() if k != 'applied'}, 'Legacy solver evidence changed')
 
     manifests = [load(p/'world-manifest.json') for p in (live, stage)]
     require(all({k:v for k,v in m.items() if k not in {'roadSections', 'buildingExteriors'}} ==
@@ -110,12 +116,18 @@ def verify(stage, live):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('stage', type=Path)
+    parser.add_argument('--binding', default='yuanda-east-binhe-underpass')
+    parser.add_argument('--predecessor', type=Path)
+    parser.add_argument('--report', type=Path)
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
+    if args.apply and args.predecessor and (not args.report or args.report.resolve() == args.predecessor.resolve()):
+        parser.error('Applying a successor requires a separate report path')
     live = ROOT / 'data'
-    evidence = verify(args.stage, live)
+    evidence = verify(args.stage, live, args.binding, load(args.predecessor) if args.predecessor else None)
     if args.apply:
         for name in evidence['installedFiles']:
             shutil.copyfile(args.stage/name, live/name)
-        Path(__file__).with_name('verification.json').write_text(json.dumps(evidence, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
+        report = args.report or Path(__file__).with_name('verification.json')
+        report.write_text(json.dumps(evidence, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     print(json.dumps({k:v for k,v in evidence.items() if k not in ('before', 'after')}, indent=2))
