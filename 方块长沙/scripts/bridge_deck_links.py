@@ -45,18 +45,24 @@ def declared_deck_assemblies(roads, profiles, declarations, sample_metres=3, hei
         side=declaration.get('side');sources=declaration.get('evidence')
         member_kind=declaration.get('memberKind','public-path');margin=declaration.get('ownerEndMarginMetres',0)
         offset=declaration.get('verticalOffsetMetres',0)
+        parallel_sidewalks=member_kind=='parallel-sidewalks'
         if (not ident or ident in seen or host_id not in roads or not isinstance(members,list) or not members or
-            not isinstance(distance,(int,float)) or not math.isfinite(distance) or not 0<distance<=12 or
+            not isinstance(distance,(int,float)) or not math.isfinite(distance) or not 0<distance<=(24 if parallel_sidewalks else 12) or
             not isinstance(minimum,(int,float)) or not math.isfinite(minimum) or minimum<=0 or
-            side not in {'left','right'} or member_kind not in {'public-path','parallel-carriageway'} or
+            side not in {'left','right'} or member_kind not in {'public-path','parallel-carriageway','parallel-sidewalks'} or
             not isinstance(margin,(int,float)) or not math.isfinite(margin) or not 0<=margin<=100 or
             not isinstance(offset,(int,float)) or not math.isfinite(offset) or abs(offset)>.5 or
             not isinstance(sources,list) or not sources or
             any(not isinstance(url,str) or not url.startswith(('https://','http://')) for url in sources)):
             raise ValueError('Invalid source-backed bridge deck binding: '+str(ident))
         seen.add(ident);host=roads[host_id]
-        if not host['bridge'] or host['tags'].get('highway') in WALKING:
-            raise ValueError('Declared bridge owner is not a vehicle bridge: '+str(ident))
+        def mapped_sidewalk(r):
+            return (r['tags'].get('highway')=='footway' and r['tags'].get('footway')=='sidewalk'
+                    and r['tags'].get('layer')=='1')
+        if (not host['bridge'] or (not mapped_sidewalk(host) or len(members)!=1 or
+                declaration.get('isolatedClearanceRepair') is not True or offset!=0 or margin!=0
+                if parallel_sidewalks else host['tags'].get('highway') in WALKING)):
+            raise ValueError('Invalid declared bridge host: '+str(ident))
         if len(set(members))!=len(members) or any(k not in roads for k in members):
             raise ValueError('Declared bridge member is missing or duplicated: '+str(ident))
         # Multiple side segments must be linked by native source identity.
@@ -87,6 +93,8 @@ def declared_deck_assemblies(roads, profiles, declarations, sample_metres=3, hei
                 raise ValueError('Declared bridge member is not a public bridge path: '+str(ident))
             if member_kind=='parallel-carriageway' and (is_path or not host['tags'].get('name') or r['tags'].get('name')!=host['tags']['name']):
                 raise ValueError('Declared carriageway lacks matching bridge identity: '+str(ident))
+            if parallel_sidewalks and (not mapped_sidewalk(r) or k==host_id):
+                raise ValueError('Declared pedestrian peer is not a mapped bridge sidewalk: '+str(ident))
             count=max(1,math.ceil(p['length']/sample_metres))
             samples=sorted({*p['cumulative'],*[p['length']*j/count for j in range(count+1)]})
             ranges=[];active=[]

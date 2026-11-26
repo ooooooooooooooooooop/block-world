@@ -410,5 +410,23 @@ class BridgeProfilesTests(unittest.TestCase):
         host['tags']['sidewalk:right:kerb']='lowered';self.assertEqual(resolve(.19),.03)
         with self.assertRaisesRegex(ValueError,'height role'):resolve_declared_deck_offsets([{**declaration,'verticalOffsetMetres':.14}],{1:host},{'kerbRise':.14})
 
+    def test_parallel_sidewalk_binding_requires_mapped_layer_one_peers_and_isolation(self):
+        from bridge_deck_links import declared_deck_assemblies
+        host=road(1,[(1,0,0),(2,30,0)],True,1,kind='footway')
+        peer=road(2,[(3,0,21),(4,30,21)],True,1,kind='footway')
+        lower=road(3,[(5,15,-5),(6,15,26)],kind='cycleway')
+        for r in (host,peer):r['tags']['footway']='sidewalk'
+        p,_,_=self.compile([host,peer,lower]);roads={1:host,2:peer,3:lower}
+        binding={'id':'sidewalk-peers','host':1,'members':[2],'side':'right','memberKind':'parallel-sidewalks',
+                 'maxDistanceMetres':22,'minimumOverlapMetres':24,'evidence':['https://example.org/bridges'],
+                 'isolatedClearanceRepair':True,'clearanceLowerWays':[3]}
+        assembly,=declared_deck_assemblies(roads,p,[binding])
+        self.assertEqual(assembly['members'],[{'road':2,'range':[0,30]}])
+        with self.assertRaisesRegex(ValueError,'bridge host'):
+            declared_deck_assemblies(roads,p,[{**binding,'isolatedClearanceRepair':False}])
+        peer['tags'].pop('footway')
+        with self.assertRaisesRegex(ValueError,'mapped bridge sidewalk'):
+            declared_deck_assemblies(roads,p,[binding])
+
 if __name__=='__main__':
     unittest.main()

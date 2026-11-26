@@ -89,6 +89,20 @@
       "isolatedClearanceRepair": true,
       "basis": "The two layer-1 Heshun Road carriageways cross the mapped Changsha Greenway. Fit a common longitudinal profile with the four native approaches, preserving external joints, the greenway surface, and the nearby crossing constraints. Elevations are reconstruction estimates, not survey measurements or a claim of one physical slab.",
       "evidence": ["https://www.openstreetmap.org/way/1383681244", "https://www.openstreetmap.org/way/1383681245", "https://www.openstreetmap.org/way/901983298", "https://www.openstreetmap.org/way/901983300", "https://www.openstreetmap.org/way/1383681242", "https://www.openstreetmap.org/way/1383681243", "https://www.openstreetmap.org/way/1460899391"]
+    },
+    {
+      "id": "yanghu-sidewalk-greenway-underpass",
+      "host": 1546988556,
+      "members": [1546988568],
+      "memberKind": "parallel-sidewalks",
+      "side": "right",
+      "maxDistanceMetres": 22,
+      "minimumOverlapMetres": 18,
+      "approachWays": [1546988554, 1546988555, 1546988566, 1546988567],
+      "clearanceLowerWays": [1460899391],
+      "isolatedClearanceRepair": true,
+      "basis": "Two mapped layer-1 bridge sidewalks run in parallel across the same Changsha Greenway in Yanghu Wetland Park (relation/15867482). Fit their common reconstruction profile and existing sidewalk approaches, keeping the lower greenway and external anchors fixed. The profile and lateral fit limit are model estimates, not surveying or evidence of a single deck slab.",
+      "evidence": ["https://www.openstreetmap.org/way/1546988556", "https://www.openstreetmap.org/way/1546988568", "https://www.openstreetmap.org/way/1546988554", "https://www.openstreetmap.org/way/1546988555", "https://www.openstreetmap.org/way/1546988566", "https://www.openstreetmap.org/way/1546988567", "https://www.openstreetmap.org/way/1460899391", "https://www.openstreetmap.org/relation/15867482"]
     }
   ],
   "defaultRoadWidth": 3.5,

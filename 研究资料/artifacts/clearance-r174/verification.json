@@ -1,0 +1,53 @@
+{
+  "binding": "yanghu-sidewalk-greenway-underpass",
+  "baselineCatalogueSha256": "8d9e87f0044652a84970e25ffab0034bc44b4f4203668f73f7d62a014a2d601b",
+  "candidateCatalogueSha256": "7f8b269be28fb95610330eccbe7ce7e9d215f0acc3b092bcc9ffe85755be0594",
+  "before": {"total": 18679, "passed": 16057, "failed": 2622, "pairs": 488, "mappedParkOrGardenFailed": 110},
+  "after": {"total": 18679, "passed": 16063, "failed": 2616, "pairs": 486, "mappedParkOrGardenFailed": 104},
+  "delta": {"preserved": 16057, "recovered": 6, "regressed": 0},
+  "sampleIdentitySha256": "93a990b6fe8963e09a7598262650542e161fa98995e8ef9da8b1428716469c6e",
+  "passingIndexSha256": "0b5eea25811ead1c30cf1b94f4200c26ffc3d9a2dc0944b24171b40f4710673d",
+  "recoveredIndices": [18542, 18543, 18544, 18545, 18546, 18547],
+  "targetSamples": 6,
+  "preservedAffectedSamples": 0,
+  "crossingChunk": "-6_8",
+  "parkSource": "relation/15867482",
+  "unchangedLowerWay": 1460899391,
+  "recoveredSamples": [
+    {"index": 18542, "upper": 1546988556, "beforeShortfallMetres": 2.574926, "afterMarginMetres": 0},
+    {"index": 18543, "upper": 1546988556, "beforeShortfallMetres": 2.062169, "afterMarginMetres": 0},
+    {"index": 18544, "upper": 1546988556, "beforeShortfallMetres": 1.702375, "afterMarginMetres": 0},
+    {"index": 18545, "upper": 1546988568, "beforeShortfallMetres": 2.721164, "afterMarginMetres": 0},
+    {"index": 18546, "upper": 1546988568, "beforeShortfallMetres": 2.182425, "afterMarginMetres": 0},
+    {"index": 18547, "upper": 1546988568, "beforeShortfallMetres": 1.789751, "afterMarginMetres": 0}
+  ],
+  "evaluatedChunks": 515,
+  "unchangedChunks": 513,
+  "changedChunks": {
+    "-6_8": [1546988554, 1546988555, 1546988556, 1546988566, 1546988567, 1546988568],
+    "-7_8": [1546988554]
+  },
+  "changedGraphNodes": [14070686782, 14070686790, 14070686789, 14070799793, 14070799792],
+  "unchangedGraphEdges": 126249,
+  "candidateChunkAggregateSha256": "be17f81b7d486851a3eadb6cab1401c51fe2648a5dcbec29f3c0c960b2122ff4",
+  "installedFiles": [
+    "bridge-elevations.json",
+    "building-exteriors.json",
+    "chunks/-6_8.json",
+    "chunks/-7_8.json",
+    "graph.json",
+    "world-manifest.json"
+  ],
+  "actorSweeps": {"total": 132, "blockedBefore": 66, "blockedAfter": 0, "nativeJointsVerified": 4},
+  "checks": {
+    "isolatedCompile": {
+      "command": "python -B -X utf8 scripts/prepare_project.py --output-dir build/staging/clearance-r174",
+      "runs": 1,
+      "timeoutSeconds": 600,
+      "stagedChunks": 515
+    },
+    "pythonTests": {"command": "python -B -X utf8 -m unittest discover -s tests -p '*_test.py'", "passed": 193, "failed": 0},
+    "npmTest": {"runs": 1, "passed": 1041, "failed": 0},
+    "npmBuild": {"runs": 1, "passed": true, "chunks": 515, "byteIdenticalReleaseFiles": 520}
+  }
+}

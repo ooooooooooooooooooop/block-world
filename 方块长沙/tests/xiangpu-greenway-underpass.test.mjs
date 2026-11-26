@@ -6,7 +6,7 @@ import {resolve} from 'node:path';
 import {ACTOR_BODY} from '../src/actor-motion.mjs';
 import {roadJointPatches} from '../src/road-sections.mjs';
 import {sampleTerrain,segmentHitsFurniture} from '../src/world.mjs';
-import {greenwayUnderpassFixture} from './helpers/greenway-underpass.mjs';
+import {greenwayUnderpassFixture,yanghuRecovered} from './helpers/greenway-underpass.mjs';
 
 const read=(name,root=process.env.R172_STAGE)=>JSON.parse(readFileSync(root?resolve(root,name):new URL(`../data/${name}`,import.meta.url)));
 const catalogue=read('bridge-elevations.json');
@@ -23,7 +23,7 @@ test('R172 restores the ten Xiangpu samples and preserves every R171 pass',()=>{
   for(const [i,r] of catalogue.constraints.entries()){
     fields.forEach((k,j)=>identity.writeDoubleLE(r[k],(i*fields.length+j)*8));
     if(isTarget(r))assert.ok(i>=13156&&i<=13165&&r.passed&&r.adoptedDeckY>=r.requiredDeckY-1e-6);
-    else if(r.passed&&!heshunRecovered.has(i))preserved.push(i);
+    else if(r.passed&&!heshunRecovered.has(i)&&!yanghuRecovered.has(i))preserved.push(i);
   }
   assert.equal(target.length,10);
   assert.equal(preserved.length,16041);
