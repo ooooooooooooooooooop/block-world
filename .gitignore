@@ -44,3 +44,11 @@ data/raw/changsha-world.osm.json
 !/研究资料/artifacts/clearance-r174/
 /研究资料/artifacts/clearance-r174/*
 !/研究资料/artifacts/clearance-r174/verification.json
+
+# R175 local preflight and compact evidence; keep staging output ignored.
+!/研究资料/artifacts/clearance-r175/
+/研究资料/artifacts/clearance-r175/*
+!/研究资料/artifacts/clearance-r175/preflight.py
+!/研究资料/artifacts/clearance-r175/scan-collisions.mjs
+!/研究资料/artifacts/clearance-r175/candidates.json
+!/研究资料/artifacts/clearance-r175/verification.json

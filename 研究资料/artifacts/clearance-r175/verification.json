@@ -1,0 +1,51 @@
+{
+  "binding": "xiangjiang-riverside-park-footway-underpass",
+  "baselineCatalogueSha256": "7f8b269be28fb95610330eccbe7ce7e9d215f0acc3b092bcc9ffe85755be0594",
+  "candidateCatalogueSha256": "294a14712b95c58ea44e56bbdb05c5e0c769c5111d7e9232371f6bea039eb76e",
+  "before": {"total": 18679, "passed": 16063, "failed": 2616, "pairs": 486, "mappedParkOrGardenFailed": 104},
+  "after": {"total": 18679, "passed": 16066, "failed": 2613, "pairs": 485, "mappedParkOrGardenFailed": 101},
+  "delta": {"preserved": 16063, "recovered": 3, "regressed": 0},
+  "sampleIdentitySha256": "93a990b6fe8963e09a7598262650542e161fa98995e8ef9da8b1428716469c6e",
+  "passingIndexSha256": "bc81dec299afbd945543027077bb3cce69b5cf46b9f751e07b00391418187076",
+  "preflight": {
+    "basis": "R174 road ribbons and exact catalogue samples evaluated with the production isolated solver before editing road-profiles.json. Body sweeps use rendered game geometry, not field measurements.",
+    "excluded": "圭塘河生态公园长塘路双幅桥",
+    "candidates": [
+      {"id": "yanghu-avenue", "feasible": true, "targetSamples": 129, "recovered": 15, "regressed": 0, "blockedBaselineSweeps": 0},
+      {"id": "huangxing-cycleway", "feasible": null, "reason": "Incomplete released ribbon for way/275647865; the pair also exceeds the current 12 m carriageway binding limit."},
+      {"id": "longwanggang-park-footway-underpass", "feasible": false, "solverStatus": 2, "blockedBaselineSweeps": 22},
+      {"id": "yanghu-short-footbridge", "feasible": true, "recovered": 3, "regressed": 0, "blockedBaselineSweeps": 0},
+      {"id": "riverside-sidewalk-north", "feasible": true, "recovered": 3, "regressed": 0, "blockedBaselineSweeps": 0},
+      {"id": "riverside-sidewalk-south", "selected": true, "feasible": true, "targetSamples": 3, "recovered": 3, "regressed": 0, "offTargetRecovered": 0, "solverStatus": 0, "blockedBaselineSweeps": 22}
+    ]
+  },
+  "recoveredIndices": [7847, 7848, 7849],
+  "targetSamples": 3,
+  "preservedAffectedSamples": 0,
+  "crossingChunk": "-5_0",
+  "parkSource": "relation/16734078",
+  "upperWay": 390184379,
+  "unchangedLowerWay": 390184378,
+  "unchangedCycleway": 368350135,
+  "fixedNativeAnchor": 3933475355,
+  "recoveredSamples": [
+    {"index": 7847, "beforeShortfallMetres": 2.464685, "afterMarginMetres": 0},
+    {"index": 7848, "beforeShortfallMetres": 2.042586, "afterMarginMetres": 0.422098},
+    {"index": 7849, "beforeShortfallMetres": 1.709179, "afterMarginMetres": 0.755506}
+  ],
+  "evaluatedChunks": 515,
+  "unchangedChunks": 514,
+  "changedChunks": {"-5_0": [390184379]},
+  "changedGraphNodes": [3933475356],
+  "unchangedGraphEdges": 126249,
+  "candidateChunkAggregateSha256": "8be85da2bf808a7da86f9aa15c5db3f61816ca378a05cd2eba937ffbbb25b775",
+  "installedFiles": ["bridge-elevations.json", "building-exteriors.json", "chunks/-5_0.json", "graph.json", "world-manifest.json"],
+  "actorSweeps": {"total": 66, "blockedBefore": 22, "blockedAfter": 0, "nativeJointsVerified": 1},
+  "checks": {
+    "isolatedCompile": {"command": "python -B -X utf8 scripts/prepare_project.py --output-dir build/staging/clearance-r175-xiangjiang", "runs": 1, "timeoutSeconds": 600, "stagedChunks": 515},
+    "pythonTests": {"command": "python -B -X utf8 -m unittest discover -s tests -p '*_test.py'", "passed": 194, "failed": 0},
+    "npmTest": {"command": "npm test", "runs": 1, "passed": 1044, "failed": 0, "skipped": 0},
+    "npmBuild": {"command": "npm run build", "runs": 1, "passed": true, "chunks": 515, "byteIdenticalReleaseFiles": 520},
+    "buildCheck": {"command": "node tests/build.mjs", "passed": true, "validatedFiles": 6284}
+  }
+}

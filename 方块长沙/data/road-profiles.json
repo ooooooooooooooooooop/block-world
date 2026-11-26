@@ -103,6 +103,17 @@
       "isolatedClearanceRepair": true,
       "basis": "Two mapped layer-1 bridge sidewalks run in parallel across the same Changsha Greenway in Yanghu Wetland Park (relation/15867482). Fit their common reconstruction profile and existing sidewalk approaches, keeping the lower greenway and external anchors fixed. The profile and lateral fit limit are model estimates, not surveying or evidence of a single deck slab.",
       "evidence": ["https://www.openstreetmap.org/way/1546988556", "https://www.openstreetmap.org/way/1546988568", "https://www.openstreetmap.org/way/1546988554", "https://www.openstreetmap.org/way/1546988555", "https://www.openstreetmap.org/way/1546988566", "https://www.openstreetmap.org/way/1546988567", "https://www.openstreetmap.org/way/1460899391", "https://www.openstreetmap.org/relation/15867482"]
+    },
+    {
+      "id": "xiangjiang-riverside-park-footway-underpass",
+      "host": 390184379,
+      "members": [],
+      "memberKind": "single-footbridge",
+      "approachWays": [],
+      "clearanceLowerWays": [390184378],
+      "isolatedClearanceRepair": true,
+      "basis": "The mapped layer-1 footbridge crosses a separate lower footway within Xiangjiang Riverside Park (relation/16734078). Fit only the upper footbridge and keep the existing cycleway joint at node/3933475355 fixed. The mapped terminal has no additional road join. Elevations are reconstruction estimates, not survey measurements.",
+      "evidence": ["https://www.openstreetmap.org/way/390184379", "https://www.openstreetmap.org/way/390184378", "https://www.openstreetmap.org/way/368350135", "https://www.openstreetmap.org/node/3933475355", "https://www.openstreetmap.org/relation/16734078"]
     }
   ],
   "defaultRoadWidth": 3.5,

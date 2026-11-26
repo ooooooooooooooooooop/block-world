@@ -428,5 +428,21 @@ class BridgeProfilesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'mapped bridge sidewalk'):
             declared_deck_assemblies(roads,p,[binding])
 
+    def test_single_footbridge_binding_only_allows_an_isolated_layer_one_footway(self):
+        from bridge_deck_links import declared_deck_assemblies
+        deck=road(1,[(1,0,0),(2,30,0)],True,1,kind='footway')
+        lower=road(2,[(3,15,-10),(4,15,10)],kind='footway')
+        profiles,_,_=self.compile([deck,lower]);roads={1:deck,2:lower}
+        binding={'id':'isolated-footbridge','host':1,'members':[],'memberKind':'single-footbridge',
+                 'clearanceLowerWays':[2],'isolatedClearanceRepair':True,'evidence':['https://example.org/bridge']}
+        assembly,=declared_deck_assemblies(roads,profiles,[binding])
+        self.assertEqual((assembly['connector'],assembly['members'],assembly['ties']),(1,[],[]))
+        for invalid in ({'members':[2]},{'side':'left'},{'isolatedClearanceRepair':False}):
+            with self.assertRaises(ValueError):
+                declared_deck_assemblies(roads,profiles,[{**binding,**invalid}])
+        deck['tags']['layer']='2'
+        with self.assertRaisesRegex(ValueError,'bridge host'):
+            declared_deck_assemblies(roads,profiles,[binding])
+
 if __name__=='__main__':
     unittest.main()

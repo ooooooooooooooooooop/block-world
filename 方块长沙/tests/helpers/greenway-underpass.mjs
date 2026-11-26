@@ -4,6 +4,7 @@ import {createPlanarIndex,furnitureBounds} from '../../src/planar-index.mjs';
 import {createWalkSurfaceIndex,walkSolid,walkSurface} from '../../src/walk-spaces.mjs';
 
 export const yanghuRecovered=new Set([18542,18543,18544,18545,18546,18547]);
+export const xiangjiangParkRecovered=new Set([7847,7848,7849]);
 
 export function greenwayUnderpassFixture(t,raw,ids){
   const e={...raw,originX:raw.ix*1024,originZ:raw.iz*1024,group:new THREE.Group()};

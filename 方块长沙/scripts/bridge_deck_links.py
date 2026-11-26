@@ -46,10 +46,13 @@ def declared_deck_assemblies(roads, profiles, declarations, sample_metres=3, hei
         member_kind=declaration.get('memberKind','public-path');margin=declaration.get('ownerEndMarginMetres',0)
         offset=declaration.get('verticalOffsetMetres',0)
         parallel_sidewalks=member_kind=='parallel-sidewalks'
-        if (not ident or ident in seen or host_id not in roads or not isinstance(members,list) or not members or
-            not isinstance(distance,(int,float)) or not math.isfinite(distance) or not 0<distance<=(24 if parallel_sidewalks else 12) or
-            not isinstance(minimum,(int,float)) or not math.isfinite(minimum) or minimum<=0 or
-            side not in {'left','right'} or member_kind not in {'public-path','parallel-carriageway','parallel-sidewalks'} or
+        single=member_kind=='single-footbridge'
+        if (not ident or ident in seen or host_id not in roads or not isinstance(members,list) or
+            (bool(members) or any(k in declaration for k in ('side','maxDistanceMetres','minimumOverlapMetres'))
+             if single else not members or not isinstance(distance,(int,float)) or not math.isfinite(distance) or
+             not 0<distance<=(24 if parallel_sidewalks else 12) or not isinstance(minimum,(int,float)) or
+             not math.isfinite(minimum) or minimum<=0 or side not in {'left','right'}) or
+            member_kind not in {'public-path','parallel-carriageway','parallel-sidewalks','single-footbridge'} or
             not isinstance(margin,(int,float)) or not math.isfinite(margin) or not 0<=margin<=100 or
             not isinstance(offset,(int,float)) or not math.isfinite(offset) or abs(offset)>.5 or
             not isinstance(sources,list) or not sources or
@@ -59,14 +62,15 @@ def declared_deck_assemblies(roads, profiles, declarations, sample_metres=3, hei
         def mapped_sidewalk(r):
             return (r['tags'].get('highway')=='footway' and r['tags'].get('footway')=='sidewalk'
                     and r['tags'].get('layer')=='1')
-        if (not host['bridge'] or (not mapped_sidewalk(host) or len(members)!=1 or
-                declaration.get('isolatedClearanceRepair') is not True or offset!=0 or margin!=0
-                if parallel_sidewalks else host['tags'].get('highway') in WALKING)):
+        walking_host=(mapped_sidewalk(host) and len(members)==1 if parallel_sidewalks else
+                      host['tags'].get('highway')=='footway' and host['tags'].get('layer')=='1')
+        if (not host['bridge'] or (not walking_host or declaration.get('isolatedClearanceRepair') is not True or
+                offset!=0 or margin!=0 if parallel_sidewalks or single else host['tags'].get('highway') in WALKING)):
             raise ValueError('Invalid declared bridge host: '+str(ident))
         if len(set(members))!=len(members) or any(k not in roads for k in members):
             raise ValueError('Declared bridge member is missing or duplicated: '+str(ident))
         # Multiple side segments must be linked by native source identity.
-        connected={members[0]};todo=set(members[1:])
+        connected=set(members[:1]);todo=set(members[1:])
         while todo:
             native={n[0] for k in connected for n in roads[k]['sourceNodes']}
             joined={k for k in todo if native.intersection(n[0] for n in roads[k]['sourceNodes'])}
@@ -170,7 +174,8 @@ def declared_deck_assemblies(roads, profiles, declarations, sample_metres=3, hei
                 raise ValueError('Approach must join one native deck endpoint: '+str(ident))
         if any(k not in roads or k in [host_id,*members,*approaches] for k in clearance_lowers):
             raise ValueError('Invalid controlled lower road: '+str(ident))
-        out.append({'connector':members[0],'parent':members[0],'host':host_id,
+        connector=host_id if single else members[0]
+        out.append({'connector':connector,'parent':connector,'host':host_id,
                     'nativeJoin':None,'nativeTerminal':None,'ties':ties,'members':spans,
                      'nodeTies':node_ties,'verticalOffset':offset,'heightControls':height_controls,
                      'approachWays':approaches,'clearanceLowerWays':clearance_lowers,'isolatedClearanceRepair':isolated,
