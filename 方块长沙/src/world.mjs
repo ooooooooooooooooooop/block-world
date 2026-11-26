@@ -7,7 +7,7 @@ import {ACTOR_BODY,sweepActors,pedestrianLane,actorPathBlocked,planActorDetour,s
 import {acceptedActorSupport} from './actor-support.mjs';
 import {createCitizenState,citizenActivity,holdCitizenActivity,releaseCitizenActivity,advanceCitizenActivity} from './citizen-state.mjs';
 import * as THREE from 'three';
-import {createPixelPalette,surfacePixels} from './pixel-surfaces.mjs';
+import {createPixelPalette} from './pixel-surfaces.mjs';
 import {readGroundCover,coverTrees,coverArrayTexture,coverMaterial,TREE_SHADES} from './ground-cover.mjs';
 import {landSurfaceProfile,roadSurfaceProfile,conformGroundGeometry,cutGroundGeometry,horizontalSurfaceUV,verticalSurfaceUV} from './city-surfaces.mjs';
 import {validatePublicAreas,createPublicAreaMesh,publicAreaContains,publicAreaStandingHeight} from './public-areas.mjs';
@@ -376,18 +376,22 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   for(const material of Object.values(bridgeStructureMaterials))material.userData.worldShared=true;
   const lighting=createCityLighting(scene,sun,{renderer,materials});
   const surfaces=createPixelPalette({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy())});
-  const sourceModelKit=await createSourceModelKit({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy())});
+  const [sourceModelKit]=await Promise.all([
+    createSourceModelKit({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy())}),
+    surfaces.loadExternalTextures().catch(e=>{console.warn('外部材质未加载：',e.message);return {loaded:0,fallback:true};}),
+  ]);
   const groundMat = colorMaterial(0xffffff,{map:surfaces.texture('grass')});
   const roadMat = colorMaterial(0xffffff,{map:surfaces.texture('asphalt')});
   const bridgeMat = colorMaterial(0x8b8170);
-  const cityBuildingKit=createBuildingKit({surfaces,createMaterial:materials.create});
+  const facadeMeta=surfaces.getFacadeMeta();
+  const cityBuildingKit=createBuildingKit({surfaces,createMaterial:materials.create,facadeReferences:facadeMeta.references,facadeRows:facadeMeta.rows,facadeVariants:facadeMeta.variantProfiles??facadeMeta.variants,facadeEmissive:facadeMeta.emissiveAtlas??null});
   const heritageKit=createHeritageKit({surfaces,createMaterial:materials.create});
   const waterMat = colorMaterial(0x437f92);
   const shoreMat=colorMaterial(0xffffff,{map:surfaces.texture('revetment'),side:THREE.DoubleSide});shoreMat.userData.worldShared=true;
   const waterCutMat=colorMaterial(0xffffff,{map:surfaces.texture('earth'),side:THREE.DoubleSide});waterCutMat.userData.worldShared=true;
   for (const material of [groundMat, roadMat, bridgeMat, waterMat]) material.userData.worldShared = true;
   const terrainMaterial = groundMat;
-  const coverArray=coverArrayTexture(surfacePixels,Math.min(4,renderer.capabilities.getMaxAnisotropy()));
+  const coverArray=coverArrayTexture(surfaces.getPixels,Math.min(4,renderer.capabilities.getMaxAnisotropy()));
   const environmentKit=createEnvironmentKit({materialFor:role=>{
     const texture={bark:'bark',leaf:'leaf',stone:'stone'}[role],color={wood:0x946d45,metal:0x31464e,light:0xffeed0,sign:0xe1e6dc}[role]??0xffffff;
     return colorMaterial(color,{...(texture?{map:surfaces.texture(texture)}:{}),...(role==='light'?{emissive:0xffdf9d,emissiveIntensity:.15}:{})});
@@ -1287,7 +1291,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   function setTime(mode) {
     if (!['day', 'sunset', 'night'].includes(mode)) return;
     timeMode = mode;
-    lighting.setTime(mode);wuyiKit.setTime(mode);environmentKit.setTime(mode);streetLighting.setTime(mode);
+    lighting.setTime(mode);wuyiKit.setTime(mode);environmentKit.setTime(mode);streetLighting.setTime(mode);cityBuildingKit?.setTime?.(mode);
     notifyState(true);
   }
 
@@ -1360,7 +1364,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if (!near) return {found:false,message:'走近一位路人，再按 E 打个招呼。'};
     if(activeConversation&&activeConversation!==npcId(near))endInteraction();
     activeConversation=npcId(near);holdCitizenActivity(near.citizen,'conversation',{kind:'talk',heading:bodyHeading(player.x-near.root.position.x,player.z-near.root.position.z)},near.root.rotation.y);near.behavior=citizenActivity(near.citizen).kind;
-    return {found:true,npcId:npcId(near),role:near.name,place:inWuyi(player.x,player.z)?'五一广场附近':'长沙街头',name:near.name,message:inWuyi(player.x,player.z)?'这里是五一广场。南面是平和堂，东南方向能看到国金中心双塔。可以在广场边停下来取景，沿五一大道继续逛。':'慢慢走咯，长沙的风景在路上。打开地图，可以看看附近的景点。'};
+    return {found:true,npcId:npcId(near),npcSeed:near.citizen.profile.seed,inWuyi:inWuyi(player.x,player.z),role:near.name,place:inWuyi(player.x,player.z)?'五一广场附近':'长沙街头',name:near.name,message:inWuyi(player.x,player.z)?'这里是五一广场。南面是平和堂，东南方向能看到国金中心双塔。可以在广场边停下来取景，沿五一大道继续逛。':'慢慢走咯，长沙的风景在路上。打开地图，可以看看附近的景点。'};
   }
 
   function photoPeople(framing=camera) {

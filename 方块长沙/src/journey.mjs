@@ -38,7 +38,18 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
   }
   function talk(result, at = new Date().toISOString()) {
     if (!result?.found || !result.npcId || state.encounters[result.npcId]) return false;
-    state.encounters[result.npcId] = { id: result.npcId, name: result.name, place: result.place || '长沙街头', message: result.message || '', at };
+    state.encounters[result.npcId] = {
+      id: result.npcId,
+      name: result.name,
+      place: result.place || '长沙街头',
+      message: result.message || '',
+      at,
+      ...(result.role ? { role: result.role } : {}),
+      ...(result.roleKey ? { roleKey: result.roleKey } : {}),
+      ...(Number.isFinite(result.npcSeed) ? { npcSeed: result.npcSeed } : {}),
+      ...(result.portraitPath ? { portraitPath: result.portraitPath } : {}),
+      ...(result.greetingAudioPath ? { greetingAudioPath: result.greetingAudioPath } : {}),
+    };
     return true;
   }
   function observeDistance(value) { state.distance = Math.max(state.distance, finiteDistance(value)); }

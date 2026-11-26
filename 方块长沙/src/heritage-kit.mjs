@@ -24,7 +24,7 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
  if(!(profile.roofThickness>0&&profile.columnScale>0&&profile.beamDepth>0&&Number.isInteger(profile.roofSegments)&&profile.roofSegments>0&&Number.isInteger(profile.bracketSteps)&&profile.bracketSteps>0))throw new RangeError('Invalid heritage component profile');
  function material(site,role){
   const key=site.id+':'+role;if(pool.has(key))return pool.get(key);
-  const colours={roof:site.shape==='open-double-pyramid'?0x498b72:0x63716f,wood:0xa14c3c,soffit:0xb9c6bc,stone:0xe5dfcd,masonry:0xe5dfcd,floor:0xffffff,wall:0xc6b398,dark:0x392f29,window:0x51443a,gold:0xc8a14f,lattice:0xb8c2b9,...site.appearance?.palette},texture={roof:'roof-tile',ochreRoof:'roof-tile',rodRoof:'roof-rod',stone:'stone',shaft:'stone',masonry:'revetment',floor:'paving',wood:'cloth',soffit:'soffit',brick:'brick',grass:'grass',sand:'sand'}[role];
+  const colours={roof:site.shape==='open-double-pyramid'?0x498b72:0x63716f,wood:0xa14c3c,soffit:0xb9c6bc,stone:0xe5dfcd,masonry:0xe5dfcd,floor:0xffffff,wall:0xc6b398,dark:0x392f29,window:0x51443a,gold:0xc8a14f,lattice:0xb8c2b9,...site.appearance?.palette},texture={roof:'roof-tile',ochreRoof:'roof-tile',rodRoof:'roof-rod',stone:'stone',shaft:'stone',masonry:'revetment',floor:'paving',wood:'wood',soffit:'soffit',brick:'brick',grass:'grass',sand:'sand'}[role];
   const m=role==='section-cap'?new THREE.MeshBasicMaterial({visible:false}):createMaterial(colours[role],{...(texture&&surfaces?{map:surfaces.texture(texture)}:{}),...(site.materialOptions?.[role]??{}),colourSource:{state:'reference-estimate',source:site.photo,observedAt:'2026-10-26'}});m.userData.worldShared=true;pool.set(key,m);return m;
  }
  function assemble(site,entry,heightAt){

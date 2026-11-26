@@ -67,5 +67,128 @@ button.primary:hover{background:#efc977}.secondary{background:#343d4b;border-col
 @media(max-height:720px){#route-card{left:auto;right:12px;bottom:87px;width:250px}}
 @media(max-width:700px){#route-card{left:auto;right:10px;width:207px;bottom:80px;padding:8px 10px}#route-distance{font-size:11px}#route-name{font-size:13px}}
 
+/* Optional expressive narratives never change the factual place record. */
+.poi-narrative{margin:10px 0;padding:10px 11px;background:#202b35;border:1px solid #526273;box-shadow:inset 0 0 0 1px #172029;overflow-wrap:anywhere}
+#poi-detail .poi-narrative-tagline{margin:0 0 7px;color:#f0cb77;font-size:13px;line-height:1.6}
+#poi-detail .poi-narrative-intro{margin:0;color:#d2dce5;font-size:12px;line-height:1.75}
+#poi-detail .poi-photo-guide{margin-top:9px;border-top:1px dashed #526273;padding-top:7px;color:#c7d3de;font-size:12px;line-height:1.65}
+#poi-detail .poi-photo-guide summary{cursor:pointer;color:#9fc6d5}#poi-detail .poi-photo-guide p{margin:7px 0 0}
+#poi-detail .poi-narrative-note{margin:9px 0 0;color:#91a1af;font-size:10px;line-height:1.5}
+.travel-stamp .stamp-note{display:block;margin-top:3px;font-size:9px;font-weight:400;line-height:1.4;overflow-wrap:anywhere}
+#guide-places .guide-narrative{margin:7px 0 0;color:#c8d4df;font-size:12px;line-height:1.65;overflow-wrap:anywhere}
+#guide-places .stamp-note{display:block;margin-top:7px;color:#d7bc79;font-size:10px;line-height:1.5;overflow-wrap:anywhere}
+
 /* LAN utility follows the existing game menu palette. */
 #welcome-lan{display:block;width:100%;margin-top:12px}.lan-panel{width:min(610px,92vw)}.lan-panel>p{font-size:14px;line-height:1.8}.lan-state{display:inline-block;padding:6px 12px;margin:4px 0 10px;border:1px solid #8b9c7e;color:#e5cc8e;background:#283c35}.lan-state[data-enabled="true"]{color:#c4e7b9;border-color:#88b584}.lan-address{display:grid;grid-template-columns:1fr auto;gap:6px 12px;padding:14px 0;border-top:1px solid var(--line)}.lan-address>span{font-size:12px;color:#b4c8b1;grid-column:1/-1}.lan-address>a{align-self:center;overflow-wrap:anywhere;font-size:16px;font-variant-numeric:tabular-nums}.lan-address>button{font-size:13px;padding:8px 12px}.lan-actions{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0 10px}.lan-actions>button{flex:1;white-space:nowrap}.lan-copy{width:100%;margin-top:10px;padding:10px;background:#1c322d;border:1px solid #89997a;color:#e6e9d0;font:inherit}.lan-message{min-height:2.8em;color:#ddcc99}.lan-help{border-top:1px solid var(--line);padding-top:12px;font-size:13px;color:#bdcdb7}.lan-help summary{cursor:pointer}.lan-help p{line-height:1.8}
+
+/* Optional NPC dialogue and independently ducked landmark audio guides. */
+#poi-detail .poi-audio-guide{margin:10px 0;padding:10px 11px;background:#202b35;border:1px solid #526273}
+#poi-detail .poi-audio-guide button{font-size:12px;padding:7px 9px}
+#poi-detail .poi-audio-guide details{margin-top:8px;color:#b9cbd5;font-size:12px;line-height:1.7}
+#poi-detail .poi-audio-guide summary{cursor:pointer;color:#9fc6d5}
+#poi-detail .poi-audio-guide p{margin:7px 0 0;color:#d2dce5;overflow-wrap:anywhere}
+.guide-chapter-tabs{display:flex;gap:5px;margin-bottom:8px}
+#poi-detail .guide-chapter-tab,.guide-chapter-tab{flex:1;width:auto;min-width:0;padding:5px 7px;font-size:11px;background:#283441;border:1px solid #5d6f80;box-shadow:none;color:#c7d4df}
+#poi-detail .guide-chapter-tab:hover,.guide-chapter-tab:hover{background:#354454;border-color:#c6b685}
+#poi-detail .guide-chapter-tab.active,.guide-chapter-tab.active{background:#4b5a42;border-color:#e8c97a;color:#fff2cb;font-weight:600}
+.scenic-stop-item{display:flex;flex-wrap:wrap;align-items:center;gap:6px;border-top:1px solid #4b6251}
+#poi-detail .scenic-stop-nav{flex:1;width:auto;min-width:0;border-top:0}
+#poi-detail .scenic-stop-audio{width:auto;flex:none;padding:5px 8px;font-size:11px;white-space:nowrap}
+#poi-detail .scenic-stop-audio-en{padding:5px 7px;min-width:34px;letter-spacing:.03em;border-color:#8da68d;color:#f1dfb0}
+#poi-detail .scenic-stop-item .guide-transcript{flex:0 0 100%;margin:0 0 8px;color:#b9cbd5;font-size:12px;line-height:1.7}
+#poi-detail .scenic-stop-item .guide-transcript summary{cursor:pointer;color:#9fc6d5}
+#poi-detail .scenic-stop-item .guide-transcript p{margin:6px 0 0;color:#d2dce5;overflow-wrap:anywhere}
+#guide-places .guide-chapter-tabs{margin-top:10px;margin-bottom:6px;max-width:240px}
+#guide-places .guide-audio-button{margin-top:6px}
+#guide-places .guide-transcript{margin-top:8px;color:#b8c8d3;font-size:12px}
+#guide-places .guide-transcript summary{cursor:pointer;color:#a8c9d5}
+#guide-player{position:fixed;right:18px;bottom:88px;z-index:22;width:min(320px,82vw);padding:10px 12px;background:#1d2631ed;border:1px solid #718398;box-shadow:var(--shadow)}
+#guide-player>div{display:flex;align-items:center;gap:8px}#guide-player strong{flex:1;font-size:13px;color:#f0d18b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#guide-status{font-size:10px;color:#adbecb}#guide-player-stop{flex:none;width:25px;height:25px;padding:0;font-size:18px;line-height:18px}
+#guide-player details{margin-top:6px;font-size:11px;color:#b9c9d4}#guide-player summary{cursor:pointer}#guide-player p{max-height:130px;overflow:auto;margin:7px 0 0;line-height:1.7;overflow-wrap:anywhere}
+body.photo-mode #guide-player{display:none}
+@media(max-width:700px){#guide-player{right:10px;bottom:79px;width:240px}.npc-choices{flex-wrap:wrap}}
+
+/* Pack 4: optional postcards and vermilion seals on warm rice-paper mounts. */
+#poi-detail .poi-visuals{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:start;margin:0 0 13px}
+#poi-detail .poi-postcard{display:block;width:100%;padding:5px;background:#efe5cf;border:1px solid #d1b778;box-shadow:3px 3px 0 #11192388;color:#563d2c}
+#poi-detail .poi-postcard:hover{background:#f7efdc;border-color:#f0ce83}
+#poi-detail .poi-postcard img{display:block;width:100%;height:auto;aspect-ratio:3/2;object-fit:cover}
+#poi-detail .poi-postcard span{display:block;padding:5px 3px 1px;font-size:10px;text-align:left}
+.poi-stamp-badge{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:64px;color:#d7c899;font-size:10px}
+.stamp-paper{display:grid;place-items:center;background:rgba(247,241,227,.94);border:1px solid #b94b3d;box-shadow:inset 0 0 0 2px #f7f1e3,0 2px 5px #0a111877}
+.stamp-paper img{display:block;width:100%;height:100%;object-fit:contain}
+.poi-stamp-badge .stamp-paper{width:62px;height:62px;padding:3px;border-radius:50%}
+.poi-stamp-badge.visited{color:#efc877}.poi-stamp-badge.visited .stamp-paper{transform:rotate(-4deg)}
+.poi-stamp-badge.unvisited img{filter:grayscale(1);opacity:.32}
+#travel-stamps.stamp-wall{display:grid;grid-template-columns:repeat(auto-fill,minmax(106px,1fr));gap:11px}
+#travel-stamps .stamp-wall-heading{grid-column:1/-1;margin:0 0 2px;color:#bfcbd3;font-size:12px}
+.stamp-wall-entry{display:flex;flex-direction:column;align-items:center;min-width:0;padding:12px 7px 9px;text-align:center;background:#1b2a32;border:1px solid #536373}
+.stamp-wall-entry .stamp-paper{width:76px;height:76px;padding:4px;border-radius:8px}
+.stamp-wall-entry strong{width:100%;margin-top:8px;color:#e8dfcb;font-size:11px;line-height:1.45;overflow-wrap:anywhere}
+.stamp-wall-entry small{margin-top:3px;color:#9eabb5;font-size:10px}
+.stamp-wall-entry.visited{background:#26342f;border-color:#b88b58;box-shadow:inset 0 0 0 1px #e1bc6822}
+.stamp-wall-entry.visited small{color:#e9bf72}.stamp-wall-entry.visited.tilt-0{transform:rotate(-1.4deg)}.stamp-wall-entry.visited.tilt-1{transform:rotate(1.1deg)}.stamp-wall-entry.visited.tilt-2{transform:rotate(-.6deg)}
+.stamp-wall-entry.unvisited .stamp-paper{border-color:#827c70;background:rgba(225,222,211,.82)}
+.stamp-wall-entry.unvisited img{filter:grayscale(1);opacity:.24}.stamp-wall-entry.unvisited strong{color:#a9afb0}
+#guide-places .guide-place-postcard{display:block;width:100%;height:auto;aspect-ratio:3/2;object-fit:cover;margin:0 0 12px;border:4px solid #eee3cb;box-shadow:2px 3px 0 #10182088;background:#17242b}
+#postcard-lightbox{position:fixed;inset:0;z-index:40;display:grid;place-items:center;padding:4vh 4vw;background:#0a111bdc;backdrop-filter:blur(4px)}
+.postcard-lightbox-card{position:relative;width:min(940px,92vw);max-height:92vh;overflow:auto;padding:23px;background:#222b37;border:2px solid #a99570;box-shadow:8px 8px 0 #080d14aa}
+.postcard-lightbox-card h2{margin:0 45px 13px 0;color:#efd18a;font-size:21px}.postcard-lightbox-card .eyebrow{margin-bottom:5px}
+#postcard-lightbox-close{position:absolute;right:16px;top:16px;z-index:1}
+#postcard-lightbox-image{display:block;width:100%;max-height:70vh;object-fit:contain;background:#131c25;border:5px solid #f0e5cf}
+.postcard-lightbox-card .quiet{text-align:center;margin-bottom:0}
+@media(max-width:700px){#travel-stamps.stamp-wall{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.stamp-wall-entry{padding:9px 4px}.stamp-wall-entry .stamp-paper{width:64px;height:64px}#poi-detail .poi-visuals{grid-template-columns:minmax(0,1fr) 58px}.poi-stamp-badge .stamp-paper{width:54px;height:54px}.postcard-lightbox-card{padding:16px}#postcard-lightbox{position:fixed;padding:3vh 3vw}}
+
+/* Pack 6A/6B artwork, Pack B voiced citizen dialogue, and Pack C radio & chronicles. */
+.welcome-cover{margin:-12px -12px 16px;padding:0;border:2px solid #96a88c;background:#162328;overflow:hidden;box-shadow:3px 3px 0 #0d161b99}
+.welcome-cover img{display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:cover}
+.npc-dialog-header{display:flex;align-items:center;gap:14px;padding-right:34px}
+.npc-dialog-title{min-width:0;flex:1}
+.npc-portrait-frame{flex:none;width:76px;height:76px;padding:4px;border-radius:10px;background:radial-gradient(circle at 50% 38%,#f4ebd7,#dfd2b4 74%,#c6b692);border:2px solid #bfa776;box-shadow:inset 0 0 0 2px #fff8e8aa,2px 3px 0 #0e161d88;display:grid;place-items:center;overflow:hidden}
+.npc-portrait-frame img{display:block;width:100%;height:100%;object-fit:contain;image-rendering:pixelated;margin:0;background:transparent}
+.encounter-card{display:flex;align-items:flex-start;gap:12px}
+.encounter-card .npc-portrait-frame{width:58px;height:58px;padding:3px}
+.encounter-body{min-width:0;flex:1}
+.encounter-voice-button{margin-top:8px}
+.photo-npc-line{position:fixed;top:68px;left:50%;transform:translateX(-50%);max-width:min(540px,88vw);margin:0;padding:8px 14px;background:#1d2734eb;border:1px solid #d4b876;color:#f5ebd0;font-size:13px;line-height:1.6;text-align:center;box-shadow:var(--shadow);pointer-events:none;z-index:8}
+.scenic-routes-section,.walk-radio-section{margin-top:26px;padding-top:16px;border-top:1px solid #495c66}
+.scenic-routes-section h3,.walk-radio-section h3{color:#e6cb89;margin:0 0 12px}
+.scenic-routes-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.scenic-route{display:flex;flex-direction:column;background:#1b2c2d;border:1px solid #637975;overflow:hidden;box-shadow:3px 3px 0 #0d161b77}
+.scenic-route-banner{display:block;width:100%;height:auto;aspect-ratio:3/2;object-fit:cover;background:#152226}
+.scenic-route-body{padding:10px 12px;display:flex;flex-direction:column;gap:6px;flex:1}
+.scenic-route-body strong{font-size:14px;color:#f2d896}
+.scenic-route-body small{font-size:11px;color:#b8cabd}
+.scenic-route-body button{margin-top:auto;font-size:12px;padding:6px 10px}
+#poi-detail .poi-scenic-banner{display:block;width:100%;height:auto;aspect-ratio:3/2;object-fit:cover;margin:8px 0 6px;border:2px solid #8a9b80;background:#152226}
+.walk-radio-list{display:flex;flex-direction:column;gap:12px}
+.walk-radio-card{background:#1b2b31;border:1px solid #596c79;padding:12px 14px}
+.walk-radio-head{display:flex;align-items:flex-start;gap:12px}
+.walk-radio-thumb{flex:none;width:92px;height:62px;object-fit:cover;border:1px solid #8c9c82;background:#142024}
+.walk-radio-meta{flex:1;min-width:0}
+.walk-radio-meta strong{display:block;font-size:15px;color:#f1d38c}
+.walk-radio-meta p{margin:4px 0 0;font-size:12px;color:#c3d3dc;line-height:1.6}
+.walk-radio-meta small{display:block;margin-top:4px;font-size:11px;color:#9eb3bf}
+.walk-radio-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.walk-radio-actions button{font-size:12px;padding:6px 10px}
+.walk-radio-episodes{margin-top:10px;border-top:1px dashed #4a5e6b;padding-top:8px}
+.walk-radio-episodes summary{cursor:pointer;font-size:12px;color:#a8cad8}
+.walk-episode-list{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
+.walk-episode-row{display:flex;align-items:flex-start;gap:10px;padding:8px 10px;background:#17242c;border:1px solid #40525e}
+.walk-episode-row.playing{border-color:#e8c776;background:#243331}
+.walk-episode-info{flex:1;min-width:0}
+.walk-episode-info strong{display:block;font-size:13px;color:#ebe5cf}
+.walk-episode-info small{display:block;margin-top:3px;font-size:11px;color:#b4c6d1;line-height:1.55}
+.walk-episode-play{flex:none;font-size:11px;padding:6px 9px;white-space:nowrap}
+#poi-detail .poi-chronicle{margin:10px 0;padding:10px 11px;background:#1e2a33;border:1px solid #596c7c;overflow-wrap:anywhere}
+#poi-detail .poi-chronicle-tag{margin:0 0 6px;font-size:11px;color:#efc976;font-weight:600}
+#poi-detail .poi-chronicle-vignette{margin:0;font-size:12px;line-height:1.75;color:#d6e0e8}
+#poi-detail .poi-deep-essay{margin-top:8px;border-top:1px dashed #516475;padding-top:7px;font-size:12px;color:#bfd0dc}
+#poi-detail .poi-deep-essay summary{cursor:pointer;color:#a0c8d7}
+#poi-detail .poi-deep-essay p{margin:7px 0 0;line-height:1.8;color:#d3dde5}
+.album-caption{margin:6px 0 0;font-size:13px;line-height:1.65;color:#efd594;font-style:italic}
+.album-item .album-caption{padding:0 12px;margin:0 0 10px;font-size:12px}
+.album-viewer-meta{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+.album-viewer-meta .album-caption{margin:0;font-size:12px}
+@media(max-width:700px){.npc-portrait-frame{width:62px;height:62px}.walk-radio-head{flex-direction:column}.walk-radio-thumb{width:100%;height:auto;aspect-ratio:3/2}.walk-episode-row{flex-direction:column}.walk-episode-play{width:100%}}

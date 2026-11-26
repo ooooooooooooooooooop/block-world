@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {resolveBuildingDimensions,buildingIdentity} from './building-dimensions.mjs';
+import {resolveBuildingDimensions,buildingIdentity,positiveMetres} from './building-dimensions.mjs';
 import {sourceFacadeWalls,planFacadeWalls,wallRunAlong,wallAlong} from './facade-wall-plan.mjs';
 import {BUILDING_ASSETS,FACADE_ATLAS,resolveBuildingAsset,facadeLayout} from './building-assets.mjs';
 import {resolveBuildingRoof,roofHeightAt,partitionRoofTriangle,roofEdgeBreaks,BUILDING_SURFACE as SURFACE} from './building-roofs.mjs';
@@ -293,10 +293,21 @@ function applyAssetFacade(geometry,{rings,dimensions,asset,rules}){
   return {...layout,appearanceVersion:appearance.version,appearanceBands:appearance.bands,wallLayoutVersion:2,wallLayouts:edges.map(e=>({a:e.a,b:e.b,length:e.length,role:e.role,ringIndex:e.ringIndex,
     runId:e.runId,runLength:e.runLength,runClosed:e.runClosed,runOffset:e.runOffset,runDirection:e.runDirection,hardStart:e.hardStart,hardEnd:e.hardEnd,...e.bays}))};
 }
-function useFacadeAtlas(material,{layers,palette}){
-  const {columns,rows,tileSize,padding,innerSize}=FACADE_ATLAS;
+export const FACADE_NIGHT_GLOW_BY_TIME=Object.freeze({day:0.0,sunset:0.35,night:1.0});
+export function resolveFacadeHeightBand(heightMeters){
+  if(!Number.isFinite(heightMeters)||heightMeters<=0)return null;
+  if(heightMeters<15)return 'low';
+  if(heightMeters<40)return 'mid';
+  return 'high';
+}
+export function useFacadeAtlas(material,{layers,palette,rows=FACADE_ATLAS.rows,emissiveMap=null,nightGlow=0.0}){
+  const {columns,tileSize,padding,innerSize}=FACADE_ATLAS,cityAtlasRows={value:rows};
+  const cityEmissiveMap={value:emissiveMap??null};
+  const cityNightGlow={value:Number.isFinite(nightGlow)?Math.max(0,Math.min(1,nightGlow)):0.0};
+  const hasEmissiveMap=Boolean(cityEmissiveMap.value);
   material.onBeforeCompile=shader=>{
-    shader.uniforms??={};shader.uniforms.cityRoleLayers={value:layers};shader.uniforms.cityRolePalette=palette.uniform;
+    shader.uniforms??={};shader.uniforms.cityRoleLayers={value:layers};shader.uniforms.cityRolePalette=palette.uniform;shader.uniforms.cityAtlasRows=cityAtlasRows;
+    shader.uniforms.cityEmissiveMap=cityEmissiveMap;shader.uniforms.cityNightGlow=cityNightGlow;
     const varyings='varying vec3 vCityWall; varying vec3 vCityGlass; varying vec3 vCityFrame; varying vec3 vCityRoof; varying float vCityPalette;\n';
     shader.vertexShader='attribute float facadeTile; attribute float facadeBays; attribute float facadePalette; attribute float surfaceRole; varying float vFacadeTile; varying float vFacadeBays; uniform sampler2D cityRolePalette;\n'+varyings+shader.vertexShader;
     shader.vertexShader=shader.vertexShader.replace('#include <uv_vertex>',`#include <uv_vertex>
@@ -313,7 +324,8 @@ function useFacadeAtlas(material,{layers,palette}){
         vCityFrame = texelFetch(cityRolePalette, ivec2(cityPaletteX + 2, cityPaletteY), 0).rgb;
         vCityRoof = texelFetch(cityRolePalette, ivec2(cityPaletteX + 3, cityPaletteY), 0).rgb;
       }`);
-    shader.fragmentShader='varying float vFacadeTile; varying float vFacadeBays; uniform highp sampler2DArray cityRoleLayers;\n'+varyings+shader.fragmentShader;
+    const emissiveHeader=hasEmissiveMap?'uniform sampler2D cityEmissiveMap; uniform float cityNightGlow;\n':'uniform float cityNightGlow;\n';
+    shader.fragmentShader='varying float vFacadeTile; varying float vFacadeBays; uniform highp sampler2DArray cityRoleLayers; uniform float cityAtlasRows;\n'+emissiveHeader+varyings+shader.fragmentShader;
     const sample=layer=>`textureGrad(cityRoleLayers, vec3(cityFacadeUv, ${layer}.0), cityFacadeDx, cityFacadeDy)`;
     const roleSample=`(${sample(0)} * vec4(vCityWall, 1.0) + ${sample(1)} * vec4(vCityGlass, 1.0) + ${sample(2)} * vec4(vCityFrame, 1.0) + ${sample(3)} * vec4(vCityRoof, 1.0))`;
     const mapChunk=THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )','cityFacadeColour');
@@ -321,35 +333,83 @@ function useFacadeAtlas(material,{layers,palette}){
       vec2 cityTile = vec2(mod(floor(vFacadeTile + 0.5), ${columns}.0), floor((vFacadeTile + 0.5) / ${columns}.0));
       vec2 cityRepeatUv = fract(vMapUv);
       if (vFacadeBays >= 0.0 && (vMapUv.x < 0.0 || vMapUv.x > vFacadeBays)) cityRepeatUv.x = 0.0;
-      vec2 cityFacadeUv = (cityTile * ${tileSize}.0 + vec2(${padding}.0) + cityRepeatUv * ${innerSize}.0) / vec2(${columns*tileSize}.0, ${rows*tileSize}.0);
-      vec2 cityFacadeDx = dFdx(vMapUv) * vec2(${innerSize/(columns*tileSize)},${innerSize/(rows*tileSize)});
-      vec2 cityFacadeDy = dFdy(vMapUv) * vec2(${innerSize/(columns*tileSize)},${innerSize/(rows*tileSize)});
+      vec2 cityFacadeUv = (cityTile * ${tileSize}.0 + vec2(${padding}.0) + cityRepeatUv * ${innerSize}.0) / vec2(${columns*tileSize}.0, cityAtlasRows * ${tileSize}.0);
+      vec2 cityFacadeDx = dFdx(vMapUv) * vec2(${innerSize/(columns*tileSize)},${innerSize}.0 / (cityAtlasRows * ${tileSize}.0));
+      vec2 cityFacadeDy = dFdy(vMapUv) * vec2(${innerSize/(columns*tileSize)},${innerSize}.0 / (cityAtlasRows * ${tileSize}.0));
       vec4 cityFacadeColour;
       if (vCityPalette < 0.5) cityFacadeColour = textureGrad(map, cityFacadeUv, cityFacadeDx, cityFacadeDy);
       else cityFacadeColour = ${roleSample};
       ${mapChunk}`);
+    if(hasEmissiveMap){
+      shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+      if (cityNightGlow > 0.0) {
+        totalEmissiveRadiance += textureGrad(cityEmissiveMap, cityFacadeUv, cityFacadeDx, cityFacadeDy).rgb * cityNightGlow;
+      }`);
+    }
   };
-  material.customProgramCacheKey=()=>`city-facade-atlas-${BUILDING_ASSETS.version}-wall-plan-2-material-roles-${BUILDING_MATERIAL_VERSION}`;
-  material.userData.cityFacadeAtlas=true;
+  material.customProgramCacheKey=()=>`city-facade-atlas-${BUILDING_ASSETS.version}-wall-plan-2-material-roles-${BUILDING_MATERIAL_VERSION}-emissive-${hasEmissiveMap?1:0}`;
+  material.userData.cityFacadeAtlas=true;material.userData.cityAtlasRows=cityAtlasRows;
+  material.userData.cityNightGlow=cityNightGlow;material.userData.cityEmissiveMap=cityEmissiveMap;
   return material;
 }
-export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_ASSETS,createMaterial=createCityMaterial,materialDefaults}={}) {
+export function selectFacadeProfile(building,asset,facadeVariants,dimensions=null){
+  const rawCandidates=facadeVariants?.[asset.family];
+  if(!Array.isArray(rawCandidates)||rawCandidates.length===0)return asset.profile.index;
+  const candidates=rawCandidates
+    .map(entry=>typeof entry==='number'
+      ?{profileIndex:entry,heightBand:null}
+      :entry&&typeof entry==='object'&&Number.isInteger(entry.profileIndex)
+        ?{profileIndex:entry.profileIndex,heightBand:typeof entry.heightBand==='string'?entry.heightBand:null}
+        :null)
+    .filter(Boolean);
+  if(!candidates.length)return asset.profile.index;
+  const rawHeight=dimensions?.heightMeters
+    ??building?.heightMeters
+    ??building?.height
+    ??building?.sourceHeightMeters
+    ??asset?.height
+    ??positiveMetres(building?.tags?.height??building?.assetSource?.tags?.height);
+  const height=typeof rawHeight==='number'?rawHeight:positiveMetres(rawHeight);
+  const band=resolveFacadeHeightBand(height);
+  let pool=candidates;
+  if(band){
+    const matched=candidates.filter(profile=>profile.heightBand===band||profile.heightBand==='any');
+    if(matched.length>0)pool=matched;
+  }
+  if(pool.length===1)return pool[0].profileIndex;
+  const key=String(asset.sourceKey??building?.id??buildingIdentity(building));let hash=2166136261;
+  for(let i=0;i<key.length;i++)hash=Math.imul(hash^key.charCodeAt(i),16777619);
+  return pool[(hash>>>0)%pool.length].profileIndex;
+}
+export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_ASSETS,createMaterial=createCityMaterial,materialDefaults,facadeVariants=null,facadeRows=FACADE_ATLAS.rows,facadeReferences=null,facadeEmissive}={}) {
   const palette=createBuildingMaterialPalette();
-  const material=useFacadeAtlas(createMaterial(0xffffff,{map:surfaces.texture('buildingAtlas'),vertexColors:true}),{layers:surfaces.texture('buildingRoles'),palette});
+  if(facadeReferences)palette.recomputeReferences(facadeReferences);
+  const emissiveMap=facadeEmissive!==undefined?facadeEmissive:(surfaces.getFacadeMeta?.()?.emissiveAtlas??null);
+  const material=useFacadeAtlas(createMaterial(0xffffff,{map:surfaces.texture('buildingAtlas'),vertexColors:true}),{layers:surfaces.texture('buildingRoles'),palette,rows:facadeRows,emissiveMap});
+  const cityAtlasRows=material.userData.cityAtlasRows,cityNightGlow=material.userData.cityNightGlow;
   material.userData.worldShared=true;
+  const setNightGlow=intensity=>{
+    if(!Number.isFinite(intensity))throw new RangeError('Facade night glow must be finite');
+    cityNightGlow.value=Math.max(0,Math.min(1,intensity));
+  };
+  const setTime=mode=>{
+    if(!Object.hasOwn(FACADE_NIGHT_GLOW_BY_TIME,mode))return;
+    cityNightGlow.value=FACADE_NIGHT_GLOW_BY_TIME[mode];
+  };
   return {
     create(building,geometry,y,entry,dimensions=resolveBuildingDimensions(building),{sampleGround,exteriorPlan=null}={}) {
       addBuildingFoundation(geometry,{building,entry,dimensions,baseElevation:y,sampleGround});
       const exteriorComposition=clipBuildingExterior(geometry,{plan:exteriorPlan,entry,baseElevation:y});
       const footprint=building.facadeFootprint??building.sourceFootprint??building,rings=[footprint.polygon,...(footprint.holes??[])].map(r=>r.map(([x,z])=>[x-entry.originX,z-entry.originZ]));
-      const asset=resolveBuildingAsset(building,catalog);
+      const baseAsset=resolveBuildingAsset(building,catalog),profileIndex=selectFacadeProfile(building,baseAsset,facadeVariants,dimensions);
+      const asset=profileIndex===baseAsset.profile.index?baseAsset:{...baseAsset,profile:{...baseAsset.profile,index:profileIndex}};
       const roof=geometry.userData.roofProfile,wallDimensions=roof?.status==='pitched'?{...dimensions,
         bodyHeightMeters:roof.eavesMeters-(dimensions.minHeightMeters??0),
         facadeBodyHeightMeters:roof.eavesMeters-(dimensions.facadeMinHeightMeters??dimensions.minHeightMeters??0)}:dimensions;
       const layout=asset.sourceType?applyAssetFacade(geometry,{rings,dimensions:wallDimensions,asset,rules}):applyFacadeUV(geometry,{rings,dimensions:wallDimensions,rules});
-      if(!geometry.attributes.facadeTile){const tile=new Float32Array(geometry.attributes.position.count);for(let i=0;i<tile.length;i++)tile[i]=Math.abs(geometry.attributes.normal.getY(i))>.5?2:1;geometry.setAttribute('facadeTile',new THREE.BufferAttribute(tile,1));}
+      if(!geometry.attributes.facadeTile){const tile=new Float32Array(geometry.attributes.position.count);for(let i=0;i<tile.length;i++)tile[i]=asset.profile.index*3+(Math.abs(geometry.attributes.normal.getY(i))>.5?2:1);geometry.setAttribute('facadeTile',new THREE.BufferAttribute(tile,1));}
       if(!geometry.attributes.facadeBays)geometry.setAttribute('facadeBays',new THREE.BufferAttribute(new Float32Array(geometry.attributes.position.count).fill(-1),1));
-      const materialRoles=resolveBuildingMaterials(building,{defaults:materialDefaults}),paletteIndex=palette.register(materialRoles,asset.family);
+      const materialRoles=resolveBuildingMaterials(building,{defaults:materialDefaults}),paletteIndex=palette.register(materialRoles,asset.family,asset.profile.index);
       geometry.setAttribute('facadePalette',new THREE.Uint16BufferAttribute(new Uint16Array(geometry.attributes.position.count).fill(paletteIndex),1));
       const mesh=new THREE.Mesh(geometry,material);mesh.position.y=y;mesh.castShadow=mesh.receiveShadow=true;
       mesh.userData.building={id:buildingIdentity(building),chunkKey:entry.key??null,sourceKey:asset.sourceKey,family:asset.family,sourceType:asset.sourceType,
@@ -369,6 +429,10 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
       return mesh;
     },
     evidence:()=>palette.evidence(),
+    refreshReferences(refs){palette.recomputeReferences(refs);},
+    setAtlasRows(rows){if(!Number.isFinite(rows)||rows<=0)throw new RangeError('Facade atlas rows must be positive');cityAtlasRows.value=rows;},
+    setNightGlow,
+    setTime,
     dispose(){material.dispose();palette.dispose();}
   };
 }

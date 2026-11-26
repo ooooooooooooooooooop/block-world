@@ -77,6 +77,21 @@ export function coverArrayTexture(surfacePixels,anisotropy=1){
  return t;
 }
 
+/** Repaint an existing cover array after external surfaces have loaded. */
+export function refreshCoverArrayTexture(arrayTexture,getPixels){
+ const looks=COVER_LAYERS.map(name=>COVER_LOOKS[name]),sources=looks.map(l=>getPixels(l.texture));
+ const size=Math.max(...sources.map(s=>s.size)),repeat=sources.find(s=>s.size===size).repeatMetres;
+ if(arrayTexture.image.width!==size||arrayTexture.image.height!==size||arrayTexture.image.depth!==looks.length)throw new RangeError('Cover array dimensions do not match cover looks');
+ const data=arrayTexture.image.data;
+ sources.forEach((p,i)=>{
+  const k=size/p.size;if(!Number.isInteger(k)||Math.abs(p.repeatMetres*k-repeat)>1e-9)throw new RangeError('Cover textures must share texel density: '+looks[i].texture);
+  const table=srgbTintLUT(looks[i].tint);
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){const o=((y%p.size)*p.size+(x%p.size))*4,d=((i*size+y)*size+x)*4;for(let c=0;c<3;c++)data[d+c]=table[c][p.data[o+c]];data[d+3]=255;}
+ });
+ arrayTexture.userData.repeatMetres=repeat;arrayTexture.needsUpdate=true;
+ return arrayTexture;
+}
+
 // Per-chunk Lambert ground: object-space XZ is chunk-local metres (ground
 // meshes sit at the chunk origin), so merged or clipped geometry needs no
 // extra attributes. World metres keep texture continuity across chunks.

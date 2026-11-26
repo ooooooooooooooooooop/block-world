@@ -1,0 +1,4304 @@
+{
+  "schemaVersion": 1,
+  "contentScope": "expressive-dialogue-only",
+  "promptVersion": "v1",
+  "updatedAt": "2026-11-25T01:35:37.185Z",
+  "byBucket": {
+    "juzizhou:citizen:day": {
+      "bucketKey": "juzizhou:citizen:day",
+      "zoneId": "juzizhou",
+      "zoneLabel": "橘子洲",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "juzizhou:citizen:day:01",
+          "greeting": "出来散步啊？今天橘子洲上日头蛮好，就是看江看久了有点晃眼，你看我，眼睛都眯起来了。",
+          "followUp": "水面本来是灰青的，风一起就亮得发白，跟刚才看的又不一样。",
+          "directionLead": "慢慢走，低头看看脚边的光影也好。",
+          "mood": "晴亮"
+        },
+        {
+          "id": "juzizhou:citizen:day:02",
+          "greeting": "你这顶帽子戴得稳当些，洲上白天晒，不戴又不行，戴松了碰上江风还得拿手扶。",
+          "followUp": "怪有意思的，树叶还听不出响，人脸上倒先觉得凉快了。",
+          "directionLead": "放慢点步子，吹吹江风再接着走。",
+          "mood": "清爽"
+        },
+        {
+          "id": "juzizhou:citizen:day:03",
+          "greeting": "刚才听见有人问吃饭没有，我差点就应了，人家是在喊熟人。洲上白天散步，耳边总有些家常话。",
+          "followUp": "有时隔得远，话没听清，光听那个腔调也晓得不是在催人。",
+          "directionLead": "散步不必赶趟，听听周围的动静。",
+          "mood": "亲切"
+        },
+        {
+          "id": "juzizhou:citizen:day:04",
+          "greeting": "出来走走还看手机呢？我也是，出门前还说到橘子洲上松快一下，一响又掏出来了。",
+          "followUp": "其实也没什么要紧事，白白低着头，连江上什么天色都没看清。",
+          "directionLead": "且把手机收一收，找个开阔处看看。",
+          "mood": "松快"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.095Z"
+      }
+    },
+    "juzizhou:citizen:night": {
+      "bucketKey": "juzizhou:citizen:night",
+      "zoneId": "juzizhou",
+      "zoneLabel": "橘子洲",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "juzizhou:citizen:night:01",
+          "greeting": "你也出来消消食？屋里还觉得有点闷，夜里到橘子洲走几步，江风把袖口吹得一动一动的。",
+          "followUp": "要是有人喊我走快点，我还不乐意，吃饱了出来又不是赶场。",
+          "directionLead": "拣个自己舒服的步子，慢慢走就是。",
+          "mood": "松快"
+        },
+        {
+          "id": "juzizhou:citizen:night:02",
+          "greeting": "刚才你是不是也在看江面？岸上的灯看着没动，落到水里就抖抖索索，亮一截，暗一截。",
+          "followUp": "拿手机一拍，偏偏就剩几个亮点，看不出刚才那个样子了。",
+          "directionLead": "找个看着开阔的地方，看看水光。",
+          "mood": "微亮"
+        },
+        {
+          "id": "juzizhou:citizen:night:03",
+          "greeting": "听见那句“恰饭没”了吧？天黑了认不清人，光听这个口气，就晓得是熟人在打招呼。",
+          "followUp": "有意思的是，问的人没停脚，答的人也没停脚，这一声亲热倒是到了。",
+          "directionLead": "散步不急着搭话，听听身边的声音。",
+          "mood": "亲切"
+        },
+        {
+          "id": "juzizhou:citizen:night:04",
+          "greeting": "你这件外套搭在手上倒正好。长沙这天气，出门时嫌它累赘，夜里在洲上歇一下又想披起来。",
+          "followUp": "走着走着身上热，自己都没觉得有风，停下来才发现胳膊有点凉。",
+          "directionLead": "想歇就歇一歇，觉得凉了再走走。",
+          "mood": "清凉"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.098Z"
+      }
+    },
+    "juzizhou:citizen:sunset": {
+      "bucketKey": "juzizhou:citizen:sunset",
+      "zoneId": "juzizhou",
+      "zoneLabel": "橘子洲",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "juzizhou:citizen:sunset:01",
+          "greeting": "你也出来透口气？橘子洲这会儿吹的风还带点热，好在太阳没白天那么晒了，走着蛮舒服。",
+          "followUp": "看你把袖口也松开了。散步就这点好，走热了不赶路，站着吹吹风也算。",
+          "directionLead": "慢慢走，哪一阵风吹得舒服就歇歇。",
+          "mood": "松快"
+        },
+        {
+          "id": "juzizhou:citizen:sunset:02",
+          "greeting": "你说江面那片光算什么颜色？刚才看还像个咸蛋黄，低头擦了下眼镜，再看就淡了。",
+          "followUp": "水一动，亮的地方也跟着挪。你要我回去形容，我还真只想得起那个咸蛋黄。",
+          "directionLead": "找处不晃眼的地方，看看水色怎么变。",
+          "mood": "晚照"
+        },
+        {
+          "id": "juzizhou:citizen:sunset:03",
+          "greeting": "吃饭了没？你莫笑，刚才散步听人家一路商量夜饭吃什么，听得我见了人也是这句开头。",
+          "followUp": "一个说随便，一个报菜名，报一样否一样。江风把后半截话吹散了，怪想听完的。",
+          "directionLead": "放慢点脚步，听听傍晚的人声。",
+          "mood": "闲趣"
+        },
+        {
+          "id": "juzizhou:citizen:sunset:04",
+          "greeting": "你看脚下，咱俩的影子刚好挨着，看着像熟人并排在走，其实话都还没搭上一句。",
+          "followUp": "这下算是搭上话了。等太阳再落一点，最先跟你打招呼的那个倒看不清了。",
+          "directionLead": "随意走走，留意脚边的影子就好。",
+          "mood": "亲切"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.097Z"
+      }
+    },
+    "juzizhou:local-elder:day": {
+      "bucketKey": "juzizhou:local-elder:day",
+      "zoneId": "juzizhou",
+      "zoneLabel": "橘子洲",
+      "role": "本地老口子",
+      "roleKey": "local-elder",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "juzizhou:local-elder:day:01",
+          "greeting": "帽子戴得蛮好，橘子洲上太阳一晒，江风吹得人舒服，倒容易忘记自己还在太阳底下。",
+          "followUp": "脸上不觉得，摸摸袖子就晓得了，朝着太阳那一边是热的。",
+          "directionLead": "碰上树影就歇歇脚，吹一会儿风。",
+          "mood": "暖洋洋"
+        },
+        {
+          "id": "juzizhou:local-elder:day:02",
+          "greeting": "你也眯着眼睛看水？白天这江面亮起来，莫说你，我看久了，回过头看人都是个黑影子。",
+          "followUp": "我倒喜欢看水上不晃眼的那一块，起点细纹都看得清白。",
+          "directionLead": "拣个眼睛舒服的地方，慢慢看水纹。",
+          "mood": "水光清亮"
+        },
+        {
+          "id": "juzizhou:local-elder:day:03",
+          "greeting": "听见没有，刚才还以为有人喊我，细听是人家在问吃饭没有，这句长沙话隔老远都认得出。",
+          "followUp": "问的人不停脚，答的人也不用停，碰个面有句话就蛮亲热。",
+          "directionLead": "脚步放慢些，听听江风里的人声。",
+          "mood": "亲切"
+        },
+        {
+          "id": "juzizhou:local-elder:day:04",
+          "greeting": "你看那片叶子，影子在地上晃得好忙，抬头找是哪一片，嘿，满树都在动。",
+          "followUp": "在洲上散步有这点好，不一定非要看江，低头也有点看头。",
+          "directionLead": "慢慢走，看日头怎样漏过叶子。",
+          "mood": "闲趣"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.108Z"
+      }
+    },
+    "juzizhou:local-elder:night": {
+      "bucketKey": "juzizhou:local-elder:night",
+      "zoneId": "juzizhou",
+      "zoneLabel": "橘子洲",
+      "role": "本地老口子",
+      "roleKey": "local-elder",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "juzizhou:local-elder:night:01",
+          "greeting": "你也没急着回去？白天在屋里总惦记这个那个，夜里到橘子洲走走，脑壳里倒清静些。",
+          "followUp": "真要我说出来是些什么事，又没得一桩非要今晚操心的。",
+          "directionLead": "不赶着看什么，就放慢脚步散散心。",
+          "mood": "松泛"
+        },
+        {
+          "id": "juzizhou:local-elder:night:02",
+          "greeting": "你看江面上那点亮，本来是一长条，水轻轻一动就碎了。夜里看湘江，我蛮爱看这个。",
+          "followUp": "刚想喊你看的是另一条，话还没出口，它就跟旁边那片亮混到一块去了。",
+          "directionLead": "找个看得舒坦的地方，看看水光。",
+          "mood": "出神"
+        },
+        {
+          "id": "juzizhou:local-elder:night:03",
+          "greeting": "刚才还嫌袖子长，卷起来舒服些，江风一过，又想放下来了。洲上夜里就是这点子风讨人喜欢。",
+          "followUp": "也不用把袖口扣紧，松松地搭在手背上，凉热都恰好。",
+          "directionLead": "步子放匀些，吹吹风再接着逛。",
+          "mood": "清爽"
+        },
+        {
+          "id": "juzizhou:local-elder:night:04",
+          "greeting": "听见有人问吃了饭没有？这句话我听得亲切。晚饭都落肚了，碰到熟人还是要这么问一声。",
+          "followUp": "答一句吃过了，人都走开了，还记起回头问一句，你呢？这才算招呼打全了。",
+          "directionLead": "慢慢走，听听夜风里那几句闲谈。",
+          "mood": "亲热"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.110Z"
+      }
+    },
+    "juzizhou:local-elder:sunset": {
+      "bucketKey": "juzizhou:local-elder:sunset",
+      "zoneId": "juzizhou",
+      "zoneLabel": "橘子洲",
+      "role": "本地老口子",
+      "roleKey": "local-elder",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "juzizhou:local-elder:sunset:01",
+          "greeting": "吃饭没？这阵在橘子洲散步，闻不到哪个屋里的菜香，看见天上这点红，倒叫我想起红苋菜来了。",
+          "followUp": "就是苋菜汤泡饭的那个颜色，你这么眯起眼一看，是不是有点像？",
+          "directionLead": "慢慢走，留意天色是怎么淡下来的。",
+          "mood": "家常"
+        },
+        {
+          "id": "juzizhou:local-elder:sunset:02",
+          "greeting": "你要照相？那我让一让。橘子洲这阵晚光好，人脸照得暖暖的，倒不一定非要照江水。",
+          "followUp": "两个人一边讲闲话一边照，比喊人家抬起下巴摆样子，要自在些。",
+          "directionLead": "散步不急着拍，也看看光落在哪里。",
+          "mood": "温和"
+        },
+        {
+          "id": "juzizhou:local-elder:sunset:03",
+          "greeting": "莫笑我还提件褂子，橘子洲上看落日，脸上晒得热，露出来的胳膊先晓得江风是凉是热。",
+          "followUp": "穿在身上嫌热，留在屋里又惦记，还是搭在手上省心。",
+          "directionLead": "照自己的步子散散步，舒服就好。",
+          "mood": "安适"
+        },
+        {
+          "id": "juzizhou:local-elder:sunset:04",
+          "greeting": "你看脚底下，你的影子跟我的影子挨到一块去了。橘子洲的太阳还没落，我俩倒先成了散步的伴。",
+          "followUp": "你步子大，我步子细，不用特意等我，碰到一起讲句话就蛮好。",
+          "directionLead": "走得闲些，偶尔低头看看影子。",
+          "mood": "亲切"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.109Z"
+      }
+    },
+    "juzizhou:photographer:day": {
+      "bucketKey": "juzizhou:photographer:day",
+      "zoneId": "juzizhou",
+      "zoneLabel": "橘子洲",
+      "role": "摄影爱好者",
+      "roleKey": "photographer",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "juzizhou:photographer:day:01",
+          "greeting": "你也在看江面？橘子洲这阵太阳蛮亮，肉眼看水是一闪一闪的，拍出来倒容易白成一片。",
+          "followUp": "我喜欢等水纹散一点再拍，亮的地方中间有点暗色，看着不晃眼。",
+          "directionLead": "找个开阔处，看看水光怎么变。",
+          "mood": "明晃晃"
+        },
+        {
+          "id": "juzizhou:photographer:day:02",
+          "greeting": "不急，要过就过，我没等人走空。大白天来洲上散步的人，放在江景里头也好看。",
+          "followUp": "人从画面边上过，衣摆被风带起来一点，不露脸也看得出是在江边。",
+          "directionLead": "照平常的步子走，松快一点就好。",
+          "mood": "自在"
+        },
+        {
+          "id": "juzizhou:photographer:day:03",
+          "greeting": "有意思，我本来想拍树叶，低头擦镜头，才看到脚边的影子。洲上白天这点日头没白晒。",
+          "followUp": "叶子挤在一处，抬头倒看不清，地上漏光的地方像是谁拿手拨开了。",
+          "directionLead": "慢慢走，顺带留意脚边的树影。",
+          "mood": "斑驳"
+        },
+        {
+          "id": "juzizhou:photographer:day:04",
+          "greeting": "先不拍了，我把相机收一下。白天在橘子洲，光顾着看框框里头，旁边有人喊伢子都没听见。",
+          "followUp": "光看照片，只晓得那天太阳好，记得一声笑，才想得起当时的热闹。",
+          "directionLead": "歇歇眼睛，听听散步的人说话。",
+          "mood": "闲适"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.111Z"
+      }
+    },
+    "juzizhou:photographer:night": {
+      "bucketKey": "juzizhou:photographer:night",
+      "zoneId": "juzizhou",
+      "zoneLabel": "橘子洲",
+      "role": "摄影爱好者",
+      "roleKey": "photographer",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "juzizhou:photographer:night:01",
+          "greeting": "你看洲上这片水，眼睛看是一点一点的亮，相机里倒拖成了一片，像刚拿手抹过。",
+          "followUp": "江风没歇，水纹就没个定样。我不改设置，连着拍都不重样。",
+          "directionLead": "慢慢走，看水上的亮光怎么散开。",
+          "mood": "波光轻晃"
+        },
+        {
+          "id": "juzizhou:photographer:night:02",
+          "greeting": "劳驾，莫以为我在等你让开。夜里拍橘子洲，画面里有个散步的人，我还蛮喜欢。",
+          "followUp": "脸不一定要看得清，光看手在身边慢悠悠地摆，就晓得不是在赶路。",
+          "directionLead": "照自己的步子散步，不消特意停。",
+          "mood": "闲适"
+        },
+        {
+          "id": "juzizhou:photographer:night:03",
+          "greeting": "刚瞄一眼相机屏幕，再抬头看江面，黑漆漆的，还以为橘子洲的天一下暗了好多。",
+          "followUp": "是我把屏幕调得太亮。收起来歇一下，天和水之间那条线又看得出了。",
+          "directionLead": "找个开阔处歇歇眼，看看夜色。",
+          "mood": "静黑"
+        },
+        {
+          "id": "juzizhou:photographer:night:04",
+          "greeting": "听见刚才那声笑没有？我顾着拍江景，耳朵倒没闲着。这张要是拿回去看，就少了点东西。",
+          "followUp": "相片里只看得见一片安静，你在洲上站着听，明明还热闹得很。",
+          "directionLead": "散步时不忙着看，听听周围的动静。",
+          "mood": "人声细碎"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.114Z"
+      }
+    },
+    "juzizhou:photographer:sunset": {
+      "bucketKey": "juzizhou:photographer:sunset",
+      "zoneId": "juzizhou",
+      "zoneLabel": "橘子洲",
+      "role": "摄影爱好者",
+      "roleKey": "photographer",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "juzizhou:photographer:sunset:01",
+          "greeting": "你看，橘子洲这会儿有意思，天上那点红还不大起眼，落到湘江里，倒叫水纹抖得蛮亮。",
+          "followUp": "我刚才光顾着拍天，低头一看，水里那点颜色已经跟刚才不一样了。",
+          "directionLead": "慢慢走，隔一阵再看看水面的颜色。",
+          "mood": "波光轻晃"
+        },
+        {
+          "id": "juzizhou:photographer:sunset:02",
+          "greeting": "莫急着收头发，江风一吹，几根碎发给斜阳照得发亮，比梳得齐齐整整还好看些。",
+          "followUp": "要我说，散步照就照散步的样子，不用特意站直了望镜头。",
+          "directionLead": "照平常的步子走，吹吹江风就好。",
+          "mood": "自在"
+        },
+        {
+          "id": "juzizhou:photographer:sunset:03",
+          "greeting": "你也在等前面的人走开？我倒想等个人经过，单拍一片晚霞，看不出洲上散步的味道。",
+          "followUp": "也不用拍清楚是谁，画面边上留个小小的背影，就晓得这江面有多宽了。",
+          "directionLead": "找个开阔处，看看暮色里的人影。",
+          "mood": "闲散"
+        },
+        {
+          "id": "juzizhou:photographer:sunset:04",
+          "greeting": "你眼里这片晚霞是红的还是橙的？我盯着相机看久了，抬头一对，还是肉眼看的淡些、舒服些。",
+          "followUp": "有时候把颜色调浓了，当时觉得好看，回头又嫌不像刚才的湘江。",
+          "directionLead": "先不忙看屏幕，散散步，看看天。",
+          "mood": "淡暖"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.113Z"
+      }
+    },
+    "juzizhou:traveler:day": {
+      "bucketKey": "juzizhou:traveler:day",
+      "zoneId": "juzizhou",
+      "zoneLabel": "橘子洲",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "juzizhou:traveler:day:01",
+          "greeting": "你也在橘子洲晒太阳？我这趟出门衣裳穿得有点厚，刚把袖子挽起来，吹点江风倒正好。",
+          "followUp": "走热了还嫌衣裳多，歇下来风一吹，又觉得带件外套不算白带。",
+          "directionLead": "不赶路的话，慢慢走着吹点风就好。",
+          "mood": "舒坦"
+        },
+        {
+          "id": "juzizhou:traveler:day:02",
+          "greeting": "劳驾，帮我瞧一眼，这张是不是拍歪了？橘子洲这会儿水面亮晃晃的，我看手机都得眯着眼。",
+          "followUp": "相片里倒是没歪，就是少了水光一闪一闪的那个味道。",
+          "directionLead": "先把手机收一收，看看江面上的光。",
+          "mood": "明晃晃"
+        },
+        {
+          "id": "juzizhou:traveler:day:03",
+          "greeting": "你听清刚才那句长沙话没有？我来橘子洲散步，一路上听人扯谈，越是说得亲热我越跟不上。",
+          "followUp": "别的没听懂，末了那声问人家吃饭没有，倒跟我家乡的口气差不多。",
+          "directionLead": "脚步放轻些，听听风里的人声。",
+          "mood": "亲切"
+        },
+        {
+          "id": "juzizhou:traveler:day:04",
+          "greeting": "你带的包看着蛮轻巧。我白天出来逛橘子洲，生怕这个那个要用，眼下倒想跟你换个肩膀。",
+          "followUp": "真要翻包，摸来摸去也就拿瓶水，偏偏水还被我压在最底下。",
+          "directionLead": "走乏了就歇歇，挑片树影看一会儿。",
+          "mood": "闲散"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.099Z"
+      }
+    },
+    "juzizhou:traveler:night": {
+      "bucketKey": "juzizhou:traveler:night",
+      "zoneId": "juzizhou",
+      "zoneLabel": "橘子洲",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "juzizhou:traveler:night:01",
+          "greeting": "你也在拍夜景？橘子洲这片江面，眼睛看明明是碎碎的亮光，手机里倒成了一团。",
+          "followUp": "要我挑，还是刚才没拍的那下好看，水一动，把那点亮光拉得好长。",
+          "directionLead": "慢慢走，留意江面上忽长忽短的光。",
+          "mood": "碎光"
+        },
+        {
+          "id": "juzizhou:traveler:night:02",
+          "greeting": "要不要把外套披起来？我这样出来玩最怕手里拿东西，偏偏洲上晚风一吹，又舍不得把衣服收进包里。",
+          "followUp": "背着包的那一块还冒汗，胳膊上倒有点凉，这身衣服真不好穿。",
+          "directionLead": "不妨把步子放缓些，吹吹江风。",
+          "mood": "微凉"
+        },
+        {
+          "id": "juzizhou:traveler:night:03",
+          "greeting": "你听清刚才那句长沙话没有？我没听全，只听见一句话收了尾，旁边几个人就笑起来了。",
+          "followUp": "天黑了看不大清脸，光听那几声笑，也晓得他们是一起出来逛的。",
+          "directionLead": "散步不急着说话，听听洲上的人声。",
+          "mood": "热络"
+        },
+        {
+          "id": "juzizhou:traveler:night:04",
+          "greeting": "吃过了没？我本来还在想晚饭是不是吃多了，在橘子洲走着走着，又惦记起碗底那点辣椒。",
+          "followUp": "当时嘴上说再也不吃了，现在江风一吹，记得香，倒不记得辣。",
+          "directionLead": "吃饱了慢慢散个步，怎么自在怎么走。",
+          "mood": "余味"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.102Z"
+      }
+    },
+    "juzizhou:traveler:sunset": {
+      "bucketKey": "juzizhou:traveler:sunset",
+      "zoneId": "juzizhou",
+      "zoneLabel": "橘子洲",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "juzizhou:traveler:sunset:01",
+          "greeting": "你也在等这片云挪开？我还当今天拍不成了，刚看了一眼江面，橘子洲的晚霞倒是先落在水里了。",
+          "followUp": "水一动，那点红就散开了。刚才只顾看天，差点没瞧见。",
+          "directionLead": "慢慢走，时不时也低头看看水色。",
+          "mood": "微微出神"
+        },
+        {
+          "id": "juzizhou:traveler:sunset:02",
+          "greeting": "短袖还是薄外套，你说这会儿穿哪件好？来洲上散步，晒着还有点热，偏偏江风一吹，胳膊又凉了。",
+          "followUp": "我看还是先搭在手上，等那点太阳收干净了再穿也不迟。",
+          "directionLead": "挑个自己觉得舒服的步子，走走停停。",
+          "mood": "凉快"
+        },
+        {
+          "id": "juzizhou:traveler:sunset:03",
+          "greeting": "这个点在橘子洲走，最怕听见人家商量晚饭吃什么。天还亮着，我本来都没觉得肚子饿。",
+          "followUp": "刚才就听清一句辣椒炒肉，别的菜没听全，光这一样就够想了。",
+          "directionLead": "不急着赶路，边走边听听周围的闲话。",
+          "mood": "烟火气"
+        },
+        {
+          "id": "juzizhou:traveler:sunset:04",
+          "greeting": "我正给家里回语音，江风有点大。你说我要不要重录？说的是在橘子洲看落日，听起来全是呼呼响。",
+          "followUp": "算了，就发这条。照片他们看过不少，洲上这个风声还没听过。",
+          "directionLead": "收起手机走一会儿，听听江上的动静。",
+          "mood": "亲切"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.100Z"
+      }
+    },
+    "juzizhou:worker:day": {
+      "bucketKey": "juzizhou:worker:day",
+      "zoneId": "juzizhou",
+      "zoneLabel": "橘子洲",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "juzizhou:worker:day:01",
+          "greeting": "出来透气的吧？在附近上班，眼睛盯屏幕盯得发酸，白天出来看看橘子洲，光是看远一点就舒服。",
+          "followUp": "江上的光一晃一晃的，跟屏幕不一样，不用把每个字都看清。",
+          "directionLead": "找个开阔处歇歇眼，看看江面就好。",
+          "mood": "舒展"
+        },
+        {
+          "id": "juzizhou:worker:day:02",
+          "greeting": "你看我这步子，明明是吃过饭来洲上消食的，走着走着，又走成赶着上班那个样子了。",
+          "followUp": "倒也没人催，就是前头有人走得快，我不知不觉也跟着快起来。",
+          "directionLead": "照自己的步子走，不用赶着跟谁并排。",
+          "mood": "松快"
+        },
+        {
+          "id": "juzizhou:worker:day:03",
+          "greeting": "今天这风倒蛮会挑时候，办公室里坐着还嫌衬衫袖子长，到了江边，卷起来又想放下去。",
+          "followUp": "日头晒着手背是暖的，风一钻袖口又凉丝丝，还是不卷了。",
+          "directionLead": "慢慢散个步，留意风吹在身上的感觉。",
+          "mood": "清爽"
+        },
+        {
+          "id": "juzizhou:worker:day:04",
+          "greeting": "听见没有，刚刚有人问吃了没。我还以为是同事喊我，回头一看，人家问的是自己的熟人。",
+          "followUp": "在洲上听见这一句，跟在单位碰了面一样，嘴比脑壳快，差点就答了。",
+          "directionLead": "散步不急着讲话，听听周围的动静。",
+          "mood": "亲切"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.103Z"
+      }
+    },
+    "juzizhou:worker:night": {
+      "bucketKey": "juzizhou:worker:night",
+      "zoneId": "juzizhou",
+      "zoneLabel": "橘子洲",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "juzizhou:worker:night:01",
+          "greeting": "也是下了班来走走的？橘子洲夜里这点江风蛮舒服，白天扣得好好的袖口，这会儿只想挽起来。",
+          "followUp": "刚才还嫌衬衣贴在背上不舒服，走着走着就顾不上这回事了。",
+          "directionLead": "慢慢走一段，吹着风就不必赶步子。",
+          "mood": "松快"
+        },
+        {
+          "id": "juzizhou:worker:night:02",
+          "greeting": "你看江里那点灯光，本来还看得清颜色，水一动就散了。比盯着表格看有意思。",
+          "followUp": "白天眼睛尽看些横横竖竖的东西，这会儿看水，不用找哪一行。",
+          "directionLead": "挑个视野开阔的地方，看看水色。",
+          "mood": "闲适"
+        },
+        {
+          "id": "juzizhou:worker:night:03",
+          "greeting": "你听，刚才有人问吃饭了没，我差点应一声。橘子洲夜里散步的人，打招呼也像碰见隔壁邻居。",
+          "followUp": "办公室里问这句，多半是想喊个人一起吃，在这儿反倒像是说声你好。",
+          "directionLead": "脚步放轻些，听听四下里的说话声。",
+          "mood": "亲切"
+        },
+        {
+          "id": "juzizhou:worker:night:04",
+          "greeting": "今晚不赶事吧？我才把工牌收进包里，难怪刚才走得急，那牌子一晃一晃的，总像是要去开会。",
+          "followUp": "手机倒不用特意关，揣在兜里就好，省得看个钟又顺手去翻消息。",
+          "directionLead": "不妨照自己的步子走，不必跟着人赶。",
+          "mood": "自在"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.107Z"
+      }
+    },
+    "juzizhou:worker:sunset": {
+      "bucketKey": "juzizhou:worker:sunset",
+      "zoneId": "juzizhou",
+      "zoneLabel": "橘子洲",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "juzizhou:worker:sunset:01",
+          "greeting": "你看江面那点亮，刚才还晃眼，这会儿看着倒很柔和。下了班到橘子洲散步，我就爱看这个。",
+          "followUp": "白天对着屏幕，眼睛总盯着一小块地方，这会儿看远一点，舒服多了。",
+          "directionLead": "找个看得开阔的地方，看看水色。",
+          "mood": "柔和"
+        },
+        {
+          "id": "juzizhou:worker:sunset:02",
+          "greeting": "不赶饭的话，就在洲上多走一会儿。肚子本来还没动静，一听旁人商量晚饭吃什么，倒先饿了。",
+          "followUp": "听来听去，还是那句回去煮碗粉最合意，下班了不想弄得太麻烦。",
+          "directionLead": "照自己的步子慢慢走，不必赶。",
+          "mood": "家常"
+        },
+        {
+          "id": "juzizhou:worker:sunset:03",
+          "greeting": "你袖子要不要放下来？出来时还嫌热，到洲上让江风一吹，刚才挽起来的袖口又用得着了。",
+          "followUp": "太阳还没落尽，手背上晒着是暖的，光看天色还真猜不出这点凉意。",
+          "directionLead": "走得松快些，顺便感受一下晚风。",
+          "mood": "微凉"
+        },
+        {
+          "id": "juzizhou:worker:sunset:04",
+          "greeting": "你也是出来松口气的吧？我看都到江边了，还有人举着手机交代事情，脚底下倒是越走越慢。",
+          "followUp": "最有意思是电话一收，刚才还皱着眉的人，抬头就跟同伴说今天的云好看。",
+          "directionLead": "不妨歇歇脚，抬头看看暮色里的云。",
+          "mood": "松快"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.105Z"
+      }
+    },
+    "old-street:citizen:day": {
+      "bucketKey": "old-street:citizen:day",
+      "zoneId": "old-street",
+      "zoneLabel": "老街旧城",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "old-street:citizen:day:01",
+          "greeting": "你也拣阴凉走啊？白天逛老街蛮好认伴的，不用商量，走着走着都踩到同一块树影里去了。",
+          "followUp": "最有意思的是，刚才还各走各的，一歇脚倒像是约好了一起出来的。",
+          "directionLead": "慢慢走，留意脚边的树影怎么晃。",
+          "mood": "清闲"
+        },
+        {
+          "id": "old-street:citizen:day:02",
+          "greeting": "吃了饭没有？这话在老街上蛮管用，问的人不一定关心你吃的什么，就是见了面想搭句话。",
+          "followUp": "你要真讲起中午吃的菜，那就有得聊了，光是辣椒怎么炒，各人都有各人的讲究。",
+          "directionLead": "散步不赶趟，听听街上的闲谈就好。",
+          "mood": "热络"
+        },
+        {
+          "id": "old-street:citizen:day:03",
+          "greeting": "你看那袋青菜，叶子都从袋口探出来了。白天逛老街，我蛮爱看人家买菜回来手里提的些什么。",
+          "followUp": "看到一把好葱，就想起冰箱里还有两个蛋，本来出来散个步，连中饭都想好了。",
+          "directionLead": "放慢点脚步，看看街上那些鲜亮颜色。",
+          "mood": "家常"
+        },
+        {
+          "id": "old-street:citizen:day:04",
+          "greeting": "不晓得拍什么好了吧？老街大白天亮堂堂的，看着样样都清楚，手机一举起来又嫌东西太多。",
+          "followUp": "其实刚才你眯起眼看了那么久，那一眼蛮好，不见得非要拍下来。",
+          "directionLead": "把手机先收一收，随意走走看看。",
+          "mood": "自在"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.115Z"
+      }
+    },
+    "old-street:citizen:night": {
+      "bucketKey": "old-street:citizen:night",
+      "zoneId": "old-street",
+      "zoneLabel": "老街旧城",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "old-street:citizen:night:01",
+          "greeting": "也出来走走？夜里在老街碰见熟人，问一句吃了没，脚步就停了，本来也不赶什么。",
+          "followUp": "说吃了还没完，还要问一句炒的什么菜。这就有得聊了。",
+          "directionLead": "放慢点脚步，听听路上闲聊的声音。",
+          "mood": "家常"
+        },
+        {
+          "id": "old-street:citizen:night:02",
+          "greeting": "你看这地上的影子，走着走着就跟旁人的挨到一块了。夜里逛老街，蛮容易留意到这些小事。",
+          "followUp": "有时候人还隔得蛮远，光看影子，倒像是两个熟人在并排走。",
+          "directionLead": "闲闲地走，留意明暗交接的地方。",
+          "mood": "有趣"
+        },
+        {
+          "id": "old-street:citizen:night:03",
+          "greeting": "这股辣椒味你闻到没？老街上夜里散个步，最怕碰上人家炒菜，明明吃饱了又觉得饭没吃好。",
+          "followUp": "倒也不是真饿，就是嘴巴里想起那个味，还差一口白饭。",
+          "directionLead": "慢慢散个步，留心晚风里有什么气味。",
+          "mood": "嘴馋"
+        },
+        {
+          "id": "old-street:citizen:night:04",
+          "greeting": "鞋底是不是沾了颗小石子？刚才在老街上走没觉得，人声一歇，走一步就响一下。",
+          "followUp": "白天怕是走回家都听不见，今晚耳朵倒比脚底先晓得。",
+          "directionLead": "走累了就歇口气，听听四下的动静。",
+          "mood": "夜静"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.118Z"
+      }
+    },
+    "old-street:citizen:sunset": {
+      "bucketKey": "old-street:citizen:sunset",
+      "zoneId": "old-street",
+      "zoneLabel": "老街旧城",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "old-street:citizen:sunset:01",
+          "greeting": "你看地上，我俩的影子比人还走得快。到老街来散步，我就喜欢太阳快落的这阵。",
+          "followUp": "白天碰上熟人，只顾抬头打招呼，这会儿倒是先看见地上有人扬手。",
+          "directionLead": "慢慢走，留意脚边的影子怎么变。",
+          "mood": "闲趣"
+        },
+        {
+          "id": "old-street:citizen:sunset:02",
+          "greeting": "吃了饭再出来的？我还没吃，本来不觉得饿，天色一暗，老街上哪家炝个辣椒我都闻得出。",
+          "followUp": "说来也是怪，在家里闻着只嫌呛，散步时闻着，想的是添碗饭。",
+          "directionLead": "不赶着走，闻闻风里带过来的味道。",
+          "mood": "烟火气"
+        },
+        {
+          "id": "old-street:citizen:sunset:03",
+          "greeting": "刚才听见有人喊吃饭，你也回头了？老街上这句最容易听岔，天擦黑了，喊谁都像喊自家人。",
+          "followUp": "要是多喊一声小名就清楚了，没被喊的接着散步，被喊的还要应一句就来。",
+          "directionLead": "散步不妨放轻脚步，听听街上的人声。",
+          "mood": "亲切"
+        },
+        {
+          "id": "old-street:citizen:sunset:04",
+          "greeting": "你也把外套搭手上了？长沙这个天，太阳还有点余光，在老街走着有点热，停下来又舍不得脱。",
+          "followUp": "散步比赶路好就好在这里，觉得热了就歇口气，也没人催你。",
+          "directionLead": "挑个风吹着舒服的地方，站一会儿。",
+          "mood": "自在"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.117Z"
+      }
+    },
+    "old-street:local-elder:day": {
+      "bucketKey": "old-street:local-elder:day",
+      "zoneId": "old-street",
+      "zoneLabel": "老街旧城",
+      "role": "本地老口子",
+      "roleKey": "local-elder",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "old-street:local-elder:day:01",
+          "greeting": "吃了饭没有？老街上碰到人，我嘴快，先问的总是这句。看你不赶路，出来消食的吧？",
+          "followUp": "这句话你应一声就成。真要站定了讲中午吃的什么菜，那就是想多聊几句。",
+          "directionLead": "照自己的步子慢慢走，肚子也松快些。",
+          "mood": "家常"
+        },
+        {
+          "id": "old-street:local-elder:day:02",
+          "greeting": "你眯着眼睛看什么？日头一亮，老街有些灰扑扑的颜色，反倒比落雨天耐看些。",
+          "followUp": "我倒不是嫌旧，旧也有旧的好，颜色深一块浅一块，看着不打眼。",
+          "directionLead": "拣光线柔和的地方，歇歇眼再走。",
+          "mood": "晴暖"
+        },
+        {
+          "id": "old-street:local-elder:day:03",
+          "greeting": "听见那声招呼没有？拖得蛮长，不晓得的还以为喊人有急事，其实光听尾音就晓得不急。",
+          "followUp": "真有事反倒喊得短，哪有那个闲心拖腔。白天街上杂声多，这一声还听得清。",
+          "directionLead": "散步时不妨听听，哪句话带着笑。",
+          "mood": "亲切"
+        },
+        {
+          "id": "old-street:local-elder:day:04",
+          "greeting": "你也把外套搭在手上了？白天逛老街就是这样，站着聊天不觉得，一走起来背心就热了。",
+          "followUp": "拿在手里是有点碍事，等汗一收，又觉得带出来还是对的。",
+          "directionLead": "走得身上微微暖和就好，不必赶。",
+          "mood": "舒坦"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.127Z"
+      }
+    },
+    "old-street:local-elder:night": {
+      "bucketKey": "old-street:local-elder:night",
+      "zoneId": "old-street",
+      "zoneLabel": "老街旧城",
+      "role": "本地老口子",
+      "roleKey": "local-elder",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "old-street:local-elder:night:01",
+          "greeting": "吃过饭了？我这把年纪，夜里逛老街不图别的，碰到个熟面孔，问的也是这一句。",
+          "followUp": "其实也不是真想晓得人家吃了什么，就是打个招呼，免得擦肩过去像不认得。",
+          "directionLead": "放慢点脚步，听听街上闲谈的声音。",
+          "mood": "熟络"
+        },
+        {
+          "id": "old-street:local-elder:night:02",
+          "greeting": "你也闻到炒辣椒的味了？夜里散步有这点不好，自己明明吃饱了，又惦记起别人的菜。",
+          "followUp": "辣椒最不藏事，锅里才翻两下，街上走路的人先打了个喷嚏。",
+          "directionLead": "慢慢散步，也留意一下晚风里的气味。",
+          "mood": "鲜活"
+        },
+        {
+          "id": "old-street:local-elder:night:03",
+          "greeting": "拍夜景？我倒爱看你们拍照的人，刚才还各走各的，一说要照，脑壳就挨到一块去了。",
+          "followUp": "衣领都替人家理好了，轮到自己，反倒忘了把手里的提袋放下。",
+          "directionLead": "不急着拍，先找个开阔处看看夜色。",
+          "mood": "亲切"
+        },
+        {
+          "id": "old-street:local-elder:night:04",
+          "greeting": "还不困？我看老街夜里最有意思的是散场，一群人嘴上都说要回去了，脚还没动。",
+          "followUp": "总有个人临走又想起一桩事，旁边的本来都转了身，还得把耳朵递回来。",
+          "directionLead": "照自己的步子慢慢走，不用急着赶。",
+          "mood": "意犹未尽"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.128Z"
+      }
+    },
+    "old-street:local-elder:sunset": {
+      "bucketKey": "old-street:local-elder:sunset",
+      "zoneId": "old-street",
+      "zoneLabel": "老街旧城",
+      "role": "本地老口子",
+      "roleKey": "local-elder",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "old-street:local-elder:sunset:01",
+          "greeting": "你看那截墙，白天走过都懒得抬眼，太阳快落了，墙皮上那点凹凹凸凸倒看得清楚。",
+          "followUp": "不是墙变了，是光斜着过来，小小一块翘皮都有个影子。",
+          "directionLead": "不赶路就慢些走，留意墙上的光。",
+          "mood": "暖静"
+        },
+        {
+          "id": "old-street:local-elder:sunset:02",
+          "greeting": "吃过饭没？天还亮着，街上先有了炒辣椒的气味，明明肚子不饿，闻着也想扒两口饭。",
+          "followUp": "辣椒单炒是一个味，搁点豆豉又是一个味，这个鼻子做不得假。",
+          "directionLead": "自在走一走，闻闻晚饭的香气。",
+          "mood": "家常"
+        },
+        {
+          "id": "old-street:local-elder:sunset:03",
+          "greeting": "你刚才也回头了？街上有人喊吃饭，拖长了声音喊，也没带个名字，倒有好几个人应。",
+          "followUp": "真个等着他吃饭的那个，还在接着讲手里那盘棋。",
+          "directionLead": "放慢点脚步，听听街坊搭话的腔调。",
+          "mood": "亲热"
+        },
+        {
+          "id": "old-street:local-elder:sunset:04",
+          "greeting": "手上那件衣先莫嫌累赘。长沙这天，太阳还露着一点，你摸摸胳膊，风吹过就不一样。",
+          "followUp": "走着身上发热，不大觉得，停下来谈几句天，才晓得手臂有点凉。",
+          "directionLead": "找个开阔处歇歇脚，感受一下晚风。",
+          "mood": "微凉"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.127Z"
+      }
+    },
+    "old-street:tea-clerk:day": {
+      "bucketKey": "old-street:tea-clerk:day",
+      "zoneId": "old-street",
+      "zoneLabel": "老街旧城",
+      "role": "茶饮店员",
+      "roleKey": "tea-clerk",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "old-street:tea-clerk:day:01",
+          "greeting": "拿杯老茶出来透气，你也是来老街散步的？刚才还嫌茶烫嘴，站在太阳底下讲两句话，倒喝得下口了。",
+          "followUp": "手捂着杯子不好估，得抿一小口才晓得，有时里头比摸着要烫。",
+          "directionLead": "不赶路就慢慢走，让眼睛也歇一歇。",
+          "mood": "闲适"
+        },
+        {
+          "id": "old-street:tea-clerk:day:02",
+          "greeting": "你听，老街上有人喊吃饭，隔得远我也听清了。平常递茶喊人来拿，嗓门比这大，人家还不一定听见。",
+          "followUp": "碰到正讲得起劲的，我就等他把那句讲完，再招一下手，倒省嗓子。",
+          "directionLead": "散步不用光顾着看，也听听街上的动静。",
+          "mood": "热络"
+        },
+        {
+          "id": "old-street:tea-clerk:day:03",
+          "greeting": "看你眯着眼睛，是这日头有点晃眼吧？白天在老街上递茶，杯盖一闪，我自己都要偏一下脑壳。",
+          "followUp": "茶汤倒是要亮堂一点才看得清，白纸垫在杯子底下，深浅一眼就看出来了。",
+          "directionLead": "留意脚下的树影，看它怎么晃。",
+          "mood": "明晃晃"
+        },
+        {
+          "id": "old-street:tea-clerk:day:04",
+          "greeting": "随便聊，不耽误事。白天在老街碰见人问我茶苦不苦，比问甜不甜难答，同一杯能讲出两样话来。",
+          "followUp": "有的人喝完才说甜，我问他甜在哪里，他指指喉咙，这个我就懂了。",
+          "directionLead": "照你觉得舒服的步子逛，不必赶趟。",
+          "mood": "松快"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.130Z"
+      }
+    },
+    "old-street:tea-clerk:night": {
+      "bucketKey": "old-street:tea-clerk:night",
+      "zoneId": "old-street",
+      "zoneLabel": "老街旧城",
+      "role": "茶饮店员",
+      "roleKey": "tea-clerk",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "old-street:tea-clerk:night:01",
+          "greeting": "在老街散步啊？夜里喝茶，你是喜欢捧在手上有点热气的，还是喜欢喝一口就凉快的？",
+          "followUp": "有人把杯子捧了半天才喝，问起来，人家说手心暖着舒服。",
+          "directionLead": "不急着赶路，挑个舒服的步子慢慢走。",
+          "mood": "暖乎"
+        },
+        {
+          "id": "old-street:tea-clerk:night:02",
+          "greeting": "你刚在外头是不是听岔了？我喊的是少冰，你应一声，我还当老街上添了个叫少冰的。",
+          "followUp": "白天怕人听不清，叫茶总要扬起声音，夜里这嗓门倒是一时改不过来。",
+          "directionLead": "散步时不妨听听，街上有哪些声响。",
+          "mood": "好笑"
+        },
+        {
+          "id": "old-street:tea-clerk:night:03",
+          "greeting": "手上那个水印是杯子印的吧？老街夜里亮堂的地方一照，你看，手心还有个缺口的圈。",
+          "followUp": "我擦台面碰得最多的就是这种圈，杯底稍微一歪，它就圆不拢。",
+          "directionLead": "走得闲些，留意手边那些细小的光。",
+          "mood": "闲趣"
+        },
+        {
+          "id": "old-street:tea-clerk:night:04",
+          "greeting": "吃过晚饭出来逛老街的？要是嘴里还有辣味，甜淡先莫急着定，头一口容易尝不准。",
+          "followUp": "倒不是非要喝甜的，有时候歇一歇，茶里那点清味自己就出来了。",
+          "directionLead": "随意走一走，等嘴里的滋味慢慢淡下来。",
+          "mood": "清淡"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.132Z"
+      }
+    },
+    "old-street:tea-clerk:sunset": {
+      "bucketKey": "old-street:tea-clerk:sunset",
+      "zoneId": "old-street",
+      "zoneLabel": "老街旧城",
+      "role": "茶饮店员",
+      "roleKey": "tea-clerk",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "old-street:tea-clerk:sunset:01",
+          "greeting": "你看，杯子到了你手里，茶汤倒比刚才红些。我没多搁茶叶，是老街这会儿的日头照进来了。",
+          "followUp": "我给你留了点空，端着好走，不用光顾着看茶洒没洒。",
+          "directionLead": "慢慢走，留意地上还亮着的地方。",
+          "mood": "暖亮"
+        },
+        {
+          "id": "old-street:tea-clerk:sunset:02",
+          "greeting": "茶先莫急着喝。你听，刚才街上还在问吃饭没有，这会儿已经商量起辣椒怎么炒了。",
+          "followUp": "说得我都有点饿了。这壶茶倒是清淡，配不得他们嘴里那盘菜。",
+          "directionLead": "散步不用赶，听听街上闲谈的声音。",
+          "mood": "家常"
+        },
+        {
+          "id": "old-street:tea-clerk:sunset:03",
+          "greeting": "哪杯不要冰，是你这杯吧？刚才老街上还晒得人眯眼，到这会儿，捏个冰杯子竟有点凉手了。",
+          "followUp": "另一杯我擦一下再递，杯身出了汗，捏不稳当。",
+          "directionLead": "等风吹过，照自己舒服的步子走。",
+          "mood": "微凉"
+        },
+        {
+          "id": "old-street:tea-clerk:sunset:04",
+          "greeting": "你刚从老街那头散步过来？我低着头分茶，光看人家眯不眯眼，还真猜不准日头落了没有。",
+          "followUp": "有时候以为天暗了，抬头一看，是有人停下来等茶，恰好挡了光。",
+          "directionLead": "得闲抬头看看天，脚底下慢一点。",
+          "mood": "闲适"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.131Z"
+      }
+    },
+    "old-street:traveler:day": {
+      "bucketKey": "old-street:traveler:day",
+      "zoneId": "old-street",
+      "zoneLabel": "老街旧城",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "old-street:traveler:day:01",
+          "greeting": "你也是来逛老街的？刚听见有人问吃饭没，我还当是要约饭，看两个人都没停脚，才晓得是打招呼。",
+          "followUp": "那边应一声「吃了」，这边点个头，谁的事也没耽误，又算聊上了。",
+          "directionLead": "慢慢散个步，听听街上的招呼声。",
+          "mood": "亲切"
+        },
+        {
+          "id": "old-street:traveler:day:02",
+          "greeting": "劳驾，你看我这衣领上是不是粘了根线？刚在老街举着手机拍了半天，日头一照才看见。",
+          "followUp": "还真有，谢谢你。拍照光顾着挑好看的光，没想到自己身上倒看得最清楚。",
+          "directionLead": "走得松快些，留意脚边明暗的变化。",
+          "mood": "莞尔"
+        },
+        {
+          "id": "old-street:traveler:day:03",
+          "greeting": "闻到辣椒香没有？我本来是吃饱了才出来逛的，在老街上闻着这一口，肚子倒像不认账了。",
+          "followUp": "跟看人吃饭是一个道理，自己那碗才放下，看别人的又觉得有味。",
+          "directionLead": "不急着找香味的来处，随意走走就好。",
+          "mood": "烟火气"
+        },
+        {
+          "id": "old-street:traveler:day:04",
+          "greeting": "借个眼神，帮我看看这张老街的速写像不像白天？我把阴影涂得太重，自己看着都有点像天黑了。",
+          "followUp": "你说得在理，纸上留点白才显得出太阳，我这一笔笔的反倒画满了。",
+          "directionLead": "散步时抬眼看看，哪一片最亮堂。",
+          "mood": "闲趣"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.119Z"
+      }
+    },
+    "old-street:traveler:night": {
+      "bucketKey": "old-street:traveler:night",
+      "zoneId": "old-street",
+      "zoneLabel": "老街旧城",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "old-street:traveler:night:01",
+          "greeting": "你也出来透气？夜里逛长沙老街，耳朵比眼睛忙，好些话没听懂，光听口气就晓得是在逗人。",
+          "followUp": "尤其是有人故意把话讲得一本正经，旁边先笑起来，我也跟着抿嘴。",
+          "directionLead": "脚步放慢些，听听闲话里的起落。",
+          "mood": "轻快"
+        },
+        {
+          "id": "old-street:traveler:night:02",
+          "greeting": "劳驾，帮我瞄一眼，这张是不是拍糊了？刚才那人提袋菜从老街上过，夜里只看得清一把葱。",
+          "followUp": "算了，不重拍。我倒蛮喜欢那点葱绿，看着就想问人家今晚烧什么菜。",
+          "directionLead": "散步时不忙拍，留意夜色里的一点亮色。",
+          "mood": "有滋味"
+        },
+        {
+          "id": "old-street:traveler:night:03",
+          "greeting": "吃过夜饭了没？我本来不饿，逛老街闻见一点油辣椒香，这下倒惦记起饭来。",
+          "followUp": "人在外头就是这样，来的时候想尝个稀奇，真馋起来只想要碗热饭。",
+          "directionLead": "顺着自己的步子走，闻闻街上的夜气。",
+          "mood": "家常"
+        },
+        {
+          "id": "old-street:traveler:night:04",
+          "greeting": "还在逛啊？我头回来，白天总想把长沙的街名记牢，今晚走着走着，倒没顾得上记。",
+          "followUp": "你要问我这段叫什么，我真答不上来，就记得刚才风一吹，后颈凉快得很。",
+          "directionLead": "不急着认街名，挑吹得到风的地方走走。",
+          "mood": "松快"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.122Z"
+      }
+    },
+    "old-street:traveler:sunset": {
+      "bucketKey": "old-street:traveler:sunset",
+      "zoneId": "old-street",
+      "zoneLabel": "老街旧城",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "old-street:traveler:sunset:01",
+          "greeting": "你也在看地上的影子？我来长沙逛老街，光顾着抬头，刚才低头系鞋带，才看见自己的影子拖得老长。",
+          "followUp": "鞋带都系好了，我还蹲着看了一会儿，有人经过，影子比人先到。",
+          "directionLead": "散步时偶尔低头，看看脚边的明暗。",
+          "mood": "出神"
+        },
+        {
+          "id": "old-street:traveler:sunset:02",
+          "greeting": "劳驾，刚才那句你听清了没有？我在老街听人喊吃饭，前头几个字没听懂，末尾那个拖音倒是蛮亲切。",
+          "followUp": "听口气就晓得不是头一回喊，天还没黑，被喊的那个大概还舍不得回去。",
+          "directionLead": "慢慢走，听听老街上说话的声气。",
+          "mood": "家常"
+        },
+        {
+          "id": "old-street:traveler:sunset:03",
+          "greeting": "这张相片给你看，明明是刚拍的，里头的天还亮着，抬头一看，长沙老街已经是另外一种颜色。",
+          "followUp": "方才我还嫌拍得偏黄，现在倒舍不得删，那点黄已经看不见了。",
+          "directionLead": "先收起手机，看看暮色里的老街。",
+          "mood": "留恋"
+        },
+        {
+          "id": "old-street:traveler:sunset:04",
+          "greeting": "你闻到辣椒香没有？原本还想趁天亮多逛逛老街，刚才那阵风一来，我脑壳里就只剩晚饭了。",
+          "followUp": "出门前记下的几个菜名倒忘干净了，这会儿就想吃口热饭拌辣椒。",
+          "directionLead": "不急着赶路，吹吹晚风再接着逛。",
+          "mood": "馋意"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.120Z"
+      }
+    },
+    "old-street:worker:day": {
+      "bucketKey": "old-street:worker:day",
+      "zoneId": "old-street",
+      "zoneLabel": "老街旧城",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "old-street:worker:day:01",
+          "greeting": "你也出来透口气？我在这附近做事，午饭后趁着还不忙，出来走走。老街上有点人声，我倒觉得歇得好。",
+          "followUp": "坐在工位上，有人喊一声就以为是喊我。在街上听人搭白，没这个负担。",
+          "directionLead": "放慢点脚步，听听街上的闲话声。",
+          "mood": "松快"
+        },
+        {
+          "id": "old-street:worker:day:02",
+          "greeting": "你看我这步子，好像急着去交东西。其实手上没事，在老街走惯了上班那一趟，脚自己就走快了。",
+          "followUp": "赶着上班的时候，碰到熟人只来得及点个头。今天倒能问句吃了饭没有。",
+          "directionLead": "不必跟着旁人赶，照自己的步子走。",
+          "mood": "从容"
+        },
+        {
+          "id": "old-street:worker:day:03",
+          "greeting": "这会儿的日头还蛮亮，你刚从屋里出来也要眯一下眼吧？我看了半天表格，这下想看点不带格子的东西。",
+          "followUp": "老街的墙色就耐看，不用分它到底算灰还是算白，晒着跟背阴时又不一样。",
+          "directionLead": "挑个眼睛舒服的地方，看看光影。",
+          "mood": "明净"
+        },
+        {
+          "id": "old-street:worker:day:04",
+          "greeting": "我手上这件外套，在办公室里还真穿得住，一出来就只能搭着了。白天在老街散步，你倒比我穿得轻便。",
+          "followUp": "一只手拿手机，一只手挽衣裳，散个步还忙不过来。算了，手机收起来。",
+          "directionLead": "把手腾出来，舒舒服服走一阵子。",
+          "mood": "轻巧"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.123Z"
+      }
+    },
+    "old-street:worker:night": {
+      "bucketKey": "old-street:worker:night",
+      "zoneId": "old-street",
+      "zoneLabel": "老街旧城",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "old-street:worker:night:01",
+          "greeting": "下班也出来透口气？我在老街走着，手机还攥在手里，走了一截才想起，今晚没得什么消息非回不可。",
+          "followUp": "揣回兜里就省心了，不然换只手拿，还是忍不住低头看。",
+          "directionLead": "不赶事就慢慢走，抬头看看夜色。",
+          "mood": "松快"
+        },
+        {
+          "id": "old-street:worker:night:02",
+          "greeting": "刚才那声喊你听见没有？我还回了个头。原来人家喊的是自家细伢子，白天在单位听人喊惯了。",
+          "followUp": "听见后头接了句莫跑，我才笑出声，总不会是催我交表。",
+          "directionLead": "放缓脚步，听听街上远近的人声。",
+          "mood": "轻快"
+        },
+        {
+          "id": "old-street:worker:night:03",
+          "greeting": "晚饭吃过没？我本来盘算着下班随便吃点算了，老街上这点子蒜香一飘，人又不肯将就了。",
+          "followUp": "不一定要吃多好，哪怕自己炒碗蛋炒饭，也想吃口热的。",
+          "directionLead": "散着步闻闻晚风里都有些什么味。",
+          "mood": "暖意"
+        },
+        {
+          "id": "old-street:worker:night:04",
+          "greeting": "你看这件浅色衬衣，夜里穿出来比在办公室好看些。也可能不是衣裳的事，是我把袖口松开了。",
+          "followUp": "白天老怕袖子起皱，这会儿卷起来走老街，皱不皱都随它。",
+          "directionLead": "甩开手走几步，怎么舒服怎么来。",
+          "mood": "自在"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.125Z"
+      }
+    },
+    "old-street:worker:sunset": {
+      "bucketKey": "old-street:worker:sunset",
+      "zoneId": "old-street",
+      "zoneLabel": "老街旧城",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "old-street:worker:sunset:01",
+          "greeting": "你也才下班？我出来的时候还惦记着桌上那点事，一抬头，老街的墙都给晒成橘红色了。",
+          "followUp": "刚想摸手机拍一张，想想又算了，对了一天屏幕，还是自己看舒服。",
+          "directionLead": "不急着赶路，慢慢看那点颜色变淡。",
+          "mood": "松快"
+        },
+        {
+          "id": "old-street:worker:sunset:02",
+          "greeting": "闻到饭菜香没有？这阵子下了班走老街，天还亮着肚子就先饿了，刚才那一下好像是辣椒炒肉。",
+          "followUp": "本来还在想晚上吃什么，这下倒省事，回去先看看冰箱里还有没有肉。",
+          "directionLead": "放慢些脚步，闻闻风里有什么味。",
+          "mood": "烟火气"
+        },
+        {
+          "id": "old-street:worker:sunset:03",
+          "greeting": "听，刚才那声“吃饭了没”，隔着老远都听得清。下班走老街，太阳还没落，人家已经在问晚饭了。",
+          "followUp": "这种问话不用认真报菜名，回一句“你吃了没”，两个人照样聊得起劲。",
+          "directionLead": "散步不妨收收步子，听听街上的闲谈。",
+          "mood": "亲切"
+        },
+        {
+          "id": "old-street:worker:sunset:04",
+          "greeting": "我把工牌收一下，走起来总打在扣子上。你看，太阳快落了，老街上连人影都比上班时显得瘦长些。",
+          "followUp": "人走得明明不快，瞧地上那个影子，一抬脚倒像跨了一大步。",
+          "directionLead": "慢慢走，留意脚边影子的样子。",
+          "mood": "闲趣"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.124Z"
+      }
+    },
+    "park-culture:citizen:day": {
+      "bucketKey": "park-culture:citizen:day",
+      "zoneId": "park-culture",
+      "zoneLabel": "公园与文博",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "park-culture:citizen:day:01",
+          "greeting": "你也出来晒太阳？在公园走路有桩好事，碰到认得的人，站着讲几句闲话，也不耽误什么。",
+          "followUp": "问一句吃饭没有，就能聊到今天买的菜，有时菜还没炒，做法倒换了。",
+          "directionLead": "不赶事就慢慢走，步子放小一点。",
+          "mood": "闲适"
+        },
+        {
+          "id": "park-culture:citizen:day:02",
+          "greeting": "你散步爱不爱听人讲话？刚才听见个细伢子学鸟叫，学得不大像，倒把旁边的大人逗笑了。",
+          "followUp": "最有意思的是他笑完又抿起嘴来，像是还不服气，要再试一回。",
+          "directionLead": "走累了就歇歇，听听周围的动静。",
+          "mood": "轻快"
+        },
+        {
+          "id": "park-culture:citizen:day:03",
+          "greeting": "你看，今天光线好，连叶子上细细的筋都看得清。要是画下来，我怕是头一笔就画粗了。",
+          "followUp": "看画也是这样，隔远了只看见一团绿，细看才晓得里头颜色还蛮多。",
+          "directionLead": "挑片透着光的叶子，停下来看看。",
+          "mood": "清亮"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.151Z"
+      }
+    },
+    "park-culture:citizen:night": {
+      "bucketKey": "park-culture:citizen:night",
+      "zoneId": "park-culture",
+      "zoneLabel": "公园与文博",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "park-culture:citizen:night:01",
+          "greeting": "也出来透气啊？白天嫌风把头发吹乱了，晚上散步倒巴不得它多吹一阵，后颈这点汗还没干。",
+          "followUp": "有时候叶子都响了，人还没觉出凉来，要等风吹到自己身上才算数。",
+          "directionLead": "不妨走慢一点，觉着凉快就多站一会儿。",
+          "mood": "消暑"
+        },
+        {
+          "id": "park-culture:citizen:night:02",
+          "greeting": "刚看了展出来的？我蛮喜欢听人家边走边聊，明明看的是同一样东西，讲起来像是看的两样。",
+          "followUp": "一个惦记碗上画的鸟，一个只想晓得拿它吃饭压不压手，都有意思。",
+          "directionLead": "想起哪一处细节，就边走边聊几句。",
+          "mood": "有味"
+        },
+        {
+          "id": "park-culture:citizen:night:03",
+          "greeting": "你听，刚才还安安静静的，忽然有人喊「等下我」，不看都晓得是一家人出来散步，有人走快了。",
+          "followUp": "夜里又不赶什么事，走得快的收一收脚，比落在后头的人一路喊省劲。",
+          "directionLead": "照着最不着急的那个步子，慢慢散步。",
+          "mood": "闲适"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.154Z"
+      }
+    },
+    "park-culture:citizen:sunset": {
+      "bucketKey": "park-culture:citizen:sunset",
+      "zoneId": "park-culture",
+      "zoneLabel": "公园与文博",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "park-culture:citizen:sunset:01",
+          "greeting": "你也来走走？在公园散步，早晚还是不同。你看这阵的树影，叶子没怎么动，影子倒拖得老长。",
+          "followUp": "有时候低着头也晓得起风了，脚边那一小块亮斑先晃了起来。",
+          "directionLead": "慢慢走，留意脚边那些亮堂的地方。",
+          "mood": "闲适"
+        },
+        {
+          "id": "park-culture:citizen:sunset:02",
+          "greeting": "刚刚听见有人喊回去吃饭，跟我家里喊人一个腔调，我差点就应了。走出来才发觉，天色是不早了。",
+          "followUp": "这个时候最不经问的是吃什么，本来只想散个步，一想起辣椒炒肉，肚子就空了。",
+          "directionLead": "不赶这一会儿，按自己的步子走就好。",
+          "mood": "家常"
+        },
+        {
+          "id": "park-culture:citizen:sunset:03",
+          "greeting": "你是来看展的，还是跟我一样来散步的？这会儿天边那点红有点怪，说是红，又像掺了点灰。",
+          "followUp": "要是拿笔来调，我还真不晓得该用哪几种颜色。难怪有人看天看得舍不得走。",
+          "directionLead": "找个视野开阔处，看天色慢慢淡下来。",
+          "mood": "入神"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.152Z"
+      }
+    },
+    "park-culture:local-elder:day": {
+      "bucketKey": "park-culture:local-elder:day",
+      "zoneId": "park-culture",
+      "zoneLabel": "公园与文博",
+      "role": "本地老口子",
+      "roleKey": "local-elder",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "park-culture:local-elder:day:01",
+          "greeting": "你也出来晒太阳？这天光看着蛮好，衣裳扣得齐齐整整出来，走着走着就想松一颗扣子。",
+          "followUp": "我倒喜欢树荫边上，身上嫌热，脚背还想晒一点，各顾各的。",
+          "directionLead": "慢慢走，挑个不晃眼的地方歇歇脚。",
+          "mood": "暖融融"
+        },
+        {
+          "id": "park-culture:local-elder:day:02",
+          "greeting": "想看点老物件？我跟你讲，有些碗碟，旁人先看花样，我先看那个边，猜它端起来趁不趁手。",
+          "followUp": "花样画得再细，先想到的还是盛饭夹菜，这大概就是过日子的人看东西的眼光。",
+          "directionLead": "散步不用赶，碰到合眼缘的就多看一眼。",
+          "mood": "亲切"
+        },
+        {
+          "id": "park-culture:local-elder:day:03",
+          "greeting": "手上拿着个本子，是出来画画的吧？我看你瞄一眼树，又低头瞄一眼纸，比我散步还忙。",
+          "followUp": "树叶子哪里画得完，光是绿颜色，太阳底下一种，背着光看又是一种。",
+          "directionLead": "先收收笔，走几步看看那一片深浅。",
+          "mood": "闲趣"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.163Z"
+      }
+    },
+    "park-culture:local-elder:night": {
+      "bucketKey": "park-culture:local-elder:night",
+      "zoneId": "park-culture",
+      "zoneLabel": "公园与文博",
+      "role": "本地老口子",
+      "roleKey": "local-elder",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "park-culture:local-elder:night:01",
+          "greeting": "你也饭后出来走走？白天逛公园，我还认得几样花木，入了夜，就只看得出哪棵树冠圆，哪棵树冠尖。",
+          "followUp": "认不出名字也省心，不然两个老口子凑到一起，少不得要争几句。",
+          "directionLead": "慢慢走，抬头看看树梢的轮廓就好。",
+          "mood": "闲适"
+        },
+        {
+          "id": "park-culture:local-elder:night:02",
+          "greeting": "你像是有句话还没讲完？看展就是这样，当时顾着看，等到夜里散步，想讲的倒都出来了。",
+          "followUp": "我就爱听人讲自己记得的那一件，不必从头讲，挑个有意思的地方就成。",
+          "directionLead": "拣个走着自在的地方，边走边聊。",
+          "mood": "意犹未尽"
+        },
+        {
+          "id": "park-culture:local-elder:night:03",
+          "greeting": "虫叫你听得清不？夜里在公园散步，我蛮喜欢人家说话中间歇一歇，刚好听见草里那点动静。",
+          "followUp": "倒不是嫌人吵，有人笑一声，虫子还照旧叫，两样声音也不打架。",
+          "directionLead": "不赶路就放慢脚步，听听四下的声响。",
+          "mood": "安闲"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.166Z"
+      }
+    },
+    "park-culture:local-elder:sunset": {
+      "bucketKey": "park-culture:local-elder:sunset",
+      "zoneId": "park-culture",
+      "zoneLabel": "公园与文博",
+      "role": "本地老口子",
+      "roleKey": "local-elder",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "park-culture:local-elder:sunset:01",
+          "greeting": "看你眯起眼睛，是落日有点晃眼吧？我倒爱看这时候的树叶，平常看着一团绿，这下子叶边都亮了。",
+          "followUp": "长沙这天色变得快，刚想喊个人来看，再抬头，亮的又是别的叶子了。",
+          "directionLead": "散步时留意树影，眼睛也歇一歇。",
+          "mood": "柔亮"
+        },
+        {
+          "id": "park-culture:local-elder:sunset:02",
+          "greeting": "吃了饭没有？这时候在公园碰着熟人，总要这么问一句。也不是真要问菜色，就是想留人扯两句。",
+          "followUp": "两个人本来都说要回去，讲起青菜怎么炒，又站到晚霞淡了。",
+          "directionLead": "照自己的步子慢慢走，不用赶趟。",
+          "mood": "家常"
+        },
+        {
+          "id": "park-culture:local-elder:sunset:03",
+          "greeting": "你看展喜欢看些什么？我看老物件，不大记得住名字，倒是爱看上头那些磨得发亮的地方。",
+          "followUp": "比方说一只碗，碗沿缺了一点还舍不得丢，这个心思我就懂。",
+          "directionLead": "找个开阔处看看暮色，慢慢回味。",
+          "mood": "有余味"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.165Z"
+      }
+    },
+    "park-culture:student:day": {
+      "bucketKey": "park-culture:student:day",
+      "zoneId": "park-culture",
+      "zoneLabel": "公园与文博",
+      "role": "高校学生",
+      "roleKey": "student",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "park-culture:student:day:01",
+          "greeting": "你也出来透口气？刚才在太阳底下看书，纸面亮得眼睛都眯起来了，索性把书收了，逛逛公园。",
+          "followUp": "书一合才听见，有人在商量中午吃什么，讲了半天都没定下来。",
+          "directionLead": "散步不赶趟，挑点阴凉慢慢走。",
+          "mood": "松快"
+        },
+        {
+          "id": "park-culture:student:day:02",
+          "greeting": "你看展是先看东西，还是先读说明？我有个毛病，上课记笔记记惯了，碰见有字的就先掏本子。",
+          "followUp": "有时记了满满一页纸，回头人家问那只碗是什么颜色，我倒答不上来。",
+          "directionLead": "走慢些，挑个顺眼的颜色多看两眼。",
+          "mood": "好奇"
+        },
+        {
+          "id": "park-culture:student:day:03",
+          "greeting": "你看地上这片树影，明明叶子在动，低头看倒像是地在晃。带了速写本出来，这下不好下笔咯。",
+          "followUp": "才描个边，风一吹就兑不上了。算了，不擦了，这又不是要交的作业。",
+          "directionLead": "不妨停一停，看会儿影子再接着逛。",
+          "mood": "自在"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.167Z"
+      }
+    },
+    "park-culture:student:night": {
+      "bucketKey": "park-culture:student:night",
+      "zoneId": "park-culture",
+      "zoneLabel": "公园与文博",
+      "role": "高校学生",
+      "roleKey": "student",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "park-culture:student:night:01",
+          "greeting": "你也在外头背书？我隔着老远就看见你嘴巴在动，还以为是同学在公园里喊我。",
+          "followUp": "寝室里念出声怕吵人，在外头念又怕碰见熟人。你倒比我放得开。",
+          "directionLead": "背完这段就散散步，让脑壳歇一下。",
+          "mood": "自在"
+        },
+        {
+          "id": "park-culture:student:night:02",
+          "greeting": "这张夜景是你画的？我们班画速写的几个，看见这样一团黑的树，倒比白天看见满树叶子还来劲。",
+          "followUp": "底下那点白我刚才没看懂，抬头一比才认出来，是枝丫中间漏出来的天。",
+          "directionLead": "慢慢走，留意树梢跟夜空交界的地方。",
+          "mood": "入神"
+        },
+        {
+          "id": "park-culture:student:night:03",
+          "greeting": "在看展览的照片呢？你把图放大一点，我刚还以为那件东西上头也刻了字，眼睛都眯起来了。",
+          "followUp": "原来是你手机映着我衣服上的校名，我还在这里认了半天。",
+          "directionLead": "收起手机走走，吹点夜风再聊。",
+          "mood": "莞尔"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.169Z"
+      }
+    },
+    "park-culture:student:sunset": {
+      "bucketKey": "park-culture:student:sunset",
+      "zoneId": "park-culture",
+      "zoneLabel": "公园与文博",
+      "role": "高校学生",
+      "roleKey": "student",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "park-culture:student:sunset:01",
+          "greeting": "你也出来透口气？我刚把书合上，眼睛还跟着字一行行地跑，抬头看见公园这片晚霞，才算下了课。",
+          "followUp": "天还没黑，书包里那支笔就先歇工了，我也想跟它歇一歇。",
+          "directionLead": "慢慢散个步，让眼睛多看看远处。",
+          "mood": "松快"
+        },
+        {
+          "id": "park-culture:student:sunset:02",
+          "greeting": "你看这会儿的天色，要是老师叫我们调这个颜色，我多半又要挤多了红，画出来像一碗剁辣椒。",
+          "followUp": "看画的时候我老嫌人家用色大胆，好家伙，天一擦黑，还真有这么红。",
+          "directionLead": "找个开阔处看看，不必忙着拍照。",
+          "mood": "有趣"
+        },
+        {
+          "id": "park-culture:student:sunset:03",
+          "greeting": "咱们先不说作业了吧，听听公园里的人聊天，比我们小组讨论自在些，太阳落了也不急着有个结论。",
+          "followUp": "最舒服的是话停了一截，大家照样走，也没人催着问下一句。",
+          "directionLead": "按自己的步子走，安静一会儿也好。",
+          "mood": "闲适"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.168Z"
+      }
+    },
+    "park-culture:traveler:day": {
+      "bucketKey": "park-culture:traveler:day",
+      "zoneId": "park-culture",
+      "zoneLabel": "公园与文博",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "park-culture:traveler:day:01",
+          "greeting": "你也带了本子出来耍？我在长沙逛馆，碰到喜欢的东西就记个名字，大白天坐在树荫里正好翻翻。",
+          "followUp": "有时候字写潦草了，名字没认出来，那件东西的样子倒还记得。",
+          "directionLead": "走累了就歇歇，看会儿纸上的树影。",
+          "mood": "闲适"
+        },
+        {
+          "id": "park-culture:traveler:day:02",
+          "greeting": "刚才听见有人喊「恰饭」，我才想起肚子饿了。出来逛公园就是这样，太阳都晒到背上了，还舍不得走。",
+          "followUp": "要是在展柜跟前看见只碗，我这会儿怕是满脑壳都想着拿它盛饭。",
+          "directionLead": "不赶着看景，放慢脚步吹会儿风。",
+          "mood": "轻快"
+        },
+        {
+          "id": "park-culture:traveler:day:03",
+          "greeting": "拍照啊？你先拍，我让一让。今天这光蛮有意思，刚举起手机想拍片叶子，看着看着倒是地上的影子好看。",
+          "followUp": "在馆里看画也是，头一眼只看当中的人，回头才瞧见边上还有只鸟。",
+          "directionLead": "先不急着举手机，留意脚边的光斑。",
+          "mood": "入神"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.155Z"
+      }
+    },
+    "park-culture:traveler:night": {
+      "bucketKey": "park-culture:traveler:night",
+      "zoneId": "park-culture",
+      "zoneLabel": "公园与文博",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "park-culture:traveler:night:01",
+          "greeting": "你听，树叶一响，我还以为落雨了。头一回夜里逛长沙的公园，耳朵比眼睛还忙。",
+          "followUp": "白天在外头走，光顾着认地方，倒没听清过树叶是这么个响法。",
+          "directionLead": "慢慢走，听听风过去以后还有什么声音。",
+          "mood": "静里有声"
+        },
+        {
+          "id": "park-culture:traveler:night:02",
+          "greeting": "你夜里散步还拍照不？我刚拍了张树影，自己看得蛮喜欢，发回去怕是要问我拍的什么。",
+          "followUp": "照片上黑乎乎的，明明刚才用眼睛看，还分得出哪片叶子在动。",
+          "directionLead": "不忙举手机，挑个看得舒服的地方站站。",
+          "mood": "闲趣"
+        },
+        {
+          "id": "park-culture:traveler:night:03",
+          "greeting": "你也是吃过饭出来消食的？我出门前还在记长沙几个场馆的名字，这会儿脑壳里只剩晚饭那口辣。",
+          "followUp": "本来想跟你聊聊看展的事，一开口差点问成你呷了什么菜。",
+          "directionLead": "把想看的先放一放，趁着夜风散个步。",
+          "mood": "松快"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.158Z"
+      }
+    },
+    "park-culture:traveler:sunset": {
+      "bucketKey": "park-culture:traveler:sunset",
+      "zoneId": "park-culture",
+      "zoneLabel": "公园与文博",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "park-culture:traveler:sunset:01",
+          "greeting": "你也收起手机了？我来长沙，头一回觉得拍照有点耽误事，才调好亮暗，树梢那点红就淡了。",
+          "followUp": "刚才还想着回去拿给人看，这会儿倒想看完再说，少张照片也没什么。",
+          "directionLead": "不急着走，看看余光还落在哪片叶子上。",
+          "mood": "惜晚"
+        },
+        {
+          "id": "park-culture:traveler:sunset:02",
+          "greeting": "你听，有人问今晚吃什么，隔一阵才有人答。我出来玩老惦记下一站，倒羡慕人家这个不着急的样子。",
+          "followUp": "白天总怕漏看哪样东西，到收晚，能安生想想晚饭，肚子倒先高兴了。",
+          "directionLead": "把脚步放慢些，听听散步人的闲话。",
+          "mood": "闲适"
+        },
+        {
+          "id": "park-culture:traveler:sunset:03",
+          "greeting": "要是你出门看展，一天下来还认得清哪件是哪件不？我刚才趁天还亮翻了下本子，光看字真对不上。",
+          "followUp": "倒是随手画的那个碗，画得虽有点歪，一看就记起它原来是个什么样子。",
+          "directionLead": "散散步，挑样看得入眼的东西描两笔。",
+          "mood": "有味"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.157Z"
+      }
+    },
+    "park-culture:worker:day": {
+      "bucketKey": "park-culture:worker:day",
+      "zoneId": "park-culture",
+      "zoneLabel": "公园与文博",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "park-culture:worker:day:01",
+          "greeting": "你也出来透口气？刚才对着表格看了半天，这会儿看见树上几种深浅不同的绿，眼睛舒服多了。",
+          "followUp": "公园里的绿也蛮有意思，同一片叶子翻个面，颜色就淡了一截。",
+          "directionLead": "慢慢走，挑片顺眼的绿多看两眼。",
+          "mood": "清爽"
+        },
+        {
+          "id": "park-culture:worker:day:02",
+          "greeting": "刚看完展？我在附近上班，午休碰到看展出来的人，听他们讲各自看中了什么，比听同事讲报表有味些。",
+          "followUp": "有人记得花纹，有人光顾着猜那东西怎么用，散个步还有得聊。",
+          "directionLead": "边走边聊就好，不用急着把话讲完。",
+          "mood": "有谈头"
+        },
+        {
+          "id": "park-culture:worker:day:03",
+          "greeting": "你吃过饭没？我跟同事约着来散步，别的都好商量，就一条，哪个先开口讲工作，哪个就讲个别的补回来。",
+          "followUp": "其实也不用特意找话讲，白天听着周围的人闲谈，安安静静走一程也好。",
+          "directionLead": "把步子放松些，随意听听周围的动静。",
+          "mood": "自在"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.160Z"
+      }
+    },
+    "park-culture:worker:night": {
+      "bucketKey": "park-culture:worker:night",
+      "zoneId": "park-culture",
+      "zoneLabel": "公园与文博",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "park-culture:worker:night:01",
+          "greeting": "你也才下班？我在公园这边一听见虫叫，就晓得手机还捏在手里，刚才光顾着等消息了。",
+          "followUp": "有时口袋没半点动静，手还是会伸进去摸一下，白天带出来的习惯。",
+          "directionLead": "慢慢走一截，听听草木间的动静。",
+          "mood": "松快"
+        },
+        {
+          "id": "park-culture:worker:night:02",
+          "greeting": "你看那团树影，像不像个人背着包？我加完班出来看花了眼，差点问人家怎么也才走。",
+          "followUp": "真碰到同事倒没这么多话，多半就问句吃了没，各自惦记各自的晚饭。",
+          "directionLead": "散步时抬眼看看，留意树影的形状。",
+          "mood": "有趣"
+        },
+        {
+          "id": "park-culture:worker:night:03",
+          "greeting": "晚上还出来逛，蛮好。你看展会跟人一路聊吗？我在单位说了一天话，散步倒喜欢安静些。",
+          "followUp": "也不是不想聊，有些东西当时没看明白，走着走着，才记起是哪一处有意思。",
+          "directionLead": "照自己的步子走，边走边回回味。",
+          "mood": "静悠悠"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.162Z"
+      }
+    },
+    "park-culture:worker:sunset": {
+      "bucketKey": "park-culture:worker:sunset",
+      "zoneId": "park-culture",
+      "zoneLabel": "公园与文博",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "park-culture:worker:sunset:01",
+          "greeting": "刚收工？我在附近上班，对着屏幕一下午，出来看树才发觉，夕阳底下那点绿，看着比屏幕舒服多了。",
+          "followUp": "特别是叶子薄的地方，透出一点黄。眼睛肯看远了，眉头也没皱那么紧。",
+          "directionLead": "慢慢走，把目光放远些，看看树梢。",
+          "mood": "舒展"
+        },
+        {
+          "id": "park-culture:worker:sunset:02",
+          "greeting": "你听，有人在商量晚饭恰什么。我刚下班还在想表格，听见一句要不要放辣椒，倒先觉得饿了。",
+          "followUp": "天还亮着，我倒不急着回去。肚子饿归饿，这阵凉风也舍不得错过。",
+          "directionLead": "照自己的步子散散步，听听身边的人声。",
+          "mood": "松快"
+        },
+        {
+          "id": "park-culture:worker:sunset:03",
+          "greeting": "你也是下班出来散步的？在这一带走，碰见从馆里出来的人举着手比画，我就好奇他看了什么。",
+          "followUp": "有的人说不清那个颜色，抬手一指晚霞，说差不多就是这样。这下我也懂了。",
+          "directionLead": "挑个视野敞亮的地方，看看天色。",
+          "mood": "有味"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.161Z"
+      }
+    },
+    "riverfront:citizen:day": {
+      "bucketKey": "riverfront:citizen:day",
+      "zoneId": "riverfront",
+      "zoneLabel": "湘江与滨江水岸",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "riverfront:citizen:day:01",
+          "greeting": "你也来江边散步？今天太阳一照，湘江上有一片亮得眯眼睛，倒是那片不晃眼的水，看得清细细的波纹。",
+          "followUp": "刚才还以为水是平的，偏一下头再看，那些细纹一条挨一条。",
+          "directionLead": "慢慢走，挑眼睛看着舒服的水面瞧瞧。",
+          "mood": "晴亮"
+        },
+        {
+          "id": "riverfront:citizen:day:02",
+          "greeting": "吃过饭了没？这会儿出来走走蛮舒服，身上刚走得有点热，江风一吹，又舍不得把袖子卷起来了。",
+          "followUp": "在长沙穿衣服，有时候凭眼睛还真说不准，看着日头大，胳膊上倒是凉的。",
+          "directionLead": "步子放缓些，吹着风就不必赶。",
+          "mood": "清爽"
+        },
+        {
+          "id": "riverfront:citizen:day:03",
+          "greeting": "刚才听见有人喊吃饭，我还应了一声。大白天在湘江边走路，别的话没听清，偏这两个字听得真切。",
+          "followUp": "喊的是不是自己都还没弄明白，嘴巴比脑壳快，想起来就好笑。",
+          "directionLead": "随意走走，听听身边这些闲话。",
+          "mood": "轻快"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.133Z"
+      }
+    },
+    "riverfront:citizen:night": {
+      "bucketKey": "riverfront:citizen:night",
+      "zoneId": "riverfront",
+      "zoneLabel": "湘江与滨江水岸",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "riverfront:citizen:night:01",
+          "greeting": "你看江上那点亮，蛮有意思。人站着没动，水一晃，那点亮就跑开了。晚上看得清楚些。",
+          "followUp": "本来想拍给人家看，手机里倒只剩一条白印子，还是这样看有味。",
+          "directionLead": "慢慢走，留意水面上晃动的光。",
+          "mood": "闲看"
+        },
+        {
+          "id": "riverfront:citizen:night:02",
+          "greeting": "你也出来透口气？这阵江风吹得衣裳贴一下，又松一下，白天背上那点黏糊劲总算散了。",
+          "followUp": "舒服是舒服，头发就不听招呼了，才把它捋好，又糊到眼睛上。",
+          "directionLead": "挑个自在的步子走走，不用赶。",
+          "mood": "松快"
+        },
+        {
+          "id": "riverfront:citizen:night:03",
+          "greeting": "听见没，刚才有人问吃了饭没有，嗓门蛮亮。我只顾看江，一听这个还以为碰到熟人了。",
+          "followUp": "人家也没问我，我倒差点应了一声。这句招呼实在太顺耳。",
+          "directionLead": "散步时也听听身边的说笑声。",
+          "mood": "亲切"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.136Z"
+      }
+    },
+    "riverfront:citizen:sunset": {
+      "bucketKey": "riverfront:citizen:sunset",
+      "zoneId": "riverfront",
+      "zoneLabel": "湘江与滨江水岸",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "riverfront:citizen:sunset:01",
+          "greeting": "你也在看那点红啊？刚才湘江上还亮晃晃的，有点眯眼睛，现在看倒是舒服。",
+          "followUp": "我倒喜欢水上这一层淡红，不打眼，起点波纹才看得清。",
+          "directionLead": "找个看水舒服的地方，歇歇眼睛。",
+          "mood": "柔亮"
+        },
+        {
+          "id": "riverfront:citizen:sunset:02",
+          "greeting": "吃过饭了没？太阳还没收干净，江边这股风倒先凉快起来了，吹在背上蛮舒服。",
+          "followUp": "身上那点汗还没落，风一吹，领口总算不粘着了。",
+          "directionLead": "放慢点脚步走，让背上的汗散一散。",
+          "mood": "舒坦"
+        },
+        {
+          "id": "riverfront:citizen:sunset:03",
+          "greeting": "我还以为哪个在喊我，回头一看，人家打招呼呢。天色暗下来，隔远了还真有点认不清脸。",
+          "followUp": "有的人你看不清脸，光听他问一句吃饭没有，就晓得是熟人。",
+          "directionLead": "散步不用走得紧，听听江边的闲话。",
+          "mood": "亲切"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.135Z"
+      }
+    },
+    "riverfront:local-elder:day": {
+      "bucketKey": "riverfront:local-elder:day",
+      "zoneId": "riverfront",
+      "zoneLabel": "湘江与滨江水岸",
+      "role": "本地老口子",
+      "roleKey": "local-elder",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "riverfront:local-elder:day:01",
+          "greeting": "你也来看水？白日里看湘江，眼睛不用老盯着亮处，天上云一过，水面就有一片颜色沉下来。",
+          "followUp": "有时候天上还没看出什么，水上先暗了一下，抬头才晓得是云遮了日头。",
+          "directionLead": "慢慢走，看看水面哪一片先亮起来。",
+          "mood": "闲看"
+        },
+        {
+          "id": "riverfront:local-elder:day:02",
+          "greeting": "今天这江风还蛮有劲。你看人家出来散步，一只手背在背上，另一只手还得按住帽子。",
+          "followUp": "帽子也舍不得摘，日头底下走路，有个帽檐遮遮眼睛，人舒服些。",
+          "directionLead": "步子放松点，吹吹江风再接着走。",
+          "mood": "轻快"
+        },
+        {
+          "id": "riverfront:local-elder:day:03",
+          "greeting": "吃过饭没有？江边碰到熟人，隔得远就是点个头，等走近了，嘴里问出来的还是这一句。",
+          "followUp": "也不是真要打听人家吃了什么。听对方回一句，精神蛮好，就放心了。",
+          "directionLead": "散步不赶趟，得闲就停下来讲两句。",
+          "mood": "亲切"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.144Z"
+      }
+    },
+    "riverfront:local-elder:night": {
+      "bucketKey": "riverfront:local-elder:night",
+      "zoneId": "riverfront",
+      "zoneLabel": "湘江与滨江水岸",
+      "role": "本地老口子",
+      "roleKey": "local-elder",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "riverfront:local-elder:night:01",
+          "greeting": "你也来湘江边上透气？白天嫌衣领贴着脖子，夜里江风一来，又想把领口拢一拢。",
+          "followUp": "人还真是难得将就，嫌风凉的是我，风歇了舍不得走的也是我。",
+          "directionLead": "把步子放慢些，走得身上舒服就好。",
+          "mood": "微凉"
+        },
+        {
+          "id": "riverfront:local-elder:night:02",
+          "greeting": "散步还记步数啊？你看那点灯影，刚才还是好好的一条线，水一动就碎开了。",
+          "followUp": "我这双眼睛看小字有点吃力，看江面上这一明一暗倒不费神。",
+          "directionLead": "不忙着数步子，挑点喜欢的光影看看。",
+          "mood": "闲适"
+        },
+        {
+          "id": "riverfront:local-elder:night:03",
+          "greeting": "听见有人喊吃了饭没有吧？我们长沙人夜里在江边碰见，嘴巴比眼睛还快，人没认清就问上了。",
+          "followUp": "认错了也不碍事，人家回一句吃过了，两个人都笑，各走各的。",
+          "directionLead": "自在走走，听听夜风里夹着的闲话。",
+          "mood": "亲切"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.147Z"
+      }
+    },
+    "riverfront:local-elder:sunset": {
+      "bucketKey": "riverfront:local-elder:sunset",
+      "zoneId": "riverfront",
+      "zoneLabel": "湘江与滨江水岸",
+      "role": "本地老口子",
+      "roleKey": "local-elder",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "riverfront:local-elder:sunset:01",
+          "greeting": "你看湘江上那点红，刚才还是一整块，风一吹就碎开了。你要我说是哪样颜色，我还真说不准。",
+          "followUp": "眼睛一眨，又淡了一层。刚才想好的那个词，这会儿就不大像了。",
+          "directionLead": "不妨收一收步子，看那点光怎么变。",
+          "mood": "淡金"
+        },
+        {
+          "id": "riverfront:local-elder:sunset:02",
+          "greeting": "吃饭了没？这个时候在湘江边碰到熟人，开口多半是这一句。倒不是查你吃了什么，就是打个照面。",
+          "followUp": "要是答一句还没吃，那就有得扯了，扯来扯去都是今晚弄什么菜。",
+          "directionLead": "慢慢散步，听听身边闲聊的声音。",
+          "mood": "家常"
+        },
+        {
+          "id": "riverfront:local-elder:sunset:03",
+          "greeting": "你这件薄外衣拿在手上正合适。这会儿看湘江，水面还是暖颜色，江风挨到胳膊上，已经带点凉了。",
+          "followUp": "各人怕凉不一样，有人袖子还卷着，有人已经把领口拢好了。",
+          "directionLead": "挑个走着舒服的步调，吹吹晚风。",
+          "mood": "微凉"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.145Z"
+      }
+    },
+    "riverfront:photographer:day": {
+      "bucketKey": "riverfront:photographer:day",
+      "zoneId": "riverfront",
+      "zoneLabel": "湘江与滨江水岸",
+      "role": "摄影爱好者",
+      "roleKey": "photographer",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "riverfront:photographer:day:01",
+          "greeting": "你看，肉眼望湘江，水面上那些碎光蛮好看，一举起相机，屏幕上倒只剩白晃晃的一片。",
+          "followUp": "我把画面里的亮处收暗一点，水纹就看得清了，还是刚才那片江。",
+          "directionLead": "慢慢走，留意水面一明一暗的变化。",
+          "mood": "清亮"
+        },
+        {
+          "id": "riverfront:photographer:day:02",
+          "greeting": "你也来江边散步？我拍风没什么好办法，倒是有人抬手按帽檐的那一下，看着最有意思。",
+          "followUp": "不过镜头就不必对着人家了，自己也扶一把帽子，免得光顾着看。",
+          "directionLead": "把脚步放缓些，感觉一下江风的轻重。",
+          "mood": "轻快"
+        },
+        {
+          "id": "riverfront:photographer:day:03",
+          "greeting": "站着不动也有东西看。刚才云把太阳遮了一下，湘江那片灰，跟我先前拍的青色不像是同一锅水。",
+          "followUp": "拿两张照片挨着看才有意思，只看一张，还以为是我把颜色调重了。",
+          "directionLead": "碰上云影就歇歇脚，看看水色再走。",
+          "mood": "闲适"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.148Z"
+      }
+    },
+    "riverfront:photographer:night": {
+      "bucketKey": "riverfront:photographer:night",
+      "zoneId": "riverfront",
+      "zoneLabel": "湘江与滨江水岸",
+      "role": "摄影爱好者",
+      "roleKey": "photographer",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "riverfront:photographer:night:01",
+          "greeting": "你也在看湘江里那点亮？我刚举起相机，它还是一条，等我按下去，就碎成一把了。",
+          "followUp": "偏偏是拍散了的那张我舍不得删，一看就晓得水在动。",
+          "directionLead": "慢慢走，留意水面哪一片先亮起来。",
+          "mood": "细碎"
+        },
+        {
+          "id": "riverfront:photographer:night:02",
+          "greeting": "帮我看一眼这张？我本来是拍湘江夜色的，边上多了两个人影，正歪着脑壳讲闲话。",
+          "followUp": "把人裁掉，画面是齐整些，可就少了点饭后散步的味道。",
+          "directionLead": "散步不必赶，留心身边人的小动作。",
+          "mood": "闲适"
+        },
+        {
+          "id": "riverfront:photographer:night:03",
+          "greeting": "相机先收一收，今晚这阵江风蛮舒服。低头翻照片才发现，刚才手背都吹凉了。",
+          "followUp": "眼睛盯着那块亮屏，江面就显得黑，收了相机反倒看得清些。",
+          "directionLead": "挑个自在的地方歇歇眼，看看夜色。",
+          "mood": "清凉"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.150Z"
+      }
+    },
+    "riverfront:photographer:sunset": {
+      "bucketKey": "riverfront:photographer:sunset",
+      "zoneId": "riverfront",
+      "zoneLabel": "湘江与滨江水岸",
+      "role": "摄影爱好者",
+      "roleKey": "photographer",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "riverfront:photographer:sunset:01",
+          "greeting": "你也看那块亮水啊？刚才还连成一片，江风一吹就散了，我相机举到眼前，已经是另一个样。",
+          "followUp": "我倒喜欢散开那一下，光里露出一点灰，看得出水在动。",
+          "directionLead": "不急着赶路，看看水上的光怎么变。",
+          "mood": "轻快"
+        },
+        {
+          "id": "riverfront:photographer:sunset:02",
+          "greeting": "来江边散步的吧？我刚才光顾着拍湘江，回头一看，散步的人脸上也有点晚霞的颜色。",
+          "followUp": "这个光拍人蛮好，不过碰到不认得的人，我还是把相机收一收。",
+          "directionLead": "自在走一走，留意一下身边的暮色。",
+          "mood": "温和"
+        },
+        {
+          "id": "riverfront:photographer:sunset:03",
+          "greeting": "莫急着收相机，太阳快落的时候，天还是亮的。我最喜欢这时候看湘江，水比天先暗下来。",
+          "followUp": "这会儿拍回来，旁人多半说是夜景，其实抬头看，天上还有一层淡黄。",
+          "directionLead": "找个开阔处歇歇脚，看天色慢慢收。",
+          "mood": "静气"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.149Z"
+      }
+    },
+    "riverfront:traveler:day": {
+      "bucketKey": "riverfront:traveler:day",
+      "zoneId": "riverfront",
+      "zoneLabel": "湘江与滨江水岸",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "riverfront:traveler:day:01",
+          "greeting": "你也出来透口气？湘江边上这点风蛮舒服，尤其是把背包取下来的时候，背上那块汗一下就凉了。",
+          "followUp": "白天出来走，手臂晒得有点热，背上倒是凉快的，两样感觉不耽误。",
+          "directionLead": "不赶路就慢慢走，吹点江风再说。",
+          "mood": "爽快"
+        },
+        {
+          "id": "riverfront:traveler:day:02",
+          "greeting": "帮我看看，这张是不是照得太亮了？我看湘江水是青灰色的，手机一举起来，倒白晃晃一片。",
+          "followUp": "刚才那点细纹拍不清，收起手机看，水面一皱一皱的，全在眼前。",
+          "directionLead": "找处不晃眼的地方，看看水上的光。",
+          "mood": "细看"
+        },
+        {
+          "id": "riverfront:traveler:day:03",
+          "greeting": "刚才听见有人问吃了饭没有，我差点也应一声。白天在湘江边散个步，耳朵比眼睛还忙些。",
+          "followUp": "出门在外，碰上听得懂的闲话就觉得亲切，也不用句句都听明白。",
+          "directionLead": "脚步放松些，也听听身边的声响。",
+          "mood": "亲切"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.136Z"
+      }
+    },
+    "riverfront:traveler:night": {
+      "bucketKey": "riverfront:traveler:night",
+      "zoneId": "riverfront",
+      "zoneLabel": "湘江与滨江水岸",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "riverfront:traveler:night:01",
+          "greeting": "你也是晚饭后出来的？我刚才在街上还嫌热，到湘江边给风一吹，手里那把扇子倒收起来了。",
+          "followUp": "衣领子一松，身上那点汗慢慢干了，这时候才有闲心看夜景。",
+          "directionLead": "不赶路就慢慢走，让风吹一吹。",
+          "mood": "松快"
+        },
+        {
+          "id": "riverfront:traveler:night:02",
+          "greeting": "你看水里那点光，一晃就散了。我手机在手上举了半天，拍出来还没刚才瞟的那一眼好看。",
+          "followUp": "照片上亮是亮，看不出水在动。要我说，今晚这张不拍也不可惜。",
+          "directionLead": "挑个看得舒坦的地方，看看水纹。",
+          "mood": "粼粼"
+        },
+        {
+          "id": "riverfront:traveler:night:03",
+          "greeting": "问你个闲话，长沙人碰见熟人，是不是隔得老远就开始搭话？刚才江边有人应了一声，把我也听笑了。",
+          "followUp": "头一句我没听清，后面那句「吃得好多」倒听懂了，原来是在扯晚饭。",
+          "directionLead": "散步不必专挑静处，听听人声也好。",
+          "mood": "亲切"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.138Z"
+      }
+    },
+    "riverfront:traveler:sunset": {
+      "bucketKey": "riverfront:traveler:sunset",
+      "zoneId": "riverfront",
+      "zoneLabel": "湘江与滨江水岸",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "riverfront:traveler:sunset:01",
+          "greeting": "劳驾，你看湘江上那片光，肉眼看明明是红的，怎么到我手机里，就只剩白晃晃的一片？",
+          "followUp": "我还想拍给屋里人看，算了，等下打个电话，讲给他们听也一样。",
+          "directionLead": "先把手机收一收，慢慢看会儿江面。",
+          "mood": "闲适"
+        },
+        {
+          "id": "riverfront:traveler:sunset:02",
+          "greeting": "你也是出来吹风的？我包里这件薄衫背了一天，太阳还没落，湘江边上已经穿得住了。",
+          "followUp": "刚才我还嫌袖子长，这会儿手一缩，倒觉得这个长短正合适。",
+          "directionLead": "散散步，觉得风凉就挑个背风的地方歇歇。",
+          "mood": "微凉"
+        },
+        {
+          "id": "riverfront:traveler:sunset:03",
+          "greeting": "咦，你闻到炒辣椒的味没有？我头一回来湘江边看落日，天还亮着，肚子先晓得是饭点了。",
+          "followUp": "也不晓得是哪家在炒，刚想多闻一下，一阵江风过来又没了。",
+          "directionLead": "趁天色还亮，松松腿脚，随意走走。",
+          "mood": "烟火气"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.137Z"
+      }
+    },
+    "riverfront:worker:day": {
+      "bucketKey": "riverfront:worker:day",
+      "zoneId": "riverfront",
+      "zoneLabel": "湘江与滨江水岸",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "riverfront:worker:day:01",
+          "greeting": "你也是出来透口气的？我午饭刚吃完，工牌还没摘，站在湘江边倒不太想看手机。",
+          "followUp": "刚才吃饭还在回消息，一碗粉吃到末尾，才想起忘了放醋。",
+          "directionLead": "不赶事就慢慢走，看水面一亮一暗。",
+          "mood": "午间松快"
+        },
+        {
+          "id": "riverfront:worker:day:02",
+          "greeting": "太阳一出来，江面有点晃眼。你看我还眯起眼睛看，在办公室盯表格都没这么认真。",
+          "followUp": "本来是想看看对岸，结果光顾着看水上那些碎亮，倒也蛮有意思。",
+          "directionLead": "挑眼睛舒服的地方，随意看一会儿。",
+          "mood": "明晃晃"
+        },
+        {
+          "id": "riverfront:worker:day:03",
+          "greeting": "你听这江风，隔得近还好，稍微站开些，讲话就要大声点，不像在办公室，生怕吵到旁边的人。",
+          "followUp": "同事有时隔着桌子都发消息，出来散个步，才有空讲几句闲话。",
+          "directionLead": "放松点走，不讲话也可以听听风声。",
+          "mood": "自在"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.140Z"
+      }
+    },
+    "riverfront:worker:night": {
+      "bucketKey": "riverfront:worker:night",
+      "zoneId": "riverfront",
+      "zoneLabel": "湘江与滨江水岸",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "riverfront:worker:night:01",
+          "greeting": "刚下班？我走到湘江边上才发觉，工牌还挂在脖子上。天都黑了，还戴着它做什么。",
+          "followUp": "手上倒是不忙了，脚底下还赶得很，像是有人在后头催。",
+          "directionLead": "慢慢走一段，步子小一点也舒服。",
+          "mood": "松快"
+        },
+        {
+          "id": "riverfront:worker:night:02",
+          "greeting": "今晚江风蛮舒服。白天在办公室，谁把空调调低一点，总有人喊冷，吹这个倒不用商量。",
+          "followUp": "站着吹有点凉，走起来又刚好，外套先搭手上算了。",
+          "directionLead": "散散步，留意风吹在身上的轻重。",
+          "mood": "凉爽"
+        },
+        {
+          "id": "riverfront:worker:night:03",
+          "greeting": "你也在看江面？有一小片光刚拢起来，又散了。看了一天表格，眼睛倒喜欢看这个。",
+          "followUp": "表格里哪一行没对齐，我总想伸手调一下。水上的光歪歪斜斜，就随它。",
+          "directionLead": "挑个看得舒坦的地方，歇一歇眼睛。",
+          "mood": "闲适"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.143Z"
+      }
+    },
+    "riverfront:worker:sunset": {
+      "bucketKey": "riverfront:worker:sunset",
+      "zoneId": "riverfront",
+      "zoneLabel": "湘江与滨江水岸",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "riverfront:worker:sunset:01",
+          "greeting": "你也才下班？坐在湘江边上才看清，袖口蹭了两道笔印子。这会儿太阳一照，蓝汪汪的。",
+          "followUp": "算了，不搓它了。等下洗衣服再说，难得今天下班还赶得上看晚霞。",
+          "directionLead": "不急着赶路，挑片看着舒服的水光瞧瞧。",
+          "mood": "松快"
+        },
+        {
+          "id": "riverfront:worker:sunset:02",
+          "greeting": "你看江面那点亮光，肉眼看是碎的，拍出来倒连成了一片。我同事还问我是不是调了颜色。",
+          "followUp": "我说真没调，等我低头回完他那句话，再抬头，颜色又不一样了。",
+          "directionLead": "手机先收一收，慢慢看江水变颜色。",
+          "mood": "有味"
+        },
+        {
+          "id": "riverfront:worker:sunset:03",
+          "greeting": "碰到熟人了，刚才喊我吃饭，我摆摆手。倒不是不饿，是这阵江风吹得人蛮舒服，还不想走。",
+          "followUp": "在办公室吹了一天空调，总惦记着添件衣服。出来走走，领口松开反而正好。",
+          "directionLead": "趁天色还亮，散散步，吹一会儿风。",
+          "mood": "自在"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.141Z"
+      }
+    },
+    "street-default:citizen:day": {
+      "bucketKey": "street-default:citizen:day",
+      "zoneId": "street-default",
+      "zoneLabel": "长沙街头",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "street-default:citizen:day:01",
+          "greeting": "你也出来走走？长沙街头这点日头蛮会挑地方，只晒着我半边袖子，伸手一摸都是暖的。",
+          "followUp": "刚出门还嫌穿多了，走到阴凉里，袖口又舍不得挽起来。",
+          "directionLead": "慢慢走，留意身上的光怎么变。",
+          "mood": "暖融融"
+        },
+        {
+          "id": "street-default:citizen:day:02",
+          "greeting": "听见刚才那声招呼没有？喊的是吃了饭没，两个都没停脚，倒是各自笑了一下。",
+          "followUp": "要是当真把吃了什么一道道报给他听，他只怕还要愣一下。",
+          "directionLead": "放慢点脚步，听听街上的闲话。",
+          "mood": "亲切"
+        },
+        {
+          "id": "street-default:citizen:day:03",
+          "greeting": "你看那个人，手里提着一把葱，葱尖跟着步子一颠一颠的。我本来还在想中饭吃什么，看得有点想摊个蛋了。",
+          "followUp": "葱花我喜欢切得碎些，拌进蛋里头，省得一筷子下去全是葱。",
+          "directionLead": "随意逛逛，看看街上人手里提的菜。",
+          "mood": "家常"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.171Z"
+      }
+    },
+    "street-default:citizen:night": {
+      "bucketKey": "street-default:citizen:night",
+      "zoneId": "street-default",
+      "zoneLabel": "长沙街头",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "street-default:citizen:night:01",
+          "greeting": "你听那几个人问吃了饭没有，声气蛮大，不晓得的还以为是喊人回去吃饭，其实就是碰面打个招呼。",
+          "followUp": "有意思的是，两边脚步都没停，一问一答，刚好擦身过去。",
+          "directionLead": "不急着赶路，听听街上长长短短的招呼声。",
+          "mood": "热络"
+        },
+        {
+          "id": "street-default:citizen:night:02",
+          "greeting": "今晚这点风蛮舒服。刚出门还嫌衣领贴着脖子，走着走着凉快些了，倒不急着回去。",
+          "followUp": "白天总盼着手上的事快点做完，晚上散步就好，没什么非做完不可的。",
+          "directionLead": "挑个走着舒服的步子，让风吹一吹。",
+          "mood": "松快"
+        },
+        {
+          "id": "street-default:citizen:night:03",
+          "greeting": "刚才看你背后拖着个长影子，回头一看，我自己的也老长。晚上散步有时候净看这些没名堂的东西。",
+          "followUp": "换作白天，低头多半是看鞋带散了没有，哪会管影子有好长。",
+          "directionLead": "慢慢走，顺便瞧瞧脚边的光影怎么变。",
+          "mood": "闲趣"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.173Z"
+      }
+    },
+    "street-default:citizen:sunset": {
+      "bucketKey": "street-default:citizen:sunset",
+      "zoneId": "street-default",
+      "zoneLabel": "长沙街头",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "street-default:citizen:sunset:01",
+          "greeting": "你看地上，我俩明明隔开走，影子倒挨到一块去了。长沙街头这阵太阳不刺眼，散步正舒服。",
+          "followUp": "刚才还分不清哪截是我的，一摆手，你看，地上也有人打招呼。",
+          "directionLead": "放慢点脚步，留意脚边影子的变化。",
+          "mood": "轻快"
+        },
+        {
+          "id": "street-default:citizen:sunset:02",
+          "greeting": "闻到一点辣椒香没有？天还亮着，我本来还不觉得饿，走着走着就想起晚饭来了。",
+          "followUp": "这个时候街上碰见熟人，问一句吃了饭没有，还真不是客套。",
+          "directionLead": "不赶着走，留心风里还有些什么味。",
+          "mood": "家常"
+        },
+        {
+          "id": "street-default:citizen:sunset:03",
+          "greeting": "碰到什么高兴事了？隔这么远都听到你笑。我也出来走走，趁天色还没暗，正好扯个闲谈。",
+          "followUp": "就喜欢这样碰个面，不消专门约，手头那点小事也值得讲一讲。",
+          "directionLead": "边聊边走，得闲抬头看看天色。",
+          "mood": "随和"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.172Z"
+      }
+    },
+    "street-default:local-elder:day": {
+      "bucketKey": "street-default:local-elder:day",
+      "zoneId": "street-default",
+      "zoneLabel": "长沙街头",
+      "role": "本地老口子",
+      "roleKey": "local-elder",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "street-default:local-elder:day:01",
+          "greeting": "出来走走？长沙的日头有点怪，晒在背上蛮舒服，一晒到眼皮上，碰见熟人都要眯着眼认半天。",
+          "followUp": "看面相还没看得清，听见他喊你一声，倒是一下就晓得是哪个了。",
+          "directionLead": "不赶路就慢慢走，挑眼睛舒服的地方看看。",
+          "mood": "暖洋洋"
+        },
+        {
+          "id": "street-default:local-elder:day:02",
+          "greeting": "你听，街上有人问吃饭了没有，那不一定是问饭。长沙人白天碰了面，总得有句话接个头。",
+          "followUp": "真要留你吃饭，就不是这么轻飘飘一句了，还要问你辣椒吃得不吃得。",
+          "directionLead": "散步不妨放慢点，听听街上的闲话。",
+          "mood": "亲热"
+        },
+        {
+          "id": "street-default:local-elder:day:03",
+          "greeting": "手里没提东西，走起路来是轻快些。你看白天街上买菜回来的人，提得再满，也舍不得把葱折了。",
+          "followUp": "别的菜压一压不打紧，那把葱总要搁在最上头，绿尖尖露在外面。",
+          "directionLead": "脚下走得从容些，也看看身边人的手势。",
+          "mood": "闲适"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.183Z"
+      }
+    },
+    "street-default:local-elder:night": {
+      "bucketKey": "street-default:local-elder:night",
+      "zoneId": "street-default",
+      "zoneLabel": "长沙街头",
+      "role": "本地老口子",
+      "roleKey": "local-elder",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "street-default:local-elder:night:01",
+          "greeting": "才吃了饭，出来消食的吧？长沙这天气，白天嫌太阳晒，等到夜里有点风，倒舍不得回屋了。",
+          "followUp": "在屋里摇扇子，手都摇酸了，还不如街上偶尔来这么一阵。",
+          "directionLead": "不消赶路，慢慢走，身上凉快些再说。",
+          "mood": "晚凉"
+        },
+        {
+          "id": "street-default:local-elder:night:02",
+          "greeting": "听见那声笑没有？人家前头讲的什么我一句没听清，光听这个收尾，就晓得是桩好笑的事。",
+          "followUp": "夜里街上好玩就在这里，人都走过去了，后头还有一个忍不住在笑。",
+          "directionLead": "脚步放轻些，听听街上那些闲话。",
+          "mood": "轻快"
+        },
+        {
+          "id": "street-default:local-elder:night:03",
+          "greeting": "你看地上，我俩的影子刚才还叠在一块，这会儿你那个拖得老长，我这个倒缩到脚边来了。",
+          "followUp": "白天只顾看人，夜里有这点光影，平常走惯的街也有点不同。",
+          "directionLead": "散步时偶尔低头，看看影子怎么变。",
+          "mood": "闲趣"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.185Z"
+      }
+    },
+    "street-default:local-elder:sunset": {
+      "bucketKey": "street-default:local-elder:sunset",
+      "zoneId": "street-default",
+      "zoneLabel": "长沙街头",
+      "role": "本地老口子",
+      "roleKey": "local-elder",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "street-default:local-elder:sunset:01",
+          "greeting": "你看咯，长沙这日头还没全落，脚底下的影子倒拖得老长。人只挪一步，它像是跨了一大步。",
+          "followUp": "刚才光还晃眼，这会儿连衣裳袖子上的褶子都看得清清楚楚。",
+          "directionLead": "慢慢走，偶尔低头看一眼自己的影子。",
+          "mood": "闲趣"
+        },
+        {
+          "id": "street-default:local-elder:sunset:02",
+          "greeting": "吃了饭不？莫误会，不是催你吃饭。长沙人傍晚在街上碰个面，这句话比别的话先到嘴边。",
+          "followUp": "你就是刚放下筷子，也可以站着聊几句。问的是饭，想讲的倒不一定是饭。",
+          "directionLead": "散步不用赶趟，碰见熟人就歇歇脚。",
+          "mood": "亲热"
+        },
+        {
+          "id": "street-default:local-elder:sunset:03",
+          "greeting": "你倒会挑时候出来走。太阳晒不到脖颈了，地上还有点热气，这时候一丝丝风都觉着舒服。",
+          "followUp": "手里扇子也用不着使劲摇了，收在手上，听人讲话时拿来轻轻拍两下。",
+          "directionLead": "找个舒展的地方站站，等风过一过。",
+          "mood": "松快"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.184Z"
+      }
+    },
+    "street-default:traveler:day": {
+      "bucketKey": "street-default:traveler:day",
+      "zoneId": "street-default",
+      "zoneLabel": "长沙街头",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "street-default:traveler:day:01",
+          "greeting": "你也在长沙街上闲逛？刚才我举起手机，那两个提菜的人就收住了话，以为我要拍他们。",
+          "followUp": "我把手机一收，他们又接着讲那个南瓜，说半个就够吃了。",
+          "directionLead": "不忙着拍，边走边听听街上的闲话。",
+          "mood": "家常"
+        },
+        {
+          "id": "street-default:traveler:day:02",
+          "greeting": "日头晒得眯眼睛，你倒是一下就挑中了阴凉地方。我在长沙逛街，挑荫凉比挑景致还上心。",
+          "followUp": "你看那块树影，风一吹就散开，刚好漏了点光在你鞋面上。",
+          "directionLead": "拣阴凉处慢慢走，留意脚边的光。",
+          "mood": "清闲"
+        },
+        {
+          "id": "street-default:traveler:day:03",
+          "greeting": "我有个长沙话没听明白，想问问你。刚听人喊了声吃饭没，那边笑着应了一声，人都没停。",
+          "followUp": "我起先还当是约着吃中饭，看两个人各走各的，才觉出是在打招呼。",
+          "directionLead": "照自己的步子走，不用跟着旁人赶。",
+          "mood": "好奇"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.175Z"
+      }
+    },
+    "street-default:traveler:night": {
+      "bucketKey": "street-default:traveler:night",
+      "zoneId": "street-default",
+      "zoneLabel": "长沙街头",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "street-default:traveler:night:01",
+          "greeting": "你听得清他们在讲什么不？我来长沙，夜里在街上听人聊天，前头没听懂，最后那声笑倒是听懂了。",
+          "followUp": "好听的是有人还在笑，旁边那个已经接着讲起来了，一点不耽误。",
+          "directionLead": "放慢点脚步，听听街上说话的声调。",
+          "mood": "亲切"
+        },
+        {
+          "id": "street-default:traveler:night:02",
+          "greeting": "刚吃过晚饭？我也才放下筷子，嘴里还有点辣。这会儿在长沙街上走走，比马上回去躺着舒服。",
+          "followUp": "这趟出门别的还好，就是点菜的时候嘴硬，吃完了只想喝口水。",
+          "directionLead": "不妨散散步，挑有点晚风的地方歇歇。",
+          "mood": "松快"
+        },
+        {
+          "id": "street-default:traveler:night:03",
+          "greeting": "劳驾，让你先走。我刚才想拍张长沙的夜景，举起手机才看见，自己还站在人家走路的地方。",
+          "followUp": "其实刚才最想拍的是地上那团影子，等我让开，人家也走过去了。",
+          "directionLead": "边走边留意地上的光影，不必特意拍。",
+          "mood": "随意"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.177Z"
+      }
+    },
+    "street-default:traveler:sunset": {
+      "bucketKey": "street-default:traveler:sunset",
+      "zoneId": "street-default",
+      "zoneLabel": "长沙街头",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "street-default:traveler:sunset:01",
+          "greeting": "劳驾，借点空当让我拍张照。来长沙前净想着拍晚霞，真到了街上，倒觉得人走过去的影子更有意思。",
+          "followUp": "你看，提菜的人都走过去了，地上还拖着个晃悠悠的袋子影。",
+          "directionLead": "慢慢散个步，留意脚边影子的变化。",
+          "mood": "闲趣"
+        },
+        {
+          "id": "street-default:traveler:sunset:02",
+          "greeting": "你闻到饭菜香没有？我肚子还不饿，听见街上有人喊吃饭，心里倒跟着应了一声。",
+          "followUp": "在外头玩，最亲切的就是这种闲话，又不是喊我，听着也不见外。",
+          "directionLead": "散步不用赶，歇脚时听听街头的闲话。",
+          "mood": "亲切"
+        },
+        {
+          "id": "street-default:traveler:sunset:03",
+          "greeting": "你也是出来透气的？我白天逛长沙，手里那把扇子没停过，这会儿太阳收了些，总算舍得把它揣回包里。",
+          "followUp": "刚才光顾着挑阴凉地方歇脚，倒没留神，天色已经从亮白变成淡黄了。",
+          "directionLead": "挑个视野敞亮的地方，看看天色再走。",
+          "mood": "松快"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.176Z"
+      }
+    },
+    "street-default:worker:day": {
+      "bucketKey": "street-default:worker:day",
+      "zoneId": "street-default",
+      "zoneLabel": "长沙街头",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "street-default:worker:day:01",
+          "greeting": "刚吃过饭吧？看你走得不紧不慢的。我午休出来走走，脑子里还在想刚才那张表错在哪一栏。",
+          "followUp": "搭了这两句话，倒把表格忘了。午休要是还在算账，那不是白歇了？",
+          "directionLead": "慢慢散个步，不必想着非要走到哪里。",
+          "mood": "忙里偷闲"
+        },
+        {
+          "id": "street-default:worker:day:02",
+          "greeting": "借过一下，手上这杯茶怕晃到你。今天长沙这太阳，端杯热的出来，走几步就觉得自己选错了。",
+          "followUp": "在办公室坐着总嫌手凉，出来倒巴不得有点风。茶先放凉些再喝。",
+          "directionLead": "挑不晒眼的地方走走，肩膀也松一松。",
+          "mood": "晴暖"
+        },
+        {
+          "id": "street-default:worker:day:03",
+          "greeting": "刚才也有人问你吃了没？长沙街上这句招呼蛮有意思，碰见同事，明明一道吃过饭，张口还是这句。",
+          "followUp": "真要问你吃的什么，脚步早就停了。边走边问的，多半就是看见你了，欢喜。",
+          "directionLead": "散步时不妨听听街上那些短短的应答。",
+          "mood": "亲切"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.179Z"
+      }
+    },
+    "street-default:worker:night": {
+      "bucketKey": "street-default:worker:night",
+      "zoneId": "street-default",
+      "zoneLabel": "长沙街头",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "street-default:worker:night:01",
+          "greeting": "你也出来透口气？我刚下班，眼睛看屏幕看得发酸。这会儿在街上，光是抬头看一眼夜空都舒服。",
+          "followUp": "天黑了有个好处，不用什么都看清楚，衣服穿得皱巴巴也懒得管了。",
+          "directionLead": "慢慢走，挑个视野松快的地方抬头看看。",
+          "mood": "松快"
+        },
+        {
+          "id": "street-default:worker:night:02",
+          "greeting": "闻到辣椒香了没？长沙这个夜里，人本来只想下班散个步，走着走着，心里就开始盘算吃什么。",
+          "followUp": "嘴上讲晚上想吃清淡点，听见锅铲响，先想到的还是辣椒炒肉。",
+          "directionLead": "脚步放缓些，闻闻晚风里是什么味道。",
+          "mood": "烟火气"
+        },
+        {
+          "id": "street-default:worker:night:03",
+          "greeting": "你听，这边有人隔着老远喊朋友，一句长沙话，我耳机戴着都听清了。还是街上打招呼痛快。",
+          "followUp": "白天在单位，喊个人还要想想怎么称呼，下了班碰到熟人，喊个小名就笑了。",
+          "directionLead": "散步不赶趟，歇歇耳机听点街声。",
+          "mood": "亲热"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.181Z"
+      }
+    },
+    "street-default:worker:sunset": {
+      "bucketKey": "street-default:worker:sunset",
+      "zoneId": "street-default",
+      "zoneLabel": "长沙街头",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "street-default:worker:sunset:01",
+          "greeting": "你也才下班？我刚才还眯着眼睛看手机，把屏幕一收，才看清长沙街上这点夕照，蛮舒服。",
+          "followUp": "说起来也好笑，上班盯一天屏幕，出来还举着它，眼睛都没歇过。",
+          "directionLead": "散步时不急着低头，看看天色就好。",
+          "mood": "松快"
+        },
+        {
+          "id": "street-default:worker:sunset:02",
+          "greeting": "闻到饭菜香没有？我本来还在想手头那点事，街上不晓得哪家在炒辣椒，这一下只想晚饭了。",
+          "followUp": "天还亮着半边，肚子倒比人守时，一闻到锅里的香气就催起来。",
+          "directionLead": "慢慢走，让这点饭香陪你散个步。",
+          "mood": "暖融融"
+        },
+        {
+          "id": "street-default:worker:sunset:03",
+          "greeting": "你看地上两个影子，挨得比我们人还近。傍晚在长沙街上走，有时候是这些小事叫人想笑。",
+          "followUp": "白天开口多半是问事情办好没有，下了班，讲句没什么用的话也自在。",
+          "directionLead": "放慢些脚步，留意影子怎么跟着人走。",
+          "mood": "闲适"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.180Z"
+      }
+    },
+    "wuyi:citizen:day": {
+      "bucketKey": "wuyi:citizen:day",
+      "zoneId": "wuyi",
+      "zoneLabel": "五一商圈",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "wuyi:citizen:day:01",
+          "greeting": "也是出来散步的？白天走五一这一带，最容易让别人的脚步带着走，走快了才记起自己又不赶事。",
+          "followUp": "看前头的人抬手腕看表，我也看了一眼，看完倒把自己逗笑了。",
+          "directionLead": "照自己的步子走，不用赶上旁人。",
+          "mood": "悠哉"
+        },
+        {
+          "id": "wuyi:citizen:day:02",
+          "greeting": "你看地上那一晃，还以为是条花裙子，人走近了才看清是把花伞。五一这边出太阳就有这种看头。",
+          "followUp": "伞底下那张脸没看清，倒是那朵大红花，闭上眼还记得。",
+          "directionLead": "慢慢走，留意日头底下晃动的颜色。",
+          "mood": "明晃晃"
+        },
+        {
+          "id": "wuyi:citizen:day:03",
+          "greeting": "你听，刚才那声笑好响。我还以为是谁讲了句好笑的，原来是两个熟人在五一这边碰上了。",
+          "followUp": "两个人都在问对方吃了饭没有，偏偏哪个都没顾得上答。",
+          "directionLead": "不妨放慢点，听听街上的人声。",
+          "mood": "亲热"
+        },
+        {
+          "id": "wuyi:citizen:day:04",
+          "greeting": "闻到点辣椒香没有？本来只想趁白天在五一这块散个步，菜名倒先在脑壳里过了一遍。",
+          "followUp": "也不用多丰盛，青椒带一点焦边，光想想就觉得好下饭。",
+          "directionLead": "松松肩膀慢慢逛，不必特意找什么。",
+          "mood": "家常"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.043Z"
+      }
+    },
+    "wuyi:citizen:night": {
+      "bucketKey": "wuyi:citizen:night",
+      "zoneId": "wuyi",
+      "zoneLabel": "五一商圈",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "wuyi:citizen:night:01",
+          "greeting": "你也不赶路？五一这片夜里人多，走着走着就跟前头的人一个步子了，我散个步都差点走出一身汗。",
+          "followUp": "好笑的是，前头的人一停，我也跟着停，其实我又没什么要等的。",
+          "directionLead": "不妨收一收步子，照自己舒服的走。",
+          "mood": "自在"
+        },
+        {
+          "id": "wuyi:citizen:night:02",
+          "greeting": "吃过饭出来消食的吧？在五一这片散步最考验人，夜风里带一点孜然味，明明肚子是饱的。",
+          "followUp": "你看，本来聊的是散步，鼻子比嘴巴还急，又想起吃的来了。",
+          "directionLead": "慢慢散散步，闻闻风里还有什么味。",
+          "mood": "馋意"
+        },
+        {
+          "id": "wuyi:citizen:night:03",
+          "greeting": "你听，刚刚有人喊了声满哥，回头的不止一个。五一这片夜里别的声音再杂，这两个字倒听得清。",
+          "followUp": "没喊自己也不要紧，对上一眼笑一下，各走各的，不尴尬。",
+          "directionLead": "散步时听听人声，不用句句听清。",
+          "mood": "亲切"
+        },
+        {
+          "id": "wuyi:citizen:night:04",
+          "greeting": "刚拍的是夜景吧？我看你举起手机，特意站住了，结果旁边几个人也跟着站住，生怕进了你的相。",
+          "followUp": "其实五一这片的夜景，少了走路的人，看着倒不像平常的样子。",
+          "directionLead": "把手机收一收，边走边看看也蛮好。",
+          "mood": "随意"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.046Z"
+      }
+    },
+    "wuyi:citizen:sunset": {
+      "bucketKey": "wuyi:citizen:sunset",
+      "zoneId": "wuyi",
+      "zoneLabel": "五一商圈",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "wuyi:citizen:sunset:01",
+          "greeting": "你也是出来散步的？五一这块一到傍晚，看脚步就晓得谁在等人，走得再慢也忍不住回头看。",
+          "followUp": "等到熟人招手，刚才还伸着脖子找的那个，倒不急着走了。",
+          "directionLead": "不赶趟就慢慢走，照自己的步子来。",
+          "mood": "闲适"
+        },
+        {
+          "id": "wuyi:citizen:sunset:02",
+          "greeting": "闻到饭菜香没有？在五一这块散步，最怕天擦黑还没想好吃什么，闻到个什么都想吃。",
+          "followUp": "本来只想回去煮碗面，闻着像是谁在炒辣椒，又惦记起米饭来了。",
+          "directionLead": "慢些走，留意风里那点饭菜香。",
+          "mood": "烟火气"
+        },
+        {
+          "id": "wuyi:citizen:sunset:03",
+          "greeting": "借你看个稀奇，刚才那件白衬衣，在晚霞底下泛着浅粉，我还当人家穿的就是这个颜色。",
+          "followUp": "人一走进阴影里，才看清是白的。不赶路的时候，眼睛净看这些。",
+          "directionLead": "散步时留意一下街上明暗的变化。",
+          "mood": "有趣"
+        },
+        {
+          "id": "wuyi:citizen:sunset:04",
+          "greeting": "刚听见一句“吃了没”，我差点就应了。五一这块天还没黑透，街上连招呼声都换成晚饭了。",
+          "followUp": "你说这话也有意思，问的人没停步，答的人也不用报菜名。",
+          "directionLead": "走累了就歇歇，听听街上的闲话。",
+          "mood": "亲切"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.045Z"
+      }
+    },
+    "wuyi:photographer:day": {
+      "bucketKey": "wuyi:photographer:day",
+      "zoneId": "wuyi",
+      "zoneLabel": "五一商圈",
+      "role": "摄影爱好者",
+      "roleKey": "photographer",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "wuyi:photographer:day:01",
+          "greeting": "看你也在眯眼睛，五一这边白天光有点晃人。我倒喜欢拍人拿手遮太阳，脸只露出一半。",
+          "followUp": "有时候手刚放下来，人还皱着鼻子，这一下比摆好的表情有意思。",
+          "directionLead": "慢慢走，留意日头底下那些小动作。",
+          "mood": "鲜活"
+        },
+        {
+          "id": "wuyi:photographer:day:02",
+          "greeting": "你看，白天在五一这边拍照，我常常先看中一个颜色，等举起相机才发现，是人家提的一把青菜。",
+          "followUp": "叶子还从袋口伸出来一截，跟旁边那些收拾得齐齐整整的衣裳不一样。",
+          "directionLead": "散步时不妨看看人手里提的颜色。",
+          "mood": "家常"
+        },
+        {
+          "id": "wuyi:photographer:day:03",
+          "greeting": "刚才差点以为人家在喊我，手一抖，照片都拍糊了。五一这边大白天的，碰见熟人打招呼要扯起嗓子。",
+          "followUp": "这张我先不删，招手的那一下虽然是虚的，看得出两个人碰见了高兴。",
+          "directionLead": "脚步放缓些，听听人声里的笑意。",
+          "mood": "热络"
+        },
+        {
+          "id": "wuyi:photographer:day:04",
+          "greeting": "你猜我刚才拍的什么？不是街上的人，是脚下的影子。五一这边晴天好玩，人还没碰面，影子先搭上了。",
+          "followUp": "要是光看那张照片，还以为他们是并排走的，其实各走各的路。",
+          "directionLead": "挑个不碍人的地方，看看光影聚散。",
+          "mood": "闲趣"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.058Z"
+      }
+    },
+    "wuyi:photographer:night": {
+      "bucketKey": "wuyi:photographer:night",
+      "zoneId": "wuyi",
+      "zoneLabel": "五一商圈",
+      "role": "摄影爱好者",
+      "roleKey": "photographer",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "wuyi:photographer:night:01",
+          "greeting": "手上那袋宵夜不用收，边走边吃也蛮好。你看五一这头，晚上举着相机的人多，肯自在嚼东西的倒少。",
+          "followUp": "真要拍，我先问你一声。嘴里那口还没咽下去，哪个愿意给人拍？",
+          "directionLead": "慢慢走，照你平常散步的步子就好。",
+          "mood": "自在"
+        },
+        {
+          "id": "wuyi:photographer:night:02",
+          "greeting": "你也在等人走过去才按快门？五一这边的夜景，我倒觉得留个晃过去的肩膀，比拍得空空的好看。",
+          "followUp": "有时人都走出画面了，还留着半截影子，我挑照片反倒舍不得删那张。",
+          "directionLead": "散步时留意脚边，看看影子怎么变。",
+          "mood": "轻快"
+        },
+        {
+          "id": "wuyi:photographer:night:03",
+          "greeting": "刚才还是白衬衣，一转眼就照成粉的了，你看见没？晚上在五一这块拍照，衣裳的颜色可说不准。",
+          "followUp": "眼睛看着不觉得，低头看照片才晓得，连袖口那道折痕都染了点粉。",
+          "directionLead": "走走停停，留心身上落了什么颜色的光。",
+          "mood": "新鲜"
+        },
+        {
+          "id": "wuyi:photographer:night:04",
+          "greeting": "相机先挂着，听你讲。五一这块晚上有个事蛮有意思，隔着人听见一声笑，好几个人一起回头。",
+          "followUp": "照片上只看得到大家扭着头，不晓得是为什么，还是在场的人听得明白。",
+          "directionLead": "把脚步放慢些，听听人声里的停顿。",
+          "mood": "闲适"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.062Z"
+      }
+    },
+    "wuyi:photographer:sunset": {
+      "bucketKey": "wuyi:photographer:sunset",
+      "zoneId": "wuyi",
+      "zoneLabel": "五一商圈",
+      "role": "摄影爱好者",
+      "roleKey": "photographer",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "wuyi:photographer:sunset:01",
+          "greeting": "你看，五一这边人多也有人多的好处。刚才还觉得光有点晃眼，有人打跟前一过，肩头那圈亮边倒蛮好看。",
+          "followUp": "这种光只留得住个轮廓，认不出是谁，倒看得出哪个在赶路，哪个在等人。",
+          "directionLead": "慢慢走，看看斜光落在人身上是什么样。",
+          "mood": "生动"
+        },
+        {
+          "id": "wuyi:photographer:sunset:02",
+          "greeting": "你也拍天色？我刚才在五一这边拍了一张，拿下来一看，天倒是粉的，就是没眼睛看到的那么淡。",
+          "followUp": "本来想把颜色调浓点，一对着天看，又觉得还是淡点耐看。",
+          "directionLead": "找个开阔处，看看天色是怎么变淡的。",
+          "mood": "清淡"
+        },
+        {
+          "id": "wuyi:photographer:sunset:03",
+          "greeting": "这个点在五一这块散步，你留意过脚底下没有？人还没走到跟前，拎在手里的菜就在地上晃起来了。",
+          "followUp": "拍影子蛮有意思，光看那几根细细的叶子，我还猜了半天是不是葱。",
+          "directionLead": "放慢点脚步，留意地上晃动的影子。",
+          "mood": "有趣"
+        },
+        {
+          "id": "wuyi:photographer:sunset:04",
+          "greeting": "先不拍了，陪你站一会儿。五一这块天还亮着，耳朵听起来倒像已经晚了，净是问人家吃饭没有的。",
+          "followUp": "照片里只看得见人偏头张嘴，搁在现场听，才晓得是在喊熟人。",
+          "directionLead": "相机先放一放，散步也听听街上的声音。",
+          "mood": "亲切"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.060Z"
+      }
+    },
+    "wuyi:tea-clerk:day": {
+      "bucketKey": "wuyi:tea-clerk:day",
+      "zoneId": "wuyi",
+      "zoneLabel": "五一商圈",
+      "role": "茶饮店员",
+      "roleKey": "tea-clerk",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "wuyi:tea-clerk:day:01",
+          "greeting": "冰要少放一点不？五一这片白天逛起来，手上捏着杯茶，常常是看街看得起劲，忘记喝。",
+          "followUp": "冰化了茶味就淡些，你要是打算慢慢喝，我就少给你搁几块。",
+          "directionLead": "不赶路就慢慢逛，看看街上来去的人。",
+          "mood": "闲适"
+        },
+        {
+          "id": "wuyi:tea-clerk:day:02",
+          "greeting": "这杯我给你擦一下再递过来。外头日头好，冷杯子才拿出来，杯壁上就蒙了一层细汗。",
+          "followUp": "你手上还提着东西，杯子先放我这里，等你腾出手了再拿。",
+          "directionLead": "逛着留意一下，哪片树影看着最清凉。",
+          "mood": "体贴"
+        },
+        {
+          "id": "wuyi:tea-clerk:day:03",
+          "greeting": "你们刚还在商量吃什么，怎么一下都笑了？我在这儿做茶，白天听得最多的就是那句随便。",
+          "followUp": "嘴上说随便，真要谁提个主意，大家的口味一下子就都讲清楚了。",
+          "directionLead": "结伴就放慢些，边逛边把闲话讲完。",
+          "mood": "轻快"
+        },
+        {
+          "id": "wuyi:tea-clerk:day:04",
+          "greeting": "先别忙着选甜的。五一这边白天好吃的多，你要是刚吃过口味重的，这杯想喝什么味？",
+          "followUp": "有人想喝口清茶换换味，也有人就惦记那点甜，看你今天是哪一种。",
+          "directionLead": "找个开阔处歇歇眼睛，再接着逛。",
+          "mood": "自在"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.064Z"
+      }
+    },
+    "wuyi:tea-clerk:night": {
+      "bucketKey": "wuyi:tea-clerk:night",
+      "zoneId": "wuyi",
+      "zoneLabel": "五一商圈",
+      "role": "茶饮店员",
+      "roleKey": "tea-clerk",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "wuyi:tea-clerk:night:01",
+          "greeting": "刚想问你喝什么，看你还扭头找人呢，不急。五一这边晚上人一多，同伴穿件什么颜色的衣服反倒好认些。",
+          "followUp": "你手先空着，等人齐了再拿茶，省得一只手端着杯子还要翻手机。",
+          "directionLead": "慢慢走，留意夜里衣裳的颜色。",
+          "mood": "不慌"
+        },
+        {
+          "id": "wuyi:tea-clerk:night:02",
+          "greeting": "想喝淡一点的？我本来要问你是怕甜还是怕茶浓，外头刚好一阵笑声，我自己说的话都没听清。",
+          "followUp": "有人说淡，是想少点甜，茶味还得足。这个不问清，光靠猜容易弄反。",
+          "directionLead": "散步时歇歇嗓子，听听街上的声音。",
+          "mood": "喧闹"
+        },
+        {
+          "id": "wuyi:tea-clerk:night:03",
+          "greeting": "你问这杯是什么颜色？夜里隔着杯壁看不太准，街上的光映进来，我手稍微一转，它又是另一个样。",
+          "followUp": "你看，连我手指头都给照红了。要不是自己拿着，还真以为是茶透出来的。",
+          "directionLead": "逛累了就站站，看街光在人身上换颜色。",
+          "mood": "斑斓"
+        },
+        {
+          "id": "wuyi:tea-clerk:night:04",
+          "greeting": "手上提的是吃的吧，隔着袋子都有点香。晚上在五一逛，常有这样的事，嘴里还辣着就来问茶了。",
+          "followUp": "不用急着告诉我想喝什么，先把那一口咽下去，边嚼边讲蛮费劲的。",
+          "directionLead": "吃东西就歇一歇，吃舒服了再散步。",
+          "mood": "热乎"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.068Z"
+      }
+    },
+    "wuyi:tea-clerk:sunset": {
+      "bucketKey": "wuyi:tea-clerk:sunset",
+      "zoneId": "wuyi",
+      "zoneLabel": "五一商圈",
+      "role": "茶饮店员",
+      "roleKey": "tea-clerk",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "wuyi:tea-clerk:sunset:01",
+          "greeting": "你看杯子上那点橘红，莫以为是茶色。五一这边的落日照过来，连清水都像泡了茶。",
+          "followUp": "手上稍微转一下杯子，亮的那块就挪开了，这下看得清茶本来的颜色。",
+          "directionLead": "散步时留意一下，余晖还落在什么地方。",
+          "mood": "暖亮"
+        },
+        {
+          "id": "wuyi:tea-clerk:sunset:02",
+          "greeting": "茶拿稳了，先不忙喝。这个时候五一街上人走得急，碰着你胳膊一下，茶倒没事，衣裳要洗。",
+          "followUp": "特别是跟人边走边讲的时候，讲到起劲处，拿杯子那只手也要跟着比画。",
+          "directionLead": "等脚步松快些了，再边走边聊。",
+          "mood": "人声稠"
+        },
+        {
+          "id": "wuyi:tea-clerk:sunset:03",
+          "greeting": "你是想喝清爽点的？太阳看着快落了，五一这街上走一趟，额头还是冒汗，难怪你拿不定主意要不要冰。",
+          "followUp": "冰少放点也行，捧着杯子手心有点凉意，又不至于第一口就冰得牙齿发酸。",
+          "directionLead": "不赶路的话，挑着阴凉慢慢散个步。",
+          "mood": "余热"
+        },
+        {
+          "id": "wuyi:tea-clerk:sunset:04",
+          "greeting": "手里的茶不急着分，先问清哪杯是谁的。天边还亮着，你们几个在五一碰了头，有话慢慢讲。",
+          "followUp": "我听你们光是商量等下吃什么，就换了好几个菜名，怕是越讲越饿。",
+          "directionLead": "等大家都拿好了，散着步商量也成。",
+          "mood": "闲聚"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.066Z"
+      }
+    },
+    "wuyi:traveler:day": {
+      "bucketKey": "wuyi:traveler:day",
+      "zoneId": "wuyi",
+      "zoneLabel": "五一商圈",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "wuyi:traveler:day:01",
+          "greeting": "你也是来五一这边逛的？刚才家里人问我长沙热不热闹，我想拍张照给他们看，拍完又觉得少了点什么。",
+          "followUp": "后来想明白了，是少了声音。边上那几个人讲长沙话，笑声都接得好快。",
+          "directionLead": "慢点走，听听街上的声音怎么变。",
+          "mood": "闹热"
+        },
+        {
+          "id": "wuyi:traveler:day:02",
+          "greeting": "太阳一出来，我在五一这边逛街就总挑有阴凉的地方走。看你也收了步子，是不是也有点晒？",
+          "followUp": "手背叫太阳晒得热乎乎的，一进阴影，那点风吹过来才觉出凉快。",
+          "directionLead": "散步不赶趟，挑自己觉得舒服的地方走。",
+          "mood": "闲适"
+        },
+        {
+          "id": "wuyi:traveler:day:03",
+          "greeting": "刚在想中饭吃什么，身边正好有两个人也在商量。白天逛五一这片，肚子倒比眼睛先有了主意。",
+          "followUp": "本来还没多饿，听见一句想吃点带汤的，这下连吃什么都有数了。",
+          "directionLead": "把步子放缓，留意风里飘过的饭香。",
+          "mood": "有滋味"
+        },
+        {
+          "id": "wuyi:traveler:day:04",
+          "greeting": "我正犹豫要不要把外套收起来。五一这边街上有人穿得清清爽爽，有人还把领口拢得蛮严实，看谁都像有道理。",
+          "followUp": "出门时挺精神的一件衣裳，这会儿搭在胳膊上，倒方便认人了。",
+          "directionLead": "不妨自在走走，看看人群里的颜色。",
+          "mood": "轻松"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.048Z"
+      }
+    },
+    "wuyi:traveler:night": {
+      "bucketKey": "wuyi:traveler:night",
+      "zoneId": "wuyi",
+      "zoneLabel": "五一商圈",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "wuyi:traveler:night:01",
+          "greeting": "你也是吃完出来散步的？我在五一这边走，只敢说吃过了，不敢说吃饱了，闻到香味又是另一回事。",
+          "followUp": "刚才还说什么都吃不下，听见旁边有人问辣不辣，我也想听个答复。",
+          "directionLead": "慢慢散个步，闻闻夜风里有什么味道。",
+          "mood": "嘴馋"
+        },
+        {
+          "id": "wuyi:traveler:night:02",
+          "greeting": "能替我看一眼这张相片不？五一这边的夜色倒是拍清楚了，怎么我自己眯着个眼睛。",
+          "followUp": "我看先别删，出来玩总不能张张都站得笔直，这张看着倒像我。",
+          "directionLead": "把手机收一收，随意看看街上的光影。",
+          "mood": "随性"
+        },
+        {
+          "id": "wuyi:traveler:night:03",
+          "greeting": "你听得懂长沙话不？今晚在五一这边，旁边几个人讲得好快，我光听出最后那句是问话。",
+          "followUp": "要我跟着学就难了，心里头念着还挺像，一开口就是自己屋里的腔。",
+          "directionLead": "放慢点步子，听听街上的说话声。",
+          "mood": "好奇"
+        },
+        {
+          "id": "wuyi:traveler:night:04",
+          "greeting": "我歇口气再走。出来玩穿了双新鞋，白天还蛮得意，到晚上才晓得，还是旧鞋子好。",
+          "followUp": "五一这边还有得逛，我倒不想赶了，难得出来，犯不着跟自己的脚较劲。",
+          "directionLead": "拣个松快的步调，走累了就歇歇。",
+          "mood": "松快"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.052Z"
+      }
+    },
+    "wuyi:traveler:sunset": {
+      "bucketKey": "wuyi:traveler:sunset",
+      "zoneId": "wuyi",
+      "zoneLabel": "五一商圈",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "wuyi:traveler:sunset:01",
+          "greeting": "你看这张拍得清楚不？五一这会儿的天色蛮好，我光顾着拍天，倒把底下那几个说笑的人漏了。",
+          "followUp": "刚才有个人笑弯了腰，旁边的朋友还替他提着东西，那一下比光拍天有意思。",
+          "directionLead": "慢慢走，碰到有意思的光影就多看一眼。",
+          "mood": "晚光生趣"
+        },
+        {
+          "id": "wuyi:traveler:sunset:02",
+          "greeting": "你也是来长沙玩的？我在五一听见人家隔着人堆喊吃饭，还当是喊我，肚子饿的人耳朵真灵。",
+          "followUp": "天还亮着，本来不觉得该吃饭，听他们商量吃什么，我连菜都在心里点好了。",
+          "directionLead": "散步不赶趟，顺便闻闻晚饭的香气。",
+          "mood": "馋意"
+        },
+        {
+          "id": "wuyi:traveler:sunset:03",
+          "greeting": "你晓得这边傍晚还晒不晒？我来五一逛街，外套拿在手上嫌累，穿起来又怕一背的汗。",
+          "followUp": "刚才看见有人把衣服搭在肩上，手空出来了，还能边走边剥个橘子。",
+          "directionLead": "挑走着舒服的地方，松松肩膀慢慢逛。",
+          "mood": "日头将收"
+        },
+        {
+          "id": "wuyi:traveler:sunset:04",
+          "greeting": "借问一句，你也是等朋友的？五一这边天一擦黑，我看谁挥手都像在招呼我，差点应了别人。",
+          "followUp": "真等到熟人倒不要挥手，隔着人群听见那声笑，我就认得出来。",
+          "directionLead": "不妨找个开阔处歇歇眼，看看来往的人。",
+          "mood": "闲等"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.050Z"
+      }
+    },
+    "wuyi:worker:day": {
+      "bucketKey": "wuyi:worker:day",
+      "zoneId": "wuyi",
+      "zoneLabel": "五一商圈",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "wuyi:worker:day:01",
+          "greeting": "你也刚吃完饭？我在五一这一带上班，午饭最怕碰到同事问吃什么，两个人一句随便，站着就没动了。",
+          "followUp": "等旁边有人报个菜名，事情反倒好办，一听就晓得自己想不想吃。",
+          "directionLead": "慢慢散个步，留意街上飘来的饭菜香。",
+          "mood": "午间闲话"
+        },
+        {
+          "id": "wuyi:worker:day:02",
+          "greeting": "看这步子就晓得你今天不赶。我在五一这边上班走惯了，人家一走快，我明明不急也跟着加快。",
+          "followUp": "要是跟同事边走边聊就好些，一句话还没讲完，总要等人家一下。",
+          "directionLead": "照自己的步子走，不用跟人比快慢。",
+          "mood": "从容"
+        },
+        {
+          "id": "wuyi:worker:day:03",
+          "greeting": "眼睛有点晃，是吧？五一这边日头好的时候，从电脑跟前出来，看谁都眯着眼，熟人都不敢先喊。",
+          "followUp": "等眼睛舒服些，再看刚刚那个朝你笑的人，原来是天天碰面的同事。",
+          "directionLead": "挑光线柔和的地方走走，让眼睛歇歇。",
+          "mood": "晴暖"
+        },
+        {
+          "id": "wuyi:worker:day:04",
+          "greeting": "你听，刚才那通电话，开头还是长沙话，讲到工作就换了普通话。五一这边白天蛮容易听到，我自己也这样。",
+          "followUp": "最有意思是最后那句，好好好，事情一讲妥，乡音又回来了。",
+          "directionLead": "散步时不妨听听街上高低不同的话音。",
+          "mood": "亲切"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.053Z"
+      }
+    },
+    "wuyi:worker:night": {
+      "bucketKey": "wuyi:worker:night",
+      "zoneId": "wuyi",
+      "zoneLabel": "五一商圈",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "wuyi:worker:night:01",
+          "greeting": "也才下班？五一这边晚上人多，前头的人停下来回消息，我也跟着站住了，才想起自己又不赶时间。",
+          "followUp": "上班的时候怕慢，下班了还在心里催人家，想想有点好笑。",
+          "directionLead": "慢慢走，留点空当给赶路的人。",
+          "mood": "松快"
+        },
+        {
+          "id": "wuyi:worker:night:02",
+          "greeting": "你说，约人吃宵夜，头一句是不是都问吃了没？刚才听人这么问，我这肚子才晓得下班了。",
+          "followUp": "五一这边晚上讲吃的声音多，刚还只想回去躺着，听着听着又有了胃口。",
+          "directionLead": "不急着拿主意，散散步再想吃什么。",
+          "mood": "馋意"
+        },
+        {
+          "id": "wuyi:worker:night:03",
+          "greeting": "我手机亮得晃眼，你帮我看看，调成这样是不是好多了？在五一这片上班，出来一看才晓得天黑透了。",
+          "followUp": "眼睛盯了一天的小字，抬头看人说话，连人家挑个眉毛都觉得生动。",
+          "directionLead": "把手机收一收，随意看看街上的人。",
+          "mood": "舒展"
+        },
+        {
+          "id": "wuyi:worker:night:04",
+          "greeting": "你听，我电话里要是说在家休息，人家肯定不信。五一这边一到晚上，我不讲话，那头都听得蛮热闹。",
+          "followUp": "刚才同事还问我是不是在聚餐，其实就我一个，下了班在街上晃晃。",
+          "directionLead": "挑个听着舒服的地方，歇歇脚也好。",
+          "mood": "自在"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.056Z"
+      }
+    },
+    "wuyi:worker:sunset": {
+      "bucketKey": "wuyi:worker:sunset",
+      "zoneId": "wuyi",
+      "zoneLabel": "五一商圈",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "wuyi:worker:sunset:01",
+          "greeting": "刚收工？你看五一这边，日头都软下来了，脚步还是一个比一个急，我这工牌都忘了摘。",
+          "followUp": "有时候都不是赶什么事，就是前面的人一抬脚，自己也跟着走快了。",
+          "directionLead": "不妨放慢点，照自己舒服的步子走。",
+          "mood": "松快"
+        },
+        {
+          "id": "wuyi:worker:sunset:02",
+          "greeting": "带伞了没？我不是讲要落雨，你看这斜太阳，五一这边好多人举只手挡在眉毛上，蛮整齐的。",
+          "followUp": "在办公室坐久了，看屏幕嫌暗，出来又眯起眼睛，倒是眼睛最忙。",
+          "directionLead": "留意脚边的影子，眼睛也歇一歇。",
+          "mood": "轻快"
+        },
+        {
+          "id": "wuyi:worker:sunset:03",
+          "greeting": "你想好晚饭吃什么没？在五一这片下班，天边还有点红，旁边打电话的已经报起菜名了。",
+          "followUp": "本来还不觉得饿，偏偏听清了一句辣椒炒肉，这下不必再想了。",
+          "directionLead": "慢慢散个步，闻闻空气里有什么香味。",
+          "mood": "家常"
+        },
+        {
+          "id": "wuyi:worker:sunset:04",
+          "greeting": "先别收手机，刚才你拍的那片天又变颜色了。我下班在五一这边等人的时候，就喜欢看这个。",
+          "followUp": "刚发过去还是亮堂堂的，等对方回个好看，再抬头，已经不是那张相片了。",
+          "directionLead": "找个视野开阔的地方，放下手机看看。",
+          "mood": "闲适"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.055Z"
+      }
+    },
+    "yuelu:citizen:day": {
+      "bucketKey": "yuelu:citizen:day",
+      "zoneId": "yuelu",
+      "zoneLabel": "岳麓山与大学城",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "yuelu:citizen:day:01",
+          "greeting": "你也出来走走？岳麓山这边白天散步，蛮容易分心，树影在脚背上一晃，我就想抬头看是什么叶子。",
+          "followUp": "隔着叶子只觉得绿，漏点日头下来细看，同一片叶子还有深有浅。",
+          "directionLead": "慢慢走，留意脚边晃过的树影。",
+          "mood": "斑驳"
+        },
+        {
+          "id": "yuelu:citizen:day:02",
+          "greeting": "在大学城散步，你听得出哪个在赶课不？有的人嘴上还在接同伴的话，脚底下可一点没耽搁。",
+          "followUp": "也有聊得舍不得散的，书都夹到胳膊底下了，还要把那句没讲完的讲完。",
+          "directionLead": "照自己的步子走，听听人声起落。",
+          "mood": "热络"
+        },
+        {
+          "id": "yuelu:citizen:day:03",
+          "greeting": "你出门前添衣服没有？白天到岳麓山这边走一圈，站着觉得风凉，走着走着袖口就挽起来了。",
+          "followUp": "所以我不大信刚出门那一下，身上暖了再试那阵风，吹着正舒服。",
+          "directionLead": "步子放缓一点，感觉一下风吹过手背。",
+          "mood": "舒坦"
+        },
+        {
+          "id": "yuelu:citizen:day:04",
+          "greeting": "还没到饭点，你想好吃什么没有？白天在大学城散步，听见人家商量中饭，本来不饿也有点想吃了。",
+          "followUp": "最有意思是都说随便，等一个人提议吃粉，另一个马上就有了主意。",
+          "directionLead": "先随意逛逛，不急着拿主意。",
+          "mood": "闲适"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.070Z"
+      }
+    },
+    "yuelu:citizen:night": {
+      "bucketKey": "yuelu:citizen:night",
+      "zoneId": "yuelu",
+      "zoneLabel": "岳麓山与大学城",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "yuelu:citizen:night:01",
+          "greeting": "你看得出哪一块是山不？岳麓山白天好认，夜里得挑天色还亮一点的地方，才看得清山边边。",
+          "followUp": "刚才我还以为那一小块是山尖，晃了一下才晓得，认成树梢了。",
+          "directionLead": "找个看得开的地方，抬头瞧一眼。",
+          "mood": "清静"
+        },
+        {
+          "id": "yuelu:citizen:night:02",
+          "greeting": "你听，大学城的学生散步也蛮有意思。刚刚还在讲题目，没讲出个名堂，倒把夜宵吃什么商量好了。",
+          "followUp": "这个我听得懂，想吃辣的跟怕吃辣的凑一起，总有一个要让步。",
+          "directionLead": "照自己的步子走，听听街上的闲话。",
+          "mood": "热络"
+        },
+        {
+          "id": "yuelu:citizen:night:03",
+          "greeting": "手里这件衣服，出门嫌它多余，搭在胳膊上又嫌热。到山脚下吹口夜风，才觉得带了也好。",
+          "followUp": "扣子就不扣了，散步到底跟坐着不同，脚下一动身上就暖。",
+          "directionLead": "走得舒服就好，有风时稍微歇歇脚。",
+          "mood": "凉快"
+        },
+        {
+          "id": "yuelu:citizen:night:04",
+          "greeting": "你也是吃过饭出来消食的？在家里坐着，总觉得还有碗没收，到了大学城街上，反倒肯空着手走一走。",
+          "followUp": "夜里最自在的就是有人问你去哪里，你说不去哪里，人家也懂。",
+          "directionLead": "不必挑地方，随意溜达一会儿就好。",
+          "mood": "闲适"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.074Z"
+      }
+    },
+    "yuelu:citizen:sunset": {
+      "bucketKey": "yuelu:citizen:sunset",
+      "zoneId": "yuelu",
+      "zoneLabel": "岳麓山与大学城",
+      "role": "散步的市民",
+      "roleKey": "citizen",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "yuelu:citizen:sunset:01",
+          "greeting": "你也出来散步？我看岳麓山这边的树影都拖长了，脚底下晒不到，胳膊上倒还是暖的。",
+          "followUp": "刚才还眯着眼看人，聊上几句，脸上那点太阳就挪开了。",
+          "directionLead": "挑个不晃眼的地方，慢慢走一走。",
+          "mood": "暖融融"
+        },
+        {
+          "id": "yuelu:citizen:sunset:02",
+          "greeting": "听见没，大学城的伢子碰了面，隔老远就问吃饭没有。这一声招呼打得，我倒真有点饿了。",
+          "followUp": "本来没想好晚上吃什么，被人家一提醒，脑壳里先冒出一碗蒸茄子。",
+          "directionLead": "不急着赶路，听听散在晚风里的闲话。",
+          "mood": "亲切"
+        },
+        {
+          "id": "yuelu:citizen:sunset:03",
+          "greeting": "你看山那边，云底下还留着一点红。拿手机一照，颜色就淡了，跟眼睛看到的还真不一样。",
+          "followUp": "也不是非要照下来，等下有人问起，就说像剥开的柚子肉，他也懂。",
+          "directionLead": "找个眼前开阔的地方，抬头看一会儿。",
+          "mood": "淡红"
+        },
+        {
+          "id": "yuelu:citizen:sunset:04",
+          "greeting": "这件外套拎在手上还嫌累赘，你摸摸袖口，这会儿山风一起，汗都吹干了，倒又舍不得放家里了。",
+          "followUp": "白天出门想的是凉快，黄昏散步想的是莫受凉，同一件衣裳两样用场。",
+          "directionLead": "把步子放缓些，留心风吹过来的感觉。",
+          "mood": "微凉"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.072Z"
+      }
+    },
+    "yuelu:photographer:day": {
+      "bucketKey": "yuelu:photographer:day",
+      "zoneId": "yuelu",
+      "zoneLabel": "岳麓山与大学城",
+      "role": "摄影爱好者",
+      "roleKey": "photographer",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "yuelu:photographer:day:01",
+          "greeting": "你看，岳麓山这一片山色，隔着相机看有点平。刚才有人撑把黄伞走过去，那点绿倒显出来了。",
+          "followUp": "伞一收我就没按快门了，单拍一山的绿，跟刚才那眼不是一回事。",
+          "directionLead": "慢慢走，留心山色里偶尔跳出来的亮色。",
+          "mood": "鲜亮"
+        },
+        {
+          "id": "yuelu:photographer:day:02",
+          "greeting": "吃过饭了啵？大学城这阵太阳有点扎眼，我举起相机才发现，自己也跟人家一样眯起了眼睛。",
+          "followUp": "这种光拍人，我就不喊人抬头了。低头剥个橘子，神情还自在些。",
+          "directionLead": "挑眼睛舒服的光线，边走边看。",
+          "mood": "闲适"
+        },
+        {
+          "id": "yuelu:photographer:day:03",
+          "greeting": "刚才听见一群学生笑，我也跟着抬了下相机。再一想，照片又收不进声音，还是听着有意思。",
+          "followUp": "笑声歇了才听清旁边还有人背词，同一条街上，各人忙各人的。",
+          "directionLead": "不妨把脚步放轻，听听身边的动静。",
+          "mood": "轻快"
+        },
+        {
+          "id": "yuelu:photographer:day:04",
+          "greeting": "你也在看那团影子？山脚下的日头把树叶照得蛮清楚，落在地上倒是糊的，不是我镜头没擦干净。",
+          "followUp": "刚才我还拧了半天对焦，后来一片落叶躺在影子里，叶脉清清楚楚。",
+          "directionLead": "散步时低头瞧瞧，树影也有浓有淡。",
+          "mood": "清幽"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.092Z"
+      }
+    },
+    "yuelu:photographer:night": {
+      "bucketKey": "yuelu:photographer:night",
+      "zoneId": "yuelu",
+      "zoneLabel": "岳麓山与大学城",
+      "role": "摄影爱好者",
+      "roleKey": "photographer",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "yuelu:photographer:night:01",
+          "greeting": "你看，岳麓山那片黑跟夜空还分得开。拿手机一拍倒糊成一块了，是不是肉眼看着舒服些？",
+          "followUp": "我喜欢山边上那点灰蓝，不怎么起眼，少了它就认不出山的样子了。",
+          "directionLead": "找个眼前开阔的地方，抬头看一会儿。",
+          "mood": "沉静"
+        },
+        {
+          "id": "yuelu:photographer:night:02",
+          "greeting": "刚才那群学生走过去，笑声还留在耳朵里。我相机举起来又放下了，这个热闹要用耳朵听才有味。",
+          "followUp": "大学城的夜里常有这种时候，不晓得人家讲了什么，自己也跟着想笑。",
+          "directionLead": "散步不用赶，听听脚步声里的闲谈。",
+          "mood": "轻快"
+        },
+        {
+          "id": "yuelu:photographer:night:03",
+          "greeting": "你也在看地上那团影子？岳麓山这边夜里有风，等我把焦对好，刚刚看中的那个样子又变了。",
+          "followUp": "叶子动得快，地上那团影子倒像慢慢散开的，拍糊一点也好看。",
+          "directionLead": "慢慢走，留意脚边晃动的树影。",
+          "mood": "有趣"
+        },
+        {
+          "id": "yuelu:photographer:night:04",
+          "greeting": "才看完照片吧？我也把屏幕关了，刚才看它太久，再看大学城这片夜色，总觉得眼前暗了一截。",
+          "followUp": "等眼睛缓过来，暗处也有深深浅浅的颜色，刚才险些都当成黑的了。",
+          "directionLead": "先不忙低头，边走边看看夜里的颜色。",
+          "mood": "松泛"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.094Z"
+      }
+    },
+    "yuelu:photographer:sunset": {
+      "bucketKey": "yuelu:photographer:sunset",
+      "zoneId": "yuelu",
+      "zoneLabel": "岳麓山与大学城",
+      "role": "摄影爱好者",
+      "roleKey": "photographer",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "yuelu:photographer:sunset:01",
+          "greeting": "你也在等这点夕照？岳麓山都暗下来了，学生手里那本书倒还亮，翻一页就闪一下。",
+          "followUp": "刚才我还嫌白纸太亮，抬手挡了挡，再看才晓得，是那点亮把手指头也照红了。",
+          "directionLead": "慢慢走，留意暮色里还亮着的小东西。",
+          "mood": "微亮"
+        },
+        {
+          "id": "yuelu:photographer:sunset:02",
+          "greeting": "莫让，我拍的不是山。你看地上，刚下课的几个学生挤在一块讲闲话，影子倒排得蛮齐。",
+          "followUp": "有个满手都提着东西，还非要腾只手出来比画，光看影子也晓得他讲得起劲。",
+          "directionLead": "放慢脚步，看看脚边的影子怎么动。",
+          "mood": "鲜活"
+        },
+        {
+          "id": "yuelu:photographer:sunset:03",
+          "greeting": "收相机了？我还想站一站。刚才光顾着拍岳麓山，旁边有人喊同学吃饭，喊了好几声我才听见。",
+          "followUp": "答话的声音倒不大，我没听清吃什么，光听见喊人的那个笑出了声。",
+          "directionLead": "手里的相机歇一歇，边散步边听听人声。",
+          "mood": "亲切"
+        },
+        {
+          "id": "yuelu:photographer:sunset:04",
+          "greeting": "这张你看是不是偏红？我拿屏幕跟天一比，总觉得差一点，大学城这边的晚霞还真不好拍。",
+          "followUp": "我低头调颜色的工夫，山尖那点红就淡了。算了，留张淡的也好。",
+          "directionLead": "找个开阔处看看，先不忙着举相机。",
+          "mood": "闲适"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.093Z"
+      }
+    },
+    "yuelu:student:day": {
+      "bucketKey": "yuelu:student:day",
+      "zoneId": "yuelu",
+      "zoneLabel": "岳麓山与大学城",
+      "role": "高校学生",
+      "roleKey": "student",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "yuelu:student:day:01",
+          "greeting": "你也把外套搭手上了？岳麓山下白天就是这样，坐着看书嫌凉，才把书塞回包里，走走又嫌热。",
+          "followUp": "我就懒得再叠了，等下看书还能垫着胳膊，免得袖子上压出纸边边的印子。",
+          "directionLead": "挑走着舒服的步子，晒热了就歇歇。",
+          "mood": "松快"
+        },
+        {
+          "id": "yuelu:student:day:02",
+          "greeting": "刚才你也回头了？听着像有人喊我名字，结果人家是在问中午吃粉还是吃饭，害我也想了一下。",
+          "followUp": "大学城里最难答的就是这句，各自报菜名倒快，真要定下来都说随便。",
+          "directionLead": "先散散步，不急着拿主意也可以。",
+          "mood": "有点好笑"
+        },
+        {
+          "id": "yuelu:student:day:03",
+          "greeting": "等下，你看纸上那块影子。我刚还以为笔漏墨了，把本子挪开才发现，是头顶的叶子在晃。",
+          "followUp": "挺好看的，就是不能照着画，铅笔才削好，刚才那一小片就拼不回去了。",
+          "directionLead": "走累了就停一停，看看树影怎么动。",
+          "mood": "出神"
+        },
+        {
+          "id": "yuelu:student:day:04",
+          "greeting": "你说岳麓山今天算什么颜色？同学问我画画该用哪支绿，我抬头看半天，还是没敢给他回消息。",
+          "followUp": "单看山觉得蛮青，低头拿手里这支绿笔一比，又嫌笔的颜色太生了。",
+          "directionLead": "找个视野宽点的地方，眯起眼睛看看。",
+          "mood": "认真打量"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.087Z"
+      }
+    },
+    "yuelu:student:night": {
+      "bucketKey": "yuelu:student:night",
+      "zoneId": "yuelu",
+      "zoneLabel": "岳麓山与大学城",
+      "role": "高校学生",
+      "roleKey": "student",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "yuelu:student:night:01",
+          "greeting": "你也出来透口气？看书看得眼睛发酸，出来看都还是近处的人，抬头才想起还有岳麓山。",
+          "followUp": "山上的颜色已经分不出了，倒是山挨着天的那道边，看得蛮清楚。",
+          "directionLead": "走到眼前开阔的地方，抬头望一望。",
+          "mood": "清静"
+        },
+        {
+          "id": "yuelu:student:night:02",
+          "greeting": "听见刚才那句没？在大学城，晚上碰到同学，问得最顺口的是吃了没，不是作业交了没。",
+          "followUp": "你答一句吃了，他还要问吃的什么，听口气倒像是他自己饿了。",
+          "directionLead": "慢慢散个步，听听街上说话的声音。",
+          "mood": "亲切"
+        },
+        {
+          "id": "yuelu:student:night:03",
+          "greeting": "书包带子勒得肩膀痛吧？我也是，笔记本白天没觉得重，到晚上背着散步，连水杯都想拿在手里。",
+          "followUp": "你看那几个空着手的同学，边说边比画，看得我还有点羡慕。",
+          "directionLead": "步子放缓些，肩膀也跟着松一松。",
+          "mood": "松快"
+        },
+        {
+          "id": "yuelu:student:night:04",
+          "greeting": "你刚才是不是也踩响了一片叶子？山脚下夜里散步，鞋底下这么点响动，还以为是有人跟上来了。",
+          "followUp": "真要是同学跟上来，就不止这点声音了，隔着老远都要喊你的名字。",
+          "directionLead": "不妨停一停，听听脚步歇下来的动静。",
+          "mood": "微趣"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.090Z"
+      }
+    },
+    "yuelu:student:sunset": {
+      "bucketKey": "yuelu:student:sunset",
+      "zoneId": "yuelu",
+      "zoneLabel": "岳麓山与大学城",
+      "role": "高校学生",
+      "roleKey": "student",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "yuelu:student:sunset:01",
+          "greeting": "你看岳麓山那边，刚刚还看得清树，一低头回个消息，再抬头就只看得清山的边边了。",
+          "followUp": "我们同学喊看晚霞，最怕有人回一句等我写完这道题，那多半就赶不上这抹红了。",
+          "directionLead": "挑个看得开的地方，站一会儿再走。",
+          "mood": "余晖"
+        },
+        {
+          "id": "yuelu:student:sunset:02",
+          "greeting": "吃饭了没？大学城这阵最难答的就是吃什么，天都快黑了，几个人还客客气气让别个先挑。",
+          "followUp": "你只要说想吃清淡点，刚才讲随便的那几个，保准有一个要替辣椒说句话。",
+          "directionLead": "不急着拿主意，边散步边慢慢想。",
+          "mood": "闲热闹"
+        },
+        {
+          "id": "yuelu:student:sunset:03",
+          "greeting": "书包带子印得我肩膀一道红，你背这么多书也不轻吧？好在这会儿太阳收了，走路没白天那么吃力。",
+          "followUp": "岳麓山这边只要起点风，背上那块汗就凉了，倒比走快点赶回去舒服。",
+          "directionLead": "把肩膀松一松，照舒服的步子走。",
+          "mood": "松快"
+        },
+        {
+          "id": "yuelu:student:sunset:04",
+          "greeting": "你听，大学城傍晚最容易把人认错，听见一声喊外号的，隔得老远都有好几个人回头。",
+          "followUp": "光线一暗，看不清脸，倒是熟人的笑声好认，人还没走近就晓得是谁。",
+          "directionLead": "散步时抬抬头，也听听身边的动静。",
+          "mood": "亲切"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.088Z"
+      }
+    },
+    "yuelu:traveler:day": {
+      "bucketKey": "yuelu:traveler:day",
+      "zoneId": "yuelu",
+      "zoneLabel": "岳麓山与大学城",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "yuelu:traveler:day:01",
+          "greeting": "你也是来散步的？岳麓山这边，日头底下走得快的多半是赶课的人，像我这样走走停停的，一看就是来玩的。",
+          "followUp": "人家边走边对上课的笔记，我手上也翻着本子，记的却是中午想吃什么。",
+          "directionLead": "照自己的步子慢慢走，不用跟着人赶。",
+          "mood": "闲散"
+        },
+        {
+          "id": "yuelu:traveler:day:02",
+          "greeting": "刚想拍岳麓山，你看，太阳一照，屏幕上尽是我自己的脸，山长什么样倒要抬起头来才看得清。",
+          "followUp": "肉眼看，山上深一块绿浅一块绿的，拍下来小小一团，还以为是我没对好焦。",
+          "directionLead": "找个不晃眼的地方，眯起眼看看山色。",
+          "mood": "明净"
+        },
+        {
+          "id": "yuelu:traveler:day:03",
+          "greeting": "你听得懂刚才那句长沙话不？在大学城走了一阵，听旁人聊午饭，菜名我都认得，后半句就没跟上。",
+          "followUp": "好在说到吃不吃辣，光看那个摇头的劲，我也猜得出是个什么意思。",
+          "directionLead": "散着步听听街上的声音，不必句句听清。",
+          "mood": "亲切"
+        },
+        {
+          "id": "yuelu:traveler:day:04",
+          "greeting": "这天穿外套还真拿不准，刚在岳麓山这边走出一点汗，太阳给云一遮，搭在手上的衣服又想披起来。",
+          "followUp": "出门前光看天气，哪想到走路和站着不动，身上是两种感觉。",
+          "directionLead": "走得身上暖了，就歇歇脚吹会儿风。",
+          "mood": "舒坦"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.076Z"
+      }
+    },
+    "yuelu:traveler:night": {
+      "bucketKey": "yuelu:traveler:night",
+      "zoneId": "yuelu",
+      "zoneLabel": "岳麓山与大学城",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "yuelu:traveler:night:01",
+          "greeting": "你也是出来乘凉的？我在岳麓山这边走得身上发热，刚还嫌薄衫拿着累赘，这会儿江风一吹，又想穿了。",
+          "followUp": "刚才还拿它当扇子，这会儿把袖子放下来，手臂上正好不凉。",
+          "directionLead": "步子放缓些，留意身上的热气怎么散。",
+          "mood": "微凉"
+        },
+        {
+          "id": "yuelu:traveler:night:02",
+          "greeting": "晚饭呷了没？在大学城听见这句，我差点答应，回头一看，人家问的是背着书包的那个。",
+          "followUp": "我一个来玩的，听见人家问得这么熟，倒真想了一下晚饭吃的什么。",
+          "directionLead": "散步不必赶趟，听听夜里的人声。",
+          "mood": "亲切"
+        },
+        {
+          "id": "yuelu:traveler:night:03",
+          "greeting": "你看得清山吗？我拿手机对着岳麓山拍了半天，屏上黑糊糊的，手机一放下，倒看清了山的边。",
+          "followUp": "天还没黑透，跟山挨着的那一圈有点灰，照片里偏偏分不出来。",
+          "directionLead": "找个开阔处站站，让眼睛慢慢适应夜色。",
+          "mood": "静看"
+        },
+        {
+          "id": "yuelu:traveler:night:04",
+          "greeting": "刚听两个学生讲，明天还有作业没交，我跟着心里一紧。到大学城来玩一趟，差点把自己也当成学生了。",
+          "followUp": "好笑的是，该交作业的两个还在商量夜宵吃什么，比我松快多了。",
+          "directionLead": "今晚只管闲走，不必惦记还要看什么。",
+          "mood": "轻快"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.079Z"
+      }
+    },
+    "yuelu:traveler:sunset": {
+      "bucketKey": "yuelu:traveler:sunset",
+      "zoneId": "yuelu",
+      "zoneLabel": "岳麓山与大学城",
+      "role": "旅行者",
+      "roleKey": "traveler",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "yuelu:traveler:sunset:01",
+          "greeting": "你也在看岳麓山？我刚把手机收起来，晚霞还亮着，山的颜色倒比照片里深了一截。",
+          "followUp": "照片里头最亮的是那块云，抬眼看，还是山脊那条线最清楚。",
+          "directionLead": "走到视野开阔些的地方，不妨再抬眼看看。",
+          "mood": "晚霞沉静"
+        },
+        {
+          "id": "yuelu:traveler:sunset:02",
+          "greeting": "刚听见一句“吃饭去不”，我还答应了一声。人家喊的是同学，我在大学城散个步也听岔了。",
+          "followUp": "这句喊得太顺口，跟熟人招呼你一样，我肚子本来不饿的。",
+          "directionLead": "散步不赶趟，路上的闲话也听两句。",
+          "mood": "亲切"
+        },
+        {
+          "id": "yuelu:traveler:sunset:03",
+          "greeting": "借问一句，你晒着还觉得热不？我看山边太阳都不晃眼了，走着走着，背上这层汗还没干。",
+          "followUp": "停下来倒觉得风凉快，尤其是背包从肩上拿开的那一下。",
+          "directionLead": "把步子放缓，吹到风就歇一歇。",
+          "mood": "微凉"
+        },
+        {
+          "id": "yuelu:traveler:sunset:04",
+          "greeting": "难怪你低头看，我也看地上呢。太阳快挨着岳麓山了，过路人的影子比本人先碰到一块。",
+          "followUp": "刚才两个人都没打照面，光看影子，还以为他们是结伴走的。",
+          "directionLead": "慢慢走，留意脚边的影子怎么变。",
+          "mood": "闲趣"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.078Z"
+      }
+    },
+    "yuelu:worker:day": {
+      "bucketKey": "yuelu:worker:day",
+      "zoneId": "yuelu",
+      "zoneLabel": "岳麓山与大学城",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "day",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "yuelu:worker:day:01",
+          "greeting": "你也出来透口气？我在岳麓山这边上班，午饭后最想看的不是手机，是山上那片绿，看着眼睛舒服。",
+          "followUp": "办公室里隔着玻璃也见得到山色，就是没有出来看这么松快。",
+          "directionLead": "慢慢散个步，得空抬眼看看山色。",
+          "mood": "松快"
+        },
+        {
+          "id": "yuelu:worker:day:02",
+          "greeting": "你猜我怎么晓得自己还惦记着上班？人家学生抱着书边走边讲题，我跟在后头，脑壳里头还在替人家记要点。",
+          "followUp": "有些词明明一个都没听懂，听见人家讲一句对的对的，我也想点头。",
+          "directionLead": "放慢点脚步，听听街上说话的声音。",
+          "mood": "轻快"
+        },
+        {
+          "id": "yuelu:worker:day:03",
+          "greeting": "刚才还在想中午吃什么，一闻到炒辣椒的香味，饭都想多吃一口。你在大学城这边散步，也容易走饿吧？",
+          "followUp": "同事问我带什么菜，我说先不报菜名，有点下饭的就好。",
+          "directionLead": "随意走走，闻闻沿街飘来的饭菜香。",
+          "mood": "家常"
+        },
+        {
+          "id": "yuelu:worker:day:04",
+          "greeting": "太阳一好，大学城这边连看时间都蛮有意思。我抬手看表，你低头看地上，原来是在看树叶的影子。",
+          "followUp": "风一歇，那些小亮斑也不动了，倒显得我老抬手看表有点忙。",
+          "directionLead": "不赶就歇一歇，看树影怎样轻轻晃。",
+          "mood": "闲适"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.081Z"
+      }
+    },
+    "yuelu:worker:night": {
+      "bucketKey": "yuelu:worker:night",
+      "zoneId": "yuelu",
+      "zoneLabel": "岳麓山与大学城",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "night",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "yuelu:worker:night:01",
+          "greeting": "吃过饭没？下了班到大学城走走，听见人家商量夜饭吃什么，原先不觉得饿，这下倒想吃了。",
+          "followUp": "尤其听不得人讲辣椒炒肉，脑壳里连饭拌点汤是什么味道都有了。",
+          "directionLead": "先慢慢散个步，留心夜风里有什么香味。",
+          "mood": "嘴馋"
+        },
+        {
+          "id": "yuelu:worker:night:02",
+          "greeting": "你也看山啊？在单位对着屏幕看了一天，晚上抬头看岳麓山，只看个轮廓，眼睛倒舒服些。",
+          "followUp": "山上的树这会儿分不清了，山跟天挨着的那一线还是看得见。",
+          "directionLead": "找个视野松快的地方，抬头歇歇眼睛。",
+          "mood": "舒展"
+        },
+        {
+          "id": "yuelu:worker:night:03",
+          "greeting": "刚才听岔了，以为有人喊我加班，仔细一听是喊人加油。大学城这个夜，好在不是人人都在想工作。",
+          "followUp": "吓得我手都伸进口袋了，手机一点动静没有，自己先笑了。",
+          "directionLead": "放慢点脚步，听听周围的动静就好。",
+          "mood": "轻快"
+        },
+        {
+          "id": "yuelu:worker:night:04",
+          "greeting": "你觉不觉得有点凉？白天在办公室嫌衬衣袖子碍事，到了夜里在山脚散步，又把袖口放下来了。",
+          "followUp": "这风也蛮有意思，脚下还带着白天的热气，胳膊上倒先晓得是夜里了。",
+          "directionLead": "照自己舒服的步子走，吹点风就好。",
+          "mood": "微凉"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.085Z"
+      }
+    },
+    "yuelu:worker:sunset": {
+      "bucketKey": "yuelu:worker:sunset",
+      "zoneId": "yuelu",
+      "zoneLabel": "岳麓山与大学城",
+      "role": "附近的上班族",
+      "roleKey": "worker",
+      "time": "sunset",
+      "contentScope": "expressive-dialogue-only",
+      "entries": [
+        {
+          "id": "yuelu:worker:sunset:01",
+          "greeting": "下班出来散步？刚才同事还讲今天没见着太阳，抬头一看，岳麓山那片晚霞还没散。",
+          "followUp": "最舍不得的是这点天光，低头回个消息，再抬头就换了个颜色。",
+          "directionLead": "找个瞧得见山的地方，站一歇再走。",
+          "mood": "晴晚"
+        },
+        {
+          "id": "yuelu:worker:sunset:02",
+          "greeting": "吃了饭没有？大学城这会儿蛮有意思，天还亮着，碰到熟人，有人问散课没，有人问收工没。",
+          "followUp": "再讲两句，大多就讲到晚饭上去了，这个倒不分上班的还是读书的。",
+          "directionLead": "不赶这几步，听听身边的闲话也好。",
+          "mood": "亲切"
+        },
+        {
+          "id": "yuelu:worker:sunset:03",
+          "greeting": "你看地上，背个电脑包，影子拖得那么长，倒像背了床铺盖。岳麓山这边的斜阳真会作怪。",
+          "followUp": "包其实没多沉，就是下了班还挎在肩膀上，总觉得有件事没做完。",
+          "directionLead": "放松肩膀慢慢走，留意脚边的影子。",
+          "mood": "轻快"
+        },
+        {
+          "id": "yuelu:worker:sunset:04",
+          "greeting": "起风了，你觉着没？白天在办公室只晓得调空调，下班来山边走走，才晓得傍晚是这样的凉快。",
+          "followUp": "这阵风也不大，刚好把脖子后头吹凉，衬衣领子没那么贴着了。",
+          "directionLead": "哪里吹着舒服，就在哪里多歇一歇。",
+          "mood": "松泛"
+        }
+      ],
+      "meta": {
+        "promptVersion": "v1",
+        "model": "gpt-6.2-astra",
+        "mode": "batch",
+        "generatedAt": "2026-11-25T01:35:37.083Z"
+      }
+    }
+  }
+}

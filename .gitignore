@@ -11,3 +11,11 @@ __pycache__/
 data/raw/*.pbf
 data/raw/*.part
 data/raw/changsha-world.osm.json
+
+# Local secrets & environment variables
+.env
+.env.*
+!.env.example
+
+# OpenAI asset generation temporary cache & batch artifacts
+.openai-cache/

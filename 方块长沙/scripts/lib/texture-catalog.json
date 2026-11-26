@@ -1,0 +1,2333 @@
+{
+  "schemaVersion": 1,
+  "pilotSlots": [
+    "facade/commercial-ground",
+    "facade/residential-upper",
+    "surfaces/roof-tile"
+  ],
+  "facades": [
+    {
+      "slotKey": "facade/unknown-ground",
+      "name": "通用建筑首层",
+      "family": "unknown",
+      "baseFamily": "unknown",
+      "zone": 0,
+      "profileIndex": 0,
+      "tileIndex": 0,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, one generic Changsha urban building ground floor, pale warm grey mineral wall with sRGB brightness 165-225, restrained wide shopfront windows and simple blank geometric fascia, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters or Chinese characters.",
+      "candidateHints": [
+        "Center the entrance and use a quiet symmetrical bay rhythm.",
+        "Use a slightly recessed doorway and subtle stone plinth."
+      ],
+      "heightBand": "any"
+    },
+    {
+      "slotKey": "facade/unknown-upper",
+      "name": "通用建筑上层",
+      "family": "unknown",
+      "baseFamily": "unknown",
+      "zone": 1,
+      "profileIndex": 0,
+      "tileIndex": 1,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, generic Changsha urban building upper facade, pale warm grey mineral wall with sRGB brightness 165-225, regular cool glass windows and slender frames, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters or Chinese characters.",
+      "candidateHints": [
+        "Use evenly spaced paired windows with narrow mullions.",
+        "Add restrained horizontal floor bands without ornate trim."
+      ],
+      "heightBand": "any"
+    },
+    {
+      "slotKey": "facade/unknown-roof",
+      "name": "通用建筑屋面",
+      "family": "unknown",
+      "baseFamily": "unknown",
+      "zone": 2,
+      "profileIndex": 0,
+      "tileIndex": 2,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic top-down roof texture with zero perspective, generic flat mineral rooftop in pale neutral grey, sRGB brightness 165-225, subtle authored seams and vents, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use sparse low-profile vents and broad quiet roof fields.",
+        "Use subtle rectangular membrane panels without dramatic shadows."
+      ],
+      "heightBand": "any"
+    },
+    {
+      "slotKey": "facade/residential-ground",
+      "name": "住宅首层",
+      "family": "residential",
+      "baseFamily": "residential",
+      "zone": 0,
+      "profileIndex": 1,
+      "tileIndex": 3,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, Changsha residential ground floor, light warm off-white wall with sRGB brightness 165-225, modest entrance and cool glass windows, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters or Chinese characters.",
+      "candidateHints": [
+        "Center a modest recessed lobby between two windows.",
+        "Use an asymmetrical side entrance and restrained concrete plinth."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/residential-roof",
+      "name": "住宅屋面",
+      "family": "residential",
+      "baseFamily": "residential",
+      "zone": 2,
+      "profileIndex": 1,
+      "tileIndex": 5,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic top-down roof texture with zero perspective, residential pale grey flat rooftop, sRGB brightness 165-225, subtle waterproof membrane panels and small service structures, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use a small stairwell cap near one corner.",
+        "Use restrained membrane strips and two discreet vents."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/house-ground",
+      "name": "独立住宅首层",
+      "family": "house",
+      "baseFamily": "house",
+      "zone": 0,
+      "profileIndex": 2,
+      "tileIndex": 6,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, small Changsha house ground floor, pale beige masonry wall with sRGB brightness 165-225, single domestic door and standard cool glass windows, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters or Chinese characters.",
+      "candidateHints": [
+        "Place the door centrally with two compact windows.",
+        "Offset a simple wooden door beside one broad window."
+      ],
+      "heightBand": "low"
+    },
+    {
+      "slotKey": "facade/house-upper",
+      "name": "独立住宅上层",
+      "family": "house",
+      "baseFamily": "house",
+      "zone": 1,
+      "profileIndex": 2,
+      "tileIndex": 7,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, small Changsha house upper facade, pale beige masonry wall with sRGB brightness 165-225, standard cool glass windows and narrow domestic frames, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters or Chinese characters.",
+      "candidateHints": [
+        "Use two evenly spaced windows with simple shutters.",
+        "Use three compact windows and a thin pale lintel course."
+      ],
+      "heightBand": "low"
+    },
+    {
+      "slotKey": "facade/house-roof",
+      "name": "独立住宅屋面",
+      "family": "house",
+      "baseFamily": "house",
+      "zone": 2,
+      "profileIndex": 2,
+      "tileIndex": 8,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic top-down roof texture with zero perspective, small house pale neutral roof, sRGB brightness 165-225, subtle orderly roofing units, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use fine regular tile courses with a restrained ridge.",
+        "Use broad flat roofing panels and one small vent."
+      ],
+      "heightBand": "low"
+    },
+    {
+      "slotKey": "facade/commercial-ground",
+      "name": "商业首层",
+      "family": "commercial",
+      "baseFamily": "commercial",
+      "zone": 0,
+      "profileIndex": 3,
+      "tileIndex": 9,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Close-up orthographic front elevation of EXACTLY ONE single ground-floor Changsha shopfront bay (1 story tall by 1 bay wide, ~4m x 4m wall tile, NEVER multiple floors or a whole building): top 25% is a clean blank horizontal signboard fascia band with subtle pale stone frame and strictly NO text, NO letters, NO logos, NO Chinese characters; a slim striped/flat shop awning bar just below the fascia; lower 60% is ONE large wide warm-lit glass display storefront window with slim dark metal mullions; bottom 10% is a pale stone plinth. Wall sRGB brightness 165-225, crisp architectural pixel art, flat diffuse lighting, no cast shadows, edge-to-edge tile, no border, no sky, no street.",
+      "candidateHints": [
+        "Include a narrow warm-lit glass shop door on one side of the single showcase window.",
+        "Use one wide symmetric glass display window divided into three neat glass panes below the blank fascia."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/residential-upper",
+      "name": "住宅上层",
+      "family": "residential",
+      "baseFamily": "residential",
+      "zone": 1,
+      "profileIndex": 1,
+      "tileIndex": 4,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Close-up orthographic front elevation of EXACTLY ONE single apartment floor module (1 story tall by 1 bay wide, ~3.5m x 3.2m wall tile, NEVER multiple stories, NEVER a multi-floor building grid): light warm off-white Changsha ceramic-tile wall with subtle fine tile grout lines (sRGB brightness 165-225), ONE single centered double-pane cool blue-grey glass window with slim dark aluminum frame and thin stone sill occupying roughly the middle 50% width and 50% height of the square tile, subtle horizontal concrete slab band at top and bottom edge. Crisp architectural pixel art, flat diffuse lighting, no cast shadows, edge-to-edge tile, no border, no sky, no ground, no text.",
+      "candidateHints": [
+        "Center one classic two-pane sliding residential window with slim horizontal sill.",
+        "Center one modest residential window with subtle pale louver box beneath the sill."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/commercial-upper",
+      "name": "商业上层",
+      "family": "commercial",
+      "baseFamily": "commercial",
+      "zone": 1,
+      "profileIndex": 3,
+      "tileIndex": 10,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, Changsha commercial upper facade, pale warm stone wall with sRGB brightness 165-225, wide regular cool glass windows and clean metal frames, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters or Chinese characters.",
+      "candidateHints": [
+        "Use wide paired windows and restrained vertical piers.",
+        "Use a broad central glazing band with solid side panels."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/commercial-roof",
+      "name": "商业屋面",
+      "family": "commercial",
+      "baseFamily": "commercial",
+      "zone": 2,
+      "profileIndex": 3,
+      "tileIndex": 11,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic top-down roof texture with zero perspective, commercial pale neutral flat roof, sRGB brightness 165-225, restrained membrane panels and compact mechanical curbs, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use sparse mechanical curbs near the rear edge.",
+        "Use large quiet roof panels and two small vents."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/office-ground",
+      "name": "办公首层",
+      "family": "office",
+      "baseFamily": "office",
+      "zone": 0,
+      "profileIndex": 4,
+      "tileIndex": 12,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, contemporary office lobby facade, pale neutral panels with sRGB brightness 165-225, expansive cool blue-grey glazing and crisp narrow mullions, blank geometric entrance canopy, no text or logos, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground.",
+      "candidateHints": [
+        "Use a central glazed entrance with narrow vertical mullions.",
+        "Use an offset entrance and a quiet gridded curtain wall."
+      ],
+      "heightBand": "high"
+    },
+    {
+      "slotKey": "facade/office-upper",
+      "name": "办公上层",
+      "family": "office",
+      "baseFamily": "office",
+      "zone": 1,
+      "profileIndex": 4,
+      "tileIndex": 13,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, contemporary office upper facade, pale neutral frames with sRGB brightness 165-225, dense cool blue-grey curtain wall glazing and crisp mullions, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters or Chinese characters.",
+      "candidateHints": [
+        "Use a regular four-column glazing grid.",
+        "Use broad glazed bays divided by fine vertical and horizontal mullions."
+      ],
+      "heightBand": "high"
+    },
+    {
+      "slotKey": "facade/office-roof",
+      "name": "办公屋面",
+      "family": "office",
+      "baseFamily": "office",
+      "zone": 2,
+      "profileIndex": 4,
+      "tileIndex": 14,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic top-down roof texture with zero perspective, office pale neutral flat roof, sRGB brightness 165-225, restrained membrane fields and small mechanical enclosures, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use a compact central plant enclosure.",
+        "Use offset vents and long subtle membrane seams."
+      ],
+      "heightBand": "high"
+    },
+    {
+      "slotKey": "facade/civic-ground",
+      "name": "公共建筑首层",
+      "family": "civic",
+      "baseFamily": "civic",
+      "zone": 0,
+      "profileIndex": 5,
+      "tileIndex": 15,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, Changsha civic building ground floor, pale warm limestone wall with sRGB brightness 165-225, tall cool glass windows and a modest public entrance, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters or Chinese characters.",
+      "candidateHints": [
+        "Use a centered doorway between tall narrow windows.",
+        "Use three tall openings with restrained pale pilasters."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/civic-upper",
+      "name": "公共建筑上层",
+      "family": "civic",
+      "baseFamily": "civic",
+      "zone": 1,
+      "profileIndex": 5,
+      "tileIndex": 16,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, Changsha civic building upper facade, pale warm limestone wall with sRGB brightness 165-225, tall cool glass windows and restrained classical proportions, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters or Chinese characters.",
+      "candidateHints": [
+        "Use tall paired windows with simple lintels.",
+        "Use a rhythmic colonnade of narrow windows and shallow piers."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/civic-roof",
+      "name": "公共建筑屋面",
+      "family": "civic",
+      "baseFamily": "civic",
+      "zone": 2,
+      "profileIndex": 5,
+      "tileIndex": 17,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic top-down roof texture with zero perspective, civic pale neutral roof, sRGB brightness 165-225, orderly muted roofing courses and sparse vents, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use a restrained central ridge and regular roof courses.",
+        "Use broad flat panels with a small service hatch."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/industrial-ground",
+      "name": "工业建筑首层",
+      "family": "industrial",
+      "baseFamily": "industrial",
+      "zone": 0,
+      "profileIndex": 6,
+      "tileIndex": 18,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, utilitarian industrial ground floor, pale grey metal and masonry wall with sRGB brightness 165-225, high ribbon windows and a plain loading bay, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters or Chinese characters.",
+      "candidateHints": [
+        "Use a broad plain shutter below high ribbon glazing.",
+        "Use two loading bays with narrow high windows."
+      ],
+      "heightBand": "low"
+    },
+    {
+      "slotKey": "facade/industrial-upper",
+      "name": "工业建筑上层",
+      "family": "industrial",
+      "baseFamily": "industrial",
+      "zone": 1,
+      "profileIndex": 6,
+      "tileIndex": 19,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, utilitarian industrial upper facade, pale grey corrugated wall with sRGB brightness 165-225, high horizontal cool glass ribbon windows, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters or Chinese characters.",
+      "candidateHints": [
+        "Use one continuous high ribbon window and fine corrugation.",
+        "Use separated ribbon windows with broad quiet metal panels."
+      ],
+      "heightBand": "low"
+    },
+    {
+      "slotKey": "facade/industrial-roof",
+      "name": "工业建筑屋面",
+      "family": "industrial",
+      "baseFamily": "industrial",
+      "zone": 2,
+      "profileIndex": 6,
+      "tileIndex": 20,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic top-down roof texture with zero perspective, industrial pale neutral metal roof, sRGB brightness 165-225, long shallow seams and modest vents, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use parallel standing seams and three small vents.",
+        "Use broad metal bays with restrained cross seams."
+      ],
+      "heightBand": "low"
+    },
+    {
+      "slotKey": "facade/shelter-ground",
+      "name": "遮蔽构筑物首层",
+      "family": "shelter",
+      "baseFamily": "shelter",
+      "zone": 0,
+      "profileIndex": 7,
+      "tileIndex": 21,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, simple open shelter facade, pale neutral structural members with sRGB brightness 165-225, sparse posts and shaded open bays, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed structure only, no border, sky or ground, no text, letters or Chinese characters.",
+      "candidateHints": [
+        "Use four slender posts and a plain lintel.",
+        "Use three open bays with restrained structural bracing."
+      ],
+      "heightBand": "any"
+    },
+    {
+      "slotKey": "facade/shelter-upper",
+      "name": "遮蔽构筑物上层",
+      "family": "shelter",
+      "baseFamily": "shelter",
+      "zone": 1,
+      "profileIndex": 7,
+      "tileIndex": 22,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, simple shelter upper structure, pale neutral beams and panels with sRGB brightness 165-225, sparse open bays, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed structure only, no border, sky or ground, no text, letters or Chinese characters.",
+      "candidateHints": [
+        "Use a light repeated post-and-beam grid.",
+        "Use broad pale panels separated by slender uprights."
+      ],
+      "heightBand": "any"
+    },
+    {
+      "slotKey": "facade/shelter-roof",
+      "name": "遮蔽构筑物屋面",
+      "family": "shelter",
+      "baseFamily": "shelter",
+      "zone": 2,
+      "profileIndex": 7,
+      "tileIndex": 23,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic top-down roof texture with zero perspective, simple shelter pale neutral canopy roof, sRGB brightness 165-225, regular lightweight panels, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use a regular lightweight panel grid.",
+        "Use long canopy strips with a subtle central seam."
+      ],
+      "heightBand": "any"
+    },
+    {
+      "slotKey": "facade/unknown-v1-ground",
+      "name": "社区底商卷帘门首层",
+      "family": "unknown-v1",
+      "baseFamily": "unknown",
+      "variantId": "unknown-v1",
+      "zone": 0,
+      "profileIndex": 8,
+      "tileIndex": 24,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective front elevation of a 1990s Changsha neighborhood shop ground floor, pale aged mineral wall sRGB 165-225, metal roller shutter, small cool glass entrance, blank purely geometric fascia plaque with no text, letters, logos or Chinese characters, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed facade, no border, sky or ground.",
+      "candidateHints": [
+        "Use one broad ribbed roller shutter beside a narrow entrance.",
+        "Use two unequal shutters with a restrained blank fascia."
+      ],
+      "heightBand": "low"
+    },
+    {
+      "slotKey": "facade/unknown-v1-upper",
+      "name": "淡黄马赛克防盗窗上层",
+      "family": "unknown-v1",
+      "baseFamily": "unknown",
+      "variantId": "unknown-v1",
+      "zone": 1,
+      "profileIndex": 8,
+      "tileIndex": 25,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective upper facade of a 1990s Changsha neighborhood building, pale yellow small mosaic tiles with wall sRGB 165-225, repeated windows with dark muted security grilles, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed facade, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use pale yellow mosaic and fine projecting security cages.",
+        "Use paired windows with restrained dark grille geometry."
+      ],
+      "heightBand": "low"
+    },
+    {
+      "slotKey": "facade/unknown-v1-roof",
+      "name": "社区水泥屋面",
+      "family": "unknown-v1",
+      "baseFamily": "unknown",
+      "variantId": "unknown-v1",
+      "zone": 2,
+      "profileIndex": 8,
+      "tileIndex": 26,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective top-down 1990s Changsha cement flat roof, pale neutral grey sRGB 165-225, subtle weathered concrete panels and tiny vents, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed roof, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use quiet cement patches and a small stairwell cap.",
+        "Use subtle concrete joints and two low vents."
+      ],
+      "heightBand": "low"
+    },
+    {
+      "slotKey": "facade/unknown-v2-ground",
+      "name": "单位红灰砖门厅",
+      "family": "unknown-v2",
+      "baseFamily": "unknown",
+      "variantId": "unknown-v2",
+      "zone": 0,
+      "profileIndex": 9,
+      "tileIndex": 27,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective front elevation of an old Changsha work-unit entrance hall, muted red-grey brick with pale wall trim sRGB 165-225, modest recessed glazed doorway, blank geometric plaque without any text or symbols, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed facade, no border, sky or ground.",
+      "candidateHints": [
+        "Center a recessed doorway in a pale masonry surround.",
+        "Use an offset entrance and quiet red-grey brick coursing."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/unknown-v2-upper",
+      "name": "浅灰拉毛阳台上层",
+      "family": "unknown-v2",
+      "baseFamily": "unknown",
+      "variantId": "unknown-v2",
+      "zone": 1,
+      "profileIndex": 9,
+      "tileIndex": 28,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective upper facade of an old Changsha work-unit building, pale grey textured stucco wall sRGB 165-225, shallow balconies and cool glass windows, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed facade, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use shallow inset balconies with simple solid parapets.",
+        "Use alternating windows and compact grey balconies."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/unknown-v2-roof",
+      "name": "单位楼水泥屋面",
+      "family": "unknown-v2",
+      "baseFamily": "unknown",
+      "variantId": "unknown-v2",
+      "zone": 2,
+      "profileIndex": 9,
+      "tileIndex": 29,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective top-down old work-unit flat cement roof, pale neutral grey sRGB 165-225, restrained concrete seams and a small service hatch, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed roof, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use broad quiet concrete fields and one hatch.",
+        "Use a compact stairwell cap with subtle drainage seams."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/unknown-v3-ground",
+      "name": "浅米简欧底商首层",
+      "family": "unknown-v3",
+      "baseFamily": "unknown",
+      "variantId": "unknown-v3",
+      "zone": 0,
+      "profileIndex": 10,
+      "tileIndex": 30,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective front elevation of a modern light beige simplified European-style Changsha shopfront, wall sRGB 165-225, restrained molded piers, cool glass windows, blank purely geometric fascia with no text, letters, logos or Chinese characters, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed facade, no border, sky or ground.",
+      "candidateHints": [
+        "Use shallow beige pilasters around three storefront bays.",
+        "Use restrained molded lintels and a centered glass door."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/unknown-v3-upper",
+      "name": "暖白通窗商住上层",
+      "family": "unknown-v3",
+      "baseFamily": "unknown",
+      "variantId": "unknown-v3",
+      "zone": 1,
+      "profileIndex": 10,
+      "tileIndex": 31,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective upper facade of a modern warm-white mixed-use Changsha building, wall sRGB 165-225, broad continuous cool glass windows with slender frames and restrained simplified European trim, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed facade, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use wide connected glazing divided by thin uprights.",
+        "Use paired broad windows with shallow pale trim."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/unknown-v3-roof",
+      "name": "简欧商住平屋面",
+      "family": "unknown-v3",
+      "baseFamily": "unknown",
+      "variantId": "unknown-v3",
+      "zone": 2,
+      "profileIndex": 10,
+      "tileIndex": 32,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective top-down modern mixed-use pale flat roof, neutral warm grey sRGB 165-225, restrained membrane fields and small service units, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed roof, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use a small perimeter parapet and sparse vents.",
+        "Use broad membrane panels and an offset service hatch."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/residential-v1-ground",
+      "name": "湘派老小区首层",
+      "family": "residential-v1",
+      "baseFamily": "residential",
+      "variantId": "residential-v1",
+      "zone": 0,
+      "profileIndex": 11,
+      "tileIndex": 33,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective ground floor of an old Hunan residential block, pale blue-white strip tiles with wall sRGB 165-225, modest lobby, cool glass and deep green security window grilles, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed facade, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use a central modest lobby and deep green grilles.",
+        "Use an offset entrance with pale blue-white narrow tiles."
+      ],
+      "heightBand": "low"
+    },
+    {
+      "slotKey": "facade/residential-v1-upper",
+      "name": "浅蓝白条砖深绿防盗窗",
+      "family": "residential-v1",
+      "baseFamily": "residential",
+      "variantId": "residential-v1",
+      "zone": 1,
+      "profileIndex": 11,
+      "tileIndex": 34,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective upper facade of an old Hunan residential block, pale blue-white strip tiles with wall sRGB 165-225, repeated cool glass windows with deep green security grilles, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed facade, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use regular windows with deep green projecting grille cages.",
+        "Use pale narrow strip tiles and paired dark green grilles."
+      ],
+      "heightBand": "low"
+    },
+    {
+      "slotKey": "facade/residential-v1-roof",
+      "name": "湘派老小区屋面",
+      "family": "residential-v1",
+      "baseFamily": "residential",
+      "variantId": "residential-v1",
+      "zone": 2,
+      "profileIndex": 11,
+      "tileIndex": 35,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective top-down old Hunan apartment flat roof, pale neutral grey sRGB 165-225, quiet cement patches and small service structures, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed roof, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use one low stairwell cap and subtle cement patches.",
+        "Use sparse vents and broad quiet waterproofing fields."
+      ],
+      "heightBand": "low"
+    },
+    {
+      "slotKey": "facade/residential-v2-ground",
+      "name": "现代高层真石漆首层",
+      "family": "residential-v2",
+      "baseFamily": "residential",
+      "variantId": "residential-v2",
+      "zone": 0,
+      "profileIndex": 12,
+      "tileIndex": 36,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective modern Changsha high-rise residential ground floor, warm grey stone-effect paint with wall sRGB 165-225, glazed residential lobby and clean narrow frames, blank geometry only, no text, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed facade, no border, sky or ground.",
+      "candidateHints": [
+        "Use a centered glazed lobby and warm grey piers.",
+        "Use an offset lobby with broad quiet stone-effect panels."
+      ],
+      "heightBand": "high"
+    },
+    {
+      "slotKey": "facade/residential-v2-upper",
+      "name": "暖灰真石漆玻璃护栏阳台",
+      "family": "residential-v2",
+      "baseFamily": "residential",
+      "variantId": "residential-v2",
+      "zone": 1,
+      "profileIndex": 12,
+      "tileIndex": 37,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective modern Changsha high-rise residential upper facade, warm grey stone-effect paint with wall sRGB 165-225, repeated cool glass balcony balustrades and sliding windows, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed facade, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use broad balconies with transparent glass guards.",
+        "Use paired sliding doors and fine glass balcony rails."
+      ],
+      "heightBand": "high"
+    },
+    {
+      "slotKey": "facade/residential-v2-roof",
+      "name": "现代高层住宅屋面",
+      "family": "residential-v2",
+      "baseFamily": "residential",
+      "variantId": "residential-v2",
+      "zone": 2,
+      "profileIndex": 12,
+      "tileIndex": 38,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective top-down modern high-rise residential pale flat roof, neutral grey sRGB 165-225, restrained membrane fields and compact lift overrun, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed roof, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use a compact offset lift overrun and sparse vents.",
+        "Use broad roof fields and one small stairwell enclosure."
+      ],
+      "heightBand": "high"
+    },
+    {
+      "slotKey": "facade/commercial-v1-ground",
+      "name": "暖光茶饮小吃橱窗首层",
+      "family": "commercial-v1",
+      "baseFamily": "commercial",
+      "variantId": "commercial-v1",
+      "zone": 0,
+      "profileIndex": 13,
+      "tileIndex": 39,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective Changsha tea and snack shopfront, warm luminous glass display windows, pale neutral metal wall sRGB 165-225, blank purely geometric fascia plaque, strictly no text, letters, logos, Chinese characters or readable branding, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed facade, no border, sky or ground.",
+      "candidateHints": [
+        "Use a warm amber central display and a blank thin fascia.",
+        "Use two warm display bays with a recessed central doorway."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/commercial-v1-upper",
+      "name": "茶饮小吃铝板立面",
+      "family": "commercial-v1",
+      "baseFamily": "commercial",
+      "variantId": "commercial-v1",
+      "zone": 1,
+      "profileIndex": 13,
+      "tileIndex": 40,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective upper facade above a contemporary Changsha eatery, pale neutral aluminum panels with wall sRGB 165-225, cool glass ribbon windows and crisp panel joints, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed facade, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use fine aluminum panel joints and a broad glazing band.",
+        "Use paired ribbon windows between quiet pale metal panels."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/commercial-v1-roof",
+      "name": "现代商铺屋面",
+      "family": "commercial-v1",
+      "baseFamily": "commercial",
+      "variantId": "commercial-v1",
+      "zone": 2,
+      "profileIndex": 13,
+      "tileIndex": 41,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective top-down contemporary shop pale flat roof, neutral grey sRGB 165-225, restrained membrane panels and compact mechanical curbs, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed roof, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use two small mechanical curbs and quiet roof fields.",
+        "Use an offset service hatch with subtle membrane joints."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/commercial-v2-ground",
+      "name": "历史商圈骑楼拱廊底商",
+      "family": "commercial-v2",
+      "baseFamily": "commercial",
+      "variantId": "commercial-v2",
+      "zone": 0,
+      "profileIndex": 14,
+      "tileIndex": 42,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective historic Changsha shopping-street arcade ground floor, pale aged masonry sRGB 165-225, repeated round arches, recessed shop glazing and blank wooden geometric plaques with strictly no text, letters, logos or Chinese characters, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed facade, no border, sky or ground.",
+      "candidateHints": [
+        "Use three round arcade arches and blank dark wooden plaques.",
+        "Use two broad arches with recessed warm shopfront glazing."
+      ],
+      "heightBand": "low"
+    },
+    {
+      "slotKey": "facade/commercial-v2-upper",
+      "name": "历史商圈青灰砖混二层",
+      "family": "commercial-v2",
+      "baseFamily": "commercial",
+      "variantId": "commercial-v2",
+      "zone": 1,
+      "profileIndex": 14,
+      "tileIndex": 43,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective upper floor of a historic Changsha shopping-street building, blue-grey brick and pale trim with wall sRGB 165-225, tall cool glass windows and restrained timber frames, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed facade, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use tall arched windows in blue-grey brickwork.",
+        "Use paired rectangular timber windows with pale lintels."
+      ],
+      "heightBand": "low"
+    },
+    {
+      "slotKey": "facade/commercial-v2-roof",
+      "name": "历史商圈商铺屋面",
+      "family": "commercial-v2",
+      "baseFamily": "commercial",
+      "variantId": "commercial-v2",
+      "zone": 2,
+      "profileIndex": 14,
+      "tileIndex": 44,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective top-down historic commercial pale grey roof, sRGB 165-225, restrained old roofing courses and a small service hatch, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed roof, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use quiet grey tile courses and a modest ridge.",
+        "Use flat repaired roofing fields with one small hatch."
+      ],
+      "heightBand": "low"
+    },
+    {
+      "slotKey": "facade/civic-v1-ground",
+      "name": "湖湘高校红砖教学楼首层",
+      "family": "civic-v1",
+      "baseFamily": "civic",
+      "variantId": "civic-v1",
+      "zone": 0,
+      "profileIndex": 15,
+      "tileIndex": 45,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective Hunan university red-brick teaching-building ground floor inspired by the Yuelu and Hunan University district, pale stone trim with wall sRGB 165-225, round-arched cool glass windows and a modest entrance, no text or emblems, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed facade, no border, sky or ground.",
+      "candidateHints": [
+        "Use a centered arched entrance between tall arched windows.",
+        "Use rhythmic red-brick arches with restrained pale stone bases."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/civic-v1-upper",
+      "name": "湖湘高校红砖拱窗上层",
+      "family": "civic-v1",
+      "baseFamily": "civic",
+      "variantId": "civic-v1",
+      "zone": 1,
+      "profileIndex": 15,
+      "tileIndex": 46,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective Hunan university red-brick teaching-building upper facade inspired by the Yuelu and Hunan University district, pale stone trim with wall sRGB 165-225, repeated tall arched cool glass windows, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed facade, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use tall paired arched windows and fine pale stone lintels.",
+        "Use three arched bays with restrained red-brick pilasters."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/civic-v1-roof",
+      "name": "湖湘高校教学楼屋面",
+      "family": "civic-v1",
+      "baseFamily": "civic",
+      "variantId": "civic-v1",
+      "zone": 2,
+      "profileIndex": 15,
+      "tileIndex": 47,
+      "tier": 2,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic zero-perspective top-down Hunan university teaching-building pale neutral roof, sRGB 165-225, orderly muted roof courses and sparse vents, sharp architectural pixel art, flat diffuse light, no cast shadows, full-bleed roof, no border, sky, ground, text or letters.",
+      "candidateHints": [
+        "Use a restrained central ridge and regular muted courses.",
+        "Use broad quiet roof fields and a small service hatch."
+      ],
+      "heightBand": "mid"
+    },
+    {
+      "slotKey": "facade/wuyi-neon-ground",
+      "name": "Wuyi Square neon retail podium首层",
+      "family": "wuyi-neon",
+      "baseFamily": "commercial",
+      "variantId": "wuyi-neon",
+      "zone": 0,
+      "profileIndex": 16,
+      "tileIndex": 48,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic front elevation with zero perspective, Wuyi Square neon retail podium, warm limestone and brushed metal shop bays with blank geometric lightbox fascias, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Center the main entrance and keep a quiet symmetrical bay rhythm.",
+        "Offset the entrance slightly and retain restrained architectural trim."
+      ]
+    },
+    {
+      "slotKey": "facade/wuyi-neon-upper",
+      "name": "Wuyi Square neon retail podium上层",
+      "family": "wuyi-neon",
+      "baseFamily": "commercial",
+      "variantId": "wuyi-neon",
+      "zone": 1,
+      "profileIndex": 16,
+      "tileIndex": 49,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic front elevation with zero perspective, Wuyi Square neon retail podium, regular cool glazing between pale aluminum ribs and restrained neon-coloured blank light strips, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Use evenly spaced openings with crisp narrow frames.",
+        "Use a balanced bay rhythm with restrained floor bands and material joints."
+      ]
+    },
+    {
+      "slotKey": "facade/wuyi-neon-roof",
+      "name": "Wuyi Square neon retail podium屋面",
+      "family": "wuyi-neon",
+      "baseFamily": "commercial",
+      "variantId": "wuyi-neon",
+      "zone": 2,
+      "profileIndex": 16,
+      "tileIndex": 50,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic top-down roof texture with zero perspective, flat pale commercial roof with restrained membrane fields and compact mechanical screens, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep broad quiet roof fields with sparse low-profile details.",
+        "Use subtle orderly seams and one compact service element where appropriate."
+      ]
+    },
+    {
+      "slotKey": "facade/jiefang-neon-ground",
+      "name": "Jiefang West entertainment street podium首层",
+      "family": "jiefang-neon",
+      "baseFamily": "commercial",
+      "variantId": "jiefang-neon",
+      "zone": 0,
+      "profileIndex": 17,
+      "tileIndex": 51,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic front elevation with zero perspective, Jiefang West entertainment street podium, recessed warm-lit storefronts, dark metal frames and blank geometric projecting lightboxes without symbols, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Center the main entrance and keep a quiet symmetrical bay rhythm.",
+        "Offset the entrance slightly and retain restrained architectural trim."
+      ]
+    },
+    {
+      "slotKey": "facade/jiefang-neon-upper",
+      "name": "Jiefang West entertainment street podium上层",
+      "family": "jiefang-neon",
+      "baseFamily": "commercial",
+      "variantId": "jiefang-neon",
+      "zone": 1,
+      "profileIndex": 17,
+      "tileIndex": 52,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic front elevation with zero perspective, Jiefang West entertainment street podium, blue-grey glazing, vertical metal fins and quiet pale masonry piers with abstract neon accent bars, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Use evenly spaced openings with crisp narrow frames.",
+        "Use a balanced bay rhythm with restrained floor bands and material joints."
+      ]
+    },
+    {
+      "slotKey": "facade/jiefang-neon-roof",
+      "name": "Jiefang West entertainment street podium屋面",
+      "family": "jiefang-neon",
+      "baseFamily": "commercial",
+      "variantId": "jiefang-neon",
+      "zone": 2,
+      "profileIndex": 17,
+      "tileIndex": 53,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic top-down roof texture with zero perspective, flat pale roof with discreet service enclosures and simple parapet seams, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep broad quiet roof fields with sparse low-profile details.",
+        "Use subtle orderly seams and one compact service element where appropriate."
+      ]
+    },
+    {
+      "slotKey": "facade/ifs-glass-ground",
+      "name": "Changsha IFS-inspired high-rise curtain wall首层",
+      "family": "ifs-glass",
+      "baseFamily": "office",
+      "variantId": "ifs-glass",
+      "zone": 0,
+      "profileIndex": 18,
+      "tileIndex": 54,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "high",
+      "prompt": "Orthographic front elevation with zero perspective, Changsha IFS-inspired high-rise curtain wall, expansive cool glazed lobby with narrow pale metal mullions and a restrained blank canopy, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Center the main entrance and keep a quiet symmetrical bay rhythm.",
+        "Offset the entrance slightly and retain restrained architectural trim."
+      ]
+    },
+    {
+      "slotKey": "facade/ifs-glass-upper",
+      "name": "Changsha IFS-inspired high-rise curtain wall上层",
+      "family": "ifs-glass",
+      "baseFamily": "office",
+      "variantId": "ifs-glass",
+      "zone": 1,
+      "profileIndex": 18,
+      "tileIndex": 55,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "high",
+      "prompt": "Orthographic front elevation with zero perspective, Changsha IFS-inspired high-rise curtain wall, dense blue-grey curtain wall cells with crisp silver mullions and subtle vertical tower fins, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Use evenly spaced openings with crisp narrow frames.",
+        "Use a balanced bay rhythm with restrained floor bands and material joints."
+      ]
+    },
+    {
+      "slotKey": "facade/ifs-glass-roof",
+      "name": "Changsha IFS-inspired high-rise curtain wall屋面",
+      "family": "ifs-glass",
+      "baseFamily": "office",
+      "variantId": "ifs-glass",
+      "zone": 2,
+      "profileIndex": 18,
+      "tileIndex": 56,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "high",
+      "prompt": "Orthographic top-down roof texture with zero perspective, pale flat high-rise roof with compact screened plant and orderly membrane panels, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep broad quiet roof fields with sparse low-profile details.",
+        "Use subtle orderly seams and one compact service element where appropriate."
+      ]
+    },
+    {
+      "slotKey": "facade/riverside-glass-ground",
+      "name": "Xiangjiang riverside glass tower首层",
+      "family": "riverside-glass",
+      "baseFamily": "office",
+      "variantId": "riverside-glass",
+      "zone": 0,
+      "profileIndex": 19,
+      "tileIndex": 57,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "high",
+      "prompt": "Orthographic front elevation with zero perspective, Xiangjiang riverside glass tower, modern glazed lobby framed by pale stone piers and slim cool metal entrance canopies, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Center the main entrance and keep a quiet symmetrical bay rhythm.",
+        "Offset the entrance slightly and retain restrained architectural trim."
+      ]
+    },
+    {
+      "slotKey": "facade/riverside-glass-upper",
+      "name": "Xiangjiang riverside glass tower上层",
+      "family": "riverside-glass",
+      "baseFamily": "office",
+      "variantId": "riverside-glass",
+      "zone": 1,
+      "profileIndex": 19,
+      "tileIndex": 58,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "high",
+      "prompt": "Orthographic front elevation with zero perspective, Xiangjiang riverside glass tower, cool reflective curtain wall with alternating blue-grey panes and thin horizontal floor lines, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Use evenly spaced openings with crisp narrow frames.",
+        "Use a balanced bay rhythm with restrained floor bands and material joints."
+      ]
+    },
+    {
+      "slotKey": "facade/riverside-glass-roof",
+      "name": "Xiangjiang riverside glass tower屋面",
+      "family": "riverside-glass",
+      "baseFamily": "office",
+      "variantId": "riverside-glass",
+      "zone": 2,
+      "profileIndex": 19,
+      "tileIndex": 59,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "high",
+      "prompt": "Orthographic top-down roof texture with zero perspective, pale neutral tower roof with small lift overrun and restrained mechanical curbs, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep broad quiet roof fields with sparse low-profile details.",
+        "Use subtle orderly seams and one compact service element where appropriate."
+      ]
+    },
+    {
+      "slotKey": "facade/yuelu-brick-ground",
+      "name": "Yuelu university red-brick teaching block首层",
+      "family": "yuelu-brick",
+      "baseFamily": "civic",
+      "variantId": "yuelu-brick",
+      "zone": 0,
+      "profileIndex": 20,
+      "tileIndex": 60,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic front elevation with zero perspective, Yuelu university red-brick teaching block, muted red brick with pale stone base, modest arched doorway and tall cool classroom windows, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Center the main entrance and keep a quiet symmetrical bay rhythm.",
+        "Offset the entrance slightly and retain restrained architectural trim."
+      ]
+    },
+    {
+      "slotKey": "facade/yuelu-brick-upper",
+      "name": "Yuelu university red-brick teaching block上层",
+      "family": "yuelu-brick",
+      "baseFamily": "civic",
+      "variantId": "yuelu-brick",
+      "zone": 1,
+      "profileIndex": 20,
+      "tileIndex": 61,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic front elevation with zero perspective, Yuelu university red-brick teaching block, muted red brick teaching facade with rhythmic tall arched windows and pale stone lintels, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Use evenly spaced openings with crisp narrow frames.",
+        "Use a balanced bay rhythm with restrained floor bands and material joints."
+      ]
+    },
+    {
+      "slotKey": "facade/yuelu-brick-roof",
+      "name": "Yuelu university red-brick teaching block屋面",
+      "family": "yuelu-brick",
+      "baseFamily": "civic",
+      "variantId": "yuelu-brick",
+      "zone": 2,
+      "profileIndex": 20,
+      "tileIndex": 62,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic top-down roof texture with zero perspective, muted grey pitched roof courses with a restrained ridge and sparse vents, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep broad quiet roof fields with sparse low-profile details.",
+        "Use subtle orderly seams and one compact service element where appropriate."
+      ]
+    },
+    {
+      "slotKey": "facade/hexi-campus-ground",
+      "name": "Hexi university red-brick classroom building首层",
+      "family": "hexi-campus",
+      "baseFamily": "civic",
+      "variantId": "hexi-campus",
+      "zone": 0,
+      "profileIndex": 21,
+      "tileIndex": 63,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic front elevation with zero perspective, Hexi university red-brick classroom building, warm red brick, precast pale concrete entrance surround and broad cool glazed classroom doors, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Center the main entrance and keep a quiet symmetrical bay rhythm.",
+        "Offset the entrance slightly and retain restrained architectural trim."
+      ]
+    },
+    {
+      "slotKey": "facade/hexi-campus-upper",
+      "name": "Hexi university red-brick classroom building上层",
+      "family": "hexi-campus",
+      "baseFamily": "civic",
+      "variantId": "hexi-campus",
+      "zone": 1,
+      "profileIndex": 21,
+      "tileIndex": 64,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic front elevation with zero perspective, Hexi university red-brick classroom building, warm red brick with regular rectangular classroom windows and pale concrete floor bands, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Use evenly spaced openings with crisp narrow frames.",
+        "Use a balanced bay rhythm with restrained floor bands and material joints."
+      ]
+    },
+    {
+      "slotKey": "facade/hexi-campus-roof",
+      "name": "Hexi university red-brick classroom building屋面",
+      "family": "hexi-campus",
+      "baseFamily": "civic",
+      "variantId": "hexi-campus",
+      "zone": 2,
+      "profileIndex": 21,
+      "tileIndex": 65,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic top-down roof texture with zero perspective, pale grey flat campus roof with quiet concrete seams and a small stairwell cap, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep broad quiet roof fields with sparse low-profile details.",
+        "Use subtle orderly seams and one compact service element where appropriate."
+      ]
+    },
+    {
+      "slotKey": "facade/chaozong-grey-ground",
+      "name": "Chaozong Street grey-brick old shop首层",
+      "family": "chaozong-grey",
+      "baseFamily": "commercial",
+      "variantId": "chaozong-grey",
+      "zone": 0,
+      "profileIndex": 22,
+      "tileIndex": 66,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "low",
+      "prompt": "Orthographic front elevation with zero perspective, Chaozong Street grey-brick old shop, blue-grey brick and dark timber shopfront with recessed warm glazing and a blank wooden fascia, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Center the main entrance and keep a quiet symmetrical bay rhythm.",
+        "Offset the entrance slightly and retain restrained architectural trim."
+      ]
+    },
+    {
+      "slotKey": "facade/chaozong-grey-upper",
+      "name": "Chaozong Street grey-brick old shop上层",
+      "family": "chaozong-grey",
+      "baseFamily": "commercial",
+      "variantId": "chaozong-grey",
+      "zone": 1,
+      "profileIndex": 22,
+      "tileIndex": 67,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "low",
+      "prompt": "Orthographic front elevation with zero perspective, Chaozong Street grey-brick old shop, blue-grey brick upper wall with narrow timber windows and restrained pale stone lintels, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Use evenly spaced openings with crisp narrow frames.",
+        "Use a balanced bay rhythm with restrained floor bands and material joints."
+      ]
+    },
+    {
+      "slotKey": "facade/chaozong-grey-roof",
+      "name": "Chaozong Street grey-brick old shop屋面",
+      "family": "chaozong-grey",
+      "baseFamily": "commercial",
+      "variantId": "chaozong-grey",
+      "zone": 2,
+      "profileIndex": 22,
+      "tileIndex": 68,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "low",
+      "prompt": "Orthographic top-down roof texture with zero perspective, muted grey traditional tile courses with a simple ridge and no modern equipment, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep broad quiet roof fields with sparse low-profile details.",
+        "Use subtle orderly seams and one compact service element where appropriate."
+      ]
+    },
+    {
+      "slotKey": "facade/taiping-stone-ground",
+      "name": "Taiping Street grey-brick and granite old shop首层",
+      "family": "taiping-stone",
+      "baseFamily": "commercial",
+      "variantId": "taiping-stone",
+      "zone": 0,
+      "profileIndex": 23,
+      "tileIndex": 69,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "low",
+      "prompt": "Orthographic front elevation with zero perspective, Taiping Street grey-brick and granite old shop, aged grey brick with granite plinth, timber framed warm shop window and purely blank signboard, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Center the main entrance and keep a quiet symmetrical bay rhythm.",
+        "Offset the entrance slightly and retain restrained architectural trim."
+      ]
+    },
+    {
+      "slotKey": "facade/taiping-stone-upper",
+      "name": "Taiping Street grey-brick and granite old shop上层",
+      "family": "taiping-stone",
+      "baseFamily": "commercial",
+      "variantId": "taiping-stone",
+      "zone": 1,
+      "profileIndex": 23,
+      "tileIndex": 70,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "low",
+      "prompt": "Orthographic front elevation with zero perspective, Taiping Street grey-brick and granite old shop, aged grey brick with modest timber casement windows and narrow granite trim, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Use evenly spaced openings with crisp narrow frames.",
+        "Use a balanced bay rhythm with restrained floor bands and material joints."
+      ]
+    },
+    {
+      "slotKey": "facade/taiping-stone-roof",
+      "name": "Taiping Street grey-brick and granite old shop屋面",
+      "family": "taiping-stone",
+      "baseFamily": "commercial",
+      "variantId": "taiping-stone",
+      "zone": 2,
+      "profileIndex": 23,
+      "tileIndex": 71,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "low",
+      "prompt": "Orthographic top-down roof texture with zero perspective, quiet muted grey tile roof with regular ceramic channels and a low ridge, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep broad quiet roof fields with sparse low-profile details.",
+        "Use subtle orderly seams and one compact service element where appropriate."
+      ]
+    },
+    {
+      "slotKey": "facade/xiangjiang-res-ground",
+      "name": "modern Xiangjiang river-view residence首层",
+      "family": "xiangjiang-res",
+      "baseFamily": "residential",
+      "variantId": "xiangjiang-res",
+      "zone": 0,
+      "profileIndex": 24,
+      "tileIndex": 72,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "high",
+      "prompt": "Orthographic front elevation with zero perspective, modern Xiangjiang river-view residence, warm pale stone-effect residential lobby with broad cool glazing and fine dark metal frames, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Center the main entrance and keep a quiet symmetrical bay rhythm.",
+        "Offset the entrance slightly and retain restrained architectural trim."
+      ]
+    },
+    {
+      "slotKey": "facade/xiangjiang-res-upper",
+      "name": "modern Xiangjiang river-view residence上层",
+      "family": "xiangjiang-res",
+      "baseFamily": "residential",
+      "variantId": "xiangjiang-res",
+      "zone": 1,
+      "profileIndex": 24,
+      "tileIndex": 73,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "high",
+      "prompt": "Orthographic front elevation with zero perspective, modern Xiangjiang river-view residence, pale warm high-rise residential facade with wide balconies, glass guards and cool sliding doors, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Use evenly spaced openings with crisp narrow frames.",
+        "Use a balanced bay rhythm with restrained floor bands and material joints."
+      ]
+    },
+    {
+      "slotKey": "facade/xiangjiang-res-roof",
+      "name": "modern Xiangjiang river-view residence屋面",
+      "family": "xiangjiang-res",
+      "baseFamily": "residential",
+      "variantId": "xiangjiang-res",
+      "zone": 2,
+      "profileIndex": 24,
+      "tileIndex": 74,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "high",
+      "prompt": "Orthographic top-down roof texture with zero perspective, pale flat residential tower roof with compact lift overrun and restrained membrane fields, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep broad quiet roof fields with sparse low-profile details.",
+        "Use subtle orderly seams and one compact service element where appropriate."
+      ]
+    },
+    {
+      "slotKey": "facade/redbrick-90-ground",
+      "name": "1990s Changsha red-brick neighborhood block首层",
+      "family": "redbrick-90",
+      "baseFamily": "residential",
+      "variantId": "redbrick-90",
+      "zone": 0,
+      "profileIndex": 25,
+      "tileIndex": 75,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "low",
+      "prompt": "Orthographic front elevation with zero perspective, 1990s Changsha red-brick neighborhood block, weathered muted red brick, modest recessed entrance and small cool windows with dark grilles, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Center the main entrance and keep a quiet symmetrical bay rhythm.",
+        "Offset the entrance slightly and retain restrained architectural trim."
+      ]
+    },
+    {
+      "slotKey": "facade/redbrick-90-upper",
+      "name": "1990s Changsha red-brick neighborhood block上层",
+      "family": "redbrick-90",
+      "baseFamily": "residential",
+      "variantId": "redbrick-90",
+      "zone": 1,
+      "profileIndex": 25,
+      "tileIndex": 76,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "low",
+      "prompt": "Orthographic front elevation with zero perspective, 1990s Changsha red-brick neighborhood block, muted red brick apartments with compact windows, pale concrete sills and restrained security grilles, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Use evenly spaced openings with crisp narrow frames.",
+        "Use a balanced bay rhythm with restrained floor bands and material joints."
+      ]
+    },
+    {
+      "slotKey": "facade/redbrick-90-roof",
+      "name": "1990s Changsha red-brick neighborhood block屋面",
+      "family": "redbrick-90",
+      "baseFamily": "residential",
+      "variantId": "redbrick-90",
+      "zone": 2,
+      "profileIndex": 25,
+      "tileIndex": 77,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "low",
+      "prompt": "Orthographic top-down roof texture with zero perspective, old pale cement flat roof with subtle patches, seams and one small vent, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep broad quiet roof fields with sparse low-profile details.",
+        "Use subtle orderly seams and one compact service element where appropriate."
+      ]
+    },
+    {
+      "slotKey": "facade/mosaic-90-ground",
+      "name": "1990s Changsha mosaic-tile apartment block首层",
+      "family": "mosaic-90",
+      "baseFamily": "residential",
+      "variantId": "mosaic-90",
+      "zone": 0,
+      "profileIndex": 26,
+      "tileIndex": 78,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic front elevation with zero perspective, 1990s Changsha mosaic-tile apartment block, pale warm mosaic tile wall, narrow entrance lobby and cool windows with dark metal security grilles, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Center the main entrance and keep a quiet symmetrical bay rhythm.",
+        "Offset the entrance slightly and retain restrained architectural trim."
+      ]
+    },
+    {
+      "slotKey": "facade/mosaic-90-upper",
+      "name": "1990s Changsha mosaic-tile apartment block上层",
+      "family": "mosaic-90",
+      "baseFamily": "residential",
+      "variantId": "mosaic-90",
+      "zone": 1,
+      "profileIndex": 26,
+      "tileIndex": 79,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic front elevation with zero perspective, 1990s Changsha mosaic-tile apartment block, pale small mosaic tiles with repeated domestic windows, shallow balconies and dark grilles, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Use evenly spaced openings with crisp narrow frames.",
+        "Use a balanced bay rhythm with restrained floor bands and material joints."
+      ]
+    },
+    {
+      "slotKey": "facade/mosaic-90-roof",
+      "name": "1990s Changsha mosaic-tile apartment block屋面",
+      "family": "mosaic-90",
+      "baseFamily": "residential",
+      "variantId": "mosaic-90",
+      "zone": 2,
+      "profileIndex": 26,
+      "tileIndex": 80,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic top-down roof texture with zero perspective, old pale waterproofed flat roof with quiet membrane strips and a compact stairwell cap, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep broad quiet roof fields with sparse low-profile details.",
+        "Use subtle orderly seams and one compact service element where appropriate."
+      ]
+    },
+    {
+      "slotKey": "facade/huxiang-museum-ground",
+      "name": "Huxiang new-Chinese cultural museum首层",
+      "family": "huxiang-museum",
+      "baseFamily": "civic",
+      "variantId": "huxiang-museum",
+      "zone": 0,
+      "profileIndex": 27,
+      "tileIndex": 81,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic front elevation with zero perspective, Huxiang new-Chinese cultural museum, warm pale stone and muted dark timber entrance with deep glazed bays and abstract geometric brackets, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Center the main entrance and keep a quiet symmetrical bay rhythm.",
+        "Offset the entrance slightly and retain restrained architectural trim."
+      ]
+    },
+    {
+      "slotKey": "facade/huxiang-museum-upper",
+      "name": "Huxiang new-Chinese cultural museum上层",
+      "family": "huxiang-museum",
+      "baseFamily": "civic",
+      "variantId": "huxiang-museum",
+      "zone": 1,
+      "profileIndex": 27,
+      "tileIndex": 82,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic front elevation with zero perspective, Huxiang new-Chinese cultural museum, new-Chinese civic facade with warm pale stone piers, tall cool glazing and restrained dark screens, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Use evenly spaced openings with crisp narrow frames.",
+        "Use a balanced bay rhythm with restrained floor bands and material joints."
+      ]
+    },
+    {
+      "slotKey": "facade/huxiang-museum-roof",
+      "name": "Huxiang new-Chinese cultural museum屋面",
+      "family": "huxiang-museum",
+      "baseFamily": "civic",
+      "variantId": "huxiang-museum",
+      "zone": 2,
+      "profileIndex": 27,
+      "tileIndex": 83,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic top-down roof texture with zero perspective, muted grey contemporary Chinese roof with broad tile courses and a restrained central ridge, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep broad quiet roof fields with sparse low-profile details.",
+        "Use subtle orderly seams and one compact service element where appropriate."
+      ]
+    },
+    {
+      "slotKey": "facade/industrial-creative-ground",
+      "name": "Changsha creative-park red-brick factory首层",
+      "family": "industrial-creative",
+      "baseFamily": "industrial",
+      "variantId": "industrial-creative",
+      "zone": 0,
+      "profileIndex": 28,
+      "tileIndex": 84,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "low",
+      "prompt": "Orthographic front elevation with zero perspective, Changsha creative-park red-brick factory, old red brick factory wall with broad glazed workshop doors, high windows and a plain blank fascia, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Center the main entrance and keep a quiet symmetrical bay rhythm.",
+        "Offset the entrance slightly and retain restrained architectural trim."
+      ]
+    },
+    {
+      "slotKey": "facade/industrial-creative-upper",
+      "name": "Changsha creative-park red-brick factory上层",
+      "family": "industrial-creative",
+      "baseFamily": "industrial",
+      "variantId": "industrial-creative",
+      "zone": 1,
+      "profileIndex": 28,
+      "tileIndex": 85,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "low",
+      "prompt": "Orthographic front elevation with zero perspective, Changsha creative-park red-brick factory, old red brick industrial facade with tall steel-framed ribbon windows and pale concrete lintels, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Use evenly spaced openings with crisp narrow frames.",
+        "Use a balanced bay rhythm with restrained floor bands and material joints."
+      ]
+    },
+    {
+      "slotKey": "facade/industrial-creative-roof",
+      "name": "Changsha creative-park red-brick factory屋面",
+      "family": "industrial-creative",
+      "baseFamily": "industrial",
+      "variantId": "industrial-creative",
+      "zone": 2,
+      "profileIndex": 28,
+      "tileIndex": 86,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "low",
+      "prompt": "Orthographic top-down roof texture with zero perspective, pale grey shallow industrial roof with long seams and sparse modest vents, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep broad quiet roof fields with sparse low-profile details.",
+        "Use subtle orderly seams and one compact service element where appropriate."
+      ]
+    },
+    {
+      "slotKey": "facade/factory-loft-ground",
+      "name": "adaptive-reuse red-brick factory loft首层",
+      "family": "factory-loft",
+      "baseFamily": "industrial",
+      "variantId": "factory-loft",
+      "zone": 0,
+      "profileIndex": 29,
+      "tileIndex": 87,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic front elevation with zero perspective, adaptive-reuse red-brick factory loft, red brick and pale concrete loading bay converted to cool glazed studio entrances without signage, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Center the main entrance and keep a quiet symmetrical bay rhythm.",
+        "Offset the entrance slightly and retain restrained architectural trim."
+      ]
+    },
+    {
+      "slotKey": "facade/factory-loft-upper",
+      "name": "adaptive-reuse red-brick factory loft上层",
+      "family": "factory-loft",
+      "baseFamily": "industrial",
+      "variantId": "factory-loft",
+      "zone": 1,
+      "profileIndex": 29,
+      "tileIndex": 88,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic front elevation with zero perspective, adaptive-reuse red-brick factory loft, red brick loft facade with large regular steel windows and restrained concrete floor bands, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Use evenly spaced openings with crisp narrow frames.",
+        "Use a balanced bay rhythm with restrained floor bands and material joints."
+      ]
+    },
+    {
+      "slotKey": "facade/factory-loft-roof",
+      "name": "adaptive-reuse red-brick factory loft屋面",
+      "family": "factory-loft",
+      "baseFamily": "industrial",
+      "variantId": "factory-loft",
+      "zone": 2,
+      "profileIndex": 29,
+      "tileIndex": 89,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "mid",
+      "prompt": "Orthographic top-down roof texture with zero perspective, pale neutral industrial flat roof with standing seams and small screened vents, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep broad quiet roof fields with sparse low-profile details.",
+        "Use subtle orderly seams and one compact service element where appropriate."
+      ]
+    },
+    {
+      "slotKey": "facade/oldtown-house-ground",
+      "name": "Changsha old-town grey-brick courtyard house首层",
+      "family": "oldtown-house",
+      "baseFamily": "house",
+      "variantId": "oldtown-house",
+      "zone": 0,
+      "profileIndex": 30,
+      "tileIndex": 90,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "low",
+      "prompt": "Orthographic front elevation with zero perspective, Changsha old-town grey-brick courtyard house, small grey-brick house with timber door, granite threshold and one warm domestic window, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Center the main entrance and keep a quiet symmetrical bay rhythm.",
+        "Offset the entrance slightly and retain restrained architectural trim."
+      ]
+    },
+    {
+      "slotKey": "facade/oldtown-house-upper",
+      "name": "Changsha old-town grey-brick courtyard house上层",
+      "family": "oldtown-house",
+      "baseFamily": "house",
+      "variantId": "oldtown-house",
+      "zone": 1,
+      "profileIndex": 30,
+      "tileIndex": 91,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "low",
+      "prompt": "Orthographic front elevation with zero perspective, Changsha old-town grey-brick courtyard house, small grey-brick upper wall with compact timber casements and pale mineral lintels, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Use evenly spaced openings with crisp narrow frames.",
+        "Use a balanced bay rhythm with restrained floor bands and material joints."
+      ]
+    },
+    {
+      "slotKey": "facade/oldtown-house-roof",
+      "name": "Changsha old-town grey-brick courtyard house屋面",
+      "family": "oldtown-house",
+      "baseFamily": "house",
+      "variantId": "oldtown-house",
+      "zone": 2,
+      "profileIndex": 30,
+      "tileIndex": 92,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "low",
+      "prompt": "Orthographic top-down roof texture with zero perspective, muted grey small-house tile roof with fine regular channels and a simple ridge, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep broad quiet roof fields with sparse low-profile details.",
+        "Use subtle orderly seams and one compact service element where appropriate."
+      ]
+    },
+    {
+      "slotKey": "facade/lakeside-apartment-ground",
+      "name": "contemporary Changsha lakeside apartment tower首层",
+      "family": "lakeside-apartment",
+      "baseFamily": "residential",
+      "variantId": "lakeside-apartment",
+      "zone": 0,
+      "profileIndex": 31,
+      "tileIndex": 93,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "high",
+      "prompt": "Orthographic front elevation with zero perspective, contemporary Changsha lakeside apartment tower, light warm mineral panels with an understated cool glass apartment lobby and narrow canopy, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Center the main entrance and keep a quiet symmetrical bay rhythm.",
+        "Offset the entrance slightly and retain restrained architectural trim."
+      ]
+    },
+    {
+      "slotKey": "facade/lakeside-apartment-upper",
+      "name": "contemporary Changsha lakeside apartment tower上层",
+      "family": "lakeside-apartment",
+      "baseFamily": "residential",
+      "variantId": "lakeside-apartment",
+      "zone": 1,
+      "profileIndex": 31,
+      "tileIndex": 94,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "high",
+      "prompt": "Orthographic front elevation with zero perspective, contemporary Changsha lakeside apartment tower, light warm tower panels with staggered glazed balconies and cool blue-grey domestic windows, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed facade only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Use evenly spaced openings with crisp narrow frames.",
+        "Use a balanced bay rhythm with restrained floor bands and material joints."
+      ]
+    },
+    {
+      "slotKey": "facade/lakeside-apartment-roof",
+      "name": "contemporary Changsha lakeside apartment tower屋面",
+      "family": "lakeside-apartment",
+      "baseFamily": "residential",
+      "variantId": "lakeside-apartment",
+      "zone": 2,
+      "profileIndex": 31,
+      "tileIndex": 95,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "heightBand": "high",
+      "prompt": "Orthographic top-down roof texture with zero perspective, pale neutral apartment roof with broad membrane panels and a small lift enclosure, wall sRGB brightness 165-225, sharp architectural pixel art, flat diffuse lighting, no cast shadows, full-bleed roof only, no border, sky or ground, no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep broad quiet roof fields with sparse low-profile details.",
+        "Use subtle orderly seams and one compact service element where appropriate."
+      ]
+    }
+  ],
+  "surfaces": [
+    {
+      "slotKey": "surfaces/roof-tile",
+      "name": "高明度可染屋瓦",
+      "family": "roof-tile",
+      "zone": null,
+      "tier": 1,
+      "width": 128,
+      "height": 128,
+      "repeatMetres": 4,
+      "tintMode": "tintable-grayscale",
+      "targetMean": 200,
+      "prompt": "Seamless tileable orthographic top-down neutral grayscale traditional Chinese roof tile texture, high-key sRGB mean near 200, regular tile channels and courses, sharp pixel-art material detail, flat diffuse light, no cast shadows, no perspective, border, sky, ground, text or color tint.",
+      "candidateHints": [
+        "Use compact rounded tile channels with quiet tone variation.",
+        "Use slightly broader tile courses and crisp shallow ridges."
+      ]
+    },
+    {
+      "slotKey": "surfaces/roof-rod",
+      "name": "高明度可染瓦脊",
+      "family": "roof-rod",
+      "zone": null,
+      "tier": 1,
+      "width": 128,
+      "height": 128,
+      "repeatMetres": 4,
+      "tintMode": "tintable-grayscale",
+      "targetMean": 205,
+      "prompt": "Seamless tileable orthographic neutral grayscale roof ridge and rod texture, high-key sRGB mean near 205, long regular ceramic ridges, sharp pixel-art material detail, flat diffuse light, no cast shadows, no perspective, border, sky, ground, text or color tint.",
+      "candidateHints": [
+        "Use narrow parallel raised rods with restrained joints.",
+        "Use alternating broad and narrow ceramic ridge strips."
+      ]
+    },
+    {
+      "slotKey": "surfaces/brick",
+      "name": "高明度可染砖墙",
+      "family": "brick",
+      "zone": null,
+      "tier": 1,
+      "width": 128,
+      "height": 128,
+      "repeatMetres": 4,
+      "tintMode": "tintable-grayscale",
+      "targetMean": 210,
+      "prompt": "Seamless tileable orthographic neutral grayscale stretcher-bond brick texture, high-key sRGB mean near 210, crisp brick courses and fine mortar, sharp pixel-art material detail, flat diffuse light, no cast shadows, no perspective, border, sky, ground, text or color tint.",
+      "candidateHints": [
+        "Use regular staggered stretchers with narrow mortar joints.",
+        "Use subtly varied brick lengths and quiet grayscale grain."
+      ]
+    },
+    {
+      "slotKey": "surfaces/wood",
+      "name": "高明度可染木材",
+      "family": "wood",
+      "zone": null,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "repeatMetres": 2,
+      "tintMode": "tintable-grayscale",
+      "targetMean": 230,
+      "prompt": "Seamless tileable orthographic neutral grayscale pale timber plank texture, high-key sRGB mean near 230, restrained wood grain and narrow plank joints, sharp pixel-art detail, flat diffuse light, no cast shadows, no perspective, border, text or color tint.",
+      "candidateHints": [
+        "Use vertical pale planks with sparse fine grain.",
+        "Use horizontal pale boards with restrained end joints."
+      ]
+    },
+    {
+      "slotKey": "surfaces/stone",
+      "name": "低饱和暖灰石材",
+      "family": "stone",
+      "zone": null,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "repeatMetres": 2,
+      "tintMode": "low-sat-stone",
+      "targetMean": 192,
+      "prompt": "Seamless tileable orthographic low-saturation warm-grey stone texture, mean near sRGB 192, quiet mineral grain with very low chroma, sharp pixel-art detail, flat diffuse light, no cast shadows, no perspective, border, text or strong color.",
+      "candidateHints": [
+        "Use broad mineral clouds and sparse fine pores.",
+        "Use small cut-stone units with restrained warm-grey joints."
+      ]
+    },
+    {
+      "slotKey": "surfaces/revetment",
+      "name": "低饱和砌石驳岸",
+      "family": "revetment",
+      "zone": null,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "repeatMetres": 2,
+      "tintMode": "low-sat-stone",
+      "targetMean": 174,
+      "prompt": "Seamless tileable orthographic low-saturation warm-grey laid-stone revetment wall texture, mean near sRGB 174, staggered block courses and quiet mineral grain, sharp pixel-art detail, flat diffuse light, no cast shadows, no perspective, border, water, plants or text.",
+      "candidateHints": [
+        "Use long staggered stone blocks with narrow recessed joints.",
+        "Use compact coursed stones with restrained warm-grey variation."
+      ]
+    },
+    {
+      "slotKey": "surfaces/soffit",
+      "name": "湖湘彩绘藻井",
+      "family": "soffit",
+      "zone": null,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "repeatMetres": 2,
+      "tintMode": "tintable-pastel",
+      "targetMean": 175,
+      "prompt": "Seamless tileable orthographic 4 by 4 grid of Hunan historic-building painted coffer soffits, muted pastel mineral pigments, mean near sRGB 175, crisp geometric floral abstraction without textual symbols, sharp pixel-art detail, flat diffuse light, no cast shadows, no perspective, border outside the coffer grid or letters.",
+      "candidateHints": [
+        "Use sixteen muted teal and ochre geometric coffers.",
+        "Use sixteen restrained floral-diamond coffers with pale frames."
+      ]
+    },
+    {
+      "slotKey": "surfaces/stone-facade",
+      "name": "8×4石框夜景立面",
+      "family": "stone-facade",
+      "zone": null,
+      "tier": 1,
+      "width": 128,
+      "height": 128,
+      "repeatMetres": 16,
+      "tintMode": "grid-4x8",
+      "prompt": "Seamless tileable orthographic night facade material locked to a strict 8 columns by 4 rows window grid (16x32px per bay), pale stone frames and cool dark glazing, crisp regular mullions, sharp pixel-art detail, flat diffuse light, no cast shadows, no perspective, outer border, sky, ground, text or signs.",
+      "candidateHints": [
+        "Use quiet pale stone surrounds around the exact 8x4 panes.",
+        "Use slim stone mullions and restrained cool window reflections."
+      ]
+    },
+    {
+      "slotKey": "surfaces/glass",
+      "name": "8×4玻璃夜景立面",
+      "family": "glass",
+      "zone": null,
+      "tier": 1,
+      "width": 128,
+      "height": 128,
+      "repeatMetres": 16,
+      "tintMode": "grid-4x8",
+      "prompt": "Seamless tileable orthographic night glass curtain-wall material locked to a strict 8 columns by 4 rows window grid (16x32px per bay), cool blue-grey panes and crisp regular mullions, sharp pixel-art detail, flat diffuse light, no cast shadows, no perspective, outer border, sky, ground, text or signs.",
+      "candidateHints": [
+        "Use restrained cool reflections inside the exact 8x4 grid.",
+        "Use subtle alternating pane tones with thin pale mullions."
+      ]
+    },
+    {
+      "slotKey": "surfaces/yard",
+      "name": "中性建成区底纹",
+      "family": "yard",
+      "zone": null,
+      "tier": 1,
+      "width": 128,
+      "height": 128,
+      "repeatMetres": 8,
+      "tintMode": "honest-yard",
+      "prompt": "Seamless tileable orthographic neutral warm-grey built-up yard ground texture, quiet coarse mineral grain only, no green grass, no invented paving joints, no road markings, sharp pixel-art detail, flat diffuse light, no cast shadows, no perspective, border or text.",
+      "candidateHints": [
+        "Use sparse neutral compacted-mineral clusters without joints.",
+        "Use quiet warm-grey granular patches without vegetation."
+      ]
+    },
+    {
+      "slotKey": "surfaces/paving",
+      "name": "全彩铺装",
+      "family": "paving",
+      "zone": null,
+      "tier": 1,
+      "width": 128,
+      "height": 128,
+      "repeatMetres": 8,
+      "tintMode": "full-color",
+      "prompt": "Seamless tileable orthographic full-color Changsha pedestrian paving texture, restrained grey-green stone pavers and narrow joints, sharp pixel-art detail, flat diffuse light, no cast shadows, no perspective, border, road markings or text.",
+      "candidateHints": [
+        "Use regular square pavers with subtle mineral variation.",
+        "Use elongated pavers in a restrained staggered layout."
+      ]
+    },
+    {
+      "slotKey": "surfaces/asphalt",
+      "name": "无标线沥青",
+      "family": "asphalt",
+      "zone": null,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "repeatMetres": 4,
+      "tintMode": "full-color",
+      "prompt": "Seamless tileable orthographic full-color dark cool-grey asphalt texture, fine aggregate only, strictly no road markings, lane lines, symbols, curbs or text, sharp pixel-art detail, flat diffuse light, no cast shadows, no perspective or border.",
+      "candidateHints": [
+        "Use fine dense aggregate with very restrained tonal patches.",
+        "Use slightly coarser asphalt grains without cracks or markings."
+      ]
+    },
+    {
+      "slotKey": "surfaces/kerb",
+      "name": "全彩路缘石",
+      "family": "kerb",
+      "zone": null,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "repeatMetres": 2,
+      "tintMode": "full-color",
+      "prompt": "Seamless tileable orthographic full-color pale grey kerbstone texture, long restrained stone units and fine mineral grain, sharp pixel-art detail, flat diffuse light, no cast shadows, no perspective, outer border, road markings or text.",
+      "candidateHints": [
+        "Use long pale stone units with subtle end joints.",
+        "Use quiet grey kerbstone grain and narrow seams."
+      ]
+    },
+    {
+      "slotKey": "surfaces/grass",
+      "name": "全彩草地",
+      "family": "grass",
+      "zone": null,
+      "tier": 1,
+      "width": 128,
+      "height": 128,
+      "repeatMetres": 8,
+      "tintMode": "full-color",
+      "prompt": "Seamless tileable orthographic full-color grass ground texture, muted natural green clusters and fine short blades, sharp pixel-art detail, flat diffuse light, no cast shadows, no perspective, border, flowers, paths or text.",
+      "candidateHints": [
+        "Use quiet clustered blades with restrained green variation.",
+        "Use small irregular grass tufts on a continuous green base."
+      ]
+    },
+    {
+      "slotKey": "surfaces/gravel",
+      "name": "全彩碎石",
+      "family": "gravel",
+      "zone": null,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "repeatMetres": 4,
+      "tintMode": "full-color",
+      "prompt": "Seamless tileable orthographic full-color fine gravel texture, muted grey and warm-brown small stones, sharp pixel-art detail, flat diffuse light, no cast shadows, no perspective, border, paving joints or text.",
+      "candidateHints": [
+        "Use small tightly packed angular gravel grains.",
+        "Use mixed fine pebbles with restrained warm-grey variation."
+      ]
+    },
+    {
+      "slotKey": "surfaces/earth",
+      "name": "全彩泥土",
+      "family": "earth",
+      "zone": null,
+      "tier": 1,
+      "width": 64,
+      "height": 64,
+      "repeatMetres": 4,
+      "tintMode": "full-color",
+      "prompt": "Seamless tileable orthographic full-color compacted earth texture, muted warm brown soil and fine mineral grains, sharp pixel-art detail, flat diffuse light, no cast shadows, no perspective, border, plants, paving or text.",
+      "candidateHints": [
+        "Use quiet compacted soil clusters and sparse fine grit.",
+        "Use slightly varied earth clods without vegetation."
+      ]
+    },
+    {
+      "slotKey": "surfaces/sand",
+      "name": "顶配细沙",
+      "family": "sand",
+      "zone": null,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "repeatMetres": 2,
+      "tintMode": "full-color",
+      "prompt": "Seamless tileable orthographic full-color pale fine sand texture, quiet warm grains and subtle shallow ripples, sharp pixel-art detail, flat diffuse light, no cast shadows, no perspective, border, shells, plants or text.",
+      "candidateHints": [
+        "Use fine pale grains with almost imperceptible ripples.",
+        "Use sparse shallow wind ripples and restrained warm variation."
+      ]
+    },
+    {
+      "slotKey": "surfaces/bark",
+      "name": "顶配树皮",
+      "family": "bark",
+      "zone": null,
+      "tier": 3,
+      "width": 32,
+      "height": 32,
+      "repeatMetres": 2,
+      "tintMode": "full-color",
+      "prompt": "Seamless tileable orthographic full-color tree bark texture, muted brown vertical grooves and fine ridges, sharp pixel-art detail, flat diffuse light, no cast shadows, no perspective, border, leaves or text.",
+      "candidateHints": [
+        "Use narrow irregular vertical bark furrows.",
+        "Use broader muted brown ridges with fine cross cracks."
+      ]
+    },
+    {
+      "slotKey": "surfaces/leaf",
+      "name": "顶配树叶",
+      "family": "leaf",
+      "zone": null,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "repeatMetres": 4,
+      "tintMode": "full-color",
+      "prompt": "Seamless tileable orthographic full-color dense tree-leaf canopy texture, muted natural green clustered leaves, sharp pixel-art detail, flat diffuse light, no cast shadows, no perspective, border, sky, branches or text.",
+      "candidateHints": [
+        "Use small overlapping leaf clusters with quiet green variation.",
+        "Use slightly broader muted leaves and sparse dark gaps."
+      ]
+    },
+    {
+      "slotKey": "surfaces/crop",
+      "name": "顶配农田",
+      "family": "crop",
+      "zone": null,
+      "tier": 3,
+      "width": 128,
+      "height": 128,
+      "repeatMetres": 8,
+      "tintMode": "full-color",
+      "prompt": "Seamless tileable orthographic full-color cultivated crop-field texture, orderly muted green planted rows and earth furrows, sharp pixel-art detail, flat diffuse light, no cast shadows, no perspective, border, buildings, paths or text.",
+      "candidateHints": [
+        "Use narrow regular crop rows with restrained earth furrows.",
+        "Use slightly broader planted bands with subtle tonal changes."
+      ]
+    }
+  ],
+  "nightFacades": [
+    {
+      "slotKey": "night/shop-warm",
+      "name": "夜景参考 shop-warm",
+      "family": "commercial",
+      "nightStyle": "commercial",
+      "nightIndex": 0,
+      "tileIndex": 96,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, warm shopfront lightboxes and amber display glazing on a Changsha retail ground floor, sharp architectural pixel art, isolated full-bleed facade material, no cast shadows, no border, sky or ground, strictly no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep illuminated openings irregular and leave most wall areas dark.",
+        "Use restrained light colour variation and preserve crisp architectural pixel edges."
+      ]
+    },
+    {
+      "slotKey": "night/neon-podium",
+      "name": "夜景参考 neon-podium",
+      "family": "commercial",
+      "nightStyle": "commercial",
+      "nightIndex": 1,
+      "tileIndex": 97,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, abstract blank neon light strips and warm glazed shop bays on an entertainment podium, sharp architectural pixel art, isolated full-bleed facade material, no cast shadows, no border, sky or ground, strictly no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep illuminated openings irregular and leave most wall areas dark.",
+        "Use restrained light colour variation and preserve crisp architectural pixel edges."
+      ]
+    },
+    {
+      "slotKey": "night/office-grid",
+      "name": "夜景参考 office-grid",
+      "family": "office",
+      "nightStyle": "office",
+      "nightIndex": 2,
+      "tileIndex": 98,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, high-rise office curtain wall with an irregular grid of cool white and warm occupied windows, sharp architectural pixel art, isolated full-bleed facade material, no cast shadows, no border, sky or ground, strictly no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep illuminated openings irregular and leave most wall areas dark.",
+        "Use restrained light colour variation and preserve crisp architectural pixel edges."
+      ]
+    },
+    {
+      "slotKey": "night/tower-cool",
+      "name": "夜景参考 tower-cool",
+      "family": "office",
+      "nightStyle": "office",
+      "nightIndex": 3,
+      "tileIndex": 99,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, modern glass tower with scattered cool-white illuminated office panes and dark unlit glazing, sharp architectural pixel art, isolated full-bleed facade material, no cast shadows, no border, sky or ground, strictly no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep illuminated openings irregular and leave most wall areas dark.",
+        "Use restrained light colour variation and preserve crisp architectural pixel edges."
+      ]
+    },
+    {
+      "slotKey": "night/residential-warm",
+      "name": "夜景参考 residential-warm",
+      "family": "residential",
+      "nightStyle": "residential",
+      "nightIndex": 4,
+      "tileIndex": 100,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, apartment facade with staggered warm-yellow domestic window lights and dark balcony glazing, sharp architectural pixel art, isolated full-bleed facade material, no cast shadows, no border, sky or ground, strictly no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep illuminated openings irregular and leave most wall areas dark.",
+        "Use restrained light colour variation and preserve crisp architectural pixel edges."
+      ]
+    },
+    {
+      "slotKey": "night/residential-mixed",
+      "name": "夜景参考 residential-mixed",
+      "family": "residential",
+      "nightStyle": "residential",
+      "nightIndex": 5,
+      "tileIndex": 101,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, high-rise residence with mixed warm and cool occupied windows in a deterministic irregular rhythm, sharp architectural pixel art, isolated full-bleed facade material, no cast shadows, no border, sky or ground, strictly no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep illuminated openings irregular and leave most wall areas dark.",
+        "Use restrained light colour variation and preserve crisp architectural pixel edges."
+      ]
+    },
+    {
+      "slotKey": "night/oldstreet-lantern",
+      "name": "夜景参考 oldstreet-lantern",
+      "family": "historic",
+      "nightStyle": "historic",
+      "nightIndex": 6,
+      "tileIndex": 102,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, old grey-brick street shops with restrained red lantern glow and low-saturation warm windows, sharp architectural pixel art, isolated full-bleed facade material, no cast shadows, no border, sky or ground, strictly no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep illuminated openings irregular and leave most wall areas dark.",
+        "Use restrained light colour variation and preserve crisp architectural pixel edges."
+      ]
+    },
+    {
+      "slotKey": "night/oldstreet-window",
+      "name": "夜景参考 oldstreet-window",
+      "family": "historic",
+      "nightStyle": "historic",
+      "nightIndex": 7,
+      "tileIndex": 103,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, historic timber shopfronts with dim amber windows and subdued warm blank wooden fascias, sharp architectural pixel art, isolated full-bleed facade material, no cast shadows, no border, sky or ground, strictly no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep illuminated openings irregular and leave most wall areas dark.",
+        "Use restrained light colour variation and preserve crisp architectural pixel edges."
+      ]
+    },
+    {
+      "slotKey": "night/campus-window",
+      "name": "夜景参考 campus-window",
+      "family": "civic",
+      "nightStyle": "civic",
+      "nightIndex": 8,
+      "tileIndex": 104,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, red-brick teaching building with sparse warm classroom windows and dark arched glazing, sharp architectural pixel art, isolated full-bleed facade material, no cast shadows, no border, sky or ground, strictly no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep illuminated openings irregular and leave most wall areas dark.",
+        "Use restrained light colour variation and preserve crisp architectural pixel edges."
+      ]
+    },
+    {
+      "slotKey": "night/museum-warm",
+      "name": "夜景参考 museum-warm",
+      "family": "civic",
+      "nightStyle": "civic",
+      "nightIndex": 9,
+      "tileIndex": 105,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, new-Chinese museum with restrained warm entrance glazing and softly illuminated geometric screens, sharp architectural pixel art, isolated full-bleed facade material, no cast shadows, no border, sky or ground, strictly no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep illuminated openings irregular and leave most wall areas dark.",
+        "Use restrained light colour variation and preserve crisp architectural pixel edges."
+      ]
+    },
+    {
+      "slotKey": "night/factory-studio",
+      "name": "夜景参考 factory-studio",
+      "family": "industrial",
+      "nightStyle": "industrial",
+      "nightIndex": 10,
+      "tileIndex": 106,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, creative factory lofts with scattered warm studio lights inside tall steel-framed windows, sharp architectural pixel art, isolated full-bleed facade material, no cast shadows, no border, sky or ground, strictly no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep illuminated openings irregular and leave most wall areas dark.",
+        "Use restrained light colour variation and preserve crisp architectural pixel edges."
+      ]
+    },
+    {
+      "slotKey": "night/house-lantern",
+      "name": "夜景参考 house-lantern",
+      "family": "house",
+      "nightStyle": "house",
+      "nightIndex": 11,
+      "tileIndex": 107,
+      "tier": 3,
+      "width": 64,
+      "height": 64,
+      "prompt": "Orthographic front elevation with zero perspective, small old-town houses with dim warm casement windows and subtle red lantern glow, sharp architectural pixel art, isolated full-bleed facade material, no cast shadows, no border, sky or ground, strictly no text, letters, logos or Chinese characters.",
+      "candidateHints": [
+        "Keep illuminated openings irregular and leave most wall areas dark.",
+        "Use restrained light colour variation and preserve crisp architectural pixel edges."
+      ]
+    }
+  ]
+}

@@ -6,7 +6,7 @@ import {facadeAtlasPixels} from './building-assets.mjs';
 const SPECS = {
   paving: [128, 8], grass: [128, 8], crop: [128, 8], yard: [128, 8], leaf: [64, 4], bark: [32, 2],
   asphalt: [64, 4], earth: [64, 4], gravel: [64, 4], sand:[64,2], kerb: [64, 2], stone:[64,2], revetment: [64, 2], facade: [64,4], glass: [128, 16], 'stone-facade': [128, 16],
-  cloth: [32, 1], hair: [32, 1], leather: [16, .5], skin: [32, 1], 'roof-tile':[128,4], 'roof-rod':[128,4], soffit:[64,2], brick:[128,4],
+  cloth: [32, 1], wood: [64, 2], hair: [32, 1], leather: [16, .5], skin: [32, 1], 'roof-tile':[128,4], 'roof-rod':[128,4], soffit:[64,2], brick:[128,4],
 };
 const hash = (x,y) => { let n = Math.imul(x+19,374761393)^Math.imul(y+43,668265263); n=Math.imul(n^(n>>>13),1274126177); return ((n^(n>>>16))>>>0)/4294967296; };
 const rgb = hex => [(hex>>16)&255,(hex>>8)&255,hex&255];
@@ -54,6 +54,10 @@ export function surfacePixels(kind) {
       // Tintable brickwork: 25 cm stretchers in 9.375 cm staggered courses.
       const course=Math.floor(y/3),offset=(course%2)*4,joint=y%3===0||(x+offset)%8===0;
       const v=Math.floor(hash(Math.floor((x+offset)/8),course)*14),tone=joint?155:226+v;c=[tone,tone,tone];
+    } else if(kind==='wood') {
+      // Heritage timber stays neutral and bright so dark lacquer tints do not crush to black.
+      const groove=x%13===0,highlight=x%7===0;
+      const v=235-(groove?18:highlight?8:0)-Math.floor(hash(Math.floor(x/4),0)*4);c=[v,v,v];
     } else if(kind==='bark') {
       const groove=(x+Math.floor(y/9))%9===0, highlight=(x+2)%9===0;
       c=groove?[96,76,56]:highlight?[139,113,78]:[124,99,69];
@@ -98,23 +102,196 @@ export function surfacePixels(kind) {
   return {data,size,repeatMetres};
 }
 
+/** Flip a complete image for DataTexture's flipY=false. */
+export function flipSurfacePixels(rgba,width,height) {
+  const data=new Uint8Array(width*height*4);
+  for(let y=0;y<height;y++) {
+    const source=y*width*4,target=(height-1-y)*width*4;
+    data.set(rgba.subarray(source,source+width*4),target);
+  }
+  return data;
+}
+
+/** Flip each tile independently for DataTexture's flipY=false. */
+export function unpackEmissiveAtlasPixels({emissiveRgba,width,height,rows,tileSize=68}) {
+  if(!Number.isInteger(rows)||rows<1||width%tileSize!==0||height!==rows*tileSize)throw new RangeError('Invalid facade emissive atlas dimensions');
+  const data=new Uint8Array(width*height*4);
+  for(let row=0;row<rows;row++)for(let py=0;py<tileSize;py++)for(let x=0;x<width;x++) {
+    const sourcePixel=(row*tileSize+py)*width+x,targetPixel=(row*tileSize+tileSize-1-py)*width+x;
+    const source=sourcePixel*4,target=targetPixel*4;
+    data[target]=emissiveRgba[source];data[target+1]=emissiveRgba[source+1];data[target+2]=emissiveRgba[source+2];data[target+3]=255;
+  }
+  return {data,width,height,rows};
+}
+
+/** Flip each tile independently and split albedo into four mutually exclusive role layers. */
+export function unpackAtlasPixels({albedoRgba,rolesMaskRgba,width,height,rows,tileSize=68}) {
+  if(!Number.isInteger(rows)||rows<1||width%tileSize!==0||height!==rows*tileSize)throw new RangeError('Invalid facade atlas dimensions');
+  const data=new Uint8Array(width*height*4),roleData=new Uint8Array(width*height*16);
+  for(let row=0;row<rows;row++)for(let py=0;py<tileSize;py++)for(let x=0;x<width;x++) {
+    const sourcePixel=(row*tileSize+py)*width+x,targetPixel=(row*tileSize+tileSize-1-py)*width+x;
+    const source=sourcePixel*4,target=targetPixel*4,role=rolesMaskRgba[source];
+    data[target]=albedoRgba[source];data[target+1]=albedoRgba[source+1];data[target+2]=albedoRgba[source+2];data[target+3]=255;
+    if(!Number.isInteger(role)||role<0||role>3)throw new RangeError(`Invalid facade role: ${role}`);
+    const roleTarget=role*data.length+target;
+    roleData[roleTarget]=albedoRgba[source];roleData[roleTarget+1]=albedoRgba[source+1];roleData[roleTarget+2]=albedoRgba[source+2];roleData[roleTarget+3]=255;
+  }
+  return {data,roleData,width,height,rows};
+}
+
+/** Convert manifest mode/median colours to the legacy four-role reference format. */
+export function extractFacadeReferences(manifestFacades,totalTiles) {
+  const references=Array.from({length:totalTiles},()=>[null,null,null,null]);
+  for(const facade of manifestFacades) {
+    if(!Number.isInteger(facade?.tileIndex)||facade.tileIndex<0||facade.tileIndex>=totalTiles)continue;
+    references[facade.tileIndex]=Array.from({length:4},(_,role)=>{
+      const reference=facade.references?.[role],colour=reference?.mode??reference?.median;
+      return Array.isArray(colour)&&colour.length>=3?colour.slice(0,3):null;
+    });
+  }
+  return references;
+}
+
 export function createPixelPalette({anisotropy=1}={}) {
-  const textures=new Map();
-  return {
-    texture(kind) {
-      if(!textures.has(kind)) {
-        const {data,size,width=size,height=size,depth,repeatMetres}=surfacePixels(kind);
-        const t=depth?new THREE.DataArrayTexture(data,width,height,depth):new THREE.DataTexture(data,width,height,THREE.RGBAFormat);
-        t.colorSpace=THREE.SRGBColorSpace;t.magFilter=THREE.NearestFilter;
-        t.minFilter=THREE.NearestMipmapLinearFilter;t.generateMipmaps=true;
-        t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=anisotropy;
-        t.userData={pixelSurface:kind,repeatMetres,sharedSurface:true};t.needsUpdate=true;
-        textures.set(kind,t);
+  const textures=new Map(),overrides=new Map();
+  let externalTexturesLoaded=0,facadeAtlasRows=3,facadeMeta=null,facadeEmissiveAtlas=null;
+  const getPixels=kind=>overrides.get(kind)??surfacePixels(kind);
+  const getFacadeMeta=()=>{
+    if(!facadeMeta)facadeMeta={rows:3,references:facadeAtlasPixels({separateRoles:true}).references,variants:null,variantProfiles:null,emissiveAtlas:null};
+    return facadeMeta;
+  };
+  const texture=kind=>{
+    if(!textures.has(kind)) {
+      const {data,size,width=size,height=size,depth,repeatMetres}=getPixels(kind);
+      const t=depth?new THREE.DataArrayTexture(data,width,height,depth):new THREE.DataTexture(data,width,height,THREE.RGBAFormat);
+      t.colorSpace=THREE.SRGBColorSpace;t.magFilter=THREE.NearestFilter;
+      t.minFilter=THREE.NearestMipmapLinearFilter;t.generateMipmaps=true;t.flipY=false;
+      t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=anisotropy;
+      t.userData={pixelSurface:kind,repeatMetres,sharedSurface:true};t.needsUpdate=true;
+      textures.set(kind,t);
+    }
+    return textures.get(kind);
+  };
+  const loadExternalTextures=async({manifestUrl='/data/texture-manifest.json',fetcher,decodeImage}={})=>{
+    const hasBrowserDecoder=typeof document!=='undefined'&&typeof document.createElement==='function'&&typeof createImageBitmap==='function';
+    if(!decodeImage&&!hasBrowserDecoder)return {loaded:0,fallback:true};
+    const request=fetcher??(typeof fetch==='function'?fetch.bind(globalThis):null);
+    if(!request)return {loaded:0,fallback:true};
+    const decode=decodeImage??(async blob=>{
+      const bitmap=await createImageBitmap(blob,{premultiplyAlpha:'none',colorSpaceConversion:'none'});
+      const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;
+      const context=canvas.getContext('2d',{willReadFrequently:true});
+      if(!context)throw new Error('Canvas 2D unavailable');
+      context.drawImage(bitmap,0,0);
+      const image=context.getImageData(0,0,bitmap.width,bitmap.height);bitmap.close?.();
+      return {data:new Uint8Array(image.data),width:image.width,height:image.height};
+    });
+    const normalisePath=path=>path.startsWith('/')?path:`/${path.replace(/^\.\//,'')}`;
+    const loadImage=async path=>{
+      if(typeof path!=='string'||!path)throw new Error('Missing texture path');
+      const response=await request(normalisePath(path));
+      if(!response?.ok)throw new Error(`${path}: HTTP ${response?.status??'error'}`);
+      const image=await decode(await response.blob(),normalisePath(path));
+      if(!image?.data||!Number.isInteger(image.width)||!Number.isInteger(image.height))throw new Error(`${path}: invalid decoded image`);
+      return {...image,data:image.data instanceof Uint8Array?image.data:new Uint8Array(image.data)};
+    };
+    let manifest;
+    try {
+      const response=await request(manifestUrl);
+      if(!response?.ok)throw new Error(`HTTP ${response?.status??'error'}`);
+      manifest=await response.json();
+      if(manifest?.schemaVersion!==1||!manifest.atlas||!Array.isArray(manifest.facades)||!Array.isArray(manifest.surfaces))throw new Error('Unsupported texture manifest');
+    } catch(error) {
+      console.warn('外部材质清单未加载：',error.message);
+      return {loaded:0,fallback:true};
+    }
+    let loaded=0,facadeAtlasLoaded=false;
+    const {atlas}=manifest;
+    try {
+      const tileSize=atlas.tileSize??68;
+      const [albedo,roles]=await Promise.all([loadImage(atlas.path),loadImage(atlas.rolesMaskPath)]);
+      if(albedo.width!==roles.width||albedo.height!==roles.height||albedo.width!==atlas.columns*tileSize||albedo.height!==atlas.rows*tileSize)throw new Error('Facade atlas dimensions do not match manifest');
+      const unpacked=unpackAtlasPixels({albedoRgba:albedo.data,rolesMaskRgba:roles.data,width:albedo.width,height:albedo.height,rows:atlas.rows,tileSize});
+      overrides.set('buildingAtlas',{...unpacked,size:albedo.width,repeatMetres:null});
+      overrides.set('buildingRoles',{data:unpacked.roleData,width:albedo.width,height:albedo.height,depth:4,size:albedo.width,repeatMetres:null});
+      for(const [kind,data] of [['buildingAtlas',unpacked.data],['buildingRoles',unpacked.roleData]]) {
+        const existing=textures.get(kind);if(!existing)continue;
+        if(existing.image.width===albedo.width&&existing.image.height===albedo.height)existing.image.data.set(data);
+        else {existing.dispose();existing.image=kind==='buildingRoles'?{data,width:albedo.width,height:albedo.height,depth:4}:{data,width:albedo.width,height:albedo.height};}
+        existing.needsUpdate=true;
       }
-      return textures.get(kind);
+      const variants={},variantBandMaps={};
+      for(const facade of manifest.facades) {
+        if(typeof facade.baseFamily!=='string'||!Number.isInteger(facade.profileIndex))continue;
+        (variants[facade.baseFamily]??=[]).push(facade.profileIndex);
+        const bands=variantBandMaps[facade.baseFamily]??=new Map();
+        const band=typeof facade.heightBand==='string'?facade.heightBand:null;
+        if(!bands.has(facade.profileIndex)||(bands.get(facade.profileIndex)==null&&band!=null))bands.set(facade.profileIndex,band);
+      }
+      const variantProfiles={};
+      for(const family of Object.keys(variants)) {
+        variants[family]=[...new Set(variants[family])].sort((a,b)=>a-b);
+        const bands=variantBandMaps[family];
+        variantProfiles[family]=variants[family].map(profileIndex=>({profileIndex,heightBand:bands.get(profileIndex)??null}));
+      }
+      let emissiveTexture=null;
+      const emissivePath=typeof atlas.emissiveAtlas==='string'&&atlas.emissiveAtlas?atlas.emissiveAtlas
+        :typeof manifest.emissiveAtlas==='string'&&manifest.emissiveAtlas?manifest.emissiveAtlas:null;
+      if(emissivePath) {
+        try {
+          const emissive=await loadImage(emissivePath);
+          if(emissive.width!==albedo.width||emissive.height!==albedo.height)throw new Error('Facade emissive atlas dimensions do not match facade atlas');
+          const unpackedEmissive=unpackEmissiveAtlasPixels({emissiveRgba:emissive.data,width:emissive.width,height:emissive.height,rows:atlas.rows,tileSize});
+          overrides.set('buildingEmissive',{...unpackedEmissive,size:emissive.width,repeatMetres:null});
+          const existing=textures.get('buildingEmissive');
+          if(existing) {
+            if(existing.image.width===emissive.width&&existing.image.height===emissive.height)existing.image.data.set(unpackedEmissive.data);
+            else {existing.dispose();existing.image={data:unpackedEmissive.data,width:emissive.width,height:emissive.height};}
+            existing.needsUpdate=true;
+            emissiveTexture=existing;
+          } else {
+            emissiveTexture=texture('buildingEmissive');
+          }
+        } catch(error) {
+          console.warn('外部夜景自发光图集未加载：',error.message);
+          overrides.delete('buildingEmissive');
+          emissiveTexture=null;
+        }
+      } else {
+        overrides.delete('buildingEmissive');
+      }
+      facadeEmissiveAtlas=emissiveTexture;
+      facadeAtlasRows=atlas.rows;
+      facadeMeta={rows:atlas.rows,references:extractFacadeReferences(manifest.facades,atlas.columns*atlas.rows),variants,variantProfiles,emissiveAtlas:emissiveTexture};
+      facadeAtlasLoaded=true;loaded++;
+    } catch(error) {console.warn('外部立面图集未加载：',error.message);}
+    for(const surface of manifest.surfaces) {
+      try {
+        const kind=typeof surface.slotKey==='string'?surface.slotKey.replace(/^surfaces\//,''):'',spec=SPECS[kind];
+        if(!spec)throw new Error(`Unknown surface: ${kind}`);
+        const image=await loadImage(surface.path);
+        if(image.width!==spec[0]||image.height!==spec[0])throw new Error(`${kind}: expected ${spec[0]}×${spec[0]}`);
+        const repeatMetres=Number.isFinite(surface.repeatMetres)&&surface.repeatMetres>0?surface.repeatMetres:spec[1];
+        const pixels={data:flipSurfacePixels(image.data,image.width,image.height),width:image.width,height:image.height,size:image.width,repeatMetres};
+        overrides.set(kind,pixels);
+        const existing=textures.get(kind);
+        if(existing) {
+          existing.image.data.set(pixels.data);existing.userData.repeatMetres=repeatMetres;existing.needsUpdate=true;
+        }
+        loaded++;
+      } catch(error) {console.warn('外部表面材质已跳过：',error.message);}
+    }
+    externalTexturesLoaded=loaded;
+    return {loaded,fallback:loaded===0,facadeAtlasLoaded,facadeAtlasRows,emissiveAtlas:facadeEmissiveAtlas};
+  };
+  return {
+    texture,getPixels,getFacadeMeta,getFacadeEmissive:()=>facadeEmissiveAtlas,loadExternalTextures,
+    dispose(){for(const t of textures.values())t.dispose();textures.clear();facadeEmissiveAtlas=null;if(facadeMeta)facadeMeta={...facadeMeta,emissiveAtlas:null};},
+    evidence(){
+      const rows=[...textures].map(([kind,t])=>({kind,size:t.image.width,height:t.image.height,repeatMetres:t.userData.repeatMetres,texelsPerMetre:t.userData.repeatMetres?t.image.width/t.userData.repeatMetres:null}));
+      Object.defineProperties(rows,{externalTexturesLoaded:{value:externalTexturesLoaded},facadeAtlasRows:{value:facadeAtlasRows}});
+      return rows;
     },
-    dispose(){for(const t of textures.values())t.dispose();textures.clear();},
-    evidence(){return [...textures].map(([kind,t])=>({kind,size:t.image.width,height:t.image.height,repeatMetres:t.userData.repeatMetres,texelsPerMetre:t.userData.repeatMetres?t.image.width/t.userData.repeatMetres:null}));},
   };
 }
 

@@ -1,16 +1,56 @@
 import {canvasFont} from './typography.mjs';
 import {COMPOUND_DRY_GROUND} from './scenic-compounds.mjs';
 import {bearingTo,PHOTO_LOOKOUTS,completedLookout} from './city-experience.mjs';
+import {buildStampWallEntries,resolvePoiPostcard} from './poi-visuals.mjs';
+import {guideDurationSeconds,pickDefaultGuideChapter,resolvePoiGuideChapters} from './audio-guide-v2.mjs';
+import {resolveNpcPortrait} from './city-stories.mjs';
 const $ = id => document.getElementById(id);
 const escape = text => String(text??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const subjectName = s => ({'527545451':'长沙国金中心 T2','527545453':'长沙国金中心 T1'}[s.key?.replace('osm:','')] || s.name);
 const formatDistance = m => m<1000?`${Math.round(m)} 米`:`${(m/1000).toFixed(1)} 公里`;
-export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto}) {
-  let signature='';
+export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,narratives=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'})}) {
+  const narrativeById=narratives?.byId??narratives;
+  let signature='',poiVisuals=null,pack6Art=initialPack6Art,lastTime='day';
+  const selectedChapters=new Map();
+  function resolveHudGuide(poiId,timeMode=lastTime,guideState=getGuideState(),{preferPlaying=true}={}){
+    const chapters=resolvePoiGuideChapters(audioGuidesV2,audioGuides,poiId,audioGuidesEn);
+    if(!chapters.length)return {chapters:[],active:null};
+    if(preferPlaying&&['loading','playing'].includes(guideState?.status)){
+      const playing=chapters.find(c=>c.entry.id===guideState.id);
+      if(playing)return {chapters,active:playing};
+    }
+    const chosen=selectedChapters.get(poiId);
+    const active=(chosen&&chapters.find(c=>c.chapter===chosen))||pickDefaultGuideChapter(chapters,timeMode);
+    return {chapters,active};
+  }
   for(const id of ['tracked-goals','task-list']) $(id).addEventListener('click',e=>{
     const button=e.target.closest('[data-track]');if(button)onTrack(button.dataset.track||null);
   });
+  $('encounter-list').addEventListener('click',e=>{
+    const button=e.target.closest('[data-voice-path]');
+    if(button?.dataset.voicePath)void onVoiceClip(button.dataset.voicePath);
+  });
   $('guide-subjects').addEventListener('click',e=>{const button=e.target.closest('[data-photo-id]');if(button)onPhoto(button.dataset.photoId);});
+  $('guide-places').addEventListener('click',e=>{
+    const tab=e.target.closest('[data-guide-chapter]');
+    if(tab){
+      const poiId=tab.dataset.guidePoi,chapter=tab.dataset.guideChapter;
+      if(!poiId||!chapter)return;
+      selectedChapters.set(poiId,chapter);
+      const {active}=resolveHudGuide(poiId,lastTime,getGuideState(),{preferPlaying:false});
+      if(active?.entry){
+        const cur=getGuideState();
+        if(!(cur?.id===active.entry.id&&['loading','playing'].includes(cur?.status)))void onGuide(active.entry);
+      }
+      signature='';if(world&&getJourney())update(world.getState());
+      return;
+    }
+    const button=e.target.closest('[data-guide-poi],[data-guide-id]');
+    if(!button)return;
+    const poiId=button.dataset.guidePoi||button.dataset.guideId;
+    const {active}=resolveHudGuide(poiId,lastTime);
+    if(active?.entry)void onGuide(active.entry);
+  });
   function row(g,selected=false){return `<li class="${g.done?'done':''}${selected?' selected':''}"><span class="goal-check">${g.done?'✓':g.type==='photo'?'▣':'◇'}</span><div><strong>${escape(g.title)}</strong><small>${g.done?'已留下记录':escape(g.detail)}</small><span class="lookout-bearing">${escape(g.label||'')} · ${formatDistance(g.distance||0)}${g.type==='photo'?' · 摄影':' · 到访'}</span></div><button class="track-lookout" data-track="${selected?'':escape(g.id)}" aria-label="${selected?'取消关注':('关注'+escape(g.title))}">${selected?'取消':'关注'}</button></li>`;}
   function update(state){
     const journey=getJourney();journey.observeDistance(state.distanceWalked);const data=journey.snapshot();
@@ -22,19 +62,43 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto}
     const nearby=experience.nearby(state,data),tracked=experience.tracked(data,state);
     const trackedRow=tracked?{...tracked,...bearingTo(state,tracked.world)}:null;
     const goals=trackedRow?[trackedRow,...nearby.filter(g=>g.id!==tracked.id).slice(0,1)]:nearby.slice(0,2);
-    const next=JSON.stringify([nearby.map(g=>[g.id,g.done,Math.round(g.distance/10),g.label]),data.trackedTarget,Object.keys(data.photos),Object.keys(data.discoveries),Object.keys(data.encounters),Math.floor(data.distance/10)]);
+    const timeMode=state.time||'day';
+    if(timeMode!==lastTime){lastTime=timeMode;selectedChapters.clear();}
+    const guideState=getGuideState();
+    const next=JSON.stringify([nearby.map(g=>[g.id,g.done,Math.round(g.distance/10),g.label]),data.trackedTarget,Object.keys(data.photos),Object.keys(data.discoveries),Object.keys(data.encounters),Math.floor(data.distance/10),timeMode,guideState?.id,guideState?.status,[...selectedChapters.entries()]]);
     if(next!==signature){signature=next;
       $('tracked-goals').innerHTML=goals.map(g=>row(g,g.id===data.trackedTarget)).join('')||'<li>打开地图，选择想去的地方。</li>';
       $('task-list').innerHTML=nearby.map(g=>row(g,g.id===data.trackedTarget)).join('')||'<li>附近暂无已登记看点，可在游览地图中选择目的地。</li>';
       $('task-summary').textContent=tracked?`正在关注：${tracked.title} · 随时可以更换`:'挑一个想看的地方，也可以直接自由行走。';
       $('journey-stats').innerHTML=`<div><strong>${formatDistance(data.distance)}</strong><span>走过的路</span></div><div><strong>${Object.keys(data.photos).length} 张</strong><span>留下的照片</span></div><div><strong>${Object.keys(data.discoveries).length} 处</strong><span>到访地点</span></div><div><strong>${Object.keys(data.encounters).length} 位</strong><span>街角相遇</span></div>`;
-      const achieved=[...PHOTO_LOOKOUTS.filter(g=>completedLookout(g,data)),...Object.values(data.discoveries).map(p=>({stamp:p.name+'足迹'}))];
-      $('travel-stamps').innerHTML=achieved.map(g=>`<span class="travel-stamp">${escape(g.stamp)}</span>`).join('')||'<p class="empty-note">喜欢的地方与照片，会成为这趟旅程的记录。</p>';
-      $('encounter-list').innerHTML=Object.values(data.encounters).map(e=>`<article class="field-card"><small>${escape(e.place)}</small><h3>${escape(e.name)}</h3><p>${escape(e.message)}</p></article>`).join('')||'<p class="empty-note">路上遇见人时，可以聊聊、问方向，或邀请合影。</p>';
+      const achieved=[...PHOTO_LOOKOUTS.filter(g=>completedLookout(g,data)),...Object.values(data.discoveries).map(p=>{const n=narrativeById?.[p.id];return {stamp:n?.stamp||(p.name+'足迹'),stampNote:n?.stampNote??''};})];
+      const stampVisited=[...Object.keys(data.discoveries),...PHOTO_LOOKOUTS.filter(g=>completedLookout(g,data)).map(g=>g.id)];
+      const stampWall=buildStampWallEntries(poiVisuals,stampVisited);
+      if(stampWall.length){
+        $('travel-stamps').className='stamp-wall';
+        $('travel-stamps').innerHTML='<p class="stamp-wall-heading">星城集章陈列墙 · 走近地标，点亮朱印</p>'+stampWall.map((stamp,index)=>`<article class="stamp-wall-entry ${stamp.visited?'visited':'unvisited'} tilt-${index%3}"><span class="stamp-paper"><img src="/${escape(stamp.path)}" alt="${escape(stamp.name)}朱印" loading="lazy" decoding="async" width="128" height="128"></span><strong>${escape(stamp.name)}</strong><small>${stamp.visited?'已盖章':'待盖章'}</small></article>`).join('');
+      }else{
+        $('travel-stamps').className='';
+        $('travel-stamps').innerHTML=achieved.map(g=>`<span class="travel-stamp"${g.stampNote?` title="${escape(g.stampNote)}"`:''}>${escape(g.stamp)}${g.stampNote?`<small class="stamp-note">${escape(g.stampNote)}</small>`:''}</span>`).join('')||'<p class="empty-note">喜欢的地方与照片，会成为这趟旅程的记录。</p>';
+      }
+      $('encounter-list').innerHTML=Object.values(data.encounters).map(e=>{
+        const portrait=e.portraitPath?{path:e.portraitPath,name:e.name}:resolveNpcPortrait(pack6Art,e.roleKey||e.role||e.name,e.npcSeed??e.id);
+        return `<article class="field-card encounter-card">${portrait?`<div class="npc-portrait-frame"><img src="/${escape(portrait.path)}" alt="${escape(portrait.name||e.name)}立绘" width="58" height="58" loading="lazy" decoding="async"></div>`:''}<div class="encounter-body"><small>${escape(e.place)}</small><h3>${escape(e.name)}</h3><p>${escape(e.message)}</p>${e.greetingAudioPath?`<button type="button" class="secondary encounter-voice-button" data-voice-path="${escape(e.greetingAudioPath)}">重听市民语音</button>`:''}</div></article>`;
+      }).join('')||'<p class="empty-note">路上遇见人时，可以聊聊、问方向，或邀请合影。</p>';
       const subjects=Object.values(data.subjects),discoveries=Object.values(data.discoveries);
       $('guide-summary').textContent=`${subjects.length} 个入镜建筑 · ${discoveries.length} 处足迹`;
       $('guide-subjects').innerHTML=subjects.map(s=>`<article class="field-card"><small>镜头里的长沙</small><h3>${escape(subjectName(s))}</h3><button class="secondary" data-photo-id="${escape(s.firstPhotoId)}">回看这张照片</button></article>`).join('')||'<p class="empty-note">画面中清晰可见的建筑，会随保存的照片记在这里。人物与沿途风景也可以自由拍摄。</p>';
-      $('guide-places').innerHTML=discoveries.map(p=>`<article class="field-card"><small>已到访</small><h3>${escape(p.name)}</h3></article>`).join('')||'<p class="empty-note">走近并停留，留下自己的足迹。</p>';
+      $('guide-places').innerHTML=discoveries.map(p=>{
+        const n=narrativeById?.[p.id],photo=n?.photoGuide,timeLabel={day:'晴日',sunset:'黄昏',night:'夜色'}[photo?.suggestedTime];
+        const {chapters,active}=resolveHudGuide(p.id,timeMode,guideState),guide=active?.entry??null;
+        const guideActive=guide&&guideState?.id===guide.id&&['loading','playing'].includes(guideState?.status);
+        const guideExpanded=Boolean(guide&&((guideState?.id===guide.id&&guideState?.status==='unsupported')||selectedChapters.has(p.id)));
+        const chapterTabs=chapters.length>1?`<div class="guide-chapter-tabs" role="group" aria-label="导览章节">${chapters.map(c=>`<button type="button" class="guide-chapter-tab${c.chapter===active.chapter?' active':''}" data-guide-poi="${escape(p.id)}" data-guide-chapter="${escape(c.chapter)}" aria-pressed="${c.chapter===active.chapter?'true':'false'}">${escape(c.label)}</button>`).join('')}</div>`:'';
+        const transcriptSummary=active?.chapter==='en'?'查看英文导览词':'查看导览词';
+        const transcriptLang=active?.chapter==='en'?' lang="en"':'';
+        const postcard=resolvePoiPostcard(poiVisuals,p.id);
+        return `<article class="field-card guide-place-card">${postcard?`<img class="guide-place-postcard" src="/${escape(postcard.path)}" alt="${escape(postcard.name)}明信片缩略图" loading="lazy" decoding="async" width="${Number(postcard.width)||640}" height="${Number(postcard.height)||426}">`:''}<small>已到访</small><h3>${escape(p.name)}</h3>${n?.culturalIntro?`<p class="guide-narrative">${escape(n.culturalIntro)}</p>`:''}${photo?.framing?`<p class="guide-narrative">摄影看点 · ${escape(photo.framing)}${timeLabel?` · 建议${timeLabel}`:''}</p>`:''}${guide?`${chapterTabs}<button class="secondary guide-audio-button" data-guide-poi="${escape(p.id)}" data-guide-id="${escape(guide.id)}">${guideActive?'停止':'收听'}${chapters.length>1?escape(active.label):''}语音导览（约 ${guideDurationSeconds(guide)} 秒）</button><details class="guide-transcript"${guideExpanded?' open':''}><summary>${transcriptSummary}</summary><p${transcriptLang}>${escape(guide.transcript)}</p></details>`:''}${n?.stampNote?`<small class="stamp-note">${escape(n.stampNote)}</small>`:''}</article>`;
+      }).join('')||'<p class="empty-note">走近并停留，留下自己的足迹。</p>';
     }
     $('target-bearing').hidden=!trackedRow;
     if(trackedRow)$('target-bearing').textContent=`${trackedRow.done?'✓ 已记录':trackedRow.label} · ${trackedRow.short} · ${formatDistance(trackedRow.distance)}`;
@@ -65,5 +129,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto}
     c.save();c.translate(size / 2, size / 2);c.rotate(state.yaw);c.beginPath();c.moveTo(0, -9);c.lineTo(6, 7);c.lineTo(0, 3);c.lineTo(-6, 7);c.closePath();c.fillStyle = '#fff9e6';c.fill();c.strokeStyle = '#283a38';c.lineWidth = 2;c.stroke();c.restore();
     c.fillStyle = '#253b37';c.font = canvasFont(12,700);c.fillText('北', 9, 17);c.fillStyle = '#f5eccc';c.fillRect(size - 57, size - 17, 50, 11);c.fillStyle = '#354740';c.font = canvasFont(10);c.fillText('100米', size - 52, size - 8);
   }
-  return {update};
+  function setPoiVisuals(value){poiVisuals=value;signature='';if(world&&getJourney())update(world.getState());}
+  function setPack6Art(value){pack6Art=value;signature='';if(world&&getJourney())update(world.getState());}
+  return {update,setPoiVisuals,setPack6Art};
 }

@@ -1,0 +1,6982 @@
+{
+  "schemaVersion": 1,
+  "model": "gpt-image-2.6-sunburst",
+  "tier": "top",
+  "atlas": {
+    "columns": 8,
+    "tileSize": 68,
+    "padding": 2,
+    "innerSize": 64,
+    "rows": 12,
+    "width": 544,
+    "height": 816,
+    "path": "assets/textures/packed/facade-atlas.png",
+    "rolesMaskPath": "assets/textures/packed/facade-roles-mask.png",
+    "emissiveAtlas": "assets/textures/packed/facade-emissive-atlas.png"
+  },
+  "facades": [
+    {
+      "slotKey": "facade/unknown-ground",
+      "name": "通用建筑首层",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-unknown-ground-c1.png",
+      "selectionScore": 0.22107144,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.029994,
+        "seamScoreV": 0.178404,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.744629,
+          "glass": 0.121582,
+          "frame": 0.133789,
+          "roof": 0.0
+        }
+      },
+      "family": "unknown",
+      "baseFamily": "unknown",
+      "zone": 0,
+      "profileIndex": 0,
+      "tileIndex": 0,
+      "heightBand": "any",
+      "path": "assets/textures/facade/facade-unknown-ground.png",
+      "maskPath": "assets/textures/facade/facade-unknown-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            212,
+            201,
+            196
+          ],
+          "median": [
+            205,
+            194,
+            189
+          ],
+          "count": 3050
+        },
+        {
+          "mode": [
+            86,
+            86,
+            89
+          ],
+          "median": [
+            86,
+            86,
+            89
+          ],
+          "count": 498
+        },
+        {
+          "mode": [
+            150,
+            153,
+            149
+          ],
+          "median": [
+            150,
+            153,
+            149
+          ],
+          "count": 548
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.744629,
+        "glass": 0.121582,
+        "frame": 0.133789,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/unknown-upper",
+      "name": "通用建筑上层",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-unknown-upper-c1.png",
+      "selectionScore": 0.05873568,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.023624,
+        "seamScoreV": 0.028,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.554932,
+          "glass": 0.368896,
+          "frame": 0.076172,
+          "roof": 0.0
+        }
+      },
+      "family": "unknown",
+      "baseFamily": "unknown",
+      "zone": 1,
+      "profileIndex": 0,
+      "tileIndex": 1,
+      "heightBand": "any",
+      "path": "assets/textures/facade/facade-unknown-upper.png",
+      "maskPath": "assets/textures/facade/facade-unknown-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            219,
+            209,
+            203
+          ],
+          "median": [
+            215,
+            204,
+            199
+          ],
+          "count": 2273
+        },
+        {
+          "mode": [
+            121,
+            148,
+            170
+          ],
+          "median": [
+            118,
+            141,
+            163
+          ],
+          "count": 1511
+        },
+        {
+          "mode": [
+            135,
+            137,
+            150
+          ],
+          "median": [
+            145,
+            137,
+            150
+          ],
+          "count": 312
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.554932,
+        "glass": 0.368896,
+        "frame": 0.076172,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/unknown-roof",
+      "name": "通用建筑屋面",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-unknown-roof-c1.png",
+      "selectionScore": 0.062182,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.031655,
+        "seamScoreV": 0.030527,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "unknown",
+      "baseFamily": "unknown",
+      "zone": 2,
+      "profileIndex": 0,
+      "tileIndex": 2,
+      "heightBand": "any",
+      "path": "assets/textures/facade/facade-unknown-roof.png",
+      "maskPath": "assets/textures/facade/facade-unknown-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            183,
+            184,
+            187
+          ],
+          "median": [
+            183,
+            184,
+            187
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/residential-ground",
+      "name": "住宅首层",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-residential-ground-c3.png",
+      "selectionScore": 0.15984904,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.010882,
+        "seamScoreV": 0.146992,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.597168,
+          "glass": 0.304688,
+          "frame": 0.098145,
+          "roof": 0.0
+        }
+      },
+      "family": "residential",
+      "baseFamily": "residential",
+      "zone": 0,
+      "profileIndex": 1,
+      "tileIndex": 3,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-residential-ground.png",
+      "maskPath": "assets/textures/facade/facade-residential-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            232,
+            220,
+            210
+          ],
+          "median": [
+            227,
+            214,
+            204
+          ],
+          "count": 2446
+        },
+        {
+          "mode": [
+            86,
+            97,
+            100
+          ],
+          "median": [
+            99,
+            116,
+            124
+          ],
+          "count": 1248
+        },
+        {
+          "mode": [
+            157,
+            162,
+            163
+          ],
+          "median": [
+            157,
+            162,
+            163
+          ],
+          "count": 402
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.597168,
+        "glass": 0.304688,
+        "frame": 0.098145,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/residential-roof",
+      "name": "住宅屋面",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-residential-roof-c2.png",
+      "selectionScore": 0.03768,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.018162,
+        "seamScoreV": 0.019518,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "residential",
+      "baseFamily": "residential",
+      "zone": 2,
+      "profileIndex": 1,
+      "tileIndex": 5,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-residential-roof.png",
+      "maskPath": "assets/textures/facade/facade-residential-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            196,
+            199,
+            205
+          ],
+          "median": [
+            196,
+            199,
+            205
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/house-ground",
+      "name": "独立住宅首层",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-house-ground-c2.png",
+      "selectionScore": 0.21779812,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.010475,
+        "seamScoreV": 0.203688,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.539795,
+          "glass": 0.325439,
+          "frame": 0.134766,
+          "roof": 0.0
+        }
+      },
+      "family": "house",
+      "baseFamily": "house",
+      "zone": 0,
+      "profileIndex": 2,
+      "tileIndex": 6,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-house-ground.png",
+      "maskPath": "assets/textures/facade/facade-house-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            218,
+            199,
+            180
+          ],
+          "median": [
+            210,
+            189,
+            168
+          ],
+          "count": 2211
+        },
+        {
+          "mode": [
+            134,
+            168,
+            189
+          ],
+          "median": [
+            107,
+            107,
+            117
+          ],
+          "count": 1333
+        },
+        {
+          "mode": [
+            162,
+            156,
+            150
+          ],
+          "median": [
+            162,
+            154,
+            148
+          ],
+          "count": 552
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.539795,
+        "glass": 0.325439,
+        "frame": 0.134766,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/house-upper",
+      "name": "独立住宅上层",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-house-upper-c3.png",
+      "selectionScore": 0.06390544,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.013044,
+        "seamScoreV": 0.042856,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.69458,
+          "glass": 0.179932,
+          "frame": 0.125488,
+          "roof": 0.0
+        }
+      },
+      "family": "house",
+      "baseFamily": "house",
+      "zone": 1,
+      "profileIndex": 2,
+      "tileIndex": 7,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-house-upper.png",
+      "maskPath": "assets/textures/facade/facade-house-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            214,
+            198,
+            183
+          ],
+          "median": [
+            214,
+            198,
+            183
+          ],
+          "count": 2845
+        },
+        {
+          "mode": [
+            102,
+            96,
+            97
+          ],
+          "median": [
+            119,
+            142,
+            160
+          ],
+          "count": 737
+        },
+        {
+          "mode": [
+            160,
+            154,
+            152
+          ],
+          "median": [
+            151,
+            119,
+            116
+          ],
+          "count": 514
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.69458,
+        "glass": 0.179932,
+        "frame": 0.125488,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/house-roof",
+      "name": "独立住宅屋面",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-house-roof-c2.png",
+      "selectionScore": 0.024536,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.009152,
+        "seamScoreV": 0.015384,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "house",
+      "baseFamily": "house",
+      "zone": 2,
+      "profileIndex": 2,
+      "tileIndex": 8,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-house-roof.png",
+      "maskPath": "assets/textures/facade/facade-house-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            215,
+            212,
+            209
+          ],
+          "median": [
+            209,
+            206,
+            203
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/commercial-ground",
+      "name": "商业首层",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-commercial-ground-c3.png",
+      "selectionScore": 0.08018444,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.017912,
+        "seamScoreV": 0.045317,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.43335,
+          "glass": 0.491943,
+          "frame": 0.074707,
+          "roof": 0.0
+        }
+      },
+      "family": "commercial",
+      "baseFamily": "commercial",
+      "zone": 0,
+      "profileIndex": 3,
+      "tileIndex": 9,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-commercial-ground.png",
+      "maskPath": "assets/textures/facade/facade-commercial-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            235,
+            227,
+            225
+          ],
+          "median": [
+            232,
+            224,
+            213
+          ],
+          "count": 1775
+        },
+        {
+          "mode": [
+            219,
+            167,
+            105
+          ],
+          "median": [
+            187,
+            138,
+            89
+          ],
+          "count": 2015
+        },
+        {
+          "mode": [
+            151,
+            107,
+            87
+          ],
+          "median": [
+            201,
+            148,
+            125
+          ],
+          "count": 306
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.43335,
+        "glass": 0.491943,
+        "frame": 0.074707,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/residential-upper",
+      "name": "住宅上层",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-residential-upper-c2.png",
+      "selectionScore": 0.04869508,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.015198,
+        "seamScoreV": 0.030433,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.725098,
+          "glass": 0.241699,
+          "frame": 0.033203,
+          "roof": 0.0
+        }
+      },
+      "family": "residential",
+      "baseFamily": "residential",
+      "zone": 1,
+      "profileIndex": 1,
+      "tileIndex": 4,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-residential-upper.png",
+      "maskPath": "assets/textures/facade/facade-residential-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            236,
+            225,
+            215
+          ],
+          "median": [
+            232,
+            220,
+            211
+          ],
+          "count": 2970
+        },
+        {
+          "mode": [
+            108,
+            138,
+            162
+          ],
+          "median": [
+            108,
+            138,
+            162
+          ],
+          "count": 990
+        },
+        {
+          "mode": [
+            214,
+            204,
+            196
+          ],
+          "median": [
+            214,
+            204,
+            200
+          ],
+          "count": 136
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.725098,
+        "glass": 0.241699,
+        "frame": 0.033203,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/commercial-upper",
+      "name": "商业上层",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-commercial-upper-c1.png",
+      "selectionScore": 0.05733168,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.018614,
+        "seamScoreV": 0.030356,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.543213,
+          "glass": 0.384521,
+          "frame": 0.072266,
+          "roof": 0.0
+        }
+      },
+      "family": "commercial",
+      "baseFamily": "commercial",
+      "zone": 1,
+      "profileIndex": 3,
+      "tileIndex": 10,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-commercial-upper.png",
+      "maskPath": "assets/textures/facade/facade-commercial-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            233,
+            214,
+            200
+          ],
+          "median": [
+            233,
+            214,
+            200
+          ],
+          "count": 2225
+        },
+        {
+          "mode": [
+            122,
+            164,
+            196
+          ],
+          "median": [
+            122,
+            164,
+            196
+          ],
+          "count": 1575
+        },
+        {
+          "mode": [
+            202,
+            182,
+            169
+          ],
+          "median": [
+            202,
+            182,
+            180
+          ],
+          "count": 296
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.543213,
+        "glass": 0.384521,
+        "frame": 0.072266,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/commercial-roof",
+      "name": "商业屋面",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-commercial-roof-c2.png",
+      "selectionScore": 0.021989,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.009302,
+        "seamScoreV": 0.012687,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "commercial",
+      "baseFamily": "commercial",
+      "zone": 2,
+      "profileIndex": 3,
+      "tileIndex": 11,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-commercial-roof.png",
+      "maskPath": "assets/textures/facade/facade-commercial-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            220,
+            218,
+            217
+          ],
+          "median": [
+            220,
+            218,
+            217
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/office-ground",
+      "name": "办公首层",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-office-ground-c2.png",
+      "selectionScore": 0.20136744,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.005617,
+        "seamScoreV": 0.160709,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.165283,
+          "glass": 0.718018,
+          "frame": 0.116699,
+          "roof": 0.0
+        }
+      },
+      "family": "office",
+      "baseFamily": "office",
+      "zone": 0,
+      "profileIndex": 4,
+      "tileIndex": 12,
+      "heightBand": "high",
+      "path": "assets/textures/facade/facade-office-ground.png",
+      "maskPath": "assets/textures/facade/facade-office-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            212,
+            212,
+            214
+          ],
+          "median": [
+            212,
+            212,
+            214
+          ],
+          "count": 677
+        },
+        {
+          "mode": [
+            102,
+            139,
+            162
+          ],
+          "median": [
+            116,
+            149,
+            170
+          ],
+          "count": 2941
+        },
+        {
+          "mode": [
+            212,
+            212,
+            214
+          ],
+          "median": [
+            179,
+            181,
+            187
+          ],
+          "count": 478
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.165283,
+        "glass": 0.718018,
+        "frame": 0.116699,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/office-upper",
+      "name": "办公上层",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-office-upper-c1.png",
+      "selectionScore": 0.04791504,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.003845,
+        "seamScoreV": 0.011763,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.197998,
+          "glass": 0.683838,
+          "frame": 0.118164,
+          "roof": 0.0
+        }
+      },
+      "family": "office",
+      "baseFamily": "office",
+      "zone": 1,
+      "profileIndex": 4,
+      "tileIndex": 13,
+      "heightBand": "high",
+      "path": "assets/textures/facade/facade-office-upper.png",
+      "maskPath": "assets/textures/facade/facade-office-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            194,
+            202,
+            212
+          ],
+          "median": [
+            194,
+            202,
+            212
+          ],
+          "count": 811
+        },
+        {
+          "mode": [
+            84,
+            124,
+            152
+          ],
+          "median": [
+            103,
+            134,
+            162
+          ],
+          "count": 2801
+        },
+        {
+          "mode": [
+            179,
+            187,
+            197
+          ],
+          "median": [
+            194,
+            202,
+            212
+          ],
+          "count": 484
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.197998,
+        "glass": 0.683838,
+        "frame": 0.118164,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/office-roof",
+      "name": "办公屋面",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-office-roof-c3.png",
+      "selectionScore": 0.022741,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.010935,
+        "seamScoreV": 0.011806,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "office",
+      "baseFamily": "office",
+      "zone": 2,
+      "profileIndex": 4,
+      "tileIndex": 14,
+      "heightBand": "high",
+      "path": "assets/textures/facade/facade-office-roof.png",
+      "maskPath": "assets/textures/facade/facade-office-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            217,
+            213,
+            212
+          ],
+          "median": [
+            217,
+            213,
+            212
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/civic-ground",
+      "name": "公共建筑首层",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-civic-ground-c2.png",
+      "selectionScore": 0.20994084,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.018796,
+        "seamScoreV": 0.173037,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.379883,
+          "glass": 0.506348,
+          "frame": 0.11377,
+          "roof": 0.0
+        }
+      },
+      "family": "civic",
+      "baseFamily": "civic",
+      "zone": 0,
+      "profileIndex": 5,
+      "tileIndex": 15,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-civic-ground.png",
+      "maskPath": "assets/textures/facade/facade-civic-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            232,
+            216,
+            200
+          ],
+          "median": [
+            232,
+            216,
+            200
+          ],
+          "count": 1556
+        },
+        {
+          "mode": [
+            117,
+            151,
+            167
+          ],
+          "median": [
+            104,
+            131,
+            140
+          ],
+          "count": 2074
+        },
+        {
+          "mode": [
+            162,
+            165,
+            163
+          ],
+          "median": [
+            182,
+            167,
+            163
+          ],
+          "count": 466
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.379883,
+        "glass": 0.506348,
+        "frame": 0.11377,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/civic-upper",
+      "name": "公共建筑上层",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-civic-upper-c3.png",
+      "selectionScore": 0.20669932,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.008002,
+        "seamScoreV": 0.195145,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.710205,
+          "glass": 0.235596,
+          "frame": 0.054199,
+          "roof": 0.0
+        }
+      },
+      "family": "civic",
+      "baseFamily": "civic",
+      "zone": 1,
+      "profileIndex": 5,
+      "tileIndex": 16,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-civic-upper.png",
+      "maskPath": "assets/textures/facade/facade-civic-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            232,
+            214,
+            197
+          ],
+          "median": [
+            229,
+            214,
+            197
+          ],
+          "count": 2909
+        },
+        {
+          "mode": [
+            134,
+            164,
+            186
+          ],
+          "median": [
+            115,
+            147,
+            170
+          ],
+          "count": 965
+        },
+        {
+          "mode": [
+            164,
+            162,
+            158
+          ],
+          "median": [
+            155,
+            151,
+            149
+          ],
+          "count": 222
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.710205,
+        "glass": 0.235596,
+        "frame": 0.054199,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/civic-roof",
+      "name": "公共建筑屋面",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-civic-roof-c2.png",
+      "selectionScore": 0.041222,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.016009,
+        "seamScoreV": 0.025213,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "civic",
+      "baseFamily": "civic",
+      "zone": 2,
+      "profileIndex": 5,
+      "tileIndex": 17,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-civic-roof.png",
+      "maskPath": "assets/textures/facade/facade-civic-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            184,
+            183,
+            184
+          ],
+          "median": [
+            192,
+            189,
+            188
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/industrial-ground",
+      "name": "工业建筑首层",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-industrial-ground-c1.png",
+      "selectionScore": 0.0613806,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.009618,
+        "seamScoreV": 0.040261,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.790039,
+          "glass": 0.13623,
+          "frame": 0.07373,
+          "roof": 0.0
+        }
+      },
+      "family": "industrial",
+      "baseFamily": "industrial",
+      "zone": 0,
+      "profileIndex": 6,
+      "tileIndex": 18,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-industrial-ground.png",
+      "maskPath": "assets/textures/facade/facade-industrial-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            187,
+            195,
+            202
+          ],
+          "median": [
+            174,
+            183,
+            188
+          ],
+          "count": 3236
+        },
+        {
+          "mode": [
+            86,
+            116,
+            135
+          ],
+          "median": [
+            86,
+            116,
+            135
+          ],
+          "count": 558
+        },
+        {
+          "mode": [
+            153,
+            162,
+            170
+          ],
+          "median": [
+            153,
+            162,
+            170
+          ],
+          "count": 302
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.790039,
+        "glass": 0.13623,
+        "frame": 0.07373,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/industrial-upper",
+      "name": "工业建筑上层",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-industrial-upper-c3.png",
+      "selectionScore": 0.02802152,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.013162,
+        "seamScoreV": 0.00619,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.790771,
+          "glass": 0.171631,
+          "frame": 0.037598,
+          "roof": 0.0
+        }
+      },
+      "family": "industrial",
+      "baseFamily": "industrial",
+      "zone": 1,
+      "profileIndex": 6,
+      "tileIndex": 19,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-industrial-upper.png",
+      "maskPath": "assets/textures/facade/facade-industrial-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            189,
+            193,
+            202
+          ],
+          "median": [
+            189,
+            193,
+            202
+          ],
+          "count": 3239
+        },
+        {
+          "mode": [
+            107,
+            152,
+            167
+          ],
+          "median": [
+            123,
+            168,
+            181
+          ],
+          "count": 703
+        },
+        {
+          "mode": [
+            185,
+            189,
+            198
+          ],
+          "median": [
+            172,
+            178,
+            188
+          ],
+          "count": 154
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.790771,
+        "glass": 0.171631,
+        "frame": 0.037598,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/industrial-roof",
+      "name": "工业建筑屋面",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-industrial-roof-c3.png",
+      "selectionScore": 0.018073,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.009028,
+        "seamScoreV": 0.009045,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "industrial",
+      "baseFamily": "industrial",
+      "zone": 2,
+      "profileIndex": 6,
+      "tileIndex": 20,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-industrial-roof.png",
+      "maskPath": "assets/textures/facade/facade-industrial-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            219,
+            218,
+            218
+          ],
+          "median": [
+            219,
+            218,
+            218
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/shelter-ground",
+      "name": "遮蔽构筑物首层",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-shelter-ground-c1.png",
+      "selectionScore": 0.076554,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.00527,
+        "seamScoreV": 0.071284,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 1.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 0.0
+        }
+      },
+      "family": "shelter",
+      "baseFamily": "shelter",
+      "zone": 0,
+      "profileIndex": 7,
+      "tileIndex": 21,
+      "heightBand": "any",
+      "path": "assets/textures/facade/facade-shelter-ground.png",
+      "maskPath": "assets/textures/facade/facade-shelter-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            146,
+            142,
+            141
+          ],
+          "median": [
+            153,
+            149,
+            148
+          ],
+          "count": 4096
+        },
+        null,
+        null,
+        null
+      ],
+      "roleCoverage": {
+        "wall": 1.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/shelter-upper",
+      "name": "遮蔽构筑物上层",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-shelter-upper-c2.png",
+      "selectionScore": 0.039239,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.005383,
+        "seamScoreV": 0.033856,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.775391,
+          "glass": 0.148438,
+          "frame": 0.076172,
+          "roof": 0.0
+        }
+      },
+      "family": "shelter",
+      "baseFamily": "shelter",
+      "zone": 1,
+      "profileIndex": 7,
+      "tileIndex": 22,
+      "heightBand": "any",
+      "path": "assets/textures/facade/facade-shelter-upper.png",
+      "maskPath": "assets/textures/facade/facade-shelter-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            230,
+            226,
+            222
+          ],
+          "median": [
+            226,
+            222,
+            218
+          ],
+          "count": 3176
+        },
+        {
+          "mode": [
+            162,
+            183,
+            201
+          ],
+          "median": [
+            162,
+            183,
+            201
+          ],
+          "count": 608
+        },
+        {
+          "mode": [
+            187,
+            183,
+            180
+          ],
+          "median": [
+            154,
+            161,
+            169
+          ],
+          "count": 312
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.775391,
+        "glass": 0.148438,
+        "frame": 0.076172,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/shelter-roof",
+      "name": "遮蔽构筑物屋面",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-shelter-roof-c2.png",
+      "selectionScore": 0.010903,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.005096,
+        "seamScoreV": 0.005807,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "shelter",
+      "baseFamily": "shelter",
+      "zone": 2,
+      "profileIndex": 7,
+      "tileIndex": 23,
+      "heightBand": "any",
+      "path": "assets/textures/facade/facade-shelter-roof.png",
+      "maskPath": "assets/textures/facade/facade-shelter-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            221,
+            219,
+            215
+          ],
+          "median": [
+            221,
+            219,
+            215
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/unknown-v1-ground",
+      "name": "社区底商卷帘门首层",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-unknown-v1-ground-c2.png",
+      "selectionScore": 0.18548424,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.028606,
+        "seamScoreV": 0.147154,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.710449,
+          "glass": 0.158447,
+          "frame": 0.131104,
+          "roof": 0.0
+        }
+      },
+      "family": "unknown-v1",
+      "baseFamily": "unknown",
+      "zone": 0,
+      "profileIndex": 8,
+      "tileIndex": 24,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-unknown-v1-ground.png",
+      "maskPath": "assets/textures/facade/facade-unknown-v1-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            218,
+            202,
+            186
+          ],
+          "median": [
+            149,
+            149,
+            149
+          ],
+          "count": 2910
+        },
+        {
+          "mode": [
+            91,
+            98,
+            93
+          ],
+          "median": [
+            88,
+            90,
+            88
+          ],
+          "count": 649
+        },
+        {
+          "mode": [
+            136,
+            135,
+            134
+          ],
+          "median": [
+            133,
+            133,
+            121
+          ],
+          "count": 537
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.710449,
+        "glass": 0.158447,
+        "frame": 0.131104,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/unknown-v1-upper",
+      "name": "淡黄马赛克防盗窗上层",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-unknown-v1-upper-c1.png",
+      "selectionScore": 0.07784472,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.042297,
+        "seamScoreV": 0.030843,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.574219,
+          "glass": 0.221191,
+          "frame": 0.20459,
+          "roof": 0.0
+        }
+      },
+      "family": "unknown-v1",
+      "baseFamily": "unknown",
+      "zone": 1,
+      "profileIndex": 8,
+      "tileIndex": 25,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-unknown-v1-upper.png",
+      "maskPath": "assets/textures/facade/facade-unknown-v1-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            227,
+            211,
+            155
+          ],
+          "median": [
+            218,
+            202,
+            150
+          ],
+          "count": 2352
+        },
+        {
+          "mode": [
+            100,
+            100,
+            89
+          ],
+          "median": [
+            100,
+            91,
+            85
+          ],
+          "count": 906
+        },
+        {
+          "mode": [
+            165,
+            158,
+            143
+          ],
+          "median": [
+            151,
+            138,
+            115
+          ],
+          "count": 838
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.574219,
+        "glass": 0.221191,
+        "frame": 0.20459,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/unknown-v1-roof",
+      "name": "社区水泥屋面",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-unknown-v1-roof-c2.png",
+      "selectionScore": 0.095176,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.03977,
+        "seamScoreV": 0.055406,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "unknown-v1",
+      "baseFamily": "unknown",
+      "zone": 2,
+      "profileIndex": 8,
+      "tileIndex": 26,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-unknown-v1-roof.png",
+      "maskPath": "assets/textures/facade/facade-unknown-v1-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            181,
+            179,
+            180
+          ],
+          "median": [
+            181,
+            179,
+            180
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/unknown-v2-ground",
+      "name": "单位红灰砖门厅",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-unknown-v2-ground-c2.png",
+      "selectionScore": 0.16059932,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.014033,
+        "seamScoreV": 0.141178,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.594727,
+          "glass": 0.212646,
+          "frame": 0.192627,
+          "roof": 0.0
+        }
+      },
+      "family": "unknown-v2",
+      "baseFamily": "unknown",
+      "zone": 0,
+      "profileIndex": 9,
+      "tileIndex": 27,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-unknown-v2-ground.png",
+      "maskPath": "assets/textures/facade/facade-unknown-v2-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            134,
+            134,
+            121
+          ],
+          "median": [
+            152,
+            134,
+            121
+          ],
+          "count": 2436
+        },
+        {
+          "mode": [
+            98,
+            85,
+            79
+          ],
+          "median": [
+            85,
+            85,
+            79
+          ],
+          "count": 871
+        },
+        {
+          "mode": [
+            105,
+            104,
+            99
+          ],
+          "median": [
+            134,
+            117,
+            106
+          ],
+          "count": 789
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.594727,
+        "glass": 0.212646,
+        "frame": 0.192627,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/unknown-v2-upper",
+      "name": "浅灰拉毛阳台上层",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-unknown-v2-upper-c2.png",
+      "selectionScore": 0.0889958,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.028516,
+        "seamScoreV": 0.059247,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.552246,
+          "glass": 0.29541,
+          "frame": 0.152344,
+          "roof": 0.0
+        }
+      },
+      "family": "unknown-v2",
+      "baseFamily": "unknown",
+      "zone": 1,
+      "profileIndex": 9,
+      "tileIndex": 28,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-unknown-v2-upper.png",
+      "maskPath": "assets/textures/facade/facade-unknown-v2-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            196,
+            197,
+            201
+          ],
+          "median": [
+            196,
+            197,
+            201
+          ],
+          "count": 2262
+        },
+        {
+          "mode": [
+            102,
+            122,
+            134
+          ],
+          "median": [
+            114,
+            131,
+            141
+          ],
+          "count": 1210
+        },
+        {
+          "mode": [
+            151,
+            151,
+            151
+          ],
+          "median": [
+            166,
+            166,
+            167
+          ],
+          "count": 624
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.552246,
+        "glass": 0.29541,
+        "frame": 0.152344,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/unknown-v2-roof",
+      "name": "单位楼水泥屋面",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-unknown-v2-roof-c3.png",
+      "selectionScore": 0.062947,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.032155,
+        "seamScoreV": 0.030792,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "unknown-v2",
+      "baseFamily": "unknown",
+      "zone": 2,
+      "profileIndex": 9,
+      "tileIndex": 29,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-unknown-v2-roof.png",
+      "maskPath": "assets/textures/facade/facade-unknown-v2-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            184,
+            184,
+            185
+          ],
+          "median": [
+            184,
+            184,
+            185
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/unknown-v3-ground",
+      "name": "浅米简欧底商首层",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-unknown-v3-ground-c3.png",
+      "selectionScore": 0.01268872,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.004195,
+        "seamScoreV": 0.004839,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.603516,
+          "glass": 0.325684,
+          "frame": 0.070801,
+          "roof": 0.0
+        }
+      },
+      "family": "unknown-v3",
+      "baseFamily": "unknown",
+      "zone": 0,
+      "profileIndex": 10,
+      "tileIndex": 30,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-unknown-v3-ground.png",
+      "maskPath": "assets/textures/facade/facade-unknown-v3-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            238,
+            224,
+            208
+          ],
+          "median": [
+            238,
+            224,
+            208
+          ],
+          "count": 2472
+        },
+        {
+          "mode": [
+            123,
+            151,
+            166
+          ],
+          "median": [
+            123,
+            151,
+            166
+          ],
+          "count": 1334
+        },
+        {
+          "mode": [
+            201,
+            185,
+            167
+          ],
+          "median": [
+            201,
+            185,
+            172
+          ],
+          "count": 290
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.603516,
+        "glass": 0.325684,
+        "frame": 0.070801,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/unknown-v3-upper",
+      "name": "暖白通窗商住上层",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-unknown-v3-upper-c1.png",
+      "selectionScore": 0.0393474,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.016577,
+        "seamScoreV": 0.015522,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.580078,
+          "glass": 0.370605,
+          "frame": 0.049316,
+          "roof": 0.0
+        }
+      },
+      "family": "unknown-v3",
+      "baseFamily": "unknown",
+      "zone": 1,
+      "profileIndex": 10,
+      "tileIndex": 31,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-unknown-v3-upper.png",
+      "maskPath": "assets/textures/facade/facade-unknown-v3-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            241,
+            232,
+            225
+          ],
+          "median": [
+            240,
+            230,
+            222
+          ],
+          "count": 2376
+        },
+        {
+          "mode": [
+            119,
+            154,
+            179
+          ],
+          "median": [
+            119,
+            154,
+            179
+          ],
+          "count": 1518
+        },
+        {
+          "mode": [
+            120,
+            119,
+            119
+          ],
+          "median": [
+            179,
+            170,
+            164
+          ],
+          "count": 202
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.580078,
+        "glass": 0.370605,
+        "frame": 0.049316,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/unknown-v3-roof",
+      "name": "简欧商住平屋面",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-unknown-v3-roof-c3.png",
+      "selectionScore": 0.133541,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.025629,
+        "seamScoreV": 0.107912,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "unknown-v3",
+      "baseFamily": "unknown",
+      "zone": 2,
+      "profileIndex": 10,
+      "tileIndex": 32,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-unknown-v3-roof.png",
+      "maskPath": "assets/textures/facade/facade-unknown-v3-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            172,
+            169,
+            168
+          ],
+          "median": [
+            172,
+            169,
+            168
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/residential-v1-ground",
+      "name": "湘派老小区首层",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-residential-v1-ground-c1.png",
+      "selectionScore": 0.14579324,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.051509,
+        "seamScoreV": 0.06561,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.155273,
+          "glass": 0.638428,
+          "frame": 0.206299,
+          "roof": 0.0
+        }
+      },
+      "family": "residential-v1",
+      "baseFamily": "residential",
+      "zone": 0,
+      "profileIndex": 11,
+      "tileIndex": 33,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-residential-v1-ground.png",
+      "maskPath": "assets/textures/facade/facade-residential-v1-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            198,
+            212,
+            219
+          ],
+          "median": [
+            183,
+            203,
+            215
+          ],
+          "count": 636
+        },
+        {
+          "mode": [
+            80,
+            108,
+            107
+          ],
+          "median": [
+            80,
+            108,
+            107
+          ],
+          "count": 2615
+        },
+        {
+          "mode": [
+            151,
+            163,
+            166
+          ],
+          "median": [
+            170,
+            188,
+            196
+          ],
+          "count": 845
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.155273,
+        "glass": 0.638428,
+        "frame": 0.206299,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/residential-v1-upper",
+      "name": "浅蓝白条砖深绿防盗窗",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-residential-v1-upper-c2.png",
+      "selectionScore": 0.08229508,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.010439,
+        "seamScoreV": 0.05326,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.190186,
+          "glass": 0.512451,
+          "frame": 0.297363,
+          "roof": 0.0
+        }
+      },
+      "family": "residential-v1",
+      "baseFamily": "residential",
+      "zone": 1,
+      "profileIndex": 11,
+      "tileIndex": 34,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-residential-v1-upper.png",
+      "maskPath": "assets/textures/facade/facade-residential-v1-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            182,
+            202,
+            215
+          ],
+          "median": [
+            182,
+            202,
+            211
+          ],
+          "count": 779
+        },
+        {
+          "mode": [
+            113,
+            144,
+            152
+          ],
+          "median": [
+            103,
+            139,
+            152
+          ],
+          "count": 2099
+        },
+        {
+          "mode": [
+            152,
+            159,
+            161
+          ],
+          "median": [
+            184,
+            185,
+            185
+          ],
+          "count": 1218
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.190186,
+        "glass": 0.512451,
+        "frame": 0.297363,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/residential-v1-roof",
+      "name": "湘派老小区屋面",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-residential-v1-roof-c2.png",
+      "selectionScore": 0.245893,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.013092,
+        "seamScoreV": 0.232801,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "residential-v1",
+      "baseFamily": "residential",
+      "zone": 2,
+      "profileIndex": 11,
+      "tileIndex": 35,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-residential-v1-roof.png",
+      "maskPath": "assets/textures/facade/facade-residential-v1-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            164,
+            165,
+            169
+          ],
+          "median": [
+            164,
+            165,
+            169
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/residential-v2-ground",
+      "name": "现代高层真石漆首层",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-residential-v2-ground-c2.png",
+      "selectionScore": 0.06701368,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.021415,
+        "seamScoreV": 0.028101,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.839844,
+          "glass": 0.061279,
+          "frame": 0.098877,
+          "roof": 0.0
+        }
+      },
+      "family": "residential-v2",
+      "baseFamily": "residential",
+      "zone": 0,
+      "profileIndex": 12,
+      "tileIndex": 36,
+      "heightBand": "high",
+      "path": "assets/textures/facade/facade-residential-v2-ground.png",
+      "maskPath": "assets/textures/facade/facade-residential-v2-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            184,
+            171,
+            165
+          ],
+          "median": [
+            184,
+            171,
+            165
+          ],
+          "count": 3440
+        },
+        {
+          "mode": [
+            107,
+            103,
+            103
+          ],
+          "median": [
+            91,
+            86,
+            86
+          ],
+          "count": 251
+        },
+        {
+          "mode": [
+            167,
+            152,
+            139
+          ],
+          "median": [
+            167,
+            152,
+            139
+          ],
+          "count": 405
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.839844,
+        "glass": 0.061279,
+        "frame": 0.098877,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/residential-v2-upper",
+      "name": "暖灰真石漆玻璃护栏阳台",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-residential-v2-upper-c2.png",
+      "selectionScore": 0.06825904,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.026081,
+        "seamScoreV": 0.023289,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.421631,
+          "glass": 0.516113,
+          "frame": 0.062256,
+          "roof": 0.0
+        }
+      },
+      "family": "residential-v2",
+      "baseFamily": "residential",
+      "zone": 1,
+      "profileIndex": 12,
+      "tileIndex": 37,
+      "heightBand": "high",
+      "path": "assets/textures/facade/facade-residential-v2-upper.png",
+      "maskPath": "assets/textures/facade/facade-residential-v2-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            193,
+            184,
+            181
+          ],
+          "median": [
+            189,
+            180,
+            178
+          ],
+          "count": 1727
+        },
+        {
+          "mode": [
+            107,
+            141,
+            166
+          ],
+          "median": [
+            108,
+            141,
+            166
+          ],
+          "count": 2114
+        },
+        {
+          "mode": [
+            189,
+            180,
+            178
+          ],
+          "median": [
+            156,
+            155,
+            161
+          ],
+          "count": 255
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.421631,
+        "glass": 0.516113,
+        "frame": 0.062256,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/residential-v2-roof",
+      "name": "现代高层住宅屋面",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-residential-v2-roof-c1.png",
+      "selectionScore": 0.072284,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.015604,
+        "seamScoreV": 0.05668,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "residential-v2",
+      "baseFamily": "residential",
+      "zone": 2,
+      "profileIndex": 12,
+      "tileIndex": 38,
+      "heightBand": "high",
+      "path": "assets/textures/facade/facade-residential-v2-roof.png",
+      "maskPath": "assets/textures/facade/facade-residential-v2-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            190,
+            194,
+            202
+          ],
+          "median": [
+            190,
+            194,
+            202
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/commercial-v1-ground",
+      "name": "暖光茶饮小吃橱窗首层",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-commercial-v1-ground-c2.png",
+      "selectionScore": 0.0714376,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.010486,
+        "seamScoreV": 0.047668,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.490479,
+          "glass": 0.446045,
+          "frame": 0.063477,
+          "roof": 0.0
+        }
+      },
+      "family": "commercial-v1",
+      "baseFamily": "commercial",
+      "zone": 0,
+      "profileIndex": 13,
+      "tileIndex": 39,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-commercial-v1-ground.png",
+      "maskPath": "assets/textures/facade/facade-commercial-v1-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            218,
+            209,
+            203
+          ],
+          "median": [
+            201,
+            188,
+            183
+          ],
+          "count": 2009
+        },
+        {
+          "mode": [
+            219,
+            167,
+            95
+          ],
+          "median": [
+            209,
+            155,
+            95
+          ],
+          "count": 1827
+        },
+        {
+          "mode": [
+            196,
+            179,
+            168
+          ],
+          "median": [
+            196,
+            179,
+            168
+          ],
+          "count": 260
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.490479,
+        "glass": 0.446045,
+        "frame": 0.063477,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/commercial-v1-upper",
+      "name": "茶饮小吃铝板立面",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-commercial-v1-upper-c1.png",
+      "selectionScore": 0.02418936,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.005147,
+        "seamScoreV": 0.004665,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.458984,
+          "glass": 0.459717,
+          "frame": 0.081299,
+          "roof": 0.0
+        }
+      },
+      "family": "commercial-v1",
+      "baseFamily": "commercial",
+      "zone": 1,
+      "profileIndex": 13,
+      "tileIndex": 40,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-commercial-v1-upper.png",
+      "maskPath": "assets/textures/facade/facade-commercial-v1-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            214,
+            215,
+            222
+          ],
+          "median": [
+            214,
+            215,
+            222
+          ],
+          "count": 1880
+        },
+        {
+          "mode": [
+            87,
+            117,
+            136
+          ],
+          "median": [
+            99,
+            122,
+            136
+          ],
+          "count": 1883
+        },
+        {
+          "mode": [
+            152,
+            157,
+            157
+          ],
+          "median": [
+            152,
+            157,
+            157
+          ],
+          "count": 333
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.458984,
+        "glass": 0.459717,
+        "frame": 0.081299,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/commercial-v1-roof",
+      "name": "现代商铺屋面",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-commercial-v1-roof-c3.png",
+      "selectionScore": 0.021015,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.007853,
+        "seamScoreV": 0.013162,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "commercial-v1",
+      "baseFamily": "commercial",
+      "zone": 2,
+      "profileIndex": 13,
+      "tileIndex": 41,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-commercial-v1-roof.png",
+      "maskPath": "assets/textures/facade/facade-commercial-v1-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            195,
+            201,
+            210
+          ],
+          "median": [
+            195,
+            201,
+            210
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/commercial-v2-ground",
+      "name": "历史商圈骑楼拱廊底商",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-commercial-v2-ground-c2.png",
+      "selectionScore": 0.21507104,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.043428,
+        "seamScoreV": 0.157754,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.429688,
+          "glass": 0.453613,
+          "frame": 0.116699,
+          "roof": 0.0
+        }
+      },
+      "family": "commercial-v2",
+      "baseFamily": "commercial",
+      "zone": 0,
+      "profileIndex": 14,
+      "tileIndex": 42,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-commercial-v2-ground.png",
+      "maskPath": "assets/textures/facade/facade-commercial-v2-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            217,
+            197,
+            182
+          ],
+          "median": [
+            170,
+            151,
+            140
+          ],
+          "count": 1760
+        },
+        {
+          "mode": [
+            166,
+            106,
+            68
+          ],
+          "median": [
+            154,
+            96,
+            68
+          ],
+          "count": 1858
+        },
+        {
+          "mode": [
+            120,
+            69,
+            54
+          ],
+          "median": [
+            158,
+            132,
+            121
+          ],
+          "count": 478
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.429688,
+        "glass": 0.453613,
+        "frame": 0.116699,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/commercial-v2-upper",
+      "name": "历史商圈青灰砖混二层",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-commercial-v2-upper-c3.png",
+      "selectionScore": 0.16307772,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.016259,
+        "seamScoreV": 0.13375,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.241699,
+          "glass": 0.443359,
+          "frame": 0.314941,
+          "roof": 0.0
+        }
+      },
+      "family": "commercial-v2",
+      "baseFamily": "commercial",
+      "zone": 1,
+      "profileIndex": 14,
+      "tileIndex": 43,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-commercial-v2-upper.png",
+      "maskPath": "assets/textures/facade/facade-commercial-v2-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            159,
+            159,
+            162
+          ],
+          "median": [
+            159,
+            159,
+            165
+          ],
+          "count": 990
+        },
+        {
+          "mode": [
+            105,
+            119,
+            137
+          ],
+          "median": [
+            115,
+            126,
+            144
+          ],
+          "count": 1816
+        },
+        {
+          "mode": [
+            94,
+            91,
+            98
+          ],
+          "median": [
+            117,
+            115,
+            120
+          ],
+          "count": 1290
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.241699,
+        "glass": 0.443359,
+        "frame": 0.314941,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/commercial-v2-roof",
+      "name": "历史商圈商铺屋面",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-commercial-v2-roof-c3.png",
+      "selectionScore": 0.083489,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.02746,
+        "seamScoreV": 0.056029,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "commercial-v2",
+      "baseFamily": "commercial",
+      "zone": 2,
+      "profileIndex": 14,
+      "tileIndex": 44,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-commercial-v2-roof.png",
+      "maskPath": "assets/textures/facade/facade-commercial-v2-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            163,
+            166,
+            171
+          ],
+          "median": [
+            157,
+            161,
+            166
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/civic-v1-ground",
+      "name": "湖湘高校红砖教学楼首层",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-civic-v1-ground-c3.png",
+      "selectionScore": 0.13022172,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.035242,
+        "seamScoreV": 0.088161,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.524658,
+          "glass": 0.365234,
+          "frame": 0.110107,
+          "roof": 0.0
+        }
+      },
+      "family": "civic-v1",
+      "baseFamily": "civic",
+      "zone": 0,
+      "profileIndex": 15,
+      "tileIndex": 45,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-civic-v1-ground.png",
+      "maskPath": "assets/textures/facade/facade-civic-v1-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            182,
+            103,
+            85
+          ],
+          "median": [
+            182,
+            151,
+            146
+          ],
+          "count": 2149
+        },
+        {
+          "mode": [
+            93,
+            95,
+            98
+          ],
+          "median": [
+            89,
+            117,
+            122
+          ],
+          "count": 1496
+        },
+        {
+          "mode": [
+            159,
+            151,
+            146
+          ],
+          "median": [
+            159,
+            151,
+            146
+          ],
+          "count": 451
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.524658,
+        "glass": 0.365234,
+        "frame": 0.110107,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/civic-v1-upper",
+      "name": "湖湘高校红砖拱窗上层",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-civic-v1-upper-c1.png",
+      "selectionScore": 0.24974428,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.029455,
+        "seamScoreV": 0.218026,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.65332,
+          "glass": 0.251709,
+          "frame": 0.094971,
+          "roof": 0.0
+        }
+      },
+      "family": "civic-v1",
+      "baseFamily": "civic",
+      "zone": 1,
+      "profileIndex": 15,
+      "tileIndex": 46,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-civic-v1-upper.png",
+      "maskPath": "assets/textures/facade/facade-civic-v1-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            182,
+            90,
+            75
+          ],
+          "median": [
+            182,
+            102,
+            90
+          ],
+          "count": 2676
+        },
+        {
+          "mode": [
+            86,
+            92,
+            102
+          ],
+          "median": [
+            105,
+            131,
+            155
+          ],
+          "count": 1031
+        },
+        {
+          "mode": [
+            169,
+            151,
+            143
+          ],
+          "median": [
+            181,
+            172,
+            163
+          ],
+          "count": 389
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.65332,
+        "glass": 0.251709,
+        "frame": 0.094971,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/civic-v1-roof",
+      "name": "湖湘高校教学楼屋面",
+      "tier": 2,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-civic-v1-roof-c3.png",
+      "selectionScore": 0.136061,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.043662,
+        "seamScoreV": 0.092399,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "civic-v1",
+      "baseFamily": "civic",
+      "zone": 2,
+      "profileIndex": 15,
+      "tileIndex": 47,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-civic-v1-roof.png",
+      "maskPath": "assets/textures/facade/facade-civic-v1-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            132,
+            135,
+            145
+          ],
+          "median": [
+            132,
+            135,
+            145
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/wuyi-neon-ground",
+      "name": "Wuyi Square neon retail podium首层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-wuyi-neon-ground-c2.png",
+      "selectionScore": 0.12749788,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.02811,
+        "seamScoreV": 0.082491,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.454102,
+          "glass": 0.491211,
+          "frame": 0.054688,
+          "roof": 0.0
+        }
+      },
+      "family": "wuyi-neon",
+      "baseFamily": "commercial",
+      "zone": 0,
+      "profileIndex": 16,
+      "tileIndex": 48,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-wuyi-neon-ground.png",
+      "maskPath": "assets/textures/facade/facade-wuyi-neon-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            233,
+            203,
+            181
+          ],
+          "median": [
+            233,
+            203,
+            172
+          ],
+          "count": 1860
+        },
+        {
+          "mode": [
+            225,
+            166,
+            147
+          ],
+          "median": [
+            202,
+            149,
+            118
+          ],
+          "count": 2012
+        },
+        {
+          "mode": [
+            236,
+            208,
+            187
+          ],
+          "median": [
+            225,
+            166,
+            152
+          ],
+          "count": 224
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.454102,
+        "glass": 0.491211,
+        "frame": 0.054688,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/wuyi-neon-upper",
+      "name": "Wuyi Square neon retail podium上层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-wuyi-neon-upper-c2.png",
+      "selectionScore": 0.09484312,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.015965,
+        "seamScoreV": 0.055243,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.246338,
+          "glass": 0.575439,
+          "frame": 0.178223,
+          "roof": 0.0
+        }
+      },
+      "family": "wuyi-neon",
+      "baseFamily": "commercial",
+      "zone": 1,
+      "profileIndex": 16,
+      "tileIndex": 49,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-wuyi-neon-upper.png",
+      "maskPath": "assets/textures/facade/facade-wuyi-neon-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            215,
+            216,
+            228
+          ],
+          "median": [
+            215,
+            216,
+            228
+          ],
+          "count": 1009
+        },
+        {
+          "mode": [
+            91,
+            138,
+            178
+          ],
+          "median": [
+            117,
+            165,
+            194
+          ],
+          "count": 2357
+        },
+        {
+          "mode": [
+            215,
+            216,
+            228
+          ],
+          "median": [
+            210,
+            209,
+            221
+          ],
+          "count": 730
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.246338,
+        "glass": 0.575439,
+        "frame": 0.178223,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/wuyi-neon-roof",
+      "name": "Wuyi Square neon retail podium屋面",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-wuyi-neon-roof-c1.png",
+      "selectionScore": 0.01842,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.00537,
+        "seamScoreV": 0.01305,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "wuyi-neon",
+      "baseFamily": "commercial",
+      "zone": 2,
+      "profileIndex": 16,
+      "tileIndex": 50,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-wuyi-neon-roof.png",
+      "maskPath": "assets/textures/facade/facade-wuyi-neon-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            220,
+            217,
+            216
+          ],
+          "median": [
+            220,
+            217,
+            216
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/jiefang-neon-ground",
+      "name": "Jiefang West entertainment street podium首层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-jiefang-neon-ground-c1.png",
+      "selectionScore": 0.13353284,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.025815,
+        "seamScoreV": 0.078028,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.252197,
+          "glass": 0.651123,
+          "frame": 0.09668,
+          "roof": 0.0
+        }
+      },
+      "family": "jiefang-neon",
+      "baseFamily": "commercial",
+      "zone": 0,
+      "profileIndex": 17,
+      "tileIndex": 51,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-jiefang-neon-ground.png",
+      "maskPath": "assets/textures/facade/facade-jiefang-neon-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            211,
+            196,
+            188
+          ],
+          "median": [
+            201,
+            186,
+            179
+          ],
+          "count": 1033
+        },
+        {
+          "mode": [
+            57,
+            53,
+            56
+          ],
+          "median": [
+            103,
+            76,
+            56
+          ],
+          "count": 2667
+        },
+        {
+          "mode": [
+            170,
+            158,
+            151
+          ],
+          "median": [
+            168,
+            139,
+            122
+          ],
+          "count": 396
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.252197,
+        "glass": 0.651123,
+        "frame": 0.09668,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/jiefang-neon-upper",
+      "name": "Jiefang West entertainment street podium上层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-jiefang-neon-upper-c1.png",
+      "selectionScore": 0.25722408,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.012261,
+        "seamScoreV": 0.215117,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.260742,
+          "glass": 0.653076,
+          "frame": 0.086182,
+          "roof": 0.0
+        }
+      },
+      "family": "jiefang-neon",
+      "baseFamily": "commercial",
+      "zone": 1,
+      "profileIndex": 17,
+      "tileIndex": 52,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-jiefang-neon-upper.png",
+      "maskPath": "assets/textures/facade/facade-jiefang-neon-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            225,
+            215,
+            217
+          ],
+          "median": [
+            203,
+            200,
+            207
+          ],
+          "count": 1068
+        },
+        {
+          "mode": [
+            92,
+            114,
+            141
+          ],
+          "median": [
+            88,
+            131,
+            169
+          ],
+          "count": 2675
+        },
+        {
+          "mode": [
+            203,
+            203,
+            215
+          ],
+          "median": [
+            203,
+            195,
+            205
+          ],
+          "count": 353
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.260742,
+        "glass": 0.653076,
+        "frame": 0.086182,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/jiefang-neon-roof",
+      "name": "Jiefang West entertainment street podium屋面",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-jiefang-neon-roof-c2.png",
+      "selectionScore": 0.181876,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.02623,
+        "seamScoreV": 0.155646,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "jiefang-neon",
+      "baseFamily": "commercial",
+      "zone": 2,
+      "profileIndex": 17,
+      "tileIndex": 53,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-jiefang-neon-roof.png",
+      "maskPath": "assets/textures/facade/facade-jiefang-neon-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            211,
+            211,
+            213
+          ],
+          "median": [
+            211,
+            211,
+            213
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/ifs-glass-ground",
+      "name": "Changsha IFS-inspired high-rise curtain wall首层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-ifs-glass-ground-c1.png",
+      "selectionScore": 0.21501104,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.087454,
+        "seamScoreV": 0.0965,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.095703,
+          "glass": 0.668213,
+          "frame": 0.236084,
+          "roof": 0.0
+        }
+      },
+      "family": "ifs-glass",
+      "baseFamily": "office",
+      "zone": 0,
+      "profileIndex": 18,
+      "tileIndex": 54,
+      "heightBand": "high",
+      "path": "assets/textures/facade/facade-ifs-glass-ground.png",
+      "maskPath": "assets/textures/facade/facade-ifs-glass-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            234,
+            234,
+            235
+          ],
+          "median": [
+            200,
+            211,
+            217
+          ],
+          "count": 392
+        },
+        {
+          "mode": [
+            154,
+            182,
+            201
+          ],
+          "median": [
+            166,
+            182,
+            201
+          ],
+          "count": 2737
+        },
+        {
+          "mode": [
+            184,
+            194,
+            200
+          ],
+          "median": [
+            184,
+            194,
+            200
+          ],
+          "count": 967
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.095703,
+        "glass": 0.668213,
+        "frame": 0.236084,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/ifs-glass-upper",
+      "name": "Changsha IFS-inspired high-rise curtain wall上层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-ifs-glass-upper-c2.png",
+      "selectionScore": 0.0810402,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.015721,
+        "seamScoreV": 0.025102,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.087891,
+          "glass": 0.782715,
+          "frame": 0.129395,
+          "roof": 0.0
+        }
+      },
+      "family": "ifs-glass",
+      "baseFamily": "office",
+      "zone": 1,
+      "profileIndex": 18,
+      "tileIndex": 55,
+      "heightBand": "high",
+      "path": "assets/textures/facade/facade-ifs-glass-upper.png",
+      "maskPath": "assets/textures/facade/facade-ifs-glass-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            187,
+            196,
+            210
+          ],
+          "median": [
+            187,
+            196,
+            210
+          ],
+          "count": 360
+        },
+        {
+          "mode": [
+            86,
+            121,
+            152
+          ],
+          "median": [
+            92,
+            128,
+            160
+          ],
+          "count": 3206
+        },
+        {
+          "mode": [
+            179,
+            187,
+            200
+          ],
+          "median": [
+            179,
+            187,
+            200
+          ],
+          "count": 530
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.087891,
+        "glass": 0.782715,
+        "frame": 0.129395,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/ifs-glass-roof",
+      "name": "Changsha IFS-inspired high-rise curtain wall屋面",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-ifs-glass-roof-c2.png",
+      "selectionScore": 0.1363,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.128737,
+        "seamScoreV": 0.007563,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "ifs-glass",
+      "baseFamily": "office",
+      "zone": 2,
+      "profileIndex": 18,
+      "tileIndex": 56,
+      "heightBand": "high",
+      "path": "assets/textures/facade/facade-ifs-glass-roof.png",
+      "maskPath": "assets/textures/facade/facade-ifs-glass-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            194,
+            199,
+            205
+          ],
+          "median": [
+            194,
+            199,
+            205
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/riverside-glass-ground",
+      "name": "Xiangjiang riverside glass tower首层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-riverside-glass-ground-c2.png",
+      "selectionScore": 0.04922896,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.022874,
+        "seamScoreV": 0.026162,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.457031,
+          "glass": 0.277588,
+          "frame": 0.265381,
+          "roof": 0.0
+        }
+      },
+      "family": "riverside-glass",
+      "baseFamily": "office",
+      "zone": 0,
+      "profileIndex": 19,
+      "tileIndex": 57,
+      "heightBand": "high",
+      "path": "assets/textures/facade/facade-riverside-glass-ground.png",
+      "maskPath": "assets/textures/facade/facade-riverside-glass-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            218,
+            212,
+            210
+          ],
+          "median": [
+            210,
+            205,
+            204
+          ],
+          "count": 1872
+        },
+        {
+          "mode": [
+            154,
+            180,
+            201
+          ],
+          "median": [
+            122,
+            138,
+            148
+          ],
+          "count": 1137
+        },
+        {
+          "mode": [
+            184,
+            182,
+            183
+          ],
+          "median": [
+            151,
+            157,
+            160
+          ],
+          "count": 1087
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.457031,
+        "glass": 0.277588,
+        "frame": 0.265381,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/riverside-glass-upper",
+      "name": "Xiangjiang riverside glass tower上层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-riverside-glass-upper-c1.png",
+      "selectionScore": 0.11373008,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.029714,
+        "seamScoreV": 0.04667,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.161133,
+          "glass": 0.746826,
+          "frame": 0.092041,
+          "roof": 0.0
+        }
+      },
+      "family": "riverside-glass",
+      "baseFamily": "office",
+      "zone": 1,
+      "profileIndex": 19,
+      "tileIndex": 58,
+      "heightBand": "high",
+      "path": "assets/textures/facade/facade-riverside-glass-upper.png",
+      "maskPath": "assets/textures/facade/facade-riverside-glass-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            166,
+            197,
+            229
+          ],
+          "median": [
+            166,
+            197,
+            229
+          ],
+          "count": 660
+        },
+        {
+          "mode": [
+            120,
+            167,
+            213
+          ],
+          "median": [
+            107,
+            158,
+            194
+          ],
+          "count": 3059
+        },
+        {
+          "mode": [
+            134,
+            186,
+            230
+          ],
+          "median": [
+            155,
+            190,
+            229
+          ],
+          "count": 377
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.161133,
+        "glass": 0.746826,
+        "frame": 0.092041,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/riverside-glass-roof",
+      "name": "Xiangjiang riverside glass tower屋面",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-riverside-glass-roof-c2.png",
+      "selectionScore": 0.050947,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.034575,
+        "seamScoreV": 0.016372,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "riverside-glass",
+      "baseFamily": "office",
+      "zone": 2,
+      "profileIndex": 19,
+      "tileIndex": 59,
+      "heightBand": "high",
+      "path": "assets/textures/facade/facade-riverside-glass-roof.png",
+      "maskPath": "assets/textures/facade/facade-riverside-glass-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            198,
+            198,
+            201
+          ],
+          "median": [
+            198,
+            198,
+            201
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/yuelu-brick-ground",
+      "name": "Yuelu university red-brick teaching block首层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-yuelu-brick-ground-c2.png",
+      "selectionScore": 0.31094572,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.017501,
+        "seamScoreV": 0.287876,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.553711,
+          "glass": 0.349609,
+          "frame": 0.09668,
+          "roof": 0.0
+        }
+      },
+      "family": "yuelu-brick",
+      "baseFamily": "civic",
+      "zone": 0,
+      "profileIndex": 20,
+      "tileIndex": 60,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-yuelu-brick-ground.png",
+      "maskPath": "assets/textures/facade/facade-yuelu-brick-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            187,
+            103,
+            88
+          ],
+          "median": [
+            194,
+            107,
+            90
+          ],
+          "count": 2268
+        },
+        {
+          "mode": [
+            93,
+            86,
+            88
+          ],
+          "median": [
+            93,
+            86,
+            88
+          ],
+          "count": 1432
+        },
+        {
+          "mode": [
+            157,
+            100,
+            90
+          ],
+          "median": [
+            157,
+            103,
+            90
+          ],
+          "count": 396
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.553711,
+        "glass": 0.349609,
+        "frame": 0.09668,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/yuelu-brick-upper",
+      "name": "Yuelu university red-brick teaching block上层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-yuelu-brick-upper-c2.png",
+      "selectionScore": 0.0865016,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.034396,
+        "seamScoreV": 0.040272,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.743164,
+          "glass": 0.13208,
+          "frame": 0.124756,
+          "roof": 0.0
+        }
+      },
+      "family": "yuelu-brick",
+      "baseFamily": "civic",
+      "zone": 1,
+      "profileIndex": 20,
+      "tileIndex": 61,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-yuelu-brick-upper.png",
+      "maskPath": "assets/textures/facade/facade-yuelu-brick-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            184,
+            101,
+            88
+          ],
+          "median": [
+            183,
+            101,
+            92
+          ],
+          "count": 3044
+        },
+        {
+          "mode": [
+            108,
+            132,
+            152
+          ],
+          "median": [
+            108,
+            132,
+            152
+          ],
+          "count": 541
+        },
+        {
+          "mode": [
+            103,
+            91,
+            97
+          ],
+          "median": [
+            105,
+            91,
+            97
+          ],
+          "count": 511
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.743164,
+        "glass": 0.13208,
+        "frame": 0.124756,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/yuelu-brick-roof",
+      "name": "Yuelu university red-brick teaching block屋面",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-yuelu-brick-roof-c1.png",
+      "selectionScore": 0.050129,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.027397,
+        "seamScoreV": 0.022732,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "yuelu-brick",
+      "baseFamily": "civic",
+      "zone": 2,
+      "profileIndex": 20,
+      "tileIndex": 62,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-yuelu-brick-roof.png",
+      "maskPath": "assets/textures/facade/facade-yuelu-brick-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            105,
+            104,
+            107
+          ],
+          "median": [
+            105,
+            104,
+            107
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/hexi-campus-ground",
+      "name": "Hexi university red-brick classroom building首层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-hexi-campus-ground-c1.png",
+      "selectionScore": 0.07373132,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.026332,
+        "seamScoreV": 0.041479,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.576172,
+          "glass": 0.354004,
+          "frame": 0.069824,
+          "roof": 0.0
+        }
+      },
+      "family": "hexi-campus",
+      "baseFamily": "civic",
+      "zone": 0,
+      "profileIndex": 21,
+      "tileIndex": 63,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-hexi-campus-ground.png",
+      "maskPath": "assets/textures/facade/facade-hexi-campus-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            231,
+            218,
+            210
+          ],
+          "median": [
+            209,
+            129,
+            105
+          ],
+          "count": 2360
+        },
+        {
+          "mode": [
+            135,
+            167,
+            181
+          ],
+          "median": [
+            117,
+            145,
+            154
+          ],
+          "count": 1450
+        },
+        {
+          "mode": [
+            145,
+            156,
+            162
+          ],
+          "median": [
+            145,
+            156,
+            162
+          ],
+          "count": 286
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.576172,
+        "glass": 0.354004,
+        "frame": 0.069824,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/hexi-campus-upper",
+      "name": "Hexi university red-brick classroom building上层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-hexi-campus-upper-c2.png",
+      "selectionScore": 0.0585256,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.028159,
+        "seamScoreV": 0.022283,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.706543,
+          "glass": 0.178955,
+          "frame": 0.114502,
+          "roof": 0.0
+        }
+      },
+      "family": "hexi-campus",
+      "baseFamily": "civic",
+      "zone": 1,
+      "profileIndex": 21,
+      "tileIndex": 64,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-hexi-campus-upper.png",
+      "maskPath": "assets/textures/facade/facade-hexi-campus-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            182,
+            89,
+            74
+          ],
+          "median": [
+            182,
+            94,
+            80
+          ],
+          "count": 2894
+        },
+        {
+          "mode": [
+            95,
+            100,
+            105
+          ],
+          "median": [
+            95,
+            100,
+            105
+          ],
+          "count": 733
+        },
+        {
+          "mode": [
+            156,
+            158,
+            158
+          ],
+          "median": [
+            149,
+            137,
+            133
+          ],
+          "count": 469
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.706543,
+        "glass": 0.178955,
+        "frame": 0.114502,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/hexi-campus-roof",
+      "name": "Hexi university red-brick classroom building屋面",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-hexi-campus-roof-c1.png",
+      "selectionScore": 0.055651,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.032595,
+        "seamScoreV": 0.023056,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "hexi-campus",
+      "baseFamily": "civic",
+      "zone": 2,
+      "profileIndex": 21,
+      "tileIndex": 65,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-hexi-campus-roof.png",
+      "maskPath": "assets/textures/facade/facade-hexi-campus-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            197,
+            196,
+            199
+          ],
+          "median": [
+            197,
+            196,
+            199
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/chaozong-grey-ground",
+      "name": "Chaozong Street grey-brick old shop首层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-chaozong-grey-ground-c2.png",
+      "selectionScore": 0.23150808,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.021491,
+        "seamScoreV": 0.206753,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.42627,
+          "glass": 0.320801,
+          "frame": 0.25293,
+          "roof": 0.0
+        }
+      },
+      "family": "chaozong-grey",
+      "baseFamily": "commercial",
+      "zone": 0,
+      "profileIndex": 22,
+      "tileIndex": 66,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-chaozong-grey-ground.png",
+      "maskPath": "assets/textures/facade/facade-chaozong-grey-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            88,
+            57,
+            51
+          ],
+          "median": [
+            102,
+            67,
+            56
+          ],
+          "count": 1746
+        },
+        {
+          "mode": [
+            146,
+            110,
+            86
+          ],
+          "median": [
+            146,
+            105,
+            87
+          ],
+          "count": 1314
+        },
+        {
+          "mode": [
+            102,
+            90,
+            93
+          ],
+          "median": [
+            103,
+            90,
+            86
+          ],
+          "count": 1036
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.42627,
+        "glass": 0.320801,
+        "frame": 0.25293,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/chaozong-grey-upper",
+      "name": "Chaozong Street grey-brick old shop上层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-chaozong-grey-upper-c1.png",
+      "selectionScore": 0.1928186,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.085917,
+        "seamScoreV": 0.091118,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.199951,
+          "glass": 0.477295,
+          "frame": 0.322754,
+          "roof": 0.0
+        }
+      },
+      "family": "chaozong-grey",
+      "baseFamily": "commercial",
+      "zone": 1,
+      "profileIndex": 22,
+      "tileIndex": 67,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-chaozong-grey-upper.png",
+      "maskPath": "assets/textures/facade/facade-chaozong-grey-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            118,
+            117,
+            122
+          ],
+          "median": [
+            135,
+            134,
+            138
+          ],
+          "count": 819
+        },
+        {
+          "mode": [
+            132,
+            138,
+            149
+          ],
+          "median": [
+            118,
+            123,
+            134
+          ],
+          "count": 1955
+        },
+        {
+          "mode": [
+            97,
+            86,
+            89
+          ],
+          "median": [
+            118,
+            109,
+            118
+          ],
+          "count": 1322
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.199951,
+        "glass": 0.477295,
+        "frame": 0.322754,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/chaozong-grey-roof",
+      "name": "Chaozong Street grey-brick old shop屋面",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-chaozong-grey-roof-c2.png",
+      "selectionScore": 0.044034,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.006665,
+        "seamScoreV": 0.037369,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "chaozong-grey",
+      "baseFamily": "commercial",
+      "zone": 2,
+      "profileIndex": 22,
+      "tileIndex": 68,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-chaozong-grey-roof.png",
+      "maskPath": "assets/textures/facade/facade-chaozong-grey-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            152,
+            150,
+            152
+          ],
+          "median": [
+            135,
+            134,
+            137
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/taiping-stone-ground",
+      "name": "Taiping Street grey-brick and granite old shop首层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-taiping-stone-ground-c2.png",
+      "selectionScore": 0.15889964,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.039516,
+        "seamScoreV": 0.113561,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.483398,
+          "glass": 0.352783,
+          "frame": 0.163818,
+          "roof": 0.0
+        }
+      },
+      "family": "taiping-stone",
+      "baseFamily": "commercial",
+      "zone": 0,
+      "profileIndex": 23,
+      "tileIndex": 69,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-taiping-stone-ground.png",
+      "maskPath": "assets/textures/facade/facade-taiping-stone-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            118,
+            74,
+            57
+          ],
+          "median": [
+            138,
+            112,
+            103
+          ],
+          "count": 1980
+        },
+        {
+          "mode": [
+            145,
+            112,
+            91
+          ],
+          "median": [
+            135,
+            89,
+            67
+          ],
+          "count": 1445
+        },
+        {
+          "mode": [
+            102,
+            85,
+            72
+          ],
+          "median": [
+            106,
+            92,
+            73
+          ],
+          "count": 671
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.483398,
+        "glass": 0.352783,
+        "frame": 0.163818,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/taiping-stone-upper",
+      "name": "Taiping Street grey-brick and granite old shop上层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-taiping-stone-upper-c1.png",
+      "selectionScore": 0.2080598,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.080268,
+        "seamScoreV": 0.108009,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.842285,
+          "glass": 0.032715,
+          "frame": 0.125,
+          "roof": 0.0
+        }
+      },
+      "family": "taiping-stone",
+      "baseFamily": "commercial",
+      "zone": 1,
+      "profileIndex": 23,
+      "tileIndex": 70,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-taiping-stone-upper.png",
+      "maskPath": "assets/textures/facade/facade-taiping-stone-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            136,
+            134,
+            134
+          ],
+          "median": [
+            136,
+            125,
+            125
+          ],
+          "count": 3450
+        },
+        {
+          "mode": [
+            92,
+            99,
+            104
+          ],
+          "median": [
+            71,
+            57,
+            50
+          ],
+          "count": 134
+        },
+        {
+          "mode": [
+            89,
+            86,
+            85
+          ],
+          "median": [
+            102,
+            99,
+            91
+          ],
+          "count": 512
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.842285,
+        "glass": 0.032715,
+        "frame": 0.125,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/taiping-stone-roof",
+      "name": "Taiping Street grey-brick and granite old shop屋面",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-taiping-stone-roof-c2.png",
+      "selectionScore": 0.071117,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.02846,
+        "seamScoreV": 0.042657,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "taiping-stone",
+      "baseFamily": "commercial",
+      "zone": 2,
+      "profileIndex": 23,
+      "tileIndex": 71,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-taiping-stone-roof.png",
+      "maskPath": "assets/textures/facade/facade-taiping-stone-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            148,
+            148,
+            152
+          ],
+          "median": [
+            132,
+            133,
+            138
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/xiangjiang-res-ground",
+      "name": "modern Xiangjiang river-view residence首层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-xiangjiang-res-ground-c2.png",
+      "selectionScore": 0.06418172,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.02904,
+        "seamScoreV": 0.031687,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.562256,
+          "glass": 0.236816,
+          "frame": 0.200928,
+          "roof": 0.0
+        }
+      },
+      "family": "xiangjiang-res",
+      "baseFamily": "residential",
+      "zone": 0,
+      "profileIndex": 24,
+      "tileIndex": 72,
+      "heightBand": "high",
+      "path": "assets/textures/facade/facade-xiangjiang-res-ground.png",
+      "maskPath": "assets/textures/facade/facade-xiangjiang-res-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            236,
+            216,
+            198
+          ],
+          "median": [
+            215,
+            198,
+            182
+          ],
+          "count": 2303
+        },
+        {
+          "mode": [
+            100,
+            96,
+            92
+          ],
+          "median": [
+            100,
+            96,
+            92
+          ],
+          "count": 970
+        },
+        {
+          "mode": [
+            156,
+            158,
+            160
+          ],
+          "median": [
+            156,
+            158,
+            160
+          ],
+          "count": 823
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.562256,
+        "glass": 0.236816,
+        "frame": 0.200928,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/xiangjiang-res-upper",
+      "name": "modern Xiangjiang river-view residence上层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-xiangjiang-res-upper-c2.png",
+      "selectionScore": 0.0503966,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.04076,
+        "seamScoreV": 0.007935,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.553955,
+          "glass": 0.30127,
+          "frame": 0.144775,
+          "roof": 0.0
+        }
+      },
+      "family": "xiangjiang-res",
+      "baseFamily": "residential",
+      "zone": 1,
+      "profileIndex": 24,
+      "tileIndex": 73,
+      "heightBand": "high",
+      "path": "assets/textures/facade/facade-xiangjiang-res-upper.png",
+      "maskPath": "assets/textures/facade/facade-xiangjiang-res-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            248,
+            229,
+            213
+          ],
+          "median": [
+            202,
+            186,
+            173
+          ],
+          "count": 2269
+        },
+        {
+          "mode": [
+            133,
+            169,
+            202
+          ],
+          "median": [
+            119,
+            147,
+            163
+          ],
+          "count": 1234
+        },
+        {
+          "mode": [
+            157,
+            162,
+            166
+          ],
+          "median": [
+            157,
+            162,
+            166
+          ],
+          "count": 593
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.553955,
+        "glass": 0.30127,
+        "frame": 0.144775,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/xiangjiang-res-roof",
+      "name": "modern Xiangjiang river-view residence屋面",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-xiangjiang-res-roof-c2.png",
+      "selectionScore": 0.034343,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.016233,
+        "seamScoreV": 0.01811,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "xiangjiang-res",
+      "baseFamily": "residential",
+      "zone": 2,
+      "profileIndex": 24,
+      "tileIndex": 74,
+      "heightBand": "high",
+      "path": "assets/textures/facade/facade-xiangjiang-res-roof.png",
+      "maskPath": "assets/textures/facade/facade-xiangjiang-res-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            186,
+            189,
+            194
+          ],
+          "median": [
+            186,
+            189,
+            194
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/redbrick-90-ground",
+      "name": "1990s Changsha red-brick neighborhood block首层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-redbrick-90-ground-c1.png",
+      "selectionScore": 0.16790904,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.049973,
+        "seamScoreV": 0.108661,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.625,
+          "glass": 0.164062,
+          "frame": 0.210938,
+          "roof": 0.0
+        }
+      },
+      "family": "redbrick-90",
+      "baseFamily": "residential",
+      "zone": 0,
+      "profileIndex": 25,
+      "tileIndex": 75,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-redbrick-90-ground.png",
+      "maskPath": "assets/textures/facade/facade-redbrick-90-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            168,
+            100,
+            88
+          ],
+          "median": [
+            153,
+            102,
+            88
+          ],
+          "count": 2560
+        },
+        {
+          "mode": [
+            53,
+            55,
+            57
+          ],
+          "median": [
+            53,
+            51,
+            44
+          ],
+          "count": 672
+        },
+        {
+          "mode": [
+            70,
+            73,
+            71
+          ],
+          "median": [
+            85,
+            85,
+            76
+          ],
+          "count": 864
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.625,
+        "glass": 0.164062,
+        "frame": 0.210938,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/redbrick-90-upper",
+      "name": "1990s Changsha red-brick neighborhood block上层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-redbrick-90-upper-c1.png",
+      "selectionScore": 0.40012868,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.053317,
+        "seamScoreV": 0.32865,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.820068,
+          "glass": 0.052979,
+          "frame": 0.126953,
+          "roof": 0.0
+        }
+      },
+      "family": "redbrick-90",
+      "baseFamily": "residential",
+      "zone": 1,
+      "profileIndex": 25,
+      "tileIndex": 76,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-redbrick-90-upper.png",
+      "maskPath": "assets/textures/facade/facade-redbrick-90-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            181,
+            104,
+            89
+          ],
+          "median": [
+            169,
+            116,
+            101
+          ],
+          "count": 3359
+        },
+        {
+          "mode": [
+            104,
+            119,
+            118
+          ],
+          "median": [
+            91,
+            109,
+            117
+          ],
+          "count": 217
+        },
+        {
+          "mode": [
+            104,
+            104,
+            99
+          ],
+          "median": [
+            139,
+            136,
+            131
+          ],
+          "count": 520
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.820068,
+        "glass": 0.052979,
+        "frame": 0.126953,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/redbrick-90-roof",
+      "name": "1990s Changsha red-brick neighborhood block屋面",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-redbrick-90-roof-c1.png",
+      "selectionScore": 0.065035,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.02124,
+        "seamScoreV": 0.043795,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "redbrick-90",
+      "baseFamily": "residential",
+      "zone": 2,
+      "profileIndex": 25,
+      "tileIndex": 77,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-redbrick-90-roof.png",
+      "maskPath": "assets/textures/facade/facade-redbrick-90-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            188,
+            185,
+            181
+          ],
+          "median": [
+            193,
+            190,
+            184
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/mosaic-90-ground",
+      "name": "1990s Changsha mosaic-tile apartment block首层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-mosaic-90-ground-c1.png",
+      "selectionScore": 0.14363576,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.068504,
+        "seamScoreV": 0.074138,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.570068,
+          "glass": 0.267578,
+          "frame": 0.162354,
+          "roof": 0.0
+        }
+      },
+      "family": "mosaic-90",
+      "baseFamily": "residential",
+      "zone": 0,
+      "profileIndex": 26,
+      "tileIndex": 78,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-mosaic-90-ground.png",
+      "maskPath": "assets/textures/facade/facade-mosaic-90-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            231,
+            213,
+            199
+          ],
+          "median": [
+            211,
+            181,
+            169
+          ],
+          "count": 2335
+        },
+        {
+          "mode": [
+            100,
+            105,
+            106
+          ],
+          "median": [
+            73,
+            89,
+            89
+          ],
+          "count": 1096
+        },
+        {
+          "mode": [
+            172,
+            159,
+            152
+          ],
+          "median": [
+            134,
+            129,
+            123
+          ],
+          "count": 665
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.570068,
+        "glass": 0.267578,
+        "frame": 0.162354,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/mosaic-90-upper",
+      "name": "1990s Changsha mosaic-tile apartment block上层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-mosaic-90-upper-c2.png",
+      "selectionScore": 0.19629588,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.072977,
+        "seamScoreV": 0.121622,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.541748,
+          "glass": 0.258789,
+          "frame": 0.199463,
+          "roof": 0.0
+        }
+      },
+      "family": "mosaic-90",
+      "baseFamily": "residential",
+      "zone": 1,
+      "profileIndex": 26,
+      "tileIndex": 79,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-mosaic-90-upper.png",
+      "maskPath": "assets/textures/facade/facade-mosaic-90-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            217,
+            210,
+            204
+          ],
+          "median": [
+            204,
+            200,
+            194
+          ],
+          "count": 2219
+        },
+        {
+          "mode": [
+            99,
+            95,
+            93
+          ],
+          "median": [
+            86,
+            87,
+            88
+          ],
+          "count": 1060
+        },
+        {
+          "mode": [
+            118,
+            118,
+            119
+          ],
+          "median": [
+            152,
+            138,
+            134
+          ],
+          "count": 817
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.541748,
+        "glass": 0.258789,
+        "frame": 0.199463,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/mosaic-90-roof",
+      "name": "1990s Changsha mosaic-tile apartment block屋面",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-mosaic-90-roof-c1.png",
+      "selectionScore": 0.052236,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.014103,
+        "seamScoreV": 0.038133,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "mosaic-90",
+      "baseFamily": "residential",
+      "zone": 2,
+      "profileIndex": 26,
+      "tileIndex": 80,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-mosaic-90-roof.png",
+      "maskPath": "assets/textures/facade/facade-mosaic-90-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            199,
+            199,
+            201
+          ],
+          "median": [
+            199,
+            199,
+            201
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/huxiang-museum-ground",
+      "name": "Huxiang new-Chinese cultural museum首层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-huxiang-museum-ground-c1.png",
+      "selectionScore": 0.10727272,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.028526,
+        "seamScoreV": 0.065678,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.329346,
+          "glass": 0.443359,
+          "frame": 0.227295,
+          "roof": 0.0
+        }
+      },
+      "family": "huxiang-museum",
+      "baseFamily": "civic",
+      "zone": 0,
+      "profileIndex": 27,
+      "tileIndex": 81,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-huxiang-museum-ground.png",
+      "maskPath": "assets/textures/facade/facade-huxiang-museum-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            234,
+            216,
+            200
+          ],
+          "median": [
+            214,
+            198,
+            184
+          ],
+          "count": 1349
+        },
+        {
+          "mode": [
+            102,
+            69,
+            58
+          ],
+          "median": [
+            90,
+            69,
+            58
+          ],
+          "count": 1816
+        },
+        {
+          "mode": [
+            134,
+            121,
+            103
+          ],
+          "median": [
+            121,
+            109,
+            99
+          ],
+          "count": 931
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.329346,
+        "glass": 0.443359,
+        "frame": 0.227295,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/huxiang-museum-upper",
+      "name": "Huxiang new-Chinese cultural museum上层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-huxiang-museum-upper-c2.png",
+      "selectionScore": 0.37325892,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.025905,
+        "seamScoreV": 0.33075,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.400146,
+          "glass": 0.487549,
+          "frame": 0.112305,
+          "roof": 0.0
+        }
+      },
+      "family": "huxiang-museum",
+      "baseFamily": "civic",
+      "zone": 1,
+      "profileIndex": 27,
+      "tileIndex": 82,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-huxiang-museum-upper.png",
+      "maskPath": "assets/textures/facade/facade-huxiang-museum-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            232,
+            214,
+            200
+          ],
+          "median": [
+            216,
+            198,
+            184
+          ],
+          "count": 1639
+        },
+        {
+          "mode": [
+            100,
+            96,
+            99
+          ],
+          "median": [
+            100,
+            96,
+            99
+          ],
+          "count": 1997
+        },
+        {
+          "mode": [
+            243,
+            227,
+            212
+          ],
+          "median": [
+            160,
+            150,
+            144
+          ],
+          "count": 460
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.400146,
+        "glass": 0.487549,
+        "frame": 0.112305,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/huxiang-museum-roof",
+      "name": "Huxiang new-Chinese cultural museum屋面",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-huxiang-museum-roof-c2.png",
+      "selectionScore": 0.060976,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.032391,
+        "seamScoreV": 0.028585,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "huxiang-museum",
+      "baseFamily": "civic",
+      "zone": 2,
+      "profileIndex": 27,
+      "tileIndex": 83,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-huxiang-museum-roof.png",
+      "maskPath": "assets/textures/facade/facade-huxiang-museum-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            116,
+            119,
+            122
+          ],
+          "median": [
+            122,
+            125,
+            129
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/industrial-creative-ground",
+      "name": "Changsha creative-park red-brick factory首层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-industrial-creative-ground-c2.png",
+      "selectionScore": 0.21159944,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.010411,
+        "seamScoreV": 0.185683,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.716553,
+          "glass": 0.086182,
+          "frame": 0.197266,
+          "roof": 0.0
+        }
+      },
+      "family": "industrial-creative",
+      "baseFamily": "industrial",
+      "zone": 0,
+      "profileIndex": 28,
+      "tileIndex": 84,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-industrial-creative-ground.png",
+      "maskPath": "assets/textures/facade/facade-industrial-creative-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            158,
+            104,
+            90
+          ],
+          "median": [
+            159,
+            117,
+            101
+          ],
+          "count": 2935
+        },
+        {
+          "mode": [
+            84,
+            90,
+            98
+          ],
+          "median": [
+            84,
+            90,
+            98
+          ],
+          "count": 353
+        },
+        {
+          "mode": [
+            161,
+            160,
+            159
+          ],
+          "median": [
+            116,
+            114,
+            116
+          ],
+          "count": 808
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.716553,
+        "glass": 0.086182,
+        "frame": 0.197266,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/industrial-creative-upper",
+      "name": "Changsha creative-park red-brick factory上层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-industrial-creative-upper-c1.png",
+      "selectionScore": 0.11921908,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.018546,
+        "seamScoreV": 0.098859,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.536377,
+          "glass": 0.257324,
+          "frame": 0.206299,
+          "roof": 0.0
+        }
+      },
+      "family": "industrial-creative",
+      "baseFamily": "industrial",
+      "zone": 1,
+      "profileIndex": 28,
+      "tileIndex": 85,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-industrial-creative-upper.png",
+      "maskPath": "assets/textures/facade/facade-industrial-creative-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            151,
+            105,
+            96
+          ],
+          "median": [
+            182,
+            105,
+            85
+          ],
+          "count": 2197
+        },
+        {
+          "mode": [
+            105,
+            115,
+            122
+          ],
+          "median": [
+            99,
+            104,
+            115
+          ],
+          "count": 1054
+        },
+        {
+          "mode": [
+            89,
+            87,
+            91
+          ],
+          "median": [
+            135,
+            105,
+            96
+          ],
+          "count": 845
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.536377,
+        "glass": 0.257324,
+        "frame": 0.206299,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/industrial-creative-roof",
+      "name": "Changsha creative-park red-brick factory屋面",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-industrial-creative-roof-c2.png",
+      "selectionScore": 0.027738,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.006434,
+        "seamScoreV": 0.021304,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "industrial-creative",
+      "baseFamily": "industrial",
+      "zone": 2,
+      "profileIndex": 28,
+      "tileIndex": 86,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-industrial-creative-roof.png",
+      "maskPath": "assets/textures/facade/facade-industrial-creative-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            189,
+            195,
+            202
+          ],
+          "median": [
+            189,
+            195,
+            202
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/factory-loft-ground",
+      "name": "adaptive-reuse red-brick factory loft首层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-factory-loft-ground-c2.png",
+      "selectionScore": 0.22591604,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.007309,
+        "seamScoreV": 0.21775,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.531738,
+          "glass": 0.269287,
+          "frame": 0.198975,
+          "roof": 0.0
+        }
+      },
+      "family": "factory-loft",
+      "baseFamily": "industrial",
+      "zone": 0,
+      "profileIndex": 29,
+      "tileIndex": 87,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-factory-loft-ground.png",
+      "maskPath": "assets/textures/facade/facade-factory-loft-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            198,
+            117,
+            102
+          ],
+          "median": [
+            198,
+            117,
+            104
+          ],
+          "count": 2178
+        },
+        {
+          "mode": [
+            119,
+            138,
+            147
+          ],
+          "median": [
+            117,
+            132,
+            138
+          ],
+          "count": 1103
+        },
+        {
+          "mode": [
+            94,
+            96,
+            102
+          ],
+          "median": [
+            104,
+            102,
+            102
+          ],
+          "count": 815
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.531738,
+        "glass": 0.269287,
+        "frame": 0.198975,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/factory-loft-upper",
+      "name": "adaptive-reuse red-brick factory loft上层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-factory-loft-upper-c1.png",
+      "selectionScore": 0.23493588,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.013163,
+        "seamScoreV": 0.211458,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.40625,
+          "glass": 0.408936,
+          "frame": 0.184814,
+          "roof": 0.0
+        }
+      },
+      "family": "factory-loft",
+      "baseFamily": "industrial",
+      "zone": 1,
+      "profileIndex": 29,
+      "tileIndex": 88,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-factory-loft-upper.png",
+      "maskPath": "assets/textures/facade/facade-factory-loft-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            159,
+            108,
+            94
+          ],
+          "median": [
+            167,
+            108,
+            94
+          ],
+          "count": 1664
+        },
+        {
+          "mode": [
+            96,
+            96,
+            98
+          ],
+          "median": [
+            96,
+            96,
+            98
+          ],
+          "count": 1675
+        },
+        {
+          "mode": [
+            159,
+            108,
+            94
+          ],
+          "median": [
+            159,
+            109,
+            98
+          ],
+          "count": 757
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.40625,
+        "glass": 0.408936,
+        "frame": 0.184814,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/factory-loft-roof",
+      "name": "adaptive-reuse red-brick factory loft屋面",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-factory-loft-roof-c2.png",
+      "selectionScore": 0.016964,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.005198,
+        "seamScoreV": 0.011766,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "factory-loft",
+      "baseFamily": "industrial",
+      "zone": 2,
+      "profileIndex": 29,
+      "tileIndex": 89,
+      "heightBand": "mid",
+      "path": "assets/textures/facade/facade-factory-loft-roof.png",
+      "maskPath": "assets/textures/facade/facade-factory-loft-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            212,
+            212,
+            214
+          ],
+          "median": [
+            212,
+            212,
+            214
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/oldtown-house-ground",
+      "name": "Changsha old-town grey-brick courtyard house首层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-oldtown-house-ground-c2.png",
+      "selectionScore": 0.19080384,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.028908,
+        "seamScoreV": 0.143988,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.813721,
+          "glass": 0.056152,
+          "frame": 0.130127,
+          "roof": 0.0
+        }
+      },
+      "family": "oldtown-house",
+      "baseFamily": "house",
+      "zone": 0,
+      "profileIndex": 30,
+      "tileIndex": 90,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-oldtown-house-ground.png",
+      "maskPath": "assets/textures/facade/facade-oldtown-house-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            119,
+            74,
+            57
+          ],
+          "median": [
+            120,
+            98,
+            90
+          ],
+          "count": 3333
+        },
+        {
+          "mode": [
+            38,
+            27,
+            25
+          ],
+          "median": [
+            71,
+            44,
+            38
+          ],
+          "count": 230
+        },
+        {
+          "mode": [
+            71,
+            44,
+            35
+          ],
+          "median": [
+            88,
+            70,
+            71
+          ],
+          "count": 533
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.813721,
+        "glass": 0.056152,
+        "frame": 0.130127,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/oldtown-house-upper",
+      "name": "Changsha old-town grey-brick courtyard house上层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-oldtown-house-upper-c2.png",
+      "selectionScore": 0.31197724,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.032049,
+        "seamScoreV": 0.261122,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.843018,
+          "glass": 0.044922,
+          "frame": 0.112061,
+          "roof": 0.0
+        }
+      },
+      "family": "oldtown-house",
+      "baseFamily": "house",
+      "zone": 1,
+      "profileIndex": 30,
+      "tileIndex": 91,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-oldtown-house-upper.png",
+      "maskPath": "assets/textures/facade/facade-oldtown-house-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            152,
+            150,
+            149
+          ],
+          "median": [
+            137,
+            135,
+            135
+          ],
+          "count": 3453
+        },
+        {
+          "mode": [
+            56,
+            43,
+            39
+          ],
+          "median": [
+            56,
+            43,
+            39
+          ],
+          "count": 184
+        },
+        {
+          "mode": [
+            73,
+            58,
+            53
+          ],
+          "median": [
+            88,
+            69,
+            70
+          ],
+          "count": 459
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.843018,
+        "glass": 0.044922,
+        "frame": 0.112061,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/oldtown-house-roof",
+      "name": "Changsha old-town grey-brick courtyard house屋面",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-oldtown-house-roof-c2.png",
+      "selectionScore": 0.049645,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.01624,
+        "seamScoreV": 0.033405,
+        "seamRepaired": true,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "oldtown-house",
+      "baseFamily": "house",
+      "zone": 2,
+      "profileIndex": 30,
+      "tileIndex": 92,
+      "heightBand": "low",
+      "path": "assets/textures/facade/facade-oldtown-house-roof.png",
+      "maskPath": "assets/textures/facade/facade-oldtown-house-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            148,
+            148,
+            153
+          ],
+          "median": [
+            124,
+            124,
+            129
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    },
+    {
+      "slotKey": "facade/lakeside-apartment-ground",
+      "name": "contemporary Changsha lakeside apartment tower首层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-lakeside-apartment-ground-c1.png",
+      "selectionScore": 0.04892304,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.019519,
+        "seamScoreV": 0.027097,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.506592,
+          "glass": 0.308838,
+          "frame": 0.18457,
+          "roof": 0.0
+        }
+      },
+      "family": "lakeside-apartment",
+      "baseFamily": "residential",
+      "zone": 0,
+      "profileIndex": 31,
+      "tileIndex": 93,
+      "heightBand": "high",
+      "path": "assets/textures/facade/facade-lakeside-apartment-ground.png",
+      "maskPath": "assets/textures/facade/facade-lakeside-apartment-ground.mask.png",
+      "references": [
+        {
+          "mode": [
+            231,
+            214,
+            201
+          ],
+          "median": [
+            231,
+            214,
+            201
+          ],
+          "count": 2075
+        },
+        {
+          "mode": [
+            96,
+            104,
+            100
+          ],
+          "median": [
+            102,
+            122,
+            130
+          ],
+          "count": 1265
+        },
+        {
+          "mode": [
+            166,
+            166,
+            163
+          ],
+          "median": [
+            149,
+            155,
+            156
+          ],
+          "count": 756
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.506592,
+        "glass": 0.308838,
+        "frame": 0.18457,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/lakeside-apartment-upper",
+      "name": "contemporary Changsha lakeside apartment tower上层",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-lakeside-apartment-upper-c1.png",
+      "selectionScore": 0.02498988,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.007339,
+        "seamScoreV": 0.009172,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.563721,
+          "glass": 0.385986,
+          "frame": 0.050293,
+          "roof": 0.0
+        }
+      },
+      "family": "lakeside-apartment",
+      "baseFamily": "residential",
+      "zone": 1,
+      "profileIndex": 31,
+      "tileIndex": 94,
+      "heightBand": "high",
+      "path": "assets/textures/facade/facade-lakeside-apartment-upper.png",
+      "maskPath": "assets/textures/facade/facade-lakeside-apartment-upper.mask.png",
+      "references": [
+        {
+          "mode": [
+            234,
+            222,
+            212
+          ],
+          "median": [
+            234,
+            222,
+            212
+          ],
+          "count": 2309
+        },
+        {
+          "mode": [
+            103,
+            137,
+            165
+          ],
+          "median": [
+            104,
+            137,
+            165
+          ],
+          "count": 1581
+        },
+        {
+          "mode": [
+            159,
+            162,
+            165
+          ],
+          "median": [
+            159,
+            162,
+            165
+          ],
+          "count": 206
+        },
+        null
+      ],
+      "roleCoverage": {
+        "wall": 0.563721,
+        "glass": 0.385986,
+        "frame": 0.050293,
+        "roof": 0.0
+      }
+    },
+    {
+      "slotKey": "facade/lakeside-apartment-roof",
+      "name": "contemporary Changsha lakeside apartment tower屋面",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/facade-lakeside-apartment-roof-c2.png",
+      "selectionScore": 0.046838,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.036588,
+        "seamScoreV": 0.01025,
+        "seamRepaired": false,
+        "roleCoverage": {
+          "wall": 0.0,
+          "glass": 0.0,
+          "frame": 0.0,
+          "roof": 1.0
+        }
+      },
+      "family": "lakeside-apartment",
+      "baseFamily": "residential",
+      "zone": 2,
+      "profileIndex": 31,
+      "tileIndex": 95,
+      "heightBand": "high",
+      "path": "assets/textures/facade/facade-lakeside-apartment-roof.png",
+      "maskPath": "assets/textures/facade/facade-lakeside-apartment-roof.mask.png",
+      "references": [
+        null,
+        null,
+        null,
+        {
+          "mode": [
+            185,
+            185,
+            187
+          ],
+          "median": [
+            190,
+            190,
+            192
+          ],
+          "count": 4096
+        }
+      ],
+      "roleCoverage": {
+        "wall": 0.0,
+        "glass": 0.0,
+        "frame": 0.0,
+        "roof": 1.0
+      }
+    }
+  ],
+  "surfaces": [
+    {
+      "slotKey": "surfaces/roof-tile",
+      "name": "高明度可染屋瓦",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/surfaces-roof-tile-c2.png",
+      "selectionScore": 0.055803,
+      "width": 128,
+      "height": 128,
+      "metrics": {
+        "seamScoreH": 0.026824,
+        "seamScoreV": 0.028979,
+        "seamRepaired": true
+      },
+      "repeatMetres": 4,
+      "tintMode": "tintable-grayscale",
+      "path": "assets/textures/surfaces/roof-tile.png"
+    },
+    {
+      "slotKey": "surfaces/roof-rod",
+      "name": "高明度可染瓦脊",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/surfaces-roof-rod-c1.png",
+      "selectionScore": 0.066672,
+      "width": 128,
+      "height": 128,
+      "metrics": {
+        "seamScoreH": 0.035279,
+        "seamScoreV": 0.031393,
+        "seamRepaired": false
+      },
+      "repeatMetres": 4,
+      "tintMode": "tintable-grayscale",
+      "path": "assets/textures/surfaces/roof-rod.png"
+    },
+    {
+      "slotKey": "surfaces/brick",
+      "name": "高明度可染砖墙",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/surfaces-brick-c1.png",
+      "selectionScore": 0.118361,
+      "width": 128,
+      "height": 128,
+      "metrics": {
+        "seamScoreH": 0.059092,
+        "seamScoreV": 0.059269,
+        "seamRepaired": true
+      },
+      "repeatMetres": 4,
+      "tintMode": "tintable-grayscale",
+      "path": "assets/textures/surfaces/brick.png"
+    },
+    {
+      "slotKey": "surfaces/wood",
+      "name": "高明度可染木材",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/surfaces-wood-c3.png",
+      "selectionScore": 0.034232,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.017959,
+        "seamScoreV": 0.016273,
+        "seamRepaired": false
+      },
+      "repeatMetres": 2,
+      "tintMode": "tintable-grayscale",
+      "path": "assets/textures/surfaces/wood.png"
+    },
+    {
+      "slotKey": "surfaces/stone",
+      "name": "低饱和暖灰石材",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/surfaces-stone-c1.png",
+      "selectionScore": 0.063545,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.040679,
+        "seamScoreV": 0.022866,
+        "seamRepaired": true
+      },
+      "repeatMetres": 2,
+      "tintMode": "low-sat-stone",
+      "path": "assets/textures/surfaces/stone.png"
+    },
+    {
+      "slotKey": "surfaces/revetment",
+      "name": "低饱和砌石驳岸",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/surfaces-revetment-c3.png",
+      "selectionScore": 0.091262,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.036644,
+        "seamScoreV": 0.054618,
+        "seamRepaired": true
+      },
+      "repeatMetres": 2,
+      "tintMode": "low-sat-stone",
+      "path": "assets/textures/surfaces/revetment.png"
+    },
+    {
+      "slotKey": "surfaces/soffit",
+      "name": "湖湘彩绘藻井",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/surfaces-soffit-c2.png",
+      "selectionScore": 0.056111,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.030407,
+        "seamScoreV": 0.025704,
+        "seamRepaired": true
+      },
+      "repeatMetres": 2,
+      "tintMode": "tintable-pastel",
+      "path": "assets/textures/surfaces/soffit.png"
+    },
+    {
+      "slotKey": "surfaces/stone-facade",
+      "name": "8×4石框夜景立面",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/surfaces-stone-facade-c2.png",
+      "selectionScore": 0.18966,
+      "width": 128,
+      "height": 128,
+      "metrics": {
+        "seamScoreH": 0.038411,
+        "seamScoreV": 0.151249,
+        "seamRepaired": true
+      },
+      "repeatMetres": 16,
+      "tintMode": "grid-4x8",
+      "path": "assets/textures/surfaces/stone-facade.png"
+    },
+    {
+      "slotKey": "surfaces/glass",
+      "name": "8×4玻璃夜景立面",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/surfaces-glass-c3.png",
+      "selectionScore": 0.067703,
+      "width": 128,
+      "height": 128,
+      "metrics": {
+        "seamScoreH": 0.039888,
+        "seamScoreV": 0.027815,
+        "seamRepaired": false
+      },
+      "repeatMetres": 16,
+      "tintMode": "grid-4x8",
+      "path": "assets/textures/surfaces/glass.png"
+    },
+    {
+      "slotKey": "surfaces/yard",
+      "name": "中性建成区底纹",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/surfaces-yard-c3.png",
+      "selectionScore": 0.128094,
+      "width": 128,
+      "height": 128,
+      "metrics": {
+        "seamScoreH": 0.0614,
+        "seamScoreV": 0.066694,
+        "seamRepaired": true
+      },
+      "repeatMetres": 8,
+      "tintMode": "honest-yard",
+      "path": "assets/textures/surfaces/yard.png"
+    },
+    {
+      "slotKey": "surfaces/paving",
+      "name": "全彩铺装",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/surfaces-paving-c2.png",
+      "selectionScore": 0.109539,
+      "width": 128,
+      "height": 128,
+      "metrics": {
+        "seamScoreH": 0.051224,
+        "seamScoreV": 0.058315,
+        "seamRepaired": true
+      },
+      "repeatMetres": 8,
+      "tintMode": "full-color",
+      "path": "assets/textures/surfaces/paving.png"
+    },
+    {
+      "slotKey": "surfaces/asphalt",
+      "name": "无标线沥青",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/surfaces-asphalt-c3.png",
+      "selectionScore": 0.139644,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.069208,
+        "seamScoreV": 0.070436,
+        "seamRepaired": true
+      },
+      "repeatMetres": 4,
+      "tintMode": "full-color",
+      "path": "assets/textures/surfaces/asphalt.png"
+    },
+    {
+      "slotKey": "surfaces/kerb",
+      "name": "全彩路缘石",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/surfaces-kerb-c3.png",
+      "selectionScore": 0.124266,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.05727,
+        "seamScoreV": 0.066996,
+        "seamRepaired": true
+      },
+      "repeatMetres": 2,
+      "tintMode": "full-color",
+      "path": "assets/textures/surfaces/kerb.png"
+    },
+    {
+      "slotKey": "surfaces/grass",
+      "name": "全彩草地",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/surfaces-grass-c1.png",
+      "selectionScore": 0.074584,
+      "width": 128,
+      "height": 128,
+      "metrics": {
+        "seamScoreH": 0.039984,
+        "seamScoreV": 0.0346,
+        "seamRepaired": true
+      },
+      "repeatMetres": 8,
+      "tintMode": "full-color",
+      "path": "assets/textures/surfaces/grass.png"
+    },
+    {
+      "slotKey": "surfaces/gravel",
+      "name": "全彩碎石",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/surfaces-gravel-c2.png",
+      "selectionScore": 0.151786,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.080232,
+        "seamScoreV": 0.071554,
+        "seamRepaired": true
+      },
+      "repeatMetres": 4,
+      "tintMode": "full-color",
+      "path": "assets/textures/surfaces/gravel.png"
+    },
+    {
+      "slotKey": "surfaces/earth",
+      "name": "全彩泥土",
+      "tier": 1,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/surfaces-earth-c3.png",
+      "selectionScore": 0.084397,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.039139,
+        "seamScoreV": 0.045258,
+        "seamRepaired": true
+      },
+      "repeatMetres": 4,
+      "tintMode": "full-color",
+      "path": "assets/textures/surfaces/earth.png"
+    },
+    {
+      "slotKey": "surfaces/sand",
+      "name": "顶配细沙",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/surfaces-sand-c2.png",
+      "selectionScore": 0.077843,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.03992,
+        "seamScoreV": 0.037923,
+        "seamRepaired": true
+      },
+      "repeatMetres": 2,
+      "tintMode": "full-color",
+      "path": "assets/textures/surfaces/sand.png"
+    },
+    {
+      "slotKey": "surfaces/bark",
+      "name": "顶配树皮",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/surfaces-bark-c2.png",
+      "selectionScore": 0.114491,
+      "width": 32,
+      "height": 32,
+      "metrics": {
+        "seamScoreH": 0.076163,
+        "seamScoreV": 0.038328,
+        "seamRepaired": true
+      },
+      "repeatMetres": 2,
+      "tintMode": "full-color",
+      "path": "assets/textures/surfaces/bark.png"
+    },
+    {
+      "slotKey": "surfaces/leaf",
+      "name": "顶配树叶",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/surfaces-leaf-c2.png",
+      "selectionScore": 0.054529,
+      "width": 64,
+      "height": 64,
+      "metrics": {
+        "seamScoreH": 0.026968,
+        "seamScoreV": 0.027561,
+        "seamRepaired": true
+      },
+      "repeatMetres": 4,
+      "tintMode": "full-color",
+      "path": "assets/textures/surfaces/leaf.png"
+    },
+    {
+      "slotKey": "surfaces/crop",
+      "name": "顶配农田",
+      "tier": 3,
+      "model": "gpt-image-2.6-sunburst",
+      "source": ".openai-cache/textures/raw/gpt-image-2.6-sunburst/surfaces-crop-c1.png",
+      "selectionScore": 0.091468,
+      "width": 128,
+      "height": 128,
+      "metrics": {
+        "seamScoreH": 0.047934,
+        "seamScoreV": 0.043534,
+        "seamRepaired": true
+      },
+      "repeatMetres": 8,
+      "tintMode": "full-color",
+      "path": "assets/textures/surfaces/crop.png"
+    }
+  ],
+  "preview": ".openai-cache/textures/preview/contact-top-gpt-image-2.6-sunburst.png"
+}

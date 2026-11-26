@@ -8,3 +8,11 @@ data/raw/*.part
 data/raw/changsha-world.osm.json
 
 data/raw/worldcover/*.tif
+
+# Local secrets & environment variables
+.env
+.env.*
+!.env.example
+
+# OpenAI asset generation temporary cache & batch artifacts
+.openai-cache/

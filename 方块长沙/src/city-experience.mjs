@@ -27,13 +27,14 @@ export function completedLookout(goal, saved) {
   return Object.values(saved.photos||{}).some(photo =>
     (goal.objectIds??goal.subjects).every((key,index) => (photo.subjectKeys||[]).includes(key)||(goal.subjects?.[index]&&(photo.subjectKeys||[]).includes(goal.subjects[index]))));
 }
-export function createCityExperience(pois=[]) {
+export function createCityExperience(pois=[],narratives=null) {
+  const narrativeById=narratives?.byId??narratives;
   const visits = pois.filter(p=>p.id&&p.world&&Number.isFinite(p.world.x)&&Number.isFinite(p.world.z))
-    .map(p=>({id:'visit:'+p.id,poiId:p.id,objectId:poiObjectId(p),pointRole:'representative',title:'走近'+p.name,short:p.name,type:'visit',world:p.world,
-      district:p.district,detail:'沿可通行的道路走近并停留，留下到访记录；入口以现场通行条件为准。',stamp:p.name+'足迹'}));
+    .map(p=>{const n=narrativeById?.[p.id];return {id:'visit:'+p.id,poiId:p.id,objectId:poiObjectId(p),pointRole:'representative',title:'走近'+p.name,short:p.name,type:'visit',world:p.world,
+      district:p.district,detail:n?.detail??'沿可通行的道路走近并停留，留下到访记录；入口以现场通行条件为准。',stamp:n?.stamp??p.name+'足迹',stampNote:n?.stampNote??'',hasNarrative:Boolean(n?.detail)};});
   const all=[...PHOTO_LOOKOUTS.map(g=>({...g,representativeWorld:g.world,world:g.observationWorld??g.world,pointRole:g.observationWorld?'observation':g.pointRole})),...visits];
   const byId = new Map(all.map(g=>[g.id,g]));
-  const resolved=(goal,state)=>{const target=goal.type==='visit'?state?.visitTargets?.[goal.poiId]:null;return target?{...goal,...target,detail:target.pointRole==='entrance'?'沿开放步道到达入口，停留片刻留下足迹。':'走到公共观景点，停留片刻留下足迹。'}:goal;};
+  const resolved=(goal,state)=>{const target=goal.type==='visit'?state?.visitTargets?.[goal.poiId]:null;if(!target)return goal;const accessHint=target.pointRole==='entrance'?'沿开放步道至入口停留':'至公共观景点停留';return goal.hasNarrative?{...goal,...target,accessHint,detail:`${goal.detail}（${accessHint}）`}:{...goal,...target,detail:target.pointRole==='entrance'?'沿开放步道到达入口，停留片刻留下足迹。':'走到公共观景点，停留片刻留下足迹。'};};
   return {
     get:id=>byId.get(id)||null,
     nearby(state,saved) {

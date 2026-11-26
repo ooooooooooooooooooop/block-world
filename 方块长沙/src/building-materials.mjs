@@ -62,18 +62,25 @@ export function resolveBuildingMaterials(building,{defaults=BUILDING_MATERIAL_DE
 // Each row has four role factors for each of ground/upper/roof/plinth zones.
 // RGB ratios are linear; the modal authored pigment is the reference colour.
 export function createBuildingMaterialPalette({pixels=facadeAtlasPixels({separateRoles:true})}={}){
-  const rows=[],indices=new Map(),uniform={value:null};let capacity=0,disposed=false;
+  const rows=[],indices=new Map(),registrations=[],uniform={value:null};let capacity=0,disposed=false,references=pixels.references;
   const colour=value=>new THREE.Color(value),linear=rgb=>new THREE.Color().setRGB(...rgb.map(v=>v/255),THREE.SRGBColorSpace);
-  function register(input,family='unknown'){
-    if(disposed)throw new Error('Building material palette disposed');
+  function computeRow(input,family,profileIndex,sourceReferences){
     const profile=BUILDING_ASSETS.profiles[family];if(!profile)throw new RangeError('Unknown palette building family');
+    const selectedIndex=profileIndex??profile.index;
+    if(!Number.isInteger(selectedIndex)||selectedIndex<0)throw new RangeError('Invalid palette profile index');
     const row=[];
     for(let zone=0;zone<4;zone++)for(let r=0;r<4;r++){
-      const reference=pixels.references[profile.index*3+Math.min(zone,2)][r],role=zone===3&&r===3?'wall':FACADE_MATERIAL_ROLES[r],target=input.roles[role].colour;
+      const reference=sourceReferences[selectedIndex*3+Math.min(zone,2)]?.[r],role=zone===3&&r===3?'wall':FACADE_MATERIAL_ROLES[r],target=input.roles[role].colour;
       const factor=new THREE.Color(1,1,1);
-      if(reference&&target){const value=colour(target),base=linear(reference);factor.setRGB(value.r/base.r,value.g/base.g,value.b/base.b);}
+      if(reference&&target){const value=colour(target),base=linear(reference);factor.setRGB(value.r/Math.max(base.r,1e-4),value.g/Math.max(base.g,1e-4),value.b/Math.max(base.b,1e-4));}
       row.push(factor.r,factor.g,factor.b,1);
     }
+    return row;
+  }
+  function register(input,family='unknown',profileIndex=null){
+    if(disposed)throw new Error('Building material palette disposed');
+    const profile=BUILDING_ASSETS.profiles[family];if(!profile)throw new RangeError('Unknown palette building family');
+    const selectedIndex=profileIndex??profile.index,row=computeRow(input,family,selectedIndex,references);
     const key=JSON.stringify(row);if(indices.has(key))return indices.get(key);
     const index=rows.length;if(index>=65536)throw new RangeError('Building role palette exceeds Uint16 indices');
     if(index>=capacity){
@@ -83,9 +90,20 @@ export function createBuildingMaterialPalette({pixels=facadeAtlasPixels({separat
       if(previous)texture.image.data.set(previous.image.data);
       texture.userData={buildingRoleFactors:true,version:BUILDING_MATERIAL_VERSION};uniform.value=texture;previous?.dispose();
     }
-    uniform.value.image.data.set(row,index*64);uniform.value.needsUpdate=true;rows.push(row);indices.set(key,index);return index;
+    uniform.value.image.data.set(row,index*64);uniform.value.needsUpdate=true;rows.push(row);registrations.push({input,family,tileIndex:selectedIndex});indices.set(key,index);return index;
+  }
+  function recomputeReferences(nextReferences){
+    if(disposed)throw new Error('Building material palette disposed');
+    if(!Array.isArray(nextReferences))throw new TypeError('Building references must be an array');
+    const nextRows=registrations.map(({input,family,tileIndex})=>computeRow(input,family,tileIndex,nextReferences));
+    references=nextReferences;indices.clear();
+    nextRows.forEach((row,index)=>{
+      rows[index]=row;uniform.value.image.data.set(row,index*64);
+      const key=JSON.stringify(row);if(!indices.has(key))indices.set(key,index);
+    });
+    uniform.value.needsUpdate=true;
   }
   register(resolveBuildingMaterials({}));
-  return {register,uniform,evidence:()=>({version:BUILDING_MATERIAL_VERSION,rows:rows.length,capacity,stylesPerRow:BUILDING_PALETTE_STYLES_PER_ROW,disposed,roles:[...FACADE_MATERIAL_ROLES],colourMath:'linear role pigment/reference; filtered roles summed independently'}),
+  return {register,recomputeReferences,uniform,evidence:()=>({version:BUILDING_MATERIAL_VERSION,rows:rows.length,capacity,stylesPerRow:BUILDING_PALETTE_STYLES_PER_ROW,disposed,roles:[...FACADE_MATERIAL_ROLES],colourMath:'linear role pigment/reference; filtered roles summed independently'}),
     dispose(){if(!disposed){uniform.value.dispose();disposed=true;}}};
 }

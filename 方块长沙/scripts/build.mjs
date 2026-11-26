@@ -1,4 +1,4 @@
-import {cp,mkdir,readFile,writeFile,readdir,rm} from 'node:fs/promises';
+import {cp,mkdir,readFile,writeFile,readdir,rm,stat} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 const root=process.cwd(),out=resolve(root,'dist');
@@ -15,6 +15,158 @@ await mkdir(out,{recursive:true});
 for(const item of ['index.html','styles.css','src','assets'])await cp(resolve(root,item),resolve(out,item),{recursive:true});
 await mkdir(resolve(out,'data'),{recursive:true});
 for(const item of ['pois.json','pois.csv','sources.json','world-manifest.json','graph.json','map.json','data-report.json','building-assets.json','building-assemblies.json','building-height-evidence.json','building-exteriors.json','urban-boundary.geojson','urban-scope-source.json','road-profiles.json','road-dimensions.json','water-bodies.json','public-areas.json'])await cp(resolve(root,'data',item),resolve(out,'data',item));
+const narrativesSource=resolve(root,'data/poi-narratives.json'),narrativesOut=resolve(out,'data/poi-narratives.json');
+let narrativesText=null;
+try{narrativesText=await readFile(narrativesSource,'utf8');}catch(e){if(e.code!=='ENOENT')throw e;}
+if(narrativesText!==null){
+ let narratives;try{narratives=JSON.parse(narrativesText);}catch(e){throw new Error(`Invalid data/poi-narratives.json: ${e.message}`);}
+ if(!(narratives?.schemaVersion===1&&narratives?.contentScope==='expressive-narrative-only'&&narratives?.byId&&typeof narratives.byId==='object'&&!Array.isArray(narratives.byId)))throw new Error('Invalid data/poi-narratives.json structure');
+ await cp(narrativesSource,narrativesOut);
+}else await rm(narrativesOut,{force:true});
+const {validateNpcDialoguesDocument,validateAudioGuidesDocument,selectAudioGuideTargets}=await import('./lib/pack2-validator.mjs');
+async function readOptionalPack2(name){
+ try{return await readFile(resolve(root,'data',name),'utf8');}catch(e){if(e.code==='ENOENT')return null;throw e;}
+}
+function parseOptionalPack2(name,text){
+ let value;try{value=JSON.parse(text);}catch(e){throw new Error(`Invalid data/${name}: ${e.message}`);}
+ if(!value||typeof value!=='object'||Array.isArray(value)||value.schemaVersion!==1)throw new Error(`Invalid data/${name} structure`);
+ return value;
+}
+const npcText=await readOptionalPack2('npc-dialogues.json'),npcOut=resolve(out,'data/npc-dialogues.json');
+if(npcText!==null){
+ const dialogues=parseOptionalPack2('npc-dialogues.json',npcText),validation=validateNpcDialoguesDocument(dialogues);
+ if(!(dialogues.contentScope==='expressive-dialogue-only'&&dialogues.byBucket&&typeof dialogues.byBucket==='object'&&!Array.isArray(dialogues.byBucket)&&validation.ok))throw new Error(`Invalid data/npc-dialogues.json structure: ${validation.errors.slice(0,3).map(e=>e.field+' '+e.message).join('; ')}`);
+ await cp(resolve(root,'data/npc-dialogues.json'),npcOut);
+}else await rm(npcOut,{force:true});
+const audioText=await readOptionalPack2('audio-guides.json'),audioOut=resolve(out,'data/audio-guides.json');
+if(audioText!==null){
+ const guides=parseOptionalPack2('audio-guides.json',audioText);
+ if(!(guides.contentScope==='expressive-audio-guide-only'&&guides.byId&&typeof guides.byId==='object'&&!Array.isArray(guides.byId)))throw new Error('Invalid data/audio-guides.json structure');
+ const poiDocument=JSON.parse(await readFile(resolve(root,'data/pois.json'),'utf8')),poiRecords=Array.isArray(poiDocument)?poiDocument:poiDocument.records;
+ const validation=validateAudioGuidesDocument(guides,selectAudioGuideTargets(poiRecords,{limit:poiRecords.length+2}));
+ if(!validation.ok)throw new Error(`Invalid data/audio-guides.json structure: ${validation.errors.slice(0,3).map(e=>e.field+' '+e.message).join('; ')}`);
+ for(const [id,entry]of Object.entries(guides.byId))if(entry.audioPath){
+  const file=resolve(root,entry.audioPath),assets=resolve(root,'assets');
+  if(!file.startsWith(assets+'/')&&!file.startsWith(assets+'\\'))throw new Error(`Invalid audio path for ${id}: ${entry.audioPath}`);
+  let info;try{info=await stat(file);}catch(e){if(e.code==='ENOENT')throw new Error(`Declared audio file is missing for ${id}: ${entry.audioPath}`);throw e;}
+  if(!info.isFile())throw new Error(`Declared audio path is not a file for ${id}: ${entry.audioPath}`);
+ }
+ await cp(resolve(root,'data/audio-guides.json'),audioOut);
+}else await rm(audioOut,{force:true});
+const audioV2Text=await readOptionalPack2('audio-guides-v2.json'),audioV2Out=resolve(out,'data/audio-guides-v2.json');
+if(audioV2Text!==null){
+ let guidesV2;try{guidesV2=JSON.parse(audioV2Text);}catch(e){throw new Error(`Invalid data/audio-guides-v2.json: ${e.message}`);}
+ const {validAudioGuidesV2}=await import('../src/audio-guide-v2.mjs');
+ if(!validAudioGuidesV2(guidesV2))throw new Error('Invalid data/audio-guides-v2.json structure');
+ const guidesV2Dir=resolve(root,'assets/audio/guides-v2');
+ const checkV2Audio=async(label,audioPath)=>{
+  if(typeof audioPath!=='string'||!/^assets\/audio\/guides-v2\/(?:primary|night|deep|stop)\/[^/\\]+\.ogg$/.test(audioPath))throw new Error(`Invalid v2 audio path for ${label}: ${audioPath}`);
+  const file=resolve(root,audioPath);
+  if(!file.startsWith(guidesV2Dir+'/')&&!file.startsWith(guidesV2Dir+'\\'))throw new Error(`Invalid v2 audio path for ${label}: ${audioPath}`);
+  let info;try{info=await stat(file);}catch(e){if(e.code==='ENOENT')throw new Error(`Declared v2 audio file is missing for ${label}: ${audioPath}`);throw e;}
+  if(!info.isFile())throw new Error(`Declared v2 audio path is not a file for ${label}: ${audioPath}`);
+ };
+ for(const [id,record]of Object.entries(guidesV2.byId)){
+  for(const [chapter,entry]of Object.entries(record.chapters))await checkV2Audio(`${id}:${chapter}`,entry.audioPath);
+ }
+ for(const [id,stop]of Object.entries(guidesV2.stopsById))await checkV2Audio(`stop:${id}`,stop.audioPath);
+ await cp(resolve(root,'data/audio-guides-v2.json'),audioV2Out);
+}else await rm(audioV2Out,{force:true});
+const audioEnText=await readOptionalPack2('audio-guides-en.json'),audioEnOut=resolve(out,'data/audio-guides-en.json');
+if(audioEnText!==null){
+ let guidesEn;try{guidesEn=JSON.parse(audioEnText);}catch(e){throw new Error(`Invalid data/audio-guides-en.json: ${e.message}`);}
+ const {validAudioGuidesEn}=await import('../src/audio-guide-v2.mjs');
+ if(!validAudioGuidesEn(guidesEn))throw new Error('Invalid data/audio-guides-en.json structure');
+ const guidesEnDir=resolve(root,'assets/audio/guides-en');
+ const checkEnAudio=async(label,audioPath,isStop=false)=>{
+  const pattern=isStop?/^assets\/audio\/guides-en\/stop-[^/\\]+\.ogg$/:/^assets\/audio\/guides-en\/(?!stop-)[^/\\]+\.ogg$/;
+  if(typeof audioPath!=='string'||!pattern.test(audioPath))throw new Error(`Invalid en audio path for ${label}: ${audioPath}`);
+  const file=resolve(root,audioPath);
+  if(!file.startsWith(guidesEnDir+'/')&&!file.startsWith(guidesEnDir+'\\'))throw new Error(`Invalid en audio path for ${label}: ${audioPath}`);
+  let info;try{info=await stat(file);}catch(e){if(e.code==='ENOENT')throw new Error(`Declared en audio file is missing for ${label}: ${audioPath}`);throw e;}
+  if(!info.isFile())throw new Error(`Declared en audio path is not a file for ${label}: ${audioPath}`);
+ };
+ for(const [id,record]of Object.entries(guidesEn.byId)){
+  for(const [chapter,entry]of Object.entries(record.chapters))await checkEnAudio(`${id}:${chapter}`,entry.audioPath,false);
+ }
+ for(const [id,stop]of Object.entries(guidesEn.stopsById))await checkEnAudio(`stop:${id}`,stop.audioPath,true);
+ await cp(resolve(root,'data/audio-guides-en.json'),audioEnOut);
+}else await rm(audioEnOut,{force:true});
+const textureText=await readOptionalPack2('texture-manifest.json'),textureOut=resolve(out,'data/texture-manifest.json');
+if(textureText!==null){
+ const textures=parseOptionalPack2('texture-manifest.json',textureText);
+ if(!(textures.atlas&&Array.isArray(textures.facades)&&Array.isArray(textures.surfaces)))throw new Error('Invalid data/texture-manifest.json structure');
+ const emissiveAtlasPath=textures.atlas.emissiveAtlas??textures.emissiveAtlas;
+ const paths=new Set([textures.atlas.path,textures.atlas.rolesMaskPath,...(emissiveAtlasPath!=null?[emissiveAtlasPath]:[]),...textures.facades.map(item=>item?.path),...textures.surfaces.map(item=>item?.path)]);
+ for(const path of paths){
+  if(typeof path!=='string'||!path)throw new Error('Invalid texture-manifest asset path');
+  const file=resolve(root,path),assets=resolve(root,'assets');
+  if(!file.startsWith(assets+'/')&&!file.startsWith(assets+'\\'))throw new Error(`Texture path escapes assets: ${path}`);
+  let info;try{info=await stat(file);}catch(e){if(e.code==='ENOENT')throw new Error(`Declared texture file is missing: ${path}`);throw e;}
+  if(!info.isFile())throw new Error(`Declared texture path is not a file: ${path}`);
+ }
+ await cp(resolve(root,'data/texture-manifest.json'),textureOut);
+}else await rm(textureOut,{force:true});
+const visualsText=await readOptionalPack2('poi-visuals.json'),visualsOut=resolve(out,'data/poi-visuals.json');
+if(visualsText!==null){
+ const visuals=parseOptionalPack2('poi-visuals.json',visualsText);
+ if(!(visuals.contentScope==='expressive-visual-only'&&visuals.aliases&&typeof visuals.aliases==='object'&&!Array.isArray(visuals.aliases)&&Array.isArray(visuals.postcards)&&Array.isArray(visuals.stamps)))throw new Error('Invalid data/poi-visuals.json structure');
+ for(const [kind,records]of [['postcards',visuals.postcards],['stamps',visuals.stamps]])for(const record of records){
+  if(!record||typeof record.id!=='string'||!record.id||typeof record.name!=='string'||!record.name||typeof record.path!=='string'||!/^assets\/ui\/(postcards|stamps)\/[^/]+\.webp$/.test(record.path)||!record.path.startsWith(`assets/ui/${kind}/`))throw new Error(`Invalid ${kind} visual record`);
+  const file=resolve(root,record.path),assets=resolve(root,'assets/ui');
+  if(!file.startsWith(assets+'/')&&!file.startsWith(assets+'\\'))throw new Error(`Visual path escapes assets/ui: ${record.path}`);
+  let info;try{info=await stat(file);}catch(e){if(e.code==='ENOENT')throw new Error(`Declared visual file is missing for ${record.id}: ${record.path}`);throw e;}
+  if(!info.isFile())throw new Error(`Declared visual path is not a file for ${record.id}: ${record.path}`);
+ }
+ await cp(resolve(root,'data/poi-visuals.json'),visualsOut);
+}else await rm(visualsOut,{force:true});
+const {validPack6Art,validNpcDialoguesV2,validWalkStories,validPoiChronicles}=await import('../src/city-stories.mjs');
+async function assertAssetFile(relPath,baseDir,label){
+ const base=resolve(root,baseDir),file=resolve(root,relPath);
+ if(!file.startsWith(base+'/')&&!file.startsWith(base+'\\'))throw new Error(`Asset path escapes ${baseDir} for ${label}: ${relPath}`);
+ let info;try{info=await stat(file);}catch(e){if(e.code==='ENOENT')throw new Error(`Declared asset file is missing for ${label}: ${relPath}`);throw e;}
+ if(!info.isFile())throw new Error(`Declared asset path is not a file for ${label}: ${relPath}`);
+}
+const pack6ArtText=await readOptionalPack2('pack6-art.json'),pack6ArtOut=resolve(out,'data/pack6-art.json');
+if(pack6ArtText!==null){
+ let pack6Art;try{pack6Art=JSON.parse(pack6ArtText);}catch(e){throw new Error(`Invalid data/pack6-art.json: ${e.message}`);}
+ if(!validPack6Art(pack6Art))throw new Error('Invalid data/pack6-art.json structure');
+ await assertAssetFile(pack6Art.welcomeCover.path,'assets/ui','welcomeCover');
+ for(const banner of pack6Art.banners)await assertAssetFile(banner.path,'assets/ui/banners',`banner:${banner.routeId}`);
+ for(const [role,list]of Object.entries(pack6Art.portraitsByRole))for(const item of list)await assertAssetFile(item.path,'assets/ui/portraits',`portrait:${role}:${item.id}`);
+ await cp(resolve(root,'data/pack6-art.json'),pack6ArtOut);
+}else await rm(pack6ArtOut,{force:true});
+const npcV2Text=await readOptionalPack2('npc-dialogues-v2.json'),npcV2Out=resolve(out,'data/npc-dialogues-v2.json');
+if(npcV2Text!==null){
+ let npcV2;try{npcV2=JSON.parse(npcV2Text);}catch(e){throw new Error(`Invalid data/npc-dialogues-v2.json: ${e.message}`);}
+ if(!validNpcDialoguesV2(npcV2))throw new Error('Invalid data/npc-dialogues-v2.json structure');
+ for(const [bucketKey,bucket]of Object.entries(npcV2.byBucket)){
+  for(const entry of bucket.entries){
+   for(const turn of ['greeting','followUp','storyTurn','photoLine']){
+    const clipPath=entry.audio?.[turn]?.audioPath??(turn==='greeting'?entry.audioPath:entry[`${turn}AudioPath`]);
+    if(clipPath)await assertAssetFile(clipPath,'assets/audio/npc',`${bucketKey}:${entry.id}:${turn}`);
+   }
+  }
+ }
+ await cp(resolve(root,'data/npc-dialogues-v2.json'),npcV2Out);
+}else await rm(npcV2Out,{force:true});
+const walkStoriesText=await readOptionalPack2('walk-stories.json'),walkStoriesOut=resolve(out,'data/walk-stories.json');
+if(walkStoriesText!==null){
+ let stories;try{stories=JSON.parse(walkStoriesText);}catch(e){throw new Error(`Invalid data/walk-stories.json: ${e.message}`);}
+ if(!validWalkStories(stories))throw new Error('Invalid data/walk-stories.json structure');
+ for(const route of stories.routes){
+  for(const ep of route.episodes){
+   for(const clip of ep.clips)await assertAssetFile(clip.audioPath,'assets/audio/radio',`${ep.key}:${clip.turnIndex}`);
+  }
+ }
+ await cp(resolve(root,'data/walk-stories.json'),walkStoriesOut);
+}else await rm(walkStoriesOut,{force:true});
+const chroniclesText=await readOptionalPack2('poi-chronicles.json'),chroniclesOut=resolve(out,'data/poi-chronicles.json');
+if(chroniclesText!==null){
+ let chronicles;try{chronicles=JSON.parse(chroniclesText);}catch(e){throw new Error(`Invalid data/poi-chronicles.json: ${e.message}`);}
+ if(!validPoiChronicles(chronicles))throw new Error('Invalid data/poi-chronicles.json structure');
+ await cp(resolve(root,'data/poi-chronicles.json'),chroniclesOut);
+}else await rm(chroniclesOut,{force:true});
 const evidenceData = JSON.parse(await readFile(resolve(out, 'data/building-height-evidence.json'), 'utf8'));
 evidenceData._validated = true;
 await writeFile(resolve(out, 'data/building-height-evidence.json'), JSON.stringify(evidenceData));

@@ -13,7 +13,7 @@ if(lan&&!existsSync(resolve(root,'build-info.json')))throw Error('局域网仅�
 const local=req=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
 const gameRoot=resolve(fileURLToPath(new URL('../',import.meta.url))),isGame=root===gameRoot||root===resolve(gameRoot,'dist');
 const lanControl=isGame?createLanControl({gameRoot}):null,compressionCache=createCompressionCache();
-const types={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.geojson':'application/geo+json; charset=utf-8','.png':'image/png','.svg':'image/svg+xml','.woff2':'font/woff2','.woff':'font/woff','.csv':'text/csv; charset=utf-8','.wav':'audio/wav','.glb':'model/gltf-binary'};
+const types={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.geojson':'application/geo+json; charset=utf-8','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml','.woff2':'font/woff2','.woff':'font/woff','.csv':'text/csv; charset=utf-8','.wav':'audio/wav','.mp3':'audio/mpeg','.ogg':'audio/ogg','.glb':'model/gltf-binary'};
 const compressible=new Set(['.html','.mjs','.js','.css','.json','.geojson','.svg','.csv']);
 const server=http.createServer(async(req,res)=>{
   let requested;try{requested=decodeURIComponent(new URL(req.url,'http://localhost').pathname);}catch{res.writeHead(400).end();return;}
@@ -44,6 +44,25 @@ const server=http.createServer(async(req,res)=>{
   res.setHeader('ETag',etag);
   if(compressible.has(ext)&&stat.size>256)res.setHeader('Vary','Accept-Encoding');
   if(req.headers['if-none-match']===etag){res.writeHead(304).end();return;}
+  if(['.mp3','.ogg','.wav'].includes(ext)){
+    res.setHeader('Accept-Ranges','bytes');
+    const range=req.headers.range;
+    if(range){
+      const match=/^bytes=(\d*)-(\d*)$/.exec(range);let start=0,end=stat.size-1,valid=Boolean(match)&&stat.size>0;
+      if(valid&&match[1]===''){
+        const suffix=Number(match[2]);valid=Number.isSafeInteger(suffix)&&suffix>0;
+        if(valid)start=Math.max(0,stat.size-suffix);
+      }else if(valid){
+        start=Number(match[1]);end=match[2]===''?stat.size-1:Number(match[2]);
+        valid=Number.isSafeInteger(start)&&Number.isSafeInteger(end)&&start>=0&&end>=start&&start<stat.size;
+        if(valid)end=Math.min(end,stat.size-1);
+      }
+      if(!valid){res.writeHead(416,{'Content-Range':`bytes */${stat.size}`}).end();return;}
+      res.setHeader('Content-Range',`bytes ${start}-${end}/${stat.size}`);res.setHeader('Content-Length',end-start+1);res.writeHead(206);
+      if(req.method==='HEAD'){res.end();return;}
+      const stream=createReadStream(path,{start,end});stream.on('error',()=>res.end());res.on('close',()=>stream.destroy());stream.pipe(res);return;
+    }
+  }
   const accept=req.headers['accept-encoding']||'';
   let encoding=null;
   if(compressible.has(ext)&&stat.size>256){
