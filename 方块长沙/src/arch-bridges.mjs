@@ -15,11 +15,16 @@ export function archBridgeLayout(length,c){
   if(field==='pierLegOffsets'?!Array.isArray(value)||value.length!==2||value.some(n=>!Number.isFinite(n)||Math.abs(n)+c.pierLegWidth/2>c.pierWidth/2)||Math.abs(value[0]-value[1])<=c.pierLegWidth:!Number.isFinite(value)||field==='supportRiseLimits'&&value<=0)throw new RangeError('Invalid arch support override');
  }
  if(c.pierLegOffset+c.pierLegWidth/2>c.pierWidth/2||c.pierLegWidth>=2*c.pierLegOffset)throw new RangeError('Invalid arch pier section');
- const end=length-c.endInset,total=c.spans.reduce((a,b)=>a+b,0),scale=(end-c.startInset)/total;
+ if(c.sharedStartEndInset!=null&&(!Number.isFinite(c.sharedStartEndInset)||c.sharedStartEndInset<=c.endInset||c.sharedStartEndInset>length))throw new RangeError('Invalid shared arch support station');
+ const taper=c.sectionTaper;
+ if(taper&&(!Number.isFinite(taper.startFromEnd)||taper.startFromEnd<taper.length||taper.startFromEnd>length||!Number.isFinite(taper.length)||taper.length<=0||!Number.isFinite(taper.scale)||taper.scale<=0||!Number.isFinite(taper.shift)))throw new RangeError('Invalid arch section taper');
+ if(c.transverseCoefficient!=null)catenaryOrdinate(.5,c.transverseCoefficient);
+ const start=c.sharedStartEndInset==null?c.startInset:length-c.sharedStartEndInset;
+ const end=length-c.endInset,total=c.spans.reduce((a,b)=>a+b,0),scale=(end-start)/total;
  if(!(scale>0))throw new RangeError('Invalid arch bridge station range');
- let cursor=c.startInset;
- const supports=[cursor];for(const [i,n] of c.spans.entries()){cursor+=n*scale;supports.push(cursor+(c.stationAdjustments?.[i+1]??0));}
- if(supports.some((s,i)=>!Number.isFinite(s)||i&&s-supports[i-1]<10)||Math.abs(supports.at(-1)-end)>1e-5)throw new RangeError('Invalid arch bridge supports');
+ let cursor=start;
+ const supports=[cursor];for(const [i,n] of c.spans.entries()){cursor+=n*scale;supports.push((i===c.spans.length-1?end:cursor)+(c.stationAdjustments?.[i+1]??0));}
+ if(supports.some((s,i)=>!Number.isFinite(s)||i&&s-supports[i-1]<10)||supports.at(-1)!==end)throw new RangeError('Invalid arch bridge supports');
  const spans=c.spans.map((nominal,i)=>({index:i,nominal,start:supports[i],end:supports[i+1],rise:(supports[i+1]-supports[i])*c.riseRatio}));
  const springDrops=supports.map((_,i)=>Math.min(Math.max(spans[i-1]?.rise??0,spans[i]?.rise??0),c.supportRiseLimits?.[i]??Infinity));
  if(springDrops.some(n=>!Number.isFinite(n)||n<=0))throw new RangeError('Invalid arch spring depth');
@@ -50,7 +55,13 @@ export function createArchBridgeParts(road,entry,c,{groundAt}){
  const layout=archBridgeLayout(road.sourceLength,c),parts=[];
  const deckDepth=roadBridgeSection(road,{role:'carriageway'})?.depth;
  if(!Number.isFinite(deckDepth))throw new RangeError('Invalid arch host deck section');
- const at=(s,offset,y)=>{const p=sourceBridgeStation(road,s);return p?{x:p.x+p.nx*(c.centreOffset+offset),y:y??p.y+ROAD_SECTION_DEFAULTS.surfaceY-deckDepth,z:p.z+p.nz*(c.centreOffset+offset)}:null;};
+ const taper=c.sectionTaper,taperStart=taper?road.sourceLength-taper.startFromEnd:Infinity;
+ const at=(s,offset,y)=>{
+  const p=sourceBridgeStation(road,s);if(!p)return null;
+  const t=taper?clamp((s-taperStart)/taper.length,0,1):0;
+  const lateral=c.centreOffset+offset+(taper?t*(taper.shift+offset*(taper.scale-1)):0);
+  return{x:p.x+p.nx*lateral,y:y??p.y+ROAD_SECTION_DEFAULTS.surfaceY-deckDepth,z:p.z+p.nz*lateral};
+ };
  const owns=p=>p&&p.x>=entry.originX&&p.x<entry.originX+entry.terrain.size&&p.z>=entry.originZ&&p.z<entry.originZ+entry.terrain.size;
  const add=(id,kind,rows,depth,metadata={})=>{parts.push({id:c.id+':'+id,kind,geometry:ribbon(rows,entry,depth),...metadata});};
  const strip=(id,kind,ss,offset,width,depth,height,metadata)=>{
@@ -65,7 +76,8 @@ export function createArchBridgeParts(road,entry,c,{groundAt}){
   flush();
  };
  for(const span of layout.spans){
-  const length=span.end-span.start,n=Math.ceil(length/c.sampleMetres),ss=Array.from({length:n+1},(_,i)=>span.start+length*i/n);
+   const length=span.end-span.start,n=Math.ceil(length/c.sampleMetres),ss=Array.from({length:n+1},(_,i)=>i===n?span.end:span.start+length*i/n);
+   if(taper)for(const s of [taperStart,taperStart+taper.length])if(s>span.start&&s<span.end&&!ss.some(n=>Math.abs(n-s)<1e-6))ss.splice(ss.findIndex(n=>n>s),0,s);
   const leftRise=layout.springDrops[span.index],rightRise=layout.springDrops[span.index+1];
    const ribY=s=>{const p=sourceBridgeStation(road,s),t=(s-span.start)/length;return p?p.y+ROAD_SECTION_DEFAULTS.surfaceY-deckDepth-c.crownDrop-(leftRise+(rightRise-leftRise)*t)*(1-catenaryOrdinate(t,c.coefficient)):NaN;};
   for(const [r,offset] of c.ribOffsets.entries()){
@@ -93,7 +105,7 @@ export function createArchBridgeParts(road,entry,c,{groundAt}){
    let rows=[],run=0;const flush=()=>{if(rows.length>1)add('span-'+span.index+':vault-'+r+'-'+k+'-'+run++,'arch-vault',rows,.16,{span:span.index});rows=[];};
    for(let j=1;j<ss.length;j++){
     if(!owns(at((ss[j-1]+ss[j])/2,offset))){flush();continue;}
-    const pair=[ss[j-1],ss[j]].map(s=>[u,v].map(t=>at(s,a+(b-a)*t,ribY(s)+.24*catenaryOrdinate(t,c.coefficient))));
+     const pair=[ss[j-1],ss[j]].map(s=>[u,v].map(t=>at(s,a+(b-a)*t,ribY(s)+.24*catenaryOrdinate(t,c.transverseCoefficient??c.coefficient))));
     if(pair.flat().some(p=>!p))throw new RangeError('Missing buffered transverse vault');
     if(!rows.length)rows.push(pair[0]);rows.push(pair[1]);
    }flush();
@@ -106,6 +118,7 @@ export function createArchBridgeParts(road,entry,c,{groundAt}){
   }
  }
  for(const [i,s] of layout.supports.entries()){
+   if(i===0&&c.sharedStartEndInset!=null)continue; // existing bent owns both spring lines
   const p=at(s,0);if(!owns(p))continue;
   const rise=layout.springDrops[i],top=p.y-c.crownDrop-rise;
   // Open twin-leg bent, not a solid wall across a mapped lower promenade.
@@ -128,7 +141,7 @@ export function assembleArchBridges(entry,configurations,{groundAt,material}){
   const road=entry.roads.find(r=>String(r.id)===c.hostRoad&&r.bridge);if(!road)continue;
   const {parts,layout}=createArchBridgeParts(road,entry,c,{groundAt});
   for(const p of parts){const mesh=new THREE.Mesh(p.geometry,material);mesh.name=p.id;mesh.castShadow=mesh.receiveShadow=true;walkSolid(mesh,{id:p.id,kind:p.kind,mode:'profiled-solid'});entry.group.add(mesh);}
-  evidence.push({id:c.id,role:'source-arch-bridge',sourceKey:'way/'+c.hostRoad,source:c.source,estimated:true,independentMeasurement:false,basis:c.basis,scope:c.scope,spanCount:layout.spans.length,spanScale:layout.scale,supportStations:layout.supports,springDrops:layout.springDrops,clearanceAdaptation:{stationAdjustments:c.stationAdjustments,supportRiseLimits:c.supportRiseLimits,pierLegOffsets:c.pierLegOffsets},parts:parts.length,piers:parts.filter(p=>p.kind==='bridge-pier').map(({id,station,top,bottom})=>({id,station,top,bottom}))});
+  evidence.push({id:c.id,role:'source-arch-bridge',sourceKey:'way/'+c.hostRoad,source:c.source,estimated:true,independentMeasurement:false,basis:c.basis,scope:c.scope,spanCount:layout.spans.length,spanScale:layout.scale,supportStations:layout.supports,springDrops:layout.springDrops,clearanceAdaptation:{stationAdjustments:c.stationAdjustments,supportRiseLimits:c.supportRiseLimits,pierLegOffsets:c.pierLegOffsets,sectionTaper:c.sectionTaper,basis:c.clearanceBasis},parts:parts.length,piers:parts.filter(p=>p.kind==='bridge-pier').map(({id,station,top,bottom})=>({id,station,top,bottom}))});
  }
  entry.surfaceEvidence??=[];entry.surfaceEvidence.push(...evidence);return evidence;
 }
