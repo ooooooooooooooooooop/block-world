@@ -24,6 +24,8 @@ import {waterHeightAt,applyWaterSurface,waterShoreGeometry} from './water-bodies
 import {createPeopleBatch} from './people-batch.mjs';
 import {partitionRenderGeometry} from './render-batches.mjs';
 import {createCityLighting} from './city-lighting.mjs';
+import {createCityClouds} from './city-clouds.mjs';
+import {createStreetscapeKit} from './streetscape-details.mjs';
 import {createCityMaterialLibrary,configureCityColourOutput,cityColourEvidence} from './city-materials.mjs';
 import {createEnvironmentKit,validateEnvironmentCatalog,resolveEnvironmentObject} from './environment-objects.mjs';
 import {streetFurnitureSite} from './street-furniture-sites.mjs';
@@ -359,8 +361,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const bounds = manifest.bounds ?? null;
   const maxCache = clamp(Number(manifest.cacheLimit) || 36, 9, 64);
   const QUALITY_PRESETS = {
-    low: { maxDpr: 1, shadows: false, shadowMapSize: 1024, shadowIntervalMs: Infinity, fogNear: 450, fogFar: 1600, cameraFar: 2600 },
-    medium: { maxDpr: 1.25, shadows: true, shadowMapSize: 1024, shadowIntervalMs: 80, fogNear: 600, fogFar: 2100, cameraFar: 4200 },
+    low: { maxDpr: 1, shadows: false, shadowMapSize: 1024, shadowIntervalMs: Infinity, fogNear: 450, fogFar: 1600, cameraFar: 6000 },
+    medium: { maxDpr: 1.25, shadows: true, shadowMapSize: 1024, shadowIntervalMs: 80, fogNear: 600, fogFar: 2100, cameraFar: 6000 },
     high: { maxDpr: 1.5, shadows: true, shadowMapSize: 2048, shadowIntervalMs: 0, fogNear: 700, fogFar: 2600, cameraFar: 6000 },
   };
   let qualityMode = 'medium';
@@ -393,6 +395,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const archStructureMaterial=ARCH_BRIDGES.length?colorMaterial(0xa2a398,{colourSource:{state:'reference-estimate',source:ARCH_BRIDGES[0].source}}):null;
   if(archStructureMaterial)archStructureMaterial.userData.worldShared=true;
   const lighting=createCityLighting(scene,sun,{renderer,materials});
+  const cityClouds=createCityClouds(scene);
   const surfaces=createPixelPalette({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy())});
   const [sourceModelKit]=await Promise.all([
     createSourceModelKit({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy())}),
@@ -415,6 +418,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     return colorMaterial(color,{...(texture?{map:surfaces.texture(texture)}:{}),...(role==='light'?{emissive:0xffdf9d,emissiveIntensity:.15}:{})});
   }});
   const streetLighting=createEnvironmentLighting(worldRoot,{capacity:4});
+  const streetscapeKit=createStreetscapeKit({surfaces,createMaterial:materials.create});
   const surfaceMaterials=new Map();
   function surfaceMaterial(profile){const key=profile.texture+':'+(profile.color??0xffffff);if(!surfaceMaterials.has(key)){const material=colorMaterial(profile.color??0xffffff,{map:surfaces.texture(profile.texture)});material.userData.worldShared=true;surfaceMaterials.set(key,material);}return surfaceMaterials.get(key);}
   const wuyiKit=createWuyiKit({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy()),surfaces,createMaterial:materials.create,environmentSource});
@@ -800,6 +804,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     entry.visibleSurfaceOwnership=resolveVisibleSurfaces(entry.group);
     entry.cameraOccluders=snapshotCameraOccluders(entry.group);
     const groups=[];entry.group.traverse(o=>{if(o.isGroup)groups.push(o);});for(const group of groups){const materials=new Set(group.children.filter(o=>o.isMesh&&!o.isInstancedMesh).map(o=>o.material));for(const material of materials)mergeStaticMeshes(group,material);}
+    entry.streetscape=streetscapeKit.buildChunkDetails(entry,{heightAt:(x,z)=>sampleTerrain(entry,x,z),buildingsAt:(x,z,y)=>buildingAt(entry,x,z,y,ACTOR_BODY)||buildingsAt(x,z,y),waterAt});
   }
 
   function registerSceneSources(entry){
@@ -1301,7 +1306,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     const fx = vx || Math.sin(player.yaw), fz = vz || -Math.cos(player.yaw);
     requestNeighborhood(fx, fz);
     const current = findEntry(player.x, player.z); if (current) current.lastUsed = performance.now();
-    rebaseIfNeeded(); updateNpcs(dt); updateCamera(dt); evictChunks(); notifyState();
+    rebaseIfNeeded(); updateNpcs(dt); updateCamera(dt); cityClouds.update(dt,player.x,player.z,renderOriginX,renderOriginZ); evictChunks(); notifyState();
     if (performance.now() - lastNpcRefresh > 1200) {
       lastNpcRefresh = performance.now();
       for (let i = npcs.length - 1; i >= 0; i--) if (Math.hypot(npcs[i].root.position.x - player.x, npcs[i].root.position.z - player.z) > 300) {
@@ -1366,7 +1371,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   function setTime(mode) {
     if (!['day', 'sunset', 'night'].includes(mode)) return;
     timeMode = mode;
-    lighting.setTime(mode);wuyiKit.setTime(mode);environmentKit.setTime(mode);streetLighting.setTime(mode);cityBuildingKit?.setTime?.(mode);
+    lighting.setTime(mode);cityClouds.setTime(mode);streetscapeKit.setTime(mode);wuyiKit.setTime(mode);environmentKit.setTime(mode);streetLighting.setTime(mode);cityBuildingKit?.setTime?.(mode);
     shadowDirty = true;
     notifyState(true);
   }
@@ -1525,7 +1530,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if (routeLine) { worldRoot.remove(routeLine); disposeTree(routeLine); routeLine = null; }
     worldRoot.remove(playerMade.root); disposeTree(playerMade.root);
     for (const material of [groundMat, roadMat, bridgeMat, waterMat, shoreMat, waterCutMat]) material.dispose();
-    environmentKit.dispose();streetLighting.dispose();coverArray.dispose();
+    environmentKit.dispose();streetLighting.dispose();streetscapeKit.dispose();cityClouds.dispose();coverArray.dispose();
     for (const material of surfaceMaterials.values())material.dispose();
     worldRoot.remove(peopleBatch.root);peopleBatch.dispose();cityBuildingKit.dispose();heritageKit.dispose();sourceModelKit.dispose();wuyiKit.dispose();surfaces.dispose();materials.dispose();lighting.dispose();renderer.dispose();
   }
