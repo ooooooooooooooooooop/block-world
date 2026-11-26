@@ -166,15 +166,21 @@ export function roadBridgeSection(road,band){
 // exact visible patch also supplies support. Mid-segment crossings stay apart.
 const endpointSurfaces=new WeakMap();
 export function roadJointPatches(roads,entry,sampleGround){
- const nodes=new Map(),patches=[];
- for(const road of roads)endpointSurfaces.set(road,[]);
- for(const road of roads){
-  if(!walking.test(road.kind??'')||road.walkable===false)continue;
-  const band=road.crossSection?.bands.find(b=>b.role==='walkway');if(!band)continue;
+  const nodes=new Map(),patches=[];
+  // A fitted at-grade approach can leave terrain at its real abutment. Its
+  // carriageway needs the same finite-width native joint as a footbridge;
+  // proximity alone must never make a vehicle-road crossing into a landing.
+  const approachNodes=new Set(roads.filter(r=>r.elevationClaim?.method==='native-joined-controlled-deck-approach')
+    .flatMap(r=>[r.nativeNodeIds?.[0],r.nativeNodeIds?.at(-1)]).filter(id=>id!=null));
+  for(const road of roads)endpointSurfaces.set(road,[]);
+  for(const road of roads){
+   const pedestrian=walking.test(road.kind??'');
+   if(road.walkable===false||!pedestrian&&!road.nativeNodeIds?.some(id=>approachNodes.has(id)))continue;
+   const band=road.crossSection?.bands.find(b=>b.role===(pedestrian?'walkway':'carriageway'));if(!band)continue;
   const rows=bandVertices(road,band,entry);
   const identities=road.nativeNodeIds;
   if(identities&&identities.length!==road.points.length)throw new RangeError('Road native identities differ from ribbon points: '+road.id);
-  const joints=identities?identities.flatMap((id,i)=>id==null?[]:[i]):[0,road.points.length-1];
+   const joints=identities?identities.flatMap((id,i)=>id==null||!pedestrian&&!approachNodes.has(id)?[]:[i]):[0,road.points.length-1];
   for(const i of joints){
    const p=road.points[i],nativeNodeId=identities?.[i]??null,key=nativeNodeId==null?'legacy:'+p.x.toFixed(2)+','+p.z.toFixed(2):'native:'+nativeNodeId,edge=rows[i].map(q=>({...q,y:road.groundConforming?sampleGround(entry,q.x,q.z)+band.y:q.y})),y=road.groundConforming?sampleGround(entry,p.x,p.z)+band.y:p.y+band.y,collar=[...edge];
    // A join has body width, not just a centre point or a zero-area butt line.

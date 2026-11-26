@@ -283,6 +283,53 @@ class BridgeProfilesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Invalid source-backed'):declared_deck_assemblies(roads,p,[{**binding,'evidence':[]}])
         with self.assertRaisesRegex(ValueError,'Unvalidated bridge clearance model'):declared_deck_assemblies(roads,p,[{**binding,'clearanceModel':'bounded-local'}])
 
+    def test_controlled_native_approaches_release_only_deck_ends_and_repair_lower_clearance(self):
+        host=road(1,[(1,0,0),(2,160,0)],True,2,kind='primary')
+        member=road(2,[(3,160,6),(4,0,6)],True,2,kind='primary')
+        host['tags']['name']=member['tags']['name']='Shared bridge'
+        approaches=[road(3,[(5,-80,0),(6,-40,0),(1,0,0)]),road(4,[(4,0,6),(7,-40,6),(8,-80,6)])]
+        banks=[road(5,[(2,160,0),(9,180,0)]),road(6,[(3,160,6),(10,180,6)])]
+        under=road(7,[(11,8,-20),(12,8,20)],kind='residential',width=5)
+        independent=road(8,[(13,0,1000),(14,160,1000)],True,1)
+        binding={'id':'approach-deck','host':1,'members':[2],'memberKind':'parallel-carriageway','side':'right',
+                 'maxDistanceMetres':8,'minimumOverlapMetres':80,'ownerEndMarginMetres':12,
+                 'evidence':['https://example.org/bridge'],
+                 'heightControls':[{'ground':[80,-8],'deck':[80,0],'minimumRiseMetres':6,'maximumRiseMetres':8,
+                                    'basis':'Estimated fixture deck range, not survey'}]}
+        roads=[host,member,*approaches,*banks,under,independent]
+        compile=lambda b:compile_bridge_profiles(roads,lambda x,z:10,lambda x,z:(x,z),OPTIONS,[b])
+        before,old_nodes,old_evidence=compile(binding)
+        self.assertTrue(any(not c['passed'] for c in old_evidence['constraints'] if c['lower']==7))
+        p,n,e=compile({**binding,'approachWays':[3,4],'clearanceLowerWays':[7]})
+        self.assertTrue(e['deckLinks']['applied'][-1]['clearanceRepairSamples'])
+        self.assertTrue(all(c['passed'] for c in e['constraints']))
+        self.assertGreater(n[1],10);self.assertGreater(n[4],10)
+        self.assertEqual(n.get(5,10),10);self.assertEqual(n.get(8,10),10)
+        self.assertEqual([n[2],n[3]],[10,10])
+        self.assertEqual(p[8],before[8]);self.assertEqual(n[13],old_nodes[13])
+        section=[resolved_height(host,p[1],s,n) for s in range(0,81,2)]
+        self.assertTrue(all(b>=a-1e-5 for a,b in zip(section,section[1:])),
+                        'The reference must follow the solved abutment, not descend to its obsolete DEM height')
+        for k in (1,2,3,4):
+            r=next(r for r in roads if r['id']==k)
+            for s,node in zip(p[k]['cumulative'],r['sourceNodes']):
+                self.assertAlmostEqual(resolved_height(r,p[k],s,n),n.get(node[0],10),places=5)
+            knots=p[k].get('networkCorrection',[])
+            for a,b in zip(knots,knots[1:]):
+                self.assertLessEqual(abs(resolved_height(r,p[k],a[0],n)-resolved_height(r,p[k],b[0],n)),
+                                     max(OPTIONS['maximumAddedGrade']*(b[0]-a[0]),
+                                         abs(resolved_height(r,before[k],a[0],old_nodes)-resolved_height(r,before[k],b[0],old_nodes)))+1e-5)
+        # A nearby road with another native ID cannot release an abutment.
+        with self.assertRaisesRegex(ValueError,'native deck endpoint'):
+            compile({**binding,'approachWays':[7]})
+        # An impossible clearance rolls back approach nodes as well as knots.
+        _,failed_nodes,failed=compile({**binding,'approachWays':[3,4],'clearanceLowerWays':[7],
+                                      'heightControls':[{'ground':[80,-8],'deck':[80,0],
+                                          'minimumRiseMetres':20,'maximumRiseMetres':21,'basis':'Infeasible fixture'}]})
+        self.assertTrue(failed['deckLinks']['rejected'])
+        self.assertNotIn(6,failed_nodes)
+        self.assertEqual(failed_nodes[1],10)
+
     def test_unbound_stair_anchor_remains_fixed_until_the_whole_route_is_checked(self):
         spans=[road(1,[(1,0,0),(2,80,0)],True,1),road(2,[(2,80,0),(3,160,0)],True,1)]
         banks=[road(3,[(1,0,0),(4,-10,0)]),road(4,[(3,160,0),(5,170,0)])]

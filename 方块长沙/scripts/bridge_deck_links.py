@@ -145,9 +145,25 @@ def declared_deck_assemblies(roads, profiles, declarations, sample_metres=3, hei
                 raise ValueError('Bridge height control is outside its shared section: '+str(ident))
             height_controls.append({'station':station,'minimumY':floor+low,'maximumY':floor+high,
                                     'groundReference':{'point':ground,'y':floor},'basis':control['basis']})
+        approaches=declaration.get('approachWays',[])
+        clearance_lowers=declaration.get('clearanceLowerWays',[])
+        deck_nodes={n[0] for k in [host_id,*members] for n in roads[k]['sourceNodes']}
+        if (not isinstance(approaches,list) or len(set(approaches))!=len(approaches) or
+            not isinstance(clearance_lowers,list) or len(set(clearance_lowers))!=len(clearance_lowers) or
+            (approaches or clearance_lowers) and not height_controls):
+            raise ValueError('Approach fit requires controlled deck evidence: '+str(ident))
+        for k in approaches:
+            r=roads.get(k)
+            if (r is None or r['bridge'] or r['tags'].get('tunnel') not in {None,'','no'} or
+                sum(n[0] in deck_nodes for n in (r['sourceNodes'][0],r['sourceNodes'][-1]))!=1 or
+                any(n[0] in deck_nodes for n in r['sourceNodes'][1:-1])):
+                raise ValueError('Approach must join one native deck endpoint: '+str(ident))
+        if any(k not in roads or k in [host_id,*members,*approaches] for k in clearance_lowers):
+            raise ValueError('Invalid controlled lower road: '+str(ident))
         out.append({'connector':members[0],'parent':members[0],'host':host_id,
                     'nativeJoin':None,'nativeTerminal':None,'ties':ties,'members':spans,
                     'nodeTies':node_ties,'verticalOffset':offset,'heightControls':height_controls,
+                    'approachWays':approaches,'clearanceLowerWays':clearance_lowers,
                     'sourceBinding':{'id':ident,'memberKind':member_kind,'verticalOffsetMetres':offset,
                                      'verticalOffsetRole':declaration.get('verticalOffsetRole'), 'evidence':sources,'estimated':True,
                                      'basis':declaration.get('basis','source-backed side path ownership')}})

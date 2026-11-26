@@ -18,7 +18,8 @@ from stair_profiles import fit_area_stair_approaches
 
 def deck_dependencies(roads, constraints, assemblies):
     """Shared structural nodes and crossings can transmit a deck change."""
-    structural={k for k,r in roads.items() if r['bridge'] or r['tags'].get('tunnel') not in {None,'','no'}}
+    approaches={k for a in assemblies for k in a.get('approachWays',[])}
+    structural={k for k,r in roads.items() if r['bridge'] or r['tags'].get('tunnel') not in {None,'','no'}}|approaches
     incidence=defaultdict(list);neighbours=defaultdict(set)
     for k in structural:
         for n,*_ in roads[k]['sourceNodes']:incidence[n].append(k)
@@ -26,7 +27,7 @@ def deck_dependencies(roads, constraints, assemblies):
         a,b=c['upper'],c['lower']
         if b in structural:
             neighbours[a].add(b);neighbours[b].add(a)
-    pending=list({a['host'] for a in assemblies}|{m['road'] for a in assemblies for m in a['members']})
+    pending=list({a['host'] for a in assemblies}|{m['road'] for a in assemblies for m in a['members']}|approaches)
     seen=set();seen_nodes=set()
     while pending:
         k=pending.pop()
@@ -203,7 +204,7 @@ def compile_bridge_profiles(roads, height_at, to_world, options, deck_bindings=(
         extra=fit(controlled,editable)
         for status in ('applied','rejected'):deck_links[status].extend(extra[status])
         for key in ('solver','lateralTolerance','maximumAddedGrade','longitudinalRule'):deck_links[key]=extra[key]
-        deck_links['changedNativeNodes']=sum(abs(y-before_deck_nodes[n])>1e-7 for n,y in node_heights.items())
+        deck_links['changedNativeNodes']=sum(n not in before_deck_nodes or abs(y-before_deck_nodes[n])>1e-7 for n,y in node_heights.items())
         deck_links['heightControlledWays']=['way/'+str(k) for k in sorted(editable)]
     stair_approaches=fit_area_stair_approaches(unique,profiles,node_heights,clearance_ok)
     for c in constraints:

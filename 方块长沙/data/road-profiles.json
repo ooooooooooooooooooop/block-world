@@ -34,8 +34,10 @@
       "maxDistanceMetres": 12,
       "minimumOverlapMetres": 800,
       "ownerEndMarginMetres": 65,
-      "basis": "The two named source ways carry opposite traffic on one deck in the completion aerial photographs. The shared run excludes the independently mapped approaches.",
-      "evidence": ["https://www.icswb.com/h/151/20250430/924369.html", "https://www.hnjtsjy.com/2023/qlgc_0805/277.html"],
+      "approachWays": [1531600970, 52072605],
+      "clearanceLowerWays": [1198442727, 1030960408],
+      "basis": "The two named source ways carry opposite traffic on one deck in the completion aerial photographs. The shared run excludes the independently mapped approaches. West Fenglin approaches share native OSM nodes 317110875 and 663708508 with the deck; their outer endpoints retain the DEM baseline. All adjusted elevations and clearance/grade bounds are reconstruction estimates, not surveyed heights.",
+      "evidence": ["https://www.icswb.com/h/151/20250430/924369.html", "https://www.hnjtsjy.com/2023/qlgc_0805/277.html", "https://www.openstreetmap.org/way/1531600970", "https://www.openstreetmap.org/way/52072605"],
       "heightControls": [
         {
           "ground": [-4260, 108],

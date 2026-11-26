@@ -10,7 +10,8 @@ def resolve_deck_assemblies(roads, profiles, node_heights, constraints, assembli
     from scipy.optimize import linprog
     from scipy.sparse import coo_matrix
     structural=lambda r:r['bridge'] or r['tags'].get('tunnel') not in {None,'','no'}
-    members={k:r for k,r in roads.items() if structural(r)}
+    approaches={k for a in assemblies for k in a.get('approachWays',[])}
+    members={k:r for k,r in roads.items() if structural(r) or k in approaches}
     stations={k:{round(s,7) for s in profiles[k]['cumulative']}
               | {round(s,7) for s,_ in profiles[k].get('networkCorrection',[])} for k in members}
     for c in constraints:
@@ -45,8 +46,10 @@ def resolve_deck_assemblies(roads, profiles, node_heights, constraints, assembli
         assembly['ties']=ties
     # Only declared bridge members may release a stair top; other native
     # anchors keep their previous behavior until their whole route is checked.
-    anchors={n[0] for r in roads.values() if not structural(r) for n in r['sourceNodes']
-             if r['tags'].get('highway')!='steps' or n[0] not in stair_top_nodes}
+    anchors={n[0] for k,r in roads.items() if not structural(r) and k not in approaches for n in r['sourceNodes']
+              if r['tags'].get('highway')!='steps' or n[0] not in stair_top_nodes}
+    deck_nodes={n[0] for k,r in members.items() if k not in approaches for n in r['sourceNodes']}
+    anchors.update(n[0] for k in approaches for n in (roads[k]['sourceNodes'][0],roads[k]['sourceNodes'][-1]) if n[0] not in deck_nodes)
     keys={};indices={};native={};adj=[];fixed=set();base=[]
     for k,r in members.items():
         source={round(s,7):n[0] for s,n in zip(profiles[k]['cumulative'],r['sourceNodes'])}
@@ -102,7 +105,9 @@ def resolve_deck_assemblies(roads, profiles, node_heights, constraints, assembli
             elif before_knots[k] is None:profiles[k].pop('networkCorrection',None)
             else:profiles[k]['networkCorrection']=before_knots[k]
         node_heights.clear();node_heights.update(before_nodes)
-        for nid,i in native.items():node_heights[nid]=before_nodes[nid]+float(values[i])
+        for nid,i in native.items():
+            if nid in before_nodes or abs(values[i])>1e-7:
+                node_heights[nid]=before_nodes.get(nid,base[i])+float(values[i])
     for assembly in assemblies:
         old_rows=len(limits);old_nnz=len(vv)
         offset=assembly.get('verticalOffset',0)
@@ -112,6 +117,16 @@ def resolve_deck_assemblies(roads, profiles, node_heights, constraints, assembli
             row({i:1,j:-1},-base[i]+base[j]+offset);row({j:1,i:-1},-base[j]+base[i]-offset)
         controls=assembly.get('heightControls',[]);trial=preferred.copy()
         host=assembly['host']
+        lower_ways=set(assembly.get('clearanceLowerWays',[]))
+        owners={host,*(m['road'] for m in assembly['members'])}
+        repair=[c for c in constraints if c['upper'] in owners and c['lower'] in lower_ways]
+        if lower_ways-{c['lower'] for c in repair}:
+            raise ValueError('Controlled lower road has no source crossing')
+        for c in repair:
+            hi=indices[c['upper'],round(c['station'],7)];terms={hi:-1}
+            if c['lower'] in members:
+                lo=indices[c['lower'],round(c['lowerStation'],7)];terms[lo]=terms.get(lo,0)+1
+            row(terms,c['adoptedDeckY']-c['requiredDeckY'])
         for control in controls:
             i=indices[host,round(control['station'],7)]
             row({i:1},control['maximumY']-base[i]);row({i:-1},base[i]-control['minimumY'])
@@ -128,6 +143,16 @@ def resolve_deck_assemblies(roads, profiles, node_heights, constraints, assembli
                 for s in stations[k]:
                     i=indices[k,s];at=s if k==host else owner_line.project(line.interpolate(s))
                     trial[i]=float(np.interp(at,distances,heights))-base[i]
+                    if approaches.intersection(assembly.get('approachWays',[])):
+                        # A released abutment is an unknown in the reference
+                        # section too. Referencing its old DEM height otherwise
+                        # creates a descent immediately after the raised bank.
+                        for endpoint,weight in (
+                            (0,max(0,1-at/distances[1])),
+                            (length,max(0,(at-distances[-2])/(length-distances[-2])))):
+                            if weight<=0:continue
+                            j=indices[host,endpoint]
+                            rr.extend([2*i,2*i+1]);cc.extend([j,j]);vv.extend([-weight,weight])
         for i,target in trial.items():
             limits[2*i]=target;limits[2*i+1]=-target
         result=linprog(objective,A_ub=coo_matrix((vv,(rr,cc)),shape=(len(limits),2*count)).tocsr(),
@@ -144,6 +169,9 @@ def resolve_deck_assemblies(roads, profiles, node_heights, constraints, assembli
                   'solverStatus':int(result.status),'estimated':True}
         if assembly.get('sourceBinding'):evidence['sourceBinding']=assembly['sourceBinding']
         if controls:evidence['heightControls']=controls
+        if assembly.get('approachWays'):
+            evidence['approachWays']=['way/'+str(k) for k in assembly['approachWays']]
+            evidence['clearanceRepairSamples']=len(repair)
         if reason is None:solution=candidate;preferred=trial;accepted.append(evidence)
         else:
             del limits[old_rows:];del rr[old_nnz:];del cc[old_nnz:];del vv[old_nnz:]

@@ -1125,6 +1125,7 @@ def main():
     structural_roads={r['id']:r for r in all_roads}
     deck_bindings=resolve_declared_deck_offsets(ROAD_PROFILES.get('deckBindings',[]),structural_roads,ROAD_PROFILES['section'])
     road_profiles, bridge_node_heights, bridge_evidence = compile_bridge_profiles(all_roads, shared_ground, to_world, ROAD_PROFILES['bridge'], deck_bindings)
+    controlled_approaches={int(key.split('/')[1]) for a in bridge_evidence['deckLinks']['applied'] for key in a.get('approachWays',[])}
     save_json(DATA / 'bridge-elevations.json', bridge_evidence)
 
     # Real OSM node IDs only. Do not connect spatially close but differently identified ends.
@@ -1303,6 +1304,10 @@ def main():
                             chunk_roads[-1]['elevationClaim'] = {'method': bridge_evidence['method'], 'estimated': True, 'baselineArch': ROAD_PROFILES['bridge']['archEstimate'], 'adoptedArch': road_profiles[road['id']]['arch'], 'evidence': 'data/bridge-elevations.json'}
                             if road_profiles[road['id']].get('networkCorrection'):
                                 chunk_roads[-1]['elevationClaim']['networkCorrection'] = bridge_evidence['network']['method']
+                        elif road['id'] in controlled_approaches:
+                            chunk_roads[-1]['elevationClaim'] = {'method':'native-joined-controlled-deck-approach',
+                                'estimated':True,'basis':'DEM baseline with bounded shared-node approach fit; not surveyed',
+                                'evidence':'data/bridge-elevations.json'}
             chunk_buildings = []
             for _, building in tree_rows(building_tree, buildings, cell):
                 for polygon in extract_polygons(building['geometry'].intersection(cell)):
