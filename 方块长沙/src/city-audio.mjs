@@ -11,16 +11,180 @@ function noiseBuffer(context){
   const seam=Math.round(context.sampleRate*.08);for(let i=0;i<seam;i++){const t=i/(seam-1);out[out.length-seam+i]=out[out.length-seam+i]*(1-t)+out[0]*t;}
  }return buffer;
 }
-export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55}={}){
+const unit=value=>Number.isFinite(value)?Math.max(0,Math.min(1,value)):0;
+const ECOLOGY={
+ day:{kind:'bird',interval:[8,18],duration:[.25,.45],pulses:[2,3],pitch:[1500,2500],peak:.018},
+ sunset:{kind:'bird',interval:[12,24],duration:[.20,.35],pulses:[1,2],pitch:[1500,2500],peak:.014},
+ night:{kind:'insect',interval:[10,22],duration:[.4,.7],pulses:[3,5],pitch:[2000,2800],peak:.010},
+};
+function disconnect(node){try{node?.disconnect();}catch{/* A partially connected node may already be detached. */}}
+function stop(node){try{node?.stop();}catch{/* Creation can fail before start. */}disconnect(node);}
+function resetParam(param,value){param.cancelScheduledValues(0);param.value=value;}
+
+export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,soundscape=true}={}){
  const output=context.createGain(),duckGain=context.createGain();output.gain.value=0;duckGain.gain.value=1;output.connect(duckGain).connect(context.destination);let buffer=noiseBuffer(context);const voices=[];let disposed=false;
  for(const [kind,p]of Object.entries(layers)){const source=context.createBufferSource(),filter=context.createBiquadFilter(),highpass=context.createBiquadFilter(),gain=context.createGain();source.buffer=buffer;source.loop=true;filter.type=p.type;filter.frequency.value=p.frequency;filter.Q.value=p.Q;highpass.type='highpass';highpass.frequency.value=35;gain.gain.value=0;source.connect(filter).connect(highpass).connect(gain).connect(output);source.start(0,voices.length*2.71);voices.push({kind,source,filter,highpass,gain,maximum:p.gain,target:0});}
+ const supported=soundscape!==false&&soundscape?.enabled!==false&&typeof context.createOscillator==='function';
+ const enabled={
+  water:supported&&soundscape?.water!==false,
+  wind:supported&&soundscape?.wind!==false,
+  ecology:supported&&soundscape?.ecology!==false,
+  activity:supported&&soundscape?.activity!==false,
+ };
+ let water=voices.find(v=>v.kind==='water'),foliage=voices.find(v=>v.kind==='foliage');
+ const baseNodes=2+voices.length*4;
+ let crowd=null,lfo=null,modulations=[],running=null,greenEntered=false,period=null,deadline=null,event=null;
+ let seed=314159,peakNodes=baseNodes,played=0;
+ function random(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;}
+ function between([a,b]){return a+(b-a)*random();}
+ function countNodes(){
+  return disposed?0:baseNodes+(crowd?3:0)+(lfo?1:0)+modulations.reduce((n,m)=>n+m.depths.length+1,0)+(event?2:0);
+ }
+ function recordPeak(){peakNodes=Math.max(peakNodes,countNodes());}
+ if(enabled.activity){
+  let source,filter,gain;
+  try{
+   source=context.createBufferSource();filter=context.createBiquadFilter();gain=context.createGain();
+   source.buffer=buffer;source.loop=true;
+   filter.type='bandpass';filter.frequency.value=550;filter.Q.value=.45;gain.gain.value=0;
+   source.connect(filter).connect(gain).connect(output);
+   source.start(0,13.55);
+   crowd={source,filter,gain,kind:'crowd',maximum:.045,target:0};
+   recordPeak();
+  }catch{stop(source);disconnect(filter);disconnect(gain);enabled.activity=false;}
+ }
+ function detachModulation({voice,multiplier,depths,rewired},oscillator){
+  for(const depth of depths){
+   try{oscillator.disconnect(depth);}catch{/* Connection may have failed during setup. */}
+   disconnect(depth);
+  }
+  disconnect(multiplier);
+  if(rewired){disconnect(voice.gain);voice.gain.connect(output);}
+ }
+ function attachModulation(oscillator,kind,voice,base,depth,frequencyDepth=0){
+  if(!enabled[kind]||!voice)return;
+  const modulation={voice,multiplier:null,depths:[],rewired:false};
+  function route(param,amount){
+   const gain=context.createGain();modulation.depths.push(gain);
+   gain.gain.value=amount;oscillator.connect(gain).connect(param);
+  }
+  try{
+   const multiplier=modulation.multiplier=context.createGain();
+   multiplier.gain.value=base;
+   route(multiplier.gain,depth);
+   if(frequencyDepth)route(voice.filter.frequency,frequencyDepth);
+   multiplier.connect(output);
+   voice.gain.disconnect();modulation.rewired=true;voice.gain.connect(multiplier);
+   modulations.push(modulation);
+  }catch{detachModulation(modulation,oscillator);enabled[kind]=false;}
+ }
+ function stopModulation(){
+  if(!lfo)return;
+  for(const modulation of modulations)detachModulation(modulation,lfo);
+  modulations=[];stop(lfo);lfo=null;
+ }
+ function startModulation(){
+  if(!(enabled.water&&water)&&!(enabled.wind&&foliage))return;
+  try{
+   lfo=context.createOscillator();lfo.type='sine';lfo.frequency.value=.18;lfo.start();
+  }catch{stop(lfo);lfo=null;enabled.water=false;enabled.wind=false;return;}
+  attachModulation(lfo,'water',water,.86,.14,110);
+  attachModulation(lfo,'wind',foliage,.92,.08);
+  if(!modulations.length)stopModulation();
+  recordPeak();
+ }
+ function finishEvent(expected,interrupt=false){
+  if(!expected||event!==expected)return;
+  event=null;
+  const {oscillator,envelope}=expected;
+  oscillator.onended=null;
+  resetParam(oscillator.frequency,0);resetParam(envelope.gain,0);
+  if(interrupt)stop(oscillator);else disconnect(oscillator);
+  disconnect(envelope);
+ }
+ function resetEcology(){
+  greenEntered=false;period=null;deadline=null;finishEvent(event,true);
+ }
+ function playEvent(now,green,profile){
+  let oscillator,envelope;
+  try{
+   oscillator=context.createOscillator();envelope=context.createGain();
+   oscillator.type='sine';oscillator.connect(envelope).connect(output);
+   const duration=between(profile.duration),[minPulses,maxPulses]=profile.pulses;
+   const pulses=minPulses+Math.floor(random()*(maxPulses-minPulses+1)),step=duration/pulses;
+   const peak=profile.peak*green,nyquist=context.sampleRate*.49;
+   const pitch=()=>Math.min(nyquist,between(profile.pitch));
+   envelope.gain.value=0;
+   for(let i=0;i<pulses;i++){
+    const start=now+i*step,end=start+step*.85,edge=Math.min(.035,(end-start)/2);
+    oscillator.frequency.setValueAtTime(pitch(),start);
+    if(profile.kind==='bird')oscillator.frequency.linearRampToValueAtTime(pitch(),end);
+    envelope.gain.setValueAtTime(0,start);
+    envelope.gain.linearRampToValueAtTime(peak,start+edge);
+    envelope.gain.setValueAtTime(peak,end-edge);
+    envelope.gain.linearRampToValueAtTime(0,end);
+   }
+   const current={oscillator,envelope,kind:profile.kind,end:now+duration};
+   event=current;oscillator.onended=()=>finishEvent(current);
+   oscillator.start(now);oscillator.stop(current.end);played++;
+   recordPeak();
+  }catch{
+   if(oscillator)oscillator.onended=null;
+   stop(oscillator);disconnect(envelope);event=null;deadline=null;enabled.ecology=false;
+  }
+ }
+ function updateEcology(scene){
+  if(!enabled.ecology)return;
+  const green=unit(scene?.weights?.green);
+  if(scene?.enclosure==='interior'||green<(greenEntered?.25:.35)){resetEcology();return;}
+  greenEntered=true;
+  const time=Object.hasOwn(ECOLOGY,scene?.time)?scene.time:'day',profile=ECOLOGY[time],now=context.currentTime;
+  if(period!==time){period=time;deadline=null;finishEvent(event,true);}
+  if(deadline===null||now-deadline>.5){deadline=now+between(profile.interval);return;}
+  if(now<deadline||event)return;
+  playEvent(now,green,profile);
+  if(enabled.ecology)deadline=now+between(profile.interval);
+ }
+ function setRunning(value){
+  const next=Boolean(value)&&!disposed;
+  if(next===running)return;
+  running=next;
+  if(running){startModulation();return;}
+  resetEcology();stopModulation();
+  for(const voice of voices){resetParam(voice.gain.gain,0);voice.target=0;}
+  if(crowd){resetParam(crowd.gain.gain,0);crowd.target=0;}
+  resetParam(output.gain,0);resetParam(duckGain.gain,duckGain.gain.value);
+ }
+ function setTarget(voice,weight){
+  const target=unit(weight)*voice.maximum;
+  if(Math.abs(target-voice.target)<.00005)return;
+  voice.target=target;voice.gain.gain.setTargetAtTime(target,context.currentTime,fade);
+ }
  return{
-  update(mix){if(disposed)return;for(const v of voices){const target=Math.max(0,Math.min(1,mix?.[v.kind]??0))*v.maximum;if(Math.abs(target-v.target)<.00005)continue;v.target=target;v.gain.gain.setTargetAtTime(target,context.currentTime,fade);}},
+  setRunning,
+  update(mix,scene){
+   if(disposed||running===false)return;
+   for(const v of voices)setTarget(v,v.kind==='road'&&!enabled.activity?(scene?.legacyRoad??mix?.road):mix?.[v.kind]);
+   if(crowd)setTarget(crowd,mix?.crowd);
+   if(running)updateEcology(scene);
+  },
   volume(value){if(!disposed)output.gain.setTargetAtTime(Math.max(0,Math.min(1,value)),context.currentTime,.04);},
-  duck(value,fadeTime=.18){if(!disposed)duckGain.gain.setTargetAtTime(Math.max(0,Math.min(1,value)),context.currentTime,fadeTime);},
+  duck(value,fadeTime=.18){
+   if(disposed)return;
+   if(running===false)resetParam(duckGain.gain,unit(value));
+   else duckGain.gain.setTargetAtTime(unit(value),context.currentTime,fadeTime);
+  },
   silence(){if(!disposed){output.gain.cancelScheduledValues(0);output.gain.value=0;}},
-  evidence:()=>({voices:disposed?0:voices.length,bufferBytes:disposed?0:buffer.length*buffer.numberOfChannels*4,fadeTimeConstant:fade,targets:Object.fromEntries(voices.map(v=>[v.kind,v.target])),gains:Object.fromEntries(voices.map(v=>[v.kind,v.gain.gain.value])),master:output.gain.value,duck:duckGain.gain.value,disposed}),
-  dispose(){if(disposed)return;disposed=true;for(const v of voices){v.source.stop();v.source.disconnect();v.source.buffer=null;v.filter.disconnect();v.highpass.disconnect();v.gain.disconnect();}output.disconnect();duckGain.disconnect();buffer=null;}
+  evidence:()=>({voices:disposed?0:voices.length,bufferBytes:disposed?0:buffer.length*buffer.numberOfChannels*4,fadeTimeConstant:fade,targets:Object.fromEntries(voices.map(v=>[v.kind,v.target])),gains:Object.fromEntries(voices.map(v=>[v.kind,v.gain.gain.value])),master:output.gain.value,duck:duckGain.gain.value,disposed,
+   soundscape:{supported,enabled:{...enabled},running:Boolean(running),nodes:countNodes(),peakNodes,lfo:Boolean(lfo),crowdTarget:crowd?.target??0,
+    ecology:{period,greenEntered,deadline,event:event?.kind??null,end:event?.end??null,played}}}),
+  dispose(){
+   if(disposed)return;
+   setRunning(false);disposed=true;
+   for(const v of voices){stop(v.source);disconnect(v.filter);disconnect(v.highpass);disconnect(v.gain);}
+   if(crowd){stop(crowd.source);disconnect(crowd.filter);disconnect(crowd.gain);crowd=null;}
+   voices.length=0;water=foliage=null;disconnect(output);disconnect(duckGain);buffer=null;
+  }
  };
 }
 export const OPUS_UNSUPPORTED_MESSAGE='当前浏览器不支持 Opus 音频，已展开导览词';
@@ -37,13 +201,30 @@ function normalizeAudioUrl(urlOrPath){
  if(/^(?:https?:|blob:|data:|\/)/i.test(urlOrPath))return urlOrPath;
  return '/'+urlOrPath;
 }
-export function createCityAudio({preferences,guidePreferences:initialGuidePreferences,contextFactory=()=>new AudioContext(),audioFactory=()=> (typeof Audio!=='undefined'?new Audio():null),onGuideUnsupported=null}={}){
+export function createCityAudio({preferences,guidePreferences:initialGuidePreferences,contextFactory=()=>new AudioContext(),audioFactory=()=> (typeof Audio!=='undefined'?new Audio():null),onGuideUnsupported=null,soundscape,foreground=true}={}){
  let pref=audioPreferences(preferences),guidePref=guideAudioPreferences(initialGuidePreferences),context=null,graph=null,active=false,disposed=false,generation=0,scene=null,contextsCreated=0;
+ let pending=null,closing=null;
  let guideElement=null,guideToken=0,guide={status:'idle',id:null,url:null,title:'',transcript:'',notice:''};
  let voiceElement=null,voiceToken=0,voice={status:'idle',url:null,notice:''};
  let radioElement=null,radioToken=0,radio={status:'idle',key:null,routeId:null,title:'',summary:'',clipIndex:-1,clipCount:0,speaker:'',text:'',transcript:'',audioPath:null,notice:''},radioCallback=null;
  const listeners=new Set();
  const radioListeners=new Set();
+ const mediaListeners=new WeakMap();
+ const canPlayMedia=()=>foreground&&!disposed&&guidePref.enabled;
+ function watchMedia(element,name,handler){
+  element.addEventListener?.(name,handler);
+  if(!mediaListeners.has(element))mediaListeners.set(element,[]);
+  mediaListeners.get(element).push([name,handler]);
+ }
+ function unwatchMedia(element){
+  if(!element)return;
+  for(const [name,handler] of mediaListeners.get(element)??[])element.removeEventListener?.(name,handler);
+  mediaListeners.delete(element);
+ }
+ function pauseMedia(element){try{element?.pause();}catch{/* Media may be detached. */}}
+ function pauseStaleMedia(element){
+  if(!mediaListeners.has(element))pauseMedia(element);
+ }
  const guideSnapshot=()=>({...guide});
  const voiceSnapshot=()=>({...voice});
  const radioSnapshot=()=>({...radio});
@@ -59,44 +240,75 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
  function idleVoice(){voice={status:'idle',url:null,notice:''};}
  function idleRadio(){radio={status:'idle',key:null,routeId:null,title:'',summary:'',clipIndex:-1,clipCount:0,speaker:'',text:'',transcript:'',audioPath:null,notice:''};}
  function stopVoiceClip(){
-  if(voiceElement){try{voiceElement.pause();}catch{/* Already detached or unsupported. */}}
-  voiceToken++;voiceElement=null;idleVoice();
+  voiceToken++;unwatchMedia(voiceElement);pauseMedia(voiceElement);voiceElement=null;idleVoice();
  }
  function stopRadio({notifyListeners=true}={}){
-  if(radioElement){try{radioElement.pause();}catch{/* Already detached or unsupported. */}}
-  radioToken++;radioElement=null;idleRadio();restoreAmbience();
+  radioToken++;unwatchMedia(radioElement);pauseMedia(radioElement);radioElement=null;idleRadio();restoreAmbience();
   if(notifyListeners)notifyRadio();
   radioCallback=null;
  }
  function pauseRadio(){
   if(!radioElement||radio.status==='idle')return;
-  radioToken++;try{radioElement.pause();}catch{/* Keep the logical paused state. */}
+  radioToken++;unwatchMedia(radioElement);pauseMedia(radioElement);
   radio={...radio,status:'paused'};restoreAmbience();notifyRadio();
  }
  function stopGuide(){
-  if(guideElement){try{guideElement.pause();}catch{/* Already detached or unsupported. */}}
-  guideToken++;guideElement=null;idleGuide();restoreAmbience();notify();
+  guideToken++;unwatchMedia(guideElement);pauseMedia(guideElement);guideElement=null;idleGuide();restoreAmbience();notify();
  }
  function pauseGuide(){
   if(!guideElement||guide.status==='idle')return;
-  guideToken++;try{guideElement.pause();}catch{/* Keep the logical paused state. */}
+  guideToken++;unwatchMedia(guideElement);pauseMedia(guideElement);
   guide={...guide,status:'paused'};restoreAmbience();notify();
  }
- async function reconcile(){
-  const revision=++generation;
+ const wantsAmbience=()=>!disposed&&pref.enabled&&active&&pref.volume>0;
+ function stopAmbience(){graph?.setRunning(false);graph?.silence();}
+ function syncGraph(){
+  if(!wantsAmbience()||context?.state!=='running'){stopAmbience();return;}
+  if(pending)return;
+  graph.setRunning(true);graph.update(scene?.mix,scene);graph.volume(pref.volume);
+  graph.duck(isForegroundAudioPlaying()?.28:1);
+ }
+ function closeContext(){
+  if(!context||context.state==='closed')return;
+  closing??=Promise.resolve(context.close()).finally(()=>{closing=null;});
+  return closing;
+ }
+ function reconcile(){
   if(disposed)return;
-  if(!pref.enabled||!active){graph?.silence();if(context&&context.state!=='closed')await context.suspend();return;}
-  if(!context){context=contextFactory();contextsCreated++;graph=createAmbienceGraph(context);graph.update(scene?.mix);}
-  if(context.state!=='running')await context.resume();
-  if(revision===generation&&!disposed&&pref.enabled&&active){graph.volume(pref.volume);if(isForegroundAudioPlaying())graph.duck(.28,.18);}
+  const wanted=wantsAmbience();
+  if(!wanted)stopAmbience();
+  if(!context&&wanted){
+   context=contextFactory();contextsCreated++;
+   graph=createAmbienceGraph(context,{soundscape});
+   context.addEventListener?.('statechange',syncGraph);
+  }
+  if(!context||context.state==='closed')return;
+  if(pending?.wanted===wanted)return pending.promise;
+  if(!pending&&(wanted?context.state==='running':context.state==='suspended')){syncGraph();return;}
+  const revision=++generation;
+  const operation={wanted,promise:null};
+  pending=operation;
+  operation.promise=(async()=>{
+   let failure;
+   try{await (wanted?context.resume():context.suspend());}catch(error){failure=error;}
+   if(disposed){await closeContext();return;}
+   if(revision!==generation){
+    if(!pending&&((context.state==='running')!==wantsAmbience()))await reconcile();
+    return;
+   }
+   pending=null;syncGraph();
+   if(failure)throw failure;
+  })();
+  return operation.promise;
  }
  async function playVoiceClip(input,{onUnsupported=null}={}){
   const targetUrl=typeof input==='string'?normalizeAudioUrl(input):normalizeAudioUrl(input?.url||input?.audioPath||'');
   const perCallUnsupported=typeof onUnsupported==='function'?onUnsupported:typeof input?.onUnsupported==='function'?input.onUnsupported:null;
-  if(disposed||!guidePref.enabled||!targetUrl)return false;
+  if(!canPlayMedia()||!targetUrl)return false;
   if(guide.status!=='idle')stopGuide();
   if(radio.status!=='idle')stopRadio();
   stopVoiceClip();
+  if(!canPlayMedia())return false;
   let element;try{element=audioFactory();}catch{return false;}
   if(!element)return false;
   if(isOggAudioUrl(targetUrl)&&!canPlayOggOpus(element)){
@@ -107,28 +319,29 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
    return false;
   }
   const token=++voiceToken;voiceElement=element;voice={status:'loading',url:targetUrl,notice:''};
-  const listen=(name,handler)=>element.addEventListener?.(name,handler);
-  listen('playing',()=>{if(token!==voiceToken)return;voice={...voice,status:'playing'};});
-  listen('ended',()=>{if(token!==voiceToken)return;voiceToken++;voiceElement=null;idleVoice();});
-  listen('pause',()=>{if(token!==voiceToken||voice.status==='idle')return;voiceToken++;voiceElement=null;idleVoice();});
-  listen('error',()=>{if(token!==voiceToken)return;voiceToken++;voiceElement=null;idleVoice();});
+  const valid=()=>canPlayMedia()&&token===voiceToken;
+  function finish(){if(valid()){voiceToken++;unwatchMedia(element);voiceElement=null;idleVoice();}}
+  watchMedia(element,'playing',()=>{if(valid())voice={...voice,status:'playing'};});
+  for(const name of ['ended','pause','error'])watchMedia(element,name,finish);
   try{
    element.preload='auto';element.volume=guidePref.volume;element.src=targetUrl;
+   if(!valid()){unwatchMedia(element);return false;}
    await element.play();
-   if(token!==voiceToken||disposed){try{element.pause();}catch{/* Ignore late pause failure. */}return false;}
+   if(!valid()){pauseStaleMedia(element);return false;}
    voice={...voice,status:'playing'};
    return true;
   }catch{
-   if(token===voiceToken){voiceToken++;voiceElement=null;idleVoice();}
+   finish();
    return false;
   }
  }
  async function playRadioEpisode(episode,{onStateChange=null,onUnsupported=null}={}){
   const clips=Array.isArray(episode?.clips)?episode.clips.filter(c=>c&&typeof c.audioPath==='string'&&c.audioPath):[];
-  if(disposed||!guidePref.enabled||!clips.length)return false;
+  if(!canPlayMedia()||!clips.length)return false;
   if(voice.status!=='idle')stopVoiceClip();
   if(guide.status!=='idle')stopGuide();
   stopRadio({notifyListeners:false});
+  if(!canPlayMedia())return false;
   radioCallback=typeof onStateChange==='function'?onStateChange:null;
   const episodeKey=String(episode.key||episode.id||episode.title||'radio-episode');
   const episodeTitle=String(episode.title||'星城漫步电台');
@@ -138,7 +351,7 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
   const token=++radioToken;
 
   async function startClip(index){
-   if(token!==radioToken||disposed||!guidePref.enabled)return false;
+   if(token!==radioToken||!canPlayMedia())return false;
    const clip=clips[index];
    const targetUrl=normalizeAudioUrl(clip.audioPath);
    if(!targetUrl){
@@ -166,24 +379,26 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
    }
    radioElement=element;
    radio={status:'loading',key:episodeKey,routeId,title:episodeTitle,summary,clipIndex:index,clipCount:clips.length,speaker:String(clip.speaker||''),text:String(clip.text||''),transcript:fullTranscript,audioPath:clip.audioPath,notice:''};
-   const listen=(name,handler)=>element.addEventListener?.(name,handler);
-   listen('playing',()=>{if(token!==radioToken)return;radio={...radio,status:'playing'};graph?.duck(.28,.18);notifyRadio();});
+   const valid=()=>canPlayMedia()&&token===radioToken&&radioElement===element;
+   const listen=(name,handler)=>watchMedia(element,name,()=>{if(valid())handler();});
+   listen('playing',()=>{radio={...radio,status:'playing'};graph?.duck(.28,.18);notifyRadio();});
    listen('ended',()=>{
-    if(token!==radioToken)return;
+    unwatchMedia(element);radioElement=null;
     if(index+1<clips.length){void startClip(index+1);return;}
     radioToken++;radioElement=null;idleRadio();restoreAmbience();notifyRadio();radioCallback=null;
    });
-   listen('pause',()=>{if(token!==radioToken||radio.status==='idle')return;radioToken++;radio={...radio,status:'paused'};restoreAmbience();notifyRadio();});
-   listen('error',()=>{if(token!==radioToken)return;radioToken++;radioElement=null;idleRadio();restoreAmbience();notifyRadio();radioCallback=null;});
+   listen('pause',()=>pauseRadio());
+   listen('error',()=>stopRadio());
    try{
     element.preload='auto';element.volume=guidePref.volume;element.src=targetUrl;
     graph?.duck(.28,.18);notifyRadio();
+    if(!valid())return false;
     await element.play();
-    if(token!==radioToken||disposed){try{element.pause();}catch{/* Ignore late pause failure. */}return false;}
+    if(!valid()){pauseStaleMedia(element);return false;}
     radio={...radio,status:'playing'};graph?.duck(.28,.18);notifyRadio();
     return true;
    }catch{
-    if(token===radioToken){radioToken++;radioElement=null;idleRadio();restoreAmbience();notifyRadio();radioCallback=null;}
+    if(valid())stopRadio();
     return false;
    }
   }
@@ -191,16 +406,17 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
  }
  return{
   async setEnabled(enabled){if(disposed)return;pref={...pref,enabled:Boolean(enabled)};await reconcile();},
-  async setActive(value){if(disposed)return;active=Boolean(value);if(!active){pauseGuide();pauseRadio();stopVoiceClip();}await reconcile();},
-  setVolume(volume){if(disposed)return;pref=audioPreferences({...pref,volume});if(pref.enabled&&active)graph?.volume(pref.volume);},
-  update(value){if(disposed)return;scene=value;graph?.update(value?.mix);},
+  async setActive(value){if(disposed)return;foreground=active=Boolean(value);if(!active){stopAmbience();pauseGuide();pauseRadio();stopVoiceClip();}await reconcile();},
+  async setVolume(volume){if(disposed)return;pref=audioPreferences({...pref,volume});await reconcile();},
+  update(value){if(disposed)return;scene=value;if(!pending&&wantsAmbience()&&context?.state==='running')graph?.update(value?.mix,value);},
   preferences:()=>({...pref}),
   async playGuide({id,url,audioPath,title='',name='',transcript='',onUnsupported=null}={}){
    const targetUrl=typeof url==='string'&&url?url:typeof audioPath==='string'&&audioPath?normalizeAudioUrl(audioPath):'';
-   if(disposed||!guidePref.enabled||!targetUrl)return false;
+   if(!canPlayMedia()||!targetUrl)return false;
    if(voice.status!=='idle')stopVoiceClip();
    if(radio.status!=='idle')stopRadio();
    stopGuide();
+   if(!canPlayMedia())return false;
    let element;try{element=audioFactory();}catch{return false;}
    if(!element){restoreAmbience();return false;}
    const guideTitle=String(title||name||''),guideTranscript=String(transcript??'');
@@ -214,19 +430,22 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
     return false;
    }
    const token=++guideToken;guideElement=element;guide={status:'loading',id:id??null,url:targetUrl,title:guideTitle,transcript:guideTranscript,notice:''};
-   const listen=(name,handler)=>element.addEventListener?.(name,handler);
-   listen('playing',()=>{if(token!==guideToken)return;guide={...guide,status:'playing'};graph?.duck(.28,.18);notify();});
-   listen('ended',()=>{if(token!==guideToken)return;guideToken++;guideElement=null;idleGuide();restoreAmbience();notify();});
-   listen('pause',()=>{if(token!==guideToken||guide.status==='idle')return;guideToken++;guide={...guide,status:'paused'};restoreAmbience();notify();});
-   listen('error',()=>{if(token!==guideToken)return;guideToken++;guideElement=null;idleGuide();restoreAmbience();notify();});
+   const valid=()=>canPlayMedia()&&token===guideToken;
+   const listen=(name,handler)=>watchMedia(element,name,()=>{if(valid())handler();});
+   function finish(){guideToken++;unwatchMedia(element);guideElement=null;idleGuide();restoreAmbience();notify();}
+   listen('playing',()=>{guide={...guide,status:'playing'};graph?.duck(.28,.18);notify();});
+   listen('ended',finish);
+   listen('pause',pauseGuide);
+   listen('error',finish);
    try{
     element.preload='auto';element.volume=guidePref.volume;element.src=targetUrl;
     graph?.duck(.28,.18);notify();
+    if(!valid())return false;
     await element.play();
-    if(token!==guideToken||disposed){try{element.pause();}catch{/* Ignore late pause failure. */}return false;}
+    if(!valid()){pauseStaleMedia(element);return false;}
     guide={...guide,status:'playing'};graph?.duck(.28,.18);notify();return true;
    }catch{
-    if(token===guideToken){guideToken++;guideElement=null;idleGuide();restoreAmbience();notify();}
+    if(valid())finish();
     return false;
    }
   },
@@ -250,6 +469,13 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
   guideState:guideSnapshot,
   onGuideChange(listener){if(typeof listener!=='function')return()=>{};listeners.add(listener);return()=>listeners.delete(listener);},
   evidence:()=>({preferences:{...pref},guidePreferences:{...guidePref},guide:guideSnapshot(),voice:voiceSnapshot(),radio:radioSnapshot(),active,disposed,contextsCreated,contextState:context?.state??'not-created',scene,graph:graph?.evidence()??null}),
-  async dispose(){if(disposed)return;stopGuide();stopRadio();stopVoiceClip();disposed=true;active=false;generation++;listeners.clear();radioListeners.clear();graph?.silence();graph?.dispose();if(context&&context.state!=='closed')await context.close();scene=null;}
+  async dispose(){
+   if(disposed)return closing;
+   disposed=true;foreground=active=false;generation++;pending=null;
+   stopGuide();stopRadio();stopVoiceClip();listeners.clear();radioListeners.clear();
+   context?.removeEventListener?.('statechange',syncGraph);
+   stopAmbience();graph?.dispose();scene=null;
+   await closeContext();
+  }
  };
 }

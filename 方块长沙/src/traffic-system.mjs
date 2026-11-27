@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createPlanarIndex } from './planar-index.mjs';
+import { activityFalloff } from './regional-ambience.mjs';
 
 const PRESETS = { low: [24, 140], medium: [56, 240], high: [96, 360] };
 const EPS = 1e-5;
@@ -239,9 +240,12 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
   }) : [];
   const body = new THREE.Object3D(), part = new THREE.Object3D(), matrix = new THREE.Matrix4();
   const color = new THREE.Color();
+  const coordinates = new Float64Array(PRESETS.high[0] * 3);
+  let vehicleCount = 0;
   let disposed = false, time = 0, mode = 'day', dirty = true;
   let spatialIndex = null, rejections = {}, counts = {};
   function clear() {
+    vehicleCount = 0;
     for (const mesh of meshes) mesh.count = 0;
     counts = {};
   }
@@ -332,8 +336,12 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       meshes[0].setColorAt(count, color.setHex(type === 'taxi' ? 0xe5b635 :
         type === 'bus' ? 0x528478 : PAINTS[Math.floor(hash(id + ':paint') * PAINTS.length)]));
       counts[type] = (counts[type] ?? 0) + 1;
+      coordinates[count * 3] = pose.x;
+      coordinates[count * 3 + 1] = pose.y;
+      coordinates[count * 3 + 2] = pose.z;
       count++;
     }
+    vehicleCount = count;
     for (const mesh of meshes) {
       mesh.count = count;
       mesh.instanceMatrix.needsUpdate = true;
@@ -358,10 +366,18 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
   }
   return {
     register, unregister, sync, setTime, dispose,
+    activityAt(x, y, z) {
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return 0;
+      let activity = 0;
+      for (let i = 0; i < vehicleCount * 3; i += 3) {
+        activity += activityFalloff(coordinates[i] - x, coordinates[i + 1] - y, coordinates[i + 2] - z, 65, 8);
+      }
+      return Math.min(1, activity / 5);
+    },
     setQuality(value) { if (value !== quality && Object.hasOwn(PRESETS, value)) { quality = value; clear(); } },
     update(dt) { if (!disposed && enabled && Number.isFinite(dt) && dt > 0) time += dt; },
     evidence: () => ({
-      enabled, quality, mode, estimated: true, chunkCount: owners.size, vehicles: meshes[0]?.count ?? 0,
+      enabled, quality, mode, estimated: true, chunkCount: owners.size, vehicles: vehicleCount,
       drawCalls: meshes.filter(m => m.count && m.visible).length, counts: { ...counts }, rejections: { ...rejections },
     }),
   };

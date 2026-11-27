@@ -32,7 +32,7 @@ import {createCityMaterialLibrary,configureCityColourOutput,cityColourEvidence} 
 import {createEnvironmentKit,validateEnvironmentCatalog,resolveEnvironmentObject} from './environment-objects.mjs';
 import {streetFurnitureSite} from './street-furniture-sites.mjs';
 import {createEnvironmentLighting} from './environment-lighting.mjs';
-import {createAmbienceRegions,regionalAmbience} from './regional-ambience.mjs';
+import {createAmbienceRegions,nearbyNpcDensity,regionalAmbience} from './regional-ambience.mjs';
 import {createPlanarIndex,furnitureBounds} from './planar-index.mjs';
 import {makeBlockPerson} from './character.mjs';
 import {createThirdPersonRig,snapshotCameraOccluders,nearCameraOccluders,portraitFraming} from './camera-rig.mjs';
@@ -495,7 +495,12 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   function findEntry(x, z) { return entries.get(keyAt(x, z)) ?? null; }
   function authoredSurface(x,z,referenceHeight=null){return walkSurfaceAt(entries.values(),x,z,referenceHeight);}
   function waterAt(entry,x,z,y){return hitsUnbridgedWater(entry,x,z,y,entries.values());}
-  function ambienceAtPlayer(){return regionalAmbience(player,entries.values(),{support:authoredSurface(player.x,player.z,player.groundY),time:timeMode});}
+  function ambienceAtPlayer(){
+    return regionalAmbience(player,entries.values(),{
+      support:authoredSurface(player.x,player.z,player.groundY),time:timeMode,
+      trafficActivity:traffic.activityAt(player.x,player.y,player.z),npcDensity:nearbyNpcDensity(player,npcs),
+    });
+  }
   function walkingSurface(entry,x,z,referenceHeight=null){
     const support=authoredSurface(x,z,referenceHeight);if(support){
       const road=support.kind==='native-public-area'&&Number.isFinite(referenceHeight)?nearestRoadSurface(entry,x,z,referenceHeight):null;
@@ -1402,7 +1407,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   }
   function prepareFrame(forceShadow = false) {
     const cameraWorld = { x:camera.position.x + renderOriginX, z:camera.position.z + renderOriginZ };
-    traffic.sync({cameraWorld, renderOriginX, renderOriginZ});
+    traffic.sync({cameraWorld:player, renderOriginX, renderOriginZ});
     streetscapeKit.syncEcology(entries.values(), {quality:qualityMode, cameraWorld, enabled:ecologyEnabled});
     cityWater.syncOrigin(renderOriginX, renderOriginZ, camera.position.x + renderOriginX, camera.position.z + renderOriginZ);
     lighting.update(camera,player,renderOriginX,renderOriginZ);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {AMBIENCE_RULES,createAmbienceRegions,regionalAmbience} from '../src/regional-ambience.mjs';
+import {AMBIENCE_RULES,createAmbienceRegions,nearbyNpcDensity,regionalAmbience} from '../src/regional-ambience.mjs';
 import {audioPreferences,createCityAudio} from '../src/city-audio.mjs';
 const ring=(a,b,c,d)=>[[a,b],[c,b],[c,d],[a,d]],player={x:0,y:20,z:0};
 function owner(key,landuse=[],roads=[],water=[],rules){const e={key,roads,water};e.ambienceRegions=createAmbienceRegions(e,{landuse},rules);return e;}
@@ -30,6 +30,31 @@ test('traffic uses road geometry and vertical range; pedestrian ways and tunnels
  assert.equal(regionalAmbience({...player,y:30},[e]).weights.road,0);
  assert.equal(regionalAmbience(player,[owner('p',[],[{...road,kind:'footway'},{...road,tunnel:true}])]).weights.road,0);
  assert.ok(regionalAmbience(player,[e],{time:'night'}).mix.road<regionalAmbience(player,[e]).mix.road);
+});
+test('activity couples existing road weight and adds time and enclosure weighted crowd',()=>{
+ const e=owner('r',[],[{id:'r',kind:'secondary',width:6,points:[{x:-30,y:20,z:0},{x:30,y:20,z:0}]}]);
+ for(const [time,road,crowd] of [['day',.875,1],['sunset',.875*.9,.8],['night',.58*.875,.35]]){
+  const baseline=regionalAmbience(player,[e],{time});
+  const scene=regionalAmbience(player,[e],{time,trafficActivity:.5,npcDensity:1});
+  assert.equal(scene.mix.road,road);assert.equal(scene.legacyRoad,baseline.mix.road);
+  assert.equal(scene.mix.crowd,crowd);assert.deepEqual(scene.weights,baseline.weights);
+  assert.deepEqual(scene.contributors,baseline.contributors);
+ }
+ const support={id:'room',acoustics:{enclosure:'interior'}};
+ assert.equal(regionalAmbience(player,[],{support,npcDensity:1}).mix.crowd,.08);
+ assert.equal(regionalAmbience(player,[],{trafficActivity:1}).mix.road,0);
+ for(const invalid of [-1,2,NaN,Infinity,null,'0']){
+  assert.deepEqual(regionalAmbience(player,[e],{trafficActivity:invalid,npcDensity:invalid}),regionalAmbience(player,[e]));
+ }
+});
+test('NPC density uses world positions, caps the scan and fades at spatial boundaries',()=>{
+ const npc=(x,y,z)=>({root:{position:{x,y,z},visible:false}});
+ assert.equal(nearbyNpcDensity(player,[npc(26,20,0),npc(0,24,0)]),0);
+ const half=npc(13,22,0);
+ assert.equal(nearbyNpcDensity(player,[half]),.25/6);
+ assert.equal(nearbyNpcDensity({...player,yaw:Math.PI},[half]),.25/6);
+ assert.equal(nearbyNpcDensity(player,Array(7).fill(npc(0,20,0))),1);
+ assert.equal(nearbyNpcDensity(player,[...Array(40).fill(npc(26,20,0)),npc(0,20,0)]),0);
 });
 test('water extent, dry holes and source-wide height bound the water bed',()=>{
  const water={sourceKey:'way/water',polygon:ring(-50,-50,50,50),holes:[ring(-36,-36,36,36)],surface:{mode:'level',level:20}},e=owner('w',[],[],[water]);
