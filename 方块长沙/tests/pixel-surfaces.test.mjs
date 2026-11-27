@@ -41,14 +41,19 @@ test('crowd batching preserves identity, tint, world texel scale and ray visibil
  const palette=createPixelPalette(),world=new THREE.Group();world.position.x=-2048;
  const person=makeBlockPerson(true,0x985e75,1,{surfaces:palette});person.root.position.set(2048,0,-5);person.pose({mode:'selfie'});world.add(person.root);
  const actor={...person,parts:parts(person.root),id:'travel-7'};actor.parts.forEach(p=>p.visible=false);
- const batch=createPeopleBatch({surfaces:palette,maxPeople:1,idOf:a=>a.id});world.add(batch.root);world.updateMatrixWorld(true);batch.update([actor]);
+ const batch=createPeopleBatch({surfaces:palette,maxPeople:1,idOf:a=>a.id});world.add(batch.root);world.updateMatrixWorld(true);assert.equal(batch.update([actor]),true);
+ assert.equal(batch.update([actor]),false);
+ person.root.position.x+=.1;world.updateMatrixWorld(true);assert.equal(batch.update([actor]),true);
  assert.equal(batch.evidence().count,actor.parts.length);assert.equal(batch.evidence().batches.filter(b=>b.textured).length,4);
  const cloth=batch.root.children.find(o=>o.name==='people-cloth'),color=new THREE.Color();cloth.getColorAt(0,color);assert.equal(color.getHex(),0x985e75);
  const size=cloth.geometry.attributes.instancePartSize;assert.ok(Math.abs(size.getX(0)-.72*.9)<1e-6);
  const ray=new THREE.Raycaster(new THREE.Vector3(0,1,0),new THREE.Vector3(0,0,-1),.1,10);batch.root.updateMatrixWorld(true);
  assert.ok(batch.rayHits(ray).length>0);assert.ok(batch.rayHits(ray).every(h=>h.ownerId==='travel-7'));
- person.root.visible=false;batch.update([actor]);assert.equal(batch.evidence().count,0);assert.equal(batch.rayHits(ray).length,0);
- batch.dispose();palette.dispose();
+ actor.parts[0].rotation.x+=.15;world.updateMatrixWorld(true);assert.equal(batch.update([actor]),true);
+ person.root.visible=false;assert.equal(batch.update([actor]),true);assert.equal(batch.evidence().count,0);assert.equal(batch.rayHits(ray).length,0);
+ person.root.visible=true;assert.equal(batch.update([actor]),true);
+ const meshes=[...batch.root.children];let events=0;for(const mesh of meshes)mesh.addEventListener("dispose",()=>events++);
+ batch.dispose();assert.equal(events,meshes.length);palette.dispose();
 });
 
 test('an incompatible added surface fails loudly before corrupting instance ownership',()=>{

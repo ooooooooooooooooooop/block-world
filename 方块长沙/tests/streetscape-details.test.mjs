@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {compileLandscapeAssembly} from '../src/landscape-assembly.mjs';
 import {prepareRoadSection} from '../src/road-sections.mjs';
-import {sampleTerrain} from '../src/world.mjs';
+import {disposeTree,shadowRefreshDue,sampleTerrain} from '../src/world.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -22,7 +22,8 @@ test('city-clouds 生成单个 InstancedMesh 浮云并支持三时段配色与�
   assert.equal(clouds.evidence().mode, 'night');
   clouds.update(0.1, 100, -50, 0, 0);
 
-  clouds.dispose();
+  let disposed=0;clouds.mesh.addEventListener("dispose",()=>disposed++);
+  clouds.dispose();assert.equal(disposed,1);
   assert.equal(scene.children.includes(clouds.mesh), false);
 });
 
@@ -86,6 +87,30 @@ test('streetscape-details 按分块合批生成斑马线、行道树、雨棚、
   dummyTex.dispose();
 });
 
+test('chunk eviction releases instances and preserves shared resources',()=>{
+  const material=new THREE.MeshBasicMaterial({map:new THREE.Texture()});
+  material.userData.worldShared=true;
+  const shared=new THREE.BoxGeometry(),owned=new THREE.BoxGeometry(),group=new THREE.Group();
+  const a=new THREE.InstancedMesh(owned,material,1),b=new THREE.InstancedMesh(shared,material,1);
+  b.userData.sharedGeometry=true;group.add(a,b);
+  const events=[a,b,owned,shared,material,material.map].map(resource=>{
+    const log=[];resource.addEventListener('dispose',()=>log.push(1));return log;
+  });
+  disposeTree(group);
+  assert.deepEqual(events.map(e=>e.length),[1,1,1,0,0,0]);
+  shared.dispose();material.map.dispose();material.dispose();
+});
+
+test('medium shadows follow elevation and caster updates within budget',()=>{
+  const old=new THREE.Vector3(),target=old.clone();
+  const due=(elapsed,changed)=>shadowRefreshDue(false,false,80,elapsed,target,old,changed);
+  assert.equal(due(100,false),false);
+  assert.equal(due(79,true),false);
+  assert.equal(due(80,true),true);
+  target.y+=1;
+  assert.equal(due(80,false),true);
+});
+
 test('R175 released road corridors stay free of neighbouring streetscape volumes',()=>{
   const data=JSON.parse(readFileSync(new URL('../data/chunks/-5_0.json',import.meta.url)));
   const entry={key:data.key,originX:data.ix*data.terrain.size,originZ:data.iz*data.terrain.size,
@@ -115,5 +140,5 @@ test('R175 released road corridors stay free of neighbouring streetscape volumes
       checked++;
     }
   }
-  assert.ok(checked>0);kit.dispose();
+  assert.ok(checked>0);disposeTree(group);kit.dispose();
 });

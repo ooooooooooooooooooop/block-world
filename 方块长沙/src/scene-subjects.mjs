@@ -1,11 +1,15 @@
 import * as THREE from 'three';
+export function isDecorativeVisual(object){
+ for(let p=object;p;p=p.parent)if(p.userData?.decorativeVisual)return true;
+ return false;
+}
 // A compound object's box can contain a courtyard or a gap between wings.
 // Fall back to bounded samples ON its rendered geometry, not more empty box
 // centres. Large projected parts come first; each contributes actual triangle
 // centroids, so annex/entry extents cannot move every ray off the main building.
 function surfaceSamples(root,frustum,origin,maxDistance){
  const meshes=[];
- root.traverseVisible(mesh=>{const geometry=mesh.geometry,position=geometry?.attributes.position;if(!mesh.isMesh||mesh.isInstancedMesh||!position||mesh.material?.transparent)return;const bounds=new THREE.Box3().setFromObject(mesh);if(bounds.isEmpty()||!frustum.intersectsBox(bounds)||bounds.distanceToPoint(origin)>=maxDistance)return;const size=bounds.getSize(new THREE.Vector3()),distance=Math.max(1,bounds.distanceToPoint(origin));meshes.push({mesh,score:(size.x*size.y+size.x*size.z+size.y*size.z)/(distance*distance)});});
+ root.traverseVisible(mesh=>{const geometry=mesh.geometry,position=geometry?.attributes.position;if(isDecorativeVisual(mesh)||!mesh.isMesh||mesh.isInstancedMesh||!position||mesh.material?.transparent)return;const bounds=new THREE.Box3().setFromObject(mesh);if(bounds.isEmpty()||!frustum.intersectsBox(bounds)||bounds.distanceToPoint(origin)>=maxDistance)return;const size=bounds.getSize(new THREE.Vector3()),distance=Math.max(1,bounds.distanceToPoint(origin));meshes.push({mesh,score:(size.x*size.y+size.x*size.z+size.y*size.z)/(distance*distance)});});
  meshes.sort((a,b)=>b.score-a.score);const samples=[];
  for(const {mesh}of meshes.slice(0,8)){const g=mesh.geometry,p=g.attributes.position,n=Math.floor((g.index?.count??p.count)/3);for(const i of new Set([0,Math.floor(n/3),Math.floor(2*n/3),n-1])){if(i<0)continue;const point=new THREE.Vector3();for(let k=0;k<3;k++)point.add(new THREE.Vector3().fromBufferAttribute(p,g.index?g.index.getX(i*3+k):i*3+k));point.multiplyScalar(1/3).applyMatrix4(mesh.matrixWorld);samples.push(point);}}
  return samples;
@@ -18,7 +22,7 @@ export function visibleObjectSubjects(objects,camera,root,{maxDistance=Infinity}
  for(const object of objects){const roots=new Set(object.roots instanceof Map?object.roots.keys():object.roots);let visibleSamples=0;
   for(const obj of roots){const bounds=new THREE.Box3().setFromObject(obj);if(bounds.isEmpty()||bounds.distanceToPoint(origin)>=maxDistance||!frustum.intersectsBox(bounds))continue;const center=bounds.getCenter(new THREE.Vector3());let visible=0;
    const check=point=>{const projected=point.clone().project(camera);if(Math.abs(projected.x)>1||Math.abs(projected.y)>1||projected.z>1||projected.z< -1||origin.distanceTo(point)>=maxDistance)return false;
-    ray.far=Math.min(maxDistance,origin.distanceTo(point)+.02);ray.set(origin,point.clone().sub(origin).normalize());const hit=ray.intersectObject(root,true).find(h=>{if(!h.object.isMesh||h.object.material?.transparent||h.distance>=maxDistance)return false;for(let p=h.object;p&&p!==root;p=p.parent)if(!p.visible)return false;return true;});let parent=hit?.object;while(parent&&!roots.has(parent))parent=parent.parent;return Boolean(parent);
+    ray.far=Math.min(maxDistance,origin.distanceTo(point)+.02);ray.set(origin,point.clone().sub(origin).normalize());const hit=ray.intersectObject(root,true).find(h=>{if(isDecorativeVisual(h.object)||!h.object.isMesh||h.object.material?.transparent||h.distance>=maxDistance)return false;for(let p=h.object;p&&p!==root;p=p.parent)if(!p.visible)return false;return true;});let parent=hit?.object;while(parent&&!roots.has(parent))parent=parent.parent;return Boolean(parent);
    };
    for(const fraction of[.25,.5,.85]){const point=center.clone();point.y=bounds.min.y+(bounds.max.y-bounds.min.y)*fraction;if(check(point))visible++;}
    if(!visible){let probes=0;for(const point of surfaceSamples(obj,frustum,origin,maxDistance)){const projected=point.clone().project(camera);if(Math.abs(projected.x)>1||Math.abs(projected.y)>1||projected.z>1||projected.z< -1)continue;if(probes++>=12)break;if(check(point)&&++visible>=3)break;}}

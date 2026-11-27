@@ -124,6 +124,7 @@ export function createCityClouds(scene, {
 
   function dispose() {
     scene.remove(mesh);
+    mesh.dispose();
     geometry.dispose();
     material.dispose();
   }
