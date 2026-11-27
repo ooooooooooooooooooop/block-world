@@ -2,10 +2,57 @@ import * as THREE from 'three';
 import {prepareRoadSection,roadBandGeometry,roadBridgeSection,closeRoadDeckGeometry} from '../../src/road-sections.mjs';
 import {createPlanarIndex,furnitureBounds} from '../../src/planar-index.mjs';
 import {createWalkSurfaceIndex,walkSolid,walkSurface} from '../../src/walk-spaces.mjs';
+import {ACTOR_BODY} from '../../src/actor-motion.mjs';
+import {sampleTerrain,segmentHitsFurniture} from '../../src/world.mjs';
 
 export const yanghuRecovered=new Set([18542,18543,18544,18545,18546,18547]);
 export const xiangjiangParkRecovered=new Set([7847,7848,7849]);
 export const malanshanParkRecovered=new Set(Array.from({length:22},(_,i)=>15264+i));
+export const urbanR177Recovered=new Set([[1753,1776],[1817,1840],[4238,4247],[7856,7867],[9279,9288],[12288,12294],[12299,12303],[17906,17923],[17950,17967],[18400,18416]]
+  .flatMap(([first,last])=>Array.from({length:last-first+1},(_,i)=>first+i)));
+
+export function sweepUrbanUnderpasses(t,raw,uppers,lowers,constraints){
+  const upperIds=new Set(uppers.map(String));
+  const entry=greenwayUnderpassFixture(t,raw,new Set([...upperIds,...lowers.map(String)]));
+  // The lower ribbon supports the actor. Only upper deck solids obstruct it.
+  entry.furniture=entry.furniture.filter(o=>upperIds.has(o.spaceId));
+  for(const id of upperIds){
+    if(!entry.furniture.some(solid=>solid.spaceId===id))throw new Error('Missing upper deck solid: '+id);
+  }
+  entry.furnitureIndex=createPlanarIndex(entry.furniture,furnitureBounds);
+  return lowers.map(lower=>{
+    const road=entry.roads.find(r=>r.id===String(lower));
+    const stations=constraints.filter(r=>r.lower===lower).map(r=>r.lowerStation);
+    let total=0,blocked=0;
+    const lo=Math.min(...stations)-8,hi=Math.max(...stations)+8;
+    for(let i=1;i<road.points.length;i++){
+      if(road.stations[i]<lo||road.stations[i-1]>hi)continue;
+      for(const band of road.crossSection.bands.filter(b=>['walkway','carriageway'].includes(b.role))){
+        for(let j=0;j<=10;j++){
+          const offset=band.min+(band.max-band.min)*j/10;
+          const point=index=>{
+            const p=road.points[index],f=road.frames[index];
+            const x=p.x+f[0]*offset,z=p.z+f[1]*offset;
+            return {x,y:(road.groundConforming?sampleTerrain(entry,x,z):p.y)+band.y,z};
+          };
+          const a=point(i-1),b=point(i),dx=b.x-a.x,dz=b.z-a.z;
+          const lengthSquared=dx*dx+dz*dz;
+          if(lengthSquared<1e-12)continue;
+          const floor=(x,z)=>{
+            if(road.groundConforming)return sampleTerrain(entry,x,z)+band.y;
+            const fraction=Math.max(0,Math.min(1,((x-a.x)*dx+(z-a.z)*dz)/lengthSquared));
+            return a.y+(b.y-a.y)*fraction;
+          };
+          for(const [from,to] of [[a,b],[b,a]]){
+            blocked+=Number(segmentHitsFurniture(entry,from,to,floor,ACTOR_BODY));
+            total++;
+          }
+        }
+      }
+    }
+    return {lower,total,blocked};
+  });
+}
 
 export function greenwayUnderpassFixture(t,raw,ids){
   const e={...raw,originX:raw.ix*1024,originZ:raw.iz*1024,group:new THREE.Group()};

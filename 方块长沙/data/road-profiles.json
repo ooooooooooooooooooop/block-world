@@ -204,7 +204,241 @@
       "https://www.openstreetmap.org/way/1042529058",
       "https://www.openstreetmap.org/way/1042529060"
     ]
-  }
+  },
+    {
+      "id": "r177-wuyi-baisha-1530649745",
+      "host": 1530649745,
+      "members": [],
+      "memberKind": "single-bridge",
+      "approachWays": [
+        1527090428
+      ],
+      "clearanceLowerWays": [
+        184964585,
+        1551657762
+      ],
+      "isolatedClearanceRepair": true,
+      "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+      "evidence": [
+        "https://www.openstreetmap.org/way/1530649745",
+        "https://www.openstreetmap.org/way/1527090428",
+        "https://www.openstreetmap.org/way/184964585",
+        "https://www.openstreetmap.org/way/1551657762"
+      ]
+    },
+    {
+      "id": "r177-guitang-mulian-186030198",
+      "host": 186030198,
+      "members": [],
+      "memberKind": "single-bridge",
+      "approachWays": [
+        1550060828,
+        1550060833
+      ],
+      "clearanceLowerWays": [
+        1413216820
+      ],
+      "isolatedClearanceRepair": true,
+      "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+      "evidence": [
+        "https://www.openstreetmap.org/way/186030198",
+        "https://www.openstreetmap.org/way/1550060828",
+        "https://www.openstreetmap.org/way/1550060833",
+        "https://www.openstreetmap.org/way/1413216820"
+      ]
+    },
+    {
+      "id": "r177-guitang-mulian-186030217",
+      "host": 186030217,
+      "members": [],
+      "memberKind": "single-bridge",
+      "approachWays": [
+        1550060797,
+        1550060798
+      ],
+      "clearanceLowerWays": [
+        1413216820
+      ],
+      "isolatedClearanceRepair": true,
+      "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+      "evidence": [
+        "https://www.openstreetmap.org/way/186030217",
+        "https://www.openstreetmap.org/way/1550060797",
+        "https://www.openstreetmap.org/way/1550060798",
+        "https://www.openstreetmap.org/way/1413216820"
+      ]
+    },
+    {
+      "id": "r177-liuyang-binhe-834619693",
+      "host": 834619693,
+      "members": [],
+      "memberKind": "single-bridge",
+      "approachWays": [
+        442410306,
+        834619694
+      ],
+      "clearanceLowerWays": [
+        557823231,
+        1551662410
+      ],
+      "isolatedClearanceRepair": true,
+      "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+      "evidence": [
+        "https://www.openstreetmap.org/way/834619693",
+        "https://www.openstreetmap.org/way/442410306",
+        "https://www.openstreetmap.org/way/834619694",
+        "https://www.openstreetmap.org/way/557823231",
+        "https://www.openstreetmap.org/way/1551662410"
+      ]
+    },
+    {
+      "id": "r177-yuelu-tongzipo-390446840",
+      "host": 390446840,
+      "members": [],
+      "memberKind": "single-bridge",
+      "approachWays": [
+        390447172,
+        390449541,
+        757746730
+      ],
+      "clearanceLowerWays": [
+        1526437356,
+        1530747571
+      ],
+      "isolatedClearanceRepair": true,
+      "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+      "evidence": [
+        "https://www.openstreetmap.org/way/390446840",
+        "https://www.openstreetmap.org/way/390447172",
+        "https://www.openstreetmap.org/way/390449541",
+        "https://www.openstreetmap.org/way/757746730",
+        "https://www.openstreetmap.org/way/1526437356",
+        "https://www.openstreetmap.org/way/1530747571"
+      ]
+    },
+    {
+      "id": "r177-changwang-north-ring-1485469672",
+      "host": 1485469672,
+      "members": [],
+      "memberKind": "single-bridge",
+      "approachWays": [
+        1485469673,
+        1485469678
+      ],
+      "clearanceLowerWays": [
+        357518132,
+        389528957
+      ],
+      "isolatedClearanceRepair": true,
+      "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+      "evidence": [
+        "https://www.openstreetmap.org/way/1485469672",
+        "https://www.openstreetmap.org/way/1485469673",
+        "https://www.openstreetmap.org/way/1485469678",
+        "https://www.openstreetmap.org/way/357518132",
+        "https://www.openstreetmap.org/way/389528957"
+      ]
+    },
+    {
+      "id": "r177-changwang-north-ring-1485469681",
+      "host": 1485469681,
+      "members": [],
+      "memberKind": "single-bridge",
+      "approachWays": [
+        1485469680,
+        1485469709
+      ],
+      "clearanceLowerWays": [
+        357518132,
+        389528957
+      ],
+      "isolatedClearanceRepair": true,
+      "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+      "evidence": [
+        "https://www.openstreetmap.org/way/1485469681",
+        "https://www.openstreetmap.org/way/1485469680",
+        "https://www.openstreetmap.org/way/1485469709",
+        "https://www.openstreetmap.org/way/357518132",
+        "https://www.openstreetmap.org/way/389528957"
+      ]
+    },
+    {
+      "id": "r177-riverside-ramp-406834328",
+      "host": 406834328,
+      "members": [],
+      "memberKind": "single-bridge",
+      "approachWays": [
+        405088779,
+        406834326
+      ],
+      "clearanceLowerWays": [
+        357518153,
+        1450638072
+      ],
+      "isolatedClearanceRepair": true,
+      "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+      "evidence": [
+        "https://www.openstreetmap.org/way/406834328",
+        "https://www.openstreetmap.org/way/405088779",
+        "https://www.openstreetmap.org/way/406834326",
+        "https://www.openstreetmap.org/way/357518153",
+        "https://www.openstreetmap.org/way/1450638072"
+      ]
+    },
+    {
+      "id": "r177-xianfeng-103279832",
+      "host": 103279832,
+      "members": [],
+      "memberKind": "single-bridge",
+      "approachWays": [
+        103279756,
+        103279809
+      ],
+      "clearanceLowerWays": [
+        103279597,
+        554688204,
+        1299836268,
+        1299836269
+      ],
+      "isolatedClearanceRepair": true,
+      "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+      "evidence": [
+        "https://www.openstreetmap.org/way/103279832",
+        "https://www.openstreetmap.org/way/103279756",
+        "https://www.openstreetmap.org/way/103279809",
+        "https://www.openstreetmap.org/way/103279597",
+        "https://www.openstreetmap.org/way/554688204",
+        "https://www.openstreetmap.org/way/1299836268",
+        "https://www.openstreetmap.org/way/1299836269"
+      ]
+    },
+    {
+      "id": "r177-xianfeng-103280038",
+      "host": 103280038,
+      "members": [],
+      "memberKind": "single-bridge",
+      "approachWays": [
+        103279655,
+        103279860
+      ],
+      "clearanceLowerWays": [
+        103279597,
+        554688204,
+        1299836268,
+        1299836269
+      ],
+      "isolatedClearanceRepair": true,
+      "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+      "evidence": [
+        "https://www.openstreetmap.org/way/103280038",
+        "https://www.openstreetmap.org/way/103279655",
+        "https://www.openstreetmap.org/way/103279860",
+        "https://www.openstreetmap.org/way/103279597",
+        "https://www.openstreetmap.org/way/554688204",
+        "https://www.openstreetmap.org/way/1299836268",
+        "https://www.openstreetmap.org/way/1299836269"
+      ]
+    }
   ],
   "defaultRoadWidth": 3.5,
   "defaultWidths": {

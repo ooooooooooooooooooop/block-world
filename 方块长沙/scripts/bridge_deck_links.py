@@ -46,13 +46,13 @@ def declared_deck_assemblies(roads, profiles, declarations, sample_metres=3, hei
         member_kind=declaration.get('memberKind','public-path');margin=declaration.get('ownerEndMarginMetres',0)
         offset=declaration.get('verticalOffsetMetres',0)
         parallel_sidewalks=member_kind=='parallel-sidewalks'
-        single=member_kind=='single-footbridge'
+        single=member_kind in {'single-footbridge','single-bridge'}
         if (not ident or ident in seen or host_id not in roads or not isinstance(members,list) or
             (bool(members) or any(k in declaration for k in ('side','maxDistanceMetres','minimumOverlapMetres'))
              if single else not members or not isinstance(distance,(int,float)) or not math.isfinite(distance) or
              not 0<distance<=(24 if parallel_sidewalks else 12) or not isinstance(minimum,(int,float)) or
              not math.isfinite(minimum) or minimum<=0 or side not in {'left','right'}) or
-            member_kind not in {'public-path','parallel-carriageway','parallel-sidewalks','single-footbridge'} or
+            member_kind not in {'public-path','parallel-carriageway','parallel-sidewalks','single-footbridge','single-bridge'} or
             not isinstance(margin,(int,float)) or not math.isfinite(margin) or not 0<=margin<=100 or
             not isinstance(offset,(int,float)) or not math.isfinite(offset) or abs(offset)>.5 or
             not isinstance(sources,list) or not sources or
@@ -64,7 +64,12 @@ def declared_deck_assemblies(roads, profiles, declarations, sample_metres=3, hei
                     and r['tags'].get('layer')=='1')
         walking_host=(mapped_sidewalk(host) and len(members)==1 if parallel_sidewalks else
                       host['tags'].get('highway')=='footway' and host['tags'].get('layer')=='1')
-        if (not host['bridge'] or (not walking_host or declaration.get('isolatedClearanceRepair') is not True or
+        # Fit a mapped carriageway or cycleway independently. Adjacent
+        # carriageways need no lateral ties when each has its own approaches.
+        highway=host['tags'].get('highway')
+        eligible_host=(highway is not None and (highway not in WALKING or highway=='cycleway')
+                       if member_kind=='single-bridge' else walking_host)
+        if (not host['bridge'] or (not eligible_host or declaration.get('isolatedClearanceRepair') is not True or
                 offset!=0 or margin!=0 if parallel_sidewalks or single else host['tags'].get('highway') in WALKING)):
             raise ValueError('Invalid declared bridge host: '+str(ident))
         if len(set(members))!=len(members) or any(k not in roads for k in members):

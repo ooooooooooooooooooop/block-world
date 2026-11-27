@@ -47,6 +47,46 @@ class BridgeProfilesTests(unittest.TestCase):
                 self.assertEqual(len(target), recovered)
                 self.assertTrue(all(row['passed'] for row in target))
 
+    def test_r177_released_bindings_are_isolated_and_recover_their_targets(self):
+        expected = {
+            'r177-wuyi-baisha-1530649745': (1530649745, [1527090428], [184964585, 1551657762], 17),
+            'r177-guitang-mulian-186030198': (186030198, [1550060828, 1550060833], [1413216820], 5),
+            'r177-guitang-mulian-186030217': (186030217, [1550060797, 1550060798], [1413216820], 5),
+            'r177-liuyang-binhe-834619693': (834619693, [442410306, 834619694], [557823231, 1551662410], 12),
+            'r177-yuelu-tongzipo-390446840': (390446840, [390447172, 390449541, 757746730], [1526437356, 1530747571], 12),
+            'r177-changwang-north-ring-1485469672': (1485469672, [1485469673, 1485469678], [357518132, 389528957], 18),
+            'r177-changwang-north-ring-1485469681': (1485469681, [1485469680, 1485469709], [357518132, 389528957], 18),
+            'r177-riverside-ramp-406834328': (406834328, [405088779, 406834326], [357518153, 1450638072], 10),
+            'r177-xianfeng-103279832': (103279832, [103279756, 103279809], [103279597, 554688204, 1299836268, 1299836269], 24),
+            'r177-xianfeng-103280038': (103280038, [103279655, 103279860], [103279597, 554688204, 1299836268, 1299836269], 24),
+        }
+        catalogue = json.loads((ROOT/'data/bridge-elevations.json').read_text('utf8'))
+        applied = {item.get('sourceBinding', {}).get('id'): item for item in catalogue['deckLinks']['applied']}
+        bindings = {item['id']: item for item in ROAD_PROFILES['deckBindings'] if item['id'].startswith('r177-')}
+        self.assertEqual(bindings.keys(), expected.keys())
+        preexisting = {k for item in ROAD_PROFILES['deckBindings'] if not item['id'].startswith('r177-')
+                       for k in [item['host'], *item['members'], *item.get('approachWays', [])]}
+        for ident, (host, approaches, lowers, recovered) in expected.items():
+            with self.subTest(binding=ident):
+                binding = bindings[ident]
+                self.assertEqual((binding['host'], binding['approachWays'], binding['clearanceLowerWays']),
+                                 (host, approaches, lowers))
+                self.assertEqual(binding['memberKind'], 'single-bridge')
+                self.assertEqual(binding['members'], [])
+                self.assertIs(binding['isolatedClearanceRepair'], True)
+                editable = {host, *approaches}
+                self.assertFalse(editable & preexisting)
+                fit = applied[ident]
+                self.assertIs(fit['estimated'], True)
+                self.assertIs(fit['isolatedClearanceRepair'], True)
+                self.assertEqual(fit['solverStatus'], 0)
+                self.assertEqual(fit['recoveredTargetSamples'], recovered)
+                self.assertEqual(fit['editableWays'], [f'way/{key}' for key in sorted(editable)])
+                target = [row for row in catalogue['constraints'] if row['upper'] == host and row['lower'] in lowers]
+                self.assertEqual(len(target), fit['clearanceRepairSamples'])
+                self.assertTrue(all(row['passed'] and row['adoptedDeckY'] >= row['requiredDeckY'] - 1e-6
+                                    for row in target))
+
     def compile(self, roads):
         return compile_bridge_profiles(roads, lambda x,z: 10, lambda x,z:(x,z), OPTIONS)
 
@@ -471,6 +511,24 @@ class BridgeProfilesTests(unittest.TestCase):
         deck['tags']['layer']='2'
         with self.assertRaisesRegex(ValueError,'bridge host'):
             declared_deck_assemblies(roads,profiles,[binding])
+
+    def test_single_road_bridge_binding_requires_isolation_without_lateral_ties(self):
+        from bridge_deck_links import declared_deck_assemblies
+        deck = road(1, [(1, 0, 0), (2, 50, 0)], True, 1, kind='secondary')
+        lower = road(2, [(3, 25, -10), (4, 25, 10)], kind='secondary')
+        profiles, _, _ = self.compile([deck, lower])
+        roads = {1: deck, 2: lower}
+        binding = {'id': 'isolated-road-bridge', 'host': 1, 'members': [], 'memberKind': 'single-bridge',
+                   'clearanceLowerWays': [2], 'isolatedClearanceRepair': True,
+                   'evidence': ['https://example.org/bridge']}
+        assembly, = declared_deck_assemblies(roads, profiles, [binding])
+        self.assertEqual((assembly['connector'], assembly['members'], assembly['ties']), (1, [], []))
+        for invalid in ({'members': [2]}, {'side': 'left'}, {'isolatedClearanceRepair': False},
+                        {'heightControls': [{'ground': [0, 0]}]}, {'graphJoins': [{'member': 2}]}):
+            with self.assertRaises(ValueError):
+                declared_deck_assemblies(roads, profiles, [{**binding, **invalid}])
+        with self.assertRaisesRegex(ValueError, 'bridge host'):
+            declared_deck_assemblies({1: {**deck, 'bridge': False}, 2: lower}, profiles, [binding])
 
 if __name__=='__main__':
     unittest.main()
