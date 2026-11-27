@@ -19,11 +19,45 @@ export function nearbyNpcDensity(player,npcs){
  return Math.min(1,density/6);
 }
 function inside(x,z,ring){let yes=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const[a,b]=ring[i],[c,d]=ring[j];if((b>z)!==(d>z)&&x<(c-a)*(z-b)/(d-b)+a)yes=!yes;}return yes;}
-function distance(x,z,points,closed=false){let best=Infinity;for(let i=1;i<points.length+(closed?1:0);i++){const a=points[i-1],b=points[i%points.length],dx=b[0]-a[0],dz=b[1]-a[1],t=clamp(((x-a[0])*dx+(z-a[1])*dz)/(dx*dx+dz*dz||1));best=Math.min(best,Math.hypot(x-a[0]-t*dx,z-a[1]-t*dz));}return best;}
-function polygonDistance(x,z,r){
- const inOuter=inside(x,z,r.polygon),hole=(r.holes??[]).find(h=>inside(x,z,h));
- if(inOuter&&!hole)return 0;
- return distance(x,z,hole??r.polygon,true);
+function nearestEdge(x,z,points,closed=false){
+ let best={distance:Infinity};
+ for(let i=1;i<points.length+(closed?1:0);i++){
+  const a=points[i-1],b=points[i%points.length],dx=b[0]-a[0],dz=b[1]-a[1];
+  const t=clamp(((x-a[0])*dx+(z-a[1])*dz)/(dx*dx+dz*dz||1));
+  const px=a[0]+t*dx,pz=a[1]+t*dz,distance=Math.hypot(x-px,z-pz);
+  if(distance<best.distance)best={x:px,z:pz,distance};
+ }
+ return best;
+}
+function polygonInfluence({x,y,z},record,rules,includeTarget=false){
+ const inOuter=inside(x,z,record.polygon),holes=record.holes??[];
+ const hole=holes.find(ring=>inside(x,z,ring)),within=inOuter&&!hole;
+ let edge=within&&!includeTarget?null:nearestEdge(x,z,hole??record.polygon,true);
+ if(within&&includeTarget)for(const ring of holes){
+  const candidate=nearestEdge(x,z,ring,true);
+  if(candidate.distance<edge.distance)edge=candidate;
+ }
+ let weight=smooth(1-(within?0:edge.distance)/record.reach);
+ if(record.kind==='water')weight*=smooth(1-Math.abs(y-waterHeightAt(record.water,x,z))/rules.verticalReach);
+ return {weight,edge};
+}
+
+export function citizenScenery(position,entries,rules=AMBIENCE_RULES){
+ let bestWater=null,bestGreen=null,region='street';
+ for(const entry of entries)for(const record of entry.ambienceRegions?.query(position.x,position.z)??[]){
+  if(!record.polygon)continue;
+  const {weight,edge}=polygonInfluence(position,record,rules,true);
+  if(weight<=(record.kind==='water'?.45:.55))continue;
+  if(record.kind==='water'){
+   region='waterfront';
+   if(!bestWater||weight>bestWater.weight||weight===bestWater.weight&&record.id<bestWater.id)bestWater={weight,edge,id:record.id};
+  }else{
+   if(region==='street')region='park';
+   if(!bestGreen||weight>bestGreen.weight||weight===bestGreen.weight&&record.id<bestGreen.id)bestGreen={weight,edge,id:record.id};
+  }
+ }
+ const edge=(bestWater??bestGreen)?.edge;
+ return {region,target:edge&&edge.distance>=.25?{x:edge.x,z:edge.z}:null};
 }
 export function createAmbienceRegions(entry,data,rules=AMBIENCE_RULES){
  const records=[];
@@ -37,8 +71,8 @@ export function createAmbienceRegions(entry,data,rules=AMBIENCE_RULES){
 export function regionalAmbience(player,entries,{support=null,time='day',rules=AMBIENCE_RULES,trafficActivity,npcDensity,weather='clear',underBridge=false}={}){
  const weights={green:0,road:0,water:0},contributors={};
  for(const entry of entries)for(const r of entry.ambienceRegions?.query(player.x,player.z)??[]){
-  const d=r.polygon?polygonDistance(player.x,player.z,r):Math.max(0,distance(player.x,player.z,r.points)-r.halfWidth);let value=smooth(1-d/r.reach);
-  if(r.kind==='water')value*=smooth(1-Math.abs(player.y-waterHeightAt(r.water,player.x,player.z))/rules.verticalReach);
+  let value=r.polygon?polygonInfluence(player,r,rules).weight
+   :smooth(1-Math.max(0,nearestEdge(player.x,player.z,r.points).distance-r.halfWidth)/r.reach);
   if(r.kind==='road'){
    let best=Infinity,y=player.y;for(let i=1;i<r.road.points.length;i++){const a=r.road.points[i-1],b=r.road.points[i],dx=b.x-a.x,dz=b.z-a.z,t=clamp(((player.x-a.x)*dx+(player.z-a.z)*dz)/(dx*dx+dz*dz||1)),dist=Math.hypot(player.x-a.x-t*dx,player.z-a.z-t*dz);if(dist<best){best=dist;y=a.y+t*(b.y-a.y);}}
    value*=smooth(1-Math.abs(player.y-y)/rules.verticalReach);

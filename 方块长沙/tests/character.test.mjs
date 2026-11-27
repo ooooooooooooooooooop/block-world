@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { makeBlockPerson, CHARACTER_PART_BUDGET } from '../src/character.mjs';
+import {createPixelPalette} from '../src/pixel-surfaces.mjs';
+import { makeBlockPerson, CHARACTER_PART_BUDGET, CHARACTER_SURFACE_PART_LIMITS } from '../src/character.mjs';
 
 function collect(root) {
   const meshes = [];
@@ -77,4 +78,60 @@ test('the photo prop and shared pose return to neutral after photography', () =>
   person.pose({mode:'idle'});
   assert.ok(parts.every(p=>p.userData.renderEnabled===false));assert.equal(person.arms[1].rotation.z,0);
   assert.ok(person.legs.every(p=>p.rotation.x===0));
+});
+
+
+test('every legal citizen silhouette preserves folded bounds and surface capacity',()=>{
+  const surfaces=createPixelPalette();
+  for(const style of [0,1,2,3,4,5])for(const bag of [0,1,2,3])for(const outerwear of [0,1,2]){
+    const {root,pose,arms}=makeBlockPerson({isNpc:true,shirt:0xb47759,surfaces,appearance:{style,bag,outerwear,nightGlow:true}});
+    const meshes=collect(root),counts={};
+    for(const mesh of meshes){
+      assert.ok(mesh.geometry instanceof THREE.BoxGeometry);
+      const kind=mesh.material.userData.pixelSurface;
+      counts[kind]=(counts[kind]??0)+1;
+    }
+    assert.ok(meshes.length<=44);
+    for(const [kind,count] of Object.entries(counts))assert.ok(count<=CHARACTER_SURFACE_PART_LIMITS[kind]);
+    assert.equal(meshes[0].material.color.getHex(),0xb47759);
+    const umbrella=root.getObjectByName('umbrella'),glow=root.getObjectByName('hand-glow');
+    const resting=()=>{
+      const box=new THREE.Box3().setFromObject(root),width=box.getSize(new THREE.Vector3()).x;
+      assert.ok(box.min.y>=-.011&&box.min.y<=.011);
+      assert.ok(box.max.y>=1.87&&box.max.y<=1.98);
+      assert.ok(width>=.9&&width<=1.05);
+      assert.deepEqual(umbrella.position.toArray(),[.38,.82,0]);
+      assert.ok([...collect(umbrella),...collect(glow)].every(m=>m.userData.renderEnabled===false));
+    };
+    resting();
+    pose({mode:'walk',phase:1,umbrellaOpen:true,handGlow:true});
+    assert.equal(arms[1].rotation.x,.48);
+    const grip=new THREE.Vector3(0,-.72,-.012).applyEuler(arms[1].rotation).add(arms[1].position);
+    assert.ok(umbrella.position.distanceTo(grip)<1e-8);
+    assert.deepEqual(umbrella.rotation.toArray().slice(0,3),[0,0,0]);
+    assert.deepEqual(glow.children[0].scale.toArray(),[.12,.17,.02]);
+    assert.ok(umbrella.visible&&glow.visible);
+    pose({handGlow:true,umbrellaOpen:true,lantern:true});
+    assert.deepEqual(glow.children[0].scale.toArray(),[.13,.15,.13]);
+    for(const mode of ['camera','photo','selfie','group-photo','stand','wave']){
+      pose({mode,umbrellaOpen:true,handGlow:true});
+      assert.ok(!umbrella.visible&&!glow.visible);
+    }
+    pose();resting();
+    meshes.forEach(mesh=>mesh.geometry.dispose());
+    for(const mat of new Set(meshes.map(mesh=>mesh.material)))mat.dispose();
+  }
+  surfaces.dispose();
+});
+
+test('player polish follows idle and running gait with photo pose priority',()=>{
+  const player=makeBlockPerson();
+  assert.equal(player.root.getObjectByName('umbrella'),undefined);
+  player.pose({polish:true,idlePhase:Math.PI/2});
+  assert.deepEqual(player.arms.map(arm=>arm.rotation.x),[.025,-.025]);
+  player.pose({mode:'walk',phase:Math.PI/2,run:true,polish:true});
+  assert.ok(Math.abs(player.arms[0].rotation.x-.59)<1e-9);
+  assert.equal(player.legs[0].rotation.x,-.55);
+  player.pose({mode:'stand',phase:Math.PI/2,polish:true});
+  assert.ok(player.arms.every(arm=>arm.rotation.x===0));
 });

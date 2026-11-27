@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import {createPixelPalette,boxSurfaceUV} from './pixel-surfaces.mjs';
 
 export const CHARACTER_PART_BUDGET = 48;
-export const CHARACTER_SURFACE_PART_LIMITS = {cloth:15,skin:5,flat:7,hair:7,leather:3};
+export const CHARACTER_SURFACE_PART_LIMITS = {cloth:20,skin:5,flat:7,hair:7,leather:4,glow:1};
 const PERSON_SCALE=.9;
 
-const SKINS = [0xd9aa84, 0xe8c09c, 0xb98262];
-const TROUSERS = [0x35475b, 0x4c4d48, 0x53644e];
-const HAIR = [0x302923, 0x4b332a, 0x65452f];
+const SKINS = [0xd9aa84, 0xe8c09c, 0xb98262, 0xc99773, 0x95644e, 0x71483b];
+const TROUSERS = [0x35475b, 0x4c4d48, 0x53644e, 0x333138, 0x7a6755, 0x62576b, 0x526771, 0x272f37];
+const HAIR = [0x302923, 0x4b332a, 0x65452f, 0x211d24, 0x89817b, 0x966747];
 const EYE_WHITE = 0xf4ead8;
 const EYE_INK = 0x28292b;
 const SHOE = 0x24272a;
@@ -46,7 +46,7 @@ function addHair(root, style, mat) {
     }
     box(root, 'hair-tie', 0.15, 0.12, 0.15, 0.045, 1.79, 0.385, mat);
     box(root, 'hair-tail', 0.17, 0.25, 0.16, 0.045, 1.59, 0.385, mat);
-  } else {
+  } else if (style === 2) {
     box(root, 'hair-swept-fringe', 0.42, 0.17, 0.10, -0.07, 1.99, -0.296, mat);
     box(root, 'hair-swept-lock', 0.20, 0.23, 0.12, 0.145, 1.91, -0.282, mat);
     box(root, 'hair-side-part', 0.21, 0.10, 0.55, 0.145, 2.13, 0.015, mat);
@@ -54,17 +54,35 @@ function addHair(root, style, mat) {
     for (const side of [-1, 1]) {
       box(root, 'hair-temple', 0.09, 0.22, 0.47, side * 0.272, 1.87, 0.005, mat);
     }
+  } else if (style === 3) {
+    box(root,'hair-crop',.56,.10,.53,0,1.925,.035,mat);
+    box(root,'hair-crop-fringe',.30,.08,.09,.08,1.96,-.28,mat);
+  } else if (style === 4) {
+    box(root,'hair-bun',.24,.23,.22,0,2.05,.29,mat);
+    box(root,'hair-bun-fringe',.48,.11,.09,0,1.97,-.29,mat);
+    box(root,'hair-bun-back',.54,.25,.10,0,1.84,.28,mat);
+  } else {
+    for(const side of [-1,1]){
+      box(root,'hair-bob-side',.12,.35,.48,side*.26,1.79,.02,mat);
+      box(root,'hair-bob-tip',.15,.12,.36,side*.25,1.58,.075,mat);
+    }
+    box(root,'hair-bob-back',.59,.34,.12,0,1.77,.29,mat);
   }
 }
 
 /** Create an original block-style person with feet on y=0 and face toward -Z. */
-export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, {surfaces=createPixelPalette()} = {}) {
+export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, options = {}) {
+  if(typeof isNpc==='object'&&isNpc!==null){
+    options=isNpc;
+    ({isNpc=false,shirt:color=0x4d88b2,variant=0}=options);
+  }
+  const {surfaces=createPixelPalette(),appearance}=options;
   const style = ((Math.trunc(Number(variant) || 0) % 3) + 3) % 3;
   const shirtColor = new THREE.Color(color);
   const shirt = material(shirtColor,'cloth',surfaces);
-  const skin = material(SKINS[style],'skin',surfaces);
-  const trousers = material(TROUSERS[style],'cloth',surfaces);
-  const hair = material(HAIR[style],'hair',surfaces);
+  const skin = material(SKINS[appearance?.skin??style],'skin',surfaces);
+  const trousers = material(TROUSERS[appearance?.trousers??style],'cloth',surfaces);
+  const hair = material(HAIR[appearance?.hair??style],'hair',surfaces);
   const trimColor = shirtColor.clone().getHSL({}).l < 0.42
     ? shirtColor.clone().lerp(new THREE.Color(0xffffff), 0.52)
     : shirtColor.clone().lerp(new THREE.Color(0x20242a), 0.34);
@@ -91,7 +109,7 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, {s
   }
   box(root, 'nose', 0.075, 0.09, 0.08, 0, 1.735, -0.294, skin);
   box(root, 'mouth', 0.105, 0.027, 0.025, 0, 1.655, -0.27, ink);
-  addHair(root, style, hair);
+  addHair(root, appearance?.style??style, hair);
 
   const arms = [];
   const legs = [];
@@ -116,9 +134,26 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, {s
   }
 
   // An original travel silhouette; the camera is only shown when taking a photo.
-  if (!isNpc || style === 1) {
+  const outerwear=appearance?.outerwear??0;
+  if(outerwear===1){
+    for(const side of [-1,1])box(root,'jacket-panel',.24,.64,.045,side*.23,1.135,-.228,trim);
+  }else if(outerwear===2){
+    box(root,'cap-crown',.66,.095,.59,0,2.145,.015,trim);
+    box(root,'cap-brim',.53,.045,.19,0,2.075,-.34,trim);
+  }
+  if(outerwear)box(root,'scarf',.28,.10,.26,0,1.52,-.045,trim);
+
+  const bag=appearance?.bag??(!isNpc||style===1?1:0);
+  if (bag===1) {
     box(root, 'travel-bag', .49, .53, .18, 0, 1.13, .29, trim);
     box(root, 'bag-pocket', .35, .20, .045, 0, 1.0, .40, shirt);
+  }
+  if(bag===2){
+    box(root,'crossbody-bag',.24,.26,.11,.23,.99,-.275,trim);
+    box(root,'crossbody-strap',.045,.58,.025,-.025,1.22,-.266,shirt).rotation.z=.57;
+  }else if(bag===3){
+    box(arms[0],'tote-bag',.20,.30,.25,0,-.86,.10,trim);
+    box(arms[0],'tote-handle',.075,.13,.16,0,-.665,.09,shirt);
   }
   const cameraProp = new THREE.Group(); cameraProp.name = 'travel-camera';
   cameraProp.position.set(0, -.55, -.17); arms[0].add(cameraProp);
@@ -129,23 +164,63 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, {s
   ];
   for (const part of cameraParts) part.userData.renderEnabled = false;
   cameraProp.visible = false;
+  const umbrella=new THREE.Group(),glow=new THREE.Group();
+  const umbrellaParts=[];
+  let glowPart;
+  if(isNpc){
+    umbrella.name='umbrella';glow.name='hand-glow';
+    root.add(umbrella,glow);
+    const canopy=material(appearance?.umbrellaColor??0x335873,'cloth',surfaces);
+    umbrellaParts.push(
+      box(umbrella,'umbrella-handle',.055,1.52,.055,0,.76,0,shoe),
+      box(umbrella,'umbrella-canopy',1.48,.08,1.54,0,1.52,.22,canopy),
+      box(umbrella,'umbrella-crown',1.16,.09,1.22,0,1.605,.22,canopy),
+    );
+    const warm=new THREE.MeshBasicMaterial({color:0xffb86b});
+    warm.userData.pixelSurface='glow';
+    glowPart=box(glow,'warm-light',1,1,1,0,0,0,warm);
+  }
+  const grip=new THREE.Vector3();
+  function placeProp(group,arm,open,x){
+    group.visible=open;
+    if(open){
+      grip.set(0,-.72,-.012).applyEuler(arm.rotation).add(arm.position);
+      group.position.copy(grip);group.scale.setScalar(1);
+    }else{
+      group.position.set(x,.82,0);group.scale.setScalar(.04);
+    }
+  }
   root.scale.setScalar(PERSON_SCALE);
-  function pose({mode='idle',phase=0,speed=0,run=false,dt=0}={}) {
+  function pose({mode='idle',phase=0,speed=0,run=false,dt=0,polish=false,idlePhase=phase,umbrellaOpen=false,handGlow=false,lantern=false}={}) {
     const blend=dt>0?1-Math.exp(-18*dt):1;
-    const walking=mode==='walk', photographing=mode==='photo'||mode==='selfie';
+    const walking=mode==='walk', photographing=mode==='photo'||mode==='selfie'||mode==='camera'||mode==='group-photo';
+    const open=isNpc&&umbrellaOpen&&!photographing&&mode!=='stand'&&mode!=='wave';
+    const lit=isNpc&&appearance?.nightGlow&&handGlow&&!photographing&&mode!=='stand'&&mode!=='wave';
     const swing=walking?Math.sin(phase)*(run?.55:.36):0;
     for(let i=0;i<2;i++) {
-      const wave=mode==='selfie'&&i===1;
-      const ax=photographing&&i===0?1.08:(walking?(i?-swing:swing):0);
+      const wave=(mode==='selfie'||mode==='wave'||mode==='group-photo')&&i===1;
+      const shoulder=polish&&walking&&run?Math.sin(phase)*.04:0;
+      const idleSway=polish&&mode==='idle'?Math.sin(idlePhase)*.025:0;
+      const ax=photographing&&i===0?1.08:open&&i===1?.48:lit&&i===0?.31:
+        (i?-1:1)*(swing+shoulder+idleSway);
       const az=wave?2.35+Math.sin(phase*2)*.10:0;
-      arms[i].rotation.x+=(ax-arms[i].rotation.x)*blend;
-      arms[i].rotation.z+=(az-arms[i].rotation.z)*blend;
+      const gripBlend=(open&&i===1||lit&&i===0)?1:blend;
+      arms[i].rotation.x+=(ax-arms[i].rotation.x)*gripBlend;
+      arms[i].rotation.z+=(az-arms[i].rotation.z)*gripBlend;
       legs[i].rotation.x+=((walking?swing*(i?1:-1):0)-legs[i].rotation.x)*blend;
     }
     cameraProp.visible=photographing;
     cameraProp.rotation.x=-arms[0].rotation.x;
     for(const part of cameraParts)part.userData.renderEnabled=photographing;
+    if(isNpc){
+      placeProp(umbrella,arms[1],open,.38);
+      placeProp(glow,arms[0],Boolean(lit),-.38);
+      for(const part of umbrellaParts)part.userData.renderEnabled=open;
+      glowPart.userData.renderEnabled=Boolean(lit);
+      glowPart.scale.set(lantern?.13:.12,lantern?.15:.17,lantern?.13:.02);
+    }
     root.userData.pose=mode;root.userData.speed=speed;
   }
+  if(isNpc)pose();
   return { root, arms, legs, pose };
 }

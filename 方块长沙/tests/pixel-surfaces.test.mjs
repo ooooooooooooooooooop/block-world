@@ -44,7 +44,7 @@ test('crowd batching preserves identity, tint, world texel scale and ray visibil
  const batch=createPeopleBatch({surfaces:palette,maxPeople:1,idOf:a=>a.id});world.add(batch.root);world.updateMatrixWorld(true);assert.equal(batch.update([actor]),true);
  assert.equal(batch.update([actor]),false);
  person.root.position.x+=.1;world.updateMatrixWorld(true);assert.equal(batch.update([actor]),true);
- assert.equal(batch.evidence().count,actor.parts.length);assert.equal(batch.evidence().batches.filter(b=>b.textured).length,4);
+ assert.equal(batch.evidence().count,actor.parts.filter(p=>p.userData.renderEnabled!==false).length);assert.equal(batch.evidence().batches.filter(b=>b.textured).length,4);
  const cloth=batch.root.children.find(o=>o.name==='people-cloth'),color=new THREE.Color();cloth.getColorAt(0,color);assert.equal(color.getHex(),0x985e75);
  const size=cloth.geometry.attributes.instancePartSize;assert.ok(Math.abs(size.getX(0)-.72*.9)<1e-6);
  const ray=new THREE.Raycaster(new THREE.Vector3(0,1,0),new THREE.Vector3(0,0,-1),.1,10);batch.root.updateMatrixWorld(true);
@@ -73,4 +73,42 @@ test('directional shadow projection stays on the same absolute texel grid throug
   // The render origin may move by a chunk; it must not change the world alignment.
   const local=snapped.clone().sub(new THREE.Vector3(2048,0,0));assert.ok(local.clone().add(new THREE.Vector3(2048,0,0)).distanceTo(snapped)<1e-8);
  }
+});
+
+
+test('forty citizens fit each batch and raycasts track moved and folded props',()=>{
+ const surfaces=createPixelPalette(),world=new THREE.Group();
+ const batch=createPeopleBatch({surfaces,idOf:actor=>actor.id});world.add(batch.root);
+ const actors=Array.from({length:40},(_,id)=>{
+  const person=makeBlockPerson({isNpc:true,surfaces,variant:1,appearance:{style:1,outerwear:1,bag:1,nightGlow:true}});
+  person.root.position.x=id*4;
+  person.pose({umbrellaOpen:true,handGlow:true});
+  world.add(person.root);return {...person,id,parts:parts(person.root)};
+ });
+ world.updateMatrixWorld(true);batch.update(actors);batch.setGlowIntensity(.35);
+ const glow=batch.root.getObjectByName('people-glow');
+ assert.equal(glow.count,40);
+ assert.equal(glow.material.color.r,.35);
+ assert.ok(glow.material.isMeshBasicMaterial&&glow.material.fog&&glow.material.toneMapped);
+ assert.ok(!glow.castShadow&&!glow.receiveShadow&&!glow.material.transparent);
+ assert.equal(glow.geometry.attributes.instancePartSize,undefined);
+ assert.equal(glow.instanceColor.count,40);
+ for(const surface of batch.evidence().batches)assert.ok(surface.count<=surface.capacity);
+ const ray=new THREE.Raycaster(new THREE.Vector3(.4,3,1),new THREE.Vector3(0,0,-1),.01,3);
+ ray.ray.origin.y=actors[0].root.getObjectByName('umbrella-canopy').getWorldPosition(new THREE.Vector3()).y;
+ assert.ok(batch.rayHits(ray).some(h=>h.ownerId===0));
+ actors[0].root.position.set(-8,0,0);
+ world.updateMatrixWorld(true);batch.update(actors);ray.ray.origin.x-=8;
+ assert.ok(batch.rayHits(ray).some(h=>h.ownerId===0));
+ actors[0].pose({mode:'camera'});
+ world.updateMatrixWorld(true);batch.update(actors);
+ assert.equal(batch.rayHits(ray).length,0);
+ batch.update([]);
+ assert.equal(batch.rayHits(ray).length,0);
+ assert.equal(glow.visible,false);
+ actors[0].pose({umbrellaOpen:true,handGlow:true});
+ world.updateMatrixWorld(true);batch.update(actors.slice(0,1));
+ assert.ok(batch.rayHits(ray).every(h=>h.ownerId===0));
+ assert.ok(batch.rayHits(ray).length>0);
+ batch.dispose();surfaces.dispose();
 });
