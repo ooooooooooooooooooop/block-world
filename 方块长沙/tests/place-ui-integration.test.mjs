@@ -1,0 +1,94 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {createPlaySession} from '../src/play-session.mjs';
+import {bindGameInput} from '../src/game-input.mjs';
+import {createArrivalBannerTracker} from '../src/arrival-banner.mjs';
+import {nearbyPlaceDestinations} from '../src/place-interactions.mjs';
+import {createJourney} from '../src/journey.mjs';
+import {SURFACE_METRO_EXITS} from '../src/wuyi-metro-exits.mjs';
+
+const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
+const app=read('../src/app.mjs').replace(/^import .*\r?\n/gm,'').replace(/boot\(\);\s*$/,'');
+const html=read('../index.html');
+
+function fixture(){
+  const win=new EventTarget(),document=new EventTarget(),elements=new Map(),calls=[];
+  let clock=0;
+  const element=()=>Object.assign(new EventTarget(),{hidden:true,disabled:false,dataset:{},style:{},textContent:'',
+    focus(){},replaceChildren(...children){this.children=children;}});
+  for(const [,id] of html.matchAll(/\bid="([^"]+)"/g))elements.set(id,element());
+  const get=id=>{assert.ok(elements.has(id),id);return elements.get(id);};
+  win.performance={now:()=>clock};
+  const canvas=get('world');
+  Object.assign(document,{getElementById:get,createElement:element,defaultView:win,activeElement:canvas,hasFocus:()=>true});
+  canvas.ownerDocument=document;
+  const destination={id:'p',name:'附近景点',world:{x:4,z:0},position:{source:'map'}};
+  const session=createPlaySession(),metro={kind:'metro',id:'metro',exit:SURFACE_METRO_EXITS[0]};
+  const world={npc:false,place:metro,interact(){calls.push('npc');return {found:this.npc,message:'原提示'};},
+    getInteractionCandidate(){return this.npc;},getPlaceInteractionCandidate(){calls.push('place');return this.place?{place:this.place}:null;},
+    stopMovement(){},endInteraction(){},setAutoWalk(){},setRoute(){},getMapPlaces:()=>[destination],getState:()=>({x:0,y:0,z:0,distanceWalked:0})};
+  let pendingRoute;
+  world.planPlaceRoute=(_,p)=>{calls.push(p.id);return new Promise(resolve=>{pendingRoute=resolve;});};
+  const api=runInNewContext(app+`
+    world=testWorld;
+    openNpc=()=>{testCalls.push('openNpc');showPanel('npc-dialog');};
+    ensureGraph=async()=>({});
+    syncAudioActivity=()=>{};
+    hud={update(){},setArrivalBanner(){}};
+    experience={registerPlace:p=>({id:p.id})};
+    journey=testJourney;
+    input=bindGameInput({canvas:$('world'),getContext:session.snapshot,onAction:handleAction,onManualMove:()=>clearRest()});
+    ({start,showPanel,closePanels,handleAction,get resting(){return restingBenchId;},get announced(){return announcedDiscoveries;},input});
+  `,{document,performance:win.performance,createPlaySession:()=>session,createDialoguePicker:()=>null,
+    createArrivalBannerTracker,createJourney,nearbyPlaceDestinations,bindGameInput,testWorld:world,testCalls:calls,
+    testJourney:createJourney({pois:[destination],legacyVisited:[destination.id]}),setTimeout:()=>0,clearTimeout(){},
+    localStorage:{setItem(){}},manifest:{},requestAnimationFrame(){}});
+  const key=code=>{
+    clock+=10;
+    const event=new Event('keydown',{cancelable:true});
+    Object.defineProperties(event,{code:{value:code},timeStamp:{value:clock}});
+    win.dispatchEvent(event);
+  };
+  api.start();
+  return {api,get,key,session,world,calls,finishRoute:()=>pendingRoute({reachable:true,distance:4})};
+}
+
+test('key E gives NPC priority and is blocked in dialogue, photo, panel and lightbox contexts',()=>{
+  const f=fixture();f.world.npc=true;f.key('KeyE');
+  assert.deepEqual(f.calls,['npc','openNpc']);
+  f.key('KeyE');f.api.closePanels();f.session.enterPhoto();f.key('KeyE');f.session.exitPhoto();
+  f.api.showPanel('help-panel');f.key('KeyE');f.api.closePanels();
+  f.get('postcard-lightbox').hidden=false;f.key('KeyE');
+  assert.deepEqual(f.calls,['npc','openNpc']);
+});
+
+test('the place navigation button plans the nearby POI and an old request cannot close a reopened panel',async()=>{
+  const f=fixture();f.key('KeyE');
+  assert.equal(f.session.panel,'place-panel');assert.equal(f.get('place-route').hidden,false);
+  f.get('place-route').onclick();await Promise.resolve();await Promise.resolve();
+  assert.ok(f.calls.includes('p'));
+  f.api.closePanels();f.key('KeyE');f.finishRoute();
+  await Promise.resolve();await Promise.resolve();
+  assert.equal(f.session.panel,'place-panel');
+  assert.equal(f.get('route-phase').textContent,'步行前往');
+});
+
+test('starting with a restored discovery seeds deduplication and the first movement ends bench rest',()=>{
+  const f=fixture();
+  assert.ok(f.api.announced.has('p'));
+  f.world.place={kind:'bench',id:'bench'};f.key('KeyE');
+  assert.equal(f.api.resting,'bench');
+  f.key('KeyW');assert.equal(f.api.resting,null);assert.equal(f.api.input.sample().forward,1);
+});
+
+test('district data is shipped by the build and both map layers draw before the player',()=>{
+  assert.match(read('../scripts/build.mjs'),/'district-boundaries\.geojson'/);
+  assert.match(html,/id="arrival-banner" role="status" aria-live="polite"/);
+  assert.ok(app.indexOf('c.drawImage(mapBase')<app.indexOf('drawMetroMarkers(c,'));
+  assert.ok(app.indexOf('drawMetroMarkers(c,')<app.indexOf('c.arc(px,py'));
+  const hud=read('../src/game-hud.mjs');
+  assert.ok(hud.indexOf('drawMetroMarkers(c,')<hud.indexOf('c.translate(...goalPoint)'));
+  assert.ok(hud.indexOf('drawMetroMarkers(c,')<hud.indexOf('c.rotate(state.yaw)'));
+});

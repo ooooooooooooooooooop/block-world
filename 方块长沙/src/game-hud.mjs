@@ -4,11 +4,13 @@ import {bearingTo,PHOTO_LOOKOUTS,completedLookout} from './city-experience.mjs';
 import {buildStampWallEntries,resolvePoiPostcard} from './poi-visuals.mjs';
 import {guideDurationSeconds,pickDefaultGuideChapter,resolvePoiGuideChapters} from './audio-guide-v2.mjs';
 import {resolveNpcPortrait} from './city-stories.mjs';
+import {centeredMapRect,drawMetroMarkers,layoutMetroMarkers,mapLineSegments} from './metro-map-layer.mjs';
+import {SURFACE_METRO_EXITS} from './wuyi-metro-exits.mjs';
 const $ = id => document.getElementById(id);
 const escape = text => String(text??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const subjectName = s => ({'527545451':'长沙国金中心 T2','527545453':'长沙国金中心 T1'}[s.key?.replace('osm:','')] || s.name);
 const formatDistance = m => m<1000?`${Math.round(m)} 米`:`${(m/1000).toFixed(1)} 公里`;
-export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,narratives=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'})}) {
+export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,narratives=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null}) {
   const narrativeById=narratives?.byId??narratives;
   let signature='',poiVisuals=null,pack6Art=initialPack6Art,lastTime='day';
   const selectedChapters=new Map();
@@ -105,8 +107,9 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     drawMinimap(state,data);
   }
   function drawMinimap(state, data) {
-    const canvas = $('mini-map'), size = 196, dpr = Math.min(devicePixelRatio || 1, 2), scale = size / 440;
-    if (canvas.width !== size * dpr) { canvas.width = size * dpr; canvas.height = size * dpr; }
+    const canvas = $('mini-map'), size = canvas.clientWidth||196, dpr = Math.min(devicePixelRatio || 1, 2), scale = size / 440;
+    const pixels=Math.round(size*dpr);
+    if (canvas.width!==pixels||canvas.height!==pixels) {canvas.width=pixels;canvas.height=pixels;}
     const c = canvas.getContext('2d');c.setTransform(dpr, 0, 0, dpr, 0, 0);c.clearRect(0, 0, size, size);c.fillStyle = '#a8b58b';c.fillRect(0, 0, size, size);
     const xy = (x, z) => [(x - state.x) * scale + size / 2, (z - state.z) * scale + size / 2];
     function path(points, close = false) { c.beginPath();points.forEach((p, i) => { const q = Array.isArray(p) ? xy(p[0], p[1]) : xy(p.x, p.z);i ? c.lineTo(...q) : c.moveTo(...q); });if (close) c.closePath(); }
@@ -121,9 +124,15 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
       c.fillStyle = data.discoveries[poi.id] ? '#f3cb68' : '#f5edda';c.fillRect(x - 3, y - 3, 6, 6);c.strokeStyle = '#384947';c.strokeRect(x - 3, y - 3, 6, 6);
     }
     const goal=experience.tracked(data);
+    let goalPoint=null;
     if(goal){const [gx,gy]=xy(goal.world.x,goal.world.z);const dx=gx-size/2,dy=gy-size/2;
       const ratio=Math.min(1,(size/2-12)/Math.max(Math.abs(dx),Math.abs(dy),1));
-      const x=size/2+dx*ratio,y=size/2+dy*ratio;c.save();c.translate(x,y);c.rotate(Math.PI/4);
+      goalPoint=[size/2+dx*ratio,size/2+dy*ratio];}
+    const protectedRects=[centeredMapRect(size/2,size/2,24,24),{x:size-60,y:size-20,width:56,height:16},{x:4,y:3,width:20,height:18}];
+    if(goalPoint)protectedRects.push(centeredMapRect(...goalPoint,18,18));
+    const protectedSegments=mapLineSegments(getRoute()?.points??[],xy);
+    drawMetroMarkers(c,layoutMetroMarkers(SURFACE_METRO_EXITS,{project:xy,width:size,height:size,protectedRects,protectedSegments}),{width:size,height:size,font:canvasFont(10,700)});
+    if(goalPoint){c.save();c.translate(...goalPoint);c.rotate(Math.PI/4);
       c.fillStyle='#ffd56c';c.fillRect(-4,-4,8,8);c.strokeStyle='#242a31';c.strokeRect(-4,-4,8,8);c.restore();}
     for (const n of world.getNpcStates()) { const [x, y] = xy(n.x, n.z);if (x > 2 && y > 2 && x < size - 2 && y < size - 2) { c.fillStyle = '#765348';c.fillRect(x - 1, y - 1, 3, 3); } }
     c.save();c.translate(size / 2, size / 2);c.rotate(state.yaw);c.beginPath();c.moveTo(0, -9);c.lineTo(6, 7);c.lineTo(0, 3);c.lineTo(-6, 7);c.closePath();c.fillStyle = '#fff9e6';c.fill();c.strokeStyle = '#283a38';c.lineWidth = 2;c.stroke();c.restore();
@@ -131,5 +140,11 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
   }
   function setPoiVisuals(value){poiVisuals=value;signature='';if(world&&getJourney())update(world.getState());}
   function setPack6Art(value){pack6Art=value;signature='';if(world&&getJourney())update(world.getState());}
-  return {update,setPoiVisuals,setPack6Art};
+  function setArrivalBanner(event){
+    const banner=$('arrival-banner');
+    const message=event?`${event.kind==='discovery'?'到访':'进入'} · ${event.name}`:'';
+    banner.hidden=!event;
+    if(banner.textContent!==message)banner.textContent=message;
+  }
+  return {update,setPoiVisuals,setPack6Art,setArrivalBanner};
 }

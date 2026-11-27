@@ -14,7 +14,7 @@ for(const family of ['city-kit','landmarks']){
 await mkdir(out,{recursive:true});
 for(const item of ['index.html','styles.css','src','assets'])await cp(resolve(root,item),resolve(out,item),{recursive:true});
 await mkdir(resolve(out,'data'),{recursive:true});
-for(const item of ['pois.json','pois.csv','sources.json','world-manifest.json','graph.json','map.json','data-report.json','building-assets.json','building-assemblies.json','building-height-evidence.json','building-exteriors.json','urban-boundary.geojson','urban-scope-source.json','road-profiles.json','road-dimensions.json','water-bodies.json','public-areas.json'])await cp(resolve(root,'data',item),resolve(out,'data',item));
+for(const item of ['pois.json','pois.csv','sources.json','world-manifest.json','graph.json','map.json','data-report.json','building-assets.json','building-assemblies.json','building-height-evidence.json','building-exteriors.json','urban-boundary.geojson','district-boundaries.geojson','urban-scope-source.json','road-profiles.json','road-dimensions.json','water-bodies.json','public-areas.json'])await cp(resolve(root,'data',item),resolve(out,'data',item));
 const narrativesSource=resolve(root,'data/poi-narratives.json'),narrativesOut=resolve(out,'data/poi-narratives.json');
 let narrativesText=null;
 try{narrativesText=await readFile(narrativesSource,'utf8');}catch(e){if(e.code!=='ENOENT')throw e;}

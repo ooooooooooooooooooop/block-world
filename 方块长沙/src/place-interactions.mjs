@@ -1,0 +1,49 @@
+import {bearingTo,productionPlaces} from './city-experience.mjs';
+import {SURFACE_METRO_EXITS} from './wuyi-metro-exits.mjs';
+import {COURT_TRANSIT} from './wuyi-transit.mjs';
+
+export function findPlaceInteraction(from, places, {canReach=()=>true,radius=3,maxLevelDifference=.9}={}) {
+  const candidates=[];
+  for (const place of places) for (const anchor of place.anchors) {
+    const dy=anchor.y-from.y, distance=Math.hypot(anchor.x-from.x,dy,anchor.z-from.z);
+    if (distance<=radius && Math.abs(dy)<=maxLevelDifference) candidates.push({place,anchor,distance});
+  }
+  candidates.sort((a,b)=>a.distance-b.distance || a.place.id.localeCompare(b.place.id));
+  return candidates.find(({anchor,place})=>canReach(from,anchor,place))??null;
+}
+
+export function nearbyPlaceDestinations(from, pois, {limit=3,maxDistance=500}={}) {
+  return productionPlaces(pois).filter(p=>p.id&&p.name&&Number.isFinite(p.world?.x)&&Number.isFinite(p.world?.z)&&
+    (p.position?.source||p.sceneSource?.url||p.sourceIds?.length)).map(p=>{
+    const {distance,label}=bearingTo(from,p.world);
+    return {poiId:p.id,name:p.name,direction:label,distanceMeters:distance,pointRole:p.pointRole??'representative'};
+  }).filter(p=>p.distanceMeters<=maxDistance).sort((a,b)=>a.distanceMeters-b.distanceMeters||a.poiId.localeCompare(b.poiId)).slice(0,limit);
+}
+
+export function* loadedInteractionPlaces(entries, from, {standingAt,bodyRadius}) {
+  for (const entry of entries) {
+    for (const record of entry.walkConnections??[]) {
+      if (record.terminal==='closed-modeled-run') {
+        const exit=SURFACE_METRO_EXITS.find(e=>record.spaceId===`metro:${e.stationName}:${e.id}`);
+        if (exit) yield {id:record.spaceId,kind:'metro',exit,anchors:record.points};
+      } else if (record.kind==='public-floor-path') {
+        const room=COURT_TRANSIT.rooms.find(r=>r.portalId&&r.id===record.spaceId&&record.id===`wuyi-${r.portalId}-reconstructed-foyer`);
+        if (room) yield {id:room.id,kind:'foyer',name:room.level,anchors:record.points.slice(0,room.portalId==='6D'?2:undefined)};
+      }
+    }
+    for (const object of entry.environmentEvidence?.mapped??[]) {
+      if (!['bench','guidepost'].includes(object.kind)||!object.source?.url||Math.hypot(object.x-from.x,object.z-from.z)>5) continue;
+      const sin=Math.sin(object.yaw),cos=Math.cos(object.yaw);
+      const offsets=object.kind==='bench'
+        ? [[0,-object.dimensions.depth/2-bodyRadius-.18]]
+        : [[0,-bodyRadius-.35],[0,bodyRadius+.35],
+          [-object.dimensions.width/2-bodyRadius-.18,0],[object.dimensions.width/2+bodyRadius+.18,0]];
+      const anchors=offsets.flatMap(([u,v])=>{
+        const anchor={x:object.x+u*cos+v*sin,y:object.y,z:object.z-u*sin+v*cos};
+        const support=standingAt(anchor);
+        return support?[{...anchor,y:support.y}]:[];
+      });
+      yield {id:object.id,kind:object.kind,name:object.tags?.name??(object.kind==='bench'?'长椅':'路牌'),anchors};
+    }
+  }
+}
