@@ -1,0 +1,2660 @@
+{
+  "schemaVersion": 1,
+  "baselineCommit": "817602f966f8ab62531516df3643e725b67eb38a",
+  "basis": "R177 发行路面与生产人物碰撞体双向扫掠；逐桥使用 R175/R177 局部隔离预检。局部隔离预检保护全部受影响的原通过项，并将作用域外共享节点冻结。未发行的路面不生成替代碰撞体。高程与求解位移均为模型估算。",
+  "actorBody": {
+    "radius": 0.5,
+    "height": 1.96,
+    "gap": 0.05
+  },
+  "before": {
+    "total": 18679,
+    "passed": 16233,
+    "failed": 2446
+  },
+  "after": {
+    "total": 18679,
+    "passed": 16233,
+    "failed": 2446
+  },
+  "delta": {
+    "preserved": 16233,
+    "recovered": 0,
+    "regressed": 0
+  },
+  "baselineCatalogueSha256": "8f7f7706d021495b784884c2b4e194c67e5d82b21519605fb3c0a7f0cbfdfdf7",
+  "candidateCatalogueSha256": "8f7f7706d021495b784884c2b4e194c67e5d82b21519605fb3c0a7f0cbfdfdf7",
+  "sampleIdentitySha256": "93a990b6fe8963e09a7598262650542e161fa98995e8ef9da8b1428716469c6e",
+  "r177PassingIndexSha256": "41f29db16daced38475e44109a176e49ed9554ed311fde14dcf07ccfb62d44b3",
+  "recoveredIndices": [],
+  "adoptedFiles": [],
+  "groups": [
+    {
+      "id": "xiangya",
+      "tile": "-3_-2",
+      "uppers": [
+        1565266679
+      ],
+      "lowers": [
+        185140682,
+        389259869,
+        1247066825,
+        1247066829,
+        1292927396,
+        1292927398,
+        1527671699
+      ],
+      "baselineTargetSamples": 36,
+      "baselineTargetPasses": 0,
+      "endpoints": {
+        "1565266679": [
+          {
+            "node": 14253059061,
+            "incident": [
+              [
+                1565266678,
+                "steps",
+                null,
+                1,
+                3,
+                null
+              ],
+              [
+                1565266679,
+                "footway",
+                "yes",
+                0,
+                2,
+                null
+              ]
+            ]
+          },
+          {
+            "node": 14253059063,
+            "incident": [
+              [
+                1565266679,
+                "footway",
+                "yes",
+                1,
+                2,
+                null
+              ],
+              [
+                1565266684,
+                "steps",
+                null,
+                1,
+                3,
+                null
+              ]
+            ]
+          }
+        ]
+      },
+      "missingLowerSources": {
+        "1247066825": {
+          "tags": {
+            "highway": "primary",
+            "lane_markings": "yes",
+            "lanes": "2",
+            "layer": "-1",
+            "maxheight": "4.5",
+            "name": "湘雅路隧道",
+            "oneway": "yes",
+            "surface": "asphalt",
+            "tunnel": "yes"
+          },
+          "allReleasedTiles": []
+        },
+        "1247066829": {
+          "tags": {
+            "highway": "primary",
+            "lanes": "3",
+            "layer": "-1",
+            "maxheight": "4.5",
+            "name": "湘雅路隧道",
+            "oneway": "yes",
+            "surface": "asphalt",
+            "tunnel": "yes"
+          },
+          "allReleasedTiles": []
+        },
+        "1292927396": {
+          "tags": {
+            "highway": "primary_link",
+            "lane_markings": "yes",
+            "layer": "-1",
+            "maxheight": "4.5",
+            "oneway": "yes",
+            "surface": "asphalt",
+            "tunnel": "yes"
+          },
+          "allReleasedTiles": []
+        },
+        "1292927398": {
+          "tags": {
+            "highway": "primary_link",
+            "lane_markings": "yes",
+            "layer": "-1",
+            "maxheight": "4.5",
+            "oneway": "yes",
+            "surface": "asphalt",
+            "tunnel": "yes"
+          },
+          "allReleasedTiles": []
+        }
+      },
+      "preflight": {
+        "1565266679": {
+          "error": "Isolated clearance batch rejected: [{'sourceKey': 'way/1565266679', 'parentSourceKey': 'way/1565266679', 'vehicleSourceKeys': ['way/1565266679'], 'nativeJoin': None, 'nativeTerminal': None, 'lateralTies': 0, 'maximumRaise': 0.0, 'maximumLowering': -0.0, 'solverStatus': 2, 'estimated': True, 'sourceBinding': {'id': 'r178-xiangya-1565266679', 'memberKind': 'single-footbridge', 'verticalOffsetMetres': 0, 'verticalOffsetRole': None, 'evidence': ['https://www.openstreetmap.org/way/1565266679', 'https://www.openstreetmap.org/way/185140682', 'https://www.openstreetmap.org/way/389259869', 'https://www.openstreetmap.org/way/1247066825', 'https://www.openstreetmap.org/way/1247066829', 'https://www.openstreetmap.org/way/1292927396', 'https://www.openstreetmap.org/way/1292927398', 'https://www.openstreetmap.org/way/1527671699'], 'estimated': True, 'basis': 'Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.'}, 'clearanceRepairSamples': 36, 'isolatedClearanceRepair': True, 'editableWays': ['way/1565266679'], 'reason': 'infeasible-or-bounded-solver-limit', 'solverMessage': 'The problem is infeasible. (HiGHS Status 8: model_status is Infeasible; primal_status is None)'}]"
+        }
+      },
+      "anchorIssues": [
+        "way/1565266679 node/14253059061 与 way/1565266678 共点，冻结该节点",
+        "way/1565266679 node/14253059063 与 way/1565266684 共点，冻结该节点"
+      ],
+      "decision": "skipped",
+      "reason": "两条楼梯均以内部节点接桥，超出既有端点接线模型；固定接点无解，且四条下层隧道缺发行 ribbon。",
+      "baselineSweep": {
+        "missingLowers": [
+          1247066825,
+          1247066829,
+          1292927396,
+          1292927398
+        ],
+        "sweeps": [
+          {
+            "lower": 185140682,
+            "total": 44,
+            "blocked": 44
+          },
+          {
+            "lower": 389259869,
+            "total": 44,
+            "blocked": 22
+          },
+          {
+            "lower": 1527671699,
+            "total": 44,
+            "blocked": 44
+          }
+        ]
+      },
+      "adoptedSweep": {
+        "missingLowers": [
+          1247066825,
+          1247066829,
+          1292927396,
+          1292927398
+        ],
+        "sweeps": [
+          {
+            "lower": 185140682,
+            "total": 44,
+            "blocked": 44
+          },
+          {
+            "lower": 389259869,
+            "total": 44,
+            "blocked": 22
+          },
+          {
+            "lower": 1527671699,
+            "total": 44,
+            "blocked": 44
+          }
+        ]
+      },
+      "trialSweep": null,
+      "bindingsTried": [
+        {
+          "id": "r178-xiangya-1565266679",
+          "host": 1565266679,
+          "members": [],
+          "memberKind": "single-footbridge",
+          "approachWays": [],
+          "clearanceLowerWays": [
+            185140682,
+            389259869,
+            1247066825,
+            1247066829,
+            1292927396,
+            1292927398,
+            1527671699
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/1565266679",
+            "https://www.openstreetmap.org/way/185140682",
+            "https://www.openstreetmap.org/way/389259869",
+            "https://www.openstreetmap.org/way/1247066825",
+            "https://www.openstreetmap.org/way/1247066829",
+            "https://www.openstreetmap.org/way/1292927396",
+            "https://www.openstreetmap.org/way/1292927398",
+            "https://www.openstreetmap.org/way/1527671699"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "litu",
+      "tile": "6_2",
+      "uppers": [
+        708323085,
+        708323087
+      ],
+      "lowers": [
+        395690533,
+        616809620,
+        708323080,
+        708323094
+      ],
+      "baselineTargetSamples": 40,
+      "baselineTargetPasses": 0,
+      "endpoints": {
+        "708323085": [
+          {
+            "node": 6655911434,
+            "incident": [
+              [
+                708323083,
+                "steps",
+                null,
+                2,
+                3,
+                null
+              ],
+              [
+                708323085,
+                "footway",
+                "yes",
+                0,
+                2,
+                null
+              ]
+            ]
+          },
+          {
+            "node": 6655911435,
+            "incident": [
+              [
+                708323084,
+                "steps",
+                null,
+                0,
+                3,
+                null
+              ],
+              [
+                708323085,
+                "footway",
+                "yes",
+                1,
+                2,
+                null
+              ]
+            ]
+          }
+        ],
+        "708323087": [
+          {
+            "node": 6655911439,
+            "incident": [
+              [
+                708323086,
+                "steps",
+                null,
+                1,
+                2,
+                null
+              ],
+              [
+                708323087,
+                "footway",
+                "yes",
+                0,
+                2,
+                null
+              ]
+            ]
+          },
+          {
+            "node": 6655911440,
+            "incident": [
+              [
+                708323087,
+                "footway",
+                "yes",
+                1,
+                2,
+                null
+              ],
+              [
+                708323088,
+                "steps",
+                null,
+                0,
+                2,
+                null
+              ]
+            ]
+          }
+        ]
+      },
+      "missingLowerSources": {},
+      "preflight": {
+        "708323085": {
+          "error": "Isolated clearance batch rejected: [{'sourceKey': 'way/708323085', 'parentSourceKey': 'way/708323085', 'vehicleSourceKeys': ['way/708323085'], 'nativeJoin': None, 'nativeTerminal': None, 'lateralTies': 0, 'maximumRaise': 0.0, 'maximumLowering': -0.0, 'solverStatus': 2, 'estimated': True, 'sourceBinding': {'id': 'r178-litu-708323085', 'memberKind': 'single-footbridge', 'verticalOffsetMetres': 0, 'verticalOffsetRole': None, 'evidence': ['https://www.openstreetmap.org/way/708323085', 'https://www.openstreetmap.org/way/708323083', 'https://www.openstreetmap.org/way/708323084', 'https://www.openstreetmap.org/way/395690533', 'https://www.openstreetmap.org/way/616809620', 'https://www.openstreetmap.org/way/708323080', 'https://www.openstreetmap.org/way/708323094'], 'estimated': True, 'basis': 'Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.'}, 'approachWays': ['way/708323083', 'way/708323084'], 'clearanceRepairSamples': 20, 'isolatedClearanceRepair': True, 'editableWays': ['way/708323083', 'way/708323084', 'way/708323085'], 'reason': 'infeasible-or-bounded-solver-limit', 'solverMessage': 'The problem is infeasible. (HiGHS Status 8: model_status is Infeasible; primal_status is None)'}]"
+        },
+        "708323087": {
+          "error": "Isolated clearance batch rejected: [{'sourceKey': 'way/708323087', 'parentSourceKey': 'way/708323087', 'vehicleSourceKeys': ['way/708323087'], 'nativeJoin': None, 'nativeTerminal': None, 'lateralTies': 0, 'maximumRaise': 0.0, 'maximumLowering': -0.0, 'solverStatus': 2, 'estimated': True, 'sourceBinding': {'id': 'r178-litu-708323087', 'memberKind': 'single-footbridge', 'verticalOffsetMetres': 0, 'verticalOffsetRole': None, 'evidence': ['https://www.openstreetmap.org/way/708323087', 'https://www.openstreetmap.org/way/708323086', 'https://www.openstreetmap.org/way/708323088', 'https://www.openstreetmap.org/way/395690533', 'https://www.openstreetmap.org/way/616809620', 'https://www.openstreetmap.org/way/708323080', 'https://www.openstreetmap.org/way/708323094'], 'estimated': True, 'basis': 'Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.'}, 'approachWays': ['way/708323086', 'way/708323088'], 'clearanceRepairSamples': 20, 'isolatedClearanceRepair': True, 'editableWays': ['way/708323086', 'way/708323087', 'way/708323088'], 'reason': 'infeasible-or-bounded-solver-limit', 'solverMessage': 'The problem is infeasible. (HiGHS Status 8: model_status is Infeasible; primal_status is None)'}]"
+        }
+      },
+      "anchorIssues": [],
+      "decision": "skipped",
+      "reason": "两幅桥分别在冻结外端的独立楼梯接线约束下无解。",
+      "baselineSweep": {
+        "missingLowers": [],
+        "sweeps": [
+          {
+            "lower": 395690533,
+            "total": 132,
+            "blocked": 44
+          },
+          {
+            "lower": 616809620,
+            "total": 132,
+            "blocked": 46
+          },
+          {
+            "lower": 708323080,
+            "total": 132,
+            "blocked": 44
+          },
+          {
+            "lower": 708323094,
+            "total": 132,
+            "blocked": 44
+          }
+        ]
+      },
+      "adoptedSweep": {
+        "missingLowers": [],
+        "sweeps": [
+          {
+            "lower": 395690533,
+            "total": 132,
+            "blocked": 44
+          },
+          {
+            "lower": 616809620,
+            "total": 132,
+            "blocked": 46
+          },
+          {
+            "lower": 708323080,
+            "total": 132,
+            "blocked": 44
+          },
+          {
+            "lower": 708323094,
+            "total": 132,
+            "blocked": 44
+          }
+        ]
+      },
+      "trialSweep": null,
+      "bindingsTried": [
+        {
+          "id": "r178-litu-708323085",
+          "host": 708323085,
+          "members": [],
+          "memberKind": "single-footbridge",
+          "approachWays": [
+            708323083,
+            708323084
+          ],
+          "clearanceLowerWays": [
+            395690533,
+            616809620,
+            708323080,
+            708323094
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/708323085",
+            "https://www.openstreetmap.org/way/708323083",
+            "https://www.openstreetmap.org/way/708323084",
+            "https://www.openstreetmap.org/way/395690533",
+            "https://www.openstreetmap.org/way/616809620",
+            "https://www.openstreetmap.org/way/708323080",
+            "https://www.openstreetmap.org/way/708323094"
+          ]
+        },
+        {
+          "id": "r178-litu-708323087",
+          "host": 708323087,
+          "members": [],
+          "memberKind": "single-footbridge",
+          "approachWays": [
+            708323086,
+            708323088
+          ],
+          "clearanceLowerWays": [
+            395690533,
+            616809620,
+            708323080,
+            708323094
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/708323087",
+            "https://www.openstreetmap.org/way/708323086",
+            "https://www.openstreetmap.org/way/708323088",
+            "https://www.openstreetmap.org/way/395690533",
+            "https://www.openstreetmap.org/way/616809620",
+            "https://www.openstreetmap.org/way/708323080",
+            "https://www.openstreetmap.org/way/708323094"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shaoshan-south-ring",
+      "tile": "-2_5",
+      "uppers": [
+        52071378
+      ],
+      "lowers": [
+        442410348,
+        442410352,
+        1191312320,
+        1191312324
+      ],
+      "baselineTargetSamples": 26,
+      "baselineTargetPasses": 0,
+      "endpoints": {
+        "52071378": [
+          {
+            "node": 663696353,
+            "incident": [
+              [
+                52071378,
+                "primary",
+                "yes",
+                0,
+                3,
+                null
+              ],
+              [
+                1304359147,
+                "primary",
+                null,
+                4,
+                5,
+                null
+              ]
+            ]
+          },
+          {
+            "node": 663696354,
+            "incident": [
+              [
+                52071378,
+                "primary",
+                "yes",
+                2,
+                3,
+                null
+              ],
+              [
+                1524792759,
+                "primary",
+                null,
+                0,
+                7,
+                null
+              ]
+            ]
+          }
+        ]
+      },
+      "missingLowerSources": {
+        "442410348": {
+          "tags": {
+            "highway": "trunk",
+            "lanes": "3",
+            "layer": "-1",
+            "name": "南二环",
+            "oneway": "yes",
+            "source": "bing"
+          },
+          "allReleasedTiles": []
+        },
+        "442410352": {
+          "tags": {
+            "highway": "trunk",
+            "lanes": "3",
+            "layer": "-1",
+            "name": "南二环",
+            "oneway": "yes",
+            "source": "bing"
+          },
+          "allReleasedTiles": []
+        }
+      },
+      "preflight": {
+        "52071378": {
+          "attachedSamples": 32,
+          "targetSamples": 26,
+          "recoveredIndices": [
+            750,
+            751,
+            752,
+            753,
+            754,
+            755,
+            756,
+            757,
+            758,
+            759,
+            760,
+            761,
+            762,
+            763,
+            764,
+            765,
+            766,
+            767,
+            768,
+            769,
+            770,
+            771,
+            772,
+            773,
+            774,
+            775
+          ],
+          "regressed": [],
+          "offTargetRecovered": [],
+          "evidence": {
+            "sourceKey": "way/52071378",
+            "parentSourceKey": "way/52071378",
+            "vehicleSourceKeys": [
+              "way/52071378"
+            ],
+            "nativeJoin": null,
+            "nativeTerminal": null,
+            "lateralTies": 0,
+            "maximumRaise": 5.125410757450837,
+            "maximumLowering": -0.0,
+            "solverStatus": 0,
+            "estimated": true,
+            "sourceBinding": {
+              "id": "r178-shaoshan-south-ring-52071378",
+              "memberKind": "single-bridge",
+              "verticalOffsetMetres": 0,
+              "verticalOffsetRole": null,
+              "evidence": [
+                "https://www.openstreetmap.org/way/52071378",
+                "https://www.openstreetmap.org/way/1304359147",
+                "https://www.openstreetmap.org/way/1524792759",
+                "https://www.openstreetmap.org/way/442410348",
+                "https://www.openstreetmap.org/way/442410352",
+                "https://www.openstreetmap.org/way/1191312320",
+                "https://www.openstreetmap.org/way/1191312324"
+              ],
+              "estimated": true,
+              "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+            },
+            "approachWays": [
+              "way/1304359147",
+              "way/1524792759"
+            ],
+            "clearanceRepairSamples": 26,
+            "isolatedClearanceRepair": true,
+            "editableWays": [
+              "way/52071378",
+              "way/1304359147",
+              "way/1524792759"
+            ],
+            "recoveredTargetSamples": 26,
+            "preservedAffectedSamples": 6,
+            "hostEndpointCorrections": [
+              4.6473494253672385,
+              0.20021150512481256
+            ]
+          }
+        }
+      },
+      "anchorIssues": [],
+      "decision": "skipped",
+      "reason": "局部求解可恢复 26 条，但两条南二环主线在全部发行分块中均缺路面 ribbon，无法完成双层扫掠验收。",
+      "baselineSweep": {
+        "missingLowers": [
+          442410348,
+          442410352
+        ],
+        "sweeps": [
+          {
+            "lower": 1191312320,
+            "total": 44,
+            "blocked": 22
+          },
+          {
+            "lower": 1191312324,
+            "total": 44,
+            "blocked": 44
+          }
+        ]
+      },
+      "adoptedSweep": {
+        "missingLowers": [
+          442410348,
+          442410352
+        ],
+        "sweeps": [
+          {
+            "lower": 1191312320,
+            "total": 44,
+            "blocked": 22
+          },
+          {
+            "lower": 1191312324,
+            "total": 44,
+            "blocked": 44
+          }
+        ]
+      },
+      "trialSweep": null,
+      "bindingsTried": [
+        {
+          "id": "r178-shaoshan-south-ring-52071378",
+          "host": 52071378,
+          "members": [],
+          "memberKind": "single-bridge",
+          "approachWays": [
+            1304359147,
+            1524792759
+          ],
+          "clearanceLowerWays": [
+            442410348,
+            442410352,
+            1191312320,
+            1191312324
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/52071378",
+            "https://www.openstreetmap.org/way/1304359147",
+            "https://www.openstreetmap.org/way/1524792759",
+            "https://www.openstreetmap.org/way/442410348",
+            "https://www.openstreetmap.org/way/442410352",
+            "https://www.openstreetmap.org/way/1191312320",
+            "https://www.openstreetmap.org/way/1191312324"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "laodong-east",
+      "tile": "1_4",
+      "uppers": [
+        389384273
+      ],
+      "lowers": [
+        389384272,
+        389407112,
+        1192754566,
+        1526660723
+      ],
+      "baselineTargetSamples": 25,
+      "baselineTargetPasses": 0,
+      "endpoints": {
+        "389384273": [
+          {
+            "node": 3925548168,
+            "incident": [
+              [
+                389384273,
+                "footway",
+                "yes",
+                0,
+                2,
+                null
+              ]
+            ]
+          },
+          {
+            "node": 3925548167,
+            "incident": [
+              [
+                389384273,
+                "footway",
+                "yes",
+                1,
+                2,
+                null
+              ]
+            ]
+          }
+        ]
+      },
+      "missingLowerSources": {},
+      "preflight": {
+        "389384273": {
+          "error": "Isolated clearance batch rejected: [{'sourceKey': 'way/389384273', 'parentSourceKey': 'way/389384273', 'vehicleSourceKeys': ['way/389384273'], 'nativeJoin': None, 'nativeTerminal': None, 'lateralTies': 0, 'maximumRaise': 0.0, 'maximumLowering': -0.0, 'solverStatus': 2, 'estimated': True, 'sourceBinding': {'id': 'r178-laodong-east-389384273', 'memberKind': 'single-footbridge', 'verticalOffsetMetres': 0, 'verticalOffsetRole': None, 'evidence': ['https://www.openstreetmap.org/way/389384273', 'https://www.openstreetmap.org/way/389384272', 'https://www.openstreetmap.org/way/389407112', 'https://www.openstreetmap.org/way/1192754566', 'https://www.openstreetmap.org/way/1526660723'], 'estimated': True, 'basis': 'Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.'}, 'clearanceRepairSamples': 25, 'isolatedClearanceRepair': True, 'editableWays': ['way/389384273'], 'reason': 'infeasible-or-bounded-solver-limit', 'solverMessage': 'The problem is infeasible. (HiGHS Status 8: model_status is Infeasible; primal_status is None)'}]"
+        }
+      },
+      "anchorIssues": [
+        "way/389384273 node/3925548168 无原生接线",
+        "way/389384273 node/3925548167 无原生接线"
+      ],
+      "decision": "skipped",
+      "reason": "两端均无原生接线，隔离求解无锚且无解。",
+      "baselineSweep": {
+        "missingLowers": [],
+        "sweeps": [
+          {
+            "lower": 389384272,
+            "total": 66,
+            "blocked": 22
+          },
+          {
+            "lower": 389407112,
+            "total": 44,
+            "blocked": 22
+          },
+          {
+            "lower": 1192754566,
+            "total": 66,
+            "blocked": 22
+          },
+          {
+            "lower": 1526660723,
+            "total": 44,
+            "blocked": 22
+          }
+        ]
+      },
+      "adoptedSweep": {
+        "missingLowers": [],
+        "sweeps": [
+          {
+            "lower": 389384272,
+            "total": 66,
+            "blocked": 22
+          },
+          {
+            "lower": 389407112,
+            "total": 44,
+            "blocked": 22
+          },
+          {
+            "lower": 1192754566,
+            "total": 66,
+            "blocked": 22
+          },
+          {
+            "lower": 1526660723,
+            "total": 44,
+            "blocked": 22
+          }
+        ]
+      },
+      "trialSweep": null,
+      "bindingsTried": [
+        {
+          "id": "r178-laodong-east-389384273",
+          "host": 389384273,
+          "members": [],
+          "memberKind": "single-footbridge",
+          "approachWays": [],
+          "clearanceLowerWays": [
+            389384272,
+            389407112,
+            1192754566,
+            1526660723
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/389384273",
+            "https://www.openstreetmap.org/way/389384272",
+            "https://www.openstreetmap.org/way/389407112",
+            "https://www.openstreetmap.org/way/1192754566",
+            "https://www.openstreetmap.org/way/1526660723"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "jingxiu-luyuan",
+      "tile": "-5_-2",
+      "uppers": [
+        1568075530,
+        1568075532
+      ],
+      "lowers": [
+        1279727770,
+        1568075524
+      ],
+      "baselineTargetSamples": 22,
+      "baselineTargetPasses": 0,
+      "endpoints": {
+        "1568075530": [
+          {
+            "node": 14281758356,
+            "incident": [
+              [
+                1568075529,
+                "tertiary",
+                null,
+                1,
+                2,
+                null
+              ],
+              [
+                1568075530,
+                "tertiary",
+                "yes",
+                0,
+                2,
+                null
+              ]
+            ]
+          },
+          {
+            "node": 14281758355,
+            "incident": [
+              [
+                1568075530,
+                "tertiary",
+                "yes",
+                1,
+                2,
+                null
+              ],
+              [
+                1568075537,
+                "tertiary",
+                null,
+                0,
+                28,
+                null
+              ]
+            ]
+          }
+        ],
+        "1568075532": [
+          {
+            "node": 14281758358,
+            "incident": [
+              [
+                1279727771,
+                "tertiary",
+                null,
+                27,
+                28,
+                null
+              ],
+              [
+                1568075532,
+                "tertiary",
+                "yes",
+                0,
+                2,
+                null
+              ]
+            ]
+          },
+          {
+            "node": 14281758357,
+            "incident": [
+              [
+                1568075531,
+                "tertiary",
+                null,
+                0,
+                3,
+                null
+              ],
+              [
+                1568075532,
+                "tertiary",
+                "yes",
+                1,
+                2,
+                null
+              ]
+            ]
+          }
+        ]
+      },
+      "missingLowerSources": {},
+      "preflight": {
+        "1568075530": {
+          "error": "Isolated clearance batch rejected: [{'sourceKey': 'way/1568075530', 'parentSourceKey': 'way/1568075530', 'vehicleSourceKeys': ['way/1568075530'], 'nativeJoin': None, 'nativeTerminal': None, 'lateralTies': 0, 'maximumRaise': 0.0, 'maximumLowering': -0.0, 'solverStatus': 2, 'estimated': True, 'sourceBinding': {'id': 'r178-jingxiu-luyuan-1568075530', 'memberKind': 'single-bridge', 'verticalOffsetMetres': 0, 'verticalOffsetRole': None, 'evidence': ['https://www.openstreetmap.org/way/1568075530', 'https://www.openstreetmap.org/way/1568075529', 'https://www.openstreetmap.org/way/1568075537', 'https://www.openstreetmap.org/way/1279727770', 'https://www.openstreetmap.org/way/1568075524'], 'estimated': True, 'basis': 'Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.'}, 'approachWays': ['way/1568075529', 'way/1568075537'], 'clearanceRepairSamples': 11, 'isolatedClearanceRepair': True, 'editableWays': ['way/1568075529', 'way/1568075530', 'way/1568075537'], 'reason': 'infeasible-or-bounded-solver-limit', 'solverMessage': 'The problem is infeasible. (HiGHS Status 8: model_status is Infeasible; primal_status is None)'}]"
+        },
+        "1568075532": {
+          "error": "Isolated clearance batch rejected: [{'sourceKey': 'way/1568075532', 'parentSourceKey': 'way/1568075532', 'vehicleSourceKeys': ['way/1568075532'], 'nativeJoin': None, 'nativeTerminal': None, 'lateralTies': 0, 'maximumRaise': 0.0, 'maximumLowering': -0.0, 'solverStatus': 2, 'estimated': True, 'sourceBinding': {'id': 'r178-jingxiu-luyuan-1568075532', 'memberKind': 'single-bridge', 'verticalOffsetMetres': 0, 'verticalOffsetRole': None, 'evidence': ['https://www.openstreetmap.org/way/1568075532', 'https://www.openstreetmap.org/way/1279727771', 'https://www.openstreetmap.org/way/1568075531', 'https://www.openstreetmap.org/way/1279727770', 'https://www.openstreetmap.org/way/1568075524'], 'estimated': True, 'basis': 'Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.'}, 'approachWays': ['way/1279727771', 'way/1568075531'], 'clearanceRepairSamples': 11, 'isolatedClearanceRepair': True, 'editableWays': ['way/1279727771', 'way/1568075531', 'way/1568075532'], 'reason': 'infeasible-or-bounded-solver-limit', 'solverMessage': 'The problem is infeasible. (HiGHS Status 8: model_status is Infeasible; primal_status is None)'}]"
+        }
+      },
+      "anchorIssues": [],
+      "decision": "skipped",
+      "reason": "两幅在固定原生接线外端条件下均无解，132 次基线扫掠未复现受阻。",
+      "baselineSweep": {
+        "missingLowers": [],
+        "sweeps": [
+          {
+            "lower": 1279727770,
+            "total": 66,
+            "blocked": 0
+          },
+          {
+            "lower": 1568075524,
+            "total": 66,
+            "blocked": 0
+          }
+        ]
+      },
+      "adoptedSweep": {
+        "missingLowers": [],
+        "sweeps": [
+          {
+            "lower": 1279727770,
+            "total": 66,
+            "blocked": 0
+          },
+          {
+            "lower": 1568075524,
+            "total": 66,
+            "blocked": 0
+          }
+        ]
+      },
+      "trialSweep": null,
+      "bindingsTried": [
+        {
+          "id": "r178-jingxiu-luyuan-1568075530",
+          "host": 1568075530,
+          "members": [],
+          "memberKind": "single-bridge",
+          "approachWays": [
+            1568075529,
+            1568075537
+          ],
+          "clearanceLowerWays": [
+            1279727770,
+            1568075524
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/1568075530",
+            "https://www.openstreetmap.org/way/1568075529",
+            "https://www.openstreetmap.org/way/1568075537",
+            "https://www.openstreetmap.org/way/1279727770",
+            "https://www.openstreetmap.org/way/1568075524"
+          ]
+        },
+        {
+          "id": "r178-jingxiu-luyuan-1568075532",
+          "host": 1568075532,
+          "members": [],
+          "memberKind": "single-bridge",
+          "approachWays": [
+            1279727771,
+            1568075531
+          ],
+          "clearanceLowerWays": [
+            1279727770,
+            1568075524
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/1568075532",
+            "https://www.openstreetmap.org/way/1279727771",
+            "https://www.openstreetmap.org/way/1568075531",
+            "https://www.openstreetmap.org/way/1279727770",
+            "https://www.openstreetmap.org/way/1568075524"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shanmuchong",
+      "tile": "-2_9",
+      "uppers": [
+        185873489
+      ],
+      "lowers": [
+        185870071,
+        185873483,
+        389389598,
+        1034631108
+      ],
+      "baselineTargetSamples": 21,
+      "baselineTargetPasses": 0,
+      "endpoints": {
+        "185873489": [
+          {
+            "node": 1965621596,
+            "incident": [
+              [
+                185873489,
+                "footway",
+                "yes",
+                0,
+                7,
+                null
+              ],
+              [
+                1034631109,
+                "footway",
+                null,
+                3,
+                4,
+                null
+              ]
+            ]
+          },
+          {
+            "node": 1965621411,
+            "incident": [
+              [
+                185873489,
+                "footway",
+                "yes",
+                6,
+                7,
+                null
+              ]
+            ]
+          }
+        ]
+      },
+      "missingLowerSources": {},
+      "preflight": {
+        "185873489": {
+          "attachedSamples": 21,
+          "targetSamples": 21,
+          "recoveredIndices": [
+            4205,
+            4206,
+            4207,
+            4208,
+            4209,
+            4210,
+            4211,
+            4212,
+            4213,
+            4214,
+            4215,
+            4216,
+            4217,
+            4218,
+            4219,
+            4220,
+            4221,
+            4222,
+            4223,
+            4224,
+            4225
+          ],
+          "regressed": [],
+          "offTargetRecovered": [],
+          "evidence": {
+            "sourceKey": "way/185873489",
+            "parentSourceKey": "way/185873489",
+            "vehicleSourceKeys": [
+              "way/185873489"
+            ],
+            "nativeJoin": null,
+            "nativeTerminal": null,
+            "lateralTies": 0,
+            "maximumRaise": 8.909046010208101,
+            "maximumLowering": -0.0,
+            "solverStatus": 0,
+            "estimated": true,
+            "sourceBinding": {
+              "id": "r178-shanmuchong-185873489",
+              "memberKind": "single-footbridge",
+              "verticalOffsetMetres": 0,
+              "verticalOffsetRole": null,
+              "evidence": [
+                "https://www.openstreetmap.org/way/185873489",
+                "https://www.openstreetmap.org/way/1034631109",
+                "https://www.openstreetmap.org/way/185870071",
+                "https://www.openstreetmap.org/way/185873483",
+                "https://www.openstreetmap.org/way/389389598",
+                "https://www.openstreetmap.org/way/1034631108"
+              ],
+              "estimated": true,
+              "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+            },
+            "approachWays": [
+              "way/1034631109"
+            ],
+            "clearanceRepairSamples": 21,
+            "isolatedClearanceRepair": true,
+            "editableWays": [
+              "way/185873489",
+              "way/1034631109"
+            ],
+            "recoveredTargetSamples": 21,
+            "preservedAffectedSamples": 0,
+            "hostEndpointCorrections": [
+              5.585608594878849,
+              2.040201177847152
+            ]
+          },
+          "fixedUnconnectedEndpointTrial": {
+            "nodes": [
+              1965621411
+            ],
+            "error": "Isolated clearance batch rejected: [{'sourceKey': 'way/185873489', 'parentSourceKey': 'way/185873489', 'vehicleSourceKeys': ['way/185873489'], 'nativeJoin': None, 'nativeTerminal': None, 'lateralTies': 0, 'maximumRaise': 0.0, 'maximumLowering': -0.0, 'solverStatus': 2, 'estimated': True, 'sourceBinding': {'id': 'r178-shanmuchong-185873489', 'memberKind': 'single-footbridge', 'verticalOffsetMetres': 0, 'verticalOffsetRole': None, 'evidence': ['https://www.openstreetmap.org/way/185873489', 'https://www.openstreetmap.org/way/1034631109', 'https://www.openstreetmap.org/way/185870071', 'https://www.openstreetmap.org/way/185873483', 'https://www.openstreetmap.org/way/389389598', 'https://www.openstreetmap.org/way/1034631108'], 'estimated': True, 'basis': 'Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.'}, 'approachWays': ['way/1034631109'], 'clearanceRepairSamples': 21, 'isolatedClearanceRepair': True, 'editableWays': ['way/185873489', 'way/1034631109'], 'reason': 'infeasible-or-bounded-solver-limit', 'solverMessage': 'The problem is infeasible. (HiGHS Status 8: model_status is Infeasible; primal_status is None)'}]"
+          }
+        }
+      },
+      "anchorIssues": [
+        "way/185873489 node/1965621411 无原生接线"
+      ],
+      "decision": "skipped",
+      "reason": "220 次基线扫掠未复现受阻，局部解还会把无接线末端抬高约 2.04 米，冻结该端则无解。",
+      "baselineSweep": {
+        "missingLowers": [],
+        "sweeps": [
+          {
+            "lower": 185870071,
+            "total": 44,
+            "blocked": 0
+          },
+          {
+            "lower": 185873483,
+            "total": 44,
+            "blocked": 0
+          },
+          {
+            "lower": 389389598,
+            "total": 66,
+            "blocked": 0
+          },
+          {
+            "lower": 1034631108,
+            "total": 66,
+            "blocked": 0
+          }
+        ]
+      },
+      "adoptedSweep": {
+        "missingLowers": [],
+        "sweeps": [
+          {
+            "lower": 185870071,
+            "total": 44,
+            "blocked": 0
+          },
+          {
+            "lower": 185873483,
+            "total": 44,
+            "blocked": 0
+          },
+          {
+            "lower": 389389598,
+            "total": 66,
+            "blocked": 0
+          },
+          {
+            "lower": 1034631108,
+            "total": 66,
+            "blocked": 0
+          }
+        ]
+      },
+      "trialSweep": null,
+      "bindingsTried": [
+        {
+          "id": "r178-shanmuchong-185873489",
+          "host": 185873489,
+          "members": [],
+          "memberKind": "single-footbridge",
+          "approachWays": [
+            1034631109
+          ],
+          "clearanceLowerWays": [
+            185870071,
+            185873483,
+            389389598,
+            1034631108
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/185873489",
+            "https://www.openstreetmap.org/way/1034631109",
+            "https://www.openstreetmap.org/way/185870071",
+            "https://www.openstreetmap.org/way/185873483",
+            "https://www.openstreetmap.org/way/389389598",
+            "https://www.openstreetmap.org/way/1034631108"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "east-ring-hehua",
+      "tile": "1_0",
+      "uppers": [
+        185294804
+      ],
+      "lowers": [
+        122003201,
+        307003471,
+        1128351290,
+        1128351291
+      ],
+      "baselineTargetSamples": 18,
+      "baselineTargetPasses": 0,
+      "endpoints": {
+        "185294804": [
+          {
+            "node": 1958600274,
+            "incident": [
+              [
+                185294804,
+                "footway",
+                "yes",
+                0,
+                2,
+                null
+              ],
+              [
+                1128351303,
+                "footway",
+                null,
+                0,
+                3,
+                null
+              ]
+            ]
+          },
+          {
+            "node": 1958600282,
+            "incident": [
+              [
+                185294804,
+                "footway",
+                "yes",
+                1,
+                2,
+                null
+              ]
+            ]
+          }
+        ]
+      },
+      "missingLowerSources": {
+        "122003201": {
+          "tags": {
+            "foot": "yes",
+            "highway": "trunk",
+            "name": "东二环",
+            "oneway": "yes",
+            "source": "bing"
+          },
+          "allReleasedTiles": []
+        },
+        "307003471": {
+          "tags": {
+            "foot": "yes",
+            "highway": "trunk",
+            "name": "东二环",
+            "oneway": "yes",
+            "source": "bing"
+          },
+          "allReleasedTiles": []
+        }
+      },
+      "preflight": {
+        "185294804": {
+          "error": "Invalid declared bridge host: r178-east-ring-hehua-185294804"
+        }
+      },
+      "anchorIssues": [
+        "way/185294804 node/1958600282 无原生接线"
+      ],
+      "decision": "skipped",
+      "reason": "末端无原生接线，两条东二环主线缺发行 ribbon，layer=4 也未通过既有单人行桥声明校验。",
+      "baselineSweep": {
+        "missingLowers": [
+          122003201,
+          307003471
+        ],
+        "sweeps": [
+          {
+            "lower": 1128351290,
+            "total": 44,
+            "blocked": 22
+          },
+          {
+            "lower": 1128351291,
+            "total": 44,
+            "blocked": 22
+          }
+        ]
+      },
+      "adoptedSweep": {
+        "missingLowers": [
+          122003201,
+          307003471
+        ],
+        "sweeps": [
+          {
+            "lower": 1128351290,
+            "total": 44,
+            "blocked": 22
+          },
+          {
+            "lower": 1128351291,
+            "total": 44,
+            "blocked": 22
+          }
+        ]
+      },
+      "trialSweep": null,
+      "bindingsTried": [
+        {
+          "id": "r178-east-ring-hehua-185294804",
+          "host": 185294804,
+          "members": [],
+          "memberKind": "single-footbridge",
+          "approachWays": [
+            1128351303
+          ],
+          "clearanceLowerWays": [
+            122003201,
+            307003471,
+            1128351290,
+            1128351291
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/185294804",
+            "https://www.openstreetmap.org/way/1128351303",
+            "https://www.openstreetmap.org/way/122003201",
+            "https://www.openstreetmap.org/way/307003471",
+            "https://www.openstreetmap.org/way/1128351290",
+            "https://www.openstreetmap.org/way/1128351291"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "furong-middle",
+      "tile": "-3_4",
+      "uppers": [
+        538611224
+      ],
+      "lowers": [
+        389389827,
+        834639242
+      ],
+      "baselineTargetSamples": 14,
+      "baselineTargetPasses": 0,
+      "endpoints": {
+        "538611224": [
+          {
+            "node": 5213264643,
+            "incident": [
+              [
+                538611224,
+                "footway",
+                "yes",
+                0,
+                2,
+                null
+              ],
+              [
+                1034623966,
+                "footway",
+                null,
+                0,
+                6,
+                null
+              ]
+            ]
+          },
+          {
+            "node": 5213264648,
+            "incident": [
+              [
+                538611224,
+                "footway",
+                "yes",
+                1,
+                2,
+                null
+              ]
+            ]
+          }
+        ]
+      },
+      "missingLowerSources": {},
+      "preflight": {
+        "538611224": {
+          "error": "Invalid declared bridge host: r178-furong-middle-538611224"
+        }
+      },
+      "anchorIssues": [
+        "way/538611224 node/5213264648 无原生接线"
+      ],
+      "decision": "skipped",
+      "reason": "末端无原生接线，缺显式 layer=1，未通过既有单人行桥声明校验。",
+      "baselineSweep": {
+        "missingLowers": [],
+        "sweeps": [
+          {
+            "lower": 389389827,
+            "total": 44,
+            "blocked": 22
+          },
+          {
+            "lower": 834639242,
+            "total": 44,
+            "blocked": 22
+          }
+        ]
+      },
+      "adoptedSweep": {
+        "missingLowers": [],
+        "sweeps": [
+          {
+            "lower": 389389827,
+            "total": 44,
+            "blocked": 22
+          },
+          {
+            "lower": 834639242,
+            "total": 44,
+            "blocked": 22
+          }
+        ]
+      },
+      "trialSweep": null,
+      "bindingsTried": [
+        {
+          "id": "r178-furong-middle-538611224",
+          "host": 538611224,
+          "members": [],
+          "memberKind": "single-footbridge",
+          "approachWays": [
+            1034623966
+          ],
+          "clearanceLowerWays": [
+            389389827,
+            834639242
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/538611224",
+            "https://www.openstreetmap.org/way/1034623966",
+            "https://www.openstreetmap.org/way/389389827",
+            "https://www.openstreetmap.org/way/834639242"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "east-ring-service",
+      "tile": "1_2",
+      "uppers": [
+        307004176
+      ],
+      "lowers": [
+        307003458,
+        307004175,
+        1311929863
+      ],
+      "baselineTargetSamples": 13,
+      "baselineTargetPasses": 0,
+      "endpoints": {
+        "307004176": [
+          {
+            "node": 3120461130,
+            "incident": [
+              [
+                307004176,
+                "footway",
+                "yes",
+                0,
+                11,
+                null
+              ]
+            ]
+          },
+          {
+            "node": 3120461173,
+            "incident": [
+              [
+                307004176,
+                "footway",
+                "yes",
+                10,
+                11,
+                null
+              ]
+            ]
+          }
+        ]
+      },
+      "missingLowerSources": {
+        "307003458": {
+          "tags": {
+            "foot": "yes",
+            "highway": "trunk",
+            "oneway": "yes",
+            "source": "bing"
+          },
+          "allReleasedTiles": []
+        },
+        "307004175": {
+          "tags": {
+            "foot": "yes",
+            "highway": "trunk",
+            "oneway": "yes",
+            "source": "bing"
+          },
+          "allReleasedTiles": []
+        }
+      },
+      "preflight": {
+        "307004176": {
+          "error": "Isolated clearance batch rejected: [{'sourceKey': 'way/307004176', 'parentSourceKey': 'way/307004176', 'vehicleSourceKeys': ['way/307004176'], 'nativeJoin': None, 'nativeTerminal': None, 'lateralTies': 0, 'maximumRaise': 0.0, 'maximumLowering': -0.0, 'solverStatus': 2, 'estimated': True, 'sourceBinding': {'id': 'r178-east-ring-service-307004176', 'memberKind': 'single-footbridge', 'verticalOffsetMetres': 0, 'verticalOffsetRole': None, 'evidence': ['https://www.openstreetmap.org/way/307004176', 'https://www.openstreetmap.org/way/307003458', 'https://www.openstreetmap.org/way/307004175', 'https://www.openstreetmap.org/way/1311929863'], 'estimated': True, 'basis': 'Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.'}, 'clearanceRepairSamples': 13, 'isolatedClearanceRepair': True, 'editableWays': ['way/307004176'], 'reason': 'infeasible-or-bounded-solver-limit', 'solverMessage': 'The problem is infeasible. (HiGHS Status 8: model_status is Infeasible; primal_status is None)'}]"
+        }
+      },
+      "anchorIssues": [
+        "way/307004176 node/3120461130 无原生接线",
+        "way/307004176 node/3120461173 无原生接线"
+      ],
+      "decision": "skipped",
+      "reason": "两端均无原生接线，隔离求解无锚且无解，两条下层主线缺发行 ribbon。",
+      "baselineSweep": {
+        "missingLowers": [
+          307003458,
+          307004175
+        ],
+        "sweeps": [
+          {
+            "lower": 1311929863,
+            "total": 44,
+            "blocked": 44
+          }
+        ]
+      },
+      "adoptedSweep": {
+        "missingLowers": [
+          307003458,
+          307004175
+        ],
+        "sweeps": [
+          {
+            "lower": 1311929863,
+            "total": 44,
+            "blocked": 44
+          }
+        ]
+      },
+      "trialSweep": null,
+      "bindingsTried": [
+        {
+          "id": "r178-east-ring-service-307004176",
+          "host": 307004176,
+          "members": [],
+          "memberKind": "single-footbridge",
+          "approachWays": [],
+          "clearanceLowerWays": [
+            307003458,
+            307004175,
+            1311929863
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/307004176",
+            "https://www.openstreetmap.org/way/307003458",
+            "https://www.openstreetmap.org/way/307004175",
+            "https://www.openstreetmap.org/way/1311929863"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tongzipo-xiangyi",
+      "tile": "-10_-3",
+      "uppers": [
+        442407186
+      ],
+      "lowers": [
+        391364699,
+        1530837602
+      ],
+      "baselineTargetSamples": 12,
+      "baselineTargetPasses": 0,
+      "endpoints": {
+        "442407186": [
+          {
+            "node": 4400932339,
+            "incident": [
+              [
+                442407186,
+                "residential",
+                "yes",
+                0,
+                2,
+                null
+              ]
+            ]
+          },
+          {
+            "node": 4400931729,
+            "incident": [
+              [
+                442407178,
+                "residential",
+                null,
+                0,
+                9,
+                null
+              ],
+              [
+                442407186,
+                "residential",
+                "yes",
+                1,
+                2,
+                null
+              ]
+            ]
+          }
+        ]
+      },
+      "missingLowerSources": {},
+      "preflight": {
+        "442407186": {
+          "attachedSamples": 12,
+          "targetSamples": 12,
+          "recoveredIndices": [
+            9372,
+            9373,
+            9374,
+            9375,
+            9376,
+            9377,
+            9378,
+            9379,
+            9380,
+            9381,
+            9382,
+            9383
+          ],
+          "regressed": [],
+          "offTargetRecovered": [],
+          "evidence": {
+            "sourceKey": "way/442407186",
+            "parentSourceKey": "way/442407186",
+            "vehicleSourceKeys": [
+              "way/442407186"
+            ],
+            "nativeJoin": null,
+            "nativeTerminal": null,
+            "lateralTies": 0,
+            "maximumRaise": 4.7606885222269,
+            "maximumLowering": 0.0,
+            "solverStatus": 0,
+            "estimated": true,
+            "sourceBinding": {
+              "id": "r178-tongzipo-xiangyi-442407186",
+              "memberKind": "single-bridge",
+              "verticalOffsetMetres": 0,
+              "verticalOffsetRole": null,
+              "evidence": [
+                "https://www.openstreetmap.org/way/442407186",
+                "https://www.openstreetmap.org/way/442407178",
+                "https://www.openstreetmap.org/way/391364699",
+                "https://www.openstreetmap.org/way/1530837602"
+              ],
+              "estimated": true,
+              "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+            },
+            "approachWays": [
+              "way/442407178"
+            ],
+            "clearanceRepairSamples": 12,
+            "isolatedClearanceRepair": true,
+            "editableWays": [
+              "way/442407178",
+              "way/442407186"
+            ],
+            "recoveredTargetSamples": 12,
+            "preservedAffectedSamples": 0,
+            "hostEndpointCorrections": [
+              2.597107374388422,
+              4.7606885222269
+            ]
+          },
+          "fixedUnconnectedEndpointTrial": {
+            "nodes": [
+              4400932339
+            ],
+            "error": "Isolated clearance batch rejected: [{'sourceKey': 'way/442407186', 'parentSourceKey': 'way/442407186', 'vehicleSourceKeys': ['way/442407186'], 'nativeJoin': None, 'nativeTerminal': None, 'lateralTies': 0, 'maximumRaise': 0.0, 'maximumLowering': -0.0, 'solverStatus': 2, 'estimated': True, 'sourceBinding': {'id': 'r178-tongzipo-xiangyi-442407186', 'memberKind': 'single-bridge', 'verticalOffsetMetres': 0, 'verticalOffsetRole': None, 'evidence': ['https://www.openstreetmap.org/way/442407186', 'https://www.openstreetmap.org/way/442407178', 'https://www.openstreetmap.org/way/391364699', 'https://www.openstreetmap.org/way/1530837602'], 'estimated': True, 'basis': 'Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.'}, 'approachWays': ['way/442407178'], 'clearanceRepairSamples': 12, 'isolatedClearanceRepair': True, 'editableWays': ['way/442407178', 'way/442407186'], 'reason': 'infeasible-or-bounded-solver-limit', 'solverMessage': 'The problem is infeasible. (HiGHS Status 8: model_status is Infeasible; primal_status is None)'}]"
+          }
+        }
+      },
+      "anchorIssues": [
+        "way/442407186 node/4400932339 无原生接线"
+      ],
+      "decision": "skipped",
+      "reason": "局部求解可恢复 12 条，但会把无原生接线的起点抬高约 2.60 米，冻结该端则无解。",
+      "baselineSweep": {
+        "missingLowers": [],
+        "sweeps": [
+          {
+            "lower": 391364699,
+            "total": 44,
+            "blocked": 22
+          },
+          {
+            "lower": 1530837602,
+            "total": 44,
+            "blocked": 44
+          }
+        ]
+      },
+      "adoptedSweep": {
+        "missingLowers": [],
+        "sweeps": [
+          {
+            "lower": 391364699,
+            "total": 44,
+            "blocked": 22
+          },
+          {
+            "lower": 1530837602,
+            "total": 44,
+            "blocked": 44
+          }
+        ]
+      },
+      "trialSweep": null,
+      "bindingsTried": [
+        {
+          "id": "r178-tongzipo-xiangyi-442407186",
+          "host": 442407186,
+          "members": [],
+          "memberKind": "single-bridge",
+          "approachWays": [
+            442407178
+          ],
+          "clearanceLowerWays": [
+            391364699,
+            1530837602
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/442407186",
+            "https://www.openstreetmap.org/way/442407178",
+            "https://www.openstreetmap.org/way/391364699",
+            "https://www.openstreetmap.org/way/1530837602"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "yuelu-footbridge",
+      "tile": "-7_4",
+      "uppers": [
+        382796826
+      ],
+      "lowers": [
+        153183465,
+        153183466
+      ],
+      "baselineTargetSamples": 10,
+      "baselineTargetPasses": 0,
+      "endpoints": {
+        "382796826": [
+          {
+            "node": 3860143170,
+            "incident": [
+              [
+                382796817,
+                "service",
+                null,
+                1,
+                2,
+                null
+              ],
+              [
+                382796826,
+                "footway",
+                "yes",
+                0,
+                4,
+                null
+              ]
+            ]
+          },
+          {
+            "node": 3860143359,
+            "incident": [
+              [
+                153150735,
+                "residential",
+                null,
+                2,
+                16,
+                null
+              ],
+              [
+                382796826,
+                "footway",
+                "yes",
+                3,
+                4,
+                null
+              ]
+            ]
+          }
+        ]
+      },
+      "missingLowerSources": {},
+      "preflight": {
+        "382796826": {
+          "error": "Isolated clearance batch rejected: [{'sourceKey': 'way/382796826', 'parentSourceKey': 'way/382796826', 'vehicleSourceKeys': ['way/382796826'], 'nativeJoin': None, 'nativeTerminal': None, 'lateralTies': 0, 'maximumRaise': 0.0, 'maximumLowering': -0.0, 'solverStatus': 2, 'estimated': True, 'sourceBinding': {'id': 'r178-yuelu-footbridge-382796826', 'memberKind': 'single-footbridge', 'verticalOffsetMetres': 0, 'verticalOffsetRole': None, 'evidence': ['https://www.openstreetmap.org/way/382796826', 'https://www.openstreetmap.org/way/382796817', 'https://www.openstreetmap.org/way/153183465', 'https://www.openstreetmap.org/way/153183466'], 'estimated': True, 'basis': 'Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.'}, 'approachWays': ['way/382796817'], 'clearanceRepairSamples': 10, 'isolatedClearanceRepair': True, 'editableWays': ['way/382796817', 'way/382796826'], 'reason': 'infeasible-or-bounded-solver-limit', 'solverMessage': 'The problem is infeasible. (HiGHS Status 8: model_status is Infeasible; primal_status is None)'}]"
+        }
+      },
+      "anchorIssues": [
+        "way/382796826 node/3860143359 与 way/153150735 共点，冻结该节点"
+      ],
+      "decision": "skipped",
+      "reason": "与小区道路共享内部节点，冻结该接点后无解。",
+      "baselineSweep": {
+        "missingLowers": [],
+        "sweeps": [
+          {
+            "lower": 153183465,
+            "total": 44,
+            "blocked": 22
+          },
+          {
+            "lower": 153183466,
+            "total": 66,
+            "blocked": 22
+          }
+        ]
+      },
+      "adoptedSweep": {
+        "missingLowers": [],
+        "sweeps": [
+          {
+            "lower": 153183465,
+            "total": 44,
+            "blocked": 22
+          },
+          {
+            "lower": 153183466,
+            "total": 66,
+            "blocked": 22
+          }
+        ]
+      },
+      "trialSweep": null,
+      "bindingsTried": [
+        {
+          "id": "r178-yuelu-footbridge-382796826",
+          "host": 382796826,
+          "members": [],
+          "memberKind": "single-footbridge",
+          "approachWays": [
+            382796817
+          ],
+          "clearanceLowerWays": [
+            153183465,
+            153183466
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/382796826",
+            "https://www.openstreetmap.org/way/382796817",
+            "https://www.openstreetmap.org/way/153183465",
+            "https://www.openstreetmap.org/way/153183466"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "liuyang-avenue",
+      "tile": "4_0",
+      "uppers": [
+        708297580
+      ],
+      "lowers": [
+        389264588,
+        389264670,
+        708297581
+      ],
+      "baselineTargetSamples": 13,
+      "baselineTargetPasses": 3,
+      "endpoints": {
+        "708297580": [
+          {
+            "node": 6655624766,
+            "incident": [
+              [
+                708297580,
+                "footway",
+                "yes",
+                0,
+                2,
+                null
+              ]
+            ]
+          },
+          {
+            "node": 6655624767,
+            "incident": [
+              [
+                708297580,
+                "footway",
+                "yes",
+                1,
+                2,
+                null
+              ],
+              [
+                1311929860,
+                "footway",
+                null,
+                0,
+                2,
+                null
+              ]
+            ]
+          }
+        ]
+      },
+      "missingLowerSources": {},
+      "preflight": {
+        "708297580": {
+          "error": "Isolated clearance batch rejected: [{'sourceKey': 'way/708297580', 'parentSourceKey': 'way/708297580', 'vehicleSourceKeys': ['way/708297580'], 'nativeJoin': None, 'nativeTerminal': None, 'lateralTies': 0, 'maximumRaise': 0.0, 'maximumLowering': -0.0, 'solverStatus': 2, 'estimated': True, 'sourceBinding': {'id': 'r178-liuyang-avenue-708297580', 'memberKind': 'single-footbridge', 'verticalOffsetMetres': 0, 'verticalOffsetRole': None, 'evidence': ['https://www.openstreetmap.org/way/708297580', 'https://www.openstreetmap.org/way/1311929860', 'https://www.openstreetmap.org/way/389264588', 'https://www.openstreetmap.org/way/389264670', 'https://www.openstreetmap.org/way/708297581'], 'estimated': True, 'basis': 'Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.'}, 'approachWays': ['way/1311929860'], 'clearanceRepairSamples': 13, 'isolatedClearanceRepair': True, 'editableWays': ['way/708297580', 'way/1311929860'], 'reason': 'infeasible-or-bounded-solver-limit', 'solverMessage': 'The problem is infeasible. (HiGHS Status 8: model_status is Infeasible; primal_status is None)'}]"
+        }
+      },
+      "anchorIssues": [
+        "way/708297580 node/6655624766 无原生接线"
+      ],
+      "decision": "skipped",
+      "reason": "起点无原生接线，单端接线拟合无解；全桥目录另含下穿 708297581 的三条采样。",
+      "baselineSweep": {
+        "missingLowers": [],
+        "sweeps": [
+          {
+            "lower": 389264588,
+            "total": 44,
+            "blocked": 0
+          },
+          {
+            "lower": 389264670,
+            "total": 66,
+            "blocked": 22
+          },
+          {
+            "lower": 708297581,
+            "total": 44,
+            "blocked": 0
+          }
+        ]
+      },
+      "adoptedSweep": {
+        "missingLowers": [],
+        "sweeps": [
+          {
+            "lower": 389264588,
+            "total": 44,
+            "blocked": 0
+          },
+          {
+            "lower": 389264670,
+            "total": 66,
+            "blocked": 22
+          },
+          {
+            "lower": 708297581,
+            "total": 44,
+            "blocked": 0
+          }
+        ]
+      },
+      "trialSweep": null,
+      "bindingsTried": [
+        {
+          "id": "r178-liuyang-avenue-708297580",
+          "host": 708297580,
+          "members": [],
+          "memberKind": "single-footbridge",
+          "approachWays": [
+            1311929860
+          ],
+          "clearanceLowerWays": [
+            389264588,
+            389264670,
+            708297581
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/708297580",
+            "https://www.openstreetmap.org/way/1311929860",
+            "https://www.openstreetmap.org/way/389264588",
+            "https://www.openstreetmap.org/way/389264670",
+            "https://www.openstreetmap.org/way/708297581"
+          ]
+        }
+      ],
+      "requestedLowers": [
+        389264588,
+        389264670
+      ],
+      "requestedTargetSamples": 10
+    }
+  ],
+  "graph": {
+    "nodes": 114781,
+    "edges": 126249,
+    "max_dxz": 0.0
+  },
+  "sweeps": {
+    "groups": 12,
+    "total": 1892,
+    "blockedBefore": 706,
+    "blockedAfter": 706
+  },
+  "byteComparison": {
+    "identicalTiles": 515,
+    "differentTiles": [],
+    "identicalTileSha256": {
+      "-10_-1": "ffbc07cc3214da647f7087d0644b4f76f15021e3ef6315b1bad544dc8d0ca59a",
+      "-10_-2": "38787f3052d92628710bc09693fc6a1275c8371909bca080c51d270935817080",
+      "-10_-3": "d9ecd15892e61168dd05fac754f903b81dc5d1711034cee27e66093ff1ee3726",
+      "-10_-4": "490e1c1bf4e0bc170c4515c45cba59cce232dd825d9a2a87f0c651ce2a8b42d6",
+      "-10_-5": "15f28282ef8964075afc39dde9fc12fd07250962cfb4febe8e785836cc4cd4da",
+      "-10_-6": "47ed429bce5dc737078ca8a5f0f67ddbd5e1e1c0e076773c8cc15ad1aaf53ca3",
+      "-10_-7": "569a8a0f6e28ab7b1810650aaeae4ad1e7ba58a4265fe1476197da012d649bc0",
+      "-10_0": "3af5424ec7a0bdc20ab78c6d1a0b44d7b43f8b99f8fce71350576ea0c93d4b03",
+      "-10_1": "5bbfa1d95199cad58429c2c4f4383c8d388395eb80efe3d25e42ec23821ae459",
+      "-10_2": "2b39396a5dc3c6bca9ca74b3f7a7c96fc9aa80a85b10e9334ebf7b05e545dd60",
+      "-10_3": "1802b6f24661fb86dc85dbb0b2cb046bd7fd56b0abf3a0c85088cd8cfc17a605",
+      "-10_4": "8bbf7776ec30d59fdb9da52580df6de7f5dfeb24636ac33b1325f00850d743cd",
+      "-10_5": "e6e10b6b25a5ed468253bb24b643d39c6fd06139681db1b537787fbdbcdb13fe",
+      "-10_6": "914a2924aa113b636de76f7cee1a1d5735fb0c4c623e118aae6efbbb62d17ef4",
+      "-10_7": "bdf7034e644fd81b45cec80e9cca384738eccad5b33329cd4be56549320650b9",
+      "-10_8": "13f0b0cc0291edfcc266e131259f4a7e253ef1f2746cf6aa59e151315d2870d8",
+      "-11_-1": "494b62415a6e5a340b03d389bbf6293594142ecbeb5d5a84e1c86f2c784f4284",
+      "-11_-2": "26c0159c08fd3c88a47e980c1446bbde6117ff562bdd31f558f03e6842b713f3",
+      "-11_-3": "7d7dac07394096ed01b138614991f0fa81ce253e5088d7b2da21c39615a33baf",
+      "-11_-4": "9d5934715496e5ba856ffc0e82f84930e14ed3bf3706870d6035fb6714bb7ef4",
+      "-11_-5": "6c3c5b3f0344456c5171ece9b18db66ed4617cfadf5527326191241d2d43ee06",
+      "-11_-6": "e0a68c57f543c0468f426c59fb606ddcf8242628d8cd798308dd5e444a2fa006",
+      "-11_0": "09bad8e00cf374cfac8c02e85100ef92968ffb3db62aae469076bd52538e102c",
+      "-11_1": "fe3b4fd57b94e09e85dd091a17bf9908888f572be974bedf45803e15395e9dba",
+      "-11_2": "af1fd744b0ce6188f6e33c0b0021fe71bb9b3d4cff20b4f49ec3c9487b91ad72",
+      "-11_5": "31d86d44efe4135b30648dba1e697d6b6a77ce0c99860c178064156bd92ba22f",
+      "-11_6": "cfb23b93a1f098f13d942679ac74607922e4e45f385a323c5bbb0232770427d4",
+      "-11_7": "fd34a6fa781539d19382c0246266cf3de115cf3dfd352ae2b77a1e359f733de3",
+      "-11_8": "31cf103111a268a1e4b9e403f5e07e25384441e788a5a0ae6daf5ac8f6f663a6",
+      "-12_-1": "df6452a5d0d8caf5d70b8886d5317866fd45be9fb35d166fca41189d3ea9ec70",
+      "-12_-2": "111f0b76f383da41dfaf777986214c4973dbd8172be96e01b84e8ed160f0b498",
+      "-12_-3": "caf726d53acd8ac25f616dbe5372581320c81d3c2efc5012fe8558a4b77d74f3",
+      "-12_-4": "ebb6248dafa8a946c05d70eb005db71f07c815330e696166149108b9b655f9de",
+      "-12_-5": "69d9aaae440384751c902479b8efe82c234b32d91a9abb974bf4365eed47df34",
+      "-12_-6": "4bf85141c65347d44af252d090c9899c71cb7286cfc50372e971113401f96442",
+      "-12_0": "782d92000790286358cf12707f143b3a074ef742ee68c8a77d7ad2ed943a898a",
+      "-12_1": "a8962f7c1295e9165ac4bbdf1cb76998df4028f168274812c5986b39b5dc1238",
+      "-12_2": "280a7a71c27dcd66297847188031fcb50c15c4aacbbe193e36df12cc67e88de6",
+      "-12_3": "cc9a370448670bd84e6ed4f46aad1d589706fe0b7d60823d68d3773a8eba5c79",
+      "-12_6": "d653da0e541597bc1a52e1ab091195bd1c232a119a657490fc682946507ca351",
+      "-12_7": "0e99a00c4201a9509150355cc03fd28b3141bf36da91a13fe98582a1bf31645b",
+      "-12_8": "a35cb320d21eb4d08b30a6bb4f3e1071f678f67f5e6d3c5a2eab08a539481d68",
+      "-12_9": "8ac88690ef10a97b41ce1e9a7d461c31fd7f744a8182e1ae5af002148992a4c6",
+      "-13_-1": "3f84dd86718f31c8983a7dd6c96792142fef3ba9e961b22716d4e6a7f7d6d22f",
+      "-13_-2": "b7e513867f90a7a31d155e69a5a6f2c891107ed6cc974b5fe1dae71afa7c6e34",
+      "-13_-3": "d16a2b6fa7a845942663154fc3c2bdbfcefe35ba871f3de5e375d4cb0e903cca",
+      "-13_-4": "8bbe2aa9f06d497933e76a574e181d941b1ce877e379e6db0af846d8c685ae2b",
+      "-13_-5": "921ccfa0e9d71437164fc1bc62b2712a327f7bf82d4f88cddb1fa927ad2c87cf",
+      "-13_-6": "d8157a6dbda2502abce42b68700585cbbdca9924d81cf84d1713b9df12b6ace9",
+      "-13_0": "325f51942dd3521335877dfee4e1c6b94b0475fbd0a12022605834bd076333f2",
+      "-13_1": "4c473f58d2f0d2aadef36919a64ade4ffb496b0a7180757b063be62ba8079476",
+      "-13_2": "215ce7d63af21f4aa6436b1fd6262932dc8870cf3e89f9fd1082e1de1fd777ca",
+      "-13_3": "dd48545229dd4c95c173641d8c2d33a32f6ec716bd25d9e9983103f9d52b83d5",
+      "-13_8": "d62553eb20d4cd5c82930fe377b4af9fa12e8cbfbb3c34a04cb69a683c96fde7",
+      "-14_-1": "964e193b608940554ac043c94bf422912ec12b06bf8f330895274583504c33af",
+      "-14_-2": "22e40dbd8af5067233f8c56fc28e17d149592a00c9afef2450ff66a3a43a2c9e",
+      "-14_-3": "5f98e8506ae8462c107e0cb4054b20d0d9f2ce2fb1a39493d012fe2e32d8fadf",
+      "-14_-4": "4c995b87462c1d542e38dfdd9f4963eb6ea8836dbc6768243454f5d15d21f5f9",
+      "-14_-5": "3b49bc7ee66682a10261a0124eb9e18209758a9dda30eadacd4b14d27f94d151",
+      "-14_-6": "31e5f9649b8d36361d9a0cc2f11b4c7572a11878df7e45e2706e62aa2a1985a7",
+      "-14_0": "e666839598dbb2da26b3c31bb4ea883cbf10932670339e325b64bae85621a490",
+      "-14_1": "4d42d756bacd6e8c8b195cbc8f81a89412fd075f352189ff2b7b4cb605fa38f7",
+      "-15_-1": "f897231aa3a1f4b767230da217d88c9a037e48d7ace4a897c0ef09bfd4942ff4",
+      "-15_-2": "ea696b5659ddd344c943e124c0eaf676dfa48768dab386ed3adc8373a1e3bc25",
+      "-15_-3": "39c12623e8836b332b7b19e6dfdcf3e743b6c3da7d0f4ae0085c1607086131d6",
+      "-15_-4": "885833907e9c8bcd61cdcbbbcadfb5d1c7978d4df4a4e80fa317c1d50be8a212",
+      "-15_-5": "ca6a8d6e546d9a823c31e298976777bba5141f4a40c3779dbead68bce4a1ee9b",
+      "-15_-6": "24a543c19a32dd05066b330ee1428bc919e6cab8bf0a43f9951dbcf4b86e40d2",
+      "-15_0": "17c29fedfc3501b7d6c85bc7260c2cf3f2d95edd78feee5ec45557afcfacafed",
+      "-15_1": "d6208f8204b64407ad0868f6f145518e06cc990d235ae5277c8c24993fd66fff",
+      "-16_-1": "4d96a075ad0c31c218173e966366067290c4648e494e53ec03e5983f29387a03",
+      "-16_-2": "b64f1b26d0c622eef800444d4ea21303ffc855908b4d75b836942b3d7f4bcdca",
+      "-16_-3": "50d27ec7c471789f2e6956bc72a72ec07e0f6baae7df8e591e5bc72b13599611",
+      "-16_-4": "db75b7df4d061b743364d1f02b8ae25251b77babcc21cafe2adb1bf654edaf10",
+      "-16_-5": "ef08ee6e203a89c10bb358ddbd672d0f55c5f56e83223e05c60739fc78b17d25",
+      "-16_-6": "a1400a1115b17c959d823f43c0da77c391db7d17f252a267683c04077bfe5b7f",
+      "-16_0": "5b01ccd01d67e377d30928e2f5ac39b3fcc817b3d35f4856bedee795edfd2760",
+      "-17_-1": "0d46733b02223a83747f31f8c2e9df9769b2257eb0c2fb2651ea7168fa056ef2",
+      "-17_-3": "d95dc855524bbf1147d8dcb36f3e0fdd6896180729b2b8ce157965e5545d05b5",
+      "-17_-4": "e1287c78ff382d1a3fba4ac9c74eaf7fda5b36363ccc39c66e6c92ed75194f94",
+      "-17_-5": "3f7e9e78d54fcba6e67e9d710820a9e0235864cfcb8e865804a29e2d64c45c32",
+      "-17_-6": "d328200b2c05329ba678e5cac1c4bf059270bd08f15b309f432906a920d35440",
+      "-18_-3": "257759426a804b9299051cfe4d2e9e493c0a5d0bb5d043cbcf82ef01bcead3b2",
+      "-18_-4": "92e70f4d9b49ea1249a45ad1c78e4eee9963eea2de1e30ae147619d59c36249b",
+      "-18_-5": "95a44df1ca8764bd95ec54cc0f3cc20011ebb56df3d3df110f6794bd04da4750",
+      "-18_-6": "fb97e7590cd31ced7aa925013e4f3e7ddd7d9e42e8a686bd4e6da7c294254ac9",
+      "-19_-3": "abdcc88d0cca2a392b77363bdd8d322fbde4dddd7f6deaf3df963bd971de5eaf",
+      "-19_-4": "c009fef9578f97cd4f0db69361a54ac0125479226e1b4e8668df59a4efa4ed59",
+      "-19_-5": "44d8d80bcdf1a91f196824f30b47c0dcfffcf6edd9bdbb69576f3dfa9f926ba1",
+      "-19_-6": "ad95971fbde65c23e37d6d75b6c7e92a07b9c58d10827e18f298a4847f024f54",
+      "-1_-1": "592c7260f97d36d3ffc89f5dc1e08af01f4761689778f0e2fe409717cba602b6",
+      "-1_-2": "b7f86a8a3fb96bb1b0ce0b4d9708d6072e153cfd08fccc976faeb42b59739039",
+      "-1_-3": "452bd82c43f5be1a3e741a2253e46cb8864a31292f2455afc7f6cbe3d437a562",
+      "-1_-4": "9cd555a3313560a31a5e4f3d8de4ae5daf20e58e41b16b4e6ff7ffbb56a681d8",
+      "-1_-5": "c90c8a53189c1c71828196815d79e66afc6acb1ae35084d8fef3d532cba79a1f",
+      "-1_-6": "c65d7d865fbcddaeba9bcaac38626c97598cb586e78c51eaeed709a8eb29f217",
+      "-1_-7": "5c446544202ce4229eba9360034dbc3775b96f99eca3fb78b54316fd8df2af43",
+      "-1_-8": "7e6a61104808ca70ebeb22664e120f62d2739469868d06a05ded30aab25545de",
+      "-1_0": "618f39d224b151fcfbc0051ae1b18e1b959188b9c5dda1ebf19b99b5a2038a64",
+      "-1_1": "76c7dfbc37b3f44babb5d8984e1c92211c88191611415fb8cbe594f4eb6c8b07",
+      "-1_10": "a8ed55222536e0296ad354e5901ec1ac880719f0a8afc5abc1c540f63532462d",
+      "-1_11": "7a59277891025ef5186eda85fea35a85289343a9eb55872a238a00cb370a5a64",
+      "-1_12": "821d3a5e16ecac60e028993ba619eb48f4173769c2daf4e0b065cf880bb462af",
+      "-1_13": "07a5264b0cc7e7c2228cc3c6bba3ea264ef6e98dc735c0e75092a63cefa136b7",
+      "-1_14": "9374d31d96ef532ecc63d1bea1af399b9a42a32fc1866e83ee58e5967598710f",
+      "-1_15": "01fbfa229d7eba660cc1e5c661d0fe2bd7b2a4eedb1d9da091f75bbdcf1fee50",
+      "-1_16": "464cf2e08ad9a5dd3de8d82de2d26573cb96a37d0c0b061527c452c6de8fa80d",
+      "-1_17": "b83fa1cfd3c4ce418365670fc0aa1f526a1506c40f1e6e2807a39b06f3c520d6",
+      "-1_18": "3bca42ca271e373cdefd7a9f8c969bb9f97d810f2484171985723a6ef12c8a5a",
+      "-1_19": "0af14f017250c7416c9782a5936cf51496b6468e510dd523db881c48474923bc",
+      "-1_2": "8bd2c9f5320756f2ecbff8b9b098127f90adcf2df45b2a57dc98adf8053d1a77",
+      "-1_20": "c4969270cb0bf0511ef6a84a48183d737652716fb98c49c7c8d0ae20e1e797e7",
+      "-1_21": "7fce2265bf0f5480d52fad1c9548a8b12b6c0bb9ff5160e478faa43898bc8618",
+      "-1_22": "37762971543e01fe872b03bc4a1c6172977b69488ac10d435342d51992b52c03",
+      "-1_23": "c01da17dc338b7b8f5bac0997d81bc89a51ce343e3b2833e16f10f57229065ab",
+      "-1_3": "b3b7cb88730315dfe3e017ba220ae4ace98014bc266d4ba90b690164b9cad822",
+      "-1_4": "61ad1e9f437a410f61dff4764114646c3ff0baf9b09eec7b85257704c1c84156",
+      "-1_5": "d3e1ad7b252851095a2345607c593910f10680ac529523706cc216f9657b8477",
+      "-1_6": "937b2278589c6cf51d695d3ed48a76b6226268d708658547882cbc45b34e220e",
+      "-1_7": "057bb203f7fa1a20a039b4104a6427b5db5797773861d84ac6cea14edaab87ff",
+      "-1_8": "c199e02bc6ae426ad549ad427fd2f21d56f5e1375140a7f8d80ade7a7a7e9468",
+      "-1_9": "ffe5a9975579575188fdcbca39ca5a34b2f5bcf5561c387cfcc47a54070e1378",
+      "-20_-4": "950617b59fbe64b0555edd9ed463fcb573e11af57234d3898502314a71998927",
+      "-20_-5": "0a840385dba923baea367fc293a540e330a1fc4e3f842ff6645208e8af7e939c",
+      "-20_-6": "32147b32a603166ee0b8173911814d97cc17bfc4f30ff1ef18345df13c5f4379",
+      "-2_-1": "f70899cfccf9ca39d14185e601b1653c098225f94bb264c5c218df756331dfdd",
+      "-2_-10": "9af95c71151e2fa0f6e3cc6b1c6c428e198b302e40aeed4a562cb148850e99d5",
+      "-2_-2": "a4a330940f5f53c29595578ba6f366bee9fca085ced0f0190062eb2632facce0",
+      "-2_-3": "813ff07a67e2e59185d894531d769e8b3569ae20615034d83d059e3674f477e4",
+      "-2_-4": "6abfe0a7243fc691223f89cc3e2b7fa839bae9674ea7412e6d4c825ab9a26c40",
+      "-2_-5": "3a9addfb3b36a15748cd3e810b11c7c73247e9c2f0df211a1588362a47fc722f",
+      "-2_-6": "283de102b80bd3ce425fbd9618e90ef62738a9d466c4665c9c123dd54e7e0808",
+      "-2_-7": "201b2dd554b74e5e50edd34138cb64a3b608eb547f132ab356ad50afe86bd405",
+      "-2_-8": "c7ce08f6c79ea429f1f39364430a87d8665599d400e89446ebb49b5eece6f28c",
+      "-2_-9": "10e47197863203b0f25967aa6e6bd966e78f16e89652f7a4152444d8705a5a13",
+      "-2_0": "aa9b313de4168c67faefd4781456f1526d94444208c84723e715fa2753f021fd",
+      "-2_1": "b92e821297d3f7e4345e3e34dd084cbd997e464c1bf5818ebc63254ca46fd014",
+      "-2_10": "b68ec64bbadaa26485e26a78c9367d7daff1521611e7999725a24648bae19322",
+      "-2_11": "25e9d2009b85f16cf3345e021b333cbd27228409159ce9b48805994065c20c71",
+      "-2_12": "38b66b25e76449bad00bec9c51c11839469a2c7ceb766720465a5cb74576bacf",
+      "-2_13": "61f82ff3be8ace4b1d8883d814a9894653661dc44fc6355aee3b187033ce7c00",
+      "-2_14": "6441b7473e2bdf03d144226759cceb062df58a8c1246fae71d441d6abaeed100",
+      "-2_15": "e4d7b11ed30970da369198e3bd49f544fa735eec420b6d86f0871564559ccb83",
+      "-2_16": "3d3e02a9df9af0d364094308f50966040471331cbd1c06a2a04ab7ce83b72f3b",
+      "-2_17": "86eaba462d9e022f8bebc5ed9a51e3a3be6b7315e02204ed4306ab8680776694",
+      "-2_18": "7fdd580995fd963ae1c6751810360ccadb12f2035a14297707cc818977d04de3",
+      "-2_19": "0356bed6202f5c698edc93a6763d810cc28d14aaa66433b75313c9e818763349",
+      "-2_2": "280170a86ada175a328786761557e21ffb0f173f7fcf4d503cac5b335077eb93",
+      "-2_20": "3d8971c2a94a0925338a7a3ee8d9705426414e73de0a6801d43a49a80f898d63",
+      "-2_21": "6c7272bf4b6dbc49a1fb7dc5760c83ddb9594139eac332bc33003dfbbe861885",
+      "-2_22": "082d4d246d4eb536d4618f2157aef97168c411bfacc308a6f1425f1456e5768f",
+      "-2_3": "29a378007cd3a954bec8307088b024899b9930f9ac1b65228df1e96fec1df87a",
+      "-2_4": "4e10f613f5a546beda03f4d560779e92ff6bc529c18a72ef02a9bbd8a1694b13",
+      "-2_5": "027df4d9c88083b1c745d31833449e0dca1d798d4101564340136e6fbafda1b9",
+      "-2_6": "0b7b14e5ec1b3e351984c68eae991a984cb2c66335119ff90c85a2ca4c1c14e7",
+      "-2_7": "c941c2c1b608a3e1a037ffcdfec8064c0a2f340f255d1ce93dcf6b0ff0e8192f",
+      "-2_8": "7865035c6a26b355de86199d6870e6671763a583e4bbe52a6f0320de404aa0d5",
+      "-2_9": "8dd13d0d5a438fd8c13a467d563c012b77dcf065eb887e46c6b16c833d8cb8c2",
+      "-3_-1": "d176d26b5844191b00666ab3c2fcff85b1904c28bfccf5bb54efab5b381c0f28",
+      "-3_-10": "6a6aa0110b49283dc878d9d289b3ad0d20b870a8740b0f6201be6476f36d0c6a",
+      "-3_-11": "7f98b9feb3b57b070d81d7d40b6c99efd5d1a621a2b12978a711ac3a39a58ec7",
+      "-3_-12": "908224ab1c89c28b500940d27b86917da0a176edb7d4d9fe18e6720e99ba242a",
+      "-3_-2": "f091e35cc70a00055c88b0807beb89aa40a728287ad84f6616d132379c6a93de",
+      "-3_-3": "e22f1933da45642e4f04dd3a50c4a2062f2f03b7fd025d571c652d224c30f7e2",
+      "-3_-4": "6c73277ce1cc9a4db90ec908a974cebd4028614c82f627c96b593b2cafcc36d7",
+      "-3_-5": "c3e1c1b051c90e6e123f89c3e624b34371f41896fe769d76e7f24ab146460cd2",
+      "-3_-6": "8110a2e2601efc2950b441b2920fe51dc1793f9c6f674d891d7160261a0ee508",
+      "-3_-7": "b66c41f9e725902ab90f64ff42c5771ae6bc0461c60d8be4d2236ee2d72513fe",
+      "-3_-8": "c879e55e535c3232ed736f6ed0f0caece3b354dc42f7a8d793640e2be68bde61",
+      "-3_-9": "888a6334c1c5f5959e2c8aea771ba4626f72d7ce9ca368b446dcf7e497fbfecc",
+      "-3_0": "58b1705d8cd2e38c45ec59ad9ec5cd69fdfa1ba4154f756439eafd83e2d917b4",
+      "-3_1": "de75ae6e33b27337a487f9621a0c95232215f415839f8e60301726f0c9b40950",
+      "-3_10": "beecae562135de27e42b5b52378c60e8dda251bceb3cd1ed6503df9c19f4cfcb",
+      "-3_11": "8ba7921e1ed5e092eba34b470f8a6adde1731d9090faad1e5014891d2bc40c89",
+      "-3_12": "2cf120a2b1481b48b1b1dc517356d48ba45c2532a4a5f357e25891a6294b5e8e",
+      "-3_13": "272e74d1a8543020c73c2518d6263755ba19fcd843f4a57dec00d3af7b8bef5b",
+      "-3_14": "552bd9d26c51b8f0238a7a4e4158ef03cb286c206d00132d26fef2b0adf54ed3",
+      "-3_15": "8638545f413b0b515fa177c79efad69c4edf2238f6063d59fea0e06a2fbd3133",
+      "-3_16": "b620e38103246f1c32da05ce51d1b0fa5e96443e09327c3e0c42867de6e23b7e",
+      "-3_17": "b966033426d51174fd846b99ebbcef9f7b2a223a7b5dd19efcb2450ac2b958fc",
+      "-3_18": "9ec0d074990b115f1f25428cf77447ab270393dc4e2fb940ce6bcd9a87795882",
+      "-3_19": "a6edb2a0943d8fead891f1b014aae9898726c88ffc9c951fd3a1ad3da8258a5e",
+      "-3_2": "8d36c5dcf4cea0e38079c4e3a1e5e521401a8c0eae9a64557a8d620b259531bb",
+      "-3_20": "d10b63c9d953ea980d115847dfadf8c6306d5ac06e3bfa10641f740421e36d17",
+      "-3_21": "7caeba4937a8a53d99dd24dedcf0044517853f8f18d49f83d7c263ab73a53366",
+      "-3_3": "673ed019a0f494fb955bf32296fba96e191d53b694a09dac6fac31e31408bd12",
+      "-3_4": "bc1d463f8377347a6d7af3af4911e4074ed0f99c7e5450e120d2b09935a155ef",
+      "-3_5": "dac21034417404e8986c29f4ea3df072d004cf8cdaa26cc1b6ca3b367d835265",
+      "-3_6": "ff49fabebddb48d5a86c8db51d865aa2553e5e2e356abe7a7a56ecd17fbd7ada",
+      "-3_7": "46e409a813979064ec711b107b27c4cdde6f244d32abf608ce8aff583aad85af",
+      "-3_8": "6a2d14a6f0ffe353aaa2eee45c3d6bb7cefebca9f703c2ee589b14a3bd0c12e7",
+      "-3_9": "fdc92161daea2238e731eeeb5b3a312216af32c11ae7c1ca279b2af561051422",
+      "-4_-1": "b07668edf6f0ea7e2a0282851f2daef87231f8ef142c76cdb4ecd0171d64291c",
+      "-4_-10": "577017491e49acab01d3977cd12b37444a97400db3e990c1d7417d5afea2cd81",
+      "-4_-11": "71faec4cf9860dee9410f6b8d9e41c53c70003f071fcd18abe30f49bf5b0c9f5",
+      "-4_-12": "ee7a65414419a9fe1aedac3186958d5b29f28cb0961acac620661477fab491ca",
+      "-4_-13": "b6426f67e0968c4645b671c5ca68bb00380e42e7b651ace1da4ec3a5cffc4568",
+      "-4_-14": "1b543bfa930bc025c0330ac841a816f56ad80ec447d299b9c6d7b5dcdc9c68f7",
+      "-4_-2": "fc39c2cd5bc5c3049435bc040276e9339aa322a9e329b9f1442ed7bdbe67c45b",
+      "-4_-3": "80789b2bddb60d4d9433b25b328236db1cd74806c65887ff3f01fdd3c0562383",
+      "-4_-4": "7e482a84e123e423e96e0521b960d5cad002a9c541a44ec3a4f1979c803b10ef",
+      "-4_-5": "6a6533160d744ab3f47ccc52c6f6683ab16f6e9a2734765d7a959decf859990e",
+      "-4_-6": "77817bcb07580820676008d365c0af7e4ba224965c6ae283e94531e7a2574e2d",
+      "-4_-7": "812b608d81cf7e273fd497f66f881e7448813055db17ffe95a1347e2acd14f78",
+      "-4_-8": "d300b9e69216780ada977ccd19272a7a8c1941ff0f3c4af2f70ebd2a0c368a26",
+      "-4_-9": "1192660c8c9a8a964b862d539954467e57dfdcf5fb693ad22d8d98358b338ed2",
+      "-4_0": "19d13740e589a8563b0cc35fb66535c2cc82ca8cf80f82ebef644c1016c252b3",
+      "-4_1": "77bd912fd5440bf936753989c3c32a4a56ce3e24dba26476a2198d1eadb2d895",
+      "-4_10": "00d77a8312a9edff3b0f50e20bf2c95d276eca3f407979e829d22c01670a4c49",
+      "-4_11": "91a0d8d4d345908a3839f0cd0b175aaae9440a41c44b7d6aa4385933037cb1a7",
+      "-4_12": "28074dbab36e10b12c8503c8a2b38b7ebbb0d2416960d802d069feeff8e3dd4c",
+      "-4_13": "46e7cfafc8e94b88f0f96240c2e78d2bed826b7aefa0aef762e0112337943e3a",
+      "-4_14": "7bc44fe528f42b47f40ce70fd8bfba35999f3cc26167bff8a2598dcf0d018a93",
+      "-4_15": "e31e0e8f022a52474f9bb6ec44adcc2a676e155d0150de133a8ff2181fe06afc",
+      "-4_16": "039cae7c5fa87fb3837a5f119c519c4be192abb7aeaf8ef472fddc05c3b9a4c7",
+      "-4_17": "3f0283d909bd6044677f0eba8dbc0ba81378e2ec3a44bcca65080eb889776239",
+      "-4_18": "40fbf2c9b05a05a6ee82d19d21309e760cf33a7a663600d7a58d512b5a62ab69",
+      "-4_19": "30331cd5e14d0246f2e5011db7f588f4c27b0bb7785277f29b578817df7748d2",
+      "-4_2": "5eae2262d061969f0f9546ae38b27e72d5963794d10c5d501f4b13042c193b10",
+      "-4_3": "993bf8ed668cdf634b5b3d5b7138be30e7bd4411d52f40378920fa2436dfe065",
+      "-4_4": "8467d1e12e67138c6fca26afabb1b783f0e9924e1aae81fb0b51009921da3a09",
+      "-4_5": "66bd9d7b04ac229fc39f3ad50da8a94b8f72bb088574c496e11018280aa6a92a",
+      "-4_6": "92adb43e470572539fb57e26b84575a508d542b7941b2e63c933709199a3bca2",
+      "-4_7": "58eb69db2f083a9fd9121608e809f5c26e2f427660c7322f276190765075c9d6",
+      "-4_8": "bfca3fcf3347283208e241328a0d915877d21c02c70e27acba32e58a29913934",
+      "-4_9": "cf0c12a49d486e84814caf6515811f817447a029e782e3f7cf8b9308561a20bb",
+      "-5_-1": "52a256d9bf9bce505c55a71968ff4b8b7fecdfc747612e32ce79e840455f5142",
+      "-5_-11": "4a167449d6ebd48a3cc4d5b53fd9da8cfc2bb4af416ef0e1d084270c373addff",
+      "-5_-12": "5a105608c7ee1c6bda01e74f9a43722057665b0d16f1ec0ec448582a6a39ed23",
+      "-5_-13": "238950aff73376392596817cf2aa209b80cb592cbe2a4f43f4f3d932565397b7",
+      "-5_-14": "f40097f7bcd2c2b95464aa58afbba309013ce5b852f70b8126d6f9d3584f2cbb",
+      "-5_-2": "658de3cd9cd059c19dc4c6b3194274028f8ca1c1b19125f9cb4ff7ff7846181a",
+      "-5_-3": "bac12b8196e39a46ed8567b062130b923f8a3745ef2a3841666f208478639da1",
+      "-5_-4": "b42ddb0f5d96549c3d9083f8306bcf8cdfedb763f708ef004b2c56177f8d88fc",
+      "-5_-5": "a9f5413e4cbc07dc4f0b9cb3d8e87496f2c360fe4e22abe731d0471da7538e52",
+      "-5_-6": "fd53e739e74826d8510bce4cc7b72b0cb529bc7ebaace6aa6a0dfb19b4e18983",
+      "-5_-7": "e2943ce8d216dca065b95b5ca0471b290df2fdd4056e846495929aed67256a1c",
+      "-5_-8": "142dfc3d64caa78a37d5c60f24f857970f759fa37c73b76e8c93e582ee25000b",
+      "-5_-9": "17d237012bb518ca29f204e4a753705bc670f7a38ea2c73949b583ceceac0ab1",
+      "-5_0": "13cc4ea468edd991e2a01c06fecc4ced4b0056b30eb8ae0825d61bb6ba3dec48",
+      "-5_1": "e5efcea249c63a2c0d2ece096c7a32b4785980083007a33038a86230adcde6d4",
+      "-5_10": "c23df581a20d4bea48e2cef60163bb8eb70a1f7f968c29a7deb70e69c1371afd",
+      "-5_11": "40bfa05cd7469124b445edb49db0eec4d3235345b883c5d1fa00db03d68d09e4",
+      "-5_12": "123dee93857431889d20d543b1e15af42501dc684e9da38d825efd781fc820d2",
+      "-5_13": "2fce1693846e75f3ca0d14df2e02aec95a15bee952f2d70bd932462cef6999e4",
+      "-5_2": "10782cd39d4e80ff2abd64bb51da62cd057158c6e99186363f909323398d6532",
+      "-5_3": "b9ece9dd8bf403ded685603436e34d11244dc80e3a39610445a26bb12648ca2b",
+      "-5_4": "0ebc4eaa43b1e626370cd297642a7c2f64f4b4552c54e2478aa82089251e11e1",
+      "-5_5": "b8c4431a31c7d1c881da054a4ba98847cb2996eea96c814820d13354359a84bb",
+      "-5_6": "b65b56b501279bdf01db6961020699da736df24ee1edde91d86bd2027613d9c4",
+      "-5_7": "cab4918a8068c42962ac08e6fbee590953f9b771482ca3b9f109785ab7d65129",
+      "-5_8": "27fecff5fd580993343f771910cd7f0e11441282746b04170c9b0e46cdab16c5",
+      "-5_9": "a0f889a98ab7e20a4b8048ac9ac32418ca557ec437d099d2468fc1fee2149e1e",
+      "-6_-1": "713408ebb2dcebac7b58685690afed2d9cb96a91fc89e3942ec426af7fad6540",
+      "-6_-12": "f6aa3c094b4966419f412142d41daf1c2b00432076ad8060e855ee78eb2e811e",
+      "-6_-13": "cb9fbb9a16e3521d2b702e799f44d84b3dabc5b71c055da0ced6c9590372b23f",
+      "-6_-2": "8ab3f42f902c5ffd276964fd7d1c504fb3e12ea115ed9e068c66c845129410a8",
+      "-6_-3": "cd03c08023a587854c2dd7a7abb33ced1f1fce37ea7c48838a5dd6fc68a1201b",
+      "-6_-4": "f63b30a68966950fec03dc2b860273823aa996d61c6af70a3f66b943b026ec4a",
+      "-6_-5": "9e454c02c4a68a5c04637d8d1513a4d94885a60c77847d0b91c03fc9bbaf1480",
+      "-6_-6": "704ebd98bfaa57f8d71e3fea7614e7ec673dcb502da0f55d1c7829774e16e9dc",
+      "-6_-7": "23fb9c0149a74c64da18696e6841bdd2be59c7ddb8adfe7f66c0f165def97d6d",
+      "-6_-8": "62cdff77e25373243921fba91f2d9941ece4c219e60a4013ca9901b5669ef3fb",
+      "-6_-9": "46e68d3f8ec838953105257da0d64800500b6ef3123a494349fc46453a863488",
+      "-6_0": "8284661b49c35e600534dd4d9825381c97b9f7fe743f2f58b9239945aa0c86e6",
+      "-6_1": "495d34401c2ca61b2ffb4ff59df4254cf84af269d9b703c519e5d6858fada895",
+      "-6_10": "d85a2dc51d4b429c19552bc0fa704c4922dbbf00d703a6adad84a6cd6b0086ea",
+      "-6_11": "0e13567a0ad386b8f3893e70384b7fa476698fd4b94d9d397b63d0397a692297",
+      "-6_12": "948fcdc64a82be72cbc90c25fd98688d97a62e48625eae9dc4d5cc46a438ae0f",
+      "-6_13": "46702c5de7d2e24888510dd43dc35e6c158b085c8db8722dd151683f4ead6762",
+      "-6_2": "3d5ba9173a54ef6f1df3ae28249904a00389915652b46ff398884be77818b152",
+      "-6_3": "2eb8a6b8a16b05f535c69eaa5f29b4a5ab95be4f108546637b080200d2253ef1",
+      "-6_4": "5959bec18a0249312a0af1cb5da59b753312c4acb3b3ce0131b0867f09c03592",
+      "-6_5": "fd956ebd4442959556e76aa3c2b04b2813478c99603736eefb2b7339a8872931",
+      "-6_6": "09927bc967272fbbe840292a3956f8dbcd6089a47875d11c847d57b2ba3bff3f",
+      "-6_7": "e363fd064d4728c75e566005c6e19394df3fb32c0bc8258b223953d562e18ab0",
+      "-6_8": "b6b07ecb797192abd82afc3ca71ded702088b1b0ee231ef3f042b92f922edb6e",
+      "-6_9": "3eaaa8e9d26f87f2677977bbeaf84e44c7ceabc504f7fc1cc22839b0568c4443",
+      "-7_-1": "9337168c0a32daf35b42d8dee2efd5d26106ab51dc50d727248c883cd7e63c38",
+      "-7_-2": "2a056ce5c3315d4d79ba5b0408fedcc3277ccd429c9993438d6855da0e71734f",
+      "-7_-3": "56ae5cc9f7abb0e4a10db9f4de1096157520943e76a2e2a6f779cbb49f638623",
+      "-7_-4": "faf4804ab7c194bd580007183b2230fab2a4d8e0f8adc7197fe3fcfebdae4bdb",
+      "-7_-5": "925cf04008ff3a05dcc103a67477c6ba2294dccf8c0185c98c2bca03b74cc80d",
+      "-7_-6": "9cb6ca6bce93bade5fae8e6b1256a0b7a5ae477a5cb49811ec33d373a1c15e3a",
+      "-7_-7": "d305ab03fda4168565903d1a525147052be8952805c9480c346bafb338a3e8de",
+      "-7_-8": "f5088da03dd883b820b450833a40f35e8ef4e1afe62e6686f1e3e1dd0b220f08",
+      "-7_-9": "54770bb6a2f8aa58bdca322438df0e85d0d23c9bc1efcbbbb6898e3518bdd764",
+      "-7_0": "599faa88732dfa4fd6c94cc190f0a88a9cfb3338f812f5284ed53d244dbb9ad7",
+      "-7_1": "922d2a7457ba2a6b9aab8b2d15961babdecb0e12d6af8ab74cd74f0bad079dd9",
+      "-7_2": "c91dcd866366bd9766efea2abc1bf2284856c5d04e3a843368dab22896692807",
+      "-7_3": "1a3bbf3e17e6592799d626f175bcee93a29ad3644b20ad5ca10464c2ae8839e0",
+      "-7_4": "43e98b08a6abba0f130a1ce85d190ab1aa39aea5f7bf99a83a393cd4f19e001a",
+      "-7_5": "f9a7d5ee7d4067c219298b9a7d9a58cdf8cf6a74f3858e2b5cee0fc20140f2b5",
+      "-7_6": "57cceb2886dfbeeb19c2c264fad0c626a32340cb86ab930198981cc8fdd39270",
+      "-7_7": "ef6d9e92320be86bbafe0e44e35d2c835d7be216f69316b820c455c7b328eed0",
+      "-7_8": "4b93702fde8198fdb6af192cead53b9fc1b89613e195fa80e8220b369ce2840c",
+      "-7_9": "85d912ca063934294e1fad3da858b50b1b60227ceaf78c651b6287715c8fd2ab",
+      "-8_-1": "a422c73855270465d2976ce06778abaa360ac64f74862839668bd70858d07a7b",
+      "-8_-2": "f03b2555d0c847f5e3f4ccd66bfc2fe0db3092dcc117961b1cbf0648a0129a86",
+      "-8_-3": "a18891193e552909a273402657db2c7f396a763ef3ed884e7417912277057858",
+      "-8_-4": "08289a325b3d2e628169e96f957731b933184f11c81c3e99bccc6d669a98aea1",
+      "-8_-5": "47f851e2a067c4549909779b5661ee1ba5e8a34ca85f4c40465be7597214ef2a",
+      "-8_-6": "547850190d718a15813bef36a9a0715703ed03e4fd6ff902766be502b6a392c3",
+      "-8_-7": "a69d968a26db2855003fff0b0fca4606827e5f1831ed5dee59478c0a0683d135",
+      "-8_-8": "6db99f81ca41a009b55e1cbda868e5eb421336d0554dff700b00965597655470",
+      "-8_0": "48722911bf56c023b69972ab4fd16d3d015246ac91c05b8d91756115fedb413a",
+      "-8_1": "0f30a491bd26e0969af00825ec48da756f6d86e2e9dbde447414c09011fce046",
+      "-8_2": "cdf46393671ac96fcb73bdc86bf4971a9e754f09e6b4118a1de45bd88c192834",
+      "-8_3": "917f279ecbc66059f0e7971c1ff8e690d8ba476fa770793ff515e63d7810c580",
+      "-8_4": "40e6e43542e8fff43d8dd6195f24a8ee4293ae2be8beae214388a7bdaaa24fef",
+      "-8_5": "45d33ea49dfcf834a2023ac3e87fd0e4919e74279f8edd62a9e6536d62828f97",
+      "-8_6": "4d1bfa45043d1a45cfc99553bf569c02bf20a3d0406a25649a683a4c3b6eb85d",
+      "-8_7": "e9b5cc17d5706a4bc39ae8e205d0d97d81f8156e8f3564528482455afaf721d3",
+      "-8_8": "7bfabbc10b18f74b6cf8c9db9861b9b24644dddd1fe7affaac5fd6b10cd6d6f7",
+      "-8_9": "15c7b301424fa997250664fd289f775532f0505bf89ef448d71ccfe4f2bacc3d",
+      "-9_-1": "55807de535052bd8d51d44ef96d4acc7466a1e009150a04aeb7bcd8d18f57de8",
+      "-9_-2": "dc1995491bc6d50818aff5e2d88894004df11cff855c28d0a162c55376326d90",
+      "-9_-3": "0a49dc105239c0ee3eb60f080ffb6e8fd789769f5819d45a9b4d664216180abc",
+      "-9_-4": "f676d928f81450301c46a9fae749d73e491946955bffdbe85b9fb70b0599bfe1",
+      "-9_-5": "243ea14400f46929240e804b4a7cde9d7c818a9e7410524108653cbb69d0cf4a",
+      "-9_-6": "2e0db2da268bcc42cb830cfd9c83a4db53935158e2cbd5b2dcf6a95a20ab924b",
+      "-9_-7": "101ac4412bec11709e1597d41223659ddfa16fee9d51c6050ec295ad3e3afe21",
+      "-9_0": "eab6658f3fbede1268429e0ba4fb53328f2b409cdc0dc3b1b15269ccd1582839",
+      "-9_1": "937c21dc87f3bb029a3ca246df7a5dc11538e3e2cce73942e014ae7330e1f0bb",
+      "-9_2": "351fe4f04d12375b65bb29b2b5557f95171dc0f0829654b38f7ceb1566841928",
+      "-9_3": "2f808085e6f6a8659262739382d9747817d7f43cc072cc7504aa4495628940c6",
+      "-9_4": "e7987f6b920cd7d78ab60f49368391a6a1703478d226ad77b5076d3ef4b910de",
+      "-9_5": "e450339122f4b5e32b6e7da5425a18896a6beeacbbe9c84646af8f46ad3ea926",
+      "-9_6": "d19a22a0adff60be9bcba1353b2c6ad09d72738f4dfaf9f6bab09ab893191474",
+      "-9_7": "56b86b7ab4e43d7f8238e2c81fa0d155861e13c121c46440cd1542a05d452de0",
+      "-9_8": "dee2a0e818a1fc8c64032c7d252ba77dc945bb20ef0ca4fb68d49ed0b7365ced",
+      "-9_9": "0684990f2b7d2a2d13852fbfb9ea3b174635b8fe9ac6d0fb8625740ce72e3193",
+      "0_-1": "5655e3f696251a954cc02019abe1d8fe947dc99f7aa771d453f3508fcac9a26e",
+      "0_-2": "48ab3c3163e9dcf7bc72f9313494c2b851c91fec842f57fa93571550527b20cf",
+      "0_-3": "45a50a0f5675a33001fb36811464b6c7ddacffc66bc2aaf1a621c1ecd5d07d9d",
+      "0_-4": "4c5ede1339c350bbd8f48fb34a3ae478a9e7c1684171e3852bb98679c2c9067c",
+      "0_-5": "dda9383c0f5ce562f35f42a7e918fa860122ca18d1028739d10aa64c66d2d67e",
+      "0_-6": "baf7d92c92acfcecfe4167d284eaffebccd72d8acb9cd996d65375d38a8816d8",
+      "0_-7": "cef6164585b0a4fb07f9413d9f2e09ad87b980ad1711a60cb38b5b8b6eb6f08f",
+      "0_-8": "9940c26dd47f89be4e61e9937a4138d47df588365523162e34ccb691343be885",
+      "0_-9": "59917c7a4a4c86675a6ba2a233b611f3f58556d92734dfdec0c176f57bf58bc7",
+      "0_0": "da7428d570f2de295e87e0e3585b2482ce6a3b6d7e732a039670143a9d52e0f3",
+      "0_1": "4d72759760ae772a32ae65e6c6cd4954a5bb4f1ac60d58bbf3f58990f0378bfb",
+      "0_10": "904a9d3cb4583dea43c1d68e84b28889b3127bb462f0bfa223e3d0b24c42c03c",
+      "0_11": "0ff952853d37c756ca490be99cd764d33c8422ba16242e8ed587ec8200ac1290",
+      "0_12": "ff2c1c5826864b786e5bf4f0874c688be1614db8ac517f1b68472027299b6000",
+      "0_13": "2c4eac3c4787784cc9526bc9f0ab3cb2b94ed4b827b23aae8a62dfa730e73b80",
+      "0_14": "4514438a630195a136a7f98e147edc294f1e5cf2ba72b443450d7a579186208c",
+      "0_15": "8c484706bfd57ed32bd215b2d21acc013f071d0b32a352c6119f8708f8110b6f",
+      "0_16": "ef28a88a7ad93efdd31f86f65b47e05283f2f7d1d3d8cb4bf59b15f8d288a453",
+      "0_17": "4486f27a787c4d038caad3f1ffcacc1e97d3826da6ed7f3143b3cf89eca2a706",
+      "0_18": "bf97cc8e48d3be5f7c5f07f004888fbe3d82df87ea374767a5b261a450144edd",
+      "0_2": "ae61f1ac91a4797c88fe0560fd3d3ccde73890ed563efd24a6f88eb29a376ceb",
+      "0_22": "125dae4ad442a637cb0185ffd94ecaaf7a81ef83606bfdc3ac9529d54db8a637",
+      "0_3": "d0b644ca7ae826d4b472fda319d84511e7046baed3943115f06961c07a3aeb5f",
+      "0_4": "7c2c1e2ce84c85f58eebc01955f93c0501f044b806a0b092fcf82d66cac805de",
+      "0_5": "1232fbf4513aaf1b0646a89136d8d2612d95c5bc410406118f836507a78fcc7d",
+      "0_6": "f05055922c5d3e75e5042b0c87fea1695094f5844fcfb50ec45155a70d5ef441",
+      "0_7": "589b915f431a25b8a1581a7af10906fd61e1c46bedeff743cb56aa8ed082ace3",
+      "0_8": "78a4f961e1d91c6f83eb992ee4a4f11dce38bdcdac6275260311f27d7f79de18",
+      "0_9": "c5ba904d922b4750d4979cc8889c2a74028f9e20ebda5faab5c27411d882cd76",
+      "10_0": "e71c7ec01ec37627b25964f727a0ab17cfa00119b84c61c705139f5f166cb940",
+      "10_1": "446bba32b0be9c8153fd2140bf447862526bf2b27dc34519f4679b78e8a631e6",
+      "10_2": "3c8034cceb7b4682a49f6823e566142b9c5bd88d5ea16426b81b22ca0ffec971",
+      "1_-1": "6548a41714315b289ad3e6c850f026a6d8886aa8888daffe9fd60bcc916bcdc7",
+      "1_-2": "098b02ae1621b5cf1682b1343444034c32b43cc87850300d10e76bb2d993b27e",
+      "1_-3": "f033d110ae025d0ed4829cec40958e3b9ba8faf02ef9a9e6bd47f54cf0d3cb58",
+      "1_-4": "d192fa88cfe39a2a9a9e1cf8c17aa1e844535924599926eba6571eb49dd88022",
+      "1_-5": "2a3a99202a9a6aa6663d9fc1987d222ddfddcfd7722531b4e86d38741275be89",
+      "1_-6": "aa7384f5ab44f908f3dee2851b3f6cec172b44a7716275f21d77ea8d9b2e179b",
+      "1_-7": "a395d473fa82463fe0cc59c9d0b749407d4796670d127e01fc110e60d6558877",
+      "1_-8": "061d9641eb419a81e532d7da4d1ea2bc1a1bf4fcf46e7f596daa8bad107c41e6",
+      "1_-9": "6446c511e7e17f5c08d737ddae4049ffe6d7f962c7577bf3690212507ecb7168",
+      "1_0": "178e71d14d7fa62956d686e22ea331e5b087ff718a3f850c452231ef82ac3d84",
+      "1_1": "d8757f4aab989990897f39365b7e6f43642ddc53436bd0bf658ce6fd09659acb",
+      "1_10": "afa494099ae72293ab77419001b7496e2b4384212a75cc7fbf9bf2eb5f38732c",
+      "1_11": "4e5bddaa605d078c4479d454da19630db417986fc30ca8fbd687b90f9f9d6091",
+      "1_12": "f3670e3654d569f2b74dda84d4cec7cd14eb51d6b27db9362dac408a24af34e0",
+      "1_13": "8d7594ef2dae5545b45c083530fe869dbedacf17decf1aeaf505f93d200eefb4",
+      "1_14": "f89f3b171b89aae6743931b39facbed48a7c6560758a0b33a277870e8f1f3354",
+      "1_15": "0d35793421cc252f6398196c51df3b0002a77bcaec8754e4aad41542af331404",
+      "1_16": "ccde6727126814de53959aa39b2b56ffce40c4ffa4a96a5b61bca1756334ae72",
+      "1_17": "c96ec9209295112147ca4ca61857d884e4b1a26d8b9f358d102e834718f94b1d",
+      "1_2": "b4169e960a07462ab8e9a51c35fed547541f5a6e3e66242cbe292095355989b1",
+      "1_3": "062cab08b093f37ae096ce831e100dc4588a35525d087f1ab68654021d1d55ea",
+      "1_4": "368a0663c618925f2099612b878d6659829690ce2a19c0ccc61d1b778d806b69",
+      "1_5": "f4588ca061e61e04181fb11b0987e50aa03b0918fb8945a8cd19732cd19d2e21",
+      "1_6": "a97fc30af700f91a22b0194e00643d24f39b010cfec14d1a702f9de3a952e83e",
+      "1_7": "0731ce6853b55d13de68f7f254486d294ce159e921e785f974076f36da9939bf",
+      "1_8": "92ecec759abd0d683e38dc5240978f9168ca4cbbd4dc0a425b26fcaab2e154b7",
+      "1_9": "858055511e939405db527748f683136130e9f2014afdce40402e976f1fc13c90",
+      "2_-1": "c6b9545318e32dbdfc347896a8d5fa6eb0382042a2bc97150b2295bcbfbec0d9",
+      "2_-2": "e892f4a8963396b1d23dfdd3da58d9c7cfbc13e57dac913f1137a2de533536d0",
+      "2_-3": "3c28d87f73dd72cd5d8cd1b86f5ac415853b436cdb03afba6056609f2abdf0ab",
+      "2_-4": "8a42437d6b138ef02b8bbb3a1b266e779a19b6476759a2aa1d50e16f0957e282",
+      "2_-5": "4869df844c639aa0079eb06ea015aac33cdb25695ac1bf7302f58af37bb7db15",
+      "2_-6": "f648cb2daac87cb7fcb3a3175c7fa1bbce3f391cb75fbc77666f3a4862aba5c9",
+      "2_-7": "9babef3e4c8ba6a0bf15eb234021b8c93ef8a83038123fdc8ad518b97695805a",
+      "2_-8": "18855e14d0e354812b54973fd7b263f6c630c26ee72634dfc9767d5d3d6cb2c2",
+      "2_-9": "2fbd089b3921380d37d4a7dedbd5ee276274006b62cff40bbec69aea1e930273",
+      "2_0": "d51182a87450aacd044621e3404e82bd3530abf6ffa65b40665fed2e73ca7a60",
+      "2_1": "8f7ebe57791f088df96b7da7efd524c54b4f7b04a923a5f916510b02ca8b1dfd",
+      "2_10": "d4848aed861bef98f5498266b567528324169eaffa0ea267f6ba1fec748a045e",
+      "2_11": "7e9fd8658dfdcca32978b885f6a81d04e2a3d7cc692caed133c8143ef54bee7d",
+      "2_12": "d4d3661e3eda19afd25f73eaf5c96bc8f33d9bc4d916444da588d30509f0d373",
+      "2_13": "595dfb97358a3d2cd6f282800011985b2d0796a47eafbbb312c3552db4ac33d9",
+      "2_14": "b9a88a69ed1a682389fc5bb4a8180ac28b6172916c7281dbe16bebd364c76918",
+      "2_15": "20a9550a86772e41aa96bfa98b34a423d07df1e2f413a7c5f66e9c0988d4f107",
+      "2_2": "b1f14c01a409c0a98d385dd4ed40a0b1530804a7585cc8d5644bdd766b7caf9d",
+      "2_3": "8a70ea7687f0feedf5447f1e576e078d59dab5d57932c4d36d41de875efd91df",
+      "2_4": "927213d738da78df5d53a0a8d9fef255e6e893750eabec4852b22ab9f54b9823",
+      "2_5": "10e0a9d634c9f090d7ec6ef1ae5f1b24c4daa920f2c7e6f241eb60385ddd9715",
+      "2_6": "caf47f69f0912596e11d692432ee70544440e0849f3481c33dd31ce67ab68021",
+      "2_7": "1b294870f1ac950e048943598dfe06e3ed9efab63a4230a36c002d3783704ae2",
+      "2_8": "80d1d0dba00c070e6f0ebd71e5d7ddedc522e9fca37fe810957ea94a6ab7f24b",
+      "2_9": "c56e01daaeacf8bf210663db71234efc37a7cb58e566ac593aa82ec1e2860247",
+      "3_-1": "960c9c857ef5c181888b95e8a05d2c9040441cc3b3e48a7a93c6ca8f6dd24cfd",
+      "3_-2": "4a0c3f6a8d424366a123f4e0dbe63138fa5a0fdf0c45bffd2413df4cc32dd50e",
+      "3_-3": "f4d39e1ed19e837ebc30e020a16aa68986b6b2f2dd3c2c6b236cf3956f2c7780",
+      "3_-4": "440fb4dce75cff6fd3fb7121593672280657dce43f291548c641d31401aeb406",
+      "3_-5": "1d5e654c0e83d623eded0654ecb2fe633e21dc372a92c71f8236eb33c32236d0",
+      "3_-6": "ba8f8d7b887eed058ebc333792e3c83c486d9e0810828af67be9090287448cab",
+      "3_-7": "96e58457aebe951e218d5a70e8bdb55f6685589a9db5190f4412bfbf52a846eb",
+      "3_0": "ae1128cc762b5f3d26dbccbf73551cf3d137df9c3a540d5d25ad2bc323fba1d5",
+      "3_1": "20ed2cf05c8a064879c9505fe7d55be1c0a50225cb4deb2e57c6a2df6b5196ce",
+      "3_10": "8c89a8101a6c21feecf940440a42a2023b62e77acf0493737052156458f3212e",
+      "3_11": "73bf9e9508f0ce6bac9f986f4c3e2be52c3484ef2b6bba2ea3ca648a1b627c10",
+      "3_12": "4d5ecb51eca45b9b92011a74fca89e80826a3381de7e0ef3f3da13c8a36ace66",
+      "3_13": "006b30103b9e2e531bf5315ab560a3c4297bdd946b1f60800ff83d2fd821b66d",
+      "3_14": "9035a458c9570111719bf647e5dae37c8146baabcbfccbde9c3d0c6966a5410c",
+      "3_15": "1be2aeb7e69046784aa307f15d44cb0ebc400b572b266b3a583738895a94fc40",
+      "3_2": "e9ee722d31ba9a49a71a120efc27d4f44e506c6b01d7c47d763eae31433922a2",
+      "3_3": "adb0c2505520d7188883d593e26ca6a552ebe4204d7d0bbc3406f656fe2fb7d8",
+      "3_4": "4d958099df18ab88a66d22d27e6d942d0a6ae0cfbbb329e5f05d565b73cb2125",
+      "3_5": "f4f3ed5d7aec247873bfd3248b428ea64ea022c3081259abb9b2938f1e17878f",
+      "3_6": "66591ceae79eefb09a6b9b1040af17eeebcc2cc4a4c227b7380a63086ccf55c6",
+      "3_7": "bb5069b1fec230d82a5ba486d5e7f4717d8c030a57612e906db7ce8ee899204a",
+      "3_8": "047d10ec328310720295efa20e634d5454b40925bb251932101265a401bc76a3",
+      "3_9": "406a0f5d849f6aaae90dc0d4759fec40563481bf33169c90f8ce60d1f87277f9",
+      "4_-1": "ddcb07ffb2750a535ddc5b015311b71a03ad1303357c87c75e4b037f2de86790",
+      "4_-2": "d18770b9c70b0ca739abdfdf0a08621f3137da0540ec6b12dbc5071dd8327850",
+      "4_-3": "16fe754767d8d097c73bc4eb55c54e729889f3a815e06be2ff679d4181d0a05a",
+      "4_-4": "25b7ec48ab41f64e85086969851d0867a1fc9942e0f8375f40bb0cee759663a7",
+      "4_-5": "fa7843c0e9efaaf96b4f4b6c9c54fabaa22bad53b77fac02f3a768a012848550",
+      "4_-6": "183aad08730fa0db885865328c19e4ae2287b4c22d8263632c99caab2ed57090",
+      "4_-7": "401aa75ac95efd6460ee6820ed608406593654699e86f82ef29ee8e0025abaa6",
+      "4_0": "8bb64cfd9e739d9e2cdc859ec4604d42394acc83a88f03b04aa6853d77c71308",
+      "4_1": "7fe0e0ea98ff26cdad1beb90d021686a6ee694c1afafef854e8f5e492ce9cec1",
+      "4_10": "bbfb55038a14a1b6b5538c591841969d015c110e57314fbb0b8416d02b146c04",
+      "4_11": "309a9a57d2f987285e7cefe1b58d21d0290f8631229b974f58edd0897bf03a07",
+      "4_12": "190836701e711a9ef3d256b4ac0bddae08759fb891fcdeb79a333f251f8766cb",
+      "4_13": "54ee995ed4456c037c5bc24e2fc085d6b1471a2b8cfdf14c14dadb6bcd6f25c1",
+      "4_14": "45ba23ede8e30b4fac685a13b7c779942c781ff4212df764f00c8e73e67d63f0",
+      "4_15": "60c97c0cd2d9ff97b1d6a60f04cf3f97c1ae27e1a41454653b3ce040324425d0",
+      "4_2": "ca8eed611cf01f51df9a3eb2d962d5d04d0769e179f14d2b17423e76ff4933be",
+      "4_3": "ed8d60372132e2014f274355597b2daaf7ba469db3d456fd4393b16cdb656f31",
+      "4_4": "6fd927ca69c4ac29d4c377b73d05682141352abcb2fdb5f16e78ed050e1c311b",
+      "4_5": "97f93789fd82718292978fc9288bf851a1d8f50321330598d648555cdeaad68f",
+      "4_6": "ddfd81826122ffb4a317fcdd1357dd874cf33646bc848e44034773ea7faed07e",
+      "4_7": "2c2395a100839345680c829848440c426a10c2363cdd1fa19eb6810b02f260c2",
+      "4_8": "7d360a96e2172062b776a16bb6ecf562c4330671658a383d11c59db73c4eacc4",
+      "4_9": "036b617eee2de1d4c0cc3a9eb36e0bea393ee97ebceca131e2c3fd3d110fae3b",
+      "5_-1": "46e5ba3602941d2513b25d28d9c8afd666b9724df88369fa73f8833508bd0672",
+      "5_-2": "79818105ca14a5ca035260230832db674f58db9984cc8a5f5f2510cace53622f",
+      "5_-3": "651bbc170565b7f28d1f2a39fc940f9ab95685de2383be0c088f419c1f389bb8",
+      "5_-4": "2ec88432cea8467dc08d683b9c6ec20d120000f4fb534937b685d44a4c4eabf9",
+      "5_-5": "469d7bffc978c4668201b717d9b71fdcfcf100d7eb95df3d1048734cbcaa4a15",
+      "5_-6": "0277d2435eaa44c3f022cdeb614f24b44314f1c78bbf571568cbcfe5722a8e31",
+      "5_0": "786a69fa37b201fb43f286bf87fea55f5d696622841787ac2c6a1a5dca02d4fd",
+      "5_1": "fb6db398ce9afa5afdde4de603c577d1512ed1bfc66d6c4fab8c24a854ea028f",
+      "5_10": "97ff1cec41b3a4ea2e024094215748d381bc7919c3635b3535d976c12d43ddc2",
+      "5_11": "a6d64434a2e791e10c03001827edf1845d971bef0072ceae423afcad774f30c6",
+      "5_12": "858392cd5ed982c35c2252824d90e9dd641b706bd386e3189074250c0b8da2f5",
+      "5_13": "7b1141d3d9c4b35928b6777e23d125a012b61310352e2cf2dc21ea5afde8f0a4",
+      "5_14": "d52d1647b8628f9509414119f22fac42af889e9087396d81fc892274a2e18a94",
+      "5_2": "89c67462a78bc3e6bdf9ded1bd16643b52ccf2b405b297b854dafe7032ecc2c5",
+      "5_3": "a4ce9ee6e956609e6c92e880fb942adea85cb1df710c2ece5aba25f4ebf88b77",
+      "5_4": "f1bb140622d868e2e02bf95a2fd68f86d273f54404448aedd19cc9d1c9e494c0",
+      "5_5": "f29c3577524b50d6689e4b80c501da4f8364be61b9660de24716acdb886883d3",
+      "5_6": "84e87152cfefe8fe734ab9f3c5b2691da920f659a293e142e7fe29ac0dba6488",
+      "5_7": "d7ca4b6a6ea4496ae9285026d41f36db4084c472acf4ba610ffcbc33e7b2290a",
+      "5_8": "38b409d202e4edf3b28b9ae3c8caf39fc472cf7b704b245edfab44151fbe5ad9",
+      "5_9": "951206b77b48a51d8605dae686d4d65fdcd7cad5f0975a805f4d195c9fffad25",
+      "6_-1": "4e05ef8d8ea932f2c0a1d8b66037a5a16eac6a6cea52fbe3b4b31f852ae0994c",
+      "6_-2": "292381a1ae28a50e29efd57fdd2c1c286f0cf262b0b6789f5815b6291fb53391",
+      "6_-3": "b5d7e88dcc0ffedae94a508932d3262324820cab859e279d85246cfecd5e6243",
+      "6_0": "28d755cbf08b5d95dd64ed561cfa727987afdc12254b3ccc47c6d575d656eeac",
+      "6_1": "649c5f3c47543a11f499a8fda89962a5cf3ec7aa724660759553f4b8ae656a5e",
+      "6_2": "d0e54502bdb5167e128bd3084bef3d2a95f3dd53f44e4f466b0eebb0cea6cb82",
+      "6_3": "4fdf7f269235c25873f30b9972b3835d5fd968f2cd35736bb03cb14dc97db76c",
+      "6_4": "59b044cee1048cfdb10d6261a3641365340dca75e7e4d92d762352d64696474e",
+      "6_5": "1d552a4fc65a4ed03aaf2af7e76d9856a19828aa241e6092011a0aa8196d543a",
+      "6_6": "addeaa74fefc122b1f54e296b5bd1bd1764e97fbad6f1a705546cc7a0db23f59",
+      "6_7": "8c8b7b7524d810769eb3df34b478ab3b22344baa66d4e3694c1ae323c42394ca",
+      "6_8": "ae60689a7f42bea5cbbacfffc6a7362cee1db5488dd296aca9ce6f4c778fc215",
+      "7_-1": "3c09a7f5f30d2886660839d4a9b66aa4403cedb5c0393ec21694b91d00282c9c",
+      "7_-2": "cb2a0ea12d92e1c55e4d537bae18126bfb0c371cdfcfefd3cc279159ba880e3c",
+      "7_-3": "bdede4d639e893d08bd6d5a88a8becabe52a3d4c82876298131d0757833edeae",
+      "7_0": "5f96d1ec9a824c11628890b3df746c5992d0b8ee993cec996aa6373de9ca4d97",
+      "7_1": "713277d0de2431796a837ecb5e71d3a3f959adac650018df30004870d9816699",
+      "7_2": "d93f6f7554567e9fb1634fe9f9e17e0f1ecb2c86bfeb360b6ebc05edc91a230f",
+      "7_3": "8ea5d8ab919d93cb88be35c4aba3e4699d4b8579e70007bce4303aa5abbe0cc4",
+      "7_7": "b3a5e26cda43a4b0813986bde4eeef79d8ed0dc4689b2de4ebaf8f2d00e1a673",
+      "7_8": "cf9da5f75525f79b6f614c584a663f15bda5fbeddc53f2cc9c4ada4aab35b747",
+      "8_-1": "bc903aba24c2abe4c546471da23d104b4026f502303c0e02c04566adaffed88c",
+      "8_-2": "e6100384310ed8affff43f02b350a67b60c0435bb31954faee27699a1aedd953",
+      "8_0": "a0a9746a0e44ef506f95c718b73d739132886d5a21585819145d4488db29fc43",
+      "8_1": "c990f6fc50d9614f4ac9f77c551896b92f6c82f7c1532b7327d5b6e48b9eef5d",
+      "8_2": "2ad8a6def601099b8c40c515ea600475a79d84d7998aec056c983887f25432a3",
+      "8_3": "65acc22dc1b29e06903b77322c4300f9d0ecc7c9e845137123385a43a67d760c",
+      "9_-1": "735a21b0d17acf71f1e59c90088cd1b06bb937262f94b6b798b803c98028a2ef",
+      "9_-2": "451e9e59b719c0ec0ca2c0379ef6ca436501cf893ed21ecf3e0770394e68bd45",
+      "9_0": "20d8dc0d4555637b19b0da451fdf260884be8d92a283db6498c2fa384e2a1bbc",
+      "9_1": "58d181018e696f5f79729e4265267ee2ec0d907b0e93db89985ae1b290c957cc",
+      "9_2": "c1ccbdd6aa77c95b71f4a0ae902b6ae4f2f8bcc8ba99073d916c41d86a7e5322"
+    },
+    "identicalMetadata": [
+      "bridge-elevations.json",
+      "building-assemblies.json",
+      "building-assets.json",
+      "building-exteriors.json",
+      "building-height-evidence.json",
+      "environment-objects.json",
+      "graph.json",
+      "map.json",
+      "public-areas.json",
+      "road-profiles.json",
+      "urban-boundary.geojson",
+      "water-bodies.json",
+      "world-manifest.json"
+    ],
+    "differentMetadata": [
+      "data-report.json",
+      "poi-positions.json"
+    ],
+    "metadataDifferenceDetails": {
+      "data-report.json": "Only generatedAt differs.",
+      "poi-positions.json": "Raw staging emits 583 records; released reconciled catalogue has 681. Live catalogue retained."
+    }
+  },
+  "checks": {
+    "isolatedCompile": {
+      "command": "python -B -X utf8 scripts/prepare_project.py --output-dir build/staging/clearance-r178",
+      "runs": 1,
+      "stagedChunks": 515,
+      "adoptedChunks": 0
+    },
+    "pythonTests": {
+      "command": "python -B -X utf8 -m unittest discover -s tests -p '*_test.py'",
+      "passed": 198,
+      "failed": 0
+    },
+    "npmVerify": {
+      "command": "npm run verify",
+      "javascriptPassed": 1128,
+      "javascriptFailed": 0,
+      "builtChunks": 515,
+      "repoGuardPassed": true
+    }
+  },
+  "releaseByteComparison": {
+    "compared": 520,
+    "identical": 520,
+    "differences": []
+  }
+}

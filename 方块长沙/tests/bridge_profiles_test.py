@@ -87,6 +87,25 @@ class BridgeProfilesTests(unittest.TestCase):
                 self.assertTrue(all(row['passed'] and row['adoptedDeckY'] >= row['requiredDeckY'] - 1e-6
                                     for row in target))
 
+    def test_r178_screened_bindings_are_absent_from_the_released_profile(self):
+        verification = ROOT.parent/'研究资料/artifacts/clearance-r178/verification.json'
+        report = json.loads(verification.read_text('utf8'))
+        groups = report['groups']
+        catalogue = json.loads((ROOT/'data/bridge-elevations.json').read_text('utf8'))
+        released = {item['id'] for item in ROAD_PROFILES['deckBindings']}
+        applied = {item.get('sourceBinding', {}).get('id') for item in catalogue['deckLinks']['applied']}
+        self.assertEqual(len({group['id'] for group in groups}), 12)
+        self.assertEqual(report['recoveredIndices'], [])
+        self.assertEqual(report['adoptedFiles'], [])
+        for group in groups:
+            with self.subTest(group=group['id']):
+                self.assertEqual(group['decision'], 'skipped')
+                self.assertTrue(group['reason'])
+                self.assertEqual({fit['host'] for fit in group['bindingsTried']}, set(group['uppers']))
+                for fit in group['bindingsTried']:
+                    self.assertIs(fit['isolatedClearanceRepair'], True)
+                    self.assertNotIn(fit['id'], released | applied)
+
     def compile(self, roads):
         return compile_bridge_profiles(roads, lambda x,z: 10, lambda x,z:(x,z), OPTIONS)
 
