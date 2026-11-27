@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +30,8 @@ import {
   packFacadeVertexMetadata,
   resolveFacadeLook,
   unpackFacadeVertexMetadata,
+  encodeOfficeSeed,
+  evaluateFacadeDetail,
   windowHash,
 } from '../src/building-facade-look.mjs';
 import { mergeStaticMeshes } from '../src/world.mjs';
@@ -372,6 +375,20 @@ test('4. GLSL 与雾契约：旧 API 原串不变；增强 shader 双路径合�
     fragmentShader: THREE.ShaderLib.lambert.fragmentShader,
   };
   legacyMat.onBeforeCompile(legacyShader);
+  const sha256 = source => createHash('sha256').update(source).digest('hex');
+  assert.equal(sha256(legacyShader.vertexShader), '577f669c22e818b6ffd24cdc202d6c66f8910e0b3150fe02b8b54d7e79725d51');
+  assert.equal(sha256(legacyShader.fragmentShader), 'de392320ff3a6e06e1328f59857da86a4d1bb7b8554f6a8035f025622c848ad0');
+  const legacyNoEmission = useFacadeAtlas(legacyMat.clone(), {
+    layers: surfaces.texture('buildingRoles'), palette, rows: 12,
+  });
+  const legacyNoEmissionShader = {
+    vertexShader: THREE.ShaderLib.lambert.vertexShader,
+    fragmentShader: THREE.ShaderLib.lambert.fragmentShader,
+  };
+  legacyNoEmission.onBeforeCompile(legacyNoEmissionShader);
+  assert.equal(sha256(legacyNoEmissionShader.vertexShader), sha256(legacyShader.vertexShader));
+  assert.equal(sha256(legacyNoEmissionShader.fragmentShader), '655eb45fd089c65f03c10ffa09dce997cb6352a7e581c03bef2c3c10b5412d04');
+  legacyNoEmission.dispose();
   assert.match(
     legacyShader.fragmentShader,
     /totalEmissiveRadiance \+= textureGrad\(cityEmissiveMap, cityFacadeUv, cityFacadeDx, cityFacadeDy\)\.rgb \* cityNightGlow;/,
@@ -393,11 +410,13 @@ test('4. GLSL 与雾契约：旧 API 原串不变；增强 shader 双路径合�
 
     // Cache key 隔离
     assert.notEqual(mat.customProgramCacheKey(), legacyMat.customProgramCacheKey());
-    assert.match(mat.customProgramCacheKey(), new RegExp(`enhanced-1-emissive-${withEmissive ? 1 : 0}$`));
+    assert.match(mat.customProgramCacheKey(), new RegExp(`enhanced-2-emissive-${withEmissive ? 1 : 0}$`));
 
     // Vertex shader 还原 vColor.rgb 并输出 flat highp uvec2
     assert.match(shader.vertexShader, /flat varying highp uvec2 vCityFacadeMeta;/);
     assert.match(shader.vertexShader, /vColor\.rgb = vec3\(color\.r\);/);
+    assert.match(shader.vertexShader, /flat varying highp uint vCityOfficeMarker;/);
+    assert.match(shader.vertexShader, /vCityOfficeMarker = uint\(-color\.r\);\s*vColor\.rgb = vec3\(1\.0\);/);
 
     // Fragment shader 导数全部位于 map_fragment 顶层，且早于注入块中的任何 if 分支
     const fs = shader.fragmentShader;
@@ -433,6 +452,13 @@ test('4. GLSL 与雾契约：旧 API 原串不变；增强 shader 双路径合�
     const fogIncludePos = fs.indexOf('#include <fog_fragment>');
     assert.ok(emissiveIncludePos >= 0 && emissiveWritePos > emissiveIncludePos, 'emissive write must follow emissivemap_fragment');
     assert.ok(fogIncludePos > emissiveWritePos, 'emissive write must precede fog_fragment');
+    for (const write of fs.matchAll(/\btotalEmissiveRadiance\s*\+=/g)) {
+      assert.ok(write.index > emissiveIncludePos && write.index < fogIncludePos);
+    }
+    assert.match(fs, /cityRepeatUv = vec2\(3\.0 \/ 64\.0\);\s*cityFacadeDx = vec2\(0\.0\);\s*cityFacadeDy = vec2\(0\.0\);/);
+    assert.match(fs, /cityFloorHash < 0\.52 && cityRandOn < 0\.81/);
+    assert.match(fs, /cityTotalFloors >= 10u/);
+    assert.match(fs, /min\(cityEmission \* cityFacadeNightStrength, vec3\(0\.98\)\)/);
 
     // 有图/无图路径区分
     if (withEmissive) {
@@ -460,6 +486,86 @@ test('4. GLSL 与雾契约：旧 API 原串不变；增强 shader 双路径合�
   emissiveTex.dispose();
   palette.dispose();
   surfaces.dispose();
+});
+
+test('增强立面参考值覆盖日照、标牌、屋顶细节及各夜景分支', () => {
+  const C = FACADE_NIGHT_CLASS;
+  const makeMeta = (nightClass, swatch = 1, topFloorCount = 1, flags = 1) =>
+    unpackFacadeVertexMetadata(...packFacadeVertexMetadata({ wallSeed: 17, topFloorCount, nightClass, flags, swatch }));
+  const ground = { u: 0.5, v: 0.85, bays: 4, tileZone: 0, frameAlpha: 1, metadata: makeMeta(C.COMMERCIAL) };
+  const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-7, `${actual} != ${expected}`);
+  const day = evaluateFacadeDetail(ground);
+  close(day.wall, 0.92);
+  close(day.frame, 0.81);
+  close(day.signMix, 0.38);
+  assert.ok(day.glass[2] > 1);
+  assert.deepEqual(day.emissive, [0, 0, 0]);
+  close(evaluateFacadeDetail({ ...ground, v: 0.2 }).frame, 1.01);
+  close(evaluateFacadeDetail({ ...ground, v: 0.73 }).storefront, 0.87);
+  close(evaluateFacadeDetail({ ...ground, u: 0.01, v: 0.5 }).storefront, 0.92);
+  const sign = evaluateFacadeDetail({ ...ground, cityNightGlow: 1 });
+  sign.emissive.forEach((channel, i) => close(channel, 0.2 * (0.75 * [1, 0.8, 0.54][i] + 0.25 * day.signRgb[i])));
+  assert.deepEqual(evaluateFacadeDetail({ ...ground, cityNightGlow: 1, fw: [0.55, 0] }).emissive, [0, 0, 0]);
+  assert.deepEqual(evaluateFacadeDetail({ ...ground, cityNightGlow: 1, bays: 0 }).emissive, [0, 0, 0]);
+  for (const roofMarker of [-1, -2]) {
+    const roof = { u: 1, v: 1.32, roofMarker, cityNightGlow: 1 };
+    close(evaluateFacadeDetail(roof).roof, 1.05532);
+    close(evaluateFacadeDetail({ ...roof, u: roof.u + 1024 / 4 }).roof, 1.05532);
+    assert.deepEqual(evaluateFacadeDetail(roof).emissive, [0, 0, 0]);
+  }
+  const night = { u: 0.5, v: 0.5, bays: 64, tileZone: 0, glassAlpha: 1, cityNightGlow: 1 };
+  for (const [nightClass, expected] of [
+    [C.CIVIC, [0.48, 0.432, 0.3456]],
+    [C.INDUSTRIAL, [0.77, 0.88, 1].map(c=>c * 0.43 * (0.45 + 0.55 * 7 / 27))],
+  ]) {
+    const bay = Array.from({length:64}, (_,i)=>i).find(i => windowHash(17, i, 0, FACADE_WINDOW_SALTS.enabled) < (nightClass===C.CIVIC?0.58:0.16));
+    const actual = evaluateFacadeDetail({ ...night, u: bay + 0.5, metadata: makeMeta(nightClass) }).emissive;
+    actual.forEach((channel, i) => close(channel, expected[i]));
+  }
+  const litBay = Array.from({length:64}, (_,i)=>i).find(i => evaluateWindowLight(17, i, 0, { isGround: true }).lit);
+  const legacy = evaluateWindowLight(17, litBay, 0, { isGround: true });
+  const protectedResult = evaluateFacadeDetail({ ...night, u: litBay + 0.5, metadata: makeMeta(C.DOMESTIC, 0) });
+  assert.deepEqual(protectedResult.emissive, legacy.colour.map(c=>c*legacy.intensity));
+  const warmBay = Array.from({length:64}, (_,i)=>i).find(i => evaluateWindowLight(17, i, 0, { isGround: true }).lit
+    && windowHash(17, i, 0, FACADE_WINDOW_SALTS.temperature)<0.12);
+  const domestic = evaluateFacadeDetail({ ...night, u: warmBay + 0.5, v: 0.25, metadata: makeMeta(C.DOMESTIC) });
+  assert.ok(domestic.emissive[0] > 0.62 * 0.85 + 0.10);
+  assert.deepEqual(evaluateFacadeDetail({ ...night, metadata: makeMeta(C.SHELTER) }).emissive, [0, 0, 0]);
+  assert.deepEqual(evaluateFacadeDetail(night).emissive, [0, 0, 0]);
+});
+
+test('办公楼分层亮灯约 42%，冠沿覆盖 10 层边界和无窗墙', () => {
+  const office = FACADE_NIGHT_CLASS.OFFICE;
+  const crown = encodeOfficeSeed(0x7fffff, true);
+  assert.equal(crown, -16777216);
+  assert.equal(Math.fround(crown), crown);
+  assert.equal(encodeOfficeSeed(0, false), -1);
+  assert.equal(encodeOfficeSeed(0, true), -8388609);
+  assert.equal(encodeOfficeSeed(0x7fffff, false), -8388608);
+  const meta = (floors, flags=1, swatch=1) =>
+    unpackFacadeVertexMetadata(...(packFacadeVertexMetadata({ wallSeed: 17, topFloorCount: floors, nightClass: office, flags, swatch }) ?? [1,1,1]));
+  for (const floors of [1, 9, 10, 32766, 32767]) {
+    const inputs = { metadata: meta(floors, 3), u: 0.5, v: floors - 0.06, bays: 0, officeMarker: crown, cityNightGlow: 1 };
+    const expected = floors >= 10 && floors <= 32766 ? [0.83, 0.91, 1].map(c=>c*0.23) : [0, 0, 0];
+    assert.deepEqual(evaluateFacadeDetail(inputs).emissive, expected);
+    assert.deepEqual(evaluateFacadeDetail({ ...inputs, cityNightGlow: 0.35 }).emissive, [0, 0, 0]);
+    assert.deepEqual(evaluateFacadeDetail({ ...inputs, officeMarker: encodeOfficeSeed(0x7fffff, false) }).emissive, [0, 0, 0]);
+  }
+  const rim = { metadata: meta(9), v: 8.94, bays: 0, officeMarker: crown, cityNightGlow: 1 };
+  assert.ok(evaluateFacadeDetail(rim).emissive[2] > 0);
+  assert.equal(evaluateFacadeDetail({ ...rim, metadata: meta(9, 0) }).emissive[2], 0);
+  assert.equal(evaluateFacadeDetail({ ...rim, metadata: meta(9, 1, 0) }).emissive[2], 0);
+  assert.equal(evaluateFacadeDetail({ ...rim, fw: [0, 0.14] }).emissive[2], 0);
+  let active = 0;
+  const metadata = meta(1024, 0);
+  for (const seed of [0, 0x7fffff]) for (let floor=0; floor<1024; floor++) for (let bay=0; bay<32; bay++) {
+    const rgb = evaluateFacadeDetail({ u:bay+0.5, v:floor+0.5, bays:64,
+      metadata, officeMarker:encodeOfficeSeed(seed,false), glassAlpha:1, cityNightGlow:1 }).emissive;
+    const lit = windowHash(seed,0,floor,0x3c6ef372)<0.52 && windowHash(metadata.wallSeed,bay,floor,0x1a2b3c4d)<0.81;
+    assert.deepEqual(rgb, lit?[0.84,0.93,1.0].map(c=>c*0.55):[0,0,0]);
+    active+=Number(lit);
+  }
+  assert.ok(Math.abs(active/(2*1024*32) - 0.4212) < 0.03);
 });
 
 test('5. 合批与编码精度：Float32 精确无舍入、合批前后 color/Uint16 调色板完整保留、Object.hasOwn 原型链键安全拒绝', async () => {

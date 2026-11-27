@@ -4,6 +4,9 @@ import * as THREE from 'three';
 import {partitionRenderGeometry,renderCellKey,RENDER_CELL_METRES} from '../src/render-batches.mjs';
 import {mergeStaticMeshes} from '../src/world.mjs';
 import {createEnvironmentKit} from '../src/environment-objects.mjs';
+import {createBuildingGeometry,createBuildingKit} from '../src/building-facade.mjs';
+import {createPixelPalette} from '../src/pixel-surfaces.mjs';
+import {encodeOfficeSeed} from '../src/building-facade-look.mjs';
 import {walkSurface,createWalkSurfaceIndex,walkSurfaceAt} from '../src/walk-spaces.mjs';
 
 function triangles(geometries){
@@ -27,6 +30,50 @@ test('render partition keeps every typed vertex channel and whole triangle, incl
 test('small batches reuse geometry while negative and vertical cells remain distinct',()=>{
  const g=new THREE.BoxGeometry(1,1,1).toNonIndexed().translate(8,8,8);g.clearGroups();assert.equal(partitionRenderGeometry(g)[0],g);
  assert.notEqual(renderCellKey(-.01,0,0),renderCellKey(.01,0,0));assert.notEqual(renderCellKey(0,0,0),renderCellKey(0,128,0));
+});
+
+test('static facade merging and cell partition retain exact office R and roof G bytes with no extra draws',()=>{
+ const surfaces=createPixelPalette(),legacy=createBuildingKit({surfaces}),enhanced=createBuildingKit({surfaces,enhancedFacades:true});
+ const origin={originX:0,originZ:0},polygon=[[0,0],[8,0],[8,8],[0,8],[0,0]];
+ const office={id:'office-batch',height:40,polygon,assetSource:{key:'way/office-batch',tags:{building:'office'}}};
+ const unsplit={id:'unsplit-batch',height:12,polygon};
+ const bytesByTriangle=geometries=>geometries.flatMap(g=>{
+  const {position,color,uv}=g.attributes;
+  return Array.from({length:position.count/3},(_,i)=>[color,uv].map(attr=>{
+   const span=3*attr.itemSize*attr.array.BYTES_PER_ELEMENT;
+   return Buffer.from(attr.array.buffer,attr.array.byteOffset+i*span,span).toString('hex');
+  }).join('/'));
+ }).sort();
+ const build=kit=>{
+  const group=new THREE.Group();
+  for(const [i,b] of [office,unsplit,office,unsplit].entries()){
+   const m=kit.create(b,createBuildingGeometry(b,origin).geometry,0,origin);
+   m.position.x=i<2?-300:300;
+   if(kit===enhanced){
+    const {color,surfaceRole}=m.geometry.attributes;
+    const marker=b===office?-1:-2;
+    assert.ok(color.array.some((value,j)=>j%3===1&&value===marker&&surfaceRole.getX((j-1)/3)===1));
+    if(b===office)assert.ok(color.array.some((value,j)=>j%3===0&&value===encodeOfficeSeed(m.userData.building.facadeLook.seed,true)));
+   }
+   group.add(m);
+  }
+  return group;
+ };
+ const legacyGroup=build(legacy),enhancedGroup=build(enhanced);
+ const geometries=group=>group.children.map(m=>m.geometry);
+ const size=group=>geometries(group).reduce((sum,g)=>sum+Object.values(g.attributes).reduce((bytes,a)=>bytes+a.array.byteLength,0),0);
+ const expected=bytesByTriangle(geometries(enhancedGroup)),originalSize=size(legacyGroup);
+ assert.equal(size(enhancedGroup),originalSize);
+ for(const group of [legacyGroup,enhancedGroup])mergeStaticMeshes(group,group.children[0].material);
+ assert.equal(enhancedGroup.children.length,legacyGroup.children.length);
+ assert.equal(size(enhancedGroup),size(legacyGroup));
+ assert.equal(size(enhancedGroup),originalSize);
+ assert.deepEqual(bytesByTriangle(geometries(enhancedGroup)),expected);
+ const parts=geometries(enhancedGroup).flatMap(g=>partitionRenderGeometry(g,{maxTriangles:1}));
+ assert.ok(parts.length>enhancedGroup.children.length);
+ assert.deepEqual(bytesByTriangle(parts),expected);
+ for(const g of [...parts,...geometries(legacyGroup)])g.dispose();
+ legacy.dispose();enhanced.dispose();surfaces.dispose();
 });
 
 test('shared static merge retains transformed geometry and tight independently culled cell bounds',()=>{

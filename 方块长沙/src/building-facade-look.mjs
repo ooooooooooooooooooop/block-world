@@ -27,7 +27,52 @@ export const FACADE_WINDOW_SALTS=Object.freeze({
   enabled:0x1a2b3c4d,
   temperature:0x5e6f7a8b,
   onset:0x9c0d1e2f,
+  sign:0xc13fa9a9,
+  officeFloor:0x3c6ef372,
+  officeOnset:0xa54ff53a,
 });
+
+export const FACADE_HASH=Object.freeze({
+  bay:0x9e3779b9,floor:0x85ebca6b,mix1:0x7feb352d,mix2:0x846ca68b,scale:16777216,
+});
+export const FACADE_OFFICE_SEED_MASK=0x7fffff;
+export const FACADE_CROWN_BIT=0x800000;
+
+export function isOfficeFacade(nightClass){
+  return nightClass===FACADE_NIGHT_CLASS.OFFICE||nightClass===FACADE_NIGHT_CLASS.COMMERCIAL_OFFICE;
+}
+
+export function encodeOfficeSeed(seed,crown){
+  return -(1+((seed&FACADE_OFFICE_SEED_MASK)|(crown?FACADE_CROWN_BIT:0)));
+}
+
+const srgbToLinear=channel=>channel<=0.04045?channel/12.92:((channel+0.055)/1.055)**2.4;
+export const FACADE_SIGN_COLORS=Object.freeze([0x855343,0x927147,0x3d6969,0x783f49,0x53745d].map(rgb=>
+  Object.freeze([16,8,0].map(shift=>Math.fround(srgbToLinear(((rgb>>shift)&255)/255))))));
+
+// Shared coefficients for the CPU reference and the generated GLSL.
+export const FACADE_DETAIL=Object.freeze(Object.fromEntries(Object.entries({
+  fade:[0.18,0.55], lintel:[0.58,0.65,0.93,0.99], sill:[0.05,0.12,0.35,0.43],
+  wallDepth:[0.08,0.04], frameDepth:[0.07,0.12,0.08],
+  glassRamp:[0.18,0.92], glassLow:[0.93,0.97,1.02], glassHigh:[1.03,1.08,1.14],
+  fascia:[0.76,0.80,0.91,0.95], awning:[0.67,0.71,0.76,0.80], pier:[0.04,0.13],
+  storefront:[0.13,0.08,0.38],
+  roofLightX:[0.20,0.25,0.65,0.70], roofLightY:[0.27,0.33,0.56,0.62],
+  roofDarkX:[0.24,0.29,0.69,0.74], roofDarkY:[0.30,0.36,0.60,0.66], roofDepth:[0.06,0.09],
+  warm:[1.0,0.76,0.48], domesticRamp:[0.18,0.78], domesticGain:[0.62,0.65],
+  accent:[0.14,0.21,0.43,0.51], accentGain:[0.12,0.10],
+  shopHeight:[0.20,0.85], shopGain:[0.85,0.64], shopRamp:[0.08,0.34],
+  signWarm:[1.0,0.80,0.54], signGain:[0.20,0.25], signRamp:[0.10,0.33], signInset:[0.08,0.15,0.85,0.92],
+  office:[0.52,0.81,0.55], officeRgb:[0.84,0.93,1.0], officeOnset:[0.12,0.40,0.10],
+  crownRim:[0.018,0.042,0.095,0.145], crownFade:[0.045,0.14], crownRamp:[0.42,0.83],
+  crownRgb:[0.83,0.91,1.0], crown:[10,0.23],
+  civicRgb:[1.0,0.90,0.72], civicGain:[0.48,0.70], civicHeight:[0.20,0.30,0.69,0.80], civicRamp:[0.19,0.44],
+  industrialRgb:[0.77,0.88,1.0], industrialGain:[0.43,0.45], industrialHeight:[0.40,0.70], industrialRamp:[0.30,0.57],
+  windowEdge:[0.75,0.015,0.12], emissionCap:[0.98],
+  warmStart:[0.55,0.04,0.45], neutralStart:[0.85,0.32,0.48], coolStart:[0.52,0.32],
+  legacyWarm:[1.0,0.78,0.46], legacyNeutral:[1.0,0.93,0.80], legacyCool:[0.78,0.90,1.0],
+  legacyGain:[0.85,0.55], legacyRamp:[0.10], emissiveMapGain:[0.85,1.15],
+}).map(([key,values])=>[key,Object.freeze(values)])));
 
 // Linear RGB multipliers per swatch index (0..9). Wall factors stay within [0.88, 1.10].
 export const FACADE_SWATCHES=Object.freeze([
@@ -66,17 +111,17 @@ export function wallRunSeed(buildingKey,runId){
 }
 
 export function windowHashBits(seed,bay,floor,salt=0){
-  let x=((seed>>>0)^Math.imul(bay|0,0x9e3779b9)^Math.imul(floor|0,0x85ebca6b)^(salt>>>0))>>>0;
+  let x=((seed>>>0)^Math.imul(bay|0,FACADE_HASH.bay)^Math.imul(floor|0,FACADE_HASH.floor)^(salt>>>0))>>>0;
   x=(x^(x>>>16))>>>0;
-  x=Math.imul(x,0x7feb352d)>>>0;
+  x=Math.imul(x,FACADE_HASH.mix1)>>>0;
   x=(x^(x>>>15))>>>0;
-  x=Math.imul(x,0x846ca68b)>>>0;
+  x=Math.imul(x,FACADE_HASH.mix2)>>>0;
   x=(x^(x>>>16))>>>0;
   return x>>>0;
 }
 
 export function windowHash(seed,bay,floor,salt=0){
-  return (windowHashBits(seed,bay,floor,salt)>>>8)/16777216;
+  return (windowHashBits(seed,bay,floor,salt)>>>8)/FACADE_HASH.scale;
 }
 
 export function windowOccupancyFor(nightClass,isGround){
@@ -106,23 +151,114 @@ export function evaluateWindowLight(seed,bay,floor,{nightClass=0,isGround=false,
   const randTemp=windowHash(seed,bay,floor,FACADE_WINDOW_SALTS.temperature);
   const randOnset=windowHash(seed,bay,floor,FACADE_WINDOW_SALTS.onset);
   let start,colour,tone;
-  if(randTemp<0.55){
-    start=0.04+0.45*randOnset;
-    colour=[1.0,0.78,0.46];
+  const d=FACADE_DETAIL;
+  if(randTemp<d.warmStart[0]){
+    start=d.warmStart[1]+d.warmStart[2]*randOnset;
+    colour=d.legacyWarm;
     tone='warm';
-  }else if(randTemp<0.85){
-    start=0.32+0.48*randOnset;
-    colour=[1.0,0.93,0.80];
+  }else if(randTemp<d.neutralStart[0]){
+    start=d.neutralStart[1]+d.neutralStart[2]*randOnset;
+    colour=d.legacyNeutral;
     tone='neutral';
   }else{
-    start=0.52+0.32*randOnset;
-    colour=[0.78,0.90,1.0];
+    start=d.coolStart[0]+d.coolStart[1]*randOnset;
+    colour=d.legacyCool;
     tone='cool';
   }
-  const onset=smoothstepAscending(start,start+0.10,cityNightGlow);
-  const gain=isGround?0.85:0.55;
+  const onset=smoothstepAscending(start,start+d.legacyRamp[0],cityNightGlow);
+  const gain=d.legacyGain[isGround?0:1];
   const intensity=onset*cityNightGlow*gain;
-  return {lit:intensity>0,intensity,colour,tone,onset,start};
+  return {lit:intensity>0,intensity,colour:[...colour],tone,onset,start};
+}
+
+const fract=x=>x-Math.floor(x);
+const mix=(a,b,t)=>a+(b-a)*t;
+const clamp01=x=>Math.min(1,Math.max(0,x));
+const ramp=([a,b],x)=>smoothstepAscending(a,b,x);
+const band=([a,b,c,d],x)=>smoothstepAscending(a,b,x)*(1-smoothstepAscending(c,d,x));
+
+// Inputs mirror the interpolated UV, derivatives and flat attributes of one fragment.
+export function evaluateFacadeDetail({
+  u=0,v=0,fw=[0,0],bays=-1,tileZone=1,metadata=null,officeMarker=0,roofMarker=0,
+  frameAlpha=0,glassAlpha=0,cityNightGlow:g=0,nightStrength=1,emissiveLuma=null,
+}={}){
+  const d=FACADE_DETAIL,c=FACADE_NIGHT_CLASS,s=FACADE_WINDOW_SALTS;
+  const D=1-ramp(d.fade,Math.max(...fw)),z=fract(v);
+  const x=bays>=0&&(u<0||u>bays)?0:fract(u),y=z;
+  const result={wall:1,frame:1,glass:[1,1,1],roof:1,storefront:1,signMix:0,signRgb:null,emissive:[0,0,0]};
+  if(roofMarker<0){
+    const qx=fract(u/4),qy=fract(v/4);
+    const light=band(d.roofLightX,qx)*band(d.roofLightY,qy);
+    const dark=band(d.roofDarkX,qx)*band(d.roofDarkY,qy);
+    result.roof=1+D*(d.roofDepth[0]*light-d.roofDepth[1]*dark);
+  }
+  if(!metadata||roofMarker<0)return result;
+  const {wallSeed,nightClass,swatch,topFloorCount,hasGroundFloor,unsplitGround}=metadata;
+  const ground=unsplitGround?hasGroundFloor&&v>=0&&v<1:tileZone===0;
+  const splitUpper=!unsplitGround&&tileZone===1;
+  const allowed=(bays>0&&u>=0&&u<bays)||(bays<-0.5&&unsplitGround);
+  const shop=swatch>0&&allowed&&ground&&(nightClass===c.COMMERCIAL||nightClass===c.COMMERCIAL_OFFICE);
+  const fascia=shop?band(d.fascia,z):0;
+  if(swatch>0&&allowed){
+    const F=clamp01(frameAlpha),L=F*band(d.lintel,y),W=F*band(d.sill,y);
+    result.wall=1-D*(d.wallDepth[0]*L+d.wallDepth[1]*W);
+    result.frame=1-D*(d.frameDepth[0]+d.frameDepth[1]*L-d.frameDepth[2]*W);
+    result.glass=d.glassLow.map((value,i)=>mix(1,mix(value,d.glassHigh[i],ramp(d.glassRamp,y)),D));
+  }
+  if(shop){
+    result.signRgb=FACADE_SIGN_COLORS[Math.floor(windowHash(wallSeed,0,0,s.sign)*FACADE_SIGN_COLORS.length)];
+    result.storefront=1-D*(d.storefront[0]*band(d.awning,z)+d.storefront[1]*(1-ramp(d.pier,Math.min(x,1-x)))*(1-fascia));
+    result.signMix=d.storefront[2]*D*fascia;
+  }
+  if(!(g>0&&nightStrength>0)||nightClass===c.SHELTER)return result;
+
+  const add=(rgb,intensity)=>rgb.forEach((channel,i)=>{result.emissive[i]+=channel*intensity*nightStrength;});
+  if(allowed&&glassAlpha>0.01){
+    const bay=Math.floor(u),floor=Math.floor(v)+(splitUpper&&hasGroundFloor?1:0);
+    const vis=D*[x,y].reduce((value,uv,i)=>value*smoothstepAscending(0,
+      Math.min(d.windowEdge[2],Math.max(d.windowEdge[1],fw[i]*d.windowEdge[0])),Math.min(uv,1-uv)),1);
+    const legacy=evaluateWindowLight(wallSeed,bay,floor,{nightClass,isGround:ground,cityNightGlow:g});
+    const on=windowHash(wallSeed,bay,floor,s.enabled);
+    let rgb=legacy.colour,intensity=legacy.intensity,accent=0;
+    if(shop){
+      rgb=d.warm;
+      intensity=on<FACADE_NIGHT_OCCUPANCY.commercialGround?d.shopGain[0]*mix(1,d.shopGain[1],ramp(d.shopHeight,y))*ramp(d.shopRamp,g)*g:0;
+    }else if(swatch>0&&!ground&&isOfficeFacade(nightClass)&&officeMarker<0){
+      const seed=(-officeMarker-1)&FACADE_OFFICE_SEED_MASK;
+      const start=d.officeOnset[0]+d.officeOnset[1]*windowHash(seed,0,floor,s.officeOnset);
+      rgb=d.officeRgb;
+      intensity=windowHash(seed,0,floor,s.officeFloor)<d.office[0]&&on<d.office[1]
+        ?d.office[2]*smoothstepAscending(start,start+d.officeOnset[2],g)*g:0;
+    }else if(swatch>0&&nightClass===c.CIVIC){
+      rgb=d.civicRgb;
+      intensity=on<windowOccupancyFor(nightClass,ground)?d.civicGain[0]*mix(d.civicGain[1],1,band(d.civicHeight,y))*ramp(d.civicRamp,g)*g:0;
+    }else if(swatch>0&&nightClass===c.INDUSTRIAL){
+      rgb=d.industrialRgb;
+      intensity=on<FACADE_NIGHT_OCCUPANCY.industrial?d.industrialGain[0]*mix(d.industrialGain[1],1,ramp(d.industrialHeight,y))*ramp(d.industrialRamp,g)*g:0;
+    }else if(swatch>0&&nightClass===c.DOMESTIC){
+      rgb=rgb.map((channel,i)=>mix(channel,d.warm[i],d.domesticGain[1]));
+      intensity*=mix(d.domesticGain[0],1,ramp(d.domesticRamp,y));
+      if(legacy.lit&&windowHash(wallSeed,bay,floor,s.temperature)<d.accentGain[0]){
+        accent=d.accentGain[1]*band(d.accent,y)*legacy.onset*g;
+      }
+    }else if(emissiveLuma!=null){
+      intensity*=mix(...d.emissiveMapGain,clamp01(emissiveLuma));
+    }
+    add(rgb,intensity*glassAlpha*vis);
+    add(d.warm,accent*glassAlpha*vis);
+  }
+  if(shop){
+    add(d.signWarm.map((c,i)=>mix(c,result.signRgb[i],d.signGain[1])),
+      d.signGain[0]*g*ramp(d.signRamp,g)*D*fascia*band(d.signInset,x));
+  }
+  const nearTop=unsplitGround||splitUpper||(tileZone===0&&topFloorCount===1);
+  if(swatch>0&&isOfficeFacade(nightClass)&&officeMarker<0&&((-officeMarker-1)&FACADE_CROWN_BIT)
+      &&nearTop&&topFloorCount+(splitUpper&&hasGroundFloor?1:0)>=d.crown[0]){
+    const rim=band(d.crownRim,topFloorCount-v)*(1-ramp(d.crownFade,fw[1]));
+    add(d.crownRgb,d.crown[1]*g*ramp(d.crownRamp,g)*rim);
+  }
+  if(swatch>0)result.emissive=result.emissive.map(value=>Math.min(d.emissionCap[0],value));
+  return result;
 }
 
 export const FACADE_LOOK_MIN_PACKED_B=-(FACADE_LOOK_MAX_FLOORS*512+511+1);
