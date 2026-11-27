@@ -20,6 +20,30 @@ const json = path => JSON.parse(readFileSync(path));
 const pois = json('data/pois.json').records;
 const modes = ['day','sunset','night','day'];
 
+test('Wentian porch accents share material and keep geometry, collisions and batch counts through four time modes',()=>{
+  const kit=createHeritageKit({signs:false}),data=json('data/chunks/-5_3.json');
+  const entry={...data,originX:data.ix*1024,originZ:data.iz*1024,group:new T.Group()};
+  kit.prepare(entry,data,pois,sampleBaseTerrain);
+  const site=entry.heritageSites.find(s=>s.id==='wentian-platform');
+  const {group}=kit.assemble(site,entry,(x,z)=>sampleBaseTerrain(entry,x,z));
+  const accented=group.children.filter(m=>m.material?.userData.heritageLighting?.role==='porch');
+  assert.equal(accented.length,2);
+  assert.equal(accented[0].material,accented[1].material);
+  const material=accented[0].material;
+  assert.equal(material.emissive.getHex(),0xffce8c);
+  for(const m of new Set(group.children.map(o=>o.material)))mergeStaticMeshes(group,m);
+  const children=[...group.children],geometry=children.map(o=>o.geometry),colliders=structuredClone(entry.furniture);
+  assert.ok(children.every(o=>!o.isLight&&!o.castShadow));
+  for(const [i,mode] of modes.entries()){
+   kit.setTime(mode);
+   assert.equal(material.emissiveIntensity,[0,.04,.13,0][i]);
+   assert.deepEqual(group.children,children);
+   assert.deepEqual(group.children.map(o=>o.geometry),geometry);
+   assert.deepEqual(entry.furniture,colliders);
+  }
+  disposeTree(group);kit.dispose();
+});
+
 test('Tianxin visual preserves catalog identity, bounds, photography and legacy rays', () => {
   const poi = pois.find(p => p.id === 'cs-a-2025-0022');
   const wall = pois.find(p => p.id === 'cs-prd-e4f8ac08be');

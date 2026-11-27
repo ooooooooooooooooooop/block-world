@@ -31,19 +31,25 @@ export function* loadedInteractionPlaces(entries, from, {standingAt,bodyRadius})
         if (room) yield {id:room.id,kind:'foyer',name:room.level,anchors:record.points.slice(0,room.portalId==='6D'?2:undefined)};
       }
     }
-    for (const object of entry.environmentEvidence?.mapped??[]) {
-      if (!['bench','guidepost'].includes(object.kind)||!object.source?.url||Math.hypot(object.x-from.x,object.z-from.z)>5) continue;
+    const mapped=entry.environmentEvidence?.mapped??[];
+    const authored=(entry.environmentEvidence?.interactiveAuthored??[]).filter(o=>
+      o.estimated===true&&typeof o.basis==='string'&&o.basis.trim());
+    for (const object of [...mapped,...authored]) {
+      const estimated=authored.includes(object);
+      if (!['bench','guidepost'].includes(object.kind)||(!estimated&&!object.source?.url)||Math.hypot(object.x-from.x,object.z-from.z)>5) continue;
       const sin=Math.sin(object.yaw),cos=Math.cos(object.yaw);
       const offsets=object.kind==='bench'
         ? [[0,-object.dimensions.depth/2-bodyRadius-.18]]
-        : [[0,-bodyRadius-.35],[0,bodyRadius+.35],
+        : estimated?[[0,-bodyRadius-.35]]:[[0,-bodyRadius-.35],[0,bodyRadius+.35],
           [-object.dimensions.width/2-bodyRadius-.18,0],[object.dimensions.width/2+bodyRadius+.18,0]];
       const anchors=offsets.flatMap(([u,v])=>{
         const anchor={x:object.x+u*cos+v*sin,y:object.y,z:object.z-u*sin+v*cos};
         const support=standingAt(anchor);
         return support?[{...anchor,y:support.y}]:[];
       });
-      yield {id:object.id,kind:object.kind,name:object.tags?.name??(object.kind==='bench'?'长椅':'路牌'),anchors};
+      if(estimated&&!anchors.length)continue;
+      yield {id:object.id,kind:object.kind,name:object.tags?.name??(object.kind==='bench'?'长椅':'路牌'),anchors,
+        ...(estimated?{estimated:true,basis:object.basis}:{})};
     }
   }
 }

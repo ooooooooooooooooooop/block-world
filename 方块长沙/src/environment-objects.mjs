@@ -106,7 +106,7 @@ export function environmentColliders(object,{baseElevation=0}={}){
 export function createEnvironmentKit({materialFor,profiles=ENVIRONMENT_PROFILES,variants=ENVIRONMENT_VARIANTS,furnitureVariants=FURNITURE_VARIANTS}={}){
  const materials=new Map(),labels=new Map(),unit=new THREE.BoxGeometry(1,1,1);let disposed=false,time='day';
  const material=role=>{if(!materials.has(role)){const m=materialFor(role);m.userData.worldShared=true;if(m.map)useInstancedSurfaceUV(m,m.map.userData.repeatMetres);if(role==='light')m.emissiveIntensity=time==='night'?2:.15;materials.set(role,m);}return materials.get(role);};
- function build(entry,records,{heightAt=null}={}){
+ function build(entry,records,{heightAt=null,castShadow=true}={}){
   if(disposed)throw new Error('Environment kit disposed');const root=new THREE.Group();root.name='shared-environment';const batches=new Map(),objects=[];
   for(const row of records){
    const object=groundFurniture(resolveEnvironmentObject(row,{profiles,variants,furnitureVariants}),heightAt);if(!Number.isFinite(object.y))throw new RangeError('Environment object has no finite ground elevation');const q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),object.yaw);objects.push(object);
@@ -126,7 +126,7 @@ export function createEnvironmentKit({materialFor,profiles=ENVIRONMENT_PROFILES,
   }
   const evidence=[];
   for(const [role,all]of batches)for(const parts of partitionRenderItems(all,p=>[p.matrix.elements[12],p.matrix.elements[13],p.matrix.elements[14]],{trianglesPerItem:12})){
-   const geometry=unit.clone();geometry.setAttribute('instancePartSize',new THREE.InstancedBufferAttribute(new Float32Array(parts.flatMap(p=>p.size.toArray())),3));const mesh=new THREE.InstancedMesh(geometry,material(role),parts.length);mesh.name=`environment-${role}`;parts.forEach((p,i)=>{mesh.setMatrixAt(i,p.matrix);mesh.setColorAt(i,new THREE.Color(p.tint));});mesh.castShadow=mesh.receiveShadow=true;mesh.computeBoundingBox();mesh.computeBoundingSphere();const centre=mesh.boundingBox.getCenter(new THREE.Vector3()),cell=renderCellKey(centre.x,centre.y,centre.z);mesh.userData.environment=true;mesh.userData.renderCell=cell;mesh.userData.instanceOwners=parts.map(p=>p.id);root.add(mesh);evidence.push({role,cell,instances:parts.length,metreUv:!!mesh.material.map,dimensionEntries:geometry.attributes.instancePartSize.count});
+   const geometry=unit.clone();geometry.setAttribute('instancePartSize',new THREE.InstancedBufferAttribute(new Float32Array(parts.flatMap(p=>p.size.toArray())),3));const mesh=new THREE.InstancedMesh(geometry,material(role),parts.length);mesh.name=`environment-${role}`;parts.forEach((p,i)=>{mesh.setMatrixAt(i,p.matrix);mesh.setColorAt(i,new THREE.Color(p.tint));});mesh.castShadow=castShadow;mesh.receiveShadow=true;mesh.computeBoundingBox();mesh.computeBoundingSphere();const centre=mesh.boundingBox.getCenter(new THREE.Vector3()),cell=renderCellKey(centre.x,centre.y,centre.z);mesh.userData.environment=true;mesh.userData.renderCell=cell;mesh.userData.instanceOwners=parts.map(p=>p.id);root.add(mesh);evidence.push({role,cell,instances:parts.length,metreUv:!!mesh.material.map,dimensionEntries:geometry.attributes.instancePartSize.count,castShadow});
   }
   entry.group.add(root);return {root,objects,batches:evidence};
  }

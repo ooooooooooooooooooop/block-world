@@ -58,6 +58,8 @@ import {validateBuildingHeightEvidence} from './building-dimensions.mjs';
 import {validateBuildingExteriors,createBuildingExteriorResolver} from './building-exteriors.mjs';
 import { createWuyiKit, inWuyi, wuyiStart, wuyiGround } from './wuyi.mjs';
 import {walkSurface,walkSolid,createWalkSurfaceIndex,walkSurfaceAt,walkFootprintFits,walkStepContact} from './walk-spaces.mjs';
+import {validateScenicFurniture} from './scenic-furniture.mjs';
+import {WENTIAN_APPROACH_ROAD_ID} from './orange-south-tip.mjs';
 import {createWalkCorridor} from './walk-corridors.mjs';
 import {traceWalk,createWalkQuery,sweptFootHeight} from './walk-trace.mjs';
 import {buildWalkNetwork,fitWalkConnection,executionWalkPath,findWalkRoute,traceLoadedWalk,publicApproachSupport} from './walk-connections.mjs';
@@ -249,7 +251,9 @@ export function roadOrTerrainHeight(entry,x,z,referenceHeight=null){
   const terrain=sampleTerrain(entry,x,z),road=nearestRoadSurface(entry,x,z,referenceHeight);
   if(!road)return terrain;
   if(Number.isFinite(referenceHeight)&&Number.isFinite(terrain)&&Math.abs(road.y-referenceHeight)>1.25&&Math.abs(terrain-referenceHeight)<Math.abs(road.y-referenceHeight))return terrain;
-  return road.y;
+  // Bind the south-tip approach to the same visible cap as the ramp.
+  const onWentianApproach=entry.key==='-5_3'&&String(road.id)===WENTIAN_APPROACH_ROAD_ID;
+  return road.y-(onWentianApproach?ROAD_SECTION_DEFAULTS.feetClearance:0);
 }
 
 export function hitsUnbridgedWater(entry,x,z,y,supportEntries=[entry]){
@@ -867,6 +871,15 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     entry.group.traverse(root=>{if(root.userData.walkSurface)placeBindings.registerSpace(root.userData.walkSurface,entry.key);});
     entry.walkSurfaceIndex=createWalkSurfaceIndex(entry.group);
     entry.furniture??=[];entry.furniture.push(...entry.walkSurfaceIndex.obstacles);
+    const scenicFurniture=validateScenicFurniture(entry,(x,z)=>sampleTerrain(entry,x,z));
+    if(scenicFurniture.objects.length){
+      const scenic=environmentKit.build(entry,scenicFurniture.objects,{castShadow:false});
+      entry.environmentEvidence.authored.push(...scenic.objects);
+      entry.environmentEvidence.batches.push(...scenic.batches);
+      entry.environmentEvidence.interactiveAuthored=scenic.objects.filter(o=>o.interactiveAuthored===true&&
+        entry.furniture.some(c=>c.environmentId===o.id)&&scenic.root.children.some(m=>m.userData.instanceOwners?.includes(o.id)));
+    }
+    entry.environmentEvidence.scenicRejected=scenicFurniture.rejected;
     entry.furnitureIndex=createPlanarIndex(entry.furniture,furnitureBounds);
     entry.roadIndex=createPlanarIndex(entry.roads,r=>{const pad=Math.max(...r.crossSection.bands.flatMap(b=>[Math.abs(b.min),Math.abs(b.max)]))+.1;return{minX:Math.min(...r.points.map(p=>p.x))-pad,maxX:Math.max(...r.points.map(p=>p.x))+pad,minZ:Math.min(...r.points.map(p=>p.z))-pad,maxZ:Math.max(...r.points.map(p=>p.z))+pad};},{cellSize:32});
     entry.buildingIndex=createPlanarIndex(entry.buildings,a=>({minX:Math.min(...a.polygon.map(p=>p[0])),maxX:Math.max(...a.polygon.map(p=>p[0])),minZ:Math.min(...a.polygon.map(p=>p[1])),maxZ:Math.max(...a.polygon.map(p=>p[1]))}));
@@ -884,6 +897,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
         ||landscape.conflictsWithClearance({x,z,y,dimensions:{height,crownDiameter:r*2}})
         ||landscape.suppressesProxy(x,z,r)||environmentSource?.suppressesProxy(x,z,r)
         ||heritageKit.suppressesProxy(entry,x,z,y)||furnitureSite.suppressesProxy(x,z,r)
+        ||scenicFurniture.objects.some(o=>Math.hypot(x-o.x,z-o.z)<r+Math.max(o.footprint?.width??1,o.footprint?.depth??1)/2+.4)
     });
   }
 
@@ -894,7 +908,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       if(observation){const x=observation.x,z=observation.z,y=sampleTerrain(findEntry(x,z),x,z);if(Number.isFinite(y))placeBindings.addAnchor(record.objectId,{id:root.name+':observation',role:'observation',world:{x,y,z},owner:entry.key,public:Boolean(standingSupport({x,y,z})),connectionId:observation.connectionId??null,source:{basis:observation.source,estimated:true},sourceVersion,positionContext:'outdoor-ground'});}
     }
     entry.group.traverse(root=>{const h=root.userData.heritage;if(!h)return;
-      placeBindings.register({objectId:h.objectId,name:h.name,poiIds:[h.poiId],sourceKeys:h.sourceKeys,kind:'heritage',source:{url:h.source,photo:h.photo,snapshot:'src/heritage-sites.mjs',assemblyVersion:HERITAGE_ASSEMBLY_VERSION}},root,{owner:entry.key});
+      placeBindings.register({objectId:h.objectId,name:h.name,poiIds:h.poiId?[h.poiId]:[],sourceKeys:h.sourceKeys,kind:'heritage',source:{url:h.source,photo:h.photo,snapshot:'src/heritage-sites.mjs',assemblyVersion:HERITAGE_ASSEMBLY_VERSION}},root,{owner:entry.key});
       if(h.observation){const world={x:h.frame.centre[0]+h.observation.offset.x,z:h.frame.centre[1]+h.observation.offset.z},y=sampleTerrain(findEntry(world.x,world.z),world.x,world.z);
         if(Number.isFinite(y))placeBindings.addAnchor(h.objectId,{id:h.id+':observation',role:'observation',world:{...world,y},owner:entry.key,public:Boolean(standingSupport({...world,y})),connectionId:null,source:{basis:h.observation.source,estimated:true},sourceVersion:HERITAGE_ASSEMBLY_VERSION,positionContext:'outdoor-ground'});
       }

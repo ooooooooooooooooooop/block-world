@@ -1,6 +1,7 @@
 // Finished dimensions in metres, +Y up, seat front / lamp throw towards -Z.
 // Forms describe construction; observations and site coordinates live on instances.
 export const FURNITURE_PROFILES=Object.freeze({
+ 'stone-post-timber-railing':Object.freeze({length:4,depth:.24,height:1.08}),
  bench:Object.freeze({length:1.8,depth:.52,seatHeight:.45,seatThickness:.06,slatCount:5,backrest:true,backHeight:.40,backThickness:.055,backRake:.12,legWidth:.065,legInset:.25,armHeight:.22,armWidth:.055}),
  lamp:Object.freeze({height:5.4,poleWidth:.16,armLength:1.05,headLength:.65,headWidth:.4,headThickness:.22}),
  'path-light':Object.freeze({height:2.8,poleWidth:.14,armLength:.5,headLength:.55,headWidth:.55,headThickness:.2})
@@ -28,8 +29,8 @@ export function validateFurnitureDimensions(object){
  }else if(object.kind==='lamp'&&d.headThickness>=d.height)throw new RangeError('Invalid finished lamp dimensions');
 }
 export function furnitureParts(object){
- if(!['bench','lamp'].includes(object.kind))return null;
- const d=object.dimensions,s=object.scale??1,shape=object.form.shape,out=[];
+ if(!['bench','lamp','railing'].includes(object.kind))return null;
+ const d=object.dimensions,s=object.scale??1,shape=object.form?.shape,out=[];
  const box=(role,x,y,z,w,h,depth,solid=false,grounded=false)=>out.push({role,position:[x*s,(y+h/2)*s,z*s],size:[w*s,h*s,depth*s],solid,grounded});
  const beam=(role,a,b,width,solid=false)=>out.push({role,from:a.map(v=>v*s),to:b.map(v=>v*s),width:width*s,solid});
  if(object.kind==='bench'){
@@ -47,6 +48,9 @@ export function furnitureParts(object){
    }
    if(d.backrest)for(let i=0;i<3;i++){const f=(i+.5)/3;box('wood',0,d.seatHeight+f*d.backHeight-d.backThickness/2,d.depth*.40+d.backRake*f,d.length,d.backThickness,d.backThickness,true);}
   }
+ }else if(object.kind==='railing'){
+  for(const x of[-(d.length-d.depth)/2,0,(d.length-d.depth)/2])box('stone',x,0,0,d.depth,d.height,d.depth,true,true);
+  for(const y of[.43,.87])box('wood',0,y,0,d.length,.12,.10,true);
  }else{
   const h=d.height,t=d.headThickness;
   if(shape.form==='double'){box('metal',0,0,0,d.poleWidth,h,d.poleWidth,true,true);box('metal',0,h-t,0,2*d.armLength,d.poleWidth,d.poleWidth);for(const x of[-d.armLength,d.armLength])box('light',x,h-t*1.5,0,d.headLength,t,d.headWidth);}
@@ -63,9 +67,9 @@ export function furnitureParts(object){
  return out;
 }
 export function groundFurniture(object,heightAt){
- if(!heightAt||!['bench','lamp'].includes(object.kind))return object;
+ if(!heightAt||!['bench','lamp','railing'].includes(object.kind))return object;
  const parts=furnitureParts({...object,support:null}),c=Math.cos(object.yaw),s=Math.sin(object.yaw),bottoms={},panels={},samples=[];
- for(let i=0;i<parts.length;i++){const p=parts[i];if(!p.grounded)continue;const heights=[];for(const dx of[-p.size[0]/2,p.size[0]/2])for(const dz of[-p.size[2]/2,p.size[2]/2]){const x=p.position[0]+dx,z=p.position[2]+dz,h=heightAt(object.x+c*x+s*z,object.z-s*x+c*z);if(!Number.isFinite(h))throw new RangeError('Furniture support has no ground');heights.push(h);}samples.push(...heights);bottoms[i]=p.supportPanel==null?Math.max(...heights):Math.min(...heights);if(p.supportPanel!=null)panels[p.supportPanel]=Math.max(...heights);}
+ for(let i=0;i<parts.length;i++){const p=parts[i];if(!p.grounded)continue;const heights=[];for(const dx of[-p.size[0]/2,p.size[0]/2])for(const dz of[-p.size[2]/2,p.size[2]/2]){const x=p.position[0]+dx,z=p.position[2]+dz,h=heightAt(object.x+c*x+s*z,object.z-s*x+c*z);if(!Number.isFinite(h))throw new RangeError('Furniture support has no ground');heights.push(h);}samples.push(...heights);bottoms[i]=p.supportPanel==null&&object.kind!=='railing'?Math.max(...heights):Math.min(...heights);if(p.supportPanel!=null)panels[p.supportPanel]=Math.max(...heights);}
  const floor=Math.max(...samples);return{...object,y:floor,support:{basis:'current terrain / surface estimate; level framed seats, terrain-following continuous seat walls',bottomOffsets:Object.fromEntries(Object.entries(bottoms).map(([i,y])=>[i,y-floor])),panelOffsets:Object.fromEntries(Object.entries(panels).map(([i,y])=>[i,y-floor])),range:floor-Math.min(...samples)}};
 }
 export function furnitureEmitters(object){

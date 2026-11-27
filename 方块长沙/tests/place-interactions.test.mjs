@@ -11,6 +11,20 @@ import {resolveEnvironmentObject} from '../src/environment-objects.mjs';
 const p=(x=0,y=0,z=0)=>({x,y,z});
 const options={bodyRadius:.5,standingAt:anchor=>({y:anchor.y})};
 
+test('authored spots require honest evidence, front support and physical reach',()=>{
+  const guide=resolveEnvironmentObject({id:'guide',kind:'guidepost',x:0,y:25,z:0,yaw:Math.PI/2,estimated:true,basis:'Mapped path edge estimate'});
+  const from=p(-.85,25);
+  const places=(rows,opts=options)=>loadedInteractionPlaces([{environmentEvidence:{interactiveAuthored:rows}}],from,opts);
+  assert.equal(findPlaceInteraction(from,places([{...guide,basis:' '},{...guide,estimated:false}])),null);
+  const found=findPlaceInteraction(from,places([guide]));
+  assert.equal(found.place.estimated,true);
+  assert.equal(found.place.basis,guide.basis);
+  assert.equal(found.place.anchors.length,1);
+  assert.ok(found.anchor.x<guide.x);
+  assert.equal(findPlaceInteraction(from,places([guide],{...options,standingAt:()=>null})),null);
+  assert.equal(findPlaceInteraction(from,places([guide]),{canReach:()=>false}),null);
+});
+
 test('candidate selection checks both distance limits, tries other anchors and breaks ties by id',()=>{
   const places=[
     {id:'b',anchors:[p(2),p(1)]},{id:'a',anchors:[p(-2)]},

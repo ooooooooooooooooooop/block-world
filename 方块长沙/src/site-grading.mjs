@@ -1,5 +1,6 @@
 import {surfaceRing,regionContains} from './surface-openings.mjs';
 import {regionClearance} from './space-boundaries.mjs';
+import {isOrangeSouthTip} from './orange-south-tip.mjs';
 
 // Grading is a derived surface, separate from the immutable DEM and from a
 // source feature's road/area classification. Heights remain world metres.
@@ -29,6 +30,7 @@ export function createSiteGrading(fields,entry,rawHeightAt){
 }
 
 export function heritageGradingFields(sites,data){return sites.flatMap(site=>{
+ if(isOrangeSouthTip(site))return [];
  if(site.shape==='source-compound'){const records=[...site.floors.filter(f=>f.groundConnection!=='elevated').map(f=>({id:f.id,targetY:f.y-(f.groundConnection==='flush'?0:.18),blend:f.groundBlendMetres??4,regions:f.regions})),...(site.groundApproaches??[]).filter(a=>a.grading).map(a=>({id:a.id,regions:a.regions,...a.grading}))];return records.map(f=>({id:site.id+':'+f.id+':ground',objectId:site.objectId,targetY:f.targetY,blend:f.blend,regions:f.regions,...(f.targetPlane?{targetPlane:f.targetPlane}:{}),partitionGroup:site.id,tileScope:{mode:'shared-source',owner:site.owner,version:'source-compounds-r117'},exclusions:(data.water??[]).map(w=>({polygon:w.polygon,holes:[...(w.holes??[]),...(site.dryGroundRegions??[]).map(r=>r.polygon)]})),sourceKeys:site.sourceKeys,source:site.source,classification:'source-compound-grading',estimated:true,basis:'Shared canonical region and fixed source DEM floor datum; clipped tile consumer, not independent half-building datum'}));}
  const regions=[site.platform.region,...(site.annexes??[]).map(a=>({polygon:a.polygon,holes:[]}))],boundary=site.publicRealmSourceKey?data.roads.find(r=>'way/'+r.id===site.publicRealmSourceKey):null;
  if(site.publicRealmSourceKey&&!boundary)throw new RangeError('Missing declared public realm boundary');

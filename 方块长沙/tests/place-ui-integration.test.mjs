@@ -55,6 +55,18 @@ function fixture(){
   return {api,get,key,session,world,calls,finishRoute:()=>pendingRoute({reachable:true,distance:4})};
 }
 
+test('estimated benches and signs show the placement basis and keep straight-line directions',()=>{
+  const f=fixture(),note='景点设施位置按地图道路边缘估算';
+  f.world.place={id:'bench',kind:'bench',estimated:true};
+  f.key('KeyE');
+  assert.equal(f.api.resting,'bench');
+  assert.ok(f.get('npc-hint').children.join('').includes(note));
+  f.world.place={id:'guide',kind:'guidepost',name:'景点导览',estimated:true};
+  f.key('KeyE');
+  assert.equal(f.get('place-basis').textContent,note+' · 路牌指向未核实');
+  assert.ok([...f.get('place-nearby').children].some(li=>li.textContent.includes('4 米（直线）')));
+});
+
 test('key E gives NPC priority and is blocked in dialogue, photo, panel and lightbox contexts',()=>{
   const f=fixture();f.world.npc=true;f.key('KeyE');
   assert.deepEqual(f.calls,['npc','openNpc']);

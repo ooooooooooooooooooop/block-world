@@ -13,6 +13,7 @@ import {fontStack} from './typography.mjs';
 import {createSceneSignTexture} from './scene-signs.mjs';
 import {assembleSourceArchitecture} from './source-architecture.mjs';
 import {compoundGroundCuts} from './scenic-compounds.mjs';
+import {assembleOrangeSouthTip,isOrangeSouthTip,orangeSouthTipPrecinct} from './orange-south-tip.mjs';
 
 export const HERITAGE_COMPONENT_PROFILE=Object.freeze({id:'heritage-components-v2',roofThickness:.18,roofSegments:12,radialSegments:6,curvePower:1.65,cornerPower:3.5,columnScale:1,beamDepth:.28,bracketSteps:3});
 export const HERITAGE_ASSEMBLY_VERSION='heritage-source-r117';
@@ -44,7 +45,7 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
   const light=lightingRole===null?null:LIGHTING[lightingRole];
   const key=JSON.stringify([site.id,role,lightingRole]);if(pool.has(key))return pool.get(key);
   const colours={roof:site.shape==='open-double-pyramid'?0x498b72:0x63716f,wood:0xa14c3c,soffit:0xb9c6bc,stone:0xe5dfcd,masonry:0xe5dfcd,floor:0xffffff,wall:0xc6b398,dark:0x392f29,window:0x51443a,gold:0xc8a14f,lattice:0xb8c2b9,...site.appearance?.palette},texture={roof:'roof-tile',ochreRoof:'roof-tile',rodRoof:'roof-rod',stone:'stone',shaft:'stone',masonry:'revetment',floor:'paving',wood:'wood',soffit:'soffit',brick:'brick',grass:'grass',sand:'sand'}[role];
-  const m=role==='section-cap'?new THREE.MeshBasicMaterial({visible:false}):createMaterial(colours[role],{...(texture&&surfaces?{map:surfaces.texture(texture)}:{}),...(site.materialOptions?.[role]??{}),...(light?{emissive:light.color,emissiveIntensity:light[timeMode]}:{}),colourSource:{state:'reference-estimate',source:site.photo,observedAt:'2026-10-26'}});m.userData.worldShared=true;
+  const m=role==='section-cap'?new THREE.MeshBasicMaterial({visible:false}):createMaterial(colours[role],{...(texture&&surfaces?{map:surfaces.texture(texture)}:{}),...(site.materialOptions?.[role]??{}),...(light?{emissive:light.color,emissiveIntensity:light[timeMode]}:{}),...(site.photo?{colourSource:{state:'reference-estimate',source:site.photo,observedAt:'2026-10-26'}}:{})});m.userData.worldShared=true;
   if(light)m.userData.heritageLighting={...light,role:lightingRole};
   if(site.id==='dufu-pavilion'&&lightingRole==='window'){
    // Gable ends and window backs already share a render batch. Keep both
@@ -63,6 +64,16 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
   pool.set(key,m);return m;
  }
  function assemble(site,entry,heightAt){
+  if(isOrangeSouthTip(site))return assembleOrangeSouthTip(site,entry,{material,heightAt,version:HERITAGE_ASSEMBLY_VERSION,
+   signTexture:signs&&globalThis.document?(site,text,width,height)=>{
+    const key=JSON.stringify([site.id,text,width,height,fontStack()]);
+    if(!pool.has(key)){
+     const texture=createSceneSignTexture(text,{width,height,color:'#393630'});
+     const m=new THREE.MeshBasicMaterial({map:texture,transparent:true,alphaTest:.35});
+     m.userData.worldShared=true;textures.push(texture);pool.set(key,m);
+    }
+    return pool.get(key);
+   }:null});
   if(site.shape==='source-compound')return assembleSourceArchitecture(site,entry,{material,heightAt,profile,signs,lighting:ACADEMY_LIGHTING.get(site.id)??null});
   const dufu=site.id==='dufu-pavilion',aiwan=site.id==='aiwan-pavilion',wangjiang=site.objectId==='osm:way/1546045032'&&site.id.startsWith('orange-wangjiang-');
   const wangjiangMain=wangjiang&&site.sourceKeys[0]==='way/1546045032';
@@ -219,11 +230,11 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
   return{group,evidence};
  }
  return{profile,setTime,ownsBuilding:building=>HERITAGE_SOURCE_KEYS.has(building.assetSource?.key),ownsPoi:poi=>Boolean(heritageBindingForPoi(poi)),assemble,
-  prepare(entry,data,pois,heightAt){const sites=heritageSitesForEntry(entry,data,pois,(x,z)=>heightAt(entry,x,z));entry.heritageSites=sites.map(site=>({...site,precinct:site.shape==='source-compound'?compoundGroundCuts(site):heritagePrecinct(site)}));return entry.heritageSites.map(s=>s.precinct);},
+  prepare(entry,data,pois,heightAt){const sites=heritageSitesForEntry(entry,data,pois,(x,z)=>heightAt(entry,x,z));entry.heritageSites=sites.map(site=>({...site,precinct:isOrangeSouthTip(site)?orangeSouthTipPrecinct(site):site.shape==='source-compound'?compoundGroundCuts(site):heritagePrecinct(site)}));return entry.heritageSites.map(s=>s.precinct);},
   decorate(entry,data,pois,heightAt){const sample=(x,z)=>heightAt(entry,x,z),sites=entry.heritageSites??heritageSitesForEntry(entry,data,pois,sample);for(const site of sites)if(site.renderOwner!==false)entry.group.add(assemble(site,entry,sample).group);},
   suppressesProxy(entry,x,z,y=null){return(entry.heritageFootprints??[]).some(region=>regionContains(region,x,z))||Number.isFinite(y)&&(entry.walkConnections??[]).some(p=>(entry.heritageSites??[]).some(s=>s.objectId===p.objectId)&&p.points.some(q=>Math.abs(q.y-y)<3)&&pathDistance(p.points.map(q=>[q.x,q.z]),x,z)<p.width/2+.55);},
   evidence(){return{profile:{...profile},materials:pool.size,sourceBindings:[...HERITAGE_SOURCE_KEYS]};},
-  mapBuildings(entry){return(entry.heritageSites??[]).filter(s=>s.renderOwner!==false).flatMap(s=>(s.buildingRegions??[s.platform.region]).map((r,i)=>({id:s.id+(s.buildingRegions?':part-'+i:''),objectId:s.objectId,polygon:r.polygon,holes:r.holes??[],representation:'source-heritage',minY:s.platform.topY,maxY:s.platform.topY+Math.max(...s.levels.points.map(p=>p.elevationMeters))})));},
+  mapBuildings(entry){return(entry.heritageSites??[]).filter(s=>s.renderOwner!==false).flatMap(s=>(s.buildingRegions??[s.platform.region]).map((r,i)=>({id:s.id+(s.buildingRegions?':part-'+i:''),objectId:s.objectId,polygon:r.polygon,holes:r.holes??[],representation:'source-heritage',minY:s.platform.topY,maxY:s.maxY??s.platform.topY+Math.max(...s.levels.points.map(p=>p.elevationMeters))})));},
   dispose(){for(const m of pool.values())m.dispose();for(const t of textures)t.dispose();pool.clear();textures.length=0;}
  };
 }

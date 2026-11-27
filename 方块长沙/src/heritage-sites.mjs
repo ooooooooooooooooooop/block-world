@@ -4,6 +4,7 @@ import {SCENIC_HERITAGE_BINDINGS,scenicHeritageSites} from './scenic-sites.mjs';
 import {COMPOUND_BINDINGS,compoundSitesForEntry} from './scenic-compounds.mjs';
 import {terrainFootprintRange} from './city-surfaces.mjs';
 import {poiObjectId} from './place-bindings.mjs';
+import {ORANGE_SOUTH_TIP_SITES} from './orange-south-tip.mjs';
 
 const AIWAN_SOURCE='https://whhlyt.hunan.gov.cn/ggwh/201408/t20140804_5430585.html';
 const DUFU_SOURCE='https://www.csudgroup.com/portal/article/index/navId/59/id/2589/cid/43.html';
@@ -12,13 +13,14 @@ const APPEARANCE={
  dufu:{frontAxis:'v',infill:'pale-panel',ceiling:true,palette:{roof:0x505a59,wood:0x513631,soffit:0xa8a295,stone:0xe3e4dd,masonry:0xd0cec4,wall:0xe5e1d8,dark:0x313632,lattice:0xc0c4bc,gold:0xd4b878},basis:'2022 side, 2023 street/river and 2024 operator entry views: dark timber/tile, pale infill and balustrades; dates retained per image. Interior-facing soffit treatment is a simplified visible construction estimate.'}
 };
 export const HERITAGE_BINDINGS=Object.freeze({
+ ...Object.fromEntries(ORANGE_SOUTH_TIP_SITES.map(site=>[site.id,site])),
  aiwan:Object.freeze({id:'aiwan-pavilion',objectId:'osm:node/4394591392',poiId:'cs-prd-4bedd46839',name:'爱晚亭',sourceKeys:[],observation:{offset:{x:20,z:0},source:'artifacts/experience-layout-r101/layout.json#B1'},source:AIWAN_SOURCE,photo:'https://www.hunan.gov.cn/hnszf/hnyw/jdt2/202110/t20211002_20704681.html'}),
  dufu:Object.freeze({id:'dufu-pavilion',objectId:'osm:way/1304229071',poiId:'cs-prd-8fd28c3acb',name:'杜甫江阁',mainSourceKeys:['way/1304229071','way/1304229072','way/1304229073','way/1554827506'],sourceKeys:['way/1304229071','way/1304229072','way/1304229073','way/1554827506','way/1554824410','way/1554824408','way/1554824409'],publicRealmSourceKey:'way/1555181677',observation:{offset:{x:35,z:0},source:'R104 physical camera probe; authored observation, not a surveyed entrance'},source:DUFU_SOURCE,photo:'https://www.csudgroup.com/portal/article/index/navId/62/id/1730/cid/45.html'})
 });
 export const HERITAGE_SOURCE_KEYS=new Set([...Object.values(HERITAGE_BINDINGS),...Object.values(SCENIC_HERITAGE_BINDINGS),...COMPOUND_BINDINGS].flatMap(b=>b.sourceKeys));
 export const HERITAGE_POI_IDS=new Set([...Object.values(HERITAGE_BINDINGS),...Object.values(SCENIC_HERITAGE_BINDINGS),...COMPOUND_BINDINGS].map(b=>b.poiId));
 export function heritageBindingForPoi(poi){
- const id=poiObjectId(poi);return [...Object.values(HERITAGE_BINDINGS),...Object.values(SCENIC_HERITAGE_BINDINGS),...COMPOUND_BINDINGS].find(b=>b.poiId===poi.id||b.objectId===id||b.sourceKeys.some(key=>'osm:'+key===id))??null;
+ const id=poiObjectId(poi);return [...Object.values(HERITAGE_BINDINGS),...Object.values(SCENIC_HERITAGE_BINDINGS),...COMPOUND_BINDINGS].find(b=>(b.poiId&&b.poiId===poi.id)||b.objectId===id||b.sourceKeys.some(key=>'osm:'+key===id))??null;
 }
 const localPoint=(frame,x,z)=>{const dx=x-frame.centre[0],dz=z-frame.centre[1];return[dx*frame.u[0]+dz*frame.u[1],dx*frame.v[0]+dz*frame.v[1]];};
 const worldPoint=(frame,x,z)=>({x:frame.centre[0]+frame.u[0]*x+frame.v[0]*z,z:frame.centre[1]+frame.u[1]*x+frame.v[1]*z});
@@ -55,5 +57,9 @@ const mount=(site,polygon)=>{const region={polygon,holes:[]},terrain=terrainFoot
  }
   for(const site of scenicHeritageSites(entry,data))sites.push(mount(site,site.sourcePolygon));
   sites.push(...compoundSitesForEntry(entry));
+  if(entry.key==='-5_3')for(const site of ORANGE_SOUTH_TIP_SITES){
+   const poi=pois.find(p=>heritageBindingForPoi(p)?.id===site.id);
+   sites.push({...site,poiId:poi?.id??site.poiId});
+  }
   return sites;
 }
