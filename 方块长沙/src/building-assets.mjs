@@ -25,7 +25,8 @@ export const buildingTags=b=>({...b?.tags,...b?.assetSource?.tags});
 export function resolveBuildingAsset(building,catalog=BUILDING_ASSETS){
   const tags=buildingTags(building),sourceType=tags['building:part']&&tags['building:part']!=='no'?tags['building:part']:tags.building??null;
   // Do not infer building-wide style from a cafe/tenant occupying one ground floor.
-  const family=FAMILY[sourceType]??'unknown',profile=catalog.profiles[family];
+  const family=typeof sourceType==='string'&&Object.hasOwn(FAMILY,sourceType)?FAMILY[sourceType]:'unknown';
+  const profile=catalog?.profiles&&Object.hasOwn(catalog.profiles,family)?catalog.profiles[family]:null;
   if(!profile||![profile.bayWidth,profile.floorHeight,profile.groundFloorHeight].every(v=>Number.isFinite(v)&&v>0))throw new RangeError(`Invalid building profile ${family}`);
   return {family,profile,sourceType,sourceKey:building.assetSource?.key??null,version:catalog.version,
     basis:family==='unknown'?'unclassified-source; neutral presentation':'OSM building type; authored facade modules',
@@ -51,7 +52,7 @@ export function sourceColour(value){
   const v=value.trim().toLowerCase();
   if(/^#[0-9a-f]{6}$/.test(v))return Number.parseInt(v.slice(1),16);
   if(/^#[0-9a-f]{3}$/.test(v))return Number.parseInt(v.slice(1).split('').map(c=>c+c).join(''),16);
-  return COLOURS[v]??null;
+  return Object.hasOwn(COLOURS,v)?COLOURS[v]:null;
 }
 
 export const FACADE_ATLAS=freeze({columns:8,rows:3,tileSize:68,padding:2,innerSize:64});
@@ -75,7 +76,10 @@ export function facadeAtlasPixels({openings=FACADE_OPENINGS,separateRoles=false}
   const roleData=separateRoles?new Uint8Array(data.length*FACADE_MATERIAL_ROLES.length):null,references=[];
   for(const [family,profile] of Object.entries(BUILDING_ASSETS.profiles))for(let zone=0;zone<3;zone++){
     const tile=profile.index*3+zone,ox=tile%columns*tileSize,oy=Math.floor(tile/columns)*tileSize;
-    const definition=openings[family],opening=definition?{...definition,...definition.zones?.[['ground','upper','roof'][zone]]}:null;
+    const definition=openings&&Object.hasOwn(openings,family)?openings[family]:null;
+    const zoneKey=['ground','upper','roof'][zone];
+    const zoneOverride=definition?.zones&&Object.hasOwn(definition.zones,zoneKey)?definition.zones[zoneKey]:null;
+    const opening=definition?{...definition,...zoneOverride}:null;
     const counts=Array.from({length:4},()=>new Map());
     for(let py=0;py<tileSize;py++)for(let px=0;px<tileSize;px++){
       const x=Math.max(0,Math.min(innerSize-1,px-padding)),y=Math.max(0,Math.min(innerSize-1,py-padding));

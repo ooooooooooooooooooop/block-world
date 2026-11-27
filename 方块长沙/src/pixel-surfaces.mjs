@@ -17,12 +17,12 @@ const palettes = {
 export function surfacePixels(kind) {
   if(kind==='buildingAtlas')return facadeAtlasPixels();
   if(kind==='buildingRoles'){const pixels=facadeAtlasPixels({separateRoles:true});return {...pixels,data:pixels.roleData};}
-  if (!SPECS[kind]) throw new RangeError(`Unknown pixel surface: ${kind}`);
+  if (typeof kind!=='string'||!Object.hasOwn(SPECS,kind)) throw new RangeError(`Unknown pixel surface: ${kind}`);
   const [size, repeatMetres] = SPECS[kind], data = new Uint8Array(size*size*4);
   for(let y=0;y<size;y++)for(let x=0;x<size;x++) {
     let c;
     if(kind==='grass'||kind==='leaf') {
-      const cluster=4, p=palettes[kind];
+      const cluster=4, p=Object.hasOwn(palettes,kind)?palettes[kind]:null;
       c=rgb(p[Math.floor(hash(Math.floor(x/cluster),Math.floor(y/cluster))*p.length)]);
       const relief=kind==='leaf'?(x%cluster===0?-6:y%cluster===0?5:0):((x+3*y)%29===0?3:0);
       c=c.map(v=>v+relief);
@@ -141,11 +141,14 @@ export function unpackAtlasPixels({albedoRgba,rolesMaskRgba,width,height,rows,ti
 
 /** Convert manifest mode/median colours to the legacy four-role reference format. */
 export function extractFacadeReferences(manifestFacades,totalTiles) {
-  const references=Array.from({length:totalTiles},()=>[null,null,null,null]);
+  const safeTotal=Number.isInteger(totalTiles)&&totalTiles>0?totalTiles:0;
+  const references=Array.from({length:safeTotal},()=>[null,null,null,null]);
+  if(!Array.isArray(manifestFacades))return references;
   for(const facade of manifestFacades) {
-    if(!Number.isInteger(facade?.tileIndex)||facade.tileIndex<0||facade.tileIndex>=totalTiles)continue;
+    if(!Number.isInteger(facade?.tileIndex)||facade.tileIndex<0||facade.tileIndex>=safeTotal)continue;
+    const refs=Array.isArray(facade.references)?facade.references:null;
     references[facade.tileIndex]=Array.from({length:4},(_,role)=>{
-      const reference=facade.references?.[role],colour=reference?.mode??reference?.median;
+      const reference=refs&&role>=0&&role<refs.length?refs[role]:null,colour=reference?.mode??reference?.median;
       return Array.isArray(colour)&&colour.length>=3?colour.slice(0,3):null;
     });
   }
@@ -220,15 +223,15 @@ export function createPixelPalette({anisotropy=1}={}) {
         else {existing.dispose();existing.image=kind==='buildingRoles'?{data,width:albedo.width,height:albedo.height,depth:4}:{data,width:albedo.width,height:albedo.height};}
         existing.needsUpdate=true;
       }
-      const variants={},variantBandMaps={};
+      const variants=Object.create(null),variantBandMaps=Object.create(null);
       for(const facade of manifest.facades) {
-        if(typeof facade.baseFamily!=='string'||!Number.isInteger(facade.profileIndex))continue;
+        if(typeof facade.baseFamily!=='string'||!Number.isInteger(facade.profileIndex)||facade.profileIndex<0)continue;
         (variants[facade.baseFamily]??=[]).push(facade.profileIndex);
         const bands=variantBandMaps[facade.baseFamily]??=new Map();
         const band=typeof facade.heightBand==='string'?facade.heightBand:null;
         if(!bands.has(facade.profileIndex)||(bands.get(facade.profileIndex)==null&&band!=null))bands.set(facade.profileIndex,band);
       }
-      const variantProfiles={};
+      const variantProfiles=Object.create(null);
       for(const family of Object.keys(variants)) {
         variants[family]=[...new Set(variants[family])].sort((a,b)=>a-b);
         const bands=variantBandMaps[family];
@@ -267,7 +270,7 @@ export function createPixelPalette({anisotropy=1}={}) {
     } catch(error) {console.warn('外部立面图集未加载：',error.message);}
     for(const surface of manifest.surfaces) {
       try {
-        const kind=typeof surface.slotKey==='string'?surface.slotKey.replace(/^surfaces\//,''):'',spec=SPECS[kind];
+        const kind=typeof surface.slotKey==='string'?surface.slotKey.replace(/^surfaces\//,''):'',spec=Object.hasOwn(SPECS,kind)?SPECS[kind]:null;
         if(!spec)throw new Error(`Unknown surface: ${kind}`);
         const image=await loadImage(surface.path);
         if(image.width!==spec[0]||image.height!==spec[0])throw new Error(`${kind}: expected ${spec[0]}×${spec[0]}`);

@@ -24,16 +24,17 @@ export function resolveBuildingMaterials(building,{defaults=BUILDING_MATERIAL_DE
   for(const name of Object.keys(overrides))if(!FACADE_MATERIAL_ROLES.includes(name))throw new RangeError(`Unknown building material role ${name}`);
   for(const role of FACADE_MATERIAL_ROLES){
     const materialTag=role==='wall'?'building:material':role==='roof'?'roof:material':null,colourTag=role==='wall'?'building:colour':role==='roof'?'roof:colour':null;
-    const rawMaterial=tags[materialTag],material=normaliseMaterial(rawMaterial),rawColour=tags[colourTag],colour=sourceColour(rawColour);
+    const rawMaterial=materialTag&&Object.hasOwn(tags,materialTag)?tags[materialTag]:undefined,material=normaliseMaterial(rawMaterial),rawColour=colourTag&&Object.hasOwn(tags,colourTag)?tags[colourTag]:undefined,colour=sourceColour(rawColour);
     const spec=roles[role]={material:material??null,materialSource:material?claim(materialTag,rawMaterial):null,colour:null,
       colourSource:{state:'authored-default',source:'existing shared facade atlas',observedAt:null,interpretation:'authored pixels'}};
+    const materialDefault=material&&defaults&&Object.hasOwn(defaults,material)?defaults[material]:null;
     if(material&&role==='wall'){
-      if(defaults[material]){spec.colour=defaults[material].colour;spec.colourSource={state:'authored-default',source:'BUILDING_MATERIAL_DEFAULTS',observedAt:null,interpretation:'material colour estimate',materialBasis:claim(materialTag,rawMaterial)};}
+      if(materialDefault){spec.colour=materialDefault.colour;spec.colourSource={state:'authored-default',source:'BUILDING_MATERIAL_DEFAULTS',observedAt:null,interpretation:'material colour estimate',materialBasis:claim(materialTag,rawMaterial)};}
       else unresolvedInputs.push({role,tag:materialTag,value:rawMaterial,reason:'unmapped material; authored appearance retained'});
     }
     if(colour!=null){spec.colour=hex(colour);spec.colourSource={...claim(colourTag,rawColour),interpretation:rawColour.trim().startsWith('#')?'literal sRGB hex':'named colour estimate'};}
     else if(rawColour!=null)unresolvedInputs.push({role,tag:colourTag,value:rawColour,reason:'unsupported colour; retained without guessing'});
-    const override=overrides[role];
+    const override=Object.hasOwn(overrides,role)?overrides[role]:null;
     if(override){
       if(typeof override!=='object'||Array.isArray(override)||Object.keys(override).some(k=>!['colour','colourSource','material','materialSource'].includes(k)))throw new RangeError(`Invalid ${role} material input`);
       if(override.material!=null){
@@ -42,9 +43,10 @@ export function resolveBuildingMaterials(building,{defaults=BUILDING_MATERIAL_DE
         if(spec.material&&spec.material!==selected)conflicts.push({role,field:'material',selected,previous:spec.material,previousSource:spec.materialSource});
         spec.material=selected;spec.materialSource=selectedSource;
         // Explicit material estimates never displace an explicit colour claim.
+        const selectedDefault=defaults&&Object.hasOwn(defaults,selected)?defaults[selected]:null;
         if(role==='wall'&&colour==null){
-          spec.colour=defaults[selected]?.colour??null;spec.colourSource={state:'authored-default',source:defaults[selected]?'BUILDING_MATERIAL_DEFAULTS':'existing shared facade atlas',observedAt:null,interpretation:defaults[selected]?'material colour estimate':'authored pixels',materialBasis:selectedSource};
-          if(!defaults[selected])unresolvedInputs.push({role,value:override.material,source:selectedSource,reason:'unmapped explicit material; authored appearance retained'});
+          spec.colour=selectedDefault?.colour??null;spec.colourSource={state:'authored-default',source:selectedDefault?'BUILDING_MATERIAL_DEFAULTS':'existing shared facade atlas',observedAt:null,interpretation:selectedDefault?'material colour estimate':'authored pixels',materialBasis:selectedSource};
+          if(!selectedDefault)unresolvedInputs.push({role,value:override.material,source:selectedSource,reason:'unmapped explicit material; authored appearance retained'});
         }
       }
       if(override.colour!=null){
@@ -65,12 +67,15 @@ export function createBuildingMaterialPalette({pixels=facadeAtlasPixels({separat
   const rows=[],indices=new Map(),registrations=[],uniform={value:null};let capacity=0,disposed=false,references=pixels.references;
   const colour=value=>new THREE.Color(value),linear=rgb=>new THREE.Color().setRGB(...rgb.map(v=>v/255),THREE.SRGBColorSpace);
   function computeRow(input,family,profileIndex,sourceReferences){
-    const profile=BUILDING_ASSETS.profiles[family];if(!profile)throw new RangeError('Unknown palette building family');
+    const profile=typeof family==='string'&&Object.hasOwn(BUILDING_ASSETS.profiles,family)?BUILDING_ASSETS.profiles[family]:null;if(!profile)throw new RangeError('Unknown palette building family');
     const selectedIndex=profileIndex??profile.index;
     if(!Number.isInteger(selectedIndex)||selectedIndex<0)throw new RangeError('Invalid palette profile index');
     const row=[];
     for(let zone=0;zone<4;zone++)for(let r=0;r<4;r++){
-      const reference=sourceReferences[selectedIndex*3+Math.min(zone,2)]?.[r],role=zone===3&&r===3?'wall':FACADE_MATERIAL_ROLES[r],target=input.roles[role].colour;
+      const tileIdx=selectedIndex*3+Math.min(zone,2);
+      const tileRefs=Array.isArray(sourceReferences)&&tileIdx>=0&&tileIdx<sourceReferences.length?sourceReferences[tileIdx]:null;
+      const reference=Array.isArray(tileRefs)&&r>=0&&r<tileRefs.length?tileRefs[r]:null;
+      const role=zone===3&&r===3?'wall':FACADE_MATERIAL_ROLES[r],target=input.roles[role].colour;
       const factor=new THREE.Color(1,1,1);
       if(reference&&target){const value=colour(target),base=linear(reference);factor.setRGB(value.r/Math.max(base.r,1e-4),value.g/Math.max(base.g,1e-4),value.b/Math.max(base.b,1e-4));}
       row.push(factor.r,factor.g,factor.b,1);
@@ -79,7 +84,7 @@ export function createBuildingMaterialPalette({pixels=facadeAtlasPixels({separat
   }
   function register(input,family='unknown',profileIndex=null){
     if(disposed)throw new Error('Building material palette disposed');
-    const profile=BUILDING_ASSETS.profiles[family];if(!profile)throw new RangeError('Unknown palette building family');
+    const profile=typeof family==='string'&&Object.hasOwn(BUILDING_ASSETS.profiles,family)?BUILDING_ASSETS.profiles[family]:null;if(!profile)throw new RangeError('Unknown palette building family');
     const selectedIndex=profileIndex??profile.index,row=computeRow(input,family,selectedIndex,references);
     const key=JSON.stringify(row);if(indices.has(key))return indices.get(key);
     const index=rows.length;if(index>=65536)throw new RangeError('Building role palette exceeds Uint16 indices');

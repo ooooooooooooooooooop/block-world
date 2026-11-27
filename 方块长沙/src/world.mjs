@@ -412,7 +412,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const roadMat = colorMaterial(0xffffff,{map:surfaces.texture('asphalt')});
   const bridgeMat = colorMaterial(0x8b8170);
   const facadeMeta=surfaces.getFacadeMeta();
-  const cityBuildingKit=createBuildingKit({surfaces,createMaterial:materials.create,facadeReferences:facadeMeta.references,facadeRows:facadeMeta.rows,facadeVariants:facadeMeta.variantProfiles??facadeMeta.variants,facadeEmissive:facadeMeta.emissiveAtlas??null});
+  const cityBuildingKit=createBuildingKit({surfaces,createMaterial:materials.create,facadeReferences:facadeMeta.references,facadeRows:facadeMeta.rows,facadeVariants:facadeMeta.variantProfiles??facadeMeta.variants,facadeEmissive:facadeMeta.emissiveAtlas??null,enhancedFacades:true});
+  let facadeGlowCurrent=0,facadeGlowFrom=0,facadeGlowTarget=0,facadeGlowElapsed=0,facadeGlowDuration=0;
   const heritageKit=createHeritageKit({surfaces,createMaterial:materials.create});
   const cityWater = createCityWater({ material: colorMaterial(0x437f92), quality: qualityMode });
   const waterMat = cityWater.material;
@@ -1324,6 +1325,13 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     const fx = vx || Math.sin(player.yaw), fz = vz || -Math.cos(player.yaw);
     requestNeighborhood(fx, fz);
     const current = findEntry(player.x, player.z); if (current) current.lastUsed = performance.now();
+    if (facadeGlowDuration > 0 && facadeGlowCurrent !== facadeGlowTarget) {
+      facadeGlowElapsed += dt;
+      const t = Math.min(1, facadeGlowElapsed / facadeGlowDuration);
+      facadeGlowCurrent = facadeGlowFrom + (facadeGlowTarget - facadeGlowFrom) * (t * t * (3 - 2 * t));
+      if (t >= 1) { facadeGlowCurrent = facadeGlowTarget; facadeGlowDuration = 0; }
+      cityBuildingKit?.setNightGlow?.(facadeGlowCurrent);
+    }
     rebaseIfNeeded(); updateNpcs(dt); updateCamera(dt); cityWater.advance(dt); cityClouds.update(dt,player.x,player.z,renderOriginX,renderOriginZ); evictChunks(); notifyState();
     if (performance.now() - lastNpcRefresh > 1200) {
       lastNpcRefresh = performance.now();
@@ -1397,6 +1405,18 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if (!['day', 'sunset', 'night'].includes(mode)) return;
     timeMode = mode;
     lighting.setTime(mode);cityWater.setTime(mode);cityClouds.setTime(mode);streetscapeKit.setTime(mode);wuyiKit.setTime(mode);environmentKit.setTime(mode);streetLighting.setTime(mode);cityBuildingKit?.setTime?.(mode);
+    const nextGlow = mode === 'night' ? 1.0 : mode === 'sunset' ? 0.35 : 0.0;
+    if (mode === 'day') {
+      facadeGlowCurrent = facadeGlowFrom = facadeGlowTarget = 0.0;
+      facadeGlowElapsed = facadeGlowDuration = 0.0;
+      cityBuildingKit?.setNightGlow?.(0.0);
+    } else {
+      facadeGlowFrom = facadeGlowCurrent;
+      facadeGlowTarget = nextGlow;
+      facadeGlowElapsed = 0.0;
+      facadeGlowDuration = 1.2;
+      cityBuildingKit?.setNightGlow?.(facadeGlowCurrent);
+    }
     shadowDirty = true;
     notifyState(true);
   }
