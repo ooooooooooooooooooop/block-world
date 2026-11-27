@@ -438,6 +438,69 @@
         "https://www.openstreetmap.org/way/1299836268",
         "https://www.openstreetmap.org/way/1299836269"
       ]
+    },
+    {
+      "id": "r179-linkeda-417634849",
+      "host": 417634849,
+      "members": [],
+      "memberKind": "single-bridge",
+      "approachWays": [
+        307005412,
+        417634850
+      ],
+      "clearanceLowerWays": [
+        1346840188
+      ],
+      "isolatedClearanceRepair": true,
+      "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+      "evidence": [
+        "https://www.openstreetmap.org/way/417634849",
+        "https://www.openstreetmap.org/way/307005412",
+        "https://www.openstreetmap.org/way/417634850",
+        "https://www.openstreetmap.org/way/1346840188"
+      ]
+    },
+    {
+      "id": "r179-service-1503336476",
+      "host": 1503336476,
+      "members": [],
+      "memberKind": "single-bridge",
+      "approachWays": [
+        1503528474,
+        1503336475
+      ],
+      "clearanceLowerWays": [
+        1503336477
+      ],
+      "isolatedClearanceRepair": true,
+      "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+      "evidence": [
+        "https://www.openstreetmap.org/way/1503336476",
+        "https://www.openstreetmap.org/way/1503528474",
+        "https://www.openstreetmap.org/way/1503336475",
+        "https://www.openstreetmap.org/way/1503336477"
+      ]
+    },
+    {
+      "id": "r179-north-footbridge-c-1042837370",
+      "host": 1042837370,
+      "members": [],
+      "memberKind": "single-footbridge",
+      "approachWays": [
+        1042837369,
+        1042837357
+      ],
+      "clearanceLowerWays": [
+        486907621
+      ],
+      "isolatedClearanceRepair": true,
+      "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+      "evidence": [
+        "https://www.openstreetmap.org/way/1042837370",
+        "https://www.openstreetmap.org/way/1042837369",
+        "https://www.openstreetmap.org/way/1042837357",
+        "https://www.openstreetmap.org/way/486907621"
+      ]
     }
   ],
   "defaultRoadWidth": 3.5,

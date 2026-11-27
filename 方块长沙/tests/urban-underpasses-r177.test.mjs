@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {ACTOR_BODY} from '../src/actor-motion.mjs';
 import {roadJointPatches} from '../src/road-sections.mjs';
 import {sampleTerrain} from '../src/world.mjs';
-import {greenwayUnderpassFixture,sweepUrbanUnderpasses,urbanR177Recovered} from './helpers/greenway-underpass.mjs';
+import {greenwayUnderpassFixture,sweepUrbanUnderpasses,urbanR177Recovered,urbanR179Recovered} from './helpers/greenway-underpass.mjs';
 
 const read=name=>JSON.parse(readFileSync(new URL(`../data/${name}`,import.meta.url)));
 const {constraints}=read('bridge-elevations.json');
@@ -267,7 +267,7 @@ test('R177 preserves the catalogue geometry and every one of the 16,088 R176 pas
     if(urbanR177Recovered.has(i)){
       assert.ok(byPair.has(pair),`unexpected recovery ${i}`);
       recovered.push(i);
-    }else if(row.passed)preserved.push(i);
+    }else if(row.passed&&!urbanR179Recovered.has(i))preserved.push(i);
   }
   assert.deepEqual(actual,byPair);
   assert.equal(recovered.length,145);

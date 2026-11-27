@@ -11,6 +11,12 @@ export const malanshanParkRecovered=new Set(Array.from({length:22},(_,i)=>15264+
 export const urbanR177Recovered=new Set([[1753,1776],[1817,1840],[4238,4247],[7856,7867],[9279,9288],[12288,12294],[12299,12303],[17906,17923],[17950,17967],[18400,18416]]
   .flatMap(([first,last])=>Array.from({length:last-first+1},(_,i)=>first+i)));
 
+export const urbanR179Recovered=new Set([
+  9307,9308,9309,9310,9311,9312,
+  15353,15354,15355,15356,
+  17996,17997,17998,17999,18000
+]);
+
 export function sweepUrbanUnderpasses(t,raw,uppers,lowers,constraints){
   const upperIds=new Set(uppers.map(String));
   const entry=greenwayUnderpassFixture(t,raw,new Set([...upperIds,...lowers.map(String)]));

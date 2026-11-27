@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {ACTOR_BODY} from '../src/actor-motion.mjs';
 import {roadJointPatches} from '../src/road-sections.mjs';
 import {sampleTerrain,segmentHitsFurniture} from '../src/world.mjs';
-import {urbanR177Recovered,greenwayUnderpassFixture,malanshanParkRecovered} from './helpers/greenway-underpass.mjs';
+import {urbanR179Recovered,urbanR177Recovered,greenwayUnderpassFixture,malanshanParkRecovered} from './helpers/greenway-underpass.mjs';
 
 const read=name=>JSON.parse(readFileSync(new URL(`../data/${name}`,import.meta.url)));
 const {constraints}=read('bridge-elevations.json');
@@ -29,7 +29,7 @@ test('R176 recovers exactly 22 Malanshan samples and preserves all 16066 R175 pa
     if(sampleCounts.has(pair)){
       sampleCounts.set(pair,sampleCounts.get(pair)+1);
       assert.ok(row.passed&&row.adoptedDeckY>=row.requiredDeckY-1e-6,`sample ${i}`);
-    }else if(row.passed&&!urbanR177Recovered.has(i))preserved.push(i);
+    }else if(row.passed&&!urbanR179Recovered.has(i)&&!urbanR177Recovered.has(i))preserved.push(i);
   }
   for(const c of crossings)assert.equal(sampleCounts.get(`${c.deck}/${c.lower}`),c.samples);
   assert.equal(preserved.length,16066);

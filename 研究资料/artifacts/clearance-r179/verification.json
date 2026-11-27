@@ -1,0 +1,3472 @@
+{
+  "baselineCatalogueSha256": "8f7f7706d021495b784884c2b4e194c67e5d82b21519605fb3c0a7f0cbfdfdf7",
+  "candidateCatalogueSha256": "c93b2fb82f635b18d9530b2bb0e9ee34d276e4573c4a448caccfe41ccbb68b70",
+  "before": {
+    "total": 18679,
+    "passed": 16233,
+    "failed": 2446,
+    "pairs": 458
+  },
+  "after": {
+    "total": 18679,
+    "passed": 16248,
+    "failed": 2431,
+    "pairs": 455
+  },
+  "delta": {
+    "preserved": 16233,
+    "recovered": 15,
+    "regressed": 0
+  },
+  "sampleIdentitySha256": "93a990b6fe8963e09a7598262650542e161fa98995e8ef9da8b1428716469c6e",
+  "r178PassingIndexSha256": "41f29db16daced38475e44109a176e49ed9554ed311fde14dcf07ccfb62d44b3",
+  "recoveredIndices": [
+    9307,
+    9308,
+    9309,
+    9310,
+    9311,
+    9312,
+    15353,
+    15354,
+    15355,
+    15356,
+    17996,
+    17997,
+    17998,
+    17999,
+    18000
+  ],
+  "actorBody": {
+    "radius": 0.5,
+    "height": 1.96,
+    "gap": 0.05
+  },
+  "adoptedSweepSummary": {
+    "baseline": {
+      "total": 154,
+      "blocked": 88
+    },
+    "staged": {
+      "total": 154,
+      "blocked": 0
+    }
+  },
+  "groups": [
+    {
+      "id": "linkeda",
+      "name": "林科大桥",
+      "host": 417634849,
+      "lowers": [
+        1346840188
+      ],
+      "tiles": [
+        "-2_7",
+        "-1_7"
+      ],
+      "binding": {
+        "id": "r179-linkeda-417634849",
+        "host": 417634849,
+        "members": [],
+        "memberKind": "single-bridge",
+        "approachWays": [
+          307005412,
+          417634850
+        ],
+        "clearanceLowerWays": [
+          1346840188
+        ],
+        "isolatedClearanceRepair": true,
+        "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+        "evidence": [
+          "https://www.openstreetmap.org/way/417634849",
+          "https://www.openstreetmap.org/way/307005412",
+          "https://www.openstreetmap.org/way/417634850",
+          "https://www.openstreetmap.org/way/1346840188"
+        ]
+      },
+      "targetIndices": [
+        9307,
+        9308,
+        9309,
+        9310,
+        9311,
+        9312
+      ],
+      "failedIndices": [
+        9307,
+        9308,
+        9309,
+        9310,
+        9311,
+        9312
+      ],
+      "maximumDeficit": 4.931360292154807,
+      "sampleTiles": {
+        "-1_7": [
+          9307,
+          9308,
+          9309,
+          9310,
+          9311,
+          9312
+        ]
+      },
+      "ribbons": {
+        "307005412": {
+          "tiles": [
+            "-1_6",
+            "-1_7"
+          ],
+          "sourceLength": 1047.189764802209,
+          "continuousThrough": 1047.19,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "417634849": {
+          "tiles": [
+            "-1_7",
+            "-2_7"
+          ],
+          "sourceLength": 269.25370800318876,
+          "continuousThrough": 269.254,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "417634850": {
+          "tiles": [
+            "-2_7"
+          ],
+          "sourceLength": 667.6821111554127,
+          "continuousThrough": 667.682,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1346840188": {
+          "tiles": [
+            "-1_7",
+            "-2_7"
+          ],
+          "sourceLength": 213.47833250964246,
+          "continuousThrough": 213.478,
+          "missingNativeNodes": [],
+          "complete": true
+        }
+      },
+      "joins": [
+        {
+          "approach": 307005412,
+          "node": 4181506227,
+          "tiles": [
+            "-1_7"
+          ]
+        },
+        {
+          "approach": 417634850,
+          "node": 3120462978,
+          "tiles": [
+            "-2_7"
+          ]
+        }
+      ],
+      "frozenAnchors": [
+        [
+          1098478805,
+          -1801.6872385496104,
+          88.98934159210903,
+          7276.328062781591
+        ],
+        [
+          3120462994,
+          -1617.6202096257682,
+          93.77949936318552,
+          7329.634984245512
+        ],
+        [
+          3120463003,
+          -845.4755357193504,
+          91.36510901469515,
+          7225.211684398192
+        ],
+        [
+          5469345612,
+          -643.7299187019471,
+          94.8138878657502,
+          7090.165259454602
+        ],
+        [
+          5469345614,
+          -768.7735905886676,
+          91.68275947368824,
+          6905.103287422149
+        ],
+        [
+          5469345617,
+          -934.760245324679,
+          93.3457691196428,
+          7103.508669082912
+        ],
+        [
+          5874655967,
+          -1778.6188370122957,
+          90.482250571486,
+          7276.139031145356
+        ],
+        [
+          11071870643,
+          -1784.2928406192698,
+          90.10325661348666,
+          7276.216867701639
+        ],
+        [
+          12458525381,
+          -877.4616285915077,
+          91.92628849438545,
+          7192.44249425362
+        ],
+        [
+          12458529901,
+          -1617.6398089476095,
+          93.6995020080615,
+          7326.566000031152
+        ],
+        [
+          12458529903,
+          -1711.58915709691,
+          93.18908406331566,
+          7275.182753455233
+        ],
+        [
+          12458529956,
+          -1439.6485697236185,
+          97.20766141446346,
+          7326.121219710156
+        ],
+        [
+          12458529977,
+          -1279.4927131679208,
+          99.05415106657401,
+          7322.963279431752
+        ],
+        [
+          12458529978,
+          -1353.627147166608,
+          101.70752682007391,
+          7324.431054490607
+        ],
+        [
+          12458530028,
+          -1555.5981563830999,
+          95.45712674102097,
+          7328.411838363267
+        ],
+        [
+          12458530052,
+          -1730.3751068626807,
+          92.50355787430108,
+          7275.760967872489
+        ],
+        [
+          12458530056,
+          -1627.9392524548728,
+          94.43802225870944,
+          7274.004085604811
+        ],
+        [
+          12458530061,
+          -1548.1014158671453,
+          95.91590246546028,
+          7328.267284758854
+        ],
+        [
+          12458530082,
+          -1458.5717147408868,
+          95.60948204949574,
+          7326.499282983022
+        ],
+        [
+          12458530109,
+          -1490.5284086295856,
+          95.47265106986617,
+          7327.133094940254
+        ],
+        [
+          12458530139,
+          -850.2577701929793,
+          96.38566346243117,
+          6953.095084050816
+        ],
+        [
+          12458530251,
+          -1218.2938314328487,
+          98.35109163280855,
+          7321.762372565024
+        ],
+        [
+          13866501464,
+          -646.8266115167008,
+          92.75560982242617,
+          7057.440547341853
+        ],
+        [
+          14089426825,
+          -1198.6063128721162,
+          98.13270270390625,
+          7321.373189784398
+        ]
+      ],
+      "missingGraphAnchors": [],
+      "localPreflight": {
+        "attachedSamples": 24,
+        "targetSamples": 6,
+        "recoveredIndices": [
+          9307,
+          9308,
+          9309,
+          9310,
+          9311,
+          9312
+        ],
+        "regressed": [],
+        "offTargetRecovered": [],
+        "evidence": {
+          "sourceKey": "way/417634849",
+          "parentSourceKey": "way/417634849",
+          "vehicleSourceKeys": [
+            "way/417634849"
+          ],
+          "nativeJoin": null,
+          "nativeTerminal": null,
+          "lateralTies": 0,
+          "maximumRaise": 4.931360292154807,
+          "maximumLowering": 0,
+          "solverStatus": 0,
+          "estimated": true,
+          "sourceBinding": {
+            "id": "r179-linkeda-417634849",
+            "memberKind": "single-bridge",
+            "verticalOffsetMetres": 0,
+            "verticalOffsetRole": null,
+            "evidence": [
+              "https://www.openstreetmap.org/way/417634849",
+              "https://www.openstreetmap.org/way/307005412",
+              "https://www.openstreetmap.org/way/417634850",
+              "https://www.openstreetmap.org/way/1346840188"
+            ],
+            "estimated": true,
+            "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+          },
+          "approachWays": [
+            "way/307005412",
+            "way/417634850"
+          ],
+          "clearanceRepairSamples": 6,
+          "isolatedClearanceRepair": true,
+          "editableWays": [
+            "way/307005412",
+            "way/417634849",
+            "way/417634850"
+          ],
+          "recoveredTargetSamples": 6,
+          "preservedAffectedSamples": 18
+        }
+      },
+      "baseline": {
+        "sweeps": [
+          {
+            "tile": "-1_7",
+            "lower": 1346840188,
+            "total": 44,
+            "blocked": 44
+          }
+        ],
+        "joins": [
+          {
+            "tile": "-1_7",
+            "approach": 307005412,
+            "node": 4181506227,
+            "point": [
+              -929.44,
+              87.92,
+              7251.63
+            ],
+            "coincident": true,
+            "patch": false
+          },
+          {
+            "tile": "-2_7",
+            "approach": 417634850,
+            "node": 3120462978,
+            "point": [
+              -1189.55,
+              98.02,
+              7321.2
+            ],
+            "coincident": true,
+            "patch": false
+          }
+        ],
+        "anchorsUnchanged": true
+      },
+      "decision": "adopted",
+      "reason": "基线扫掠受阻，隔离求解恢复全部目标且原通过项零退化",
+      "staged": {
+        "sweeps": [
+          {
+            "tile": "-1_7",
+            "lower": 1346840188,
+            "total": 44,
+            "blocked": 0
+          }
+        ],
+        "joins": [
+          {
+            "tile": "-1_7",
+            "approach": 307005412,
+            "node": 4181506227,
+            "point": [
+              -929.44,
+              92.85,
+              7251.63
+            ],
+            "coincident": true,
+            "patch": true
+          },
+          {
+            "tile": "-2_7",
+            "approach": 417634850,
+            "node": 3120462978,
+            "point": [
+              -1189.55,
+              98.02,
+              7321.2
+            ],
+            "coincident": true,
+            "patch": true
+          }
+        ],
+        "anchorsUnchanged": true
+      },
+      "productionFit": {
+        "sourceKey": "way/417634849",
+        "parentSourceKey": "way/417634849",
+        "vehicleSourceKeys": [
+          "way/417634849"
+        ],
+        "nativeJoin": null,
+        "nativeTerminal": null,
+        "lateralTies": 0,
+        "maximumRaise": 4.931360292154807,
+        "maximumLowering": -0.0,
+        "solverStatus": 0,
+        "estimated": true,
+        "sourceBinding": {
+          "id": "r179-linkeda-417634849",
+          "memberKind": "single-bridge",
+          "verticalOffsetMetres": 0,
+          "verticalOffsetRole": null,
+          "evidence": [
+            "https://www.openstreetmap.org/way/417634849",
+            "https://www.openstreetmap.org/way/307005412",
+            "https://www.openstreetmap.org/way/417634850",
+            "https://www.openstreetmap.org/way/1346840188"
+          ],
+          "estimated": true,
+          "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+        },
+        "approachWays": [
+          "way/307005412",
+          "way/417634850"
+        ],
+        "clearanceRepairSamples": 6,
+        "isolatedClearanceRepair": true,
+        "editableWays": [
+          "way/307005412",
+          "way/417634849",
+          "way/417634850"
+        ],
+        "recoveredTargetSamples": 6,
+        "preservedAffectedSamples": 18
+      },
+      "stagedRibbons": {
+        "307005412": {
+          "tiles": [
+            "-1_6",
+            "-1_7"
+          ],
+          "continuousThrough": 1047.19,
+          "complete": true
+        },
+        "417634849": {
+          "tiles": [
+            "-1_7",
+            "-2_7"
+          ],
+          "continuousThrough": 269.254,
+          "complete": true
+        },
+        "417634850": {
+          "tiles": [
+            "-2_7"
+          ],
+          "continuousThrough": 667.682,
+          "complete": true
+        },
+        "1346840188": {
+          "tiles": [
+            "-1_7",
+            "-2_7"
+          ],
+          "continuousThrough": 213.478,
+          "complete": true
+        }
+      }
+    },
+    {
+      "id": "service",
+      "name": "无名支路",
+      "host": 1503336476,
+      "lowers": [
+        1503336477
+      ],
+      "tiles": [
+        "-2_5"
+      ],
+      "binding": {
+        "id": "r179-service-1503336476",
+        "host": 1503336476,
+        "members": [],
+        "memberKind": "single-bridge",
+        "approachWays": [
+          1503528474,
+          1503336475
+        ],
+        "clearanceLowerWays": [
+          1503336477
+        ],
+        "isolatedClearanceRepair": true,
+        "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+        "evidence": [
+          "https://www.openstreetmap.org/way/1503336476",
+          "https://www.openstreetmap.org/way/1503528474",
+          "https://www.openstreetmap.org/way/1503336475",
+          "https://www.openstreetmap.org/way/1503336477"
+        ]
+      },
+      "targetIndices": [
+        17996,
+        17997,
+        17998,
+        17999,
+        18000
+      ],
+      "failedIndices": [
+        17996,
+        17997,
+        17998,
+        17999,
+        18000
+      ],
+      "maximumDeficit": 4.054991530260921,
+      "sampleTiles": {
+        "-2_5": [
+          17996,
+          17997,
+          17998,
+          17999,
+          18000
+        ]
+      },
+      "ribbons": {
+        "1503336475": {
+          "tiles": [
+            "-2_5"
+          ],
+          "sourceLength": 165.86548507927046,
+          "continuousThrough": 165.865,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1503336476": {
+          "tiles": [
+            "-2_5"
+          ],
+          "sourceLength": 39.00703581129603,
+          "continuousThrough": 39.007,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1503336477": {
+          "tiles": [
+            "-2_5"
+          ],
+          "sourceLength": 131.21655895684827,
+          "continuousThrough": 131.217,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1503528474": {
+          "tiles": [
+            "-2_5"
+          ],
+          "sourceLength": 42.177599049882254,
+          "continuousThrough": 42.178,
+          "missingNativeNodes": [],
+          "complete": true
+        }
+      },
+      "joins": [
+        {
+          "approach": 1503528474,
+          "node": 13758443321,
+          "tiles": [
+            "-2_5"
+          ]
+        },
+        {
+          "approach": 1503336475,
+          "node": 13758443322,
+          "tiles": [
+            "-2_5"
+          ]
+        }
+      ],
+      "frozenAnchors": [
+        [
+          13758443308,
+          -1498.4269352398103,
+          59.44440964503431,
+          6007.514360760929
+        ],
+        [
+          13758443318,
+          -1507.9228065613188,
+          58.38527483381085,
+          6010.527747435313
+        ],
+        [
+          13758443329,
+          -1493.6153017841152,
+          58.50028080914808,
+          6050.769246971992
+        ],
+        [
+          13760192900,
+          -1341.0639820124113,
+          63.41977118227839,
+          5968.951906936041
+        ]
+      ],
+      "missingGraphAnchors": [],
+      "localPreflight": {
+        "attachedSamples": 5,
+        "targetSamples": 5,
+        "recoveredIndices": [
+          17996,
+          17997,
+          17998,
+          17999,
+          18000
+        ],
+        "regressed": [],
+        "offTargetRecovered": [],
+        "evidence": {
+          "sourceKey": "way/1503336476",
+          "parentSourceKey": "way/1503336476",
+          "vehicleSourceKeys": [
+            "way/1503336476"
+          ],
+          "nativeJoin": null,
+          "nativeTerminal": null,
+          "lateralTies": 0,
+          "maximumRaise": 4.054991530260921,
+          "maximumLowering": 0,
+          "solverStatus": 0,
+          "estimated": true,
+          "sourceBinding": {
+            "id": "r179-service-1503336476",
+            "memberKind": "single-bridge",
+            "verticalOffsetMetres": 0,
+            "verticalOffsetRole": null,
+            "evidence": [
+              "https://www.openstreetmap.org/way/1503336476",
+              "https://www.openstreetmap.org/way/1503528474",
+              "https://www.openstreetmap.org/way/1503336475",
+              "https://www.openstreetmap.org/way/1503336477"
+            ],
+            "estimated": true,
+            "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+          },
+          "approachWays": [
+            "way/1503528474",
+            "way/1503336475"
+          ],
+          "clearanceRepairSamples": 5,
+          "isolatedClearanceRepair": true,
+          "editableWays": [
+            "way/1503336475",
+            "way/1503336476",
+            "way/1503528474"
+          ],
+          "recoveredTargetSamples": 5,
+          "preservedAffectedSamples": 0
+        }
+      },
+      "baseline": {
+        "sweeps": [
+          {
+            "tile": "-2_5",
+            "lower": 1503336477,
+            "total": 66,
+            "blocked": 22
+          }
+        ],
+        "joins": [
+          {
+            "tile": "-2_5",
+            "approach": 1503528474,
+            "node": 13758443321,
+            "point": [
+              -1380.46,
+              63.97,
+              5984.02
+            ],
+            "coincident": true,
+            "patch": false
+          },
+          {
+            "tile": "-2_5",
+            "approach": 1503336475,
+            "node": 13758443322,
+            "point": [
+              -1419.44,
+              64.03,
+              5982.65
+            ],
+            "coincident": true,
+            "patch": false
+          }
+        ],
+        "anchorsUnchanged": true
+      },
+      "decision": "adopted",
+      "reason": "基线扫掠受阻，隔离求解恢复全部目标且原通过项零退化",
+      "staged": {
+        "sweeps": [
+          {
+            "tile": "-2_5",
+            "lower": 1503336477,
+            "total": 66,
+            "blocked": 0
+          }
+        ],
+        "joins": [
+          {
+            "tile": "-2_5",
+            "approach": 1503528474,
+            "node": 13758443321,
+            "point": [
+              -1380.46,
+              67.75,
+              5984.02
+            ],
+            "coincident": true,
+            "patch": true
+          },
+          {
+            "tile": "-2_5",
+            "approach": 1503336475,
+            "node": 13758443322,
+            "point": [
+              -1419.44,
+              67.53,
+              5982.65
+            ],
+            "coincident": true,
+            "patch": true
+          }
+        ],
+        "anchorsUnchanged": true
+      },
+      "productionFit": {
+        "sourceKey": "way/1503336476",
+        "parentSourceKey": "way/1503336476",
+        "vehicleSourceKeys": [
+          "way/1503336476"
+        ],
+        "nativeJoin": null,
+        "nativeTerminal": null,
+        "lateralTies": 0,
+        "maximumRaise": 4.054991530260921,
+        "maximumLowering": -0.0,
+        "solverStatus": 0,
+        "estimated": true,
+        "sourceBinding": {
+          "id": "r179-service-1503336476",
+          "memberKind": "single-bridge",
+          "verticalOffsetMetres": 0,
+          "verticalOffsetRole": null,
+          "evidence": [
+            "https://www.openstreetmap.org/way/1503336476",
+            "https://www.openstreetmap.org/way/1503528474",
+            "https://www.openstreetmap.org/way/1503336475",
+            "https://www.openstreetmap.org/way/1503336477"
+          ],
+          "estimated": true,
+          "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+        },
+        "approachWays": [
+          "way/1503528474",
+          "way/1503336475"
+        ],
+        "clearanceRepairSamples": 5,
+        "isolatedClearanceRepair": true,
+        "editableWays": [
+          "way/1503336475",
+          "way/1503336476",
+          "way/1503528474"
+        ],
+        "recoveredTargetSamples": 5,
+        "preservedAffectedSamples": 0
+      },
+      "stagedRibbons": {
+        "1503336475": {
+          "tiles": [
+            "-2_5"
+          ],
+          "continuousThrough": 165.865,
+          "complete": true
+        },
+        "1503336476": {
+          "tiles": [
+            "-2_5"
+          ],
+          "continuousThrough": 39.007,
+          "complete": true
+        },
+        "1503336477": {
+          "tiles": [
+            "-2_5"
+          ],
+          "continuousThrough": 131.217,
+          "complete": true
+        },
+        "1503528474": {
+          "tiles": [
+            "-2_5"
+          ],
+          "continuousThrough": 42.178,
+          "complete": true
+        }
+      }
+    },
+    {
+      "id": "changtang-north",
+      "name": "长塘路北／东幅",
+      "host": 1301503576,
+      "lowers": [
+        1516150951
+      ],
+      "tiles": [
+        "2_7"
+      ],
+      "binding": {
+        "id": "r179-changtang-north-1301503576",
+        "host": 1301503576,
+        "members": [],
+        "memberKind": "single-bridge",
+        "approachWays": [
+          1301503577,
+          902241705
+        ],
+        "clearanceLowerWays": [
+          1516150951
+        ],
+        "isolatedClearanceRepair": true,
+        "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+        "evidence": [
+          "https://www.openstreetmap.org/way/1301503576",
+          "https://www.openstreetmap.org/way/1301503577",
+          "https://www.openstreetmap.org/way/902241705",
+          "https://www.openstreetmap.org/way/1516150951"
+        ]
+      },
+      "targetIndices": [
+        16545,
+        16546,
+        16547,
+        16548,
+        16549
+      ],
+      "failedIndices": [
+        16545,
+        16546,
+        16547,
+        16548,
+        16549
+      ],
+      "maximumDeficit": 0.4237134225433863,
+      "sampleTiles": {
+        "2_7": [
+          16545,
+          16546,
+          16547,
+          16548,
+          16549
+        ]
+      },
+      "ribbons": {
+        "902241705": {
+          "tiles": [
+            "2_7"
+          ],
+          "sourceLength": 183.13695173578253,
+          "continuousThrough": 183.137,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1301503576": {
+          "tiles": [
+            "2_7"
+          ],
+          "sourceLength": 108.55109390738312,
+          "continuousThrough": 108.551,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1301503577": {
+          "tiles": [
+            "2_7",
+            "3_7"
+          ],
+          "sourceLength": 357.35287713552805,
+          "continuousThrough": 357.353,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1516150951": {
+          "tiles": [
+            "2_7"
+          ],
+          "sourceLength": 22.11968967715436,
+          "continuousThrough": 22.12,
+          "missingNativeNodes": [],
+          "complete": true
+        }
+      },
+      "joins": [
+        {
+          "approach": 1301503577,
+          "node": 12055110277,
+          "tiles": [
+            "2_7"
+          ]
+        },
+        {
+          "approach": 902241705,
+          "node": 12055110276,
+          "tiles": [
+            "2_7"
+          ]
+        }
+      ],
+      "frozenAnchors": [
+        [
+          12055110268,
+          2461.664994868791,
+          48.89922314810643,
+          7721.76443468941
+        ],
+        [
+          12055110308,
+          2843.783168685382,
+          41.95421949013959,
+          7754.022127464858
+        ],
+        [
+          12055110309,
+          2850.7311281981297,
+          42.244079676062036,
+          7754.022127464858
+        ],
+        [
+          12055110310,
+          3053.123522829341,
+          43.76158243667526,
+          7751.008740790473
+        ],
+        [
+          12055110311,
+          3089.7448552620112,
+          43.92096102411467,
+          7749.240739015036
+        ],
+        [
+          12987356121,
+          2750.5785947577046,
+          44.92957705390715,
+          7755.056241711262
+        ],
+        [
+          12987356323,
+          2605.9845995617493,
+          42.50235359141605,
+          7755.712292684406
+        ]
+      ],
+      "missingGraphAnchors": [],
+      "localPreflight": {
+        "attachedSamples": 24,
+        "targetSamples": 5,
+        "recoveredIndices": [
+          16545,
+          16546,
+          16547,
+          16548,
+          16549
+        ],
+        "regressed": [],
+        "offTargetRecovered": [],
+        "evidence": {
+          "sourceKey": "way/1301503576",
+          "parentSourceKey": "way/1301503576",
+          "vehicleSourceKeys": [
+            "way/1301503576"
+          ],
+          "nativeJoin": null,
+          "nativeTerminal": null,
+          "lateralTies": 0,
+          "maximumRaise": 0.4237134225433863,
+          "maximumLowering": 0,
+          "solverStatus": 0,
+          "estimated": true,
+          "sourceBinding": {
+            "id": "r179-changtang-north-1301503576",
+            "memberKind": "single-bridge",
+            "verticalOffsetMetres": 0,
+            "verticalOffsetRole": null,
+            "evidence": [
+              "https://www.openstreetmap.org/way/1301503576",
+              "https://www.openstreetmap.org/way/1301503577",
+              "https://www.openstreetmap.org/way/902241705",
+              "https://www.openstreetmap.org/way/1516150951"
+            ],
+            "estimated": true,
+            "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+          },
+          "approachWays": [
+            "way/1301503577",
+            "way/902241705"
+          ],
+          "clearanceRepairSamples": 5,
+          "isolatedClearanceRepair": true,
+          "editableWays": [
+            "way/902241705",
+            "way/1301503576",
+            "way/1301503577"
+          ],
+          "recoveredTargetSamples": 5,
+          "preservedAffectedSamples": 19
+        }
+      },
+      "baseline": {
+        "sweeps": [
+          {
+            "tile": "2_7",
+            "lower": 1516150951,
+            "total": 44,
+            "blocked": 0
+          }
+        ],
+        "joins": [
+          {
+            "tile": "2_7",
+            "approach": 1301503577,
+            "node": 12055110277,
+            "point": [
+              2732.48,
+              45.05,
+              7755.3
+            ],
+            "coincident": true,
+            "patch": false
+          },
+          {
+            "tile": "2_7",
+            "approach": 902241705,
+            "node": 12055110276,
+            "point": [
+              2623.93,
+              42.47,
+              7755.53
+            ],
+            "coincident": true,
+            "patch": false
+          }
+        ],
+        "anchorsUnchanged": true
+      },
+      "decision": "skipped",
+      "reason": "基线双向人物扫掠畅通",
+      "staged": {
+        "sweeps": [
+          {
+            "tile": "2_7",
+            "lower": 1516150951,
+            "total": 44,
+            "blocked": 0
+          }
+        ],
+        "joins": [
+          {
+            "tile": "2_7",
+            "approach": 1301503577,
+            "node": 12055110277,
+            "point": [
+              2732.48,
+              45.05,
+              7755.3
+            ],
+            "coincident": true,
+            "patch": false
+          },
+          {
+            "tile": "2_7",
+            "approach": 902241705,
+            "node": 12055110276,
+            "point": [
+              2623.93,
+              42.47,
+              7755.53
+            ],
+            "coincident": true,
+            "patch": false
+          }
+        ],
+        "anchorsUnchanged": true
+      },
+      "stagedRibbons": {
+        "902241705": {
+          "tiles": [
+            "2_7"
+          ],
+          "continuousThrough": 183.137,
+          "complete": true
+        },
+        "1301503576": {
+          "tiles": [
+            "2_7"
+          ],
+          "continuousThrough": 108.551,
+          "complete": true
+        },
+        "1301503577": {
+          "tiles": [
+            "2_7",
+            "3_7"
+          ],
+          "continuousThrough": 357.353,
+          "complete": true
+        },
+        "1516150951": {
+          "tiles": [
+            "2_7"
+          ],
+          "continuousThrough": 22.12,
+          "complete": true
+        }
+      }
+    },
+    {
+      "id": "changtang-south",
+      "name": "长塘路南／西幅",
+      "host": 902241706,
+      "lowers": [
+        1413216823,
+        1516150951
+      ],
+      "tiles": [
+        "2_7"
+      ],
+      "binding": {
+        "id": "r179-changtang-south-902241706",
+        "host": 902241706,
+        "members": [],
+        "memberKind": "single-bridge",
+        "approachWays": [
+          1301503575,
+          1550060825
+        ],
+        "clearanceLowerWays": [
+          1413216823,
+          1516150951
+        ],
+        "isolatedClearanceRepair": true,
+        "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+        "evidence": [
+          "https://www.openstreetmap.org/way/902241706",
+          "https://www.openstreetmap.org/way/1301503575",
+          "https://www.openstreetmap.org/way/1550060825",
+          "https://www.openstreetmap.org/way/1413216823",
+          "https://www.openstreetmap.org/way/1516150951"
+        ]
+      },
+      "targetIndices": [
+        13166,
+        13167,
+        13168,
+        13169,
+        13170,
+        13171,
+        13172,
+        13173,
+        13174,
+        13175
+      ],
+      "failedIndices": [
+        13166,
+        13167,
+        13174,
+        13175
+      ],
+      "maximumDeficit": 0.19184153688030392,
+      "sampleTiles": {
+        "2_7": [
+          13166,
+          13167,
+          13168,
+          13169,
+          13170,
+          13171,
+          13172,
+          13173,
+          13174,
+          13175
+        ]
+      },
+      "ribbons": {
+        "902241706": {
+          "tiles": [
+            "2_7"
+          ],
+          "sourceLength": 108.7778922116702,
+          "continuousThrough": 108.778,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1301503575": {
+          "tiles": [
+            "2_7"
+          ],
+          "sourceLength": 179.39067752157044,
+          "continuousThrough": 179.391,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1413216823": {
+          "tiles": [
+            "2_7"
+          ],
+          "sourceLength": 22.41204972084487,
+          "continuousThrough": 22.412,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1516150951": {
+          "tiles": [
+            "2_7"
+          ],
+          "sourceLength": 22.11968967715436,
+          "continuousThrough": 22.12,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1550060825": {
+          "tiles": [
+            "2_7"
+          ],
+          "sourceLength": 322.05166201010195,
+          "continuousThrough": 322.052,
+          "missingNativeNodes": [],
+          "complete": true
+        }
+      },
+      "joins": [
+        {
+          "approach": 1301503575,
+          "node": 8380482991,
+          "tiles": [
+            "2_7"
+          ]
+        },
+        {
+          "approach": 1550060825,
+          "node": 8380482990,
+          "tiles": [
+            "2_7"
+          ]
+        }
+      ],
+      "frozenAnchors": [
+        [
+          3932510239,
+          2455.265816362036,
+          47.92957640523284,
+          7790.1160505089465
+        ],
+        [
+          12055110289,
+          2843.342183950215,
+          42.069879989408754,
+          7760.571517690906
+        ],
+        [
+          12055110290,
+          2850.094150245939,
+          42.350880776019046,
+          7760.538159166841
+        ],
+        [
+          12055110291,
+          3054.5346739852193,
+          43.95613250456168,
+          7759.737554588889
+        ],
+        [
+          12987356120,
+          2749.5202313907953,
+          44.601546207907816,
+          7761.1942101399845
+        ],
+        [
+          12987356321,
+          2606.0237982054323,
+          42.45317975528003,
+          7762.183846354172
+        ]
+      ],
+      "missingGraphAnchors": [],
+      "localPreflight": {
+        "attachedSamples": 10,
+        "targetSamples": 10,
+        "recoveredIndices": [
+          13166,
+          13167,
+          13174,
+          13175
+        ],
+        "regressed": [],
+        "offTargetRecovered": [],
+        "evidence": {
+          "sourceKey": "way/902241706",
+          "parentSourceKey": "way/902241706",
+          "vehicleSourceKeys": [
+            "way/902241706"
+          ],
+          "nativeJoin": null,
+          "nativeTerminal": null,
+          "lateralTies": 0,
+          "maximumRaise": 0.19184153688030392,
+          "maximumLowering": 0,
+          "solverStatus": 0,
+          "estimated": true,
+          "sourceBinding": {
+            "id": "r179-changtang-south-902241706",
+            "memberKind": "single-bridge",
+            "verticalOffsetMetres": 0,
+            "verticalOffsetRole": null,
+            "evidence": [
+              "https://www.openstreetmap.org/way/902241706",
+              "https://www.openstreetmap.org/way/1301503575",
+              "https://www.openstreetmap.org/way/1550060825",
+              "https://www.openstreetmap.org/way/1413216823",
+              "https://www.openstreetmap.org/way/1516150951"
+            ],
+            "estimated": true,
+            "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+          },
+          "approachWays": [
+            "way/1301503575",
+            "way/1550060825"
+          ],
+          "clearanceRepairSamples": 10,
+          "isolatedClearanceRepair": true,
+          "editableWays": [
+            "way/902241706",
+            "way/1301503575",
+            "way/1550060825"
+          ],
+          "recoveredTargetSamples": 4,
+          "preservedAffectedSamples": 6
+        }
+      },
+      "baseline": {
+        "sweeps": [
+          {
+            "tile": "2_7",
+            "lower": 1413216823,
+            "total": 44,
+            "blocked": 0
+          },
+          {
+            "tile": "2_7",
+            "lower": 1516150951,
+            "total": 44,
+            "blocked": 0
+          }
+        ],
+        "joins": [
+          {
+            "tile": "2_7",
+            "approach": 1301503575,
+            "node": 8380482991,
+            "point": [
+              2623.74,
+              42.47,
+              7761.92
+            ],
+            "coincident": true,
+            "patch": false
+          },
+          {
+            "tile": "2_7",
+            "approach": 1550060825,
+            "node": 8380482990,
+            "point": [
+              2732.52,
+              44.62,
+              7761.32
+            ],
+            "coincident": true,
+            "patch": false
+          }
+        ],
+        "anchorsUnchanged": true
+      },
+      "decision": "skipped",
+      "reason": "基线双向人物扫掠畅通",
+      "staged": {
+        "sweeps": [
+          {
+            "tile": "2_7",
+            "lower": 1413216823,
+            "total": 44,
+            "blocked": 0
+          },
+          {
+            "tile": "2_7",
+            "lower": 1516150951,
+            "total": 44,
+            "blocked": 0
+          }
+        ],
+        "joins": [
+          {
+            "tile": "2_7",
+            "approach": 1301503575,
+            "node": 8380482991,
+            "point": [
+              2623.74,
+              42.47,
+              7761.92
+            ],
+            "coincident": true,
+            "patch": false
+          },
+          {
+            "tile": "2_7",
+            "approach": 1550060825,
+            "node": 8380482990,
+            "point": [
+              2732.52,
+              44.62,
+              7761.32
+            ],
+            "coincident": true,
+            "patch": false
+          }
+        ],
+        "anchorsUnchanged": true
+      },
+      "stagedRibbons": {
+        "902241706": {
+          "tiles": [
+            "2_7"
+          ],
+          "continuousThrough": 108.778,
+          "complete": true
+        },
+        "1301503575": {
+          "tiles": [
+            "2_7"
+          ],
+          "continuousThrough": 179.391,
+          "complete": true
+        },
+        "1413216823": {
+          "tiles": [
+            "2_7"
+          ],
+          "continuousThrough": 22.412,
+          "complete": true
+        },
+        "1516150951": {
+          "tiles": [
+            "2_7"
+          ],
+          "continuousThrough": 22.12,
+          "complete": true
+        },
+        "1550060825": {
+          "tiles": [
+            "2_7"
+          ],
+          "continuousThrough": 322.052,
+          "complete": true
+        }
+      }
+    },
+    {
+      "id": "chinese-knot",
+      "name": "梅溪湖中国结桥",
+      "host": 1088330229,
+      "lowers": [
+        1025765292,
+        1088330226
+      ],
+      "tiles": [
+        "-12_0"
+      ],
+      "binding": {
+        "id": "r179-chinese-knot-1088330229",
+        "host": 1088330229,
+        "members": [],
+        "memberKind": "single-footbridge",
+        "approachWays": [
+          1088330234,
+          1088330230
+        ],
+        "clearanceLowerWays": [
+          1025765292,
+          1088330226
+        ],
+        "isolatedClearanceRepair": true,
+        "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+        "evidence": [
+          "https://www.openstreetmap.org/way/1088330229",
+          "https://www.openstreetmap.org/way/1088330234",
+          "https://www.openstreetmap.org/way/1088330230",
+          "https://www.openstreetmap.org/way/1025765292",
+          "https://www.openstreetmap.org/way/1088330226"
+        ]
+      },
+      "targetIndices": [
+        15564,
+        15565,
+        15566,
+        15567,
+        15568,
+        15579,
+        15580,
+        15581,
+        15582,
+        15583
+      ],
+      "failedIndices": [
+        15568,
+        15581,
+        15582,
+        15583
+      ],
+      "maximumDeficit": 0.9129033391245329,
+      "sampleTiles": {
+        "-12_0": [
+          15564,
+          15565,
+          15566,
+          15567,
+          15568,
+          15579,
+          15580,
+          15581,
+          15582,
+          15583
+        ]
+      },
+      "ribbons": {
+        "1025765292": {
+          "tiles": [
+            "-10_-1",
+            "-11_-1",
+            "-11_0",
+            "-12_0",
+            "-12_1"
+          ],
+          "sourceLength": 2812.2015211800863,
+          "continuousThrough": 2812.202,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1088330226": {
+          "tiles": [
+            "-12_0"
+          ],
+          "sourceLength": 223.46937532796537,
+          "continuousThrough": 223.469,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1088330229": {
+          "tiles": [
+            "-12_0"
+          ],
+          "sourceLength": 187.23231010258445,
+          "continuousThrough": 187.232,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1088330230": {
+          "tiles": [
+            "-12_0"
+          ],
+          "sourceLength": 25.85212114811543,
+          "continuousThrough": 25.852,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1088330234": {
+          "tiles": [
+            "-12_0"
+          ],
+          "sourceLength": 92.84337599369246,
+          "continuousThrough": 92.843,
+          "missingNativeNodes": [],
+          "complete": true
+        }
+      },
+      "joins": [
+        {
+          "approach": 1088330234,
+          "node": 9971380760,
+          "tiles": [
+            "-12_0"
+          ]
+        },
+        {
+          "approach": 1088330230,
+          "node": 9971380761,
+          "tiles": [
+            "-12_0"
+          ]
+        }
+      ],
+      "frozenAnchors": [
+        [
+          9971380765,
+          -11695.75797700239,
+          47.44474306285334,
+          893.1411234516522
+        ],
+        [
+          9971380772,
+          -11735.691594788677,
+          56.54158740228937,
+          597.6957952712394
+        ]
+      ],
+      "missingGraphAnchors": [],
+      "localPreflight": {
+        "attachedSamples": 27,
+        "targetSamples": 10,
+        "recoveredIndices": [
+          15568,
+          15581,
+          15582,
+          15583
+        ],
+        "regressed": [],
+        "offTargetRecovered": [],
+        "evidence": {
+          "sourceKey": "way/1088330229",
+          "parentSourceKey": "way/1088330229",
+          "vehicleSourceKeys": [
+            "way/1088330229"
+          ],
+          "nativeJoin": null,
+          "nativeTerminal": null,
+          "lateralTies": 0,
+          "maximumRaise": 0.9129033391245329,
+          "maximumLowering": 0,
+          "solverStatus": 0,
+          "estimated": true,
+          "sourceBinding": {
+            "id": "r179-chinese-knot-1088330229",
+            "memberKind": "single-footbridge",
+            "verticalOffsetMetres": 0,
+            "verticalOffsetRole": null,
+            "evidence": [
+              "https://www.openstreetmap.org/way/1088330229",
+              "https://www.openstreetmap.org/way/1088330234",
+              "https://www.openstreetmap.org/way/1088330230",
+              "https://www.openstreetmap.org/way/1025765292",
+              "https://www.openstreetmap.org/way/1088330226"
+            ],
+            "estimated": true,
+            "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+          },
+          "approachWays": [
+            "way/1088330234",
+            "way/1088330230"
+          ],
+          "clearanceRepairSamples": 10,
+          "isolatedClearanceRepair": true,
+          "editableWays": [
+            "way/1088330229",
+            "way/1088330230",
+            "way/1088330234"
+          ],
+          "recoveredTargetSamples": 4,
+          "preservedAffectedSamples": 23
+        }
+      },
+      "baseline": {
+        "sweeps": [
+          {
+            "tile": "-12_0",
+            "lower": 1025765292,
+            "total": 44,
+            "blocked": 0
+          },
+          {
+            "tile": "-12_0",
+            "lower": 1088330226,
+            "total": 88,
+            "blocked": 0
+          }
+        ],
+        "joins": [
+          {
+            "tile": "-12_0",
+            "approach": 1088330234,
+            "node": 9971380760,
+            "point": [
+              -11750.16,
+              57.65,
+              688.56
+            ],
+            "coincident": true,
+            "patch": true
+          },
+          {
+            "tile": "-12_0",
+            "approach": 1088330230,
+            "node": 9971380761,
+            "point": [
+              -11697.63,
+              48.59,
+              868.28
+            ],
+            "coincident": true,
+            "patch": true
+          }
+        ],
+        "anchorsUnchanged": true
+      },
+      "decision": "skipped",
+      "reason": "基线双向人物扫掠畅通",
+      "staged": {
+        "sweeps": [
+          {
+            "tile": "-12_0",
+            "lower": 1025765292,
+            "total": 44,
+            "blocked": 0
+          },
+          {
+            "tile": "-12_0",
+            "lower": 1088330226,
+            "total": 88,
+            "blocked": 0
+          }
+        ],
+        "joins": [
+          {
+            "tile": "-12_0",
+            "approach": 1088330234,
+            "node": 9971380760,
+            "point": [
+              -11750.16,
+              57.65,
+              688.56
+            ],
+            "coincident": true,
+            "patch": true
+          },
+          {
+            "tile": "-12_0",
+            "approach": 1088330230,
+            "node": 9971380761,
+            "point": [
+              -11697.63,
+              48.59,
+              868.28
+            ],
+            "coincident": true,
+            "patch": true
+          }
+        ],
+        "anchorsUnchanged": true
+      },
+      "stagedRibbons": {
+        "1025765292": {
+          "tiles": [
+            "-10_-1",
+            "-11_-1",
+            "-11_0",
+            "-12_0",
+            "-12_1"
+          ],
+          "continuousThrough": 2812.202,
+          "complete": true
+        },
+        "1088330226": {
+          "tiles": [
+            "-12_0"
+          ],
+          "continuousThrough": 223.469,
+          "complete": true
+        },
+        "1088330229": {
+          "tiles": [
+            "-12_0"
+          ],
+          "continuousThrough": 187.232,
+          "complete": true
+        },
+        "1088330230": {
+          "tiles": [
+            "-12_0"
+          ],
+          "continuousThrough": 25.852,
+          "complete": true
+        },
+        "1088330234": {
+          "tiles": [
+            "-12_0"
+          ],
+          "continuousThrough": 92.843,
+          "complete": true
+        }
+      }
+    },
+    {
+      "id": "north-footbridge-a",
+      "name": "城北步道桥 A",
+      "host": 1042837361,
+      "lowers": [
+        486907623
+      ],
+      "tiles": [
+        "-3_-8"
+      ],
+      "binding": {
+        "id": "r179-north-footbridge-a-1042837361",
+        "host": 1042837361,
+        "members": [],
+        "memberKind": "single-footbridge",
+        "approachWays": [
+          1042837359,
+          1042837360
+        ],
+        "clearanceLowerWays": [
+          486907623
+        ],
+        "isolatedClearanceRepair": true,
+        "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+        "evidence": [
+          "https://www.openstreetmap.org/way/1042837361",
+          "https://www.openstreetmap.org/way/1042837359",
+          "https://www.openstreetmap.org/way/1042837360",
+          "https://www.openstreetmap.org/way/486907623"
+        ]
+      },
+      "targetIndices": [
+        15337,
+        15338,
+        15339,
+        15340
+      ],
+      "failedIndices": [
+        15337,
+        15338,
+        15339,
+        15340
+      ],
+      "maximumDeficit": 4.467452690292269,
+      "sampleTiles": {
+        "-3_-8": [
+          15337,
+          15338,
+          15339,
+          15340
+        ]
+      },
+      "ribbons": {
+        "486907623": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "sourceLength": 398.87607263998984,
+          "continuousThrough": 398.876,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1042837359": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "sourceLength": 148.18511748115156,
+          "continuousThrough": 148.185,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1042837360": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "sourceLength": 153.2820807151336,
+          "continuousThrough": 153.282,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1042837361": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "sourceLength": 10.797659314155869,
+          "continuousThrough": 10.798,
+          "missingNativeNodes": [],
+          "complete": true
+        }
+      },
+      "joins": [
+        {
+          "approach": 1042837359,
+          "node": 9598956015,
+          "tiles": [
+            "-3_-8"
+          ]
+        },
+        {
+          "approach": 1042837360,
+          "node": 9598956010,
+          "tiles": [
+            "-3_-8"
+          ]
+        }
+      ],
+      "frozenAnchors": [
+        [
+          9598956003,
+          -2846.0566899925407,
+          31.866081550872472,
+          -7583.493352418895
+        ],
+        [
+          9598956014,
+          -2602.2607284550295,
+          28.46996134178467,
+          -7603.48622784505
+        ]
+      ],
+      "missingGraphAnchors": [],
+      "localPreflight": {
+        "attachedSamples": 4,
+        "targetSamples": 4,
+        "recoveredIndices": [
+          15337,
+          15338,
+          15339,
+          15340
+        ],
+        "regressed": [],
+        "offTargetRecovered": [],
+        "evidence": {
+          "sourceKey": "way/1042837361",
+          "parentSourceKey": "way/1042837361",
+          "vehicleSourceKeys": [
+            "way/1042837361"
+          ],
+          "nativeJoin": null,
+          "nativeTerminal": null,
+          "lateralTies": 0,
+          "maximumRaise": 4.467452690292269,
+          "maximumLowering": 0,
+          "solverStatus": 0,
+          "estimated": true,
+          "sourceBinding": {
+            "id": "r179-north-footbridge-a-1042837361",
+            "memberKind": "single-footbridge",
+            "verticalOffsetMetres": 0,
+            "verticalOffsetRole": null,
+            "evidence": [
+              "https://www.openstreetmap.org/way/1042837361",
+              "https://www.openstreetmap.org/way/1042837359",
+              "https://www.openstreetmap.org/way/1042837360",
+              "https://www.openstreetmap.org/way/486907623"
+            ],
+            "estimated": true,
+            "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+          },
+          "approachWays": [
+            "way/1042837359",
+            "way/1042837360"
+          ],
+          "clearanceRepairSamples": 4,
+          "isolatedClearanceRepair": true,
+          "editableWays": [
+            "way/1042837359",
+            "way/1042837360",
+            "way/1042837361"
+          ],
+          "recoveredTargetSamples": 4,
+          "preservedAffectedSamples": 0
+        }
+      },
+      "baseline": {
+        "sweeps": [
+          {
+            "tile": "-3_-8",
+            "lower": 486907623,
+            "total": 66,
+            "blocked": 0
+          }
+        ],
+        "joins": [
+          {
+            "tile": "-3_-8",
+            "approach": 1042837359,
+            "node": 9598956015,
+            "point": [
+              -2722.96,
+              30.71,
+              -7583.22
+            ],
+            "coincident": true,
+            "patch": true
+          },
+          {
+            "tile": "-3_-8",
+            "approach": 1042837360,
+            "node": 9598956010,
+            "point": [
+              -2712.53,
+              29.97,
+              -7585.98
+            ],
+            "coincident": true,
+            "patch": true
+          }
+        ],
+        "anchorsUnchanged": true
+      },
+      "decision": "skipped",
+      "reason": "基线双向人物扫掠畅通",
+      "staged": {
+        "sweeps": [
+          {
+            "tile": "-3_-8",
+            "lower": 486907623,
+            "total": 66,
+            "blocked": 0
+          }
+        ],
+        "joins": [
+          {
+            "tile": "-3_-8",
+            "approach": 1042837359,
+            "node": 9598956015,
+            "point": [
+              -2722.96,
+              30.71,
+              -7583.22
+            ],
+            "coincident": true,
+            "patch": true
+          },
+          {
+            "tile": "-3_-8",
+            "approach": 1042837360,
+            "node": 9598956010,
+            "point": [
+              -2712.53,
+              29.97,
+              -7585.98
+            ],
+            "coincident": true,
+            "patch": true
+          }
+        ],
+        "anchorsUnchanged": true
+      },
+      "stagedRibbons": {
+        "486907623": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "continuousThrough": 398.876,
+          "complete": true
+        },
+        "1042837359": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "continuousThrough": 148.185,
+          "complete": true
+        },
+        "1042837360": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "continuousThrough": 153.282,
+          "complete": true
+        },
+        "1042837361": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "continuousThrough": 10.798,
+          "complete": true
+        }
+      }
+    },
+    {
+      "id": "north-footbridge-b",
+      "name": "城北步道桥 B",
+      "host": 1042766191,
+      "lowers": [
+        486907621
+      ],
+      "tiles": [
+        "-3_-8"
+      ],
+      "binding": {
+        "id": "r179-north-footbridge-b-1042766191",
+        "host": 1042766191,
+        "members": [],
+        "memberKind": "single-footbridge",
+        "approachWays": [
+          1042766189,
+          1042766190
+        ],
+        "clearanceLowerWays": [
+          486907621
+        ],
+        "isolatedClearanceRepair": true,
+        "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+        "evidence": [
+          "https://www.openstreetmap.org/way/1042766191",
+          "https://www.openstreetmap.org/way/1042766189",
+          "https://www.openstreetmap.org/way/1042766190",
+          "https://www.openstreetmap.org/way/486907621"
+        ]
+      },
+      "targetIndices": [
+        15333,
+        15334,
+        15335,
+        15336
+      ],
+      "failedIndices": [
+        15333,
+        15334,
+        15335,
+        15336
+      ],
+      "maximumDeficit": 4.400834581010702,
+      "sampleTiles": {
+        "-3_-8": [
+          15333,
+          15334,
+          15335,
+          15336
+        ]
+      },
+      "ribbons": {
+        "486907621": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "sourceLength": 400.5399471048325,
+          "continuousThrough": 400.54,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1042766189": {
+          "tiles": [
+            "-3_-8",
+            "-4_-8"
+          ],
+          "sourceLength": 455.7290888445823,
+          "continuousThrough": 455.729,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1042766190": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "sourceLength": 55.73542341750783,
+          "continuousThrough": 55.735,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1042766191": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "sourceLength": 11.02347630697063,
+          "continuousThrough": 11.023,
+          "missingNativeNodes": [],
+          "complete": true
+        }
+      },
+      "joins": [
+        {
+          "approach": 1042766189,
+          "node": 9598439082,
+          "tiles": [
+            "-3_-8"
+          ]
+        },
+        {
+          "approach": 1042766190,
+          "node": 9598439081,
+          "tiles": [
+            "-3_-8"
+          ]
+        }
+      ],
+      "frozenAnchors": [
+        [
+          9598439063,
+          -3065.745485947669,
+          29.028655039400892,
+          -7567.748129057916
+        ],
+        [
+          9598439080,
+          -2896.3681485720663,
+          29.969876550216448,
+          -7750.130299657028
+        ],
+        [
+          9598955987,
+          -3009.5640305455395,
+          28.720131860303727,
+          -7650.1548030188815
+        ]
+      ],
+      "missingGraphAnchors": [],
+      "localPreflight": {
+        "attachedSamples": 4,
+        "targetSamples": 4,
+        "recoveredIndices": [
+          15333,
+          15334,
+          15335,
+          15336
+        ],
+        "regressed": [],
+        "offTargetRecovered": [],
+        "evidence": {
+          "sourceKey": "way/1042766191",
+          "parentSourceKey": "way/1042766191",
+          "vehicleSourceKeys": [
+            "way/1042766191"
+          ],
+          "nativeJoin": null,
+          "nativeTerminal": null,
+          "lateralTies": 0,
+          "maximumRaise": 4.400834581010702,
+          "maximumLowering": 0,
+          "solverStatus": 0,
+          "estimated": true,
+          "sourceBinding": {
+            "id": "r179-north-footbridge-b-1042766191",
+            "memberKind": "single-footbridge",
+            "verticalOffsetMetres": 0,
+            "verticalOffsetRole": null,
+            "evidence": [
+              "https://www.openstreetmap.org/way/1042766191",
+              "https://www.openstreetmap.org/way/1042766189",
+              "https://www.openstreetmap.org/way/1042766190",
+              "https://www.openstreetmap.org/way/486907621"
+            ],
+            "estimated": true,
+            "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+          },
+          "approachWays": [
+            "way/1042766189",
+            "way/1042766190"
+          ],
+          "clearanceRepairSamples": 4,
+          "isolatedClearanceRepair": true,
+          "editableWays": [
+            "way/1042766189",
+            "way/1042766190",
+            "way/1042766191"
+          ],
+          "recoveredTargetSamples": 4,
+          "preservedAffectedSamples": 0
+        }
+      },
+      "baseline": {
+        "sweeps": [
+          {
+            "tile": "-3_-8",
+            "lower": 486907621,
+            "total": 66,
+            "blocked": 0
+          }
+        ],
+        "joins": [
+          {
+            "tile": "-3_-8",
+            "approach": 1042766189,
+            "node": 9598439082,
+            "point": [
+              -2960.65,
+              29.82,
+              -7732.13
+            ],
+            "coincident": true,
+            "patch": true
+          },
+          {
+            "tile": "-3_-8",
+            "approach": 1042766190,
+            "node": 9598439081,
+            "point": [
+              -2950.04,
+              29.97,
+              -7735.11
+            ],
+            "coincident": true,
+            "patch": true
+          }
+        ],
+        "anchorsUnchanged": true
+      },
+      "decision": "skipped",
+      "reason": "基线双向人物扫掠畅通",
+      "staged": {
+        "sweeps": [
+          {
+            "tile": "-3_-8",
+            "lower": 486907621,
+            "total": 66,
+            "blocked": 0
+          }
+        ],
+        "joins": [
+          {
+            "tile": "-3_-8",
+            "approach": 1042766189,
+            "node": 9598439082,
+            "point": [
+              -2960.65,
+              29.82,
+              -7732.13
+            ],
+            "coincident": true,
+            "patch": true
+          },
+          {
+            "tile": "-3_-8",
+            "approach": 1042766190,
+            "node": 9598439081,
+            "point": [
+              -2950.04,
+              29.97,
+              -7735.11
+            ],
+            "coincident": true,
+            "patch": true
+          }
+        ],
+        "anchorsUnchanged": true
+      },
+      "stagedRibbons": {
+        "486907621": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "continuousThrough": 400.54,
+          "complete": true
+        },
+        "1042766189": {
+          "tiles": [
+            "-3_-8",
+            "-4_-8"
+          ],
+          "continuousThrough": 455.729,
+          "complete": true
+        },
+        "1042766190": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "continuousThrough": 55.735,
+          "complete": true
+        },
+        "1042766191": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "continuousThrough": 11.023,
+          "complete": true
+        }
+      }
+    },
+    {
+      "id": "north-footbridge-c",
+      "name": "城北步道桥 C",
+      "host": 1042837370,
+      "lowers": [
+        486907621
+      ],
+      "tiles": [
+        "-3_-8"
+      ],
+      "binding": {
+        "id": "r179-north-footbridge-c-1042837370",
+        "host": 1042837370,
+        "members": [],
+        "memberKind": "single-footbridge",
+        "approachWays": [
+          1042837369,
+          1042837357
+        ],
+        "clearanceLowerWays": [
+          486907621
+        ],
+        "isolatedClearanceRepair": true,
+        "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+        "evidence": [
+          "https://www.openstreetmap.org/way/1042837370",
+          "https://www.openstreetmap.org/way/1042837369",
+          "https://www.openstreetmap.org/way/1042837357",
+          "https://www.openstreetmap.org/way/486907621"
+        ]
+      },
+      "targetIndices": [
+        15353,
+        15354,
+        15355,
+        15356
+      ],
+      "failedIndices": [
+        15353,
+        15354,
+        15355,
+        15356
+      ],
+      "maximumDeficit": 4.374932591501967,
+      "sampleTiles": {
+        "-3_-8": [
+          15353,
+          15354,
+          15355,
+          15356
+        ]
+      },
+      "ribbons": {
+        "486907621": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "sourceLength": 400.5399471048325,
+          "continuousThrough": 400.54,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1042837357": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "sourceLength": 394.3208158394072,
+          "continuousThrough": 394.321,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1042837369": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "sourceLength": 69.49741041569254,
+          "continuousThrough": 69.497,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1042837370": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "sourceLength": 11.0264874926723,
+          "continuousThrough": 11.026,
+          "missingNativeNodes": [],
+          "complete": true
+        }
+      },
+      "joins": [
+        {
+          "approach": 1042837369,
+          "node": 9598981928,
+          "tiles": [
+            "-3_-8"
+          ]
+        },
+        {
+          "approach": 1042837357,
+          "node": 9598981927,
+          "tiles": [
+            "-3_-8"
+          ]
+        }
+      ],
+      "frozenAnchors": [
+        [
+          9598955987,
+          -3009.5640305455395,
+          28.720131860303727,
+          -7650.1548030188815
+        ],
+        [
+          9598955998,
+          -2635.510977571343,
+          28.624993981175464,
+          -7715.926692977272
+        ]
+      ],
+      "missingGraphAnchors": [],
+      "localPreflight": {
+        "attachedSamples": 4,
+        "targetSamples": 4,
+        "recoveredIndices": [
+          15353,
+          15354,
+          15355,
+          15356
+        ],
+        "regressed": [],
+        "offTargetRecovered": [],
+        "evidence": {
+          "sourceKey": "way/1042837370",
+          "parentSourceKey": "way/1042837370",
+          "vehicleSourceKeys": [
+            "way/1042837370"
+          ],
+          "nativeJoin": null,
+          "nativeTerminal": null,
+          "lateralTies": 0,
+          "maximumRaise": 4.374932591501967,
+          "maximumLowering": 0,
+          "solverStatus": 0,
+          "estimated": true,
+          "sourceBinding": {
+            "id": "r179-north-footbridge-c-1042837370",
+            "memberKind": "single-footbridge",
+            "verticalOffsetMetres": 0,
+            "verticalOffsetRole": null,
+            "evidence": [
+              "https://www.openstreetmap.org/way/1042837370",
+              "https://www.openstreetmap.org/way/1042837369",
+              "https://www.openstreetmap.org/way/1042837357",
+              "https://www.openstreetmap.org/way/486907621"
+            ],
+            "estimated": true,
+            "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+          },
+          "approachWays": [
+            "way/1042837369",
+            "way/1042837357"
+          ],
+          "clearanceRepairSamples": 4,
+          "isolatedClearanceRepair": true,
+          "editableWays": [
+            "way/1042837357",
+            "way/1042837369",
+            "way/1042837370"
+          ],
+          "recoveredTargetSamples": 4,
+          "preservedAffectedSamples": 0
+        }
+      },
+      "baseline": {
+        "sweeps": [
+          {
+            "tile": "-3_-8",
+            "lower": 486907621,
+            "total": 44,
+            "blocked": 22
+          }
+        ],
+        "joins": [
+          {
+            "tile": "-3_-8",
+            "approach": 1042837369,
+            "node": 9598981928,
+            "point": [
+              -2942.66,
+              28.53,
+              -7668.97
+            ],
+            "coincident": true,
+            "patch": true
+          },
+          {
+            "tile": "-3_-8",
+            "approach": 1042837357,
+            "node": 9598981927,
+            "point": [
+              -2932.05,
+              28.71,
+              -7671.96
+            ],
+            "coincident": true,
+            "patch": true
+          }
+        ],
+        "anchorsUnchanged": true
+      },
+      "decision": "adopted",
+      "reason": "基线扫掠受阻，隔离求解恢复全部目标且原通过项零退化",
+      "staged": {
+        "sweeps": [
+          {
+            "tile": "-3_-8",
+            "lower": 486907621,
+            "total": 44,
+            "blocked": 0
+          }
+        ],
+        "joins": [
+          {
+            "tile": "-3_-8",
+            "approach": 1042837369,
+            "node": 9598981928,
+            "point": [
+              -2942.66,
+              32.9,
+              -7668.97
+            ],
+            "coincident": true,
+            "patch": true
+          },
+          {
+            "tile": "-3_-8",
+            "approach": 1042837357,
+            "node": 9598981927,
+            "point": [
+              -2932.05,
+              33.09,
+              -7671.96
+            ],
+            "coincident": true,
+            "patch": true
+          }
+        ],
+        "anchorsUnchanged": true
+      },
+      "productionFit": {
+        "sourceKey": "way/1042837370",
+        "parentSourceKey": "way/1042837370",
+        "vehicleSourceKeys": [
+          "way/1042837370"
+        ],
+        "nativeJoin": null,
+        "nativeTerminal": null,
+        "lateralTies": 0,
+        "maximumRaise": 4.374932591501967,
+        "maximumLowering": 0.0,
+        "solverStatus": 0,
+        "estimated": true,
+        "sourceBinding": {
+          "id": "r179-north-footbridge-c-1042837370",
+          "memberKind": "single-footbridge",
+          "verticalOffsetMetres": 0,
+          "verticalOffsetRole": null,
+          "evidence": [
+            "https://www.openstreetmap.org/way/1042837370",
+            "https://www.openstreetmap.org/way/1042837369",
+            "https://www.openstreetmap.org/way/1042837357",
+            "https://www.openstreetmap.org/way/486907621"
+          ],
+          "estimated": true,
+          "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+        },
+        "approachWays": [
+          "way/1042837369",
+          "way/1042837357"
+        ],
+        "clearanceRepairSamples": 4,
+        "isolatedClearanceRepair": true,
+        "editableWays": [
+          "way/1042837357",
+          "way/1042837369",
+          "way/1042837370"
+        ],
+        "recoveredTargetSamples": 4,
+        "preservedAffectedSamples": 0
+      },
+      "stagedRibbons": {
+        "486907621": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "continuousThrough": 400.54,
+          "complete": true
+        },
+        "1042837357": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "continuousThrough": 394.321,
+          "complete": true
+        },
+        "1042837369": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "continuousThrough": 69.497,
+          "complete": true
+        },
+        "1042837370": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "continuousThrough": 11.026,
+          "complete": true
+        }
+      }
+    },
+    {
+      "id": "north-footbridge-d",
+      "name": "城北步道桥 D",
+      "host": 1042837364,
+      "lowers": [
+        486907623
+      ],
+      "tiles": [
+        "-3_-8"
+      ],
+      "binding": {
+        "id": "r179-north-footbridge-d-1042837364",
+        "host": 1042837364,
+        "members": [],
+        "memberKind": "single-footbridge",
+        "approachWays": [
+          1042837363,
+          1042837362
+        ],
+        "clearanceLowerWays": [
+          486907623
+        ],
+        "isolatedClearanceRepair": true,
+        "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements.",
+        "evidence": [
+          "https://www.openstreetmap.org/way/1042837364",
+          "https://www.openstreetmap.org/way/1042837363",
+          "https://www.openstreetmap.org/way/1042837362",
+          "https://www.openstreetmap.org/way/486907623"
+        ]
+      },
+      "targetIndices": [
+        15341,
+        15342,
+        15343,
+        15344
+      ],
+      "failedIndices": [
+        15341,
+        15342,
+        15343,
+        15344
+      ],
+      "maximumDeficit": 4.369672705016626,
+      "sampleTiles": {
+        "-3_-8": [
+          15341,
+          15342,
+          15343,
+          15344
+        ]
+      },
+      "ribbons": {
+        "486907623": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "sourceLength": 398.87607263998984,
+          "continuousThrough": 398.876,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1042837362": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "sourceLength": 197.21289677759648,
+          "continuousThrough": 197.213,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1042837363": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "sourceLength": 61.98102439841468,
+          "continuousThrough": 61.981,
+          "missingNativeNodes": [],
+          "complete": true
+        },
+        "1042837364": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "sourceLength": 11.028129892922648,
+          "continuousThrough": 11.028,
+          "missingNativeNodes": [],
+          "complete": true
+        }
+      },
+      "joins": [
+        {
+          "approach": 1042837363,
+          "node": 9598981922,
+          "tiles": [
+            "-3_-8"
+          ]
+        },
+        {
+          "approach": 1042837362,
+          "node": 9598981921,
+          "tiles": [
+            "-3_-8"
+          ]
+        }
+      ],
+      "frozenAnchors": [
+        [
+          9591704998,
+          -2758.5751179757435,
+          31.46781963379691,
+          -7465.648806387378
+        ],
+        [
+          9598956014,
+          -2602.2607284550295,
+          28.46996134178467,
+          -7603.48622784505
+        ]
+      ],
+      "missingGraphAnchors": [],
+      "localPreflight": {
+        "attachedSamples": 4,
+        "targetSamples": 4,
+        "recoveredIndices": [
+          15341,
+          15342,
+          15343,
+          15344
+        ],
+        "regressed": [],
+        "offTargetRecovered": [],
+        "evidence": {
+          "sourceKey": "way/1042837364",
+          "parentSourceKey": "way/1042837364",
+          "vehicleSourceKeys": [
+            "way/1042837364"
+          ],
+          "nativeJoin": null,
+          "nativeTerminal": null,
+          "lateralTies": 0,
+          "maximumRaise": 4.369672705016626,
+          "maximumLowering": 0,
+          "solverStatus": 0,
+          "estimated": true,
+          "sourceBinding": {
+            "id": "r179-north-footbridge-d-1042837364",
+            "memberKind": "single-footbridge",
+            "verticalOffsetMetres": 0,
+            "verticalOffsetRole": null,
+            "evidence": [
+              "https://www.openstreetmap.org/way/1042837364",
+              "https://www.openstreetmap.org/way/1042837363",
+              "https://www.openstreetmap.org/way/1042837362",
+              "https://www.openstreetmap.org/way/486907623"
+            ],
+            "estimated": true,
+            "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+          },
+          "approachWays": [
+            "way/1042837363",
+            "way/1042837362"
+          ],
+          "clearanceRepairSamples": 4,
+          "isolatedClearanceRepair": true,
+          "editableWays": [
+            "way/1042837362",
+            "way/1042837363",
+            "way/1042837364"
+          ],
+          "recoveredTargetSamples": 4,
+          "preservedAffectedSamples": 0
+        }
+      },
+      "baseline": {
+        "sweeps": [
+          {
+            "tile": "-3_-8",
+            "lower": 486907623,
+            "total": 44,
+            "blocked": 0
+          }
+        ],
+        "joins": [
+          {
+            "tile": "-3_-8",
+            "approach": 1042837363,
+            "node": 9598981922,
+            "point": [
+              -2698.76,
+              29.9,
+              -7481.88
+            ],
+            "coincident": true,
+            "patch": true
+          },
+          {
+            "tile": "-3_-8",
+            "approach": 1042837362,
+            "node": 9598981921,
+            "point": [
+              -2688.12,
+              29.66,
+              -7484.77
+            ],
+            "coincident": true,
+            "patch": true
+          }
+        ],
+        "anchorsUnchanged": true
+      },
+      "decision": "skipped",
+      "reason": "基线双向人物扫掠畅通",
+      "staged": {
+        "sweeps": [
+          {
+            "tile": "-3_-8",
+            "lower": 486907623,
+            "total": 44,
+            "blocked": 0
+          }
+        ],
+        "joins": [
+          {
+            "tile": "-3_-8",
+            "approach": 1042837363,
+            "node": 9598981922,
+            "point": [
+              -2698.76,
+              29.9,
+              -7481.88
+            ],
+            "coincident": true,
+            "patch": true
+          },
+          {
+            "tile": "-3_-8",
+            "approach": 1042837362,
+            "node": 9598981921,
+            "point": [
+              -2688.12,
+              29.66,
+              -7484.77
+            ],
+            "coincident": true,
+            "patch": true
+          }
+        ],
+        "anchorsUnchanged": true
+      },
+      "stagedRibbons": {
+        "486907623": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "continuousThrough": 398.876,
+          "complete": true
+        },
+        "1042837362": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "continuousThrough": 197.213,
+          "complete": true
+        },
+        "1042837363": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "continuousThrough": 61.981,
+          "complete": true
+        },
+        "1042837364": {
+          "tiles": [
+            "-3_-8"
+          ],
+          "continuousThrough": 11.028,
+          "complete": true
+        }
+      }
+    }
+  ],
+  "combinedPreflight": [
+    {
+      "tile": "2_7",
+      "groups": [
+        "changtang-north",
+        "changtang-south"
+      ],
+      "attachedSamples": 34,
+      "targetSamples": 15,
+      "recoveredIndices": [
+        13166,
+        13167,
+        13174,
+        13175,
+        16545,
+        16546,
+        16547,
+        16548,
+        16549
+      ],
+      "regressed": [],
+      "offTargetRecovered": [],
+      "evidence": [
+        {
+          "sourceKey": "way/1301503576",
+          "parentSourceKey": "way/1301503576",
+          "vehicleSourceKeys": [
+            "way/1301503576"
+          ],
+          "nativeJoin": null,
+          "nativeTerminal": null,
+          "lateralTies": 0,
+          "maximumRaise": 0.4237134225433863,
+          "maximumLowering": 0.0,
+          "solverStatus": 0,
+          "estimated": true,
+          "sourceBinding": {
+            "id": "r179-changtang-north-1301503576",
+            "memberKind": "single-bridge",
+            "verticalOffsetMetres": 0,
+            "verticalOffsetRole": null,
+            "evidence": [
+              "https://www.openstreetmap.org/way/1301503576",
+              "https://www.openstreetmap.org/way/1301503577",
+              "https://www.openstreetmap.org/way/902241705",
+              "https://www.openstreetmap.org/way/1516150951"
+            ],
+            "estimated": true,
+            "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+          },
+          "approachWays": [
+            "way/1301503577",
+            "way/902241705"
+          ],
+          "clearanceRepairSamples": 5,
+          "isolatedClearanceRepair": true,
+          "editableWays": [
+            "way/902241705",
+            "way/1301503576",
+            "way/1301503577"
+          ],
+          "recoveredTargetSamples": 5,
+          "preservedAffectedSamples": 19
+        },
+        {
+          "sourceKey": "way/902241706",
+          "parentSourceKey": "way/902241706",
+          "vehicleSourceKeys": [
+            "way/902241706"
+          ],
+          "nativeJoin": null,
+          "nativeTerminal": null,
+          "lateralTies": 0,
+          "maximumRaise": 0.19184153688030392,
+          "maximumLowering": 0.0,
+          "solverStatus": 0,
+          "estimated": true,
+          "sourceBinding": {
+            "id": "r179-changtang-south-902241706",
+            "memberKind": "single-bridge",
+            "verticalOffsetMetres": 0,
+            "verticalOffsetRole": null,
+            "evidence": [
+              "https://www.openstreetmap.org/way/902241706",
+              "https://www.openstreetmap.org/way/1301503575",
+              "https://www.openstreetmap.org/way/1550060825",
+              "https://www.openstreetmap.org/way/1413216823",
+              "https://www.openstreetmap.org/way/1516150951"
+            ],
+            "estimated": true,
+            "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+          },
+          "approachWays": [
+            "way/1301503575",
+            "way/1550060825"
+          ],
+          "clearanceRepairSamples": 10,
+          "isolatedClearanceRepair": true,
+          "editableWays": [
+            "way/902241706",
+            "way/1301503575",
+            "way/1550060825"
+          ],
+          "recoveredTargetSamples": 4,
+          "preservedAffectedSamples": 6
+        }
+      ]
+    },
+    {
+      "tile": "-3_-8",
+      "groups": [
+        "north-footbridge-a",
+        "north-footbridge-b",
+        "north-footbridge-c",
+        "north-footbridge-d"
+      ],
+      "attachedSamples": 16,
+      "targetSamples": 16,
+      "recoveredIndices": [
+        15333,
+        15334,
+        15335,
+        15336,
+        15337,
+        15338,
+        15339,
+        15340,
+        15341,
+        15342,
+        15343,
+        15344,
+        15353,
+        15354,
+        15355,
+        15356
+      ],
+      "regressed": [],
+      "offTargetRecovered": [],
+      "evidence": [
+        {
+          "sourceKey": "way/1042837361",
+          "parentSourceKey": "way/1042837361",
+          "vehicleSourceKeys": [
+            "way/1042837361"
+          ],
+          "nativeJoin": null,
+          "nativeTerminal": null,
+          "lateralTies": 0,
+          "maximumRaise": 4.467452690292269,
+          "maximumLowering": -0.0,
+          "solverStatus": 0,
+          "estimated": true,
+          "sourceBinding": {
+            "id": "r179-north-footbridge-a-1042837361",
+            "memberKind": "single-footbridge",
+            "verticalOffsetMetres": 0,
+            "verticalOffsetRole": null,
+            "evidence": [
+              "https://www.openstreetmap.org/way/1042837361",
+              "https://www.openstreetmap.org/way/1042837359",
+              "https://www.openstreetmap.org/way/1042837360",
+              "https://www.openstreetmap.org/way/486907623"
+            ],
+            "estimated": true,
+            "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+          },
+          "approachWays": [
+            "way/1042837359",
+            "way/1042837360"
+          ],
+          "clearanceRepairSamples": 4,
+          "isolatedClearanceRepair": true,
+          "editableWays": [
+            "way/1042837359",
+            "way/1042837360",
+            "way/1042837361"
+          ],
+          "recoveredTargetSamples": 4,
+          "preservedAffectedSamples": 0
+        },
+        {
+          "sourceKey": "way/1042766191",
+          "parentSourceKey": "way/1042766191",
+          "vehicleSourceKeys": [
+            "way/1042766191"
+          ],
+          "nativeJoin": null,
+          "nativeTerminal": null,
+          "lateralTies": 0,
+          "maximumRaise": 4.400834581010702,
+          "maximumLowering": -0.0,
+          "solverStatus": 0,
+          "estimated": true,
+          "sourceBinding": {
+            "id": "r179-north-footbridge-b-1042766191",
+            "memberKind": "single-footbridge",
+            "verticalOffsetMetres": 0,
+            "verticalOffsetRole": null,
+            "evidence": [
+              "https://www.openstreetmap.org/way/1042766191",
+              "https://www.openstreetmap.org/way/1042766189",
+              "https://www.openstreetmap.org/way/1042766190",
+              "https://www.openstreetmap.org/way/486907621"
+            ],
+            "estimated": true,
+            "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+          },
+          "approachWays": [
+            "way/1042766189",
+            "way/1042766190"
+          ],
+          "clearanceRepairSamples": 4,
+          "isolatedClearanceRepair": true,
+          "editableWays": [
+            "way/1042766189",
+            "way/1042766190",
+            "way/1042766191"
+          ],
+          "recoveredTargetSamples": 4,
+          "preservedAffectedSamples": 0
+        },
+        {
+          "sourceKey": "way/1042837370",
+          "parentSourceKey": "way/1042837370",
+          "vehicleSourceKeys": [
+            "way/1042837370"
+          ],
+          "nativeJoin": null,
+          "nativeTerminal": null,
+          "lateralTies": 0,
+          "maximumRaise": 4.374932591501967,
+          "maximumLowering": 0.0,
+          "solverStatus": 0,
+          "estimated": true,
+          "sourceBinding": {
+            "id": "r179-north-footbridge-c-1042837370",
+            "memberKind": "single-footbridge",
+            "verticalOffsetMetres": 0,
+            "verticalOffsetRole": null,
+            "evidence": [
+              "https://www.openstreetmap.org/way/1042837370",
+              "https://www.openstreetmap.org/way/1042837369",
+              "https://www.openstreetmap.org/way/1042837357",
+              "https://www.openstreetmap.org/way/486907621"
+            ],
+            "estimated": true,
+            "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+          },
+          "approachWays": [
+            "way/1042837369",
+            "way/1042837357"
+          ],
+          "clearanceRepairSamples": 4,
+          "isolatedClearanceRepair": true,
+          "editableWays": [
+            "way/1042837357",
+            "way/1042837369",
+            "way/1042837370"
+          ],
+          "recoveredTargetSamples": 4,
+          "preservedAffectedSamples": 0
+        },
+        {
+          "sourceKey": "way/1042837364",
+          "parentSourceKey": "way/1042837364",
+          "vehicleSourceKeys": [
+            "way/1042837364"
+          ],
+          "nativeJoin": null,
+          "nativeTerminal": null,
+          "lateralTies": 0,
+          "maximumRaise": 4.369672705016626,
+          "maximumLowering": 0.0,
+          "solverStatus": 0,
+          "estimated": true,
+          "sourceBinding": {
+            "id": "r179-north-footbridge-d-1042837364",
+            "memberKind": "single-footbridge",
+            "verticalOffsetMetres": 0,
+            "verticalOffsetRole": null,
+            "evidence": [
+              "https://www.openstreetmap.org/way/1042837364",
+              "https://www.openstreetmap.org/way/1042837363",
+              "https://www.openstreetmap.org/way/1042837362",
+              "https://www.openstreetmap.org/way/486907623"
+            ],
+            "estimated": true,
+            "basis": "Fit the mapped bridge using native approach joins, freezing shared nodes outside the repair and outer anchors. Heights are reconstruction estimates, not survey measurements."
+          },
+          "approachWays": [
+            "way/1042837363",
+            "way/1042837362"
+          ],
+          "clearanceRepairSamples": 4,
+          "isolatedClearanceRepair": true,
+          "editableWays": [
+            "way/1042837362",
+            "way/1042837363",
+            "way/1042837364"
+          ],
+          "recoveredTargetSamples": 4,
+          "preservedAffectedSamples": 0
+        }
+      ]
+    }
+  ],
+  "chunks": {
+    "changed": {
+      "-1_6.json": {
+        "ways": [
+          307005412
+        ],
+        "baselineSha256": "937b2278589c6cf51d695d3ed48a76b6226268d708658547882cbc45b34e220e",
+        "stagedSha256": "2cda4ba6cc736ab44ee64abb5e7a2d5fb778100df3a2ef85db0f849b6afe05b6"
+      },
+      "-1_7.json": {
+        "ways": [
+          307005412,
+          417634849
+        ],
+        "baselineSha256": "057bb203f7fa1a20a039b4104a6427b5db5797773861d84ac6cea14edaab87ff",
+        "stagedSha256": "92114cede52624c41cb42d134630baff5269d5a1749f77779aaa588535de679b"
+      },
+      "-2_5.json": {
+        "ways": [
+          1503336475,
+          1503336476,
+          1503528474
+        ],
+        "baselineSha256": "027df4d9c88083b1c745d31833449e0dca1d798d4101564340136e6fbafda1b9",
+        "stagedSha256": "2441864881dd02b829ecf48ca6ad18df341b9c640bd7f370fb34e465e68f8508"
+      },
+      "-2_7.json": {
+        "ways": [
+          417634849,
+          417634850
+        ],
+        "baselineSha256": "c941c2c1b608a3e1a037ffcdfec8064c0a2f340f255d1ce93dcf6b0ff0e8192f",
+        "stagedSha256": "523c3904ff10fe85f15797d9a3db196f08a0429ea61908b217653bf483ba2c3d"
+      },
+      "-3_-8.json": {
+        "ways": [
+          1042837357,
+          1042837369,
+          1042837370
+        ],
+        "baselineSha256": "c879e55e535c3232ed736f6ed0f0caece3b354dc42f7a8d793640e2be68bde61",
+        "stagedSha256": "6ae414e37fd1ee6d595c0395c6f9611e6454274c3683f2f91b81794c581a48f7"
+      }
+    },
+    "unchangedByteIdentical": 510,
+    "unchangedManifestSha256": "5fbccdd8541b75d9ef6b21c5ad5ef95d82a48e056a284745b33a4ba3a00bc8d8",
+    "terrainAndOtherNonRoadDataUnchanged": true
+  },
+  "graph": {
+    "nodes": 114781,
+    "edges": 126249,
+    "max_dxz": 0.0,
+    "changedVerticalNodes": [
+      4181506227,
+      9598981927,
+      9598981928,
+      13758443322,
+      13758443321
+    ]
+  },
+  "singleBridgePool": {
+    "scope": "R178 已释放分块中隔离求解可行且零退化的单桥预筛池",
+    "baselineGroups": 9,
+    "baselineFailedSamples": 40,
+    "adoptedGroups": 3,
+    "skippedBaselineClearGroups": 6,
+    "skippedBaselineClearFailedSamples": 25,
+    "remainingQualifiedGroups": 0,
+    "boundary": "25 条跳过样本仍在拓扑净空失败目录；池外候选未在本轮重新普查。"
+  },
+  "nonAdoptedStagedMetadata": {
+    "data-report.json": "Rebuild timestamp only",
+    "poi-positions.json": "Intermediate output before POI reconciliation"
+  },
+  "adoptedFiles": [
+    "bridge-elevations.json",
+    "building-exteriors.json",
+    "graph.json",
+    "world-manifest.json",
+    "chunks/-1_6.json",
+    "chunks/-1_7.json",
+    "chunks/-2_5.json",
+    "chunks/-2_7.json",
+    "chunks/-3_-8.json"
+  ],
+  "checks": {
+    "isolatedCompile": {
+      "command": "python -B -X utf8 scripts/prepare_project.py --output-dir build/staging/clearance-r179",
+      "runs": 1,
+      "stagedChunks": 515
+    },
+    "pythonTests": {
+      "command": "python -B -X utf8 -m unittest discover -s tests -p '*_test.py'",
+      "passed": 199,
+      "failed": 0
+    },
+    "npmVerify": {
+      "command": "npm run verify",
+      "passed": true,
+      "javascriptPassed": 1142,
+      "javascriptFailed": 0,
+      "builtChunks": 515,
+      "repoGuardPassed": true,
+      "byteIdenticalReleaseFiles": 522,
+      "matchedReleaseFiles": {
+        "chunks": 515,
+        "dataCatalogues": 5,
+        "scenicModules": 2
+      }
+    }
+  },
+  "scenicMetadataRefresh": {
+    "src/scenic-data.mjs": [
+      "graphSha256"
+    ],
+    "src/scenic-compounds-data.mjs": [
+      "inputAuthoring"
+    ]
+  },
+  "ribbonCoverageBasis": "All native ribbon continuity and joints are checked against the 515 active release tiles; sweeps follow the published lower ribbon in each target-sample tile.",
+  "allGroupsSweepSummary": {
+    "baseline": {
+      "total": 594,
+      "blocked": 88
+    },
+    "staged": {
+      "total": 594,
+      "blocked": 0
+    }
+  }
+}

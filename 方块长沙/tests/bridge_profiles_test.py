@@ -106,6 +106,40 @@ class BridgeProfilesTests(unittest.TestCase):
                     self.assertIs(fit['isolatedClearanceRepair'], True)
                     self.assertNotIn(fit['id'], released | applied)
 
+    def test_r179_released_bindings_are_isolated_and_recover_their_targets(self):
+        expected = {
+            'r179-linkeda-417634849': (417634849, [307005412, 417634850], 1346840188, 6, 'single-bridge'),
+            'r179-service-1503336476': (1503336476, [1503528474, 1503336475], 1503336477, 5, 'single-bridge'),
+            'r179-north-footbridge-c-1042837370': (1042837370, [1042837369, 1042837357], 486907621, 4, 'single-footbridge'),
+        }
+        catalogue = json.loads((ROOT/'data/bridge-elevations.json').read_text('utf8'))
+        bindings = {b['id']: b for b in ROAD_PROFILES['deckBindings'] if b['id'].startswith('r179-')}
+        applied = {f['sourceBinding']['id']: f for f in catalogue['deckLinks']['applied']
+                   if f.get('sourceBinding', {}).get('id', '').startswith('r179-')}
+        self.assertEqual(bindings.keys(), expected.keys())
+        self.assertEqual(applied.keys(), expected.keys())
+        reserved = {key for b in ROAD_PROFILES['deckBindings'] if b['id'] not in expected
+                    for key in [b['host'], *b['members'], *b.get('approachWays', [])]}
+        for ident, (host, approaches, lower, count, kind) in expected.items():
+            with self.subTest(binding=ident):
+                binding = bindings[ident]
+                fit = applied[ident]
+                editable = {host, *approaches}
+                self.assertTrue(reserved.isdisjoint(editable))
+                reserved.update(editable)
+                self.assertEqual((binding['host'], binding['approachWays'], binding['clearanceLowerWays']),
+                                 (host, approaches, [lower]))
+                self.assertEqual((binding['memberKind'], binding['members']), (kind, []))
+                self.assertIs(binding['isolatedClearanceRepair'], True)
+                self.assertIs(fit['isolatedClearanceRepair'], True)
+                self.assertIs(fit['estimated'], True)
+                self.assertEqual(fit['solverStatus'], 0)
+                self.assertEqual(fit['editableWays'], [f'way/{key}' for key in sorted(editable)])
+                self.assertEqual(fit['recoveredTargetSamples'], count)
+                targets = [row for row in catalogue['constraints'] if (row['upper'], row['lower']) == (host, lower)]
+                self.assertEqual(len(targets), count)
+                self.assertTrue(all(r['passed'] and r['adoptedDeckY'] >= r['requiredDeckY'] - 1e-6 for r in targets))
+
     def compile(self, roads):
         return compile_bridge_profiles(roads, lambda x,z: 10, lambda x,z:(x,z), OPTIONS)
 
