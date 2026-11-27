@@ -12076,6 +12076,40 @@
         "mode": "batch",
         "generatedAt": "2026-11-25T00:56:58.383Z"
       }
+    },
+    "scene:amap:B0IAFC8XTG": {
+      "id": "scene:amap:B0IAFC8XTG",
+      "name": "梅溪海洋公园",
+      "contentScope": "expressive-narrative-only",
+      "factualSource": "scenic-compounds-data.mjs",
+      "tagline": "街角寻海",
+      "culturalIntro": "在岳麓区寻找梅溪海洋公园时，也可以留意它的另一个名字，梅溪海立方环游城。",
+      "detail": "沿公共通道走近，找到场馆标识再取景。",
+      "stamp": "街角寻海",
+      "stampNote": "把找到场馆的这一刻留在手记里。",
+      "photoGuide": {
+        "visualFocus": "场馆外观与通道",
+        "framing": "从通道一侧取景，给场馆轮廓留出空间。",
+        "suggestedTime": "day",
+        "timeReason": "白天便于辨认轮廓。"
+      }
+    },
+    "scene:amap:B0FFF0JR5S": {
+      "id": "scene:amap:B0FFF0JR5S",
+      "name": "桃花岭景区",
+      "contentScope": "expressive-narrative-only",
+      "factualSource": "scenic-compounds-data.mjs",
+      "tagline": "沿水入山",
+      "culturalIntro": "桃花岭景区位于岳麓区，也称桃花岭公园。沿水库栈道走一段，岸线转弯处，望向水面的角度也跟着变了。",
+      "detail": "从栈道望向对岸，留意山坡和水面相接的地方。",
+      "stamp": "桃岭水岸",
+      "stampNote": "记下栈道旁的一弯水岸。",
+      "photoGuide": {
+        "visualFocus": "山坡、水面和岸线",
+        "framing": "让近岸从画角延伸到远处山坡。",
+        "suggestedTime": "day",
+        "timeReason": "白天便于辨认轮廓。"
+      }
     }
   }
 }

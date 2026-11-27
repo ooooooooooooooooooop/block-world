@@ -421,12 +421,12 @@ test('前端接线、build.mjs 条件校验与 compress-audio-opus.mjs 缺失目
   }
 });
 
-test('包 F+G：真实落盘 data/audio-guides-en.json 通过 validAudioGuidesEn 且 445 条音频与解析全通', async () => {
+test('包 F+G：真实落盘 data/audio-guides-en.json 通过 validAudioGuidesEn 且 447 条音频与解析全通', async () => {
   const realEn = JSON.parse(await readFile(path.join(ROOT, 'data/audio-guides-en.json'), 'utf8'));
   assert.equal(validAudioGuidesEn(realEn), true);
-  assert.equal(realEn.counts.catalogTotal, 445);
-  assert.equal(realEn.counts.readyAudioTotal, 445);
-  assert.equal(Object.keys(realEn.byId).length, 399);
+  assert.equal(realEn.counts.catalogTotal, 447);
+  assert.equal(realEn.counts.readyAudioTotal, 447);
+  assert.equal(Object.keys(realEn.byId).length, 401);
   assert.equal(Object.keys(realEn.stopsById).length, 46);
 
   let verified = 0;
@@ -444,5 +444,5 @@ test('包 F+G：真实落盘 data/audio-guides-en.json 通过 validAudioGuidesEn
     assert.equal(fs.existsSync(path.join(ROOT, ...resolved.audioPath.split('/'))), true, `缺少英文子站音频：${resolved.audioPath}`);
     verified += 1;
   }
-  assert.equal(verified, 445);
+  assert.equal(verified, 447);
 });

@@ -29,13 +29,23 @@ export function completedLookout(goal, saved) {
 }
 export function createCityExperience(pois=[],narratives=null) {
   const narrativeById=narratives?.byId??narratives;
-  const visits = pois.filter(p=>p.id&&p.world&&Number.isFinite(p.world.x)&&Number.isFinite(p.world.z))
-    .map(p=>{const n=narrativeById?.[p.id];return {id:'visit:'+p.id,poiId:p.id,objectId:poiObjectId(p),pointRole:'representative',title:'走近'+p.name,short:p.name,type:'visit',world:p.world,
-      district:p.district,detail:n?.detail??'沿可通行的道路走近并停留，留下到访记录；入口以现场通行条件为准。',stamp:n?.stamp??p.name+'足迹',stampNote:n?.stampNote??'',hasNarrative:Boolean(n?.detail)};});
+  const located=p=>p.id&&Number.isFinite(p.world?.x)&&Number.isFinite(p.world?.z);
+  const visitGoal=p=>{const poiId=p.visitPoiId??p.id,n=narrativeById?.[poiId];return {id:'visit:'+poiId,poiId,objectId:poiObjectId(p),pointRole:p.pointRole??'representative',title:'走近'+p.name,short:p.name,type:'visit',world:p.world,
+      district:p.district,detail:n?.detail??'沿可通行的道路走近并停留，留下到访记录；入口以现场通行条件为准。',stamp:n?.stamp??p.name+'足迹',stampNote:n?.stampNote??'',hasNarrative:Boolean(n?.detail)};};
+  const visits=pois.filter(located).map(visitGoal);
   const all=[...PHOTO_LOOKOUTS.map(g=>({...g,representativeWorld:g.world,world:g.observationWorld??g.world,pointRole:g.observationWorld?'observation':g.pointRole})),...visits];
   const byId = new Map(all.map(g=>[g.id,g]));
+  function registerPlace(place){
+    if(!located(place))return null;
+    const goal=visitGoal(place);
+    if(!byId.has(goal.id)){byId.set(goal.id,goal);all.push(goal);}
+    byId.set('visit:'+place.id,byId.get(goal.id));
+    return byId.get(goal.id);
+  }
+  for(const p of pois.filter(p=>p.visitPoiId))registerPlace(p);
   const resolved=(goal,state)=>{const target=goal.type==='visit'?state?.visitTargets?.[goal.poiId]:null;if(!target)return goal;const accessHint=target.pointRole==='entrance'?'沿开放步道至入口停留':'至公共观景点停留';return goal.hasNarrative?{...goal,...target,accessHint,detail:`${goal.detail}（${accessHint}）`}:{...goal,...target,detail:target.pointRole==='entrance'?'沿开放步道到达入口，停留片刻留下足迹。':'走到公共观景点，停留片刻留下足迹。'};};
   return {
+    registerPlace,
     get:id=>byId.get(id)||null,
     nearby(state,saved) {
       const annotated=all.map(g=>{const goal=resolved(g,state);return {...goal,...bearingTo(state,goal.world),done:completedLookout(goal,saved)};});
@@ -43,7 +53,16 @@ export function createCityExperience(pois=[],narratives=null) {
       const places=annotated.filter(g=>g.type==='visit'&&(state.visitTargets?.[g.poiId]||state.arrivals?.some(a=>a.poiId===g.poiId))&&g.distance<5000).sort((a,b)=>a.distance-b.distance).slice(0,4);
       return [...photos,...places];
     },
-    tracked(saved,state=null) { const original=byId.get(saved.trackedTarget),goal=original?resolved(original,state):null;return goal?{...goal,done:completedLookout(goal,saved)}:null; },
+    tracked(saved,state=null) { let original=byId.get(saved.trackedTarget);
+      if(!original&&saved.trackedTarget?.startsWith('visit:')){
+        const key=saved.trackedTarget.slice(6);
+        for(const [poiId,target] of Object.entries(state?.visitTargets??{})){
+          if(target.name&&(poiId===key||'scene:'+target.objectId===key)){
+            original=registerPlace({...target,id:'scene:'+target.objectId,visitPoiId:poiId});break;
+          }
+        }
+      }
+      const goal=original?resolved(original,state):null;return goal?{...goal,done:completedLookout(goal,saved)}:null; },
   };
 }
 
@@ -58,7 +77,7 @@ export function productionPlaces(records) {
 export function registeredPlacesForMap(records,bindings=[],connections=[]){
  const out=[...records],ids=new Set(records.map(p=>p.id)),objects=new Set(records.map(poiObjectId));
  for(const b of bindings){if(!b.renderedRoots||!b.name||objects.has(b.objectId)||b.poiIds?.some(id=>ids.has(id)))continue;const entrance=[...(b.anchors??[]),...connectionEntranceAnchors(b.objectId,connections)].find(a=>a.role==='entrance'&&a.public),representative=b.representatives?.find(p=>p.role==='representative'&&Number.isFinite(p.world?.x)&&Number.isFinite(p.world?.z));if(!entrance)continue;const world=representative?.world??entrance.world;if(!Number.isFinite(world?.x)||!Number.isFinite(world?.z))continue;
-  const typed=b.objectId.match(/^osm:(node|way|relation)\/(\d+)$/),source=b.sources?.find(s=>/^https?:/.test(s.url??''))??{url:typed?'https://www.openstreetmap.org/'+typed[1]+'/'+typed[2]:null};out.push({id:'scene:'+b.objectId,objectId:b.objectId,name:b.name,category:'城市地标',district:'长沙城区',world:{...world},pointRole:representative?'representative':'entrance',position:{...(typed?{osmType:typed[1],osmId:typed[2]}:{}),source:source.url,coordinateMethod:representative?'registered-source-representative':'registered-public-entrance'},sceneSource:{...source,kind:'loaded-public-scene'},sourceIds:[]});objects.add(b.objectId);
+  const typed=b.objectId.match(/^osm:(node|way|relation)\/(\d+)$/),source=b.sources?.find(s=>/^https?:/.test(s.url??''))??{url:typed?'https://www.openstreetmap.org/'+typed[1]+'/'+typed[2]:null};out.push({id:'scene:'+b.objectId,visitPoiId:b.poiIds?.[0]??'scene:'+b.objectId,objectId:b.objectId,name:b.name,category:'城市地标',district:'长沙城区',world:{...world},pointRole:representative?'representative':'entrance',position:{...(typed?{osmType:typed[1],osmId:typed[2]}:{}),source:source.url,coordinateMethod:representative?'registered-source-representative':'registered-public-entrance'},sceneSource:{...source,kind:'loaded-public-scene'},sourceIds:[]});objects.add(b.objectId);
  }return out;
 }
 

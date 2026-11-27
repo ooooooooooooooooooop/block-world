@@ -65,10 +65,10 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const timeMode=state.time||'day';
     if(timeMode!==lastTime){lastTime=timeMode;selectedChapters.clear();}
     const guideState=getGuideState();
-    const next=JSON.stringify([nearby.map(g=>[g.id,g.done,Math.round(g.distance/10),g.label]),data.trackedTarget,Object.keys(data.photos),Object.keys(data.discoveries),Object.keys(data.encounters),Math.floor(data.distance/10),timeMode,guideState?.id,guideState?.status,[...selectedChapters.entries()]]);
+    const next=JSON.stringify([nearby.map(g=>[g.id,g.done,Math.round(g.distance/10),g.label]),data.trackedTarget,tracked?.id??null,Object.keys(data.photos),Object.keys(data.discoveries),Object.keys(data.encounters),Math.floor(data.distance/10),timeMode,guideState?.id,guideState?.status,[...selectedChapters.entries()]]);
     if(next!==signature){signature=next;
-      $('tracked-goals').innerHTML=goals.map(g=>row(g,g.id===data.trackedTarget)).join('')||'<li>打开地图，选择想去的地方。</li>';
-      $('task-list').innerHTML=nearby.map(g=>row(g,g.id===data.trackedTarget)).join('')||'<li>附近暂无已登记看点，可在游览地图中选择目的地。</li>';
+      $('tracked-goals').innerHTML=goals.map(g=>row(g,g.id===tracked?.id)).join('')||'<li>打开地图，选择想去的地方。</li>';
+      $('task-list').innerHTML=nearby.map(g=>row(g,g.id===tracked?.id)).join('')||'<li>附近暂无已登记看点，可在游览地图中选择目的地。</li>';
       $('task-summary').textContent=tracked?`正在关注：${tracked.title} · 随时可以更换`:'挑一个想看的地方，也可以直接自由行走。';
       $('journey-stats').innerHTML=`<div><strong>${formatDistance(data.distance)}</strong><span>走过的路</span></div><div><strong>${Object.keys(data.photos).length} 张</strong><span>留下的照片</span></div><div><strong>${Object.keys(data.discoveries).length} 处</strong><span>到访地点</span></div><div><strong>${Object.keys(data.encounters).length} 位</strong><span>街角相遇</span></div>`;
       const achieved=[...PHOTO_LOOKOUTS.filter(g=>completedLookout(g,data)),...Object.values(data.discoveries).map(p=>{const n=narrativeById?.[p.id];return {stamp:n?.stamp||(p.name+'足迹'),stampNote:n?.stampNote??''};})];
@@ -94,8 +94,8 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
         const guideActive=guide&&guideState?.id===guide.id&&['loading','playing'].includes(guideState?.status);
         const guideExpanded=Boolean(guide&&((guideState?.id===guide.id&&guideState?.status==='unsupported')||selectedChapters.has(p.id)));
         const chapterTabs=chapters.length>1?`<div class="guide-chapter-tabs" role="group" aria-label="导览章节">${chapters.map(c=>`<button type="button" class="guide-chapter-tab${c.chapter===active.chapter?' active':''}" data-guide-poi="${escape(p.id)}" data-guide-chapter="${escape(c.chapter)}" aria-pressed="${c.chapter===active.chapter?'true':'false'}">${escape(c.label)}</button>`).join('')}</div>`:'';
-        const transcriptSummary=active?.chapter==='en'?'查看英文导览词':'查看导览词';
-        const transcriptLang=active?.chapter==='en'?' lang="en"':'';
+        const transcriptSummary=active?.entry?.language==='en'?'查看英文导览词':'查看导览词';
+        const transcriptLang=active?.entry?.language==='en'?' lang="en"':'';
         const postcard=resolvePoiPostcard(poiVisuals,p.id);
         return `<article class="field-card guide-place-card">${postcard?`<img class="guide-place-postcard" src="/${escape(postcard.path)}" alt="${escape(postcard.name)}明信片缩略图" loading="lazy" decoding="async" width="${Number(postcard.width)||640}" height="${Number(postcard.height)||426}">`:''}<small>已到访</small><h3>${escape(p.name)}</h3>${n?.culturalIntro?`<p class="guide-narrative">${escape(n.culturalIntro)}</p>`:''}${photo?.framing?`<p class="guide-narrative">摄影看点 · ${escape(photo.framing)}${timeLabel?` · 建议${timeLabel}`:''}</p>`:''}${guide?`${chapterTabs}<button class="secondary guide-audio-button" data-guide-poi="${escape(p.id)}" data-guide-id="${escape(guide.id)}">${guideActive?'停止':'收听'}${chapters.length>1?escape(active.label):''}语音导览（约 ${guideDurationSeconds(guide)} 秒）</button><details class="guide-transcript"${guideExpanded?' open':''}><summary>${transcriptSummary}</summary><p${transcriptLang}>${escape(guide.transcript)}</p></details>`:''}${n?.stampNote?`<small class="stamp-note">${escape(n.stampNote)}</small>`:''}</article>`;
       }).join('')||'<p class="empty-note">走近并停留，留下自己的足迹。</p>';

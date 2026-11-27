@@ -7,9 +7,9 @@
   "ttsModel": "gpt-4o-mini-tts-2025-12-15",
   "updatedAt": "2026-11-25T09:13:33.363Z",
   "counts": {
-    "catalogTotal": 1243,
-    "readyAudioTotal": 1243,
-    "poisWithAudio": 399,
+    "catalogTotal": 1245,
+    "readyAudioTotal": 1245,
+    "poisWithAudio": 401,
     "stopsWithAudio": 46,
     "packECatalogTotal": 558,
     "packEReadyAudioTotal": 558
@@ -21573,6 +21573,50 @@
           "estimatedDurationSeconds": 48,
           "ttsModel": "gpt-4o-mini-tts-2025-12-15",
           "generatedAt": "2026-11-25T07:26:18.400Z"
+        }
+      }
+    },
+    "scene:amap:B0IAFC8XTG": {
+      "id": "scene:amap:B0IAFC8XTG",
+      "name": "梅溪海洋公园",
+      "category": "主题公园",
+      "districts": [
+        "岳麓区"
+      ],
+      "sourceKind": "poi",
+      "chapters": {
+        "primary": {
+          "key": "primary:scene:amap:B0IAFC8XTG",
+          "chapter": "primary",
+          "audioPath": "assets/audio/guides-v2/primary/b0iafc8xtg.ogg",
+          "voice": "Microsoft Huihui Desktop",
+          "transcript": "在岳麓区寻找梅溪海洋公园时，也可以留意它的另一个名字，梅溪海立方环游城。沿公共通道走近，找到场馆标识再取景。",
+          "byteLength": 111876,
+          "sha256": "eb174c87c2a604a7c0943a8aa86e0db833fbdc78f12c741afaee05bc37aa072c",
+          "estimatedDurationSeconds": 14.3,
+          "ttsModel": "Windows SAPI"
+        }
+      }
+    },
+    "scene:amap:B0FFF0JR5S": {
+      "id": "scene:amap:B0FFF0JR5S",
+      "name": "桃花岭景区",
+      "category": "公园",
+      "districts": [
+        "岳麓区"
+      ],
+      "sourceKind": "poi",
+      "chapters": {
+        "primary": {
+          "key": "primary:scene:amap:B0FFF0JR5S",
+          "chapter": "primary",
+          "audioPath": "assets/audio/guides-v2/primary/b0fff0jr5s.ogg",
+          "voice": "Microsoft Huihui Desktop",
+          "transcript": "桃花岭景区位于岳麓区，也称桃花岭公园。沿水库栈道走一段，岸线转弯处，望向水面的角度也跟着变了。从栈道望向对岸，留意山坡和水面相接的地方。",
+          "byteLength": 143526,
+          "sha256": "721c26d73fb4a450c76ef3ca82d50ae35d9bea348505a445a720e758fbbc1597",
+          "estimatedDurationSeconds": 18.4,
+          "ttsModel": "Windows SAPI"
         }
       }
     }

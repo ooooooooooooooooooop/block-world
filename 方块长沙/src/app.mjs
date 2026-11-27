@@ -260,7 +260,10 @@ async function ensureGraph(){
 }
 async function ensureMap(){if(!mapPromise)mapPromise=loadJson('/data/map.json').then(value=>{mapData=value;resetMap();return value;}).catch(e=>{mapPromise=null;throw e;});return mapPromise;}
 async function openMap(){if(!session.started)return;showPanel('map-panel');renderPoiList();try{await ensureMap();drawMap();}catch(e){toast(e.message);}}
-function filteredPois(){return filterPlacesForVisit((world?.getMapPlaces()??pois),$('poi-search').value,$('district-filter').value,world?.getState());}
+function filteredPois(){
+ const places=world?.getMapPlaces()??pois;
+ for(const p of places)if(p.visitPoiId)experience.registerPlace(p);
+ return filterPlacesForVisit(places,$('poi-search').value,$('district-filter').value,world?.getState());}
 function districtLabel(p){return p.districts?.length?p.districts.join(' / '):p.district||'归属待核对';}
 function audioGuideFor(id,timeMode=currentTime){
  const chapters=resolvePoiGuideChapters(audioGuidesV2,audioGuides,id);
@@ -454,8 +457,8 @@ function appendPoiAudioGuide(container,poiId){
   const seconds=guideDuration(entry);
   button.dataset.guidePlayId=entry.id;button.dataset.guideLabel=activeChapter.label;button.dataset.guideDuration=String(seconds);button.dataset.guideMulti=String(multi);
   button.textContent=`${playing?'停止':'收听'}${multi?activeChapter.label:''}语音导览（约 ${seconds} 秒）`;
-  summary.textContent=activeChapter.chapter==='en'?'查看英文导览词':'查看导览词';
-  transcript.lang=activeChapter.chapter==='en'?'en':'zh-CN';
+  summary.textContent=entry?.language==='en'?'查看英文导览词':'查看导览词';
+  transcript.lang=entry?.language==='en'?'en':'zh-CN';
   transcript.textContent=entry.transcript;
   if(state.status==='unsupported'&&state.id===entry.id)details.open=true;
   for(const {btn,chapter} of tabButtons){const chosen=chapter.chapter===activeChapter.chapter;btn.classList.toggle('active',chosen);btn.setAttribute('aria-pressed',String(chosen));}
@@ -653,7 +656,7 @@ async function planRoute(p,{track=true}={}){
         pendingRoute={poi:p,roadStart:result.startRoadPosition};
         $('route-phase').textContent='先到道路';$('route-name').textContent=p.name;showRoadApproach(world.getState());
         $('auto-walk').textContent='重新规划路线';$('route-card').hidden=false;
-        if(track)journey.track('visit:'+p.id);closeOriginPanel();hud.update(world.getState());saveProgress();
+        if(track)journey.track(experience.registerPlace(p).id);closeOriginPanel();hud.update(world.getState());saveProgress();
         toast('目的地已保留。先沿步道走到道路附近，再继续规划。');return result;
       }
       const reasons={'unreachable-start-layer':'当前位置与附近路线之间的入口或楼层尚未接通，请沿现有通道走近后重试。','disconnected-road-network':'现有道路与空间连接中这段路线未连通。','no-nearby-road-node':'附近缺少可核实道路节点，请靠近道路后再试。','start-too-far-from-road':'请先走到附近道路。','target-too-far-from-road':'景点入口与道路尚未完成核对。'};
@@ -663,7 +666,7 @@ async function planRoute(p,{track=true}={}){
     $('route-phase').textContent='步行前往';$('route-name').textContent=p.name;
     $('route-distance').textContent=`${km(route.distance)} km · 约 ${Math.max(1,Math.round(route.distance/MOVE_SPEED/60))} 分钟步行\n${result.destination?.role==='entrance'?'终点位于已建公共入口前。':result.targetSnapDistance>4?`终点距来源地图点约 ${Math.round(result.targetSnapDistance)} 米，请寻找实际入口。`:'终点位于来源位置附近道路。'}远途可中途保存。`;
     $('route-card').hidden=false;$('auto-walk').textContent='沿路线前行';
-    if(track)journey.track('visit:'+p.id);closeOriginPanel();hud.update(world.getState());saveProgress();toast('步行路线已规划。');return result;
+    if(track)journey.track(experience.registerPlace(p).id);closeOriginPanel();hud.update(world.getState());saveProgress();toast('步行路线已规划。');return result;
   }catch(e){if(request===routePlanRequest){const reasons={'navigation-environment-changed':'附近地图已更新，请重新规划路线。','navigation-destination-unavailable':'目的地地图未能加载，请稍后重试。','navigation-chunk-budget':'这处入口暂时无法准备完整地图，请改选附近地点。'};toast(reasons[e.message]??`导航未完成：${e.message}`);}return null;}
   finally{if(request===routePlanRequest){routePlanning=false;$('auto-walk').disabled=false;if(selectedPoi?.id===p.id)selectPoi(p);if(!route&&!pendingRoute)$('route-card').hidden=true;}}
 }

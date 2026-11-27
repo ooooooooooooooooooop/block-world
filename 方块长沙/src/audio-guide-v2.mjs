@@ -176,6 +176,16 @@ export function resolvePoiGuideChapters(docV2, docV1, poiId, docEn = null) {
     }
   }
 
+  if(!chapters.length && !v2Match){
+    const stops=docV2?.stopsById??{};
+    const placeKey=poiId.replace(/^scene:osm:(node|way|relation)\/(\d+)$/, 'osm-$1-$2');
+    const key=Object.keys(stops).sort().find(key=>(stops[key].poiId===poiId || stops[key].poiId===placeKey) && hasValidChapterAudio(stops[key]));
+    if(key){
+      const stop=resolveScenicStopGuide(docV2,key),english=resolveScenicStopGuideEn(docEn,key);
+      for(const entry of [stop,english].filter(Boolean))chapters.push({chapter:entry.chapter,label:entry.label,entry});
+      return chapters;
+    }
+  }
   const enEntry = resolvePoiGuideEn(docEn, poiId);
   if (enEntry) {
     chapters.push({

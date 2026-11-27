@@ -107,9 +107,9 @@ const mockDocV2 = {
 test('真实落盘 data/audio-guides-v2.json 通过 validAudioGuidesV2 且数量完整', async () => {
   const realV2 = JSON.parse(await readFile(path.join(ROOT, 'data/audio-guides-v2.json'), 'utf8'));
   assert.equal(validAudioGuidesV2(realV2), true);
-  assert.equal(realV2.counts.catalogTotal, 1243);
-  assert.equal(realV2.counts.readyAudioTotal, 1243);
-  assert.equal(Object.keys(realV2.byId).length, 399);
+  assert.equal(realV2.counts.catalogTotal, 1245);
+  assert.equal(realV2.counts.readyAudioTotal, 1245);
+  assert.equal(Object.keys(realV2.byId).length, 401);
   assert.equal(Object.keys(realV2.stopsById).length, 46);
 
   // 负向校验

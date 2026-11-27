@@ -8,9 +8,9 @@
   "ttsModel": "gpt-4o-mini-tts-2025-12-15",
   "updatedAt": "2026-11-26T01:12:08.799Z",
   "counts": {
-    "catalogTotal": 445,
-    "readyAudioTotal": 445,
-    "poisWithAudio": 399,
+    "catalogTotal": 447,
+    "readyAudioTotal": 447,
+    "poisWithAudio": 401,
     "stopsWithAudio": 46
   },
   "aliases": {
@@ -10241,6 +10241,50 @@
           "estimatedDurationSeconds": 49.2,
           "sizeBytes": 355712,
           "sha256": "42189dd58be453a921e6c08eae67d9848332ac59bd2980e54af170b4d6c15aeb"
+        }
+      }
+    },
+    "scene:amap:B0IAFC8XTG": {
+      "id": "scene:amap:B0IAFC8XTG",
+      "name": "梅溪海洋公园",
+      "category": "主题公园",
+      "districts": [
+        "岳麓区"
+      ],
+      "sourceKind": "poi",
+      "chapters": {
+        "en": {
+          "key": "en:scene:amap:B0IAFC8XTG",
+          "chapter": "en",
+          "audioPath": "assets/audio/guides-en/b0iafc8xtg.ogg",
+          "voice": "Microsoft Zira Desktop",
+          "transcript": "Look for Meixi Ocean Park in Yuelu District. You may also see the name Meixi Sea Cube. Follow the public approach and pause where the outline of the venue comes into view.",
+          "byteLength": 94158,
+          "sha256": "62213775b496df7bfd2be4aee90f181983f6fe23782e5d3e796c7620c217d675",
+          "estimatedDurationSeconds": 11.7,
+          "ttsModel": "Windows SAPI"
+        }
+      }
+    },
+    "scene:amap:B0FFF0JR5S": {
+      "id": "scene:amap:B0FFF0JR5S",
+      "name": "桃花岭景区",
+      "category": "公园",
+      "districts": [
+        "岳麓区"
+      ],
+      "sourceKind": "poi",
+      "chapters": {
+        "en": {
+          "key": "en:scene:amap:B0FFF0JR5S",
+          "chapter": "en",
+          "audioPath": "assets/audio/guides-en/b0fff0jr5s.ogg",
+          "voice": "Microsoft Zira Desktop",
+          "transcript": "At Taohualing in Yuelu District, follow the boardwalk beside the reservoir. As the shoreline bends, look across the water and notice where the slope of the hill meets the bank.",
+          "byteLength": 90938,
+          "sha256": "3dc1c0e2a9f426373231073a22f20a3b5626d2b63d16e6950ee6c27b4a7bc7c5",
+          "estimatedDurationSeconds": 11.2,
+          "ttsModel": "Windows SAPI"
         }
       }
     }

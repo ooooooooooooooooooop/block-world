@@ -49,7 +49,10 @@ export function createPlaceBindings(pois=[]){
   const object=objects.get(objectId);
   if(definition.kind&&object.kind==null)object.kind=definition.kind;
   for(const key of definition.legacySubjectKeys??[])object.legacySubjectKeys.add(key);
-  if(definition.name)object.name=definition.name;
+  if(definition.name){
+   if(!object.canonicalName)object.name=definition.name;
+   else if(definition.name!==object.canonicalName)object.sceneName=definition.name;
+  }
   for(const id of definition.poiIds??[]){if(byPoi.has(id)&&byPoi.get(id)!==objectId)throw new RangeError('Conflicting POI object identity: '+id);byPoi.set(id,objectId);object.poiIds.add(id);}
   for(const key of definition.sourceKeys??[]){if(!/^(node|way|relation)\/\d+$/.test(key))throw new TypeError('Source key needs element type');if(bySource.has(key)&&bySource.get(key)!==objectId)throw new RangeError('Conflicting source object: '+key);bySource.set(key,objectId);object.sourceKeys.add(key);}
   for(const representative of definition.representatives??[]){if(!point(representative.world)||representative.role!=='representative')throw new TypeError('Invalid source representative');if(!object.representatives.some(p=>p.id===representative.id))object.representatives.push(copy(representative));}
@@ -57,6 +60,7 @@ export function createPlaceBindings(pois=[]){
   return object;
  };
  for(const poi of pois){const objectId=poiObjectId(poi),p=poi.position,object=ensure({objectId,name:poi.name,poiIds:[poi.id],sourceKeys:p?.osmType&&p.osmId!=null?[`${p.osmType}/${p.osmId}`]:[],source:{url:p?.source??null,method:p?.coordinateMethod??null},kind:p?.osmTags?.artwork_type==='statue'?'sculpture':p?.osmTags?.place==='locality'?'locality':null});
+  object.canonicalName=poi.name;
   if(point(poi.world))object.representatives.push({id:poi.id,role:'representative',world:copy(poi.world),source:copy(poi.position??{}),entranceVerified:false});
  }
  const get=id=>{if(id==null)return null;return objects.get(typeof id==='object'&&id.objectId?id.objectId:byPoi.get(typeof id==='object'?id.id:id)??(typeof id==='object'?poiObjectId(id):id))??objects.get(bySource.get(id))??null;};
@@ -87,22 +91,23 @@ export function createPlaceBindings(pois=[]){
  }
   function arrivals(position,{records=[],place=null,canReach}={}){
     if(![position?.x,position?.y,position?.z].every(Number.isFinite)||typeof canReach!=='function')throw new TypeError('Arrival needs a supported position and physical reachability');
-    const out=[];
+    const out=[],connected=new Set(records.map(r=>r.objectId));
     for(const object of objects.values()){
-      if(!object.poiIds.size)continue;
+      const sceneOnly=!object.poiIds.size;
+      if(sceneOnly&&(!object.roots.size||(!object.anchors.size&&!connected.has(object.objectId))))continue;
       let hit=null;
-      if(place?.objectId===object.objectId&&place.spaceId&&place.levelRef&&place.public!==false){
+      if(!sceneOnly&&place?.objectId===object.objectId&&place.spaceId&&place.levelRef&&place.public!==false){
         hit={role:'public-space',id:place.spaceId,world:{...position},levelRef:place.levelRef,source:place.source,distance:0};
       }else{
         const anchors=[...object.anchors.values(),...connectionEntranceAnchors(object.objectId,records)];
         for(const anchor of anchors){
-          if(anchor.public!==true||!['entrance','observation'].includes(anchor.role)||![anchor.world?.x,anchor.world?.y,anchor.world?.z].every(Number.isFinite))continue;
+          if(anchor.public!==true||(sceneOnly&&anchor.role!=='entrance')||!['entrance','observation'].includes(anchor.role)||![anchor.world?.x,anchor.world?.y,anchor.world?.z].every(Number.isFinite))continue;
           const distance=separation(position,anchor.world);
           if(distance>4||Math.abs(position.y-anchor.world.y)>.35||hit&&hit.distance<=distance||!canReach(anchor.world))continue;
           hit={...anchor,distance};
         }
       }
-      if(hit)out.push({poiId:[...object.poiIds][0],objectId:object.objectId,name:object.name,role:hit.role,anchorId:hit.id,world:copy(hit.world),distance:hit.distance,
+      if(hit)out.push({poiId:[...object.poiIds][0]??'scene:'+object.objectId,objectId:object.objectId,name:object.name,role:hit.role,anchorId:hit.id,world:copy(hit.world),distance:hit.distance,
         levelRef:copy(hit.levelRef??null),source:copy(hit.source??null),sourceVersion:hit.sourceVersion??null});
     }
     return out.sort((a,b)=>a.distance-b.distance||a.objectId.localeCompare(b.objectId));
@@ -111,11 +116,12 @@ export function createPlaceBindings(pois=[]){
     const candidates=new Set(records.filter(r=>r.objectId).map(r=>r.objectId)),out={};
     for(const object of objects.values())if(object.anchors.size||candidates.has(object.objectId)){
       const target=destination({objectId:object.objectId},{records,from});
-      if(target?.public&&target.role!=='representative')for(const id of object.poiIds)out[id]={world:copy(target.world),pointRole:target.role,objectId:object.objectId,connectionId:target.connectionId};
+      const ids=object.poiIds.size?object.poiIds:object.roots.size&&target?.role==='entrance'?['scene:'+object.objectId]:[];
+      if(target?.public&&target.role!=='representative')for(const id of ids)out[id]={name:object.name,world:copy(target.world),pointRole:target.role,objectId:object.objectId,connectionId:target.connectionId};
     }
     return out;
   }
   return{get,ensure,register,registerSpace,addAnchor,destination,observationAt,arrivals,publicDestinations,release,
   subjects:()=>[...objects.values()].filter(o=>o.roots.size),
-  evidence:()=>[...objects.values()].map(o=>({objectId:o.objectId,name:o.name,poiIds:[...o.poiIds],sourceKeys:[...o.sourceKeys],kind:o.kind,representatives:copy(o.representatives),anchors:copy([...o.anchors.values()]),spaces:copy([...o.spaces.values()]),sources:copy(o.sources),renderedRoots:o.roots.size,representation:o.roots.size?'assembled':o.spaces.size?'assembled-space':'unbuilt-or-not-loaded',owners:[...new Set([...o.roots.values()].map(b=>b.owner))]}))};
+  evidence:()=>[...objects.values()].map(o=>({objectId:o.objectId,name:o.name,canonicalName:o.canonicalName,sceneName:o.sceneName,poiIds:[...o.poiIds],sourceKeys:[...o.sourceKeys],kind:o.kind,representatives:copy(o.representatives),anchors:copy([...o.anchors.values()]),spaces:copy([...o.spaces.values()]),sources:copy(o.sources),renderedRoots:o.roots.size,representation:o.roots.size?'assembled':o.spaces.size?'assembled-space':'unbuilt-or-not-loaded',owners:[...new Set([...o.roots.values()].map(b=>b.owner))]}))};
 }
