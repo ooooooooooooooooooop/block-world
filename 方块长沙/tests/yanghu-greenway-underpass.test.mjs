@@ -6,7 +6,7 @@ import {resolve} from 'node:path';
 import {ACTOR_BODY} from '../src/actor-motion.mjs';
 import {roadJointPatches} from '../src/road-sections.mjs';
 import {sampleTerrain,segmentHitsFurniture} from '../src/world.mjs';
-import {greenwayUnderpassFixture,xiangjiangParkRecovered,yanghuRecovered} from './helpers/greenway-underpass.mjs';
+import {greenwayUnderpassFixture,malanshanParkRecovered,xiangjiangParkRecovered,yanghuRecovered} from './helpers/greenway-underpass.mjs';
 
 const read=(name,root=process.env.R174_STAGE)=>JSON.parse(readFileSync(root?resolve(root,name):new URL(`../data/${name}`,import.meta.url)));
 const decks=['1546988556','1546988568'],lower='1460899391';
@@ -23,7 +23,7 @@ test('R174 recovers six Yanghu samples and preserves all 16057 R173 passing occu
     fields.forEach((k,j)=>identity.writeDoubleLE(r[k],(i*fields.length+j)*8));
     assert.equal(isTarget(r),yanghuRecovered.has(i),`target identity ${i}`);
     if(yanghuRecovered.has(i))assert.ok(r.passed&&r.adoptedDeckY>=r.requiredDeckY-1e-6,`sample ${i}`);
-    else if(r.passed&&!xiangjiangParkRecovered.has(i))preserved.push(i);
+    else if(r.passed&&!xiangjiangParkRecovered.has(i)&&!malanshanParkRecovered.has(i))preserved.push(i);
   }
   assert.equal(preserved.length,16057);
   assert.equal(createHash('sha256').update(identity).digest('hex'),'93a990b6fe8963e09a7598262650542e161fa98995e8ef9da8b1428716469c6e');

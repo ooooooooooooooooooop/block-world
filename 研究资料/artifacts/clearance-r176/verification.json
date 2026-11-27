@@ -1,0 +1,1049 @@
+{
+  "baselineCatalogueSha256": "294a14712b95c58ea44e56bbdb05c5e0c769c5111d7e9232371f6bea039eb76e",
+  "candidateCatalogueSha256": "36324ad31e2052ab993c781188cfa5583cc5b3732a1128f6aca5054f03dece9d",
+  "before": {
+    "total": 18679,
+    "passed": 16066,
+    "failed": 2613,
+    "pairs": 485,
+    "mappedParkOrGardenFailed": 101,
+    "publicAreaCoverage": {
+      "outside-mapped-public-polygons": 2512,
+      "in-mapped-park-or-garden": 101
+    }
+  },
+  "after": {
+    "total": 18679,
+    "passed": 16088,
+    "failed": 2591,
+    "pairs": 480,
+    "mappedParkOrGardenFailed": 79,
+    "publicAreaCoverage": {
+      "outside-mapped-public-polygons": 2512,
+      "in-mapped-park-or-garden": 79
+    }
+  },
+  "delta": {
+    "preserved": 16066,
+    "recovered": 22,
+    "regressed": 0
+  },
+  "sampleIdentitySha256": "93a990b6fe8963e09a7598262650542e161fa98995e8ef9da8b1428716469c6e",
+  "passingIndexSha256": "0cd643e23c9244a9bb1582cce1802dceecb6ee06999864bea03bd0f709108110",
+  "recoveredIndices": [
+    15264,
+    15265,
+    15266,
+    15267,
+    15268,
+    15269,
+    15270,
+    15271,
+    15272,
+    15273,
+    15274,
+    15275,
+    15276,
+    15277,
+    15278,
+    15279,
+    15280,
+    15281,
+    15282,
+    15283,
+    15284,
+    15285
+  ],
+  "preflight": {
+    "method": "R175 production solver on released R175 ribbons and exact samples; rendered deck solids and production actor body for the sweep gate",
+    "candidates": [
+      {
+        "id": "yuelu-west-gate",
+        "park": 1273860188,
+        "tile": "-8_1",
+        "declaration": {
+          "id": "yuelu-west-gate",
+          "host": 660919562,
+          "members": [
+            1221557649
+          ],
+          "memberKind": "parallel-carriageway",
+          "approachWays": [
+            660919561,
+            1051464632,
+            1221557648,
+            1221557650
+          ],
+          "clearanceLowerWays": [
+            1304083518
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/1273860188",
+            "https://www.openstreetmap.org/way/660919562",
+            "https://www.openstreetmap.org/way/1221557649",
+            "https://www.openstreetmap.org/way/1304083518",
+            "https://www.openstreetmap.org/way/660919561",
+            "https://www.openstreetmap.org/way/1051464632",
+            "https://www.openstreetmap.org/way/1221557648",
+            "https://www.openstreetmap.org/way/1221557650"
+          ],
+          "side": "left",
+          "maxDistanceMetres": 12,
+          "minimumOverlapMetres": 18
+        },
+        "indices": [
+          11066,
+          11067,
+          11068,
+          11069,
+          11070,
+          16148,
+          16149,
+          16150,
+          16151,
+          16152
+        ],
+        "probes": [
+          {
+            "binding": {
+              "id": "yuelu-west-gate",
+              "host": 660919562,
+              "members": [
+                1221557649
+              ],
+              "memberKind": "parallel-carriageway",
+              "approachWays": [
+                660919561,
+                1051464632,
+                1221557648,
+                1221557650
+              ],
+              "clearanceLowerWays": [
+                1304083518
+              ],
+              "isolatedClearanceRepair": true,
+              "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements.",
+              "evidence": [
+                "https://www.openstreetmap.org/way/1273860188",
+                "https://www.openstreetmap.org/way/660919562",
+                "https://www.openstreetmap.org/way/1221557649",
+                "https://www.openstreetmap.org/way/1304083518",
+                "https://www.openstreetmap.org/way/660919561",
+                "https://www.openstreetmap.org/way/1051464632",
+                "https://www.openstreetmap.org/way/1221557648",
+                "https://www.openstreetmap.org/way/1221557650"
+              ],
+              "side": "left",
+              "maxDistanceMetres": 12,
+              "minimumOverlapMetres": 18
+            },
+            "error": "Incomplete released road ribbon: 660919561"
+          }
+        ],
+        "selected": false,
+        "baselineSweeps": [
+          {
+            "lower": 1304083518,
+            "total": 88,
+            "blocked": 56
+          }
+        ],
+        "skipReason": "Incomplete released approach ribbon; the named parallel-carriageway declaration also lacks a matching source road name on both ways."
+      },
+      {
+        "id": "malanshan-xingmeng",
+        "park": 1042529049,
+        "tile": "2_-4",
+        "declaration": {
+          "id": "malanshan-xingmeng",
+          "host": 1042529061,
+          "members": [],
+          "memberKind": "single-footbridge",
+          "approachWays": [
+            1042529060,
+            1042529062
+          ],
+          "clearanceLowerWays": [
+            1012354330,
+            1012354331,
+            1042529091
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/1042529049",
+            "https://www.openstreetmap.org/way/1042529061",
+            "https://www.openstreetmap.org/way/1012354330",
+            "https://www.openstreetmap.org/way/1012354331",
+            "https://www.openstreetmap.org/way/1042529091",
+            "https://www.openstreetmap.org/way/1042529060",
+            "https://www.openstreetmap.org/way/1042529062"
+          ]
+        },
+        "indices": [
+          15286,
+          15287,
+          15288,
+          15289,
+          15290,
+          15291,
+          15292,
+          15293,
+          15294,
+          15295,
+          15296,
+          15297,
+          15298
+        ],
+        "probes": [
+          {
+            "binding": {
+              "id": "malanshan-xingmeng",
+              "host": 1042529061,
+              "members": [],
+              "memberKind": "single-footbridge",
+              "approachWays": [
+                1042529060,
+                1042529062
+              ],
+              "clearanceLowerWays": [
+                1012354330,
+                1012354331,
+                1042529091
+              ],
+              "isolatedClearanceRepair": true,
+              "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements.",
+              "evidence": [
+                "https://www.openstreetmap.org/way/1042529049",
+                "https://www.openstreetmap.org/way/1042529061",
+                "https://www.openstreetmap.org/way/1012354330",
+                "https://www.openstreetmap.org/way/1012354331",
+                "https://www.openstreetmap.org/way/1042529091",
+                "https://www.openstreetmap.org/way/1042529060",
+                "https://www.openstreetmap.org/way/1042529062"
+              ]
+            },
+            "attachedSamples": 13,
+            "targetSamples": 13,
+            "recoveredIndices": [
+              15286,
+              15287,
+              15288,
+              15289,
+              15290,
+              15291,
+              15292,
+              15293,
+              15294,
+              15295,
+              15297,
+              15298
+            ],
+            "regressed": [],
+            "offTargetRecovered": [],
+            "evidence": {
+              "sourceKey": "way/1042529061",
+              "parentSourceKey": "way/1042529061",
+              "vehicleSourceKeys": [
+                "way/1042529061"
+              ],
+              "nativeJoin": null,
+              "nativeTerminal": null,
+              "lateralTies": 0,
+              "maximumRaise": 1.7336157749211978,
+              "maximumLowering": -0.0,
+              "solverStatus": 0,
+              "estimated": true,
+              "sourceBinding": {
+                "id": "malanshan-xingmeng",
+                "memberKind": "single-footbridge",
+                "verticalOffsetMetres": 0,
+                "verticalOffsetRole": null,
+                "evidence": [
+                  "https://www.openstreetmap.org/way/1042529049",
+                  "https://www.openstreetmap.org/way/1042529061",
+                  "https://www.openstreetmap.org/way/1012354330",
+                  "https://www.openstreetmap.org/way/1012354331",
+                  "https://www.openstreetmap.org/way/1042529091",
+                  "https://www.openstreetmap.org/way/1042529060",
+                  "https://www.openstreetmap.org/way/1042529062"
+                ],
+                "estimated": true,
+                "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements."
+              },
+              "approachWays": [
+                "way/1042529060",
+                "way/1042529062"
+              ],
+              "clearanceRepairSamples": 13,
+              "isolatedClearanceRepair": true,
+              "editableWays": [
+                "way/1042529060",
+                "way/1042529061",
+                "way/1042529062"
+              ],
+              "recoveredTargetSamples": 12,
+              "preservedAffectedSamples": 1
+            }
+          }
+        ],
+        "selected": false,
+        "baselineSweeps": [
+          {
+            "lower": 1012354330,
+            "total": 44,
+            "blocked": 0
+          },
+          {
+            "lower": 1012354331,
+            "total": 44,
+            "blocked": 0
+          },
+          {
+            "lower": 1042529091,
+            "total": 44,
+            "blocked": 0
+          }
+        ],
+        "skipReason": "No baseline actor obstruction in any of the three lower ways."
+      },
+      {
+        "id": "malanshan-mangguo",
+        "park": 1042529049,
+        "tile": "2_-4",
+        "declaration": {
+          "id": "malanshan-mangguo",
+          "host": 1042529057,
+          "members": [],
+          "memberKind": "single-footbridge",
+          "approachWays": [
+            1042529056,
+            1042529058
+          ],
+          "clearanceLowerWays": [
+            1012354320,
+            1012354328
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/1042529049",
+            "https://www.openstreetmap.org/way/1042529057",
+            "https://www.openstreetmap.org/way/1012354320",
+            "https://www.openstreetmap.org/way/1012354328",
+            "https://www.openstreetmap.org/way/1042529056",
+            "https://www.openstreetmap.org/way/1042529058"
+          ]
+        },
+        "indices": [
+          15272,
+          15273,
+          15274,
+          15275,
+          15276,
+          15277,
+          15278,
+          15279,
+          15280,
+          15281
+        ],
+        "probes": [
+          {
+            "binding": {
+              "id": "malanshan-mangguo",
+              "host": 1042529057,
+              "members": [],
+              "memberKind": "single-footbridge",
+              "approachWays": [
+                1042529056,
+                1042529058
+              ],
+              "clearanceLowerWays": [
+                1012354320,
+                1012354328
+              ],
+              "isolatedClearanceRepair": true,
+              "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements.",
+              "evidence": [
+                "https://www.openstreetmap.org/way/1042529049",
+                "https://www.openstreetmap.org/way/1042529057",
+                "https://www.openstreetmap.org/way/1012354320",
+                "https://www.openstreetmap.org/way/1012354328",
+                "https://www.openstreetmap.org/way/1042529056",
+                "https://www.openstreetmap.org/way/1042529058"
+              ]
+            },
+            "attachedSamples": 10,
+            "targetSamples": 10,
+            "recoveredIndices": [
+              15272,
+              15273,
+              15274,
+              15275,
+              15276,
+              15277,
+              15278,
+              15279,
+              15280,
+              15281
+            ],
+            "regressed": [],
+            "offTargetRecovered": [],
+            "evidence": {
+              "sourceKey": "way/1042529057",
+              "parentSourceKey": "way/1042529057",
+              "vehicleSourceKeys": [
+                "way/1042529057"
+              ],
+              "nativeJoin": null,
+              "nativeTerminal": null,
+              "lateralTies": 0,
+              "maximumRaise": 3.340073529634111,
+              "maximumLowering": -0.0,
+              "solverStatus": 0,
+              "estimated": true,
+              "sourceBinding": {
+                "id": "malanshan-mangguo",
+                "memberKind": "single-footbridge",
+                "verticalOffsetMetres": 0,
+                "verticalOffsetRole": null,
+                "evidence": [
+                  "https://www.openstreetmap.org/way/1042529049",
+                  "https://www.openstreetmap.org/way/1042529057",
+                  "https://www.openstreetmap.org/way/1012354320",
+                  "https://www.openstreetmap.org/way/1012354328",
+                  "https://www.openstreetmap.org/way/1042529056",
+                  "https://www.openstreetmap.org/way/1042529058"
+                ],
+                "estimated": true,
+                "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements."
+              },
+              "approachWays": [
+                "way/1042529056",
+                "way/1042529058"
+              ],
+              "clearanceRepairSamples": 10,
+              "isolatedClearanceRepair": true,
+              "editableWays": [
+                "way/1042529056",
+                "way/1042529057",
+                "way/1042529058"
+              ],
+              "recoveredTargetSamples": 10,
+              "preservedAffectedSamples": 0
+            }
+          }
+        ],
+        "selected": true,
+        "baselineSweeps": [
+          {
+            "lower": 1012354320,
+            "total": 44,
+            "blocked": 22
+          },
+          {
+            "lower": 1012354328,
+            "total": 44,
+            "blocked": 22
+          }
+        ],
+        "afterSweeps": [
+          {
+            "lower": 1012354320,
+            "total": 44,
+            "blocked": 0
+          },
+          {
+            "lower": 1012354328,
+            "total": 44,
+            "blocked": 0
+          }
+        ]
+      },
+      {
+        "id": "malanshan-1",
+        "park": 1042529049,
+        "tile": "1_-3",
+        "declaration": {
+          "id": "malanshan-1",
+          "host": 1042529053,
+          "members": [],
+          "memberKind": "single-footbridge",
+          "approachWays": [
+            1042529052,
+            1042529054
+          ],
+          "clearanceLowerWays": [
+            1042529036
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/1042529049",
+            "https://www.openstreetmap.org/way/1042529053",
+            "https://www.openstreetmap.org/way/1042529036",
+            "https://www.openstreetmap.org/way/1042529052",
+            "https://www.openstreetmap.org/way/1042529054"
+          ]
+        },
+        "indices": [
+          15264,
+          15265,
+          15266,
+          15267
+        ],
+        "probes": [
+          {
+            "binding": {
+              "id": "malanshan-1",
+              "host": 1042529053,
+              "members": [],
+              "memberKind": "single-footbridge",
+              "approachWays": [
+                1042529052,
+                1042529054
+              ],
+              "clearanceLowerWays": [
+                1042529036
+              ],
+              "isolatedClearanceRepair": true,
+              "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements.",
+              "evidence": [
+                "https://www.openstreetmap.org/way/1042529049",
+                "https://www.openstreetmap.org/way/1042529053",
+                "https://www.openstreetmap.org/way/1042529036",
+                "https://www.openstreetmap.org/way/1042529052",
+                "https://www.openstreetmap.org/way/1042529054"
+              ]
+            },
+            "attachedSamples": 4,
+            "targetSamples": 4,
+            "recoveredIndices": [
+              15264,
+              15265,
+              15266,
+              15267
+            ],
+            "regressed": [],
+            "offTargetRecovered": [],
+            "evidence": {
+              "sourceKey": "way/1042529053",
+              "parentSourceKey": "way/1042529053",
+              "vehicleSourceKeys": [
+                "way/1042529053"
+              ],
+              "nativeJoin": null,
+              "nativeTerminal": null,
+              "lateralTies": 0,
+              "maximumRaise": 3.381106222765382,
+              "maximumLowering": -0.0,
+              "solverStatus": 0,
+              "estimated": true,
+              "sourceBinding": {
+                "id": "malanshan-1",
+                "memberKind": "single-footbridge",
+                "verticalOffsetMetres": 0,
+                "verticalOffsetRole": null,
+                "evidence": [
+                  "https://www.openstreetmap.org/way/1042529049",
+                  "https://www.openstreetmap.org/way/1042529053",
+                  "https://www.openstreetmap.org/way/1042529036",
+                  "https://www.openstreetmap.org/way/1042529052",
+                  "https://www.openstreetmap.org/way/1042529054"
+                ],
+                "estimated": true,
+                "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements."
+              },
+              "approachWays": [
+                "way/1042529052",
+                "way/1042529054"
+              ],
+              "clearanceRepairSamples": 4,
+              "isolatedClearanceRepair": true,
+              "editableWays": [
+                "way/1042529052",
+                "way/1042529053",
+                "way/1042529054"
+              ],
+              "recoveredTargetSamples": 4,
+              "preservedAffectedSamples": 0
+            }
+          }
+        ],
+        "selected": true,
+        "baselineSweeps": [
+          {
+            "lower": 1042529036,
+            "total": 44,
+            "blocked": 34
+          }
+        ],
+        "afterSweeps": [
+          {
+            "lower": 1042529036,
+            "total": 44,
+            "blocked": 0
+          }
+        ]
+      },
+      {
+        "id": "malanshan-2",
+        "park": 1042529049,
+        "tile": "1_-3",
+        "declaration": {
+          "id": "malanshan-2",
+          "host": 1042529055,
+          "members": [],
+          "memberKind": "single-footbridge",
+          "approachWays": [
+            1042529054,
+            1042529056
+          ],
+          "clearanceLowerWays": [
+            1362860840
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/1042529049",
+            "https://www.openstreetmap.org/way/1042529055",
+            "https://www.openstreetmap.org/way/1362860840",
+            "https://www.openstreetmap.org/way/1042529054",
+            "https://www.openstreetmap.org/way/1042529056"
+          ]
+        },
+        "indices": [
+          15268,
+          15269,
+          15270,
+          15271
+        ],
+        "probes": [
+          {
+            "binding": {
+              "id": "malanshan-2",
+              "host": 1042529055,
+              "members": [],
+              "memberKind": "single-footbridge",
+              "approachWays": [
+                1042529054,
+                1042529056
+              ],
+              "clearanceLowerWays": [
+                1362860840
+              ],
+              "isolatedClearanceRepair": true,
+              "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements.",
+              "evidence": [
+                "https://www.openstreetmap.org/way/1042529049",
+                "https://www.openstreetmap.org/way/1042529055",
+                "https://www.openstreetmap.org/way/1362860840",
+                "https://www.openstreetmap.org/way/1042529054",
+                "https://www.openstreetmap.org/way/1042529056"
+              ]
+            },
+            "attachedSamples": 4,
+            "targetSamples": 4,
+            "recoveredIndices": [
+              15268,
+              15269,
+              15270,
+              15271
+            ],
+            "regressed": [],
+            "offTargetRecovered": [],
+            "evidence": {
+              "sourceKey": "way/1042529055",
+              "parentSourceKey": "way/1042529055",
+              "vehicleSourceKeys": [
+                "way/1042529055"
+              ],
+              "nativeJoin": null,
+              "nativeTerminal": null,
+              "lateralTies": 0,
+              "maximumRaise": 3.4504753222437117,
+              "maximumLowering": -0.0,
+              "solverStatus": 0,
+              "estimated": true,
+              "sourceBinding": {
+                "id": "malanshan-2",
+                "memberKind": "single-footbridge",
+                "verticalOffsetMetres": 0,
+                "verticalOffsetRole": null,
+                "evidence": [
+                  "https://www.openstreetmap.org/way/1042529049",
+                  "https://www.openstreetmap.org/way/1042529055",
+                  "https://www.openstreetmap.org/way/1362860840",
+                  "https://www.openstreetmap.org/way/1042529054",
+                  "https://www.openstreetmap.org/way/1042529056"
+                ],
+                "estimated": true,
+                "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements."
+              },
+              "approachWays": [
+                "way/1042529054",
+                "way/1042529056"
+              ],
+              "clearanceRepairSamples": 4,
+              "isolatedClearanceRepair": true,
+              "editableWays": [
+                "way/1042529054",
+                "way/1042529055",
+                "way/1042529056"
+              ],
+              "recoveredTargetSamples": 4,
+              "preservedAffectedSamples": 0
+            }
+          }
+        ],
+        "selected": true,
+        "baselineSweeps": [
+          {
+            "lower": 1362860840,
+            "total": 44,
+            "blocked": 22
+          }
+        ],
+        "afterSweeps": [
+          {
+            "lower": 1362860840,
+            "total": 44,
+            "blocked": 0
+          }
+        ]
+      },
+      {
+        "id": "malanshan-3",
+        "park": 1042529049,
+        "tile": "2_-4",
+        "declaration": {
+          "id": "malanshan-3",
+          "host": 1042529059,
+          "members": [],
+          "memberKind": "single-footbridge",
+          "approachWays": [
+            1042529058,
+            1042529060
+          ],
+          "clearanceLowerWays": [
+            1362860853
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/1042529049",
+            "https://www.openstreetmap.org/way/1042529059",
+            "https://www.openstreetmap.org/way/1362860853",
+            "https://www.openstreetmap.org/way/1042529058",
+            "https://www.openstreetmap.org/way/1042529060"
+          ]
+        },
+        "indices": [
+          15282,
+          15283,
+          15284,
+          15285
+        ],
+        "probes": [
+          {
+            "binding": {
+              "id": "malanshan-3",
+              "host": 1042529059,
+              "members": [],
+              "memberKind": "single-footbridge",
+              "approachWays": [
+                1042529058,
+                1042529060
+              ],
+              "clearanceLowerWays": [
+                1362860853
+              ],
+              "isolatedClearanceRepair": true,
+              "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements.",
+              "evidence": [
+                "https://www.openstreetmap.org/way/1042529049",
+                "https://www.openstreetmap.org/way/1042529059",
+                "https://www.openstreetmap.org/way/1362860853",
+                "https://www.openstreetmap.org/way/1042529058",
+                "https://www.openstreetmap.org/way/1042529060"
+              ]
+            },
+            "attachedSamples": 4,
+            "targetSamples": 4,
+            "recoveredIndices": [
+              15282,
+              15283,
+              15284,
+              15285
+            ],
+            "regressed": [],
+            "offTargetRecovered": [],
+            "evidence": {
+              "sourceKey": "way/1042529059",
+              "parentSourceKey": "way/1042529059",
+              "vehicleSourceKeys": [
+                "way/1042529059"
+              ],
+              "nativeJoin": null,
+              "nativeTerminal": null,
+              "lateralTies": 0,
+              "maximumRaise": 3.44209645009326,
+              "maximumLowering": -0.0,
+              "solverStatus": 0,
+              "estimated": true,
+              "sourceBinding": {
+                "id": "malanshan-3",
+                "memberKind": "single-footbridge",
+                "verticalOffsetMetres": 0,
+                "verticalOffsetRole": null,
+                "evidence": [
+                  "https://www.openstreetmap.org/way/1042529049",
+                  "https://www.openstreetmap.org/way/1042529059",
+                  "https://www.openstreetmap.org/way/1362860853",
+                  "https://www.openstreetmap.org/way/1042529058",
+                  "https://www.openstreetmap.org/way/1042529060"
+                ],
+                "estimated": true,
+                "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements."
+              },
+              "approachWays": [
+                "way/1042529058",
+                "way/1042529060"
+              ],
+              "clearanceRepairSamples": 4,
+              "isolatedClearanceRepair": true,
+              "editableWays": [
+                "way/1042529058",
+                "way/1042529059",
+                "way/1042529060"
+              ],
+              "recoveredTargetSamples": 4,
+              "preservedAffectedSamples": 0
+            }
+          }
+        ],
+        "selected": true,
+        "baselineSweeps": [
+          {
+            "lower": 1362860853,
+            "total": 44,
+            "blocked": 22
+          }
+        ],
+        "afterSweeps": [
+          {
+            "lower": 1362860853,
+            "total": 44,
+            "blocked": 0
+          }
+        ]
+      },
+      {
+        "id": "litu-park",
+        "park": 1288123167,
+        "tile": "6_5",
+        "declaration": {
+          "id": "litu-park",
+          "host": 1123543348,
+          "members": [
+            1566995315
+          ],
+          "memberKind": "parallel-carriageway",
+          "approachWays": [
+            1566995317
+          ],
+          "clearanceLowerWays": [
+            1566995316
+          ],
+          "isolatedClearanceRepair": true,
+          "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements.",
+          "evidence": [
+            "https://www.openstreetmap.org/way/1288123167",
+            "https://www.openstreetmap.org/way/1123543348",
+            "https://www.openstreetmap.org/way/1566995315",
+            "https://www.openstreetmap.org/way/1566995316",
+            "https://www.openstreetmap.org/way/1566995317"
+          ],
+          "side": "left",
+          "maxDistanceMetres": 12,
+          "minimumOverlapMetres": 18
+        },
+        "indices": [
+          15594,
+          15595,
+          15596,
+          15597,
+          18631,
+          18632,
+          18633,
+          18634
+        ],
+        "probes": [
+          {
+            "binding": {
+              "id": "litu-park-1123543348",
+              "host": 1123543348,
+              "members": [],
+              "memberKind": "single-footbridge",
+              "approachWays": [
+                1566995317
+              ],
+              "clearanceLowerWays": [
+                1566995316
+              ],
+              "isolatedClearanceRepair": true,
+              "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements.",
+              "evidence": [
+                "https://www.openstreetmap.org/way/1288123167",
+                "https://www.openstreetmap.org/way/1123543348",
+                "https://www.openstreetmap.org/way/1566995315",
+                "https://www.openstreetmap.org/way/1566995316",
+                "https://www.openstreetmap.org/way/1566995317"
+              ]
+            },
+            "error": "Incomplete released road ribbon: 1123543348"
+          },
+          {
+            "binding": {
+              "id": "litu-park-1566995315",
+              "host": 1566995315,
+              "members": [],
+              "memberKind": "single-footbridge",
+              "approachWays": [
+                1566995317
+              ],
+              "clearanceLowerWays": [
+                1566995316
+              ],
+              "isolatedClearanceRepair": true,
+              "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements.",
+              "evidence": [
+                "https://www.openstreetmap.org/way/1288123167",
+                "https://www.openstreetmap.org/way/1123543348",
+                "https://www.openstreetmap.org/way/1566995315",
+                "https://www.openstreetmap.org/way/1566995316",
+                "https://www.openstreetmap.org/way/1566995317"
+              ]
+            },
+            "error": "Isolated clearance batch rejected: [{'sourceKey': 'way/1566995315', 'parentSourceKey': 'way/1566995315', 'vehicleSourceKeys': ['way/1566995315'], 'nativeJoin': None, 'nativeTerminal': None, 'lateralTies': 0, 'maximumRaise': 0.0, 'maximumLowering': -0.0, 'solverStatus': 2, 'estimated': True, 'sourceBinding': {'id': 'litu-park-1566995315', 'memberKind': 'single-footbridge', 'verticalOffsetMetres': 0, 'verticalOffsetRole': None, 'evidence': ['https://www.openstreetmap.org/way/1288123167', 'https://www.openstreetmap.org/way/1123543348', 'https://www.openstreetmap.org/way/1566995315', 'https://www.openstreetmap.org/way/1566995316', 'https://www.openstreetmap.org/way/1566995317'], 'estimated': True, 'basis': 'Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements.'}, 'approachWays': ['way/1566995317'], 'clearanceRepairSamples': 4, 'isolatedClearanceRepair': True, 'editableWays': ['way/1566995315', 'way/1566995317'], 'reason': 'infeasible-or-bounded-solver-limit', 'solverMessage': 'The problem is infeasible. (HiGHS Status 8: model_status is Infeasible; primal_status is None)'}]"
+          }
+        ],
+        "selected": false,
+        "baselineSweeps": [
+          {
+            "lower": 1566995316,
+            "total": 66,
+            "blocked": 22
+          }
+        ],
+        "skipReason": "The footways diverge from a shared native node, so no shared lateral deck was assumed. One ribbon is incomplete; the separate short bridge is infeasible with external anchors fixed."
+      }
+    ]
+  },
+  "evaluatedChunks": 515,
+  "changedChunks": {
+    "1_-3": [
+      1042529052,
+      1042529053,
+      1042529054,
+      1042529055,
+      1042529056
+    ],
+    "2_-3": [
+      1042529056
+    ],
+    "2_-4": [
+      1042529056,
+      1042529057,
+      1042529058,
+      1042529059,
+      1042529060
+    ]
+  },
+  "unchangedChunks": 512,
+  "unchangedChunkAggregateSha256": "d9e974d2e96a2a35a886b5932bf3ae86337feb742d032a73baff4414a8b7e69d",
+  "candidateChunkAggregateSha256": "823aa35978ec11fa872733248985238ba2fb432a0667fb4f0e75ceaae6e11961",
+  "changedGraphNodes": [
+    9596546214,
+    9596546215,
+    9596546222,
+    9596546223,
+    9596546224,
+    9596546239,
+    9596546240,
+    9596546241,
+    9596546246,
+    9596546247
+  ],
+  "unchangedGraphEdges": 126249,
+  "unchangedGraphNodeHorizontalCoordinates": 114781,
+  "fixedNativeAnchors": [
+    [
+      9596546203,
+      1504.5223242615027,
+      35.063176619500844,
+      -2844.392391389849
+    ],
+    [
+      9596546256,
+      2474.5907474721816,
+      30.149054721476585,
+      -3589.4772655106462
+    ]
+  ],
+  "nonRoadChunkDataEqual": true,
+  "existingDeckLinksEqual": true,
+  "installedFiles": [
+    "bridge-elevations.json",
+    "building-exteriors.json",
+    "chunks/1_-3.json",
+    "chunks/2_-3.json",
+    "chunks/2_-4.json",
+    "graph.json",
+    "world-manifest.json"
+  ],
+  "actorBody": {
+    "radius": 0.5,
+    "height": 1.96,
+    "gap": 0.05
+  },
+  "checks": {
+    "isolatedCompile": {
+      "command": "python -B -X utf8 scripts/prepare_project.py --output-dir build/staging/clearance-r176",
+      "runs": 1,
+      "stagedChunks": 515
+    },
+    "pythonTests": {
+      "command": "python -B -X utf8 -m unittest discover -s tests -p '*_test.py'",
+      "passed": 195,
+      "failed": 0
+    },
+    "npmVerify": {
+      "command": "npm run verify",
+      "passed": true,
+      "javascriptPassed": 1099,
+      "javascriptFailed": 0,
+      "builtChunks": 515,
+      "repoGuardPassed": true,
+      "byteIdenticalReleaseFiles": 520
+    }
+  },
+  "actorSweeps": {
+    "total": 220,
+    "blockedBefore": 122,
+    "blockedAfter": 0,
+    "nativeJointsVerified": 8,
+    "allSevenBaselineFixturesVerified": true
+  },
+  "existingSharedNodesOutsideRepairsFixed": true,
+  "scenicMetadataRefresh": {
+    "src/scenic-data.mjs": [
+      "graphSha256"
+    ],
+    "src/scenic-compounds-data.mjs": [
+      "inputAuthoring"
+    ]
+  }
+}

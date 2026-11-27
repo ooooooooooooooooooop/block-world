@@ -114,7 +114,97 @@
       "isolatedClearanceRepair": true,
       "basis": "The mapped layer-1 footbridge crosses a separate lower footway within Xiangjiang Riverside Park (relation/16734078). Fit only the upper footbridge and keep the existing cycleway joint at node/3933475355 fixed. The mapped terminal has no additional road join. Elevations are reconstruction estimates, not survey measurements.",
       "evidence": ["https://www.openstreetmap.org/way/390184379", "https://www.openstreetmap.org/way/390184378", "https://www.openstreetmap.org/way/368350135", "https://www.openstreetmap.org/node/3933475355", "https://www.openstreetmap.org/relation/16734078"]
-    }
+    },
+  {
+    "id": "malanshan-mangguo",
+    "host": 1042529057,
+    "members": [],
+    "memberKind": "single-footbridge",
+    "approachWays": [
+      1042529056,
+      1042529058
+    ],
+    "clearanceLowerWays": [
+      1012354320,
+      1012354328
+    ],
+    "isolatedClearanceRepair": true,
+    "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements.",
+    "evidence": [
+      "https://www.openstreetmap.org/way/1042529049",
+      "https://www.openstreetmap.org/way/1042529057",
+      "https://www.openstreetmap.org/way/1012354320",
+      "https://www.openstreetmap.org/way/1012354328",
+      "https://www.openstreetmap.org/way/1042529056",
+      "https://www.openstreetmap.org/way/1042529058"
+    ]
+  },
+  {
+    "id": "malanshan-1",
+    "host": 1042529053,
+    "members": [],
+    "memberKind": "single-footbridge",
+    "approachWays": [
+      1042529052,
+      1042529054
+    ],
+    "clearanceLowerWays": [
+      1042529036
+    ],
+    "isolatedClearanceRepair": true,
+    "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements.",
+    "evidence": [
+      "https://www.openstreetmap.org/way/1042529049",
+      "https://www.openstreetmap.org/way/1042529053",
+      "https://www.openstreetmap.org/way/1042529036",
+      "https://www.openstreetmap.org/way/1042529052",
+      "https://www.openstreetmap.org/way/1042529054"
+    ]
+  },
+  {
+    "id": "malanshan-2",
+    "host": 1042529055,
+    "members": [],
+    "memberKind": "single-footbridge",
+    "approachWays": [
+      1042529054,
+      1042529056
+    ],
+    "clearanceLowerWays": [
+      1362860840
+    ],
+    "isolatedClearanceRepair": true,
+    "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements.",
+    "evidence": [
+      "https://www.openstreetmap.org/way/1042529049",
+      "https://www.openstreetmap.org/way/1042529055",
+      "https://www.openstreetmap.org/way/1362860840",
+      "https://www.openstreetmap.org/way/1042529054",
+      "https://www.openstreetmap.org/way/1042529056"
+    ]
+  },
+  {
+    "id": "malanshan-3",
+    "host": 1042529059,
+    "members": [],
+    "memberKind": "single-footbridge",
+    "approachWays": [
+      1042529058,
+      1042529060
+    ],
+    "clearanceLowerWays": [
+      1362860853
+    ],
+    "isolatedClearanceRepair": true,
+    "basis": "Fit the mapped bridge crossing using its native approaches. External shared joints and outer approach endpoints remain fixed. Heights are reconstruction estimates, not survey measurements.",
+    "evidence": [
+      "https://www.openstreetmap.org/way/1042529049",
+      "https://www.openstreetmap.org/way/1042529059",
+      "https://www.openstreetmap.org/way/1362860853",
+      "https://www.openstreetmap.org/way/1042529058",
+      "https://www.openstreetmap.org/way/1042529060"
+    ]
+  }
   ],
   "defaultRoadWidth": 3.5,
   "defaultWidths": {

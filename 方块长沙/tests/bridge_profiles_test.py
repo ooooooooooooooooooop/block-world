@@ -8,7 +8,8 @@ sys.path[:0] = [str(ROOT/'.python-deps'), str(ROOT/'scripts')]
 from shapely.geometry import LineString
 from bridge_profiles import compile_bridge_profiles, resolved_height
 
-OPTIONS = json.loads((ROOT/'data/road-profiles.json').read_text('utf8'))['bridge']
+ROAD_PROFILES = json.loads((ROOT/'data/road-profiles.json').read_text('utf8'))
+OPTIONS = ROAD_PROFILES['bridge']
 
 
 def road(key, nodes, bridge=False, layer=0, kind='footway', width=2):
@@ -19,6 +20,33 @@ def road(key, nodes, bridge=False, layer=0, kind='footway', width=2):
 
 
 class BridgeProfilesTests(unittest.TestCase):
+    def test_malanshan_released_bindings_are_isolated_and_recover_their_targets(self):
+        expected = {
+            'malanshan-1': (1042529053, [1042529052, 1042529054], [1042529036], 4),
+            'malanshan-2': (1042529055, [1042529054, 1042529056], [1362860840], 4),
+            'malanshan-mangguo': (1042529057, [1042529056, 1042529058], [1012354320, 1012354328], 10),
+            'malanshan-3': (1042529059, [1042529058, 1042529060], [1362860853], 4),
+        }
+        catalogue = json.loads((ROOT/'data/bridge-elevations.json').read_text('utf8'))
+        applied = {item.get('sourceBinding', {}).get('id'): item for item in catalogue['deckLinks']['applied']}
+        bindings = {item['id']: item for item in ROAD_PROFILES['deckBindings'] if item['id'].startswith('malanshan-')}
+        self.assertEqual(bindings.keys(), expected.keys())
+        for ident, (host, approaches, lowers, recovered) in expected.items():
+            with self.subTest(binding=ident):
+                binding = bindings[ident]
+                self.assertEqual((binding['host'], binding['approachWays'], binding['clearanceLowerWays']),
+                                 (host, approaches, lowers))
+                self.assertEqual(binding['memberKind'], 'single-footbridge')
+                self.assertEqual(binding['members'], [])
+                self.assertIs(binding['isolatedClearanceRepair'], True)
+                fit = applied[ident]
+                self.assertIs(fit['estimated'], True)
+                self.assertEqual(fit['solverStatus'], 0)
+                self.assertEqual(fit['recoveredTargetSamples'], recovered)
+                target = [row for row in catalogue['constraints'] if row['upper'] == host and row['lower'] in lowers]
+                self.assertEqual(len(target), recovered)
+                self.assertTrue(all(row['passed'] for row in target))
+
     def compile(self, roads):
         return compile_bridge_profiles(roads, lambda x,z: 10, lambda x,z:(x,z), OPTIONS)
 

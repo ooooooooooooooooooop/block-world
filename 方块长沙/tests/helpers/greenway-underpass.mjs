@@ -5,6 +5,7 @@ import {createWalkSurfaceIndex,walkSolid,walkSurface} from '../../src/walk-space
 
 export const yanghuRecovered=new Set([18542,18543,18544,18545,18546,18547]);
 export const xiangjiangParkRecovered=new Set([7847,7848,7849]);
+export const malanshanParkRecovered=new Set(Array.from({length:22},(_,i)=>15264+i));
 
 export function greenwayUnderpassFixture(t,raw,ids){
   const e={...raw,originX:raw.ix*1024,originZ:raw.iz*1024,group:new THREE.Group()};

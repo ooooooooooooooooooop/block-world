@@ -52,3 +52,7 @@ data/raw/changsha-world.osm.json
 !/研究资料/artifacts/clearance-r175/scan-collisions.mjs
 !/研究资料/artifacts/clearance-r175/candidates.json
 !/研究资料/artifacts/clearance-r175/verification.json
+
+!/研究资料/artifacts/clearance-r176/
+/研究资料/artifacts/clearance-r176/*
+!/研究资料/artifacts/clearance-r176/verification.json
