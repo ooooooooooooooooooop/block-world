@@ -8,7 +8,7 @@ import {prepareRoadSection,roadBandGeometry,roadBridgeSection,closeRoadDeckGeome
 import {createPlanarIndex,furnitureBounds} from '../src/planar-index.mjs';
 import {createWalkSurfaceIndex,walkFootprintFits,walkSolid,walkSurface} from '../src/walk-spaces.mjs';
 import {sampleTerrain,segmentHitsFurniture} from '../src/world.mjs';
-import {urbanR179Recovered,urbanR177Recovered,malanshanParkRecovered,xiangjiangParkRecovered,yanghuRecovered} from './helpers/greenway-underpass.mjs';
+import {recoveredAfterR178,urbanR177Recovered,malanshanParkRecovered,xiangjiangParkRecovered,yanghuRecovered} from './helpers/greenway-underpass.mjs';
 
 const read=name=>JSON.parse(readFileSync(new URL(`../data/${name}`,import.meta.url)));
 const decks=['185294784','389257488'],lowers=['1042621798','395670282'];
@@ -21,7 +21,7 @@ test('R171 recovers all four road pairs and keeps the original 16,020 passing sa
   const recovered=new Set([3758,3759,3760,3761,3762,3763,3764,3765,3766,3767,3768,
     5933,5934,5935,5936,5937,5938,5941,5942,5943,5944]);
   const heshunRecovered=new Set([17339,17340,17341,17349,17350,17351]);
-  const laterRepair=(r,i)=>urbanR179Recovered.has(i)||urbanR177Recovered.has(i)||heshunRecovered.has(i)||yanghuRecovered.has(i)||xiangjiangParkRecovered.has(i)||malanshanParkRecovered.has(i)||([901983306,901983307].includes(r.upper)&&r.lower===1460899391);
+  const laterRepair=(r,i)=>recoveredAfterR178(i)||urbanR177Recovered.has(i)||heshunRecovered.has(i)||yanghuRecovered.has(i)||xiangjiangParkRecovered.has(i)||malanshanParkRecovered.has(i)||([901983306,901983307].includes(r.upper)&&r.lower===1460899391);
   const preserved=[], fields=['upper','lower','x','z','station','lowerStation','clearance'];
   const identity=Buffer.alloc(catalogue.constraints.length*fields.length*8);
   for(const [i,r] of catalogue.constraints.entries()){

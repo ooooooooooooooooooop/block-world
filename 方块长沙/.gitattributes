@@ -8,3 +8,4 @@
 
 # 其他文本文件默认自动检测
 * text=auto
+data/road-profiles.json text eol=lf

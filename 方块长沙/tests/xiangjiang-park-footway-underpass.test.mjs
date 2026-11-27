@@ -6,7 +6,7 @@ import {resolve} from 'node:path';
 import {ACTOR_BODY} from '../src/actor-motion.mjs';
 import {roadJointPatches} from '../src/road-sections.mjs';
 import {sampleTerrain,segmentHitsFurniture} from '../src/world.mjs';
-import {urbanR179Recovered,urbanR177Recovered,greenwayUnderpassFixture,malanshanParkRecovered,xiangjiangParkRecovered} from './helpers/greenway-underpass.mjs';
+import {recoveredAfterR178,urbanR177Recovered,greenwayUnderpassFixture,malanshanParkRecovered,xiangjiangParkRecovered} from './helpers/greenway-underpass.mjs';
 
 const read=(name,root)=>JSON.parse(readFileSync(root?resolve(root,name):new URL(`../data/${name}`,import.meta.url)));
 const deck='390184379',lower='390184378',cycleway='368350135',anchor=3933475355,tile='chunks/-5_0.json';
@@ -22,7 +22,7 @@ test('R175 recovers the Xiangjiang park footway crossing and preserves all 16063
     fields.forEach((k,j)=>identity.writeDoubleLE(r[k],(i*fields.length+j)*8));
     assert.equal(isTarget(r),xiangjiangParkRecovered.has(i),`target identity ${i}`);
     if(isTarget(r))assert.ok(r.passed&&r.adoptedDeckY>=r.requiredDeckY-1e-6,`sample ${i}`);
-    else if(r.passed&&!urbanR179Recovered.has(i)&&!urbanR177Recovered.has(i)&&!malanshanParkRecovered.has(i))before.push(i);
+    else if(r.passed&&!recoveredAfterR178(i)&&!urbanR177Recovered.has(i)&&!malanshanParkRecovered.has(i))before.push(i);
   }
   const sha=data=>createHash('sha256').update(data).digest('hex');
   assert.equal(before.length,16063);

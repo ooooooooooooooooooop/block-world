@@ -518,5 +518,19 @@
     "secondary": 6,
     "tertiary": 6,
     "unclassified": 5.5
-  }
+  },
+  "componentAdoptions": [
+    {
+      "id": "B",
+      "ways": [
+        1205117479,
+        492257098
+      ],
+      "targetIndices": [
+        16034,
+        16035,
+        16036
+      ]
+    }
+  ]
 }

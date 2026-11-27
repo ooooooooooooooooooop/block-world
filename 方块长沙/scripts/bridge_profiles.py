@@ -12,7 +12,7 @@ from shapely.strtree import STRtree
 from shapely.ops import unary_union
 from bridge_networks import correction_at, resolve_bridge_networks
 from bridge_deck_links import discover_deck_assemblies, declared_deck_assemblies
-from bridge_assemblies import resolve_deck_assemblies
+from bridge_assemblies import installed_deck_assemblies, resolve_deck_assemblies
 from stair_profiles import fit_area_stair_approaches
 
 
@@ -103,7 +103,8 @@ def fit_isolated_clearance(roads, profiles, node_heights, constraints, assembly,
     return evidence
 
 
-def compile_bridge_profiles(roads, height_at, to_world, options, deck_bindings=()):
+def compile_bridge_profiles(roads, height_at, to_world, options, deck_bindings=(),
+                            component_adoptions=(), component_trials=(), roadbands=None):
     for key in ['archEstimate','deckDepth','pedestrianClearance','roadClearance','bodyMargin','numericMargin','sampleMetres','maximumAddedGrade','maximumArch']:
         if not isinstance(options.get(key),(int,float)) or not math.isfinite(options[key]) or options[key]<=0:
             raise ValueError('Invalid bridge profile parameter: '+key)
@@ -176,12 +177,18 @@ def compile_bridge_profiles(roads, height_at, to_world, options, deck_bindings=(
                         constraints.append({'upper': upper['id'], 'lower': lower['id'], 'x': q.x, 'z': q.y,
                                             'station': upper['worldLine'].project(q), 'lowerStation': lower['worldLine'].project(q), 'clearance': clearance})
 
-    def required(c):
+    def required(c, fields=None, heights=None):
+        fields = profiles if fields is None else fields
+        heights = node_heights if heights is None else heights
         lower = unique[c['lower']]
-        p = profiles[lower['id']]
+        p = fields[lower['id']]
         # Ground-conforming roads follow the same triangulated terrain as play.
-        joined = any(abs(node_heights.get(n[0], y)-y)>.01 for n,y in zip(lower['sourceNodes'],p['dem']))
-        y = resolved_height(lower, p, c['lowerStation'], node_heights) if lower['bridge'] or tunnel(lower) or joined else height_at(c['x'],c['z'])
+        joined = any(abs(heights.get(n[0], y)-y)>.01 for n,y in zip(lower['sourceNodes'],p['dem']))
+        s = c['lowerStation']
+        if 'componentGroundSpans' in p:
+            y = height_at(c['x'], c['z']) + resolved_height(lower, p, s, heights) - profile_height(p, s)
+        else:
+            y = resolved_height(lower, p, s, heights) if lower['bridge'] or tunnel(lower) or joined else height_at(c['x'],c['z'])
         return y+c['clearance']+options['deckDepth']+options['numericMargin']
 
     for iteration in range(options['maxIterations']):
@@ -249,6 +256,57 @@ def compile_bridge_profiles(roads, height_at, to_world, options, deck_bindings=(
     for assembly in isolated:
         deck_links['applied'].append(fit_isolated_clearance(unique,profiles,node_heights,constraints,assembly,
                                                             options,resolved_height,required))
+    component_evidence = []
+    if component_adoptions or component_trials:
+        from bridge_components import PASS_TOLERANCE, replay, solve_component
+
+        def evaluate(fields, heights):
+            result = []
+            for c in constraints:
+                k = c['upper']
+                y = resolved_height(unique[k], fields[k], c['station'], heights)
+                needed = required(c, fields, heights)
+                result.append({**c, 'adoptedDeckY': y, 'requiredDeckY': needed,
+                               'passed': y >= needed-PASS_TOLERANCE})
+            return result
+
+        frozen = evaluate(profiles, node_heights)
+        bindings = installed_deck_assemblies(assemblies+isolated, deck_links)
+        for request in (*component_adoptions, *component_trials):
+            native_stations = {}
+
+            def baseline_height(k, s):
+                road, p = unique[k], profiles[k]
+                if k not in native_stations:
+                    native_stations[k] = {round(d, 7): i for i, d in enumerate(p['cumulative'])}
+                i = native_stations[k].get(s)
+                if i is not None:
+                    # A rounded station is a lookup key. At a native node
+                    # retain the exact graph datum, including frozen anchors.
+                    if p.get('deckProfile'):
+                        return resolved_height(road, p, p['cumulative'][i], node_heights)
+                    n = road['sourceNodes'][i][0]
+                    return node_heights.get(n, p['original'][i] if road['bridge'] or tunnel(road) else p['dem'][i])
+                y = resolved_height(road, p, s, node_heights)
+                if road['bridge'] or tunnel(road):
+                    return y
+                point = road['worldLine'].interpolate(s)
+                return height_at(point.x, point.y)+y-profile_height(p, s)
+
+            current = evaluate(profiles, node_heights)
+            result = solve_component(unique, profiles, node_heights, current, bindings,
+                                     request, options, baseline_height, evaluate, roadbands)
+            if result.profiles is not None:
+                merged = replay(frozen, evaluate(result.profiles, result.nodes))
+                expected = set(request['targetIndices'])
+                expected.update(i for record in component_evidence for i in record.get('recovered', []))
+                if merged['regressed'] or set(merged['recovered']) != expected:
+                    raise ValueError('Coupled clearance merge changed the frozen catalogue')
+                profiles, node_heights = result.profiles, result.nodes
+                result.evidence['recovered'] = sorted(request['targetIndices'])
+            elif request in component_adoptions:
+                raise ValueError('Adopted clearance component failed replay: '+str(result.evidence))
+            component_evidence.append(result.evidence)
     for c in constraints:
         c['priorDeckY'], c['priorRequiredDeckY'], c['priorPassed'] = c['adoptedDeckY'], c['requiredDeckY'], c['passed']
         c['adoptedDeckY'] = resolved_height(unique[c['upper']], profiles[c['upper']], c['station'], node_heights)
@@ -262,4 +320,6 @@ def compile_bridge_profiles(roads, height_at, to_world, options, deck_bindings=(
                 'bridgeCount': sum(r['bridge'] for r in unique.values()), 'iterations': iteration+1,
                 'adjusted': [{'sourceKey': 'way/'+str(k), 'priorArch': options['archEstimate'], 'adoptedArch': p['arch'], 'length': p['length']} for k,p in profiles.items() if p['bridge'] and p['arch']>options['archEstimate']+.005],
                 'network': network, 'deckLinks':deck_links, 'areaStairApproaches':stair_approaches, 'constraints': constraints, 'unresolved': [c for c in constraints if not c['passed']]}
+    if component_evidence:
+        evidence['coupledComponents'] = component_evidence
     return profiles, node_heights, evidence

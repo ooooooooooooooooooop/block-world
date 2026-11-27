@@ -160,6 +160,22 @@ def road_point_windows(points, bounds, padding):
     return [tuple(run) for run in runs if run[1]-run[0] >= 2]
 
 
+def road_elevation_windows(first, last, stations, spans, default):
+    """Split at zero-delta boundaries so the runtime can drape ground windows."""
+    if spans is None:
+        yield first, last, default
+        return
+    start, mode = first, None
+    for i in range(first, last-1):
+        middle = (stations[i]+stations[i+1])/2
+        elevated = any(a < middle < b for a, b in spans)
+        if mode is not None and mode != elevated:
+            yield start, i+1, mode
+            start = i
+        mode = elevated
+    yield start, last, mode
+
+
 def road_source_tags(tags):
     """Keep facts needed to interpret a section; unknown dimensions stay unknown."""
     keys = {'highway', 'surface', 'width', 'est_width', 'width:carriageway', 'lanes', 'lane_markings',
@@ -878,9 +894,11 @@ class DSU:
 
 
 def main():
-    global DATA, CHUNKS, MANIFEST_OUT, GRAPH_OUT, MAP_OUT, REPORT_OUT, POI_POS_OUT
+    global DATA, CHUNKS, MANIFEST_OUT, GRAPH_OUT, MAP_OUT, REPORT_OUT, POI_POS_OUT, ROAD_PROFILES_PATH, ROAD_PROFILES
     parser = argparse.ArgumentParser()
     parser.add_argument('--output-dir', help='workspace-contained staging data directory for formal production verification')
+    parser.add_argument('--clearance-trial', type=Path, help='JSON list of candidate components for an isolated full rebuild')
+    parser.add_argument('--road-profile-source', type=Path, help='frozen road-profiles.json for a clearance trial')
     parser.add_argument('--no-fetch-dem', action='store_true', help='reuse already cached tiles only')
     parser.add_argument('--skip-extract', action='store_true', help='reuse changsha-world.osm.json if present')
     parser.add_argument('--production-boundary', type=Path, help='versioned WGS84 urban production GeoJSON')
@@ -890,9 +908,16 @@ def main():
     height_mode.add_argument('--rollback-height-only', action='store_true',
                              help='restore chunk height fields from the recorded height-only backup')
     args = parser.parse_args()
+    if args.clearance_trial and (not args.output_dir or args.height_only or args.rollback_height_only):
+        parser.error('--clearance-trial requires a full staged rebuild')
+    if args.road_profile_source:
+        if not args.clearance_trial or args.road_profile_source.name != 'road-profiles.json':
+            parser.error('--road-profile-source requires a clearance trial and a road-profiles.json input')
+        ROAD_PROFILES_PATH = args.road_profile_source.resolve()
+        ROAD_PROFILES = json.loads(ROAD_PROFILES_PATH.read_bytes())
     if args.output_dir:
         staged = (ROOT / args.output_dir).resolve()
-        if staged == ROOT or ROOT not in staged.parents:
+        if staged == ROOT or ROOT not in staged.parents or staged == DATA.resolve() or DATA.resolve() in staged.parents:
             raise ValueError('Staging output must be inside this project workspace')
         DATA, CHUNKS = staged, staged / 'chunks'
         MANIFEST_OUT, GRAPH_OUT, MAP_OUT = DATA / 'world-manifest.json', DATA / 'graph.json', DATA / 'map.json'
@@ -1124,7 +1149,14 @@ def main():
     # before resolving its native shared junction heights.
     structural_roads={r['id']:r for r in all_roads}
     deck_bindings=resolve_declared_deck_offsets(ROAD_PROFILES.get('deckBindings',[]),structural_roads,ROAD_PROFILES['section'])
-    road_profiles, bridge_node_heights, bridge_evidence = compile_bridge_profiles(all_roads, shared_ground, to_world, ROAD_PROFILES['bridge'], deck_bindings)
+    walking_bridge_nodes={n[0] for r in roads if r['bridge'] for n in r['sourceNodes']}
+    structural_owners=[r for r in all_roads if not r['walkable'] and r['bridge'] and any(n[0] in walking_bridge_nodes for n in r['sourceNodes'])]
+    render_roads=[*roads,*structural_owners]
+    road_profiles, bridge_node_heights, bridge_evidence = compile_bridge_profiles(
+        all_roads, shared_ground, to_world, ROAD_PROFILES['bridge'], deck_bindings,
+        component_adoptions=ROAD_PROFILES.get('componentAdoptions', ()),
+        component_trials=json.loads(args.clearance_trial.read_text(encoding='utf-8')) if args.clearance_trial else (),
+        roadbands={r['id'] for r in render_roads})
     controlled_approaches={int(key.split('/')[1]) for a in bridge_evidence['deckLinks']['applied'] for key in a.get('approachWays',[])}
     save_json(DATA / 'bridge-elevations.json', bridge_evidence)
 
@@ -1208,7 +1240,11 @@ def main():
         if profile and (profile.get('networkCorrection') or profile.get('deckProfile')):
             # Keep every physical correction knot in the rendered cap; a
             # coarser display ribbon must not erase a clearance peak.
-            extra = [road['worldLine'].interpolate(s) for s,_ in profile.get('networkCorrection',[])+profile.get('deckProfile',[])]
+            knots = [s for s,_ in profile.get('networkCorrection',[])+profile.get('deckProfile',[])]
+            if 'componentGroundSpans' in profile:
+                knots = {s for span in profile['componentGroundSpans'] for s in span
+                         if all(abs(d-s)>1e-6 for d in profile['cumulative'])}
+            extra = [road['worldLine'].interpolate(s) for s in knots]
             coords = sorted({*map(tuple,coords),*((p.x,p.y) for p in extra if geometry.distance(p)<1e-6)},key=lambda p:geometry.project(Point(p)))
         for x, z in coords:
             lon, lat = to_geo(x, z)
@@ -1217,7 +1253,8 @@ def main():
                 continue
             if profile and len(source) >= 2 and profile['length'] > 0:
                 along = road['worldLine'].project(Point(x,z))
-                y = resolved_height(road, profile, along, bridge_node_heights) if road['bridge'] or road['tags'].get('tunnel') not in {None,'','no'} else y + resolved_height(road, profile, along, bridge_node_heights) - profile_height(profile, along)
+                fitted = resolved_height(road, profile, along, bridge_node_heights)
+                y = fitted if road['bridge'] or road['tags'].get('tunnel') not in {None,'','no'} else y + fitted - profile_height(profile, along)
             output.append([x, y, z])
         return output
 
@@ -1229,9 +1266,6 @@ def main():
                 road_map.append({'id': road['id'], 'kind': road['tags'].get('highway'), 'name': road['tags'].get('name'),
                                  'walkable': road['walkable'], 'points': pts})
 
-    walking_bridge_nodes={n[0] for r in roads if r['bridge'] for n in r['sourceNodes']}
-    structural_owners=[r for r in all_roads if not r['walkable'] and r['bridge'] and any(n[0] in walking_bridge_nodes for n in r['sourceNodes'])]
-    render_roads=[*roads,*structural_owners]
     road_geoms = [r['geometry'] for r in render_roads]
     building_geoms = [r['geometry'] for r in buildings]
     water_geoms = waters
@@ -1287,7 +1321,11 @@ def main():
                     road['_ribbonFrames'], road['_ribbonStations'] = road_ribbon_frames(road['worldLine'], road['_ribbonPoints'])
                     source_nodes={round(d,6):n[0] for d,n in zip(road_profiles[road['id']]['cumulative'],road['sourceNodes'])}
                     road['_ribbonNativeNodes']=[source_nodes.get(round(road['worldLine'].project(Point(p[0],p[2])),6)) for p in road['_ribbonPoints']]
-                for first, last in road_point_windows(road['_ribbonPoints'], cell.bounds, road['renderMargin']+ROAD_PROFILES['maximumSourceSpacing']):
+                profile = road_profiles[road['id']]
+                default_elevated = road['bridge'] or road['tags'].get('tunnel') not in {None, '', 'no'} or any(abs(bridge_node_heights.get(n[0], y) - y) > .01 for n,y in zip(road['sourceNodes'], profile['dem']) if y is not None)
+                windows = road_point_windows(road['_ribbonPoints'], cell.bounds, road['renderMargin']+ROAD_PROFILES['maximumSourceSpacing'])
+                for first, last, elevated in (section for a,b in windows for section in
+                        road_elevation_windows(a, b, road['_ribbonStations'], profile.get('componentGroundSpans'), default_elevated)):
                     pts = road['_ribbonPoints'][first:last]
                     if len(pts) >= 2:
                         frames, stations = road['_ribbonFrames'][first:last], road['_ribbonStations'][first:last]
@@ -1298,13 +1336,13 @@ def main():
                                             'frames': frames, 'stations': stations, 'sourceLength': round(road['worldLine'].length, 3), 'renderMargin': round(road['renderMargin'], 4),
                                             'nativeNodeIds': road['_ribbonNativeNodes'][first:last],
                                             'structuralOwner': not road['walkable'],
-                                            'elevationMode': 'elevated' if road['bridge'] or road['tags'].get('tunnel') not in {None, '', 'no'} or any(abs(bridge_node_heights.get(n[0], road_profiles[road['id']]['dem'][i]) - road_profiles[road['id']]['dem'][i]) > .01 for i, n in enumerate(road['sourceNodes']) if road_profiles[road['id']]['dem'][i] is not None) else 'ground',
+                                            'elevationMode': 'elevated' if elevated else 'ground',
                                             'width': round(road['width'], 2), 'bridge': road['bridge'], 'tunnel': road['tags'].get('tunnel') not in {None, '', 'no'}, 'layer': road['tags'].get('layer', '0'), 'points': [[round(v, 2) for v in p] for p in pts]})
                         if road['bridge']:
                             chunk_roads[-1]['elevationClaim'] = {'method': bridge_evidence['method'], 'estimated': True, 'baselineArch': ROAD_PROFILES['bridge']['archEstimate'], 'adoptedArch': road_profiles[road['id']]['arch'], 'evidence': 'data/bridge-elevations.json'}
                             if road_profiles[road['id']].get('networkCorrection'):
                                 chunk_roads[-1]['elevationClaim']['networkCorrection'] = bridge_evidence['network']['method']
-                        elif road['id'] in controlled_approaches:
+                        elif road['id'] in controlled_approaches or elevated and 'componentGroundSpans' in profile:
                             chunk_roads[-1]['elevationClaim'] = {'method':'native-joined-controlled-deck-approach',
                                 'estimated':True,'basis':'DEM baseline with bounded shared-node approach fit; not surveyed',
                                 'evidence':'data/bridge-elevations.json'}

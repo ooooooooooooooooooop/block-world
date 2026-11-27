@@ -17,6 +17,9 @@ export const urbanR179Recovered=new Set([
   17996,17997,17998,17999,18000
 ]);
 
+export const urbanR180Recovered=new Set([16034,16035,16036]);
+export const recoveredAfterR178=i=>urbanR179Recovered.has(i)||urbanR180Recovered.has(i);
+
 export function sweepUrbanUnderpasses(t,raw,uppers,lowers,constraints){
   const upperIds=new Set(uppers.map(String));
   const entry=greenwayUnderpassFixture(t,raw,new Set([...upperIds,...lowers.map(String)]));
@@ -58,6 +61,40 @@ export function sweepUrbanUnderpasses(t,raw,uppers,lowers,constraints){
     }
     return {lower,total,blocked};
   });
+}
+
+export function groundRampConformance(raw, spansByWay, terrainChunk){
+  const entry = {...raw,originX:raw.ix*1024,originZ:raw.iz*1024};
+  const result = {vertices:0,maxDeviation:0,floating:0,buried:0,segmentModes:0};
+  for (const road of raw.roads) {
+    const spans = spansByWay[road.id];
+    if (!spans) continue;
+    for (const [i,[x,y,z]] of road.points.entries()) {
+      const station = road.stations[i];
+      // Stations are rounded to millimetres in the exported ribbon.
+      if (road.elevationMode === 'ground') {
+        const ix = Math.floor(x/1024), iz = Math.floor(z/1024);
+        const owner = ix === raw.ix && iz === raw.iz ? entry :
+          {...terrainChunk(`${ix}_${iz}`),originX:ix*1024,originZ:iz*1024};
+        const terrain = sampleTerrain(owner,x,z);
+        if (!Number.isFinite(terrain)) throw new Error(`Missing terrain at ${x}, ${z}`);
+        const deviation = y-terrain;
+        result.vertices++;
+        result.maxDeviation = Math.max(result.maxDeviation,Math.abs(deviation));
+        result.floating += Number(deviation>.015);
+        result.buried += Number(deviation<-.015);
+      }
+      if (i === 0) continue;
+      const start = road.stations[i-1];
+      if (station-start <= .001) continue;
+      const raised = spans.some(([a,b])=>start>=a-.001 && station<=b+.001);
+      const overlaps = spans.some(([a,b])=>Math.min(b,station)-Math.max(a,start)>.001);
+      if ((raised ? 'elevated' : 'ground') !== road.elevationMode || overlaps !== raised) {
+        result.segmentModes++;
+      }
+    }
+  }
+  return result;
 }
 
 export function greenwayUnderpassFixture(t,raw,ids){

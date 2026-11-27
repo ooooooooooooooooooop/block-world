@@ -2,6 +2,47 @@
 from bridge_networks import correction_at
 
 
+def installed_deck_assemblies(assemblies, evidence):
+    """Expose only the fitted binding constraints to subsequent solvers."""
+    fitted = {(r['sourceKey'], tuple(r['vehicleSourceKeys'])) for r in evidence['applied']}
+    return [a for a in assemblies if ('way/'+str(a['connector']), ('way/'+str(a['host']),)) in fitted]
+
+
+def component_deck_ties(assembly, roads, stations):
+    """Tie new clearance knots to the same validated shared section."""
+    host = assembly['host']
+    line = roads[host]['worldLine']
+    ties = list(assembly['ties'])
+    for member in assembly['members']:
+        way = member['road']
+        if host not in stations and way not in stations:
+            continue
+        a, b = member['range']
+        member_line = roads[way]['worldLine']
+
+        def project(s):
+            return line.project(member_line.interpolate(s))
+
+        start, end = project(a), project(b)
+        if abs(start-end) < 1e-7:
+            continue
+        for s in sorted(stations.get(way, ())):
+            if a <= s <= b:
+                ties.append((way, s, host, project(s)))
+        for target in sorted(stations.get(host, ())):
+            if not min(start, end) < target < max(start, end):
+                continue
+            lo, hi = a, b
+            for _ in range(45):
+                mid = (lo+hi)/2
+                if (project(mid) < target) == (end > start):
+                    lo = mid
+                else:
+                    hi = mid
+            ties.append((way, (lo+hi)/2, host, target))
+    return ties
+
+
 def resolve_deck_assemblies(roads, profiles, node_heights, constraints, assemblies,
                             options, height, clearance_ok, stair_top_nodes=frozenset(), editable=None,
                             isolated=False):

@@ -6,7 +6,7 @@ import {resolve} from 'node:path';
 import {ACTOR_BODY} from '../src/actor-motion.mjs';
 import {roadJointPatches} from '../src/road-sections.mjs';
 import {sampleTerrain,segmentHitsFurniture} from '../src/world.mjs';
-import {urbanR179Recovered,urbanR177Recovered,greenwayUnderpassFixture,malanshanParkRecovered,xiangjiangParkRecovered,yanghuRecovered} from './helpers/greenway-underpass.mjs';
+import {recoveredAfterR178,urbanR177Recovered,greenwayUnderpassFixture,malanshanParkRecovered,xiangjiangParkRecovered,yanghuRecovered} from './helpers/greenway-underpass.mjs';
 
 const read=(name,root=process.env.R173_STAGE)=>JSON.parse(readFileSync(root?resolve(root,name):new URL(`../data/${name}`,import.meta.url)));
 const decks=['1383681244','1383681245'],lower='1460899391';
@@ -25,7 +25,7 @@ test('R173 recovers six Heshun samples and preserves the R172 passing sample ide
   for(const [i,r] of catalogue.constraints.entries()){
     fields.forEach((k,j)=>identity.writeDoubleLE(r[k],(i*fields.length+j)*8));
     if(recovered.has(i))assert.ok(isTarget(r)&&r.passed,`sample ${i}`);
-    else if(r.passed&&!urbanR179Recovered.has(i)&&!urbanR177Recovered.has(i)&&!yanghuRecovered.has(i)&&!xiangjiangParkRecovered.has(i)&&!malanshanParkRecovered.has(i)){
+    else if(r.passed&&!recoveredAfterR178(i)&&!urbanR177Recovered.has(i)&&!yanghuRecovered.has(i)&&!xiangjiangParkRecovered.has(i)&&!malanshanParkRecovered.has(i)){
       preserved.push(i);
       if(editable.has(String(r.upper))||editable.has(String(r.lower)))affected++;
     }

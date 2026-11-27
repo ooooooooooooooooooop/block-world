@@ -1,3 +1,4 @@
+from hashlib import sha256
 import json
 from pathlib import Path
 import sys
@@ -20,6 +21,16 @@ def road(key, nodes, bridge=False, layer=0, kind='footway', width=2):
 
 
 class BridgeProfilesTests(unittest.TestCase):
+    def test_empty_component_adoption_preserves_r179(self):
+        roads = [road(1, [(1,0,0),(2,50,0)], bridge=True, layer=1),
+                 road(2, [(3,20,-5),(4,20,5)])]
+        args = (roads, lambda *_: 0, lambda x,z: (x,z), OPTIONS)
+        self.assertEqual(compile_bridge_profiles(*args),
+                         compile_bridge_profiles(*args, component_adoptions=[]))
+        if not ROAD_PROFILES.get('componentAdoptions'):
+            self.assertEqual(sha256((ROOT/'data/bridge-elevations.json').read_bytes()).hexdigest(),
+                             'c93b2fb82f635b18d9530b2bb0e9ee34d276e4573c4a448caccfe41ccbb68b70')
+
     def test_malanshan_released_bindings_are_isolated_and_recover_their_targets(self):
         expected = {
             'malanshan-1': (1042529053, [1042529052, 1042529054], [1042529036], 4),

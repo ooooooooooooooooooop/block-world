@@ -6,6 +6,86 @@ from shapely.geometry import Point
 WALKING={'footway','cycleway','path','steps','pedestrian','bridleway'}
 
 
+def component_topology(roads, ways, constraints, assemblies, roadbands=None):
+    """Discover dependencies inside an explicitly authorized editing boundary.
+
+    Ways outside the boundary provide fixed junction heights. A geometric
+    crossing alone never produces a native-node equality.
+    """
+    from collections import defaultdict
+
+    missing = ways - roads.keys()
+    if missing:
+        return {'status': 'missing-source', 'ways': sorted(missing)}
+    if roadbands is not None and ways - roadbands:
+        return {'status': 'missing-roadband', 'ways': sorted(ways - roadbands)}
+    incidence = defaultdict(list)
+    for way, road in roads.items():
+        for position, (node, *_) in enumerate(road['sourceNodes']):
+            incidence[node].append((way, position))
+
+    def junction(a, b):
+        ka, ia = a
+        kb, ib = b
+        if ka == kb:
+            return True
+        ra, rb = roads[ka], roads[kb]
+        def layer(r):
+            tunnel = r['tags'].get('tunnel') not in {None, '', 'no'}
+            return float(r['tags'].get('layer', 1 if r['bridge'] else -1 if tunnel else 0))
+        if layer(ra) == layer(rb):
+            return True
+        a_end = ia in (0, len(ra['sourceNodes'])-1)
+        b_end = ib in (0, len(rb['sourceNodes'])-1)
+        # At a deck abutment the other way may continue through the node.
+        # Two explicitly stratified interiors never form a junction.
+        return ((a_end and b_end) or
+                (a_end and 'layer' not in rb['tags']) or
+                (b_end and 'layer' not in ra['tags']))
+
+    neighbours = {way: set() for way in ways}
+    joins = []
+    anchors = []
+    stratified = set()
+    for node, entries in incidence.items():
+        for i, a in enumerate(entries):
+            for b in entries[i+1:]:
+                if not ({a[0], b[0]} & ways):
+                    continue
+                if not junction(a, b):
+                    stratified.add(node)
+                    continue
+                if {a[0], b[0]} <= ways:
+                    joins.append((node, a, b))
+                    neighbours[a[0]].add(b[0])
+                    neighbours[b[0]].add(a[0])
+                else:
+                    anchors.append((node, a, b) if a[0] in ways else (node, b, a))
+    for way in ways:
+        road = roads[way]
+        for i in (0, len(road['sourceNodes'])-1):
+            node = road['sourceNodes'][i][0]
+            if not any(other != (way, i) and junction((way, i), other)
+                       for other in incidence[node]):
+                anchors.append((node, (way, i), None))
+    for a, b in [(c['upper'], c['lower']) for c in constraints] + [
+            (a, b) for assembly in assemblies for a, _, b, _ in assembly['ties']]:
+        if {a, b} <= ways:
+            neighbours[a].add(b)
+            neighbours[b].add(a)
+    seen = set()
+    pending = [min(ways)]
+    while pending:
+        way = pending.pop()
+        if way not in seen:
+            seen.add(way)
+            pending.extend(neighbours[way] - seen)
+    if seen != ways:
+        return {'status': 'disconnected-source', 'ways': sorted(ways - seen)}
+    return {'status': 'ready', 'joins': joins, 'anchors': anchors,
+            'stratified': {node: incidence[node] for node in sorted(stratified)}}
+
+
 def resolve_declared_deck_offsets(declarations, roads, section):
     """Resolve a side path against the owner's finished sidewalk, not its base.
 

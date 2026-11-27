@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {ACTOR_BODY} from '../src/actor-motion.mjs';
-import {sweepUrbanUnderpasses, urbanR179Recovered} from './helpers/greenway-underpass.mjs';
+import {sweepUrbanUnderpasses, recoveredAfterR178} from './helpers/greenway-underpass.mjs';
 
 const read = path => JSON.parse(readFileSync(new URL(path, import.meta.url)));
 const sha = value => createHash('sha256').update(value).digest('hex');
@@ -17,7 +17,7 @@ test('R178 preserves the catalogue geometry and the complete R177 passing set', 
   const passed = [];
   for (const [i, row] of constraints.entries()) {
     fields.forEach((field, j) => identity.writeDoubleLE(row[field], (i * fields.length + j) * 8));
-    if (row.passed && !urbanR179Recovered.has(i)) passed.push(i);
+    if (row.passed && !recoveredAfterR178(i)) passed.push(i);
   }
   assert.equal(constraints.length, 18679);
   assert.equal(passed.length, 16233);
