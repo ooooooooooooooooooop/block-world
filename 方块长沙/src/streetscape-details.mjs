@@ -55,6 +55,7 @@ function buildInstancedBoxes(items, material, name) {
     dummy.rotation.set(it.rx || 0, it.ry || 0, it.rz || 0);
     dummy.scale.set(it.sx, it.sy, it.sz);
     dummy.updateMatrix();
+    if(it.riseX!==undefined){dummy.matrix.elements[1]=it.riseX;dummy.matrix.elements[9]=it.riseZ;}
     mesh.setMatrixAt(i, dummy.matrix);
     if (it.color !== undefined) {
       color.setHex(it.color);
@@ -100,7 +101,7 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
     }
   }
 
-  function buildChunkDetails(entry, { heightAt, buildingsAt, waterAt } = {}) {
+  function buildChunkDetails(entry, { heightAt, buildingsAt, waterAt, roadHeight, reserved } = {}) {
     const group = new THREE.Group();
     group.name = `streetscape-${entry.key}`;
     group.userData = { decorativeVisual: true, estimated: true, role: 'expressive-streetscape-visual' };
@@ -115,6 +116,8 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
 
     const ox = entry.originX;
     const oz = entry.originZ;
+    const size=entry.terrain?.size;
+    const inside=(x,z,r)=>size==null||(x-r>ox&&z-r>oz&&x+r<ox+size&&z+r<oz+size);
     const blockedSpot = (wx, wz, y) => {
       if (buildingsAt?.(wx, wz, y)) return true;
       if (waterAt?.(entry, wx, wz, y)) return true;
@@ -133,6 +136,14 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
       return false;
     };
 
+    const nodeOwners=new Map(),junctions=new Set();
+    for(const road of entry.roads??[]){
+      for(const node of road.nativeNodeIds??[]){
+        if(node==null)continue;
+        if(nodeOwners.has(node)&&nodeOwners.get(node)!==road.id)junctions.add(node);
+        else nodeOwners.set(node,road.id);
+      }
+    }
     for (const road of entry.roads ?? []) {
       if (road.bridge || road.tunnel || road.areaSpine) continue;
       if (!MAJOR_ROAD_KINDS.has(road.kind)) continue;
@@ -157,6 +168,9 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
       if (totalLen >= 24 && markings.length < 420) {
         for (const endIdx of [0, pts.length - 1]) {
           const p0 = pts[endIdx];
+          const node=road.nativeNodeIds?.[endIdx],station=road.stations?.[endIdx];
+          if(!inside(p0.x,p0.z,.05)||(road.nativeNodeIds && node==null))continue;
+          if(station>.05 && station<road.sourceLength-.05 && !junctions.has(node))continue;
           const p1 = endIdx === 0 ? pts[1] : pts[pts.length - 2];
           const dx = p1.x - p0.x;
           const dz = p1.z - p0.z;
@@ -167,33 +181,26 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
           const nx = -tz;
           const nz = tx;
           const yaw = Math.atan2(tx, tz);
-          const cx = p0.x + tx * 3.6;
-          const cz = p0.z + tz * 3.6;
-          const cy = p0.y + ((p1.y - p0.y) * Math.min(3.6 / segLen, 0.4));
+          const slope=(p1.y-p0.y)/segLen;
           const stripeSpan = Math.max(2.6, Math.min(roadHalf * 1.65, 11));
           const stripeCount = Math.max(4, Math.min(8, Math.floor(stripeSpan / 1.15)));
-          for (let s = 0; s < stripeCount; s += 1) {
-            const offset = -stripeSpan * 0.5 + ((s + 0.5) * stripeSpan) / stripeCount;
-            markings.push({
-              x: cx + nx * offset - ox,
-              y: cy + 0.035,
-              z: cz + nz * offset - oz,
-              ry: yaw,
-              sx: 0.45,
-              sy: 0.02,
-              sz: 2.4,
-            });
+          function addMark(distance,offset,width,length){
+            const x=p0.x+tx*distance+nx*offset,z=p0.z+tz*distance+nz*offset;
+            if(!inside(x,z,Math.hypot(width,length)/2))return;
+            const heights=[];
+            for(const along of [-length/2,length/2])for(const across of [-width/2,width/2]){
+              const wx=x+tx*along+tz*across,wz=z+tz*along-tx*across;
+              const y=roadHeight?roadHeight(road,wx,wz):p0.y+slope*(distance+along)+(bands[0]?.y??0);
+              if(!Number.isFinite(y))return;
+              heights.push(y);
+            }
+            const [a,b,c,d]=heights;
+            if(Math.abs(a+d-b-c)>.03)return;
+            markings.push({x:x-ox,z:z-oz,y:(a+b+c+d)/4+.025,ry:yaw,sx:width,sy:.015,sz:length,
+              riseX:(b-a+d-c)/2,riseZ:(c-a+d-b)/2});
           }
-          // Stop line ahead of crosswalk
-          markings.push({
-            x: p0.x + tx * 5.8 - ox,
-            y: cy + 0.035,
-            z: p0.z + tz * 5.8 - oz,
-            ry: yaw,
-            sx: stripeSpan,
-            sy: 0.02,
-            sz: 0.28,
-          });
+          for(let s=0;s<stripeCount;s++)addMark(3.6,((s+.5)/stripeCount-.5)*stripeSpan,.45,2.4);
+          addMark(5.8,0,stripeSpan,.28);
         }
       }
 
@@ -217,12 +224,13 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
           const pz = a.z + (b.z - a.z) * t;
           const py = a.y + (b.y - a.y) * t;
           for (const side of [-1, 1]) {
-            const offset = halfExtent + 1.15;
+            const offset = halfExtent + 2.4;
             const wx = px + nx * offset * side;
             const wz = pz + nz * offset * side;
+            if(!inside(wx,wz,2.35))continue;
             const wy = heightAt ? heightAt(wx, wz) : py;
             if (!Number.isFinite(wy) || Math.abs(wy - py) > 1.2) continue;
-            if (blockedSpot(wx, wz, wy) || tooCloseToTree(wx, wz, 11)) continue;
+            if (reserved?.(wx,wz,wy,2.35,6.5)||blockedSpot(wx, wz, wy) || tooCloseToTree(wx, wz, 11)) continue;
 
             const r = hash2D(wx, wz, side + 7);
             treeOccupied.push([wx, wz]);
@@ -256,6 +264,7 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
     for (const b of entry.buildings ?? []) {
       const ring = b.polygon;
       if (!Array.isArray(ring) || ring.length < 3) continue;
+      if(!ring.every(([x,z])=>inside(x,z,0)))continue;
       const baseY = Number(b.minY);
       const topY = Number(b.maxY);
       const height = topY - baseY;
@@ -287,8 +296,8 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
           const rd = Math.min((maxZ - minZ) * 0.26, 4.4);
           const rh = 1.4 + hash2D(cx, cz, 107) * 1.8;
           const roofColor = ROOF_COLORS[Math.floor(hash2D(cx, cz, 113) * ROOF_COLORS.length)];
-          roofs.push({ x: cx - ox, y: topY + rh * 0.5, z: cz - oz, sx: Math.max(1.8, rw), sy: rh, sz: Math.max(1.8, rd), color: roofColor });
-          if (rRoof < 0.35) {
+          if(!reserved?.(cx,cz,topY,Math.hypot(Math.max(1.8,rw),Math.max(1.8,rd))/2,rh))roofs.push({ x: cx - ox, y: topY + rh * 0.5, z: cz - oz, sx: Math.max(1.8, rw), sy: rh, sz: Math.max(1.8, rd), color: roofColor });
+          if (rRoof < 0.35 && !reserved?.(cx+rw*.45,cz-rd*.35,topY,.82,1.1)) {
             // Secondary smaller rooftop AC/vent unit
             roofs.push({ x: cx + rw * 0.45 - ox, y: topY + 0.55, z: cz - rd * 0.35 - oz, sx: 1.2, sy: 1.1, sz: 1.2, color: 0xadb3b8 });
           }
@@ -316,6 +325,8 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
             nz = -nz;
           }
           const yaw = Math.atan2(dx, dz);
+          const radius=Math.hypot(Math.min(edgeLen*.62,7.5)/2,1.25);
+          if(!inside(midX,midZ,radius)||reserved?.(midX,midZ,baseY+3,radius,4.3))continue;
           const seed = hash2D(midX, midZ, 211);
 
           // Storefront angled awning

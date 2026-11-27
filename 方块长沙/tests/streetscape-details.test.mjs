@@ -1,3 +1,7 @@
+import {readFileSync} from 'node:fs';
+import {compileLandscapeAssembly} from '../src/landscape-assembly.mjs';
+import {prepareRoadSection} from '../src/road-sections.mjs';
+import {sampleTerrain} from '../src/world.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -62,8 +66,54 @@ test('streetscape-details 按分块合批生成斑马线、行道树、雨棚、
   assert.ok(result.counts.drawCalls <= 7, '全分块街景细节合批不超过 7 个 Draw Call');
   assert.equal(entry.furniture.length, 0, '纯视觉表达层不得写入物理障碍列表');
 
+  entry.terrain={size:100};
+  entry.roads[0].points=[{x:0,y:10,z:50},{x:80,y:18,z:50}];
+  const constrained=kit.buildChunkDetails(entry,{roadHeight:(road,x,z)=>10+x*.1+z*.02,reserved:()=>true});
+  assert.equal(constrained.counts.trees+constrained.counts.accents+constrained.counts.signs+constrained.counts.roofs,0);
+  const mesh=constrained.group.getObjectByName('streetscape-crosswalk');
+  assert.ok(mesh.count>0);
+  for(let i=0;i<mesh.count;i++){
+    const matrix=new THREE.Matrix4();mesh.getMatrixAt(i,matrix);
+    for(const u of [-.5,.5])for(const v of [-.5,.5]){
+      const p=new THREE.Vector3(u,0,v).applyMatrix4(matrix);
+      assert.ok(p.x>70,'clipped endpoint must not generate markings');
+      assert.ok(Math.abs(p.y-(10+p.x*.1+p.z*.02+.025))<1e-5);
+    }
+  }
   kit.setTime('night');
   assert.equal(kit.evidence().timeMode, 'night');
   kit.dispose();
   dummyTex.dispose();
+});
+
+test('R175 released road corridors stay free of neighbouring streetscape volumes',()=>{
+  const data=JSON.parse(readFileSync(new URL('../data/chunks/-5_0.json',import.meta.url)));
+  const entry={key:data.key,originX:data.ix*data.terrain.size,originZ:data.iz*data.terrain.size,
+    terrain:data.terrain,group:new THREE.Group(),buildings:data.buildings.map(b=>({...b,
+      minY:b.baseDatum.elevation,maxY:b.baseDatum.elevation+b.height}))};
+  entry.roads=data.roads.map(r=>prepareRoadSection({...r,points:r.points.map(([x,y,z])=>({x,y,z}))},entry));
+  const heightAt=(x,z)=>sampleTerrain(entry,x,z);
+  const landscape=compileLandscapeAssembly({entry,data,sites:[],heightAt});
+  const kit=createStreetscapeKit({surfaces:{texture:()=>null},createMaterial:(color,opts)=>new THREE.MeshLambertMaterial({color,...opts})});
+  const {group}=kit.buildChunkDetails(entry,{heightAt,reserved:(x,z,y,r)=>landscape.reservesDecoration({x,z},r)});
+  const corridors=entry.roads.filter(r=>['390184378','390184379','368350135'].includes(r.id));
+  assert.equal(corridors.length,3);
+  let checked=0;
+  for(const mesh of group.children){
+    if(mesh.name==='streetscape-crosswalk')continue;
+    for(let i=0;i<mesh.count;i++){
+      const matrix=new THREE.Matrix4();mesh.getMatrixAt(i,matrix);
+      const pos=new THREE.Vector3().setFromMatrixPosition(matrix);
+      const scale=new THREE.Vector3().setFromMatrixScale(matrix);
+      const radius=Math.hypot(scale.x,scale.z)/2;
+      const x=pos.x+entry.originX,z=pos.z+entry.originZ;
+      for(const road of corridors)for(let j=1;j<road.points.length;j++){
+        const a=road.points[j-1],b=road.points[j],dx=b.x-a.x,dz=b.z-a.z;
+        const t=Math.max(0,Math.min(1,((x-a.x)*dx+(z-a.z)*dz)/(dx*dx+dz*dz||1)));
+        assert.ok(Math.hypot(x-a.x-t*dx,z-a.z-t*dz)>=radius+road.width/2,mesh.name+' overlaps '+road.id);
+      }
+      checked++;
+    }
+  }
+  assert.ok(checked>0);kit.dispose();
 });

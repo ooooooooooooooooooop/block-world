@@ -74,5 +74,15 @@ export function compileLandscapeAssembly({entry,data,cover,sites,heightAt,paths=
   }
  }
  const crowns=objects.filter(o=>o.kind==='tree'),index=createPlanarIndex(crowns,o=>{const r=o.dimensions.crownDiameter/2;return{minX:o.x-r,maxX:o.x+r,minZ:o.z-r,maxZ:o.z+r};});
- return{objects,evidence:{version:2,fields,rejected,estimated:true,terrainEdited:false,sourceTreeIdentitiesPreserved:true,airClearances:airClearances.map(c=>c.id)},conflictsWithClearance,suppressesProxy:(x,z,radius=0)=>index.query(x-radius,z-radius,x+radius,z+radius).some(o=>Math.hypot(x-o.x,z-o.z)<radius+o.dimensions.crownDiameter/2)};
+ const publicRegions=[...(entry.publicAreas??[]),...(entry.elevatedPublicAreas??[])];
+ const roadLines=(entry.roads??[]).flatMap(road=>{
+  const radius=Math.max((road.width??2)/2,...(road.crossSection?.bands??[]).flatMap(b=>[Math.abs(b.min),Math.abs(b.max)]));
+  return road.points.slice(1).map((b,i)=>({a:point(road.points[i]),b:point(b),width:radius*2}));
+ });
+ const corridors=createPlanarIndex([...lines,...roadLines],({a,b,width})=>({
+  minX:Math.min(a.x,b.x)-width/2,maxX:Math.max(a.x,b.x)+width/2,
+  minZ:Math.min(a.z,b.z)-width/2,maxZ:Math.max(a.z,b.z)+width/2
+ }));
+ const reservesDecoration=(p,r)=>publicRegions.some(region=>nearRegion(p,region,r))||corridors.query(p.x-r,p.z-r,p.x+r,p.z+r).some(l=>distanceToSegment(p,l.a,l.b)<l.width/2+r);
+ return{objects,reservesDecoration,evidence:{version:2,fields,rejected,estimated:true,terrainEdited:false,sourceTreeIdentitiesPreserved:true,airClearances:airClearances.map(c=>c.id)},conflictsWithClearance,suppressesProxy:(x,z,radius=0)=>index.query(x-radius,z-radius,x+radius,z+radius).some(o=>Math.hypot(x-o.x,z-o.z)<radius+o.dimensions.crownDiameter/2)};
 }

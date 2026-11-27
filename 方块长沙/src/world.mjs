@@ -804,7 +804,17 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     entry.visibleSurfaceOwnership=resolveVisibleSurfaces(entry.group);
     entry.cameraOccluders=snapshotCameraOccluders(entry.group);
     const groups=[];entry.group.traverse(o=>{if(o.isGroup)groups.push(o);});for(const group of groups){const materials=new Set(group.children.filter(o=>o.isMesh&&!o.isInstancedMesh).map(o=>o.material));for(const material of materials)mergeStaticMeshes(group,material);}
-    entry.streetscape=streetscapeKit.buildChunkDetails(entry,{heightAt:(x,z)=>sampleTerrain(entry,x,z),buildingsAt:(x,z,y)=>buildingAt(entry,x,z,y,ACTOR_BODY)||buildingsAt(x,z,y),waterAt});
+    entry.streetscape=streetscapeKit.buildChunkDetails(entry,{heightAt:(x,z)=>sampleTerrain(entry,x,z),buildingsAt:(x,z,y)=>buildingAt(entry,x,z,y,ACTOR_BODY),
+      waterAt:(e,x,z,y)=>hitsUnbridgedWater(e,x,z,y),
+      roadHeight:(road,x,z)=>{
+        const surface=roadSectionSurfaceAt(road,x,z,sampleTerrain(entry,x,z));
+        return surface?.role==='carriageway'?surface.y-ROAD_SECTION_DEFAULTS.feetClearance:null;
+      },
+      reserved:(x,z,y,r,height)=>landscape.reservesDecoration({x,z},r)
+        ||landscape.conflictsWithClearance({x,z,y,dimensions:{height,crownDiameter:r*2}})
+        ||landscape.suppressesProxy(x,z,r)||environmentSource?.suppressesProxy(x,z,r)
+        ||heritageKit.suppressesProxy(entry,x,z,y)||furnitureSite.suppressesProxy(x,z,r)
+    });
   }
 
   function registerSceneSources(entry){
