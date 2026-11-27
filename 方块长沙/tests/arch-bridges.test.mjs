@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {createHash} from 'node:crypto';
 import * as THREE from 'three';
 import {ARCH_BRIDGES} from '../src/arch-bridge-data.mjs';
 import {archBridgeLayout,catenaryOrdinate,sourceBridgeStation,createArchBridgeParts,assembleArchBridges} from '../src/arch-bridges.mjs';
 import {prepareRoadSection,roadBridgeSection,roadBandGeometry,closeRoadDeckGeometry,ROAD_SECTION_DEFAULTS} from '../src/road-sections.mjs';
-import {sampleTerrain,hitsFurniture,segmentHitsFurniture} from '../src/world.mjs';
+import {createArchBridgeLighting,disposeTree,sampleTerrain,hitsFurniture,segmentHitsFurniture} from '../src/world.mjs';
+import {createCityMaterialLibrary} from '../src/city-materials.mjs';
 import {createWalkSurfaceIndex,walkSolid} from '../src/walk-spaces.mjs';
 import {ACTOR_BODY} from '../src/actor-motion.mjs';
 import {createPlanarIndex,furnitureBounds} from '../src/planar-index.mjs';
@@ -66,7 +68,7 @@ test('21 spans have continuous ribs and vaults, 22 distinct bents and finite clo
    }
   }}finally{for(const part of parts)part.geometry.dispose();}
  }
- assert.equal(byRib.size,21*5);assert.equal(supports.size,22);assert.ok(triangles>10000);
+ assert.equal(byRib.size,21*5);assert.equal(supports.size,22);assert.equal(triangles,172100);
  assert.equal(legs.size,22);assert.ok([...supports].every(s=>legs.get(s)===2));
  assert.ok(jointVertices[0].size>40,'both ribs and vaults meet at the shared bent');assert.deepEqual(jointVertices[0],jointVertices[1]);
  for(const kind of ['arch-rib','arch-vault','spandrel-arch','spandrel-column','arch-transverse','bridge-pier','pier-cap'])assert.ok(kinds.has(kind));
@@ -159,6 +161,55 @@ test('R170 solids leave east-bank carriageways, sidewalks, cycleways, stairs and
 
 test('arch assembly does not mutate road geometry, sidewalks, blind strips or source topology',()=>{
  const e=entry('-4_0'),before=JSON.stringify(e.roads),materials=new THREE.MeshBasicMaterial();try{const evidence=assembleArchBridges(e,ARCH_BRIDGES,{groundAt:(x,z)=>sampleTerrain(e,x,z),material:materials});assert.equal(JSON.stringify(e.roads),before);assert.deepEqual(evidence.map(x=>x.spanCount),[17,4]);assert.equal(evidence[1].clearanceAdaptation.basis,east.clearanceBasis);assert.ok(evidence.every(x=>x.estimated&&!x.independentMeasurement));assert.ok(e.group.children.every(o=>o.userData.walkSolid&&!o.userData.walkSurface));}finally{dispose(e);materials.dispose();}
+});
+
+test('world-owned rib lighting preserves ordered collision vertices and releases both materials once',()=>{
+ const library=createCityMaterialLibrary(),structure=library.create(0xa2a398);
+ const lighting=createArchBridgeLighting(structure),ribs=lighting.archRibMaterial;
+ const releases=[0,0],spans=ARCH_BRIDGES.map(()=>new Set()),litRibs=ARCH_BRIDGES.map(()=>new Set());
+ const hash=createHash('sha256');
+ [structure,ribs].forEach((material,i)=>material.addEventListener('dispose',()=>releases[i]++));
+ assert.equal(ribs.userData.worldShared,true);
+ assert.equal(ribs.userData.estimated,true);
+ assert.equal(ribs.emissive.getHex(),0xffbf75);
+ for(const [mode,intensity] of [['day',0],['sunset',.18],['night',.55],['day',0]]){
+  lighting.setTime(mode);
+  assert.equal(ribs.emissiveIntensity,intensity);
+  assert.equal(structure.emissive.getHex(),0);
+ }
+ for(const key of keys){
+  const e=entry(key);
+  const groundAt=(x,z)=>sampleTerrain(e,x,z);
+  const evidence=assembleArchBridges(e,ARCH_BRIDGES,{groundAt,material:structure,archRibMaterial:ribs});
+  const baseline=entry(key);
+  assembleArchBridges(baseline,ARCH_BRIDGES,{groundAt,material:structure});
+  assert.equal(e.group.children.length,baseline.group.children.length);
+  assert.deepEqual(e.group.children.map(m=>m.userData),baseline.group.children.map(m=>m.userData));
+  disposeTree(baseline.group);
+  evidence.forEach((item,i)=>{
+   assert.equal(item.id,ARCH_BRIDGES[i].id);
+   for(const span of item.loadedSpans)spans[i].add(span);
+   for(const rib of item.litRibs)litRibs[i].add(rib);
+  });
+  for(const mesh of e.group.children){
+   const isRib=mesh.userData.walkSolid.kind==='arch-rib';
+   assert.equal(mesh.material,isRib?ribs:structure);
+   assert.equal(mesh.castShadow,true);
+   assert.equal(mesh.receiveShadow,true);
+   assert.equal(mesh.geometry.index,null);
+   const a=mesh.geometry.attributes.position.array;
+   hash.update(Buffer.from(a.buffer,a.byteOffset,a.byteLength));
+  }
+  disposeTree(e.group);
+  assert.deepEqual(releases,[0,0]);
+ }
+ assert.equal(hash.digest('hex'),'925681b8588af697149397bd8366e57871b25dcb008e1a6810091ce531138eaa');
+ assert.deepEqual(spans.map(s=>s.size),[17,4]);
+ assert.deepEqual(litRibs.map(s=>s.size),[85,20]);
+ lighting.dispose();
+ lighting.dispose();
+ library.dispose();
+ assert.deepEqual(releases,[1,1]);
 });
 
 test('one common factory accepts a second span inventory, coefficient, section size and source orientation, with physical solid occupancy',()=>{

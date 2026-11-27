@@ -11,6 +11,15 @@ for(const family of ['city-kit','landmarks']){
   if(hash!==item.sha256)throw new Error(`Model source changed without catalog update: ${item.path}`);
  }
 }
+const manifest=JSON.parse(await readFile(resolve(root,'data/world-manifest.json'),'utf8'));
+const {auditRiverBoatRoutes}=await import('./lib/river-boat-route-audit.mjs');
+const {RIVER_BOAT_ROUTE_PLAN}=await import('../src/river-boat-routes.mjs');
+const boatAudit=await auditRiverBoatRoutes({manifest,routePlan:RIVER_BOAT_ROUTE_PLAN,async readChunk(path,key){
+ if(path!=='data/chunks/'+key+'.json')throw new Error('Unsafe chunk path: '+path);
+ return JSON.parse(await readFile(resolve(root,path),'utf8'));
+}});
+if(!boatAudit.ok)throw new Error('Xiangjiang boat route audit failed: '+JSON.stringify(boatAudit.failures));
+console.log('Xiangjiang boat route audit passed for '+boatAudit.routes.map(r=>r.id).join(', '));
 await mkdir(out,{recursive:true});
 for(const item of ['index.html','styles.css','src','assets'])await cp(resolve(root,item),resolve(out,item),{recursive:true});
 await mkdir(resolve(out,'data'),{recursive:true});
@@ -189,7 +198,6 @@ if(chroniclesText!==null){
 const evidenceData = JSON.parse(await readFile(resolve(out, 'data/building-height-evidence.json'), 'utf8'));
 evidenceData._validated = true;
 await writeFile(resolve(out, 'data/building-height-evidence.json'), JSON.stringify(evidenceData));
-const manifest=JSON.parse(await readFile(resolve(root,'data/world-manifest.json'),'utf8'));
 const publicAreas=JSON.parse(await readFile(resolve(root,'data/public-areas.json'),'utf8'));
 const {validatePublicAreas}=await import('../src/public-areas.mjs');
 validatePublicAreas(publicAreas,manifest,JSON.parse(await readFile(resolve(root,'data/building-assets.json'),'utf8')).sourceSha256);

@@ -16,7 +16,9 @@ import {compactAreaDecks,assembleCompactAreaDeck} from './public-decks.mjs';
 import {assemblePublicBridgeAccesses} from './public-bridge-access.mjs';
 import {ORANGE_BRIDGE_ACCESSES,PUBLIC_BRIDGE_ACCESSES} from './public-bridge-access-data.mjs';
 import {assembleIslandBridgeAccesses} from './island-bridge-access.mjs';
-import {assembleArchBridges} from './arch-bridges.mjs';
+import {assembleArchBridges,ARCH_RIB_GLOW} from './arch-bridges.mjs';
+import {RIVER_BOAT_ROUTE_PLAN} from './river-boat-routes.mjs';
+import {createRiverBoatSystem} from './river-boats.mjs';
 import {ARCH_BRIDGES} from './arch-bridge-data.mjs';
 import {spanningPublicDecks,assembleSpanningPublicDeck,sourceAreaBindings} from './spanning-decks.mjs';
 import {regionContains} from './surface-openings.mjs';
@@ -366,6 +368,25 @@ export function registerSourceComponents(entry,bindings){
 // A two-dimensional map/POI target still permits the usual nearest-road search.
 export function routeTargetVerticalLimit(target,connectionId=null){return connectionId ? .35 : Number.isFinite(target?.y) ? 1.25 : Infinity;}
 
+export function createArchBridgeLighting(archStructureMaterial) {
+  archStructureMaterial.userData.worldShared=true;
+  const archRibMaterial=archStructureMaterial.clone();
+  archRibMaterial.userData.estimated=true;
+  archRibMaterial.emissive.setHex(0xffbf75);
+  archRibMaterial.emissiveIntensity=ARCH_RIB_GLOW.day;
+  let disposed=false;
+  return {
+    archRibMaterial,
+    setTime(mode){if(Object.hasOwn(ARCH_RIB_GLOW,mode))archRibMaterial.emissiveIntensity=ARCH_RIB_GLOW[mode];},
+    dispose(){
+      if(disposed)return;
+      disposed=true;
+      archStructureMaterial.dispose();
+      archRibMaterial.dispose();
+    }
+  };
+}
+
 export async function createWorld({ canvas, manifest, pois = [], buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, visualDetails = {}, onState, onNotice } = {}) {
   if (!canvas) throw new TypeError('createWorld requires a canvas');
   if (!manifest || manifest.schemaVersion !== 1) throw new TypeError('Unsupported or missing world manifest schemaVersion');
@@ -417,7 +438,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const bridgeStructureMaterials={frame:colorMaterial(0xb6a27e,{colourSource:bridgeReference}),brace:colorMaterial(0x6f7372,{colourSource:bridgeReference}),pier:colorMaterial(0xa2a398,{colourSource:bridgeReference}),rail:colorMaterial(0x9ca9a5,{colourSource:bridgeReference}),underside:colorMaterial(0x686b68,{side:THREE.DoubleSide,colourSource:bridgeReference}),marking:colorMaterial(0xdfbd5a,{colourSource:bridgeReference})};
   for(const material of Object.values(bridgeStructureMaterials))material.userData.worldShared=true;
   const archStructureMaterial=ARCH_BRIDGES.length?colorMaterial(0xa2a398,{colourSource:{state:'reference-estimate',source:ARCH_BRIDGES[0].source}}):null;
-  if(archStructureMaterial)archStructureMaterial.userData.worldShared=true;
+  const archLighting=archStructureMaterial?createArchBridgeLighting(archStructureMaterial):null;
   const lighting=createCityLighting(scene,sun,{renderer,materials});
   const cityClouds=createCityClouds(scene);
   const cityWeather=createCityWeather(scene);
@@ -449,6 +470,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const trafficEnabled = visualDetails.traffic !== false;
   const ecologyEnabled = visualDetails.streetEcology !== false;
   const traffic = createTrafficSystem({worldRoot, quality:qualityMode, enabled:trafficEnabled});
+  const riverBoats=createRiverBoatSystem({worldRoot,routePlan:RIVER_BOAT_ROUTE_PLAN,quality:qualityMode,enabled:visualDetails.riverBoats!==false});
   const surfaceMaterials=new Map();
   function surfaceMaterial(profile){const key=profile.texture+':'+(profile.color??0xffffff);if(!surfaceMaterials.has(key)){const material=colorMaterial(profile.color??0xffffff,{map:surfaces.texture(profile.texture)});material.userData.worldShared=true;surfaceMaterials.set(key,material);}return surfaceMaterials.get(key);}
   const wuyiKit=createWuyiKit({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy()),surfaces,createMaterial:materials.create,environmentSource});
@@ -816,7 +838,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
      });
      const islandAccess=assembleIslandBridgeAccesses(entry,ORANGE_BRIDGE_ACCESSES,{groundAt:(x,z)=>sampleTerrain(entry,x,z),materials:{...accessMaterials,structure:archStructureMaterial}});
      entry.surfaceEvidence.push(...islandAccess.map(fact=>({...fact,role:'island-bridge-access'})));
-    assembleArchBridges(entry,ARCH_BRIDGES,{groundAt:(x,z)=>sampleTerrain(entry,x,z),material:archStructureMaterial});
+    assembleArchBridges(entry,ARCH_BRIDGES,{groundAt:(x,z)=>sampleTerrain(entry,x,z),material:archStructureMaterial,archRibMaterial:archLighting.archRibMaterial});
     const mapped=[],conflicts=[];
     for(const source of environmentSource?.forChunk(entry.key)??[]){
       const y=sampleTerrain(entry,source.x,source.z);
@@ -1315,6 +1337,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if (disposed || !Number.isFinite(player.x)) return;
     const dt = clamp(Number(dtSeconds) || 0, 0, 0.1);
     traffic.update(dt);
+    riverBoats.update(dt);
     let command = {
       forward: Number(input.forward) || 0, right: Number(input.right) || 0,
       run: Boolean(input.run), jump: Boolean(input.jump),
@@ -1431,6 +1454,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     cityWater.setTime(timeMode, weather);
     cityClouds.setTime(timeMode, weather);
     cityWeather.setWeather(weather);
+    riverBoats.setWeather(weather);
     syncWeatherFog();
     syncWeatherShelter(true);
     cityWeather.syncFrame(camera, renderOriginX, renderOriginZ, cameraShelter);
@@ -1440,6 +1464,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if (!Object.hasOwn(QUALITY_PRESETS, mode)) return;
     qualityMode = mode;
     traffic.setQuality(mode);
+    riverBoats.setQuality(mode);
     const preset = QUALITY_PRESETS[mode];
     renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, preset.maxDpr));
     renderer.shadowMap.enabled = preset.shadows;
@@ -1457,10 +1482,20 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     resize();
     notifyState(true);
   }
+  function archRibEvidence(){
+    const records=[...entries.values()].flatMap(entry=>entry.surfaceEvidence.filter(r=>r.role==='source-arch-bridge'));
+    return Object.fromEntries(ARCH_BRIDGES.map(({id})=>{
+      const loaded=records.filter(r=>r.id===id);
+      return [id,{estimated:true,emissiveIntensity:archLighting.archRibMaterial.emissiveIntensity,
+        loadedSpanCount:new Set(loaded.flatMap(r=>r.loadedSpans)).size,
+        litRibCount:new Set(loaded.flatMap(r=>r.litRibs)).size}];
+    }));
+  }
   function prepareFrame(forceShadow = false) {
     syncWeatherShelter();
     const cameraWorld = { x:camera.position.x + renderOriginX, z:camera.position.z + renderOriginZ };
     traffic.sync({cameraWorld:player, renderOriginX, renderOriginZ});
+    riverBoats.sync({cameraWorld,renderOriginX,renderOriginZ,loadedEntries:entries});
     streetscapeKit.syncEcology(entries.values(), {quality:qualityMode, cameraWorld, enabled:ecologyEnabled});
     cityWater.syncOrigin(renderOriginX, renderOriginZ, camera.position.x + renderOriginX, camera.position.z + renderOriginZ);
     cityWeather.syncFrame(camera, renderOriginX, renderOriginZ, cameraShelter);
@@ -1479,6 +1514,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if (!['day', 'sunset', 'night'].includes(mode)) return;
     timeMode = mode;
     traffic.setTime(mode);
+    archLighting?.setTime(mode);
+    riverBoats.setTime(mode);
     heritageKit.setTime(mode);
     sourceModelKit.setTime(mode);
     for (const entry of entries.values()) setLandmarkTime(entry.refinedLandmark, mode);
@@ -1657,6 +1694,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if (disposed) return;
     disposed = true;
     traffic.dispose();
+    riverBoats.dispose();
+    archLighting?.dispose();
     for (const controller of controllers) controller.abort();
     controllers.clear();
     for (const entry of entries.values()) { entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);worldRoot.remove(entry.group); disposeTree(entry.group); }
@@ -1709,5 +1748,5 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       place,arrivals,visitTargets,
       nearestPoi: poi ? { id: poi.id ?? null, name: poi.name ?? '',objectId:poiObjectId(poi),pointRole:'representative',eligibleVisit:!place?.objectId||place.objectId===poiObjectId(poi),distance: Math.hypot(Number(poi.world.x) - player.x, Number(poi.world.z) - player.z) } : null,
       loading: inflight.size > 0, blocked: blocked ? { ...blocked } : null, cameraMode, cameraFov:camera.fov, photoMode, photoView:photoOptions.view||null, photoAim:photoAim?{yaw:photoAim.yaw,pitch:photoAim.pitch}:null, time: timeMode, weather, autoWalk, routeIndex, routePointCount: routePoints.length,autoSteering:{...autoSteering,active:Boolean(autoBypass),actorId:autoBypass?.actorId??null,waypoints:autoBypass?.points.length??0,candidateSpeed:autoBypass?.speed??null,mode:autoBypass?.type??(autoBypass?'bypass':null)} };
-  }, getPublicElevatedAreaMap:()=>[...entries.values()].flatMap(e=>(e.elevatedPublicAreas??[]).map(({id,sourceKey,polygon,holes})=>({id,sourceKey,polygon,holes}))), getLocalMap:()=>{const local=[...entries.values()].filter(e=>Math.abs(e.originX+size/2-player.x)<size&&Math.abs(e.originZ+size/2-player.z)<size);return{roads:local.flatMap(e=>e.roads.filter(r=>!r.areaSpine)),areas:local.flatMap(e=>[...(e.publicAreas??[]),...(e.elevatedPublicAreas??[])]),water:local.flatMap(e=>e.water),buildings:local.flatMap(e=>[...e.buildings,...sourceModelKit.mapBuildings(e),...heritageKit.mapBuildings(e)])};}, getCitizenState:citizenSnapshot, getNpcStates:()=>npcs.map(n=>({id:npcId(n),name:n.name,activity:{kind:n.citizen.activity.kind,remaining:n.citizen.activity.remaining,cycle:n.citizen.activity.cycle,heading:n.citizen.activity.heading,heldBy:Object.keys(n.citizen.interruptions)},direction:n.direction,profileSpeed:n.speed,identitySeed:n.citizen.profile.seed,heading:n.root.rotation.y,initialized:Boolean(n.surfaceInitialized),x:n.root.position.x,y:n.root.position.y,z:n.root.position.z,behavior:n.behavior,locomotion:n.locomotion,speed:Math.hypot(n.velocity?.x??0,n.velocity?.z??0),visible:n.root.visible,pathId:n.roadId,pathDistance:n.pathDistance,surfaceOffset:n.root.position.y-(sampleTerrain(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z)??n.root.position.y),groundError:Math.abs(n.root.position.y-(walkingSurface(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z,n.root.position.y)??n.root.position.y)),intersectsBuilding:buildingsAt(n.root.position.x,n.root.position.z,n.root.position.y),intersectsFurniture:furnitureAt(n.root.position.x,n.root.position.z,n.root.position.y),intersectsWater:waterAt(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z,n.root.position.y)})), getSourceModelEvidence:()=>sourceModelKit.evidence([...entries.values()]), getSceneEvidence:()=>({traffic:traffic.evidence(),streetEcology:{enabled:ecologyEnabled,...streetscapeKit.evidence().ecology},siteGrading:[...entries.values()].filter(e=>e.siteGrading?.fields.length).map(e=>({owner:e.key,...e.siteGrading.evidence()})),routeGuide:{present:Boolean(routeLine),visible:Boolean(routeLine?.visible)},collisionBody:{...ACTOR_BODY,staticClearance:'shared-body-cylinder',stepSolids:'standing-tread-profile'},ambience:ambienceAtPlayer(),ambienceRegions:[...entries.values()].map(e=>e.ambienceRegions.evidence()),heritage:[...entries.values()].flatMap(e=>e.heritage??[]),heritageLibrary:heritageKit.evidence(),plantingBeds:[...entries.values()].flatMap(e=>e.plantingBeds??[]),surfaceOpenings:wuyiKit.surfaceOpenings.evidence(),walkSpaces:[...entries.values()].map(e=>({key:e.key,...e.walkSurfaceIndex.evidence()})),indoorRetail:[...entries.values()].flatMap(e=>e.indoorRetail??[]),circulations:[...entries.values()].flatMap(e=>e.circulations??[]),retailFrontages:[...entries.values()].flatMap(e=>e.retailFrontages??[]),rejectedBuildings:[...entries.values()].flatMap(e=>e.rejectedBuildings||[]),cityFacades:[...entries.values()].flatMap(e=>e.facadeEvidence||[]),wuyiBuildings:[...wuyiKit.buildings.values()],npcRenderedParts:peopleBatch.evidence().count,npcExpectedParts:npcs.filter(n=>n.root.visible).reduce((sum,n)=>sum+n.parts.filter(m=>m.userData.renderEnabled!==false).length,0),npcCapacity:peopleBatch.evidence().capacity,npcBatches:peopleBatch.evidence().batches,environment:[...entries.values()].map(e=>({chunkKey:e.key,...e.environmentEvidence,wuyi:e.wuyiEnvironment,index:e.furnitureIndex?.evidence()})),environmentLibrary:environmentKit.evidence(),wuyiEnvironmentLibrary:wuyiKit.environmentEvidence(),pixelSurfaces:surfaces.evidence(),buildingMaterialPalette:cityBuildingKit.evidence(),cityFacadeBatches:[...entries.values()].flatMap(e=>e.group.children.filter(m=>m.material?.userData?.cityFacadeAtlas).map(m=>({vertices:m.geometry.attributes.position.count,paletteEntries:m.geometry.attributes.facadePalette?.count??0,paletteStorage:m.geometry.attributes.facadePalette?.array.constructor.name??null}))),materials:materials.evidence(),colourPipeline:cityColourEvidence(renderer),lighting:lighting.evidence(),weather:{...cityWeather.evidence(),fogNear:scene.fog.near,fogFar:scene.fog.far,playerUnderBridge},streetLighting:streetLighting.evidence(),environmentEmitters:[...entries.values()].flatMap(e=>e.environmentLightEmitters??[]),cameraPose:{x:camera.position.x+renderOriginX,y:camera.position.y,z:camera.position.z+renderOriginZ,smoothedFeetY:cameraFeetY,rig:cameraRig.getEvidence()},renderCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,cameraFov:camera.fov,renderer:renderer.getContext().getParameter(renderer.getContext().RENDERER),unmaskedRenderer:(()=>{const gl=renderer.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info');return ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):null;})(),furniture:[...entries.values()].flatMap(e=>e.furniture||[]),underground:[...entries.values()].flatMap(e=>e.undergroundEvidence?[e.undergroundEvidence]:[]),surfaceMetro:[...entries.values()].flatMap(e=>e.surfaceMetroEvidence||[]),surfaceModel:'Wuyi photo-informed grading with boundary blend; approximate, not surveyed'}),stopMovement(){moveVelocity={x:0,z:0};},getRenderGroundContacts({includePlayer=false}={}){worldRoot.updateMatrixWorld(true);const ray=new THREE.Raycaster(),out=[];for(const n of [...npcs,...(includePlayer?[{name:"player",root:playerMade.root,roadId:"player"}]:[])]){ray.set(new THREE.Vector3(n.root.position.x-renderOriginX,n.root.position.y+2.3,n.root.position.z-renderOriginZ),new THREE.Vector3(0,-1,0));ray.far=5;const hits=ray.intersectObject(worldRoot,true).filter(h=>{if(isDecorativeVisual(h.object)||peopleBatch.ownsMesh(h.object)||h.object.material?.transparent||h.face.normal.y<.5)return false;let o=h.object;while(o){if(o===playerMade.root||npcs.some(n=>n.root===o))return false;o=o.parent;}return true;});const h=nearestFootSurface(hits,n.root.position.y);out.push({name:n.name,x:n.root.position.x,z:n.root.position.z,feetY:n.root.position.y,path:n.roadId,visibleSurfaceY:h?.point.y??null,delta:h?h.point.y-n.root.position.y:null,material:h?.object.material?.color?.getHexString(),pixelSurface:h?.object.material?.map?.userData?.pixelSurface});}return out;},getPhotoSubjects({width=1920,height=1080}={}){updateCamera();const framing=camera.clone();framing.aspect=width/height;framing.updateProjectionMatrix();return photoSubjects(framing);},setCameraFov(value){camera.fov=clamp(Number(value)||65,32,85);camera.updateProjectionMatrix();}, setReviewLabelsVisible:wuyiKit.setLabelsVisible, setPhotoAspect, setTime, setWeather, setQuality, getQuality:()=>qualityMode, setCameraMode, setPhotoMode, setPhotoView, endInteraction, getPhotoResumeFov:()=>photoAim?.resumeFov??camera.fov, getLastCapture:()=>lastCaptureEvidence?structuredClone(lastCaptureEvidence):null, capture, setRoute, setAutoWalk, restore, interact, dispose };
+  }, getPublicElevatedAreaMap:()=>[...entries.values()].flatMap(e=>(e.elevatedPublicAreas??[]).map(({id,sourceKey,polygon,holes})=>({id,sourceKey,polygon,holes}))), getLocalMap:()=>{const local=[...entries.values()].filter(e=>Math.abs(e.originX+size/2-player.x)<size&&Math.abs(e.originZ+size/2-player.z)<size);return{roads:local.flatMap(e=>e.roads.filter(r=>!r.areaSpine)),areas:local.flatMap(e=>[...(e.publicAreas??[]),...(e.elevatedPublicAreas??[])]),water:local.flatMap(e=>e.water),buildings:local.flatMap(e=>[...e.buildings,...sourceModelKit.mapBuildings(e),...heritageKit.mapBuildings(e)])};}, getCitizenState:citizenSnapshot, getNpcStates:()=>npcs.map(n=>({id:npcId(n),name:n.name,activity:{kind:n.citizen.activity.kind,remaining:n.citizen.activity.remaining,cycle:n.citizen.activity.cycle,heading:n.citizen.activity.heading,heldBy:Object.keys(n.citizen.interruptions)},direction:n.direction,profileSpeed:n.speed,identitySeed:n.citizen.profile.seed,heading:n.root.rotation.y,initialized:Boolean(n.surfaceInitialized),x:n.root.position.x,y:n.root.position.y,z:n.root.position.z,behavior:n.behavior,locomotion:n.locomotion,speed:Math.hypot(n.velocity?.x??0,n.velocity?.z??0),visible:n.root.visible,pathId:n.roadId,pathDistance:n.pathDistance,surfaceOffset:n.root.position.y-(sampleTerrain(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z)??n.root.position.y),groundError:Math.abs(n.root.position.y-(walkingSurface(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z,n.root.position.y)??n.root.position.y)),intersectsBuilding:buildingsAt(n.root.position.x,n.root.position.z,n.root.position.y),intersectsFurniture:furnitureAt(n.root.position.x,n.root.position.z,n.root.position.y),intersectsWater:waterAt(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z,n.root.position.y)})), getSourceModelEvidence:()=>sourceModelKit.evidence([...entries.values()]), getSceneEvidence:()=>({traffic:traffic.evidence(),riverBoats:riverBoats.evidence(),archRibLighting:archRibEvidence(),streetEcology:{enabled:ecologyEnabled,...streetscapeKit.evidence().ecology},siteGrading:[...entries.values()].filter(e=>e.siteGrading?.fields.length).map(e=>({owner:e.key,...e.siteGrading.evidence()})),routeGuide:{present:Boolean(routeLine),visible:Boolean(routeLine?.visible)},collisionBody:{...ACTOR_BODY,staticClearance:'shared-body-cylinder',stepSolids:'standing-tread-profile'},ambience:ambienceAtPlayer(),ambienceRegions:[...entries.values()].map(e=>e.ambienceRegions.evidence()),heritage:[...entries.values()].flatMap(e=>e.heritage??[]),heritageLibrary:heritageKit.evidence(),plantingBeds:[...entries.values()].flatMap(e=>e.plantingBeds??[]),surfaceOpenings:wuyiKit.surfaceOpenings.evidence(),walkSpaces:[...entries.values()].map(e=>({key:e.key,...e.walkSurfaceIndex.evidence()})),indoorRetail:[...entries.values()].flatMap(e=>e.indoorRetail??[]),circulations:[...entries.values()].flatMap(e=>e.circulations??[]),retailFrontages:[...entries.values()].flatMap(e=>e.retailFrontages??[]),rejectedBuildings:[...entries.values()].flatMap(e=>e.rejectedBuildings||[]),cityFacades:[...entries.values()].flatMap(e=>e.facadeEvidence||[]),wuyiBuildings:[...wuyiKit.buildings.values()],npcRenderedParts:peopleBatch.evidence().count,npcExpectedParts:npcs.filter(n=>n.root.visible).reduce((sum,n)=>sum+n.parts.filter(m=>m.userData.renderEnabled!==false).length,0),npcCapacity:peopleBatch.evidence().capacity,npcBatches:peopleBatch.evidence().batches,environment:[...entries.values()].map(e=>({chunkKey:e.key,...e.environmentEvidence,wuyi:e.wuyiEnvironment,index:e.furnitureIndex?.evidence()})),environmentLibrary:environmentKit.evidence(),wuyiEnvironmentLibrary:wuyiKit.environmentEvidence(),pixelSurfaces:surfaces.evidence(),buildingMaterialPalette:cityBuildingKit.evidence(),cityFacadeBatches:[...entries.values()].flatMap(e=>e.group.children.filter(m=>m.material?.userData?.cityFacadeAtlas).map(m=>({vertices:m.geometry.attributes.position.count,paletteEntries:m.geometry.attributes.facadePalette?.count??0,paletteStorage:m.geometry.attributes.facadePalette?.array.constructor.name??null}))),materials:materials.evidence(),colourPipeline:cityColourEvidence(renderer),lighting:lighting.evidence(),weather:{...cityWeather.evidence(),fogNear:scene.fog.near,fogFar:scene.fog.far,playerUnderBridge},streetLighting:streetLighting.evidence(),environmentEmitters:[...entries.values()].flatMap(e=>e.environmentLightEmitters??[]),cameraPose:{x:camera.position.x+renderOriginX,y:camera.position.y,z:camera.position.z+renderOriginZ,smoothedFeetY:cameraFeetY,rig:cameraRig.getEvidence()},renderCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,cameraFov:camera.fov,renderer:renderer.getContext().getParameter(renderer.getContext().RENDERER),unmaskedRenderer:(()=>{const gl=renderer.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info');return ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):null;})(),furniture:[...entries.values()].flatMap(e=>e.furniture||[]),underground:[...entries.values()].flatMap(e=>e.undergroundEvidence?[e.undergroundEvidence]:[]),surfaceMetro:[...entries.values()].flatMap(e=>e.surfaceMetroEvidence||[]),surfaceModel:'Wuyi photo-informed grading with boundary blend; approximate, not surveyed'}),stopMovement(){moveVelocity={x:0,z:0};},getRenderGroundContacts({includePlayer=false}={}){worldRoot.updateMatrixWorld(true);const ray=new THREE.Raycaster(),out=[];for(const n of [...npcs,...(includePlayer?[{name:"player",root:playerMade.root,roadId:"player"}]:[])]){ray.set(new THREE.Vector3(n.root.position.x-renderOriginX,n.root.position.y+2.3,n.root.position.z-renderOriginZ),new THREE.Vector3(0,-1,0));ray.far=5;const hits=ray.intersectObject(worldRoot,true).filter(h=>{if(isDecorativeVisual(h.object)||peopleBatch.ownsMesh(h.object)||h.object.material?.transparent||h.face.normal.y<.5)return false;let o=h.object;while(o){if(o===playerMade.root||npcs.some(n=>n.root===o))return false;o=o.parent;}return true;});const h=nearestFootSurface(hits,n.root.position.y);out.push({name:n.name,x:n.root.position.x,z:n.root.position.z,feetY:n.root.position.y,path:n.roadId,visibleSurfaceY:h?.point.y??null,delta:h?h.point.y-n.root.position.y:null,material:h?.object.material?.color?.getHexString(),pixelSurface:h?.object.material?.map?.userData?.pixelSurface});}return out;},getPhotoSubjects({width=1920,height=1080}={}){updateCamera();const framing=camera.clone();framing.aspect=width/height;framing.updateProjectionMatrix();return photoSubjects(framing);},setCameraFov(value){camera.fov=clamp(Number(value)||65,32,85);camera.updateProjectionMatrix();}, setReviewLabelsVisible:wuyiKit.setLabelsVisible, setPhotoAspect, setTime, setWeather, setQuality, getQuality:()=>qualityMode, setCameraMode, setPhotoMode, setPhotoView, endInteraction, getPhotoResumeFov:()=>photoAim?.resumeFov??camera.fov, getLastCapture:()=>lastCaptureEvidence?structuredClone(lastCaptureEvidence):null, capture, setRoute, setAutoWalk, restore, interact, dispose };
 }

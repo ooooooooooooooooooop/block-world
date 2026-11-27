@@ -135,13 +135,18 @@ export function createArchBridgeParts(road,entry,c,{groundAt}){
  }
  return{parts,layout};
 }
-export function assembleArchBridges(entry,configurations,{groundAt,material}){
+export const ARCH_RIB_GLOW=Object.freeze({day:0,sunset:.18,night:.55});
+
+export function assembleArchBridges(entry,configurations,{groundAt,material,archRibMaterial=material}){
  const evidence=[];
  for(const c of configurations){
   const road=entry.roads.find(r=>String(r.id)===c.hostRoad&&r.bridge);if(!road)continue;
   const {parts,layout}=createArchBridgeParts(road,entry,c,{groundAt});
-  for(const p of parts){const mesh=new THREE.Mesh(p.geometry,material);mesh.name=p.id;mesh.castShadow=mesh.receiveShadow=true;walkSolid(mesh,{id:p.id,kind:p.kind,mode:'profiled-solid'});entry.group.add(mesh);}
-  evidence.push({id:c.id,role:'source-arch-bridge',sourceKey:'way/'+c.hostRoad,source:c.source,estimated:true,independentMeasurement:false,basis:c.basis,scope:c.scope,spanCount:layout.spans.length,spanScale:layout.scale,supportStations:layout.supports,springDrops:layout.springDrops,clearanceAdaptation:{stationAdjustments:c.stationAdjustments,supportRiseLimits:c.supportRiseLimits,pierLegOffsets:c.pierLegOffsets,sectionTaper:c.sectionTaper,basis:c.clearanceBasis},parts:parts.length,piers:parts.filter(p=>p.kind==='bridge-pier').map(({id,station,top,bottom})=>({id,station,top,bottom}))});
+  const ribs=parts.filter(p=>p.kind==='arch-rib');
+  const loadedSpans=[...new Set(ribs.map(p=>p.span))];
+  const litRibs=archRibMaterial===material?[]:[...new Set(ribs.map(p=>p.span+':'+p.rib))];
+  for(const p of parts){const mesh=new THREE.Mesh(p.geometry,p.kind==='arch-rib'?archRibMaterial:material);mesh.name=p.id;mesh.castShadow=mesh.receiveShadow=true;walkSolid(mesh,{id:p.id,kind:p.kind,mode:'profiled-solid'});entry.group.add(mesh);}
+  evidence.push({id:c.id,role:'source-arch-bridge',sourceKey:'way/'+c.hostRoad,source:c.source,estimated:true,independentMeasurement:false,basis:c.basis,scope:c.scope,spanCount:layout.spans.length,loadedSpans,litRibs,loadedSpanCount:loadedSpans.length,litRibCount:litRibs.length,spanScale:layout.scale,supportStations:layout.supports,springDrops:layout.springDrops,clearanceAdaptation:{stationAdjustments:c.stationAdjustments,supportRiseLimits:c.supportRiseLimits,pierLegOffsets:c.pierLegOffsets,sectionTaper:c.sectionTaper,basis:c.clearanceBasis},parts:parts.length,piers:parts.filter(p=>p.kind==='bridge-pier').map(({id,station,top,bottom})=>({id,station,top,bottom}))});
  }
  entry.surfaceEvidence??=[];entry.surfaceEvidence.push(...evidence);return evidence;
 }
