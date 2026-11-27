@@ -15,10 +15,47 @@ import {resolveWuyiHeight} from '../src/wuyi-heights.mjs';
 import {disposeTree,mergeStaticMeshes,sampleTerrain,sampleBaseTerrain} from '../src/world.mjs';
 import {poiObjectId} from '../src/place-bindings.mjs';
 import {visibleObjectSubjects} from '../src/scene-subjects.mjs';
+import {isOrangeMidNorth} from '../src/orange-mid-north.mjs';
+import {createWalkSurfaceIndex} from '../src/walk-spaces.mjs';
 
 const json = path => JSON.parse(readFileSync(path));
 const pois = json('data/pois.json').records;
 const modes = ['day','sunset','night','day'];
+
+test('Orange Isle mid/north porch accents batch by site and switch without changing geometry or occupancy',()=>{
+ const kit=createHeritageKit({signs:false});
+ for(const key of ['-5_1','-5_2']){
+  const data=json('data/chunks/'+key+'.json');
+  const entry={...data,originX:data.ix*1024,originZ:data.iz*1024,group:new T.Group()};
+  kit.prepare(entry,data,pois,sampleBaseTerrain);
+  for(const site of entry.heritageSites.filter(isOrangeMidNorth)){
+   const {group}=kit.assemble(site,entry,(x,z)=>sampleBaseTerrain(entry,x,z));
+   entry.group.add(group);
+   const index=createWalkSurfaceIndex(group),occupancy=structuredClone(index.obstacles);
+   const accents=group.children.filter(o=>o.material.userData.heritageLighting);
+   assert.equal(accents.length,site.building?5:site.tablet?0:1);
+   const material=accents[0]?.material;
+   assert.ok(accents.every(o=>o.material===material));
+   if(material){
+    assert.equal(material.userData.heritageLighting.role,'porch');
+    mergeStaticMeshes(group,material);
+    assert.equal(group.children.filter(o=>o.material===material).length,1);
+   }
+   const children=[...group.children],geometries=children.map(o=>o.geometry);
+   assert.ok(children.every(o=>o.isMesh&&!o.castShadow));
+   for(const [i,mode] of modes.entries()){
+    kit.setTime(mode);
+    if(material)assert.equal(material.emissiveIntensity,[0,.04,.13,0][i]);
+    assert.deepEqual(group.children,children);
+    assert.deepEqual(group.children.map(o=>o.geometry),geometries);
+    assert.deepEqual(index.obstacles,occupancy);
+   }
+   index.dispose();
+  }
+  disposeTree(entry.group);
+ }
+ kit.dispose();
+});
 
 test('Wentian porch accents share material and keep geometry, collisions and batch counts through four time modes',()=>{
   const kit=createHeritageKit({signs:false}),data=json('data/chunks/-5_3.json');

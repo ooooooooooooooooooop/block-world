@@ -5,6 +5,7 @@ import {COMPOUND_BINDINGS,compoundSitesForEntry} from './scenic-compounds.mjs';
 import {terrainFootprintRange} from './city-surfaces.mjs';
 import {poiObjectId} from './place-bindings.mjs';
 import {ORANGE_SOUTH_TIP_SITES} from './orange-south-tip.mjs';
+import {ORANGE_MID_NORTH_SITES,orangeMidNorthSites} from './orange-mid-north.mjs';
 
 const AIWAN_SOURCE='https://whhlyt.hunan.gov.cn/ggwh/201408/t20140804_5430585.html';
 const DUFU_SOURCE='https://www.csudgroup.com/portal/article/index/navId/59/id/2589/cid/43.html';
@@ -14,10 +15,12 @@ const APPEARANCE={
 };
 export const HERITAGE_BINDINGS=Object.freeze({
  ...Object.fromEntries(ORANGE_SOUTH_TIP_SITES.map(site=>[site.id,site])),
+ ...Object.fromEntries(ORANGE_MID_NORTH_SITES.map(site=>[site.id,site])),
  aiwan:Object.freeze({id:'aiwan-pavilion',objectId:'osm:node/4394591392',poiId:'cs-prd-4bedd46839',name:'爱晚亭',sourceKeys:[],observation:{offset:{x:20,z:0},source:'artifacts/experience-layout-r101/layout.json#B1'},source:AIWAN_SOURCE,photo:'https://www.hunan.gov.cn/hnszf/hnyw/jdt2/202110/t20211002_20704681.html'}),
  dufu:Object.freeze({id:'dufu-pavilion',objectId:'osm:way/1304229071',poiId:'cs-prd-8fd28c3acb',name:'杜甫江阁',mainSourceKeys:['way/1304229071','way/1304229072','way/1304229073','way/1554827506'],sourceKeys:['way/1304229071','way/1304229072','way/1304229073','way/1554827506','way/1554824410','way/1554824408','way/1554824409'],publicRealmSourceKey:'way/1555181677',observation:{offset:{x:35,z:0},source:'R104 physical camera probe; authored observation, not a surveyed entrance'},source:DUFU_SOURCE,photo:'https://www.csudgroup.com/portal/article/index/navId/62/id/1730/cid/45.html'})
 });
 export const HERITAGE_SOURCE_KEYS=new Set([...Object.values(HERITAGE_BINDINGS),...Object.values(SCENIC_HERITAGE_BINDINGS),...COMPOUND_BINDINGS].flatMap(b=>b.sourceKeys));
+export const DEFERRED_ORANGE_TIP_OBJECT_ID='osm:node/3741318540';
 export const HERITAGE_POI_IDS=new Set([...Object.values(HERITAGE_BINDINGS),...Object.values(SCENIC_HERITAGE_BINDINGS),...COMPOUND_BINDINGS].map(b=>b.poiId));
 export function heritageBindingForPoi(poi){
  const id=poiObjectId(poi);return [...Object.values(HERITAGE_BINDINGS),...Object.values(SCENIC_HERITAGE_BINDINGS),...COMPOUND_BINDINGS].find(b=>(b.poiId&&b.poiId===poi.id)||b.objectId===id||b.sourceKeys.some(key=>'osm:'+key===id))??null;
@@ -57,6 +60,7 @@ const mount=(site,polygon)=>{const region={polygon,holes:[]},terrain=terrainFoot
  }
   for(const site of scenicHeritageSites(entry,data))sites.push(mount(site,site.sourcePolygon));
   sites.push(...compoundSitesForEntry(entry));
+  sites.push(...orangeMidNorthSites(entry,data,pois,heightAt));
   if(entry.key==='-5_3')for(const site of ORANGE_SOUTH_TIP_SITES){
    const poi=pois.find(p=>heritageBindingForPoi(p)?.id===site.id);
    sites.push({...site,poiId:poi?.id??site.poiId});

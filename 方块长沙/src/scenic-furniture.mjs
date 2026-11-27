@@ -1,10 +1,22 @@
 import {Box3,Vector3} from 'three';
 import {boundarySweepInterval,footprintClearance,regionClearance} from './space-boundaries.mjs';
-import {environmentColliders,resolveEnvironmentObject} from './environment-objects.mjs';
+import {environmentColliders,environmentLabel,resolveEnvironmentObject} from './environment-objects.mjs';
 import {groundFurniture} from './street-furniture.mjs';
 
 const riversideBasis='Placement estimated from mapped path edges and finished ground in the Du Fu Pavilion waterfront viewing pockets.';
+function viewingPocket(id,x,z,side,roadId){
+ const basis='Authored viewing pocket on the flat DEM bench beside mapped footway '+roadId+'; positions and orientations are estimates.';
+ const yaw=-side*Math.PI/2;
+ return [
+  {id:id+'-bench',kind:'bench',x,z,yaw},
+  {id:id+'-guidepost',kind:'guidepost',x,z:z+3.5,yaw:-yaw},
+  {id:id+'-railing',kind:'railing',profile:'stone-post-timber-railing',x:x+side*2.6,z,yaw}
+ ].map(row=>({...row,basis,roadId,flatPocket:true}));
+}
 const placements={
+ '-5_2':viewingPocket('orange-statue-viewing',-4301,2928,1,'184970418'),
+ '-5_1':viewingPocket('orange-stele-viewing',-4239,1504,1,'184970426'),
+ '-5_0':viewingPocket('orange-west-bank-viewing',-4321,138,-1,'1353595021'),
  '-5_3':[
   {id:'wentian-viewing-bench',kind:'bench',x:-4442.02,z:3504,yaw:Math.PI,deck:true,basis:'Placement estimated on the authored Wentian Platform deck alongside the east viewing bypass.'},
   {id:'south-tip-guidepost',kind:'guidepost',x:-4452.42,z:3480,yaw:0,basis:'Placement estimated from the mapped south-tip path edges and finished ground.'}
@@ -66,12 +78,17 @@ export function scenicRoadConflict(root,box,margin=SCENIC_CLEARANCE){
 function furnitureFootprint(object,colliders){
  const u=Math.cos(object.yaw),v=-Math.sin(object.yaw);
  const local=colliders.flatMap(corners).map(([x,z])=>[(x-object.x)*u+(z-object.z)*v,(z-object.z)*u-(x-object.x)*v]);
+ const label=environmentLabel(object);
+ if(label){
+  const [x,,z]=label.position;
+  local.push([x-label.width/2,z],[x+label.width/2,z]);
+ }
  const bounds=[0,1].map(i=>[Math.min(...local.map(p=>p[i])),Math.max(...local.map(p=>p[i]))]);
  const [[a,b],[c,d]]=bounds,s=(a+b)/2,t=(c+d)/2;
  return {x:object.x+s*u-t*v,z:object.z+s*v+t*u,alongX:u,alongZ:v,halfAlong:(b-a)/2,halfAcross:(d-c)/2};
 }
 
-export function validateScenicFurniture(entry,heightAt){
+export function validateScenicFurniture(entry,heightAt,occupiedRegions=[]){
  const rows=scenicFurnitureRows(entry.key),objects=[],rejected=[],colliders=[...(entry.furniture??[])];
  if(!rows.length)return {objects,rejected};
  entry.group.updateWorldMatrix(true,true);
@@ -80,19 +97,27 @@ export function validateScenicFurniture(entry,heightAt){
   const supportAt=row.deck?(x,z)=>platform&&regionClearance(platform.region,x,z)<=0?platform.topY:null:heightAt;
   const y=supportAt(row.x,row.z);
   if(!Number.isFinite(y)){rejected.push({id:row.id,reason:'missing support'});continue;}
-  const object=groundFurniture(resolveEnvironmentObject({...row,y}),supportAt);
-  const solids=environmentColliders(object,{baseElevation:object.y}),box=furnitureFootprint(object,solids);
+  const resolved=resolveEnvironmentObject({...row,y});
+  const box=furnitureFootprint(resolved,environmentColliders(resolved,{baseElevation:y}));
   const footprint=corners(box);
   const support=footprint.map(p=>supportAt(...p));
-  const blocked=colliders.find(c=>c.maxY>object.y+.025&&c.minY<object.y+2.1&&(
+  const tolerance=row.flatPocket ? .001 : .15;
+  if(support.some(h=>!Number.isFinite(h)||Math.abs(h-y)>tolerance)){
+   rejected.push({id:row.id,reason:'uneven or missing support'});
+   continue;
+  }
+  const object=groundFurniture(resolved,supportAt);
+  const solids=environmentColliders(object,{baseElevation:object.y});
+  const top=row.flatPocket?Math.max(...solids.map(s=>s.maxY)):object.y+2.1;
+  const blocked=colliders.find(c=>c.maxY>object.y+.025&&c.minY<top&&(
    footprint.some(p=>footprintClearance(c,...p)<SCENIC_CLEARANCE)||
    footprintClearance(box,c.x,c.z)<SCENIC_CLEARANCE+(c.radius??0)||
    edges(footprint).some(([a,b])=>boundarySweepInterval(c,a,b,SCENIC_CLEARANCE))));
-  const region=[...(entry.buildings??[]),...(entry.water??[])].find(r=>scenicFootprintTouchesRegion(box,r));
+  const region=[...(entry.buildings??[]),...(entry.water??[]),...(row.flatPocket?occupiedRegions:[])].find(r=>scenicFootprintTouchesRegion(box,r));
   const road=scenicRoadConflict(entry.group,box);
-  if(support.some(h=>!Number.isFinite(h)||Math.abs(h-object.y)>.15)||blocked||region||road){
+  if(blocked||region||road){
    rejected.push({id:row.id,reason:blocked?.environmentId??blocked?.spaceId??blocked?.id??
-    (blocked?'existing collider':region?.id??(region?'building or water':road??'uneven or missing support'))});
+    (blocked?'existing collider':region?.id??(region?'occupied region':road))});
    continue;
   }
   objects.push(object);colliders.push(...solids);

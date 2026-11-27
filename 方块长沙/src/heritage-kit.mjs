@@ -6,7 +6,8 @@ import {levelElevation,levelReference} from './building-levels.mjs';
 import {walkSolid,walkSurface} from './walk-spaces.mjs';
 import {createCirculation,renderCirculation} from './circulation.mjs';
 import {curvedRoofGeometry,gablePanelGeometry,gableRidgeGeometry,graphSlabGeometry,roofProfileSections,roofSlabFromCap} from './heritage-roofs.mjs';
-import {heritageSitesForEntry,heritageBindingForPoi,HERITAGE_SOURCE_KEYS} from './heritage-sites.mjs';
+import {heritageSitesForEntry,heritageBindingForPoi,HERITAGE_SOURCE_KEYS,DEFERRED_ORANGE_TIP_OBJECT_ID} from './heritage-sites.mjs';
+import {poiObjectId} from './place-bindings.mjs';
 import {heritagePrecinct,resolveHeritageTerrainPort,precinctLocal,pathDistance} from './heritage-precinct.mjs';
 import {conformGroundGeometry,terrainFootprintRange,terrainEdgeCuts} from './city-surfaces.mjs';
 import {fontStack} from './typography.mjs';
@@ -14,6 +15,7 @@ import {createSceneSignTexture} from './scene-signs.mjs';
 import {assembleSourceArchitecture} from './source-architecture.mjs';
 import {compoundGroundCuts} from './scenic-compounds.mjs';
 import {assembleOrangeSouthTip,isOrangeSouthTip,orangeSouthTipPrecinct} from './orange-south-tip.mjs';
+import {assembleOrangeMidNorth,isOrangeMidNorth,orangeMidNorthPrecinct,ORANGE_STELE_KEY} from './orange-mid-north.mjs';
 
 export const HERITAGE_COMPONENT_PROFILE=Object.freeze({id:'heritage-components-v2',roofThickness:.18,roofSegments:12,radialSegments:6,curvePower:1.65,cornerPower:3.5,columnScale:1,beamDepth:.28,bracketSteps:3});
 export const HERITAGE_ASSEMBLY_VERSION='heritage-source-r117';
@@ -64,8 +66,10 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
   pool.set(key,m);return m;
  }
  function assemble(site,entry,heightAt){
-  if(isOrangeSouthTip(site))return assembleOrangeSouthTip(site,entry,{material,heightAt,version:HERITAGE_ASSEMBLY_VERSION,
-   signTexture:signs&&globalThis.document?(site,text,width,height)=>{
+  if(isOrangeSouthTip(site)||isOrangeMidNorth(site)){
+   const recipe=isOrangeMidNorth(site)?assembleOrangeMidNorth:assembleOrangeSouthTip;
+   return recipe(site,entry,{material,heightAt,version:HERITAGE_ASSEMBLY_VERSION,
+    signTexture:signs&&globalThis.document?(site,text,width,height)=>{
     const key=JSON.stringify([site.id,text,width,height,fontStack()]);
     if(!pool.has(key)){
      const texture=createSceneSignTexture(text,{width,height,color:'#393630'});
@@ -73,7 +77,8 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
      m.userData.worldShared=true;textures.push(texture);pool.set(key,m);
     }
     return pool.get(key);
-   }:null});
+    }:null});
+  }
   if(site.shape==='source-compound')return assembleSourceArchitecture(site,entry,{material,heightAt,profile,signs,lighting:ACADEMY_LIGHTING.get(site.id)??null});
   const dufu=site.id==='dufu-pavilion',aiwan=site.id==='aiwan-pavilion',wangjiang=site.objectId==='osm:way/1546045032'&&site.id.startsWith('orange-wangjiang-');
   const wangjiangMain=wangjiang&&site.sourceKeys[0]==='way/1546045032';
@@ -229,8 +234,11 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
   group.userData.heritage=evidence;(entry.heritage??=[]).push(evidence);(entry.heritageFootprints??=[]).push(...precinct.regions.map(r=>({polygon:r.polygon,holes:[]})));
   return{group,evidence};
  }
- return{profile,setTime,ownsBuilding:building=>HERITAGE_SOURCE_KEYS.has(building.assetSource?.key),ownsPoi:poi=>Boolean(heritageBindingForPoi(poi)),assemble,
-  prepare(entry,data,pois,heightAt){const sites=heritageSitesForEntry(entry,data,pois,(x,z)=>heightAt(entry,x,z));entry.heritageSites=sites.map(site=>({...site,precinct:isOrangeSouthTip(site)?orangeSouthTipPrecinct(site):site.shape==='source-compound'?compoundGroundCuts(site):heritagePrecinct(site)}));return entry.heritageSites.map(s=>s.precinct);},
+ return{profile,setTime,ownsBuilding(building,entry){
+   const key=building.assetSource?.key;
+   return key===ORANGE_STELE_KEY?Boolean(entry?.heritageSites?.some(site=>site.building===building)):HERITAGE_SOURCE_KEYS.has(key);
+  },ownsPoi:poi=>poiObjectId(poi)===DEFERRED_ORANGE_TIP_OBJECT_ID||Boolean(heritageBindingForPoi(poi)),assemble,
+  prepare(entry,data,pois,heightAt){const sites=heritageSitesForEntry(entry,data,pois,(x,z)=>heightAt(entry,x,z));entry.heritageSites=sites.map(site=>({...site,precinct:isOrangeMidNorth(site)?orangeMidNorthPrecinct(site):isOrangeSouthTip(site)?orangeSouthTipPrecinct(site):site.shape==='source-compound'?compoundGroundCuts(site):heritagePrecinct(site)}));return entry.heritageSites.map(s=>s.precinct);},
   decorate(entry,data,pois,heightAt){const sample=(x,z)=>heightAt(entry,x,z),sites=entry.heritageSites??heritageSitesForEntry(entry,data,pois,sample);for(const site of sites)if(site.renderOwner!==false)entry.group.add(assemble(site,entry,sample).group);},
   suppressesProxy(entry,x,z,y=null){return(entry.heritageFootprints??[]).some(region=>regionContains(region,x,z))||Number.isFinite(y)&&(entry.walkConnections??[]).some(p=>(entry.heritageSites??[]).some(s=>s.objectId===p.objectId)&&p.points.some(q=>Math.abs(q.y-y)<3)&&pathDistance(p.points.map(q=>[q.x,q.z]),x,z)<p.width/2+.55);},
   evidence(){return{profile:{...profile},materials:pool.size,sourceBindings:[...HERITAGE_SOURCE_KEYS]};},

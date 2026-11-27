@@ -808,7 +808,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       return[String(building.id),y];
     }));
     for (const building of data.buildings ?? []) {
-      if(heritageKit.ownsBuilding(building)||sourceModelKit.ownsBuilding(building))continue;
+      if(heritageKit.ownsBuilding(building,entry)||sourceModelKit.ownsBuilding(building))continue;
       const polygon = building.polygon;
       if (!Array.isArray(polygon) || polygon.length < 3) continue;
       const local = polygon.map(([x, z]) => [Number(x) - entry.originX, Number(z) - entry.originZ]);
@@ -871,7 +871,9 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     entry.group.traverse(root=>{if(root.userData.walkSurface)placeBindings.registerSpace(root.userData.walkSurface,entry.key);});
     entry.walkSurfaceIndex=createWalkSurfaceIndex(entry.group);
     entry.furniture??=[];entry.furniture.push(...entry.walkSurfaceIndex.obstacles);
-    const scenicFurniture=validateScenicFurniture(entry,(x,z)=>sampleTerrain(entry,x,z));
+    const scenicFurniture=validateScenicFurniture(entry,(x,z)=>sampleTerrain(entry,x,z),[
+      ...entry.publicAreas,...entry.elevatedPublicAreas,...(entry.heritageFootprints??[]),...(entry.sourceModelFootprints??[])
+    ]);
     if(scenicFurniture.objects.length){
       const scenic=environmentKit.build(entry,scenicFurniture.objects,{castShadow:false});
       entry.environmentEvidence.authored.push(...scenic.objects);
