@@ -11,6 +11,7 @@
     "build": "node scripts/check-building-assets.mjs && node scripts/build.mjs",
     "check:assets": "node scripts/check-building-assets.mjs",
     "test": "node --test tests/*.test.mjs",
+    "verify": "npm test && npm run build && node scripts/guard/repo-guard.mjs --all",
     "data": "python scripts/prepare_project.py"
   },
   "dependencies": {

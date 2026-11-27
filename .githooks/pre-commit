@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "[repo-guard] ERROR: 'node' was not found in PATH." >&2
+  echo "[repo-guard] Install Node.js (>=18) or add node to PATH before committing." >&2
+  exit 1
+fi
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+exec node "$REPO_ROOT/方块长沙/scripts/guard/repo-guard.mjs" --staged
