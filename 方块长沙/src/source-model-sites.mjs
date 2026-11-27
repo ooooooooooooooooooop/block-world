@@ -102,8 +102,42 @@ export function sourceModelApproaches(prepared, entry, heightAt) {
   }
 }
 
-export async function createSourceModelKit({catalogUrl = '/assets/models/landmarks/catalog.json', anisotropy = 1} = {}) {
-  const library = await loadCityModels({catalogUrl, anisotropy});
+const SCULPTURE_LIGHTING = {
+  day: [0, 0], sunset: [.055, .025], night: [.16, .08],
+  color: 0xffe9cd, washHeight: 1.6, estimated: true,
+};
+
+function sculptureMaterial(original, height, front, strengths) {
+  const material = original.clone();
+  material.userData.worldShared = true;
+  material.userData.sculptureLighting = SCULPTURE_LIGHTING;
+  const color = {value: new THREE.Color(SCULPTURE_LIGHTING.color)};
+  const profile = {value: new THREE.Vector2(height, SCULPTURE_LIGHTING.washHeight)};
+  const direction = {value: new THREE.Vector2(...front).normalize()};
+  material.customProgramCacheKey = () => 'orange-isle-sculpture-uplight-v1';
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, {sculptureStrengths: strengths, sculptureColor: color, sculptureProfile: profile, sculptureFront: direction});
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 sculptureNormal;\nvarying float sculptureHeight;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nsculptureHeight = position.y;\nsculptureNormal = objectNormal;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 sculptureNormal;
+        varying float sculptureHeight;
+        uniform vec2 sculptureStrengths, sculptureProfile, sculptureFront;
+        uniform vec3 sculptureColor;`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        float heightFraction = clamp(sculptureHeight / sculptureProfile.x, 0.0, 1.0);
+        float baseWash = 1.0 - smoothstep(0.0, sculptureProfile.y, sculptureHeight);
+        float facing = max(0.0, dot(normalize(sculptureNormal).xz, sculptureFront));
+        float uplight = mix(1.0, 0.25, heightFraction) * mix(0.4, 1.0, facing);
+        totalEmissiveRadiance += sculptureColor * dot(sculptureStrengths, vec2(uplight, baseWash * mix(0.5, 1.0, facing)));`);
+  };
+  return material;
+}
+
+export async function createSourceModelKit({catalogUrl = '/assets/models/landmarks/catalog.json', anisotropy = 1, loadModels = loadCityModels} = {}) {
+  const library = await loadModels({catalogUrl, anisotropy});
   const solids = new Map();
   try {
     for (const definition of library.catalog.models) {
@@ -120,8 +154,18 @@ export async function createSourceModelKit({catalogUrl = '/assets/models/landmar
   if (!Array.isArray(sites) || new Set(sites.map(s => s.id)).size !== sites.length) {library.dispose(); throw new TypeError('Invalid source model site catalogue');}
   let ownership;
   try { ownership = sourceModelOwnership(sites); } catch (error) { library.dispose(); throw error; }
+  const derived = new Map();
+  const strengths = {value: new THREE.Vector2()};
+  const litMaterial = (original, model, site) => {
+    if (!derived.has(original)) derived.set(original, sculptureMaterial(original, model.size[1], site.sourceFront, strengths));
+    return derived.get(original);
+  };
   return {
     ...ownership,
+    setTime(mode) {
+      if (!['day', 'sunset', 'night'].includes(mode)) return;
+      strengths.value.set(...SCULPTURE_LIGHTING[mode]);
+    },
     destinationPoints(objectId) {
       return sites.filter(s=>s.objectId===objectId).flatMap(s=>[{x:s.x,z:s.z},...(s.approaches??[]).flatMap(a=>a.points.map(p=>sourceModelPoint(s,p[0],p[1])))]);
     },
@@ -137,7 +181,11 @@ export async function createSourceModelKit({catalogUrl = '/assets/models/landmar
         const {site, baseY} = prepared, model = library.get(site.modelId), group = new THREE.Group();
         group.name = site.id; group.position.set(site.x - entry.originX, baseY, site.z - entry.originZ); group.rotation.y = site.yaw;
         for (const part of model.parts) {
-          const mesh = new THREE.Mesh(part.geometry, part.material);
+          let material = part.material;
+          if (site.id === 'orange-isle-sculpture' && site.modelId === 'orange-isle-youth-sculpture') {
+            material = Array.isArray(material) ? material.map(m => litMaterial(m, model, site)) : litMaterial(material, model, site);
+          }
+          const mesh = new THREE.Mesh(part.geometry, material);
           mesh.castShadow = mesh.receiveShadow = true; mesh.userData.sharedGeometry = true; group.add(mesh);
         }
         const collision = sourceModelColliders(site, solids.get(site.modelId), baseY);
@@ -164,6 +212,10 @@ export async function createSourceModelKit({catalogUrl = '/assets/models/landmar
     evidence(entries) {
       return {version: library.catalog.version, library: library.evidence(), instances: entries.flatMap(e => (e.sourceModels ?? []).map(({root, prepared, ...record}) => ({...record, owner: e.key, groundPolygon: prepared.polygon}))) };
     },
-    dispose() { library.dispose(); },
+    dispose() {
+      for (const material of derived.values()) material.dispose();
+      derived.clear();
+      library.dispose();
+    },
   };
 }

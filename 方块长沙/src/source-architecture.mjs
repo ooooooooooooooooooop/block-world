@@ -105,22 +105,22 @@ export function sourceFloorSection(f,region,entry,heightAt,adjacentFloors=[]){
  return{floorId:f.id,kind:elevated?'elevated-slab':'ground-foundation',bottomY,topY,compiledBottom:f.bottom,groundMinimum:elevated?null:minGroundY,groundSamples:samples,finishedContacts,thickness:elevated?thickness:topY-bottomY};
 }
 
-export function assembleSourceArchitecture(site,entry,{material,heightAt,profile,signs=true}){
+export function assembleSourceArchitecture(site,entry,{material,heightAt,profile,signs=true,lighting=null}){
  const terrainHeightAt=heightAt,publicPlanes=(site.groundApproaches??[]).filter(a=>a.grading);
  // A public ground recipe may cross its owner's tile. Its metre plane is
  // authoritative there; sampling the owner's clamped DEM would flatten it.
  if(publicPlanes.length)heightAt=(x,z)=>{const a=publicPlanes.find(a=>a.regions.some(r=>regionContains(r,x,z)));return a?gradingTargetHeight(a.grading,x,z):terrainHeightAt(x,z);};
  const group=new THREE.Group();group.name='heritage-'+site.id;group.userData.sourceCompound=true;
  const {levels,aliases}=compoundLevels(site),spaceId=site.id+':access',components=[];
- const add=(g,role,id,{solid=true,profiled=false,solidKind='heritage-solid'}={})=>{const mesh=new THREE.Mesh(g,material(site,role));mesh.name=site.id+':'+id;mesh.castShadow=mesh.receiveShadow=true;if(solid)walkSolid(mesh,{id:mesh.name,kind:solidKind,source:site.source,...(profiled?{mode:'profiled-solid'}:{})});group.add(mesh);components.push(id);return mesh;};
- const prism=(r,lo,hi,role,id,{solid=true,solidKind='heritage-solid',finishedSection=false,topPlane=null}={})=>{
+ const add=(g,role,id,{solid=true,profiled=false,solidKind='heritage-solid',lightingRole=null}={})=>{const mesh=new THREE.Mesh(g,material(site,role,lightingRole));mesh.name=site.id+':'+id;mesh.castShadow=mesh.receiveShadow=true;if(solid)walkSolid(mesh,{id:mesh.name,kind:solidKind,source:site.source,...(profiled?{mode:'profiled-solid'}:{})});group.add(mesh);components.push(id);return mesh;};
+ const prism=(r,lo,hi,role,id,{solid=true,solidKind='heritage-solid',finishedSection=false,topPlane=null,lightingRole=null}={})=>{
   if(!(hi>lo))return null;const depth=hi-lo,g=new THREE.ExtrudeGeometry(regionShape(r,entry),{depth,bevelEnabled:false,steps:1,curveSegments:1}).rotateX(-Math.PI/2);boxSurfaceUV(g,material(site,role).map?.userData.repeatMetres??2);
   if(topPlane){
    const p=g.attributes.position;
    for(let i=0;i<p.count;i++)if(p.getY(i)>depth/2){const y=gradingTargetHeight({targetY:hi,targetPlane:topPlane},p.getX(i)+entry.originX,p.getZ(i)+entry.originZ);if(!Number.isFinite(y)||y<=lo)throw new RangeError('Sloped shell must retain positive thickness');p.setY(i,y-lo);}
    g.computeVertexNormals();g.translate(0,lo,0);return add(g,role,id,{solid,solidKind,profiled:true});
   }
-  if(!finishedSection){g.translate(0,lo,0);return add(g,role,id,{solid,solidKind});}
+  if(!finishedSection){g.translate(0,lo,0);return add(g,role,id,{solid,solidKind,lightingRole});}
   // Keep the physical top exactly at local zero (plus a double-precision
   // mount), avoiding Float32 world-height overlap with the finished cap.
   g.translate(0,-Math.fround(depth),0);const mesh=add(g,role,id,{solid,solidKind});mesh.position.y=hi;
@@ -140,7 +140,7 @@ export function assembleSourceArchitecture(site,entry,{material,heightAt,profile
  }
  for(const [i,w]of (site.windows??[]).entries())if(w.to>w.from){
   const [x,z]=w.point,[tx,tz]=w.axis,nx=-tz,nz=tx,rectangle=(width,depth,along=0)=>({polygon:[[-width/2,-depth/2],[width/2,-depth/2],[width/2,depth/2],[-width/2,depth/2]].map(([a,b])=>[x+tx*(a+along)+nx*b,z+tz*(a+along)+nz*b]),holes:[]});
-  prism(rectangle(w.width,.30),w.from,w.to,w.role??'dark','window-'+i,{solid:w.solid===true});
+  prism(rectangle(w.width,.30),w.from,w.to,w.role??'dark','window-'+i,{solid:w.solid===true,lightingRole:lighting?.window??null});
   const subdivisions=w.mullionSpacing==null?2:Math.max(2,Math.ceil(w.width/w.mullionSpacing));if(!Number.isFinite(subdivisions)||subdivisions>64)throw new RangeError('Invalid source window mullion spacing');
   for(const at of Array.from({length:subdivisions+1},(_,i)=>-w.width/2+w.width*i/subdivisions))prism(rectangle(.07,.34,at),w.from-.07,w.to+.07,w.frameRole??'wood','window-mullion-'+i+'-'+at,{solid:false});
   for(const y of [w.from-.06,...(w.railHeights??[]),w.to])prism(rectangle(w.width+.12,.34),y,y+.07,w.frameRole??'wood','window-rail-'+i+'-'+y,{solid:false});
@@ -149,7 +149,7 @@ export function assembleSourceArchitecture(site,entry,{material,heightAt,profile
   if(r.profile){
    const p=r.profile;if(p.kind!=='hip-gable'||!p.frame)throw new RangeError('Invalid source roof profile');
    const sections=roofProfileSections(p,r.from,r.to,profile),f=p.frame,matrix=new THREE.Matrix4().makeBasis(new THREE.Vector3(f.u[0],0,f.u[1]),new THREE.Vector3(0,1,0),new THREE.Vector3(f.v[0],0,f.v[1])),place=g=>g.applyMatrix4(matrix).translate(f.centre[0]-entry.originX,0,f.centre[1]-entry.originZ),role=r.role??'roof';
-   const geometry=place(curvedRoofGeometry(sections,{segments:profile.roofSegments,cornerPower:profile.cornerPower,thickness:profile.roofThickness,repeatMetres:4,undersideRepeatMetres:2,materialFaces:true})),mesh=add(geometry,role,'source-roof-'+i,{profiled:true});mesh.material=[material(site,role),material(site,p.soffitRole??'wood')];
+   const geometry=place(curvedRoofGeometry(sections,{segments:profile.roofSegments,cornerPower:profile.cornerPower,thickness:profile.roofThickness,repeatMetres:4,undersideRepeatMetres:2,materialFaces:true})),mesh=add(geometry,role,'source-roof-'+i,{profiled:true});mesh.material=[material(site,role),material(site,p.soffitRole??'wood',lighting?.roof??null)];
    if(p.gable)for(const side of[-1,1])add(place(gablePanelGeometry({along:side*p.innerU,halfV:p.halfV*.66,shoulderY:r.from+(r.to-r.from)*.36,ridgeY:r.to-.55})),p.gableRole??'wall','source-gable-'+i+'-'+side,{profiled:true});
    if(p.gable)add(place(gableRidgeGeometry(p.innerU,r.to)),role,'source-ridge-'+i,{profiled:true});
    continue;
@@ -160,7 +160,7 @@ export function assembleSourceArchitecture(site,entry,{material,heightAt,profile
   if(r.heightPlane&&(![r.heightPlane.origin,r.heightPlane.gradient].every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))))throw new RangeError('Invalid source roof plane');
   const finishedHeight=r.heightPlane?(_,x,z)=>gradingTargetHeight({targetY:r.from,targetPlane:r.heightPlane},x,z):roofHeight;
   const conformed=r.radialCentre?radialRoofCap(r,entry):conformGroundGeometry(cap,virtual,finishedHeight,0);if(!r.radialCentre)conformed.translate(minX-entry.originX,0,minZ-entry.originZ);cap.dispose();
-  const role=r.role??'roof',underside=r.undersideRole??'wood',sameMaterial=material(site,role)===material(site,underside),mesh=add(roofSlabFromCap(conformed,{thickness:r.thickness??profile.roofThickness,repeatMetres:4,undersideRepeatMetres:2,materialFaces:!sameMaterial}),role,'source-roof-'+i,{profiled:true});if(!sameMaterial)mesh.material=[material(site,role),material(site,underside)];conformed.dispose();
+  const role=r.role??'roof',underside=r.undersideRole??'wood',sameMaterial=material(site,role)===material(site,underside),mesh=add(roofSlabFromCap(conformed,{thickness:r.thickness??profile.roofThickness,repeatMetres:4,undersideRepeatMetres:2,materialFaces:!sameMaterial}),role,'source-roof-'+i,{profiled:true});if(!sameMaterial)mesh.material=[material(site,role),material(site,underside,lighting?.roof??null)];conformed.dispose();
   if(r.gableFrame){const f=r.gableFrame,role=r.gableRole??'brick',matrix=new THREE.Matrix4().makeBasis(new THREE.Vector3(f.u[0],0,f.u[1]),new THREE.Vector3(0,1,0),new THREE.Vector3(f.v[0],0,f.v[1]));for(const side of[-1,1]){const geometry=gablePanelGeometry({along:side*f.halfU,halfV:f.halfV,shoulderY:r.from,ridgeY:r.to}).applyMatrix4(matrix).translate(f.centre[0]-entry.originX,0,f.centre[1]-entry.originZ);boxSurfaceUV(geometry,material(site,role).map?.userData.repeatMetres??2);add(geometry,role,'source-gable-'+i+'-'+side,{profiled:true});}}
  }
  // Close to the exact finished plane, with one visible unioned cap below.

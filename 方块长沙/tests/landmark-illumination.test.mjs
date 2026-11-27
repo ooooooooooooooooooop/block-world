@@ -1,0 +1,224 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import * as T from 'three';
+import {createLandmark,setLandmarkTime} from '../src/landmarks.mjs';
+import {heritageSitesForEntry} from '../src/heritage-sites.mjs';
+import {createHeritageKit} from '../src/heritage-kit.mjs';
+import {createSourceModelKit,sourceModelColliders} from '../src/source-model-sites.mjs';
+import {createModelLibrary} from '../src/model-assets.mjs';
+import {createWuyiKit} from '../src/wuyi.mjs';
+import {createBuildingGeometry} from '../src/building-facade.mjs';
+import {createSiteGrading,heritageGradingFields} from '../src/site-grading.mjs';
+import {IFS_CIRCULATION} from '../src/wuyi-circulation-plan.mjs';
+import {resolveWuyiHeight} from '../src/wuyi-heights.mjs';
+import {disposeTree,mergeStaticMeshes,sampleTerrain,sampleBaseTerrain} from '../src/world.mjs';
+import {poiObjectId} from '../src/place-bindings.mjs';
+import {visibleObjectSubjects} from '../src/scene-subjects.mjs';
+
+const json = path => JSON.parse(readFileSync(path));
+const pois = json('data/pois.json').records;
+const modes = ['day','sunset','night','day'];
+
+test('Tianxin visual preserves catalog identity, bounds, photography and legacy rays', () => {
+  const poi = pois.find(p => p.id === 'cs-a-2025-0022');
+  const wall = pois.find(p => p.id === 'cs-prd-e4f8ac08be');
+  assert.equal(poiObjectId(poi),'osm:way/481120086');
+  const baseline = createLandmark(poi);
+  const referenceCamera = new T.PerspectiveCamera(50, 1, .1, 200);
+  referenceCamera.position.copy(baseline.position).add(new T.Vector3(5,15,32));
+  referenceCamera.lookAt(baseline.position.clone().add(new T.Vector3(-4,8,-3)));
+  const photo = root => visibleObjectSubjects([{objectId:poiObjectId(poi),name:poi.name,roots:[root]}],referenceCamera,root);
+  const ray = new T.Raycaster(baseline.position.clone().add(new T.Vector3(-4,25,-3.5)),new T.Vector3(0,-1,0));
+  const hits = root => ray.intersectObject(root,true).map(h => h.distance);
+  const originalBounds = new T.Box3().setFromObject(baseline), originalHits = hits(baseline), originalPhoto = photo(baseline);
+  assert.ok(originalHits.length && originalPhoto.length);
+  for (let i=0; i<10; i++) {
+    const refined = createLandmark(poi,{time:'night',refineTianxin:true}), mesh = refined.children.at(-1);
+    assert.deepEqual(new T.Box3().setFromObject(refined),originalBounds);
+    for (const material of new Set(refined.children.map(o=>o.material))) mergeStaticMeshes(refined,material);
+    assert.equal(refined.children.length,7);
+    assert.deepEqual(hits(refined),originalHits);
+    assert.deepEqual(photo(refined),originalPhoto);
+    assert.ok(refined.children.slice(0,6).every(o => o.visible));
+    assert.equal(refined.children.filter(o => o.material.visible).length,2);
+    assert.equal(refined.userData.verification,'unverified-graybox');
+    assert.deepEqual(mesh.userData,{estimated:true,decorativeVisual:true});
+    assert.ok(mesh.geometry.attributes.position.count/3 <= 1500);
+    assert.equal(mesh.castShadow,false);
+    assert.equal(mesh.material.emissiveIntensity,.23);
+    for (const [j,mode] of modes.entries()) {
+      setLandmarkTime(refined,mode);
+      assert.equal(mesh.material.emissiveIntensity,[0,.07,.23,0][j]);
+    }
+    let geometryDisposals=0, materialDisposals=0;
+    mesh.geometry.addEventListener('dispose',()=>geometryDisposals++);
+    mesh.material.addEventListener('dispose',()=>materialDisposals++);
+    disposeTree(refined);
+    assert.deepEqual([geometryDisposals,materialDisposals],[1,1]);
+  }
+  const unrefined = createLandmark(wall,{refineTianxin:true});
+  assert.equal(unrefined.children.length,6);
+  assert.ok(unrefined.children.every(o => o.material.visible));
+  disposeTree(unrefined);
+  disposeTree(baseline);
+});
+
+test('sculpture maintains its Lambert program, collider and texture ownership over ten reloads', async t => {
+  const dir='assets/models/landmarks/', catalog=json(dir+'catalog.json'), textures=new Map();
+  t.mock.method(globalThis,'fetch',async url => ({ok:true,json:()=>json(dir+url.split('/').at(-1))}));
+  const kit=await createSourceModelKit({loadModels:async () => createModelLibrary(catalog,{load:async url => {
+    const definition=catalog.models.find(m=>m.url===url);
+    const map=new T.DataTexture(new Uint8Array([255,255,255,255]),1,1);
+    textures.set(definition.id,map);
+    const scene=new T.Group();
+    scene.add(new T.Mesh(new T.BoxGeometry(...definition.metres),new T.MeshStandardMaterial({map,side:T.DoubleSide})));
+    return {scene};
+  }})});
+  const site=catalog.sites.find(s=>s.id==='orange-isle-sculpture'), map=textures.get(site.modelId);
+  let mapDisposals=0, materialDisposals=0, geometryDisposals=0, material, geometry, shader;
+  map.addEventListener('dispose',()=>mapDisposals++);
+  kit.setTime('night');
+  for(let i=0;i<10;i++) {
+    const entry={originX:Math.floor(site.x/1024)*1024,originZ:Math.floor(site.z/1024)*1024,terrain:{size:1024},group:new T.Group()};
+    kit.prepare(entry,()=>10);
+    kit.decorate(entry,()=>10);
+    const record=entry.sourceModels.find(m=>m.id===site.id), mesh=record.root.children[0];
+    const boxes=json(dir+catalog.models.find(m=>m.id===site.modelId).collisionUrl.split('/').at(-1)).boxes;
+    assert.deepEqual(entry.furniture.slice(0,boxes.length),sourceModelColliders(site,boxes,record.pose.y));
+    if (!material) {
+      ({material,geometry}=mesh);
+      material.addEventListener('dispose',()=>materialDisposals++);
+      geometry.addEventListener('dispose',()=>geometryDisposals++);
+      const template=T.ShaderLib.lambert;
+      shader={uniforms:{},vertexShader:template.vertexShader,fragmentShader:template.fragmentShader};
+      material.onBeforeCompile(shader);
+      assert.match(shader.vertexShader,/sculptureHeight = position.y/);
+      assert.match(shader.fragmentShader,/totalEmissiveRadiance \+= sculptureColor/);
+    }
+    assert.equal(mesh.material,material);
+    assert.equal(mesh.geometry,geometry);
+    assert.equal(material.isMeshLambertMaterial,true);
+    assert.equal(material.side,T.DoubleSide);
+    assert.equal(material.map,map);
+    assert.deepEqual(shader.uniforms.sculptureStrengths.value.toArray(),[.16,.08]);
+    disposeTree(entry.group);
+    assert.deepEqual([mapDisposals,materialDisposals,geometryDisposals],[0,0,0]);
+  }
+  for(const museum of catalog.sites.filter(s=>s!==site)) {
+    const e={originX:Math.floor(museum.x/1024)*1024,originZ:Math.floor(museum.z/1024)*1024,terrain:{size:1024},group:new T.Group()};
+    kit.prepare(e,()=>10);kit.decorate(e,()=>10);
+    const museumMaterial=e.sourceModels.find(m=>m.id===museum.id).root.children[0].material;
+    assert.equal(museumMaterial.userData.sculptureLighting,undefined);
+    assert.equal(museumMaterial.map,textures.get(museum.modelId));
+    disposeTree(e.group);
+  }
+  for(const [i,mode] of modes.entries()) {
+    kit.setTime(mode);
+    assert.deepEqual(shader.uniforms.sculptureStrengths.value.toArray(),[[0,0],[.055,.025],[.16,.08],[0,0]][i]);
+  }
+  kit.dispose();
+  assert.deepEqual([mapDisposals,materialDisposals,geometryDisposals],[1,1,1]);
+});
+
+test('IFS preserves individual source ribbons after batching and lights only their top bands', t => {
+  const document = {documentElement:{},defaultView:{getComputedStyle:()=>({getPropertyValue:()=>''})}};
+  document.createElement = () => {
+    const canvas={width:256,height:256,ownerDocument:document};
+    const context=new Proxy({canvas,measureText:text=>({width:String(text).length*20})},{get:(o,k)=>k in o?o[k]:()=>{}});
+    canvas.getContext=()=>context;
+    return canvas;
+  };
+  globalThis.document=document;
+  t.after(()=>Reflect.deleteProperty(globalThis,'document'));
+  const chunk=json('data/chunks/-3_0.json'), kit=createWuyiKit();
+  kit.setTime('night');
+  let crown;
+  for (const [id,count] of [['527545453',6],['527545451',2]]) {
+    const building=chunk.buildings.find(b=>String(b.id)===id), entry={key:'-3_0',originX:-3072,originZ:0,buildingBases:new Map([[IFS_CIRCULATION.buildingId,60]])};
+    const geometry=createBuildingGeometry(building,entry,resolveWuyiHeight(building)).geometry;
+    const group=kit.detailBuilding(building,geometry,60,entry,{sampleGround:()=>60});
+    const ribbons=group.children.filter(mesh=>mesh.name==='source-contour-ribbon');
+    assert.equal(ribbons.length,count);
+    assert.ok(ribbons.slice(0,-1).every(o=>!o.material.userData.crownLighting));
+    const top=ribbons.at(-1);
+    crown??=top.material;
+    assert.equal(top.material,crown);
+    assert.equal(top.position.y,60+group.userData.contourRibbons.topMeters-.8);
+    assert.equal(crown.emissiveIntensity,.32);
+    for(const base of new Set(group.children.filter(o=>o.isMesh).map(o=>o.material)))mergeStaticMeshes(group,base);
+    assert.equal(group.children.filter(o=>o.name==='source-contour-ribbon').length,count);
+    disposeTree(group);
+  }
+  for(const [i,mode] of modes.entries()) {
+    kit.setTime(mode);
+    assert.equal(crown.emissiveIntensity,[0,.07,.32,0][i]);
+  }
+  let disposed=0;
+  crown.addEventListener('dispose',()=>disposed++);
+  kit.dispose();
+  assert.equal(disposed,1);
+});
+
+test('heritage lights only existing roof slots, ceilings and window backing in selected sites', () => {
+  const kit=createHeritageKit({signs:false}), illuminated=new Set(), found=new Map();
+  kit.setTime('night');
+  for(const key of ['-7_1','-4_1','-5_3']) {
+    const data=json('data/chunks/'+key+'.json');
+    const entry={...data,key,originX:data.ix*1024,originZ:data.iz*1024,group:new T.Group()};
+    const sites=heritageSitesForEntry(entry,data,pois,(x,z)=>sampleBaseTerrain(entry,x,z));
+    entry.siteGrading=createSiteGrading(heritageGradingFields(sites,data),entry,(x,z)=>sampleBaseTerrain(entry,x,z));
+    kit.decorate({...entry,heritageSites:sites},data,pois,sampleTerrain);
+    for(const group of entry.group.children.filter(g=>g.name.startsWith('heritage-'))) {
+      const byRole={};
+      group.traverse(o=>{
+        if (!o.isMesh) return;
+        const materials=Array.isArray(o.material)?o.material:[o.material];
+        materials.forEach((material,i)=>{
+          const light=material.userData.heritageLighting;
+          if (!light) return;
+          assert.equal(material.emissiveIntensity,light.night);
+          assert.equal(light.estimated,true);
+          if (Array.isArray(o.material)) assert.equal(i,1);
+          if (light.role==='window') {
+            const weighted=o.geometry.attributes.heritageLightWeight;
+            if (weighted?.getX(0)===0) assert.match(o.name,/-gable-/);
+            else assert.match(o.name,/[:-]window(?:-\d+)?$|-back$/);
+          }
+          illuminated.add(material);
+          byRole[light.role]=(byRole[light.role]??0)+1;
+        });
+      });
+      found.set(group.name.slice('heritage-'.length),byRole);
+      if (group.name==='heritage-dufu-pavilion') {
+        const weighted=group.children.find(o=>o.material?.userData.heritageLighting?.vertexWeighted).material;
+        mergeStaticMeshes(group,weighted);
+        const batches=group.children.filter(o=>o.material===weighted);
+        assert.equal(batches.length,1);
+        const weights=batches[0].geometry.attributes.heritageLightWeight.array;
+        assert.ok(weights.includes(0) && weights.includes(1));
+      }
+    }
+    disposeTree(entry.group);
+  }
+  assert.equal(found.get('dufu-pavilion').eave,3);
+  assert.equal(found.get('dufu-pavilion').porch,2);
+  assert.ok(found.get('dufu-pavilion').window);
+  assert.equal(found.get('aiwan-pavilion').eave,2);
+  assert.ok(found.get('aiwan-pavilion').window && found.get('aiwan-pavilion').porch);
+  assert.ok(found.get('orange-wangjiang-1546045032').eave);
+  assert.ok(found.get('orange-wangjiang-1546045035').porch);
+  for(const id of ['academy-axis','academy-library','academy-dacheng']) {
+    assert.ok(found.get(id).window && found.get(id).eave);
+  }
+  assert.ok(found.get('academy-hexi').eave);
+  assert.equal(found.get('academy-hexi').window,undefined);
+  assert.ok([...found].some(([id,roles])=>!(/^(dufu|aiwan|academy|orange-wangjiang)/.test(id))&&Object.keys(roles).length===0));
+  for(const mode of modes) {
+    kit.setTime(mode);
+    for(const material of illuminated) assert.equal(material.emissiveIntensity,material.userData.heritageLighting[mode]);
+  }
+  kit.setTime('invalid');
+  for(const material of illuminated) assert.equal(material.emissiveIntensity,0);
+  kit.dispose();
+});

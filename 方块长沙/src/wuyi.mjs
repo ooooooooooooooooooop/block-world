@@ -101,6 +101,10 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  // coplanar flicker without expanding the building into its bounding rectangle.
  const ribbonTrim=trim.clone();ribbonTrim.polygonOffset=true;ribbonTrim.polygonOffsetFactor=-1;ribbonTrim.polygonOffsetUnits=-1;
  const facadeMetal=mat(0x3c4244),facadePale=mat(0xdce0d9),facadeLight=mat(0xfff0d2,{emissive:0xffe6b4,emissiveIntensity:.4});
+ const crownTrim=ribbonTrim.clone();
+ const crownLighting={day:0,sunset:.07,night:.32,estimated:true};
+ crownTrim.emissive.setHex(0xadc9d8);crownTrim.emissiveIntensity=crownLighting.day;
+ crownTrim.userData.crownLighting=crownLighting;
  const pooled=[facadeMetal,facadePale,facadeLight,podiumStone,podiumGlass,retailMarbleMaterial,gradientGlass,ribbonTrim,heiwadoWhite,glass,stone,pavement,asphalt,trim,dark,cream,wood,leaf,trunk,hedge,glow,red,white,aqua,grass,goldLeaf,bronze,flower,sculpture,clearGlass,orange];for(const m of pooled)for(const t of[m.map,m.emissiveMap])if(t){t.anisotropy=anisotropy;t.needsUpdate=true;}
  for(const [name,m]of Object.entries({glass,aqua,sculpture,clearGlass})){m.name=`city-${name}`;m.userData.cityMaterial.colourSource={state:'authored-default',source:null,observedAt:null,basis:'existing model inputs; colour and optical values remain estimates'};}
  const interiorWall=mat(0xd8d4c8),interiorCeiling=mat(0xefeee7);pooled.push(interiorWall,interiorCeiling);
@@ -156,13 +160,13 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    group.add(set);group.userData.collisionFootprints=set.userData.collisionFootprints;group.userData.volumeAssembly=set.userData;
    group.userData.publicClearance={spaceId:IFS_CIRCULATION.id,ownerId:IFS_CIRCULATION.buildingId,hostId:id,spaceBaseElevation,hostBaseElevation:y,levelScheduleId:WUYI_LEVELS[IFS_CIRCULATION.buildingId].id,source:IFS_CIRCULATION.source,mapVersion:IFS_CIRCULATION.mapVersion,basis:IFS_CIRCULATION.clearanceBasis};
    const levels=id==='527545453'?[28/94,43/94,56/94,70/94,83/94]:[34/63];
-   const addRibbon=(bottom,thickness)=>{
+   const addRibbon=(bottom,thickness,{crown=false}={})=>{
     const result=createBuildingGeometry(building,entry,{heightMeters:thickness,bodyHeightMeters:thickness,minHeightMeters:0});
     if(!result.geometry)throw new Error(`Invalid tower ribbon ${id}: ${result.rejection.reason}`);
-    const ribbon=new THREE.Mesh(result.geometry,ribbonTrim);ribbon.name='source-contour-ribbon';ribbon.position.y=y+bottom;ribbon.castShadow=ribbon.receiveShadow=true;group.add(ribbon);
+    const ribbon=new THREE.Mesh(result.geometry,crown?crownTrim:ribbonTrim);ribbon.name='source-contour-ribbon';ribbon.position.y=y+bottom;ribbon.castShadow=ribbon.receiveShadow=true;group.add(ribbon);
    };
    for(const fraction of levels)addRibbon(height*fraction,1.1);
-   addRibbon(height-.8,.8);
+   addRibbon(height-.8,.8,{crown:id==='527545453'||id==='527545451'});
    group.userData.contourRibbons={count:levels.length+1,footprint:'source outline including rotation and holes',topMeters:height};
    // Place ribs on all actual edges, including rotated side elevations.
    const local=ps.map(([x,z])=>[x-entry.originX,z-entry.originZ]);
@@ -400,7 +404,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  }
  function subjectObjects(){return [...objects].filter(([id,roots])=>[...roots][0]?.userData.subjectBinding||WUYI.features[id]&&id!=='268748336').map(([id,roots])=>{const binding=[...roots][0]?.userData.subjectBinding;if(binding)return{...binding,roots};const points=WUYI.features[id].polygon.slice(0,-1),world={x:points.reduce((s,p)=>s+p[0],0)/points.length,z:points.reduce((s,p)=>s+p[1],0)/points.length};return{objectId:'osm:way/'+id,name:({'527545453':'长沙国金中心 T1','527545451':'长沙国金中心 T2'}[id]??WUYI.features[id].name),sourceKeys:['way/'+id],legacySubjectKeys:['osm:'+id],poiIds:[],representatives:[{id:'way/'+id,role:'representative',world,entranceVerified:false,source:{snapshot:'src/wuyi-data.mjs',method:'source polygon representative'}}],sources:[{url:'https://www.openstreetmap.org/way/'+id,snapshot:'src/wuyi-data.mjs',referencePeriod:WUYI.referencePeriod}],roots};});}
  function photoSubjects(camera,root,options){return visibleObjectSubjects(subjectObjects(),camera,root,options);}
- function setTime(mode){currentEnvironmentTime=mode;environmentKit.setTime(mode);const night=mode==='night';glass.emissiveIntensity=night?.38:0;white.emissiveIntensity=night?.035:.12;trim.emissiveIntensity=ribbonTrim.emissiveIntensity=night?.25:0;stone.emissiveIntensity=night?.48:.025;glow.emissiveIntensity=night?2:.15;}
+ function setTime(mode){if(!['day','sunset','night'].includes(mode))return;crownTrim.emissiveIntensity=crownLighting[mode];currentEnvironmentTime=mode;environmentKit.setTime(mode);const night=mode==='night';glass.emissiveIntensity=night?.38:0;white.emissiveIntensity=night?.035:.12;trim.emissiveIntensity=ribbonTrim.emissiveIntensity=night?.25:0;stone.emissiveIntensity=night?.48:.025;glow.emissiveIntensity=night?2:.15;}
  function releaseEntry(entry){
   const owned=root=>{for(let p=root;p;p=p.parent)if(p===entry.group)return true;return false;};
   for(let i=lampPositions.length-1;i>=0;i--)if(lampPositions[i][2]===entry.key)lampPositions.splice(i,1);
@@ -410,7 +414,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    if(roots.size){if(buildings.has(id))buildings.set(id,[...roots].at(-1).userData);}else{objects.delete(id);buildings.delete(id);}
   }
  }
- function dispose(){environmentKit.dispose();siteRoots.length=lampPositions.length=0;objects.clear();buildings.clear();for(const m of pooled){if(!m.map?.userData.sharedSurface)m.map?.dispose();m.emissiveMap?.dispose();m.dispose();}if(ownsSurfaces)surfaces.dispose();}
+ function dispose(){crownTrim.dispose();environmentKit.dispose();siteRoots.length=lampPositions.length=0;objects.clear();buildings.clear();for(const m of pooled){if(!m.map?.userData.sharedSurface)m.map?.dispose();m.emissiveMap?.dispose();m.dispose();}if(ownsSurfaces)surfaces.dispose();}
  function setLabelsVisible(visible){for(const root of [...[...objects.values()].flatMap(roots=>[...roots]),...siteRoots])root.traverse(o=>{if(o.userData.referenceLabel)o.visible=visible;});}
  return{surfaceOpenings:WUYI_SURFACE_OPENINGS,releaseEntry,environmentEvidence:()=>({...environmentKit.evidence(),sceneRoots:siteRoots.length,subjectRoots:[...objects.values()].reduce((n,roots)=>n+roots.size,0),sourceSubjects:objects.size,subjectOwners:[...objects].map(([sourceId,roots])=>({sourceId,instances:roots.size,owners:[...new Set([...roots].map(root=>root.userData.ownerKey))]})),lightSlots:lampPositions.length,pointLights:0,dynamicLighting:'world shared emitter pool'}),setLabelsVisible,detailBuilding,decorate,subjectObjects,photoSubjects,setTime,dispose,pavement,asphalt,buildings,WUYI};
 }

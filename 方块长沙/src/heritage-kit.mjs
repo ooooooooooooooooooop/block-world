@@ -19,28 +19,71 @@ export const HERITAGE_ASSEMBLY_VERSION='heritage-source-r117';
 const rectangle=(u,v)=>[[-u,-v],[u,-v],[u,v],[-u,v]];
 const round=(x,z,r,sides=8)=>Array.from({length:sides},(_,i)=>[x+Math.cos(i*Math.PI*2/sides)*r,z+Math.sin(i*Math.PI*2/sides)*r]);
 
+const LIGHTING = Object.freeze({
+ eave: {color:0xffc477, day:0, sunset:.07, night:.23, estimated:true},
+ window: {color:0xffd895, day:0, sunset:.09, night:.32, estimated:true},
+ porch: {color:0xffce8c, day:0, sunset:.04, night:.13, estimated:true},
+});
+const ACADEMY_LIGHTING = new Map([
+ ['academy-axis',{roof:'eave',window:'window'}],
+ ['academy-library',{roof:'eave',window:'window'}],
+ ['academy-dacheng',{roof:'eave',window:'window'}],
+ ['academy-hexi',{roof:'eave'}],
+]);
+
 export function createHeritageKit({surfaces=null,createMaterial=createCityMaterial,profile:overrides={},signs=true}={}){
  const profile={...HERITAGE_COMPONENT_PROFILE,...overrides},pool=new Map(),textures=[];
  if(!(profile.roofThickness>0&&profile.columnScale>0&&profile.beamDepth>0&&Number.isInteger(profile.roofSegments)&&profile.roofSegments>0&&Number.isInteger(profile.bracketSteps)&&profile.bracketSteps>0))throw new RangeError('Invalid heritage component profile');
- function material(site,role){
-  const key=site.id+':'+role;if(pool.has(key))return pool.get(key);
+ let timeMode='day';
+ function setTime(mode){
+  if(!['day','sunset','night'].includes(mode))return;
+  timeMode=mode;
+  for(const m of pool.values())if(m.userData.heritageLighting)m.emissiveIntensity=m.userData.heritageLighting[mode];
+ }
+ function material(site,role,lightingRole=null){
+  const light=lightingRole===null?null:LIGHTING[lightingRole];
+  const key=JSON.stringify([site.id,role,lightingRole]);if(pool.has(key))return pool.get(key);
   const colours={roof:site.shape==='open-double-pyramid'?0x498b72:0x63716f,wood:0xa14c3c,soffit:0xb9c6bc,stone:0xe5dfcd,masonry:0xe5dfcd,floor:0xffffff,wall:0xc6b398,dark:0x392f29,window:0x51443a,gold:0xc8a14f,lattice:0xb8c2b9,...site.appearance?.palette},texture={roof:'roof-tile',ochreRoof:'roof-tile',rodRoof:'roof-rod',stone:'stone',shaft:'stone',masonry:'revetment',floor:'paving',wood:'wood',soffit:'soffit',brick:'brick',grass:'grass',sand:'sand'}[role];
-  const m=role==='section-cap'?new THREE.MeshBasicMaterial({visible:false}):createMaterial(colours[role],{...(texture&&surfaces?{map:surfaces.texture(texture)}:{}),...(site.materialOptions?.[role]??{}),colourSource:{state:'reference-estimate',source:site.photo,observedAt:'2026-10-26'}});m.userData.worldShared=true;pool.set(key,m);return m;
+  const m=role==='section-cap'?new THREE.MeshBasicMaterial({visible:false}):createMaterial(colours[role],{...(texture&&surfaces?{map:surfaces.texture(texture)}:{}),...(site.materialOptions?.[role]??{}),...(light?{emissive:light.color,emissiveIntensity:light[timeMode]}:{}),colourSource:{state:'reference-estimate',source:site.photo,observedAt:'2026-10-26'}});m.userData.worldShared=true;
+  if(light)m.userData.heritageLighting={...light,role:lightingRole};
+  if(site.id==='dufu-pavilion'&&lightingRole==='window'){
+   // Gable ends and window backs already share a render batch. Keep both
+   // in it and limit the emissive contribution to the backing vertices.
+   m.userData.heritageLighting.vertexWeighted=true;
+   m.customProgramCacheKey=()=> 'dufu-window-lighting-v1';
+   m.onBeforeCompile=shader=>{
+    shader.vertexShader=shader.vertexShader
+     .replace('#include <common>','#include <common>\nattribute float heritageLightWeight;\nvarying float vHeritageLightWeight;')
+     .replace('#include <begin_vertex>','#include <begin_vertex>\nvHeritageLightWeight = heritageLightWeight;');
+    shader.fragmentShader=shader.fragmentShader
+     .replace('#include <common>','#include <common>\nvarying float vHeritageLightWeight;')
+     .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vHeritageLightWeight;');
+   };
+  }
+  pool.set(key,m);return m;
  }
  function assemble(site,entry,heightAt){
-  if(site.shape==='source-compound')return assembleSourceArchitecture(site,entry,{material,heightAt,profile,signs});
+  if(site.shape==='source-compound')return assembleSourceArchitecture(site,entry,{material,heightAt,profile,signs,lighting:ACADEMY_LIGHTING.get(site.id)??null});
+  const dufu=site.id==='dufu-pavilion',aiwan=site.id==='aiwan-pavilion',wangjiang=site.objectId==='osm:way/1546045032'&&site.id.startsWith('orange-wangjiang-');
+  const wangjiangMain=wangjiang&&site.sourceKeys[0]==='way/1546045032';
+  const eaveLight=dufu||aiwan||wangjiangMain?'eave':wangjiang?'porch':null;
+  const ceilingLight=aiwan||wangjiang&&!wangjiangMain?'porch':null;
+  const windowLight=dufu||aiwan?'window':null;
   site=resolveHeritageTerrainPort(site,heightAt);
   const group=new THREE.Group();group.name='heritage-'+site.id;group.position.set(site.frame.centre[0]-entry.originX,site.platform.topY,site.frame.centre[1]-entry.originZ);group.rotation.y=-Math.atan2(site.frame.u[1],site.frame.u[0]);
   const precinct=site.precinct??heritagePrecinct(site),components=[],columns=[],roofEvidence=[],enclosures=[],decks=[],toLocal=p=>precinctLocal(site.frame,p);
   const meta=(id,role)=>({id:site.id+':'+id,kind:'heritage-solid',component:role,source:site.source});
-  const add=(geometry,role,id,{x=0,y=0,z=0,solid=true,profiled=false,support=false}={})=>{
-   const m=material(site,role),mesh=new THREE.Mesh(geometry,m);mesh.name=site.id+':'+id;mesh.position.set(x,y,z);mesh.castShadow=mesh.receiveShadow=true;
+  const add=(geometry,role,id,{x=0,y=0,z=0,solid=true,profiled=false,support=false,lightingRole=null}={})=>{
+   const weightedWindow=dufu&&role==='dark';
+   if(weightedWindow)geometry.setAttribute('heritageLightWeight',new THREE.BufferAttribute(
+    new Float32Array(geometry.attributes.position.count).fill(lightingRole==='window'?1:0),1));
+   const m=material(site,role,weightedWindow?'window':lightingRole),mesh=new THREE.Mesh(geometry,m);mesh.name=site.id+':'+id;mesh.position.set(x,y,z);mesh.castShadow=mesh.receiveShadow=true;
    if(solid&&!support)walkSolid(mesh,{...meta(id,role),...(profiled?{mode:'profiled-solid'}:{})});
    if(support)walkSurface(mesh,{id:site.id+':public-floor',objectId:site.objectId,spaceId:site.id+':access',levelRef:levelReference(site.levels,'public-floor',{objectId:site.objectId,spaceId:site.id+':access',sourceVersion:HERITAGE_ASSEMBLY_VERSION,y:site.platform.topY,source:site.source}),kind:'floor',level:'public-floor',placeName:site.name,placeId:site.poiId,solid:true,source:site.source});
    group.add(mesh);components.push({id,role});return mesh;
   };
   const prism=(polygon,lo,hi,role,id,options={})=>{if(!(hi>lo))throw new RangeError('Invalid heritage prism');const g=new THREE.ExtrudeGeometry(regionShape({polygon,holes:[]},{originX:0,originZ:0}),{depth:hi-lo,bevelEnabled:false,steps:1,curveSegments:1}).rotateX(-Math.PI/2);boxSurfaceUV(g,material(site,role).map?.userData.repeatMetres??2);g.computeBoundingBox();g.translate(0,-g.boundingBox.max.y,0);return add(g,role,id,{y:hi,...options});};
-  const block=(x,z,u,v,lo,hi,role,id)=>prism(rectangle(u,v).map(p=>[p[0]+x,p[1]+z]),lo,hi,role,id);
+  const block=(x,z,u,v,lo,hi,role,id,options)=>prism(rectangle(u,v).map(p=>[p[0]+x,p[1]+z]),lo,hi,role,id,options);
   const level=id=>levelElevation(site.levels,id);
   prism(site.platform.region.polygon.map(toLocal),site.platform.bottomY-site.platform.topY,0,'masonry','platform',{support:true});
   const column=(x,z,bottom,top,{stone=false,radius=.25,footOverhang=.08}={})=>{
@@ -77,8 +120,8 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
        if(wy>from)block(...centre,...dims,from,wy,'wall',`${id}-${axis}${side}-${i}-panel-bottom`);
        if(top>wy+wh)block(...centre,...dims,wy+wh,top,'wall',`${id}-${axis}${side}-${i}-panel-top`);
        for(const edge of[-1,1]){const at=mid+edge*(span+ww)/4,p=axis==='x'?[at,fixed]:[fixed,at],d=axis==='x'?[(span-ww)/4,w]:[w,(span-ww)/4];block(...p,...d,wy,wy+wh,'wall',`${id}-${axis}${side}-${i}-pier${edge}`);}
-       if(wh>0)block(...centre,...(axis==='x'?[ww/2,w]:[w,ww/2]),wy,wy+wh,'dark',`${id}-${axis}${side}-${i}-window`);
-      }else block(...centre,...dims,from,top,'dark',`${id}-${axis}${side}-${i}-back`);
+       if(wh>0)block(...centre,...(axis==='x'?[ww/2,w]:[w,ww/2]),wy,wy+wh,'dark',`${id}-${axis}${side}-${i}-window`,{lightingRole:windowLight});
+      }else block(...centre,...dims,from,top,'dark',`${id}-${axis}${side}-${i}-back`,{lightingRole:windowLight});
      }
      // Repeated bay subdivisions use one component interface at every level.
      const latticeBottom=Math.max(from,bottom+1.1);if(latticeBottom<top-.2){for(let k=0;k<5;k++){const a=mid+(k-2)*span/6,q=axis==='x'?[a,fixed+side*.19]:[fixed+side*.19,a],d=axis==='x'?[.035,.045]:[.045,.035];block(...q,...d,latticeBottom,top-.12,'wood',`${id}-${axis}${side}-${i}-bar${k}`);}for(const h of[latticeBottom,(latticeBottom+top)/2,top-.12])block(...centre,...(axis==='x'?[span/2,.21]:[.21,span/2]),h,h+.065,'wood',`${id}-${axis}${side}-${i}-rail${h}`);}
@@ -113,9 +156,9 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
    const y=level(r.from),top=level(r.to),rise=top-y,c=r.centre??[0,0],sections=roofProfileSections(r,y,top,profile);
    if(r.gable){const shoulder=y+rise*.36;for(const side of[-1,1])add(gablePanelGeometry({along:side*r.innerU,halfV:r.halfV*.66,shoulderY:shoulder,ridgeY:top-.55}),'dark',r.id+'-gable-'+side,{x:c[0],z:c[1],profiled:true});}
    const mesh=add(curvedRoofGeometry(sections,{segments:profile.roofSegments,cornerPower:profile.cornerPower,thickness:profile.roofThickness,repeatMetres:material(site,'roof').map?.userData.repeatMetres??4,undersideRepeatMetres:material(site,'soffit').map?.userData.repeatMetres??2,materialFaces:true}),'roof',r.id+'-roof',{x:c[0],z:c[1],profiled:true});
-   mesh.material=[material(site,'roof'),material(site,'soffit')];
+   mesh.material=[material(site,'roof'),material(site,'soffit',eaveLight)];
    const supports=columns.filter(p=>Math.abs(p.top-y)<1e-6);
-   if(site.appearance?.ceiling&&supports.length){const u=Math.max(...supports.map(p=>Math.abs(p.x)+p.radius)),v=Math.max(...supports.map(p=>Math.abs(p.z)+p.radius));block(0,0,u,v,y-.24,y-.12,'soffit',r.id+'-ceiling');}
+   if(site.appearance?.ceiling&&supports.length){const u=Math.max(...supports.map(p=>Math.abs(p.x)+p.radius)),v=Math.max(...supports.map(p=>Math.abs(p.z)+p.radius));block(0,0,u,v,y-.24,y-.12,'soffit',r.id+'-ceiling',{lightingRole:ceilingLight});}
    roofEvidence.push({id:r.id,sourceKey:r.sourceKey??null,halfU:r.halfU,halfV:r.halfV,from:r.from,to:r.to,lowerY:y,topY:top,thickness:profile.roofThickness,sections,vertices:mesh.geometry.attributes.position.count});
    // A physical ridge/finial is shared structure, not an extra roof tier.
    if(r.innerV===0&&r.innerU===0)prism(round(c[0],c[1],.10),top-.25,top,'roof',r.id+'-finial');
@@ -147,7 +190,7 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
    const minX=Math.floor(Math.min(...poly.map(p=>p[0])))-1,minZ=Math.floor(Math.min(...poly.map(p=>p[1])))-1,size=Math.ceil(Math.max(...poly.map(p=>p[0]-minX),...poly.map(p=>p[1]-minZ)))+1,virtual={originX:minX,originZ:minZ,terrain:{size,resolution:size+1}};
    const flat=new THREE.ShapeGeometry(regionShape({polygon:poly.map(p=>[p[0]-minX,p[1]-minZ]),holes:[]})).rotateX(-Math.PI/2),cap=conformGroundGeometry(flat,virtual,(_,x,z)=>annex.roof.eave+annex.roof.rise*Math.max(0,1-pathDistance(routeLocal,x,z)/annex.roof.halfSpan)**1.35,0);
    cap.translate(minX,0,minZ);const capVertices=cap.attributes.position.count;
-   const roof=add(roofSlabFromCap(cap,{thickness:profile.roofThickness,repeatMetres:material(site,'roof').map?.userData.repeatMetres??4,undersideRepeatMetres:material(site,'wood').map?.userData.repeatMetres??2,materialFaces:true}),'roof',annex.id+'-roof',{profiled:true});cap.dispose();roof.material=[material(site,'roof'),material(site,'wood')];
+   const roof=add(roofSlabFromCap(cap,{thickness:profile.roofThickness,repeatMetres:material(site,'roof').map?.userData.repeatMetres??4,undersideRepeatMetres:material(site,'wood').map?.userData.repeatMetres??2,materialFaces:true}),'roof',annex.id+'-roof',{profiled:true});cap.dispose();roof.material=[material(site,'roof'),material(site,'wood',dufu&&['north-gallery','south-gallery'].includes(annex.id)?'porch':null)];
    const runs=precinct.boundaryRuns.filter(r=>r.region===annex.id),seen=new Set();let count=0;
    for(const run of runs){const a=toLocal(run.a),b=toLocal(run.b),len=Math.hypot(b[0]-a[0],b[1]-a[1]),n=Math.max(1,Math.ceil(len/3));beam(a,b,.18,annex.roof.eave-.24,annex.roof.eave,'wood',run.id+'-lintel');for(let i=0;i<=n;i++){const t=Math.max(.18/len,Math.min(1-.18/len,i/n)),p=a.map((v,k)=>v+(b[k]-v)*t),key=p.map(v=>v.toFixed(2)).join(':');if(seen.has(key))continue;seen.add(key);prism(round(...p,.17),0,annex.roof.eave,'wood',annex.id+'-post-'+count++);}}
    galleryEvidence.push({id:annex.id,sourceKey:annex.sourceKey,sourceTags:annex.sourceTags,sourceHeight:annex.sourceHeight,sourcePolygon:annex.polygon,publicY:site.platform.topY,terrain,gradeReplacement:true,columns:count,roofVertices:capVertices,estimated:true,path:annex.path});
@@ -175,7 +218,7 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
   group.userData.heritage=evidence;(entry.heritage??=[]).push(evidence);(entry.heritageFootprints??=[]).push(...precinct.regions.map(r=>({polygon:r.polygon,holes:[]})));
   return{group,evidence};
  }
- return{profile,ownsBuilding:building=>HERITAGE_SOURCE_KEYS.has(building.assetSource?.key),ownsPoi:poi=>Boolean(heritageBindingForPoi(poi)),assemble,
+ return{profile,setTime,ownsBuilding:building=>HERITAGE_SOURCE_KEYS.has(building.assetSource?.key),ownsPoi:poi=>Boolean(heritageBindingForPoi(poi)),assemble,
   prepare(entry,data,pois,heightAt){const sites=heritageSitesForEntry(entry,data,pois,(x,z)=>heightAt(entry,x,z));entry.heritageSites=sites.map(site=>({...site,precinct:site.shape==='source-compound'?compoundGroundCuts(site):heritagePrecinct(site)}));return entry.heritageSites.map(s=>s.precinct);},
   decorate(entry,data,pois,heightAt){const sample=(x,z)=>heightAt(entry,x,z),sites=entry.heritageSites??heritageSitesForEntry(entry,data,pois,sample);for(const site of sites)if(site.renderOwner!==false)entry.group.add(assemble(site,entry,sample).group);},
   suppressesProxy(entry,x,z,y=null){return(entry.heritageFootprints??[]).some(region=>regionContains(region,x,z))||Number.isFinite(y)&&(entry.walkConnections??[]).some(p=>(entry.heritageSites??[]).some(s=>s.objectId===p.objectId)&&p.points.some(q=>Math.abs(q.y-y)<3)&&pathDistance(p.points.map(q=>[q.x,q.z]),x,z)<p.width/2+.55);},

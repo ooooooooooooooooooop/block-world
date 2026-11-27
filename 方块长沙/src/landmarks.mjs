@@ -1,4 +1,90 @@
 import * as THREE from 'three';
+import {curvedRoofGeometry, gablePanelGeometry, roofProfileSections} from './heritage-roofs.mjs';
+import {poiObjectId} from './place-bindings.mjs';
+
+const TIANXIN_LIGHTING = {color:0xffc477, day:0, sunset:.07, night:.23, estimated:true};
+const tianxinFinishes = new WeakMap();
+
+function refineTianxinExterior(root) {
+  const position = [], normal = [], color = [], lightWeight = [];
+  const append = (geometry, tint, lighting = 0, litTint = tint, litWeight = lighting) => {
+    const triangles = geometry.index ? geometry.toNonIndexed() : geometry;
+    const shades = [new THREE.Color(tint), new THREE.Color(litTint)];
+    const soffit = triangles.groups.find(g => g.materialIndex === 1);
+    const p = triangles.attributes.position, n = triangles.attributes.normal;
+    for (let i = 0; i < p.count; i++) {
+      const underside = soffit && i >= soffit.start && i < soffit.start + soffit.count;
+      position.push(p.getX(i), p.getY(i), p.getZ(i));
+      normal.push(n.getX(i), n.getY(i), n.getZ(i));
+      shades[underside ? 1 : 0].toArray(color, color.length);
+      lightWeight.push(underside ? litWeight : lighting);
+    }
+    if (triangles !== geometry) triangles.dispose();
+    geometry.dispose();
+  };
+  const block = (x, y, z, width, height, depth, tint, lighting) =>
+    append(new THREE.BoxGeometry(width, height, depth).translate(x, y + height / 2, z), tint, lighting);
+  const tier = ({base, eave, ridge, u, v, lift}) => {
+    const innerU = u * .54;
+    const sections = roofProfileSections({halfU:u, halfV:v, innerU, gable:true, cornerLift:lift},
+      eave, ridge + .55, {radialSegments:2});
+    append(curvedRoofGeometry(sections, {segments:3, thickness:.15, materialFaces:true}),
+      0x373d40, 0, 0x8b6448, 1);
+    const shoulder = sections[2];
+    for (const side of [-1, 1]) {
+      append(gablePanelGeometry({along:side * innerU, halfV:shoulder.halfV,
+        shoulderY:shoulder.y, ridgeY:ridge, thickness:.1}), 0x9b4030);
+    }
+    const halfWidth = u * .72, halfDepth = v * .70, height = eave - base;
+    block(0, base, 0, halfWidth * 2 - .2, height, halfDepth * 2 - .2, 0xab7253);
+    for (const sign of [-1, 1]) {
+      for (const x of [-halfWidth, 0, halfWidth]) {
+        block(x, base, sign * halfDepth, .21, height, .21, 0x9b4030);
+      }
+      block(0, base + height * .27, sign * halfDepth, halfWidth * 1.72, height * .52, .07, 0x534035, .65);
+      for (const fraction of [-.66, -.33, .33, .66]) {
+        block(halfWidth * fraction, base + height * .27, sign * halfDepth, .065, height * .52, .15, 0x9b4030);
+      }
+      block(0, base + height * .53, sign * halfDepth, halfWidth * 1.72, .08, .15, 0x9b4030);
+    }
+  };
+  tier({base:1.4, eave:9.2, ridge:10.45, u:4, v:3.5, lift:.25});
+  tier({base:10.45, eave:16.25, ridge:18.12, u:3.55, v:3.05, lift:.35});
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
+  geometry.setAttribute('lightWeight', new THREE.Float32BufferAttribute(lightWeight, 1));
+  const material = new THREE.MeshStandardMaterial({vertexColors:true, roughness:.9,
+    emissive:TIANXIN_LIGHTING.color, emissiveIntensity:0});
+  material.userData.tianxinLighting = TIANXIN_LIGHTING;
+  material.customProgramCacheKey = () => 'tianxin-exterior-lighting-v1';
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float lightWeight;\nvarying float vLightWeight;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLightWeight = lightWeight;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vLightWeight;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vLightWeight;');
+  };
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'tianxin-refined-exterior';
+  // The legacy platform is centered at (-8,-7). Fit the visual in the
+  // intersection of that proxy envelope and the authored local envelope.
+  mesh.position.set(-4, 0, -3.5);
+  mesh.userData = {decorativeVisual:true, estimated:true};
+  mesh.raycast = () => {};
+  for (const proxy of root.children.slice(1)) proxy.material.visible = false;
+  root.add(mesh);
+  root.userData.tianxinRefined = true;
+  tianxinFinishes.set(root, material);
+}
+
+export function setLandmarkTime(root, mode) {
+  const material = tianxinFinishes.get(root);
+  if (material && ['day', 'sunset', 'night'].includes(mode)) material.emissiveIntensity = TIANXIN_LIGHTING[mode];
+}
 
 const box = (group, material, x, y, z, sx, sy, sz) => {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), material);
@@ -32,7 +118,7 @@ export function classifyLandmark(poi) {
 }
 
 /** Build an explicitly unverified blockout for a POI with a confirmed world position. */
-export function createLandmark(poi) {
+export function createLandmark(poi, {time = 'day', refineTianxin = false} = {}) {
   const p = poi?.world;
   const kind = classifyLandmark(poi);
   if (!kind || !p || !Number.isFinite(Number(p.x)) || !Number.isFinite(Number(p.z))) return null;
@@ -49,6 +135,10 @@ export function createLandmark(poi) {
     box(group, m.red, -4.4, 10.45, -3.8, 8.8, 5.8, 7.6);
     box(group, m.roof, -6.8, 16.25, -5.9, 13.6, 1.2, 11.8);
     box(group, m.gold, -0.45, 17.45, -0.45, 0.9, 1.5, 0.9);
+    if (refineTianxin && poi.id === 'cs-a-2025-0022' && poiObjectId(poi) === 'osm:way/481120086') {
+      refineTianxinExterior(group);
+      setLandmarkTime(group, time);
+    }
   } else if (kind === 'dufu-jiangge') {
     box(group, m.stone, -7, 0, -6, 14, 1.2, 12);
     for (let floor = 0; floor < 4; floor++) {

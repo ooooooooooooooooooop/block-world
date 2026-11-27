@@ -38,7 +38,7 @@ import {makeBlockPerson} from './character.mjs';
 import {createThirdPersonRig,snapshotCameraOccluders,nearCameraOccluders,portraitFraming} from './camera-rig.mjs';
 import {MOVE_SPEED,RUN_SPEED,dampAngle,dampVelocity,arriveVelocity,bodyHeading} from './motion.mjs';
 import { chunkKey } from './geo.mjs';
-import { createLandmark } from './landmarks.mjs';
+import { createLandmark, setLandmarkTime } from './landmarks.mjs';
 import {createSourceModelKit} from './source-model-sites.mjs';
 import {createHeritageKit,HERITAGE_ASSEMBLY_VERSION} from './heritage-kit.mjs';
 import {precinctGroundOpenings} from './heritage-precinct.mjs';
@@ -288,19 +288,31 @@ export function shadowRefreshDue(force,dirty,interval,elapsed,target,lastTarget,
 }
 
 export function disposeTree(root) {
+  const disposedMaterials = new Set(), disposedTextures = new Set();
   root?.traverse?.((obj) => {
     if(obj.isInstancedMesh && typeof obj.dispose === 'function') obj.dispose();
     if(!obj.userData?.sharedGeometry)obj.geometry?.dispose?.();
     const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
-    for (const material of materials) if (!material?.userData?.worldShared){for(const texture of new Set([material?.map,material?.emissiveMap]))if(texture&&!texture.userData.sharedSurface&&!texture.userData.worldShared)texture.dispose();material?.dispose?.();}
+    for (const material of materials) {
+      if (!material || material.userData?.worldShared || disposedMaterials.has(material)) continue;
+      disposedMaterials.add(material);
+      for (const texture of [material.map, material.emissiveMap]) {
+        if (!texture || texture.userData.sharedSurface || texture.userData.worldShared || disposedTextures.has(texture)) continue;
+        disposedTextures.add(texture);
+        texture.dispose();
+      }
+      material.dispose();
+    }
   });
 }
 
 export function mergeStaticMeshes(group, material) {
   // Baking must preserve the source draw contract, not just its material.
   // Animated/custom consumers and unknown vertex channels keep their meshes.
-  if(Array.isArray(material))return;
+  if(Array.isArray(material)||group.userData.tianxinRefined)return;
+  const weightedHeritage=material.userData?.heritageLighting?.vertexWeighted;
   const channels=new Set(['position','normal','uv','color','facadeTile','surfaceRole','facadeBays','facadePalette']),batches=new Map();
+  if(weightedHeritage)channels.add('heritageLightWeight');
   for(const mesh of group.children){
     if(!mesh.isMesh||mesh.isInstancedMesh||mesh.isSkinnedMesh||mesh.material!==material||!mesh.visible||mesh.userData.sharedGeometry||mesh.morphTargetInfluences?.length||!mesh.geometry.attributes.position||!mesh.geometry.attributes.normal||Object.keys(mesh.geometry.morphAttributes).length||Object.keys(mesh.geometry.attributes).some(k=>!channels.has(k)||!material.userData?.cityFacadeAtlas&&['facadeTile','surfaceRole','facadeBays','facadePalette'].includes(k))||mesh.onBeforeRender!==THREE.Object3D.prototype.onBeforeRender||mesh.onAfterRender!==THREE.Object3D.prototype.onAfterRender)continue;
     const key=[mesh.castShadow,mesh.receiveShadow,mesh.layers.mask,mesh.renderOrder,mesh.frustumCulled,mesh.customDepthMaterial?.uuid,mesh.customDistanceMaterial?.uuid].join(':');
@@ -308,7 +320,7 @@ export function mergeStaticMeshes(group, material) {
   }
   for(const meshes of batches.values()){
   if(meshes.length<2)continue;
-  const positions=[],normals=[],uvs=[],colors=[],facadeTiles=[],surfaceRoles=[],facadeBays=[],facadePalettes=[];
+  const positions=[],normals=[],uvs=[],colors=[],facadeTiles=[],surfaceRoles=[],facadeBays=[],facadePalettes=[],heritageLightWeights=[];
   const colorSize=meshes.some(m=>m.geometry.attributes.color?.itemSize===4)?4:3;
   for(const mesh of meshes){
     if(mesh.matrixAutoUpdate)mesh.updateMatrix();
@@ -318,11 +330,13 @@ export function mergeStaticMeshes(group, material) {
       positions.push(position.getX(i),position.getY(i),position.getZ(i));normals.push(normal.getX(i),normal.getY(i),normal.getZ(i));uvs.push(uv?.getX(i)??0,uv?.getY(i)??0);
       colors.push(color?.getX(i)??1,color?.getY(i)??1,color?.getZ(i)??1);
       if(colorSize===4)colors.push(color?.itemSize===4?color.getW(i):1);
+      if(weightedHeritage)heritageLightWeights.push(g.attributes.heritageLightWeight.getX(i));
       if(material.userData?.cityFacadeAtlas){facadeTiles.push(g.attributes.facadeTile?.getX(i)??1);surfaceRoles.push(g.attributes.surfaceRole?.getX(i)??0);facadeBays.push(g.attributes.facadeBays?.getX(i)??-1);facadePalettes.push(g.attributes.facadePalette?.getX(i)??0);}
     }
     g.dispose();group.remove(mesh);mesh.geometry.dispose();
   }
   const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,colorSize));geometry.computeBoundingSphere();
+  if(weightedHeritage)geometry.setAttribute('heritageLightWeight',new THREE.Float32BufferAttribute(heritageLightWeights,1));
   if(facadeTiles.length)geometry.setAttribute('facadeTile',new THREE.Float32BufferAttribute(facadeTiles,1));
   if(surfaceRoles.length)geometry.setAttribute('surfaceRole',new THREE.Float32BufferAttribute(surfaceRoles,1));
   if(facadeBays.length)geometry.setAttribute('facadeBays',new THREE.Float32BufferAttribute(facadeBays,1));
@@ -777,10 +791,11 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       if (!poi?.world || !finite(poi.world.x) || !finite(poi.world.z)) continue;
       const x = Number(poi.world.x), z = Number(poi.world.z);
       if (x < entry.originX || x >= entry.originX + size || z < entry.originZ || z >= entry.originZ + size) continue;
-      const landmark = createLandmark(poi);
-      if (!landmark) continue;
       const y = sampleTerrain(entry, x, z);
       if (y == null) continue;
+      const landmark = createLandmark(poi, {time:timeMode, refineTianxin:visualDetails.refineTianxin !== false});
+      if (!landmark) continue;
+      if (landmark.userData.tianxinRefined) entry.refinedLandmark = landmark;
       landmark.position.set(x - entry.originX, y, z - entry.originZ);
       entry.group.add(landmark);
       placeBindings.register({objectId:poiObjectId(poi),name:poi.name,poiIds:[poi.id],source:{url:poi.position?.source??null,representation:'unverified-graybox'}},landmark,{owner:entry.key});
@@ -1425,6 +1440,9 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if (!['day', 'sunset', 'night'].includes(mode)) return;
     timeMode = mode;
     traffic.setTime(mode);
+    heritageKit.setTime(mode);
+    sourceModelKit.setTime(mode);
+    for (const entry of entries.values()) setLandmarkTime(entry.refinedLandmark, mode);
     lighting.setTime(mode);cityWater.setTime(mode);cityClouds.setTime(mode);streetscapeKit.setTime(mode);wuyiKit.setTime(mode);environmentKit.setTime(mode);streetLighting.setTime(mode);cityBuildingKit?.setTime?.(mode);
     const nextGlow = mode === 'night' ? 1.0 : mode === 'sunset' ? 0.35 : 0.0;
     if (mode === 'day') {
