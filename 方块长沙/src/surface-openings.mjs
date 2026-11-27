@@ -9,7 +9,20 @@ export function surfaceRing(points){
  if(ring.length<3||Math.abs(area(ring))<EPS)throw new RangeError('Surface ring has no area');
  return ring;
 }
-function onRing(x,z,ring){return ring.some((a,i)=>{const b=ring[(i+1)%ring.length],dx=b[0]-a[0],dz=b[1]-a[1],len=Math.hypot(dx,dz);return len>EPS&&Math.abs(dx*(z-a[1])-dz*(x-a[0]))<=EPS*len&&(x-a[0])*dx+(z-a[1])*dz>=-EPS&&(x-b[0])*dx+(z-b[1])*dz<=EPS;});}
+function onRing(x,z,ring){
+ for(let i=0;i<ring.length;i++){
+  const a=ring[i],b=ring[(i+1)%ring.length],dx=b[0]-a[0],dz=b[1]-a[1];
+  const longest=Math.max(Math.abs(dx),Math.abs(dz));
+  if(!longest)continue;
+  const pad=EPS+EPS/longest;
+  if(x<Math.min(a[0],b[0])-pad||x>Math.max(a[0],b[0])+pad||
+     z<Math.min(a[1],b[1])-pad||z>Math.max(a[1],b[1])+pad)continue;
+  const len=Math.hypot(dx,dz);
+  if(len>EPS&&Math.abs(dx*(z-a[1])-dz*(x-a[0]))<=EPS*len&&
+     (x-a[0])*dx+(z-a[1])*dz>=-EPS&&(x-b[0])*dx+(z-b[1])*dz<=EPS)return true;
+ }
+ return false;
+}
 function contains(x,z,ring){
  if(onRing(x,z,ring))return true;
  let inside=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[j],b=ring[i];if((a[1]>z)!==(b[1]>z)&&x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0])inside=!inside;}return inside;
@@ -65,6 +78,18 @@ function coverageArea(positions,clips,originX,originZ){
  return remaining;
 }
 const overlaps=(a,b)=>a.maxX>=b.minX&&a.minX<=b.maxX&&a.maxZ>=b.minZ&&a.minZ<=b.maxZ;
+// Used by repeated queries against the same convex contact hulls. Both
+// queries and clips are expressed in the caller's local metre frame.
+export function compileConvexCoverageClip(points){
+ const polygon=ccw(surfaceRing(points));
+ if(!convex(polygon))return null;
+ return {planes:prismPlanes({polygon},true)};
+}
+
+export function uncoveredConvexFootprint(positions,clips){
+ return coverageArea(positions,clips,0,0);
+}
+
 export function createSurfaceOpenings(records){
  const ids=new Set(),openings=records.map(record=>{
   if(!record.id||ids.has(record.id)||!record.layers?.length||record.layers.some(l=>typeof l!=='string'||!l))throw new RangeError('Opening requires unique id and explicit layers');ids.add(record.id);

@@ -37,6 +37,16 @@ export function* loadedInteractionPlaces(entries, from, {standingAt,bodyRadius})
     for (const object of [...mapped,...authored]) {
       const estimated=authored.includes(object);
       if (!['bench','guidepost'].includes(object.kind)||(!estimated&&!object.source?.url)||Math.hypot(object.x-from.x,object.z-from.z)>5) continue;
+      if(object.proceduralPublicFurniture){
+        const spot=object.standingSpot;
+        if(!estimated||object.kind!=='bench'||!object.rule||!object.sourceRoadId||!object.contextKey||
+          ![spot?.x,spot?.y,spot?.z].every(Number.isFinite))continue;
+        const support=standingAt(spot);
+        if(support&&Math.abs(support.y-spot.y)<=.2)yield {id:object.id,kind:'bench',name:'长椅',
+          anchors:[{...spot,y:support.y}],estimated:true,basis:object.basis,
+          sourceRoadId:object.sourceRoadId,rule:object.rule,contextKey:object.contextKey,proceduralPublicFurniture:true};
+        continue;
+      }
       const sin=Math.sin(object.yaw),cos=Math.cos(object.yaw);
       const offsets=object.kind==='bench'
         ? [[0,-object.dimensions.depth/2-bodyRadius-.18]]

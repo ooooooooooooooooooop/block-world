@@ -518,6 +518,16 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
     return {
       group,
       ecology,
+      occupancy: [markings, planters, trunks, leaves, accents, roofs, signs, medium, highGroundcover, highVerges]
+        .flatMap(items => items.map(item => {
+          const x=ox+item.x,z=oz+item.z;
+          if(item.rx||item.rz){
+            const radius=Math.hypot(item.sx,item.sy,item.sz)/2;
+            return {x,z,radius,minY:item.y-radius,maxY:item.y+radius};
+          }
+          return {x,z,alongX:Math.cos(item.ry??0),alongZ:-Math.sin(item.ry??0),
+            halfAlong:item.sx/2,halfAcross:item.sz/2,minY:item.y-item.sy/2,maxY:item.y+item.sy/2};
+        })),
       counts: {
         markings: markings.length,
         trees: trunks.length,

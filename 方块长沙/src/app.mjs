@@ -982,7 +982,8 @@ function updateInteractionHint(){
   const npc=world.getInteractionCandidate(),candidate=npc?null:world.getPlaceInteractionCandidate();
   if(restingBenchId&&candidate?.place.id!==restingBenchId)clearRest();
   const action=npc?'聊聊长沙':{metro:'查看出入口',foyer:'查看出入口',guidepost:'查看路牌',bench:'小憩'}[candidate?.place.kind];
-  const note=candidate?.place.kind==='bench'&&candidate.place.estimated?' · 景点设施位置按地图道路边缘估算':'';
+  const bench=candidate?.place.kind==='bench'?candidate.place:null;
+  const note=bench?.proceduralPublicFurniture?` · ${bench.basis}`:bench?.estimated?' · 景点设施位置按地图道路边缘估算':'';
   const message=restingBenchId?'小憩片刻 · 移动即可起身'+note:action&&action+note;
   if(hint.dataset.message!==message){
     hint.dataset.message=message??'';

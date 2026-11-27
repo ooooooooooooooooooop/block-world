@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {createPlanarIndex} from './planar-index.mjs';
-import {createSurfaceOpenings} from './surface-openings.mjs';
+import {createSurfaceOpenings,compileConvexCoverageClip,uncoveredConvexFootprint} from './surface-openings.mjs';
 import {footprintClearance} from './space-boundaries.mjs';
 const CONTACT_EPSILON=1e-6;
 
@@ -91,6 +91,7 @@ export function createWalkSurfaceIndex(root){
   if(disposed)return[];
   return [...index.query(x-radius,z-radius,x+radius,z+radius),...groundIndex.query(x-radius,z-radius,x+radius,z+radius),...fineGroundIndex.query(x-radius,z-radius,x+radius,z+radius)].filter(t=>{
    if(!acceptSurface(t.metadata))return false;
+   if(maxStep===Infinity&&Number.isFinite(referenceHeight))return true;
    const {a,b,c}=t,bx=b[0]-a[0],bz=b[2]-a[2],cx=c[0]-a[0],cz=c[2]-a[2],den=bx*cz-bz*cx;
    const u=((x-a[0])*cz-(z-a[2])*cx)/den,w=(bx*(z-a[2])-bz*(x-a[0]))/den;
    return Math.abs(a[1]+u*(b[1]-a[1])+w*(c[1]-a[1])-referenceHeight)<=maxStep;
@@ -142,6 +143,31 @@ function supportContactRing(t,x,z){
  const points=[t.a,t.b,t.c].map(p=>[p[0]-x,p[2]-z]),cross=(points[1][0]-points[0][0])*(points[2][1]-points[0][1])-(points[1][1]-points[0][1])*(points[2][0]-points[0][0]);if(cross<0)points.reverse();
  const normals=points.map((p,i)=>{const q=points[(i+1)%3],dx=q[0]-p[0],dz=q[1]-p[1],length=Math.hypot(dx,dz);return[dz/length,-dx/length];}),tolerance=t.contactTolerance??CONTACT_EPSILON;
  return points.flatMap((p,i)=>[normals[(i+2)%3],normals[i]].map(n=>[p[0]+n[0]*tolerance,p[1]+n[1]*tolerance]));
+}
+
+// Each coverage query still selects its own height-compatible finished faces.
+// Only the convex contact hulls and their normalized clip planes are reused.
+export function createWalkFootprintQuery(entry,originX,originZ){
+ const clips=new WeakMap();
+ return (x,z,referenceHeight,radius,maxStep)=>{
+  validateFootprint(x,z,referenceHeight,radius,maxStep);
+  const r=radius/Math.cos(Math.PI/12);
+  const patches=entry.walkSurfaceIndex.footprintPatches(x,z,r,referenceHeight,maxStep);
+  if(!patches.length)return false;
+  const selected=patches.map(t=>{
+   let clip=clips.get(t);
+   if(clip===undefined){
+    clip=compileConvexCoverageClip(supportContactRing(t,originX,originZ));
+    clips.set(t,clip);
+   }
+   return clip;
+  });
+  if(selected.includes(null))return walkFootprintFits([entry],x,z,referenceHeight,radius,{maxStep});
+  const area=uncoveredConvexFootprint(footprintPositions(x-originX,z-originZ,r),selected);
+  // At the area threshold, keep the original query-relative frame.
+  if(area>=1e-8&&area<=1e-6)return walkFootprintFits([entry],x,z,referenceHeight,radius,{maxStep});
+  return area<1e-7;
+ };
 }
 
 // Subtract the union of the actual finished support triangles from a

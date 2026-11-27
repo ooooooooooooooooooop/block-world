@@ -32,9 +32,10 @@ import {createCityClouds} from './city-clouds.mjs';
 import {createCityWeather,isWeatherMode,rainShelter} from './city-weather.mjs';
 import {createCityWater} from './city-water.mjs';
 import {createStreetscapeKit} from './streetscape-details.mjs';
+import {buildPublicFurniture} from './procedural-public-furniture.mjs';
 import {compileTrafficRoad,createTrafficSystem} from './traffic-system.mjs';
 import {createCityMaterialLibrary,configureCityColourOutput,cityColourEvidence} from './city-materials.mjs';
-import {createEnvironmentKit,validateEnvironmentCatalog,resolveEnvironmentObject} from './environment-objects.mjs';
+import {createEnvironmentKit,validateEnvironmentCatalog,resolveEnvironmentObject,environmentColliders} from './environment-objects.mjs';
 import {streetFurnitureSite} from './street-furniture-sites.mjs';
 import {createEnvironmentLighting} from './environment-lighting.mjs';
 import {createAmbienceRegions,nearbyNpcDensity,regionalAmbience,citizenScenery} from './regional-ambience.mjs';
@@ -874,20 +875,15 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     const scenicFurniture=validateScenicFurniture(entry,(x,z)=>sampleTerrain(entry,x,z),[
       ...entry.publicAreas,...entry.elevatedPublicAreas,...(entry.heritageFootprints??[]),...(entry.sourceModelFootprints??[])
     ]);
-    if(scenicFurniture.objects.length){
-      const scenic=environmentKit.build(entry,scenicFurniture.objects,{castShadow:false});
-      entry.environmentEvidence.authored.push(...scenic.objects);
-      entry.environmentEvidence.batches.push(...scenic.batches);
-      entry.environmentEvidence.interactiveAuthored=scenic.objects.filter(o=>o.interactiveAuthored===true&&
-        entry.furniture.some(c=>c.environmentId===o.id)&&scenic.root.children.some(m=>m.userData.instanceOwners?.includes(o.id)));
-    }
+    const priorFurniture=[...entry.furniture,...scenicFurniture.objects.flatMap(o=>environmentColliders(o,{baseElevation:o.y}))];
     entry.environmentEvidence.scenicRejected=scenicFurniture.rejected;
-    entry.furnitureIndex=createPlanarIndex(entry.furniture,furnitureBounds);
+    entry.furnitureIndex=createPlanarIndex(priorFurniture,furnitureBounds);
     entry.roadIndex=createPlanarIndex(entry.roads,r=>{const pad=Math.max(...r.crossSection.bands.flatMap(b=>[Math.abs(b.min),Math.abs(b.max)]))+.1;return{minX:Math.min(...r.points.map(p=>p.x))-pad,maxX:Math.max(...r.points.map(p=>p.x))+pad,minZ:Math.min(...r.points.map(p=>p.z))-pad,maxZ:Math.max(...r.points.map(p=>p.z))+pad};},{cellSize:32});
     entry.buildingIndex=createPlanarIndex(entry.buildings,a=>({minX:Math.min(...a.polygon.map(p=>p[0])),maxX:Math.max(...a.polygon.map(p=>p[0])),minZ:Math.min(...a.polygon.map(p=>p[1])),maxZ:Math.max(...a.polygon.map(p=>p[1]))}));
-    entry.visibleSurfaceOwnership=resolveVisibleSurfaces(entry.group);
-    entry.cameraOccluders=snapshotCameraOccluders(entry.group);
-    const groups=[];entry.group.traverse(o=>{if(o.isGroup)groups.push(o);});for(const group of groups){const materials=new Set(group.children.filter(o=>o.isMesh&&!o.isInstancedMesh).map(o=>o.material));for(const material of materials)mergeStaticMeshes(group,material);}
+    const reservesFurniture=(x,z,y,r,height)=>landscape.reservesDecoration({x,z},r)
+      ||landscape.conflictsWithClearance({x,z,y,dimensions:{height,crownDiameter:r*2}})
+      ||landscape.suppressesProxy(x,z,r)||environmentSource?.suppressesProxy(x,z,r)
+      ||heritageKit.suppressesProxy(entry,x,z,y)||furnitureSite.suppressesProxy(x,z,r);
     entry.streetscape=streetscapeKit.buildChunkDetails(entry,{heightAt:(x,z)=>sampleTerrain(entry,x,z),buildingsAt:(x,z,y)=>buildingAt(entry,x,z,y,ACTOR_BODY),
       ecologyEnabled, greenAreas:data.landuse ?? [],
       waterAt:(e,x,z,y)=>hitsUnbridgedWater(e,x,z,y),
@@ -895,12 +891,28 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
         const surface=roadSectionSurfaceAt(road,x,z,sampleTerrain(entry,x,z));
         return surface?.role==='carriageway'?surface.y-ROAD_SECTION_DEFAULTS.feetClearance:null;
       },
-      reserved:(x,z,y,r,height)=>landscape.reservesDecoration({x,z},r)
-        ||landscape.conflictsWithClearance({x,z,y,dimensions:{height,crownDiameter:r*2}})
-        ||landscape.suppressesProxy(x,z,r)||environmentSource?.suppressesProxy(x,z,r)
-        ||heritageKit.suppressesProxy(entry,x,z,y)||furnitureSite.suppressesProxy(x,z,r)
+      reserved:(x,z,y,r,height)=>reservesFurniture(x,z,y,r,height)
         ||scenicFurniture.objects.some(o=>Math.hypot(x-o.x,z-o.z)<r+Math.max(o.footprint?.width??1,o.footprint?.depth??1)/2+.4)
     });
+    const publicFurniture=buildPublicFurniture(entry,environmentKit,scenicFurniture.objects,{
+      landuse:data.landuse,decorations:entry.streetscape.occupancy,reserved:reservesFurniture,
+      heightAt:(x,z)=>sampleTerrain(entry,x,z),roadHeightAt:(x,z,y)=>roadOrTerrainHeight(entry,x,z,y),
+      buildingBlocked:({x,y,z},body)=>buildingAt(entry,x,z,y,body),
+      sweepBlocked:(from,to,body)=>segmentHitsFurniture({furniture:priorFurniture,furnitureIndex:entry.furnitureIndex},
+        from,to,(x,z)=>sweptFootHeight(from,to,x,z,roadOrTerrainHeight(entry,x,z,from.y)),body),
+    });
+    entry.environmentEvidence.authored.push(...publicFurniture.objects.filter(o=>!o.proceduralPublicFurniture));
+    entry.environmentEvidence.batches.push(...publicFurniture.batches);
+    entry.environmentEvidence.interactiveAuthored=publicFurniture.interactiveAuthored;
+    entry.environmentEvidence.publicFurniture={...publicFurniture.diagnostics,
+      objects:publicFurniture.objects.filter(o=>o.proceduralPublicFurniture),batches:publicFurniture.batches};
+    entry.furnitureIndex=createPlanarIndex(entry.furniture,furnitureBounds);
+    const decorationRoot=entry.streetscape.group,hasDecorations=decorationRoot.parent===entry.group;
+    if(hasDecorations)entry.group.remove(decorationRoot);
+    entry.visibleSurfaceOwnership=resolveVisibleSurfaces(entry.group);
+    entry.cameraOccluders=snapshotCameraOccluders(entry.group);
+    const groups=[];entry.group.traverse(o=>{if(o.isGroup)groups.push(o);});for(const group of groups){const materials=new Set(group.children.filter(o=>o.isMesh&&!o.isInstancedMesh).map(o=>o.material));for(const material of materials)mergeStaticMeshes(group,material);}
+    if(hasDecorations)entry.group.add(decorationRoot);
   }
 
   function registerSceneSources(entry){

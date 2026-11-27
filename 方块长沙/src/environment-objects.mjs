@@ -45,6 +45,7 @@ export function validateEnvironmentCatalog(catalog,manifest){
 export function resolveEnvironmentObject(record,{profiles=ENVIRONMENT_PROFILES,variants=ENVIRONMENT_VARIANTS,furnitureVariants=FURNITURE_VARIANTS}={}){
  const profile=record.profile??record.kind,base=profiles[profile];if(!base||![record.x,record.z].every(Number.isFinite))throw new RangeError('Invalid environment profile/position');
  const tags=record.tags??{},claims={},warnings=[],form=['bench','lamp'].includes(record.kind)?resolveFurnitureVariant(record,{variants:furnitureVariants}):resolveEnvironmentVariant(record,{variants}),dimensions={...base,...form?.shape.dimensions,...record.dimensions};
+ if(form&&record.proceduralPublicFurniture)form.shape={...form.shape,source:null,basis:record.formSource?.explanation??'Generic estimated furniture model'};
  const metric=(name,value)=>{const n=positiveMetres(value);if(n!=null){dimensions[name]=n;claims[name]={value,source:record.source?.url??null,state:'source-claim'};}else if(value!=null)warnings.push({field:name,value,reason:'unparsed dimension'});};
  if(record.kind==='tree'){
   metric('height',tags.height??tags.est_height);if(tags.est_height&&!tags.height&&claims.height)claims.height.state='source-estimate';metric('crownDiameter',tags.diameter_crown);
@@ -116,7 +117,8 @@ export function createEnvironmentKit({materialFor,profiles=ENVIRONMENT_PROFILES,
     batches.get(part.role).push({matrix:new THREE.Matrix4().compose(t.position,t.rotation,t.size),size:t.size,tint:part.role==='leaf'?object.leafTint??0xffffff:0xffffff,id:object.id});
    }
    entry.furniture??=[];entry.furniture.push(...environmentColliders(object,{baseElevation:object.y}));
-   entry.environmentLightEmitters??=[];entry.environmentLightEmitters.push(...furnitureEmitters(object));
+   entry.environmentLightEmitters??=[];
+   if(object.emitLight!==false)entry.environmentLightEmitters.push(...furnitureEmitters(object));
    const labelSpec=object.kind==='guidepost'?environmentLabel(object):null;
    if(labelSpec){
     const text=labelSpec.text,key=JSON.stringify([text,labelSpec.width,labelSpec.height,fontStack()]);if(!labels.has(key)){const texture=createSceneSignTexture(text,{width:labelSpec.width,height:labelSpec.height,background:'#e1e6dc',color:'#233d43'});const m=new THREE.MeshBasicMaterial({map:texture});m.userData.worldShared=true;m.userData.sign={...texture.userData.sign};labels.set(key,{texture,material:m});}
