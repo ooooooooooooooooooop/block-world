@@ -28,9 +28,23 @@ export function bindGameInput({ canvas, getContext, onAction, onManualMove, onLo
   listen(win, 'keydown', e => {
     const action = ACTION_KEYS[e.code];
     if (action === 'back') { e.preventDefault(); clear(); onAction(action); return; }
-    if (typing(doc.activeElement)) return;
     const context = getContext();
     if (!context.started) return;
+    if (context.panel === 'map-panel' || context.panel === 'journey-panel') {
+      if (e.code === 'Tab') {
+        const lightbox = doc.getElementById('postcard-lightbox');
+        const panel = (lightbox && !lightbox.hidden) ? lightbox : doc.getElementById(context.panel);
+        const controls = [...(panel?.querySelectorAll?.('button:enabled, input:enabled, select:enabled, a[href], summary') ?? [])]
+          .filter(element => element.getClientRects().length);
+        const index = controls.indexOf(doc.activeElement);
+        if (controls.length && (index < 0 || (e.shiftKey ? index===0 : index===controls.length-1))) {
+          e.preventDefault();
+          controls[e.shiftKey ? controls.length-1 : 0].focus();
+        }
+      }
+      if (typing(doc.activeElement) || !['map','journey'].includes(action)) return;
+    }
+    if (typing(doc.activeElement)) return;
     if (action) { if (e.repeat) return; e.preventDefault(); onAction(action); return; }
     if (MOVEMENT.has(e.code) && context.movement) {
       e.preventDefault(); changeKey(e, true); onManualMove?.();

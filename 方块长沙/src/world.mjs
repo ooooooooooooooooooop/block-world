@@ -393,7 +393,7 @@ export function createArchBridgeLighting(archStructureMaterial) {
   };
 }
 
-export async function createWorld({ canvas, manifest, pois = [], buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, visualDetails = {}, onState, onNotice } = {}) {
+export async function createWorld({ canvas, manifest, pois = [], buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, visualDetails = {}, onState, onNotice, onWalkStep, onPositionReset } = {}) {
   if (!canvas) throw new TypeError('createWorld requires a canvas');
   if (!manifest || manifest.schemaVersion !== 1) throw new TypeError('Unsupported or missing world manifest schemaVersion');
   const heightEvidence=validateBuildingHeightEvidence(buildingHeightEvidence);
@@ -1190,9 +1190,20 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   async function planPlaceRoute(roads,poi,{isCurrent=()=>true}={}){
     return destinationReadiness.run(poi,async()=>{
     const network=await walkingNetwork(roads,{isCurrent}),destination=scenicDestination(poi,player,placeBindings)??placeBindings.destination(poi,{records:network.connections,from:player});
+    if(poi.itineraryStopKey && (destination?.id!==poi.itineraryStopKey || destination.public!==true))
+      return {reachable:false,reason:'scenic-anchor-unavailable'};
     if(!destination)return{reachable:false,reason:'place-position-unavailable'};
     const result=await planWalkingRoute(roads,destination.world,{connectionId:destination.connectionId,isCurrent});return{...result,destination};
     },{isCurrent:()=>!disposed&&isCurrent()});
+  }
+
+  function getScenicArrival(poi) {
+    const anchor=scenicDestination(poi,player,placeBindings);
+    if (!anchor?.public || anchor.id!==poi.destinationAnchorId) return null;
+    const {x,z,groundY:y}=player;
+    if (Math.hypot(x-anchor.world.x,z-anchor.world.z)>4 || Math.abs(y-anchor.world.y)>.35 ||
+        !bodyWalk({x,y,z},anchor.world,{countProbes:false}).allowed) return null;
+    return {anchorId:anchor.id,role:anchor.role,sourceVersion:anchor.sourceVersion};
   }
 
   function rebaseIfNeeded() {
@@ -1474,9 +1485,11 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       if (issue) { moveVelocity={x:0,z:0};moving=false;blocked = issue; if (issue.code !== 'chunk-loading') emitNotice(issue.message, issue); }
       else {
         const nextY = resolvedMoves.find(p=>p.x===nx&&p.z===nz).y;
+        const from = {x:player.x,z:player.z};
         player.distanceWalked += Math.hypot(nx - player.x, nz - player.z);
         player.x = nx; player.z = nz; player.groundY = nextY;
         player.safe = { x: player.x, y: player.groundY, z: player.z };
+        onWalkStep?.(from,{x:nx,z:nz});
       }
     }
     if (player.jumpVelocity !== 0) {
@@ -1794,6 +1807,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   }
 
   async function restore(state) {
+    onPositionReset?.();
     if (!state || ![state.x, state.z].every(finite)) return false;
     const x = Number(state.x), z = Number(state.z), [ix, iz] = toIndex(x, z);
     const entry = findEntry(x, z) ?? await loadChunk(ix, iz);
@@ -1802,6 +1816,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if(y!=null&&finite(state.y)&&Number(state.y)>y+.05){const contact=stepContact({x,y,z},{x,z});if(contact&&Math.abs(contact.y-Number(state.y))<.05)y=contact.y;}
     if(y!=null&&finite(state.y)&&Math.abs(y-Number(state.y))>1.25)return false;
     if (y == null || collisionReason(x,z,false,y,{x,z},{resolvedY:y})||!standingSupport({x,y,z},{resolvedY:y})) return false;
+    onPositionReset?.();
     player.x = x; player.z = z; player.y = y; player.groundY = y;
     playerMade.root.position.set(x,y,z);
     player.jumpOffset = 0; player.jumpVelocity = 0; player.jumpWasDown = false;moveVelocity={x:0,z:0};autoBypass=null;autoRetry=0;
@@ -1857,7 +1872,11 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     }
   }
   notifyState(true);
-  return { update, render, resize, getAmbience:ambienceAtPlayer, planWalkingRoute,planPlaceRoute,getPlaceBindings:()=>placeBindings.evidence(),getMapPlaces:()=>registeredPlacesForMap(pois,placeBindings.evidence(),fittedConnections({entrancesOnly:true})),getScenicRoutes:()=>SCENIC_DATA.areas,getScenicEvidence:()=>[...entries.values()].flatMap(e=>e.scenicArrivalEvidence??[]),getPlaceDestination:poi=>scenicDestination(poi,player,placeBindings)??placeBindings.destination(poi,{records:walkingGraphCache?.revision===spatialRevision?walkingGraphCache.connections:fittedConnections(),from:player}), inspectStepContact:(from,to)=>{const checks=[],baseY=walkingSurface(findEntry(to.x,to.z),to.x,to.z,from.y);return{baseY,contact:stepContact(from,to,baseY,checks),checks};}, traceWalk:(a,b,options)=>options?.body?bodyWalk(a,b,{countProbes:false}):staticWalk(a,b),getStandingSupport:standingSupportAt,getWalkingSurfaceAt:p=>walkingSurface(findEntry(p.x,p.z),p.x,p.z,p.y), getVisibleSurfaceEvidence:()=>[...entries.values()].map(e=>({owner:e.key,...e.visibleSurfaceOwnership})),getWalkCorridorEvidence:walkCorridorEvidence, getWalkConnectionEvidence:()=>({revision:spatialRevision,supportCompilations:sourceFootprintEvidence(),records:(walkingGraphCache?.revision===spatialRevision?walkingGraphCache.connections:fittedConnections()).map(r=>({...r,corridorId:connectionPath(entries.get(r.owner),r.id)?.id??null})),network:walkingGraphCache?.revision===spatialRevision?walkingGraphCache.evidence:null}), getInteractionCandidate, getPlaceInteractionCandidate, getSurfaceEvidence:()=>[...entries.values()].flatMap(e=>e.surfaceEvidence), getState: () => {
+  return { update, render, resize, getScenicArrival,
+    getMapPose:()=>({x:player.x,z:player.z,yaw:player.yaw}),
+    getLocalMapRevision:()=>spatialRevision,
+    getNpcMapPositions:()=>npcs.filter(n=>n.root.visible).map(n=>({x:n.root.position.x,z:n.root.position.z})),
+    getAmbience:ambienceAtPlayer, planWalkingRoute,planPlaceRoute,getPlaceBindings:()=>placeBindings.evidence(),getMapPlaces:()=>registeredPlacesForMap(pois,placeBindings.evidence(),fittedConnections({entrancesOnly:true})),getScenicRoutes:()=>SCENIC_DATA.areas,getScenicEvidence:()=>[...entries.values()].flatMap(e=>e.scenicArrivalEvidence??[]),getPlaceDestination:poi=>scenicDestination(poi,player,placeBindings)??placeBindings.destination(poi,{records:walkingGraphCache?.revision===spatialRevision?walkingGraphCache.connections:fittedConnections(),from:player}), inspectStepContact:(from,to)=>{const checks=[],baseY=walkingSurface(findEntry(to.x,to.z),to.x,to.z,from.y);return{baseY,contact:stepContact(from,to,baseY,checks),checks};}, traceWalk:(a,b,options)=>options?.body?bodyWalk(a,b,{countProbes:false}):staticWalk(a,b),getStandingSupport:standingSupportAt,getWalkingSurfaceAt:p=>walkingSurface(findEntry(p.x,p.z),p.x,p.z,p.y), getVisibleSurfaceEvidence:()=>[...entries.values()].map(e=>({owner:e.key,...e.visibleSurfaceOwnership})),getWalkCorridorEvidence:walkCorridorEvidence, getWalkConnectionEvidence:()=>({revision:spatialRevision,supportCompilations:sourceFootprintEvidence(),records:(walkingGraphCache?.revision===spatialRevision?walkingGraphCache.connections:fittedConnections()).map(r=>({...r,corridorId:connectionPath(entries.get(r.owner),r.id)?.id??null})),network:walkingGraphCache?.revision===spatialRevision?walkingGraphCache.evidence:null}), getInteractionCandidate, getPlaceInteractionCandidate, getSurfaceEvidence:()=>[...entries.values()].flatMap(e=>e.surfaceEvidence), getState: () => {
     if (!Number.isFinite(player.x)) return { x: Number(start.x) || 0, y: 0, z: Number(start.z) || 0, yaw: 0, pitch: -0.12, distanceWalked: 0,
       weather, activeChunks: entries.size, npcCount: npcs.length, nearestPoi: null, loading: inflight.size > 0, blocked: blocked ? { ...blocked } : null };
     const poi = nearestPoi(),surface=authoredSurface(player.x,player.z,player.groundY),place=currentPlace(surface);

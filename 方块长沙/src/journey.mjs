@@ -1,3 +1,5 @@
+import {createItineraryProgress,LANDMARK_STAMPS} from './itineraries.mjs';
+import {ALBUM_TIMES,ALBUM_WEATHERS} from './photo-album.mjs';
 import {subjectIdentity} from './place-bindings.mjs';
 // Travel progress is shared by the HUD, journal, field guide and local save.
 // Only completed world interactions and successful photo transactions enter it.
@@ -6,6 +8,7 @@ const finiteDistance = (value) => Number.isFinite(Number(value)) ? Math.max(0, N
 
 export function createJourney({ pois = [], saved, legacyVisited = [], distance = 0 } = {}) {
   const restored = records(saved);
+  const exploration = createItineraryProgress(restored.explorationV1);
   const state = {
     schemaVersion: 2,
     trackedTarget: typeof restored.trackedTarget === 'string' ? restored.trackedTarget : null,
@@ -25,11 +28,22 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
     return true;
   }
   function savedPhoto(meta) {
-    if (!meta?.id || state.photos[meta.id]) return false;
+    if (!meta?.id) return false;
+    const previous = state.photos[meta.id];
+    const time = Object.hasOwn(ALBUM_TIMES,meta.time) ? meta.time : null;
+    const weather = Object.hasOwn(ALBUM_WEATHERS,meta.weather) ? meta.weather : null;
+    if (previous) {
+      const hydration = {};
+      if (time && !Object.hasOwn(ALBUM_TIMES,previous.time)) hydration.time=time;
+      if (weather && !Object.hasOwn(ALBUM_WEATHERS,previous.weather)) hydration.weather=weather;
+      if (!Object.keys(hydration).length) return false;
+      state.photos[meta.id] = {...previous,...hydration};
+      return true;
+    }
     // A location caption never unlocks a building. Retain the ray-tested result.
     const capturedAt = meta.createdAt || new Date().toISOString();
     const subjects = Array.isArray(meta.visibleSubjects) ? meta.visibleSubjects.filter((s) => (s.objectId||s.osmId) && s.name && s.visibleSamples > 0) : [];
-    state.photos[meta.id] = { id: meta.id, place: meta.place || '长沙街头', at: capturedAt,placeBinding:structuredClone(meta.placeBinding??null),subjects:structuredClone(subjects),subjectKeys:subjects.map(subjectIdentity), people: (meta.visiblePeople || []).filter(p => p.id && p.visibleSamples >= 2).map(p => ({id:p.id,name:p.name})) };
+    state.photos[meta.id] = { id: meta.id, place: meta.place || '长沙街头', at: capturedAt,placeBinding:structuredClone(meta.placeBinding??null),...(time?{time}:{}),...(weather?{weather}:{}),subjects:structuredClone(subjects),subjectKeys:subjects.map(subjectIdentity), people: (meta.visiblePeople || []).filter(p => p.id && p.visibleSamples >= 2).map(p => ({id:p.id,name:p.name})) };
     for (const subject of subjects) {
       const key=subjectIdentity(subject);for(const alias of subject.legacySubjectKeys??[]){if(alias!==key&&state.subjects[alias]){state.subjects[key]??={...state.subjects[alias],key,objectId:key};delete state.subjects[alias];}}
       if (!state.subjects[key]) state.subjects[key] = {key,objectId:subject.objectId??null,name:subject.name,poiIds:structuredClone(subject.poiIds??[]),sourceRefs:structuredClone(subject.sourceRefs??[]),firstPhotoId:meta.id,at:capturedAt,method:'visible-ray-samples'};
@@ -61,5 +75,22 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
       { id: 'first-walk', title: '沿街走一段', detail: '沿着街道走过 100 米。', done: state.distance >= 100, progress: Math.min(100, Math.floor(state.distance)), target: 100, stamp: '步履长沙' },
     ];
   }
-  return { discover, savedPhoto, talk, observeDistance, goals, track(id) { state.trackedTarget = typeof id === 'string' ? id : null; }, snapshot: () => structuredClone(state) };
+  function milestones(ledger) {
+    const photos = Object.values(state.photos), progress = exploration.snapshot();
+    const goal = (id,title,detail,count,target=1) => ({
+      id,title,detail,done:count>=target,progress:Math.min(target,count),target,
+    });
+    return [...goals(),
+      goal('district-footprints','三个区县留下足迹','在三个不同区县步行或留下到访记录。',ledger.rows.filter(row=>row.walked).length,3),
+      goal('landmark-stamps','三枚指定地标朱印',LANDMARK_STAMPS.map(stamp=>stamp.name).join('、'),
+        LANDMARK_STAMPS.filter(stamp=>Object.hasOwn(state.discoveries,stamp.id)).length,3),
+      goal('night-photo','保存夜景照','将夜晚拍摄的照片保存到相册。',photos.filter(photo=>photo.time==='night').length),
+      goal('rain-photo','保存雨景照','将雨中拍摄的照片保存到相册。',photos.filter(photo=>photo.weather==='rain').length),
+      goal('themed-itinerary','完成一条主题路线','在同一次游览中到达路线的每一站。',Object.keys(progress.completed).length),
+    ];
+  }
+  return { discover, savedPhoto, talk, observeDistance, goals, milestones, exploration,
+    track(id) {state.trackedTarget = typeof id === 'string' ? id : null;},
+    snapshot: () => structuredClone({...state,explorationV1:exploration.snapshot()}),
+  };
 }

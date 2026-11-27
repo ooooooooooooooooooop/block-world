@@ -300,7 +300,7 @@ test('game-hud.mjs 图鉴卡片在播放/加载指定章节时自动同步并高
     setTransform: noop, clearRect: noop, fillRect: noop, beginPath: noop,
     moveTo: noop, lineTo: noop, closePath: noop, fill: noop, stroke: noop,
     strokeRect: noop, save: noop, translate: noop, rotate: noop, restore: noop,
-    fillText: noop,
+    fillText: noop, drawImage: noop, setLineDash: noop,
   };
   const elements = new Map();
   const makeEl = (id) => ({
@@ -316,6 +316,7 @@ test('game-hud.mjs 图鉴卡片在播放/加载指定章节时自动同步并高
     getContext() { return fakeCtx; },
   });
   const fakeDocument = {
+    createElement: makeEl,
     getElementById(id) {
       if (!elements.has(id)) elements.set(id, makeEl(id));
       return elements.get(id);
@@ -338,7 +339,8 @@ test('game-hud.mjs 图鉴卡片在播放/加载指定章节时自动同步并高
       world: {
         getState: () => state,
         getLocalMap: () => ({ water: [], areas: [], roads: [], buildings: [] }),
-        getNpcStates: () => [],
+        getNpcMapPositions: () => [],
+        getLocalMapRevision: () => 0,
       },
       pois: [{ id: 'shared-poi', name: '天心阁', district: '天心区', world: { x: 10, z: 10 } }],
       getJourney: () => ({

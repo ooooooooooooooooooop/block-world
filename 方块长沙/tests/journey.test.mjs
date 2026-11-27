@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {createPassportLedger,LANDMARK_STAMPS} from '../src/itineraries.mjs';
 import assert from 'node:assert/strict';
 import { createJourney } from '../src/journey.mjs';
 
@@ -47,4 +48,23 @@ test('invalid distances cannot unlock walking goal or reduce real progress', () 
 test('UI snapshots cannot mutate the saved state', () => {
   const journey = createJourney();journey.discover({ id: 'w', name: '五一广场' });const copy = journey.snapshot();copy.discoveries.w.name = 'changed';
   assert.equal(journey.snapshot().discoveries.w.name, '五一广场');
+});
+test('legacy photos hydrate committed time and weather independently without losing prior evidence',()=>{
+  const journey=createJourney({saved:{schemaVersion:2,photos:{historic:{id:'historic',place:'旧照'}}}});
+  const ledger=createPassportLedger([]);
+  const milestones=()=>Object.fromEntries(journey.milestones(ledger(journey.snapshot())).map(goal=>[goal.id,goal.done]));
+  assert.equal(journey.snapshot().schemaVersion,2);
+  assert.deepEqual(journey.snapshot().explorationV1,{active:null,completed:{},crossings:{}});
+  assert.equal(milestones()['night-photo'],false);
+  assert.equal(milestones()['rain-photo'],false);
+  assert.equal(journey.savedPhoto({id:'historic',time:'night'}),true);
+  assert.equal(journey.savedPhoto({id:'historic',time:'day',weather:'rain'}),true);
+  assert.equal(journey.savedPhoto({id:'historic',time:'day',weather:'clear'}),false);
+  assert.equal(journey.snapshot().photos.historic.place,'旧照');
+  assert.equal(milestones()['night-photo'],true);
+  assert.equal(milestones()['rain-photo'],true);
+  for(const stamp of LANDMARK_STAMPS)journey.discover(stamp);
+  for(const district of ['芙蓉区','天心区','岳麓区'])journey.exploration.cross(district);
+  assert.equal(milestones()['landmark-stamps'],true);
+  assert.equal(milestones()['district-footprints'],true);
 });

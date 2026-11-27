@@ -104,3 +104,25 @@ test('district data is shipped by the build and both map layers draw before the 
   assert.ok(hud.indexOf('drawMetroMarkers(c,')<hud.indexOf('c.translate(...goalPoint)'));
   assert.ok(hud.indexOf('drawMetroMarkers(c,')<hud.indexOf('c.rotate(state.yaw)'));
 });
+
+test('passport captures keyboard focus and Escape restores walking without held input',()=>{
+  const f=fixture();
+  const opener=f.get('journey-button'),close=f.get('journey-title'),last=f.get('passport-milestones');
+  const doc=f.get('world').ownerDocument;
+  for(const element of [opener,close,last]){
+    element.isConnected=true;
+    element.focus=()=>{doc.activeElement=element;};
+    element.getClientRects=()=>[{}];
+  }
+  const panel=f.get('journey-panel');
+  panel.querySelector=()=>close;
+  panel.querySelectorAll=()=>[close,last];
+  opener.focus();
+  f.key('KeyW');assert.equal(f.api.input.sample().forward,1);
+  f.key('KeyB');assert.equal(doc.activeElement,close);
+  f.key('ArrowUp');assert.equal(f.api.input.sample().forward,0);
+  f.key('Enter');assert.equal(f.session.panel,'journey-panel');
+  last.focus();f.key('Tab');assert.equal(doc.activeElement,close);
+  f.key('Escape');assert.equal(doc.activeElement,opener);
+  assert.equal(f.api.input.sample().forward,0);
+});

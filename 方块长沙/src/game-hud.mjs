@@ -1,19 +1,24 @@
+import {drawMapNavigation,mapProjection,visibleMapSegments} from './map-navigation.mjs';
+import {ITINERARIES} from './itineraries.mjs';
 import {canvasFont} from './typography.mjs';
 import {COMPOUND_DRY_GROUND} from './scenic-compounds.mjs';
 import {bearingTo,PHOTO_LOOKOUTS,completedLookout} from './city-experience.mjs';
 import {buildStampWallEntries,resolvePoiPostcard} from './poi-visuals.mjs';
 import {guideDurationSeconds,pickDefaultGuideChapter,resolvePoiGuideChapters} from './audio-guide-v2.mjs';
 import {resolveNpcPortrait} from './city-stories.mjs';
-import {centeredMapRect,drawMetroMarkers,layoutMetroMarkers,mapLineSegments} from './metro-map-layer.mjs';
+import {centeredMapRect,drawMetroMarkers,layoutMetroMarkers} from './metro-map-layer.mjs';
 import {SURFACE_METRO_EXITS} from './wuyi-metro-exits.mjs';
 const $ = id => document.getElementById(id);
 const escape = text => String(text??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const subjectName = s => ({'527545451':'长沙国金中心 T2','527545453':'长沙国金中心 T1'}[s.key?.replace('osm:','')] || s.name);
 const formatDistance = m => m<1000?`${Math.round(m)} 米`:`${(m/1000).toFixed(1)} 公里`;
-export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,narratives=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null}) {
+export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,narratives=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null,getTrail=()=>null}) {
   const narrativeById=narratives?.byId??narratives;
   let signature='',poiVisuals=null,pack6Art=initialPack6Art,lastTime='day';
   const selectedChapters=new Map();
+  const listeners=new AbortController();
+  let miniBase, miniBaseKey='', miniFrameKey='', miniSegmentsKey=[], miniRoute=[], miniTrail=[];
+  const listen=(id,fn)=>$(id).addEventListener('click',fn,{signal:listeners.signal});
   function resolveHudGuide(poiId,timeMode=lastTime,guideState=getGuideState(),{preferPlaying=true}={}){
     const chapters=resolvePoiGuideChapters(audioGuidesV2,audioGuides,poiId,audioGuidesEn);
     if(!chapters.length)return {chapters:[],active:null};
@@ -25,15 +30,15 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const active=(chosen&&chapters.find(c=>c.chapter===chosen))||pickDefaultGuideChapter(chapters,timeMode);
     return {chapters,active};
   }
-  for(const id of ['tracked-goals','task-list']) $(id).addEventListener('click',e=>{
+  for(const id of ['tracked-goals','task-list']) listen(id,e=>{
     const button=e.target.closest('[data-track]');if(button)onTrack(button.dataset.track||null);
   });
-  $('encounter-list').addEventListener('click',e=>{
+  listen('encounter-list',e=>{
     const button=e.target.closest('[data-voice-path]');
     if(button?.dataset.voicePath)void onVoiceClip(button.dataset.voicePath);
   });
-  $('guide-subjects').addEventListener('click',e=>{const button=e.target.closest('[data-photo-id]');if(button)onPhoto(button.dataset.photoId);});
-  $('guide-places').addEventListener('click',e=>{
+  listen('guide-subjects',e=>{const button=e.target.closest('[data-photo-id]');if(button)onPhoto(button.dataset.photoId);});
+  listen('guide-places',e=>{
     const tab=e.target.closest('[data-guide-chapter]');
     if(tab){
       const poiId=tab.dataset.guidePoi,chapter=tab.dataset.guideChapter;
@@ -104,21 +109,44 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     }
     $('target-bearing').hidden=!trackedRow;
     if(trackedRow)$('target-bearing').textContent=`${trackedRow.done?'✓ 已记录':trackedRow.label} · ${trackedRow.short} · ${formatDistance(trackedRow.distance)}`;
-    drawMinimap(state,data);
+    if (!document.hidden && !$("minimap-button").hidden) drawMinimap(state,data);
   }
   function drawMinimap(state, data) {
     const canvas = $('mini-map'), size = canvas.clientWidth||196, dpr = Math.min(devicePixelRatio || 1, 2), scale = size / 440;
-    const pixels=Math.round(size*dpr);
-    if (canvas.width!==pixels||canvas.height!==pixels) {canvas.width=pixels;canvas.height=pixels;}
-    const c = canvas.getContext('2d');c.setTransform(dpr, 0, 0, dpr, 0, 0);c.clearRect(0, 0, size, size);c.fillStyle = '#a8b58b';c.fillRect(0, 0, size, size);
-    const xy = (x, z) => [(x - state.x) * scale + size / 2, (z - state.z) * scale + size / 2];
-    function path(points, close = false) { c.beginPath();points.forEach((p, i) => { const q = Array.isArray(p) ? xy(p[0], p[1]) : xy(p.x, p.z);i ? c.lineTo(...q) : c.moveTo(...q); });if (close) c.closePath(); }
-    const local = world.getLocalMap();
-    for (const water of local.water) { path(water.polygon, true);for (const hole of water.holes || []) { const q = xy(...hole[0]);c.moveTo(...q);hole.slice(1).forEach((p) => c.lineTo(...xy(...p)));c.closePath(); }c.fillStyle = '#73aeb6';c.fill('evenodd'); }
-    for(const ground of COMPOUND_DRY_GROUND){path(ground.polygon,true);for(const hole of ground.holes??[]){c.moveTo(...xy(...hole[0]));hole.slice(1).forEach(p=>c.lineTo(...xy(...p)));c.closePath();}c.fillStyle='#a8b58b';c.fill('evenodd');}
-    for(const area of local.areas??[]){path(area.polygon,true);for(const hole of area.holes??[]){c.moveTo(...xy(...hole[0]));hole.slice(1).forEach(p=>c.lineTo(...xy(...p)));c.closePath();}c.fillStyle='#ded6bc';c.fill('evenodd');}
-    for (const road of local.roads) { path(road.points);c.lineWidth = Math.max(1.3, Math.min(14, road.width * scale));c.lineCap = 'round';c.strokeStyle = road.tunnel ? '#adb1a0' : '#ded6bc';c.stroke(); }
-    for (const b of local.buildings) { path(b.polygon, true);for (const hole of b.holes || []) { c.moveTo(...xy(...hole[0]));hole.slice(1).forEach((p) => c.lineTo(...xy(...p)));c.closePath(); }c.fillStyle = '#8c9691';c.fill('evenodd');c.strokeStyle = '#6d7d77';c.lineWidth = .7;c.stroke(); }
+    const pixels=Math.round(size*dpr), padding=16, extent=size+2*padding;
+    const grid=padding/scale, cx=Math.round(state.x/grid)*grid, cz=Math.round(state.z/grid)*grid;
+    const baseKey=[size,dpr,cx,cz,world.getLocalMapRevision()].join('/');
+    const route=getRoute(),trail=getTrail(),routePoints=route?.reachable?route.points:null;
+    const xy=mapProjection(state.x,state.z,scale,size,size);
+    const npcs=world.getNpcMapPositions().filter(n=>Math.abs(n.x-state.x)<220&&Math.abs(n.z-state.z)<220);
+    const frameKey=JSON.stringify([baseKey,state.x,state.z,state.yaw,trail?.revision,data.trackedTarget,
+      Object.keys(data.discoveries),npcs]);
+    if(frameKey===miniFrameKey && miniSegmentsKey[0]===routePoints)return;
+    miniFrameKey=frameKey;
+    if(!miniBase||miniBaseKey!==baseKey){
+      miniBaseKey=baseKey;
+      miniBase??=document.createElement('canvas');
+      miniBase.width=Math.ceil(extent*dpr);miniBase.height=Math.ceil(extent*dpr);
+      const c=miniBase.getContext('2d'),xy=mapProjection(cx,cz,scale,extent,extent);
+      c.setTransform(dpr,0,0,dpr,0,0);c.fillStyle='#a8b58b';c.fillRect(0,0,extent,extent);
+      function path(points, close = false) { c.beginPath();points.forEach((p, i) => { const q = Array.isArray(p) ? xy(p[0], p[1]) : xy(p.x, p.z);i ? c.lineTo(...q) : c.moveTo(...q); });if (close) c.closePath(); }
+      const local = world.getLocalMap();
+      for (const water of local.water) { path(water.polygon, true);for (const hole of water.holes || []) { const q = xy(...hole[0]);c.moveTo(...q);hole.slice(1).forEach((p) => c.lineTo(...xy(...p)));c.closePath(); }c.fillStyle = '#73aeb6';c.fill('evenodd'); }
+      for(const ground of COMPOUND_DRY_GROUND){path(ground.polygon,true);for(const hole of ground.holes??[]){c.moveTo(...xy(...hole[0]));hole.slice(1).forEach(p=>c.lineTo(...xy(...p)));c.closePath();}c.fillStyle='#a8b58b';c.fill('evenodd');}
+      for(const area of local.areas??[]){path(area.polygon,true);for(const hole of area.holes??[]){c.moveTo(...xy(...hole[0]));hole.slice(1).forEach(p=>c.lineTo(...xy(...p)));c.closePath();}c.fillStyle='#ded6bc';c.fill('evenodd');}
+      for (const road of local.roads) { path(road.points);c.lineWidth = Math.max(1.3, Math.min(14, road.width * scale));c.lineCap = 'round';c.strokeStyle = road.tunnel ? '#adb1a0' : '#ded6bc';c.stroke(); }
+      for (const b of local.buildings) { path(b.polygon, true);for (const hole of b.holes || []) { c.moveTo(...xy(...hole[0]));hole.slice(1).forEach((p) => c.lineTo(...xy(...p)));c.closePath(); }c.fillStyle = '#8c9691';c.fill('evenodd');c.strokeStyle = '#6d7d77';c.lineWidth = .7;c.stroke(); }
+    }
+    if(canvas.width!==pixels||canvas.height!==pixels){canvas.width=pixels;canvas.height=pixels;}
+    const c=canvas.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);
+    c.drawImage(miniBase,-padding+(cx-state.x)*scale,-padding+(cz-state.z)*scale,miniBase.width/dpr,miniBase.height/dpr);
+    const segmentKey=[routePoints,trail?.revision,state.x,state.z,size];
+    if(segmentKey.some((value,i)=>value!==miniSegmentsKey[i])){
+      miniSegmentsKey=segmentKey;
+      miniRoute=visibleMapSegments(routePoints??[],xy,size,size);
+      miniTrail=visibleMapSegments(trail?.points()??[],xy,size,size);
+    }
+    drawMapNavigation(c,miniRoute,miniTrail);
     for (const poi of pois) {
       if (!poi.world) continue;const [x, y] = xy(poi.world.x, poi.world.z);if (x < 8 || y < 8 || x > size - 8 || y > size - 8) continue;
       c.fillStyle = data.discoveries[poi.id] ? '#f3cb68' : '#f5edda';c.fillRect(x - 3, y - 3, 6, 6);c.strokeStyle = '#384947';c.strokeRect(x - 3, y - 3, 6, 6);
@@ -130,11 +158,11 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
       goalPoint=[size/2+dx*ratio,size/2+dy*ratio];}
     const protectedRects=[centeredMapRect(size/2,size/2,24,24),{x:size-60,y:size-20,width:56,height:16},{x:4,y:3,width:20,height:18}];
     if(goalPoint)protectedRects.push(centeredMapRect(...goalPoint,18,18));
-    const protectedSegments=mapLineSegments(getRoute()?.points??[],xy);
+    const protectedSegments=miniRoute;
     drawMetroMarkers(c,layoutMetroMarkers(SURFACE_METRO_EXITS,{project:xy,width:size,height:size,protectedRects,protectedSegments}),{width:size,height:size,font:canvasFont(10,700)});
     if(goalPoint){c.save();c.translate(...goalPoint);c.rotate(Math.PI/4);
       c.fillStyle='#ffd56c';c.fillRect(-4,-4,8,8);c.strokeStyle='#242a31';c.strokeRect(-4,-4,8,8);c.restore();}
-    for (const n of world.getNpcStates()) { const [x, y] = xy(n.x, n.z);if (x > 2 && y > 2 && x < size - 2 && y < size - 2) { c.fillStyle = '#765348';c.fillRect(x - 1, y - 1, 3, 3); } }
+    for (const n of npcs) { const [x, y] = xy(n.x, n.z);if (x > 2 && y > 2 && x < size - 2 && y < size - 2) { c.fillStyle = '#765348';c.fillRect(x - 1, y - 1, 3, 3); } }
     c.save();c.translate(size / 2, size / 2);c.rotate(state.yaw);c.beginPath();c.moveTo(0, -9);c.lineTo(6, 7);c.lineTo(0, 3);c.lineTo(-6, 7);c.closePath();c.fillStyle = '#fff9e6';c.fill();c.strokeStyle = '#283a38';c.lineWidth = 2;c.stroke();c.restore();
     c.fillStyle = '#253b37';c.font = canvasFont(12,700);c.fillText('北', 9, 17);c.fillStyle = '#f5eccc';c.fillRect(size - 57, size - 17, 50, 11);c.fillStyle = '#354740';c.font = canvasFont(10);c.fillText('100米', size - 52, size - 8);
   }
@@ -146,5 +174,37 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     banner.hidden=!event;
     if(banner.textContent!==message)banner.textContent=message;
   }
-  return {update,setPoiVisuals,setPack6Art,setArrivalBanner};
+  return {update,setPoiVisuals,setPack6Art,setArrivalBanner,
+    dispose(){
+      listeners.abort();miniBase=null;miniRoute=[];miniTrail=[];
+      const canvas=$('mini-map');canvas.width=canvas.height=0;
+    },
+  };
+}
+
+export function renderPassport({ledger,progress,milestones}) {
+  const button=(action,label,{value='',disabled=false}={}) =>
+    `<button type="button" class="secondary" data-passport="${action}" data-value="${escape(value)}" ${disabled?'disabled':''}>${escape(label)}</button>`;
+  const {active,completed}=progress;
+  $('passport-summary').textContent=`本版收录 ${ledger.total} 处 · 位置待核 ${ledger.pending} 处`;
+  $('passport-districts').innerHTML=ledger.rows.map(row=>{
+    const details=`到访 ${row.visited}/${row.total} · 位置待核 ${row.pending}${row.children?` · ${row.children} 个子地点`:''}${row.walked?' · 已留足迹':''}`;
+    return `<li>${row.open?button('district',row.name,{value:row.name}):escape(row.name)} <small>${row.open?details:'当前版本未开放'}</small></li>`;
+  }).join('');
+  $('passport-discoveries').textContent=ledger.alongWay.map(place=>place.name).join('、')||'暂无记录';
+  const theme=ITINERARIES.find(item=>item.id===active?.id);
+  const controls=theme?[
+    button('go','前往本站',{disabled:!active.order[active.index]||Boolean(active.receipts[active.order[active.index]])}),
+    button('next','下一站',{disabled:!active.order[active.index]}),
+    button('pause','暂停',{disabled:active.paused}),
+    button('end','结束'),
+    ...(!active.order[active.index]&&active.order.some(key=>!active.receipts[key])?[button('retry','重访跳过站点')]:[]),
+  ].join(''):'';
+  $('passport-itineraries').innerHTML=theme?`<h4>${theme.title}${active.paused&&active.order[active.index]?' · 已暂停':''}</h4><div class="passport-actions">${controls}</div><ol>${active.order.map((key,i)=>{
+    const stop=theme.stops.find(item=>item.key===key);
+    const status=active.receipts[key]?'已到达':i<active.index?'已跳过':i===active.index?'本站':'待游览';
+    return `<li>${escape(stop.name)} <small>${status}</small>${i>active.index?` ${button('up','上移',{value:key,disabled:i===active.index+1})} ${button('down','下移',{value:key,disabled:i===active.order.length-1})}`:''}</li>`;
+  }).join('')}</ol>`:ITINERARIES.map(item=>button('start',`${item.title} · ${item.stops.length} 站${completed[item.id]?' · 已完成':''}`,{value:item.id})).join(' ');
+  $('passport-milestones').innerHTML=milestones.map(goal=>
+    `<li><strong>${escape(goal.title)}</strong> <span>${goal.done?'✓ ':''}${goal.progress}/${goal.target}</span><small>${escape(goal.detail)}</small></li>`).join('');
 }

@@ -276,7 +276,7 @@ test('包 F：game-hud.mjs 图鉴卡片支持 EN 一键切换并在 audioGuidesE
     setTransform: noop, clearRect: noop, fillRect: noop, beginPath: noop,
     moveTo: noop, lineTo: noop, closePath: noop, fill: noop, stroke: noop,
     strokeRect: noop, save: noop, translate: noop, rotate: noop, restore: noop,
-    fillText: noop,
+    fillText: noop, drawImage: noop, setLineDash: noop,
   };
   const elements = new Map();
   const makeEl = (id) => ({
@@ -292,6 +292,7 @@ test('包 F：game-hud.mjs 图鉴卡片支持 EN 一键切换并在 audioGuidesE
     getContext() { return fakeCtx; },
   });
   const fakeDocument = {
+    createElement: makeEl,
     getElementById(id) {
       if (!elements.has(id)) elements.set(id, makeEl(id));
       return elements.get(id);
@@ -315,7 +316,8 @@ test('包 F：game-hud.mjs 图鉴卡片支持 EN 一键切换并在 audioGuidesE
         world: {
           getState: () => state,
           getLocalMap: () => ({ water: [], areas: [], roads: [], buildings: [] }),
-          getNpcStates: () => [],
+          getNpcMapPositions: () => [],
+          getLocalMapRevision: () => 0,
         },
         pois: [{ id: 'cs-a-2025-0022', name: '长沙天心阁', district: '天心区', world: { x: 10, z: 10 } }],
         getJourney: () => ({
