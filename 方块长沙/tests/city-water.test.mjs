@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { createCityMaterialLibrary } from '../src/city-materials.mjs';
 import {
   createCityWater,
   shoreCrossingsAtZ,
+  BANK_ANCHOR_COUNT,
   XIANGJIANG_BANK_ANCHORS,
   WATER_PALETTE,
 } from '../src/city-water.mjs';
@@ -22,12 +23,14 @@ function compileLambert(material, sharedUniforms = {}) {
 }
 
 function assertBankAnchorsIntact(anchors) {
-  assert.ok(Array.isArray(anchors) && anchors.length === 8, 'uBankAnchors 必须保留 8 个真实锚点');
-  for (let i = 0; i < 8; i += 1) {
-    assert.ok(Math.abs(anchors[i].x - XIANGJIANG_BANK_ANCHORS[i][0]) < 1e-9);
-    assert.ok(Math.abs(anchors[i].y - XIANGJIANG_BANK_ANCHORS[i][1]) < 1e-9);
+  assert.equal(anchors.length, BANK_ANCHOR_COUNT);
+  for (const { x, y } of anchors) {
+    assert.ok(Number.isFinite(x) && Number.isFinite(y));
+    assert.ok(XIANGJIANG_BANK_ANCHORS.some(([bankX, z]) => bankX === x && z === y));
   }
 }
+
+const bankUniform = new RegExp(`uniform vec2 uBankAnchors\\[${BANK_ANCHOR_COUNT}\\];`);
 
 test('city-water Node契约：ShaderLib.lambert 注入、fog顺序、三档 programCacheKey 与无效入参保护', () => {
   const materials = createCityMaterialLibrary();
@@ -45,7 +48,7 @@ test('city-water Node契约：ShaderLib.lambert 注入、fog顺序、三档 prog
   assert.ok(medShader.vertexShader.indexOf('#include <project_vertex>') < medShader.vertexShader.indexOf('vWaterPosition ='));
   assert.match(medShader.fragmentShader, /#include <shadowmask_pars_fragment>/);
   assert.match(medShader.fragmentShader, /getShadowMask\(\)/);
-  assert.match(medShader.fragmentShader, /uniform vec2 uBankAnchors\[8\];/);
+  assert.match(medShader.fragmentShader, bankUniform);
   assert.match(medShader.fragmentShader, /wDir2/);
   assert.doesNotMatch(medShader.fragmentShader, /wDir3/);
 
@@ -72,11 +75,11 @@ test('city-water Node契约：ShaderLib.lambert 注入、fog顺序、三档 prog
   assert.doesNotMatch(lowShader.fragmentShader, /wDir2/);
   assertBankAnchorsIntact(lowShader.uniforms.uBankAnchors?.value);
 
-  // medium -> low -> medium repeated compile/switch preserves all 8 real bank anchors
+  // medium -> low -> medium repeated compile/switch preserves the selected bank anchors
   water.setQuality('medium');
   const medAfterLow = compileLambert(water.material, sharedUniforms);
   assert.equal(water.material.customProgramCacheKey(), medKey);
-  assert.match(medAfterLow.fragmentShader, /uniform vec2 uBankAnchors\[8\];/);
+  assert.match(medAfterLow.fragmentShader, bankUniform);
   assertBankAnchorsIntact(medAfterLow.uniforms.uBankAnchors?.value);
   water.setQuality('low');
   compileLambert(water.material, sharedUniforms);
@@ -92,7 +95,7 @@ test('city-water Node契约：ShaderLib.lambert 注入、fog顺序、三档 prog
   const highShader = compileLambert(water.material);
   assert.match(highShader.fragmentShader, /wDir3/);
   assert.match(highShader.fragmentShader, /floor\(wPxz \/ 0\.65\) \* 0\.65 \+ 0\.325/);
-  assert.match(highShader.fragmentShader, /uniform vec2 uBankAnchors\[8\];/);
+  assert.match(highShader.fragmentShader, bankUniform);
   assertBankAnchorsIntact(highShader.uniforms.uBankAnchors?.value);
 
   // Time switching & invalid / prototype-chain mode/quality guard
@@ -196,27 +199,68 @@ test('city-water 合批一致性、2048m 原点重定位与相位 2π 连续回�
   assert.equal(disposeCount, 1);
 });
 
-test('city-water 8 个湘江岸灯锚点与真实分块 -5_0 / -4_0 岸线交点一致', () => {
+test('Xiangjiang anchors reproduce all 144 m crossings of shipped shoreline geometry', () => {
+  const chunks = new URL('../data/chunks/', import.meta.url);
   const allLines = [];
-  for (const file of ['../data/chunks/-5_0.json', '../data/chunks/-4_0.json']) {
-    const chunk = JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'));
-    for (const w of chunk.water ?? []) {
-      if (w.sourceKey === 'relation/8727387' && Array.isArray(w.shoreLines)) {
-        allLines.push(...w.shoreLines);
-      }
+  for (const file of readdirSync(chunks).filter((name) => /^-?[0-9]+_-?[0-9]+[.]json$/.test(name))) {
+    const raw = readFileSync(new URL(file, chunks), 'utf8');
+    if (!raw.includes('relation/8727387')) continue;
+    for (const water of JSON.parse(raw).water ?? []) {
+      if (water.sourceKey === 'relation/8727387') allLines.push(...water.shoreLines);
     }
   }
-  const c128 = shoreCrossingsAtZ(allLines, 128);
-  const c384 = shoreCrossingsAtZ(allLines, 384);
-  assert.equal(c128.length, 4, 'z=128 应有西岸、橘子洲两岸、东岸共 4 个交点');
-  assert.equal(c384.length, 4, 'z=384 应有西岸、橘子洲两岸、东岸共 4 个交点');
-  assert.equal(new Set(c128.map((x) => x.toFixed(3))).size, 4);
-  assert.equal(new Set(c384.map((x) => x.toFixed(3))).size, 4);
 
-  const expected = [...c128.map((x) => [x, 128]), ...c384.map((x) => [x, 384])];
-  assert.equal(XIANGJIANG_BANK_ANCHORS.length, 8);
-  for (let i = 0; i < 8; i += 1) {
-    assert.ok(Math.abs(XIANGJIANG_BANK_ANCHORS[i][0] - expected[i][0]) < 1e-6);
-    assert.equal(XIANGJIANG_BANK_ANCHORS[i][1], expected[i][1]);
+  const minZ = Math.min(...allLines.flatMap((line) => line.map((point) => point[1])));
+  const maxZ = Math.max(...allLines.flatMap((line) => line.map((point) => point[1])));
+  const expected = [];
+  for (let z = Math.ceil(minZ / 144) * 144; z < maxZ; z += 144) {
+    const crossings = new Set(shoreCrossingsAtZ(allLines, z).map((x) => Number(x.toFixed(4))));
+    for (const x of crossings) expected.push([x, z]);
   }
+  assert.deepEqual(XIANGJIANG_BANK_ANCHORS, expected);
+});
+
+test('Xiangjiang view selects and fades local anchors across all waterfront stops', () => {
+  const water = createCityWater({ material: new THREE.MeshLambertMaterial() });
+  const anchors = water.uniforms.uBankAnchors.value;
+  const vectors = [...anchors];
+  const weights = water.uniforms.uBankWeights.value;
+  // View probes near the shipped bridge spans and pavilion, in world metres.
+  const viewpoints = [
+    [-3480, -3320, 2], // Yinpenling Bridge
+    [-4280, 90, 2], // Orange Isle Bridge
+    [-3620, 1240, 2], // Dufu Pavilion, east bank
+    [-4470, 3100, 2], // Orange Isle southern west bank
+    [-4300, 3100, 2], // Orange Isle southern east bank
+    [-4860, 6420, 2], // Houzishi Bridge
+  ];
+  water.setTime('night');
+  for (const [x, z, localBanks] of viewpoints) {
+    water.syncOrigin(-4096, 0, x, z);
+    assertBankAnchorsIntact(anchors);
+    const distance = ([bankX, bankZ]) => Math.hypot(bankX - x, bankZ - z);
+    const nearest = [...XIANGJIANG_BANK_ANCHORS].sort((a, b) => distance(a) - distance(b));
+    assert.deepEqual(anchors.map((anchor) => anchor.toArray()), nearest.slice(0, BANK_ANCHOR_COUNT));
+    const cutoff = Math.min(1450, distance(nearest[BANK_ANCHOR_COUNT]));
+    const local = anchors.filter((anchor, index) => weights[index] > 0 &&
+      Math.abs(anchor.y - Math.round(z / 144) * 144) < 1 && Math.abs(anchor.x - x) < 700);
+    assert.ok(local.length >= localBanks, `expected ${localBanks} local banks near ${x},${z}`);
+    assert.ok(anchors.some((anchor, index) => {
+      const d = distance(anchor.toArray());
+      return weights[index] > 0 && weights[index] < 1 && d < cutoff;
+    }), 'the outer edge has smoothly faded anchors');
+    assert.ok(anchors.every((anchor, index) => anchor === vectors[index]));
+  }
+
+  // Render-origin rebases leave world-space selections and weights unchanged.
+  const previous = anchors.map((anchor) => anchor.toArray());
+  const previousWeights = [...weights];
+  water.syncOrigin(-5120, 6144, -4860, 6420);
+  assert.deepEqual(anchors.map((anchor) => anchor.toArray()), previous);
+  assert.deepEqual([...weights], previousWeights);
+  water.syncOrigin(0, 0);
+  assert.ok(weights.every((weight) => weight === 0));
+  water.setTime('day');
+  assert.equal(water.uniforms.uBankStrength.value, 0);
+  water.dispose();
 });

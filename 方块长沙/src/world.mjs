@@ -1389,7 +1389,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     notifyState(true);
   }
   function prepareFrame(forceShadow = false) {
-    cityWater.syncOrigin(renderOriginX, renderOriginZ);
+    cityWater.syncOrigin(renderOriginX, renderOriginZ, camera.position.x + renderOriginX, camera.position.z + renderOriginZ);
     lighting.update(camera,player,renderOriginX,renderOriginZ);
     streetLighting.update(player,getLightEmitters());
     syncNpcBatch();

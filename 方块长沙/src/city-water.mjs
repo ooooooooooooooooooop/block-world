@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CITY_LIGHTING, setCelestialDirection, sampleCitySkyGLSL } from './city-lighting.mjs';
 
 const TWO_PI = Math.PI * 2;
-const WATER_SHADER_VERSION = 1;
+const WATER_SHADER_VERSION = 2;
 
 // Pure shoreline intersection helper: half-open Z interval crossing, sorted ascending by X.
 export function shoreCrossingsAtZ(lines, z) {
@@ -23,18 +23,139 @@ export function shoreCrossingsAtZ(lines, z) {
   return crossings.sort((u, v) => u - v);
 }
 
-// 8 real Xiangjiang (relation/8727387) shoreline crossings at z=128 and z=384
-// computed via shoreCrossingsAtZ from data/chunks/-5_0.json and -4_0.json.
+// Crossings of shipped data/chunks Xiangjiang water (relation/8727387) shoreLines
+// at each 144 m Z row, rounded to 0.1 mm. shoreLines exclude artificial chunk edges.
+// These are geometric shoreline samples, not surveyed lamp positions.
 export const XIANGJIANG_BANK_ANCHORS = Object.freeze([
-  Object.freeze([-4732.949551858722, 128]),
-  Object.freeze([-4327.130034709148, 128]),
-  Object.freeze([-4118.610891525844, 128]),
-  Object.freeze([-3647.466634373367, 128]),
-  Object.freeze([-4774.230326837973, 384]),
-  Object.freeze([-4375.742016427648, 384]),
-  Object.freeze([-4153.009491507166, 384]),
-  Object.freeze([-3666.933725631799, 384]),
-]);
+  [-8928, -5000.9079, -4048.1731, -3904.6624, -3466.9504],
+  [-8784, -4925.1827, -3344.4461],
+  [-8640, -4846.2965, -3323.0265],
+  [-8496, -4748.5356, -3734.5334, -3618.4762, -3338.5353],
+  [-8352, -4673.0268, -3331.1299],
+  [-8208, -4614.1234, -3314.2133],
+  [-8064, -4561.5324, -3295.485],
+  [-7920, -4502.0232, -3259.0913],
+  [-7776, -4401.2281, -3215.2509],
+  [-7632, -4328.9559, -3173.7763],
+  [-7488, -4298.3303, -3134.1586],
+  [-7344, -4271.8334, -3088.9436],
+  [-7200, -4230.0303, -3046.5273],
+  [-7056, -4171.2363, -3006.8551],
+  [-6912, -4138.6668, -2969.4654],
+  [-6768, -4107.4683, -2932.0757],
+  [-6624, -4076.2698, -2892.7789],
+  [-6480, -4070.319, -2853.0212],
+  [-6336, -4068.9173, -2814.1228],
+  [-6192, -4054.1769, -2780.531],
+  [-6048, -4020.838, -2745.2483],
+  [-5904, -4015.6685, -2705.9984],
+  [-5760, -4009.8375, -2663.5177],
+  [-5616, -3979.3415, -2665.0572],
+  [-5472, -3995.1089, -2664.9622],
+  [-5328, -3962.6137, -2673.302],
+  [-5184, -3975.6899, -2704.7746],
+  [-5040, -3961.7558, -2737.4477],
+  [-4896, -3947.7906, -2764.1922],
+  [-4752, -3955.4454, -2789.9999],
+  [-4608, -3950.7922, -2818.8568],
+  [-4464, -3954.9609, -2847.4674],
+  [-4320, -3969.2711, -2877.3062],
+  [-4176, -3975.5253, -2905.8614],
+  [-4032, -3967.3238, -2928.8279],
+  [-3888, -3959.1223, -2940.9529],
+  [-3744, -3946.0317, -2975.8219],
+  [-3600, -3969.1968, -2968.3934],
+  [-3456, -3992.098, -2979.5835],
+  [-3312, -4005.6329, -2993.8975],
+  [-3168, -4029.6638, -3007.6135],
+  [-3024, -4068.5706, -3011.8771],
+  [-2880, -4107.0083, -3030.9229],
+  [-2736, -4141.8561, -3922.8505, -3782.205, -3051.5831],
+  [-2592, -4180.6033, -3975.0904, -3783.2773, -3075.7286],
+  [-2448, -4223.639, -4018.4341, -3783.4163, -3101.9148],
+  [-2304, -4269.2756, -4065.1619, -3781.9665, -3120.2254],
+  [-2160, -4314.8704, -4109.4496, -3785.5581, -3146.6228],
+  [-2016, -4359.607, -4135.5647, -3785.903, -3171.5829],
+  [-1872, -4404.3436, -4157.4283, -3795.9099, -3212.5891],
+  [-1728, -4468.3194, -4181.2801, -3812.2432, -3251.3914],
+  [-1584, -4519.3449, -4203.2843, -3838.5734, -3295.4206],
+  [-1440, -4555.7091, -4219.0482, -3891.0665, -3336.2838],
+  [-1296, -4559.8068, -4233.327, -3975.3967, -3374.1042],
+  [-1152, -4579.5772, -4239.5997, -4073.3397, -3961.2665, -3850.4917, -3411.0976],
+  [-1008, -4600.3838, -4045.9403, -3868.8529, -3448.0911],
+  [-864, -4612.3478, -4110.5944, -3887.2143, -3484.6573],
+  [-720, -4612.0271, -4164.6426, -3905.5756, -3503.4623],
+  [-576, -4615.8547, -4189.167, -3926.3142, -3532.8482],
+  [-432, -4642.6795, -4221.7266, -3965.3738, -3562.6535],
+  [-288, -4673.0319, -4236.8012, -4007.6511, -3593.8004],
+  [-144, -4699.2607, -4270.5174, -4050.0794, -3622.6196],
+  [0, -4724.343, -4301.5662, -4094.5607, -3637.697],
+  [144, -4734.9635, -4332.7446, -4120.3984, -3648.6459],
+  [288, -4753.6948, -4369.9828, -4146.3961, -3659.4838],
+  [432, -4780.2978, -4385.0875, -4161.0503, -3670.6587],
+  [576, -4798.5002, -4396.2972, -4186.4229, -3661.0654],
+  [720, -4816.7026, -4386.2774, -4202.8422, -3645.731],
+  [864, -4834.9051, -4379.9105, -4207.0212, -3630.3966],
+  [1008, -4850.126, -4755.6965, -4707.9265, -4376.7514, -4214.9711, -3621.608],
+  [1152, -4875.9413, -4797.8289, -4708.3269, -4384.7096, -4215.0629, -3618.772],
+  [1296, -4915.3724, -4841.851, -4735.4152, -4397.433, -4219.1449, -3632.9496],
+  [1440, -4956.5306, -4885.873, -4723.2478, -4406.1006, -4231.4112, -3639.8422],
+  [1584, -4988.699, -4932.3434, -4743.0755, -4413.5339, -4230.961, -3648.9867],
+  [1728, -5009.3684, -4947.2438, -4756.8701, -4425.2614, -4233.448, -3661.7571],
+  [1872, -5027.4707, -4984.6485, -4932.7206, -4909.9788, -4872.6071, -4436.931, -4239.8739, -3683.6882],
+  [2016, -5025.511, -5021.4709, -4991.1586, -4975.7565, -4862.2763, -4444.9408, -4244.8239, -3697.3467],
+  [2160, -4900.6616, -4452.9504, -4249.2565, -3709.1107],
+  [2304, -4911.3117, -4463.7053, -4255.3889, -3720.7049],
+  [2448, -4922.3307, -4475.0452, -4258.3457, -3736.5051],
+  [2592, -4890.7231, -4485.8761, -4265.2365, -3754.725],
+  [2736, -4871.42, -4498.3986, -4276.6932, -3772.0074],
+  [2880, -4867.9688, -4513.2114, -4286.7835, -3798.6413],
+  [3024, -4845.6161, -4518.8766, -4302.6342, -3831.9742],
+  [3168, -4847.8526, -4516.6144, -4325.3903, -3864.6291],
+  [3312, -4842.966, -4502.0694, -4350.3736, -3892.7526],
+  [3456, -4837.2922, -4481.7655, -4394.9608, -3921.8425],
+  [3600, -4839.6047, -3966.8687],
+  [3744, -4961.7338, -4009.7617],
+  [3888, -4873.1088, -4037.8457],
+  [4032, -4883.3031, -4065.065],
+  [4176, -4907.6815, -4092.2842],
+  [4320, -4927.2763, -4120.8021],
+  [4464, -4955.8141, -4161.1351],
+  [4608, -4953.3723, -4213.5412],
+  [4752, -5153.904, -5091.249, -4962.6917, -4244.5795],
+  [4896, -4971.3669, -4276.2834],
+  [5040, -4985.6072, -4327.0471],
+  [5184, -5006.1723, -4357.5613],
+  [5328, -5012.9788, -4376.3097],
+  [5472, -5014.504, -4364.9654],
+  [5616, -5019.6954, -4377.0264],
+  [5760, -5029.5065, -4402.5419],
+  [5904, -5065.725, -4428.4716],
+  [6048, -5155.5323, -4454.9489],
+  [6192, -5179.5026, -4473.5699],
+  [6336, -5196.0771, -4503.5978],
+  [6480, -5200.4452, -4539.5073],
+  [6624, -5212.9946, -4496.6157],
+  [6768, -5211.7908, -4485.7322],
+  [6912, -5208.3001, -4493.996],
+  [7056, -5208.8094, -4498.0894],
+  [7200, -5271.6546, -5234.9605, -5174.902, -4466.8457],
+  [7344, -5297.8974, -5256.5036, -5176.2711, -4435.8721],
+  [7488, -5313.7576, -5269.1543, -5158.5531, -4400.8589],
+  [7632, -5326.8062, -5289.6663, -5152.5289, -4373.3598],
+  [7776, -5334.9025, -5297.8857, -5161.5734, -4405.6183],
+  [7920, -5307.3043, -5275.231, -5177.091, -4422.7318],
+  [8064, -4443.0531],
+  [8208, -5345.8197, -4459.1657],
+  [8352, -4491.5209],
+  [8496, -5328.8512, -4525.6235],
+  [8640, -4548.642],
+  [8784, -4602.7024],
+].flatMap(([z, ...xs]) => xs.map((x) => Object.freeze([x, z]))));
+
+export const BANK_ANCHOR_COUNT = 32;
+const BANK_VIEW_DISTANCE = 1450;
+const BANK_VIEW_FADE = 180;
 
 export const WATER_PALETTE = Object.freeze({
   day: Object.freeze({ shallow: 0x4b9b9a, deep: 0x245a70, glintStrength: 0.23, glintPower: 72.0, bankStrength: 0.0 }),
@@ -74,7 +195,8 @@ uniform vec3 uWaterDeep;
 uniform float uGlintStrength;
 uniform float uGlintPower;
 uniform float uBankStrength;
-${config.bankLights ? 'uniform vec2 uBankAnchors[8];' : ''}
+${config.bankLights ? `uniform vec2 uBankAnchors[${BANK_ANCHOR_COUNT}];
+uniform float uBankWeights[${BANK_ANCHOR_COUNT}];` : ''}
 ${sampleCitySkyGLSL}
 `;
 }
@@ -104,30 +226,44 @@ function buildWaterFragmentBody(config) {
   if (uBankStrength > 0.001) {
     vec2 wCamXZ = cameraPosition.xz + uWorldOrigin;
     float wCamH = max(cameraPosition.y - vWaterPosition.y, 0.1);
-    float wLightH = 7.0;
     vec2 wViewXZ = wPxz - wCamXZ;
     float wViewXZLen = max(length(wViewXZ), 1e-4);
     vec2 wFwd = wViewXZ / wViewXZLen;
     vec2 wSide = vec2(-wFwd.y, wFwd.x);
-    float wBankGlow = 0.0;
-    for (int i = 0; i < 8; i++) {
+    vec3 wBankGlow = vec3(0.0);
+    float wReflectionCenter = clamp(wCamH / (wCamH + 7.0), 0.48, 0.92);
+    for (int i = 0; i < ${BANK_ANCHOR_COUNT}; i++) {
+      float wViewFade = uBankWeights[i];
+      if (wViewFade <= 0.0) continue;
       vec2 wAnchor = uBankAnchors[i];
-      float wAnchorDist = length(wPxz - wAnchor);
-      if (wAnchorDist < 90.0) {
-        vec2 wQ = wCamXZ + (wAnchor - wCamXZ) * (wCamH / (wCamH + wLightH));
-        vec2 wRel = wPxz - wQ;
-        float wAlong = dot(wRel, wFwd);
-        float wAcross = dot(wRel, wSide) + dot(wSlope, wSide) * 6.0;
-        float wBand = exp(-0.5 * ((wAlong * wAlong) / (24.0 * 24.0) + (wAcross * wAcross) / (3.0 * 3.0)));
-        float wDistFade = 1.0 - smoothstep(55.0, 90.0, wAnchorDist);
-        wBankGlow = max(wBankGlow, wBand * wDistFade);
-      }
+      vec2 wAnchorDelta = wPxz - wAnchor;
+      float wAnchorDistSq = dot(wAnchorDelta, wAnchorDelta);
+      if (wAnchorDistSq >= 760.0 * 760.0) continue;
+      vec2 wToAnchor = wAnchor - wCamXZ;
+      float wAcross = dot(wToAnchor, wSide);
+      if (abs(wAcross) >= 48.0) continue;
+      float wAlong = dot(wToAnchor, wFwd);
+      if (wAlong <= 0.0) continue;
+      float wLength = clamp(wAlong * 0.22, 32.0, 150.0);
+      float wWidth = clamp(wAlong * 0.017, 4.0, 15.0);
+      vec2 wBandOffset = vec2(
+        (wViewXZLen - wAlong * wReflectionCenter) / wLength,
+        (wAcross + dot(wSlope, wSide) * 72.0) / wWidth
+      );
+      float wBand = exp(-0.5 * dot(wBandOffset, wBandOffset));
+      float wDistFade = 1.0 - smoothstep(370.0 * 370.0, 760.0 * 760.0, wAnchorDistSq);
+      float wSideFade = 1.0 - smoothstep(36.0, 48.0, abs(wAcross));
+      float wForwardFade = smoothstep(0.0, 30.0, wAlong);
+      float wRipple = 0.67 + 0.33 * cos(dot(wSlope, wFwd) * 31.0 + wViewXZLen * 0.10);
+      float wTint = fract(dot(wAnchor, vec2(0.02173, 0.01831)));
+      vec3 wWarm = mix(vec3(1.0, 0.49, 0.17), vec3(1.0, 0.84, 0.63), wTint);
+      wBankGlow = max(wBankGlow, wWarm * (wBand * wDistFade * wSideFade * wForwardFade * wViewFade * wRipple));
     }
     float wBankFogFade = 1.0;
     #if defined( USE_FOG ) && !defined( FOG_EXP2 )
     wBankFogFade = 1.0 - smoothstep(fogNear * 0.65, fogFar * 0.90, vFogDepth);
     #endif
-    wColor += vec3(1.0, 0.62, 0.24) * min(wBankGlow * uBankStrength, 0.18) * wBankFogFade;
+    wColor += wBankGlow * uBankStrength * wBankFogFade;
   }
 ` : '';
 
@@ -199,8 +335,13 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
     uGlintStrength: { value: 0 },
     uGlintPower: { value: 72.0 },
     uBankStrength: { value: 0 },
-    uBankAnchors: { value: XIANGJIANG_BANK_ANCHORS.map(([x, z]) => new THREE.Vector2(x, z)) },
+    uBankAnchors: { value: Array.from({ length: BANK_ANCHOR_COUNT }, () => new THREE.Vector2()) },
+    uBankWeights: { value: new Float32Array(BANK_ANCHOR_COUNT) },
   };
+  const nearestDistances = new Float64Array(BANK_ANCHOR_COUNT + 1);
+  const nearestIndices = new Uint16Array(BANK_ANCHOR_COUNT + 1);
+  let lastCameraX;
+  let lastCameraZ;
 
   function setTime(value) {
     if (!Object.hasOwn(CITY_LIGHTING, value) || !Object.hasOwn(WATER_PALETTE, value)) return;
@@ -236,8 +377,41 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
     uniforms.uPhase.value = (uniforms.uPhase.value + step * 0.65) % TWO_PI;
   }
 
-  function syncOrigin(x = 0, z = 0) {
-    uniforms.uWorldOrigin.value.set(Number(x) || 0, Number(z) || 0);
+  function syncOrigin(x = 0, z = 0, cameraX, cameraZ) {
+    const originX = Number(x);
+    const originZ = Number(z);
+    uniforms.uWorldOrigin.value.set(Number.isFinite(originX) ? originX : 0, Number.isFinite(originZ) ? originZ : 0);
+    const viewX = Number.isFinite(cameraX) ? cameraX : uniforms.uWorldOrigin.value.x;
+    const viewZ = Number.isFinite(cameraZ) ? cameraZ : uniforms.uWorldOrigin.value.y;
+    if (viewX === lastCameraX && viewZ === lastCameraZ) return;
+    lastCameraX = viewX;
+    lastCameraZ = viewZ;
+
+    nearestDistances.fill(Infinity);
+    for (let i = 0; i < XIANGJIANG_BANK_ANCHORS.length; i += 1) {
+      const anchor = XIANGJIANG_BANK_ANCHORS[i];
+      const dx = anchor[0] - viewX;
+      const dz = anchor[1] - viewZ;
+      const distanceSq = dx * dx + dz * dz;
+      let slot = BANK_ANCHOR_COUNT;
+      if (distanceSq >= nearestDistances[slot]) continue;
+      while (slot > 0 && distanceSq < nearestDistances[slot - 1]) {
+        nearestDistances[slot] = nearestDistances[slot - 1];
+        nearestIndices[slot] = nearestIndices[slot - 1];
+        slot -= 1;
+      }
+      nearestDistances[slot] = distanceSq;
+      nearestIndices[slot] = i;
+    }
+
+    // At a nearest-set swap, the two tied anchors reach zero weight.
+    const cutoff = Math.min(BANK_VIEW_DISTANCE, Math.sqrt(nearestDistances[BANK_ANCHOR_COUNT]));
+    for (let i = 0; i < BANK_ANCHOR_COUNT; i += 1) {
+      const anchor = XIANGJIANG_BANK_ANCHORS[nearestIndices[i]];
+      uniforms.uBankAnchors.value[i].set(anchor[0], anchor[1]);
+      const fade = Math.max(0, Math.min(1, (cutoff - Math.sqrt(nearestDistances[i])) / BANK_VIEW_FADE));
+      uniforms.uBankWeights.value[i] = fade * fade * (3 - 2 * fade);
+    }
   }
 
   material.customProgramCacheKey = () =>
@@ -282,6 +456,7 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
   };
 
   setTime(mode);
+  syncOrigin();
 
   function dispose() {
     if (disposed) return;
