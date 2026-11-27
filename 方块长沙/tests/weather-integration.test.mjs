@@ -7,6 +7,7 @@ import {createCityClouds} from '../src/city-clouds.mjs';
 import {createCityWater} from '../src/city-water.mjs';
 import {rainShelter} from '../src/city-weather.mjs';
 import {createWalkSurfaceIndex,walkSurface,walkSurfaceAt} from '../src/walk-spaces.mjs';
+import {applyPhotoFilter,normalizePhotoFilter} from '../src/photo-filters.mjs';
 
 test('all nine combinations restore identical values in either change order',t=>{
  t.mock.method(THREE.PMREMGenerator.prototype,'fromScene',()=>({texture:new THREE.Texture(),dispose(){}}));
@@ -58,19 +59,21 @@ test('coverage reads the existing indexed surfaces without changing support or o
 
 test('actual capture routine freezes weather and restores the live canvas before encoding',async()=>{
  const source=readFileSync(new URL('../src/world.mjs',import.meta.url),'utf8');
- const captureSource=source.slice(source.indexOf('  async function capture('),source.indexOf('  async function restore('));
+ const captureSource=source.slice(source.indexOf('  function getLastCapture('),source.indexOf('  async function restore('));
  const factory=new Function('st',`
   let {renderer,canvas,camera}=st;
   const photoOptions={},player={x:1,z:1},npcs=[],routeLine=null,scene={},photoAim=null,cameraMode='first',timeMode='day',disposed=false;
   const findEntry=()=>true,updateCamera=()=>{},prepareFrame=()=>{},cityColourEvidence=()=>null,photoSubjects=()=>[],photoPeople=()=>[],currentPlace=()=>null;
   const placeBindings={observationAt:()=>null},resize=()=>renderer.setSize(200,100),render=()=>{};
   let weather='rain',photoMode=true,shadowDirty=false,lastCaptureEvidence=null,captureSequence=0,lastEncodedCapture=0;
+  const captureEvidenceByBlob=new WeakMap(),{applyPhotoFilter,normalizePhotoFilter}=st;
   ${captureSource}
-  return {capture,last:()=>lastCaptureEvidence,clear:()=>{weather='clear';photoMode=false;}};
+  return {capture,last:getLastCapture,clear:()=>{weather='clear';photoMode=false;}};
  `);
  const encoders=[];
  const sizes=[];
  const state={
+  applyPhotoFilter,normalizePhotoFilter,
   renderer:{setSize:(...size)=>sizes.push(size),render(){}},
   camera:{updateProjectionMatrix(){}},
   canvas:{ownerDocument:{createElement:()=>({
@@ -84,12 +87,23 @@ test('actual capture routine freezes weather and restores the live canvas before
  encoders[0](new Blob(['png'],{type:'image/png'}));await pending;
  assert.equal(instance.last().weather,'rain');
  assert.equal(instance.last().time,'day');
+ assert.equal(instance.last().filter,'none');
  assert.equal(sizes.length,2);
 
- const racing=factory(state),older=racing.capture();
+ const racing=factory({...state,applyPhotoFilter:(canvas,filter)=>{
+  assert.deepEqual(sizes.at(-1),[200,100]);
+  return filter==='none'?canvas:{toBlob:canvas.toBlob};
+ }}),older=racing.capture({filter:'night-neon'});
  racing.clear();const newer=racing.capture();
  const png=new Blob(['png'],{type:'image/png'});
+ const oldPng=new Blob(['older png'],{type:'image/png'});
  encoders[2](png);await newer;
- encoders[1](png);await older;
+ encoders[1](oldPng);await older;
  assert.equal(racing.last().weather,'clear');
+ assert.equal(racing.last(png).filter,'none');
+ assert.equal(racing.last(oldPng).weather,'rain');
+ assert.equal(racing.last(oldPng).filter,'night-neon');
+ racing.last(oldPng).filter='none';
+ assert.equal(racing.last(oldPng).filter,'night-neon');
+ assert.equal(racing.last(new Blob()),null);
 });

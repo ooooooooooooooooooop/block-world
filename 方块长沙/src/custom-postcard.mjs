@@ -1,0 +1,143 @@
+import {canvasFont,drawFittedText} from './typography.mjs';
+import {ALBUM_TIMES,ALBUM_WEATHERS,isVisibleLandmark} from './photo-album.mjs';
+
+const dateFormat = new Intl.DateTimeFormat('zh-CN', {
+  timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit',
+});
+const cleanText = value=>typeof value==='string' ? value.trim() : '';
+
+export function getPostcardText(meta={}) {
+  const binding = meta.placeBinding;
+  const source = binding?.source;
+  const hasSource = typeof source==='object' && source
+    ? Object.values(source).some(Boolean) : Boolean(cleanText(source));
+  const ownedPlace = hasSource && cleanText(binding?.objectId) && cleanText(binding?.name);
+  let subject;
+  for (const candidate of Array.isArray(meta.visibleSubjects) ? meta.visibleSubjects : []) {
+    if (isVisibleLandmark(candidate) && (!subject || candidate.visibleSamples > subject.visibleSamples)) subject = candidate;
+  }
+  const date = typeof meta.createdAt==='string' && meta.createdAt.trim() ? new Date(meta.createdAt) : null;
+  return {
+    location: ownedPlace || cleanText(subject?.name),
+    locationLabel: ownedPlace ? '拍摄地' : subject ? '画面主体' : '',
+    caption: cleanText(meta.albumCaption),
+    timeLabel: Object.hasOwn(ALBUM_TIMES,meta.time) ? ALBUM_TIMES[meta.time] : '',
+    weatherLabel: Object.hasOwn(ALBUM_WEATHERS,meta.weather) ? ALBUM_WEATHERS[meta.weather] : '',
+    dateLabel: date && Number.isFinite(date.getTime()) ? dateFormat.format(date) : '',
+  };
+}
+
+export function postcardFilename(meta={}) {
+  const safe = value=>value.replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').replace(/^[.\s-]+|[.\s-]+$/g,'');
+  const location = safe(getPostcardText(meta).location).slice(0,64) || '长沙漫游';
+  const id = safe(cleanText(meta.id)).slice(0,8) || 'photo';
+  return `方块长沙-明信片-${location}-${id}.png`;
+}
+
+function drawPhoto(context,image,width,height,box) {
+  const cover = Math.max(box.width/width,box.height/height);
+  const cropWidth = box.width/cover, cropHeight = box.height/cover;
+  context.fillStyle = '#e9dfcb';
+  context.fillRect(box.x,box.y,box.width,box.height);
+  if (cropWidth >= .96*width && cropHeight >= .96*height) {
+    context.drawImage(image,(width-cropWidth)/2,(height-cropHeight)/2,cropWidth,cropHeight,box.x,box.y,box.width,box.height);
+    return;
+  }
+  const contain = Math.min(box.width/width,box.height/height);
+  const w = width*contain, h = height*contain;
+  context.drawImage(image,box.x+(box.width-w)/2,box.y+(box.height-h)/2,w,h);
+}
+
+function drawText(context,text,x,y,width,height,options={}) {
+  if (!text) return;
+  context.save();
+  context.translate(x,y);
+  drawFittedText(context,text,{width,height,color:'#493729',...options});
+  context.restore();
+}
+
+function wrapCaption(context,caption,width,size) {
+  context.font = canvasFont(size,400,context.canvas.ownerDocument);
+  const lines = [];
+  for (const paragraph of caption.split(/\r?\n/)) {
+    let line = '';
+    for (const character of paragraph) {
+      if (line && context.measureText(line+character).width > width) {
+        lines.push(line);
+        line = '';
+      }
+      line += character;
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+function drawSeal(context) {
+  context.save();
+  context.translate(1440,900);
+  context.fillStyle = '#a33629';
+  context.fillRect(0,0,104,104);
+  context.strokeStyle = '#f4eee0';
+  context.lineWidth = 2;
+  context.strokeRect(6,6,92,92);
+  drawText(context,'方块',8,8,88,44,{color:'#f4eee0',maxHeight:.83});
+  drawText(context,'长沙',8,52,88,44,{color:'#f4eee0',maxHeight:.83});
+  context.restore();
+}
+
+export async function renderCustomPostcard(photo,{document:doc=globalThis.document}={}) {
+  let image, bitmap, url, canvas;
+  try {
+    const view = doc.defaultView;
+    if (typeof view.createImageBitmap==='function') {
+      try { bitmap = await view.createImageBitmap(photo.blob); } catch { /* Try image decoding below. */ }
+    }
+    if (bitmap) image = bitmap;
+    else {
+      image = new view.Image();
+      url = view.URL.createObjectURL(photo.blob);
+      image.src = url;
+      await image.decode();
+    }
+    const width = image.naturalWidth ?? image.width;
+    const height = image.naturalHeight ?? image.height;
+    if (!(width > 0 && height > 0)) throw new Error('照片尺寸无效');
+    await doc.fonts?.ready;
+    canvas = doc.createElement('canvas');
+    canvas.width = 1600;
+    canvas.height = 1060;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('无法创建明信片画布');
+    context.fillStyle = '#f4eee0';
+    context.fillRect(0,0,1600,1060);
+
+    const landscape = width > height;
+    const photoBox = landscape ? {x:56,y:56,width:1488,height:776} : {x:56,y:56,width:944,height:948};
+    drawPhoto(context,image,width,height,photoBox);
+    const text = getPostcardText(photo);
+    const x = landscape ? 56 : 1040, w = landscape ? 1328 : 504;
+    const y = landscape ? 838 : 240;
+    drawText(context,text.locationLabel,x,y,w,landscape ? 28 : 40,{color:'#775c42'});
+    drawText(context,text.location,x,y+(landscape ? 28 : 44),w,landscape ? 56 : 96,{maxHeight:.8});
+    const captionY = y+(landscape ? 84 : 160);
+    const lineHeight = landscape ? 25 : 42;
+    if (text.caption) {
+      const lines = wrapCaption(context,text.caption,w-28,lineHeight*.68);
+      const fittedHeight = Math.min(lineHeight,(landscape ? 59 : 350)/lines.length);
+      lines.forEach((line,index)=>drawText(context,line,x,captionY+index*fittedHeight,w,fittedHeight,{weight:400,maxHeight:.68}));
+    }
+    drawText(context,[text.dateLabel,text.timeLabel,text.weatherLabel].filter(Boolean).join(' · '),
+      x,landscape ? 984 : 790,w,34,{weight:400,color:'#775c42'});
+    drawSeal(context);
+
+    return await new Promise((resolve,reject)=>canvas.toBlob(blob=>{
+      if (blob?.size && blob.type==='image/png') resolve(blob);
+      else reject(new Error('明信片 PNG 编码失败'));
+    },'image/png'));
+  } finally {
+    bitmap?.close();
+    if (url) doc.defaultView.URL.revokeObjectURL(url);
+    if (canvas) canvas.width = canvas.height = 0;
+  }
+}

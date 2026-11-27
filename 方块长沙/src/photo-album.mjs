@@ -1,3 +1,5 @@
+import {normalizePhotoFilter} from './photo-filters.mjs';
+
 // Identity, capacity and insertion share one transaction, including other tabs.
 // A saved original is immutable; retrying the same id never replaces its image.
 export function storeAlbumPhoto(db, photo, {limit=100}={}) {
@@ -17,4 +19,34 @@ export function storeAlbumPhoto(db, photo, {limit=100}={}) {
       };
     };
   });
+}
+
+export const ALBUM_TIMES = Object.freeze({day:'白天',sunset:'黄昏',night:'夜色'});
+export const ALBUM_WEATHERS = Object.freeze({clear:'晴',mist:'薄雾',rain:'烟雨'});
+
+export function isVisibleLandmark(subject) {
+  return typeof subject?.name === 'string' && Boolean(subject.name.trim()) &&
+    Number.isFinite(subject.visibleSamples) && subject.visibleSamples > 0 &&
+    (Boolean(subject.poiId) || (Array.isArray(subject.poiIds) && subject.poiIds.some(Boolean)));
+}
+
+export function getAlbumFacets(photo) {
+  const people = Array.isArray(photo.visiblePeople) ? photo.visiblePeople : [];
+  const visiblePeople = people.filter(person=>person?.id && Number.isFinite(person.visibleSamples) && person.visibleSamples >= 2);
+  return {
+    landmark: Array.isArray(photo.visibleSubjects) && photo.visibleSubjects.some(isVisibleLandmark),
+    group: visiblePeople.some(person=>person.id==='player') && visiblePeople.some(person=>person.id!=='player'),
+    time: Object.hasOwn(ALBUM_TIMES, photo.time) ? photo.time : 'day',
+    weather: Object.hasOwn(ALBUM_WEATHERS, photo.weather) ? photo.weather : 'clear',
+    filter: normalizePhotoFilter(photo.filter),
+  };
+}
+
+export function filterAlbumPhotos(items, {type='all',time='all',weather='all',filter='all'} = {}) {
+  return items.filter(photo=>{
+    const facets = getAlbumFacets(photo);
+    const typeMatches = type === 'all' || (type === 'landmark' && facets.landmark) || (type === 'group' && facets.group);
+    return typeMatches && (time === 'all' || time === facets.time) &&
+      (weather === 'all' || weather === facets.weather) && (filter === 'all' || filter === facets.filter);
+  }).sort((a,b)=>String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
 }

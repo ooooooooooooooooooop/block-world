@@ -1,0 +1,136 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {createPlaySession} from '../src/play-session.mjs';
+import {PHOTO_FILTERS,normalizePhotoFilter} from '../src/photo-filters.mjs';
+import {ALBUM_TIMES,ALBUM_WEATHERS,getAlbumFacets,filterAlbumPhotos} from '../src/photo-album.mjs';
+
+const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
+const app=read('../src/app.mjs').replace(/^import .*\r?\n/gm,'').replace(/boot\(\);\s*$/,'');
+const html=read('../index.html');
+const png=new Blob(['original'],{type:'image/png'});
+const original={id:'legacy',place:'长沙漫游',blob:png,createdAt:'2026-06-01',width:2,height:2};
+const recent={...original,id:'recent',createdAt:'2026-06-02',weather:'rain'};
+
+function fixture(){
+  const items=new Map(),created=[],revoked=[],requests=[],exports=[],downloads=[],calls=[];
+  const node=()=>({hidden:true,style:{},value:'all',children:[],options:[],
+    append(child){this.children.push(child);},replaceChildren(...children){this.children=children;},
+    add(option){this.options.push(option);if(this.options.length===1&&this.value!=='all')this.value=option.value;},
+    setAttribute(){},removeAttribute(name){delete this[name];},
+    querySelector(selector){return this[selector]??=node();},
+  });
+  for(const [,id] of html.matchAll(/\bid="([^"]+)"/g))items.set(id,node());
+  const get=id=>{assert.ok(items.has(id),id);return items.get(id);};
+  const session=createPlaySession();session.start();
+  const document={createElement:node,getElementById:get};
+  const URL={
+    createObjectURL(blob){assert.ok(blob instanceof Blob);const url='blob:'+created.length;created.push(url);return url;},
+    revokeObjectURL(url){assert.ok(created.includes(url));assert.ok(!revoked.includes(url));revoked.push(url);},
+  };
+  const api=runInNewContext(app+`
+    dbAction=(mode,fn)=>new Promise((resolve,reject)=>requests.push({resolve,reject,query:fn({getAll:()=>null,get:id=>id})}));
+    download=(blob,name)=>downloads.push({blob,name});
+    world={stopMovement(){calls.push('stop');}};
+    input={clear(){calls.push('clear');}};
+    bindPhotoControls();
+    ({openAlbum,openPhotoById,openAlbumPhoto,closePanels,showPanel,exportCustomPostcard,suspendPhotoPage,resumePhotoPage,syncPhotoFilter,
+      preview(photo){previewMeta=photo;previewBlob=photo.blob;showPreviewImage();showPanel('photo-preview');}});
+  `,{document,performance,createPlaySession:()=>session,createDialoguePicker:()=>null,createArrivalBannerTracker:()=>({update(){}}),
+    PHOTO_FILTERS,normalizePhotoFilter,ALBUM_TIMES,ALBUM_WEATHERS,getAlbumFacets,filterAlbumPhotos,URL,
+    pickAlbumCaption:()=>null,setTimeout:()=>null,clearTimeout(){},
+    Option:class{constructor(label,value){Object.assign(this,{label,value});}},
+    requests,exports,downloads,calls,renderCustomPostcard:photo=>new Promise((resolve,reject)=>exports.push({photo,resolve,reject})),
+    postcardFilename:photo=>photo.id+'.png'});
+  return {api,session,get,created,revoked,requests,exports,downloads,calls};
+}
+
+test('摄影预览滤镜只作用于活动构图，聚焦筛选控件时屏蔽游戏快捷键',()=>{
+  const f=fixture();f.session.enterPhoto();f.get('photo-panel').hidden=false;
+  f.get('photo-filter').value='night-neon';f.api.syncPhotoFilter();
+  assert.match(f.get('world').style.filter,/brightness/);
+  assert.equal(f.get('photo-vignette').hidden,false);
+  f.api.showPanel('settings-panel');
+  assert.equal(f.get('world').style.filter,'');
+  assert.equal(f.get('photo-vignette').hidden,true);
+  f.api.closePanels();
+  assert.match(f.get('world').style.filter,/brightness/);
+  for(const id of ['photo-filter','album-filter-type','album-filter-time','album-filter-weather','album-filter-filter']){
+    const control=f.get(id);
+    control.onfocus();
+    assert.deepEqual(f.calls.slice(-2),['clear','stop']);
+    let stopped=0;
+    for(const code of ['KeyF','Escape'])control.onkeydown({code,stopPropagation(){stopped++;}});
+    assert.equal(stopped,1);
+  }
+});
+
+test('列表筛选、切图、页面挂起和恢复后卡片及大图 URL 逐一释放',async()=>{
+  const f=fixture();
+  const listing=f.api.openAlbum();f.requests.shift().resolve([original,recent]);await listing;
+  assert.equal(f.get('album-filter-count').textContent,'显示 2 张，共 2 张');
+  assert.match(f.get('album-grid').children[1].innerHTML,/原色（默认）/);
+  const weather=f.get('album-filter-weather');
+  weather.value='rain';weather.onchange();
+  assert.equal(f.get('album-filter-count').textContent,'显示 1 张，共 2 张');
+  assert.equal(f.created.length-f.revoked.length,1);
+  weather.value='mist';weather.onchange();
+  assert.match(f.get('album-grid').children[0].textContent,/没有符合/);
+  assert.equal(f.created.length,f.revoked.length);
+  f.get('album-reset-filters').onclick();
+  f.api.suspendPhotoPage();assert.equal(f.created.length,f.revoked.length);
+  f.api.resumePhotoPage();f.requests.shift().resolve([original,recent]);await Promise.resolve();
+  assert.equal(f.created.length-f.revoked.length,2);
+  f.get('album-grid').children[1]['.album-open'].onclick();
+  assert.equal(f.created.length-f.revoked.length,1);
+  f.api.suspendPhotoPage();assert.equal(f.created.length,f.revoked.length);
+  f.api.resumePhotoPage();assert.equal(f.created.length-f.revoked.length,1);
+  f.get('album-photo-download').onclick();
+  assert.equal(f.downloads[0].blob,png);
+  f.api.closePanels();
+  assert.equal(f.created.length,f.revoked.length);
+});
+
+test('陈旧读取不能覆盖当前面板，导出仅允许一个在途并丢弃切图后的结果',async()=>{
+  const f=fixture();
+  const oldList=f.api.openAlbum(),newList=f.api.openAlbum();
+  const oldRequest=f.requests.shift(),newRequest=f.requests.shift();
+  newRequest.resolve([recent]);await newList;
+  oldRequest.resolve([original,recent]);await oldList;
+  assert.equal(f.get('album-filter-count').textContent,'显示 1 张，共 1 张');
+
+  const oldPhoto=f.api.openPhotoById('legacy'),newPhoto=f.api.openPhotoById('recent');
+  const oldLookup=f.requests.shift(),newLookup=f.requests.shift();
+  newLookup.resolve(recent);await newPhoto;
+  oldLookup.resolve(original);await oldPhoto;
+  assert.equal(f.session.panel,'album-viewer');
+  const late=f.api.exportCustomPostcard('album-viewer');
+  await f.api.exportCustomPostcard('album-viewer');
+  assert.equal(f.exports.length,1);
+  assert.equal(f.exports[0].photo,recent);
+  f.api.openAlbumPhoto(original);
+  f.exports.shift().resolve(png);await late;
+  assert.deepEqual(f.downloads,[]);
+
+  const failed=f.api.exportCustomPostcard('album-viewer');
+  f.exports.shift().reject(new Error('encoding'));await failed;
+  assert.match(f.get('toast').textContent,/encoding/);
+  const current=f.api.exportCustomPostcard('album-viewer');
+  f.exports.shift().resolve(png);await current;
+  assert.equal(f.downloads.length,1);
+  assert.equal(f.downloads[0].blob,png);
+  assert.equal(f.downloads[0].name,'legacy.png');
+  f.api.closePanels();assert.equal(f.created.length,f.revoked.length);
+});
+
+test('预览导出等候时关面板，撤销预览 URL 并拦住迟到下载',async()=>{
+  const f=fixture();
+  f.api.preview(original);
+  const pending=f.get('export-preview-postcard').onclick();
+  assert.equal(f.exports[0].photo.blob,png);
+  f.api.closePanels();
+  f.exports.shift().resolve(png);await pending;
+  assert.deepEqual(f.downloads,[]);
+  assert.equal(f.created.length,f.revoked.length);
+});
