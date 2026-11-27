@@ -106,7 +106,9 @@ export function environmentColliders(object,{baseElevation=0}={}){
 }
 export function createEnvironmentKit({materialFor,profiles=ENVIRONMENT_PROFILES,variants=ENVIRONMENT_VARIANTS,furnitureVariants=FURNITURE_VARIANTS}={}){
  const materials=new Map(),labels=new Map(),unit=new THREE.BoxGeometry(1,1,1);let disposed=false,time='day';
- const material=role=>{if(!materials.has(role)){const m=materialFor(role);m.userData.worldShared=true;if(m.map)useInstancedSurfaceUV(m,m.map.userData.repeatMetres);if(role==='light')m.emissiveIntensity=time==='night'?2:.15;materials.set(role,m);}return materials.get(role);};
+ let clockGlow=null;
+ const lampIntensity=()=>clockGlow===null?(time==='night'?2:.15):THREE.MathUtils.lerp(.15,2,clockGlow);
+ const material=role=>{if(!materials.has(role)){const m=materialFor(role);m.userData.worldShared=true;if(m.map)useInstancedSurfaceUV(m,m.map.userData.repeatMetres);if(role==='light')m.emissiveIntensity=lampIntensity();materials.set(role,m);}return materials.get(role);};
  function build(entry,records,{heightAt=null,castShadow=true}={}){
   if(disposed)throw new Error('Environment kit disposed');const root=new THREE.Group();root.name='shared-environment';const batches=new Map(),objects=[];
   for(const row of records){
@@ -132,5 +134,7 @@ export function createEnvironmentKit({materialFor,profiles=ENVIRONMENT_PROFILES,
   }
   entry.group.add(root);return {root,objects,batches:evidence};
  }
- return {build,setTime(mode){time=mode;if(materials.has('light'))materials.get('light').emissiveIntensity=mode==='night'?2:.15;},evidence:()=>({version:ENVIRONMENT_VERSION,materials:materials.size,labelTextures:labels.size,disposed,roles:[...materials].map(([role,m])=>({role,metreUv:!!m.map,emissiveIntensity:m.emissiveIntensity,worldShared:m.userData.worldShared}))}),dispose(){for(const m of materials.values())m.dispose();for(const v of labels.values()){v.material.dispose();v.texture.dispose();}materials.clear();labels.clear();unit.dispose();disposed=true;}};
+ function updateLamp(){if(materials.has('light'))materials.get('light').emissiveIntensity=lampIntensity();}
+ return {build,setTime(mode){time=mode;clockGlow=null;updateLamp();},
+  setLightingSample(sample){time=sample.time;clockGlow=sample.glow.lamp;updateLamp();},evidence:()=>({version:ENVIRONMENT_VERSION,materials:materials.size,labelTextures:labels.size,disposed,roles:[...materials].map(([role,m])=>({role,metreUv:!!m.map,emissiveIntensity:m.emissiveIntensity,worldShared:m.userData.worldShared}))}),dispose(){for(const m of materials.values())m.dispose();for(const v of labels.values()){v.material.dispose();v.texture.dispose();}materials.clear();labels.clear();unit.dispose();disposed=true;}};
 }

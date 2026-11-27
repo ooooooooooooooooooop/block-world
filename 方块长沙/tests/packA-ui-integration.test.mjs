@@ -416,8 +416,9 @@ test('weather selectors dispatch together and photo mode restores the previous w
   const select=html.match(new RegExp(`<select id="${id}">([^]*?)</select>`));
   assert.deepEqual([...select[1].matchAll(/value="([^"]+)"/g)].map(match=>match[1]),['clear','mist','rain']);
  }
- assert.match(app,/if\(!session\.photography\)previousWeather=currentWeather/);
- assert.match(app,/setWeather\(previousWeather\)/);
+ assert.match(app,/world\.setPhotoMode\(true,\{view,companionId/);
+ assert.match(app,/world\.getClockState\(\{roaming:true\}\)/);
+ assert.match(app,/world\.setPhotoMode\(false\)[^]*?syncWeatherControls\(world\.getClockState\(\)\.weather\)/);
  assert.match(app,/select\.onchange=e=>setWeather\(e\.target\.value\)/);
  assert.match(app,/select\.onfocus=\(\)=>\{input\.clear\(\);world\.stopMovement\(\);\}/);
  assert.match(app,/if\(e\.code!=='Escape'\)e\.stopPropagation\(\)/);

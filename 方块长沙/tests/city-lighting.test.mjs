@@ -1,3 +1,5 @@
+import {createCityMaterialLibrary} from '../src/city-materials.mjs';
+import {createCityWater} from '../src/city-water.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -202,4 +204,51 @@ test('共用天空着色、浮云色板同步与 createCityLighting 幂等单次
   assert.equal(envMatDisposed, 1);
   assert.equal(genDisposeCount, 1);
   assert.deepEqual(createdTargets.map((rt) => rt.disposed), [1, 1, 1]);
+});
+
+test('continuous playback holds PMREM generation, material versions and program keys constant',t=>{
+  let generations=0;
+  t.mock.method(THREE.PMREMGenerator.prototype,'fromScene',()=>{
+    generations++;
+    const texture=new THREE.Texture();
+    texture.mapping=THREE.CubeUVReflectionMapping;
+    return {texture,dispose(){}};
+  });
+  t.mock.method(THREE.PMREMGenerator.prototype,'dispose',()=>{});
+  const scene=new THREE.Scene(),sun=new THREE.DirectionalLight(),materials=createCityMaterialLibrary();
+  scene.background=new THREE.Color();
+  scene.fog=new THREE.Fog(0,10,100);
+  const lighting=createCityLighting(scene,sun,{renderer:{},materials});
+  assert.equal(generations,1);
+  const managed=materials.create(0xffffff,{roughness:.5});
+  let compileCount=0;
+  managed.onBeforeCompile=shader=>{compileCount++;shader.uniforms.authored={value:1};};
+  managed.customProgramCacheKey=()=> 'authored';
+  const water=createCityWater({material:new THREE.MeshLambertMaterial()});
+  water.setLightingSample(lighting.setTimeOfDay(8));
+  assert.equal(generations,3);
+  const contracts=[managed,water.material].map(m=>[m.version,m.customProgramCacheKey()]);
+  const shader={uniforms:{},fragmentShader:'#include <envmap_physical_pars_fragment>'};
+  managed.onBeforeCompile(shader);
+  assert.equal(shader.uniforms.authored.value,1);
+  assert.ok(shader.fragmentShader.includes('mix(textureCubeUV(cityEnvironmentA'));
+  assert.ok(shader.fragmentShader.includes('worldNormal'));
+  assert.ok(shader.fragmentShader.includes('reflectVec'));
+  const initialMap=managed.envMap;
+  const initiallyBound=shader.uniforms.cityEnvironmentA.value;
+  for(let minute=0;minute<=1441;minute++){
+    water.setLightingSample(lighting.setTimeOfDay((minute+720)/60,minute%2?'rain':'mist'));
+    assert.deepEqual([managed,water.material].map(m=>[m.version,m.customProgramCacheKey()]),contracts);
+    assert.equal(managed.envMap,initialMap);
+  }
+  assert.equal(generations,3);
+  assert.equal(compileCount,1);
+  lighting.setTimeOfDay(21);
+  assert.notEqual(shader.uniforms.cityEnvironmentA.value,initiallyBound);
+  const late=materials.create(0xffffff,{roughness:.5});
+  assert.equal(late.envMap,initialMap);
+  assert.match(late.customProgramCacheKey(),/city-dual-pmrem/);
+  lighting.setTime('day');
+  assert.equal(managed.customProgramCacheKey(),'authored');
+  water.dispose();lighting.dispose();materials.dispose();
 });

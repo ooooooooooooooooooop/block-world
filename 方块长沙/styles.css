@@ -244,3 +244,6 @@ body.photo-mode #guide-player{display:none}
 .map-navigation-legend .passport-visited { background: #425f3e; color: #fff; }
 .map-navigation-legend .passport-selected { outline: 1.5px solid #a64428; outline-offset: 2px; }
 .map-navigation-legend .passport-trail { width: 18px; height: 0; border: 0; border-top: 2px dotted #526e65; border-radius: 0; }
+
+.settings-panel .time-flow-setting { justify-content: flex-start; gap: .5rem; }
+#time-hour-value { font-variant-numeric: tabular-nums; }

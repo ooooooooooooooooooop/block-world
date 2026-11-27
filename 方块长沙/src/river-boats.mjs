@@ -6,6 +6,7 @@ import {inPolygon} from './wuyi-site.mjs';
 const presets = {low:[4,650], medium:[8,1050], high:[12,1500]};
 const motion = {clear:[.10,Math.PI/180], rain:[.20,Math.PI/90]};
 const decorative = {decorativeVisual:true,estimated:true};
+const glowThreshold = .02;
 
 // Each entry is [batch, x, y, z, width, height, length, color]. Local +Z is forward.
 function model(large) {
@@ -35,6 +36,7 @@ export const RIVER_BOAT_MAX_MOTION=motion.rain;
 
 export function createRiverBoatSystem({worldRoot,routePlan,quality='medium',enabled=true}) {
   let time='day', weather='clear', seconds=0, visible=0, disposed=false;
+  let continuous=false, glow=0;
   let preset=presets[quality]??presets.medium;
   const batches=[], boats=[];
   let root, geometry;
@@ -51,6 +53,8 @@ export function createRiverBoatSystem({worldRoot,routePlan,quality='medium',enab
       mesh.name=['hulls','cabins','deck lights','navigation lights'][i];
       mesh.count=0;
       mesh.visible=false;
+      // Keep the instanced color shader variant available even before dusk.
+      if(i>=2)mesh.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count*3),3).setUsage(THREE.DynamicDrawUsage);
       mesh.castShadow=mesh.receiveShadow=mesh.frustumCulled=false;
       mesh.raycast=()=>{};
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -84,6 +88,7 @@ export function createRiverBoatSystem({worldRoot,routePlan,quality='medium',enab
     }
     candidates.sort((a,b)=>a.distance-b.distance);
     visible=Math.min(cap,candidates.length);
+    const lightsActive=continuous?glow>glowThreshold:time!=='day';
     for(const mesh of batches)mesh.count=0;
     for(const {boat,pose,water} of candidates.slice(0,visible)){
       const wave=seconds*1.25+boat.phase;
@@ -91,13 +96,13 @@ export function createRiverBoatSystem({worldRoot,routePlan,quality='medium',enab
       carrier.rotation.set(0,pose.yaw,roll*Math.cos(wave),'YXZ');
       carrier.updateMatrix();
       for(const [batch,x,y,z,w,h,l,color] of boat.parts){
-        if(batch>=2&&time==='day')continue;
+        if(batch>=2&&!lightsActive)continue;
         const mesh=batches[batch], index=mesh.count++;
         item.position.set(x,y,z);
         item.scale.set(w,h,l);
         item.updateMatrix();
         mesh.setMatrixAt(index,matrix.multiplyMatrices(carrier.matrix,item.matrix));
-        mesh.setColorAt(index,tint.setHex(color).multiplyScalar(batch>=2&&time==='sunset'?.65:1));
+        mesh.setColorAt(index,tint.setHex(color).multiplyScalar(batch>=2&&!continuous&&time==='sunset'?.65:1));
       }
     }
     for(const mesh of batches){
@@ -110,7 +115,18 @@ export function createRiverBoatSystem({worldRoot,routePlan,quality='medium',enab
     update(dt){if(enabled&&!disposed&&Number.isFinite(dt)&&dt>0)seconds+=dt;},
     sync,
     setQuality(mode){if(Object.hasOwn(presets,mode))preset=presets[mode];},
-    setTime(mode){if(['day','sunset','night'].includes(mode))time=mode;if(time==='day')clearLights();},
+    setTime(mode){
+      if(!['day','sunset','night'].includes(mode))return;
+      continuous=false;time=mode;
+      for(const mesh of batches.slice(2))mesh.material.color.setScalar(1);
+      if(time==='day')clearLights();
+    },
+    setLightingSample(sample){
+      continuous=true;time=sample.time;
+      glow=sample.glow.boat;
+      for(let i=2;i<batches.length;i++)batches[i].material.color.setScalar(glow);
+      if(glow<=glowThreshold)clearLights();
+    },
     setWeather(mode){weather=mode;},
     evidence(){return {enabled,estimated:true,visible,seconds,capacity:preset[0],range:preset[1],
       routes:routePlan.routes.map(({id,length,piers})=>({id,length,piers,estimated:true})),

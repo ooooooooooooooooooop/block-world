@@ -166,6 +166,11 @@ export async function createSourceModelKit({catalogUrl = '/assets/models/landmar
       if (!['day', 'sunset', 'night'].includes(mode)) return;
       strengths.value.set(...SCULPTURE_LIGHTING[mode]);
     },
+    setLightingSample(sample) {
+      const {a,b,weight}=sample.pmrem;
+      const x=SCULPTURE_LIGHTING[a],y=SCULPTURE_LIGHTING[b];
+      strengths.value.set(THREE.MathUtils.lerp(x[0],y[0],weight),THREE.MathUtils.lerp(x[1],y[1],weight));
+    },
     destinationPoints(objectId) {
       return sites.filter(s=>s.objectId===objectId).flatMap(s=>[{x:s.x,z:s.z},...(s.approaches??[]).flatMap(a=>a.points.map(p=>sourceModelPoint(s,p[0],p[1])))]);
     },

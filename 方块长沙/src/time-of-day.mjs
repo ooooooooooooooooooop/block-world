@@ -1,0 +1,87 @@
+import * as THREE from 'three';
+
+export const PRESET_HOURS = Object.freeze({ day: 12, sunset: 17.5, night: 21 });
+export const DAY_LENGTH_SECONDS = 1440;
+
+export const wrapHour = hour => ((hour % 24) + 24) % 24;
+export const advanceHour = (hour, dt) => wrapHour(hour + 24 * dt / DAY_LENGTH_SECONDS);
+const smooth = t => t * t * (3 - 2 * t);
+
+export function presetClock(time) {
+  return { kind: 'preset', hour: Object.hasOwn(PRESET_HOURS,time) ? PRESET_HOURS[time] : PRESET_HOURS.day, playing: false };
+}
+
+export function readClock(save) {
+  const clock = save?.clockV1;
+  if (clock?.kind === 'clock' && Number.isFinite(clock.hour)) {
+    return { kind: 'clock', hour: wrapHour(clock.hour), playing: clock.playing === true };
+  }
+  return presetClock(save?.time);
+}
+
+export function formatClockHour(hour) {
+  const minutes = Math.min(1439, Math.floor(wrapHour(hour) * 60 + 1e-9));
+  const pad = value => String(value).padStart(2, '0');
+  return pad(Math.floor(minutes / 60)) + ':' + pad(minutes % 60);
+}
+
+// Authored sky and celestial path. During each zero-intensity interval the
+// directional light travels from the setting body to the next rising body.
+const points = [
+  // hour, phase, PMREM palette, azimuth, elevation, key scale, window glow
+  [4.5, '夜晚', 'night', 278, 8, .55, 1],
+  [5, '黎明', 'night', 285, 0, 0, .92],
+  [5.5, '黎明', 'sunset', 102, 0, 0, .55],
+  [8, '早晨', 'day', 113, 32, .86, 0],
+  [12, '正午', 'day', 175, 70, 1, 0],
+  [17.5, '黄昏', 'sunset', 255, 18, 1, .35],
+  [18.5, '蓝调时分', 'sunset', 268, 0, 0, .72],
+  [19, '蓝调时分', 'night', 420, 0, 0, .9],
+  [21, '夜晚', 'night', 440, 31, 1, 1],
+  [24, '夜晚', 'night', 528, 53, 1, 1],
+  [28.5, '夜晚', 'night', 638, 8, .55, 1],
+];
+
+const blend = THREE.MathUtils.lerp;
+const color = (a, b, weight) => new THREE.Color(a).lerp(new THREE.Color(b), weight);
+
+export function sampleTimeOfDay(value, weather, resolveLighting) {
+  const hour = wrapHour(value);
+  const ringHour = hour < points[0][0] ? hour + 24 : hour;
+  const end = points.findIndex(point => point[0] > ringHour);
+  const [from, phase, a, azA, elA, keyA, glowA] = points[end - 1];
+  const [to, , b, azB, elB, keyB, glowB] = points[end];
+  const s = smooth((ringHour - from) / (to - from));
+  const x = resolveLighting(a, weather), y = resolveLighting(b, weather);
+  const palette = {};
+  for (const name of ['top', 'horizon', 'bottom', 'skyLight', 'groundLight', 'keyColor', 'haloColor']) {
+    palette[name] = color(x[name], y[name], s);
+  }
+  for (const name of ['hemi', 'fill', 'sunsetBand', 'discRadiusDeg', 'nightWeight']) {
+    palette[name] = blend(x[name], y[name], s);
+  }
+  const keyScale = blend(keyA, keyB, s);
+  palette.key = blend(x.key, y.key, s) * keyScale;
+  palette.haloStrength = blend(x.haloStrength, y.haloStrength, s) * keyScale;
+  palette.sunsetBand *= keyScale;
+  palette.azimuthDeg = wrapHour(blend(azA, azB, s) / 15) * 15;
+  palette.elevationDeg = blend(elA, elB, s);
+  palette.cloud = {
+    color: color(x.cloud.color, y.cloud.color, s),
+    emissive: color(x.cloud.emissive, y.cloud.emissive, s),
+    emissiveIntensity: blend(x.cloud.emissiveIntensity, y.cloud.emissiveIntensity, s),
+    opacity: blend(x.cloud.opacity, y.cloud.opacity, s),
+  };
+  const facade = blend(glowA, glowB, s);
+  const lamp = smooth(facade);
+  const time = hour >= 19 || hour < 5.5 ? 'night' : hour >= 17 || hour < 7 ? 'sunset' : 'day';
+  return {
+    hour, phase, time, weather, palette, keyScale, pmrem: { a, b, weight: s },
+    glow: { facade, landmark: facade, lamp, boat: facade, traffic: lamp, npc: facade },
+  };
+}
+
+export function blendPreset(values, sample) {
+  const { a, b, weight } = sample.pmrem;
+  return blend(values[a], values[b], weight);
+}

@@ -9,6 +9,7 @@ import {makeBlockPerson} from '../src/character.mjs';
 import {createPeopleBatch} from '../src/people-batch.mjs';
 import {createPixelPalette} from '../src/pixel-surfaces.mjs';
 import {createCitizenState,citizenActivity,citizenBehavior,holdCitizenActivity,releaseCitizenActivity} from '../src/citizen-state.mjs';
+import {presetClock,readClock,PRESET_HOURS,wrapHour,advanceHour} from '../src/time-of-day.mjs';
 import {rainShelter} from '../src/city-weather.mjs';
 import {createWalkSurfaceIndex,walkSurface,walkSurfaceAt} from '../src/walk-spaces.mjs';
 import {applyPhotoFilter,normalizePhotoFilter} from '../src/photo-filters.mjs';
@@ -71,8 +72,10 @@ test('actual capture routine freezes weather and restores the live canvas before
   const placeBindings={observationAt:()=>null},resize=()=>renderer.setSize(200,100),render=()=>{};
   let weather='rain',photoMode=true,shadowDirty=false,lastCaptureEvidence=null,captureSequence=0,lastEncodedCapture=0;
   const captureEvidenceByBlob=new WeakMap(),{applyPhotoFilter,normalizePhotoFilter}=st;
+  let hour=23.99;
+  const getClockState=()=>({kind:'clock',hour,phase:'夜晚'});
   ${captureSource}
-  return {capture,last:getLastCapture,clear:()=>{weather='clear';photoMode=false;}};
+  return {capture,last:getLastCapture,clear:()=>{weather='clear';photoMode=false;hour=.01;}};
  `);
  const encoders=[];
  const sizes=[];
@@ -91,6 +94,7 @@ test('actual capture routine freezes weather and restores the live canvas before
  encoders[0](new Blob(['png'],{type:'image/png'}));await pending;
  assert.equal(instance.last().weather,'rain');
  assert.equal(instance.last().time,'day');
+ assert.deepEqual(instance.last().timeOfDay,{hour:23.99,phase:'夜晚'});
  assert.equal(instance.last().filter,'none');
  assert.equal(sizes.length,2);
 
@@ -105,6 +109,8 @@ test('actual capture routine freezes weather and restores the live canvas before
  encoders[1](oldPng);await older;
  assert.equal(racing.last().weather,'clear');
  assert.equal(racing.last(png).filter,'none');
+ assert.equal(racing.last(png).timeOfDay.hour,.01);
+ assert.equal(racing.last(oldPng).timeOfDay.hour,23.99);
  assert.equal(racing.last(oldPng).weather,'rain');
  assert.equal(racing.last(oldPng).filter,'night-neon');
  racing.last(oldPng).filter='none';
@@ -118,7 +124,7 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
  const section=(start,end)=>source.slice(source.indexOf(start),source.indexOf(end,source.indexOf(start)));
  const factory=new Function('st',`
   const {THREE,makeBlockPerson,createPeopleBatch,createPixelPalette,createCitizenState,citizenActivity,citizenBehavior,
-   holdCitizenActivity,releaseCitizenActivity,rainShelter,applyPhotoFilter,normalizePhotoFilter}=st;
+   holdCitizenActivity,releaseCitizenActivity,rainShelter,applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,PRESET_HOURS,wrapHour,advanceHour}=st;
   const worldRoot=new THREE.Group(),surfaces=createPixelPalette(),entries=new Map(),renders=[];
   const playerMade=makeBlockPerson(false,undefined,0,{surfaces}),player={x:1,y:0,z:1,groundY:0,yaw:0,pitch:0};
   worldRoot.add(playerMade.root);
@@ -135,19 +141,22 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
   const npcGlowThreshold=.02,keyAt=(x,z)=>Math.floor(x/10),findEntry=()=>true;
   const authoredSurface=()=>{shelterReads++;return support;};
   const citizenScenery=()=>{sceneryReads++;return {region:'park',target:null};};
-  const service={setTime(){},setWeather(){},syncFrame(){}};
+  let clock=presetClock('day'),clockSample=null,photoClock=null;
+  const service={setTime(){},setWeather(){},syncFrame(){},setLightingSample(){},
+   setTimeOfDay(hour,weather){return {hour,weather,time:'night',phase:'夜晚',glow:{facade:1,npc:1}};}};
+  const observations=[];
   const traffic=service,archLighting=null,riverBoats=service,heritageKit=service,sourceModelKit=service,
    lighting=service,cityWater=service,cityClouds=service,streetscapeKit=service,wuyiKit=service,environmentKit=service,
    streetLighting=service,cityBuildingKit=null,cityWeather=service;
   const isWeatherMode=mode=>['rain','clear','mist'].includes(mode);
-  const syncWeatherFog=()=>{},syncWeatherShelter=()=>{},notifyState=()=>{},resize=()=>{},updateCamera=()=>{};
+  const syncWeatherFog=()=>{},syncWeatherShelter=()=>{},notifyState=()=>observations.push(getClockState()),resize=()=>{},updateCamera=()=>{};
   const portraitFraming=value=>(framing=value),interactionReachability=()=>({allowed:true});
   const scene={},routeLine=null,camera={fov:65,updateProjectionMatrix(){}};
   const inspect=()=>({
    umbrella:person.root.getObjectByName('umbrella').visible,glow:person.root.getObjectByName('hand-glow').visible,
    parts:peopleBatch.evidence().count,expected:npc.root.visible?npc.parts.filter(p=>p.userData.renderEnabled!==false).length:0,
   });
-  const renderer={setSize(){},render(){renders.push(inspect());}};
+  const renderer={compile(){},setSize(){},render(){renders.push(inspect());}};
   const canvas={ownerDocument:{createElement:()=>({
    getContext:()=>({drawImage(){}}),toBlob:cb=>cb(new Blob(['png'],{type:'image/png'})),
   })}};
@@ -158,14 +167,14 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
   ${section('  let peopleDirty','  const playerMade')}
   ${section('  function npcEnvironment','  function updateNpcs')}
   ${section('  function setWeather','  function setQuality')}
-  ${section('  function setTime','  function setPhotoView')}
+  ${section('  function getClockState','  function setPhotoView')}
   ${section('  function getLastCapture','  async function restore')}
-  return {npc,setWeather,setTime,setPhotoMode,capture,renders,inspect,framing:()=>framing,
+  return {npc,setWeather,setTime,setTimeFlow,setTimeOfDay,setPhotoMode,getClockState,capture,renders,observations,inspect,framing:()=>framing,
    refresh:(floor)=>npcEnvironment(npc,floor),reads:()=>[shelterReads,sceneryReads],revise:()=>spatialRevision++,
    support:floor=>{support=floor;}};
  `);
  const world=factory({THREE,makeBlockPerson,createPeopleBatch,createPixelPalette,createCitizenState,citizenActivity,citizenBehavior,
-  holdCitizenActivity,releaseCitizenActivity,rainShelter,applyPhotoFilter,normalizePhotoFilter});
+  holdCitizenActivity,releaseCitizenActivity,rainShelter,applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,PRESET_HOURS,wrapHour,advanceHour});
  const {npc}=world,activity=structuredClone(npc.citizen.activity),phase=npc.citizen.phase;
  world.setWeather('rain');world.setTime('night');
  await world.capture();
@@ -205,4 +214,16 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
  npc.root.position.x=10;world.refresh();assert.deepEqual(world.reads(),[6,4]);
  world.setWeather('clear');world.setWeather('rain');assert.deepEqual(world.reads(),[7,4]);
  await world.capture();assert.equal(world.renders.at(-2).umbrella,false);
+
+ world.setTimeOfDay(23.99);world.setTimeFlow(true);
+ const roaming=world.getClockState();
+ world.setPhotoMode(true);
+ assert.deepEqual(world.getClockState(),roaming);
+ world.setTime('sunset');world.setWeather('mist');
+ world.setPhotoMode(true,{hideNpcs:true});
+ assert.deepEqual(world.getClockState({roaming:true}),roaming);
+ const observations=world.observations.length;
+ world.setPhotoMode(false);
+ assert.deepEqual(world.observations.slice(observations),[roaming]);
+ assert.deepEqual(world.getClockState(),roaming);
 });

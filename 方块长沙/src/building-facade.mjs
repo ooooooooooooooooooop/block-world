@@ -763,6 +763,7 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
     refreshReferences(refs){palette.recomputeReferences(refs);},
     setAtlasRows(rows){if(!Number.isFinite(rows)||rows<=0)throw new RangeError('Facade atlas rows must be positive');cityAtlasRows.value=rows;},
     setNightGlow,
+    setLightingSample:sample=>setNightGlow(sample.glow.facade),
     setTime,
     dispose(){material.dispose();palette.dispose();}
   };

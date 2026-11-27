@@ -1,3 +1,4 @@
+import { blendPreset } from './time-of-day.mjs';
 import * as THREE from 'three';
 import {regionShape,regionContains} from './surface-openings.mjs';
 import {boxSurfaceUV} from './pixel-surfaces.mjs';
@@ -37,17 +38,24 @@ const ACADEMY_LIGHTING = new Map([
 export function createHeritageKit({surfaces=null,createMaterial=createCityMaterial,profile:overrides={},signs=true}={}){
  const profile={...HERITAGE_COMPONENT_PROFILE,...overrides},pool=new Map(),textures=[];
  if(!(profile.roofThickness>0&&profile.columnScale>0&&profile.beamDepth>0&&Number.isInteger(profile.roofSegments)&&profile.roofSegments>0&&Number.isInteger(profile.bracketSteps)&&profile.bracketSteps>0))throw new RangeError('Invalid heritage component profile');
- let timeMode='day';
+ let timeMode='day',lightingSample=null;
  function setTime(mode){
   if(!['day','sunset','night'].includes(mode))return;
-  timeMode=mode;
+  timeMode=mode;lightingSample=null;
   for(const m of pool.values())if(m.userData.heritageLighting)m.emissiveIntensity=m.userData.heritageLighting[mode];
+ }
+ function setLightingSample(sample){
+  lightingSample=sample;timeMode=sample.time;
+  for(const m of pool.values()){
+   const light=m.userData.heritageLighting;
+   if(light)m.emissiveIntensity=blendPreset(light,sample);
+  }
  }
  function material(site,role,lightingRole=null){
   const light=lightingRole===null?null:LIGHTING[lightingRole];
   const key=JSON.stringify([site.id,role,lightingRole]);if(pool.has(key))return pool.get(key);
   const colours={roof:site.shape==='open-double-pyramid'?0x498b72:0x63716f,wood:0xa14c3c,soffit:0xb9c6bc,stone:0xe5dfcd,masonry:0xe5dfcd,floor:0xffffff,wall:0xc6b398,dark:0x392f29,window:0x51443a,gold:0xc8a14f,lattice:0xb8c2b9,...site.appearance?.palette},texture={roof:'roof-tile',ochreRoof:'roof-tile',rodRoof:'roof-rod',stone:'stone',shaft:'stone',masonry:'revetment',floor:'paving',wood:'wood',soffit:'soffit',brick:'brick',grass:'grass',sand:'sand'}[role];
-  const m=role==='section-cap'?new THREE.MeshBasicMaterial({visible:false}):createMaterial(colours[role],{...(texture&&surfaces?{map:surfaces.texture(texture)}:{}),...(site.materialOptions?.[role]??{}),...(light?{emissive:light.color,emissiveIntensity:light[timeMode]}:{}),...(site.photo?{colourSource:{state:'reference-estimate',source:site.photo,observedAt:'2026-10-26'}}:{})});m.userData.worldShared=true;
+  const m=role==='section-cap'?new THREE.MeshBasicMaterial({visible:false}):createMaterial(colours[role],{...(texture&&surfaces?{map:surfaces.texture(texture)}:{}),...(site.materialOptions?.[role]??{}),...(light?{emissive:light.color,emissiveIntensity:lightingSample?blendPreset(light,lightingSample):light[timeMode]}:{}),...(site.photo?{colourSource:{state:'reference-estimate',source:site.photo,observedAt:'2026-10-26'}}:{})});m.userData.worldShared=true;
   if(light)m.userData.heritageLighting={...light,role:lightingRole};
   if(site.id==='dufu-pavilion'&&lightingRole==='window'){
    // Gable ends and window backs already share a render batch. Keep both
@@ -234,7 +242,7 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
   group.userData.heritage=evidence;(entry.heritage??=[]).push(evidence);(entry.heritageFootprints??=[]).push(...precinct.regions.map(r=>({polygon:r.polygon,holes:[]})));
   return{group,evidence};
  }
- return{profile,setTime,ownsBuilding(building,entry){
+ return{profile,setTime,setLightingSample,ownsBuilding(building,entry){
    const key=building.assetSource?.key;
    return key===ORANGE_STELE_KEY?Boolean(entry?.heritageSites?.some(site=>site.building===building)):HERITAGE_SOURCE_KEYS.has(key);
   },ownsPoi:poi=>poiObjectId(poi)===DEFERRED_ORANGE_TIP_OBJECT_ID||Boolean(heritageBindingForPoi(poi)),assemble,

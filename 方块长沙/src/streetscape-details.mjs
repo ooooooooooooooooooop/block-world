@@ -1,3 +1,4 @@
+import { blendPreset } from './time-of-day.mjs';
 import * as THREE from 'three';
 import { regionContains } from './surface-openings.mjs';
 
@@ -168,6 +169,16 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
       matSign.emissive.setHex(0xffd28a);
       matSign.emissiveIntensity = 0.16;
     }
+  }
+
+  const signColors = {day:0xffd28a,sunset:0xffc97a,night:0xffe0a8};
+  const signLevel = {day:.16,sunset:.52,night:.95};
+  const signBlend = new THREE.Color();
+  function setLightingSample(sample) {
+    timeMode = sample.time;
+    const {a,b,weight} = sample.pmrem;
+    matSign.emissive.setHex(signColors[a]).lerp(signBlend.setHex(signColors[b]),weight);
+    matSign.emissiveIntensity = blendPreset(signLevel,sample);
   }
 
   function buildChunkDetails(entry, { heightAt, buildingsAt, waterAt, roadHeight, reserved, ecologyAllowed, ecologyEnabled = true, greenAreas = entry.landuse ?? [] } = {}) {
@@ -574,6 +585,7 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
     buildChunkDetails,
     syncEcology,
     setTime,
+    setLightingSample,
     dispose,
     evidence: () => ({ timeMode, role: 'expressive-streetscape-visual', ecology: { ...ecologyEvidence } }),
   };

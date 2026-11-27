@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { sampleTimeOfDay } from './time-of-day.mjs';
 
 // One authored light palette for exploring and photographs, in linear working space.
 // Values are art direction choices, not measured illumination of Changsha.
@@ -225,7 +226,7 @@ void main() {
       float elevFade = smoothstep(0.18, 0.32, d.y) * (1.0 - smoothstep(0.90, 0.985, abs(d.y)));
       float aa = 1.0 - smoothstep(0.35, 0.95, starGridFw);
       float bright = 0.55 + 0.45 * fract(rnd * 97.31);
-      c += vec3(0.82, 0.90, 1.0) * (starCore * elevFade * aa * bright * 0.95 * uNight);
+      c += vec3(0.82, 0.90, 1.0) * (starCore * elevFade * aa * bright * 0.95 * uNight * smoothstep(0.001, 0.01, uNight));
     }
   }
 
@@ -302,7 +303,7 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
   let disposed = false;
 
   let palette = CITY_LIGHTING.day;
-  let boundEnvironment;
+  let boundEnvironment, continuousBasis;
 
   function setSkyUniforms(uniforms, p, basis) {
     uniforms.top.value.setHex(p.top);
@@ -314,51 +315,84 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
     uniforms.uSunsetBand.value = p.sunsetBand;
   }
 
-  function setTime(value, weather = 'clear') {
-    const p = resolveCityLighting(value, weather);
-    if (disposed || !p) return;
-    mode = value;
+  function getEnvironment(mode) {
+    if (!environments.has(mode)) {
+      setSkyUniforms(environmentUniforms, CITY_LIGHTING[mode], MODE_SHADOW_BASES[mode]);
+      const start = performance.now();
+      environments.set(mode, generator.fromScene(environmentScene, 0, 0.1, 10, { size: 64 }));
+      environmentBuildMs += performance.now() - start;
+    }
+    return environments.get(mode).texture;
+  }
+
+  function applyPalette(p, basis, continuous = false, keyScale = 1) {
+    const setColor = (target, value) => continuous ? target.copy(value) : target.setHex(value);
     palette = p;
-    const basis = MODE_SHADOW_BASES[mode];
-    hemi.color.setHex(p.skyLight);
-    hemi.groundColor.setHex(p.groundLight);
+    setColor(hemi.color, p.skyLight);
+    setColor(hemi.groundColor, p.groundLight);
     hemi.intensity = p.hemi;
     fill.intensity = p.fill;
-    sun.color.setHex(p.keyColor);
+    setColor(sun.color, p.keyColor);
     sun.intensity = p.key;
 
-    setSkyUniforms(sharedSkyUniforms, p, basis);
+    if (continuous) {
+      for (const name of ['top', 'horizon', 'bottom']) sharedSkyUniforms[name].value.copy(p[name]);
+      sharedSkyUniforms.uSunDir.value.copy(basis.direction);
+      sharedSkyUniforms.uHaloColor.value.copy(p.haloColor);
+      sharedSkyUniforms.uHaloStrength.value = p.haloStrength;
+      sharedSkyUniforms.uSunsetBand.value = p.sunsetBand;
+    } else {
+      setSkyUniforms(sharedSkyUniforms, p, basis);
+    }
 
-    skyMaterial.uniforms.uKeyColor.value.setHex(p.keyColor);
+    setColor(skyMaterial.uniforms.uKeyColor.value, p.keyColor);
+    skyMaterial.uniforms.uKeyColor.value.multiplyScalar(keyScale);
     const discRad = p.discRadiusDeg * DEG2RAD;
     skyMaterial.uniforms.uDiscCosInner.value = Math.cos(discRad * 0.85);
     skyMaterial.uniforms.uDiscCosOuter.value = Math.cos(discRad * 1.15);
     skyMaterial.uniforms.uNight.value = p.nightWeight;
 
-    scene.background.setHex(p.horizon);
-    scene.fog.color.setHex(p.horizon);
+    setColor(scene.background, p.horizon);
+    setColor(scene.fog.color, p.horizon);
 
-    if (!environments.has(mode)) {
-      setSkyUniforms(environmentUniforms, CITY_LIGHTING[mode], basis);
-      const start = performance.now();
-      environments.set(mode, generator.fromScene(environmentScene, 0, 0.1, 10, { size: 64 }));
-      environmentBuildMs += performance.now() - start;
-    }
-    const environment = environments.get(mode).texture;
+  }
+
+  function setTime(value, weather = 'clear') {
+    const p = resolveCityLighting(value, weather);
+    if (disposed || !p) return;
+    mode = value;
+    continuousBasis = undefined;
+    applyPalette(p, MODE_SHADOW_BASES[mode]);
+    const environment = getEnvironment(mode);
     if (environment !== boundEnvironment) {
       materials.setEnvironment(environment);
       boundEnvironment = environment;
     }
   }
 
+  function setTimeOfDay(hour, weather = 'clear') {
+    if (disposed || !Number.isFinite(hour)) return;
+    if (!continuousBasis) for (const preset of Object.keys(CITY_LIGHTING)) getEnvironment(preset);
+    const sample = sampleTimeOfDay(hour, weather, resolveCityLighting);
+    const p = sample.palette;
+    mode = sample.time;
+    continuousBasis = createShadowBasis(setCelestialDirection(p.azimuthDeg, p.elevationDeg));
+    applyPalette(p, continuousBasis, true, sample.keyScale);
+    const { a, b, weight } = sample.pmrem;
+    materials.setEnvironmentBlend(environments.get(a).texture, environments.get(b).texture, weight);
+    boundEnvironment = undefined;
+    return sample;
+  }
+
   setTime(mode);
 
   return {
     setTime,
+    setTimeOfDay,
     update(camera, player, originX = 0, originZ = 0) {
       sky.position.copy(camera.position);
       if (player) {
-        const basis = MODE_SHADOW_BASES[mode];
+        const basis = continuousBasis ?? MODE_SHADOW_BASES[mode];
         target.set(player.x, player.groundY, player.z);
         snapShadowTarget(target, sun.shadow, target, basis);
         target.x -= originX;

@@ -44,6 +44,7 @@ import {makeBlockPerson} from './character.mjs';
 import {createThirdPersonRig,snapshotCameraOccluders,nearCameraOccluders,portraitFraming} from './camera-rig.mjs';
 import {MOVE_SPEED,RUN_SPEED,dampAngle,dampVelocity,arriveVelocity,bodyHeading} from './motion.mjs';
 import { chunkKey } from './geo.mjs';
+import { advanceHour, blendPreset, presetClock, readClock, PRESET_HOURS, wrapHour } from './time-of-day.mjs';
 import { createLandmark, setLandmarkTime } from './landmarks.mjs';
 import {createSourceModelKit} from './source-model-sites.mjs';
 import {createHeritageKit,HERITAGE_ASSEMBLY_VERSION} from './heritage-kit.mjs';
@@ -384,6 +385,7 @@ export function createArchBridgeLighting(archStructureMaterial) {
   return {
     archRibMaterial,
     setTime(mode){if(Object.hasOwn(ARCH_RIB_GLOW,mode))archRibMaterial.emissiveIntensity=ARCH_RIB_GLOW[mode];},
+    setLightingSample(sample){archRibMaterial.emissiveIntensity=blendPreset(ARCH_RIB_GLOW,sample);},
     dispose(){
       if(disposed)return;
       disposed=true;
@@ -459,6 +461,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const facadeMeta=surfaces.getFacadeMeta();
   const cityBuildingKit=createBuildingKit({surfaces,createMaterial:materials.create,facadeReferences:facadeMeta.references,facadeRows:facadeMeta.rows,facadeVariants:facadeMeta.variantProfiles??facadeMeta.variants,facadeEmissive:facadeMeta.emissiveAtlas??null,enhancedFacades:true});
   const npcGlowThreshold=.02;
+  let clock = presetClock('day'), clockSample = null, photoClock = null, clockSuspended = false;
   let facadeGlowCurrent=0,facadeGlowFrom=0,facadeGlowTarget=0,facadeGlowElapsed=0,facadeGlowDuration=0;
   const heritageKit=createHeritageKit({surfaces,createMaterial:materials.create});
   const cityWater = createCityWater({ material: colorMaterial(0x437f92), quality: qualityMode });
@@ -518,7 +521,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   function syncNpcBatch(){
     if(!peopleDirty)return;
     peopleDirty=false;
-    peopleBatch.setGlowIntensity(facadeGlowCurrent);
+    peopleBatch.setGlowIntensity(clockSample?.glow.npc ?? facadeGlowCurrent);
     worldRoot.updateWorldMatrix(false,false);
     for(const npc of npcs)npc.root.updateMatrixWorld(true);
     if(peopleBatch.update(npcs)) casterChanged = true;
@@ -839,6 +842,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       entry.group.add(landmark);
       placeBindings.register({objectId:poiObjectId(poi),name:poi.name,poiIds:[poi.id],source:{url:poi.position?.source??null,representation:'unverified-graybox'}},landmark,{owner:entry.key});
     }
+    if (clockSample) setLandmarkTime(entry.refinedLandmark, clockSample);
     heritageKit.decorate(entry,data,pois,sampleTerrain);
     wuyiKit.decorate(entry,data,sampleTerrain);
     sourceModelKit.decorate(entry,(x,z)=>sampleTerrain(entry,x,z));
@@ -970,7 +974,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch,
       distanceWalked: player.distanceWalked,bodyYaw:playerMade.root.rotation.y,velocity:{...moveVelocity}, activeChunks: entries.size, npcCount: npcs.length,
       nearestPoi, loading: inflight.size > 0, blocked: blocked ? { ...blocked } : null,
-      cameraMode, photoMode, autoWalk, weather,
+      cameraMode, photoMode, autoWalk, time:timeMode, clock:getClockState(), weather,
     };
     try { onState?.(state); } catch { /* consumer callback */ }
   }
@@ -1364,7 +1368,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     const mode=behavior==='selfie'?photoPose():behavior==='photo'?'photo':
       behavior==='walk'&&npc.locomotion==='walk'?'walk':'idle';
     const umbrellaOpen=context.weather==='rain'&&context.shelter==='outdoor'&&!npc.citizen.interruptions.photo&&behavior!=='photo';
-    const handGlow=facadeGlowCurrent>npcGlowThreshold&&timeMode!=='day'&&(behavior==='walk'||behavior==='look');
+    const glowActive=clockSample ? clockSample.glow.npc>npcGlowThreshold : timeMode!=='day'&&facadeGlowCurrent>npcGlowThreshold;
+    const handGlow=glowActive&&(behavior==='walk'||behavior==='look');
     const lantern=context.region!=='street',visible=!(photoMode&&photoOptions.hideNpcs);
     const previous=npc.poseState;
     if(dt>0||!previous||previous.mode!==mode||previous.umbrellaOpen!==umbrellaOpen||previous.handGlow!==handGlow||previous.lantern!==lantern){
@@ -1441,9 +1446,13 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     }
   }
 
-  function update(dtSeconds, input = {}) {
+  function update(dtSeconds, input = {}, advanceClock = true) {
     if (disposed || !Number.isFinite(player.x)) return;
     const dt = clamp(Number(dtSeconds) || 0, 0, 0.1);
+    if (dt && advanceClock && !clockSuspended && !photoMode && clock.playing) {
+      clock.hour = advanceHour(clock.hour, dt);
+      applyClockLighting();
+    }
     traffic.update(dt);
     riverBoats.update(dt);
     let command = {
@@ -1544,7 +1553,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if (!renderer.shadowMap.enabled) return;
     const preset = QUALITY_PRESETS[qualityMode];
     const now = performance.now();
-    if (shadowRefreshDue(force,shadowDirty,preset.shadowIntervalMs,now-lastShadowRenderAt,sun.target.position,lastShadowTarget,casterChanged)) {
+    if (shadowRefreshDue(force,shadowDirty,preset.shadowIntervalMs,now-lastShadowRenderAt,sun.target.position,lastShadowTarget,casterChanged || Boolean(clockSample && clock.playing))) {
       renderer.shadowMap.needsUpdate = true;
       shadowDirty = false;
       lastShadowRenderAt = now;
@@ -1560,17 +1569,23 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   function setWeather(mode) {
     if (disposed || !isWeatherMode(mode) || mode === weather) return;
     weather = mode;
+    if (clockSample) applyClockLighting();
+    else {
+      lighting.setTime(timeMode, weather);
+      cityWater.setTime(timeMode, weather);
+      cityClouds.setTime(timeMode, weather);
+    }
+    refreshWeather();
+    syncNpcPoses();notifyState(true);
+  }
+  function refreshWeather() {
     cameraShelter = 'outdoor';
     playerUnderBridge = false;
-    lighting.setTime(timeMode, weather);
-    cityWater.setTime(timeMode, weather);
-    cityClouds.setTime(timeMode, weather);
     cityWeather.setWeather(weather);
     riverBoats.setWeather(weather);
     syncWeatherFog();
     syncWeatherShelter(true);
     cityWeather.syncFrame(camera, renderOriginX, renderOriginZ, cameraShelter);
-    syncNpcPoses();notifyState(true);
   }
   function setQuality(mode) {
     if (!Object.hasOwn(QUALITY_PRESETS, mode)) return;
@@ -1622,8 +1637,67 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     prepareFrame(photoMode);renderer.render(scene, camera);
   }
 
-  function setTime(mode) {
-    if (!['day', 'sunset', 'night'].includes(mode)) return;
+  function getClockState({ roaming = false } = {}) {
+    if (roaming && photoClock) return {...photoClock.state};
+    return {...clock,time:timeMode,weather,phase:clockSample?.phase ?? null};
+  }
+  function applyClockLighting() {
+    const activating = !clockSample;
+    const sample = lighting.setTimeOfDay(clock.hour, weather);
+    clockSample = sample;
+    timeMode = sample.time;
+    for (const kit of [cityWater, cityClouds, traffic, archLighting, riverBoats, heritageKit,
+      sourceModelKit, streetscapeKit, wuyiKit, environmentKit, streetLighting, cityBuildingKit]) {
+      kit?.setLightingSample(sample);
+    }
+    for (const entry of entries.values()) setLandmarkTime(entry.refinedLandmark, sample);
+    facadeGlowCurrent = sample.glow.facade;
+    facadeGlowDuration = 0;
+    if (activating) {
+      shadowDirty = true;
+      syncNpcPoses();
+      prepareFrame();
+      renderer.compile(scene,camera);
+    }
+  }
+  function setTimeFlow(playing) {
+    if (disposed || photoMode) return;
+    if (playing && clock.kind === 'preset') clock.kind = 'clock';
+    clock.playing = playing === true;
+    if (clock.playing && !clockSample) applyClockLighting();
+    notifyState(true);
+  }
+  function setTimeOfDay(hour) {
+    if (disposed || !Number.isFinite(hour)) return;
+    clock = {kind:'clock',hour:wrapHour(hour),playing:clock.playing};
+    applyClockLighting();
+    shadowDirty = true;
+    syncNpcPoses();notifyState(true);
+  }
+  function restoreClock(state, {notify = true, facade = null} = {}) {
+    if (disposed || !state) return;
+    const previousWeather = weather;
+    if (isWeatherMode(state.weather)) weather = state.weather;
+    clock = readClock({clockV1:state,time:state.time ??
+      Object.keys(PRESET_HOURS).find(mode=>PRESET_HOURS[mode]===state.hour)});
+    if (clock.kind === 'clock') applyClockLighting();
+    else {
+      const time = Object.keys(PRESET_HOURS).find(mode=>PRESET_HOURS[mode]===clock.hour);
+      setTime(time, false);
+      if (facade) {
+        [facadeGlowCurrent,facadeGlowFrom,facadeGlowTarget,facadeGlowElapsed,facadeGlowDuration] = facade;
+        cityBuildingKit?.setNightGlow(facadeGlowCurrent);
+      }
+    }
+    if (previousWeather !== weather) refreshWeather();
+    shadowDirty = true;
+    if (notify) {syncNpcPoses();notifyState(true);}
+  }
+
+  function setTime(mode, notify = true) {
+    if (!Object.hasOwn(PRESET_HOURS, mode)) return;
+    clock = presetClock(mode);
+    clockSample = null;
     timeMode = mode;
     traffic.setTime(mode);
     archLighting?.setTime(mode);
@@ -1647,7 +1721,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       cityBuildingKit?.setNightGlow?.(facadeGlowCurrent);
     }
     shadowDirty = true;
-    syncNpcPoses();notifyState(true);
+    if (notify) {syncNpcPoses();notifyState(true);}
   }
 
   function setCameraMode(mode) { if (mode === 'first' || mode === 'third') { cameraMode = mode; updateCamera(); notifyState(true); } }
@@ -1665,6 +1739,9 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   function setPhotoMode(enabled,options={}) {
     enabled=Boolean(enabled);
     if(enabled&&options.companionId){const candidate=npcs.find(n=>npcId(n)===options.companionId);if(!candidate||!interactionReachability(candidate).allowed){options={...options,companionId:null};emitNotice('请走到同一处步道，再邀请路人合影。',{code:'companion-not-reachable'});}}
+    if(enabled&&!photoMode){
+      photoClock = {state:getClockState(),facade:[facadeGlowCurrent,facadeGlowFrom,facadeGlowTarget,facadeGlowElapsed,facadeGlowDuration]};
+    }
     if(enabled&&!photoMode)photoAim={yaw:player.yaw,pitch:player.pitch,resumeFov:camera.fov,resumeBodyYaw:playerMade.root.rotation.y};
     const previousCompanion=npcs.find(n=>npcId(n)===photoOptions.companionId);
     if(previousCompanion&&(!enabled||Object.hasOwn(options,'companionId')&&options.companionId!==photoOptions.companionId)){
@@ -1674,6 +1751,11 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     const previousView=photoOptions.view;
     if(photoMode!==enabled) shadowDirty=true;
     photoMode=enabled;
+    if (!enabled && photoClock) {
+      const {state,facade} = photoClock;
+      photoClock = null;
+      restoreClock(state,{notify:false,facade});
+    }
     if(enabled){photoOptions={...photoOptions,...options};photoOptions.view??='first';
       const invited=npcs.find(n=>npcId(n)===photoOptions.companionId);
       if(invited){holdCitizenActivity(invited.citizen,'photo',{kind:'selfie'},invited.root.rotation.y);invited.behavior=citizenActivity(invited.citizen).kind;}
@@ -1781,7 +1863,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       camera.aspect = targetWidth / targetHeight; camera.updateProjectionMatrix(); updateCamera();
       if (hideNpcs) { for (const npc of npcs) npc.root.visible = false; peopleDirty = true; }
       prepareFrame(true);renderer.render(scene, camera);
-      captureEvidence={weather,time:timeMode,routeGuide:{present:Boolean(routeLine),visible:Boolean(routeLine?.visible)},colourPipeline:cityColourEvidence(renderer),capturedAt:new Date().toISOString(),visibleSubjects:photoSubjects(camera),placeBinding:currentPlace()??placeBindings.observationAt({x:player.x,y:player.groundY,z:player.z}),visiblePeople:photoPeople(camera),companionId:photoOptions.companionId||null,photoView:photoOptions.view||cameraMode,yaw:photoAim?.yaw??player.yaw,pitch:photoAim?.pitch??player.pitch,fov:camera.fov};
+      const {kind,hour,phase} = getClockState();
+      captureEvidence={weather,time:timeMode,...(kind==='clock'?{timeOfDay:{hour,phase}}:{}),routeGuide:{present:Boolean(routeLine),visible:Boolean(routeLine?.visible)},colourPipeline:cityColourEvidence(renderer),capturedAt:new Date().toISOString(),visibleSubjects:photoSubjects(camera),placeBinding:currentPlace()??placeBindings.observationAt({x:player.x,y:player.groundY,z:player.z}),visiblePeople:photoPeople(camera),companionId:photoOptions.companionId||null,photoView:photoOptions.view||cameraMode,yaw:photoAim?.yaw??player.yaw,pitch:photoAim?.pitch??player.pitch,fov:camera.fov};
       outputCanvas = canvas.ownerDocument.createElement('canvas');
       outputCanvas.width = targetWidth; outputCanvas.height = targetHeight;
       const context = outputCanvas.getContext('2d');
@@ -1889,6 +1972,6 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       activeChunks: entries.size, npcCount: npcs.length,
       place,arrivals,visitTargets,
       nearestPoi: poi ? { id: poi.id ?? null, name: poi.name ?? '',objectId:poiObjectId(poi),pointRole:'representative',eligibleVisit:!place?.objectId||place.objectId===poiObjectId(poi),distance: Math.hypot(Number(poi.world.x) - player.x, Number(poi.world.z) - player.z) } : null,
-      loading: inflight.size > 0, blocked: blocked ? { ...blocked } : null, cameraMode, cameraFov:camera.fov, photoMode, photoView:photoOptions.view||null, photoAim:photoAim?{yaw:photoAim.yaw,pitch:photoAim.pitch}:null, time: timeMode, weather, autoWalk, routeIndex, routePointCount: routePoints.length,autoSteering:{...autoSteering,active:Boolean(autoBypass),actorId:autoBypass?.actorId??null,waypoints:autoBypass?.points.length??0,candidateSpeed:autoBypass?.speed??null,mode:autoBypass?.type??(autoBypass?'bypass':null)} };
-  }, getPublicElevatedAreaMap:()=>[...entries.values()].flatMap(e=>(e.elevatedPublicAreas??[]).map(({id,sourceKey,polygon,holes})=>({id,sourceKey,polygon,holes}))), getLocalMap:()=>{const local=[...entries.values()].filter(e=>Math.abs(e.originX+size/2-player.x)<size&&Math.abs(e.originZ+size/2-player.z)<size);return{roads:local.flatMap(e=>e.roads.filter(r=>!r.areaSpine)),areas:local.flatMap(e=>[...(e.publicAreas??[]),...(e.elevatedPublicAreas??[])]),water:local.flatMap(e=>e.water),buildings:local.flatMap(e=>[...e.buildings,...sourceModelKit.mapBuildings(e),...heritageKit.mapBuildings(e)])};}, getCitizenState:citizenSnapshot, getNpcStates:()=>npcs.map(n=>({id:npcId(n),name:n.name,activity:{kind:n.citizen.activity.kind,remaining:n.citizen.activity.remaining,cycle:n.citizen.activity.cycle,heading:n.citizen.activity.heading,heldBy:Object.keys(n.citizen.interruptions)},direction:n.direction,profileSpeed:n.speed,identitySeed:n.citizen.profile.seed,heading:n.root.rotation.y,initialized:Boolean(n.surfaceInitialized),x:n.root.position.x,y:n.root.position.y,z:n.root.position.z,behavior:n.behavior,locomotion:n.locomotion,speed:Math.hypot(n.velocity?.x??0,n.velocity?.z??0),visible:n.root.visible,pathId:n.roadId,pathDistance:n.pathDistance,surfaceOffset:n.root.position.y-(sampleTerrain(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z)??n.root.position.y),groundError:Math.abs(n.root.position.y-(walkingSurface(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z,n.root.position.y)??n.root.position.y)),intersectsBuilding:buildingsAt(n.root.position.x,n.root.position.z,n.root.position.y),intersectsFurniture:furnitureAt(n.root.position.x,n.root.position.z,n.root.position.y),intersectsWater:waterAt(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z,n.root.position.y)})), getSourceModelEvidence:()=>sourceModelKit.evidence([...entries.values()]), getSceneEvidence:()=>{syncNpcBatch();return {traffic:traffic.evidence(),riverBoats:riverBoats.evidence(),archRibLighting:archRibEvidence(),streetEcology:{enabled:ecologyEnabled,...streetscapeKit.evidence().ecology},siteGrading:[...entries.values()].filter(e=>e.siteGrading?.fields.length).map(e=>({owner:e.key,...e.siteGrading.evidence()})),routeGuide:{present:Boolean(routeLine),visible:Boolean(routeLine?.visible)},collisionBody:{...ACTOR_BODY,staticClearance:'shared-body-cylinder',stepSolids:'standing-tread-profile'},ambience:ambienceAtPlayer(),ambienceRegions:[...entries.values()].map(e=>e.ambienceRegions.evidence()),heritage:[...entries.values()].flatMap(e=>e.heritage??[]),heritageLibrary:heritageKit.evidence(),plantingBeds:[...entries.values()].flatMap(e=>e.plantingBeds??[]),surfaceOpenings:wuyiKit.surfaceOpenings.evidence(),walkSpaces:[...entries.values()].map(e=>({key:e.key,...e.walkSurfaceIndex.evidence()})),indoorRetail:[...entries.values()].flatMap(e=>e.indoorRetail??[]),circulations:[...entries.values()].flatMap(e=>e.circulations??[]),retailFrontages:[...entries.values()].flatMap(e=>e.retailFrontages??[]),rejectedBuildings:[...entries.values()].flatMap(e=>e.rejectedBuildings||[]),cityFacades:[...entries.values()].flatMap(e=>e.facadeEvidence||[]),wuyiBuildings:[...wuyiKit.buildings.values()],npcRenderedParts:peopleBatch.evidence().count,npcExpectedParts:npcs.filter(n=>n.root.visible).reduce((sum,n)=>sum+n.parts.filter(m=>m.userData.renderEnabled!==false).length,0),npcCapacity:peopleBatch.evidence().capacity,npcBatches:peopleBatch.evidence().batches,environment:[...entries.values()].map(e=>({chunkKey:e.key,...e.environmentEvidence,wuyi:e.wuyiEnvironment,index:e.furnitureIndex?.evidence()})),environmentLibrary:environmentKit.evidence(),wuyiEnvironmentLibrary:wuyiKit.environmentEvidence(),pixelSurfaces:surfaces.evidence(),buildingMaterialPalette:cityBuildingKit.evidence(),cityFacadeBatches:[...entries.values()].flatMap(e=>e.group.children.filter(m=>m.material?.userData?.cityFacadeAtlas).map(m=>({vertices:m.geometry.attributes.position.count,paletteEntries:m.geometry.attributes.facadePalette?.count??0,paletteStorage:m.geometry.attributes.facadePalette?.array.constructor.name??null}))),materials:materials.evidence(),colourPipeline:cityColourEvidence(renderer),lighting:lighting.evidence(),weather:{...cityWeather.evidence(),fogNear:scene.fog.near,fogFar:scene.fog.far,playerUnderBridge},streetLighting:streetLighting.evidence(),environmentEmitters:[...entries.values()].flatMap(e=>e.environmentLightEmitters??[]),cameraPose:{x:camera.position.x+renderOriginX,y:camera.position.y,z:camera.position.z+renderOriginZ,smoothedFeetY:cameraFeetY,rig:cameraRig.getEvidence()},renderCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,cameraFov:camera.fov,renderer:renderer.getContext().getParameter(renderer.getContext().RENDERER),unmaskedRenderer:(()=>{const gl=renderer.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info');return ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):null;})(),furniture:[...entries.values()].flatMap(e=>e.furniture||[]),underground:[...entries.values()].flatMap(e=>e.undergroundEvidence?[e.undergroundEvidence]:[]),surfaceMetro:[...entries.values()].flatMap(e=>e.surfaceMetroEvidence||[]),surfaceModel:'Wuyi photo-informed grading with boundary blend; approximate, not surveyed'};},stopMovement(){moveVelocity={x:0,z:0};},getRenderGroundContacts({includePlayer=false}={}){worldRoot.updateMatrixWorld(true);const ray=new THREE.Raycaster(),out=[];for(const n of [...npcs,...(includePlayer?[{name:"player",root:playerMade.root,roadId:"player"}]:[])]){ray.set(new THREE.Vector3(n.root.position.x-renderOriginX,n.root.position.y+2.3,n.root.position.z-renderOriginZ),new THREE.Vector3(0,-1,0));ray.far=5;const hits=ray.intersectObject(worldRoot,true).filter(h=>{if(isDecorativeVisual(h.object)||peopleBatch.ownsMesh(h.object)||h.object.material?.transparent||h.face.normal.y<.5)return false;let o=h.object;while(o){if(o===playerMade.root||npcs.some(n=>n.root===o))return false;o=o.parent;}return true;});const h=nearestFootSurface(hits,n.root.position.y);out.push({name:n.name,x:n.root.position.x,z:n.root.position.z,feetY:n.root.position.y,path:n.roadId,visibleSurfaceY:h?.point.y??null,delta:h?h.point.y-n.root.position.y:null,material:h?.object.material?.color?.getHexString(),pixelSurface:h?.object.material?.map?.userData?.pixelSurface});}return out;},getPhotoSubjects({width=1920,height=1080}={}){updateCamera();const framing=camera.clone();framing.aspect=width/height;framing.updateProjectionMatrix();return photoSubjects(framing);},setCameraFov(value){camera.fov=clamp(Number(value)||65,32,85);camera.updateProjectionMatrix();}, setReviewLabelsVisible:wuyiKit.setLabelsVisible, setPhotoAspect, setTime, setWeather, setQuality, getQuality:()=>qualityMode, setCameraMode, setPhotoMode, setPhotoView, endInteraction, getPhotoResumeFov:()=>photoAim?.resumeFov??camera.fov, getLastCapture, capture, setRoute, setAutoWalk, restore, interact, dispose };
+      loading: inflight.size > 0, blocked: blocked ? { ...blocked } : null, cameraMode, cameraFov:camera.fov, photoMode, photoView:photoOptions.view||null, photoAim:photoAim?{yaw:photoAim.yaw,pitch:photoAim.pitch}:null, time: timeMode, clock: getClockState(), weather, autoWalk, routeIndex, routePointCount: routePoints.length,autoSteering:{...autoSteering,active:Boolean(autoBypass),actorId:autoBypass?.actorId??null,waypoints:autoBypass?.points.length??0,candidateSpeed:autoBypass?.speed??null,mode:autoBypass?.type??(autoBypass?'bypass':null)} };
+  }, getPublicElevatedAreaMap:()=>[...entries.values()].flatMap(e=>(e.elevatedPublicAreas??[]).map(({id,sourceKey,polygon,holes})=>({id,sourceKey,polygon,holes}))), getLocalMap:()=>{const local=[...entries.values()].filter(e=>Math.abs(e.originX+size/2-player.x)<size&&Math.abs(e.originZ+size/2-player.z)<size);return{roads:local.flatMap(e=>e.roads.filter(r=>!r.areaSpine)),areas:local.flatMap(e=>[...(e.publicAreas??[]),...(e.elevatedPublicAreas??[])]),water:local.flatMap(e=>e.water),buildings:local.flatMap(e=>[...e.buildings,...sourceModelKit.mapBuildings(e),...heritageKit.mapBuildings(e)])};}, getCitizenState:citizenSnapshot, getNpcStates:()=>npcs.map(n=>({id:npcId(n),name:n.name,activity:{kind:n.citizen.activity.kind,remaining:n.citizen.activity.remaining,cycle:n.citizen.activity.cycle,heading:n.citizen.activity.heading,heldBy:Object.keys(n.citizen.interruptions)},direction:n.direction,profileSpeed:n.speed,identitySeed:n.citizen.profile.seed,heading:n.root.rotation.y,initialized:Boolean(n.surfaceInitialized),x:n.root.position.x,y:n.root.position.y,z:n.root.position.z,behavior:n.behavior,locomotion:n.locomotion,speed:Math.hypot(n.velocity?.x??0,n.velocity?.z??0),visible:n.root.visible,pathId:n.roadId,pathDistance:n.pathDistance,surfaceOffset:n.root.position.y-(sampleTerrain(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z)??n.root.position.y),groundError:Math.abs(n.root.position.y-(walkingSurface(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z,n.root.position.y)??n.root.position.y)),intersectsBuilding:buildingsAt(n.root.position.x,n.root.position.z,n.root.position.y),intersectsFurniture:furnitureAt(n.root.position.x,n.root.position.z,n.root.position.y),intersectsWater:waterAt(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z,n.root.position.y)})), getSourceModelEvidence:()=>sourceModelKit.evidence([...entries.values()]), getSceneEvidence:()=>{syncNpcBatch();return {traffic:traffic.evidence(),riverBoats:riverBoats.evidence(),archRibLighting:archRibEvidence(),streetEcology:{enabled:ecologyEnabled,...streetscapeKit.evidence().ecology},siteGrading:[...entries.values()].filter(e=>e.siteGrading?.fields.length).map(e=>({owner:e.key,...e.siteGrading.evidence()})),routeGuide:{present:Boolean(routeLine),visible:Boolean(routeLine?.visible)},collisionBody:{...ACTOR_BODY,staticClearance:'shared-body-cylinder',stepSolids:'standing-tread-profile'},ambience:ambienceAtPlayer(),ambienceRegions:[...entries.values()].map(e=>e.ambienceRegions.evidence()),heritage:[...entries.values()].flatMap(e=>e.heritage??[]),heritageLibrary:heritageKit.evidence(),plantingBeds:[...entries.values()].flatMap(e=>e.plantingBeds??[]),surfaceOpenings:wuyiKit.surfaceOpenings.evidence(),walkSpaces:[...entries.values()].map(e=>({key:e.key,...e.walkSurfaceIndex.evidence()})),indoorRetail:[...entries.values()].flatMap(e=>e.indoorRetail??[]),circulations:[...entries.values()].flatMap(e=>e.circulations??[]),retailFrontages:[...entries.values()].flatMap(e=>e.retailFrontages??[]),rejectedBuildings:[...entries.values()].flatMap(e=>e.rejectedBuildings||[]),cityFacades:[...entries.values()].flatMap(e=>e.facadeEvidence||[]),wuyiBuildings:[...wuyiKit.buildings.values()],npcRenderedParts:peopleBatch.evidence().count,npcExpectedParts:npcs.filter(n=>n.root.visible).reduce((sum,n)=>sum+n.parts.filter(m=>m.userData.renderEnabled!==false).length,0),npcCapacity:peopleBatch.evidence().capacity,npcBatches:peopleBatch.evidence().batches,environment:[...entries.values()].map(e=>({chunkKey:e.key,...e.environmentEvidence,wuyi:e.wuyiEnvironment,index:e.furnitureIndex?.evidence()})),environmentLibrary:environmentKit.evidence(),wuyiEnvironmentLibrary:wuyiKit.environmentEvidence(),pixelSurfaces:surfaces.evidence(),buildingMaterialPalette:cityBuildingKit.evidence(),cityFacadeBatches:[...entries.values()].flatMap(e=>e.group.children.filter(m=>m.material?.userData?.cityFacadeAtlas).map(m=>({vertices:m.geometry.attributes.position.count,paletteEntries:m.geometry.attributes.facadePalette?.count??0,paletteStorage:m.geometry.attributes.facadePalette?.array.constructor.name??null}))),materials:materials.evidence(),colourPipeline:cityColourEvidence(renderer),lighting:lighting.evidence(),weather:{...cityWeather.evidence(),fogNear:scene.fog.near,fogFar:scene.fog.far,playerUnderBridge},streetLighting:streetLighting.evidence(),environmentEmitters:[...entries.values()].flatMap(e=>e.environmentLightEmitters??[]),cameraPose:{x:camera.position.x+renderOriginX,y:camera.position.y,z:camera.position.z+renderOriginZ,smoothedFeetY:cameraFeetY,rig:cameraRig.getEvidence()},renderCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,cameraFov:camera.fov,renderer:renderer.getContext().getParameter(renderer.getContext().RENDERER),unmaskedRenderer:(()=>{const gl=renderer.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info');return ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):null;})(),furniture:[...entries.values()].flatMap(e=>e.furniture||[]),underground:[...entries.values()].flatMap(e=>e.undergroundEvidence?[e.undergroundEvidence]:[]),surfaceMetro:[...entries.values()].flatMap(e=>e.surfaceMetroEvidence||[]),surfaceModel:'Wuyi photo-informed grading with boundary blend; approximate, not surveyed'};},stopMovement(){moveVelocity={x:0,z:0};},getRenderGroundContacts({includePlayer=false}={}){worldRoot.updateMatrixWorld(true);const ray=new THREE.Raycaster(),out=[];for(const n of [...npcs,...(includePlayer?[{name:"player",root:playerMade.root,roadId:"player"}]:[])]){ray.set(new THREE.Vector3(n.root.position.x-renderOriginX,n.root.position.y+2.3,n.root.position.z-renderOriginZ),new THREE.Vector3(0,-1,0));ray.far=5;const hits=ray.intersectObject(worldRoot,true).filter(h=>{if(isDecorativeVisual(h.object)||peopleBatch.ownsMesh(h.object)||h.object.material?.transparent||h.face.normal.y<.5)return false;let o=h.object;while(o){if(o===playerMade.root||npcs.some(n=>n.root===o))return false;o=o.parent;}return true;});const h=nearestFootSurface(hits,n.root.position.y);out.push({name:n.name,x:n.root.position.x,z:n.root.position.z,feetY:n.root.position.y,path:n.roadId,visibleSurfaceY:h?.point.y??null,delta:h?h.point.y-n.root.position.y:null,material:h?.object.material?.color?.getHexString(),pixelSurface:h?.object.material?.map?.userData?.pixelSurface});}return out;},getPhotoSubjects({width=1920,height=1080}={}){updateCamera();const framing=camera.clone();framing.aspect=width/height;framing.updateProjectionMatrix();return photoSubjects(framing);},setCameraFov(value){camera.fov=clamp(Number(value)||65,32,85);camera.updateProjectionMatrix();}, setReviewLabelsVisible:wuyiKit.setLabelsVisible, setPhotoAspect, setTime, setTimeFlow, setTimeOfDay, getClockState, restoreClock, setClockSuspended(value){clockSuspended=Boolean(value);}, setWeather, setQuality, getQuality:()=>qualityMode, setCameraMode, setPhotoMode, setPhotoView, endInteraction, getPhotoResumeFov:()=>photoAim?.resumeFov??camera.fov, getLastCapture, capture, setRoute, setAutoWalk, restore, interact, dispose };
 }

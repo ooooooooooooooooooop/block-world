@@ -1,3 +1,4 @@
+import { blendPreset } from './time-of-day.mjs';
 import {finishedGroundGeometry} from './city-surfaces.mjs';
 import {createEnvironmentKit,resolveEnvironmentObject,environmentCrownRadius} from './environment-objects.mjs';
 import {furniturePlacementAllowed,FURNITURE_EXCLUSIONS} from './street-furniture-sites.mjs';
@@ -399,12 +400,13 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
   const binding=courtGroup.userData.subjectBinding;if(binding){if(!objects.has(binding.objectId))objects.set(binding.objectId,new Set());objects.get(binding.objectId).add(courtGroup);}
   decorateSurfaceMetroExits(group,entry,sample,{pavement,cream,dark,trim,clearGlass,orange,glow,leaf,hedge},sign);
   const allowed=environmentRows.filter(r=>furniturePlacementAllowed(r)),excluded=environmentRows.filter(r=>!furniturePlacementAllowed(r));for(const r of allowed)if(r.kind==='lamp')lampPositions.push([r.x,r.z,entry.key]);
-  const environment=environmentKit.build(entry,allowed,{heightAt:(x,z)=>sample(entry,x,z)});entry.wuyiEnvironment={version:2,objects:environment.objects,batches:environment.batches,excluded,exclusionRules:FURNITURE_EXCLUSIONS};setTime(currentEnvironmentTime);
+  const environment=environmentKit.build(entry,allowed,{heightAt:(x,z)=>sample(entry,x,z)});entry.wuyiEnvironment={version:2,objects:environment.objects,batches:environment.batches,excluded,exclusionRules:FURNITURE_EXCLUSIONS};if(!clockLighting)setTime(currentEnvironmentTime);
   return group;
  }
  function subjectObjects(){return [...objects].filter(([id,roots])=>[...roots][0]?.userData.subjectBinding||WUYI.features[id]&&id!=='268748336').map(([id,roots])=>{const binding=[...roots][0]?.userData.subjectBinding;if(binding)return{...binding,roots};const points=WUYI.features[id].polygon.slice(0,-1),world={x:points.reduce((s,p)=>s+p[0],0)/points.length,z:points.reduce((s,p)=>s+p[1],0)/points.length};return{objectId:'osm:way/'+id,name:({'527545453':'长沙国金中心 T1','527545451':'长沙国金中心 T2'}[id]??WUYI.features[id].name),sourceKeys:['way/'+id],legacySubjectKeys:['osm:'+id],poiIds:[],representatives:[{id:'way/'+id,role:'representative',world,entranceVerified:false,source:{snapshot:'src/wuyi-data.mjs',method:'source polygon representative'}}],sources:[{url:'https://www.openstreetmap.org/way/'+id,snapshot:'src/wuyi-data.mjs',referencePeriod:WUYI.referencePeriod}],roots};});}
  function photoSubjects(camera,root,options){return visibleObjectSubjects(subjectObjects(),camera,root,options);}
- function setTime(mode){if(!['day','sunset','night'].includes(mode))return;crownTrim.emissiveIntensity=crownLighting[mode];currentEnvironmentTime=mode;environmentKit.setTime(mode);const night=mode==='night';glass.emissiveIntensity=night?.38:0;white.emissiveIntensity=night?.035:.12;trim.emissiveIntensity=ribbonTrim.emissiveIntensity=night?.25:0;stone.emissiveIntensity=night?.48:.025;glow.emissiveIntensity=night?2:.15;}
+ let clockLighting=false;
+ function setTime(mode){if(!['day','sunset','night'].includes(mode))return;clockLighting=false;crownTrim.emissiveIntensity=crownLighting[mode];currentEnvironmentTime=mode;environmentKit.setTime(mode);const night=mode==='night';glass.emissiveIntensity=night?.38:0;white.emissiveIntensity=night?.035:.12;trim.emissiveIntensity=ribbonTrim.emissiveIntensity=night?.25:0;stone.emissiveIntensity=night?.48:.025;glow.emissiveIntensity=night?2:.15;}
  function releaseEntry(entry){
   const owned=root=>{for(let p=root;p;p=p.parent)if(p===entry.group)return true;return false;};
   for(let i=lampPositions.length-1;i>=0;i--)if(lampPositions[i][2]===entry.key)lampPositions.splice(i,1);
@@ -415,6 +417,17 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
   }
  }
  function dispose(){crownTrim.dispose();environmentKit.dispose();siteRoots.length=lampPositions.length=0;objects.clear();buildings.clear();for(const m of pooled){if(!m.map?.userData.sharedSurface)m.map?.dispose();m.emissiveMap?.dispose();m.dispose();}if(ownsSurfaces)surfaces.dispose();}
+ function setLightingSample(sample){
+  clockLighting=true;currentEnvironmentTime=sample.time;
+  environmentKit.setLightingSample(sample);
+  crownTrim.emissiveIntensity=blendPreset(crownLighting,sample);
+  const glowLevel=sample.glow.landmark;
+  glass.emissiveIntensity=.38*glowLevel;
+  white.emissiveIntensity=THREE.MathUtils.lerp(.12,.035,glowLevel);
+  trim.emissiveIntensity=ribbonTrim.emissiveIntensity=.25*glowLevel;
+  stone.emissiveIntensity=THREE.MathUtils.lerp(.025,.48,glowLevel);
+  glow.emissiveIntensity=THREE.MathUtils.lerp(.15,2,sample.glow.lamp);
+ }
  function setLabelsVisible(visible){for(const root of [...[...objects.values()].flatMap(roots=>[...roots]),...siteRoots])root.traverse(o=>{if(o.userData.referenceLabel)o.visible=visible;});}
- return{surfaceOpenings:WUYI_SURFACE_OPENINGS,releaseEntry,environmentEvidence:()=>({...environmentKit.evidence(),sceneRoots:siteRoots.length,subjectRoots:[...objects.values()].reduce((n,roots)=>n+roots.size,0),sourceSubjects:objects.size,subjectOwners:[...objects].map(([sourceId,roots])=>({sourceId,instances:roots.size,owners:[...new Set([...roots].map(root=>root.userData.ownerKey))]})),lightSlots:lampPositions.length,pointLights:0,dynamicLighting:'world shared emitter pool'}),setLabelsVisible,detailBuilding,decorate,subjectObjects,photoSubjects,setTime,dispose,pavement,asphalt,buildings,WUYI};
+ return{surfaceOpenings:WUYI_SURFACE_OPENINGS,releaseEntry,environmentEvidence:()=>({...environmentKit.evidence(),sceneRoots:siteRoots.length,subjectRoots:[...objects.values()].reduce((n,roots)=>n+roots.size,0),sourceSubjects:objects.size,subjectOwners:[...objects].map(([sourceId,roots])=>({sourceId,instances:roots.size,owners:[...new Set([...roots].map(root=>root.userData.ownerKey))]})),lightSlots:lampPositions.length,pointLights:0,dynamicLighting:'world shared emitter pool'}),setLabelsVisible,detailBuilding,decorate,subjectObjects,photoSubjects,setTime,setLightingSample,dispose,pavement,asphalt,buildings,WUYI};
 }

@@ -26,22 +26,68 @@ export function createCityMaterial(color,options={}){
 
 // Kits own material lifetime. This library tracks them and binds the current
 // sky only to managed physical materials; diffuse lights are not counted twice.
+const dualEnvironmentGLSL = THREE.ShaderChunk.envmap_physical_pars_fragment.replace(
+  /textureCubeUV\( envMap, ([^,]+), ([^)]+) \)/g,
+  'mix(textureCubeUV(cityEnvironmentA, $1, $2), textureCubeUV(cityEnvironmentB, $1, $2), cityEnvironmentBlend)',
+);
+
+function validateEnvironment(texture) {
+ if(!texture?.isTexture||texture.mapping!==THREE.CubeUVReflectionMapping)throw new TypeError('City environment needs a PMREM colour texture');
+}
+
 export function createCityMaterialLibrary(){
  const materials=new Set();let environment=null;
  const managed=m=>m.userData.cityMaterial.environmentManaged;
+ let continuous=false;
+ const uniforms={cityEnvironmentA:{value:null},cityEnvironmentB:{value:null},cityEnvironmentBlend:{value:0}};
+ function bindShaderHooks(material) {
+  let compile=material.onBeforeCompile,cacheKey=material.customProgramCacheKey;
+  const compileWithBlend=function(shader,renderer) {
+   compile.call(this,shader,renderer);
+   Object.assign(shader.uniforms,uniforms);
+   if (!continuous) return;
+   shader.fragmentShader=shader.fragmentShader.replace('#include <envmap_physical_pars_fragment>',
+    'uniform sampler2D cityEnvironmentA, cityEnvironmentB;\nuniform float cityEnvironmentBlend;\n'+dualEnvironmentGLSL);
+  };
+  const keyWithBlend=function(){
+   const base=cacheKey===THREE.Material.prototype.customProgramCacheKey?compile.toString():cacheKey.call(this);
+   return continuous?base+'-city-dual-pmrem-v1':base;
+  };
+  // Kits can install their own shader hooks after acquiring a managed material.
+  Object.defineProperties(material,{
+   onBeforeCompile:{configurable:true,get:()=>compileWithBlend,set:value=>{compile=value;}},
+   customProgramCacheKey:{configurable:true,get:()=>keyWithBlend,set:value=>{cacheKey=value;}},
+  });
+ }
  function create(color,options={}){
   const m=createCityMaterial(color,options);m.userData.cityMaterial.environmentManaged=m.isMeshStandardMaterial&&!options.envMap;
-  if(managed(m))m.envMap=environment;materials.add(m);
+  if(managed(m)){m.envMap=environment;bindShaderHooks(m);}materials.add(m);
   m.addEventListener('dispose',()=>materials.delete(m));return m;
  }
  return {create,setEnvironment(texture){
-   if(!texture?.isTexture||texture.mapping!==THREE.CubeUVReflectionMapping)throw new TypeError('City environment needs a PMREM colour texture');
-   environment=texture;for(const m of materials)if(managed(m)){m.envMap=texture;m.needsUpdate=true;}
+   validateEnvironment(texture);
+   continuous=false;environment=texture;for(const m of materials)if(managed(m)){m.envMap=texture;m.needsUpdate=true;}
+  },setEnvironmentBlend(a,b,weight){
+   validateEnvironment(a);
+   validateEnvironment(b);
+   const activate=!continuous;
+   continuous=true;
+   uniforms.cityEnvironmentA.value=a;
+   uniforms.cityEnvironmentB.value=b;
+   uniforms.cityEnvironmentBlend.value=weight;
+   if(activate)for(const m of materials)if(managed(m))m.needsUpdate=true;
   },evidence(){
    const counts={diffuse:0,standard:0};const physical=[];
    for(const m of materials){const c=m.userData.cityMaterial;counts[c.model]++;if(m.isMeshStandardMaterial)physical.push({name:m.name,baseColour:c.baseColour,roughness:m.roughness,metalness:m.metalness,opacity:m.opacity,environmentManaged:c.environmentManaged,environmentBound:Boolean(m.envMap),colourSource:c.colourSource});}
    return{version:CITY_MATERIAL_VERSION,counts,physical,environment:'shared authored sky; no building reflection capture'};
-  },dispose(){for(const m of [...materials])m.dispose();environment=null;}};
+  },dispose(){
+   for(const m of [...materials])m.dispose();
+   environment=null;
+   continuous=false;
+   uniforms.cityEnvironmentA.value=null;
+   uniforms.cityEnvironmentB.value=null;
+   uniforms.cityEnvironmentBlend.value=0;
+  }};
 }
 
 // CPU texture composition must match a colour map times THREE.Color on GPU.

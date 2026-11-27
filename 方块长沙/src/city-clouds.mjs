@@ -99,6 +99,15 @@ export function createCityClouds(scene, {
     material.opacity = palette.opacity;
   }
 
+  function setLightingSample(sample) {
+    mode = sample.time;
+    const palette = sample.palette.cloud;
+    material.color.copy(palette.color);
+    material.emissive.copy(palette.emissive);
+    material.emissiveIntensity = palette.emissiveIntensity;
+    material.opacity = palette.opacity;
+  }
+
   let accumDt = 0;
   function update(dt = 0, playerX = 0, playerZ = 0, originX = 0, originZ = 0) {
     if (!mesh.visible) return;
@@ -129,6 +138,7 @@ export function createCityClouds(scene, {
   return {
     mesh,
     setTime,
+    setLightingSample,
     update,
     setVisible,
     dispose,

@@ -8,6 +8,7 @@ import {guideDurationSeconds,pickDefaultGuideChapter,resolvePoiGuideChapters} fr
 import {resolveNpcPortrait} from './city-stories.mjs';
 import {centeredMapRect,drawMetroMarkers,layoutMetroMarkers} from './metro-map-layer.mjs';
 import {SURFACE_METRO_EXITS} from './wuyi-metro-exits.mjs';
+import { formatClockHour } from './time-of-day.mjs';
 const $ = id => document.getElementById(id);
 const escape = text => String(text??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const subjectName = s => ({'527545451':'长沙国金中心 T2','527545453':'长沙国金中心 T1'}[s.key?.replace('osm:','')] || s.name);
@@ -64,7 +65,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const nearest=pois.find(p=>p.id===state.nearestPoi?.id);
     $('place-name').textContent=state.place?`${state.place.name}${state.place.level?' · '+state.place.level:''}`:state.arrivals?.length?state.arrivals[0].name:nearest&&state.nearestPoi.distance<350?nearest.name+'附近':'长沙街头';
     $('district-name').textContent=!state.place&&nearest?.district?`长沙 · ${nearest.district}`:'长沙市';
-    $('world-time').textContent={day:'白天',sunset:'黄昏',night:'夜晚'}[state.time]||'白天';
+    $('world-time').textContent=state.clock?.kind==='clock'?formatClockHour(state.clock.hour)+' · '+state.clock.phase:{day:'白天',sunset:'黄昏',night:'夜晚'}[state.time]||'白天';
     $('compass-direction').textContent=['北','东北','东','东南','南','西南','西','西北'][((Math.round(state.yaw/(Math.PI/4))%8)+8)%8];
     const nearby=experience.nearby(state,data),tracked=experience.tracked(data,state);
     const trackedRow=tracked?{...tracked,...bearingTo(state,tracked.world)}:null;

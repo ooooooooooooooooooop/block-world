@@ -286,7 +286,17 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
   function setTime(value) {
     if (!['day', 'sunset', 'night'].includes(value)) return;
     mode = value;
-    for (const mesh of meshes.slice(2)) mesh.visible = mode !== 'day';
+    for (const mesh of meshes.slice(2)) {
+      mesh.visible = mode !== 'day';
+      mesh.material.emissiveIntensity = 1.25;
+    }
+  }
+  function setLightingSample(sample) {
+    mode = sample.time;
+    for (let i=2;i<meshes.length;i++) {
+      meshes[i].visible = true;
+      meshes[i].material.emissiveIntensity = 1.25 * sample.glow.traffic;
+    }
   }
   function sync({ cameraWorld, renderOriginX = 0, renderOriginZ = 0 }) {
     if (!enabled || disposed) return;
@@ -365,7 +375,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     rejections = {};
   }
   return {
-    register, unregister, sync, setTime, dispose,
+    register, unregister, sync, setTime, setLightingSample, dispose,
     activityAt(x, y, z) {
       if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return 0;
       let activity = 0;

@@ -1,3 +1,4 @@
+import { blendPreset } from './time-of-day.mjs';
 import * as THREE from 'three';
 import {curvedRoofGeometry, gablePanelGeometry, roofProfileSections} from './heritage-roofs.mjs';
 import {poiObjectId} from './place-bindings.mjs';
@@ -83,7 +84,9 @@ function refineTianxinExterior(root) {
 
 export function setLandmarkTime(root, mode) {
   const material = tianxinFinishes.get(root);
-  if (material && ['day', 'sunset', 'night'].includes(mode)) material.emissiveIntensity = TIANXIN_LIGHTING[mode];
+  if (!material) return;
+  if (typeof mode === 'object') material.emissiveIntensity = blendPreset(TIANXIN_LIGHTING, mode);
+  else if (['day', 'sunset', 'night'].includes(mode)) material.emissiveIntensity = TIANXIN_LIGHTING[mode];
 }
 
 const box = (group, material, x, y, z, sx, sy, sz) => {

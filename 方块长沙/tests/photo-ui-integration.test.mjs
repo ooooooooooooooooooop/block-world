@@ -35,7 +35,14 @@ function fixture(){
     world={stopMovement(){calls.push('stop');}};
     input={clear(){calls.push('clear');}};
     bindPhotoControls();
-    ({openAlbum,openPhotoById,openAlbumPhoto,closePanels,showPanel,exportCustomPostcard,suspendPhotoPage,resumePhotoPage,syncPhotoFilter,
+    ({saveWhilePreviewing(roaming){
+        world.getState=()=>({distanceWalked:24,cameraFov:35,time:'sunset',weather:'rain',clock:{hour:17.5}});
+        world.getClockState=options=>options?.roaming?roaming:{time:'sunset',weather:'rain',kind:'preset',hour:17.5,playing:false};
+        world.getPhotoResumeFov=()=>65;
+        manifest={version:1};
+        journey={observeDistance(){},snapshot:()=>({})};
+        return JSON.parse(JSON.stringify(progress()));
+      },openAlbum,openPhotoById,openAlbumPhoto,closePanels,showPanel,exportCustomPostcard,suspendPhotoPage,resumePhotoPage,syncPhotoFilter,
       preview(photo){previewMeta=photo;previewBlob=photo.blob;showPreviewImage();showPanel('photo-preview');}});
   `,{document,performance,createPlaySession:()=>session,createDialoguePicker:()=>null,createArrivalBannerTracker:()=>({update(){}}),
     PHOTO_FILTERS,normalizePhotoFilter,ALBUM_TIMES,ALBUM_WEATHERS,getAlbumFacets,filterAlbumPhotos,URL,
@@ -133,4 +140,15 @@ test('预览导出等候时关面板，撤销预览 URL 并拦住迟到下载',a
   f.exports.shift().resolve(png);await pending;
   assert.deepEqual(f.downloads,[]);
   assert.equal(f.created.length,f.revoked.length);
+});
+
+test('photo autosave uses the roaming hour, intent and weather',()=>{
+  const f=fixture();
+  f.session.enterPhoto();
+  const saved=f.api.saveWhilePreviewing({kind:'clock',hour:23.99,playing:true,time:'night',weather:'mist'});
+  assert.deepEqual({...saved.clockV1},{kind:'clock',hour:23.99,playing:true});
+  assert.equal(saved.time,'night');
+  assert.equal(saved.weather,'mist');
+  assert.equal(saved.cameraFov,65);
+  assert.equal(saved.clock,undefined);
 });

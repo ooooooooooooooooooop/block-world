@@ -263,7 +263,7 @@ function buildWaterFragmentBody(config) {
     #if defined( USE_FOG ) && !defined( FOG_EXP2 )
     wBankFogFade = 1.0 - smoothstep(fogNear * 0.65, fogFar * 0.90, vFogDepth);
     #endif
-    wColor += wBankGlow * uBankStrength * wBankFogFade;
+    wColor += wBankGlow * uBankStrength * smoothstep(0.001, 0.01, uBankStrength) * wBankFogFade;
   }
 ` : '';
 
@@ -340,7 +340,8 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
   let config = WATER_QUALITY_CONFIG[currentQuality];
   let mode = 'day';
   let weather = 'clear';
-  const rainLayers = () => weather !== 'rain' || currentQuality === 'low' ? 0 : currentQuality === 'high' ? 2 : 1;
+  let continuous = false;
+  const rainLayers = () => (!continuous && weather !== 'rain') || currentQuality === 'low' ? 0 : currentQuality === 'high' ? 2 : 1;
   let disposed = false;
 
   const uniforms = {
@@ -366,6 +367,7 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
     uBankAnchors: { value: Array.from({ length: BANK_ANCHOR_COUNT }, () => new THREE.Vector2()) },
     uBankWeights: { value: new Float32Array(BANK_ANCHOR_COUNT) },
   };
+  const waterBlendColor = new THREE.Color();
   const nearestDistances = new Float64Array(BANK_ANCHOR_COUNT + 1);
   const nearestIndices = new Uint16Array(BANK_ANCHOR_COUNT + 1);
   let lastCameraX;
@@ -374,6 +376,7 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
   function setTime(value, nextWeather = 'clear') {
     if (!Object.hasOwn(CITY_LIGHTING, value) || !Object.hasOwn(WATER_PALETTE, value)) return;
     const before = rainLayers();
+    continuous = false;
     weather = nextWeather;
     if (rainLayers() !== before) material.needsUpdate = true;
     uniforms.uRainStrength.value = weather === 'rain' ? 1 : 0;
@@ -395,6 +398,31 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
     uniforms.uGlintStrength.value = water.glintStrength;
     uniforms.uGlintPower.value = water.glintPower;
     uniforms.uBankStrength.value = water.bankStrength;
+  }
+
+  function setLightingSample(sample) {
+    const before = rainLayers();
+    continuous = true;
+    mode = sample.time;
+    weather = sample.weather;
+    if (rainLayers() !== before) material.needsUpdate = true;
+    uniforms.uRainStrength.value = weather === 'rain' ? 1 : 0;
+
+    const light = sample.palette;
+    setCelestialDirection(light.azimuthDeg, light.elevationDeg, uniforms.uSunDir.value);
+    for (const [uniform, name] of [['uSkyTop','top'],['uHorizon','horizon'],['uSkyBottom','bottom'],
+      ['uKeyColor','keyColor'],['uHaloColor','haloColor']]) uniforms[uniform].value.copy(light[name]);
+    uniforms.uHaloStrength.value = light.haloStrength;
+    uniforms.uSunsetBand.value = light.sunsetBand;
+    uniforms.uNight.value = light.nightWeight;
+
+    const {a,b,weight} = sample.pmrem;
+    const x = WATER_PALETTE[a], y = WATER_PALETTE[b];
+    uniforms.uWaterShallow.value.setHex(x.shallow).lerp(waterBlendColor.setHex(y.shallow),weight);
+    uniforms.uWaterDeep.value.setHex(x.deep).lerp(waterBlendColor.setHex(y.deep),weight);
+    uniforms.uGlintStrength.value = THREE.MathUtils.lerp(x.glintStrength,y.glintStrength,weight) * sample.keyScale;
+    uniforms.uGlintPower.value = THREE.MathUtils.lerp(x.glintPower,y.glintPower,weight);
+    uniforms.uBankStrength.value = THREE.MathUtils.lerp(x.bankStrength,y.bankStrength,weight);
   }
 
   function setQuality(nextQuality) {
@@ -492,7 +520,7 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
         ? '0.7 * (cityRainSlope(wRainGrid) + cityRainSlope(wRainGrid + vec2(73.5, 109.5)))'
         : 'cityRainSlope(wRainGrid)';
       body = replaceExact(body, normal, `vec2 wRainGrid = vWaterPosition.xz + uRainOrigin;
-    wSlope += uRainStrength * ${slope};
+    if (uRainStrength > 0.0) wSlope += uRainStrength * ${slope};
     ${normal}`, 'rain slope');
     }
     shader.fragmentShader = replaceExact(
@@ -516,6 +544,7 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
     material,
     uniforms,
     setTime,
+    setLightingSample,
     setQuality,
     advance,
     syncOrigin,
