@@ -1,11 +1,7 @@
 import * as THREE from 'three';
+import { CITY_LIGHTING } from './city-lighting.mjs';
 
 // Expressive voxel cloud layer for atmospheric depth; purely visual, no factual sky claim.
-const CLOUD_PALETTE = Object.freeze({
-  day: Object.freeze({ color: 0xf7fbff, emissive: 0xdbeeff, emissiveIntensity: 0.22, opacity: 0.92 }),
-  sunset: Object.freeze({ color: 0xffd2ad, emissive: 0xff9d66, emissiveIntensity: 0.34, opacity: 0.9 }),
-  night: Object.freeze({ color: 0x354b6e, emissive: 0x1e2d48, emissiveIntensity: 0.28, opacity: 0.58 }),
-});
 
 function seededRand(seed) {
   let s = seed >>> 0;
@@ -49,12 +45,13 @@ export function createCityClouds(scene, {
   }
 
   const geometry = new THREE.BoxGeometry(1, 1, 1);
+  const dayCloud = CITY_LIGHTING.day.cloud;
   const material = new THREE.MeshLambertMaterial({
-    color: CLOUD_PALETTE.day.color,
-    emissive: CLOUD_PALETTE.day.emissive,
-    emissiveIntensity: CLOUD_PALETTE.day.emissiveIntensity,
+    color: dayCloud.color,
+    emissive: dayCloud.emissive,
+    emissiveIntensity: dayCloud.emissiveIntensity,
     transparent: true,
-    opacity: CLOUD_PALETTE.day.opacity,
+    opacity: dayCloud.opacity,
     fog: true,
     depthWrite: false,
   });
@@ -93,7 +90,8 @@ export function createCityClouds(scene, {
 
   let mode = 'day';
   function setTime(value) {
-    const palette = CLOUD_PALETTE[value];
+    if (!Object.hasOwn(CITY_LIGHTING, value)) return;
+    const palette = CITY_LIGHTING[value].cloud;
     if (!palette) return;
     mode = value;
     material.color.setHex(palette.color);

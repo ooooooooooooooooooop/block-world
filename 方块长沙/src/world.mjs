@@ -25,6 +25,7 @@ import {createPeopleBatch} from './people-batch.mjs';
 import {partitionRenderGeometry} from './render-batches.mjs';
 import {createCityLighting} from './city-lighting.mjs';
 import {createCityClouds} from './city-clouds.mjs';
+import {createCityWater} from './city-water.mjs';
 import {createStreetscapeKit} from './streetscape-details.mjs';
 import {createCityMaterialLibrary,configureCityColourOutput,cityColourEvidence} from './city-materials.mjs';
 import {createEnvironmentKit,validateEnvironmentCatalog,resolveEnvironmentObject} from './environment-objects.mjs';
@@ -366,9 +367,9 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const bounds = manifest.bounds ?? null;
   const maxCache = clamp(Number(manifest.cacheLimit) || 36, 9, 64);
   const QUALITY_PRESETS = {
-    low: { maxDpr: 1, shadows: false, shadowMapSize: 1024, shadowIntervalMs: Infinity, fogNear: 450, fogFar: 1600, cameraFar: 6000 },
-    medium: { maxDpr: 1.25, shadows: true, shadowMapSize: 1024, shadowIntervalMs: 80, fogNear: 600, fogFar: 2100, cameraFar: 6000 },
-    high: { maxDpr: 1.5, shadows: true, shadowMapSize: 2048, shadowIntervalMs: 0, fogNear: 700, fogFar: 2600, cameraFar: 6000 },
+    low: { maxDpr: 1, shadows: false, shadowMapSize: 1024, shadowIntervalMs: Infinity, fogNear: 450, fogFar: 1600, cameraFar: 6000, waterWaves: 1, waterBankLights: false },
+    medium: { maxDpr: 1.25, shadows: true, shadowMapSize: 1024, shadowIntervalMs: 80, fogNear: 600, fogFar: 2100, cameraFar: 6000, waterWaves: 2, waterBankLights: true },
+    high: { maxDpr: 1.5, shadows: true, shadowMapSize: 2048, shadowIntervalMs: 0, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
   };
   let qualityMode = 'medium';
   let shadowDirty = true, lastShadowRenderAt = 0, casterChanged = false;
@@ -413,7 +414,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const facadeMeta=surfaces.getFacadeMeta();
   const cityBuildingKit=createBuildingKit({surfaces,createMaterial:materials.create,facadeReferences:facadeMeta.references,facadeRows:facadeMeta.rows,facadeVariants:facadeMeta.variantProfiles??facadeMeta.variants,facadeEmissive:facadeMeta.emissiveAtlas??null});
   const heritageKit=createHeritageKit({surfaces,createMaterial:materials.create});
-  const waterMat = colorMaterial(0x437f92);
+  const cityWater = createCityWater({ material: colorMaterial(0x437f92), quality: qualityMode });
+  const waterMat = cityWater.material;
   const shoreMat=colorMaterial(0xffffff,{map:surfaces.texture('revetment'),side:THREE.DoubleSide});shoreMat.userData.worldShared=true;
   const waterCutMat=colorMaterial(0xffffff,{map:surfaces.texture('earth'),side:THREE.DoubleSide});waterCutMat.userData.worldShared=true;
   for (const material of [groundMat, roadMat, bridgeMat, waterMat]) material.userData.worldShared = true;
@@ -1322,7 +1324,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     const fx = vx || Math.sin(player.yaw), fz = vz || -Math.cos(player.yaw);
     requestNeighborhood(fx, fz);
     const current = findEntry(player.x, player.z); if (current) current.lastUsed = performance.now();
-    rebaseIfNeeded(); updateNpcs(dt); updateCamera(dt); cityClouds.update(dt,player.x,player.z,renderOriginX,renderOriginZ); evictChunks(); notifyState();
+    rebaseIfNeeded(); updateNpcs(dt); updateCamera(dt); cityWater.advance(dt); cityClouds.update(dt,player.x,player.z,renderOriginX,renderOriginZ); evictChunks(); notifyState();
     if (performance.now() - lastNpcRefresh > 1200) {
       lastNpcRefresh = performance.now();
       for (let i = npcs.length - 1; i >= 0; i--) if (Math.hypot(npcs[i].root.position.x - player.x, npcs[i].root.position.z - player.z) > 300) {
@@ -1359,7 +1361,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     }
   }
   function setQuality(mode) {
-    if (!QUALITY_PRESETS[mode]) return;
+    if (!Object.hasOwn(QUALITY_PRESETS, mode)) return;
     qualityMode = mode;
     const preset = QUALITY_PRESETS[mode];
     renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, preset.maxDpr));
@@ -1373,20 +1375,28 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     scene.fog.far = preset.fogFar;
     camera.far = preset.cameraFar;
     camera.updateProjectionMatrix();
+    cityWater.setQuality(mode);
     shadowDirty = true;
     resize();
     notifyState(true);
   }
+  function prepareFrame(forceShadow = false) {
+    cityWater.syncOrigin(renderOriginX, renderOriginZ);
+    lighting.update(camera,player,renderOriginX,renderOriginZ);
+    streetLighting.update(player,getLightEmitters());
+    syncNpcBatch();
+    syncShadowUpdate(forceShadow);
+  }
   function render() {
     if (disposed || !Number.isFinite(player.x)) return;
     if(routeLine)routeLine.visible=!photoMode;
-    lighting.update(camera,player,renderOriginX,renderOriginZ);streetLighting.update(player,getLightEmitters());syncNpcBatch();syncShadowUpdate(photoMode);renderer.render(scene, camera);
+    prepareFrame(photoMode);renderer.render(scene, camera);
   }
 
   function setTime(mode) {
     if (!['day', 'sunset', 'night'].includes(mode)) return;
     timeMode = mode;
-    lighting.setTime(mode);cityClouds.setTime(mode);streetscapeKit.setTime(mode);wuyiKit.setTime(mode);environmentKit.setTime(mode);streetLighting.setTime(mode);cityBuildingKit?.setTime?.(mode);
+    lighting.setTime(mode);cityWater.setTime(mode);cityClouds.setTime(mode);streetscapeKit.setTime(mode);wuyiKit.setTime(mode);environmentKit.setTime(mode);streetLighting.setTime(mode);cityBuildingKit?.setTime?.(mode);
     shadowDirty = true;
     notifyState(true);
   }
@@ -1496,7 +1506,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       renderer.setSize(targetWidth, targetHeight, false);
       camera.aspect = targetWidth / targetHeight; camera.updateProjectionMatrix(); updateCamera();
       if (hideNpcs) for (const npc of npcs) npc.root.visible = false;
-      lighting.update(camera,player,renderOriginX,renderOriginZ);streetLighting.update(player,getLightEmitters());syncNpcBatch();syncShadowUpdate(true);renderer.render(scene, camera);
+      prepareFrame(true);renderer.render(scene, camera);
       lastCaptureEvidence={routeGuide:{present:Boolean(routeLine),visible:Boolean(routeLine?.visible)},colourPipeline:cityColourEvidence(renderer),capturedAt:new Date().toISOString(),visibleSubjects:photoSubjects(camera),placeBinding:currentPlace()??placeBindings.observationAt({x:player.x,y:player.groundY,z:player.z}),visiblePeople:photoPeople(camera),companionId:photoOptions.companionId||null,photoView:photoOptions.view||cameraMode,yaw:photoAim?.yaw??player.yaw,pitch:photoAim?.pitch??player.pitch,fov:camera.fov};
       const outputCanvas = canvas.ownerDocument.createElement('canvas');
       outputCanvas.width = targetWidth; outputCanvas.height = targetHeight;
@@ -1546,8 +1556,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     npcs.length = 0;citizens.clear();
     if (routeLine) { worldRoot.remove(routeLine); disposeTree(routeLine); routeLine = null; }
     worldRoot.remove(playerMade.root); disposeTree(playerMade.root);
-    for (const material of [groundMat, roadMat, bridgeMat, waterMat, shoreMat, waterCutMat]) material.dispose();
-    environmentKit.dispose();streetLighting.dispose();streetscapeKit.dispose();cityClouds.dispose();coverArray.dispose();
+    for (const material of [groundMat, roadMat, bridgeMat, shoreMat, waterCutMat]) material.dispose();
+    cityWater.dispose();environmentKit.dispose();streetLighting.dispose();streetscapeKit.dispose();cityClouds.dispose();coverArray.dispose();
     for (const material of surfaceMaterials.values())material.dispose();
     worldRoot.remove(peopleBatch.root);peopleBatch.dispose();cityBuildingKit.dispose();heritageKit.dispose();sourceModelKit.dispose();wuyiKit.dispose();surfaces.dispose();materials.dispose();lighting.dispose();renderer.dispose();
   }

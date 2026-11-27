@@ -1,0 +1,194 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import {
+  CITY_LIGHTING,
+  setCelestialDirection,
+  createShadowBasis,
+  snapShadowTarget,
+  sampleCitySkyGLSL,
+  createCityLighting,
+} from '../src/city-lighting.mjs';
+import { createCityClouds } from '../src/city-clouds.mjs';
+import { shadowRefreshDue } from '../src/world.mjs';
+
+test('三时段太阳/月亮方向为单位向量且符合方位/高度约定', () => {
+  const expected = {
+    day: [145, 55],
+    sunset: [255, 18],
+    night: [55, 42],
+  };
+  for (const [mode, [az, el]] of Object.entries(expected)) {
+    assert.equal(CITY_LIGHTING[mode].azimuthDeg, az);
+    assert.equal(CITY_LIGHTING[mode].elevationDeg, el);
+    const dir = setCelestialDirection(az, el);
+    assert.ok(Math.abs(dir.length() - 1) < 1e-12);
+    const azRad = (az * Math.PI) / 180;
+    const elRad = (el * Math.PI) / 180;
+    assert.ok(Math.abs(dir.x - Math.sin(azRad) * Math.cos(elRad)) < 1e-12);
+    assert.ok(Math.abs(dir.y - Math.sin(elRad)) < 1e-12);
+    assert.ok(Math.abs(dir.z - (-Math.cos(azRad) * Math.cos(elRad))) < 1e-12);
+
+    const basis = createShadowBasis(dir);
+    assert.ok(Math.abs(basis.right.length() - 1) < 1e-12);
+    assert.ok(Math.abs(basis.up.length() - 1) < 1e-12);
+    assert.ok(Math.abs(basis.direction.dot(basis.right)) < 1e-12);
+    assert.ok(Math.abs(basis.direction.dot(basis.up)) < 1e-12);
+    assert.ok(Math.abs(basis.right.dot(basis.up)) < 1e-12);
+  }
+});
+
+test('三套阴影基底在中/高档贴图下 texel 格点误差 <1e-7 且 2048m rebase 后真实投影坐标不变', () => {
+  const sunDistance = Math.hypot(100, 180, 70);
+  for (const mapSize of [1024, 2048]) {
+    const light = new THREE.DirectionalLight();
+    light.shadow.camera.left = light.shadow.camera.bottom = -75;
+    light.shadow.camera.right = light.shadow.camera.top = 75;
+    light.shadow.camera.far = 1000;
+    light.shadow.mapSize.set(mapSize, mapSize);
+    const step = 150 / mapSize;
+
+    for (const mode of ['day', 'sunset', 'night']) {
+      const p = CITY_LIGHTING[mode];
+      const basis = createShadowBasis(setCelestialDirection(p.azimuthDeg, p.elevationDeg));
+      const out = new THREE.Vector3();
+      for (const baseX of [-4096, 0, 2048]) {
+        const worldPos = new THREE.Vector3(baseX + 13.37, 36.2, -124.85);
+        snapShadowTarget(worldPos, light.shadow, out, basis);
+        for (const axis of [basis.right, basis.up]) {
+          const cell = out.dot(axis) / step;
+          assert.ok(Math.abs(cell - Math.round(cell)) < 1e-7, `${mode}/${mapSize} cell error`);
+          assert.ok(Math.abs(out.dot(axis) - worldPos.dot(axis)) <= step / 2 + 1e-8);
+        }
+      }
+
+      // Verify real DirectionalLightShadow.updateMatrices projection before & after 2048m rebase
+      const sampleWorld = new THREE.Vector3(-4200.5, 32.0, 210.25);
+      const playerPos = new THREE.Vector3(-4190.1, 35.4, 205.8);
+      const snapped = snapShadowTarget(playerPos, light.shadow, new THREE.Vector3(), basis);
+
+      const projectAtOrigin = (ox, oz) => {
+        light.target.position.set(snapped.x - ox, snapped.y, snapped.z - oz);
+        light.position.copy(light.target.position).addScaledVector(basis.direction, sunDistance);
+        light.updateMatrixWorld(true);
+        light.target.updateMatrixWorld(true);
+        light.shadow.updateMatrices(light);
+        return new THREE.Vector3(sampleWorld.x - ox, sampleWorld.y, sampleWorld.z - oz)
+          .applyMatrix4(light.shadow.matrix);
+      };
+
+      const ndc0 = projectAtOrigin(0, 0);
+      const ndcRebased = projectAtOrigin(-2048, 2048);
+      assert.ok(Math.abs(ndc0.x - ndcRebased.x) < 1e-6, `${mode}/${mapSize} shadow X drifted after rebase`);
+      assert.ok(Math.abs(ndc0.y - ndcRebased.y) < 1e-6, `${mode}/${mapSize} shadow Y drifted after rebase`);
+      assert.ok(Math.abs(ndc0.z - ndcRebased.z) < 1e-6, `${mode}/${mapSize} shadow Z drifted after rebase`);
+    }
+  }
+});
+
+test('shadowRefreshDue 覆盖 79/80ms 节流、dirty、force 与高档 0ms', () => {
+  const target = new THREE.Vector3(10, 0, 20);
+  const last = target.clone();
+  assert.equal(shadowRefreshDue(false, false, 80, 79, target, last, true), false);
+  assert.equal(shadowRefreshDue(false, false, 80, 80, target, last, true), true);
+  assert.equal(shadowRefreshDue(false, false, 80, 120, target, last, false), false);
+  assert.equal(shadowRefreshDue(false, true, 80, 0, target, last, false), true);
+  assert.equal(shadowRefreshDue(true, false, 80, 0, target, last, false), true);
+  assert.equal(shadowRefreshDue(false, false, 0, 0, target, last, false), true);
+});
+
+test('共用天空着色、浮云色板同步与 createCityLighting 幂等单次释放', (t) => {
+  assert.match(sampleCitySkyGLSL, /vec3 sampleCitySky\(/);
+  assert.match(sampleCitySkyGLSL, /smoothstep\(0\.0, 0\.025, abs\(h\)\)/);
+  assert.match(sampleCitySkyGLSL, /smoothstep\(0\.0, 0\.035, h\)/);
+
+  // Clouds read from CITY_LIGHTING[mode].cloud (sunset emissiveIntensity = 0.24)
+  const cloudScene = new THREE.Scene();
+  const clouds = createCityClouds(cloudScene, { cloudCount: 4 });
+  clouds.setTime('sunset');
+  assert.equal(clouds.mesh.material.emissiveIntensity, 0.24);
+  assert.equal(clouds.mesh.material.color.getHex(), CITY_LIGHTING.sunset.cloud.color);
+  clouds.dispose();
+
+  // Stub PMREMGenerator.prototype to test createCityLighting in Node without WebGL
+  const createdTargets = [];
+  let genDisposeCount = 0;
+  t.mock.method(THREE.PMREMGenerator.prototype, 'fromScene', function mockFromScene(envScene) {
+    const tex = new THREE.Texture();
+    tex.mapping = THREE.CubeUVReflectionMapping;
+    const rt = {
+      texture: tex,
+      envScene,
+      disposed: 0,
+      dispose() { this.disposed += 1; },
+    };
+    createdTargets.push(rt);
+    return rt;
+  });
+  t.mock.method(THREE.PMREMGenerator.prototype, 'dispose', () => { genDisposeCount += 1; });
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color();
+  scene.fog = new THREE.Fog(0x000000, 600, 2100);
+  const sun = new THREE.DirectionalLight();
+  const boundEnvs = [];
+  const lighting = createCityLighting(scene, sun, {
+    renderer: {},
+    materials: { setEnvironment: (tex) => boundEnvs.push(tex) },
+  });
+
+  const skyMesh = scene.getObjectByName('city-sky');
+  assert.ok(skyMesh, 'visible sky mesh must exist');
+  const envSkyMesh = createdTargets[0].envScene.children[0];
+  assert.notEqual(skyMesh.material, envSkyMesh.material, 'PMREM must use independent material');
+  assert.equal(skyMesh.geometry, envSkyMesh.geometry, 'visible sky and PMREM share sphere geometry');
+  assert.match(skyMesh.material.fragmentShader, /cityStarHash/);
+  assert.doesNotMatch(envSkyMesh.material.fragmentShader, /cityStarHash/);
+  assert.doesNotMatch(envSkyMesh.material.fragmentShader, /uDiscCosInner/);
+
+  // GLSL ES 3.00 safety: no reversed smoothstep(edge0 >= edge1) and no fwidth/dFdx/dFdy inside star branches
+  const skyFrag = skyMesh.material.fragmentShader;
+  for (const m of skyFrag.matchAll(/smoothstep\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,/g)) {
+    assert.ok(Number(m[1]) < Number(m[2]), `smoothstep 参数必须升序: ${m[0]}`);
+  }
+  const nightBranchIdx = skyFrag.indexOf('if (uNight > 0.001');
+  const fwidthIdx = skyFrag.indexOf('fwidth(');
+  assert.ok(nightBranchIdx > 0 && fwidthIdx > 0 && fwidthIdx < nightBranchIdx, 'fwidth 必须在星点分支外统一求导');
+  assert.doesNotMatch(skyFrag.slice(nightBranchIdx), /\b(?:fwidth|dFdx|dFdy)\s*\(/, '星点分支内严禁调用导数函数');
+
+  lighting.setTime('sunset');
+  lighting.setTime('night');
+  assert.equal(createdTargets.length, 3);
+  assert.equal(boundEnvs.length, 3);
+
+  // Prototype-chain keys must be ignored without throwing or mutating state
+  assert.doesNotThrow(() => lighting.setTime('toString'));
+  assert.doesNotThrow(() => lighting.setTime('constructor'));
+  assert.equal(lighting.evidence().mode, 'night');
+  assert.equal(createdTargets.length, 3);
+  assert.equal(boundEnvs.length, 3);
+
+  const cloudGuardScene = new THREE.Scene();
+  const guardClouds = createCityClouds(cloudGuardScene, { cloudCount: 2 });
+  guardClouds.setTime('night');
+  assert.doesNotThrow(() => guardClouds.setTime('toString'));
+  assert.doesNotThrow(() => guardClouds.setTime('constructor'));
+  assert.equal(guardClouds.evidence().mode, 'night');
+  guardClouds.dispose();
+
+  let geomDisposed = 0;
+  let skyMatDisposed = 0;
+  let envMatDisposed = 0;
+  skyMesh.geometry.addEventListener('dispose', () => { geomDisposed += 1; });
+  skyMesh.material.addEventListener('dispose', () => { skyMatDisposed += 1; });
+  envSkyMesh.material.addEventListener('dispose', () => { envMatDisposed += 1; });
+
+  lighting.dispose();
+  lighting.dispose();
+
+  assert.equal(geomDisposed, 1);
+  assert.equal(skyMatDisposed, 1);
+  assert.equal(envMatDisposed, 1);
+  assert.equal(genDisposeCount, 1);
+  assert.deepEqual(createdTargets.map((rt) => rt.disposed), [1, 1, 1]);
+});
