@@ -7,6 +7,88 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createCityClouds } from '../src/city-clouds.mjs';
 import { createStreetscapeKit } from '../src/streetscape-details.mjs';
+import { createPlanarIndex } from '../src/planar-index.mjs';
+
+function ecologyFixture({ heightAt = () => 10, amend = () => {}, ...options } = {}) {
+  const entry = { key: 'eco', terrain: { size: 200 }, originX: 0, originZ: 0, group: new THREE.Group(),
+    landuse: [{ kind: 'grass', polygon: [[0, 0], [200, 0], [200, 200], [0, 200]] }],
+    buildings: [], roads: [] };
+  entry.roads.push(prepareRoadSection({ id: '1', kind: 'primary', width: 8, sourceLength: 170, stations: [0, 170],
+    nativeNodeIds: ['start', 'end'], points: [{ x: 10, z: 60, y: 10 }, { x: 180, z: 60, y: 10 }],
+  }, entry));
+  const kit = createStreetscapeKit({ surfaces: { texture: () => null }, createMaterial: color => new THREE.MeshLambertMaterial({ color }) });
+  amend(entry);
+  entry.streetscape = kit.buildChunkDetails(entry, { heightAt, ...options });
+  return { kit, entry, ecology: entry.streetscape.ecology, dispose() { disposeTree(entry.group); kit.dispose(); } };
+}
+
+test('ecology uses a deterministic static prefix across quality levels', () => {
+  const a = ecologyFixture(), b = ecologyFixture();
+  assert.ok(a.ecology.mediumCount > 0 && a.ecology.mediumCount <= 48);
+  assert.ok(a.ecology.highCount > a.ecology.mediumCount && a.ecology.highCount <= 144);
+  assert.ok(a.ecology.counts.verges > 0);
+  const mesh = a.ecology.mesh;
+  assert.deepEqual(mesh.instanceMatrix.array, b.ecology.mesh.instanceMatrix.array);
+  assert.deepEqual(mesh.instanceColor.array, b.ecology.mesh.instanceColor.array);
+  assert.equal(mesh.instanceMatrix.usage, THREE.StaticDrawUsage);
+  const cameraWorld = { x: 50, z: 60 };
+  for (const [quality, count] of [['medium', a.ecology.mediumCount], ['high', a.ecology.highCount], ['low', 0]]) {
+    a.kit.syncEcology([a.entry], { quality, cameraWorld });
+    assert.equal(mesh.count, count);
+    assert.equal(mesh.visible, count > 0);
+    assert.equal(a.kit.evidence().ecology.drawCalls, count > 0 ? 1 : 0);
+  }
+  a.dispose();
+  b.dispose();
+});
+
+test('ecology verifies verge slope, plane residual, continuous entry clearance, and reservations', () => {
+  const verges = [];
+  const base = ecologyFixture({ ecologyAllowed: c => { if (c.kind === 'verge') verges.push(c); } });
+  assert.ok(verges.length >= 2);
+  const v = verges.find(c => c.x > 50 && c.x < 150);
+  assert.ok(v);
+  const occurrences = options => {
+    const accepted = [];
+    const f = ecologyFixture({ ...options, ecologyAllowed: c => { if (c.kind === 'verge') accepted.push(c); } });
+    f.dispose();
+    return accepted;
+  };
+  const hasTarget = options => occurrences(options).some(c => c.x === v.x && c.z === v.z);
+  const slope = gradient => (x, z) => 10 + (Math.abs(z - v.z) < .4 ? gradient * (x - v.x) : 0);
+  assert.equal(hasTarget({ heightAt: slope(.20) }), true);
+  assert.equal(hasTarget({ heightAt: slope(.22) }), false);
+  assert.equal(hasTarget({ heightAt: (x, z) => 10 + (Math.hypot(x - v.x, z - v.z) < .05 ? .035 : 0) }), false);
+  assert.equal(hasTarget({ reserved: (x, z) => x === v.x && z === v.z }), false);
+  for (const side of [-1, 1]) assert.equal(hasTarget({ amend: e => {
+    const z = v.z + side * (v.radius + .89);
+    e.walkConnections = [{ anchorRole: 'entrance', width: 1.4, points: [{ x: v.x - 20, z }, { x: v.x + 20, z }] }];
+  } }), false);
+  assert.equal(hasTarget({ amend: e => {
+    const z = v.z + v.radius + .91;
+    e.walkConnections = [{ anchorRole: 'entrance', width: 1.4, points: [{ x: v.x - 20, z }, { x: v.x + 20, z }] }];
+  } }), true);
+  for (const amend of [
+    e => { e.furnitureIndex = createPlanarIndex([v], p => ({ minX: p.x, maxX: p.x, minZ: p.z, maxZ: p.z })); },
+    e => { e.groundOpenings = { overlaps: b => b.minX < v.x && b.maxX > v.x && b.minZ < v.z && b.maxZ > v.z }; },
+    e => { e.landuse = []; },
+    e => { e.roads.push({ id: 'junction', kind: 'service', points: [{ x: v.x, z: v.z + 7.95 }, { x: v.x, z: v.z + 50 }] }); },
+  ]) assert.equal(hasTarget({ amend }), false);
+  // The first possible verge is close to an end marking even though the
+  // candidate centre itself lies outside the roadway.
+  for (const c of verges) {
+    assert.ok([10, 180].every(x => Math.hypot(c.x - x, c.z - 60) >= 8 + c.radius));
+    const mesh = base.entry.streetscape.group.getObjectByName('streetscape-crosswalk');
+    const m = new THREE.Matrix4(), p = new THREE.Vector3(), s = new THREE.Vector3();
+    for (let i = 0; i < mesh.count; i++) {
+      mesh.getMatrixAt(i, m);
+      p.setFromMatrixPosition(m);
+      s.setFromMatrixScale(m);
+      assert.ok(Math.hypot(c.x - p.x, c.z - p.z) >= 3 + c.radius + Math.hypot(s.x, s.z) / 2 - 1e-6);
+    }
+  }
+  base.dispose();
+});
 
 test('city-clouds 生成单个 InstancedMesh 浮云并支持三时段配色与清理', () => {
   const scene = new THREE.Scene();

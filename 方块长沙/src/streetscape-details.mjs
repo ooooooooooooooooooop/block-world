@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { regionContains } from './surface-openings.mjs';
 
 // Expressive streetscape & architectural visual details (crosswalks, street trees,
 // planters, benches, storefront awnings, glowing Changsha signs, rooftop boxes).
@@ -10,6 +11,73 @@ const SIGN_COLORS = Object.freeze([0xffc864, 0xff6f59, 0x6be0d6, 0xffe28a, 0xff9
 const BENCH_COLORS = Object.freeze([0x8c5b34, 0x7a4e2d, 0x9b683e]);
 const ROOF_COLORS = Object.freeze([0x8c9298, 0x747b82, 0xa2a7ac, 0x697078]);
 const MAJOR_ROAD_KINDS = new Set(['primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street']);
+const VERGE_KINDS = new Set(['grass', 'grassland', 'meadow', 'scrub', 'flowerbed', 'greenery', 'planting']);
+
+function segmentDistance(x, z, ax, az, bx, bz) {
+  const dx = bx - ax, dz = bz - az;
+  const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+  return Math.hypot(x - ax - t * dx, z - az - t * dz);
+}
+
+function boundaryDistance(ring, x, z) {
+  return ring.reduce((d, a, i) => {
+    const b = ring[(i + 1) % ring.length];
+    return Math.min(d, segmentDistance(x, z, ...a, ...b));
+  }, Infinity);
+}
+
+function regionOverlaps(region, x, z, r) {
+  return region.polygon?.length >= 3 && (regionContains(region, x, z) ||
+    [region.polygon, ...(region.holes ?? [])].some(ring => boundaryDistance(ring, x, z) < r));
+}
+
+function pathOverlaps(points, x, z, r) {
+  return points.some((b, i) => {
+    const a = points[Math.max(0, i - 1)];
+    return segmentDistance(x, z, a.x, a.z, b.x, b.z) < r;
+  });
+}
+
+function vergeClear(entry, candidate) {
+  const { x, z, radius: r } = candidate;
+  const box = { minX: x - r, minZ: z - r, maxX: x + r, maxZ: z + r };
+  const query = index => index?.query(box.minX, box.minZ, box.maxX, box.maxZ);
+  if (entry.groundOpenings?.overlaps(box) || query(entry.furnitureIndex)?.length ||
+      (query(entry.buildingIndex) ?? entry.buildings ?? []).some(b => regionOverlaps(b, x, z, r)) ||
+      [...entry.water ?? [], ...entry.publicAreas ?? [], ...entry.elevatedPublicAreas ?? []].some(a => regionOverlaps(a, x, z, r))) return false;
+  if ((entry.walkConnections ?? []).some(c =>
+    pathOverlaps(c.points, x, z, r + Math.max(.9, (c.width ?? 0) / 2)))) return false;
+  return !(query(entry.roadIndex) ?? entry.roads ?? []).some(road => {
+    const footprint = road.crossSection?.bands.filter(b => !VERGE_KINDS.has(b.role)) ?? [];
+    return footprint.some(b => {
+      if (!road.frames) return pathOverlaps(road.points, x, z, r + Math.max(Math.abs(b.min), Math.abs(b.max)));
+      return road.points.some((p, i) => {
+        if (i === 0) return false;
+        const edge = (j, offset) => [road.points[j].x + road.frames[j][0] * offset, road.points[j].z + road.frames[j][1] * offset];
+        return regionOverlaps({ polygon: [edge(i - 1, b.min), edge(i - 1, b.max), edge(i, b.max), edge(i, b.min)] }, x, z, r);
+      });
+    });
+  });
+}
+
+function fitVerge(heightAt, x, z, yaw, sx, sz) {
+  if (!heightAt) return null;
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const corners = [];
+  const heights = [];
+  for (const u of [-sx / 2, sx / 2]) for (const v of [-sz / 2, sz / 2]) {
+    const px = x + c * u + s * v, pz = z - s * u + c * v;
+    corners.push([px, pz]);
+    heights.push(heightAt(px, pz));
+  }
+  const [a, b, d, e] = heights, centre = heightAt(x, z);
+  if (![...heights, centre].every(Number.isFinite)) return null;
+  const y = (a + b + d + e) / 4;
+  const riseX = (d + e - a - b) / 2, riseZ = (b + e - a - d) / 2;
+  if (Math.max(Math.abs(centre - y), Math.abs(a + e - b - d) / 4) > .03 ||
+      Math.hypot(riseX / sx, riseZ / sz) > Math.tan(Math.PI / 15)) return null;
+  return { y, riseX, riseZ, corners };
+}
 
 function hash2D(x, z, salt = 0) {
   let h = (Math.imul(Math.round(x * 10), 374761393) ^ Math.imul(Math.round(z * 10), 668265263) ^ Math.imul(salt, 1442695041)) >>> 0;
@@ -86,6 +154,7 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
   for (const m of sharedMaterials) m.userData.worldShared = true;
 
   let timeMode = 'day';
+  let ecologyEvidence = { chunks: 0, instances: 0, drawCalls: 0 };
   function setTime(mode) {
     if (!['day', 'sunset', 'night'].includes(mode)) return;
     timeMode = mode;
@@ -101,7 +170,7 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
     }
   }
 
-  function buildChunkDetails(entry, { heightAt, buildingsAt, waterAt, roadHeight, reserved } = {}) {
+  function buildChunkDetails(entry, { heightAt, buildingsAt, waterAt, roadHeight, reserved, ecologyAllowed, ecologyEnabled = true, greenAreas = entry.landuse ?? [] } = {}) {
     const group = new THREE.Group();
     group.name = `streetscape-${entry.key}`;
     group.userData = { decorativeVisual: true, estimated: true, role: 'expressive-streetscape-visual' };
@@ -113,6 +182,7 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
     const accents = [];
     const roofs = [];
     const signs = [];
+    const groundcover = [], extraGroundcover = [], vergeCandidates = [], verges = [];
 
     const ox = entry.originX;
     const oz = entry.originZ;
@@ -136,12 +206,20 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
       return false;
     };
 
-    const nodeOwners=new Map(),junctions=new Set();
+    const nodeOwners=new Map(),junctions=new Set(), junctionPoints = [];
     for(const road of entry.roads??[]){
       for(const node of road.nativeNodeIds??[]){
         if(node==null)continue;
         if(nodeOwners.has(node)&&nodeOwners.get(node)!==road.id)junctions.add(node);
         else nodeOwners.set(node,road.id);
+      }
+    }
+    if (ecologyEnabled) for (const road of entry.roads ?? []) {
+      for (let i = 0; i < (road.points?.length ?? 0); i++) {
+        const s = road.stations?.[i];
+        const endpoint = i === 0 || i === road.points.length - 1;
+        if (junctions.has(road.nativeNodeIds?.[i]) || (endpoint &&
+          (s == null || s <= .05 || s >= road.sourceLength - .05))) junctionPoints.push(road.points[i]);
       }
     }
     for (const road of entry.roads ?? []) {
@@ -240,6 +318,21 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
               const scale = 0.85 + hash2D(wx, wz, 19) * 0.45;
               const trunkH = 2.4 * scale;
               planters.push({ x: wx - ox, y: wy + 0.16, z: wz - oz, ry: yaw, sx: 1.35, sy: 0.32, sz: 1.35 });
+              if (ecologyEnabled) {
+                const count = 2 + Math.floor(hash2D(wx, wz, 67) * 3);
+                const turn = Math.floor(hash2D(wx, wz, 73) * 4);
+                for (let j = 0; j < count; j++) {
+                  const [u, v] = [[-.38, -.38], [.38, .38], [-.38, .38], [.38, -.38]][(turn + j) % 4];
+                  const x = wx + tz * u + tx * v, z = wz - tx * u + tz * v;
+                  const h = .1 + hash2D(x, z, 79) * .17, y = wy + .32;
+                  if (ecologyAllowed?.({ kind: 'groundcover', entry, road, x, y, z, radius: .19 }) === false) continue;
+                  (j < 2 ? groundcover : extraGroundcover).push({
+                    x: x - ox, y: y + h / 2, z: z - oz, ry: yaw, sx: .26, sy: h, sz: .26,
+                    color: LEAF_COLORS[Math.floor(hash2D(x, z, 83) * LEAF_COLORS.length)],
+                  });
+                }
+                vergeCandidates.push({ road, yaw, side, x: wx + nx * side * 1.15, z: wz + nz * side * 1.15 });
+              }
               trunks.push({ x: wx - ox, y: wy + 0.32 + trunkH * 0.5, z: wz - oz, ry: yaw, sx: 0.34, sy: trunkH, sz: 0.34 });
               const leafColor = LEAF_COLORS[Math.floor(hash2D(wx, wz, 31) * LEAF_COLORS.length)];
               const crownW = 2.5 * scale;
@@ -258,6 +351,23 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
         }
         distAcc = Math.max(0, cursor - segLen);
       }
+    }
+
+    const green = greenAreas.filter(a => VERGE_KINDS.has(a.kind) && a.polygon?.length >= 3);
+    for (const candidate of vergeCandidates) {
+      const { x, z, yaw, side, road } = candidate;
+      const sx = .52, sy = .12, sz = 1.6, radius = Math.hypot(sx, sz) / 2;
+      if (!Number.isFinite(size) || !inside(x, z, radius) ||
+        !green.some(a => regionContains(a, x, z) &&
+          [a.polygon, ...(a.holes ?? [])].every(ring => boundaryDistance(ring, x, z) > radius)) ||
+        junctionPoints.some(p => Math.hypot(x - p.x, z - p.z) < 8 + radius) ||
+        markings.some(m => Math.hypot(x - ox - m.x, z - oz - m.z) < 3 + radius + Math.hypot(m.sx, m.sz) / 2)) continue;
+      const fit = fitVerge(heightAt, x, z, yaw, sx, sz);
+      if (!fit || !vergeClear(entry, { x, z, radius }) || reserved?.(x, z, fit.y, radius, sy) ||
+          [[x, z], ...fit.corners].some(([px, pz]) => blockedSpot(px, pz, heightAt(px, pz))) ||
+          ecologyAllowed?.({ kind: 'verge', entry, road, x, y: fit.y, z, radius, side, footprint: fit.corners }) === false) continue;
+      verges.push({ x: x - ox, y: fit.y + sy / 2 - .015, z: z - oz, ry: yaw, sx, sy, sz,
+        riseX: fit.riseX, riseZ: fit.riseZ, color: 0x4d7139 });
     }
 
     // 2) Building storefront awnings, glowing Changsha signs & rooftop silhouette boxes
@@ -388,10 +498,26 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
     ].filter(Boolean);
 
     for (const m of meshes) group.add(m);
-    if (meshes.length) entry.group.add(group);
+    const medium = groundcover.slice(0, 48);
+    const highGroundcover = [...groundcover.slice(48), ...extraGroundcover].slice(0, 96 - medium.length);
+    const highVerges = verges.slice(0, 144 - medium.length - highGroundcover.length);
+    const ecology = {
+      mesh: buildInstancedBoxes([...medium, ...highGroundcover, ...highVerges], matLeaf, 'streetscape-ecology'),
+      mediumCount: medium.length,
+      highCount: medium.length + highGroundcover.length + highVerges.length,
+      counts: { groundcover: medium.length + highGroundcover.length, verges: highVerges.length },
+    };
+    if (ecology.mesh) {
+      ecology.mesh.raycast = () => {};
+      ecology.mesh.count = 0;
+      ecology.mesh.visible = false;
+      group.add(ecology.mesh);
+    }
+    if (group.children.length) entry.group.add(group);
 
     return {
       group,
+      ecology,
       counts: {
         markings: markings.length,
         trees: trunks.length,
@@ -403,14 +529,42 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
     };
   }
 
+  function syncEcology(entries, { quality, cameraWorld, enabled = true }) {
+    const [countKey, radius, limit] = quality === 'high' ? ['highCount', 160, 3] : ['mediumCount', 100, 2];
+    const candidates = [];
+    for (const entry of entries) {
+      const ecology = (entry.streetscape ?? entry).ecology;
+      if (!ecology?.mesh) continue;
+      const size = entry.terrain?.size ?? 0;
+      const dx = Math.max(entry.originX - cameraWorld.x, cameraWorld.x - entry.originX - size, 0);
+      const dz = Math.max(entry.originZ - cameraWorld.z, cameraWorld.z - entry.originZ - size, 0);
+      const distance = Math.hypot(dx, dz), active = ecology.mesh.visible;
+      if (enabled && quality !== 'low' && ecology[countKey] && distance <= radius + (active ? 15 : 0)) {
+        candidates.push({ ecology, key: entry.key, score: distance - (active ? 15 : 0) });
+      }
+      ecology.mesh.count = 0;
+      ecology.mesh.visible = false;
+    }
+    candidates.sort((a, b) => a.score - b.score || String(a.key).localeCompare(String(b.key)));
+    ecologyEvidence = { chunks: 0, instances: 0, drawCalls: 0 };
+    for (const { ecology } of candidates.slice(0, limit)) {
+      ecology.mesh.count = ecology[countKey];
+      ecology.mesh.visible = true;
+      ecologyEvidence.instances += ecology.mesh.count;
+      ecologyEvidence.chunks++;
+      ecologyEvidence.drawCalls++;
+    }
+  }
+
   function dispose() {
     for (const m of sharedMaterials) m.dispose();
   }
 
   return {
     buildChunkDetails,
+    syncEcology,
     setTime,
     dispose,
-    evidence: () => ({ timeMode, role: 'expressive-streetscape-visual' }),
+    evidence: () => ({ timeMode, role: 'expressive-streetscape-visual', ecology: { ...ecologyEvidence } }),
   };
 }
