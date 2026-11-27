@@ -35,10 +35,11 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
  const baseNodes=2+voices.length*4;
  let crowd=null,lfo=null,modulations=[],running=null,greenEntered=false,period=null,deadline=null,event=null;
  let seed=314159,peakNodes=baseNodes,played=0;
+ let rain=null,raining=false,rainFailures=0;
  function random(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;}
  function between([a,b]){return a+(b-a)*random();}
  function countNodes(){
-  return disposed?0:baseNodes+(crowd?3:0)+(lfo?1:0)+modulations.reduce((n,m)=>n+m.depths.length+1,0)+(event?2:0);
+  return disposed?0:baseNodes+(crowd?3:0)+(lfo?1:0)+modulations.reduce((n,m)=>n+m.depths.length+1,0)+(event?2:0)+(rain?4:0);
  }
  function recordPeak(){peakNodes=Math.max(peakNodes,countNodes());}
  if(enabled.activity){
@@ -52,6 +53,47 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
    crowd={source,filter,gain,kind:'crowd',maximum:.045,target:0};
    recordPeak();
   }catch{stop(source);disconnect(filter);disconnect(gain);enabled.activity=false;}
+ }
+ function releaseRain(branch=rain){
+  if(!branch)return;
+  if(branch.gain)resetParam(branch.gain.gain,0);
+  stop(branch.source);disconnect(branch.bandpass);disconnect(branch.lowpass);disconnect(branch.gain);
+  if(branch===rain)rain=null;
+ }
+ function updateRain(mix,scene){
+  const next=scene?.weather===undefined?unit(mix?.rain)>0:scene.weather==='rain';
+  if(next!==raining){raining=next;resetEcology();}
+  const weight=next?unit(mix?.rain):0;
+  if(!supported||!weight){releaseRain();return;}
+  if(!rain){
+   const branch={target:0,cutoff:0};
+   try{
+    branch.source=context.createBufferSource();
+    branch.bandpass=context.createBiquadFilter();
+    branch.lowpass=context.createBiquadFilter();
+    branch.gain=context.createGain();
+    branch.source.buffer=buffer;branch.source.loop=true;
+    branch.bandpass.type='bandpass';branch.bandpass.frequency.value=1100;branch.bandpass.Q.value=.55;
+    branch.lowpass.type='lowpass';branch.lowpass.Q.value=.4;
+    branch.lowpass.frequency.value=branch.cutoff=scene?.enclosure==='interior'?650:2200;
+    branch.gain.gain.value=0;
+    branch.gain.gain.setTargetAtTime(weight*.08,context.currentTime,.15);
+    branch.target=weight*.08;
+    branch.source.connect(branch.bandpass).connect(branch.lowpass).connect(branch.gain).connect(output);
+    branch.source.start();
+   }catch{releaseRain(branch);rainFailures++;return;}
+   rain=branch;recordPeak();
+  }
+  const cutoff=scene?.enclosure==='interior'?650:2200;
+  if(rain.cutoff!==cutoff){
+   rain.lowpass.frequency.setTargetAtTime(cutoff,context.currentTime,.15);
+   rain.cutoff=cutoff;
+  }
+  const target=weight*.08;
+  if(target!==rain.target){
+   rain.gain.gain.setTargetAtTime(target,context.currentTime,.15);
+   rain.target=target;
+  }
  }
  function detachModulation({voice,multiplier,depths,rewired},oscillator){
   for(const depth of depths){
@@ -112,7 +154,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
    oscillator.type='sine';oscillator.connect(envelope).connect(output);
    const duration=between(profile.duration),[minPulses,maxPulses]=profile.pulses;
    const pulses=minPulses+Math.floor(random()*(maxPulses-minPulses+1)),step=duration/pulses;
-   const peak=profile.peak*green,nyquist=context.sampleRate*.49;
+   const peak=profile.peak*green*(raining?.30:1),nyquist=context.sampleRate*.49;
    const pitch=()=>Math.min(nyquist,between(profile.pitch));
    envelope.gain.value=0;
    for(let i=0;i<pulses;i++){
@@ -150,7 +192,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   if(next===running)return;
   running=next;
   if(running){startModulation();return;}
-  resetEcology();stopModulation();
+  resetEcology();stopModulation();releaseRain();raining=false;
   for(const voice of voices){resetParam(voice.gain.gain,0);voice.target=0;}
   if(crowd){resetParam(crowd.gain.gain,0);crowd.target=0;}
   resetParam(output.gain,0);resetParam(duckGain.gain,duckGain.gain.value);
@@ -166,6 +208,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
    if(disposed||running===false)return;
    for(const v of voices)setTarget(v,v.kind==='road'&&!enabled.activity?(scene?.legacyRoad??mix?.road):mix?.[v.kind]);
    if(crowd)setTarget(crowd,mix?.crowd);
+   updateRain(mix,scene);
    if(running)updateEcology(scene);
   },
   volume(value){if(!disposed)output.gain.setTargetAtTime(Math.max(0,Math.min(1,value)),context.currentTime,.04);},
@@ -177,6 +220,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   silence(){if(!disposed){output.gain.cancelScheduledValues(0);output.gain.value=0;}},
   evidence:()=>({voices:disposed?0:voices.length,bufferBytes:disposed?0:buffer.length*buffer.numberOfChannels*4,fadeTimeConstant:fade,targets:Object.fromEntries(voices.map(v=>[v.kind,v.target])),gains:Object.fromEntries(voices.map(v=>[v.kind,v.gain.gain.value])),master:output.gain.value,duck:duckGain.gain.value,disposed,
    soundscape:{supported,enabled:{...enabled},running:Boolean(running),nodes:countNodes(),peakNodes,lfo:Boolean(lfo),crowdTarget:crowd?.target??0,
+    rain:{active:Boolean(rain),target:rain?.target??0,cutoff:rain?.cutoff??0,failures:rainFailures},
     ecology:{period,greenEntered,deadline,event:event?.kind??null,end:event?.end??null,played}}}),
   dispose(){
    if(disposed)return;

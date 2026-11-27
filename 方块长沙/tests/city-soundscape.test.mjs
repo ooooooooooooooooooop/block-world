@@ -48,6 +48,8 @@ const ecology=graph=>graph.evidence().soundscape.ecology;
 test('minimal context retains the five legacy sources and one buffer',()=>{
  const context=richContext();delete context.createOscillator;
  const graph=createAmbienceGraph(context);graph.setRunning(true);update(graph);
+ const wet=scene();wet.weather='rain';wet.mix.rain=1;update(graph,wet);
+ assert.equal(graph.evidence().soundscape.peakNodes,22);
  assert.equal(graph.evidence().voices,5);
  assert.equal(graph.evidence().targets.road,.6*.22);
  assert.equal(context.buffers,1);assert.equal(context.nodes.filter(n=>n.kind==='buffer').length,5);
@@ -242,4 +244,47 @@ test('foreground closure rejects new media and blocks late play and radio ended 
  const guide=audio.playGuide({url:'/guide.mp3'});
  await audio.dispose();elements[1].complete();
  assert.equal(await guide,false);assert.equal(elements[1].paused,true);
+});
+
+test('rain shares the noise buffer, resets ecology, and peaks at 37 nodes',()=>{
+ const context=richContext(),graph=createAmbienceGraph(context);
+ graph.setRunning(true);update(graph);
+ context.currentTime=ecology(graph).deadline;update(graph);
+ assert.equal(ecology(graph).event,'bird');
+ const prior=context.nodes.findLast(node=>node.kind==='oscillator');
+ const wet=scene();wet.weather='rain';wet.mix.rain=1;
+ update(graph,wet);
+ assert.deepEqual(prior.frequency.events,[]);
+ assert.notEqual(prior.stopped,undefined);
+ assert.deepEqual(graph.evidence().soundscape.rain,{active:true,target:.08,cutoff:2200,failures:0});
+ assert.equal(context.buffers,1);
+ context.currentTime=ecology(graph).deadline;update(graph,wet);
+ const eventGain=context.nodes.at(-1).gain;
+ assert.equal(Math.max(...eventGain.events.filter(e=>e[0]==='ramp').map(e=>e[1])),.018*.8*.30);
+ assert.equal(graph.evidence().soundscape.peakNodes,37);
+ assert.equal(context.peak,37);
+ const rainGain=context.nodes.find(n=>n.type==='lowpass'&&n.frequency?.value===2200).connections[0].gain;
+ update(graph,{...wet,enclosure:'interior',mix:{rain:.08}});
+ assert.equal(graph.evidence().soundscape.rain.cutoff,650);
+ update(graph,{...scene(),weather:'mist'});
+ assert.equal(graph.evidence().soundscape.rain.active,false);
+ assert.equal(rainGain.value,0);assert.deepEqual(rainGain.events,[]);
+ graph.dispose();
+});
+
+test('rain creation failure disconnects all four partial nodes and can retry',()=>{
+ const context=richContext(),graph=createAmbienceGraph(context);
+ graph.setRunning(true);
+ const factory=context.createBufferSource;
+ context.createBufferSource=()=>Object.assign(factory(),{start(){throw new Error('start failed');}});
+ const wet=scene();wet.weather='rain';wet.mix.rain=1;
+ update(graph,wet);
+ assert.equal(graph.evidence().soundscape.rain.failures,1);
+ assert.equal(graph.evidence().soundscape.nodes,31);
+ assert.ok(context.nodes.slice(-4).every(node=>!node.connected));
+ context.createBufferSource=factory;
+ update(graph,wet);
+ assert.equal(graph.evidence().soundscape.rain.active,true);
+ assert.equal(context.buffers,1);
+ graph.dispose();assert.ok(context.nodes.every(node=>!node.connected));
 });

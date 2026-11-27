@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CITY_LIGHTING, setCelestialDirection, sampleCitySkyGLSL } from './city-lighting.mjs';
+import { CITY_LIGHTING, resolveCityLighting, setCelestialDirection, sampleCitySkyGLSL } from './city-lighting.mjs';
 
 const TWO_PI = Math.PI * 2;
 const WATER_SHADER_VERSION = 2;
@@ -311,15 +311,43 @@ function buildWaterFragmentBody(config) {
 `;
 }
 
+const RAIN_GRID_PERIOD = 256;
+const RAIN_RIPPLE_GLSL = /* glsl */`
+uniform float uRainStrength;
+uniform float uRainTime;
+uniform vec2 uRainOrigin;
+
+vec2 cityRainSlope(vec2 grid) {
+  vec2 cell = mod(floor(grid), 256.0);
+  vec3 hash = fract(vec3(cell.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  hash += dot(hash, hash.yzx + 33.33);
+  vec3 random = fract((hash.xxy + hash.yzz) * hash.zyx);
+  vec2 delta = fract(grid) - mix(vec2(0.32), vec2(0.68), random.xy);
+  float radius = length(delta);
+  float age = fract(uRainTime + random.z);
+  float offset = radius - age * 0.31;
+  float footprint = max(length(fwidth(grid)), 0.001);
+  float ring = exp(-abs(offset) * 52.0) * cos(offset * 115.0);
+  float fade = smoothstep(0.0, 0.12, age) * (1.0 - smoothstep(0.55, 1.0, age));
+  float detail = 1.0 - smoothstep(0.035, 0.15, footprint);
+  return delta / max(radius, 0.001) * ring * fade * detail * 0.11;
+}
+`;
+
 export function createCityWater({ material, quality = 'medium' } = {}) {
   if (!material) throw new TypeError('createCityWater requires a material');
   let currentQuality = Object.hasOwn(WATER_QUALITY_CONFIG, quality) ? quality : 'medium';
   let config = WATER_QUALITY_CONFIG[currentQuality];
   let mode = 'day';
+  let weather = 'clear';
+  const rainLayers = () => weather !== 'rain' || currentQuality === 'low' ? 0 : currentQuality === 'high' ? 2 : 1;
   let disposed = false;
 
   const uniforms = {
     uPhase: { value: 0 },
+    uRainStrength: { value: 0 },
+    uRainTime: { value: 0 },
+    uRainOrigin: { value: new THREE.Vector2() },
     uWorldOrigin: { value: new THREE.Vector2(0, 0) },
     uSunDir: { value: new THREE.Vector3() },
     uSkyTop: { value: new THREE.Color() },
@@ -343,9 +371,13 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
   let lastCameraX;
   let lastCameraZ;
 
-  function setTime(value) {
+  function setTime(value, nextWeather = 'clear') {
     if (!Object.hasOwn(CITY_LIGHTING, value) || !Object.hasOwn(WATER_PALETTE, value)) return;
-    const light = CITY_LIGHTING[value];
+    const before = rainLayers();
+    weather = nextWeather;
+    if (rainLayers() !== before) material.needsUpdate = true;
+    uniforms.uRainStrength.value = weather === 'rain' ? 1 : 0;
+    const light = resolveCityLighting(value, weather);
     const water = WATER_PALETTE[value];
     mode = value;
     setCelestialDirection(light.azimuthDeg, light.elevationDeg, uniforms.uSunDir.value);
@@ -375,12 +407,17 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
   function advance(dt = 0) {
     const step = Math.max(0, Math.min(Number(dt) || 0, 0.1));
     uniforms.uPhase.value = (uniforms.uPhase.value + step * 0.65) % TWO_PI;
+    uniforms.uRainTime.value = (uniforms.uRainTime.value + step * 1.4) % 1;
   }
 
   function syncOrigin(x = 0, z = 0, cameraX, cameraZ) {
     const originX = Number(x);
     const originZ = Number(z);
     uniforms.uWorldOrigin.value.set(Number.isFinite(originX) ? originX : 0, Number.isFinite(originZ) ? originZ : 0);
+    uniforms.uRainOrigin.value.set(
+      uniforms.uWorldOrigin.value.x % RAIN_GRID_PERIOD,
+      uniforms.uWorldOrigin.value.y % RAIN_GRID_PERIOD,
+    );
     const viewX = Number.isFinite(cameraX) ? cameraX : uniforms.uWorldOrigin.value.x;
     const viewZ = Number.isFinite(cameraZ) ? cameraZ : uniforms.uWorldOrigin.value.y;
     if (viewX === lastCameraX && viewZ === lastCameraZ) return;
@@ -415,10 +452,11 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
   }
 
   material.customProgramCacheKey = () =>
-    `city-water-v${WATER_SHADER_VERSION}-w${config.waveLayers}-b${config.bankLights ? 1 : 0}-p${config.pixelLayer3 ? 1 : 0}-s${config.shadowMaskGlint ? 1 : 0}`;
+    `city-water-v${WATER_SHADER_VERSION}-w${config.waveLayers}-b${config.bankLights ? 1 : 0}-p${config.pixelLayer3 ? 1 : 0}-s${config.shadowMaskGlint ? 1 : 0}${rainLayers() ? `-r${rainLayers()}` : ''}`;
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
+    const ripples = rainLayers();
 
     shader.vertexShader = replaceExact(
       shader.vertexShader,
@@ -436,7 +474,7 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
     shader.fragmentShader = replaceExact(
       shader.fragmentShader,
       '#include <common>',
-      `#include <common>\n${buildWaterFragmentHeader(config)}`,
+      `#include <common>\n${buildWaterFragmentHeader(config)}${ripples ? RAIN_RIPPLE_GLSL : ''}`,
       'fragment common',
     );
     if (config.shadowMaskGlint) {
@@ -447,10 +485,20 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
         'fragment shadowmap_pars_fragment',
       );
     }
+    let body = buildWaterFragmentBody(config);
+    if (ripples) {
+      const normal = 'vec3 wN = normalize';
+      const slope = ripples === 2
+        ? '0.7 * (cityRainSlope(wRainGrid) + cityRainSlope(wRainGrid + vec2(73.5, 109.5)))'
+        : 'cityRainSlope(wRainGrid)';
+      body = replaceExact(body, normal, `vec2 wRainGrid = vWaterPosition.xz + uRainOrigin;
+    wSlope += uRainStrength * ${slope};
+    ${normal}`, 'rain slope');
+    }
     shader.fragmentShader = replaceExact(
       shader.fragmentShader,
       '#include <opaque_fragment>',
-      `${buildWaterFragmentBody(config)}\n#include <opaque_fragment>`,
+      `${body}\n#include <opaque_fragment>`,
       'fragment opaque_fragment',
     );
   };
@@ -476,6 +524,8 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
       version: WATER_SHADER_VERSION,
       mode,
       quality: currentQuality,
+      weather,
+      rainLayers: rainLayers(),
       ...config,
       phase: uniforms.uPhase.value,
       origin: [uniforms.uWorldOrigin.value.x, uniforms.uWorldOrigin.value.y],

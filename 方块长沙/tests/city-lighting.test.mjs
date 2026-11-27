@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
   CITY_LIGHTING,
+  resolveCityLighting,
   setCelestialDirection,
   createShadowBasis,
   snapShadowTarget,
@@ -119,6 +120,7 @@ test('共用天空着色、浮云色板同步与 createCityLighting 幂等单次
     const rt = {
       texture: tex,
       envScene,
+      skyTop: envScene.children[0].material.uniforms.top.value.getHex(),
       disposed: 0,
       dispose() { this.disposed += 1; },
     };
@@ -156,10 +158,19 @@ test('共用天空着色、浮云色板同步与 createCityLighting 幂等单次
   assert.ok(nightBranchIdx > 0 && fwidthIdx > 0 && fwidthIdx < nightBranchIdx, 'fwidth 必须在星点分支外统一求导');
   assert.doesNotMatch(skyFrag.slice(nightBranchIdx), /\b(?:fwidth|dFdx|dFdy)\s*\(/, '星点分支内严禁调用导数函数');
 
-  lighting.setTime('sunset');
-  lighting.setTime('night');
+  lighting.setTime('sunset', 'rain');
+  lighting.setTime('night', 'mist');
   assert.equal(createdTargets.length, 3);
   assert.equal(boundEnvs.length, 3);
+
+  assert.deepEqual(createdTargets.map(rt => rt.skyTop), Object.values(CITY_LIGHTING).map(p => p.top));
+  const version = skyMesh.material.version;
+  for (const weather of ['rain', 'mist', 'clear']) {
+    lighting.setTime('night', weather);
+    assert.equal(sun.intensity, resolveCityLighting('night', weather).key);
+    assert.equal(boundEnvs.length, 3);
+  }
+  assert.equal(skyMesh.material.version, version);
 
   // Prototype-chain keys must be ignored without throwing or mutating state
   assert.doesNotThrow(() => lighting.setTime('toString'));

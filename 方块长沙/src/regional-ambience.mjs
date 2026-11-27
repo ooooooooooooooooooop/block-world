@@ -34,7 +34,7 @@ export function createAmbienceRegions(entry,data,rules=AMBIENCE_RULES){
  let index=createPlanarIndex(records,r=>{const points=r.polygon??r.points,pad=r.reach+(r.halfWidth??0);return{minX:Math.min(...points.map(p=>p[0]))-pad,maxX:Math.max(...points.map(p=>p[0]))+pad,minZ:Math.min(...points.map(p=>p[1]))-pad,maxZ:Math.max(...points.map(p=>p[1]))+pad};},{cellSize:64});
  return{query:(x,z)=>index?.query(x,z)??[],evidence:()=>({owner:entry.key,records:records.length,byKind:Object.fromEntries(['green','water','road'].map(k=>[k,records.filter(r=>r.kind===k).length])),disposed:!index}),dispose(){index=null;records.length=0;}};
 }
-export function regionalAmbience(player,entries,{support=null,time='day',rules=AMBIENCE_RULES,trafficActivity,npcDensity}={}){
+export function regionalAmbience(player,entries,{support=null,time='day',rules=AMBIENCE_RULES,trafficActivity,npcDensity,weather='clear',underBridge=false}={}){
  const weights={green:0,road:0,water:0},contributors={};
  for(const entry of entries)for(const r of entry.ambienceRegions?.query(player.x,player.z)??[]){
   const d=r.polygon?polygonDistance(player.x,player.z,r):Math.max(0,distance(player.x,player.z,r.points)-r.halfWidth);let value=smooth(1-d/r.reach);
@@ -52,6 +52,10 @@ export function regionalAmbience(player,entries,{support=null,time='day',rules=A
  if(hasTraffic)mix.road*= (0.75+0.25*trafficActivity)*(time==='sunset'?.9:1);
  if(Number.isFinite(npcDensity)&&npcDensity>=0&&npcDensity<=1)mix.crowd=npcDensity*(time==='night'?.35:time==='sunset'?.8:1)*outside;
  const scene={version:1,time,enclosure:interior?'interior':'outdoor',spaceId:interior?support.id:null,label:interior?'室内与地下通道':weights.water>.45?'滨水':weights.green>.55?'公园绿地':weights.road>.2?'城市街道':'室外',weights,mix,contributors,basis:'mapped geometry + explicit model support enclosure; sound mix and reach estimated'};
+ if(weather==='rain'||weather==='mist'){
+  scene.weather=weather;
+  mix.rain=weather==='rain'?(interior?.08:underBridge?.35:1):0;
+ }
  if(hasTraffic)scene.legacyRoad=legacyRoad;
  return scene;
 }

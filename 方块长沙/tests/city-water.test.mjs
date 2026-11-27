@@ -264,3 +264,37 @@ test('Xiangjiang view selects and fades local anchors across all waterfront stop
   assert.equal(water.uniforms.uBankStrength.value, 0);
   water.dispose();
 });
+
+test('water weather uses legacy GLSL and cache keys except for medium and high rain',()=>{
+ for(const quality of ['low','medium','high']){
+  const material=new THREE.MeshLambertMaterial(),water=createCityWater({material,quality});
+  const key=material.customProgramCacheKey(),baseline=compileLambert(material);
+  const version=material.version;
+  water.setTime('day','mist');
+  assert.equal(material.version,version);
+  assert.equal(water.uniforms.uRainStrength.value,0);
+  assert.equal(compileLambert(material).fragmentShader,baseline.fragmentShader);
+  water.setTime('day','rain');
+  const shader=compileLambert(material);
+  assert.equal(water.uniforms.uRainStrength.value,1);
+  assert.equal(shader.vertexShader,baseline.vertexShader);
+  if(quality==='low'){
+   assert.equal(material.version,version);
+   assert.equal(material.customProgramCacheKey(),key);
+   assert.equal(shader.fragmentShader,baseline.fragmentShader);
+  }else{
+   assert.equal(material.customProgramCacheKey(),key+(quality==='medium'?'-r1':'-r2'));
+   assert.match(shader.fragmentShader,/wSlope \+= uRainStrength/);
+   assert.match(shader.fragmentShader,/fwidth\(grid\)/);
+   assert.ok(shader.fragmentShader.indexOf('wSlope += uRainStrength')<shader.fragmentShader.indexOf('vec3 wN ='));
+   water.syncOrigin(2048,-2048);
+   assert.deepEqual(water.uniforms.uRainOrigin.value.toArray(),[0,-0]);
+   for(let i=0;i<300;i++)water.advance(.1);
+   assert.ok(water.uniforms.uRainTime.value>=0&&water.uniforms.uRainTime.value<1);
+  }
+  water.setTime('day','clear');
+  assert.equal(material.customProgramCacheKey(),key);
+  assert.equal(compileLambert(material).fragmentShader,baseline.fragmentShader);
+  water.dispose();
+ }
+});

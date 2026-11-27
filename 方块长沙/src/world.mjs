@@ -26,6 +26,7 @@ import {createPeopleBatch} from './people-batch.mjs';
 import {partitionRenderGeometry} from './render-batches.mjs';
 import {createCityLighting} from './city-lighting.mjs';
 import {createCityClouds} from './city-clouds.mjs';
+import {createCityWeather,isWeatherMode,rainShelter} from './city-weather.mjs';
 import {createCityWater} from './city-water.mjs';
 import {createStreetscapeKit} from './streetscape-details.mjs';
 import {compileTrafficRoad,createTrafficSystem} from './traffic-system.mjs';
@@ -419,6 +420,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   if(archStructureMaterial)archStructureMaterial.userData.worldShared=true;
   const lighting=createCityLighting(scene,sun,{renderer,materials});
   const cityClouds=createCityClouds(scene);
+  const cityWeather=createCityWeather(scene);
   const surfaces=createPixelPalette({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy())});
   const [sourceModelKit]=await Promise.all([
     createSourceModelKit({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy())}),
@@ -467,6 +469,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const npcs = [], citizens = new Map();
   const npcId=n=>n.citizen.id;
   let activeConversation=null,photoAim=null,lastCaptureEvidence=null;
+  let captureSequence=0,lastEncodedCapture=0;
   let lightEmittersCache = [], lightEmittersDirty = true;
   function getLightEmitters() {
     if (lightEmittersDirty) {
@@ -492,6 +495,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   worldRoot.add(playerMade.root);
   let renderOriginX = 0, renderOriginZ = 0;
   let disposed = false, photoMode = false, photoOptions = {}, cameraMode = 'third', timeMode = 'day';
+  let weather = 'clear', cameraShelter = 'outdoor', playerUnderBridge = false, lastShelterAt = -Infinity;
   let routePoints = [], routeIndex = 0, autoWalk = false, blocked = null, lastStateEmit = 0, lastNeighborhood = '', lastNpcRefresh = 0;
   let routeLine = null, moveVelocity={x:0,z:0}, walkPhase=0,cameraFeetY=null;
   let spatialRevision=0,walkingGraphCache=null,pendingWalkingNetwork=null;
@@ -512,7 +516,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   function waterAt(entry,x,z,y){return hitsUnbridgedWater(entry,x,z,y,entries.values());}
   function ambienceAtPlayer(){
     return regionalAmbience(player,entries.values(),{
-      support:authoredSurface(player.x,player.z,player.groundY),time:timeMode,
+      support:authoredSurface(player.x,player.z,player.groundY),time:timeMode,weather,underBridge:playerUnderBridge,
       trafficActivity:traffic.activityAt(player.x,player.y,player.z),npcDensity:nearbyNpcDensity(player,npcs),
     });
   }
@@ -909,7 +913,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch,
       distanceWalked: player.distanceWalked,bodyYaw:playerMade.root.rotation.y,velocity:{...moveVelocity}, activeChunks: entries.size, npcCount: npcs.length,
       nearestPoi, loading: inflight.size > 0, blocked: blocked ? { ...blocked } : null,
-      cameraMode, photoMode, autoWalk,
+      cameraMode, photoMode, autoWalk, weather,
     };
     try { onState?.(state); } catch { /* consumer callback */ }
   }
@@ -1142,7 +1146,19 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     shadowDirty = true;
   }
 
-  function updateCamera(dt=0) {
+  function syncWeatherShelter(force = false) {
+    if (weather !== 'rain' || !Number.isFinite(player.x)) return;
+    const now = performance.now();
+    if (!force && now - lastShelterAt < 100) return;
+    lastShelterAt = now;
+    const eye = { x: camera.position.x + renderOriginX, y: camera.position.y, z: camera.position.z + renderOriginZ };
+    const cameraSupport = authoredSurface(eye.x, eye.z, eye.y - 1.72);
+    cameraShelter = rainShelter(eye, cameraSupport, entries.values());
+    const playerSupport = authoredSurface(player.x, player.z, player.groundY);
+    playerUnderBridge = rainShelter({ x: player.x, y: player.y + 1.72, z: player.z }, playerSupport, entries.values()) === 'bridge';
+  }
+
+  function updateCamera(dt=0,forceShelter=true) {
     cameraFeetY=dt>0&&Number.isFinite(cameraFeetY)?cameraFeetY+(player.y-cameraFeetY)*(1-Math.exp(-18*dt)):player.y;
     const aim=photoMode?photoAim:player,mode=photoMode?(photoOptions.view||'first'):cameraMode;
     const fx=Math.sin(aim.yaw),fz=-Math.cos(aim.yaw);
@@ -1168,6 +1184,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
         if(companion)companion.root.rotation.y=bodyHeading(camera.position.x+renderOriginX-companion.root.position.x,camera.position.z+renderOriginZ-companion.root.position.z);
       }
     }
+    syncWeatherShelter(forceShelter);
   }
 
   function nearestPoi() {
@@ -1364,7 +1381,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       if (t >= 1) { facadeGlowCurrent = facadeGlowTarget; facadeGlowDuration = 0; }
       cityBuildingKit?.setNightGlow?.(facadeGlowCurrent);
     }
-    rebaseIfNeeded(); updateNpcs(dt); updateCamera(dt); cityWater.advance(dt); cityClouds.update(dt,player.x,player.z,renderOriginX,renderOriginZ); evictChunks(); notifyState();
+    rebaseIfNeeded(); updateNpcs(dt); updateCamera(dt,false); cityWater.advance(dt); cityWeather.advance(dt); cityClouds.update(dt,player.x,player.z,renderOriginX,renderOriginZ); evictChunks(); notifyState();
     if (performance.now() - lastNpcRefresh > 1200) {
       lastNpcRefresh = performance.now();
       for (let i = npcs.length - 1; i >= 0; i--) if (Math.hypot(npcs[i].root.position.x - player.x, npcs[i].root.position.z - player.z) > 300) {
@@ -1400,6 +1417,25 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       casterChanged = false;
     }
   }
+  function syncWeatherFog() {
+    const preset = QUALITY_PRESETS[qualityMode];
+    scene.fog.near = preset.fogNear * (weather === 'mist' ? 0.48 : weather === 'rain' ? 0.33 : 1);
+    scene.fog.far = preset.fogFar * (weather === 'mist' ? 0.72 : weather === 'rain' ? 0.58 : 1);
+  }
+  function setWeather(mode) {
+    if (disposed || !isWeatherMode(mode) || mode === weather) return;
+    weather = mode;
+    cameraShelter = 'outdoor';
+    playerUnderBridge = false;
+    lighting.setTime(timeMode, weather);
+    cityWater.setTime(timeMode, weather);
+    cityClouds.setTime(timeMode, weather);
+    cityWeather.setWeather(weather);
+    syncWeatherFog();
+    syncWeatherShelter(true);
+    cityWeather.syncFrame(camera, renderOriginX, renderOriginZ, cameraShelter);
+    notifyState(true);
+  }
   function setQuality(mode) {
     if (!Object.hasOwn(QUALITY_PRESETS, mode)) return;
     qualityMode = mode;
@@ -1412,20 +1448,22 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       sun.shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize);
       if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
     }
-    scene.fog.near = preset.fogNear;
-    scene.fog.far = preset.fogFar;
+    syncWeatherFog();
     camera.far = preset.cameraFar;
     camera.updateProjectionMatrix();
     cityWater.setQuality(mode);
+    cityWeather.setQuality(mode);
     shadowDirty = true;
     resize();
     notifyState(true);
   }
   function prepareFrame(forceShadow = false) {
+    syncWeatherShelter();
     const cameraWorld = { x:camera.position.x + renderOriginX, z:camera.position.z + renderOriginZ };
     traffic.sync({cameraWorld:player, renderOriginX, renderOriginZ});
     streetscapeKit.syncEcology(entries.values(), {quality:qualityMode, cameraWorld, enabled:ecologyEnabled});
     cityWater.syncOrigin(renderOriginX, renderOriginZ, camera.position.x + renderOriginX, camera.position.z + renderOriginZ);
+    cityWeather.syncFrame(camera, renderOriginX, renderOriginZ, cameraShelter);
     lighting.update(camera,player,renderOriginX,renderOriginZ);
     streetLighting.update(player,getLightEmitters());
     syncNpcBatch();
@@ -1444,7 +1482,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     heritageKit.setTime(mode);
     sourceModelKit.setTime(mode);
     for (const entry of entries.values()) setLandmarkTime(entry.refinedLandmark, mode);
-    lighting.setTime(mode);cityWater.setTime(mode);cityClouds.setTime(mode);streetscapeKit.setTime(mode);wuyiKit.setTime(mode);environmentKit.setTime(mode);streetLighting.setTime(mode);cityBuildingKit?.setTime?.(mode);
+    lighting.setTime(mode,weather);cityWater.setTime(mode,weather);cityClouds.setTime(mode,weather);streetscapeKit.setTime(mode);wuyiKit.setTime(mode);environmentKit.setTime(mode);streetLighting.setTime(mode);cityBuildingKit?.setTime?.(mode);
     const nextGlow = mode === 'night' ? 1.0 : mode === 'sunset' ? 0.35 : 0.0;
     if (mode === 'day') {
       facadeGlowCurrent = facadeGlowFrom = facadeGlowTarget = 0.0;
@@ -1567,29 +1605,33 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if (!Number.isFinite(player.x) || !findEntry(player.x, player.z)) throw new Error('当前地面未加载，不能拍摄空场景');
     const targetWidth = Math.max(1, Math.floor(Number(width) || 1920));
     const targetHeight = Math.max(1, Math.floor(Number(height) || 1080));
+    let outputCanvas, captureEvidence, sequence;
     try {
       if(routeLine)routeLine.visible=false;
       renderer.setSize(targetWidth, targetHeight, false);
       camera.aspect = targetWidth / targetHeight; camera.updateProjectionMatrix(); updateCamera();
       if (hideNpcs) for (const npc of npcs) npc.root.visible = false;
       prepareFrame(true);renderer.render(scene, camera);
-      lastCaptureEvidence={routeGuide:{present:Boolean(routeLine),visible:Boolean(routeLine?.visible)},colourPipeline:cityColourEvidence(renderer),capturedAt:new Date().toISOString(),visibleSubjects:photoSubjects(camera),placeBinding:currentPlace()??placeBindings.observationAt({x:player.x,y:player.groundY,z:player.z}),visiblePeople:photoPeople(camera),companionId:photoOptions.companionId||null,photoView:photoOptions.view||cameraMode,yaw:photoAim?.yaw??player.yaw,pitch:photoAim?.pitch??player.pitch,fov:camera.fov};
-      const outputCanvas = canvas.ownerDocument.createElement('canvas');
+      captureEvidence={weather,time:timeMode,routeGuide:{present:Boolean(routeLine),visible:Boolean(routeLine?.visible)},colourPipeline:cityColourEvidence(renderer),capturedAt:new Date().toISOString(),visibleSubjects:photoSubjects(camera),placeBinding:currentPlace()??placeBindings.observationAt({x:player.x,y:player.groundY,z:player.z}),visiblePeople:photoPeople(camera),companionId:photoOptions.companionId||null,photoView:photoOptions.view||cameraMode,yaw:photoAim?.yaw??player.yaw,pitch:photoAim?.pitch??player.pitch,fov:camera.fov};
+      outputCanvas = canvas.ownerDocument.createElement('canvas');
       outputCanvas.width = targetWidth; outputCanvas.height = targetHeight;
       const context = outputCanvas.getContext('2d');
       if (!context) throw new Error('Could not create PNG capture canvas');
       context.drawImage(canvas, 0, 0, targetWidth, targetHeight);
-      const blob = await new Promise((resolve, reject) => outputCanvas.toBlob((result) => result ? resolve(result) : reject(new Error('PNG capture returned an empty blob')), 'image/png'));
-      if (!(blob instanceof Blob) || blob.size === 0 || blob.type !== 'image/png') throw new Error('PNG capture did not produce image data');
-      return blob;
+      sequence = ++captureSequence;
     } finally {
-      // The user can cancel or resize while PNG encoding is pending.
-      // Restore the current play context, not the stale pre-capture canvas size.
       npcs.forEach(npc=>{npc.root.visible=!(photoMode&&photoOptions.hideNpcs);});
       if (hideNpcs) shadowDirty = true;
       resize();updateCamera();
       render();
     }
+    const blob = await new Promise((resolve, reject) => outputCanvas.toBlob((result) => result ? resolve(result) : reject(new Error('PNG capture returned an empty blob')), 'image/png'));
+    if (!(blob instanceof Blob) || blob.size === 0 || blob.type !== 'image/png') throw new Error('PNG capture did not produce image data');
+    if (sequence > lastEncodedCapture) {
+      lastEncodedCapture = sequence;
+      lastCaptureEvidence = captureEvidence;
+    }
+    return blob;
   }
 
   async function restore(state) {
@@ -1624,7 +1666,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if (routeLine) { worldRoot.remove(routeLine); disposeTree(routeLine); routeLine = null; }
     worldRoot.remove(playerMade.root); disposeTree(playerMade.root);
     for (const material of [groundMat, roadMat, bridgeMat, shoreMat, waterCutMat]) material.dispose();
-    cityWater.dispose();environmentKit.dispose();streetLighting.dispose();streetscapeKit.dispose();cityClouds.dispose();coverArray.dispose();
+    cityWeather.dispose();cityWater.dispose();environmentKit.dispose();streetLighting.dispose();streetscapeKit.dispose();cityClouds.dispose();coverArray.dispose();
     for (const material of surfaceMaterials.values())material.dispose();
     worldRoot.remove(peopleBatch.root);peopleBatch.dispose();cityBuildingKit.dispose();heritageKit.dispose();sourceModelKit.dispose();wuyiKit.dispose();surfaces.dispose();materials.dispose();lighting.dispose();renderer.dispose();
   }
@@ -1655,7 +1697,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   notifyState(true);
   return { update, render, resize, getAmbience:ambienceAtPlayer, planWalkingRoute,planPlaceRoute,getPlaceBindings:()=>placeBindings.evidence(),getMapPlaces:()=>registeredPlacesForMap(pois,placeBindings.evidence(),fittedConnections({entrancesOnly:true})),getScenicRoutes:()=>SCENIC_DATA.areas,getScenicEvidence:()=>[...entries.values()].flatMap(e=>e.scenicArrivalEvidence??[]),getPlaceDestination:poi=>scenicDestination(poi,player,placeBindings)??placeBindings.destination(poi,{records:walkingGraphCache?.revision===spatialRevision?walkingGraphCache.connections:fittedConnections(),from:player}), inspectStepContact:(from,to)=>{const checks=[],baseY=walkingSurface(findEntry(to.x,to.z),to.x,to.z,from.y);return{baseY,contact:stepContact(from,to,baseY,checks),checks};}, traceWalk:(a,b,options)=>options?.body?bodyWalk(a,b,{countProbes:false}):staticWalk(a,b),getStandingSupport:standingSupportAt,getWalkingSurfaceAt:p=>walkingSurface(findEntry(p.x,p.z),p.x,p.z,p.y), getVisibleSurfaceEvidence:()=>[...entries.values()].map(e=>({owner:e.key,...e.visibleSurfaceOwnership})),getWalkCorridorEvidence:walkCorridorEvidence, getWalkConnectionEvidence:()=>({revision:spatialRevision,supportCompilations:sourceFootprintEvidence(),records:(walkingGraphCache?.revision===spatialRevision?walkingGraphCache.connections:fittedConnections()).map(r=>({...r,corridorId:connectionPath(entries.get(r.owner),r.id)?.id??null})),network:walkingGraphCache?.revision===spatialRevision?walkingGraphCache.evidence:null}), getInteractionCandidate, getPlaceInteractionCandidate, getSurfaceEvidence:()=>[...entries.values()].flatMap(e=>e.surfaceEvidence), getState: () => {
     if (!Number.isFinite(player.x)) return { x: Number(start.x) || 0, y: 0, z: Number(start.z) || 0, yaw: 0, pitch: -0.12, distanceWalked: 0,
-      activeChunks: entries.size, npcCount: npcs.length, nearestPoi: null, loading: inflight.size > 0, blocked: blocked ? { ...blocked } : null };
+      weather, activeChunks: entries.size, npcCount: npcs.length, nearestPoi: null, loading: inflight.size > 0, blocked: blocked ? { ...blocked } : null };
     const poi = nearestPoi(),surface=authoredSurface(player.x,player.z,player.groundY),place=currentPlace(surface);
     if(visitConnectionRevision!==spatialRevision){visitConnections=fittedConnections({entrancesOnly:true});visitConnectionRevision=spatialRevision;}
     const visitPosition={x:player.x,y:player.groundY,z:player.z};
@@ -1666,6 +1708,6 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       activeChunks: entries.size, npcCount: npcs.length,
       place,arrivals,visitTargets,
       nearestPoi: poi ? { id: poi.id ?? null, name: poi.name ?? '',objectId:poiObjectId(poi),pointRole:'representative',eligibleVisit:!place?.objectId||place.objectId===poiObjectId(poi),distance: Math.hypot(Number(poi.world.x) - player.x, Number(poi.world.z) - player.z) } : null,
-      loading: inflight.size > 0, blocked: blocked ? { ...blocked } : null, cameraMode, cameraFov:camera.fov, photoMode, photoView:photoOptions.view||null, photoAim:photoAim?{yaw:photoAim.yaw,pitch:photoAim.pitch}:null, time: timeMode, autoWalk, routeIndex, routePointCount: routePoints.length,autoSteering:{...autoSteering,active:Boolean(autoBypass),actorId:autoBypass?.actorId??null,waypoints:autoBypass?.points.length??0,candidateSpeed:autoBypass?.speed??null,mode:autoBypass?.type??(autoBypass?'bypass':null)} };
-  }, getPublicElevatedAreaMap:()=>[...entries.values()].flatMap(e=>(e.elevatedPublicAreas??[]).map(({id,sourceKey,polygon,holes})=>({id,sourceKey,polygon,holes}))), getLocalMap:()=>{const local=[...entries.values()].filter(e=>Math.abs(e.originX+size/2-player.x)<size&&Math.abs(e.originZ+size/2-player.z)<size);return{roads:local.flatMap(e=>e.roads.filter(r=>!r.areaSpine)),areas:local.flatMap(e=>[...(e.publicAreas??[]),...(e.elevatedPublicAreas??[])]),water:local.flatMap(e=>e.water),buildings:local.flatMap(e=>[...e.buildings,...sourceModelKit.mapBuildings(e),...heritageKit.mapBuildings(e)])};}, getCitizenState:citizenSnapshot, getNpcStates:()=>npcs.map(n=>({id:npcId(n),name:n.name,activity:{kind:n.citizen.activity.kind,remaining:n.citizen.activity.remaining,cycle:n.citizen.activity.cycle,heading:n.citizen.activity.heading,heldBy:Object.keys(n.citizen.interruptions)},direction:n.direction,profileSpeed:n.speed,identitySeed:n.citizen.profile.seed,heading:n.root.rotation.y,initialized:Boolean(n.surfaceInitialized),x:n.root.position.x,y:n.root.position.y,z:n.root.position.z,behavior:n.behavior,locomotion:n.locomotion,speed:Math.hypot(n.velocity?.x??0,n.velocity?.z??0),visible:n.root.visible,pathId:n.roadId,pathDistance:n.pathDistance,surfaceOffset:n.root.position.y-(sampleTerrain(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z)??n.root.position.y),groundError:Math.abs(n.root.position.y-(walkingSurface(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z,n.root.position.y)??n.root.position.y)),intersectsBuilding:buildingsAt(n.root.position.x,n.root.position.z,n.root.position.y),intersectsFurniture:furnitureAt(n.root.position.x,n.root.position.z,n.root.position.y),intersectsWater:waterAt(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z,n.root.position.y)})), getSourceModelEvidence:()=>sourceModelKit.evidence([...entries.values()]), getSceneEvidence:()=>({traffic:traffic.evidence(),streetEcology:{enabled:ecologyEnabled,...streetscapeKit.evidence().ecology},siteGrading:[...entries.values()].filter(e=>e.siteGrading?.fields.length).map(e=>({owner:e.key,...e.siteGrading.evidence()})),routeGuide:{present:Boolean(routeLine),visible:Boolean(routeLine?.visible)},collisionBody:{...ACTOR_BODY,staticClearance:'shared-body-cylinder',stepSolids:'standing-tread-profile'},ambience:ambienceAtPlayer(),ambienceRegions:[...entries.values()].map(e=>e.ambienceRegions.evidence()),heritage:[...entries.values()].flatMap(e=>e.heritage??[]),heritageLibrary:heritageKit.evidence(),plantingBeds:[...entries.values()].flatMap(e=>e.plantingBeds??[]),surfaceOpenings:wuyiKit.surfaceOpenings.evidence(),walkSpaces:[...entries.values()].map(e=>({key:e.key,...e.walkSurfaceIndex.evidence()})),indoorRetail:[...entries.values()].flatMap(e=>e.indoorRetail??[]),circulations:[...entries.values()].flatMap(e=>e.circulations??[]),retailFrontages:[...entries.values()].flatMap(e=>e.retailFrontages??[]),rejectedBuildings:[...entries.values()].flatMap(e=>e.rejectedBuildings||[]),cityFacades:[...entries.values()].flatMap(e=>e.facadeEvidence||[]),wuyiBuildings:[...wuyiKit.buildings.values()],npcRenderedParts:peopleBatch.evidence().count,npcExpectedParts:npcs.filter(n=>n.root.visible).reduce((sum,n)=>sum+n.parts.filter(m=>m.userData.renderEnabled!==false).length,0),npcCapacity:peopleBatch.evidence().capacity,npcBatches:peopleBatch.evidence().batches,environment:[...entries.values()].map(e=>({chunkKey:e.key,...e.environmentEvidence,wuyi:e.wuyiEnvironment,index:e.furnitureIndex?.evidence()})),environmentLibrary:environmentKit.evidence(),wuyiEnvironmentLibrary:wuyiKit.environmentEvidence(),pixelSurfaces:surfaces.evidence(),buildingMaterialPalette:cityBuildingKit.evidence(),cityFacadeBatches:[...entries.values()].flatMap(e=>e.group.children.filter(m=>m.material?.userData?.cityFacadeAtlas).map(m=>({vertices:m.geometry.attributes.position.count,paletteEntries:m.geometry.attributes.facadePalette?.count??0,paletteStorage:m.geometry.attributes.facadePalette?.array.constructor.name??null}))),materials:materials.evidence(),colourPipeline:cityColourEvidence(renderer),lighting:lighting.evidence(),streetLighting:streetLighting.evidence(),environmentEmitters:[...entries.values()].flatMap(e=>e.environmentLightEmitters??[]),cameraPose:{x:camera.position.x+renderOriginX,y:camera.position.y,z:camera.position.z+renderOriginZ,smoothedFeetY:cameraFeetY,rig:cameraRig.getEvidence()},renderCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,cameraFov:camera.fov,renderer:renderer.getContext().getParameter(renderer.getContext().RENDERER),unmaskedRenderer:(()=>{const gl=renderer.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info');return ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):null;})(),furniture:[...entries.values()].flatMap(e=>e.furniture||[]),underground:[...entries.values()].flatMap(e=>e.undergroundEvidence?[e.undergroundEvidence]:[]),surfaceMetro:[...entries.values()].flatMap(e=>e.surfaceMetroEvidence||[]),surfaceModel:'Wuyi photo-informed grading with boundary blend; approximate, not surveyed'}),stopMovement(){moveVelocity={x:0,z:0};},getRenderGroundContacts({includePlayer=false}={}){worldRoot.updateMatrixWorld(true);const ray=new THREE.Raycaster(),out=[];for(const n of [...npcs,...(includePlayer?[{name:"player",root:playerMade.root,roadId:"player"}]:[])]){ray.set(new THREE.Vector3(n.root.position.x-renderOriginX,n.root.position.y+2.3,n.root.position.z-renderOriginZ),new THREE.Vector3(0,-1,0));ray.far=5;const hits=ray.intersectObject(worldRoot,true).filter(h=>{if(isDecorativeVisual(h.object)||peopleBatch.ownsMesh(h.object)||h.object.material?.transparent||h.face.normal.y<.5)return false;let o=h.object;while(o){if(o===playerMade.root||npcs.some(n=>n.root===o))return false;o=o.parent;}return true;});const h=nearestFootSurface(hits,n.root.position.y);out.push({name:n.name,x:n.root.position.x,z:n.root.position.z,feetY:n.root.position.y,path:n.roadId,visibleSurfaceY:h?.point.y??null,delta:h?h.point.y-n.root.position.y:null,material:h?.object.material?.color?.getHexString(),pixelSurface:h?.object.material?.map?.userData?.pixelSurface});}return out;},getPhotoSubjects({width=1920,height=1080}={}){updateCamera();const framing=camera.clone();framing.aspect=width/height;framing.updateProjectionMatrix();return photoSubjects(framing);},setCameraFov(value){camera.fov=clamp(Number(value)||65,32,85);camera.updateProjectionMatrix();}, setReviewLabelsVisible:wuyiKit.setLabelsVisible, setPhotoAspect, setTime, setQuality, getQuality:()=>qualityMode, setCameraMode, setPhotoMode, setPhotoView, endInteraction, getPhotoResumeFov:()=>photoAim?.resumeFov??camera.fov, getLastCapture:()=>lastCaptureEvidence?structuredClone(lastCaptureEvidence):null, capture, setRoute, setAutoWalk, restore, interact, dispose };
+      loading: inflight.size > 0, blocked: blocked ? { ...blocked } : null, cameraMode, cameraFov:camera.fov, photoMode, photoView:photoOptions.view||null, photoAim:photoAim?{yaw:photoAim.yaw,pitch:photoAim.pitch}:null, time: timeMode, weather, autoWalk, routeIndex, routePointCount: routePoints.length,autoSteering:{...autoSteering,active:Boolean(autoBypass),actorId:autoBypass?.actorId??null,waypoints:autoBypass?.points.length??0,candidateSpeed:autoBypass?.speed??null,mode:autoBypass?.type??(autoBypass?'bypass':null)} };
+  }, getPublicElevatedAreaMap:()=>[...entries.values()].flatMap(e=>(e.elevatedPublicAreas??[]).map(({id,sourceKey,polygon,holes})=>({id,sourceKey,polygon,holes}))), getLocalMap:()=>{const local=[...entries.values()].filter(e=>Math.abs(e.originX+size/2-player.x)<size&&Math.abs(e.originZ+size/2-player.z)<size);return{roads:local.flatMap(e=>e.roads.filter(r=>!r.areaSpine)),areas:local.flatMap(e=>[...(e.publicAreas??[]),...(e.elevatedPublicAreas??[])]),water:local.flatMap(e=>e.water),buildings:local.flatMap(e=>[...e.buildings,...sourceModelKit.mapBuildings(e),...heritageKit.mapBuildings(e)])};}, getCitizenState:citizenSnapshot, getNpcStates:()=>npcs.map(n=>({id:npcId(n),name:n.name,activity:{kind:n.citizen.activity.kind,remaining:n.citizen.activity.remaining,cycle:n.citizen.activity.cycle,heading:n.citizen.activity.heading,heldBy:Object.keys(n.citizen.interruptions)},direction:n.direction,profileSpeed:n.speed,identitySeed:n.citizen.profile.seed,heading:n.root.rotation.y,initialized:Boolean(n.surfaceInitialized),x:n.root.position.x,y:n.root.position.y,z:n.root.position.z,behavior:n.behavior,locomotion:n.locomotion,speed:Math.hypot(n.velocity?.x??0,n.velocity?.z??0),visible:n.root.visible,pathId:n.roadId,pathDistance:n.pathDistance,surfaceOffset:n.root.position.y-(sampleTerrain(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z)??n.root.position.y),groundError:Math.abs(n.root.position.y-(walkingSurface(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z,n.root.position.y)??n.root.position.y)),intersectsBuilding:buildingsAt(n.root.position.x,n.root.position.z,n.root.position.y),intersectsFurniture:furnitureAt(n.root.position.x,n.root.position.z,n.root.position.y),intersectsWater:waterAt(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z,n.root.position.y)})), getSourceModelEvidence:()=>sourceModelKit.evidence([...entries.values()]), getSceneEvidence:()=>({traffic:traffic.evidence(),streetEcology:{enabled:ecologyEnabled,...streetscapeKit.evidence().ecology},siteGrading:[...entries.values()].filter(e=>e.siteGrading?.fields.length).map(e=>({owner:e.key,...e.siteGrading.evidence()})),routeGuide:{present:Boolean(routeLine),visible:Boolean(routeLine?.visible)},collisionBody:{...ACTOR_BODY,staticClearance:'shared-body-cylinder',stepSolids:'standing-tread-profile'},ambience:ambienceAtPlayer(),ambienceRegions:[...entries.values()].map(e=>e.ambienceRegions.evidence()),heritage:[...entries.values()].flatMap(e=>e.heritage??[]),heritageLibrary:heritageKit.evidence(),plantingBeds:[...entries.values()].flatMap(e=>e.plantingBeds??[]),surfaceOpenings:wuyiKit.surfaceOpenings.evidence(),walkSpaces:[...entries.values()].map(e=>({key:e.key,...e.walkSurfaceIndex.evidence()})),indoorRetail:[...entries.values()].flatMap(e=>e.indoorRetail??[]),circulations:[...entries.values()].flatMap(e=>e.circulations??[]),retailFrontages:[...entries.values()].flatMap(e=>e.retailFrontages??[]),rejectedBuildings:[...entries.values()].flatMap(e=>e.rejectedBuildings||[]),cityFacades:[...entries.values()].flatMap(e=>e.facadeEvidence||[]),wuyiBuildings:[...wuyiKit.buildings.values()],npcRenderedParts:peopleBatch.evidence().count,npcExpectedParts:npcs.filter(n=>n.root.visible).reduce((sum,n)=>sum+n.parts.filter(m=>m.userData.renderEnabled!==false).length,0),npcCapacity:peopleBatch.evidence().capacity,npcBatches:peopleBatch.evidence().batches,environment:[...entries.values()].map(e=>({chunkKey:e.key,...e.environmentEvidence,wuyi:e.wuyiEnvironment,index:e.furnitureIndex?.evidence()})),environmentLibrary:environmentKit.evidence(),wuyiEnvironmentLibrary:wuyiKit.environmentEvidence(),pixelSurfaces:surfaces.evidence(),buildingMaterialPalette:cityBuildingKit.evidence(),cityFacadeBatches:[...entries.values()].flatMap(e=>e.group.children.filter(m=>m.material?.userData?.cityFacadeAtlas).map(m=>({vertices:m.geometry.attributes.position.count,paletteEntries:m.geometry.attributes.facadePalette?.count??0,paletteStorage:m.geometry.attributes.facadePalette?.array.constructor.name??null}))),materials:materials.evidence(),colourPipeline:cityColourEvidence(renderer),lighting:lighting.evidence(),weather:{...cityWeather.evidence(),fogNear:scene.fog.near,fogFar:scene.fog.far,playerUnderBridge},streetLighting:streetLighting.evidence(),environmentEmitters:[...entries.values()].flatMap(e=>e.environmentLightEmitters??[]),cameraPose:{x:camera.position.x+renderOriginX,y:camera.position.y,z:camera.position.z+renderOriginZ,smoothedFeetY:cameraFeetY,rig:cameraRig.getEvidence()},renderCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,cameraFov:camera.fov,renderer:renderer.getContext().getParameter(renderer.getContext().RENDERER),unmaskedRenderer:(()=>{const gl=renderer.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info');return ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):null;})(),furniture:[...entries.values()].flatMap(e=>e.furniture||[]),underground:[...entries.values()].flatMap(e=>e.undergroundEvidence?[e.undergroundEvidence]:[]),surfaceMetro:[...entries.values()].flatMap(e=>e.surfaceMetroEvidence||[]),surfaceModel:'Wuyi photo-informed grading with boundary blend; approximate, not surveyed'}),stopMovement(){moveVelocity={x:0,z:0};},getRenderGroundContacts({includePlayer=false}={}){worldRoot.updateMatrixWorld(true);const ray=new THREE.Raycaster(),out=[];for(const n of [...npcs,...(includePlayer?[{name:"player",root:playerMade.root,roadId:"player"}]:[])]){ray.set(new THREE.Vector3(n.root.position.x-renderOriginX,n.root.position.y+2.3,n.root.position.z-renderOriginZ),new THREE.Vector3(0,-1,0));ray.far=5;const hits=ray.intersectObject(worldRoot,true).filter(h=>{if(isDecorativeVisual(h.object)||peopleBatch.ownsMesh(h.object)||h.object.material?.transparent||h.face.normal.y<.5)return false;let o=h.object;while(o){if(o===playerMade.root||npcs.some(n=>n.root===o))return false;o=o.parent;}return true;});const h=nearestFootSurface(hits,n.root.position.y);out.push({name:n.name,x:n.root.position.x,z:n.root.position.z,feetY:n.root.position.y,path:n.roadId,visibleSurfaceY:h?.point.y??null,delta:h?h.point.y-n.root.position.y:null,material:h?.object.material?.color?.getHexString(),pixelSurface:h?.object.material?.map?.userData?.pixelSurface});}return out;},getPhotoSubjects({width=1920,height=1080}={}){updateCamera();const framing=camera.clone();framing.aspect=width/height;framing.updateProjectionMatrix();return photoSubjects(framing);},setCameraFov(value){camera.fov=clamp(Number(value)||65,32,85);camera.updateProjectionMatrix();}, setReviewLabelsVisible:wuyiKit.setLabelsVisible, setPhotoAspect, setTime, setWeather, setQuality, getQuality:()=>qualityMode, setCameraMode, setPhotoMode, setPhotoView, endInteraction, getPhotoResumeFov:()=>photoAim?.resumeFov??camera.fov, getLastCapture:()=>lastCaptureEvidence?structuredClone(lastCaptureEvidence):null, capture, setRoute, setAutoWalk, restore, interact, dispose };
 }

@@ -407,3 +407,17 @@ test('game-hud.mjs 图鉴卡片在播放/加载指定章节时自动同步并高
     globalThis.devicePixelRatio = prevDpr;
   }
 });
+
+test('weather selectors dispatch together and photo mode restores the previous weather',async()=>{
+ const [html,app]=await Promise.all(['index.html','src/app.mjs'].map(file=>readFile(path.join(ROOT,file),'utf8')));
+ for(const id of ['weather-setting','photo-weather']){
+  const select=html.match(new RegExp(`<select id="${id}">([^]*?)</select>`));
+  assert.deepEqual([...select[1].matchAll(/value="([^"]+)"/g)].map(match=>match[1]),['clear','mist','rain']);
+ }
+ assert.match(app,/if\(!session\.photography\)previousWeather=currentWeather/);
+ assert.match(app,/setWeather\(previousWeather\)/);
+ assert.match(app,/select\.onchange=e=>setWeather\(e\.target\.value\)/);
+ assert.match(app,/select\.onfocus=\(\)=>\{input\.clear\(\);world\.stopMovement\(\);\}/);
+ assert.match(app,/if\(e\.code!=='Escape'\)e\.stopPropagation\(\)/);
+ assert.match(app,/weather:captured\.weather/);
+});

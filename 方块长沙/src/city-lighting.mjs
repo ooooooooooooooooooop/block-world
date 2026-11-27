@@ -62,6 +62,28 @@ export const CITY_LIGHTING = Object.freeze({
   }),
 });
 
+const WEATHER_PALETTES = Object.fromEntries(Object.entries(CITY_LIGHTING).map(([time, base]) => {
+  const blend = (from, to, amount) => new THREE.Color(from).lerp(new THREE.Color(to), amount).getHex();
+  const blueGray = 0x71858a;
+  return [time, {
+    mist: Object.freeze({
+      ...base, key: base.key * 0.78, hemi: base.hemi * 1.02, fill: base.fill * 1.05,
+      top: blend(base.top, base.horizon, 0.30), haloStrength: base.haloStrength * 0.65,
+      cloud: Object.freeze({ ...base.cloud, color: blend(base.cloud.color, base.horizon, 0.25), opacity: base.cloud.opacity * 0.82 }),
+    }),
+    rain: Object.freeze({
+      ...base, key: base.key * 0.55, hemi: base.hemi * 0.92, fill: base.fill * 1.06,
+      top: blend(blend(base.top, base.horizon, 0.45), blueGray, 0.15), haloStrength: base.haloStrength * 0.35,
+      cloud: Object.freeze({ ...base.cloud, color: blend(base.cloud.color, blueGray, 0.40), opacity: Math.min(0.98, base.cloud.opacity * 1.12) }),
+    }),
+  }];
+}));
+
+export function resolveCityLighting(time, weather = 'clear') {
+  if (!Object.hasOwn(CITY_LIGHTING, time)) return undefined;
+  return weather === 'mist' || weather === 'rain' ? WEATHER_PALETTES[time][weather] : CITY_LIGHTING[time];
+}
+
 const DEG2RAD = Math.PI / 180;
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 const FALLBACK_UP = new THREE.Vector3(0, 0, -1);
@@ -244,17 +266,11 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
     toneMapped: false,
   });
 
+  const environmentUniforms = THREE.UniformsUtils.clone(sharedSkyUniforms);
+
   // Independent PMREM sky material without sun/moon disc or stars to prevent low-res cube jitter.
   const envSkyMaterial = new THREE.ShaderMaterial({
-    uniforms: {
-      top: sharedSkyUniforms.top,
-      horizon: sharedSkyUniforms.horizon,
-      bottom: sharedSkyUniforms.bottom,
-      uSunDir: sharedSkyUniforms.uSunDir,
-      uHaloColor: sharedSkyUniforms.uHaloColor,
-      uHaloStrength: sharedSkyUniforms.uHaloStrength,
-      uSunsetBand: sharedSkyUniforms.uSunsetBand,
-    },
+    uniforms: environmentUniforms,
     vertexShader: SKY_VERTEX_SHADER,
     fragmentShader: ENV_SKY_FRAGMENT_SHADER,
     side: THREE.BackSide,
@@ -270,7 +286,7 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
   sky.renderOrder = -100;
   scene.add(sky);
 
-  // Reuse the visible sky's linear colours. Bind this PMREM to physical
+  // Use the authored clear sky colours. Bind this PMREM to physical
   // materials only: r186 Lambert also consumes a global scene.environment,
   // which would duplicate its existing hemisphere/ambient illumination.
   const environmentScene = new THREE.Scene();
@@ -285,10 +301,24 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
   let mode = 'day';
   let disposed = false;
 
-  function setTime(value) {
-    if (!Object.hasOwn(CITY_LIGHTING, value)) return;
+  let palette = CITY_LIGHTING.day;
+  let boundEnvironment;
+
+  function setSkyUniforms(uniforms, p, basis) {
+    uniforms.top.value.setHex(p.top);
+    uniforms.horizon.value.setHex(p.horizon);
+    uniforms.bottom.value.setHex(p.bottom);
+    uniforms.uSunDir.value.copy(basis.direction);
+    uniforms.uHaloColor.value.setHex(p.haloColor);
+    uniforms.uHaloStrength.value = p.haloStrength;
+    uniforms.uSunsetBand.value = p.sunsetBand;
+  }
+
+  function setTime(value, weather = 'clear') {
+    const p = resolveCityLighting(value, weather);
+    if (disposed || !p) return;
     mode = value;
-    const p = CITY_LIGHTING[mode];
+    palette = p;
     const basis = MODE_SHADOW_BASES[mode];
     hemi.color.setHex(p.skyLight);
     hemi.groundColor.setHex(p.groundLight);
@@ -297,13 +327,7 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
     sun.color.setHex(p.keyColor);
     sun.intensity = p.key;
 
-    sharedSkyUniforms.top.value.setHex(p.top);
-    sharedSkyUniforms.horizon.value.setHex(p.horizon);
-    sharedSkyUniforms.bottom.value.setHex(p.bottom);
-    sharedSkyUniforms.uSunDir.value.copy(basis.direction);
-    sharedSkyUniforms.uHaloColor.value.setHex(p.haloColor);
-    sharedSkyUniforms.uHaloStrength.value = p.haloStrength;
-    sharedSkyUniforms.uSunsetBand.value = p.sunsetBand;
+    setSkyUniforms(sharedSkyUniforms, p, basis);
 
     skyMaterial.uniforms.uKeyColor.value.setHex(p.keyColor);
     const discRad = p.discRadiusDeg * DEG2RAD;
@@ -315,11 +339,16 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
     scene.fog.color.setHex(p.horizon);
 
     if (!environments.has(mode)) {
+      setSkyUniforms(environmentUniforms, CITY_LIGHTING[mode], basis);
       const start = performance.now();
       environments.set(mode, generator.fromScene(environmentScene, 0, 0.1, 10, { size: 64 }));
       environmentBuildMs += performance.now() - start;
     }
-    materials.setEnvironment(environments.get(mode).texture);
+    const environment = environments.get(mode).texture;
+    if (environment !== boundEnvironment) {
+      materials.setEnvironment(environment);
+      boundEnvironment = environment;
+    }
   }
 
   setTime(mode);
@@ -341,7 +370,7 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
     evidence() {
       return {
         mode,
-        ...CITY_LIGHTING[mode],
+        ...palette,
         workingSpace: 'Linear-sRGB',
         outputSpace: 'sRGB',
         style: 'authored sky; diffuse lights and managed physical sky reflections',

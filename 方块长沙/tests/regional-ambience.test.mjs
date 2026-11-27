@@ -84,3 +84,12 @@ test('one lazily enabled audio device survives toggles/visibility and fully rele
  await a.setActive(true);assert.equal(a.evidence().graph.master,.6);await a.setEnabled(false);await a.setActive(false);await a.setActive(true);assert.equal(c.state,'suspended');
  await a.setEnabled(true);assert.equal(made,1);await a.dispose();await a.dispose();await a.setEnabled(true);assert.equal(c.state,'closed');assert.equal(c.stopped,5);assert.equal(a.evidence().graph.bufferBytes,0);assert.equal(a.evidence().graph.voices,0);assert.equal(a.evidence().active,false);
 });
+
+test('rain mix uses explicit interior first, then overhead bridge coverage',()=>{
+ const point={x:0,y:0,z:0},support={id:'room',acoustics:{enclosure:'interior'}};
+ assert.deepEqual(regionalAmbience(point,[],{weather:'clear',underBridge:true}),regionalAmbience(point,[]));
+ assert.equal(regionalAmbience(point,[],{weather:'mist'}).mix.rain,0);
+ assert.equal(regionalAmbience(point,[],{weather:'rain'}).mix.rain,1);
+ assert.equal(regionalAmbience(point,[],{weather:'rain',underBridge:true}).mix.rain,.35);
+ assert.equal(regionalAmbience(point,[],{weather:'rain',underBridge:true,support}).mix.rain,.08);
+});

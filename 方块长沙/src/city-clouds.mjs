@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CITY_LIGHTING } from './city-lighting.mjs';
+import { resolveCityLighting } from './city-lighting.mjs';
 
 // Expressive voxel cloud layer for atmospheric depth; purely visual, no factual sky claim.
 
@@ -45,7 +45,7 @@ export function createCityClouds(scene, {
   }
 
   const geometry = new THREE.BoxGeometry(1, 1, 1);
-  const dayCloud = CITY_LIGHTING.day.cloud;
+  const dayCloud = resolveCityLighting('day').cloud;
   const material = new THREE.MeshLambertMaterial({
     color: dayCloud.color,
     emissive: dayCloud.emissive,
@@ -89,9 +89,8 @@ export function createCityClouds(scene, {
   scene.add(mesh);
 
   let mode = 'day';
-  function setTime(value) {
-    if (!Object.hasOwn(CITY_LIGHTING, value)) return;
-    const palette = CITY_LIGHTING[value].cloud;
+  function setTime(value, weather = 'clear') {
+    const palette = resolveCityLighting(value, weather)?.cloud;
     if (!palette) return;
     mode = value;
     material.color.setHex(palette.color);
