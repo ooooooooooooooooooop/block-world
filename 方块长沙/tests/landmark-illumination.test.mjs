@@ -18,6 +18,9 @@ import {poiObjectId} from '../src/place-bindings.mjs';
 import {visibleObjectSubjects} from '../src/scene-subjects.mjs';
 import {isOrangeMidNorth} from '../src/orange-mid-north.mjs';
 import {createWalkSurfaceIndex} from '../src/walk-spaces.mjs';
+import {assembleSourceArchitecture} from '../src/source-architecture.mjs';
+import {resolveCityLighting} from '../src/city-lighting.mjs';
+import {sampleTimeOfDay} from '../src/time-of-day.mjs';
 
 const json = path => JSON.parse(readFileSync(path));
 const pois = json('data/pois.json').records;
@@ -384,4 +387,154 @@ test('heritage lights only existing roof slots, ceilings and window backing in s
   kit.setTime('invalid');
   for(const material of illuminated) assert.equal(material.emissiveIntensity,0);
   kit.dispose();
+});
+
+test('Kaifu and Gongji reuse their window batches and roof slots across lighting and chunk reloads',t=>{
+  const kit=createHeritageKit({signs:false}), materialDisposals=new Map();
+  t.after(kit.dispose);
+  const samples=[12,17.5,18.5,23].map(hour=>sampleTimeOfDay(hour,'clear',resolveCityLighting));
+  for(const [key,id,windowCount] of [['-3_-4','kaifu-temple',297],['-5_-1','isle-gongji',64]]){
+    const data=json('data/chunks/'+key+'.json');
+    const makeEntry=()=>{
+      const entry={...data,key,originX:data.ix*1024,originZ:data.iz*1024,group:new T.Group()};
+      kit.prepare(entry,data,pois,sampleBaseTerrain);
+      entry.siteGrading=createSiteGrading(heritageGradingFields(entry.heritageSites,data),entry,
+        (x,z)=>sampleBaseTerrain(entry,x,z));
+      return entry;
+    };
+    const assemble=(entry,lit)=>{
+      const site=entry.heritageSites.find(s=>s.id===id),heightAt=(x,z)=>sampleTerrain(entry,x,z);
+      const baselineMaterials=new Map();
+      const material=(_,role)=>{
+        if(!baselineMaterials.has(role))baselineMaterials.set(role,new T.MeshStandardMaterial({
+          ...site.materialOptions?.[role],name:role,visible:role!=='section-cap',
+        }));
+        return baselineMaterials.get(role);
+      };
+      const {group,gateRoot}=lit?kit.assemble(site,entry,heightAt):
+        assembleSourceArchitecture(site,entry,{material,heightAt,profile:kit.profile,signs:false});
+      entry.group.add(group);
+      if(gateRoot)entry.group.add(gateRoot);
+      return entry.group;
+    };
+    const batch=root=>{
+      const groups=[];root.traverse(group=>{if(group.isGroup)groups.push(group);});
+      for(const group of groups){
+        for(const material of new Set(group.children.filter(o=>o.isMesh&&!o.isInstancedMesh).map(o=>o.material))){
+          mergeStaticMeshes(group,material,{volumeTriangles:8192});
+        }
+      }
+    };
+    const baseline=assemble(makeEntry(),false);
+    batch(baseline);
+    const bounds=new T.Box3().setFromObject(baseline),centre=bounds.getCenter(new T.Vector3());
+    const camera=new T.PerspectiveCamera(45,1,.1,2000);
+    camera.position.copy(centre).add(new T.Vector3(1,.6,2).multiplyScalar(bounds.getSize(new T.Vector3()).length()));
+    camera.lookAt(centre);camera.updateMatrixWorld();
+    const frustum=new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+    const submissions=root=>{
+      let draws=0,lights=0;
+      root.updateMatrixWorld();
+      root.traverseVisible(o=>{
+        if(o.isPointLight)lights++;
+        if(!o.isMesh||o.frustumCulled&&!frustum.intersectsObject(o))return;
+        draws+=Array.isArray(o.material)?o.geometry.groups.filter(g=>o.material[g.materialIndex]?.visible).length:Number(o.material.visible);
+      });
+      return {draws,lights};
+    };
+    const expected=submissions(baseline);
+    let baselineWindowBatches=0;
+    baseline.traverse(o=>{if(o.material?.name==='dark')baselineWindowBatches++;});
+    assert.ok(baselineWindowBatches>0,id);
+    assert.ok(expected.draws>0);
+    assert.equal(expected.lights,0);
+    disposeTree(baseline);
+    let pooled,poolSize;
+    for(let load=0;load<2;load++){
+      kit.setLightingSample(samples[2]);
+      const root=assemble(makeEntry(),true),illuminated=new Set();
+      let windows=0,eaves=0;
+      root.traverse(o=>{
+        if(o.isPointLight)assert.fail('Added PointLight at '+id);
+        if(!o.isMesh)return;
+        const {heritageLightWeight:weights,normal}=o.geometry.attributes;
+        const materials=Array.isArray(o.material)?o.material:[o.material];
+        materials.forEach((m,i)=>{
+          const light=m.userData.heritageLighting;
+          if(!light){
+            assert.equal(m.emissive?.getHex()??0,0,o.name);
+            if(weights)for(const g of o.geometry.groups.filter(g=>g.materialIndex===i)){
+              assert.ok(weights.array.subarray(g.start,g.start+g.count).every(w=>w===0),o.name);
+            }
+            return;
+          }
+          illuminated.add(m);
+          if(light.role==='window'){
+            assert.match(o.name,/:window-\d+$/);
+            assert.equal(m.emissive.getHex(),0xffd895);
+            windows++;
+          }else{
+            assert.equal(light.role,'eave');
+            assert.equal(m.emissive.getHex(),0xffc477);
+            assert.match(o.name,/:source-roof-\d+$/);
+            assert.equal(i,1);
+            assert.equal(light.vertexWeighted,true);
+            const {start,count}=o.geometry.groups.find(g=>g.materialIndex===1);
+            let underside=0,rim=0;
+            for(let j=start;j<start+count;j++){
+              const y=normal.getY(j);
+              assert.ok(y<=0,o.name);
+              assert.equal(weights.getX(j),y<0?1:0,o.name);
+              if(y<0)underside++;else rim++;
+            }
+            assert.ok(underside>0&&rim>0,o.name);
+            eaves++;
+          }
+        });
+      });
+      assert.equal(windows,windowCount,id);
+      assert.ok(eaves>0,id);
+      assert.equal([...illuminated].filter(m=>m.userData.heritageLighting.role==='window').length,1,id);
+      if(load===0){
+        pooled=illuminated;poolSize=kit.evidence().materials;
+        for(const m of pooled){
+          materialDisposals.set(m,0);
+          m.addEventListener('dispose',()=>materialDisposals.set(m,materialDisposals.get(m)+1));
+        }
+      }else{
+        assert.deepEqual(illuminated,pooled);
+        assert.equal(kit.evidence().materials,poolSize);
+      }
+      batch(root);
+      let windowBatches=0;
+      root.traverse(o=>{if(o.material?.userData?.heritageLighting?.role==='window')windowBatches++;});
+      assert.equal(windowBatches,baselineWindowBatches,id);
+      const checkSample=({pmrem:{a,b,weight}})=>{
+        for(const m of illuminated){
+          const light=m.userData.heritageLighting;
+          assert.ok(Math.abs(m.emissiveIntensity-(light[a]*(1-weight)+light[b]*weight))<1e-12,id);
+        }
+        assert.deepEqual(submissions(root),expected,id);
+      };
+      checkSample(samples[2]); // A newly built chunk inherits the current clock sample.
+      for(const mode of modes){
+        kit.setTime(mode);
+        checkSample({pmrem:{a:mode,b:mode,weight:0}});
+      }
+      for(const sample of samples){
+        kit.setLightingSample(sample);
+        checkSample(sample);
+      }
+      const released=new Map();
+      root.traverse(o=>{
+        if(!o.geometry||o.userData.sharedGeometry||released.has(o.geometry))return;
+        released.set(o.geometry,0);
+        o.geometry.addEventListener('dispose',()=>released.set(o.geometry,released.get(o.geometry)+1));
+      });
+      disposeTree(root);
+      assert.ok(released.size>0&&[...released.values()].every(n=>n===1),id);
+      assert.ok([...materialDisposals.values()].every(n=>n===0),id);
+    }
+  }
+  t.after(()=>assert.ok([...materialDisposals.values()].every(n=>n===1)));
 });

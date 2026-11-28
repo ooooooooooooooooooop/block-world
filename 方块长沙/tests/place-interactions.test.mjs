@@ -52,14 +52,21 @@ test('assembled landmark entrances expose the E guide only within physical reach
     ['cs-prd-8fd28c3acb','osm:way/1304229071','dufu-pavilion:south-pavilion-entry',-1],
     ['cs-a-2025-0023','osm:way/269856520','hunan-museum:entry',0],
     ['osm-way-466202947','osm:way/466202947','changsha-museum:entry',0],
+    ['cs-prd-4612f9c845','osm:way/272516791','academy-axis:axis-tour',0,'-7_1'],
+    ['cs-prd-ea5ea0dc05','osm:way/448727040','kaifu-temple:street-gate',0,'-3_-4'],
+    ['scene:osm:way/1382705167','osm:way/1382705167','isle-gongji:entry',0,'-5_-1'],
   ];
-  for(const [id,objectId,pathId,end] of cases){
-    const {x,z}=pois.find(poi=>poi.id===id).world;
+  for(const [id,objectId,pathId,end,owner] of cases){
+    const {x,z}=owner?{x:(Number(owner.split('_')[0])+.5)*manifest.chunkSize,
+      z:(Number(owner.split('_')[1])+.5)*manifest.chunkSize}:pois.find(poi=>poi.id===id).world;
     await world.restore({x,z});
     const records=world.getWalkConnectionEvidence().records.filter(r=>r.objectId===objectId);
     const path=records.find(r=>r.id===pathId);
     assert.ok(path,JSON.stringify({pathId,ids:records.map(r=>r.id),notices}));
+    if(owner)assert.equal(path.owner,owner,pathId);
+    assert.equal(path.anchorRole,'entrance',pathId);
     const point=path.points.at(end);
+    if(pathId==='kaifu-temple:street-gate')assert.equal(Math.floor(point.z/manifest.chunkSize),-3);
     assert.equal(await world.restore(point),true,pathId);
     const candidate=world.getPlaceInteractionCandidate();
     assert.equal(candidate?.place.id,id,JSON.stringify({pathId,point,state:world.getState()}));
@@ -67,6 +74,11 @@ test('assembled landmark entrances expose the E guide only within physical reach
     assert.ok(candidate.place.estimated&&candidate.place.curated);
     assert.equal(candidate.anchor.x,point.x);
     assert.equal(candidate.anchor.z,point.z);
+    assert.equal(candidate.place.priorityOverNpc,Boolean(owner),pathId);
+    if(owner){
+      assert.equal(world.getInteractionCandidate(),null,pathId);
+      assert.deepEqual(world.interact().placeCandidate,candidate,pathId);
+    }
     const guideEntry={landmarkGuides:[candidate.place]};
     const high={...candidate.anchor,y:candidate.anchor.y+1};
     assert.equal(findPlaceInteraction(high,loadedInteractionPlaces([guideEntry],high,options)),null,pathId);

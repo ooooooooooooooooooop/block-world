@@ -40,7 +40,7 @@ function fixture(){
     experience={registerPlace:p=>({id:p.id})};
     journey=testJourney;
     input=bindGameInput({canvas:$('world'),getContext:session.snapshot,onAction:handleAction,onManualMove:()=>clearRest()});
-    ({start,showPanel,closePanels,handleAction,get resting(){return restingBenchId;},get announced(){return announcedDiscoveries;},input});
+    ({start,showPanel,closePanels,handleAction,updateInteractionHint,get resting(){return restingBenchId;},get announced(){return announcedDiscoveries;},input});
   `,{document,performance:win.performance,createPlaySession:()=>session,createDialoguePicker:()=>null,
     createArrivalBannerTracker,createJourney,nearbyPlaceDestinations,bindGameInput,testWorld:world,testCalls:calls,
     testJourney:createJourney({pois:[destination],legacyVisited:[destination.id]}),setTimeout:()=>0,clearTimeout(){},
@@ -85,6 +85,23 @@ test('the place navigation button plans the nearby POI and an old request cannot
   await Promise.resolve();await Promise.resolve();
   assert.equal(f.session.panel,'place-panel');
   assert.equal(f.get('route-phase').textContent,'步行前往');
+});
+
+test('the guide selected by the world supplies both the hint and the E panel',()=>{
+  const f=fixture(),place={kind:'landmark-guide',id:'landmark',name:'Guide title',
+    basis:'Estimated from the assembled entrance',description:'Architecture description'};
+  f.world.npc=true;
+  f.world.place=place;
+  f.world.getInteractionCandidate=()=>null;
+  f.world.interact=()=>({found:false,placeCandidate:{place}});
+  f.api.updateInteractionHint();
+  assert.ok(f.get('npc-hint').children.join('').includes(place.name));
+  f.calls.length=0;
+  f.key('KeyE');
+  assert.equal(f.session.panel,'place-panel');
+  assert.equal(f.get('place-description').textContent,place.description);
+  assert.equal(f.get('place-basis').textContent,place.basis);
+  assert.deepEqual(f.calls,[]);
 });
 
 test('starting with a restored discovery seeds deduplication and the first movement ends bench rest',()=>{

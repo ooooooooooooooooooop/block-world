@@ -1174,7 +1174,7 @@ function handleAction(action){
   if(action==='interact'&&explorationVisible()){
     const result=world.interact();
     if(result.found){clearRest();openNpc(result);return;}
-    const candidate=world.getPlaceInteractionCandidate();
+    const candidate=result.placeCandidate??world.getPlaceInteractionCandidate();
     if(candidate)openPlace(candidate);else toast(result.message);
   }
 }

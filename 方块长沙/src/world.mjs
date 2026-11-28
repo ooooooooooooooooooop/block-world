@@ -86,17 +86,26 @@ const ASSEMBLED_LANDMARK_GUIDES = [
   {objectId:'osm:way/466202947',id:'osm-way-466202947',name:'长沙博物馆',
     anchorEnd:0,connectionIds:['changsha-museum:entry'],
     description:'浅色石材体量逐层后退，形成深浅交错的阴影。玻璃开口嵌在退台之间，把入口与厚重的石材立面区分开。'},
+  {objectId:'osm:way/272516791',id:'cs-prd-4612f9c845',name:'岳麓书院',
+    anchorEnd:0,connectionIds:['academy-axis:axis-tour'],priorityOverNpc:true,
+    description:'从入口沿中轴行进，可以看见门厅、庭院和讲堂前后相接。院落在一段段深檐之间留出开敞的空间。'},
+  {objectId:'osm:way/448727040',id:'cs-prd-ea5ea0dc05',name:'开福寺',
+    anchorEnd:0,connectionIds:['kaifu-temple:street-gate'],priorityOverNpc:true,
+    description:'从山门前看，门洞把街道与寺内前院连在一起。沿中轴向内，层层殿宇的檐线随着院落进深逐渐抬升。'},
+  {objectId:'osm:way/1382705167',id:'scene:osm:way/1382705167',name:'拱极楼',
+    anchorEnd:0,connectionIds:['isle-gongji:entry'],priorityOverNpc:true,
+    description:'入口步道通向楼前平台。从平台抬头，可以看见几层屋檐逐层收进，挑出的檐角把楼身轮廓映在江天之间。'},
 ];
 
 function registerAssembledLandmarkGuides(entry) {
-  for (const {objectId,id,name,description,anchorEnd,connectionIds} of ASSEMBLED_LANDMARK_GUIDES) {
+  for (const {objectId,id,name,description,anchorEnd,connectionIds,priorityOverNpc=false} of ASSEMBLED_LANDMARK_GUIDES) {
     const anchors = (entry.walkConnections ?? [])
       .filter(path => path.objectId === objectId && path.anchorRole === 'entrance' && connectionIds.includes(path.id))
       .map(path => path.points.at(anchorEnd));
     if (!anchors.length) continue;
     (entry.landmarkGuides ??= []).push({objectId,id,kind:'landmark-guide',name:name+'建筑导览',
       basis:'建筑形制依据参考照片，导览位置沿用场景已装配入口路径，属于场景估算。',
-      description,anchors,estimated:true,curated:true});
+      description,anchors,estimated:true,curated:true,priorityOverNpc});
   }
 }
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -2413,7 +2422,12 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       .sort((a,b)=>Math.hypot(a.root.position.x-player.x,a.root.position.y-player.y,a.root.position.z-player.z)-Math.hypot(b.root.position.x-player.x,b.root.position.y-player.y,b.root.position.z-player.z))
       .find(n=>interactionReachability(n).allowed);
   }
-  function getInteractionCandidate(){if(riding())return null;const near=findInteractionNpc();return near?{id:npcId(near),name:near.name,x:near.root.position.x,y:near.root.position.y,z:near.root.position.z}:null;}
+  function getInteractionCandidate(){
+    if(riding())return null;
+    const near=findInteractionNpc();
+    if(near&&getPlaceInteractionCandidate()?.place.priorityOverNpc)return null;
+    return near?{id:npcId(near),name:near.name,x:near.root.position.x,y:near.root.position.y,z:near.root.position.z}:null;
+  }
   function getPlaceInteractionCandidate() {
     if(riding())return null;
     const from={x:player.x,y:player.y,z:player.z};
@@ -2423,8 +2437,10 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
 
   function interact() {
     if(riding())return {found:false,message:'下车后交互'};
+    const placeCandidate=getPlaceInteractionCandidate();
+    if(placeCandidate?.place.priorityOverNpc)return {found:false,placeCandidate};
     const near=findInteractionNpc();
-    if (!near) return {found:false,message:'走近一位路人，再按 E 打个招呼。'};
+    if (!near) return {found:false,placeCandidate,message:'走近一位路人，再按 E 打个招呼。'};
     if(activeConversation&&activeConversation!==npcId(near))endInteraction();
     activeConversation=npcId(near);holdCitizenActivity(near.citizen,'conversation',{kind:'talk',heading:bodyHeading(player.x-near.root.position.x,player.z-near.root.position.z)},near.root.rotation.y);near.behavior=citizenActivity(near.citizen).kind;
     const context=npcEnvironment(near),atWuyi=inWuyi(player.x,player.z);

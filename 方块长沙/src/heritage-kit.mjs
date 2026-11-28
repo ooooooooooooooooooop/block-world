@@ -28,11 +28,22 @@ const LIGHTING = Object.freeze({
  window: {color:0xffd895, day:0, sunset:.09, night:.32, estimated:true},
  porch: {color:0xffce8c, day:0, sunset:.04, night:.13, estimated:true},
 });
-const ACADEMY_LIGHTING = new Map([
+function weightRoofUnderside(geometry){
+ const {normal}=geometry.attributes;
+ const weights=new Float32Array(normal.count);
+ // The graph slab gives the underside downward normals and its rim vertical faces.
+ for(let i=0;i<normal.count;i++)weights[i]=normal.getY(i)<0?1:0;
+ geometry.setAttribute('heritageLightWeight',new THREE.BufferAttribute(weights,1));
+}
+
+const WEIGHTED_COMPOUND_LIGHTING={roof:'eave',window:'window',weightRoofUnderside};
+const COMPOUND_LIGHTING = new Map([
  ['academy-axis',{roof:'eave',window:'window'}],
  ['academy-library',{roof:'eave',window:'window'}],
  ['academy-dacheng',{roof:'eave',window:'window'}],
  ['academy-hexi',{roof:'eave'}],
+ ['kaifu-temple',WEIGHTED_COMPOUND_LIGHTING],
+ ['isle-gongji',WEIGHTED_COMPOUND_LIGHTING],
 ]);
 
 export function createHeritageKit({surfaces=null,createMaterial=createCityMaterial,profile:overrides={},signs=true}={}){
@@ -57,11 +68,10 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
   const colours={roof:site.shape==='open-double-pyramid'?0x498b72:0x63716f,wood:0xa14c3c,soffit:0xb9c6bc,stone:0xe5dfcd,masonry:0xe5dfcd,floor:0xffffff,wall:0xc6b398,dark:0x392f29,window:0x51443a,gold:0xc8a14f,lattice:0xb8c2b9,...site.appearance?.palette},texture={roof:'roof-tile',ochreRoof:'roof-tile',rodRoof:'roof-rod',stone:'stone',shaft:'stone',masonry:'revetment',floor:'paving',wood:'wood',soffit:'soffit',brick:'brick',grass:'grass',sand:'sand'}[role];
   const m=role==='section-cap'?new THREE.MeshBasicMaterial({visible:false}):createMaterial(colours[role],{...(texture&&surfaces?{map:surfaces.texture(texture)}:{}),...(site.materialOptions?.[role]??{}),...(light?{emissive:light.color,emissiveIntensity:lightingSample?blendPreset(light,lightingSample):light[timeMode]}:{}),...(site.photo?{colourSource:{state:'reference-estimate',source:site.photo,observedAt:'2026-10-26'}}:{})});m.userData.worldShared=true;
   if(light)m.userData.heritageLighting={...light,role:lightingRole};
-  if(site.id==='dufu-pavilion'&&lightingRole==='window'){
-   // Gable ends and window backs already share a render batch. Keep both
-   // in it and limit the emissive contribution to the backing vertices.
+  if((site.id==='dufu-pavilion'&&lightingRole==='window')||
+     (lightingRole==='eave'&&COMPOUND_LIGHTING.get(site.id)?.weightRoofUnderside)){
    m.userData.heritageLighting.vertexWeighted=true;
-   m.customProgramCacheKey=()=> 'dufu-window-lighting-v1';
+   m.customProgramCacheKey=()=> 'heritage-weighted-lighting-v1';
    m.onBeforeCompile=shader=>{
     shader.vertexShader=shader.vertexShader
      .replace('#include <common>','#include <common>\nattribute float heritageLightWeight;\nvarying float vHeritageLightWeight;')
@@ -87,7 +97,7 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
     return pool.get(key);
     }:null});
   }
-  if(site.shape==='source-compound')return assembleSourceArchitecture(site,entry,{material,heightAt,profile,signs,lighting:ACADEMY_LIGHTING.get(site.id)??null});
+  if(site.shape==='source-compound')return assembleSourceArchitecture(site,entry,{material,heightAt,profile,signs,lighting:COMPOUND_LIGHTING.get(site.id)??null});
   const dufu=site.id==='dufu-pavilion',aiwan=site.id==='aiwan-pavilion',wangjiang=site.objectId==='osm:way/1546045032'&&site.id.startsWith('orange-wangjiang-');
   const wangjiangMain=wangjiang&&site.sourceKeys[0]==='way/1546045032';
   const eaveLight=dufu||aiwan||wangjiangMain?'eave':wangjiang?'porch':null;

@@ -152,12 +152,16 @@ export function assembleSourceArchitecture(site,entry,{material,heightAt,profile
   for(const at of Array.from({length:subdivisions+1},(_,i)=>-w.width/2+w.width*i/subdivisions))prism(rectangle(.07,.34,at),w.from-.07,w.to+.07,w.frameRole??'wood','window-mullion-'+i+'-'+at,{solid:false});
   for(const y of [w.from-.06,...(w.railHeights??[]),w.to])prism(rectangle(w.width+.12,.34),y,y+.07,w.frameRole??'wood','window-rail-'+i+'-'+y,{solid:false});
  }
+ const undersideMaterial=(geometry,role)=>{
+  lighting?.weightRoofUnderside?.(geometry);
+  return material(site,role,lighting?.roof??null);
+ };
  for(const [i,r]of site.roofs.entries()){
   const addRoofPart=(geometry,role,id)=>add(geometry,role,id,{profiled:true,parent:parentFor(r)});
   if(r.profile){
    const p=r.profile;if(p.kind!=='hip-gable'||!p.frame)throw new RangeError('Invalid source roof profile');
    const sections=roofProfileSections(p,r.from,r.to,profile),f=p.frame,matrix=new THREE.Matrix4().makeBasis(new THREE.Vector3(f.u[0],0,f.u[1]),new THREE.Vector3(0,1,0),new THREE.Vector3(f.v[0],0,f.v[1])),place=g=>g.applyMatrix4(matrix).translate(f.centre[0]-entry.originX,0,f.centre[1]-entry.originZ),role=r.role??'roof';
-   const geometry=place(curvedRoofGeometry(sections,{segments:profile.roofSegments,cornerPower:profile.cornerPower,thickness:profile.roofThickness,repeatMetres:4,undersideRepeatMetres:2,materialFaces:true})),mesh=addRoofPart(geometry,role,'source-roof-'+i);mesh.material=[material(site,role),material(site,p.soffitRole??'wood',lighting?.roof??null)];
+   const geometry=place(curvedRoofGeometry(sections,{segments:profile.roofSegments,cornerPower:profile.cornerPower,thickness:profile.roofThickness,repeatMetres:4,undersideRepeatMetres:2,materialFaces:true})),mesh=addRoofPart(geometry,role,'source-roof-'+i);mesh.material=[material(site,role),undersideMaterial(geometry,p.soffitRole??'wood')];
    if(p.gable)for(const side of[-1,1])addRoofPart(place(gablePanelGeometry({along:side*p.innerU,halfV:p.halfV*.66,shoulderY:r.from+(r.to-r.from)*.36,ridgeY:r.to-.55})),p.gableRole??'wall','source-gable-'+i+'-'+side);
    if(p.gable)addRoofPart(place(gableRidgeGeometry(p.innerU,r.to)),role,'source-ridge-'+i);
    continue;
@@ -168,7 +172,7 @@ export function assembleSourceArchitecture(site,entry,{material,heightAt,profile
   if(r.heightPlane&&(![r.heightPlane.origin,r.heightPlane.gradient].every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))))throw new RangeError('Invalid source roof plane');
   const finishedHeight=r.heightPlane?(_,x,z)=>gradingTargetHeight({targetY:r.from,targetPlane:r.heightPlane},x,z):roofHeight;
   const conformed=r.radialCentre?radialRoofCap(r,entry):conformGroundGeometry(cap,virtual,finishedHeight,0);if(!r.radialCentre)conformed.translate(minX-entry.originX,0,minZ-entry.originZ);cap.dispose();
-  const role=r.role??'roof',underside=r.undersideRole??'wood',sameMaterial=material(site,role)===material(site,underside),mesh=addRoofPart(roofSlabFromCap(conformed,{thickness:r.thickness??profile.roofThickness,repeatMetres:4,undersideRepeatMetres:2,materialFaces:!sameMaterial}),role,'source-roof-'+i);if(!sameMaterial)mesh.material=[material(site,role),material(site,underside,lighting?.roof??null)];conformed.dispose();
+  const role=r.role??'roof',underside=r.undersideRole??'wood',sameMaterial=material(site,role)===material(site,underside),mesh=addRoofPart(roofSlabFromCap(conformed,{thickness:r.thickness??profile.roofThickness,repeatMetres:4,undersideRepeatMetres:2,materialFaces:!sameMaterial}),role,'source-roof-'+i);if(!sameMaterial)mesh.material=[material(site,role),undersideMaterial(mesh.geometry,underside)];conformed.dispose();
   if(r.gableFrame){const f=r.gableFrame,role=r.gableRole??'brick',matrix=new THREE.Matrix4().makeBasis(new THREE.Vector3(f.u[0],0,f.u[1]),new THREE.Vector3(0,1,0),new THREE.Vector3(f.v[0],0,f.v[1]));for(const side of[-1,1]){const geometry=gablePanelGeometry({along:side*f.halfU,halfV:f.halfV,shoulderY:r.from,ridgeY:r.to}).applyMatrix4(matrix).translate(f.centre[0]-entry.originX,0,f.centre[1]-entry.originZ);boxSurfaceUV(geometry,material(site,role).map?.userData.repeatMetres??2);addRoofPart(geometry,role,'source-gable-'+i+'-'+side);}}
  }
  // Close to the exact finished plane, with one visible unioned cap below.
