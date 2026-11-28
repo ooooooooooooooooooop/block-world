@@ -55,6 +55,44 @@ function fixture(t){
   return {options,manifest,graph,pois,records,addWall:wall=>{wallFixture=wall;}};
 }
 
+test('Orange Isle south tip loads all nine chunks and restores public walking support after eviction',async t=>{
+  const {options,manifest}=fixture(t);
+  // Interior points on the mapped pedestrian area in chunk -4_3.
+  const start={x:-3910,z:3546},end={x:-3910,z:3547};
+  const south=Array.from({length:9},(_,i)=>`${-5+i%3}_${2+Math.floor(i/3)}`).sort();
+  const errors=t.mock.method(console,'error',()=>{});
+  const world=await createWorld({...options,manifest:{...manifest,start,cacheLimit:9}});
+  t.after(world.dispose);
+  const settle=async()=>{
+    for(let i=0;i<100&&world.getState().loading;i++){
+      await new Promise(resolve=>setImmediate(resolve));
+      world.pumpStreaming();
+    }
+    assert.equal(world.getState().loading,false);
+    assert.equal(errors.mock.callCount(),0,errors.mock.calls.map(c=>c.arguments.join(' ')).join('\n'));
+  };
+  const ownership=()=>world.getVisibleSurfaceEvidence().map(e=>e.owner).sort();
+  const checkPublicArea=()=>{
+    assert.deepEqual(ownership(),south);
+    assert.ok(world.getSurfaceEvidence().some(e=>e.sourceKey==='way/1554824397'&&e.role==='public-pedestrian-area'));
+    const area=world.getLocalMap().areas.find(a=>a.sourceKey==='way/1554824397');
+    assert.ok(area);
+    const y=world.getWalkingSurfaceAt(start);
+    assert.ok(Number.isFinite(y));
+    assert.ok(world.getStandingSupport({...start,y}));
+    assert.equal(world.traceWalk({...start,y},{...end,y},{body:true}).allowed,true);
+  };
+
+  await settle();
+  checkPublicArea();
+  assert.equal(await world.restore(manifest.start),true);
+  await settle();
+  assert.ok(!ownership().includes('-4_3'));
+  assert.equal(await world.restore(start),true);
+  await settle();
+  checkPublicArea();
+});
+
 test('real city photo subjects require an unobstructed frame and a saved photo for each stamp',async t=>{
   const {options}=fixture(t);
   let scene,camera;

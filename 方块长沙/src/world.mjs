@@ -228,10 +228,10 @@ export function segmentHitsFurniture(entry,from,to,floorAt=null,body=null){
  });
 }
 
-export function carveSurfaceOpenings(geometry,entry,openings){
+export function carveSurfaceOpenings(geometry,entry,openings,options){
  const p=geometry.attributes.position;if(!p)return geometry;geometry.computeBoundingBox();const b=geometry.boundingBox;
  if(!openings.overlaps({minX:b.min.x+entry.originX,maxX:b.max.x+entry.originX,minZ:b.min.z+entry.originZ,maxZ:b.max.z+entry.originZ},'ground'))return geometry;
- return cutGroundGeometry(geometry,entry,openings);
+ return cutGroundGeometry(geometry,entry,openings,options);
 }
 
 function terrainValues(terrain) {
@@ -921,7 +921,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     entry.publicAreas=publicAreaKit?.forChunk(entry.key)??[];
     for(const area of entry.publicAreas){
       const profile=roadSurfaceProfile(area),material=surfaceMaterial(profile);
-      const mesh=createPublicAreaMesh(area,entry,material,sampleTerrain,(g,e)=>carveSurfaceOpenings(g,e,e.groundOpenings));
+      const mesh=createPublicAreaMesh(area,entry,material,sampleTerrain,(g,e)=>
+        carveSurfaceOpenings(g,e,e.groundOpenings,{rejectFlatFloat32Slivers:true}));
       mesh.userData.walkSurface.rideBand=classifyRideBand({...area,outdoorPublicArea:true});
       entry.group.add(mesh);
       entry.surfaceEvidence.push({sourceKey:area.sourceKey,name:area.name,kind:area.kind,role:'public-pedestrian-area',profile,basis:'OSM area=yes source outline; ground elevation uses the shared terrain datum'});

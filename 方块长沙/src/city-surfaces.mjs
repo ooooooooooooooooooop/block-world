@@ -64,13 +64,33 @@ export function finishedGroundGeometry(positions,indices,entry,sampleGround,open
  return cutGroundGeometry(g,entry,openings);
 }
 // Already conformed public-ground skins use the same bounded 3D cutter.
-export function cutGroundGeometry(g,entry,openings){
+export function cutGroundGeometry(g,entry,openings,{rejectFlatFloat32Slivers=false}={}){
  // Reuse the bounded compiled cutter. The legacy unbounded cutter splits
  // distant triangles on every opening's infinite planes and fragments a fine
  // ground mesh even where no opening can overlap it.
  const cutter=openings.compileCut({originX:entry.originX,originZ:entry.originZ,layer:'ground'}),p=g.attributes.position,index=g.index,out=[],outIndex=[];
- for(let i=0;i<(index?.count??p.count);i+=3){const tri=[0,1,2].map(k=>{const j=index?index.getX(i+k):i+k;return[p.getX(j),p.getY(j),p.getZ(j)];});for(const poly of cutter.cutPolygon(tri))for(let j=1;j+1<poly.length;j++){const a=poly[0],b=poly[j],c=poly[j+1];if(Math.abs((b[0]-a[0])*(c[2]-a[2])-(b[2]-a[2])*(c[0]-a[0]))<=1e-8)continue;const n=out.length/3;out.push(...a,...b,...c);outIndex.push(n,n+1,n+2);}}
+ for(let i=0;i<(index?.count??p.count);i+=3){
+  const tri=[0,1,2].map(k=>{const j=index?index.getX(i+k):i+k;return[p.getX(j),p.getY(j),p.getZ(j)];});
+  for(const poly of cutter.cutPolygon(tri))for(let j=1;j+1<poly.length;j++){
+   const a=poly[0],b=poly[j],c=poly[j+1];
+   if(Math.abs((b[0]-a[0])*(c[2]-a[2])-(b[2]-a[2])*(c[0]-a[0]))<=1e-8)continue;
+   if(rejectFlatFloat32Slivers&&isFlatFloat32Sliver(a,b,c))continue;
+   const n=out.length/3;out.push(...a,...b,...c);outIndex.push(n,n+1,n+2);
+  }
+ }
  g.dispose();g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(out,3));g.setIndex(outIndex);g.computeVertexNormals();return g;
+}
+
+// Rounding can leave an upward finish between the ownership collector's
+// normal cutoff and the ring's double-area threshold.
+function isFlatFloat32Sliver(a,b,c){
+ const round=Math.fround,y=round(a[1]);
+ if(y!==round(b[1])||y!==round(c[1]))return false;
+ const ax=round(a[0]),az=round(a[2]);
+ const bx=round(b[0])-ax,bz=round(b[2])-az;
+ const cx=round(c[0])-ax,cz=round(c[2])-az;
+ const upwardDoubleArea=bz*cx-bx*cz;
+ return upwardDoubleArea>1e-12&&upwardDoubleArea<1e-8;
 }
 export function horizontalSurfaceUV(geometry,entry,repeatMetres){
   const p=geometry.attributes.position,uv=new Float32Array(p.count*2);
