@@ -325,7 +325,7 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
     return environments.get(mode).texture;
   }
 
-  function applyPalette(p, basis, continuous = false, keyScale = 1) {
+  function applyPalette(p, basis, continuous = false, keyScale = 1, skyDirection = basis.direction) {
     const setColor = (target, value) => continuous ? target.copy(value) : target.setHex(value);
     palette = p;
     setColor(hemi.color, p.skyLight);
@@ -337,7 +337,7 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
 
     if (continuous) {
       for (const name of ['top', 'horizon', 'bottom']) sharedSkyUniforms[name].value.copy(p[name]);
-      sharedSkyUniforms.uSunDir.value.copy(basis.direction);
+      sharedSkyUniforms.uSunDir.value.copy(skyDirection);
       sharedSkyUniforms.uHaloColor.value.copy(p.haloColor);
       sharedSkyUniforms.uHaloStrength.value = p.haloStrength;
       sharedSkyUniforms.uSunsetBand.value = p.sunsetBand;
@@ -376,8 +376,9 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
     const sample = sampleTimeOfDay(hour, weather, resolveCityLighting);
     const p = sample.palette;
     mode = sample.time;
-    continuousBasis = createShadowBasis(setCelestialDirection(p.azimuthDeg, p.elevationDeg));
-    applyPalette(p, continuousBasis, true, sample.keyScale);
+    const skyDirection = setCelestialDirection(p.azimuthDeg, p.elevationDeg);
+    continuousBasis = createShadowBasis(setCelestialDirection(p.azimuthDeg, Math.max(p.elevationDeg, 12)));
+    applyPalette(p, continuousBasis, true, sample.keyScale, skyDirection);
     const { a, b, weight } = sample.pmrem;
     materials.setEnvironmentBlend(environments.get(a).texture, environments.get(b).texture, weight);
     boundEnvironment = undefined;

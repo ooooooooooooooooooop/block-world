@@ -248,6 +248,10 @@ test('continuous playback holds PMREM generation, material versions and program 
   const late=materials.create(0xffffff,{roughness:.5});
   assert.equal(late.envMap,initialMap);
   assert.match(late.customProgramCacheKey(),/city-dual-pmrem/);
+  lighting.setTimeOfDay(18.75);
+  lighting.update(new THREE.PerspectiveCamera(), {x:0,groundY:0,z:0});
+  const shadowDir=sun.position.clone().sub(sun.target.position).normalize();
+  assert.ok(shadowDir.y>=Math.sin(12*Math.PI/180)-1e-6,'low-elevation handoff shadow direction must stay elevated');
   lighting.setTime('day');
   assert.equal(managed.customProgramCacheKey(),'authored');
   water.dispose();lighting.dispose();materials.dispose();
