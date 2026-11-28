@@ -198,6 +198,7 @@ try {
     const sum = (rows, field) => rows.reduce((total,r)=>total+r[field],0);
     const out = {id:request.id, body:ACTOR_BODY, baseline, staged, terrainConformance, untrackedGroundWays,
       baselineBlocks:sum(baseline,'blocked'), stagedBlocks:sum(staged,'blocked'),
+      baselineSupportGaps:[...before.gaps],
       newActorBlocks:between(after.blocked,before.blocked),
       supportGaps:[...after.gaps], newSupportGaps:between(after.gaps,before.gaps),
       nodeSteps:[...after.steps], seamMisalignments:[...after.seam],

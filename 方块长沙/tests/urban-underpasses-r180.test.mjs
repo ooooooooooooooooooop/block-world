@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {groundRampConformance, sweepUrbanUnderpasses, urbanR180Recovered} from './helpers/greenway-underpass.mjs';
+import {groundRampConformance, sweepUrbanUnderpasses, urbanR180Recovered, urbanR181Recovered} from './helpers/greenway-underpass.mjs';
 
 const bytes = name => readFileSync(new URL('../data/'+name,import.meta.url));
 const read = name => JSON.parse(bytes(name));
@@ -17,15 +17,17 @@ test('R180 keeps the frozen R179 catalogue and recovers exactly the released tar
     fields.forEach((field,j)=>identity.writeDoubleLE(row[field],(i*fields.length+j)*8));
     if (urbanR180Recovered.has(i)) {
       assert.ok(row.passed && row.adoptedDeckY>=row.requiredDeckY-1e-6, `sample ${i}`);
-    } else if (row.passed) prior.push(i);
+    } else if (row.passed && !urbanR181Recovered.has(i)) prior.push(i);
   }
   assert.equal(constraints.length,18679);
   assert.equal(sha(identity),'93a990b6fe8963e09a7598262650542e161fa98995e8ef9da8b1428716469c6e');
   assert.equal(prior.length,16248);
   assert.equal(sha(prior.join('\n')),'c013877dd5cb83d2c9c5266635d7d25340eeeb4ff7c9c87f592f12f990582490');
-  assert.equal(constraints.filter(row=>row.passed).length,16251);
-  assert.deepEqual(coupledComponents.map(r=>[r.id,r.status,r.recovered,r.regressed]),
-    [['B','verified-profile',[16034,16035,16036],[]]]);
+  assert.equal(constraints.filter(row=>row.passed).length,16269);
+  assert.deepEqual(coupledComponents.map(r=>[r.id,r.status,r.recovered,r.regressed]), [
+    ['B','verified-profile',[16034,16035,16036],[]],
+    ['G36','verified-profile',[...urbanR181Recovered],[]],
+  ]);
   const manifest = read('world-manifest.json');
   const profiles = bytes('road-profiles.json');
   assert.equal(profiles.includes(13),false,'road profiles contain a CR byte');

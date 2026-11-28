@@ -18,7 +18,8 @@ export const urbanR179Recovered=new Set([
 ]);
 
 export const urbanR180Recovered=new Set([16034,16035,16036]);
-export const recoveredAfterR178=i=>urbanR179Recovered.has(i)||urbanR180Recovered.has(i);
+export const urbanR181Recovered=new Set(Array.from({length:18},(_,i)=>17978+i));
+export const recoveredAfterR178=i=>urbanR179Recovered.has(i)||urbanR180Recovered.has(i)||urbanR181Recovered.has(i);
 
 export function sweepUrbanUnderpasses(t,raw,uppers,lowers,constraints){
   const upperIds=new Set(uppers.map(String));
