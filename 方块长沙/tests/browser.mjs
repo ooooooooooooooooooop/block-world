@@ -114,7 +114,7 @@ try{
  await page.locator('#journey-panel').waitFor();
  const themeButtons=page.locator('#passport-itineraries [data-passport="start"]');
  const themes=await themeButtons.evaluateAll(buttons=>buttons.map(b=>b.dataset.value));
- assert.deepEqual(themes,['orange-isle','yuelu-mountain','yanghu-wetland','houhu-art-park','old-town','xiangjiang-night']);
+ assert.deepEqual(themes,['orange-isle','yuelu-mountain','yanghu-wetland','houhu-art-park','old-town','xiangjiang-night','yanghu-houhu-ride','xiangjiang-culture']);
  const planned=[];
  for(const theme of themes){
   await themeButtons.and(page.locator(`[data-value="${theme}"]`)).click();

@@ -10,8 +10,14 @@ const arrival = stop => ({anchorId:stop.key,role:stop.role,sourceVersion:stop.so
 test('themes select only qualified scenic source stops and preserve observation-only stops', () => {
   assert.deepEqual(ITINERARIES.map(theme => [theme.id,theme.stops.length]), [
     ['orange-isle',11],['yuelu-mountain',5],['yanghu-wetland',5],['houhu-art-park',5],
-    ['old-town',6],['xiangjiang-night',4],
+    ['old-town',6],['xiangjiang-night',4],['yanghu-houhu-ride',4],['xiangjiang-culture',3],
   ]);
+  for(const theme of ITINERARIES){
+    assert.ok(theme.title&&!/[?\uFFFD]/.test(theme.title),`corrupted itinerary title: ${theme.id}`);
+    for(const stop of theme.stops){
+      assert.ok(stop.name&&!/[?\uFFFD]/.test(stop.name),`corrupted stop name: ${stop.key}`);
+    }
+  }
   assert.equal(SCENIC_DATA.areas.length,6);
   for(const theme of ITINERARIES.slice(0,4)){
     const area=SCENIC_DATA.areas.find(a=>a.id===theme.id);
