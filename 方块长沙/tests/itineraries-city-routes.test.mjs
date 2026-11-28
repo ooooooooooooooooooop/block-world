@@ -237,6 +237,33 @@ test('track 2 landmarks preserve outdoor travel, guides and batched chunk owners
   }
   const museumCalls=museums.map(batchCount);
   assert.ok(tianxinCalls+museumCalls.reduce((sum,n)=>sum+n,0)<=6);
+  const assertNoStreetscapeOn=root=>{
+    root.parent.updateMatrixWorld(true);
+    let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
+    root.traverse(o=>{
+      const pos=o.isMesh&&o.geometry?.attributes?.position;
+      if(!pos)return;
+      const m=o.matrixWorld.elements;
+      for(let i=0;i<pos.count;i++){
+        const vx=pos.getX(i),vy=pos.getY(i),vz=pos.getZ(i);
+        const px=m[0]*vx+m[4]*vy+m[8]*vz+m[12],pz=m[2]*vx+m[6]*vy+m[10]*vz+m[14];
+        if(px<minX)minX=px;if(px>maxX)maxX=px;if(pz<minZ)minZ=pz;if(pz>maxZ)maxZ=pz;
+      }
+    });
+    assert.ok(maxX>minX&&maxX-minX<200&&maxZ>minZ&&maxZ-minZ<200,`${root.name} bounds sanity`);
+    const hits=[];
+    root.parent.traverse(o=>{
+      if(!o.isInstancedMesh||!['streetscape-accent','streetscape-sign','streetscape-roof'].includes(o.name))return;
+      const arr=o.instanceMatrix.array,m=o.matrixWorld.elements;
+      for(let i=0;i<o.count;i++){
+        const lx=arr[i*16+12],ly=arr[i*16+13],lz=arr[i*16+14];
+        const ix=m[0]*lx+m[4]*ly+m[8]*lz+m[12],iy=m[1]*lx+m[5]*ly+m[9]*lz+m[13],iz=m[2]*lx+m[6]*ly+m[10]*lz+m[14];
+        if(ix>=minX-1.5&&ix<=maxX+1.5&&iz>=minZ-1.5&&iz<=maxZ+1.5)hits.push({name:o.name,ix,iy,iz});
+      }
+    });
+    assert.deepEqual(hits,[],`${root.name} must not receive procedural streetscape awnings/signs/roof boxes`);
+  };
+  for(const root of [tianxinRoot,...museums])assertNoStreetscapeOn(root);
   t.diagnostic(JSON.stringify({tianxinCalls,museumCalls,pointLights:0}));
   const museumsDisposed=museums.map(watchDisposal);
   const inspected=new Set(['-3_1','-6_8']);

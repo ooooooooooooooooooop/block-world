@@ -128,7 +128,7 @@ export function createMuseumExterior(building, entry, heightAt) {
     const mesh=new THREE.Mesh(landmarkPrism(ring,entry,bottom,top),material);
     mesh.receiveShadow=true;
     root.add(mesh);
-    entry.buildings.push({id,chunkKey:entry.key,sourceKey:evidence.sourceKey,polygon:ring,minY:bottom,maxY:top});
+    entry.buildings.push({id,chunkKey:entry.key,sourceKey:evidence.sourceKey,polygon:ring,minY:bottom,maxY:top,noStreetscape:true});
   };
   let spot;
   if(xie){

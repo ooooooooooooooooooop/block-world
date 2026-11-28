@@ -529,6 +529,7 @@ if (vMemorialLabel.z > 0.5) {
 
     // 2) Building storefront awnings, glowing Changsha signs & rooftop silhouette boxes
     for (const b of entry.buildings ?? []) {
+      if (b.noStreetscape) continue;
       const ring = b.polygon;
       if (!Array.isArray(ring) || ring.length < 3) continue;
       if(!ring.every(([x,z])=>inside(x,z,0)))continue;

@@ -194,7 +194,7 @@ export function createTianxinTerrace(building,entry,heightAt) {
     vertices.setY(i,heightAt(vertices.getX(i)+entry.originX,vertices.getZ(i)+entry.originZ)+.025);
   apron.geometry.computeVertexNormals();
   addPrism(outline,foundationBottom,top-.018,0x6a706d);
-  entry.buildings.push({id:id+'-foundation',sourceKey,polygon:outline,minY:foundationBottom,maxY:top-.018});
+  entry.buildings.push({id:id+'-foundation',sourceKey,polygon:outline,minY:foundationBottom,maxY:top-.018,noStreetscape:true});
   for(const [a,b] of [[west,left],[right,east]]){
     const masonry=(lo,hi,y0,y1,color)=>addPrism([[lo,south-.24],[hi,south-.24],[hi,south],[lo,south]],y0,y1,color);
     masonry(a,b,top,top+.68,0x4b504e);
@@ -218,7 +218,7 @@ export function createTianxinTerrace(building,entry,heightAt) {
   pavilion.position.set(x-entry.originX,top-1.4,z-entry.originZ);
   root.add(pavilion);
   entry.buildings.push({id:String(building.id),sourceKey,
-    polygon:[[x-2.9,z-2.5],[x+2.9,z-2.5],[x+2.9,z+2.5],[x-2.9,z+2.5]],minY:top,maxY:top+16.72});
+    polygon:[[x-2.9,z-2.5],[x+2.9,z-2.5],[x+2.9,z+2.5],[x-2.9,z+2.5]],minY:top,maxY:top+16.72,noStreetscape:true});
   const [stair]=circulation.stairs;
   const steps=[{...from,y:ground},...Array.from({length:stair.steps},(_,i)=>({
     ...stairStation(stair,stair.landingLength+(i+.5)*stair.tread),y:ground+(i+1)*stair.riser
