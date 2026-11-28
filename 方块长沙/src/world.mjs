@@ -108,6 +108,10 @@ const ASSEMBLED_LANDMARK_GUIDES = [
   ...[
     ['yanghu-egret-tower:source-front-approach','landmark-yanghu-egret-tower','osm:way/1014491356','洋湖白鹭塔',
       '塔前平台连接公共步道。从平台抬头，可以看到层叠出挑的塔檐。'],
+    ['houhu-t-art:hall-exterior','osm-way-1094105672','osm:way/1094105672','T当代艺术中心',
+      '沿室外步道可以观察展厅的金属立面和外围框架。场景中的构件尺寸为估算。'],
+    ['houhu-cloud-bridge:island-landing','scene:osm:way/1094105676','osm:way/1094105676','云裳桥',
+      '云裳桥是后湖的步行桥。从桥端可以观察红色桥面和白色侧栏形成的弧线。'],
     ['qiatongxue-square:native-street-approach','scene:amap:B0JGBU77AI','amap:B0JGBU77AI','恰同学少年广场',
       '沿街步道接入广场，拱形门洞和砖墙界定了入口空间。'],
     ['huangxing-central-square:north-public-approach','scene:amap:B0FFHJ43SA','amap:B0FFHJ43SA','黄兴路步行街中心广场',

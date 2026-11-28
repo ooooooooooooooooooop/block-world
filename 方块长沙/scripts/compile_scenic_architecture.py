@@ -1032,7 +1032,11 @@ island_line=next(w['polygon']for w in island_source['ways']if w['key']=='way/111
 island=Polygon(island_line).buffer(6,join_style=2)
 s['dryGroundRegions']=regions(island)
 public_ground=island.difference(unary_union([Polygon(r['polygon'],r['holes'])for f in s['floors']for r in f['regions']]))
-s['groundApproaches']=[{'id':'source-island-ground','regions':regions(public_ground),'publicSupport':True,'groundReplacement':True,'surfaceRole':'grass'}]
+# Estimated finish within the existing public corridor at the native bridgehead.
+bridgehead=box(-7206.92-1.2,8093.88-2,-7206.92+1.2,8093.88+2).intersection(public_ground)
+s['groundApproaches']=[
+ {'id':'source-island-ground','regions':regions(public_ground.difference(bridgehead)),'publicSupport':True,'groundReplacement':True,'surfaceRole':'grass'},
+ {'id':'native-bridgehead-finish','regions':regions(bridgehead),'publicSupport':True,'groundReplacement':True,'surfaceRole':'grass','capMode':'affine','grading':{'targetY':31.82-.018,'blend':2},'estimated':True}]
 s['palette']['grass']=0x8fa776
 s['sourceRegion']=region(island.union(unary_union(building_parts)).convex_hull)
 s['claims']['landform']={'sourcePath':'way/1113311327','basis':'Actual operator aerial confirms tower peninsula; raw water relation14890481 omits this dry precinct. Native perimeter path plus estimated6m shore margin/closing segment define editable reconstruction, not survey','rawWaterRetained':True}
@@ -1204,22 +1208,25 @@ for a in gridU:
  for b in gridV:
   if abs(a)<hu+.5 and abs(b)<hv+.5:continue
   member(members,xyz(a,b,0),xyz(a,b,h['scaffoldTop']),.09)
-for height in [1.9,3.8,5.7,7.6,9.5,11.3]:
+# Raise the lowest estimated transverse members for pedestrian headroom.
+for height in [2.05,3.8,5.7,7.6,9.5,11.3]:
  for b in [gridV[0],gridV[-1]]:member(members,xyz(gridU[0]-.3,b,height),xyz(gridU[-1]+.3,b,height),.075)
  for a in gridU:member(members,xyz(a,gridV[0]-.3,height),xyz(a,gridV[-1]+.3,height),.075)
 for b in [gridV[0],gridV[-1]]:
  for j in range(0,16,4):member(members,xyz(gridU[j],b,.2),xyz(gridU[j+4],b,7.6),.07)
-s['extras'].append({'kind':'linear-members','id':'scaffold','members':members,'role':'metal','solid':True,'bottom':y,'height':h['scaffoldTop']})
+s['extras'].append({'kind':'linear-members','id':'scaffold','members':members,'role':'metal','solid':True,'bottom':y,'height':h['scaffoldTop'],'estimated':True})
 s['buildingRegions']=regions(p);s['occupationRegions']=regions(p.buffer(1.5,join_style=2));s['sourceRegion']=region(p.buffer(4,join_style=2))
 s['claims'].update(estimates=h,sourcePhotoDate='2021-05-21',publicScope='Exterior only; temporary exhibition banners and roof accessibility are not authored',resourceDecision='Retained named source footprint plus reusable closed linear-member batches; modern unregistered resources retained separately')
 # A bridge is an infrastructure object, not a detached piece of the art hall.
 from copy import deepcopy
 bridge=hh_source['bridge'];line=LineString([(a[0],a[2])for a in bridge['points']]);a,b=bridge['points'][0],bridge['points'][-1];deck_y=b[1];bridge_region=line.buffer(hh['bridgeWidth']/2+1.4,cap_style=2)
-s={k:deepcopy(v)for k,v in s.items()if k in ['shape','palette','materialOptions']};s.update(id='houhu-cloud-bridge',name='云裳桥',objectId='osm:way/1094105676',poiId='scene:osm:way/1094105676',sourceKeys=['way/1094105676'],source=hh['sources']['bridge'],photo=hh['sources']['currentBridge'],frame=frame(bridge_region),sourceRegion=region(bridge_region),baseY=deck_y,owner='-6_3',floors=[],shells=[],columns=[],windows=[],roofs=[],stairs=[],paths=[],signs=[],extras=[],buildingRegions=[],occupationRegions=[],claims={'rawRoad':bridge,'estimates':h,'identity':'Native island footbridge; separate from art district and water relation','waterLevel':hh['lakeLevelClaim']})
+# Estimated landing finish matches the runtime bridge deck.
+landing_y=32.15
+s={k:deepcopy(v)for k,v in s.items()if k in ['shape','palette','materialOptions']};s.update(id='houhu-cloud-bridge',name='云裳桥',objectId='osm:way/1094105676',poiId='scene:osm:way/1094105676',sourceKeys=['way/1094105676'],source=hh['sources']['bridge'],photo=hh['sources']['currentBridge'],frame=frame(bridge_region),sourceRegion=region(bridge_region),baseY=landing_y,owner='-6_3',floors=[],shells=[],columns=[],windows=[],roofs=[],stairs=[],paths=[],signs=[],extras=[],buildingRegions=[],occupationRegions=[],claims={'rawRoad':bridge,'estimates':h,'identity':'Native island footbridge; separate from art district and water relation','waterLevel':hh['lakeLevelClaim']})
 sites.append(s);s['palette'].update(metal=0xe8e8df,red=0xa63f3c,stone=0xb7b4a6)
 dx,dz=b[0]-a[0],b[2]-a[2];length=math.hypot(dx,dz);axis=[dx/length,dz/length];normal=[-axis[1],axis[0]]
 landing=LineString([(b[0],b[2]),(b[0]+axis[0]*1.3,b[2]+axis[1]*1.3)]).buffer(2.1,cap_style=2).difference(lake)
-floor(s,landing,deck_y,'云裳桥南岸接点','bridge-landing');s['floors'][-1].update(groundConnection='flush')
+floor(s,landing,landing_y,'云裳桥南岸接点','bridge-landing');s['floors'][-1].update(groundConnection='flush',estimated=True)
 s['paths']=[{'id':'island-landing','role':'entrance','width':1.5,'points':[{'point':[b[0]+axis[0],b[2]+axis[1]],'level':'bridge-landing'},{'point':[b[0],b[2]],'level':'bridge-landing'}]}]
 s['roadProfiles']=[{'sourceKey':'way/1094105676','width':hh['bridgeWidth'],'surface':'paving_stones','color':0xb34e47,'verticalProfile':hh['bridgeProfile'],'source':hh['sources']['bridge'],'scope':'Photo-estimated red bridge deck and crest; native XZ/end heights retained, continuous public support'}]
 s['roadProfiles'].append({'sourceKey':'way/1094105673','width':2.6,'bridge':True,'surface':'paving_stones','verticalProfile':{'knots':[[0,0],[1,0]],'sampleMetres':1},'source':hh['sources']['bridge'],'scope':'Source island access footway crosses mapped water; retain native centreline and endpoint levels as elevated public support'})

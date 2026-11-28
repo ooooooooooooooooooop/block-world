@@ -31,6 +31,10 @@ const stage6Entrances=[
   ['scene:amap:B0FFF0JR5S','amap:B0FFF0JR5S','taohualing-north-precinct:valley-boardwalk',-1,'-11_2','桃花岭景区山谷栈道导览'],
   ['osm-way-492256966','osm:way/492256966','hunan-geological-museum:eastern-public-approach',-1,'-3_9','湖南省地质博物馆导览'],
 ];
+const houhuEntrances=[
+  ['osm-way-1094105672','osm:way/1094105672','houhu-t-art:hall-exterior',-1,'-6_3','T当代艺术中心导览'],
+  ['scene:osm:way/1094105676','osm:way/1094105676','houhu-cloud-bridge:island-landing',-1,'-6_3','云裳桥导览'],
+];
 
 test('assembled landmark entrances expose the E guide only within physical reach',async t=>{
   const file=path=>new URL('../'+path.replace(/^\//,''),import.meta.url);
@@ -77,7 +81,7 @@ test('assembled landmark entrances expose the E guide only within physical reach
     ['cs-prd-65a73941e5','osm:way/1165042478','orange-isle:sculpture:arrival',-1,'-5_3','public-approach'],
     ['cs-prd-4bedd46839','osm:node/4394591392','aiwan-pavilion:entry-route',0,'-7_1'],
   ];
-  for(const [id,objectId,pathId,end,owner,kind,title] of [...cases,...stage6Entrances.map(
+  for(const [id,objectId,pathId,end,owner,kind,title] of [...cases,...[...stage6Entrances,...houhuEntrances].map(
     ([id,objectId,pathId,end,owner,title])=>[id,objectId,pathId,end,owner,undefined,title],
   )]){
     const {x,z}=owner?{x:(Number(owner.split('_')[0])+.5)*manifest.chunkSize,
@@ -147,7 +151,8 @@ test('assembled landmark entrances expose the E guide only within physical reach
     assert.ok(near,pathId);
     assert.equal(await world.restore(near),true,pathId);
     assert.equal(world.getPlaceInteractionCandidate()?.place.id,id,pathId);
-    if(['isle-jiangshen:entry','orange-isle:sculpture:arrival','aiwan-pavilion:entry-route'].includes(pathId)){
+    if(['isle-jiangshen:entry','orange-isle:sculpture:arrival','aiwan-pavilion:entry-route'].includes(pathId)||
+      houhuEntrances.some(([, ,connectionId])=>connectionId===pathId)){
       world.update(0);
       const npc=scene.getObjectByName('block-person-npc');
       assert.ok(npc,JSON.stringify({pathId,npcs:world.getState().npcCount}));
@@ -175,6 +180,44 @@ test('assembled landmark entrances expose the E guide only within physical reach
     assert.equal(findPlaceInteraction(near,places(),{canReach})?.place.id,id,pathId);
     assert.equal(findPlaceInteraction(near,places(),{canReach:(a,b)=>
       canReach(a,b)&&!segmentHitsFurniture({furniture:[wall]},a,b,null,ACTOR_BODY)}),null,pathId);
+  }
+
+  // These transitions extend onto the adjoining bridge or boardwalk beyond
+  // the guide path. Use the assembled finish elevations at each station.
+  const transitions=[
+    {pathId:'houhu-cloud-bridge:island-landing',owner:'-6_3',
+      finish:p(-5824.8,32.15,4036.05),extension:[p(-5823.41,32.15,4034)]},
+    {pathId:'yanghu-egret-tower:native-park-link',owner:'-8_7',finish:p(-7206.92,31.82,8093.88)},
+    {pathId:'taohualing-north-precinct:public-entry',owner:'-11_2',streetY:46.575,
+      continuation:'taohualing-north-precinct:valley-boardwalk'},
+  ];
+  const loadTile=key=>{
+    const [ix,iz]=key.split('_').map(Number);
+    return world.restore({x:(ix+.5)*manifest.chunkSize,z:(iz+.5)*manifest.chunkSize});
+  };
+  for(const {pathId,owner,finish,extension=[],streetY,continuation} of transitions){
+    await loadTile(owner);
+    const records=world.getWalkConnectionEvidence().records;
+    const path=records.find(r=>r.id===pathId&&r.owner===owner);
+    assert.ok(path,pathId);
+    const boardwalk=continuation?records.find(r=>r.id===continuation).points.slice(0,2):[];
+    const route=[path.points[0],...(finish?[finish]:[]),...path.points.slice(1),...extension,...boardwalk];
+    for(const key of new Set(route.map(({x,z})=>[x,z].map(n=>Math.floor(n/manifest.chunkSize)).join('_')))){
+      if(key!==owner)await loadTile(key);
+    }
+    const points=route.map(point=>{
+      const at={...point,y:world.getWalkingSurfaceAt(point)};
+      assert.ok(world.getStandingSupport(at),JSON.stringify({pathId,point,at}));
+      return at;
+    });
+    if(finish)assert.ok(Math.abs(points[1].y-finish.y)<.02,JSON.stringify({pathId,finish,actual:points[1]}));
+    if(streetY)assert.ok(Math.abs(points[0].y-streetY)<.02,JSON.stringify({pathId,streetY,actual:points[0]}));
+    for(const direction of [points,[...points].reverse()]){
+      for(let i=1;i<direction.length;i++){
+        const from=direction[i-1],to=direction[i],trace=world.traceWalk(from,to,{body:true});
+        assert.ok(trace.allowed,JSON.stringify({pathId,from,to,trace}));
+      }
+    }
   }
 });
 
