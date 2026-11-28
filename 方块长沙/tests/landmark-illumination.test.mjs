@@ -389,11 +389,11 @@ test('heritage lights only existing roof slots, ceilings and window backing in s
   kit.dispose();
 });
 
-test('Kaifu and Gongji reuse their window batches and roof slots across lighting and chunk reloads',t=>{
+test('Kaifu, Gongji and Jiangshen reuse window batches and roof slots across lighting and chunk reloads',t=>{
   const kit=createHeritageKit({signs:false}), materialDisposals=new Map();
   t.after(kit.dispose);
   const samples=[12,17.5,18.5,23].map(hour=>sampleTimeOfDay(hour,'clear',resolveCityLighting));
-  for(const [key,id,windowCount] of [['-3_-4','kaifu-temple',297],['-5_-1','isle-gongji',64]]){
+  for(const [key,id,windowCount] of [['-3_-4','kaifu-temple',297],['-5_-1','isle-gongji',64],['-4_-1','isle-jiangshen',6]]){
     const data=json('data/chunks/'+key+'.json');
     const makeEntry=()=>{
       const entry={...data,key,originX:data.ix*1024,originZ:data.iz*1024,group:new T.Group()};

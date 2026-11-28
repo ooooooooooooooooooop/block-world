@@ -95,16 +95,32 @@ const ASSEMBLED_LANDMARK_GUIDES = [
   {objectId:'osm:way/1382705167',id:'scene:osm:way/1382705167',name:'拱极楼',
     anchorEnd:0,connectionIds:['isle-gongji:entry'],priorityOverNpc:true,
     description:'入口步道通向楼前平台。从平台抬头，可以看见几层屋檐逐层收进，挑出的檐角把楼身轮廓映在江天之间。'},
+  {objectId:'osm:way/1559407355',id:'scene:osm:way/1559407355',name:'江神庙',
+    anchorEnd:0,connectionIds:['isle-jiangshen:entry'],priorityOverNpc:true,
+    description:'从入口步道看，深色窗格与层叠的屋檐围合出庙前空间。傍晚，窗背和檐底亮起暖光，勾出殿宇的轮廓。'},
+  {objectId:'osm:way/1165042478',id:'cs-prd-65a73941e5',name:'橘子洲青年毛泽东艺术雕塑',
+    anchorEnd:-1,connectionIds:['orange-isle:sculpture:arrival'],priorityOverNpc:true,scenicObservation:true,
+    description:'从公共游道望向雕塑，可以看见发梢向后扬起。退远一些，面部和肩部的起伏连成清晰的侧影。'},
+  {objectId:'osm:node/4394591392',id:'cs-prd-4bedd46839',name:'爱晚亭',
+    anchorEnd:0,connectionIds:['aiwan-pavilion:entry-route'],priorityOverNpc:true,
+    description:'两重屋檐由朱红立柱托起，四面敞开。沿步道走近时，可以透过柱间看见亭后的山林。'},
 ];
 
 function registerAssembledLandmarkGuides(entry) {
-  for (const {objectId,id,name,description,anchorEnd,connectionIds,priorityOverNpc=false} of ASSEMBLED_LANDMARK_GUIDES) {
+  for (const {objectId,id,name,description,anchorEnd,connectionIds,priorityOverNpc=false,scenicObservation=false} of ASSEMBLED_LANDMARK_GUIDES) {
     const anchors = (entry.walkConnections ?? [])
-      .filter(path => path.objectId === objectId && path.anchorRole === 'entrance' && connectionIds.includes(path.id))
-      .map(path => path.points.at(anchorEnd));
+      .filter(path => connectionIds.includes(path.id))
+      .flatMap(path => {
+        const point=path.points.at(anchorEnd);
+        if(!scenicObservation)return path.objectId===objectId&&path.anchorRole==='entrance'?[point]:[];
+        if(path.kind!=='public-approach')return [];
+        const stop=entry.scenicStops.find(s=>s.id===path.id&&s.area.objectId===path.objectId&&s.stop.poiId===id&&s.stop.role==='observation');
+        const arrival=stop&&entry.scenicArrivalEvidence.find(a=>a.areaId===stop.area.id&&a.stopId===stop.stop.id&&a.public);
+        return arrival?[{...point,y:arrival.world.y}]:[];
+      });
     if (!anchors.length) continue;
     (entry.landmarkGuides ??= []).push({objectId,id,kind:'landmark-guide',name:name+'建筑导览',
-      basis:'建筑形制依据参考照片，导览位置沿用场景已装配入口路径，属于场景估算。',
+      basis:scenicObservation?'导览位置沿用景区公共游道的观景端点，属于场景估算。':'建筑形制依据参考照片，导览位置沿用场景已装配入口路径，属于场景估算。',
       description,anchors,estimated:true,curated:true,priorityOverNpc});
   }
 }
@@ -1070,7 +1086,6 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     heritageKit.decorate(entry,data,pois,sampleTerrain);
     wuyiKit.decorate(entry,data,sampleTerrain);
     sourceModelKit.decorate(entry,(x,z)=>sampleTerrain(entry,x,z));
-    registerAssembledLandmarkGuides(entry);
     prepareScenicRoutes(entry,(x,z)=>sampleTerrain(entry,x,z));
      const accessMaterials={floor:surfaceMaterial({texture:'paving'}),metal:surfaceMaterial({texture:'paving'}),glass:bridgeStructureMaterials.rail,light:bridgeStructureMaterials.rail,hedge:surfaceMaterial({texture:'grass',color:0x8da578})};
      assemblePublicBridgeAccesses(entry,PUBLIC_BRIDGE_ACCESSES,{
@@ -1191,6 +1206,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       placeBindings.addAnchor(object.objectId,{id:goal.id+':observation',role:'observation',world:{...world,y},owner:entry.key,public:Boolean(standingSupport({...world,y})),connectionId:record?.id??null,spaceId:record?.spaceId??null,positionContext:'outdoor-ground',source:{basis:goal.observationSource,estimated:true},sourceVersion:'R101'});
     }
     registerScenicPlaces(entry,placeBindings,p=>standingSupport(p));
+    registerAssembledLandmarkGuides(entry);
     registerCityScenicPlaces(entry,placeBindings,standingSupportAt,(a,b)=>bodyWalk(a,b,{countProbes:false}));
   }
   function photoSubjects(framing=camera){return visibleObjectSubjects(placeBindings.subjects(),framing,worldRoot,{maxDistance:scene.fog?.far??Infinity,includeDecorativeOccluders:true});}

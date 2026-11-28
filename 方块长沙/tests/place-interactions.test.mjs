@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {createWorld,segmentHitsFurniture} from '../src/world.mjs';
 import {ACTOR_BODY} from '../src/actor-motion.mjs';
+import {actorReachability} from '../src/actor-interaction.mjs';
 import {createSourceModelKit} from '../src/source-model-sites.mjs';
 import {createModelLibrary} from '../src/model-assets.mjs';
 import {findPlaceInteraction,loadedInteractionPlaces,nearbyPlaceDestinations} from '../src/place-interactions.mjs';
@@ -26,11 +27,12 @@ test('assembled landmark entrances expose the E guide only within physical reach
   globalThis.document={createElement:()=>({getContext:()=>drawing})};
   t.after(()=>{if(document)globalThis.document=document;else delete globalThis.document;});
   const canvas={style:{},ownerDocument:{defaultView:{innerWidth:800,innerHeight:600}},width:800,height:600};
+  let scene;
   const rendererFactory=()=>({
     shadowMap:{},xr:{enabled:false},capabilities:{getMaxAnisotropy:()=>1},
     state:{buffers:{depth:{getReversed:()=>false}}},getRenderTarget:()=>null,
     getActiveCubeFace:()=>0,getActiveMipmapLevel:()=>0,getClearColor:color=>color.setHex(0),
-    render(){},setRenderTarget(){},clearDepth(){},setPixelRatio(){},setSize(){},dispose(){},
+    render(root){if(root.getObjectByName('block-person-player'))scene=root;},setRenderTarget(){},clearDepth(){},setPixelRatio(){},setSize(){},dispose(){},
   });
   const catalog=read('assets/models/landmarks/catalog.json');
   const sourceModelFactory=options=>createSourceModelKit({...options,loadModels:()=>createModelLibrary(catalog,{
@@ -47,6 +49,7 @@ test('assembled landmark entrances expose the E guide only within physical reach
     buildingExteriorCatalog:read('data/building-exteriors.json'),
     publicAreas:read('data/public-areas.json'),environmentObjects:read('data/environment-objects.json')});
   t.after(world.dispose);
+  world.render();
   const cases=[
     ['cs-prd-8fd28c3acb','osm:way/1304229071','dufu-pavilion:north-gallery-entry',-1],
     ['cs-prd-8fd28c3acb','osm:way/1304229071','dufu-pavilion:south-pavilion-entry',-1],
@@ -55,22 +58,29 @@ test('assembled landmark entrances expose the E guide only within physical reach
     ['cs-prd-4612f9c845','osm:way/272516791','academy-axis:axis-tour',0,'-7_1'],
     ['cs-prd-ea5ea0dc05','osm:way/448727040','kaifu-temple:street-gate',0,'-3_-4'],
     ['scene:osm:way/1382705167','osm:way/1382705167','isle-gongji:entry',0,'-5_-1'],
+    ['scene:osm:way/1559407355','osm:way/1559407355','isle-jiangshen:entry',0,'-4_-1'],
+    ['cs-prd-65a73941e5','osm:way/1165042478','orange-isle:sculpture:arrival',-1,'-5_3','public-approach'],
+    ['cs-prd-4bedd46839','osm:node/4394591392','aiwan-pavilion:entry-route',0,'-7_1'],
   ];
-  for(const [id,objectId,pathId,end,owner] of cases){
+  for(const [id,objectId,pathId,end,owner,kind] of cases){
     const {x,z}=owner?{x:(Number(owner.split('_')[0])+.5)*manifest.chunkSize,
       z:(Number(owner.split('_')[1])+.5)*manifest.chunkSize}:pois.find(poi=>poi.id===id).world;
     await world.restore({x,z});
-    const records=world.getWalkConnectionEvidence().records.filter(r=>r.objectId===objectId);
+    const records=world.getWalkConnectionEvidence().records.filter(r=>kind?r.kind===kind:r.objectId===objectId);
     const path=records.find(r=>r.id===pathId);
     assert.ok(path,JSON.stringify({pathId,ids:records.map(r=>r.id),notices}));
     if(owner)assert.equal(path.owner,owner,pathId);
-    assert.equal(path.anchorRole,'entrance',pathId);
+    if(kind){
+      assert.equal(path.objectId,'osm:relation/16734077');
+      assert.ok(world.getScenicEvidence().some(a=>a.areaId==='orange-isle'&&a.stopId==='sculpture'&&a.public));
+    }else assert.equal(path.anchorRole,'entrance',pathId);
     const point=path.points.at(end);
     if(pathId==='kaifu-temple:street-gate')assert.equal(Math.floor(point.z/manifest.chunkSize),-3);
     assert.equal(await world.restore(point),true,pathId);
     const candidate=world.getPlaceInteractionCandidate();
     assert.equal(candidate?.place.id,id,JSON.stringify({pathId,point,state:world.getState()}));
     assert.equal(candidate.place.kind,'landmark-guide');
+    assert.equal(candidate.place.objectId,objectId);
     assert.ok(candidate.place.estimated&&candidate.place.curated);
     assert.equal(candidate.anchor.x,point.x);
     assert.equal(candidate.anchor.z,point.z);
@@ -89,7 +99,7 @@ test('assembled landmark entrances expose the E guide only within physical reach
       const support=world.getStandingSupport(position);
       if(!support)continue;
       position.y=support.y;
-      if(world.traceWalk(position,candidate.anchor,{body:true}).allowed){
+      if(Math.abs(position.y-candidate.anchor.y)<=.2&&world.traceWalk(position,candidate.anchor,{body:true}).allowed){
         near=position;
         break;
       }
@@ -97,6 +107,27 @@ test('assembled landmark entrances expose the E guide only within physical reach
     assert.ok(near,pathId);
     assert.equal(await world.restore(near),true,pathId);
     assert.equal(world.getPlaceInteractionCandidate()?.place.id,id,pathId);
+    if(['isle-jiangshen:entry','orange-isle:sculpture:arrival','aiwan-pavilion:entry-route'].includes(pathId)){
+      world.update(0);
+      const npc=scene.getObjectByName('block-person-npc');
+      assert.ok(npc,JSON.stringify({pathId,npcs:world.getState().npcCount}));
+      const original=npc.position.clone();
+      try{
+        npc.position.set(candidate.anchor.x,candidate.anchor.y,candidate.anchor.z);
+        const from=world.getState();
+        assert.ok(actorReachability(from,npc.position,{
+          probeStep:({previous,x,z})=>{
+            const trace=world.traceWalk(previous,{x,y:previous.y,z},{body:true});
+            const support=world.getStandingSupport({x,y:previous.y,z});
+            return {blocked:!trace.allowed,y:support?.y};
+          },
+        }).allowed,pathId);
+        assert.equal(world.getInteractionCandidate(),null,pathId);
+        assert.equal(world.interact().placeCandidate?.place.id,id,pathId);
+      }finally{
+        npc.position.copy(original);
+      }
+    }
     const wall={x:(near.x+point.x)/2,z:(near.z+point.z)/2,halfX:.2,halfZ:.2,
       minY:near.y-1,maxY:near.y+3};
     const places=()=>loadedInteractionPlaces([guideEntry],near,{...options,standingAt:world.getStandingSupport});

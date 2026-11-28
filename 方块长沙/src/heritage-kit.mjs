@@ -44,6 +44,7 @@ const COMPOUND_LIGHTING = new Map([
  ['academy-hexi',{roof:'eave'}],
  ['kaifu-temple',WEIGHTED_COMPOUND_LIGHTING],
  ['isle-gongji',WEIGHTED_COMPOUND_LIGHTING],
+ ['isle-jiangshen',WEIGHTED_COMPOUND_LIGHTING],
 ]);
 
 export function createHeritageKit({surfaces=null,createMaterial=createCityMaterial,profile:overrides={},signs=true}={}){
