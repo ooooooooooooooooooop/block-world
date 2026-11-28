@@ -16,6 +16,21 @@ import {resolveEnvironmentObject} from '../src/environment-objects.mjs';
 
 const p=(x=0,y=0,z=0)=>({x,y,z});
 const options={bodyRadius:.5,standingAt:anchor=>({y:anchor.y})};
+const stage6Entrances=[
+  ['landmark-yanghu-egret-tower','osm:way/1014491356','yanghu-egret-tower:source-front-approach',-1,'-8_7','洋湖白鹭塔导览'],
+  ['scene:amap:B0JGBU77AI','amap:B0JGBU77AI','qiatongxue-square:native-street-approach',-1,'-4_3','恰同学少年广场导览'],
+  ['scene:amap:B0FFHJ43SA','amap:B0FFHJ43SA','huangxing-central-square:north-public-approach',0,'-3_0','黄兴路步行街中心广场导览'],
+  ['scene:amap:B0FFF65RS3','amap:B0FFF65RS3','botanical-north-gate:north-public-entry',-1,'2_9','湖南省植物园导览'],
+  ['scene:osm:relation/14336137','osm:relation/14336137','botanical-tianjiyuan:greenhouse-public-entry',-1,'2_9','天际苑科研展览温室导览'],
+  ['scene:amap:B0FFF65RS3','osm:way/1077033068','botanical-west-approach:west-public-entry',-1,'1_10','湖南省植物园导览'],
+  ['scene:amap:B0IAFC8XTG','amap:B0IAFC8XTG','meixi-ocean-park:public-entry',-1,'-14_-1','梅溪海洋公园导览'],
+  ['osm-way-1277896393','osm:way/1277896393','meixi-city-island:public-entry',-1,'-12_1','梅溪湖城市岛导览'],
+  ['scene:osm:way/1350613155','osm:way/1350613155','festival-changsha-star:native-east-entry',-1,'-10_0','长沙之星导览'],
+  ['scene:osm:way/1350613156','osm:way/1350613156','festival-diamond-palace:front-steps',-1,'-10_0','钻石宫导览'],
+  ['scene:osm:way/1350621387','osm:way/1350621387','festival-white-beach:native-entrance',-1,'-10_0','白沙滩导览'],
+  ['scene:amap:B0FFF0JR5S','amap:B0FFF0JR5S','taohualing-north-precinct:valley-boardwalk',-1,'-11_2','桃花岭景区山谷栈道导览'],
+  ['osm-way-492256966','osm:way/492256966','hunan-geological-museum:eastern-public-approach',-1,'-3_9','湖南省地质博物馆导览'],
+];
 
 test('assembled landmark entrances expose the E guide only within physical reach',async t=>{
   const file=path=>new URL('../'+path.replace(/^\//,''),import.meta.url);
@@ -62,7 +77,9 @@ test('assembled landmark entrances expose the E guide only within physical reach
     ['cs-prd-65a73941e5','osm:way/1165042478','orange-isle:sculpture:arrival',-1,'-5_3','public-approach'],
     ['cs-prd-4bedd46839','osm:node/4394591392','aiwan-pavilion:entry-route',0,'-7_1'],
   ];
-  for(const [id,objectId,pathId,end,owner,kind] of cases){
+  for(const [id,objectId,pathId,end,owner,kind,title] of [...cases,...stage6Entrances.map(
+    ([id,objectId,pathId,end,owner,title])=>[id,objectId,pathId,end,owner,undefined,title],
+  )]){
     const {x,z}=owner?{x:(Number(owner.split('_')[0])+.5)*manifest.chunkSize,
       z:(Number(owner.split('_')[1])+.5)*manifest.chunkSize}:pois.find(poi=>poi.id===id).world;
     await world.restore({x,z});
@@ -74,6 +91,15 @@ test('assembled landmark entrances expose the E guide only within physical reach
       assert.equal(path.objectId,'osm:relation/16734077');
       assert.ok(world.getScenicEvidence().some(a=>a.areaId==='orange-isle'&&a.stopId==='sculpture'&&a.public));
     }else assert.equal(path.anchorRole,'entrance',pathId);
+    if(title){
+      const visited=new Set([owner]);
+      for(const point of path.points){
+        const tile=[point.x,point.z].map(n=>Math.floor(n/manifest.chunkSize)).join('_');
+        if(visited.has(tile))continue;
+        assert.equal(await world.restore(point),true,pathId+' '+tile);
+        visited.add(tile);
+      }
+    }
     const point=path.points.at(end);
     if(pathId==='kaifu-temple:street-gate')assert.equal(Math.floor(point.z/manifest.chunkSize),-3);
     assert.equal(await world.restore(point),true,pathId);
@@ -82,6 +108,20 @@ test('assembled landmark entrances expose the E guide only within physical reach
     assert.equal(candidate.place.kind,'landmark-guide');
     assert.equal(candidate.place.objectId,objectId);
     assert.ok(candidate.place.estimated&&candidate.place.curated);
+    if(title){
+      assert.equal(candidate.place.name,title,pathId);
+      assert.equal(candidate.anchor.connectionId,pathId);
+      assert.match(candidate.place.description,/\p{Script=Han}/u,pathId);
+      assert.doesNotMatch(candidate.place.name+candidate.place.description+candidate.place.basis,/[?\uFFFD]/u,pathId);
+      for(const points of [path.points,[...path.points].reverse()]){
+        for(const [i,point] of points.entries()){
+          assert.ok(world.getStandingSupport(point,{connectionId:pathId,owner}),JSON.stringify({pathId,point}));
+          if(!i)continue;
+          const trace=world.traceWalk(points[i-1],point,{body:true});
+          assert.ok(trace.allowed,JSON.stringify({pathId,from:points[i-1],to:point,trace}));
+        }
+      }
+    }
     assert.equal(candidate.anchor.x,point.x);
     assert.equal(candidate.anchor.z,point.z);
     assert.equal(candidate.place.priorityOverNpc,Boolean(owner),pathId);

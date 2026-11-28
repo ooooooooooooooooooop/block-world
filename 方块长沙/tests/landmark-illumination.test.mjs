@@ -389,11 +389,17 @@ test('heritage lights only existing roof slots, ceilings and window backing in s
   kit.dispose();
 });
 
-test('Kaifu, Gongji and Jiangshen reuse window batches and roof slots across lighting and chunk reloads',t=>{
+test('source compounds reuse night lighting batches and roof slots across lighting and chunk reloads',t=>{
   const kit=createHeritageKit({signs:false}), materialDisposals=new Map();
   t.after(kit.dispose);
   const samples=[12,17.5,18.5,23].map(hour=>sampleTimeOfDay(hour,'clear',resolveCityLighting));
-  for(const [key,id,windowCount] of [['-3_-4','kaifu-temple',297],['-5_-1','isle-gongji',64],['-4_-1','isle-jiangshen',6]]){
+  const cases=[
+    ['-3_-4','kaifu-temple',297],['-5_-1','isle-gongji',64],['-4_-1','isle-jiangshen',6],
+    ['-8_7','yanghu-egret-tower',56],['-6_3','houhu-t-art',40],['-11_2','taohualing-north-precinct',81],
+    ['-4_3','qiatongxue-square',0],['-3_0','huangxing-central-square',0],['-14_-1','meixi-ocean-park',0],
+    ['2_9','botanical-tianjiyuan',0,[0,1]],['-3_9','hunan-geological-museum',0,[1,3]],
+  ];
+  for(const [key,id,windowCount,glassShells] of cases){
     const data=json('data/chunks/'+key+'.json');
     const makeEntry=()=>{
       const entry={...data,key,originX:data.ix*1024,originZ:data.iz*1024,group:new T.Group()};
@@ -426,6 +432,9 @@ test('Kaifu, Gongji and Jiangshen reuse window batches and roof slots across lig
       }
     };
     const baseline=assemble(makeEntry(),false);
+    const baselineEmission=new Map();
+    baseline.traverse(o=>{if(o.isMesh)baselineEmission.set(o.name,
+      (Array.isArray(o.material)?o.material:[o.material]).map(m=>m.emissive?.getHex()??0));});
     batch(baseline);
     const bounds=new T.Box3().setFromObject(baseline),centre=bounds.getCenter(new T.Vector3());
     const camera=new T.PerspectiveCamera(45,1,.1,2000);
@@ -438,14 +447,19 @@ test('Kaifu, Gongji and Jiangshen reuse window batches and roof slots across lig
       root.traverseVisible(o=>{
         if(o.isPointLight)lights++;
         if(!o.isMesh||o.frustumCulled&&!frustum.intersectsObject(o))return;
-        draws+=Array.isArray(o.material)?o.geometry.groups.filter(g=>o.material[g.materialIndex]?.visible).length:Number(o.material.visible);
+        const calls=m=>!m?.visible?0:m.transparent&&m.side===T.DoubleSide&&!m.forceSinglePass?2:1;
+        draws+=Array.isArray(o.material)?o.geometry.groups.reduce((n,g)=>n+calls(o.material[g.materialIndex]),0):calls(o.material);
       });
       return {draws,lights};
     };
     const expected=submissions(baseline);
-    let baselineWindowBatches=0;
-    baseline.traverse(o=>{if(o.material?.name==='dark')baselineWindowBatches++;});
-    assert.ok(baselineWindowBatches>0,id);
+    let baselineWindowBatches=0,baselineGlassBatches=0;
+    baseline.traverse(o=>{
+      if(o.material?.name==='dark')baselineWindowBatches++;
+      if(o.material?.name==='glass')baselineGlassBatches++;
+    });
+    if(windowCount)assert.ok(baselineWindowBatches>0,id);
+    if(glassShells)assert.ok(baselineGlassBatches>0,id);
     assert.ok(expected.draws>0);
     assert.equal(expected.lights,0);
     disposeTree(baseline);
@@ -454,6 +468,7 @@ test('Kaifu, Gongji and Jiangshen reuse window batches and roof slots across lig
       kit.setLightingSample(samples[2]);
       const root=assemble(makeEntry(),true),illuminated=new Set();
       let windows=0,eaves=0;
+      const glowingShells=new Set();
       root.traverse(o=>{
         if(o.isPointLight)assert.fail('Added PointLight at '+id);
         if(!o.isMesh)return;
@@ -462,7 +477,10 @@ test('Kaifu, Gongji and Jiangshen reuse window batches and roof slots across lig
         materials.forEach((m,i)=>{
           const light=m.userData.heritageLighting;
           if(!light){
-            assert.equal(m.emissive?.getHex()??0,0,o.name);
+            // Huangxing already has emissive LED panels, preserved in both assemblies.
+            const existingLed=id==='huangxing-central-square'&&(o.name.endsWith(':shell-6-0')||
+              o.name.endsWith(':shell-26-0')||o.name.endsWith(':shell-27-0'));
+            assert.equal(m.emissive?.getHex()??0,existingLed?baselineEmission.get(o.name)?.[i]??0:0,o.name);
             if(weights)for(const g of o.geometry.groups.filter(g=>g.materialIndex===i)){
               assert.ok(weights.array.subarray(g.start,g.start+g.count).every(w=>w===0),o.name);
             }
@@ -473,6 +491,20 @@ test('Kaifu, Gongji and Jiangshen reuse window batches and roof slots across lig
             assert.match(o.name,/:window-\d+$/);
             assert.equal(m.emissive.getHex(),0xffd895);
             windows++;
+          }else if(light.role==='glass'){
+            assert.equal(light.vertexWeighted,true);
+            assert.equal(m.emissive.getHex(),0xffd895);
+            const shell=o.name.match(/:shell-(\d+)-\d+$/);
+            const glows=shell&&glassShells.includes(Number(shell[1]));
+            const sideFaces=glows&&o.geometry.groups.find(g=>g.materialIndex===1);
+            if(glows){
+              assert.ok(sideFaces?.count>0,o.name);
+              glowingShells.add(Number(shell[1]));
+            }
+            for(let j=0;j<weights.count;j++){
+              const side=sideFaces&&j>=sideFaces.start&&j<sideFaces.start+sideFaces.count;
+              assert.equal(weights.getX(j),side?1:0,o.name);
+            }
           }else{
             assert.equal(light.role,'eave');
             assert.equal(m.emissive.getHex(),0xffc477);
@@ -493,8 +525,9 @@ test('Kaifu, Gongji and Jiangshen reuse window batches and roof slots across lig
         });
       });
       assert.equal(windows,windowCount,id);
-      assert.ok(eaves>0,id);
-      assert.equal([...illuminated].filter(m=>m.userData.heritageLighting.role==='window').length,1,id);
+      if(glassShells)assert.deepEqual([...glowingShells],glassShells,id);
+      else assert.ok(eaves>0,id);
+      assert.equal([...illuminated].filter(m=>m.userData.heritageLighting.role==='window').length,Number(windowCount>0),id);
       if(load===0){
         pooled=illuminated;poolSize=kit.evidence().materials;
         for(const m of pooled){
@@ -506,9 +539,14 @@ test('Kaifu, Gongji and Jiangshen reuse window batches and roof slots across lig
         assert.equal(kit.evidence().materials,poolSize);
       }
       batch(root);
-      let windowBatches=0;
-      root.traverse(o=>{if(o.material?.userData?.heritageLighting?.role==='window')windowBatches++;});
-      assert.equal(windowBatches,baselineWindowBatches,id);
+      let windowBatches=0,glassBatches=0;
+      root.traverse(o=>{
+        const role=o.material?.userData?.heritageLighting?.role;
+        if(role==='window')windowBatches++;
+        if(role==='glass')glassBatches++;
+      });
+      assert.equal(windowBatches,windowCount?baselineWindowBatches:0,id);
+      assert.equal(glassBatches,glassShells?baselineGlassBatches:0,id);
       const checkSample=({pmrem:{a,b,weight}})=>{
         for(const m of illuminated){
           const light=m.userData.heritageLighting;

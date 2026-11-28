@@ -105,7 +105,8 @@ export function sourceFloorSection(f,region,entry,heightAt,adjacentFloors=[]){
  return{floorId:f.id,kind:elevated?'elevated-slab':'ground-foundation',bottomY,topY,compiledBottom:f.bottom,groundMinimum:elevated?null:minGroundY,groundSamples:samples,finishedContacts,thickness:elevated?thickness:topY-bottomY};
 }
 
-export function assembleSourceArchitecture(site,entry,{material,heightAt,profile,signs=true,lighting=null}){
+export function assembleSourceArchitecture(site,entry,{material:siteMaterial,heightAt,profile,signs=true,lighting=null}){
+ const material=(site,role,lightRole=null)=>siteMaterial(site,role,role==='glass'&&lighting?.glassShells?'glass':lightRole);
  const terrainHeightAt=heightAt,publicPlanes=(site.groundApproaches??[]).filter(a=>a.grading);
  // A public ground recipe may cross its owner's tile. Its metre plane is
  // authoritative there; sampling the owner's clamped DEM would flatten it.
@@ -119,7 +120,12 @@ export function assembleSourceArchitecture(site,entry,{material,heightAt,profile
  }
  const parentFor=shape=>gate&&shape.sourceKey===gate.sourceKey?gateRoot:group;
  const {levels,aliases}=compoundLevels(site),spaceId=site.id+':access',components=[];
- const add=(g,role,id,{solid=true,profiled=false,solidKind='heritage-solid',lightingRole=null,parent=group}={})=>{const mesh=new THREE.Mesh(g,material(site,role,lightingRole));mesh.name=site.id+':'+id;mesh.castShadow=mesh.receiveShadow=true;if(solid)walkSolid(mesh,{id:mesh.name,kind:solidKind,source:site.source,...(profiled?{mode:'profiled-solid'}:{})});parent.add(mesh);components.push(id);return mesh;};
+ const add=(g,role,id,{solid=true,profiled=false,solidKind='heritage-solid',lightingRole=null,parent=group}={})=>{
+  if(role==='glass'&&lighting?.glassShells){
+   g.setAttribute('heritageLightWeight',new THREE.BufferAttribute(new Float32Array(g.attributes.position.count),1));
+  }
+  const mesh=new THREE.Mesh(g,material(site,role,lightingRole));mesh.name=site.id+':'+id;mesh.castShadow=mesh.receiveShadow=true;if(solid)walkSolid(mesh,{id:mesh.name,kind:solidKind,source:site.source,...(profiled?{mode:'profiled-solid'}:{})});parent.add(mesh);components.push(id);return mesh;
+ };
  const prism=(r,lo,hi,role,id,{solid=true,solidKind='heritage-solid',finishedSection=false,topPlane=null,lightingRole=null,parent=group}={})=>{
   if(!(hi>lo))return null;const depth=hi-lo,g=new THREE.ExtrudeGeometry(regionShape(r,entry),{depth,bevelEnabled:false,steps:1,curveSegments:1}).rotateX(-Math.PI/2);boxSurfaceUV(g,material(site,role).map?.userData.repeatMetres??2);
   if(topPlane){
@@ -140,7 +146,14 @@ export function assembleSourceArchitecture(site,entry,{material,heightAt,profile
  };
  const polygon=(x,z,r,n=8)=>({polygon:Array.from({length:n},(_,i)=>[x+Math.cos(i*2*Math.PI/n)*r,z+Math.sin(i*2*Math.PI/n)*r]),holes:[]});
  const beam=(a,b,width,role,id)=>{const av=new THREE.Vector3(a[0]-entry.originX,a[1],a[2]-entry.originZ),bv=new THREE.Vector3(b[0]-entry.originX,b[1],b[2]-entry.originZ),delta=bv.clone().sub(av),mesh=add(new THREE.BoxGeometry(width,delta.length(),width),role,id,{solid:false});mesh.position.copy(av.add(bv).multiplyScalar(.5));mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),delta.normalize());};
- for(const [i,shell]of site.shells.entries())for(const [j,r]of shell.regions.entries())prism(r,shell.from,shell.to,shell.role,'shell-'+i+'-'+j,{solid:shell.solid!==false,topPlane:shell.heightPlane,parent:parentFor(shell)});
+ for(const [i,shell]of site.shells.entries())for(const [j,r]of shell.regions.entries()){
+  const mesh=prism(r,shell.from,shell.to,shell.role,'shell-'+i+'-'+j,{solid:shell.solid!==false,topPlane:shell.heightPlane,parent:parentFor(shell)});
+  if(mesh&&lighting?.glassShells?.includes(i)){
+   const {geometry}=mesh,weights=geometry.attributes.heritageLightWeight.array;
+   // ExtrudeGeometry places the side faces in slot 1 and the closing caps in slot 0.
+   for(const {start,count,materialIndex} of geometry.groups)if(materialIndex===1)weights.fill(1,start,start+count);
+  }
+ }
  for(const [i,c]of site.columns.entries()){
   prism(polygon(...c.point,c.radius),c.from,c.to,c.role??'wood','column-'+i,{parent:parentFor(c)});
   prism(polygon(...c.point,c.radius+.08,4),c.from,c.from+.17,'stone','column-foot-'+i,{parent:parentFor(c)});

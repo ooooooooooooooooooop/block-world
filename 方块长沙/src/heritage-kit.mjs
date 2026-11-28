@@ -37,6 +37,7 @@ function weightRoofUnderside(geometry){
 }
 
 const WEIGHTED_COMPOUND_LIGHTING={roof:'eave',window:'window',weightRoofUnderside};
+const WEIGHTED_EAVE_LIGHTING={roof:'eave',weightRoofUnderside};
 const COMPOUND_LIGHTING = new Map([
  ['academy-axis',{roof:'eave',window:'window'}],
  ['academy-library',{roof:'eave',window:'window'}],
@@ -45,6 +46,14 @@ const COMPOUND_LIGHTING = new Map([
  ['kaifu-temple',WEIGHTED_COMPOUND_LIGHTING],
  ['isle-gongji',WEIGHTED_COMPOUND_LIGHTING],
  ['isle-jiangshen',WEIGHTED_COMPOUND_LIGHTING],
+ ['yanghu-egret-tower',WEIGHTED_COMPOUND_LIGHTING],
+ ['houhu-t-art',WEIGHTED_COMPOUND_LIGHTING],
+ ['taohualing-north-precinct',WEIGHTED_COMPOUND_LIGHTING],
+ ['qiatongxue-square',WEIGHTED_EAVE_LIGHTING],
+ ['huangxing-central-square',WEIGHTED_EAVE_LIGHTING],
+ ['meixi-ocean-park',WEIGHTED_EAVE_LIGHTING],
+ ['botanical-tianjiyuan',{glassShells:[0,1]}],
+ ['hunan-geological-museum',{glassShells:[1,3]}],
 ]);
 
 export function createHeritageKit({surfaces=null,createMaterial=createCityMaterial,profile:overrides={},signs=true}={}){
@@ -64,12 +73,12 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
   }
  }
  function material(site,role,lightingRole=null){
-  const light=lightingRole===null?null:LIGHTING[lightingRole];
+  const light=lightingRole===null?null:LIGHTING[lightingRole==='glass'?'window':lightingRole];
   const key=JSON.stringify([site.id,role,lightingRole]);if(pool.has(key))return pool.get(key);
   const colours={roof:site.shape==='open-double-pyramid'?0x498b72:0x63716f,wood:0xa14c3c,soffit:0xb9c6bc,stone:0xe5dfcd,masonry:0xe5dfcd,floor:0xffffff,wall:0xc6b398,dark:0x392f29,window:0x51443a,gold:0xc8a14f,lattice:0xb8c2b9,...site.appearance?.palette},texture={roof:'roof-tile',ochreRoof:'roof-tile',rodRoof:'roof-rod',stone:'stone',shaft:'stone',masonry:'revetment',floor:'paving',wood:'wood',soffit:'soffit',brick:'brick',grass:'grass',sand:'sand'}[role];
   const m=role==='section-cap'?new THREE.MeshBasicMaterial({visible:false}):createMaterial(colours[role],{...(texture&&surfaces?{map:surfaces.texture(texture)}:{}),...(site.materialOptions?.[role]??{}),...(light?{emissive:light.color,emissiveIntensity:lightingSample?blendPreset(light,lightingSample):light[timeMode]}:{}),...(site.photo?{colourSource:{state:'reference-estimate',source:site.photo,observedAt:'2026-10-26'}}:{})});m.userData.worldShared=true;
   if(light)m.userData.heritageLighting={...light,role:lightingRole};
-  if((site.id==='dufu-pavilion'&&lightingRole==='window')||
+  if(lightingRole==='glass'||(site.id==='dufu-pavilion'&&lightingRole==='window')||
      (lightingRole==='eave'&&COMPOUND_LIGHTING.get(site.id)?.weightRoofUnderside)){
    m.userData.heritageLighting.vertexWeighted=true;
    m.customProgramCacheKey=()=> 'heritage-weighted-lighting-v1';

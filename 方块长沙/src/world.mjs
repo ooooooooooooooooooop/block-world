@@ -104,23 +104,54 @@ const ASSEMBLED_LANDMARK_GUIDES = [
   {objectId:'osm:node/4394591392',id:'cs-prd-4bedd46839',name:'爱晚亭',
     anchorEnd:0,connectionIds:['aiwan-pavilion:entry-route'],priorityOverNpc:true,
     description:'两重屋檐由朱红立柱托起，四面敞开。沿步道走近时，可以透过柱间看见亭后的山林。'},
+  ...[
+    ['yanghu-egret-tower:source-front-approach','landmark-yanghu-egret-tower','osm:way/1014491356','洋湖白鹭塔',
+      '塔前平台连接公共步道。从平台抬头，可以看到层叠出挑的塔檐。'],
+    ['qiatongxue-square:native-street-approach','scene:amap:B0JGBU77AI','amap:B0JGBU77AI','恰同学少年广场',
+      '沿街步道接入广场，拱形门洞和砖墙界定了入口空间。'],
+    ['huangxing-central-square:north-public-approach','scene:amap:B0FFHJ43SA','amap:B0FFHJ43SA','黄兴路步行街中心广场',
+      '从北侧公共步道望向中心广场，可以观察步行街沿线的店面和檐口。',0],
+    ['botanical-north-gate:north-public-entry','scene:amap:B0FFF65RS3','amap:B0FFF65RS3','湖南省植物园',
+      '园区北门和西门分别接入公共步道。沿步道可以观察入口与园路的衔接。'],
+    ['botanical-tianjiyuan:greenhouse-public-entry','scene:osm:relation/14336137','osm:relation/14336137','天际苑科研展览温室',
+      '从温室入口可以观察玻璃外壳和支撑框架，分段屋面构成温室的外部轮廓。'],
+    ['botanical-west-approach:west-public-entry','scene:amap:B0FFF65RS3','osm:way/1077033068','湖南省植物园',
+      '园区北门和西门分别接入公共步道。沿步道可以观察入口与园路的衔接。'],
+    ['meixi-ocean-park:public-entry','scene:amap:B0IAFC8XTG','amap:B0IAFC8XTG','梅溪海洋公园',
+      '公共步道通向入口前场，玻璃开口与层叠的屋面界定了沿街立面。'],
+    ['meixi-city-island:public-entry','osm-way-1277896393','osm:way/1277896393','梅溪湖城市岛',
+      '沿入口步道可以观察城市岛的公共空间和湖岸之间的衔接。'],
+    ['festival-changsha-star:native-east-entry','scene:osm:way/1350613155','osm:way/1350613155','长沙之星',
+      '从东侧公共步道接近长沙之星，可以观察金属构件勾出的轮廓。'],
+    ['festival-diamond-palace:front-steps','scene:osm:way/1350613156','osm:way/1350613156','钻石宫',
+      '前场台阶通向钻石宫入口。玻璃外壳由多个折面组成，从不同方向看会呈现不同的轮廓。'],
+    ['festival-white-beach:native-entrance','scene:osm:way/1350621387','osm:way/1350621387','白沙滩',
+      '沿入口步道可以到达湖岸的沙滩空间，观察遮阳构架和开敞岸线。'],
+    ['taohualing-north-precinct:valley-boardwalk','scene:amap:B0FFF0JR5S','amap:B0FFF0JR5S','桃花岭景区山谷栈道',
+      '山谷栈道沿地形延伸，架空段可以看到步道与下方坡地之间的高差。'],
+    ['hunan-geological-museum:eastern-public-approach','osm-way-492256966','osm:way/492256966','湖南省地质博物馆',
+      '东侧公共步道连接前场与入口台阶。从前场可以观察石质墙体之间的玻璃门厅。'],
+  ].map(([connectionId,id,objectId,name,description,anchorEnd=-1])=>({
+    connectionIds:[connectionId],id,objectId,name,description,anchorEnd,priorityOverNpc:true,sourceApproach:true,
+  })),
 ];
 
 function registerAssembledLandmarkGuides(entry) {
-  for (const {objectId,id,name,description,anchorEnd,connectionIds,priorityOverNpc=false,scenicObservation=false} of ASSEMBLED_LANDMARK_GUIDES) {
+  for (const {objectId,id,name,description,anchorEnd,connectionIds,priorityOverNpc=false,scenicObservation=false,sourceApproach=false} of ASSEMBLED_LANDMARK_GUIDES) {
     const anchors = (entry.walkConnections ?? [])
       .filter(path => connectionIds.includes(path.id))
       .flatMap(path => {
         const point=path.points.at(anchorEnd);
-        if(!scenicObservation)return path.objectId===objectId&&path.anchorRole==='entrance'?[point]:[];
+        if(!scenicObservation)return path.objectId===objectId&&path.anchorRole==='entrance'?
+          [sourceApproach?{...point,connectionId:path.id}:point]:[];
         if(path.kind!=='public-approach')return [];
         const stop=entry.scenicStops.find(s=>s.id===path.id&&s.area.objectId===path.objectId&&s.stop.poiId===id&&s.stop.role==='observation');
         const arrival=stop&&entry.scenicArrivalEvidence.find(a=>a.areaId===stop.area.id&&a.stopId===stop.stop.id&&a.public);
         return arrival?[{...point,y:arrival.world.y}]:[];
       });
     if (!anchors.length) continue;
-    (entry.landmarkGuides ??= []).push({objectId,id,kind:'landmark-guide',name:name+'建筑导览',
-      basis:scenicObservation?'导览位置沿用景区公共游道的观景端点，属于场景估算。':'建筑形制依据参考照片，导览位置沿用场景已装配入口路径，属于场景估算。',
+    (entry.landmarkGuides ??= []).push({objectId,id,kind:'landmark-guide',name:name+(sourceApproach?'导览':'建筑导览'),
+      basis:sourceApproach?'导览位置沿用场景已装配的公共入口路径端点，属于场景估算。':scenicObservation?'导览位置沿用景区公共游道的观景端点，属于场景估算。':'建筑形制依据参考照片，导览位置沿用场景已装配入口路径，属于场景估算。',
       description,anchors,estimated:true,curated:true,priorityOverNpc});
   }
 }
