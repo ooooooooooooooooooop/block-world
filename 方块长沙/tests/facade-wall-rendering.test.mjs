@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {buildingSolidFootprint,createBuildingGeometry,createBuildingKit} from '../src/building-facade.mjs';
 import {BUILDING_SURFACE as SURFACE} from '../src/building-roofs.mjs';
-import {encodeOfficeSeed,unpackFacadeVertexMetadata,FACADE_NIGHT_CLASS,fnv1a24} from '../src/building-facade-look.mjs';
+import {createDistrictFacadeContext,encodeOfficeSeed,evaluateFacadeDetail,unpackFacadeVertexMetadata,FACADE_NIGHT_CLASS,fnv1a24} from '../src/building-facade-look.mjs';
 import {resolveBuildingDimensions} from '../src/building-dimensions.mjs';
 import {createPixelPalette} from '../src/pixel-surfaces.mjs';
 import {mergeStaticMeshes} from '../src/world.mjs';
@@ -15,6 +15,52 @@ const entry={originX:0,originZ:0},near=(a,b)=>assert.ok(Math.abs(a-b)<1e-5,`${a}
 function record(width=13.83,depth=9.17){return {id:'source',height:18,polygon:[[0,0],[width,0],[width,depth],[0,depth],[0,0]],assetSource:{key:'way/source',tags:{building:'apartments','building:levels':'6'}}};}
 function make(b,kit){const d=resolveBuildingDimensions(b),g=createBuildingGeometry(b,entry,d).geometry;return kit.create(b,g,0,entry,d);}
 function ray(mesh,x,y){mesh.updateMatrixWorld();return new THREE.Raycaster(new THREE.Vector3(x,y,-2),new THREE.Vector3(0,0,1),0,5).intersectObject(mesh)[0];}
+
+test('district flat roofs carry their negative slot and world-aligned UV across chunk origins',()=>{
+  const surfaces=createPixelPalette();
+  const districtContext=createDistrictFacadeContext({districts:[{id:'1',name:'岳麓区',
+    polygons:[{polygon:[[990,0],[1060,0],[1060,50],[990,50]],holes:[]}]}]});
+  const kit=createBuildingKit({surfaces,enhancedFacades:true,facadeLookOptions:{districtContext}});
+  const ring=(lo,hi)=>[[lo,20],[hi,20],[hi,32],[lo,32],[lo,20]];
+  const base={id:'campus-seam',height:12,sourceFootprint:{polygon:ring(1000,1050)},
+    assetSource:{key:'way/campus-seam',tags:{building:'school'}}};
+  for(const [lo,hi,originX] of [[1000,1024,0],[1024,1050,1024]]){
+    const building={...base,polygon:ring(lo,hi)},chunk={originX,originZ:16};
+    const mesh=kit.create(building,createBuildingGeometry(building,chunk).geometry,0,chunk);
+    const {position,color,uv,surfaceRole}=mesh.geometry.attributes;
+    assert.equal(mesh.userData.building.facadeLook.swatch,13);
+    let roofVertices=0;
+    for(let i=0;i<position.count;i++){
+      if(surfaceRole.getX(i)!==SURFACE.ROOF)continue;
+      assert.equal(color.getY(i),-1);
+      assert.equal(color.getZ(i),-13);
+      near(uv.getX(i),(position.getX(i)+originX)/4);
+      near(uv.getY(i),(position.getZ(i)+chunk.originZ)/4);
+      roofVertices++;
+    }
+    assert.ok(roofVertices>0);
+    mesh.geometry.dispose();
+  }
+  kit.dispose();surfaces.dispose();
+});
+
+test('district microtexture stays within six percent and fades before undersampling',()=>{
+  const probes=[[10,0.25,0],[11,0.125,1/12],[12,0.25,0.5],[13,0.55,1/3],
+    [14,0.55,0.86],[15,0.375,0.5]];
+  const metadata={wallSeed:12,nightClass:FACADE_NIGHT_CLASS.OFFICE,topFloorCount:4};
+  for(const [swatch,u,v] of probes){
+    const sample={u,v,metadata:{...metadata,swatch}};
+    near(evaluateFacadeDetail(sample).wall,0.94);
+    near(evaluateFacadeDetail({...sample,fw:[0.6,0.6]}).wall,1);
+  }
+  near(evaluateFacadeDetail({u:4,roofMarker:-1,roofSwatch:12}).roof,0.94);
+  near(evaluateFacadeDetail({u:4,fw:[0.2,0],roofMarker:-1,roofSwatch:12}).roof,1);
+  const night={u:0.5,v:0.5,bays:5,cityNightGlow:1,glassAlpha:1};
+  const before=evaluateFacadeDetail({...night,metadata:{...metadata,swatch:7}});
+  const after=evaluateFacadeDetail({...night,metadata:{...metadata,swatch:12}});
+  assert.ok(before.emissive.some(channel=>channel>0));
+  after.emissive.forEach((channel,i)=>near(channel,before.emissive[i]*0.85));
+});
 
 test('办公楼和屋顶沿用原图元及缓冲布局，分块接缝共享楼栋种子和墙段种子',()=>{
   const surfaces=createPixelPalette();

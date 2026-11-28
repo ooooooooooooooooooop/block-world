@@ -6,7 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { resolveBuildingAsset, sourceColour, facadeAtlasPixels } from '../src/building-assets.mjs';
-import { resolveBuildingDimensions } from '../src/building-dimensions.mjs';
+import { resolveBuildingDimensions, validateBuildingHeightEvidence } from '../src/building-dimensions.mjs';
+import { resolveWuyiHeight } from '../src/wuyi-heights.mjs';
 import { resolveBuildingMaterials, createBuildingMaterialPalette } from '../src/building-materials.mjs';
 import { createCityMaterial } from '../src/city-materials.mjs';
 import { createPixelPalette, extractFacadeReferences, surfacePixels } from '../src/pixel-surfaces.mjs';
@@ -25,6 +26,9 @@ import {
   FACADE_SWATCHES,
   FACADE_WINDOW_SALTS,
   canonicalFootprintKey,
+  createDistrictFacadeContext,
+  districtSwatch,
+  fnv1a24,
   evaluateWindowLight,
   footprintMetrics,
   packFacadeVertexMetadata,
@@ -39,6 +43,80 @@ import { mergeStaticMeshes } from '../src/world.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = { key: '0_0', originX: 0, originZ: 0 };
 const RECT_RING = [[0, 0], [18, 0], [18, 12], [0, 12], [0, 0]];
+
+test('district palette uses the full source footprint and frozen heights across all production chunks', t => {
+  const readData = file => JSON.parse(readFileSync(path.join(ROOT, file), 'utf8'));
+  const manifest = readData('data/world-manifest.json');
+  const districtContext = createDistrictFacadeContext({
+    districts:readData('data/district-boundaries.geojson'),
+    waterBodies:readData('data/water-bodies.json'),
+    origin:manifest.origin,
+  });
+  const heightEvidence = validateBuildingHeightEvidence(readData('data/building-height-evidence.json'));
+  const names = districtContext.districts.map(({name})=>name);
+  assert.equal(names.length, 6);
+  assert.ok(districtContext.riverSegments.length > 100);
+  const matrix = () => Object.fromEntries([...names,'未归区'].map(name=>[name,Array(16).fill(0)]));
+  const instances = matrix(), sources = matrix(), seen = new Map(), defaultKeys = new Set();
+  const heightBands = new Map();
+  let total = 0, crossChunkSample = null;
+  for (const chunkName of Object.keys(manifest.chunks).sort()) {
+    const chunk = readData(manifest.chunks[chunkName]);
+    for (const building of chunk.buildings) {
+      const key = building.assetSource.key;
+      const asset = resolveBuildingAsset(building);
+      const dimensions = resolveWuyiHeight(building,heightEvidence);
+      const {district,swatch,seed,heightBand,protected:isProtected} = resolveFacadeLook(building,asset,dimensions,{districtContext});
+      const name = district??'未归区';
+      const look = {district,swatch,seed};
+      assert.equal(seed, fnv1a24(key));
+      if (isProtected || asset.family==='shelter') assert.equal(swatch,0,key);
+      if (building.heightSource==='default-estimate' && dimensions.heightMeters===6 &&
+          dimensions.decision!=='external-height-estimate') {
+        defaultKeys.add(key);
+      }
+      instances[name][swatch]++;
+      const prior = seen.get(key);
+      if (prior) {
+        assert.deepEqual(look,prior.look,key);
+        if (!crossChunkSample && building.sourceFootprint && prior.chunkName!==chunkName) crossChunkSample=key;
+      } else {
+        sources[name][swatch]++;
+        seen.set(key,{look,chunkName});
+      }
+      if (!isProtected && swatch>0) {
+        if (!heightBands.has(heightBand)) heightBands.set(heightBand,new Set());
+        heightBands.get(heightBand).add(swatch);
+      }
+      total++;
+    }
+  }
+  assert.equal(total,28_031);
+  assert.equal(seen.size,26_010);
+  assert.equal(defaultKeys.size,8_917);
+  assert.ok(crossChunkSample);
+  for (const name of names) assert.ok(sources[name].some(count=>count>0),name);
+  for (let swatch=10;swatch<16;swatch++) assert.ok(names.some(name=>sources[name][swatch]>0),`slot ${swatch}`);
+  for (const [heightBand,swatches] of heightBands) assert.ok(swatches.size>=3,heightBand);
+  t.diagnostic(JSON.stringify({crossChunkSample,instances,sources}));
+});
+
+test('district rules use inclusive river and business thresholds, and strict low-rise threshold', () => {
+  const districts = [{id:'1',name:'天心区',polygons:[{polygon:[[-5,-5],[2000,-5],[2000,2000],[-5,2000]],holes:[]}]}];
+  const ctx = createDistrictFacadeContext({districts,waterBodies:{bodies:[
+    {sourceKey:'relation/8727387',surface:{points:[[0,5,0],[0,5,1000]]}},
+  ]}});
+  const choice = (x,heightMeters,family='commercial',tags={},isProtected=false) =>
+    districtSwatch({key:'way/123',anchor:{x,z:500},heightMeters,family,tags,protected:isProtected},ctx).swatch;
+  assert.equal(choice(900,24),12);
+  assert.ok(choice(900.01,24)<10);
+  assert.equal(choice(900,23.99),10+(fnv1a24('way/123')&1));
+  assert.equal(choice(900,24,'commercial',{building:'school'}),12);
+  assert.equal(choice(900.01,24,'residential',{building:'dormitory'}),13);
+  assert.equal(choice(900,24,'commercial',{'building:colour':'red'}),0);
+  assert.equal(choice(900,24,'commercial',{},true),0);
+  assert.equal(choice(900,24,'shelter'),0);
+});
 
 function loadManifestMeta() {
   const manifest = JSON.parse(readFileSync(path.join(ROOT, 'data', 'texture-manifest.json'), 'utf8'));
@@ -424,10 +502,15 @@ test('4. GLSL 与雾契约：旧 API 原串不变；增强 shader 双路径合�
     const dyMatches = [...fs.matchAll(/\bdFdy\s*\(/g)];
     assert.equal(dxMatches.length, 1, 'must compute dFdx exactly once');
     assert.equal(dyMatches.length, 1, 'must compute dFdy exactly once');
+    assert.doesNotMatch(fs, /\bfwidth\s*\(/);
     const firstCityIf = fs.indexOf('if (vFacadeBays');
     assert.ok(firstCityIf > 0);
     assert.ok(dxMatches[0].index < firstCityIf, 'dFdx must be before any pixel branch');
     assert.ok(dyMatches[0].index < firstCityIf, 'dFdy must be before any pixel branch');
+    const beforeDerivatives = fs.slice(fs.indexOf('void main'),dyMatches[0].index);
+    assert.equal([...beforeDerivatives].reduce((depth,char)=>depth+(char==='{'?1:char==='}'?-1:0),0),1);
+    for(let swatch=10;swatch<16;swatch++)assert.match(fs,new RegExp(`if \\(swatch == ${swatch}u\\)`));
+    for(const call of fs.matchAll(/cityFacadeSeam\([^,]+,\s*(0\.\d+)\)/g))assert.ok(Number(call[1])>0);
 
     // 校验所有 smoothstep(edge0, edge1, x) 严格升序（edge0 < edge1）
     const smoothstepMatches = [...fs.matchAll(/smoothstep\(\s*([^,]+?)\s*,\s*([^,]+?)\s*,/g)];
@@ -441,7 +524,7 @@ test('4. GLSL 与雾契约：旧 API 原串不变；增强 shader 双路径合�
         // 符号表达式校验：cityTopLimit - 0.18 < cityTopLimit、cityStart < cityStart + 0.10、0.0 < cityEdgeWidth.*
         const okSymbolic = (edge0 === 'cityTopLimit - 0.18' && edge1 === 'cityTopLimit')
           || (edge0 === 'cityStart' && edge1 === 'cityStart + 0.10')
-          || (edge0 === '0.0' && /^cityEdgeWidth\.[xy]$/.test(edge1));
+          || (edge0 === '0.0' && /^(cityEdgeWidth\.[xy]|width)$/.test(edge1));
         assert.ok(okSymbolic, `unexpected symbolic smoothstep(${edge0}, ${edge1}, ...)`);
       }
     }
@@ -1137,4 +1220,29 @@ test('13. 回归：两层楼首层不触发墙顶收边，二层与真单层楼�
 
   kit.dispose();
   surfaces.dispose();
+});
+
+test('分区上下文对 null/undefined 高度与空对象安全且 Z-条带索引与原判区等价', () => {
+  const districts = JSON.parse(readFileSync(path.join(ROOT, 'data', 'district-boundaries.geojson'), 'utf8'));
+  const waterBodies = JSON.parse(readFileSync(path.join(ROOT, 'data', 'water-bodies.json'), 'utf8'));
+  const ctx = createDistrictFacadeContext({ districts, waterBodies });
+  const unindexed = { districts: ctx.districts, riverSegments: ctx.riverSegments };
+  const tianxinAnchor = { x: -3400, z: 400 };
+  const withNull = districtSwatch({ key: 'way/null-h', anchor: tianxinAnchor, family: 'residential', tags: {}, heightMeters: null }, ctx);
+  const withUndef = districtSwatch({ key: 'way/null-h', anchor: tianxinAnchor, family: 'residential', tags: {}, heightMeters: undefined }, ctx);
+  assert.equal(withNull.district, '天心区');
+  assert.deepEqual(withNull, withUndef);
+  assert.ok(withNull.swatch >= 1 && withNull.swatch <= 3, `null height must not coerce to <24 old-town swatch: ${withNull.swatch}`);
+  assert.doesNotThrow(() => districtSwatch({ key: 'way/empty-ctx', anchor: tianxinAnchor, family: 'commercial', tags: {}, heightMeters: 30 }, {}));
+
+  const samples = [
+    { x: -3400, z: 400 }, { x: -2600, z: 0 }, { x: -6200, z: 800 },
+    { x: -2400, z: -3200 }, { x: 1800, z: 3200 }, { x: -12000, z: -8000 },
+    { x: 15000, z: -2000 },
+  ];
+  for (const anchor of samples) {
+    const fast = districtSwatch({ key: `way/${anchor.x}_${anchor.z}`, anchor, family: 'residential', tags: {}, heightMeters: 12 }, ctx);
+    const ref = districtSwatch({ key: `way/${anchor.x}_${anchor.z}`, anchor, family: 'residential', tags: {}, heightMeters: 12 }, unindexed);
+    assert.deepEqual(fast, ref);
+  }
 });

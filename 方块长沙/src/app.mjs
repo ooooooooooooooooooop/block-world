@@ -16,6 +16,7 @@ import {isWeatherMode} from './city-weather.mjs';
 import {bindGameInput} from './game-input.mjs';
 import {nearbyPlaceDestinations} from './place-interactions.mjs';
 import {compileDistrictBoundaries,createArrivalBannerTracker,districtAt} from './arrival-banner.mjs';
+import {createDistrictFacadeContext} from './building-facade-look.mjs';
 import {centeredMapRect,drawMetroMarkers,layoutMetroMarkers} from './metro-map-layer.mjs';
 import {SURFACE_METRO_EXITS} from './wuyi-metro-exits.mjs';
 import {ALBUM_TIMES,ALBUM_WEATHERS,filterAlbumPhotos,getAlbumFacets,storeAlbumPhoto} from './photo-album.mjs';
@@ -1248,6 +1249,10 @@ async function loadEnvironmentObjects(manifest){
  if(hash!==binding.catalogSha256)throw new Error('环境资料与当前地图版本不一致');return JSON.parse(new TextDecoder().decode(bytes));
 }
 async function boot(){try{
+ const facadeData=Promise.all([
+  loadOptionalJson('/data/district-boundaries.geojson',data=>Array.isArray(data?.features)),
+  loadOptionalJson('/data/water-bodies.json',data=>Array.isArray(data?.bodies)),
+ ]);
  const results=await Promise.all([
   loadJson('/data/world-manifest.json'),loadJson('/data/pois.json'),loadJson('/data/sources.json'),loadJson('/data/data-report.json'),loadJson('/data/building-height-evidence.json'),loadJson('/data/building-assets.json'),loadJson('/data/building-exteriors.json'),loadJson('/data/public-areas.json'),
   loadOptionalJson('/data/poi-narratives.json',validNarratives),loadOptionalJson('/data/npc-dialogues.json',validNpcDialogues),Promise.resolve(null),loadOptionalJson('./data/audio-guides-v2.json',validAudioGuidesV2),loadPoiVisuals(),
@@ -1255,9 +1260,11 @@ async function boot(){try{
  ]);
  [manifest]=results;poiNarratives=results[8];npcDialogues=results[9];audioGuides=results[10];audioGuidesV2=results[11];poiVisuals=results[12];pack6Art=results[13];npcDialoguesV2=results[14];walkStories=results[15];poiChronicles=results[16];audioGuidesEn=results[17];walkStoriesEn=results[18];poiNarrativesEn=results[19];dialoguePicker=createDialoguePicker(npcDialoguesV2,npcDialogues);publicAreaCatalog=results[7];pois=productionPlaces(withCompoundPlaces(Array.isArray(results[1])?results[1]:results[1].records));sources=results[2].sources||results[2];report=results[3];
  passportLedger=createPassportLedger(Array.isArray(results[1])?results[1]:results[1].records);trail=createBreadcrumbTrail();
- void loadJson('/data/district-boundaries.geojson').then(data=>{districtBoundaries=compileDistrictBoundaries(data,manifest.origin);}).catch(error=>console.warn('区县边界未加载',error));
+ const [districtData,waterBodies]=await facadeData;
+ districtBoundaries=compileDistrictBoundaries(districtData,manifest.origin);
+ const districtContext=createDistrictFacadeContext({districts:districtBoundaries,waterBodies});
  $('loading-text').textContent='铺好脚下的道路，准备附近的风景…';await loadCityFonts();const environmentObjects=await loadEnvironmentObjects(manifest);
- world=await createWorld({canvas:$('world'),manifest,pois,environmentObjects,publicAreas:publicAreaCatalog,buildingHeightEvidence:results[4],buildingSourceSha256:results[5].sourceSha256,buildingExteriorCatalog:results[6],onWalkStep:(from,to)=>{
+ world=await createWorld({canvas:$('world'),manifest,pois,environmentObjects,publicAreas:publicAreaCatalog,buildingHeightEvidence:results[4],buildingSourceSha256:results[5].sourceSha256,buildingExteriorCatalog:results[6],facadeLookOptions:{districtContext},onWalkStep:(from,to)=>{
     if(!session.snapshot().movement||appSuspended||document.hidden||!document.hasFocus())return;
     trail.walk(from,to,performance.now());lastWalkPosition=to;
   },onPositionReset:()=>{trail.breakSegment();lastWalkPosition=null;},onNotice:message=>toast(typeof message==='string'?message:message.message)});if(world.getState().blocked)throw new Error(world.getState().blocked.message);

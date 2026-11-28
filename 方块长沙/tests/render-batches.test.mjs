@@ -6,7 +6,7 @@ import {mergeStaticMeshes} from '../src/world.mjs';
 import {createEnvironmentKit} from '../src/environment-objects.mjs';
 import {createBuildingGeometry,createBuildingKit} from '../src/building-facade.mjs';
 import {createPixelPalette} from '../src/pixel-surfaces.mjs';
-import {encodeOfficeSeed} from '../src/building-facade-look.mjs';
+import {createDistrictFacadeContext,encodeOfficeSeed} from '../src/building-facade-look.mjs';
 import {walkSurface,createWalkSurfaceIndex,walkSurfaceAt} from '../src/walk-spaces.mjs';
 
 function triangles(geometries){
@@ -30,6 +30,41 @@ test('render partition keeps every typed vertex channel and whole triangle, incl
 test('small batches reuse geometry while negative and vertical cells remain distinct',()=>{
  const g=new THREE.BoxGeometry(1,1,1).toNonIndexed().translate(8,8,8);g.clearGroups();assert.equal(partitionRenderGeometry(g)[0],g);
  assert.notEqual(renderCellKey(-.01,0,0),renderCellKey(.01,0,0));assert.notEqual(renderCellKey(0,0,0),renderCellKey(0,128,0));
+});
+
+test('district slots preserve static draw batches, vertices and vertex-attribute bytes',()=>{
+ const surfaces=createPixelPalette();
+ const baseline=createBuildingKit({surfaces,enhancedFacades:true});
+ const districtContext=createDistrictFacadeContext({districts:[{id:'1',name:'开福区',
+  polygons:[{polygon:[[-5,-5],[1000,-5],[1000,100],[-5,100]],holes:[]}]}]});
+ const enhanced=createBuildingKit({surfaces,enhancedFacades:true,facadeLookOptions:{districtContext}});
+ const entry={originX:0,originZ:0};
+ const build=kit=>{
+  const group=new THREE.Group();
+  for(const [i,type] of ['school','apartments','industrial'].entries()){
+   const x=i*300,polygon=[[x,0],[x+20,0],[x+20,12],[x,12],[x,0]];
+   const building={id:`building-${i}`,height:18,polygon,tags:{building:type}};
+   group.add(kit.create(building,createBuildingGeometry(building,entry).geometry,0,entry));
+  }
+  assert.deepEqual(group.children.map(mesh=>mesh.userData.building.facadeLook.swatch>=10),Array(3).fill(kit===enhanced));
+  mergeStaticMeshes(group,group.children[0].material);
+  const camera=new THREE.PerspectiveCamera(60,1,1,2000);
+  camera.position.set(300,400,900);camera.lookAt(300,0,0);camera.updateMatrixWorld();
+  const frustum=new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4()
+   .multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+  group.updateMatrixWorld();
+  let draws=0,vertices=0,bytes=0;
+  for(const mesh of group.children){
+   if(frustum.intersectsObject(mesh))draws++;
+   vertices+=mesh.geometry.attributes.position.count;
+   bytes+=Object.values(mesh.geometry.attributes).reduce((sum,attr)=>sum+attr.array.byteLength,0);
+   mesh.geometry.dispose();
+  }
+  assert.ok(draws>0&&vertices>0&&bytes>0);
+  return {draws,vertices,bytes};
+ };
+ assert.deepEqual(build(enhanced),build(baseline));
+ baseline.dispose();enhanced.dispose();surfaces.dispose();
 });
 
 test('static facade merging and cell partition retain exact office R and roof G bytes with no extra draws',()=>{

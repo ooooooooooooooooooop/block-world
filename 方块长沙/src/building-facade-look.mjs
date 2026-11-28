@@ -1,5 +1,6 @@
 import {BUILDING_ASSETS,FACADE_ATLAS,buildingTags} from './building-assets.mjs';
 import {buildingIdentity,positiveMetres} from './building-dimensions.mjs';
+import {compileDistrictBoundaries,districtAt} from './arrival-banner.mjs';
 
 export const FACADE_LOOK_VERSION=1;
 export const FACADE_LOOK_MAX_FLOORS=32766;
@@ -74,8 +75,8 @@ export const FACADE_DETAIL=Object.freeze(Object.fromEntries(Object.entries({
   legacyGain:[0.85,0.55], legacyRamp:[0.10], emissiveMapGain:[0.85,1.15],
 }).map(([key,values])=>[key,Object.freeze(values)])));
 
-// Linear RGB multipliers per swatch index (0..9). Wall factors stay within [0.88, 1.10].
-export const FACADE_SWATCHES=Object.freeze([
+// Linear RGB multipliers. Wall factors stay within [0.88, 1.10].
+const baseSwatches=[
   Object.freeze({name:'neutral',wall:Object.freeze([1.0,1.0,1.0]),glass:Object.freeze([1.0,1.0,1.0]),frame:Object.freeze([1.0,1.0,1.0])}),
   Object.freeze({name:'low-warm-beige-grey',wall:Object.freeze([1.08,1.03,0.94]),glass:Object.freeze([1.0,1.0,1.0]),frame:Object.freeze([0.96,0.95,0.93])}),
   Object.freeze({name:'low-light-ochre',wall:Object.freeze([1.10,0.98,0.88]),glass:Object.freeze([1.0,1.0,1.0]),frame:Object.freeze([0.95,0.92,0.89])}),
@@ -86,7 +87,140 @@ export const FACADE_SWATCHES=Object.freeze([
   Object.freeze({name:'high-blue-grey',wall:Object.freeze([0.92,0.99,1.07]),glass:Object.freeze([0.92,1.01,1.08]),frame:Object.freeze([0.86,0.86,0.86])}),
   Object.freeze({name:'high-champagne-grey',wall:Object.freeze([1.07,1.02,0.93]),glass:Object.freeze([0.95,1.00,1.05]),frame:Object.freeze([0.86,0.86,0.86])}),
   Object.freeze({name:'high-dark-frame',wall:Object.freeze([0.96,0.97,0.99]),glass:Object.freeze([0.92,1.01,1.08]),frame:Object.freeze([0.86,0.86,0.86])}),
-]);
+];
+const districtSwatches=[
+  ['old-town-blue-brick',[0.94,0.99,1.03],3,3],
+  ['old-town-clay-brick',[1.10,0.95,0.88],2,2],
+  ['riverfront-business',[0.93,1.00,1.10],7,9],
+  ['campus-stone',[1.07,1.04,0.99],5,5],
+  ['residential-plaster',[1.06,1.03,0.97],5,5],
+  ['industrial-metal',[0.94,0.99,1.05],6,6],
+];
+export const FACADE_SWATCHES=Object.freeze([...baseSwatches,...districtSwatches.map(([name,wall,glass,frame])=>
+  Object.freeze({name,wall:Object.freeze(wall),glass:baseSwatches[glass].glass,frame:baseSwatches[frame].frame}))]);
+
+const DISTRICTS=new Set(['芙蓉区','天心区','岳麓区','开福区','雨花区','望城区']);
+const OLD_TOWN=new Set(['芙蓉区','天心区']);
+const RESIDENTIAL_INDUSTRIAL=new Set(['开福区','雨花区','望城区']);
+const CAMPUS_TYPES=new Set(['university','school','dormitory']);
+const DISTRICT_STRIP=64;
+
+function indexDistrictRing(ring){
+  let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
+  const count=ring.length,edges=new Float64Array(count*7),strips=new Map();
+  for(let i=0,j=count-1;i<count;j=i++){
+    const [ax,az]=ring[j],[bx,bz]=ring[i],dx=bx-ax,dz=bz-az,length=Math.hypot(dx,dz);
+    const loX=Math.min(ax,bx),hiX=Math.max(ax,bx),loZ=Math.min(az,bz),hiZ=Math.max(az,bz);
+    if(loX<minX)minX=loX;if(hiX>maxX)maxX=hiX;if(loZ<minZ)minZ=loZ;if(hiZ>maxZ)maxZ=hiZ;
+    const base=i*7;
+    edges[base]=ax;edges[base+1]=az;edges[base+2]=bx;edges[base+3]=bz;
+    edges[base+4]=dx;edges[base+5]=dz;edges[base+6]=length?1/length:0;
+    const first=Math.floor((loZ-1e-6)/DISTRICT_STRIP),last=Math.floor((hiZ+1e-6)/DISTRICT_STRIP);
+    for(let band=first;band<=last;band++){
+      let list=strips.get(band);
+      if(!list){list=[];strips.set(band,list);}
+      list.push(base);
+    }
+  }
+  return {minX,maxX,minZ,maxZ,edges,strips};
+}
+
+function indexedRingLocation({x,z},indexed){
+  if(x<indexed.minX-1e-6||x>indexed.maxX+1e-6||z<indexed.minZ-1e-6||z>indexed.maxZ+1e-6)return -1;
+  const list=indexed.strips.get(Math.floor(z/DISTRICT_STRIP));
+  if(!list)return -1;
+  const {edges}=indexed;
+  let inside=false;
+  for(let k=0;k<list.length;k++){
+    const base=list[k],ax=edges[base],az=edges[base+1],bx=edges[base+2],bz=edges[base+3];
+    const dx=edges[base+4],dz=edges[base+5],invLen=edges[base+6];
+    if(invLen&&Math.abs(dx*(z-az)-dz*(x-ax))*invLen<1e-6&&
+        x>=Math.min(ax,bx)-1e-6&&x<=Math.max(ax,bx)+1e-6&&z>=Math.min(az,bz)-1e-6&&z<=Math.max(az,bz)+1e-6)return 0;
+    if((az>z)!==(bz>z)&&x<(bx-ax)*(z-az)/(bz-az)+ax)inside=!inside;
+  }
+  return inside?1:-1;
+}
+
+function indexedDistrictAt(position,districtIndex){
+  let match=null;
+  for(const {id,name,minX,maxX,minZ,maxZ,polygons} of districtIndex){
+    if(position.x<minX-1e-6||position.x>maxX+1e-6||position.z<minZ-1e-6||position.z>maxZ+1e-6)continue;
+    let inside=false;
+    for(const {outer,holes} of polygons){
+      const loc=indexedRingLocation(position,outer);
+      if(!loc)return null;
+      if(loc<0)continue;
+      let inHole=false;
+      for(const hole of holes){
+        const h=indexedRingLocation(position,hole);
+        if(!h)return null;
+        if(h>0){inHole=true;break;}
+      }
+      if(!inHole)inside=true;
+    }
+    if(inside){
+      if(match)return null;
+      match={id,name};
+    }
+  }
+  return match;
+}
+
+export function createDistrictFacadeContext({districts,waterBodies,origin}={}){
+  const boundaries=(Array.isArray(districts)?districts:compileDistrictBoundaries(districts,origin))
+    .filter(({name})=>DISTRICTS.has(name));
+  const districtIndex=boundaries.map(({id,name,polygons})=>{
+    let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
+    const indexedPolygons=polygons.map(({polygon,holes})=>{
+      const outer=indexDistrictRing(polygon);
+      if(outer.minX<minX)minX=outer.minX;if(outer.maxX>maxX)maxX=outer.maxX;
+      if(outer.minZ<minZ)minZ=outer.minZ;if(outer.maxZ>maxZ)maxZ=outer.maxZ;
+      return {outer,holes:holes.map(indexDistrictRing)};
+    });
+    return {id,name,minX,maxX,minZ,maxZ,polygons:indexedPolygons};
+  });
+  // Flow-profile points are [world X, elevation, world Z] along the OSM main channel.
+  const points=waterBodies?.bodies?.find(body=>body.sourceKey==='relation/8727387')?.surface?.points??[];
+  const riverSegments=[];
+  for(let i=1;i<points.length;i++){
+    const [x,,z]=points[i-1],[endX,,endZ]=points[i];
+    const dx=endX-x,dz=endZ-z,lengthSq=dx*dx+dz*dz;
+    if(Number.isFinite(lengthSq)&&lengthSq>0)riverSegments.push({x,z,dx,dz,lengthSq});
+  }
+  return {districts:boundaries,districtIndex,riverSegments};
+}
+
+export function districtSwatch({key,anchor,family,tags={},heightMeters,protected:isProtected},ctx){
+  const seed=fnv1a24(key);
+  const hit=anchor&&ctx?(ctx.districtIndex?indexedDistrictAt(anchor,ctx.districtIndex):districtAt(anchor,ctx.districts??[])):null;
+  const district=hit?.name??null;
+  if(isProtected||family==='shelter'||Object.hasOwn(tags,'building:colour')||Object.hasOwn(tags,'building:material')){
+    return {district,swatch:0,seed};
+  }
+  const band=heightBandOf(heightMeters);
+  let swatch=(band==='high'?7:band==='mid'?4:1)+(seed>>>4)%3;
+  if(!district)return {district,swatch,seed};
+
+  const hasHeight=Number.isFinite(heightMeters)&&heightMeters>0;
+  const type=tags['building:part']&&tags['building:part']!=='no'?tags['building:part']:tags.building;
+  const residential=family==='residential'||family==='house';
+  const commercial=family==='commercial';
+  if(hasHeight&&heightMeters>=24&&(commercial||family==='office')&&(ctx.riverSegments??[]).some(({x,z,dx,dz,lengthSq})=>{
+    const ax=anchor.x-x,az=anchor.z-z;
+    const t=Math.max(0,Math.min(1,(ax*dx+az*dz)/lengthSq));
+    return (ax-t*dx)**2+(az-t*dz)**2<=900**2;
+  })){
+    swatch=12;
+  }else if(CAMPUS_TYPES.has(type)||(district==='岳麓区'&&family==='civic')){
+    swatch=13;
+  }else if(OLD_TOWN.has(district)&&hasHeight&&heightMeters<24&&(residential||commercial)){
+    swatch=10+(seed&1);
+  }else if(RESIDENTIAL_INDUSTRIAL.has(district)){
+    if(family==='industrial')swatch=15;
+    else if(residential)swatch=14;
+  }
+  return {district,swatch,seed};
+}
 
 const EXTERNAL_HIGH_UNKNOWN_CANDIDATES=Object.freeze([18,19,24,31]);
 const PROCEDURAL_HIGH_UNKNOWN_CANDIDATES=Object.freeze([0,1,4]);
@@ -176,17 +310,42 @@ const mix=(a,b,t)=>a+(b-a)*t;
 const clamp01=x=>Math.min(1,Math.max(0,x));
 const ramp=([a,b],x)=>smoothstepAscending(a,b,x);
 const band=([a,b,c,d],x)=>smoothstepAscending(a,b,x)*(1-smoothstepAscending(c,d,x));
+const seam=(phase,width)=>1-smoothstepAscending(0,width,Math.abs(fract(phase+0.5)-0.5));
+
+function districtWallRelief(swatch,u,v,fw){
+  let pattern,frequency;
+  if(swatch<=11){
+    const course=v*12;
+    pattern=Math.max(seam(u*4+0.5*(Math.floor(course)&1),0.09),seam(course,0.14));
+    frequency=[4,12];
+  }else if(swatch===12){
+    pattern=seam(u*2-0.5,0.10);
+    frequency=[2,0];
+  }else if(swatch===13){
+    pattern=seam(v*3,0.12);
+    frequency=[0,3];
+  }else if(swatch===14){
+    pattern=Math.max(seam(fract(v)-0.12,0.06),seam(fract(v)-0.86,0.06));
+    frequency=[0,1];
+  }else{
+    pattern=seam(u*8,0.23);
+    frequency=[8,0];
+  }
+  return pattern*(1-ramp(FACADE_DETAIL.fade,Math.max(fw[0]*frequency[0],fw[1]*frequency[1])));
+}
 
 // Inputs mirror the interpolated UV, derivatives and flat attributes of one fragment.
 export function evaluateFacadeDetail({
-  u=0,v=0,fw=[0,0],bays=-1,tileZone=1,metadata=null,officeMarker=0,roofMarker=0,
+  u=0,v=0,fw=[0,0],bays=-1,tileZone=1,metadata=null,officeMarker=0,roofMarker=0,roofSwatch=0,
   frameAlpha=0,glassAlpha=0,cityNightGlow:g=0,nightStrength=1,emissiveLuma=null,
 }={}){
   const d=FACADE_DETAIL,c=FACADE_NIGHT_CLASS,s=FACADE_WINDOW_SALTS;
   const D=1-ramp(d.fade,Math.max(...fw)),z=fract(v);
   const x=bays>=0&&(u<0||u>bays)?0:fract(u),y=z;
   const result={wall:1,frame:1,glass:[1,1,1],roof:1,storefront:1,signMix:0,signRgb:null,emissive:[0,0,0]};
-  if(roofMarker<0){
+  if(roofMarker<0&&roofSwatch>=10){
+    result.roof=1-0.06*seam(u*4,0.12)*(1-ramp(d.fade,fw[0]*4));
+  }else if(roofMarker<0){
     const qx=fract(u/4),qy=fract(v/4);
     const light=band(d.roofLightX,qx)*band(d.roofLightY,qy);
     const dark=band(d.roofDarkX,qx)*band(d.roofDarkY,qy);
@@ -204,6 +363,14 @@ export function evaluateFacadeDetail({
     result.wall=1-D*(d.wallDepth[0]*L+d.wallDepth[1]*W);
     result.frame=1-D*(d.frameDepth[0]+d.frameDepth[1]*L-d.frameDepth[2]*W);
     result.glass=d.glassLow.map((value,i)=>mix(1,mix(value,d.glassHigh[i],ramp(d.glassRamp,y)),D));
+  }
+  if(swatch>=10){
+    const relief=1-0.06*districtWallRelief(swatch,u,v,fw);
+    result.wall*=relief;
+    if(swatch===12){
+      result.frame*=relief;
+      result.glass=result.glass.map(value=>value*relief);
+    }
   }
   if(shop){
     result.signRgb=FACADE_SIGN_COLORS[Math.floor(windowHash(wallSeed,0,0,s.sign)*FACADE_SIGN_COLORS.length)];
@@ -257,7 +424,7 @@ export function evaluateFacadeDetail({
     const rim=band(d.crownRim,topFloorCount-v)*(1-ramp(d.crownFade,fw[1]));
     add(d.crownRgb,d.crown[1]*g*ramp(d.crownRamp,g)*rim);
   }
-  if(swatch>0)result.emissive=result.emissive.map(value=>Math.min(d.emissionCap[0],value));
+  if(swatch>0)result.emissive=result.emissive.map(value=>Math.min(d.emissionCap[0],value*(swatch===12?0.85:1)));
   return result;
 }
 
@@ -481,7 +648,7 @@ function buildingLookKey(building,asset,footprint){
   return canonicalFootprintKey(footprint);
 }
 
-export function resolveFacadeLook(building,asset,dimensions=null,{facadeRows=FACADE_ATLAS.rows,facadeVariants=null,facadeReferences=null,fallbackProfileIndex=null}={}){
+export function resolveFacadeLook(building,asset,dimensions=null,{facadeRows=FACADE_ATLAS.rows,facadeVariants=null,facadeReferences=null,fallbackProfileIndex=null,districtContext=null}={}){
   const tags=buildingTags(building);
   const hasExplicitWallColour=Object.hasOwn(tags,'building:colour');
   const hasExplicitWallMaterial=Object.hasOwn(tags,'building:material');
@@ -497,7 +664,6 @@ export function resolveFacadeLook(building,asset,dimensions=null,{facadeRows=FAC
   const footprint=building?.facadeFootprint??building?.sourceFootprint??building;
   const metrics=footprintMetrics(footprint);
   const buildingKey=buildingLookKey(building,asset,footprint);
-  const seed=fnv1a24(buildingKey);
 
   const baseProfileIndex=Number.isInteger(fallbackProfileIndex)?fallbackProfileIndex:(asset?.profile?.index??0);
   const rows=Number.isInteger(facadeRows)&&facadeRows>0?facadeRows:FACADE_ATLAS.rows;
@@ -510,6 +676,18 @@ export function resolveFacadeLook(building,asset,dimensions=null,{facadeRows=FAC
   const band=heightBandOf(heightMeters);
   const grounded=(dimensions?.facadeMinHeightMeters??dimensions?.minHeightMeters??0)<=1e-6;
   const family=asset?.family??'unknown';
+
+  let anchor=null;
+  const sourceRing=(building?.sourceFootprint??footprint)?.polygon;
+  if(districtContext&&sourceRing?.length){
+    let minX=Infinity,minZ=Infinity,maxX=-Infinity,maxZ=-Infinity;
+    for(const [x,z] of sourceRing){
+      minX=Math.min(minX,x);maxX=Math.max(maxX,x);
+      minZ=Math.min(minZ,z);maxZ=Math.max(maxZ,z);
+    }
+    anchor={x:(minX+maxX)/2,z:(minZ+maxZ)/2};
+  }
+  const {district,swatch,seed}=districtSwatch({key:buildingKey,anchor,family,tags,heightMeters,protected:isProtected},districtContext);
 
   let profileIndex=baseProfileIndex;
   let pickedCommercialForUnknown=false;
@@ -537,14 +715,6 @@ export function resolveFacadeLook(building,asset,dimensions=null,{facadeRows=FAC
     }
   }
 
-  let swatch=0;
-  if(!isProtected&&family!=='shelter'){
-    const variantSlot=(seed>>>4)%3;
-    if(band==='high')swatch=7+variantSlot;
-    else if(band==='mid')swatch=4+variantSlot;
-    else swatch=1+variantSlot;
-  }
-
   let nightClass=FACADE_NIGHT_CLASS.DOMESTIC;
   if(family==='shelter'){
     nightClass=FACADE_NIGHT_CLASS.SHELTER;
@@ -565,6 +735,7 @@ export function resolveFacadeLook(building,asset,dimensions=null,{facadeRows=FAC
   return {
     version:FACADE_LOOK_VERSION,
     profileIndex,
+    ...(districtContext?{district}:{}),
     swatch,
     nightClass,
     seed,
