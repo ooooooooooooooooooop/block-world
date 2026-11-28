@@ -247,7 +247,14 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
    return key===ORANGE_STELE_KEY?Boolean(entry?.heritageSites?.some(site=>site.building===building)):HERITAGE_SOURCE_KEYS.has(key);
   },ownsPoi:poi=>poiObjectId(poi)===DEFERRED_ORANGE_TIP_OBJECT_ID||Boolean(heritageBindingForPoi(poi)),assemble,
   prepare(entry,data,pois,heightAt){const sites=heritageSitesForEntry(entry,data,pois,(x,z)=>heightAt(entry,x,z));entry.heritageSites=sites.map(site=>({...site,precinct:isOrangeMidNorth(site)?orangeMidNorthPrecinct(site):isOrangeSouthTip(site)?orangeSouthTipPrecinct(site):site.shape==='source-compound'?compoundGroundCuts(site):heritagePrecinct(site)}));return entry.heritageSites.map(s=>s.precinct);},
-  decorate(entry,data,pois,heightAt){const sample=(x,z)=>heightAt(entry,x,z),sites=entry.heritageSites??heritageSitesForEntry(entry,data,pois,sample);for(const site of sites)if(site.renderOwner!==false)entry.group.add(assemble(site,entry,sample).group);},
+  decorate(entry,data,pois,heightAt){
+   const sample=(x,z)=>heightAt(entry,x,z),sites=entry.heritageSites??heritageSitesForEntry(entry,data,pois,sample);
+   for(const site of sites)if(site.renderOwner!==false){
+    const {group,gateRoot}=assemble(site,entry,sample);
+    entry.group.add(group);
+    if(gateRoot)entry.group.add(gateRoot);
+   }
+  },
   suppressesProxy(entry,x,z,y=null){return(entry.heritageFootprints??[]).some(region=>regionContains(region,x,z))||Number.isFinite(y)&&(entry.walkConnections??[]).some(p=>(entry.heritageSites??[]).some(s=>s.objectId===p.objectId)&&p.points.some(q=>Math.abs(q.y-y)<3)&&pathDistance(p.points.map(q=>[q.x,q.z]),x,z)<p.width/2+.55);},
   evidence(){return{profile:{...profile},materials:pool.size,sourceBindings:[...HERITAGE_SOURCE_KEYS]};},
   mapBuildings(entry){return(entry.heritageSites??[]).filter(s=>s.renderOwner!==false).flatMap(s=>(s.buildingRegions??[s.platform.region]).map((r,i)=>({id:s.id+(s.buildingRegions?':part-'+i:''),objectId:s.objectId,polygon:r.polygon,holes:r.holes??[],representation:'source-heritage',minY:s.platform.topY,maxY:s.maxY??s.platform.topY+Math.max(...s.levels.points.map(p=>p.elevationMeters))})));},

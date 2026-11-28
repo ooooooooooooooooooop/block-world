@@ -34,19 +34,19 @@ function makeValidDraft(item) {
   };
 }
 
-test('包 A 清册总数严格为 399 + 120 + 120 + 46 = 685，且 key/audioPath 唯一且确定', () => {
-  assert.equal(catalog.counts.primary, 399);
+test('包 A 清册总数严格为 402 + 120 + 120 + 46 = 688，且 key/audioPath 唯一且确定', () => {
+  assert.equal(catalog.counts.primary, 402);
   assert.equal(catalog.counts.urbanLocated, 298);
   assert.equal(catalog.counts.outerLocated, 99);
-  assert.equal(catalog.counts.photoLookouts, 2);
+  assert.equal(catalog.counts.photoLookouts, 5);
   assert.equal(catalog.counts.night, 120);
   assert.equal(catalog.counts.deep, 120);
   assert.equal(catalog.counts.stop, 46);
-  assert.equal(catalog.counts.total, 685);
-  assert.equal(catalog.items.length, 685);
+  assert.equal(catalog.counts.total, 688);
+  assert.equal(catalog.items.length, 688);
 
-  assert.equal(new Set(catalog.items.map((item) => item.key)).size, 685);
-  assert.equal(new Set(catalog.items.map((item) => item.audioPath)).size, 685);
+  assert.equal(new Set(catalog.items.map((item) => item.key)).size, 688);
+  assert.equal(new Set(catalog.items.map((item) => item.audioPath)).size, 688);
 
   const repeated = buildPackACatalog({ poisRecords: records, narrativesDocument });
   assert.deepEqual(
@@ -61,7 +61,7 @@ test('清册 ID 100% 来自真实数据源，night/deep 完全涵盖包 2 的 80
   const realStopIds = new Set(SCENIC_DATA.areas.flatMap((area) => area.stops.map((stop) => `${area.id}:${stop.id}`)));
 
   assert.equal(realPoiIds.size, 397);
-  assert.equal(realPhotoIds.size, 2);
+  assert.equal(realPhotoIds.size, 5);
   assert.equal(realStopIds.size, 46);
 
   for (const item of catalog.items) {
@@ -136,7 +136,7 @@ test('validatePackAGuideText 放行各章节合规文案，拦截套话、票价
 
 test('费用估算与 CLI --estimate 离线退出码为 0', () => {
   const est = estimatePackACostUsd(catalog);
-  assert.equal(est.total.count, 685);
+  assert.equal(est.total.count, 688);
   assert.ok(est.total.textUsd > 0 && est.total.ttsUsd > 0);
 
   const run = spawnSync(process.execPath, ['scripts/generate-packA-guides.mjs', '--estimate'], {
@@ -145,8 +145,8 @@ test('费用估算与 CLI --estimate 离线退出码为 0', () => {
     env: { ...process.env, OPENAI_API_KEY: '' },
   });
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /685/);
-  assert.match(run.stdout, /399/);
+  assert.match(run.stdout, /688/);
+  assert.match(run.stdout, /402/);
   assert.match(run.stdout, /120/);
   assert.match(run.stdout, /46/);
   assert.match(run.stdout, /gpt-6\.2-astra/);

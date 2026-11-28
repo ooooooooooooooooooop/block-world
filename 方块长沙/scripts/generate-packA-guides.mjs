@@ -1057,7 +1057,7 @@ function parseFlags(args) {
 function printHelp() {
   console.log([
     '用法：node scripts/generate-packA-guides.mjs <command> [flags]',
-    '  --estimate | estimate                          离线打印 685 条分章统计与费用预估',
+    '  --estimate | estimate                          离线打印 688 条分章统计与费用预估',
     '  --pilot | pilot                                试跑 3 条代表样本并输出文本与 .ogg 指标',
     '  batch-submit [--phase draft|polish]            提交 Batch 5 折撰稿/片区去套话审校任务',
     '  batch-status [--batch-id <id>]                 查询已提交 Batch 实时进度',

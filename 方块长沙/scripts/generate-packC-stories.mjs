@@ -694,7 +694,7 @@ async function estimateCommand(flags) {
   const ttsModel = flags['tts-model'] ?? PACKC_DEFAULT_TTS_MODEL;
   const est = estimatePackCCostUsd(catalog, { textModel, ttsModel, batch: true });
 
-  console.log('=== 包 C：星城漫步电台（12 线 × 9 集）+ 全城 551 处三时段风物长卷（离线成本估算） ===');
+  console.log('=== 包 C：星城漫步电台（12 线 × 9 集）+ 全城 554 处三时段风物长卷（离线成本估算） ===');
   console.log(`文本模型：${textModel}（Batch 5 折） | 双声线语音模型：${ttsModel}（Ogg Opus，marin + cedar 分段连播）`);
   console.log(`漫步电台：${catalog.counts.routes} 条真实地理路线 × ${catalog.counts.episodesPerRoute} 集 = ${catalog.counts.episodes} 集（约 ${est.radio.estimatedClips} 段独立 .ogg clips，绝不拼接原始流）`);
   console.log(`风物长卷：${catalog.counts.chronicles} 处（POI ${catalog.counts.chroniclePois} + 景区子站 ${catalog.counts.chronicleScenicStops} + 摄影观景点 ${catalog.counts.chroniclePhotoLookouts}）`);
@@ -1416,7 +1416,7 @@ function parseFlags(args) {
 function printHelp() {
   console.log([
     '用法：node scripts/generate-packC-stories.mjs <command> [flags]',
-    '  --estimate | estimate                          离线打印 108 集电台与 551 处风物长卷费用估算',
+    '  --estimate | estimate                          离线打印 108 集电台与 554 处风物长卷费用估算',
     '  --pilot | pilot                                试跑 3 条样本（2 集电台 + 1 处风物长卷）并落盘 .ogg clips',
     '  batch-submit [--kind radio|chronicles|all]     提交 Batch 5 折撰稿任务',
     '  batch-status [--batch-id <id>]                 查询已提交 Batch 实时进度',

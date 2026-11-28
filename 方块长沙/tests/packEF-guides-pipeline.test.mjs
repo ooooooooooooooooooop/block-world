@@ -38,45 +38,45 @@ function validEnglishDraft() {
   };
 }
 
-test('包 E 精确 279 处 × 2 章 = 558 条，与包 A 核心 120 处零重叠', () => {
-  assert.equal(catalog.counts.remainingLocatedPois, 279);
-  assert.equal(catalog.counts.night, 279);
-  assert.equal(catalog.counts.deep, 279);
-  assert.equal(catalog.counts.packE, 558);
-  assert.equal(catalog.byPack.E.length, 558);
+test('包 E 精确 282 处 × 2 章 = 564 条，与包 A 核心 120 处零重叠', () => {
+  assert.equal(catalog.counts.remainingLocatedPois, 282);
+  assert.equal(catalog.counts.night, 282);
+  assert.equal(catalog.counts.deep, 282);
+  assert.equal(catalog.counts.packE, 564);
+  assert.equal(catalog.byPack.E.length, 564);
 
   const coreIds = new Set(packA.byChapter.night.map((item) => item.sourceId));
   assert.equal(coreIds.size, 120);
   const remainingIds = new Set(catalog.remainingPrimaryIds);
-  assert.equal(remainingIds.size, 279);
+  assert.equal(remainingIds.size, 282);
   for (const id of remainingIds) assert.equal(coreIds.has(id), false, `包 E 与核心地标重叠：${id}`);
 
   const packAKeys = new Set(packA.items.map((item) => item.key));
   for (const item of catalog.byPack.E) assert.equal(packAKeys.has(item.key), false, `重复 key：${item.key}`);
 });
 
-test('包 E 补齐后 399 处定位地标 100% 拥有 primary/night/deep 三章', () => {
+test('包 E 补齐后 402 处定位地标 100% 拥有 primary/night/deep 三章', () => {
   const chaptersById = new Map();
   for (const item of [...packA.items, ...catalog.byPack.E]) {
     if (item.chapter === 'stop') continue;
     chaptersById.set(item.sourceId, new Set([...(chaptersById.get(item.sourceId) ?? []), item.chapter]));
   }
-  assert.equal(chaptersById.size, 399);
+  assert.equal(chaptersById.size, 402);
   for (const [id, chapters] of chaptersById) {
     assert.deepEqual([...chapters].sort(), ['deep', 'night', 'primary'], `${id} 三章未满配`);
   }
-  assert.equal(catalog.counts.threeChapterPoisAfterMerge, 399);
-  assert.equal(catalog.counts.mergedManifestCatalogTotal, 1243);
+  assert.equal(catalog.counts.threeChapterPoisAfterMerge, 402);
+  assert.equal(catalog.counts.mergedManifestCatalogTotal, 1252);
 });
 
-test('包 F 精确 120 条 en + 46 条 en-stop，合计包 E/F 724 条且 key/audioPath 无重复', () => {
+test('包 F 精确 120 条 en + 46 条 en-stop，合计包 E/F 730 条且 key/audioPath 无重复', () => {
   assert.equal(catalog.counts.en, 120);
   assert.equal(catalog.counts.enStop, 46);
   assert.equal(catalog.counts.packF, 166);
-  assert.equal(catalog.counts.total, 724);
-  assert.equal(catalog.items.length, 724);
-  assert.equal(new Set(catalog.items.map((item) => item.key)).size, 724);
-  assert.equal(new Set(catalog.items.map((item) => item.audioPath)).size, 724);
+  assert.equal(catalog.counts.total, 730);
+  assert.equal(catalog.items.length, 730);
+  assert.equal(new Set(catalog.items.map((item) => item.key)).size, 730);
+  assert.equal(new Set(catalog.items.map((item) => item.audioPath)).size, 730);
 
   assert.deepEqual(
     new Set(catalog.byChapter.en.map((item) => item.sourceId)),
@@ -159,7 +159,7 @@ test('英文校验器拦截模板腔、票价、开放时间、具体米数、�
 
 test('离线费用估算与 CLI --estimate 退出码为 0，并输出精确数量', () => {
   const estimate = estimatePackEFCostUsd(catalog);
-  assert.equal(estimate.total.count, 724);
+  assert.equal(estimate.total.count, 730);
   assert.ok(estimate.total.textUsd > 0 && estimate.total.ttsUsd > 0);
 
   const run = spawnSync(process.execPath, ['scripts/generate-packEF-guides.mjs', '--estimate'], {
@@ -168,12 +168,12 @@ test('离线费用估算与 CLI --estimate 退出码为 0，并输出精确数�
     env: { ...process.env, OPENAI_API_KEY: '', OPENAI_BASE_URL: '' },
   });
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /558/);
+  assert.match(run.stdout, /564/);
   assert.match(run.stdout, /166/);
-  assert.match(run.stdout, /724/);
-  assert.match(run.stdout, /279/);
-  assert.match(run.stdout, /399/);
-  assert.match(run.stdout, /1,?243/);
+  assert.match(run.stdout, /730/);
+  assert.match(run.stdout, /282/);
+  assert.match(run.stdout, /402/);
+  assert.match(run.stdout, /1,?252/);
   assert.match(run.stdout, /gpt-6\.2-astra/);
   assert.match(run.stdout, /gpt-4o-mini-tts-2025-12-15/);
 });

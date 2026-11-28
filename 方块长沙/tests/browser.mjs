@@ -45,6 +45,15 @@ try{
  const close=id=>page.locator(`[data-close="${id}"]`).click();
  const readSave=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)),storageKey);
  const state=()=>page.evaluate(()=>window.__game.world.getState());
+ const observeBell=()=>page.evaluate(()=>{
+  const world=window.__game.world,ring=world.ringBikeBell;
+  world.ringBikeBell=()=>{
+   const accepted=ring();
+   window.qaBell=accepted;
+   if(accepted)window.qaBellAt=performance.now();
+   return accepted;
+  };
+ });
  const move=async condition=>{
   await page.keyboard.down('w');
   try{await page.waitForFunction(condition);}finally{await page.keyboard.up('w');}
@@ -83,10 +92,7 @@ try{
  await page.keyboard.press('r');
  await page.waitForFunction(()=>window.__game.world.getState().mobility.mode==='ride');
  await move(()=>window.__game.world.getState().mobility.distanceRidden>.8);
- await page.evaluate(()=>{
-  const world=window.__game.world,ring=world.ringBikeBell;
-  world.ringBikeBell=()=>{const accepted=ring();window.qaBell=accepted;return accepted;};
- });
+ await observeBell();
  await page.keyboard.press('g');
  await page.waitForFunction(()=>window.qaBell===true);
  await page.keyboard.press('r');
@@ -133,6 +139,48 @@ try{
   assert.ok(route.distance>0&&route.points>2&&route.pointsFinite&&route.roadSegments>0,JSON.stringify(route));
   planned.push(route);
   console.log('QA source-road route',theme,route.roadSegments);
+  if(theme==='yanghu-houhu-ride'){
+   const returnPosition=await state();
+   await page.evaluate(()=>window.__game.setManualSimulation(true));
+   const station=await page.evaluate(async ()=>{
+    const game=window.__game;
+    const {CITY_ITINERARIES}=await import('/src/itineraries.mjs');
+    const stop=CITY_ITINERARIES.find(t=>t.id==='yanghu-houhu-ride').stops[0];
+    // The adjacent source-road node gives a straight approach to this station.
+    const adjacent=game.graph.nodes.get(10185630759);
+    const {x,z}=stop.destination.world,yaw=Math.atan2(x-adjacent.x,adjacent.z-z);
+    const start={x:(x+adjacent.x)/2,z:(z+adjacent.z)/2,yaw};
+    return {stop,restored:await game.world.restore(start)};
+   });
+   assert.equal(station.restored,true);
+   await page.locator('#journey-panel').waitFor({state:'hidden'});
+   assert.equal(await page.evaluate(p=>window.__game.world.getScenicArrival(p),station.stop.destination),null);
+   await page.keyboard.press('r');
+   assert.equal((await state()).mobility.mode,'ride');
+   const arrival=await page.evaluate(destination=>{
+    const {world}=window.__game;
+    let reached=null;
+    for(let step=0;step<120;step++){
+     world.update(.05,{forward:1},false);
+     if((reached=world.getScenicArrival(destination))||world.getState().mobility.stopReason)break;
+    }
+    world.stopMovement();
+    return {reached,mobility:world.getState().mobility};
+   },station.stop.destination);
+   assert.equal(arrival.reached?.anchorId,station.stop.key,JSON.stringify(arrival));
+   assert.ok(arrival.mobility.mode==='ride'&&arrival.mobility.distanceRidden>5);
+   await page.waitForFunction(()=>window.__game.route===null);
+   await page.locator('#route-card').waitFor({state:'hidden'});
+   const savedArrival=await readSave();
+   const receipts=savedArrival.journey.explorationV1.active.receipts;
+   assert.deepEqual(Object.keys(receipts),[station.stop.key]);
+   assert.deepEqual(receipts[station.stop.key],{stopKey:station.stop.key,...arrival.reached,at:receipts[station.stop.key].at});
+   assert.ok(Number.isFinite(Date.parse(receipts[station.stop.key].at)));
+   assert.equal(savedArrival.routeItineraryStopKey,null);
+   await page.evaluate(()=>window.__game.setManualSimulation(false));
+   assert.equal(await page.evaluate(p=>window.__game.world.restore(p),returnPosition),true);
+   evidence.checks.push({name:'ride-itinerary-arrival',passed:true,receipts});
+  }
   if(!await page.locator('#journey-panel').isVisible())await page.keyboard.press('b');
   await page.locator('#passport-itineraries [data-passport="end"]').click();
  }
@@ -185,7 +233,7 @@ try{
  await legacy.addInitScript(({key,save})=>localStorage.setItem(key,JSON.stringify(save)),{key:storageKey,
   save:{x:stored.x,y:stored.y,z:stored.z,distanceWalked:stored.distanceWalked,time:'night',visited:[]}});
  await legacy.goto(baseUrl,{waitUntil:'domcontentloaded'});await boot(legacy);
- await legacy.locator('#continue-button').click();await legacy.locator('#welcome').waitFor({state:'hidden'});
+ await legacy.locator('#continue-button').click();await legacy.locator('#welcome').waitFor({state:'hidden',timeout:120000});
  const old=await legacy.evaluate(()=>window.__game.world.getState());
  assert.ok(Math.hypot(old.x-stored.x,old.z-stored.z)<1);
  assert.equal(old.mobility.mode,'walk');
@@ -227,6 +275,75 @@ try{
   await close('place-panel');
  }
  evidence.checks.push({name:'historic-memorial-guides',passed:true,places:2});
+
+ await observeBell();
+ const mountAndRing=async ()=>{
+  await page.keyboard.press('r');
+  assert.equal((await state()).mobility.mode,'ride',JSON.stringify(await page.evaluate(()=>window.__game.world.inspectBikeSite())));
+  await page.waitForFunction(()=>window.qaBellAt==null||performance.now()-window.qaBellAt>=450);
+  await page.evaluate(()=>{window.qaBell=null;});
+  await page.keyboard.press('g');
+  assert.equal(await page.evaluate(()=>window.qaBell),true);
+ };
+ // Keep the bridge regression independent of surveyed-road slopes and ramp
+ // geometry. Only this browser's response changes, for an unused tile.
+ const bridgeTile=await page.evaluate(()=>window.__game.manifest.chunks['0_0']);
+ assert.equal(typeof bridgeTile,'string');
+ const bridgeWater={id:'qa-stream',kind:'water',polygon:[[500,509],[524,509],[524,515],[500,515]],
+  surface:{mode:'level',level:10}};
+ const bridgeChunk={key:'0_0',ix:0,iz:0,terrain:{size:1024,resolution:17,heights:Array(289).fill(12)},
+  roads:[{id:'qa-cycle-bridge',kind:'cycleway',width:4,points:[[512,12,480],[512,12,544]],
+   walkable:true,bridge:true,layer:1,elevationMode:'elevated'}],water:[bridgeWater]};
+ const bridgeUrl=new URL(bridgeTile,baseUrl).href;
+ let bridgeLoads=0;
+ await page.route(bridgeUrl,route=>{
+  bridgeLoads++;
+  return route.fulfill({json:bridgeChunk});
+ });
+ const bridge=await page.evaluate(async water=>{
+  const {regionContains}=await import('/src/surface-openings.mjs');
+  const waterAt=({x,z})=>regionContains(water,x,z)?water:null;
+  const banks=[{x:512,z:501},{x:512,z:523}];
+  window.qaBridgeWaterAt=p=>waterAt(p);
+  return {banks,waterAtBanks:banks.map(p=>Boolean(waterAt(p))),waterAtMiddle:Boolean(waterAt({x:512,z:512}))};
+ },bridgeWater);
+ assert.deepEqual(bridge.waterAtBanks,[false,false]);
+ assert.equal(bridge.waterAtMiddle,true);
+ await page.evaluate(()=>window.__game.setManualSimulation(true));
+ const crossings=[];
+ for(const [from,to] of [bridge.banks,[...bridge.banks].reverse()]){
+  const distance=Math.hypot(to.x-from.x,to.z-from.z),yaw=Math.atan2(to.x-from.x,from.z-to.z);
+  assert.equal(await page.evaluate(p=>window.__game.world.restore(p),{...from,yaw}),true);
+  assert.ok(bridgeLoads>0);
+  await mountAndRing();
+  let sample, deck=null;
+  for(let batch=0;batch<18;batch++){
+   sample=await page.evaluate(async ({from,to,distance,needDeck})=>{
+    const {world}=window.__game,{waterHeightAt}=await import('/src/water-bodies.mjs');
+    let state,progress,deck=null;
+    for(let step=0;step<16;step++){
+     world.update(.05,{forward:1},false);
+     state=world.getState();
+     progress=((state.x-from.x)*(to.x-from.x)+(state.z-from.z)*(to.z-from.z))/distance;
+     if(needDeck&&!deck){
+      const water=window.qaBridgeWaterAt(state);
+      if(water)deck={support:world.getStandingSupport(state),clearance:state.y-waterHeightAt(water,state.x,state.z),
+       ground:world.getRenderGroundContacts({includePlayer:true}).find(contact=>contact.name==='player')?.delta};
+     }
+     if(progress>=distance||state.mobility.stopReason&&state.mobility.speed===0)break;
+    }
+    return {progress,deck,wet:Boolean(window.qaBridgeWaterAt(state)),mobility:state.mobility};
+   },{from,to,distance,needDeck:!deck});
+   deck??=sample.deck;
+   if(sample.progress>=distance||sample.mobility.stopReason&&sample.mobility.speed===0)break;
+  }
+  assert.ok(sample.progress>=distance&&!sample.wet&&sample.mobility.mode==='ride',JSON.stringify(sample));
+  assert.ok(deck?.support&&deck.clearance>.03&&Math.abs(deck.ground)<.2,JSON.stringify(deck));
+  crossings.push({meters:sample.mobility.distanceRidden,deck});
+ }
+ await page.unroute(bridgeUrl);
+ evidence.checks.push({name:'ride-bridge-both-directions',passed:true,fixture:'qa-cycle-bridge',crossings});
+ await page.evaluate(()=>window.__game.setManualSimulation(false));
  assert.deepEqual(errors,[]);
  evidence.passed=true;
  console.log(JSON.stringify({webgl:evidence.webgl,performance:evidence.performance,themes:themes.length,

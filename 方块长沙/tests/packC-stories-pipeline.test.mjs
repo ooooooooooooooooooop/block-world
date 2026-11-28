@@ -84,7 +84,7 @@ function makeValidChronicleDraft() {
   };
 }
 
-test('包 C 清册严格满足 12 条路线 × 9 集 = 108 集电台与 551 处风物长卷，无重复 key', () => {
+test('包 C 清册严格满足 12 条路线 × 9 集 = 108 集电台与 554 处风物长卷，无重复 key', () => {
   assert.equal(PACKC_RADIO_ROUTES.length, PACKC_ROUTE_COUNT);
   assert.equal(catalog.counts.routes, 12);
   assert.equal(catalog.counts.episodesPerRoute, PACKC_EPISODES_PER_ROUTE);
@@ -93,13 +93,13 @@ test('包 C 清册严格满足 12 条路线 × 9 集 = 108 集电台与 551 处�
 
   assert.equal(catalog.counts.chroniclePois, 503);
   assert.equal(catalog.counts.chronicleScenicStops, 46);
-  assert.equal(catalog.counts.chroniclePhotoLookouts, 2);
+  assert.equal(catalog.counts.chroniclePhotoLookouts, 5);
   assert.equal(catalog.counts.chronicles, PACKC_EXPECTED_CHRONICLE_COUNT);
-  assert.equal(catalog.chronicles.length, 551);
-  assert.equal(catalog.counts.total, 659);
-  assert.equal(catalog.items.length, 659);
+  assert.equal(catalog.chronicles.length, 554);
+  assert.equal(catalog.counts.total, 662);
+  assert.equal(catalog.items.length, 662);
 
-  assert.equal(new Set(catalog.items.map((item) => item.key)).size, 659);
+  assert.equal(new Set(catalog.items.map((item) => item.key)).size, 662);
   assert.equal(new Set(catalog.routes.map((route) => route.routeId)).size, 12);
 
   // 确定性重复构建一致
@@ -217,8 +217,8 @@ test('validatePackCChronicle 放行合规风物长卷，拦截编造票价、开
 test('费用估算与 CLI --estimate 离线退出码为 0', () => {
   const est = estimatePackCCostUsd(catalog);
   assert.equal(est.radio.count, 108);
-  assert.equal(est.chronicles.count, 551);
-  assert.equal(est.total.count, 659);
+  assert.equal(est.chronicles.count, 554);
+  assert.equal(est.total.count, 662);
   assert.ok(est.radio.textUsd > 0 && est.radio.ttsUsd > 0 && est.chronicles.textUsd > 0);
 
   const run = spawnSync(process.execPath, ['scripts/generate-packC-stories.mjs', '--estimate'], {
@@ -228,8 +228,8 @@ test('费用估算与 CLI --estimate 离线退出码为 0', () => {
   });
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /108/);
-  assert.match(run.stdout, /551/);
-  assert.match(run.stdout, /659/);
+  assert.match(run.stdout, /554/);
+  assert.match(run.stdout, /662/);
   assert.match(run.stdout, /gpt-6\.2-astra/);
   assert.match(run.stdout, /gpt-4o-mini-tts-2025-12-15/);
 });

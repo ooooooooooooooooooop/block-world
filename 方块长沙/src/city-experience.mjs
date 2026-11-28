@@ -1,4 +1,5 @@
 import { WUYI } from './wuyi-data.mjs';
+import {SCENIC_COMPOUNDS} from './scenic-compounds-data.mjs';
 import {poiObjectId,connectionEntranceAnchors} from './place-bindings.mjs';
 const center = id => {
   const points = WUYI.features[id].polygon.slice(0,-1);
@@ -6,6 +7,7 @@ const center = id => {
     z: points.reduce((sum,p)=>sum+p[1],0)/points.length };
 };
 const towerA=center('527545453'), towerB=center('527545451');
+const [gateX,gateZ]=SCENIC_COMPOUNDS.sites.find(site=>site.id==='taiping-historic-street').claims.gate.frame.centre;
 export const PHOTO_LOOKOUTS = Object.freeze([
   { id:'photo:heiwado', title:'平和堂街角', short:'平和堂', type:'photo',
     world:center('52072595'),pointRole:'representative',objectIds:['osm:way/52072595'],observationWorld:{x:-2868,z:120},observationSource:'artifacts/commercial-envelope-r108/plan.json; actual supported wide-street render A-heiwado-wide',subjects:['osm:52072595'],
@@ -16,6 +18,18 @@ export const PHOTO_LOOKOUTS = Object.freeze([
     pointRole:'representative',objectIds:['osm:way/527545453','osm:way/527545451'],subjects:['osm:527545453','osm:527545451'],
     detail:'找开阔视野，用风景模式抬头取景，让双塔出现在同一张已保存照片中。',
     stamp:'城市天际线', source:'OSM ways 527545453 / 527545451 / wuyi-data.mjs' },
+  { id:'photo:taiping-north-gate', title:'老街牌坊', short:'太平街北口牌坊', type:'photo',
+    world:{x:gateX,z:gateZ},pointRole:'representative',observationWorld:null,objectIds:['osm:way/1382705166'],
+    detail:'在太平街北口取景，让牌坊出现在照片中，再把照片存入相册。',
+    stamp:'老街留影', source:'OSM way 1382705166 / scenic-compounds-data.mjs' },
+  { id:'photo:xie-zilong-museum', title:'谢子龙影像艺术馆', short:'谢子龙影像艺术馆', type:'photo',
+    world:{x:-5724.337,z:8748.462},pointRole:'representative',observationWorld:null,objectIds:['osm:way/1272447370'],
+    detail:'找能看清清水混凝土外墙的位置取景，再把照片存入相册。',
+    stamp:'影像馆留影', source:'OSM way 1272447370 / pois.json' },
+  { id:'photo:li-zijian-museum', title:'李自健美术馆', short:'李自健美术馆', type:'photo',
+    world:{x:-5496.015,z:8616.006},pointRole:'representative',observationWorld:null,objectIds:['osm:way/1272447369'],
+    detail:'找能看清美术馆圆形玻璃外廊的位置取景，再把照片存入相册。',
+    stamp:'美术馆留影', source:'OSM way 1272447369 / pois.json' },
 ]);
 export function bearingTo(from, to) {
   const dx=to.x-from.x, dz=to.z-from.z;

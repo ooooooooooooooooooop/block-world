@@ -10,14 +10,14 @@ import {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-test('包 G 目录精确包含 G1(279) + G2(108) + G3(503) = 890 条且预算低于 $21.87', () => {
+test('包 G 目录精确包含 G1(282) + G2(108) + G3(503) = 893 条且预算低于 $21.87', () => {
   const catalog = loadPackGCatalog(ROOT);
-  assert.equal(catalog.counts.G1, 279);
+  assert.equal(catalog.counts.G1, 282);
   assert.equal(catalog.counts.G2, 108);
   assert.equal(catalog.counts.G2Clips, 432);
   assert.equal(catalog.counts.G3, 503);
-  assert.equal(catalog.counts.total, 890);
-  assert.equal(catalog.counts.mergedGuidesEnTotal, 445);
+  assert.equal(catalog.counts.total, 893);
+  assert.equal(catalog.counts.mergedGuidesEnTotal, 448);
   assert.equal(catalog.pilotKeys.length, 3);
 
   const est = estimatePackGCostUsd(catalog, { batch: true });

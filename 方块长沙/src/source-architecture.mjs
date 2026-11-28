@@ -111,16 +111,23 @@ export function assembleSourceArchitecture(site,entry,{material,heightAt,profile
  // authoritative there; sampling the owner's clamped DEM would flatten it.
  if(publicPlanes.length)heightAt=(x,z)=>{const a=publicPlanes.find(a=>a.regions.some(r=>regionContains(r,x,z)));return a?gradingTargetHeight(a.grading,x,z):terrainHeightAt(x,z);};
  const group=new THREE.Group();group.name='heritage-'+site.id;group.userData.sourceCompound=true;
+ const gate=site.independentGate,gateRoot=gate?new THREE.Group():null;
+ if(gateRoot){
+  gateRoot.name='heritage-taiping-north-gate';
+  gateRoot.userData.sourceComponent={objectId:'osm:'+gate.sourceKey,name:gate.name,sourceKeys:[gate.sourceKey],kind:'heritage',
+   source:{url:'https://www.openstreetmap.org/'+gate.sourceKey,snapshot:'src/scenic-compounds-data.mjs',assemblyVersion:version}};
+ }
+ const parentFor=shape=>gate&&shape.sourceKey===gate.sourceKey?gateRoot:group;
  const {levels,aliases}=compoundLevels(site),spaceId=site.id+':access',components=[];
- const add=(g,role,id,{solid=true,profiled=false,solidKind='heritage-solid',lightingRole=null}={})=>{const mesh=new THREE.Mesh(g,material(site,role,lightingRole));mesh.name=site.id+':'+id;mesh.castShadow=mesh.receiveShadow=true;if(solid)walkSolid(mesh,{id:mesh.name,kind:solidKind,source:site.source,...(profiled?{mode:'profiled-solid'}:{})});group.add(mesh);components.push(id);return mesh;};
- const prism=(r,lo,hi,role,id,{solid=true,solidKind='heritage-solid',finishedSection=false,topPlane=null,lightingRole=null}={})=>{
+ const add=(g,role,id,{solid=true,profiled=false,solidKind='heritage-solid',lightingRole=null,parent=group}={})=>{const mesh=new THREE.Mesh(g,material(site,role,lightingRole));mesh.name=site.id+':'+id;mesh.castShadow=mesh.receiveShadow=true;if(solid)walkSolid(mesh,{id:mesh.name,kind:solidKind,source:site.source,...(profiled?{mode:'profiled-solid'}:{})});parent.add(mesh);components.push(id);return mesh;};
+ const prism=(r,lo,hi,role,id,{solid=true,solidKind='heritage-solid',finishedSection=false,topPlane=null,lightingRole=null,parent=group}={})=>{
   if(!(hi>lo))return null;const depth=hi-lo,g=new THREE.ExtrudeGeometry(regionShape(r,entry),{depth,bevelEnabled:false,steps:1,curveSegments:1}).rotateX(-Math.PI/2);boxSurfaceUV(g,material(site,role).map?.userData.repeatMetres??2);
   if(topPlane){
    const p=g.attributes.position;
    for(let i=0;i<p.count;i++)if(p.getY(i)>depth/2){const y=gradingTargetHeight({targetY:hi,targetPlane:topPlane},p.getX(i)+entry.originX,p.getZ(i)+entry.originZ);if(!Number.isFinite(y)||y<=lo)throw new RangeError('Sloped shell must retain positive thickness');p.setY(i,y-lo);}
-   g.computeVertexNormals();g.translate(0,lo,0);return add(g,role,id,{solid,solidKind,profiled:true});
+   g.computeVertexNormals();g.translate(0,lo,0);return add(g,role,id,{solid,solidKind,profiled:true,parent});
   }
-  if(!finishedSection){g.translate(0,lo,0);return add(g,role,id,{solid,solidKind,lightingRole});}
+  if(!finishedSection){g.translate(0,lo,0);return add(g,role,id,{solid,solidKind,lightingRole,parent});}
   // Keep the physical top exactly at local zero (plus a double-precision
   // mount), avoiding Float32 world-height overlap with the finished cap.
   g.translate(0,-Math.fround(depth),0);const mesh=add(g,role,id,{solid,solidKind});mesh.position.y=hi;
@@ -133,10 +140,10 @@ export function assembleSourceArchitecture(site,entry,{material,heightAt,profile
  };
  const polygon=(x,z,r,n=8)=>({polygon:Array.from({length:n},(_,i)=>[x+Math.cos(i*2*Math.PI/n)*r,z+Math.sin(i*2*Math.PI/n)*r]),holes:[]});
  const beam=(a,b,width,role,id)=>{const av=new THREE.Vector3(a[0]-entry.originX,a[1],a[2]-entry.originZ),bv=new THREE.Vector3(b[0]-entry.originX,b[1],b[2]-entry.originZ),delta=bv.clone().sub(av),mesh=add(new THREE.BoxGeometry(width,delta.length(),width),role,id,{solid:false});mesh.position.copy(av.add(bv).multiplyScalar(.5));mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),delta.normalize());};
- for(const [i,shell]of site.shells.entries())for(const [j,r]of shell.regions.entries())prism(r,shell.from,shell.to,shell.role,'shell-'+i+'-'+j,{solid:shell.solid!==false,topPlane:shell.heightPlane});
+ for(const [i,shell]of site.shells.entries())for(const [j,r]of shell.regions.entries())prism(r,shell.from,shell.to,shell.role,'shell-'+i+'-'+j,{solid:shell.solid!==false,topPlane:shell.heightPlane,parent:parentFor(shell)});
  for(const [i,c]of site.columns.entries()){
-  prism(polygon(...c.point,c.radius),c.from,c.to,c.role??'wood','column-'+i);
-  prism(polygon(...c.point,c.radius+.08,4),c.from,c.from+.17,'stone','column-foot-'+i);
+  prism(polygon(...c.point,c.radius),c.from,c.to,c.role??'wood','column-'+i,{parent:parentFor(c)});
+  prism(polygon(...c.point,c.radius+.08,4),c.from,c.from+.17,'stone','column-foot-'+i,{parent:parentFor(c)});
  }
  for(const [i,w]of (site.windows??[]).entries())if(w.to>w.from){
   const [x,z]=w.point,[tx,tz]=w.axis,nx=-tz,nz=tx,rectangle=(width,depth,along=0)=>({polygon:[[-width/2,-depth/2],[width/2,-depth/2],[width/2,depth/2],[-width/2,depth/2]].map(([a,b])=>[x+tx*(a+along)+nx*b,z+tz*(a+along)+nz*b]),holes:[]});
@@ -146,12 +153,13 @@ export function assembleSourceArchitecture(site,entry,{material,heightAt,profile
   for(const y of [w.from-.06,...(w.railHeights??[]),w.to])prism(rectangle(w.width+.12,.34),y,y+.07,w.frameRole??'wood','window-rail-'+i+'-'+y,{solid:false});
  }
  for(const [i,r]of site.roofs.entries()){
+  const addRoofPart=(geometry,role,id)=>add(geometry,role,id,{profiled:true,parent:parentFor(r)});
   if(r.profile){
    const p=r.profile;if(p.kind!=='hip-gable'||!p.frame)throw new RangeError('Invalid source roof profile');
    const sections=roofProfileSections(p,r.from,r.to,profile),f=p.frame,matrix=new THREE.Matrix4().makeBasis(new THREE.Vector3(f.u[0],0,f.u[1]),new THREE.Vector3(0,1,0),new THREE.Vector3(f.v[0],0,f.v[1])),place=g=>g.applyMatrix4(matrix).translate(f.centre[0]-entry.originX,0,f.centre[1]-entry.originZ),role=r.role??'roof';
-   const geometry=place(curvedRoofGeometry(sections,{segments:profile.roofSegments,cornerPower:profile.cornerPower,thickness:profile.roofThickness,repeatMetres:4,undersideRepeatMetres:2,materialFaces:true})),mesh=add(geometry,role,'source-roof-'+i,{profiled:true});mesh.material=[material(site,role),material(site,p.soffitRole??'wood',lighting?.roof??null)];
-   if(p.gable)for(const side of[-1,1])add(place(gablePanelGeometry({along:side*p.innerU,halfV:p.halfV*.66,shoulderY:r.from+(r.to-r.from)*.36,ridgeY:r.to-.55})),p.gableRole??'wall','source-gable-'+i+'-'+side,{profiled:true});
-   if(p.gable)add(place(gableRidgeGeometry(p.innerU,r.to)),role,'source-ridge-'+i,{profiled:true});
+   const geometry=place(curvedRoofGeometry(sections,{segments:profile.roofSegments,cornerPower:profile.cornerPower,thickness:profile.roofThickness,repeatMetres:4,undersideRepeatMetres:2,materialFaces:true})),mesh=addRoofPart(geometry,role,'source-roof-'+i);mesh.material=[material(site,role),material(site,p.soffitRole??'wood',lighting?.roof??null)];
+   if(p.gable)for(const side of[-1,1])addRoofPart(place(gablePanelGeometry({along:side*p.innerU,halfV:p.halfV*.66,shoulderY:r.from+(r.to-r.from)*.36,ridgeY:r.to-.55})),p.gableRole??'wall','source-gable-'+i+'-'+side);
+   if(p.gable)addRoofPart(place(gableRidgeGeometry(p.innerU,r.to)),role,'source-ridge-'+i);
    continue;
   }
   const pts=r.region.polygon,minX=Math.floor(Math.min(...pts.map(p=>p[0])))-1,minZ=Math.floor(Math.min(...pts.map(p=>p[1])))-1,size=Math.ceil(Math.max(...pts.map(p=>p[0]-minX),...pts.map(p=>p[1]-minZ)))+1,virtual={originX:minX,originZ:minZ,terrain:{size,resolution:size+1}};
@@ -160,8 +168,8 @@ export function assembleSourceArchitecture(site,entry,{material,heightAt,profile
   if(r.heightPlane&&(![r.heightPlane.origin,r.heightPlane.gradient].every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))))throw new RangeError('Invalid source roof plane');
   const finishedHeight=r.heightPlane?(_,x,z)=>gradingTargetHeight({targetY:r.from,targetPlane:r.heightPlane},x,z):roofHeight;
   const conformed=r.radialCentre?radialRoofCap(r,entry):conformGroundGeometry(cap,virtual,finishedHeight,0);if(!r.radialCentre)conformed.translate(minX-entry.originX,0,minZ-entry.originZ);cap.dispose();
-  const role=r.role??'roof',underside=r.undersideRole??'wood',sameMaterial=material(site,role)===material(site,underside),mesh=add(roofSlabFromCap(conformed,{thickness:r.thickness??profile.roofThickness,repeatMetres:4,undersideRepeatMetres:2,materialFaces:!sameMaterial}),role,'source-roof-'+i,{profiled:true});if(!sameMaterial)mesh.material=[material(site,role),material(site,underside,lighting?.roof??null)];conformed.dispose();
-  if(r.gableFrame){const f=r.gableFrame,role=r.gableRole??'brick',matrix=new THREE.Matrix4().makeBasis(new THREE.Vector3(f.u[0],0,f.u[1]),new THREE.Vector3(0,1,0),new THREE.Vector3(f.v[0],0,f.v[1]));for(const side of[-1,1]){const geometry=gablePanelGeometry({along:side*f.halfU,halfV:f.halfV,shoulderY:r.from,ridgeY:r.to}).applyMatrix4(matrix).translate(f.centre[0]-entry.originX,0,f.centre[1]-entry.originZ);boxSurfaceUV(geometry,material(site,role).map?.userData.repeatMetres??2);add(geometry,role,'source-gable-'+i+'-'+side,{profiled:true});}}
+  const role=r.role??'roof',underside=r.undersideRole??'wood',sameMaterial=material(site,role)===material(site,underside),mesh=addRoofPart(roofSlabFromCap(conformed,{thickness:r.thickness??profile.roofThickness,repeatMetres:4,undersideRepeatMetres:2,materialFaces:!sameMaterial}),role,'source-roof-'+i);if(!sameMaterial)mesh.material=[material(site,role),material(site,underside,lighting?.roof??null)];conformed.dispose();
+  if(r.gableFrame){const f=r.gableFrame,role=r.gableRole??'brick',matrix=new THREE.Matrix4().makeBasis(new THREE.Vector3(f.u[0],0,f.u[1]),new THREE.Vector3(0,1,0),new THREE.Vector3(f.v[0],0,f.v[1]));for(const side of[-1,1]){const geometry=gablePanelGeometry({along:side*f.halfU,halfV:f.halfV,shoulderY:r.from,ridgeY:r.to}).applyMatrix4(matrix).translate(f.centre[0]-entry.originX,0,f.centre[1]-entry.originZ);boxSurfaceUV(geometry,material(site,role).map?.userData.repeatMetres??2);addRoofPart(geometry,role,'source-gable-'+i+'-'+side);}}
  }
  // Close to the exact finished plane, with one visible unioned cap below.
  // Ground foundations meet current grading; elevated floors keep their void.
@@ -284,9 +292,10 @@ export function assembleSourceArchitecture(site,entry,{material,heightAt,profile
  entry.pedestrianPaths=entry.pedestrianPaths.filter(p=>!circulation.paths.includes(p));entry.navigationPaths??=[];entry.navigationPaths.push(...circulation.paths);
  for(const sign of site.signs){
   const height=sign.height??.75;if(!(height>0))throw new RangeError('Invalid source sign height');
-  const g=new THREE.BoxGeometry(sign.width,height,.12),m=add(g,'wood','sign-'+sign.text,{solid:false});m.position.set(sign.point[0]-entry.originX,sign.y,sign.point[1]-entry.originZ);m.rotation.y=-Math.atan2(sign.axis[1],sign.axis[0]);
-  if(signs&&globalThis.document){const texture=createSceneSignTexture(sign.text,{width:sign.width,height,background:sign.background??'#3e3124',color:sign.color??'#d8bd73',padding:.12,weight:600,maxHeight:sign.height==null?.6:height*.85}),face=new THREE.Mesh(new THREE.PlaneGeometry(sign.width,height),new THREE.MeshStandardMaterial({map:texture}));face.position.copy(m.position);face.position.x+=sign.normal[0]*.075;face.position.z+=sign.normal[1]*.075;face.rotation.y=Math.atan2(sign.normal[0],sign.normal[1]);group.add(face);}
+  const parent=parentFor(sign),g=new THREE.BoxGeometry(sign.width,height,.12),m=add(g,'wood','sign-'+sign.text,{solid:false,parent});m.position.set(sign.point[0]-entry.originX,sign.y,sign.point[1]-entry.originZ);m.rotation.y=-Math.atan2(sign.axis[1],sign.axis[0]);
+  if(signs&&globalThis.document){const texture=createSceneSignTexture(sign.text,{width:sign.width,height,background:sign.background??'#3e3124',color:sign.color??'#d8bd73',padding:.12,weight:600,maxHeight:sign.height==null?.6:height*.85}),face=new THREE.Mesh(new THREE.PlaneGeometry(sign.width,height),new THREE.MeshStandardMaterial({map:texture}));face.position.copy(m.position);face.position.x+=sign.normal[0]*.075;face.position.z+=sign.normal[1]*.075;face.rotation.y=Math.atan2(sign.normal[0],sign.normal[1]);parent.add(face);}
  }
  const evidence={id:site.id,objectId:site.objectId,name:site.name,poiId:site.poiId,sourceKeys:site.sourceKeys,source:site.source,photo:site.photo,shape:site.shape,frame:site.frame,platform:{region:site.sourceRegion,topY:site.baseY,mountY:site.baseY-.18,bottomY:site.baseY-.3},levels,claims:site.claims,dimensionsEstimated:['photo-based exterior bands and columns','source DEM courtyard datums and stair allocation','public access station'],assemblyVersion:version,sourceCourtyardCount:site.sourceCourtyardCount??site.sourceRegion.holes.length,roofs:site.roofs.map(r=>({sourceKey:r.sourceKey??(site.sourceKeys.length===1?site.sourceKeys[0]:null),...(r.profile?{profile:r.profile}:{}),lowerY:r.from-site.baseY,topY:r.to-site.baseY,region:r.region})),components:components.length,publicRoute:circulation.path,sourceFloors:site.floors,floorSections};
- group.userData.heritage=evidence;entry.heritage??=[];entry.heritage.push(evidence);entry.heritageFootprints??=[];entry.heritageFootprints.push(...(site.occupationRegions??[site.sourceRegion,...site.floors.flatMap(f=>f.regions)]));return{group,evidence};
+ group.userData.heritage=gate?{...evidence,sourceKeys:evidence.sourceKeys.filter(key=>key!==gate.sourceKey)}:evidence;
+ entry.heritage??=[];entry.heritage.push(evidence);entry.heritageFootprints??=[];entry.heritageFootprints.push(...(site.occupationRegions??[site.sourceRegion,...site.floors.flatMap(f=>f.regions)]));return{group,evidence,gateRoot};
 }

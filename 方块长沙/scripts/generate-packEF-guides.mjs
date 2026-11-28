@@ -941,7 +941,7 @@ function parseFlags(args) {
 function printHelp() {
   console.log([
     '用法：node scripts/generate-packEF-guides.mjs <command> [flags]',
-    '  --estimate | estimate                          离线打印包 E 558 条、包 F 166 条与费用预估',
+    '  --estimate | estimate                          离线打印包 E 564 条、包 F 166 条与费用预估',
     '  batch-submit [--pack E|F|all]                  提交 Batch 5 折撰稿，跳过有效缓存与活动批次',
     '  batch-status [--pack E|F|all]                  查询已提交 Batch 实时进度',
     '  batch-collect [--pack E|F|all]                 拉取、校验并逐条缓存 Batch 结果',

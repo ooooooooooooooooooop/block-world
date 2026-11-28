@@ -367,7 +367,7 @@ function selectItems(catalog, subpack = 'all') {
 function printEstimate(catalog) {
   const est = estimatePackGCostUsd(catalog, { batch: true });
   console.log('=== 包 G：国际版全满配（离线成本估算） ===');
-  console.log(`G1 英文导览补完：${catalog.counts.G1} 条（合并后全城 ${catalog.counts.mergedGuidesEnTotal} 条 = 399 景点 + 46 子站）`);
+  console.log(`G1 英文导览补完：${catalog.counts.G1} 条（合并后全城 ${catalog.counts.mergedGuidesEnTotal} 条 = 402 景点 + 46 子站）`);
   console.log(`G2 英文漫步电台：${catalog.counts.G2} 集 / ${catalog.counts.G2Clips} 段（12 条路线 × 9 集 × 4 轮）`);
   console.log(`G3 英文全城图鉴：${catalog.counts.G3} 条（全量 pois.json 503 条）`);
   console.log(`文本模型：${est.textModel}（Batch 5折） | 语音模型：${est.ttsModel}（Ogg Opus）`);
@@ -656,7 +656,7 @@ async function buildTtsJobs(catalog) {
 async function mergeManifests(catalog, { ttsModel = PACKG_DEFAULT_TTS_MODEL } = {}) {
   const now = new Date().toISOString();
 
-  // 1) 原子合并 data/audio-guides-en.json（保留已有 166 条 + 合并 G1 279 条 = 445 条）
+  // 1) 原子合并 data/audio-guides-en.json（保留已有 166 条 + 合并 G1 282 条 = 448 条）
   const existingEn = (await readJson(EN_GUIDES_MANIFEST)) ?? {
     schemaVersion: 1,
     contentScope: PACKA_CONTENT_SCOPE,

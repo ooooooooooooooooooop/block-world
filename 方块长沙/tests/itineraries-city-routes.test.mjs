@@ -1,6 +1,7 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {BoxGeometry,Mesh,MeshBasicMaterial} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {createWorld,segmentHitsFurniture} from '../src/world.mjs';
 import {BIKE_BODY,bikeBodyPoints} from '../src/bike-motion.mjs';
@@ -9,7 +10,8 @@ import {createModelLibrary} from '../src/model-assets.mjs';
 import {buildGraph,findRoute} from '../src/routes.mjs';
 import {CITY_ITINERARIES} from '../src/itineraries.mjs';
 import {createJourney} from '../src/journey.mjs';
-import {productionPlaces} from '../src/city-experience.mjs';
+import {storeAlbumPhoto} from '../src/photo-album.mjs';
+import {PHOTO_LOOKOUTS,completedLookout,productionPlaces} from '../src/city-experience.mjs';
 import {withCompoundPlaces} from '../src/scenic-compounds.mjs';
 
 const file = path => new URL('../'+path.replace(/^\//,''),import.meta.url);
@@ -52,6 +54,95 @@ function fixture(t){
     publicAreas:read('data/public-areas.json'),environmentObjects:read('data/environment-objects.json')};
   return {options,manifest,graph,pois,records,addWall:wall=>{wallFixture=wall;}};
 }
+
+test('real city photo subjects require an unobstructed frame and a saved photo for each stamp',async t=>{
+  const {options}=fixture(t);
+  let scene,camera;
+  options.canvas.ownerDocument.createElement=()=>({
+    getContext:()=>({drawImage(){}}),
+    toBlob:callback=>callback(new Blob(['test encoding'],{type:'image/png'})),
+  });
+  const world=await createWorld({...options,rendererFactory:()=>({...rendererFactory(),render(s,c){scene=s;camera=c;}})});
+  t.after(world.dispose);
+  const journey=createJourney();
+  const album=new Map();
+  const db={transaction(name,mode){
+    assert.deepEqual([name,mode],['photos','readwrite']);
+    const request=result=>{
+      const pending={result};
+      queueMicrotask(()=>pending.onsuccess());
+      return pending;
+    };
+    const tx={objectStore:()=>({
+      get:id=>request(album.get(id)),
+      count:()=>request(album.size),
+      add:photo=>album.set(photo.id,photo),
+    })};
+    setImmediate(()=>tx.oncomplete());
+    return tx;
+  }};
+  const cameraProbes={
+    'photo:heiwado':{radii:[75],lift:16,position:PHOTO_LOOKOUTS[0].observationWorld},
+    'photo:ifs-pair':{radii:[220,330,470],lift:150},
+    'photo:taiping-north-gate':{radii:[18,26],lift:3},
+    'photo:xie-zilong-museum':{radii:[55,75,95],lift:6},
+    'photo:li-zijian-museum':{radii:[55,75,95],lift:7},
+  };
+  for(const goal of PHOTO_LOOKOUTS){
+    const {radii,lift,position}=cameraProbes[goal.id];
+    const look=point=>({
+      yaw:Math.atan2(goal.world.x-point.x,point.z-goal.world.z),
+      pitch:Math.atan2(lift,Math.hypot(goal.world.x-point.x,point.z-goal.world.z))
+    });
+    const identify=subjects=>goal.objectIds.every(id=>subjects.some(s=>s.objectId===id));
+    const points=position?[position]:radii.flatMap(r=>Array.from({length:8},(_,i)=>({
+      x:goal.world.x+Math.sin(i*Math.PI/4)*r,z:goal.world.z-Math.cos(i*Math.PI/4)*r
+    })));
+    let frame;
+    for(const point of points){
+      if(!await world.restore({...point,...look(point)}))continue;
+      const subjects=world.getPhotoSubjects();
+      if(identify(subjects)){frame=point;break;}
+    }
+    assert.ok(frame,goal.title);
+    const bindings=world.getPlaceBindings();
+    for(const id of goal.objectIds)assert.ok(bindings.find(b=>b.objectId===id)?.renderedRoots, id);
+    if(goal.id==='photo:taiping-north-gate'){
+      assert.deepEqual(bindings.filter(b=>b.sourceKeys.includes('way/1382705166')).map(b=>b.objectId),goal.objectIds);
+    }
+    assert.equal(completedLookout(goal,journey.snapshot()),false,goal.title);
+    world.render();
+    const wall=new Mesh(new BoxGeometry(14,14,.3),new MeshBasicMaterial());
+    const root=scene.children.find(o=>o.isGroup);
+    assert.ok(root);
+    root.updateMatrixWorld(true);
+    wall.position.copy(root.worldToLocal(camera.position.clone().add(camera.getWorldDirection(wall.position.clone()).multiplyScalar(2))));
+    wall.quaternion.copy(camera.quaternion);
+    root.add(wall);
+    const occluded=world.getPhotoSubjects();
+    wall.removeFromParent();wall.geometry.dispose();wall.material.dispose();
+    assert.equal(identify(occluded),false,goal.title);
+    journey.savedPhoto({id:goal.id+':wall',visibleSubjects:occluded});
+    assert.equal(completedLookout(goal,journey.snapshot()),false,goal.title);
+    const aim=look(frame);
+    assert.equal(await world.restore({...frame,...aim,yaw:aim.yaw+Math.PI}),true);
+    const behind=world.getPhotoSubjects();
+    assert.equal(identify(behind),false,goal.title);
+    journey.savedPhoto({id:goal.id+':back',visibleSubjects:behind});
+    assert.equal(completedLookout(goal,journey.snapshot()),false,goal.title);
+    assert.equal(await world.restore({...frame,...aim}),true);
+    const blob=await world.capture({width:320,height:180});
+    const saved={id:goal.id,blob,...world.getLastCapture(blob)};
+    assert.equal(identify(saved.visibleSubjects),true,goal.title);
+    assert.deepEqual(await storeAlbumPhoto(db,saved),{inserted:true});
+    assert.equal(journey.savedPhoto(saved),true);
+    assert.equal(completedLookout(goal,journey.snapshot()),true,goal.title);
+    assert.deepEqual(await storeAlbumPhoto(db,saved),{inserted:false});
+    assert.equal(journey.savedPhoto(saved),false);
+  }
+  assert.equal(album.size,5);
+  assert.equal(PHOTO_LOOKOUTS.filter(goal=>completedLookout(goal,journey.snapshot())).length,5);
+});
 
 test('real Changsha chunks support navigation and single passport receipts on all city itineraries',async t=>{
   const {options,manifest,graph,pois,records,addWall}=fixture(t);

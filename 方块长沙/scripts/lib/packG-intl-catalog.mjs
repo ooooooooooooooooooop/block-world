@@ -164,7 +164,7 @@ export function buildPackGCatalog({ poisRecords, narrativesDocument = null, walk
     (Array.isArray(walkStoriesDocument?.routes) ? walkStoriesDocument.routes : []).map((r) => [r.routeId, r]),
   );
 
-  // G1: 剩余 279 处城区景点英文导览
+  // G1: 剩余 282 处城区景点英文导览
   const remainingPrimarySet = new Set(packEF.remainingPrimaryIds);
   const g1Items = packEF.packA.byChapter.primary
     .filter((item) => remainingPrimarySet.has(item.sourceId))

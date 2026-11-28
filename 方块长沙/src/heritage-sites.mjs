@@ -69,15 +69,17 @@ export function fitTaipingNorthGate(entry, surfaceAt) {
  const isGateShell=shell=>shell.regions.every(r=>r.polygon.every(inGate));
  const lowestBeam=Math.min(...site.shells.filter(s=>isGateShell(s)&&s.from>site.baseY+2).map(s=>s.from));
  const lift=Math.max(0,floor+3.48-lowestBeam);
- const raise=shape=>({...shape,from:shape.from+lift,to:shape.to+lift});
+ const sourceKey=site.claims.gate.key;
+ const raise=shape=>({...shape,from:shape.from+lift,to:shape.to+lift,sourceKey});
  site.shells=site.shells.map(shell=>{
   if(!isGateShell(shell))return shell;
   if(shell.from>site.baseY+2)return raise(shell);
-  return shell.to>site.baseY+2?{...shell,to:shell.to+lift}:shell;
+  return {...shell,sourceKey,to:shell.to>site.baseY+2?shell.to+lift:shell.to};
  });
  site.columns=site.columns.map(column=>inGate(column.point)?raise(column):column);
  site.roofs=site.roofs.map(roof=>roof.sourceKey===site.claims.gate.key?raise(roof):roof);
- site.signs=(site.signs??[]).map(sign=>inGate(sign.point)?{...sign,y:sign.y+lift}:sign);
+ site.signs=(site.signs??[]).map(sign=>inGate(sign.point)?{...sign,y:sign.y+lift,sourceKey}:sign);
+ site.independentGate={sourceKey,name:'太平街北口牌坊'};
  return {floor,beamBottom:site.baseY+centreClearHeightEstimated+lift,lift};
 }
 

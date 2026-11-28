@@ -31,7 +31,7 @@ export const PACKC_OPUS_KBPS = 24;
 export const PACKC_ROUTE_COUNT = 12;
 export const PACKC_EPISODES_PER_ROUTE = 9;
 export const PACKC_EXPECTED_EPISODE_COUNT = PACKC_ROUTE_COUNT * PACKC_EPISODES_PER_ROUTE;
-export const PACKC_EXPECTED_CHRONICLE_COUNT = 551;
+export const PACKC_EXPECTED_CHRONICLE_COUNT = 554;
 
 export const PACKC_HOSTS = Object.freeze({
   marin: Object.freeze({
