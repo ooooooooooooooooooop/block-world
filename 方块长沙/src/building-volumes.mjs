@@ -113,7 +113,7 @@ export function createBuildingVolumeSet({building,entry,heightMeters,levels,base
      foundation:{dropMeters:-(source.userData.foundationMinY??0),triangles:source.userData.foundationTriangles??0,basis:'common terrain seam closure; not surveyed'}});
    }finally{source.dispose();}
   }
-  const facadeRelief=[];for(const item of reliefSurfaces.values())facadeRelief.push(addFacadeRelief(group,item,materials,baseElevation));
+  const facadeRelief=[];for(const item of reliefSurfaces.values())facadeRelief.push(addFacadeRelief(group,item,materials,baseElevation,entry.instanceWuyiRelief));
   if(entry.batchBuildingVolumes)for(const mesh of group.children){
    const material=mesh.material;
    if(mesh.userData.buildingVolume&&!Array.isArray(material)&&!material.userData.cityFacadeAtlas&&
@@ -124,7 +124,11 @@ export function createBuildingVolumeSet({building,entry,heightMeters,levels,base
   group.userData={volumes:records,collisionFootprints,sourceHeightMeters:heightMeters,frame:'metres above common base elevation',baseElevation,facadeRegions:regions,facadeRelief,
    appearance:{version:Math.max(0,...(bands??[]).map(b=>b.appearanceVersion??0),...regions.map(r=>r.appearanceVersion??0)),projectionVersion:2,bands:bands??[],regions:regions.length,patternRegions:regions.filter(r=>r.module).map(r=>({id:r.id,module:r.module,repeatWidth:r.repeatWidth,repeatHeight:r.repeatHeight,uOriginMeters:r.uOriginMeters,vOriginMeters:r.vOriginMeters,source:r.source}))}};
   return group;
- }catch(error){group.traverse(o=>o.geometry?.dispose());throw error;}
+ }catch(error){
+  const geometries=new Set(group.children.map(mesh=>mesh.geometry));
+  for(const geometry of geometries)geometry.dispose();
+  throw error;
+ }
 }
 
 // Intersect pattern lines with the actual clipped wall triangles, then merge
@@ -144,11 +148,14 @@ function wallIntervals(geometries,r,value,vertical){
  for(const span of spans){const last=merged.at(-1);if(last&&span[0]<=last[1]+1e-4)last[1]=Math.max(last[1],span[1]);else merged.push([...span]);}
  return merged;
 }
-function addFacadeRelief(group,{region:r,geometries},materials,baseElevation){
+function addFacadeRelief(group,{region:r,geometries},materials,baseElevation,instanceRelief){
  let unit=null;const counts={vertical:0,horizontal:0,slots:0};
  const bar=(kind,detail,u,y,width,height)=>{
-  if(width<1e-5||height<1e-5)return;unit??=new THREE.BoxGeometry(1,1,1);
-  const depth=detail.depth,mesh=new THREE.Mesh(unit,materials[detail.material]);mesh.name=`facade-relief-${r.id}-${kind}`;
+  if(width<1e-5||height<1e-5)return;
+  // Pending batches own their source boxes individually so replacement cannot
+  // dispose a geometry used by another node. The fallback shares per region.
+  const geometry=instanceRelief?new THREE.BoxGeometry(1,1,1):(unit??=new THREE.BoxGeometry(1,1,1));
+  const depth=detail.depth,mesh=new THREE.Mesh(geometry,materials[detail.material]);mesh.name=`facade-relief-${r.id}-${kind}`;
   mesh.position.set(r.a[0]+r.tx*u+r.nx*(depth/2+.015),baseElevation+y+height/2,r.a[1]+r.tz*u+r.nz*(depth/2+.015));
   mesh.rotation.y=-Math.atan2(r.tz,r.tx);mesh.scale.set(width,height,depth);mesh.castShadow=mesh.receiveShadow=true;
   mesh.userData.facadeRelief={region:r.id,kind,minAlong:u-width/2,maxAlong:u+width/2,minHeight:y,maxHeight:y+height,depth,structuralOccupancy:false};group.add(mesh);counts[kind]++;

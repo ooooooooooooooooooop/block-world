@@ -62,6 +62,7 @@ import { resolveWuyiHeight } from './wuyi-heights.mjs';
 import {validateBuildingHeightEvidence} from './building-dimensions.mjs';
 import {validateBuildingExteriors,createBuildingExteriorResolver} from './building-exteriors.mjs';
 import { createWuyiKit, inWuyi, wuyiStart, wuyiGround } from './wuyi.mjs';
+import { instanceFacadeRelief } from './facade-relief-instances.mjs';
 import {walkSurface,walkSolid,createWalkSurfaceIndex,createWalkFootprintQuery,walkSurfaceAt,walkFootprintFits,walkStepContact} from './walk-spaces.mjs';
 import {validateScenicFurniture} from './scenic-furniture.mjs';
 import {WENTIAN_APPROACH_ROAD_ID} from './orange-south-tip.mjs';
@@ -388,10 +389,13 @@ export function shadowRefreshDue(force,dirty,interval,elapsed,target,lastTarget,
 }
 
 export function disposeTree(root) {
-  const disposedMaterials = new Set(), disposedTextures = new Set();
+  const disposedMaterials = new Set(), disposedTextures = new Set(), disposedGeometries = new Set();
   root?.traverse?.((obj) => {
     if(obj.isInstancedMesh && typeof obj.dispose === 'function') obj.dispose();
-    if(!obj.userData?.sharedGeometry)obj.geometry?.dispose?.();
+    if(obj.geometry&&!obj.userData?.sharedGeometry&&!disposedGeometries.has(obj.geometry)){
+      disposedGeometries.add(obj.geometry);
+      obj.geometry.dispose?.();
+    }
     const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (const material of materials) {
       if (!material || material.userData?.worldShared || disposedMaterials.has(material)) continue;
@@ -416,7 +420,7 @@ export function mergeStaticMeshes(group, material, {volumeTriangles} = {}) {
   const references=new Map();
   for(const mesh of group.children)if(mesh.isMesh)references.set(mesh.geometry,(references.get(mesh.geometry)??0)+1);
   for(const mesh of group.children){
-    if(references.get(mesh.geometry)>1)continue;
+    if(references.get(mesh.geometry)>1||mesh.userData.facadeRelief)continue;
     if(!mesh.isMesh||mesh.isInstancedMesh||mesh.isSkinnedMesh||mesh.material!==material||!mesh.visible||mesh.userData.sharedGeometry||mesh.morphTargetInfluences?.length||!mesh.geometry.attributes.position||!mesh.geometry.attributes.normal||Object.keys(mesh.geometry.morphAttributes).length||Object.keys(mesh.geometry.attributes).some(k=>!channels.has(k)||!material.userData?.cityFacadeAtlas&&['facadeTile','surfaceRole','facadeBays','facadePalette'].includes(k))||mesh.onBeforeRender!==THREE.Object3D.prototype.onBeforeRender||mesh.onAfterRender!==THREE.Object3D.prototype.onAfterRender)continue;
     const volume=Boolean(volumeTriangles&&mesh.userData.buildingVolume&&!material.userData?.cityFacadeAtlas);
     const key=[volume,mesh.castShadow,mesh.receiveShadow,mesh.layers.mask,mesh.renderOrder,mesh.frustumCulled,mesh.customDepthMaterial?.uuid,mesh.customDistanceMaterial?.uuid].join(':');
@@ -1214,6 +1218,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if(hasDecorations)entry.group.remove(decorationRoot);
     entry.visibleSurfaceOwnership=resolveVisibleSurfaces(entry.group);
     entry.cameraOccluders=snapshotCameraOccluders(entry.group);
+    if(entry.instanceWuyiRelief)instanceFacadeRelief(entry.group,()=>reliefUnitBox??=new THREE.BoxGeometry(1,1,1));
     const groups=[];entry.group.traverse(o=>{if(o.isGroup)groups.push(o);});for(const group of groups){const materials=new Set(group.children.filter(o=>o.isMesh&&!o.isInstancedMesh).map(o=>o.material));for(const material of materials)mergeStaticMeshes(group,material,{volumeTriangles:8192});}
     if(hasDecorations)entry.group.add(decorationRoot);
   }
@@ -1244,6 +1249,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   function currentPlace(surface=authoredSurface(player.x,player.z,player.groundY)){
     const place=surfacePlaceBinding(surface);return place?{...place,poiIds:[...placeBindings.get(place.objectId)?.poiIds??[]]}:null;
   }
+  let reliefUnitBox = null;
   function makeEntry(data, ix, iz, key) {
     if (!data || typeof data !== 'object') throw new Error(`Chunk ${key} has no JSON object`);
     const terrain = terrainValues(data.terrain);
@@ -1252,6 +1258,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     terrain.heights=gradeTerrainGrid(terrain,ix,iz,size,gradeGround,manifest.terrain?.sourceResolution??17);
     const entry = {
       key, ix, iz, originX: ix * size, originZ: iz * size, terrain, batchBuildingVolumes:true,
+      instanceWuyiRelief:visualDetails.wuyiReliefInstancing!==false,
       group: new THREE.Group(), roads: [], water: [], buildings: [], surfaceEvidence: [], lastUsed: performance.now(),
     };
     entry.group.position.set(entry.originX, 0, entry.originZ);
@@ -2633,6 +2640,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     for (const material of [groundMat, roadMat, bridgeMat, shoreMat, waterCutMat]) material.dispose();
     cityWeather.dispose();cityWater.dispose();environmentKit.dispose();streetLighting.dispose();streetscapeKit.dispose();cityClouds.dispose();coverArray.dispose();
     for (const material of surfaceMaterials.values())material.dispose();
+    reliefUnitBox?.dispose();reliefUnitBox=null;
     worldRoot.remove(peopleBatch.root);peopleBatch.dispose();cityBuildingKit.dispose();heritageKit.dispose();sourceModelKit.dispose();wuyiKit.dispose();surfaces.dispose();materials.dispose();lighting.dispose();renderer.dispose();
   }
 

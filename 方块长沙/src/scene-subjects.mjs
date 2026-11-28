@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {reliefSamples} from './facade-relief-instances.mjs';
 export function isDecorativeVisual(object){
  for(let p=object;p;p=p.parent)if(p.userData?.decorativeVisual)return true;
  return false;
@@ -16,7 +17,21 @@ function isOpaqueHit(hit,camera,root){
 // centroids, so annex/entry extents cannot move every ray off the main building.
 function surfaceSamples(root,frustum,origin,maxDistance){
  const meshes=[];
- root.traverseVisible(mesh=>{const geometry=mesh.geometry,position=geometry?.attributes.position;if(isDecorativeVisual(mesh)||!mesh.isMesh||mesh.isInstancedMesh||!position||mesh.material?.transparent)return;const bounds=new THREE.Box3().setFromObject(mesh);if(bounds.isEmpty()||!frustum.intersectsBox(bounds)||bounds.distanceToPoint(origin)>=maxDistance)return;const size=bounds.getSize(new THREE.Vector3()),distance=Math.max(1,bounds.distanceToPoint(origin));meshes.push({mesh,score:(size.x*size.y+size.x*size.z+size.y*size.z)/(distance*distance)});});
+ const add=(mesh,bounds)=>{
+  if(bounds.isEmpty()||!frustum.intersectsBox(bounds)||bounds.distanceToPoint(origin)>=maxDistance)return;
+  const size=bounds.getSize(new THREE.Vector3()),distance=Math.max(1,bounds.distanceToPoint(origin));
+  meshes.push({mesh,score:(size.x*size.y+size.x*size.z+size.y*size.z)/(distance*distance)});
+ };
+ root.traverseVisible(mesh=>{
+  if(isDecorativeVisual(mesh)||!mesh.isMesh||!mesh.geometry?.attributes.position||mesh.material?.transparent)return;
+  const sources=reliefSamples.get(mesh);
+  if(sources){
+   for(const source of sources){
+    source.matrixWorld.multiplyMatrices(mesh.matrixWorld,source.matrix);
+    add(source,source.geometry.boundingBox.clone().applyMatrix4(source.matrixWorld));
+   }
+  }else if(!mesh.isInstancedMesh)add(mesh,new THREE.Box3().setFromObject(mesh));
+ });
  meshes.sort((a,b)=>b.score-a.score);const samples=[];
  for(const {mesh}of meshes.slice(0,8)){const g=mesh.geometry,p=g.attributes.position,n=Math.floor((g.index?.count??p.count)/3);for(const i of new Set([0,Math.floor(n/3),Math.floor(2*n/3),n-1])){if(i<0)continue;const point=new THREE.Vector3();for(let k=0;k<3;k++)point.add(new THREE.Vector3().fromBufferAttribute(p,g.index?g.index.getX(i*3+k):i*3+k));point.multiplyScalar(1/3).applyMatrix4(mesh.matrixWorld);samples.push(point);}}
  return samples;
