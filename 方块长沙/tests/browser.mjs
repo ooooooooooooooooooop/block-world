@@ -60,7 +60,7 @@ try{
  };
  const boot=async target=>{
   await target.waitForFunction(()=>window.__game,{timeout:120000});
-  await target.locator('#welcome').waitFor();
+  await target.locator('#welcome').waitFor({timeout:120000});
  };
  await page.goto(baseUrl,{waitUntil:'domcontentloaded'});
  console.log('QA loading');
