@@ -72,8 +72,9 @@ export async function createModelLibrary(catalog, {load, anisotropy = 1} = {}) {
         map.colorSpace = THREE.SRGBColorSpace; map.magFilter = THREE.NearestFilter;
         map.minFilter = THREE.LinearMipmapLinearFilter; map.anisotropy = anisotropy; map.needsUpdate = true; textures.add(map);
       }
-      const material = new THREE.MeshLambertMaterial({color: original.color, map, side: original.side,
-        transparent: original.transparent, opacity: original.opacity, alphaTest: original.alphaTest, vertexColors: original.vertexColors});
+      const material = new THREE.MeshLambertMaterial({name: original.name, color: original.color, map, side: original.side,
+        transparent: original.transparent, opacity: original.opacity, alphaTest: original.alphaTest,
+        vertexColors: original.vertexColors, emissiveIntensity: 0});
       material.userData.worldShared = true; material.userData.sourceAsset = definition.id;
       materialMap.set(original, material); materials.add(material); return material;
     };

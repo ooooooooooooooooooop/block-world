@@ -107,6 +107,12 @@ const SCULPTURE_LIGHTING = {
   color: 0xffe9cd, washHeight: 1.6, estimated: true,
 };
 
+const MUSEUM_MODELS = new Map([
+  ['hunan-museum', 'hunan-museum-exterior'],
+  ['changsha-museum', 'changsha-museum-exterior'],
+]);
+const MUSEUM_GLAZING = {day: 0, sunset: .16, night: .32};
+
 function sculptureMaterial(original, height, front, strengths) {
   const material = original.clone();
   material.userData.worldShared = true;
@@ -155,7 +161,34 @@ export async function createSourceModelKit({catalogUrl = '/assets/models/landmar
   let ownership;
   try { ownership = sourceModelOwnership(sites); } catch (error) { library.dispose(); throw error; }
   const derived = new Map();
+  const glazingByEntry = new Map();
+  let glazingIntensity = MUSEUM_GLAZING.day;
   const strengths = {value: new THREE.Vector2()};
+  const setGlazingIntensity = intensity => {
+    glazingIntensity = intensity;
+    for (const materials of glazingByEntry.values()) {
+      for (const material of materials.values()) material.emissiveIntensity = intensity;
+    }
+  };
+  const museumMaterial = (original, entry) => {
+    // The GLB's material index 4 is named glazing. The loader splits its
+    // primitives into separate parts, so their array indices are unrelated.
+    if (original.name !== 'glazing') return original;
+    if (!glazingByEntry.has(entry)) glazingByEntry.set(entry, new Map());
+    const materials = glazingByEntry.get(entry);
+    if (!materials.has(original)) {
+      const material = original.clone();
+      material.emissive.setHex(0xffd6a0);
+      material.emissiveIntensity = glazingIntensity;
+      // Keep shared textures under library ownership during disposeTree.
+      materials.set(original, material);
+    }
+    return materials.get(original);
+  };
+  const releaseEntry = entry => {
+    for (const material of glazingByEntry.get(entry)?.values() ?? []) material.dispose();
+    glazingByEntry.delete(entry);
+  };
   const litMaterial = (original, model, site) => {
     if (!derived.has(original)) derived.set(original, sculptureMaterial(original, model.size[1], site.sourceFront, strengths));
     return derived.get(original);
@@ -165,11 +198,13 @@ export async function createSourceModelKit({catalogUrl = '/assets/models/landmar
     setTime(mode) {
       if (!['day', 'sunset', 'night'].includes(mode)) return;
       strengths.value.set(...SCULPTURE_LIGHTING[mode]);
+      setGlazingIntensity(MUSEUM_GLAZING[mode]);
     },
     setLightingSample(sample) {
       const {a,b,weight}=sample.pmrem;
       const x=SCULPTURE_LIGHTING[a],y=SCULPTURE_LIGHTING[b];
       strengths.value.set(THREE.MathUtils.lerp(x[0],y[0],weight),THREE.MathUtils.lerp(x[1],y[1],weight));
+      setGlazingIntensity(THREE.MathUtils.lerp(MUSEUM_GLAZING[a], MUSEUM_GLAZING[b], weight));
     },
     destinationPoints(objectId) {
       return sites.filter(s=>s.objectId===objectId).flatMap(s=>[{x:s.x,z:s.z},...(s.approaches??[]).flatMap(a=>a.points.map(p=>sourceModelPoint(s,p[0],p[1])))]);
@@ -189,6 +224,8 @@ export async function createSourceModelKit({catalogUrl = '/assets/models/landmar
           let material = part.material;
           if (site.id === 'orange-isle-sculpture' && site.modelId === 'orange-isle-youth-sculpture') {
             material = Array.isArray(material) ? material.map(m => litMaterial(m, model, site)) : litMaterial(material, model, site);
+          } else if (MUSEUM_MODELS.get(site.id) === site.modelId) {
+            material = Array.isArray(material) ? material.map(m => museumMaterial(m, entry)) : museumMaterial(material, entry);
           }
           const mesh = new THREE.Mesh(part.geometry, material);
           mesh.castShadow = mesh.receiveShadow = true; mesh.userData.sharedGeometry = true; group.add(mesh);
@@ -217,7 +254,9 @@ export async function createSourceModelKit({catalogUrl = '/assets/models/landmar
     evidence(entries) {
       return {version: library.catalog.version, library: library.evidence(), instances: entries.flatMap(e => (e.sourceModels ?? []).map(({root, prepared, ...record}) => ({...record, owner: e.key, groundPolygon: prepared.polygon}))) };
     },
+    releaseEntry,
     dispose() {
+      for (const entry of glazingByEntry.keys()) releaseEntry(entry);
       for (const material of derived.values()) material.dispose();
       derived.clear();
       library.dispose();

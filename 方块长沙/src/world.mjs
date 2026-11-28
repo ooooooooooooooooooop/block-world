@@ -7,6 +7,7 @@ import {createBuildingKit,createBuildingGeometry,buildingSolidFootprint} from '.
 import {roofHeightAt} from './building-roofs.mjs';
 import {actorReachability,ACTOR_INTERACTION_RULES} from './actor-interaction.mjs';
 import {findPlaceInteraction,loadedInteractionPlaces} from './place-interactions.mjs';
+
 import {ACTOR_BODY,sweepActors,pedestrianLane,actorPathBlocked,planActorDetour,sampleActorVelocity,canPassOccupiedKnot,planActorRetreat,shouldDeferNpcStep} from './actor-motion.mjs';
 import {acceptedActorSupport} from './actor-support.mjs';
 import {createCitizenState,citizenActivity,holdCitizenActivity,releaseCitizenActivity,advanceCitizenActivity,citizenBehavior,citizenSpeed} from './citizen-state.mjs';
@@ -75,6 +76,29 @@ import {visibleObjectSubjects,isDecorativeVisual} from './scene-subjects.mjs';
 import {PHOTO_LOOKOUTS,registeredPlacesForMap} from './city-experience.mjs';
 import {resolveVisibleSurfaces} from './surface-ownership.mjs';
 
+const ASSEMBLED_LANDMARK_GUIDES = [
+  {objectId:'osm:way/1304229071',id:'cs-prd-8fd28c3acb',name:'杜甫江阁',
+    anchorEnd:-1,connectionIds:['dufu-pavilion:north-gallery-entry','dufu-pavilion:south-pavilion-entry'],
+    description:'三重檐层层出挑，压低了临江平台上方的楼阁轮廓。南北入口沿湘江岸线接入平台，可以从不同角度看屋檐与江岸的关系。'},
+  {objectId:'osm:way/269856520',id:'cs-a-2025-0023',name:'湖南博物院',
+    anchorEnd:0,connectionIds:['hunan-museum:entry'],
+    description:'中央玻璃厅嵌在两侧石材体量之间，向前场打开。入夜后，玻璃厅的暖光勾出入口的位置。'},
+  {objectId:'osm:way/466202947',id:'osm-way-466202947',name:'长沙博物馆',
+    anchorEnd:0,connectionIds:['changsha-museum:entry'],
+    description:'浅色石材体量逐层后退，形成深浅交错的阴影。玻璃开口嵌在退台之间，把入口与厚重的石材立面区分开。'},
+];
+
+function registerAssembledLandmarkGuides(entry) {
+  for (const {objectId,id,name,description,anchorEnd,connectionIds} of ASSEMBLED_LANDMARK_GUIDES) {
+    const anchors = (entry.walkConnections ?? [])
+      .filter(path => path.objectId === objectId && path.anchorRole === 'entrance' && connectionIds.includes(path.id))
+      .map(path => path.points.at(anchorEnd));
+    if (!anchors.length) continue;
+    (entry.landmarkGuides ??= []).push({objectId,id,kind:'landmark-guide',name:name+'建筑导览',
+      basis:'建筑形制依据参考照片，导览位置沿用场景已装配入口路径，属于场景估算。',
+      description,anchors,estimated:true,curated:true});
+  }
+}
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const finite = (v) => Number.isFinite(Number(v));
 const ACTOR_HEIGHT=ACTOR_BODY.height,OCCUPANCY_EPSILON=1e-6;
@@ -1036,6 +1060,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     heritageKit.decorate(entry,data,pois,sampleTerrain);
     wuyiKit.decorate(entry,data,sampleTerrain);
     sourceModelKit.decorate(entry,(x,z)=>sampleTerrain(entry,x,z));
+    registerAssembledLandmarkGuides(entry);
     prepareScenicRoutes(entry,(x,z)=>sampleTerrain(entry,x,z));
      const accessMaterials={floor:surfaceMaterial({texture:'paving'}),metal:surfaceMaterial({texture:'paving'}),glass:bridgeStructureMaterials.rail,light:bridgeStructureMaterials.rail,hedge:surfaceMaterial({texture:'grass',color:0x8da578})};
      assemblePublicBridgeAccesses(entry,PUBLIC_BRIDGE_ACCESSES,{
@@ -1178,7 +1203,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       makeTerrain(entry,data);
       entry.ambienceRegions=createAmbienceRegions(entry,data);
     }catch(error){
-      entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(key);wuyiKit.releaseEntry(entry);
+      entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);
       disposeTree(entry.group);
       if(gradingModels.get(key)!==previousGrading){
         if(previousGrading)gradingModels.set(key,previousGrading);else gradingModels.delete(key);
@@ -1306,7 +1331,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   function releaseChunk(entry){
     traffic.unregister(entry.key);
     entries.delete(entry.key);spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;
-    entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);worldRoot.remove(entry.group);disposeTree(entry.group);
+    entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);worldRoot.remove(entry.group);disposeTree(entry.group);
     entry.furnitureIndex=null;entry.furniture.length=0;entry.streetscape=null;
     for(let i=npcs.length-1;i>=0;i--)if(npcs[i].entryKey===entry.key)parkNpc(i);
   }

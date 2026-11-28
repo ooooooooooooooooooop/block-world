@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as T from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {classifyLandmark,createLandmark,createMuseumExterior,setLandmarkTime} from '../src/landmarks.mjs';
 import {heritageSitesForEntry} from '../src/heritage-sites.mjs';
 import {createHeritageKit} from '../src/heritage-kit.mjs';
@@ -148,6 +149,81 @@ test('both museum glazing batches blend emissive output across the three time pr
       assert.ok(Math.abs(finish.emissiveIntensity-expected)<1e-12);
     }
     disposeTree(root);
+  }
+});
+
+test('source museum GLBs light only glazing without changing visible submissions',async t=>{
+  const dir='assets/models/landmarks/',catalog=json(dir+'catalog.json');
+  catalog.sites=catalog.sites.filter(s=>s.id!=='orange-isle-sculpture');
+  catalog.models=catalog.models.filter(m=>catalog.sites.some(s=>s.modelId===m.id));
+  t.mock.method(globalThis,'fetch',async url=>({ok:true,json:()=>json(dir+url.split('/').at(-1))}));
+  const library=await createModelLibrary(catalog,{load:url=>{
+    const data=readFileSync(dir+url.split('/').at(-1));
+    return new GLTFLoader().parseAsync(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength),'');
+  }});
+  const kit=await createSourceModelKit({loadModels:async()=>library});
+  t.after(kit.dispose);
+  for(const site of catalog.sites){
+    const entry={originX:Math.floor(site.x/1024)*1024,originZ:Math.floor(site.z/1024)*1024,terrain:{size:1024},group:new T.Group()};
+    kit.prepare(entry,()=>10);
+    kit.decorate(entry,()=>10);
+    const root=entry.sourceModels.find(m=>m.id===site.id).root;
+    const parts=library.get(site.modelId).parts;
+    const glassIndex=parts.findIndex(part=>part.material.name==='glazing');
+    assert.ok(glassIndex>=0,site.id);
+    const glass=root.children[glassIndex].material;
+    assert.notEqual(glass,parts[glassIndex].material);
+    assert.equal(glass.name,'glazing');
+    assert.equal(glass.emissive.getHex(),0xffd6a0);
+    const baseline=root.clone(false);
+    baseline.add(...parts.map(part=>new T.Mesh(part.geometry,part.material)));
+    const camera=new T.PerspectiveCamera(45,1,.1,1000);
+    camera.position.copy(root.position).add(new T.Vector3(100,100,380));
+    camera.lookAt(root.position);camera.updateMatrixWorld();
+    const frustum=new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+    const submissions=group=>{
+      let draws=0,lights=0;
+      group.updateMatrixWorld();
+      group.traverseVisible(object=>{
+        if(object.isPointLight)lights++;
+        if(!object.isMesh||!frustum.intersectsObject(object)||!object.material.visible)return;
+        assert.equal(Array.isArray(object.material),false);
+        draws+=object.material.side===T.DoubleSide&&object.material.transparent&&!object.material.forceSinglePass?2:1;
+      });
+      return {draws,lights};
+    };
+    const expected=submissions(baseline);
+    assert.ok(expected.draws>0);
+    assert.equal(expected.lights,0);
+    for(const [mode,intensity] of [['day',0],['sunset',.16],['night',.32],['day',0]]){
+      kit.setTime(mode);
+      assert.deepEqual(submissions(root),expected,site.id);
+      root.children.forEach((mesh,i)=>{
+        assert.equal(mesh.geometry,parts[i].geometry);
+        assert.equal(mesh.material.emissiveIntensity,i===glassIndex?intensity:0);
+        if(i!==glassIndex)assert.equal(mesh.material,parts[i].material);
+      });
+      assert.equal(parts[glassIndex].material.emissiveIntensity,0);
+    }
+    for(const [a,b,intensity] of [['day','sunset',.08],['sunset','night',.24]]){
+      kit.setLightingSample({pmrem:{a,b,weight:.5}});
+      assert.ok(Math.abs(glass.emissiveIntensity-intensity)<1e-12,site.id);
+    }
+    const disposals={glass:0,template:0,geometry:0};
+    glass.addEventListener('dispose',()=>disposals.glass++);
+    parts[glassIndex].material.addEventListener('dispose',()=>disposals.template++);
+    parts[glassIndex].geometry.addEventListener('dispose',()=>disposals.geometry++);
+    kit.releaseEntry(entry);
+    disposeTree(entry.group);
+    kit.releaseEntry(entry);
+    assert.deepEqual(disposals,{glass:1,template:0,geometry:0});
+    const reload={originX:entry.originX,originZ:entry.originZ,terrain:entry.terrain,group:new T.Group()};
+    kit.prepare(reload,()=>10);kit.decorate(reload,()=>10);
+    const reloaded=reload.sourceModels.find(m=>m.id===site.id).root.children[glassIndex].material;
+    assert.notEqual(reloaded,glass);
+    assert.equal(reloaded.emissiveIntensity,glass.emissiveIntensity);
+    reloaded.addEventListener('dispose',()=>disposals.glass++);
+    t.after(()=>assert.deepEqual(disposals,{glass:2,template:1,geometry:1}));
   }
 });
 
