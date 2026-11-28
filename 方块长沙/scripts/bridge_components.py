@@ -1,4 +1,5 @@
 """Coupled, source-wide LP for a bounded set of editable roadways."""
+from bisect import bisect_right
 from collections import Counter
 from dataclasses import dataclass
 import math
@@ -35,7 +36,8 @@ class ComponentResult:
 
 
 def solve_component(roads, profiles, nodes, samples, assemblies, request, options,
-                    baseline_height, evaluate, roadbands=None, time_limit=60):
+                    baseline_height, evaluate, roadbands=None, time_limit=60,
+                    ribbon_stations=None, terrain_breaks=None):
     """Return a verified staged profile or a certificate, without mutating inputs.
 
     baseline_height(way, station) represents the frozen shipped surface.
@@ -176,6 +178,72 @@ def solve_component(roads, profiles, nodes, samples, assemblies, request, option
                 kink.subtract(terms)
                 kinks.append((dict(kink), prior/span-previous_grade))
             previous = slope, prior/span
+        if ribbon_stations is None:
+            continue
+
+        # The shipped ribbon contains display vertices between LP knots. Its
+        # baseline chords (or ground triangles) determine the added grade.
+        ground = not roads[k]['bridge'] and tags.get('tunnel') in {None, '', 'no'}
+        display = set(ribbon_stations(roads[k]))
+        baseline = sorted(display | {s for field in ('networkCorrection', 'deckProfile')
+                                     for s, _ in profiles[k].get(field, [])})
+        if not ground:
+            exported_baseline = {round(s, 3): round(baseline_height(k, s), 2) for s in baseline}
+            baseline = list(exported_baseline)
+            baseline_y = list(exported_baseline.values())
+        cuts = sorted(set(terrain_breaks(roads[k])) if ground and terrain_breaks else set(baseline))
+
+        def shipped_height(s):
+            if ground:
+                return baseline_height(k, s)
+            i = min(len(baseline)-2, max(0, bisect_right(baseline, s)-1))
+            start, end = baseline[i:i+2]
+            fraction = min(1, max(0, (s-start)/(end-start)))
+            return baseline_y[i]*(1-fraction)+baseline_y[i+1]*fraction
+
+        def ribbon_vertex(s):
+            i = min(len(ss)-2, max(0, bisect_right(ss, s)-1))
+            a, b = ss[i:i+2]
+            fraction = min(1, max(0, (s-a)/(b-a)))
+            weights = {index[k, a]: 1-fraction, index[k, b]: fraction}
+            elevation = baseline_height(k, s) if ground else sum(base[j]*v for j, v in weights.items())
+            return weights, elevation
+
+        # An optional ground knot with zero correction on either side may
+        # disappear from the export. Such intervals render on the terrain.
+        exported = sorted({station(s) for s in display} | set(ss))
+        for a, b in zip(exported, exported[1:]):
+            if round(a, 3) == round(b, 3):
+                continue
+            start, end = (a, b) if ground else (round(a, 3), round(b, 3))
+            span = round(b, 3)-round(a, 3)
+            left, right = bisect_right(cuts, start), bisect_right(cuts, end)
+            breaks = [start, *(s for s in cuts[left:right] if s < end), end]
+            prior_grades = [(shipped_height(t)-shipped_height(s))/(t-s) for s,t in zip(breaks, breaks[1:])]
+            # Centimetre export can shift the rise by 1 cm and shorten the
+            # horizontal distance used for ground ramps by up to sqrt(2) cm.
+            cap = max(0, grade*(min(span, b-a)-.01*math.sqrt(2) if ground else span)-.01)
+            if not ground:
+                # A pre-existing steep bridge chord may retain its grade, but
+                # cannot transfer that exception to a gentler baseline chord.
+                prior_grade = min(map(abs, prior_grades))
+                if prior_grade > grade:
+                    cap = prior_grade*span
+            low = max(-cap, (max(prior_grades)-added_grade)*span)
+            high = min(cap, (min(prior_grades)+added_grade)*span)
+            wa, ya = ribbon_vertex(a)
+            wb, yb = ribbon_vertex(b)
+            if ground and not low-1e-8 <= yb-ya <= high+1e-8:
+                # A ground interval whose unchanged triangles cannot be
+                # replaced by a legal elevated chord must retain its surface.
+                for weights in (wa, wb):
+                    row(weights, 0, 'frozen-ground-triangles', way=k, stations=[start,end])
+                    row({i:-v for i,v in weights.items()}, 0, 'frozen-ground-triangles', way=k, stations=[start,end])
+                continue
+            terms = Counter(wb)
+            terms.subtract(wa)
+            row(dict(terms), high-(yb-ya), 'finished-ribbon-grade', way=k, stations=[start,end])
+            row({i:-v for i,v in terms.items()}, yb-ya-low, 'finished-ribbon-grade', way=k, stations=[start,end])
     sample_ids = list(sample_keys(samples))
     target_rows = {}
     for i, c in attached:

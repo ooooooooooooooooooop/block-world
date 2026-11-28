@@ -98,8 +98,9 @@ function localChecks(root, request, reference) {
     };
     for (const [i, node] of road.nativeNodeIds.entries()) {
       if (node == null) continue;
-      if (!native.has(node)) native.set(node, []);
       const p = point(i);
+      if (tileAt(p.x,p.z) !== entry.key) continue;
+      if (!native.has(node)) native.set(node, []);
       native.get(node).push({road, i, y:p.y-band.y, ground:sampleTerrain(entry,p.x,p.z)});
     }
     if (changed) for (const [i, station] of road.stations.entries()) {

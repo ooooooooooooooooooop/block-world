@@ -129,6 +129,28 @@ class BridgeComponentsTests(unittest.TestCase):
         result = self.solve([a,b],[sample(1,2,10,5)],[1],[0],heights={(1,2):6})
         self.assertAlmostEqual(result.evidence['obstruction']['minimumCommonClearanceShortfallMetres'], .94)
 
+    def test_short_exported_bridge_segment_reserves_centimetre_rounding(self):
+        bridge = road(1, [(1,0,0),(2,10,0)], bridge=True)
+        lower = road(2, [(3,.986,-5),(4,.986,5)])
+        rows = [sample(1,2,.986,5)]
+        heights = {(2,3):-2.824, (2,4):-2.824}
+        legacy = self.solve([bridge,lower], rows, [1], [0], heights=heights)
+        deck = legacy.profiles[1]['deckProfile']
+        self.assertGreater(abs(round(deck[1][1],2)-round(deck[0][1],2)), .12*.986)
+
+        stations = lambda _: [0, 10]
+        constrained = self.solve([bridge,lower], rows, [1], [0], heights=heights,
+                                 ribbon_stations=stations)
+        self.assertEqual(constrained.evidence['status'], 'infeasible')
+        self.assertIn('finished-ribbon-grade',
+                      {r['kind'] for r in constrained.evidence['obstruction']['rows']})
+        heights = {(2,3):-2.835, (2,4):-2.835}
+        fitted = self.solve([bridge,lower], rows, [1], [0], heights=heights,
+                            ribbon_stations=stations)
+        self.assertEqual(fitted.evidence['status'], 'verified-profile')
+        deck = fitted.profiles[1]['deckProfile']
+        self.assertLessEqual(abs(round(deck[1][1],2)-round(deck[0][1],2)), .12*.986)
+
     def test_stratified_interior_node_is_not_an_elevation_join(self):
         a = road(1, [(1,0,0),(7,20,0),(2,40,0)], bridge=True, layer=2)
         b = road(2, [(3,20,-20),(7,20,0),(4,20,20)], bridge=True, layer=1)

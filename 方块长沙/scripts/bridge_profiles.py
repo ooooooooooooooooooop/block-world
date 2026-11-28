@@ -104,7 +104,8 @@ def fit_isolated_clearance(roads, profiles, node_heights, constraints, assembly,
 
 
 def compile_bridge_profiles(roads, height_at, to_world, options, deck_bindings=(),
-                            component_adoptions=(), component_trials=(), roadbands=None):
+                            component_adoptions=(), component_trials=(), roadbands=None,
+                            ribbon_stations=None, terrain_breaks=None):
     for key in ['archEstimate','deckDepth','pedestrianClearance','roadClearance','bodyMargin','numericMargin','sampleMetres','maximumAddedGrade','maximumArch']:
         if not isinstance(options.get(key),(int,float)) or not math.isfinite(options[key]) or options[key]<=0:
             raise ValueError('Invalid bridge profile parameter: '+key)
@@ -294,8 +295,12 @@ def compile_bridge_profiles(roads, height_at, to_world, options, deck_bindings=(
                 return height_at(point.x, point.y)+y-profile_height(p, s)
 
             current = evaluate(profiles, node_heights)
+            # Reproduce legacy release profiles with their original solver.
+            finished_ribbon = request.get('gradeModel', 'ribbon' if request in component_trials else 'knots') == 'ribbon'
             result = solve_component(unique, profiles, node_heights, current, bindings,
-                                     request, options, baseline_height, evaluate, roadbands)
+                                     request, options, baseline_height, evaluate, roadbands,
+                                     ribbon_stations=ribbon_stations if finished_ribbon else None,
+                                     terrain_breaks=terrain_breaks)
             if result.profiles is not None:
                 merged = replay(frozen, evaluate(result.profiles, result.nodes))
                 expected = set(request['targetIndices'])

@@ -804,6 +804,20 @@ def densify(coords, maximum=15.0):
     return out
 
 
+def terrain_triangle_stations(road, spacing):
+    """Station cuts at grid axes and the x+z diagonals of its DEM triangles."""
+    station = 0.0
+    coords = list(road['worldLine'].coords)
+    for (x, z), (nx, nz) in zip(coords, coords[1:]):
+        length = math.hypot(nx-x, nz-z)
+        yield station
+        for a, b in ((x, nx), (z, nz), (x+z, nx+nz)):
+            for i in range(math.floor(min(a,b)/spacing)+1, math.ceil(max(a,b)/spacing)):
+                yield station+length*(i*spacing-a)/(b-a)
+        station += length
+    yield station
+
+
 def collect_terrain_tiles(boundary_world):
     minx, minz, maxx, maxz = boundary_world.bounds
     lon0, lat0 = to_geo(minx, maxz)
@@ -1152,11 +1166,18 @@ def main():
     walking_bridge_nodes={n[0] for r in roads if r['bridge'] for n in r['sourceNodes']}
     structural_owners=[r for r in all_roads if not r['walkable'] and r['bridge'] and any(n[0] in walking_bridge_nodes for n in r['sourceNodes'])]
     render_roads=[*roads,*structural_owners]
+
+    def ribbon_stations(road):
+        for coords in extract_lines(road['geometry']):
+            for p in densify(list(coords.coords), ROAD_PROFILES['maximumSourceSpacing']):
+                yield road['worldLine'].project(Point(p))
+
     road_profiles, bridge_node_heights, bridge_evidence = compile_bridge_profiles(
         all_roads, shared_ground, to_world, ROAD_PROFILES['bridge'], deck_bindings,
         component_adoptions=ROAD_PROFILES.get('componentAdoptions', ()),
         component_trials=json.loads(args.clearance_trial.read_text(encoding='utf-8')) if args.clearance_trial else (),
-        roadbands={r['id'] for r in render_roads})
+        roadbands={r['id'] for r in render_roads}, ribbon_stations=ribbon_stations,
+        terrain_breaks=lambda road: terrain_triangle_stations(road, CHUNK_SIZE/(BANK_GRID-1)))
     controlled_approaches={int(key.split('/')[1]) for a in bridge_evidence['deckLinks']['applied'] for key in a.get('approachWays',[])}
     save_json(DATA / 'bridge-elevations.json', bridge_evidence)
 
