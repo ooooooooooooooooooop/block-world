@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as T from 'three';
-import {createLandmark,setLandmarkTime} from '../src/landmarks.mjs';
+import {classifyLandmark,createLandmark,createMuseumExterior,setLandmarkTime} from '../src/landmarks.mjs';
 import {heritageSitesForEntry} from '../src/heritage-sites.mjs';
 import {createHeritageKit} from '../src/heritage-kit.mjs';
 import {createSourceModelKit,sourceModelColliders} from '../src/source-model-sites.mjs';
@@ -119,11 +119,36 @@ test('Tianxin visual preserves catalog identity, bounds, photography and legacy 
     assert.deepEqual([geometryDisposals,materialDisposals],[1,1]);
   }
   assert.equal(poiObjectId(wall),'osm:way/1220125977');
+  assert.equal(classifyLandmark(wall),null);
   for(const refineTianxin of [false,true]){
     assert.equal(createLandmark(wall,{refineTianxin}),null);
     assert.equal(createLandmark({...wall,model:'tianxin-ge'},{refineTianxin}),null);
   }
   disposeTree(baseline);
+});
+
+test('both museum glazing batches blend emissive output across the three time presets',()=>{
+  const data=json('data/chunks/-6_8.json');
+  for(const id of ['1272447370','1272447369']){
+    const entry={key:data.key,originX:data.ix*1024,originZ:data.iz*1024,buildings:[],surfaceEvidence:[]};
+    const building=data.buildings.find(b=>b.id===id);
+    const {root,evidence}=createMuseumExterior(building,entry,()=>36);
+    assert.ok(root.userData.estimated&&root.userData.curated&&evidence.estimated&&evidence.curated);
+    assert.deepEqual(entry.surfaceEvidence[0].footprint,building.polygon);
+    for(const material of new Set(root.children.map(o=>o.material)))mergeStaticMeshes(root,material);
+    assert.equal(root.children.length,2);
+    assert.ok(root.children.every(o=>o.isMesh&&!o.isPointLight));
+    const finish=root.userData.museumFinish;
+    for(const [i,mode] of modes.entries()){
+      setLandmarkTime(root,mode);
+      assert.equal(finish.emissiveIntensity,[0,.16,.32,0][i]);
+    }
+    for(const [a,b,expected] of [['day','sunset',.08],['sunset','night',.24]]){
+      setLandmarkTime(root,{pmrem:{a,b,weight:.5}});
+      assert.ok(Math.abs(finish.emissiveIntensity-expected)<1e-12);
+    }
+    disposeTree(root);
+  }
 });
 
 test('sculpture maintains its Lambert program, collider and texture ownership over ten reloads', async t => {

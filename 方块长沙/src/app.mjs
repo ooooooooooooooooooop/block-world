@@ -1107,7 +1107,7 @@ function openPlace({place}){
   $('place-basis').hidden=!$('place-basis').textContent;
   $('place-description').textContent=metro?'本出口仅建模至楼梯端墙。地下站厅暂未开放，请沿地面步行。':foyer?'当前可在已建公共连接内步行。其余站厅及乘车区域暂未开放，请沿现有通道返回地面。':'';
   $('place-description').hidden=!$('place-description').textContent;
-  if(memorial){
+  if(memorial||place.kind==='landmark-guide'){
     $('place-basis').hidden=false;
     $('place-basis').textContent=place.basis;
     $('place-description').hidden=false;
@@ -1133,7 +1133,7 @@ function updateInteractionHint(){
   if(!explorationVisible()){clearRest();hint.hidden=true;return;}
   const npc=world.getInteractionCandidate(),candidate=npc?null:world.getPlaceInteractionCandidate();
   if(restingBenchId&&candidate?.place.id!==restingBenchId)clearRest();
-  const action=npc?'聊聊长沙':{metro:'查看出入口',foyer:'查看出入口',guidepost:'查看路牌',bench:'小憩',memorial:'阅读纪念铭牌'}[candidate?.place.kind];
+  const action=npc?'聊聊长沙':{metro:'查看出入口',foyer:'查看出入口',guidepost:'查看路牌',bench:'小憩',memorial:'阅读纪念铭牌','landmark-guide':candidate?.place.name}[candidate?.place.kind];
   const bench=candidate?.place.kind==='bench'?candidate.place:null;
   const note=bench?.proceduralPublicFurniture?` · ${bench.basis}`:bench?.estimated?' · 景点设施位置按地图道路边缘估算':'';
   const message=restingBenchId?'小憩片刻 · 移动即可起身'+note:action&&action+note;

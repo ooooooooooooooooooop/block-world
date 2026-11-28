@@ -5,8 +5,9 @@ import {COURT_TRANSIT} from './wuyi-transit.mjs';
 export function findPlaceInteraction(from, places, {canReach=()=>true,radius=3,maxLevelDifference=.9}={}) {
   const candidates=[];
   for (const place of places) for (const anchor of place.anchors) {
-    const dy=anchor.y-from.y, distance=Math.hypot(anchor.x-from.x,dy,anchor.z-from.z);
-    if (distance<=radius && Math.abs(dy)<=maxLevelDifference) candidates.push({place,anchor,distance});
+    const dy=anchor.y-from.y, horizontal=Math.hypot(anchor.x-from.x,anchor.z-from.z);
+    const distance=Math.hypot(horizontal,dy);
+    if ((place.kind==='landmark-guide'?horizontal:distance)<=radius && Math.abs(dy)<=maxLevelDifference) candidates.push({place,anchor,distance});
   }
   candidates.sort((a,b)=>a.distance-b.distance || a.place.id.localeCompare(b.place.id));
   return candidates.find(({anchor,place})=>canReach(from,anchor,place))??null;
@@ -22,6 +23,14 @@ export function nearbyPlaceDestinations(from, pois, {limit=3,maxDistance=500}={}
 
 export function* loadedInteractionPlaces(entries, from, {standingAt,bodyRadius}) {
   for (const entry of entries) {
+    for(const guide of entry.landmarkGuides??[]){
+      const anchors=guide.anchors.flatMap(spot=>{
+        if(Math.hypot(spot.x-from.x,spot.z-from.z)>3||Math.abs(spot.y-from.y)>1.1)return [];
+        const support=standingAt(spot);
+        return support&&Math.abs(support.y-spot.y)<=.2?[{...spot,y:support.y}]:[];
+      });
+      if(anchors.length)yield {...guide,anchors};
+    }
     for (const memorial of entry.streetscape?.historic?.memorials??[]) {
       const anchors=memorial.spots.flatMap(spot=>{
         if(Math.hypot(spot.x-from.x,spot.z-from.z)>3) return [];

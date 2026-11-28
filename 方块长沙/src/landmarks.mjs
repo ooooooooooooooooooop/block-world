@@ -4,9 +4,10 @@ import {curvedRoofGeometry, gablePanelGeometry, roofProfileSections} from './her
 import {poiObjectId} from './place-bindings.mjs';
 
 const TIANXIN_LIGHTING = {color:0xffc477, day:0, sunset:.07, night:.23, estimated:true};
+const MUSEUM_LIGHTING = {day:0,sunset:.16,night:.32};
 const tianxinFinishes = new WeakMap();
 
-function refineTianxinExterior(root) {
+function refineTianxinExterior(root, fitted = false) {
   const position = [], normal = [], color = [], lightWeight = [];
   const append = (geometry, tint, lighting = 0, litTint = tint, litWeight = lighting) => {
     const triangles = geometry.index ? geometry.toNonIndexed() : geometry;
@@ -73,9 +74,10 @@ function refineTianxinExterior(root) {
   mesh.name = 'tianxin-refined-exterior';
   // The legacy platform is centered at (-8,-7). Fit the visual in the
   // intersection of that proxy envelope and the authored local envelope.
-  mesh.position.set(-4, 0, -3.5);
+  if (!fitted) mesh.position.set(-4, 0, -3.5);
   mesh.userData = {decorativeVisual:true, estimated:true};
-  mesh.raycast = () => {};
+  if (fitted) mesh.userData.curated = true;
+  else mesh.raycast = () => {};
   for (const proxy of root.children.slice(1)) proxy.material.visible = false;
   root.add(mesh);
   root.userData.tianxinRefined = true;
@@ -83,10 +85,77 @@ function refineTianxinExterior(root) {
 }
 
 export function setLandmarkTime(root, mode) {
-  const material = tianxinFinishes.get(root);
+  const material = tianxinFinishes.get(root) ?? root?.userData.museumFinish;
   if (!material) return;
-  if (typeof mode === 'object') material.emissiveIntensity = blendPreset(TIANXIN_LIGHTING, mode);
-  else if (['day', 'sunset', 'night'].includes(mode)) material.emissiveIntensity = TIANXIN_LIGHTING[mode];
+  const preset = root.userData.museumFinish ? MUSEUM_LIGHTING : TIANXIN_LIGHTING;
+  if (typeof mode === 'object') material.emissiveIntensity = blendPreset(preset, mode);
+  else if (['day', 'sunset', 'night'].includes(mode)) material.emissiveIntensity = preset[mode];
+}
+
+export function createTianxinPavilion() {
+  const root = new THREE.Group();
+  root.name = 'tianxin-pavilion';
+  refineTianxinExterior(root,true);
+  return root;
+}
+
+export const MUSEUM_POI_IDS = {'1272447370':'cs-prd-70f6972909','1272447369':'cs-prd-c348ba0aff'};
+
+// The source rings provide plan geometry. Vertical sections and facade
+// treatments are curated interpretations of the mapped buildings.
+export function landmarkPrism(polygon, entry, bottom, top) {
+  const shape = new THREE.Shape(polygon.map(([x,z])=>new THREE.Vector2(x-entry.originX,entry.originZ-z)));
+  const geometry=new THREE.ExtrudeGeometry(shape,{depth:top-bottom,bevelEnabled:false})
+    .rotateX(-Math.PI/2).translate(0,bottom,0);
+  geometry.clearGroups();
+  return geometry;
+}
+
+export function createMuseumExterior(building, entry, heightAt) {
+  const id = String(building.id), xie = id === '1272447370';
+  const polygon = building.polygon, root = new THREE.Group();
+  root.name = 'museum-'+id;
+  const source = {url:'https://www.openstreetmap.org/way/'+id, snapshot:'data/chunks/-6_8.json'};
+  const evidence = {source,sourceKey:'way/'+id,role:'museum-exterior',estimated:true,curated:true};
+  const stone = new THREE.MeshStandardMaterial({color:xie?0xc9c7bf:0xd5c4ab,roughness:.91});
+  const glass = new THREE.MeshStandardMaterial({color:xie?0x796455:0x52646b,roughness:.39,
+    emissive:xie?0xffcf98:0xffdfb4,emissiveIntensity:0});
+  root.userData = {...evidence,museumFinish:glass};
+  const {x,z}=building.baseDatum;
+  const ground=Math.min(...polygon.map(([u,v])=>heightAt(u,v)),heightAt(x,z))-.25;
+  const base=heightAt(x,z);
+  const prism=(ring,bottom,top,material)=>{
+    const mesh=new THREE.Mesh(landmarkPrism(ring,entry,bottom,top),material);
+    mesh.receiveShadow=true;
+    root.add(mesh);
+    entry.buildings.push({id,chunkKey:entry.key,sourceKey:evidence.sourceKey,polygon:ring,minY:bottom,maxY:top});
+  };
+  let spot;
+  if(xie){
+    const inset=polygon.map(([u,v])=>[x+(u-x)*.96,z+(v-z)*.96]);
+    const recess=inset.map(([u,v])=>[x+(u-x)*.978,z+(v-z)*.978]);
+    prism(inset,ground,base+4.4,stone);
+    prism(recess,base+4.4,base+5.5,glass);
+    prism(polygon,base+5.5,base+11,stone);
+    spot={x:-5789,z:8748};
+  }else{
+    // The mapped footway runs between the square south wing and the round
+    // north gallery. Keep an open passage beneath the overhanging gallery.
+    const south=[polygon[0],[-5466.4,8621.1],polygon.at(-3),polygon.at(-2)];
+    prism(south,ground,base+7.6,stone);
+    const cx=-5499.2,cz=8639.8,radius=34.6;
+    const ring=Array.from({length:48},(_,i)=>[cx+radius*Math.cos(i*Math.PI/24),cz+radius*Math.sin(i*Math.PI/24)]);
+    prism(ring,44.5,45.2,stone);
+    prism(ring,45.2,50.8,glass);
+    prism(ring,50.8,51.5,stone);
+    for(const [u,v] of [[-5520,8646],[-5478,8646],[-5499,8664]]){
+      const column=[[u-.7,v-.7],[u+.7,v-.7],[u+.7,v+.7],[u-.7,v+.7]];
+      prism(column,heightAt(u,v)-.2,44.5,stone);
+    }
+    spot={x:-5563.53,z:8613.13};
+  }
+  entry.surfaceEvidence.push({...evidence,footprint:polygon});
+  return {root,spot,evidence};
 }
 
 const box = (group, material, x, y, z, sx, sy, sz) => {

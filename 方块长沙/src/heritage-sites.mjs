@@ -1,4 +1,8 @@
+import * as THREE from 'three';
 import {createBuildingLevels} from './building-levels.mjs';
+import {createCirculation,renderCirculation,renderOpenGuard,stairStation} from './circulation.mjs';
+import {createTianxinPavilion,landmarkPrism} from './landmarks.mjs';
+import {boundarySegment} from './space-boundaries.mjs';
 import {rectangleFrame} from './building-roofs.mjs';
 import {SCENIC_HERITAGE_BINDINGS,scenicHeritageSites} from './scenic-sites.mjs';
 import {COMPOUND_BINDINGS,compoundSitesForEntry} from './scenic-compounds.mjs';
@@ -136,4 +140,92 @@ const mount=(site,polygon)=>{const region={polygon,holes:[]},terrain=terrainFoot
    sites.push({...site,poiId:poi?.id??site.poiId});
   }
   return sites;
+}
+export const TIANXIN_POI_ID = 'cs-a-2025-0022';
+
+export function createTianxinTerrace(building,entry,heightAt) {
+  const id='tianxin-terrace', objectId='osm:way/481120086';
+  const source={url:'https://www.openstreetmap.org/way/481120086',snapshot:'data/chunks/-3_1.json',
+    estimated:true,curated:true};
+  const sourceKey='way/481120086', evidence={source,sourceKey,estimated:true,curated:true};
+  const x=-2370,z=1434.5, west=x-10,east=x+10,north=1426,south=1444;
+  const outline=[[west,north],[east,north],[east,south],[west,south]];
+  const top=Math.max(...outline.map(([u,v])=>heightAt(u,v)),heightAt(x,z))+1.15;
+  const width=3.6, left=x-width/2,right=x+width/2;
+  const from={x,z:south+17,level:'ground',bind:'outdoor-ground'};
+  const to={x,z:south,level:'terrace'};
+  const anchor={x:x+6,z:south-3,y:top,level:'terrace'};
+  const circuit=[to,{x,z:south-3},anchor,{x:east-3,z:north+3},{x:west+3,z:north+3},
+    {x:west+3,z:south-3},{x,z:south-3}].map(p=>({...p,level:'terrace'}));
+  const ground=heightAt(from.x,from.z);
+  const circulation=createCirculation({id,objectId,buildingId:String(building.id),name:'天心阁',source,
+    basis:'按 OSM 足迹与地形设计的登临设施',finishOffset:0,dimensionsEstimated:true,
+    floors:[{id:id+'-deck',level:'terrace',regions:[{polygon:outline}]}],
+    stairs:[{id:id+'-stairs',from,to,width,maxRiser:.16,landingLength:.85,construction:'grounded',
+      baseY:ground-1,landingOverlapMetres:.06}],
+    route:{id:id+'-loop',width:2.4,ambientPatrol:false,points:circuit}
+  },{baseElevation:ground,heightAt,levels:{id,datum:'ground',points:[
+    {id:'ground',elevationMeters:0},{id:'terrace',elevationMeters:top-ground}]}});
+  const stone=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.94});
+  const root=renderCirculation(circulation,entry,{floor:stone,metal:stone,glass:stone,light:stone});
+  root.userData={...evidence,role:'tianxin-terrace'};
+  renderOpenGuard(root,entry,[[east,south],[east,north],[west,north],[west,south]].map(([x,z])=>({x,z,y:top})),
+    stone,{id:id+'-guard',kind:'circulation-guard',source});
+  const tint=(mesh,color)=>{
+    const count=mesh.geometry.attributes.position.count,values=new Float32Array(count*3),c=new THREE.Color(color);
+    for(let i=0;i<count;i++)c.toArray(values,i*3);
+    mesh.geometry.setAttribute('color',new THREE.BufferAttribute(values,3));
+    mesh.castShadow=false;
+    mesh.receiveShadow=true;
+    mesh.userData.estimated=mesh.userData.curated=true;
+    return mesh;
+  };
+  for(const mesh of root.children)tint(mesh,mesh.userData.circulationTread?0x777870:0x8a8980);
+  const foundationBottom=Math.min(ground,...outline.map(([u,v])=>heightAt(u,v)))-.5;
+  const addPrism=(ring,bottom,cap,color)=>{
+    const mesh=tint(new THREE.Mesh(landmarkPrism(ring,entry,bottom,cap),stone),color);
+    root.add(mesh);
+    return mesh;
+  };
+  const apronBottom=Math.min(...building.polygon.map(([u,v])=>heightAt(u,v)))-.7;
+  const apron=addPrism(building.polygon,apronBottom,apronBottom+1,0x69706e);
+  const vertices=apron.geometry.attributes.position;
+  for(let i=0;i<vertices.count;i++)if(vertices.getY(i)>apronBottom+.5)
+    vertices.setY(i,heightAt(vertices.getX(i)+entry.originX,vertices.getZ(i)+entry.originZ)+.025);
+  apron.geometry.computeVertexNormals();
+  addPrism(outline,foundationBottom,top-.018,0x6a706d);
+  entry.buildings.push({id:id+'-foundation',sourceKey,polygon:outline,minY:foundationBottom,maxY:top-.018});
+  for(const [a,b] of [[west,left],[right,east]]){
+    const masonry=(lo,hi,y0,y1,color)=>addPrism([[lo,south-.24],[hi,south-.24],[hi,south],[lo,south]],y0,y1,color);
+    masonry(a,b,top,top+.68,0x4b504e);
+    for(let row=0;row<3;row++){
+      for(let u=a-(row%2)*.48;u<b;u+=.96){
+        const lo=Math.max(a,u+.012),hi=Math.min(b,u+.948);
+        if(hi<=lo)continue;
+        addPrism([[lo,south-.246],[hi,south-.246],[hi,south+.008],[lo,south+.008]],
+          top+row*.226+.012,top+(row+1)*.226-.008,(row+Math.round(u))%2===0?0x696f69:0x747970);
+      }
+    }
+    const count=Math.floor((b-a)/1.15);
+    for(let i=0;i<count;i++){
+      const u=a+(b-a)*(i+.5)/count;
+      masonry(u-.36,u+.36,top+.68,top+1.14,i%2===0?0x797c75:0x6b706c);
+    }
+    const end=x=>({x,z:south-.12,minY:top,maxY:top+1.14});
+    entry.furniture.push(boundarySegment(end(a),end(b),.26,{id:id+'-parapet-'+a,kind:'circulation-guard',source}));
+  }
+  const pavilion=createTianxinPavilion();
+  pavilion.position.set(x-entry.originX,top-1.4,z-entry.originZ);
+  root.add(pavilion);
+  entry.buildings.push({id:String(building.id),sourceKey,
+    polygon:[[x-2.9,z-2.5],[x+2.9,z-2.5],[x+2.9,z+2.5],[x-2.9,z+2.5]],minY:top,maxY:top+16.72});
+  const [stair]=circulation.stairs;
+  const steps=[{...from,y:ground},...Array.from({length:stair.steps},(_,i)=>({
+    ...stairStation(stair,stair.landingLength+(i+.5)*stair.tread),y:ground+(i+1)*stair.riser
+  })),{...to,y:top}];
+  entry.surfaceEvidence.push({...evidence,role:'tianxin-terrace',footprint:building.polygon,
+    width,riser:stair.riser,tread:stair.tread,steps,circuit:circulation.path.points,anchor,
+    guardProbe:[{x:east-1,y:top,z},{x:east+1,y:top,z}]},
+    {...evidence,role:'tianxin-south-battlements'});
+  return {root,pavilion,anchor,evidence};
 }

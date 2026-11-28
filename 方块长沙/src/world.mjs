@@ -47,7 +47,7 @@ import {createThirdPersonRig,snapshotCameraOccluders,nearCameraOccluders,portrai
 import {MOVE_SPEED,RUN_SPEED,dampAngle,dampVelocity,arriveVelocity,bodyHeading} from './motion.mjs';
 import { chunkKey } from './geo.mjs';
 import { advanceHour, blendPreset, presetClock, readClock, PRESET_HOURS, wrapHour } from './time-of-day.mjs';
-import { createLandmark, setLandmarkTime } from './landmarks.mjs';
+import {createLandmark,setLandmarkTime,createMuseumExterior,MUSEUM_POI_IDS} from './landmarks.mjs';
 import {createSourceModelKit} from './source-model-sites.mjs';
 import {createHeritageKit,HERITAGE_ASSEMBLY_VERSION} from './heritage-kit.mjs';
 import {precinctGroundOpenings} from './heritage-precinct.mjs';
@@ -70,7 +70,7 @@ import {buildWalkNetwork,fitWalkConnection,executionWalkPath,findWalkRoute,trace
 import {fitSourceConnections} from './walk-source-layout.mjs';
 import {createPlaceBindings,poiObjectId,surfacePlaceBinding,bindConnectionPlaces} from './place-bindings.mjs';
 import {createDestinationReadiness} from './destination-readiness.mjs';
-import {heritageBindingForPoi,memorialFacadesForEntry,fitTaipingNorthGate} from './heritage-sites.mjs';
+import {heritageBindingForPoi,memorialFacadesForEntry,fitTaipingNorthGate,createTianxinTerrace,TIANXIN_POI_ID} from './heritage-sites.mjs';
 import {visibleObjectSubjects,isDecorativeVisual} from './scene-subjects.mjs';
 import {PHOTO_LOOKOUTS,registeredPlacesForMap} from './city-experience.mjs';
 import {resolveVisibleSurfaces} from './surface-ownership.mjs';
@@ -976,7 +976,30 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       const y=datum&&[datum.x,datum.z,datum.elevation].every(Number.isFinite)?sourceBase(datum):sampleTerrain(entry,(Math.min(...xs)+Math.max(...xs))/2,(Math.min(...zs)+Math.max(...zs))/2)??0;
       return[String(building.id),y];
     }));
+    const refinedPoiIds=new Set();
+    entry.refinedLandmarks=[];
+    const landmarkGround=(x,z)=>sampleTerrain(entry,x,z);
     for (const building of data.buildings ?? []) {
+      const id=String(building.id), tianxin=entry.key==='-3_1'&&id==='481120086'&&visualDetails.refineTianxin!==false;
+      const poiId=tianxin?TIANXIN_POI_ID:entry.key==='-6_8'?MUSEUM_POI_IDS[id]:null;
+      if(poiId){
+        const built=tianxin?createTianxinTerrace(building,entry,landmarkGround):createMuseumExterior(building,entry,landmarkGround);
+        const {root,evidence}=built, anchor=built.anchor??{...built.spot,y:roadOrTerrainHeight(entry,built.spot.x,built.spot.z)};
+        entry.group.add(root);
+        entry.refinedLandmarks.push(built.pavilion??root);
+        refinedPoiIds.add(poiId);
+        placeBindings.register({objectId:'osm:'+evidence.sourceKey,name:building.name,poiIds:[poiId],
+          sourceKeys:[evidence.sourceKey],source:evidence.source},root,{owner:entry.key});
+        entry.landmarkGuides??=[];
+        entry.landmarkGuides.push({id:poiId,kind:'landmark-guide',
+          name:tianxin?'登临天心阁 / 古城墙导览':building.name+'建筑导览',
+          basis:'建筑外形与导览位置依据 OSM 足迹和场景地形估算',
+          description:tianxin?'石阶通往环阁观景廊道。南侧砖石垛口沿城台展开。':
+            id==='1272447370'?'清水混凝土体量之间的凹槽形成挑檐阴影，傍晚可见暖色窗光。':
+            '浅米石材方台与圆形玻璃外廊构成天圆地方的轮廓。',
+          anchors:[anchor],estimated:true,curated:true});
+        continue;
+      }
       if(heritageKit.ownsBuilding(building,entry)||sourceModelKit.ownsBuilding(building))continue;
       const polygon = building.polygon;
       if (!Array.isArray(polygon) || polygon.length < 3) continue;
@@ -994,7 +1017,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       if(!detailed?.userData.noSolidFootprint){const footprints=detailed?.userData.collisionFootprints??[{...buildingSolidFootprint(geometry,{building,dimensions,baseElevation:y}),polygon:detailed?.userData.collisionPolygon??polygon}];for(const footprint of footprints)entry.buildings.push({id:String(building.id),chunkKey:entry.key,volumeId:building.structure?.id??null,height,sourceKey:building.assetSource?.key??null,...footprint});}
     }
     for (const poi of pois) {
-      if(heritageKit.ownsPoi(poi)||sourceModelKit.ownsPoi(poi)||scenicOwnsPoi(poi))continue;
+      if(refinedPoiIds.has(poi.id)||heritageKit.ownsPoi(poi)||sourceModelKit.ownsPoi(poi)||scenicOwnsPoi(poi))continue;
       if (!poi?.world || !finite(poi.world.x) || !finite(poi.world.z)) continue;
       const x = Number(poi.world.x), z = Number(poi.world.z);
       if (x < entry.originX || x >= entry.originX + size || z < entry.originZ || z >= entry.originZ + size) continue;
@@ -1002,12 +1025,12 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       if (y == null) continue;
       const landmark = createLandmark(poi, {time:timeMode, refineTianxin:visualDetails.refineTianxin !== false});
       if (!landmark) continue;
-      if (landmark.userData.tianxinRefined) entry.refinedLandmark = landmark;
+      if (landmark.userData.tianxinRefined) entry.refinedLandmarks.push(landmark);
       landmark.position.set(x - entry.originX, y, z - entry.originZ);
       entry.group.add(landmark);
       placeBindings.register({objectId:poiObjectId(poi),name:poi.name,poiIds:[poi.id],source:{url:poi.position?.source??null,representation:'unverified-graybox'}},landmark,{owner:entry.key});
     }
-    if (clockSample) setLandmarkTime(entry.refinedLandmark, clockSample);
+    for(const landmark of entry.refinedLandmarks)setLandmarkTime(landmark,clockSample??timeMode);
     const streetSurface=(x,z,reference)=>roadOrTerrainHeight(entry,x,z,reference);
     const taipingGate=fitTaipingNorthGate(entry,streetSurface);
     heritageKit.decorate(entry,data,pois,sampleTerrain);
@@ -2216,7 +2239,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       sourceModelKit, streetscapeKit, wuyiKit, environmentKit, streetLighting, cityBuildingKit]) {
       kit?.setLightingSample(sample);
     }
-    for (const entry of entries.values()) setLandmarkTime(entry.refinedLandmark, sample);
+    for (const entry of entries.values()) for(const landmark of entry.refinedLandmarks)setLandmarkTime(landmark,sample);
     facadeGlowCurrent = sample.glow.facade;
     facadeGlowDuration = 0;
     if (activating) {
@@ -2270,7 +2293,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     riverBoats.setTime(mode);
     heritageKit.setTime(mode);
     sourceModelKit.setTime(mode);
-    for (const entry of entries.values()) setLandmarkTime(entry.refinedLandmark, mode);
+    for (const entry of entries.values()) for(const landmark of entry.refinedLandmarks)setLandmarkTime(landmark,mode);
     lighting.setTime(mode,weather);cityWater.setTime(mode,weather);cityClouds.setTime(mode,weather);streetscapeKit.setTime(mode);wuyiKit.setTime(mode);environmentKit.setTime(mode);streetLighting.setTime(mode);cityBuildingKit?.setTime?.(mode);
     const nextGlow = mode === 'night' ? 1.0 : mode === 'sunset' ? 0.35 : 0.0;
     if (mode === 'day') {

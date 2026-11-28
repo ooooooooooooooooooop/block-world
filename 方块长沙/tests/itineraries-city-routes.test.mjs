@@ -21,7 +21,7 @@ const rendererFactory = () => ({
   render(){},setRenderTarget(){},clearDepth(){},setPixelRatio(){},setSize(){},dispose(){},
 });
 
-test('real Changsha chunks support navigation and single passport receipts on both city itineraries',async t=>{
+function fixture(t){
   const gradient={addColorStop(){}};
   const drawing=new Proxy({measureText:text=>({width:text.length*10})},{get:(object,key)=>object[key]??(()=>gradient)});
   let wallFixture;
@@ -50,6 +50,11 @@ test('real Changsha chunks support navigation and single passport receipts on bo
     buildingSourceSha256:read('data/building-assets.json').sourceSha256,
     buildingExteriorCatalog:read('data/building-exteriors.json'),
     publicAreas:read('data/public-areas.json'),environmentObjects:read('data/environment-objects.json')};
+  return {options,manifest,graph,pois,records,addWall:wall=>{wallFixture=wall;}};
+}
+
+test('real Changsha chunks support navigation and single passport receipts on both city itineraries',async t=>{
+  const {options,manifest,graph,pois,records,addWall}=fixture(t);
   const world=await createWorld(options);
   t.after(world.dispose);
   for(const stop of [...CITY_ITINERARIES[0].stops.slice(0,2),CITY_ITINERARIES[0].stops[4],CITY_ITINERARIES[1].stops[0]]){
@@ -146,8 +151,8 @@ test('real Changsha chunks support navigation and single passport receipts on bo
   const dx=(point.x-anchor.world.x)/3.9,dz=(point.z-anchor.world.z)/3.9;
   const polygon=[[-.2,-.8],[.2,-.8],[.2,.8],[-.2,.8]].map(([along,across])=>
     [x+along*dx-across*dz,z+along*dz+across*dx]);
-  wallFixture={url:file(manifest.chunks[anchor.owner]),
-    building:{id:'city-arrival-wall-test',height:4,polygon}};
+  addWall({url:file(manifest.chunks[anchor.owner]),
+    building:{id:'city-arrival-wall-test',height:4,polygon}});
   const blocked=await createWorld({...options,manifest:{...manifest,start:anchor.world}});
   t.after(blocked.dispose);
   const target=blocked.getPlaceDestination(stop.destination);
@@ -157,4 +162,105 @@ test('real Changsha chunks support navigation and single passport receipts on bo
   assert.equal(blocked.getScenicArrival(stop.destination),null);
   world.dispose();
   assert.deepEqual(world.getHistoricStreetsEvidence(),[]);
+});
+
+test('track 2 landmarks preserve outdoor travel, guides and batched chunk ownership',async t=>{
+  const {options,manifest,graph}=fixture(t);
+  let renderedScene;
+  const world=await createWorld({...options,manifest:{...manifest,cacheLimit:9},rendererFactory:()=>({...rendererFactory(),render(scene){renderedScene=scene;}})});
+  t.after(world.dispose);
+  const tianxinRoad=graph.nodes.get('13921195116')??graph.nodes.get(13921195116);
+  assert.ok(tianxinRoad);
+  assert.equal(await world.restore(tianxinRoad),true);
+  const facts=world.getSurfaceEvidence();
+  const terrace=facts.find(f=>f.role==='tianxin-terrace');
+  assert.ok(terrace.width===3.6&&terrace.riser<=.16&&terrace.tread>=.32,JSON.stringify(terrace));
+  assert.ok(facts.some(f=>f.role==='tianxin-south-battlements'&&f.estimated&&f.curated));
+  const checkWalk=(a,b)=>{
+    const trace=world.traceWalk(a,b,{body:true});
+    assert.ok(trace.allowed,JSON.stringify({a,b,trace}));
+  };
+  const route=[...terrace.steps,...terrace.circuit.slice(1)];
+  for(let i=1;i<route.length;i++){
+    checkWalk(route[i-1],route[i]);
+    checkWalk(route[i],route[i-1]);
+  }
+  const guard=world.traceWalk(...terrace.guardProbe,{body:true});
+  assert.equal(guard.allowed,false);
+  assert.equal(guard.reason,'street-furniture');
+  assert.equal(await world.restore(terrace.anchor),true);
+  assert.equal(world.getPlaceInteractionCandidate()?.place.id,'cs-a-2025-0022');
+  const connections=world.getWalkConnectionEvidence().records;
+  for(const id of ['tianxin-terrace-stairs','tianxin-terrace-loop']){
+    const link=connections.find(r=>r.id===id);
+    assert.ok(link&&!link.oneWay,id);
+  }
+  world.render();
+  const tianxinRoot=renderedScene.getObjectByName('tianxin-terrace');
+  const batchCount=root=>{
+    let count=0;
+    root.traverseVisible(o=>{assert.equal(Boolean(o.isPointLight),false);if(o.isMesh&&o.material.visible)count++;});
+    return count;
+  };
+  const tianxinCalls=batchCount(tianxinRoot);
+  const watchDisposal=root=>{
+    const resources=new Set(),counts=new Map();
+    root.traverse(o=>{if(o.isMesh){resources.add(o.material);resources.add(o.geometry);}});
+    for(const r of resources){counts.set(r,0);r.addEventListener('dispose',()=>counts.set(r,counts.get(r)+1));}
+    return ()=>assert.ok([...counts.values()].every(n=>n===1),JSON.stringify([...counts.values()]));
+  };
+  const tianxinDisposed=watchDisposal(tianxinRoot);
+  for(const [id,x,z] of [['cs-prd-70f6972909',-5789,8748],['cs-prd-c348ba0aff',-5563.53,8613.13]]){
+    assert.equal(await world.restore({x,z}),true,JSON.stringify({id,state:world.getState()}));
+    assert.equal(world.getPlaceInteractionCandidate()?.place.id,id);
+  }
+  const galleryPath=world.getLocalMap().roads.find(r=>String(r.id)==='1546058186');
+  assert.ok(galleryPath);
+  for(let i=galleryPath.points.length-4;i<galleryPath.points.length-1;i++){
+    const a=galleryPath.points[i],b=galleryPath.points[i+1];
+    checkWalk({...a,y:world.getWalkingSurfaceAt(a)},b);
+  }
+  const road=world.getLocalMap().roads.find(r=>String(r.id)==='1546058184');
+  assert.ok(road);
+  const [a,b]=road.points.slice(-4,-2);
+  const yaw=Math.atan2(b.x-a.x,-(b.z-a.z));
+  assert.equal(await world.restore({...a,yaw}),true);
+  checkWalk(world.getState(),b);
+  assert.ok(world.requestBikeToggle().accepted);
+  const start=world.getState();
+  for(let i=0;i<44;i++)world.update(.025,{forward:1});
+  assert.ok(Math.hypot(world.getState().x-start.x,world.getState().z-start.z)>1);
+  world.render();
+  const museums=['1272447370','1272447369'].map(id=>renderedScene.getObjectByName('museum-'+id));
+  for(const id of ['cs-prd-70f6972909','cs-prd-c348ba0aff','cs-a-2025-0022']){
+    assert.equal(renderedScene.getObjectByName('landmark-'+id),undefined);
+  }
+  const museumCalls=museums.map(batchCount);
+  assert.ok(tianxinCalls+museumCalls.reduce((sum,n)=>sum+n,0)<=6);
+  t.diagnostic(JSON.stringify({tianxinCalls,museumCalls,pointLights:0}));
+  const museumsDisposed=museums.map(watchDisposal);
+  const inspected=new Set(['-3_1','-6_8']);
+  for(const p of graph.nodes.values()){
+    const key=`${Math.floor(p.x/1024)}_${Math.floor(p.z/1024)}`;
+    if(inspected.has(key))continue;
+    inspected.add(key);
+    await world.restore(p);
+    world.render();
+    if(!renderedScene.getObjectByName('tianxin-terrace')&&!renderedScene.getObjectByName('museum-1272447369'))break;
+    assert.ok(inspected.size<24,'cache pressure must unload the refined chunks');
+  }
+  tianxinDisposed();
+  for(const assertDisposed of museumsDisposed)assertDisposed();
+  assert.equal(await world.restore(terrace.anchor),true);
+  assert.equal(await world.restore({x:-5563.53,z:8613.13}),true);
+  world.render();
+  const reloaded=[renderedScene.getObjectByName('tianxin-terrace'),
+    ...['1272447370','1272447369'].map(id=>renderedScene.getObjectByName('museum-'+id))];
+  assert.ok(reloaded.every((root,i)=>root&&root!==[tianxinRoot,...museums][i]));
+  const reloadDisposals=reloaded.map(watchDisposal);
+
+  world.dispose();
+  tianxinDisposed();
+  for(const assertDisposed of museumsDisposed)assertDisposed();
+  for(const assertDisposed of reloadDisposals)assertDisposed();
 });
