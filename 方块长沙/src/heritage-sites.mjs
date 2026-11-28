@@ -73,6 +73,7 @@ export function fitTaipingNorthGate(entry, surfaceAt) {
  });
  site.columns=site.columns.map(column=>inGate(column.point)?raise(column):column);
  site.roofs=site.roofs.map(roof=>roof.sourceKey===site.claims.gate.key?raise(roof):roof);
+ site.signs=(site.signs??[]).map(sign=>inGate(sign.point)?{...sign,y:sign.y+lift}:sign);
  return {floor,beamBottom:site.baseY+centreClearHeightEstimated+lift,lift};
 }
 

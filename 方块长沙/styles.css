@@ -26,7 +26,8 @@
 
 /* One visual language for city exploration, conversation and photography. */
 #topbar{width:286px;min-height:63px;padding:8px 12px;border-color:#667080}
-#place-name{font-size:18px;font-weight:600;letter-spacing:.02em}
+#place-name{font-size:18px;font-weight:600;letter-spacing:.02em;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#world-time{white-space:nowrap}
 #objectives{top:88px;width:286px;border-color:#667080}
 .hud-caption{font-weight:600;padding:7px 10px}
 .goal-list li{gap:6px;padding:9px 0}.goal-list strong{font-weight:600;font-size:13px}

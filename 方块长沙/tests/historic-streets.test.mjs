@@ -39,7 +39,13 @@ test('four historic gates and two labelled façades share three batches with war
   const entry={key,originX:ix*1024,originZ:iz*1024,terrain:{size:1024},group:new THREE.Group(),
    roads:[{...source,kind:'footway',crossSection:roadCrossSection(source),points:source.points.map(([x,y,z])=>({x,y,z}))}]};
   entry.heritageSites=compoundSitesForEntry(entry);
+  const taipingSite=entry.heritageSites.find(s=>s.id==='taiping-historic-street');
+  const origSignY=taipingSite?.signs?.[0]?.y;
   const taipingGate=fitTaipingNorthGate(entry,heightAt);
+  if(taipingGate&&taipingSite?.signs?.length){
+   assert.ok(taipingGate.lift>0);
+   assert.ok(Math.abs(taipingSite.signs[0].y-(origSignY+taipingGate.lift))<1e-6,'Taiping gate sign must lift with beam');
+  }
   const memorials=memorialFacadesForEntry(entry,data.buildings,heightAt);
   return kit.buildChunkDetails(entry,{heightAt,taipingGate,memorials}).historic;
  });
