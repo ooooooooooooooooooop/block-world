@@ -191,8 +191,11 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     }
   }
   root.scale.setScalar(PERSON_SCALE);
-  function pose({mode='idle',phase=0,speed=0,run=false,dt=0,polish=false,idlePhase=phase,umbrellaOpen=false,handGlow=false,lantern=false}={}) {
-    const blend=dt>0?1-Math.exp(-18*dt):1;
+  let wasCycling=false;
+  function pose({mode='idle',steer=0,phase=0,speed=0,run=false,dt=0,polish=false,idlePhase=phase,umbrellaOpen=false,handGlow=false,lantern=false}={}) {
+    const cycling=mode==='bike';
+    const blend=dt>0&&!(wasCycling&&!cycling)?1-Math.exp(-18*dt):1;
+    wasCycling=cycling;
     const walking=mode==='walk', photographing=mode==='photo'||mode==='selfie'||mode==='camera'||mode==='group-photo';
     const open=isNpc&&umbrellaOpen&&!photographing&&mode!=='stand'&&mode!=='wave';
     const lit=isNpc&&appearance?.nightGlow&&handGlow&&!photographing&&mode!=='stand'&&mode!=='wave';
@@ -201,13 +204,16 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
       const wave=(mode==='selfie'||mode==='wave'||mode==='group-photo')&&i===1;
       const shoulder=polish&&walking&&run?Math.sin(phase)*.04:0;
       const idleSway=polish&&mode==='idle'?Math.sin(idlePhase)*.025:0;
-      const ax=photographing&&i===0?1.08:open&&i===1?.48:lit&&i===0?.31:
+      const ax=cycling?.68:photographing&&i===0?1.08:open&&i===1?.48:lit&&i===0?.31:
         (i?-1:1)*(swing+shoulder+idleSway);
-      const az=wave?2.35+Math.sin(phase*2)*.10:0;
+      const az=cycling?(i?-.13:.13):wave?2.35+Math.sin(phase*2)*.10:0;
       const gripBlend=(open&&i===1||lit&&i===0)?1:blend;
       arms[i].rotation.x+=(ax-arms[i].rotation.x)*gripBlend;
       arms[i].rotation.z+=(az-arms[i].rotation.z)*gripBlend;
-      legs[i].rotation.x+=((walking?swing*(i?1:-1):0)-legs[i].rotation.x)*blend;
+      arms[i].rotation.y=cycling?steer*.65:0;
+      legs[i].position.y=cycling?.94+.13*Math.sin(phase+i*Math.PI):.70;
+      legs[i].position.z=cycling?.09:0;
+      legs[i].rotation.x+=((cycling?.19+.25*Math.cos(phase+i*Math.PI):walking?swing*(i?1:-1):0)-legs[i].rotation.x)*blend;
     }
     cameraProp.visible=photographing;
     cameraProp.rotation.x=-arms[0].rotation.x;

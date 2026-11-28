@@ -1,10 +1,10 @@
 // Physical input is mapped once. Menus and photo mode cannot retain walking keys.
 export const ACTION_KEYS = Object.freeze({ Escape:'back', KeyM:'map', KeyC:'camera',
   KeyP:'album', KeyB:'journey', KeyN:'guide', KeyJ:'tasks', KeyH:'help',
-  KeyV:'view', KeyF:'shutter', KeyE:'interact' });
+  KeyV:'view', KeyF:'shutter', KeyE:'interact', KeyR:'bike', KeyG:'bell' });
 const MOVEMENT = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown',
   'ArrowLeft','ArrowRight','Space','ShiftLeft','ShiftRight']);
-export function bindGameInput({ canvas, getContext, onAction, onManualMove, onLockError }) {
+export function bindGameInput({ canvas, getContext, onAction, onManualMove, onLockError, onInputBlocked }) {
   const win = canvas.ownerDocument.defaultView, doc = canvas.ownerDocument;
   const keys = new Set(), sampledKeys = new Set(), changes = [], removers = [];
   const now = () => win.performance?.now() ?? performance.now();
@@ -45,9 +45,12 @@ export function bindGameInput({ canvas, getContext, onAction, onManualMove, onLo
       if (typing(doc.activeElement) || !['map','journey'].includes(action)) return;
     }
     if (typing(doc.activeElement)) return;
+    if ((action==='bike'||action==='bell')&&!context.movement) return;
     if (action) { if (e.repeat) return; e.preventDefault(); onAction(action); return; }
     if (MOVEMENT.has(e.code) && context.movement) {
-      e.preventDefault(); changeKey(e, true); onManualMove?.();
+      e.preventDefault();
+      if(e.code==='Space'&&e.repeat&&!keys.has(e.code))return;
+      changeKey(e, true); onManualMove?.();
     }
   });
   listen(win, 'keyup', e => { if (MOVEMENT.has(e.code)) changeKey(e, false); });
@@ -75,6 +78,7 @@ export function bindGameInput({ canvas, getContext, onAction, onManualMove, onLo
     try { await canvas.requestPointerLock?.(); } catch { onLockError?.(); }
   });
   listen(doc, 'pointerlockchange', () => { if (!doc.pointerLockElement) clear(); });
+  listen(doc,'focusin',e=>{if(typing(e.target)){clear();onInputBlocked?.();}});
   listen(win, 'blur', clear);
   listen(doc, 'visibilitychange', () => { if (doc.hidden) clear(); });
   function movement(held, context) {

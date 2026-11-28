@@ -36,10 +36,11 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
  let crowd=null,lfo=null,modulations=[],running=null,greenEntered=false,period=null,deadline=null,event=null;
  let seed=314159,peakNodes=baseNodes,played=0;
  let rain=null,raining=false,rainFailures=0;
+ let bikeNoise=null,bell=null,bellAt=-Infinity;
  function random(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;}
  function between([a,b]){return a+(b-a)*random();}
  function countNodes(){
-  return disposed?0:baseNodes+(crowd?3:0)+(lfo?1:0)+modulations.reduce((n,m)=>n+m.depths.length+1,0)+(event?2:0)+(rain?4:0);
+  return disposed?0:baseNodes+(crowd?3:0)+(lfo?1:0)+modulations.reduce((n,m)=>n+m.depths.length+1,0)+(event?2:0)+(rain?4:0)+(bikeNoise?3:0)+(bell?3:0);
  }
  function recordPeak(){peakNodes=Math.max(peakNodes,countNodes());}
  if(enabled.activity){
@@ -187,12 +188,70 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   playEvent(now,green,profile);
   if(enabled.ecology)deadline=now+between(profile.interval);
  }
+ function releaseBikeNoise(branch=bikeNoise){
+  if(!branch)return;
+  if(branch===bikeNoise)bikeNoise=null;
+  branch.source.onended=null;
+  stop(branch.source);disconnect(branch.source);disconnect(branch.filter);disconnect(branch.gain);
+ }
+ function releaseBell(branch=bell){
+  if(!branch)return;
+  if(branch===bell)bell=null;
+  for(const oscillator of branch.oscillators){
+   oscillator.onended=null;stop(oscillator);disconnect(oscillator);
+  }
+  disconnect(branch.gain);
+ }
+ function ringBikeBell(){
+  const now=context.currentTime;
+  if(disposed||!running||bell||now-bellAt<.45||typeof context.createOscillator!=='function')return false;
+  const branch={gain:null,oscillators:[]};
+  try{
+   branch.gain=context.createGain();
+   const envelope=branch.gain.gain;
+   envelope.setValueAtTime(0,now);
+   envelope.linearRampToValueAtTime(.10,now+.005);
+   envelope.exponentialRampToValueAtTime(.0001,now+.185);
+   branch.gain.connect(output);
+   for(const frequency of [1250,1900]){
+    const oscillator=context.createOscillator();branch.oscillators.push(oscillator);
+    oscillator.frequency.value=frequency;oscillator.connect(branch.gain);
+   }
+   bell=branch;bellAt=now;
+   branch.oscillators.at(-1).onended=()=>releaseBell(branch);
+   for(const oscillator of branch.oscillators){oscillator.start(now);oscillator.stop(now+.185);}
+   recordPeak();return true;
+  }catch{releaseBell(branch);return false;}
+ }
+ function updateBikeNoise(value){
+  const speed=Number(value)||0,now=context.currentTime;
+  if(speed<.5){
+   const branch=bikeNoise;
+   if(branch&&!branch.ending){
+    branch.ending=true;branch.gain.gain.setTargetAtTime(0,now,.025);
+    branch.source.onended=()=>releaseBikeNoise(branch);branch.source.stop(now+.15);
+   }
+   return;
+  }
+  if(bikeNoise?.ending)releaseBikeNoise();
+  if(!bikeNoise){
+   const branch={};
+   try{
+    branch.source=context.createBufferSource();branch.filter=context.createBiquadFilter();branch.gain=context.createGain();
+    branch.source.buffer=buffer;branch.source.loop=true;branch.filter.type='bandpass';branch.filter.Q.value=.65;
+    branch.gain.gain.value=0;branch.source.connect(branch.filter).connect(branch.gain).connect(output);
+    branch.source.start(now);bikeNoise=branch;recordPeak();
+   }catch{if(branch.source)releaseBikeNoise(branch);return;}
+  }
+  bikeNoise.filter.frequency.value=350+850*unit(speed/18);
+  bikeNoise.gain.gain.setTargetAtTime(.04*unit(speed/18),now,.07);
+ }
  function setRunning(value){
   const next=Boolean(value)&&!disposed;
   if(next===running)return;
   running=next;
   if(running){startModulation();return;}
-  resetEcology();stopModulation();releaseRain();raining=false;
+  resetEcology();stopModulation();releaseRain();releaseBikeNoise();releaseBell();raining=false;
   for(const voice of voices){resetParam(voice.gain.gain,0);voice.target=0;}
   if(crowd){resetParam(crowd.gain.gain,0);crowd.target=0;}
   resetParam(output.gain,0);resetParam(duckGain.gain,duckGain.gain.value);
@@ -203,12 +262,13 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   voice.target=target;voice.gain.gain.setTargetAtTime(target,context.currentTime,fade);
  }
  return{
-  setRunning,
+  setRunning,ringBikeBell,
   update(mix,scene){
    if(disposed||running===false)return;
    for(const v of voices)setTarget(v,v.kind==='road'&&!enabled.activity?(scene?.legacyRoad??mix?.road):mix?.[v.kind]);
    if(crowd)setTarget(crowd,mix?.crowd);
    updateRain(mix,scene);
+   updateBikeNoise(scene?.bikeSpeed);
    if(running)updateEcology(scene);
   },
   volume(value){if(!disposed)output.gain.setTargetAtTime(Math.max(0,Math.min(1,value)),context.currentTime,.04);},
@@ -217,7 +277,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
    if(running===false)resetParam(duckGain.gain,unit(value));
    else duckGain.gain.setTargetAtTime(unit(value),context.currentTime,fadeTime);
   },
-  silence(){if(!disposed){output.gain.cancelScheduledValues(0);output.gain.value=0;}},
+  silence(){if(!disposed){releaseBikeNoise();releaseBell();output.gain.cancelScheduledValues(0);output.gain.value=0;}},
   evidence:()=>({voices:disposed?0:voices.length,bufferBytes:disposed?0:buffer.length*buffer.numberOfChannels*4,fadeTimeConstant:fade,targets:Object.fromEntries(voices.map(v=>[v.kind,v.target])),gains:Object.fromEntries(voices.map(v=>[v.kind,v.gain.gain.value])),master:output.gain.value,duck:duckGain.gain.value,disposed,
    soundscape:{supported,enabled:{...enabled},running:Boolean(running),nodes:countNodes(),peakNodes,lfo:Boolean(lfo),crowdTarget:crowd?.target??0,
     rain:{active:Boolean(rain),target:rain?.target??0,cutoff:rain?.cutoff??0,failures:rainFailures},
@@ -453,6 +513,7 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
   async setActive(value){if(disposed)return;foreground=active=Boolean(value);if(!active){stopAmbience();pauseGuide();pauseRadio();stopVoiceClip();}await reconcile();},
   async setVolume(volume){if(disposed)return;pref=audioPreferences({...pref,volume});await reconcile();},
   update(value){if(disposed)return;scene=value;if(!pending&&wantsAmbience()&&context?.state==='running')graph?.update(value?.mix,value);},
+  ringBikeBell:()=>Boolean(wantsAmbience()&&context?.state==='running'&&graph?.ringBikeBell()),
   preferences:()=>({...pref}),
   async playGuide({id,url,audioPath,title='',name='',transcript='',onUnsupported=null}={}){
    const targetUrl=typeof url==='string'&&url?url:typeof audioPath==='string'&&audioPath?normalizeAudioUrl(audioPath):'';

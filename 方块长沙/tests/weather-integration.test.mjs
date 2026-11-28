@@ -152,6 +152,8 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
   const syncWeatherFog=()=>{},syncWeatherShelter=()=>{},notifyState=()=>observations.push(getClockState()),resize=()=>{},updateCamera=()=>{};
   const portraitFraming=value=>(framing=value),interactionReachability=()=>({allowed:true});
   const scene={},routeLine=null,camera={fov:65,updateProjectionMatrix(){}};
+  const riding=()=>false,baseFov=65;
+  let bikeFov=0,bikeView=0;
   const inspect=()=>({
    umbrella:person.root.getObjectByName('umbrella').visible,glow:person.root.getObjectByName('hand-glow').visible,
    parts:peopleBatch.evidence().count,expected:npc.root.visible?npc.parts.filter(p=>p.userData.renderEnabled!==false).length:0,
