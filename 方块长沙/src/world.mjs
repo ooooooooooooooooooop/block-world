@@ -1192,7 +1192,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     registerScenicPlaces(entry,placeBindings,p=>standingSupport(p));
     registerCityScenicPlaces(entry,placeBindings,standingSupportAt,(a,b)=>bodyWalk(a,b,{countProbes:false}));
   }
-  function photoSubjects(framing=camera){return visibleObjectSubjects(placeBindings.subjects(),framing,worldRoot,{maxDistance:scene.fog?.far??Infinity});}
+  function photoSubjects(framing=camera){return visibleObjectSubjects(placeBindings.subjects(),framing,worldRoot,{maxDistance:scene.fog?.far??Infinity,includeDecorativeOccluders:true});}
   function currentPlace(surface=authoredSurface(player.x,player.z,player.groundY)){
     const place=surfacePlaceBinding(surface);return place?{...place,poiIds:[...placeBindings.get(place.objectId)?.poiIds??[]]}:null;
   }
@@ -2525,6 +2525,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
 
   async function restore(state) {
     onPositionReset?.();
+    const saved=state?.mobility;
+    mobility.distanceRidden=Number.isFinite(saved?.distanceRidden)&&saved.distanceRidden>=0?saved.distanceRidden:0;
     if (!state || ![state.x, state.z].every(finite)) return false;
     const x = Number(state.x), z = Number(state.z), [ix, iz] = toIndex(x, z);
     const held=new Set();
@@ -2548,12 +2550,10 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     player.pitch = finite(state.pitch) ? clamp(Number(state.pitch), -0.85, 0.55) : -0.12;
     resetBike();
     endInteraction();
-    const saved=state.mobility;
     if(saved?.version===1&&['walk','ride','stopping'].includes(saved.mode)&&Number.isFinite(saved.heading)&&
        Number.isFinite(saved.speed)&&saved.speed>=0&&saved.speed<=BIKE_SPEED.sprint&&Number.isFinite(saved.distanceRidden)&&saved.distanceRidden>=0){
-      mobility.distanceRidden=saved.distanceRidden;
       if(['ride','stopping'].includes(saved.mode)&&Number.isFinite(saved.heading))mountBike(saved.heading);
-    }else mobility.distanceRidden=0;
+    }
     player.distanceWalked = Math.max(0, Number(state.distanceWalked) || 0);
     player.safe = {x,y:player.groundY,z};playerMade.root.position.set(x,player.y,z);
     playerMade.root.rotation.y=riding()?-mobility.heading:-player.yaw; blocked = null;

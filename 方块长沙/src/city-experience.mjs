@@ -38,6 +38,7 @@ export function bearingTo(from, to) {
 }
 export function completedLookout(goal, saved) {
   if (goal.type==='visit') return Boolean(saved.discoveries?.[goal.poiId]);
+  if (saved.photoStamps?.includes(goal.id)) return true;
   return Object.values(saved.photos||{}).some(photo =>
     (goal.objectIds??goal.subjects).every((key,index) => (photo.subjectKeys||[]).includes(key)||(goal.subjects?.[index]&&(photo.subjectKeys||[]).includes(goal.subjects[index]))));
 }

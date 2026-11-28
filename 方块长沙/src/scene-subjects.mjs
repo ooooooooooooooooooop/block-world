@@ -3,6 +3,13 @@ export function isDecorativeVisual(object){
  for(let p=object;p;p=p.parent)if(p.userData?.decorativeVisual)return true;
  return false;
 }
+function isOpaqueHit(hit,camera,root){
+ const {object,face}=hit;
+ const material=Array.isArray(object.material)?object.material[face?.materialIndex]:object.material;
+ if(!object.isMesh||!material||material.visible===false||material.transparent||!camera.layers.test(object.layers))return false;
+ for(let p=object;p;p=p.parent){if(!p.visible)return false;if(p===root)break;}
+ return true;
+}
 // A compound object's box can contain a courtyard or a gap between wings.
 // Fall back to bounded samples ON its rendered geometry, not more empty box
 // centres. Large projected parts come first; each contributes actual triangle
@@ -16,13 +23,13 @@ function surfaceSamples(root,frustum,origin,maxDistance){
 }
 // The same identity owns every loaded physical fragment. Visibility follows the
 // current rendered world, including complete fog occlusion, never POI proximity.
-export function visibleObjectSubjects(objects,camera,root,{maxDistance=Infinity}={}){
+export function visibleObjectSubjects(objects,camera,root,{maxDistance=Infinity,includeDecorativeOccluders=false}={}){
  root.updateMatrixWorld(true);camera.updateMatrixWorld(true);
  const projection=new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),frustum=new THREE.Frustum().setFromProjectionMatrix(projection),ray=new THREE.Raycaster(),origin=camera.getWorldPosition(new THREE.Vector3()),subjects=[];
  for(const object of objects){const roots=new Set(object.roots instanceof Map?object.roots.keys():object.roots);let visibleSamples=0;
   for(const obj of roots){const bounds=new THREE.Box3().setFromObject(obj);if(bounds.isEmpty()||bounds.distanceToPoint(origin)>=maxDistance||!frustum.intersectsBox(bounds))continue;const center=bounds.getCenter(new THREE.Vector3());let visible=0;
    const check=point=>{const projected=point.clone().project(camera);if(Math.abs(projected.x)>1||Math.abs(projected.y)>1||projected.z>1||projected.z< -1||origin.distanceTo(point)>=maxDistance)return false;
-    ray.far=Math.min(maxDistance,origin.distanceTo(point)+.02);ray.set(origin,point.clone().sub(origin).normalize());const hit=ray.intersectObject(root,true).find(h=>{if(isDecorativeVisual(h.object)||!h.object.isMesh||h.object.material?.transparent||h.distance>=maxDistance)return false;for(let p=h.object;p&&p!==root;p=p.parent)if(!p.visible)return false;return true;});let parent=hit?.object;while(parent&&!roots.has(parent))parent=parent.parent;return Boolean(parent);
+    ray.far=Math.min(maxDistance,origin.distanceTo(point)+.02);ray.set(origin,point.clone().sub(origin).normalize());const hit=ray.intersectObject(root,true).find(h=>h.distance<maxDistance&&isOpaqueHit(h,camera,root)&&(includeDecorativeOccluders||!isDecorativeVisual(h.object)));let parent=hit?.object;while(parent&&!roots.has(parent))parent=parent.parent;return Boolean(parent);
    };
    for(const fraction of[.25,.5,.85]){const point=center.clone();point.y=bounds.min.y+(bounds.max.y-bounds.min.y)*fraction;if(check(point))visible++;}
    if(!visible){let probes=0;for(const point of surfaceSamples(obj,frustum,origin,maxDistance)){const projected=point.clone().project(camera);if(Math.abs(projected.x)>1||Math.abs(projected.y)>1||projected.z>1||projected.z< -1)continue;if(probes++>=12)break;if(check(point)&&++visible>=3)break;}}

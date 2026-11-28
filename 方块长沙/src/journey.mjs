@@ -9,6 +9,7 @@ const finiteDistance = (value) => Number.isFinite(Number(value)) ? Math.max(0, N
 export function createJourney({ pois = [], saved, legacyVisited = [], distance = 0 } = {}) {
   const restored = records(saved);
   const exploration = createItineraryProgress(restored.explorationV1);
+  const photoStamps = new Set();
   const state = {
     schemaVersion: 2,
     trackedTarget: typeof restored.trackedTarget === 'string' ? restored.trackedTarget : null,
@@ -75,12 +76,16 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
       { id: 'first-walk', title: '沿街走一段', detail: '沿着街道走过 100 米。', done: state.distance >= 100, progress: Math.min(100, Math.floor(state.distance)), target: 100, stamp: '步履长沙' },
     ];
   }
-  function milestones(ledger) {
+  function recordPhotoStamps(receipts) {
+    for (const receipt of receipts) photoStamps.add(receipt.id);
+  }
+  function milestones(ledger, distanceRidden=0) {
     const photos = Object.values(state.photos), progress = exploration.snapshot();
     const goal = (id,title,detail,count,target=1) => ({
       id,title,detail,done:count>=target,progress:Math.min(target,count),target,
     });
     return [...goals(),
+      goal('first-ride','首骑 1 公里','累计骑行 1000 米。',Math.floor(finiteDistance(distanceRidden)),1000),
       goal('district-footprints','三个区县留下足迹','在三个不同区县步行或留下到访记录。',ledger.rows.filter(row=>row.walked).length,3),
       goal('landmark-stamps','三枚指定地标朱印',LANDMARK_STAMPS.map(stamp=>stamp.name).join('、'),
         LANDMARK_STAMPS.filter(stamp=>Object.hasOwn(state.discoveries,stamp.id)).length,3),
@@ -89,8 +94,8 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
       goal('themed-itinerary','完成一条主题路线','在同一次游览中到达路线的每一站。',Object.keys(progress.completed).length),
     ];
   }
-  return { discover, savedPhoto, talk, observeDistance, goals, milestones, exploration,
+  return { discover, savedPhoto, recordPhotoStamps, talk, observeDistance, goals, milestones, exploration,
     track(id) {state.trackedTarget = typeof id === 'string' ? id : null;},
-    snapshot: () => structuredClone({...state,explorationV1:exploration.snapshot()}),
+    snapshot: () => structuredClone({...state,photoStamps:[...photoStamps],explorationV1:exploration.snapshot()}),
   };
 }

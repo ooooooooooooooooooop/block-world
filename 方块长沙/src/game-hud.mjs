@@ -2,8 +2,8 @@ import {drawMapNavigation,mapProjection,visibleMapSegments} from './map-navigati
 import {ITINERARIES} from './itineraries.mjs';
 import {canvasFont} from './typography.mjs';
 import {COMPOUND_DRY_GROUND} from './scenic-compounds.mjs';
-import {bearingTo,PHOTO_LOOKOUTS,completedLookout} from './city-experience.mjs';
-import {buildStampWallEntries,resolvePoiPostcard} from './poi-visuals.mjs';
+import {bearingTo,PHOTO_LOOKOUTS} from './city-experience.mjs';
+import {buildStampWallEntries,resolvePoiPostcard,resolvePoiStamp} from './poi-visuals.mjs';
 import {guideDurationSeconds,pickDefaultGuideChapter,resolvePoiGuideChapters} from './audio-guide-v2.mjs';
 import {resolveNpcPortrait} from './city-stories.mjs';
 import {centeredMapRect,drawMetroMarkers,layoutMetroMarkers} from './metro-map-layer.mjs';
@@ -73,15 +73,14 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const timeMode=state.time||'day';
     if(timeMode!==lastTime){lastTime=timeMode;selectedChapters.clear();}
     const guideState=getGuideState();
-    const next=JSON.stringify([nearby.map(g=>[g.id,g.done,Math.round(g.distance/10),g.label]),data.trackedTarget,tracked?.id??null,Object.keys(data.photos),Object.keys(data.discoveries),Object.keys(data.encounters),Math.floor(data.distance/10),timeMode,guideState?.id,guideState?.status,[...selectedChapters.entries()]]);
+    const next=JSON.stringify([nearby.map(g=>[g.id,g.done,Math.round(g.distance/10),g.label]),data.trackedTarget,tracked?.id??null,Object.keys(data.photos),data.photoStamps,Object.keys(data.discoveries),Object.keys(data.encounters),Math.floor(data.distance/10),timeMode,guideState?.id,guideState?.status,[...selectedChapters.entries()]]);
     if(next!==signature){signature=next;
       $('tracked-goals').innerHTML=goals.map(g=>row(g,g.id===tracked?.id)).join('')||'<li>打开地图，选择想去的地方。</li>';
       $('task-list').innerHTML=nearby.map(g=>row(g,g.id===tracked?.id)).join('')||'<li>附近暂无已登记看点，可在游览地图中选择目的地。</li>';
       $('task-summary').textContent=tracked?`正在关注：${tracked.title} · 随时可以更换`:'挑一个想看的地方，也可以直接自由行走。';
       $('journey-stats').innerHTML=`<div><strong>${formatDistance(data.distance)}</strong><span>走过的路</span></div><div><strong>${Object.keys(data.photos).length} 张</strong><span>留下的照片</span></div><div><strong>${Object.keys(data.discoveries).length} 处</strong><span>到访地点</span></div><div><strong>${Object.keys(data.encounters).length} 位</strong><span>街角相遇</span></div>`;
-      const achieved=[...PHOTO_LOOKOUTS.filter(g=>completedLookout(g,data)),...Object.values(data.discoveries).map(p=>{const n=narrativeById?.[p.id];return {stamp:n?.stamp||(p.name+'足迹'),stampNote:n?.stampNote??''};})];
-      const stampVisited=[...Object.keys(data.discoveries),...PHOTO_LOOKOUTS.filter(g=>completedLookout(g,data)).map(g=>g.id)];
-      const stampWall=buildStampWallEntries(poiVisuals,stampVisited);
+      const achieved=Object.values(data.discoveries).map(p=>{const n=narrativeById?.[p.id];return {stamp:n?.stamp||(p.name+'足迹'),stampNote:n?.stampNote??''};});
+      const stampWall=buildStampWallEntries(poiVisuals,Object.keys(data.discoveries)).filter(stamp=>!PHOTO_LOOKOUTS.some(goal=>goal.id===stamp.id));
       if(stampWall.length){
         $('travel-stamps').className='stamp-wall';
         $('travel-stamps').innerHTML='<p class="stamp-wall-heading">星城集章陈列墙 · 走近地标，点亮朱印</p>'+stampWall.map((stamp,index)=>`<article class="stamp-wall-entry ${stamp.visited?'visited':'unvisited'} tilt-${index%3}"><span class="stamp-paper"><img src="/${escape(stamp.path)}" alt="${escape(stamp.name)}朱印" loading="lazy" decoding="async" width="128" height="128"></span><strong>${escape(stamp.name)}</strong><small>${stamp.visited?'已盖章':'待盖章'}</small></article>`).join('');
@@ -89,6 +88,10 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
         $('travel-stamps').className='';
         $('travel-stamps').innerHTML=achieved.map(g=>`<span class="travel-stamp"${g.stampNote?` title="${escape(g.stampNote)}"`:''}>${escape(g.stamp)}${g.stampNote?`<small class="stamp-note">${escape(g.stampNote)}</small>`:''}</span>`).join('')||'<p class="empty-note">喜欢的地方与照片，会成为这趟旅程的记录。</p>';
       }
+      $('travel-stamps').innerHTML+=`<section class="photo-stamp-wall" aria-label="留影朱印"><h4 class="stamp-wall-heading">留影朱印</h4>${PHOTO_LOOKOUTS.map(goal=>{
+        const stamped=data.photoStamps?.includes(goal.id),visual=resolvePoiStamp(poiVisuals,goal.id);
+        return `<article class="stamp-wall-entry ${stamped?'visited':'unvisited'}" data-photo-stamp-id="${escape(goal.id)}"><span class="stamp-paper">${visual?`<img src="/${escape(visual.path)}" alt="" loading="lazy" decoding="async" width="128" height="128">`:`<span class="photo-stamp-seal">${escape(goal.stamp)}</span>`}</span><strong>${escape(goal.short)}</strong><small>${stamped?'已盖章':'待盖章'}</small></article>`;
+      }).join('')}</section>`;
       $('encounter-list').innerHTML=Object.values(data.encounters).map(e=>{
         const portrait=e.portraitPath?{path:e.portraitPath,name:e.name}:resolveNpcPortrait(pack6Art,e.roleKey||e.role||e.name,e.npcSeed??e.id);
         return `<article class="field-card encounter-card">${portrait?`<div class="npc-portrait-frame"><img src="/${escape(portrait.path)}" alt="${escape(portrait.name||e.name)}立绘" width="58" height="58" loading="lazy" decoding="async"></div>`:''}<div class="encounter-body"><small>${escape(e.place)}</small><h3>${escape(e.name)}</h3><p>${escape(e.message)}</p>${e.greetingAudioPath?`<button type="button" class="secondary encounter-voice-button" data-voice-path="${escape(e.greetingAudioPath)}">重听市民语音</button>`:''}</div></article>`;

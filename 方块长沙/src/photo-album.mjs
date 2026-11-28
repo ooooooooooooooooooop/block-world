@@ -1,21 +1,98 @@
 import {normalizePhotoFilter} from './photo-filters.mjs';
+import {PHOTO_LOOKOUTS} from './city-experience.mjs';
+import {subjectIdentity} from './place-bindings.mjs';
+
+const STAMPS='photoStamps';
+
+function stampReceipts(photo) {
+  if (!(photo?.blob instanceof Blob) || !photo.blob.size || !Array.isArray(photo.visibleSubjects)) return [];
+  const visible=new Set();
+  for (const subject of photo.visibleSubjects) {
+    if (!subject?.name || !Number.isFinite(subject.visibleSamples) || subject.visibleSamples<=0) continue;
+    try {visible.add(subjectIdentity(subject));} catch {continue;}
+  }
+  return PHOTO_LOOKOUTS.filter(goal=>goal.objectIds.every((id,index)=>
+    visible.has(id)||(goal.subjects?.[index]&&visible.has(goal.subjects[index]))))
+    .map(goal=>({id:goal.id,photoId:photo.id}));
+}
+
+function addMissingStamps(store,photo,abort,added) {
+  for (const receipt of stampReceipts(photo)) {
+    const existing=store.get(receipt.id);
+    existing.onsuccess=()=>{
+      if (existing.result) return;
+      try {
+        store.add(receipt);
+        added?.push(receipt);
+      } catch(error) {abort(error);}
+    };
+  }
+}
+
+export function openPhotoAlbum(indexedDB=globalThis.indexedDB) {
+  return new Promise((resolve,reject)=>{
+    const request=indexedDB.open('block-changsha-album',2);
+    let blocked=false;
+    request.onblocked=()=>{
+      blocked=true;
+      reject(new Error('请关闭其他仍在使用旧相册的游戏标签页后重试。'));
+    };
+    request.onupgradeneeded=event=>{
+      const db=request.result;
+      if (!event.oldVersion) db.createObjectStore('photos',{keyPath:'id'});
+      const stamps=db.createObjectStore(STAMPS,{keyPath:'id'});
+      if (!event.oldVersion) return;
+      const tx=request.transaction;
+      const scan=tx.objectStore('photos').openCursor();
+      scan.onsuccess=()=>{
+        const cursor=scan.result;
+        if (!cursor) return;
+        try {
+          addMissingStamps(stamps,cursor.value,()=>tx.abort());
+          cursor.continue();
+        } catch {tx.abort();}
+      };
+    };
+    request.onsuccess=()=>{
+      const db=request.result;
+      if (blocked){db.close();return;}
+      db.onversionchange=()=>db.close();
+      resolve(db);
+    };
+    request.onerror=()=>reject(request.error);
+  });
+}
+
+export function readPhotoStamps(db) {
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction(STAMPS,'readonly');
+    const request=tx.objectStore(STAMPS).getAll();
+    tx.oncomplete=()=>resolve(request.result);
+    tx.onabort=()=>reject(tx.error||new Error('存储事务未完成'));
+  });
+}
 
 // Identity, capacity and insertion share one transaction, including other tabs.
 // A saved original is immutable; retrying the same id never replaces its image.
 export function storeAlbumPhoto(db, photo, {limit=100}={}) {
   return new Promise((resolve,reject)=>{
-    const tx=db.transaction('photos','readwrite'),store=tx.objectStore('photos');
-    let inserted=false,failure;
+    const tx=db.transaction(['photos',STAMPS],'readwrite'),store=tx.objectStore('photos');
+    const stamps=[];
+    let inserted=false,failure,saved=photo;
     const abort=error=>{failure=error;tx.abort();};
-    tx.oncomplete=()=>resolve({inserted});
+    tx.oncomplete=()=>resolve({inserted,photo:saved,stamps});
     tx.onabort=()=>reject(failure||tx.error||new Error('存储事务未完成'));
     const existing=store.get(photo.id);
     existing.onsuccess=()=>{
-      if(existing.result)return;
+      if(existing.result){saved=existing.result;return;}
       const count=store.count();
       count.onsuccess=()=>{
         if(count.result>=limit){abort(new Error(`相册已满${limit}张，请下载照片后清理。`));return;}
-        try{store.add(photo);inserted=true;}catch(error){abort(error);}
+        try{
+          store.add(photo);
+          addMissingStamps(tx.objectStore(STAMPS),photo,abort,stamps);
+          inserted=true;
+        }catch(error){abort(error);}
       };
     };
   });

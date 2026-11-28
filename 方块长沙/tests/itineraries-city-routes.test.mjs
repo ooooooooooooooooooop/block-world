@@ -66,18 +66,22 @@ test('real city photo subjects require an unobstructed frame and a saved photo f
   t.after(world.dispose);
   const journey=createJourney();
   const album=new Map();
+  const stamps=new Map();
   const db={transaction(name,mode){
-    assert.deepEqual([name,mode],['photos','readwrite']);
+    assert.deepEqual([name,mode],[['photos','photoStamps'],'readwrite']);
     const request=result=>{
       const pending={result};
       queueMicrotask(()=>pending.onsuccess());
       return pending;
     };
-    const tx={objectStore:()=>({
-      get:id=>request(album.get(id)),
-      count:()=>request(album.size),
-      add:photo=>album.set(photo.id,photo),
-    })};
+    const tx={objectStore:name=>{
+      const records=name==='photos'?album:stamps;
+      return {
+        get:id=>request(records.get(id)),
+        count:()=>request(records.size),
+        add:record=>records.set(record.id,record),
+      };
+    }};
     setImmediate(()=>tx.oncomplete());
     return tx;
   }};
@@ -134,13 +138,18 @@ test('real city photo subjects require an unobstructed frame and a saved photo f
     const blob=await world.capture({width:320,height:180});
     const saved={id:goal.id,blob,...world.getLastCapture(blob)};
     assert.equal(identify(saved.visibleSubjects),true,goal.title);
-    assert.deepEqual(await storeAlbumPhoto(db,saved),{inserted:true});
+    const result=await storeAlbumPhoto(db,saved);
+    assert.equal(result.inserted,true);
+    assert.equal(result.photo,saved);
+    assert.ok(stamps.has(goal.id));
+    journey.recordPhotoStamps(result.stamps);
     assert.equal(journey.savedPhoto(saved),true);
     assert.equal(completedLookout(goal,journey.snapshot()),true,goal.title);
-    assert.deepEqual(await storeAlbumPhoto(db,saved),{inserted:false});
+    assert.deepEqual(await storeAlbumPhoto(db,saved),{inserted:false,photo:saved,stamps:[]});
     assert.equal(journey.savedPhoto(saved),false);
   }
   assert.equal(album.size,5);
+  assert.deepEqual([...journey.snapshot().photoStamps].sort(),PHOTO_LOOKOUTS.map(goal=>goal.id).sort());
   assert.equal(PHOTO_LOOKOUTS.filter(goal=>completedLookout(goal,journey.snapshot())).length,5);
 });
 

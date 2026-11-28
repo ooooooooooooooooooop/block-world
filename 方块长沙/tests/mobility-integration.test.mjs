@@ -132,9 +132,15 @@ test('world mounts, brakes before a forbidden surface, dismounts and restores ol
   assert.ok(stopped.mobility.distanceRidden>60);
   assert.equal(await world.restore(original),true);
   assert.equal(world.getState().mobility.mode,'walk');
+  assert.equal(world.getState().mobility.distanceRidden,0);
+  assert.equal(await world.restore({mobility:{distanceRidden:1000}}),false);
+  assert.equal(world.getState().mobility.distanceRidden,1000);
+  assert.equal(await world.restore({...original,mobility:{distanceRidden:999}}),true);
+  assert.equal(world.getState().mobility.distanceRidden,999);
   assert.equal(await world.restore({...original,mobility:{...stopped.mobility,speed:18}}),true);
   assert.equal(world.getState().mobility.mode,'ride');
   assert.equal(world.getState().mobility.speed,0);
+  assert.equal(world.getState().mobility.distanceRidden,stopped.mobility.distanceRidden);
   assert.equal(world.requestBikeToggle().mode,'walk');
   world.update(.05,{jump:true});
   assert.equal(world.getState().y,world.getWalkingSurfaceAt(world.getState()));

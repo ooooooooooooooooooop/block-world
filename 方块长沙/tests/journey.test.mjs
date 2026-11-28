@@ -3,6 +3,16 @@ import {createPassportLedger,LANDMARK_STAMPS} from '../src/itineraries.mjs';
 import assert from 'node:assert/strict';
 import { createJourney } from '../src/journey.mjs';
 
+test('first ride uses persisted mobility meters at the exact kilometer boundary',()=>{
+  const journey=createJourney({saved:{schemaVersion:2}});
+  const milestone=mobility=>journey.milestones({rows:[]},mobility?.distanceRidden).find(goal=>goal.id==='first-ride');
+  assert.deepEqual([milestone().progress,milestone().done],[0,false]);
+  assert.deepEqual([milestone({distanceRidden:999}).progress,milestone({distanceRidden:999.99}).done],[999,false]);
+  const {mobility}=JSON.parse(JSON.stringify({mobility:{distanceRidden:1000}}));
+  assert.deepEqual([milestone(mobility).progress,milestone(mobility).done],[1000,true]);
+  assert.equal(milestone(mobility).target,1000);
+});
+
 test('saved photo records real subjects, never the nearby caption; duplicate event is idempotent', () => {
   const journey = createJourney();
   const photo = { id: 'p1', place: '五一广场', createdAt: '2026-10-16T00:00:00+08:00', visibleSubjects: [{ osmId: 'a', name: '平和堂', visibleSamples: 2 }, { osmId: 'b', name: '被挡住的楼', visibleSamples: 0 }] };

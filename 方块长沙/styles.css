@@ -135,6 +135,9 @@ body.photo-mode #guide-player{display:none}
 .poi-stamp-badge.unvisited img{filter:grayscale(1);opacity:.32}
 #travel-stamps.stamp-wall{display:grid;grid-template-columns:repeat(auto-fill,minmax(106px,1fr));gap:11px}
 #travel-stamps .stamp-wall-heading{grid-column:1/-1;margin:0 0 2px;color:#bfcbd3;font-size:12px}
+.photo-stamp-wall{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(96px,1fr));gap:8px;margin-top:8px}
+.photo-stamp-seal{margin:auto;padding:4px;color:#8f3026;border:2px solid currentColor;font-size:13px;font-weight:700;line-height:1.2}
+.stamp-wall-entry.unvisited .photo-stamp-seal{color:#6f685d;opacity:.55}
 .stamp-wall-entry{display:flex;flex-direction:column;align-items:center;min-width:0;padding:12px 7px 9px;text-align:center;background:#1b2a32;border:1px solid #536373}
 .stamp-wall-entry .stamp-paper{width:76px;height:76px;padding:4px;border-radius:8px}
 .stamp-wall-entry strong{width:100%;margin-top:8px;color:#e8dfcb;font-size:11px;line-height:1.45;overflow-wrap:anywhere}
