@@ -65,6 +65,6 @@ test('scan the 515 frozen manifest chunks using the runtime road band classifier
   }
   t.diagnostic(JSON.stringify(stats));
   // R181 splits each of two ride-denied primary_link ramps into ground and elevated windows.
-  assert.equal(Object.values(stats).reduce((sum,n)=>sum+n),22589);
-  assert.deepEqual(stats,{explicit:378,default:20010,denied:2201});
+  assert.equal(Object.values(stats).reduce((sum,n)=>sum+n),22590);
+  assert.deepEqual(stats,{explicit:378,default:20011,denied:2201});
 });

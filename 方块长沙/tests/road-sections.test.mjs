@@ -1,11 +1,69 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {prepareRoadSection,roadCrossSection,roadBandGeometry,roadSectionSurfaceAt,roadBandSides,roadPedestrianLayout,roadStation} from '../src/road-sections.mjs';
+import {prepareRoadSection,roadCrossSection,roadBandGeometry,roadSectionSurfaceAt,roadBandSides,roadPedestrianLayout,roadStation,roadJointPatches} from '../src/road-sections.mjs';
 import {conformGroundGeometry} from '../src/city-surfaces.mjs';
 import {sampleTerrain,nearestRoadSurface,hitsUnbridgedWater} from '../src/world.mjs';
 
 const source={id:'fixture',kind:'primary',width:8,widthSource:'tag',surface:'asphalt',points:[{x:8,y:10,z:32},{x:64,y:12,z:32},{x:96,y:14,z:64}]};
+
+function carriagewayJoint(first={},second={},ground=()=>10){
+ const entry={originX:0,originZ:0};
+ const a=prepareRoadSection({id:'a',kind:'residential',walkable:true,width:4,layer:'1',bridge:true,
+  points:[{x:-8,y:10,z:0},{x:0,y:10,z:0}],nativeNodeIds:[1,2],stations:[0,8],sourceLength:8,...first},entry);
+ const b=prepareRoadSection({id:'b',kind:'residential',walkable:true,width:4,layer:'1',bridge:true,
+  points:[{x:0,y:10,z:0},{x:0,y:10,z:8}],nativeNodeIds:[2,3],stations:[0,8],sourceLength:8,...second},entry);
+ const patches=roadJointPatches([a,b],entry,ground);
+ for(const patch of patches)patch.geometry.dispose();
+ return {a,b,patches};
+}
+
+test('native same-layer bridge ends fill the wedge without covering incident ribbons',()=>{
+ const {a,b,patches}=carriagewayJoint();
+ assert.equal(patches.length,1);
+ const [patch]=patches;
+ assert.equal(patch.nativeNodeId,2);
+ assert.deepEqual(patch.roads,['a','b']);
+ const p=patch.geometry.attributes.position;
+ for(let i=0;i<p.count;i+=3){
+  const x=(p.getX(i)+p.getX(i+1)+p.getX(i+2))/3;
+  const z=(p.getZ(i)+p.getZ(i+1)+p.getZ(i+2))/3;
+  assert.ok(x>0&&z<0);
+  assert.equal(roadSectionSurfaceAt(a,x,z,10)?.joint,true);
+  assert.equal(roadSectionSurfaceAt(b,x,z,10)?.joint,true);
+ }
+});
+
+test('level bridge-to-approach join retains both source ride bands',()=>{
+ const approach={bridge:false,layer:'0',groundConforming:true};
+ const {a,b,patches}=carriagewayJoint({sourceTags:{oneway:'yes'}},
+  {...approach,sourceTags:{bicycle:'no',oneway:'-1'}},()=>10.01);
+ assert.equal(patches.length,1);
+ const [{rideBands}]=patches;
+ assert.deepEqual(rideBands,[a,b].map(road=>({...road.crossSection.bands[0].rideBand,road})));
+ assert.equal(rideBands[0].allowed,true);
+ assert.equal(rideBands[0].direction,1);
+ assert.equal(rideBands.every(band=>band.allowed),false);
+ const permitted=carriagewayJoint({sourceTags:{oneway:'yes'}},
+  {...approach,kind:'track',sourceTags:{oneway:'-1'}}).patches[0].rideBands;
+ assert.ok(permitted.every(band=>band.allowed));
+ assert.deepEqual(permitted.map(band=>band.direction),[1,-1]);
+ assert.ok(permitted[1].speedLimit<permitted[0].speedLimit);
+ assert.ok(permitted[1].sprintLimit<permitted[0].sprintLimit);
+ assert.equal(carriagewayJoint({},approach,()=>10.016).patches.length,0);
+});
+
+test('native carriageway joins exclude tunnels, clipped ends and stacked roads',()=>{
+ for(const road of [
+  {tunnel:true},
+  {nativeNodeIds:[null,3]},
+  {nativeNodeIds:['',3]},
+  {stations:[1,9],sourceLength:9},
+  {layer:'2'},
+  {bridge:true,layer:'0'},
+  {walkable:false},
+ ]) assert.equal(carriagewayJoint({},road).patches.length,0,JSON.stringify(road));
+});
 test('sidewalk side semantics and separate/no are respected without inferring missing sidewalks',()=>{
  for(const tags of [{},{sidewalk:'no'},{sidewalk:'separate'},{'sidewalk:both':'separate'}])assert.equal(roadCrossSection({...source,sourceTags:tags}).bands.length,1);
  const section=roadCrossSection({...source,sourceTags:{sidewalk:'both','sidewalk:left':'no','sidewalk:right:width':'3 m','sidewalk:right:surface':'paving_stones'}});

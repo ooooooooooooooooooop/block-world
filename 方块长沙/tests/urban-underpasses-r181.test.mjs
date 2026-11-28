@@ -6,7 +6,7 @@ import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSyn
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {groundRampConformance, urbanR181Recovered} from './helpers/greenway-underpass.mjs';
+import {groundRampConformance, urbanR181Recovered, urbanR182Recovered} from './helpers/greenway-underpass.mjs';
 
 const root = new URL('../', import.meta.url);
 const bytes = name => readFileSync(new URL(name, root));
@@ -20,7 +20,7 @@ const {constraints, coupledComponents} = read('data/bridge-elevations.json');
 const component = coupledComponents.find(row => row.id === 'G36');
 
 test('R181 recovers exactly its 18 targets and preserves every R180 pass', () => {
-  const passed = constraints.flatMap((row, index) => row.passed ? [index] : []);
+  const passed = constraints.flatMap((row, index) => row.passed && !urbanR182Recovered.has(index) ? [index] : []);
   const preserved = passed.filter(index => !urbanR181Recovered.has(index));
   assert.equal(constraints.length, 18679);
   assert.equal(passed.length, 16269);
@@ -46,11 +46,14 @@ test('R181 changes only the -7_-7 release chunk against the frozen R180 hashes',
   assert.equal(sha(bytes(fixture)), baselineHash);
   assert.notEqual(sha(bytes(chunks[tile])), baselineHash);
   const unaffected = Object.keys(chunks).sort().filter(key => key !== tile)
-    .map(key => `${key}:${sha(bytes(chunks[key]))}\n`).join('');
+    .map(key => {
+      const file = key === '-2_-5' ? 'tests/fixtures/r182-r181-chunk.json' : chunks[key];
+      return `${key}:${sha(bytes(file))}\n`;
+    }).join('');
   assert.equal(sha(unaffected), '60499b5e1bea24f159930e03580729a80818180bc32addefd42611160c0ba473');
 });
 
-test('R181 clears 44 of 132 blocked sweeps and all four support gaps', t => {
+test('R181 clears 44 of 132 blocked sweeps and the remaining support gap', t => {
   const baseline = mkdtempSync(join(tmpdir(), 'r181-sweep-'));
   t.after(() => rmSync(baseline, {recursive: true, force: true}));
   mkdirSync(join(baseline, 'chunks'));
@@ -71,7 +74,7 @@ test('R181 clears 44 of 132 blocked sweeps and all four support gaps', t => {
   assert.equal(result.staged.reduce((sum, row) => sum + row.total, 0), 132);
   assert.equal(result.baselineBlocks, 44);
   assert.equal(result.stagedBlocks, 0);
-  assert.equal(result.baselineSupportGaps.length, 4);
+  assert.equal(result.baselineSupportGaps.length, 1);
   assert.deepEqual(result.supportGaps, []);
   const {vertices, maxDeviation} = result.terrainConformance[tile];
   assert.equal(vertices, 41);

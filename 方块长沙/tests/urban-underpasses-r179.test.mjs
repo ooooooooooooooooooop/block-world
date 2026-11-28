@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {ACTOR_BODY} from '../src/actor-motion.mjs';
 import {roadJointPatches} from '../src/road-sections.mjs';
 import {sampleTerrain} from '../src/world.mjs';
-import {greenwayUnderpassFixture, sweepUrbanUnderpasses, urbanR179Recovered, urbanR180Recovered, urbanR181Recovered} from './helpers/greenway-underpass.mjs';
+import {greenwayUnderpassFixture, sweepUrbanUnderpasses, urbanR179Recovered, recoveredAfterR178} from './helpers/greenway-underpass.mjs';
 
 const read = path => JSON.parse(readFileSync(new URL(path, import.meta.url)));
 const sha = value => createHash('sha256').update(value).digest('hex');
@@ -25,7 +25,7 @@ test('R179 preserves the catalogue geometry and every R177/R178 pass', () => {
   for (const [i, row] of constraints.entries()) {
     fields.forEach((field, j) => identity.writeDoubleLE(row[field], (i * fields.length + j) * 8));
     if (recovered.has(i)) assert.ok(row.passed && row.adoptedDeckY >= row.requiredDeckY - 1e-6, `sample ${i}`);
-    else if (row.passed && !urbanR180Recovered.has(i) && !urbanR181Recovered.has(i)) preserved.push(i);
+    else if (row.passed && !recoveredAfterR178(i)) preserved.push(i);
   }
   assert.equal(constraints.length, 18679);
   assert.equal(preserved.length, 16233);

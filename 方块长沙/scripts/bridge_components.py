@@ -151,23 +151,30 @@ def solve_component(roads, profiles, nodes, samples, assemblies, request, option
         row({index[k, s]: -1}, y-control['minimumY'], 'height-control', way=k, station=s)
     added_grade = min(.12, options['maximumAddedGrade'])
     finished_grade = options.get('maximumFinishedGrade', added_grade)
+    # A fitted ground ramp also follows the shipped terrain between solver knots.
+    # A component can reserve grade for that terrain and centimetre export rounding.
+    ground_grade = request.get('groundFinishedGrade', finished_grade)
+    if not 0 < ground_grade <= finished_grade:
+        return failure('invalid-ground-grade')
     kinks = []
     for k, ss in stations.items():
+        tags = roads[k]['tags']
+        grade = ground_grade if not roads[k]['bridge'] and tags.get('tunnel') in {None, '', 'no'} else finished_grade
         previous = None
         for a, b in zip(ss, ss[1:]):
             prior = height((k, b))-height((k, a))
             span = b-a
-            cap = max(finished_grade*span, abs(prior))
+            cap = max(grade*span, abs(prior))
             cap = min(cap, prior+added_grade*span)
-            floor = max(-max(finished_grade*span, abs(prior)), prior-added_grade*span)
+            floor = max(-max(grade*span, abs(prior)), prior-added_grade*span)
             absolute_difference((k, b), (k, a), floor, cap, 'slope-segment',
                                 way=k, stations=[a, b], minimumRise=floor, maximumRise=cap)
             slope = {index[k, a]: -1/span, index[k, b]: 1/span}
             if previous:
-                terms, grade = previous
+                terms, previous_grade = previous
                 kink = Counter(slope)
                 kink.subtract(terms)
-                kinks.append((dict(kink), prior/span-grade))
+                kinks.append((dict(kink), prior/span-previous_grade))
             previous = slope, prior/span
     sample_ids = list(sample_keys(samples))
     target_rows = {}

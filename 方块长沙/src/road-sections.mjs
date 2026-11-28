@@ -172,8 +172,50 @@ export function roadBridgeSection(road,band){
 // node is connected. Close only that endpoint's convex section envelope; the
 // exact visible patch also supplies support. Mid-segment crossings stay apart.
 const endpointSurfaces=new WeakMap();
+const legacyRoadLayer=road=>Number(road.layer)||(road.bridge?1:road.tunnel?-1:0);
+const carriagewayLayer=road=>road.layer==null||road.layer===''?legacyRoadLayer(road):Number(road.layer);
+
+function nativeCarriagewayEnd(road,index){
+  const id=road.nativeNodeIds?.[index];
+  if(id==null||id===''||road.tunnel)return false;
+  const first=index===0,last=index===road.points.length-1;
+  if(!road.stations)return first||last;
+  return (first&&Math.abs(road.stations[index])<=.001)||
+    (last&&Math.abs(road.stations[index]-road.sourceLength)<=.001);
+}
+
+function carriagewayJoin(a,b){
+  if((!a.road.bridge&&!b.road.bridge)||!(Math.abs(a.y-b.y)<=.015))return false;
+  const la=carriagewayLayer(a.road),lb=carriagewayLayer(b.road);
+  if(la===lb)return true;
+  const [bridge,approach]=la===1?[a,b]:[b,a];
+  return carriagewayLayer(bridge.road)===1&&bridge.road.bridge&&
+    carriagewayLayer(approach.road)===0&&!approach.road.bridge;
+}
+
+// Keep the existing ribbon triangles authoritative on either side of the wedge.
+function cutCarriagewayJoint(positions,indices,records,entry){
+  const openings=[];
+  for(const {road,index} of records){
+    const start=index===0?0:index-1;
+    for(const band of road.crossSection.bands){
+      const [a,b,c,d]=bandVertices(road,band,entry).slice(start,start+2).flat();
+      for(const vertices of [[a,b,c],[b,d,c]]){
+        const [p,q,r]=vertices;
+        if(Math.abs((q.x-p.x)*(r.z-p.z)-(q.z-p.z)*(r.x-p.x))<=1e-8)continue;
+        openings.push({id:String(openings.length),layers:['joint'],polygon:vertices.map(p=>[p.x,p.z])});
+      }
+    }
+  }
+  return createSurfaceOpenings(openings).cut(positions,indices,{...entry,layer:'joint'});
+}
+
 export function roadJointPatches(roads,entry,sampleGround){
-  const nodes=new Map(),patches=[];
+  const nodes=new Map(),carriageways=new Map(),patches=[];
+  const append=(map,key,record)=>{
+    if(!map.has(key))map.set(key,[]);
+    map.get(key).push(record);
+  };
   // A fitted at-grade approach can leave terrain at its real abutment. Its
   // carriageway needs the same finite-width native joint as a footbridge;
   // proximity alone must never make a vehicle-road crossing into a landing.
@@ -182,12 +224,12 @@ export function roadJointPatches(roads,entry,sampleGround){
   for(const road of roads)endpointSurfaces.set(road,[]);
   for(const road of roads){
    const pedestrian=walking.test(road.kind??'');
-   if(road.walkable===false||!pedestrian&&!road.nativeNodeIds?.some(id=>approachNodes.has(id)))continue;
+   if(road.walkable===false||!pedestrian&&!road.nativeNodeIds)continue;
    const band=road.crossSection?.bands.find(b=>b.role===(pedestrian?'walkway':'carriageway'));if(!band)continue;
   const rows=bandVertices(road,band,entry);
   const identities=road.nativeNodeIds;
   if(identities&&identities.length!==road.points.length)throw new RangeError('Road native identities differ from ribbon points: '+road.id);
-   const joints=identities?identities.flatMap((id,i)=>id==null||!pedestrian&&!approachNodes.has(id)?[]:[i]):[0,road.points.length-1];
+   const joints=identities?identities.flatMap((id,i)=>id==null||!pedestrian&&!approachNodes.has(id)&&!nativeCarriagewayEnd(road,i)?[]:[i]):[0,road.points.length-1];
   for(const i of joints){
    const p=road.points[i],nativeNodeId=identities?.[i]??null,key=nativeNodeId==null?'legacy:'+p.x.toFixed(2)+','+p.z.toFixed(2):'native:'+nativeNodeId,edge=rows[i].map(q=>({...q,y:road.groundConforming?sampleGround(entry,q.x,q.z)+band.y:q.y})),y=road.groundConforming?sampleGround(entry,p.x,p.z)+band.y:p.y+band.y,collar=[...edge];
    // A join has body width, not just a centre point or a zero-area butt line.
@@ -195,12 +237,18 @@ export function roadJointPatches(roads,entry,sampleGround){
    // the patch never connects unrelated nearby roads or distant crossings.
    for(const j of[i-1,i+1])if(rows[j]){const q=road.points[j],span=Math.hypot(q.x-p.x,q.z-p.z);if(span<1e-7)continue;const t=Math.min(1,(ACTOR_BODY.radius+ACTOR_BODY.gap)/span);for(let k=0;k<2;k++){const a=rows[i][k],b=rows[j][k],x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t;collar.push({x,z,y:road.groundConforming?sampleGround(entry,x,z)+band.y:a.y+(b.y-a.y)*t});}}
    const arm=(direction,distance)=>{let k=i,left=distance,travelled=0;while(road.points[k+direction]){const next=k+direction,a=road.points[k],b=road.points[next],length=Math.hypot(b.x-a.x,b.z-a.z);if(length<1e-7){k=next;continue;}const t=Math.min(1,left/length),result=rows[k].map((a,j)=>{const b=rows[next][j],x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t;return{x,z,y:road.groundConforming?sampleGround(entry,x,z)+band.y:a.y+(b.y-a.y)*t};});travelled+=Math.min(left,length);if(left<=length)return{edge:result,distance:travelled};left-=length;k=next;}return{edge:rows[k].map(q=>({...q,y:road.groundConforming?sampleGround(entry,q.x,q.z)+band.y:q.y})),distance:travelled};};
-   if(!nodes.has(key))nodes.set(key,[]);nodes.get(key).push({road,band,p,edge,collar,y,nativeNodeId,arm,index:i,nextJoint(direction){let distance=0,k=i;while(road.points[k+direction]){const next=k+direction,a=road.points[k],b=road.points[next];distance+=Math.hypot(b.x-a.x,b.z-a.z);k=next;const id=identities?.[k];if(id!=null&&(nodes.get('native:'+id)??[]).some(record=>record.road.id!==road.id))return distance;}return Infinity;}});
+   const legacy=pedestrian||approachNodes.has(nativeNodeId);
+   const record={road,band,p,edge,collar,y,nativeNodeId,arm,index:i,legacy,nextJoint(direction){let distance=0,k=i;while(road.points[k+direction]){const next=k+direction,a=road.points[k],b=road.points[next];distance+=Math.hypot(b.x-a.x,b.z-a.z);k=next;const id=identities?.[k];if(id!=null&&(nodes.get('native:'+id)??[]).some(record=>record.road.id!==road.id))return distance;}return Infinity;}};
+   if(legacy)append(nodes,key,record);
+   if(!pedestrian&&nativeCarriagewayEnd(road,i))append(carriageways,key,record);
   }
  }
  const cross=(a,b,c)=>(b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x);
- for(const records of nodes.values())for(let i=0;i<records.length;i++)for(let j=i+1;j<records.length;j++){
-  const a=records[i],b=records[j],nativeJoin=a.nativeNodeId!=null&&a.nativeNodeId===b.nativeNodeId,layer=r=>Number(r.layer)||(r.bridge?1:r.tunnel?-1:0),la=layer(a.road),lb=layer(b.road),landing=!a.road.tunnel&&!b.road.tunnel&&Boolean(a.road.bridge)!==Boolean(b.road.bridge)&&Math.min(la,lb)===0&&Math.max(la,lb)===1;if(!nativeJoin&&la!==lb&&!landing)continue;if(a.road.id===b.road.id||Math.hypot(a.p.x-b.p.x,a.p.z-b.p.z)>.015||Math.abs(a.y-b.y)>.72)continue;
+ for(const [groups,newCarriageway] of [[nodes,false],[carriageways,true]])
+ for(const records of groups.values())for(let i=0;i<records.length;i++)for(let j=i+1;j<records.length;j++){
+  const a=records[i],b=records[j],nativeJoin=a.nativeNodeId!=null&&a.nativeNodeId===b.nativeNodeId;
+  if(newCarriageway&&(!nativeJoin||a.legacy&&b.legacy||!carriagewayJoin(a,b)))continue;
+  const la=legacyRoadLayer(a.road),lb=legacyRoadLayer(b.road),landing=!a.road.tunnel&&!b.road.tunnel&&Boolean(a.road.bridge)!==Boolean(b.road.bridge)&&Math.min(la,lb)===0&&Math.max(la,lb)===1;if(!nativeJoin&&la!==lb&&!landing)continue;if(a.road.id===b.road.id||Math.hypot(a.p.x-b.p.x,a.p.z-b.p.z)>.015||Math.abs(a.y-b.y)>.72)continue;
   const platform=nativeJoin&&(Boolean(a.road.tunnel)!==Boolean(b.road.tunnel)||a.road.kind==='steps'||b.road.kind==='steps'),level=Math.max(a.y,b.y),reach=Math.max(Math.abs(a.band.min),Math.abs(a.band.max),Math.abs(b.band.min),Math.abs(b.band.max))+ACTOR_BODY.radius+ACTOR_BODY.gap,arms=[];
   // A junction platform belongs to the continuous main deck, which may slope.
   // Flattening it to the node height can bury the platform under a parallel
@@ -220,7 +268,13 @@ export function roadJointPatches(roads,entry,sampleGround){
   const area=Math.abs(hull.reduce((n,p,i)=>{const q=hull[(i+1)%hull.length];return n+(p.x-a.p.x)*(q.z-a.p.z)-(q.x-a.p.x)*(p.z-a.p.z);},0))/2;if(area<1e-7)continue;
   const positions=hull.flatMap(p=>[p.x-entry.originX,p.y,p.z-entry.originZ]),indices=[];for(let k=1;k<hull.length-1;k++)indices.push(0,k+1,k);
   const add=(positions,indices,part,footprint)=>{const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setIndex(indices);geometry.computeVertexNormals();const triangles=[];for(let k=0;k<indices.length;k+=3)triangles.push(indices.slice(k,k+3).map(i=>({x:Math.fround(positions[i*3])+entry.originX,y:Math.fround(positions[i*3+1]),z:Math.fround(positions[i*3+2])+entry.originZ})));for(const item of[a,b])endpointSurfaces.get(item.road).push({triangles,bridge:a.road.bridge||b.road.bridge});patches.push({geometry,profile:a.band.profile,roads:[a.road.id,b.road.id],rideBands:[a,b].map(item=>({...item.band.rideBand,road:item.road})),point:{x:a.p.x,z:a.p.z},nativeNodeId:a.nativeNodeId,area,landing:platform,part,footprint});};
-  add(positions,indices,'core',hull.map(p=>[p.x,p.z]));
+  if(newCarriageway){
+    const cut=cutCarriagewayJoint(positions,indices,[a,b],entry);
+    if(cut.indices.length){
+      add(cut.positions,cut.indices,'core',hull.map(p=>[p.x,p.z]));
+      patches.at(-1).carriageway=true;
+    }
+  }else add(positions,indices,'core',hull.map(p=>[p.x,p.z]));
   for(const rows of arms){const positions=rows.flatMap(row=>row.flatMap(p=>[p.x-entry.originX,p.y,p.z-entry.originZ])),indices=[];for(let j=1;j<rows.length;j++){const i=(j-1)*2,k=j*2;const pa=new THREE.Vector3(...positions.slice(i*3,i*3+3)),pb=new THREE.Vector3(...positions.slice((i+1)*3,(i+1)*3+3)),pc=new THREE.Vector3(...positions.slice(k*3,k*3+3));if(pb.sub(pa).cross(pc.sub(pa)).y>0)indices.push(i,i+1,k,i+1,k+1,k);else indices.push(i,k,i+1,i+1,k,k+1);}add(positions,indices,'approach',[...rows.map(r=>r[0]),...rows.map(r=>r[1]).reverse()].map(p=>[p.x,p.z]));}
  }
  return patches;
