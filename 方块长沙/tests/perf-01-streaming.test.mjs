@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {createChunkBuildQueue} from '../src/world.mjs';
+import {readFileSync} from 'node:fs';
+import * as THREE from 'three';
+import {createChunkBuildQueue,disposeTree,sampleTerrain} from '../src/world.mjs';
+import {createEnvironmentKit,environmentColliders,resolveEnvironmentObject} from '../src/environment-objects.mjs';
+import {coverTrees,readGroundCover} from '../src/ground-cover.mjs';
+import {partitionRenderItems} from '../src/render-batches.mjs';
 
 test('streaming commits one build per pump in priority and lexical order',async()=>{
  const keys=['e','d','c','b','a','f','g','h','i'],built=[];
@@ -57,4 +62,57 @@ test('streaming cancels stale payloads and fetch tokens, retries failure and set
  assert.equal(await disposing,null);
  assert.equal(fetches[3].signal.aborted,true);
  assert.equal(await queue.request('b',true),null);
+});
+
+test('riverside canopy batches retain every collider and release chunk-owned buffers on unload', t=>{
+ const worldRoot=new THREE.Group(),materials=new Map(),releasedMaterials=new Set();
+ const kit=createEnvironmentKit({materialFor:role=>{
+  const material=new THREE.MeshBasicMaterial();
+  material.addEventListener('dispose',()=>releasedMaterials.add(role));
+  materials.set(role,material);
+  return material;
+ }});
+ t.after(()=>{if(!kit.evidence().disposed)kit.dispose();});
+ let before=0,after=0,colliders=0;
+ for(const key of ['-5_0','-4_0','-3_0','-5_1','-4_1','-3_1','-5_2','-4_2','-3_2']){
+  const raw=JSON.parse(readFileSync(new URL(`../data/chunks/${key}.json`,import.meta.url),'utf8'));
+  const size=raw.terrain.size;
+  const entry={key,originX:raw.ix*size,originZ:raw.iz*size,terrain:raw.terrain,group:new THREE.Group()};
+  worldRoot.add(entry.group);
+  const records=coverTrees(readGroundCover(raw.groundCover,size)).map((tree,index)=>{
+   const x=entry.originX+tree.x,z=entry.originZ+tree.z;
+   return {id:`${key}/${index}`,kind:'canopy-proxy',x,z,y:sampleTerrain(entry,x,z),scale:tree.scale};
+  });
+  const {root,batches}=kit.build(entry,records);
+  const expected=records.flatMap(row=>environmentColliders(resolveEnvironmentObject(row),{baseElevation:row.y}));
+  assert.deepEqual(entry.furniture,expected,key);
+  assert.equal(entry.furniture.length,records.length,key);
+  colliders+=entry.furniture.length;
+  for(const role of ['leaf','bark']){
+   const meshes=root.children.filter(mesh=>mesh.name===`environment-${role}`);
+   const points=meshes.flatMap(mesh=>Array.from({length:mesh.count},(_,i)=>{
+    const matrix=new THREE.Matrix4();
+    mesh.getMatrixAt(i,matrix);
+    return matrix.elements.slice(12,15);
+   }));
+   assert.equal(points.length,records.length,key);
+   before+=partitionRenderItems(points,p=>p,{trianglesPerItem:12,maxTriangles:2048}).length;
+   after+=batches.filter(batch=>batch.role===role).length;
+  }
+  let geometries=0,instances=0;
+  for(const mesh of root.children){
+   mesh.geometry.addEventListener('dispose',()=>geometries++);
+   mesh.addEventListener('dispose',()=>instances++);
+  }
+  worldRoot.remove(entry.group);
+  disposeTree(entry.group);
+  assert.equal(geometries,root.children.length,key);
+  assert.equal(instances,root.children.length,key);
+  assert.equal(releasedMaterials.size,0,key);
+ }
+ assert.equal(worldRoot.children.length,0);
+ assert.ok(after<=before*.8,`${before} -> ${after}`);
+ t.diagnostic(`canopy fixture batches ${before} -> ${after}; ${colliders} identical colliders`);
+ kit.dispose();
+ assert.deepEqual(releasedMaterials,new Set(materials.keys()));
 });

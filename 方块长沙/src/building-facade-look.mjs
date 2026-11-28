@@ -1,6 +1,27 @@
 import {BUILDING_ASSETS,FACADE_ATLAS,buildingTags} from './building-assets.mjs';
 import {buildingIdentity,positiveMetres} from './building-dimensions.mjs';
 import {compileDistrictBoundaries,districtAt} from './arrival-banner.mjs';
+import {SCENIC_COMPOUNDS} from './scenic-compounds-data.mjs';
+import {regionContains} from './surface-openings.mjs';
+
+const HISTORIC_FACADE_SITES=new Map([
+  [22,['chaozong-historic-street']],
+  [23,['taiping-historic-street','jiayi-front']],
+].map(([profile,ids])=>[profile,ids.map(id=>{
+  const {sourceKeys,sourceRegion}=SCENIC_COMPOUNDS.sites.find(site=>site.id===id);
+  return {sourceKeys:new Set(sourceKeys),sourceRegion};
+})]));
+
+export function facadeProfileFitsHistoricStreet(profileIndex,building,asset){
+  const sites=HISTORIC_FACADE_SITES.get(profileIndex);
+  if(!sites)return true;
+  const sourceKey=building?.assetSource?.key??asset?.sourceKey;
+  if(sites.some(site=>site.sourceKeys.has(sourceKey)))return true;
+  // Use the same complete source footprint on either side of a chunk seam.
+  const ring=(building?.sourceFootprint??building?.facadeFootprint??building)?.polygon;
+  return Boolean(ring?.length&&sites.some(({sourceRegion})=>
+    ring.every(([x,z])=>regionContains(sourceRegion,x,z))));
+}
 
 export const FACADE_LOOK_VERSION=1;
 export const FACADE_LOOK_MAX_FLOORS=32766;
@@ -665,7 +686,10 @@ export function resolveFacadeLook(building,asset,dimensions=null,{facadeRows=FAC
   const metrics=footprintMetrics(footprint);
   const buildingKey=buildingLookKey(building,asset,footprint);
 
-  const baseProfileIndex=Number.isInteger(fallbackProfileIndex)?fallbackProfileIndex:(asset?.profile?.index??0);
+  const assetProfileIndex=asset?.profile?.index??0;
+  const requestedProfileIndex=Number.isInteger(fallbackProfileIndex)?fallbackProfileIndex:assetProfileIndex;
+  const fitsStreet=idx=>facadeProfileFitsHistoricStreet(idx,building,asset);
+  const baseProfileIndex=fitsStreet(requestedProfileIndex)?requestedProfileIndex:fitsStreet(assetProfileIndex)?assetProfileIndex:0;
   const rows=Number.isInteger(facadeRows)&&facadeRows>0?facadeRows:FACADE_ATLAS.rows;
   const totalTiles=FACADE_ATLAS.columns*rows;
   const isExternalAtlas=rows===12;
@@ -700,10 +724,10 @@ export function resolveFacadeLook(building,asset,dimensions=null,{facadeRows=FAC
     }else if((band==='low'||band==='mid')&&metrics.area>=180&&metrics.aspectRatio<=3&&grounded){
       let commercialPool=[];
       if(isExternalAtlas){
-        const commEntries=manifestInfo.byFamily.commercial??[];
-        const bandMatched=commEntries.filter(e=>e.heightBand===band||e.heightBand==='any').map(e=>e.profileIndex);
-        const pool=bandMatched.length>0?bandMatched:commEntries.map(e=>e.profileIndex);
-        commercialPool=pool.filter(idx=>isProfileValid(idx,totalTiles,facadeReferences));
+        const commEntries=(manifestInfo.byFamily.commercial??[]).filter(e=>fitsStreet(e.profileIndex));
+        const bandMatched=commEntries.filter(e=>e.heightBand===band||e.heightBand==='any');
+        const pool=bandMatched.length>0?bandMatched:commEntries;
+        commercialPool=pool.map(e=>e.profileIndex).filter(idx=>isProfileValid(idx,totalTiles,facadeReferences));
       }else{
         const idx=BUILDING_ASSETS.profiles.commercial.index;
         if(isProfileValid(idx,totalTiles,facadeReferences))commercialPool=[idx];

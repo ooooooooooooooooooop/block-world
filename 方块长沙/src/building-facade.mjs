@@ -10,7 +10,7 @@ import {createCityMaterial} from './city-materials.mjs';
 import {BUILDING_MATERIAL_VERSION,BUILDING_PALETTE_STYLES_PER_ROW,resolveBuildingMaterials,createBuildingMaterialPalette} from './building-materials.mjs';
 import {FACADE_NIGHT_CLASS,FACADE_NIGHT_OCCUPANCY,FACADE_SWATCHES,FACADE_WINDOW_SALTS,FACADE_HASH,FACADE_DETAIL,
   FACADE_SIGN_COLORS,FACADE_CROWN_BIT,FACADE_OFFICE_SEED_MASK,isOfficeFacade,encodeOfficeSeed,
-  resolveFacadeLook,packFacadeVertexMetadata,wallRunSeed} from './building-facade-look.mjs';
+  facadeProfileFitsHistoricStreet,resolveFacadeLook,packFacadeVertexMetadata,wallRunSeed} from './building-facade-look.mjs';
 
 // Common presentation rules. Window positions are authored, never survey claims.
 export const FACADE_RULES=Object.freeze({version:4,bayWidth:4,floorHeight:3.5,roofShade:.79,cornerMarginMeters:.3,minBayFraction:.55,smoothAngleDegrees:35});
@@ -707,16 +707,18 @@ vec3 citySignColor(highp uint wallSeed) {
   return material;
 }
 export function selectFacadeProfile(building,asset,facadeVariants,dimensions=null){
+  const fitsStreet=idx=>facadeProfileFitsHistoricStreet(idx,building,asset);
+  const fallback=fitsStreet(asset.profile.index)?asset.profile.index:0;
   const rawCandidates=facadeVariants&&typeof facadeVariants==='object'&&Object.hasOwn(facadeVariants,asset.family)?facadeVariants[asset.family]:null;
-  if(!Array.isArray(rawCandidates)||rawCandidates.length===0)return asset.profile.index;
+  if(!Array.isArray(rawCandidates)||rawCandidates.length===0)return fallback;
   const candidates=rawCandidates
     .map(entry=>typeof entry==='number'
       ?{profileIndex:entry,heightBand:null}
       :entry&&typeof entry==='object'&&Number.isInteger(entry.profileIndex)
         ?{profileIndex:entry.profileIndex,heightBand:typeof entry.heightBand==='string'?entry.heightBand:null}
         :null)
-    .filter(Boolean);
-  if(!candidates.length)return asset.profile.index;
+    .filter(entry=>entry&&fitsStreet(entry.profileIndex));
+  if(!candidates.length)return fallback;
   const rawHeight=dimensions?.heightMeters
     ??building?.heightMeters
     ??building?.height

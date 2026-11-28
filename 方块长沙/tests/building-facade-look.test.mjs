@@ -39,6 +39,7 @@ import {
   windowHash,
 } from '../src/building-facade-look.mjs';
 import { mergeStaticMeshes } from '../src/world.mjs';
+import { SCENIC_COMPOUNDS } from '../src/scenic-compounds-data.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ENTRY = { key: '0_0', originX: 0, originZ: 0 };
@@ -152,6 +153,56 @@ function makeBuilding(id, tags = {}, extra = {}) {
     ...extra,
   };
 }
+
+test('Yanghu cannot use either historic facade through either selection path', () => {
+  const meta = loadManifestMeta();
+  const heightEvidence = validateBuildingHeightEvidence(JSON.parse(readFileSync(
+    path.join(ROOT, 'data/building-height-evidence.json'), 'utf8')));
+  const options = { facadeRows: meta.rows, facadeVariants: meta.variantProfiles, facadeReferences: meta.references };
+  let foundReportedBuilding = false;
+  for (const key of ['-7_8', '-6_8', '-7_9', '-6_9']) {
+    const { buildings } = JSON.parse(readFileSync(path.join(ROOT, `data/chunks/${key}.json`), 'utf8'));
+    for (const building of buildings) {
+      const asset = resolveBuildingAsset(building);
+      const dimensions = resolveWuyiHeight(building, heightEvidence);
+      const base = selectFacadeProfile(building, asset, meta.variantProfiles, dimensions);
+      const look = resolveFacadeLook(building, asset, dimensions, { ...options, fallbackProfileIndex: base });
+      assert.ok(![22, 23].includes(base), asset.sourceKey);
+      assert.ok(![22, 23].includes(look.profileIndex), asset.sourceKey);
+      if (asset.sourceKey === 'way/1546058187') {
+        foundReportedBuilding = true;
+        assert.equal(look.profileIndex, 14);
+        assert.equal(resolveFacadeLook(building, asset, dimensions, {
+          facadeRows: meta.rows, fallbackProfileIndex: 22,
+        }).profileIndex, asset.profile.index);
+      }
+    }
+  }
+  assert.ok(foundReportedBuilding);
+});
+
+test('historic profiles retain their own source buildings and mapped street footprints', () => {
+  const variants = { commercial: [22, 23] };
+  for (const [id, profile] of [['chaozong-historic-street', 22], ['taiping-historic-street', 23]]) {
+    const site = SCENIC_COMPOUNDS.sites.find(site => site.id === id);
+    const claim = site.claims.historicBuildings[0];
+    const tagged = makeBuilding('heritage', { building: 'commercial' }, {
+      height: 6, polygon: claim.sourceRegion.polygon,
+      assetSource: { key: claim.sourceKey, tags: { building: 'commercial' } },
+    });
+    const insideMappedStreet = makeBuilding('street-outline', { building: 'commercial' }, {
+      height: 6, sourceFootprint: site.sourceRegion,
+    });
+    for (const building of [tagged, insideMappedStreet]) {
+      const asset = resolveBuildingAsset(building);
+      const selected = selectFacadeProfile(building, asset, variants);
+      assert.equal(selected, profile, id);
+      assert.equal(resolveFacadeLook(building, asset, null, {
+        facadeRows: 12, facadeVariants: variants, fallbackProfileIndex: selected,
+      }).profileIndex, profile, id);
+    }
+  }
+});
 
 test('1. 来源保护：显式/不可解析 colour/material、materialRoles 与屋面覆盖保持原 profile 与白天立面且不篡改源标签', () => {
   const meta = loadManifestMeta();

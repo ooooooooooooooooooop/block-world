@@ -125,8 +125,10 @@ test('shared static merge retains transformed geometry and tight independently c
 
 test('environment cells retain source objects, physical solids, metres, owners and instance bounds after rebasing',()=>{
  const kit=createEnvironmentKit({materialFor:()=>new THREE.MeshLambertMaterial()}),entry={originX:-3072,originZ:0,group:new THREE.Group(),furniture:[]};
- const rows=Array.from({length:128},(_,i)=>({id:String(i),kind:'tree',x:i%2?-3050:-2200,z:i%2?20:800,y:i%2?10:150,yaw:i/10,scale:1}));
- const result=kit.build(entry,rows),owners=[];assert.equal(result.objects.length,128);
+ // Three leaf boxes per tree keep this fixture above the vegetation budget.
+ const treeCount=384;
+ const rows=Array.from({length:treeCount},(_,i)=>({id:String(i),kind:'tree',x:i%2?-3050:-2200,z:i%2?20:800,y:i%2?10:150,yaw:i/10,scale:1}));
+ const result=kit.build(entry,rows),owners=[];assert.equal(result.objects.length,treeCount);
  for(const m of result.root.children.filter(m=>m.isInstancedMesh)){
   assert.ok(m.userData.renderCell);assert.equal(m.geometry.attributes.instancePartSize.count,m.count);assert.ok(m.castShadow&&m.receiveShadow);assert.equal(m.frustumCulled,true);
   for(let i=0;i<m.count;i++){owners.push(m.userData.instanceOwners[i]);const matrix=new THREE.Matrix4();m.getMatrixAt(i,matrix);const p=new THREE.Vector3().setFromMatrixPosition(matrix);assert.ok(m.boundingBox.containsPoint(p));assert.ok(m.boundingSphere.distanceToPoint(p)<1e-5);}
