@@ -105,7 +105,8 @@ def fit_isolated_clearance(roads, profiles, node_heights, constraints, assembly,
 
 def compile_bridge_profiles(roads, height_at, to_world, options, deck_bindings=(),
                             component_adoptions=(), component_trials=(), roadbands=None,
-                            ribbon_stations=None, terrain_breaks=None):
+                            ribbon_stations=None, terrain_breaks=None, frozen_anchors=(),
+                            legacy_adoptions=()):
     for key in ['archEstimate','deckDepth','pedestrianClearance','roadClearance','bodyMargin','numericMargin','sampleMetres','maximumAddedGrade','maximumArch']:
         if not isinstance(options.get(key),(int,float)) or not math.isfinite(options[key]) or options[key]<=0:
             raise ValueError('Invalid bridge profile parameter: '+key)
@@ -258,6 +259,8 @@ def compile_bridge_profiles(roads, height_at, to_world, options, deck_bindings=(
         deck_links['applied'].append(fit_isolated_clearance(unique,profiles,node_heights,constraints,assembly,
                                                             options,resolved_height,required))
     component_evidence = []
+    if list(component_adoptions[:len(legacy_adoptions)]) != list(legacy_adoptions):
+        raise ValueError('Historical component adoptions differ from the frozen release')
     if component_adoptions or component_trials:
         from bridge_components import PASS_TOLERANCE, replay, solve_component
 
@@ -273,7 +276,13 @@ def compile_bridge_profiles(roads, height_at, to_world, options, deck_bindings=(
 
         frozen = evaluate(profiles, node_heights)
         bindings = installed_deck_assemblies(assemblies+isolated, deck_links)
-        for request in (*component_adoptions, *component_trials):
+        requests = [(request, True) for request in component_adoptions]
+        requests.extend((request, False) for request in component_trials)
+        for ordinal, (request, adopted) in enumerate(requests):
+            historical = adopted and ordinal < len(legacy_adoptions)
+            if not historical and request.get('gradeModel', 'ribbon') != 'ribbon':
+                raise ValueError('New clearance components must use the ribbon grade model')
+
             native_stations = {}
 
             def baseline_height(k, s):
@@ -296,11 +305,11 @@ def compile_bridge_profiles(roads, height_at, to_world, options, deck_bindings=(
 
             current = evaluate(profiles, node_heights)
             # Reproduce legacy release profiles with their original solver.
-            finished_ribbon = request.get('gradeModel', 'ribbon' if request in component_trials else 'knots') == 'ribbon'
+            finished_ribbon = not historical or request.get('gradeModel', 'knots') == 'ribbon'
             result = solve_component(unique, profiles, node_heights, current, bindings,
                                      request, options, baseline_height, evaluate, roadbands,
                                      ribbon_stations=ribbon_stations if finished_ribbon else None,
-                                     terrain_breaks=terrain_breaks)
+                                     terrain_breaks=terrain_breaks, frozen_anchors=() if historical else frozen_anchors)
             if result.profiles is not None:
                 merged = replay(frozen, evaluate(result.profiles, result.nodes))
                 expected = set(request['targetIndices'])
@@ -309,7 +318,7 @@ def compile_bridge_profiles(roads, height_at, to_world, options, deck_bindings=(
                     raise ValueError('Coupled clearance merge changed the frozen catalogue')
                 profiles, node_heights = result.profiles, result.nodes
                 result.evidence['recovered'] = sorted(request['targetIndices'])
-            elif request in component_adoptions:
+            elif adopted:
                 raise ValueError('Adopted clearance component failed replay: '+str(result.evidence))
             component_evidence.append(result.evidence)
     for c in constraints:

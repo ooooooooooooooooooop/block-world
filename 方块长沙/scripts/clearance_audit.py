@@ -15,6 +15,18 @@ def load(path):
     return json.loads(path.read_bytes())
 
 
+def load_frozen_anchors():
+    root = Path(__file__).resolve().parents[1]
+    return load(root/'tests/fixtures/r182-frozen-anchors.json')
+
+
+def frozen_roadbands(roads, nodes):
+    return [list(point) for point in sorted({
+        (int(r['id']), n, *point)
+        for r in roads for n, point in zip(r['nativeNodeIds'], r['points']) if n in nodes
+    })]
+
+
 def digest(path):
     return sha256(path.read_bytes()).hexdigest()
 
@@ -50,6 +62,9 @@ def audit(live, stage, request):
                                   ('roadSections', 'bridge-elevations.json', 'elevationsSha256'),
                                   ('buildingExteriors', 'building-exteriors.json', 'catalogSha256')]:
         check(manifests[1][key][field] == digest(stage/filename), f'{filename} checksum')
+    frozen = load_frozen_anchors()
+    frozen_nodes = {node[0]: node for node in frozen['nodes']}
+    check(set(frozen['roadbands']) <= new_chunks.keys(), 'historical frozen roadband coverage')
     changed = {}
     editable_native = {}
     aggregate = sha256()
@@ -61,6 +76,9 @@ def audit(live, stage, request):
         if tile not in old_chunks:
             continue
         old = (live/old_chunks[tile].removeprefix('data/')).read_bytes()
+        if old != new or tile in frozen['roadbands']:
+            check(frozen_roadbands(json.loads(new)['roads'], frozen_nodes) ==
+                  frozen['roadbands'].get(tile, []), f'{tile} historical frozen roadbands')
         if old == new:
             continue
         a, b = map(json.loads, (old, new))
@@ -94,6 +112,8 @@ def audit(live, stage, request):
     check(a == b, 'graph edges or metadata')
     check(len(old_nodes) == len(new_nodes) and
           all(x[:2] == y[:2] and x[3] == y[3] for x, y in zip(old_nodes, new_nodes)), 'native graph coordinates')
+    check({n[0]: n for n in new_nodes if n[0] in frozen_nodes} ==
+          frozen_nodes, 'historical frozen graph nodes')
     changed_nodes = [x[0] for x,y in zip(old_nodes,new_nodes) if x != y]
     check(set(changed_nodes) <= editable_native.keys(), 'unrelated graph node elevations')
     check(all(all(abs(y-v) <= .00501 for v in editable_native.get(n, ()))

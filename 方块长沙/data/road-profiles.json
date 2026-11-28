@@ -585,6 +585,29 @@
         3253
       ],
       "groundFinishedGrade": 0.113
+    },
+    {
+      "id": "G207",
+      "ways": [
+        1088330229,
+        1088330230,
+        1088330234
+      ],
+      "targetIndices": [
+        15568,
+        15581,
+        15582,
+        15583
+      ],
+      "chunks": [
+        "-12_0"
+      ],
+      "affectedChunks": [
+        "-12_0"
+      ],
+      "groundFinishedGrade": 0.113,
+      "baselineBlocks": 0,
+      "gradeModel": "ribbon"
     }
   ]
 }

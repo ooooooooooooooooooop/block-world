@@ -1,7 +1,10 @@
+import json
+from pathlib import Path
 import unittest
 
 from bridge_profiles_test import OPTIONS, road
-from bridge_components import PASS_TOLERANCE, replay, sample_keys, solve_component
+from bridge_components import (PASS_TOLERANCE, certificate_residual, conflict_spans,
+                               replay, sample_keys, solve_component)
 from bridge_deck_links import component_topology
 from bridge_profiles import profile_height, resolved_height
 from shapely.geometry import Point
@@ -127,7 +130,113 @@ class BridgeComponentsTests(unittest.TestCase):
         a = road(1, [(1,0,0),(2,30,0)], bridge=True)
         b = road(2, [(3,10,-5),(4,10,5)])
         result = self.solve([a,b],[sample(1,2,10,5)],[1],[0],heights={(1,2):6})
-        self.assertAlmostEqual(result.evidence['obstruction']['minimumCommonClearanceShortfallMetres'], .94)
+        obstruction = result.evidence['obstruction']
+        self.assertAlmostEqual(obstruction['minimumCommonClearanceShortfallMetres'], .94)
+        span, = obstruction['conflictSpans']
+        self.assertAlmostEqual(span['allowedAverageGradeUpperBound'], .2)
+        self.assertAlmostEqual(span['requiredAverageGradeLowerBound'], .294)
+
+    def test_internal_shared_anchor_turns_feasible_component_infeasible(self):
+        a = road(1, [(1,0,0),(7,25,0),(2,50,0)], bridge=True, layer=1)
+        b = road(2, [(3,25,-25),(7,25,0),(4,25,25)], bridge=True, layer=1)
+        lower = road(3, [(5,20,-5),(6,20,5)])
+        rows = [sample(1,3,20,5,clearance=1.5)]
+        free = self.solve([a,b,lower],rows,[1,2],[0])
+        self.assertEqual(free.evidence['status'], 'verified-profile')
+        self.assertGreater(free.nodes[7], 0)
+        locked = self.solve([a,b,lower],rows,[1,2],[0],frozen_anchors={7})
+        self.assertEqual(locked.evidence['status'], 'infeasible')
+        witness = locked.evidence['obstruction']
+        self.assertTrue(any(row.get('node') == 7 and row['kind'] == 'historical-frozen-anchor'
+                            for row in witness['rows']))
+        span, = witness['conflictSpans']
+        self.assertEqual((span['startStation'],span['endStation'],span['direction']), (20,25,'reverse'))
+        self.assertEqual(span['historicalFrozenAnchorIds'], [7])
+        self.assertAlmostEqual(span['allowedAverageGradeUpperBound'], .12)
+        self.assertAlmostEqual(span['requiredAverageGradeLowerBound'], 1.94/5)
+
+    def test_separate_native_occurrences_are_zeroed_on_both_ways(self):
+        from unittest.mock import patch
+        from scipy.optimize import linprog
+
+        a = road(1, [(1,0,0),(7,50,0),(2,100,0)], bridge=True, layer=1)
+        b = road(2, [(3,50,-50),(7,50,0),(4,50,50)], bridge=True, layer=1)
+        low_a = road(3, [(5,25,-5),(6,25,5)])
+        low_b = road(4, [(8,45,25),(9,55,25)])
+        with patch('scipy.optimize.linprog', wraps=linprog) as solver:
+            result = self.solve([a,b,low_a,low_b],[sample(1,3,25,5),sample(2,4,75,5)],
+                                [1,2],[0,1],frozen_anchors={7})
+        hard = solver.call_args_list[0].kwargs
+        zero_pins = {(row.indices[0],row.data[0]) for i,limit in enumerate(hard['b_ub'])
+                     if limit == 0 and (row := hard['A_ub'].getrow(i)).nnz == 1}
+        self.assertTrue({(j,sign) for j in (2,5) for sign in (-1,1)} <= zero_pins)
+        self.assertEqual(result.evidence['status'], 'verified-profile')
+        self.assertNotIn(7, result.nodes)
+        for way in [1,2]:
+            self.assertIn([50,0],result.profiles[way]['deckProfile'])
+
+    def test_non_single_way_witness_retains_recomputable_rows(self):
+        a = road(1, [(1,0,0),(2,20,0)], bridge=True, layer=2)
+        b = road(2, [(3,5,-5),(4,5,15)], bridge=True, layer=1)
+        result = self.solve([a,b],[sample(1,2,5,5)],[1,2],[0])
+        obstruction = result.evidence['obstruction']
+        self.assertEqual(obstruction['conflictSpans'], [])
+        self.assertEqual(obstruction['conflictSpanReason'], 'multiple-witness-ways-or-directions')
+        self.assertEqual({row['way'] for row in obstruction['rows'] if row['kind']=='slope-segment'}, {1,2})
+        self.assertLess(obstruction['residual']['weightedRhs'], 0)
+
+    def test_invalid_farkas_vectors_are_rejected_before_serialization(self):
+        import numpy as np
+
+        matrix, limits = np.array([[1],[-1]]), np.array([0,-1])
+        self.assertIsNotNone(certificate_residual(matrix, limits, np.array([1.,1.])))
+        for weights in ([1.,0.],[-1e-12,1.],[0.,0.],[float('nan'),1.]):
+            with self.subTest(weights=weights):
+                self.assertIsNone(certificate_residual(matrix, limits, np.array(weights)))
+
+    def test_g161_real_witnesses_replay_with_the_historical_lock(self):
+        import numpy as np
+
+        fixture = Path(__file__).with_name('fixtures')/'r184-g161-certificates.json'
+        for case, target, start, required, allowed, shortfall in zip(
+                json.loads(fixture.read_bytes()), [17924,17929], [7.4987794,20.2739783],
+                [.285585203566,.482520910613], [.106268251012,.109891113246],
+                [4.373673633567,4.328297695233], strict=True):
+            with self.subTest(target=target):
+                self.assertEqual(case['status'], 'infeasible')
+                self.assertEqual(case['targetIndices'], list(range(17924,17930)) if target == 17924 else [17929])
+                evidence = case['obstruction']
+                rows = evidence['rows']
+                baselines = {(way,s):y for way,s,y in evidence['baselineColumns']}
+                columns = {key:i for i,key in enumerate(baselines)}
+                matrix = np.zeros((len(rows),len(columns)))
+                for i, row in enumerate(rows):
+                    for way, s, coefficient in row['terms']:
+                        matrix[i,columns[way,s]] = coefficient
+                    if row['kind'] == 'finished-ribbon-grade':
+                        a,b = row['baselineElevations']
+                        rhs = row['maximumRise']-(b-a) if row['direction']=='forward' else (b-a)-row['minimumRise']
+                        self.assertAlmostEqual(rhs,row['rhs'])
+                residual = certificate_residual(matrix, [r['rhs'] for r in rows],
+                                                np.array([r['weight'] for r in rows]))
+                self.assertIsNotNone(residual)
+                self.assertAlmostEqual(residual['weightedRhs'], -shortfall)
+                spans, reason = conflict_spans(rows, baselines)
+                self.assertEqual(spans,evidence['conflictSpans'])
+                self.assertIsNone(reason)
+                span, = spans
+                self.assertEqual(span['wayId'],1485469674)
+                self.assertEqual(span['sampleIndices'],[target])
+                self.assertEqual(span['historicalFrozenAnchorIds'],[13618575506])
+                self.assertEqual((span['direction'],span['startStation'],span['endStation']),
+                                 ('reverse',start,31.889522))
+                self.assertAlmostEqual(span['requiredAverageGradeLowerBound'],required)
+                self.assertAlmostEqual(span['allowedAverageGradeUpperBound'],allowed)
+                if target == 17929:
+                    clearance, = [r for r in rows if r['kind']=='clearance']
+                    self.assertAlmostEqual(clearance['requiredDeckY'],63.309996,places=6)
+                    self.assertAlmostEqual(baselines[1485469674,31.889522],57.7052535,places=7)
+                    self.assertAlmostEqual(span['requiredRiseLowerBound'],5.604743,places=6)
 
     def test_short_exported_bridge_segment_reserves_centimetre_rounding(self):
         bridge = road(1, [(1,0,0),(2,10,0)], bridge=True)

@@ -8,7 +8,6 @@ from bisect import bisect_right
 import json
 import math
 import re
-import shutil
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -34,6 +33,7 @@ from terrain_hgt import make_hgt_sampler, fetch_hgt_tiles, PROVIDER as TERRAIN_P
 from water_bodies import is_open_water, water_kind, mapped_envelope, unmapped_channel, exclude_open_water, prepare_water_bodies, body_claim, chunk_shores, chunk_water_joins, chunk_ground_cuts, channel_ground_cuts, BankedTerrain, bank_model, read_hydraulic_controls, validate_water_continuity, derive_bank_continuations
 import ground_cover
 from bridge_profiles import compile_bridge_profiles, resolved_height, profile_height
+from clearance_audit import load_frozen_anchors, frozen_roadbands
 from bridge_graph_joins import declared_deck_graph_joins
 from bridge_deck_links import resolve_declared_deck_offsets
 from terrain_grading import make_graded_ground, grading_may_affect
@@ -928,7 +928,8 @@ def main():
         if not args.clearance_trial or args.road_profile_source.name != 'road-profiles.json':
             parser.error('--road-profile-source requires a clearance trial and a road-profiles.json input')
         ROAD_PROFILES_PATH = args.road_profile_source.resolve()
-        ROAD_PROFILES = json.loads(ROAD_PROFILES_PATH.read_bytes())
+    road_profile_source = ROAD_PROFILES_PATH.read_bytes()
+    ROAD_PROFILES = json.loads(road_profile_source)
     if args.output_dir:
         staged = (ROOT / args.output_dir).resolve()
         if staged == ROOT or ROOT not in staged.parents or staged == DATA.resolve() or DATA.resolve() in staged.parents:
@@ -1172,12 +1173,16 @@ def main():
             for p in densify(list(coords.coords), ROAD_PROFILES['maximumSourceSpacing']):
                 yield road['worldLine'].project(Point(p))
 
+    frozen = load_frozen_anchors()
+    frozen_nodes = {node[0]: node for node in frozen['nodes']}
+    historical = json.loads((ROOT/'tests/fixtures/r182-clearance-baseline.json').read_bytes())
     road_profiles, bridge_node_heights, bridge_evidence = compile_bridge_profiles(
         all_roads, shared_ground, to_world, ROAD_PROFILES['bridge'], deck_bindings,
         component_adoptions=ROAD_PROFILES.get('componentAdoptions', ()),
         component_trials=json.loads(args.clearance_trial.read_text(encoding='utf-8')) if args.clearance_trial else (),
         roadbands={r['id'] for r in render_roads}, ribbon_stations=ribbon_stations,
-        terrain_breaks=lambda road: terrain_triangle_stations(road, CHUNK_SIZE/(BANK_GRID-1)))
+        terrain_breaks=lambda road: terrain_triangle_stations(road, CHUNK_SIZE/(BANK_GRID-1)),
+        frozen_anchors=frozen_nodes, legacy_adoptions=historical['componentAdoptions'])
     controlled_approaches={int(key.split('/')[1]) for a in bridge_evidence['deckLinks']['applied'] for key in a.get('approachWays',[])}
     save_json(DATA / 'bridge-elevations.json', bridge_evidence)
 
@@ -1238,6 +1243,9 @@ def main():
 
     # Only an explicit source-backed, solved shared-deck contact may bridge
     # distinct native node identities. Runtime still traces body support.
+    if production_scope and any(graph_nodes.get(n) != point for n, point in frozen_nodes.items()):
+        raise ValueError('Historical frozen graph elevations changed')
+
     explicit_joins=declared_deck_graph_joins(deck_bindings,bridge_evidence['deckLinks']['applied'],structural_roads,graph_nodes)
     for edge in explicit_joins:
         key=tuple(sorted(edge[:2]))
@@ -1430,10 +1438,15 @@ def main():
                        'groundCover': cover_payload}
             if dry_ground is not None:
                 payload['dryGround'] = dry_ground
+            if production_scope and frozen_roadbands(chunk_roads, frozen_nodes) != frozen['roadbands'].get(key, []):
+                raise ValueError(f'Historical frozen roadband points changed in {key}')
             save_json(CHUNKS / f'{key}.json', payload)
             chunks[key] = f'data/chunks/{key}.json'
             if len(chunks) % 250 == 0:
                 print(f'CHUNKS written={len(chunks):,}', flush=True)
+
+    if production_scope and set(frozen['roadbands']) - chunks.keys():
+        raise ValueError('Historical frozen roadband chunks missing')
 
     # Select an actual graph node near the named Wuyi Square candidate; otherwise leave start unresolved.
     square = next((p for p in places if p['name'] == '五一广场'), None)
@@ -1520,7 +1533,7 @@ def main():
     save_json(MANIFEST_OUT, {'schemaVersion': 1, 'origin': {'lon': ORIGIN_LON, 'lat': ORIGIN_LAT}, 'chunkSize': CHUNK_SIZE,
                              'bounds': map_payload['bounds'], 'start': start, 'chunks': chunks,
                              'productionScope': production_scope,
-                             'roadSections': {'schemaVersion': 1, 'profilesFile': 'data/road-profiles.json', 'profilesSha256': hashlib.sha256(ROAD_PROFILES_PATH.read_bytes()).hexdigest(), 'elevationsFile': 'data/bridge-elevations.json', 'elevationsSha256': hashlib.sha256((DATA/'bridge-elevations.json').read_bytes()).hexdigest(), 'heightDatum': TERRAIN_GRADING['datum'], 'tiling': 'source-wide samples and section-width buffer; final mesh clipped to DEM cells'},
+                             'roadSections': {'schemaVersion': 1, 'profilesFile': 'data/road-profiles.json', 'profilesSha256': hashlib.sha256(road_profile_source).hexdigest(), 'elevationsFile': 'data/bridge-elevations.json', 'elevationsSha256': hashlib.sha256((DATA/'bridge-elevations.json').read_bytes()).hexdigest(), 'heightDatum': TERRAIN_GRADING['datum'], 'tiling': 'source-wide samples and section-width buffer; final mesh clipped to DEM cells'},
                              'waterBodies': {'schemaVersion': 1, 'catalogFile': 'data/water-bodies.json', 'catalogSha256': hashlib.sha256((DATA / 'water-bodies.json').read_bytes()).hexdigest(), 'surfaceDefinition': 'source-wide level or directed flow profile; shared render and passage query'},
                              'terrain': {'provider': TERRAIN_PROVIDER, 'format': 'skadi-hgt', 'zoom': None, 'gridSchemaVersion': 2, 'resolution': 'per-chunk',
                                          'sourceResolution': GRID, 'shoreResolution': BANK_GRID, 'resolutions': [GRID, BANK_GRID],
@@ -1535,7 +1548,7 @@ def main():
     if production_scope:
         write_environment_catalog(DATA,MANIFEST_OUT,to_world,boundary_path=args.production_boundary)
     if ROAD_PROFILES_PATH.resolve() != (DATA / 'road-profiles.json').resolve():
-        shutil.copy2(ROAD_PROFILES_PATH, DATA / 'road-profiles.json')
+        (DATA / 'road-profiles.json').write_bytes(road_profile_source)
     save_json(DATA / 'building-assemblies.json', volume_audit_payload(building_volume_audit, raw))
     save_json(DATA / 'building-assets.json', {
         'assetSchemaVersion': 1, 'units': 'metres',

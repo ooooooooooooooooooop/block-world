@@ -6,7 +6,7 @@ import {copyFileSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} fr
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {urbanR182Recovered} from './helpers/greenway-underpass.mjs';
+import {urbanR182Recovered,urbanR184Recovered} from './helpers/greenway-underpass.mjs';
 
 const root = new URL('../',import.meta.url);
 const bytes = name => readFileSync(new URL(name,root));
@@ -20,7 +20,7 @@ const targetIndices = [...urbanR182Recovered];
 const {constraints,coupledComponents} = read('data/bridge-elevations.json');
 
 test('R182 recovers 16 bridge-clearance samples and preserves the frozen R181 passes', () => {
-  const passed = constraints.flatMap((row,i) => row.passed ? [i] : []);
+  const passed = constraints.flatMap((row,i) => row.passed && !urbanR184Recovered.has(i) ? [i] : []);
   const preserved = passed.filter(i => !urbanR182Recovered.has(i));
   const component = coupledComponents.find(row => row.id === 'A');
   assert.equal(constraints.length,18679);
@@ -47,7 +47,7 @@ test('R182 alters only -2_-5 of the 515 frozen release chunks', () => {
   assert.equal(sha(bytes(fixture)),baselineHash);
   assert.equal(sha(bytes(chunks[tile])),'58265c531846686b27b3ecfaa3b5573b8ceb88b3086926064be5dfe06ceb520f');
   const unaffected = Object.keys(chunks).sort().filter(key => key !== tile)
-    .map(key => `${key}:${sha(bytes(chunks[key]))}\n`).join('');
+    .map(key => `${key}:${sha(bytes(key==='-12_0' ? 'tests/fixtures/r184-r182-chunk.json' : chunks[key]))}\n`).join('');
   assert.equal(sha(unaffected),'5bdda36a15edd605a557e5adc3b09a78b4a79e5a2bdab1dea194cdb7553b1a00');
 });
 

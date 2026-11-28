@@ -11,6 +11,12 @@ const {constraints} = read('../data/bridge-elevations.json');
 const {groups, actorBody} = read('../../研究资料/artifacts/clearance-r178/verification.json');
 const graphNodes = new Map(read('../data/graph.json').nodes.map(([id, ...point]) => [id, point]));
 
+test('R178 anchor sources match the shared frozen fixture', () => {
+  const frozen=read('./fixtures/r182-frozen-anchors.json');
+  assert.deepEqual(groups.flatMap(group=>Object.values(group.endpoints).flatMap(
+    endpoints=>endpoints.map(({node})=>node))),frozen.r178Ids);
+});
+
 test('R178 preserves the catalogue geometry and the complete R177 passing set', () => {
   const fields = ['upper', 'lower', 'x', 'z', 'station', 'lowerStation', 'clearance'];
   const identity = Buffer.alloc(constraints.length * fields.length * 8);

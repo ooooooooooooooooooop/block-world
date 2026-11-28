@@ -15,6 +15,13 @@ const nodes = new Map(graph.nodes.map(node => [node[0], node]));
 const {groups} = read('../../研究资料/artifacts/clearance-r179/verification.json');
 const adopted = groups.filter(group => group.decision === 'adopted');
 
+test('R179 anchor sources match the shared frozen fixture', () => {
+  const frozen=read('./fixtures/r182-frozen-anchors.json');
+  assert.deepEqual(adopted.flatMap(group=>group.frozenAnchors.map(node=>node[0])),frozen.r179Ids);
+  const frozenNodes=new Map(frozen.nodes.map(node=>[node[0],node]));
+  for(const node of adopted.flatMap(group=>group.frozenAnchors))assert.deepEqual(frozenNodes.get(node[0]),node);
+});
+
 test('R179 preserves the catalogue geometry and every R177/R178 pass', () => {
   const fields = ['upper', 'lower', 'x', 'z', 'station', 'lowerStation', 'clearance'];
   const identity = Buffer.alloc(constraints.length * fields.length * 8);

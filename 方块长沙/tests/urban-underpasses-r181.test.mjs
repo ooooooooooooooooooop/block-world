@@ -6,7 +6,7 @@ import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSyn
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {groundRampConformance, urbanR181Recovered, urbanR182Recovered} from './helpers/greenway-underpass.mjs';
+import {groundRampConformance, urbanR181Recovered, urbanR182Recovered, urbanR184Recovered} from './helpers/greenway-underpass.mjs';
 
 const root = new URL('../', import.meta.url);
 const bytes = name => readFileSync(new URL(name, root));
@@ -20,7 +20,7 @@ const {constraints, coupledComponents} = read('data/bridge-elevations.json');
 const component = coupledComponents.find(row => row.id === 'G36');
 
 test('R181 recovers exactly its 18 targets and preserves every R180 pass', () => {
-  const passed = constraints.flatMap((row, index) => row.passed && !urbanR182Recovered.has(index) ? [index] : []);
+  const passed = constraints.flatMap((row, index) => row.passed && !urbanR182Recovered.has(index) && !urbanR184Recovered.has(index) ? [index] : []);
   const preserved = passed.filter(index => !urbanR181Recovered.has(index));
   assert.equal(constraints.length, 18679);
   assert.equal(passed.length, 16269);
@@ -47,7 +47,8 @@ test('R181 changes only the -7_-7 release chunk against the frozen R180 hashes',
   assert.notEqual(sha(bytes(chunks[tile])), baselineHash);
   const unaffected = Object.keys(chunks).sort().filter(key => key !== tile)
     .map(key => {
-      const file = key === '-2_-5' ? 'tests/fixtures/r182-r181-chunk.json' : chunks[key];
+      const file = key === '-2_-5' ? 'tests/fixtures/r182-r181-chunk.json' :
+        key === '-12_0' ? 'tests/fixtures/r184-r182-chunk.json' : chunks[key];
       return `${key}:${sha(bytes(file))}\n`;
     }).join('');
   assert.equal(sha(unaffected), '60499b5e1bea24f159930e03580729a80818180bc32addefd42611160c0ba473');

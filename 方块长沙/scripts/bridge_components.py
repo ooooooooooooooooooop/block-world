@@ -8,6 +8,76 @@ from bridge_networks import correction_at
 
 IDENTITY_FIELDS = ('upper', 'lower', 'x', 'z', 'station', 'lowerStation', 'clearance')
 PASS_TOLERANCE = .015
+CERTIFICATE_TOLERANCE = 1e-7
+
+
+def certificate_residual(matrix, limits, weights):
+    """Check the full vector before serializing any witness rows."""
+    import numpy as np
+
+    if not len(weights) or not np.all(np.isfinite(weights)):
+        return None
+    residual = float(np.max(np.abs(matrix.T @ weights), initial=0))
+    rhs = float(np.dot(limits, weights))
+    minimum = float(np.min(weights))
+    if minimum < 0 or not math.isfinite(rhs) or not residual <= CERTIFICATE_TOLERANCE or rhs >= 0:
+        return None
+    return dict(maximumColumnResidual=residual, minimumRowWeight=minimum, weightedRhs=rhs)
+
+
+def conflict_spans(witness, baselines):
+    """Project only a certified upper and lower bound on the same native rise."""
+    slopes = [r for r in witness if r['kind'] in {'slope-segment', 'finished-ribbon-grade'}]
+    others = [r for r in witness if r not in slopes]
+
+    def combine(group):
+        columns = {}
+        for r in group:
+            for way, station, coefficient in r['terms']:
+                columns.setdefault((way, station), []).append(r['weight']*coefficient)
+        coefficients = {key: math.fsum(values) for key, values in columns.items()}
+        return ({k: v for k, v in coefficients.items() if abs(v) > CERTIFICATE_TOLERANCE},
+                math.fsum(r['weight']*r['rhs'] for r in group))
+
+    if not slopes:
+        return [], 'no-witness-slope-rows'
+    if len({(r['way'], r['direction']) for r in slopes}) != 1:
+        return [], 'multiple-witness-ways-or-directions'
+    upper, ub = combine(slopes)
+    lower, lb = combine(others)
+    if len(upper) != 2 or set(lower) != set(upper) or any(
+            abs(upper[k]+lower[k]) > CERTIFICATE_TOLERANCE for k in upper):
+        return [], 'witness-does-not-bound-a-single-rise'
+    start, end = sorted(upper)
+    way, direction = slopes[0]['way'], slopes[0]['direction']
+    sign = 1 if direction == 'forward' else -1
+    scale = sign*upper[end]
+    if (start[0] != way or end[0] != way or scale <= CERTIFICATE_TOLERANCE or
+            abs(upper[start]+upper[end]) > CERTIFICATE_TOLERANCE):
+        return [], 'witness-does-not-bound-a-single-rise'
+
+    # Ribbon rows can interpolate between distant LP columns. Use their
+    # nonzero column intervals for continuity and retain the physical run in
+    # each witness row.
+    intervals = sorted((min(s for _, s, _ in r['terms']), max(s for _, s, _ in r['terms']))
+                       for r in slopes if r['terms'])
+    covered = start[1]
+    for a, b in intervals:
+        if a > covered + CERTIFICATE_TOLERANCE:
+            return [], 'discontinuous-witness-columns'
+        covered = max(covered, b)
+    if covered < end[1]:
+        return [], 'discontinuous-witness-columns'
+    run = end[1]-start[1]
+    prior = sign*(baselines[end]-baselines[start])
+    required, allowed = prior-lb/scale, prior+ub/scale
+    return [dict(wayId=way, startStation=start[1], endStation=end[1], direction=direction,
+                 requiredRiseLowerBound=required, allowedRiseUpperBound=allowed,
+                 requiredAverageGradeLowerBound=required/run, allowedAverageGradeUpperBound=allowed/run,
+                 historicalFrozenAnchorIds=sorted({r['node'] for r in others
+                                                  if r['kind'] == 'historical-frozen-anchor'}),
+                 sampleIndices=sorted({r['sampleIndex'] for r in others if r['kind'] == 'clearance'}),
+                 witnessRowIds=[r['rowId'] for r in witness])], None
 
 
 def sample_keys(samples):
@@ -37,7 +107,7 @@ class ComponentResult:
 
 def solve_component(roads, profiles, nodes, samples, assemblies, request, options,
                     baseline_height, evaluate, roadbands=None, time_limit=60,
-                    ribbon_stations=None, terrain_breaks=None):
+                    ribbon_stations=None, terrain_breaks=None, frozen_anchors=()):
     """Return a verified staged profile or a certificate, without mutating inputs.
 
     baseline_height(way, station) represents the frozen shipped surface.
@@ -105,7 +175,7 @@ def solve_component(roads, profiles, nodes, samples, assemblies, request, option
     def row(terms, limit, kind, **details):
         rows.append(terms)
         limits.append(float(limit))
-        labels.append({'kind': kind, **details})
+        labels.append({'rowId': len(rows)-1, 'kind': kind, **details})
 
     def difference(a, b):
         terms = Counter()
@@ -124,6 +194,15 @@ def solve_component(roads, profiles, nodes, samples, assemblies, request, option
         row(terms, high-prior, kind, **details)
         row({i: -v for i, v in terms.items()}, prior-low, kind, **details)
 
+    def slope_bounds(terms, low, high, a, b, ya, yb, kind, way, physical_stations):
+        details = dict(way=way, stations=physical_stations,
+                       actualRun=physical_stations[1]-physical_stations[0],
+                       minimumRise=low, maximumRise=high,
+                       elevationEndpoints=[a, b], baselineElevations=[ya, yb])
+        rise = yb-ya
+        row(terms, high-rise, kind, direction='forward', **details)
+        row({j: -v for j, v in terms.items()}, rise-low, kind, direction='reverse', **details)
+
     def native(ref):
         k, i = ref
         return k, station(profiles[k]['cumulative'][i])
@@ -137,6 +216,18 @@ def solve_component(roads, profiles, nodes, samples, assemblies, request, option
         i = index[k, s]
         row({i: 1}, delta, 'frozen-anchor', node=node, way=k, station=s, elevation=y)
         row({i: -1}, -delta, 'frozen-anchor', node=node, way=k, station=s, elevation=y)
+    locked = set()
+    for k in stations:
+        for i, (node, *_) in enumerate(roads[k]['sourceNodes']):
+            if node not in frozen_anchors:
+                continue
+            key = native((k, i))
+            j = index[key]
+            locked.add(j)
+            for sign in (1, -1):
+                row({j: sign}, 0, 'historical-frozen-anchor',
+                    node=node, way=k, station=key[1], elevation=base[j])
+
     # The shipped navigation graph has one height per native ID. Where the
     # source model is stratified, pin each ribbon to its own prior elevation.
     for node, refs in topology['stratified'].items():
@@ -169,8 +260,8 @@ def solve_component(roads, profiles, nodes, samples, assemblies, request, option
             cap = max(grade*span, abs(prior))
             cap = min(cap, prior+added_grade*span)
             floor = max(-max(grade*span, abs(prior)), prior-added_grade*span)
-            absolute_difference((k, b), (k, a), floor, cap, 'slope-segment',
-                                way=k, stations=[a, b], minimumRise=floor, maximumRise=cap)
+            slope_bounds(difference((k, b), (k, a)), floor, cap, a, b,
+                         height((k, a)), height((k, b)), 'slope-segment', k, [a, b])
             slope = {index[k, a]: -1/span, index[k, b]: 1/span}
             if previous:
                 terms, previous_grade = previous
@@ -242,8 +333,8 @@ def solve_component(roads, profiles, nodes, samples, assemblies, request, option
                 continue
             terms = Counter(wb)
             terms.subtract(wa)
-            row(dict(terms), high-(yb-ya), 'finished-ribbon-grade', way=k, stations=[start,end])
-            row({i:-v for i,v in terms.items()}, yb-ya-low, 'finished-ribbon-grade', way=k, stations=[start,end])
+            slope_bounds(dict(terms), low, high, a, b, ya, yb,
+                         'finished-ribbon-grade', k, [start, end])
     sample_ids = list(sample_keys(samples))
     target_rows = {}
     for i, c in attached:
@@ -259,6 +350,8 @@ def solve_component(roads, profiles, nodes, samples, assemblies, request, option
         if i in targets:
             target_rows[len(rows)] = i
         row(difference(b, a), height(a)-required+tolerance, 'clearance',
+            upperWay=a[0], upperStation=a[1], lowerWay=b[0], lowerStation=b[1],
+            requiredDeckY=required, lowerBaselineY=lower, upperBaselineY=height(a),
             sampleIndex=i, duplicateOrdinal=sample_ids[i][-1], protected=i not in targets)
     count = len(keys)
     for i, (k, s) in enumerate(keys):
@@ -300,17 +393,28 @@ def solve_component(roads, profiles, nodes, samples, assemblies, request, option
             dual = run(limits, A_eq=vstack([hard.T, np.ones((1, len(rows)))]),
                        b_eq=np.r_[np.zeros(count), 1])
             if not dual.success or dual.fun >= 0:
-                return failure('timeout' if 1 in (elastic.status, dual.status) else 'certificate-unavailable',
+                return failure('certificate-timeout' if 1 in (elastic.status, dual.status) else 'certificate-unavailable',
                                elasticStatus=int(elastic.status), witnessStatus=int(dual.status),
                                witnessObjective=dual.fun)
             weights = dual.x
             shortfall = None
+        residual = certificate_residual(hard, limits, weights)
+        if residual is None:
+            return failure('certificate-invalid')
+        witness = [{**label, 'weight': float(w), 'rhs': limit,
+                    'terms': [[*keys[j], v] for j, v in terms.items() if v]}
+                   for w, label, limit, terms in zip(weights, labels, limits, rows) if w > 0]
+        columns = {tuple(term[:2]) for record in witness for term in record['terms']}
+        baselines = {key: base[index[key]] for key in sorted(columns)}
+        spans, reason = conflict_spans(witness, baselines)
         return failure('infeasible', obstruction={
             'minimumCommonClearanceShortfallMetres': shortfall,
-            'weightedContradiction': float(-np.dot(weights, limits)),
-            'rows': [{**label, 'weight': float(w), 'rhs': limit,
-                      'terms': [[*keys[j], v] for j, v in terms.items() if v]}
-                     for w, label, limit, terms in zip(weights, labels, limits, rows) if w > 1e-10],
+            'weightedContradiction': -residual['weightedRhs'],
+            'residual': residual,
+            'baselineColumns': [[*key, y] for key, y in baselines.items()],
+            'rows': witness,
+            'conflictSpans': spans,
+            'conflictSpanReason': reason,
         })
     if not feasible.success:
         return failure('timeout' if feasible.status == 1 else 'solver-error', message=feasible.message)
@@ -328,6 +432,8 @@ def solve_component(roads, profiles, nodes, samples, assemblies, request, option
     if not fitted.success:
         return failure('timeout' if fitted.status == 1 else 'solver-error', message=fitted.message)
     values = fitted.x[:count]
+    for j in locked:
+        values[j] = 0
     if np.max(hard @ values - limits) > 1e-7:
         return failure('constraint-replay')
     staged_profiles, staged_nodes = dict(profiles), dict(nodes)
@@ -352,6 +458,8 @@ def solve_component(roads, profiles, nodes, samples, assemblies, request, option
             key = native((k, i))
             if abs(values[index[key]]) > 1e-8:
                 staged_nodes[node] = height(key)+float(values[index[key]])
+    if any(staged_nodes.get(node) != nodes.get(node) for node in frozen_anchors):
+        return failure('frozen-anchor-export')
     after = evaluate(staged_profiles, staged_nodes)
     delta = replay(samples, after)
     if delta['regressed'] or set(delta['recovered']) != targets or any(
