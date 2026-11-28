@@ -4,17 +4,175 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:net';
 import assert from 'node:assert/strict';
+import {PHOTO_LOOKOUTS} from '../src/city-experience.mjs';
 const require=createRequire(import.meta.url);
 const {chromium}=require(process.env.PLAYWRIGHT_PATH||'playwright');
 const errors=[];
 const evidence={startedAt:new Date().toISOString(),checks:[],errors};
 const viewport={width:1280,height:800};
 const storageKey='block-changsha-progress-v1';
+const stampIds=PHOTO_LOOKOUTS.map(goal=>goal.id).sort();
+// Restorable poses verified against the rendered source objects.
+const photoPoses=[
+ {x:-2868,z:120,yaw:2.5788552532,pitch:.1231323392},
+ {x:-2537.33625,z:254.67625,yaw:Math.PI,pitch:.55},
+ {x:-3302.765689355654,z:136.8773735260055,yaw:Math.PI,pitch:.1651486774},
+ {x:-5724.337,z:8693.462,yaw:Math.PI,pitch:.1086612158},
+ {x:-5457.12412703474,z:8577.11512703474,yaw:-Math.PI*3/4,pitch:.1265921273},
+];
+const blockedGatePose={x:-3452.765689355654,z:154.87737352600553,yaw:Math.PI/2,pitch:.0266603484};
+async function readAlbum({includeBytes=false}={}){
+ const request=indexedDB.open('block-changsha-album');
+ const db=await new Promise((resolve,reject)=>{
+  request.onsuccess=()=>resolve(request.result);
+  request.onerror=()=>reject(request.error);
+ });
+ try{
+  const tx=db.transaction(['photos','photoStamps'],'readonly');
+  const photos=tx.objectStore('photos').getAll(),stamps=tx.objectStore('photoStamps').getAll();
+  await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});
+  const result=await Promise.all(photos.result.map(async ({blob,...photo})=>({
+   ...photo,...(includeBytes?{bytes:Array.from(new Uint8Array(await blob.arrayBuffer()))}:{}),
+  })));
+  return {version:db.version,photos:result,stamps:stamps.result};
+ }finally{db.close();}
+}
 function observe(page){
  page.setDefaultTimeout(45000);
  page.on('pageerror',e=>errors.push({kind:'pageerror',text:e.message}));
  page.on('console',m=>{if(m.type()==='error')errors.push({kind:'console',text:m.text()});});
  page.on('response',r=>{if(r.status()>=400)errors.push({kind:'http',status:r.status(),url:r.url()});});
+}
+async function checkPhotoStamps(browser,baseUrl,boot){
+ const page=await browser.newPage({viewport:{width:640,height:480},deviceScaleFactor:1});
+ observe(page);
+ try{
+  const stampStarted=performance.now();
+  const close=id=>page.locator(`[data-close="${id}"]`).click();
+  const readSave=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)),storageKey);
+  await page.addInitScript(()=>localStorage.setItem('block-changsha-quality','low'));
+  await page.goto(baseUrl,{waitUntil:'domcontentloaded'});
+  await boot(page);
+  await page.locator('#start-button').click();
+  const initialAlbum=await page.evaluate(readAlbum);
+  assert.deepEqual(initialAlbum,{version:2,photos:[],stamps:[]});
+  await page.evaluate(()=>{
+   const {world}=window.__game;
+   const capture=world.capture;
+   // Use the real shutter, PNG renderer, ray evidence and save transaction.
+   world.capture=options=>capture({...options,width:320,height:180});
+  });
+  const takeStampPhoto=async (pose,{blocked=false}={})=>{
+   assert.equal(await page.evaluate(p=>window.__game.world.restore(p),pose),true);
+   await page.keyboard.press('c');
+   const occlusion=blocked?await page.evaluate(async ()=>{
+    const {Scene,Raycaster,Vector3,Box3}=await import('three');
+    const previous=Scene.prototype.onBeforeRender;
+    let frame;
+    Scene.prototype.onBeforeRender=function(renderer,scene,camera){
+     const gate=scene.getObjectByName('heritage-taiping-north-gate');
+     if(!gate)return;
+     const origin=camera.getWorldPosition(new Vector3()),target=new Box3().setFromObject(gate).getCenter(new Vector3());
+     const projected=target.clone().project(camera);
+     const ray=new Raycaster(origin,target.clone().sub(origin).normalize(),2,origin.distanceTo(target)+12);
+     const hits=ray.intersectObject(scene).filter(({object,face})=>{
+      const material=Array.isArray(object.material)?object.material[face?.materialIndex]:object.material;
+      if(!material||material.transparent||material.visible===false)return false;
+      for(let parent=object;parent;parent=parent.parent)if(!parent.visible)return false;
+      return true;
+     });
+     const gateHit=hits.find(({object})=>{
+      for(let parent=object;parent;parent=parent.parent)if(parent===gate)return true;
+      return false;
+     });
+     frame={screen:[projected.x,projected.y,projected.z],front:hits[0]?.distance,gate:gateHit?.distance};
+    };
+    try{window.__game.world.render();return frame;}
+    finally{Scene.prototype.onBeforeRender=previous;}
+   }):null;
+   await page.locator('#shutter').click();
+   await page.locator('#photo-preview').waitFor();
+   const evidence=await page.evaluate(async ()=>{
+    const {world,photo}=window.__game,bitmap=await createImageBitmap(photo);
+    try{return {size:[bitmap.width,bitmap.height],subjects:world.getLastCapture(photo).visibleSubjects};}
+    finally{bitmap.close();}
+   });
+   assert.deepEqual(evidence.size,[320,180]);
+   await page.locator('#save-photo').click();
+   await page.waitForFunction(()=>document.querySelector('#save-photo').textContent==='已存入相册');
+   await close('photo-preview');
+   await page.locator('#exit-photo').click();
+   return {...evidence,occlusion};
+  };
+  const blocked=await takeStampPhoto(blockedGatePose,{blocked:true});
+  assert.ok(blocked.occlusion?.screen.every(value=>Math.abs(value)<1)&&blocked.occlusion.front<blocked.occlusion.gate-1,JSON.stringify(blocked));
+  assert.ok(!blocked.subjects.some(s=>s.objectId===PHOTO_LOOKOUTS[2].objectIds[0]));
+  const blockedAlbum=await page.evaluate(readAlbum);
+  assert.deepEqual(blockedAlbum.stamps,initialAlbum.stamps);
+  assert.equal(blockedAlbum.photos.length,1);
+  assert.deepEqual(blockedAlbum.photos[0].visibleSubjects,blocked.subjects);
+  console.log('QA real photo occlusion passed');
+  const expectedStamps=new Map(),photoIds=new Set(blockedAlbum.photos.map(p=>p.id));
+  for(const index of [1,0,2,3,4]){
+   const goal=PHOTO_LOOKOUTS[index];
+   const {subjects}=await takeStampPhoto(photoPoses[index]);
+   const eligible=PHOTO_LOOKOUTS.filter(candidate=>candidate.objectIds.every(id=>subjects.some(s=>s.objectId===id&&s.visibleSamples>0)));
+   assert.ok(eligible.includes(goal),JSON.stringify({goal:goal.id,subjects}));
+   const album=await page.evaluate(readAlbum);
+   const added=album.photos.filter(p=>!photoIds.has(p.id));
+   assert.equal(added.length,1);
+   assert.deepEqual(added[0].visibleSubjects,subjects);
+   photoIds.add(added[0].id);
+   for(const {id} of eligible)if(!expectedStamps.has(id))expectedStamps.set(id,added[0].id);
+   assert.deepEqual(album.stamps,[...expectedStamps].sort().map(([id,photoId])=>({id,photoId})));
+   console.log('QA real photo stamp',goal.id);
+  }
+  const stampedAlbum=await page.evaluate(readAlbum,{includeBytes:true});
+  assert.deepEqual(stampedAlbum.stamps.map(s=>s.id).sort(),stampIds);
+  const legacyReceipt=stampedAlbum.stamps.find(s=>s.id===PHOTO_LOOKOUTS[0].id);
+  const legacyPhoto=stampedAlbum.photos.find(p=>p.id===legacyReceipt.photoId);
+  assert.ok(legacyPhoto.bytes.length>1000&&legacyPhoto.visibleSubjects.some(s=>s.visibleSamples>0));
+  await page.keyboard.press('p');
+  await page.locator('.album-item').first().waitFor({state:'visible'});
+  const removePhoto=page.locator('.album-item [data-action="delete"]');
+  let remaining=stampedAlbum.photos.length;
+  assert.equal(await removePhoto.count(),remaining);
+  while(remaining){
+   page.once('dialog',dialog=>dialog.accept());
+   await removePhoto.first().click();
+   remaining--;
+   await page.waitForFunction(count=>document.querySelectorAll('.album-item').length===count,remaining);
+  }
+  assert.deepEqual(await page.evaluate(readAlbum),{version:2,photos:[],stamps:stampedAlbum.stamps});
+  await close('album-panel');
+  const stampSeconds=(performance.now()-stampStarted)/1000;
+  evidence.checks.push({name:'real-photo-stamps-and-deletion',passed:true,stamps:stampIds,occlusion:blocked.occlusion,seconds:stampSeconds});
+  console.log('QA photo stamp segment seconds',stampSeconds.toFixed(2));
+  await page.locator('#settings-button').click();await page.locator('#save-progress').click();
+  assert.deepEqual([...(await readSave()).journey.photoStamps].sort(),stampIds);
+  const clearStampCache=key=>{
+   const save=JSON.parse(localStorage.getItem(key));
+   if(!save?.journey)return;
+   delete save.journey.photoStamps;
+   localStorage.setItem(key,JSON.stringify(save));
+  };
+  await page.evaluate(clearStampCache,storageKey);
+  assert.equal((await readSave()).journey.photoStamps,undefined);
+  // The old document writes a fresh progress snapshot on pagehide.
+  await page.addInitScript(clearStampCache,storageKey);
+  await page.reload({waitUntil:'domcontentloaded'});await boot(page);
+  assert.equal((await readSave()).journey.photoStamps,undefined);
+  await page.locator('#continue-button').click();
+  await page.locator('#welcome').waitFor({state:'hidden'});
+  await page.keyboard.press('b');
+  const recovered=await page.locator('.photo-stamp-wall .visited').evaluateAll(entries=>entries.map(entry=>entry.dataset.photoStampId).sort());
+  assert.deepEqual(recovered,stampIds);
+  evidence.checks.push({name:'deleted-photo-stamps-recovered',passed:true,stamps:recovered});
+  return {legacyPhoto,legacyReceipt};
+ }catch(error){
+  await page.screenshot({path:'build/validation/stamp-failure.png',timeout:10000}).catch(()=>{});
+  throw error;
+ }finally{await page.close();}
 }
 await mkdir('build/validation',{recursive:true});
 await access('dist/build-info.json');
@@ -45,6 +203,24 @@ try{
  const close=id=>page.locator(`[data-close="${id}"]`).click();
  const readSave=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)),storageKey);
  const state=()=>page.evaluate(()=>window.__game.world.getState());
+ const mapPixels=()=>page.locator('#mini-map').evaluate(canvas=>{
+  const {width:size}=canvas,{data}=canvas.getContext('2d').getImageData(0,0,size,size);
+  const marker=[];
+  let route=0;
+  for(let i=0;i<data.length;i+=4){
+   const [r,g,b]=data.subarray(i,i+3);
+   if(r===116&&g===25&&b===150)marker.push([i/4%size,Math.floor(i/4/size)]);
+   if(r===166&&g===68&&b===40)route++;
+  }
+  return {size,marker,route};
+ });
+ const nextLabel=page.locator('#mini-next-stop');
+ const clearMap=async()=>{
+  assert.equal(await nextLabel.textContent(),'');
+  assert.equal(await nextLabel.isHidden(),true);
+  const {marker,route}=await mapPixels();
+  assert.deepEqual([marker.length,route],[0,0]);
+ };
  const observeBell=()=>page.evaluate(()=>{
   const world=window.__game.world,ring=world.ringBikeBell;
   world.ringBikeBell=()=>{
@@ -71,6 +247,7 @@ try{
   return gl&&{version:gl.getParameter(gl.VERSION),renderer:ext&&gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)};
  });
  assert.match(evidence.webgl?.version??'',/WebGL 2/);
+ assert.match(evidence.webgl?.renderer??'',/SwiftShader/i);
  assert.deepEqual(errors,[]);
  await page.screenshot({path:'build/validation/welcome.png'});
  console.log('QA ready');
@@ -139,6 +316,25 @@ try{
   assert.ok(route.distance>0&&route.points>2&&route.pointsFinite&&route.roadSegments>0,JSON.stringify(route));
   planned.push(route);
   console.log('QA source-road route',theme,route.roadSegments);
+  if(theme==='orange-isle'){
+   const {size,marker,route:line}=await mapPixels();
+   const {x,z,destination,name}=await page.evaluate(()=>{
+    const game=window.__game;
+    return {...game.world.getState(),destination:game.route.destination.world,name:game.route.name};
+   });
+   const dx=destination.x-x,dz=destination.z-z,delta=Math.max(Math.abs(dx),Math.abs(dz));
+   assert.ok(delta>220);
+   const inset=size/2-30,edge=[size/2+dx/delta*inset,size/2+dz/delta*inset];
+   assert.ok(marker.length>=12&&marker.every(([x,y])=>Math.hypot(x-edge[0],y-edge[1])<12),JSON.stringify({edge,marker}));
+   assert.ok(marker.some(([x,y])=>Math.hypot(x-edge[0],y-edge[1])<2));
+   assert.ok(line>0);
+   assert.equal(await nextLabel.textContent(),'下一站 · '+name);
+   assert.equal(await nextLabel.isVisible(),true);
+   const {labelTop,mapBottom}=await nextLabel.evaluate(label=>({
+    labelTop:label.getBoundingClientRect().top,mapBottom:document.querySelector('#mini-map').getBoundingClientRect().bottom,
+   }));
+   assert.ok(labelTop>=mapBottom);
+  }
   if(theme==='yanghu-houhu-ride'){
    const returnPosition=await state();
    await page.evaluate(()=>window.__game.setManualSimulation(true));
@@ -149,12 +345,26 @@ try{
     // The adjacent source-road node gives a straight approach to this station.
     const adjacent=game.graph.nodes.get(10185630759);
     const {x,z}=stop.destination.world,yaw=Math.atan2(x-adjacent.x,adjacent.z-z);
-    const start={x:(x+adjacent.x)/2,z:(z+adjacent.z)/2,yaw};
+    const start={x:(x+adjacent.x)/2,z:(z+adjacent.z)/2,yaw,mobility:{distanceRidden:999}};
     return {stop,restored:await game.world.restore(start)};
    });
    assert.equal(station.restored,true);
    await page.locator('#journey-panel').waitFor({state:'hidden'});
    assert.equal(await page.evaluate(p=>window.__game.world.getScenicArrival(p),station.stop.destination),null);
+   await page.waitForFunction(()=>document.querySelector('#mini-next-stop').textContent==='');
+   const {size,marker,route:line}=await mapPixels();
+   const bounds=axis=>[Math.min(...marker.map(pixel=>pixel[axis])),Math.max(...marker.map(pixel=>pixel[axis]))];
+   assert.ok(marker.length>=20&&line>0);
+   const [left,right]=bounds(0),[top,bottom]=bounds(1);
+   assert.ok(right-left>=12&&bottom-top>=12&&right-left<=17&&bottom-top<=17);
+   const center=[(left+right)/2,(top+bottom)/2];
+   assert.ok(Math.hypot(center[0]-size/2,center[1]-size/2)<35);
+   assert.ok(marker.every(([x,y])=>Math.hypot(x-center[0],y-center[1])>4));
+   const rideMilestone=page.locator('#passport-milestones li').filter({hasText:'首骑 1 公里'}).locator('span');
+   assert.equal((await state()).mobility.distanceRidden,999);
+   await page.keyboard.press('b');
+   assert.equal(await rideMilestone.textContent(),'999/1000');
+   await close('journey-panel');
    await page.keyboard.press('r');
    assert.equal((await state()).mobility.mode,'ride');
    const arrival=await page.evaluate(destination=>{
@@ -168,23 +378,31 @@ try{
     return {reached,mobility:world.getState().mobility};
    },station.stop.destination);
    assert.equal(arrival.reached?.anchorId,station.stop.key,JSON.stringify(arrival));
-   assert.ok(arrival.mobility.mode==='ride'&&arrival.mobility.distanceRidden>5);
+   assert.ok(arrival.mobility.mode==='ride'&&arrival.mobility.distanceRidden-999>5);
    await page.waitForFunction(()=>window.__game.route===null);
    await page.locator('#route-card').waitFor({state:'hidden'});
+   await clearMap();
    const savedArrival=await readSave();
    const receipts=savedArrival.journey.explorationV1.active.receipts;
    assert.deepEqual(Object.keys(receipts),[station.stop.key]);
    assert.deepEqual(receipts[station.stop.key],{stopKey:station.stop.key,...arrival.reached,at:receipts[station.stop.key].at});
    assert.ok(Number.isFinite(Date.parse(receipts[station.stop.key].at)));
    assert.equal(savedArrival.routeItineraryStopKey,null);
+   assert.ok(savedArrival.mobility.distanceRidden>1000);
+   await page.keyboard.press('b');
+   assert.equal(await rideMilestone.textContent(),'✓ 1000/1000');
+   await close('journey-panel');
    await page.evaluate(()=>window.__game.setManualSimulation(false));
+   returnPosition.mobility.distanceRidden=savedArrival.mobility.distanceRidden;
    assert.equal(await page.evaluate(p=>window.__game.world.restore(p),returnPosition),true);
    evidence.checks.push({name:'ride-itinerary-arrival',passed:true,receipts});
   }
   if(!await page.locator('#journey-panel').isVisible())await page.keyboard.press('b');
   await page.locator('#passport-itineraries [data-passport="end"]').click();
+  if(theme==='orange-isle')await clearMap();
  }
  evidence.checks.push({name:'passport-network-route',passed:true,themes,planned});
+ evidence.checks.push({name:'minimap-next-stop-pixels',passed:true,cases:['off-map arrow','in-map hollow marker','cancel clear','arrival clear']});
  await close('journey-panel');
  console.log('QA passport route passed');
 
@@ -223,23 +441,11 @@ try{
  const restored=await state();
  assert.ok(Math.hypot(restored.x-stored.x,restored.z-stored.z)<1);
  assert.equal(restored.mobility.mode,'walk');
+ assert.ok(restored.mobility.distanceRidden>1000);
  assert.equal(restored.clock.kind,'clock');
  assert.equal(restored.clock.playing,true);
  assert.ok(Math.abs(restored.clock.hour-savedOnReload.clockV1.hour)<.15);
  evidence.checks.push({name:'progress-reload',passed:true,stored:{x:stored.x,z:stored.z},restored:{x:restored.x,z:restored.z,mobility:restored.mobility.mode,clock:restored.clock}});
-
- const legacy=await browser.newPage({viewport,deviceScaleFactor:1});
- observe(legacy);
- await legacy.addInitScript(({key,save})=>localStorage.setItem(key,JSON.stringify(save)),{key:storageKey,
-  save:{x:stored.x,y:stored.y,z:stored.z,distanceWalked:stored.distanceWalked,time:'night',visited:[]}});
- await legacy.goto(baseUrl,{waitUntil:'domcontentloaded'});await boot(legacy);
- await legacy.locator('#continue-button').click();await legacy.locator('#welcome').waitFor({state:'hidden',timeout:120000});
- const old=await legacy.evaluate(()=>window.__game.world.getState());
- assert.ok(Math.hypot(old.x-stored.x,old.z-stored.z)<1);
- assert.equal(old.mobility.mode,'walk');
- assert.deepEqual([old.clock.kind,old.clock.hour,old.clock.playing],['preset',21,false]);
- await legacy.close();
- evidence.checks.push({name:'legacy-progress-reload',passed:true});
 
  evidence.performance=await page.evaluate(async()=>{
   const frame=()=>new Promise(requestAnimationFrame);
@@ -275,6 +481,29 @@ try{
   await close('place-panel');
  }
  evidence.checks.push({name:'historic-memorial-guides',passed:true,places:2});
+ const guides=[
+  ['江神庙','isle-jiangshen:entry','-4_-1',0,/参考照片.*场景估算/,/深色窗格.*层叠的屋檐/],
+  ['橘子洲青年毛泽东艺术雕塑','orange-isle:sculpture:arrival','-5_3',-1,/公共游道.*场景估算/,/发梢向后扬起/],
+  ['爱晚亭','aiwan-pavilion:entry-route','-7_1',0,/参考照片.*场景估算/,/朱红立柱/],
+  ['岳麓书院','academy-axis:axis-tour','-7_1',0,/参考照片.*场景估算/,/门厅、庭院和讲堂/],
+ ];
+ for(const [name,id,owner,end,basis,description] of guides){
+  const approach=await page.evaluate(async ({id,owner,end})=>{
+   const {world,manifest}=window.__game;
+   const [x,z]=owner.split('_').map(index=>(Number(index)+.5)*manifest.chunkSize);
+   await world.restore({x,z}); // Load the owner before reading its assembled guide approach.
+   const path=world.getWalkConnectionEvidence().records.find(r=>r.id===id&&r.owner===owner);
+   return path?world.restore(path.points.at(end)):false;
+  },{id,owner,end});
+  assert.equal(approach,true,id);
+  await page.keyboard.press('e');
+  await page.locator('#place-panel').waitFor();
+  assert.equal(await page.locator('#place-title').textContent(),name+'建筑导览');
+  assert.match(await page.locator('#place-basis').textContent(),basis);
+  assert.match(await page.locator('#place-description').textContent(),description);
+  await close('place-panel');
+ }
+ evidence.checks.push({name:'assembled-landmark-guides',passed:true,places:guides.map(([name])=>name)});
 
  await observeBell();
  const mountAndRing=async ()=>{
@@ -344,6 +573,51 @@ try{
  await page.unroute(bridgeUrl);
  evidence.checks.push({name:'ride-bridge-both-directions',passed:true,fixture:'qa-cycle-bridge',crossings});
  await page.evaluate(()=>window.__game.setManualSimulation(false));
+ await page.close();
+ page=null;
+ const legacyFixture=await checkPhotoStamps(browser,baseUrl,boot);
+ const legacy=await browser.newPage({viewport,deviceScaleFactor:1});
+ observe(legacy);
+ const {legacyPhoto,legacyReceipt}=legacyFixture;
+ await legacy.route('**/qa-legacy-seed',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><title>Legacy album fixture</title>'}));
+ await legacy.goto(baseUrl+'/qa-legacy-seed');
+ const legacySeed=await legacy.evaluate(async ({bytes,...photo})=>{
+  const request=indexedDB.open('block-changsha-album',1);
+  request.onupgradeneeded=()=>{
+   const photos=request.result.createObjectStore('photos',{keyPath:'id'});
+   const visibleSubjects=photo.visibleSubjects.filter(s=>s.osmId==='52072595')
+    .map(({name,osmId,visibleSamples})=>({name,osmId,visibleSamples}));
+   photos.add({...photo,width:320,height:180,visibleSubjects,blob:new Blob([Uint8Array.from(bytes)],{type:'image/png'})});
+  };
+  const db=await new Promise((resolve,reject)=>{
+   request.onsuccess=()=>resolve(request.result);
+   request.onerror=()=>reject(request.error);
+  });
+  try{return {version:db.version,stores:[...db.objectStoreNames]};}
+  finally{db.close();}
+ },legacyPhoto);
+ assert.deepEqual(legacySeed,{version:1,stores:['photos']});
+ await legacy.addInitScript(({key,save})=>localStorage.setItem(key,JSON.stringify(save)),{key:storageKey,
+  save:{x:stored.x,y:stored.y,z:stored.z,distanceWalked:stored.distanceWalked,time:'night',visited:[]}});
+ await legacy.goto(baseUrl,{waitUntil:'domcontentloaded'});await boot(legacy);
+ await legacy.locator('#continue-button').click();await legacy.locator('#welcome').waitFor({state:'hidden',timeout:120000});
+ const old=await legacy.evaluate(()=>window.__game.world.getState());
+ assert.ok(Math.hypot(old.x-stored.x,old.z-stored.z)<1);
+ assert.equal(old.mobility.mode,'walk');
+ assert.deepEqual([old.clock.kind,old.clock.hour,old.clock.playing],['preset',21,false]);
+ const migrated=await legacy.evaluate(readAlbum,{includeBytes:true});
+ assert.equal(migrated.version,2);
+ assert.deepEqual(migrated.stamps,[legacyReceipt]);
+ assert.equal(migrated.photos.length,1);
+ assert.equal(migrated.photos[0].id,legacyPhoto.id);
+ assert.deepEqual(migrated.photos[0].bytes,legacyPhoto.bytes);
+ await legacy.keyboard.press('b');
+ assert.deepEqual(await legacy.locator('.photo-stamp-wall .visited').evaluateAll(entries=>
+  entries.map(entry=>entry.dataset.photoStampId)),[legacyReceipt.id]);
+ await legacy.close();
+ evidence.checks.push({name:'legacy-progress-reload',passed:true});
+ evidence.checks.push({name:'legacy-native-album-migration',passed:true,versions:[1,2],bytes:legacyPhoto.bytes.length,stamp:legacyReceipt.id});
+
  assert.deepEqual(errors,[]);
  evidence.passed=true;
  console.log(JSON.stringify({webgl:evidence.webgl,performance:evidence.performance,themes:themes.length,

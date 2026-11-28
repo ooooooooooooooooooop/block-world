@@ -874,6 +874,7 @@ function cancelRoute(){
   routePlanRequest++;routePlanning=false;itineraryRouteKey=null;route=null;pendingRoute=null;auto=false;
   world.setAutoWalk(false);world.setRoute(null);$('route-card').hidden=true;$('auto-walk').disabled=false;
   if(hadItinerary){journey.exploration.pause();updatePassport();}
+  hud.update(world.getState());
   if(selectedPoi)selectPoi(selectedPoi);saveProgress();
 }
 async function planRoute(p,{track=true}={}){
@@ -881,6 +882,7 @@ async function planRoute(p,{track=true}={}){
   const hadItinerary=Boolean(itineraryRouteKey||route?.itineraryStopKey||pendingRoute?.poi?.itineraryStopKey);
   const request=++routePlanRequest;itineraryRouteKey=p.itineraryStopKey??null;routePlanning=true;route=null;pendingRoute=null;auto=false;world.setRoute(null);world.setAutoWalk(false);
   if(!p.itineraryStopKey&&hadItinerary){journey.exploration.pause();updatePassport();}
+  if(hadItinerary)hud.update(world.getState());
   $('route-phase').textContent='规划中';$('route-name').textContent=p.name;$('route-distance').textContent='正在核对附近道路与通道…';
   $('auto-walk').disabled=true;$('route-card').hidden=false;
   if(!p.itineraryStopKey&&selectedPoi?.id===p.id){const button=$('poi-detail').querySelector('.poi-route-button');button.textContent='取消规划';button.onclick=cancelRoute;}

@@ -38,6 +38,8 @@
 #target-bearing{position:fixed;top:59px;left:50%;transform:translateX(-50%);z-index:4;background:#1c222ddd;border:1px solid #738193;color:#f1d48a;padding:4px 10px;font-size:12px;pointer-events:none}
 #compass{background:#1b222cdd;border-color:#8f9bac;min-width:92px;justify-content:center}
 #minimap-button{border-color:#7c8798;background:#242c39}
+#minimap-button>#mini-next-stop{display:block;width:0;min-width:100%;box-sizing:border-box;color:#f5d2fa;overflow-wrap:anywhere;text-align:left}
+#minimap-button>#mini-next-stop[hidden]{display:none}
 #toolbar{bottom:13px;padding:4px;gap:3px;border-color:#788496}
 #toolbar button{width:63px;height:49px;gap:2px;padding:4px;border-color:#6c7889;font-size:11px}
 #toolbar button svg{width:19px;height:19px}#toolbar button kbd{right:3px;top:2px;font-size:9px}

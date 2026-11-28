@@ -13,6 +13,54 @@ const $ = id => document.getElementById(id);
 const escape = text => String(text??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const subjectName = s => ({'527545451':'长沙国金中心 T2','527545453':'长沙国金中心 T1'}[s.key?.replace('osm:','')] || s.name);
 const formatDistance = m => m<1000?`${Math.round(m)} 米`:`${(m/1000).toFixed(1)} 公里`;
+
+export function layoutNextStop(route, stop, active, project, size, protectedRects) {
+  const key=stop?.key??stop?.id, destination=route?.destination?.world;
+  if(!key||!active||active.paused||active.receipts?.[key]||
+     active.order[active.index]!==key||route?.reachable!==true||
+     (route.itineraryStopKey??route.stopKey??route.stopId)!==key||
+     ![destination?.x,destination?.z].every(Number.isFinite))return null;
+  const [x,y]=project(destination.x,destination.z);
+  if(x<0||y<0||x>size||y>size){
+    const center=size/2,dx=x-center,dy=y-center;
+    // Allow clearance for the arrow outline, north mark and scale at corners.
+    const t=(center-30)/Math.max(Math.abs(dx),Math.abs(dy));
+    return {x:center+dx*t,y:center+dy*t,angle:Math.atan2(dy,dx),label:`下一站 · ${stop.name}`};
+  }
+  const clearance=11, clamp=value=>Math.max(clearance,Math.min(size-clearance,value));
+  const xs=[clamp(x)],ys=[clamp(y)];
+  for(const rect of protectedRects){
+    xs.push(clamp(rect.x-clearance),clamp(rect.x+rect.width+clearance));
+    ys.push(clamp(rect.y-clearance),clamp(rect.y+rect.height+clearance));
+  }
+  let marker=null,distance=Infinity;
+  for(const cx of xs)for(const cy of ys){
+    const offset=Math.hypot(cx-x,cy-y);
+    if(offset>=distance||protectedRects.some(r=>cx>r.x-clearance&&cx<r.x+r.width+clearance&&
+       cy>r.y-clearance&&cy<r.y+r.height+clearance))continue;
+    marker={x:cx,y:cy,angle:null,label:''};distance=offset;
+  }
+  return marker;
+}
+
+export function updateNextStopLabel(element, marker) {
+  const label=marker?.label??'';
+  element.hidden=!label;
+  if(element.textContent!==label)element.textContent=label;
+}
+
+function drawNextStop(c, marker) {
+  c.save();c.translate(marker.x,marker.y);c.beginPath();
+  if(marker.angle===null)c.arc(0,0,7,0,Math.PI*2);
+  else {
+    c.rotate(marker.angle);
+    c.moveTo(9,0);c.lineTo(-6,-6);c.lineTo(-3,0);c.lineTo(-6,6);c.closePath();
+    c.fillStyle='#741996';c.fill();
+  }
+  c.lineJoin='round';c.lineWidth=5;c.strokeStyle='#fff5fd';c.stroke();
+  c.lineWidth=2.5;c.strokeStyle='#741996';c.stroke();c.restore();
+}
+
 export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,narratives=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null,getTrail=()=>null}) {
   const narrativeById=narratives?.byId??narratives;
   let signature='',poiVisuals=null,pack6Art=initialPack6Art,lastTime='day';
@@ -122,9 +170,18 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const baseKey=[size,dpr,cx,cz,world.getLocalMapRevision()].join('/');
     const route=getRoute(),trail=getTrail(),routePoints=route?.reachable?route.points:null;
     const xy=mapProjection(state.x,state.z,scale,size,size);
+    const goal=experience.tracked(data);
+    let goalPoint=null;
+    if(goal){const [gx,gy]=xy(goal.world.x,goal.world.z);const dx=gx-size/2,dy=gy-size/2;
+      const ratio=Math.min(1,(size/2-12)/Math.max(Math.abs(dx),Math.abs(dy),1));
+      goalPoint=[size/2+dx*ratio,size/2+dy*ratio];}
+    const protectedRects=[centeredMapRect(size/2,size/2,24,24),{x:size-60,y:size-20,width:56,height:16},{x:4,y:3,width:20,height:18}];
+    if(goalPoint)protectedRects.push(centeredMapRect(...goalPoint,18,18));
+    const marker=layoutNextStop(route,getJourney().exploration?.current(),data.explorationV1?.active,xy,size,protectedRects);
+    updateNextStopLabel($('mini-next-stop'),marker);
     const npcs=world.getNpcMapPositions().filter(n=>Math.abs(n.x-state.x)<220&&Math.abs(n.z-state.z)<220);
     const frameKey=JSON.stringify([baseKey,state.x,state.z,state.yaw,trail?.revision,data.trackedTarget,
-      Object.keys(data.discoveries),npcs]);
+      Object.keys(data.discoveries),npcs,marker]);
     if(frameKey===miniFrameKey && miniSegmentsKey[0]===routePoints)return;
     miniFrameKey=frameKey;
     if(!miniBase||miniBaseKey!==baseKey){
@@ -155,13 +212,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
       if (!poi.world) continue;const [x, y] = xy(poi.world.x, poi.world.z);if (x < 8 || y < 8 || x > size - 8 || y > size - 8) continue;
       c.fillStyle = data.discoveries[poi.id] ? '#f3cb68' : '#f5edda';c.fillRect(x - 3, y - 3, 6, 6);c.strokeStyle = '#384947';c.strokeRect(x - 3, y - 3, 6, 6);
     }
-    const goal=experience.tracked(data);
-    let goalPoint=null;
-    if(goal){const [gx,gy]=xy(goal.world.x,goal.world.z);const dx=gx-size/2,dy=gy-size/2;
-      const ratio=Math.min(1,(size/2-12)/Math.max(Math.abs(dx),Math.abs(dy),1));
-      goalPoint=[size/2+dx*ratio,size/2+dy*ratio];}
-    const protectedRects=[centeredMapRect(size/2,size/2,24,24),{x:size-60,y:size-20,width:56,height:16},{x:4,y:3,width:20,height:18}];
-    if(goalPoint)protectedRects.push(centeredMapRect(...goalPoint,18,18));
+    if(marker)protectedRects.push(centeredMapRect(marker.x,marker.y,24,24));
     const protectedSegments=miniRoute;
     drawMetroMarkers(c,layoutMetroMarkers(SURFACE_METRO_EXITS,{project:xy,width:size,height:size,protectedRects,protectedSegments}),{width:size,height:size,font:canvasFont(10,700)});
     if(goalPoint){c.save();c.translate(...goalPoint);c.rotate(Math.PI/4);
@@ -169,6 +220,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     for (const n of npcs) { const [x, y] = xy(n.x, n.z);if (x > 2 && y > 2 && x < size - 2 && y < size - 2) { c.fillStyle = '#765348';c.fillRect(x - 1, y - 1, 3, 3); } }
     c.save();c.translate(size / 2, size / 2);c.rotate(state.yaw);c.beginPath();c.moveTo(0, -9);c.lineTo(6, 7);c.lineTo(0, 3);c.lineTo(-6, 7);c.closePath();c.fillStyle = '#fff9e6';c.fill();c.strokeStyle = '#283a38';c.lineWidth = 2;c.stroke();c.restore();
     c.fillStyle = '#253b37';c.font = canvasFont(12,700);c.fillText('北', 9, 17);c.fillStyle = '#f5eccc';c.fillRect(size - 57, size - 17, 50, 11);c.fillStyle = '#354740';c.font = canvasFont(10);c.fillText('100米', size - 52, size - 8);
+    if(marker)drawNextStop(c,marker);
   }
   function setPoiVisuals(value){poiVisuals=value;signature='';if(world&&getJourney())update(world.getState());}
   function setPack6Art(value){pack6Art=value;signature='';if(world&&getJourney())update(world.getState());}
@@ -182,6 +234,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     dispose(){
       listeners.abort();miniBase=null;miniRoute=[];miniTrail=[];
       const canvas=$('mini-map');canvas.width=canvas.height=0;
+      updateNextStopLabel($('mini-next-stop'),null);
     },
   };
 }
