@@ -70,7 +70,7 @@ import {buildWalkNetwork,fitWalkConnection,executionWalkPath,findWalkRoute,trace
 import {fitSourceConnections} from './walk-source-layout.mjs';
 import {createPlaceBindings,poiObjectId,surfacePlaceBinding,bindConnectionPlaces} from './place-bindings.mjs';
 import {createDestinationReadiness} from './destination-readiness.mjs';
-import {heritageBindingForPoi} from './heritage-sites.mjs';
+import {heritageBindingForPoi,memorialFacadesForEntry,fitTaipingNorthGate} from './heritage-sites.mjs';
 import {visibleObjectSubjects,isDecorativeVisual} from './scene-subjects.mjs';
 import {PHOTO_LOOKOUTS,registeredPlacesForMap} from './city-experience.mjs';
 import {resolveVisibleSurfaces} from './surface-ownership.mjs';
@@ -1008,6 +1008,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       placeBindings.register({objectId:poiObjectId(poi),name:poi.name,poiIds:[poi.id],source:{url:poi.position?.source??null,representation:'unverified-graybox'}},landmark,{owner:entry.key});
     }
     if (clockSample) setLandmarkTime(entry.refinedLandmark, clockSample);
+    const streetSurface=(x,z,reference)=>roadOrTerrainHeight(entry,x,z,reference);
+    const taipingGate=fitTaipingNorthGate(entry,streetSurface);
     heritageKit.decorate(entry,data,pois,sampleTerrain);
     wuyiKit.decorate(entry,data,sampleTerrain);
     sourceModelKit.decorate(entry,(x,z)=>sampleTerrain(entry,x,z));
@@ -1075,6 +1077,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       ||heritageKit.suppressesProxy(entry,x,z,y)||furnitureSite.suppressesProxy(x,z,r);
     entry.streetscape=streetscapeKit.buildChunkDetails(entry,{heightAt:(x,z)=>sampleTerrain(entry,x,z),buildingsAt:(x,z,y)=>buildingAt(entry,x,z,y,ACTOR_BODY),
       ecologyEnabled, greenAreas:data.landuse ?? [],
+      surfaceAt:streetSurface,taipingGate,
+      memorials:memorialFacadesForEntry(entry,data.buildings??[],(x,z)=>sampleTerrain(entry,x,z)),
       waterAt:(e,x,z,y)=>hitsUnbridgedWater(e,x,z,y),
       roadHeight:(road,x,z)=>{
         const surface=roadSectionSurfaceAt(road,x,z,sampleTerrain(entry,x,z));
@@ -1083,6 +1087,12 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       reserved:(x,z,y,r,height)=>reservesFurniture(x,z,y,r,height)
         ||scenicFurniture.objects.some(o=>Math.hypot(x-o.x,z-o.z)<r+Math.max(o.footprint?.width??1,o.footprint?.depth??1)/2+.4)
     });
+    const gateFeet=entry.streetscape.historic.colliders;
+    if(gateFeet.length){
+      entry.furniture.push(...gateFeet);
+      priorFurniture.push(...gateFeet);
+      entry.furnitureIndex=createPlanarIndex(priorFurniture,furnitureBounds);
+    }
     const publicFurniture=buildPublicFurniture(entry,environmentKit,scenicFurniture.objects,{
       landuse:data.landuse,decorations:entry.streetscape.occupancy,reserved:reservesFurniture,
       heightAt:(x,z)=>sampleTerrain(entry,x,z),roadHeightAt:(x,z,y)=>roadOrTerrainHeight(entry,x,z,y),
@@ -1274,6 +1284,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     traffic.unregister(entry.key);
     entries.delete(entry.key);spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;
     entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);worldRoot.remove(entry.group);disposeTree(entry.group);
+    entry.furnitureIndex=null;entry.furniture.length=0;entry.streetscape=null;
     for(let i=npcs.length-1;i>=0;i--)if(npcs[i].entryKey===entry.key)parkNpc(i);
   }
 
@@ -2502,8 +2513,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     riverBoats.dispose();
     archLighting?.dispose();
     inflight.dispose();
-    for (const entry of entries.values()) { entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);worldRoot.remove(entry.group); disposeTree(entry.group); }
-    entries.clear();
+    for (const entry of entries.values()) releaseChunk(entry);
     for (const npc of npcs) { worldRoot.remove(npc.root); disposeTree(npc.root); }
     npcs.length = 0;citizens.clear();
     if (routeLine) { worldRoot.remove(routeLine); disposeTree(routeLine); routeLine = null; }
@@ -2543,6 +2553,12 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     getLocalMapRevision:()=>spatialRevision,
     getNpcMapPositions:()=>npcs.filter(n=>n.root.visible).map(n=>({x:n.root.position.x,z:n.root.position.z})),
     requestBikeToggle,ringBikeBell,requestBikeDismount,inspectBikeSite:()=>bikeSite(player,riding()?mobility.heading:player.yaw),
+    getHistoricStreetsEvidence:()=>[...entries.values()].flatMap(e=>{
+      const historic=e.streetscape?.historic;
+      if(!historic?.drawCalls)return [];
+      const {gates,memorials,colliders,drawCalls,mesh}=historic;
+      return [{owner:e.key,gates,memorials,colliders,drawCalls,lanternGlow:mesh.material.emissiveIntensity}];
+    }),
     getAmbience:ambienceAtPlayer, planWalkingRoute,planPlaceRoute,getPlaceBindings:()=>placeBindings.evidence(),getMapPlaces:()=>registeredPlacesForMap(pois,placeBindings.evidence(),fittedConnections({entrancesOnly:true})),getScenicRoutes:()=>SCENIC_DATA.areas,getScenicEvidence:()=>[...entries.values()].flatMap(e=>e.scenicArrivalEvidence??[]),getPlaceDestination:poi=>scenicDestination(poi,player,placeBindings)??placeBindings.destination(poi,{records:walkingGraphCache?.revision===spatialRevision?walkingGraphCache.connections:fittedConnections(),from:player}), inspectStepContact:(from,to)=>{const checks=[],baseY=walkingSurface(findEntry(to.x,to.z),to.x,to.z,from.y);return{baseY,contact:stepContact(from,to,baseY,checks),checks};}, traceWalk:(a,b,options)=>options?.body?bodyWalk(a,b,{countProbes:false}):staticWalk(a,b),getStandingSupport:standingSupportAt,getWalkingSurfaceAt:p=>walkingSurface(findEntry(p.x,p.z),p.x,p.z,p.y), getVisibleSurfaceEvidence:()=>[...entries.values()].map(e=>({owner:e.key,...e.visibleSurfaceOwnership})),getWalkCorridorEvidence:walkCorridorEvidence, getWalkConnectionEvidence:()=>({revision:spatialRevision,supportCompilations:sourceFootprintEvidence(),records:(walkingGraphCache?.revision===spatialRevision?walkingGraphCache.connections:fittedConnections()).map(r=>({...r,corridorId:connectionPath(entries.get(r.owner),r.id)?.id??null})),network:walkingGraphCache?.revision===spatialRevision?walkingGraphCache.evidence:null}), getInteractionCandidate, getPlaceInteractionCandidate, getSurfaceEvidence:()=>[...entries.values()].flatMap(e=>e.surfaceEvidence), getState: () => {
     if (!Number.isFinite(player.x)) return { x: Number(start.x) || 0, y: 0, z: Number(start.z) || 0, yaw: 0, pitch: -0.12, distanceWalked: 0,
       mobility:mobilityState(),weather, activeChunks: entries.size, npcCount: npcs.length, nearestPoi: null, loading: inflight.size > 0, blocked: blocked ? { ...blocked } : null };

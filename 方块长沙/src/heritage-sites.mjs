@@ -7,6 +7,75 @@ import {poiObjectId} from './place-bindings.mjs';
 import {ORANGE_SOUTH_TIP_SITES} from './orange-south-tip.mjs';
 import {ORANGE_MID_NORTH_SITES,orangeMidNorthSites} from './orange-mid-north.mjs';
 
+export const MEMORIAL_FACADES = Object.freeze({
+ 'way/1561869870': {
+  name:'贾谊故居', description:'贾谊在西汉任长沙王太傅。太平街上的故居纪念这段历史。',
+  approach:{x:-3314.1374884034035,y:47.74261242145722,z:443.77956521193977},
+  trim:0x582e23, plaque:0x47332b,
+ },
+ 'way/1527129546': {
+  name:'航务局旧址', description:'这里是招商局湘潭分公司长沙办事处旧址，留有湘江沿岸航运业的历史印记。',
+  approach:{x:-3370.6521322726608,y:45.22461436983755,z:402.00357356827783},
+  trim:0x887963, plaque:0x634d36,
+ },
+});
+
+export function memorialFacadesForEntry(entry, buildings, heightAt) {
+ return buildings.flatMap(building=>{
+  const sourceKey=building.assetSource?.key, recipe=MEMORIAL_FACADES[sourceKey];
+  if(!recipe)return [];
+  const ring=building.polygon;
+  const centre=ring.reduce((sum,[x,z])=>[sum[0]+x/ring.length,sum[1]+z/ring.length],[0,0]);
+  const panels=ring.map(([ax,az],i)=>{
+   const [bx,bz]=ring[(i+1)%ring.length],length=Math.hypot(bx-ax,bz-az);
+   if(length<3)return null;
+   const ux=(bx-ax)/length,uz=(bz-az)/length;
+   const mx=(ax+bx)/2,mz=(az+bz)/2;
+   const t=Math.max(1.35,Math.min(length-1.35,(recipe.approach.x-ax)*ux+(recipe.approach.z-az)*uz));
+   const x=ax+t*ux,z=az+t*uz;
+   const side=Math.sign((mx-centre[0])*-uz+(mz-centre[1])*ux)||1;
+   return {x,z,ux,uz,nx:-uz*side,nz:ux*side,distance:Math.hypot(x-recipe.approach.x,z-recipe.approach.z)};
+  }).filter(Boolean).sort((a,b)=>a.distance-b.distance);
+  const panel=panels[0];
+  if(!panel)return [];
+  const jiayi=sourceKey==='way/1561869870';
+  const offset=jiayi?.18:.045;
+  const x=panel.x+panel.nx*offset,z=panel.z+panel.nz*offset;
+  const spot={x:x+panel.nx*.95,z:z+panel.nz*.95};
+  const y=jiayi?heightAt(spot.x,spot.z):entry.buildingBases?.get(String(building.id))??heightAt(spot.x,spot.z);
+  if(!Number.isFinite(y))return [];
+  return [{...recipe,id:'memorial:'+sourceKey,sourceKey,kind:'memorial',x,y,z,
+   yaw:Math.atan2(-panel.uz,panel.ux),spots:[recipe.approach,spot],estimated:true,curated:true,
+   basis:'依附 OSM 建筑足迹，立面与铭牌按场景估算。'}];
+ });
+}
+
+// The retained north gate predates the current road grading. Keep its mapped
+// footprint and pier bases, and refit the existing upper assembly to the road.
+export function fitTaipingNorthGate(entry, surfaceAt) {
+ const site=entry.heritageSites?.find(s=>s.id==='taiping-historic-street'&&s.owner===entry.key);
+ if(!site)return null;
+ const {frame,centreClearWidthEstimated,centreClearHeightEstimated}=site.claims.gate;
+ const [x,z]=frame.centre,[ux,uz]=frame.u,[vx,vz]=frame.v,half=centreClearWidthEstimated/2;
+ const floor=Math.max(...[-1,0,1].flatMap(v=>Array.from({length:25},(_,i)=>{
+  const u=half*(i/12-1);
+  return surfaceAt(x+ux*u+vx*v,z+uz*u+vz*v,site.baseY)??site.baseY;
+ })));
+ const inGate=([px,pz])=>Math.abs((px-x)*vx+(pz-z)*vz)<1.11&&Math.abs((px-x)*ux+(pz-z)*uz)<7;
+ const isGateShell=shell=>shell.regions.every(r=>r.polygon.every(inGate));
+ const lowestBeam=Math.min(...site.shells.filter(s=>isGateShell(s)&&s.from>site.baseY+2).map(s=>s.from));
+ const lift=Math.max(0,floor+3.48-lowestBeam);
+ const raise=shape=>({...shape,from:shape.from+lift,to:shape.to+lift});
+ site.shells=site.shells.map(shell=>{
+  if(!isGateShell(shell))return shell;
+  if(shell.from>site.baseY+2)return raise(shell);
+  return shell.to>site.baseY+2?{...shell,to:shell.to+lift}:shell;
+ });
+ site.columns=site.columns.map(column=>inGate(column.point)?raise(column):column);
+ site.roofs=site.roofs.map(roof=>roof.sourceKey===site.claims.gate.key?raise(roof):roof);
+ return {floor,beamBottom:site.baseY+centreClearHeightEstimated+lift,lift};
+}
+
 const AIWAN_SOURCE='https://whhlyt.hunan.gov.cn/ggwh/201408/t20140804_5430585.html';
 const DUFU_SOURCE='https://www.csudgroup.com/portal/article/index/navId/59/id/2589/cid/43.html';
 const APPEARANCE={

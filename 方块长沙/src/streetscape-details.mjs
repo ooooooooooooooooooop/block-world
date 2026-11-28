@@ -1,10 +1,135 @@
 import { blendPreset } from './time-of-day.mjs';
 import * as THREE from 'three';
 import { regionContains } from './surface-openings.mjs';
+import { SCENIC_COMPOUNDS } from './scenic-compounds.mjs';
+import { MEMORIAL_FACADES } from './heritage-sites.mjs';
 
 // Expressive streetscape & architectural visual details (crosswalks, street trees,
 // planters, benches, storefront awnings, glowing Changsha signs, rooftop boxes).
-// Purely decorative visual layer: never adds physical collisions or alters real GIS geometry.
+// Visual assemblies leave GIS geometry intact. Historic gate feet are separate solids.
+
+const taiping = SCENIC_COMPOUNDS.sites.find(site => site.id === 'taiping-historic-street');
+const gates = [
+  { name:'坡子街', key:'-4_0', sourceKey:'node/12078195425', road:'184960645', anchor:[-3316.30,670.26] },
+  { name:'潮宗街', key:'-4_-1', sourceKey:'node/5286899857', road:'1523744469', anchor:[-3374.89,-763.18] },
+  { name:'都正街', key:'-3_1', sourceKey:'node/1955293032', road:'185008691', anchor:[-2332.41,1023.81] },
+];
+const lanternLevel = {day:0,sunset:.32,night:.78};
+const memorialLabels = Object.values(MEMORIAL_FACADES).map(site=>site.name);
+
+function memorialLabelTexture() {
+  const canvas=globalThis.document?.createElement('canvas');
+  const context=canvas?.getContext('2d');
+  if (!context) return new THREE.DataTexture(new Uint8Array(4),1,1);
+  canvas.width=256;
+  canvas.height=64*memorialLabels.length;
+  context.font='bold 30px sans-serif';
+  context.fillStyle='#e4c995';
+  context.textAlign='center';
+  context.textBaseline='middle';
+  memorialLabels.forEach((label,i)=>context.fillText(label,128,64*(i+.5)));
+  const texture=new THREE.CanvasTexture(canvas);
+  texture.colorSpace=THREE.SRGBColorSpace;
+  return texture;
+}
+
+function gateFrame(entry, gate, heightAt) {
+  const road = entry.roads?.find(r => String(r.id) === gate.road);
+  if (!road) return null;
+  const points = [...road.points];
+  const distance = p => Math.hypot(p.x-gate.anchor[0],p.z-gate.anchor[1]);
+  if (distance(points.at(-1)) < distance(points[0])) points.reverse();
+  if (distance(points[0]) > .2) return null;
+  let travelled = 0;
+  for (let i = 1; i < points.length && travelled < 30; i++) {
+    const a = points[i-1], b = points[i], length = Math.hypot(b.x-a.x,b.z-a.z);
+    if (length < .01) continue;
+    const ux = (b.z-a.z)/length, uz = -(b.x-a.x)/length;
+    const edge = Math.max(road.width/2, ...(road.crossSection?.bands ?? []).flatMap(band =>
+      [Math.abs(band.min),Math.abs(band.max)]));
+    for (let offset = Math.max(1,7-travelled); offset <= length-1 && travelled+offset <= 30; offset+=1) {
+      const x = a.x+(b.x-a.x)*offset/length, z = a.z+(b.z-a.z)*offset/length;
+      for (const extra of [.65,1.15,1.65]) {
+        const half = edge+extra;
+        const feet = [-half,half].map(u => {
+          const px=x+ux*u,pz=z+uz*u;
+          return {x:px,z:pz,y:heightAt(px,pz),radius:.4};
+        });
+        if (feet.every(p => Number.isFinite(p.y) && insideGateChunk(entry,p) && vergeClear(entry,p))) return {x,z,ux,uz,half,feet};
+      }
+    }
+    travelled += length;
+  }
+  return null;
+}
+
+function insideGateChunk(entry,{x,z,radius}) {
+  const {originX,originZ,terrain:{size}}=entry;
+  return x-radius>=originX&&x+radius<originX+size&&z-radius>=originZ&&z+radius<originZ+size;
+}
+
+function historicDetails(entry, options) {
+  const {heightAt,memorials=[],surfaceAt=heightAt,taipingGate} = options;
+  const items=[], colliders=[], evidence=[];
+  const box=(x,y,z,ry,sx,sy,sz,color,glow=0,label=0)=>items.push({
+    x:x-entry.originX,y,z:z-entry.originZ,ry,sx,sy,sz,color,glow,label,
+  });
+  function addGate(gate, frame, reused=false) {
+    const {x,z,ux,uz,half,feet=[]}=frame, yaw=Math.atan2(-uz,ux);
+    const floor=(reused?taipingGate?.floor:undefined) ?? Math.max(...Array.from({length:25},(_,i)=>{
+      const u=half*(i/12-1),px=x+ux*u,pz=z+uz*u;
+      return surfaceAt(px,pz,reused?taiping.baseY:undefined)??heightAt(px,pz)??0;
+    }),...feet.map(p=>p.y));
+    const beamBottom=floor+4.08, lanternBottom=floor+3.48;
+    if(!reused){
+      for(const foot of feet){
+        box(foot.x,foot.y+.14,foot.z,yaw,.56,.32,.56,0x85776a);
+        box(foot.x,(foot.y+beamBottom)/2,foot.z,yaw,.36,beamBottom-foot.y,.36,0x6d3025);
+        colliders.push({kind:'historic-gate-foot',sourceKey:gate.sourceKey,...foot,
+          alongX:ux,alongZ:uz,halfAlong:.28,halfAcross:.28,minY:foot.y-.02,maxY:beamBottom});
+      }
+      box(x,beamBottom+.18,z,yaw,2*half+.55,.36,.55,0x64342a);
+      box(x,beamBottom+.48,z,yaw,2*half+1.15,.24,.96,0x3d4545);
+      box(x,beamBottom+.65,z,yaw,2*half+.65,.14,.54,0x505854);
+      box(x,beamBottom+.10,z,yaw,Math.min(half,2.4),.52,.60,0x572e25);
+    }
+    for(const u of [-.71,-.355,0,.355,.71].map(fraction=>fraction*half)){
+      const lx=x+ux*u,lz=z+uz*u;
+      for(const side of reused?[-1,1]:[0]){
+        const px=lx-uz*side*.78,pz=lz+ux*side*.78;
+        box(px,floor+(reused?4.48:3.98),pz,yaw,.035,reused?1.36:.30,.035,0x754739);
+        box(px,lanternBottom+.29,pz,yaw,.34,.42,.34,0xc93c26,1);
+        box(px,lanternBottom+.29,pz,yaw,.42,.30,.42,0xde4e2b,1);
+        box(px,lanternBottom+.075,pz,yaw,.12,.15,.12,0x9e281d,.45);
+      }
+    }
+    if(reused){
+      for(const side of [-1,1])box(x-uz*side*.78,floor+5.16,z+ux*side*.78,yaw,2*half,.045,.045,0x754739);
+    }
+    const lowest=Math.min(lanternBottom,reused?(taipingGate?.beamBottom??taiping.baseY+taiping.claims.gate.centreClearHeightEstimated):beamBottom-.16);
+    evidence.push({...gate,estimated:true,curated:true,reused,floor,lowest,clearance:lowest-floor,
+      span:{x,z,ux,uz,half},feet});
+  }
+  if (heightAt && entry.key === taiping.owner) {
+    const {key,frame,centreClearWidthEstimated}=taiping.claims.gate;
+    addGate({name:'太平街',sourceKey:key},{
+      x:frame.centre[0],z:frame.centre[1],ux:frame.u[0],uz:frame.u[1],half:centreClearWidthEstimated/2,
+    },true);
+  }
+  for (const gate of gates.filter(g => g.key===entry.key && heightAt)) {
+    const frame=gateFrame(entry,gate,heightAt);
+    if (frame) addGate(gate,frame);
+  }
+  for (const facade of memorials) {
+    const {x,y,z,yaw,trim,plaque}=facade;
+    box(x,y+1.63,z,yaw,1.32,.7,.11,trim);
+    box(x,y+1.63,z,yaw,1.20,.58,.135,plaque,0,memorialLabels.indexOf(facade.name)+1);
+    for (const dy of [-.16,.16]) box(x,y+1.63+dy,z,yaw,.91,.028,.15,0xbca371);
+    box(x,y+2.14,z,yaw,2.40,.08,.19,trim);
+    box(x,y+.56,z,yaw,2.30,.13,.125,trim);
+  }
+  return {items,colliders,evidence,memorials};
+}
 
 const LEAF_COLORS = Object.freeze([0x4c8c4a, 0x5d9e4d, 0x3f7d45, 0x6ba654, 0x7cb05b]);
 const AWNING_COLORS = Object.freeze([0xc44b3d, 0x2f6d5d, 0xd48b3b, 0x3b5f85, 0xb85c42, 0x8a4b3e]);
@@ -150,8 +275,27 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
     emissive: 0xffd28a,
     emissiveIntensity: 0.18,
   });
+  const matHistoric = new THREE.MeshLambertMaterial({color:0xffffff,emissive:0xe94c27,emissiveIntensity:0});
+  const labelTexture=memorialLabelTexture();
+  matHistoric.onBeforeCompile = shader => {
+    shader.uniforms.memorialLabelMap={value:labelTexture};
+    const varyings='varying float vLanternGlow; varying vec3 vMemorialLabel;\n';
+    shader.vertexShader = 'attribute float lanternGlow; attribute float memorialLabel;\n'+varyings+shader.vertexShader
+      .replace('#include <begin_vertex>',`#include <begin_vertex>
+vLanternGlow = lanternGlow;
+vMemorialLabel = vec3(uv, abs(normal.z) > 0.5 ? memorialLabel : 0.0);`);
+    shader.fragmentShader = 'uniform sampler2D memorialLabelMap;\n'+varyings+shader.fragmentShader
+      .replace('#include <color_fragment>',`#include <color_fragment>
+if (vMemorialLabel.z > 0.5) {
+  vec2 labelUV = vec2(vMemorialLabel.x, (vMemorialLabel.y + ${memorialLabels.length}.0 - vMemorialLabel.z) / ${memorialLabels.length}.0);
+  vec4 ink = texture2D(memorialLabelMap, labelUV);
+  diffuseColor.rgb = mix(diffuseColor.rgb, ink.rgb, ink.a);
+}`)
+      .replace('vec3 totalEmissiveRadiance = emissive;', 'vec3 totalEmissiveRadiance = emissive * vLanternGlow;');
+  };
+  matHistoric.customProgramCacheKey = () => 'historic-lantern-glow';
 
-  const sharedMaterials = [matMarking, matPlanter, matTrunk, matLeaf, matAccent, matRoof, matSign];
+  const sharedMaterials = [matMarking, matPlanter, matTrunk, matLeaf, matAccent, matRoof, matSign, matHistoric];
   for (const m of sharedMaterials) m.userData.worldShared = true;
 
   let timeMode = 'day';
@@ -159,6 +303,7 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
   function setTime(mode) {
     if (!['day', 'sunset', 'night'].includes(mode)) return;
     timeMode = mode;
+    matHistoric.emissiveIntensity = lanternLevel[mode];
     if (mode === 'night') {
       matSign.emissive.setHex(0xffe0a8);
       matSign.emissiveIntensity = 0.95;
@@ -179,9 +324,10 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
     const {a,b,weight} = sample.pmrem;
     matSign.emissive.setHex(signColors[a]).lerp(signBlend.setHex(signColors[b]),weight);
     matSign.emissiveIntensity = blendPreset(signLevel,sample);
+    matHistoric.emissiveIntensity = blendPreset(lanternLevel,sample);
   }
 
-  function buildChunkDetails(entry, { heightAt, buildingsAt, waterAt, roadHeight, reserved, ecologyAllowed, ecologyEnabled = true, greenAreas = entry.landuse ?? [] } = {}) {
+  function buildChunkDetails(entry, { heightAt, buildingsAt, waterAt, roadHeight, reserved, ecologyAllowed, ecologyEnabled = true, greenAreas = entry.landuse ?? [], surfaceAt, memorials, taipingGate } = {}) {
     const group = new THREE.Group();
     group.name = `streetscape-${entry.key}`;
     group.userData = { decorativeVisual: true, estimated: true, role: 'expressive-streetscape-visual' };
@@ -498,6 +644,15 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
       }
     }
 
+    const historic = historicDetails(entry,{heightAt,surfaceAt,memorials,taipingGate});
+    const historicMesh = buildInstancedBoxes(historic.items,matHistoric,'historic-street-details');
+    if (historicMesh) {
+      historicMesh.geometry.setAttribute('lanternGlow',new THREE.InstancedBufferAttribute(
+        Float32Array.from(historic.items,item=>item.glow),1));
+      historicMesh.geometry.setAttribute('memorialLabel',new THREE.InstancedBufferAttribute(
+        Float32Array.from(historic.items,item=>item.label),1));
+      Object.assign(historicMesh.userData,{curated:true,gates:historic.evidence,memorials:historic.memorials});
+    }
     const meshes = [
       buildInstancedBoxes(markings, matMarking, 'streetscape-crosswalk'),
       buildInstancedBoxes(planters, matPlanter, 'streetscape-planter'),
@@ -506,6 +661,7 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
       buildInstancedBoxes(accents, matAccent, 'streetscape-accent'),
       buildInstancedBoxes(roofs, matRoof, 'streetscape-roof'),
       buildInstancedBoxes(signs, matSign, 'streetscape-sign'),
+      historicMesh,
     ].filter(Boolean);
 
     for (const m of meshes) group.add(m);
@@ -529,7 +685,9 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
     return {
       group,
       ecology,
-      occupancy: [markings, planters, trunks, leaves, accents, roofs, signs, medium, highGroundcover, highVerges]
+      historic:{mesh:historicMesh,gates:historic.evidence,memorials:historic.memorials,colliders:historic.colliders,
+        drawCalls:Number(Boolean(historicMesh))},
+      occupancy: [markings, planters, trunks, leaves, accents, roofs, signs, medium, highGroundcover, highVerges,historic.items]
         .flatMap(items => items.map(item => {
           const x=ox+item.x,z=oz+item.z;
           if(item.rx||item.rz){
@@ -578,6 +736,7 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
   }
 
   function dispose() {
+    labelTexture.dispose();
     for (const m of sharedMaterials) m.dispose();
   }
 

@@ -113,7 +113,9 @@ function makeMaterials() {
 export function classifyLandmark(poi) {
   const model = String(poi?.model ?? '').toLowerCase();
   const text = `${poi?.name ?? ''} ${poi?.category ?? ''}`;
-  if (model.includes('tianxin') || text.includes('天心阁')) return 'tianxin-ge';
+  const identity = poi && poiObjectId(poi);
+  if (poi?.id === 'cs-prd-e4f8ac08be' || identity === 'osm:way/1220125977') return null;
+  if (identity === 'osm:way/481120086') return 'tianxin-ge';
   if (model.includes('dufu') || text.includes('杜甫江阁')) return 'dufu-jiangge';
   if (model.includes('art') || /艺术建筑|美术馆|艺术中心/.test(text)) return 'art-architecture';
   if (model.includes('ancient') || /古建|寺|书院|祠|殿|阁|楼/.test(text)) return 'ancient-architecture';

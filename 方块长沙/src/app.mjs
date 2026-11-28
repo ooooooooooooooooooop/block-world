@@ -1028,8 +1028,9 @@ function bind(){
     select.onfocus=()=>{input.clear();world.stopMovement();};
     select.onkeydown=e=>{if(e.code!=='Escape')e.stopPropagation();};
   }
-  $('time-flow').onchange=e=>{world.setTimeFlow(e.target.checked);syncClockControls();};
+  $('time-flow').onchange=e=>{world.setTimeFlow(e.target.checked);syncClockControls();saveProgress();};
   $('time-hour').oninput=e=>{world.setTimeOfDay(Number(e.target.value)/60);syncClockControls();};
+  $('time-hour').onchange=()=>saveProgress();
   for(const id of ['time-flow','time-hour']){
     $(id).onfocus=()=>{input.clear();world.stopMovement();};
     $(id).onkeydown=e=>{if(e.code!=='Escape')e.stopPropagation();};
@@ -1100,12 +1101,18 @@ function openPlace({place}){
     if(auto){auto=false;$('auto-walk').textContent='沿路线前行';}
     restingBenchId=place.id;updateInteractionHint();return;
   }
-  const metro=place.kind==='metro',foyer=place.kind==='foyer';
+  const metro=place.kind==='metro',foyer=place.kind==='foyer',memorial=place.kind==='memorial';
   $('place-title').textContent=metro?`${place.exit.stationName} ${place.exit.id} 号口`:place.name;
   $('place-basis').textContent=metro?`1 / 2 号线 · ${place.exit.wgs84?'地图来源点，未经实测':'照片场景估算位置'}`:foyer?'':place.estimated?'景点设施位置按地图道路边缘估算 · 路牌指向未核实':'路牌指向未核实';
   $('place-basis').hidden=!$('place-basis').textContent;
   $('place-description').textContent=metro?'本出口仅建模至楼梯端墙。地下站厅暂未开放，请沿地面步行。':foyer?'当前可在已建公共连接内步行。其余站厅及乘车区域暂未开放，请沿现有通道返回地面。':'';
   $('place-description').hidden=!$('place-description').textContent;
+  if(memorial){
+    $('place-basis').hidden=false;
+    $('place-basis').textContent=place.basis;
+    $('place-description').hidden=false;
+    $('place-description').textContent=place.description;
+  }
   const places=foyer?[]:world.getMapPlaces();
   const nearby=nearbyPlaceDestinations(world.getState(),places);
   $('place-nearby-heading').hidden=foyer||!nearby.length;
@@ -1126,7 +1133,7 @@ function updateInteractionHint(){
   if(!explorationVisible()){clearRest();hint.hidden=true;return;}
   const npc=world.getInteractionCandidate(),candidate=npc?null:world.getPlaceInteractionCandidate();
   if(restingBenchId&&candidate?.place.id!==restingBenchId)clearRest();
-  const action=npc?'聊聊长沙':{metro:'查看出入口',foyer:'查看出入口',guidepost:'查看路牌',bench:'小憩'}[candidate?.place.kind];
+  const action=npc?'聊聊长沙':{metro:'查看出入口',foyer:'查看出入口',guidepost:'查看路牌',bench:'小憩',memorial:'阅读纪念铭牌'}[candidate?.place.kind];
   const bench=candidate?.place.kind==='bench'?candidate.place:null;
   const note=bench?.proceduralPublicFurniture?` · ${bench.basis}`:bench?.estimated?' · 景点设施位置按地图道路边缘估算':'';
   const message=restingBenchId?'小憩片刻 · 移动即可起身'+note:action&&action+note;

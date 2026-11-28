@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {createWorld} from '../src/world.mjs';
+import {createWorld,segmentHitsFurniture} from '../src/world.mjs';
+import {BIKE_BODY,bikeBodyPoints} from '../src/bike-motion.mjs';
 import {createSourceModelKit} from '../src/source-model-sites.mjs';
 import {createModelLibrary} from '../src/model-assets.mjs';
 import {buildGraph,findRoute} from '../src/routes.mjs';
@@ -51,6 +52,28 @@ test('real Changsha chunks support navigation and single passport receipts on bo
     publicAreas:read('data/public-areas.json'),environmentObjects:read('data/environment-objects.json')};
   const world=await createWorld(options);
   t.after(world.dispose);
+  for(const stop of [...CITY_ITINERARIES[0].stops.slice(0,2),CITY_ITINERARIES[0].stops[4],CITY_ITINERARIES[1].stops[0]]){
+    assert.equal(await world.restore(stop.destination.world),true,stop.name);
+  }
+  const streetEvidence=world.getHistoricStreetsEvidence();
+  const gates=streetEvidence.flatMap(e=>e.gates);
+  assert.equal(gates.length,4,JSON.stringify(streetEvidence));
+  assert.equal(streetEvidence.reduce((n,e)=>n+e.drawCalls,0),3);
+  for(const gate of gates){
+    const {x,z,ux,uz,half}=gate.span;
+    const ground=Array.from({length:9},(_,i)=>world.getWalkingSurfaceAt({
+      x:x+(i/4-1)*half*ux,z:z+(i/4-1)*half*uz,y:gate.floor,
+    })).filter(Number.isFinite);
+    assert.ok(ground.length>0&&gate.lowest-Math.max(...ground)>=3.2,JSON.stringify({gate,ground}));
+  }
+  t.diagnostic(JSON.stringify({drawCalls:3,pointLights:0,clearanceMeters:Object.fromEntries(
+    gates.map(g=>[g.name,Number(g.clearance.toFixed(3))]))}));
+  for(const memorial of streetEvidence.flatMap(e=>e.memorials)){
+    assert.ok(memorial.estimated&&memorial.curated);
+    assert.equal(await world.restore(memorial.approach),true);
+    assert.equal(world.getPlaceInteractionCandidate()?.place.id,memorial.id);
+  }
+  assert.equal(streetEvidence.flatMap(e=>e.memorials).length,2);
   const journey=createJourney({pois}),trip=journey.exploration;
   const lastStop=CITY_ITINERARIES.at(-1).stops.at(-1);
   assert.equal(world.getPlaceDestination(lastStop.destination).public,null);
@@ -77,6 +100,10 @@ test('real Changsha chunks support navigation and single passport receipts on bo
       assert.ok(world.getStandingSupport(anchor.approach),stop.name);
       assert.ok(world.getStandingSupport(anchor.world),stop.name);
       assert.ok(world.traceWalk(anchor.approach,anchor.world,{body:true}).allowed,stop.name);
+      const heading=Math.atan2(anchor.world.x-anchor.approach.x,-(anchor.world.z-anchor.approach.z));
+      const bikeStart=bikeBodyPoints(anchor.approach,heading),bikeEnd=bikeBodyPoints(anchor.world,heading);
+      const furniture=world.getHistoricStreetsEvidence().flatMap(e=>e.colliders);
+      assert.ok(bikeStart.every((p,i)=>!segmentHitsFurniture({furniture},p,bikeEnd[i],null,BIKE_BODY)),stop.name);
       if(stop.observationId)assert.equal(anchor.source.observationId,stop.observationId);
       const metres=Math.hypot(anchor.approach.x-anchor.world.x,anchor.approach.z-anchor.world.z);
       if(stop.observationId==='dufu-pavilion:observation')assert.equal(metres.toFixed(2),'6.76');
@@ -128,4 +155,6 @@ test('real Changsha chunks support navigation and single passport receipts on bo
   assert.equal(await blocked.restore(point),true);
   assert.equal(blocked.traceWalk(point,target.world,{body:true}).reason,'building-collision');
   assert.equal(blocked.getScenicArrival(stop.destination),null);
+  world.dispose();
+  assert.deepEqual(world.getHistoricStreetsEvidence(),[]);
 });

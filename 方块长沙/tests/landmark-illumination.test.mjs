@@ -118,10 +118,11 @@ test('Tianxin visual preserves catalog identity, bounds, photography and legacy 
     disposeTree(refined);
     assert.deepEqual([geometryDisposals,materialDisposals],[1,1]);
   }
-  const unrefined = createLandmark(wall,{refineTianxin:true});
-  assert.equal(unrefined.children.length,6);
-  assert.ok(unrefined.children.every(o => o.material.visible));
-  disposeTree(unrefined);
+  assert.equal(poiObjectId(wall),'osm:way/1220125977');
+  for(const refineTianxin of [false,true]){
+    assert.equal(createLandmark(wall,{refineTianxin}),null);
+    assert.equal(createLandmark({...wall,model:'tianxin-ge'},{refineTianxin}),null);
+  }
   disposeTree(baseline);
 });
 

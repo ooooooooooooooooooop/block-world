@@ -22,6 +22,14 @@ export function nearbyPlaceDestinations(from, pois, {limit=3,maxDistance=500}={}
 
 export function* loadedInteractionPlaces(entries, from, {standingAt,bodyRadius}) {
   for (const entry of entries) {
+    for (const memorial of entry.streetscape?.historic?.memorials??[]) {
+      const anchors=memorial.spots.flatMap(spot=>{
+        if(Math.hypot(spot.x-from.x,spot.z-from.z)>3) return [];
+        const support=standingAt({...spot,y:spot.y??from.y});
+        return support?[{...spot,y:support.y}]:[];
+      });
+      if(anchors.length)yield {...memorial,anchors};
+    }
     for (const record of entry.walkConnections??[]) {
       if (record.terminal==='closed-modeled-run') {
         const exit=SURFACE_METRO_EXITS.find(e=>record.spaceId===`metro:${e.stationName}:${e.id}`);
