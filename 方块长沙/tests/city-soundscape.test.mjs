@@ -45,6 +45,80 @@ const scene=(time='day',green=.8,enclosure='outdoor')=>({time,enclosure,weights:
 function update(graph,value=scene()){graph.update(value.mix,value);}
 const ecology=graph=>graph.evidence().soundscape.ecology;
 
+test('representative beds blend into and out of the same gain nodes',()=>{
+ const context=richContext(),graph=createAmbienceGraph(context);
+ graph.setRunning(true);
+ const targets=()=>({...graph.evidence().targets,crowd:graph.evidence().soundscape.crowdTarget});
+ const mix={air:.2,water:.2,foliage:.2,crowd:.2};
+ const baseline=targets();
+ for(const [placeId,bed,gain] of [
+  ['wuyi-square','crowd',.9*.045],['dufu-pavilion','water',.92*.13],
+  ['orange-isle','water',.85*.13],['yuelu-academy','foliage',.88*.09],
+ ]){
+  graph.update(mix,{place:{placeId,weight:1}});
+  assert.ok(Math.abs(targets()[bed]-gain)<1e-9);
+  graph.update(mix,{place:{placeId,weight:0}});
+  const base=targets()[bed];
+  graph.update(mix,{place:{placeId,weight:.5}});
+  assert.ok(Math.abs(targets()[bed]-(gain+base)/2)<1e-9);
+ }
+ graph.update(baseline,{place:{placeId:null,weight:0}});
+ assert.deepEqual(targets(),baseline);
+ assert.ok(context.nodes.flatMap(n=>n.gain?.events??[]).some(e=>e[0]==='target'&&e[3]===.55));
+ graph.dispose();
+});
+
+test('autoplay denial, unavailable Web Audio and partial graph failure degrade cleanly',async()=>{
+ const preferences={enabled:true,volume:.4};
+ const absent=createCityAudio({preferences,contextFactory:()=>null});
+ await absent.setActive(true);
+ assert.equal(absent.evidence().ambienceIssue,'unavailable');
+ await absent.dispose();
+
+ const broken=richContext();
+ broken.createBiquadFilter=()=>{throw Error('initialization failed');};
+ const failed=createCityAudio({preferences,contextFactory:()=>broken});
+ await failed.setActive(true);
+ assert.equal(failed.evidence().graph,null);
+ assert.equal(broken.state,'closed');
+ assert.ok(broken.nodes.every(n=>!n.connected));
+ await failed.dispose();
+
+ const context=richContext();context.setState('suspended');
+ const resume=context.resume;
+ context.resume=async()=>{throw new DOMException('Requires user activation','NotAllowedError');};
+ const audio=createCityAudio({preferences,contextFactory:()=>context});
+ await audio.setActive(true);
+ assert.equal(audio.evidence().ambienceIssue,'blocked');
+ assert.deepEqual(audio.preferences(),preferences);
+ assert.equal(audio.needsUnlock(),true);
+ context.resume=resume;await audio.unlock();
+ assert.equal(audio.evidence().ambienceIssue,null);
+ assert.equal(audio.evidence().graph.master,.4);
+ await audio.setVolume(0);
+ const saved=JSON.parse(JSON.stringify(audio.preferences()));
+ const restored=createCityAudio({preferences:saved,contextFactory:()=>assert.fail('Muted refresh created a context')});
+ await restored.setActive(true);
+ assert.deepEqual(restored.preferences(),{enabled:true,volume:0});
+ assert.equal(restored.evidence().contextsCreated,0);
+ await restored.dispose();await audio.dispose();
+ assert.ok(context.nodes.every(n=>!n.connected));
+});
+
+test('a gesture can unlock ambience while the first autoplay resume is pending',async()=>{
+ const context=richContext();context.setState('suspended');
+ const resume=context.resume;
+ let resolveFirst;
+ context.resume=()=>new Promise(resolve=>{resolveFirst=resolve;});
+ const audio=createCityAudio({preferences:{enabled:true},contextFactory:()=>context});
+ const first=audio.setActive(true);
+ assert.ok(audio.needsUnlock());
+ context.resume=resume;await audio.unlock();
+ resolveFirst();await first;
+ assert.equal(audio.evidence().graph.master,.35);
+ await audio.dispose();
+});
+
 test('minimal context retains the five legacy sources and one buffer',()=>{
  const context=richContext();delete context.createOscillator;
  const graph=createAmbienceGraph(context);graph.setRunning(true);update(graph);

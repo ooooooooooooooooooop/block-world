@@ -60,6 +60,23 @@ function podiumPanels(glazed=false){return texture((g,s)=>{
  else{g.strokeStyle='#b9bcb9';g.lineWidth=1;for(let row=0;row<3;row++){const y=row*s/3;g.beginPath();g.moveTo(0,y);g.lineTo(s,y);for(let x=-(row%2)*s/8;x<s;x+=s/4){g.moveTo(x,y);g.lineTo(x,y+s/3);}g.stroke();}}
 },128);}
 function retailMarble(){const t=texture((g,s)=>{g.fillStyle='#302b2a';g.fillRect(0,0,s,s);for(let i=0;i<9;i++){g.strokeStyle=i%3?'#776653':'#b59c74';g.lineWidth=i%3?1:2;g.beginPath();for(let y=0;y<=s;y+=8){const x=(i*29+Math.sin(y*.026+i)*8+y*.16)%s;y?g.lineTo(x,y):g.moveTo(x,y);}g.stroke();}},128);t.userData.repeatMetres=3;return t;}
+// Abstract display inside the existing L1 pane. Colours and layout are estimates.
+function heiwadoShowcase(){return texture(g=>{
+ g.fillStyle='#354950';g.fillRect(0,0,128,128);
+ g.fillStyle='#817467';g.fillRect(7,18,114,88);
+ g.fillStyle='#ad9980';g.fillRect(10,21,108,3);
+ for(const y of [45,72,97]){
+  g.fillStyle='#554e48';g.fillRect(14,y-16,100,16);
+  for(let i=0;i<6;i++){
+   const height=5+Math.floor(hash(i,y)*10);
+   g.fillStyle=['#c3aa88','#749697','#a36f60'][Math.floor(hash(i+5,y)*3)];
+   g.fillRect(17+i*16,y-height,7+i%3,height);
+  }
+  g.fillStyle='#d2b48b';g.fillRect(12,y,104,2);
+ }
+ g.fillStyle='rgba(184,215,219,.27)';g.beginPath();
+ g.moveTo(18,0);g.lineTo(45,0);g.lineTo(99,128);g.lineTo(76,128);g.closePath();g.fill();
+},128);}
 function heiwadoBrand(group,x,y,z,w,h,rotation){
  const c=document.createElement('canvas');c.width=1536;c.height=Math.round(1536*h/w);const g=c.getContext('2d'),q=c.height*.78,left=c.width*.13,top=(c.height-q)/2;
  g.fillStyle='#b91f3b';g.fillRect(left,top,q,q);
@@ -106,7 +123,9 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  const crownLighting={day:0,sunset:.07,night:.32,estimated:true};
  crownTrim.emissive.setHex(0xadc9d8);crownTrim.emissiveIntensity=crownLighting.day;
  crownTrim.userData.crownLighting=crownLighting;
- const pooled=[facadeMetal,facadePale,facadeLight,podiumStone,podiumGlass,retailMarbleMaterial,gradientGlass,ribbonTrim,heiwadoWhite,glass,stone,pavement,asphalt,trim,dark,cream,wood,leaf,trunk,hedge,glow,red,white,aqua,grass,goldLeaf,bronze,flower,sculpture,clearGlass,orange];for(const m of pooled)for(const t of[m.map,m.emissiveMap])if(t){t.anisotropy=anisotropy;t.needsUpdate=true;}
+ const showcase=mat(0xffffff,{map:heiwadoShowcase(),transparent:true,opacity:.58,roughness:.24,side:THREE.DoubleSide});
+ showcase.name='heiwado-l1-showcase';showcase.userData.estimated=true;
+ const pooled=[facadeMetal,facadePale,facadeLight,podiumStone,podiumGlass,retailMarbleMaterial,gradientGlass,ribbonTrim,heiwadoWhite,glass,stone,pavement,asphalt,trim,dark,cream,wood,leaf,trunk,hedge,glow,red,white,aqua,grass,goldLeaf,bronze,flower,sculpture,clearGlass,showcase,orange];for(const m of pooled)for(const t of[m.map,m.emissiveMap])if(t){t.anisotropy=anisotropy;t.needsUpdate=true;}
  for(const [name,m]of Object.entries({glass,aqua,sculpture,clearGlass})){m.name=`city-${name}`;m.userData.cityMaterial.colourSource={state:'authored-default',source:null,observedAt:null,basis:'existing model inputs; colour and optical values remain estimates'};}
  const interiorWall=mat(0xd8d4c8),interiorCeiling=mat(0xefeee7);pooled.push(interiorWall,interiorCeiling);
  const indoorFloor=mat(0xe9dfc8,{map:surfaces.texture('paving')}),indoorDisplay=mat(0x343533),indoorMannequin=mat(0xe9e4d8);pooled.push(indoorFloor,indoorDisplay,indoorMannequin);
@@ -271,7 +290,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
     for(const[dx,dz]of[[-7,-5],[7,-5],[-7,5],[7,5]]){const ax=rx+dx,az=rz+dz;if(roofRectInside(ax,az,.95,.7)){box(group,dark,ax,roofY,az,1.9,.92,1.4);for(let rib=-.65;rib<=.65;rib+=.32)box(group,trim,ax+rib,roofY+.08,az-.72,.075,.7,.06);}}
     group.userData.roofEquipment='access and mechanical blocks are photo-calibrated estimates';
    }
-   const curvedFront=createPathFrontage({id:'heiwado-curved-street',path:streetPath,offset:.28,entry,spacing:2.6,source:{url:'https://toki.co.jp/tokistar/en/gallery/heiwado-changsha-city/',state:'photo-informed-estimate',tenantIdentity:'unknown',basis:'continuous curved lower frontage and piers; local dimensions estimated'},levels:[{id:'L1',floorAt:(x,z)=>sampleGround?.(x,z)??y,sill:.45,height:4.15,fasciaAt:4.6,fasciaHeight:.28,transoms:[]}],materials:{glass:clearGlass,frame:trim,back:dark,fascia:cream}});group.add(curvedFront.group);group.userData.curvedFrontages=curvedFront.evidence;
+   const curvedFront=createPathFrontage({id:'heiwado-curved-street',path:streetPath,offset:.28,entry,spacing:2.6,source:{url:'https://toki.co.jp/tokistar/en/gallery/heiwado-changsha-city/',state:'photo-informed-estimate',tenantIdentity:'unknown',basis:'continuous curved lower frontage and piers; local dimensions estimated'},levels:[{id:'L1',floorAt:(x,z)=>sampleGround?.(x,z)??y,sill:.45,height:4.15,fasciaAt:4.6,fasciaHeight:.28,transoms:[]}],materials:{glass:showcase,frame:trim,back:dark,fascia:cream}});group.add(curvedFront.group);group.userData.curvedFrontages=curvedFront.evidence;
    // The external golden arches are visible at the right end of the 2025 image. The bay position is photo-estimated; no current tenant or floor is inferred.
    if(arcPath.length>4){const p=arcPath.at(arcPath.length*.88),q=[p.x-entry.originX,p.z-entry.originZ],nx=p.nx,nz=p.nz;
     const logo=new THREE.Group();logo.position.set(q[0]+nx*.43,y+2.85,q[1]+nz*.43);logo.rotation.y=Math.atan2(nx,nz);

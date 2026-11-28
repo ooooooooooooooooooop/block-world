@@ -13,9 +13,36 @@ import {decorateSurfaceMetroExits} from '../src/wuyi-metro-render.mjs';
 import {SURFACE_METRO_EXITS} from '../src/wuyi-metro-exits.mjs';
 import {COURT_TRANSIT} from '../src/wuyi-transit.mjs';
 import {resolveEnvironmentObject} from '../src/environment-objects.mjs';
+import {representativeDialogue,representativePlaceAt} from '../src/npc-dialogue.mjs';
 
 const p=(x=0,y=0,z=0)=>({x,y,z});
 const options={bodyRadius:.5,standingAt:anchor=>({y:anchor.y})};
+const representativeIds=new Map([
+  ['cs-prd-8fd28c3acb','dufu-pavilion'],['cs-prd-4612f9c845','yuelu-academy'],
+  ['scene:osm:way/1382705167','orange-isle'],['scene:osm:way/1559407355','orange-isle'],
+  ['cs-prd-65a73941e5','orange-isle'],
+]);
+
+test('four representative NPC greetings use their public anchor height and time',()=>{
+  const anchors=['wuyi-square','dufu-pavilion','orange-isle','yuelu-academy'].map((placeId,i)=>({...p(i*500,60,0),placeId}));
+  for(const anchor of anchors){
+    const {placeId}=anchor,match=representativePlaceAt(anchor,anchors);
+    assert.deepEqual(match,{placeId,weight:1});
+    const day=representativeDialogue(match,'day'),night=representativeDialogue(match,'night');
+    assert.equal(day.time,'day');assert.equal(night.time,'night');
+    assert.equal(day.placeId,placeId);assert.equal(night.placeId,placeId);
+    assert.notEqual(day.line,night.line);
+    for(const {line} of [day,night]){
+      assert.match(line,/\p{Script=Han}/u);
+      assert.doesNotMatch(line,/[?\uFFFD]/u);
+    }
+    for(const y of [59,61,52,68,undefined]){
+      const offLevel=representativePlaceAt({...anchor,y},anchors);
+      assert.equal(offLevel.weight,0);
+      assert.equal(representativeDialogue(offLevel,'day'),null);
+    }
+  }
+});
 const stage6Entrances=[
   ['landmark-yanghu-egret-tower','osm:way/1014491356','yanghu-egret-tower:source-front-approach',-1,'-8_7','洋湖白鹭塔导览'],
   ['scene:amap:B0JGBU77AI','amap:B0JGBU77AI','qiatongxue-square:native-street-approach',-1,'-4_3','恰同学少年广场导览'],
@@ -69,6 +96,7 @@ test('assembled landmark entrances expose the E guide only within physical reach
     publicAreas:read('data/public-areas.json'),environmentObjects:read('data/environment-objects.json')});
   t.after(world.dispose);
   world.render();
+  assert.equal(world.getAmbience().place.placeId,'wuyi-square');
   const cases=[
     ['cs-prd-8fd28c3acb','osm:way/1304229071','dufu-pavilion:north-gallery-entry',-1],
     ['cs-prd-8fd28c3acb','osm:way/1304229071','dufu-pavilion:south-pavilion-entry',-1],
@@ -107,6 +135,11 @@ test('assembled landmark entrances expose the E guide only within physical reach
     const point=path.points.at(end);
     if(pathId==='kaifu-temple:street-gate')assert.equal(Math.floor(point.z/manifest.chunkSize),-3);
     assert.equal(await world.restore(point),true,pathId);
+    if(representativeIds.has(id)){
+      const place=world.getAmbience().place;
+      assert.equal(place.placeId,representativeIds.get(id),pathId);
+      assert.ok(place.weight>.95,pathId);
+    }
     const candidate=world.getPlaceInteractionCandidate();
     assert.equal(candidate?.place.id,id,JSON.stringify({pathId,point,state:world.getState()}));
     assert.equal(candidate.place.kind,'landmark-guide');

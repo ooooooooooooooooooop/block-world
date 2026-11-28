@@ -25,7 +25,7 @@ import {postcardFilename,renderCustomPostcard} from './custom-postcard.mjs';
 import {photoId,sha256} from './browser-crypto.mjs';
 import {bindLanPanel} from './lan-panel.mjs';
 import {createCityExperience,bearingTo,filterPlacesForVisit,placeComponents,productionPlaces,PHOTO_LOOKOUTS} from './city-experience.mjs';
-import {createDialoguePicker,DIALOGUE_ZONE_LABELS,resolveDialogueZone,resolveDialogueZoneV2,resolveNpcPersona} from './npc-dialogue.mjs';
+import {createDialoguePicker,DIALOGUE_ZONE_LABELS,representativeDialogue,resolveDialogueZone,resolveDialogueZoneV2,resolveNpcPersona} from './npc-dialogue.mjs';
 import {buildStampWallEntries,loadPoiVisuals,resolvePoiPostcard,resolvePoiStamp} from './poi-visuals.mjs';
 import {guideDurationSeconds,pickDefaultGuideChapter,resolvePoiGuideChapters,resolveScenicStopGuide,resolveScenicStopGuideEn,validAudioGuidesEn,validAudioGuidesV2} from './audio-guide-v2.mjs';
 import {pickAlbumCaption,resolveNpcPortrait,resolvePoiChronicle,resolveRouteBanner,validNpcDialoguesV2,validPack6Art,validPoiChronicles,validPoiNarrativesEn,validWalkStories,validWalkStoriesEn} from './city-stories.mjs';
@@ -314,6 +314,7 @@ function syncNpcVoiceButton(audioPath){
   else{$('npc-voice').hidden=true;delete $('npc-voice').dataset.voicePath;}
 }
 function openNpc(result){
+  const local=representativeDialogue(result.representativePlace,currentTime);
   const state=world.getState(),poiMap=new Map(pois.map(p=>[p.id,p])),zoneOpts={inWuyi:result.inWuyi,ambience:world.getAmbience()};
   const zoneId=npcDialoguesV2?resolveDialogueZoneV2(state,poiMap,zoneOpts):resolveDialogueZone(state,poiMap,zoneOpts);
   const persona=resolveNpcPersona(result.npcSeed,result.role,zoneId),pickOptions={zoneId,role:persona,time:currentTime,npcSeed:result.npcSeed};
@@ -321,16 +322,16 @@ function openNpc(result){
   const roleLabel=dialogue?.role||persona.role||result.name;
   const roleKey=dialogue?.roleKey||persona.roleKey;
   const portrait=syncNpcPortrait(roleKey,result.npcSeed);
-  const greetingAudioPath=dialogue?.greetingAudioPath||dialogue?.audioPath||null;
-  npcConversation={...result,zoneId,persona,dialogue,pickOptions,turn:0,portrait,activeVoicePath:greetingAudioPath};
+  const greetingAudioPath=local?null:dialogue?.greetingAudioPath||dialogue?.audioPath||null;
+  npcConversation={...result,zoneId,persona,dialogue,pickOptions,local,turn:0,portrait,activeVoicePath:greetingAudioPath};
   $('npc-name').textContent=dialogue?roleLabel:result.name;
-  $('npc-zone').textContent=dialogue?.zoneLabel||DIALOGUE_ZONE_LABELS[zoneId]||'长沙街头';
+  $('npc-zone').textContent=local?.label||dialogue?.zoneLabel||DIALOGUE_ZONE_LABELS[zoneId]||'长沙街头';
   const choices={
     '散步的市民':'我在这边走走。想找哪处风景，可以问我一个方向；路还是要沿着入口和人行道走。',
     '旅行者':'我也在找拍照的位置。同一个地方，换个方向看会很不一样。要不要一起留张合影？',
     '附近的上班族':'歇一会儿再走吧。想找附近的地方，可以看看地图，也可以问我方向。',
   };
-  $('npc-message').textContent=dialogue?.greeting||choices[result.role]||'你好，今天想去哪里逛逛？';
+  $('npc-message').textContent=local?.line||dialogue?.greeting||choices[result.role]||'你好，今天想去哪里逛逛？';
   $('npc-more').hidden=!dialogue;
   $('npc-more').textContent='再聊聊';
   syncNpcVoiceButton(greetingAudioPath);
@@ -988,7 +989,7 @@ function readAudioPreferences(){try{return JSON.parse(localStorage.getItem('bloc
 function saveAudioPreferences(){try{localStorage.setItem('block-changsha-audio-v1',JSON.stringify(audio.preferences()));}catch{toast('声音设置暂未保存，请检查浏览器存储空间。');}}
 function readGuideAudioPreferences(){try{return JSON.parse(localStorage.getItem('block-changsha-guide-audio-v1')||'null');}catch{return null;}}
 function saveGuideAudioPreferences(){try{localStorage.setItem('block-changsha-guide-audio-v1',JSON.stringify(audio.guidePreferences()));}catch{toast('导览设置暂未保存，请检查浏览器存储空间。');}}
-function syncAudioSettings(){const e=audio.evidence(),pref=e.preferences,guide=audio.guidePreferences();const text=(id,value)=>{if($(id).textContent!==value)$(id).textContent=value;};text('sound-button','环境声：'+(pref.enabled?'开启':'关闭'));$('sound-button').setAttribute('aria-checked',String(pref.enabled));$('sound-volume').value=Math.round(pref.volume*100);text('sound-volume-value',Math.round(pref.volume*100)+'%');text('sound-status',pref.enabled?(e.active?(e.scene?.label||'室外'):'已暂停'):'开启后随所在环境自然变化');text('guide-sound-button','语音导览：'+(guide.enabled?'开启':'关闭'));$('guide-sound-button').setAttribute('aria-checked',String(guide.enabled));text('guide-autoplay-button','自动播报：'+(guide.autoPlay?'开启':'关闭'));$('guide-autoplay-button').setAttribute('aria-checked',String(guide.autoPlay));$('guide-volume').value=Math.round(guide.volume*100);text('guide-volume-value',Math.round(guide.volume*100)+'%');}
+function syncAudioSettings(){const e=audio.evidence(),pref=e.preferences,guide=audio.guidePreferences();const text=(id,value)=>{if($(id).textContent!==value)$(id).textContent=value;};text('sound-button','环境声：'+(pref.enabled?'开启':'关闭'));$('sound-button').setAttribute('aria-checked',String(pref.enabled));$('sound-volume').value=Math.round(pref.volume*100);text('sound-volume-value',Math.round(pref.volume*100)+'%');text('sound-status',pref.enabled?(pref.volume===0?'已静音':e.active?(e.ambienceIssue==='unavailable'?'环境声不可用':e.ambienceIssue==='blocked'?'点击或按键后重试环境声':e.scene?.label||'室外'):'已暂停'):'开启后随所在环境自然变化');text('guide-sound-button','语音导览：'+(guide.enabled?'开启':'关闭'));$('guide-sound-button').setAttribute('aria-checked',String(guide.enabled));text('guide-autoplay-button','自动播报：'+(guide.autoPlay?'开启':'关闭'));$('guide-autoplay-button').setAttribute('aria-checked',String(guide.autoPlay));$('guide-volume').value=Math.round(guide.volume*100);text('guide-volume-value',Math.round(guide.volume*100)+'%');}
 function audioInForeground(){return session.started&&!document.hidden&&document.hasFocus();}
 function syncAudioActivity(){
   const active=audioInForeground();
@@ -1073,6 +1074,9 @@ function bind(){
   const breakWalk=()=>{trail.breakSegment();lastWalkPosition=null;};
   listen(window,'blur',()=>{breakWalk();release();saveProgress();syncAudioActivity();});
   listen(window,'focus',syncAudioActivity);
+  const unlockAmbience=()=>{if(!appSuspended&&audioInForeground()&&audio.needsUnlock())void audio.unlock().then(syncAudioSettings);};
+  listen(window,'pointerup',unlockAmbience);
+  listen(window,'keydown',unlockAmbience);
   listen(document,'visibilitychange',()=>{
     if(document.hidden){breakWalk();stopMapDrawing();release();saveProgress();}
     else drawMap();
@@ -1095,7 +1099,7 @@ function bind(){
     resumePhotoPage();syncAudioActivity();
   });
   listen(window,'resize',()=>{world.resize();syncPhotoFrame();drawMap();});
-  $('sound-button').onclick=async()=>{try{await audio.setEnabled(!audio.preferences().enabled);saveAudioPreferences();syncAudioSettings();}catch(e){await audio.setEnabled(false);syncAudioSettings();toast('环境声暂未启动：'+e.message);}};
+  $('sound-button').onclick=()=>{const update=audio.setEnabled(!audio.preferences().enabled);saveAudioPreferences();syncAudioSettings();void update.then(syncAudioSettings);};
   $('sound-volume').oninput=e=>{audio.setVolume(Number(e.target.value)/100).catch(console.error);saveAudioPreferences();syncAudioSettings();};
   $('guide-sound-button').onclick=()=>{audio.setGuidePreferences({enabled:!audio.guidePreferences().enabled});saveGuideAudioPreferences();syncAudioSettings();};
   $('guide-autoplay-button').onclick=()=>{audio.setGuidePreferences({autoPlay:!audio.guidePreferences().autoPlay});saveGuideAudioPreferences();syncAudioSettings();};

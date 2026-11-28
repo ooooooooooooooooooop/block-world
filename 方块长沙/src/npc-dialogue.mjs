@@ -1,3 +1,38 @@
+const REPRESENTATIVE_PLACES = {
+  'wuyi-square': { label: '五一广场', radius: 150,
+    day: '从地铁出口上来，可以先在广场边辨清方向，再沿人行道走到五一大道。',
+    night: '夜里出地铁先看出口标识。想穿过五一大道，就沿广场边的人行道走到过街口。' },
+  'dufu-pavilion': { label: '杜甫江阁', radius: 90,
+    day: '去杜甫江阁，可以沿江岸步道找南北两侧的入口。登上平台，回头就能看江景。',
+    night: '晚上沿江岸步道找江阁的入口。在平台上朝江面望过去，能看到对岸的灯光。' },
+  'orange-isle': { label: '橘子洲', radius: 130,
+    day: '沿洲上的公共游道慢慢走，到了开阔的观景处，可以停下来看看湘江两岸。',
+    night: '夜里沿洲上的游道走，想看江景就在开阔的观景处停一停，沿原来的游道返回。' },
+  'yuelu-academy': { label: '岳麓书院', radius: 90,
+    day: '从书院入口沿中轴走，可以依次看门厅和庭院。想往山上和亭阁方向去，可以顺着山道指示走。',
+    night: '在书院附近走，可以沿入口的步道返回。想去山上的亭阁，白天沿山道看指示更容易辨路。' },
+};
+
+// Scene estimates around existing public anchors. The height gate uses feet,
+// so a road, roof or underground floor above or below an anchor is excluded.
+export function representativePlaceAt(position, anchors) {
+  let match = { placeId: null, weight: 0 };
+  for (const { placeId, x, y, z } of anchors) {
+    const place = REPRESENTATIVE_PLACES[placeId];
+    if (!place || !(Math.abs(position.y - y) <= .9)) continue;
+    const t = Math.max(0, 1 - Math.hypot(position.x - x, position.z - z) / place.radius);
+    const weight = t * t * (3 - 2 * t);
+    if (weight > match.weight) match = { placeId, weight };
+  }
+  return match;
+}
+
+export function representativeDialogue({ placeId } = {}, time) {
+  const place = REPRESENTATIVE_PLACES[placeId];
+  if (!place) return null;
+  return { placeId, time, line: place[time === 'day' ? 'day' : 'night'], label: place.label };
+}
+
 export const DIALOGUE_ZONE_LABELS = Object.freeze({
   'old-street': '老街旧城',
   wuyi: '五一商圈',

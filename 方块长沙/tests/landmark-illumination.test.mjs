@@ -6,6 +6,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {classifyLandmark,createLandmark,createMuseumExterior,setLandmarkTime} from '../src/landmarks.mjs';
 import {heritageSitesForEntry} from '../src/heritage-sites.mjs';
 import {createHeritageKit} from '../src/heritage-kit.mjs';
+import {createPixelPalette} from '../src/pixel-surfaces.mjs';
 import {createSourceModelKit,sourceModelColliders} from '../src/source-model-sites.mjs';
 import {createModelLibrary} from '../src/model-assets.mjs';
 import {createWuyiKit} from '../src/wuyi.mjs';
@@ -390,8 +391,9 @@ test('heritage lights only existing roof slots, ceilings and window backing in s
 });
 
 test('source compounds reuse night lighting batches and roof slots across lighting and chunk reloads',t=>{
-  const kit=createHeritageKit({signs:false}), materialDisposals=new Map();
+  const surfaces=createPixelPalette(),kit=createHeritageKit({signs:false,surfaces}),materialDisposals=new Map(),finishDisposals=new Map();
   t.after(kit.dispose);
+  t.after(surfaces.dispose);
   const samples=[12,17.5,18.5,23].map(hour=>sampleTimeOfDay(hour,'clear',resolveCityLighting));
   const cases=[
     ['-3_-4','kaifu-temple',297],['-5_-1','isle-gongji',64],['-4_-1','isle-jiangshen',6],
@@ -475,6 +477,15 @@ test('source compounds reuse night lighting batches and roof slots across lighti
         const {heritageLightWeight:weights,normal}=o.geometry.attributes;
         const materials=Array.isArray(o.material)?o.material:[o.material];
         materials.forEach((m,i)=>{
+          const finish=m.roughnessMap;
+          if(finish?.name.startsWith('heritage-')){
+            assert.equal(m.bumpMap,finish);
+            assert.ok(m.roughness>0&&m.bumpScale>0);
+            if(!finishDisposals.has(finish)){
+              finishDisposals.set(finish,0);
+              finish.addEventListener('dispose',()=>finishDisposals.set(finish,finishDisposals.get(finish)+1));
+            }
+          }
           const light=m.userData.heritageLighting;
           if(!light){
             // Huangxing already has emissive LED panels, preserved in both assemblies.
@@ -574,5 +585,10 @@ test('source compounds reuse night lighting batches and roof slots across lighti
       assert.ok([...materialDisposals.values()].every(n=>n===0),id);
     }
   }
-  t.after(()=>assert.ok([...materialDisposals.values()].every(n=>n===1)));
+  assert.ok(finishDisposals.size>=2);
+  assert.ok([...finishDisposals.values()].every(n=>n===0));
+  t.after(()=>{
+    assert.ok([...materialDisposals.values()].every(n=>n===1));
+    assert.ok([...finishDisposals.values()].every(n=>n===1));
+  });
 });

@@ -7,6 +7,7 @@ import {createBuildingKit,createBuildingGeometry,buildingSolidFootprint} from '.
 import {roofHeightAt} from './building-roofs.mjs';
 import {actorReachability,ACTOR_INTERACTION_RULES} from './actor-interaction.mjs';
 import {findPlaceInteraction,loadedInteractionPlaces} from './place-interactions.mjs';
+import {representativePlaceAt} from './npc-dialogue.mjs';
 
 import {ACTOR_BODY,sweepActors,pedestrianLane,actorPathBlocked,planActorDetour,sampleActorVelocity,canPassOccupiedKnot,planActorRetreat,shouldDeferNpcStep} from './actor-motion.mjs';
 import {acceptedActorSupport} from './actor-support.mjs';
@@ -160,6 +161,13 @@ function registerAssembledLandmarkGuides(entry) {
       description,anchors,estimated:true,curated:true,priorityOverNpc});
   }
 }
+const REPRESENTATIVE_GUIDES = new Map([
+  ['cs-prd-8fd28c3acb','dufu-pavilion'],
+  ['cs-prd-4612f9c845','yuelu-academy'],
+  ['scene:osm:way/1382705167','orange-isle'],
+  ['scene:osm:way/1559407355','orange-isle'],
+  ['cs-prd-65a73941e5','orange-isle'],
+]);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const finite = (v) => Number.isFinite(Number(v));
 const ACTOR_HEIGHT=ACTOR_BODY.height,OCCUPANCY_EPSILON=1e-6;
@@ -763,11 +771,32 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   }
   function authoredSurface(x,z,referenceHeight=null){return walkSurfaceAt(supportOwners(x,z),x,z,referenceHeight);}
   function waterAt(entry,x,z,y){return hitsUnbridgedWater(entry,x,z,y,entries.values());}
+  let representativeRevision=-1,representativeAnchors=[];
+  function representativePlace(position){
+    if(representativeRevision!==spatialRevision){
+      representativeRevision=spatialRevision;
+      representativeAnchors=[];
+      const {x,z}=wuyiStart,y=sampleTerrain(findEntry(x,z),x,z);
+      if(Number.isFinite(y))representativeAnchors.push({placeId:'wuyi-square',x,y,z});
+      for(const entry of entries.values()){
+        for(const guide of entry.landmarkGuides??[]){
+          const placeId=REPRESENTATIVE_GUIDES.get(guide.id);
+          if(placeId)for(const anchor of guide.anchors)representativeAnchors.push({...anchor,placeId});
+        }
+        for(const record of entry.walkConnections??[]){
+          if(record.terminal!=='closed-modeled-run'||!record.spaceId?.startsWith('metro:五一广场站:')||!record.points.length)continue;
+          const surface=record.points.reduce((top,point)=>point.y>top.y?point:top);
+          representativeAnchors.push({...surface,placeId:'wuyi-square'});
+        }
+      }
+    }
+    return representativePlaceAt(position,representativeAnchors);
+  }
   function ambienceAtPlayer(){
     return {...regionalAmbience(player,entries.values(),{
       support:authoredSurface(player.x,player.z,player.groundY),time:timeMode,weather,underBridge:playerUnderBridge,
       trafficActivity:traffic.activityAt(player.x,player.y,player.z),npcDensity:nearbyNpcDensity(player,npcs),
-    }),bikeSpeed:riding()?mobility.speed:0};
+    }),place:representativePlace({x:player.x,y:player.groundY,z:player.z}),bikeSpeed:riding()?mobility.speed:0};
   }
   function walkingSurface(entry,x,z,referenceHeight=null,support=authoredSurface(x,z,referenceHeight)){
     if(support){
@@ -2513,7 +2542,9 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       :'夜里公园安静，沿有灯的步道走就好。';
     else if(atWuyi)message='这里是五一广场。南面是平和堂，东南方向能看到国金中心双塔。可以在广场边停下来取景，沿五一大道继续逛。';
     syncNpcPose(near);
-    return {found:true,npcId:npcId(near),npcSeed:near.citizen.profile.seed,inWuyi:inWuyi(player.x,player.z),role:near.name,place:inWuyi(player.x,player.z)?'五一广场附近':'长沙街头',name:near.name,message};
+    return {found:true,npcId:npcId(near),npcSeed:near.citizen.profile.seed,inWuyi:atWuyi,
+      representativePlace:representativePlace(near.root.position),
+      role:near.name,place:atWuyi?'五一广场附近':'长沙街头',name:near.name,message};
   }
 
   function photoPeople(framing=camera) {

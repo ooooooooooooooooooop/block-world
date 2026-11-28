@@ -72,8 +72,9 @@ test('Wuyi relief instancing preserves scene queries and survives ten chunk evic
     scene.updateMatrixWorld();
     const frustum=new Frustum().setFromProjectionMatrix(new Matrix4().multiplyMatrices(view.projectionMatrix,view.matrixWorldInverse));
     const geometries=new Set(), groups=[], bars=[];
-    let calls=0,triangles=0;
+    let calls=0,triangles=0,pointLights=0;
     scene.traverseVisible(mesh=>{
+      if(mesh.isPointLight)pointLights++;
       if((mesh.isMesh||mesh.isLine)&&view.layers.test(mesh.layers)&&(!mesh.frustumCulled||frustum.intersectsObject(mesh))){
         calls+=Array.isArray(mesh.material)?mesh.geometry.groups.filter(g=>mesh.material[g.materialIndex]?.visible).length:Number(mesh.material.visible);
       }
@@ -83,7 +84,7 @@ test('Wuyi relief instancing preserves scene queries and survives ten chunk evic
         (mesh.isInstancedMesh?groups:bars).push(mesh);
       }
     });
-    return {calls,triangles,geometries,groups,bars,ifs};
+    return {calls,triangles,pointLights,geometries,groups,bars,ifs};
   }
   const behavior=(world,result)=>{
     const {x,y,z}=world.getState(),start={x,y,z};
@@ -147,6 +148,15 @@ test('Wuyi relief instancing preserves scene queries and survives ten chunk evic
   assert.equal(after.triangles,before.triangles);
   assert.equal(after.triangles,5688);
   assert.ok(after.calls<=1332&&after.calls<=before.calls*.8,`${before.calls} -> ${after.calls}`);
+  assert.ok(after.calls<=1174,`Wuyi main-pass calls ${after.calls} exceed 1174`);
+  assert.equal(after.pointLights,before.pointLights);
+  const showcase=new Set();
+  scene.traverse(o=>{if(o.material?.name==='heiwado-l1-showcase')showcase.add(o.material);});
+  assert.equal(showcase.size,1);
+  const [showcaseMaterial]=showcase;
+  const showcaseDisposals=[0,0];
+  showcaseMaterial.addEventListener('dispose',()=>showcaseDisposals[0]++);
+  showcaseMaterial.map.addEventListener('dispose',()=>showcaseDisposals[1]++);
   const afterBehavior=behavior(world,after);
   assert.ok(beforeBehavior.subjects.length>0);
   assert.deepEqual(afterBehavior,beforeBehavior);
@@ -167,6 +177,7 @@ test('Wuyi relief instancing preserves scene queries and survives ten chunk evic
     assert.ok(releases.every(count=>count.value===1),`round ${round+1}`);
     assert.equal(unitDisposals,0);
     assert.equal(ownerDisposals,0);
+    assert.deepEqual(showcaseDisposals,[0,0]);
     assert.equal(await world.restore(start),true);
     await settle(world);
     current=measure(world);
@@ -179,6 +190,7 @@ test('Wuyi relief instancing preserves scene queries and survives ten chunk evic
   world.dispose();
   assert.equal(finalReleases,3);
   assert.equal(unitDisposals,1);
+  assert.deepEqual(showcaseDisposals,[1,1]);
   assert.equal(ownerDisposals,new Set(after.groups.map(mesh=>mesh.material)).size);
   assert.equal(oldGeometries,474*11);
   assert.equal(oldDisposals,oldGeometries);

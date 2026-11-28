@@ -12,6 +12,12 @@ function noiseBuffer(context){
  }return buffer;
 }
 const unit=value=>Number.isFinite(value)?Math.max(0,Math.min(1,value)):0;
+const PLACE_BEDS=new Map([
+ ['wuyi-square',{crowd:.9}],
+ ['dufu-pavilion',{water:.92,air:.45}],
+ ['orange-isle',{water:.85,air:.55}],
+ ['yuelu-academy',{foliage:.88}],
+]);
 const ECOLOGY={
  day:{kind:'bird',interval:[8,18],duration:[.25,.45],pulses:[2,3],pitch:[1500,2500],peak:.018},
  sunset:{kind:'bird',interval:[12,24],duration:[.20,.35],pulses:[1,2],pitch:[1500,2500],peak:.014},
@@ -22,8 +28,25 @@ function stop(node){try{node?.stop();}catch{/* Creation can fail before start. *
 function resetParam(param,value){param.cancelScheduledValues(0);param.value=value;}
 
 export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,soundscape=true}={}){
- const output=context.createGain(),duckGain=context.createGain();output.gain.value=0;duckGain.gain.value=1;output.connect(duckGain).connect(context.destination);let buffer=noiseBuffer(context);const voices=[];let disposed=false;
- for(const [kind,p]of Object.entries(layers)){const source=context.createBufferSource(),filter=context.createBiquadFilter(),highpass=context.createBiquadFilter(),gain=context.createGain();source.buffer=buffer;source.loop=true;filter.type=p.type;filter.frequency.value=p.frequency;filter.Q.value=p.Q;highpass.type='highpass';highpass.frequency.value=35;gain.gain.value=0;source.connect(filter).connect(highpass).connect(gain).connect(output);source.start(0,voices.length*2.71);voices.push({kind,source,filter,highpass,gain,maximum:p.gain,target:0});}
+ let output,duckGain,buffer,disposed=false;
+ const voices=[],initialNodes=[],initialSources=[];
+ const track=node=>{initialNodes.push(node);return node;};
+ try{
+  output=track(context.createGain());duckGain=track(context.createGain());
+  output.gain.value=0;duckGain.gain.value=1;output.connect(duckGain).connect(context.destination);
+  buffer=noiseBuffer(context);
+  for(const [kind,p]of Object.entries(layers)){
+   const source=context.createBufferSource();initialSources.push(source);
+   const filter=track(context.createBiquadFilter()),highpass=track(context.createBiquadFilter()),gain=track(context.createGain());
+   source.buffer=buffer;source.loop=true;filter.type=p.type;filter.frequency.value=p.frequency;filter.Q.value=p.Q;
+   highpass.type='highpass';highpass.frequency.value=35;gain.gain.value=0;
+   source.connect(filter).connect(highpass).connect(gain).connect(output);
+   source.start(0,voices.length*2.71);voices.push({kind,source,filter,highpass,gain,maximum:p.gain,target:0});
+  }
+ }catch(error){
+  initialSources.forEach(stop);initialNodes.forEach(disconnect);throw error;
+ }
+ initialSources.length=initialNodes.length=0;
  const supported=soundscape!==false&&soundscape?.enabled!==false&&typeof context.createOscillator==='function';
  const enabled={
   water:supported&&soundscape?.water!==false,
@@ -265,8 +288,10 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   setRunning,ringBikeBell,
   update(mix,scene){
    if(disposed||running===false)return;
-   for(const v of voices)setTarget(v,v.kind==='road'&&!enabled.activity?(scene?.legacyRoad??mix?.road):mix?.[v.kind]);
-   if(crowd)setTarget(crowd,mix?.crowd);
+   const beds=PLACE_BEDS.get(scene?.place?.placeId),weight=unit(scene?.place?.weight);
+   const placeMix=(kind,base)=>unit(base)+weight*Math.max(0,(beds?.[kind]??0)-unit(base));
+   for(const v of voices)setTarget(v,v.kind==='road'&&!enabled.activity?(scene?.legacyRoad??mix?.road):placeMix(v.kind,mix?.[v.kind]));
+   if(crowd)setTarget(crowd,placeMix('crowd',mix?.crowd));
    updateRain(mix,scene);
    updateBikeNoise(scene?.bikeSpeed);
    if(running)updateEcology(scene);
@@ -305,9 +330,12 @@ function normalizeAudioUrl(urlOrPath){
  if(/^(?:https?:|blob:|data:|\/)/i.test(urlOrPath))return urlOrPath;
  return '/'+urlOrPath;
 }
-export function createCityAudio({preferences,guidePreferences:initialGuidePreferences,contextFactory=()=>new AudioContext(),audioFactory=()=> (typeof Audio!=='undefined'?new Audio():null),onGuideUnsupported=null,soundscape,foreground=true}={}){
+export function createCityAudio({preferences,guidePreferences:initialGuidePreferences,contextFactory=()=>{
+ const Context=globalThis.AudioContext??globalThis.webkitAudioContext;
+ return Context?new Context():null;
+},audioFactory=()=> (typeof Audio!=='undefined'?new Audio():null),onGuideUnsupported=null,soundscape,foreground=true}={}){
  let pref=audioPreferences(preferences),guidePref=guideAudioPreferences(initialGuidePreferences),context=null,graph=null,active=false,disposed=false,generation=0,scene=null,contextsCreated=0;
- let pending=null,closing=null;
+ let pending=null,closing=null,ambienceIssue=null;
  let guideElement=null,guideToken=0,guide={status:'idle',id:null,url:null,title:'',transcript:'',notice:''};
  let voiceElement=null,voiceToken=0,voice={status:'idle',url:null,notice:''};
  let radioElement=null,radioToken=0,radio={status:'idle',key:null,routeId:null,title:'',summary:'',clipIndex:-1,clipCount:0,speaker:'',text:'',transcript:'',audioPath:null,notice:''},radioCallback=null;
@@ -368,29 +396,40 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
  function stopAmbience(){graph?.setRunning(false);graph?.silence();}
  function syncGraph(){
   if(!wantsAmbience()||context?.state!=='running'){stopAmbience();return;}
-  if(pending)return;
+  if(pending||!graph)return;
+  ambienceIssue=null;
   graph.setRunning(true);graph.update(scene?.mix,scene);graph.volume(pref.volume);
   graph.duck(isForegroundAudioPlaying()?.28:1);
  }
  function closeContext(){
   if(!context||context.state==='closed')return;
-  closing??=Promise.resolve(context.close()).finally(()=>{closing=null;});
+  const target=context;
+  closing??=Promise.resolve().then(()=>target.close()).catch(()=>{}).finally(()=>{closing=null;});
   return closing;
  }
- function reconcile(){
+ function reconcile({gesture=false}={}){
   if(disposed)return;
   const wanted=wantsAmbience();
   if(!wanted)stopAmbience();
   if(!context&&wanted){
-   context=contextFactory();contextsCreated++;
-   graph=createAmbienceGraph(context,{soundscape});
-   context.addEventListener?.('statechange',syncGraph);
+   try{
+    context=contextFactory();
+    if(!context){ambienceIssue='unavailable';return;}
+    contextsCreated++;
+    graph=createAmbienceGraph(context,{soundscape});
+    context.addEventListener?.('statechange',syncGraph);
+   }catch{
+    ambienceIssue='unavailable';
+    graph?.dispose();graph=null;
+    const cleanup=closeContext();context=null;
+    return cleanup;
+   }
   }
   if(!context||context.state==='closed')return;
-  if(pending?.wanted===wanted)return pending.promise;
+  if(pending?.wanted===wanted&&(!gesture||pending.gesture))return pending.promise;
   if(!pending&&(wanted?context.state==='running':context.state==='suspended')){syncGraph();return;}
   const revision=++generation;
-  const operation={wanted,promise:null};
+  const operation={wanted,gesture,promise:null};
   pending=operation;
   operation.promise=(async()=>{
    let failure;
@@ -401,7 +440,7 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
     return;
    }
    pending=null;syncGraph();
-   if(failure)throw failure;
+   if(wanted&&(failure||context.state!=='running'))ambienceIssue='blocked';
   })();
   return operation.promise;
  }
@@ -515,6 +554,8 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
   update(value){if(disposed)return;scene=value;if(!pending&&wantsAmbience()&&context?.state==='running')graph?.update(value?.mix,value);},
   ringBikeBell:()=>Boolean(wantsAmbience()&&context?.state==='running'&&graph?.ringBikeBell()),
   preferences:()=>({...pref}),
+  needsUnlock:()=>Boolean(wantsAmbience()&&context&&['suspended','interrupted'].includes(context.state)),
+  async unlock(){await reconcile({gesture:true});},
   async playGuide({id,url,audioPath,title='',name='',transcript='',onUnsupported=null}={}){
    const targetUrl=typeof url==='string'&&url?url:typeof audioPath==='string'&&audioPath?normalizeAudioUrl(audioPath):'';
    if(!canPlayMedia()||!targetUrl)return false;
@@ -573,7 +614,7 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
   guidePreferences:()=>({...guidePref}),
   guideState:guideSnapshot,
   onGuideChange(listener){if(typeof listener!=='function')return()=>{};listeners.add(listener);return()=>listeners.delete(listener);},
-  evidence:()=>({preferences:{...pref},guidePreferences:{...guidePref},guide:guideSnapshot(),voice:voiceSnapshot(),radio:radioSnapshot(),active,disposed,contextsCreated,contextState:context?.state??'not-created',scene,graph:graph?.evidence()??null}),
+  evidence:()=>({preferences:{...pref},guidePreferences:{...guidePref},guide:guideSnapshot(),voice:voiceSnapshot(),radio:radioSnapshot(),active,disposed,contextsCreated,contextState:context?.state??'not-created',ambienceIssue,scene,graph:graph?.evidence()??null}),
   async dispose(){
    if(disposed)return closing;
    disposed=true;foreground=active=false;generation++;pending=null;
