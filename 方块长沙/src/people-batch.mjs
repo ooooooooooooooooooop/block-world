@@ -22,10 +22,51 @@ export function createPeopleBatch({surfaces,maxPeople=40,idOf}={}) {
   }
   const inverse=new THREE.Matrix4(),matrix=new THREE.Matrix4(),scale=new THREE.Vector3(),worldScale=new THREE.Vector3();
   const previousCounts=new Map();
+  const casters=new Map(),pendingShadowBounds=new Map(),shadowBox=new THREE.Box3();
+  let generation=0;
+  function recordBounds(part,box){
+    const pending=pendingShadowBounds.get(part);
+    if(pending)pending.union(box);
+    else pendingShadowBounds.set(part,box.clone());
+  }
+  function updateCaster(part,frustum,alreadyDirty){
+    let state=casters.get(part);
+    if(!state){
+      state={matrix:new Float32Array(16),box:new THREE.Box3(),seen:0};
+      casters.set(part,state);
+    }
+    const previous=state.seen;
+    state.seen=generation;
+    const e=matrix.elements,values=state.matrix;
+    let changed=!previous;
+    for(let j=0;j<16;j++){
+      const value=Math.fround(e[j]);
+      if(value!==values[j]){changed=true;values[j]=value;}
+    }
+    if(!changed)return alreadyDirty;
+    if(previous){
+      if(frustum)alreadyDirty||=frustum.intersectsBox(shadowBox.copy(state.box).applyMatrix4(root.matrixWorld));
+      else recordBounds(part,state.box);
+    }
+    const x=(Math.abs(values[0])+Math.abs(values[4])+Math.abs(values[8]))*.5;
+    const y=(Math.abs(values[1])+Math.abs(values[5])+Math.abs(values[9]))*.5;
+    const z=(Math.abs(values[2])+Math.abs(values[6])+Math.abs(values[10]))*.5;
+    state.box.min.set(values[12]-x,values[13]-y,values[14]-z);
+    state.box.max.set(values[12]+x,values[13]+y,values[14]+z);
+    if(!frustum){recordBounds(part,state.box);return alreadyDirty;}
+    return alreadyDirty||frustum.intersectsBox(shadowBox.copy(state.box).applyMatrix4(root.matrixWorld));
+  }
+  function takeShadowChanges(frustum){
+    let dirty=false;
+    for(const box of pendingShadowBounds.values())if(frustum.intersectsBox(shadowBox.copy(box).applyMatrix4(root.matrixWorld))){dirty=true;break;}
+    pendingShadowBounds.clear();
+    return dirty;
+  }
   let count=0;
-  function update(actors) {
+  function update(actors,lightFrustum) {
     let changed=false;
-    root.updateWorldMatrix(true,false);inverse.copy(root.matrixWorld).invert();count=0;
+    root.updateWorldMatrix(true,false);inverse.copy(root.matrixWorld).invert();count=0;generation++;
+    let shadowChanged=lightFrustum?takeShadowChanges(lightFrustum):false;
     for(const mesh of batches.values())mesh.count=0;
     for(const actor of actors) {
       if(!actor.root.visible)continue;
@@ -36,6 +77,7 @@ export function createPeopleBatch({surfaces,maxPeople=40,idOf}={}) {
         if(!mesh||mesh.count>=mesh.instanceMatrix.count)throw new Error(`NPC ${kind} surface budget exceeded`);
         const i=mesh.count++,g=part.geometry.parameters;
         scale.set(g.width,g.height,g.depth);matrix.multiplyMatrices(inverse,part.matrixWorld).scale(scale);
+        if(mesh.castShadow)shadowChanged=updateCaster(part,lightFrustum,shadowChanged);
         if(!changed)changed=matrix.elements.some((v,k)=>Math.fround(v)!==mesh.instanceMatrix.array[i*16+k]);
         mesh.setMatrixAt(i,matrix);mesh.setColorAt(i,part.material.color);mesh.userData.instanceOwners[i]=idOf(actor);
         const partSize=mesh.geometry.attributes.instancePartSize;
@@ -44,6 +86,11 @@ export function createPeopleBatch({surfaces,maxPeople=40,idOf}={}) {
           partSize.setXYZ(i,worldScale.x,worldScale.y,worldScale.z);
         }
       }
+    }
+    for(const [part,state] of casters)if(state.seen!==generation){
+      if(lightFrustum)shadowChanged||=lightFrustum.intersectsBox(shadowBox.copy(state.box).applyMatrix4(root.matrixWorld));
+      else recordBounds(part,state.box);
+      casters.delete(part);
     }
     for(const mesh of batches.values())if(mesh.count!==(previousCounts.get(mesh)??0))changed=true;
     for(const mesh of batches.values()) {
@@ -55,13 +102,13 @@ export function createPeopleBatch({surfaces,maxPeople=40,idOf}={}) {
       if(mesh.geometry.attributes.instancePartSize)mesh.geometry.attributes.instancePartSize.needsUpdate=true;
       if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
     }
-    return changed;
+    return lightFrustum?shadowChanged:changed;
   }
-  return {root,update,
+  return {root,update,takeShadowChanges,
     setGlowIntensity(value){batches.get('glow').material.color.setScalar(value);},
     rayHits(ray){return ray.intersectObjects([...batches.values()].filter(mesh=>mesh.count>0),false).map(hit=>({...hit,ownerId:hit.object.userData.instanceOwners[hit.instanceId]}));},
     ownsMesh(mesh){return mesh.parent===root;},
     evidence(){return {count,capacity:[...batches.values()].reduce((sum,m)=>sum+m.instanceMatrix.count,0),batches:[...batches].map(([kind,m])=>({kind,count:m.count,capacity:m.instanceMatrix.count,textured:Boolean(m.material.map)}))};},
-    dispose(){for(const m of batches.values()){m.dispose();m.geometry.dispose();m.material.dispose();}root.clear();batches.clear();previousCounts.clear();},
+    dispose(){for(const m of batches.values()){m.dispose();m.geometry.dispose();m.material.dispose();}root.clear();batches.clear();previousCounts.clear();casters.clear();pendingShadowBounds.clear();},
   };
 }

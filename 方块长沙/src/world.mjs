@@ -5,7 +5,7 @@ import {createBuildingKit,createBuildingGeometry,buildingSolidFootprint} from '.
 import {roofHeightAt} from './building-roofs.mjs';
 import {actorReachability,ACTOR_INTERACTION_RULES} from './actor-interaction.mjs';
 import {findPlaceInteraction,loadedInteractionPlaces} from './place-interactions.mjs';
-import {ACTOR_BODY,sweepActors,pedestrianLane,actorPathBlocked,planActorDetour,sampleActorVelocity,canPassOccupiedKnot,planActorRetreat} from './actor-motion.mjs';
+import {ACTOR_BODY,sweepActors,pedestrianLane,actorPathBlocked,planActorDetour,sampleActorVelocity,canPassOccupiedKnot,planActorRetreat,shouldDeferNpcStep} from './actor-motion.mjs';
 import {acceptedActorSupport} from './actor-support.mjs';
 import {createCitizenState,citizenActivity,holdCitizenActivity,releaseCitizenActivity,advanceCitizenActivity,citizenBehavior,citizenSpeed} from './citizen-state.mjs';
 import * as THREE from 'three';
@@ -59,7 +59,7 @@ import { resolveWuyiHeight } from './wuyi-heights.mjs';
 import {validateBuildingHeightEvidence} from './building-dimensions.mjs';
 import {validateBuildingExteriors,createBuildingExteriorResolver} from './building-exteriors.mjs';
 import { createWuyiKit, inWuyi, wuyiStart, wuyiGround } from './wuyi.mjs';
-import {walkSurface,walkSolid,createWalkSurfaceIndex,walkSurfaceAt,walkFootprintFits,walkStepContact} from './walk-spaces.mjs';
+import {walkSurface,walkSolid,createWalkSurfaceIndex,createWalkFootprintQuery,walkSurfaceAt,walkFootprintFits,walkStepContact} from './walk-spaces.mjs';
 import {validateScenicFurniture} from './scenic-furniture.mjs';
 import {WENTIAN_APPROACH_ROAD_ID} from './orange-south-tip.mjs';
 import {createWalkCorridor} from './walk-corridors.mjs';
@@ -294,6 +294,13 @@ function polygonSurface(polygon, material, y = 0, holes = []) {
   return mesh;
 }
 
+// The last camera pose remains useful for NPC visibility until updateCamera
+// runs. Express it in the new render frame before querying that frustum.
+export function rebaseCameraPosition(camera,oldX,oldZ,newX,newZ){
+  camera.position.x+=oldX-newX;
+  camera.position.z+=oldZ-newZ;
+}
+
 export function shadowRefreshDue(force,dirty,interval,elapsed,target,lastTarget,castersChanged){
   return force || dirty || interval === 0 || (elapsed >= interval && (castersChanged || !target.equals(lastTarget)));
 }
@@ -317,16 +324,20 @@ export function disposeTree(root) {
   });
 }
 
-export function mergeStaticMeshes(group, material) {
+export function mergeStaticMeshes(group, material, {volumeTriangles} = {}) {
   // Baking must preserve the source draw contract, not just its material.
   // Animated/custom consumers and unknown vertex channels keep their meshes.
   if(Array.isArray(material)||group.userData.tianxinRefined)return;
   const weightedHeritage=material.userData?.heritageLighting?.vertexWeighted;
   const channels=new Set(['position','normal','uv','color','facadeTile','surfaceRole','facadeBays','facadePalette']),batches=new Map();
   if(weightedHeritage)channels.add('heritageLightWeight');
+  const references=new Map();
+  for(const mesh of group.children)if(mesh.isMesh)references.set(mesh.geometry,(references.get(mesh.geometry)??0)+1);
   for(const mesh of group.children){
+    if(references.get(mesh.geometry)>1)continue;
     if(!mesh.isMesh||mesh.isInstancedMesh||mesh.isSkinnedMesh||mesh.material!==material||!mesh.visible||mesh.userData.sharedGeometry||mesh.morphTargetInfluences?.length||!mesh.geometry.attributes.position||!mesh.geometry.attributes.normal||Object.keys(mesh.geometry.morphAttributes).length||Object.keys(mesh.geometry.attributes).some(k=>!channels.has(k)||!material.userData?.cityFacadeAtlas&&['facadeTile','surfaceRole','facadeBays','facadePalette'].includes(k))||mesh.onBeforeRender!==THREE.Object3D.prototype.onBeforeRender||mesh.onAfterRender!==THREE.Object3D.prototype.onAfterRender)continue;
-    const key=[mesh.castShadow,mesh.receiveShadow,mesh.layers.mask,mesh.renderOrder,mesh.frustumCulled,mesh.customDepthMaterial?.uuid,mesh.customDistanceMaterial?.uuid].join(':');
+    const volume=Boolean(volumeTriangles&&mesh.userData.buildingVolume&&!material.userData?.cityFacadeAtlas);
+    const key=[volume,mesh.castShadow,mesh.receiveShadow,mesh.layers.mask,mesh.renderOrder,mesh.frustumCulled,mesh.customDepthMaterial?.uuid,mesh.customDistanceMaterial?.uuid].join(':');
     if(!batches.has(key))batches.set(key,[]);batches.get(key).push(mesh);
   }
   for(const meshes of batches.values()){
@@ -352,10 +363,79 @@ export function mergeStaticMeshes(group, material) {
   if(surfaceRoles.length)geometry.setAttribute('surfaceRole',new THREE.Float32BufferAttribute(surfaceRoles,1));
   if(facadeBays.length)geometry.setAttribute('facadeBays',new THREE.Float32BufferAttribute(facadeBays,1));
   if(facadePalettes.length)geometry.setAttribute('facadePalette',new THREE.Uint16BufferAttribute(facadePalettes,1));
-  for(const part of partitionRenderGeometry(geometry)){
+  const volume=volumeTriangles&&meshes[0].userData.buildingVolume&&!material.userData?.cityFacadeAtlas;
+  for(const part of partitionRenderGeometry(geometry,volume?{maxTriangles:volumeTriangles}:undefined)){
     const merged=new THREE.Mesh(part,material),source=meshes[0];merged.castShadow=source.castShadow;merged.receiveShadow=source.receiveShadow;merged.layers.mask=source.layers.mask;merged.renderOrder=source.renderOrder;merged.frustumCulled=source.frustumCulled;merged.customDepthMaterial=source.customDepthMaterial;merged.customDistanceMaterial=source.customDistanceMaterial;group.add(merged);
   }
   }
+}
+
+// Every key has one promise across fetching, queued builds and promotion.
+export function createChunkBuildQueue({sources,build,keep,priority,onError,onChange,fetchChunk}){
+  const tasks=new Map();
+  let disposed=false;
+  const current=task=>tasks.get(task.key)===task;
+  function finish(task,value,abort=false){
+    if(!current(task))return;
+    tasks.delete(task.key);
+    task.data=null;
+    if(abort)task.controller?.abort();
+    task.resolve(value);
+    onChange?.();
+  }
+  function fail(task,error){
+    if(!current(task))return;
+    finish(task,null);
+    onError?.(task.key,error);
+  }
+  function commit(task){
+    task.state='building';
+    try{finish(task,build(task.key,task.data));}
+    catch(error){fail(task,error);}
+  }
+  function ready(task,data){
+    if(!current(task))return;
+    task.data=data;
+    task.state='queued';
+    if(task.explicit)commit(task);
+  }
+  function request(key,explicit=false){
+    const source=sources[key];
+    if(disposed||!source)return Promise.resolve(null);
+    let task=tasks.get(key);
+    if(task){
+      task.explicit||=explicit;
+      if(task.explicit&&task.state==='queued')commit(task);
+      return task.promise;
+    }
+    task={key,explicit,state:'fetching'};
+    task.promise=new Promise(resolve=>{task.resolve=resolve;});
+    tasks.set(key,task);
+    onChange?.();
+    if(typeof source==='object')ready(task,source);
+    else if(current(task)){
+      task.controller=new AbortController();
+      Promise.resolve().then(()=>current(task)?fetchChunk(source,task.controller.signal):null)
+        .then(data=>ready(task,data),error=>fail(task,error));
+    }
+    return task.promise;
+  }
+  function cancelStale(){
+    for(const task of tasks.values())if(!task.explicit&&task.state!=='building'&&!keep(task.key))finish(task,null,true);
+  }
+  function pump(){
+    cancelStale();
+    let next=null,best=Infinity;
+    for(const task of tasks.values())if(task.state==='queued'){
+      const rank=priority(task.key);
+      if(!next||rank<best||rank===best&&task.key<next.key){next=task;best=rank;}
+    }
+    if(!next)return 0;
+    commit(next);
+    return 1;
+  }
+  return {request,cancelStale,pump,has:key=>tasks.has(key),get size(){return tasks.size;},
+    dispose(){disposed=true;for(const task of tasks.values())finish(task,null,true);}};
 }
 
 
@@ -419,7 +499,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   };
   let qualityMode = 'medium';
   let shadowDirty = true, lastShadowRenderAt = 0, casterChanged = false;
-  const lastShadowTarget = new THREE.Vector3(NaN,NaN,NaN);
+  const lastShadowTarget = new THREE.Vector3(NaN,NaN,NaN),lastShadowMatrix=new THREE.Matrix4();
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, QUALITY_PRESETS[qualityMode].maxDpr));
   configureCityColourOutput(renderer);
@@ -438,6 +518,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const sun = new THREE.DirectionalLight(0xfff0d0, 2.0);
   sun.position.set(-180, 280, 120); sun.castShadow = QUALITY_PRESETS[qualityMode].shadows;
   sun.shadow.mapSize.set(QUALITY_PRESETS[qualityMode].shadowMapSize, QUALITY_PRESETS[qualityMode].shadowMapSize);sun.shadow.camera.left=-75;sun.shadow.camera.right=75;sun.shadow.camera.top=75;sun.shadow.camera.bottom=-75;sun.shadow.camera.far=1000;sun.shadow.bias=-.00015;sun.shadow.normalBias=.04;scene.add(sun);
+  sun.shadow.camera.updateProjectionMatrix();
 
   const materials=createCityMaterialLibrary(),colorMaterial=materials.create;
   // Explicit source and bank-node identities; upper entrances remain unverified.
@@ -488,8 +569,33 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const sourceBase=datum=>{let y=gradedSourceDatum(datum,terrainGrading,gradeGround);for(const model of gradingModels.values())if(model.active(datum.x,datum.z)){y=model.datum(datum.x,datum.z,y);break;}return y;};
   const exteriorResolver=createBuildingExteriorResolver(exteriorCatalog,{resolveDimensions:b=>resolveWuyiHeight(b,heightEvidence),resolveBase:b=>sourceBase(b.baseDatum),baseRevision:()=>gradingRevision,
     excludedSourceKeys:new Set([...Object.keys(wuyiKit.WUYI.features).map(id=>'way/'+id),...heritageKit.evidence().sourceBindings])});
-  const entries = new Map(), inflight = new Map(), failed = new Set(), controllers = new Set();
-  const destinationReadiness=createDestinationReadiness({limit:maxCache,load:key=>loadChunk(...key.split('_').map(Number)),evict:evictChunks,
+  const entries = new Map(), failed = new Map(), neighborhood = new Set(), restorePins=new Map();
+  const pinned=key=>restorePins.has(key)||destinationReadiness.isPinned(key);
+  const inflight=createChunkBuildQueue({
+    sources:chunkSources,build:commitChunk,keep:key=>neighborhood.has(key)||pinned(key)||
+      [...entries.values()].some(e=>e.heritageSites?.some(site=>site.owner===key)),
+    priority:key=>{
+      if(key===keyAt(player.x,player.z))return -1;
+      const [ix,iz]=key.split('_').map(Number);
+      const dx=player.x-clamp(player.x,ix*size,(ix+1)*size),dz=player.z-clamp(player.z,iz*size,(iz+1)*size);
+      return dx*dx+dz*dz;
+    },
+    onChange:()=>{if(!disposed)notifyState(true);},
+    onError:(key,error)=>{
+      if(error?.name==='AbortError')return;
+      if(!failed.has(key)){
+        console.error(`地图分块 ${key} 加载失败`,error);
+        emitNotice(`地图分块 ${key} 加载失败，已在安全位置停止。`,{key,error:String(error?.message??error)});
+      }
+      failed.set(key,performance.now()+2000);
+    },
+    async fetchChunk(source,signal){
+      const response=await fetch(source,{signal,cache:'default'});
+      if(!response.ok)throw new Error(`HTTP ${response.status} loading ${source}`);
+      return response.json();
+    }
+  });
+  const destinationReadiness=createDestinationReadiness({limit:maxCache,load:key=>loadChunkKey(key,true),evict:evictChunks,
     initialKeys:poi=>{
       const destination=scenicDestination(poi,player,placeBindings)??placeBindings.destination(poi,{from:player}),binding=heritageBindingForPoi(poi);
       const points=sourceModelKit.destinationPoints(poiObjectId(poi));
@@ -518,13 +624,16 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   }
   const peopleBatch=createPeopleBatch({surfaces,maxPeople:40,idOf:npcId});worldRoot.add(peopleBatch.root);
   let peopleDirty=true;
-  function syncNpcBatch(){
-    if(!peopleDirty)return;
+  function syncNpcBatch(lightFrustum){
+    if(!peopleDirty){
+      if(lightFrustum&&peopleBatch.takeShadowChanges(lightFrustum))casterChanged=true;
+      return;
+    }
     peopleDirty=false;
     peopleBatch.setGlowIntensity(clockSample?.glow.npc ?? facadeGlowCurrent);
     worldRoot.updateWorldMatrix(false,false);
     for(const npc of npcs)npc.root.updateMatrixWorld(true);
-    if(peopleBatch.update(npcs)) casterChanged = true;
+    if(peopleBatch.update(npcs,lightFrustum)&&lightFrustum)casterChanged=true;
   }
   const playerMade = makeBlockPerson(false,undefined,0,{surfaces});
   const player = { x: NaN, y: NaN, groundY: NaN, z: NaN, yaw: 0, pitch: -0.12, distanceWalked: 0, safe: null,
@@ -549,7 +658,11 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const emitNotice = (message, detail = {}) => { try { onNotice?.(message, detail); } catch { /* consumer callback */ } };
 
   function findEntry(x, z) { return entries.get(keyAt(x, z)) ?? null; }
-  function authoredSurface(x,z,referenceHeight=null){return walkSurfaceAt(entries.values(),x,z,referenceHeight);}
+  const intersectsXZ=(box,x,z,r=0)=>x+r>=box.min.x&&x-r<=box.max.x&&z+r>=box.min.z&&z-r<=box.max.z;
+  function* supportOwners(x,z,r=0){
+    for(const entry of entries.values())if(intersectsXZ(entry.walkBounds,x,z,r))yield entry;
+  }
+  function authoredSurface(x,z,referenceHeight=null){return walkSurfaceAt(supportOwners(x,z),x,z,referenceHeight);}
   function waterAt(entry,x,z,y){return hitsUnbridgedWater(entry,x,z,y,entries.values());}
   function ambienceAtPlayer(){
     return regionalAmbience(player,entries.values(),{
@@ -566,17 +679,57 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if((entry?.groundOpenings??wuyiKit.surfaceOpenings).at(x,z))return null;
     return roadOrTerrainHeight(entry,x,z,referenceHeight);
   }
-  function furnitureAt(x,z,y=null){return [...entries.values()].some(entry=>hitsFurniture(entry,x,z,y,ACTOR_BODY));}
-  function buildingsAt(x,z,y){return [...entries.values()].some(entry=>buildingAt(entry,x,z,y,ACTOR_BODY));}
-  function furnitureAcross(from,to,referenceHeight,query=null){return [...entries.values()].some(entry=>segmentHitsFurniture(entry,from,to,(x,z)=>sweptFootHeight(from,to,x,z,query?query.surfaceAt(x,z,referenceHeight):walkingSurface(findEntry(x,z),x,z,referenceHeight)),ACTOR_BODY));}
-  function standingSupport(p,{query=null,footprint=null,maxVertical=.72,maxStep=.72,resolvedY=undefined,supportReferenceY=undefined}={}){
+  function furnitureAt(x,z,y=null){
+    for(const entry of entries.values())if(hitsFurniture(entry,x,z,y,ACTOR_BODY))return true;
+    return false;
+  }
+  function buildingsAt(x,z,y){
+    for(const entry of entries.values())if(buildingAt(entry,x,z,y,ACTOR_BODY))return true;
+    return false;
+  }
+  function furnitureAcross(from,to,referenceHeight,query=null){
+    const floorAt=(x,z)=>sweptFootHeight(from,to,x,z,query?query.surfaceAt(x,z,referenceHeight):walkingSurface(findEntry(x,z),x,z,referenceHeight));
+    for(const entry of entries.values())if(segmentHitsFurniture(entry,from,to,floorAt,ACTOR_BODY))return true;
+    return false;
+  }
+  const supportQueries=new WeakMap(),supportPlanes=new WeakMap();
+  let selectedPatches=[];
+  const supportPatches={walkSurfaceIndex:{footprintPatches:()=>selectedPatches}};
+  function bodyFootprintFits(entry,x,z,y,radius,maxStep){
+    const outer=radius/Math.cos(Math.PI/12),patches=[];
+    for(const owner of supportOwners(x,z,outer))for(const patch of owner.walkSurfaceIndex.footprintPatches(x,z,outer,y,maxStep)){
+      let planes=supportPlanes.get(patch);
+      if(!planes){
+        const {a,b,c}=patch,sign=Math.sign((b[0]-a[0])*(c[2]-a[2])-(b[2]-a[2])*(c[0]-a[0]));
+        planes=[[a,b],[b,c],[c,a]].map(([from,to])=>{
+          const dx=to[0]-from[0],dz=to[2]-from[2];
+          return {x:from[0],z:from[2],nx:-dz*sign,nz:dx*sign,length:Math.hypot(dx,dz)};
+        });
+        supportPlanes.set(patch,planes);
+      }
+      // A disk strictly inside one height-compatible triangle proves support
+      // for the entire circumscribed body footprint without cutting a union.
+      if(planes.every(p=>(x-p.x)*p.nx+(z-p.z)*p.nz>(outer+1e-7)*p.length))return true;
+      patches.push(patch);
+    }
+    if(!patches.length)return false;
+    let fits=supportQueries.get(entry);
+    if(!fits){
+      fits=createWalkFootprintQuery(supportPatches,entry.originX,entry.originZ);
+      supportQueries.set(entry,fits);
+    }
+    selectedPatches=patches;
+    try{return fits(x,z,y,radius,maxStep);}
+    finally{selectedPatches=[];}
+  }
+  function standingSupport(p,{query=null,footprint=null,maxVertical=.72,maxStep=.72,resolvedY=undefined,supportReferenceY=undefined,endpointClear=false}={}){
     const {x,z}=p,entry=findEntry(x,z);if(!entry)return null;
     const reference=p.bind==='outdoor-ground'?walkingSurface(entry,x,z,p.y)??sampleTerrain(entry,x,z):p.y,radius=ACTOR_BODY.radius+ACTOR_BODY.gap/2;
     let y=resolvedY??(query?query.surfaceAt(x,z,reference):walkingSurface(entry,x,z,reference));
     if(resolvedY===undefined&&y!=null&&Number.isFinite(p.y)&&p.y>y+.05&&p.y-y<=.72){const contact=stepContact({x,y,z},{x,z},y);if(contact&&Math.abs(contact.y-p.y)<.05){supportReferenceY=contact.supportReferenceY;y=contact.y;}}
-    if(y==null||p.bind!=='outdoor-ground'&&Math.abs(y-p.y)>maxVertical||collisionReason(x,z,false,reference,p,{loadMissing:false,resolvedY:y,query}))return null;
+    if(y==null||p.bind!=='outdoor-ground'&&Math.abs(y-p.y)>maxVertical||!endpointClear&&collisionReason(x,z,false,reference,p,{loadMissing:false,resolvedY:y,query}))return null;
     if(supportReferenceY!=null&&Math.abs(y-supportReferenceY)>maxStep)return null;
-    if(!(footprint?footprint.fits(x,z,y,radius,{maxStep}):walkFootprintFits(entries.values(),x,z,supportReferenceY??y,radius,{maxStep})))return null;
+    if(!(footprint?footprint.fits(x,z,y,radius,{maxStep}):bodyFootprintFits(entry,x,z,supportReferenceY??y,radius,maxStep)))return null;
     for(const entry of entries.values())for(const b of entry.furnitureIndex?.query(x-radius,z-radius,x+radius,z+radius)??[]){
       // Treads supply the support union and retain the existing step test.
       // Expanding their solid bases as walls would incorrectly close stairs.
@@ -875,6 +1028,19 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     // replaces individual floor meshes and their per-component metadata.
     entry.group.traverse(root=>{if(root.userData.walkSurface)placeBindings.registerSpace(root.userData.walkSurface,entry.key);});
     entry.walkSurfaceIndex=createWalkSurfaceIndex(entry.group);
+    entry.walkBounds=new THREE.Box3();
+    const supportBounds=new THREE.Box3(),localSize=new THREE.Vector3();
+    entry.group.traverse(mesh=>{
+      if(!mesh.userData.walkSurface&&!mesh.userData.walkSolid)return;
+      const {geometry,matrixWorld}=mesh;
+      if(!geometry.boundingBox)geometry.computeBoundingBox();
+      const box=geometry.boundingBox;
+      if(box.isEmpty())return;
+      supportBounds.copy(box).applyMatrix4(matrixWorld);
+      localSize.set(Math.max(Math.abs(box.min.x),Math.abs(box.max.x)),Math.max(Math.abs(box.min.y),Math.abs(box.max.y)),Math.max(Math.abs(box.min.z),Math.abs(box.max.z)));
+      const m=matrixWorld.elements,gain=Math.max(Math.abs(m[0])+Math.abs(m[4])+Math.abs(m[8]),Math.abs(m[2])+Math.abs(m[6])+Math.abs(m[10]));
+      entry.walkBounds.union(supportBounds.expandByScalar(.001+Math.max(1,localSize.x,localSize.y,localSize.z)*gain*2**-23));
+    });
     entry.furniture??=[];entry.furniture.push(...entry.walkSurfaceIndex.obstacles);
     const scenicFurniture=validateScenicFurniture(entry,(x,z)=>sampleTerrain(entry,x,z),[
       ...entry.publicAreas,...entry.elevatedPublicAreas,...(entry.heritageFootprints??[]),...(entry.sourceModelFootprints??[])
@@ -915,7 +1081,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if(hasDecorations)entry.group.remove(decorationRoot);
     entry.visibleSurfaceOwnership=resolveVisibleSurfaces(entry.group);
     entry.cameraOccluders=snapshotCameraOccluders(entry.group);
-    const groups=[];entry.group.traverse(o=>{if(o.isGroup)groups.push(o);});for(const group of groups){const materials=new Set(group.children.filter(o=>o.isMesh&&!o.isInstancedMesh).map(o=>o.material));for(const material of materials)mergeStaticMeshes(group,material);}
+    const groups=[];entry.group.traverse(o=>{if(o.isGroup)groups.push(o);});for(const group of groups){const materials=new Set(group.children.filter(o=>o.isMesh&&!o.isInstancedMesh).map(o=>o.material));for(const material of materials)mergeStaticMeshes(group,material,{volumeTriangles:8192});}
     if(hasDecorations)entry.group.add(decorationRoot);
   }
 
@@ -950,12 +1116,23 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if (data.key && data.key !== key) throw new Error(`Chunk key mismatch: expected ${key}, received ${data.key}`);
     terrain.heights=gradeTerrainGrid(terrain,ix,iz,size,gradeGround,manifest.terrain?.sourceResolution??17);
     const entry = {
-      key, ix, iz, originX: ix * size, originZ: iz * size, terrain,
+      key, ix, iz, originX: ix * size, originZ: iz * size, terrain, batchBuildingVolumes:true,
       group: new THREE.Group(), roads: [], water: [], buildings: [], surfaceEvidence: [], lastUsed: performance.now(),
     };
     entry.group.position.set(entry.originX, 0, entry.originZ);
-    makeTerrain(entry, data);
-    entry.ambienceRegions=createAmbienceRegions(entry,data);
+    const previousGrading=gradingModels.get(key);
+    try{
+      makeTerrain(entry,data);
+      entry.ambienceRegions=createAmbienceRegions(entry,data);
+    }catch(error){
+      entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(key);wuyiKit.releaseEntry(entry);
+      disposeTree(entry.group);
+      if(gradingModels.get(key)!==previousGrading){
+        if(previousGrading)gradingModels.set(key,previousGrading);else gradingModels.delete(key);
+        gradingRevision++;
+      }
+      throw error;
+    }
     return entry;
   }
 
@@ -979,43 +1156,32 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     try { onState?.(state); } catch { /* consumer callback */ }
   }
 
-  async function loadChunk(ix, iz) {
-    const key = `${ix}_${iz}`;
-    if (entries.has(key)) { entries.get(key).lastUsed = performance.now(); return entries.get(key); }
-    if (inflight.has(key)) return inflight.get(key);
-    const source = chunkSources[key];
-    if (!source) return null;
-    const task = (async () => {
-      let data;
-      if (typeof source === 'object') data = source;
-      else {
-        const controller = new AbortController(); controllers.add(controller);
-        try {
-          const response = await fetch(source, { signal: controller.signal, cache: 'default' });
-          if (!response.ok) throw new Error(`HTTP ${response.status} loading ${source}`);
-          data = await response.json();
-        } finally { controllers.delete(controller); }
-      }
-      if (disposed) return null;
-      const entry = makeEntry(data, ix, iz, key);
-      if (disposed) { entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);disposeTree(entry.group); return null; }
-      entries.set(key, entry); spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;worldRoot.add(entry.group);freezeStaticGroup(entry.group);registerSceneSources(entry);spawnNpcs(entry);
-      if (trafficEnabled) traffic.register(key, entry.trafficRoads);
-      // Shared cuts and grading are present in every intersected tile; load
-      // their authoritative model owners for actual standing support as well.
-      for(const owner of new Set((entry.heritageSites??[]).map(s=>s.owner).filter(owner=>owner&&owner!==key)))if(!entries.has(owner)&&!inflight.has(owner))void loadChunk(...owner.split('_').map(Number));
-      evictChunks(); notifyState(true);
-      return entry;
-    })().catch((error) => {
-      if (error?.name !== 'AbortError' && !failed.has(key)) {
-        console.error(`地图分块 ${key} 加载失败`,error);
-        failed.add(key); emitNotice(`地图分块 ${key} 加载失败，已在安全位置停止。`, { key, error: String(error?.message ?? error) });
-      }
-      return null;
-    }).finally(() => { inflight.delete(key); notifyState(true); });
-    inflight.set(key, task);
-    notifyState(true);
-    return task;
+  function loadChunkKey(key,explicit=false) {
+    const entry=entries.get(key);
+    if(entry){entry.lastUsed=performance.now();return Promise.resolve(entry);}
+    if(!explicit&&(failed.get(key)??0)>performance.now())return Promise.resolve(null);
+    return inflight.request(key,explicit);
+  }
+
+  function commitChunk(key,data){
+    const [ix,iz]=key.split('_').map(Number),entry=makeEntry(data,ix,iz,key);
+    freezeStaticGroup(entry.group);
+    entries.set(key,entry);
+    spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;
+    worldRoot.add(entry.group);
+    try{
+      registerSceneSources(entry);spawnNpcs(entry);
+      if(trafficEnabled)traffic.register(key,entry.trafficRoads);
+    }catch(error){
+      releaseChunk(entry);
+      throw error;
+    }
+    for(const owner of new Set((entry.heritageSites??[]).map(s=>s.owner))){
+      if(owner&&owner!==key)void loadChunkKey(owner);
+    }
+    failed.delete(key);
+    evictChunks(key);
+    return entry;
   }
 
   function spawnNpcs(entry) {
@@ -1084,36 +1250,42 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     return{...structuredClone(citizen),active:Boolean(npc),travel:npc?citizenTravel(npc):structuredClone(citizen.travel)};
   }
 
-  function evictChunks() {
+  function releaseChunk(entry){
+    traffic.unregister(entry.key);
+    entries.delete(entry.key);spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;
+    entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);worldRoot.remove(entry.group);disposeTree(entry.group);
+    for(let i=npcs.length-1;i>=0;i--)if(npcs[i].entryKey===entry.key)parkNpc(i);
+  }
+
+  function evictChunks(protectedKey) {
+    inflight.cancelStale();
     if (entries.size <= maxCache) return;
     const currentKey = Number.isFinite(player.x) ? keyAt(player.x, player.z) : null;
-    const candidates = [...entries.values()].filter((entry) => entry.key !== currentKey&&!destinationReadiness.isPinned(entry.key))
+    const candidates = [...entries.values()].filter((entry) => entry.key !== currentKey&&entry.key!==protectedKey&&!pinned(entry.key))
       .sort((a, b) => a.lastUsed - b.lastUsed);
     while (entries.size > maxCache && candidates.length) {
-      const entry = candidates.shift();
-      traffic.unregister(entry.key);
-      entries.delete(entry.key);spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);worldRoot.remove(entry.group); disposeTree(entry.group);
-      for (let i = npcs.length - 1; i >= 0; i--) if (npcs[i].entryKey === entry.key) {
-        parkNpc(i);
-      }
+      releaseChunk(candidates.shift());
     }
+    inflight.cancelStale();
   }
 
   function requestNeighborhood(fx = 0, fz = 0) {
     if (!Number.isFinite(player.x)) return;
     const [cx, cz] = toIndex(player.x, player.z);
     const signature = `${cx}_${cz}_${Math.sign(fx)}_${Math.sign(fz)}`;
-    if (signature === lastNeighborhood) return;
+    if (signature === lastNeighborhood) {
+      for(const key of neighborhood)if(failed.has(key)&&!inflight.has(key))void loadChunkKey(key);
+      return;
+    }
     lastNeighborhood = signature;
-    const wanted = [];
+    neighborhood.clear();
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
       const ix = cx + dx;
       const iz = cz + dz;
       const key = `${ix}_${iz}`;
-      if (chunkSources[key] && !entries.has(key) && !inflight.has(key)) wanted.push({ ix, iz, d: Math.hypot(dx, dz) });
+      if(chunkSources[key])neighborhood.add(key);
     }
-    wanted.sort((a, b) => a.d - b.d);
-    for (const tile of wanted) void loadChunk(tile.ix, tile.iz);
+    for(const key of neighborhood)if(!entries.has(key)&&!inflight.has(key))void loadChunkKey(key);
   }
 
   function staticOccupancy(entry,x,z,groundY){
@@ -1126,13 +1298,13 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if (!withinBounds(x, z, bounds)) return { code: 'outside-bounds', message: '已到当前城市数据边界，前方地图尚未开放。' };
     const entry = findEntry(x, z);
     if (!entry) {
-      const [ix, iz] = toIndex(x, z); if(loadMissing)void loadChunk(ix, iz);
+      const [ix, iz] = toIndex(x, z); if(loadMissing)void loadChunkKey(`${ix}_${iz}`);
       return { code: chunkSources[`${ix}_${iz}`] ? 'chunk-loading' : 'missing-chunk', key: `${ix}_${iz}`, message: chunkSources[`${ix}_${iz}`] ? '前方地面正在加载。' : `前方分块 ${ix}_${iz} 暂无地理数据。` };
     }
     const groundY = resolvedY===undefined?(query?query.surfaceAt(x,z,referenceHeight):walkingSurface(entry,x,z,referenceHeight)):resolvedY;
     if (groundY == null) return { code: 'missing-terrain', key: entry.key, message: '前方地形采样不可用，已停止移动。' };
     const delta = groundY - referenceHeight;
-    if((findEntry(x,z)?.groundOpenings??wuyiKit.surfaceOpenings).at(x,z)&&delta<-.72)return {code:'unsafe-ledge',message:'请沿台阶逐级下行。'};
+    if(delta<-.72&&(entry.groundOpenings??wuyiKit.surfaceOpenings).at(x,z))return {code:'unsafe-ledge',message:'请沿台阶逐级下行。'};
     if(delta<-.72&&authoredSurface(from.x,from.z,referenceHeight))return {code:'unsafe-ledge',message:'请沿楼梯或扶梯下行。'};
     if (delta > (jumpAllowed ? 1.2 : 0.72)) return { code: 'steep-step', message: '前方落差过大，已停止移动。', fromY:referenceHeight, nextY:groundY, roadId:nearestRoadSurface(entry,x,z,referenceHeight)?.id };
     return query?query.occupancyAt(x,z,groundY):staticOccupancy(entry,x,z,groundY);
@@ -1212,8 +1384,10 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
 
   function rebaseIfNeeded() {
     if (Math.hypot(player.x - renderOriginX, player.z - renderOriginZ) < 2048) return;
+    const oldX=renderOriginX,oldZ=renderOriginZ;
     renderOriginX = Math.floor(player.x / size) * size;
     renderOriginZ = Math.floor(player.z / size) * size;
+    rebaseCameraPosition(camera,oldX,oldZ,renderOriginX,renderOriginZ);
     worldRoot.position.set(-renderOriginX, 0, -renderOriginZ);
     worldRoot.updateMatrixWorld(true);
     shadowDirty = true;
@@ -1271,7 +1445,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
 
   function autoDirection(dt) {
     if (!autoWalk || !routePoints.length) return null;
-    const from={x:player.x,y:player.groundY,z:player.z,vx:moveVelocity.x,vz:moveVelocity.z},actors=actorBodies('player');
+    const from={x:player.x,y:player.groundY,z:player.z,vx:moveVelocity.x,vz:moveVelocity.z},actors=refreshActorBodies().slice(1);
     autoRetry=Math.max(0,autoRetry-dt);
     if(autoBypass&&(autoBypass.revision!==spatialRevision||autoBypass.index!==routeIndex))autoBypass=null;
     const pointHeight=p=>p.network==='road'?walkingSurface(findEntry(p.x,p.z),p.x,p.z,player.groundY)??p.y:p.y;
@@ -1331,9 +1505,19 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     return { forward: 1, right: 0, run: false, jump: false, speed,target:{x:p.x,z:p.z},dt: Math.min(dt, Math.hypot(dx, dz) / speed) };
   }
 
-  function actorBodies(exclude=null){
-    return [...(exclude==='player'?[]:[{id:'player',x:player.x,y:player.y,z:player.z,vx:moveVelocity.x,vz:moveVelocity.z}]),
-      ...npcs.filter(n=>n!==exclude).map(n=>({id:npcId(n),x:n.root.position.x,y:n.root.position.y,z:n.root.position.z,vx:n.velocity?.x??0,vz:n.velocity?.z??0}))];
+  const bodySlots=[],bodies=[],npcView=new THREE.Frustum(),npcViewMatrix=new THREE.Matrix4(),npcViewSphere=new THREE.Sphere();
+  let npcUpdateParity=0,lastNpcFrame;
+  function writeActorBody(index,id,position,velocity){
+    const body=bodySlots[index]??(bodySlots[index]={});
+    body.id=id;body.x=position.x;body.y=position.y;body.z=position.z;
+    body.vx=velocity?.x??0;body.vz=velocity?.z??0;
+    bodies[index]=body;
+  }
+  function refreshActorBodies(){
+    bodies.length=npcs.length+1;
+    writeActorBody(0,'player',player,moveVelocity);
+    for(let i=0;i<npcs.length;i++)writeActorBody(i+1,npcId(npcs[i]),npcs[i].root.position,npcs[i].velocity);
+    return bodies;
   }
 
   function npcEnvironment(npc,support){
@@ -1383,22 +1567,58 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   }
 
   function syncNpcPoses(){
-    for(const npc of npcs)syncNpcPose(npc);
+    for(const npc of npcs){npc.deferredMove=0;npc.lodRevision=-1;syncNpcPose(npc);}
     peopleDirty=true;
   }
 
-  function updateNpcs(dt) {
-    for (const npc of npcs) {
+  function npcStandingSupport(p,options){
+    return standingSupport(p,{...options,endpointClear:options.supportReferenceY==null});
+  }
+
+  function updateNpcs(dt,viewChanged=false,frame) {
+    const neighbors=refreshActorBodies();
+    const useLod=dt>0&&!viewChanged&&!photoMode&&!activeConversation&&visualDetails.distantNpcLod!==false;
+    if(useLod){
+      camera.updateMatrixWorld();
+      npcView.setFromProjectionMatrix(npcViewMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),camera.coordinateSystem,camera.reversedDepth);
+    }
+    const sameFrame=frame!==undefined&&frame===lastNpcFrame;
+    if(dt>0&&!sameFrame)npcUpdateParity^=1;
+    if(dt>0)lastNpcFrame=frame;
+    for (let i=0;i<npcs.length;i++) {
+      const npc=npcs[i],id=npcId(npc),position=npc.root.position;
       // Spawn refreshes must not reset an already animated person's gait.
       if(dt===0&&npc.surfaceInitialized)continue;
       let context=npcEnvironment(npc);
       advanceCitizenActivity(npc.citizen,dt,context);
       const activity=citizenActivity(npc.citizen),held=activity.held,behavior=citizenBehavior(activity,context);
       const speed=citizenSpeed(npc.citizen,context);
+      let deferred=false;
+      if(useLod&&!held&&behavior==='walk'&&npc.behavior==='walk'&&npc.lodRevision===spatialRevision){
+        npc.lodParity??=Array.from(id).reduce((n,c)=>n^c.charCodeAt(0),0)&1;
+        if(shouldDeferNpcStep({frameParity:npcUpdateParity,idParity:npc.lodParity,deferred:sameFrame?0:npc.deferredMove,position,player,neighbors,id})){
+          npcViewSphere.center.set(position.x-renderOriginX,position.y+1,position.z-renderOriginZ);
+          npcViewSphere.radius=2;
+          deferred=!npcView.intersectsSphere(npcViewSphere);
+        }
+      }
+      if(deferred){
+        npc.deferredMove=Math.min((npc.deferredMove??0)+dt,.05);
+        syncNpcPose(npc,0,context);
+        continue;
+      }
+      let remaining=dt;
+      const maxStep=npc.deferredMove>0?.05:dt;
+      if(dt>0){
+        if(!held&&behavior==='walk')remaining+=npc.deferredMove??0;
+        npc.deferredMove=0;
+      }
       npc.velocity={x:0,z:0};npc.locomotion='idle';
       // Locomotion follows the person's current activity. Proximity alone must
       // not make someone abandon looking, taking a photo or a conversation.
-      if (!held && behavior === 'walk' && npc.path.length >= 2 && dt>0) {
+      while (!held && behavior === 'walk' && npc.path.length >= 2 && remaining>1e-9) {
+        const dt=Math.min(maxStep,remaining);
+        remaining-=dt;
         if (npc.pathTotalLength === undefined) npc.pathTotalLength = npc.path.reduce((sum, p, i) => i ? sum + Math.hypot(p.x - npc.path[i - 1].x, p.z - npc.path[i - 1].z) : sum, 0);
         const total = npc.pathTotalLength;
         let next = npc.pathDistance + npc.direction * speed * dt;
@@ -1406,30 +1626,36 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
         const corridor=corridorFor(npc.road),station=distance=>corridor?corridor.station(distance):roadStation(npc.path,npc.pathFrames,distance);
         // Walking people may adjust within their usable path, with the same
         // body and surface checks for every neighbor; the player has no priority.
-        const at=corridor?corridor.at(next,npc.currentLane):station(next),old=npc.root.position,neighbors=actorBodies(npc),limit=corridor?at.maxLane:npc.maxLane,minLane=corridor?at.minLane:npc.minLane;
+        const at=corridor?corridor.at(next,npc.currentLane):station(next),old=npc.root.position,limit=corridor?at.maxLane:npc.maxLane,minLane=corridor?at.minLane:npc.minLane;
         npc.currentLane??=npc.laneOffset||0;
         const laneCentre=(minLane+limit)/2,laneRadius=(limit-minLane)/2,normalLength=Math.hypot(at.nx,at.nz)||1;
         const laneScale=corridor?normalLength:1;
-        const goal=laneCentre+pedestrianLane({position:old,velocity:{x:at.tx*npc.direction*speed,z:at.tz*npc.direction*speed},normal:{x:at.nx/normalLength,z:at.nz/normalLength},lane:(npc.currentLane-laneCentre)*laneScale,preferredLane:((npc.laneOffset||0)-laneCentre)*laneScale,limit:laneRadius*laneScale,neighbors})/laneScale;
+        const goal=laneCentre+pedestrianLane({position:old,velocity:{x:at.tx*npc.direction*speed,z:at.tz*npc.direction*speed},normal:{x:at.nx/normalLength,z:at.nz/normalLength},lane:(npc.currentLane-laneCentre)*laneScale,preferredLane:((npc.laneOffset||0)-laneCentre)*laneScale,limit:laneRadius*laneScale,neighbors,excludeId:id})/laneScale;
         const toward=lane=>npc.currentLane+clamp(clamp(lane,minLane,limit)-npc.currentLane,-1.4*dt/laneScale,1.4*dt/laneScale);
         const candidates=[{distance:next,lane:toward(goal)},{distance:next,lane:npc.currentLane},{distance:next,lane:toward(npc.laneOffset||0)},{distance:next,lane:toward(0)},{distance:npc.pathDistance,lane:toward(goal)}];
-        let selected=null;
-        for(const candidate of candidates){if(corridor&&!corridor.allows(candidate.distance,candidate.lane))continue;const p=station(candidate.distance),x=p.x+p.nx*candidate.lane,z=p.z+p.nz*candidate.lane,entry=findEntry(x,z);
+        let selected=null,nextStation=corridor?null:at;
+        for(let c=0;c<candidates.length;c++){const candidate=candidates[c];
+          if(candidates.some((p,j)=>j<c&&p.distance===candidate.distance&&p.lane===candidate.lane))continue;
+          if(corridor&&!corridor.allows(candidate.distance,candidate.lane))continue;
+          const p=candidate.distance===next?(nextStation??=station(next)):station(candidate.distance);
+          const x=p.x+p.nx*candidate.lane,z=p.z+p.nz*candidate.lane,entry=findEntry(x,z);
           if(!entry)continue;const step=walkStep(old,{x,z}),y=step.y;
           // Commit exactly the accepted support/contact result, as the player
           // does. Re-sampling the lower centre face after a raised leading-foot
           // contact used to place a walking citizen inside the bridge slab.
-          if(Math.abs(y-old.y)>.72||!acceptedActorSupport(old,{x,z},step,standingSupport))continue;
-          if(sweepActors({x:old.x,y:old.y,z:old.z},{x,y,z},neighbors))continue;
-          selected={...candidate,x,y,z,support:step.support};break;
+          if(step.blocked||Math.abs(y-old.y)>.72||sweepActors(old,{x,y,z},neighbors,id)||
+             !acceptedActorSupport(old,{x,z},step,npcStandingSupport))continue;
+          selected={...candidate,x,y,z,support:step.support,stable:!step.stepContact&&!step.support&&Math.abs(y-old.y)<.025};break;
         }
         if(selected){const dx=selected.x-old.x,dz=selected.z-old.z,moved=Math.hypot(dx,dz);
           npc.pathDistance=selected.distance;npc.currentLane=selected.lane;npc.surfaceInitialized=true;
           npc.velocity={x:dx/dt,z:dz/dt};npc.locomotion=moved>.002?'walk':'waiting';
           npc.gaitPhase=(npc.gaitPhase||0)+moved*5;npc.root.position.set(selected.x,selected.y,selected.z);
+          npc.lodRevision=selected.stable&&moved>.002?spatialRevision:-1;
+          writeActorBody(i+1,id,npc.root.position,npc.velocity);
           context=npcEnvironment(npc,selected.support);
           if(moved>.002){npc.citizen.activity.heading=null;npc.root.rotation.y=dampAngle(npc.root.rotation.y,bodyHeading(dx,dz),dt,12);}
-        }else npc.locomotion='waiting';
+        }else{npc.velocity={x:0,z:0};npc.locomotion='waiting';npc.lodRevision=-1;}
       }
       let heading=activity.heading;
       if(behavior==='look'&&context.region!=='street'){
@@ -1443,10 +1669,11 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       }
       if(npc.locomotion!=='walk'&&Number.isFinite(heading))npc.root.rotation.y=dampAngle(npc.root.rotation.y,heading,dt,12);
       syncNpcPose(npc,dt,context);
+      writeActorBody(i+1,id,npc.root.position,npc.velocity);
     }
   }
 
-  function update(dtSeconds, input = {}, advanceClock = true) {
+  function update(dtSeconds, input = {}, advanceClock = true, frame) {
     if (disposed || !Number.isFinite(player.x)) return;
     const dt = clamp(Number(dtSeconds) || 0, 0, 0.1);
     if (dt && advanceClock && !clockSuspended && !photoMode && clock.playing) {
@@ -1459,7 +1686,10 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       forward: Number(input.forward) || 0, right: Number(input.right) || 0,
       run: Boolean(input.run), jump: Boolean(input.jump),
     };
-    if (command.jump && !player.jumpWasDown && player.jumpOffset === 0) player.jumpVelocity = 4.2;
+    for(const down of input.jumpEdges??[command.jump]){
+      if(down&&!player.jumpWasDown&&player.jumpOffset===0)player.jumpVelocity=4.2;
+      player.jumpWasDown=down;
+    }
     player.jumpWasDown = command.jump;
     const aim=photoMode?photoAim:player;
     aim.yaw += Number(input.yawDelta)||0;
@@ -1482,8 +1712,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       blocked = null;
       // Check the travelled segment as well as its endpoint: a fast frame must
       // not skip a thin rail or column. Keep each probe below 14 cm.
-      const resolvedMoves=[];
-      const moveIssue=(x,z)=>{let issue=null;const walk=traceWalk({x:player.x,y:player.groundY,z:player.z},{x,z},{probeStep:(from,to)=>{const result=walkStep(from,to,{jump:command.jump,loadMissing:true});if(!result.blocked&&!acceptedActorSupport(from,to,result,standingSupport))return {y:result.y,blocked:true,reason:'incomplete-body-support'};issue=result.issue;return result;}});if(!walk.allowed)return issue??{code:walk.reason,message:'前方通道暂不可通行。'};const actor=sweepActors({x:player.x,y:player.y,z:player.z},{x,y:walk.last.y+player.jumpOffset,z},actorBodies('player'));if(actor)return{code:'actor-collision',message:'前方有路人，请从身旁绕行。',actorId:actor.id};resolvedMoves.push({x,z,y:walk.last.y});return null;};
+      const resolvedMoves=[],actors=refreshActorBodies();
+      const moveIssue=(x,z)=>{let issue=null;const walk=traceWalk({x:player.x,y:player.groundY,z:player.z},{x,z},{probeStep:(from,to)=>{const result=walkStep(from,to,{jump:command.jump,loadMissing:true});if(!result.blocked&&!acceptedActorSupport(from,to,result,standingSupport))return {y:result.y,blocked:true,reason:'incomplete-body-support'};issue=result.issue;return result;}});if(!walk.allowed)return issue??{code:walk.reason,message:'前方通道暂不可通行。'};const actor=sweepActors({x:player.x,y:player.y,z:player.z},{x,y:walk.last.y+player.jumpOffset,z},actors,'player');if(actor)return{code:'actor-collision',message:'前方有路人，请从身旁绕行。',actorId:actor.id};resolvedMoves.push({x,z,y:walk.last.y});return null;};
       let issue = moveIssue(nx, nz);
       // Keep tangential motion along a wall, with the same collision predicate
       // checking each candidate. Steps, ledges, water and missing data never slide.
@@ -1525,7 +1755,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       if (t >= 1) { facadeGlowCurrent = facadeGlowTarget; facadeGlowDuration = 0; }
       cityBuildingKit?.setNightGlow?.(facadeGlowCurrent);
     }
-    rebaseIfNeeded(); updateNpcs(dt); updateCamera(dt,false); cityWater.advance(dt); cityWeather.advance(dt); cityClouds.update(dt,player.x,player.z,renderOriginX,renderOriginZ); evictChunks(); notifyState();
+    rebaseIfNeeded(); updateNpcs(dt,Boolean(input.yawDelta||input.pitchDelta),frame); updateCamera(dt,false); cityWater.advance(dt); cityWeather.advance(dt); cityClouds.update(dt,player.x,player.z,renderOriginX,renderOriginZ); evictChunks(); notifyState();
     if (performance.now() - lastNpcRefresh > 1200) {
       lastNpcRefresh = performance.now();
       for (let i = npcs.length - 1; i >= 0; i--) if (Math.hypot(npcs[i].root.position.x - player.x, npcs[i].root.position.z - player.z) > 300) {
@@ -1628,7 +1858,14 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     cityWeather.syncFrame(camera, renderOriginX, renderOriginZ, cameraShelter);
     lighting.update(camera,player,renderOriginX,renderOriginZ);
     streetLighting.update(player,getLightEmitters());
-    syncNpcBatch();
+    sun.updateWorldMatrix(true,false);
+    sun.target.updateWorldMatrix(true,false);
+    // The existing shadow texture still uses the last rendered transform
+    // until the quality throttle admits a redraw.
+    lastShadowMatrix.copy(sun.shadow.matrix);
+    sun.shadow.updateMatrices(sun);
+    sun.shadow.matrix.copy(lastShadowMatrix);
+    syncNpcBatch(sun.shadow.getFrustum());
     syncShadowUpdate(forceShadow);
   }
   function render() {
@@ -1893,8 +2130,15 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     onPositionReset?.();
     if (!state || ![state.x, state.z].every(finite)) return false;
     const x = Number(state.x), z = Number(state.z), [ix, iz] = toIndex(x, z);
-    const entry = findEntry(x, z) ?? await loadChunk(ix, iz);
-    for(const owner of compoundSupportOwners(entry,x,z))await loadChunk(...owner.split('_').map(Number));
+    const held=new Set();
+    const retain=key=>{
+      if(!held.has(key)){held.add(key);restorePins.set(key,(restorePins.get(key)??0)+1);}
+      return loadChunkKey(key,true);
+    };
+    try{
+    const entry=await retain(`${ix}_${iz}`);
+    if(!entry||disposed)return false;
+    for(const owner of compoundSupportOwners(entry,x,z))if(!await retain(owner)||disposed)return false;
     let y = walkingSurface(entry,x,z,finite(state.y)?Number(state.y):null);
     if(y!=null&&finite(state.y)&&Number(state.y)>y+.05){const contact=stepContact({x,y,z},{x,z});if(contact&&Math.abs(contact.y-Number(state.y))<.05)y=contact.y;}
     if(y!=null&&finite(state.y)&&Math.abs(y-Number(state.y))>1.25)return false;
@@ -1908,7 +2152,14 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     player.distanceWalked = Math.max(0, Number(state.distanceWalked) || 0);
     player.safe = { x, y, z };playerMade.root.rotation.y=-player.yaw; blocked = null;
     for(const npc of npcs)npc.shelter=null;
-    syncNpcPoses();rebaseIfNeeded(); updateCamera(); requestNeighborhood(); notifyState(true); return true;
+    shadowDirty=true;syncNpcPoses();rebaseIfNeeded(); updateCamera(); requestNeighborhood(); notifyState(true); return true;
+    }finally{
+      for(const key of held){
+        const count=restorePins.get(key)-1;
+        if(count)restorePins.set(key,count);else restorePins.delete(key);
+      }
+      if(!disposed)evictChunks();
+    }
   }
 
   function dispose() {
@@ -1917,8 +2168,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     traffic.dispose();
     riverBoats.dispose();
     archLighting?.dispose();
-    for (const controller of controllers) controller.abort();
-    controllers.clear();
+    inflight.dispose();
     for (const entry of entries.values()) { entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);worldRoot.remove(entry.group); disposeTree(entry.group); }
     entries.clear();
     for (const npc of npcs) { worldRoot.remove(npc.root); disposeTree(npc.root); }
@@ -1941,7 +2191,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     player.x = Number(start.x); player.z = Number(start.z);
     if(inWuyi(player.x,player.z)){player.yaw=wuyiStart.yaw;player.pitch=wuyiStart.pitch;}
     const [ix, iz] = toIndex(player.x, player.z);
-    const entry = await loadChunk(ix, iz);
+    const entry = await loadChunkKey(`${ix}_${iz}`,true);
     const groundY = sampleTerrain(entry, player.x, player.z);
     if (groundY == null) {
       blocked = { code: chunkSources[`${ix}_${iz}`] ? 'start-chunk-invalid' : 'start-chunk-missing', key: `${ix}_${iz}`,
@@ -1955,7 +2205,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     }
   }
   notifyState(true);
-  return { update, render, resize, getScenicArrival,
+  return { update, render, resize, pumpStreaming:inflight.pump, getScenicArrival,
     getMapPose:()=>({x:player.x,z:player.z,yaw:player.yaw}),
     getLocalMapRevision:()=>spatialRevision,
     getNpcMapPositions:()=>npcs.filter(n=>n.root.visible).map(n=>({x:n.root.position.x,z:n.root.position.z})),

@@ -3,6 +3,7 @@ import {canvasFont,loadCityFonts} from './typography.mjs';
 import {COMPOUND_DRY_GROUND,withCompoundPlaces} from './scenic-compounds.mjs';
 import {createCityAudio} from './city-audio.mjs';
 import {createWorld} from './world.mjs';
+import {runActorFrame} from './actor-motion.mjs';
 import {MOVE_SPEED} from './motion.mjs';
 import {buildGraph,buildGraphAsync} from './routes.mjs';
 import {toGeo} from './geo.mjs';
@@ -1161,11 +1162,9 @@ function tick(){
   const now=performance.now(),start=Math.max(last,now-250);last=now;
   if(!manualSimulation){
     const advanceClock=explorationVisible();
-    for(const {dt,input:controls} of input.consumeFrame(start,now)){
-      let remaining=dt;
-      while(remaining>1e-6){const step=Math.min(remaining,.05);world.update(step,controls,advanceClock);remaining-=step;controls.yawDelta=0;controls.pitchDelta=0;}
-    }
+    runActorFrame(input.consumeFrame(start,now),(step,controls)=>world.update(step,controls,advanceClock,now));
   }else input.consumeFrame(now,now);
+  world.pumpStreaming();
   // The open map already owns navigation input. Keep its DOM/canvas live
   // while the unchanged 3D background waits for the new route.
   // Menus need a quiet background, while movement and live photography keep

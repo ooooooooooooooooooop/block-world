@@ -36,36 +36,72 @@ export function regionShape(region,{originX=0,originZ=0}={}){
 }
 function ccw(ring){return area(ring)<0?[...ring].reverse():ring;}
 function convex(ring){return ring.every((b,i)=>{const a=ring[(i+ring.length-1)%ring.length],c=ring[(i+1)%ring.length];return(b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0])>=-EPS;});}
-function cleanPolygon(poly){
- const out=[];for(const p of poly){const prev=out.at(-1);if(!prev||Math.hypot(...p.map((v,i)=>v-prev[i]))>EPS)out.push(p);}
- if(out.length>1&&Math.hypot(...out[0].map((v,i)=>v-out.at(-1)[i]))<=EPS)out.pop();
- let changed=true;while(changed&&out.length>=3){changed=false;for(let i=0;i<out.length;i++){const a=out[(i+out.length-1)%out.length],b=out[i],c=out[(i+1)%out.length];if(Math.abs((b[0]-a[0])*(c[2]-b[2])-(b[2]-a[2])*(c[0]-b[0]))<=EPS){out.splice(i,1);changed=true;break;}}}return out;
+function clipDistance(a,b){
+ const dx=a[0]-b[0],dy=a[1]-b[1],dz=a[2]-b[2];
+ let squared=dx*dx+dy*dy+dz*dz;
+ if(squared>EPS*EPS*(1+1e-12))return Infinity;
+ for(let i=3;i<a.length;i++){const d=a[i]-b[i];squared+=d*d;}
+ if(squared<EPS*EPS*(1-1e-12))return 0;
+ if(squared>EPS*EPS*(1+1e-12))return Infinity;
+ return Math.hypot(...a.map((v,i)=>v-b[i]));
 }
-function clipPlane(poly,side,inside=true){
+export function cleanClippedPolygon(piece){
+ let size=0;
+ for(let i=0;i<piece.length;i++){
+  const p=piece[i];
+  if(!size||clipDistance(p,piece[size-1])>EPS)piece[size++]=p;
+ }
+ piece.length=size;
+ if(size>1&&clipDistance(piece[0],piece[size-1])<=EPS)piece.pop();
+ for(let i=0;piece.length>=3&&i<piece.length;){
+  const a=piece[i===0?piece.length-1:i-1],b=piece[i],c=piece[i+1===piece.length?0:i+1];
+  if(Math.abs((b[0]-a[0])*(c[2]-b[2])-(b[2]-a[2])*(c[0]-b[0]))<=EPS){
+   for(let j=i+1;j<piece.length;j++)piece[j-1]=piece[j];
+   piece.pop();
+   // Only the neighbors changed. Removing the final point also changes
+   // vertex zero, which takes precedence in the original scan order.
+   i=i===piece.length?0:Math.max(0,i-1);
+  }else i++;
+ }
+ return piece;
+}
+function clipPlane(poly,side,inside=true,distances=null){
  const out=[];
- for(let i=0;i<poly.length;i++){const p=poly[i],q=poly[(i+1)%poly.length],dp=side(p),dq=side(q),pi=inside?dp>=-EPS:dp<=EPS,qi=inside?dq>=-EPS:dq<=EPS;
-  if(pi)out.push(p);if(pi!==qi){const t=dp/(dp-dq);out.push(p.map((v,k)=>v+(q[k]-v)*t));}
- }return cleanPolygon(out);
+ for(let i=0;i<poly.length;i++){
+  const j=i+1===poly.length?0:i+1,p=poly[i],q=poly[j];
+  const dp=distances?distances[i]:side(p),dq=distances?distances[j]:side(q);
+  const pi=inside?dp>=-EPS:dp<=EPS,qi=inside?dq>=-EPS:dq<=EPS;
+  if(pi)out.push(p);
+  if(pi!==qi){const t=dp/(dp-dq);out.push(p.map((v,k)=>v+(q[k]-v)*t));}
+ }
+ return cleanClippedPolygon(out);
 }
 function prismPlanes(clip,normalize=false){
  const planes=clip.polygon.map((a,i)=>{const b=clip.polygon[(i+1)%clip.polygon.length],scale=normalize?1/Math.hypot(b[0]-a[0],b[1]-a[1]):1;return p=>((b[0]-a[0])*(p[2]-a[1])-(b[1]-a[1])*(p[0]-a[0]))*scale;});
  if(Number.isFinite(clip.minY))planes.push(p=>p[1]-clip.minY);
  if(Number.isFinite(clip.maxY))planes.push(p=>clip.maxY-p[1]);return planes;
 }
-function subtractConvex(poly,clip,coverage=false,useBounds=false){
+function subtractConvex(poly,clip,coverage=false,useBounds=false,distances=null){
  if(useBounds){let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;for(const p of poly){minX=Math.min(minX,p[0]);maxX=Math.max(maxX,p[0]);minZ=Math.min(minZ,p[2]);maxZ=Math.max(maxZ,p[2]);}if(maxX<clip.minX-EPS||minX>clip.maxX+EPS||maxZ<clip.minZ-EPS||minZ>clip.maxZ+EPS)return[poly];}
- const xs=poly.map(p=>p[0]),ys=poly.map(p=>p[1]),zs=poly.map(p=>p[2]);
  // Keep the established triangulation exact for unbounded surface openings.
  // New height-bounded clearances can reject distant triangles without slicing.
- if((Number.isFinite(clip.minY)||Number.isFinite(clip.maxY))&&(Math.max(...xs)<clip.minX-EPS||Math.min(...xs)>clip.maxX+EPS||Math.max(...zs)<clip.minZ-EPS||Math.min(...zs)>clip.maxZ+EPS||Math.max(...ys)<clip.minY-EPS||Math.min(...ys)>clip.maxY+EPS))return[poly];
+ if(Number.isFinite(clip.minY)||Number.isFinite(clip.maxY)){
+  let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity,minZ=Infinity,maxZ=-Infinity;
+  for(const p of poly){
+   minX=Math.min(minX,p[0]);maxX=Math.max(maxX,p[0]);
+   minY=Math.min(minY,p[1]);maxY=Math.max(maxY,p[1]);
+   minZ=Math.min(minZ,p[2]);maxZ=Math.max(maxZ,p[2]);
+  }
+  if(maxX<clip.minX-EPS||minX>clip.maxX+EPS||maxZ<clip.minZ-EPS||minZ>clip.maxZ+EPS||maxY<clip.minY-EPS||minY>clip.maxY+EPS)return[poly];
+ }
  let rest=poly;const kept=[];for(const side of clip.planes){
   if(coverage){
    // Coverage pieces are already clean convex polygons. An entirely interior
    // half-plane cannot change them; an exterior one cannot remove their area.
-   let low=Infinity,high=-Infinity;for(const p of rest){const d=side(p);low=Math.min(low,d);high=Math.max(high,d);}
+   let low=Infinity,high=-Infinity;for(let i=0;i<rest.length;i++){const d=side(rest[i]);if(distances)distances[i]=d;low=Math.min(low,d);high=Math.max(high,d);}
    if(low>EPS)continue;if(high<-EPS)return kept.length?[...kept,rest]:[poly];
   }
-  const outside=clipPlane(rest,side,false);if(outside.length>=3)kept.push(outside);rest=clipPlane(rest,side,true);if(rest.length<3)return kept.length?kept:[poly];
+  const outside=clipPlane(rest,side,false,distances);if(outside.length>=3)kept.push(outside);rest=clipPlane(rest,side,true,distances);if(rest.length<3)return kept.length?kept:[poly];
  }return kept;
 }
 function coverageArea(positions,clips,originX,originZ){
@@ -73,8 +109,14 @@ function coverageArea(positions,clips,originX,originZ){
  const subject=Array.from({length:positions.length/3},(_,i)=>positions.slice(i*3,i*3+3));
  if(area(subject.map(p=>[p[0],p[2]]))<0)subject.reverse();
  if(!convex(subject.map(p=>[p[0],p[2]])))throw new RangeError('Coverage subject must be convex');
- let pieces=[subject];for(const clip of clips){pieces=pieces.flatMap(poly=>subtractConvex(poly,clip,true));if(!pieces.length)return 0;}
- let remaining=0;for(const p of pieces){const poly=cleanPolygon(p);for(let i=1;i+1<poly.length;i++){const a=poly[0],b=poly[i],c=poly[i+1],twice=Math.abs((b[0]-a[0])*(c[2]-a[2])-(b[2]-a[2])*(c[0]-a[0]));if(twice>EPS)remaining+=twice/2;}}
+ let pieces=[subject],next=[];
+ const distances=[];
+ for(const clip of clips){
+  for(const poly of pieces)for(const piece of subtractConvex(poly,clip,true,false,distances))next.push(piece);
+  if(!next.length)return 0;
+  const previous=pieces;pieces=next;next=previous;next.length=0;
+ }
+ let remaining=0;for(const p of pieces){const poly=cleanClippedPolygon([...p]);for(let i=1;i+1<poly.length;i++){const a=poly[0],b=poly[i],c=poly[i+1],twice=Math.abs((b[0]-a[0])*(c[2]-a[2])-(b[2]-a[2])*(c[0]-a[0]));if(twice>EPS)remaining+=twice/2;}}
  return remaining;
 }
 const overlaps=(a,b)=>a.maxX>=b.minX&&a.minX<=b.maxX&&a.maxZ>=b.minZ&&a.minZ<=b.maxZ;
@@ -112,7 +154,7 @@ export function createSurfaceOpenings(records){
    const clips=clipsFor(layer,originX,originZ),outPositions=[],outIndices=[];
    for(let t=0;t<indices.length;t+=3){let pieces=[[0,1,2].map(k=>{const index=indices[t+k],i=index*3;if(!Number.isInteger(index)||i<0||i+2>=positions.length)throw new RangeError('triangle index outside positions');return[positions[i],positions[i+1],positions[i+2]];})];
     for(const opening of clips)pieces=pieces.flatMap(poly=>subtractConvex(poly,opening));
-    for(const p of pieces){const poly=cleanPolygon(p);for(let i=1;i+1<poly.length;i++){const a=poly[0],b=poly[i],c=poly[i+1];if(Math.abs((b[0]-a[0])*(c[2]-a[2])-(b[2]-a[2])*(c[0]-a[0]))<=EPS)continue;const base=outPositions.length/3;for(const v of[a,b,c])outPositions.push(...v);outIndices.push(base,base+1,base+2);}}
+    for(const p of pieces){const poly=cleanClippedPolygon([...p]);for(let i=1;i+1<poly.length;i++){const a=poly[0],b=poly[i],c=poly[i+1];if(Math.abs((b[0]-a[0])*(c[2]-a[2])-(b[2]-a[2])*(c[0]-a[0]))<=EPS)continue;const base=outPositions.length/3;for(const v of[a,b,c])outPositions.push(...v);outIndices.push(base,base+1,base+2);}}
    }return{positions:outPositions,indices:outIndices};
   },
   // Coverage needs the remaining area, not ten separate triangle meshes of

@@ -1,16 +1,52 @@
 // Metre-based actor occupancy shared by player movement and pedestrian steering.
 // Planning a lane is separate from accepting a physical step (Reynolds, GDC99).
 export const ACTOR_BODY=Object.freeze({radius:.5,height:1.96,gap:.05});
+
+// Reserve a step for each input interval before spending the remaining budget
+// on held input. A burst with more transitions than substeps retains a jump
+// press and the final held state even when some movement intervals coalesce.
+export function runActorFrame(intervals,step){
+ const limit=5,maxDt=.05;
+ const kept=intervals.length<=limit?intervals:[...intervals.slice(0,limit-1),intervals.at(-1)];
+ const counts=kept.map(()=>1);
+ for(let slot=kept.length;slot<limit;slot++){
+  let best=-1,largest=1e-6;
+  for(let i=0;i<kept.length;i++){
+   const gain=Math.min(maxDt,kept[i].dt-counts[i]*maxDt);
+   if(gain>largest){best=i;largest=gain;}
+  }
+  if(best<0)break;
+  counts[best]++;
+ }
+ for(let i=0;i<kept.length;i++){
+  const {dt,input}=kept[i];
+  let remaining=dt;
+  const overflow=intervals.length>limit&&i===limit-1;
+  const jumpEdges=overflow?intervals.slice(i).map(row=>row.input.jump):null;
+  for(let substep=0;substep<counts[i];substep++){
+   const duration=Math.min(maxDt,remaining);
+   step(duration,jumpEdges?{...input,jumpEdges}:substep===0?input:{...input,yawDelta:0,pitchDelta:0});
+   remaining-=duration;
+  }
+ }
+}
+
+export function shouldDeferNpcStep({frameParity,idParity,deferred,position,player,neighbors,id}){
+ if(frameParity===idParity||deferred||(position.x-player.x)**2+(position.z-player.z)**2<=55**2)return false;
+ return !neighbors.some(other=>other.id!==id&&
+  (position.x-other.x)**2+(position.z-other.z)**2<=5**2&&Math.abs(position.y-other.y)<ACTOR_BODY.height);
+}
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const overlap=(a,b)=>a.y<(b.y+(b.height??ACTOR_BODY.height))-.000001&&a.y+(a.height??ACTOR_BODY.height)>b.y+.000001;
 
 // Continuous cylinder sweep; a run frame cannot tunnel through a stationary
 // person. The vertical interval rejects people on another floor. Existing
 // overlap may be escaped, but never deepened by an ordinary movement command.
-export function sweepActors(from,to,actors){
+export function sweepActors(from,to,actors,excludeId){
  const dx=to.x-from.x,dz=to.z-from.z,dy=to.y-from.y,aa=dx*dx+dz*dz;
  let first=null;
  for(const actor of actors){
+  if(excludeId!==undefined&&actor.id===excludeId)continue;
   const px=from.x-actor.x,pz=from.z-actor.z,r=(from.radius??ACTOR_BODY.radius)+(actor.radius??ACTOR_BODY.radius)+ACTOR_BODY.gap;
   const cc=px*px+pz*pz-r*r,bb=2*(px*dx+pz*dz);
   if(cc<0&&overlap(from,actor)&&bb>=-1e-10&&Math.hypot(to.x-actor.x,to.z-actor.z)>=Math.hypot(px,pz)-1e-9)continue;
@@ -116,12 +152,16 @@ export function planActorRetreat(from,target,actors,{speed,trace,preferredSide=1
 
 // A predictive preference, constrained by the path's usable width. The world
 // still validates the resulting segment against floors, walls and other bodies.
-export function pedestrianLane({position,velocity,normal,lane,preferredLane,limit,neighbors,horizon=1.2}){
+export function pedestrianLane({position,velocity,normal,lane,preferredLane,limit,neighbors,excludeId,horizon=1.2}){
  let goal=clamp(preferredLane,-limit,limit),threat=null;
  for(const other of neighbors){
+  if(excludeId!==undefined&&other.id===excludeId)continue;
   const px=position.x-other.x,pz=position.z-other.z,vx=velocity.x-(other.vx??0),vz=velocity.z-(other.vz??0),vv=vx*vx+vz*vz;
+  const distanceSquared=px*px+pz*pz;
+  if(distanceSquared>25.000000000001)continue;
   const t=vv?clamp(-(px*vx+pz*vz)/vv,0,horizon):0;
-  if(!overlap({...position,y:position.y+(velocity.y??0)*t},{...other,y:other.y+(other.vy??0)*t}))continue;
+  const y=position.y+(velocity.y??0)*t,otherY=other.y+(other.vy??0)*t;
+  if(!(y<(otherY+(other.height??ACTOR_BODY.height))-.000001&&y+(position.height??ACTOR_BODY.height)>otherY+.000001))continue;
   const d=Math.hypot(px+vx*t,pz+vz*t),now=Math.hypot(px,pz);
   if(d>=1.55||now>5||t===0&&now>=1.55)continue;
   const urgency=d+t*.35;

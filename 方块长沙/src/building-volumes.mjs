@@ -114,6 +114,13 @@ export function createBuildingVolumeSet({building,entry,heightMeters,levels,base
    }finally{source.dispose();}
   }
   const facadeRelief=[];for(const item of reliefSurfaces.values())facadeRelief.push(addFacadeRelief(group,item,materials,baseElevation));
+  if(entry.batchBuildingVolumes)for(const mesh of group.children){
+   const material=mesh.material;
+   if(mesh.userData.buildingVolume&&!Array.isArray(material)&&!material.userData.cityFacadeAtlas&&
+      !material.isShaderMaterial&&material.onBeforeCompile===THREE.Material.prototype.onBeforeCompile){
+    mesh.geometry.deleteAttribute('surfaceRole');
+   }
+  }
   group.userData={volumes:records,collisionFootprints,sourceHeightMeters:heightMeters,frame:'metres above common base elevation',baseElevation,facadeRegions:regions,facadeRelief,
    appearance:{version:Math.max(0,...(bands??[]).map(b=>b.appearanceVersion??0),...regions.map(r=>r.appearanceVersion??0)),projectionVersion:2,bands:bands??[],regions:regions.length,patternRegions:regions.filter(r=>r.module).map(r=>({id:r.id,module:r.module,repeatWidth:r.repeatWidth,repeatHeight:r.repeatHeight,uOriginMeters:r.uOriginMeters,vOriginMeters:r.vOriginMeters,source:r.source}))}};
   return group;

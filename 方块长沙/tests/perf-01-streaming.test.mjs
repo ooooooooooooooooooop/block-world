@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {createChunkBuildQueue} from '../src/world.mjs';
+
+test('streaming commits one build per pump in priority and lexical order',async()=>{
+ const keys=['e','d','c','b','a','f','g','h','i'],built=[];
+ const queue=createChunkBuildQueue({sources:Object.fromEntries(keys.map(k=>[k,{k}])),
+  build:(key,data)=>{built.push(key);return data;},keep:()=>true,
+  priority:key=>key==='e'?-1:key==='d'?1:2});
+ const jobs=keys.map(key=>queue.request(key));
+ assert.deepEqual(built,[]);
+ for(let i=0;i<9;i++){assert.equal(queue.pump(),1);assert.equal(built.length,i+1);}
+ assert.deepEqual(built,['e','d','a','b','c','f','g','h','i']);
+ assert.equal(queue.pump(),0);
+ assert.deepEqual(await Promise.all(jobs),keys.map(k=>({k})));
+});
+
+test('streaming promotes a shared promise while fetching and after enqueue',async()=>{
+ let fetched=0,resolve;
+ const queue=createChunkBuildQueue({sources:{a:'a',b:{}},keep:()=>false,priority:()=>0,
+  fetchChunk:()=>{fetched++;return new Promise(r=>{resolve=r;});},build:key=>key});
+ const a=queue.request('a'),b=queue.request('b');
+ assert.equal(queue.request('a',true),a);
+ assert.equal(queue.request('b',true),b);
+ assert.equal(await b,'b');
+ assert.equal(fetched,1);
+ resolve({});
+ assert.equal(await a,'a');
+ assert.equal(queue.size,0);
+});
+
+test('streaming cancels stale payloads and fetch tokens, retries failure and settles dispose',async()=>{
+ const fetches=[],failures=[];
+ let keep=true;
+ const queue=createChunkBuildQueue({sources:{a:'a',b:{},c:'c'},keep:()=>keep,priority:()=>0,
+  fetchChunk:(key,signal)=>new Promise((resolve,reject)=>fetches.push({key,signal,resolve,reject})),
+  build:(key,data)=>data.version,onError:(key,error)=>failures.push([key,error.message])});
+ const stale=queue.request('a'),queued=queue.request('b');
+ await Promise.resolve();
+ keep=false;
+ assert.equal(queue.pump(),0);
+ assert.equal(await stale,null);assert.equal(await queued,null);
+ assert.equal(fetches[0].signal.aborted,true);
+ const failed=queue.request('a',true);
+ await Promise.resolve();
+ fetches[0].resolve({version:1});
+ fetches[1].reject(new Error('retry'));
+ assert.equal(await failed,null);
+ assert.deepEqual(failures,[['a','retry']]);
+ const retry=queue.request('a',true);
+ await Promise.resolve();
+ fetches[2].resolve({version:2});
+ assert.equal(await retry,2);
+ const disposing=queue.request('c',true);
+ await Promise.resolve();
+ queue.dispose();
+ assert.equal(await disposing,null);
+ assert.equal(fetches[3].signal.aborted,true);
+ assert.equal(await queue.request('b',true),null);
+});
