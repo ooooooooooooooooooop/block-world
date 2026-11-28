@@ -2,7 +2,7 @@ import {BIKE_BODY,BIKE_BRAKING,BIKE_MAX_STEP,BIKE_SPEED,bikeBodyPoints,bikePrefe
 import {createBikeModel} from './bike-model.mjs';
 import {applyPhotoFilter,normalizePhotoFilter} from './photo-filters.mjs';
 import {compoundRoadProfile,compoundSupportOwners} from './scenic-compounds.mjs';
-import {SCENIC_DATA,scenicOwnsPoi,scenicForestAppearance,scenicDestination,prepareScenicRoutes,registerScenicPlaces} from './scenic-routes.mjs';
+import {SCENIC_DATA,scenicOwnsPoi,scenicForestAppearance,scenicDestination,prepareScenicRoutes,registerScenicPlaces,registerCityScenicPlaces,cityScenicDeparture,isScenicArrival} from './scenic-routes.mjs';
 import {createBuildingKit,createBuildingGeometry,buildingSolidFootprint} from './building-facade.mjs';
 import {roofHeightAt} from './building-roofs.mjs';
 import {actorReachability,ACTOR_INTERACTION_RULES} from './actor-interaction.mjs';
@@ -1123,6 +1123,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       placeBindings.addAnchor(object.objectId,{id:goal.id+':observation',role:'observation',world:{...world,y},owner:entry.key,public:Boolean(standingSupport({...world,y})),connectionId:record?.id??null,spaceId:record?.spaceId??null,positionContext:'outdoor-ground',source:{basis:goal.observationSource,estimated:true},sourceVersion:'R101'});
     }
     registerScenicPlaces(entry,placeBindings,p=>standingSupport(p));
+    registerCityScenicPlaces(entry,placeBindings,standingSupportAt,(a,b)=>bodyWalk(a,b,{countProbes:false}));
   }
   function photoSubjects(framing=camera){return visibleObjectSubjects(placeBindings.subjects(),framing,worldRoot,{maxDistance:scene.fog?.far??Infinity});}
   function currentPlace(surface=authoredSurface(player.x,player.z,player.groundY)){
@@ -1609,14 +1610,22 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     }).then(value=>{checkRequest();if(disposed||spatialRevision!==revision)throw new Error('navigation-environment-changed');const sampling=query.evidence();query.dispose();value.evidence.sampling={...query.evidence(),retainedBeforeRelease:sampling.retained,released:true};walkingGraphCache={...value,routeChecks:new Map(),roads,revision};return walkingGraphCache;}).finally(()=>{query.dispose();if(pendingWalkingNetwork?.promise===task)pendingWalkingNetwork=null;});
     pendingWalkingNetwork={roads,revision,isCurrent:()=>!disposed&&spatialRevision===revision&&isCurrent(),promise:task};return task;
   }
-  async function planWalkingRoute(roads,target,{connectionId=null,isCurrent=()=>true}={}){
-    const network=await walkingNetwork(roads,{isCurrent});if(!isCurrent())throw new Error('navigation-cancelled');if(disposed||network.revision!==spatialRevision)throw new Error('navigation-environment-changed');const from={x:player.x,y:player.groundY,z:player.z};
+  function atRoadNode(candidate,id){
+    return candidate.edge.network==='road'&&(candidate.edge.fromId===id||candidate.edge.toId===id)&&candidate.horizontalDistance<1e-6;
+  }
+  async function planWalkingRoute(roads,target,{connectionId=null,roadNodeId=null,departure=null,isCurrent=()=>true}={}){
+    const network=await walkingNetwork(roads,{isCurrent});if(!isCurrent())throw new Error('navigation-cancelled');if(disposed||network.revision!==spatialRevision)throw new Error('navigation-environment-changed');const from=departure?.approach??{x:player.x,y:player.groundY,z:player.z};
     const result=await findWalkRoute(network.graph,from,target,{
       isCurrent:()=>{if(!isCurrent())throw new Error('navigation-cancelled');return !disposed&&network.revision===spatialRevision;},cache:network.routeChecks,
       trace:(a,b,segment)=>segment.network==='road'?traceLoadedWalk(a,b,{trace:segment.physicalValidation==='required-at-runtime'?(from,to)=>bodyWalk(from,to,{countProbes:false}):staticWalk,chunkSize:size,isLoaded:p=>Boolean(findEntry(p.x,p.z))||!chunkSources[keyAt(p.x,p.z)],heightAt:p=>walkingSurface(findEntry(p.x,p.z),p.x,p.z,p.y)}):staticWalk(a,b),
-      maxTargetVertical:routeTargetVerticalLimit(target,connectionId),maxStartDistance:24,targetRadius:connectionId?4:roads.snapRadius,
-      startAccept:c=>staticWalk(from,c.point).allowed,
-       targetAccept:c=>connectionId?c.edge.record===connectionId&&staticWalk(c.point,target).allowed:c.edge.network==='road'||Number.isFinite(target?.y)&&['bridge-sidewalk','source-ground-road'].includes(c.edge.kind),
+      maxTargetVertical:roadNodeId!=null ? .2 : routeTargetVerticalLimit(target,connectionId),
+      maxStartDistance:departure ? .01 : 24,targetRadius:roadNodeId!=null ? .01 : connectionId ? 4 : roads.snapRadius,
+      startAccept:c=>(!departure||atRoadNode(c,departure.source.graphNode))&&staticWalk(from,c.point).allowed,
+      targetAccept:c=>{
+        if(roadNodeId!=null)return atRoadNode(c,roadNodeId);
+        if(connectionId)return c.edge.record===connectionId&&staticWalk(c.point,target).allowed;
+        return c.edge.network==='road'||Number.isFinite(target?.y)&&['bridge-sidewalk','source-ground-road'].includes(c.edge.kind);
+      },
     });
     if(result.reachable){const p=result.points[0];if(Math.hypot(from.x-p.x,from.y-p.y,from.z-p.z)>1e-6){result.points.unshift(from);result.distance+=Math.hypot(from.x-p.x,from.y-p.y,from.z-p.z);}result.accessBasis='source roads plus modeled connections; all loaded route intervals physically verified';result.targetKind=connectionId?'modeled-connection':'road-vicinity';}
     return result;
@@ -1627,16 +1636,35 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if(poi.itineraryStopKey && (destination?.id!==poi.itineraryStopKey || destination.public!==true))
       return {reachable:false,reason:'scenic-anchor-unavailable'};
     if(!destination)return{reachable:false,reason:'place-position-unavailable'};
-    const result=await planWalkingRoute(roads,destination.world,{connectionId:destination.connectionId,isCurrent});return{...result,destination};
+    const {approach,world}=destination;
+    if(approach){
+      const roadNodeId=destination.source.graphNode,node=roads.nodes.get(roadNodeId);
+      if(!node||node.x!==approach.x||node.z!==approach.z||!bodyWalk(approach,world,{countProbes:false}).allowed)
+        return {reachable:false,reason:'scenic-anchor-unavailable'};
+      const playerPosition={x:player.x,y:player.groundY,z:player.z};
+      const departure=cityScenicDeparture(playerPosition,placeBindings,(a,b)=>bodyWalk(a,b,{countProbes:false}).allowed);
+      const result=await planWalkingRoute(roads,approach,{roadNodeId,departure,isCurrent});
+      if(result.reachable){
+        if(departure)for(const point of [departure.world,playerPosition]){
+          const next=result.points[0],metres=Math.hypot(point.x-next.x,point.y-next.y,point.z-next.z);
+          if(metres>1e-6){result.points.unshift({...point});result.distance+=metres;}
+        }
+        const from=result.points.at(-1),metres=Math.hypot(world.x-from.x,world.y-from.y,world.z-from.z);
+        if(!bodyWalk(from,world,{countProbes:false}).allowed)return {reachable:false,reason:'scenic-anchor-unavailable'};
+        if(metres>1e-6){result.points.push({...world});result.distance+=metres;}
+        result.targetKind='scenic-observation';
+      }
+      return {...result,destination};
+    }
+    const result=await planWalkingRoute(roads,world,{connectionId:destination.connectionId,isCurrent});return{...result,destination};
     },{isCurrent:()=>!disposed&&isCurrent()});
   }
 
   function getScenicArrival(poi) {
     const anchor=scenicDestination(poi,player,placeBindings);
-    if (!anchor?.public || anchor.id!==poi.destinationAnchorId) return null;
+    if (!anchor || anchor.id!==poi.destinationAnchorId) return null;
     const {x,z,groundY:y}=player;
-    if (Math.hypot(x-anchor.world.x,z-anchor.world.z)>4 || Math.abs(y-anchor.world.y)>.35 ||
-        !bodyWalk({x,y,z},anchor.world,{countProbes:false}).allowed) return null;
+    if (!isScenicArrival({x,y,z},anchor,(a,b)=>bodyWalk(a,b,{countProbes:false}).allowed)) return null;
     return {anchorId:anchor.id,role:anchor.role,sourceVersion:anchor.sourceVersion};
   }
 

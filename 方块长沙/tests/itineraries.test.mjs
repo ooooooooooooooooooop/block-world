@@ -10,7 +10,15 @@ const arrival = stop => ({anchorId:stop.key,role:stop.role,sourceVersion:stop.so
 test('themes select only qualified scenic source stops and preserve observation-only stops', () => {
   assert.deepEqual(ITINERARIES.map(theme => [theme.id,theme.stops.length]), [
     ['orange-isle',11],['yuelu-mountain',5],['yanghu-wetland',5],['houhu-art-park',5],
+    ['old-town',6],['xiangjiang-night',4],
   ]);
+  assert.equal(SCENIC_DATA.areas.length,6);
+  for(const theme of ITINERARIES.slice(0,4)){
+    const area=SCENIC_DATA.areas.find(a=>a.id===theme.id);
+    const original=area.stops.filter(s=>theme.id!=='yuelu-mountain'||['academy','fengyu-garden','academy-museum','aiwan','lushan'].includes(s.id));
+    assert.deepEqual(theme.stops.map(s=>[s.key,s.role,s.sourceVersion]),
+      original.map(s=>[`${area.id}:${s.id}:arrival`,s.role,SCENIC_DATA.version]));
+  }
   assert.deepEqual(ITINERARIES[1].stops.map(stop => stop.key.split(':')[1]),
     ['academy','fengyu-garden','academy-museum','aiwan','lushan']);
   assert.equal(ITINERARIES[0].stops[3].poiId,null);

@@ -17,8 +17,35 @@ const themes = [
   ['houhu-art-park','后湖艺术线',5],
 ];
 
+// Node coordinates are copied from data/graph.json. Loaded chunks supply the
+// actual walking elevation and the two existing observation anchors.
+const cityThemes = [
+  ['old-town', '老城烟火线', [
+    ['cs-a-2025-0251','潮宗街',13889328422,-3132.9319604350017,48.83768310493586,-728.616882738151],
+    ['cs-prd-70eee17876','太平街',4431625168,-3304.710214707644,48.642220925727614,313.24766052565286],
+    ['cs-prd-94383b3f5e','贾谊故居',13918376407,-3314.1374884034035,47.74261242145722,443.77956521193977],
+    ['cs-prd-713a4d0628','坡子街',1955253561,-3094.1057043209216,51.98897598511019,723.924450352371],
+    ['cs-prd-738ac9ea06','都正街',1955841438,-2361.0224783878975,53.049119321668634,1116.6988322612594],
+    ['cs-a-2025-0022','天心阁',13921195116,-2320.1676924861968,59.98479216377777,1438.5085139650048],
+  ]],
+  ['xiangjiang-night', '湘江夜景线', [
+    ['osm-way-1527129546','航务局旧址',13918322097,-3370.6521322726608,45.22461436983755,402.00357356827783],
+    ['cs-prd-8fd28c3acb','杜甫江阁',12097223136,-3578.444140009243,35.30777519356171,1283.013313766504,'dufu-pavilion:observation'],
+    ['osm-way-547357069','湘江风光带',13915051285,-3630.343143638436,37.38416404304831,1725.8810793205396],
+    ['cs-prd-04272c9c79','橘子洲',12779252842,-4297.602047936099,32.52975818756083,1164.212490044865,'orange-isle:middle:arrival'],
+  ]],
+];
+
+export const CITY_ITINERARIES = cityThemes.map(([id,title,rows]) => ({
+  id,title,stops:rows.map(([poiId,name,nodeId,x,y,z,observationId]) => {
+    const key = `${id}:${poiId}:arrival`;
+    return {key,name,poiId,nodeId,observationId,role:'observation',sourceVersion:'city-itineraries-3c-v1',
+      destination:{id:poiId,name,world:{x,y,z},destinationAnchorId:key}};
+  }),
+}));
+
 export function buildItineraries(data = SCENIC_DATA) {
-  return themes.flatMap(([id,title,selection]) => {
+  const scenicThemes = themes.flatMap(([id,title,selection]) => {
     const area = data.areas.find(a => a.id === id);
     if (!area?.poiId || !area.objectId || !data.version) return [];
     const stops = Array.isArray(selection) ? selection.map(key => area.stops.find(s => s.id === key)) : area.stops;
@@ -34,6 +61,7 @@ export function buildItineraries(data = SCENIC_DATA) {
           scenicAreaId:id,destinationAnchorId:key}};
     })}];
   });
+  return [...scenicThemes,...CITY_ITINERARIES];
 }
 
 export const ITINERARIES = buildItineraries();

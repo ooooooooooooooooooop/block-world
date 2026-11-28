@@ -1,4 +1,5 @@
 import {SCENIC_DATA} from './scenic-data.mjs';
+import {CITY_ITINERARIES} from './itineraries.mjs';
 import {registerWalkConnection,clipGroundWalkPath} from './walk-connections.mjs';
 
 export {SCENIC_DATA};
@@ -10,10 +11,20 @@ export function scenicForestAppearance(x,z,y){
  return {kind:'tree',profile:'woodland-tree',variant:'mature-broadleaf',dimensions:{height:area.id==='yuelu-mountain'?16:11,crownDiameter:area.id==='yuelu-mountain'?12:8,trunkDiameter:.55}};
 }
 const anchorId=(area,stop)=>area.id+':'+stop.id+':arrival';
+const cityStops=CITY_ITINERARIES.flatMap(theme=>theme.stops);
+const cityStopByKey=new Map(cityStops.map(stop=>[stop.key,stop]));
 
 // Navigation may use a retained source walking node before the tile is loaded.
 // Arrival always requires its loaded, physically qualified counterpart below.
 export function scenicDestination(poi,from,bindings){
+ const cityStop=cityStopByKey.get(poi?.destinationAnchorId);
+ if(cityStop&&cityStop.poiId===poi.id){
+  const current=bindings.get(cityStop.poiId)?.anchors.get(cityStop.key);
+  return current?structuredClone(current):{
+   id:cityStop.key,role:cityStop.role,world:{...cityStop.destination.world},public:null,
+   sourceVersion:cityStop.sourceVersion,
+  };
+ }
  const area=scenicAreaFor(poi);if(!area)return null;
  const requested=poi.destinationAnchorId,stops=requested?area.stops.filter(s=>anchorId(area,s)===requested):area.stops;
  const stop=[...stops].sort((a,b)=>Math.hypot(a.world.x-from.x,a.world.z-from.z)-Math.hypot(b.world.x-from.x,b.world.z-from.z))[0];
@@ -21,6 +32,42 @@ export function scenicDestination(poi,from,bindings){
  const current=bindings.get(area.poiId)?.anchors.get(anchorId(area,stop));
  if(current?.public)return {...current,objectId:area.objectId};
  return {id:anchorId(area,stop),role:stop.role,objectId:area.objectId,world:{...stop.world},connectionId:null,public:null,source:{url:area.source,graphNode:stop.nodeId},sourceVersion:SCENIC_DATA.version,qualification:'source-walking-node-awaiting-loaded-support'};
+}
+
+export function registerCityScenicPlaces(entry,bindings,standingAt,bodyWalk){
+ for(const stop of cityStops){
+  const node=stop.destination.world;
+  if(node.x<entry.originX||node.x>=entry.originX+entry.terrain.size||
+     node.z<entry.originZ||node.z>=entry.originZ+entry.terrain.size)continue;
+  const place=bindings.get(stop.poiId);
+  if(!place)continue;
+  const observation=stop.observationId?place.anchors.get(stop.observationId):null;
+  if(stop.observationId&&(!observation?.public||observation.owner!==entry.key))continue;
+  const support=standingAt(node);
+  if(!support)continue;
+  const approach={...node,y:support.y};
+  const world=observation?.world??approach;
+  if(!standingAt(world)||!bodyWalk(approach,world).allowed)continue;
+  const source={graphNode:stop.nodeId,graph:'data/graph.json',
+    ...(observation?{observationId:observation.id,observationSource:observation.source}:{})};
+  bindings.addAnchor(place.objectId,{id:stop.key,role:stop.role,world,owner:entry.key,
+    public:true,connectionId:null,approach,source,sourceVersion:stop.sourceVersion});
+ }
+}
+
+export function cityScenicDeparture(from,bindings,canReach){
+ for(const stop of cityStops){
+  if(!stop.observationId)continue;
+  const anchor=bindings.get(stop.poiId)?.anchors.get(stop.key);
+  if(!isScenicArrival(from,anchor,canReach)||!canReach(anchor.world,anchor.approach))continue;
+  return anchor;
+ }
+ return null;
+}
+
+export function isScenicArrival(from,anchor,canReach){
+ return anchor?.public===true&&Math.hypot(from.x-anchor.world.x,from.z-anchor.world.z)<=4&&
+  Math.abs(from.y-anchor.world.y)<=.35&&canReach(from,anchor.world);
 }
 
 export function prepareScenicRoutes(entry,heightAt){

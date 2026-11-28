@@ -895,7 +895,7 @@ async function planRoute(p,{track=true}={}){
     }
     pendingRoute=null;route={...result,poiId:p.id,name:p.name,...(p.itineraryStopKey?{itineraryStopKey:p.itineraryStopKey}:{})};auto=false;world.setRoute(route);
     $('route-phase').textContent='步行前往';$('route-name').textContent=p.name;
-    $('route-distance').textContent=`${km(route.distance)} km · 约 ${Math.max(1,Math.round(route.distance/MOVE_SPEED/60))} 分钟步行\n${result.destination?.role==='entrance'?'终点位于已建公共入口前。':result.targetSnapDistance>4?`终点距来源地图点约 ${Math.round(result.targetSnapDistance)} 米，请寻找实际入口。`:'终点位于来源位置附近道路。'}远途可中途保存。`;
+    $('route-distance').textContent=`${km(route.distance)} km · 约 ${Math.max(1,Math.round(route.distance/MOVE_SPEED/60))} 分钟步行\n${result.targetKind==='scenic-observation'?'终点位于本站打卡点。':result.destination?.role==='entrance'?'终点位于已建公共入口前。':result.targetSnapDistance>4?`终点距来源地图点约 ${Math.round(result.targetSnapDistance)} 米，请寻找实际入口。`:'终点位于来源位置附近道路。'}远途可中途保存。`;
     $('route-card').hidden=false;$('auto-walk').textContent='沿路线前行';
     if(track)journey.track(experience.registerPlace(p).id);closeOriginPanel();hud.update(world.getState());saveProgress();toast('步行路线已规划。');return result;
   }catch(e){if(request===routePlanRequest){if(p.itineraryStopKey){journey.exploration.pause();updatePassport();}const reasons={'navigation-environment-changed':'附近地图已更新，请重新规划路线。','navigation-destination-unavailable':'目的地地图未能加载，请稍后重试。','navigation-chunk-budget':'这处入口暂时无法准备完整地图，请改选附近地点。'};toast(reasons[e.message]??`导航未完成：${e.message}`);}return null;}
