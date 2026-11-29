@@ -1286,7 +1286,7 @@ async function boot(){try{
  districtBoundaries=compileDistrictBoundaries(districtData,manifest.origin);
  const districtContext=createDistrictFacadeContext({districts:districtBoundaries,waterBodies});
  $('loading-text').textContent='铺好脚下的道路，准备附近的风景…';await loadCityFonts();const environmentObjects=await loadEnvironmentObjects(manifest);
- world=await createWorld({canvas:$('world'),manifest,pois,environmentObjects,publicAreas:publicAreaCatalog,buildingHeightEvidence:results[4],buildingSourceSha256:results[5].sourceSha256,buildingExteriorCatalog:results[6],facadeLookOptions:{districtContext},onWalkStep:(from,to)=>{
+ world=await createWorld({canvas:$('world'),manifest,pois,environmentObjects,publicAreas:publicAreaCatalog,buildingHeightEvidence:results[4],buildingSourceSha256:results[5].sourceSha256,buildingExteriorCatalog:results[6],facadeLookOptions:{districtContext},budgetNpcCorridorWidths:new URLSearchParams(location.search).get('npcCorridorBudget')!=='0',onWalkStep:(from,to)=>{
     if(!session.snapshot().movement||appSuspended||document.hidden||!document.hasFocus())return;
     trail.walk(from,to,performance.now());lastWalkPosition=to;
   },onPositionReset:()=>{trail.breakSegment();lastWalkPosition=null;},onNotice:message=>toast(typeof message==='string'?message:message.message)});if(world.getState().blocked)throw new Error(world.getState().blocked.message);

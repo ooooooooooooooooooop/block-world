@@ -9,6 +9,7 @@ import {CITY_ITINERARIES} from '../src/itineraries.mjs';
 import {createJourney} from '../src/journey.mjs';
 import {storeAlbumPhoto} from '../src/photo-album.mjs';
 import {PHOTO_LOOKOUTS,completedLookout} from '../src/city-experience.mjs';
+import {ACTOR_BODY} from '../src/actor-motion.mjs';
 
 import {file,fixture,rendererFactory} from './helpers/city-route-world.mjs';
 
@@ -19,7 +20,7 @@ test('corridor candidates preserve real Dufu and Wuyi slices and continuous NPC 
   const metric=(records,key)=>records.reduce((sum,record)=>sum+record[key],0);
   for(const [site,start] of [['Dufu',destination.world],['Wuyi',manifest.start]]){
     async function sample(reuseCorridorCandidates){
-      const world=await createWorld({...options,manifest:{...manifest,start},reuseCorridorCandidates});
+      const world=await createWorld({...options,manifest:{...manifest,start},reuseCorridorCandidates,budgetNpcCorridorWidths:false});
       try {
         for(let i=0;i<160&&world.getState().loading;i++){
           await new Promise(resolve=>setImmediate(resolve));
@@ -59,6 +60,70 @@ test('corridor candidates preserve real Dufu and Wuyi slices and continuous NPC 
     t.diagnostic(JSON.stringify({site,batchMs:pair('batchMs'),measureMs:pair('measureMs'),
       updatePeakMs:pair('updatePeak'),corridorPeakMs:pair('corridorPeak'),speedup:before.measureMs/after.measureMs}));
   }
+});
+
+test('Dufu crowd keeps legal footing and separation through 120 live simulation frames',async t=>{
+  const {options}=fixture(t);
+  const {destination}=CITY_ITINERARIES.flatMap(route=>route.stops)
+    .find(stop=>stop.observationId==='dufu-pavilion:observation');
+  const pose={...destination.world,yaw:-1.5631514403903015,pitch:.12};
+  const run=async budgetNpcCorridorWidths=>{
+    const world=await createWorld({...options,budgetNpcCorridorWidths});
+    try{
+      const settle=async()=>{
+        for(let i=0;i<160&&world.getState().loading;i++){
+          await new Promise(resolve=>setImmediate(resolve));world.pumpStreaming();
+        }
+        assert.equal(world.getState().loading,false);
+      };
+      const step=frame=>{
+        world.update(.0177,{},false,frame);
+        world.render();
+      };
+      world.setCameraMode('first');
+      await settle();
+      for(let frame=0;frame<150;frame++)step(frame);
+      assert.equal(await world.restore(pose),true);
+      await settle();
+      for(let frame=150;frame<180;frame++)step(frame);
+      const snapshots=[],times=[];
+      for(let frame=180;frame<300;frame++){
+        const began=performance.now();
+        step(frame);
+        times.push(performance.now()-began);
+        snapshots.push(world.getNpcStates());
+      }
+      const movers=new Set();
+      for(const [frame,actors] of snapshots.entries()){
+        assert.ok(actors.length>=30);
+        for(const [i,npc] of actors.entries()){
+          const label=`${frame+1}: ${npc.id}`;
+          assert.ok(npc.initialized&&npc.groundError<.05,label);
+          assert.ok(!npc.intersectsBuilding&&!npc.intersectsFurniture&&!npc.intersectsWater,label);
+          const previous=snapshots[frame-1]?.find(old=>old.id===npc.id);
+          if(previous&&Math.hypot(npc.x-previous.x,npc.z-previous.z)>.002){
+            assert.ok(Math.abs(npc.y-previous.y)<=.72,label);
+            if(/dufu-pavilion:(north-gallery-entry|south-pavilion-entry)$/.test(npc.pathId)){
+              const support=world.getStandingSupport(npc,{connectionId:npc.pathId,owner:'-4_1'});
+              assert.ok(support&&Math.abs(support.y-npc.y)<.05,label+' public floor');
+            }
+            movers.add(npc.id);
+          }
+          for(let j=0;j<i;j++){
+            const other=actors[j];
+            if(Math.abs(npc.y-other.y)>=ACTOR_BODY.height)continue;
+            assert.ok(Math.hypot(npc.x-other.x,npc.z-other.z)>=2*ACTOR_BODY.radius+ACTOR_BODY.gap-1e-6,label+' / '+other.id);
+          }
+        }
+      }
+      assert.ok([...movers].some(id=>id.includes('dufu-pavilion:north-gallery-entry')));
+      assert.ok([...movers].some(id=>id.includes('dufu-pavilion:south-pavilion-entry')));
+      return {peak:Math.max(...times),movers:movers.size};
+    }finally{world.dispose();}
+  };
+  const before=await run(false),after=await run(true);
+  assert.ok(after.movers>=before.movers,JSON.stringify({before,after}));
+  t.diagnostic(JSON.stringify({baselinePeakMs:before.peak,budgetedPeakMs:after.peak}));
 });
 
 test('Orange Isle south tip loads all nine chunks and restores public walking support after eviction',async t=>{

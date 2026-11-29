@@ -79,6 +79,32 @@ test('changing interval topology and disjoint narrow slices are measured at the 
  const at=c.at(2.25);assert.ok(at.minLane>.15&&at.maxLane<.35);assert.equal(c.allows(2.25,.25),true);
  assert.ok(c.evidence().refinements.length>0);
 });
+test('queued widths share nearby probes and cannot authorize a blocked exact endpoint',()=>{
+ const source=path([[0,0],[5,0]]),tasks=[];
+ let calls=0;
+ const fits=p=>{calls++;return Math.abs(p.z-(p.x-2))<.09&&!(p.x>2.23&&p.x<2.25);};
+ const corridor=createWalkCorridor(source,{fits}),enqueue=task=>tasks.push(task);
+ const finish=()=>{
+  while(tasks.length){
+   const before=calls;
+   if(tasks[0]())tasks.shift();
+   assert.ok(calls-before<=1);
+  }
+ };
+ const request=d=>corridor.at(d,.235,enqueue);
+ assert.equal(request(2.235).usable,false);
+ assert.equal(calls,0);
+ finish();
+ assert.equal(request(2.235).usable,false);
+ assert.equal(request(2.26).usable,false);
+ assert.equal(tasks.length,1);
+ finish();
+ const blocked=request(2.235),clear=request(2.26);
+ assert.deepEqual(blocked.intervals,clear.intervals);
+ assert.equal(corridor.evidence().refinements.length,1);
+ assert.equal(corridor.fitsNpcEndpoint(clear,.235),true);
+ assert.equal(corridor.fitsNpcEndpoint(blocked,.235),false);
+});
 test('prepared slices preserve every coarse and binary probe in both route directions',()=>{
  for(const points of [[[0,0],[5,0]],[[5,0],[0,0]]]){
   const source=path(points),plain=[],scoped=[],boxes=[];

@@ -681,7 +681,7 @@ export function createArchBridgeLighting(archStructureMaterial) {
   };
 }
 
-export async function createWorld({ canvas, manifest, pois = [], buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, facadeLookOptions=null, visualDetails = {}, reuseCorridorCandidates=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onPositionReset } = {}) {
+export async function createWorld({ canvas, manifest, pois = [], buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, facadeLookOptions=null, visualDetails = {}, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onPositionReset } = {}) {
   if (!canvas) throw new TypeError('createWorld requires a canvas');
   if (!manifest || manifest.schemaVersion !== 1) throw new TypeError('Unsupported or missing world manifest schemaVersion');
   const heightEvidence=validateBuildingHeightEvidence(buildingHeightEvidence);
@@ -866,7 +866,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   let visitConnectionRevision=-1,visitConnections=[];
   let autoBypass=null,autoRetry=0,autoSide=1,autoYieldWait=0;
   const autoSteering={plans:0,completed:0,followSteps:0,waits:0,probes:0,passedOccupiedPoints:0,retreats:0,yieldWaits:0,maxPlanMs:0};
-  let corridorRevision=-1;const corridors=new Map();
+  let corridorRevision=-1;const corridors=new Map(),npcWidthTasks=new Set();
+  const enqueueNpcWidth=budgetNpcCorridorWidths?task=>npcWidthTasks.add(task):null;
   const pedestrianExecutions=new WeakMap();
   const sourceFootprints=new WeakMap();
   const placeBindings=createPlaceBindings(pois);
@@ -998,7 +999,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   }
   function corridorFor(road){
     if(!road.authored)return null;
-    if(corridorRevision!==spatialRevision){corridors.clear();corridorRevision=spatialRevision;}
+    if(corridorRevision!==spatialRevision){corridors.clear();npcWidthTasks.clear();corridorRevision=spatialRevision;}
     if(!corridors.has(road)){
       const fits=(p,options)=>Boolean(road.supportDomain?connectionStanding(road,p,options):standingSupport(p,options));
       const corridor=createWalkCorridor(road,{fits,prepareFits:reuseCorridorCandidates?(p,limit)=>{
@@ -2286,18 +2287,18 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
         const corridor=corridorFor(npc.road),station=distance=>corridor?corridor.station(distance):roadStation(npc.path,npc.pathFrames,distance);
         // Walking people may adjust within their usable path, with the same
         // body and surface checks for every neighbor; the player has no priority.
-        const at=corridor?corridor.at(next,npc.currentLane):station(next),old=npc.root.position,limit=corridor?at.maxLane:npc.maxLane,minLane=corridor?at.minLane:npc.minLane;
+        const at=corridor?corridor.at(next,npc.currentLane,enqueueNpcWidth):station(next),old=npc.root.position,limit=corridor?at.maxLane:npc.maxLane,minLane=corridor?at.minLane:npc.minLane;
         npc.currentLane??=npc.laneOffset||0;
         const laneCentre=(minLane+limit)/2,laneRadius=(limit-minLane)/2,normalLength=Math.hypot(at.nx,at.nz)||1;
         const laneScale=corridor?normalLength:1;
         const goal=laneCentre+pedestrianLane({position:old,velocity:{x:at.tx*npc.direction*speed,z:at.tz*npc.direction*speed},normal:{x:at.nx/normalLength,z:at.nz/normalLength},lane:(npc.currentLane-laneCentre)*laneScale,preferredLane:((npc.laneOffset||0)-laneCentre)*laneScale,limit:laneRadius*laneScale,neighbors,excludeId:id})/laneScale;
         const toward=lane=>npc.currentLane+clamp(clamp(lane,minLane,limit)-npc.currentLane,-1.4*dt/laneScale,1.4*dt/laneScale);
         const candidates=[{distance:next,lane:toward(goal)},{distance:next,lane:npc.currentLane},{distance:next,lane:toward(npc.laneOffset||0)},{distance:next,lane:toward(0)},{distance:npc.pathDistance,lane:toward(goal)}];
-        let selected=null,nextStation=corridor?null:at;
+        let selected=null;
         for(let c=0;c<candidates.length;c++){const candidate=candidates[c];
           if(candidates.some((p,j)=>j<c&&p.distance===candidate.distance&&p.lane===candidate.lane))continue;
-          if(corridor&&!corridor.allows(candidate.distance,candidate.lane))continue;
-          const p=candidate.distance===next?(nextStation??=station(next)):station(candidate.distance);
+          const p=candidate.distance===next?at:station(candidate.distance);
+          if(corridor&&!(enqueueNpcWidth?corridor.fitsNpcEndpoint(p,candidate.lane):corridor.allows(candidate.distance,candidate.lane)))continue;
           const x=p.x+p.nx*candidate.lane,z=p.z+p.nz*candidate.lane,entry=findEntry(x,z);
           if(!entry)continue;const step=walkStep(old,{x,z}),y=step.y;
           // Commit exactly the accepted support/contact result, as the player
@@ -2330,6 +2331,16 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       if(npc.locomotion!=='walk'&&Number.isFinite(heading))npc.root.rotation.y=dampAngle(npc.root.rotation.y,heading,dt,12);
       syncNpcPose(npc,dt,context);
       writeActorBody(i+1,id,npc.root.position,npc.velocity);
+    }
+    if(dt>0&&!sameFrame&&corridorRevision===spatialRevision&&npcWidthTasks.size){
+      // Share one budget across all citizens and simulation substeps.
+      // Each task yields after a full geometry probe.
+      const deadline=performance.now()+.65;
+      do{
+        const task=npcWidthTasks.values().next().value;
+        npcWidthTasks.delete(task);
+        if(!task())npcWidthTasks.add(task);
+      }while(npcWidthTasks.size&&performance.now()<deadline);
     }
   }
 
@@ -2888,7 +2899,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     inflight.dispose();
     for (const entry of entries.values()) releaseChunk(entry);
     for (const npc of npcs) { worldRoot.remove(npc.root); disposeTree(npc.root); }
-    npcs.length = 0;citizens.clear();
+    npcs.length = 0;citizens.clear();npcWidthTasks.clear();corridors.clear();
     if (routeLine) { worldRoot.remove(routeLine); disposeTree(routeLine); routeLine = null; }
     worldRoot.remove(playerMade.root); disposeTree(playerMade.root);
     for (const material of [groundMat, roadMat, bridgeMat, shoreMat, waterCutMat]) material.dispose();
