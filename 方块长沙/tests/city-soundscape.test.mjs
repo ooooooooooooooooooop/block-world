@@ -105,6 +105,75 @@ test('autoplay denial, unavailable Web Audio and partial graph failure degrade c
  assert.ok(context.nodes.every(n=>!n.connected));
 });
 
+test('Aiwan forest beds and Kaifu courtyard attenuation fade on the shared graph',()=>{
+ const mix={air:.2,foliage:.3,road:.5,crowd:.6};
+ for(const soundscape of [true,false]){
+  const context=richContext(),graph=createAmbienceGraph(context,{soundscape});
+  graph.setRunning(true);
+  const originalNodes=context.nodes.length;
+  const targets=()=>({...graph.evidence().targets,crowd:graph.evidence().soundscape.crowdTarget});
+  const set=(placeId,weight)=>graph.update(mix,{legacyRoad:.7,place:{placeId,weight}});
+  set(null,0);
+  const baseline=targets();
+  for(const weight of [1,.5,0]){
+   set('aiwan-pavilion',weight);
+   assert.ok(Math.abs(targets().air-(.2+.54*weight)*.13)<1e-9);
+   assert.ok(Math.abs(targets().foliage-(.3+.66*weight)*.09)<1e-9);
+   assert.equal(targets().road,baseline.road);
+   set('kaifu-temple',weight);
+   assert.ok(Math.abs(targets().road-baseline.road*(1-.8*weight))<1e-9);
+   assert.ok(Math.abs(targets().crowd-baseline.crowd*(1-.82*weight))<1e-9);
+   assert.ok(Math.abs(targets().air-(.2+.14*weight)*.13)<1e-9);
+   assert.equal(targets().foliage,baseline.foliage);
+  }
+  assert.deepEqual(targets(),baseline);
+  assert.equal(context.nodes.length,originalNodes);
+  graph.dispose();
+  assert.ok(context.nodes.every(node=>!node.connected));
+ }
+});
+
+for(const placeId of ['aiwan-pavilion','kaifu-temple']){
+ test(`${placeId} ambience survives blocked playback, saved mute and disposal`,async()=>{
+  const local={...scene(),place:{placeId,weight:1}};
+  const preferences={enabled:true,volume:.4};
+  const absent=createCityAudio({preferences,contextFactory:()=>null});
+  absent.update(local);
+  await absent.setActive(true);
+  assert.equal(absent.evidence().ambienceIssue,'unavailable');
+  await absent.dispose();
+
+  const context=richContext();
+  context.setState('suspended');
+  const resume=context.resume;
+  context.resume=async()=>{throw new DOMException('Requires user activation','NotAllowedError');};
+  const audio=createCityAudio({preferences,contextFactory:()=>context});
+  audio.update(local);
+  await audio.setActive(true);
+  assert.equal(audio.evidence().ambienceIssue,'blocked');
+  context.resume=resume;
+  await audio.unlock();
+  assert.equal(audio.evidence().ambienceIssue,null);
+  const targets=audio.evidence().graph.targets;
+  assert.ok(placeId==='aiwan-pavilion'?targets.foliage>.08:targets.road<.02);
+  await audio.setVolume(0);
+  const saved=JSON.parse(JSON.stringify(audio.preferences()));
+  const restoredContext=richContext();
+  const restored=createCityAudio({preferences:saved,contextFactory:()=>restoredContext});
+  restored.update(local);
+  await restored.setActive(true);
+  assert.equal(restored.evidence().contextsCreated,0);
+  await restored.setVolume(.4);
+  assert.deepEqual(restored.evidence().graph.targets,targets);
+  await restored.dispose();
+  await audio.dispose();
+  for(const current of [context,restoredContext]){
+   assert.equal(current.state,'closed');
+   assert.ok(current.nodes.every(node=>!node.connected));
+  }
+ });
+}
+
 test('a gesture can unlock ambience while the first autoplay resume is pending',async()=>{
  const context=richContext();context.setState('suspended');
  const resume=context.resume;

@@ -164,6 +164,8 @@ function registerAssembledLandmarkGuides(entry) {
 const REPRESENTATIVE_GUIDES = new Map([
   ['cs-prd-8fd28c3acb','dufu-pavilion'],
   ['cs-prd-4612f9c845','yuelu-academy'],
+  ['cs-prd-4bedd46839','aiwan-pavilion'],
+  ['cs-prd-ea5ea0dc05','kaifu-temple'],
   ['scene:osm:way/1382705167','orange-isle'],
   ['scene:osm:way/1559407355','orange-isle'],
   ['cs-prd-65a73941e5','orange-isle'],

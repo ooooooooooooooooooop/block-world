@@ -11,6 +11,12 @@ const REPRESENTATIVE_PLACES = {
   'yuelu-academy': { label: '岳麓书院', radius: 90,
     day: '从书院入口沿中轴走，可以依次看门厅和庭院。想往山上和亭阁方向去，可以顺着山道指示走。',
     night: '在书院附近走，可以沿入口的步道返回。想去山上的亭阁，白天沿山道看指示更容易辨路。' },
+  'aiwan-pavilion': { label: '爱晚亭', radius: 65,
+    day: '走到爱晚亭前，可以停下来看看亭檐和四周的山林。想去岳麓书院，就沿林间步径往山下走，到了岔口留意路标。',
+    night: '夜里在亭前近看屋檐就好，林间岔路不容易辨认。要回岳麓书院方向，可以沿来时的步径下山。' },
+  'kaifu-temple': { label: '开福寺', radius: 70,
+    day: '可以先到寺前广场看看山门，再沿入寺动线往里走。出来后想去江边，可以沿老城街巷往湘江方向走。',
+    night: '夜里走到寺前广场，可以从山门外看看檐线。接下来想逛老城街巷或走滨江步道，都可以先沿广场外的人行道出去。' },
 };
 
 // Scene estimates around existing public anchors. The height gate uses feet,

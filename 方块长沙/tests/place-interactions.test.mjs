@@ -21,6 +21,7 @@ const representativeIds=new Map([
   ['cs-prd-8fd28c3acb','dufu-pavilion'],['cs-prd-4612f9c845','yuelu-academy'],
   ['scene:osm:way/1382705167','orange-isle'],['scene:osm:way/1559407355','orange-isle'],
   ['cs-prd-65a73941e5','orange-isle'],
+  ['cs-prd-4bedd46839','aiwan-pavilion'],['cs-prd-ea5ea0dc05','kaifu-temple'],
 ]);
 
 test('four representative NPC greetings use their public anchor height and time',()=>{
@@ -97,6 +98,7 @@ test('assembled landmark entrances expose the E guide only within physical reach
   t.after(world.dispose);
   world.render();
   assert.equal(world.getAmbience().place.placeId,'wuyi-square');
+  let academyAnchor;
   const cases=[
     ['cs-prd-8fd28c3acb','osm:way/1304229071','dufu-pavilion:north-gallery-entry',-1],
     ['cs-prd-8fd28c3acb','osm:way/1304229071','dufu-pavilion:south-pavilion-entry',-1],
@@ -139,6 +141,37 @@ test('assembled landmark entrances expose the E guide only within physical reach
       const place=world.getAmbience().place;
       assert.equal(place.placeId,representativeIds.get(id),pathId);
       assert.ok(place.weight>.95,pathId);
+      if(place.placeId==='yuelu-academy')academyAnchor={...point,placeId:place.placeId};
+      if(['aiwan-pavilion','kaifu-temple'].includes(place.placeId)){
+        const anchor={...point,placeId:place.placeId};
+        const anchors=place.placeId==='aiwan-pavilion'?[academyAnchor,anchor]:[anchor];
+        const lines=['day','night'].map(time=>{
+          const dialogue=representativeDialogue(representativePlaceAt(anchor,anchors),time);
+          assert.equal(dialogue.placeId,place.placeId);
+          assert.equal(dialogue.time,time);
+          assert.match(dialogue.line,place.placeId==='aiwan-pavilion'?/岳麓书院.*步径/u:/山门.*(?:老城|滨江)/u);
+          assert.doesNotMatch(dialogue.line,/[?\uFFFD]/u);
+          return dialogue.line;
+        });
+        assert.notEqual(...lines);
+        for(const delta of [-8,-.91,.91,8]){
+          const offLevel=representativePlaceAt({...anchor,y:anchor.y+delta},anchors);
+          assert.deepEqual(offLevel,{placeId:null,weight:0});
+          assert.equal(representativeDialogue(offLevel,'night'),null);
+        }
+        if(place.placeId==='aiwan-pavilion'){
+          const dx=anchor.x-academyAnchor.x,dz=anchor.z-academyAnchor.z;
+          const distance=Math.hypot(dx,dz);
+          assert.ok(distance>=155,JSON.stringify({distance,academyAnchor,anchor}));
+          for(const [start,end,radius] of [[academyAnchor,anchor,90],[anchor,academyAnchor,65]]){
+            const at=d=>({...start,x:start.x+(end.x-start.x)*d/distance,z:start.z+(end.z-start.z)*d/distance});
+            const middle=representativePlaceAt(at(radius/2),anchors);
+            assert.equal(middle.placeId,start.placeId);
+            assert.ok(Math.abs(middle.weight-.5)<1e-9);
+            assert.equal(representativePlaceAt(at(radius+.001),[start]).weight,0);
+          }
+        }
+      }
     }
     const candidate=world.getPlaceInteractionCandidate();
     assert.equal(candidate?.place.id,id,JSON.stringify({pathId,point,state:world.getState()}));
@@ -184,7 +217,7 @@ test('assembled landmark entrances expose the E guide only within physical reach
     assert.ok(near,pathId);
     assert.equal(await world.restore(near),true,pathId);
     assert.equal(world.getPlaceInteractionCandidate()?.place.id,id,pathId);
-    if(['isle-jiangshen:entry','orange-isle:sculpture:arrival','aiwan-pavilion:entry-route'].includes(pathId)||
+    if(['isle-jiangshen:entry','orange-isle:sculpture:arrival','aiwan-pavilion:entry-route','kaifu-temple:street-gate'].includes(pathId)||
       houhuEntrances.some(([, ,connectionId])=>connectionId===pathId)){
       world.update(0);
       const npc=scene.getObjectByName('block-person-npc');
@@ -203,6 +236,39 @@ test('assembled landmark entrances expose the E guide only within physical reach
         assert.equal(world.getInteractionCandidate(),null,pathId);
         assert.equal(world.interact().placeCandidate?.place.id,id,pathId);
       }finally{
+        npc.position.copy(original);
+      }
+    }
+    if(['aiwan-pavilion:entry-route','kaifu-temple:street-gate'].includes(pathId)){
+      let talkPoint;
+      for(let i=0;i<32;i++){
+        const angle=i*Math.PI/16;
+        const position={x:point.x+4*Math.cos(angle),y:point.y,z:point.z+4*Math.sin(angle)};
+        const support=world.getStandingSupport(position);
+        if(support&&Math.abs(support.y-point.y)<.9){
+          talkPoint={...position,y:support.y};
+          break;
+        }
+      }
+      assert.ok(talkPoint,pathId);
+      assert.equal(await world.restore(talkPoint),true,pathId);
+      assert.ok(!world.getPlaceInteractionCandidate()?.place.priorityOverNpc,pathId);
+      const npc=scene.getObjectByName('block-person-npc'),original=npc.position.clone();
+      try{
+        for(const time of ['day','night']){
+          world.setTime(time);
+          const {x,y,z}=world.getState();
+          npc.position.set(x,y,z);
+          const result=world.interact();
+          assert.ok(result.found,pathId);
+          assert.equal(representativeDialogue(result.representativePlace,time)?.placeId,representativeIds.get(id),pathId);
+          world.endInteraction();
+          npc.position.y=y+1;
+          assert.notEqual(world.getInteractionCandidate()?.id,result.npcId,pathId);
+        }
+      }finally{
+        world.endInteraction();
+        world.setTime('day');
         npc.position.copy(original);
       }
     }

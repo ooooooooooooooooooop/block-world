@@ -17,6 +17,8 @@ const PLACE_BEDS=new Map([
  ['dufu-pavilion',{water:.92,air:.45}],
  ['orange-isle',{water:.85,air:.55}],
  ['yuelu-academy',{foliage:.88}],
+ ['aiwan-pavilion',{air:.74,foliage:.96}],
+ ['kaifu-temple',{air:.34,attenuation:{road:.2,crowd:.18}}],
 ]);
 const ECOLOGY={
  day:{kind:'bird',interval:[8,18],duration:[.25,.45],pulses:[2,3],pitch:[1500,2500],peak:.018},
@@ -289,8 +291,12 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   update(mix,scene){
    if(disposed||running===false)return;
    const beds=PLACE_BEDS.get(scene?.place?.placeId),weight=unit(scene?.place?.weight);
-   const placeMix=(kind,base)=>unit(base)+weight*Math.max(0,(beds?.[kind]??0)-unit(base));
-   for(const v of voices)setTarget(v,v.kind==='road'&&!enabled.activity?(scene?.legacyRoad??mix?.road):placeMix(v.kind,mix?.[v.kind]));
+   const placeMix=(kind,base)=>{
+    const ambient=unit(base);
+    const local=Math.max(ambient,beds?.[kind]??0)*(beds?.attenuation?.[kind]??1);
+    return ambient+weight*(local-ambient);
+   };
+   for(const v of voices)setTarget(v,placeMix(v.kind,v.kind==='road'&&!enabled.activity?(scene?.legacyRoad??mix?.road):mix?.[v.kind]));
    if(crowd)setTarget(crowd,placeMix('crowd',mix?.crowd));
    updateRain(mix,scene);
    updateBikeNoise(scene?.bikeSpeed);
