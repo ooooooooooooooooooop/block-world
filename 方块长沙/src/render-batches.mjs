@@ -20,17 +20,55 @@ export function partitionRenderItems(items,pointOf,{trianglesPerItem=1,maxTriang
  return result;
 }
 
+function partitionTriangleCentres(position,maxTriangles){
+ const count=position.count/3,centres=new Float64Array(position.count);
+ for(let i=0;i<position.count;i+=3){
+  centres[i]=(position.getX(i)+position.getX(i+1)+position.getX(i+2))/3;
+  centres[i+1]=(position.getY(i)+position.getY(i+1)+position.getY(i+2))/3;
+  centres[i+2]=(position.getZ(i)+position.getZ(i+1)+position.getZ(i+2))/3;
+ }
+ if(!centres.every(Number.isFinite))return null;
+ const pending=[Array.from({length:count},(_,i)=>i*3)],result=[];
+ while(pending.length){
+  const rows=pending.pop();
+  if(rows.length<=maxTriangles){result.push(rows.sort((a,b)=>a-b));continue;}
+  let minX=Infinity,minY=Infinity,minZ=Infinity,maxX=-Infinity,maxY=-Infinity,maxZ=-Infinity;
+  for(const i of rows){
+   const x=centres[i],y=centres[i+1],z=centres[i+2];
+   minX=Math.min(minX,x);minY=Math.min(minY,y);minZ=Math.min(minZ,z);
+   maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);maxZ=Math.max(maxZ,z);
+  }
+  const extents=[maxX-minX,maxY-minY,maxZ-minZ],longest=Math.max(...extents);
+  if(longest<=RENDER_CELL_METRES){result.push(rows.sort((a,b)=>a-b));continue;}
+  const axis=extents.indexOf(longest),middle=Math.floor(rows.length/2);
+  rows.sort((a,b)=>centres[a+axis]-centres[b+axis]||a-b);
+  pending.push(rows.slice(middle),rows.slice(0,middle));
+ }
+ return result;
+}
+
 export function partitionRenderGeometry(geometry,options){
  const position=geometry.attributes.position;
  if(geometry.index||!position||position.count%3||geometry.groups.length)throw new TypeError('Render partition needs complete non-indexed triangles');
- const cells=partitionRenderItems(Array.from({length:position.count/3},(_,i)=>i*3),i=>[(position.getX(i)+position.getX(i+1)+position.getX(i+2))/3,(position.getY(i)+position.getY(i+1)+position.getY(i+2))/3,(position.getZ(i)+position.getZ(i+1)+position.getZ(i+2))/3],options);
+ const fast=options?.fastCopy,limit=options?.maxTriangles??RENDER_BATCH_TRIANGLES;
+ if(fast&&position.count/3<=limit)return[geometry];
+ const cells=(fast?partitionTriangleCentres(position,limit):null)??partitionRenderItems(Array.from({length:position.count/3},(_,i)=>i*3),i=>[(position.getX(i)+position.getX(i+1)+position.getX(i+2))/3,(position.getY(i)+position.getY(i+1)+position.getY(i+2))/3,(position.getZ(i)+position.getZ(i+1)+position.getZ(i+2))/3],options);
  if(cells.length<2)return[geometry];
  const parts=[];
  for(const triangles of cells){
   const part=new THREE.BufferGeometry();
+  const runs=[];
+  if(fast)for(let i=0;i<triangles.length;){
+   const first=i++;
+   while(i<triangles.length&&triangles[i]===triangles[i-1]+3)i++;
+   runs.push({source:triangles[first],dest:first*3,count:(i-first)*3});
+  }
   for(const[name,source]of Object.entries(geometry.attributes)){
    const values=new source.array.constructor(triangles.length*3*source.itemSize);
-   for(let i=0;i<triangles.length;i++)values.set(source.array.subarray(triangles[i]*source.itemSize,(triangles[i]+3)*source.itemSize),i*3*source.itemSize);
+   const size=source.itemSize;
+   if(fast){
+    for(const run of runs)values.set(source.array.subarray(run.source*size,(run.source+run.count)*size),run.dest*size);
+   }else for(let i=0;i<triangles.length;i++)values.set(source.array.subarray(triangles[i]*size,(triangles[i]+3)*size),i*3*size);
    const attribute=new THREE.BufferAttribute(values,source.itemSize,source.normalized);attribute.gpuType=source.gpuType;part.setAttribute(name,attribute);
   }
   part.computeBoundingBox();part.computeBoundingSphere();const centre=part.boundingBox.getCenter(new THREE.Vector3());part.userData={...geometry.userData,renderCell:renderCellKey(centre.x,centre.y,centre.z)};parts.push(part);

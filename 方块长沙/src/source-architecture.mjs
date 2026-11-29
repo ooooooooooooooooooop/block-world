@@ -289,7 +289,7 @@ export function assembleSourceArchitecture(site,entry,{material:siteMaterial,hei
   let ground=ownedPlane?cap.clone():conformGroundGeometry(cap,owner,(_,x,z)=>heightAt(x,z)+.018,0);cap.dispose();
   // Fixed-plane regions are already reserved against floors and stair mouths
   // by the checked compiler. Re-cutting them here creates tiny duplicate edges.
-  if(!ownedPlane){ground=cutGroundGeometry(ground,owner,groundCuts);ground.translate(x-entry.originX,0,z-entry.originZ);}
+  if(!ownedPlane){ground=cutGroundGeometry(ground,owner,groundCuts,{useOpeningGrid:entry.useOpeningGrid});ground.translate(x-entry.originX,0,z-entry.originZ);}
   if(ownedPlane){const positions=ground.attributes.position;for(let i=0;i<positions.count;i++){
    const key=approach.surfaceRole+':'+positions.getX(i)+':'+positions.getZ(i),y=gradingTargetHeight(approach.grading,positions.getX(i)+entry.originX,positions.getZ(i)+entry.originZ)+.018,shared=sectionVertices.get(key);
    positions.setY(i,shared!=null&&Math.abs(shared-y)<.0001?shared:y);if(shared==null)sectionVertices.set(key,positions.getY(i));

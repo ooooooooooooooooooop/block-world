@@ -64,11 +64,11 @@ export function finishedGroundGeometry(positions,indices,entry,sampleGround,open
  return cutGroundGeometry(g,entry,openings);
 }
 // Already conformed public-ground skins use the same bounded 3D cutter.
-export function cutGroundGeometry(g,entry,openings,{rejectFlatFloat32Slivers=false}={}){
+export function cutGroundGeometry(g,entry,openings,{rejectFlatFloat32Slivers=false,useOpeningGrid=entry.useOpeningGrid}={}){
  // Reuse the bounded compiled cutter. The legacy unbounded cutter splits
  // distant triangles on every opening's infinite planes and fragments a fine
  // ground mesh even where no opening can overlap it.
- const cutter=openings.compileCut({originX:entry.originX,originZ:entry.originZ,layer:'ground'}),p=g.attributes.position,index=g.index,out=[],outIndex=[];
+ const cutter=openings.compileCut({originX:entry.originX,originZ:entry.originZ,layer:'ground',useOpeningGrid}),p=g.attributes.position,index=g.index,out=[],outIndex=[];
  for(let i=0;i<(index?.count??p.count);i+=3){
   const tri=[0,1,2].map(k=>{const j=index?index.getX(i+k):i+k;return[p.getX(j),p.getY(j),p.getZ(j)];});
   for(const poly of cutter.cutPolygon(tri))for(let j=1;j+1<poly.length;j++){

@@ -422,7 +422,96 @@ export function disposeTree(root) {
   });
 }
 
-export function mergeStaticMeshes(group, material, {volumeTriangles} = {}) {
+function canWriteStaticBatch(mesh){
+  const {attributes,index,drawRange}=mesh.geometry;
+  const xyz=attribute=>attribute.itemSize===3&&!attribute.normalized&&attribute.array?.constructor===Float32Array&&!attribute.isInterleavedBufferAttribute;
+  return xyz(attributes.position)&&xyz(attributes.normal)&&
+    (!index||!index.normalized&&!index.isInterleavedBufferAttribute)&&
+    Number.isInteger(drawRange.start)&&(drawRange.count===Infinity||Number.isInteger(drawRange.count))&&
+    !Object.values(attributes).some(a=>a.isFloat16BufferAttribute);
+}
+
+function writeStaticBatch(meshes,material,weightedHeritage){
+  const facade=material.userData?.cityFacadeAtlas;
+  const colorSize=meshes.some(m=>m.geometry.attributes.color?.itemSize===4)?4:3;
+  // The partitioner and established draw contract consume expanded triangles.
+  const ranges=meshes.map(({geometry:g})=>{
+    const start=Math.max(0,g.drawRange.start);
+    const end=Math.min(g.index?.count??g.attributes.position.count,start+g.drawRange.count);
+    return {start,count:Math.max(0,Math.floor((end-start)/3))*3};
+  });
+  const count=ranges.reduce((sum,range)=>sum+range.count,0);
+  const positions=new Float32Array(count*3),normals=new Float32Array(count*3);
+  const uvs=new Float32Array(count*2),colors=new Float32Array(count*colorSize);
+  const weights=weightedHeritage?new Float32Array(count):null;
+  const tiles=facade&&count?new Float32Array(count):null;
+  const roles=tiles?new Float32Array(count):null,bays=tiles?new Float32Array(count):null;
+  const palettes=tiles?new Uint16Array(count):null;
+  const vector=new THREE.Vector3(),normalMatrix=new THREE.Matrix3();
+  let dest=0;
+  for(let m=0;m<meshes.length;m++){
+    const mesh=meshes[m],{index,attributes}=mesh.geometry,{start,count}=ranges[m];
+    const {position,normal,uv,color,heritageLightWeight,facadeTile,surfaceRole,facadeBays,facadePalette}=attributes;
+    if(mesh.matrixAutoUpdate)mesh.updateMatrix();
+    normalMatrix.getNormalMatrix(mesh.matrix);
+    const order=mesh.matrix.determinant()<0?[0,2,1]:[0,1,2];
+    for(let triangle=start;triangle<start+count;triangle+=3)for(const vertex of order){
+      const source=index?index.getX(triangle+vertex):triangle+vertex;
+      vector.fromBufferAttribute(position,source).applyMatrix4(mesh.matrix).toArray(positions,dest*3);
+      vector.fromBufferAttribute(normal,source).applyNormalMatrix(normalMatrix).toArray(normals,dest*3);
+      uvs[dest*2]=uv?.getX(source)??0;uvs[dest*2+1]=uv?.getY(source)??0;
+      const base=dest*colorSize;
+      colors[base]=color?.getX(source)??1;colors[base+1]=color?.getY(source)??1;colors[base+2]=color?.getZ(source)??1;
+      if(colorSize===4)colors[base+3]=color?.itemSize===4?color.getW(source):1;
+      if(weights)weights[dest]=heritageLightWeight.getX(source);
+      if(tiles){
+        tiles[dest]=facadeTile?.getX(source)??1;roles[dest]=surfaceRole?.getX(source)??0;
+        bays[dest]=facadeBays?.getX(source)??-1;palettes[dest]=facadePalette?.getX(source)??0;
+      }
+      dest++;
+    }
+  }
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.BufferAttribute(positions,3));
+  geometry.setAttribute('normal',new THREE.BufferAttribute(normals,3));
+  geometry.setAttribute('uv',new THREE.BufferAttribute(uvs,2));
+  geometry.setAttribute('color',new THREE.BufferAttribute(colors,colorSize));
+  if(weights)geometry.setAttribute('heritageLightWeight',new THREE.BufferAttribute(weights,1));
+  if(tiles){
+    geometry.setAttribute('facadeTile',new THREE.BufferAttribute(tiles,1));
+    geometry.setAttribute('surfaceRole',new THREE.BufferAttribute(roles,1));
+    geometry.setAttribute('facadeBays',new THREE.BufferAttribute(bays,1));
+    geometry.setAttribute('facadePalette',new THREE.BufferAttribute(palettes,1));
+  }
+  return geometry;
+}
+
+function cloneStaticBatch(meshes,material,weightedHeritage){
+  const positions=[],normals=[],uvs=[],colors=[],facadeTiles=[],surfaceRoles=[],facadeBays=[],facadePalettes=[],heritageLightWeights=[];
+  const colorSize=meshes.some(m=>m.geometry.attributes.color?.itemSize===4)?4:3;
+  for(const mesh of meshes){
+    if(mesh.matrixAutoUpdate)mesh.updateMatrix();
+    const g=mesh.geometry.index?mesh.geometry.toNonIndexed():mesh.geometry.clone();g.applyMatrix4(mesh.matrix);
+    const {position,normal,uv,color}=g.attributes,start=Math.max(0,mesh.geometry.drawRange.start),end=Math.min(position.count,start+mesh.geometry.drawRange.count),order=mesh.matrix.determinant()<0?[0,2,1]:[0,1,2];
+    for(let triangle=start;triangle+2<end;triangle+=3)for(const vertex of order){const i=triangle+vertex;
+      positions.push(position.getX(i),position.getY(i),position.getZ(i));normals.push(normal.getX(i),normal.getY(i),normal.getZ(i));uvs.push(uv?.getX(i)??0,uv?.getY(i)??0);
+      colors.push(color?.getX(i)??1,color?.getY(i)??1,color?.getZ(i)??1);
+      if(colorSize===4)colors.push(color?.itemSize===4?color.getW(i):1);
+      if(weightedHeritage)heritageLightWeights.push(g.attributes.heritageLightWeight.getX(i));
+      if(material.userData?.cityFacadeAtlas){facadeTiles.push(g.attributes.facadeTile?.getX(i)??1);surfaceRoles.push(g.attributes.surfaceRole?.getX(i)??0);facadeBays.push(g.attributes.facadeBays?.getX(i)??-1);facadePalettes.push(g.attributes.facadePalette?.getX(i)??0);}
+    }
+    g.dispose();
+  }
+  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,colorSize));geometry.computeBoundingSphere();
+  if(weightedHeritage)geometry.setAttribute('heritageLightWeight',new THREE.Float32BufferAttribute(heritageLightWeights,1));
+  if(facadeTiles.length)geometry.setAttribute('facadeTile',new THREE.Float32BufferAttribute(facadeTiles,1));
+  if(surfaceRoles.length)geometry.setAttribute('surfaceRole',new THREE.Float32BufferAttribute(surfaceRoles,1));
+  if(facadeBays.length)geometry.setAttribute('facadeBays',new THREE.Float32BufferAttribute(facadeBays,1));
+  if(facadePalettes.length)geometry.setAttribute('facadePalette',new THREE.Uint16BufferAttribute(facadePalettes,1));
+  return geometry;
+}
+
+export function mergeStaticMeshes(group, material, {volumeTriangles,fastStaticBatching=true} = {}) {
   // Baking must preserve the source draw contract, not just its material.
   // Animated/custom consumers and unknown vertex channels keep their meshes.
   if(Array.isArray(material)||group.userData.tianxinRefined)return;
@@ -439,32 +528,16 @@ export function mergeStaticMeshes(group, material, {volumeTriangles} = {}) {
     if(!batches.has(key))batches.set(key,[]);batches.get(key).push(mesh);
   }
   for(const meshes of batches.values()){
-  if(meshes.length<2)continue;
-  const positions=[],normals=[],uvs=[],colors=[],facadeTiles=[],surfaceRoles=[],facadeBays=[],facadePalettes=[],heritageLightWeights=[];
-  const colorSize=meshes.some(m=>m.geometry.attributes.color?.itemSize===4)?4:3;
-  for(const mesh of meshes){
-    if(mesh.matrixAutoUpdate)mesh.updateMatrix();
-    const g=mesh.geometry.index?mesh.geometry.toNonIndexed():mesh.geometry.clone();g.applyMatrix4(mesh.matrix);
-    const {position,normal,uv,color}=g.attributes,start=Math.max(0,mesh.geometry.drawRange.start),end=Math.min(position.count,start+mesh.geometry.drawRange.count),order=mesh.matrix.determinant()<0?[0,2,1]:[0,1,2];
-    for(let triangle=start;triangle+2<end;triangle+=3)for(const vertex of order){const i=triangle+vertex;
-      positions.push(position.getX(i),position.getY(i),position.getZ(i));normals.push(normal.getX(i),normal.getY(i),normal.getZ(i));uvs.push(uv?.getX(i)??0,uv?.getY(i)??0);
-      colors.push(color?.getX(i)??1,color?.getY(i)??1,color?.getZ(i)??1);
-      if(colorSize===4)colors.push(color?.itemSize===4?color.getW(i):1);
-      if(weightedHeritage)heritageLightWeights.push(g.attributes.heritageLightWeight.getX(i));
-      if(material.userData?.cityFacadeAtlas){facadeTiles.push(g.attributes.facadeTile?.getX(i)??1);surfaceRoles.push(g.attributes.surfaceRole?.getX(i)??0);facadeBays.push(g.attributes.facadeBays?.getX(i)??-1);facadePalettes.push(g.attributes.facadePalette?.getX(i)??0);}
+    if(meshes.length<2)continue;
+    const fast=fastStaticBatching&&meshes.every(canWriteStaticBatch);
+    const geometry=(fast?writeStaticBatch:cloneStaticBatch)(meshes,material,weightedHeritage);
+    const volume=volumeTriangles&&meshes[0].userData.buildingVolume&&!material.userData?.cityFacadeAtlas;
+    const parts=partitionRenderGeometry(geometry,{maxTriangles:volume?volumeTriangles:undefined,fastCopy:fast});
+    for(const mesh of meshes){group.remove(mesh);mesh.geometry.dispose();}
+    for(const part of parts){
+      if(!part.boundingSphere)part.computeBoundingSphere();
+      const merged=new THREE.Mesh(part,material),source=meshes[0];merged.castShadow=source.castShadow;merged.receiveShadow=source.receiveShadow;merged.layers.mask=source.layers.mask;merged.renderOrder=source.renderOrder;merged.frustumCulled=source.frustumCulled;merged.customDepthMaterial=source.customDepthMaterial;merged.customDistanceMaterial=source.customDistanceMaterial;group.add(merged);
     }
-    g.dispose();group.remove(mesh);mesh.geometry.dispose();
-  }
-  const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,colorSize));geometry.computeBoundingSphere();
-  if(weightedHeritage)geometry.setAttribute('heritageLightWeight',new THREE.Float32BufferAttribute(heritageLightWeights,1));
-  if(facadeTiles.length)geometry.setAttribute('facadeTile',new THREE.Float32BufferAttribute(facadeTiles,1));
-  if(surfaceRoles.length)geometry.setAttribute('surfaceRole',new THREE.Float32BufferAttribute(surfaceRoles,1));
-  if(facadeBays.length)geometry.setAttribute('facadeBays',new THREE.Float32BufferAttribute(facadeBays,1));
-  if(facadePalettes.length)geometry.setAttribute('facadePalette',new THREE.Uint16BufferAttribute(facadePalettes,1));
-  const volume=volumeTriangles&&meshes[0].userData.buildingVolume&&!material.userData?.cityFacadeAtlas;
-  for(const part of partitionRenderGeometry(geometry,volume?{maxTriangles:volumeTriangles}:undefined)){
-    const merged=new THREE.Mesh(part,material),source=meshes[0];merged.castShadow=source.castShadow;merged.receiveShadow=source.receiveShadow;merged.layers.mask=source.layers.mask;merged.renderOrder=source.renderOrder;merged.frustumCulled=source.frustumCulled;merged.customDepthMaterial=source.customDepthMaterial;merged.customDistanceMaterial=source.customDistanceMaterial;group.add(merged);
-  }
   }
 }
 
@@ -1253,7 +1326,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     entry.visibleSurfaceOwnership=resolveVisibleSurfaces(entry.group);
     entry.cameraOccluders=snapshotCameraOccluders(entry.group);
     if(entry.instanceWuyiRelief)instanceFacadeRelief(entry.group,()=>reliefUnitBox??=new THREE.BoxGeometry(1,1,1));
-    const groups=[];entry.group.traverse(o=>{if(o.isGroup)groups.push(o);});for(const group of groups){const materials=new Set(group.children.filter(o=>o.isMesh&&!o.isInstancedMesh).map(o=>o.material));for(const material of materials)mergeStaticMeshes(group,material,{volumeTriangles:8192});}
+    const groups=[];entry.group.traverse(o=>{if(o.isGroup)groups.push(o);});for(const group of groups){const materials=new Set(group.children.filter(o=>o.isMesh&&!o.isInstancedMesh).map(o=>o.material));for(const material of materials)mergeStaticMeshes(group,material,{volumeTriangles:8192,fastStaticBatching:visualDetails.fastStaticBatching});}
     if(hasDecorations)entry.group.add(decorationRoot);
   }
 
@@ -1293,6 +1366,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     const entry = {
       key, ix, iz, originX: ix * size, originZ: iz * size, terrain, batchBuildingVolumes:true,
       instanceWuyiRelief:visualDetails.wuyiReliefInstancing!==false,
+      useOpeningGrid:visualDetails.useOpeningGrid,
       group: new THREE.Group(), roads: [], water: [], buildings: [], surfaceEvidence: [], lastUsed: performance.now(),
     };
     entry.group.position.set(entry.originX, 0, entry.originZ);

@@ -120,6 +120,63 @@ function coverageArea(positions,clips,originX,originZ){
  return remaining;
 }
 const overlaps=(a,b)=>a.maxX>=b.minX&&a.minX<=b.maxX&&a.maxZ>=b.minZ&&a.minZ<=b.maxZ;
+
+function openingGrid(groups){
+ const rows=[...groups.values()];
+ if(rows.length<2)return null;
+ const minX=Math.min(...rows.map(([c])=>c.minX-EPS)),maxX=Math.max(...rows.map(([c])=>c.maxX+EPS));
+ const minZ=Math.min(...rows.map(([c])=>c.minZ-EPS)),maxZ=Math.max(...rows.map(([c])=>c.maxZ+EPS));
+ if(![maxX-minX,maxZ-minZ].every(Number.isFinite))return null;
+ const stepX=Math.max(16,(maxX-minX)/63),stepZ=Math.max(16,(maxZ-minZ)/63);
+ const cellX=x=>Math.min(63,Math.max(0,Math.floor((x-minX)/stepX)));
+ const cellZ=z=>Math.min(63,Math.max(0,Math.floor((z-minZ)/stepZ)));
+ const cells=new Array(64*64);
+ for(let i=0;i<rows.length;i++){
+  const [c]=rows[i];
+  for(let z=cellZ(c.minZ-EPS),endZ=cellZ(c.maxZ+EPS);z<=endZ;z++){
+   for(let x=cellX(c.minX-EPS),endX=cellX(c.maxX+EPS);x<=endX;x++){
+    (cells[z*64+x]??=[]).push(i);
+   }
+  }
+ }
+ const seen=new Uint32Array(rows.length),candidates=[];
+ let stamp=0;
+ return function openingGridSearch(pieces,after=-1){
+  let left=Infinity,right=-Infinity,near=Infinity,far=-Infinity;
+  for(const piece of pieces)for(const p of piece){
+   left=Math.min(left,p[0]);right=Math.max(right,p[0]);
+   near=Math.min(near,p[2]);far=Math.max(far,p[2]);
+  }
+  if(![left,right,near,far].every(Number.isFinite)){
+   for(let i=after+1;i<rows.length;i++)for(const c of rows[i])pieces=pieces.flatMap(p=>subtractConvex(p,c,true,true));
+   return pieces;
+  }
+  if(right<minX||left>maxX||far<minZ||near>maxZ)return pieces;
+  candidates.length=0;
+  if(stamp===0xffffffff){seen.fill(0);stamp=0;}
+  stamp++;
+  for(let z=cellZ(near),endZ=cellZ(far);z<=endZ;z++)for(let x=cellX(left),endX=cellX(right);x<=endX;x++){
+   const cell=cells[z*64+x];
+   if(!cell)continue;
+   for(const i of cell)if(i>after&&seen[i]!==stamp){seen[i]=stamp;candidates.push(i);}
+  }
+  candidates.sort((a,b)=>a-b);
+  for(const i of candidates){
+   const [c]=rows[i];
+   if(right<c.minX-EPS||left>c.maxX+EPS||far<c.minZ-EPS||near>c.maxZ+EPS)continue;
+   for(const clip of rows[i]){
+    pieces=pieces.flatMap(p=>subtractConvex(p,clip,true,true));
+    if(!pieces.length)return pieces;
+   }
+   // EPS comparisons can extrapolate a near-edge intersection. Requery only
+   // when a result leaves the queried bounds, continuing in source order.
+   if(pieces.some(piece=>piece.some(p=>!(p[0]>=left&&p[0]<=right&&p[2]>=near&&p[2]<=far)))){
+    return openingGridSearch(pieces,i);
+   }
+  }
+  return pieces;
+ };
+}
 // Used by repeated queries against the same convex contact hulls. Both
 // queries and clips are expressed in the caller's local metre frame.
 export function compileConvexCoverageClip(points){
@@ -180,16 +237,18 @@ export function createSurfaceOpenings(records){
   },
   // Packed vertices begin with XYZ; the same edge interpolation carries every
   // additional vertex channel. Selection is supplied by the caller's broad phase.
-  compileCut({originX=0,originZ=0,layer='ground'}={}){
+  compileCut({originX=0,originZ=0,layer='ground',useOpeningGrid=true}={}){
    if(![originX,originZ].every(Number.isFinite))throw new RangeError('Invalid clipping frame');
    const groups=new Map(forLayer(layer).map(o=>[o.id,[]]));
    for(const o of forLayer(layer))for(const poly of o.pieces){
     const polygon=poly.map(([x,z])=>[x-originX,z-originZ]),clip={polygon,minY:o.minY??-Infinity,maxY:o.maxY??Infinity,minX:o.minX-originX,maxX:o.maxX-originX,minZ:o.minZ-originZ,maxZ:o.maxZ-originZ};
     groups.get(o.id).push({...clip,planes:prismPlanes(clip,true)});
    }
-   return{cutPolygon(vertices,{ids=groups.keys()}={}){
+   const query=useOpeningGrid?openingGrid(groups):null;
+   return{cutPolygon(vertices,{ids}={}){
     if(vertices.length<3||vertices.some(p=>p.length!==vertices[0].length||p.length<3||!p.every(Number.isFinite)))throw new RangeError('Invalid packed clipping polygon');
-    let pieces=[vertices];for(const id of ids){if(!groups.has(id))throw new RangeError('Unknown compiled clipping region: '+id);for(const clip of groups.get(id)){pieces=pieces.flatMap(p=>subtractConvex(p,clip,true,true));if(!pieces.length)return[];}}return pieces;
+    let pieces=[vertices];if(query&&ids===undefined)return query(pieces);
+    for(const id of ids===undefined?groups.keys():ids){if(!groups.has(id))throw new RangeError('Unknown compiled clipping region: '+id);for(const clip of groups.get(id)){pieces=pieces.flatMap(p=>subtractConvex(p,clip,true,true));if(!pieces.length)return[];}}return pieces;
    }};
   },
   // A rail based on a clipped floor must end with that floor. Subtract the
