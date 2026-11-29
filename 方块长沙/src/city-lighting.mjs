@@ -392,6 +392,8 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
     setTimeOfDay,
     update(camera, player, originX = 0, originZ = 0) {
       sky.position.copy(camera.position);
+      // Keep the sky dome inside a shortened camera frustum.
+      sky.scale.setScalar(Math.min(1, camera.far / skyGeometry.parameters.radius * 0.99));
       if (player) {
         const basis = continuousBasis ?? MODE_SHADOW_BASES[mode];
         target.set(player.x, player.groundY, player.z);

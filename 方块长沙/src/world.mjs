@@ -684,8 +684,9 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const chunkSources = manifest.chunks && typeof manifest.chunks === 'object' ? manifest.chunks : {};
   const bounds = manifest.bounds ?? null;
   const maxCache = clamp(Number(manifest.cacheLimit) || 36, 9, 64);
+  const fogCullMargin = 32;
   const QUALITY_PRESETS = {
-    low: { maxDpr: 1, shadows: false, shadowMapSize: 1024, shadowIntervalMs: Infinity, fogNear: 450, fogFar: 1600, cameraFar: 6000, waterWaves: 1, waterBankLights: false },
+    low: { maxDpr: 0.85, shadows: false, shadowMapSize: 1024, shadowIntervalMs: Infinity, fogNear: 450, fogFar: 1600, cameraFar: 6000, waterWaves: 1, waterBankLights: false },
     medium: { maxDpr: 1.25, shadows: true, shadowMapSize: 1024, shadowIntervalMs: 80, fogNear: 600, fogFar: 2100, cameraFar: 6000, waterWaves: 2, waterBankLights: true },
     high: { maxDpr: 1.5, shadows: true, shadowMapSize: 2048, shadowIntervalMs: 0, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
   };
@@ -693,7 +694,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   let shadowDirty = true, lastShadowRenderAt = 0, casterChanged = false;
   const lastShadowTarget = new THREE.Vector3(NaN,NaN,NaN),lastShadowMatrix=new THREE.Matrix4();
   const renderer = rendererFactory({ canvas, antialias: true, alpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, QUALITY_PRESETS[qualityMode].maxDpr));
+  let pixelRatio = Math.min(globalThis.devicePixelRatio || 1, QUALITY_PRESETS[qualityMode].maxDpr);
+  renderer.setPixelRatio(pixelRatio);
   configureCityColourOutput(renderer);
   renderer.shadowMap.enabled = QUALITY_PRESETS[qualityMode].shadows;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -1567,8 +1569,15 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
 
   function syncChunkVisibility() {
     const fog = scene.fog;
-    const cull = fogCullHistoryChunks && fog?.isFog && Number.isFinite(fog.far);
-    const limit = cull ? fog.far + 32 : Infinity;
+    const hasLinearFog = fog?.isFog && Number.isFinite(fog.far);
+    const cull = fogCullHistoryChunks && hasLinearFog;
+    const limit = hasLinearFog ? fog.far + fogCullMargin : Infinity;
+    const fullFar = QUALITY_PRESETS[qualityMode].cameraFar;
+    const far = qualityMode === 'low' ? Math.min(fullFar, limit) : fullFar;
+    if (camera.far !== far) {
+      camera.far = far;
+      camera.updateProjectionMatrix();
+    }
     fogCameraWorld.copy(camera.position);
     fogCameraWorld.x += renderOriginX;
     fogCameraWorld.z += renderOriginZ;
@@ -2401,6 +2410,11 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
 
   let photoAspect = 16/9;
   function resize() {
+    const nextRatio = Math.min(globalThis.devicePixelRatio || 1, QUALITY_PRESETS[qualityMode].maxDpr);
+    if (pixelRatio !== nextRatio) {
+      pixelRatio = nextRatio;
+      renderer.setPixelRatio(pixelRatio);
+    }
     const win=canvas.ownerDocument.defaultView;
     if(photoMode){const vw=win.innerWidth,vh=win.innerHeight,w=Math.min(vw,vh*photoAspect),h=w/photoAspect;Object.assign(canvas.style,{width:w+'px',height:h+'px',left:(vw-w)/2+'px',top:(vh-h)/2+'px'});}else{Object.assign(canvas.style,{width:'',height:'',left:'',top:''});}
     const rect = canvas.getBoundingClientRect?.();
@@ -2451,26 +2465,27 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     cityWeather.syncFrame(camera, renderOriginX, renderOriginZ, cameraShelter);
   }
   function setQuality(mode) {
-    if (!Object.hasOwn(QUALITY_PRESETS, mode)) return;
+    if (disposed || !Object.hasOwn(QUALITY_PRESETS, mode)) return;
     qualityMode = mode;
     traffic.setQuality(mode);
     riverBoats.setQuality(mode);
     const preset = QUALITY_PRESETS[mode];
-    renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, preset.maxDpr));
     renderer.shadowMap.enabled = preset.shadows;
+    if (!preset.shadows) renderer.shadowMap.needsUpdate = false;
     sun.castShadow = preset.shadows;
-    if (sun.shadow.mapSize.x !== preset.shadowMapSize) {
-      sun.shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize);
-      if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
-    }
+    if (!preset.shadows || sun.shadow.mapSize.x !== preset.shadowMapSize) releaseShadowTargets();
+    sun.shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize);
     syncWeatherFog();
-    camera.far = preset.cameraFar;
-    camera.updateProjectionMatrix();
     cityWater.setQuality(mode);
     cityWeather.setQuality(mode);
     shadowDirty = true;
     resize();
     notifyState(true);
+  }
+  function releaseShadowTargets() {
+    sun.shadow.dispose();
+    sun.shadow.map = null;
+    sun.shadow.mapPass = null;
   }
   function archRibEvidence(){
     const records=[...entries.values()].flatMap(entry=>entry.surfaceEvidence.filter(r=>r.role==='source-arch-bridge'));
@@ -2837,7 +2852,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     cityWeather.dispose();cityWater.dispose();environmentKit.dispose();streetLighting.dispose();streetscapeKit.dispose();cityClouds.dispose();coverArray.dispose();
     for (const material of surfaceMaterials.values())material.dispose();
     reliefUnitBox?.dispose();reliefUnitBox=null;
-    worldRoot.remove(peopleBatch.root);peopleBatch.dispose();cityBuildingKit.dispose();heritageKit.dispose();sourceModelKit.dispose();wuyiKit.dispose();surfaces.dispose();materials.dispose();lighting.dispose();renderer.dispose();
+    worldRoot.remove(peopleBatch.root);peopleBatch.dispose();cityBuildingKit.dispose();heritageKit.dispose();sourceModelKit.dispose();wuyiKit.dispose();surfaces.dispose();materials.dispose();lighting.dispose();releaseShadowTargets();renderer.dispose();
   }
 
   resize();
