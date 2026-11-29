@@ -664,7 +664,7 @@ export function createArchBridgeLighting(archStructureMaterial) {
   };
 }
 
-export async function createWorld({ canvas, manifest, pois = [], buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, facadeLookOptions=null, visualDetails = {}, reuseCorridorCandidates=true, fogCullHistoryChunks = true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onPositionReset } = {}) {
+export async function createWorld({ canvas, manifest, pois = [], buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, facadeLookOptions=null, visualDetails = {}, reuseCorridorCandidates=true, fogCullHistoryChunks = true, woodPassBatching = true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onPositionReset } = {}) {
   if (!canvas) throw new TypeError('createWorld requires a canvas');
   if (!manifest || manifest.schemaVersion !== 1) throw new TypeError('Unsupported or missing world manifest schemaVersion');
   const heightEvidence=validateBuildingHeightEvidence(buildingHeightEvidence);
@@ -741,7 +741,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   for (const material of [groundMat, roadMat, bridgeMat, waterMat]) material.userData.worldShared = true;
   const terrainMaterial = groundMat;
   const coverArray=coverArrayTexture(surfaces.getPixels,Math.min(4,renderer.capabilities.getMaxAnisotropy()));
-  const environmentKit=createEnvironmentKit({materialFor:role=>{
+  const environmentKit=createEnvironmentKit({woodShadowFrustum:sun.shadow.getFrustum(),materialFor:role=>{
     const texture={bark:'bark',leaf:'leaf',stone:'stone'}[role],color={wood:0x946d45,metal:0x31464e,light:0xffeed0,sign:0xe1e6dc}[role]??0xffffff;
     return colorMaterial(color,{...(texture?{map:surfaces.texture(texture)}:{}),...(role==='light'?{emissive:0xffdf9d,emissiveIntensity:.15}:{})});
   }});
@@ -1297,7 +1297,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     const procedural=trees.filter(t=>!publicAreaContains(entry.publicAreas,t.x+entry.originX,t.z+entry.originZ)&&!entry.elevatedPublicAreas.some(a=>publicAreaContains([a],t.x+entry.originX,t.z+entry.originZ)&&a.height(t.x+entry.originX,t.z+entry.originZ)-(t.y??0)<3)&&!landscape.suppressesProxy(t.x+entry.originX,t.z+entry.originZ,1.85*t.scale)&&!environmentSource?.suppressesProxy(t.x+entry.originX,t.z+entry.originZ,1.85*t.scale)&&!heritageKit.suppressesProxy(entry,t.x+entry.originX,t.z+entry.originZ,t.y)&&!furnitureSite.suppressesProxy(t.x+entry.originX,t.z+entry.originZ,1.85*t.scale));
     const proxies=procedural.map(t=>({id:`cover:${entry.key}:${Math.round(t.x*10)}:${Math.round(t.z*10)}`,kind:'canopy-proxy',...scenicForestAppearance(t.x+entry.originX,t.z+entry.originZ,t.y),x:t.x+entry.originX,z:t.z+entry.originZ,y:t.y,scale:t.scale,leafTint:TREE_SHADES[t.shade],source:{state:'procedural-estimate',source:'ESA WorldCover 2021 class; existing deterministic representative, not a mapped individual tree',observedAt:null}})).filter(o=>!landscape.conflictsWithClearance(resolveEnvironmentObject(o)));
     const compoundObjects=compoundEnvironmentObjects(entry,(x,z)=>sampleTerrain(entry,x,z));
-    const environment=environmentKit.build(entry,[...proxies,...landscape.objects,...mapped,...furnitureSite.objects,...compoundObjects],{heightAt:(x,z)=>sampleTerrain(entry,x,z)});
+    const environment=environmentKit.build(entry,[...proxies,...landscape.objects,...mapped,...furnitureSite.objects,...compoundObjects],{heightAt:(x,z)=>sampleTerrain(entry,x,z),woodPassBatching});
     entry.trees=environment.objects.filter(o=>o.kind==='tree'||o.kind==='canopy-proxy').map(o=>({x:o.x,z:o.z,scale:o.scale??1,id:o.id}));
     entry.environmentEvidence={version:1,mapped:environment.objects.filter(o=>mapped.some(r=>r.id===o.id)),authored:environment.objects.filter(o=>[...furnitureSite.objects,...compoundObjects].some(r=>r.id===o.id)),landscape:{...landscape.evidence,objects:environment.objects.filter(o=>landscape.objects.some(r=>r.id===o.id))},procedural:{before:trees.length,count:proxies.length,suppressed:trees.length-proxies.length,profile:'canopy-proxy',basis:'coverage class representative; not individually observed'},conflicts,batches:environment.batches};
     // Capture owned source semantics alongside physics, before render batching
@@ -1372,6 +1372,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if(hasDecorations)entry.group.remove(decorationRoot);
     entry.visibleSurfaceOwnership=resolveVisibleSurfaces(entry.group);
     entry.cameraOccluders=snapshotCameraOccluders(entry.group);
+    environment.attachWoodPasses();
     if(entry.instanceWuyiRelief)instanceFacadeRelief(entry.group,()=>reliefUnitBox??=new THREE.BoxGeometry(1,1,1));
     const groups=[];entry.group.traverse(o=>{if(o.isGroup)groups.push(o);});for(const group of groups){const materials=new Set(group.children.filter(o=>o.isMesh&&!o.isInstancedMesh).map(o=>o.material));for(const material of materials)mergeStaticMeshes(group,material,{volumeTriangles:8192,fastStaticBatching:visualDetails.fastStaticBatching,linearBatchRemoval:visualDetails.linearBatchRemoval});}
     if(hasDecorations)entry.group.add(decorationRoot);

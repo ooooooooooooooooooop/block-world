@@ -104,12 +104,112 @@ export function environmentColliders(object,{baseElevation=0}={}){
  }
  return result;
 }
-export function createEnvironmentKit({materialFor,profiles=ENVIRONMENT_PROFILES,variants=ENVIRONMENT_VARIANTS,furnitureVariants=FURNITURE_VARIANTS}={}){
+function createWoodPass(unit, sources, shadowFrustum, shadow) {
+ const capacity=sources.reduce((total,source)=>total+source.count,0);
+ // Depth rendering uses the shared unit box and needs only the transforms.
+ const geometry=shadow?unit:unit.clone();
+ const sizes=shadow?null:new THREE.InstancedBufferAttribute(new Float32Array(capacity*3),3).setUsage(THREE.DynamicDrawUsage);
+ if(sizes)geometry.setAttribute('instancePartSize',sizes);
+ const mesh=new THREE.InstancedMesh(geometry,sources[0].material,capacity);
+ mesh.name=sources[0].name;
+ mesh.userData.environment=true;
+ mesh.userData.woodPass=shadow?'shadow':'main';
+ mesh.userData.sharedGeometry=shadow;
+ mesh.count=0;
+ mesh.castShadow=shadow;
+ mesh.receiveShadow=!shadow;
+ mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+ if(!shadow)mesh.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(capacity*3),3).setUsage(THREE.DynamicDrawUsage);
+ const attributes=shadow?[mesh.instanceMatrix]:[mesh.instanceMatrix,mesh.instanceColor,sizes];
+ // The original spatial batches remain the authoritative CPU ray targets.
+ mesh.raycast=()=>{};
+ const box=new THREE.Box3(),worldMatrix=new THREE.Matrix4(),inverse=new THREE.Matrix4();
+ const previous=new THREE.Frustum(),local=new THREE.Frustum();
+ const instance=new THREE.Matrix4();
+ let initialized=false, selected=[];
+ mesh.boundingSphere=new THREE.Sphere();
+ mesh.boundingBox=new THREE.Box3();
+ mesh.intersectsFrustum=frustum=>{
+  // WebGLShadowMap passes the directional light's own Frustum instance.
+  // Select before Three.js uploads geometry and instance attributes.
+  if((frustum===shadowFrustum)!==shadow)return false;
+  if(initialized&&worldMatrix.equals(mesh.matrixWorld)&&frustum.planes.every((plane,i)=>plane.equals(previous.planes[i])))return mesh.count>0;
+  initialized=true;
+  worldMatrix.copy(mesh.matrixWorld);
+  previous.copy(frustum);
+  local.copy(frustum);
+  inverse.copy(worldMatrix).invert();
+  for(const plane of local.planes)plane.applyMatrix4(inverse);
+  const visible=[];
+  let sourceOrder=sources;
+  if(!shadow){
+   // Match the original opaque z order within this material and chunk.
+   const near=local.planes[5];
+   sourceOrder=[...sources].sort((a,b)=>near.distanceToPoint(a.boundingSphere.center)-near.distanceToPoint(b.boundingSphere.center)||a.id-b.id);
+  }
+  for(const source of sourceOrder){
+   const cell=source.boundingBox;
+   if(!local.intersectsBox(box.copy(cell).expandByScalar(.002)))continue;
+   const contained=local.planes.every(({normal,constant})=>constant+
+    normal.x*(normal.x<0?cell.max.x:cell.min.x)+
+    normal.y*(normal.y<0?cell.max.y:cell.min.y)+
+    normal.z*(normal.z<0?cell.max.z:cell.min.z)>.002);
+   if(contained){
+    visible.push(source,0,source.count);
+    continue;
+   }
+   // Refine cells cut by the frustum and keep the source instance order.
+   let start=-1;
+   for(let i=0;i<source.count;i++){
+    source.getMatrixAt(i,instance);
+    const m=instance.elements;
+    const x=(Math.abs(m[0])+Math.abs(m[4])+Math.abs(m[8]))*.5+.002;
+    const y=(Math.abs(m[1])+Math.abs(m[5])+Math.abs(m[9]))*.5+.002;
+    const z=(Math.abs(m[2])+Math.abs(m[6])+Math.abs(m[10]))*.5+.002;
+    box.min.set(m[12]-x,m[13]-y,m[14]-z);
+    box.max.set(m[12]+x,m[13]+y,m[14]+z);
+    if(local.intersectsBox(box)){
+     if(start<0)start=i;
+    }else if(start>=0){
+     visible.push(source,start,i);
+     start=-1;
+    }
+   }
+   if(start>=0)visible.push(source,start,source.count);
+  }
+  if(visible.length===selected.length&&visible.every((value,i)=>value===selected[i]))return mesh.count>0;
+  selected=visible;
+  mesh.count=0;
+  mesh.boundingBox.makeEmpty();
+  for(let i=0;i<visible.length;i+=3){
+   const [source,start,end]=[visible[i],visible[i+1],visible[i+2]];
+   mesh.instanceMatrix.array.set(source.instanceMatrix.array.subarray(16*start,16*end),16*mesh.count);
+   if(sizes){
+    mesh.instanceColor.array.set(source.instanceColor.array.subarray(3*start,3*end),3*mesh.count);
+    sizes.array.set(source.geometry.attributes.instancePartSize.array.subarray(3*start,3*end),3*mesh.count);
+   }
+   mesh.boundingBox.union(source.boundingBox);
+   mesh.count+=end-start;
+  }
+  if(mesh.count){
+   mesh.boundingBox.getBoundingSphere(mesh.boundingSphere);
+   for(const attribute of attributes){
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(0,mesh.count*attribute.itemSize);
+    attribute.needsUpdate=true;
+   }
+  }
+  return mesh.count>0;
+ };
+ return mesh;
+}
+
+export function createEnvironmentKit({materialFor,woodShadowFrustum=null,profiles=ENVIRONMENT_PROFILES,variants=ENVIRONMENT_VARIANTS,furnitureVariants=FURNITURE_VARIANTS}={}){
  const materials=new Map(),labels=new Map(),unit=new THREE.BoxGeometry(1,1,1);let disposed=false,time='day';
  let clockGlow=null;
  const lampIntensity=()=>clockGlow===null?(time==='night'?2:.15):THREE.MathUtils.lerp(.15,2,clockGlow);
  const material=role=>{if(!materials.has(role)){const m=materialFor(role);m.userData.worldShared=true;if(m.map)useInstancedSurfaceUV(m,m.map.userData.repeatMetres);if(role==='light')m.emissiveIntensity=lampIntensity();materials.set(role,m);}return materials.get(role);};
- function build(entry,records,{heightAt=null,castShadow=true}={}){
+ function build(entry,records,{heightAt=null,castShadow=true,woodPassBatching=false}={}){
   if(disposed)throw new Error('Environment kit disposed');const root=new THREE.Group();root.name='shared-environment';const batches=new Map(),objects=[];
   for(const row of records){
    const object=groundFurniture(resolveEnvironmentObject(row,{profiles,variants,furnitureVariants}),heightAt);if(!Number.isFinite(object.y))throw new RangeError('Environment object has no finite ground elevation');const q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),object.yaw);objects.push(object);
@@ -128,13 +228,27 @@ export function createEnvironmentKit({materialFor,profiles=ENVIRONMENT_PROFILES,
     const group=new THREE.Group();group.position.set(object.x-entry.originX,object.y,object.z-entry.originZ);group.rotation.y=object.yaw;group.add(label);root.add(group);
    }
   }
-  const evidence=[];
+  const evidence=[],woodSources=new Map();
   for(const [role,all]of batches)for(const parts of partitionRenderItems(all,p=>[p.matrix.elements[12],p.matrix.elements[13],p.matrix.elements[14]],{
    trianglesPerItem:12,maxTriangles:role==='leaf'||role==='bark'?12288:undefined
   })){
    const geometry=unit.clone();geometry.setAttribute('instancePartSize',new THREE.InstancedBufferAttribute(new Float32Array(parts.flatMap(p=>p.size.toArray())),3));const mesh=new THREE.InstancedMesh(geometry,material(role),parts.length);mesh.name=`environment-${role}`;parts.forEach((p,i)=>{mesh.setMatrixAt(i,p.matrix);mesh.setColorAt(i,new THREE.Color(p.tint));});mesh.castShadow=castShadow;mesh.receiveShadow=true;mesh.computeBoundingBox();mesh.computeBoundingSphere();const centre=mesh.boundingBox.getCenter(new THREE.Vector3()),cell=renderCellKey(centre.x,centre.y,centre.z);mesh.userData.environment=true;mesh.userData.renderCell=cell;mesh.userData.instanceOwners=parts.map(p=>p.id);root.add(mesh);evidence.push({role,cell,instances:parts.length,metreUv:!!mesh.material.map,dimensionEntries:geometry.attributes.instancePartSize.count,castShadow});
+   if(woodPassBatching&&woodShadowFrustum&&(role==='leaf'||role==='bark')){
+    if(!woodSources.has(role))woodSources.set(role,[]);
+    woodSources.get(role).push(mesh);
+   }
   }
-  entry.group.add(root);return {root,objects,batches:evidence};
+  entry.group.add(root);
+  function attachWoodPasses(){
+   for(const sources of woodSources.values()){
+    if(sources.length<2)continue;
+    for(const source of sources)source.intersectsFrustum=()=>false;
+    root.add(createWoodPass(unit,sources,woodShadowFrustum,false));
+    if(castShadow)root.add(createWoodPass(unit,sources,woodShadowFrustum,true));
+   }
+   woodSources.clear();
+  }
+  return {root,objects,batches:evidence,attachWoodPasses};
  }
  function updateLamp(){if(materials.has('light'))materials.get('light').emissiveIntensity=lampIntensity();}
  return {build,setTime(mode){time=mode;clockGlow=null;updateLamp();},
