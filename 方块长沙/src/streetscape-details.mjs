@@ -71,10 +71,11 @@ function insideGateChunk(entry,{x,z,radius}) {
 function historicDetails(entry, options) {
   const {heightAt,memorials=[],surfaceAt=heightAt,taipingGate} = options;
   const items=[], colliders=[], evidence=[];
-  const box=(x,y,z,ry,sx,sy,sz,color,glow=0,label=0)=>items.push({
-    x:x-entry.originX,y,z:z-entry.originZ,ry,sx,sy,sz,color,glow,label,
+  const box=(x,y,z,ry,sx,sy,sz,color,glow=0,label=0,shade=0)=>items.push({
+    x:x-entry.originX,y,z:z-entry.originZ,ry,sx,sy,sz,color,glow,label,shade,
   });
   function addGate(gate, frame, reused=false) {
+    const shade = reused || gate.sourceKey === 'node/5286899857' ? 1 : 0;
     const {x,z,ux,uz,half,feet=[]}=frame, yaw=Math.atan2(-uz,ux);
     const floor=(reused?taipingGate?.floor:undefined) ?? Math.max(...Array.from({length:25},(_,i)=>{
       const u=half*(i/12-1),px=x+ux*u,pz=z+uz*u;
@@ -98,8 +99,8 @@ function historicDetails(entry, options) {
       for(const side of reused?[-1,1]:[0]){
         const px=lx-uz*side*.78,pz=lz+ux*side*.78;
         box(px,floor+(reused?4.48:3.98),pz,yaw,.035,reused?1.36:.30,.035,0x754739);
-        box(px,lanternBottom+.29,pz,yaw,.34,.42,.34,0xc93c26,1);
-        box(px,lanternBottom+.29,pz,yaw,.42,.30,.42,0xde4e2b,1);
+        box(px,lanternBottom+.29,pz,yaw,.34,.42,.34,0xc93c26,1,0,shade);
+        box(px,lanternBottom+.29,pz,yaw,.42,.30,.42,0xde4e2b,1,0,shade);
         box(px,lanternBottom+.075,pz,yaw,.12,.15,.12,0x9e281d,.45);
       }
     }
@@ -279,10 +280,11 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
   const labelTexture=memorialLabelTexture();
   matHistoric.onBeforeCompile = shader => {
     shader.uniforms.memorialLabelMap={value:labelTexture};
-    const varyings='varying float vLanternGlow; varying vec3 vMemorialLabel;\n';
-    shader.vertexShader = 'attribute float lanternGlow; attribute float memorialLabel;\n'+varyings+shader.vertexShader
+    const varyings='varying float vLanternGlow; varying float vLanternShade; varying vec3 vMemorialLabel;\n';
+    shader.vertexShader = 'attribute float lanternGlow; attribute float lanternShade; attribute float memorialLabel;\n'+varyings+shader.vertexShader
       .replace('#include <begin_vertex>',`#include <begin_vertex>
 vLanternGlow = lanternGlow;
+vLanternShade = lanternShade;
 vMemorialLabel = vec3(uv, abs(normal.z) > 0.5 ? memorialLabel : 0.0);`);
     shader.fragmentShader = 'uniform sampler2D memorialLabelMap;\n'+varyings+shader.fragmentShader
       .replace('#include <color_fragment>',`#include <color_fragment>
@@ -291,7 +293,8 @@ if (vMemorialLabel.z > 0.5) {
   vec4 ink = texture2D(memorialLabelMap, labelUV);
   diffuseColor.rgb = mix(diffuseColor.rgb, ink.rgb, ink.a);
 }`)
-      .replace('vec3 totalEmissiveRadiance = emissive;', 'vec3 totalEmissiveRadiance = emissive * vLanternGlow;');
+      .replace('vec3 totalEmissiveRadiance = emissive;', `float lanternShade = mix(0.85, 1.0, 1.0 - abs(2.0 * vMemorialLabel.y - 1.0));
+vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, vLanternShade));`);
   };
   matHistoric.customProgramCacheKey = () => 'historic-lantern-glow';
 
@@ -650,6 +653,8 @@ if (vMemorialLabel.z > 0.5) {
     if (historicMesh) {
       historicMesh.geometry.setAttribute('lanternGlow',new THREE.InstancedBufferAttribute(
         Float32Array.from(historic.items,item=>item.glow),1));
+      historicMesh.geometry.setAttribute('lanternShade',new THREE.InstancedBufferAttribute(
+        Float32Array.from(historic.items,item=>item.shade),1));
       historicMesh.geometry.setAttribute('memorialLabel',new THREE.InstancedBufferAttribute(
         Float32Array.from(historic.items,item=>item.label),1));
       Object.assign(historicMesh.userData,{curated:true,gates:historic.evidence,memorials:historic.memorials});

@@ -118,7 +118,7 @@ export function createMuseumExterior(building, entry, heightAt) {
   const source = {url:'https://www.openstreetmap.org/way/'+id, snapshot:'data/chunks/-6_8.json'};
   const evidence = {source,sourceKey:'way/'+id,role:'museum-exterior',estimated:true,curated:true};
   const stone = new THREE.MeshStandardMaterial({color:xie?0xc9c7bf:0xd5c4ab,roughness:.91});
-  const glass = new THREE.MeshStandardMaterial({color:xie?0x796455:0x52646b,roughness:.39,
+  const glass = new THREE.MeshStandardMaterial({color:xie?0x796455:0x52646b,roughness:xie ? .36 : .39,
     emissive:xie?0xffcf98:0xffdfb4,emissiveIntensity:0});
   root.userData = {...evidence,museumFinish:glass};
   const {x,z}=building.baseDatum;

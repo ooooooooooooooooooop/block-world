@@ -223,14 +223,15 @@ function buildWaterFragmentBody(config) {
   const glintShadowExpr = config.shadowMaskGlint ? 'getShadowMask()' : '1.0';
 
   const bankLightsBlock = config.bankLights ? /* glsl */`
-  if (uBankStrength > 0.001) {
+  float wShoreBlend = 0.0;
+  vec3 wBankGlow = vec3(0.0);
+  {
     vec2 wCamXZ = cameraPosition.xz + uWorldOrigin;
     float wCamH = max(cameraPosition.y - vWaterPosition.y, 0.1);
     vec2 wViewXZ = wPxz - wCamXZ;
     float wViewXZLen = max(length(wViewXZ), 1e-4);
     vec2 wFwd = wViewXZ / wViewXZLen;
     vec2 wSide = vec2(-wFwd.y, wFwd.x);
-    vec3 wBankGlow = vec3(0.0);
     float wReflectionCenter = clamp(wCamH / (wCamH + 7.0), 0.48, 0.92);
     for (int i = 0; i < ${BANK_ANCHOR_COUNT}; i++) {
       float wViewFade = uBankWeights[i];
@@ -239,6 +240,8 @@ function buildWaterFragmentBody(config) {
       vec2 wAnchorDelta = wPxz - wAnchor;
       float wAnchorDistSq = dot(wAnchorDelta, wAnchorDelta);
       if (wAnchorDistSq >= 760.0 * 760.0) continue;
+      wShoreBlend = max(wShoreBlend, wViewFade * (1.0 - smoothstep(28.0 * 28.0, 110.0 * 110.0, wAnchorDistSq)));
+      if (uBankStrength <= 0.001) continue;
       vec2 wToAnchor = wAnchor - wCamXZ;
       float wAcross = dot(wToAnchor, wSide);
       if (abs(wAcross) >= 48.0) continue;
@@ -254,7 +257,7 @@ function buildWaterFragmentBody(config) {
       float wDistFade = 1.0 - smoothstep(370.0 * 370.0, 760.0 * 760.0, wAnchorDistSq);
       float wSideFade = 1.0 - smoothstep(36.0, 48.0, abs(wAcross));
       float wForwardFade = smoothstep(0.0, 30.0, wAlong);
-      float wRipple = 0.67 + 0.33 * cos(dot(wSlope, wFwd) * 31.0 + wViewXZLen * 0.10);
+      float wRipple = 0.62 + 0.38 * cos(dot(wSlope, wFwd) * 31.0 + wViewXZLen * 0.10);
       float wTint = fract(dot(wAnchor, vec2(0.02173, 0.01831)));
       vec3 wWarm = mix(vec3(1.0, 0.49, 0.17), vec3(1.0, 0.84, 0.63), wTint);
       wBankGlow = max(wBankGlow, wWarm * (wBand * wDistFade * wSideFade * wForwardFade * wViewFade * wRipple));
@@ -263,7 +266,7 @@ function buildWaterFragmentBody(config) {
     #if defined( USE_FOG ) && !defined( FOG_EXP2 )
     wBankFogFade = 1.0 - smoothstep(fogNear * 0.65, fogFar * 0.90, vFogDepth);
     #endif
-    wColor += wBankGlow * uBankStrength * smoothstep(0.001, 0.01, uBankStrength) * wBankFogFade;
+    wBankGlow *= uBankStrength * smoothstep(0.001, 0.01, uBankStrength) * wBankFogFade;
   }
 ` : '';
 
@@ -283,6 +286,8 @@ function buildWaterFragmentBody(config) {
     vec3 wN = normalize(vec3(-wSlope.x, 1.0, -wSlope.y));
     float wNdv = max(dot(wN, wV), 0.0);
     float wDepthBlend = 1.0 - exp(-0.35 / max(wNdv, 0.12));
+    ${bankLightsBlock}
+    ${config.bankLights ? 'wDepthBlend *= 1.0 - 0.18 * wShoreBlend;' : ''}
     vec3 wBase = mix(uWaterShallow, uWaterDeep, wDepthBlend);
 
     vec3 wLambertLight = outgoingLight / max(diffuse, vec3(1e-4));
@@ -304,7 +309,7 @@ function buildWaterFragmentBody(config) {
     float wGlintShadow = ${glintShadowExpr};
     wColor += uKeyColor * (wSpec * uGlintStrength * wGlintShadow * wGlintFade);
 
-    ${bankLightsBlock}
+    ${config.bankLights ? 'wColor += wBankGlow;' : ''}
 
     outgoingLight = wColor;
   }

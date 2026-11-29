@@ -17,7 +17,7 @@ import {createCitizenState,citizenActivity,holdCitizenActivity,releaseCitizenAct
 import * as THREE from 'three';
 import {createPixelPalette} from './pixel-surfaces.mjs';
 import {readGroundCover,coverTrees,coverArrayTexture,coverMaterial,TREE_SHADES} from './ground-cover.mjs';
-import {landSurfaceProfile,roadSurfaceProfile,conformGroundGeometry,cutGroundGeometry,horizontalSurfaceUV,verticalSurfaceUV} from './city-surfaces.mjs';
+import {landSurfaceProfile,roadSurfaceProfile,conformGroundGeometry,cutGroundGeometry,horizontalSurfaceUV,verticalSurfaceUV,shoreSurfaceUV,useShoreWaterline} from './city-surfaces.mjs';
 import {validatePublicAreas,createPublicAreaMesh,publicAreaContains,publicAreaStandingHeight} from './public-areas.mjs';
 import {compactAreaDecks,assembleCompactAreaDeck} from './public-decks.mjs';
 import {assemblePublicBridgeAccesses} from './public-bridge-access.mjs';
@@ -755,7 +755,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const heritageKit=createHeritageKit({surfaces,createMaterial:materials.create});
   const cityWater = createCityWater({ material: colorMaterial(0x437f92), quality: qualityMode });
   const waterMat = cityWater.material;
-  const shoreMat=colorMaterial(0xffffff,{map:surfaces.texture('revetment'),side:THREE.DoubleSide});shoreMat.userData.worldShared=true;
+  const shoreMat=useShoreWaterline(colorMaterial(0xffffff,{map:surfaces.texture('revetment'),side:THREE.DoubleSide}));shoreMat.userData.worldShared=true;
   const waterCutMat=colorMaterial(0xffffff,{map:surfaces.texture('earth'),side:THREE.DoubleSide});waterCutMat.userData.worldShared=true;
   for (const material of [groundMat, roadMat, bridgeMat, waterMat]) material.userData.worldShared = true;
   const terrainMaterial = groundMat;
@@ -1141,7 +1141,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
         if(site){const component=new THREE.Group();component.userData.sourceComponent={objectId:site.objectId,name:site.name,poiIds:[site.poiId],sourceKeys:[water.sourceKey],source:{url:site.source,component:'source-water',sourceKey:water.sourceKey,shapeBasis:water.shapeBasis}};component.add(mesh);entry.group.add(component);}else entry.group.add(mesh);
       }
       const shore=waterShoreGeometry(water,entry,sampleTerrain);
-      if(shore.attributes.position.count)entry.group.add(new THREE.Mesh(verticalSurfaceUV(shore,entry,shoreMat.map.userData.repeatMetres),shoreMat));else shore.dispose();
+      if(shore.attributes.position.count)entry.group.add(new THREE.Mesh(shoreSurfaceUV(shore,entry,shoreMat.map.userData.repeatMetres,water.sourceKey),shoreMat));else shore.dispose();
       const groundCut=waterShoreGeometry({...water,shoreLines:water.groundCutLines??[]},entry,sampleTerrain);
       if(groundCut.attributes.position.count)entry.group.add(new THREE.Mesh(verticalSurfaceUV(groundCut,entry,waterCutMat.map.userData.repeatMetres),waterCutMat));else groundCut.dispose();
       mesh?.geometry.computeBoundingBox();

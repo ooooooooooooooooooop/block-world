@@ -133,6 +133,31 @@ export function verticalSurfaceUV(geometry,entry,repeatMetres){
   geometry.setAttribute('uv',new THREE.BufferAttribute(uv,2));return geometry;
 }
 
+// Match the shipped Xiangjiang, Yanghu Egret Tower lake, Houhu and Meixi Lake
+// records. The waterline is a procedural finish on the existing bank face.
+const waterlineSources=new Set(['relation/8727387','relation/14890481','relation/17880216','relation/9600800']);
+export function shoreSurfaceUV(geometry,entry,repeatMetres,sourceKey){
+  verticalSurfaceUV(geometry,entry,repeatMetres);
+  // Preserve the metre-based brick UV. The R channel carries height within
+  // each revetment quad and survives the existing static mesh batching.
+  const heights=new Float32Array(geometry.attributes.position.count*3).fill(1);
+  if(waterlineSources.has(sourceKey)){
+    // waterShoreGeometry emits top, bottom, top / top, bottom, bottom.
+    for(let i=0;i<heights.length;i+=18)heights[i+3]=heights[i+12]=heights[i+15]=0;
+  }
+  geometry.setAttribute('color',new THREE.BufferAttribute(heights,3));
+  return geometry;
+}
+export function useShoreWaterline(material){
+  material.vertexColors=true;
+  material.customProgramCacheKey=()=> 'shore-waterline';
+  material.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',
+      'diffuseColor.rgb *= 1.0 - 0.08 * (1.0 - smoothstep(0.0, 0.20, vColor.r));');
+  };
+  return material;
+}
+
 export function terrainFootprintRange(region,entry,heightAt){
  const terrain=entry.terrain;
  if(!terrain||!Number.isFinite(terrain.size)||!Number.isInteger(terrain.resolution)||terrain.resolution<2||typeof heightAt!=='function')throw new TypeError('Planting terrain requires the actual support grid');
