@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {SCENIC_QUERY_LAYER} from './scenic-static-batches.mjs';
 const cameraSnapshots=new WeakMap();
 
 export function portraitFraming({width,height,depth=0,fov,aspect,targetHeight=1.15}){
@@ -46,6 +47,7 @@ export function createThirdPersonRig(camera) {
   const direction = new THREE.Vector3(), right = new THREE.Vector3();
   const origin = new THREE.Vector3(), target = new THREE.Vector3();
   const ray = new THREE.Raycaster();
+  ray.layers.enable(SCENIC_QUERY_LAYER);
   let distance = null, evidence = null, lastQuery = null;
 
   function update({ x, y, z, yaw, pitch, photo = false, dt = 0, occluders = [],orbitMeters=null,lookAhead=2,targetHeight=1.55,eyeHeight=null }) {

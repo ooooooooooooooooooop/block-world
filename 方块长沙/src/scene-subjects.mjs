@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import {reliefSamples} from './facade-relief-instances.mjs';
+import {SCENIC_QUERY_LAYER} from './scenic-static-batches.mjs';
+const sourceRenderLayers = new THREE.Layers();
 export function isDecorativeVisual(object){
  for(let p=object;p;p=p.parent)if(p.userData?.decorativeVisual)return true;
  return false;
@@ -7,7 +9,8 @@ export function isDecorativeVisual(object){
 function isOpaqueHit(hit,camera,root){
  const {object,face}=hit;
  const material=Array.isArray(object.material)?object.material[face?.materialIndex]:object.material;
- if(!object.isMesh||!material||material.visible===false||material.transparent||!camera.layers.test(object.layers))return false;
+ const layers=object.userData.scenicStaticSource?sourceRenderLayers:object.layers;
+ if(!object.isMesh||!material||material.visible===false||material.transparent||!camera.layers.test(layers))return false;
  for(let p=object;p;p=p.parent){if(!p.visible)return false;if(p===root)break;}
  return true;
 }
@@ -23,7 +26,7 @@ function surfaceSamples(root,frustum,origin,maxDistance){
   meshes.push({mesh,score:(size.x*size.y+size.x*size.z+size.y*size.z)/(distance*distance)});
  };
  root.traverseVisible(mesh=>{
-  if(isDecorativeVisual(mesh)||!mesh.isMesh||!mesh.geometry?.attributes.position||mesh.material?.transparent)return;
+  if(mesh.userData.scenicStaticBatch||isDecorativeVisual(mesh)||!mesh.isMesh||!mesh.geometry?.attributes.position||mesh.material?.transparent)return;
   const sources=reliefSamples.get(mesh);
   if(sources){
    for(const source of sources){
@@ -41,6 +44,7 @@ function surfaceSamples(root,frustum,origin,maxDistance){
 export function visibleObjectSubjects(objects,camera,root,{maxDistance=Infinity,includeDecorativeOccluders=false}={}){
  root.updateMatrixWorld(true);camera.updateMatrixWorld(true);
  const projection=new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),frustum=new THREE.Frustum().setFromProjectionMatrix(projection),ray=new THREE.Raycaster(),origin=camera.getWorldPosition(new THREE.Vector3()),subjects=[];
+ ray.layers.enable(SCENIC_QUERY_LAYER);
  for(const object of objects){const roots=new Set(object.roots instanceof Map?object.roots.keys():object.roots);let visibleSamples=0;
   for(const obj of roots){const bounds=new THREE.Box3().setFromObject(obj);if(bounds.isEmpty()||bounds.distanceToPoint(origin)>=maxDistance||!frustum.intersectsBox(bounds))continue;const center=bounds.getCenter(new THREE.Vector3());let visible=0;
    const check=point=>{const projected=point.clone().project(camera);if(Math.abs(projected.x)>1||Math.abs(projected.y)>1||projected.z>1||projected.z< -1||origin.distanceTo(point)>=maxDistance)return false;
