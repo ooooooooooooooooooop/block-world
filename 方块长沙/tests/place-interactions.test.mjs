@@ -14,15 +14,45 @@ import {SURFACE_METRO_EXITS} from '../src/wuyi-metro-exits.mjs';
 import {COURT_TRANSIT} from '../src/wuyi-transit.mjs';
 import {resolveEnvironmentObject} from '../src/environment-objects.mjs';
 import {representativeDialogue,representativePlaceAt} from '../src/npc-dialogue.mjs';
+import {ITINERARIES} from '../src/itineraries.mjs';
 
 const p=(x=0,y=0,z=0)=>({x,y,z});
 const options={bodyRadius:.5,standingAt:anchor=>({y:anchor.y})};
 const representativeIds=new Map([
   ['cs-prd-8fd28c3acb','dufu-pavilion'],['cs-prd-4612f9c845','yuelu-academy'],
-  ['scene:osm:way/1382705167','orange-isle'],['scene:osm:way/1559407355','orange-isle'],
+  ['scene:osm:way/1382705167','gongji-tower'],['scene:osm:way/1559407355','jiangshen-temple'],
+  ['cs-a-2025-0023','hunan-museum'],['osm-way-466202947','changsha-museum'],
   ['cs-prd-65a73941e5','orange-isle'],
   ['cs-prd-4bedd46839','aiwan-pavilion'],['cs-prd-ea5ea0dc05','kaifu-temple'],
 ]);
+const approachSoundIds=new Map([
+  ['yanghu-egret-tower:source-front-approach','egret-tower'],
+  ['qiatongxue-square:native-street-approach','qiatongxue-square'],
+  ['huangxing-central-square:north-public-approach','huangxing-square'],
+  ['botanical-north-gate:north-public-entry','botanical-north'],
+  ['botanical-tianjiyuan:greenhouse-public-entry','botanical-greenhouse'],
+  ['botanical-west-approach:west-public-entry','botanical-west'],
+  ['meixi-ocean-park:public-entry','meixi-ocean-park'],
+  ['meixi-city-island:public-entry','meixi-city-island'],
+  ['festival-changsha-star:native-east-entry','meixi-festival-star'],
+  ['festival-diamond-palace:front-steps','meixi-festival-diamond'],
+  ['festival-white-beach:native-entrance','meixi-festival-beach'],
+  ['taohualing-north-precinct:valley-boardwalk','taohualing'],
+  ['hunan-geological-museum:eastern-public-approach','hunan-geological-museum'],
+  ['houhu-t-art:hall-exterior','houhu-art-centre'],
+  ['houhu-cloud-bridge:island-landing','houhu-cloud-bridge'],
+]);
+const passportSoundIds=[
+  ['gongji-tower','jiangshen-temple','isle-customs','isle-entry','isle-mobil','orange-isle',
+    'isle-tang','isle-exhibition','isle-heritage','orange-isle','isle-wangjiang'],
+  ['yuelu-academy','fengyu-garden','academy-museum','aiwan-pavilion','lushan-temple'],
+  ['yanghu-wetland','yanghu-wetland','egret-tower','yanghu-east-bridge','yanghu-lake-bridge'],
+  ['houhu-art-park','houhu-art-centre','houhu-art-park','houhu-cloud-bridge','houhu-cloud-bridge'],
+  ['chaozong-street','taiping-street','jia-yi-residence','pozi-street','duzheng-street','tianxin-pavilion'],
+  ['shipping-office','dufu-pavilion','xiangjiang-waterfront','orange-isle'],
+  ['yanghu-wetland','xie-zilong-gallery','li-zijian-museum','houhu-art-park'],
+  ['hunan-museum','orange-isle','yuelu-academy'],
+];
 
 test('four representative NPC greetings use their public anchor height and time',()=>{
   const anchors=['wuyi-square','dufu-pavilion','orange-isle','yuelu-academy'].map((placeId,i)=>({...p(i*500,60,0),placeId}));
@@ -98,6 +128,34 @@ test('assembled landmark entrances expose the E guide only within physical reach
   t.after(world.dispose);
   world.render();
   assert.equal(world.getAmbience().place.placeId,'wuyi-square');
+  const testedAnchors=[];
+  function renderBudget(){
+    world.render();
+    let batches=0,pointLights=0;
+    scene.traverseVisible(object=>{
+      if(object.isPointLight)pointLights++;
+      if(object.isMesh&&object.material.visible!==false)
+        batches+=Array.isArray(object.material)?object.geometry.groups.length:1;
+    });
+    return {batches,pointLights};
+  }
+  function checkSound(point,placeId,source){
+    const checkBudget=['wuyi-square','egret-tower','yuelu-academy'].includes(placeId);
+    const before=checkBudget?renderBudget():null;
+    const match=world.getAmbience().place;
+    assert.equal(match.placeId,placeId,source);
+    assert.ok(match.weight>.95,source);
+    const day=representativeDialogue(match,'day'),night=representativeDialogue(match,'night');
+    assert.notEqual(day.line,night.line,source);
+    for(const dialogue of [day,night]){
+      assert.equal(dialogue.placeId,placeId,source);
+      assert.match(dialogue.line,/\p{Script=Han}/u,source);
+      assert.doesNotMatch(dialogue.label+dialogue.line,/[?\uFFFD]|招牌|专卖店/u,source);
+    }
+    testedAnchors.push({x:point.x,y:point.y,z:point.z,placeId,source});
+    if(checkBudget)assert.deepEqual(renderBudget(),before,source);
+  }
+  checkSound(world.getState(),'wuyi-square','五一广场');
   let academyAnchor;
   const cases=[
     ['cs-prd-8fd28c3acb','osm:way/1304229071','dufu-pavilion:north-gallery-entry',-1],
@@ -137,6 +195,9 @@ test('assembled landmark entrances expose the E guide only within physical reach
     const point=path.points.at(end);
     if(pathId==='kaifu-temple:street-gate')assert.equal(Math.floor(point.z/manifest.chunkSize),-3);
     assert.equal(await world.restore(point),true,pathId);
+    const soundId=approachSoundIds.get(pathId)??representativeIds.get(id);
+    assert.ok(soundId,pathId);
+    checkSound(world.getState(),soundId,pathId);
     if(representativeIds.has(id)){
       const place=world.getAmbience().place;
       assert.equal(place.placeId,representativeIds.get(id),pathId);
@@ -279,6 +340,63 @@ test('assembled landmark entrances expose the E guide only within physical reach
     assert.equal(findPlaceInteraction(near,places(),{canReach})?.place.id,id,pathId);
     assert.equal(findPlaceInteraction(near,places(),{canReach:(a,b)=>
       canReach(a,b)&&!segmentHitsFurniture({furniture:[wall]},a,b,null,ACTOR_BODY)}),null,pathId);
+  }
+
+  assert.equal(ITINERARIES.length,8);
+  assert.equal(ITINERARIES.flatMap(theme=>theme.stops).length,43);
+  for(const [lineIndex,{stops}] of ITINERARIES.entries()){
+    assert.equal(stops.length,passportSoundIds[lineIndex].length);
+    for(const [index,{key,destination}] of stops.entries()){
+      await world.restore(destination.world);
+      const anchor=world.getPlaceDestination(destination);
+      assert.equal(anchor?.id,key,key);
+      assert.equal(anchor.public,true,key);
+      assert.equal(await world.restore(anchor.world),true,key);
+      const placeId=passportSoundIds[lineIndex][index];
+      checkSound(anchor.world,placeId,key);
+      if(['chaozong-street','xie-zilong-gallery'].includes(placeId)){
+        world.update(0);
+        const npc=scene.getObjectByName('block-person-npc');
+        assert.ok(npc,key);
+        const original=npc.position.clone();
+        try{
+          for(const time of ['day','night']){
+            world.setTime(time);
+            const {x,y,z}=world.getState();
+            npc.position.set(x,y,z);
+            const result=world.interact();
+            assert.ok(result.found,key);
+            assert.equal(representativeDialogue(result.representativePlace,time)?.placeId,placeId,key);
+            world.endInteraction();
+            npc.position.y=y+2;
+            assert.notEqual(world.getInteractionCandidate()?.id,result.npcId,key);
+          }
+        }finally{
+          world.endInteraction();
+          world.setTime('day');
+          npc.position.copy(original);
+        }
+      }
+    }
+  }
+  assert.equal(await world.restore(ITINERARIES[4].stops.at(-1).destination.world),true);
+  const terrace=world.getSurfaceEvidence().find(row=>row.role==='tianxin-terrace');
+  assert.ok(terrace?.anchor);
+  for(const [point,id,placeId] of [
+    [terrace.anchor,'cs-a-2025-0022','tianxin-pavilion'],
+    [{x:-5789,z:8748},'cs-prd-70f6972909','xie-zilong-gallery'],
+    [{x:-5563.53,z:8613.13},'cs-prd-c348ba0aff','li-zijian-museum'],
+  ]){
+    assert.equal(await world.restore(point),true,id);
+    const guide=world.getPlaceInteractionCandidate();
+    assert.equal(guide?.place.id,id);
+    checkSound(guide.anchor,placeId,id);
+  }
+  for(const anchor of testedAnchors){
+    assert.deepEqual(representativePlaceAt(anchor,testedAnchors),{placeId:anchor.placeId,weight:1},anchor.source);
+    for(const dy of [-2,2])
+      assert.deepEqual(representativePlaceAt({...anchor,y:anchor.y+dy},testedAnchors),
+        {placeId:null,weight:0},anchor.source+' '+dy);
   }
 
   // These transitions extend onto the adjoining bridge or boardwalk beyond

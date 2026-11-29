@@ -8,6 +8,8 @@ import {roofHeightAt} from './building-roofs.mjs';
 import {actorReachability,ACTOR_INTERACTION_RULES} from './actor-interaction.mjs';
 import {findPlaceInteraction,loadedInteractionPlaces} from './place-interactions.mjs';
 import {representativePlaceAt} from './npc-dialogue.mjs';
+import {LOCAL_PLACES,LOCAL_PLACE_SOURCES} from './place-soundscapes.mjs';
+import {ITINERARIES} from './itineraries.mjs';
 
 import {ACTOR_BODY,sweepActors,pedestrianLane,actorPathBlocked,planActorDetour,sampleActorVelocity,canPassOccupiedKnot,planActorRetreat,shouldDeferNpcStep} from './actor-motion.mjs';
 import {acceptedActorSupport} from './actor-support.mjs';
@@ -162,15 +164,17 @@ function registerAssembledLandmarkGuides(entry) {
       description,anchors,estimated:true,curated:true,priorityOverNpc});
   }
 }
-const REPRESENTATIVE_GUIDES = new Map([
+const LEGACY_SOUND_SOURCES = new Map([
   ['cs-prd-8fd28c3acb','dufu-pavilion'],
   ['cs-prd-4612f9c845','yuelu-academy'],
   ['cs-prd-4bedd46839','aiwan-pavilion'],
   ['cs-prd-ea5ea0dc05','kaifu-temple'],
-  ['scene:osm:way/1382705167','orange-isle'],
-  ['scene:osm:way/1559407355','orange-isle'],
   ['cs-prd-65a73941e5','orange-isle'],
+  ['cs-prd-04272c9c79','orange-isle'],
+  ['orange-isle:middle:arrival','orange-isle'],
 ]);
+const PASSPORT_SOUND_STOPS = ITINERARIES.flatMap(({stops})=>stops);
+const soundPlaceId = id=>LOCAL_PLACE_SOURCES.get(id)??LEGACY_SOUND_SOURCES.get(id);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const finite = (v) => Number.isFinite(Number(v));
 const ACTOR_HEIGHT=ACTOR_BODY.height,OCCUPANCY_EPSILON=1e-6;
@@ -877,7 +881,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       if(Number.isFinite(y))representativeAnchors.push({placeId:'wuyi-square',x,y,z});
       for(const entry of entries.values()){
         for(const guide of entry.landmarkGuides??[]){
-          const placeId=REPRESENTATIVE_GUIDES.get(guide.id);
+          const placeId=soundPlaceId(guide.objectId)??soundPlaceId(guide.id);
           if(placeId)for(const anchor of guide.anchors)representativeAnchors.push({...anchor,placeId});
         }
         for(const record of entry.walkConnections??[]){
@@ -885,6 +889,13 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
           const surface=record.points.reduce((top,point)=>point.y>top.y?point:top);
           representativeAnchors.push({...surface,placeId:'wuyi-square'});
         }
+      }
+      // Passport anchors are qualified against loaded public support.
+      // Source graph heights are only for routing.
+      for(const {key,poiId,destination} of PASSPORT_SOUND_STOPS){
+        const anchor=placeBindings.get(destination.id)?.anchors.get(key);
+        const placeId=soundPlaceId(key)??soundPlaceId(poiId);
+        if(anchor?.public&&placeId)representativeAnchors.push({...anchor.world,placeId});
       }
     }
     return representativePlaceAt(position,representativeAnchors);
@@ -2717,8 +2728,11 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       :'夜里公园安静，沿有灯的步道走就好。';
     else if(atWuyi)message='这里是五一广场。南面是平和堂，东南方向能看到国金中心双塔。可以在广场边停下来取景，沿五一大道继续逛。';
     syncNpcPose(near);
+    const npcPlace=representativePlace(near.root.position),playerPlace=representativePlace(player);
+    const crossesLocalBoundary=npcPlace.placeId!==playerPlace.placeId&&
+      (LOCAL_PLACES.has(npcPlace.placeId)||LOCAL_PLACES.has(playerPlace.placeId));
     return {found:true,npcId:npcId(near),npcSeed:near.citizen.profile.seed,inWuyi:atWuyi,
-      representativePlace:representativePlace(near.root.position),
+      representativePlace:crossesLocalBoundary?{placeId:null,weight:0}:npcPlace,
       role:near.name,place:atWuyi?'五一广场附近':'长沙街头',name:near.name,message};
   }
 

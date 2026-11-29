@@ -1,3 +1,5 @@
+import {LOCAL_PLACES} from './place-soundscapes.mjs';
+
 const REPRESENTATIVE_PLACES = {
   'wuyi-square': { label: '五一广场', radius: 150,
     day: '从地铁出口上来，可以先在广场边辨清方向，再沿人行道走到五一大道。',
@@ -23,18 +25,28 @@ const REPRESENTATIVE_PLACES = {
 // so a road, roof or underground floor above or below an anchor is excluded.
 export function representativePlaceAt(position, anchors) {
   let match = { placeId: null, weight: 0 };
+  let inAnchorCore = false, onCoreLevel = false;
   for (const { placeId, x, y, z } of anchors) {
-    const place = REPRESENTATIVE_PLACES[placeId];
-    if (!place || !(Math.abs(position.y - y) <= .9)) continue;
-    const t = Math.max(0, 1 - Math.hypot(position.x - x, position.z - z) / place.radius);
+    const place = LOCAL_PLACES.get(placeId) ?? REPRESENTATIVE_PLACES[placeId];
+    if (!place) continue;
+    const distance = Math.hypot(position.x - x, position.z - z);
+    const onLevel = Math.abs(position.y - y) <= .9;
+    // Inside the public arrival footprint, an anchor on another level must
+    // not leave room for a more distant site's bed to bleed into this layer.
+    if (distance <= 4) {
+      inAnchorCore = true;
+      onCoreLevel ||= onLevel;
+    }
+    if (!onLevel) continue;
+    const t = Math.max(0, 1 - distance / place.radius);
     const weight = t * t * (3 - 2 * t);
     if (weight > match.weight) match = { placeId, weight };
   }
-  return match;
+  return inAnchorCore && !onCoreLevel ? { placeId: null, weight: 0 } : match;
 }
 
 export function representativeDialogue({ placeId } = {}, time) {
-  const place = REPRESENTATIVE_PLACES[placeId];
+  const place = LOCAL_PLACES.get(placeId) ?? REPRESENTATIVE_PLACES[placeId];
   if (!place) return null;
   return { placeId, time, line: place[time === 'day' ? 'day' : 'night'], label: place.label };
 }

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {createAmbienceGraph,createCityAudio} from '../src/city-audio.mjs';
+import {AMBIENCE_LAYERS,createAmbienceGraph,createCityAudio} from '../src/city-audio.mjs';
+import {LOCAL_PLACES} from '../src/place-soundscapes.mjs';
 import {compileTrafficRoad,createTrafficSystem} from '../src/traffic-system.mjs';
 import {prepareRoadSection,roadBandGeometry} from '../src/road-sections.mjs';
 
@@ -133,7 +134,7 @@ test('Aiwan forest beds and Kaifu courtyard attenuation fade on the shared graph
  }
 });
 
-for(const placeId of ['aiwan-pavilion','kaifu-temple']){
+for(const placeId of ['aiwan-pavilion','kaifu-temple','egret-tower','hunan-museum']){
  test(`${placeId} ambience survives blocked playback, saved mute and disposal`,async()=>{
   const local={...scene(),place:{placeId,weight:1}};
   const preferences={enabled:true,volume:.4};
@@ -155,7 +156,9 @@ for(const placeId of ['aiwan-pavilion','kaifu-temple']){
   await audio.unlock();
   assert.equal(audio.evidence().ambienceIssue,null);
   const targets=audio.evidence().graph.targets;
-  assert.ok(placeId==='aiwan-pavilion'?targets.foliage>.08:targets.road<.02);
+  if(placeId==='egret-tower')assert.ok(targets.water>.09);
+  else if(placeId==='hunan-museum')assert.ok(targets.road<.05);
+  else assert.ok(placeId==='aiwan-pavilion'?targets.foliage>.08:targets.road<.02);
   await audio.setVolume(0);
   const saved=JSON.parse(JSON.stringify(audio.preferences()));
   const restoredContext=richContext();
@@ -173,6 +176,28 @@ for(const placeId of ['aiwan-pavilion','kaifu-temple']){
   }
  });
 }
+
+test('every expanded local soundscape fades through the existing procedural beds',()=>{
+ const context=richContext(),graph=createAmbienceGraph(context);
+ graph.setRunning(true);
+ const initialNodes=context.nodes.length;
+ const mix={air:.17,water:.06,foliage:.11,road:.63,crowd:.42,room:.03};
+ const maximums={...Object.fromEntries(Object.entries(AMBIENCE_LAYERS).map(([kind,layer])=>[kind,layer.gain])),crowd:.045};
+ for(const [placeId,{beds}] of LOCAL_PLACES){
+  for(const weight of [1,.5,0]){
+   graph.update(mix,{place:{placeId,weight}});
+   const {targets,soundscape}=graph.evidence();
+   const levels={...targets,crowd:soundscape.crowdTarget};
+   for(const [kind,base] of Object.entries(mix)){
+    const local=Math.max(base,beds[kind]??0)*(beds.attenuation?.[kind]??1);
+    assert.ok(Math.abs(levels[kind]-(base+weight*(local-base))*maximums[kind])<.00005,placeId+' '+kind);
+   }
+   assert.equal(context.nodes.length,initialNodes,placeId);
+  }
+ }
+ graph.dispose();
+ assert.ok(context.nodes.every(node=>!node.connected));
+});
 
 test('a gesture can unlock ambience while the first autoplay resume is pending',async()=>{
  const context=richContext();context.setState('suspended');

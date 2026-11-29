@@ -1,3 +1,5 @@
+import {LOCAL_PLACES} from './place-soundscapes.mjs';
+
 // A few continuous, non-positional background beds. Region owners hold geometry,
 // not audio devices. These restrained synthetic beds are replaceable at S7.
 export const AMBIENCE_LAYERS=Object.freeze({air:{type:'lowpass',frequency:1150,Q:.4,gain:.13},foliage:{type:'bandpass',frequency:2100,Q:.55,gain:.09},road:{type:'lowpass',frequency:340,Q:.4,gain:.22},water:{type:'bandpass',frequency:760,Q:.45,gain:.13},room:{type:'lowpass',frequency:180,Q:.4,gain:.18}});
@@ -290,7 +292,8 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   setRunning,ringBikeBell,
   update(mix,scene){
    if(disposed||running===false)return;
-   const beds=PLACE_BEDS.get(scene?.place?.placeId),weight=unit(scene?.place?.weight);
+   const placeId=scene?.place?.placeId;
+   const beds=PLACE_BEDS.get(placeId)??LOCAL_PLACES.get(placeId)?.beds,weight=unit(scene?.place?.weight);
    const placeMix=(kind,base)=>{
     const ambient=unit(base);
     const local=Math.max(ambient,beds?.[kind]??0)*(beds?.attenuation?.[kind]??1);
