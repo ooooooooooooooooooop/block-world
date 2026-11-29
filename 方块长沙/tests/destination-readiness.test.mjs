@@ -25,3 +25,8 @@ test('destination dependencies respect the cache budget and release on planner e
  const second=createDestinationReadiness({limit:2,initialKeys:()=>['target'],dependentKeys:()=>[],load:async()=>({}),evict:()=>{}});
  await assert.rejects(second.run({},()=>{throw Error('physical-fit-failed');}),/physical-fit-failed/);assert.equal(second.isPinned('target'),false);
 });
+test('best-effort route retention caps at remaining cache budget instead of failing',async()=>{
+ const loaded=[];const gate=createDestinationReadiness({limit:3,initialKeys:()=>['player'],dependentKeys:()=>['target'],load:async k=>{loaded.push(k);return{};},evict:()=>{}});
+ const counts=await gate.run({},async retain=>[await retain(['mid-1','mid-2','mid-3'],{fitBudget:true}),await retain(['mid-2','mid-3'],{fitBudget:true})]);
+ assert.deepEqual(counts,[1,0]);assert.deepEqual(loaded,['player','target','mid-1']);assert.equal(gate.isPinned('mid-1'),false);
+});

@@ -13,6 +13,22 @@ export function scenicForestAppearance(x,z,y){
 const anchorId=(area,stop)=>area.id+':'+stop.id+':arrival';
 const cityStops=CITY_ITINERARIES.flatMap(theme=>theme.stops);
 const cityStopByKey=new Map(cityStops.map(stop=>[stop.key,stop]));
+export const scenicSourceFootways=SCENIC_DATA.areas.flatMap(area=>area.sourceEdges??[]);
+const sourceFootwayKeys=new Set(scenicSourceFootways.map(edge=>edge.sourceKey));
+
+export function scenicFootwayElevations(entries){
+ const elevations=new Map();
+ for(const entry of entries)for(const road of entry.roads){
+  if(!sourceFootwayKeys.has(road.sourceKey??'way/'+road.id))continue;
+  const band=road.crossSection.bands.find(b=>b.role==='walkway');
+  if(!band)continue;
+  for(const [i,id] of (road.nativeNodeIds??[]).entries()){
+   if(id==null)continue;
+   elevations.set(id,road.points[i].y+band.y);
+  }
+ }
+ return elevations;
+}
 
 // Navigation may use a retained source walking node before the tile is loaded.
 // Arrival always requires its loaded, physically qualified counterpart below.
@@ -43,7 +59,7 @@ export function registerCityScenicPlaces(entry,bindings,standingAt,bodyWalk){
   if(!place)continue;
   const observation=stop.observationId?place.anchors.get(stop.observationId):null;
   if(stop.observationId&&(!observation?.public||observation.owner!==entry.key))continue;
-  const support=standingAt(node);
+  const support=standingAt(stop.nodeId===4431625168?{...node,bind:'outdoor-ground'}:node);
   if(!support)continue;
   const approach={...node,y:support.y};
   const world=observation?.world??approach;

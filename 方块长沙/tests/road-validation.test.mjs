@@ -56,3 +56,11 @@ test('environment change cancels cooperative search and a new cache recomputes v
  await assert.rejects(findWalkRoute(g,p(1),p(9),{isCurrent:()=>current,trace:()=>{current=false;return{allowed:true};}}),/navigation-environment-changed/);
  const first=await findWalkRoute(g,p(1),p(9),{trace:()=>({allowed:true})}),next=await findWalkRoute(g,p(1),p(9),{trace:barrierTrace});assert.equal(first.reachable,true);assert.equal(next.reachable,false);assert.ok(next.physicalValidation.computed>0);
 });
+test('deferred validation preserves segment coordinates and fractional bounds',async()=>{
+ const g=roadGraph([[1,0,0],[2,20,0]],[[1,2,20]]);
+ const r=await findWalkRoute(g,p(2),p(18),{trace:(a,b)=>traceLoadedWalk(a,b,{chunkSize:10,isLoaded:pt=>pt.x<10,heightAt:()=>0,trace:()=>({allowed:true})})});
+ assert.equal(r.reachable,true);assert.equal(r.physicalValidation.deferred.length,1);
+ const [entry]=r.physicalValidation.deferred;
+ assert.deepEqual(entry.from,p(2));assert.deepEqual(entry.to,p(18));
+ assert.equal(entry.fromT,.1);assert.equal(entry.toT,.9);assert.ok(entry.ranges.length>0);
+});

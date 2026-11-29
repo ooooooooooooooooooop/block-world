@@ -87,11 +87,30 @@ export function createWalkSurfaceIndex(root,{fastWalkExtraction=true}={}){
   const contacts=new Map(),keys=points=>points.map(p=>p.map(n=>n.toFixed(7)).join(',')).sort().join('/');
   const parent=records.map((_,i)=>i),find=i=>parent[i]===i?i:(parent[i]=find(parent[i]));
   for(const [i,row]of records.entries()){row.contacts=[];for(let j=0;j<3;j++)for(const ps of[[row.points[j]],[row.points[j],row.points[(j+1)%3]]]){const key=keys(ps),old=contacts.get(key),a=[ps[0][0],ps[0][2]],b=[ps.at(-1)[0],ps.at(-1)[2]];if(!old)contacts.set(key,{a,b,slope:row.slope,owner:i});else{old.slope=Math.max(old.slope,row.slope);if(shared)parent[find(i)]=find(old.owner);}row.contacts.push(key);}}
-  const components=new Map();if(shared)for(const c of contacts.values()){const id=find(c.owner),rows=components.get(id)??[];rows.push(c);components.set(id,rows);}
+  const components=new Map();
+  if(shared)for(const contact of contacts.values()){
+   const id=find(contact.owner);
+   let component=components.get(id);
+   if(!component)components.set(id,component={contacts:[],maxSlope:0});
+   component.contacts.push(contact);
+   component.maxSlope=Math.max(component.maxSlope,contact.slope);
+  }
   // A body can span several thin flat fan triangles before touching a slope.
   // The contact query still limits allowance to an edge within that body's
   // radius; disconnected islands and other levels are separate components.
-  for(const [i,row]of records.entries()){const nearby=(shared?components.get(find(i)):row.contacts.map(k=>contacts.get(k))).filter(c=>c.slope>row.slope+1e-5);if(nearby.length)row.obstacle.footSlopeContacts=nearby;}
+  for(const [i,row]of records.entries()){
+   const minSlope=row.slope+1e-5;
+   if(shared){
+    const component=components.get(find(i));
+    if(component.maxSlope>minSlope){
+     row.obstacle.footSlopeContacts=component.contacts;
+     row.obstacle.footSlopeMin=minSlope;
+    }
+   }else{
+    const nearby=row.contacts.map(key=>contacts.get(key)).filter(contact=>contact.slope>minSlope);
+    if(nearby.length)row.obstacle.footSlopeContacts=nearby;
+   }
+  }
  }
  // Large DEM/road triangles complete a threshold's body support. They do not
  // override the existing road/terrain height resolver or create place labels.

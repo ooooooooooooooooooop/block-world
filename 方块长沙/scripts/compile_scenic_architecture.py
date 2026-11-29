@@ -952,7 +952,21 @@ s['floors'][0]['regions']=regions(p.union(deck))
 # between a raised stage and unrelated street-front building datums. Bind it
 # to the source street approach; keep the stage slab elevated above this plane.
 forecourt=box(-3306.6,314.9,-3290.9,330.8).union(box(-3298,315.2,-3284.5,318.4)).difference(deck)
-floor(s,forecourt,y,'街道前坪与侧街通道','forecourt');s['floors'][-1].update(groundConnection='flush',groundBlendMetres=1.0)
+# The public street meets the forecourt below its northern grade. Keep the
+# change in height on the mapped street frontage and share it with the
+# rendered support plane. These controls are reconstruction estimates.
+ramp_start=(-3304.34,304.67452);ramp_turn=330.8;ramp_end=345.61655
+# Finished pre-fit street contacts, in local game metres.
+ramp_high,ramp_low,ramp_south=48.763,47.10,48.297
+ramp_slope=(ramp_low-ramp_high)/(ramp_turn-ramp_start[1])
+return_slope=(ramp_south-ramp_low)/(ramp_end-ramp_turn)
+if max(abs(ramp_slope),abs(return_slope))>.12:raise ValueError('Yichun street approach exceeds the adopted slope limit')
+ramp=box(-3308.7,ramp_start[1],-3302.6,ramp_end)
+floor(s,forecourt.difference(ramp),y,'街道前坪与侧街通道','forecourt');s['floors'][-1].update(groundConnection='flush',groundBlendMetres=1.0)
+s['groundApproaches']=[{'id':name,'regions':regions(section),'publicSupport':True,'surfaceRole':'floor','groundReplacement':True,'capMode':'affine','grading':{'targetY':height,'targetPlane':{'origin':list(origin),'gradient':[0,slope]},'blend':2},'estimated':True}
+ for name,section,height,origin,slope in [
+  ('taiping-street-grade',ramp.intersection(box(-3309,ramp_start[1],-3302,ramp_turn)),ramp_high,ramp_start,ramp_slope),
+  ('taiping-street-return',ramp.intersection(box(-3309,ramp_turn,-3302,ramp_end)),ramp_low,(ramp_start[0],ramp_turn),return_slope)]]
 # Rear plaster wall and central screen keep the stage frontage open.
 framed_solid(s,f,(-5.8,-4.4,5.8,-4.12),y+1.65,y+7.2,'wall');framed_solid(s,f,(-2.3,-4.1,2.3,-3.9),y+1.65,y+6.15,'wood')
 s['signs'].append({'text':'宜春园','point':worldpoint(f,0,4.39),'axis':f['u'],'normal':f['v'],'width':2.8,'y':y+6.35,'background':'#60352c','color':'#c4ab66'})
@@ -1037,6 +1051,11 @@ bridgehead=box(-7206.92-1.2,8093.88-2,-7206.92+1.2,8093.88+2).intersection(publi
 s['groundApproaches']=[
  {'id':'source-island-ground','regions':regions(public_ground.difference(bridgehead)),'publicSupport':True,'groundReplacement':True,'surfaceRole':'grass'},
  {'id':'native-bridgehead-finish','regions':regions(bridgehead),'publicSupport':True,'groundReplacement':True,'surfaceRole':'grass','capMode':'affine','grading':{'targetY':31.82-.018,'blend':2},'estimated':True}]
+# The OSM records retain the bridge centrelines but contain no deck width.
+# Use one explicit modeled deck section on both sides of the tile seam.
+s['roadProfiles']=[{'sourceKey':f'way/{way}','width':2.6,'source':yh['source'],
+ 'scope':'Estimated public walking deck width along the retained wetland bridge; source centreline and elevation retained'}
+ for way in [543398129,1113311341,1113311345,1113311347,1303488634]]
 s['palette']['grass']=0x8fa776
 s['sourceRegion']=region(island.union(unary_union(building_parts)).convex_hull)
 s['claims']['landform']={'sourcePath':'way/1113311327','basis':'Actual operator aerial confirms tower peninsula; raw water relation14890481 omits this dry precinct. Native perimeter path plus estimated6m shore margin/closing segment define editable reconstruction, not survey','rawWaterRetained':True}
@@ -1229,7 +1248,11 @@ landing=LineString([(b[0],b[2]),(b[0]+axis[0]*1.3,b[2]+axis[1]*1.3)]).buffer(2.1
 floor(s,landing,landing_y,'云裳桥南岸接点','bridge-landing');s['floors'][-1].update(groundConnection='flush',estimated=True)
 s['paths']=[{'id':'island-landing','role':'entrance','width':1.5,'points':[{'point':[b[0]+axis[0],b[2]+axis[1]],'level':'bridge-landing'},{'point':[b[0],b[2]],'level':'bridge-landing'}]}]
 s['roadProfiles']=[{'sourceKey':'way/1094105676','width':hh['bridgeWidth'],'surface':'paving_stones','color':0xb34e47,'verticalProfile':hh['bridgeProfile'],'source':hh['sources']['bridge'],'scope':'Photo-estimated red bridge deck and crest; native XZ/end heights retained, continuous public support'}]
-s['roadProfiles'].append({'sourceKey':'way/1094105673','width':2.6,'bridge':True,'surface':'paving_stones','verticalProfile':{'knots':[[0,0],[1,0]],'sampleMetres':1},'source':hh['sources']['bridge'],'scope':'Source island access footway crosses mapped water; retain native centreline and endpoint levels as elevated public support'})
+# Keep the first deck section level with the shared shore landing before
+# starting the estimated descent. The retained source XZ and end levels stay fixed.
+s['roadProfiles'].append({'sourceKey':'way/1094105673','width':2.6,'bridge':True,'surface':'paving_stones','verticalProfile':{'knots':[[0,0],[.04,.104],[1,0]],'sampleMetres':1},'source':hh['sources']['bridge'],'scope':'Estimated shore landing approach fitted to the finished deck; retained native centreline and endpoint levels'})
+s['roadProfiles'].append({'sourceKey':'way/1094677903','width':2.6,'source':hh['sources']['bridge'],
+ 'scope':'Estimated lakeside deck section for passing pedestrians, shared by both tile owners; retained native centreline and elevation'})
 knots=hh['bridgeProfile']['knots']
 def station(t):
  k=next((i for i in range(1,len(knots))if knots[i][0]>=t),len(knots)-1);lo,hi=knots[k-1],knots[k];u=(t-lo[0])/(hi[0]-lo[0]);return[a[0]+dx*t,a[1]+(b[1]-a[1])*t+lo[1]+(hi[1]-lo[1])*u,a[2]+dz*t]

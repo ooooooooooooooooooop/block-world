@@ -71,7 +71,7 @@ for recipe in recipes:
   recipe.setdefault('sourceEdges',[])
   for a,b in zip(ids,ids[1:]):
    if not any(j==b for j,_ in adj[a]):
-    cost=math.hypot(nodes[b][1]-nodes[a][1],nodes[b][3]-nodes[a][3]);adj[a].append((b,cost));adj[b].append((a,cost));recipe['sourceEdges'].append({'from':a,'to':b,'sourceKey':correction['sourceKey'],'basis':'Retained source-adjacent island access nodes; primary aerial and shared elevated road profile','source':recipe['source']})
+    cost=math.hypot(nodes[b][1]-nodes[a][1],nodes[b][3]-nodes[a][3]);adj[a].append((b,cost));adj[b].append((a,cost));recipe['sourceEdges'].append({'from':a,'to':b,'sourceKey':correction['sourceKey'],'basis':'Retained adjacent source nodes; runtime binds the estimated finished deck and checks full-body walking in both directions','elevationEstimated':True,'source':recipe['source']})
  seed_point=recipe.pop('seedPoint')
  seed=min((k for k in local if adj[k]),key=lambda k:math.hypot(local[k][1]-seed_point[0],local[k][3]-seed_point[1]));component={seed};pending=[seed]
  while pending:

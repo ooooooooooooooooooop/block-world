@@ -31,7 +31,7 @@ export function clipGroundWalkPath(points,bounds,heightAt){
    const t=[(min-a[axis])/delta,(max-a[axis])/delta].sort((a,b)=>a-b);low=Math.max(low,t[0]);high=Math.min(high,t[1]);
   }
   if(high-low<1e-9){part=null;continue;}
-  const at=t=>{const x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t,y=heightAt(x,z);if(!Number.isFinite(y))throw new RangeError('Ground path requires loaded finite support height');return{x,y,z,sourceSegment:i-1,sourceT:t};},from=at(low),to=at(high);
+  const at=t=>{const x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t,y=heightAt(x,z,a.y+(b.y-a.y)*t);if(!Number.isFinite(y))throw new RangeError('Ground path requires loaded finite support height');return{x,y,z,sourceSegment:i-1,sourceT:t};},from=at(low),to=at(high);
   if(!part||horizontal(part.at(-1),from)>1e-7){part=[from];parts.push(part);}part.push(to);if(high<1-1e-9)part=null;
  }
  return parts;
@@ -41,22 +41,26 @@ export function clipGroundWalkPath(points,bounds,heightAt){
  * chunk. Adjacent loaded chunks share one trace so seams retain step checks.
  * Clipped road endpoints bind to the same actual finished road as the overlay.
  */
-export function traceLoadedWalk(from,to,{trace,isLoaded,heightAt,chunkSize}={}){
+export function traceLoadedWalk(from,to,{trace,isLoaded,heightAt,chunkSize,supportRadius=0}={}){
  if(!(chunkSize>0)||!Number.isFinite(chunkSize))throw new RangeError('Invalid route chunk size');
  const cuts=new Set([0,1]),at=t=>({x:from.x+(to.x-from.x)*t,y:from.y+(to.y-from.y)*t,z:from.z+(to.z-from.z)*t});
+ const offsets=supportRadius?[-supportRadius,0,supportRadius]:[0];
+ const supported=p=>offsets.every(dx=>offsets.every(dz=>isLoaded({...p,x:p.x+dx,z:p.z+dz})));
  for(const axis of ['x','z']){
   const a=from[axis],b=to[axis];if(a===b)continue;
-  for(let cell=Math.floor(Math.min(a,b)/chunkSize)+1;cell<=Math.floor(Math.max(a,b)/chunkSize);cell++){const t=(cell*chunkSize-a)/(b-a);if(t>0&&t<1)cuts.add(t);}
+  for(const offset of offsets)for(let cell=Math.floor((Math.min(a,b)+offset)/chunkSize)+1;cell<=Math.floor((Math.max(a,b)+offset)/chunkSize);cell++){
+   const t=(cell*chunkSize-offset-a)/(b-a);if(t>0&&t<1)cuts.add(t);
+  }
  }
  const sorted=[...cuts].sort((a,b)=>a-b),ranges=[];
  for(let i=1;i<sorted.length;i++){
-  const fromT=sorted[i-1],toT=sorted[i],loaded=Boolean(isLoaded(at((fromT+toT)/2))),last=ranges.at(-1);
+  const fromT=sorted[i-1],toT=sorted[i],loaded=supported(at((fromT+toT)/2)),last=ranges.at(-1);
   if(last?.loaded===loaded)last.toT=toT;else ranges.push({fromT,toT,loaded});
  }
  const deferred=ranges.filter(r=>!r.loaded).map(({fromT,toT})=>({fromT,toT})),checked=[];
  for(const range of ranges.filter(r=>r.loaded)){
   const bind=(t,inside)=>{
-   const endpoint=at(t),loaded=isLoaded(endpoint),p=loaded?endpoint:at(inside);
+   const endpoint=at(t),loaded=supported(endpoint),p=loaded?endpoint:at(inside);
    // Chunk ownership is half-open. Its exact boundary may belong to the
    // absent neighbour; that point is pending, not a physical obstruction.
    if(!loaded&&!deferred.some(r=>t>=r.fromT&&t<=r.toT))deferred.push({fromT:t,toT:t});
@@ -88,9 +92,15 @@ export async function findWalkRoute(graph,start,target,{trace,isCurrent=()=>true
   let invalid=false;const deferred=[];
   for(const segment of route.segments){
    await checkpoint();const k=key(segment.edgeId,segment.fromT,segment.toT);let result;
-   if(cache.has(k)){result=cache.get(k);evidence.reused++;}else{result=await trace(segment.from,segment.to,segment);check();if(typeof result?.allowed!=='boolean')throw new TypeError('Invalid route physical result');cache.set(k,result);evidence.computed++;}
+   if(cache.has(k)){result=cache.get(k);evidence.reused++;}else{
+    result=await trace(segment.from,segment.to,segment);check();
+    if(typeof result?.allowed!=='boolean')throw new TypeError('Invalid route physical result');
+    cache.set(k,result);
+    if(result.reverseProof)cache.set(key(segment.edgeId,segment.toT,segment.fromT),result.reverseProof);
+    evidence.computed++;
+   }
    if(!result.allowed){excluded.add(k);invalid=true;evidence.rejected.push({...segment,reason:result.reason,at:result.last});}
-   if(result.deferred?.length)deferred.push({edgeId:segment.edgeId,sourceEdge:segment.sourceEdge,ranges:result.deferred});
+   if(result.deferred?.length)deferred.push({edgeId:segment.edgeId,sourceEdge:segment.sourceEdge,fromT:segment.fromT,toT:segment.toT,from:segment.from,to:segment.to,ranges:result.deferred});
   }
   check();if(!invalid){evidence.deferred=deferred;return{...route,physicalValidation:evidence};}
  }
@@ -152,7 +162,7 @@ export function executionWalkPath(path,connection){
  * Local contact edges exist only after a complete physical walk succeeds.
  * It does not invent a station beyond an exit's closed modeled end.
  */
-export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,standingAt,roadHeight,prepareConnections,nativeAreaEdges=new Map(),nativeAreaNodes=new Map(),joinRadius=24,roadRadius=150,isCurrent=()=>true,budgetMs=24}={}){
+export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,bridgeContactTrace=bodyTrace,standingAt,roadHeight,prepareConnections,nativeAreaEdges=new Map(),nativeAreaNodes=new Map(),sourceFootways=[],joinRadius=24,roadRadius=150,isCurrent=()=>true,budgetMs=24}={}){
  const now=()=>performance.now(),began=now(),timings={},nodes=[],edges=[],local=[],ports=new Map(),byContact=new Map(),accepted=[],rejected=[],parents=new Map();
  // Results belong to this immutable construction only. Direction and exact
  // XYZ stay in the key: stairs and stacked floors are not interchangeable.
@@ -289,7 +299,8 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
    if((attached.get(component)??0)>=2)continue;
    const endpoints=attachedEndpoints.get(component)??new Set(),contactKey=n.id+':'+p.edge.id+':'+p.t.toFixed(8);
    if(usedContacts.has(contactKey)||pass===0&&endpoints.has(n.id))continue;
-   const needsBody=n.recordIds.some(id=>bodyRecords.has(id)),traceContact=needsBody?checkedBodyTrace:checkedTrace;
+   const needsBody=n.recordIds.some(id=>bodyRecords.has(id));
+   const traceContact=n.level==='bridge-sidewalk'?bridgeContactTrace:needsBody?checkedBodyTrace:checkedTrace;
    const forward=await traceContact(n,point),back=forward.allowed?await traceContact(point,n):null;await yieldFrame();if(!forward.allowed||!back.allowed)continue;
    const key=p.edge.id+':'+p.t.toFixed(8);let port=ports.get(key);
    if(!port){port={...point,id:`road-contact:${key}`,edge:p.edge,t:p.t};ports.set(key,port);nodes.push([port.id,port.x,port.y,port.z,{network:'road'}]);}
@@ -306,6 +317,10 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
   const group=portGroups.get(e.id);if(!group){edges.push([e.fromId,e.toId,e.distance,!e.reverse,source]);continue;}
   const chain=[{id:e.fromId,t:0},...group.sort((a,b)=>a.t-b.t),{id:e.toId,t:1}];
   for(let i=1;i<chain.length;i++)edges.push([chain[i-1].id,chain[i].id,e.distance*(chain[i].t-chain[i-1].t),!e.reverse,source]);
+ }
+ for(const source of sourceFootways){
+  const a=liveRoadNodes.get(source.from),b=liveRoadNodes.get(source.to);
+  if(a&&b)edges.push([a.id,b.id,distance(a,b),false,{network:'road',sourceBinding:source,physicalValidation:'required-at-runtime'}]);
  }
  const graph=await buildGraphAsync({nodes,edges,snapRadius:roads.snapRadius},{checkpoint:yieldFrame});
  checkCurrent();recordSlice();timings.graphAssembly=now()-assemblyBegan;

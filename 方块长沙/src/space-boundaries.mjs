@@ -1,4 +1,5 @@
 import {surfaceRing} from './surface-openings.mjs';
+import {createPlanarIndex} from './planar-index.mjs';
 export const BOUNDARY_JOIN_EPSILON=1e-5;
 
 // Signed clearance from a filled plan region, including its holes. This is an
@@ -105,11 +106,33 @@ function distanceToConvex(poly,x,z){
 // A supported upright body needs the same slope allowance around its feet as
 // the cap under its centre. Apply it only to genuine standing caps, keeping
 // walls, guards and the actor's head clearance fully solid.
+const slopeContactIndexes=new WeakMap();
+function slopeContactsNear(contacts,x,z,reach){
+ let index=slopeContactIndexes.get(contacts);
+ if(!index){
+  index=createPlanarIndex(contacts,({a,b})=>({
+   minX:Math.min(a[0],b[0]),maxX:Math.max(a[0],b[0]),
+   minZ:Math.min(a[1],b[1]),maxZ:Math.max(a[1],b[1]),
+  }),{cellSize:4});
+  slopeContactIndexes.set(contacts,index);
+ }
+ return index.query(x-reach,z-reach,x+reach,z+reach);
+}
+
 function standingCapRise(boundary,radius,point){
  if(!boundary.walkableCap)return 0;
  const [a,b,c]=boundary.triangle,[ay,by,cy]=boundary.heightTriangle.top,ux=b[0]-a[0],uz=b[1]-a[1],vx=c[0]-a[0],vz=c[1]-a[1],det=ux*vz-uz*vx;
  let slope=Math.hypot(((by-ay)*vz-(cy-ay)*uz)/det,(ux*(cy-ay)-vx*(by-ay))/det);
- if(point)for(const c of boundary.footSlopeContacts??[]){const dx=c.b[0]-c.a[0],dz=c.b[1]-c.a[1],t=Math.max(0,Math.min(1,((point.x-c.a[0])*dx+(point.z-c.a[1])*dz)/(dx*dx+dz*dz||1)));if(Math.hypot(point.x-c.a[0]-dx*t,point.z-c.a[1]-dz*t)<=radius+(boundary.contactTolerance??1e-6))slope=Math.max(slope,c.slope);}
+ const contacts=boundary.footSlopeContacts,minSlope=boundary.footSlopeMin??-Infinity;
+ if(point&&contacts){
+  const reach=radius+(boundary.contactTolerance??1e-6);
+  const nearby=boundary.footSlopeMin==null?contacts:slopeContactsNear(contacts,point.x,point.z,reach);
+  for(const c of nearby){
+   if(c.slope<=minSlope)continue;
+   const dx=c.b[0]-c.a[0],dz=c.b[1]-c.a[1],t=Math.max(0,Math.min(1,((point.x-c.a[0])*dx+(point.z-c.a[1])*dz)/(dx*dx+dz*dz||1)));
+   if(Math.hypot(point.x-c.a[0]-dx*t,point.z-c.a[1]-dz*t)<=reach)slope=Math.max(slope,c.slope);
+  }
+ }
  return radius*slope+(boundary.contactTolerance??1e-6)*2+(boundary.footContactSkin??0);
 }
 export function triangleSolidHit(boundary,point,radius,height){
