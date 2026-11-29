@@ -353,7 +353,7 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
     skyMaterial.uniforms.uNight.value = p.nightWeight;
 
     setColor(scene.background, p.horizon);
-    setColor(scene.fog.color, p.horizon);
+    if (scene.fog) setColor(scene.fog.color, p.horizon);
 
   }
 
