@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {isDeepStrictEqual} from 'node:util';
 import {BoxGeometry,Mesh,MeshBasicMaterial} from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {createWorld,segmentHitsFurniture} from '../src/world.mjs';
@@ -54,6 +55,55 @@ function fixture(t){
     publicAreas:read('data/public-areas.json'),environmentObjects:read('data/environment-objects.json')};
   return {options,manifest,graph,pois,records,addWall:wall=>{wallFixture=wall;}};
 }
+
+test('corridor candidates preserve real Dufu and Wuyi slices and continuous NPC steps',async t=>{
+  const {options,manifest}=fixture(t);
+  const {destination}=CITY_ITINERARIES.flatMap(route=>route.stops)
+    .find(stop=>stop.observationId==='dufu-pavilion:observation');
+  const metric=(records,key)=>records.reduce((sum,record)=>sum+record[key],0);
+  for(const [site,start] of [['Dufu',destination.world],['Wuyi',manifest.start]]){
+    async function sample(reuseCorridorCandidates){
+      const world=await createWorld({...options,manifest:{...manifest,start},reuseCorridorCandidates});
+      try {
+        for(let i=0;i<160&&world.getState().loading;i++){
+          await new Promise(resolve=>setImmediate(resolve));
+          world.pumpStreaming();
+        }
+        assert.equal(world.getState().loading,false);
+        const corridorRecords=()=>world.getWalkCorridorEvidence().records;
+        const trajectory=[],distances=Array.from({length:64},(_,i)=>i*.413+.137);
+        const startMs=metric(corridorRecords(),'buildMs');
+        let updatePeak=0,corridorPeak=0,previousMs=startMs;
+        for(let frame=0;frame<120;frame++){
+          const began=performance.now();
+          world.update(1/60,{},false,frame);
+          updatePeak=Math.max(updatePeak,performance.now()-began);
+          const ms=metric(corridorRecords(),'buildMs');
+          corridorPeak=Math.max(corridorPeak,ms-previousMs);
+          previousMs=ms;
+          trajectory.push(world.getNpcStates());
+        }
+        const pathIds=[...new Set(corridorRecords().map(r=>r.id).filter(id=>site==='Dufu'?id.startsWith('dufu-pavilion:'):id.startsWith('wuyi-')))].slice(0,8);
+        assert.ok(pathIds.length,site+' authored routes');
+        const batchStart=performance.now();
+        for(const pathId of pathIds)world.getWalkCorridorEvidence({pathId,distances});
+        const records=corridorRecords();
+        const batchMs=performance.now()-batchStart,measureMs=metric(records,'buildMs')-previousMs;
+        assert.ok(records.some(r=>r.rows.some(row=>row.intervals.length>0)));
+        assert.ok(records.some(r=>r.refinements.length>0));
+        assert.ok(trajectory.some(frame=>frame.some(n=>n.locomotion==='walk'&&n.initialized)));
+        return {trajectory,rows:records.map(({buildMs,...record})=>record),batchMs,measureMs,updatePeak,corridorPeak};
+      } finally {world.dispose();}
+    }
+    const before=await sample(false),after=await sample(true);
+    assert.equal(after.rows.length,before.rows.length);
+    for(const [i,row] of after.rows.entries())assert.ok(isDeepStrictEqual(row,before.rows[i]),site+' corridor slices and sample counts '+row.id);
+    for(const [i,frame] of after.trajectory.entries())assert.ok(isDeepStrictEqual(frame,before.trajectory[i]),site+' NPC positions, support heights and occupancy at frame '+i);
+    const pair=key=>[before[key],after[key]].map(ms=>Number(ms.toFixed(2)));
+    t.diagnostic(JSON.stringify({site,batchMs:pair('batchMs'),measureMs:pair('measureMs'),
+      updatePeakMs:pair('updatePeak'),corridorPeakMs:pair('corridorPeak'),speedup:before.measureMs/after.measureMs}));
+  }
+});
 
 test('Orange Isle south tip loads all nine chunks and restores public walking support after eviction',async t=>{
   const {options,manifest}=fixture(t);

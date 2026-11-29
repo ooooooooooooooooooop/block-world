@@ -646,7 +646,7 @@ export function createArchBridgeLighting(archStructureMaterial) {
   };
 }
 
-export async function createWorld({ canvas, manifest, pois = [], buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, facadeLookOptions=null, visualDetails = {}, fogCullHistoryChunks = true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onPositionReset } = {}) {
+export async function createWorld({ canvas, manifest, pois = [], buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, facadeLookOptions=null, visualDetails = {}, reuseCorridorCandidates=true, fogCullHistoryChunks = true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onPositionReset } = {}) {
   if (!canvas) throw new TypeError('createWorld requires a canvas');
   if (!manifest || manifest.schemaVersion !== 1) throw new TypeError('Unsupported or missing world manifest schemaVersion');
   const heightEvidence=validateBuildingHeightEvidence(buildingHeightEvidence);
@@ -840,11 +840,11 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
 
   function findEntry(x, z) { return entries.get(keyAt(x, z)) ?? null; }
   const intersectsXZ=(box,x,z,r=0)=>x+r>=box.min.x&&x-r<=box.max.x&&z+r>=box.min.z&&z-r<=box.max.z;
-  function* supportOwners(x,z,r=0){
-    for(const entry of entries.values())if(intersectsXZ(entry.walkBounds,x,z,r))yield entry;
+  function* supportOwners(x,z,r=0,owners=entries.values()){
+    for(const entry of owners)if(entry.walkSurfaceIndex&&intersectsXZ(entry.walkBounds,x,z,r))yield entry;
   }
-  function authoredSurface(x,z,referenceHeight=null){return walkSurfaceAt(supportOwners(x,z),x,z,referenceHeight);}
-  function waterAt(entry,x,z,y){return hitsUnbridgedWater(entry,x,z,y,entries.values());}
+  function authoredSurface(x,z,referenceHeight=null,owners){return walkSurfaceAt(supportOwners(x,z,0,owners),x,z,referenceHeight);}
+  function waterAt(entry,x,z,y,owners=entries.values()){return hitsUnbridgedWater(entry,x,z,y,owners);}
   let representativeRevision=-1,representativeAnchors=[];
   function representativePlace(position){
     if(representativeRevision!==spatialRevision){
@@ -881,12 +881,12 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if((entry?.groundOpenings??wuyiKit.surfaceOpenings).at(x,z))return null;
     return roadOrTerrainHeight(entry,x,z,referenceHeight);
   }
-  function furnitureAt(x,z,y=null){
-    for(const entry of entries.values())if(hitsFurniture(entry,x,z,y,ACTOR_BODY))return true;
+  function furnitureAt(x,z,y=null,owners=entries.values()){
+    for(const entry of owners)if(hitsFurniture(entry,x,z,y,ACTOR_BODY))return true;
     return false;
   }
-  function buildingsAt(x,z,y){
-    for(const entry of entries.values())if(buildingAt(entry,x,z,y,ACTOR_BODY))return true;
+  function buildingsAt(x,z,y,owners=entries.values()){
+    for(const entry of owners)if(buildingAt(entry,x,z,y,ACTOR_BODY))return true;
     return false;
   }
   function furnitureAcross(from,to,referenceHeight,query=null){
@@ -897,9 +897,9 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const supportQueries=new WeakMap(),supportPlanes=new WeakMap();
   let selectedPatches=[];
   const supportPatches={walkSurfaceIndex:{footprintPatches:()=>selectedPatches}};
-  function bodyFootprintFits(entry,x,z,y,radius,maxStep,acceptSurface){
+  function bodyFootprintFits(entry,x,z,y,radius,maxStep,acceptSurface,owners){
     const outer=radius/Math.cos(Math.PI/12),patches=[];
-    for(const owner of supportOwners(x,z,outer))for(const patch of owner.walkSurfaceIndex.footprintPatches(x,z,outer,y,maxStep,acceptSurface)){
+    for(const owner of supportOwners(x,z,outer,owners))for(const patch of owner.walkSurfaceIndex.footprintPatches(x,z,outer,y,maxStep,acceptSurface)){
       let planes=supportPlanes.get(patch);
       if(!planes){
         const {a,b,c}=patch,sign=Math.sign((b[0]-a[0])*(c[2]-a[2])-(b[2]-a[2])*(c[0]-a[0]));
@@ -924,15 +924,16 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     try{return fits(x,z,y,radius,maxStep);}
     finally{selectedPatches=[];}
   }
-  function standingSupport(p,{query=null,footprint=null,maxVertical=.72,maxStep=.72,resolvedY=undefined,supportReferenceY=undefined,endpointClear=false}={}){
+  function standingSupport(p,{query=null,footprint=null,maxVertical=.72,maxStep=.72,resolvedY=undefined,supportReferenceY=undefined,endpointClear=false,owners}={}){
     const {x,z}=p,entry=findEntry(x,z);if(!entry)return null;
-    const reference=p.bind==='outdoor-ground'?walkingSurface(entry,x,z,p.y)??sampleTerrain(entry,x,z):p.y,radius=ACTOR_BODY.radius+ACTOR_BODY.gap/2;
-    let y=resolvedY??(query?query.surfaceAt(x,z,reference):walkingSurface(entry,x,z,reference));
-    if(resolvedY===undefined&&y!=null&&Number.isFinite(p.y)&&p.y>y+.05&&p.y-y<=.72){const contact=stepContact({x,y,z},{x,z},y);if(contact&&Math.abs(contact.y-p.y)<.05){supportReferenceY=contact.supportReferenceY;y=contact.y;}}
-    if(y==null||p.bind!=='outdoor-ground'&&Math.abs(y-p.y)>maxVertical||!endpointClear&&collisionReason(x,z,false,reference,p,{loadMissing:false,resolvedY:y,query}))return null;
+    const surfaceAt=reference=>walkingSurface(entry,x,z,reference,authoredSurface(x,z,reference,owners));
+    const reference=p.bind==='outdoor-ground'?surfaceAt(p.y)??sampleTerrain(entry,x,z):p.y,radius=ACTOR_BODY.radius+ACTOR_BODY.gap/2;
+    let y=resolvedY??(query?query.surfaceAt(x,z,reference):surfaceAt(reference));
+    if(resolvedY===undefined&&y!=null&&Number.isFinite(p.y)&&p.y>y+.05&&p.y-y<=.72){const contact=stepContact({x,y,z},{x,z},y,null,owners);if(contact&&Math.abs(contact.y-p.y)<.05){supportReferenceY=contact.supportReferenceY;y=contact.y;}}
+    if(y==null||p.bind!=='outdoor-ground'&&Math.abs(y-p.y)>maxVertical||!endpointClear&&collisionReason(x,z,false,reference,p,{loadMissing:false,resolvedY:y,query,owners}))return null;
     if(supportReferenceY!=null&&Math.abs(y-supportReferenceY)>maxStep)return null;
-    if(!(footprint?footprint.fits(x,z,y,radius,{maxStep}):bodyFootprintFits(entry,x,z,supportReferenceY??y,radius,maxStep)))return null;
-    for(const entry of entries.values())for(const b of entry.furnitureIndex?.query(x-radius,z-radius,x+radius,z+radius)??[]){
+    if(!(footprint?footprint.fits(x,z,y,radius,{maxStep}):bodyFootprintFits(entry,x,z,supportReferenceY??y,radius,maxStep,undefined,owners)))return null;
+    for(const entry of owners??entries.values())for(const b of entry.furnitureIndex?.query(x-radius,z-radius,x+radius,z+radius)??[]){
       // Treads supply the support union and retain the existing step test.
       // Expanding their solid bases as walls would incorrectly close stairs.
       if(b.kind==='walking-solid')continue;if(b.heightTriangle){if(triangleSolidHit(b,{x,y,z},radius,ACTOR_BODY.height))return null;continue;}const span=boundarySpanAt(b,x,z);
@@ -940,9 +941,11 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     }
     return{y};
   }
-  function corridorFits(p){return Boolean(standingSupport(p));}
   function connectionStanding(record,p,options={}){
-    return publicApproachSupport(record,p,{standingAt:q=>standingSupport(q,options),floorFits:(q,radius,level)=>sourceFootprintFor(record,level)?.fits(q.x,q.z,q.y,radius,{maxStep:.2})===true});
+    return publicApproachSupport(record,p,{standingAt:q=>standingSupport(q,options),floorFits:(q,radius,level)=>{
+      const patchSource=options.owners?options.owners.find(e=>e.key===record.owner)?.walkSurfaceIndex??null:undefined;
+      return sourceFootprintFor(record,level)?.fits(q.x,q.z,q.y,radius,{maxStep:.2,patchSource})===true;
+    }});
   }
   function standingSupportAt(p,{connectionId=null,owner=null}={}){
     if(!connectionId)return standingSupport(p,{maxVertical:.2});
@@ -953,10 +956,36 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if(!road.authored)return null;
     if(corridorRevision!==spatialRevision){corridors.clear();corridorRevision=spatialRevision;}
     if(!corridors.has(road)){
-      const corridor=createWalkCorridor(road,{fits:p=>road.supportDomain?Boolean(connectionStanding(road,p)):corridorFits(p),hasModel:p=>Boolean(road.supportDomain||authoredSurface(p.x,p.z,p.y))});
+      const fits=(p,options)=>Boolean(road.supportDomain?connectionStanding(road,p,options):standingSupport(p,options));
+      const corridor=createWalkCorridor(road,{fits,prepareFits:reuseCorridorCandidates?(p,limit)=>{
+        const options={owners:corridorCandidateOwners(p,limit)};
+        return point=>fits(point,options);
+      }:undefined,hasModel:p=>Boolean(road.supportDomain||authoredSurface(p.x,p.z,p.y))});
       road.frames=corridor.frames;corridors.set(road,corridor);
     }
     return corridors.get(road);
+  }
+  function corridorCandidateOwners(p,limit){
+    // This scope includes every coarse and binary-search probe, including
+    // the outer vertices of the standing footprint and same-point step checks.
+    const pad=(ACTOR_BODY.radius+ACTOR_BODY.gap/2)/Math.cos(Math.PI/12)+1e-7;
+    const dx=Math.abs(p.nx*limit),dz=Math.abs(p.nz*limit);
+    const box=[p.x-dx-pad,p.z-dz-pad,p.x+dx+pad,p.z+dz+pad];
+    const owners=[];
+    for(const entry of entries.values()){
+      const walkSurfaceIndex=entry.walkSurfaceIndex.within(...box);
+      const buildingIndex=entry.buildingIndex?.within(...box);
+      const scopedFurniture=entry.furnitureIndex?.within(...box);
+      const furnitureIndex=scopedFurniture??(entry.furnitureIndex&&!entry.furnitureIndex.isCurrent(entry.furniture)?{
+        query:()=>[],isCurrent:()=>false
+      }:null);
+      const buildings=entry.buildingIndex?.isCurrent(entry.buildings)&&!buildingIndex?[]:entry.buildings;
+      const furniture=entry.furnitureIndex?.isCurrent(entry.furniture)&&!furnitureIndex?[]:entry.furniture;
+      if(walkSurfaceIndex||buildings?.length||furniture?.length||furnitureIndex)owners.push({
+        key:entry.key,walkBounds:entry.walkBounds,walkSurfaceIndex,buildingIndex,buildings,furnitureIndex,furniture
+      });
+    }
+    return owners;
   }
   function connectionPath(entry,id){return entry?.pedestrianPaths?.find(p=>p.authored&&p.id===id)??entry?.navigationPaths?.find(p=>p.authored&&p.id===id);}
   function pedestrianExecution(entry,path){
@@ -1803,13 +1832,13 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     }else if(trace.reason||zone?.reason||mobility.stopReason!=='no-dismount')bikeNotice(trace.reason??zone?.reason??null);
   }
 
-  function staticOccupancy(entry,x,z,groundY){
-    if(furnitureAt(x,z,groundY))return {code:'street-furniture',message:'前方有实体障碍，请从旁边的步道绕行。'};
-    if(buildingsAt(x,z,groundY))return {code:'building-collision',message:'前方建筑不可穿行。'};
-    if(waterAt(entry,x,z,groundY))return {code:'water-collision',message:'前方是水域，请沿真实桥梁或道路通行。'};
+  function staticOccupancy(entry,x,z,groundY,owners){
+    if(furnitureAt(x,z,groundY,owners))return {code:'street-furniture',message:'前方有实体障碍，请从旁边的步道绕行。'};
+    if(buildingsAt(x,z,groundY,owners))return {code:'building-collision',message:'前方建筑不可穿行。'};
+    if(waterAt(entry,x,z,groundY,owners))return {code:'water-collision',message:'前方是水域，请沿真实桥梁或道路通行。'};
     return null;
   }
-  function collisionReason(x, z, jumpAllowed, referenceHeight = player.groundY,from=player,{loadMissing=true,resolvedY=undefined,query=null}={}) {
+  function collisionReason(x, z, jumpAllowed, referenceHeight = player.groundY,from=player,{loadMissing=true,resolvedY=undefined,query=null,owners}={}) {
     if (!withinBounds(x, z, bounds)) return { code: 'outside-bounds', message: '已到当前城市数据边界，前方地图尚未开放。' };
     const entry = findEntry(x, z);
     if (!entry) {
@@ -1820,14 +1849,14 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if (groundY == null) return { code: 'missing-terrain', key: entry.key, message: '前方地形采样不可用，已停止移动。' };
     const delta = groundY - referenceHeight;
     if(delta<-.72&&(entry.groundOpenings??wuyiKit.surfaceOpenings).at(x,z))return {code:'unsafe-ledge',message:'请沿台阶逐级下行。'};
-    if(delta<-.72&&authoredSurface(from.x,from.z,referenceHeight))return {code:'unsafe-ledge',message:'请沿楼梯或扶梯下行。'};
+    if(delta<-.72&&authoredSurface(from.x,from.z,referenceHeight,owners))return {code:'unsafe-ledge',message:'请沿楼梯或扶梯下行。'};
     if (delta > (jumpAllowed ? 1.2 : 0.72)) return { code: 'steep-step', message: '前方落差过大，已停止移动。', fromY:referenceHeight, nextY:groundY, roadId:nearestRoadSurface(entry,x,z,referenceHeight)?.id };
-    return query?query.occupancyAt(x,z,groundY):staticOccupancy(entry,x,z,groundY);
+    return query?query.occupancyAt(x,z,groundY):staticOccupancy(entry,x,z,groundY,owners);
   }
 
-  function stepContact(from,to,baseY=from.y,checks=null){
-     const dry=landing=>!waterAt(findEntry(to.x,to.z),to.x,to.z,landing.y);
-     return walkStepContact(entries.values(),from,to,{radius:ACTOR_BODY.radius+ACTOR_BODY.gap/2,baseY,onCandidate:checks?row=>checks.push(row):null,clearSweep:(landing,allowedCaps)=>clearStepSweep(entries.values(),from,landing,allowedCaps,ACTOR_BODY,baseY)&&dry(landing),clearDescent:landing=>clearStepDescent(entries.values(),from,landing)&&dry(landing)});
+  function stepContact(from,to,baseY=from.y,checks=null,owners){
+     const dry=landing=>!waterAt(findEntry(to.x,to.z),to.x,to.z,landing.y,owners);
+     return walkStepContact(owners??entries.values(),from,to,{radius:ACTOR_BODY.radius+ACTOR_BODY.gap/2,baseY,onCandidate:checks?row=>checks.push(row):null,clearSweep:(landing,allowedCaps)=>clearStepSweep(owners??entries.values(),from,landing,allowedCaps,ACTOR_BODY,baseY)&&dry(landing),clearDescent:landing=>clearStepDescent(owners??entries.values(),from,landing)&&dry(landing)});
   }
   function walkStep(from,to,{jump=false,loadMissing=false,query=null}={}){
     const support=query?null:authoredSurface(to.x,to.z,from.y);

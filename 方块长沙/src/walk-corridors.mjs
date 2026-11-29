@@ -6,7 +6,7 @@ const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 // A route supplies intent and source width. Its centre-space corridor is a
 // separate, revision-owned query against the finished model, not a new width
 // claim about the real site. Ordinary roads retain their rendered band contract.
-export function createWalkCorridor(path,{fits,hasModel=()=>true,spacing=.5,precision=.01}={}){
+export function createWalkCorridor(path,{fits,prepareFits,hasModel=()=>true,spacing=.5,precision=.01}={}){
  if(typeof fits!=='function'||path.points?.length<2||!(spacing>0)||!(precision>0))throw new TypeError('Invalid walking corridor');
  const frames=path.frames?.length===path.points.length?path.frames:ribbonFrames(path.points),stations=[0];
  for(let i=1;i<path.points.length;i++)stations.push(stations.at(-1)+Math.hypot(path.points[i].x-path.points[i-1].x,path.points[i].z-path.points[i-1].z));
@@ -18,7 +18,8 @@ export function createWalkCorridor(path,{fits,hasModel=()=>true,spacing=.5,preci
   const began=performance.now(),p=station(distance);let intervals=[];
   if(!hasModel(p))intervals=declared.usable?[[declared.minLane,declared.maxLane]]:[];
   else{
-   const valid=offset=>{queries++;return fits({...p,x:p.x+p.nx*offset,z:p.z+p.nz*offset});},step=.25;
+   const fit=prepareFits?.(p,limit)??fits;
+   const valid=offset=>{queries++;return fit({...p,x:p.x+p.nx*offset,z:p.z+p.nz*offset});},step=.25;
    const samples=Array.from({length:Math.ceil(limit*2/step)+1},(_,i)=>Math.min(limit,-limit+i*step)),states=samples.map(valid);
    const edge=(a,b,inside)=>{while(b-a>precision){const m=(a+b)/2;if(valid(m)===inside)a=m;else b=m;}return inside?a:b;};
    let start=null;

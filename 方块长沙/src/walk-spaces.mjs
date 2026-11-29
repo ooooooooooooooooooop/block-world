@@ -87,9 +87,11 @@ export function createWalkSurfaceIndex(root){
  const fineGround=groundTriangles.filter(t=>Math.max(t.maxX-t.minX,t.maxZ-t.minZ)<=8),coarseGround=groundTriangles.filter(t=>Math.max(t.maxX-t.minX,t.maxZ-t.minZ)>8);
  const supportBounds=t=>{const e=t.contactTolerance??CONTACT_EPSILON;return{minX:t.minX-e,maxX:t.maxX+e,minZ:t.minZ-e,maxZ:t.maxZ+e};};
  let index=createPlanarIndex(triangles,supportBounds,{cellSize:8}),groundIndex=createPlanarIndex(coarseGround,supportBounds,{cellSize:64}),fineGroundIndex=createPlanarIndex(fineGround,supportBounds,{cellSize:4}),disposed=false;
+ const queries=indices=>{
  const footprintPatches=(x,z,radius,referenceHeight,maxStep=.72,acceptSurface=()=>true)=>{
   if(disposed)return[];
-  return [...index.query(x-radius,z-radius,x+radius,z+radius),...groundIndex.query(x-radius,z-radius,x+radius,z+radius),...fineGroundIndex.query(x-radius,z-radius,x+radius,z+radius)].filter(t=>{
+  const minX=x-radius,minZ=z-radius,maxX=x+radius,maxZ=z+radius;
+  return [...(indices.surface?.query(minX,minZ,maxX,maxZ)??[]),...(indices.ground?.query(minX,minZ,maxX,maxZ)??[]),...(indices.fine?.query(minX,minZ,maxX,maxZ)??[])].filter(t=>{
    if(!acceptSurface(t.metadata))return false;
    if(maxStep===Infinity&&Number.isFinite(referenceHeight))return true;
    const {a,b,c}=t,bx=b[0]-a[0],bz=b[2]-a[2],cx=c[0]-a[0],cz=c[2]-a[2],den=bx*cz-bz*cx;
@@ -101,7 +103,7 @@ export function createWalkSurfaceIndex(root){
   candidates(x,z){
    if(disposed||!triangles.length||![x,z].every(Number.isFinite))return[];
    const found=[];
-   for(const t of index.query(x,z)){
+   for(const t of indices.surface?.query(x,z)??[]){
     const tolerance=t.contactTolerance??CONTACT_EPSILON;
     if(x<t.minX-tolerance||x>t.maxX+tolerance||z<t.minZ-tolerance||z>t.maxZ+tolerance)continue;
     const {a,b,c}=t,dx=x-a[0],dz=z-a[2],bx=b[0]-a[0],bz=b[2]-a[2],cx=c[0]-a[0],cz=c[2]-a[2],den=bx*cz-bz*cx;
@@ -114,9 +116,18 @@ export function createWalkSurfaceIndex(root){
    }
    return found;
   },
-  obstacles,
-  stepCaps(x,z,radius){return disposed?[]:index.query(x-radius,z-radius,x+radius,z+radius).filter(t=>t.metadata.stepCap);},
+  stepCaps(x,z,radius){return disposed?[]:indices.surface?.query(x-radius,z-radius,x+radius,z+radius).filter(t=>t.metadata.stepCap)??[];},
   footprintPatches,
+ };
+ };
+ const indices={surface:index,ground:groundIndex,fine:fineGroundIndex},allQueries=queries(indices);
+ return {
+  ...allQueries,obstacles,
+  within(...bounds){
+   if(disposed)return null;
+   const surface=index.within(...bounds),ground=groundIndex.within(...bounds),fine=fineGroundIndex.within(...bounds);
+   return surface||ground||fine?queries({surface,ground,fine}):null;
+  },
   // This compiler owns only immutable support triangles. Environment collision
   // and standing selection remain fresh callers; disposal invalidates queries.
   compileFootprint({originX=0,originZ=0,acceptSurface=()=>true}={}){
@@ -124,15 +135,15 @@ export function createWalkSurfaceIndex(root){
    const began=performance.now(),selected=[...triangles,...groundTriangles].filter(t=>acceptSurface(t.metadata)),ids=new Map(selected.map((t,i)=>[t,String(i)]));
    const coverage=createSurfaceOpenings(selected.map((t,i)=>({id:String(i),layers:['support'],polygon:supportContactRing(t,originX,originZ)}))).compileCoverage({layer:'support'});
    const compileMs=performance.now()-began;let queries=0;
-   return{fits(x,z,referenceHeight,radius,{maxStep=.72}={}){
+   return{fits(x,z,referenceHeight,radius,{maxStep=.72,patchSource=allQueries}={}){
     validateFootprint(x,z,referenceHeight,radius,maxStep);queries++;if(disposed)return false;
-    const r=radius/Math.cos(Math.PI/12),patches=footprintPatches(x,z,r,referenceHeight,maxStep,acceptSurface).filter(t=>ids.has(t));
+    const r=radius/Math.cos(Math.PI/12),patches=patchSource?.footprintPatches(x,z,r,referenceHeight,maxStep,acceptSurface).filter(t=>ids.has(t))??[];
     if(!patches.length)return false;
     return coverage.uncoveredArea(footprintPositions(x-originX,z-originZ,r),{ids:patches.map(t=>ids.get(t))})<1e-7;
    },evidence:()=>({...coverage.evidence(),triangles:selected.length,compileMs,queries,disposed,originX,originZ})};
   },
   evidence:()=>({triangles:triangles.length,surfaces:new Set(triangles.map(t=>t.metadata.id)).size,groundTriangles:groundTriangles.length,fineGroundTriangles:fineGround.length,solids:obstacles.length,cells:index?.evidence().cells??0,groundCells:groundIndex?.evidence().cells??0,fineGroundCells:fineGroundIndex?.evidence().cells??0,disposed}),
-  dispose(){triangles.length=0;groundTriangles.length=0;fineGround.length=0;coarseGround.length=0;obstacles.length=0;index=null;groundIndex=null;fineGroundIndex=null;disposed=true;}
+  dispose(){triangles.length=0;groundTriangles.length=0;fineGround.length=0;coarseGround.length=0;obstacles.length=0;index=indices.surface=null;groundIndex=indices.ground=null;fineGroundIndex=indices.fine=null;disposed=true;}
  };
 }
 

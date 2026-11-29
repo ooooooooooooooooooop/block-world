@@ -6,6 +6,7 @@ import {walkSurface,walkSolid,createWalkSurfaceIndex,walkFootprintFits} from '..
 import {createWalkCorridor} from '../src/walk-corridors.mjs';
 import {footprintClearance,boundarySegment} from '../src/space-boundaries.mjs';
 import {roadStation,roadPedestrianLayout} from '../src/road-sections.mjs';
+import {createPlanarIndex} from '../src/planar-index.mjs';
 const near=(a,b,e=.011)=>assert.ok(Math.abs(a-b)<=e,`${a} != ${b}`);
 function floor(polygon,y=0,holes=[]){
  const shape=new T.Shape(polygon.map(([x,z])=>new T.Vector2(x,-z)));
@@ -77,6 +78,44 @@ test('changing interval topology and disjoint narrow slices are measured at the 
  const c=createWalkCorridor(path([[0,0],[5,0]]),{fits:p=>Math.abs(p.z-(p.x-2))<.09});
  const at=c.at(2.25);assert.ok(at.minLane>.15&&at.maxLane<.35);assert.equal(c.allows(2.25,.25),true);
  assert.ok(c.evidence().refinements.length>0);
+});
+test('prepared slices preserve every coarse and binary probe in both route directions',()=>{
+ for(const points of [[[0,0],[5,0]],[[5,0],[0,0]]]){
+  const source=path(points),plain=[],scoped=[],boxes=[];
+  const fit=p=>Math.abs(p.z-(p.x-2))<.09;
+  const before=createWalkCorridor(source,{fits:p=>{plain.push(p);return fit(p);}});
+  let endpointAllowed=true;
+  const after=createWalkCorridor(source,{fits:p=>endpointAllowed&&fit(p),prepareFits:(p,limit)=>{
+   boxes.push(p);
+   return q=>{
+    assert.ok(Math.abs(q.x-p.x)<=Math.abs(p.nx*limit)+1e-12);
+    assert.ok(Math.abs(q.z-p.z)<=Math.abs(p.nz*limit)+1e-12);
+    scoped.push(q);
+    return fit(q);
+   };
+  }});
+  for(const distance of [2,2.25,2.5,2.75,3])assert.deepEqual(after.at(distance),before.at(distance));
+  assert.ok(after.evidence().refinements.length>0);
+  assert.deepEqual(scoped,plain);
+  assert.equal(boxes.length,after.evidence().rows.length+after.evidence().refinements.length);
+  const p=after.at(2.25),lane=(p.minLane+p.maxLane)/2;
+  assert.equal(after.allows(2.25,lane),true);
+  endpointAllowed=false;
+  assert.equal(after.allows(2.25,lane),false);
+ }
+});
+test('prepared planar candidates keep exact cell-edge membership and traversal order',()=>{
+ const items=[
+  {minX:1,minZ:0,maxX:3,maxZ:2},
+  {minX:-1,minZ:-1,maxX:2,maxZ:2},
+  {minX:-2,minZ:-1,maxX:-.5,maxZ:0},
+  {minX:0,minZ:0,maxX:1,maxZ:1}
+ ];
+ const index=createPlanarIndex(items,item=>item,{cellSize:1}),scoped=index.within(-2,-2,4,4);
+ const probes=[-1,-.5,-1e-8,0,1-1e-8,1,1+1e-8,2,3];
+ for(const x of probes)for(const z of probes)for(const r of [0,.31,.73]){
+  assert.deepEqual(scoped.query(x-r,z-r,x+r,z+r),index.query(x-r,z-r,x+r,z+r));
+ }
 });
 test('occupancy-only boxes use their actual transformed body without inventing a standing top',()=>{
  const g=new T.Group();g.position.set(1024,3,-2048);g.rotation.y=.63;const mesh=walkSolid(new T.Mesh(new T.BoxGeometry(.25,3.2,.25)),{id:'under-deck-post',kind:'gallery-support'});mesh.position.y=1.6;g.add(mesh);
