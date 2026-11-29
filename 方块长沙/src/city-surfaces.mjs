@@ -20,15 +20,25 @@ export function landSurfaceProfile(area){
 // Clip each polygon triangle to the same source terrain triangles as collision
 // sampling. Merely moving polygon corners to the DEM leaves hills protruding
 // through large triangles and makes actors appear to float above visible land.
-function clip(subject,triangle){
+function clip(subject,triangle,scratch){
   let result=subject;
   for(let i=0;i<3&&result.length;i++){
-    const a=triangle[i],b=triangle[(i+1)%3],side=p=>(b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]);
-    const input=result;result=[];
+    const a=triangle[i],b=triangle[(i+1)%3],dx=b[0]-a[0],dz=b[1]-a[1];
+    const input=result,{polygon,crossings}=scratch[i];
+    result=polygon;result.length=0;
+    let used=0;
+    let sp=dx*(input[0][1]-a[1])-dz*(input[0][0]-a[0]);
     for(let j=0;j<input.length;j++){
-      const p=input[j],q=input[(j+1)%input.length],sp=side(p),sq=side(q),pin=sp>=-1e-7,qin=sq>=-1e-7;
+      const p=input[j],q=input[(j+1)%input.length];
+      const sq=dx*(q[1]-a[1])-dz*(q[0]-a[0]),pin=sp>=-1e-7,qin=sq>=-1e-7;
       if(pin)result.push(p);
-      if(pin!==qin){const t=sp/(sp-sq);result.push([p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t]);}
+      if(pin!==qin){
+        const t=sp/(sp-sq),v=crossings[used]??(crossings[used]=[0,0]);
+        used++;
+        v[0]=p[0]+(q[0]-p[0])*t;v[1]=p[1]+(q[1]-p[1])*t;
+        result.push(v);
+      }
+      sp=sq;
     }
   }
   return result;
@@ -37,24 +47,38 @@ export function conformGroundGeometry(geometry,entry,sampleGround,offset=.055){
   const p=geometry.attributes.position,index=geometry.index,step=entry.terrain.size/(entry.terrain.resolution-1),last=entry.terrain.resolution-2;
   const positions=[],indices=[],count=index?.count??p.count,clamp=i=>Math.max(0,Math.min(last,Math.floor(i/step)));
   const screenCells=entry.terrainCellBounds!==false;
+  const scratch=Array.from({length:3},()=>({polygon:[],crossings:[]}));
   for(let i=0;i<count;i+=3){
-    const triangle=[0,1,2].map(n=>{const k=index?index.getX(i+n):i+n;return[p.getX(k),p.getZ(k)];});
-    const xs=triangle.map(v=>v[0]),zs=triangle.map(v=>v[1]);
-    const minX=Math.min(...xs),maxX=Math.max(...xs),minZ=Math.min(...zs),maxZ=Math.max(...zs);
-    for(let z=clamp(minZ);z<=clamp(maxZ);z++)for(let x=clamp(minX);x<=clamp(maxX);x++){
+    const aIndex=index?index.getX(i):i,bIndex=index?index.getX(i+1):i+1,cIndex=index?index.getX(i+2):i+2;
+    const ax=p.getX(aIndex),az=p.getZ(aIndex),bx=p.getX(bIndex),bz=p.getZ(bIndex),cx=p.getX(cIndex),cz=p.getZ(cIndex);
+    const triangle=[[ax,az],[bx,bz],[cx,cz]];
+    const minX=Math.min(ax,bx,cx),maxX=Math.max(ax,bx,cx),minZ=Math.min(az,bz,cz),maxZ=Math.max(az,bz,cz);
+    const endX=clamp(maxX),endZ=clamp(maxZ);
+    for(let z=clamp(minZ);z<=endZ;z++)for(let x=clamp(minX);x<=endX;x++){
       const grading=entry.siteGrading,refine=grading?.touches(x*step+entry.originX,z*step+entry.originZ,(x+1)*step+entry.originX,(z+1)*step+entry.originZ),fine=refine?grading.step:step,n=Math.round(step/fine);
       // Axis-aligned clip edges use a cross-product epsilon. Convert it
       // to a distance and leave room for roundoff in the cell coordinates.
       const pad=screenCells?1e-7/fine+Number.EPSILON*32*Math.max(1,step,Math.abs(minX),Math.abs(maxX),Math.abs(minZ),Math.abs(maxZ),Math.abs(x*step),Math.abs(z*step)):0;
       if(screenCells&&(x*step>maxX+pad||x*step+n*fine<minX-pad||z*step>maxZ+pad||z*step+n*fine<minZ-pad))continue;
-      for(let j=0;j<n;j++)for(let k=0;k<n;k++){
+      // Widen the integer window by one cell for inclusive boundaries and
+      // roundoff. The original floating-point test still decides every cell.
+      const window=screenCells&&entry.terrainSubcellWindow!==false&&fine>0;
+      const firstX=window?Math.max(0,Math.floor((minX-pad-x*step)/fine)-1):0;
+      const firstZ=window?Math.max(0,Math.floor((minZ-pad-z*step)/fine)-1):0;
+      const lastX=window?Math.min(n-1,Math.floor((maxX+pad-x*step)/fine)+1):n-1;
+      const lastZ=window?Math.min(n-1,Math.floor((maxZ+pad-z*step)/fine)+1):n-1;
+      for(let j=firstZ;j<=lastZ;j++)for(let k=firstX;k<=lastX;k++){
       const sx=x*step+k*fine,sz=z*step+j*fine;
       if(screenCells&&(sx>maxX+pad||sx+fine<minX-pad||sz>maxZ+pad||sz+fine<minZ-pad))continue;
       const a=[sx,sz],b=[sx+fine,sz],c=[sx,sz+fine],d=[sx+fine,sz+fine];
       for(const cell of [[a,b,c],[b,d,c]]){
-        const cut=clip(triangle,cell);if(cut.length<3)continue;
+        const cut=clip(triangle,cell,scratch);if(cut.length<3)continue;
         // Normalize X/Z winding; a positive X/Z triangle points down in 3D.
-        const area=cut.reduce((sum,v,n)=>{const q=cut[(n+1)%cut.length];return sum+v[0]*q[1]-q[0]*v[1];},0);
+        let area=0;
+        for(let n=0;n<cut.length;n++){
+          const v=cut[n],q=cut[n+1===cut.length?0:n+1];
+          area=area+v[0]*q[1]-q[0]*v[1];
+        }
         if(Math.abs(area)<1e-7)continue;if(area<0)cut.reverse();
         const start=positions.length/3;
         for(const [px,pz] of cut)positions.push(px,sampleGround(entry,px+entry.originX,pz+entry.originZ)+offset,pz);

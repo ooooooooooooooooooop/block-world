@@ -20,13 +20,45 @@ export function createSiteGrading(fields,entry,rawHeightAt){
  });
  const coarse=entry.terrain.size/(entry.terrain.resolution-1),step=coarse/Math.ceil(coarse),cache=new Map(),inside=(b,x,z)=>x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ;
  const weight=(f,x,z)=>{const d=Math.min(...f.regions.map(r=>regionClearance(r,x,z)));if(d>=f.blend)return 0;if(d<=0)return 1;const t=1-d/f.blend;return t*t*(3-2*t);};
- const vertex=(x,z)=>{const key=x+':'+z;if(cache.has(key))return cache.get(key);let y=rawHeightAt(x,z);const chosen=new Map();for(const f of normalized)if(f.partitionGroup&&inside(f.bounds,x,z)){const d=Math.min(...f.regions.map(r=>regionClearance(r,x,z))),old=chosen.get(f.partitionGroup);if(!old||d<old.d)chosen.set(f.partitionGroup,{f,d});}for(const f of normalized){if(!inside(f.bounds,x,z)||f.partitionGroup&&chosen.get(f.partitionGroup)?.f!==f||(f.exclusions??[]).some(r=>regionContains(r,x,z)))continue;const inHole=f.regions.some(r=>r.holes.some(polygon=>regionContains({polygon},x,z)));if(inHole&&!f.regions.some(r=>regionContains(r,x,z)))continue;const w=weight(f,x,z),target=gradingTargetHeight(f,x,z);y+=(target-y)*w;}cache.set(key,y);return y;};
+ let sampledVertices=0;
+ const vertex=(x,z)=>{
+  let row=cache.get(z);
+  if(!row)cache.set(z,row=new Map());
+  if(row.has(x))return row.get(x);
+  let y=rawHeightAt(x,z);
+  let chosen;
+  for(const f of normalized)if(f.partitionGroup&&inside(f.bounds,x,z)){
+   chosen??=new Map();
+   const d=Math.min(...f.regions.map(r=>regionClearance(r,x,z))),old=chosen.get(f.partitionGroup);
+   if(!old||d<old.d)chosen.set(f.partitionGroup,{f,d});
+  }
+  for(const f of normalized){
+   if(!inside(f.bounds,x,z)||f.partitionGroup&&chosen?.get(f.partitionGroup)?.f!==f||f.exclusions?.some(r=>regionContains(r,x,z)))continue;
+   const inHole=f.regions.some(r=>r.holes.some(polygon=>regionContains({polygon},x,z)));
+   if(inHole&&!f.regions.some(r=>regionContains(r,x,z)))continue;
+   const w=weight(f,x,z),target=gradingTargetHeight(f,x,z);
+   y+=(target-y)*w;
+  }
+  if(!row.has(x))sampledVertices++;
+  row.set(x,y);
+  return y;
+ };
  const active=(x,z)=>normalized.some(f=>inside(f.bounds,x,z));
- const sample=(x,z)=>{if(!active(x,z))return rawHeightAt(x,z);const gx=(x-originX)/step,gz=(z-originZ)/step,ix=Math.floor(gx),iz=Math.floor(gz),tx=gx-ix,tz=gz-iz,x0=originX+ix*step,z0=originZ+iz*step,a=vertex(x0,z0),b=vertex(x0+step,z0),c=vertex(x0,z0+step),d=vertex(x0+step,z0+step);return tx+tz<=1?a+(b-a)*tx+(c-a)*tz:d+(c-d)*(1-tx)+(b-d)*(1-tz);};
+ let cellX,cellZ,a,b,c,d;
+ const sample=(x,z)=>{
+  if(!active(x,z))return rawHeightAt(x,z);
+  const gx=(x-originX)/step,gz=(z-originZ)/step,ix=Math.floor(gx),iz=Math.floor(gz),tx=gx-ix,tz=gz-iz;
+  if(ix!==cellX||iz!==cellZ){
+   const x0=originX+ix*step,z0=originZ+iz*step;
+   const nextA=vertex(x0,z0),nextB=vertex(x0+step,z0),nextC=vertex(x0,z0+step),nextD=vertex(x0+step,z0+step);
+   cellX=ix;cellZ=iz;a=nextA;b=nextB;c=nextC;d=nextD;
+  }
+  return tx+tz<=1?a+(b-a)*tx+(c-a)*tz:d+(c-d)*(1-tx)+(b-d)*(1-tz);
+ };
  return{fields:normalized,step,sample,active,
   datum(x,z,y){return active(x,z)?y+sample(x,z)-rawHeightAt(x,z):y;},
   touches(minX,minZ,maxX,maxZ){return normalized.some(f=>f.bounds.minX<=maxX&&f.bounds.maxX>=minX&&f.bounds.minZ<=maxZ&&f.bounds.maxZ>=minZ);},
-  evidence(){return{step,rawDEMEdited:false,fields:normalized.map(f=>({...f,estimated:true})),sampledVertices:cache.size};}
+  evidence(){return{step,rawDEMEdited:false,fields:normalized.map(f=>({...f,estimated:true})),sampledVertices};}
  };
 }
 

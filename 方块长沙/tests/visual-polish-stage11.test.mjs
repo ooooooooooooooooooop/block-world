@@ -148,7 +148,7 @@ test('Xie Zilong glazing changes roughness while its stone and Li Zijian keep th
   }
 });
 
-test('five benchmark hotspots stay within Stage 10 DrawCall ceilings with zero PointLight delta',async t=>{
+test('five benchmark hotspots preserve DrawCalls and PointLights',async t=>{
   const file=path=>new URL('../'+path.replace(/^\//,''),import.meta.url);
   const gradient={addColorStop(){}};
   const drawing=new Proxy({measureText:text=>({width:text.length*10})},{get:(object,key)=>object[key]??(()=>gradient)});
@@ -218,21 +218,23 @@ test('five benchmark hotspots stay within Stage 10 DrawCall ceilings with zero P
   world.setCameraMode('first');
   await settle();
   const hotspots=[
-    ['wuyi',{x:-2795,z:94,yaw:.12,pitch:.02},326,3],
-    ['dufu',{x:-3578.444140009243,y:35.30777519356171,z:1283.013313766504,yaw:-1.5631514403903015,pitch:.12},155,3],
-    ['orange-isle',{x:-4389.072081900995,y:36.28107361777328,z:3278.1199213485365,yaw:-.5584693497122569,pitch:-.02},188,3],
-    ['yuelu',{x:-6274.48557673422,y:64.81880789518728,z:1797.5799156788391,yaw:-1.4701272626871487,pitch:-.02},362,3],
-    ['yanghu',{x:-7279.208928234258,y:33.068101999999946,z:8045.232472125672,yaw:0,pitch:.22},125,3],
+    ['wuyi',{x:-2795,z:94,yaw:.12,pitch:.02},326,[302,305,3]],
+    ['dufu',{x:-3578.444140009243,y:35.30777519356171,z:1283.013313766504,yaw:-1.5631514403903015,pitch:.12},155,[155,160,0]],
+    ['orange-isle',{x:-4389.072081900995,y:36.28107361777328,z:3278.1199213485365,yaw:-.5584693497122569,pitch:-.02},188,[188,191,0]],
+    ['yuelu',{x:-6274.48557673422,y:64.81880789518728,z:1797.5799156788391,yaw:-1.4701272626871487,pitch:-.02},362,[361,364,0]],
+    ['yanghu',{x:-7279.208928234258,y:33.068101999999946,z:8045.232472125672,yaw:0,pitch:.22},125,[125,126,0]],
   ];
-  for(const [name,pose,ceiling,maxLights] of hotspots){
+  // Frozen counts from the same CPU renderer fixture on 7c7871ac.
+  for(const [name,pose,ceiling,[dayCalls,nightCalls,nightLights]] of hotspots){
     assert.ok(await world.restore(pose),name);
     await settle();
     world.setTime('day');
     const day=countMain();
     world.setTime('night');
     const night=countMain();
+    t.diagnostic(JSON.stringify({hotspot:name,day,night}));
     assert.ok(day.calls<=ceiling,`${name} day calls ${day.calls} > ${ceiling}`);
-    assert.equal(night.pointLights,day.pointLights,`${name} scene pointLights count drifted`);
-    assert.ok(night.visiblePointLights<=maxLights,`${name} visible night pointLights ${night.visiblePointLights} > ${maxLights}`);
+    assert.deepEqual(day,{calls:dayCalls,pointLights:4,visiblePointLights:0},name+' day');
+    assert.deepEqual(night,{calls:nightCalls,pointLights:4,visiblePointLights:nightLights},name+' night');
   }
 });

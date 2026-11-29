@@ -1343,7 +1343,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       const deck=surface?.kind==='native-bridge'&&outdoorDecks.get(surface.sourceKey);
       if(deck&&!surface.rideBand)surface.rideBand=classifyRideBand({...deck,outdoorPublicArea:true});
     });
-    entry.walkSurfaceIndex=createWalkSurfaceIndex(entry.group,{fastWalkExtraction:visualDetails.fastWalkExtraction});
+    entry.walkSurfaceIndex=createWalkSurfaceIndex(entry.group,{fastWalkExtraction:visualDetails.fastWalkExtraction,compactWalkContacts:visualDetails.compactWalkContacts});
     entry.walkBounds=new THREE.Box3();
     const supportBounds=new THREE.Box3(),localSize=new THREE.Vector3();
     entry.group.traverse(mesh=>{
@@ -1449,6 +1449,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       instanceWuyiRelief:visualDetails.wuyiReliefInstancing!==false,
       useOpeningGrid:visualDetails.useOpeningGrid,
       terrainCellBounds:visualDetails.terrainCellBounds,
+      terrainSubcellWindow:visualDetails.terrainSubcellWindow,
       fastBuildingWallSpan:visualDetails.fastBuildingWallSpan,
       group: new THREE.Group(), roads: [], water: [], buildings: [], surfaceEvidence: [], lastUsed: performance.now(),
     };

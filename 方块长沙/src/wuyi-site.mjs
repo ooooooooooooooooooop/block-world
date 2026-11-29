@@ -16,7 +16,18 @@ function roundedPath(points){const result=[];for(let i=0;i<points.length-1;i++){
 export const WUYI_PATHS=PATH_CONTROLS.map(p=>{const points=roundedPath(p.points);return{...p,points,controls:p.points,sections:p.points.slice(1).map((_,i)=>({index:i,points:points.slice(i*8,i*8+9)}))};});
 export function inPolygon(x,z,ps){let yes=false;for(let i=0,j=ps.length-1;i<ps.length;j=i++){const[a,b]=ps[i],[c,d]=ps[j];if((b>z)!=(d>z)&&x<(c-a)*(z-b)/((d-b)||1e-12)+a)yes=!yes;}return yes;}
 export function pathDistance(x,z,path){let best=Infinity;for(let i=1;i<path.points.length;i++){const[a,b]=path.points[i-1],[c,d]=path.points[i],dx=c-a,dz=d-b,t=Math.max(0,Math.min(1,((x-a)*dx+(z-b)*dz)/(dx*dx+dz*dz||1)));best=Math.min(best,Math.hypot(x-a-t*dx,z-b-t*dz));}return best;}
-export function isWuyiGarden(x,z,park,buildings=[]){return !isUndergroundOpening(x,z)&&!onCourtBridge(x,z)&&inPolygon(x,z,park)&&z<87&&x> -2832&&x< -2696&&!WUYI_PATHS.some(p=>pathDistance(x,z,p)<p.width/2+1.2)&&Math.hypot((x+2765)/1.1,z+27)>27&&!buildings.some(b=>inPolygon(x,z,b.polygon));}
+function pathWithin(x,z,path,limit){
+ const pad=limit*(1+Number.EPSILON*4);
+ for(let i=1;i<path.points.length;i++){
+  const [a,b]=path.points[i-1],[c,d]=path.points[i],dx=c-a,dz=d-b;
+  const sx=x-a,sz=z-b;
+  const t=Math.max(0,Math.min(1,(sx*dx+sz*dz)/(dx*dx+dz*dz||1)));
+  const px=sx-t*dx,pz=sz-t*dz;
+  if(Math.abs(px)<=pad&&Math.abs(pz)<=pad&&Math.hypot(px,pz)<limit)return true;
+ }
+ return false;
+}
+export function isWuyiGarden(x,z,park,buildings=[]){return !isUndergroundOpening(x,z)&&!onCourtBridge(x,z)&&inPolygon(x,z,park)&&z<87&&x> -2832&&x< -2696&&!WUYI_PATHS.some(p=>pathWithin(x,z,p,p.width/2+1.2))&&Math.hypot((x+2765)/1.1,z+27)>27&&!buildings.some(b=>inPolygon(x,z,b.polygon));}
 
 // Processed OSM rings may reverse the raw way order. Select actual facade edges
 // by geometry and orient the outward normal independently of vertex numbering.

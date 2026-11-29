@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {registerHooks} from 'node:module';
+import {fileURLToPath} from 'node:url';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {createSurfaceOpenings} from '../src/surface-openings.mjs';
-import {createSourceModelKit} from '../src/source-model-sites.mjs';
 import {createModelLibrary} from '../src/model-assets.mjs';
 import {partitionRenderGeometry} from '../src/render-batches.mjs';
 
@@ -93,7 +93,8 @@ test('exterior wall subtraction preserves boundary vertices and interpolated byt
   geometry.dispose();
 });
 
-test('opening grid preserves order, boundary epsilon, packed channels and explicit selections',()=>{
+test('opening grid preserves order, boundary epsilon, packed channels and explicit selections',async()=>{
+  const {createSurfaceOpenings}=await import('../src/surface-openings.mjs');
   const openings=createSurfaceOpenings([
     {id:'east',polygon:[[12,0],[38,0],[38,24],[12,24]],layers:['ground']},
     {id:'west',polygon:[[-20,-20],[24,-20],[24,3],[5,3],[5,10],[-20,10]],layers:['ground']},
@@ -115,7 +116,8 @@ function renderDigest(group){
   const hash=createHash('sha256');
   const add=value=>hash.update(JSON.stringify(value));
   group.traverse(mesh=>{
-    add([mesh.type,mesh.name,mesh.children.length,mesh.visible,mesh.matrix.elements]);
+    add([mesh.type,mesh.name,mesh.children.length,mesh.visible,mesh.matrix.elements,
+      mesh.isLight?[mesh.color.getHex(),mesh.intensity,mesh.distance,mesh.decay,mesh.castShadow]:null]);
     if(!mesh.geometry)return;
     const g=mesh.geometry;
     g.computeBoundingBox();
@@ -131,38 +133,162 @@ function renderDigest(group){
   return hash.digest('hex');
 }
 
-function instrumentWorld(t){
+function instrumentWorld(t,profile=false){
   const world=file('src/world.mjs').href,surfaces=file('src/city-surfaces.mjs').href;
+  const baseline=process.env.BLOCK_WORLD_CPU_BASELINE==='1'
+    ?new Map(['world','city-surfaces','walk-spaces','site-grading','surface-openings','wuyi','wuyi-site','building-facade','heritage-roofs'].map(name=>{
+      const path='src/'+name+'.mjs';
+      return [file(path).href,execFileSync('git',['show','7c7871ac:方块长沙/'+path],{encoding:'utf8',maxBuffer:4*1024*1024})];
+    })):null;
   const replace=(source,needle,replacement)=>{
     assert.ok(source.includes(needle),needle);
     return source.replace(needle,replacement);
   };
   const probe={build:new Map(),cut:0,batch:0,cutGeometry:null};
+  const loadedBaseline=new Set();
+  if(profile){
+    probe.rows=[];
+    probe.time=(name,fn)=>{
+      const start=performance.now();
+      const cpu=name==='queueCommit'&&process.threadCpuUsage();
+      try{return fn();}finally{
+        const row=probe.rows.at(-1);
+        row[name]=(row[name]??0)+performance.now()-start;
+        if(cpu){
+          const {user,system}=process.threadCpuUsage(cpu);
+          row.cpuMs=(user+system)/1000;
+        }
+      }
+    };
+  }
   globalThis.__chunkBuildSpeedupProbe=probe;
   const hooks=registerHooks({load(url,context,next){
-    if(url!==world&&url!==surfaces)return next(url,context);
-    let source=readFileSync(new URL(url),'utf8').replaceAll('\r\n','\n');
+    if(baseline?.has(url))loadedBaseline.add(url);
+    if(url!==world&&url!==surfaces){
+      if(baseline?.has(url))return{format:'module',source:baseline.get(url),shortCircuit:true};
+      return next(url,context);
+    }
+    let source=(baseline?.get(url)??readFileSync(new URL(url),'utf8')).replaceAll('\r\n','\n');
     const p='globalThis.__chunkBuildSpeedupProbe';
     if(url===world){
       source=replace(source,'function commitChunk(key,data){','function commitChunk(key,data){const buildStart=performance.now();');
       source=replace(source,'evictChunks(key);\n    return entry;',`evictChunks(key);\n    ${p}?.build.set(key,performance.now()-buildStart);return entry;`);
       source=replace(source,'return { update, render, resize, pumpStreaming:', `return { loadChunkKey,
+        streamingPending:()=>inflight.size,
         photoSubjectIdsForChunk:key=>placeBindings.subjects()
           .filter(subject=>[...subject.roots.values()].some(root=>root.owner===key)).map(subject=>subject.objectId),
         update, render, resize, pumpStreaming:`);
       source=replace(source,'export function mergeStaticMeshes(', 'function mergeStaticMeshesImpl(');
       source+=`\nexport function mergeStaticMeshes(...args){const start=performance.now();try{return mergeStaticMeshesImpl(...args);}finally{if(${p})${p}.batch+=performance.now()-start;}}`;
+      if(profile){
+        source=replace(source,"task.state='building';",`task.state='building';${p}.rows.push({key:task.key});`);
+        source=replace(source,'finish(task,build(task.key,task.data));',
+          `${p}.time('queueCommit',()=>finish(task,${p}.time('commitChunk',()=>build(task.key,task.data))));`);
+        const stages={
+          makeEntry:'makeEntry(data,ix,iz,key)',
+          makeTerrain:'makeTerrain(entry,data);',
+          scenicBatch:'batchScenicStaticMeshes(entry.group)',
+          spawnNpcs:'spawnNpcs(entry);',
+          heritagePrepare:'heritageKit.prepare(entry,data,pois,sampleBaseTerrain)',
+          heritageDecorate:'heritageKit.decorate(entry,data,pois,sampleTerrain)',
+          wuyiBuilding:'wuyiKit.detailBuilding(building,geometry,y,entry,{sampleGround:(x,z)=>sampleTerrain(entry,x,z)})',
+          wuyiDecorate:'wuyiKit.decorate(entry,data,sampleTerrain)',
+          environment:'environmentKit.build(entry,[...proxies,...landscape.objects,...mapped,...furnitureSite.objects,...compoundObjects],{heightAt:(x,z)=>sampleTerrain(entry,x,z),woodPassBatching})',
+          cityBuilding:'cityBuildingKit.create(building,geometry,y,entry,dimensions,{sampleGround:(x,z)=>sampleTerrain(entry,x,z),exteriorPlan:exteriorResolver.forBuilding(building)})',
+          walkIndex:'createWalkSurfaceIndex(entry.group,{fastWalkExtraction:visualDetails.fastWalkExtraction'+(baseline?'':',compactWalkContacts:visualDetails.compactWalkContacts')+'})',
+          resolveSurfaces:'resolveVisibleSurfaces(entry.group)',
+          registerSources:'registerSceneSources(entry);',
+          staticMerge:'mergeStaticMeshes(group,material,{volumeTriangles:8192,fastStaticBatching:visualDetails.fastStaticBatching,linearBatchRemoval:visualDetails.linearBatchRemoval})',
+        };
+        for(const [name,call] of Object.entries(stages)){
+          source=replace(source,call,`${p}.time('${name}',()=>${call.replace(/;$/,'')})${call.endsWith(';')?';':''}`);
+        }
+      }
     }else{
       source=replace(source,'export function cutGroundGeometry(', 'function cutGroundGeometryImpl(');
       source+=`\nexport function cutGroundGeometry(...args){
         const start=performance.now(),geometry=cutGroundGeometryImpl(...args);
         if(${p}){${p}.cut+=performance.now()-start;${p}.cutGeometry?.(geometry);}return geometry;
       }`;
+      if(profile){
+        source=replace(source,'export function conformGroundGeometry(', 'function conformGroundGeometryImpl(');
+        source+=`\nexport function conformGroundGeometry(...args){
+          return ${p}.time('conformGround',()=>conformGroundGeometryImpl(...args));
+        }`;
+      }
     }
     return{format:'module',source,shortCircuit:true};
   }});
+  t.after(()=>{if(baseline)assert.equal(loadedBaseline.size,baseline.size,'all changed modules must load from the baseline');});
   t.after(()=>{hooks.deregister();delete globalThis.__chunkBuildSpeedupProbe;});
   return probe;
+}
+
+if(process.env.BLOCK_WORLD_CPU_COMPARE==='1'){
+  test('Wuyi cold-start A/B preserves outputs and reduces neighborhood CPU time',t=>{
+    const pairs=[];
+    const env={...process.env};
+    delete env.NODE_TEST_CONTEXT;
+    for(let i=0;i<3;i++){
+      const pair=[];
+      for(const baseline of i%2?[false,true]:[true,false]){
+        const output=execFileSync(process.execPath,['--test','--test-reporter=tap','--test-name-pattern=Wuyi cold-start CPU profile',
+          fileURLToPath(import.meta.url)],{
+          cwd:file(''),encoding:'utf8',env:{...env,BLOCK_WORLD_CPU_COMPARE:'0',BLOCK_WORLD_CPU_PROFILE:'1',
+            BLOCK_WORLD_CPU_BASELINE:baseline?'1':'0',BLOCK_WORLD_CPU_FIDELITY:'1'},
+        });
+        const [timings,fidelity]=[...output.matchAll(/^# (\{"(?:baseline|digests)".*\})$/gm)].map(match=>JSON.parse(match[1]));
+        assert.ok(timings&&fidelity,output);
+        const neighborhoodCpuMs=timings.neighborhood.reduce((sum,row)=>sum+row.cpuMs,0);
+        pair[baseline?0:1]={timings,fidelity,neighborhoodCpuMs};
+      }
+      assert.deepEqual(pair[1].fidelity,pair[0].fidelity);
+      pairs.push(pair);
+      t.diagnostic(JSON.stringify(pair.map(({timings,neighborhoodCpuMs})=>({...timings,neighborhoodCpuMs}))));
+    }
+    const median=values=>values.sort((a,b)=>a-b)[1];
+    const saved=median(pairs.map(([before,after])=>before.neighborhoodCpuMs-after.neighborhoodCpuMs));
+    const firstReadySaved=median(pairs.map(([before,after])=>before.timings.firstReadyMs-after.timings.firstReadyMs));
+    t.diagnostic(JSON.stringify({medianSavedCpuMs:saved,medianFirstReadySavedMs:firstReadySaved}));
+    assert.ok(saved>0,'nine-chunk commit CPU should fall');
+    assert.ok(firstReadySaved>=0,'first-screen readiness should stay within baseline');
+  });
+}
+
+if(process.env.BLOCK_WORLD_CPU_PROFILE==='1'){
+  test('Wuyi cold-start CPU profile',async t=>{
+    const probe=instrumentWorld(t,true),config=fixture(t);
+    const {createWorld}=await import('../src/world.mjs');
+    const start=performance.now(),cpu=process.cpuUsage();
+    const world=await createWorld(config);
+    try{
+      const firstReadyMs=performance.now()-start;
+      for(let i=0;i<100&&world.streamingPending();i++){
+        await new Promise(resolve=>setImmediate(resolve));
+        world.pumpStreaming();
+      }
+      const wallMs=performance.now()-start,{user,system}=process.cpuUsage(cpu);
+      assert.equal(world.streamingPending(),0);
+      const {x,z}=world.getMapPose(),size=config.manifest.chunkSize;
+      const cx=Math.floor(x/size),cz=Math.floor(z/size);
+      const neighborhood=probe.rows.filter(({key})=>{
+        const [ix,iz]=key.split('_').map(Number);
+        return Math.abs(ix-cx)<=1&&Math.abs(iz-cz)<=1;
+      });
+      assert.equal(neighborhood.length,9);
+      assert.equal(neighborhood[0],probe.rows[0]);
+      t.diagnostic(JSON.stringify({baseline:process.env.BLOCK_WORLD_CPU_BASELINE==='1',firstReadyMs,wallMs,cpuMs:(user+system)/1000,neighborhood,
+        dependencies:probe.rows.filter(row=>!neighborhood.includes(row))}));
+      if(process.env.BLOCK_WORLD_CPU_FIDELITY==='1'){
+        const digests={};
+        for(const {key} of neighborhood){
+          const entry=await world.loadChunkKey(key,true);
+          digests[key]=snapshotDigest(chunkSnapshot(world,entry));
+        }
+        t.diagnostic(JSON.stringify({digests,npcs:world.getNpcStates()}));
+      }
+    }finally{world.dispose();}
+  });
 }
 
 function fixture(t){
@@ -182,18 +308,22 @@ function fixture(t){
     getActiveCubeFace:()=>0,getActiveMipmapLevel:()=>0,getClearColor:color=>color.setHex(0),
     render(){},setRenderTarget(){},clearDepth(){},setPixelRatio(){},setSize(){},dispose(){},
   });
-  const sourceModelFactory=options=>createSourceModelKit({...options,loadModels:({catalogUrl,anisotropy})=>
-    createModelLibrary(read(catalogUrl),{anisotropy,load:url=>{
-      const data=readFileSync(file(url));
-      return new GLTFLoader().parseAsync(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength),'');
-    }})});
+  const sourceModelFactory=async options=>{
+    const {createSourceModelKit}=await import('../src/source-model-sites.mjs');
+    return createSourceModelKit({...options,loadModels:({catalogUrl,anisotropy})=>
+      createModelLibrary(read(catalogUrl),{anisotropy,load:url=>{
+        const data=readFileSync(file(url));
+        return new GLTFLoader().parseAsync(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength),'');
+      }})});
+  };
   return {canvas,rendererFactory,sourceModelFactory,manifest:read('data/world-manifest.json'),
     pois:read('data/pois.json').records,publicAreas:read('data/public-areas.json'),
     environmentObjects:read('data/environment-objects.json'),buildingHeightEvidence:read('data/building-height-evidence.json'),
     buildingSourceSha256:read('data/building-assets.json').sourceSha256,buildingExteriorCatalog:read('data/building-exteriors.json')};
 }
 
-const beforeSecondWave={linearBatchRemoval:false,fastWalkExtraction:false,terrainCellBounds:false,fastBuildingWallSpan:false};
+const beforeSecondWave={linearBatchRemoval:false,fastWalkExtraction:false,terrainCellBounds:false,fastBuildingWallSpan:false,
+  compactWalkContacts:false,terrainSubcellWindow:false};
 
 function chunkSnapshot(world,entry){
   const {elapsedMs,timings,...ownership}=entry.visibleSurfaceOwnership;
@@ -203,6 +333,7 @@ function chunkSnapshot(world,entry){
     Math.max(bounds.max.x-bounds.min.x,bounds.max.z-bounds.min.z)/2+1,0,Infinity);
   assert.equal(patches.length,support.triangles+support.groundTriangles,entry.key);
   return{render:renderDigest(entry.group),ownership,colliders:[...entry.furniture],
+    bounds:[bounds.min.toArray(),bounds.max.toArray(),entry.worldBounds.min.toArray(),entry.worldBounds.max.toArray()],
     support:{...support,patchDigest:createHash('sha256').update(JSON.stringify(patches)).digest('hex')},
     buildings:entry.buildings,photoSubjectIds:world.photoSubjectIdsForChunk(entry.key)};
 }
@@ -401,7 +532,8 @@ test('linear batch removal preserves event order, callback tree state and single
   }
 });
 
-test('10-round chunk reload disposes batched geometries cleanly without cross-round drift',async t=>{
+test('10-round chunk reload releases owned resources and keeps shared resources live',async t=>{
+  instrumentWorld(t);
   const config=fixture(t);
   const {createWorld}=await import('../src/world.mjs');
   const world=await createWorld({
@@ -409,49 +541,75 @@ test('10-round chunk reload disposes batched geometries cleanly without cross-ro
     manifest:{...config.manifest,cacheLimit:9},
   });
   const settle=async()=>{
-    for(let i=0;i<100&&world.getState().loading;i++){
+    for(let i=0;i<100&&world.streamingPending();i++){
       await new Promise(resolve=>setImmediate(resolve));
       world.pumpStreaming();
     }
-    assert.equal(world.getState().loading,false);
+    assert.equal(world.streamingPending(),0);
   };
   const collectChunk=async key=>{
     const entry=await world.loadChunkKey(key,true);
     assert.ok(entry,`missing chunk ${key}`);
-    const owned=new Set();
+    const owned=new Set(),shared=new Set();
     entry.group.traverse(o=>{
-      if(!o.geometry||o.userData?.sharedGeometry)return;
-      owned.add(o.geometry);
+      if(o.geometry)(o.userData.sharedGeometry?shared:owned).add(o.geometry);
+      for(const material of [o.material].flat()){
+        if(!material)continue;
+        const worldShared=material.userData.worldShared;
+        (worldShared?shared:owned).add(material);
+        for(const texture of [material.map,material.emissiveMap]){
+          if(texture)(worldShared||texture.userData.sharedSurface||texture.userData.worldShared?shared:owned).add(texture);
+        }
+      }
     });
     assert.ok(owned.size>0,`chunk ${key} should own batched geometries`);
-    return{digest:renderDigest(entry.group),owned:[...owned]};
+    for(const resource of owned)assert.ok(!shared.has(resource),'chunk resource has one owner');
+    return{digest:renderDigest(entry.group),owned,shared,entry};
   };
+  const watch=resources=>[...resources].map(resource=>{
+    let count=0;
+    const listener=()=>{count++;};
+    const listeners=()=>Object.entries(resource._listeners??{})
+      .filter(([,callbacks])=>callbacks.length).map(([type,callbacks])=>[type,[...callbacks]]);
+    const before=listeners();
+    resource.addEventListener('dispose',listener);
+    return {count:()=>count,remove({checkShared=false}={}){
+      resource.removeEventListener('dispose',listener);
+      assert.equal(resource.hasEventListener('dispose',listener),false);
+      if(checkShared)assert.deepEqual(listeners(),before,'shared listeners must survive eviction without accumulating');
+    }};
+  });
   try{
     await settle();
     const start=world.getState();
     let current=await collectChunk('-3_0');
     const baselineDigest=current.digest;
     for(let round=0;round<10;round++){
-      const counts=current.owned.map(geometry=>{
-        const entry={value:0};
-        geometry.addEventListener('dispose',()=>{entry.value++;});
-        return entry;
-      });
-      assert.equal(await world.restore({x:-3910,z:3547}),true);
-      await settle();
-      assert.ok(counts.every(entry=>entry.value===1),`round ${round+1}: expected every owned geometry disposed once`);
+      const owned=watch(current.owned),shared=watch(current.shared);
+      try{
+        assert.equal(await world.restore({x:-3910,z:3547}),true);
+        await settle();
+        assert.ok(owned.every(record=>record.count()===1),`round ${round+1}: owned resource disposal`);
+        assert.ok(shared.every(record=>record.count()===0),`round ${round+1}: shared resource disposal`);
+        assert.equal(current.entry.walkSurfaceIndex.evidence().disposed,true);
+        assert.equal(current.entry.group.parent,null);
+        assert.equal(current.entry.furnitureIndex,null);
+      }finally{
+        for(const record of owned)record.remove();
+        for(const record of shared)record.remove({checkShared:true});
+      }
       assert.equal(await world.restore(start),true);
       await settle();
       current=await collectChunk('-3_0');
       assert.equal(current.digest,baselineDigest,`round ${round+1}: reloaded chunk digest drifted`);
     }
-    const finalCounts=current.owned.map(geometry=>{
-      const entry={value:0};
-      geometry.addEventListener('dispose',()=>{entry.value++;});
-      return entry;
-    });
-    world.dispose();
-    assert.ok(finalCounts.every(entry=>entry.value===1),'world.dispose must release final chunk geometries once');
+    const finalCounts=watch(current.owned);
+    try{
+      world.dispose();
+      assert.ok(finalCounts.every(record=>record.count()===1),'world.dispose must release final chunk resources once');
+    }finally{
+      for(const record of finalCounts)record.remove();
+    }
   }catch(error){
     world.dispose();
     throw error;

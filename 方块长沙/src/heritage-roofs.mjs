@@ -1,9 +1,10 @@
-import {BufferGeometry,Float32BufferAttribute} from 'three';
+import {BufferGeometry,BufferAttribute} from 'three';
 
 // A roof is a vertical graph slab, not a tall filled bounding box. Every top
 // vertex has its own bottom at the same XZ. Mesh and physical clearance share it.
 export function graphSlabGeometry(points,faces,{thickness=.18,bottom=null,repeatMetres=4,undersideRepeatMetres=repeatMetres,materialFaces=false}={}){
- if(!Array.isArray(points)||!Array.isArray(faces)||!(thickness>0&&repeatMetres>0&&undersideRepeatMetres>0)||points.flat().some(v=>!Number.isFinite(v)))throw new RangeError('Invalid heritage slab');
+ if(!Array.isArray(points)||!Array.isArray(faces)||!(thickness>0&&repeatMetres>0&&undersideRepeatMetres>0)
+   ||points.some(p=>Array.isArray(p)?p.some(v=>!Number.isFinite(v)):!Number.isFinite(p)))throw new RangeError('Invalid heritage slab');
  const bands=[{vertices:[],uv:[]},{vertices:[],uv:[]}],edges=new Map();
  const low=p=>bottom==null?p[1]-thickness:bottom;
  const add=(a,b,c,top=false)=>{const band=bands[materialFaces&&!top?1:0],repeat=top?repeatMetres:undersideRepeatMetres;for(const p of[a,b,c]){band.vertices.push(...p);band.uv.push(p[0]/repeat,p[2]/repeat);}};
@@ -16,7 +17,18 @@ export function graphSlabGeometry(points,faces,{thickness=.18,bottom=null,repeat
   for(let j=0;j<3;j++){const p=ids[j],q=ids[(j+1)%3],key=p<q?`${p}:${q}`:`${q}:${p}`;if(edges.has(key))edges.delete(key);else edges.set(key,[p,q]);}
  }
  for(const [i,j]of edges.values()){const a=points[i],b=points[j],c=[b[0],low(b),b[2]],d=[a[0],low(a),a[2]];add(a,d,c);add(a,c,b);}
- const g=new BufferGeometry();g.setAttribute('position',new Float32BufferAttribute(bands.flatMap(b=>b.vertices),3));g.setAttribute('uv',new Float32BufferAttribute(bands.flatMap(b=>b.uv),2));if(materialFaces){let start=0;for(const [i,b]of bands.entries()){const count=b.vertices.length/3;if(count)g.addGroup(start,count,i);start+=count;}}g.computeVertexNormals();return g;
+ const [top,underside]=bands,g=new BufferGeometry();
+ const positions=new Float32Array(top.vertices.length+underside.vertices.length);
+ const uv=new Float32Array(top.uv.length+underside.uv.length);
+ positions.set(top.vertices);positions.set(underside.vertices,top.vertices.length);
+ uv.set(top.uv);uv.set(underside.uv,top.uv.length);
+ g.setAttribute('position',new BufferAttribute(positions,3));g.setAttribute('uv',new BufferAttribute(uv,2));
+ if(materialFaces){
+  const topCount=top.vertices.length/3,undersideCount=underside.vertices.length/3;
+  if(topCount)g.addGroup(0,topCount,0);
+  if(undersideCount)g.addGroup(topCount,undersideCount,1);
+ }
+ g.computeVertexNormals();return g;
 }
 
 // Rings run around the same four corners. Inner rings can terminate at an

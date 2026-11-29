@@ -18,7 +18,7 @@ export function walkSolid(mesh,metadata){
  mesh.userData.walkSolid={...metadata};return mesh;
 }
 
-export function createWalkSurfaceIndex(root,{fastWalkExtraction=true}={}){
+export function createWalkSurfaceIndex(root,{fastWalkExtraction=true,compactWalkContacts=true}={}){
  root.updateWorldMatrix(true,true);const triangles=[],groundTriangles=[],obstacles=[],contactGroups=new Map(),v=[new THREE.Vector3(),new THREE.Vector3(),new THREE.Vector3()],ab=new THREE.Vector3(),ac=new THREE.Vector3();
  const scratchNormal=new THREE.Vector3();
  root.traverse(mesh=>{
@@ -62,8 +62,8 @@ export function createWalkSurfaceIndex(root,{fastWalkExtraction=true}={}){
    const length=normal.length(),up=normal.y/length;
    if(length<1e-10||up<(extrusion?.profiled?1e-7:.5))continue;
    if(fastWalkExtraction&&quantized)contactTolerance=Math.max(contactTolerance,2**(Math.floor(Math.log2(maxMagnitude))-23)*horizontalGain);
+   for(const {x,y,z} of v)if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(z))throw new RangeError('Non-finite walking surface');
    const a=v[0].toArray(),b=v[1].toArray(),c=v[2].toArray();
-   if(![...a,...b,...c].every(Number.isFinite))throw new RangeError('Non-finite walking surface');
    if(extrusion){
     if(!extrusion.profiled&&Math.max(a[1],b[1],c[1])-Math.min(a[1],b[1],c[1])>1e-5)throw new RangeError('Walking extrusion must have horizontal caps');
     const {bottom,profiled,...record}=extrusion,triangle=[a,b,c].map(p=>[p[0],p[2]]);record.contactTolerance=contactTolerance;
@@ -78,7 +78,11 @@ export function createWalkSurfaceIndex(root,{fastWalkExtraction=true}={}){
   // A foot spanning a crease also touches the adjoining cap's slope. Keep
   // contacts local to the actual shared edge/vertex of this same solid;
   // an unrelated storey, rail or distant steep segment supplies no allowance.
-  const key=solid?.contactGroup??mesh,group=contactGroups.get(key)??{records:[],shared:Boolean(solid?.contactGroup)};group.records.push(...capRecords);contactGroups.set(key,group);
+  if(capRecords.length){
+   const key=solid?.contactGroup??mesh,group=contactGroups.get(key)??{records:[],shared:Boolean(solid?.contactGroup)};
+   for(const record of capRecords)group.records.push(record);
+   contactGroups.set(key,group);
+  }
  });
  // One finished ground section may be authored as several affine meshes.
  // Share contact slopes only at their identical world-space edges/vertices
@@ -86,7 +90,27 @@ export function createWalkSurfaceIndex(root,{fastWalkExtraction=true}={}){
  for(const {records,shared} of contactGroups.values()){
   const contacts=new Map(),keys=points=>points.map(p=>p.map(n=>n.toFixed(7)).join(',')).sort().join('/');
   const parent=records.map((_,i)=>i),find=i=>parent[i]===i?i:(parent[i]=find(parent[i]));
-  for(const [i,row]of records.entries()){row.contacts=[];for(let j=0;j<3;j++)for(const ps of[[row.points[j]],[row.points[j],row.points[(j+1)%3]]]){const key=keys(ps),old=contacts.get(key),a=[ps[0][0],ps[0][2]],b=[ps.at(-1)[0],ps.at(-1)[2]];if(!old)contacts.set(key,{a,b,slope:row.slope,owner:i});else{old.slope=Math.max(old.slope,row.slope);if(shared)parent[find(i)]=find(old.owner);}row.contacts.push(key);}}
+  for(const [i,row] of records.entries()){
+   row.contacts=[];
+   const vertexKeys=compactWalkContacts?row.points.map(p=>keys([p])):null;
+   for(let j=0;j<3;j++){
+    const next=(j+1)%3,first=row.points[j];
+    for(let k=0;k<2;k++){
+     const last=row.points[k?next:j];
+     let key;
+     if(!vertexKeys)key=keys(k?[first,last]:[first]);
+     else if(!k)key=vertexKeys[j];
+     else{
+      const a=vertexKeys[j],b=vertexKeys[next];
+      key=a<b?a+'/'+b:b+'/'+a;
+     }
+     const old=contacts.get(key);
+     if(!old)contacts.set(key,{a:[first[0],first[2]],b:[last[0],last[2]],slope:row.slope,owner:i});
+     else{old.slope=Math.max(old.slope,row.slope);if(shared)parent[find(i)]=find(old.owner);}
+     row.contacts.push(key);
+    }
+   }
+  }
   const components=new Map();
   if(shared)for(const contact of contacts.values()){
    const id=find(contact.owner);

@@ -32,6 +32,7 @@ import { WUYI } from './wuyi-data.mjs';
 import {gradeTerrainHeight} from './terrain-grading.mjs';
 import { resolveWuyiHeight, HEIGHT_DECISIONS } from './wuyi-heights.mjs';
 import { SCULPTURE_SITE,WUYI_PATHS, inPolygon, pathDistance, isWuyiGarden, heiwadoFascias,heiwadoCurvedFootprint } from './wuyi-site.mjs';
+import {createPlanarIndex} from './planar-index.mjs';
 import {walkSurface} from './walk-spaces.mjs';
 import {clipGroundWalkPath,registerWalkConnection} from './walk-connections.mjs';
 
@@ -136,8 +137,8 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  const environmentKit=createEnvironmentKit({materialFor:role=>{const original={bark:trunk,leaf,wood,stone:cream,metal:dark,light:glow,sign:cream}[role];return mat(original.color.getHex(),{map:original.map,emissive:original.emissive,emissiveIntensity:original.emissiveIntensity});}});
  function ground(entry,sample,x,z,offset=.03){return (sample(entry,x+entry.originX,z+entry.originZ)??0)+offset;}
  function detailBuilding(building,geometry,y,entry,{sampleGround}={}){
-  const ps=building.polygon,center=ps.reduce((a,p)=>[a[0]+p[0]/ps.length,a[1]+p[1]/ps.length],[0,0]);if(!inside(...center))return null;
   const id=String(building.id),known=WUYI.features[id];if(!known)return null;const tower=['527545451','527545453'].includes(id),podium=id==='527545435',hospital=id==='273260415';
+  const ps=building.polygon,center=ps.reduce((a,p)=>[a[0]+p[0]/ps.length,a[1]+p[1]/ps.length],[0,0]);if(!inside(...center))return null;
   const adopted=resolveWuyiHeight(building),levels=levelSchedules[id],height=levels?.topMeters??adopted.heightMeters;
   // Keep the common terrain seam even when a place supplies its own cladding.
   // Open landscape canopies retain their actual supports and clear underside.
@@ -146,7 +147,10 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
   const facadeRings=[footprint.polygon,...(footprint.holes??[])].map(r=>r.map(([x,z])=>[x-entry.originX,z-entry.originZ]));
   // Both existing glass/stone tiles contain four storeys. Reuse the ordinary
   // city edge projection so diagonal walls keep the same physical bay width.
-  const facadeMapping=applyFacadeUV(geometry,{rings:facadeRings,dimensions:{heightMeters:height,levels:adopted.levels},
+  // Replacement volumes provide their own UVs. The source mesh still supplies
+  // foundation, height and facade projection evidence before it is disposed.
+  const replaceSourceMesh=tower||podium||id==='52072595'||known.kind==='landscape-canopy';
+  const facadeMapping=applyFacadeUV(geometry,{rings:facadeRings,dimensions:{heightMeters:height,levels:adopted.levels},writeAttributes:!replaceSourceMesh,
    rules:{bayWidth:tower?18:16,floorHeight:4,roofShade:.79},repeatHeightMeters:levels?4*(levelElevation(levels,'L2')-levelElevation(levels,'L1')):adopted.levels>0?4*height/adopted.levels:16});
   const group=new THREE.Group(),mesh=new THREE.Mesh(geometry,tower||height>90?glass:stone);mesh.position.y=y;mesh.castShadow=mesh.receiveShadow=true;group.add(mesh);
   const foundationVertices=(geometry.userData.foundationTriangles??0)*3;
@@ -353,6 +357,19 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
   // photo-calibrated within the real park polygon, never claimed as surveyed.
   const plaza=WUYI.features['268748336'].polygon;
   const localBuildings=(data.buildings||[]).filter(b=>b.polygon);
+  const indexedBuildings=[],otherBuildings=[];
+  for(const building of localBuildings){
+   let minX=Infinity,minZ=Infinity,maxX=-Infinity,maxZ=-Infinity;
+   for(const [x,z] of building.polygon){
+    minX=Math.min(minX,x);minZ=Math.min(minZ,z);maxX=Math.max(maxX,x);maxZ=Math.max(maxZ,z);
+   }
+   if([minX,minZ,maxX,maxZ].every(Number.isFinite))indexedBuildings.push({building,minX,minZ,maxX,maxZ});
+   else otherBuildings.push(building);
+  }
+  const buildingIndex=createPlanarIndex(indexedBuildings,row=>row);
+  const garden=(x,z)=>isWuyiGarden(x,z,plaza)
+   &&!buildingIndex.query(x,z).some(({building})=>inPolygon(x,z,building.polygon))
+   &&!otherBuildings.some(building=>inPolygon(x,z,building.polygon));
   // Continuous ground and curved planting borders replace the coarse3.5m grid.
   const parkLocal=plaza.map(([x,z])=>[x-entry.originX,z-entry.originZ]);const green=footprintSurface(parkLocal,grass,0),sourcePositions=green.geometry.attributes.position,sourceIndices=green.geometry.index?.array??Array.from({length:sourcePositions.count},(_,i)=>i),greenPositions=[],greenIndices=[];
   // A large polygon cannot be draped using only its boundary heights: its long
@@ -367,10 +384,10 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
   const centralRing=Array.from({length:65},(_,i)=>{const t=i/64*Math.PI*2;return[CENTRAL_COURT.x+Math.cos(t)*CENTRAL_COURT.rx-entry.originX,CENTRAL_COURT.z+Math.sin(t)*CENTRAL_COURT.rz-entry.originZ];});
   const publicGround={spaceId:'wuyi-public-ground',kind:'public-ground',source:'https://www.hunantoday.cn/news/xhn/201902/14546786.html',dimensionsEstimated:true};
   const centralClip=clipTilePolygon(centralRing);if(centralClip.length){const plazaPad=footprintSurface(centralClip,pavement,0),p=plazaPad.geometry.attributes.position;for(let i=0;i<p.count;i++)p.setY(i,(sample(entry,p.getX(i)+entry.originX,p.getZ(i)+entry.originZ)??0)+.027);plazaPad.geometry.computeVertexNormals();plazaPad.userData.placeSurface=CENTRAL_COURT;walkSurface(plazaPad,{...publicGround,id:'wuyi-central-court'});group.add(plazaPad);}
-  for(const path of WUYI_PATHS){gardenRibbon(path.points,path.width,pavement,.025,{...publicGround,id:'wuyi-'+path.id});for(const side of[-1,1]){let part=[];for(let i=0;i<path.points.length;i++){const p=path.points[i],a=path.points[Math.max(0,i-1)],b=path.points[Math.min(path.points.length-1,i+1)],dx=b[0]-a[0],dz=b[1]-a[1],l=Math.hypot(dx,dz)||1,x=p[0]-dz/l*(path.width/2+1.1)*side,z=p[1]+dx/l*(path.width/2+1.1)*side;if(isWuyiGarden(x,z,plaza,localBuildings))part.push([x,z]);else{if(part.length>1)gardenRibbon(part,1.2,hedge,.45);part=[];}}if(part.length>1)gardenRibbon(part,1.2,hedge,.45);}}
+  for(const path of WUYI_PATHS){gardenRibbon(path.points,path.width,pavement,.025,{...publicGround,id:'wuyi-'+path.id});for(const side of[-1,1]){let part=[];for(let i=0;i<path.points.length;i++){const p=path.points[i],a=path.points[Math.max(0,i-1)],b=path.points[Math.min(path.points.length-1,i+1)],dx=b[0]-a[0],dz=b[1]-a[1],l=Math.hypot(dx,dz)||1,x=p[0]-dz/l*(path.width/2+1.1)*side,z=p[1]+dx/l*(path.width/2+1.1)*side;if(garden(x,z))part.push([x,z]);else{if(part.length>1)gardenRibbon(part,1.2,hedge,.45);part=[];}}if(part.length>1)gardenRibbon(part,1.2,hedge,.45);}}
   // Tree spacing follows the observed dense northern/western planted borders.
-  for(let z=-88;z<82;z+=11)for(let x=-2828;x<-2700;x+=11){if(eligible(x,z)&&isWuyiGarden(x,z,plaza,localBuildings)&&hash(x,z)>.51)tree(x,z,.9+hash(z,x)*.3);}
-  for(const path of WUYI_PATHS)for(let i=1;i<path.points.length;i++){const a=path.points[i-1],b=path.points[i],dx=b[0]-a[0],dz=b[1]-a[1],length=Math.hypot(dx,dz);for(let d=0;d<length;d+=.7){for(const side of[-1,1]){const x=a[0]+dx/length*d-dz/length*(path.width/2+1.65)*side,z=a[1]+dz/length*d+dx/length*(path.width/2+1.65)*side;if(!eligible(x,z)||!isWuyiGarden(x,z,plaza,localBuildings))continue;const[lx,lz]=local(x,z),y=ground(entry,sample,lx,lz,.2);box(group,hedge,lx,y,lz,.8,.35,.8);box(group,flower,lx,y+.35,lz,.4,.14,.4);}}}
+  for(let z=-88;z<82;z+=11)for(let x=-2828;x<-2700;x+=11){if(eligible(x,z)&&garden(x,z)&&hash(x,z)>.51)tree(x,z,.9+hash(z,x)*.3);}
+  for(const path of WUYI_PATHS)for(let i=1;i<path.points.length;i++){const a=path.points[i-1],b=path.points[i],dx=b[0]-a[0],dz=b[1]-a[1],length=Math.hypot(dx,dz);for(let d=0;d<length;d+=.7){for(const side of[-1,1]){const x=a[0]+dx/length*d-dz/length*(path.width/2+1.65)*side,z=a[1]+dz/length*d+dx/length*(path.width/2+1.65)*side;if(!eligible(x,z)||!garden(x,z))continue;const[lx,lz]=local(x,z),y=ground(entry,sample,lx,lz,.2);box(group,hedge,lx,y,lz,.8,.35,.8);box(group,flower,lx,y+.35,lz,.4,.14,.4);}}}
   // Open south-west corner and linear ginkgo corridor are located by the designer.
   for(let i=0;i<9;i++){const x=-2821+i*14,z=79+Math.sin(i*.5)*4;tree(x,z,1.1,'ginkgo-upright',{height:9.5,crownDiameter:4});}
   for(let z=-83;z<85;z+=21){tree(-2848,z,1.15,'pruned-round',{height:3.5,crownDiameter:2.7,trunkDiameter:.18,supportHeight:1.1,supportRadius:.55,supportWidth:.055});}

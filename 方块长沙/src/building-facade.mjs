@@ -155,16 +155,20 @@ function markOfficeWall(packedWall,look,roof,nightClass){
 function markFlatRoof(role,look,roof){
   return role===SURFACE.ROOF&&look&&look.swatch>0&&!look.protected&&!look.roofProtected&&roof?.status==='flat';
 }
-export function applyFacadeUV(geometry,{rings,dimensions,rules=FACADE_RULES,repeatHeightMeters=null,wallFrame=null,uOriginMeters=0,vOriginMeters=0,facadeLook=null,entry=null}={}) {
+export function applyFacadeUV(geometry,{rings,dimensions,rules=FACADE_RULES,repeatHeightMeters=null,wallFrame=null,uOriginMeters=0,vOriginMeters=0,facadeLook=null,entry=null,writeAttributes=true}={}) {
   if(!(rules.bayWidth>0&&rules.floorHeight>0))throw new RangeError('Facade spacing must be positive');
   if(repeatHeightMeters!=null&&!(Number.isFinite(repeatHeightMeters)&&repeatHeightMeters>0))throw new RangeError('Facade texture repeat must be positive');
   if(![uOriginMeters,vOriginMeters].every(Number.isFinite))throw new RangeError('Invalid facade texture origin');
-  const p=geometry.attributes.position,n=geometry.attributes.normal,uv=new Float32Array(p.count*2),colors=new Float32Array(p.count*3),edges=sourceFacadeWalls(rings,{smoothAngleDegrees:rules.smoothAngleDegrees??FACADE_RULES.smoothAngleDegrees});
+  const edges=sourceFacadeWalls(rings,{smoothAngleDegrees:rules.smoothAngleDegrees??FACADE_RULES.smoothAngleDegrees});
   const selected=wallFrame?facadeRegionFrame(wallFrame):null;
   if(!edges.length)throw new RangeError('Building needs a non-degenerate footprint');
   const floorCount=dimensions.levels??Math.max(1,Math.round(dimensions.heightMeters/rules.floorHeight));
   const floorHeight=dimensions.heightMeters/floorCount;
   const textureRepeatHeight=repeatHeightMeters??floorHeight;
+  const evidence={floorCount,floorHeight,repeatHeightMeters:textureRepeatHeight,bayWidth:rules.bayWidth,levelsEstimated:dimensions.levels==null,
+    projectionVersion:2,projectionFrame:selected?'bound-region':'canonical-continuous-wall-run',uOriginMeters,vOriginMeters};
+  if(!writeAttributes)return evidence;
+  const p=geometry.attributes.position,n=geometry.attributes.normal,uv=new Float32Array(p.count*2),colors=new Float32Array(p.count*3);
   const unsplitMinH=dimensions.facadeMinHeightMeters??dimensions.minHeightMeters??0;
   const unsplitVisH=dimensions.facadeBodyHeightMeters??dimensions.bodyHeightMeters??dimensions.heightMeters;
   const unsplitFloors=Math.max(1,dimensions.levels!=null?Math.ceil(dimensions.levels):Math.max(1,Math.round(unsplitVisH/rules.floorHeight)));
@@ -203,8 +207,7 @@ export function applyFacadeUV(geometry,{rings,dimensions,rules=FACADE_RULES,repe
     }
   }
   geometry.setAttribute('uv',new THREE.BufferAttribute(uv,2));geometry.setAttribute('color',new THREE.BufferAttribute(colors,3));
-  return {floorCount,floorHeight,repeatHeightMeters:textureRepeatHeight,bayWidth:rules.bayWidth,levelsEstimated:dimensions.levels==null,
-    projectionVersion:2,projectionFrame:selected?'bound-region':'canonical-continuous-wall-run',uOriginMeters,vOriginMeters};
+  return evidence;
 }
 function clipVertices(vertices,distance,positive){
   const out=[];
@@ -258,17 +261,27 @@ export function partitionFacadeBands(geometry,bands,{cap={id:'roof',material:'pa
     const attrs=[['position',p],...Object.entries(g.attributes).filter(([name])=>name!=='position')],read=['getX','getY','getZ','getW'],offsets=[];
     let stride=0;for(const[name,a]of attrs){if(a.count!==p.count||a.itemSize>4)throw new TypeError(`Unsupported facade channel ${name}`);offsets.push(stride);stride+=a.itemSize;}
     const slots = new Map([...ordered,...selected,cap,foundation].map(b => [b.id, {band:b, values:[]}]));
-    const vertex=i=>attrs.flatMap(([,a])=>Array.from({length:a.itemSize},(_,k)=>a[read[k]](i)));
+    const vertex=i=>{
+      const values=[];
+      for(const [,attribute] of attrs)for(let k=0;k<attribute.itemSize;k++)values.push(attribute[read[k]](i));
+      return values;
+    };
+    const base=new THREE.Vector3(),edgeA=new THREE.Vector3(),edgeB=new THREE.Vector3(),normal=new THREE.Vector3();
+    const cross=(a,b,c)=>{
+      base.fromArray(a);
+      return edgeA.fromArray(b).sub(base).cross(edgeB.fromArray(c).sub(base));
+    };
     const emit=(vertices,slot)=>{for(let k=1;k<vertices.length-1;k++){
-      const tri=[vertices[0],vertices[k],vertices[k+1]],a=new THREE.Vector3(...tri[1].slice(0,3)).sub(new THREE.Vector3(...tri[0].slice(0,3))),b=new THREE.Vector3(...tri[2].slice(0,3)).sub(new THREE.Vector3(...tri[0].slice(0,3)));
-      if(a.cross(b).lengthSq()<1e-12)continue;for(const v of tri)slot.values.push(...v);
+      const a=vertices[0],b=vertices[k],c=vertices[k+1];
+      if(cross(a,b,c).lengthSq()<1e-12)continue;
+      slot.values.push(...a,...b,...c);
     }};
     for(let i=0;i<p.count;i+=3){const tri=[vertex(i),vertex(i+1),vertex(i+2)];
       const role=roles?.getX(i);
       if(role===SURFACE.FOUNDATION){emit(tri,slots.get(foundation.id));continue;}
       if(role===SURFACE.ROOF||role===SURFACE.GABLE||role===SURFACE.UNDERSIDE||role==null&&Math.abs(n.getY(i))>.5){emit(tri,slots.get(cap.id));continue;}
       let remaining=[tri];
-      const normal=new THREE.Vector3(...tri[1].slice(0,3)).sub(new THREE.Vector3(...tri[0].slice(0,3))).cross(new THREE.Vector3(...tri[2].slice(0,3)).sub(new THREE.Vector3(...tri[0].slice(0,3)))).normalize();
+      normal.copy(cross(tri[0],tri[1],tri[2])).normalize();
       for(const r of selected){
         if(normal.x*r.nx+normal.z*r.nz<.999||tri.some(v=>Math.abs((v[0]-r.a[0])*r.nx+(v[2]-r.a[1])*r.nz)>.02))continue;
         const next=[];for(const polygon of remaining){const cut=splitRegion(polygon,r);emit(cut.inside,slots.get(r.id));next.push(...cut.outside);}remaining=next;

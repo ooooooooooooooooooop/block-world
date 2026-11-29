@@ -140,6 +140,7 @@ function openingGrid(groups){
   }
  }
  const seen=new Uint32Array(rows.length),candidates=[];
+ const distances=[];
  let stamp=0;
  return function openingGridSearch(pieces,after=-1){
   let left=Infinity,right=-Infinity,near=Infinity,far=-Infinity;
@@ -147,8 +148,8 @@ function openingGrid(groups){
    left=Math.min(left,p[0]);right=Math.max(right,p[0]);
    near=Math.min(near,p[2]);far=Math.max(far,p[2]);
   }
-  if(![left,right,near,far].every(Number.isFinite)){
-   for(let i=after+1;i<rows.length;i++)for(const c of rows[i])pieces=pieces.flatMap(p=>subtractConvex(p,c,true,true));
+  if(!Number.isFinite(left)||!Number.isFinite(right)||!Number.isFinite(near)||!Number.isFinite(far)){
+   for(let i=after+1;i<rows.length;i++)for(const c of rows[i])pieces=subtractPieces(pieces,c,distances);
    return pieces;
   }
   if(right<minX||left>maxX||far<minZ||near>maxZ)return pieces;
@@ -165,7 +166,7 @@ function openingGrid(groups){
    const [c]=rows[i];
    if(right<c.minX-EPS||left>c.maxX+EPS||far<c.minZ-EPS||near>c.maxZ+EPS)continue;
    for(const clip of rows[i]){
-    pieces=pieces.flatMap(p=>subtractConvex(p,clip,true,true));
+    pieces=subtractPieces(pieces,clip,distances);
     if(!pieces.length)return pieces;
    }
    // EPS comparisons can extrapolate a near-edge intersection. Requery only
@@ -176,6 +177,13 @@ function openingGrid(groups){
   }
   return pieces;
  };
+}
+
+function subtractPieces(pieces,clip,distances){
+ if(pieces.length===1)return subtractConvex(pieces[0],clip,true,true,distances);
+ const next=[];
+ for(const piece of pieces)for(const kept of subtractConvex(piece,clip,true,true,distances))next.push(kept);
+ return next;
 }
 // Used by repeated queries against the same convex contact hulls. Both
 // queries and clips are expressed in the caller's local metre frame.
@@ -245,10 +253,11 @@ export function createSurfaceOpenings(records){
     groups.get(o.id).push({...clip,planes:prismPlanes(clip,true)});
    }
    const query=useOpeningGrid?openingGrid(groups):null;
+   const distances=[];
    return{cutPolygon(vertices,{ids}={}){
     if(vertices.length<3||vertices.some(p=>p.length!==vertices[0].length||p.length<3||!p.every(Number.isFinite)))throw new RangeError('Invalid packed clipping polygon');
     let pieces=[vertices];if(query&&ids===undefined)return query(pieces);
-    for(const id of ids===undefined?groups.keys():ids){if(!groups.has(id))throw new RangeError('Unknown compiled clipping region: '+id);for(const clip of groups.get(id)){pieces=pieces.flatMap(p=>subtractConvex(p,clip,true,true));if(!pieces.length)return[];}}return pieces;
+    for(const id of ids===undefined?groups.keys():ids){if(!groups.has(id))throw new RangeError('Unknown compiled clipping region: '+id);for(const clip of groups.get(id)){pieces=subtractPieces(pieces,clip,distances);if(!pieces.length)return[];}}return pieces;
    }};
   },
   // A rail based on a clipped floor must end with that floor. Subtract the
