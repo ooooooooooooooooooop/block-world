@@ -8,6 +8,7 @@ import {MOVE_SPEED} from './motion.mjs';
 import {buildGraph,buildGraphAsync} from './routes.mjs';
 import {toGeo} from './geo.mjs';
 import {createJourney} from './journey.mjs';
+import {planCurrentRoute,resumeDestination} from './route-resume.mjs';
 import {createPassportLedger,UNKNOWN_DISTRICT,DISTRICTS} from './itineraries.mjs';
 import {createBreadcrumbTrail,drawMapNavigation,mapProjection,visibleMapSegments} from './map-navigation.mjs';
 import {createGameHud,renderPassport} from './game-hud.mjs';
@@ -39,8 +40,8 @@ let currentWeather='clear';
 let previewBlob,previewMeta,previewUrl,currentTime='day',viewMode='third',toastTimer,db;
 const pendingPhotoSaves=new Set(),savedPhotoIds=new Set();
 let mapPromise,graphPromise,last=performance.now(),lastHud=0,lastSave=0,visited=new Set(),visitSince=new Map();
-let routePlanRequest=0,routePlanning=false,lastRender=0;
-let trail,passportLedger,lastWalkPosition,passportSignature='',panelReturnFocus=null,itineraryRouteKey=null;
+let routePlanRequest=0,planningPoi=null,lastRender=0;
+let trail,passportLedger,lastWalkPosition,passportSignature='',panelReturnFocus=null;
 let mapFrame=0,tickFrame=0,mapObserver,appSuspended=false;
 let restingBenchId=null,panelRevision=0,districtBoundaries=[],announcedDiscoveries=new Set();
 const arrivalBanner=createArrivalBannerTracker();
@@ -114,11 +115,39 @@ function syncWeatherControls(value){
   for(const id of ['weather-setting','photo-weather'])$(id).value=value;
   if(world&&audio)audio.update(world.getAmbience());
 }
-function progress(){const {clock,...state}=world.getState();const {time,weather,kind,hour,playing}=world.getClockState({roaming:true});journey.observeDistance(state.distanceWalked);return {...state,cameraFov:world.getPhotoResumeFov(),journey:journey.snapshot(),visited:[...visited],time,weather,clockV1:{kind,hour,playing},viewMode,routePoiId:route?.poiId||pendingRoute?.poi.id||null,routeItineraryStopKey:route?.itineraryStopKey??pendingRoute?.poi.itineraryStopKey??null,savedAt:new Date().toISOString(),worldVersion:manifest.version||1,photoPreferences:{fov:Number($('photo-zoom').value),ratio:$('photo-ratio').value,npcs:$('photo-npcs').checked,filter:normalizePhotoFilter($('photo-filter').value)}};}
+function progress(){const {clock,...state}=world.getState();const {time,weather,kind,hour,playing}=world.getClockState({roaming:true});journey.observeDistance(state.distanceWalked);return {...state,cameraFov:world.getPhotoResumeFov(),journey:journey.snapshot(),visited:[...visited],time,weather,clockV1:{kind,hour,playing},viewMode,routePoiId:planningPoi?.id??route?.poiId??pendingRoute?.poi.id??null,routeItineraryStopKey:planningPoi?.itineraryStopKey??route?.itineraryStopKey??pendingRoute?.poi.itineraryStopKey??null,helpOpen:session.panel==='help-panel',savedAt:new Date().toISOString(),worldVersion:manifest.version||1,photoPreferences:{fov:Number($('photo-zoom').value),ratio:$('photo-ratio').value,npcs:$('photo-npcs').checked,filter:normalizePhotoFilter($('photo-filter').value)}};}
 function saveProgress(announce=false){if(!world||!session.started)return;try{localStorage.setItem('block-changsha-progress-v1',JSON.stringify(progress()));if(announce)toast('旅程已保存，下次可以从这里继续。');}catch{toast('浏览器未能保存进度，请检查存储空间或隐私设置。');}}
 function readProgress(){try{return JSON.parse(localStorage.getItem('block-changsha-progress-v1')||'null');}catch{return null;}}
 function start(){trail?.reset();lastWalkPosition=null;arrivalBanner.reset();announcedDiscoveries=new Set(Object.keys(journey.snapshot().discoveries));session.start();syncAudioActivity();$('welcome').hidden=true;for(const id of hudIds)$(id).hidden=false;$('walk-hint').hidden=false;setTimeout(()=>$('walk-hint').hidden=true,6500);hud.update(world.getState());}
-async function continueJourney(){const state=readProgress();if(!state)return start();const success=await world.restore(state);if(!success)toast('原位置暂不可用，将从当前安全起点继续。');visited=new Set(state.visited||[]);journey=createJourney({pois,saved:state.journey,legacyVisited:state.visited||[],distance:state.distanceWalked});await restoreAlbumProgress(true);world.restoreClock({...readClock(state),weather:state.weather??'clear'});syncClockControls();syncWeatherControls(world.getClockState().weather);viewMode=state.viewMode||'third';world.setCameraMode(viewMode);$('view-setting').value=viewMode;const pref=state.photoPreferences;$('photo-filter').value=normalizePhotoFilter(pref?.filter);if(pref){if(Number.isFinite(pref.fov)){$('photo-zoom').value=pref.fov;}if(['16:9','1:1','9:16'].includes(pref.ratio))$('photo-ratio').value=pref.ratio;if(typeof pref.npcs==='boolean')$('photo-npcs').checked=pref.npcs;}world.setCameraFov(state.cameraFov||65);start();if(state.routePoiId&&!state.routeItineraryStopKey){const p=pois.find(p=>p.id===state.routePoiId);if(p)planRoute(p,{track:false});}}
+async function continueJourney(){
+  const state=readProgress();
+  if(!state)return start();
+  if($('continue-button').disabled)return;
+  $('continue-button').disabled=$('start-button').disabled=true;
+  try{
+    if(!await world.restore(state))toast('原位置暂不可用，将从当前安全起点继续。');
+    visited=new Set(state.visited||[]);
+    journey=createJourney({pois,saved:state.journey,legacyVisited:state.visited||[],distance:state.distanceWalked});
+    await restoreAlbumProgress(true);
+    world.restoreClock({...readClock(state),weather:state.weather??'clear'});
+    syncClockControls();syncWeatherControls(world.getClockState().weather);
+    viewMode=state.viewMode||'third';world.setCameraMode(viewMode);$('view-setting').value=viewMode;
+    const pref=state.photoPreferences;
+    $('photo-filter').value=normalizePhotoFilter(pref?.filter);
+    if(Number.isFinite(pref?.fov))$('photo-zoom').value=pref.fov;
+    if(['16:9','1:1','9:16'].includes(pref?.ratio))$('photo-ratio').value=pref.ratio;
+    if(typeof pref?.npcs==='boolean')$('photo-npcs').checked=pref.npcs;
+    world.setCameraFov(state.cameraFov||65);
+    start();
+    if(state.helpOpen===true)showPanel('help-panel');
+    const destination=resumeDestination(state,journey.exploration,pois);
+    if(destination)void planRoute(destination,{track:false,closePanel:false});
+  }catch(error){
+    toast(`旅程暂时无法恢复：${error.message}`);
+  }finally{
+    $('continue-button').disabled=$('start-button').disabled=false;
+  }
+}
 
 function initDb(){return openPhotoAlbum();}
 async function restoreAlbumProgress(restorePhotos=false){
@@ -423,7 +452,7 @@ function enterPhoto({companionId=null,view='first'}={}){
 function exitPhoto(){
   if(!session.photography)return;cancelCapture();audio?.stopVoiceClip();$('photo-npc-line').hidden=true;world.setPhotoMode(false);session.exitPhoto();document.body.classList.remove('photo-mode');
   syncWeatherControls(world.getClockState().weather);syncClockControls();$('photo-panel').hidden=true;closePanels();for(const id of hudIds)$(id).hidden=false;
-  if(routePlanning||route?.reachable||pendingRoute)$('route-card').hidden=false;hud.update(world.getState());
+  if(planningPoi||route?.reachable||pendingRoute)$('route-card').hidden=false;hud.update(world.getState());
 }
 
 async function ensureGraph(){
@@ -453,7 +482,8 @@ async function openMap(district=null){
    $('district-filter').value=district;$('poi-search').value='';
    selectedPoi=null;$('poi-detail').hidden=true;
  }
- showPanel('map-panel');renderPoiList();
+ showPanel('map-panel');
+ if(selectedPoi)selectPoi(selectedPoi);else renderPoiList();
  if(typeof district==='string'&&mapData)resetMap();
  try{await ensureMap();drawMap();}catch(e){toast(e.message);}
 }
@@ -716,7 +746,10 @@ function selectPoi(p){
  const d=$('poi-detail'),components=placeComponents(p,pois),tour=world.getScenicRoutes().find(a=>a.poiId===p.id||a.objectId===p.objectId);
  d.innerHTML=`<h3>${escapeHtml(p.name)}</h3><p>${escapeHtml(districtLabel(p))} · ${escapeHtml(p.grade||p.category||'城市游览')}<br>${p.world?'可选择公共入口或观景点规划步行路线。':components.length?'选择下方地点分别查看和规划游览。':'位置资料尚未核实。'}</p><button class="primary poi-route-button" ${p.world?'':'disabled'}>规划步行路线 ↗</button><div class="scenic-stops"></div><div class="poi-components"></div><p>资料来源 <a href="${escapeHtml(sourceUrl(p))}" target="_blank" rel="noreferrer">查看原始来源</a></p>`;
  appendPoiVisuals(d,p);
- d.querySelector('.poi-route-button').onclick=()=>planRoute(p);
+ const routeButton=d.querySelector('.poi-route-button');
+ const planningHere=planningPoi?.id===p.id&&!planningPoi.itineraryStopKey;
+ if(planningHere)routeButton.textContent='取消规划';
+ routeButton.onclick=planningHere?cancelRoute:()=>planRoute(p);
  const narrative=poiNarratives?.byId?.[p.id];
  if(narrative){
   const section=document.createElement('div');section.className='poi-narrative';
@@ -849,13 +882,13 @@ function updatePassport(){
   }
 }
 
-async function passportAction(e){
+function passportAction(e){
   const button=e.target.closest('[data-passport]');
   if(!button||session.panel!=='journey-panel')return;
   const {passport,value}=button.dataset,trip=journey.exploration;
   if(passport==='district')return openMap(value);
   if(['pause','next','end'].includes(passport)){
-    if(itineraryRouteKey)cancelRoute();
+    if(hasItineraryRoute())cancelRoute();
     trip[passport]();
   }else if(passport==='start')trip.start(value);
   else if(passport==='retry')trip.retrySkipped();
@@ -863,35 +896,42 @@ async function passportAction(e){
   else if(passport==='go'){
     const stop=trip.go();
     if(stop){
-      updatePassport();saveProgress();
-      await planRoute({...stop.destination,itineraryStopKey:stop.key},{track:false});
+      updatePassport();
+      void planRoute({...stop.destination,itineraryStopKey:stop.key},{track:false});
+      return;
     }
   }
   updatePassport();saveProgress();
 }
 
+function hasItineraryRoute(){
+  return Boolean(planningPoi?.itineraryStopKey||route?.itineraryStopKey||pendingRoute?.poi.itineraryStopKey);
+}
 function cancelRoute(){
-  const hadItinerary=Boolean(itineraryRouteKey||route?.itineraryStopKey||pendingRoute?.poi?.itineraryStopKey);
-  routePlanRequest++;routePlanning=false;itineraryRouteKey=null;route=null;pendingRoute=null;auto=false;
+  const hadItinerary=hasItineraryRoute();
+  routePlanRequest++;planningPoi=null;route=null;pendingRoute=null;auto=false;
   world.setAutoWalk(false);world.setRoute(null);$('route-card').hidden=true;$('auto-walk').disabled=false;
   if(hadItinerary){journey.exploration.pause();updatePassport();}
   hud.update(world.getState());
   if(selectedPoi)selectPoi(selectedPoi);saveProgress();
 }
-async function planRoute(p,{track=true}={}){
+async function planRoute(p,{track=true,closePanel=true}={}){
   if(!p.world)return null;toast('正在沿真实道路规划路线…');
-  const hadItinerary=Boolean(itineraryRouteKey||route?.itineraryStopKey||pendingRoute?.poi?.itineraryStopKey);
-  const request=++routePlanRequest;itineraryRouteKey=p.itineraryStopKey??null;routePlanning=true;route=null;pendingRoute=null;auto=false;world.setRoute(null);world.setAutoWalk(false);
+  const hadItinerary=hasItineraryRoute();
+  const request=++routePlanRequest,isCurrent=()=>request===routePlanRequest;
+  planningPoi=p;route=null;pendingRoute=null;auto=false;world.setRoute(null);world.setAutoWalk(false);
   if(!p.itineraryStopKey&&hadItinerary){journey.exploration.pause();updatePassport();}
   if(hadItinerary)hud.update(world.getState());
   $('route-phase').textContent='规划中';$('route-name').textContent=p.name;$('route-distance').textContent='正在核对附近道路与通道…';
   $('auto-walk').disabled=true;$('route-card').hidden=false;
-  if(!p.itineraryStopKey&&selectedPoi?.id===p.id){const button=$('poi-detail').querySelector('.poi-route-button');button.textContent='取消规划';button.onclick=cancelRoute;}
+  if(selectedPoi&&visible('map-panel'))selectPoi(selectedPoi);
+  saveProgress();
   const originPanel=session.panel,originRevision=panelRevision;
-  const closeOriginPanel=()=>{if(request===routePlanRequest&&panelRevision===originRevision&&session.panel===originPanel&&(originPanel!=='map-panel'||(!p.itineraryStopKey&&selectedPoi?.id===p.id)))closePanels();};
+  const closeOriginPanel=()=>{if(closePanel&&isCurrent()&&panelRevision===originRevision&&session.panel===originPanel&&(originPanel!=='map-panel'||(!p.itineraryStopKey&&selectedPoi?.id===p.id)))closePanels();};
   try{
-    await ensureGraph();if(request!==routePlanRequest)return null;const result=await world.planPlaceRoute(graph,p,{isCurrent:()=>request===routePlanRequest});
-    if(request!==routePlanRequest)return result;
+    const result=await planCurrentRoute({prepare:ensureGraph,plan:current=>world.planPlaceRoute(graph,p,{isCurrent:current}),isCurrent});
+    if(!isCurrent()||!result)return null;
+    planningPoi=null;
     if(!result.reachable){
       if(result.reason==='off-road-start'&&result.startRoadPosition){
         route=null;auto=false;world.setRoute(null);world.setAutoWalk(false);
@@ -910,8 +950,14 @@ async function planRoute(p,{track=true}={}){
     $('route-distance').textContent=`${km(route.distance)} km · 约 ${Math.max(1,Math.round(route.distance/MOVE_SPEED/60))} 分钟步行\n${result.targetKind==='scenic-observation'?'终点位于本站打卡点。':result.destination?.role==='entrance'?'终点位于已建公共入口前。':result.targetSnapDistance>4?`终点距来源地图点约 ${Math.round(result.targetSnapDistance)} 米，请寻找实际入口。`:'终点位于来源位置附近道路。'}远途可中途保存。`;
     $('route-card').hidden=false;$('auto-walk').textContent='沿路线前行';
     if(track)journey.track(experience.registerPlace(p).id);closeOriginPanel();hud.update(world.getState());saveProgress();toast('步行路线已规划。');return result;
-  }catch(e){if(request===routePlanRequest){if(p.itineraryStopKey){journey.exploration.pause();updatePassport();}const reasons={'navigation-environment-changed':'附近地图已更新，请重新规划路线。','navigation-destination-unavailable':'目的地地图未能加载，请稍后重试。','navigation-chunk-budget':'这处入口暂时无法准备完整地图，请改选附近地点。'};toast(reasons[e.message]??`导航未完成：${e.message}`);}return null;}
-  finally{if(request===routePlanRequest){routePlanning=false;$('auto-walk').disabled=false;if(!p.itineraryStopKey&&selectedPoi?.id===p.id)selectPoi(selectedPoi);if(!route&&!pendingRoute)$('route-card').hidden=true;}}
+  }catch(e){if(isCurrent()){if(p.itineraryStopKey){journey.exploration.pause();updatePassport();}const reasons={'navigation-environment-changed':'附近地图已更新，请重新规划路线。','navigation-destination-unavailable':'目的地地图未能加载，请稍后重试。','navigation-chunk-budget':'这处入口暂时无法准备完整地图，请改选附近地点。'};toast(reasons[e.message]??`导航未完成：${e.message}`);}return null;}
+  finally{
+    if(isCurrent()){
+      planningPoi=null;$('auto-walk').disabled=false;
+      if(selectedPoi&&visible('map-panel'))selectPoi(selectedPoi);
+      if(!route&&!pendingRoute){$('route-card').hidden=true;saveProgress();}
+    }
+  }
 }
 function resetMap(){const b=mapData?.bounds??manifest.bounds;mapView.cx=(b.minX+b.maxX)/2;mapView.cz=(b.minZ+b.maxZ)/2;const rect=$('city-map').getBoundingClientRect();mapView.scale=Math.min((rect.width||800)/(b.maxX-b.minX),(rect.height||500)/(b.maxZ-b.minZ))*.85;drawMap();}
 let mapBase, mapBaseSignature='';
@@ -1059,13 +1105,15 @@ function bind(){
         if(route!==current)return;
         const request=routePlanRequest+1;
         const result=await planRoute(current.requestPoi,{track:!current.itineraryStopKey});
-        if(result?.reachable&&routePlanRequest===request){
-          auto=true;world.setAutoWalk(true);$('auto-walk').textContent='暂停前行';
+        if(result?.reachable&&routePlanRequest===request&&explorationVisible()){
+          world.setAutoWalk(true);auto=world.getState().autoWalk;
+          $('auto-walk').textContent=auto?'暂停前行':'沿路线前行';
         }
       });
       return;
     }
-    auto=!auto;world.setAutoWalk(auto);$('auto-walk').textContent=auto?'暂停前行':'沿路线前行';
+    world.setAutoWalk(!auto);auto=world.getState().autoWalk;
+    $('auto-walk').textContent=auto?'暂停前行':'沿路线前行';
   };$('cancel-route').onclick=cancelRoute;
   [...districts,UNKNOWN_DISTRICT].forEach(name=>$('district-filter').add(new Option(name,name)));
   $('district-filter').onchange=$('poi-search').oninput=()=>{
@@ -1101,7 +1149,10 @@ function bind(){
   listen(window,'pagehide',e=>{
     appSuspended=true;breakWalk();release();saveProgress();suspendPhotoPage();visitSince.clear();stopMapDrawing();
     cancelAnimationFrame(tickFrame);tickFrame=0;mapObserver.disconnect();
-    if(e.persisted){if(routePlanning){cancelRoute();journey.exploration.pause();saveProgress();}audio.setActive(false).catch(console.error);return;}
+    if(e.persisted){
+      routePlanRequest++;
+      audio.setActive(false).catch(console.error);return;
+    }
     routePlanRequest++;appListeners.abort();unsubscribeSession();unsubscribeGuide();unsubscribeRadio();input.dispose();hud.dispose();
     $('journey-panel').onclick=null;
     canvas.onpointerdown=canvas.onpointermove=canvas.onpointerup=canvas.onwheel=canvas.onpointercancel=canvas.onlostpointercapture=null;
@@ -1111,6 +1162,7 @@ function bind(){
     if(appSuspended){
       appSuspended=false;last=performance.now();input.clear();mapObserver.observe(canvas);
       tickFrame=requestAnimationFrame(tick);drawMap();
+      if(planningPoi)void planRoute(planningPoi,{track:!planningPoi.itineraryStopKey,closePanel:false});
     }
     resumePhotoPage();syncAudioActivity();
   });
@@ -1237,7 +1289,7 @@ function tick(){
   // Menus need a quiet background, while movement and live photography keep
   // their normal render cadence and resolution. Simulation remains unchanged.
   const menuBackground=!session.started||Boolean(session.panel);
-  if(!document.hidden&&(!menuBackground||now-lastRender>=1000/30)&&(!routePlanning||!visible('map-panel'))){world.render();lastRender=now;}
+  if(!document.hidden&&(!menuBackground||now-lastRender>=1000/30)&&(!planningPoi||!visible('map-panel'))){world.render();lastRender=now;}
   if(now-lastAudio>100){lastAudio=now;audio.update(world.getAmbience());}
   if(now-lastHud>500){
     syncAudioSettings();

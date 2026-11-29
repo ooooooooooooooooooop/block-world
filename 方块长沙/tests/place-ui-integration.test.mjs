@@ -7,6 +7,7 @@ import {bindGameInput} from '../src/game-input.mjs';
 import {createArrivalBannerTracker} from '../src/arrival-banner.mjs';
 import {nearbyPlaceDestinations} from '../src/place-interactions.mjs';
 import {createJourney} from '../src/journey.mjs';
+import {planCurrentRoute} from '../src/route-resume.mjs';
 import {SURFACE_METRO_EXITS} from '../src/wuyi-metro-exits.mjs';
 
 const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
@@ -42,7 +43,7 @@ function fixture(){
     input=bindGameInput({canvas:$('world'),getContext:session.snapshot,onAction:handleAction,onManualMove:()=>clearRest()});
     ({start,showPanel,closePanels,handleAction,updateInteractionHint,get resting(){return restingBenchId;},get announced(){return announcedDiscoveries;},input});
   `,{document,performance:win.performance,createPlaySession:()=>session,createDialoguePicker:()=>null,
-    createArrivalBannerTracker,createJourney,nearbyPlaceDestinations,bindGameInput,testWorld:world,testCalls:calls,
+    createArrivalBannerTracker,createJourney,planCurrentRoute,nearbyPlaceDestinations,bindGameInput,testWorld:world,testCalls:calls,
     testJourney:createJourney({pois:[destination],legacyVisited:[destination.id]}),setTimeout:()=>0,clearTimeout(){},
     localStorage:{setItem(){}},manifest:{},requestAnimationFrame(){}});
   const key=code=>{
@@ -79,10 +80,10 @@ test('key E gives NPC priority and is blocked in dialogue, photo, panel and ligh
 test('the place navigation button plans the nearby POI and an old request cannot close a reopened panel',async()=>{
   const f=fixture();f.key('KeyE');
   assert.equal(f.session.panel,'place-panel');assert.equal(f.get('place-route').hidden,false);
-  f.get('place-route').onclick();await Promise.resolve();await Promise.resolve();
+  f.get('place-route').onclick();await new Promise(setImmediate);
   assert.ok(f.calls.includes('p'));
   f.api.closePanels();f.key('KeyE');f.finishRoute();
-  await Promise.resolve();await Promise.resolve();
+  await new Promise(setImmediate);
   assert.equal(f.session.panel,'place-panel');
   assert.equal(f.get('route-phase').textContent,'步行前往');
 });

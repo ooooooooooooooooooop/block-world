@@ -134,8 +134,19 @@ async function checkPhotoStamps(browser,baseUrl,boot){
   const legacyReceipt=stampedAlbum.stamps.find(s=>s.id===PHOTO_LOOKOUTS[0].id);
   const legacyPhoto=stampedAlbum.photos.find(p=>p.id===legacyReceipt.photoId);
   assert.ok(legacyPhoto.bytes.length>1000&&legacyPhoto.visibleSubjects.some(s=>s.visibleSamples>0));
+  await page.reload({waitUntil:'domcontentloaded'});await boot(page);
+  await page.locator('#continue-button').click();
+  await page.locator('#welcome').waitFor({state:'hidden'});
+  assert.deepEqual(await page.evaluate(readAlbum,{includeBytes:true}),stampedAlbum);
   await page.keyboard.press('p');
   await page.locator('.album-item').first().waitFor({state:'visible'});
+  assert.equal(await page.locator('.album-item').count(),stampedAlbum.photos.length);
+  await page.locator('.album-open').first().click();
+  await page.waitForFunction(()=>document.querySelector('#album-full-image').naturalWidth===320);
+  assert.equal(await page.locator('#album-full-image').evaluate(img=>img.naturalHeight),180);
+  await close('album-viewer');
+  await page.locator('.album-item').first().waitFor({state:'visible'});
+  evidence.checks.push({name:'five-photo-stamps-and-original-view-reload',passed:true,stamps:stampIds});
   const removePhoto=page.locator('.album-item [data-action="delete"]');
   let remaining=stampedAlbum.photos.length;
   assert.equal(await removePhoto.count(),remaining);
@@ -301,6 +312,37 @@ try{
  const themes=await themeButtons.evaluateAll(buttons=>buttons.map(b=>b.dataset.value));
  assert.deepEqual(themes,['orange-isle','yuelu-mountain','yanghu-wetland','houhu-art-park','old-town','xiangjiang-night','yanghu-houhu-ride','xiangjiang-culture']);
  const planned=[];
+ const go=page.locator('#passport-itineraries [data-passport="go"]');
+ {
+   const theme='yanghu-wetland';
+   await themeButtons.and(page.locator(`[data-value="${theme}"]`)).click();
+   await page.evaluate(async ()=>{
+    const {buildItineraries}=await import('/src/itineraries.mjs');
+    const {world:{x,z}}=buildItineraries().find(t=>t.id==='yanghu-wetland').stops[0].destination;
+    const {chunkSize,chunks}=window.__game.manifest;
+    const source=chunks[`${Math.floor(x/chunkSize)}_${Math.floor(z/chunkSize)}`];
+    if(!source)throw Error('Missing retry fixture chunk');
+    const fetchOriginal=window.fetch,target=new URL(source,location.href).href;
+    window.fetch=(input,options)=>{
+     if(new URL(input,location.href).href!==target)return fetchOriginal(input,options);
+     window.fetch=fetchOriginal;
+     window.qaChunkTimedOut=true;
+     return Promise.reject(new DOMException('Injected destination fetch timeout','AbortError'));
+    };
+   });
+   await go.click();
+   await page.waitForFunction(()=>!document.querySelector('#auto-walk').disabled,null,{timeout:90000});
+   assert.equal(await page.evaluate(()=>window.qaChunkTimedOut),true);
+   assert.match(await page.locator('#toast').textContent(),/目的地地图未能加载/);
+   assert.equal(await page.evaluate(()=>window.__game.route),null);
+   assert.equal((await readSave()).journey.explorationV1.active.paused,true);
+   assert.equal((await readSave()).routeItineraryStopKey,null);
+   await go.click();
+   await page.waitForFunction(()=>window.__game.route?.itineraryStopKey?.startsWith('yanghu-wetland:'),null,{timeout:90000});
+   await page.keyboard.press('b');
+   await page.locator('#passport-itineraries [data-passport="end"]').click();
+   evidence.checks.push({name:'destination-chunk-timeout-retry',passed:true});
+ }
  for(const theme of themes){
   await themeButtons.and(page.locator(`[data-value="${theme}"]`)).click();
   await page.locator('#passport-itineraries [data-passport="go"]').click();
@@ -348,7 +390,7 @@ try{
     const adjacent=game.graph.nodes.get(10185630759);
     const {x,z}=stop.destination.world,yaw=Math.atan2(x-adjacent.x,adjacent.z-z);
     const start={x:(x+adjacent.x)/2,z:(z+adjacent.z)/2,yaw,mobility:{distanceRidden:999}};
-    return {stop,restored:await game.world.restore(start)};
+    return {stop,start,restored:await game.world.restore(start)};
    });
    assert.equal(station.restored,true);
    await page.locator('#journey-panel').waitFor({state:'hidden'});
@@ -367,6 +409,11 @@ try{
    await page.keyboard.press('b');
    assert.equal(await rideMilestone.textContent(),'999/1000');
    await close('journey-panel');
+   await page.keyboard.press('r');
+   assert.equal((await state()).mobility.mode,'ride');
+   await page.keyboard.press('r');
+   assert.equal((await state()).mobility.mode,'walk');
+   assert.equal(await page.evaluate(p=>window.__game.world.restore(p),station.start),true);
    await page.keyboard.press('r');
    assert.equal((await state()).mobility.mode,'ride');
    const arrival=await page.evaluate(destination=>{
@@ -413,9 +460,42 @@ try{
  assert.equal(await page.locator('#map-panel').isVisible(),true);
  await page.locator('#poi-search').fill('杜甫');await page.locator('.poi-row').first().waitFor();
  await page.screenshot({path:'build/validation/city-map.png'});
+ await page.evaluate(()=>{
+  const {world}=window.__game,original=world.planPlaceRoute;
+  world.planPlaceRoute=async (...args)=>{
+   world.planPlaceRoute=original;
+   const result=await original(...args);
+   const gate=Promise.withResolvers();
+   window.qaReleaseCancelled=gate.resolve;
+   await gate.promise;
+   return result;
+  };
+ });
+ await page.locator('.poi-row').first().click();
+ await page.locator('.poi-route-button').click();
+ await page.waitForFunction(()=>window.qaReleaseCancelled,null,{timeout:90000});
+ await page.locator('.poi-route-button').filter({hasText:'取消规划'}).click();
+ await page.evaluate(async ()=>{
+  window.qaReleaseCancelled();
+  await new Promise(requestAnimationFrame);
+ });
+ assert.equal((await readSave()).routePoiId,null);
+ assert.equal(await page.evaluate(()=>window.__game.route),null);
  console.log('QA map passed');
  evidence.checks.push({name:'map-search',passed:true});
  await close('map-panel');
+ await page.locator('#minimap-button').click();
+ await page.locator('#poi-search').fill('橘子洲');
+ await page.locator('#poi-list').getByText('橘子洲',{exact:true}).click();
+ await page.locator('.poi-route-button').click();
+ await page.waitForFunction(()=>!document.querySelector('#auto-walk').disabled,null,{timeout:90000});
+ assert.equal(await page.evaluate(()=>window.__game.route?.reachable),true,await page.locator('#toast').textContent());
+ await page.locator('#cancel-route').click();
+ assert.equal(await page.evaluate(()=>window.__game.route),null);
+ assert.equal((await state()).autoWalk,false);
+ assert.equal((await readSave()).routePoiId,null);
+ evidence.checks.push({name:'minimap-search-plan-cancel',passed:true});
+ console.log('QA minimap route and cancel passed');
  await page.keyboard.press('c');await page.locator('#shutter').click();
  await page.waitForFunction(()=>window.__game.photo?.size>1000,{timeout:30000});
  const photo=await page.evaluate(()=>({type:window.__game.photo.type,size:window.__game.photo.size}));
@@ -434,12 +514,33 @@ try{
  await close('photo-preview');await page.locator('#exit-photo').click();
  await page.keyboard.press('p');await page.locator('.album-item').first().waitFor({state:'visible'});assert.equal(await page.locator('.album-item').count(),1);
  await close('album-panel');
- await page.locator('#settings-button').click();await page.locator('#save-progress').click();
+ await page.locator('#settings-button').click();
+ const quality=page.locator('#quality-setting');
+ for(const tier of ['high','medium','low']){
+  await quality.selectOption(tier);
+  assert.equal(await page.evaluate(()=>localStorage.getItem('block-changsha-quality')),tier);
+ }
+ const sound=page.locator('#sound-button');
+ if(await sound.getAttribute('aria-checked')==='false')await sound.click();
+ await page.locator('#sound-volume').fill('63');
+ await sound.click();
+ await page.locator('#save-progress').click();
+ await close('settings-panel');
+ await page.keyboard.press('h');
  const stored=await readSave();
  assert.ok(stored.distanceWalked>.5);await page.reload({waitUntil:'domcontentloaded'});await boot(page);
  const savedOnReload=await readSave();
  await page.locator('#continue-button').click();
  await page.locator('#welcome').waitFor({state:'hidden'});
+ await page.locator('#help-panel').waitFor();
+ await close('help-panel');
+ await page.locator('#settings-button').click();
+ assert.equal(await quality.inputValue(),'low');
+ assert.equal(await sound.getAttribute('aria-checked'),'false');
+ assert.equal(await page.locator('#sound-volume').inputValue(),'63');
+ await quality.selectOption('medium');
+ await close('settings-panel');
+ evidence.checks.push({name:'quality-volume-mute-help-reload',passed:true});
  const restored=await state();
  assert.ok(Math.hypot(restored.x-stored.x,restored.z-stored.z)<1);
  assert.equal(restored.mobility.mode,'walk');
@@ -622,7 +723,7 @@ try{
 
  assert.deepEqual(errors,[]);
  evidence.passed=true;
- console.log(JSON.stringify({webgl:evidence.webgl,performance:evidence.performance,themes:themes.length,
+ console.log(JSON.stringify({checks:evidence.checks.length,webgl:evidence.webgl,performance:evidence.performance,themes:themes.length,
   reload:true,legacy:true,errors:errors.length},null,2));
 }catch(e){evidence.passed=false;evidence.failure=e.stack;await page?.screenshot({path:'build/validation/failure.png',timeout:10000}).catch(()=>{});throw e;}
 finally{

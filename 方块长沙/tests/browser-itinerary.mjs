@@ -82,6 +82,7 @@ async function checkCrossDistrictTrip(baseUrl){
  const passport=action=>page.locator(`#passport-itineraries [data-passport="${action}"]`);
  const statuses=()=>page.locator('#passport-itineraries ol li small').allTextContents();
  const close=id=>page.locator(`[data-close="${id}"]`).click();
+ const routeKey=key=>page.waitForFunction(key=>window.__game.route?.itineraryStopKey===key,key,{timeout:90000});
  const walkRoute=async (name,{start=()=>page.locator('#auto-walk').press('Enter')}={})=>{
   await start();
   const deadline=performance.now()+150000;
@@ -184,13 +185,48 @@ async function checkCrossDistrictTrip(baseUrl){
   }),true);
   await page.keyboard.press('b');
   await passport('start').and(page.locator(`[data-value="${id}"]`)).click();
+  await page.evaluate(()=>{
+   const {world}=window.__game,original=world.planPlaceRoute;
+   world.planPlaceRoute=async (...args)=>{
+    const result=await original(...args);
+    if(!args[1].itineraryStopKey)return result;
+    if(!result.reachable)throw Error('Expected a viable delayed passport route');
+    world.planPlaceRoute=original;
+    const gate=Promise.withResolvers();
+    window.qaReleaseRoute=gate.resolve;
+    await gate.promise;
+    return result;
+   };
+  });
+  await passport('go').click();
+  await page.waitForFunction(()=>window.qaReleaseRoute,null,{timeout:90000});
+  await close('journey-panel');
+  const ordinary=await page.evaluate(async destination=>{
+   const result=await window.__game.planRoute(destination);
+   return {reachable:result?.reachable,reason:result?.reason,message:document.querySelector('#toast').textContent};
+  },trip.stops[0].destination);
+  assert.equal(ordinary.reachable,true,JSON.stringify(ordinary));
+  const ordinaryId=await page.evaluate(async ()=>{
+   const id=window.__game.route.poiId;
+   window.qaReleaseRoute();
+   await new Promise(requestAnimationFrame);
+   if(window.__game.route.poiId!==id||window.__game.route.itineraryStopKey)throw Error('Obsolete passport route applied');
+   return id;
+  });
+  assert.equal((await save()).routePoiId,ordinaryId);
+  assert.equal((await save()).journey.explorationV1.active.paused,true);
+  assert.deepEqual((await save()).journey.explorationV1.active.receipts,{});
+  await page.locator('#cancel-route').click();
+  await page.keyboard.press('b');
+  evidence.checks.push({name:'passport-to-map-stale-result',passed:true,staleBackfills:0});
   let photoEvidence;
   for(const [index,stop] of trip.stops.entries()){
    assert.equal(await page.evaluate(destination=>window.__game.world.getScenicArrival(destination),stop.destination),null);
    const departure=(await state()).distanceWalked;
    let arrival;
    for(let attempt=1;attempt<=3;attempt++){
-    await passport('go').click();
+    if(index===3&&attempt===1)await close('journey-panel');
+    else await passport('go').click();
     await page.waitForFunction(key=>window.__game.route?.itineraryStopKey===key,stop.key,{timeout:90000});
     await page.locator('#journey-panel').waitFor({state:'hidden'});
     const route=await page.evaluate(()=>{
@@ -241,10 +277,9 @@ async function checkCrossDistrictTrip(baseUrl){
    if(index===2){
     await takeLookoutPhoto();
     const beforePhoto=await originalPhoto();
-    await close('journey-panel');
-    await page.locator('#settings-button').click();
-    await page.locator('#save-progress').click();
-    await close('settings-panel');
+    await passport('go').click();
+    await routeKey(keys[3]);
+    await page.locator('#journey-panel').waitFor({state:'hidden'});
     await page.keyboard.press('b');
     const before=await save(),expectedStatuses=await statuses();
     assert.ok(before.distanceWalked>0&&before.journey.photoStamps.includes(goal.id));
@@ -252,6 +287,9 @@ async function checkCrossDistrictTrip(baseUrl){
     await tripContext.close();
     tripContext=null;
     await open('#continue-button');
+    await page.waitForFunction(()=>!document.querySelector('#auto-walk').disabled,null,{timeout:150000});
+    assert.equal(await page.evaluate(()=>window.__game.route?.itineraryStopKey),keys[3],await page.locator('#toast').textContent());
+    assert.equal((await state()).autoWalk,false);
     const restored=await state();
     assert.equal(restored.distanceWalked,before.distanceWalked);
     assert.equal(restored.mobility.distanceRidden,before.mobility.distanceRidden);
@@ -259,6 +297,10 @@ async function checkCrossDistrictTrip(baseUrl){
     await page.keyboard.press('p');
     await page.locator('.album-item').first().waitFor({state:'visible'});
     assert.equal(await page.locator('.album-item').count(),1);
+    await page.locator('.album-open').click();
+    await page.waitForFunction(()=>document.querySelector('#album-full-image').naturalWidth===1920);
+    assert.equal(await page.locator('#album-full-image').evaluate(img=>img.naturalHeight),1080);
+    await close('album-viewer');
     const afterPhoto=await originalPhoto();
     assert.ok(afterPhoto.png.equals(beforePhoto.png),'Recovered original PNG bytes differ');
     assert.equal(afterPhoto.sha256,beforePhoto.sha256);
@@ -278,7 +320,8 @@ async function checkCrossDistrictTrip(baseUrl){
     console.log('QA cross-district restored',JSON.stringify(photoEvidence));
    }
   }
-  result={trip:trip.title,stops:trip.stops.map(stop=>stop.name),districts:trip.districts,...photoEvidence};
+  result={trip:trip.title,stops:trip.stops.map(stop=>stop.name),districts:trip.districts,
+   resumedStop:keys[3],duplicateCheckIns:0,...photoEvidence};
  }finally{
   try{await tripContext?.close();}
   finally{
