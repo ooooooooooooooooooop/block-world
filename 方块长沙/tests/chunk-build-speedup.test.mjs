@@ -66,7 +66,10 @@ function instrumentWorld(t){
     if(url===world){
       source=replace(source,'function commitChunk(key,data){','function commitChunk(key,data){const buildStart=performance.now();');
       source=replace(source,'evictChunks(key);\n    return entry;',`evictChunks(key);\n    ${p}?.build.set(key,performance.now()-buildStart);return entry;`);
-      source=replace(source,'return { update, render, resize, pumpStreaming:', 'return { loadChunkKey, update, render, resize, pumpStreaming:');
+      source=replace(source,'return { update, render, resize, pumpStreaming:', `return { loadChunkKey,
+        photoSubjectIdsForChunk:key=>placeBindings.subjects()
+          .filter(subject=>[...subject.roots.values()].some(root=>root.owner===key)).map(subject=>subject.objectId),
+        update, render, resize, pumpStreaming:`);
       source=replace(source,'export function mergeStaticMeshes(', 'function mergeStaticMeshesImpl(');
       source+=`\nexport function mergeStaticMeshes(...args){const start=performance.now();try{return mergeStaticMeshesImpl(...args);}finally{if(${p})${p}.batch+=performance.now()-start;}}`;
     }else{
@@ -110,6 +113,41 @@ function fixture(t){
     buildingSourceSha256:read('data/building-assets.json').sourceSha256,buildingExteriorCatalog:read('data/building-exteriors.json')};
 }
 
+const beforeSecondWave={linearBatchRemoval:false,fastWalkExtraction:false,terrainCellBounds:false,fastBuildingWallSpan:false};
+
+function chunkSnapshot(world,entry){
+  const {elapsedMs,timings,...ownership}=entry.visibleSurfaceOwnership;
+  const index=entry.walkSurfaceIndex,support=index.evidence(),bounds=entry.walkBounds;
+  const patches=bounds.isEmpty()?[]:index.footprintPatches(
+    (bounds.min.x+bounds.max.x)/2,(bounds.min.z+bounds.max.z)/2,
+    Math.max(bounds.max.x-bounds.min.x,bounds.max.z-bounds.min.z)/2+1,0,Infinity);
+  assert.equal(patches.length,support.triangles+support.groundTriangles,entry.key);
+  return{render:renderDigest(entry.group),ownership,colliders:[...entry.furniture],
+    support:{...support,patchDigest:createHash('sha256').update(JSON.stringify(patches)).digest('hex')},
+    buildings:entry.buildings,photoSubjectIds:world.photoSubjectIdsForChunk(entry.key)};
+}
+
+function snapshotDigest(snapshot){
+  // A shared slope-contact list can belong to thousands of colliders.
+  const seen=new WeakMap(),hash=createHash('sha256');
+  let next=0;
+  const reference=(_,value)=>{
+    if(value===null||typeof value!=='object')return value;
+    if(seen.has(value))return {$ref:seen.get(value)};
+    seen.set(value,next++);
+    return value;
+  };
+  for(const [key,value] of Object.entries(snapshot)){
+    hash.update(JSON.stringify(key));
+    if(Array.isArray(value)){
+      hash.update('[');
+      for(const row of value)hash.update(JSON.stringify(row,reference)??'null').update(',');
+      hash.update(']');
+    }else hash.update(JSON.stringify(value,reference));
+  }
+  return hash.digest('hex');
+}
+
 test('cold chunks preserve exact geometry, ownership, collision, support and photo subjects',async t=>{
   const probe=instrumentWorld(t),config=fixture(t);
   const {createWorld,mergeStaticMeshes,disposeTree}=await import('../src/world.mjs');
@@ -134,7 +172,23 @@ test('cold chunks preserve exact geometry, ownership, collision, support and pho
     return digest;
   };
   assert.equal(batchFixture(true),batchFixture(false));
-  const measure=async fast=>{
+  const mixedBatch=linearBatchRemoval=>{
+    const root=new THREE.Group(),material=new THREE.MeshBasicMaterial(),sources=[];
+    for(let i=0;i<6;i++){
+      const child=i===1||i===4?new THREE.Group():new THREE.Mesh(new THREE.BoxGeometry(),material);
+      child.name=String(i);child.castShadow=i>=3;root.add(child);
+      if(child.isMesh)sources.push(child);
+    }
+    mergeStaticMeshes(root,material,{linearBatchRemoval});
+    assert.deepEqual(root.children.map(c=>c.name),['1','4','','']);
+    assert.ok(sources.every(mesh=>mesh.parent===null));
+    assert.ok(root.children.every(child=>child.parent===root));
+    const digest=renderDigest(root);
+    disposeTree(root);
+    return digest;
+  };
+  assert.equal(mixedBatch(true),mixedBatch(false));
+  const measure=async (visualDetails={})=>{
     probe.build.clear();probe.cut=probe.batch=0;
     const cutHash=createHash('sha256');
     let cutVertices=0,cutFaces=0;
@@ -144,7 +198,7 @@ test('cold chunks preserve exact geometry, ownership, collision, support and pho
       cutHash.update(bytes(position)).update(bytes(g.index));
     };
     const start=performance.now();
-    const world=await createWorld({...config,visualDetails:fast?{}:{useOpeningGrid:false,fastStaticBatching:false}});
+    const world=await createWorld({...config,visualDetails});
     try{
       for(let i=0;i<100&&world.getState().loading;i++){
         await new Promise(resolve=>setImmediate(resolve));
@@ -161,9 +215,7 @@ test('cold chunks preserve exact geometry, ownership, collision, support and pho
       for(const key of keys){
         const entry=await world.loadChunkKey(key,true);
         assert.ok(entry,key);
-        const {elapsedMs,timings,...ownership}=entry.visibleSurfaceOwnership;
-        chunks[key]={render:renderDigest(entry.group),ownership,colliders:[...entry.furniture],
-          support:entry.walkSurfaceIndex.evidence(),buildings:entry.buildings};
+        chunks[key]=chunkSnapshot(world,entry);
       }
       assert.ok(Object.values(chunks).some(chunk=>chunk.colliders.length>0));
       const {x,y,z}=world.getState();
@@ -174,30 +226,98 @@ test('cold chunks preserve exact geometry, ownership, collision, support and pho
       return{timings,chunks,supports,subjects,cut:{cutVertices,cutFaces,digest:cutHash.digest('hex')}};
     }finally{probe.cutGeometry=null;world.dispose();}
   };
-  const slow=await measure(false),fast=await measure(true);
-  t.diagnostic(JSON.stringify({unit:'ms',chunks:10,legacy:slow.timings,accelerated:fast.timings}));
+  const slow=await measure({...beforeSecondWave,useOpeningGrid:false,fastStaticBatching:false});
+  const before=await measure(beforeSecondWave),fast=await measure();
+  t.diagnostic(JSON.stringify({unit:'ms',chunks:10,legacy:slow.timings,before:before.timings,accelerated:fast.timings}));
   assert.deepEqual(fast.chunks,slow.chunks);
   assert.deepEqual(fast.supports,slow.supports);
   assert.deepEqual(fast.subjects,slow.subjects);
   assert.deepEqual(fast.cut,slow.cut);
+  assert.deepEqual({...fast,timings:null},{...before,timings:null});
   if(process.env.BLOCK_WORLD_COLD_P95==='1'){
     const samples=[fast.timings.neighborhoodMs];
-    for(let i=1;i<5;i++)samples.push((await measure(true)).timings.neighborhoodMs);
+    for(let i=1;i<5;i++)samples.push((await measure()).timings.neighborhoodMs);
     const p95=[...samples].sort((a,b)=>a-b)[Math.ceil(samples.length*.95)-1];
     t.diagnostic(JSON.stringify({neighborhoodSamplesMs:samples,p95Ms:p95}));
     assert.ok(p95<15000,`cold neighborhood P95 ${p95.toFixed(1)} ms`);
   }
-  if(process.env.BLOCK_WORLD_ALL_CHUNKS==='1'){
-    const world=await createWorld(config);
-    try{
-      const failures=[],keys=Object.keys(config.manifest.chunks);
-      for(const key of keys){
-        if(!await world.loadChunkKey(key,true))failures.push(key);
-      }
-      assert.deepEqual(failures,[]);
-      assert.equal(keys.length,515);
-      t.diagnostic('city assembly 515/515, 0 failures');
-    }finally{world.dispose();}
+});
+
+if(process.env.BLOCK_WORLD_ALL_CHUNKS==='1'){
+  test('city assembly matches every chunk before and after the second wave',async t=>{
+    instrumentWorld(t);
+    const config=fixture(t),{createWorld}=await import('../src/world.mjs');
+    config.manifest={...config.manifest,cacheLimit:9};
+    const keys=Object.keys(config.manifest.chunks),baseline=new Map();
+    for(const visualDetails of [beforeSecondWave,{}]){
+      const world=await createWorld({...config,visualDetails});
+      try{
+        for(const [i,key] of keys.entries()){
+          const entry=await world.loadChunkKey(key,true);
+          assert.ok(entry,key);
+          const snapshot=chunkSnapshot(world,entry);
+          const digest=snapshotDigest(snapshot);
+          if(visualDetails===beforeSecondWave)baseline.set(key,digest);
+          else assert.equal(digest,baseline.get(key),key);
+          if((i+1)%100===0)console.info(`city ${visualDetails===beforeSecondWave?'before':'after'} ${i+1}/${keys.length}`);
+        }
+      }finally{world.dispose();}
+    }
+    assert.equal(keys.length,515);
+    t.diagnostic('city assembly and chunk digests 515/515, 0 failures');
+  });
+}
+
+test('linear batch removal preserves event order, callback tree state and single disposal',async()=>{
+  const {mergeStaticMeshes,disposeTree}=await import('../src/world.mjs');
+  const run=(linearBatchRemoval,observedTypes)=>{
+    const group=new THREE.Group(),material=new THREE.MeshBasicMaterial();
+    const events=[],orphanCounts=[],disposals=[0,0];
+    const observe=(target,type,childName)=>{
+      if(!observedTypes.includes(type))return;
+      target.addEventListener(type,event=>{
+        events.push([event.type,childName??event.child.name]);
+        if(type==='dispose'||type==='childadded'){
+          orphanCounts.push(group.children.filter(child=>child.parent===null).length);
+        }
+      });
+    };
+    for(let i=0;i<2;i++){
+      const geometry=new THREE.BoxGeometry();
+      const dispose=geometry.dispose.bind(geometry);
+      // Count calls without registering a listener in the listener-free case.
+      geometry.dispose=()=>{disposals[i]++;dispose();};
+      const mesh=new THREE.Mesh(geometry,material);
+      mesh.name=`source-${i}`;
+      mesh.position.x=2*i;
+      group.add(mesh);
+      observe(mesh,'removed',mesh.name);
+      observe(geometry,'dispose',mesh.name);
+    }
+    observe(group,'childremoved');
+    observe(group,'childadded');
+
+    mergeStaticMeshes(group,material,{linearBatchRemoval});
+    const digest=renderDigest(group);
+    disposeTree(group);
+    return{events,orphanCounts,disposals,digest};
+  };
+
+  const expectedEvents=[
+    ['removed','source-0'],['childremoved','source-0'],['dispose','source-0'],
+    ['removed','source-1'],['childremoved','source-1'],['dispose','source-1'],
+    ['childadded',''],
+  ];
+  const types=['childremoved','childadded','removed','dispose'];
+  for(const observedTypes of [types,...types.map(type=>[type]),[]]){
+    const label=observedTypes.join(', ')||'no listeners';
+    const expected=expectedEvents.filter(([type])=>observedTypes.includes(type));
+    const callbackCount=expected.filter(([type])=>type==='dispose'||type==='childadded').length;
+    const standard=run(false,observedTypes),linear=run(true,observedTypes);
+    assert.deepEqual(standard.events,expected,label);
+    assert.deepEqual(standard.orphanCounts,Array(callbackCount).fill(0),label);
+    assert.deepEqual(standard.disposals,[1,1],label);
+    assert.deepEqual(linear,standard,label);
   }
 });
 

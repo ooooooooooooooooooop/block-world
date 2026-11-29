@@ -44,9 +44,14 @@ function surfaceRoles(geometry,canonical,entry,volume){
    const surface=g.attributes.surfaceRole?.getX(i);
    if((surface===SURFACE.UNDERSIDE||surface==null&&n.getY(i)<-.5)&&volume.ceilingMaterial)role='ceiling';
    else if((surface===SURFACE.WALL||surface==null&&Math.abs(n.getY(i))<.5)&&volume.interiorMaterial){
-    const vertices=[0,1,2].map(k=>[p.getX(i+k)+entry.originX,p.getZ(i+k)+entry.originZ]),a=vertices[0];
-    const b=vertices.slice(1).sort((p,q)=>Math.hypot(q[0]-a[0],q[1]-a[1])-Math.hypot(p[0]-a[0],p[1]-a[1]))[0];
-    const exterior=exteriorSpan(a,b,edges);
+    const a=[p.getX(i)+entry.originX,p.getZ(i)+entry.originZ];
+    const b=[p.getX(i+1)+entry.originX,p.getZ(i+1)+entry.originZ];
+    const c=[p.getX(i+2)+entry.originX,p.getZ(i+2)+entry.originZ];
+    const distance=p=>Math.hypot(p[0]-a[0],p[1]-a[1]);
+    const farthest=entry.fastBuildingWallSpan===false
+      ?[b,c].sort((p,q)=>distance(q)-distance(p))[0]
+      :distance(c)>distance(b)?c:b;
+    const exterior=exteriorSpan(a,farthest,edges);
     if(!exterior)role='interior';
    }
    slots[role].push(i,i+1,i+2);

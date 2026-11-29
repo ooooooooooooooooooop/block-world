@@ -511,7 +511,7 @@ function cloneStaticBatch(meshes,material,weightedHeritage){
   return geometry;
 }
 
-export function mergeStaticMeshes(group, material, {volumeTriangles,fastStaticBatching=true} = {}) {
+export function mergeStaticMeshes(group, material, {volumeTriangles,fastStaticBatching=true,linearBatchRemoval=true} = {}) {
   // Baking must preserve the source draw contract, not just its material.
   // Animated/custom consumers and unknown vertex channels keep their meshes.
   if(Array.isArray(material)||group.userData.tianxinRefined)return;
@@ -527,16 +527,34 @@ export function mergeStaticMeshes(group, material, {volumeTriangles,fastStaticBa
     const key=[volume,mesh.castShadow,mesh.receiveShadow,mesh.layers.mask,mesh.renderOrder,mesh.frustumCulled,mesh.customDepthMaterial?.uuid,mesh.customDistanceMaterial?.uuid].join(':');
     if(!batches.has(key))batches.set(key,[]);batches.get(key).push(mesh);
   }
-  for(const meshes of batches.values()){
+  // Preserve Object3D event order for callers observing the intermediate tree.
+  // Three.js hasEventListener(type, listener) requires a specific callback.
+  const hasAnyEventListener=(target,type)=>Boolean(target._listeners?.[type]?.length);
+  const compact=linearBatchRemoval&&!hasAnyEventListener(group,'childremoved')&&!hasAnyEventListener(group,'childadded')&&
+    ![...batches.values()].some(meshes=>meshes.length>1&&meshes.some(mesh=>
+      hasAnyEventListener(mesh,'removed')||hasAnyEventListener(mesh.geometry,'dispose')));
+  let removed;
+  try{for(const meshes of batches.values()){
     if(meshes.length<2)continue;
     const fast=fastStaticBatching&&meshes.every(canWriteStaticBatch);
     const geometry=(fast?writeStaticBatch:cloneStaticBatch)(meshes,material,weightedHeritage);
     const volume=volumeTriangles&&meshes[0].userData.buildingVolume&&!material.userData?.cityFacadeAtlas;
     const parts=partitionRenderGeometry(geometry,{maxTriangles:volume?volumeTriangles:undefined,fastCopy:fast});
-    for(const mesh of meshes){group.remove(mesh);mesh.geometry.dispose();}
+    for(const mesh of meshes){
+      if(compact){(removed??=new Set()).add(mesh);mesh.parent=null;}
+      else group.remove(mesh);
+      mesh.geometry.dispose();
+    }
     for(const part of parts){
       if(!part.boundingSphere)part.computeBoundingSphere();
       const merged=new THREE.Mesh(part,material),source=meshes[0];merged.castShadow=source.castShadow;merged.receiveShadow=source.receiveShadow;merged.layers.mask=source.layers.mask;merged.renderOrder=source.renderOrder;merged.frustumCulled=source.frustumCulled;merged.customDepthMaterial=source.customDepthMaterial;merged.customDistanceMaterial=source.customDistanceMaterial;group.add(merged);
+    }
+  }}finally{
+    if(removed){
+      const children=group.children;
+      let write=0;
+      for(const child of children)if(!removed.has(child))children[write++]=child;
+      children.length=write;
     }
   }
 }
@@ -1292,7 +1310,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       const deck=surface?.kind==='native-bridge'&&outdoorDecks.get(surface.sourceKey);
       if(deck&&!surface.rideBand)surface.rideBand=classifyRideBand({...deck,outdoorPublicArea:true});
     });
-    entry.walkSurfaceIndex=createWalkSurfaceIndex(entry.group);
+    entry.walkSurfaceIndex=createWalkSurfaceIndex(entry.group,{fastWalkExtraction:visualDetails.fastWalkExtraction});
     entry.walkBounds=new THREE.Box3();
     const supportBounds=new THREE.Box3(),localSize=new THREE.Vector3();
     entry.group.traverse(mesh=>{
@@ -1355,7 +1373,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     entry.visibleSurfaceOwnership=resolveVisibleSurfaces(entry.group);
     entry.cameraOccluders=snapshotCameraOccluders(entry.group);
     if(entry.instanceWuyiRelief)instanceFacadeRelief(entry.group,()=>reliefUnitBox??=new THREE.BoxGeometry(1,1,1));
-    const groups=[];entry.group.traverse(o=>{if(o.isGroup)groups.push(o);});for(const group of groups){const materials=new Set(group.children.filter(o=>o.isMesh&&!o.isInstancedMesh).map(o=>o.material));for(const material of materials)mergeStaticMeshes(group,material,{volumeTriangles:8192,fastStaticBatching:visualDetails.fastStaticBatching});}
+    const groups=[];entry.group.traverse(o=>{if(o.isGroup)groups.push(o);});for(const group of groups){const materials=new Set(group.children.filter(o=>o.isMesh&&!o.isInstancedMesh).map(o=>o.material));for(const material of materials)mergeStaticMeshes(group,material,{volumeTriangles:8192,fastStaticBatching:visualDetails.fastStaticBatching,linearBatchRemoval:visualDetails.linearBatchRemoval});}
     if(hasDecorations)entry.group.add(decorationRoot);
   }
 
@@ -1396,6 +1414,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       key, ix, iz, originX: ix * size, originZ: iz * size, terrain, batchBuildingVolumes:true,
       instanceWuyiRelief:visualDetails.wuyiReliefInstancing!==false,
       useOpeningGrid:visualDetails.useOpeningGrid,
+      terrainCellBounds:visualDetails.terrainCellBounds,
+      fastBuildingWallSpan:visualDetails.fastBuildingWallSpan,
       group: new THREE.Group(), roads: [], water: [], buildings: [], surfaceEvidence: [], lastUsed: performance.now(),
     };
     entry.group.position.set(entry.originX, 0, entry.originZ);

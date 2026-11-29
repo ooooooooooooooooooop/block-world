@@ -36,13 +36,21 @@ function clip(subject,triangle){
 export function conformGroundGeometry(geometry,entry,sampleGround,offset=.055){
   const p=geometry.attributes.position,index=geometry.index,step=entry.terrain.size/(entry.terrain.resolution-1),last=entry.terrain.resolution-2;
   const positions=[],indices=[],count=index?.count??p.count,clamp=i=>Math.max(0,Math.min(last,Math.floor(i/step)));
+  const screenCells=entry.terrainCellBounds!==false;
   for(let i=0;i<count;i+=3){
     const triangle=[0,1,2].map(n=>{const k=index?index.getX(i+n):i+n;return[p.getX(k),p.getZ(k)];});
     const xs=triangle.map(v=>v[0]),zs=triangle.map(v=>v[1]);
-    for(let z=clamp(Math.min(...zs));z<=clamp(Math.max(...zs));z++)for(let x=clamp(Math.min(...xs));x<=clamp(Math.max(...xs));x++){
+    const minX=Math.min(...xs),maxX=Math.max(...xs),minZ=Math.min(...zs),maxZ=Math.max(...zs);
+    for(let z=clamp(minZ);z<=clamp(maxZ);z++)for(let x=clamp(minX);x<=clamp(maxX);x++){
       const grading=entry.siteGrading,refine=grading?.touches(x*step+entry.originX,z*step+entry.originZ,(x+1)*step+entry.originX,(z+1)*step+entry.originZ),fine=refine?grading.step:step,n=Math.round(step/fine);
+      // Axis-aligned clip edges use a cross-product epsilon. Convert it
+      // to a distance and leave room for roundoff in the cell coordinates.
+      const pad=screenCells?1e-7/fine+Number.EPSILON*32*Math.max(1,step,Math.abs(minX),Math.abs(maxX),Math.abs(minZ),Math.abs(maxZ),Math.abs(x*step),Math.abs(z*step)):0;
+      if(screenCells&&(x*step>maxX+pad||x*step+n*fine<minX-pad||z*step>maxZ+pad||z*step+n*fine<minZ-pad))continue;
       for(let j=0;j<n;j++)for(let k=0;k<n;k++){
-      const sx=x*step+k*fine,sz=z*step+j*fine,a=[sx,sz],b=[sx+fine,sz],c=[sx,sz+fine],d=[sx+fine,sz+fine];
+      const sx=x*step+k*fine,sz=z*step+j*fine;
+      if(screenCells&&(sx>maxX+pad||sx+fine<minX-pad||sz>maxZ+pad||sz+fine<minZ-pad))continue;
+      const a=[sx,sz],b=[sx+fine,sz],c=[sx,sz+fine],d=[sx+fine,sz+fine];
       for(const cell of [[a,b,c],[b,d,c]]){
         const cut=clip(triangle,cell);if(cut.length<3)continue;
         // Normalize X/Z winding; a positive X/Z triangle points down in 3D.
