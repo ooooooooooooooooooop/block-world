@@ -20,6 +20,29 @@ export function partitionRenderItems(items,pointOf,{trianglesPerItem=1,maxTriang
  return result;
 }
 
+// Select in scratch space. Partitioning the original rows below keeps source
+// order in both children, including coincident centres at the split.
+function middleTriangle(rows,compare,scratch,middle){
+ for(let i=0;i<rows.length;i++)scratch[i]=rows[i];
+ let low=0,high=rows.length-1,budget=2*Math.ceil(Math.log2(rows.length));
+ while(low<high){
+  if(budget--===0)return scratch.subarray(low,high+1).sort(compare)[middle-low];
+  const pivot=scratch[(low+high)>>>1];
+  let left=low,right=high;
+  while(left<=right){
+   while(compare(scratch[left],pivot)<0)left++;
+   while(compare(scratch[right],pivot)>0)right--;
+   if(left<=right){
+    const value=scratch[left];scratch[left++]=scratch[right];scratch[right--]=value;
+   }
+  }
+  if(middle<=right)high=right;
+  else if(middle>=left)low=left;
+  else break;
+ }
+ return scratch[middle];
+}
+
 function partitionTriangleCentres(position,maxTriangles){
  const count=position.count/3,centres=new Float64Array(position.count);
  for(let i=0;i<position.count;i+=3){
@@ -28,10 +51,10 @@ function partitionTriangleCentres(position,maxTriangles){
   centres[i+2]=(position.getZ(i)+position.getZ(i+1)+position.getZ(i+2))/3;
  }
  if(!centres.every(Number.isFinite))return null;
- const pending=[Array.from({length:count},(_,i)=>i*3)],result=[];
+ const pending=[Array.from({length:count},(_,i)=>i*3)],result=[],scratch=new Uint32Array(count);
  while(pending.length){
   const rows=pending.pop();
-  if(rows.length<=maxTriangles){result.push(rows.sort((a,b)=>a-b));continue;}
+  if(rows.length<=maxTriangles){result.push(rows);continue;}
   let minX=Infinity,minY=Infinity,minZ=Infinity,maxX=-Infinity,maxY=-Infinity,maxZ=-Infinity;
   for(const i of rows){
    const x=centres[i],y=centres[i+1],z=centres[i+2];
@@ -39,10 +62,12 @@ function partitionTriangleCentres(position,maxTriangles){
    maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);maxZ=Math.max(maxZ,z);
   }
   const extents=[maxX-minX,maxY-minY,maxZ-minZ],longest=Math.max(...extents);
-  if(longest<=RENDER_CELL_METRES){result.push(rows.sort((a,b)=>a-b));continue;}
+  if(longest<=RENDER_CELL_METRES){result.push(rows);continue;}
   const axis=extents.indexOf(longest),middle=Math.floor(rows.length/2);
-  rows.sort((a,b)=>centres[a+axis]-centres[b+axis]||a-b);
-  pending.push(rows.slice(middle),rows.slice(0,middle));
+  const compare=(a,b)=>centres[a+axis]-centres[b+axis]||a-b;
+  const pivot=middleTriangle(rows,compare,scratch,middle),lower=[],upper=[];
+  for(const row of rows)(compare(row,pivot)<0?lower:upper).push(row);
+  pending.push(upper,lower);
  }
  return result;
 }
@@ -67,7 +92,16 @@ export function partitionRenderGeometry(geometry,options){
    const values=new source.array.constructor(triangles.length*3*source.itemSize);
    const size=source.itemSize;
    if(fast){
-    for(const run of runs)values.set(source.array.subarray(run.source*size,(run.source+run.count)*size),run.dest*size);
+    // Integer views preserve Float32 NaN payloads during short copies.
+    const raw=source.array instanceof Float32Array;
+    const input=raw?new Uint32Array(source.array.buffer,source.array.byteOffset,source.array.length):source.array;
+    const output=raw?new Uint32Array(values.buffer):values;
+    for(const run of runs){
+     const first=run.source*size,length=run.count*size,dest=run.dest*size;
+     if(length<=24&&!(input instanceof Float64Array)){
+      for(let i=0;i<length;i++)output[dest+i]=input[first+i];
+     }else output.set(input.subarray(first,first+length),dest);
+    }
    }else for(let i=0;i<triangles.length;i++)values.set(source.array.subarray(triangles[i]*size,(triangles[i]+3)*size),i*3*size);
    const attribute=new THREE.BufferAttribute(values,source.itemSize,source.normalized);attribute.gpuType=source.gpuType;part.setAttribute(name,attribute);
   }

@@ -61,16 +61,30 @@ function writeBatch(ranges) {
   let dest = 0;
   for (const {mesh:source,start,count} of ranges) {
     const {attributes,index} = source.geometry;
+    const end = start + count;
     if (!sharedMatrix) normalMatrix.getNormalMatrix(source.matrix);
-    for (let i=start;i<start+count;i++,dest++) {
-      const vertex = index ? index.getX(i) : i;
-      for (const {name,array,size} of outputs) {
-        const attr = attributes[name], offset = dest * size;
-        if (!sharedMatrix && name === 'position') vector.fromBufferAttribute(attr,vertex).applyMatrix4(source.matrix).toArray(array,offset);
-        else if (!sharedMatrix && name === 'normal') vector.fromBufferAttribute(attr,vertex).applyMatrix3(normalMatrix).toArray(array,offset);
-        else for (let component=0;component<size;component++) array[offset+component] = attr.array[vertex*size+component];
+    for (const {name,array,size} of outputs) {
+      const attr = attributes[name], input = attr.array;
+      let offset = dest * size;
+      if (!sharedMatrix && name === 'position') {
+        for (let i=start;i<end;i++,offset+=3) {
+          vector.fromBufferAttribute(attr,index ? index.getX(i) : i).applyMatrix4(source.matrix).toArray(array,offset);
+        }
+      } else if (!sharedMatrix && name === 'normal') {
+        for (let i=start;i<end;i++,offset+=3) {
+          vector.fromBufferAttribute(attr,index ? index.getX(i) : i).applyMatrix3(normalMatrix).toArray(array,offset);
+        }
+      } else if (!index) {
+        const last = end * size;
+        for (let i=start*size;i<last;i++) array[offset++] = input[i];
+      } else {
+        for (let i=start;i<end;i++) {
+          const first = index.getX(i) * size;
+          for (let component=0;component<size;component++) array[offset++] = input[first+component];
+        }
       }
     }
+    dest += count;
   }
   const batch = new THREE.Mesh(geometry,material);
   batch.matrixAutoUpdate = false;

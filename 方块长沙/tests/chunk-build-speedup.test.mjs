@@ -8,10 +8,90 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {createSurfaceOpenings} from '../src/surface-openings.mjs';
 import {createSourceModelKit} from '../src/source-model-sites.mjs';
 import {createModelLibrary} from '../src/model-assets.mjs';
+import {partitionRenderGeometry} from '../src/render-batches.mjs';
 
 const file=path=>new URL('../'+path.replace(/^\//,''),import.meta.url);
 const read=path=>JSON.parse(readFileSync(file(path)));
 const bytes=attribute=>Buffer.from(attribute.array.buffer,attribute.array.byteOffset,attribute.array.byteLength);
+
+test('render partition preserves median ties, short-copy bytes and leaf order',()=>{
+  const geometry=new THREE.BufferGeometry();
+  const centres=[200,0,100,0,200,100,300,0,300,100,0,200];
+  const position=centres.flatMap(x=>[x,0,0,x,1,0,x,0,1]);
+  const raw=Uint32Array.from(position,(_,i)=>i%2?0x80000000:0x7f800001+i);
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(position,3));
+  geometry.setAttribute('payload',new THREE.BufferAttribute(new Float32Array(raw.buffer),3));
+  const slow=partitionRenderGeometry(geometry.clone(),{maxTriangles:2});
+  const fast=partitionRenderGeometry(geometry,{maxTriangles:2,fastCopy:true});
+  assert.ok(slow.length>1);
+  assert.equal(fast.length,slow.length);
+  for(const [i,part] of fast.entries()){
+    assert.deepEqual(part.userData,slow[i].userData);
+    for(const [name,attr] of Object.entries(part.attributes))
+      assert.deepEqual(bytes(attr),bytes(slow[i].attributes[name]));
+    part.dispose();slow[i].dispose();
+  }
+});
+
+test('scenic batching preserves indexed channels, exact mounts and query layers',async()=>{
+  const {batchScenicStaticMeshes,SCENIC_QUERY_LAYER}=await import('../src/scenic-static-batches.mjs');
+  for(const floorSection of [false,true]){
+    const root=new THREE.Group(),material=new THREE.MeshBasicMaterial();
+    const fixture=(i)=>{
+      const g=new THREE.BufferGeometry();
+      g.setAttribute('position',new THREE.Float32BufferAttribute([1,2,3,4,5,6,7,8,9],3));
+      g.setAttribute('normal',new THREE.Float32BufferAttribute([0,0,1,0,1,0,1,0,0],3));
+      g.setAttribute('heritageLightWeight',new THREE.Float32BufferAttribute([.125,.625,1],1));
+      g.setAttribute('color',new THREE.BufferAttribute(new Uint8Array([1,2,3,4,5,6,7,8,9]),3,true));
+      if(i===0)g.setIndex([0,1,2,2,0,1]);
+      g.setDrawRange(i===0?3:0,3);
+      const mesh=new THREE.Mesh(g,material);
+      mesh.position.x=floorSection?1234.56789012345:i*12;
+      mesh.scale.set(2,3,.5);
+      mesh.userData.floorSection=floorSection;
+      mesh.updateMatrix();
+      root.add(mesh);
+      return mesh;
+    };
+    const sources=[fixture(0),fixture(1)];
+    batchScenicStaticMeshes(root);
+    const batch=root.children[2];
+    assert.ok(batch.userData.scenicStaticBatch);
+    assert.equal(batch.layers.mask,1);
+    assert.ok(sources.every(mesh=>mesh.layers.isEnabled(SCENIC_QUERY_LAYER)&&!mesh.layers.isEnabled(0)));
+    assert.deepEqual(batch.matrix.elements,floorSection?sources[0].matrix.elements:new THREE.Matrix4().elements);
+    for(const [name,output] of Object.entries(batch.geometry.attributes)){
+      const expected=[];
+      for(const [i,source] of sources.entries()){
+        const a=source.geometry.attributes[name];
+        for(const vertex of i===0?[2,0,1]:[0,1,2]){
+          const v=new THREE.Vector3();
+          if(!floorSection&&name==='position')expected.push(...v.fromBufferAttribute(a,vertex).applyMatrix4(source.matrix));
+          else if(!floorSection&&name==='normal')expected.push(...v.fromBufferAttribute(a,vertex).applyMatrix3(new THREE.Matrix3().getNormalMatrix(source.matrix)));
+          else expected.push(...a.array.subarray(vertex*a.itemSize,(vertex+1)*a.itemSize));
+        }
+      }
+      assert.deepEqual(bytes(output),bytes({array:new output.array.constructor(expected)}),name);
+    }
+    root.traverse(mesh=>mesh.geometry?.dispose());material.dispose();
+  }
+});
+
+test('exterior wall subtraction preserves boundary vertices and interpolated bytes',async()=>{
+  const {clipBuildingExterior}=await import('../src/building-exteriors.mjs');
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute([0,0,0,4,0,0,0,4,0],3));
+  geometry.setAttribute('normal',new THREE.Float32BufferAttribute([0,0,1,0,0,1,0,0,1],3));
+  geometry.setAttribute('uv',new THREE.Float32BufferAttribute([0,0,1,0,0,1],2));
+  const plan={own:{index:0},peers:[{top:2,grounded:true,caps:[],walls:[{a:[0,0],b:[4,0],from:0,to:4,kind:'buried'}]}],
+    precision:{version:3,coordinateStepMeters:.01,localFloat32ToleranceMeters:.0001,wallMatchMeters:.02}};
+  const evidence=clipBuildingExterior(geometry,{plan,entry:{originX:0,originZ:0},baseElevation:0});
+  assert.deepEqual(bytes(geometry.attributes.position),bytes({array:new Float32Array([2,2,0,0,4,0,0,2,0])}));
+  assert.deepEqual(bytes(geometry.attributes.uv),bytes({array:new Float32Array([.5,.5,0,1,0,.5])}));
+  assert.equal(evidence.areaBefore,8);
+  assert.equal(evidence.areaAfter,2);
+  geometry.dispose();
+});
 
 test('opening grid preserves order, boundary epsilon, packed channels and explicit selections',()=>{
   const openings=createSurfaceOpenings([

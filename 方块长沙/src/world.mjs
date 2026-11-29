@@ -454,18 +454,28 @@ function writeStaticBatch(meshes,material,weightedHeritage){
   const tiles=facade&&count?new Float32Array(count):null;
   const roles=tiles?new Float32Array(count):null,bays=tiles?new Float32Array(count):null;
   const palettes=tiles?new Uint16Array(count):null;
-  const vector=new THREE.Vector3(),normalMatrix=new THREE.Matrix3();
+  const normalMatrix=new THREE.Matrix3();
   let dest=0;
   for(let m=0;m<meshes.length;m++){
     const mesh=meshes[m],{index,attributes}=mesh.geometry,{start,count}=ranges[m];
     const {position,normal,uv,color,heritageLightWeight,facadeTile,surfaceRole,facadeBays,facadePalette}=attributes;
     if(mesh.matrixAutoUpdate)mesh.updateMatrix();
     normalMatrix.getNormalMatrix(mesh.matrix);
-    const order=mesh.matrix.determinant()<0?[0,2,1]:[0,1,2];
-    for(let triangle=start;triangle<start+count;triangle+=3)for(const vertex of order){
-      const source=index?index.getX(triangle+vertex):triangle+vertex;
-      vector.fromBufferAttribute(position,source).applyMatrix4(mesh.matrix).toArray(positions,dest*3);
-      vector.fromBufferAttribute(normal,source).applyNormalMatrix(normalMatrix).toArray(normals,dest*3);
+    const reverse=mesh.matrix.determinant()<0;
+    const p=position.array,n=normal.array,e=mesh.matrix.elements,f=normalMatrix.elements;
+    for(let triangle=start;triangle<start+count;triangle+=3)for(let vertex=0;vertex<3;vertex++){
+      const ordered=triangle+(reverse&&vertex!==0?3-vertex:vertex);
+      const source=index?index.array[ordered*index.itemSize]:ordered,from=source*3,to=dest*3;
+      const x=p[from],y=p[from+1],z=p[from+2];
+      // Match Vector3.applyMatrix4 and applyNormalMatrix before Float32 rounding.
+      const w=1/(e[3]*x+e[7]*y+e[11]*z+e[15]);
+      positions[to]=(e[0]*x+e[4]*y+e[8]*z+e[12])*w;
+      positions[to+1]=(e[1]*x+e[5]*y+e[9]*z+e[13])*w;
+      positions[to+2]=(e[2]*x+e[6]*y+e[10]*z+e[14])*w;
+      const nx=n[from],ny=n[from+1],nz=n[from+2];
+      const a=f[0]*nx+f[3]*ny+f[6]*nz,b=f[1]*nx+f[4]*ny+f[7]*nz,c=f[2]*nx+f[5]*ny+f[8]*nz;
+      const scale=1/(Math.sqrt(a*a+b*b+c*c)||1);
+      normals[to]=a*scale;normals[to+1]=b*scale;normals[to+2]=c*scale;
       uvs[dest*2]=uv?.getX(source)??0;uvs[dest*2+1]=uv?.getY(source)??0;
       const base=dest*colorSize;
       colors[base]=color?.getX(source)??1;colors[base+1]=color?.getY(source)??1;colors[base+2]=color?.getZ(source)??1;

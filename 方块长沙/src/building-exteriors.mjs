@@ -66,27 +66,52 @@ export function createBuildingExteriorResolver(catalog,{resolveDimensions,resolv
  }};
 }
 
-const area=p=>{let value=0;for(let i=1;i<p.length-1;i++){
- const a=p[0],b=p[i],c=p[i+1],ux=b[0]-a[0],uy=b[1]-a[1],uz=b[2]-a[2],vx=c[0]-a[0],vy=c[1]-a[1],vz=c[2]-a[2];
- value+=Math.hypot(uy*vz-uz*vy,uz*vx-ux*vz,ux*vy-uy*vx)/2;
-}return value;};
-function split(poly,distance){
- const inside=[],outside=[];
+function triangleArea(a,b,c){
+ const ux=b[0]-a[0],uy=b[1]-a[1],uz=b[2]-a[2],vx=c[0]-a[0],vy=c[1]-a[1],vz=c[2]-a[2];
+ return Math.hypot(uy*vz-uz*vy,uz*vx-ux*vz,ux*vy-uy*vx)/2;
+}
+function area(poly){
+ let value=0;
+ for(let i=1;i<poly.length-1;i++)value+=triangleArea(poly[0],poly[i],poly[i+1]);
+ return value;
+}
+function split(poly,distance,inside,outside){
+ inside.length=outside.length=0;
+ const first=distance(poly[0]);
+ let da=first;
  for(let i=0;i<poly.length;i++){
-  const a=poly[i],b=poly[(i+1)%poly.length],da=distance(a),db=distance(b);
+  const a=poly[i],b=poly[(i+1)%poly.length],db=i+1<poly.length?distance(b):first;
   (da>=0?inside:outside).push(a);
-  if(da>0&&db<0||da<0&&db>0){const t=da/(da-db),v=a.map((x,k)=>x+(b[k]-x)*t);inside.push(v);outside.push(v);}
+  if(da>0&&db<0||da<0&&db>0){
+   const t=da/(da-db),v=new Array(a.length);
+   for(let k=0;k<a.length;k++)v[k]=a[k]+(b[k]-a[k])*t;
+   inside.push(v);outside.push(v);
+  }
   // Include a boundary vertex on both sides so a cut is closed without moving it.
   if(da===0)outside.push(a);
+  da=db;
  }
- return{inside,outside};
 }
-function subtract(poly,planes){
- let intersection=poly;for(const plane of planes){intersection=split(intersection,plane).inside;if(intersection.length<3)return[poly];}
- if(area(intersection)<1e-9)return[poly];
- let pending=poly;const kept=[];
- for(const plane of planes){const cut=split(pending,plane);if(cut.outside.length>=3&&area(cut.outside)>1e-9)kept.push(cut.outside);pending=cut.inside;}
- return kept;
+function subtract(poly,planes,output,scratch){
+ const start=output.length;
+ const {insideA,insideB,outside}=scratch;
+ let pending=poly,inside=insideA;
+ for(const plane of planes){
+  split(pending,plane,inside,outside);
+  if(inside.length<3){
+   output.length=start;
+   output.push(poly);
+   return;
+  }
+  if(outside.length>=3&&area(outside)>1e-9)output.push(outside.slice());
+  pending=inside;
+  inside=inside===insideA?insideB:insideA;
+ }
+ // If the intersection has no area, retain the original polygon and its order.
+ if(area(pending)<1e-9){
+  output.length=start;
+  output.push(poly);
+ }
 }
 const capTriangles=new WeakMap();
 function capPlanes(foot,entry,precision){
@@ -101,7 +126,8 @@ function capPlanes(foot,entry,precision){
  return data.triangles.map(tri=>{
   const sign=((tri[1][0]-tri[0][0])*(tri[2][1]-tri[0][1])-(tri[1][1]-tri[0][1])*(tri[2][0]-tri[0][0]))>=0?1:-1;
   return tri.map((a,i)=>{const b=tri[(i+1)%3],x=a[0]-entry.originX,z=a[1]-entry.originZ,dx=b[0]-a[0],dz=b[1]-a[1],key=data.edgeKey(a,b),padding=data.sourceEdges.has(key)?precision.wallMatchMeters:data.boundaryEdges.has(key)?precision.localFloat32ToleranceMeters:0;
-   return v=>sign*(dx*(v[2]-z)-dz*(v[0]-x))+padding*Math.hypot(dx,dz);});
+   const margin=padding*Math.hypot(dx,dz);
+   return v=>sign*(dx*(v[2]-z)-dz*(v[0]-x))+margin;});
  });
 }
 
@@ -109,49 +135,78 @@ function capPlanes(foot,entry,precision){
 // inventing cut walls, changing source solids, offsetting faces or restarting UV.
 export function clipBuildingExterior(geometry,{plan,entry,baseElevation}={}){
  if(!plan?.peers.length)return null;
- const attrs=Object.entries(geometry.attributes),offsets=[];let stride=0;
- for(const[name,a]of attrs){offsets.push(stride);stride+=a.itemSize;}
- if(attrs[0][0]!=='position')throw new TypeError('Exterior clipping requires position-first geometry');
+ const attrs=Object.entries(geometry.attributes).map(([name,a])=>({name,array:a.array,size:a.itemSize}));
+ let stride=0;
+ for(const attr of attrs){attr.offset=stride;stride+=attr.size;}
+ if(attrs[0].name!=='position')throw new TypeError('Exterior clipping requires position-first geometry');
  const n=geometry.attributes.normal,p=geometry.attributes.position,output=[],beforeCount=p.count;
  let beforeArea=0,afterArea=0;
- const vertex=i=>attrs.flatMap(([,a])=>Array.from(a.array.subarray(i*a.itemSize,(i+1)*a.itemSize)));
+ const vertex=i=>{
+  const result=new Array(stride);
+  for(const {array,size,offset} of attrs)for(let k=0;k<size;k++)result[offset+k]=array[i*size+k];
+  return result;
+ };
+ const scratch={insideA:[],insideB:[],outside:[]},walls=new Map(),caps=new Map();
+ let pieces=[],next=[];
+ const apply=planes=>{
+  next.length=0;
+  for(const poly of pieces)subtract(poly,planes,next,scratch);
+  const previous=pieces;pieces=next;next=previous;
+ };
  for(let i=0;i<p.count;i+=3){
-  const tri=[vertex(i),vertex(i+1),vertex(i+2)];beforeArea+=area(tri);let pieces=[tri];
-  const nx=n.getX(i),ny=n.getY(i),nz=n.getZ(i);
+  const tri=[vertex(i),vertex(i+1),vertex(i+2)];
+  beforeArea+=triangleArea(...tri);
+  pieces.length=1;pieces[0]=tri;
+  const ny=n.getY(i);
   for(const peer of plan.peers){
    if(Math.abs(ny)<1e-5){
+    let prepared=walls.get(peer);
+    if(!prepared){prepared=new Map();walls.set(peer,prepared);}
     for(const w of peer.walls){
      if(w.kind==='coincident'&&!peer.wins)continue;
-     const dx=w.b[0]-w.a[0],dz=w.b[1]-w.a[1],length=Math.hypot(dx,dz),tx=dx/length,tz=dz/length,ax=w.a[0]-entry.originX,az=w.a[1]-entry.originZ;
+     let wall=prepared.get(w);
+     if(!wall){
+      const dx=w.b[0]-w.a[0],dz=w.b[1]-w.a[1],length=Math.hypot(dx,dz);
+      const tx=dx/length,tz=dz/length,ax=w.a[0]-entry.originX,az=w.a[1]-entry.originZ;
+      const u=v=>(v[0]-ax)*tx+(v[2]-az)*tz;
+      const top=peer.top-baseElevation,low=peer.low-baseElevation;
+      const planes=[v=>u(v)-w.from,v=>w.to-u(v),v=>top-v[1]];
+      // A grounded peer occupies the original foundation above the terrain.
+      if(!peer.grounded)planes.push(v=>v[1]-low);
+      wall={tx,tz,ax,az,planes};prepared.set(w,wall);
+     }
+     const {tx,tz,ax,az,planes}=wall;
      // Chunk intersections and canonical footprints share the producer's
      // coordinate quantum. A fixed angular epsilon rejects short rounded cuts.
      if(tri.some(v=>Math.abs((v[0]-ax)*tz-(v[2]-az)*tx)>plan.precision.wallMatchMeters))continue;
-     const u=v=>(v[0]-ax)*tx+(v[2]-az)*tz;
-     const planes=[v=>u(v)-w.from,v=>w.to-u(v),v=>peer.top-baseElevation-v[1]];
-     // Both grounded walls close to the same visible terrain. An original
-     // foundation fragment above that terrain is occupied by a grounded peer.
-     if(!peer.grounded)planes.push(v=>v[1]-(peer.low-baseElevation));
-     pieces=pieces.flatMap(poly=>subtract(poly,planes));
+     apply(planes);
     }
    }else if(Math.abs(ny)>.9999){
     const y=tri[0][1]+baseElevation,epsilon=.0005,out=y+ny*epsilon,into=y-ny*epsilon;
     const occupied=value=>value>peer.low&&value<peer.top;
-    if(occupied(out)||occupied(into)&&peer.wins)for(const cap of peer.caps)for(const planes of capPlanes(cap,entry,plan.precision))pieces=pieces.flatMap(poly=>subtract(poly,planes));
+    if(occupied(out)||occupied(into)&&peer.wins)for(const cap of peer.caps){
+     let prepared=caps.get(cap);
+     if(!prepared){prepared=capPlanes(cap,entry,plan.precision);caps.set(cap,prepared);}
+     for(const planes of prepared)apply(planes);
+    }
    }
    if(!pieces.length)break;
   }
   for(const poly of pieces)for(let k=1;k<poly.length-1;k++){
-   const made=[poly[0],poly[k],poly[k+1]],value=area(made),maxEdge=Math.max(...made.map((a,i)=>Math.hypot(...a.slice(0,3).map((x,j)=>x-made[(i+1)%3][j]))));
+   const a=poly[0],b=poly[k],c=poly[k+1],value=triangleArea(a,b,c);
+   const maxEdge=Math.max(Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]),
+    Math.hypot(b[0]-c[0],b[1]-c[1],b[2]-c[2]),Math.hypot(c[0]-a[0],c[1]-a[1],c[2]-a[2]));
    // Coincident float64 source edges can leave sub-Float32 slivers after
    // splitting a Float32 mesh, including original cap triangulation dust.
    // Discard sub-quantum fragments in affected meshes without moving faces.
-   if(value<1e-9||2*value/maxEdge<=plan.precision.localFloat32ToleranceMeters)continue;afterArea+=value;for(const v of made)output.push(...v);
+   if(value<1e-9||2*value/maxEdge<=plan.precision.localFloat32ToleranceMeters)continue;
+   afterArea+=value;output.push(...a,...b,...c);
   }
  }
  const count=output.length/stride;
- for(const[index,[name,a]]of attrs.entries()){
-  const values=new Float32Array(count*a.itemSize);for(let i=0;i<count;i++)for(let k=0;k<a.itemSize;k++)values[i*a.itemSize+k]=output[i*stride+offsets[index]+k];
-  geometry.setAttribute(name,new THREE.BufferAttribute(values,a.itemSize));
+ for(const {name,size,offset} of attrs){
+  const values=new Float32Array(count*size);for(let i=0;i<count;i++)for(let k=0;k<size;k++)values[i*size+k]=output[i*stride+offset+k];
+  geometry.setAttribute(name,new THREE.BufferAttribute(values,size));
  }
  geometry.clearGroups();geometry.boundingBox=null;geometry.boundingSphere=null;
  const evidence={version:1,ruleVersion:plan.precision.version,coordinateStepMeters:plan.precision.coordinateStepMeters,sourcePlanIndex:plan.own.index,peerCount:plan.peers.length,trianglesBefore:beforeCount/3,trianglesAfter:count/3,
