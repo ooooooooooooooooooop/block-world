@@ -10,6 +10,31 @@ const VERSION='orange-island-access-r169';
 const BASIS='2025 aerial/press reconstruction fitted to R164 sidewalk and existing island terrain/road support; flight dimensions, turn elevations and mouth/foot positions are estimates, not surveyed.';
 const mix=(a,b,t)=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t,z:a.z+(b.z-a.z)*t});
 const length=(a,b)=>Math.hypot(b.x-a.x,b.z-a.z);
+
+export function registerOrangeBridgeEastWalk(entry){
+ if(entry.key!=='-4_0')return;
+ const road=entry.roads.find(r=>String(r.id)==='1112911794'&&r.bridge);
+ if(!road)return;
+ const east=road.nativeNodeIds?.indexOf(1364193447),west=road.nativeNodeIds?.indexOf(13892391561);
+ if(!(east>=0&&west>east))return;
+ // The original centreline chord hits a conflicting ramp layer. These model
+ // coordinates follow the existing standing surface around that crossing.
+ // They are navigation samples only, with no surveyed position or new floor.
+ const bypass=[
+  [-3398.98,49.20335,112.56],[-3399.98,49.17581,113.56],
+  [-3403.98,48.98956,115.56],[-3413.98,48.08643,115.56],
+ ].map(([x,y,z])=>({x,y,z}));
+ const onDeck=({x,y,z})=>({x,y:y+ROAD_SECTION_DEFAULTS.surfaceY,z});
+ const points=[onDeck(road.points[east]),...bypass,
+  ...road.points.slice(west).filter((p,i)=>!i||length(p,road.points[west+i-1])>0).map(onDeck)];
+ points[0].roadAccess=true;
+ points.at(-1).roadAccess=true;
+ const id='orange-east-walk';
+ return registerWalkConnection(entry,{id,spaceId:id,kind:'bridge-sidewalk',width:1,points,
+  source:'https://www.openstreetmap.org/way/'+road.id,
+  physicalValidation:'body',estimated:true,basis:'Body-checked navigation profile of the existing eastern bridge approach'});
+}
+
 function chain(points){const distances=[0];for(let i=1;i<points.length;i++)distances.push(distances.at(-1)+length(points[i-1],points[i]));return distances;}
 function nearest(points,[x,z]){
  let result=null;

@@ -67,6 +67,7 @@ async function checkPhotoStamps(browser,baseUrl,boot){
    await page.keyboard.press('c');
    const occlusion=blocked?await page.evaluate(async ()=>{
     const {Scene,Raycaster,Vector3,Box3}=await import('three');
+    const {SCENIC_QUERY_LAYER}=await import('/src/scenic-static-batches.mjs');
     const previous=Scene.prototype.onBeforeRender;
     let frame;
     Scene.prototype.onBeforeRender=function(renderer,scene,camera){
@@ -75,6 +76,7 @@ async function checkPhotoStamps(browser,baseUrl,boot){
      const origin=camera.getWorldPosition(new Vector3()),target=new Box3().setFromObject(gate).getCenter(new Vector3());
      const projected=target.clone().project(camera);
      const ray=new Raycaster(origin,target.clone().sub(origin).normalize(),2,origin.distanceTo(target)+12);
+     ray.layers.enable(SCENIC_QUERY_LAYER);
      const hits=ray.intersectObject(scene).filter(({object,face})=>{
       const material=Array.isArray(object.material)?object.material[face?.materialIndex]:object.material;
       if(!material||material.transparent||material.visible===false)return false;

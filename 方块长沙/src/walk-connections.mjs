@@ -289,10 +289,11 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
    if((attached.get(component)??0)>=2)continue;
    const endpoints=attachedEndpoints.get(component)??new Set(),contactKey=n.id+':'+p.edge.id+':'+p.t.toFixed(8);
    if(usedContacts.has(contactKey)||pass===0&&endpoints.has(n.id))continue;
-   const forward=await checkedTrace(n,point),back=forward.allowed?await checkedTrace(point,n):null;await yieldFrame();if(!forward.allowed||!back.allowed)continue;
+   const needsBody=n.recordIds.some(id=>bodyRecords.has(id)),traceContact=needsBody?checkedBodyTrace:checkedTrace;
+   const forward=await traceContact(n,point),back=forward.allowed?await traceContact(point,n):null;await yieldFrame();if(!forward.allowed||!back.allowed)continue;
    const key=p.edge.id+':'+p.t.toFixed(8);let port=ports.get(key);
    if(!port){port={...point,id:`road-contact:${key}`,edge:p.edge,t:p.t};ports.set(key,port);nodes.push([port.id,port.x,port.y,port.z,{network:'road'}]);}
-   if(!await link(n,port,{kind:'road-contact',roadEdge:p.edge.id,basis:'source road projection on finished road; loaded-model physical walk'}))continue;
+   if(!await link(n,port,{kind:'road-contact',roadEdge:p.edge.id,basis:'source road projection on finished road; loaded-model physical walk',...(needsBody?{physicalValidation:'body'}:{})}))continue;
    attached.set(component,(attached.get(component)??0)+1);endpoints.add(n.id);attachedEndpoints.set(component,endpoints);usedContacts.add(contactKey);
  }
  timings.roadContacts=now()-began-timings.connectionLayout-timings.roadHeights-timings.authoredPaths-timings.localContacts;

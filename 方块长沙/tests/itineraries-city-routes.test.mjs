@@ -1,60 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {isDeepStrictEqual} from 'node:util';
 import {BoxGeometry,Mesh,MeshBasicMaterial} from 'three';
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {createWorld,segmentHitsFurniture} from '../src/world.mjs';
 import {BIKE_BODY,bikeBodyPoints} from '../src/bike-motion.mjs';
-import {createSourceModelKit} from '../src/source-model-sites.mjs';
-import {createModelLibrary} from '../src/model-assets.mjs';
-import {buildGraph,findRoute} from '../src/routes.mjs';
+import {findRoute} from '../src/routes.mjs';
 import {CITY_ITINERARIES} from '../src/itineraries.mjs';
 import {createJourney} from '../src/journey.mjs';
 import {storeAlbumPhoto} from '../src/photo-album.mjs';
-import {PHOTO_LOOKOUTS,completedLookout,productionPlaces} from '../src/city-experience.mjs';
-import {withCompoundPlaces} from '../src/scenic-compounds.mjs';
+import {PHOTO_LOOKOUTS,completedLookout} from '../src/city-experience.mjs';
 
-const file = path => new URL('../'+path.replace(/^\//,''),import.meta.url);
-const read = path => JSON.parse(readFileSync(file(path)));
-const rendererFactory = () => ({
-  shadowMap:{},xr:{enabled:false},capabilities:{getMaxAnisotropy:()=>1},
-  state:{buffers:{depth:{getReversed:()=>false}}},getRenderTarget:()=>null,
-  getActiveCubeFace:()=>0,getActiveMipmapLevel:()=>0,getClearColor:color=>color.setHex(0),
-  render(){},setRenderTarget(){},clearDepth(){},setPixelRatio(){},setSize(){},dispose(){},
-});
-
-function fixture(t){
-  const gradient={addColorStop(){}};
-  const drawing=new Proxy({measureText:text=>({width:text.length*10})},{get:(object,key)=>object[key]??(()=>gradient)});
-  let wallFixture;
-  t.mock.method(globalThis,'fetch',async path=>{
-    const url=file(String(path));
-    if(url.href!==wallFixture?.url.href)return new Response(readFileSync(url));
-    const chunk=JSON.parse(readFileSync(url));
-    chunk.buildings.push(wallFixture.building);
-    return Response.json(chunk);
-  });
-  const document=globalThis.document;
-  globalThis.document={createElement:()=>({getContext:()=>drawing})};
-  t.after(()=>{if(document)globalThis.document=document;else delete globalThis.document;});
-  const canvas={style:{},ownerDocument:{defaultView:{innerWidth:800,innerHeight:600}},width:800,height:600};
-  const sourceModelFactory=options=>createSourceModelKit({...options,loadModels:({catalogUrl,anisotropy})=>
-    createModelLibrary(read(catalogUrl),{anisotropy,load:url=>{
-      const data=readFileSync(file(url));
-      return new GLTFLoader().parseAsync(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength),'');
-    }})});
-  const manifest=read('data/world-manifest.json');
-  const records=read('data/pois.json').records;
-  const pois=productionPlaces(withCompoundPlaces(records));
-  const graph=buildGraph(read('data/graph.json'));
-  const options={canvas,manifest,pois,rendererFactory,sourceModelFactory,
-    buildingHeightEvidence:read('data/building-height-evidence.json'),
-    buildingSourceSha256:read('data/building-assets.json').sourceSha256,
-    buildingExteriorCatalog:read('data/building-exteriors.json'),
-    publicAreas:read('data/public-areas.json'),environmentObjects:read('data/environment-objects.json')};
-  return {options,manifest,graph,pois,records,addWall:wall=>{wallFixture=wall;}};
-}
+import {file,fixture,rendererFactory} from './helpers/city-route-world.mjs';
 
 test('corridor candidates preserve real Dufu and Wuyi slices and continuous NPC steps',async t=>{
   const {options,manifest}=fixture(t);

@@ -22,7 +22,7 @@ import {validatePublicAreas,createPublicAreaMesh,publicAreaContains,publicAreaSt
 import {compactAreaDecks,assembleCompactAreaDeck} from './public-decks.mjs';
 import {assemblePublicBridgeAccesses} from './public-bridge-access.mjs';
 import {ORANGE_BRIDGE_ACCESSES,PUBLIC_BRIDGE_ACCESSES} from './public-bridge-access-data.mjs';
-import {assembleIslandBridgeAccesses} from './island-bridge-access.mjs';
+import {assembleIslandBridgeAccesses,registerOrangeBridgeEastWalk} from './island-bridge-access.mjs';
 import {assembleArchBridges,ARCH_RIB_GLOW} from './arch-bridges.mjs';
 import {RIVER_BOAT_ROUTE_PLAN} from './river-boat-routes.mjs';
 import {createRiverBoatSystem} from './river-boats.mjs';
@@ -1307,6 +1307,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
        groundAt:(x,z)=>{const ground=sampleTerrain(entry,x,z),road=nearestRoadSurface(entry,x,z,ground);return road&&Math.abs(road.y-ground)<1.25?road.y-ROAD_SECTION_DEFAULTS.feetClearance:ground;},
        materials:accessMaterials
      });
+     registerOrangeBridgeEastWalk(entry);
      const islandAccess=assembleIslandBridgeAccesses(entry,ORANGE_BRIDGE_ACCESSES,{groundAt:(x,z)=>sampleTerrain(entry,x,z),materials:{...accessMaterials,structure:archStructureMaterial}});
      entry.surfaceEvidence.push(...islandAccess.map(fact=>({...fact,role:'island-bridge-access'})));
     assembleArchBridges(entry,ARCH_BRIDGES,{groundAt:(x,z)=>sampleTerrain(entry,x,z),material:archStructureMaterial,archRibMaterial:archLighting.archRibMaterial});
@@ -1910,9 +1911,9 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     return query?query.occupancyAt(x,z,groundY):staticOccupancy(entry,x,z,groundY,owners);
   }
 
-  function stepContact(from,to,baseY=from.y,checks=null,owners){
+  function stepContact(from,to,baseY=from.y,checks=null,owners,acceptLanding=()=>true){
      const dry=landing=>!waterAt(findEntry(to.x,to.z),to.x,to.z,landing.y,owners);
-     return walkStepContact(owners??entries.values(),from,to,{radius:ACTOR_BODY.radius+ACTOR_BODY.gap/2,baseY,onCandidate:checks?row=>checks.push(row):null,clearSweep:(landing,allowedCaps)=>clearStepSweep(owners??entries.values(),from,landing,allowedCaps,ACTOR_BODY,baseY)&&dry(landing),clearDescent:landing=>clearStepDescent(owners??entries.values(),from,landing)&&dry(landing)});
+     return walkStepContact(owners??entries.values(),from,to,{radius:ACTOR_BODY.radius+ACTOR_BODY.gap/2,baseY,onCandidate:checks?row=>checks.push(row):null,clearSweep:(landing,allowedCaps)=>acceptLanding(landing)&&clearStepSweep(owners??entries.values(),from,landing,allowedCaps,ACTOR_BODY,baseY)&&dry(landing),clearDescent:landing=>acceptLanding(landing)&&clearStepDescent(owners??entries.values(),from,landing)&&dry(landing)});
   }
   function walkStep(from,to,{jump=false,loadMissing=false,query=null}={}){
     const support=query?null:authoredSurface(to.x,to.z,from.y);
@@ -1927,11 +1928,22 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     return {y,blocked:false,support};
   }
   function staticWalk(from,to,query=null){return traceWalk(from,to,{probeStep:query?(a,b)=>walkStep(a,b,{query}):walkStep});}
+  function supportedWalkStep(from,to,options){
+    const step=walkStep(from,to,options);
+    if(step.blocked||acceptedActorSupport(from,to,step,standingSupport))return step;
+    // The centre can still resolve the lower deck while the leading foot
+    // touches its raised kerb. Search the existing swept tread contacts, and
+    // require the same complete standing footprint for the chosen height.
+    const baseY=step.supportReferenceY??step.y;
+    const contact=stepContact(from,to,baseY,null,undefined,pose=>
+      acceptedActorSupport(from,to,{y:pose.y,supportReferenceY:baseY},standingSupport));
+    if(contact)return {...step,y:contact.y,stepContact:contact.solidId,supportReferenceY:contact.supportReferenceY};
+    return {y:step.y,blocked:true,reason:'incomplete-body-support'};
+  }
   function bodyWalk(from,to,{countProbes=true}={}){
     return traceWalk(from,to,{probeStep:(a,b)=>{
-      if(countProbes)autoSteering.probes++;const result=walkStep(a,b,{loadMissing:false});
-      if(!result.blocked&&!acceptedActorSupport(a,b,result,standingSupport))return {y:result.y,blocked:true,reason:'incomplete-body-support'};
-      return result;
+      if(countProbes)autoSteering.probes++;
+      return supportedWalkStep(a,b,{loadMissing:false});
     }});
   }
   async function walkingNetwork(roads,{isCurrent=()=>true}={}){
@@ -1954,11 +1966,18 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   function atRoadNode(candidate,id){
     return candidate.edge.network==='road'&&(candidate.edge.fromId===id||candidate.edge.toId===id)&&candidate.horizontalDistance<1e-6;
   }
+  function needsRoadBodyTrace(segment,roads){
+    if(segment.physicalValidation==='required-at-runtime')return true;
+    // OSM way 1505325615 passes the Taiping block on a narrow support band.
+    // Centre-only clearance on this source edge does not prove a standing body.
+    const source=roads.edges[segment.sourceEdge];
+    return source?.fromId===13772616711&&source.toId===13924026396;
+  }
   async function planWalkingRoute(roads,target,{connectionId=null,roadNodeId=null,departure=null,isCurrent=()=>true}={}){
     const network=await walkingNetwork(roads,{isCurrent});if(!isCurrent())throw new Error('navigation-cancelled');if(disposed||network.revision!==spatialRevision)throw new Error('navigation-environment-changed');const from=departure?.approach??{x:player.x,y:player.groundY,z:player.z};
     const result=await findWalkRoute(network.graph,from,target,{
       isCurrent:()=>{if(!isCurrent())throw new Error('navigation-cancelled');return !disposed&&network.revision===spatialRevision;},cache:network.routeChecks,
-      trace:(a,b,segment)=>segment.network==='road'?traceLoadedWalk(a,b,{trace:segment.physicalValidation==='required-at-runtime'?(from,to)=>bodyWalk(from,to,{countProbes:false}):staticWalk,chunkSize:size,isLoaded:p=>Boolean(findEntry(p.x,p.z))||!chunkSources[keyAt(p.x,p.z)],heightAt:p=>walkingSurface(findEntry(p.x,p.z),p.x,p.z,p.y)}):staticWalk(a,b),
+      trace:(a,b,segment)=>segment.network==='road'?traceLoadedWalk(a,b,{trace:needsRoadBodyTrace(segment,roads)?(from,to)=>bodyWalk(from,to,{countProbes:false}):staticWalk,chunkSize:size,isLoaded:p=>Boolean(findEntry(p.x,p.z))||!chunkSources[keyAt(p.x,p.z)],heightAt:p=>walkingSurface(findEntry(p.x,p.z),p.x,p.z,p.y)}):staticWalk(a,b),
       maxTargetVertical:roadNodeId!=null ? .2 : routeTargetVerticalLimit(target,connectionId),
       maxStartDistance:departure ? .01 : 24,targetRadius:roadNodeId!=null ? .01 : connectionId ? 4 : roads.snapRadius,
       startAccept:c=>(!departure||atRoadNode(c,departure.source.graphNode))&&staticWalk(from,c.point).allowed,
@@ -2372,7 +2391,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       // Check the travelled segment as well as its endpoint: a fast frame must
       // not skip a thin rail or column. Keep each probe below 14 cm.
       const resolvedMoves=[],actors=refreshActorBodies();
-      const moveIssue=(x,z)=>{let issue=null;const walk=traceWalk({x:player.x,y:player.groundY,z:player.z},{x,z},{probeStep:(from,to)=>{const result=walkStep(from,to,{jump:command.jump,loadMissing:true});if(!result.blocked&&!acceptedActorSupport(from,to,result,standingSupport))return {y:result.y,blocked:true,reason:'incomplete-body-support'};issue=result.issue;return result;}});if(!walk.allowed)return issue??{code:walk.reason,message:'前方通道暂不可通行。'};const actor=sweepActors({x:player.x,y:player.y,z:player.z},{x,y:walk.last.y+player.jumpOffset,z},actors,'player');if(actor)return{code:'actor-collision',message:'前方有路人，请从身旁绕行。',actorId:actor.id};resolvedMoves.push({x,z,y:walk.last.y});return null;};
+      const moveIssue=(x,z)=>{let issue=null;const walk=traceWalk({x:player.x,y:player.groundY,z:player.z},{x,z},{probeStep:(from,to)=>{const result=supportedWalkStep(from,to,{jump:command.jump,loadMissing:true});issue=result.issue;return result;}});if(!walk.allowed)return issue??{code:walk.reason,message:'前方通道暂不可通行。'};const actor=sweepActors({x:player.x,y:player.y,z:player.z},{x,y:walk.last.y+player.jumpOffset,z},actors,'player');if(actor)return{code:'actor-collision',message:'前方有路人，请从身旁绕行。',actorId:actor.id};resolvedMoves.push({x,z,y:walk.last.y});return null;};
       let issue = moveIssue(nx, nz);
       // Keep tangential motion along a wall, with the same collision predicate
       // checking each candidate. Steps, ledges, water and missing data never slide.
