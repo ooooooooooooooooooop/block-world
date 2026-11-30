@@ -7,6 +7,54 @@ const EPS = 1e-5;
 const SEAM_EPS = .001;
 const PAINTS = [0x9ba4aa, 0x263440, 0xe1dfd4, 0x456276, 0x803a32, 0x61645f];
 const DECORATION = { decorativeVisual: true, estimated: true };
+const POOL_OPACITY = { day: 0, sunset: .26, night: .46 };
+const POOL_LIFT = .027;
+
+function createHeadlightPools(capacity) {
+  const geometry = new THREE.PlaneGeometry().rotateX(-Math.PI / 2);
+  const material = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, polygonOffset: true,
+    polygonOffsetFactor: -1, polygonOffsetUnits: -2, toneMapped: false,
+    uniforms: { strength: { value: 0 }, fadeRange: { value: new THREE.Vector2() },
+      amber: { value: new THREE.Color(0xffb367) } },
+    vertexShader: `
+      varying vec2 poolUv;
+      varying vec3 viewPosition;
+      void main() {
+        poolUv = vec2(uv.x, 1.0 - uv.y);
+        vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        viewPosition = mvPosition.xyz;
+        gl_Position = projectionMatrix * mvPosition;
+      }`,
+    fragmentShader: `
+      uniform float strength;
+      uniform vec2 fadeRange;
+      uniform vec3 amber;
+      varying vec2 poolUv;
+      varying vec3 viewPosition;
+      void main() {
+        float t = poolUv.y;
+        float x = abs(poolUv.x * 2.0 - 1.0);
+        float beamCenter = mix(0.40, 0.32, t);
+        float beamWidth = mix(0.20, 0.64, t);
+        float beam = 1.0 - smoothstep(0.05, beamWidth, abs(x - beamCenter));
+        float shape = beam * smoothstep(0.0, 0.19, t) * (1.0 - smoothstep(0.21, 1.0, t));
+        float distanceFade = 1.0 - smoothstep(fadeRange.x, fadeRange.y, length(viewPosition));
+        gl_FragColor = vec4(amber, strength * shape * distanceFade);
+        #include <colorspace_fragment>
+      }`,
+  });
+  const mesh = new THREE.InstancedMesh(geometry, material, capacity);
+  mesh.name = 'traffic-headlight-pools';
+  mesh.userData = { ...DECORATION };
+  mesh.renderOrder = 1;
+  mesh.raycast = () => {};
+  mesh.frustumCulled = false;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.count = 0;
+  mesh.visible = false;
+  return mesh;
+}
 
 export function resolveTrafficLanes(road) {
   const reject = reason => ({ lanes: [], reason });
@@ -151,19 +199,25 @@ function pointAt(piece, s) {
   return { x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), z: lerp(a.z, b.z, t) };
 }
 
-function vehiclePose(lane, piece, s, overhang, halfAxle) {
-  const { pieces, direction } = lane;
-  const lo = s - overhang, hi = s + overhang;
+function lanePiecesBetween(lane, lo, hi) {
+  const { pieces, maxEnd } = lane;
   let left = 0, right = pieces.length;
   while (left < right) {
     const mid = (left + right) >>> 1;
-    if (lane.maxEnd[mid] <= lo) left = mid + 1;
+    if (maxEnd[mid] <= lo) left = mid + 1;
     else right = mid;
   }
   const covering = [];
   for (let i = left; i < pieces.length && pieces[i].start.s < hi; i++) {
     if (pieces[i].end.s > lo) covering.push(pieces[i]);
   }
+  return covering;
+}
+
+function vehiclePose(lane, piece, s, overhang, halfAxle) {
+  const { direction } = lane;
+  const lo = s - overhang, hi = s + overhang;
+  const covering = lanePiecesBetween(lane, lo, hi);
   let end = lo;
   let previous = null;
   for (const p of covering) {
@@ -193,7 +247,37 @@ function vehiclePose(lane, piece, s, overhang, halfAxle) {
           Math.abs(x * dz - z * dx) / horizontal > .3) return null;
     }
   }
-  return { ...position, y, yaw: Math.atan2(dx, dz), pitch: Math.atan2(dy, horizontal) };
+  return { ...position, roadY: position.y, y, yaw: Math.atan2(dx, dz), pitch: Math.atan2(dy, horizontal) };
+}
+
+function supportedPoolLength(lane, piece, s, pose, start, length) {
+  const { direction } = lane;
+  const forwardX = Math.sin(pose.yaw), forwardZ = Math.cos(pose.yaw);
+  const grade = Math.tan(pose.pitch);
+  const { start: a, end: b } = piece;
+  const metresPerStation = Math.hypot(b.x - a.x, b.z - a.z) / (b.s - a.s);
+  if (!(metresPerStation > EPS)) return 0;
+  const reach = (start + length) * Math.cos(pose.pitch);
+  const end = s + direction * reach / metresPerStation;
+  const pieces = lanePiecesBetween(lane, Math.min(s, end), Math.max(s, end));
+  if (direction < 0) pieces.sort((p, q) => q.end.s - p.end.s);
+
+  let cursor = s, distance = 0;
+  for (const support of pieces) {
+    const enter = direction > 0 ? support.start.s : support.end.s;
+    const exit = direction > 0 ? Math.min(end, support.end.s) : Math.max(end, support.start.s);
+    if ((exit - cursor) * direction <= EPS) continue;
+    if ((enter - cursor) * direction > SEAM_EPS) break;
+    const sample = pointAt(support, exit);
+    const dx = sample.x - pose.x, dz = sample.z - pose.z;
+    const forward = dx * forwardX + dz * forwardZ;
+    // Stop at a seam, turn or grade break instead of extending the tangent off the road.
+    if (Math.abs(sample.y - pose.roadY - forward * grade) > .02 ||
+        Math.abs(dx * forwardZ - dz * forwardX) > .24) break;
+    cursor = exit;
+    distance = forward;
+  }
+  return Math.min(length, distance / Math.cos(pose.pitch) - start);
 }
 
 function lightPair() {
@@ -238,16 +322,20 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     root.add(mesh);
     return mesh;
   }) : [];
+  let pools = enabled ? createHeadlightPools(PRESETS.high[0]) : null;
+  if (pools) root.add(pools);
+  const batches = pools ? [...meshes, pools] : meshes;
   const body = new THREE.Object3D(), part = new THREE.Object3D(), matrix = new THREE.Matrix4();
   const color = new THREE.Color();
   const coordinates = new Float64Array(PRESETS.high[0] * 3);
   const contacts = new Float64Array(PRESETS.high[0] * 7);
   let vehicleCount = 0;
   let disposed = false, time = 0, mode = 'day', dirty = true;
+  let poolOpacity = 0;
   let spatialIndex = null, rejections = {}, counts = {};
   function clear() {
     vehicleCount = 0;
-    for (const mesh of meshes) mesh.count = 0;
+    for (const mesh of batches) mesh.count = 0;
     counts = {};
   }
   function register(key, roads) {
@@ -287,6 +375,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
   function setTime(value) {
     if (!['day', 'sunset', 'night'].includes(value)) return;
     mode = value;
+    setPoolOpacity(POOL_OPACITY[mode]);
     for (const mesh of meshes.slice(2)) {
       mesh.visible = mode !== 'day';
       mesh.material.emissiveIntensity = 1.25;
@@ -294,15 +383,29 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
   }
   function setLightingSample(sample) {
     mode = sample.time;
+    const glow = sample.glow.traffic;
+    setPoolOpacity(mode === 'day' || !Number.isFinite(glow) ? 0 : POOL_OPACITY.night * THREE.MathUtils.clamp(glow, 0, 1));
     for (let i=2;i<meshes.length;i++) {
       meshes[i].visible = true;
       meshes[i].material.emissiveIntensity = 1.25 * sample.glow.traffic;
     }
   }
-  function sync({ cameraWorld, renderOriginX = 0, renderOriginZ = 0 }) {
+  function setPoolOpacity(value) {
+    poolOpacity = value;
+    if (pools && value === 0) {
+      pools.visible = false;
+      pools.count = 0;
+    }
+  }
+  function sync({ cameraWorld, renderOriginX = 0, renderOriginZ = 0, weather = 'clear' }) {
     if (!enabled || disposed) return;
     if (dirty) rebuild();
     const [limit, range] = PRESETS[quality] ?? PRESETS.medium;
+    pools.visible = poolOpacity > 0;
+    const rainy = weather === 'rain';
+    pools.material.uniforms.strength.value = poolOpacity * (rainy ? .57 : 1);
+    const fadeEnd = range * (weather === 'clear' ? .86 : .68);
+    pools.material.uniforms.fadeRange.value.set(fadeEnd * .44, fadeEnd);
     const candidates = [], seen = new Set();
     const { x, z } = cameraWorld;
     for (const { lane, piece } of spatialIndex.query(x - range, z - range, x + range, z + range)) {
@@ -344,6 +447,17 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       place(meshes[1], height + (bus ? .35 : .24), -.08, width * .84, bus ? .7 : .48, length * (bus ? .94 : .54));
       place(meshes[2], height * .56, length / 2, width, .19, .1);
       place(meshes[3], height * .56, -length / 2, width, .16, .1);
+      const poolStart = length / 2 + 1;
+      const span = pools.visible && pools.count < pools.instanceMatrix.count
+        ? supportedPoolLength(lane, piece, s, pose, poolStart, bus ? 12 : 10) : 0;
+      if (span >= 2) {
+        body.position.y = pose.roadY + POOL_LIFT;
+        body.updateMatrix();
+        part.position.set(0, 0, poolStart + span / 2);
+        part.scale.set(Math.min(lane.width - .5, width * 1.75), 1, span);
+        part.updateMatrix();
+        pools.setMatrixAt(pools.count++, matrix.multiplyMatrices(body.matrix, part.matrix));
+      }
       meshes[0].setColorAt(count, color.setHex(type === 'taxi' ? 0xe5b635 :
         type === 'bus' ? 0x528478 : PAINTS[Math.floor(hash(id + ':paint') * PAINTS.length)]));
       counts[type] = (counts[type] ?? 0) + 1;
@@ -367,6 +481,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
+    if (pools.count) pools.instanceMatrix.needsUpdate = true;
   }
   function dispose() {
     if (disposed) return;
@@ -374,11 +489,13 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     clear();
     root.removeFromParent();
     root.clear();
-    for (const mesh of meshes) {
+    for (const mesh of batches) {
       mesh.dispose();
       mesh.geometry.dispose();
       mesh.material.dispose();
     }
+    pools = null;
+    batches.length = 0;
     meshes.length = 0;
     owners.clear();
     spatialIndex = null;
@@ -405,7 +522,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     update(dt) { if (!disposed && enabled && Number.isFinite(dt) && dt > 0) time += dt; },
     evidence: () => ({
       enabled, quality, mode, estimated: true, chunkCount: owners.size, vehicles: vehicleCount,
-      drawCalls: meshes.filter(m => m.count && m.visible).length, counts: { ...counts }, rejections: { ...rejections },
+      drawCalls: batches.filter(m => m.count && m.visible).length, counts: { ...counts }, rejections: { ...rejections },
     }),
   };
 }

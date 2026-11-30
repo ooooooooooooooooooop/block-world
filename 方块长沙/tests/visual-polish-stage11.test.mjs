@@ -249,7 +249,9 @@ test('five benchmark hotspots preserve DrawCalls and PointLights',async t=>{
     t.diagnostic(JSON.stringify({hotspot:name,day,night,dayDelta,nightDelta}));
     assert.ok(day.calls<=ceiling+wakeCalls,`${name} day calls ${day.calls} > ${ceiling+wakeCalls}`);
     assert.deepEqual(day,{calls:dayCalls+wakeCalls,pointLights:4,visiblePointLights:0},name+' day');
-    assert.deepEqual(night,{calls:nightCalls+wakeCalls,pointLights:4,visiblePointLights:nightLights},name+' night');
+    const pools=scene.getObjectByName('traffic-headlight-pools');
+    const poolCalls=Number(Boolean(pools?.visible&&pools.count));
+    assert.deepEqual(night,{calls:nightCalls+wakeCalls+poolCalls,pointLights:4,visiblePointLights:nightLights},name+' night');
     const {uRainWetness:wetness,uCityFogLevel:riverLevel,uCityFogStrength:fogStrength}=roadUniform();
     assert.ok(Number.isFinite(riverLevel.value));
     assert.ok(fogStrength.value>0,name+' night river fog enabled');
