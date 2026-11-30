@@ -26,6 +26,7 @@ const round=(x,z,r,sides=8)=>Array.from({length:sides},(_,i)=>[x+Math.cos(i*Math
 const LIGHTING = Object.freeze({
  eave: {color:0xffc477, day:0, sunset:.07, night:.23, estimated:true},
  window: {color:0xffd895, day:0, sunset:.09, night:.32, estimated:true},
+ paper: {color:0xffbd68, day:0, sunset:.32, night:1.05, estimated:true},
  porch: {color:0xffce8c, day:0, sunset:.04, night:.13, estimated:true},
 });
 function weightRoofUnderside(geometry){
@@ -40,6 +41,7 @@ const WEIGHTED_COMPOUND_LIGHTING={roof:'eave',window:'window',weightRoofUndersid
 const WEIGHTED_EAVE_LIGHTING={roof:'eave',weightRoofUnderside};
 const COMPOUND_LIGHTING = new Map([
  ['academy-axis',{roof:'eave',window:'window'}],
+ ['taiping-historic-street',{window:'paper'}],
  ['academy-library',{roof:'eave',window:'window'}],
  ['academy-dacheng',{roof:'eave',window:'window'}],
  ['academy-hexi',{roof:'eave'}],
@@ -98,7 +100,7 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
   const finish=surfaces&&['wood','stone','revetment'].includes(texture)?surfaceFinish(texture):null;
   const m=role==='section-cap'?new THREE.MeshBasicMaterial({visible:false}):createMaterial(colours[role],{...(texture&&surfaces?{map:surfaces.texture(texture)}:{}),...finish,...(site.materialOptions?.[role]??{}),...(light?{emissive:light.color,emissiveIntensity:lightingSample?blendPreset(light,lightingSample):light[timeMode]}:{}),...(site.photo?{colourSource:{state:'reference-estimate',source:site.photo,observedAt:'2026-10-26'}}:{})});m.userData.worldShared=true;
   if(light)m.userData.heritageLighting={...light,role:lightingRole};
-  if(lightingRole==='glass'||(site.id==='dufu-pavilion'&&lightingRole==='window')||
+  if(lightingRole==='paper'||lightingRole==='glass'||(site.id==='dufu-pavilion'&&lightingRole==='window')||
      (lightingRole==='eave'&&COMPOUND_LIGHTING.get(site.id)?.weightRoofUnderside)){
    m.userData.heritageLighting.vertexWeighted=true;
    m.customProgramCacheKey=()=> 'heritage-weighted-lighting-v1';

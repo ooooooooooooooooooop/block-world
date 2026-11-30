@@ -97,7 +97,14 @@ export function smoothHeiwadoArcNormals(geometry,originX=0,originZ=0){
  n.needsUpdate=true;return geometry;
 }
 function beam(group,m,a,b,width=.18){const av=new THREE.Vector3(...a),bv=new THREE.Vector3(...b),o=new THREE.Mesh(boxSurfaceUV(new THREE.BoxGeometry(width,av.distanceTo(bv),width),m.map?.userData.repeatMetres||1),m);o.position.copy(av.add(bv).multiplyScalar(.5));o.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),bv.sub(new THREE.Vector3(...a)).normalize());o.castShadow=true;group.add(o);return o;}
-function windowLights(){return texture((g,s)=>{g.fillStyle='#000';g.fillRect(0,0,s,s);for(let y=0;y<4;y++)for(let x=0;x<8;x++){if(hash(x+8,y+9)>.64){g.fillStyle=['#ffe3a2','#c8e5e9','#e4b980'][Math.floor(hash(x,y+16)*3)];g.fillRect(x*s/8+3,y*s/4+10,s/8-6,s/4-16);}}});}
+function windowLights(){return texture((g,s)=>{
+ g.fillStyle='#000';g.fillRect(0,0,s,s);
+ for(let y=0;y<4;y++)for(let x=0;x<8;x++){
+  if(hash(x+8,y+9)<.48)continue;
+  g.fillStyle=['#ffd087','#82dcff','#ffdeb2'][Math.floor(hash(x,y+16)*3)];
+  g.fillRect(x*s/8+3,y*s/4+10,s/8-6,s/4-16);
+ }
+});}
 function uvWorld(geometry,scaleX=12,scaleY=18){const p=geometry.attributes.position,n=geometry.attributes.normal,u=new Float32Array(p.count*2);for(let i=0;i<p.count;i++){u[i*2]=(Math.abs(n.getY(i))>.5?p.getX(i):Math.abs(n.getX(i))>.5?p.getZ(i):p.getX(i))/scaleX;u[i*2+1]=(Math.abs(n.getY(i))>.5?p.getZ(i):p.getY(i))/scaleY;}geometry.setAttribute('uv',new THREE.BufferAttribute(u,2));}
 function box(group,m,x,y,z,sx,sy,sz){const geometry=new THREE.BoxGeometry(sx,sy,sz);if(m.map?.userData.repeatMetres)boxSurfaceUV(geometry,m.map.userData.repeatMetres);const o=new THREE.Mesh(geometry,m);o.position.set(x,y+sy/2,z);o.castShadow=o.receiveShadow=true;group.add(o);return o;}
 function sign(group,text,x,y,z,w,h,rotation=0,bg='#243d46',fg='#fff1cb'){
@@ -111,7 +118,7 @@ export function clipTilePolygon(poly,size=1024){for(const[axis,bound,greater]of[
 export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LEVELS,createMaterial=createCityMaterial,environmentSource=null,plantingProfiles=PLANTING_PROFILES,outdoorPavement=null}={}){
  const mat=(color,extra={})=>{const m=createMaterial(color,extra);m.userData.worldShared=true;return m;};
  const ownsSurfaces=!surfaces;surfaces??=createPixelPalette({anisotropy});
- const lights=windowLights(),glass=mat(0xffffff,{map:surfaces.texture('glass'),metalness:.08,roughness:.28,emissive:0xffe6bf,emissiveMap:lights,emissiveIntensity:.04}),stone=mat(0xf2eee2,{map:surfaces.texture('stone-facade'),emissive:0xffe6bf,emissiveMap:lights,emissiveIntensity:.025});
+ const lights=windowLights(),glass=mat(0xffffff,{map:surfaces.texture('glass'),metalness:.08,roughness:.28,emissive:0xffffff,emissiveMap:lights,emissiveIntensity:.04}),stone=mat(0xf2eee2,{map:surfaces.texture('stone-facade'),emissive:0xffffff,emissiveMap:lights,emissiveIntensity:.025});
  const pavement=mat(0xffffff,{map:surfaces.texture('paving')}),asphalt=mat(0xffffff,{map:surfaces.texture('asphalt')}),trim=mat(0xd5ddda,{emissive:0x7cadca,emissiveIntensity:0}),dark=mat(0x31464e),cream=mat(0xd9d5c8),wood=mat(0x946d45),leaf=mat(0xffffff,{map:surfaces.texture('leaf')}),trunk=mat(0xffffff,{map:surfaces.texture('bark')}),hedge=mat(0x53733b),glow=mat(0xffeed0,{emissive:0xffdf9d,emissiveIntensity:.15}),red=mat(0xa55743);
  const white=mat(0xffffff,{map:whiteCladding(),emissive:0xcbd7d8,emissiveIntensity:.12}),aqua=mat(0xc0e5de,{map:surfaces.texture('glass'),roughness:.24,metalness:.18}),grass=mat(0xffffff,{map:surfaces.texture('grass')}),goldLeaf=mat(0xd0b545),bronze=mat(0x785d3c),flower=mat(0xd7a441),sculpture=mat(0xe9ebe1,{metalness:.25,roughness:.4}),clearGlass=mat(0xc9e6df,{transparent:true,opacity:.28,roughness:.18,side:THREE.DoubleSide}),orange=mat(0xd67b2a);
  const heiwadoWhite=mat(0xffffff,{map:heiwadoCladding()});
@@ -123,7 +130,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  const facadeMetal=mat(0x3c4244),facadePale=mat(0xdce0d9),facadeLight=mat(0xfff0d2,{emissive:0xffe6b4,emissiveIntensity:.4});
  const crownTrim=ribbonTrim.clone();
  const crownLighting={day:0,sunset:.07,night:.32,estimated:true};
- crownTrim.emissive.setHex(0xadc9d8);crownTrim.emissiveIntensity=crownLighting.day;
+ crownTrim.emissive.setHex(0xadc9d8).multiplyScalar(2.03);crownTrim.emissiveIntensity=crownLighting.day;
  crownTrim.userData.crownLighting=crownLighting;
  const showcase=mat(0xffffff,{map:heiwadoShowcase(),transparent:true,opacity:.58,roughness:.24,side:THREE.DoubleSide});
  showcase.name='heiwado-l1-showcase';showcase.userData.estimated=true;
@@ -388,7 +395,22 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
   for(const path of WUYI_PATHS){gardenRibbon(path.points,path.width,outdoorPavement??pavement,.025,{...publicGround,id:'wuyi-'+path.id});for(const side of[-1,1]){let part=[];for(let i=0;i<path.points.length;i++){const p=path.points[i],a=path.points[Math.max(0,i-1)],b=path.points[Math.min(path.points.length-1,i+1)],dx=b[0]-a[0],dz=b[1]-a[1],l=Math.hypot(dx,dz)||1,x=p[0]-dz/l*(path.width/2+1.1)*side,z=p[1]+dx/l*(path.width/2+1.1)*side;if(garden(x,z))part.push([x,z]);else{if(part.length>1)gardenRibbon(part,1.2,hedge,.45);part=[];}}if(part.length>1)gardenRibbon(part,1.2,hedge,.45);}}
   // Tree spacing follows the observed dense northern/western planted borders.
   for(let z=-88;z<82;z+=11)for(let x=-2828;x<-2700;x+=11){if(eligible(x,z)&&garden(x,z)&&hash(x,z)>.51)tree(x,z,.9+hash(z,x)*.3);}
-  for(const path of WUYI_PATHS)for(let i=1;i<path.points.length;i++){const a=path.points[i-1],b=path.points[i],dx=b[0]-a[0],dz=b[1]-a[1],length=Math.hypot(dx,dz);for(let d=0;d<length;d+=.7){for(const side of[-1,1]){const x=a[0]+dx/length*d-dz/length*(path.width/2+1.65)*side,z=a[1]+dz/length*d+dx/length*(path.width/2+1.65)*side;if(!eligible(x,z)||!garden(x,z))continue;const[lx,lz]=local(x,z),y=ground(entry,sample,lx,lz,.2);box(group,hedge,lx,y,lz,.8,.35,.8);box(group,flower,lx,y+.35,lz,.4,.14,.4);}}}
+  for(const path of WUYI_PATHS)for(let i=1;i<path.points.length;i++){
+   const a=path.points[i-1],b=path.points[i],dx=b[0]-a[0],dz=b[1]-a[1],length=Math.hypot(dx,dz);
+   for(let d=0;d<length;d+=.7)for(const side of[-1,1]){
+    const offset=(path.width/2+1.65)*side;
+    const x=a[0]+(dx*d-dz*offset)/length,z=a[1]+(dz*d+dx*offset)/length;
+    if(!eligible(x,z)||!garden(x,z))continue;
+    const [lx,lz]=local(x,z),y=ground(entry,sample,lx,lz);
+    for(const [material,base,width,height,depth] of [
+     [cream,-.05,.94,.21,.70],[hedge,.16,.76,.25,.70],[hedge,.41,.56,.15,.68],
+     [flower,.55,.32,.095,.45],
+    ]){
+     const tier=box(group,material,lx,y+base,lz,width,height,depth);
+     tier.name='wuyi-stepped-planter';tier.rotation.y=Math.atan2(dx,dz);
+    }
+   }
+  }
   // Open south-west corner and linear ginkgo corridor are located by the designer.
   for(let i=0;i<9;i++){const x=-2821+i*14,z=79+Math.sin(i*.5)*4;tree(x,z,1.1,'ginkgo-upright',{height:9.5,crownDiameter:4});}
   for(let z=-83;z<85;z+=21){tree(-2848,z,1.15,'pruned-round',{height:3.5,crownDiameter:2.7,trunkDiameter:.18,supportHeight:1.1,supportRadius:.55,supportWidth:.055});}
@@ -423,7 +445,8 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    // Separate fine rods follow the same mountain profile; lowering each nested
    // profile avoids the crossing lattice produced by the former raised bases.
    const strands=30,segments=150,rods=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),sculpture,strands*segments),rod=new THREE.Object3D(),up=new THREE.Vector3(0,1,0);let index=0;
-   for(let strand=0;strand<strands;strand++){let previous;for(let j=0;j<=segments;j++){const x=-9+j*18/segments,point=new THREE.Vector3(lx+x,sculptureBaseY+mountain(x)*(1-strand*.025),lz+(strand-14.5)*.045);if(previous){const delta=point.clone().sub(previous);rod.position.copy(previous).add(point).multiplyScalar(.5);rod.quaternion.setFromUnitVectors(up,delta.clone().normalize());rod.scale.set(.028,delta.length(),.028);rod.updateMatrix();rods.setMatrixAt(index++,rod.matrix);}previous=point;}}
+   for(let strand=0;strand<strands;strand++){let previous;for(let j=0;j<=segments;j++){const x=-9+j*18/segments,point=new THREE.Vector3(lx+x,sculptureBaseY+mountain(x)*(1-strand*.025),lz+(strand-14.5)*.045);if(previous){const delta=point.clone().sub(previous);rod.position.copy(previous).add(point).multiplyScalar(.5);rod.quaternion.setFromUnitVectors(up,delta.clone().normalize());const thickness=strand%6===0?.052:.032;rod.scale.set(thickness,delta.length(),thickness);rod.updateMatrix();rods.setMatrixAt(index++,rod.matrix);}previous=point;}}
+   rods.name='wuyi-layered-mountain-sculpture';
    rods.castShadow=rods.receiveShadow=true;group.add(rods);
   }
   // The 300 m² northern dry-fountain fact is documented; exact jets are estimated.
@@ -443,7 +466,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  function subjectObjects(){return [...objects].filter(([id,roots])=>[...roots][0]?.userData.subjectBinding||WUYI.features[id]&&id!=='268748336').map(([id,roots])=>{const binding=[...roots][0]?.userData.subjectBinding;if(binding)return{...binding,roots};const points=WUYI.features[id].polygon.slice(0,-1),world={x:points.reduce((s,p)=>s+p[0],0)/points.length,z:points.reduce((s,p)=>s+p[1],0)/points.length};return{objectId:'osm:way/'+id,name:({'527545453':'长沙国金中心 T1','527545451':'长沙国金中心 T2'}[id]??WUYI.features[id].name),sourceKeys:['way/'+id],legacySubjectKeys:['osm:'+id],poiIds:[],representatives:[{id:'way/'+id,role:'representative',world,entranceVerified:false,source:{snapshot:'src/wuyi-data.mjs',method:'source polygon representative'}}],sources:[{url:'https://www.openstreetmap.org/way/'+id,snapshot:'src/wuyi-data.mjs',referencePeriod:WUYI.referencePeriod}],roots};});}
  function photoSubjects(camera,root,options){return visibleObjectSubjects(subjectObjects(),camera,root,options);}
  let clockLighting=false;
- function setTime(mode){if(!['day','sunset','night'].includes(mode))return;clockLighting=false;crownTrim.emissiveIntensity=crownLighting[mode];currentEnvironmentTime=mode;environmentKit.setTime(mode);const night=mode==='night';glass.emissiveIntensity=night?.38:0;white.emissiveIntensity=night?.035:.12;trim.emissiveIntensity=ribbonTrim.emissiveIntensity=night?.25:0;stone.emissiveIntensity=night?.48:.025;glow.emissiveIntensity=night?2:.15;}
+ function setTime(mode){if(!['day','sunset','night'].includes(mode))return;clockLighting=false;crownTrim.emissiveIntensity=crownLighting[mode];currentEnvironmentTime=mode;environmentKit.setTime(mode);const night=mode==='night';glass.emissiveIntensity=night?.72:0;white.emissiveIntensity=night?.035:.12;trim.emissiveIntensity=ribbonTrim.emissiveIntensity=night?.32:0;stone.emissiveIntensity=night?.62:.025;glow.emissiveIntensity=night?2:.15;}
  function releaseEntry(entry){
   const owned=root=>{for(let p=root;p;p=p.parent)if(p===entry.group)return true;return false;};
   for(let i=lampPositions.length-1;i>=0;i--)if(lampPositions[i][2]===entry.key)lampPositions.splice(i,1);
@@ -459,10 +482,10 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
   environmentKit.setLightingSample(sample);
   crownTrim.emissiveIntensity=blendPreset(crownLighting,sample);
   const glowLevel=sample.glow.landmark;
-  glass.emissiveIntensity=.38*glowLevel;
+  glass.emissiveIntensity=.72*glowLevel;
   white.emissiveIntensity=THREE.MathUtils.lerp(.12,.035,glowLevel);
-  trim.emissiveIntensity=ribbonTrim.emissiveIntensity=.25*glowLevel;
-  stone.emissiveIntensity=THREE.MathUtils.lerp(.025,.48,glowLevel);
+  trim.emissiveIntensity=ribbonTrim.emissiveIntensity=.32*glowLevel;
+  stone.emissiveIntensity=THREE.MathUtils.lerp(.025,.62,glowLevel);
   glow.emissiveIntensity=THREE.MathUtils.lerp(.15,2,sample.glow.lamp);
  }
  function setLabelsVisible(visible){for(const root of [...[...objects.values()].flatMap(roots=>[...roots]),...siteRoots])root.traverse(o=>{if(o.userData.referenceLabel)o.visible=visible;});}

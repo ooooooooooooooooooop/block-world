@@ -432,7 +432,7 @@ function bandGlsl(key,x){
   return `(smoothstep(${a}, ${b}, ${x}) * (1.0 - smoothstep(${c}, ${d}, ${x})))`;
 }
 const nightClass=FACADE_NIGHT_CLASS;
-const officeClassGlsl=value=>`(${value} == ${nightClass.OFFICE}u || ${value} == ${nightClass.COMMERCIAL_OFFICE}u)`;
+const officeClassGlsl=value=>`(${value} == ${nightClass.OFFICE}u || ${value} == ${nightClass.COMMERCIAL_OFFICE}u || ${value} == ${nightClass.WUYI_SKYLINE}u)`;
 const signPaletteGlsl=FACADE_SIGN_COLORS.map(glslVec).join(', ');
 
 export function useFacadeAtlas(material,{layers,palette,rows=FACADE_ATLAS.rows,emissiveMap=null,nightGlow=0.0,enhancedFacades=false,colorStrength=1.0,nightStrength=1.0}){
@@ -588,6 +588,7 @@ vec3 citySignColor(highp uint wallSeed) {
       uint citySwatch = vCityFacadeMeta.y & 15u;
       uint cityFlags = (vCityFacadeMeta.y >> 4u) & 3u;
       uint cityNightClass = (vCityFacadeMeta.y >> 6u) & 7u;
+      bool citySkyline = cityNightClass == ${nightClass.WUYI_SKYLINE}u;
       uint cityTopFloors = vCityFacadeMeta.y >> 9u;
       int cityTileZone = int(mod(floor(vFacadeTile + 0.5), 3.0));
       bool cityHasGround = (cityFlags & 1u) != 0u;
@@ -597,7 +598,7 @@ vec3 citySignColor(highp uint wallSeed) {
       bool cityNearTop = cityUnsplit || citySplitUpper || (cityTileZone == 0 && cityTopFloors == 1u);
       bool cityWindowAllowed = (vFacadeBays > 0.0 && vMapUv.x >= 0.0 && vMapUv.x < vFacadeBays) || (vFacadeBays < -0.5 && cityUnsplit);
       bool cityShop = vCityFacadeWall > 0.5 && citySwatch > 0u && cityWindowAllowed && cityIsGround
-        && (cityNightClass == ${nightClass.COMMERCIAL}u || cityNightClass == ${nightClass.COMMERCIAL_OFFICE}u);
+        && (citySkyline || cityNightClass == ${nightClass.COMMERCIAL}u || cityNightClass == ${nightClass.COMMERCIAL_OFFICE}u);
       float cityDetailFade = 1.0 - ${rampGlsl('fade','max(cityFw.x, cityFw.y)')};
       float cityFy = fract(vMapUv.y);
       float cityTopLimit = float(max(cityTopFloors, 1u));
@@ -690,7 +691,7 @@ vec3 citySignColor(highp uint wallSeed) {
           if (cityNightClass == ${nightClass.INDUSTRIAL}u) {
             cityOcc = ${FACADE_NIGHT_OCCUPANCY.industrial};
           } else if (cityIsGround) {
-            cityOcc = (cityNightClass == ${nightClass.COMMERCIAL}u || cityNightClass == ${nightClass.COMMERCIAL_OFFICE}u) ? ${FACADE_NIGHT_OCCUPANCY.commercialGround} : ${FACADE_NIGHT_OCCUPANCY.ordinaryGround};
+            cityOcc = (citySkyline || cityNightClass == ${nightClass.COMMERCIAL}u || cityNightClass == ${nightClass.COMMERCIAL_OFFICE}u) ? ${FACADE_NIGHT_OCCUPANCY.commercialGround} : ${FACADE_NIGHT_OCCUPANCY.ordinaryGround};
           } else {
             cityOcc = ${officeClassGlsl('cityNightClass')} ? ${FACADE_NIGHT_OCCUPANCY.officeUpper} : ${FACADE_NIGHT_OCCUPANCY.domesticUpper};
           }
@@ -730,9 +731,12 @@ vec3 citySignColor(highp uint wallSeed) {
             } else if (cityOffice && !cityIsGround) {
               highp uint cityBuildingSeed = cityOfficeData & ${FACADE_OFFICE_SEED_MASK}u;
               float cityFloorHash = cityWindowHash(cityBuildingSeed, 0, cityFloor, ${FACADE_WINDOW_SALTS.officeFloor}u);
-              cityEnabled = cityFloorHash < ${coefficient('office',0)} && cityRandOn < ${coefficient('office',1)} ? 1.0 : 0.0;
-              cityLightRgb = ${glslVec(detail.officeRgb)};
-              cityGain = ${coefficient('office',2)};
+              bool cityOfficeOn = citySkyline
+                ? (cityFloorHash < ${coefficient('skylineOffice',0)} && cityRandOn < ${coefficient('skylineOffice',1)})
+                : (cityFloorHash < ${coefficient('office',0)} && cityRandOn < ${coefficient('office',1)});
+              cityEnabled = cityOfficeOn ? 1.0 : 0.0;
+              cityLightRgb = citySkyline ? (cityRandTemp < 0.43 ? ${glslVec(detail.skylineAmber)} : ${glslVec(detail.skylineCyan)}) : ${glslVec(detail.officeRgb)};
+              cityGain = citySkyline ? ${coefficient('skylineOffice',2)} : ${coefficient('office',2)};
               cityStart = ${coefficient('officeOnset',0)} + ${coefficient('officeOnset',1)} * cityWindowHash(cityBuildingSeed, 0, cityFloor, ${FACADE_WINDOW_SALTS.officeOnset}u);
               cityOnset = smoothstep(cityStart, cityStart + ${detail.officeOnset[2].toFixed(2)}, cityNightGlow);
             } else if (cityNightClass == ${nightClass.DOMESTIC}u) {
@@ -756,14 +760,21 @@ vec3 citySignColor(highp uint wallSeed) {
         }
         if (cityShop) {
           float citySignIntensity = ${coefficient('signGain',0)} * cityNightGlow * ${rampGlsl('signRamp','cityNightGlow')}
-            * cityDetailFade * cityFascia * ${bandGlsl('signInset','cityRepeatUv.x')};
+            * cityDetailFade * cityFascia * ${bandGlsl('signInset','cityRepeatUv.x')} * (citySkyline ? ${coefficient('skylineFascia',0)} : 1.0);
           cityEmission += mix(${glslVec(detail.signWarm)}, citySignRgb, ${coefficient('signGain',1)}) * citySignIntensity;
         }
         uint cityTotalFloors = cityTopFloors + ((citySplitUpper && cityHasGround) ? 1u : 0u);
-        if (cityOffice && (cityOfficeData & ${FACADE_CROWN_BIT}u) != 0u && cityNearTop && cityTotalFloors >= ${detail.crown[0]}u) {
+        bool cityCrownFloors = citySkyline ? cityTotalFloors >= ${detail.skylineCrown[0]}u : cityTotalFloors >= ${detail.crown[0]}u;
+        if (cityOffice && (cityOfficeData & ${FACADE_CROWN_BIT}u) != 0u && cityNearTop && cityCrownFloors) {
           float cityTopDistance = cityTopLimit - vMapUv.y;
-          float cityRim = ${bandGlsl('crownRim','cityTopDistance')} * (1.0 - ${rampGlsl('crownFade','cityFw.y')});
-          cityEmission += ${glslVec(detail.crownRgb)} * ${coefficient('crown',1)} * cityNightGlow * ${rampGlsl('crownRamp','cityNightGlow')} * cityRim;
+          float cityRim = citySkyline
+            ? (${bandGlsl('skylineRim','cityTopDistance')} + 0.45 * ${bandGlsl('skylineSecondary','cityTopDistance')})
+              * (1.0 - ${rampGlsl('skylineFade','cityFw.y')})
+            : ${bandGlsl('crownRim','cityTopDistance')} * (1.0 - ${rampGlsl('crownFade','cityFw.y')});
+          float cityCrown = citySkyline
+            ? ${coefficient('skylineCrown',1)} * ${rampGlsl('skylineRamp','cityNightGlow')}
+            : ${coefficient('crown',1)} * ${rampGlsl('crownRamp','cityNightGlow')};
+          cityEmission += ${glslVec(detail.crownRgb)} * cityCrown * cityNightGlow * cityRim;
         }
         if (citySwatch > 0u) {
           if (citySwatch == 12u) cityEmission *= 0.85;

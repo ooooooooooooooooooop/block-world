@@ -185,6 +185,20 @@ void main() {
 }
 `;
 
+// Skyline stations selected by apparent elevation in westward bearing bins
+// from the Du Fu observation point. Heights are existing 16 m chunk DEM
+// samples (-8..-6, -1..3), not a second terrain surface or surveyed ridge.
+export const YUELU_SKYLINE = [
+  [-5824,159.79,-64],[-5872,159.2,-16],[-5952,170.18,160],[-6016,187.43,240],
+  [-6096,203.4,336],[-6144,215.36,384],[-6144,214.22,448],[-6384,230.07,624],
+  [-6496,244.52,752],[-6592,264.69,880],[-6656,285.58,960],[-6656,284.07,1024],
+  [-7040,295.71,1280],[-7088,295.86,1328],[-7168,285.01,1520],[-7296,274.41,1696],
+  [-7296,260.24,1888],[-7040,242.01,2112],[-7024,232.47,2176],[-6912,205.57,2384],
+  [-6784,202.53,2560],[-6592,199.63,2656],[-6592,199.89,2688],[-6640,172.23,2832],
+  [-5504,107.44,2368],[-5536,104.42,2464],[-5568,94.74,2592],[-5568,97.12,2768],
+  [-5568,105.34,2816],[-5568,92.53,2880],[-5392,67.4,2816],[-6528,46.59,4064],[-6528,50.26,4096],
+].map(point=>Object.freeze(point));
+
 const VISIBLE_SKY_FRAGMENT_SHADER = /* glsl */`
 varying vec3 vSkyDirection;
 uniform vec3 top;
@@ -198,7 +212,32 @@ uniform float uSunsetBand;
 uniform float uDiscCosInner;
 uniform float uDiscCosOuter;
 uniform float uNight;
+uniform vec3 uRidgeCamera;
+uniform float uRidgeStrength;
+uniform float uRidgeFar;
+uniform vec3 uRidgePoints[${YUELU_SKYLINE.length}];
 ${sampleCitySkyGLSL}
+float yueluRidge(vec3 d, float aa) {
+  if (uRidgeStrength <= 0.0 || d.x >= -0.60 || d.y < 0.0 || d.y > 0.16) return 0.0;
+  float coverage = 0.0;
+  for (int i = 1; i < ${YUELU_SKYLINE.length}; i++) {
+    vec3 a = uRidgePoints[i-1] - uRidgeCamera;
+    vec3 b = uRidgePoints[i] - uRidgeCamera;
+    vec3 edge = b - a;
+    float det = edge.x * d.z - edge.z * d.x;
+    if (abs(det) < 0.001) continue;
+    float t = (a.z * d.x - a.x * d.z) / det;
+    if (t < 0.0 || t > 1.0) continue;
+    vec3 hit = mix(a, b, t);
+    float range = length(hit.xz);
+    float slope = d.y / length(d.xz);
+    float cap = 1.0 - smoothstep(hit.y / range - aa, hit.y / range + aa, slope);
+    float ends = smoothstep(0.0, 2.0, float(i-1) + t) *
+      (1.0 - smoothstep(${YUELU_SKYLINE.length-4}.0, ${YUELU_SKYLINE.length-1}.0, float(i-1) + t));
+    coverage = max(coverage, cap * ends * (1.0 - smoothstep(uRidgeFar * 0.8, uRidgeFar, range)));
+  }
+  return coverage * uRidgeStrength;
+}
 float cityStarHash(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
@@ -209,6 +248,8 @@ void main() {
   vec3 dFw = fwidth(d);
   float starGridFw = 72.0 * max(length(dFw.xz), dFw.y) / max(length(d.xz), 1e-4);
   vec3 c = sampleCitySky(d, uSunDir, top, horizon, bottom, uHaloColor, uHaloStrength, uSunsetBand);
+  float ridge = yueluRidge(d, max(dFw.y, 0.0006));
+  c = mix(c, horizon * vec3(0.55, 0.62, 0.77), ridge);
   float aboveHorizon = smoothstep(0.0, 0.035, d.y);
   float mu = dot(d, uSunDir);
   float disc = smoothstep(uDiscCosOuter, uDiscCosInner, mu) * aboveHorizon;
@@ -258,6 +299,10 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
       uDiscCosInner: { value: Math.cos(0.45 * DEG2RAD * 0.85) },
       uDiscCosOuter: { value: Math.cos(0.45 * DEG2RAD * 1.15) },
       uNight: { value: 0 },
+      uRidgeCamera: { value: new THREE.Vector3() },
+      uRidgeStrength: { value: 0 },
+      uRidgeFar: { value: 6000 },
+      uRidgePoints: { value: YUELU_SKYLINE.map(point=>new THREE.Vector3(...point)) },
     },
     vertexShader: SKY_VERTEX_SHADER,
     fragmentShader: VISIBLE_SKY_FRAGMENT_SHADER,
@@ -392,6 +437,12 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
     setTimeOfDay,
     update(camera, player, originX = 0, originZ = 0) {
       sky.position.copy(camera.position);
+      const ridgeCamera = skyMaterial.uniforms.uRidgeCamera.value;
+      ridgeCamera.set(camera.position.x + originX, camera.position.y, camera.position.z + originZ);
+      const riverDistance = Math.hypot(ridgeCamera.x + 3632.4, ridgeCamera.z - 1310.66);
+      skyMaterial.uniforms.uRidgeStrength.value = (1 - THREE.MathUtils.smoothstep(riverDistance, 320, 850)) *
+        THREE.MathUtils.smoothstep(sharedSkyUniforms.uSunsetBand.value, 0, .48) * .83;
+      skyMaterial.uniforms.uRidgeFar.value = camera.far;
       // Keep the sky dome inside a shortened camera frustum.
       sky.scale.setScalar(Math.min(1, camera.far / skyGeometry.parameters.radius * 0.99));
       if (player) {

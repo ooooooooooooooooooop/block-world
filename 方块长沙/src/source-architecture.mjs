@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {regionShape,regionContains,createSurfaceOpenings} from './surface-openings.mjs';
 import {regionClearance} from './space-boundaries.mjs';
 import {conformGroundGeometry,terrainEdgeCuts,cutGroundGeometry} from './city-surfaces.mjs';
@@ -9,6 +10,7 @@ import {assembleElevatedWalkway} from './elevated-walkways.mjs';
 import {createBuildingLevels,levelElevation} from './building-levels.mjs';
 import {createCirculation,renderCirculation,stairFootprint} from './circulation.mjs';
 import {createSceneSignTexture} from './scene-signs.mjs';
+import {drawFittedText} from './typography.mjs';
 import {boxSurfaceUV} from './pixel-surfaces.mjs';
 import {gradingTargetHeight} from './site-grading.mjs';
 
@@ -105,6 +107,123 @@ export function sourceFloorSection(f,region,entry,heightAt,adjacentFloors=[]){
  return{floorId:f.id,kind:elevated?'elevated-slab':'ground-foundation',bottomY,topY,compiledBottom:f.bottom,groundMinimum:elevated?null:minGroundY,groundSamples:samples,finishedContacts,thickness:elevated?thickness:topY-bottomY};
 }
 
+// Local visual dimensions are estimates referenced to the retained doorway.
+// The paired inscription is documented by the academy: https://ylsy.hnu.edu.cn/info/1011/9014.htm
+function addAcademyGateDetails({group,entry,site,sign,heightAt,signs}){
+ const parts=[],[tx,tz]=sign.axis,[nx,nz]=sign.normal,[x,z]=sign.point;
+ const world=(u,v)=>[x+tx*u+nx*v,z+tz*u+nz*v];
+ const frame=new THREE.Matrix4().makeBasis(new THREE.Vector3(-tx,0,-tz),new THREE.Vector3(0,1,0),new THREE.Vector3(nx,0,nz));
+ const whiteUv=[.94,.08],ink=0x241e19,gold=0xbd974b,lacquer=0x85382d,stone=0xaba69c,tile=0x484c47,wood=0x493128;
+ const canvas=signs&&globalThis.document?document.createElement('canvas'):null;
+ if(canvas){canvas.width=1024;canvas.height=512;}
+ const ctx=canvas?.getContext('2d');
+ if(ctx){ctx.fillStyle='#ffffff';ctx.fillRect(0,0,1024,512);}
+ const add=(geometry,u,y,v,color,uv=null)=>{
+  const [px,pz]=world(u,v);
+  geometry.applyMatrix4(frame).translate(px-entry.originX,y,pz-entry.originZ);
+  const rgb=new THREE.Color(color),tex=geometry.attributes.uv,colors=new Float32Array(tex.count*3);
+  for(let i=0;i<tex.count;i++){
+   rgb.toArray(colors,i*3);
+   tex.setXY(i,...(uv?uv(tex.getX(i),tex.getY(i)):whiteUv));
+  }
+  geometry.setAttribute('color',new THREE.BufferAttribute(colors,3));
+  parts.push(geometry);
+ };
+ const box=(u,y,v,w,h,d,color)=>add(new THREE.BoxGeometry(w,h,d),u,y+h/2,v,color);
+ const flagstone=(u,v,color)=>{
+  const g=new THREE.PlaneGeometry(.893,1.028).rotateX(-Math.PI/2),p=g.attributes.position;
+  for(let i=0;i<p.count;i++)p.setY(i,heightAt(...world(u-p.getX(i),v+p.getZ(i)))+.035);
+  g.computeVertexNormals();
+  add(g,u,0,v,color);
+ };
+ const board=(text,u,y,v,w,h,rect,vertical=false)=>{
+  box(u,y-h/2-.045,v,w+.09,h+.09,.14,gold);
+  box(u,y-h/2,v+.035,w,h,.095,ink);
+  if(!ctx)return;
+  const [left,top,width,height]=rect;
+  ctx.save();ctx.translate(left,top);ctx.fillStyle='#201b16';ctx.fillRect(0,0,width,height);
+  const lines=vertical?[...text]:[text];
+  for(const [i,line]of lines.entries()){
+   ctx.save();ctx.translate(0,i*height/lines.length);
+   drawFittedText(ctx,line,{width,height:height/lines.length,color:'#f2ce77',padding:.07,maxHeight:.8,weight:700});
+   ctx.restore();
+  }
+  ctx.restore();
+  add(new THREE.PlaneGeometry(w,h),u,y,v+.086,0xffffff,(a,b)=>[(left+.5+a*(width-1))/1024,1-(top+.5+(1-b)*(height-1))/512]);
+ };
+ board(sign.text,0,sign.y,0,sign.width,.75,[4,4,620,130]);
+ const floor=site.floors.find(f=>f.id==='floor-3')?.y??sign.y-3.25;
+ box(0,sign.y+.47,-.35,23,.16,.37,ink);
+ for(let u=-10;u<=10;u+=1.25)for(let i=0;i<3;i++){
+  box(u,sign.y+.13+i*.16,-.37,.22+i*.18,.16,.28+i*.15,wood);
+ }
+ box(0,sign.y+3.73,-2.35,17.8,.28,.36,tile);
+ for(const side of [-1,1]){
+  for(let i=0;i<4;i++)box(side*(8.75+i*.16),sign.y+3.73+i*.12,-2.35,.35,.24,.47,tile);
+  // Viewer right is negative along the retained gate axis.
+  board(side===-1?'惟楚有材':'于斯为盛',side*2.08,floor+1.62,-.39,.43,2.42,
+   [side===-1?636:750,4,100,492],true);
+  box(side*2.10,floor+.19,-.61,.74,2.82,.24,lacquer);
+  box(side*2.36,floor+.34,-.475,.075,2.51,.07,0xb65b3a);
+  for(const y of [.71,1.06,1.41,1.76,2.11,2.46])box(side*2.32,floor+y,-.44,.055,.055,.055,gold);
+  box(side*2.10,floor,-.61,.81,.20,.37,stone);
+
+  const u=side*3.85,v=5.2,y=heightAt(...world(u,v));
+  box(u,y-.04,v,1.26,.21,1.40,0x817a70);
+  box(u,y+.17,v,1.08,.23,1.18,stone);
+  box(u,y+.40,v-.16,.64,.62,.67,stone);
+  for(const leg of [-1,1])box(u+leg*.24,y+.42,v+.33,.23,.42,.46,stone);
+  box(u,y+.91,v+.08,.61,.49,.57,0x908880);
+  box(u,y+1.06,v+.40,.38,.21,.23,stone);
+  for(const ear of [-1,1]){
+   box(u+ear*.24,y+1.33,v+.06,.14,.19,.17,stone);
+   box(u+ear*.16,y+1.19,v+.367,.07,.07,.035,ink);
+  }
+  const railU=side*2.72;
+  for(const v of [1.9,2.85,3.8]){
+   const y=heightAt(...world(railU,v));
+   box(railU,y-.03,v,.25,.92,.25,stone);
+   box(railU,y+.84,v,.33,.13,.33,tile);
+   box(railU,y+.51,v,.15,.15,.95,stone);
+  }
+  // Flank apron runs parallel to the axial route at terrain height.
+  for(let row=0;row<7;row++)for(let col=0;col<4;col++){
+   const u=side*(2.3+col*.91),v=4.5+row*1.05;
+   flagstone(u,v,col===3?0x727972:row%2?0x9b998d:0xa9a598);
+  }
+  const screenU=side*(side===-1?7.55:10.25);
+  for(let i=0;i<6;i++){
+   const v=1.8+i*1.58,y=heightAt(...world(screenU,v));
+   box(screenU,y-.15,v,.43,1.79,1.61,0xd7d1bf);
+   box(screenU,y-.09,v,.51,.32,1.61,stone);
+   box(screenU,y+1.62,v,.78,.14,1.61,tile);
+   box(screenU,y+1.76,v,.45,.13,1.61,0x575b53);
+  }
+  const shrubU=screenU+side*.82,shrubV=2.28,shrubY=heightAt(...world(shrubU,shrubV));
+  box(shrubU,shrubY+.72,shrubV,1.33,1.60,2.25,0x445d31);
+  box(shrubU+side*.24,shrubY+1.87,shrubV-.25,1.36,1.23,1.63,0x506b38);
+  for(const [u,v,scale] of [[screenU+side*1.2,2.9,1],[screenU+side*.95,8.6,.76]]){
+   const y=heightAt(...world(u,v));
+   box(u,y,v,.8*scale,5.6*scale,.72*scale,0x5b422f);
+   for(const [dx,dz,dy,w,h,d,color] of [
+    [-1.56,0,3.8,2.5,1.50,3.25,0x354b29],[1.6,.1,4.15,2.8,1.43,3.24,0x436035],
+    [0,-.7,4.43,4.05,1.57,3.9,0x496537],[.25,.35,5.65,3.35,1.41,2.93,0x557443],
+    [-.44,-.36,6.72,2.14,.86,1.63,0x607d44],[-1.44,.8,5.65,1.48,1.05,1.4,0x4e7039],
+    [1.34,-.63,5.77,1.30,1.12,1.54,0x52723c],[-2.24,.12,4.18,1.5,1.17,1.28,0x405831],
+   ])box(u+dx*scale,y+dy*scale,v+dz*scale,w*scale,h*scale,d*scale,color);
+  }
+ }
+ const geometry=mergeGeometries(parts);
+ for(const part of parts)part.dispose();
+ const map=ctx?new THREE.CanvasTexture(canvas):null;
+ if(map){map.colorSpace=THREE.SRGBColorSpace;map.anisotropy=4;}
+ const mesh=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({map,vertexColors:true,roughness:.87}));
+ mesh.name='academy-gate-craft';mesh.castShadow=mesh.receiveShadow=true;
+ mesh.userData.inscription=[sign.text,'惟楚有材','于斯为盛'];
+ mesh.userData.decorativeVisual=true;
+ group.add(mesh);
+}
+
 export function assembleSourceArchitecture(site,entry,{material:siteMaterial,heightAt,profile,signs=true,lighting=null}){
  const material=(site,role,lightRole=null)=>siteMaterial(site,role,role==='glass'&&lighting?.glassShells?'glass':lightRole);
  const terrainHeightAt=heightAt,publicPlanes=(site.groundApproaches??[]).filter(a=>a.grading);
@@ -120,6 +239,7 @@ export function assembleSourceArchitecture(site,entry,{material:siteMaterial,hei
  }
  const parentFor=shape=>gate&&shape.sourceKey===gate.sourceKey?gateRoot:group;
  const {levels,aliases}=compoundLevels(site),spaceId=site.id+':access',components=[];
+ const academyGate=site.id==='academy-axis'?site.signs[0]:null;
  const add=(g,role,id,{solid=true,profiled=false,solidKind='heritage-solid',lightingRole=null,parent=group}={})=>{
   if(role==='glass'&&lighting?.glassShells){
    g.setAttribute('heritageLightWeight',new THREE.BufferAttribute(new Float32Array(g.attributes.position.count),1));
@@ -160,10 +280,20 @@ export function assembleSourceArchitecture(site,entry,{material:siteMaterial,hei
  }
  for(const [i,w]of (site.windows??[]).entries())if(w.to>w.from){
   const [x,z]=w.point,[tx,tz]=w.axis,nx=-tz,nz=tx,rectangle=(width,depth,along=0)=>({polygon:[[-width/2,-depth/2],[width/2,-depth/2],[width/2,depth/2],[-width/2,depth/2]].map(([a,b])=>[x+tx*(a+along)+nx*b,z+tz*(a+along)+nz*b]),holes:[]});
-  prism(rectangle(w.width,.30),w.from,w.to,w.role??'dark','window-'+i,{solid:w.solid===true,lightingRole:lighting?.window??null});
-  const subdivisions=w.mullionSpacing==null?2:Math.max(2,Math.ceil(w.width/w.mullionSpacing));if(!Number.isFinite(subdivisions)||subdivisions>64)throw new RangeError('Invalid source window mullion spacing');
+  const paper=lighting?.window==='paper';
+  const lattice=academyGate&&Math.hypot(x-academyGate.point[0],z-academyGate.point[1])<13;
+  const pane=prism(rectangle(w.width,.30),w.from,w.to,academyGate?'window':w.role??'dark','window-'+i,{solid:w.solid===true,lightingRole:lighting?.window??null});
+  if(paper){
+   const p=pane.geometry.attributes.position,weights=new Float32Array(p.count);
+   const brightness=[.14,.58,.82,.38,1,.69,.26][i%7];
+   for(let j=0;j<p.count;j++)weights[j]=brightness*(.62+.38*(p.getY(j)-w.from)/(w.to-w.from));
+   pane.geometry.setAttribute('heritageLightWeight',new THREE.BufferAttribute(weights,1));
+  }
+  const spacing=w.mullionSpacing??(lattice?.27:null);
+  const subdivisions=spacing==null?2:Math.max(2,Math.ceil(w.width/spacing));if(!Number.isFinite(subdivisions)||subdivisions>64)throw new RangeError('Invalid source window mullion spacing');
   for(const at of Array.from({length:subdivisions+1},(_,i)=>-w.width/2+w.width*i/subdivisions))prism(rectangle(.07,.34,at),w.from-.07,w.to+.07,w.frameRole??'wood','window-mullion-'+i+'-'+at,{solid:false});
-  for(const y of [w.from-.06,...(w.railHeights??[]),w.to])prism(rectangle(w.width+.12,.34),y,y+.07,w.frameRole??'wood','window-rail-'+i+'-'+y,{solid:false});
+  const rails=w.railHeights??(lattice?[w.from+.34,(w.from+w.to)/2,w.to-.34]:[]);
+  for(const y of [w.from-.06,...rails,w.to])prism(rectangle(w.width+.12,.34),y,y+.07,w.frameRole??'wood','window-rail-'+i+'-'+y,{solid:false});
  }
  const undersideMaterial=(geometry,role)=>{
   lighting?.weightRoofUnderside?.(geometry);
@@ -183,7 +313,16 @@ export function assembleSourceArchitecture(site,entry,{material:siteMaterial,hei
   const cap=new THREE.ShapeGeometry(regionShape(r.region,{originX:minX,originZ:minZ})).rotateX(-Math.PI/2),height=(_,x,z)=>r.from+(r.to-r.from)*Math.min(1,Math.max(0,-regionClearance(r.region,x,z))/r.halfSpan)**1.35;
   const roofHeight=r.ridge?(_,x,z)=>{const d=Math.abs((x-r.ridge.centre[0])*r.ridge.normal[0]+(z-r.ridge.centre[1])*r.ridge.normal[1]);return r.from+(r.to-r.from)*Math.max(0,1-d/r.ridge.halfSpan);}:height;
   if(r.heightPlane&&(![r.heightPlane.origin,r.heightPlane.gradient].every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite))))throw new RangeError('Invalid source roof plane');
-  const finishedHeight=r.heightPlane?(_,x,z)=>gradingTargetHeight({targetY:r.from,targetPlane:r.heightPlane},x,z):roofHeight;
+  const isAcademyGateRoof=academyGate&&regionContains(r.region,...academyGate.point.map((q,i)=>q-academyGate.normal[i]*2));
+  const gateHeight=(_,x,z)=>{
+   const dx=x-academyGate.point[0],dz=z-academyGate.point[1];
+   const u=Math.abs(dx*academyGate.axis[0]+dz*academyGate.axis[1]),v=dx*academyGate.normal[0]+dz*academyGate.normal[1];
+   const along=1-THREE.MathUtils.smoothstep(u,9.4,11.8),across=Math.max(0,1-Math.max(0,Math.abs(v+2.35)-.72)/3.35);
+   const wing=THREE.MathUtils.smoothstep(u,8,11.8)*THREE.MathUtils.smoothstep(v,-2,0);
+   const transition=THREE.MathUtils.smoothstep(v,-6.7,-4.6);
+   return THREE.MathUtils.lerp(roofHeight(null,x,z),r.from+2.76*along*across**1.4+.55*wing,transition);
+  };
+  const finishedHeight=r.heightPlane?(_,x,z)=>gradingTargetHeight({targetY:r.from,targetPlane:r.heightPlane},x,z):isAcademyGateRoof?gateHeight:roofHeight;
   const conformed=r.radialCentre?radialRoofCap(r,entry):conformGroundGeometry(cap,virtual,finishedHeight,0);if(!r.radialCentre)conformed.translate(minX-entry.originX,0,minZ-entry.originZ);cap.dispose();
   const role=r.role??'roof',underside=r.undersideRole??'wood',sameMaterial=material(site,role)===material(site,underside),mesh=addRoofPart(roofSlabFromCap(conformed,{thickness:r.thickness??profile.roofThickness,repeatMetres:4,undersideRepeatMetres:2,materialFaces:!sameMaterial}),role,'source-roof-'+i);if(!sameMaterial)mesh.material=[material(site,role),undersideMaterial(mesh.geometry,underside)];conformed.dispose();
   if(r.gableFrame){const f=r.gableFrame,role=r.gableRole??'brick',matrix=new THREE.Matrix4().makeBasis(new THREE.Vector3(f.u[0],0,f.u[1]),new THREE.Vector3(0,1,0),new THREE.Vector3(f.v[0],0,f.v[1]));for(const side of[-1,1]){const geometry=gablePanelGeometry({along:side*f.halfU,halfV:f.halfV,shoulderY:r.from,ridgeY:r.to}).applyMatrix4(matrix).translate(f.centre[0]-entry.originX,0,f.centre[1]-entry.originZ);boxSurfaceUV(geometry,material(site,role).map?.userData.repeatMetres??2);addRoofPart(geometry,role,'source-gable-'+i+'-'+side);}}
@@ -307,7 +446,9 @@ export function assembleSourceArchitecture(site,entry,{material:siteMaterial,hei
  group.add(renderCirculation(circulation,entry,{floor:material(site,'stone'),metal:material(site,'stone'),glass:material(site,'dark'),light:material(site,'stone')}));
  if(site.publicInterior===false)group.traverse(o=>{if(o.userData.walkSurface)o.userData.walkSurface.public=false;});
  entry.pedestrianPaths=entry.pedestrianPaths.filter(p=>!circulation.paths.includes(p));entry.navigationPaths??=[];entry.navigationPaths.push(...circulation.paths);
+ if(academyGate)addAcademyGateDetails({group,entry,site,sign:academyGate,heightAt,signs});
  for(const sign of site.signs){
+  if(sign===academyGate)continue;
   const height=sign.height??.75;if(!(height>0))throw new RangeError('Invalid source sign height');
   const parent=parentFor(sign),g=new THREE.BoxGeometry(sign.width,height,.12),m=add(g,'wood','sign-'+sign.text,{solid:false,parent});m.position.set(sign.point[0]-entry.originX,sign.y,sign.point[1]-entry.originZ);m.rotation.y=-Math.atan2(sign.axis[1],sign.axis[0]);
   if(signs&&globalThis.document){const texture=createSceneSignTexture(sign.text,{width:sign.width,height,background:sign.background??'#3e3124',color:sign.color??'#d8bd73',padding:.12,weight:600,maxHeight:sign.height==null?.6:height*.85}),face=new THREE.Mesh(new THREE.PlaneGeometry(sign.width,height),new THREE.MeshStandardMaterial({map:texture}));face.position.copy(m.position);face.position.x+=sign.normal[0]*.075;face.position.z+=sign.normal[1]*.075;face.rotation.y=Math.atan2(sign.normal[0],sign.normal[1]);parent.add(face);}

@@ -3,6 +3,7 @@ import {buildingIdentity,positiveMetres} from './building-dimensions.mjs';
 import {compileDistrictBoundaries,districtAt} from './arrival-banner.mjs';
 import {SCENIC_COMPOUNDS} from './scenic-compounds-data.mjs';
 import {regionContains} from './surface-openings.mjs';
+import {CENTRAL_COURT} from './wuyi-place.mjs';
 
 const HISTORIC_FACADE_SITES=new Map([
   [22,['chaozong-historic-street']],
@@ -16,6 +17,8 @@ export function facadeProfileFitsHistoricStreet(profileIndex,building,asset){
   const sites=HISTORIC_FACADE_SITES.get(profileIndex);
   if(!sites)return true;
   const sourceKey=building?.assetSource?.key??asset?.sourceKey;
+  // Meifu faces the Taiping alley at the north end of the retained frontage.
+  if(profileIndex===23&&sourceKey==='relation/20950760')return true;
   if(sites.some(site=>site.sourceKeys.has(sourceKey)))return true;
   // Use the same complete source footprint on either side of a chunk seam.
   const ring=(building?.sourceFootprint??building?.facadeFootprint??building)?.polygon;
@@ -35,6 +38,7 @@ export const FACADE_NIGHT_CLASS=Object.freeze({
   INDUSTRIAL:4,
   SHELTER:5,
   CIVIC:6,
+  WUYI_SKYLINE:7,
 });
 
 export const FACADE_NIGHT_OCCUPANCY=Object.freeze({
@@ -61,7 +65,8 @@ export const FACADE_OFFICE_SEED_MASK=0x7fffff;
 export const FACADE_CROWN_BIT=0x800000;
 
 export function isOfficeFacade(nightClass){
-  return nightClass===FACADE_NIGHT_CLASS.OFFICE||nightClass===FACADE_NIGHT_CLASS.COMMERCIAL_OFFICE;
+  return nightClass===FACADE_NIGHT_CLASS.OFFICE||nightClass===FACADE_NIGHT_CLASS.COMMERCIAL_OFFICE||
+    nightClass===FACADE_NIGHT_CLASS.WUYI_SKYLINE;
 }
 
 export function encodeOfficeSeed(seed,crown){
@@ -88,6 +93,9 @@ export const FACADE_DETAIL=Object.freeze(Object.fromEntries(Object.entries({
   office:[0.52,0.81,0.55], officeRgb:[0.84,0.93,1.0], officeOnset:[0.12,0.40,0.10],
   crownRim:[0.018,0.042,0.095,0.145], crownFade:[0.045,0.14], crownRamp:[0.42,0.83],
   crownRgb:[0.83,0.91,1.0], crown:[10,0.23],
+  skylineOffice:[0.66,0.83,0.69], skylineCyan:[0.52,0.86,1.0], skylineAmber:[1.0,0.74,0.40],
+  skylineRim:[0.018,0.036,0.105,0.158], skylineSecondary:[0.245,0.28,0.32,0.37],
+  skylineFade:[0.075,0.21], skylineRamp:[0.26,0.72], skylineCrown:[8,0.72], skylineFascia:[1.95],
   civicRgb:[1.0,0.90,0.72], civicGain:[0.48,0.70], civicHeight:[0.20,0.30,0.69,0.80], civicRamp:[0.19,0.44],
   industrialRgb:[0.77,0.88,1.0], industrialGain:[0.43,0.45], industrialHeight:[0.40,0.70], industrialRamp:[0.30,0.57],
   windowEdge:[0.75,0.015,0.12], emissionCap:[0.98],
@@ -283,11 +291,11 @@ export function windowOccupancyFor(nightClass,isGround){
   if(nightClass===FACADE_NIGHT_CLASS.SHELTER)return 0;
   if(nightClass===FACADE_NIGHT_CLASS.INDUSTRIAL)return FACADE_NIGHT_OCCUPANCY.industrial;
   if(isGround){
-    return (nightClass===FACADE_NIGHT_CLASS.COMMERCIAL||nightClass===FACADE_NIGHT_CLASS.COMMERCIAL_OFFICE)
+    return (nightClass===FACADE_NIGHT_CLASS.COMMERCIAL||nightClass===FACADE_NIGHT_CLASS.COMMERCIAL_OFFICE||nightClass===FACADE_NIGHT_CLASS.WUYI_SKYLINE)
       ?FACADE_NIGHT_OCCUPANCY.commercialGround
       :FACADE_NIGHT_OCCUPANCY.ordinaryGround;
   }
-  return (nightClass===FACADE_NIGHT_CLASS.OFFICE||nightClass===FACADE_NIGHT_CLASS.COMMERCIAL_OFFICE)
+  return (nightClass===FACADE_NIGHT_CLASS.OFFICE||nightClass===FACADE_NIGHT_CLASS.COMMERCIAL_OFFICE||nightClass===FACADE_NIGHT_CLASS.WUYI_SKYLINE)
     ?FACADE_NIGHT_OCCUPANCY.officeUpper
     :FACADE_NIGHT_OCCUPANCY.domesticUpper;
 }
@@ -377,7 +385,8 @@ export function evaluateFacadeDetail({
   const ground=unsplitGround?hasGroundFloor&&v>=0&&v<1:tileZone===0;
   const splitUpper=!unsplitGround&&tileZone===1;
   const allowed=(bays>0&&u>=0&&u<bays)||(bays<-0.5&&unsplitGround);
-  const shop=swatch>0&&allowed&&ground&&(nightClass===c.COMMERCIAL||nightClass===c.COMMERCIAL_OFFICE);
+  const skyline=nightClass===c.WUYI_SKYLINE;
+  const shop=swatch>0&&allowed&&ground&&(nightClass===c.COMMERCIAL||nightClass===c.COMMERCIAL_OFFICE||skyline);
   const fascia=shop?band(d.fascia,z):0;
   if(swatch>0&&allowed){
     const F=clamp01(frameAlpha),L=F*band(d.lintel,y),W=F*band(d.sill,y);
@@ -414,9 +423,10 @@ export function evaluateFacadeDetail({
     }else if(swatch>0&&!ground&&isOfficeFacade(nightClass)&&officeMarker<0){
       const seed=(-officeMarker-1)&FACADE_OFFICE_SEED_MASK;
       const start=d.officeOnset[0]+d.officeOnset[1]*windowHash(seed,0,floor,s.officeOnset);
-      rgb=d.officeRgb;
-      intensity=windowHash(seed,0,floor,s.officeFloor)<d.office[0]&&on<d.office[1]
-        ?d.office[2]*smoothstepAscending(start,start+d.officeOnset[2],g)*g:0;
+      rgb=skyline?(windowHash(wallSeed,bay,floor,s.temperature)<.43?d.skylineAmber:d.skylineCyan):d.officeRgb;
+      const office=skyline?d.skylineOffice:d.office;
+      intensity=windowHash(seed,0,floor,s.officeFloor)<office[0]&&on<office[1]
+        ?office[2]*smoothstepAscending(start,start+d.officeOnset[2],g)*g:0;
     }else if(swatch>0&&nightClass===c.CIVIC){
       rgb=d.civicRgb;
       intensity=on<windowOccupancyFor(nightClass,ground)?d.civicGain[0]*mix(d.civicGain[1],1,band(d.civicHeight,y))*ramp(d.civicRamp,g)*g:0;
@@ -437,13 +447,15 @@ export function evaluateFacadeDetail({
   }
   if(shop){
     add(d.signWarm.map((c,i)=>mix(c,result.signRgb[i],d.signGain[1])),
-      d.signGain[0]*g*ramp(d.signRamp,g)*D*fascia*band(d.signInset,x));
+      d.signGain[0]*g*ramp(d.signRamp,g)*D*fascia*band(d.signInset,x)*(skyline?d.skylineFascia[0]:1));
   }
   const nearTop=unsplitGround||splitUpper||(tileZone===0&&topFloorCount===1);
+  const crown=skyline?d.skylineCrown:d.crown;
   if(swatch>0&&isOfficeFacade(nightClass)&&officeMarker<0&&((-officeMarker-1)&FACADE_CROWN_BIT)
-      &&nearTop&&topFloorCount+(splitUpper&&hasGroundFloor?1:0)>=d.crown[0]){
-    const rim=band(d.crownRim,topFloorCount-v)*(1-ramp(d.crownFade,fw[1]));
-    add(d.crownRgb,d.crown[1]*g*ramp(d.crownRamp,g)*rim);
+      &&nearTop&&topFloorCount+(splitUpper&&hasGroundFloor?1:0)>=crown[0]){
+    const distance=topFloorCount-v;
+    const rim=skyline?band(d.skylineRim,distance)+.45*band(d.skylineSecondary,distance):band(d.crownRim,distance);
+    add(d.crownRgb,crown[1]*g*ramp(skyline?d.skylineRamp:d.crownRamp,g)*rim*(1-ramp(skyline?d.skylineFade:d.crownFade,fw[1])));
   }
   if(swatch>0)result.emissive=result.emissive.map(value=>Math.min(d.emissionCap[0],value*(swatch===12?0.85:1)));
   return result;
@@ -703,7 +715,7 @@ export function resolveFacadeLook(building,asset,dimensions=null,{facadeRows=FAC
 
   let anchor=null;
   const sourceRing=(building?.sourceFootprint??footprint)?.polygon;
-  if(districtContext&&sourceRing?.length){
+  if(sourceRing?.length){
     let minX=Infinity,minZ=Infinity,maxX=-Infinity,maxZ=-Infinity;
     for(const [x,z] of sourceRing){
       minX=Math.min(minX,x);maxX=Math.max(maxX,x);
@@ -738,6 +750,9 @@ export function resolveFacadeLook(building,asset,dimensions=null,{facadeRows=FAC
       }
     }
   }
+  if(building?.assetSource?.key==='relation/20950760'&&!isProtected&&isProfileValid(23,totalTiles,facadeReferences)){
+    profileIndex=23;
+  }
 
   let nightClass=FACADE_NIGHT_CLASS.DOMESTIC;
   if(family==='shelter'){
@@ -754,6 +769,11 @@ export function resolveFacadeLook(building,asset,dimensions=null,{facadeRows=FAC
     if(pickedCommercialForUnknown)nightClass=FACADE_NIGHT_CLASS.COMMERCIAL;
     else if(band==='high'&&OFFICE_HIGH_PROFILES.has(profileIndex))nightClass=FACADE_NIGHT_CLASS.OFFICE;
     else nightClass=FACADE_NIGHT_CLASS.DOMESTIC;
+  }
+  if(anchor&&!isProtected&&grounded&&heightMeters>=24&&
+    Math.hypot(anchor.x-CENTRAL_COURT.x,anchor.z-CENTRAL_COURT.z)<430&&
+    (family==='commercial'||family==='office'||pickedCommercialForUnknown||(family==='unknown'&&band==='high'))){
+    nightClass=FACADE_NIGHT_CLASS.WUYI_SKYLINE;
   }
 
   return {
