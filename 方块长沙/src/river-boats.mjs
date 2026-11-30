@@ -7,6 +7,77 @@ const presets = {low:[4,650], medium:[8,1050], high:[12,1500]};
 const motion = {clear:[.10,Math.PI/180], rain:[.20,Math.PI/90]};
 const decorative = {decorativeVisual:true,estimated:true};
 const glowThreshold = .02;
+const wakeWidth = 18;
+const wakeSeconds = 7;
+
+function createWakeBatch() {
+  const geometry=new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2);
+  geometry.setAttribute('shoreFade',new THREE.InstancedBufferAttribute(
+    new Float32Array(presets.high[0]),1).setUsage(THREE.DynamicDrawUsage));
+  const material=new THREE.ShaderMaterial({
+    uniforms:THREE.UniformsUtils.merge([THREE.UniformsLib.fog,{wakePhase:{value:0}}]),
+    transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1,fog:true,
+    vertexShader:/* glsl */`
+      #include <fog_pars_vertex>
+      attribute float shoreFade;
+      varying vec2 vWakeUV;
+      varying float vShoreFade;
+      void main() {
+        vWakeUV = uv;
+        vShoreFade = shoreFade;
+        vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }
+    `,
+    fragmentShader:/* glsl */`
+      #include <fog_pars_fragment>
+      uniform float wakePhase;
+      varying vec2 vWakeUV;
+      varying float vShoreFade;
+      void main() {
+        float age = 1.0 - vWakeUV.y;
+        float side = abs(vWakeUV.x * 2.0 - 1.0);
+        float wave = 0.014 * sin(age * 31.0 + wakePhase);
+        float arm = 1.0 - smoothstep(0.015, 0.115, abs(side - (0.13 + age * 0.75 + wave)));
+        float foam = 0.28 + 0.72 * pow(0.5 + 0.5 * cos(age * 57.0 + side * 28.0 - wakePhase), 2.0);
+        float trail = smoothstep(0.0, 0.08, age) * pow(max(1.0 - age, 0.0), 1.45);
+        float churn = (1.0 - smoothstep(0.02, 0.22, side)) * exp(-age * 5.0);
+        float alpha = max(arm * foam, churn * 0.45) * trail * vShoreFade * 0.66;
+        gl_FragColor = vec4(0.48, 0.72, 0.75, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }
+    `,
+  });
+  const mesh=new THREE.InstancedMesh(geometry,material,presets.high[0]);
+  mesh.name='river boat wakes';
+  mesh.userData={...decorative};
+  mesh.count=0;
+  mesh.visible=mesh.castShadow=mesh.receiveShadow=mesh.frustumCulled=false;
+  mesh.raycast=()=>{};
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  return mesh;
+}
+
+function waterContains(water,x,z) {
+  return inPolygon(x,z,water.polygon)&&!(water.holes??[]).some(ring=>inPolygon(x,z,ring));
+}
+
+// A disk containing the entire quad must fit inside the clipped water polygon.
+// Checking all edges handles concave banks and holes wholly inside the quad.
+function wakeShoreFade(water,x,z,radius) {
+  let clearance=Infinity;
+  for(const ring of [water.polygon,...(water.holes??[])]){
+    for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+      const [ax,az]=ring[j], [bx,bz]=ring[i], dx=bx-ax,dz=bz-az;
+      const t=THREE.MathUtils.clamp(((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz||1),0,1);
+      clearance=Math.min(clearance,Math.hypot(x-ax-t*dx,z-az-t*dz));
+    }
+  }
+  return THREE.MathUtils.smoothstep(clearance-radius,.02,2);
+}
 
 // Each entry is [batch, x, y, z, width, height, length, color]. Local +Z is forward.
 function model(large) {
@@ -39,7 +110,7 @@ export function createRiverBoatSystem({worldRoot,routePlan,quality='medium',enab
   let continuous=false, glow=0;
   let preset=presets[quality]??presets.medium;
   const batches=[], boats=[];
-  let root, geometry;
+  let root, geometry, wake;
   if(enabled){
     root=new THREE.Group();
     root.name='Xiangjiang estimated river boats';
@@ -61,6 +132,8 @@ export function createRiverBoatSystem({worldRoot,routePlan,quality='medium',enab
       batches.push(mesh);
       root.add(mesh);
     }
+    wake=createWakeBatch();
+    root.add(wake);
     worldRoot.add(root);
     for(const route of routePlan.routes)for(let i=0;i<route.boats;i++){
       boats.push({route,offset:i*route.length/route.boats,phase:boats.length*2.399963,
@@ -68,6 +141,33 @@ export function createRiverBoatSystem({worldRoot,routePlan,quality='medium',enab
     }
   }
   const carrier=new THREE.Object3D(), item=new THREE.Object3D(), matrix=new THREE.Matrix4(), tint=new THREE.Color();
+  function waterAt(x,z,entries){
+    const size=routePlan.chunkSize;
+    const entry=entries.get(`${Math.floor(x/size)}_${Math.floor(z/size)}`);
+    return entry?.water?.find(w=>w.sourceKey===routePlan.waterSource&&waterContains(w,x,z));
+  }
+  function addWake(boat,distance,originX,originZ,entries){
+    const stern=distance-(boat.parts===RIVER_BOAT_MODELS[0]?8:4.5);
+    const front=riverBoatPose(boat.route,stern);
+    const tail=riverBoatPose(boat.route,stern-boat.route.speed*wakeSeconds);
+    const dx=tail.x-front.x,dz=tail.z-front.z,length=Math.hypot(dx,dz);
+    if(length<1)return;
+    const x=(front.x+tail.x)/2,z=(front.z+tail.z)/2;
+    const water=waterAt(x,z,entries);
+    if(!water)return;
+    const fade=wakeShoreFade(water,x,z,Math.hypot(wakeWidth,length)/2);
+    if(fade<=0)return;
+    const frontY=waterHeightAt(water,front.x,front.z),tailY=waterHeightAt(water,tail.x,tail.z);
+    const ty=tailY-frontY;
+    matrix.set(
+      dz/length*wakeWidth,0,dx,x-originX,
+      0,1,ty,(frontY+tailY)/2+.05,
+      -dx/length*wakeWidth,0,dz,z-originZ,
+      0,0,0,1
+    );
+    wake.geometry.attributes.shoreFade.setX(wake.count,fade);
+    wake.setMatrixAt(wake.count++,matrix);
+  }
   function clearLights(){
     for(const mesh of batches.slice(2)){mesh.count=0;mesh.visible=false;}
   }
@@ -77,20 +177,19 @@ export function createRiverBoatSystem({worldRoot,routePlan,quality='medium',enab
     const [cap,range]=preset, [heave,roll]=motion[weather]??motion.clear;
     const candidates=[];
     for(const boat of boats){
-      const pose=riverBoatPose(boat.route,boat.offset+seconds*boat.route.speed);
+      const station=boat.offset+seconds*boat.route.speed;
+      const pose=riverBoatPose(boat.route,station);
       const distance=Math.hypot(pose.x-cameraWorld.x,pose.z-cameraWorld.z);
       if(distance>range)continue;
-      const size=routePlan.chunkSize;
-      const entry=loadedEntries.get(`${Math.floor(pose.x/size)}_${Math.floor(pose.z/size)}`);
-      const water=entry?.water?.find(w=>w.sourceKey===routePlan.waterSource&&
-        inPolygon(pose.x,pose.z,w.polygon)&&!(w.holes??[]).some(r=>inPolygon(pose.x,pose.z,r)));
-      if(water)candidates.push({boat,pose,distance,water});
+      const water=waterAt(pose.x,pose.z,loadedEntries);
+      if(water)candidates.push({boat,pose,station,distance,water});
     }
     candidates.sort((a,b)=>a.distance-b.distance);
     visible=Math.min(cap,candidates.length);
     const lightsActive=continuous?glow>glowThreshold:time!=='day';
     for(const mesh of batches)mesh.count=0;
-    for(const {boat,pose,water} of candidates.slice(0,visible)){
+    wake.count=0;
+    for(const {boat,pose,station,water} of candidates.slice(0,visible)){
       const wave=seconds*1.25+boat.phase;
       carrier.position.set(pose.x-renderOriginX,waterHeightAt(water,pose.x,pose.z)+heave*Math.sin(wave),pose.z-renderOriginZ);
       carrier.rotation.set(0,pose.yaw,roll*Math.cos(wave),'YXZ');
@@ -104,17 +203,27 @@ export function createRiverBoatSystem({worldRoot,routePlan,quality='medium',enab
         mesh.setMatrixAt(index,matrix.multiplyMatrices(carrier.matrix,item.matrix));
         mesh.setColorAt(index,tint.setHex(color).multiplyScalar(batch>=2&&!continuous&&time==='sunset'?.65:1));
       }
+      if(preset!==presets.low&&boat.route.speed>0)addWake(boat,station,renderOriginX,renderOriginZ,loadedEntries);
     }
     for(const mesh of batches){
       mesh.visible=mesh.count>0;
       mesh.instanceMatrix.needsUpdate=true;
       if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
     }
+    wake.visible=wake.count>0;
+    if(wake.visible){
+      wake.instanceMatrix.needsUpdate=true;
+      wake.geometry.attributes.shoreFade.needsUpdate=true;
+      wake.material.uniforms.wakePhase.value=(seconds*4)%(2*Math.PI);
+    }
   }
   return {
     update(dt){if(enabled&&!disposed&&Number.isFinite(dt)&&dt>0)seconds+=dt;},
     sync,
-    setQuality(mode){if(Object.hasOwn(presets,mode))preset=presets[mode];},
+    setQuality(mode){
+      if(Object.hasOwn(presets,mode))preset=presets[mode];
+      if(wake&&preset===presets.low){wake.count=0;wake.visible=false;}
+    },
     setTime(mode){
       if(!['day','sunset','night'].includes(mode))return;
       continuous=false;time=mode;
@@ -131,13 +240,17 @@ export function createRiverBoatSystem({worldRoot,routePlan,quality='medium',enab
     evidence(){return {enabled,estimated:true,visible,seconds,capacity:preset[0],range:preset[1],
       routes:routePlan.routes.map(({id,length,piers})=>({id,length,piers,estimated:true})),
       batches:batches.map(m=>({name:m.name,count:m.count,visible:m.visible})),
-      drawCalls:batches.filter(m=>m.visible).length};},
+      wakes:wake?.count??0,
+      drawCalls:batches.filter(m=>m.visible).length+Number(wake?.visible??false)};},
     dispose(){
       if(disposed)return;
       disposed=true;
       root?.removeFromParent();
       for(const mesh of batches){mesh.dispose();mesh.material.dispose();}
       geometry?.dispose();
+      if(wake){
+        wake.dispose();wake.geometry.dispose();wake.material.dispose();wake=undefined;
+      }
       batches.length=0;
       visible=0;
     }

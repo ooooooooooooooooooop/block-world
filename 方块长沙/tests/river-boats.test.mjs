@@ -88,15 +88,15 @@ const tiles=new Map(Object.entries(manifest.chunks)
   .filter(([key])=>/^-[45]_(-[1-3]|[0-3])$/.test(key))
   .map(([key,path])=>[key,read(path)]));
 
-test('real water drives four global decorative batches through time, rain and rebasing',()=>{
+test('real water drives four boat batches and one wake batch through time, rain and rebasing',()=>{
   const root=new THREE.Group();
   const system=createRiverBoatSystem({worldRoot:root,routePlan:plan,quality:'high'});
   const meshes=root.children[0].children;
   const cameraWorld={x:-4100,z:-2450};
   const frame={cameraWorld,loadedEntries:tiles,renderOriginX:0,renderOriginZ:0};
   system.sync(frame);
-  assert.equal(system.evidence().drawCalls,2);
-  assert.equal(meshes.length,4);
+  assert.equal(system.evidence().drawCalls,3);
+  assert.equal(meshes.length,5);
   assert.ok(system.evidence().visible>0);
   const snapshot=()=>meshes[0].instanceMatrix.array.slice(0,meshes[0].count*16);
   const before=snapshot();
@@ -106,11 +106,11 @@ test('real water drives four global decorative batches through time, rain and re
   for(const mode of ['sunset','night']){
     system.setTime(mode);
     system.sync(frame);
-    assert.equal(system.evidence().drawCalls,4);
+    assert.equal(system.evidence().drawCalls,5);
   }
   system.setTime('day');
-  assert.equal(system.evidence().drawCalls,2);
-  assert.ok(meshes.slice(2).every(m=>!m.visible&&m.count===0));
+  assert.equal(system.evidence().drawCalls,3);
+  assert.ok(meshes.slice(2,4).every(m=>!m.visible&&m.count===0));
   for(const m of meshes){
     assert.ok(m.isInstancedMesh&&isDecorativeVisual(m));
     assert.equal(m.userData.estimated,true);
@@ -139,7 +139,7 @@ test('real water drives four global decorative batches through time, rain and re
   assert.equal(system.evidence().seconds,.35);
   system.sync(frame);
   assert.notDeepEqual(snapshot(),before);
-  const releases=new Map([...meshes,...meshes.map(m=>m.material),meshes[0].geometry].map(resource=>[resource,0]));
+  const releases=new Map([...meshes,...meshes.map(m=>m.material),meshes[0].geometry,meshes[4].geometry].map(resource=>[resource,0]));
   for(const resource of releases.keys())resource.addEventListener('dispose',()=>releases.set(resource,releases.get(resource)+1));
   system.dispose();
   system.dispose();

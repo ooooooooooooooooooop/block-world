@@ -230,13 +230,13 @@ test('five benchmark hotspots preserve DrawCalls and PointLights',async t=>{
   };
   const hotspots=[
     ['wuyi',{x:-2795,z:94,yaw:.12,pitch:.02},326,[302,305,3]],
-    ['dufu',{x:-3578.444140009243,y:35.30777519356171,z:1283.013313766504,yaw:-1.5631514403903015,pitch:.12},155,[155,160,0]],
-    ['orange-isle',{x:-4389.072081900995,y:36.28107361777328,z:3278.1199213485365,yaw:-.5584693497122569,pitch:-.02},188,[188,191,0]],
+    ['dufu',{x:-3578.444140009243,y:35.30777519356171,z:1283.013313766504,yaw:-1.5631514403903015,pitch:.12},155,[155,160,0],1],
+    ['orange-isle',{x:-4389.072081900995,y:36.28107361777328,z:3278.1199213485365,yaw:-.5584693497122569,pitch:-.02},188,[188,191,0],1],
     ['yuelu',{x:-6274.48557673422,y:64.81880789518728,z:1797.5799156788391,yaw:-1.4701272626871487,pitch:-.02},362,[361,364,0]],
     ['yanghu',{x:-7279.208928234258,y:33.068101999999946,z:8045.232472125672,yaw:0,pitch:.22},125,[125,126,0]],
   ];
   // Frozen counts from the same CPU renderer fixture on 7c7871ac.
-  for(const [name,pose,ceiling,[dayCalls,nightCalls,nightLights]] of hotspots){
+  for(const [name,pose,ceiling,[dayCalls,nightCalls,nightLights],wakeCalls=0] of hotspots){
     assert.ok(await world.restore(pose),name);
     await settle();
     world.setTime('day');
@@ -246,9 +246,9 @@ test('five benchmark hotspots preserve DrawCalls and PointLights',async t=>{
     assert.ok(dayDelta>=1&&dayDelta<=2,name+' day contact-shadow DrawCalls');
     assert.ok(nightDelta>=1&&nightDelta<=2,name+' night contact-shadow DrawCalls');
     t.diagnostic(JSON.stringify({hotspot:name,day,night,dayDelta,nightDelta}));
-    assert.ok(day.calls<=ceiling,`${name} day calls ${day.calls} > ${ceiling}`);
-    assert.deepEqual(day,{calls:dayCalls,pointLights:4,visiblePointLights:0},name+' day');
-    assert.deepEqual(night,{calls:nightCalls,pointLights:4,visiblePointLights:nightLights},name+' night');
+    assert.ok(day.calls<=ceiling+wakeCalls,`${name} day calls ${day.calls} > ${ceiling+wakeCalls}`);
+    assert.deepEqual(day,{calls:dayCalls+wakeCalls,pointLights:4,visiblePointLights:0},name+' day');
+    assert.deepEqual(night,{calls:nightCalls+wakeCalls,pointLights:4,visiblePointLights:nightLights},name+' night');
     const wetness=roadUniform();
     assert.equal(wetness.value,0);
     world.setPhotoMode(true);

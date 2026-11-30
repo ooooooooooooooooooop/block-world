@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { CITY_LIGHTING, resolveCityLighting, setCelestialDirection, sampleCitySkyGLSL } from './city-lighting.mjs';
 
 const TWO_PI = Math.PI * 2;
-const WATER_SHADER_VERSION = 2;
+const WATER_SHADER_VERSION = 3;
+const ARCH_RIBBON_LIMIT = 32;
 
 // Pure shoreline intersection helper: half-open Z interval crossing, sorted ascending by X.
 export function shoreCrossingsAtZ(lines, z) {
@@ -196,7 +197,12 @@ uniform float uGlintStrength;
 uniform float uGlintPower;
 uniform float uBankStrength;
 ${config.bankLights ? `uniform vec2 uBankAnchors[${BANK_ANCHOR_COUNT}];
-uniform float uBankWeights[${BANK_ANCHOR_COUNT}];` : ''}
+uniform float uBankWeights[${BANK_ANCHOR_COUNT}];
+uniform int uArchRibbonCount;
+uniform vec4 uArchSegments[${ARCH_RIBBON_LIMIT}];
+uniform vec3 uArchProfile[${ARCH_RIBBON_LIMIT}];
+uniform vec3 uArchColor;
+uniform float uArchIntensity;` : ''}
 ${sampleCitySkyGLSL}
 `;
 }
@@ -309,7 +315,33 @@ function buildWaterFragmentBody(config) {
     float wGlintShadow = ${glintShadowExpr};
     wColor += uKeyColor * (wSpec * uGlintStrength * wGlintShadow * wGlintFade);
 
-    ${config.bankLights ? 'wColor += wBankGlow;' : ''}
+    ${config.bankLights ? /* glsl */`
+    wColor += wBankGlow;
+    if (uArchIntensity > 0.0) {
+      float ribbon = 0.0;
+      for (int i = 0; i < uArchRibbonCount; i++) {
+        vec4 segment = uArchSegments[i];
+        vec3 profile = uArchProfile[i];
+        vec2 delta = wPxz - segment.xy;
+        vec2 span = segment.zw - segment.xy;
+        float spanSq = dot(span, span);
+        if (spanSq < 0.001) continue;
+        float t = dot(delta, span) / spanSq;
+        if (t < 0.0 || t > 1.0) continue;
+        vec2 side = vec2(-span.y, span.x) * inversesqrt(spanSq);
+        float across = dot(delta, side);
+        float width = profile.x;
+        if (abs(across) > width * 3.5) continue;
+        float phase = mix(profile.y, profile.z, t);
+        float arch = pow(max(0.0, sin(3.14159265 * phase)), 0.75);
+        float ripple = dot(wSlope, side);
+        float band = 1.0 - smoothstep(width * 0.25, width * 3.2, abs(across + ripple * 46.0));
+        float shimmer = 0.52 + 0.48 * cos(across * 0.83 + ripple * 64.0 + uPhase * 2.0);
+        ribbon = max(ribbon, band * arch * shimmer);
+      }
+      // Blend towards a bounded warm highlight even when bank lights overlap.
+      wColor = mix(wColor, uArchColor, ribbon * uArchIntensity);
+    }` : ''}
 
     outgoingLight = wColor;
   }
@@ -371,6 +403,11 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
     uBankStrength: { value: 0 },
     uBankAnchors: { value: Array.from({ length: BANK_ANCHOR_COUNT }, () => new THREE.Vector2()) },
     uBankWeights: { value: new Float32Array(BANK_ANCHOR_COUNT) },
+    uArchRibbonCount: { value: 0 },
+    uArchSegments: { value: Array.from({ length: ARCH_RIBBON_LIMIT }, () => new THREE.Vector4()) },
+    uArchProfile: { value: Array.from({ length: ARCH_RIBBON_LIMIT }, () => new THREE.Vector3()) },
+    uArchColor: { value: new THREE.Color() },
+    uArchIntensity: { value: 0 },
   };
   const waterBlendColor = new THREE.Color();
   const nearestDistances = new Float64Array(BANK_ANCHOR_COUNT + 1);
@@ -434,7 +471,29 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
     if (!Object.hasOwn(WATER_QUALITY_CONFIG, nextQuality) || nextQuality === currentQuality) return;
     currentQuality = nextQuality;
     config = WATER_QUALITY_CONFIG[currentQuality];
+    if (!config.bankLights) syncArchReflections(null);
     material.needsUpdate = true;
+  }
+
+  function syncArchReflections(light, entries, cameraX, cameraZ) {
+    const intensity = config.bankLights ? Math.min(0.72, light?.emissiveIntensity ?? 0) : 0;
+    uniforms.uArchIntensity.value = 0;
+    uniforms.uArchRibbonCount.value = 0;
+    if (intensity <= 0) return;
+    let count = 0;
+    for (const entry of entries) {
+      for (const {start,end,width,from,to} of entry.archReflectionSegments ?? []) {
+        if (Math.hypot(start.x-cameraX,start.z-cameraZ) > 1400) continue;
+        uniforms.uArchSegments.value[count].set(start.x,start.z,end.x,end.z);
+        uniforms.uArchProfile.value[count].set(width,from,to);
+        if (++count === ARCH_RIBBON_LIMIT) break;
+      }
+      if (count === ARCH_RIBBON_LIMIT) break;
+    }
+    if (!count) return;
+    uniforms.uArchColor.value.copy(light.emissive);
+    uniforms.uArchRibbonCount.value = count;
+    uniforms.uArchIntensity.value = intensity;
   }
 
   function advance(dt = 0) {
@@ -553,6 +612,7 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
     setQuality,
     advance,
     syncOrigin,
+    syncArchReflections,
     dispose,
     evidence: () => ({
       version: WATER_SHADER_VERSION,

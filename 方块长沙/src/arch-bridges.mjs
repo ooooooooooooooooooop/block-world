@@ -52,7 +52,7 @@ function ribbon(rows,entry,depth){
 // with the existing physical index, as in the Han bridge assembly.
 export function createArchBridgeParts(road,entry,c,{groundAt}){
  if(typeof groundAt!=='function'||!road?.bridge||String(road.id)!==c.hostRoad||road.points?.length!==road.stations?.length||road.frames?.length!==road.points?.length||!road.stations?.every((s,i)=>Number.isFinite(s)&&(!i||s>=road.stations[i-1])))throw new RangeError('Invalid arch source binding');
- const layout=archBridgeLayout(road.sourceLength,c),parts=[];
+ const layout=archBridgeLayout(road.sourceLength,c),parts=[],reflectionSegments=[];
  const deckDepth=roadBridgeSection(road,{role:'carriageway'})?.depth;
  if(!Number.isFinite(deckDepth))throw new RangeError('Invalid arch host deck section');
  const taper=c.sectionTaper,taperStart=taper?road.sourceLength-taper.startFromEnd:Infinity;
@@ -66,7 +66,19 @@ export function createArchBridgeParts(road,entry,c,{groundAt}){
  const add=(id,kind,rows,depth,metadata={})=>{parts.push({id:c.id+':'+id,kind,geometry:ribbon(rows,entry,depth),...metadata});};
  const strip=(id,kind,ss,offset,width,depth,height,metadata)=>{
   let rows=[],stations=[],run=0;
-  const flush=()=>{if(rows.length>1)add(id+':'+run++,kind,rows,depth,{...metadata,stations});rows=[];stations=[];};
+  const flush=()=>{
+   if(rows.length>1){
+    add(id+':'+run++,kind,rows,depth,{...metadata,stations});
+    if(kind==='arch-rib'&&offset===0){
+     const span=layout.spans[metadata.span],length=span.end-span.start;
+     const start=stations[0],end=stations.at(-1);
+     reflectionSegments.push({start:at(start,offset),end:at(end,offset),
+      width:c.ribOffsets.at(-1)-c.ribOffsets[0]+c.ribWidth,
+      from:(start-span.start)/length,to:(end-span.start)/length});
+    }
+   }
+   rows=[];stations=[];
+  };
   for(let j=1;j<ss.length;j++){
    const a=ss[j-1],b=ss[j];if(!owns(at((a+b)/2,offset))){flush();continue;}
    const pair=[a,b].map(s=>[-width/2,width/2].map(w=>at(s,offset+w,height(s))));
@@ -133,7 +145,7 @@ export function createArchBridgeParts(road,entry,c,{groundAt}){
    add('pier-'+i+':leg-'+side,'bridge-pier',rowsFor(offset,c.pierLegWidth,top),top-base,{support:i,station:s,top,bottom:base});
   }
  }
- return{parts,layout};
+ return{parts,layout,reflectionSegments};
 }
 export const ARCH_RIB_GLOW=Object.freeze({day:0,sunset:.18,night:.55});
 
@@ -141,7 +153,8 @@ export function assembleArchBridges(entry,configurations,{groundAt,material,arch
  const evidence=[];
  for(const c of configurations){
   const road=entry.roads.find(r=>String(r.id)===c.hostRoad&&r.bridge);if(!road)continue;
-  const {parts,layout}=createArchBridgeParts(road,entry,c,{groundAt});
+  const {parts,layout,reflectionSegments}=createArchBridgeParts(road,entry,c,{groundAt});
+  if(archRibMaterial!==material)(entry.archReflectionSegments??=[]).push(...reflectionSegments);
   const ribs=parts.filter(p=>p.kind==='arch-rib');
   const loadedSpans=[...new Set(ribs.map(p=>p.span))];
   const litRibs=archRibMaterial===material?[]:[...new Set(ribs.map(p=>p.span+':'+p.rib))];
