@@ -266,6 +266,60 @@ try{
  console.log('QA ready');
  assert.match(await page.locator('#start-button').textContent(),/开始探索/);
  await page.locator('#start-button').click();
+ await page.locator('#settings-button').click();
+ const sound=page.locator('#sound-button');
+ const musicVolume=page.locator('#music-volume');
+ assert.equal(await musicVolume.inputValue(),'40');
+ await musicVolume.fill('27');
+ assert.equal(await page.locator('#sound-volume').inputValue(),'35');
+ await sound.click();
+ // The spawn point is inside a mapped green area. Use the existing street
+ // photo pose to exercise the clock-driven tracks away from that area.
+ await page.waitForFunction(()=>window.__game.audio.evidence().music?.track==='park-green');
+ const musicStartPose=await state();
+ assert.equal(await page.evaluate(p=>window.__game.world.restore(p),photoPoses[1]),true);
+ await page.waitForFunction(()=>window.__game.audio.evidence().music?.track==='street-day');
+ await page.locator('#time-setting').selectOption('night');
+ await page.waitForFunction(()=>window.__game.audio.evidence().music?.track==='street-night');
+ const guideStarted=await page.evaluate(()=>window.__game.audio.playGuide({
+  audioPath:'assets/audio/guides-v2/primary/cs-a-2025-0007.ogg',
+ }));
+ assert.equal(guideStarted,true);
+ await page.waitForFunction(()=>{
+  const {guide,music}=window.__game.audio.evidence();
+  return guide.status==='playing'&&music.ducked&&music.target===.27*.28;
+ });
+ await page.evaluate(()=>window.__game.audio.stopGuide());
+ await page.waitForFunction(()=>window.__game.audio.evidence().music?.target===.27);
+ const renderDelta=await page.evaluate(async()=>{
+  const {Scene}=await import('three');
+  const {world,audio}=window.__game;
+  const original=Scene.prototype.onBeforeRender;
+  let lights=0;
+  Scene.prototype.onBeforeRender=function(...args){
+   original.apply(this,args);
+   // Count a shadow pass in both frames, independent of the refresh interval.
+   args[0].shadowMap.needsUpdate=true;
+   lights=0;
+   this.traverse(object=>{if(object.isPointLight)lights++;});
+  };
+  try{
+   const counts=()=>{world.render();return [world.getSceneEvidence().renderCalls,lights];};
+   counts(); // Warm the same renderer and camera before measuring both states.
+   const audible=counts();
+   void audio.setMusicVolume(0);
+   const silent=counts();
+   void audio.setMusicVolume(.27);
+   return audible.map((value,index)=>value-silent[index]);
+  }finally{Scene.prototype.onBeforeRender=original;}
+ });
+ assert.deepEqual(renderDelta,[0,0]);
+ await sound.click();
+ assert.equal(await page.evaluate(()=>window.__game.audio.evidence().music.voices),0);
+ await page.locator('#time-setting').selectOption('day');
+ assert.equal(await page.evaluate(p=>window.__game.world.restore(p),musicStartPose),true);
+ await close('settings-panel');
+ evidence.checks.push({name:'bgm-real-decode-crossfade-guide-duck-and-mute',passed:true,renderDelta});
  await page.keyboard.press('h');
  await page.locator('#help-panel').waitFor();
  assert.match(await page.locator('#help-panel').textContent(),/R \/ G.*骑行或下车.*车铃.*B \/.*漫游护照.*时间流逝/s);
@@ -520,7 +574,6 @@ try{
   await quality.selectOption(tier);
   assert.equal(await page.evaluate(()=>localStorage.getItem('block-changsha-quality')),tier);
  }
- const sound=page.locator('#sound-button');
  if(await sound.getAttribute('aria-checked')==='false')await sound.click();
  await page.locator('#sound-volume').fill('63');
  await sound.click();
@@ -538,6 +591,7 @@ try{
  assert.equal(await quality.inputValue(),'low');
  assert.equal(await sound.getAttribute('aria-checked'),'false');
  assert.equal(await page.locator('#sound-volume').inputValue(),'63');
+ assert.equal(await musicVolume.inputValue(),'27');
  await quality.selectOption('medium');
  await close('settings-panel');
  evidence.checks.push({name:'quality-volume-mute-help-reload',passed:true});

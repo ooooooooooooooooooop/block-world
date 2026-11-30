@@ -152,8 +152,8 @@ function audioHarness(options = {}) {
 }
 
 test('guide preferences default on and clamp while legacy ambience preferences stay unchanged', () => {
-  assert.deepEqual(audioPreferences(null), { enabled: false, volume: 0.35 });
-  assert.deepEqual(audioPreferences({ enabled: 'true', volume: 4 }), { enabled: false, volume: 1 });
+  assert.deepEqual(audioPreferences(null), { enabled: false, volume: 0.35, musicVolume: 0.4 });
+  assert.deepEqual(audioPreferences({ enabled: 'true', volume: 4 }), { enabled: false, volume: 1, musicVolume: 0.4 });
   assert.deepEqual(guideAudioPreferences(null), { enabled: true, autoPlay: true, volume: 0.85 });
   assert.deepEqual(guideAudioPreferences({ enabled: false, autoPlay: false, volume: 4 }), { enabled: false, autoPlay: false, volume: 1 });
 });

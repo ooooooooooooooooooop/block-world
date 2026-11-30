@@ -76,7 +76,7 @@ function fakeContext(){
  ctx.createBuffer=(n,l)=>{const c=Array.from({length:n},()=>new Float32Array(l));return{length:l,numberOfChannels:n,getChannelData:i=>c[i]};};
  ctx.resume=async()=>{ctx.state='running';};ctx.suspend=async()=>{ctx.state='suspended';};ctx.close=async()=>{ctx.state='closed';};return ctx;
 }
-test('preferences default quiet and clamp malformed persisted values',()=>{assert.deepEqual(audioPreferences(null),{enabled:false,volume:.35});assert.deepEqual(audioPreferences({enabled:'true',volume:5}),{enabled:false,volume:1});assert.equal(audioPreferences({volume:NaN}).volume,.35);});
+test('preferences default quiet and clamp malformed persisted values',()=>{assert.deepEqual(audioPreferences(null),{enabled:false,volume:.35,musicVolume:.4});assert.deepEqual(audioPreferences({enabled:'true',volume:5}),{enabled:false,volume:1,musicVolume:.4});assert.equal(audioPreferences({volume:NaN}).volume,.35);});
 test('one lazily enabled audio device survives toggles/visibility and fully releases',async()=>{
  let made=0;const c=fakeContext(),a=createCityAudio({contextFactory:()=>{made++;return c;}});a.update({mix:{air:1},label:'公园绿地'});await a.setActive(true);assert.equal(made,0);
  await a.setEnabled(true);assert.equal(made,1);assert.equal(c.started,5);assert.equal(c.state,'running');

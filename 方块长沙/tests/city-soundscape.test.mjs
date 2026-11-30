@@ -70,7 +70,7 @@ test('representative beds blend into and out of the same gain nodes',()=>{
 });
 
 test('autoplay denial, unavailable Web Audio and partial graph failure degrade cleanly',async()=>{
- const preferences={enabled:true,volume:.4};
+ const preferences={enabled:true,volume:.4,musicVolume:0};
  const absent=createCityAudio({preferences,contextFactory:()=>null});
  await absent.setActive(true);
  assert.equal(absent.evidence().ambienceIssue,'unavailable');
@@ -100,7 +100,7 @@ test('autoplay denial, unavailable Web Audio and partial graph failure degrade c
  const saved=JSON.parse(JSON.stringify(audio.preferences()));
  const restored=createCityAudio({preferences:saved,contextFactory:()=>assert.fail('Muted refresh created a context')});
  await restored.setActive(true);
- assert.deepEqual(restored.preferences(),{enabled:true,volume:0});
+ assert.deepEqual(restored.preferences(),{enabled:true,volume:0,musicVolume:0});
  assert.equal(restored.evidence().contextsCreated,0);
  await restored.dispose();await audio.dispose();
  assert.ok(context.nodes.every(n=>!n.connected));
@@ -137,7 +137,7 @@ test('Aiwan forest beds and Kaifu courtyard attenuation fade on the shared graph
 for(const placeId of ['aiwan-pavilion','kaifu-temple','egret-tower','hunan-museum']){
  test(`${placeId} ambience survives blocked playback, saved mute and disposal`,async()=>{
   const local={...scene(),place:{placeId,weight:1}};
-  const preferences={enabled:true,volume:.4};
+  const preferences={enabled:true,volume:.4,musicVolume:0};
   const absent=createCityAudio({preferences,contextFactory:()=>null});
   absent.update(local);
   await absent.setActive(true);
@@ -334,8 +334,54 @@ test('traffic activity tracks visible vehicle slots in world space across rebasi
  traffic.dispose();geometry.dispose();assert.equal(traffic.evidence().vehicles,0);
 });
 
+test('music runs independently and ducks for guide, NPC and radio playback',async()=>{
+ const context=richContext(),media=[];
+ context.decodeAudioData=async()=>({});
+ const audio=createCityAudio({preferences:{enabled:true,volume:0},contextFactory:()=>context,
+  musicOptions:{load:async()=>({})},
+  audioFactory:()=>{
+   const element=Object.assign(new EventTarget(),{play:async()=>{},pause(){}});
+   media.push(element);return element;
+  },
+ });
+ audio.update(scene());
+ assert.equal(audio.evidence().contextsCreated,0);
+ await audio.setActive(true);
+ const music=()=>audio.evidence().music;
+ assert.equal(music().track,'park-green');
+ assert.equal(audio.evidence().graph.master,0);
+ await audio.setMusicVolume(.6);
+ assert.equal(music().target,.6);
+ const clips=[{audioPath:'guide.ogg'}];
+ for(const play of [
+  ()=>audio.playGuide(clips[0]),()=>audio.playVoiceClip(clips[0]),()=>audio.playRadioEpisode({clips}),
+ ]){
+  assert.equal(await play(),true);
+  assert.equal(music().target,.6*.28);
+  audio.setGuidePreferences({volume:0});
+  assert.equal(music().target,.6);
+  audio.setGuidePreferences({volume:.85});
+  assert.equal(music().target,.6*.28);
+  media.at(-1).dispatchEvent(new Event('ended'));
+  assert.equal(music().target,.6);
+ }
+ await audio.setVolume(.5);
+ await audio.setMusicVolume(0);
+ assert.equal(music().voices,0);
+ assert.equal(audio.evidence().graph.master,.5);
+ await audio.setMusicVolume(.6);
+ assert.equal(music().voices,1);
+ await audio.setEnabled(false);
+ assert.equal(music().voices,0);
+ await audio.setEnabled(true);
+ await audio.dispose();
+ assert.equal(music().voices,0);
+ assert.equal(context.state,'closed');
+ assert.ok(context.nodes.every(n=>!n.connected));
+});
+
 test('background, mute, volume zero and context interruption cancel events and automation',async()=>{
- const context=richContext(),audio=createCityAudio({preferences:{enabled:true},contextFactory:()=>context});
+ const context=richContext(),audio=createCityAudio({preferences:{enabled:true,musicVolume:0},contextFactory:()=>context});
  audio.update(scene());await audio.setActive(true);
  const state=()=>audio.evidence().graph.soundscape;
  const trigger=()=>{
@@ -370,7 +416,7 @@ test('opposite async operations completing backwards converge to the newest pref
  for(const [method,state] of [['resume','running'],['suspend','suspended']]){
   context[method]=()=>new Promise(resolve=>operations.push({method,complete(){context.setState(state);resolve();}}));
  }
- const audio=createCityAudio({preferences:{enabled:true},contextFactory:()=>context});
+ const audio=createCityAudio({preferences:{enabled:true,musicVolume:0},contextFactory:()=>context});
  audio.update(scene());
  const resume=audio.setActive(true),suspend=audio.setActive(false);
  assert.deepEqual(operations.map(op=>op.method),['resume','suspend']);
@@ -455,4 +501,29 @@ test('rain creation failure disconnects all four partial nodes and can retry',()
  assert.equal(graph.evidence().soundscape.rain.active,true);
  assert.equal(context.buffers,1);
  graph.dispose();assert.ok(context.nodes.every(node=>!node.connected));
+});
+
+test('music-only unlock clears autoplay-blocked issue and dispose stops music directly',async()=>{
+ const context=richContext();
+ context.decodeAudioData=async()=>({duration:60});
+ let blocked=true;
+ context.state='suspended';
+ context.resume=async()=>{if(!blocked)context.setState('running');};
+ const audio=createCityAudio({
+  preferences:{enabled:true,volume:0,musicVolume:.45},
+  contextFactory:()=>context,
+  musicOptions:{load:async()=>({duration:60})},
+ });
+ audio.update(scene('day',.1));
+ await audio.setActive(true);
+ assert.equal(audio.evidence().ambienceIssue,'blocked');
+ blocked=false;
+ await audio.unlock();
+ await Promise.resolve();
+ assert.equal(audio.evidence().ambienceIssue,null);
+ assert.equal(audio.evidence().music.track,'street-day');
+ assert.equal(audio.evidence().music.voices,1);
+ await audio.dispose();
+ assert.equal(audio.evidence().music.voices,0);
+ assert.ok(context.nodes.every(node=>!node.connected));
 });

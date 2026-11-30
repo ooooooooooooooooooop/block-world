@@ -1,9 +1,10 @@
 import {LOCAL_PLACES} from './place-soundscapes.mjs';
+import {createCityMusic,musicTrack} from './city-music.mjs';
 
 // A few continuous, non-positional background beds. Region owners hold geometry,
 // not audio devices. These restrained synthetic beds are replaceable at S7.
 export const AMBIENCE_LAYERS=Object.freeze({air:{type:'lowpass',frequency:1150,Q:.4,gain:.13},foliage:{type:'bandpass',frequency:2100,Q:.55,gain:.09},road:{type:'lowpass',frequency:340,Q:.4,gain:.22},water:{type:'bandpass',frequency:760,Q:.45,gain:.13},room:{type:'lowpass',frequency:180,Q:.4,gain:.18}});
-export function audioPreferences(value){return{enabled:value?.enabled===true,volume:Number.isFinite(value?.volume)?Math.max(0,Math.min(1,value.volume)):.35};}
+export function audioPreferences(value){return{enabled:value?.enabled===true,volume:Number.isFinite(value?.volume)?unit(value.volume):.35,musicVolume:Number.isFinite(value?.musicVolume)?unit(value.musicVolume):.4};}
 export function guideAudioPreferences(value){return{enabled:value?.enabled===undefined?true:value.enabled===true,autoPlay:value?.autoPlay===undefined?true:value.autoPlay===true,volume:Number.isFinite(value?.volume)?Math.max(0,Math.min(1,value.volume)):.85};}
 function noiseBuffer(context){
  const buffer=context.createBuffer(2,Math.round(context.sampleRate*16),context.sampleRate);
@@ -22,6 +23,7 @@ const PLACE_BEDS=new Map([
  ['aiwan-pavilion',{air:.74,foliage:.96}],
  ['kaifu-temple',{air:.34,attenuation:{road:.2,crowd:.18}}],
 ]);
+const placeBeds=id=>PLACE_BEDS.get(id)??LOCAL_PLACES.get(id)?.beds;
 const ECOLOGY={
  day:{kind:'bird',interval:[8,18],duration:[.25,.45],pulses:[2,3],pitch:[1500,2500],peak:.018},
  sunset:{kind:'bird',interval:[12,24],duration:[.20,.35],pulses:[1,2],pitch:[1500,2500],peak:.014},
@@ -293,7 +295,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   update(mix,scene){
    if(disposed||running===false)return;
    const placeId=scene?.place?.placeId;
-   const beds=PLACE_BEDS.get(placeId)??LOCAL_PLACES.get(placeId)?.beds,weight=unit(scene?.place?.weight);
+   const beds=placeBeds(placeId),weight=unit(scene?.place?.weight);
    const placeMix=(kind,base)=>{
     const ambient=unit(base);
     const local=Math.max(ambient,beds?.[kind]??0)*(beds?.attenuation?.[kind]??1);
@@ -342,9 +344,9 @@ function normalizeAudioUrl(urlOrPath){
 export function createCityAudio({preferences,guidePreferences:initialGuidePreferences,contextFactory=()=>{
  const Context=globalThis.AudioContext??globalThis.webkitAudioContext;
  return Context?new Context():null;
-},audioFactory=()=> (typeof Audio!=='undefined'?new Audio():null),onGuideUnsupported=null,soundscape,foreground=true}={}){
+},audioFactory=()=> (typeof Audio!=='undefined'?new Audio():null),onGuideUnsupported=null,soundscape,foreground=true,musicOptions}={}){
  let pref=audioPreferences(preferences),guidePref=guideAudioPreferences(initialGuidePreferences),context=null,graph=null,active=false,disposed=false,generation=0,scene=null,contextsCreated=0;
- let pending=null,closing=null,ambienceIssue=null;
+ let pending=null,closing=null,ambienceIssue=null,music=null;
  let guideElement=null,guideToken=0,guide={status:'idle',id:null,url:null,title:'',transcript:'',notice:''};
  let voiceElement=null,voiceToken=0,voice={status:'idle',url:null,notice:''};
  let radioElement=null,radioToken=0,radio={status:'idle',key:null,routeId:null,title:'',summary:'',clipIndex:-1,clipCount:0,speaker:'',text:'',transcript:'',audioPath:null,notice:''},radioCallback=null;
@@ -370,8 +372,9 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
  const voiceSnapshot=()=>({...voice});
  const radioSnapshot=()=>({...radio});
  const isForegroundAudioPlaying=()=>['loading','playing'].includes(guide.status)||['loading','playing'].includes(radio.status);
- function notify(){const snapshot=guideSnapshot();for(const listener of listeners){try{listener(snapshot);}catch{/* A UI listener cannot break audio cleanup. */}}}
+ function notify(){syncMusic();const snapshot=guideSnapshot();for(const listener of listeners){try{listener(snapshot);}catch{/* A UI listener cannot break audio cleanup. */}}}
  function notifyRadio(){
+  syncMusic();
   const snapshot=radioSnapshot();
   if(typeof radioCallback==='function'){try{radioCallback(snapshot);}catch{/* Per-call radio listener cannot break playback. */}}
   for(const listener of radioListeners){try{listener(snapshot);}catch{/* A UI listener cannot break audio cleanup. */}}
@@ -381,11 +384,11 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
  function idleVoice(){voice={status:'idle',url:null,notice:''};}
  function idleRadio(){radio={status:'idle',key:null,routeId:null,title:'',summary:'',clipIndex:-1,clipCount:0,speaker:'',text:'',transcript:'',audioPath:null,notice:''};}
  function stopVoiceClip(){
-  voiceToken++;unwatchMedia(voiceElement);pauseMedia(voiceElement);voiceElement=null;idleVoice();
+  voiceToken++;unwatchMedia(voiceElement);pauseMedia(voiceElement);voiceElement=null;idleVoice();syncMusic();
  }
  function stopRadio({notifyListeners=true}={}){
   radioToken++;unwatchMedia(radioElement);pauseMedia(radioElement);radioElement=null;idleRadio();restoreAmbience();
-  if(notifyListeners)notifyRadio();
+  if(notifyListeners)notifyRadio();else syncMusic();
   radioCallback=null;
  }
  function pauseRadio(){
@@ -401,12 +404,23 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
   guideToken++;unwatchMedia(guideElement);pauseMedia(guideElement);
   guide={...guide,status:'paused'};restoreAmbience();notify();
  }
- const wantsAmbience=()=>!disposed&&pref.enabled&&active&&pref.volume>0;
+ const wantsSound=()=>!disposed&&pref.enabled&&active;
+ const wantsAmbience=()=>wantsSound()&&pref.volume>0;
+ const wantsMusic=()=>wantsSound()&&pref.musicVolume>0;
+ const wantsContext=()=>wantsAmbience()||wantsMusic();
+ function syncMusic(){
+  if(!wantsMusic()||context?.state!=='running'){music?.stop();return;}
+  if(pending||!scene||typeof context.decodeAudioData!=='function')return;
+  music??=createCityMusic(context,musicOptions);
+  const narrating=guidePref.enabled&&guidePref.volume>0&&(isForegroundAudioPlaying()||['loading','playing'].includes(voice.status));
+  music.update(musicTrack(scene,placeBeds(scene.place?.placeId)),pref.musicVolume,narrating);
+ }
  function stopAmbience(){graph?.setRunning(false);graph?.silence();}
  function syncGraph(){
+  if(!pending&&wantsContext()&&context?.state==='running')ambienceIssue=null;
+  syncMusic();
   if(!wantsAmbience()||context?.state!=='running'){stopAmbience();return;}
   if(pending||!graph)return;
-  ambienceIssue=null;
   graph.setRunning(true);graph.update(scene?.mix,scene);graph.volume(pref.volume);
   graph.duck(isForegroundAudioPlaying()?.28:1);
  }
@@ -418,8 +432,9 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
  }
  function reconcile({gesture=false}={}){
   if(disposed)return;
-  const wanted=wantsAmbience();
-  if(!wanted)stopAmbience();
+  const wanted=wantsContext();
+  if(!wantsAmbience())stopAmbience();
+  if(!wantsMusic())music?.stop();
   if(!context&&wanted){
    try{
     context=contextFactory();
@@ -445,7 +460,7 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
    try{await (wanted?context.resume():context.suspend());}catch(error){failure=error;}
    if(disposed){await closeContext();return;}
    if(revision!==generation){
-    if(!pending&&((context.state==='running')!==wantsAmbience()))await reconcile();
+    if(!pending&&((context.state==='running')!==wantsContext()))await reconcile();
     return;
    }
    pending=null;syncGraph();
@@ -472,11 +487,12 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
   }
   const token=++voiceToken;voiceElement=element;voice={status:'loading',url:targetUrl,notice:''};
   const valid=()=>canPlayMedia()&&token===voiceToken;
-  function finish(){if(valid()){voiceToken++;unwatchMedia(element);voiceElement=null;idleVoice();}}
+  function finish(){if(valid())stopVoiceClip();}
   watchMedia(element,'playing',()=>{if(valid())voice={...voice,status:'playing'};});
   for(const name of ['ended','pause','error'])watchMedia(element,name,finish);
   try{
    element.preload='auto';element.volume=guidePref.volume;element.src=targetUrl;
+   syncMusic();
    if(!valid()){unwatchMedia(element);return false;}
    await element.play();
    if(!valid()){pauseStaleMedia(element);return false;}
@@ -560,10 +576,11 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
   async setEnabled(enabled){if(disposed)return;pref={...pref,enabled:Boolean(enabled)};await reconcile();},
   async setActive(value){if(disposed)return;foreground=active=Boolean(value);if(!active){stopAmbience();pauseGuide();pauseRadio();stopVoiceClip();}await reconcile();},
   async setVolume(volume){if(disposed)return;pref=audioPreferences({...pref,volume});await reconcile();},
-  update(value){if(disposed)return;scene=value;if(!pending&&wantsAmbience()&&context?.state==='running')graph?.update(value?.mix,value);},
+  async setMusicVolume(musicVolume){if(disposed)return;pref=audioPreferences({...pref,musicVolume});await reconcile();},
+  update(value){if(disposed)return;scene=value;syncMusic();if(!pending&&wantsAmbience()&&context?.state==='running')graph?.update(value?.mix,value);},
   ringBikeBell:()=>Boolean(wantsAmbience()&&context?.state==='running'&&graph?.ringBikeBell()),
   preferences:()=>({...pref}),
-  needsUnlock:()=>Boolean(wantsAmbience()&&context&&['suspended','interrupted'].includes(context.state)),
+  needsUnlock:()=>Boolean(wantsContext()&&context&&['suspended','interrupted'].includes(context.state)),
   async unlock(){await reconcile({gesture:true});},
   async playGuide({id,url,audioPath,title='',name='',transcript='',onUnsupported=null}={}){
    const targetUrl=typeof url==='string'&&url?url:typeof audioPath==='string'&&audioPath?normalizeAudioUrl(audioPath):'';
@@ -623,13 +640,13 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
   guidePreferences:()=>({...guidePref}),
   guideState:guideSnapshot,
   onGuideChange(listener){if(typeof listener!=='function')return()=>{};listeners.add(listener);return()=>listeners.delete(listener);},
-  evidence:()=>({preferences:{...pref},guidePreferences:{...guidePref},guide:guideSnapshot(),voice:voiceSnapshot(),radio:radioSnapshot(),active,disposed,contextsCreated,contextState:context?.state??'not-created',ambienceIssue,scene,graph:graph?.evidence()??null}),
+  evidence:()=>({preferences:{...pref},guidePreferences:{...guidePref},guide:guideSnapshot(),voice:voiceSnapshot(),radio:radioSnapshot(),active,disposed,contextsCreated,contextState:context?.state??'not-created',ambienceIssue,scene,graph:graph?.evidence()??null,music:music?.evidence()??null}),
   async dispose(){
    if(disposed)return closing;
    disposed=true;foreground=active=false;generation++;pending=null;
    stopGuide();stopRadio();stopVoiceClip();listeners.clear();radioListeners.clear();
    context?.removeEventListener?.('statechange',syncGraph);
-   stopAmbience();graph?.dispose();scene=null;
+   music?.stop();stopAmbience();graph?.dispose();scene=null;
    await closeContext();
   }
  };
