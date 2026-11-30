@@ -112,18 +112,28 @@ test('opening grid preserves order, boundary epsilon, packed channels and explic
   assert.throws(()=>fast.cutPolygon(edge,{ids:['absent']}),/Unknown compiled clipping region/);
 });
 
-function renderDigest(group){
+function renderDigest(group,staticMeshes){
   const hash=createHash('sha256');
-  const add=value=>hash.update(JSON.stringify(value));
+  const add=value=>hash.update(JSON.stringify(value,(_,v)=>typeof v==='number'&&(!Number.isFinite(v)||Object.is(v,-0))
+    ?{$number:Object.is(v,-0)?'-0':String(v)}:v));
+  const materials=new Map();
+  const binding=m=>{
+    if(!m)return null;
+    if(!materials.has(m))materials.set(m,materials.size);
+    return [materials.get(m),m.type,m.name,m.color?.toArray(),m.side,m.vertexColors,m.transparent,m.opacity];
+  };
   group.traverse(mesh=>{
+    if(staticMeshes&&!staticMeshes.has(mesh))return;
     add([mesh.type,mesh.name,mesh.children.length,mesh.visible,mesh.matrix.elements,
       mesh.isLight?[mesh.color.getHex(),mesh.intensity,mesh.distance,mesh.decay,mesh.castShadow]:null]);
     if(!mesh.geometry)return;
     const g=mesh.geometry;
-    g.computeBoundingBox();
+    if(staticMeshes){
+      add([mesh.userData,g.userData,binding(mesh.material),binding(mesh.customDepthMaterial),binding(mesh.customDistanceMaterial)]);
+    }else g.computeBoundingBox();
     add([Array.isArray(mesh.material)?mesh.material.map(m=>m.name):mesh.material.name,
       mesh.castShadow,mesh.receiveShadow,mesh.layers.mask,mesh.renderOrder,mesh.frustumCulled,
-      g.boundingBox.min.toArray(),g.boundingBox.max.toArray(),g.boundingSphere?[g.boundingSphere.center.toArray(),g.boundingSphere.radius]:null,
+      g.boundingBox?.min.toArray(),g.boundingBox?.max.toArray(),g.boundingSphere?[g.boundingSphere.center.toArray(),g.boundingSphere.radius]:null,
       mesh.count,g.groups,g.drawRange,g.userData.renderCell]);
     for(const [name,attr]of Object.entries({...g.attributes,...(g.index?{index:g.index}:{}),...(mesh.instanceMatrix?{instanceMatrix:mesh.instanceMatrix}:{})})){
       const {array,offset,stride}=attr.isInterleavedBufferAttribute?{array:attr.data.array,offset:attr.offset,stride:attr.data.stride}:attr;
@@ -136,31 +146,35 @@ function renderDigest(group){
 
 const cpuBaseline='98c42a8f534c73bdf5890aa534454abedc048c00';
 const cpuChangedModules=['building-facade','building-volumes','city-surfaces','heritage-roofs','render-batches','site-grading','space-boundaries','surface-ownership','walk-spaces','world'];
+const batchCompare=process.env.BLOCK_WORLD_BATCH_COMPARE==='1';
+const batchCpuBaseline='ebbd17066f0d9263f89ae49669c61ce83bdea442';
 
-function instrumentWorld(t,profile=false){
+function instrumentWorld(t,profile=false,captureStatic=profile){
   const world=file('src/world.mjs').href,surfaces=file('src/city-surfaces.mjs').href;
   const baseline=process.env.BLOCK_WORLD_CPU_BASELINE==='1'
-    ?new Map(cpuChangedModules.map(name=>{
+    ?new Map((batchCompare?['render-batches','world']:cpuChangedModules).map(name=>{
       const path='src/'+name+'.mjs';
-      return [file(path).href,execFileSync('git',['show',cpuBaseline+':./'+path],{encoding:'utf8',maxBuffer:4*1024*1024})];
+      return [file(path).href,execFileSync('git',['show',(batchCompare?batchCpuBaseline:cpuBaseline)+':./'+path],{encoding:'utf8',maxBuffer:4*1024*1024})];
     })):null;
   const replace=(source,needle,replacement)=>{
     assert.ok(source.includes(needle),needle);
     return source.replace(needle,replacement);
   };
   const probe={build:new Map(),cut:0,batch:0,cutGeometry:null};
+  if(captureStatic)probe.staticMeshes=new WeakSet();
   const loadedBaseline=new Set();
   if(profile){
     probe.rows=[];
     probe.time=(name,fn)=>{
       const start=performance.now();
-      const cpu=name==='queueCommit'&&process.threadCpuUsage();
+      const cpu=(name==='queueCommit'||name==='staticMerge')&&process.threadCpuUsage();
       try{return fn();}finally{
         const row=probe.rows.at(-1);
         row[name]=(row[name]??0)+performance.now()-start;
         if(cpu){
           const {user,system}=process.threadCpuUsage(cpu);
-          row.cpuMs=(user+system)/1000;
+          const key=name==='queueCommit'?'cpuMs':'staticMergeCpuMs';
+          row[key]=(row[key]??0)+(user+system)/1000;
         }
       }
     };
@@ -184,7 +198,12 @@ function instrumentWorld(t,profile=false){
         update, render, resize, pumpStreaming:`);
       source=replace(source,'export function mergeStaticMeshes(', 'function mergeStaticMeshesImpl(');
       source+=`\nexport function mergeStaticMeshes(...args){const start=performance.now();try{return mergeStaticMeshesImpl(...args);}finally{if(${p})${p}.batch+=performance.now()-start;}}`;
+      if(captureStatic)source=replace(source,'group.add(merged);',`group.add(merged);${p}.staticMeshes.add(merged);`);
       if(profile){
+        const staticMerge=source.split('\n').find(line=>line.includes('for(const material of materials)mergeStaticMeshes(')||
+          line.includes('mergeChunkStaticMeshes(entry.group,'));
+        assert.ok(staticMerge);
+        source=replace(source,staticMerge,`${p}.time('staticMerge',()=>{${staticMerge}});`);
         source=replace(source,"task.state='building';",`task.state='building';${p}.rows.push({key:task.key});`);
         source=replace(source,'finish(task,build(task.key,task.data));',
           `${p}.time('queueCommit',()=>finish(task,${p}.time('commitChunk',()=>build(task.key,task.data))));`);
@@ -202,7 +221,6 @@ function instrumentWorld(t,profile=false){
           walkIndex:'createWalkSurfaceIndex(entry.group,{fastWalkExtraction:visualDetails.fastWalkExtraction,compactWalkContacts:visualDetails.compactWalkContacts})',
           resolveSurfaces:'resolveVisibleSurfaces(entry.group)',
           registerSources:'registerSceneSources(entry);',
-          staticMerge:'mergeStaticMeshes(group,material,{volumeTriangles:8192,fastStaticBatching:visualDetails.fastStaticBatching,linearBatchRemoval:visualDetails.linearBatchRemoval})',
         };
         for(const [name,call] of Object.entries(stages)){
           source=replace(source,call,`${p}.time('${name}',()=>${call.replace(/;$/,'')})${call.endsWith(';')?';':''}`);
@@ -228,7 +246,7 @@ function instrumentWorld(t,profile=false){
   return probe;
 }
 
-if(process.env.BLOCK_WORLD_CPU_COMPARE==='1'){
+if(process.env.BLOCK_WORLD_CPU_COMPARE==='1'||batchCompare&&process.env.BLOCK_WORLD_CPU_PROFILE!=='1'){
   test('Wuyi cold-start A/B preserves outputs and reduces neighborhood CPU time',t=>{
     const pairs=[];
     const env={...process.env};
@@ -244,18 +262,27 @@ if(process.env.BLOCK_WORLD_CPU_COMPARE==='1'){
         const [timings,fidelity]=[...output.matchAll(/^# (\{"(?:baseline|digests)".*\})$/gm)].map(match=>JSON.parse(match[1]));
         assert.ok(timings&&fidelity,output);
         const neighborhoodCpuMs=timings.neighborhood.reduce((sum,row)=>sum+row.cpuMs,0);
-        pair[baseline?0:1]={timings,fidelity,neighborhoodCpuMs};
+        const batchCpuMs=timings.neighborhood.reduce((sum,row)=>sum+(row.staticMergeCpuMs??0),0);
+        pair[baseline?0:1]={timings,fidelity,neighborhoodCpuMs,batchCpuMs};
       }
       assert.deepEqual(pair[1].fidelity,pair[0].fidelity);
       pairs.push(pair);
-      t.diagnostic(JSON.stringify(pair.map(({timings,neighborhoodCpuMs})=>({...timings,neighborhoodCpuMs}))));
+      t.diagnostic(JSON.stringify(pair.map(({timings,neighborhoodCpuMs,batchCpuMs})=>({
+        batchCpuMs,firstCpuMs:timings.neighborhood[0].cpuMs,neighborhoodCpuMs,firstReadyMs:timings.firstReadyMs,wallMs:timings.wallMs,
+      }))));
     }
     const median=values=>values.sort((a,b)=>a-b)[1];
     const saved=median(pairs.map(([before,after])=>before.neighborhoodCpuMs-after.neighborhoodCpuMs));
     const firstReadySaved=median(pairs.map(([before,after])=>before.timings.firstReadyMs-after.timings.firstReadyMs));
     t.diagnostic(JSON.stringify({medianSavedCpuMs:saved,medianFirstReadySavedMs:firstReadySaved}));
-    assert.ok(saved>=1200,`nine-chunk paired CPU saving ${saved.toFixed(0)} ms fell below 1200 ms`);
-    assert.ok(firstReadySaved>=0,'first-screen readiness should stay within baseline');
+    if(batchCompare){
+      const batchSaved=median(pairs.map(([before,after])=>before.batchCpuMs-after.batchCpuMs));
+      t.diagnostic(JSON.stringify({batchSaved,digests:pairs[0][0].fidelity.digests,batchDigests:pairs[0][0].fidelity.batchDigests}));
+      assert.ok(saved>=300,`nine-chunk paired CPU saving ${saved.toFixed(0)} ms fell below 300 ms`);
+    }else{
+      assert.ok(saved>=1200,`nine-chunk paired CPU saving ${saved.toFixed(0)} ms fell below 1200 ms`);
+      assert.ok(firstReadySaved>=0,'first-screen readiness should stay within baseline');
+    }
   });
 }
 
@@ -284,12 +311,13 @@ if(process.env.BLOCK_WORLD_CPU_PROFILE==='1'){
       t.diagnostic(JSON.stringify({baseline:process.env.BLOCK_WORLD_CPU_BASELINE==='1',firstReadyMs,wallMs,cpuMs:(user+system)/1000,neighborhood,
         dependencies:probe.rows.filter(row=>!neighborhood.includes(row))}));
       if(process.env.BLOCK_WORLD_CPU_FIDELITY==='1'){
-        const digests={};
+        const digests={},batchDigests={};
         for(const {key} of neighborhood){
           const entry=await world.loadChunkKey(key,true);
+          if(batchCompare)batchDigests[key]=renderDigest(entry.group,probe.staticMeshes);
           digests[key]=snapshotDigest(chunkSnapshot(world,entry));
         }
-        t.diagnostic(JSON.stringify({digests,npcs:world.getNpcStates()}));
+        t.diagnostic(JSON.stringify({digests,batchDigests,npcs:world.getNpcStates()}));
       }
     }finally{world.dispose();}
   });
@@ -536,8 +564,67 @@ test('linear batch removal preserves event order, callback tree state and single
   }
 });
 
+test('partitioned static batches preserve mixed channels, index widths and guarded attributes',async t=>{
+  const {mergeStaticMeshes,disposeTree}=await import('../src/world.mjs');
+  const errors=t.mock.method(console,'error',()=>{});
+  const run=(fastStaticBatching,variant)=>{
+    const root=new THREE.Group(),material=new THREE.MeshBasicMaterial(),sources=[];
+    const shared=new THREE.Mesh(new THREE.BoxGeometry(),material);
+    shared.userData.sharedGeometry=true;
+    root.add(shared);
+    const releases=[0,0,0];
+    shared.geometry.addEventListener('dispose',()=>releases[2]++);
+    for(let i=0;i<2;i++){
+      const box=new THREE.BoxGeometry();
+      const geometry=variant==='mixed'&&i===0?box.toNonIndexed():box;
+      if(geometry!==box)box.dispose();
+      if(geometry.index&&i)geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(geometry.index.array),1));
+      const positions=geometry.attributes.position;
+      positions.setX(0,variant==='non-finite'?Infinity:-0);
+      if(variant==='normalized')geometry.setAttribute('normal',new THREE.Int16BufferAttribute(
+        Array.from(geometry.attributes.normal.array,v=>v*32767),3,true));
+      if(variant==='interleaved')geometry.setAttribute('position',new THREE.InterleavedBufferAttribute(
+        new THREE.InterleavedBuffer(positions.array,3),3,0));
+      if(variant==='float16'){
+        const uv=new THREE.Float16BufferAttribute(new Uint16Array(positions.count*2),2);
+        for(let j=0;j<uv.count;j++)uv.setXY(j,0.5,0.25);
+        geometry.setAttribute('uv',uv);
+      }
+      if(variant==='mixed'&&i===0)geometry.deleteAttribute('uv');
+      if(i)geometry.setAttribute('color',new THREE.Uint8BufferAttribute(new Uint8Array(positions.count*4).fill(128),4,true));
+      geometry.addEventListener('dispose',()=>releases[i]++);
+      const mesh=new THREE.Mesh(geometry,material);
+      mesh.position.x=i?200:0;
+      if(i)mesh.scale.x=-1;
+      mesh.castShadow=mesh.receiveShadow=true;
+      mesh.userData.buildingVolume=true;
+      root.add(mesh);sources.push(mesh);
+    }
+    mergeStaticMeshes(root,material,{volumeTriangles:1,fastStaticBatching});
+    assert.equal(root.children[0],shared);
+    if(variant!=='non-finite')assert.equal(root.children.length,3);
+    assert.ok(sources.every(mesh=>mesh.parent===null));
+    assert.deepEqual(releases,[1,1,0]);
+    for(const mesh of root.children.slice(1)){
+      assert.equal(mesh.material,material);
+      assert.equal(mesh.geometry.index,null);
+      assert.equal(mesh.geometry.attributes.color.itemSize,4);
+      assert.ok(mesh.geometry.userData.renderCell);
+    }
+    const digest=renderDigest(root,new Set(root.children.slice(1)));
+    disposeTree(root);
+    assert.deepEqual(releases,[1,1,0]);
+    shared.geometry.dispose();
+    return digest;
+  };
+  for(const variant of ['mixed','uint16-and-uint32','normalized','interleaved','float16','non-finite']){
+    assert.equal(run(true,variant),run(false,variant),variant);
+  }
+  assert.ok(errors.mock.callCount()>0,'the non-finite fixture must exercise Three.js bounds warnings');
+});
+
 test('10-round chunk reload releases owned resources and keeps shared resources live',async t=>{
-  instrumentWorld(t);
+  const probe=instrumentWorld(t,false,true);
   const config=fixture(t);
   const {createWorld}=await import('../src/world.mjs');
   const world=await createWorld({
@@ -558,7 +645,7 @@ test('10-round chunk reload releases owned resources and keeps shared resources 
       const entry=await world.loadChunkKey(key,true);
       assert.ok(entry,`missing chunk ${key}`);
       entries.push(entry);
-      digests.push(renderDigest(entry.group));
+      digests.push([renderDigest(entry.group,probe.staticMeshes),renderDigest(entry.group)]);
       entry.group.traverse(o=>{
       if(o.geometry)(o.userData.sharedGeometry?shared:owned).add(o.geometry);
       for(const material of [o.material].flat()){

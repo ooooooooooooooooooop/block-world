@@ -22,16 +22,16 @@ export function partitionRenderItems(items,pointOf,{trianglesPerItem=1,maxTriang
 
 // Select in scratch space. Partitioning the original rows below keeps source
 // order in both children, including coincident centres at the split.
-function middleTriangle(rows,compare,scratch,middle){
+function middleTriangle(rows,centres,axis,scratch,middle){
  scratch.set(rows);
  let low=0,high=rows.length-1,budget=2*Math.ceil(Math.log2(rows.length));
  while(low<high){
-  if(budget--===0)return scratch.subarray(low,high+1).sort(compare)[middle-low];
-  const pivot=scratch[(low+high)>>>1];
+  if(budget--===0)return scratch.subarray(low,high+1).sort((a,b)=>centres[a+axis]-centres[b+axis]||a-b)[middle-low];
+  const pivot=scratch[(low+high)>>>1],value=centres[pivot+axis];
   let left=low,right=high;
   while(left<=right){
-   while(compare(scratch[left],pivot)<0)left++;
-   while(compare(scratch[right],pivot)>0)right--;
+   while((centres[scratch[left]+axis]-value||scratch[left]-pivot)<0)left++;
+   while((centres[scratch[right]+axis]-value||scratch[right]-pivot)>0)right--;
    if(left<=right){
     const value=scratch[left];scratch[left++]=scratch[right];scratch[right--]=value;
    }
@@ -43,13 +43,15 @@ function middleTriangle(rows,compare,scratch,middle){
  return scratch[middle];
 }
 
-function partitionTriangleCentres(position,maxTriangles){
- const count=position.count/3,centres=new Float64Array(position.count);
+export function partitionTriangleCentres(position,maxTriangles,packed=false){
+ const vertices=packed?position.length/3:position.count;
+ const count=vertices/3,centres=new Float64Array(vertices);
  const rows=new Uint32Array(count);
- for(let i=0;i<position.count;i+=3){
-  const x=(position.getX(i)+position.getX(i+1)+position.getX(i+2))/3;
-  const y=(position.getY(i)+position.getY(i+1)+position.getY(i+2))/3;
-  const z=(position.getZ(i)+position.getZ(i+1)+position.getZ(i+2))/3;
+ for(let i=0;i<vertices;i+=3){
+  const j=i*3;
+  const x=(packed?position[j]+position[j+3]+position[j+6]:position.getX(i)+position.getX(i+1)+position.getX(i+2))/3;
+  const y=(packed?position[j+1]+position[j+4]+position[j+7]:position.getY(i)+position.getY(i+1)+position.getY(i+2))/3;
+  const z=(packed?position[j+2]+position[j+5]+position[j+8]:position.getZ(i)+position.getZ(i+1)+position.getZ(i+2))/3;
   if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(z))return null;
   centres[i]=x;centres[i+1]=y;centres[i+2]=z;rows[i/3]=i;
  }
@@ -58,18 +60,21 @@ function partitionTriangleCentres(position,maxTriangles){
   const rows=pending.pop();
   if(rows.length<=maxTriangles){result.push(rows);continue;}
   let minX=Infinity,minY=Infinity,minZ=Infinity,maxX=-Infinity,maxY=-Infinity,maxZ=-Infinity;
-  for(const i of rows){
+  for(let j=0;j<rows.length;j++){
+   const i=rows[j];
    const x=centres[i],y=centres[i+1],z=centres[i+2];
-   minX=Math.min(minX,x);minY=Math.min(minY,y);minZ=Math.min(minZ,z);
-   maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);maxZ=Math.max(maxZ,z);
+   if(x<minX)minX=x;if(y<minY)minY=y;if(z<minZ)minZ=z;
+   if(x>maxX)maxX=x;if(y>maxY)maxY=y;if(z>maxZ)maxZ=z;
   }
   const extents=[maxX-minX,maxY-minY,maxZ-minZ],longest=Math.max(...extents);
   if(longest<=RENDER_CELL_METRES){result.push(rows);continue;}
   const axis=extents.indexOf(longest),middle=Math.floor(rows.length/2);
-  const compare=(a,b)=>centres[a+axis]-centres[b+axis]||a-b;
-  const pivot=middleTriangle(rows,compare,scratch,middle);
+  const pivot=middleTriangle(rows,centres,axis,scratch,middle),value=centres[pivot+axis];
   let lower=0,upper=middle;
-  for(const row of rows)scratch[compare(row,pivot)<0?lower++:upper++]=row;
+  for(let i=0;i<rows.length;i++){
+   const row=rows[i],centre=centres[row+axis];
+   scratch[centre<value||centre===value&&row<pivot?lower++:upper++]=row;
+  }
   rows.set(scratch.subarray(0,rows.length));
   pending.push(rows.subarray(middle),rows.subarray(0,middle));
  }

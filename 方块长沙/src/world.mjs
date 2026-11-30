@@ -32,7 +32,7 @@ import {regionContains} from './surface-openings.mjs';
 import {ROAD_SECTION_DEFAULTS,prepareRoadSection,roadBandGeometry,roadBandSides,roadJointPatches,roadLandingCuts,roadSectionSurfaceAt,roadPedestrianLayout,roadStation,roadBridgeSection,closeRoadDeckGeometry} from './road-sections.mjs';
 import {waterHeightAt,applyWaterSurface,waterShoreGeometry} from './water-bodies.mjs';
 import {createPeopleBatch} from './people-batch.mjs';
-import {partitionRenderGeometry} from './render-batches.mjs';
+import {partitionRenderGeometry,partitionTriangleCentres,renderCellKey,RENDER_BATCH_TRIANGLES} from './render-batches.mjs';
 import {batchScenicStaticMeshes,SCENIC_QUERY_LAYER} from './scenic-static-batches.mjs';
 import {createCityLighting} from './city-lighting.mjs';
 import {createCityClouds} from './city-clouds.mjs';
@@ -438,7 +438,29 @@ function canWriteStaticBatch(mesh){
     !Object.values(attributes).some(a=>a.isFloat16BufferAttribute);
 }
 
-function writeStaticBatch(meshes,material,weightedHeritage){
+function setStaticBatchBounds(part,array,split){
+  // Match Box3's signed-zero and NaN behavior on rounded positions.
+  let minX=Infinity,minY=Infinity,minZ=Infinity,maxX=-Infinity,maxY=-Infinity,maxZ=-Infinity;
+  for(let i=0;i<array.length;i+=3){
+    const x=array[i],y=array[i+1],z=array[i+2];
+    minX=Math.min(minX,x);minY=Math.min(minY,y);minZ=Math.min(minZ,z);
+    maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);maxZ=Math.max(maxZ,z);
+  }
+  if(!Number.isFinite(minX+minY+minZ+maxX+maxY+maxZ))return;
+  const cx=(minX+maxX)*.5,cy=(minY+maxY)*.5,cz=(minZ+maxZ)*.5;
+  let radiusSq=0;
+  for(let i=0;i<array.length;i+=3){
+    const x=cx-array[i],y=cy-array[i+1],z=cz-array[i+2];
+    radiusSq=Math.max(radiusSq,x*x+y*y+z*z);
+  }
+  part.boundingSphere=new THREE.Sphere(new THREE.Vector3(cx,cy,cz),Math.sqrt(radiusSq));
+  if(split){
+    part.boundingBox=new THREE.Box3(new THREE.Vector3(minX,minY,minZ),new THREE.Vector3(maxX,maxY,maxZ));
+    part.userData.renderCell=renderCellKey(cx,cy,cz);
+  }
+}
+
+function writeStaticBatch(meshes,material,weightedHeritage,maxTriangles=RENDER_BATCH_TRIANGLES){
   const facade=material.userData?.cityFacadeAtlas;
   const colorSize=meshes.some(m=>m.geometry.attributes.color?.itemSize===4)?4:3;
   // The partitioner and established draw contract consume expanded triangles.
@@ -448,66 +470,133 @@ function writeStaticBatch(meshes,material,weightedHeritage){
     return {start,count:Math.max(0,Math.floor((end-start)/3))*3};
   });
   const count=ranges.reduce((sum,range)=>sum+range.count,0);
-  const positions=new Float32Array(count*3),normals=new Float32Array(count*3);
+  const sourcePositions=new Float32Array(count*3),normals=new Float32Array(count*3);
   const uvs=new Float32Array(count*2),colors=new Float32Array(count*colorSize);
+  const hasColor=meshes.some(m=>m.geometry.attributes.color);
+  if(!hasColor)colors.fill(1);
   const weights=weightedHeritage?new Float32Array(count):null;
   const tiles=facade&&count?new Float32Array(count):null;
   const roles=tiles?new Float32Array(count):null,bays=tiles?new Float32Array(count):null;
   const palettes=tiles?new Uint16Array(count):null;
-  const normalMatrix=new THREE.Matrix3();
-  let dest=0;
+  // Partition centres must use the rounded Float32 positions in winding order.
+  let vertexOffset=0;
+  const sources=[];
   for(let m=0;m<meshes.length;m++){
     const mesh=meshes[m],{index,attributes}=mesh.geometry,{start,count}=ranges[m];
-    const {position,normal,uv,color,heritageLightWeight,facadeTile,surfaceRole,facadeBays,facadePalette}=attributes;
     if(mesh.matrixAutoUpdate)mesh.updateMatrix();
-    normalMatrix.getNormalMatrix(mesh.matrix);
     const reverse=mesh.matrix.determinant()<0;
-    const p=position.array,n=normal.array,e=mesh.matrix.elements,f=normalMatrix.elements;
+    const p=attributes.position.array,e=mesh.matrix.elements;
+    const indices=index?.array,indexSize=index?.itemSize;
+    sources.push({mesh,indices,indexSize,start,count,reverse});
     const translationOnly=e[0]===1&&e[5]===1&&e[10]===1&&e[15]===1&&
       e[1]===0&&e[2]===0&&e[3]===0&&e[4]===0&&e[6]===0&&e[7]===0&&e[8]===0&&e[9]===0&&e[11]===0&&
       !Object.is(e[12],-0)&&!Object.is(e[13],-0)&&!Object.is(e[14],-0);
+    if(translationOnly&&!indices&&start+count<=attributes.position.count){
+      const tx=e[12],ty=e[13],tz=e[14];
+      let to=vertexOffset*3;
+      for(let from=start*3,end=from+count*3;from<end;from+=3,to+=3){
+        const x=p[from],y=p[from+1],z=p[from+2];
+        if(Number.isFinite(x+y+z)){
+          sourcePositions[to]=x+tx;sourcePositions[to+1]=y+ty;sourcePositions[to+2]=z+tz;
+        }else{
+          // The full homogeneous transform propagates a non-finite coordinate to XYZ.
+          const w=1/(e[3]*x+e[7]*y+e[11]*z+e[15]);
+          sourcePositions[to]=(e[0]*x+e[4]*y+e[8]*z+tx)*w;
+          sourcePositions[to+1]=(e[1]*x+e[5]*y+e[9]*z+ty)*w;
+          sourcePositions[to+2]=(e[2]*x+e[6]*y+e[10]*z+tz)*w;
+        }
+      }
+      vertexOffset+=count;
+      continue;
+    }
     for(let triangle=start;triangle<start+count;triangle+=3)for(let vertex=0;vertex<3;vertex++){
       const ordered=triangle+(reverse&&vertex!==0?3-vertex:vertex);
-      const source=index?index.array[ordered*index.itemSize]:ordered,from=source*3,to=dest*3;
+      const source=indices?indices[ordered*indexSize]:ordered,from=source*3,to=vertexOffset*3;
       const x=p[from],y=p[from+1],z=p[from+2];
       // Match Vector3.applyMatrix4 and applyNormalMatrix before Float32 rounding.
       if(translationOnly&&Number.isFinite(x+y+z)){
-        positions[to]=x+e[12];positions[to+1]=y+e[13];positions[to+2]=z+e[14];
+        sourcePositions[to]=x+e[12];sourcePositions[to+1]=y+e[13];sourcePositions[to+2]=z+e[14];
       }else{
         const w=1/(e[3]*x+e[7]*y+e[11]*z+e[15]);
-        positions[to]=(e[0]*x+e[4]*y+e[8]*z+e[12])*w;
-        positions[to+1]=(e[1]*x+e[5]*y+e[9]*z+e[13])*w;
-        positions[to+2]=(e[2]*x+e[6]*y+e[10]*z+e[14])*w;
+        sourcePositions[to]=(e[0]*x+e[4]*y+e[8]*z+e[12])*w;
+        sourcePositions[to+1]=(e[1]*x+e[5]*y+e[9]*z+e[13])*w;
+        sourcePositions[to+2]=(e[2]*x+e[6]*y+e[10]*z+e[14])*w;
       }
-      const nx=n[from],ny=n[from+1],nz=n[from+2];
-      const a=f[0]*nx+f[3]*ny+f[6]*nz,b=f[1]*nx+f[4]*ny+f[7]*nz,c=f[2]*nx+f[5]*ny+f[8]*nz;
-      const scale=1/(Math.sqrt(a*a+b*b+c*c)||1);
-      normals[to]=a*scale;normals[to+1]=b*scale;normals[to+2]=c*scale;
-      uvs[dest*2]=uv?.getX(source)??0;uvs[dest*2+1]=uv?.getY(source)??0;
-      const base=dest*colorSize;
-      colors[base]=color?.getX(source)??1;colors[base+1]=color?.getY(source)??1;colors[base+2]=color?.getZ(source)??1;
-      if(colorSize===4)colors[base+3]=color?.itemSize===4?color.getW(source):1;
-      if(weights)weights[dest]=heritageLightWeight.getX(source);
-      if(tiles){
-        tiles[dest]=facadeTile?.getX(source)??1;roles[dest]=surfaceRole?.getX(source)??0;
-        bays[dest]=facadeBays?.getX(source)??-1;palettes[dest]=facadePalette?.getX(source)??0;
-      }
-      dest++;
+      vertexOffset++;
     }
   }
-  const geometry=new THREE.BufferGeometry();
-  geometry.setAttribute('position',new THREE.BufferAttribute(positions,3));
-  geometry.setAttribute('normal',new THREE.BufferAttribute(normals,3));
-  geometry.setAttribute('uv',new THREE.BufferAttribute(uvs,2));
-  geometry.setAttribute('color',new THREE.BufferAttribute(colors,colorSize));
-  if(weights)geometry.setAttribute('heritageLightWeight',new THREE.BufferAttribute(weights,1));
-  if(tiles){
-    geometry.setAttribute('facadeTile',new THREE.BufferAttribute(tiles,1));
-    geometry.setAttribute('surfaceRole',new THREE.BufferAttribute(roles,1));
-    geometry.setAttribute('facadeBays',new THREE.BufferAttribute(bays,1));
-    geometry.setAttribute('facadePalette',new THREE.BufferAttribute(palettes,1));
+  const cells=count/3>maxTriangles?partitionTriangleCentres(sourcePositions,maxTriangles,true):[];
+  const split=cells?.length>1;
+  const destinations=split?new Uint32Array(count/3):null;
+  const positions=split?new Float32Array(count*3):sourcePositions;
+  const partSizes=split?cells.map(cell=>cell.length*3):[count];
+  if(split){
+    // Populate final position ranges and the inverse triangle permutation.
+    const input=new Uint32Array(sourcePositions.buffer),output=new Uint32Array(positions.buffer);
+    let dest=0;
+    for(const cell of cells)for(let i=0;i<cell.length;i++){
+      const vertex=cell[i];
+      destinations[vertex/3]=dest;
+      const from=vertex*3,to=dest*3;
+      for(let j=0;j<9;j++)output[to+j]=input[from+j];
+      dest+=3;
+    }
   }
-  return geometry;
+  const normalMatrix=new THREE.Matrix3();
+  let ordinal=0;
+  for(const {mesh,indices,indexSize,start,count,reverse} of sources){
+    const {normal,uv,color,heritageLightWeight,facadeTile,surfaceRole,facadeBays,facadePalette}=mesh.geometry.attributes;
+    const n=normal.array,f=normalMatrix.getNormalMatrix(mesh.matrix).elements;
+    const bits=new Uint32Array(n.buffer,n.byteOffset,n.length);
+    let lastX,lastY,lastZ,normalX,normalY,normalZ;
+    for(let triangle=start;triangle<start+count;triangle+=3,ordinal++){
+      let dest=destinations?destinations[ordinal]:ordinal*3;
+      for(let vertex=0;vertex<3;vertex++,dest++){
+        const ordered=triangle+(reverse&&vertex!==0?3-vertex:vertex);
+        const source=indices?indices[ordered*indexSize]:ordered,from=source*3,to=dest*3;
+        const bx=bits[from],by=bits[from+1],bz=bits[from+2];
+        // Adjacent vertices often share a face normal. Compare raw bits so
+        // signed zero and non-finite inputs keep the same transform behavior.
+        if(bx!==lastX||by!==lastY||bz!==lastZ||bx===undefined){
+          const nx=n[from],ny=n[from+1],nz=n[from+2];
+          const a=f[0]*nx+f[3]*ny+f[6]*nz,b=f[1]*nx+f[4]*ny+f[7]*nz,c=f[2]*nx+f[5]*ny+f[8]*nz;
+          const scale=1/(Math.sqrt(a*a+b*b+c*c)||1);
+          normalX=a*scale;normalY=b*scale;normalZ=c*scale;
+          lastX=bx;lastY=by;lastZ=bz;
+        }
+        normals[to]=normalX;normals[to+1]=normalY;normals[to+2]=normalZ;
+        if(uv){uvs[dest*2]=uv.getX(source)??0;uvs[dest*2+1]=uv.getY(source)??0;}
+        if(hasColor){
+          const base=dest*colorSize;
+          colors[base]=color?.getX(source)??1;colors[base+1]=color?.getY(source)??1;colors[base+2]=color?.getZ(source)??1;
+          if(colorSize===4)colors[base+3]=color?.itemSize===4?color.getW(source):1;
+        }
+        if(weights)weights[dest]=heritageLightWeight.getX(source);
+        if(tiles){
+          tiles[dest]=facadeTile?.getX(source)??1;roles[dest]=surfaceRole?.getX(source)??0;
+          bays[dest]=facadeBays?.getX(source)??-1;palettes[dest]=facadePalette?.getX(source)??0;
+        }
+      }
+    }
+  }
+  const channels=[['position',positions,3],['normal',normals,3],['uv',uvs,2],['color',colors,colorSize]];
+  if(weights)channels.push(['heritageLightWeight',weights,1]);
+  if(tiles){
+    channels.push(['facadeTile',tiles,1],['surfaceRole',roles,1],['facadeBays',bays,1],['facadePalette',palettes,1]);
+  }
+  let first=0;
+  const parts=partSizes.map(size=>{
+    const part=new THREE.BufferGeometry();
+    for(const [name,array,itemSize] of channels){
+      const values=split?array.subarray(first*itemSize,(first+size)*itemSize):array;
+      part.setAttribute(name,new THREE.BufferAttribute(values,itemSize));
+    }
+    first+=size;
+    if(cells!==null)setStaticBatchBounds(part,part.attributes.position.array,split);
+    return part;
+  });
+  // Non-finite centroids stay on the established generic partition path.
+  return cells===null?partitionRenderGeometry(parts[0],{maxTriangles,fastCopy:true}):parts;
 }
 
 function cloneStaticBatch(meshes,material,weightedHeritage){
@@ -535,35 +624,46 @@ function cloneStaticBatch(meshes,material,weightedHeritage){
   return geometry;
 }
 
-export function mergeStaticMeshes(group, material, {volumeTriangles,fastStaticBatching=true,linearBatchRemoval=true} = {}) {
+// Three.js hasEventListener(type, listener) requires a specific callback.
+const hasAnyEventListener=(target,type)=>Boolean(target._listeners?.[type]?.length);
+
+export function mergeStaticMeshes(group, material, {volumeTriangles,fastStaticBatching=true,linearBatchRemoval=true} = {},scan) {
   // Baking must preserve the source draw contract, not just its material.
   // Animated/custom consumers and unknown vertex channels keep their meshes.
   if(Array.isArray(material)||group.userData.tianxinRefined)return;
-  const weightedHeritage=material.userData?.heritageLighting?.vertexWeighted;
-  const channels=new Set(['position','normal','uv','color','facadeTile','surfaceRole','facadeBays','facadePalette']),batches=new Map();
-  if(weightedHeritage)channels.add('heritageLightWeight');
-  const references=new Map();
-  for(const mesh of group.children)if(mesh.isMesh)references.set(mesh.geometry,(references.get(mesh.geometry)??0)+1);
-  for(const mesh of group.children){
-    if(references.get(mesh.geometry)>1||mesh.userData.facadeRelief)continue;
-    if(!mesh.isMesh||mesh.isInstancedMesh||mesh.isSkinnedMesh||mesh.material!==material||!mesh.visible||mesh.userData.sharedGeometry||mesh.morphTargetInfluences?.length||!mesh.geometry.attributes.position||!mesh.geometry.attributes.normal||Object.keys(mesh.geometry.morphAttributes).length||Object.keys(mesh.geometry.attributes).some(k=>!channels.has(k)||!material.userData?.cityFacadeAtlas&&['facadeTile','surfaceRole','facadeBays','facadePalette'].includes(k))||mesh.onBeforeRender!==THREE.Object3D.prototype.onBeforeRender||mesh.onAfterRender!==THREE.Object3D.prototype.onAfterRender)continue;
-    const volume=Boolean(volumeTriangles&&mesh.userData.buildingVolume&&!material.userData?.cityFacadeAtlas);
-    const key=[volume,mesh.castShadow,mesh.receiveShadow,mesh.layers.mask,mesh.renderOrder,mesh.frustumCulled,mesh.customDepthMaterial?.uuid,mesh.customDistanceMaterial?.uuid].join(':');
+  const facade=material.userData?.cityFacadeAtlas,weightedHeritage=material.userData?.heritageLighting?.vertexWeighted;
+  const batches=new Map();
+  const references=scan?.references??new Map();
+  if(!scan)for(const mesh of group.children)if(mesh.isMesh)references.set(mesh.geometry,(references.get(mesh.geometry)??0)+1);
+  for(const mesh of scan?.meshes??group.children){
+    if(!mesh.isMesh||mesh.material!==material||mesh.isInstancedMesh||mesh.isSkinnedMesh||!mesh.visible||mesh.userData.sharedGeometry||mesh.userData.facadeRelief||references.get(mesh.geometry)>1||mesh.morphTargetInfluences?.length||mesh.onBeforeRender!==THREE.Object3D.prototype.onBeforeRender||mesh.onAfterRender!==THREE.Object3D.prototype.onAfterRender)continue;
+    const {attributes,morphAttributes}=mesh.geometry;
+    if(!attributes.position||!attributes.normal||Object.keys(morphAttributes).length)continue;
+    if(Object.keys(attributes).some(k=>{
+      switch(k){
+        case 'position':case 'normal':case 'uv':case 'color':return false;
+        case 'facadeTile':case 'surfaceRole':case 'facadeBays':case 'facadePalette':return !facade;
+        case 'heritageLightWeight':return !weightedHeritage;
+        default:return true;
+      }
+    }))continue;
+    const volume=Boolean(volumeTriangles&&mesh.userData.buildingVolume&&!facade);
+    const key=`${volume}:${mesh.castShadow??''}:${mesh.receiveShadow??''}:${mesh.layers.mask??''}:${mesh.renderOrder??''}:${mesh.frustumCulled??''}:${mesh.customDepthMaterial?.uuid??''}:${mesh.customDistanceMaterial?.uuid??''}`;
     if(!batches.has(key))batches.set(key,[]);batches.get(key).push(mesh);
   }
   // Preserve Object3D event order for callers observing the intermediate tree.
-  // Three.js hasEventListener(type, listener) requires a specific callback.
-  const hasAnyEventListener=(target,type)=>Boolean(target._listeners?.[type]?.length);
-  const compact=linearBatchRemoval&&!hasAnyEventListener(group,'childremoved')&&!hasAnyEventListener(group,'childadded')&&
+  const compact=linearBatchRemoval&&(scan||
+    !hasAnyEventListener(group,'childremoved')&&!hasAnyEventListener(group,'childadded')&&
     ![...batches.values()].some(meshes=>meshes.length>1&&meshes.some(mesh=>
-      hasAnyEventListener(mesh,'removed')||hasAnyEventListener(mesh.geometry,'dispose')));
+      hasAnyEventListener(mesh,'removed')||hasAnyEventListener(mesh.geometry,'dispose'))));
   let removed;
   try{for(const meshes of batches.values()){
     if(meshes.length<2)continue;
     const fast=fastStaticBatching&&meshes.every(canWriteStaticBatch);
-    const geometry=(fast?writeStaticBatch:cloneStaticBatch)(meshes,material,weightedHeritage);
     const volume=volumeTriangles&&meshes[0].userData.buildingVolume&&!material.userData?.cityFacadeAtlas;
-    const parts=partitionRenderGeometry(geometry,{maxTriangles:volume?volumeTriangles:undefined,fastCopy:fast});
+    const maxTriangles=volume?volumeTriangles:undefined;
+    const parts=fast?writeStaticBatch(meshes,material,weightedHeritage,maxTriangles):
+      partitionRenderGeometry(cloneStaticBatch(meshes,material,weightedHeritage),{maxTriangles});
     for(const mesh of meshes){
       if(compact){(removed??=new Set()).add(mesh);mesh.parent=null;}
       else group.remove(mesh);
@@ -579,6 +679,32 @@ export function mergeStaticMeshes(group, material, {volumeTriangles,fastStaticBa
       let write=0;
       for(const child of children)if(!removed.has(child))children[write++]=child;
       children.length=write;
+    }
+  }
+}
+
+function mergeChunkStaticMeshes(root,options){
+  const groups=[];
+  root.traverse(o=>{if(o.isGroup)groups.push(o);});
+  for(const group of groups){
+    if(group.children.length<2||group.userData.tianxinRefined)continue;
+    const byMaterial=new Map(),references=new Map();
+    let reusable=options.linearBatchRemoval!==false&&group.add===THREE.Object3D.prototype.add&&
+      !hasAnyEventListener(group,'childadded')&&!hasAnyEventListener(group,'childremoved');
+    for(const mesh of group.children){
+      if(!mesh.isMesh)continue;
+      references.set(mesh.geometry,(references.get(mesh.geometry)??0)+1);
+      if(mesh.isInstancedMesh)continue;
+      const siblings=byMaterial.get(mesh.material);
+      if(siblings)siblings.push(mesh);else byMaterial.set(mesh.material,[mesh]);
+      reusable&&=!hasAnyEventListener(mesh,'removed')&&!hasAnyEventListener(mesh.geometry,'dispose')&&
+        mesh.geometry.dispose===THREE.BufferGeometry.prototype.dispose;
+    }
+    // When removals are unobserved, none of the new batches can change another
+    // material's source list or its original geometry reference count.
+    for(const [material,meshes] of byMaterial){
+      if(!reusable)mergeStaticMeshes(group,material,options);
+      else if(meshes.length>1)mergeStaticMeshes(group,material,options,{references,meshes});
     }
   }
 }
@@ -1420,7 +1546,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     entry.cameraOccluders=snapshotCameraOccluders(entry.group);
     environment.attachWoodPasses();
     if(entry.instanceWuyiRelief)instanceFacadeRelief(entry.group,()=>reliefUnitBox??=new THREE.BoxGeometry(1,1,1));
-    const groups=[];entry.group.traverse(o=>{if(o.isGroup)groups.push(o);});for(const group of groups){const materials=new Set(group.children.filter(o=>o.isMesh&&!o.isInstancedMesh).map(o=>o.material));for(const material of materials)mergeStaticMeshes(group,material,{volumeTriangles:8192,fastStaticBatching:visualDetails.fastStaticBatching,linearBatchRemoval:visualDetails.linearBatchRemoval});}
+    mergeChunkStaticMeshes(entry.group,{volumeTriangles:8192,fastStaticBatching:visualDetails.fastStaticBatching,linearBatchRemoval:visualDetails.linearBatchRemoval});
     if(hasDecorations)entry.group.add(decorationRoot);
   }
 
