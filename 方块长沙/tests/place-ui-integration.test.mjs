@@ -9,6 +9,7 @@ import {nearbyPlaceDestinations} from '../src/place-interactions.mjs';
 import {createJourney} from '../src/journey.mjs';
 import {planCurrentRoute} from '../src/route-resume.mjs';
 import {SURFACE_METRO_EXITS} from '../src/wuyi-metro-exits.mjs';
+import * as i18n from '../src/i18n.mjs';
 
 const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
 const app=read('../src/app.mjs').replace(/^import .*\r?\n/gm,'').replace(/boot\(\);\s*$/,'');
@@ -42,7 +43,7 @@ function fixture(){
     journey=testJourney;
     input=bindGameInput({canvas:$('world'),getContext:session.snapshot,onAction:handleAction,onManualMove:()=>clearRest()});
     ({start,showPanel,closePanels,handleAction,updateInteractionHint,get resting(){return restingBenchId;},get announced(){return announcedDiscoveries;},input});
-  `,{document,performance:win.performance,createPlaySession:()=>session,createDialoguePicker:()=>null,
+  `,{...i18n,document,performance:win.performance,createPlaySession:()=>session,createDialoguePicker:()=>null,
     createArrivalBannerTracker,createJourney,planCurrentRoute,nearbyPlaceDestinations,bindGameInput,testWorld:world,testCalls:calls,
     testJourney:createJourney({pois:[destination],legacyVisited:[destination.id]}),setTimeout:()=>0,clearTimeout(){},
     localStorage:{setItem(){}},manifest:{},requestAnimationFrame(){}});

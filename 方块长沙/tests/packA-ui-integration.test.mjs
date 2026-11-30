@@ -288,7 +288,7 @@ test('app.mjs 为命中 stopsById 的游线子站渲染 textContent 防 XSS 的�
   const stopBlock = app.match(/if\(stopGuide\)\{[\s\S]*?list\.append\(row\);/)?.[0] ?? '';
   assert.ok(stopBlock, '应存在 stopGuide 子站渲染分支');
   assert.match(stopBlock, /document\.createElement\('details'\);details\.className='guide-transcript'/);
-  assert.match(stopBlock, /summary\.textContent='查看导览词'/);
+  assert.match(stopBlock, /summary\.textContent=t\('查看导览词'\)/);
   assert.match(stopBlock, /transcript\.textContent=stopGuide\.transcript/);
   assert.doesNotMatch(stopBlock, /innerHTML/);
   assert.match(app, /stopBtn\.closest\('\.scenic-stop-item'\)\?\.querySelector\('details\.guide-transcript'\)/);

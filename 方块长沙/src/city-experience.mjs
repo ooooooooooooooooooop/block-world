@@ -96,10 +96,10 @@ export function registeredPlacesForMap(records,bindings=[],connections=[]){
  }return out;
 }
 
-export function filterPlacesForVisit(records,query='',district='',origin=null) {
+export function filterPlacesForVisit(records,query='',district='',origin=null,localizedAliases=()=>[]) {
   const text=query.trim().toLowerCase();
   return orderPlacesForVisit(productionPlaces(records).filter(p=>(!district||p.district===district||p.districts?.includes(district))&&
-    (!text||[p.name,...(p.aliases??[])].some(name=>name.toLowerCase().includes(text)))),text,origin);
+    (!text||[p.name,...(p.aliases??[]),...localizedAliases(p)].some(name=>name.toLowerCase().includes(text)))),text,origin);
 }
 
 export function placeComponents(place,records) {

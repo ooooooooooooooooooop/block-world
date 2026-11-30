@@ -5,6 +5,7 @@ import {runInNewContext} from 'node:vm';
 import {createPlaySession} from '../src/play-session.mjs';
 import {PHOTO_FILTERS,normalizePhotoFilter} from '../src/photo-filters.mjs';
 import {ALBUM_TIMES,ALBUM_WEATHERS,getAlbumFacets,filterAlbumPhotos} from '../src/photo-album.mjs';
+import * as i18n from '../src/i18n.mjs';
 
 const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
 const app=read('../src/app.mjs').replace(/^import .*\r?\n/gm,'').replace(/boot\(\);\s*$/,'');
@@ -44,7 +45,7 @@ function fixture(){
         return JSON.parse(JSON.stringify(progress()));
       },openAlbum,openPhotoById,openAlbumPhoto,closePanels,showPanel,exportCustomPostcard,suspendPhotoPage,resumePhotoPage,syncPhotoFilter,
       preview(photo){previewMeta=photo;previewBlob=photo.blob;showPreviewImage();showPanel('photo-preview');}});
-  `,{document,performance,createPlaySession:()=>session,createDialoguePicker:()=>null,createArrivalBannerTracker:()=>({update(){}}),
+  `,{...i18n,document,performance,createPlaySession:()=>session,createDialoguePicker:()=>null,createArrivalBannerTracker:()=>({update(){}}),
     PHOTO_FILTERS,normalizePhotoFilter,ALBUM_TIMES,ALBUM_WEATHERS,getAlbumFacets,filterAlbumPhotos,URL,
     pickAlbumCaption:()=>null,setTimeout:()=>null,clearTimeout(){},
     Option:class{constructor(label,value){Object.assign(this,{label,value});}},

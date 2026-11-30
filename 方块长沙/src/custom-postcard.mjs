@@ -1,7 +1,8 @@
+import { getLocale, t } from './i18n.mjs';
 import {canvasFont,drawFittedText} from './typography.mjs';
 import {ALBUM_TIMES,ALBUM_WEATHERS,isVisibleLandmark} from './photo-album.mjs';
 
-const dateFormat = new Intl.DateTimeFormat('zh-CN', {
+const dateFormat = locale => new Intl.DateTimeFormat(locale, {
   timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit',
 });
 const cleanText = value=>typeof value==='string' ? value.trim() : '';
@@ -18,20 +19,20 @@ export function getPostcardText(meta={}) {
   }
   const date = typeof meta.createdAt==='string' && meta.createdAt.trim() ? new Date(meta.createdAt) : null;
   return {
-    location: ownedPlace || cleanText(subject?.name),
-    locationLabel: ownedPlace ? '拍摄地' : subject ? '画面主体' : '',
+    location: t(ownedPlace || cleanText(subject?.name)),
+    locationLabel: ownedPlace ? t('拍摄地') : subject ? t('画面主体') : '',
     caption: cleanText(meta.albumCaption),
-    timeLabel: Object.hasOwn(ALBUM_TIMES,meta.time) ? ALBUM_TIMES[meta.time] : '',
-    weatherLabel: Object.hasOwn(ALBUM_WEATHERS,meta.weather) ? ALBUM_WEATHERS[meta.weather] : '',
-    dateLabel: date && Number.isFinite(date.getTime()) ? dateFormat.format(date) : '',
+    timeLabel: Object.hasOwn(ALBUM_TIMES,meta.time) ? t(ALBUM_TIMES[meta.time]) : '',
+    weatherLabel: Object.hasOwn(ALBUM_WEATHERS,meta.weather) ? t(ALBUM_WEATHERS[meta.weather]) : '',
+    dateLabel: date && Number.isFinite(date.getTime()) ? dateFormat(getLocale()).format(date) : '',
   };
 }
 
 export function postcardFilename(meta={}) {
   const safe = value=>value.replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').replace(/^[.\s-]+|[.\s-]+$/g,'');
-  const location = safe(getPostcardText(meta).location).slice(0,64) || '长沙漫游';
+  const location = safe(getPostcardText(meta).location).slice(0,64) || t('长沙漫游');
   const id = safe(cleanText(meta.id)).slice(0,8) || 'photo';
-  return `方块长沙-明信片-${location}-${id}.png`;
+  return getLocale()==='en'?`Block-Changsha-postcard-${location}-${id}.png`:`方块长沙-明信片-${location}-${id}.png`;
 }
 
 function drawPhoto(context,image,width,height,box) {
@@ -102,13 +103,13 @@ export async function renderCustomPostcard(photo,{document:doc=globalThis.docume
     }
     const width = image.naturalWidth ?? image.width;
     const height = image.naturalHeight ?? image.height;
-    if (!(width > 0 && height > 0)) throw new Error('照片尺寸无效');
+    if (!(width > 0 && height > 0)) throw new Error(t('照片尺寸无效'));
     await doc.fonts?.ready;
     canvas = doc.createElement('canvas');
     canvas.width = 1600;
     canvas.height = 1060;
     const context = canvas.getContext('2d');
-    if (!context) throw new Error('无法创建明信片画布');
+    if (!context) throw new Error(t('无法创建明信片画布'));
     context.fillStyle = '#f4eee0';
     context.fillRect(0,0,1600,1060);
 
@@ -133,7 +134,7 @@ export async function renderCustomPostcard(photo,{document:doc=globalThis.docume
 
     return await new Promise((resolve,reject)=>canvas.toBlob(blob=>{
       if (blob?.size && blob.type==='image/png') resolve(blob);
-      else reject(new Error('明信片 PNG 编码失败'));
+      else reject(new Error(t('明信片 PNG 编码失败')));
     },'image/png'));
   } finally {
     bitmap?.close();

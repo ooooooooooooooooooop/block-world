@@ -363,3 +363,17 @@ body.photo-mode #guide-player{display:none}
   [data-touch] .map-sidebar select { margin-top:4px; }
   [data-touch] .list-meta { padding:2px 0; }
 }
+
+/* Language controls share the modal's existing vertical scrolling. */
+.language-setting { gap: .6rem; }
+#welcome .language-setting { display: flex; align-items: center; margin-top: .75rem; font-size: 12px; }
+#welcome-language { background: #314b43; color: #e2e9d2; border: 1px solid #819071; padding: 4px; }
+:lang(en) #welcome .welcome-meta { flex-wrap: wrap; gap: 6px 12px; }
+:lang(en) #toolbar button { white-space: normal; overflow-wrap: anywhere; }
+:lang(en) .dialog-actions { flex-wrap: wrap; }
+@media (max-height: 500px) {
+  :lang(en) #welcome { max-height: 94dvh; overflow: auto; }
+}
+@media (max-width: 500px) {
+  :lang(en) #minimap-button > span { max-width: 110px; white-space: normal; }
+}
