@@ -191,7 +191,7 @@ test('five benchmark hotspots preserve DrawCalls and PointLights',async t=>{
     }
     assert.equal(world.getState().loading,false);
   };
-  const countMain=()=>{
+  const countMain=(includeContactShadows=true)=>{
     world.render();
     scene.updateMatrixWorld();
     camera.updateMatrixWorld();
@@ -205,6 +205,7 @@ test('five benchmark hotspots preserve DrawCalls and PointLights',async t=>{
       if(!(object.isMesh||object.isLine||object.isSprite||object.isPoints)||!camera.layers.test(object.layers))return;
       if(object.frustumCulled&&!object.intersectsFrustum(frustum))return;
       if(object.isInstancedMesh&&object.count===0)return;
+      if(!includeContactShadows&&(object.name==='contact-shadow-movers'||object.name==='contact-shadow-trees'))return;
       const geometry=object.geometry;
       const length=geometry.index?.count??geometry.attributes.position.count;
       const groups=Array.isArray(object.material)
@@ -239,10 +240,12 @@ test('five benchmark hotspots preserve DrawCalls and PointLights',async t=>{
     assert.ok(await world.restore(pose),name);
     await settle();
     world.setTime('day');
-    const day=countMain();
+    const day=countMain(false),dayDelta=countMain().calls-day.calls;
     world.setTime('night');
-    const night=countMain();
-    t.diagnostic(JSON.stringify({hotspot:name,day,night}));
+    const night=countMain(false),nightDelta=countMain().calls-night.calls;
+    assert.ok(dayDelta>=1&&dayDelta<=2,name+' day contact-shadow DrawCalls');
+    assert.ok(nightDelta>=1&&nightDelta<=2,name+' night contact-shadow DrawCalls');
+    t.diagnostic(JSON.stringify({hotspot:name,day,night,dayDelta,nightDelta}));
     assert.ok(day.calls<=ceiling,`${name} day calls ${day.calls} > ${ceiling}`);
     assert.deepEqual(day,{calls:dayCalls,pointLights:4,visiblePointLights:0},name+' day');
     assert.deepEqual(night,{calls:nightCalls,pointLights:4,visiblePointLights:nightLights},name+' night');

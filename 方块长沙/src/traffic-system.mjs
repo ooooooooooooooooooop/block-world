@@ -241,6 +241,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
   const body = new THREE.Object3D(), part = new THREE.Object3D(), matrix = new THREE.Matrix4();
   const color = new THREE.Color();
   const coordinates = new Float64Array(PRESETS.high[0] * 3);
+  const contacts = new Float64Array(PRESETS.high[0] * 7);
   let vehicleCount = 0;
   let disposed = false, time = 0, mode = 'day', dirty = true;
   let spatialIndex = null, rejections = {}, counts = {};
@@ -349,6 +350,15 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       coordinates[count * 3] = pose.x;
       coordinates[count * 3 + 1] = pose.y;
       coordinates[count * 3 + 2] = pose.z;
+      const grade = Math.tan(pose.pitch);
+      const offset = count * 7;
+      contacts[offset] = pose.x;
+      contacts[offset + 1] = pose.y;
+      contacts[offset + 2] = pose.z;
+      contacts[offset + 3] = pose.yaw;
+      contacts[offset + 4] = width + 1.45;
+      contacts[offset + 5] = length + 1.85;
+      contacts[offset + 6] = grade;
       count++;
     }
     vehicleCount = count;
@@ -376,6 +386,13 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
   }
   return {
     register, unregister, sync, setTime, setLightingSample, dispose,
+    forEachContact(visit) {
+      for (let i = 0; i < vehicleCount * 7; i += 7) {
+        const yaw = contacts[i + 3], grade = contacts[i + 6];
+        visit(contacts[i], contacts[i + 1], contacts[i + 2], yaw, contacts[i + 4],
+          contacts[i + 5], grade * Math.sin(yaw), grade * Math.cos(yaw));
+      }
+    },
     activityAt(x, y, z) {
       if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return 0;
       let activity = 0;

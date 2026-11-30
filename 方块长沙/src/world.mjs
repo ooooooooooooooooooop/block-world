@@ -78,6 +78,7 @@ import {createPlaceBindings,poiObjectId,surfacePlaceBinding,bindConnectionPlaces
 import {createDestinationReadiness} from './destination-readiness.mjs';
 import {heritageBindingForPoi,memorialFacadesForEntry,fitTaipingNorthGate,createTianxinTerrace,TIANXIN_POI_ID} from './heritage-sites.mjs';
 import {visibleObjectSubjects,isDecorativeVisual} from './scene-subjects.mjs';
+import {contactGrade,createContactShadows} from './contact-shadows.mjs';
 import {PHOTO_LOOKOUTS,registeredPlacesForMap} from './city-experience.mjs';
 import {resolveVisibleSurfaces} from './surface-ownership.mjs';
 
@@ -995,6 +996,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   let bellAt=-Infinity, afterDismount=null, baseFov=camera.fov, bikeFov=0, bikeView=0, suppressJump=false;
   bike.root.visible=false;
   worldRoot.add(playerMade.root,bike.root);
+  const contactShadows=createContactShadows(worldRoot, 40 + 1 + 96);
   let renderOriginX = 0, renderOriginZ = 0;
   let disposed = false, photoMode = false, photoOptions = {}, cameraMode = 'third', timeMode = 'day';
   let weather = 'clear', cameraShelter = 'outdoor', playerUnderBridge = false, lastShelterAt = -Infinity;
@@ -1470,7 +1472,13 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     const proxies=procedural.map(t=>({id:`cover:${entry.key}:${Math.round(t.x*10)}:${Math.round(t.z*10)}`,kind:'canopy-proxy',...scenicForestAppearance(t.x+entry.originX,t.z+entry.originZ,t.y),x:t.x+entry.originX,z:t.z+entry.originZ,y:t.y,scale:t.scale,leafTint:TREE_SHADES[t.shade],source:{state:'procedural-estimate',source:'ESA WorldCover 2021 class; existing deterministic representative, not a mapped individual tree',observedAt:null}})).filter(o=>!landscape.conflictsWithClearance(resolveEnvironmentObject(o)));
     const compoundObjects=compoundEnvironmentObjects(entry,(x,z)=>sampleTerrain(entry,x,z));
     const environment=environmentKit.build(entry,[...proxies,...landscape.objects,...mapped,...furnitureSite.objects,...compoundObjects],{heightAt:(x,z)=>sampleTerrain(entry,x,z),woodPassBatching});
-    entry.trees=environment.objects.filter(o=>o.kind==='tree'||o.kind==='canopy-proxy').map(o=>({x:o.x,z:o.z,scale:o.scale??1,id:o.id}));
+    const treeObjects=environment.objects.filter(o=>o.kind==='tree'||o.kind==='canopy-proxy');
+    entry.treeContacts=[...treeObjects,...(entry.wuyiEnvironment?.objects??[]).filter(o=>o.kind==='tree')].map(o=>{
+      const {x,y,z,yaw,dimensions}=o;
+      const width=clamp(dimensions.crownDiameter*(o.scale??1)*.43,1.25,3.2);
+      return {x,y,z,yaw,width,...contactGrade(x,y,z,(sx,sz)=>sampleTerrain(entry,sx,sz))};
+    });
+    entry.trees=treeObjects.map(o=>({x:o.x,z:o.z,scale:o.scale??1,id:o.id}));
     entry.environmentEvidence={version:1,mapped:environment.objects.filter(o=>mapped.some(r=>r.id===o.id)),authored:environment.objects.filter(o=>[...furnitureSite.objects,...compoundObjects].some(r=>r.id===o.id)),landscape:{...landscape.evidence,objects:environment.objects.filter(o=>landscape.objects.some(r=>r.id===o.id))},procedural:{before:trees.length,count:proxies.length,suppressed:trees.length-proxies.length,profile:'canopy-proxy',basis:'coverage class representative; not individually observed'},conflicts,batches:environment.batches};
     // Capture owned source semantics alongside physics, before render batching
     // replaces individual floor meshes and their per-component metadata.
@@ -1676,6 +1684,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       registerSceneSources(entry);
       if(scenicStaticBatching)batchScenicStaticMeshes(entry.group);
       spawnNpcs(entry);
+      contactShadows.register(key,entry.group,[...entry.treeContacts,...entry.streetscape.treeContacts]);
       if(trafficEnabled)traffic.register(key,entry.trafficRoads);
     }catch(error){
       releaseChunk(entry);
@@ -1757,6 +1766,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
 
   function releaseChunk(entry){
     traffic.unregister(entry.key);
+    contactShadows.unregister(entry.key);
     entries.delete(entry.key);spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;
     entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);worldRoot.remove(entry.group);disposeTree(entry.group);
     entry.furnitureIndex=null;entry.furniture.length=0;entry.streetscape=null;
@@ -2834,6 +2844,12 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
         litRibCount:new Set(loaded.flatMap(r=>r.litRibs)).size}];
     }));
   }
+  const contactSurfaceAt=(x,z,y)=>walkingSurface(findEntry(x,z),x,z,y);
+  function syncContactShadows(){
+    contactShadows.sync({npcs,player,playerRoot:playerMade.root,bikeRoot:bike.root,traffic,
+      surfaceAt:contactSurfaceAt,time:timeMode,weather,sunIntensity:sun.intensity,lightBlend:clockSample?.pmrem,
+      directionalMatrix:renderer.shadowMap.enabled?sun.shadow.matrix:null});
+  }
   function prepareFrame(forceShadow = false) {
     syncChunkVisibility();
     syncWeatherShelter();
@@ -2851,6 +2867,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     // until the quality throttle admits a redraw.
     lastShadowMatrix.copy(sun.shadow.matrix);
     sun.shadow.updateMatrices(sun);
+    syncContactShadows();
     sun.shadow.matrix.copy(lastShadowMatrix);
     syncNpcBatch(sun.shadow.getFrustum());
     syncShadowUpdate(forceShadow);
@@ -3185,6 +3202,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     archLighting?.dispose();
     inflight.dispose();
     for (const entry of entries.values()) releaseChunk(entry);
+    contactShadows.dispose();
     for (const npc of npcs) { worldRoot.remove(npc.root); disposeTree(npc.root); }
     npcs.length = 0;citizens.clear();npcWidthTasks.clear();corridors.clear();
     if (routeLine) { worldRoot.remove(routeLine); disposeTree(routeLine); routeLine = null; }

@@ -691,6 +691,9 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     return {
       group,
       ecology,
+      treeContacts: trunks.map(({ x, y, z, ry, sy }) => ({
+        x: x + ox, y: y - sy / 2, z: z + oz, yaw: ry, width: 1.3, gradeX: 0, gradeZ: 0,
+      })),
       historic:{mesh:historicMesh,gates:historic.evidence,memorials:historic.memorials,colliders:historic.colliders,
         drawCalls:Number(Boolean(historicMesh))},
       occupancy: [markings, planters, trunks, leaves, accents, roofs, signs, medium, highGroundcover, highVerges,historic.items]
