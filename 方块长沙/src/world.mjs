@@ -1578,13 +1578,17 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     entry.environmentEvidence.scenicRejected=scenicFurniture.rejected;
     entry.furnitureIndex=createPlanarIndex(priorFurniture,furnitureBounds);
     entry.buildingIndex=createPlanarIndex(entry.buildings,outlineBounds);
-    const reservesFurniture=(x,z,y,r,height)=>landscape.reservesDecoration({x,z},r)
-      ||landscape.conflictsWithClearance({x,z,y,dimensions:{height,crownDiameter:r*2}})
+    const reservesAirOrObjects=(x,z,y,r,height)=>landscape.conflictsWithClearance({x,z,y,dimensions:{height,crownDiameter:r*2}})
       ||landscape.suppressesProxy(x,z,r)||environmentSource?.suppressesProxy(x,z,r)
-      ||heritageKit.suppressesProxy(entry,x,z,y)||furnitureSite.suppressesProxy(x,z,r);
+      ||furnitureSite.suppressesProxy(x,z,r);
+    const reservesFurniture=(x,z,y,r,height)=>landscape.reservesDecoration({x,z},r)
+      ||heritageKit.suppressesProxy(entry,x,z,y)||reservesAirOrObjects(x,z,y,r,height);
     entry.streetscape=streetscapeKit.buildChunkDetails(entry,{heightAt:(x,z)=>sampleTerrain(entry,x,z),buildingsAt:(x,z,y)=>buildingAt(entry,x,z,y,ACTOR_BODY),
-      ecologyEnabled, greenAreas:data.landuse ?? [],
+      ecologyEnabled, eyeLevelStreetscape:visualDetails.eyeLevelStreetscape!==false, greenAreas:data.landuse ?? [],
       surfaceAt:streetSurface,taipingGate,
+      eyeLevelReserved:(x,z,y,r,height,placement)=>reservesAirOrObjects(x,z,y,r,height)
+        ||(placement==='verge' && reservesFurniture(x,z,y,r,height))
+        ||(placement==='promenade' && heritageKit.suppressesProxy(entry,x,z,y)),
       memorials:memorialFacadesForEntry(entry,data.buildings??[],(x,z)=>sampleTerrain(entry,x,z)),
       waterAt:(e,x,z,y)=>hitsUnbridgedWater(e,x,z,y),
       roadHeight:(road,x,z)=>{
@@ -2710,6 +2714,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       applyClockLighting();
     }
     traffic.update(dt);
+    streetscapeKit.updateSignals(dt);
     riverBoats.update(dt);
     let command = {
       forward: Number(input.forward) || 0, right: Number(input.right) || 0,
@@ -3321,6 +3326,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   }
   notifyState(true);
   return { update, render, resize, pumpStreaming:inflight.pump, retryStreaming, getScenicArrival, getTravelState,
+    getIntersectionSignalTime:streetscapeKit.getSignalTime,
+    getEyeLevelStreetscape:()=>[...entries.values()].map(e=>({chunkKey:e.key,...e.streetscape?.eyeLevel})),
     getMapPose:()=>({x:player.x,z:player.z,yaw:player.yaw}),
     getLocalMapRevision:()=>spatialRevision,
     getNpcMapPositions:()=>npcs.filter(n=>n.root.visible).map(n=>({x:n.root.position.x,z:n.root.position.z})),

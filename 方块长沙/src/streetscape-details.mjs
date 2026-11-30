@@ -5,6 +5,7 @@ import { regionContains } from './surface-openings.mjs';
 import { SCENIC_COMPOUNDS } from './scenic-compounds.mjs';
 import { MEMORIAL_FACADES } from './heritage-sites.mjs';
 import { setCanopyAttributes } from './canopy-foliage.mjs';
+import {addEyeLevelStreetscape, intersectionSignalPhase} from './eye-level-streetscape.mjs';
 
 // Expressive streetscape & architectural visual details (crosswalks, street trees,
 // planters, benches, storefront awnings, glowing Changsha signs, rooftop boxes).
@@ -167,16 +168,17 @@ function pathOverlaps(points, x, z, r) {
   });
 }
 
-function vergeClear(entry, candidate) {
+function vergeClear(entry, candidate, supportingRoad, supportingArea) {
   const { x, z, radius: r } = candidate;
   const box = { minX: x - r, minZ: z - r, maxX: x + r, maxZ: z + r };
   const query = index => index?.query(box.minX, box.minZ, box.maxX, box.maxZ);
   if (entry.groundOpenings?.overlaps(box) || query(entry.furnitureIndex)?.length ||
       (query(entry.buildingIndex) ?? entry.buildings ?? []).some(b => regionOverlaps(b, x, z, r)) ||
-      [...entry.water ?? [], ...entry.publicAreas ?? [], ...entry.elevatedPublicAreas ?? []].some(a => regionOverlaps(a, x, z, r))) return false;
+      [...entry.water ?? [], ...entry.publicAreas ?? [], ...entry.elevatedPublicAreas ?? []].some(a => a!==supportingArea && regionOverlaps(a, x, z, r))) return false;
   if ((entry.walkConnections ?? []).some(c =>
     pathOverlaps(c.points, x, z, r + Math.max(.9, (c.width ?? 0) / 2)))) return false;
   return !(query(entry.roadIndex) ?? entry.roads ?? []).some(road => {
+    if (road === supportingRoad) return false;
     const footprint = road.crossSection?.bands.filter(b => !VERGE_KINDS.has(b.role)) ?? [];
     return footprint.some(b => {
       if (!road.frames) return pathOverlaps(road.points, x, z, r + Math.max(Math.abs(b.min), Math.abs(b.max)));
@@ -274,6 +276,29 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
   const matLeaf = createMaterial(0xffffff, { map: surfaces.texture('leaf') });
   const matGroundcover = createMaterial(0xffffff, { map: matLeaf.map });
   const matAccent = createMaterial(0xffffff);
+  const signalColours = {red:1,amber:2,green:3};
+  const signalAspect = {value:new THREE.Vector2(3,4)};
+  const accentGlow = {value:0};
+  matAccent.onBeforeCompile = shader => {
+    shader.uniforms.signalAspect = signalAspect;
+    shader.uniforms.accentGlow = accentGlow;
+    const varyings = 'varying vec2 vStreetLight;\n';
+    shader.vertexShader = 'attribute vec2 streetLight;\n'+varyings+shader.vertexShader
+      .replace('#include <begin_vertex>','#include <begin_vertex>\nvStreetLight = streetLight;');
+    shader.fragmentShader = 'uniform vec2 signalAspect; uniform float accentGlow;\n'+varyings+shader.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+float activeSignal = vStreetLight.y > 0.5 && (abs(vStreetLight.y - signalAspect.x) < 0.1 ||
+    abs(vStreetLight.y - signalAspect.y) < 0.1) ? 1.0 : 0.0;
+diffuseColor.rgb *= vStreetLight.y > 0.5 && activeSignal < 0.5 ? 0.12 : 1.0;
+totalEmissiveRadiance += diffuseColor.rgb * (accentGlow * vStreetLight.x + activeSignal * 1.15);`);
+  };
+  matAccent.customProgramCacheKey = () => 'street-accent-signal-and-lantern-glow';
+  let signalSeconds = 0;
+  function updateSignals(dt) {
+    signalSeconds += dt;
+    signalAspect.value.set(signalColours[intersectionSignalPhase(signalSeconds,'x')],
+      3+signalColours[intersectionSignalPhase(signalSeconds,'z')]);
+  }
   const matRoof = createMaterial(0xffffff, { map: surfaces.texture('stone') });
   const matSign = new THREE.MeshLambertMaterial({
     color: 0xffffff,
@@ -311,6 +336,7 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     if (!['day', 'sunset', 'night'].includes(mode)) return;
     timeMode = mode;
     matHistoric.emissiveIntensity = lanternLevel[mode];
+    accentGlow.value = lanternLevel[mode];
     if (mode === 'night') {
       matSign.emissive.setHex(0xffe0a8);
       matSign.emissiveIntensity = 0.95;
@@ -332,9 +358,10 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     matSign.emissive.setHex(signColors[a]).lerp(signBlend.setHex(signColors[b]),weight);
     matSign.emissiveIntensity = blendPreset(signLevel,sample);
     matHistoric.emissiveIntensity = blendPreset(lanternLevel,sample);
+    accentGlow.value = matHistoric.emissiveIntensity;
   }
 
-  function buildChunkDetails(entry, { heightAt, buildingsAt, waterAt, roadHeight, reserved, ecologyAllowed, ecologyEnabled = true, greenAreas = entry.landuse ?? [], surfaceAt, memorials, taipingGate } = {}) {
+  function buildChunkDetails(entry, { heightAt, buildingsAt, waterAt, roadHeight, reserved, ecologyAllowed, ecologyEnabled = true, eyeLevelStreetscape = true, eyeLevelReserved = reserved, greenAreas = entry.landuse ?? [], surfaceAt, memorials, taipingGate } = {}) {
     const group = new THREE.Group();
     group.name = `streetscape-${entry.key}`;
     group.userData = { decorativeVisual: true, estimated: true, role: 'expressive-streetscape-visual' };
@@ -655,6 +682,7 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     }
 
     const historic = historicDetails(entry,{heightAt,surfaceAt,memorials,taipingGate});
+    const priorGroundProps = [...trunks,...planters,...historic.colliders.map(p=>({x:p.x-ox,z:p.z-oz,sx:p.radius*2,sz:p.radius*2}))];
     const historicMesh = buildInstancedBoxes(historic.items,matHistoric,'historic-street-details');
     if (historicMesh) {
       historicMesh.geometry.setAttribute('lanternGlow',new THREE.InstancedBufferAttribute(
@@ -665,12 +693,21 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
         Float32Array.from(historic.items,item=>item.label),1));
       Object.assign(historicMesh.userData,{curated:true,gates:historic.evidence,memorials:historic.memorials});
     }
+    const eyeLevel = eyeLevelStreetscape ? addEyeLevelStreetscape(entry,{
+      accents,heightAt,surfaceAt,reserved:eyeLevelReserved,openings:entry.groundOpenings,
+      clear:(x,z,r,road,area)=>vergeClear(entry,{x,z,radius:r},road,area) &&
+        !priorGroundProps.some(p=>
+          Math.hypot(p.x+ox-x,p.z+oz-z)<r+Math.hypot(p.sx,p.sz)/2+.16),
+    }) : {props:[],signals:[]};
+    const accentMesh = buildInstancedBoxes(accents, matAccent, 'streetscape-accent');
+    if (accentMesh) accentMesh.geometry.setAttribute('streetLight',new THREE.InstancedBufferAttribute(
+      Float32Array.from(accents.flatMap(item=>[item.glow??0,item.signal??0])),2));
     const meshes = [
       buildInstancedBoxes(markings, matMarking, 'streetscape-crosswalk'),
       buildInstancedBoxes(planters, matPlanter, 'streetscape-planter'),
       buildInstancedBoxes(trunks, matTrunk, 'streetscape-trunk'),
       buildInstancedBoxes(leaves, matLeaf, 'streetscape-canopy'),
-      buildInstancedBoxes(accents, matAccent, 'streetscape-accent'),
+      accentMesh,
       buildInstancedBoxes(roofs, matRoof, 'streetscape-roof'),
       buildInstancedBoxes(signs, matSign, 'streetscape-sign'),
       historicMesh,
@@ -697,6 +734,7 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     return {
       group,
       ecology,
+      eyeLevel,
       treeContacts: trunks.map(({ x, y, z, ry, sy }) => ({
         x: x + ox, y: y - sy / 2, z: z + oz, yaw: ry, width: 1.3, gradeX: 0, gradeZ: 0,
       })),
@@ -757,6 +795,8 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
 
   return {
     buildChunkDetails,
+    updateSignals,
+    getSignalTime:()=>signalSeconds,
     syncEcology,
     setTime,
     setLightingSample,
