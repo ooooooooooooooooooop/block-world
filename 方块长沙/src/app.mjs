@@ -1138,6 +1138,7 @@ function bind(){
   const breakWalk=()=>{trail.breakSegment();lastWalkPosition=null;};
   listen(window,'blur',()=>{breakWalk();release();saveProgress();syncAudioActivity();});
   listen(window,'focus',syncAudioActivity);
+  listen(window,'online',()=>{world.retryStreaming();audio.retryMusic();});
   const unlockAmbience=()=>{if(!appSuspended&&audioInForeground()&&audio.needsUnlock())void audio.unlock().then(syncAudioSettings);};
   listen(window,'pointerup',unlockAmbience);
   listen(window,'keydown',unlockAmbience);
@@ -1269,6 +1270,7 @@ function syncBikeControls(mobility){
   $('bell-button').disabled=mobility.mode!=='ride';
   const hint=$('bike-status'), message=riding?
     (mobility.stopReason==='chunk-loading'?'前方地面正在加载':
+      mobility.stopReason==='chunk-unavailable'?'前方地图暂不可用，已安全停车':
       mobility.stopReason==='missing-chunk'?'前方地图未开放':
       mobility.stopReason==='dismount'?'正在停车':
       mobility.stopReason==='no-dismount'?'这里没有安全落脚点':
@@ -1285,12 +1287,13 @@ function tick(){
     runActorFrame(input.consumeFrame(start,now),(step,controls)=>world.update(step,controls,advanceClock,now));
   }else input.consumeFrame(now,now);
   world.pumpStreaming();
-  // The open map already owns navigation input. Keep its DOM/canvas live
-  // while the unchanged 3D background waits for the new route.
+  // The map and passport own navigation input during route planning.
+  // Keep their panels live while the 3D background waits for the new route.
   // Menus need a quiet background, while movement and live photography keep
   // their normal render cadence and resolution. Simulation remains unchanged.
   const menuBackground=!session.started||Boolean(session.panel);
-  if(!document.hidden&&(!menuBackground||now-lastRender>=1000/30)&&(!planningPoi||!visible('map-panel'))){world.render();lastRender=now;}
+  const routePanel=planningPoi&&(visible('map-panel')||visible('journey-panel'));
+  if(!document.hidden&&!routePanel&&(!menuBackground||now-lastRender>=1000/30)){world.render();lastRender=now;}
   if(now-lastAudio>100){lastAudio=now;audio.update(world.getAmbience());}
   if(now-lastHud>500){
     syncAudioSettings();
@@ -1324,7 +1327,7 @@ function tick(){
     }
     for(const id of visitSince.keys())if(!eligibleIds.has(id))visitSince.delete(id);
     if(auto&&!state.autoWalk){auto=false;$('auto-walk').textContent='沿路线前行';}
-    if(state.blocked&&auto&&!['chunk-loading','actor-collision'].includes(state.blocked.code)){auto=false;world.setAutoWalk(false);$('auto-walk').textContent='继续前行';toast(state.blocked.message);}
+    if(state.blocked&&auto&&!['chunk-loading','chunk-unavailable','actor-collision'].includes(state.blocked.code)){auto=false;world.setAutoWalk(false);$('auto-walk').textContent='继续前行';toast(state.blocked.message);}
     hud.setArrivalBanner(arrivalBanner.update({now,district:foreground?districtAt(state,districtBoundaries):null,newDiscoveries,visible:foreground}));
     updateInteractionHint();hud.update(state);showRoadApproach(state);updatePassport();
     if(visible('map-panel'))drawMap();

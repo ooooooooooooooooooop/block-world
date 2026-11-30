@@ -1,6 +1,7 @@
 export const MUSIC_TRACKS=Object.freeze(['interior','waterfront','park-green','street-night','street-day']);
 const CROSSFADE=1.6;
 const STABLE_FOR=.65;
+const RETRY_AFTER=2;
 
 export function musicTrack(scene,beds){
  if(scene.enclosure==='interior')return 'interior';
@@ -12,7 +13,7 @@ export function musicTrack(scene,beds){
 
 async function loadTrack(context,track,signal){
  const url=new URL(`../assets/audio/bgm/${track}.ogg`,import.meta.url);
- const response=await fetch(url,{signal});
+ const response=await fetch(url,{signal:AbortSignal.any([signal,AbortSignal.timeout(10000)])});
  if(!response.ok)throw new Error(`BGM request failed: ${response.status}`);
  const bytes=await response.arrayBuffer();
  if(!signal.aborted)return context.decodeAudioData(bytes);
@@ -20,6 +21,7 @@ async function loadTrack(context,track,signal){
 
 export function createCityMusic(context,{load=loadTrack}={}){
  let output=null,current=null,pending=null,candidate=null,since=0,failed=null;
+ let retryAt=0;
  let target=0,ducked=false;
  const voices=new Set();
 
@@ -58,9 +60,10 @@ export function createCityMusic(context,{load=loadTrack}={}){
     outgoing.source.stop(now+CROSSFADE);
    }
    current=next;
+   failed=null;
   }catch{
    if(next)release(next,true);
-   if(pending===request)failed=track;
+   if(pending===request){failed=track;retryAt=context.currentTime+RETRY_AFTER;}
   }finally{
    if(pending===request)pending=null;
   }
@@ -84,10 +87,12 @@ export function createCityMusic(context,{load=loadTrack}={}){
     candidate=track;since=now;failed=null;
     abort();
    }
-   if(track===current?.track||pending||track===failed||voices.size>1)return;
+   if(track===current?.track||pending||voices.size>1||globalThis.navigator?.onLine===false)return;
+   if(track===failed&&now<retryAt)return;
    if(current&&now-since<STABLE_FOR)return;
    void play(track);
   },
+  retry(){retryAt=0;},
   stop(){
    abort();
    for(const voice of voices)release(voice,true);

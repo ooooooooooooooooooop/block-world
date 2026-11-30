@@ -578,6 +578,7 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
   async setVolume(volume){if(disposed)return;pref=audioPreferences({...pref,volume});await reconcile();},
   async setMusicVolume(musicVolume){if(disposed)return;pref=audioPreferences({...pref,musicVolume});await reconcile();},
   update(value){if(disposed)return;scene=value;syncMusic();if(!pending&&wantsAmbience()&&context?.state==='running')graph?.update(value?.mix,value);},
+  retryMusic(){if(disposed)return;music?.retry();syncMusic();},
   ringBikeBell:()=>Boolean(wantsAmbience()&&context?.state==='running'&&graph?.ringBikeBell()),
   preferences:()=>({...pref}),
   needsUnlock:()=>Boolean(wantsContext()&&context&&['suspended','interrupted'].includes(context.state)),

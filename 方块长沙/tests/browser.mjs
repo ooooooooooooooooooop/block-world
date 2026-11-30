@@ -43,6 +43,114 @@ function observe(page){
  page.on('console',m=>{if(m.type()==='error')errors.push({kind:'console',text:m.text()});});
  page.on('response',r=>{if(r.status()>=400)errors.push({kind:'http',status:r.status(),url:r.url()});});
 }
+async function checkOfflineTravel(browser,baseUrl,boot){
+ const page=await browser.newPage({viewport:{width:640,height:480},deviceScaleFactor:1});
+ const context=page.context(),failures=[];
+ const ahead=new URL('/data/chunks/0_1.json',baseUrl).href;
+ let blocked=true,requests=0;
+ const tile=iz=>({key:`0_${iz}`,ix:0,iz,terrain:{size:1024,resolution:17,heights:Array(289).fill(12)}});
+ const close=id=>page.locator(`[data-close="${id}"]`).click();
+ const passport=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)).journey.explorationV1,storageKey);
+ const move=(input,count)=>page.evaluate(({input,count})=>{
+  const {world}=window.__game;
+  for(let i=0;i<count;i++)world.update(.05,input,false);
+  const state=world.getState();
+  return {z:state.z,loading:state.loading,blocked:state.blocked,autoWalk:state.autoWalk,
+   routeIndex:state.routeIndex,supported:Boolean(world.getStandingSupport(state))};
+ },{input,count});
+ page.on('pageerror',error=>failures.push(error.message));
+ page.on('console',message=>{
+  if(message.type()!=='error')return;
+  if(message.text().startsWith('Failed to load resource:')&&message.location().url===ahead)return;
+  failures.push(message.text());
+ });
+ try{
+  await page.addInitScript(()=>localStorage.setItem('block-changsha-quality','low'));
+  await page.route(new URL('/data/chunks/0_0.json',baseUrl).href,route=>route.fulfill({json:tile(0)}));
+  await page.route(ahead,route=>{
+   requests++;
+   return blocked?route.abort('failed'):route.fulfill({json:tile(1)});
+  });
+  await page.goto(baseUrl,{waitUntil:'domcontentloaded'});
+  await boot(page);
+  await page.locator('#start-button').click();
+  await page.keyboard.press('b');
+  await page.locator('#passport-itineraries [data-passport="start"]').first().click();
+  await close('journey-panel');
+  const before=await passport();
+  assert.ok(before.active);
+  assert.equal(await page.evaluate(()=>{
+   const {world}=window.__game;
+   window.__game.setManualSimulation(true);
+   return world.restore({x:512,z:1018,yaw:Math.PI});
+  }),true);
+  await page.waitForFunction(()=>!window.__game.world.getState().loading);
+  assert.ok(requests>0);
+  await context.setOffline(true);
+  await page.waitForFunction(()=>!navigator.onLine);
+  const stop=await move({forward:1},120);
+  assert.equal(stop.blocked?.code,'chunk-unavailable');
+  assert.ok(stop.supported&&!stop.loading&&stop.z>1018&&stop.z<1024,JSON.stringify(stop));
+  assert.equal((await move({forward:1},60)).z,stop.z);
+  const retreated=await move({forward:-1},24);
+  assert.ok(retreated.supported&&retreated.z<stop.z);
+  await page.evaluate(()=>{
+   const {world}=window.__game;
+   world.stopMovement();
+   const {x,y,z}=world.getState();
+   world.setRoute({reachable:true,points:[{x,y,z},{x,y,z:1030}]});
+   world.setAutoWalk(true);
+  });
+  const waiting=await move({},120);
+  assert.ok(waiting.autoWalk&&waiting.supported&&waiting.z<1024&&waiting.blocked?.code==='chunk-unavailable');
+  await page.keyboard.press('c');
+  await page.locator('#shutter').click();
+  await page.locator('#save-photo').click();
+  await page.waitForFunction(()=>document.querySelector('#save-photo').textContent==='已存入相册');
+  await close('photo-preview');
+  await page.locator('#exit-photo').click();
+  await page.keyboard.press('p');
+  await page.locator('.album-open').click();
+  await page.waitForFunction(()=>document.querySelector('#album-full-image').naturalWidth===1920);
+  await close('album-viewer');
+  await close('album-panel');
+  await page.keyboard.press('b');
+  assert.ok(await page.locator('#passport-itineraries [data-passport="go"]').isVisible());
+  const offlineProgress=await passport();
+  assert.deepEqual(offlineProgress.active,before.active);
+  assert.deepEqual(offlineProgress.completed,before.completed);
+  await close('journey-panel');
+  const album=await page.evaluate(readAlbum,{includeBytes:true});
+  assert.equal(album.photos.length,1);
+  assert.equal(Buffer.from(album.photos[0].bytes.slice(0,8)).toString('hex'),'89504e470d0a1a0a');
+  const beforeReconnect=requests;
+  blocked=false;
+  await context.setOffline(false);
+  await page.waitForFunction(()=>navigator.onLine&&Number.isFinite(window.__game.world.getWalkingSurfaceAt({x:512,z:1028})));
+  assert.ok(requests>beforeReconnect);
+  assert.equal((await move({},0)).routeIndex,waiting.routeIndex);
+  const resumed=await move({},160);
+  assert.ok(resumed.supported&&resumed.z>1024&&!resumed.blocked,JSON.stringify(resumed));
+  await page.waitForFunction(()=>!window.__game.world.getState().loading);
+  assert.equal(await page.evaluate(()=>window.__game.route??null),null);
+  await page.locator('#settings-button').click();
+  await page.locator('#save-progress').click();
+  const restoredProgress=await passport();
+  assert.deepEqual(restoredProgress.active,offlineProgress.active);
+  assert.deepEqual(restoredProgress.completed,offlineProgress.completed);
+  for(const [district,at] of Object.entries(offlineProgress.crossings))assert.equal(restoredProgress.crossings[district],at);
+  await page.reload({waitUntil:'domcontentloaded'});
+  await boot(page);
+  await page.locator('#continue-button').click();
+  await page.locator('#welcome').waitFor({state:'hidden'});
+  assert.deepEqual(await page.evaluate(readAlbum,{includeBytes:true}),album);
+  assert.deepEqual(await passport(),restoredProgress);
+  assert.deepEqual(failures,[]);
+  console.log('QA offline streaming, photo and passport passed');
+  evidence.checks.push({name:'offline-streaming-photo-passport-recovery',passed:true,photoBytes:album.photos[0].bytes.length,
+   staleBackfills:0,duplicateCheckIns:0,pageErrors:0});
+ }finally{await context.close();}
+}
 async function checkPhotoStamps(browser,baseUrl,boot){
  const page=await browser.newPage({viewport:{width:640,height:480},deviceScaleFactor:1});
  observe(page);
@@ -204,7 +312,7 @@ const watchdog=setTimeout(()=>{
  console.error('Browser QA deadline exceeded');
  preview.kill();
  void browser?.close();
-},720000);
+},Number(process.env.BROWSER_QA_TIMEOUT_MS)||720000);
 const interrupt=()=>{preview.kill();void browser?.close();process.exitCode=130;};
 process.once('SIGINT',interrupt);
 try{
@@ -251,6 +359,7 @@ try{
   await target.waitForFunction(()=>window.__game,{timeout:120000});
   await target.locator('#welcome').waitFor({timeout:120000});
  };
+ await checkOfflineTravel(browser,baseUrl,boot);
  await page.goto(baseUrl,{waitUntil:'domcontentloaded'});
  console.log('QA loading');
  await boot(page);
@@ -392,7 +501,9 @@ try{
    assert.equal((await readSave()).journey.explorationV1.active.paused,true);
    assert.equal((await readSave()).routeItineraryStopKey,null);
    await go.click();
-   await page.waitForFunction(()=>window.__game.route?.itineraryStopKey?.startsWith('yanghu-wetland:'),null,{timeout:90000});
+   await page.waitForFunction(()=>!document.querySelector('#auto-walk').disabled,null,{timeout:90000});
+   assert.ok(await page.evaluate(()=>window.__game.route?.itineraryStopKey?.startsWith('yanghu-wetland:')),
+    await page.locator('#toast').textContent());
    await page.keyboard.press('b');
    await page.locator('#passport-itineraries [data-passport="end"]').click();
    evidence.checks.push({name:'destination-chunk-timeout-retry',passed:true});

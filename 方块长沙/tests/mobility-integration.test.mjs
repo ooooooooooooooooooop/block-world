@@ -94,6 +94,87 @@ function testRenderer(){
     getActiveCubeFace:()=>0,getActiveMipmapLevel:()=>0,getClearColor:color=>color.setHex(0),
     render(){},setRenderTarget(){},clearDepth(){},setPixelRatio(){},setSize(){},dispose(){}};
 }
+test('failed streaming stops all travel at loaded support and retries after backoff or reconnect',async t=>{
+  const gradient={addColorStop(){}};
+  const drawing=new Proxy({}, {get:(object,key)=>object[key]??(()=>gradient)});
+  globalThis.document={createElement:()=>({getContext:()=>drawing})};
+  t.after(()=>{delete globalThis.document;});
+  const connection={onLine:true};
+  t.mock.getter(globalThis,'navigator',()=>connection);
+  const realNow=performance.now.bind(performance);
+  let elapsed=0,requests=0,available=false;
+  t.mock.method(performance,'now',()=>realNow()+elapsed);
+  const terrain={size:128,resolution:17,heights:Array(289).fill(10)};
+  const tile=(iz,points)=>({key:`0_${iz}`,ix:0,iz,terrain,roads:[
+    {id:iz+1,kind:'residential',width:12,walkable:true,points},
+  ]});
+  t.mock.method(globalThis,'fetch',async ()=>{
+    if(++requests===1)throw new DOMException('Connection aborted','AbortError');
+    return available?{ok:true,json:async()=>tile(1,[[44,10,127],[44,10,246]])}:{ok:false,status:503};
+  });
+  const notices=[];
+  const canvas={style:{},ownerDocument:{defaultView:{innerWidth:800,innerHeight:600}},width:800,height:600};
+  const sourceModelFactory=options=>createSourceModelKit({...options,loadModels:async()=>({catalog:{models:[],sites:[]},dispose(){}})});
+  const manifest={schemaVersion:1,chunkSize:128,start:{x:44,z:120},chunks:{
+    '0_0':tile(0,[[44,10,12],[44,10,129]]),'0_1':'/ahead.json',
+  }};
+  const world=await createWorld({canvas,manifest,rendererFactory:testRenderer,sourceModelFactory,onNotice:notice=>notices.push(notice)});
+  t.after(world.dispose);
+  const settle=()=>new Promise(resolve=>setImmediate(resolve));
+  const move=(input,count=160)=>{for(let i=0;i<count;i++)world.update(.05,input,false);return world.getState();};
+  const start={...world.getState(),yaw:Math.PI},forward={forward:1};
+  assert.equal(await world.restore(start),true);
+  await settle();
+  const walk=move(forward);
+  assert.equal(requests,1);
+  assert.equal(walk.blocked.code,'chunk-unavailable');
+  assert.equal(walk.loading,false);
+  assert.ok(walk.z>start.z&&walk.z<128&&world.getStandingSupport(walk));
+  assert.equal(move(forward).z,walk.z);
+  assert.equal(notices.length,1);
+  elapsed+=2001;
+  world.update(0,{});
+  await settle();
+  assert.equal(requests,2);
+  assert.equal(world.getState().loading,false);
+  connection.onLine=false;
+  elapsed+=2001;
+  assert.ok(move({forward:-1},12).z<walk.z);
+  assert.equal(requests,2);
+  assert.equal(await world.restore(start),true);
+  assert.equal(world.requestBikeToggle().accepted,true);
+  const bike=move({...forward,run:true});
+  assert.equal(bike.mobility.stopReason,'chunk-unavailable');
+  assert.equal(bike.mobility.speed,0);
+  assert.ok(bike.z>start.z&&bike.z<128&&Number.isFinite(world.getWalkingSurfaceAt(bike)));
+  assert.equal(move(forward).z,bike.z);
+  assert.equal(await world.restore(start),true);
+  world.setRoute({reachable:true,points:[start,{x:44,y:start.y,z:134}]});
+  world.setAutoWalk(true);
+  const auto=move({});
+  assert.equal(auto.blocked.code,'chunk-unavailable');
+  assert.equal(auto.autoWalk,true);
+  assert.ok(auto.z>start.z&&auto.z<128&&world.getStandingSupport(auto));
+  world.setPhotoMode(true);
+  assert.equal(world.getState().photoMode,true);
+  assert.equal(move({}).routeIndex,auto.routeIndex);
+  assert.equal(world.getState().z,auto.z);
+  world.setPhotoMode(false);
+  connection.onLine=true;
+  // Fail again while online so the explicit reconnect bypasses live backoff.
+  world.update(0,{});
+  await settle();
+  assert.equal(requests,3);
+  available=true;
+  world.retryStreaming();
+  await settle();
+  assert.equal(requests,4);
+  assert.equal(world.pumpStreaming(),1);
+  const resumed=move({});
+  assert.ok(resumed.z>128);
+  assert.equal(resumed.blocked,null);
+  assert.equal(resumed.loading,false);
+});
 test('world mounts, brakes before a forbidden surface, dismounts and restores old and ride saves',async t=>{
   const originalDocument=globalThis.document;
   const gradient={addColorStop(){}};

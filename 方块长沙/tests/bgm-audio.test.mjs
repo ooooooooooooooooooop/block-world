@@ -82,4 +82,20 @@ test('BGM debounce, gain ramps, stale loads and cleanup use the audio clock',asy
  requests[3].reject(new Error('aborted'));await Promise.resolve();
  assert.equal(music.evidence().voices,0);
  assert.ok(nodes.every(n=>!n.connected));
+
+ update('interior',6);
+ requests[4].reject(new TypeError('Failed to fetch'));await Promise.resolve();
+ assert.equal(music.evidence().failed,'interior');
+ update('interior',7.9);
+ assert.equal(requests.length,5);
+ update('interior',8);
+ requests[5].reject(new Error('HTTP 503'));await Promise.resolve();
+ assert.equal(music.evidence().loading,null);
+ music.retry();
+ update('interior',8.1);
+ assert.equal(requests.length,7);
+ requests[6].resolve({});await Promise.resolve();
+ assert.equal(music.evidence().failed,null);
+ assert.equal(music.evidence().track,'interior');
+ music.stop();
 });

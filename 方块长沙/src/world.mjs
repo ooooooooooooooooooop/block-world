@@ -591,8 +591,8 @@ export function createChunkBuildQueue({sources,build,keep,priority,onError,onCha
   }
   function fail(task,error){
     if(!current(task))return;
-    finish(task,null);
     onError?.(task.key,error);
+    finish(task,null);
   }
   function commit(task){
     task.state='building';
@@ -792,16 +792,12 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       return dx*dx+dz*dz;
     },
     onChange:()=>{if(!disposed)notifyState(true);},
-    onError:(key,error)=>{
-      if(error?.name==='AbortError')return;
-      if(!failed.has(key)){
-        console.error(`地图分块 ${key} 加载失败`,error);
-        emitNotice(`地图分块 ${key} 加载失败，已在安全位置停止。`,{key,error:String(error?.message??error)});
-      }
+    onError:key=>{
       failed.set(key,performance.now()+2000);
+      rideLookahead=null;
     },
     async fetchChunk(source,signal){
-      const response=await fetch(source,{signal,cache:'default'});
+      const response=await fetch(source,{signal:AbortSignal.any([signal,AbortSignal.timeout(10000)]),cache:'default'});
       if(!response.ok)throw new Error(`HTTP ${response.status} loading ${source}`);
       return response.json();
     }
@@ -1495,8 +1491,23 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   function loadChunkKey(key,explicit=false) {
     const entry=entries.get(key);
     if(entry){entry.lastUsed=performance.now();return Promise.resolve(entry);}
+    if(typeof chunkSources[key]==='string'&&globalThis.navigator?.onLine===false)return Promise.resolve(null);
     if(!explicit&&(failed.get(key)??0)>performance.now())return Promise.resolve(null);
     return inflight.request(key,explicit);
+  }
+
+  function chunkBoundary(key){
+    if(!chunkSources[key])return {code:'missing-chunk',key,message:`前方分块 ${key} 暂无地理数据。`};
+    if(globalThis.navigator?.onLine===false||failed.has(key))return {code:'chunk-unavailable',key,message:'前方地图暂不可用。连接恢复后可继续前行。'};
+    return {code:'chunk-loading',key,message:'前方地面正在加载。'};
+  }
+
+  function retryStreaming(){
+    for(const key of failed.keys())failed.set(key,0);
+    rideLookahead=null;
+    lastNeighborhood='';
+    requestNeighborhood();
+    updateBikeAhead();
   }
 
   function commitChunk(key,data){
@@ -1643,16 +1654,14 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if (!Number.isFinite(player.x)) return;
     const [cx, cz] = toIndex(player.x, player.z);
     const signature = `${cx}_${cz}_${Math.sign(fx)}_${Math.sign(fz)}`;
-    if (signature === lastNeighborhood) {
+    if(signature===lastNeighborhood){
       for(const key of neighborhood)if(failed.has(key)&&!inflight.has(key))void loadChunkKey(key);
       return;
     }
-    lastNeighborhood = signature;
+    lastNeighborhood=signature;
     neighborhood.clear();
-    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
-      const ix = cx + dx;
-      const iz = cz + dz;
-      const key = `${ix}_${iz}`;
+    for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++){
+      const key=`${cx+dx}_${cz+dz}`;
       if(chunkSources[key])neighborhood.add(key);
     }
     for(const key of neighborhood)if(!entries.has(key)&&!inflight.has(key))void loadChunkKey(key);
@@ -1721,7 +1730,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       for(const side of sides){
         const x=wheel.x+rx*side,z=wheel.z+rz*side,entry=findEntry(x,z);
         if(!withinBounds(x,z,bounds))return {reason:'missing-chunk'};
-        if(!entry)return {reason:chunkSources[keyAt(x,z)]?'chunk-loading':'missing-chunk'};
+        if(!entry)return {reason:chunkBoundary(keyAt(x,z)).code};
         const patch=ridePatch(x,z,point.y);
         if(!patch?.bands?.length||patch.bands.some(b=>!b.allowed||moving&&goesAgainstBand(b,x,z,fx,fz)))return {reason:'ride-restricted'};
         if(Math.abs(patch.gx*fx+patch.gz*fz)>.12+1e-6||Math.abs(patch.gx*rx+patch.gz*rz)>.08+1e-6)return {reason:'ride-slope'};
@@ -1759,7 +1768,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     return site;
   }
   function bikeNotice(reason){
-    const message=reason==='chunk-loading'?'前方地面正在加载':reason==='missing-chunk'?'前方地图未开放':
+    const message=reason==='chunk-loading'?'前方地面正在加载':reason==='chunk-unavailable'?'前方地图暂不可用，已安全停车':reason==='missing-chunk'?'前方地图未开放':
       reason==='no-dismount'?'这里没有安全落脚点':reason==='actor-collision'||reason==='bike-obstacle'?
       '前方有障碍，请减速绕行':'前方请下车步行';
     if(reason&&reason!==mobility.stopReason)emitNotice(message,{code:reason});
@@ -1859,7 +1868,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     const cached=rideLookahead,advance=cached&&(from.x-cached.x)*fx+(from.z-cached.z)*fz;
     if(cached&&cached.revision===spatialRevision&&Math.abs(cached.heading-heading)<.015&&
        advance>=0&&advance<1&&Math.abs((from.x-cached.x)*fz-(from.z-cached.z)*fx)<.04&&
-       cached.horizon>=horizon+advance)return {...cached,distance:cached.distance-advance,
+       cached.offline===(globalThis.navigator?.onLine===false)&&cached.horizon>=horizon+advance)return {...cached,distance:cached.distance-advance,
          sharedDistance:cached.sharedDistance-advance};
     let y=from.y,distance=Infinity,sharedDistance=Infinity,reason=null;
     const checkedHorizon=horizon+1;
@@ -1869,7 +1878,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       if(site.sprint<=BIKE_SPEED.sharedSprint)sharedDistance=Math.min(sharedDistance,Math.max(0,offset-.75));
       y=site.y;
     }
-    rideLookahead={...from,heading,horizon:checkedHorizon,distance,sharedDistance,reason,revision:spatialRevision};
+    rideLookahead={...from,heading,horizon:checkedHorizon,distance,sharedDistance,reason,revision:spatialRevision,offline:globalThis.navigator?.onLine===false};
     return rideLookahead;
   }
   function updateBike(dt,command){
@@ -1907,7 +1916,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     const entry = findEntry(x, z);
     if (!entry) {
       const [ix, iz] = toIndex(x, z); if(loadMissing)void loadChunkKey(`${ix}_${iz}`);
-      return { code: chunkSources[`${ix}_${iz}`] ? 'chunk-loading' : 'missing-chunk', key: `${ix}_${iz}`, message: chunkSources[`${ix}_${iz}`] ? '前方地面正在加载。' : `前方分块 ${ix}_${iz} 暂无地理数据。` };
+      return chunkBoundary(`${ix}_${iz}`);
     }
     const groundY = resolvedY===undefined?(query?query.surfaceAt(x,z,referenceHeight):walkingSurface(entry,x,z,referenceHeight)):resolvedY;
     if (groundY == null) return { code: 'missing-terrain', key: entry.key, message: '前方地形采样不可用，已停止移动。' };
@@ -1951,7 +1960,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     const key=options.loadMissing&&[...supportChunkKeys(to.x,to.z)].find(key=>chunkSources[key]&&!entries.has(key));
     if(key){
       void loadChunkKey(key);
-      return {y:step.y,blocked:true,reason:'chunk-loading',issue:{code:'chunk-loading',key,message:'前方地面正在加载。'}};
+      const issue=chunkBoundary(key);
+      return {y:step.y,blocked:true,reason:issue.code,issue};
     }
     return {y:step.y,blocked:true,reason:'incomplete-body-support'};
   }
@@ -2162,7 +2172,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   }
 
   function autoDirection(dt) {
-    if (!autoWalk || !routePoints.length) return null;
+    if (photoMode || !autoWalk || !routePoints.length) return null;
     const from={x:player.x,y:player.groundY,z:player.z,vx:moveVelocity.x,vz:moveVelocity.z},actors=refreshActorBodies().slice(1);
     autoRetry=Math.max(0,autoRetry-dt);
     if(autoBypass&&(autoBypass.revision!==spatialRevision||autoBypass.index!==routeIndex))autoBypass=null;
@@ -2492,6 +2502,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     let nx=player.x+moveVelocity.x*moveDt,nz=player.z+moveVelocity.z*moveDt;
     let moving=Math.hypot(moveVelocity.x,moveVelocity.z)>.01;
     if (moving) {
+      const previousBlock=blocked;
       blocked = null;
       // Check the travelled segment as well as its endpoint: a fast frame must
       // not skip a thin rail or column. Keep each probe below 14 cm.
@@ -2512,7 +2523,10 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
         const choices=[[nx,player.z],[player.x,nz]].filter(([x,z])=>Math.hypot(x-player.x,z-player.z)>1e-6&&!moveIssue(x,z)).sort((a,b)=>Math.hypot(b[0]-player.x,b[1]-player.z)-Math.hypot(a[0]-player.x,a[1]-player.z));
         if(choices.length){[nx,nz]=choices[0];moveVelocity={x:(nx-player.x)/moveDt,z:(nz-player.z)/moveDt};issue=null;}
       }
-      if (issue) { moveVelocity={x:0,z:0};moving=false;blocked = issue; if (issue.code !== 'chunk-loading') emitNotice(issue.message, issue); }
+      if (issue) {
+        moveVelocity={x:0,z:0};moving=false;blocked=issue;
+        if(issue.code!=='chunk-loading'&&(issue.code!=='chunk-unavailable'||previousBlock?.code!==issue.code||previousBlock.key!==issue.key))emitNotice(issue.message,issue);
+      }
       else {
         const nextY = resolvedMoves.find(p=>p.x===nx&&p.z===nz).y;
         const from = {x:player.x,z:player.z};
@@ -3035,7 +3049,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     }
   }
   notifyState(true);
-  return { update, render, resize, pumpStreaming:inflight.pump, getScenicArrival, getTravelState,
+  return { update, render, resize, pumpStreaming:inflight.pump, retryStreaming, getScenicArrival, getTravelState,
     getMapPose:()=>({x:player.x,z:player.z,yaw:player.yaw}),
     getLocalMapRevision:()=>spatialRevision,
     getNpcMapPositions:()=>npcs.filter(n=>n.root.visible).map(n=>({x:n.root.position.x,z:n.root.position.z})),
