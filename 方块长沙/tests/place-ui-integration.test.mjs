@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {createPlaySession} from '../src/play-session.mjs';
-import {bindGameInput} from '../src/game-input.mjs';
+import {bindGameInput,focusModal,restoreModalFocus} from '../src/game-input.mjs';
+import {createExportLock} from '../src/postcard-zip.mjs';
 import {createArrivalBannerTracker} from '../src/arrival-banner.mjs';
 import {nearbyPlaceDestinations} from '../src/place-interactions.mjs';
 import {createJourney} from '../src/journey.mjs';
@@ -19,10 +20,14 @@ function fixture(){
   const win=new EventTarget(),document=new EventTarget(),elements=new Map(),calls=[];
   let clock=0;
   const element=()=>Object.assign(new EventTarget(),{hidden:true,disabled:false,dataset:{},style:{},textContent:'',
+    ownerDocument:document,tabIndex:0,querySelector:()=>null,querySelectorAll:()=>[],
+    contains(child){return this.querySelectorAll().includes(child);},
+    closest(){return this.hidden?this:null;},matches(selector){return selector===':disabled'&&this.disabled;},
     focus(){},replaceChildren(...children){this.children=children;}});
   for(const [,id] of html.matchAll(/\bid="([^"]+)"/g))elements.set(id,element());
   const get=id=>{assert.ok(elements.has(id),id);return elements.get(id);};
   win.performance={now:()=>clock};
+  win.getComputedStyle=()=>({visibility:'visible'});
   const canvas=get('world');
   Object.assign(document,{getElementById:get,createElement:element,defaultView:win,activeElement:canvas,hasFocus:()=>true});
   canvas.ownerDocument=document;
@@ -41,10 +46,11 @@ function fixture(){
     hud={update(){},setArrivalBanner(){}};
     experience={registerPlace:p=>({id:p.id})};
     journey=testJourney;
-    input=bindGameInput({canvas:$('world'),getContext:session.snapshot,onAction:handleAction,onManualMove:()=>clearRest()});
+    input=bindGameInput({canvas:$('world'),getContext:session.snapshot,getModal:activeModal,onAction:handleAction,onManualMove:()=>clearRest()});
     ({start,showPanel,closePanels,handleAction,updateInteractionHint,get resting(){return restingBenchId;},get announced(){return announcedDiscoveries;},input});
   `,{...i18n,document,performance:win.performance,createPlaySession:()=>session,createDialoguePicker:()=>null,
-    createArrivalBannerTracker,createJourney,planCurrentRoute,nearbyPlaceDestinations,bindGameInput,testWorld:world,testCalls:calls,
+    createArrivalBannerTracker,createJourney,planCurrentRoute,nearbyPlaceDestinations,bindGameInput,focusModal,restoreModalFocus,
+    createExportLock,testWorld:world,testCalls:calls,
     testJourney:createJourney({pois:[destination],legacyVisited:[destination.id]}),setTimeout:()=>0,clearTimeout(){},
     localStorage:{setItem(){}},manifest:{},requestAnimationFrame(){}});
   const key=code=>{
@@ -129,6 +135,7 @@ test('passport captures keyboard focus and Escape restores walking without held 
   const opener=f.get('journey-button'),close=f.get('journey-title'),last=f.get('passport-milestones');
   const doc=f.get('world').ownerDocument;
   for(const element of [opener,close,last]){
+    element.hidden=false;
     element.isConnected=true;
     element.focus=()=>{doc.activeElement=element;};
     element.getClientRects=()=>[{}];

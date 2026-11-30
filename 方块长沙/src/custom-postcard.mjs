@@ -1,6 +1,7 @@
 import { getLocale, t } from './i18n.mjs';
 import {canvasFont,drawFittedText} from './typography.mjs';
-import {ALBUM_TIMES,ALBUM_WEATHERS,isVisibleLandmark} from './photo-album.mjs';
+import {ALBUM_TIMES,ALBUM_WEATHERS,isVisibleLandmark,stampReceipts} from './photo-album.mjs';
+import {PHOTO_LOOKOUTS} from './city-experience.mjs';
 
 const dateFormat = locale => new Intl.DateTimeFormat(locale, {
   timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit',
@@ -87,7 +88,45 @@ function drawSeal(context) {
   context.restore();
 }
 
-export async function renderCustomPostcard(photo,{document:doc=globalThis.document}={}) {
+export function prepareBatchPostcard(photo) {
+  const text = getPostcardText(photo);
+  const location = text.location || t(cleanText(photo.place)) || t('长沙漫游');
+  const stamps = new Set(stampReceipts(photo).map(receipt=>receipt.id));
+  return {
+    photo, name:postcardFilename(photo),
+    layout:{...text, location, title:t('方块长沙明信片'),
+      stamp:t('长沙留影'),
+      earned:PHOTO_LOOKOUTS.filter(goal=>stamps.has(goal.id)).map(goal=>t(goal.stamp)).join(' · ')},
+  };
+}
+
+function drawBatchPostcard(context, image, width, height, text) {
+  const w = context.canvas.width, h = context.canvas.height;
+  const unit = Math.min(w,h) / 100;
+  context.save();
+  context.scale(unit,unit);
+  context.fillStyle = '#f4eee0';
+  const W = w / unit, H = h / unit;
+  context.fillRect(0,0,W,H);
+  drawText(context,text.title,4,2,W-8,7);
+  drawPhoto(context,image,width,height,{x:4,y:11,width:W-8,height:H-46});
+  const y = H-33, column = W-33;
+  drawText(context,[text.locationLabel,text.location].filter(Boolean).join(' · '),4,y,column,7);
+  drawText(context,[text.dateLabel,text.timeLabel,text.weatherLabel].filter(Boolean).join(' · '),
+    4,y+7,column,5,{weight:400});
+  if (text.caption) {
+    const lines = wrapCaption(context,text.caption,column,3.1);
+    const lineHeight = Math.min(4,15/lines.length);
+    lines.forEach((line,index)=>drawText(context,line,4,y+12+index*lineHeight,column,lineHeight,{weight:400}));
+  }
+  context.fillStyle = '#a33629';
+  context.fillRect(W-25,y+2,21,15);
+  drawText(context,text.stamp,W-24,y+3,19,13,{color:'#fff5df'});
+  drawText(context,text.earned,4,H-6,W-8,4,{color:'#a33629'});
+  context.restore();
+}
+
+export async function renderCustomPostcard(photo,{document:doc=globalThis.document,batch}={}) {
   let image, bitmap, url, canvas;
   try {
     const view = doc.defaultView;
@@ -106,10 +145,26 @@ export async function renderCustomPostcard(photo,{document:doc=globalThis.docume
     if (!(width > 0 && height > 0)) throw new Error(t('照片尺寸无效'));
     await doc.fonts?.ready;
     canvas = doc.createElement('canvas');
-    canvas.width = 1600;
-    canvas.height = 1060;
+    canvas.width = batch ? Math.max(1,Math.round(1600*width/Math.max(width,height))) : 1600;
+    canvas.height = batch ? Math.max(1,Math.round(1600*height/Math.max(width,height))) : 1060;
+    // A 16:9 long edge of 1600 also gives an exact integer height of 900.
     const context = canvas.getContext('2d');
     if (!context) throw new Error(t('无法创建明信片画布'));
+    if (batch) drawBatchPostcard(context,image,width,height,batch);
+    else drawSinglePostcard(context,image,width,height,photo);
+
+    return await new Promise((resolve,reject)=>canvas.toBlob(blob=>{
+      if (blob?.size && blob.type==='image/png') resolve(blob);
+      else reject(new Error(t('明信片 PNG 编码失败')));
+    },'image/png'));
+  } finally {
+    bitmap?.close();
+    if (url) doc.defaultView.URL.revokeObjectURL(url);
+    if (canvas) canvas.width = canvas.height = 0;
+  }
+}
+
+function drawSinglePostcard(context,image,width,height,photo) {
     context.fillStyle = '#f4eee0';
     context.fillRect(0,0,1600,1060);
 
@@ -131,14 +186,4 @@ export async function renderCustomPostcard(photo,{document:doc=globalThis.docume
     drawText(context,[text.dateLabel,text.timeLabel,text.weatherLabel].filter(Boolean).join(' · '),
       x,landscape ? 984 : 790,w,34,{weight:400,color:'#775c42'});
     drawSeal(context);
-
-    return await new Promise((resolve,reject)=>canvas.toBlob(blob=>{
-      if (blob?.size && blob.type==='image/png') resolve(blob);
-      else reject(new Error(t('明信片 PNG 编码失败')));
-    },'image/png'));
-  } finally {
-    bitmap?.close();
-    if (url) doc.defaultView.URL.revokeObjectURL(url);
-    if (canvas) canvas.width = canvas.height = 0;
-  }
 }

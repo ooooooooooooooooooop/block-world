@@ -6,6 +6,7 @@ import {createPlaySession} from '../src/play-session.mjs';
 import {PHOTO_FILTERS,normalizePhotoFilter} from '../src/photo-filters.mjs';
 import {ALBUM_TIMES,ALBUM_WEATHERS,getAlbumFacets,filterAlbumPhotos} from '../src/photo-album.mjs';
 import * as i18n from '../src/i18n.mjs';
+import {createExportLock} from '../src/postcard-zip.mjs';
 
 const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
 const app=read('../src/app.mjs').replace(/^import .*\r?\n/gm,'').replace(/boot\(\);\s*$/,'');
@@ -50,7 +51,7 @@ function fixture(){
     pickAlbumCaption:()=>null,setTimeout:()=>null,clearTimeout(){},
     Option:class{constructor(label,value){Object.assign(this,{label,value});}},
     requests,exports,downloads,calls,renderCustomPostcard:photo=>new Promise((resolve,reject)=>exports.push({photo,resolve,reject})),
-    postcardFilename:photo=>photo.id+'.png'});
+    postcardFilename:photo=>photo.id+'.png',createExportLock,focusModal(){},restoreModalFocus(){}});
   return {api,session,get,created,revoked,requests,exports,downloads,calls};
 }
 

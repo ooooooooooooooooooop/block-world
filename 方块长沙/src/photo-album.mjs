@@ -4,7 +4,7 @@ import {subjectIdentity} from './place-bindings.mjs';
 
 const STAMPS='photoStamps';
 
-function stampReceipts(photo) {
+export function stampReceipts(photo) {
   if (!(photo?.blob instanceof Blob) || !photo.blob.size || !Array.isArray(photo.visibleSubjects)) return [];
   const visible=new Set();
   for (const subject of photo.visibleSubjects) {

@@ -6,7 +6,43 @@ export const ACTION_KEYS = Object.freeze({ Escape:'back', KeyM:'map', KeyC:'came
   KeyV:'view', KeyF:'shutter', KeyE:'interact', KeyR:'bike', KeyG:'bell' });
 const MOVEMENT = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown',
   'ArrowLeft','ArrowRight','Space','ShiftLeft','ShiftRight']);
-export function bindGameInput({ canvas, movePad, getContext, onAction, onManualMove, onLockError, onInputBlocked, onTouchStop }) {
+const FOCUSABLE = 'button, input, select, textarea, a[href], summary, [tabindex], [contenteditable="true"]';
+
+function canFocus(element) {
+  return element?.isConnected && !element.closest('[hidden], [inert]') &&
+    !element.matches(':disabled') && element.getClientRects().length &&
+    element.ownerDocument.defaultView.getComputedStyle(element).visibility === 'visible';
+}
+
+export function modalTabStops(panel) {
+  return [...panel.querySelectorAll(FOCUSABLE)]
+    .filter(element => (element.tabIndex >= 0 || element.matches('summary:not([tabindex])')) && canFocus(element))
+    .sort((a,b) => (a.tabIndex > 0 ? a.tabIndex : Infinity) - (b.tabIndex > 0 ? b.tabIndex : Infinity));
+}
+
+export function focusModal(panel, trigger) {
+  const close = panel.querySelector('[data-close], #postcard-lightbox-close');
+  const target = panel.contains(trigger) && canFocus(trigger) ? trigger :
+    canFocus(close) ? close : modalTabStops(panel)[0] ?? panel;
+  target.focus({preventScroll:true});
+}
+
+export function restoreModalFocus(trigger, fallback) {
+  const doc = fallback.ownerDocument;
+  const target = trigger !== doc.body && trigger !== doc.documentElement && canFocus(trigger) ? trigger : fallback;
+  target.focus({preventScroll:true});
+}
+
+export function trapModalTab(event, panel) {
+  const stops = modalTabStops(panel);
+  const index = stops.indexOf(panel.ownerDocument.activeElement);
+  const boundary = event.shiftKey ? 0 : stops.length - 1;
+  if (index >= 0 && index !== boundary) return;
+  event.preventDefault();
+  (stops[event.shiftKey ? stops.length - 1 : 0] ?? panel).focus();
+}
+
+export function bindGameInput({ canvas, movePad, getContext, getModal, onAction, onManualMove, onLockError, onInputBlocked, onTouchStop }) {
   const win = canvas.ownerDocument.defaultView, doc = canvas.ownerDocument;
   const keys = new Set(), sampledKeys = new Set(), changes = [], removers = [];
   const now = () => win.performance?.now() ?? performance.now();
@@ -31,29 +67,25 @@ export function bindGameInput({ canvas, movePad, getContext, onAction, onManualM
     target?.tagName==='TEXTAREA' || (target?.tagName==='INPUT' && !['range','checkbox','button'].includes(target.type)); }
   listen(win, 'keydown', e => {
     const action = ACTION_KEYS[e.code];
-    if (action === 'back') { e.preventDefault(); clear(); onAction(action); return; }
+    if (action === 'back') { e.preventDefault(); clear(); if (!e.repeat) onAction(action); return; }
     const context = getContext();
+    const modal = getModal?.();
+    if (modal && e.code === 'Tab') {
+      trapModalTab(e, modal);
+      return;
+    }
     if (!context.started) return;
-    if (context.panel === 'map-panel' || context.panel === 'journey-panel') {
-      if (e.code === 'Tab') {
-        const lightbox = doc.getElementById('postcard-lightbox');
-        const panel = (lightbox && !lightbox.hidden) ? lightbox : doc.getElementById(context.panel);
-        const controls = [...(panel?.querySelectorAll?.('button:enabled, input:enabled, select:enabled, a[href], summary') ?? [])]
-          .filter(element => element.getClientRects().length);
-        const index = controls.indexOf(doc.activeElement);
-        if (controls.length && (index < 0 || (e.shiftKey ? index===0 : index===controls.length-1))) {
-          e.preventDefault();
-          controls[e.shiftKey ? controls.length-1 : 0].focus();
-        }
-      }
-      if (typing(doc.activeElement) || !['map','journey'].includes(action)) return;
+    if (context.panel || modal) {
+      if (modal?.id === 'postcard-lightbox' || !['map-panel','journey-panel'].includes(context.panel) ||
+          typing(doc.activeElement) || !['map','journey'].includes(action)) return;
     }
     if (typing(doc.activeElement)) return;
     if ((action==='bike'||action==='bell')&&!context.movement) return;
     if (action) { if (e.repeat) return; e.preventDefault(); onAction(action); return; }
     if (MOVEMENT.has(e.code) && context.movement) {
+      if(e.code==='Space'&&doc.activeElement?.matches?.('button, summary, input, select'))return;
       e.preventDefault();
-      if(e.code==='Space'&&e.repeat&&!keys.has(e.code))return;
+      if(e.repeat&&!keys.has(e.code))return;
       changeKey(e, true); onManualMove?.();
     }
   });
@@ -82,7 +114,11 @@ export function bindGameInput({ canvas, movePad, getContext, onAction, onManualM
     try { await canvas.requestPointerLock?.(); } catch { onLockError?.(); }
   });
   listen(doc, 'pointerlockchange', () => { if (!doc.pointerLockElement) clear(); });
-  listen(doc,'focusin',e=>{if(typing(e.target)){clear();onInputBlocked?.();}});
+  listen(doc,'focusin',e=>{
+    const modal = getModal?.();
+    if (modal && !modal.contains(e.target)) focusModal(modal);
+    if(typing(e.target)){clear();onInputBlocked?.();}
+  });
   listen(win, 'blur', clear);
   listen(doc, 'visibilitychange', () => { if (doc.hidden) clear(); });
   function movement(held, context) {

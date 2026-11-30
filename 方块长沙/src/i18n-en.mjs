@@ -1,6 +1,15 @@
 // Chinese source messages are also the default and fallback strings.
 // {} marks interpolated values in source messages. English may reorder them.
 export const EN = Object.freeze({
+  "批量明信片": "Batch postcards",
+  "选择全部显示照片": "Select all shown photos",
+  "清除选择": "Clear selection",
+  "批量导出明信片": "Export postcards as ZIP",
+  "已选择 {} 张": "{0} selected",
+  "选择照片：{} · {}": "Select photo: {0} · {1}",
+  "方块长沙明信片": "Block Changsha Postcard",
+  "方块长沙明信片.zip": "Block-Changsha-postcards.zip",
+  "长沙留影": "Changsha Photo Stamp",
   "方块长沙 · 把城市走成你的风景": "Block Changsha · Explore the city your way",
   "走进方块长沙，沿真实地理世界自由漫游，遇见路人，拍下山水洲城。": "Explore Changsha's real geography, meet its people and photograph the city.",
   "长沙三维游览世界": "3D world of Changsha",

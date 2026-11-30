@@ -404,3 +404,15 @@ body.photo-mode #guide-player{display:none}
 @media (max-width: 500px) {
   :lang(en) #minimap-button > span { max-width: 110px; white-space: normal; }
 }
+.album-batch { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 12px; }
+.album-batch button { min-width:44px; min-height:44px; max-width:100%; white-space:normal; }
+.album-select { display:flex; align-items:center; gap:8px; min-height:44px; padding:4px 12px; overflow-wrap:anywhere; cursor:pointer; }
+.album-select input { flex-shrink:0; width:18px; height:18px; accent-color:#e8c477; }
+.album-select:focus-within { outline:2px solid #e8c477; outline-offset:-2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation:none !important;
+    transition:none !important;
+    scroll-behavior:auto !important;
+  }
+}

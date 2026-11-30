@@ -1,6 +1,6 @@
 // Bump on releases that change offline resources. Waiting workers let open
 // pages finish with their current cache before activating the new version.
-const VERSION = '3';
+const VERSION = '4';
 const SHELL = 'bw-shell-' + VERSION;
 const RUNTIME = 'bw-runtime-' + VERSION;
 const RUNTIME_LIMIT = 1024;
@@ -8,6 +8,7 @@ const scope = new URL(self.registration.scope);
 const shellPaths = [
   './', './styles.css', './manifest.webmanifest', './src/app.mjs', './src/pwa.mjs',
   './src/i18n.mjs', './src/i18n-en.mjs',
+  './src/postcard-zip.mjs',
   './vendor/three/three.module.js', './vendor/three/three.core.js',
   './assets/ui/icon-192.png', './assets/ui/icon-512.png',
   './assets/ui/welcome-cover.webp',
