@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {createRoadWetness} from './city-surfaces.mjs';
 
 const COUNTS = Object.freeze({ low: 192, medium: 384, high: 768 });
 const PERIOD = 56;
@@ -89,6 +90,7 @@ void main() {
 }
 
 export function createCityWeather(scene, { quality = 'medium' } = {}) {
+  const roadWetness = createRoadWetness();
   let mode = 'clear';
   let count = Object.hasOwn(COUNTS, quality) ? COUNTS[quality] : COUNTS.medium;
   let mesh = null;
@@ -98,9 +100,11 @@ export function createCityWeather(scene, { quality = 'medium' } = {}) {
   let nearRain = 1;
 
   return {
+    roadWetness,
     setWeather(value) {
       if (disposed || !isWeatherMode(value) || mode === value) return;
       mode = value;
+      roadWetness.setWeather(mode);
       if (mode === 'rain' && !mesh) {
         mesh = createRainBatch();
         mesh.geometry.instanceCount = count;

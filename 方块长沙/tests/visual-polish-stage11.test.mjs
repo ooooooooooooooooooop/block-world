@@ -217,6 +217,16 @@ test('five benchmark hotspots preserve DrawCalls and PointLights',async t=>{
   };
   world.setCameraMode('first');
   await settle();
+  const roadUniform=()=>{
+    let material;
+    scene.traverse(object=>{
+      if (object.material?.customProgramCacheKey?.()==='road-wetness-lambert-v1') material=object.material;
+    });
+    assert.ok(material);
+    const shader={...THREE.ShaderLib.lambert,uniforms:{}};
+    material.onBeforeCompile(shader);
+    return shader.uniforms.uRainWetness;
+  };
   const hotspots=[
     ['wuyi',{x:-2795,z:94,yaw:.12,pitch:.02},326,[302,305,3]],
     ['dufu',{x:-3578.444140009243,y:35.30777519356171,z:1283.013313766504,yaw:-1.5631514403903015,pitch:.12},155,[155,160,0]],
@@ -236,5 +246,23 @@ test('five benchmark hotspots preserve DrawCalls and PointLights',async t=>{
     assert.ok(day.calls<=ceiling,`${name} day calls ${day.calls} > ${ceiling}`);
     assert.deepEqual(day,{calls:dayCalls,pointLights:4,visiblePointLights:0},name+' day');
     assert.deepEqual(night,{calls:nightCalls,pointLights:4,visiblePointLights:nightLights},name+' night');
+    const wetness=roadUniform();
+    assert.equal(wetness.value,0);
+    world.setPhotoMode(true);
+    world.setWeather('rain');
+    assert.equal(wetness.value,1);
+    for (const time of ['day','night']) {
+      world.setTime(time);
+      const wet=countMain();
+      wetness.value=0;
+      assert.deepEqual(countMain(),wet,name+' '+time+' wetness budget');
+      wetness.value=1;
+    }
+    world.setWeather('mist');
+    assert.equal(wetness.value,0);
+    world.setWeather('rain');
+    world.setPhotoMode(false);
+    assert.equal(world.getState().weather,'clear');
+    assert.equal(wetness.value,0);
   }
 });

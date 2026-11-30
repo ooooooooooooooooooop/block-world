@@ -752,7 +752,6 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     surfaces.loadExternalTextures().catch(e=>{console.warn('外部材质未加载：',e.message);return {loaded:0,fallback:true};}),
   ]);
   const groundMat = colorMaterial(0xffffff,{map:surfaces.texture('grass')});
-  const roadMat = colorMaterial(0xffffff,{map:surfaces.texture('asphalt')});
   const bridgeMat = colorMaterial(0x8b8170);
   const facadeMeta=surfaces.getFacadeMeta();
   const cityBuildingKit=createBuildingKit({surfaces,createMaterial:materials.create,facadeReferences:facadeMeta.references,facadeRows:facadeMeta.rows,facadeVariants:facadeMeta.variantProfiles??facadeMeta.variants,facadeEmissive:facadeMeta.emissiveAtlas??null,enhancedFacades:true,facadeLookOptions});
@@ -764,7 +763,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const waterMat = cityWater.material;
   const shoreMat=useShoreWaterline(colorMaterial(0xffffff,{map:surfaces.texture('revetment'),side:THREE.DoubleSide}));shoreMat.userData.worldShared=true;
   const waterCutMat=colorMaterial(0xffffff,{map:surfaces.texture('earth'),side:THREE.DoubleSide});waterCutMat.userData.worldShared=true;
-  for (const material of [groundMat, roadMat, bridgeMat, waterMat]) material.userData.worldShared = true;
+  for (const material of [groundMat, bridgeMat, waterMat]) material.userData.worldShared = true;
   const terrainMaterial = groundMat;
   const coverArray=coverArrayTexture(surfaces.getPixels,Math.min(4,renderer.capabilities.getMaxAnisotropy()));
   const environmentKit=createEnvironmentKit({woodShadowFrustum:sun.shadow.getFrustum(),materialFor:role=>{
@@ -778,8 +777,18 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const traffic = createTrafficSystem({worldRoot, quality:qualityMode, enabled:trafficEnabled});
   const riverBoats=createRiverBoatSystem({worldRoot,routePlan:RIVER_BOAT_ROUTE_PLAN,quality:qualityMode,enabled:visualDetails.riverBoats!==false});
   const surfaceMaterials=new Map();
-  function surfaceMaterial(profile){const key=profile.texture+':'+(profile.color??0xffffff);if(!surfaceMaterials.has(key)){const material=colorMaterial(profile.color??0xffffff,{map:surfaces.texture(profile.texture)});material.userData.worldShared=true;surfaceMaterials.set(key,material);}return surfaceMaterials.get(key);}
-  const wuyiKit=createWuyiKit({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy()),surfaces,createMaterial:materials.create,environmentSource});
+  function surfaceMaterial(profile) {
+    const color=profile.color??0xffffff, key=profile.texture+':'+color;
+    if (!surfaceMaterials.has(key)) {
+      const material=colorMaterial(color,{map:surfaces.texture(profile.texture)});
+      if (profile.texture==='asphalt'||profile.texture==='paving') cityWeather.roadWetness.apply(material);
+      material.userData.worldShared=true;
+      surfaceMaterials.set(key,material);
+    }
+    return surfaceMaterials.get(key);
+  }
+  const wuyiKit=createWuyiKit({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy()),surfaces,createMaterial:materials.create,environmentSource,
+    outdoorPavement:surfaceMaterial({texture:'paving'})});
   const gradingModels=new Map();let gradingRevision=0;
   const sourceBase=datum=>{let y=gradedSourceDatum(datum,terrainGrading,gradeGround);for(const model of gradingModels.values())if(model.active(datum.x,datum.z)){y=model.datum(datum.x,datum.z,y);break;}return y;};
   const exteriorResolver=createBuildingExteriorResolver(exteriorCatalog,{resolveDimensions:b=>resolveWuyiHeight(b,heightEvidence),resolveBase:b=>sourceBase(b.baseDatum),baseRevision:()=>gradingRevision,
@@ -2139,6 +2148,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     renderOriginZ = Math.floor(player.z / size) * size;
     rebaseCameraPosition(camera,oldX,oldZ,renderOriginX,renderOriginZ);
     worldRoot.position.set(-renderOriginX, 0, -renderOriginZ);
+    cityWeather.roadWetness.setOrigin(renderOriginX,renderOriginZ);
     worldRoot.updateMatrixWorld(true);
     shadowDirty = true;
   }
@@ -3053,7 +3063,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     npcs.length = 0;citizens.clear();npcWidthTasks.clear();corridors.clear();
     if (routeLine) { worldRoot.remove(routeLine); disposeTree(routeLine); routeLine = null; }
     worldRoot.remove(playerMade.root); disposeTree(playerMade.root);
-    for (const material of [groundMat, roadMat, bridgeMat, shoreMat, waterCutMat]) material.dispose();
+    for (const material of [groundMat, bridgeMat, shoreMat, waterCutMat]) material.dispose();
     cityWeather.dispose();cityWater.dispose();environmentKit.dispose();streetLighting.dispose();streetscapeKit.dispose();cityClouds.dispose();coverArray.dispose();
     for (const material of surfaceMaterials.values())material.dispose();
     reliefUnitBox?.dispose();reliefUnitBox=null;

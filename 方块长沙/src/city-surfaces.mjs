@@ -212,6 +212,95 @@ export function useShoreWaterline(material){
   return material;
 }
 
+export function createRoadWetness(){
+  const uniforms={
+    uRainWetness:{value:0},
+    uRenderOrigin:{value:new THREE.Vector2()},
+  };
+  return {
+    setWeather(mode){uniforms.uRainWetness.value=Number(mode==='rain');},
+    setOrigin(x,z){uniforms.uRenderOrigin.value.set(x,z);},
+    apply(material){
+      material.customProgramCacheKey=()=> 'road-wetness-lambert-v1';
+      material.onBeforeCompile=shader=>{
+        Object.assign(shader.uniforms,uniforms);
+        shader.vertexShader=shader.vertexShader
+          .replace('#include <common>',`#include <common>
+            uniform vec2 uRenderOrigin;
+            varying vec2 vWetRoadXZ;`)
+          .replace('#include <project_vertex>',`#include <project_vertex>
+            vec4 wetRoadPosition = vec4(transformed, 1.0);
+            #ifdef USE_BATCHING
+              wetRoadPosition = batchingMatrix * wetRoadPosition;
+            #endif
+            #ifdef USE_INSTANCING
+              wetRoadPosition = instanceMatrix * wetRoadPosition;
+            #endif
+            vWetRoadXZ = (modelMatrix * wetRoadPosition).xz + uRenderOrigin;`);
+        shader.fragmentShader=shader.fragmentShader
+          .replace('#include <common>',`#include <common>
+            uniform float uRainWetness;
+            varying vec2 vWetRoadXZ;
+
+            float wetRoadHash(vec2 p) {
+              vec3 q = fract(vec3(p.xyx) * 0.1031);
+              q += dot(q, q.yzx + 33.33);
+              return fract((q.x + q.y) * q.z);
+            }
+            float wetRoadNoise(vec2 p) {
+              vec2 cell = floor(p);
+              vec2 f = fract(p);
+              f = f * f * (3.0 - 2.0 * f);
+              return mix(mix(wetRoadHash(cell), wetRoadHash(cell + vec2(1, 0)), f.x),
+                         mix(wetRoadHash(cell + vec2(0, 1)), wetRoadHash(cell + vec2(1, 1)), f.x), f.y);
+            }`)
+          // Keep Lambert's baseline diffuse lighting and add a dielectric lobe
+          // to its existing shadowed light loop only when the road is wet.
+          .replace('#include <lights_lambert_pars_fragment>',THREE.ShaderChunk.lights_lambert_pars_fragment
+            .replace('float specularStrength;','float specularStrength;\nfloat wetRoughness;')
+            .replace('reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',`
+              reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );
+              if (uRainWetness > 0.0 && dotNL > 0.0) {
+                vec3 halfDir = normalize(directLight.direction + geometryViewDir);
+                float nh = saturate(dot(geometryNormal, halfDir));
+                float nv = saturate(dot(geometryNormal, geometryViewDir));
+                float a2 = pow4(material.wetRoughness);
+                float d = (nh * a2 - nh) * nh + 1.0;
+                float distribution = a2 / (PI * d * d);
+                float visibility = 0.5 / max(
+                  dotNL * sqrt(nv * nv * (1.0 - a2) + a2) +
+                  nv * sqrt(dotNL * dotNL * (1.0 - a2) + a2), 0.001);
+                float fresnel = 0.02 + 0.98 * pow(1.0 - saturate(dot(geometryViewDir, halfDir)), 5.0);
+                reflectedLight.directSpecular += irradiance * min(distribution * visibility * fresnel, 0.35);
+              }`))
+          .replace('#include <lights_lambert_fragment>',`
+            float roughnessFactor = 1.0;
+            if (uRainWetness > 0.0) {
+              float field = 0.76 * wetRoadNoise(vWetRoadXZ * vec2(0.29, 0.22))
+                          + 0.24 * wetRoadNoise(vWetRoadXZ * 0.91);
+              float levelness = saturate(dot(normal, viewMatrix[1].xyz));
+              float puddle = smoothstep(0.51, 0.71, field) * smoothstep(0.6, 0.94, levelness);
+              diffuseColor.rgb *= 1.0 - uRainWetness * mix(0.16, 0.26, puddle);
+              roughnessFactor = mix(1.0, mix(0.45, 0.21, puddle), uRainWetness);
+            }
+            #include <lights_lambert_fragment>
+            material.wetRoughness = roughnessFactor;`)
+          .replace('#include <envmap_fragment>',`#include <envmap_fragment>
+            if (uRainWetness > 0.0) {
+              vec3 sheen = reflectedLight.directSpecular;
+              #if NUM_HEMI_LIGHTS > 0
+                // Approximate reflected sky with the authored hemisphere tint.
+                float grazing = pow(1.0 - saturate(dot(normal, geometryViewDir)), 4.0);
+                sheen += hemisphereLights[0].skyColor * (0.003 + 0.057 * grazing) * (1.0 - roughnessFactor);
+              #endif
+              outgoingLight += uRainWetness * min(sheen, vec3(0.12));
+            }`);
+      };
+      return material;
+    },
+  };
+}
+
 export function terrainFootprintRange(region,entry,heightAt){
  const terrain=entry.terrain;
  if(!terrain||!Number.isFinite(terrain.size)||!Number.isInteger(terrain.resolution)||terrain.resolution<2||typeof heightAt!=='function')throw new TypeError('Planting terrain requires the actual support grid');
