@@ -170,6 +170,7 @@ test('five benchmark hotspots preserve DrawCalls and PointLights',async t=>{
     canvas,
     sourceModelFactory,
     manifest:read('data/world-manifest.json'),
+    waterBodies:read('data/water-bodies.json'),
     pois:read('data/pois.json').records,
     publicAreas:read('data/public-areas.json'),
     environmentObjects:read('data/environment-objects.json'),
@@ -226,7 +227,7 @@ test('five benchmark hotspots preserve DrawCalls and PointLights',async t=>{
     assert.ok(material);
     const shader={...THREE.ShaderLib.lambert,uniforms:{}};
     material.onBeforeCompile(shader);
-    return shader.uniforms.uRainWetness;
+    return shader.uniforms;
   };
   const hotspots=[
     ['wuyi',{x:-2795,z:94,yaw:.12,pitch:.02},326,[302,305,3]],
@@ -249,7 +250,9 @@ test('five benchmark hotspots preserve DrawCalls and PointLights',async t=>{
     assert.ok(day.calls<=ceiling+wakeCalls,`${name} day calls ${day.calls} > ${ceiling+wakeCalls}`);
     assert.deepEqual(day,{calls:dayCalls+wakeCalls,pointLights:4,visiblePointLights:0},name+' day');
     assert.deepEqual(night,{calls:nightCalls+wakeCalls,pointLights:4,visiblePointLights:nightLights},name+' night');
-    const wetness=roadUniform();
+    const {uRainWetness:wetness,uCityFogLevel:riverLevel,uCityFogStrength:fogStrength}=roadUniform();
+    assert.ok(Number.isFinite(riverLevel.value));
+    assert.ok(fogStrength.value>0,name+' night river fog enabled');
     assert.equal(wetness.value,0);
     world.setPhotoMode(true);
     world.setWeather('rain');

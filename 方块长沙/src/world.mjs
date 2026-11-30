@@ -37,6 +37,7 @@ import {batchScenicStaticMeshes,SCENIC_QUERY_LAYER} from './scenic-static-batche
 import {createCityLighting} from './city-lighting.mjs';
 import {createCityClouds} from './city-clouds.mjs';
 import {createCityWeather,isWeatherMode,rainShelter} from './city-weather.mjs';
+import {createHeightRiverFog} from './height-river-fog.mjs';
 import {createCityWater} from './city-water.mjs';
 import {createStreetscapeKit} from './streetscape-details.mjs';
 import {buildPublicFurniture} from './procedural-public-furniture.mjs';
@@ -815,7 +816,7 @@ export function createArchBridgeLighting(archStructureMaterial) {
   };
 }
 
-export async function createWorld({ canvas, manifest, pois = [], buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, facadeLookOptions=null, visualDetails = {}, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onPositionReset } = {}) {
+export async function createWorld({ canvas, manifest, pois = [], buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, waterBodies=null, facadeLookOptions=null, visualDetails = {}, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onPositionReset } = {}) {
   if (!canvas) throw new TypeError('createWorld requires a canvas');
   if (!manifest || manifest.schemaVersion !== 1) throw new TypeError('Unsupported or missing world manifest schemaVersion');
   const heightEvidence=validateBuildingHeightEvidence(buildingHeightEvidence);
@@ -852,6 +853,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x88badb);
   scene.fog = new THREE.Fog(0x88badb, QUALITY_PRESETS[qualityMode].fogNear, QUALITY_PRESETS[qualityMode].fogFar);
+  const heightRiverFog = createHeightRiverFog(waterBodies);
   const camera = new THREE.PerspectiveCamera(65, 1, 0.1, QUALITY_PRESETS[qualityMode].cameraFar);
   const cameraRig = createThirdPersonRig(camera);
   const worldRoot = new THREE.Group();
@@ -1683,6 +1685,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     try{
       registerSceneSources(entry);
       if(scenicStaticBatching)batchScenicStaticMeshes(entry.group);
+      heightRiverFog.observeWater(entry.water);
+      heightRiverFog.attach(entry.group);
       spawnNpcs(entry);
       contactShadows.register(key,entry.group,[...entry.treeContacts,...entry.streetscape.treeContacts]);
       if(trafficEnabled)traffic.register(key,entry.trafficRoads);
@@ -2290,12 +2294,16 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   }
 
   function syncWeatherShelter(force = false) {
-    if (weather !== 'rain' || !Number.isFinite(player.x)) return;
+    if (!Number.isFinite(player.x)) return;
     const now = performance.now();
     if (!force && now - lastShelterAt < 100) return;
     lastShelterAt = now;
     const eye = { x: camera.position.x + renderOriginX, y: camera.position.y, z: camera.position.z + renderOriginZ };
     const cameraSupport = authoredSurface(eye.x, eye.z, eye.y - 1.72);
+    if (weather !== 'rain') {
+      cameraShelter = cameraSupport?.acoustics?.enclosure === 'interior' ? 'interior' : 'outdoor';
+      return;
+    }
     cameraShelter = rainShelter(eye, cameraSupport, entries.values());
     const playerSupport = authoredSurface(player.x, player.z, player.groundY);
     playerUnderBridge = rainShelter({ x: player.x, y: player.y + 1.72, z: player.z }, playerSupport, entries.values()) === 'bridge';
@@ -2854,6 +2862,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     syncChunkVisibility();
     syncWeatherShelter();
     const cameraWorld = { x:camera.position.x + renderOriginX, z:camera.position.z + renderOriginZ };
+    heightRiverFog.sync({...cameraWorld,time:timeMode,weather,blend:clockSample?.pmrem,interior:cameraShelter==='interior'});
     traffic.sync({cameraWorld:player, renderOriginX, renderOriginZ});
     riverBoats.sync({cameraWorld,renderOriginX,renderOriginZ,loadedEntries:entries});
     streetscapeKit.syncEcology(entries.values(), {quality:qualityMode, cameraWorld, enabled:ecologyEnabled});
@@ -3024,6 +3033,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       const geometry = new THREE.BufferGeometry().setFromPoints(routePoints.map(p => new THREE.Vector3(p.x, p.y + .4, p.z)));
       routeLine = new THREE.Line(geometry, new THREE.LineBasicMaterial({color:0xdfa866,transparent:true,opacity:.9}));
       worldRoot.add(routeLine);
+      heightRiverFog.attach(routeLine);
     }
     if (route && !route.reachable) blocked = { code: route.reason ?? 'route-unavailable', message: route.reason ?? '没有可用的真实道路路线。' };
     else blocked = null;
@@ -3212,9 +3222,10 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     cityWeather.dispose();cityWater.dispose();environmentKit.dispose();streetLighting.dispose();streetscapeKit.dispose();cityClouds.dispose();coverArray.dispose();
     for (const material of surfaceMaterials.values())material.dispose();
     reliefUnitBox?.dispose();reliefUnitBox=null;
-    worldRoot.remove(peopleBatch.root);peopleBatch.dispose();cityBuildingKit.dispose();heritageKit.dispose();sourceModelKit.dispose();wuyiKit.dispose();surfaces.dispose();materials.dispose();lighting.dispose();releaseShadowTargets();renderer.dispose();
+    worldRoot.remove(peopleBatch.root);peopleBatch.dispose();cityBuildingKit.dispose();heritageKit.dispose();sourceModelKit.dispose();wuyiKit.dispose();surfaces.dispose();materials.dispose();lighting.dispose();heightRiverFog.dispose();releaseShadowTargets();renderer.dispose();
   }
 
+  heightRiverFog.attach(scene);
   resize();
   if (!Object.keys(chunkSources).length) {
     blocked = { code: 'manifest-empty', message: 'manifest 没有地理分块；未生成虚构长沙底图，当前无法行走。' };

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {originalFogCompileHook} from './height-river-fog.mjs';
 import {createBuildingGeometry,addBuildingFoundation,buildingSolidFootprint,partitionFacadeBands,applyFacadeUV,facadeRegionFrame} from './building-facade.mjs';
 import {BUILDING_SURFACE as SURFACE} from './building-roofs.mjs';
 import {boxSurfaceUV} from './pixel-surfaces.mjs';
@@ -146,7 +147,7 @@ export function createBuildingVolumeSet({building,entry,heightMeters,levels,base
   if(entry.batchBuildingVolumes)for(const mesh of group.children){
    const material=mesh.material;
    if(mesh.userData.buildingVolume&&!Array.isArray(material)&&!material.userData.cityFacadeAtlas&&
-      !material.isShaderMaterial&&material.onBeforeCompile===THREE.Material.prototype.onBeforeCompile){
+      !material.isShaderMaterial&&originalFogCompileHook(material)===THREE.Material.prototype.onBeforeCompile){
     mesh.geometry.deleteAttribute('surfaceRole');
    }
   }
