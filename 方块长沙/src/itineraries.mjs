@@ -80,16 +80,23 @@ const byId = new Map(ITINERARIES.map(theme => [theme.id,theme]));
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 const validReceipt = (receipt,stop) => receipt?.stopKey === stop.key &&
   receipt.anchorId === stop.key && receipt.role === stop.role &&
-  receipt.sourceVersion === stop.sourceVersion && Number.isFinite(Date.parse(receipt.at));
+  receipt.sourceVersion === stop.sourceVersion && validDate(receipt.at);
+const validDate = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
 
-export function createItineraryProgress(saved) {
+export function createItineraryProgress(saved, onComplete) {
   const source = object(saved);
   const crossings = Object.fromEntries(Object.entries(object(source.crossings)).filter(([name,at]) =>
-    DISTRICTS.includes(name) && Number.isFinite(Date.parse(at))));
+    DISTRICTS.includes(name) && validDate(at)));
   const completed = {};
   for (const [id,trip] of Object.entries(object(source.completed))) {
     const theme = byId.get(id);
-    if (theme?.stops.every(stop => validReceipt(trip?.receipts?.[stop.key],stop))) completed[id] = structuredClone(trip);
+    if (!theme?.stops.every(stop => validReceipt(trip?.receipts?.[stop.key],stop))) continue;
+    const receipts = Object.fromEntries(theme.stops.map(({key}) => {
+      const {stopKey,at,anchorId,role,sourceVersion}=trip.receipts[key];
+      return [key,{stopKey,at,anchorId,role,sourceVersion}];
+    }));
+    const latest = Object.values(receipts).reduce((a,b)=>Date.parse(a.at)>=Date.parse(b.at)?a:b);
+    completed[id] = {at:validDate(trip.at)?trip.at:latest.at,receipts};
   }
   let active = null;
   const restored = source.active, theme = byId.get(restored?.id);
@@ -99,8 +106,13 @@ export function createItineraryProgress(saved) {
     if (order.length === keys.length) {
       const receipts = Object.fromEntries(theme.stops.filter(stop => validReceipt(restored.receipts?.[stop.key],stop))
         .map(stop => [stop.key,structuredClone(restored.receipts[stop.key])]));
-      active = {id:theme.id,order,index:Math.min(keys.length, Math.max(0, Math.trunc(Number(restored.index)||0))),
+      const index = ['number','string'].includes(typeof restored.index)?Number(restored.index):0;
+      active = {id:theme.id,order,index:Math.min(keys.length, Math.max(0, Math.trunc(index||0))),
         receipts,paused:true};
+      if (!completed[theme.id] && Object.keys(receipts).length === keys.length) {
+        const latest = Object.values(receipts).reduce((a,b)=>Date.parse(a.at)>=Date.parse(b.at)?a:b);
+        completed[theme.id] = {at:latest.at,receipts:structuredClone(receipts)};
+      }
     }
   }
   function current() {
@@ -118,7 +130,10 @@ export function createItineraryProgress(saved) {
     const receipt = {stopKey:stop.key,at,anchorId,role,sourceVersion};
     if (!validReceipt(receipt,stop)) return false;
     active.receipts[stop.key] = receipt;
-    if (active.order.every(key => active.receipts[key])) completed[active.id] = {at,receipts:structuredClone(active.receipts)};
+    if (!completed[active.id] && active.order.every(key => active.receipts[key])) {
+      completed[active.id] = {at,receipts:structuredClone(active.receipts)};
+      onComplete?.({kind:'itinerary',id:active.id,at});
+    }
     return true;
   }
   function moveRemaining(key,delta) {

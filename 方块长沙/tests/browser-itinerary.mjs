@@ -53,10 +53,11 @@ function readMapPixels(page){
 async function checkCrossDistrictTrip(baseUrl){
  const started=performance.now();
  const profile=await mkdtemp(join(tmpdir(),'block-changsha-trip-'));
+ const photoProfile=await mkdtemp(join(tmpdir(),'block-changsha-stamps-'));
  const id='xiangjiang-night',goal=PHOTO_LOOKOUTS.find(photo=>photo.id==='photo:taiping-north-gate');
  let page,result;
- const open=async button=>{
-  tripContext=await chromium.launchPersistentContext(profile,{
+ const open=async (button,dir=profile,beforeStart)=>{
+  tripContext=await chromium.launchPersistentContext(dir,{
    ...browserOptions,viewport:{width:640,height:480},deviceScaleFactor:1,
   });
   page=tripContext.pages()[0]??await tripContext.newPage();
@@ -64,6 +65,12 @@ async function checkCrossDistrictTrip(baseUrl){
   await page.addInitScript(()=>{
    localStorage.setItem('block-changsha-quality','low');
    localStorage.setItem('block-changsha-guide-audio-v1',JSON.stringify({autoPlay:false}));
+   window.completionAnnouncements=[];
+   document.addEventListener('DOMContentLoaded',()=>{
+    const region=document.querySelector('#completion-announcement');
+    new MutationObserver(()=>window.completionAnnouncements.push(region.textContent))
+      .observe(region,{childList:true,characterData:true,subtree:true});
+   });
   });
   await page.goto(baseUrl,{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.__game,{timeout:120000});
@@ -74,6 +81,7 @@ async function checkCrossDistrictTrip(baseUrl){
   });
   assert.match(webgl??'',/WebGL 2/);
   await page.evaluate(()=>window.__game.setManualSimulation(true));
+  await beforeStart?.();
   await page.locator(button).click();
   await page.locator('#welcome').waitFor({state:'hidden'});
  };
@@ -82,6 +90,23 @@ async function checkCrossDistrictTrip(baseUrl){
  const passport=action=>page.locator(`#passport-itineraries [data-passport="${action}"]`);
  const statuses=()=>page.locator('#passport-itineraries ol li small').allTextContents();
  const close=id=>page.locator(`[data-close="${id}"]`).click();
+ const announcements=()=>page.evaluate(()=>window.completionAnnouncements);
+ const card=()=>page.locator('#completion-card');
+ const receipt=id=>page.locator(`#passport-receipts [data-completion="${id}"]`);
+ const fits=async(width,height)=>{
+  const cdp=await tripContext.newCDPSession(page);
+  try{
+   await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+   await page.setViewportSize({width,height});
+   await page.locator('body[data-touch]').waitFor({state:'attached'});
+   const {x,y,width:w,height:h}=await card().boundingBox();
+   assert.ok(x>=0&&y>=0&&x+w<=width&&y+h<=height,JSON.stringify({x,y,w,h,width,height}));
+  }finally{
+   await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:false});
+   await cdp.detach();
+   await page.setViewportSize({width:640,height:480});
+  }
+ };
  const routeKey=key=>page.waitForFunction(key=>window.__game.route?.itineraryStopKey===key,key,{timeout:90000});
  const walkRoute=async (name,{start=()=>page.locator('#auto-walk').press('Enter')}={})=>{
   await start();
@@ -104,7 +129,7 @@ async function checkCrossDistrictTrip(baseUrl){
   assert.ok(!movement.autoWalk,`${name}: movement deadline ${JSON.stringify(movement)}`);
   return movement;
  };
- const takeLookoutPhoto=async()=>{
+ const takeLookoutPhoto=async({complete=false}={})=>{
   await close('journey-panel');
   const pose={x:-3302.765689355654,z:136.8773735260055,pitch:.1651486774};
   let plan;
@@ -150,6 +175,22 @@ async function checkCrossDistrictTrip(baseUrl){
   await page.locator('#photo-preview').waitFor();
   await page.locator('#save-photo').click();
   await page.waitForFunction(()=>document.querySelector('#save-photo').textContent==='已存入相册');
+  if(complete){
+   await card().waitFor();
+   assert.match(await card().textContent(),/地标留影集齐了.*5\/5/s);
+   assert.deepEqual(await announcements(),['地标留影集齐了 · 已收集 5/5 枚地标留影朱印']);
+   await fits(844,390);
+   await page.keyboard.press('Escape');
+   assert.equal(await card().isHidden(),true);
+   assert.equal(await page.locator('#photo-preview').isVisible(),true);
+   // Shoot and save a sixth photo at the same lookout.
+   await close('photo-preview');
+   await page.locator('#shutter').click();
+   await page.locator('#save-photo').click();
+   await page.waitForFunction(()=>document.querySelector('#save-photo').textContent==='已存入相册');
+   assert.equal(await card().isHidden(),true);
+   assert.equal((await announcements()).length,1);
+  }
   await close('photo-preview');
   await page.locator('#exit-photo').click();
   await page.evaluate(()=>window.__game.world.setRoute(null));
@@ -268,8 +309,20 @@ async function checkCrossDistrictTrip(baseUrl){
     assert.equal(await page.locator('#mini-next-stop').isHidden(),true);
     const {marker,route:line}=await readMapPixels(page);
     assert.deepEqual([marker.length,line],[0,0]);
+    assert.equal(await page.locator('#completion-announcement').getAttribute('aria-live'),'polite');
+    await card().waitFor();
+    assert.match(await card().textContent(),/湘江夜景线.*4\/4/s);
+    assert.match(await receipt(id).textContent(),/湘江夜景线.*4\/4/s);
+    assert.deepEqual(await announcements(),['已完成：湘江夜景线 · 已打卡 4/4 站']);
+    await fits(390,844);
+    await page.locator('#dismiss-completion').click();
+    assert.equal(await card().isHidden(),true);
+    assert.equal(await page.locator('#journey-panel').isVisible(),true);
     await passport('end').click();
     assert.match(await passport('start').and(page.locator(`[data-value="${id}"]`)).textContent(),/已完成/);
+    await passport('start').and(page.locator(`[data-value="${id}"]`)).click();
+    assert.equal((await announcements()).length,1);
+    assert.equal(await card().isHidden(),true);
     break;
    }
    await passport('next').click();
@@ -320,14 +373,55 @@ async function checkCrossDistrictTrip(baseUrl){
     console.log('QA cross-district restored',JSON.stringify(photoEvidence));
    }
   }
+  await tripContext.close();
+  tripContext=null;
+  await open('#continue-button');
+  await page.keyboard.press('b');
+  assert.match(await receipt(id).textContent(),/湘江夜景线.*4\/4/s);
+  assert.equal(await card().isHidden(),true);
+  assert.deepEqual(await announcements(),[]);
+  await tripContext.close();
+  tripContext=null;
+  await open('#start-button',photoProfile,async()=>{
+   // Seed only the preceding four album transactions. The last stamp comes
+   // from a real shot at the archway using the same route and camera flow.
+   await page.evaluate(async goals=>{
+    const {openPhotoAlbum,storeAlbumPhoto}=await import('/src/photo-album.mjs');
+    const db=await openPhotoAlbum();
+    try{
+     const blob=await new Promise(resolve=>{
+      const canvas=document.createElement('canvas');canvas.width=canvas.height=1;canvas.toBlob(resolve);
+     });
+     for(const item of goals)await storeAlbumPhoto(db,{id:`fixture-${item.id}`,blob,
+      visibleSubjects:item.objectIds.map(objectId=>({objectId,name:item.title,visibleSamples:1}))});
+    }finally{db.close();}
+   },PHOTO_LOOKOUTS.filter(item=>item.id!==goal.id));
+  });
+  await page.evaluate(()=>window.__game.ensureGraph());
+  await page.keyboard.press('b');
+  await takeLookoutPhoto({complete:true});
+  assert.match(await receipt('photo').textContent(),/地标留影集齐了.*5\/5/s);
+  const album=await page.evaluate(readAlbum);
+  assert.equal(album.stamps.length,5);
+  assert.equal(album.photos.length,6);
+  await tripContext.close();
+  tripContext=null;
+  await open('#continue-button',photoProfile);
+  await page.keyboard.press('b');
+  assert.match(await receipt('photo').textContent(),/地标留影集齐了.*5\/5/s);
+  assert.equal(await card().isHidden(),true);
+  assert.deepEqual(await announcements(),[]);
   result={trip:trip.title,stops:trip.stops.map(stop=>stop.name),districts:trip.districts,
+   completionAnnouncements:{itinerary:1,photo:1,afterReload:0},
    resumedStop:keys[3],duplicateCheckIns:0,...photoEvidence};
  }finally{
   try{await tripContext?.close();}
   finally{
    tripContext=null;
    await rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+   await rm(photoProfile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
    await assert.rejects(access(profile),{code:'ENOENT'});
+   await assert.rejects(access(photoProfile),{code:'ENOENT'});
   }
  }
  evidence.checks.push({name:'persistent-cross-district-trip',passed:true,...result,seconds:(performance.now()-started)/1000});

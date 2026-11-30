@@ -1,15 +1,23 @@
 import {createItineraryProgress,LANDMARK_STAMPS} from './itineraries.mjs';
 import {ALBUM_TIMES,ALBUM_WEATHERS} from './photo-album.mjs';
 import {subjectIdentity} from './place-bindings.mjs';
+import {PHOTO_LOOKOUTS} from './city-experience.mjs';
 // Travel progress is shared by the HUD, journal, field guide and local save.
 // Only completed world interactions and successful photo transactions enter it.
 const records = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 const finiteDistance = (value) => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
 
-export function createJourney({ pois = [], saved, legacyVisited = [], distance = 0 } = {}) {
+export function createJourney({ pois = [], saved, legacyVisited = [], distance = 0, onComplete } = {}) {
   const restored = records(saved);
-  const exploration = createItineraryProgress(restored.explorationV1);
-  const photoStamps = new Set();
+  const exploration = createItineraryProgress(restored.explorationV1,onComplete);
+  const lookoutIds = PHOTO_LOOKOUTS.map(goal=>goal.id);
+  const savedStamps = Array.isArray(restored.photoStamps)?restored.photoStamps:[];
+  const photoStamps = new Set(savedStamps.filter(id=>lookoutIds.includes(id)));
+  let photoCollection = null;
+  const validDate = value=>typeof value==='string'&&Number.isFinite(Date.parse(value));
+  if (photoStamps.size===lookoutIds.length) {
+    photoCollection = {at:validDate(restored.photoCollection?.at)?restored.photoCollection.at:null};
+  }
   const state = {
     schemaVersion: 2,
     trackedTarget: typeof restored.trackedTarget === 'string' ? restored.trackedTarget : null,
@@ -19,7 +27,7 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
     encounters: { ...records(restored.encounters) },
     distance: Math.max(finiteDistance(distance), finiteDistance(restored.distance)),
   };
-  for (const id of legacyVisited) {
+  for (const id of Array.isArray(legacyVisited)?legacyVisited:[]) {
     const poi = pois.find((p) => p.id === id);
     if (poi && !state.discoveries[id]) state.discoveries[id] = { id, name: poi.name, kind: 'place', restored: true };
   }
@@ -76,8 +84,14 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
       { id: 'first-walk', title: '沿街走一段', detail: '沿着街道走过 100 米。', done: state.distance >= 100, progress: Math.min(100, Math.floor(state.distance)), target: 100, stamp: '步履长沙' },
     ];
   }
-  function recordPhotoStamps(receipts) {
-    for (const receipt of receipts) photoStamps.add(receipt.id);
+  function recordPhotoStamps(receipts,{restoring=false,at=new Date().toISOString()}={}) {
+    for (const receipt of Array.isArray(receipts)?receipts:[]) {
+      if (lookoutIds.includes(receipt?.id)) photoStamps.add(receipt.id);
+    }
+    if (!photoCollection && photoStamps.size===lookoutIds.length) {
+      photoCollection = {at:!restoring&&validDate(at)?at:null};
+      if (!restoring) onComplete?.({kind:'photo',...photoCollection});
+    }
   }
   function milestones(ledger, distanceRidden=0) {
     const photos = Object.values(state.photos), progress = exploration.snapshot();
@@ -96,6 +110,6 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
   }
   return { discover, savedPhoto, recordPhotoStamps, talk, observeDistance, goals, milestones, exploration,
     track(id) {state.trackedTarget = typeof id === 'string' ? id : null;},
-    snapshot: () => structuredClone({...state,photoStamps:[...photoStamps],explorationV1:exploration.snapshot()}),
+    snapshot: () => structuredClone({...state,photoStamps:[...photoStamps],photoCollection,explorationV1:exploration.snapshot()}),
   };
 }

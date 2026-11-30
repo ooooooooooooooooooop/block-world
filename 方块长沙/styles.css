@@ -255,6 +255,33 @@ body.photo-mode #guide-player{display:none}
 #passport-districts, #passport-milestones { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr)); gap: .3rem .8rem; }
 #passport-milestones small { display: block; }
 .passport-actions { display: flex; flex-wrap: wrap; }
+#completion-card {
+  position: fixed;
+  z-index: 24;
+  inset-block-start: max(10px, env(safe-area-inset-top));
+  inset-inline: 0;
+  margin-inline: auto;
+  width: min(25rem, calc(100% - 24px));
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid #b9a478;
+  border-inline-start: 4px solid #c99b57;
+  background: #26382f;
+  color: #fff0cf;
+  box-shadow: var(--shadow);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+#completion-card h2 { margin: 0; font-size: 1rem; }
+#completion-card p { margin: 4px 0 0; font-size: .85rem; }
+#dismiss-completion { flex: none; min-width: 44px; min-height: 44px; pointer-events: auto; }
+#completion-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#passport-receipts li { padding: .55rem .7rem; border-inline-start: 2px solid #b9a478; background: #26382f; }
+#passport-receipts li + li { margin-top: .4rem; }
+#passport-receipts small { display: block; }
 .map-navigation-legend { position: absolute; top: 12px; left: 12px; max-width: calc(100% - 90px); padding: .35rem .55rem; background: #f7f3e5f2; color: #344c3d; border-radius: .4rem; display: flex; flex-wrap: wrap; gap: .3rem .6rem; font-size: .72rem; pointer-events: none; }
 .map-navigation-legend span { white-space: nowrap; }
 .map-navigation-legend i { display: inline-grid; place-items: center; vertical-align: middle; width: 12px; height: 12px; border: 1.5px solid #425f3e; border-radius: 50%; font: normal 9px/1 sans-serif; }

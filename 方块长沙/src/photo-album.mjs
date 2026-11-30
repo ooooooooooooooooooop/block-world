@@ -74,13 +74,16 @@ export function readPhotoStamps(db) {
 
 // Identity, capacity and insertion share one transaction, including other tabs.
 // A saved original is immutable; retrying the same id never replaces its image.
-export function storeAlbumPhoto(db, photo, {limit=100}={}) {
+export function storeAlbumPhoto(db, photo, {limit=100,includePreviousStamps=false}={}) {
   return new Promise((resolve,reject)=>{
     const tx=db.transaction(['photos',STAMPS],'readwrite'),store=tx.objectStore('photos');
+    const stampStore=tx.objectStore(STAMPS);
+    const previousStamps=includePreviousStamps?stampStore.getAll():null;
     const stamps=[];
     let inserted=false,failure,saved=photo;
     const abort=error=>{failure=error;tx.abort();};
-    tx.oncomplete=()=>resolve({inserted,photo:saved,stamps});
+    tx.oncomplete=()=>resolve({inserted,photo:saved,stamps,
+      ...(previousStamps?{previousStamps:previousStamps.result}:{})});
     tx.onabort=()=>reject(failure||tx.error||new Error('存储事务未完成'));
     const existing=store.get(photo.id);
     existing.onsuccess=()=>{
@@ -90,7 +93,7 @@ export function storeAlbumPhoto(db, photo, {limit=100}={}) {
         if(count.result>=limit){abort(new Error(`相册已满${limit}张，请下载照片后清理。`));return;}
         try{
           store.add(photo);
-          addMissingStamps(tx.objectStore(STAMPS),photo,abort,stamps);
+          addMissingStamps(stampStore,photo,abort,stamps);
           inserted=true;
         }catch(error){abort(error);}
       };

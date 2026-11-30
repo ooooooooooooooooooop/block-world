@@ -249,10 +249,30 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
   };
 }
 
-export function renderPassport({ledger,progress,milestones}) {
+export function completionReceiptText(receipt) {
+  if (receipt.kind==='photo') return {
+    title:t('地标留影集齐了'),
+    detail:message`已收集 ${PHOTO_LOOKOUTS.length}/${PHOTO_LOOKOUTS.length} 枚地标留影朱印`,
+  };
+  const itinerary=ITINERARIES.find(item=>item.id===receipt.id);
+  return {
+    title:message`已完成：${itinerary.title}`,
+    detail:message`已打卡 ${itinerary.stops.length}/${itinerary.stops.length} 站`,
+  };
+}
+
+export function renderPassport({ledger,progress,milestones,photoCollection}) {
   const button=(action,label,{value='',disabled=false}={}) =>
     `<button type="button" class="secondary" data-passport="${action}" data-value="${escape(value)}" ${disabled?'disabled':''}>${escape(label)}</button>`;
   const {active,completed}=progress;
+  const receipts=ITINERARIES.filter(item=>completed[item.id]).map(({id})=>({kind:'itinerary',id,...completed[id]}));
+  if(photoCollection)receipts.push({kind:'photo',...photoCollection});
+  $('passport-completions').hidden=!receipts.length;
+  $('passport-receipts').innerHTML=receipts.map(receipt=>{
+    const {title,detail}=completionReceiptText(receipt);
+    const date=receipt.at?new Intl.DateTimeFormat(getLocale(),{dateStyle:'medium'}).format(new Date(receipt.at)):null;
+    return `<li data-completion="${receipt.id??'photo'}"><strong>${escape(title)}</strong><small>${escape(detail)}${date?` · <time datetime="${escape(receipt.at)}">${escape(date)}</time>`:''}</small></li>`;
+  }).join('');
   $('passport-summary').textContent=message`本版收录 ${ledger.total} 处 · 位置待核 ${ledger.pending} 处`;
   $('passport-districts').innerHTML=ledger.rows.map(row=>{
     const details=message`到访 ${row.visited}/${row.total} · 位置待核 ${row.pending}${row.children?message` · ${row.children} 个子地点`:''}${row.walked?t(' · 已留足迹'):''}`;
