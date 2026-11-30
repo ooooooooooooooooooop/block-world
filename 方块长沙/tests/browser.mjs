@@ -360,6 +360,7 @@ try{
   await target.locator('#welcome').waitFor({timeout:120000});
  };
  await checkOfflineTravel(browser,baseUrl,boot);
+ await checkOrangeTip(browser,baseUrl,boot);
  await page.goto(baseUrl,{waitUntil:'domcontentloaded'});
  console.log('QA loading');
  await boot(page);
@@ -897,4 +898,126 @@ finally{
  await Promise.all([previewExit,browser?.close()]);
  evidence.finishedAt=new Date().toISOString();
  await writeFile('build/validation/browser-check.json',JSON.stringify(evidence,null,2));
+}
+
+async function checkOrangeTip(browser,baseUrl,boot){
+ const page=await browser.newPage({viewport:{width:640,height:480}});
+ observe(page);
+ const id='osm:node/3741318540';
+ try{
+  await page.goto(baseUrl,{waitUntil:'domcontentloaded'});
+  await boot(page);
+  await page.locator('#start-button').click();
+  await page.evaluate(async id=>{
+   const {world,ensureGraph,setManualSimulation}=window.__game;
+   setManualSimulation(true);
+   world.setQuality('low');
+   world.setCameraMode('first');
+   const capture=world.capture;
+   world.capture=options=>capture({...options,width:320,height:180});
+   const graph=await ensureGraph();
+   const node=graph.nodes.get(3741318540);
+   if(!await world.restore(node))throw new Error('Source junction unavailable: '+JSON.stringify({
+    node,surface:world.getWalkingSurfaceAt(node),support:world.getStandingSupport(node),
+    place:world.getPlaceBindings().find(p=>p.objectId===id),
+   }));
+  },id);
+  const settle=()=>page.waitForFunction(()=>{
+   const {world}=window.__game;
+   world.pumpStreaming();
+   return !world.getTravelState().loading;
+  });
+  await settle();
+  const visit=await page.evaluate(async id=>{
+   const {world,pois,graph}=window.__game;
+   const poi=pois.find(p=>p.id==='osm-node-3741318540');
+   const route=await world.planPlaceRoute(graph,poi);
+   if(!route.reachable||route.destination.role!=='observation')throw new Error(JSON.stringify(route));
+   world.setRoute(route);
+   world.setAutoWalk(true);
+   for(let i=0;i<180&&world.getTravelState().autoWalk;i++)world.update(.05,{},false);
+   const state=world.getState();
+   world.setRoute(null);
+   return {state:{x:state.x,y:state.y,z:state.z},arrival:state.arrivals.find(a=>a.objectId===id),
+    target:route.destination.world,autoWalk:world.getTravelState().autoWalk};
+  },id);
+  assert.equal(visit.autoWalk,false,JSON.stringify(visit));
+  assert.equal(visit.arrival?.role,'observation');
+  assert.ok(Math.hypot(visit.state.x-visit.target.x,visit.state.z-visit.target.z)<.8);
+  for(const time of ['day','night']){
+   const view=await page.evaluate(async ({time,target,id})=>{
+    const {world}=window.__game;
+    world.setTime(time);
+    await world.restore({...target,yaw:-3*Math.PI/4,pitch:-.12});
+    world.render();
+    return {arrival:world.getState().arrivals.some(a=>a.objectId===id),
+     subject:world.getPhotoSubjects().some(s=>s.objectId===id),sound:world.getAmbience().place?.placeId};
+   },{time,target:visit.target,id});
+   assert.deepEqual(view,{arrival:true,subject:true,sound:'isle-tip'});
+   await page.keyboard.press('c');
+   await page.locator('#shutter').click();
+   await page.locator('#photo-preview').waitFor();
+   const capture=await page.evaluate(async id=>{
+    const {world,photo}=window.__game,bitmap=await createImageBitmap(photo);
+    try{return {size:[bitmap.width,bitmap.height],time:world.getLastCapture(photo).time,
+     subject:world.getLastCapture(photo).visibleSubjects.some(s=>s.objectId===id)};}
+    finally{bitmap.close();}
+   },id);
+   assert.deepEqual(capture,{size:[320,180],time,subject:true});
+   await page.locator('#save-photo').click();
+   await page.waitForFunction(()=>document.querySelector('#save-photo').textContent==='已存入相册');
+   await page.locator('[data-close="photo-preview"]').click();
+   await page.locator('#exit-photo').click();
+  }
+  const album=await page.evaluate(readAlbum,{includeBytes:true});
+  assert.equal(album.photos.length,2);
+  assert.ok(album.photos.every(photo=>photo.bytes.length>1000));
+  evidence.checks.push({name:'orange-tip-day-night-arrival-photo',passed:true,photos:album.photos.length});
+  const poses=[
+   ['wuyi',{x:-2795,z:94,yaw:.12,pitch:.02}],
+   ['dufu',{x:-3578.444140009243,y:35.30777519356171,z:1283.013313766504,yaw:-1.5631514403903015,pitch:.12}],
+   ['orange-isle',{x:-4389.072081900995,y:36.28107361777328,z:3278.1199213485365,yaw:-.5584693497122569,pitch:-.02}],
+   ['yuelu',{x:-6274.48557673422,y:64.81880789518728,z:1797.5799156788391,yaw:-1.4701272626871487,pitch:-.02}],
+   ['yanghu',{x:-7279.208928234258,y:33.068101999999946,z:8045.232472125672,yaw:0,pitch:.22}],
+  ];
+  const hotspots=[];
+  for(const [name,pose] of poses){
+   assert.ok(await page.evaluate(p=>window.__game.world.restore(p),pose),name);
+   await settle();
+   const comparison=await page.evaluate(async ()=>{
+    const {Scene}=await import('three');
+    const {world}=window.__game;
+    const previous=Scene.prototype.onBeforeRender;
+    const gl=document.querySelector('#world').getContext('webgl2');
+    let renderer,scene;
+    Scene.prototype.onBeforeRender=function(r){renderer=r;scene=this;};
+    try{
+     const count=()=>{
+      world.render();
+      let lights=0;
+      scene.traverseVisible(object=>{if(object.isPointLight)lights++;});
+      return {calls:renderer.info.render.calls,lights};
+     };
+     return ['day','night'].map(time=>{
+      world.setTime(time);
+      count(); // Refresh changed lighting and shadow state.
+      const root=scene.getObjectByName('heritage-orange-tip-locality');
+      const withTip=count();
+      if(root)root.visible=false;
+      let withoutTip;
+      try{withoutTip=count();}finally{if(root)root.visible=true;}
+      return {time,withTip,withoutTip,loaded:Boolean(root),webglError:gl.getError()};
+     });
+    }finally{Scene.prototype.onBeforeRender=previous;}
+   });
+   for(const row of comparison){
+    assert.deepEqual(row.withTip,row.withoutTip,`${name} ${row.time}`);
+    assert.equal(row.webglError,0,`${name} ${row.time}`);
+    if(name==='orange-isle')assert.ok(row.loaded);
+   }
+   hotspots.push({name,comparison});
+  }
+  evidence.checks.push({name:'orange-tip-five-hotspots',passed:true,hotspots});
+  console.log('QA Orange Isle Tip day/night photos and five hotspots passed');
+ }finally{await page.close();}
 }

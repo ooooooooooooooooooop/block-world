@@ -82,7 +82,7 @@ export function createPlaceBindings(pois=[]){
  function destination(poi,{records=[],from={x:0,z:0}}={}){
   const object=get(poi);if(!object)return null;const anchors=[...object.anchors.values()];
   anchors.push(...connectionEntranceAnchors(object.objectId,records));
-  for(const role of ['entrance','observation']){const eligible=anchors.filter(a=>a.role===role&&a.public&&a.connectionId).sort((a,b)=>separation(a.world,from)-separation(b.world,from));if(eligible.length)return copy(eligible[0]);}
+  for(const role of ['entrance','observation']){const eligible=anchors.filter(a=>a.role===role&&a.public&&(a.connectionId||a.defaultDestination)).sort((a,b)=>separation(a.world,from)-separation(b.world,from));if(eligible.length)return copy(eligible[0]);}
   const representative=object.representatives.find(p=>p.id===poi.id)??object.representatives[0];return representative?{...copy(representative),objectId:object.objectId,world:{x:representative.world.x,z:representative.world.z},connectionId:null,public:null}:null;
  }
  function release(owner){for(const object of objects.values()){for(const[root,binding]of object.roots)if(binding.owner===owner)object.roots.delete(root);for(const[id,anchor]of object.anchors)if(anchor.owner===owner)object.anchors.delete(id);for(const[key,space]of object.spaces)if(space.owner===owner)object.spaces.delete(key);}}

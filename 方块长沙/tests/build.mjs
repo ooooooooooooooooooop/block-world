@@ -5,6 +5,7 @@ import {validateBuildingHeightEvidence} from '../src/building-dimensions.mjs';
 const manifest=JSON.parse(await readFile('data/world-manifest.json','utf8'));
 const files=['index.html','styles.css','src/app.mjs','src/world.mjs','src/geo.mjs','src/routes.mjs','src/landmarks.mjs','src/wuyi.mjs','src/wuyi-data.mjs','data/pois.json','data/pois.csv','data/sources.json','data/world-manifest.json','data/graph.json','data/map.json','data/data-report.json',...Object.values(manifest.chunks)];
 files.push('data/urban-boundary.geojson','data/urban-scope-source.json','data/road-profiles.json','data/water-bodies.json');
+files.push('data/authoring/orange-tip.json');
 if(manifest.environmentObjects)files.push(manifest.environmentObjects.catalogFile);
 assert.equal((await readdir('dist/data/chunks')).filter(f=>f.endsWith('.json')).length,Object.keys(manifest.chunks).length,'Build still contains obsolete region chunks');
 async function tree(path){const files=[];for(const entry of await readdir(path,{withFileTypes:true})){const name=path+'/'+entry.name;if(entry.isDirectory())files.push(...await tree(name));else files.push(name);}return files;}

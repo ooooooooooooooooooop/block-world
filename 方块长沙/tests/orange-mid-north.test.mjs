@@ -13,7 +13,8 @@ import {scenicFootprintTouchesRegion} from '../src/scenic-furniture.mjs';
 import {ACTOR_BODY} from '../src/actor-motion.mjs';
 import {ROAD_SECTION_DEFAULTS} from '../src/road-sections.mjs';
 import {traceWalk,sweptFootHeight} from '../src/walk-trace.mjs';
-import {carveSurfaceOpenings,disposeTree,hitsFurniture,sampleBaseTerrain,segmentHitsFurniture} from '../src/world.mjs';
+import {carveSurfaceOpenings,createWorld,disposeTree,hitsFurniture,sampleBaseTerrain,segmentHitsFurniture} from '../src/world.mjs';
+import {fixture} from './helpers/city-route-world.mjs';
 
 const json=path=>JSON.parse(readFileSync('data/'+path+'.json'));
 const pois=json('pois').records;
@@ -46,11 +47,101 @@ test('source takeover requires the unique original roof in its owner and an asse
  assert.deepEqual(openings[0].polygon,source.polygon.slice(0,-1));
  assert.deepEqual(openings[0].layers,['ground']);
  assert.deepEqual(heritageGradingFields([site],entry),[]);
- const tip=makeEntry('-5_3'),deferred=pois.find(p=>p.id==='osm-node-3741318540');
+ const tip=makeEntry('-5_3'),tipPoi=pois.find(p=>p.id==='osm-node-3741318540');
  kit.prepare(tip,tip,pois,sampleBaseTerrain);
- assert.ok(kit.ownsPoi(deferred));
- assert.ok(!tip.heritageSites.some(s=>s.objectId==='osm:node/3741318540'));
+ assert.ok(kit.ownsPoi(tipPoi));
+ assert.equal(tip.heritageSites.filter(s=>s.objectId==='osm:node/3741318540').length,1);
  kit.dispose();
+});
+
+test('Orange Isle Tip keeps its source footways, public observation, collision and photo identity',async t=>{
+ const {options,graph,records}=fixture(t);
+ const input=json('authoring/orange-tip'),rawGraph=json('graph');
+ const poi=records.find(p=>p.id==='osm-node-3741318540');
+ assert.deepEqual(input.source.position,{lon:poi.position.lon,lat:poi.position.lat});
+ assert.equal(input.design.estimated,true);
+ assert.equal(input.design.status,'reference-estimate');
+ assert.equal(input.source.surveyedBuildingFootprint,false);
+ const sourceNode=graph.nodes.get(input.source.graphNode);
+ const world=await createWorld({...options,manifest:{...options.manifest,start:sourceNode}});
+ t.after(world.dispose);
+ assert.ok(await world.restore(sourceNode));
+ const place=world.getPlaceBindings().find(p=>p.objectId===input.objectId);
+ assert.equal(place.kind,'locality');
+ assert.equal(place.renderedRoots,1);
+ const destination=world.getPlaceDestination(poi);
+ assert.equal(destination.role,'observation',JSON.stringify(place));
+ assert.equal(destination.public,true);
+ assert.equal(destination.source.estimated,true);
+ const {approach,world:arrival}=destination;
+ assert.ok(place.sources.some(s=>s.snapshot==='data/authoring/orange-tip.json'&&s.estimated));
+ const plaza=json('public-areas').chunks[input.owner].find(a=>a.sourceKey===input.source.plaza);
+ assert.ok(regionContains(plaza,arrival.x,arrival.z));
+ const assertWalk=(a,b)=>{for(const [from,to] of [[a,b],[b,a]]){
+  const trace=world.traceWalk(from,to,{body:true});
+  assert.ok(trace.allowed,JSON.stringify({from,to,last:trace.last,reason:trace.reason}));
+ }};
+ const incident=rawGraph.edges.filter(e=>e[0]===sourceNode.id||e[1]===sourceNode.id);
+ assert.equal(incident.length,4);
+ for(const edge of incident){
+  const peer=graph.nodes.get(edge.find((id,i)=>i<2&&id!==sourceNode.id));
+  assertWalk({...peer,y:world.getWalkingSurfaceAt(peer)},approach);
+ }
+ assertWalk(approach,arrival);
+ const route=await world.planPlaceRoute(graph,poi);
+ assert.ok(route.reachable,route.reason);
+ assert.deepEqual(route.destination.world,arrival);
+ const center={x:sourceNode.x+input.design.monumentOffsetMeters.x,z:sourceNode.z+input.design.monumentOffsetMeters.z,y:arrival.y};
+ assert.ok(regionContains(plaza,center.x,center.z));
+ assert.equal(world.traceWalk(arrival,center,{body:true}).allowed,false);
+ world.setCameraMode('first');
+ for(const time of ['day','night']){
+  world.setTime(time);
+  assert.ok(await world.restore({...arrival,yaw:-3*Math.PI/4,pitch:-.12}));
+  assert.ok(world.getState().arrivals.some(a=>a.objectId===input.objectId&&a.role==='observation'));
+  assert.equal(world.getAmbience().place?.placeId,'isle-tip');
+  assert.ok(world.getPhotoSubjects().some(subject=>subject.objectId===input.objectId),time);
+ }
+});
+
+test('Orange Isle Tip releases all chunk geometry and its shared finish resources',t=>{
+ const previous=globalThis.document;
+ t.after(()=>{globalThis.document=previous;});
+ globalThis.document={createElement(){
+  const canvas={};
+  canvas.getContext=()=>({canvas,fillText(){},measureText:text=>({width:text.length*20})});
+  return canvas;
+ }};
+ const kit=createHeritageKit(),shared=new Map();
+ const watch=(map,resource)=>{
+  if(!resource||map.has(resource))return;
+  map.set(resource,0);
+  resource.addEventListener('dispose',()=>map.set(resource,map.get(resource)+1));
+ };
+ for(let cycle=0;cycle<10;cycle++){
+  const entry=makeEntry('-5_3'),owned=new Map();
+  kit.prepare(entry,entry,pois,sampleBaseTerrain);
+  const site=entry.heritageSites.find(s=>s.id==='orange-tip-locality');
+  assert.deepEqual(heritageGradingFields([site],entry),[]);
+  const {group}=kit.assemble(site,entry,(x,z)=>sampleBaseTerrain(entry,x,z));
+  entry.group.add(group);
+  group.traverse(mesh=>{
+   if(!mesh.isMesh)return;
+   watch(owned,mesh.geometry);
+   watch(shared,mesh.material);
+   watch(shared,mesh.material.map);
+  });
+  assert.equal(owned.size,6);
+  const index=createWalkSurfaceIndex(entry.group);
+  assert.ok(index.obstacles.length);
+  index.dispose();
+  disposeTree(entry.group);
+  assert.ok([...owned.values()].every(n=>n===1));
+  assert.ok([...shared.values()].every(n=>n===0));
+ }
+ assert.ok([...shared.keys()].some(r=>r.isTexture));
+ kit.dispose();
+ assert.ok([...shared.values()].every(n=>n===1));
 });
 
 test('stele skirt meets the real plaza within 1mm and admits a body in both directions under the canopy',()=>{

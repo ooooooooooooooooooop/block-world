@@ -892,6 +892,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       const {x,z}=wuyiStart,y=sampleTerrain(findEntry(x,z),x,z);
       if(Number.isFinite(y))representativeAnchors.push({placeId:'wuyi-square',x,y,z});
       for(const entry of entries.values()){
+        representativeAnchors.push(...entry.observationSoundAnchors??[]);
         for(const guide of entry.landmarkGuides??[]){
           const placeId=soundPlaceId(guide.objectId)??soundPlaceId(guide.id);
           if(placeId)for(const anchor of guide.anchors)representativeAnchors.push({...anchor,placeId});
@@ -1414,8 +1415,21 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       if(observation){const x=observation.x,z=observation.z,y=sampleTerrain(findEntry(x,z),x,z);if(Number.isFinite(y))placeBindings.addAnchor(record.objectId,{id:root.name+':observation',role:'observation',world:{x,y,z},owner:entry.key,public:Boolean(standingSupport({x,y,z})),connectionId:observation.connectionId??null,source:{basis:observation.source,estimated:true},sourceVersion,positionContext:'outdoor-ground'});}
     }
     entry.group.traverse(root=>{const h=root.userData.heritage;if(!h)return;
-      placeBindings.register({objectId:h.objectId,name:h.name,poiIds:h.poiId?[h.poiId]:[],sourceKeys:h.sourceKeys,kind:'heritage',source:{url:h.source,photo:h.photo,snapshot:'src/heritage-sites.mjs',assemblyVersion:HERITAGE_ASSEMBLY_VERSION}},root,{owner:entry.key});
+      placeBindings.register({objectId:h.objectId,name:h.name,poiIds:h.poiId?[h.poiId]:[],sourceKeys:h.sourceKeys,kind:h.kind??'heritage',source:{url:h.source,photo:h.photo,snapshot:h.provenance??'src/heritage-sites.mjs',assemblyVersion:HERITAGE_ASSEMBLY_VERSION,...(h.estimated?{estimated:true}:{})}},root,{owner:entry.key});
       if(h.observation){const world={x:h.frame.centre[0]+h.observation.offset.x,z:h.frame.centre[1]+h.observation.offset.z},y=sampleTerrain(findEntry(world.x,world.z),world.x,world.z);
+        if(h.observation.approach){
+          const graphPoint=h.observation.approach;
+          const start=standingSupportAt(graphPoint),end=standingSupportAt({...world,y});
+          if(!start||!end)return;
+          const approach={...graphPoint,y:start.y},target={...world,y:end.y};
+          if(!bodyWalk(approach,target,{countProbes:false}).allowed||!bodyWalk(target,approach,{countProbes:false}).allowed)return;
+          placeBindings.addAnchor(h.objectId,{id:h.id+':observation',role:'observation',world:target,approach,
+            owner:entry.key,public:true,defaultDestination:true,connectionId:null,positionContext:'outdoor-ground',
+            source:{basis:h.observation.source,graphNode:h.observation.graphNode,estimated:true},sourceVersion:HERITAGE_ASSEMBLY_VERSION});
+          const placeId=soundPlaceId(h.poiId);
+          if(placeId)(entry.observationSoundAnchors??=[]).push({...target,placeId});
+          return;
+        }
         if(Number.isFinite(y))placeBindings.addAnchor(h.objectId,{id:h.id+':observation',role:'observation',world:{...world,y},owner:entry.key,public:Boolean(standingSupport({...world,y})),connectionId:null,source:{basis:h.observation.source,estimated:true},sourceVersion:HERITAGE_ASSEMBLY_VERSION,positionContext:'outdoor-ground'});
       }
     });
