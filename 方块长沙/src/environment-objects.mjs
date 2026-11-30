@@ -6,6 +6,7 @@ import {fontStack} from './typography.mjs';
 import {createSceneSignTexture} from './scene-signs.mjs';
 import {chunkKey} from './geo.mjs';
 import {createPlanarIndex} from './planar-index.mjs';
+import {setCanopyAttributes} from './canopy-foliage.mjs';
 import {ENVIRONMENT_VARIANTS,resolveEnvironmentVariant,treeVariantParts,environmentCrownRadius} from './environment-variants.mjs';
 import {FURNITURE_PROFILES,FURNITURE_VARIANTS,resolveFurnitureVariant,validateFurnitureDimensions,furnitureParts,groundFurniture,furnitureEmitters} from './street-furniture.mjs';
 export {ENVIRONMENT_VARIANTS,environmentCrownRadius} from './environment-variants.mjs';
@@ -110,6 +111,14 @@ function createWoodPass(unit, sources, shadowFrustum, shadow) {
  const geometry=shadow?unit:unit.clone();
  const sizes=shadow?null:new THREE.InstancedBufferAttribute(new Float32Array(capacity*3),3).setUsage(THREE.DynamicDrawUsage);
  if(sizes)geometry.setAttribute('instancePartSize',sizes);
+ const crownAttributes=[];
+ if(!shadow)for(const name of ['instanceCrown','instanceCrownWindBase']){
+  const source=sources[0].geometry.getAttribute(name);
+  if(!source)continue;
+  const attribute=new THREE.InstancedBufferAttribute(new Float32Array(capacity*source.itemSize),source.itemSize).setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute(name,attribute);
+  crownAttributes.push([name,attribute]);
+ }
  const mesh=new THREE.InstancedMesh(geometry,sources[0].material,capacity);
  mesh.name=sources[0].name;
  mesh.userData.environment=true;
@@ -120,7 +129,7 @@ function createWoodPass(unit, sources, shadowFrustum, shadow) {
  mesh.receiveShadow=!shadow;
  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
  if(!shadow)mesh.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(capacity*3),3).setUsage(THREE.DynamicDrawUsage);
- const attributes=shadow?[mesh.instanceMatrix]:[mesh.instanceMatrix,mesh.instanceColor,sizes];
+ const attributes=shadow?[mesh.instanceMatrix]:[mesh.instanceMatrix,mesh.instanceColor,sizes,...crownAttributes.map(([,attribute])=>attribute)];
  // The original spatial batches remain the authoritative CPU ray targets.
  mesh.raycast=()=>{};
  const box=new THREE.Box3(),worldMatrix=new THREE.Matrix4(),inverse=new THREE.Matrix4();
@@ -187,6 +196,10 @@ function createWoodPass(unit, sources, shadowFrustum, shadow) {
    if(sizes){
     mesh.instanceColor.array.set(source.instanceColor.array.subarray(3*start,3*end),3*mesh.count);
     sizes.array.set(source.geometry.attributes.instancePartSize.array.subarray(3*start,3*end),3*mesh.count);
+    for(const [name,attribute] of crownAttributes){
+     const n=attribute.itemSize;
+     attribute.array.set(source.geometry.getAttribute(name).array.subarray(n*start,n*end),n*mesh.count);
+    }
    }
    mesh.boundingBox.union(source.boundingBox);
    mesh.count+=end-start;
@@ -213,10 +226,20 @@ export function createEnvironmentKit({materialFor,woodShadowFrustum=null,profile
   if(disposed)throw new Error('Environment kit disposed');const root=new THREE.Group();root.name='shared-environment';const batches=new Map(),objects=[];
   for(const row of records){
    const object=groundFurniture(resolveEnvironmentObject(row,{profiles,variants,furnitureVariants}),heightAt);if(!Number.isFinite(object.y))throw new RangeError('Environment object has no finite ground elevation');const q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),object.yaw);objects.push(object);
-   for(const part of environmentParts(object)){
+   const parts=environmentParts(object);
+   const leaves=parts.filter(part=>part.role==='leaf');
+   let crown;
+   if(leaves.length){
+    const base=Math.min(...leaves.map(part=>part.position[1]-part.size[1]/2));
+    const top=Math.max(...leaves.map(part=>part.position[1]+part.size[1]/2));
+    const anchor=Math.max(base,...parts.filter(part=>part.role==='bark').map(part=>
+     part.from?Math.max(part.from[1],part.to[1])+part.width/2:part.position[1]+part.size[1]/2));
+    crown={x:object.x-entry.originX,z:object.z-entry.originZ,base:object.y+base,top:object.y+top,anchor:object.y+anchor};
+   }
+   for(const part of parts){
     const t=componentTransform(part);t.position.applyQuaternion(q).add(new THREE.Vector3(object.x-entry.originX,object.y,object.z-entry.originZ));t.rotation.premultiply(q);
     if(!batches.has(part.role))batches.set(part.role,[]);
-    batches.get(part.role).push({matrix:new THREE.Matrix4().compose(t.position,t.rotation,t.size),size:t.size,tint:part.role==='leaf'?object.leafTint??0xffffff:0xffffff,id:object.id});
+    batches.get(part.role).push({matrix:new THREE.Matrix4().compose(t.position,t.rotation,t.size),size:t.size,tint:part.role==='leaf'?object.leafTint??0xffffff:0xffffff,id:object.id,crown});
    }
    entry.furniture??=[];entry.furniture.push(...environmentColliders(object,{baseElevation:object.y}));
    entry.environmentLightEmitters??=[];
@@ -232,7 +255,9 @@ export function createEnvironmentKit({materialFor,woodShadowFrustum=null,profile
   for(const [role,all]of batches)for(const parts of partitionRenderItems(all,p=>[p.matrix.elements[12],p.matrix.elements[13],p.matrix.elements[14]],{
    trianglesPerItem:12,maxTriangles:role==='leaf'||role==='bark'?12288:undefined
   })){
-   const geometry=unit.clone();geometry.setAttribute('instancePartSize',new THREE.InstancedBufferAttribute(new Float32Array(parts.flatMap(p=>p.size.toArray())),3));const mesh=new THREE.InstancedMesh(geometry,material(role),parts.length);mesh.name=`environment-${role}`;parts.forEach((p,i)=>{mesh.setMatrixAt(i,p.matrix);mesh.setColorAt(i,new THREE.Color(p.tint));});mesh.castShadow=castShadow;mesh.receiveShadow=true;mesh.computeBoundingBox();mesh.computeBoundingSphere();const centre=mesh.boundingBox.getCenter(new THREE.Vector3()),cell=renderCellKey(centre.x,centre.y,centre.z);mesh.userData.environment=true;mesh.userData.renderCell=cell;mesh.userData.instanceOwners=parts.map(p=>p.id);root.add(mesh);evidence.push({role,cell,instances:parts.length,metreUv:!!mesh.material.map,dimensionEntries:geometry.attributes.instancePartSize.count,castShadow});
+   const geometry=unit.clone();geometry.setAttribute('instancePartSize',new THREE.InstancedBufferAttribute(new Float32Array(parts.flatMap(p=>p.size.toArray())),3));
+   if(role==='leaf')setCanopyAttributes(geometry,parts.map(p=>p.crown));
+   const mesh=new THREE.InstancedMesh(geometry,material(role),parts.length);mesh.name=`environment-${role}`;parts.forEach((p,i)=>{mesh.setMatrixAt(i,p.matrix);mesh.setColorAt(i,new THREE.Color(p.tint));});mesh.castShadow=castShadow;mesh.receiveShadow=true;mesh.computeBoundingBox();mesh.computeBoundingSphere();const centre=mesh.boundingBox.getCenter(new THREE.Vector3()),cell=renderCellKey(centre.x,centre.y,centre.z);mesh.userData.environment=true;mesh.userData.renderCell=cell;mesh.userData.instanceOwners=parts.map(p=>p.id);root.add(mesh);evidence.push({role,cell,instances:parts.length,metreUv:!!mesh.material.map,dimensionEntries:geometry.attributes.instancePartSize.count,castShadow});
    if(woodPassBatching&&woodShadowFrustum&&(role==='leaf'||role==='bark')){
     if(!woodSources.has(role))woodSources.set(role,[]);
     woodSources.get(role).push(mesh);

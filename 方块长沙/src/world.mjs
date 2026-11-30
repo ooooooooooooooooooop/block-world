@@ -38,6 +38,7 @@ import {createCityLighting} from './city-lighting.mjs';
 import {createCityClouds} from './city-clouds.mjs';
 import {createCityWeather,isWeatherMode,rainShelter} from './city-weather.mjs';
 import {createHeightRiverFog} from './height-river-fog.mjs';
+import {createCanopyFoliage} from './canopy-foliage.mjs';
 import {createCityWater} from './city-water.mjs';
 import {createStreetscapeKit} from './streetscape-details.mjs';
 import {buildPublicFurniture} from './procedural-public-furniture.mjs';
@@ -854,6 +855,9 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   scene.background = new THREE.Color(0x88badb);
   scene.fog = new THREE.Fog(0x88badb, QUALITY_PRESETS[qualityMode].fogNear, QUALITY_PRESETS[qualityMode].fogFar);
   const heightRiverFog = createHeightRiverFog(waterBodies);
+  const canopyFoliage = visualDetails.canopyFoliage === false ? null : createCanopyFoliage({
+    motionPreference: canvas.ownerDocument?.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)'),
+  });
   const camera = new THREE.PerspectiveCamera(65, 1, 0.1, QUALITY_PRESETS[qualityMode].cameraFar);
   const cameraRig = createThirdPersonRig(camera);
   const worldRoot = new THREE.Group();
@@ -1686,6 +1690,9 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       registerSceneSources(entry);
       if(scenicStaticBatching)batchScenicStaticMeshes(entry.group);
       heightRiverFog.observeWater(entry.water);
+      if (canopyFoliage) entry.group.traverse(({ geometry, material }) => {
+        if (geometry?.hasAttribute('instanceCrown')) canopyFoliage.apply(material);
+      });
       heightRiverFog.attach(entry.group);
       spawnNpcs(entry);
       contactShadows.register(key,entry.group,[...entry.treeContacts,...entry.streetscape.treeContacts]);
@@ -2638,6 +2645,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   function update(dtSeconds, input = {}, advanceClock = true, frame) {
     if (disposed || !Number.isFinite(player.x)) return;
     const dt = clamp(Number(dtSeconds) || 0, 0, 0.1);
+    canopyFoliage?.update(dt);
     if (dt && advanceClock && !clockSuspended && !photoMode && clock.playing) {
       clock.hour = advanceHour(clock.hour, dt);
       applyClockLighting();
@@ -2863,6 +2871,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     syncWeatherShelter();
     const cameraWorld = { x:camera.position.x + renderOriginX, z:camera.position.z + renderOriginZ };
     heightRiverFog.sync({...cameraWorld,time:timeMode,weather,blend:clockSample?.pmrem,interior:cameraShelter==='interior'});
+    canopyFoliage?.sync({originX:renderOriginX,originZ:renderOriginZ,time:timeMode,weather,
+      blend:clockSample?.pmrem,reducedMotion:visualDetails.reducedMotion});
     traffic.sync({cameraWorld:player, renderOriginX, renderOriginZ});
     riverBoats.sync({cameraWorld,renderOriginX,renderOriginZ,loadedEntries:entries});
     streetscapeKit.syncEcology(entries.values(), {quality:qualityMode, cameraWorld, enabled:ecologyEnabled});
@@ -3222,7 +3232,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     cityWeather.dispose();cityWater.dispose();environmentKit.dispose();streetLighting.dispose();streetscapeKit.dispose();cityClouds.dispose();coverArray.dispose();
     for (const material of surfaceMaterials.values())material.dispose();
     reliefUnitBox?.dispose();reliefUnitBox=null;
-    worldRoot.remove(peopleBatch.root);peopleBatch.dispose();cityBuildingKit.dispose();heritageKit.dispose();sourceModelKit.dispose();wuyiKit.dispose();surfaces.dispose();materials.dispose();lighting.dispose();heightRiverFog.dispose();releaseShadowTargets();renderer.dispose();
+    worldRoot.remove(peopleBatch.root);peopleBatch.dispose();cityBuildingKit.dispose();heritageKit.dispose();sourceModelKit.dispose();wuyiKit.dispose();surfaces.dispose();materials.dispose();lighting.dispose();heightRiverFog.dispose();
+    canopyFoliage?.dispose();releaseShadowTargets();renderer.dispose();
   }
 
   heightRiverFog.attach(scene);

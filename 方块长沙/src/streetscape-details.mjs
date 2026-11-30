@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { regionContains } from './surface-openings.mjs';
 import { SCENIC_COMPOUNDS } from './scenic-compounds.mjs';
 import { MEMORIAL_FACADES } from './heritage-sites.mjs';
+import { setCanopyAttributes } from './canopy-foliage.mjs';
 
 // Expressive streetscape & architectural visual details (crosswalks, street trees,
 // planters, benches, storefront awnings, glowing Changsha signs, rooftop boxes).
@@ -237,6 +238,7 @@ function polygonSignedArea(ring) {
 function buildInstancedBoxes(items, material, name) {
   if (!items.length) return null;
   const geometry = new THREE.BoxGeometry(1, 1, 1);
+  if (name === 'streetscape-canopy') setCanopyAttributes(geometry, items.map(item => item.crown));
   const mesh = new THREE.InstancedMesh(geometry, material, items.length);
   mesh.name = name;
   mesh.castShadow = false;
@@ -269,6 +271,7 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
   const matPlanter = createMaterial(0xb4b8bc, { map: surfaces.texture('stone') });
   const matTrunk = createMaterial(0x7c5a3c, { map: surfaces.texture('bark') });
   const matLeaf = createMaterial(0xffffff, { map: surfaces.texture('leaf') });
+  const matGroundcover = createMaterial(0xffffff, { map: matLeaf.map });
   const matAccent = createMaterial(0xffffff);
   const matRoof = createMaterial(0xffffff, { map: surfaces.texture('stone') });
   const matSign = new THREE.MeshLambertMaterial({
@@ -298,7 +301,7 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
   };
   matHistoric.customProgramCacheKey = () => 'historic-lantern-glow';
 
-  const sharedMaterials = [matMarking, matPlanter, matTrunk, matLeaf, matAccent, matRoof, matSign, matHistoric];
+  const sharedMaterials = [matMarking, matPlanter, matTrunk, matLeaf, matGroundcover, matAccent, matRoof, matSign, matHistoric];
   for (const m of sharedMaterials) m.userData.worldShared = true;
 
   let timeMode = 'day';
@@ -497,8 +500,10 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
               const leafColor = LEAF_COLORS[Math.floor(hash2D(wx, wz, 31) * LEAF_COLORS.length)];
               const crownW = 2.5 * scale;
               const crownH = 1.65 * scale;
-              leaves.push({ x: wx - ox, y: wy + 0.32 + trunkH + crownH * 0.35, z: wz - oz, ry: yaw, sx: crownW, sy: crownH, sz: crownW, color: leafColor });
-              leaves.push({ x: wx - ox, y: wy + 0.32 + trunkH + crownH * 1.05, z: wz - oz, ry: yaw, sx: crownW * 0.68, sy: crownH * 0.65, sz: crownW * 0.68, color: leafColor });
+              const anchor = wy + 0.32 + trunkH;
+              const crown = { x: wx - ox, z: wz - oz, base: anchor - crownH * .15, anchor, top: anchor + crownH * 1.375 };
+              leaves.push({ x: crown.x, y: anchor + crownH * 0.35, z: crown.z, ry: yaw, sx: crownW, sy: crownH, sz: crownW, color: leafColor, crown });
+              leaves.push({ x: crown.x, y: anchor + crownH * 1.05, z: crown.z, ry: yaw, sx: crownW * 0.68, sy: crownH * 0.65, sz: crownW * 0.68, color: leafColor, crown });
             } else if (accents.length < 260) {
               // Wooden street bench + small green planter box
               const benchColor = BENCH_COLORS[Math.floor(hash2D(wx, wz, 43) * BENCH_COLORS.length)];
@@ -675,7 +680,7 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     const highGroundcover = [...groundcover.slice(48), ...extraGroundcover].slice(0, 96 - medium.length);
     const highVerges = verges.slice(0, 144 - medium.length - highGroundcover.length);
     const ecology = {
-      mesh: buildInstancedBoxes([...medium, ...highGroundcover, ...highVerges], matLeaf, 'streetscape-ecology'),
+      mesh: buildInstancedBoxes([...medium, ...highGroundcover, ...highVerges], matGroundcover, 'streetscape-ecology'),
       mediumCount: medium.length,
       highCount: medium.length + highGroundcover.length + highVerges.length,
       counts: { groundcover: medium.length + highGroundcover.length, verges: highVerges.length },
