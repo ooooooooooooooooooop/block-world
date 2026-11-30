@@ -1352,6 +1352,9 @@ async function loadEnvironmentObjects(manifest){
  if(hash!==binding.catalogSha256)throw new Error('环境资料与当前地图版本不一致');return JSON.parse(new TextDecoder().decode(bytes));
 }
 async function boot(){try{
+ // The first visit can exceed the browser's default 250 timing entries
+ // before the worker takes control, including the spawn chunk and textures.
+ if(isSecureContext&&'serviceWorker' in navigator)performance.setResourceTimingBufferSize?.(1024);
  const facadeData=Promise.all([
   loadOptionalJson('/data/district-boundaries.geojson',data=>Array.isArray(data?.features)),
   loadOptionalJson('/data/water-bodies.json',data=>Array.isArray(data?.bodies)),
@@ -1376,5 +1379,12 @@ async function boot(){try{
  hud=createGameHud({world,pois,getRoute:()=>route,getTrail:()=>trail,getJourney:()=>journey,experience,onTrack:trackLookout,onPhoto:openPhotoById,narratives:poiNarratives,audioGuides,audioGuidesV2,audioGuidesEn,pack6Art,onGuide:toggleAudioGuide,onVoiceClip:playNpcVoice,getGuideState:()=>audio.guideState()});hud.setPoiVisuals(poiVisuals);hud.setPack6Art(pack6Art);renderWelcomeCover();renderScenicRoutesSection();renderWalkRadioSection();bind();$('data-status').textContent=`地图收录 ${pois.filter(p=>p.world).length} 处有位置的地点。旅途可保存进度后继续；路线按可用道路资料规划。`;$('continue-button').hidden=!readProgress();$('loading').hidden=true;$('welcome').hidden=false;tickFrame=requestAnimationFrame(tick);
  window.__game={world,audio,manifest,pois,narratives:poiNarratives,narrativesEn:poiNarrativesEn,dialogues:npcDialogues,dialoguesV2:npcDialoguesV2,audioGuides,audioGuidesV2,audioGuidesEn,poiVisuals,pack6Art,walkStories,walkStoriesEn,poiChronicles,setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};
  console.info('方块长沙 ready',{pois:pois.length,chunks:Object.keys(manifest.chunks).length});if(typeof requestIdleCallback==='function'){requestIdleCallback(()=>ensureGraph().catch(()=>{}),{timeout:4000});}else{setTimeout(()=>ensureGraph().catch(()=>{}),1500);}
+ if(isSecureContext&&'serviceWorker' in navigator){
+  const prepareOffline=()=>void import('./pwa.mjs').then(({registerOffline})=>registerOffline()).catch(()=>{});
+  requestAnimationFrame(()=>{
+   if(typeof requestIdleCallback==='function')requestIdleCallback(prepareOffline,{timeout:4000});
+   else setTimeout(prepareOffline,1500);
+  });
+ }
 }catch(e){console.error(e);$('loading').innerHTML=`<strong>城市暂未准备好</strong><p>${escapeHtml(e.message)}</p><p>请确认游戏文件完整、本地服务正在运行，然后刷新重试。</p>`;}}
 boot();

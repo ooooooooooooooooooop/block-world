@@ -44,7 +44,7 @@ function observe(page){
  page.on('response',r=>{if(r.status()>=400)errors.push({kind:'http',status:r.status(),url:r.url()});});
 }
 async function checkMobile(browser,baseUrl,boot,viewport){
- const page=await browser.newPage({viewport,hasTouch:true,isMobile:true,deviceScaleFactor:1});
+ const page=await browser.newPage({viewport,hasTouch:true,isMobile:true,deviceScaleFactor:1,serviceWorkers:'block'});
  const firstError=errors.length;
  observe(page);
  const tap=selector=>page.locator(selector).tap();
@@ -161,7 +161,7 @@ async function checkMobile(browser,baseUrl,boot,viewport){
  }finally{await page.close();}
 }
 async function checkOfflineTravel(browser,baseUrl,boot){
- const page=await browser.newPage({viewport:{width:640,height:480},deviceScaleFactor:1});
+ const page=await browser.newPage({viewport:{width:640,height:480},deviceScaleFactor:1,serviceWorkers:'block'});
  const context=page.context(),failures=[];
  const ahead=new URL('/data/chunks/0_1.json',baseUrl).href;
  let blocked=true,requests=0;
@@ -269,7 +269,7 @@ async function checkOfflineTravel(browser,baseUrl,boot){
  }finally{await context.close();}
 }
 async function checkPhotoStamps(browser,baseUrl,boot){
- const page=await browser.newPage({viewport:{width:640,height:480},deviceScaleFactor:1});
+ const page=await browser.newPage({viewport:{width:640,height:480},deviceScaleFactor:1,serviceWorkers:'block'});
  observe(page);
  try{
   const stampStarted=performance.now();
@@ -436,7 +436,7 @@ try{
  await Promise.race([once(preview.stdout,'data'),previewExit.then(()=>{throw Error('dist preview exited');})]);
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||undefined,
    args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--enable-webgl','--ignore-gpu-blocklist']});
- page=await browser.newPage({viewport,deviceScaleFactor:1});
+ page=await browser.newPage({viewport,deviceScaleFactor:1,serviceWorkers:'block'});
  observe(page);
  const close=id=>page.locator(`[data-close="${id}"]`).click();
  const readSave=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)),storageKey);
@@ -967,7 +967,7 @@ try{
  await page.close();
  page=null;
  const legacyFixture=await checkPhotoStamps(browser,baseUrl,boot);
- const legacy=await browser.newPage({viewport,deviceScaleFactor:1});
+ const legacy=await browser.newPage({viewport,deviceScaleFactor:1,serviceWorkers:'block'});
  observe(legacy);
  const {legacyPhoto,legacyReceipt}=legacyFixture;
  await legacy.route('**/qa-legacy-seed',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><title>Legacy album fixture</title>'}));
@@ -1023,7 +1023,7 @@ finally{
 }
 
 async function checkOrangeTip(browser,baseUrl,boot){
- const page=await browser.newPage({viewport:{width:640,height:480}});
+ const page=await browser.newPage({viewport:{width:640,height:480},serviceWorkers:'block'});
  observe(page);
  const id='osm:node/3741318540';
  try{

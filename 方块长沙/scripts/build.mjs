@@ -21,7 +21,7 @@ const boatAudit=await auditRiverBoatRoutes({manifest,routePlan:RIVER_BOAT_ROUTE_
 if(!boatAudit.ok)throw new Error('Xiangjiang boat route audit failed: '+JSON.stringify(boatAudit.failures));
 console.log('Xiangjiang boat route audit passed for '+boatAudit.routes.map(r=>r.id).join(', '));
 await mkdir(out,{recursive:true});
-for(const item of ['index.html','styles.css','src','assets'])await cp(resolve(root,item),resolve(out,item),{recursive:true});
+for(const item of ['index.html','styles.css','manifest.webmanifest','sw.js','src','assets'])await cp(resolve(root,item),resolve(out,item),{recursive:true});
 await mkdir(resolve(out,'data'),{recursive:true});
 for(const item of ['pois.json','pois.csv','sources.json','world-manifest.json','graph.json','map.json','data-report.json','building-assets.json','building-assemblies.json','building-height-evidence.json','building-exteriors.json','urban-boundary.geojson','district-boundaries.geojson','urban-scope-source.json','road-profiles.json','road-dimensions.json','water-bodies.json','public-areas.json'])await cp(resolve(root,'data',item),resolve(out,'data',item));
 const narrativesSource=resolve(root,'data/poi-narratives.json'),narrativesOut=resolve(out,'data/poi-narratives.json');

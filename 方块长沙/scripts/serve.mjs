@@ -14,7 +14,8 @@ const local=req=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remo
 const gameRoot=resolve(fileURLToPath(new URL('../',import.meta.url))),isGame=root===gameRoot||root===resolve(gameRoot,'dist');
 const lanControl=isGame?createLanControl({gameRoot}):null,compressionCache=createCompressionCache();
 const types={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.geojson':'application/geo+json; charset=utf-8','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml','.woff2':'font/woff2','.woff':'font/woff','.csv':'text/csv; charset=utf-8','.wav':'audio/wav','.mp3':'audio/mpeg','.ogg':'audio/ogg','.glb':'model/gltf-binary'};
-const compressible=new Set(['.html','.mjs','.js','.css','.json','.geojson','.svg','.csv']);
+types['.webmanifest']='application/manifest+json';
+const compressible=new Set(['.html','.mjs','.js','.css','.json','.geojson','.svg','.csv','.webmanifest']);
 const server=http.createServer(async(req,res)=>{
   let requested;try{requested=decodeURIComponent(new URL(req.url,'http://localhost').pathname);}catch{res.writeHead(400).end();return;}
   if(requested.includes('\\')){res.writeHead(400).end();return;}
@@ -31,7 +32,7 @@ const server=http.createServer(async(req,res)=>{
   }
   if(lan&&requested==='/__lan'){res.setHeader('Content-Type','text/html; charset=utf-8');res.setHeader('Cache-Control','no-store');res.end(lanPage(port));return;}
   if(!['GET','HEAD'].includes(req.method)){res.writeHead(405).end();return;}
-  if(lan&&!(/^\/(index\.html|styles\.css|build-info\.json)$/.test(requested)||/^\/(src|assets|data|vendor)\//.test(requested))){res.writeHead(403).end('Forbidden');return;}
+  if(lan&&!(/^\/(index\.html|styles\.css|build-info\.json|manifest\.webmanifest|sw\.js)$/.test(requested)||/^\/(src|assets|data|vendor)\//.test(requested))){res.writeHead(403).end('Forbidden');return;}
   if(lan&&/^\/data\/(raw|authoring)(\/|$)/.test(requested)){res.writeHead(403).end('Forbidden');return;}
   if(requested.startsWith('/vendor/three/addons/')&&existsSync(resolve(root,'node_modules/three/examples/jsm'))) requested=requested.replace('/vendor/three/addons/','/node_modules/three/examples/jsm/');
   else if(requested.startsWith('/vendor/three/')&&existsSync(resolve(root,'node_modules/three/build'))) requested=requested.replace('/vendor/three/','/node_modules/three/build/');
@@ -83,5 +84,5 @@ const server=http.createServer(async(req,res)=>{
   }
 });
 server.on('error',e=>{console.error(e.code==='EADDRINUSE'?`端口 ${port} 已被占用。`:e.message);process.exitCode=1;});
-server.listen(port,host,()=>console.log(JSON.stringify({local:`http://127.0.0.1:${port}`,host,...(lan?{lan:lanAddresses(port)}:{})})));
+server.listen(port,host,()=>console.log(JSON.stringify({local:`http://127.0.0.1:${server.address().port}`,host,...(lan?{lan:lanAddresses(port)}:{})})));
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>server.close(()=>process.exit(0)));
