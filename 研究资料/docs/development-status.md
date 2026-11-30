@@ -1,5 +1,27 @@
 # 开发状态
 
+## Stage 16 五项视觉细节升级（2026-11-30，HEAD `18cb6f50`）
+
+| 本地提交 | 改动与专项验证 |
+|---|---|
+| `ed554e75` | 新增双实例批软接地接触阴影（[contact-shadows.mjs](../../方块长沙/src/contact-shadows.mjs)），覆盖 NPC、第三人称主角/单车、车辆与树木，贴合真实地形与坡面；五热点昼夜 ΔDrawCall `+1~+2`、ΔPointLight `0`，SwiftShader 20/20 昼夜低/中档零错，AG-1 审查 `PASS`。 |
+| `42e2f7ac` | 新增跨江拱桥夜间水面光影倒影（0 DrawCall，[city-water.mjs](../../方块长沙/src/city-water.mjs)）与湘江游船单批衰减 V 形尾迹（<= +1 DrawCall，[river-boats.mjs](../../方块长沙/src/river-boats.mjs)），补齐 GLSL `pow`/`normalize` 非负与防除零守卫；五热点昼夜 ΔPointLight `0`，SwiftShader 零错误/零裁白，AG-1 审查 `MINOR` 修复后复验 14/14 全通。 |
+| `4eda7d4e` | 新增湘江高度分层大气江雾（0 DrawCall，[height-river-fog.mjs](../../方块长沙/src/height-river-fog.mjs)），按真实江面高程分层、重定位海拔不变、0.82–1.0 雾距平滑收敛满雾、室内自动关闭，并与既有 `onBeforeCompile` 链式共存；五热点昼夜 ΔDrawCall＝ΔPointLight＝0，SwiftShader 47 组零错，AG-1 审查 `PASS`。 |
+| `3d9a3994` | 新增树冠顶亮底暗立体光影与世界坐标微风顶点摇曳（0 DrawCall，[canopy-foliage.mjs](../../方块长沙/src/canopy-foliage.mjs)），树干接合处锚定防撕裂、晴天 ≤ 0.10 m / 雨天 ≤ 0.18 m、减少动效风摆归零，与高度江雾钩子无损叠加；五热点昼夜 ΔDrawCall＝ΔPointLight＝0，SwiftShader 36 组零错，AG-1 审查 `PASS`。 |
+| `18cb6f50` | 新增夜间行车车灯路面暖光斑单实例批（[traffic-system.mjs](../../方块长沙/src/traffic-system.mjs)），贴合路面高程与桥坡纵坡、雨夜衰减防过曝且远距柔隐；白天 ΔDrawCall `0`，黄昏/夜间 `<= +1`，ΔPointLight `0`，SwiftShader 五一/杜甫江阁/橘子洲东岸零错零裁白，AG-1 审查 `PASS`。 |
+
+**五热点昼夜渲染预算总览（Stage 15 基线 → Stage 16 `18cb6f50`，CPU 渲染测试桩）**。全程新增 PointLight 为 **0**。
+
+| 热点 | 日间 DrawCall（Stage 15 → 16） | 夜间 DrawCall（Stage 15 → 16） | 增量构成 | ΔPointLight |
+|---|---:|---:|---|---:|
+| 五一广场（`wuyi`） | 302 → 304（+2） | 305 → 308（+3） | 接地阴影 +2；夜车灯光斑 +1 | 0 |
+| 杜甫江阁（`dufu`） | 155 → 158（+3） | 160 → 164（+4） | 接地阴影 +2；游船尾迹 +1；夜车灯光斑 +1 | 0 |
+| 橘子洲青年雕塑（`orange-isle`） | 188 → 190（+2） | 191 → 193（+2） | 接地阴影 +1；游船尾迹 +1 | 0 |
+| 岳麓书院（`yuelu`） | 361 → 363（+2） | 364 → 367（+3） | 接地阴影 +2；夜车灯光斑 +1 | 0 |
+| 洋湖白鹭塔（`yanghu`） | 125 → 126（+1） | 126 → 127（+1） | 接地阴影 +1 | 0 |
+
+**整合验收回执（Stage 16 收官）**。默认 4 GiB Node 堆全量 `npm run verify` 通过 **1,499/1,499** 项（0 fail / 0 cancelled / 0 skipped / 0 todo，612.48 s；建筑资产校验与 515 块构建通过，`repo-guard.mjs --all` 检查 18,751 项通过，沿用 478 项存量基线），`tests/build.mjs` 校验 **6,329/6,329** 文件一致，Python 全量单测 **216/216** 通过。
+
 ## Stage 15 完赛回执、雨天湿路、无障碍批量明信片与合批直写（2026-11-30，HEAD `fd73eff2`）
 
 | 本地提交 | 改动与专项验证 |
