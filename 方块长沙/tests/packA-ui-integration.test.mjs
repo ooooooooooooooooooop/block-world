@@ -421,6 +421,6 @@ test('weather selectors dispatch together and photo mode restores the previous w
  assert.match(app,/world\.setPhotoMode\(false\)[^]*?syncWeatherControls\(world\.getClockState\(\)\.weather\)/);
  assert.match(app,/select\.onchange=e=>setWeather\(e\.target\.value\)/);
  assert.match(app,/select\.onfocus=\(\)=>\{input\.clear\(\);world\.stopMovement\(\);\}/);
- assert.match(app,/if\(e\.code!=='Escape'\)e\.stopPropagation\(\)/);
+ assert.match(app,/if\(e\.code!=='Escape'&&e\.code!=='Tab'\)e\.stopPropagation\(\)/);
  assert.match(app,/weather:captured\.weather/);
 });

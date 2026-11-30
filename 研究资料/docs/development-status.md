@@ -1,5 +1,16 @@
 # 开发状态
 
+## Stage 15 完赛回执、雨天湿路、无障碍批量明信片与合批直写（2026-11-30，HEAD `fd73eff2`）
+
+| 本地提交 | 改动与专项验证 |
+|---|---|
+| `3eda1477` | 8 条主题路线末站与集齐 5 枚留影朱印各单次触发中英双语总结回执与 `aria-live="polite"` 播报，冷启后护照内可回看、零重播，支持按钮与 `Esc` 关闭，旧 5/5 存档静默迁移；AG-1 审查 `PASS`。 |
+| `45b1089d` | 共享沥青与铺装材质接入零 DrawCall 雨天暗化、世界坐标锚定积水与 GGX 湿润高光（重定位不跳变，拍照天气切换退出恢复）；SwiftShader 五热点昼夜晴/雾较基线均差 0 像素，雨天反光可辨、新增裁白与 WebGL 警错均为 0，五热点 ΔDrawCall＝ΔPointLight＝0；AG-1 审查 `PASS`。 |
+| `ebbd1706` | 全弹窗嵌套 `Tab/Shift+Tab` 焦点循环与关闭焦点归位（含 `guide-panel` 回退与 `Tab` 冒泡放行）、`prefers-reduced-motion` 支持，以及键盘/触屏相册多选与零依赖标准 ZIP 离线批量导出三画幅（16:9、4:3、1:1）中英明信片（内置路径穿越清洗与重名去重）；`tests/browser-a11y-postcard.mjs` 中英键盘与手机触屏 0 错通过。 |
+| `fd73eff2` | 常规静态合批直写分区，减少中间缓冲拷贝。三组交替 Node A/B 中位数：常规合批 1,045 → 830 ms（成对省 233 ms），首块 CPU 3,796 → 3,672 ms，九块主线程 CPU 8,968 → 8,360 ms（**成对中位节省 375 ms**），流式结束 9,640 → 9,228 ms；九块逐块 SHA-256 完全一致，10 轮重载零泄漏，五热点昼夜 ΔDrawCall＝ΔPointLight＝0；AG-1 审查 `PASS`。[剖析报告](stage15-batch-cpu-profile.md) |
+
+**整合验收回执（Stage 15 收官）**。同步更新 [packA-ui-integration.test.mjs](../../方块长沙/tests/packA-ui-integration.test.mjs) 适配 `Tab` 冒泡放行后，默认 4 GiB Node 堆全量 `npm run verify` 通过 **1,478/1,478** 项（0 fail / 0 skipped / 0 todo，515 分块构建，`repo-guard` 检查 18,743 项通过），`tests/build.mjs` 校验 **6,326/6,326** 文件一致，Python **216/216** 通过；本轮各项专项 Chromium E2E（`browser-itinerary`、`browser-i18n`、`browser-pwa`、`browser-a11y-postcard` 及五热点晴雨 SwiftShader 对照）均为 0 错误。
+
 ## Stage 14 中英切换与发布候选验收（2026-11-30，HEAD `ae9be055`）
 
 中英切换覆盖游戏界面、路线和搜索，语言偏好跨重开保留。Chromium 验证了手机横竖屏、中英往返切换和离线重开。
