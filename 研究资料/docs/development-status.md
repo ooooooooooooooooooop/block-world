@@ -1,5 +1,15 @@
 # 开发状态
 
+## Stage 13 五一冷启深度提速、手机触屏漫游与 PWA 离线重开（2026-11-30，HEAD `e2519fef`）
+
+| 本地提交 | 改动与专项验证 |
+|---|---|
+| `b55de6c6` | 优化步面提取、贴地裁切、立面/体块构建与常规静态合批。三组独立进程交替 A/B 中位数：首块 CPU 4,704 → 4,235 ms，首屏 5,121 → 4,623 ms，九块主线程 CPU 11,298 → 9,579 ms（成对节省中位数 **1,578 ms**），流式结束 12,105 → 10,472 ms；九块几何/步面等价、10 轮重载零泄漏、五热点昼夜 DrawCall 与 PointLight 增量均为 0。[剖析报告](stage13-wuyi-cpu-profile.md) |
+| `acb0c130` | 新增双指隔离虚拟摇杆与画布单指拖视角（[touch-controls.mjs](../../方块长沙/src/touch-controls.mjs)），支持严格松手即停、互动/骑行刹车/拍照触屏按钮与横竖屏安全区响应式 HUD；桌面与触屏 PC 默认隐藏触控层，竖屏 `#route-card` 与摇杆零重叠。 |
+| `e2519fef` | 新增 `manifest.webmanifest`、192/512 PNG 图标、版本化 `sw.js`（16 项 3.2 MB 应用壳 + 上限 1,024 项已访区域缓存，排除非 GET/跨域/Range/非 200/`/__stage7_` 基准路由，升级仅清旧游戏缓存并保留全部存档与相册）及延后静默注册 [pwa.mjs](../../方块长沙/src/pwa.mjs)；冷启基准仍保持 `serviceWorkers: 'block'` 零干扰。 |
+
+**整合验收回执（`e2519fef`）**。默认 4 GiB Node 堆下全量单测（`acb0c130` 1,455/1,455 + `e2519fef` 新增 `pwa-sw.test.mjs` 8/8）全部通过，Python 单测 **216/216** 通过，`tests/build.mjs` 校验 **6,323/6,323** 个构建文件一致，`repo-guard.mjs --all` 检查 18,725 项通过（沿用 478 项存量基线）。Chromium SwiftShader `tests/browser-pwa.mjs` 实测首访缓存、真断网重开、离线拍真实 PNG、SW 升级清旧缓存并保留原照/进度与二次断网重开全部通过（0 错）；`tests/browser.mjs` **27/27** 组通过（含手机竖屏/横屏/桌面触控与无重叠校验），0 错误。本机 RTX 5080 本轮持续由外部进程占用，硬件 WebGL2 冷启 `< 10 s` 仍待空载后运行 `scripts/benchmark-stage7-live.mjs` 实测确认。
+
 ## Stage 12 五轨 BGM、弱网续游闭环与橘子洲头独立场景（2026-11-30，HEAD `65670d52`）
 
 | 本地提交 | 改动与专项验证 |
