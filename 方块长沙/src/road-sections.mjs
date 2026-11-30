@@ -11,6 +11,19 @@ import roadDimensions from '../data/road-dimensions.json' with {type:'json'};
 export const ROAD_SECTION_DEFAULTS=Object.freeze(roadProfiles.section);
 const walking=/^(footway|path|pedestrian|steps|bridleway|cycleway)$/;
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+
+export function allowsMotorMarkings(road) {
+  const tags = road.sourceTags ?? {};
+  const motorKind = /^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service)(_link)?$/;
+  if (!motorKind.test(road.kind ?? tags.highway) || road.areaSpine || tags.area === 'yes') return false;
+  if (tags.highway && !motorKind.test(tags.highway)) return false;
+  const access = tags.motorcar ?? tags.motor_vehicle ?? tags.vehicle ?? tags.access;
+  if (access === 'no' || access === 'private') return false;
+  const bands = road.crossSection?.bands;
+  // Older sections supplied widths without assigning band roles.
+  const typedBands = bands?.some(band => band.role) ? bands : roadCrossSection(road).bands;
+  return typedBands.some(band => band.role === 'carriageway');
+}
 const sidewalkReferences=new Map();
 for(const section of roadDimensions.sidewalkSections??[])for(const key of section.ways){
   const id=key+':'+section.side;

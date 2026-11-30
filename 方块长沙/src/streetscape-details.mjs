@@ -1,5 +1,6 @@
 import { blendPreset } from './time-of-day.mjs';
 import * as THREE from 'three';
+import {allowsMotorMarkings} from './road-sections.mjs';
 import { regionContains } from './surface-openings.mjs';
 import { SCENIC_COMPOUNDS } from './scenic-compounds.mjs';
 import { MEMORIAL_FACADES } from './heritage-sites.mjs';
@@ -406,7 +407,7 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
       if (totalLen < 16) continue;
 
       // 1a) Crosswalk stripes near road ends (for roads >= 24m)
-      if (totalLen >= 24 && markings.length < 420) {
+      if (totalLen >= 24 && markings.length < 420 && allowsMotorMarkings(road)) {
         for (const endIdx of [0, pts.length - 1]) {
           const p0 = pts[endIdx];
           const node=road.nativeNodeIds?.[endIdx],station=road.stations?.[endIdx];

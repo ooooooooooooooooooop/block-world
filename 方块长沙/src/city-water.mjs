@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CITY_LIGHTING, resolveCityLighting, setCelestialDirection, sampleCitySkyGLSL } from './city-lighting.mjs';
 
 const TWO_PI = Math.PI * 2;
-const WATER_SHADER_VERSION = 3;
+const WATER_SHADER_VERSION = 4;
 const ARCH_RIBBON_LIMIT = 32;
 
 // Pure shoreline intersection helper: half-open Z interval crossing, sorted ascending by X.
@@ -209,19 +209,19 @@ ${sampleCitySkyGLSL}
 
 function buildWaterFragmentBody(config) {
   const layer2 = config.waveLayers >= 2 ? /* glsl */`
-  vec2 wDir2 = normalize(vec2(-0.44, 0.90));
-  float wPhi2 = 6.28318530718 * dot(wPxz, wDir2) / 8.0 - 2.0 * uPhase;
+  vec2 wDir2 = normalize(vec2(-0.52, 0.85));
+  float wPhi2 = dot(wWarped, wDir2) * 0.87 - 2.0 * uPhase;
   float wWeight2 = 1.0 - smoothstep(0.25, 0.65, fwidth(wPhi2));
-  wSlope += wDir2 * (wWeight2 * 0.034 * cos(wPhi2));
+  wSlope += wDir2 * (wWeight2 * 0.029 * cos(wPhi2));
 ` : '';
 
   const layer3 = config.waveLayers >= 3 ? /* glsl */`
-  vec2 wDir3 = normalize(vec2(0.63, -0.78));
-  float wPhi3Cont = 6.28318530718 * dot(wPxz, wDir3) / 3.6 + 3.0 * uPhase;
+  vec2 wDir3 = normalize(vec2(0.63, 0.78));
+  float wPhi3Cont = dot(wWarped, wDir3) * 1.75 + 3.0 * uPhase;
   float wWeight3 = 1.0 - smoothstep(0.25, 0.65, fwidth(wPhi3Cont));
   ${config.pixelLayer3
     ? `vec2 wPxz3 = mix(wPxz, floor(wPxz / 0.65) * 0.65 + 0.325, 0.20);
-  float wPhi3 = 6.28318530718 * dot(wPxz3, wDir3) / 3.6 + 3.0 * uPhase;`
+  float wPhi3 = wPhi3Cont + dot(wPxz3 - wPxz, wDir3) * 1.75;`
     : 'float wPhi3 = wPhi3Cont;'}
   wSlope += wDir3 * (wWeight3 * 0.016 * cos(wPhi3));
 ` : '';
@@ -282,12 +282,22 @@ function buildWaterFragmentBody(config) {
     vec3 wViewVec = cameraPosition - vWaterPosition;
     vec3 wV = wViewVec / max(length(wViewVec), 1e-4);
 
-    vec2 wDir1 = normalize(vec2(0.94, 0.34));
-    float wPhi1 = 6.28318530718 * dot(wPxz, wDir1) / 19.0 + uPhase;
+    // Cross-current phase modulation bends crests and breaks up long bands.
+    vec2 wWarped = wPxz + 4.0 * sin(vec2(
+      dot(wPxz, vec2(0.12, 0.22)) - uPhase,
+      dot(wPxz, vec2(-0.19, 0.09)) + 2.0 * uPhase));
+    vec2 wDir1 = normalize(vec2(0.94, -0.34));
+    float wPhi1 = dot(wWarped, wDir1) * 0.47 + uPhase;
     float wWeight1 = 1.0 - smoothstep(0.25, 0.65, fwidth(wPhi1));
-    vec2 wSlope = wDir1 * (wWeight1 * 0.055 * cos(wPhi1));
+    vec2 wSlope = wDir1 * (wWeight1 * 0.028 * cos(wPhi1));
     ${layer2}
     ${layer3}
+    vec2 wMicroDir = normalize(vec2(0.81, 0.59));
+    float wMicroPhase = dot(wWarped, wMicroDir) * 5.4 - 4.0 * uPhase;
+    float wMicroFade = (1.0 - smoothstep(0.3, 1.1, fwidth(wMicroPhase)))
+      * (1.0 - smoothstep(25.0, 120.0, length(wViewVec)));
+    wSlope += wMicroDir * (wMicroFade * 0.011 * sin(wMicroPhase));
+    wSlope *= 1.0 - smoothstep(75.0, 420.0, length(wViewVec));
 
     vec3 wN = normalize(vec3(-wSlope.x, 1.0, -wSlope.y));
     float wNdv = max(dot(wN, wV), 0.0);
@@ -305,7 +315,8 @@ function buildWaterFragmentBody(config) {
     vec3 wSkyRefl = sampleCitySky(wReflDir, uSunDir, uSkyTop, uHorizon, uSkyBottom, uHaloColor, uHaloStrength, uSunsetBand);
     vec3 wColor = mix(wLitBase, wSkyRefl, wFresnel);
 
-    vec3 wHalf = normalize(wV + uSunDir);
+    vec3 wHalfVec = wV + uSunDir;
+    vec3 wHalf = wHalfVec / max(length(wHalfVec), 1e-4);
     float wNdl = max(dot(wN, uSunDir), 0.0);
     float wSpec = pow(max(dot(wN, wHalf), 0.0), uGlintPower) * wNdl;
     float wGlintFade = 1.0;
@@ -313,7 +324,8 @@ function buildWaterFragmentBody(config) {
     wGlintFade = 1.0 - smoothstep(fogNear * 0.75, fogFar * 0.92, vFogDepth);
     #endif
     float wGlintShadow = ${glintShadowExpr};
-    wColor += uKeyColor * (wSpec * uGlintStrength * wGlintShadow * wGlintFade);
+    float wSparkle = 1.0 + 0.22 * wMicroFade * sin(wMicroPhase);
+    wColor += uKeyColor * (wSpec * wSparkle * uGlintStrength * wGlintShadow * wGlintFade);
 
     ${config.bankLights ? /* glsl */`
     wColor += wBankGlow;

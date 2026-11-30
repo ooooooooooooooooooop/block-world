@@ -4,7 +4,7 @@ import {facadeAtlasPixels} from './building-assets.mjs';
 // Original pixel art. World patterns describe metres, not stretched object UVs.
 // Signs retain their separate readable typography; photographed geometry is unchanged.
 const SPECS = {
-  paving: [128, 8], grass: [128, 8], crop: [128, 8], yard: [128, 8], leaf: [64, 4], bark: [32, 2],
+  paving: [128, 8], grass: [128, 8], crop: [128, 8], yard: [128, 8], leaf: [64, 4], bark: [32, 2], iron: [32, 0.5],
   asphalt: [64, 4], earth: [64, 4], gravel: [64, 4], sand:[64,2], kerb: [64, 2], stone:[64,2], revetment: [64, 2], facade: [64,4], glass: [128, 16], 'stone-facade': [128, 16],
   cloth: [32, 1], wood: [64, 2], hair: [32, 1], leather: [16, .5], skin: [32, 1], 'roof-tile':[128,4], 'roof-rod':[128,4], soffit:[64,2], brick:[128,4],
 };
@@ -61,6 +61,10 @@ export function surfacePixels(kind) {
     } else if(kind==='bark') {
       const groove=(x+Math.floor(y/9))%9===0, highlight=(x+2)%9===0;
       c=groove?[96,76,56]:highlight?[139,113,78]:[124,99,69];
+    } else if(kind==='iron') {
+      const pit = hash(x, y) < .13;
+      const tone = pit ? 145 : 199 + Math.floor(hash(Math.floor(x / 2), Math.floor(y / 3)) * 43);
+      c = [tone, tone, tone];
     } else if(kind==='asphalt') {
       const v=hash(Math.floor(x/2),Math.floor(y/2))>.78?3:0;c=[91+v,105+v,111+v];
     } else if(kind==='kerb'||kind==='stone') {

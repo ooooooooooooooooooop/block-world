@@ -40,7 +40,7 @@ export const CITY_LIGHTING = Object.freeze({
     sunsetBand: 0.48,
     discRadiusDeg: 0.7,
     nightWeight: 0.0,
-    cloud: Object.freeze({ color: 0xffd2ad, emissive: 0xff9d66, emissiveIntensity: 0.24, opacity: 0.9 }),
+    cloud: Object.freeze({ color: 0xffd4be, emissive: 0xf3947d, emissiveIntensity: 0.24, opacity: 0.9 }),
   }),
   night: Object.freeze({
     azimuthDeg: 55,
@@ -48,10 +48,10 @@ export const CITY_LIGHTING = Object.freeze({
     top: 0x0f1930,
     horizon: 0x344a69,
     bottom: 0x253044,
-    skyLight: 0x8da6d6,
-    groundLight: 0x535d7b,
-    hemi: 0.65,
-    fill: 0.12,
+    skyLight: 0x9bb2e5,
+    groundLight: 0x646c91,
+    hemi: 0.83,
+    fill: 0.16,
     key: 0.26,
     keyColor: 0xacc8ff,
     haloColor: 0x8eb4ff,
@@ -59,7 +59,7 @@ export const CITY_LIGHTING = Object.freeze({
     sunsetBand: 0.0,
     discRadiusDeg: 0.4,
     nightWeight: 1.0,
-    cloud: Object.freeze({ color: 0x354b6e, emissive: 0x1e2d48, emissiveIntensity: 0.28, opacity: 0.58 }),
+    cloud: Object.freeze({ color: 0x354565, emissive: 0x263653, emissiveIntensity: 0.40, opacity: 0.58 }),
   }),
 });
 

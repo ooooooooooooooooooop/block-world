@@ -4,7 +4,7 @@ const BREEZE = { clear: .10, mist: .08, rain: .18 };
 const LIGHT = {
   day: [.75, .82, .85, 1.14, 1.09, 1.02],
   sunset: [.73, .75, .81, 1.16, 1.07, .98],
-  night: [.74, .81, .86, .96, .98, 1],
+  night: [.85, .90, .95, .96, .98, 1],
 };
 const { clamp } = THREE.MathUtils;
 

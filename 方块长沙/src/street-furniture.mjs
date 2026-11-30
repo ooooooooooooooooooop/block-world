@@ -53,15 +53,26 @@ export function furnitureParts(object){
   for(const y of[.43,.87])box('wood',0,y,0,d.length,.12,.10,true);
  }else{
   const h=d.height,t=d.headThickness;
-  if(shape.form==='double'){box('metal',0,0,0,d.poleWidth,h,d.poleWidth,true,true);box('metal',0,h-t,0,2*d.armLength,d.poleWidth,d.poleWidth);for(const x of[-d.armLength,d.armLength])box('light',x,h-t*1.5,0,d.headLength,t,d.headWidth);}
-  else if(shape.form==='cap'){box('metal',0,0,0,d.poleWidth,h-t,d.poleWidth,true,true);box('light',0,h-t,0,d.headWidth,t,d.headLength);}
+  const lantern=(x,y,z,width,depth)=>{
+   const trim=Math.min(.04,t*.22,width*.1,depth*.1);
+   box('light',x,y,z,width-trim*2,t,depth-trim*2);
+   const frame=(...args)=>{box('metal',...args);out.at(-1).detailOf=0;};
+   frame(x,y+t-trim,z,width,trim+.002,depth);
+   for(const dx of [-1,1])for(const dz of [-1,1])
+    frame(x+dx*(width-trim)/2,y,z+dz*(depth-trim)/2,trim,t-trim,trim);
+  };
+  if(shape.form==='double'){box('metal',0,0,0,d.poleWidth,h,d.poleWidth,true,true);box('metal',0,h-t,0,2*d.armLength,d.poleWidth,d.poleWidth);for(const x of[-d.armLength,d.armLength])lantern(x,h-t*1.5,0,d.headLength,d.headWidth);}
+  else if(shape.form==='cap'){box('metal',0,0,0,d.poleWidth,h-t,d.poleWidth,true,true);lantern(0,h-t,0,d.headWidth,d.headLength);}
   else{
    const poleTop=shape.form==='curved'?h-d.armLength*.35-t:h-t;
    box('metal',0,0,0,d.poleWidth,poleTop,d.poleWidth,true,true);
    const points=shape.form==='curved'?[[0,poleTop,0],[0,h-t*.8,-d.armLength*.30],[0,h-t*.5,-d.armLength*.65],[0,h-t*.5,-d.armLength]]:[[0,h-t*.5,0],[0,h-t*.5,-d.armLength]];
    for(let i=1;i<points.length;i++)beam('metal',points[i-1],points[i],d.poleWidth*.65);
-   box('light',0,h-t,-d.armLength,d.headWidth,t,d.headLength);
+   lantern(0,h-t,-d.armLength,d.headWidth,d.headLength);
   }
+  const plinth=Math.min(d.poleWidth*1.9,.27);
+  box('metal',0,0,0,plinth,.10,plinth);out.at(-1).detailOf=0;
+  box('metal',0,.10,0,plinth*.8,.14,plinth*.8);out.at(-1).detailOf=0;
  }
  if(object.support)for(let i=0;i<out.length;i++){const p=out[i],offset=object.support.bottomOffsets[i],panel=object.support.panelOffsets?.[p.supportPanel];if(Number.isFinite(panel))p.position[1]+=panel;if(p.grounded&&Number.isFinite(offset)){const top=p.position[1]+p.size[1]/2;p.position[1]=(offset+top)/2;p.size[1]=top-offset;}}
  return out;

@@ -29,6 +29,7 @@ import {createRiverBoatSystem} from './river-boats.mjs';
 import {ARCH_BRIDGES} from './arch-bridge-data.mjs';
 import {spanningPublicDecks,assembleSpanningPublicDeck,sourceAreaBindings} from './spanning-decks.mjs';
 import {regionContains} from './surface-openings.mjs';
+import {regionClearance} from './space-boundaries.mjs';
 import {ROAD_SECTION_DEFAULTS,prepareRoadSection,roadBandGeometry,roadBandSides,roadJointPatches,roadLandingCuts,roadSectionSurfaceAt,roadPedestrianLayout,roadStation,roadBridgeSection,closeRoadDeckGeometry} from './road-sections.mjs';
 import {waterHeightAt,applyWaterSurface,waterShoreGeometry} from './water-bodies.mjs';
 import {createPeopleBatch} from './people-batch.mjs';
@@ -179,6 +180,7 @@ const LEGACY_SOUND_SOURCES = new Map([
 const PASSPORT_SOUND_STOPS = ITINERARIES.flatMap(({stops})=>stops);
 const soundPlaceId = id=>LOCAL_PLACE_SOURCES.get(id)??LEGACY_SOUND_SOURCES.get(id);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const YICHUN_RETAINING_BUILDINGS = new Set(['way/1548347838', 'way/1548347859']);
 const finite = (v) => Number.isFinite(Number(v));
 const ACTOR_HEIGHT=ACTOR_BODY.height,OCCUPANCY_EPSILON=1e-6;
 // Shared metre sums can differ by one floating-point ULP after a datum shift.
@@ -900,7 +902,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const terrainMaterial = groundMat;
   const coverArray=coverArrayTexture(surfaces.getPixels,Math.min(4,renderer.capabilities.getMaxAnisotropy()));
   const environmentKit=createEnvironmentKit({woodShadowFrustum:sun.shadow.getFrustum(),materialFor:role=>{
-    const texture={bark:'bark',leaf:'leaf',stone:'stone'}[role],color={wood:0x946d45,metal:0x31464e,light:0xffeed0,sign:0xe1e6dc}[role]??0xffffff;
+    const texture={bark:'bark',leaf:'leaf',stone:'stone',metal:'iron',wood:'wood'}[role],color={wood:0x946d45,metal:0x31464e,light:0xffeed0,sign:0xe1e6dc}[role]??0xffffff;
     return colorMaterial(color,{...(texture?{map:surfaces.texture(texture)}:{}),...(role==='light'?{emissive:0xffdf9d,emissiveIntensity:.15}:{})});
   }});
   const streetLighting=createEnvironmentLighting(worldRoot,{capacity:4});
@@ -1397,6 +1399,8 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     const refinedPoiIds=new Set();
     entry.refinedLandmarks=[];
     const landmarkGround=(x,z)=>sampleTerrain(entry,x,z);
+    const yichunFloors=entry.heritageSites?.find(site=>site.id==='yichun-stage')?.floors
+      .filter(floor=>floor.groundConnection==='flush')??[];
     for (const building of data.buildings ?? []) {
       const id=String(building.id), tianxin=entry.key==='-3_1'&&id==='481120086'&&visualDetails.refineTianxin!==false;
       const poiId=tianxin?TIANXIN_POI_ID:entry.key==='-6_8'?MUSEUM_POI_IDS[id]:null;
@@ -1429,7 +1433,14 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       const geometry=produced.geometry;
       const y=entry.buildingBases.get(String(building.id));
       const detailed=wuyiKit.detailBuilding(building,geometry,y,entry,{sampleGround:(x,z)=>sampleTerrain(entry,x,z)});
-      const producedRoot=detailed||cityBuildingKit.create(building,geometry,y,entry,dimensions,{sampleGround:(x,z)=>sampleTerrain(entry,x,z),exteriorPlan:exteriorResolver.forBuilding(building)}),named=placeBindings.get(building.assetSource?.key);let physicalRoot=producedRoot;
+      // The north faces of these adjoining buildings retain the recessed
+      // Yichun court. Their edge DEM is on the upper grade.
+      // Continue its existing masonry to the lower finished contact.
+      const foundationGround=yichunFloors.length&&YICHUN_RETAINING_BUILDINGS.has(building.assetSource?.key)
+        ?(x,z)=>yichunFloors.reduce((ground,floor)=>floor.regions.some(region=>regionClearance(region,x,z)<1)
+          ?Math.min(ground,floor.bottom-.30):ground,landmarkGround(x,z))
+        :landmarkGround;
+      const producedRoot=detailed||cityBuildingKit.create(building,geometry,y,entry,dimensions,{sampleGround:foundationGround,exteriorPlan:exteriorResolver.forBuilding(building)}),named=placeBindings.get(building.assetSource?.key);let physicalRoot=producedRoot;
       if(named&&producedRoot.isMesh){physicalRoot=new THREE.Group();physicalRoot.add(producedRoot);}entry.group.add(physicalRoot);
       if(named)placeBindings.register({objectId:named.objectId,name:named.name,sourceKeys:[building.assetSource.key],source:{url:'https://www.openstreetmap.org/'+building.assetSource.key,snapshot:'data/chunks/'+entry.key+'.json'}},physicalRoot,{owner:entry.key});
       if(!detailed?.userData.noSolidFootprint){const footprints=detailed?.userData.collisionFootprints??[{...buildingSolidFootprint(geometry,{building,dimensions,baseElevation:y}),polygon:detailed?.userData.collisionPolygon??polygon}];for(const footprint of footprints)entry.buildings.push({id:String(building.id),chunkKey:entry.key,volumeId:building.structure?.id??null,height,sourceKey:building.assetSource?.key??null,...footprint});}

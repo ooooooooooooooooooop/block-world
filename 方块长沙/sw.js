@@ -1,6 +1,6 @@
 // Bump on releases that change offline resources. Waiting workers let open
 // pages finish with their current cache before activating the new version.
-const VERSION = '7';
+const VERSION = '8';
 const SHELL = 'bw-shell-' + VERSION;
 const RUNTIME = 'bw-runtime-' + VERSION;
 const RUNTIME_LIMIT = 1024;

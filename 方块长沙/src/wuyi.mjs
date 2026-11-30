@@ -1,3 +1,4 @@
+import {allowsMotorMarkings} from './road-sections.mjs';
 import { blendPreset } from './time-of-day.mjs';
 import {finishedGroundGeometry} from './city-surfaces.mjs';
 import {createEnvironmentKit,resolveEnvironmentObject,environmentCrownRadius} from './environment-objects.mjs';
@@ -134,7 +135,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  const claddingMaterials={podiumStone,podiumGlass,heiwadoWhite,dark,pavement,facadeMetal,facadePale,facadeLight,interiorWall,interiorCeiling};
  const retailMaterials={pavement,cream,dark,trim,clearGlass,gradientGlass,wood,glow,red,orange,aqua,retailMarble:retailMarbleMaterial};
  const buildings=new Map(),objects=new Map(),siteRoots=[],lampPositions=[];let currentEnvironmentTime='day';
- const environmentKit=createEnvironmentKit({materialFor:role=>{const original={bark:trunk,leaf,wood,stone:cream,metal:dark,light:glow,sign:cream}[role];return mat(original.color.getHex(),{map:original.map,emissive:original.emissive,emissiveIntensity:original.emissiveIntensity});}});
+ const environmentKit=createEnvironmentKit({materialFor:role=>{const original={bark:trunk,leaf,wood,stone:cream,metal:dark,light:glow,sign:cream}[role];return mat(original.color.getHex(),{map:role==='metal'?surfaces.texture('iron'):role==='wood'?surfaces.texture('wood'):original.map,emissive:original.emissive,emissiveIntensity:original.emissiveIntensity});}});
  function ground(entry,sample,x,z,offset=.03){return (sample(entry,x+entry.originX,z+entry.originZ)??0)+offset;}
  function detailBuilding(building,geometry,y,entry,{sampleGround}={}){
   const id=String(building.id),known=WUYI.features[id];if(!known)return null;const tower=['527545451','527545453'].includes(id),podium=id==='527545435',hospital=id==='273260415';
@@ -427,8 +428,8 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
   }
   // The 300 m² northern dry-fountain fact is documented; exact jets are estimated.
   const fx=-2779,fz=-78;if(eligible(fx,fz)){const[lx,lz]=local(fx,fz),y=ground(entry,sample,lx,lz,.2);const disc=[];for(let i=0;i<40;i++){const a=i/40*Math.PI*2;disc.push([lx+Math.cos(a)*9.8,lz+Math.sin(a)*9.8]);}group.add(footprintSurface(disc,cream,y));for(let x=-6;x<=6;x+=3)for(let z=-6;z<=6;z+=3){if(Math.hypot(x,z)>8)continue;box(group,trim,lx+x,y+.05,lz+z,.18,.08,.18);}}
-  for(const road of entry.roads){if(!inside(road.points[0].x,road.points[0].z)||road.width<6)continue;for(let i=1;i<road.points.length;i++){const a=road.points[i-1],b=road.points[i],len=Math.hypot(b.x-a.x,b.z-a.z);if(len<8)continue;const dx=(b.x-a.x)/len,dz=(b.z-a.z)/len;
-   for(let d=3;d<len-2;d+=8){const x=a.x+dx*d,z=a.z+dz*d;if(!eligible(x,z)||isUndergroundOpening(x,z))continue;const[lx,lz]=local(x,z),yy=a.y+(b.y-a.y)*d/len+.125;for(const offset of[-road.width/6,road.width/6]){const dash=box(group,cream,lx-dz*offset,yy,lz+dx*offset,.12,.025,3.5);dash.rotation.y=Math.atan2(dx,dz);}}
+  for(const road of entry.roads){if(!inside(road.points[0].x,road.points[0].z)||road.width<6)continue;const mark=allowsMotorMarkings(road);for(let i=1;i<road.points.length;i++){const a=road.points[i-1],b=road.points[i],len=Math.hypot(b.x-a.x,b.z-a.z);if(len<8)continue;const dx=(b.x-a.x)/len,dz=(b.z-a.z)/len;
+   if(mark)for(let d=3;d<len-2;d+=8){const x=a.x+dx*d,z=a.z+dz*d;if(!eligible(x,z)||isUndergroundOpening(x,z))continue;const[lx,lz]=local(x,z),yy=a.y+(b.y-a.y)*d/len+.125;for(const offset of[-road.width/6,road.width/6]){const dash=box(group,cream,lx-dz*offset,yy,lz+dx*offset,.12,.025,3.5);dash.name='motor-lane-dash';dash.userData.roadSourceKey=road.sourceKey??'way/'+road.id;dash.rotation.y=Math.atan2(dx,dz);}}
    for(let d=8;d<len;d+=32){const x=a.x+dx*d,z=a.z+dz*d;lamp(x-dz*(road.width/2+1.5),z+dx*(road.width/2+1.5));}
   }}
   const courtGroup=new THREE.Group();courtGroup.name='wuyi-sunken-commercial-assembly';courtGroup.userData.ownerKey=entry.key;group.add(courtGroup);

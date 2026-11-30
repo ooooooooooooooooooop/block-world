@@ -24,7 +24,24 @@ export function treeVariantParts(object){
  const box=(role,x,y,z,width,height,depth,solid=false)=>parts.push({role,position:[x*s,(y+height/2)*s,z*s],size:[width*s,height*s,depth*s],solid});
  const beam=(role,a,b,width,solid=false)=>parts.push({role,from:a.map(v=>v*s),to:b.map(v=>v*s),width:width*s,solid});
  box('bark',0,0,0,d.trunkDiameter,h*shape.stemRatio,d.trunkDiameter,true);
- if(object.stabilisation==='tripod')for(let k=0;k<3;k++){const a=k*Math.PI*2/3;beam('wood',[Math.cos(a)*d.supportRadius,0,Math.sin(a)*d.supportRadius],[0,d.supportHeight,0],d.supportWidth,true);}
+ if(object.stabilisation==='tripod'){
+  const root = d.trunkDiameter;
+  box('bark',0,0,0,root*1.75,.13,root*1.65);parts.at(-1).detailOf=0;
+  box('bark',0,.13,0,root*1.35,.18,root*1.3);parts.at(-1).detailOf=0;
+  if(object.profile==='plaza-tree'){
+   const pit=Math.min(d.supportRadius,root*2.8),edge=Math.min(.09,pit*.18);
+   for(const side of [-1,1]){
+    box('bark',side*(pit-edge)/2,0,0,edge,.07,pit);
+    parts.at(-1).detailOf=0;
+    box('bark',0,0,side*(pit-edge)/2,pit-2*edge,.07,edge);
+    parts.at(-1).detailOf=0;
+   }
+  }
+  for(let k=0;k<3;k++){
+   const a=k*Math.PI*2/3, x=Math.cos(a)*d.supportRadius, z=Math.sin(a)*d.supportRadius;
+   beam('wood',[x,0,z],[0,d.supportHeight,0],d.supportWidth,true);
+  }
+ }
  const base=h*shape.crownBaseRatio,crown=h-base;
  if(shape.form==='branching'){
   const seed=object.variationSeed??.5;
