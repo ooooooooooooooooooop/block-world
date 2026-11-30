@@ -6,6 +6,7 @@ const mainStreet = /五一大道|黄兴中路|湘江中路/;
 const oldStreet = /^(太平街|坡子街|潮宗街|都正街)$/;
 const groundRoad = road => !road.bridge && !road.tunnel && !road.areaSpine &&
   !['elevated', 'tunnel', 'underground'].includes(road.elevationMode);
+export const isHistoricAlley = road => road.width <= 9 && oldStreet.test(road.name??'');
 const roadKey = road => road.sourceKey ?? 'way/' + road.id;
 
 // Simulation seconds, not daylight hours. One second of all-red separates
@@ -254,7 +255,11 @@ export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, res
               box(0,y,-2.63,.33,.08,.36,0x242b2b);
               for (const face of [-1,1]) box(face*.151,y-.055,-2.63,.026,.125,.14,color,0,1+j+(axis==='z'?3:0));
             }
-            signals.push({...prop,axis,junctionId:id});
+            const approaches=[...junction.values()].map(approach=>({
+              sourceKey:roadKey(approach),
+              setback:Math.max(...[...junction.values()].filter(other=>other!==approach).map(other=>other.width/2),3)+2,
+            }));
+            signals.push({...prop,axis,junctionId:id,junction:{x:p.x,y:p.y,z:p.z,approaches}});
             seenJunctions.push(p);
             return;
           }

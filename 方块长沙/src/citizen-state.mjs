@@ -69,3 +69,16 @@ export function advanceCitizenActivity(citizen,dt,context){
   activity.heading=null;
  }
 }
+
+export function companionPace({width, direction, distance, stagger=.7}, partner, speed) {
+ if(width<3.8||!partner||partner.direction!==direction||!partner.walking)return speed;
+ const gap=(partner.distance-distance)*direction;
+ if(Math.abs(gap)>4)return speed;
+ return Math.max(.65,Math.min(1.3,(speed+partner.speed)/2+(gap-stagger)*.22));
+}
+
+export function scenicHeading(position,target){
+ if(!target)return null;
+ const dx=target.x-position.x,dz=target.z-position.z;
+ return Math.hypot(dx,dz)>=.25?Math.atan2(-dx,-dz):null;
+}

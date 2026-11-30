@@ -2,6 +2,35 @@ import * as THREE from 'three';
 import {SCENIC_QUERY_LAYER} from './scenic-static-batches.mjs';
 const cameraSnapshots=new WeakMap();
 
+export const STEP_METRES = .78;
+
+export function createWalkingStride() {
+  let distance = STEP_METRES / 2, foot = 'right', strength = 0;
+  return {
+    advance(metres, dt, contact) {
+      if (metres <= 0) {
+        strength *= Math.exp(-24 * dt);
+        if (strength < .005) strength = 0;
+        return;
+      }
+      distance += metres;
+      strength += (Math.min(1, metres / Math.max(dt * 1.1, .001)) - strength) * (1 - Math.exp(-16 * dt));
+      while (distance >= STEP_METRES) {
+        distance -= STEP_METRES;
+        foot = foot === 'left' ? 'right' : 'left';
+        contact(foot, 1 - distance / metres);
+      }
+    },
+    offset(enabled) {
+      if (!enabled || !strength) return { vertical:0, lateral:0 };
+      const phase = distance / STEP_METRES * Math.PI;
+      return { vertical:-.028 * Math.cos(phase * 2) * strength,
+        lateral:(foot === 'left' ? -1 : 1) * .012 * Math.cos(phase) * strength };
+    },
+    reset() { distance = STEP_METRES / 2; foot = 'right'; strength = 0; },
+  };
+}
+
 export function clampCameraPitch(pitch, selfie = false) {
   return THREE.MathUtils.clamp(pitch, selfie ? -.6 : -1.3, selfie ? .75 : 1.35);
 }

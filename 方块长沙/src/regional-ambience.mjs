@@ -5,6 +5,28 @@ import {waterHeightAt} from './water-bodies.mjs';
 // estimates, shared across places; these are not Changsha field recordings.
 export const AMBIENCE_RULES=Object.freeze({greenReach:24,roadReach:85,waterReach:32,verticalReach:8,nightRoad:.58});
 const clamp=v=>Math.max(0,Math.min(1,v)),smooth=v=>{v=clamp(v);return v*v*(3-2*v);};
+
+export function footstepSurface(support,road) {
+ const material=(support?.surface??support?.material??road?.material??road?.band?.profile?.texture??'').toString().toLowerCase();
+ if(/wood|timber|plank|boardwalk/.test(material)||(!material&&support?.kind==='elevated-walkway')||(!support&&road?.bridge&&!/asphalt|concrete/.test(material)))return 'wood';
+ if(/asphalt|tarmac/.test(material))return 'asphalt';
+ if(/grass|earth|dirt|gravel|sand|soil/.test(material))return 'grass';
+ return support||road?'stone':'grass';
+}
+
+export function acousticEnclosure(shelter, historicAlley = false) {
+ return shelter==='interior'?1:shelter==='bridge'?.67:historicAlley?.42:0;
+}
+
+export function passingTrafficSound(vehicle, player) {
+ if(!vehicle||vehicle.speed<=2)return null;
+ const dx=vehicle.x-player.x,dz=vehicle.z-player.z,distance=Math.hypot(dx,dz);
+ const weight=activityFalloff(dx,vehicle.y-player.y,dz,14,4);
+ if(!weight)return null;
+ const approach=-(dx*Math.sin(vehicle.yaw)+dz*Math.cos(vehicle.yaw))/Math.max(1,distance);
+ return {gain:.055*weight*clamp(vehicle.speed/9),frequency:520+135*approach+200*weight,
+  pan:Math.max(-1,Math.min(1,(dx*Math.cos(player.yaw)+dz*Math.sin(player.yaw))/Math.max(4,distance)))*.8};
+}
 export function activityFalloff(dx,dy,dz,radius,height){
  const horizontal=dx*dx+dz*dz,vertical=Math.abs(dy);
  if(horizontal>=radius*radius||vertical>=height)return 0;

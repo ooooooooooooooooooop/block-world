@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createPlanarIndex } from './planar-index.mjs';
 import { activityFalloff } from './regional-ambience.mjs';
+import {intersectionSignalAxis,intersectionSignalPhase} from './eye-level-streetscape.mjs';
 
 const PRESETS = { low: [24, 140], medium: [56, 240], high: [96, 360] };
 const EPS = 1e-5;
@@ -298,6 +299,8 @@ function lightPair() {
 
 export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = true }) {
   const owners = new Map();
+  const signalOwners = new Map(), tracked = new Map();
+  const audible = [];
   const root = new THREE.Group();
   root.name = 'traffic';
   root.userData = { ...DECORATION };
@@ -330,22 +333,25 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
   const coordinates = new Float64Array(PRESETS.high[0] * 3);
   const contacts = new Float64Array(PRESETS.high[0] * 7);
   let vehicleCount = 0;
-  let disposed = false, time = 0, mode = 'day', dirty = true;
+  let disposed = false, time = 0, simulatedAt = 0, mode = 'day', dirty = true;
   let poolOpacity = 0;
   let spatialIndex = null, rejections = {}, counts = {};
   function clear() {
     vehicleCount = 0;
+    audible.length = 0;
     for (const mesh of batches) mesh.count = 0;
     counts = {};
   }
-  function register(key, roads) {
+  function register(key, roads, signals = []) {
     if (disposed || !enabled) return;
     owners.set(key, roads);
+    signalOwners.set(key, signals);
     dirty = true;
     clear();
   }
   function unregister(key) {
     if (!owners.delete(key)) return;
+    signalOwners.delete(key);
     spatialIndex = null;
     dirty = true;
     clear();
@@ -356,9 +362,18 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     for (const key of [...owners.keys()].sort()) for (const road of owners.get(key)) {
       if (road.reason) rejections[road.reason] = (rejections[road.reason] ?? 0) + 1;
       for (const lane of road.lanes) {
-        if (!lanes.has(lane.key)) lanes.set(lane.key, { ...lane, pieces: [] });
+        if (!lanes.has(lane.key)) lanes.set(lane.key, { ...lane, sourceKey:road.sourceKey, pieces: [] });
         for (const piece of lane.pieces) lanes.get(lane.key).pieces.push(piece);
       }
+    }
+    const junctions = new Map();
+    for (const signals of signalOwners.values()) for (const signal of signals) {
+      if(signal.junction) junctions.set(signal.junctionId,signal.junction);
+    }
+    const byRoad = new Map();
+    for (const [id,junction] of junctions) for (const approach of junction.approaches) {
+      if (!byRoad.has(approach.sourceKey)) byRoad.set(approach.sourceKey,[]);
+      byRoad.get(approach.sourceKey).push({id,junction,setback:approach.setback});
     }
     const indexed = [];
     for (const lane of lanes.values()) {
@@ -367,8 +382,24 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       lane.phase = lane.spacing * hash(lane.key + ':phase');
       let end = -Infinity;
       lane.maxEnd = lane.pieces.map(piece => end = Math.max(end, piece.end.s));
+      lane.stops = [];
+      for (const {id,junction,setback} of byRoad.get(lane.sourceKey) ?? []) {
+        const nearest = lane.pieces.reduce((best,piece)=>{
+          const {start:a,end:b}=piece,dx=b.x-a.x,dz=b.z-a.z;
+          const t=THREE.MathUtils.clamp(((junction.x-a.x)*dx+(junction.z-a.z)*dz)/(dx*dx+dz*dz||1),0,1);
+          const s=lerp(a.s,b.s,t),p=pointAt(piece,s);
+          const distance=Math.hypot(p.x-junction.x,p.z-junction.z);
+          if(Math.abs(p.y-junction.y)>1.5||distance>14||distance>=(best?.distance??Infinity))return best;
+          return {s,distance,axis:intersectionSignalAxis(dx,dz)};
+        },null);
+        if(nearest)lane.stops.push({id,axis:nearest.axis,line:nearest.s-lane.direction*setback});
+      }
+      const cars=tracked.get(lane.key);
+      if(cars&&!lane.stops.length)tracked.delete(lane.key);
+      else if(cars)for(const car of cars.values())car.lane=lane;
       for (const piece of lane.pieces) indexed.push({ lane, piece });
     }
+    for(const key of tracked.keys())if(!lanes.has(key))tracked.delete(key);
     spatialIndex = createPlanarIndex(indexed, ({ piece }) => bounds([piece.start, piece.end]), { cellSize: 64 });
     dirty = false;
   }
@@ -397,7 +428,57 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       pools.count = 0;
     }
   }
-  function sync({ cameraWorld, renderOriginX = 0, renderOriginZ = 0, weather = 'clear' }) {
+  function syncSignalTraffic(candidates, x, z, range, signalSeconds) {
+    const dt=Math.min(.25,time-simulatedAt);
+    simulatedAt=time;
+    const newlyActive=new Set(), nearbyLanes=new Set();
+    for(const candidate of candidates){
+      const {lane,id,s}=candidate;
+      if(!lane.stops.length)continue;
+      nearbyLanes.add(lane.key);
+      let cars=tracked.get(lane.key);
+      if(!cars){tracked.set(lane.key,cars=new Map());newlyActive.add(lane.key);}
+      if(cars.has(id))continue;
+      const halfLength=hash(id+':type')>=.96&&lane.width>=3.2?5.1:2.18;
+      const wasActive=!newlyActive.has(lane.key);
+      if(lane.stops.some(stop=>{
+        const progress=(s-stop.line)*lane.direction;
+        return wasActive?progress>=-halfLength&&progress<65:
+          progress>=-halfLength&&progress<halfLength;
+      }))continue;
+      if([...cars.values()].some(car=>Math.abs(car.s-s)<car.halfLength+halfLength+2))continue;
+      cars.set(id,{id,lane,s,speed:9,halfLength,enteredAt:time});
+    }
+    const output=candidates.filter(candidate=>!candidate.lane.stops.length);
+    for(const [key,cars] of tracked){
+      const ordered=[...cars.values()].sort((a,b)=>(b.s-a.s)*a.lane.direction);
+      let leader=null;
+      for(const car of ordered){
+        const {lane,halfLength}=car,direction=lane.direction;
+        const elapsed=car.enteredAt===time?0:dt;
+        const progress=car.s*direction;
+        let room=leader?Math.max(0,leader.s*direction-progress-leader.halfLength-halfLength-2):Infinity;
+        for(const stop of lane.stops){
+          const gap=stop.line*direction-progress-halfLength;
+          if(gap>=-EPS&&intersectionSignalPhase(signalSeconds,stop.axis)!=='green')room=Math.min(room,Math.max(0,gap));
+        }
+        const target=Math.min(9,Math.sqrt(2*3*room));
+        const speed=THREE.MathUtils.clamp(target,car.speed-4*elapsed,car.speed+2*elapsed);
+        const travel=Math.min(room,(car.speed+speed)*.5*elapsed);
+        car.speed=travel>=room?0:speed;
+        car.s+=direction*travel;
+        const piece=lanePiecesBetween(lane,car.s-EPS,car.s+EPS).find(p=>p.start.s<=car.s&&p.end.s>=car.s);
+        if(!piece){cars.delete(car.id);continue;}
+        const p=pointAt(piece,car.s),distance=(p.x-x)**2+(p.z-z)**2;
+        if(distance>(range+35)**2){cars.delete(car.id);continue;}
+        leader=car;
+        if(distance<=range**2)output.push({...car,piece,distance});
+      }
+      if(!cars.size&&!nearbyLanes.has(key))tracked.delete(key);
+    }
+    return output;
+  }
+  function sync({ cameraWorld, renderOriginX = 0, renderOriginZ = 0, weather = 'clear', signalSeconds = time }) {
     if (!enabled || disposed) return;
     if (dirty) rebuild();
     const [limit, range] = PRESETS[quality] ?? PRESETS.medium;
@@ -406,7 +487,8 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     pools.material.uniforms.strength.value = poolOpacity * (rainy ? .57 : 1);
     const fadeEnd = range * (weather === 'clear' ? .86 : .68);
     pools.material.uniforms.fadeRange.value.set(fadeEnd * .44, fadeEnd);
-    const candidates = [], seen = new Set();
+    let candidates = [];
+    const seen = new Set();
     const { x, z } = cameraWorld;
     for (const { lane, piece } of spatialIndex.query(x - range, z - range, x + range, z + range)) {
       const { start: a, end: b } = piece, { spacing } = lane;
@@ -421,11 +503,12 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
         candidates.push({ id, s, lane, piece, distance });
       }
     }
+    candidates=syncSignalTraffic(candidates,x,z,range,signalSeconds);
     candidates.sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id));
     root.position.set(renderOriginX, 0, renderOriginZ);
     clear();
     let count = 0;
-    for (const { id, s, lane, piece } of candidates) {
+    for (const { id, s, lane, piece, speed = 9 } of candidates) {
       if (count >= limit) break;
       const pick = hash(id + ':type');
       const busPose = pick >= .96 && lane.width >= 3.2 && vehiclePose(lane, piece, s, 5.1, 2.8);
@@ -464,6 +547,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       coordinates[count * 3] = pose.x;
       coordinates[count * 3 + 1] = pose.y;
       coordinates[count * 3 + 2] = pose.z;
+      audible.push({id,x:pose.x,y:pose.y,z:pose.z,yaw:pose.yaw,speed});
       const grade = Math.tan(pose.pitch);
       const offset = count * 7;
       contacts[offset] = pose.x;
@@ -498,11 +582,25 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     batches.length = 0;
     meshes.length = 0;
     owners.clear();
+    signalOwners.clear();
+    tracked.clear();
     spatialIndex = null;
     rejections = {};
   }
   return {
     register, unregister, sync, setTime, setLightingSample, dispose,
+    nearestMoving(x,y,z) {
+      let nearest=null,minimum=14**2;
+      for(const vehicle of audible){
+        if(vehicle.speed<=2||Math.abs(y-vehicle.y)>=4)continue;
+        const distance=(x-vehicle.x)**2+(z-vehicle.z)**2;
+        if(distance<minimum){nearest=vehicle;minimum=distance;}
+      }
+      return nearest;
+    },
+    signalVehicles:()=>[...tracked.values()].flatMap(cars=>[...cars.values()].map(({id,s,speed,halfLength,lane})=>({
+      id,s,speed,halfLength,direction:lane.direction,stops:lane.stops,
+    }))),
     forEachContact(visit) {
       for (let i = 0; i < vehicleCount * 7; i += 7) {
         const yaw = contacts[i + 3], grade = contacts[i + 6];

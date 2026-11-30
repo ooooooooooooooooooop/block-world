@@ -9,7 +9,8 @@ const CONTACT_EPSILON=1e-6;
 // upward-facing support. Build before static merging or floating-origin rebasing.
 export function walkSurface(mesh,metadata){
  if(!mesh?.isMesh||typeof metadata?.id!=='string'||!metadata.id)throw new TypeError('Invalid walking surface');
- mesh.userData.walkSurface={priority:1,...metadata};return mesh;
+ const material=mesh.material?.userData?.pixelSurface??mesh.material?.map?.userData?.pixelSurface;
+ mesh.userData.walkSurface={priority:1,...(typeof material==='string'?{material}:{}),...metadata};return mesh;
 }
 // A structural solid may supply occupancy without becoming a standing surface.
 // Use the same finished-mesh extraction as a tread; never retype its height.

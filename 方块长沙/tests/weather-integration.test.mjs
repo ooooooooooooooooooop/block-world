@@ -11,6 +11,8 @@ import {createPixelPalette} from '../src/pixel-surfaces.mjs';
 import {createCitizenState,citizenActivity,citizenBehavior,holdCitizenActivity,releaseCitizenActivity} from '../src/citizen-state.mjs';
 import {presetClock,readClock,PRESET_HOURS,wrapHour,advanceHour} from '../src/time-of-day.mjs';
 import {rainShelter} from '../src/city-weather.mjs';
+import {createWalkingStride} from '../src/camera-rig.mjs';
+import {isHistoricAlley} from '../src/eye-level-streetscape.mjs';
 import {createWalkSurfaceIndex,walkSurface,walkSurfaceAt} from '../src/walk-spaces.mjs';
 import {applyPhotoFilter,normalizePhotoFilter} from '../src/photo-filters.mjs';
 
@@ -124,15 +126,17 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
  const section=(start,end)=>source.slice(source.indexOf(start),source.indexOf(end,source.indexOf(start)));
  const factory=new Function('st',`
   const {THREE,makeBlockPerson,createPeopleBatch,createPixelPalette,createCitizenState,citizenActivity,citizenBehavior,
-   holdCitizenActivity,releaseCitizenActivity,rainShelter,applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,PRESET_HOURS,wrapHour,advanceHour}=st;
+   holdCitizenActivity,releaseCitizenActivity,rainShelter,createWalkingStride,isHistoricAlley,
+   applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,PRESET_HOURS,wrapHour,advanceHour}=st;
   const worldRoot=new THREE.Group(),surfaces=createPixelPalette(),entries=new Map(),renders=[];
   const playerMade=makeBlockPerson(false,undefined,0,{surfaces}),player={x:1,y:0,z:1,groundY:0,yaw:0,pitch:0};
   worldRoot.add(playerMade.root);
   const person=makeBlockPerson({isNpc:true,surfaces,appearance:{nightGlow:true}}),citizen=createCitizenState('companion');
-  const npc={...person,citizen,parts:[],gaitPhase:2,locomotion:'walk'};
+  const npc={...person,citizen,parts:[],gaitPhase:2,locomotion:'walk',road:{width:5,name:'test path'}};
   person.root.traverse(obj=>{if(obj.isMesh)npc.parts.push(obj);});
   worldRoot.add(npc.root);
   const npcs=[npc],npcId=n=>n.citizen.id,peopleBatch=createPeopleBatch({surfaces,idOf:npcId});
+  const streetPresence=true,stride=createWalkingStride(),footsteps=[];
   worldRoot.add(peopleBatch.root);
   let disposed=false,spatialRevision=0,photoMode=false,photoOptions={},photoAim=null,photoAspect=1,cameraMode='third';
   let weather='clear',timeMode='day',cameraShelter='outdoor',playerUnderBridge=false,renderOriginX=0,renderOriginZ=0;
@@ -176,7 +180,8 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
    support:floor=>{support=floor;}};
  `);
  const world=factory({THREE,makeBlockPerson,createPeopleBatch,createPixelPalette,createCitizenState,citizenActivity,citizenBehavior,
-  holdCitizenActivity,releaseCitizenActivity,rainShelter,applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,PRESET_HOURS,wrapHour,advanceHour});
+  holdCitizenActivity,releaseCitizenActivity,rainShelter,createWalkingStride,isHistoricAlley,
+  applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,PRESET_HOURS,wrapHour,advanceHour});
  const {npc}=world,activity=structuredClone(npc.citizen.activity),phase=npc.citizen.phase;
  world.setWeather('rain');world.setTime('night');
  await world.capture();

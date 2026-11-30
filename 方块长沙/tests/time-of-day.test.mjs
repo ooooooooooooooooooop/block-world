@@ -78,7 +78,7 @@ test('continuous daytime frees the NPC hand and hides both boat light batches un
   const source=readFileSync(new URL('../src/world.mjs',import.meta.url),'utf8');
   const section=(start,end)=>source.slice(source.indexOf(start),source.indexOf(end,source.indexOf(start)));
   const syncPeople=new Function('worldRoot','npcs','peopleBatch',`
-    const npcGlowThreshold=.02,photoMode=false,photoOptions={};
+    const npcGlowThreshold=.02,photoMode=false,photoOptions={},streetPresence=true;
     const citizenActivity=()=>null,citizenBehavior=()=>'walk';
     let clockSample=null,facadeGlowCurrent=0,timeMode='day',casterChanged=false;
     ${section('  let peopleDirty','  const playerMade')}

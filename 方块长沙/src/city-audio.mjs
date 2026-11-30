@@ -30,6 +30,10 @@ const ECOLOGY={
  sunset:{kind:'bird',interval:[12,24],duration:[.20,.35],pulses:[1,2],pitch:[1500,2500],peak:.014},
  night:{kind:'insect',interval:[10,22],duration:[.4,.7],pulses:[3,5],pitch:[2000,2800],peak:.010},
 };
+const FOOTSTEP_VOICES={
+ stone:[2350,1.1,.082,.17],asphalt:[620,.65,.12,.22],
+ wood:[400,2.3,.15,.24],grass:[1350,.5,.16,.15],splash:[3100,.75,.18,.13],
+};
 function disconnect(node){try{node?.disconnect();}catch{/* A partially connected node may already be detached. */}}
 function stop(node){try{node?.stop();}catch{/* Creation can fail before start. */}disconnect(node);}
 function resetParam(param,value){param.cancelScheduledValues(0);param.value=value;}
@@ -67,10 +71,84 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
  let seed=314159,peakNodes=baseNodes,played=0;
  let rain=null,raining=false,rainFailures=0;
  let bikeNoise=null,bell=null,bellAt=-Infinity;
+ const stepVoices=new Set();
+ let passing=null,lastStep=0,enclosure=-1;
+ function streetVoice(frequency,q,pan,loop=false){
+  const nodes=[];
+  const add=node=>{nodes.push(node);return node;};
+  try{
+   const source=add(context.createBufferSource()),filter=add(context.createBiquadFilter()),gain=add(context.createGain());
+   const stereo=typeof context.createStereoPanner==='function'?add(context.createStereoPanner()):null;
+   source.buffer=buffer;source.loop=loop;
+   filter.type='bandpass';filter.frequency.value=frequency;filter.Q.value=q;gain.gain.value=0;
+   source.connect(filter).connect(gain);
+   if(stereo){stereo.pan.value=pan;gain.connect(stereo).connect(output);}
+   else gain.connect(output);
+   return {nodes,source,filter,gain,stereo};
+  }catch{stop(nodes[0]);nodes.slice(1).forEach(disconnect);return null;}
+ }
+ function releaseStreetVoice(voice){
+  voice.source.onended=null;
+  stop(voice.source);voice.nodes.slice(1).forEach(disconnect);
+  stepVoices.delete(voice);
+ }
+ function tapStep(material,pan,amount,delay,space){
+  if(stepVoices.size>=12)return;
+  const [frequency,q,duration,peak]=FOOTSTEP_VOICES[material];
+  const voice=streetVoice(frequency*(1-.30*space)*(.94+.12*random()),q,pan);
+  if(!voice)return;
+  const now=context.currentTime+delay,end=now+duration;
+  stepVoices.add(voice);
+  try{
+   voice.gain.gain.setValueAtTime(0,now);
+   voice.gain.gain.linearRampToValueAtTime(peak*amount,now+.007);
+   voice.gain.gain.setTargetAtTime(0,now+.012,duration*.21);
+   voice.source.onended=()=>releaseStreetVoice(voice);
+   voice.source.start(now,random()*12);voice.source.stop(end);
+   recordPeak();
+  }catch{releaseStreetVoice(voice);}
+ }
+ const streetEnabled=soundscape!==false&&soundscape?.enabled!==false;
+ function footstep(step){
+  if(!running||disposed||!streetEnabled||step.sequence<=lastStep||!Object.hasOwn(FOOTSTEP_VOICES,step.material))return;
+  lastStep=step.sequence;
+  const pan=step.foot==='left'?-.15:.15,local=unit(step.enclosure);
+  tapStep(step.material,pan,1,0,local);
+  if(step.wet)tapStep('splash',pan,.65,.018,local);
+  if(local>.1)tapStep(step.material,-pan,.24*local,.044,local);
+ }
+ function updateStreet(scene){
+  if(!streetEnabled)return;
+  const space=unit(scene?.acousticEnclosure),now=context.currentTime;
+  if(Number.isFinite(scene?.acousticEnclosure)&&space!==enclosure){
+   enclosure=space;
+   for(const voice of voices){
+    if(voice.kind==='room'||voice.kind==='water')continue;
+    voice.filter.frequency.setTargetAtTime(layers[voice.kind].frequency*(1-.30*space),now,.18);
+   }
+  }
+  for(const step of scene?.footsteps??[])footstep(step);
+  const car=scene?.passingTraffic;
+  if(car?.gain>0&&!passing){
+   passing=streetVoice(car.frequency,.65,car.pan,true);
+   if(passing)try{passing.source.start(now,8);recordPeak();}
+   catch{releaseStreetVoice(passing);passing=null;}
+  }
+  if(!passing)return;
+  if(car?.gain>0){
+   passing.releaseAt=null;
+   passing.filter.frequency.setTargetAtTime(car.frequency*(1-.35*space),now,.12);
+   passing.stereo?.pan.setTargetAtTime(car.pan,now,.10);
+   passing.gain.gain.setTargetAtTime(car.gain*(1-.75*space),now,.12);
+  }else if(passing.releaseAt==null){
+   passing.gain.gain.setTargetAtTime(0,now,.10);passing.releaseAt=now+.48;
+  }else if(now>=passing.releaseAt){releaseStreetVoice(passing);passing=null;}
+ }
  function random(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;}
  function between([a,b]){return a+(b-a)*random();}
  function countNodes(){
-  return disposed?0:baseNodes+(crowd?3:0)+(lfo?1:0)+modulations.reduce((n,m)=>n+m.depths.length+1,0)+(event?2:0)+(rain?4:0)+(bikeNoise?3:0)+(bell?3:0);
+  return disposed?0:baseNodes+(crowd?3:0)+(lfo?1:0)+modulations.reduce((n,m)=>n+m.depths.length+1,0)+(event?2:0)+(rain?4:0)+(bikeNoise?3:0)+(bell?3:0)+
+   (passing?.nodes.length??0)+[...stepVoices].reduce((sum,voice)=>sum+voice.nodes.length,0);
  }
  function recordPeak(){peakNodes=Math.max(peakNodes,countNodes());}
  if(enabled.activity){
@@ -282,6 +360,8 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   running=next;
   if(running){startModulation();return;}
   resetEcology();stopModulation();releaseRain();releaseBikeNoise();releaseBell();raining=false;
+  for(const voice of stepVoices)releaseStreetVoice(voice);
+  if(passing){releaseStreetVoice(passing);passing=null;}
   for(const voice of voices){resetParam(voice.gain.gain,0);voice.target=0;}
   if(crowd){resetParam(crowd.gain.gain,0);crowd.target=0;}
   resetParam(output.gain,0);resetParam(duckGain.gain,duckGain.gain.value);
@@ -292,7 +372,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   voice.target=target;voice.gain.gain.setTargetAtTime(target,context.currentTime,fade);
  }
  return{
-  setRunning,ringBikeBell,
+  setRunning,ringBikeBell,footstep,
   update(mix,scene){
    if(disposed||running===false)return;
    const placeId=scene?.place?.placeId;
@@ -306,7 +386,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
    if(crowd)setTarget(crowd,placeMix('crowd',mix?.crowd));
    updateRain(mix,scene);
    updateBikeNoise(scene?.bikeSpeed);
-   if(running)updateEcology(scene);
+   if(running){updateEcology(scene);updateStreet(scene);}
   },
   volume(value){if(!disposed)output.gain.setTargetAtTime(Math.max(0,Math.min(1,value)),context.currentTime,.04);},
   duck(value,fadeTime=.18){
@@ -318,7 +398,8 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   evidence:()=>({voices:disposed?0:voices.length,bufferBytes:disposed?0:buffer.length*buffer.numberOfChannels*4,fadeTimeConstant:fade,targets:Object.fromEntries(voices.map(v=>[v.kind,v.target])),gains:Object.fromEntries(voices.map(v=>[v.kind,v.gain.gain.value])),master:output.gain.value,duck:duckGain.gain.value,disposed,
    soundscape:{supported,enabled:{...enabled},running:Boolean(running),nodes:countNodes(),peakNodes,lfo:Boolean(lfo),crowdTarget:crowd?.target??0,
     rain:{active:Boolean(rain),target:rain?.target??0,cutoff:rain?.cutoff??0,failures:rainFailures},
-    ecology:{period,greenEntered,deadline,event:event?.kind??null,end:event?.end??null,played}}}),
+   ecology:{period,greenEntered,deadline,event:event?.kind??null,end:event?.end??null,played},
+   street:{lastStep,activeSteps:stepVoices.size,passing:Boolean(passing),enclosure}}}),
   dispose(){
    if(disposed)return;
    setRunning(false);disposed=true;
@@ -351,6 +432,7 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
  let guideElement=null,guideToken=0,guide={status:'idle',id:null,url:null,title:'',transcript:'',notice:''};
  let voiceElement=null,voiceToken=0,voice={status:'idle',url:null,notice:''};
  let radioElement=null,radioToken=0,radio={status:'idle',key:null,routeId:null,title:'',summary:'',clipIndex:-1,clipCount:0,speaker:'',text:'',transcript:'',audioPath:null,notice:''},radioCallback=null;
+ let observedStep=0;
  const listeners=new Set();
  const radioListeners=new Set();
  const mediaListeners=new WeakMap();
@@ -422,7 +504,7 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
   syncMusic();
   if(!wantsAmbience()||context?.state!=='running'){stopAmbience();return;}
   if(pending||!graph)return;
-  graph.setRunning(true);graph.update(scene?.mix,scene);graph.volume(pref.volume);
+  graph.setRunning(true);graph.update(scene?.mix,{...scene,footsteps:[]});graph.volume(pref.volume);
   graph.duck(isForegroundAudioPlaying()?.28:1);
  }
  function closeContext(){
@@ -578,7 +660,20 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
   async setActive(value){if(disposed)return;foreground=active=Boolean(value);if(!active){stopAmbience();pauseGuide();pauseRadio();stopVoiceClip();}await reconcile();},
   async setVolume(volume){if(disposed)return;pref=audioPreferences({...pref,volume});await reconcile();},
   async setMusicVolume(musicVolume){if(disposed)return;pref=audioPreferences({...pref,musicVolume});await reconcile();},
-  update(value){if(disposed)return;scene=value;syncMusic();if(!pending&&wantsAmbience()&&context?.state==='running')graph?.update(value?.mix,value);},
+  footstep(step){
+   if(disposed||step.sequence<=observedStep)return;
+   observedStep=step.sequence;
+   if(!pending&&wantsAmbience()&&context?.state==='running')graph?.footstep(step);
+  },
+  update(value){
+   if(disposed)return;
+   scene=value;syncMusic();
+   const fresh=value?.footsteps?.filter(step=>step.sequence>observedStep)??[];
+   if(fresh.length)observedStep=fresh.at(-1).sequence;
+   if(!pending&&wantsAmbience()&&context?.state==='running'){
+    graph?.update(value?.mix,fresh.length?{...value,footsteps:fresh}:{...value,footsteps:[]});
+   }
+  },
   retryMusic(){if(disposed)return;music?.retry();syncMusic();},
   ringBikeBell:()=>Boolean(wantsAmbience()&&context?.state==='running'&&graph?.ringBikeBell()),
   preferences:()=>({...pref}),

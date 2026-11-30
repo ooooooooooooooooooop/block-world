@@ -280,7 +280,7 @@ export function roadJointPatches(roads,entry,sampleGround){
   const half=ps=>{const out=[];for(const p of ps){while(out.length>1&&cross(out.at(-2),out.at(-1),p)<=1e-9)out.pop();out.push(p);}return out;},lo=half(unique),hi=half([...unique].reverse()),hull=[...lo.slice(0,-1),...hi.slice(0,-1)];if(hull.length<3)continue;
   const area=Math.abs(hull.reduce((n,p,i)=>{const q=hull[(i+1)%hull.length];return n+(p.x-a.p.x)*(q.z-a.p.z)-(q.x-a.p.x)*(p.z-a.p.z);},0))/2;if(area<1e-7)continue;
   const positions=hull.flatMap(p=>[p.x-entry.originX,p.y,p.z-entry.originZ]),indices=[];for(let k=1;k<hull.length-1;k++)indices.push(0,k+1,k);
-  const add=(positions,indices,part,footprint)=>{const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setIndex(indices);geometry.computeVertexNormals();const triangles=[];for(let k=0;k<indices.length;k+=3)triangles.push(indices.slice(k,k+3).map(i=>({x:Math.fround(positions[i*3])+entry.originX,y:Math.fround(positions[i*3+1]),z:Math.fround(positions[i*3+2])+entry.originZ})));for(const item of[a,b])endpointSurfaces.get(item.road).push({triangles,bridge:a.road.bridge||b.road.bridge});patches.push({geometry,profile:a.band.profile,roads:[a.road.id,b.road.id],rideBands:[a,b].map(item=>({...item.band.rideBand,road:item.road})),point:{x:a.p.x,z:a.p.z},nativeNodeId:a.nativeNodeId,area,landing:platform,part,footprint});};
+  const add=(positions,indices,part,footprint)=>{const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setIndex(indices);geometry.computeVertexNormals();const triangles=[];for(let k=0;k<indices.length;k+=3)triangles.push(indices.slice(k,k+3).map(i=>({x:Math.fround(positions[i*3])+entry.originX,y:Math.fround(positions[i*3+1]),z:Math.fround(positions[i*3+2])+entry.originZ})));for(const item of[a,b])endpointSurfaces.get(item.road).push({triangles,bridge:a.road.bridge||b.road.bridge,material:a.band.profile.texture});patches.push({geometry,profile:a.band.profile,roads:[a.road.id,b.road.id],rideBands:[a,b].map(item=>({...item.band.rideBand,road:item.road})),point:{x:a.p.x,z:a.p.z},nativeNodeId:a.nativeNodeId,area,landing:platform,part,footprint});};
   if(newCarriageway){
     const cut=cutCarriagewayJoint(positions,indices,[a,b],entry);
     if(cut.indices.length){
@@ -307,9 +307,9 @@ export function roadSectionSurfaceAt(road,x,z,groundY){
     const [a,b]=rows[i-1],[c,d]=rows[i],y=triangleY({x,z},a,b,c)??triangleY({x,z},b,d,c);
     if(y==null)continue;
     const height=(road.groundConforming?groundY+band.y:y)+ROAD_SECTION_DEFAULTS.feetClearance;
-    if(!result||height>result.y)result={y:height,role:band.role,side:band.side};
+    if(!result||height>result.y)result={y:height,role:band.role,side:band.side,material:band.profile.texture};
   }
-  for(const patch of endpointSurfaces.get(road)??[])for(const triangle of patch.triangles){const y=triangleY({x,z},...triangle);if(y!=null&&(!result||y+ROAD_SECTION_DEFAULTS.feetClearance>result.y))result={y:y+ROAD_SECTION_DEFAULTS.feetClearance,role:'walkway',side:'centre',bridge:patch.bridge,joint:true};}
+  for(const patch of endpointSurfaces.get(road)??[])for(const triangle of patch.triangles){const y=triangleY({x,z},...triangle);if(y!=null&&(!result||y+ROAD_SECTION_DEFAULTS.feetClearance>result.y))result={y:y+ROAD_SECTION_DEFAULTS.feetClearance,role:'walkway',side:'centre',bridge:patch.bridge,joint:true,material:patch.material};}
   return result;
 }
 
