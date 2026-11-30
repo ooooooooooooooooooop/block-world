@@ -101,12 +101,21 @@ function edgesOf(rings) {
 }
 function nearestEdge(edges,x,z){
   let edge=null,distance=Infinity;
-  for(const e of edges){const t=Math.max(0,Math.min(1,((x-e.a[0])*e.dx+(z-e.a[1])*e.dz)/(e.length*e.length))),d=Math.hypot(x-e.a[0]-e.dx*t,z-e.a[1]-e.dz*t);if(d<distance){distance=d;edge=e;}}
+  for(const e of edges){
+    const dx=x-e.a[0],dz=z-e.a[1];
+    const t=Math.max(0,Math.min(1,(dx*e.dx+dz*e.dz)/(e.length*e.length)));
+    const rx=dx-e.dx*t,rz=dz-e.dz*t;
+    // A component already beyond the current distance cannot improve it.
+    if(Math.abs(rx)>distance||Math.abs(rz)>distance)continue;
+    const d=Math.hypot(rx,rz);
+    if(d<distance){distance=d;edge=e;}
+  }
   return {edge,distance};
 }
 export function addBuildingFoundation(geometry,{building,entry,dimensions,baseElevation,sampleGround}){
   if(typeof sampleGround!=='function'||(dimensions.minHeightMeters??0)>0)return;
-  const positions=Array.from(geometry.attributes.position.array),normals=Array.from(geometry.attributes.normal.array);
+  const originalPositions=geometry.attributes.position.array,originalNormals=geometry.attributes.normal.array;
+  const positions=[],normals=[];
   const source=building.sourceFootprint??building,canonical=edgesOf([source.polygon,...(source.holes??[])].map(r=>r.map(([x,z])=>[x-entry.originX,z-entry.originZ])));
   let minimum=0,triangles=0;
   for(const [ringIndex,ring]of [building.polygon,...(building.holes??[])].entries()){
@@ -129,12 +138,16 @@ export function addBuildingFoundation(geometry,{building,entry,dimensions,baseEl
       }
     }
   }
+  const count=(originalPositions.length+positions.length)/3;
   for(const [name,a]of Object.entries(geometry.attributes))if(!['position','normal'].includes(name)){
-    const values=new Float32Array(positions.length/3*a.itemSize);values.set(a.array);
+    const values=new Float32Array(count*a.itemSize);values.set(a.array);
     if(name==='surfaceRole')values.fill(SURFACE.FOUNDATION,a.count);
     geometry.setAttribute(name,new THREE.BufferAttribute(values,a.itemSize));
   }
-  geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));
+  const extendedPositions=new Float32Array(count*3),extendedNormals=new Float32Array(originalNormals.length+normals.length);
+  extendedPositions.set(originalPositions);extendedPositions.set(positions,originalPositions.length);
+  extendedNormals.set(originalNormals);extendedNormals.set(normals,originalNormals.length);
+  geometry.setAttribute('position',new THREE.BufferAttribute(extendedPositions,3));geometry.setAttribute('normal',new THREE.BufferAttribute(extendedNormals,3));
   geometry.boundingBox=null;geometry.boundingSphere=null;
   geometry.userData.foundationMinY=minimum;geometry.userData.foundationTriangles=triangles;
 }

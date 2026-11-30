@@ -23,7 +23,7 @@ export function partitionRenderItems(items,pointOf,{trianglesPerItem=1,maxTriang
 // Select in scratch space. Partitioning the original rows below keeps source
 // order in both children, including coincident centres at the split.
 function middleTriangle(rows,compare,scratch,middle){
- for(let i=0;i<rows.length;i++)scratch[i]=rows[i];
+ scratch.set(rows);
  let low=0,high=rows.length-1,budget=2*Math.ceil(Math.log2(rows.length));
  while(low<high){
   if(budget--===0)return scratch.subarray(low,high+1).sort(compare)[middle-low];
@@ -45,13 +45,15 @@ function middleTriangle(rows,compare,scratch,middle){
 
 function partitionTriangleCentres(position,maxTriangles){
  const count=position.count/3,centres=new Float64Array(position.count);
+ const rows=new Uint32Array(count);
  for(let i=0;i<position.count;i+=3){
-  centres[i]=(position.getX(i)+position.getX(i+1)+position.getX(i+2))/3;
-  centres[i+1]=(position.getY(i)+position.getY(i+1)+position.getY(i+2))/3;
-  centres[i+2]=(position.getZ(i)+position.getZ(i+1)+position.getZ(i+2))/3;
+  const x=(position.getX(i)+position.getX(i+1)+position.getX(i+2))/3;
+  const y=(position.getY(i)+position.getY(i+1)+position.getY(i+2))/3;
+  const z=(position.getZ(i)+position.getZ(i+1)+position.getZ(i+2))/3;
+  if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(z))return null;
+  centres[i]=x;centres[i+1]=y;centres[i+2]=z;rows[i/3]=i;
  }
- if(!centres.every(Number.isFinite))return null;
- const pending=[Array.from({length:count},(_,i)=>i*3)],result=[],scratch=new Uint32Array(count);
+ const pending=[rows],result=[],scratch=new Uint32Array(count);
  while(pending.length){
   const rows=pending.pop();
   if(rows.length<=maxTriangles){result.push(rows);continue;}
@@ -65,9 +67,11 @@ function partitionTriangleCentres(position,maxTriangles){
   if(longest<=RENDER_CELL_METRES){result.push(rows);continue;}
   const axis=extents.indexOf(longest),middle=Math.floor(rows.length/2);
   const compare=(a,b)=>centres[a+axis]-centres[b+axis]||a-b;
-  const pivot=middleTriangle(rows,compare,scratch,middle),lower=[],upper=[];
-  for(const row of rows)(compare(row,pivot)<0?lower:upper).push(row);
-  pending.push(upper,lower);
+  const pivot=middleTriangle(rows,compare,scratch,middle);
+  let lower=0,upper=middle;
+  for(const row of rows)scratch[compare(row,pivot)<0?lower++:upper++]=row;
+  rows.set(scratch.subarray(0,rows.length));
+  pending.push(rows.subarray(middle),rows.subarray(0,middle));
  }
  return result;
 }

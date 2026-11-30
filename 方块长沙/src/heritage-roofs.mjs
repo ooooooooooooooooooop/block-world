@@ -59,8 +59,14 @@ export function roofProfileSections(roof,lowerY,topY,{radialSegments=6,curvePowe
 // before adding underside/edge faces so internal grid lines are not walls.
 export function roofSlabFromCap(cap,options={}){
  const p=cap.attributes.position,index=cap.index,points=[],faces=[],weld=new Map(),ids=[];
- for(let i=0;i<p.count;i++){const v=[p.getX(i),p.getY(i),p.getZ(i)],key=v.map(n=>n.toFixed(6)).join(',');if(!weld.has(key)){weld.set(key,points.length);points.push(v);}ids.push(weld.get(key));}
- const count=index?.count??p.count;for(let i=0;i<count;i+=3)faces.push([0,1,2].map(k=>ids[index?index.getX(i+k):i+k]));
+ for(let i=0;i<p.count;i++){
+  const x=p.getX(i),y=p.getY(i),z=p.getZ(i),key=`${x.toFixed(6)},${y.toFixed(6)},${z.toFixed(6)}`;
+  let id=weld.get(key);
+  if(id===undefined){id=points.length;weld.set(key,id);points.push([x,y,z]);}
+  ids.push(id);
+ }
+ const count=index?.count??p.count;
+ for(let i=0;i<count;i+=3)faces.push(index?[ids[index.getX(i)],ids[index.getX(i+1)],ids[index.getX(i+2)]]:[ids[i],ids[i+1],ids[i+2]]);
  return graphSlabGeometry(points,faces,options);
 }
 

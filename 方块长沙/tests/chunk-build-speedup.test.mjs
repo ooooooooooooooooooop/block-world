@@ -8,13 +8,13 @@ import {fileURLToPath} from 'node:url';
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {createModelLibrary} from '../src/model-assets.mjs';
-import {partitionRenderGeometry} from '../src/render-batches.mjs';
 
 const file=path=>new URL('../'+path.replace(/^\//,''),import.meta.url);
 const read=path=>JSON.parse(readFileSync(file(path)));
 const bytes=attribute=>Buffer.from(attribute.array.buffer,attribute.array.byteOffset,attribute.array.byteLength);
 
-test('render partition preserves median ties, short-copy bytes and leaf order',()=>{
+test('render partition preserves median ties, short-copy bytes and leaf order',async()=>{
+  const {partitionRenderGeometry}=await import('../src/render-batches.mjs');
   const geometry=new THREE.BufferGeometry();
   const centres=[200,0,100,0,200,100,300,0,300,100,0,200];
   const position=centres.flatMap(x=>[x,0,0,x,1,0,x,0,1]);
@@ -123,7 +123,8 @@ function renderDigest(group){
     g.computeBoundingBox();
     add([Array.isArray(mesh.material)?mesh.material.map(m=>m.name):mesh.material.name,
       mesh.castShadow,mesh.receiveShadow,mesh.layers.mask,mesh.renderOrder,mesh.frustumCulled,
-      g.boundingBox.min.toArray(),g.boundingBox.max.toArray(),mesh.count,g.groups,g.drawRange,g.userData.renderCell]);
+      g.boundingBox.min.toArray(),g.boundingBox.max.toArray(),g.boundingSphere?[g.boundingSphere.center.toArray(),g.boundingSphere.radius]:null,
+      mesh.count,g.groups,g.drawRange,g.userData.renderCell]);
     for(const [name,attr]of Object.entries({...g.attributes,...(g.index?{index:g.index}:{}),...(mesh.instanceMatrix?{instanceMatrix:mesh.instanceMatrix}:{})})){
       const {array,offset,stride}=attr.isInterleavedBufferAttribute?{array:attr.data.array,offset:attr.offset,stride:attr.data.stride}:attr;
       add([name,attr.itemSize,attr.count,attr.normalized,array.constructor.name,offset,stride]);
@@ -133,12 +134,15 @@ function renderDigest(group){
   return hash.digest('hex');
 }
 
+const cpuBaseline='98c42a8f534c73bdf5890aa534454abedc048c00';
+const cpuChangedModules=['building-facade','building-volumes','city-surfaces','heritage-roofs','render-batches','site-grading','space-boundaries','surface-ownership','walk-spaces','world'];
+
 function instrumentWorld(t,profile=false){
   const world=file('src/world.mjs').href,surfaces=file('src/city-surfaces.mjs').href;
   const baseline=process.env.BLOCK_WORLD_CPU_BASELINE==='1'
-    ?new Map(['world','city-surfaces','walk-spaces','site-grading','surface-openings','wuyi','wuyi-site','building-facade','heritage-roofs'].map(name=>{
+    ?new Map(cpuChangedModules.map(name=>{
       const path='src/'+name+'.mjs';
-      return [file(path).href,execFileSync('git',['show','7c7871ac:方块长沙/'+path],{encoding:'utf8',maxBuffer:4*1024*1024})];
+      return [file(path).href,execFileSync('git',['show',cpuBaseline+':./'+path],{encoding:'utf8',maxBuffer:4*1024*1024})];
     })):null;
   const replace=(source,needle,replacement)=>{
     assert.ok(source.includes(needle),needle);
@@ -195,7 +199,7 @@ function instrumentWorld(t,profile=false){
           wuyiDecorate:'wuyiKit.decorate(entry,data,sampleTerrain)',
           environment:'environmentKit.build(entry,[...proxies,...landscape.objects,...mapped,...furnitureSite.objects,...compoundObjects],{heightAt:(x,z)=>sampleTerrain(entry,x,z),woodPassBatching})',
           cityBuilding:'cityBuildingKit.create(building,geometry,y,entry,dimensions,{sampleGround:(x,z)=>sampleTerrain(entry,x,z),exteriorPlan:exteriorResolver.forBuilding(building)})',
-          walkIndex:'createWalkSurfaceIndex(entry.group,{fastWalkExtraction:visualDetails.fastWalkExtraction'+(baseline?'':',compactWalkContacts:visualDetails.compactWalkContacts')+'})',
+          walkIndex:'createWalkSurfaceIndex(entry.group,{fastWalkExtraction:visualDetails.fastWalkExtraction,compactWalkContacts:visualDetails.compactWalkContacts})',
           resolveSurfaces:'resolveVisibleSurfaces(entry.group)',
           registerSources:'registerSceneSources(entry);',
           staticMerge:'mergeStaticMeshes(group,material,{volumeTriangles:8192,fastStaticBatching:visualDetails.fastStaticBatching,linearBatchRemoval:visualDetails.linearBatchRemoval})',
@@ -250,7 +254,7 @@ if(process.env.BLOCK_WORLD_CPU_COMPARE==='1'){
     const saved=median(pairs.map(([before,after])=>before.neighborhoodCpuMs-after.neighborhoodCpuMs));
     const firstReadySaved=median(pairs.map(([before,after])=>before.timings.firstReadyMs-after.timings.firstReadyMs));
     t.diagnostic(JSON.stringify({medianSavedCpuMs:saved,medianFirstReadySavedMs:firstReadySaved}));
-    assert.ok(saved>0,'nine-chunk commit CPU should fall');
+    assert.ok(saved>=1200,`nine-chunk paired CPU saving ${saved.toFixed(0)} ms fell below 1200 ms`);
     assert.ok(firstReadySaved>=0,'first-screen readiness should stay within baseline');
   });
 }
@@ -547,11 +551,15 @@ test('10-round chunk reload releases owned resources and keeps shared resources 
     }
     assert.equal(world.streamingPending(),0);
   };
-  const collectChunk=async key=>{
-    const entry=await world.loadChunkKey(key,true);
-    assert.ok(entry,`missing chunk ${key}`);
+  const collectChunks=async()=>{
     const owned=new Set(),shared=new Set();
-    entry.group.traverse(o=>{
+    const keys=['-3_0','-4_0','-4_1'],entries=[],digests=[];
+    for(const key of keys){
+      const entry=await world.loadChunkKey(key,true);
+      assert.ok(entry,`missing chunk ${key}`);
+      entries.push(entry);
+      digests.push(renderDigest(entry.group));
+      entry.group.traverse(o=>{
       if(o.geometry)(o.userData.sharedGeometry?shared:owned).add(o.geometry);
       for(const material of [o.material].flat()){
         if(!material)continue;
@@ -561,10 +569,13 @@ test('10-round chunk reload releases owned resources and keeps shared resources 
           if(texture)(worldShared||texture.userData.sharedSurface||texture.userData.worldShared?shared:owned).add(texture);
         }
       }
-    });
-    assert.ok(owned.size>0,`chunk ${key} should own batched geometries`);
+      });
+    }
+    assert.ok([...owned].some(resource=>resource.isBufferGeometry),'reload fixture must exercise owned geometries');
+    assert.ok([...owned].some(resource=>resource.isMaterial),'reload fixture must exercise owned materials');
+    assert.ok([...owned].some(resource=>resource.isTexture),'reload fixture must exercise owned textures');
     for(const resource of owned)assert.ok(!shared.has(resource),'chunk resource has one owner');
-    return{digest:renderDigest(entry.group),owned,shared,entry};
+    return{digests,owned,shared,entries};
   };
   const watch=resources=>[...resources].map(resource=>{
     let count=0;
@@ -582,8 +593,8 @@ test('10-round chunk reload releases owned resources and keeps shared resources 
   try{
     await settle();
     const start=world.getState();
-    let current=await collectChunk('-3_0');
-    const baselineDigest=current.digest;
+    let current=await collectChunks();
+    const baselineDigests=current.digests;
     for(let round=0;round<10;round++){
       const owned=watch(current.owned),shared=watch(current.shared);
       try{
@@ -591,17 +602,19 @@ test('10-round chunk reload releases owned resources and keeps shared resources 
         await settle();
         assert.ok(owned.every(record=>record.count()===1),`round ${round+1}: owned resource disposal`);
         assert.ok(shared.every(record=>record.count()===0),`round ${round+1}: shared resource disposal`);
-        assert.equal(current.entry.walkSurfaceIndex.evidence().disposed,true);
-        assert.equal(current.entry.group.parent,null);
-        assert.equal(current.entry.furnitureIndex,null);
+        for(const entry of current.entries){
+          assert.equal(entry.walkSurfaceIndex.evidence().disposed,true,entry.key);
+          assert.equal(entry.group.parent,null,entry.key);
+          assert.equal(entry.furnitureIndex,null,entry.key);
+        }
       }finally{
         for(const record of owned)record.remove();
         for(const record of shared)record.remove({checkShared:true});
       }
       assert.equal(await world.restore(start),true);
       await settle();
-      current=await collectChunk('-3_0');
-      assert.equal(current.digest,baselineDigest,`round ${round+1}: reloaded chunk digest drifted`);
+      current=await collectChunks();
+      assert.deepEqual(current.digests,baselineDigests,`round ${round+1}: reloaded chunk digest drifted`);
     }
     const finalCounts=watch(current.owned);
     try{

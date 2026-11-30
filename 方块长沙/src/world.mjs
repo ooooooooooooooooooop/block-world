@@ -463,15 +463,22 @@ function writeStaticBatch(meshes,material,weightedHeritage){
     normalMatrix.getNormalMatrix(mesh.matrix);
     const reverse=mesh.matrix.determinant()<0;
     const p=position.array,n=normal.array,e=mesh.matrix.elements,f=normalMatrix.elements;
+    const translationOnly=e[0]===1&&e[5]===1&&e[10]===1&&e[15]===1&&
+      e[1]===0&&e[2]===0&&e[3]===0&&e[4]===0&&e[6]===0&&e[7]===0&&e[8]===0&&e[9]===0&&e[11]===0&&
+      !Object.is(e[12],-0)&&!Object.is(e[13],-0)&&!Object.is(e[14],-0);
     for(let triangle=start;triangle<start+count;triangle+=3)for(let vertex=0;vertex<3;vertex++){
       const ordered=triangle+(reverse&&vertex!==0?3-vertex:vertex);
       const source=index?index.array[ordered*index.itemSize]:ordered,from=source*3,to=dest*3;
       const x=p[from],y=p[from+1],z=p[from+2];
       // Match Vector3.applyMatrix4 and applyNormalMatrix before Float32 rounding.
-      const w=1/(e[3]*x+e[7]*y+e[11]*z+e[15]);
-      positions[to]=(e[0]*x+e[4]*y+e[8]*z+e[12])*w;
-      positions[to+1]=(e[1]*x+e[5]*y+e[9]*z+e[13])*w;
-      positions[to+2]=(e[2]*x+e[6]*y+e[10]*z+e[14])*w;
+      if(translationOnly&&Number.isFinite(x+y+z)){
+        positions[to]=x+e[12];positions[to+1]=y+e[13];positions[to+2]=z+e[14];
+      }else{
+        const w=1/(e[3]*x+e[7]*y+e[11]*z+e[15]);
+        positions[to]=(e[0]*x+e[4]*y+e[8]*z+e[12])*w;
+        positions[to+1]=(e[1]*x+e[5]*y+e[9]*z+e[13])*w;
+        positions[to+2]=(e[2]*x+e[6]*y+e[10]*z+e[14])*w;
+      }
       const nx=n[from],ny=n[from+1],nz=n[from+2];
       const a=f[0]*nx+f[3]*ny+f[6]*nz,b=f[1]*nx+f[4]*ny+f[7]*nz,c=f[2]*nx+f[5]*ny+f[8]*nz;
       const scale=1/(Math.sqrt(a*a+b*b+c*c)||1);

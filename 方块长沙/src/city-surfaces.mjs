@@ -24,13 +24,20 @@ function clip(subject,triangle,scratch){
   let result=subject;
   for(let i=0;i<3&&result.length;i++){
     const a=triangle[i],b=triangle[(i+1)%3],dx=b[0]-a[0],dz=b[1]-a[1];
-    const input=result,{polygon,crossings}=scratch[i];
-    result=polygon;result.length=0;
-    let used=0;
-    let sp=dx*(input[0][1]-a[1])-dz*(input[0][0]-a[0]);
+    const input=result,{polygon,crossings,distances}=scratch[i];
+    let insideCount=0;
     for(let j=0;j<input.length;j++){
-      const p=input[j],q=input[(j+1)%input.length];
-      const sq=dx*(q[1]-a[1])-dz*(q[0]-a[0]),pin=sp>=-1e-7,qin=sq>=-1e-7;
+      const p=input[j],distance=dx*(p[1]-a[1])-dz*(p[0]-a[0]);
+      distances[j]=distance;
+      if(distance>=-1e-7)insideCount++;
+    }
+    if(insideCount===input.length)continue;
+    result=polygon;result.length=0;
+    if(!insideCount)break;
+    let used=0;
+    for(let j=0;j<input.length;j++){
+      const k=j+1===input.length?0:j+1,p=input[j],q=input[k];
+      const sp=distances[j],sq=distances[k],pin=sp>=-1e-7,qin=sq>=-1e-7;
       if(pin)result.push(p);
       if(pin!==qin){
         const t=sp/(sp-sq),v=crossings[used]??(crossings[used]=[0,0]);
@@ -38,20 +45,23 @@ function clip(subject,triangle,scratch){
         v[0]=p[0]+(q[0]-p[0])*t;v[1]=p[1]+(q[1]-p[1])*t;
         result.push(v);
       }
-      sp=sq;
     }
   }
   return result;
 }
 export function conformGroundGeometry(geometry,entry,sampleGround,offset=.055){
   const p=geometry.attributes.position,index=geometry.index,step=entry.terrain.size/(entry.terrain.resolution-1),last=entry.terrain.resolution-2;
-  const positions=[],indices=[],count=index?.count??p.count,clamp=i=>Math.max(0,Math.min(last,Math.floor(i/step)));
+  const count=index?.count??p.count,clamp=i=>Math.max(0,Math.min(last,Math.floor(i/step)));
+  const capacity=Math.max(256,Math.min(16384,count*3));
+  let positions=new Float32Array(capacity),indices=new Uint32Array(capacity),vertexCount=0,indexCount=0;
   const screenCells=entry.terrainCellBounds!==false;
-  const scratch=Array.from({length:3},()=>({polygon:[],crossings:[]}));
+  const scratch=Array.from({length:3},()=>({polygon:[],crossings:[],distances:[]}));
+  const a=[0,0],b=[0,0],c=[0,0],d=[0,0],cells=[[a,b,c],[b,d,c]];
+  const triangle=[[0,0],[0,0],[0,0]];
   for(let i=0;i<count;i+=3){
     const aIndex=index?index.getX(i):i,bIndex=index?index.getX(i+1):i+1,cIndex=index?index.getX(i+2):i+2;
     const ax=p.getX(aIndex),az=p.getZ(aIndex),bx=p.getX(bIndex),bz=p.getZ(bIndex),cx=p.getX(cIndex),cz=p.getZ(cIndex);
-    const triangle=[[ax,az],[bx,bz],[cx,cz]];
+    triangle[0][0]=ax;triangle[0][1]=az;triangle[1][0]=bx;triangle[1][1]=bz;triangle[2][0]=cx;triangle[2][1]=cz;
     const minX=Math.min(ax,bx,cx),maxX=Math.max(ax,bx,cx),minZ=Math.min(az,bz,cz),maxZ=Math.max(az,bz,cz);
     const endX=clamp(maxX),endZ=clamp(maxZ);
     for(let z=clamp(minZ);z<=endZ;z++)for(let x=clamp(minX);x<=endX;x++){
@@ -70,8 +80,8 @@ export function conformGroundGeometry(geometry,entry,sampleGround,offset=.055){
       for(let j=firstZ;j<=lastZ;j++)for(let k=firstX;k<=lastX;k++){
       const sx=x*step+k*fine,sz=z*step+j*fine;
       if(screenCells&&(sx>maxX+pad||sx+fine<minX-pad||sz>maxZ+pad||sz+fine<minZ-pad))continue;
-      const a=[sx,sz],b=[sx+fine,sz],c=[sx,sz+fine],d=[sx+fine,sz+fine];
-      for(const cell of [[a,b,c],[b,d,c]]){
+      a[0]=c[0]=sx;b[0]=d[0]=sx+fine;a[1]=b[1]=sz;c[1]=d[1]=sz+fine;
+      for(const cell of cells){
         const cut=clip(triangle,cell,scratch);if(cut.length<3)continue;
         // Normalize X/Z winding; a positive X/Z triangle points down in 3D.
         let area=0;
@@ -79,14 +89,34 @@ export function conformGroundGeometry(geometry,entry,sampleGround,offset=.055){
           const v=cut[n],q=cut[n+1===cut.length?0:n+1];
           area=area+v[0]*q[1]-q[0]*v[1];
         }
-        if(Math.abs(area)<1e-7)continue;if(area<0)cut.reverse();
-        const start=positions.length/3;
-        for(const [px,pz] of cut)positions.push(px,sampleGround(entry,px+entry.originX,pz+entry.originZ)+offset,pz);
-        for(let n=1;n<cut.length-1;n++)indices.push(start,start+n+1,start+n);
+        if(Math.abs(area)<1e-7)continue;
+        const start=vertexCount,vertexEnd=start+cut.length,indexEnd=indexCount+(cut.length-2)*3;
+        // Convert on write: the packed coordinates are read only by the
+        // completed Float32 mesh. Keep growth local to this conformance call.
+        if(vertexEnd*3>positions.length){
+          const grown=new Float32Array(Math.max(vertexEnd*3,positions.length*2));grown.set(positions);positions=grown;
+        }
+        if(indexEnd>indices.length){
+          const grown=new Uint32Array(Math.max(indexEnd,indices.length*2));grown.set(indices);indices=grown;
+        }
+        for(let n=0;n<cut.length;n++){
+          const point=cut[area<0?cut.length-1-n:n];
+          const px=point[0],pz=point[1];
+          const dest=vertexCount++*3;
+          positions[dest]=px;positions[dest+1]=sampleGround(entry,px+entry.originX,pz+entry.originZ)+offset;positions[dest+2]=pz;
+        }
+        for(let n=1;n<cut.length-1;n++){
+          indices[indexCount++]=start;indices[indexCount++]=start+n+1;indices[indexCount++]=start+n;
+        }
       }}
     }
   }
-  const result=new THREE.BufferGeometry();result.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));result.setIndex(indices);result.computeVertexNormals();geometry.dispose();return result;
+  const result=new THREE.BufferGeometry();
+  result.setAttribute('position',new THREE.BufferAttribute(positions.slice(0,vertexCount*3),3));
+  // 65535 is reserved for primitive restart in Three's index selection.
+  const usedIndices=indices.subarray(0,indexCount);
+  result.setIndex(new THREE.BufferAttribute(vertexCount>65535?usedIndices.slice():new Uint16Array(usedIndices),1));
+  result.computeVertexNormals();geometry.dispose();return result;
 }
 // Resolve height on the shared fine terrain triangles before clipping. Cuts
 // then interpolate within those actual 3D faces, preserving the finished edge

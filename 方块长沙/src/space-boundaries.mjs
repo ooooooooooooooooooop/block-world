@@ -5,12 +5,14 @@ export const BOUNDARY_JOIN_EPSILON=1e-5;
 // Signed clearance from a filled plan region, including its holes. This is an
 // ownership constraint, not a second physical floor or a building collider.
 export function regionClearance(region,x,z){
- const rings=[region.polygon,...(region.holes??[])];let distance=Infinity;
+ let distance=Infinity;
  const contains=ring=>{let inside=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){
   const a=ring[j],b=ring[i],dx=b[0]-a[0],dz=b[1]-a[1],t=Math.max(0,Math.min(1,((x-a[0])*dx+(z-a[1])*dz)/(dx*dx+dz*dz||1)));
-  distance=Math.min(distance,Math.hypot(x-a[0]-t*dx,z-a[1]-t*dz));if((a[1]>z)!==(b[1]>z)&&x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0])inside=!inside;
+  const rx=x-a[0]-t*dx,rz=z-a[1]-t*dz;
+  if(!(Math.max(Math.abs(rx),Math.abs(rz))>distance))distance=Math.min(distance,Math.hypot(rx,rz));
+  if((a[1]>z)!==(b[1]>z)&&x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0])inside=!inside;
  }return inside;};
- const filled=contains(rings[0]);let hole=false;for(const ring of rings.slice(1))hole=contains(ring)||hole;
+ const filled=contains(region.polygon);let hole=false;for(const ring of region.holes??[])hole=contains(ring)||hole;
  return filled&&!hole?-distance:distance;
 }
 

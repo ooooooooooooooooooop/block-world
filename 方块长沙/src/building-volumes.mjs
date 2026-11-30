@@ -19,10 +19,23 @@ function exteriorSpan(a,b,edges,epsilon=.006){
  const dx=b[0]-a[0],dz=b[1]-a[1],intervals=[];
  for(const e of edges){
   let lo=0,hi=1;
-  const clip=(p,d,min,max)=>{if(Math.abs(d)<1e-12)return p>=min&&p<=max;let u=(min-p)/d,v=(max-p)/d;if(u>v)[u,v]=[v,u];lo=Math.max(lo,u);hi=Math.min(hi,v);return hi>=lo;};
   const ax=a[0]-e.a[0],az=a[1]-e.a[1];
-  if(!clip((ax*e.dz-az*e.dx)/e.length,(dx*e.dz-dz*e.dx)/e.length,-epsilon,epsilon)||
-     !clip((ax*e.dx+az*e.dz)/e.length,(dx*e.dx+dz*e.dz)/e.length,-epsilon,e.length+epsilon))continue;
+  const across=(ax*e.dz-az*e.dx)/e.length,acrossDelta=(dx*e.dz-dz*e.dx)/e.length;
+  if(Math.abs(acrossDelta)<1e-12){
+   if(!(across>=-epsilon&&across<=epsilon))continue;
+  }else{
+   const u=(-epsilon-across)/acrossDelta,v=(epsilon-across)/acrossDelta;
+   lo=Math.max(lo,Math.min(u,v));hi=Math.min(hi,Math.max(u,v));
+   if(!(hi>=lo))continue;
+  }
+  const along=(ax*e.dx+az*e.dz)/e.length,alongDelta=(dx*e.dx+dz*e.dz)/e.length;
+  if(Math.abs(alongDelta)<1e-12){
+   if(!(along>=-epsilon&&along<=e.length+epsilon))continue;
+  }else{
+   const u=(-epsilon-along)/alongDelta,v=(e.length+epsilon-along)/alongDelta;
+   lo=Math.max(lo,Math.min(u,v));hi=Math.min(hi,Math.max(u,v));
+   if(!(hi>=lo))continue;
+  }
   if(lo<=0&&hi>=1)return true;
   intervals.push([lo,hi]);
  }
@@ -57,7 +70,18 @@ function surfaceRoles(geometry,canonical,entry,volume){
    slots[role].push(i,i+1,i+2);
   }
   return Object.entries(slots).filter(([,ids])=>ids.length).map(([role,ids])=>{
-   const made=new THREE.BufferGeometry();for(const[name,a]of Object.entries(g.attributes)){const data=new Float32Array(ids.length*a.itemSize);for(let j=0;j<ids.length;j++)for(let k=0;k<a.itemSize;k++)data[j*a.itemSize+k]=a[read[k]](ids[j]);made.setAttribute(name,new THREE.BufferAttribute(data,a.itemSize));}
+   const made=new THREE.BufferGeometry();
+   for(const [name,a] of Object.entries(g.attributes)){
+    const size=a.itemSize,data=new Float32Array(ids.length*size);
+    if(a.isBufferAttribute&&!a.normalized&&!a.isFloat16BufferAttribute&&size<=4){
+     const source=a.array;
+     for(let j=0,dest=0;j<ids.length;j++){
+      const start=ids[j]*size;
+      for(let k=0;k<size;k++)data[dest++]=source[start+k];
+     }
+    }else for(let j=0;j<ids.length;j++)for(let k=0;k<size;k++)data[j*size+k]=a[read[k]](ids[j]);
+    made.setAttribute(name,new THREE.BufferAttribute(data,size));
+   }
    made.userData={...geometry.userData,surfaceRole:role};return{role,geometry:made,temporary:true};
   });
  }finally{if(g!==geometry)g.dispose();}

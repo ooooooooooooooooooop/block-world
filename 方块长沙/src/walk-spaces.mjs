@@ -18,16 +18,45 @@ export function walkSolid(mesh,metadata){
  mesh.userData.walkSolid={...metadata};return mesh;
 }
 
+// Most ground triangles use plain Float32 positions. Transform into scratch
+// space and allocate only the accepted support records. Keep Three's matrix
+// expression and the original winding and contact-quantum arithmetic.
+function extractFloatSupports(p,indices,start,end,metadata,m,orientation,horizontalGain,out,points){
+ const array=p.array,order=indices?.array;
+ for(let i=start;i<end;i+=3){
+  let magnitude=1;
+  for(let k=0;k<3;k++){
+   const j=(order?order[i+k]:i+k)*3,x=array[j],y=array[j+1],z=array[j+2];
+   magnitude=Math.max(magnitude,Math.abs(x),Math.abs(y),Math.abs(z));
+   const w=1/(m[3]*x+m[7]*y+m[11]*z+m[15]),offset=k*3;
+   points[offset]=(m[0]*x+m[4]*y+m[8]*z+m[12])*w;
+   points[offset+1]=(m[1]*x+m[5]*y+m[9]*z+m[13])*w;
+   points[offset+2]=(m[2]*x+m[6]*y+m[10]*z+m[14])*w;
+  }
+  const ax=points[0],ay=points[1],az=points[2],bx=points[3],by=points[4],bz=points[5],cx=points[6],cy=points[7],cz=points[8];
+  const ux=bx-ax,uy=by-ay,uz=bz-az,vx=cx-ax,vy=cy-ay,vz=cz-az;
+  const nx=(uy*vz-uz*vy)*orientation,ny=(uz*vx-ux*vz)*orientation,nz=(ux*vy-uy*vx)*orientation;
+  const length=Math.sqrt(nx*nx+ny*ny+nz*nz);
+  if(length<1e-10||ny/length<.5)continue;
+  for(let j=0;j<9;j++)if(!Number.isFinite(points[j]))throw new RangeError('Non-finite walking surface');
+  const contactTolerance=Math.max(CONTACT_EPSILON,2**(Math.floor(Math.log2(magnitude))-23)*horizontalGain);
+  out.push({metadata,a:[ax,ay,az],b:[bx,by,bz],c:[cx,cy,cz],contactTolerance,
+   minX:Math.min(ax,bx,cx),maxX:Math.max(ax,bx,cx),minZ:Math.min(az,bz,cz),maxZ:Math.max(az,bz,cz)});
+ }
+}
+
 export function createWalkSurfaceIndex(root,{fastWalkExtraction=true,compactWalkContacts=true}={}){
  root.updateWorldMatrix(true,true);const triangles=[],groundTriangles=[],obstacles=[],contactGroups=new Map(),v=[new THREE.Vector3(),new THREE.Vector3(),new THREE.Vector3()],ab=new THREE.Vector3(),ac=new THREE.Vector3();
  const scratchNormal=new THREE.Vector3();
+ const scratchPoints=new Float64Array(9);
+ const vertexIds=[0,0,0];
  root.traverse(mesh=>{
   const metadata=mesh.userData.walkSurface,solid=mesh.userData.walkSolid??(metadata?.solid?metadata:null);if(!metadata&&!solid)return;
   const p=mesh.geometry?.attributes.position,indices=mesh.geometry?.index;
   if(!p||mesh.isInstancedMesh)throw new TypeError('Unsupported walking geometry: '+(metadata??solid).id);
-  let extrusion=null;
+  let extrusion=null,bottom=null,bottomKeys=null,profiled=false;
   if(solid){
-   const profiled=solid.mode==='profiled-solid';
+   profiled=solid.mode==='profiled-solid';
    if(!profiled&&(!['BoxGeometry','ExtrudeGeometry'].includes(mesh.geometry.type)||mesh.geometry.type==='ExtrudeGeometry'&&mesh.geometry.parameters.options.bevelEnabled!==false))throw new TypeError('Walking solid must be a box or unbevelled vertical extrusion');
    mesh.geometry.computeBoundingBox();const box=mesh.geometry.boundingBox,centre=box.getCenter(new THREE.Vector3()).applyMatrix4(mesh.matrixWorld),size=box.getSize(new THREE.Vector3()),a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();
    mesh.matrixWorld.extractBasis(a,b,c);
@@ -38,18 +67,33 @@ export function createWalkSurfaceIndex(root,{fastWalkExtraction=true,compactWalk
    const bounds={minY:centre.y-height/2,maxY:centre.y+height/2-CONTACT_EPSILON,kind:mesh.userData.walkSolid?.kind??'walking-solid',spaceId:solid.id};
    if(mesh.geometry.type==='BoxGeometry')obstacles.push({x:centre.x,z:centre.z,alongX:a.x,alongZ:a.z,halfAlong:Math.max(0,width/2-CONTACT_EPSILON),halfAcross:Math.max(0,depth/2-CONTACT_EPSILON),...bounds});
    else{
-    extrusion={...bounds,bedId:solid.bedId,component:solid.component,source:solid.source,profiled,walkableCap:Boolean(solid.walkableCap??(metadata&&!metadata.footprintOnly)),footContactSkin:solid.footContactSkin??0};
-    if(profiled){extrusion.bottom=new Map();const point=new THREE.Vector3();for(let i=0;i<p.count;i++){point.fromBufferAttribute(p,i).applyMatrix4(mesh.matrixWorld);const key=`${point.x.toFixed(7)},${point.z.toFixed(7)}`;extrusion.bottom.set(key,Math.min(extrusion.bottom.get(key)??Infinity,point.y));}}
+    extrusion={...bounds,bedId:solid.bedId,component:solid.component,source:solid.source,walkableCap:Boolean(solid.walkableCap??(metadata&&!metadata.footprintOnly)),footContactSkin:solid.footContactSkin??0};
+    if(profiled){
+     bottomKeys=[];bottom=new Map();
+     const point=new THREE.Vector3();
+     for(let i=0;i<p.count;i++){
+      point.fromBufferAttribute(p,i).applyMatrix4(mesh.matrixWorld);
+      const key=`${point.x.toFixed(7)},${point.z.toFixed(7)}`;
+      bottomKeys.push(key);
+      bottom.set(key,Math.min(bottom.get(key)??Infinity,point.y));
+     }
+    }
    }
   }
   if(!metadata&&!extrusion)return;
   const count=indices?.count??p.count,start=mesh.geometry.drawRange.start,end=Math.min(count,start+mesh.geometry.drawRange.count),orientation=Math.sign(mesh.matrixWorld.determinant());
   const matrix=mesh.matrixWorld.elements,horizontalGain=Math.max(Math.abs(matrix[0])+Math.abs(matrix[4])+Math.abs(matrix[8]),Math.abs(matrix[2])+Math.abs(matrix[6])+Math.abs(matrix[10])),quantized=(p.array??p.data?.array) instanceof Float32Array;
+  if(fastWalkExtraction&&!extrusion&&metadata&&p.isBufferAttribute&&p.array instanceof Float32Array&&!p.normalized&&p.itemSize===3&&
+   (!indices||indices.isBufferAttribute&&!indices.normalized&&!indices.isFloat16BufferAttribute&&indices.itemSize===1)){
+   extractFloatSupports(p,indices,start,end,metadata,matrix,orientation,horizontalGain,metadata.footprintOnly?groundTriangles:triangles,scratchPoints);
+   return;
+  }
   const capRecords=[];
   for(let i=start;i<end;i+=3){
    let contactTolerance=CONTACT_EPSILON,maxMagnitude=1;
    for(let k=0;k<3;k++){
-    const point=v[k].fromBufferAttribute(p,indices?indices.getX(i+k):i+k);
+    const id=vertexIds[k]=indices?indices.getX(i+k):i+k;
+    const point=v[k].fromBufferAttribute(p,id);
     if(quantized){
      const magnitude=Math.max(1,Math.abs(point.x),Math.abs(point.y),Math.abs(point.z));
      if(fastWalkExtraction)maxMagnitude=Math.max(maxMagnitude,magnitude);
@@ -60,16 +104,26 @@ export function createWalkSurfaceIndex(root,{fastWalkExtraction=true,compactWalk
    ab.subVectors(v[1],v[0]);ac.subVectors(v[2],v[0]);
    const normal=(fastWalkExtraction?scratchNormal:new THREE.Vector3()).crossVectors(ab,ac).multiplyScalar(orientation);
    const length=normal.length(),up=normal.y/length;
-   if(length<1e-10||up<(extrusion?.profiled?1e-7:.5))continue;
+   if(length<1e-10||up<(extrusion&&profiled?1e-7:.5))continue;
    if(fastWalkExtraction&&quantized)contactTolerance=Math.max(contactTolerance,2**(Math.floor(Math.log2(maxMagnitude))-23)*horizontalGain);
    for(const {x,y,z} of v)if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(z))throw new RangeError('Non-finite walking surface');
    const a=v[0].toArray(),b=v[1].toArray(),c=v[2].toArray();
    if(extrusion){
-    if(!extrusion.profiled&&Math.max(a[1],b[1],c[1])-Math.min(a[1],b[1],c[1])>1e-5)throw new RangeError('Walking extrusion must have horizontal caps');
-    const {bottom,profiled,...record}=extrusion,triangle=[a,b,c].map(p=>[p[0],p[2]]);record.contactTolerance=contactTolerance;
-    if(profiled){const low=[a,b,c].map(p=>bottom.get(`${p[0].toFixed(7)},${p[2].toFixed(7)}`));if(low.some((y,i)=>![y,[a,b,c][i][1]].every(Number.isFinite)||y>[a,b,c][i][1]+1e-7)||low.every((y,i)=>y>=[a,b,c][i][1]-1e-7))throw new RangeError('Profiled solid needs a finite vertical thickness: '+solid.id);record.heightTriangle={bottom:low,top:[a,b,c].map(p=>p[1])};record.minY=Math.min(...low);record.maxY=Math.max(a[1],b[1],c[1])-CONTACT_EPSILON;}
-    const obstacle={...record,x:(a[0]+b[0]+c[0])/3,z:(a[2]+b[2]+c[2])/3,triangle};obstacles.push(obstacle);
-    if(profiled&&record.walkableCap)capRecords.push({obstacle,points:[a,b,c],slope:Math.hypot(normal.x,normal.z)/normal.y});
+    if(!profiled&&Math.max(a[1],b[1],c[1])-Math.min(a[1],b[1],c[1])>1e-5)throw new RangeError('Walking extrusion must have horizontal caps');
+    const triangle=[[a[0],a[2]],[b[0],b[2]],[c[0],c[2]]],record={...extrusion,contactTolerance};
+    if(profiled){
+     const loA=bottom.get(bottomKeys[vertexIds[0]]??`${a[0].toFixed(7)},${a[2].toFixed(7)}`);
+     const loB=bottom.get(bottomKeys[vertexIds[1]]??`${b[0].toFixed(7)},${b[2].toFixed(7)}`);
+     const loC=bottom.get(bottomKeys[vertexIds[2]]??`${c[0].toFixed(7)},${c[2].toFixed(7)}`);
+     if(!Number.isFinite(loA)||!Number.isFinite(loB)||!Number.isFinite(loC)||
+        loA>a[1]+1e-7||loB>b[1]+1e-7||loC>c[1]+1e-7||
+        loA>=a[1]-1e-7&&loB>=b[1]-1e-7&&loC>=c[1]-1e-7)throw new RangeError('Profiled solid needs a finite vertical thickness: '+solid.id);
+     record.heightTriangle={bottom:[loA,loB,loC],top:[a[1],b[1],c[1]]};
+     record.minY=Math.min(loA,loB,loC);record.maxY=Math.max(a[1],b[1],c[1])-CONTACT_EPSILON;
+    }
+    record.x=(a[0]+b[0]+c[0])/3;record.z=(a[2]+b[2]+c[2])/3;record.triangle=triangle;
+    obstacles.push(record);
+    if(profiled&&record.walkableCap)capRecords.push({obstacle:record,points:[a,b,c],slope:Math.hypot(normal.x,normal.z)/normal.y});
    }
    if(!metadata||up<.5)continue;
    const contactMetadata=extrusion?.walkableCap?{...metadata,stepCap:metadata.public!==false,solidId:solid.id}:metadata;
@@ -92,7 +146,7 @@ export function createWalkSurfaceIndex(root,{fastWalkExtraction=true,compactWalk
   const parent=records.map((_,i)=>i),find=i=>parent[i]===i?i:(parent[i]=find(parent[i]));
   for(const [i,row] of records.entries()){
    row.contacts=[];
-   const vertexKeys=compactWalkContacts?row.points.map(p=>keys([p])):null;
+   const vertexKeys=compactWalkContacts?row.points.map(p=>`${p[0].toFixed(7)},${p[1].toFixed(7)},${p[2].toFixed(7)}`):null;
    for(let j=0;j<3;j++){
     const next=(j+1)%3,first=row.points[j];
     for(let k=0;k<2;k++){

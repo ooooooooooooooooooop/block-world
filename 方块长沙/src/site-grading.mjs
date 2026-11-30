@@ -20,7 +20,12 @@ export function createSiteGrading(fields,entry,rawHeightAt){
   return{...f,regions,bounds};
  });
  const coarse=entry.terrain.size/(entry.terrain.resolution-1),step=coarse/Math.ceil(coarse),cache=new Map(),inside=(b,x,z)=>x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ;
- const weight=(f,x,z)=>{const d=Math.min(...f.regions.map(r=>regionClearance(r,x,z)));if(d>=f.blend)return 0;if(d<=0)return 1;const t=1-d/f.blend;return t*t*(3-2*t);};
+ const clearance=(f,x,z)=>{
+  let distance=Infinity;
+  for(const region of f.regions)distance=Math.min(distance,regionClearance(region,x,z));
+  return distance;
+ };
+ const weight=(f,d)=>{if(d>=f.blend)return 0;if(d<=0)return 1;const t=1-d/f.blend;return t*t*(3-2*t);};
  let sampledVertices=0;
  const vertex=(x,z)=>{
   let row=cache.get(z);
@@ -30,14 +35,15 @@ export function createSiteGrading(fields,entry,rawHeightAt){
   let chosen;
   for(const f of normalized)if(f.partitionGroup&&inside(f.bounds,x,z)){
    chosen??=new Map();
-   const d=Math.min(...f.regions.map(r=>regionClearance(r,x,z))),old=chosen.get(f.partitionGroup);
+   const d=clearance(f,x,z),old=chosen.get(f.partitionGroup);
    if(!old||d<old.d)chosen.set(f.partitionGroup,{f,d});
   }
   for(const f of normalized){
-   if(!inside(f.bounds,x,z)||f.partitionGroup&&chosen?.get(f.partitionGroup)?.f!==f||f.exclusions?.some(r=>regionContains(r,x,z)))continue;
+   const owner=f.partitionGroup&&chosen?.get(f.partitionGroup);
+   if(!inside(f.bounds,x,z)||f.partitionGroup&&owner?.f!==f||f.exclusions?.some(r=>regionContains(r,x,z)))continue;
    const inHole=f.regions.some(r=>r.holes.some(polygon=>regionContains({polygon},x,z)));
    if(inHole&&!f.regions.some(r=>regionContains(r,x,z)))continue;
-   const w=weight(f,x,z),target=gradingTargetHeight(f,x,z);
+   const w=weight(f,owner?owner.d:clearance(f,x,z)),target=gradingTargetHeight(f,x,z);
    y+=(target-y)*w;
   }
   if(!row.has(x))sampledVertices++;

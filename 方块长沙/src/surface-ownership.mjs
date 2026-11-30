@@ -20,6 +20,7 @@ const components=['getX','getY','getZ','getW'];
 const higher=(c,r)=>c.priority<r.priority||c.priority===r.priority&&(c.key<r.key||c.key===r.key&&c.order<r.order);
 const cutterOrder=(a,b)=>a.order-b.order;
 const EPS=1e-8;
+const removedTriangle={count:0};
 function edgePlane(a,b){
  const x=a[0],z=a[2],dx=b[0]-x,dz=b[2]-z;
  return [x,z,dx,dz,1/Math.hypot(dx,dz)];
@@ -388,7 +389,7 @@ export function resolveVisibleSurfaces(root){
     }
    }
    const packed=[0,stride,2*stride];packed.stable=false;
-   measureIndexed(packed,arena.vertices);
+   packed.minX=t.minX;packed.maxX=t.maxX;packed.minZ=t.minZ;packed.maxZ=t.maxZ;
    const pieces=clipTriangle(packed,near,arena);
    if(pieces.length===1&&pieces[0]===packed)continue;
    const vertices=arena.vertices;
@@ -397,6 +398,11 @@ export function resolveVisibleSurfaces(root){
    const delta=area(t.points)-remaining;
    if(delta<=1e-8)continue;
    removed+=delta;
+   if(!count){
+    clipped.set(t.at,removedTriangle);
+    vertexDelta-=3;
+    continue;
+   }
    const output=sizes.map(size=>new Float32Array(count*size));
    let dest=0;
    for(const poly of pieces){
@@ -431,7 +437,7 @@ export function resolveVisibleSurfaces(root){
   for(let at=start;at+2<end;at+=3){
    const first=vertex,clip=clipped.get(at);
    if(clip){
-    for(let j=0;j<attrs.length;j++)values[j].set(clip.output[j],vertex*sizes[j]);
+    if(clip.count)for(let j=0;j<attrs.length;j++)values[j].set(clip.output[j],vertex*sizes[j]);
     vertex+=clip.count;
    }else for(let k=0;k<3;k++){
     const id=indexArray?indexArray[at+k]:sourceIndex?sourceIndex.getX(at+k):at+k;
