@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import {resolveBuildingDimensions,buildingIdentity,positiveMetres} from './building-dimensions.mjs';
 import {sourceFacadeWalls,planFacadeWalls,wallRunAlong,wallAlong} from './facade-wall-plan.mjs';
 import {BUILDING_ASSETS,FACADE_ATLAS,resolveBuildingAsset,facadeLayout} from './building-assets.mjs';
-import {resolveBuildingRoof,roofHeightAt,partitionRoofTriangle,roofEdgeBreaks,BUILDING_SURFACE as SURFACE} from './building-roofs.mjs';
+import {resolveBuildingRoof,roofHeightAt,partitionRoofTriangle,roofEdgeBreaks,flatRoofDetails,BUILDING_SURFACE as SURFACE} from './building-roofs.mjs';
+import {genericShopfrontDetails} from './retail-frontage.mjs';
 import {terrainEdgeCuts} from './city-surfaces.mjs';
 import {clipBuildingExterior} from './building-exteriors.mjs';
 import {compileBuildingAppearance} from './building-appearance.mjs';
@@ -367,6 +368,45 @@ function applyAssetFacade(geometry,{rings,dimensions,asset,rules,facadeLook=null
   return {...layout,appearanceVersion:appearance.version,appearanceBands:appearance.bands,wallLayoutVersion:2,wallLayouts:edges.map(e=>({a:e.a,b:e.b,length:e.length,role:e.role,ringIndex:e.ringIndex,
     runId:e.runId,runLength:e.runLength,runClosed:e.runClosed,runOffset:e.runOffset,runDirection:e.runDirection,hardStart:e.hardStart,hardEnd:e.hardEnd,...e.bays}))};
 }
+
+// Use the same attribute layout and material as the wall/roof triangles.
+// No temporary meshes are created and the chunk merger sees one source mesh.
+const trimBox=(()=>{
+  const indexed=new THREE.BoxGeometry();
+  const box=indexed.toNonIndexed();
+  const attributes=box.attributes;
+  indexed.dispose();
+  box.dispose();
+  return attributes;
+})();
+function appendArchitecturalTrim(geometry,pieces,tile){
+  if(!pieces.length)return;
+  geometry.computeBoundingSphere();
+  const sourceCount=geometry.attributes.position.count, boxCount=trimBox.position.count;
+  const channels=Object.fromEntries(Object.entries(geometry.attributes).map(([name,attribute])=>{
+    const array=new Float32Array((sourceCount+pieces.length*boxCount)*attribute.itemSize);
+    array.set(attribute.array);
+    geometry.setAttribute(name,new THREE.BufferAttribute(array,attribute.itemSize));
+    return [name,array];
+  }));
+  const color=new THREE.Color();
+  let target=sourceCount;
+  for(const {centre,u,v,width,depth,bottom,height,color:hex,kind} of pieces){
+    color.setHex(hex);
+    const reverse=u[0]*v[1]-u[1]*v[0]<0;
+    for(let i=0;i<boxCount;i++,target++){
+      const j=reverse?(i%3===1?i+1:i%3===2?i-1:i):i;
+      const x=trimBox.position.getX(j)*width,z=trimBox.position.getZ(j)*depth;
+      const nx=trimBox.normal.getX(j),nz=trimBox.normal.getZ(j);
+      channels.position.set([centre[0]+x*u[0]+z*v[0],bottom+(trimBox.position.getY(j)+.5)*height,centre[1]+x*u[1]+z*v[1]],target*3);
+      channels.normal.set([nx*u[0]+nz*v[0],trimBox.normal.getY(j),nx*u[1]+nz*v[1]],target*3);
+      channels.color.set([color.r,color.g,color.b],target*3);
+      channels.facadeTile[target]=tile;
+      channels.surfaceRole[target]=SURFACE.ROOF;
+      channels.facadeBays[target]=kind==='geometric-sign-band'?-4:-3;
+    }
+  }
+}
 export const FACADE_NIGHT_GLOW_BY_TIME=Object.freeze({day:0.0,sunset:0.35,night:1.0});
 export function resolveFacadeHeightBand(heightMeters){
   if(!Number.isFinite(heightMeters)||heightMeters<=0)return null;
@@ -571,10 +611,12 @@ vec3 citySignColor(highp uint wallSeed) {
         } else {
           float cityTrim = 1.0;
           if (cityIsGround) {
-            float cityPlinth = mix(0.86, 1.0, smoothstep(0.0, 0.12, cityFy));
-            float cityBelt = mix(1.0, 0.92, smoothstep(0.88, 1.0, cityFy));
+            float cityPlinth = mix(0.72, 1.0, smoothstep(0.10, 0.13, cityFy));
+            float cityBelt = mix(1.0, 0.85, smoothstep(0.92, 0.96, cityFy));
             cityTrim *= mix(1.0, cityPlinth * cityBelt, cityDetailFade);
           }
+          float cityCourse = cityFacadeSeam(cityFy - 0.035, 0.025);
+          cityTrim *= 1.0 - 0.1 * cityCourse * (1.0 - smoothstep(0.025, 0.11, cityFw.y));
           if (cityNearTop) {
             float cityCornice = mix(1.0, 0.90, smoothstep(cityTopLimit - 0.18, cityTopLimit, vMapUv.y));
             cityTrim *= mix(1.0, cityCornice, cityDetailFade);
@@ -590,6 +632,12 @@ vec3 citySignColor(highp uint wallSeed) {
               cityFrameMul *= 1.0 - cityRelief;
             }
           }
+          // A finer, distance-faded pixel grain restores scale to wide
+          // plaster bays whose authored 64px tile reads as a smooth wash.
+          vec2 cityGrainPixel = floor(vMapUv * vec2(96.0, 72.0));
+          float cityGrain = mod(dot(cityGrainPixel, vec2(13.0, 7.0)), 17.0) / 16.0 - 0.5;
+          float cityGrainFade = 1.0 - smoothstep(0.40, 0.95, max(cityFw.x * 96.0, cityFw.y * 72.0));
+          cityWallMul *= 1.0 + 0.14 * cityGrain * cityGrainFade;
           if (cityWindowAllowed) {
             float cityFrameCoverage = clamp(cityFrameSample.a, 0.0, 1.0);
             float cityLintel = cityFrameCoverage * ${bandGlsl('lintel','cityRepeatUv.y')};
@@ -621,6 +669,7 @@ vec3 citySignColor(highp uint wallSeed) {
         float cityRoofDark = ${bandGlsl('roofDarkX','q.x')} * ${bandGlsl('roofDarkY','q.y')};
         cityFacadeColour.rgb *= 1.0 + cityDetailFade * (${coefficient('roofDepth',0)} * cityRoofLight - ${coefficient('roofDepth',1)} * cityRoofDark);
       }
+      if (vFacadeBays < -2.5) cityFacadeColour = vec4(1.0);
       ${mapChunk}`);
       const emissiveMod=hasEmissiveMap
         ?`vec3 cityEmissiveTex = textureGrad(cityEmissiveMap, cityFacadeUv, cityFacadeDx, cityFacadeDy).rgb;
@@ -628,6 +677,7 @@ vec3 citySignColor(highp uint wallSeed) {
           cityGain *= mix(${detail.emissiveMapGain.map(glslFloat).join(', ')}, clamp(cityEmissiveLuma, 0.0, 1.0));`
         :'';
       shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+      if (vFacadeBays < -3.5) totalEmissiveRadiance += vec3(0.28, 0.17, 0.07) * cityNightGlow;
       if (cityNightGlow > 0.0 && cityFacadeNightStrength > 0.0 && vCityFacadeWall > 0.5 && cityNightClass != ${nightClass.SHELTER}u) {
         bool cityOffice = ${officeClassGlsl('cityNightClass')} && vCityOfficeMarker != 0u;
         highp uint cityOfficeData = max(vCityOfficeMarker, 1u) - 1u;
@@ -787,7 +837,7 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
     cityNightGlow.value=FACADE_NIGHT_GLOW_BY_TIME[mode];
   };
   return {
-    create(building,geometry,y,entry,dimensions=resolveBuildingDimensions(building),{sampleGround,exteriorPlan=null}={}) {
+    create(building,geometry,y,entry,dimensions=resolveBuildingDimensions(building),{sampleGround,exteriorPlan=null,architecturalTrim=false,shopfrontClearance}={}) {
       addBuildingFoundation(geometry,{building,entry,dimensions,baseElevation:y,sampleGround});
       const exteriorComposition=clipBuildingExterior(geometry,{plan:exteriorPlan,entry,baseElevation:y});
       const footprint=building.facadeFootprint??building.sourceFootprint??building,rings=[footprint.polygon,...(footprint.holes??[])].map(r=>r.map(([x,z])=>[x-entry.originX,z-entry.originZ]));
@@ -803,8 +853,23 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
       const layout=asset.sourceType?applyAssetFacade(geometry,{rings,dimensions:wallDimensions,asset,rules,facadeLook,entry}):applyFacadeUV(geometry,{rings,dimensions:wallDimensions,rules,facadeLook,entry});
       if(!geometry.attributes.facadeTile){const tile=new Float32Array(geometry.attributes.position.count);for(let i=0;i<tile.length;i++)tile[i]=asset.profile.index*3+(Math.abs(geometry.attributes.normal.getY(i))>.5?2:1);geometry.setAttribute('facadeTile',new THREE.BufferAttribute(tile,1));}
       if(!geometry.attributes.facadeBays)geometry.setAttribute('facadeBays',new THREE.BufferAttribute(new Float32Array(geometry.attributes.position.count).fill(-1),1));
+      const pieces=[];
+      if(architecturalTrim&&facadeLook&&!facadeLook.protected&&!building.structure&&!exteriorPlan&&!geometry.userData.chunkCutWallTrianglesRemoved){
+        const local=building.polygon.map(([x,z])=>[x-entry.originX,z-entry.originZ]);
+        if(!facadeLook.roofProtected)pieces.push(...flatRoofDetails(local,roof,{family:asset.family,seed:facadeLook.seed,holes:building.holes}));
+        const storefront=asset.family==='commercial'||asset.family==='office'||profileIndex===22||profileIndex===23;
+        if(storefront&&!dimensions.minHeightMeters&&shopfrontClearance){
+          for(const wall of sourceFacadeWalls([local])){
+            pieces.push(...genericShopfrontDetails(wall,{base:y,groundTop:layout.baseTop??layout.groundFloorHeight,
+              seed:wallRunSeed(facadeLook.buildingKey,wall.runId),clearance:shopfrontClearance}));
+          }
+        }
+        appendArchitecturalTrim(geometry,pieces,asset.profile.index*3+2);
+      }
       const materialRoles=resolveBuildingMaterials(building,{defaults:materialDefaults}),paletteIndex=palette.register(materialRoles,asset.family,asset.profile.index);
-      geometry.setAttribute('facadePalette',new THREE.Uint16BufferAttribute(new Uint16Array(geometry.attributes.position.count).fill(paletteIndex),1));
+      const paletteEntries=new Uint16Array(geometry.attributes.position.count).fill(paletteIndex);
+      if(pieces.length)paletteEntries.fill(0,paletteEntries.length-pieces.length*trimBox.position.count);
+      geometry.setAttribute('facadePalette',new THREE.Uint16BufferAttribute(paletteEntries,1));
       const mesh=new THREE.Mesh(geometry,material);mesh.position.y=y;mesh.castShadow=mesh.receiveShadow=true;
       mesh.userData.building={id:buildingIdentity(building),chunkKey:entry.key??null,sourceKey:asset.sourceKey,family:asset.family,sourceType:asset.sourceType,
         heightMeters:dimensions.heightMeters,minHeightMeters:dimensions.minHeightMeters??0,bodyHeightMeters:dimensions.bodyHeightMeters??dimensions.heightMeters,
@@ -816,6 +881,7 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
         foundationDropMetres:-(geometry.userData.foundationMinY??0),foundationTriangles:geometry.userData.foundationTriangles??0,
         foundationBasis:'render-terrain seam closure; authored plinth; source top height retained; not surveyed',
         ...layout,minHeightMeters:dimensions.minHeightMeters??0,geometryTopMeters:dimensions.geometryTopMeters??dimensions.heightMeters,
+        ...(pieces.length?{architecturalTrim:pieces.map(({kind,centre,bottom,width,depth,height,u,v})=>({kind,centre,bottom,width,depth,height,u,v}))}:{}),
         facadeMinHeightMeters:layout.minHeightMeters,structure:building.structure??null,
         ...(facadeLook?{facadeLook:{
           version:facadeLook.version,

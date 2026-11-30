@@ -33,7 +33,7 @@ import {regionClearance} from './space-boundaries.mjs';
 import {ROAD_SECTION_DEFAULTS,prepareRoadSection,roadBandGeometry,roadBandSides,roadJointPatches,roadLandingCuts,roadSectionSurfaceAt,roadPedestrianLayout,roadStation,roadBridgeSection,closeRoadDeckGeometry} from './road-sections.mjs';
 import {waterHeightAt,applyWaterSurface,waterShoreGeometry} from './water-bodies.mjs';
 import {createPeopleBatch} from './people-batch.mjs';
-import {partitionRenderGeometry,partitionTriangleCentres,renderCellKey,RENDER_BATCH_TRIANGLES} from './render-batches.mjs';
+import {partitionRenderGeometry,partitionTriangleCentres,partitionFacadeTrim,renderCellKey,RENDER_BATCH_TRIANGLES} from './render-batches.mjs';
 import {batchScenicStaticMeshes,SCENIC_QUERY_LAYER} from './scenic-static-batches.mjs';
 import {createCityLighting} from './city-lighting.mjs';
 import {createCityClouds} from './city-clouds.mjs';
@@ -483,6 +483,7 @@ function writeStaticBatch(meshes,material,weightedHeritage,maxTriangles=RENDER_B
   const tiles=facade&&count?new Float32Array(count):null;
   const roles=tiles?new Float32Array(count):null,bays=tiles?new Float32Array(count):null;
   const palettes=tiles?new Uint16Array(count):null;
+  const trimBays=facade&&meshes.some(m=>m.userData.building?.architecturalTrim)?new Float32Array(count):null;
   // Partition centres must use the rounded Float32 positions in winding order.
   let vertexOffset=0;
   const sources=[];
@@ -493,6 +494,9 @@ function writeStaticBatch(meshes,material,weightedHeritage,maxTriangles=RENDER_B
     const p=attributes.position.array,e=mesh.matrix.elements;
     const indices=index?.array,indexSize=index?.itemSize;
     sources.push({mesh,indices,indexSize,start,count,reverse});
+    if(trimBays&&attributes.facadeBays){
+      for(let i=0;i<count;i+=3)trimBays[vertexOffset+i]=attributes.facadeBays.getX(indices?indices[(start+i)*indexSize]:start+i);
+    }
     const translationOnly=e[0]===1&&e[5]===1&&e[10]===1&&e[15]===1&&
       e[1]===0&&e[2]===0&&e[3]===0&&e[4]===0&&e[6]===0&&e[7]===0&&e[8]===0&&e[9]===0&&e[11]===0&&
       !Object.is(e[12],-0)&&!Object.is(e[13],-0)&&!Object.is(e[14],-0);
@@ -530,12 +534,14 @@ function writeStaticBatch(meshes,material,weightedHeritage,maxTriangles=RENDER_B
       vertexOffset++;
     }
   }
-  const cells=count/3>maxTriangles?partitionTriangleCentres(sourcePositions,maxTriangles,true):[];
+  const trim=trimBays&&partitionFacadeTrim(sourcePositions,trimBays,maxTriangles);
+  const cells=trim?.rows??(count/3>maxTriangles?partitionTriangleCentres(sourcePositions,maxTriangles,true):[]);
   const split=cells?.length>1;
-  const destinations=split?new Uint32Array(count/3):null;
-  const positions=split?new Float32Array(count*3):sourcePositions;
+  const reorder=split||Boolean(trim);
+  const destinations=reorder?new Uint32Array(count/3):null;
+  const positions=reorder?new Float32Array(count*3):sourcePositions;
   const partSizes=split?cells.map(cell=>cell.length*3):[count];
-  if(split){
+  if(reorder){
     // Populate final position ranges and the inverse triangle permutation.
     const input=new Uint32Array(sourcePositions.buffer),output=new Uint32Array(positions.buffer);
     let dest=0;
@@ -590,14 +596,17 @@ function writeStaticBatch(meshes,material,weightedHeritage,maxTriangles=RENDER_B
     channels.push(['facadeTile',tiles,1],['surfaceRole',roles,1],['facadeBays',bays,1],['facadePalette',palettes,1]);
   }
   let first=0;
-  const parts=partSizes.map(size=>{
+  const parts=partSizes.map((size,index)=>{
     const part=new THREE.BufferGeometry();
     for(const [name,array,itemSize] of channels){
       const values=split?array.subarray(first*itemSize,(first+size)*itemSize):array;
       part.setAttribute(name,new THREE.BufferAttribute(values,itemSize));
     }
     first+=size;
-    if(cells!==null)setStaticBatchBounds(part,part.attributes.position.array,split);
+    if(cells!==null){
+      const positions=part.attributes.position.array;
+      setStaticBatchBounds(part,trim?positions.subarray(0,trim.baseSizes[index]*3):positions,split);
+    }
     return part;
   });
   // Non-finite centroids stay on the established generic partition path.
@@ -1401,6 +1410,43 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     const landmarkGround=(x,z)=>sampleTerrain(entry,x,z);
     const yichunFloors=entry.heritageSites?.find(site=>site.id==='yichun-stage')?.floors
       .filter(floor=>floor.groundConnection==='flush')??[];
+    const architecturalTrim=visualDetails.architecturalTrim!==false;
+    const outlineBounds=({polygon})=>({minX:Math.min(...polygon.map(p=>p[0])),
+      maxX:Math.max(...polygon.map(p=>p[0])),minZ:Math.min(...polygon.map(p=>p[1])),maxZ:Math.max(...polygon.map(p=>p[1]))});
+    const shopObstacles=architecturalTrim?createPlanarIndex([...(data.buildings??[]),...entry.elevatedPublicAreas]
+      .filter(r=>r.polygon?.length>=3&&r.polygon.every(p=>p.every(Number.isFinite))),outlineBounds):null;
+    entry.roadIndex=createPlanarIndex(entry.roads,r=>{const pad=Math.max(...r.crossSection.bands.flatMap(b=>[Math.abs(b.min),Math.abs(b.max)]))+.1;return{minX:Math.min(...r.points.map(p=>p.x))-pad,maxX:Math.max(...r.points.map(p=>p.x))+pad,minZ:Math.min(...r.points.map(p=>p.z))-pad,maxZ:Math.max(...r.points.map(p=>p.z))+pad};},{cellSize:32});
+    function shopfrontClearance(building,base,{centre,u,v,width,depth}){
+      const x=centre[0]+entry.originX,z=centre[1]+entry.originZ;
+      const hx=(Math.abs(u[0])*width+Math.abs(v[0])*depth)/2;
+      const hz=(Math.abs(u[1])*width+Math.abs(v[1])*depth)/2;
+      if(x-hx<entry.originX+1||z-hz<entry.originZ+1||x+hx>entry.originX+size-1||z+hz>entry.originZ+size-1)return NaN;
+      if(shopObstacles.query(x-hx-.25,z-hz-.25,x+hx+.25,z+hz+.25).some(r=>r!==building))return NaN;
+      const facesStreet=[1,2.5,4.5,7].some(distance=>{
+        const px=x+v[0]*distance,pz=z+v[1]*distance;
+        const road=nearestRoadSurface(entry,px,pz,base);
+        return (road&&!road.bridge&&Math.abs(road.y-base)<1.25)||publicAreaContains(entry.publicAreas,px,pz);
+      });
+      if(!facesStreet)return NaN;
+      let upper=-Infinity;
+      const samples=Math.ceil(width/.35);
+      for(let i=0;i<=samples;i++){
+        const along=(i/samples-.5)*width;
+        for(const across of [-depth/2,0,depth/2]){
+          const px=x+u[0]*along+v[0]*across,pz=z+u[1]*along+v[1]*across;
+          const terrain=landmarkGround(px,pz);
+          if(!Number.isFinite(terrain))return NaN;
+          upper=Math.max(upper,terrain);
+          for(const road of entry.roadIndex.query(px,pz)){
+            const surface=roadSectionSurfaceAt(road,px,pz,terrain);
+            if(!surface)continue;
+            if(road.bridge||road.elevationMode==='elevated')return NaN;
+            upper=Math.max(upper,surface.y);
+          }
+        }
+      }
+      return upper+.08;
+    }
     for (const building of data.buildings ?? []) {
       const id=String(building.id), tianxin=entry.key==='-3_1'&&id==='481120086'&&visualDetails.refineTianxin!==false;
       const poiId=tianxin?TIANXIN_POI_ID:entry.key==='-6_8'?MUSEUM_POI_IDS[id]:null;
@@ -1440,7 +1486,10 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
         ?(x,z)=>yichunFloors.reduce((ground,floor)=>floor.regions.some(region=>regionClearance(region,x,z)<1)
           ?Math.min(ground,floor.bottom-.30):ground,landmarkGround(x,z))
         :landmarkGround;
-      const producedRoot=detailed||cityBuildingKit.create(building,geometry,y,entry,dimensions,{sampleGround:foundationGround,exteriorPlan:exteriorResolver.forBuilding(building)}),named=placeBindings.get(building.assetSource?.key);let physicalRoot=producedRoot;
+      const producedRoot=detailed||cityBuildingKit.create(building,geometry,y,entry,dimensions,{
+        sampleGround:foundationGround,exteriorPlan:exteriorResolver.forBuilding(building),architecturalTrim,
+        shopfrontClearance:envelope=>shopfrontClearance(building,y,envelope),
+      }),named=placeBindings.get(building.assetSource?.key);let physicalRoot=producedRoot;
       if(named&&producedRoot.isMesh){physicalRoot=new THREE.Group();physicalRoot.add(producedRoot);}entry.group.add(physicalRoot);
       if(named)placeBindings.register({objectId:named.objectId,name:named.name,sourceKeys:[building.assetSource.key],source:{url:'https://www.openstreetmap.org/'+building.assetSource.key,snapshot:'data/chunks/'+entry.key+'.json'}},physicalRoot,{owner:entry.key});
       if(!detailed?.userData.noSolidFootprint){const footprints=detailed?.userData.collisionFootprints??[{...buildingSolidFootprint(geometry,{building,dimensions,baseElevation:y}),polygon:detailed?.userData.collisionPolygon??polygon}];for(const footprint of footprints)entry.buildings.push({id:String(building.id),chunkKey:entry.key,volumeId:building.structure?.id??null,height,sourceKey:building.assetSource?.key??null,...footprint});}
@@ -1528,8 +1577,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     const priorFurniture=[...entry.furniture,...scenicFurniture.objects.flatMap(o=>environmentColliders(o,{baseElevation:o.y}))];
     entry.environmentEvidence.scenicRejected=scenicFurniture.rejected;
     entry.furnitureIndex=createPlanarIndex(priorFurniture,furnitureBounds);
-    entry.roadIndex=createPlanarIndex(entry.roads,r=>{const pad=Math.max(...r.crossSection.bands.flatMap(b=>[Math.abs(b.min),Math.abs(b.max)]))+.1;return{minX:Math.min(...r.points.map(p=>p.x))-pad,maxX:Math.max(...r.points.map(p=>p.x))+pad,minZ:Math.min(...r.points.map(p=>p.z))-pad,maxZ:Math.max(...r.points.map(p=>p.z))+pad};},{cellSize:32});
-    entry.buildingIndex=createPlanarIndex(entry.buildings,a=>({minX:Math.min(...a.polygon.map(p=>p[0])),maxX:Math.max(...a.polygon.map(p=>p[0])),minZ:Math.min(...a.polygon.map(p=>p[1])),maxZ:Math.max(...a.polygon.map(p=>p[1]))}));
+    entry.buildingIndex=createPlanarIndex(entry.buildings,outlineBounds);
     const reservesFurniture=(x,z,y,r,height)=>landscape.reservesDecoration({x,z},r)
       ||landscape.conflictsWithClearance({x,z,y,dimensions:{height,crownDiameter:r*2}})
       ||landscape.suppressesProxy(x,z,r)||environmentSource?.suppressesProxy(x,z,r)

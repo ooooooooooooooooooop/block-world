@@ -43,7 +43,7 @@ function middleTriangle(rows,centres,axis,scratch,middle){
  return scratch[middle];
 }
 
-export function partitionTriangleCentres(position,maxTriangles,packed=false){
+export function partitionTriangleCentres(position,maxTriangles,packed=false,baseRows=null){
  const vertices=packed?position.length/3:position.count;
  const count=vertices/3,centres=new Float64Array(vertices);
  const rows=new Uint32Array(count);
@@ -55,7 +55,7 @@ export function partitionTriangleCentres(position,maxTriangles,packed=false){
   if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(z))return null;
   centres[i]=x;centres[i+1]=y;centres[i+2]=z;rows[i/3]=i;
  }
- const pending=[rows],result=[],scratch=new Uint32Array(count);
+ const pending=[baseRows??rows],result=[],scratch=new Uint32Array(count);
  while(pending.length){
   const rows=pending.pop();
   if(rows.length<=maxTriangles){result.push(rows);continue;}
@@ -81,13 +81,43 @@ export function partitionTriangleCentres(position,maxTriangles,packed=false){
  return result;
 }
 
+// Architectural trim follows the culling and partition of the host shells.
+// In particular, a coping just outside the camera may not introduce a draw.
+export function partitionFacadeTrim(position,bays,limit){
+ const base=[],trim=[];
+ for(let i=0;i<bays.length;i+=3)(bays[i]<-2.5?trim:base).push(i);
+ if(!trim.length||!base.length)return null;
+ const cells=partitionTriangleCentres(position,limit,true,Uint32Array.from(base));
+ if(!cells)return null;
+ const bounds=cells.map(cell=>{
+  const box=new THREE.Box3(),point=new THREE.Vector3();
+  for(const i of cell)for(let j=i*3;j<i*3+9;j+=3)box.expandByPoint(point.fromArray(position,j));
+  return box;
+ });
+ const rows=cells.map(cell=>Array.from(cell)),point=new THREE.Vector3();
+ for(let k=0;k<trim.length;k+=12){
+  const i=trim[k]*3,j=trim[Math.min(k+11,trim.length-1)]*3+6;
+  point.fromArray(position,i);
+  point.add(new THREE.Vector3().fromArray(position,j)).multiplyScalar(.5);
+  let nearest=0,best=Infinity;
+  for(let c=0;c<bounds.length;c++){
+   const distance=bounds[c].distanceToPoint(point);
+   if(distance<best){nearest=c;best=distance;}
+  }
+  rows[nearest].push(...trim.slice(k,k+12));
+ }
+ return {rows,baseSizes:cells.map(cell=>cell.length*3)};
+}
+
 export function partitionRenderGeometry(geometry,options){
  const position=geometry.attributes.position;
  if(geometry.index||!position||position.count%3||geometry.groups.length)throw new TypeError('Render partition needs complete non-indexed triangles');
  const fast=options?.fastCopy,limit=options?.maxTriangles??RENDER_BATCH_TRIANGLES;
- if(fast&&position.count/3<=limit)return[geometry];
- const cells=(fast?partitionTriangleCentres(position,limit):null)??partitionRenderItems(Array.from({length:position.count/3},(_,i)=>i*3),i=>[(position.getX(i)+position.getX(i+1)+position.getX(i+2))/3,(position.getY(i)+position.getY(i+1)+position.getY(i+2))/3,(position.getZ(i)+position.getZ(i+1)+position.getZ(i+2))/3],options);
- if(cells.length<2)return[geometry];
+ const bays=geometry.attributes.facadeBays?.array;
+ const trim=bays&&partitionFacadeTrim(position.array,bays,limit);
+ if(!trim&&fast&&position.count/3<=limit)return[geometry];
+ const cells=trim?.rows??(fast?partitionTriangleCentres(position,limit):null)??partitionRenderItems(Array.from({length:position.count/3},(_,i)=>i*3),i=>[(position.getX(i)+position.getX(i+1)+position.getX(i+2))/3,(position.getY(i)+position.getY(i+1)+position.getY(i+2))/3,(position.getZ(i)+position.getZ(i+1)+position.getZ(i+2))/3],options);
+ if(!trim&&cells.length<2)return[geometry];
  const parts=[];
  for(const triangles of cells){
   const part=new THREE.BufferGeometry();
@@ -114,7 +144,20 @@ export function partitionRenderGeometry(geometry,options){
    }else for(let i=0;i<triangles.length;i++)values.set(source.array.subarray(triangles[i]*size,(triangles[i]+3)*size),i*3*size);
    const attribute=new THREE.BufferAttribute(values,source.itemSize,source.normalized);attribute.gpuType=source.gpuType;part.setAttribute(name,attribute);
   }
-  part.computeBoundingBox();part.computeBoundingSphere();const centre=part.boundingBox.getCenter(new THREE.Vector3());part.userData={...geometry.userData,renderCell:renderCellKey(centre.x,centre.y,centre.z)};parts.push(part);
+  if(trim){
+   const p=part.attributes.position;
+   const host=new THREE.BufferGeometry();
+   host.setAttribute('position',new THREE.BufferAttribute(p.array.subarray(0,trim.baseSizes[parts.length]*3),3));
+   host.computeBoundingBox();host.computeBoundingSphere();
+   part.boundingSphere=host.boundingSphere;
+   if(cells.length>1)part.boundingBox=host.boundingBox;
+   host.dispose();
+  }else{part.computeBoundingBox();part.computeBoundingSphere();}
+  if(part.boundingBox){
+   const centre=part.boundingBox.getCenter(new THREE.Vector3());
+   part.userData={...geometry.userData,renderCell:renderCellKey(centre.x,centre.y,centre.z)};
+  }
+  parts.push(part);
  }
  geometry.dispose();return parts;
 }

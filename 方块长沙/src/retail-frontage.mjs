@@ -294,3 +294,26 @@ export function createRetailFrontage({retail,entry,baseElevation,materials:m,box
   registerWalkConnection(entry,{id:record.id+'-foyer',objectId,anchorRole:'entrance',levelRef,spaceId:record.id,kind:'street-door',width:door,source:record.source??record.planBasis,terminal:'modeled-foyer-back-wall',points:entry.pedestrianPaths.at(-1).points.map((p,i)=>({...p,level:i?'首层':'地面',...(i===0?{bind:'outdoor-ground',roadAccess:true}:{})}))});
   return{group,frame};
 }
+// Projected trim is only admitted against an exterior street and a checked
+// support envelope. No element extends into pedestrian headroom.
+export const SHOPFRONT_HEADROOM=2.75;
+export const SHOPFRONT_OVERHANG=.44;
+const shopBands=[0x6e4435,0x365653,0x76532c,0x4c5240];
+
+export function genericShopfrontDetails(wall,{base,groundTop,seed=0,clearance}){
+ if(wall.length<4||!clearance||!Number.isFinite(base)||!Number.isFinite(groundTop)||groundTop<3.24)return [];
+ const width=Math.min(7,wall.length-.9);
+ const along=wall.length/2, bottom=Math.max(2.90,groundTop*.72);
+ const centre=depth=>[wall.a[0]+wall.tx*along+wall.nx*depth,wall.a[1]+wall.tz*along+wall.nz*depth];
+ const u=[wall.tx,wall.tz],v=[wall.nx,wall.nz];
+ const envelope={centre:centre(SHOPFRONT_OVERHANG/2),u,v,width,depth:SHOPFRONT_OVERHANG};
+ const support=clearance(envelope);
+ if(!Number.isFinite(support)||base+bottom-support<SHOPFRONT_HEADROOM||bottom+.34>groundTop)return [];
+ const box=(kind,w,front,y,height,color,back=-.035)=>({kind,centre:centre((front+back)/2),u,v,width:w,depth:front-back,bottom:y,height,color});
+ return [
+  box('canopy',width,SHOPFRONT_OVERHANG,bottom,.095,0x483b33),
+  box('canopy-step',width-.12,.34,bottom+.095,.06,0x9b8974),
+  box('signboard',width-.28,.14,bottom+.155,.18,shopBands[seed%shopBands.length]),
+  box('geometric-sign-band',width-.62,.15,bottom+.221,.046,0xe0ba7c,.137),
+ ];
+}

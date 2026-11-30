@@ -118,3 +118,34 @@ export function roofEdgeBreaks(a,b,roof){
  }
  return [...new Set(points)].sort((a,b)=>a-b).map(t=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]);
 }
+
+// Render-only kit on the actual roof slab. The fitted frame is inset by its
+// source deviation, and courtyard and unresolved roof shapes are excluded.
+export function flatRoofDetails(polygon,roof,{family,seed=0,holes=[]}={}){
+ if(roof?.status!=='flat'||roof.sourceShape==='none'||holes.length||family==='shelter')return [];
+ const frame=rectangleFrame(polygon);
+ if(!frame||Math.min(frame.halfU,frame.halfV)<2.6)return [];
+ const {centre,u,v}=frame, inset=frame.sourceCornerDeviationMeters+.06;
+ const a=frame.halfU-inset,b=frame.halfV-inset, area=4*a*b;
+ const top=roof.topMeters, height=Math.min(.78,.39+Math.sqrt(area)*.012), thickness=.19;
+ const pieces=[];
+ const box=(kind,x,z,width,depth,bottom,h,color)=>{
+  pieces.push({kind,centre:[centre[0]+u[0]*x+v[0]*z,centre[1]+u[1]*x+v[1]*z],u,v,width,depth,bottom,height:h,color});
+ };
+ for(const sign of [-1,1]){
+  box('parapet',0,sign*(b-thickness),2*a-.12,thickness,top,height,0x847d72);
+  box('parapet',sign*(a-thickness),0,thickness,2*b-.60,top,height,0x847d72);
+  box('coping',0,sign*(b-thickness),2*a,.31,top+height,.11,0xb5ab99);
+  box('coping',sign*(a-thickness),0,.31,2*b-.69,top+height,.11,0xb5ab99);
+ }
+ const commercial=family==='commercial'||family==='office';
+ const width=Math.min(6,a*.66),depth=Math.min(4,b*.65), side=seed%2===0?1:-1;
+ const bulkheadHeight=Math.min(commercial?2.35:1.85,.85+Math.sqrt(area)*.045);
+ box('bulkhead',side*a*.32,-b*.19,width,depth,top,bulkheadHeight,commercial?0x868c87:0xa49986);
+ box('bulkhead-cap',side*a*.32,-b*.19,width+.16,depth+.16,top+bulkheadHeight,.13,0x615d56);
+ if(area>=105){
+  const kind=commercial?'hvac':family==='civic'?'skylight':'tank-housing';
+  box(kind,-side*a*.36,b*.27,Math.min(4.8,a*.52),Math.min(2.2,b*.51),top,kind==='skylight'?.30:.86,kind==='skylight'?0x607b84:0x656e6b);
+ }
+ return pieces;
+}
