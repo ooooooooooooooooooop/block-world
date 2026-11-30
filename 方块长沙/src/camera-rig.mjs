@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import {SCENIC_QUERY_LAYER} from './scenic-static-batches.mjs';
 const cameraSnapshots=new WeakMap();
 
+export function clampCameraPitch(pitch, selfie = false) {
+  return THREE.MathUtils.clamp(pitch, selfie ? -.6 : -1.3, selfie ? .75 : 1.35);
+}
+
 export function portraitFraming({width,height,depth=0,fov,aspect,targetHeight=1.15}){
   if(![width,height,fov,aspect].every(v=>Number.isFinite(v)&&v>0)||fov>=179)throw new RangeError('Portrait framing needs positive subject bounds and a valid frustum');
   const tangent=Math.tan(THREE.MathUtils.degToRad(fov/2)),margin=1.18;

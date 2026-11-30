@@ -1,10 +1,12 @@
+import {bindTouchControls} from './touch-controls.mjs';
+
 // Physical input is mapped once. Menus and photo mode cannot retain walking keys.
 export const ACTION_KEYS = Object.freeze({ Escape:'back', KeyM:'map', KeyC:'camera',
   KeyP:'album', KeyB:'journey', KeyN:'guide', KeyJ:'tasks', KeyH:'help',
   KeyV:'view', KeyF:'shutter', KeyE:'interact', KeyR:'bike', KeyG:'bell' });
 const MOVEMENT = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown',
   'ArrowLeft','ArrowRight','Space','ShiftLeft','ShiftRight']);
-export function bindGameInput({ canvas, getContext, onAction, onManualMove, onLockError, onInputBlocked }) {
+export function bindGameInput({ canvas, movePad, getContext, onAction, onManualMove, onLockError, onInputBlocked, onTouchStop }) {
   const win = canvas.ownerDocument.defaultView, doc = canvas.ownerDocument;
   const keys = new Set(), sampledKeys = new Set(), changes = [], removers = [];
   const now = () => win.performance?.now() ?? performance.now();
@@ -12,8 +14,10 @@ export function bindGameInput({ canvas, getContext, onAction, onManualMove, onLo
   let drag = false, travel = 0, lastX = 0, lastY = 0, yaw = 0, pitch = 0;
   function listen(target, type, fn, options) { target.addEventListener(type, fn, options);
     removers.push(() => target.removeEventListener(type, fn, options)); }
+  const touch = movePad && bindTouchControls({ canvas, pad: movePad, listen, getContext,
+    onLook(dx, dy) { yaw += dx; pitch += dy; }, onMove: onManualMove, onStop: onTouchStop });
   function clear() { keys.clear(); sampledKeys.clear(); changes.length = 0; sampledAt = now();
-    drag = false; yaw = pitch = 0; canvas.style.cursor = ''; }
+    touch?.clear(); drag = false; yaw = pitch = 0; canvas.style.cursor = ''; }
   function changeKey(e, down) {
     if (keys.has(e.code) === down) return;
     if (down) keys.add(e.code); else keys.delete(e.code);
@@ -72,9 +76,9 @@ export function bindGameInput({ canvas, getContext, onAction, onManualMove, onLo
     }
     lastX = e.clientX; lastY = e.clientY;
   });
-  listen(canvas, 'click', async () => {
+  listen(canvas, 'click', async e => {
     const context = getContext();
-    if (!context.movement || travel > 4 || doc.hidden) return;
+    if (e.pointerType === 'touch' || e.sourceCapabilities?.firesTouchEvents || !context.movement || travel > 4 || doc.hidden) return;
     try { await canvas.requestPointerLock?.(); } catch { onLockError?.(); }
   });
   listen(doc, 'pointerlockchange', () => { if (!doc.pointerLockElement) clear(); });
@@ -82,11 +86,14 @@ export function bindGameInput({ canvas, getContext, onAction, onManualMove, onLo
   listen(win, 'blur', clear);
   listen(doc, 'visibilitychange', () => { if (doc.hidden) clear(); });
   function movement(held, context) {
+    const analog = context.movement && touch?.vector;
+    const run = context.movement && (held.has('ShiftLeft')||held.has('ShiftRight'));
+    const jump = context.movement && held.has('Space');
+    if (analog && (analog.forward || analog.right)) return { ...analog, analog: true, run, jump };
     return {
       forward: context.movement ? Number(held.has('KeyW')||held.has('ArrowUp'))-Number(held.has('KeyS')||held.has('ArrowDown')) : 0,
       right: context.movement ? Number(held.has('KeyD')||held.has('ArrowRight'))-Number(held.has('KeyA')||held.has('ArrowLeft')) : 0,
-      run: context.movement && (held.has('ShiftLeft')||held.has('ShiftRight')),
-      jump: context.movement && held.has('Space'),
+      run, jump,
     };
   }
   function sample() {
@@ -121,5 +128,5 @@ export function bindGameInput({ canvas, getContext, onAction, onManualMove, onLo
     if (intervals.length) Object.assign(intervals[0].input, {yawDelta:look.yawDelta,pitchDelta:look.pitchDelta});
     return intervals;
   }
-  return { clear, sample, consumeFrame, dispose() { clear(); for (const remove of removers) remove(); } };
+  return { clear, sample, consumeFrame, dispose() { clear(); for (const remove of removers) remove(); touch?.dispose(); } };
 }

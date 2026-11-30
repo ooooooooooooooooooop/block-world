@@ -43,6 +43,123 @@ function observe(page){
  page.on('console',m=>{if(m.type()==='error')errors.push({kind:'console',text:m.text()});});
  page.on('response',r=>{if(r.status()>=400)errors.push({kind:'http',status:r.status(),url:r.url()});});
 }
+async function checkMobile(browser,baseUrl,boot,viewport){
+ const page=await browser.newPage({viewport,hasTouch:true,isMobile:true,deviceScaleFactor:1});
+ const firstError=errors.length;
+ observe(page);
+ const tap=selector=>page.locator(selector).tap();
+ const close=id=>tap(`[data-close="${id}"]`);
+ const state=()=>page.evaluate(()=>window.__game.world.getState());
+ const orientation=viewport.width<viewport.height?'portrait':'landscape';
+ try{
+  await page.goto(baseUrl,{waitUntil:'domcontentloaded'});
+  await boot(page);
+  assert.equal(await page.locator('#touch-controls').isVisible(),false);
+  await tap('#start-button');
+  await page.locator('#touch-move').waitFor();
+  await page.waitForFunction(()=>!window.__game.world.getState().loading);
+  const checkLayout=async selectors=>{
+   const layout=await page.evaluate(selectors=>{
+   const rects=selectors.map(selector=>document.querySelector(selector).getBoundingClientRect().toJSON());
+   const overlaps=(a,b)=>a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom;
+   const fits=document.documentElement.scrollWidth<=innerWidth&&document.body.scrollWidth<=innerWidth&&
+    rects.every((r,i)=>r.width>=40&&r.height>=40&&r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight&&
+     rects.slice(i+1).every(b=>!overlaps(r,b)));
+   return {fits,rects,innerWidth,innerHeight,scrollWidth:document.documentElement.scrollWidth,bodyWidth:document.body.scrollWidth};
+   },selectors);
+   assert.ok(layout.fits,JSON.stringify({orientation,selectors,...layout}));
+  };
+  await checkLayout(['#topbar','#minimap-button','#touch-move','#touch-actions','#toolbar']);
+  const budget=await page.evaluate(async()=>{
+   const {Scene}=await import('three');
+   const before=Scene.prototype.onBeforeRender;
+   let renderer,scene;
+   Scene.prototype.onBeforeRender=function(r){
+    renderer=r;scene=this;
+    // Compare frames that both include the shadow pass, independent of its throttle.
+    r.shadowMap.needsUpdate=true;
+   };
+   const count=()=>{
+    window.__game.world.render();
+    let pointLights=0;
+    scene.traverseVisible(object=>{if(object.isPointLight)pointLights++;});
+    return {drawCalls:renderer.info.render.calls,pointLights};
+   };
+   try{
+    window.__game.world.render();
+    const visible=count();
+    document.body.removeAttribute('data-touch');
+    return {visible,hidden:count()};
+   }finally{
+    document.body.setAttribute('data-touch','');
+    Scene.prototype.onBeforeRender=before;
+   }
+  });
+  assert.deepEqual(budget.visible,budget.hidden);
+  const cdp=await page.context().newCDPSession(page);
+  const touch=(type,...touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints});
+  const pad=await page.locator('#touch-move').boundingBox();
+  const left={id:1,x:Math.round(pad.x+pad.width/2),y:Math.round(pad.y+pad.height/2)};
+  const walk={...left,y:left.y-58};
+  const right={id:2,x:Math.round(viewport.width*.53),y:Math.round(viewport.height*.43)};
+  const before=await state();
+  await touch('touchStart',left);
+  await touch('touchMove',walk);
+  await page.waitForFunction(s=>window.__game.world.getState().distanceWalked>s.distanceWalked+.12,before);
+  await touch('touchStart',walk,right);
+  await touch('touchMove',walk,{...right,x:right.x+30,y:right.y+28});
+  await page.waitForFunction(s=>{
+   const {yaw,pitch}=window.__game.world.getState();
+   return yaw>s.yaw+.08&&pitch<s.pitch-.06;
+  },before);
+  await page.evaluate(()=>document.querySelector('#touch-move').addEventListener('pointerup',()=>{
+   window.touchRelease=window.__game.world.getState();
+  },{once:true}));
+  await touch('touchEnd');
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const released=await page.evaluate(()=>window.touchRelease);
+  const stopped=await state();
+  assert.deepEqual([stopped.x,stopped.z],[released.x,released.z],orientation+' release to stop');
+  assert.equal(await page.evaluate(()=>document.pointerLockElement),null);
+  await tap('#minimap-button');
+  assert.equal(await page.locator('#touch-controls').isVisible(),false);
+  await checkLayout(['#map-zoom-in','#map-reset','[data-close="map-panel"]','#poi-search']);
+  await page.locator('#poi-search').fill('橘子洲');
+  await page.locator('#poi-list').getByText('橘子洲',{exact:true}).tap();
+  await tap('.poi-route-button');
+  await page.waitForFunction(()=>window.__game.route?.reachable===true);
+  await checkLayout(['#touch-move','#route-card','#touch-actions','#toolbar']);
+  for(const [button,panel] of [['#journey-button','journey-panel'],['#album-button','album-panel'],['#settings-button','settings-panel']]){
+   await tap(button);
+   await checkLayout([`[data-close="${panel}"]`]);
+   await close(panel);
+  }
+  await tap('#touch-photo');
+  await checkLayout(['#exit-photo','#photo-grid','#shutter']);
+  const initialAim=(await state()).photoAim;
+  async function tilt(dy){
+   await touch('touchStart',right);
+   await touch('touchMove',{...right,x:right.x+24,y:right.y+dy});
+   await touch('touchEnd');
+  }
+  await tilt(64);
+  await page.waitForFunction(aim=>{
+   const current=window.__game.world.getState().photoAim;
+   return current.yaw>aim.yaw+.08&&current.pitch<aim.pitch-.16;
+  },initialAim);
+  for(let i=0;i<7;i++)await tilt(70);
+  await page.waitForFunction(()=>window.__game.world.getState().photoAim.pitch===-1.3);
+  await tap('#shutter');
+  await page.waitForFunction(()=>document.querySelector('#preview-image').naturalWidth>0);
+  await close('photo-preview');
+  await tap('#exit-photo');
+  await page.locator('#touch-move').waitFor();
+  assert.equal(await page.locator('#world').evaluate(canvas=>canvas.getContext('webgl2').getError()),0);
+  assert.deepEqual(errors.slice(firstError),[]);
+  evidence.checks.push({name:`touch-${orientation}`,passed:true,budget});
+  console.log(`QA mobile ${orientation} input, navigation and photo passed`);
+ }finally{await page.close();}
+}
 async function checkOfflineTravel(browser,baseUrl,boot){
  const page=await browser.newPage({viewport:{width:640,height:480},deviceScaleFactor:1});
  const context=page.context(),failures=[];
@@ -359,11 +476,15 @@ try{
   await target.waitForFunction(()=>window.__game,{timeout:120000});
   await target.locator('#welcome').waitFor({timeout:120000});
  };
+ for(const mobileViewport of [{width:390,height:844},{width:844,height:390}]){
+  await checkMobile(browser,baseUrl,boot,mobileViewport);
+ }
  await checkOfflineTravel(browser,baseUrl,boot);
  await checkOrangeTip(browser,baseUrl,boot);
  await page.goto(baseUrl,{waitUntil:'domcontentloaded'});
  console.log('QA loading');
  await boot(page);
+ assert.equal(await page.locator('#touch-controls').isVisible(),false);
  evidence.webgl=await page.evaluate(()=>{
   const gl=document.querySelector('#world').getContext('webgl2');
   const ext=gl?.getExtension('WEBGL_debug_renderer_info');
@@ -376,6 +497,7 @@ try{
  console.log('QA ready');
  assert.match(await page.locator('#start-button').textContent(),/开始探索/);
  await page.locator('#start-button').click();
+ assert.equal(await page.locator('#touch-controls').isVisible(),false);
  await page.locator('#settings-button').click();
  const sound=page.locator('#sound-button');
  const musicVolume=page.locator('#music-volume');

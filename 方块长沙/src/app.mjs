@@ -1124,8 +1124,9 @@ function bind(){
   canvas.onpointercancel=canvas.onlostpointercapture=()=>{mapView.drag=false;};
   $('journey-panel').onclick=passportAction;
   mapObserver=new ResizeObserver(drawMap);mapObserver.observe(canvas);
-  input=bindGameInput({canvas:$('world'),getContext:()=>session.snapshot(),onAction:handleAction,
+  input=bindGameInput({canvas:$('world'),movePad:$('touch-move'),getContext:()=>session.snapshot(),onAction:handleAction,
     onInputBlocked:()=>world.stopMovement(),
+    onTouchStop:()=>world.stopMovement({preserveDismount:true}),
     onManualMove:()=>{clearRest();if(auto){auto=false;world.setAutoWalk(false);$('auto-walk').textContent='沿路线前行';}},
     onLockError:()=>toast('可以按住鼠标左键或右键拖动视角。')});
   $('bike-button').onclick=()=>handleAction('bike');
@@ -1135,6 +1136,9 @@ function bind(){
     for(const button of $('toolbar').querySelectorAll('button')){if(button.id==='bike-button'||button.id==='bell-button')continue;button.setAttribute('aria-pressed',String(state.panel===button.id.replace('-button','-panel')));}});
   const appListeners=new AbortController();
   const listen=(target,type,fn)=>target.addEventListener(type,fn,{signal:appListeners.signal});
+  for(const [id,action] of [['touch-interact','interact'],['touch-bike','bike'],['touch-photo','camera']]){
+    listen($(id),'click',()=>handleAction(action));
+  }
   const breakWalk=()=>{trail.breakSegment();lastWalkPosition=null;};
   listen(window,'blur',()=>{breakWalk();release();saveProgress();syncAudioActivity();});
   listen(window,'focus',syncAudioActivity);
@@ -1267,6 +1271,11 @@ function syncBikeControls(mobility){
   const riding=mobility.mode!=='walk', button=$('bike-button');
   button.setAttribute('aria-pressed',String(riding));
   button.querySelector('span').textContent=riding?'下车':'骑行';
+  const touchBike=$('touch-bike'), touchLabel=riding?'刹停下车':'骑行';
+  if(touchBike.textContent!==touchLabel){
+    touchBike.textContent=touchLabel;
+    touchBike.setAttribute('aria-pressed',String(riding));
+  }
   $('bell-button').disabled=mobility.mode!=='ride';
   const hint=$('bike-status'), message=riding?
     (mobility.stopReason==='chunk-loading'?'前方地面正在加载':

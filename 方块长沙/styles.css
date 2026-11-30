@@ -264,3 +264,102 @@ body.photo-mode #guide-player{display:none}
 
 .settings-panel .time-flow-setting { justify-content: flex-start; gap: .5rem; }
 #time-hour-value { font-variant-numeric: tabular-nums; }
+
+#touch-controls { display:none; }
+[data-touch] {
+  --safe-top:max(8px, env(safe-area-inset-top));
+  --safe-right:max(8px, env(safe-area-inset-right));
+  --safe-bottom:max(8px, env(safe-area-inset-bottom));
+  --safe-left:max(8px, env(safe-area-inset-left));
+  --touch-row:54px;
+  overscroll-behavior:none;
+}
+[data-touch] :is(#world,#city-map,#touch-move) { touch-action:none; }
+[data-touch][data-play-mode="explore"][data-panel=""] #touch-controls { display:block; }
+[data-touch] #touch-move {
+  position:fixed; z-index:6; left:var(--safe-left); bottom:calc(var(--safe-bottom) + var(--touch-row));
+  display:grid; place-items:center; width:108px; height:108px; border-radius:50%;
+  border:2px solid #a0b1ac; background:#202935a8; user-select:none;
+}
+#touch-move span { width:38px; height:38px; border-radius:50%; background:#e4dbba; pointer-events:none; }
+[data-touch] #touch-actions {
+  position:fixed; z-index:6; right:var(--safe-right); bottom:calc(var(--safe-bottom) + var(--touch-row));
+  display:grid; gap:5px; justify-items:stretch;
+}
+#touch-actions button { min-width:64px; min-height:44px; background:#283343ed; }
+[data-touch] #toolbar {
+  left:var(--safe-left); right:var(--safe-right); bottom:var(--safe-bottom);
+  transform:none; width:max-content; max-width:calc(100% - var(--safe-left) - var(--safe-right));
+  margin-inline:auto; padding:2px; gap:2px; overflow-x:auto; scrollbar-width:none;
+}
+[data-touch] #toolbar button { flex:0 0 44px; width:44px; height:44px; padding:2px; gap:0; font-size:11px; }
+[data-touch] #toolbar button svg { width:18px; height:18px; }
+[data-touch] :is(#toolbar kbd,#walk-hint,#npc-hint kbd,#objectives,#attribution,#photo-panel footer > p),
+[data-touch] #toolbar :is(#map-button,#camera-button,#bike-button,#bike-status) { display:none; }
+[data-touch] #topbar {
+  top:var(--safe-top); left:var(--safe-left); min-height:0;
+  width:min(250px,calc(100% - var(--safe-left) - var(--safe-right) - 98px));
+}
+[data-touch] #place-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+[data-touch] #compass { display:none; }
+[data-touch] #minimap-button { top:var(--safe-top); right:var(--safe-right); width:92px; }
+[data-touch] #minimap-button kbd { display:none; }
+[data-touch] #mini-map { width:80px; height:80px; }
+[data-touch] #target-bearing {
+  top:calc(var(--safe-top) + 70px); left:var(--safe-left); right:auto;
+  transform:none; max-width:calc(100% - var(--safe-left) - var(--safe-right) - 100px);
+}
+[data-touch] #arrival-banner { top:calc(var(--safe-top) + 116px); max-width:70vw; left:50%; right:auto; transform:translateX(-50%); }
+[data-touch] :is(#route-card,#npc-hint,#guide-player) {
+  left:50%; right:auto; transform:translateX(-50%);
+  max-width:calc(100% - var(--safe-left) - var(--safe-right) - 196px);
+}
+[data-touch] #route-card {
+  left:calc(var(--safe-left) + 114px); right:calc(var(--safe-right) + 72px);
+  transform:none; max-width:calc(100% - var(--safe-left) - var(--safe-right) - 186px);
+  width:fit-content; margin-inline:auto;
+  bottom:calc(var(--safe-bottom) + var(--touch-row));
+}
+[data-touch] #npc-hint { bottom:calc(var(--safe-bottom) + 184px); max-width:86vw; padding:4px 8px; }
+[data-touch] #guide-player { bottom:calc(var(--safe-bottom) + var(--touch-row) + 110px); max-width:70vw; }
+[data-touch] #guide-player-stop { width:44px; height:44px; }
+[data-touch] :is(#welcome,.dialog) {
+  top:calc((100dvh + var(--safe-top) - var(--safe-bottom)) / 2);
+  left:calc((100% + var(--safe-left) - var(--safe-right)) / 2);
+  transform:translate(-50%,-50%); bottom:auto;
+  max-width:calc(100% - var(--safe-left) - var(--safe-right));
+  max-height:calc(100dvh - var(--safe-top) - var(--safe-bottom)); overflow:auto;
+}
+[data-touch] .panel { inset:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); }
+[data-touch] .panel-header { padding:6px 12px; }
+[data-touch] :is(.panel,.dialog,#welcome,#photo-panel) :is(button,select,input:not([type=checkbox])) { min-height:44px; }
+[data-touch] :is(.close,.map-zoom button) { min-width:44px; flex-shrink:0; }
+[data-touch] .map-sidebar { min-width:0; }
+[data-touch] #album-grid { grid-template-columns:repeat(auto-fill,minmax(min(245px,100%),1fr)); }
+[data-touch] :is(.album-filters,.settings-panel label,.panel-footer) { flex-wrap:wrap; }
+[data-touch] #photo-panel header {
+  width:min(610px,calc(100% - var(--safe-left) - var(--safe-right)));
+  margin:var(--safe-top) auto 0; padding:4px 8px;
+}
+[data-touch] #photo-panel footer {
+  width:min(1050px,calc(100% - var(--safe-left) - var(--safe-right)));
+  bottom:var(--safe-bottom); padding:5px 8px;
+}
+[data-touch] :is(#photo-panel header,#photo-panel footer) {
+  left:calc((100% + var(--safe-left) - var(--safe-right)) / 2);
+}
+[data-touch] #photo-panel header { position:relative; margin-inline:0; transform:translateX(-50%); }
+[data-touch] .photo-options { min-width:0; max-height:32dvh; overflow:auto; align-content:start; }
+[data-touch] .photo-options .check-label { min-height:44px; }
+@media (max-width:480px) {
+  [data-touch] .map-sidebar { padding:6px 10px; }
+  [data-touch] #route-card { padding:4px; }
+  [data-touch] #route-card button { min-width:40px; min-height:40px; }
+}
+@media (orientation:landscape) and (max-height:500px) {
+  [data-touch] .map-layout { flex-direction:row; }
+  [data-touch] .map-view { flex:1; height:auto; }
+  [data-touch] .map-sidebar { width:40%; height:auto; padding:6px 10px; }
+  [data-touch] .map-sidebar select { margin-top:4px; }
+  [data-touch] .list-meta { padding:2px 0; }
+}
