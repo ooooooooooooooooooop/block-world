@@ -112,3 +112,19 @@ test('forty citizens fit each batch and raycasts track moved and folded props',(
  assert.ok(batch.rayHits(ray).length>0);
  batch.dispose();surfaces.dispose();
 });
+
+test('paving retains metre-scale joints with bounded contrast and linear minification', t=>{
+ const palette=createPixelPalette();
+ t.after(()=>palette.dispose());
+ const paving=palette.texture('paving');
+ assert.equal(paving.userData.repeatMetres,8);
+ assert.equal(paving.minFilter,THREE.LinearMipmapLinearFilter);
+ assert.equal(paving.magFilter,THREE.NearestFilter);
+ const {size,data}=surfacePixels('paving');
+ const red=(x,y)=>data[(y*size+x)*4];
+ assert.ok(red(0,8)<red(8,8));
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  assert.ok(Math.abs(red(x,y)-red((x+1)%size,y))<=12);
+  assert.ok(Math.abs(red(x,y)-red(x,(y+1)%size))<=12);
+ }
+});

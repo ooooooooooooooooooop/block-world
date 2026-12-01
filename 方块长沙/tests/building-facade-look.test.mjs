@@ -525,6 +525,13 @@ test('4. GLSL 与雾契约：旧 API 原串不变；增强 shader 双路径合�
   assert.doesNotMatch(legacyShader.fragmentShader, /cityWindowHash/);
 
   // 增强 shader（有图 & 无图双路径）
+  const assertSafeFloatLiterals = shader => {
+    for (const source of [shader.vertexShader, shader.fragmentShader]) {
+      assert.doesNotMatch(source, /\b\d+\.\d{10,}/);
+      assert.doesNotMatch(source, /1\.0\s*\/\s*16777216\.0/);
+    }
+    assert.match(shader.fragmentShader, /uintBitsToFloat\(0x33800000u\)/);
+  };
   const checkEnhanced = (withEmissive) => {
     const mat = useFacadeAtlas(
       createCityMaterial(0xffffff, { map: surfaces.texture('buildingAtlas'), vertexColors: true }),
@@ -539,7 +546,7 @@ test('4. GLSL 与雾契约：旧 API 原串不变；增强 shader 双路径合�
 
     // Cache key 隔离
     assert.notEqual(mat.customProgramCacheKey(), legacyMat.customProgramCacheKey());
-    assert.match(mat.customProgramCacheKey(), new RegExp(`enhanced-2-emissive-${withEmissive ? 1 : 0}$`));
+    assert.match(mat.customProgramCacheKey(), new RegExp(`enhanced-3-emissive-${withEmissive ? 1 : 0}$`));
 
     // Vertex shader 还原 vColor.rgb 并输出 flat highp uvec2
     assert.match(shader.vertexShader, /flat varying highp uvec2 vCityFacadeMeta;/);
@@ -549,6 +556,7 @@ test('4. GLSL 与雾契约：旧 API 原串不变；增强 shader 双路径合�
 
     // Fragment shader 导数全部位于 map_fragment 顶层，且早于注入块中的任何 if 分支
     const fs = shader.fragmentShader;
+    assertSafeFloatLiterals(shader);
     const dxMatches = [...fs.matchAll(/\bdFdx\s*\(/g)];
     const dyMatches = [...fs.matchAll(/\bdFdy\s*\(/g)];
     assert.equal(dxMatches.length, 1, 'must compute dFdx exactly once');
@@ -604,6 +612,21 @@ test('4. GLSL 与雾契约：旧 API 原串不变；增强 shader 双路径合�
 
     return mat;
   };
+
+  for (const emissiveMap of [null, emissiveTex]) {
+    const skyMat = useFacadeAtlas(legacyMat.clone(), {
+      layers: surfaces.texture('buildingRoles'), palette, emissiveMap, enhancedFacades: true, skyUniforms: {},
+    });
+    const shader = {
+      uniforms: {},
+      vertexShader: THREE.ShaderLib.lambert.vertexShader,
+      fragmentShader: THREE.ShaderLib.lambert.fragmentShader,
+    };
+    skyMat.onBeforeCompile(shader);
+    assertSafeFloatLiterals(shader);
+    assert.match(shader.fragmentShader, /uniform vec3 uFacadeSkyTop/);
+    skyMat.dispose();
+  }
 
   const enhWith = checkEnhanced(true);
   const enhWithout = checkEnhanced(false);

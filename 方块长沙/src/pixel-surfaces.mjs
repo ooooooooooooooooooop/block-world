@@ -37,9 +37,10 @@ export function surfacePixels(kind) {
       const v=Math.floor(hash(Math.floor(x/4),Math.floor(y/4))*8);
       c=[151+v,149+v,142+v];
     } else if(kind==='paving') {
-      const joint=x%16===0||y%16===0, bevel=x%16===1||y%16===1;
+      const edge=Math.min(x%16,y%16,15-x%16,15-y%16);
       const tone=Math.floor(hash(Math.floor(x/16),Math.floor(y/16))*4);
-      c=joint?[148,161,160]:bevel?[190+tone,199+tone,193+tone]:[172+tone,182+tone,177+tone];
+      const relief=[-9,-3,2][edge]??0;
+      c=[172,182,177].map(channel=>channel+tone+relief);
     } else if(kind==='soffit') {
       // Original painted-coffer family, in half-metre bays. This is a
       // reference estimate, not a reproduction of a historic ceiling image.
@@ -52,8 +53,9 @@ export function surfacePixels(kind) {
       const channel=x%3,tone=Math.floor(hash(Math.floor(x/3),0)*7),v=y%64===0?166:channel===0?143:channel===1?239:209;c=[v+tone,v+tone,v+tone];
     } else if(kind==='brick') {
       // Tintable brickwork: 25 cm stretchers in 9.375 cm staggered courses.
-      const course=Math.floor(y/3),offset=(course%2)*4,joint=y%3===0||(x+offset)%8===0;
-      const v=Math.floor(hash(Math.floor((x+offset)/8),course)*14),tone=joint?155:226+v;c=[tone,tone,tone];
+      const course=Math.floor(y/3),offset=(course%2)*4,stretcher=(x+offset)%8;
+      const v=Math.floor(hash(Math.floor((x+offset)/8),course)*14);
+      const tone=y%3===0||stretcher===0?172:y%3===1?232+v:216+v;c=[tone,tone,tone];
     } else if(kind==='wood') {
       // Heritage timber stays neutral and bright so dark lacquer tints do not crush to black.
       const groove=x%13===0,highlight=x%7===0;
@@ -172,7 +174,7 @@ export function createPixelPalette({anisotropy=1}={}) {
       const {data,size,width=size,height=size,depth,repeatMetres}=getPixels(kind);
       const t=depth?new THREE.DataArrayTexture(data,width,height,depth):new THREE.DataTexture(data,width,height,THREE.RGBAFormat);
       t.colorSpace=THREE.SRGBColorSpace;t.magFilter=THREE.NearestFilter;
-      t.minFilter=THREE.NearestMipmapLinearFilter;t.generateMipmaps=true;t.flipY=false;
+      t.minFilter=kind==='paving'?THREE.LinearMipmapLinearFilter:THREE.NearestMipmapLinearFilter;t.generateMipmaps=true;t.flipY=false;
       t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=anisotropy;
       t.userData={pixelSurface:kind,repeatMetres,sharedSurface:true};t.needsUpdate=true;
       textures.set(kind,t);

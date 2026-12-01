@@ -88,12 +88,12 @@ export const FACADE_DETAIL=Object.freeze(Object.fromEntries(Object.entries({
   roofDarkX:[0.24,0.29,0.69,0.74], roofDarkY:[0.30,0.36,0.60,0.66], roofDepth:[0.06,0.09],
   warm:[1.0,0.76,0.48], domesticRamp:[0.18,0.78], domesticGain:[0.62,0.65],
   accent:[0.14,0.21,0.43,0.51], accentGain:[0.12,0.10],
-  shopHeight:[0.20,0.85], shopGain:[0.85,0.64], shopRamp:[0.08,0.34],
+  shopHeight:[0.20,0.85], shopGain:[1.04,0.68], shopVariation:[0.64,0.13], shopRamp:[0.08,0.34],
   signWarm:[1.0,0.80,0.54], signGain:[0.20,0.25], signRamp:[0.10,0.33], signInset:[0.08,0.15,0.85,0.92],
   office:[0.52,0.81,0.55], officeRgb:[0.84,0.93,1.0], officeOnset:[0.12,0.40,0.10],
   crownRim:[0.018,0.042,0.095,0.145], crownFade:[0.045,0.14], crownRamp:[0.42,0.83],
   crownRgb:[0.83,0.91,1.0], crown:[10,0.23],
-  skylineOffice:[0.66,0.83,0.69], skylineCyan:[0.52,0.86,1.0], skylineAmber:[1.0,0.74,0.40],
+  skylineOffice:[0.57,0.74,0.52], skylineVariation:[0.24,0.70], skylineCyan:[0.65,0.78,0.86], skylineAmber:[1.0,0.69,0.37],
   skylineRim:[0.018,0.036,0.105,0.158], skylineSecondary:[0.245,0.28,0.32,0.37],
   skylineFade:[0.075,0.21], skylineRamp:[0.26,0.72], skylineCrown:[8,0.72], skylineFascia:[1.95],
   civicRgb:[1.0,0.90,0.72], civicGain:[0.48,0.70], civicHeight:[0.20,0.30,0.69,0.80], civicRamp:[0.19,0.44],
@@ -392,6 +392,10 @@ export function evaluateFacadeDetail({
     const F=clamp01(frameAlpha),L=F*band(d.lintel,y),W=F*band(d.sill,y);
     result.wall=1-D*(d.wallDepth[0]*L+d.wallDepth[1]*W);
     result.frame=1-D*(d.frameDepth[0]+d.frameDepth[1]*L-d.frameDepth[2]*W);
+    if(swatch===10||swatch===11){
+      result.wall*=1-0.12*D*L;
+      result.frame*=1+D*(0.23*W-0.22*L);
+    }
     result.glass=d.glassLow.map((value,i)=>mix(1,mix(value,d.glassHigh[i],ramp(d.glassRamp,y)),D));
   }
   if(swatch>=10){
@@ -419,14 +423,17 @@ export function evaluateFacadeDetail({
     let rgb=legacy.colour,intensity=legacy.intensity,accent=0;
     if(shop){
       rgb=d.warm;
-      intensity=on<FACADE_NIGHT_OCCUPANCY.commercialGround?d.shopGain[0]*mix(1,d.shopGain[1],ramp(d.shopHeight,y))*ramp(d.shopRamp,g)*g:0;
+      const gain=on<FACADE_NIGHT_OCCUPANCY.commercialGround
+        ?mix(d.shopVariation[0],1,windowHash(wallSeed,bay,floor,s.onset)):d.shopVariation[1];
+      intensity=gain*d.shopGain[0]*mix(1,d.shopGain[1],ramp(d.shopHeight,y))*ramp(d.shopRamp,g)*g;
     }else if(swatch>0&&!ground&&isOfficeFacade(nightClass)&&officeMarker<0){
       const seed=(-officeMarker-1)&FACADE_OFFICE_SEED_MASK;
       const start=d.officeOnset[0]+d.officeOnset[1]*windowHash(seed,0,floor,s.officeOnset);
-      rgb=skyline?(windowHash(wallSeed,bay,floor,s.temperature)<.43?d.skylineAmber:d.skylineCyan):d.officeRgb;
+      rgb=skyline?(windowHash(wallSeed,bay,floor,s.temperature)<d.skylineVariation[1]?d.skylineAmber:d.skylineCyan):d.officeRgb;
       const office=skyline?d.skylineOffice:d.office;
       intensity=windowHash(seed,0,floor,s.officeFloor)<office[0]&&on<office[1]
         ?office[2]*smoothstepAscending(start,start+d.officeOnset[2],g)*g:0;
+      if(skyline)intensity*=mix(d.skylineVariation[0],1,windowHash(wallSeed,bay,floor,s.onset));
     }else if(swatch>0&&nightClass===c.CIVIC){
       rgb=d.civicRgb;
       intensity=on<windowOccupancyFor(nightClass,ground)?d.civicGain[0]*mix(d.civicGain[1],1,band(d.civicHeight,y))*ramp(d.civicRamp,g)*g:0;

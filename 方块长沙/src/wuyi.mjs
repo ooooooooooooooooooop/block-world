@@ -1,3 +1,5 @@
+import {poleSiteClear} from './eye-level-streetscape.mjs';
+import {groundFurniture} from './street-furniture.mjs';
 import {allowsMotorMarkings} from './road-sections.mjs';
 import { blendPreset } from './time-of-day.mjs';
 import {finishedGroundGeometry} from './city-surfaces.mjs';
@@ -41,7 +43,7 @@ import {clipGroundWalkPath,registerWalkConnection} from './walk-connections.mjs'
 const inside = (x,z,b=WUYI.sampleBounds)=>x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ;
 export const inWuyi = inside;
 // On the existing south promenade, looking into the public square. Authored, not surveyed.
-export const wuyiStart = {...WUYI.start,x:-2795,z:94,yaw:.12,pitch:.02};
+export const wuyiStart = {...WUYI.start,x:-2795,z:94,yaw:2.75,pitch:.16};
 // Coarse DEM contains rooftop/viaduct artifacts here. Photo-informed local grading
 // is an authored approximation, not a surveyed elevation. Blend at its boundary.
 const legacyGrade=[{type:'rectangular-plane',bounds:WUYI.sampleBounds,blend:100,origin:[-2864,124],targetY:62.5,gradient:[.0013,.0035]}];
@@ -63,22 +65,55 @@ function podiumPanels(glazed=false){return texture((g,s)=>{
 },128);}
 function retailMarble(){const t=texture((g,s)=>{g.fillStyle='#302b2a';g.fillRect(0,0,s,s);for(let i=0;i<9;i++){g.strokeStyle=i%3?'#776653':'#b59c74';g.lineWidth=i%3?1:2;g.beginPath();for(let y=0;y<=s;y+=8){const x=(i*29+Math.sin(y*.026+i)*8+y*.16)%s;y?g.lineTo(x,y):g.moveTo(x,y);}g.stroke();}},128);t.userData.repeatMetres=3;return t;}
 // Abstract display inside the existing L1 pane. Colours and layout are estimates.
-function heiwadoShowcase(){return texture(g=>{
- g.fillStyle='#354950';g.fillRect(0,0,128,128);
- g.fillStyle='#817467';g.fillRect(7,18,114,88);
- g.fillStyle='#ad9980';g.fillRect(10,21,108,3);
- for(const y of [45,72,97]){
-  g.fillStyle='#554e48';g.fillRect(14,y-16,100,16);
-  for(let i=0;i<6;i++){
-   const height=5+Math.floor(hash(i,y)*10);
-   g.fillStyle=['#c3aa88','#749697','#a36f60'][Math.floor(hash(i+5,y)*3)];
-   g.fillRect(17+i*16,y-height,7+i%3,height);
+const showcaseBays=[
+ {wall:'#a17b5c', fascia:'#684532', layout:'shelves'},
+ {wall:'#65574c', fascia:'#283b39', layout:'entry'},
+ {wall:'#bf996e', fascia:'#6d483c', layout:'display'},
+ {wall:'#79634f', fascia:'#51402e', layout:'counter'},
+ {wall:'#4e4941', fascia:'#364745', layout:'closed'},
+ {wall:'#ad8d68', fascia:'#5e4336', layout:'display'},
+ {wall:'#96806a', fascia:'#484132', layout:'shelves'},
+ {wall:'#6f6657', fascia:'#494b3b', layout:'entry'},
+];
+function heiwadoShowcase(){return texture((g,s)=>{
+ const w=s/showcaseBays.length;
+ for(const [bay,{wall,fascia,layout}] of showcaseBays.entries()){
+  g.save();g.translate(bay*w,0);g.scale(w/64,s/128);
+  g.fillStyle='#32332e';g.fillRect(0,0,64,128);
+  g.fillStyle=wall;g.fillRect(3,17,58,106);
+  g.fillStyle=fascia;g.fillRect(3,4,58,15);
+  g.fillStyle='#cfb790';g.fillRect(9,10,layout==='entry'?46:25,2);
+  g.fillStyle=layout==='closed'?'#635948':'#e0bb81';
+  g.fillRect(6,23,52,3);
+  g.fillStyle='#55483a';g.fillRect(5,105,54,18);
+  if(layout==='shelves'){
+   for(const y of [48,72,96]){
+    g.fillStyle='#56483a';g.fillRect(7,y-19,50,19);
+    for(let i=0;i<5;i++){
+     const h=5+Math.floor(hash(i+bay,y)*12);
+     g.fillStyle=['#c3aa88','#749697','#a36f60'][(i+bay)%3];
+     g.fillRect(9+i*9,y-h,5,h);
+    }
+    g.fillStyle='#c5a375';g.fillRect(7,y,50,2);
+   }
+  }else if(layout==='display'){
+   const x=bay===2?12:32;
+   g.fillStyle='#61483b';g.fillRect(x,62,16,35);
+   g.fillStyle='#dfbf91';g.fillRect(x-4,96,24,9);
+   g.fillStyle='#eee1ba';g.fillRect(x+5,53,6,10);
+  }else if(layout==='entry'){
+   g.fillStyle='#46514a';g.fillRect(14,39,36,83);
+   g.fillStyle='#a9926c';g.fillRect(27,55,10,67);
+  }else if(layout==='counter'){
+   g.fillStyle='#d7bf9e';g.fillRect(8,73,48,9);
+   g.fillStyle='#735543';g.fillRect(10,82,44,25);
+  }else{
+   g.fillStyle='#524d43';g.fillRect(6,28,52,90);
+   g.fillStyle='#6b6354';for(let y=32;y<118;y+=7)g.fillRect(6,y,52,2);
   }
-  g.fillStyle='#d2b48b';g.fillRect(12,y,104,2);
+  g.restore();
  }
- g.fillStyle='rgba(184,215,219,.27)';g.beginPath();
- g.moveTo(18,0);g.lineTo(45,0);g.lineTo(99,128);g.lineTo(76,128);g.closePath();g.fill();
-},128);}
+},512);}
 function heiwadoBrand(group,x,y,z,w,h,rotation){
  const c=document.createElement('canvas');c.width=1536;c.height=Math.round(1536*h/w);const g=c.getContext('2d'),q=c.height*.78,left=c.width*.13,top=(c.height-q)/2;
  g.fillStyle='#b91f3b';g.fillRect(left,top,q,q);
@@ -101,7 +136,7 @@ function windowLights(){return texture((g,s)=>{
  g.fillStyle='#000';g.fillRect(0,0,s,s);
  for(let y=0;y<4;y++)for(let x=0;x<8;x++){
   if(hash(x+8,y+9)<.48)continue;
-  g.fillStyle=['#ffd087','#82dcff','#ffdeb2'][Math.floor(hash(x,y+16)*3)];
+  g.fillStyle=['#d99f5d','#8d9fa6','#b2926d','#e0b982'][Math.floor(hash(x,y+16)*4)];
   g.fillRect(x*s/8+3,y*s/4+10,s/8-6,s/4-16);
  }
 });}
@@ -132,7 +167,8 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  const crownLighting={day:0,sunset:.07,night:.32,estimated:true};
  crownTrim.emissive.setHex(0xadc9d8).multiplyScalar(2.03);crownTrim.emissiveIntensity=crownLighting.day;
  crownTrim.userData.crownLighting=crownLighting;
- const showcase=mat(0xffffff,{map:heiwadoShowcase(),transparent:true,opacity:.58,roughness:.24,side:THREE.DoubleSide});
+ const showcaseAtlas=heiwadoShowcase();
+ const showcase=mat(0xffffff,{map:showcaseAtlas,emissiveMap:showcaseAtlas,emissive:0xffdfb4,emissiveIntensity:0,transparent:true,opacity:.58,roughness:.24,side:THREE.DoubleSide});
  showcase.name='heiwado-l1-showcase';showcase.userData.estimated=true;
  const pooled=[facadeMetal,facadePale,facadeLight,podiumStone,podiumGlass,retailMarbleMaterial,gradientGlass,ribbonTrim,heiwadoWhite,glass,stone,pavement,asphalt,trim,dark,cream,wood,leaf,trunk,hedge,glow,red,white,aqua,grass,goldLeaf,bronze,flower,sculpture,clearGlass,showcase,orange];for(const m of pooled)for(const t of[m.map,m.emissiveMap])if(t){t.anisotropy=anisotropy;t.needsUpdate=true;}
  for(const [name,m]of Object.entries({glass,aqua,sculpture,clearGlass})){m.name=`city-${name}`;m.userData.cityMaterial.colourSource={state:'authored-default',source:null,observedAt:null,basis:'existing model inputs; colour and optical values remain estimates'};}
@@ -302,7 +338,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
     for(const[dx,dz]of[[-7,-5],[7,-5],[-7,5],[7,5]]){const ax=rx+dx,az=rz+dz;if(roofRectInside(ax,az,.95,.7)){box(group,dark,ax,roofY,az,1.9,.92,1.4);for(let rib=-.65;rib<=.65;rib+=.32)box(group,trim,ax+rib,roofY+.08,az-.72,.075,.7,.06);}}
     group.userData.roofEquipment='access and mechanical blocks are photo-calibrated estimates';
    }
-   const curvedFront=createPathFrontage({id:'heiwado-curved-street',path:streetPath,offset:.28,entry,spacing:2.6,source:{url:'https://toki.co.jp/tokistar/en/gallery/heiwado-changsha-city/',state:'photo-informed-estimate',tenantIdentity:'unknown',basis:'continuous curved lower frontage and piers; local dimensions estimated'},levels:[{id:'L1',floorAt:(x,z)=>sampleGround?.(x,z)??y,sill:.45,height:4.15,fasciaAt:4.6,fasciaHeight:.28,transoms:[]}],materials:{glass:showcase,frame:trim,back:dark,fascia:cream}});group.add(curvedFront.group);group.userData.curvedFrontages=curvedFront.evidence;
+   const curvedFront=createPathFrontage({id:'heiwado-curved-street',path:streetPath,offset:.28,entry,spacing:2.6,source:{url:'https://toki.co.jp/tokistar/en/gallery/heiwado-changsha-city/',state:'photo-informed-estimate',tenantIdentity:'unknown',basis:'continuous curved lower frontage and piers; local dimensions estimated'},levels:[{id:'L1',floorAt:(x,z)=>sampleGround?.(x,z)??y,sill:.45,height:4.15,glassAtlasColumns:showcaseBays.length,fasciaAt:4.6,fasciaHeight:.28,transoms:[]}],materials:{glass:showcase,frame:trim,back:dark,fascia:cream}});group.add(curvedFront.group);group.userData.curvedFrontages=curvedFront.evidence;
    // The external golden arches are visible at the right end of the 2025 image. The bay position is photo-estimated; no current tenant or floor is inferred.
    if(arcPath.length>4){const p=arcPath.at(arcPath.length*.88),q=[p.x-entry.originX,p.z-entry.originZ],nx=p.nx,nz=p.nz;
     const logo=new THREE.Group();logo.position.set(q[0]+nx*.43,y+2.85,q[1]+nz*.43);logo.rotation.y=Math.atan2(nx,nz);
@@ -359,7 +395,24 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
   function tree(x,z,scale=1,variant='spreading-crown',dimensions={}){if(!eligible(x,z)||isUndergroundOpening(x,z)||Math.hypot(x-wuyiStart.x,z-wuyiStart.z)<12)return;const[lx,lz]=local(x,z),row={id:`wuyi-tree:${x}:${z}`,kind:'tree',profile:'plaza-tree',variant,dimensions,stabilisation:variant==='pruned-round'?'none':'tripod',x,z,y:ground(entry,sample,lx,lz),scale,formSource:{state:'photo-informed-estimate',source:'https://www.hunantoday.cn/news/xhn/201902/14546786.html',explanation:'Completed photographs distinguish spreading crowns, upright ginkgo corridor and clipped standard crowns; individual position and dimensions estimated'},source:{state:'authored-estimate',basis:'existing photographed-border composition; individual position/size estimated',observedAt:null}};if(environmentSource?.suppressesProxy(x,z,environmentCrownRadius(resolveEnvironmentObject(row))))return;environmentRows.push(row);} 
   // Ownership is half-open and density selection uses only immutable owning-chunk
   // candidates. The loaded light budget must never decide the object layout.
-  function lamp(x,z){if(!eligible(x,z)||isUndergroundOpening(x,z)||inCentralCourt(x,z,2)||localLampPositions.some(p=>Math.hypot(p[0]-x,p[1]-z)<18))return;localLampPositions.push([x,z]);const[lx,lz]=local(x,z),y=ground(entry,sample,lx,lz);environmentRows.push({id:`wuyi-lamp:${x}:${z}`,kind:'lamp',x,z,y,source:{state:'authored-estimate',basis:'existing streetscape lighting estimate; density selected within owning chunk',observedAt:null}});}
+  function lamp(x,z){
+   if(!eligible(x,z)||isUndergroundOpening(x,z)||inCentralCourt(x,z,2)||localLampPositions.some(p=>Math.hypot(p[0]-x,p[1]-z)<18))return true;
+   const [lx,lz]=local(x,z);
+   const row={id:`wuyi-lamp:${x}:${z}`,kind:'lamp',x,z,y:ground(entry,sample,lx,lz),source:{state:'authored-estimate',basis:'existing streetscape lighting estimate; density selected within owning chunk',observedAt:null}};
+   const {y,dimensions:d}=groundFurniture(resolveEnvironmentObject(row),(wx,wz)=>sample(entry,wx,wz));
+   const plinth=Math.min(d.poleWidth*1.9,.27);
+   if(!poleSiteClear(entry,x,z,y,plinth*Math.SQRT1_2,d.height))return;
+   // Double-head model extends along the world X axis at the default yaw.
+   const reach=d.armLength+d.headLength/2;
+   const radius=Math.hypot(reach/2,Math.max(d.headWidth,d.poleWidth)/2);
+   const armBottom=d.height-1.5*d.headThickness;
+   for(const side of [-1,1]){
+    if(!poleSiteClear(entry,x+side*reach/2,z,y+armBottom,radius,d.height-armBottom,true))return;
+   }
+   localLampPositions.push([x,z]);
+   environmentRows.push(row);
+   return true;
+  }
   function bench(x,z,rotation=0){if(!eligible(x,z)||isUndergroundOpening(x,z))return;const[lx,lz]=local(x,z);environmentRows.push({id:`wuyi-bench:${x}:${z}`,kind:'bench',x,z,y:ground(entry,sample,lx,lz),yaw:rotation,dimensions:{length:2.5,depth:.75,seatHeight:.46,backrest:true},source:{state:'authored-estimate',basis:'existing plaza furnishing estimate',observedAt:null}});} 
   // Dense islands separated by the observed winding path structure. Placement is
   // photo-calibrated within the real park polygon, never claimed as surveyed.
@@ -453,7 +506,15 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
   const fx=-2779,fz=-78;if(eligible(fx,fz)){const[lx,lz]=local(fx,fz),y=ground(entry,sample,lx,lz,.2);const disc=[];for(let i=0;i<40;i++){const a=i/40*Math.PI*2;disc.push([lx+Math.cos(a)*9.8,lz+Math.sin(a)*9.8]);}group.add(footprintSurface(disc,cream,y));for(let x=-6;x<=6;x+=3)for(let z=-6;z<=6;z+=3){if(Math.hypot(x,z)>8)continue;box(group,trim,lx+x,y+.05,lz+z,.18,.08,.18);}}
   for(const road of entry.roads){if(!inside(road.points[0].x,road.points[0].z)||road.width<6)continue;const mark=allowsMotorMarkings(road);for(let i=1;i<road.points.length;i++){const a=road.points[i-1],b=road.points[i],len=Math.hypot(b.x-a.x,b.z-a.z);if(len<8)continue;const dx=(b.x-a.x)/len,dz=(b.z-a.z)/len;
    if(mark)for(let d=3;d<len-2;d+=8){const x=a.x+dx*d,z=a.z+dz*d;if(!eligible(x,z)||isUndergroundOpening(x,z))continue;const[lx,lz]=local(x,z),yy=a.y+(b.y-a.y)*d/len+.125;for(const offset of[-road.width/6,road.width/6]){const dash=box(group,cream,lx-dz*offset,yy,lz+dx*offset,.12,.025,3.5);dash.name='motor-lane-dash';dash.userData.roadSourceKey=road.sourceKey??'way/'+road.id;dash.rotation.y=Math.atan2(dx,dz);}}
-   for(let d=8;d<len;d+=32){const x=a.x+dx*d,z=a.z+dz*d;lamp(x-dz*(road.width/2+1.5),z+dx*(road.width/2+1.5));}
+   for(let d=8;d<len;d+=32){
+    const x=a.x+dx*d,z=a.z+dz*d,shoulder=road.width/2+1.5;
+    if(lamp(x-dz*shoulder,z+dx*shoulder))continue;
+    for(const extra of [1,2,3]){
+     const px=x-dz*(shoulder+extra),pz=z+dx*(shoulder+extra);
+     if(localBuildings.some(b=>inPolygon(px,pz,b.polygon)))continue;
+     if(lamp(px,pz))break;
+    }
+   }
   }}
   const courtGroup=new THREE.Group();courtGroup.name='wuyi-sunken-commercial-assembly';courtGroup.userData.ownerKey=entry.key;group.add(courtGroup);
   decorateWuyiEntrances(courtGroup,entry,sample,{pavement,cream,dark,trim,clearGlass,orange,glow,leaf,hedge},sign);
@@ -466,7 +527,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  function subjectObjects(){return [...objects].filter(([id,roots])=>[...roots][0]?.userData.subjectBinding||WUYI.features[id]&&id!=='268748336').map(([id,roots])=>{const binding=[...roots][0]?.userData.subjectBinding;if(binding)return{...binding,roots};const points=WUYI.features[id].polygon.slice(0,-1),world={x:points.reduce((s,p)=>s+p[0],0)/points.length,z:points.reduce((s,p)=>s+p[1],0)/points.length};return{objectId:'osm:way/'+id,name:({'527545453':'长沙国金中心 T1','527545451':'长沙国金中心 T2'}[id]??WUYI.features[id].name),sourceKeys:['way/'+id],legacySubjectKeys:['osm:'+id],poiIds:[],representatives:[{id:'way/'+id,role:'representative',world,entranceVerified:false,source:{snapshot:'src/wuyi-data.mjs',method:'source polygon representative'}}],sources:[{url:'https://www.openstreetmap.org/way/'+id,snapshot:'src/wuyi-data.mjs',referencePeriod:WUYI.referencePeriod}],roots};});}
  function photoSubjects(camera,root,options){return visibleObjectSubjects(subjectObjects(),camera,root,options);}
  let clockLighting=false;
- function setTime(mode){if(!['day','sunset','night'].includes(mode))return;clockLighting=false;crownTrim.emissiveIntensity=crownLighting[mode];currentEnvironmentTime=mode;environmentKit.setTime(mode);const night=mode==='night';glass.emissiveIntensity=night?.72:0;white.emissiveIntensity=night?.035:.12;trim.emissiveIntensity=ribbonTrim.emissiveIntensity=night?.32:0;stone.emissiveIntensity=night?.62:.025;glow.emissiveIntensity=night?2:.15;}
+ function setTime(mode){if(!['day','sunset','night'].includes(mode))return;clockLighting=false;crownTrim.emissiveIntensity=crownLighting[mode];currentEnvironmentTime=mode;environmentKit.setTime(mode);const night=mode==='night';glass.emissiveIntensity=night?.48:0;showcase.emissiveIntensity=night?.95:mode==='sunset'?.28:0;white.emissiveIntensity=night?.035:.12;trim.emissiveIntensity=ribbonTrim.emissiveIntensity=night?.32:0;stone.emissiveIntensity=night?.62:.025;glow.emissiveIntensity=night?2:.15;}
  function releaseEntry(entry){
   const owned=root=>{for(let p=root;p;p=p.parent)if(p===entry.group)return true;return false;};
   for(let i=lampPositions.length-1;i>=0;i--)if(lampPositions[i][2]===entry.key)lampPositions.splice(i,1);
@@ -476,13 +537,14 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    if(roots.size){if(buildings.has(id))buildings.set(id,[...roots].at(-1).userData);}else{objects.delete(id);buildings.delete(id);}
   }
  }
- function dispose(){crownTrim.dispose();environmentKit.dispose();siteRoots.length=lampPositions.length=0;objects.clear();buildings.clear();for(const m of pooled){if(!m.map?.userData.sharedSurface)m.map?.dispose();m.emissiveMap?.dispose();m.dispose();}if(ownsSurfaces)surfaces.dispose();}
+ function dispose(){crownTrim.dispose();environmentKit.dispose();siteRoots.length=lampPositions.length=0;objects.clear();buildings.clear();for(const m of pooled){if(!m.map?.userData.sharedSurface)m.map?.dispose();if(m.emissiveMap!==m.map)m.emissiveMap?.dispose();m.dispose();}if(ownsSurfaces)surfaces.dispose();}
  function setLightingSample(sample){
   clockLighting=true;currentEnvironmentTime=sample.time;
   environmentKit.setLightingSample(sample);
   crownTrim.emissiveIntensity=blendPreset(crownLighting,sample);
   const glowLevel=sample.glow.landmark;
-  glass.emissiveIntensity=.72*glowLevel;
+  glass.emissiveIntensity=.48*glowLevel;
+  showcase.emissiveIntensity=.95*sample.glow.lamp;
   white.emissiveIntensity=THREE.MathUtils.lerp(.12,.035,glowLevel);
   trim.emissiveIntensity=ribbonTrim.emissiveIntensity=.32*glowLevel;
   stone.emissiveIntensity=THREE.MathUtils.lerp(.025,.62,glowLevel);
