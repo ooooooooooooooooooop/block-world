@@ -53,7 +53,7 @@ import {createEnvironmentLighting} from './environment-lighting.mjs';
 import {createAmbienceRegions,nearbyNpcDensity,regionalAmbience,citizenScenery,footstepSurface,acousticEnclosure,passingTrafficSound} from './regional-ambience.mjs';
 import {createPlanarIndex,furnitureBounds} from './planar-index.mjs';
 import {makeBlockPerson} from './character.mjs';
-import {clampCameraPitch,createThirdPersonRig,snapshotCameraOccluders,nearCameraOccluders,portraitFraming,createWalkingStride} from './camera-rig.mjs';
+import {clampCameraPitch,createThirdPersonRig,createPassageCameraClearance,snapshotCameraOccluders,nearCameraOccluders,portraitFraming,createWalkingStride} from './camera-rig.mjs';
 import {MOVE_SPEED,RUN_SPEED,dampAngle,dampVelocity,arriveVelocity,bodyHeading} from './motion.mjs';
 import { chunkKey } from './geo.mjs';
 import { advanceHour, blendPreset, presetClock, readClock, PRESET_HOURS, wrapHour } from './time-of-day.mjs';
@@ -872,7 +872,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     motionPreference: canvas.ownerDocument?.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)'),
   });
   const camera = new THREE.PerspectiveCamera(65, 1, 0.1, QUALITY_PRESETS[qualityMode].cameraFar);
-  const cameraRig = createThirdPersonRig(camera), stride=createWalkingStride();
+  const cameraRig = createThirdPersonRig(camera), passageCamera=createPassageCameraClearance(camera), stride=createWalkingStride();
   const motionPreference=canvas.ownerDocument?.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)');
   const streetPresence=visualDetails.streetPresence!==false;
   let stepSequence=0,stepClock=0;
@@ -2442,10 +2442,26 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     playerUnderBridge = rainShelter({ x: player.x, y: player.y + 1.72, z: player.z }, playerSupport, entries.values()) === 'bridge';
   }
 
+  function cameraOccludersAt({x,y,z},radius) {
+    const occluders=[];
+    for(const entry of entries.values()) {
+      const dx=x-clamp(x,entry.originX,entry.originX+size),dz=z-clamp(z,entry.originZ,entry.originZ+size);
+      if(Math.hypot(dx,dz)>radius)continue;
+      // The query shapes are frozen in chunk-local coordinates before batching.
+      entry.group.updateWorldMatrix(true,false);
+      occluders.push(...nearCameraOccluders(entry.cameraOccluders,entry.group.matrixWorld,{x:x-entry.originX,y:y+1.72,z:z-entry.originZ},radius));
+    }
+    return occluders;
+  }
+
   function updateCamera(dt=0,forceShelter=true) {
     cameraFeetY=dt>0&&Number.isFinite(cameraFeetY)?cameraFeetY+(player.y-cameraFeetY)*(1-Math.exp(-18*dt)):player.y;
     const aim=photoMode?photoAim:player,mode=photoMode?(photoOptions.view||'first'):cameraMode;
     const fx=Math.sin(aim.yaw),fz=-Math.cos(aim.yaw);
+    const support=inWuyi(player.x,player.z)?authoredSurface(player.x,player.z,player.groundY):null;
+    const passage=support && (support.id==='wuyi-court-lower'||support.id==='wuyi-court-gallery'||
+      support.id==='south-grand-stair'||support.id==='north-commercial-stair'||
+      support.spaceId==='wuyi-station-ne'||support.spaceId==='wuyi-portal-6C'||support.spaceId==='wuyi-portal-6D');
     const blend=dt>0?1-Math.exp(-dt/.25):1;
     bikeView+=((riding()?1:0)-bikeView)*blend;
     if(!photoMode){
@@ -2459,22 +2475,22 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       const bob=stride.offset(!photoMode&&!riding()&&!visualDetails.reducedMotion&&!motionPreference?.matches);
       camera.position.set(player.x-renderOriginX+Math.cos(aim.yaw)*bob.lateral,
         cameraFeetY+1.72-.10*bikeView+bob.vertical,player.z-renderOriginZ+Math.sin(aim.yaw)*bob.lateral);
+      const occluders=passage?cameraOccludersAt({x:player.x,y:support.y,z:player.z},4):null;
+      if(occluders)camera.position.y=passageCamera.eyeY({x:camera.position.x,z:camera.position.z,
+        supportY:support.y,feetY:cameraFeetY,eyeOffset:bob.vertical-.10*bikeView,occluders});
+      passageCamera.setNear(dt,occluders?{yaw:aim.yaw,pitch:aim.pitch,occluders}:undefined);
       camera.lookAt(camera.position.x+fx*Math.cos(aim.pitch),camera.position.y+Math.sin(aim.pitch),camera.position.z+fz*Math.cos(aim.pitch));
       playerMade.root.visible=false;
     } else {
       const companion=photoMode&&mode==='selfie'?npcs.find(n=>npcId(n)===photoOptions.companionId):null;
       const anchor=companion?{x:(player.x+companion.root.position.x)/2,y:(cameraFeetY+companion.root.position.y)/2,z:(player.z+companion.root.position.z)/2}:{x:player.x,y:cameraFeetY,z:player.z};
       const portrait=photoMode&&mode==='selfie'?photoAim.framing:null;
-      const occluders=[],radius=photoMode?Math.max(15,(portrait?.orbitMeters??9)+4):10+3*bikeView;
-      for(const entry of entries.values()) {
-        const dx=anchor.x-clamp(anchor.x,entry.originX,entry.originX+size),dz=anchor.z-clamp(anchor.z,entry.originZ,entry.originZ+size);
-        if(Math.hypot(dx,dz)>radius)continue;
-        // Occlusion uses frozen chunk-local snapshots. Only the chunk root
-        // transform is needed to place those snapshots in the render frame.
-        entry.group.updateWorldMatrix(true,false);
-        occluders.push(...nearCameraOccluders(entry.cameraOccluders,entry.group.matrixWorld,{x:anchor.x-entry.originX,y:anchor.y+1.72,z:anchor.z-entry.originZ},radius));
-      }
-      const rigState=cameraRig.update({x:anchor.x-renderOriginX,y:anchor.y,z:anchor.z-renderOriginZ,yaw:aim.yaw,pitch:aim.pitch,photo:photoMode,dt,occluders,...(!photoMode?{orbitMeters:7+1.5*bikeView,lookAhead:2+.5*bikeView,targetHeight:1.55-.10*bikeView}:{}),...portrait});
+      const radius=photoMode?Math.max(15,(portrait?.orbitMeters??9)+4):10+3*bikeView;
+      const occluders=cameraOccludersAt(anchor,radius);
+      const x=anchor.x-renderOriginX,z=anchor.z-renderOriginZ;
+      const passageEyeY=passage?passageCamera.eyeY({x,z,supportY:support.y,feetY:anchor.y,occluders}):null;
+      passageCamera.setNear(dt,passage?{thirdPerson:true,occluders}:undefined);
+      const rigState=cameraRig.update({x,y:anchor.y,z,yaw:aim.yaw,pitch:aim.pitch,photo:photoMode,dt,occluders,passageEyeY,...(!photoMode?{orbitMeters:7+1.5*bikeView,lookAhead:2+.5*bikeView,targetHeight:1.55-.10*bikeView}:{}),...portrait});
       playerMade.root.visible=!rigState.hideAvatar;
       if(photoMode&&mode==='selfie') {
         playerMade.root.rotation.y=bodyHeading(camera.position.x+renderOriginX-player.x,camera.position.z+renderOriginZ-player.z);

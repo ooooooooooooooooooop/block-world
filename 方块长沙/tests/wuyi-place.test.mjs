@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
 import{WUYI}from'../src/wuyi-data.mjs';
 import{heiwadoCurvedFootprint,heiwadoFascias,inPolygon,WUYI_PATHS}from'../src/wuyi-site.mjs';
@@ -30,12 +31,40 @@ test('three partial landscape cores remain inside actual canopy rings and clear 
   for(const p of WUYI_PATHS)for(const[x,z]of p.points)assert.equal(inPolygon(x,z,c.polygon),false,`${p.id} crosses ${id}`);
  }
 });
+test('6C and 6D retain traceable provider positions and estimated geometry',()=>{
+ const source=COURT_PORTALS[0].source;
+ const report=readFileSync(new URL('../../'+source,import.meta.url),'utf8');
+ for(const portal of COURT_PORTALS){
+  assert.equal(portal.positionSource??portal.source,source);
+  assert.deepEqual([portal.positionAccuracyProven,portal.dimensionsEstimated,portal.connectionEstimated],[false,true,true]);
+  assert.ok(report.includes(`| ${portal.id} | ${portal.gcj02.map(n=>n.toFixed(6)).join(', ')} |`));
+  for(const reference of [portal.source,portal.sourcePhoto,portal.floorSource].filter(Boolean)){
+   if(!reference.startsWith('https://'))assert.ok(readFileSync(new URL('../../'+reference,import.meta.url)).length);
+  }
+ }
+ assert.match(COURT_PORTALS[0].basis,/historical decision JSON and local interior photo are absent/);
+});
 test('6C reconstructed foyer has a continuous below-grade route, physical walls and no surface opening',()=>{
  const portal=COURT_PORTALS.find(p=>p.id==='6C'),g=new THREE.Group(),e={originX:-3072,originZ:0,furniture:[],pedestrianPaths:[]};decorateWuyiEntrances(g,e,()=>62.5,materials(),()=>{});
  const path=e.pedestrianPaths.find(p=>p.id==='wuyi-6C-reconstructed-foyer');assert.ok(path);
  for(let i=1;i<path.points.length;i++){const a=path.points[i-1],b=path.points[i];for(let t=0;t<=1;t+=.02){const x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t;assert.equal(undergroundOffset(x,z,-SUNKEN_COURT.depth),-SUNKEN_COURT.depth);assert.equal(undergroundBoundary(x,z,-SUNKEN_COURT.depth),false);assert.equal(hitsFurniture(e,x,z,62.5-SUNKEN_COURT.depth+.1),false,`blocked foyer at ${x},${z}`);}}
  assert.equal(undergroundOffset(portal.x+1.3,portal.z,0),null);assert.equal(undergroundBoundary(portal.x+1.3,portal.z,0),false);
  assert.equal(courtPortalAt(portal.x-1,portal.z),null);assert.ok(COURT_SECTION.clearStorey>=3);assert.equal(portal.positionAccuracyProven,false);
+});
+
+test('assembled 6C and 6D frames and arch colliders retain their portal sources',()=>{
+ const g=new THREE.Group(),e={originX:-3072,originZ:0,furniture:[],pedestrianPaths:[]};
+ decorateWuyiEntrances(g,e,()=>62.5,materials(),()=>{});
+ for(const portal of COURT_PORTALS.filter(p=>['6C','6D'].includes(p.id))){
+  const frame=e.undergroundEvidence.portalFrames.find(f=>f.id===portal.id);
+  const source=portal.sourcePhoto??portal.source;
+  assert.match(source,/\S/);
+  assert.equal(frame.source,source,portal.id);
+  const colliders=e.furniture.filter(c=>c.id?.startsWith(`${frame.passageId}:arch:`));
+  assert.ok(colliders.some(c=>c.kind==='portal-frame'),portal.id);
+  assert.ok(colliders.some(c=>c.kind==='portal-arch-head'),portal.id);
+  for(const collider of colliders)assert.equal(collider.source,source,collider.id);
+ }
 });
 test('sourced 6D is a G2 station boundary below the stair, preserving its ground and positional estimates',()=>{
  const p=COURT_PORTALS.find(p=>p.id==='6D');assert.equal(p.placed,true);assert.ok(flightAt(p.x,p.z));assert.equal(courtPortalAt(p.x,p.z).id,'6D');assert.equal(p.sourceFloor,'G2');assert.match(p.floorSource,/sse.com.cn/);assert.equal(p.positionAccuracyProven,false);assert.equal(p.connectionEstimated,true);

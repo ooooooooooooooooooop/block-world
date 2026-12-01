@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {createThirdPersonRig,snapshotCameraOccluders,nearCameraOccluders} from '../src/camera-rig.mjs';
+import {createPassageCameraClearance,createThirdPersonRig,snapshotCameraOccluders,nearCameraOccluders} from '../src/camera-rig.mjs';
+import {decorateWuyiEntrances} from '../src/wuyi-entrances.mjs';
+import {GROUND_FLIGHTS,flightOffset} from '../src/wuyi-underground.mjs';
 
 function setup() {
   const camera=new THREE.PerspectiveCamera(65,1.6,.1,6000);
@@ -13,6 +15,86 @@ function wall(x=0,width=8,transparent=false) {
   mesh.position.set(x,2,3);mesh.updateWorldMatrix(true,true);return mesh;
 }
 const pose={x:0,y:0,z:0,yaw:0,pitch:0,dt:1/60};
+
+test('the assembled 6C, station and 6D roofs stop a rising boom in the correct storey',()=>{
+  const {camera,rig}=setup(),clearance=createPassageCameraClearance(camera);
+  const root=new THREE.Group(),entry={originX:-3072,originZ:0,furniture:[],pedestrianPaths:[]};
+  const material=new THREE.MeshLambertMaterial();
+  const materials=Object.fromEntries(['cream','trim','clearGlass','pavement','hedge','leaf','dark','orange','glow','aqua','white','wood'].map(name=>[name,material]));
+  decorateWuyiEntrances(root,entry,()=>62.5,materials,()=>{});
+  const snapshots=snapshotCameraOccluders(root);
+  const cases=[
+    ['wuyi-portal-6C',-2835.404,94.407,Math.PI/2,3.05],
+    ['wuyi-station-ne',-2828,113.701,Math.PI/2,3.05],
+    ['wuyi-portal-6D',-2819.202,106,0,2.85],
+  ];
+  for(const [id,worldX,z,yaw,clearHeight] of cases){
+    const room=entry.undergroundEvidence.passages.find(room=>room.id===id);
+    const supportY=room.floorY,x=worldX-entry.originX;
+    const occluders=nearCameraOccluders(snapshots,root.matrixWorld,{x,y:supportY+1.72,z},10);
+    const eye=clearance.eyeY({x,z,supportY,feetY:supportY+.8,occluders});
+    assert.ok(eye>=supportY+1.72&&eye<room.ceilingY,id);
+    assert.ok(Math.abs(room.ceilingY-supportY-clearHeight)<1e-8,id);
+    clearance.setNear(0,{thirdPerson:true,occluders});
+    const result=rig.update({x,y:supportY,z,yaw,pitch:-1.25,passageEyeY:eye,occluders});
+    assert.equal(result.rayCount,5);
+    assert.ok(result.blocked&&camera.position.y+camera.near<room.ceilingY,id);
+  }
+});
+
+test('a low lintel caps the eye and pulls the boom in before a nearby wall',()=>{
+  const {camera,rig}=setup(),clearance=createPassageCameraClearance(camera);
+  const lintel=new THREE.Mesh(new THREE.BoxGeometry(4,.35,.44),new THREE.MeshBasicMaterial());
+  lintel.position.set(0,2.035,0);lintel.updateMatrixWorld();
+  const close=wall();close.position.z=.135;close.updateMatrixWorld();
+  const eye=clearance.eyeY({x:0,z:0,supportY:0,feetY:.23,occluders:[lintel]});
+  assert.ok(eye+.15<1.86);
+  const result=rig.update({...pose,passageEyeY:eye,occluders:[lintel,close]});
+  assert.ok(result.blocked&&camera.position.z<.035);
+  camera.position.set(0,eye,.06);
+  clearance.setNear(0,{yaw:0,pitch:0,occluders:[close]});
+  assert.equal(camera.near,.1);
+  camera.position.set(0,eye,-.01);
+  clearance.setNear(1/60,{yaw:Math.PI,pitch:0,occluders:[close]});
+  assert.ok(camera.near<.045);
+  const compressed=camera.near;
+  clearance.setNear(1/60);
+  assert.ok(camera.near>compressed&&camera.near<.1);
+  clearance.setNear(0);
+  assert.equal(camera.near,.1);
+});
+
+test('assembled Wuyi south stair treads and rails leave standing eye height clear',()=>{
+  const {camera}=setup(),clearance=createPassageCameraClearance(camera);
+  const root=new THREE.Group(),entry={originX:-3072,originZ:0,furniture:[],pedestrianPaths:[]};
+  const material=new THREE.MeshLambertMaterial();
+  const materials=Object.fromEntries(['cream','trim','clearGlass','pavement','hedge','leaf','dark','orange','glow','aqua','white','wood'].map(name=>[name,material]));
+  decorateWuyiEntrances(root,entry,()=>62.5,materials,()=>{});
+  const snapshots=snapshotCameraOccluders(root);
+  for(const [worldX,supportY,z] of [[-2833,62.12,109.8],[-2830.4,61.8,109]]){
+    const x=worldX-entry.originX;
+    const occluders=nearCameraOccluders(snapshots,root.matrixWorld,{x,y:supportY,z},4);
+    const eye=clearance.eyeY({x,z,supportY,feetY:supportY,occluders});
+    assert.ok(Math.abs(eye-supportY-1.72)<1e-8,`${worldX},${z}: ${eye-supportY} m`);
+  }
+});
+
+test('both stair treads bound eye lag on descent and ascent while retaining the smoothed pose',()=>{
+  const {camera}=setup(),clearance=createPassageCameraClearance(camera);
+  for(const flight of GROUND_FLIGHTS)for(const sign of [-1,1]){
+    let feetY=62.5+flightOffset(flight,sign===1?0:flight.length);
+    let previousEye=feetY+1.72;
+    for(let i=0;i<=90;i++){
+      const along=flight.length*(sign===1?i:90-i)/90;
+      const supportY=62.5+flightOffset(flight,along);
+      feetY+=(supportY-feetY)*(1-Math.exp(-18/60));
+      const eye=clearance.eyeY({x:0,z:0,supportY,feetY,occluders:[]});
+      assert.ok(Math.abs(eye-supportY-1.72)<=.241);
+      assert.ok(Math.abs(eye-previousEye)<.20);
+      previousEye=eye;
+    }
+  }
+});
 
 test('open third-person composition uses a 7 metre orbit, photography keeps 9',()=>{
   const {camera,rig}=setup();let e=rig.update(pose);

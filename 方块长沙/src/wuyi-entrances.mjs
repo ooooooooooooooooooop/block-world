@@ -502,21 +502,22 @@ export function decorateWuyiEntrances(group, entry, sample, m, sign, {portals=CO
       const mesh=orientedBox(m.cream,collision.x,collision.minY,collision.z,length,collision.maxY-collision.minY,collision.halfAcross*2,angle);mesh.name=collision.id;entry.furniture.push(collision);
     }
     if(!portal)continue;
-    // Unequal, physically open arches follow the photographed doorway side.
+    // Unequal, physically open arches follow the portal's doorway profile.
     // Local tangent/normal coordinates also support reversed/rotated portals.
     const port=transit.ports.find(p=>p.room===passage.id&&!p.external);
     const frame=passageArchLayout({width:Math.hypot(port.a[0]-port.b[0],port.a[1]-port.b[1]),clearHeight:port.clearHeight,mainSide:portal.archMainSide,profile:portal.archProfile});
-    portalFrames.push({id:portal.id,passageId:passage.id,portId:port.id,source:portal.sourcePhoto,outward:portal.outward,floorY,...frame});
+    const source=portal.sourcePhoto??portal.source;
+    portalFrames.push({id:portal.id,passageId:passage.id,portId:port.id,source,outward:portal.outward,floorY,...frame});
     const [nx,nz]=portal.outward,tx=-nz,tz=nx,angle=Math.atan2(-tz,tx),archBase=frame.springHeight,halfTrim=frame.trimThickness/2,frameTop=floorY+frame.clearHeight;
     const point=(along,y,normal=.12)=>[portal.x+tx*along+nx*normal,floorY+y,portal.z+tz*along+nz*normal];
     const {arches}=frame,spandrel=geometryBuilder();
     for(const [k,arch]of arches.entries()){
       for(const side of[-1,1]){const p=point(arch.centre+side*arch.width/2,0);orientedBox(m.cream,p[0],p[1],p[2],frame.trimThickness,archBase,frame.depth,angle);
-        entry.furniture.push(boundarySegment({x:p[0]-tx*halfTrim,z:p[2]-tz*halfTrim,minY:floorY,maxY:floorY+archBase},{x:p[0]+tx*halfTrim,z:p[2]+tz*halfTrim,minY:floorY,maxY:floorY+archBase},frame.depth,{id:`${passage.id}:arch:${k}:post:${side}`,kind:'portal-frame',source:portal.sourcePhoto}));}
+        entry.furniture.push(boundarySegment({x:p[0]-tx*halfTrim,z:p[2]-tz*halfTrim,minY:floorY,maxY:floorY+archBase},{x:p[0]+tx*halfTrim,z:p[2]+tz*halfTrim,minY:floorY,maxY:floorY+archBase},frame.depth,{id:`${passage.id}:arch:${k}:post:${side}`,kind:'portal-frame',source}));}
       for(let n=0;n<12;n++){
         const a=n/12*Math.PI,b=(n+1)/12*Math.PI,r=arch.width/2,u=point(arch.centre+Math.cos(a)*r,archBase+Math.sin(a)*r),v=point(arch.centre+Math.cos(b)*r,archBase+Math.sin(b)*r);
         beam(m.cream,u,v,frame.trimThickness);pushQuad(spandrel,[u,[u[0],frameTop,u[2]],[v[0],frameTop,v[2]],v],true);
-        entry.furniture.push(boundarySegment({x:u[0],z:u[2],minY:u[1]-halfTrim,maxY:frameTop},{x:v[0],z:v[2],minY:v[1]-halfTrim,maxY:frameTop},frame.depth,{id:`${passage.id}:arch:${k}:${n}`,kind:'portal-arch-head',source:portal.sourcePhoto}));
+        entry.furniture.push(boundarySegment({x:u[0],z:u[2],minY:u[1]-halfTrim,maxY:frameTop},{x:v[0],z:v[2],minY:v[1]-halfTrim,maxY:frameTop},frame.depth,{id:`${passage.id}:arch:${k}:${n}`,kind:'portal-arch-head',source}));
       }
     }
     addBuiltMesh(spandrel,m.orange);

@@ -1,6 +1,54 @@
 import * as THREE from 'three';
 import {SCENIC_QUERY_LAYER} from './scenic-static-batches.mjs';
 const cameraSnapshots=new WeakMap();
+const DEFAULT_NEAR=.10, PASSAGE_NEAR=.06, MIN_NEAR=.015, EYE_HEIGHT=1.72;
+
+function firstOpaqueHit(ray, meshes) {
+  return ray.intersectObjects(meshes, false).find(({object,face})=>{
+    const material=Array.isArray(object.material)?object.material[face?.materialIndex??0]:object.material;
+    return material && !material.transparent && material.opacity > 0;
+  });
+}
+
+export function createPassageCameraClearance(camera) {
+  const ray=new THREE.Raycaster();
+  ray.layers.enable(SCENIC_QUERY_LAYER);
+  const origin=new THREE.Vector3(), upward=new THREE.Vector3(0,1,0);
+  const forward=new THREE.Vector3(), right=new THREE.Vector3(), up=new THREE.Vector3(), direction=new THREE.Vector3();
+
+  function eyeY({x,z,supportY,feetY,eyeOffset=0,occluders}) {
+    // Start above stair rails and below the lowest lintel, independent of smoothed feet.
+    origin.set(x,supportY+1.35,z);
+    ray.set(origin,upward);ray.near=0;ray.far=3;
+    const roof=firstOpaqueHit(ray,occluders)?.point.y??Infinity;
+    const feet=Math.max(supportY-.24,Math.min(supportY+.24,feetY));
+    return Math.min(feet+EYE_HEIGHT+eyeOffset,roof-.16);
+  }
+
+  function setNear(dt,{yaw,pitch,occluders,thirdPerson=false}={}) {
+    let limit=occluders?(thirdPerson?PASSAGE_NEAR:DEFAULT_NEAR):DEFAULT_NEAR;
+    if(occluders&&!thirdPerson){
+      forward.set(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch));
+      right.set(Math.cos(yaw),0,Math.sin(yaw));
+      up.crossVectors(right,forward);
+      const h=Math.tan(THREE.MathUtils.degToRad(camera.fov/2)),w=h*camera.aspect;
+      for(const [horizontal,vertical] of [[0,0],[-w,-h],[w,-h],[-w,h],[w,h]]){
+        direction.copy(forward).addScaledVector(right,horizontal).addScaledVector(up,vertical);
+        const length=direction.length();
+        ray.set(camera.position,direction.divideScalar(length));ray.near=0;ray.far=DEFAULT_NEAR*length+.01;
+        const hit=firstOpaqueHit(ray,occluders);
+        if(hit)limit=Math.min(limit,Math.max(MIN_NEAR,hit.distance/length-.01));
+      }
+    }
+    let near=limit;
+    if(dt>0&&limit>camera.near){
+      near=limit+(camera.near-limit)*Math.exp(-14*dt);
+      if(limit-near<.0001)near=limit;
+    }
+    if(camera.near!==near){camera.near=near;camera.updateProjectionMatrix();}
+  }
+  return {eyeY,setNear};
+}
 
 export const STEP_METRES = .78;
 
@@ -77,16 +125,17 @@ export function nearCameraOccluders(records, rootMatrix, point, radius) {
 // applied directly; only the return from an obstructed camera distance is eased.
 export function createThirdPersonRig(camera) {
   const anchor = new THREE.Vector3(), desired = new THREE.Vector3();
-  const direction = new THREE.Vector3(), right = new THREE.Vector3();
+  const direction = new THREE.Vector3(), right = new THREE.Vector3(), up = new THREE.Vector3();
   const origin = new THREE.Vector3(), target = new THREE.Vector3();
   const ray = new THREE.Raycaster();
   ray.layers.enable(SCENIC_QUERY_LAYER);
   let distance = null, evidence = null, lastQuery = null;
 
-  function update({ x, y, z, yaw, pitch, photo = false, dt = 0, occluders = [],orbitMeters=null,lookAhead=2,targetHeight=1.55,eyeHeight=null }) {
+  function update({ x, y, z, yaw, pitch, photo = false, dt = 0, occluders = [],orbitMeters=null,lookAhead=2,targetHeight=1.55,eyeHeight=null,passageEyeY=null }) {
     const orbit = orbitMeters??(photo ? 9 : 7);
     const fx = Math.sin(yaw), fz = -Math.cos(yaw);
-    anchor.set(x, y + 1.72, z);
+    const passage=passageEyeY!==null;
+    anchor.set(x, passageEyeY??y+EYE_HEIGHT, z);
     desired.set(x - fx * orbit * Math.cos(pitch),
       y + (eyeHeight??(1.55 + (photo ? 1.8 : 1.1))) - Math.sin(pitch) * orbit,
       z - fz * orbit * Math.cos(pitch));
@@ -94,8 +143,11 @@ export function createThirdPersonRig(camera) {
     const idealDistance = direction.length();
     direction.normalize();
     right.set(Math.cos(yaw), 0, Math.sin(yaw));
-    const halfHeight = camera.near * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) + .10;
-    const halfWidth = (halfHeight - .10) * camera.aspect + .10;
+    if(passage)up.crossVectors(direction,right).normalize();
+    else up.set(0,1,0);
+    const padding=passage ? .06 : .10;
+    const halfHeight = camera.near * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) + padding;
+    const halfWidth = (halfHeight - padding) * camera.aspect + padding;
     const offsets = [[0, 0], [-halfWidth, -halfHeight], [halfWidth, -halfHeight],
       [-halfWidth, halfHeight], [halfWidth, halfHeight]];
     const meshes = occluders.filter(o => o.visible &&
@@ -103,7 +155,7 @@ export function createThirdPersonRig(camera) {
     // Only immutable source snapshots participate. Transform, shape-buffer,
     // material, range and instance revisions remain exact inputs, not a timer
     // or rounded-position cache. Distance recovery is still integrated below.
-    const key=[anchor.x,anchor.y,anchor.z,direction.x,direction.y,direction.z,idealDistance,halfWidth,halfHeight,meshes.length];
+    const key=[anchor.x,anchor.y,anchor.z,direction.x,direction.y,direction.z,idealDistance,halfWidth,halfHeight,passage,meshes.length];
     let reusable=true;
     for(const mesh of meshes){
       const snapshot=cameraSnapshots.get(mesh),g=mesh.geometry;
@@ -115,15 +167,11 @@ export function createThirdPersonRig(camera) {
     }
     const queryReused=reusable&&lastQuery?.key.length===key.length&&key.every((v,i)=>v===lastQuery.key[i]);
     let limit=queryReused?lastQuery.limit:idealDistance,hitCount=queryReused?lastQuery.hitCount:0;
-    if(!queryReused)for (const [rx, up] of offsets) {
-      origin.copy(anchor).addScaledVector(right, rx); origin.y += up;
-      ray.set(origin, direction); ray.near = .05; ray.far = idealDistance + .25;
-      const hit = ray.intersectObjects(meshes, false).find(h => {
-        const material = Array.isArray(h.object.material)
-          ? h.object.material[h.face?.materialIndex ?? 0] : h.object.material;
-        return material && !material.transparent && material.opacity > 0;
-      });
-      if (hit) { limit = Math.min(limit, Math.max(.05, hit.distance - .25)); hitCount++; }
+    if(!queryReused)for (const [rx, vertical] of offsets) {
+      origin.copy(anchor).addScaledVector(right,rx).addScaledVector(up,vertical);
+      ray.set(origin, direction); ray.near = passage?0:.05; ray.far = idealDistance + .25;
+      const hit=firstOpaqueHit(ray,meshes);
+      if (hit) { limit = Math.min(limit, Math.max(passage?0:.05, hit.distance - .25)); hitCount++; }
     }
     if(!queryReused)lastQuery=reusable?{key,limit,hitCount}:null;
     if (distance == null || dt <= 0 || limit < distance) distance = limit;
