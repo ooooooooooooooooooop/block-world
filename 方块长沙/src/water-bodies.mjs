@@ -32,10 +32,11 @@ export function waterShoreGeometry(water,entry,sampleGround){
  const positions=[];
  for(const line of water.shoreLines??[])for(let i=1;i<line.length;i++){
   const a=line[i-1],b=line[i],dx=b[0]-a[0],dz=b[1]-a[1],cuts=terrainEdgeCuts(a,b,entry);
-  const at=t=>{const x=a[0]+dx*t,z=a[1]+dz*t;return{x:x-entry.originX,z:z-entry.originZ,top:sampleGround(entry,x,z),bottom:waterHeightAt(water,x,z)};};
+  const at=t=>{const x=a[0]+dx*t,z=a[1]+dz*t,bottom=waterHeightAt(water,x,z),top=Math.max(sampleGround(entry,x,z),bottom);return{x:x-entry.originX,z:z-entry.originZ,top,bottom};};
   for(let n=1;n<cuts.length;n++){
    if(cuts[n]-cuts[n-1]<1e-9)continue;
    const p=at(cuts[n-1]),q=at(cuts[n]);
+   if(p.top<=p.bottom+1e-4&&q.top<=q.bottom+1e-4)continue;
    positions.push(p.x,p.top,p.z,p.x,p.bottom,p.z,q.x,q.top,q.z,q.x,q.top,q.z,p.x,p.bottom,p.z,q.x,q.bottom,q.z);
   }
  }

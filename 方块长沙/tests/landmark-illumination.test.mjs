@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import * as T from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {classifyLandmark,createLandmark,createMuseumExterior,setLandmarkTime} from '../src/landmarks.mjs';
-import {heritageSitesForEntry} from '../src/heritage-sites.mjs';
+import {heritageSitesForEntry,memorialFacadesForEntry} from '../src/heritage-sites.mjs';
 import {createHeritageKit} from '../src/heritage-kit.mjs';
 import {createPixelPalette} from '../src/pixel-surfaces.mjs';
 import {createSourceModelKit,sourceModelColliders} from '../src/source-model-sites.mjs';
@@ -591,4 +591,31 @@ test('source compounds reuse night lighting batches and roof slots across lighti
     assert.ok([...materialDisposals.values()].every(n=>n===1));
     assert.ok([...finishDisposals.values()].every(n=>n===1));
   });
+});
+
+test('Dufu Pavilion separates masonry, terrace floor, stone rails and pale walls while memorials pick open viewing spots',()=>{
+  const dufuData=json('data/chunks/-4_1.json');
+  const dufuEntry={...dufuData,key:'-4_1',originX:dufuData.ix*1024,originZ:dufuData.iz*1024,group:new T.Group()};
+  const dufuSites=heritageSitesForEntry(dufuEntry,dufuData,pois,(x,z)=>sampleBaseTerrain(dufuEntry,x,z));
+  const dufu=dufuSites.find(s=>s.id==='dufu-pavilion');
+  const p=dufu.appearance.palette;
+  assert.notEqual(p.masonry,p.stone);
+  assert.notEqual(p.floor,p.stone);
+  assert.notEqual(p.floor,p.wall);
+  const lum=hex=>new T.Color(hex).getHSL({h:0,s:0,l:0}).l;
+  assert.ok(lum(p.masonry)<lum(p.floor)&&lum(p.floor)<lum(p.stone),'masonry < floor < stone lightness ladder');
+
+  const oldTown=json('data/chunks/-4_0.json');
+  const oldEntry={...oldTown,key:'-4_0',originX:oldTown.ix*1024,originZ:oldTown.iz*1024};
+  const memorials=memorialFacadesForEntry(oldEntry,oldTown.buildings,(x,z)=>sampleBaseTerrain(oldEntry,x,z));
+  const hangwuju=memorials.find(m=>m.sourceKey==='way/1527129546');
+  const jiayi=memorials.find(m=>m.sourceKey==='way/1561869870');
+  assert.ok(hangwuju&&jiayi);
+  for(const m of [hangwuju,jiayi]){
+    assert.ok(m.clearance.standoff>=1.5,`${m.name} standoff must be >= 1.5m`);
+    assert.ok(m.clearance.lateral>=1.5,`${m.name} lateral wall clearance must be >= 1.5m`);
+    assert.ok(m.clearance.center>=1.5,`${m.name} center clearance must be >= 1.5m`);
+    assert.equal(m.estimated,true);
+    assert.equal(m.curated,true);
+  }
 });

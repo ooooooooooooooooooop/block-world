@@ -207,8 +207,18 @@ export function useShoreWaterline(material){
   material.vertexColors=true;
   material.customProgramCacheKey=()=> 'shore-waterline';
   material.onBeforeCompile=shader=>{
-    shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',
-      'diffuseColor.rgb *= 1.0 - 0.08 * (1.0 - smoothstep(0.0, 0.20, vColor.r));');
+    shader.vertexShader=shader.vertexShader
+      .replace('#include <common>','#include <common>\nvarying vec2 vShoreWorldXZ;')
+      .replace('#include <project_vertex>','#include <project_vertex>\nvShoreWorldXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    shader.fragmentShader=shader.fragmentShader
+      .replace('#include <common>','#include <common>\nvarying vec2 vShoreWorldXZ;')
+      .replace('#include <color_fragment>',
+        `diffuseColor.rgb *= 1.0 - 0.08 * (1.0 - smoothstep(0.0, 0.20, vColor.r));
+        float shoreDamp = 1.0 - smoothstep(0.0, 0.36, vColor.r);
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(0.86, 0.89, 0.91), shoreDamp * 0.45);
+        float shoreWave = 0.5 + 0.5 * sin(vShoreWorldXZ.x * 0.17 + cos(vShoreWorldXZ.y * 0.19) * 1.4);
+        float shoreCrest = smoothstep(0.70, 0.98, vColor.r) * (1.0 - smoothstep(0.995, 1.0, vColor.r));
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.90, 0.95, 0.84), shoreCrest * (0.35 + 0.25 * shoreWave));`);
   };
   return material;
 }
@@ -289,10 +299,10 @@ export function createRoadWetness(){
               }`))
           .replace('#include <lights_lambert_fragment>',`
             // Evaluate screen-space derivatives before the weather branch.
-            vec2 rainCell = vWetRoadXZ * 2.4;
-            vec2 rainFootprint = fwidth(rainCell);
-            float rainPixel = max(rainFootprint.x, rainFootprint.y);
-            float rippleSheen = 0.0;
+            vec2 wetFootprint = fwidth(vWetRoadXZ);
+            float wetPixel = max(wetFootprint.x, wetFootprint.y);
+            float wetFilm = 0.0;
+            float wetMicroSheen = 0.0;
             ${relief?`// Shade the mineral surface before applying the weather layer.
             vec2 roadCell = vWetRoadXZ * ${paving?'vec2(2.0, 2.6)':'vec2(15.0, 17.0)'};
             vec2 roadFootprint = abs(dFdx(roadCell)) + abs(dFdy(roadCell));
@@ -310,38 +320,33 @@ export function createRoadWetness(){
             diffuseColor.rgb *= 1.0 + roadBaseRelief;`:''}
             float roughnessFactor = 1.0;
             if (uRainWetness > 0.0) {
-              float field = 0.76 * wetRoadNoise(vWetRoadXZ * vec2(0.29, 0.22))
-                          + 0.24 * wetRoadNoise(vWetRoadXZ * 0.91);
+              float broadFilm = 0.68 * wetRoadNoise(vWetRoadXZ * vec2(0.14, 0.11))
+                              + 0.32 * wetRoadNoise(vWetRoadXZ * vec2(0.42, 0.37));
               float levelness = saturate(dot(normal, viewMatrix[1].xyz));
-              float puddle = smoothstep(0.51, 0.71, field) * smoothstep(0.6, 0.94, levelness);
-              diffuseColor.rgb *= 1.0 - uRainWetness * mix(0.16, 0.26, puddle);
-              roughnessFactor = mix(1.0, mix(0.45, 0.21, puddle), uRainWetness);
-              vec2 cell = floor(rainCell);
-              float drop = wetRoadHash(cell);
-              vec2 centre = 0.5 + 0.27 * (vec2(drop, wetRoadHash(cell + 19.0)) - 0.5);
-              vec2 rippleDelta = fract(rainCell) - centre;
-              float rippleDistance = length(rippleDelta);
-              float age = fract(uRainRippleTime * (0.75 + 0.25 * floor(4.0 * drop)) + drop);
-              float ringOffset = rippleDistance - 0.34 * age;
-              float ring = 1.0 - smoothstep(0.028, 0.075 + min(rainPixel, 0.035), abs(ringOffset));
-              float rippleMask = puddle * (1.0 - smoothstep(0.025, 0.13, rainPixel))
-                * smoothstep(0.0, 0.11, age) * (1.0 - smoothstep(0.55, 1.0, age));
-              vec2 rippleDir = rippleDelta / max(rippleDistance, 0.001);
-              vec3 rippleTilt = vec3(rippleDir.x, 0.0, rippleDir.y);
-              float rippleFacing = dot(rippleTilt, (vViewPosition * inversesqrt(max(dot(vViewPosition, vViewPosition), 0.0001))) * mat3(viewMatrix));
-              rippleSheen = rippleMask * ring * (0.037 + 0.023 * rippleFacing);
+              wetFilm = smoothstep(0.32, 0.76, broadFilm) * smoothstep(0.55, 0.92, levelness);
+              diffuseColor.rgb *= 1.0 - uRainWetness * mix(0.13, 0.25, wetFilm);
+              roughnessFactor = mix(1.0, mix(0.36, 0.14, wetFilm), uRainWetness);
+              float shimmerFade = (1.0 - smoothstep(0.06, 0.32, wetPixel)) * wetFilm;
+              float microA = wetRoadNoise(vWetRoadXZ * 3.1 + vec2(uRainRippleTime * 0.55, -uRainRippleTime * 0.41));
+              float microB = wetRoadNoise(vWetRoadXZ * 5.7 - vec2(uRainRippleTime * 0.37, uRainRippleTime * 0.51));
+              wetMicroSheen = shimmerFade * (0.5 + 0.5 * (microA * 0.6 + microB * 0.4));
             }
             #include <lights_lambert_fragment>
             material.wetRoughness = roughnessFactor;`)
           .replace('#include <envmap_fragment>',`#include <envmap_fragment>
             if (uRainWetness > 0.0) {
-              vec3 sheen = reflectedLight.directSpecular + vec3(rippleSheen);
+              float wetViewDist = length(vViewPosition);
+              float wetDistFade = 1.0 - smoothstep(45.0, 185.0, wetViewDist);
+              float wetGrazing = pow(1.0 - saturate(dot(normal, geometryViewDir)), 3.6);
+              float wetFresnel = 0.04 + 0.96 * wetGrazing;
+              vec3 sheen = reflectedLight.directSpecular * (0.85 + 0.35 * wetFilm);
               #if NUM_HEMI_LIGHTS > 0
-                // Approximate reflected sky with the authored hemisphere tint.
-                float grazing = pow(1.0 - saturate(dot(normal, geometryViewDir)), 4.0);
-                sheen += hemisphereLights[0].skyColor * (0.003 + 0.057 * grazing) * (1.0 - roughnessFactor);
+                // Soft sky-reflection glaze over the damp water film, attenuated with distance.
+                float gloss = (1.0 - roughnessFactor) * (0.55 + 0.45 * wetFilm);
+                float microGlint = 1.0 + 0.16 * (wetMicroSheen - 0.5);
+                sheen += hemisphereLights[0].skyColor * (0.018 + 0.16 * wetFresnel) * gloss * microGlint * (0.35 + 0.65 * wetDistFade);
               #endif
-              outgoingLight += uRainWetness * min(sheen, vec3(0.12));
+              outgoingLight += uRainWetness * min(sheen, vec3(0.24));
             }`);
       };
       return material;

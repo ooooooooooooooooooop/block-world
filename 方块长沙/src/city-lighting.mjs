@@ -21,33 +21,33 @@ export const CITY_LIGHTING = Object.freeze({
     sunsetBand: 0.0,
     discRadiusDeg: 0.45,
     nightWeight: 0.0,
-    cloud: Object.freeze({ color: 0xf7fbff, emissive: 0xdbeeff, emissiveIntensity: 0.22, opacity: 0.92 }),
+    cloud: Object.freeze({ color: 0xf7fbff, emissive: 0xdbeeff, emissiveIntensity: 0.24, opacity: 0.86 }),
   }),
   sunset: Object.freeze({
     azimuthDeg: 255,
     elevationDeg: 18,
-    top: 0x718dba,
-    horizon: 0xdfb9ab,
-    bottom: 0xb8afb7,
-    skyLight: 0xb9d0f6,
-    groundLight: 0x8588ae,
+    top: 0x4c74ad,
+    horizon: 0xf0be92,
+    bottom: 0x9e959c,
+    skyLight: 0xc2d5f5,
+    groundLight: 0x8f827c,
     hemi: 1.25,
     fill: 0.24,
     key: 1.8,
-    keyColor: 0xffbb79,
-    haloColor: 0xffa65c,
-    haloStrength: 0.58,
-    sunsetBand: 0.48,
+    keyColor: 0xffb86c,
+    haloColor: 0xff9d4d,
+    haloStrength: 0.64,
+    sunsetBand: 0.56,
     discRadiusDeg: 0.7,
     nightWeight: 0.0,
-    cloud: Object.freeze({ color: 0xffd4be, emissive: 0xf3947d, emissiveIntensity: 0.24, opacity: 0.9 }),
+    cloud: Object.freeze({ color: 0xffe0c4, emissive: 0xf59d6e, emissiveIntensity: 0.28, opacity: 0.82 }),
   }),
   night: Object.freeze({
     azimuthDeg: 55,
     elevationDeg: 42,
-    top: 0x0f1930,
-    horizon: 0x344a69,
-    bottom: 0x253044,
+    top: 0x0b1428,
+    horizon: 0x2c4263,
+    bottom: 0x1e293d,
     skyLight: 0x9bb2e5,
     groundLight: 0x646c91,
     hemi: 0.83,
@@ -59,7 +59,7 @@ export const CITY_LIGHTING = Object.freeze({
     sunsetBand: 0.0,
     discRadiusDeg: 0.4,
     nightWeight: 1.0,
-    cloud: Object.freeze({ color: 0x354565, emissive: 0x263653, emissiveIntensity: 0.40, opacity: 0.58 }),
+    cloud: Object.freeze({ color: 0x4b6288, emissive: 0x364d75, emissiveIntensity: 0.48, opacity: 0.42 }),
   }),
 });
 
@@ -217,9 +217,12 @@ uniform float uRidgeStrength;
 uniform float uRidgeFar;
 uniform vec3 uRidgePoints[${YUELU_SKYLINE.length}];
 ${sampleCitySkyGLSL}
-float yueluRidge(vec3 d, float aa) {
-  if (uRidgeStrength <= 0.0 || d.x >= -0.60 || d.y < 0.0 || d.y > 0.16) return 0.0;
+vec2 yueluRidge(vec3 d, float aa) {
+  if (uRidgeStrength <= 0.0 || d.x >= -0.58 || d.y < 0.0 || d.y > 0.22) return vec2(0.0);
+  float az = atan(d.z, d.x);
+  float crestDetail = 0.0020 * sin(az * 64.0 + 0.7) + 0.0010 * sin(az * 138.0 - 1.2);
   float coverage = 0.0;
+  float ridgeRatio = 0.0;
   for (int i = 1; i < ${YUELU_SKYLINE.length}; i++) {
     vec3 a = uRidgePoints[i-1] - uRidgeCamera;
     vec3 b = uRidgePoints[i] - uRidgeCamera;
@@ -230,13 +233,18 @@ float yueluRidge(vec3 d, float aa) {
     if (t < 0.0 || t > 1.0) continue;
     vec3 hit = mix(a, b, t);
     float range = length(hit.xz);
-    float slope = d.y / length(d.xz);
-    float cap = 1.0 - smoothstep(hit.y / range - aa, hit.y / range + aa, slope);
+    float slope = d.y / max(length(d.xz), 1e-4);
     float ends = smoothstep(0.0, 2.0, float(i-1) + t) *
       (1.0 - smoothstep(${YUELU_SKYLINE.length-4}.0, ${YUELU_SKYLINE.length-1}.0, float(i-1) + t));
-    coverage = max(coverage, cap * ends * (1.0 - smoothstep(uRidgeFar * 0.8, uRidgeFar, range)));
+    float ridgeSlope = max(0.002, hit.y / range + crestDetail * ends);
+    float cap = 1.0 - smoothstep(ridgeSlope - aa, ridgeSlope + aa, slope);
+    float layer = cap * ends * (1.0 - smoothstep(uRidgeFar * 0.8, uRidgeFar, range));
+    if (layer > coverage) {
+      coverage = layer;
+      ridgeRatio = clamp(slope / ridgeSlope, 0.0, 1.0);
+    }
   }
-  return coverage * uRidgeStrength;
+  return vec2(coverage * uRidgeStrength, ridgeRatio);
 }
 float cityStarHash(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -248,8 +256,14 @@ void main() {
   vec3 dFw = fwidth(d);
   float starGridFw = 72.0 * max(length(dFw.xz), dFw.y) / max(length(d.xz), 1e-4);
   vec3 c = sampleCitySky(d, uSunDir, top, horizon, bottom, uHaloColor, uHaloStrength, uSunsetBand);
-  float ridge = yueluRidge(d, max(dFw.y, 0.0006));
-  c = mix(c, horizon * vec3(0.55, 0.62, 0.77), ridge);
+  vec2 ridge = yueluRidge(d, max(dFw.y, 0.0006));
+  if (ridge.x > 0.001) {
+    vec3 ridgeBase = mix(horizon * vec3(0.66, 0.70, 0.80), top * vec3(0.42, 0.50, 0.68), 0.35);
+    vec3 ridgeCrest = mix(top * vec3(0.28, 0.34, 0.50), horizon * vec3(0.36, 0.40, 0.54), 0.45);
+    float sunRim = smoothstep(0.76, 1.0, ridge.y) * pow(max(dot(d, uSunDir), 0.0), 3.0) * uSunsetBand;
+    vec3 ridgeColor = mix(ridgeBase, ridgeCrest, smoothstep(0.08, 0.92, ridge.y)) + uHaloColor * (0.14 * sunRim);
+    c = mix(c, ridgeColor, ridge.x);
+  }
   float aboveHorizon = smoothstep(0.0, 0.035, d.y);
   float mu = dot(d, uSunDir);
   float disc = smoothstep(uDiscCosOuter, uDiscCosInner, mu) * aboveHorizon;
@@ -450,7 +464,7 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
       ridgeCamera.set(camera.position.x + originX, camera.position.y, camera.position.z + originZ);
       const riverDistance = Math.hypot(ridgeCamera.x + 3632.4, ridgeCamera.z - 1310.66);
       skyMaterial.uniforms.uRidgeStrength.value = (1 - THREE.MathUtils.smoothstep(riverDistance, 320, 850)) *
-        THREE.MathUtils.smoothstep(sharedSkyUniforms.uSunsetBand.value, 0, .48) * .83;
+        THREE.MathUtils.smoothstep(sharedSkyUniforms.uSunsetBand.value, 0, .48) * .88;
       skyMaterial.uniforms.uRidgeFar.value = camera.far;
       // Keep the sky dome inside a shortened camera frustum.
       sky.scale.setScalar(Math.min(1, camera.far / skyGeometry.parameters.radius * 0.99));

@@ -44,14 +44,22 @@ export function createCanopyFoliage({ motionPreference } = {}) {
         attribute float instanceCrownWindBase;
         uniform vec2 uCrownOrigin;
         uniform float uCrownClock, uCrownBreeze;
-        varying vec2 vCrownTone;`)
+        varying vec2 vCrownTone;
+        varying vec3 vCrownDetail;`)
         .replace('#include <project_vertex>', `#include <project_vertex>
         vec2 crownWorld = (modelMatrix * vec4(instanceCrown.x, 0.0, instanceCrown.y, 1.0)).xz + uCrownOrigin;
-        float crownY = (instanceMatrix * vec4(transformed, 1.0)).y;
+        vec3 crownLocalPos = (instanceMatrix * vec4(transformed, 1.0)).xyz;
+        float crownY = crownLocalPos.y;
         float crownHeight = clamp((crownY - instanceCrown.z) * instanceCrown.w, 0.0, 1.0);
         float crownWeight = smoothstep(instanceCrownWindBase, max(1.0, instanceCrownWindBase + 0.01), crownHeight);
-        vCrownTone = vec2(clamp(0.83 * crownHeight + 0.17 * (normal.y * 0.5 + 0.5), 0.0, 1.0),
-          sin(dot(crownWorld, vec2(0.039, -0.066))));
+        vec2 crownOffsetXZ = crownLocalPos.xz - instanceCrown.xy;
+        float crownHue = sin(dot(crownWorld, vec2(0.039, -0.066)));
+        float crownWarmth = cos(dot(crownWorld, vec2(0.083, 0.051)));
+        float lobeSpread = clamp(length(crownOffsetXZ) * 0.28, 0.0, 1.0);
+        float lobeLight = clamp(0.45 + 0.35 * (normal.y * 0.5 + 0.5) + 0.25 * lobeSpread, 0.0, 1.0);
+        float leafCluster = sin(dot(crownLocalPos.xz + uCrownOrigin, vec2(1.73, -1.39)) + crownY * 2.15);
+        vCrownTone = vec2(clamp(0.78 * crownHeight + 0.22 * (normal.y * 0.5 + 0.5), 0.0, 1.0), crownHue);
+        vCrownDetail = vec3(crownWarmth, lobeLight, leafCluster);
         if (uCrownBreeze > 0.0) {
           float bend = sin(dot(crownWorld, vec2(0.067, 0.048)) + uCrownClock);
           float crossBend = sin(dot(crownWorld, vec2(-0.031, 0.079)) + 2.0 * uCrownClock);
@@ -63,10 +71,15 @@ export function createCanopyFoliage({ motionPreference } = {}) {
       // so throttled shadow maps stay coherent while the visible crown bends.
       shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
         uniform vec3 uCrownShade, uCrownTop;
-        varying vec2 vCrownTone;`)
+        varying vec2 vCrownTone;
+        varying vec3 vCrownDetail;`)
         .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 crownColour = mix(uCrownShade, uCrownTop, smoothstep(0.0, 1.0, vCrownTone.x));
-        diffuseColor.rgb *= crownColour * (0.97 + 0.03 * vCrownTone.y);`);
+        vec3 speciesShift = vec3(1.0 + 0.065 * vCrownTone.y + 0.035 * vCrownDetail.x,
+          1.0 + 0.025 * vCrownTone.y,
+          1.0 - 0.065 * vCrownTone.y - 0.03 * vCrownDetail.x);
+        float canopyBreakup = (0.89 + 0.14 * vCrownDetail.y) * (0.96 + 0.04 * vCrownDetail.z);
+        diffuseColor.rgb *= crownColour * speciesShift * canopyBreakup;`);
     };
     material.needsUpdate = true;
     // Release references even when a material is kept externally after world disposal.

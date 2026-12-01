@@ -29,11 +29,18 @@ export function compileLandscapeAssembly({entry,data,cover,sites,heightAt,paths=
    const seed=[...site.id+':'+field.id].reduce((n,c)=>Math.imul(n,31)+c.charCodeAt(0)|0,17),rows=[];
    const nx=Math.ceil(field.radius[0]/field.spacing),nz=Math.ceil(field.radius[1]/field.spacing);
    for(let iz=-nz;iz<=nz;iz++)for(let ix=-nx;ix<=nx;ix++){
-    const p={x:site.centre.x+(ix+(hash(ix,iz,seed)-.5)*.72)*field.spacing,z:site.centre.z+(iz+(hash(ix,iz,seed+1)-.5)*.72)*field.spacing};
+    const p={x:site.centre.x+(ix+(hash(ix,iz,seed)-.5)*.84)*field.spacing,z:site.centre.z+(iz+(hash(ix,iz,seed+1)-.5)*.84)*field.spacing};
     if(!inside(p)||!ellipse(p,site,field.radius)||Math.hypot(p.x-site.centre.x,p.z-site.centre.z)<field.clearRadius)continue;
+    const edgeNorm=((p.x-site.centre.x)/field.radius[0])**2+((p.z-site.centre.z)/field.radius[1])**2;
+    const edgeAngle=Math.atan2(p.z-site.centre.z,p.x-site.centre.x);
+    const edgeLimit=.86+.14*Math.sin(edgeAngle*3+seed*.001)+.08*Math.cos(edgeAngle*7-seed*.0007);
+    if(edgeNorm>edgeLimit)continue;
     if(!cover||!field.cover.includes(cover.layerAt(p.x-entry.originX,p.z-entry.originZ))){rejected.outsideCover++;continue;}
     if(occupied(p,field.kind==='tree'?1.05:1.7,site)){rejected.publicOrBuilt++;continue;}
-    const t=hash(ix,iz,seed+2),height=field.height[0]+(field.height[1]-field.height[0])*t,crown=field.crown[0]+(field.crown[1]-field.crown[0])*hash(ix,iz,seed+3);
+    const wave=.5+.32*Math.sin(p.x*.041+p.z*.029+seed*.001)+.18*Math.cos(p.x*.019-p.z*.053);
+    const t=Math.max(0,Math.min(1,hash(ix,iz,seed+2)*.68+wave*.32));
+    const height=field.height[0]+(field.height[1]-field.height[0])*t;
+    const crown=field.crown[0]+(field.crown[1]-field.crown[0])*Math.max(0,Math.min(1,hash(ix,iz,seed+3)*.74+t*.26));
     if(field.kind==='tree'&&sourceCrownOverlap?.(p,crown/2)){rejected.mappedSource++;continue;}
     const y=heightAt(p.x,p.z);if(!Number.isFinite(y)){rejected.invalidGround++;continue;}
     const record={id:`landscape:${site.id}:${field.id}:${ix}:${iz}`,kind:field.kind,profile:field.profile,variant:field.variant,...p,y,yaw:hash(ix,iz,seed+4)*Math.PI*2,variationSeed:hash(ix,iz,seed+5),leafTint:field.leafTint??(field.kind==='tree'?0xffc6d3:0xf0c6c0),dimensions:field.kind==='tree'?{height,crownDiameter:crown,trunkDiameter:.42+t*.25}:{height,width:crown,depth:crown*.86},source:{state:'photo-informed-estimate',url:site.source,epoch:site.epoch,basis:site.basis,cover:'ESA WorldCover class; individual stem positions are estimates'}};

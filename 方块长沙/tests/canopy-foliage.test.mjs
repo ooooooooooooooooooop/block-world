@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { createCanopyFoliage, setCanopyAttributes } from '../src/canopy-foliage.mjs';
+import { createCityClouds, MIN_CLOUD_BOTTOM_ALTITUDE } from '../src/city-clouds.mjs';
 import { createHeightRiverFog } from '../src/height-river-fog.mjs';
 import { createWorld } from '../src/world.mjs';
 import { file, fixture, rendererFactory } from './helpers/city-route-world.mjs';
@@ -189,5 +190,30 @@ test('ten world lifecycles release canopy buffers and restore shader hooks', asy
       assert.equal(buffers, foliage.length);
       for (const { material } of foliage) assert.equal(compile(material).uniforms.uCrownBreeze, undefined);
     } finally { world.dispose(); }
+  }
+});
+
+test('city clouds stay well above IFS tower top and enable translucent night blending', () => {
+  const scene = new THREE.Scene();
+  const clouds = createCityClouds(scene, { cloudCount: 46 });
+  try {
+    assert.equal(clouds.mesh.material.transparent, true);
+    assert.equal(clouds.mesh.material.depthWrite, false);
+    const matrix = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const scale = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    let lowestFace = Infinity;
+    for (let i = 0; i < clouds.mesh.count; i++) {
+      clouds.mesh.getMatrixAt(i, matrix);
+      matrix.decompose(pos, quat, scale);
+      lowestFace = Math.min(lowestFace, pos.y - scale.y * 0.5);
+    }
+    assert.ok(lowestFace >= MIN_CLOUD_BOTTOM_ALTITUDE - 1, `lowest cloud face ${lowestFace} must clear IFS T1 roof (~514m)`);
+    assert.ok(lowestFace > 540, `lowest cloud face ${lowestFace} must exceed IFS roof + safety margin`);
+    clouds.setTime('night');
+    assert.ok(clouds.mesh.material.opacity <= 0.5, 'night clouds should blend softly into the sky');
+  } finally {
+    clouds.dispose();
   }
 });

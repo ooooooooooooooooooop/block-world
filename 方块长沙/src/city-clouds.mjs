@@ -11,22 +11,27 @@ function seededRand(seed) {
   };
 }
 
+export const DEFAULT_CLOUD_ALTITUDE = 620;
+export const MIN_CLOUD_BOTTOM_ALTITUDE = 565;
+
 export function createCityClouds(scene, {
   cloudCount = 46,
   spread = 2200,
-  altitude = 340,
+  altitude = DEFAULT_CLOUD_ALTITUDE,
   driftSpeed = 3.2,
 } = {}) {
   const rand = seededRand(20261126);
   const parts = [];
+  const baseAltitude = Math.max(altitude, MIN_CLOUD_BOTTOM_ALTITUDE + 45);
   for (let i = 0; i < cloudCount; i += 1) {
     const cx = (rand() - 0.5) * spread;
     const cz = (rand() - 0.5) * spread;
-    const cy = altitude + (rand() - 0.5) * 90;
     const width = 74 + rand() * 64;
     const depth = 43 + rand() * 38;
     const step = 7 + rand() * 8;
     const summit = 0.8 + rand() * 0.5;
+    const minCenterY = MIN_CLOUD_BOTTOM_ALTITUDE + 0.5 * step;
+    const cy = Math.max(minCenterY, baseAltitude + (rand() - 0.5) * 70);
     const addPuff = (x, y, z, w, h, d) => {
       const drift = (rand() - 0.5) * 0.055;
       parts.push({ cx, cy, cz,
@@ -54,6 +59,8 @@ export function createCityClouds(scene, {
     emissive: dayCloud.emissive,
     emissiveIntensity: dayCloud.emissiveIntensity,
     opacity: dayCloud.opacity,
+    transparent: true,
+    depthWrite: false,
     fog: true,
   });
   const mesh = new THREE.InstancedMesh(geometry, material, parts.length);

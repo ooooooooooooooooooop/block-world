@@ -11,6 +11,7 @@ import {poiObjectId} from './place-bindings.mjs';
 import {ORANGE_SOUTH_TIP_SITES} from './orange-south-tip.mjs';
 import {ORANGE_MID_NORTH_SITES,orangeMidNorthSites} from './orange-mid-north.mjs';
 import {ORANGE_TIP_LOCALITY,orangeTipLocality} from './orange-tip-locality.mjs';
+import {regionContains} from './surface-openings.mjs';
 
 export const MEMORIAL_FACADES = Object.freeze({
  'way/1561869870': {
@@ -25,32 +26,75 @@ export const MEMORIAL_FACADES = Object.freeze({
  },
 });
 
+function buildingPolygonClearance(buildings, skip, px, pz) {
+ let minDist = Infinity;
+ for (const other of buildings) {
+  if (other === skip || !(other.polygon?.length >= 3)) continue;
+  if (regionContains(other, px, pz)) return 0;
+  const ring = other.polygon;
+  for (let i = 0; i < ring.length; i++) {
+   const [ax, az] = ring[i], [bx, bz] = ring[(i + 1) % ring.length];
+   const dx = bx - ax, dz = bz - az, len2 = dx * dx + dz * dz;
+   const t = len2 > 1e-12 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / len2)) : 0;
+   const d = Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
+   if (d < minDist) minDist = d;
+  }
+ }
+ return minDist;
+}
+
 export function memorialFacadesForEntry(entry, buildings, heightAt) {
  return buildings.flatMap(building=>{
   const sourceKey=building.assetSource?.key, recipe=MEMORIAL_FACADES[sourceKey];
   if(!recipe)return [];
   const ring=building.polygon;
   const centre=ring.reduce((sum,[x,z])=>[sum[0]+x/ring.length,sum[1]+z/ring.length],[0,0]);
-  const panels=ring.map(([ax,az],i)=>{
-   const [bx,bz]=ring[(i+1)%ring.length],length=Math.hypot(bx-ax,bz-az);
-   if(length<3)return null;
-   const ux=(bx-ax)/length,uz=(bz-az)/length;
-   const mx=(ax+bx)/2,mz=(az+bz)/2;
-   const t=Math.max(1.35,Math.min(length-1.35,(recipe.approach.x-ax)*ux+(recipe.approach.z-az)*uz));
-   const x=ax+t*ux,z=az+t*uz;
-   const side=Math.sign((mx-centre[0])*-uz+(mz-centre[1])*ux)||1;
-   return {x,z,ux,uz,nx:-uz*side,nz:ux*side,distance:Math.hypot(x-recipe.approach.x,z-recipe.approach.z)};
-  }).filter(Boolean).sort((a,b)=>a.distance-b.distance);
-  const panel=panels[0];
-  if(!panel)return [];
   const jiayi=sourceKey==='way/1561869870';
   const offset=jiayi?.18:.045;
-  const x=panel.x+panel.nx*offset,z=panel.z+panel.nz*offset;
-  const spot={x:x+panel.nx*.95,z:z+panel.nz*.95};
+  const candidates=[];
+  for(let i=0;i<ring.length;i++){
+   const [ax,az]=ring[i],[bx,bz]=ring[(i+1)%ring.length],length=Math.hypot(bx-ax,bz-az);
+   if(length<3)continue;
+   const ux=(bx-ax)/length,uz=(bz-az)/length;
+   const mx=(ax+bx)/2,mz=(az+bz)/2;
+   const side=Math.sign((mx-centre[0])*-uz+(mz-centre[1])*ux)||1;
+   const nx=-uz*side,nz=ux*side;
+   const tApproach=Math.max(1.35,Math.min(length-1.35,(recipe.approach.x-ax)*ux+(recipe.approach.z-az)*uz));
+   const samples=[tApproach];
+   const steps=Math.max(1,Math.ceil((length-2.7)/1.6));
+   for(let k=0;k<=steps;k++)samples.push(1.35+(length-2.7)*k/steps);
+   for(const t of samples){
+    const px=ax+t*ux,pz=az+t*uz;
+    const fx=px+nx*offset,fz=pz+nz*offset;
+    const approachDist=Math.hypot(px-recipe.approach.x,pz-recipe.approach.z);
+    for(const standoff of [2.2,2.6,3.1,1.7]){
+     const sx=fx+nx*standoff,sz=fz+nz*standoff;
+     const centerClear=buildingPolygonClearance(buildings,building,sx,sz);
+     const leftClear=buildingPolygonClearance(buildings,building,sx-ux*1.35,sz-uz*1.35);
+     const rightClear=buildingPolygonClearance(buildings,building,sx+ux*1.35,sz+uz*1.35);
+     const midClear=buildingPolygonClearance(buildings,building,fx+nx*standoff*.5,fz+nz*standoff*.5);
+     const lateralClear=Math.min(leftClear,rightClear);
+     const viewClear=Math.min(centerClear,lateralClear,midClear);
+     // Prefer an unobstructed viewing pocket near the public approach with room on both sides.
+     const openBonus=Math.min(viewClear,2.4)*3.2+Math.min(centerClear,3.0)*.9;
+     const pinchPenalty=viewClear<1.2?(1.2-viewClear)*10:0;
+     const standoffScore=-Math.abs(standoff-2.5)*.65;
+     const score=openBonus-pinchPenalty+standoffScore-approachDist*.55;
+     candidates.push({x:fx,z:fz,ux,uz,nx,nz,spot:{x:sx,z:sz},standoff,centerClear,lateralClear,viewClear,approachDist,score});
+    }
+   }
+  }
+  candidates.sort((a,b)=>b.score-a.score);
+  const chosen=candidates[0];
+  if(!chosen)return [];
+  const {x,z,ux,uz,spot,standoff,centerClear,lateralClear,viewClear}=chosen;
   const y=jiayi?heightAt(spot.x,spot.z):entry.buildingBases?.get(String(building.id))??heightAt(spot.x,spot.z);
   if(!Number.isFinite(y))return [];
+  const viewYaw=Math.atan2(-(x-spot.x),-(z-spot.z));
   return [{...recipe,id:'memorial:'+sourceKey,sourceKey,kind:'memorial',x,y,z,
-   yaw:Math.atan2(-panel.uz,panel.ux),spots:[recipe.approach,spot],estimated:true,curated:true,
+   yaw:Math.atan2(-uz,ux),viewYaw,spots:[recipe.approach,{...spot,yaw:viewYaw}],
+   clearance:{standoff,center:centerClear,lateral:lateralClear,min:viewClear},
+   estimated:true,curated:true,
    basis:'依附 OSM 建筑足迹，立面与铭牌按场景估算。'}];
  });
 }
@@ -88,7 +132,7 @@ const AIWAN_SOURCE='https://whhlyt.hunan.gov.cn/ggwh/201408/t20140804_5430585.ht
 const DUFU_SOURCE='https://www.csudgroup.com/portal/article/index/navId/59/id/2589/cid/43.html';
 const APPEARANCE={
  aiwan:{frontAxis:'u',infill:'painted-lattice',ceiling:true,palette:{roof:0x729a80,wood:0x8a3c32,soffit:0xc8d6cd,stone:0xe0e3dc,masonry:0xd1cbbf,wall:0xd3d9d0,dark:0x34443d,lattice:0xb8ccc2,gold:0xdac580},basis:'Official east/west plaques and painted caisson ceiling; 2021 restored and 2026 official multi-season photographs. Colours and coffer pattern are editable reference estimates, not measured albedos or an exact painting.'},
- dufu:{frontAxis:'v',infill:'pale-panel',ceiling:true,palette:{roof:0x505a59,wood:0x513631,soffit:0xa8a295,stone:0xe3e4dd,masonry:0xd0cec4,wall:0xe5e1d8,dark:0x313632,lattice:0xc0c4bc,gold:0xd4b878},basis:'2022 side, 2023 street/river and 2024 operator entry views: dark timber/tile, pale infill and balustrades; dates retained per image. Interior-facing soffit treatment is a simplified visible construction estimate.'}
+ dufu:{frontAxis:'v',infill:'pale-panel',ceiling:true,palette:{roof:0x505a59,wood:0x4d312c,soffit:0x9e9788,stone:0xd6d2c7,masonry:0x9b968a,floor:0xbcb6aa,wall:0xded9ce,dark:0x313632,lattice:0xb2b6ad,gold:0xd4b878},basis:'2022 side, 2023 street/river and 2024 operator entry views: dark timber/tile, warm granite plinth/terrace paving, and pale carved balustrades/infill; dates retained per image. Interior-facing soffit treatment is a simplified visible construction estimate.'}
 };
 export const HERITAGE_BINDINGS=Object.freeze({
  ...Object.fromEntries(ORANGE_SOUTH_TIP_SITES.map(site=>[site.id,site])),

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {roadSurfaceProfile,landSurfaceProfile,conformGroundGeometry,horizontalSurfaceUV} from '../src/city-surfaces.mjs';
+import {roadSurfaceProfile,landSurfaceProfile,conformGroundGeometry,horizontalSurfaceUV,createRoadWetness} from '../src/city-surfaces.mjs';
+import {waterShoreGeometry} from '../src/water-bodies.mjs';
 import {sampleTerrain,nearestRoadSurface} from '../src/world.mjs';
 
 test('physical surface evidence overrides road-class defaults; urban uses are not fabricated pavement',()=>{
@@ -46,4 +47,23 @@ test('at-grade standing follows terrain even when old road heights differ; bridg
  const ground=sampleTerrain(entry,64,32),lower=nearestRoadSurface(entry,64,32,ground),upper=nearestRoadSurface(entry,64,32,50);
  assert.equal(lower.id,'ground');assert.ok(Math.abs(lower.y-ground-.15)<1e-9);
  assert.equal(upper.id,'bridge');assert.ok(Math.abs(upper.y-50.15)<2e-6,'bridge surface differs from its Float32 rendered deck');
+});
+
+test('wet rain road shader uses distance-faded water film without C-shaped ripple rings',()=>{
+ const wetness=createRoadWetness();
+ const material=wetness.apply(new THREE.MeshLambertMaterial());
+ const shader={...THREE.ShaderLib.lambert,uniforms:{}};
+ material.onBeforeCompile(shader);
+ assert.doesNotMatch(shader.fragmentShader,/rippleFacing|ringOffset|rippleSheen/);
+ assert.match(shader.fragmentShader,/wetFilm/);
+ assert.match(shader.fragmentShader,/wetDistFade/);
+ assert.match(shader.fragmentShader,/wetFresnel/);
+ material.dispose();
+});
+
+test('waterShoreGeometry clamps submerged terrain to water level and skips zero-height slivers',()=>{
+ const entry={originX:0,originZ:0,terrain:{resolution:2,size:16,heights:[18,18,18,18]}};
+ const submerged=waterShoreGeometry({sourceKey:'relation/8727387',shoreLines:[[[2,2],[10,2]]],surface:{mode:'level',level:20}},entry,()=>18);
+ assert.equal(submerged.attributes.position.count,0);
+ submerged.dispose();
 });
