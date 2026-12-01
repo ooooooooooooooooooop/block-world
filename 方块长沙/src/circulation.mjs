@@ -197,6 +197,10 @@ export function renderCirculation(c,entry,{floor,metal,glass,light}){
   const position=(along,lateral=0)=>({x:s.from.x+s.tx*along+s.nx*lateral,z:s.from.z+s.tz*along+s.nz*lateral});
   if(s.construction==='grounded'&&(!Number.isFinite(s.baseY)||s.baseY>=s.fromY))throw new RangeError('Grounded stair needs a lower foundation');
   const tread=(a,b,y,index)=>{const thickness=s.construction==='grounded'?y-s.baseY:s.treadThicknessRatio==null?.16:Math.min(.16,s.riser*s.treadThicknessRatio),p=position((a+b)/2),o=new THREE.Mesh(new THREE.BoxGeometry(s.width,thickness,b-a),metal);o.position.set(p.x-entry.originX,y-thickness/2,p.z-entry.originZ);o.rotation.y=Math.atan2(s.tx,s.tz);o.name=`circulation-tread-${s.id}-${index}`;o.userData.circulationTread={connector:s.id,index,topY:y,construction:s.construction??'open',bottomY:y-thickness};o.castShadow=o.receiveShadow=true;walkSurface(o,{id:`${c.id}:${s.id}`,objectId:c.objectId,spaceId:c.id,levelRefs:[c.levelReferences[s.from.level],c.levelReferences[s.to.level]].filter(Boolean),levels:[s.from.level,s.to.level],kind:s.kind,priority:0,solid:true,placeName:c.name,placeId:c.buildingId,level:s.from.level+' → '+s.to.level,source:c.source});group.add(o);
+   if(s.steppedTread){
+    o.userData.walkSurface.steppedTread=true;
+    walkSolid(o,{id:o.name,walkableCap:true});
+   }
    const lip=new THREE.Mesh(new THREE.BoxGeometry(s.width-.12,.018,.055),light);const q=position(b-.03);lip.position.set(q.x-entry.originX,y+.01,q.z-entry.originZ);lip.rotation.y=o.rotation.y;group.add(lip);
   };
   const overlap=s.landingOverlapMetres??0;

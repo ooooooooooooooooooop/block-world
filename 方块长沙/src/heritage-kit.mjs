@@ -136,6 +136,11 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
   const ceilingLight=aiwan||wangjiang&&!wangjiangMain?'porch':null;
   const windowLight=dufu||aiwan?'window':null;
   site=resolveHeritageTerrainPort(site,heightAt);
+  if(dufu){
+   // Keep the reconstructed stair, approach paving and terrace guard opening
+   // aligned while leaving room for a full body beside the centre line.
+   site={...site,precinct:null,externalPorts:site.externalPorts.map(port=>({...port,width:port.width+.4}))};
+  }
   const group=new THREE.Group();group.name='heritage-'+site.id;group.position.set(site.frame.centre[0]-entry.originX,site.platform.topY,site.frame.centre[1]-entry.originZ);group.rotation.y=-Math.atan2(site.frame.u[1],site.frame.u[0]);
   const precinct=site.precinct??heritagePrecinct(site),components=[],columns=[],roofEvidence=[],enclosures=[],decks=[],toLocal=p=>precinctLocal(site.frame,p);
   const meta=(id,role)=>({id:site.id+':'+id,kind:'heritage-solid',component:role,source:site.source});
@@ -275,7 +280,7 @@ export function createHeritageKit({surfaces=null,createMaterial=createCityMateri
   const external=precinct.ports.slice(1).map(p=>{const world=(q,outdoor=false)=>({x:q[0],z:q[1],level:'public-floor',...(outdoor?{bind:'outdoor-ground'}:{})});return{...p,road:world(p.roadFrom,true),approachPoints:(p.approach??[]).map(q=>world(q,true)),outside:world(p.from,true),inside:world(p.to),end:world(p.inside)};});
   for(const p of external){const points=[p.roadFrom,...(p.approach??[]),p.from].map(toLocal),y=site.platform.mountY-site.platform.topY;for(let i=1;i<points.length;i++)beam(points[i-1],points[i],p.width,y-.025,y+.015,'floor',p.id+'-approach-paving'+i,{solid:false}).userData.estimatedApproach=true;}
   const stairs=rise>0&&!site.port.sharedApproach?[{id:site.id+':entrance-steps',kind:'steps',from,to,width:site.port.width,landingLength:.36,maxRiser:.16}]:[];
-  for(const p of external){if(site.platform.topY-heightAt(p.outside.x,p.outside.z)<=0)throw new RangeError('External precinct entry requires reviewed positive terrace rise');stairs.push({id:p.id+':steps',kind:'steps',from:p.outside,to:p.inside,width:p.width,landingLength:.36,maxRiser:.16});}
+  for(const p of external){if(site.platform.topY-heightAt(p.outside.x,p.outside.z)<=0)throw new RangeError('External precinct entry requires reviewed positive terrace rise');stairs.push({id:p.id+':steps',kind:'steps',from:p.outside,to:p.inside,width:p.width,landingLength:.36,maxRiser:.16,...(dufu?{landingOverlapMetres:.1,steppedTread:true}:{})});}
   const plan={id:site.id+':access',objectId:site.objectId,entryPathId:site.id+':entry-route',entryPathIds:[...(site.port.sharedApproach?[]:[site.id+':entry-route']),...external.map(p=>p.id)],name:site.name,buildingId:site.poiId,source:site.publicSource??site.source,basis:'photo-informed public terrace and open colonnade; unmeasured entrance dimensions',dimensionsEstimated:true,mapVersion:HERITAGE_ASSEMBLY_VERSION,finishOffset:0,floors:[],guards:[],stairs,route,paths:[...(site.port.sharedApproach?[]:[{id:site.id+':entry-route',width:site.port.width,points:[from,to,point(site.port.side==='west'?[-1.3,0]:[portU,path.offset])]}]),...galleryPaths,...external.map(p=>({id:p.id,width:p.width,points:[p.road,...p.approachPoints,p.outside,p.inside,p.end]}))]};
   const circulation=createCirculation(plan,{levels:site.levels,baseElevation:site.platform.topY,heightAt});
   entry.group.add(renderCirculation(circulation,entry,{floor:material(site,'stone'),metal:material(site,'stone'),glass:material(site,'stone'),light:material(site,'stone')}));

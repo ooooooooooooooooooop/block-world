@@ -87,3 +87,52 @@ test('traffic reads independent ground and bridge caps and clips holes from cont
   traffic.dispose();
   for (const surface of [geometry, ground, bridge]) surface.dispose();
 });
+
+test('traffic brakes for same-level pedestrians, retains stopped envelopes and resumes', t => {
+  const r = road({ oneway:'yes', lanes:'1' }, {
+    width:5, points:[{x:0,y:2,z:0},{x:0,y:2,z:160}],
+  });
+  const ground = top(r), bridge = ground.clone().translate(0,7,0);
+  const traffic = createTrafficSystem({worldRoot:new THREE.Group()});
+  t.after(()=>{traffic.dispose();ground.dispose();bridge.dispose();});
+  traffic.register('tile',[compileTrafficRoad(entry,r,ground),
+    compileTrafficRoad(entry,{...r,id:'bridge',bridge:true},bridge)]);
+  const frame = (actors,dt=.05) => {
+    traffic.update(dt,{yieldActors:actors});
+    traffic.sync({cameraWorld:{x:0,z:80},renderOriginZ:73});
+  };
+  const atLevel = y => traffic.queryVehicleObstacles(0,80,y,80);
+  const deckY=2+r.crossSection.bands[0].y;
+  frame([],0);
+  const lower = atLevel(deckY).find(v=>v.z>35&&v.z<100);
+  const upper = atLevel(deckY+7).find(v=>v.z>35&&v.z<100);
+  assert.ok(lower&&upper);
+  for (const [car,other] of [[lower,upper],[upper,lower]]) {
+    assert.ok(traffic.queryVehicleObstacles(car.x,car.z,car.roadY,0).some(v=>v.id===car.id));
+    assert.ok(traffic.queryVehicleObstacles(car.x,car.z,other.roadY,0).every(v=>v.id!==car.id));
+  }
+  const pedestrian = {x:lower.x,y:lower.roadY,z:lower.z+14};
+  const elevatedPedestrian = {x:upper.x,y:upper.roadY,z:upper.z+14};
+  for (const [car,actor,other] of [[lower,pedestrian,upper],[upper,elevatedPedestrian,lower]]) {
+    // A pedestrian on the opposite deck at the same XZ must have no effect.
+    const isolated = {...actor,y:other.roadY};
+    frame([isolated]);
+    assert.equal(atLevel(car.roadY).find(v=>v.id===car.id).speed,9);
+  }
+  let slowing=false, stopped;
+  for(let i=0;i<75;i++){
+    frame([pedestrian,elevatedPedestrian]);
+    const vehicle=atLevel(lower.roadY).find(v=>v.id===lower.id);
+    assert.ok(vehicle);
+    assert.ok(vehicle.z+vehicle.halfLength<pedestrian.z);
+    slowing ||= vehicle.speed>0&&vehicle.speed<9&&vehicle.yielding;
+    if(vehicle.speed===0)stopped=vehicle;
+  }
+  assert.ok(slowing&&stopped);
+  assert.equal(stopped.state,'stopped');
+  assert.ok(stopped.yielding&&stopped.halfWidth>0&&stopped.minY<stopped.maxY);
+  assert.equal(atLevel(upper.roadY).find(v=>v.id===upper.id).state,'stopped');
+  frame([]);
+  const resumed=atLevel(lower.roadY).find(v=>v.id===lower.id);
+  assert.ok(resumed.speed>0&&resumed.z>stopped.z);
+});

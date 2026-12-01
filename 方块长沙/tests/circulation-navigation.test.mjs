@@ -7,6 +7,74 @@ import {createBuildingLevels} from '../src/building-levels.mjs';
 import {buildWalkNetwork} from '../src/walk-connections.mjs';
 import {buildGraph,findRoute} from '../src/routes.mjs';
 import {IFS_CIRCULATION} from '../src/wuyi-circulation-plan.mjs';
+import {createWorld} from '../src/world.mjs';
+import {CITY_ITINERARIES} from '../src/itineraries.mjs';
+import {fixture} from './helpers/city-route-world.mjs';
+import {sweepActors} from '../src/actor-motion.mjs';
+
+test('Dufu north and south entrances support the full walking body in both directions',async t=>{
+ const {options,manifest}=fixture(t);
+ const {destination}=CITY_ITINERARIES.flatMap(route=>route.stops).find(stop=>stop.observationId==='dufu-pavilion:observation');
+ const world=await createWorld({...options,manifest:{...manifest,start:destination.world},budgetNpcCorridorWidths:false});
+ try{
+  for(let i=0;i<160&&world.getState().loading;i++){
+   await new Promise(resolve=>setImmediate(resolve));
+   world.pumpStreaming();
+  }
+  assert.equal(world.getState().loading,false);
+  const records=world.getWalkConnectionEvidence().records;
+  const crossings=new Map();
+  for(const entrance of ['north-gallery-entry','south-pavilion-entry']){
+   const id='dufu-pavilion:'+entrance;
+   const path=records.find(r=>r.id===id);
+   assert.ok(path,id);
+   const stairs=records.find(r=>r.id===id+':steps').points;
+   const [a,b]=stairs, len=Math.hypot(b.x-a.x,b.z-a.z);
+   const tx=(b.x-a.x)/len,tz=(b.z-a.z)/len;
+   const points=path.points.slice(-3);
+   for(const lateral of [-.7,0,.7]){
+    const [low,high]=[-.45,len+.45].map((s,i)=>{
+     const pose={x:a.x+s*tx-lateral*tz,z:a.z+s*tz+lateral*tx,y:stairs[i].y};
+     const support=world.getStandingSupport(pose);
+     assert.ok(support,JSON.stringify({id,pose}));
+     return {...pose,y:support.y};
+    });
+    for(const [from,to] of [[low,high],[high,low]]){
+     const result=world.traceWalk(from,to,{body:true});
+     assert.ok(result.allowed,JSON.stringify({id,lateral,from,to,result}));
+     if(lateral===0&&from===low){
+      assert.equal(sweepActors(from,result.last,[],'player'),null);
+      crossings.set(id,[from,result.last]);
+     }
+    }
+   }
+   for(const direction of [points,[...points].reverse()]){
+    let from={...direction[0],y:world.getWalkingSurfaceAt(direction[0])};
+    for(const to of direction.slice(1)){
+     const result=world.traceWalk(from,to,{body:true});
+     const blockedAt={x:from.x+(to.x-from.x)*result.at,z:from.z+(to.z-from.z)*result.at};
+     if(!result.allowed)assert.fail(JSON.stringify({id,from,to,result,contact:world.inspectStepContact(result.last,blockedAt)}));
+     from=result.last;
+    }
+   }
+  }
+  // A real citizen can occupy the same walkable corridor. The player step
+  // still passes its static probe, and the separate actor sweep stops it.
+  const occupied=new Set();
+  for(let frame=0;frame<240&&occupied.size<crossings.size;frame++){
+   world.update(1/60,{},false,frame);
+   for(const npc of world.getNpcStates()){
+    const crossing=crossings.get(npc.pathId);
+    if(!npc.initialized||!crossing||occupied.has(npc.pathId))continue;
+    const [from,to]=crossing;
+    if(!sweepActors(from,to,[npc],'player'))continue;
+    assert.ok(world.traceWalk(from,to,{body:true}).allowed,npc.pathId);
+    occupied.add(npc.pathId);
+   }
+  }
+  assert.deepEqual([...occupied].sort(),[...crossings.keys()].sort());
+ }finally{world.dispose();}
+});
 
 const levels=createBuildingLevels({id:'test-place',datum:'street',points:[{id:'street',kind:'floor',elevationMeters:0},{id:'gallery',kind:'floor',elevationMeters:4},{id:'cap',kind:'cap',elevationMeters:8}]});
 const point=(x,z,level='street')=>({x,z,level,sourcePointId:`${level}:${x}:${z}`});

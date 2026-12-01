@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import {createVehicleModelBatch, VEHICLE_MODELS} from './voxel-vehicles.mjs';
+import {createVehicleModelBatch, VEHICLE_MODELS, vehicleParts} from './voxel-vehicles.mjs';
+import {ACTOR_BODY} from './actor-motion.mjs';
 import { createPlanarIndex } from './planar-index.mjs';
 import { activityFalloff } from './regional-ambience.mjs';
 import {intersectionSignalAxis,intersectionSignalPhase} from './eye-level-streetscape.mjs';
@@ -11,6 +12,13 @@ const PAINTS = [0x9ba4aa, 0x263440, 0xe1dfd4, 0x456276, 0x803a32, 0x61645f];
 const DECORATION = { decorativeVisual: true, estimated: true };
 const POOL_OPACITY = { day: 0, sunset: .26, night: .46 };
 const POOL_LIFT = .027;
+const SAME_LEVEL_TOLERANCE = .8;
+const CRUISE_SPEED = 9, YIELD_LOOKAHEAD = 22, YIELD_CLEARANCE = .65;
+const VEHICLE_BOUNDS = Object.fromEntries(Object.keys(VEHICLE_MODELS).map(type=>[type,{
+  halfWidth:Math.max(...vehicleParts(type).map(p=>Math.abs(p.x)+p.sx/2)),
+  halfLength:Math.max(...vehicleParts(type).map(p=>Math.abs(p.z)+p.sz/2)),
+  height:Math.max(...vehicleParts(type).map(p=>p.y+p.sy/2)),
+}]));
 
 function createHeadlightPools(capacity) {
   const geometry = new THREE.PlaneGeometry().rotateX(-Math.PI / 2);
@@ -216,6 +224,30 @@ function lanePiecesBetween(lane, lo, hi) {
   return covering;
 }
 
+function pedestrianRoom(lane, s, halfLength, actors) {
+  if (!actors.length) return Infinity;
+  const { direction } = lane;
+  const rear = s - direction * (halfLength + 2);
+  const ahead = s + direction * YIELD_LOOKAHEAD;
+  const halfWidth = VEHICLE_BOUNDS[halfLength > 3 ? 'bus' : 'sedan'].halfWidth;
+  let room = Infinity;
+  for (const piece of lanePiecesBetween(lane, Math.min(rear,ahead), Math.max(rear,ahead))) {
+    const { start:a, end:b } = piece, dx=b.x-a.x, dz=b.z-a.z;
+    const lengthSquared=dx*dx+dz*dz;
+    if (!lengthSquared) continue;
+    for (const actor of actors) {
+      const t=THREE.MathUtils.clamp(((actor.x-a.x)*dx+(actor.z-a.z)*dz)/lengthSquared,0,1);
+      const progress=(lerp(a.s,b.s,t)-s)*direction;
+      if (progress < -halfLength-actor.radius || progress > YIELD_LOOKAHEAD) continue;
+      if (Math.abs(actor.y-lerp(a.y,b.y,t)) > SAME_LEVEL_TOLERANCE) continue;
+      const range=halfWidth+actor.radius+.25;
+      if ((actor.x-lerp(a.x,b.x,t))**2+(actor.z-lerp(a.z,b.z,t))**2 > range**2) continue;
+      room=Math.min(room,Math.max(0,progress-halfLength-actor.radius-YIELD_CLEARANCE));
+    }
+  }
+  return room;
+}
+
 function vehiclePose(lane, piece, s, overhang, halfAxle) {
   const { direction } = lane;
   const lo = s - overhang, hi = s + overhang;
@@ -302,6 +334,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
   const owners = new Map();
   const signalOwners = new Map(), tracked = new Map();
   const audible = [];
+  let yieldActors = null;
   const root = new THREE.Group();
   root.name = 'traffic';
   root.userData = { ...DECORATION };
@@ -399,7 +432,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
         if(nearest)lane.stops.push({id,axis:nearest.axis,line:nearest.s-lane.direction*setback});
       }
       const cars=tracked.get(lane.key);
-      if(cars&&!lane.stops.length)tracked.delete(lane.key);
+      if(cars&&!lane.stops.length&&!yieldActors)tracked.delete(lane.key);
       else if(cars)for(const car of cars.values())car.lane=lane;
       for (const piece of lane.pieces) indexed.push({ lane, piece });
     }
@@ -434,18 +467,19 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       pools.count = 0;
     }
   }
-  function syncSignalTraffic(candidates, x, z, range, signalSeconds) {
+  function syncTraffic(candidates, x, z, range, signalSeconds) {
     const dt=Math.min(.25,time-simulatedAt);
     simulatedAt=time;
     const newlyActive=new Set(), nearbyLanes=new Set();
     for(const candidate of candidates){
       const {lane,id,s}=candidate;
-      if(!lane.stops.length)continue;
+      if(!lane.stops.length&&!yieldActors)continue;
       nearbyLanes.add(lane.key);
       let cars=tracked.get(lane.key);
       if(!cars){tracked.set(lane.key,cars=new Map());newlyActive.add(lane.key);}
       if(cars.has(id))continue;
       const halfLength=hash(id+':type')>=.96&&lane.width>=3.2?5.1:2.18;
+      if(yieldActors&&pedestrianRoom(lane,s,halfLength,yieldActors)===0)continue;
       const wasActive=!newlyActive.has(lane.key);
       if(lane.stops.some(stop=>{
         const progress=(s-stop.line)*lane.direction;
@@ -455,7 +489,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       if([...cars.values()].some(car=>Math.abs(car.s-s)<car.halfLength+halfLength+2))continue;
       cars.set(id,{id,lane,s,speed:9,halfLength,enteredAt:time});
     }
-    const output=candidates.filter(candidate=>!candidate.lane.stops.length);
+    const output=yieldActors?[]:candidates.filter(candidate=>!candidate.lane.stops.length);
     for(const [key,cars] of tracked){
       const ordered=[...cars.values()].sort((a,b)=>(b.s-a.s)*a.lane.direction);
       let leader=null;
@@ -468,7 +502,10 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
           const gap=stop.line*direction-progress-halfLength;
           if(gap>=-EPS&&intersectionSignalPhase(signalSeconds,stop.axis)!=='green')room=Math.min(room,Math.max(0,gap));
         }
-        const target=Math.min(9,Math.sqrt(2*3*room));
+        const actorRoom=yieldActors?pedestrianRoom(lane,car.s,halfLength,yieldActors):Infinity;
+        const yielding=Number.isFinite(actorRoom)&&actorRoom<=room&&actorRoom<CRUISE_SPEED**2/6;
+        room=Math.min(room,actorRoom);
+        const target=Math.min(CRUISE_SPEED,Math.sqrt(2*3*room));
         const speed=THREE.MathUtils.clamp(target,car.speed-4*elapsed,car.speed+2*elapsed);
         const travel=Math.min(room,(car.speed+speed)*.5*elapsed);
         car.speed=travel>=room?0:speed;
@@ -478,7 +515,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
         const p=pointAt(piece,car.s),distance=(p.x-x)**2+(p.z-z)**2;
         if(distance>(range+35)**2){cars.delete(car.id);continue;}
         leader=car;
-        if(distance<=range**2)output.push({...car,piece,distance});
+        if(distance<=range**2)output.push({...car,piece,distance,yielding});
       }
       if(!cars.size&&!nearbyLanes.has(key))tracked.delete(key);
     }
@@ -509,12 +546,12 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
         candidates.push({ id, s, lane, piece, distance });
       }
     }
-    candidates=syncSignalTraffic(candidates,x,z,range,signalSeconds);
+    candidates=syncTraffic(candidates,x,z,range,signalSeconds);
     candidates.sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id));
     root.position.set(renderOriginX, 0, renderOriginZ);
     clear();
     let count = 0;
-    for (const { id, s, lane, piece, speed = 9 } of candidates) {
+    for (const { id, s, lane, piece, speed = CRUISE_SPEED, yielding = false } of candidates) {
       if (count >= limit) break;
       const pick = hash(id + ':type');
       const busPose = pick >= .96 && lane.width >= 3.2 && vehiclePose(lane, piece, s, 5.1, 2.8);
@@ -555,7 +592,13 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       coordinates[count * 3] = pose.x;
       coordinates[count * 3 + 1] = pose.y;
       coordinates[count * 3 + 2] = pose.z;
-      audible.push({id,x:pose.x,y:pose.y,z:pose.z,yaw:pose.yaw,speed});
+      const envelope=VEHICLE_BOUNDS[type], rise=Math.abs(Math.sin(pose.pitch));
+      audible.push({id,x:pose.x,y:pose.y,z:pose.z,yaw:pose.yaw,speed,yielding,
+        state:speed===0?'stopped':yielding?'yielding':'moving',
+        halfWidth:envelope.halfWidth,halfLength:envelope.halfLength+envelope.height*rise,
+        minY:pose.y+.018-envelope.halfLength*rise,maxY:pose.y+.018+envelope.height+envelope.halfLength*rise,
+        roadY:pose.roadY,grade:Math.tan(pose.pitch),
+      });
       const grade = Math.tan(pose.pitch);
       const offset = count * 7;
       contacts[offset] = pose.x;
@@ -598,6 +641,17 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
   }
   return {
     register, unregister, sync, setTime, setLightingSample, dispose,
+    // World coordinates, with y at the querying actor's feet.
+    queryVehicleObstacles(x,z,y,radius) {
+      if (![x,z,y,radius].every(Number.isFinite)||radius<0) return [];
+      return audible.filter(vehicle=>{
+        const dx=x-vehicle.x,dz=z-vehicle.z,sin=Math.sin(vehicle.yaw),cos=Math.cos(vehicle.yaw);
+        const forward=dx*sin+dz*cos,side=dx*cos-dz*sin;
+        const deckY=vehicle.roadY+vehicle.grade*THREE.MathUtils.clamp(forward,-vehicle.halfLength,vehicle.halfLength);
+        return Math.abs(y-deckY)<=SAME_LEVEL_TOLERANCE&&
+          Math.hypot(Math.max(0,Math.abs(forward)-vehicle.halfLength),Math.max(0,Math.abs(side)-vehicle.halfWidth))<=radius;
+      }).map(vehicle=>({...vehicle}));
+    },
     nearestMoving(x,y,z) {
       let nearest=null,minimum=14**2;
       for(const vehicle of audible){
@@ -607,7 +661,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       }
       return nearest;
     },
-    signalVehicles:()=>[...tracked.values()].flatMap(cars=>[...cars.values()].map(({id,s,speed,halfLength,lane})=>({
+    signalVehicles:()=>[...tracked.values()].flatMap(cars=>[...cars.values()].filter(car=>car.lane.stops.length).map(({id,s,speed,halfLength,lane})=>({
       id,s,speed,halfLength,direction:lane.direction,stops:lane.stops,
     }))),
     forEachContact(visit) {
@@ -626,7 +680,14 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       return Math.min(1, activity / 5);
     },
     setQuality(value) { if (value !== quality && Object.hasOwn(PRESETS, value)) { quality = value; clear(); } },
-    update(dt) { if (!disposed && enabled && Number.isFinite(dt) && dt > 0) time += dt; },
+    update(dt,options) {
+      if (disposed||!enabled) return;
+      if (options?.yieldActors||yieldActors) {
+        yieldActors=(options?.yieldActors??[]).filter(actor=>[actor.x,actor.y,actor.z].every(Number.isFinite))
+          .map(({x,y,z,radius})=>({x,y,z,radius:Number.isFinite(radius)&&radius>0?radius:ACTOR_BODY.radius}));
+      }
+      if (Number.isFinite(dt)&&dt>0) time+=dt;
+    },
     evidence: () => ({
       enabled, quality, mode, estimated: true, chunkCount: owners.size, vehicles: vehicleCount,
       drawCalls: batches.filter(m => m.count && m.visible).length, counts: { ...counts }, rejections: { ...rejections },
