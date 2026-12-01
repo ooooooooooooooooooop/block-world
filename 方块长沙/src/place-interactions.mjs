@@ -2,6 +2,32 @@ import {bearingTo,productionPlaces} from './city-experience.mjs';
 import {SURFACE_METRO_EXITS} from './wuyi-metro-exits.mjs';
 import {COURT_TRANSIT} from './wuyi-transit.mjs';
 
+const courtRooms=new Map(COURT_TRANSIT.rooms.map(room=>[room.id,room]));
+export const WUYI_TRANSIT_EXITS=Object.freeze({
+  '6C':'下沉庭院',
+  '6D':'商业 G2',
+});
+
+export function wuyiTransitRoomForPath(record) {
+  const room=courtRooms.get(record.spaceId);
+  const id=room?.portalId?`wuyi-${room.portalId}-reconstructed-foyer`:COURT_TRANSIT.id;
+  return room&&record.id===id?room:null;
+}
+
+function transitAnchors(from,points,standingAt) {
+  const anchors=[...points];
+  for(let i=1;i<points.length;i++){
+    const a=points[i-1],b=points[i],dx=b.x-a.x,dz=b.z-a.z;
+    const t=Math.max(0,Math.min(1,((from.x-a.x)*dx+(from.z-a.z)*dz)/(dx*dx+dz*dz||1)));
+    anchors.push({x:a.x+t*dx,y:a.y+t*(b.y-a.y),z:a.z+t*dz});
+  }
+  return anchors.filter(p=>Math.abs(p.y-from.y)<=.9&&Math.hypot(p.x-from.x,p.z-from.z)<=3)
+    .flatMap(p=>{
+      const support=standingAt(p);
+      return support&&Math.abs(support.y-p.y)<=.2?[{...p,y:support.y}]:[];
+    });
+}
+
 export function findPlaceInteraction(from, places, {canReach=()=>true,radius=3,maxLevelDifference=.9}={}) {
   const candidates=[];
   for (const place of places) for (const anchor of place.anchors) {
@@ -21,7 +47,7 @@ export function nearbyPlaceDestinations(from, pois, {limit=3,maxDistance=500}={}
   }).filter(p=>p.distanceMeters<=maxDistance).sort((a,b)=>a.distanceMeters-b.distanceMeters||a.poiId.localeCompare(b.poiId)).slice(0,limit);
 }
 
-export function* loadedInteractionPlaces(entries, from, {standingAt,bodyRadius}) {
+export function* loadedInteractionPlaces(entries, from, {standingAt,bodyRadius,transitSpaceId}) {
   for (const entry of entries) {
     for(const guide of entry.landmarkGuides??[]){
       const anchors=guide.anchors.flatMap(spot=>{
@@ -44,8 +70,14 @@ export function* loadedInteractionPlaces(entries, from, {standingAt,bodyRadius})
         const exit=SURFACE_METRO_EXITS.find(e=>record.spaceId===`metro:${e.stationName}:${e.id}`);
         if (exit) yield {id:record.spaceId,kind:'metro',exit,anchors:record.points};
       } else if (record.kind==='public-floor-path') {
-        const room=COURT_TRANSIT.rooms.find(r=>r.portalId&&r.id===record.spaceId&&record.id===`wuyi-${r.portalId}-reconstructed-foyer`);
-        if (room) yield {id:room.id,kind:'foyer',name:room.level,anchors:record.points.slice(0,room.portalId==='6D'?2:undefined)};
+        const room=wuyiTransitRoomForPath(record);
+        if(!room||transitSpaceId!==undefined&&transitSpaceId!==room.id)continue;
+        const anchors=transitAnchors(from,record.points,standingAt);
+        if(anchors.length)yield {
+          id:room.id,kind:'foyer',name:room.level,anchors,estimated:true,basis:COURT_TRANSIT.basis,
+          description:'五一广场地下 6C–6D 公共连接（估算重建，乘车区域与站台未建）。6C 通往下沉庭院，6D 通往商业 G2。',
+          exits:WUYI_TRANSIT_EXITS,
+        };
       }
     }
     const mapped=entry.environmentEvidence?.mapped??[];

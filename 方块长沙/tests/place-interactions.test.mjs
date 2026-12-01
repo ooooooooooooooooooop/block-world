@@ -156,6 +156,48 @@ test('assembled landmark entrances expose the E guide only within physical reach
     if(checkBudget)assert.deepEqual(renderBudget(),before,source);
   }
   checkSound(world.getState(),'wuyi-square','五一广场');
+  const plaza=world.getState(),underground=world.getWuyiUndergroundMap();
+  assert.equal(underground.level,null);
+  assert.equal(await world.planWuyiReturnToSurface(),null);
+  assert.deepEqual(underground.passages.map(p=>p.id).sort(),COURT_TRANSIT.rooms.map(r=>r.id).sort());
+  assert.deepEqual(underground.exits.map(e=>e.id).sort(),['6C','6D']);
+  underground.passages[0].polygon[0][0]=0;
+  assert.notEqual(world.getWuyiUndergroundMap().passages[0].polygon[0][0],0);
+  for(const {id,points} of underground.passages){
+    const point=points[Math.floor(points.length/2)];
+    assert.equal(await world.restore(point),true,id);
+    assert.equal(world.getWuyiUndergroundMap().level,'underground',id);
+    const guide=world.getPlaceInteractionCandidate()?.place;
+    assert.equal(guide?.id,id);
+    assert.equal(guide.estimated,true);
+    assert.match(guide.description,/估算重建，乘车区域与站台未建/);
+    assert.deepEqual(guide.exits,{'6C':'下沉庭院','6D':'商业 G2'});
+    assert.equal(world.getAmbience().profile,'wuyi-underground');
+    assert.equal(world.getAmbience().mix.road,0);
+    const route=await world.planWuyiReturnToSurface();
+    assert.ok(route?.reachable,id);
+    assert.ok(route.target.y>point.y+2,id);
+    const exit=underground.exits.find(e=>e.id==='6C').point;
+    assert.ok(route.points.some(p=>Math.hypot(p.x-exit.x,p.z-exit.z)<.01),id);
+    for(let i=1;i<route.points.length;i++)assert.ok(world.traceWalk(route.points[i-1],route.points[i],{body:true}).allowed,id);
+  }
+  const upper=underground.passages.find(p=>p.id==='wuyi-portal-6D').points[0];
+  assert.equal(await world.restore({...upper,y:upper.y+6.4}),true);
+  assert.ok(world.getState().y-upper.y>=2);
+  assert.notEqual(world.getPlaceInteractionCandidate()?.place.kind,'foyer');
+  assert.equal(world.getAmbience().profile,undefined);
+  const hallRoof=underground.passages.find(p=>p.id==='wuyi-station-ne').points[3];
+  assert.equal(await world.restore({...hallRoof,y:hallRoof.y+6.4}),true);
+  assert.ok(world.getState().y-hallRoof.y>=2);
+  assert.equal(world.getWuyiUndergroundMap().level,null);
+  assert.equal(await world.planWuyiReturnToSurface(),null);
+  assert.notEqual(world.getPlaceInteractionCandidate()?.place.kind,'foyer');
+  assert.equal(world.getAmbience().profile,undefined);
+  const lowerCourt=world.getWalkConnectionEvidence().records.find(r=>r.id==='wuyi-sunken-commercial').points.at(-1);
+  assert.equal(await world.restore(lowerCourt),true);
+  assert.equal(world.getWuyiUndergroundMap().level,'sunken');
+  assert.equal((await world.planWuyiReturnToSurface())?.stairId,'north-commercial-stair');
+  assert.equal(await world.restore(plaza),true);
   let academyAnchor;
   const cases=[
     ['cs-prd-8fd28c3acb','osm:way/1304229071','dufu-pavilion:north-gallery-entry',-1],
@@ -485,6 +527,10 @@ test('6C and 6D use loaded underground path elevations and reject the ground abo
     const places=[...loadedInteractionPlaces([{walkConnections:[record]}],from,options)];
     assert.equal(findPlaceInteraction(from,places).place.id,room.id);
     assert.equal(findPlaceInteraction({...from,y:0},places),null);
+    for(const offset of [-2,2]){
+      const otherLevel={...from,y:from.y+offset};
+      assert.equal(findPlaceInteraction(otherLevel,loadedInteractionPlaces([{walkConnections:[record]}],otherLevel,options)),null);
+    }
   }
 });
 

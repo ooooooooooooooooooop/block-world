@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {AMBIENCE_LAYERS,createAmbienceGraph,createCityAudio} from '../src/city-audio.mjs';
-import {LOCAL_PLACES} from '../src/place-soundscapes.mjs';
+import {LOCAL_PLACES,wuyiUndergroundSoundscape} from '../src/place-soundscapes.mjs';
 import {compileTrafficRoad,createTrafficSystem} from '../src/traffic-system.mjs';
 import {prepareRoadSection,roadBandGeometry} from '../src/road-sections.mjs';
 
@@ -45,6 +45,26 @@ function richContext(){
 const scene=(time='day',green=.8,enclosure='outdoor')=>({time,enclosure,weights:{green},mix:{road:.4,water:.4,foliage:.3,crowd:.5},legacyRoad:.6});
 function update(graph,value=scene()){graph.update(value.mix,value);}
 const ecology=graph=>graph.evidence().soundscape.ecology;
+
+test('five-one underground passage beds activate only on enclosed, height-matched support',()=>{
+ const graph=createAmbienceGraph(richContext());
+ graph.setRunning(true);
+ for(const spaceId of ['wuyi-portal-6C','wuyi-station-ne','wuyi-portal-6D']){
+  const support={spaceId,y:56,acoustics:{enclosure:'interior'}};
+  const underground=wuyiUndergroundSoundscape({y:56},support);
+  assert.equal(underground.weight,1);
+  update(graph,{...scene('day',0,'interior'),legacyRoad:0,...underground});
+  assert.deepEqual(graph.evidence().targets,{air:.22*AMBIENCE_LAYERS.air.gain,
+   room:.86*AMBIENCE_LAYERS.room.gain,road:0,foliage:0,water:0});
+  assert.equal(graph.evidence().soundscape.crowdTarget,0);
+  for(const y of [54,58,62.4])assert.equal(wuyiUndergroundSoundscape({y},support),null);
+  assert.equal(wuyiUndergroundSoundscape({y:56},{...support,acoustics:{enclosure:'outdoor'}}),null);
+  update(graph,{...scene(),place:{placeId:'wuyi-square',weight:1},mix:{...scene().mix,room:0}});
+  assert.equal(graph.evidence().targets.room,0);
+  assert.ok(graph.evidence().soundscape.crowdTarget>0);
+ }
+ graph.dispose();
+});
 
 test('representative beds blend into and out of the same gain nodes',()=>{
  const context=richContext(),graph=createAmbienceGraph(context);

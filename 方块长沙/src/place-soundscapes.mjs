@@ -1,3 +1,14 @@
+import {COURT_TRANSIT} from './wuyi-transit.mjs';
+
+const undergroundSpaces=new Set(COURT_TRANSIT.rooms.map(room=>room.id));
+const undergroundMix=Object.freeze({air:.22,room:.86,road:0,crowd:0,water:0,foliage:0,rain:0});
+
+export function wuyiUndergroundSoundscape(position,support) {
+  if(support?.acoustics?.enclosure!=='interior'||!undergroundSpaces.has(support.spaceId)||
+    !Number.isFinite(position.y-support.y)||Math.abs(position.y-support.y)>=2)return null;
+  return {profile:'wuyi-underground',weight:1,mix:undergroundMix};
+}
+
 // Radii and mix levels are artistic estimates around existing public anchors.
 // The keys identify assembled guides or passport stops, never coordinates.
 const courtyard = {air:.41,foliage:.26,attenuation:{road:.36,crowd:.40}};

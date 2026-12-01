@@ -6,9 +6,9 @@ import {SCENIC_DATA,scenicOwnsPoi,scenicForestAppearance,scenicDestination,prepa
 import {createBuildingKit,createBuildingGeometry,buildingSolidFootprint} from './building-facade.mjs';
 import {roofHeightAt} from './building-roofs.mjs';
 import {actorReachability,ACTOR_INTERACTION_RULES} from './actor-interaction.mjs';
-import {findPlaceInteraction,loadedInteractionPlaces} from './place-interactions.mjs';
+import {findPlaceInteraction,loadedInteractionPlaces,wuyiTransitRoomForPath,WUYI_TRANSIT_EXITS} from './place-interactions.mjs';
 import {representativePlaceAt} from './npc-dialogue.mjs';
-import {LOCAL_PLACES,LOCAL_PLACE_SOURCES} from './place-soundscapes.mjs';
+import {LOCAL_PLACES,LOCAL_PLACE_SOURCES,wuyiUndergroundSoundscape} from './place-soundscapes.mjs';
 import {ITINERARIES} from './itineraries.mjs';
 
 import {ACTOR_BODY,sweepActors,pedestrianLane,actorPathBlocked,planActorDetour,sampleActorVelocity,canPassOccupiedKnot,planActorRetreat,shouldDeferNpcStep} from './actor-motion.mjs';
@@ -71,6 +71,7 @@ import { resolveWuyiHeight } from './wuyi-heights.mjs';
 import {validateBuildingHeightEvidence} from './building-dimensions.mjs';
 import {validateBuildingExteriors,createBuildingExteriorResolver} from './building-exteriors.mjs';
 import { createWuyiKit, inWuyi, wuyiStart, wuyiGround } from './wuyi.mjs';
+import {GROUND_FLIGHTS} from './wuyi-underground.mjs';
 import { instanceFacadeRelief } from './facade-relief-instances.mjs';
 import {walkSurface,walkSolid,createWalkSurfaceIndex,createWalkFootprintQuery,walkSurfaceAt,walkFootprintFits,walkStepContact} from './walk-spaces.mjs';
 import {validateScenicFurniture} from './scenic-furniture.mjs';
@@ -1094,13 +1095,17 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     const ground=streetPresence?strideGround({...player,y:player.groundY}):{
       support:authoredSurface(player.x,player.z,player.groundY),shelter:playerUnderBridge?'bridge':'outdoor',enclosure:0,
     };
+    const underground=wuyiUndergroundSoundscape(player,ground.support);
+    const support=Math.abs(player.y-ground.support?.y)<2?ground.support:null;
     return {...regionalAmbience(player,entries.values(),{
-      support:ground.support,time:timeMode,weather,underBridge:ground.shelter==='bridge',
+      support,time:timeMode,weather,underBridge:ground.shelter==='bridge',
       trafficActivity:traffic.activityAt(player.x,player.y,player.z),npcDensity:nearbyNpcDensity(player,npcs),
-    }),place:representativePlace({x:player.x,y:player.groundY,z:player.z}),bikeSpeed:riding()?mobility.speed:0,
+    }),...(underground?{...underground,legacyRoad:0}:{}),
+      place:underground?{placeId:null,weight:0}:representativePlace({x:player.x,y:player.groundY,z:player.z}),
+      bikeSpeed:riding()?mobility.speed:0,
       acousticEnclosure:ground.enclosure,
       footsteps:footsteps.filter(step=>stepClock-step.at<.3),
-      passingTraffic:streetPresence?passingTrafficSound(traffic.nearestMoving(player.x,player.y,player.z),player):null};
+      passingTraffic:streetPresence&&!underground?passingTrafficSound(traffic.nearestMoving(player.x,player.y,player.z),player):null};
   }
   function walkingSurface(entry,x,z,referenceHeight=null,support=authoredSurface(x,z,referenceHeight)){
     if(support){
@@ -3270,8 +3275,95 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   function getPlaceInteractionCandidate() {
     if(riding())return null;
     const from={x:player.x,y:player.y,z:player.z};
-    const places=loadedInteractionPlaces(entries.values(),from,{standingAt:standingSupportAt,bodyRadius:ACTOR_BODY.radius});
+    const support=authoredSurface(from.x,from.z,from.y);
+    const transitSpaceId=wuyiUndergroundSoundscape(from,support)?support.spaceId:null;
+    const places=loadedInteractionPlaces(entries.values(),from,{standingAt:standingSupportAt,bodyRadius:ACTOR_BODY.radius,transitSpaceId});
     return findPlaceInteraction(from,places,{canReach:(a,b)=>bodyWalk(a,b,{countProbes:false}).allowed});
+  }
+
+  function wuyiBelowGroundSupport(from){
+    if(!inWuyi(from.x,from.z))return null;
+    const support=authoredSurface(from.x,from.z,from.y);
+    if(!support||Math.abs(from.y-support.y)>.9)return null;
+    if(wuyiUndergroundSoundscape(from,support))return {level:'underground',support};
+    if(support.id==='wuyi-court-lower'||support.id==='wuyi-court-gallery')return {level:'sunken',support};
+    if(GROUND_FLIGHTS.some(f=>f.id===support.id))return {level:'stairs',support};
+    return null;
+  }
+
+  function getWuyiUndergroundMap(){
+    const current=wuyiBelowGroundSupport(player);
+    const passages=[],exits=[];
+    for(const entry of entries.values()){
+      if(!entry.undergroundEvidence||!entry.walkSurfaceIndex)continue;
+      for(const path of entry.pedestrianPaths??[]){
+        const room=wuyiTransitRoomForPath(path);
+        const passage=room&&entry.undergroundEvidence.passages.find(p=>p.id===room.id);
+        if(!passage||!path.points.length||!path.points.every(p=>entry.walkSurfaceIndex.candidates(p.x,p.z)
+          .some(surface=>Math.abs(surface.y-p.y)<=.2)))continue;
+        const points=path.points.map(({x,y,z})=>({x,y,z}));
+        passages.push({id:room.id,sourceFloor:room.sourceFloor,points,polygon:passage.polygon.map(p=>[...p])});
+        if(room.portalId){
+          const index=room.portalId==='6C'?0:points.length-1;
+          exits.push({id:room.portalId,destination:WUYI_TRANSIT_EXITS[room.portalId],point:{...points[index]}});
+        }
+      }
+    }
+    return {level:current?.level??null,spaceId:current?.support.spaceId??null,estimated:true,passages,exits};
+  }
+
+  let wuyiReturnNetwork;
+  async function planWuyiReturnToSurface(){
+    const from={x:player.x,y:player.y,z:player.z};
+    const current=wuyiBelowGroundSupport(from);
+    if(!current||riding())return null;
+    const revision=spatialRevision,isCurrent=()=>!disposed&&revision===spatialRevision;
+    const trace=(a,b)=>bodyWalk(a,b,{countProbes:false});
+    if(wuyiReturnNetwork?.revision!==revision){
+      const records=[...entries.values()].flatMap(entry=>entry.walkConnections??[]).filter(r=>
+        wuyiTransitRoomForPath(r)||['wuyi-sunken-commercial','wuyi-intermediate-gallery'].includes(r.id)||
+        GROUND_FLIGHTS.some(f=>f.id===r.id));
+      const byId=new Map(records.map(r=>[r.id,r]));
+      // Explicit court joints keep the route on the 6C exit and the public stairs.
+      const connections=records.map(record=>({...record,contactPolicy:'coincident-only',
+        points:record.points.map(p=>({...p,roadAccess:false})),
+        joins:(record.joins??[]).filter(j=>byId.has(j.targetRecord)&&j.id!=='6D:lower-court')
+          .map(j=>({...j,targetSpaceId:byId.get(j.targetRecord).spaceId})),
+      }));
+      const promise=buildWalkNetwork({nodes:new Map(),edges:[],snapRadius:24},connections,{
+        trace,standingAt:standingSupportAt,isCurrent,
+      }).then(({graph})=>({graph,records,cache:new Map()}));
+      wuyiReturnNetwork={revision,promise};
+    }
+    const task=wuyiReturnNetwork;
+    try{
+      const {graph,records,cache}=await task.promise;
+      const {support,level}=current;
+      const departureId=level==='underground'?records.find(r=>r.spaceId===support.spaceId)?.id:
+        support.id==='wuyi-court-gallery'?'wuyi-intermediate-gallery':
+        support.id==='wuyi-court-lower'?'wuyi-sunken-commercial':support.id;
+      const routes=[];
+      for(const {id} of GROUND_FLIGHTS){
+        const top=records.find(r=>r.id===id)?.points[0],support=top&&standingSupportAt(top);
+        if(!support)continue;
+        const target={x:top.x,y:support.y,z:top.z};
+        const result=await findWalkRoute(graph,from,target,{
+          trace,cache,isCurrent,allStarts:true,maxStartDistance:24,maxStartVertical:.9,targetRadius:.01,maxTargetVertical:.01,
+          startAccept:c=>c.edge.record===departureId&&trace(from,c.point).allowed,
+          targetAccept:c=>c.edge.record===id&&trace(c.point,target).allowed,
+        });
+        if(!result.reachable)continue;
+        const points=[from,...result.points,target].filter((p,i,list)=>!i||
+          Math.hypot(p.x-list[i-1].x,p.y-list[i-1].y,p.z-list[i-1].z)>1e-6);
+        const distance=points.slice(1).reduce((sum,p,i)=>sum+Math.hypot(p.x-points[i].x,p.y-points[i].y,p.z-points[i].z),0);
+        routes.push({reachable:true,stairId:id,target,points,distance});
+      }
+      return isCurrent()?routes.sort((a,b)=>a.distance-b.distance)[0]??null:null;
+    }catch(error){
+      if(wuyiReturnNetwork===task)wuyiReturnNetwork=null;
+      if(!isCurrent())return null;
+      throw error;
+    }
   }
 
   function interact() {
@@ -3468,6 +3560,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     getIntersectionSignalTime:streetscapeKit.getSignalTime,
     getEyeLevelStreetscape:()=>[...entries.values()].map(e=>({chunkKey:e.key,...e.streetscape?.eyeLevel})),
     getMapPose:()=>({x:player.x,z:player.z,yaw:player.yaw}),
+    getWuyiUndergroundMap, planWuyiReturnToSurface,
     getLocalMapRevision:()=>spatialRevision,
     getNpcMapPositions:()=>npcs.filter(n=>n.root.visible).map(n=>({x:n.root.position.x,z:n.root.position.z})),
     requestBikeToggle,ringBikeBell,requestBikeDismount,inspectBikeSite:()=>bikeSite(player,riding()?mobility.heading:player.yaw),
