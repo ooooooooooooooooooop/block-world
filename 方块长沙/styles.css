@@ -416,3 +416,23 @@ body.photo-mode #guide-player{display:none}
     scroll-behavior:auto !important;
   }
 }
+
+/* Explore HUD chrome. Touch target sizes and safe-area placement stay in their layout rules. */
+:is(#topbar,#objectives,#toolbar,#minimap-button,#route-card,#walk-hint,#npc-hint,#compass) {
+  background:rgba(23,34,45,.76);
+  border:1px solid rgba(216,229,227,.36);
+  border-radius:10px;
+  box-shadow:0 3px 12px #090f1a40;
+  backdrop-filter:blur(8px);
+}
+#walk-hint,#npc-hint,#compass { border-radius:999px; }
+#walk-hint { width:max-content; max-width:90vw; padding:4px 11px; }
+#toolbar button { background:#d4e3ee15; border:1px solid #d1dce540; border-radius:6px; box-shadow:none; }
+#toolbar button:hover { background:#526273; border-color:#efce8b; }
+@media (min-width:701px) {
+  body:not([data-touch]) #topbar { width:260px; min-height:64px; padding:7px 10px; }
+  body:not([data-touch]) #objectives { width:260px; top:88px; }
+  body:not([data-touch]) .goal-list li { padding-block:5px; }
+  body:not([data-touch]) #mini-map { width:156px; height:156px; }
+  body:not([data-touch]) #toolbar button { width:61px; height:54px; }
+}

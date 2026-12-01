@@ -216,10 +216,12 @@ export function useShoreWaterline(material){
 export function createRoadWetness(){
   const uniforms={
     uRainWetness:{value:0},
+    uRainRippleTime:{value:0},
     uRenderOrigin:{value:new THREE.Vector2()},
   };
   return {
     setWeather(mode){uniforms.uRainWetness.value=Number(mode==='rain');},
+    setTime(seconds){if(Number.isFinite(seconds))uniforms.uRainRippleTime.value=seconds%256;},
     setOrigin(x,z){uniforms.uRenderOrigin.value.set(x,z);},
     apply(material,relief=null){
       const paving=relief?.texture==='paving';
@@ -248,7 +250,7 @@ export function createRoadWetness(){
             vWetRoadXZ = (modelMatrix * wetRoadPosition).xz + uRenderOrigin;`);
         shader.fragmentShader=shader.fragmentShader
           .replace('#include <common>',`#include <common>
-            uniform float uRainWetness;
+            uniform float uRainWetness, uRainRippleTime;
             varying vec2 vWetRoadXZ;
             ${relief?`uniform vec3 uCitySunDirection;
             uniform float uCityNight;
@@ -286,6 +288,11 @@ export function createRoadWetness(){
                 reflectedLight.directSpecular += irradiance * min(distribution * visibility * fresnel, 0.35);
               }`))
           .replace('#include <lights_lambert_fragment>',`
+            // Evaluate screen-space derivatives before the weather branch.
+            vec2 rainCell = vWetRoadXZ * 2.4;
+            vec2 rainFootprint = fwidth(rainCell);
+            float rainPixel = max(rainFootprint.x, rainFootprint.y);
+            float rippleSheen = 0.0;
             ${relief?`// Shade the mineral surface before applying the weather layer.
             vec2 roadCell = vWetRoadXZ * ${paving?'vec2(2.0, 2.6)':'vec2(15.0, 17.0)'};
             vec2 roadFootprint = abs(dFdx(roadCell)) + abs(dFdy(roadCell));
@@ -309,12 +316,26 @@ export function createRoadWetness(){
               float puddle = smoothstep(0.51, 0.71, field) * smoothstep(0.6, 0.94, levelness);
               diffuseColor.rgb *= 1.0 - uRainWetness * mix(0.16, 0.26, puddle);
               roughnessFactor = mix(1.0, mix(0.45, 0.21, puddle), uRainWetness);
+              vec2 cell = floor(rainCell);
+              float drop = wetRoadHash(cell);
+              vec2 centre = 0.5 + 0.27 * (vec2(drop, wetRoadHash(cell + 19.0)) - 0.5);
+              vec2 rippleDelta = fract(rainCell) - centre;
+              float rippleDistance = length(rippleDelta);
+              float age = fract(uRainRippleTime * (0.75 + 0.25 * floor(4.0 * drop)) + drop);
+              float ringOffset = rippleDistance - 0.34 * age;
+              float ring = 1.0 - smoothstep(0.028, 0.075 + min(rainPixel, 0.035), abs(ringOffset));
+              float rippleMask = puddle * (1.0 - smoothstep(0.025, 0.13, rainPixel))
+                * smoothstep(0.0, 0.11, age) * (1.0 - smoothstep(0.55, 1.0, age));
+              vec2 rippleDir = rippleDelta / max(rippleDistance, 0.001);
+              vec3 rippleTilt = vec3(rippleDir.x, 0.0, rippleDir.y);
+              float rippleFacing = dot(rippleTilt, (vViewPosition * inversesqrt(max(dot(vViewPosition, vViewPosition), 0.0001))) * mat3(viewMatrix));
+              rippleSheen = rippleMask * ring * (0.037 + 0.023 * rippleFacing);
             }
             #include <lights_lambert_fragment>
             material.wetRoughness = roughnessFactor;`)
           .replace('#include <envmap_fragment>',`#include <envmap_fragment>
             if (uRainWetness > 0.0) {
-              vec3 sheen = reflectedLight.directSpecular;
+              vec3 sheen = reflectedLight.directSpecular + vec3(rippleSheen);
               #if NUM_HEMI_LIGHTS > 0
                 // Approximate reflected sky with the authored hemisphere tint.
                 float grazing = pow(1.0 - saturate(dot(normal, geometryViewDir)), 4.0);

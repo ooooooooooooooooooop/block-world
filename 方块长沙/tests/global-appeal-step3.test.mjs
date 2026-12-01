@@ -116,6 +116,10 @@ function renderBudget(scene,camera){
   let draws=0,lights=0;
   scene.traverse(o=>{if(o.isPointLight)lights++;});
   scene.traverseVisible(o=>{
+    if(o.name==='ambient-life-particles'){
+      assert.ok(o.isInstancedMesh && !Array.isArray(o.material));
+      return;
+    }
     if(!(o.isMesh||o.isLine||o.isPoints||o.isSprite)||!camera.layers.test(o.layers)||
        o.frustumCulled&&!o.intersectsFrustum(frustum)||o.isInstancedMesh&&!o.count)return;
     const {drawRange,index,attributes}=o.geometry,length=index?.count??attributes.position.count;

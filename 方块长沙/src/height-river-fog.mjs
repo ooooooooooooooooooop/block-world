@@ -38,6 +38,11 @@ const fragment = `
   cityFogWeight = mix(cityFogWeight, 1.0, cityFogHorizon);
   float cityFogTintWeight = uCityFogStrength * cityFogLayer * (1.0 - cityFogHorizon);
   vec3 cityFogColour = clamp(fogColor * mix(vec3(1.0), uCityFogTint, cityFogTintWeight), 0.0, 1.0);
+  vec3 cityFogDirection = vCityFogEye * inversesqrt(max(dot(vCityFogEye, vCityFogEye), 0.0001));
+  float cityFogForward = clamp(dot(cityFogDirection, mat3(viewMatrix) * uCityFogSun), 0.0, 1.0);
+  float cityFogSolar = pow(cityFogForward, 10.0) * uCityFogSolar
+    * cityFogMid * (1.0 - cityFogHorizon);
+  cityFogColour = mix(cityFogColour, vec3(1.0, 0.76, 0.49), cityFogSolar);
   gl_FragColor.rgb = mix(gl_FragColor.rgb, cityFogColour, cityFogWeight);
 #else
   #include <fog_fragment>
@@ -49,6 +54,8 @@ export function createHeightRiverFog(waterBodies) {
   const uniforms = {
     uCityFogLevel: { value: 0 },
     uCityFogStrength: { value: 0 },
+    uCityFogSun: { value: new THREE.Vector3() },
+    uCityFogSolar: { value: 0 },
     uCityFogTint: { value: new THREE.Vector3(1, 1, 1) },
   };
   const bindings = new Map();
@@ -74,7 +81,8 @@ export function createHeightRiverFog(waterBodies) {
         .replace('#include <fog_pars_fragment>', `#include <fog_pars_fragment>
           ${varyings}
           uniform float uCityFogLevel, uCityFogStrength;
-          uniform vec3 uCityFogTint;`)
+          uniform vec3 uCityFogTint, uCityFogSun;
+          uniform float uCityFogSolar;`)
         .replace('#include <fog_fragment>', fragment);
     }
     function cacheKey() {
@@ -126,7 +134,7 @@ export function createHeightRiverFog(waterBodies) {
     observeWater(water) {
       river ??= water.find(body => body.sourceKey === sourceKey);
     },
-    sync({ x, z, time, weather, blend, interior }) {
+    sync({ x, z, time, weather, blend, interior, sunDirection, night = 0 }) {
       const valid = river && Number.isFinite(x) && Number.isFinite(z);
       if (valid && (x !== lastX || z !== lastZ)) {
         uniforms.uCityFogLevel.value = waterHeightAt(river, x, z);
@@ -138,6 +146,12 @@ export function createHeightRiverFog(waterBodies) {
       const t = Number.isFinite(blend?.weight) ? clamp(blend.weight, 0, 1) : 0;
       const strength = WEATHER_STRENGTH[weather] ?? WEATHER_STRENGTH.clear;
       uniforms.uCityFogStrength.value = valid && !interior ? clamp(strength * lerp(a.strength, b.strength, t), 0, 1) : 0;
+      const solar = sunDirection && [sunDirection.x, sunDirection.y, sunDirection.z].every(Number.isFinite);
+      uniforms.uCityFogSolar.value = solar && !interior
+        ? .62 * smoothstep(sunDirection.y, -.12, .05) * (1 - smoothstep(sunDirection.y, .25, .52))
+          * (1 - clamp(night, 0, 1)) * (weather === 'rain' ? .22 : 1)
+        : 0;
+      if (solar) uniforms.uCityFogSun.value.copy(sunDirection).normalize();
       uniforms.uCityFogTint.value.fromArray(a.tint).lerp({ x: b.tint[0], y: b.tint[1], z: b.tint[2] }, t);
     },
     dispose() {

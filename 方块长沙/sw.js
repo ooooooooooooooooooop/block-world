@@ -1,6 +1,6 @@
 // Bump on releases that change offline resources. Waiting workers let open
 // pages finish with their current cache before activating the new version.
-const VERSION = '11';
+const VERSION = '12';
 const SHELL = 'bw-shell-' + VERSION;
 const RUNTIME = 'bw-runtime-' + VERSION;
 const RUNTIME_LIMIT = 1024;
@@ -9,7 +9,7 @@ const shellPaths = [
   './', './styles.css', './manifest.webmanifest', './src/app.mjs', './src/pwa.mjs',
   './src/i18n.mjs', './src/i18n-en.mjs',
   './src/postcard-zip.mjs', './src/contact-shadows.mjs', './src/height-river-fog.mjs',
-  './src/canopy-foliage.mjs', './src/eye-level-streetscape.mjs',
+  './src/canopy-foliage.mjs', './src/ambient-life.mjs', './src/eye-level-streetscape.mjs',
   './src/voxel-vehicles.mjs',
   './src/streetscape-clearance.mjs',
   './vendor/three/three.module.js', './vendor/three/three.core.js',

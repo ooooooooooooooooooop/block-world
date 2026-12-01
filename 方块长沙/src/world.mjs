@@ -38,6 +38,7 @@ import {batchScenicStaticMeshes,SCENIC_QUERY_LAYER} from './scenic-static-batche
 import {createCityLighting} from './city-lighting.mjs';
 import {createCityClouds} from './city-clouds.mjs';
 import {createCityWeather,isWeatherMode,rainShelter} from './city-weather.mjs';
+import {createAmbientLife} from './ambient-life.mjs';
 import {createHeightRiverFog} from './height-river-fog.mjs';
 import {createCanopyFoliage} from './canopy-foliage.mjs';
 import {createCityWater} from './city-water.mjs';
@@ -878,6 +879,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const footsteps=[];
   const worldRoot = new THREE.Group();
   scene.add(worldRoot);
+  const ambientLife = createAmbientLife(scene, sampleAmbientSite, motionPreference);
   
   const sun = new THREE.DirectionalLight(0xfff0d0, 2.0);
   sun.position.set(-180, 280, 120); sun.castShadow = QUALITY_PRESETS[qualityMode].shadows;
@@ -3022,11 +3024,34 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       surfaceAt:contactSurfaceAt,time:timeMode,weather,sunIntensity:sun.intensity,lightBlend:clockSample?.pmrem,
       directionalMatrix:renderer.shadowMap.enabled?sun.shadow.matrix:null});
   }
+  function sampleAmbientSite(x, z, sky) {
+    const entry = findEntry(x, z);
+    const y = sampleTerrain(entry, x, z);
+    if (!Number.isFinite(y)) return { y };
+    const region = citizenScenery({ x, y, z }, [entry]).region;
+    if (sky) {
+      if (region !== 'street' || waterAt(entry, x, z, y, [entry])) return { y, open: true };
+      // Mapped tree clusters also cover open green spaces without a park polygon.
+      let nearbyTrees = 0;
+      for (const tree of entry.trees ?? []) {
+        if ((tree.x - x) ** 2 + (tree.z - z) ** 2 < 28 ** 2 && ++nearbyTrees >= 3) break;
+      }
+      return { y, open: nearbyTrees >= 3 && !buildingsAt(x, z, y + 21) };
+    }
+    return { y, green: region === 'park' || entry.trees?.some(tree =>
+      (tree.x - x) ** 2 + (tree.z - z) ** 2 < 14 ** 2) };
+  }
   function prepareFrame(forceShadow = false) {
     syncChunkVisibility();
     syncWeatherShelter();
     const cameraWorld = { x:camera.position.x + renderOriginX, z:camera.position.z + renderOriginZ };
-    heightRiverFog.sync({...cameraWorld,time:timeMode,weather,blend:clockSample?.pmrem,interior:cameraShelter==='interior'});
+    heightRiverFog.sync({...cameraWorld,time:timeMode,weather,blend:clockSample?.pmrem,interior:cameraShelter==='interior',
+      sunDirection:lighting.facadeSkyUniforms.uCitySunDirection.value,
+      night:lighting.facadeSkyUniforms.uCityNight.value});
+    ambientLife.sync({...cameraWorld,originX:renderOriginX,originZ:renderOriginZ,seconds:stepClock,
+      revision:spatialRevision,time:timeMode,weather,quality:qualityMode,interior:cameraShelter==='interior',
+      reducedMotion:visualDetails.reducedMotion});
+    cityWeather.roadWetness.setTime(stepClock);
     canopyFoliage?.sync({originX:renderOriginX,originZ:renderOriginZ,time:timeMode,weather,
       blend:clockSample?.pmrem,reducedMotion:visualDetails.reducedMotion});
     traffic.sync({cameraWorld:player, renderOriginX, renderOriginZ, weather,signalSeconds:streetscapeKit.getSignalTime()});
@@ -3384,6 +3409,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     inflight.dispose();
     for (const entry of entries.values()) releaseChunk(entry);
     contactShadows.dispose();
+    ambientLife.dispose();
     for (const npc of npcs) { worldRoot.remove(npc.root); disposeTree(npc.root); }
     npcs.length = 0;citizens.clear();npcWidthTasks.clear();corridors.clear();
     if (routeLine) { worldRoot.remove(routeLine); disposeTree(routeLine); routeLine = null; }

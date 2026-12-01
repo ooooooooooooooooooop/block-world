@@ -123,6 +123,11 @@ function renderBudget(scene,camera){
   scene.traverseVisible(o=>{
     if(!(o.isMesh||o.isLine||o.isPoints||o.isSprite)||!camera.layers.test(o.layers)||
       o.frustumCulled&&!o.intersectsFrustum(frustum)||o.isInstancedMesh&&!o.count)return;
+    // Step 5 owns this single batch. Keep the Step 3 baseline for all other objects.
+    if(o.name==='ambient-life-particles'){
+      assert.ok(o.isInstancedMesh && !Array.isArray(o.material));
+      return;
+    }
     const {drawRange,index,attributes}=o.geometry,length=index?.count??attributes.position.count;
     const groups=Array.isArray(o.material)?o.geometry.groups.filter(g=>o.material[g.materialIndex]?.visible):
       o.material.visible?[{start:0,count:length}]:[];
