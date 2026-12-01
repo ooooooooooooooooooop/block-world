@@ -12,7 +12,7 @@ import {createJourney} from './journey.mjs';
 import {planCurrentRoute,resumeDestination} from './route-resume.mjs';
 import {createPassportLedger,UNKNOWN_DISTRICT,DISTRICTS} from './itineraries.mjs';
 import {createBreadcrumbTrail,drawMapNavigation,mapProjection,visibleMapSegments} from './map-navigation.mjs';
-import {completionReceiptText,createGameHud,renderPassport} from './game-hud.mjs';
+import {MAP_MAX_SCALE,MAP_MIN_SCALE,completionReceiptText,computeUndergroundMapView,createGameHud,createUndergroundMapFocusState,drawUndergroundMapBadge,drawUndergroundMapLayer,formatMapScaleText,isUndergroundMapActive,measureUndergroundMapBadge,renderPassport} from './game-hud.mjs';
 import {createPlaySession} from './play-session.mjs';
 import {isWeatherMode} from './city-weather.mjs';
 import {bindGameInput,focusModal,restoreModalFocus} from './game-input.mjs';
@@ -51,6 +51,7 @@ const arrivalBanner=createArrivalBannerTracker();
 let currentCompletion=null;
 
 const mapView={cx:0,cz:0,scale:1,drag:false,lastX:0,lastY:0};
+const undergroundMapFocus=createUndergroundMapFocusState();
 const visible=id=>!$(id).hidden;
 const panelIds=['map-panel','album-panel','settings-panel','photo-preview','npc-dialog','journey-panel','guide-panel','tasks-panel','help-panel','album-viewer','lan-panel','place-panel'];
 const hudIds=['topbar','objectives','compass','minimap-button','toolbar'];
@@ -603,9 +604,19 @@ async function openMap(district=null,trigger){
    selectedPoi=null;$('poi-detail').hidden=true;
  }
  showPanel('map-panel',trigger);
+ const openRevision=panelRevision;
  if(selectedPoi)selectPoi(selectedPoi);else renderPoiList();
- if(typeof district==='string'&&mapData)resetMap();
- try{await ensureMap();drawMap();}catch(e){toast(e.message);}
+ const undergroundNow=typeof world?.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
+ syncUndergroundMapFocus(undergroundNow);
+ if(typeof district==='string'&&mapData&&!isUndergroundMapActive(undergroundNow))resetMap();
+ try{
+  await ensureMap();
+  if(panelRevision!==openRevision||!visible('map-panel'))return;
+  const underground=typeof world?.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
+  syncUndergroundMapFocus(underground);
+  if(undergroundMapFocus.shouldAutoFocus(underground))focusUndergroundMap(underground);
+  drawMap();
+ }catch(e){toast(e.message);}
 }
 function filteredPois(){
  const places=world?.getMapPlaces()??pois;
@@ -1084,14 +1095,43 @@ async function planRoute(p,{track=true,closePanel=true}={}){
     }
   }
 }
+function startWuyiReturnToSurfaceRoute(surfaceRoute){
+  if(!surfaceRoute?.reachable||!surfaceRoute.points?.length)return false;
+  const hadItinerary=hasItineraryRoute();
+  routePlanRequest++;
+  planningPoi=null;
+  pendingRoute=null;
+  auto=false;
+  world.setAutoWalk(false);
+  if(hadItinerary){journey.exploration.pause();updatePassport();}
+  const requestPoi={id:`surface-return:${surfaceRoute.stairId??'wuyi'}`,name:'五一广场地面出口',world:surfaceRoute.target};
+  route={
+    ...surfaceRoute,
+    poiId:null,
+    name:requestPoi.name,
+    requestPoi,
+    targetKind:'surface-return',
+    destination:{world:surfaceRoute.target,role:'surface-return'},
+  };
+  world.setRoute(route);
+  syncRouteLocale();
+  $('route-card').hidden=false;
+  $('auto-walk').disabled=false;
+  closePanels();
+  hud.update(world.getState());
+  saveProgress();
+  toast(t('已规划返回地面路线，请沿通道与楼梯步行返回地面。'));
+  return true;
+}
 function syncRouteLocale(){
   const target=planningPoi??pendingRoute?.poi??route?.requestPoi;
   if(!target)return;
   $('route-name').textContent=t(target.name);
-  $('route-phase').textContent=planningPoi?t('规划中'):pendingRoute?t('先到道路'):t('步行前往');
+  $('route-phase').textContent=planningPoi?t('规划中'):pendingRoute?t('先到道路'):route?.targetKind==='surface-return'?t('返回地面'):t('步行前往');
   $('auto-walk').textContent=pendingRoute?t('重新规划路线'):auto?t('暂停前行'):t('沿路线前行');
   if(planningPoi)$('route-distance').textContent=t('正在核对附近道路与通道…');
   else if(pendingRoute)showRoadApproach(world.getState());
+  else if(route?.targetKind==='surface-return')$('route-distance').textContent=message`约 ${Math.max(1,Math.round(route.distance))} 米 · 沿现有通道与楼梯返回地面。`;
   else $('route-distance').textContent=message`${km(route.distance)} km · 约 ${Math.max(1,Math.round(route.distance/MOVE_SPEED/60))} 分钟步行\n${route.targetKind==='scenic-observation'?t('终点位于本站打卡点。'):route.destination?.role==='entrance'?t('终点位于已建公共入口前。'):route.targetSnapDistance>4?message`终点距来源地图点约 ${Math.round(route.targetSnapDistance)} 米，请寻找实际入口。`:t('终点位于来源位置附近道路。')}远途可中途保存。`;
 }
 function syncLocale() {
@@ -1134,6 +1174,20 @@ function chooseLocale(value) {
   }
 }
 function resetMap(){const b=mapData?.bounds??manifest.bounds;mapView.cx=(b.minX+b.maxX)/2;mapView.cz=(b.minZ+b.maxZ)/2;const rect=$('city-map').getBoundingClientRect();mapView.scale=Math.min((rect.width||800)/(b.maxX-b.minX),(rect.height||500)/(b.maxZ-b.minZ))*.85;drawMap();}
+function syncUndergroundMapFocus(underground=typeof world?.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null){
+ const restored=undergroundMapFocus.sync(underground,mapView);
+ if(restored&&visible('map-panel'))drawMap();
+ return Boolean(restored);
+}
+function focusUndergroundMap(underground=typeof world?.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null){
+ const rect=$('city-map').getBoundingClientRect();
+ const view=computeUndergroundMapView(underground,rect.width||800,rect.height||500);
+ if(!view)return false;
+ const surfaceSnapshot={cx:mapView.cx,cz:mapView.cz,scale:mapView.scale};
+ mapView.cx=view.cx;mapView.cz=view.cz;mapView.scale=view.scale;
+ undergroundMapFocus.markFocused(surfaceSnapshot);
+ return true;
+}
 let mapBase, mapBaseSignature='';
 function stopMapDrawing(){
  if(mapFrame)cancelAnimationFrame(mapFrame);
@@ -1179,14 +1233,23 @@ function paintMap(){
   c.font=canvasFont(11);protectedRects.push({x:x-9,y:y-9,width:21+c.measureText(t(selectedPoi.name)).width,height:19});
  }
  for(const stop of scenic?.stops??[])protectedRects.push(centeredMapRect(...xy(stop.world.x,stop.world.z),24,24));
+ let legendBottom=0;
  for(const id of ['map-metro-legend','map-zoom-controls','map-navigation-legend']){
   const box=$(id).getBoundingClientRect();
-  protectedRects.push({x:box.left-rect.left,y:box.top-rect.top,width:box.width,height:box.height});
+  const local={x:box.left-rect.left,y:box.top-rect.top,width:box.width,height:box.height};
+  protectedRects.push(local);
+  if(id==='map-navigation-legend'&&box.height>0)legendBottom=Math.max(legendBottom,local.y+local.height);
  }
  const routeSegments=visibleMapSegments(route?.reachable?route.points??[]:[],xy,w,h);
  const trailSegments=visibleMapSegments(trail.points(),xy,w,h);
  const protectedSegments=[...routeSegments];
  for(const leg of scenic?.legs??[])protectedSegments.push(...visibleMapSegments(leg.points.map(([x,,z])=>({x,z})),xy,w,h));
+ const underground=typeof world.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
+ const undergroundActive=Boolean(underground?.level&&underground.passages?.length);
+ const undergroundBadgeY=Math.max(48,Math.ceil(legendBottom+8));
+ const undergroundBadgeRect=undergroundActive?measureUndergroundMapBadge(c,underground,{x:12,y:undergroundBadgeY,width:w,font:canvasFont(11,700)}):null;
+ if(undergroundBadgeRect)protectedRects.push(undergroundBadgeRect);
+ if(undergroundActive)drawUndergroundMapLayer(c,underground,{project:xy,width:w,height:h,font:canvasFont(10,700),exits:false});
  drawMapNavigation(c,routeSegments,trailSegments);
  drawMetroMarkers(c,layoutMetroMarkers(SURFACE_METRO_EXITS,{project:xy,width:w,height:h,protectedRects,protectedSegments}),{width:w,height:h,font:canvasFont(10,700)});
  if(scenic){for(const leg of scenic.legs){path(c,leg.points.map(p=>[p[0],p[2]]));c.setLineDash([5,4]);c.lineWidth=2;c.strokeStyle='#4d7862';c.stroke();c.setLineDash([]);}
@@ -1202,7 +1265,9 @@ function paintMap(){
  c.beginPath();c.arc(px,py,7,0,Math.PI*2);c.fillStyle='#375d3e';c.fill();c.strokeStyle='#fff';c.lineWidth=2;c.stroke();
  c.save();c.translate(px,py);c.rotate(state.yaw);c.beginPath();c.moveTo(0,-5);c.lineTo(3,3);c.lineTo(0,1);c.lineTo(-3,3);c.closePath();c.fillStyle='#fff';c.fill();c.restore();
  c.font=canvasFont(10);c.fillStyle='#45653d';c.fillText(t('我在这里'),px+11,py+4);
- $('map-scale').textContent=`${(80/mapView.scale/1000).toFixed(1)} km`;
+ if(undergroundActive)drawUndergroundMapLayer(c,underground,{project:xy,width:w,height:h,font:canvasFont(10,700),protectedRects,passages:false});
+ if(undergroundActive)drawUndergroundMapBadge(c,underground,{x:12,y:undergroundBadgeY,width:w,font:canvasFont(11,700)});
+ $('map-scale').textContent=formatMapScaleText(mapView.scale,80,{underground:undergroundActive});
 }
 
 function readAudioPreferences(){try{return JSON.parse(localStorage.getItem('block-changsha-audio-v1')||'null');}catch{return null;}}
@@ -1322,8 +1387,8 @@ function bind(){
   $('district-filter').onchange=$('poi-search').oninput=()=>{
     if(selectedPoi&&!filteredPois().some(p=>p.id===selectedPoi.id)){selectedPoi=null;$('poi-detail').hidden=true;}
     renderPoiList();drawMap();
-  };$('map-zoom-in').onclick=()=>{mapView.scale*=1.5;drawMap();};$('map-zoom-out').onclick=()=>{mapView.scale/=1.5;drawMap();};$('map-reset').onclick=resetMap;
-  const canvas=$('city-map');let moved=false;canvas.onpointerdown=e=>{mapView.drag=true;mapView.lastX=e.clientX;mapView.lastY=e.clientY;moved=false;canvas.setPointerCapture(e.pointerId);};canvas.onpointermove=e=>{if(!mapView.drag)return;const dx=e.clientX-mapView.lastX,dy=e.clientY-mapView.lastY;if(Math.abs(dx)+Math.abs(dy)>2)moved=true;mapView.cx-=dx/mapView.scale;mapView.cz-=dy/mapView.scale;mapView.lastX=e.clientX;mapView.lastY=e.clientY;drawMap();};canvas.onpointerup=e=>{mapView.drag=false;if(moved)return;const rect=canvas.getBoundingClientRect(),x=mapView.cx+(e.clientX-rect.left-rect.width/2)/mapView.scale,z=mapView.cz+(e.clientY-rect.top-rect.height/2)/mapView.scale;let p,best=14/mapView.scale;for(const candidate of filteredPois().filter(p=>p.world)){const d=Math.hypot(candidate.world.x-x,candidate.world.z-z);if(d<best){best=d;p=candidate;}}if(p)selectPoi(p);};canvas.onwheel=e=>{e.preventDefault();mapView.scale*=e.deltaY>0?.85:1.15;mapView.scale=Math.max(.0002,Math.min(3,mapView.scale));drawMap();};
+  };$('map-zoom-in').onclick=()=>{mapView.scale=Math.min(MAP_MAX_SCALE,mapView.scale*1.5);drawMap();};$('map-zoom-out').onclick=()=>{mapView.scale=Math.max(MAP_MIN_SCALE,mapView.scale/1.5);drawMap();};$('map-reset').onclick=resetMap;
+  const canvas=$('city-map');let moved=false;canvas.onpointerdown=e=>{mapView.drag=true;mapView.lastX=e.clientX;mapView.lastY=e.clientY;moved=false;canvas.setPointerCapture(e.pointerId);};canvas.onpointermove=e=>{if(!mapView.drag)return;const dx=e.clientX-mapView.lastX,dy=e.clientY-mapView.lastY;if(Math.abs(dx)+Math.abs(dy)>2)moved=true;mapView.cx-=dx/mapView.scale;mapView.cz-=dy/mapView.scale;mapView.lastX=e.clientX;mapView.lastY=e.clientY;drawMap();};canvas.onpointerup=e=>{mapView.drag=false;if(moved)return;const rect=canvas.getBoundingClientRect(),x=mapView.cx+(e.clientX-rect.left-rect.width/2)/mapView.scale,z=mapView.cz+(e.clientY-rect.top-rect.height/2)/mapView.scale;let p,best=14/mapView.scale;for(const candidate of filteredPois().filter(p=>p.world)){const d=Math.hypot(candidate.world.x-x,candidate.world.z-z);if(d<best){best=d;p=candidate;}}if(p)selectPoi(p);};canvas.onwheel=e=>{e.preventDefault();mapView.scale*=e.deltaY>0?.85:1.15;mapView.scale=Math.max(MAP_MIN_SCALE,Math.min(MAP_MAX_SCALE,mapView.scale));drawMap();};
   canvas.onpointercancel=canvas.onlostpointercapture=()=>{mapView.drag=false;};
   $('journey-panel').onclick=passportAction;
   $('album-photo-back').onclick=()=>parentModal?.id==='album-panel'?dismissPanel():openAlbum();
@@ -1396,9 +1461,9 @@ function openPlace({place}){
   }
   const metro=place.kind==='metro',foyer=place.kind==='foyer',memorial=place.kind==='memorial';
   $('place-title').textContent=metro?message`${place.exit.stationName} ${place.exit.id} 号口`:t(place.name);
-  $('place-basis').textContent=metro?message`1 / 2 号线 · ${place.exit.wgs84?t('地图来源点，未经实测'):t('照片场景估算位置')}`:foyer?'':place.estimated?t('景点设施位置按地图道路边缘估算 · 路牌指向未核实'):t('路牌指向未核实');
+  $('place-basis').textContent=metro?message`1 / 2 号线 · ${place.exit.wgs84?t('地图来源点，未经实测'):t('照片场景估算位置')}`:foyer?(place.estimated?t('五一广场地下公共连接 · 估算重建，非实测站厅'):''):place.estimated?t('景点设施位置按地图道路边缘估算 · 路牌指向未核实'):t('路牌指向未核实');
   $('place-basis').hidden=!$('place-basis').textContent;
-  $('place-description').textContent=metro?t('本出口仅建模至楼梯端墙。地下站厅暂未开放，请沿地面步行。'):foyer?t('当前可在已建公共连接内步行。其余站厅及乘车区域暂未开放，请沿现有通道返回地面。'):'';
+  $('place-description').textContent=metro?t('本出口仅建模至楼梯端墙。地下站厅暂未开放，请沿地面步行。'):foyer?t(place.description||'当前可在已建公共连接内步行。其余站厅及乘车区域暂未开放，请沿现有通道返回地面。'):'';
   $('place-description').hidden=!$('place-description').textContent;
   if(memorial||place.kind==='landmark-guide'){
     $('place-basis').hidden=false;
@@ -1408,17 +1473,35 @@ function openPlace({place}){
   }
   const places=foyer?[]:world.getMapPlaces();
   const nearby=nearbyPlaceDestinations(world.getState(),places);
-  $('place-nearby-heading').hidden=foyer||!nearby.length;
-  $('place-nearby-heading').textContent=metro?t('附近地点'):t('附近地点 · 地图估算');
-  $('place-nearby').replaceChildren(...nearby.map(p=>{
+  const foyerExits=foyer&&place.exits?Object.entries(place.exits):[];
+  $('place-nearby-heading').hidden=foyer?!foyerExits.length:!nearby.length;
+  $('place-nearby-heading').textContent=foyer?t('已建公共出口'):metro?t('附近地点'):t('附近地点 · 地图估算');
+  $('place-nearby').replaceChildren(...(foyer?foyerExits.map(([exitId,destination])=>{
+    const li=document.createElement('li');
+    li.textContent=message`${exitId} 出口 · 通往${destination}`;
+    return li;
+  }):nearby.map(p=>{
     const li=document.createElement('li');
     li.textContent=message`${p.name} · ${p.direction} · 约 ${Math.round(p.distanceMeters)} 米（直线）`;
     return li;
-  }));
+  })));
   const destination=places.find(p=>p.id===nearby[0]?.poiId),button=$('place-route');
+  button.disabled=false;
+  button.textContent=t('导航到最近地点');
   button.hidden=!metro||!destination;
   button.onclick=metro&&destination?()=>void planRoute(destination):null;
   showPanel('place-panel');
+  if(foyer&&typeof world.planWuyiReturnToSurface==='function'){
+    const openRevision=panelRevision;
+    Promise.resolve(world.planWuyiReturnToSurface()).then(surfaceRoute=>{
+      if(panelRevision!==openRevision||session.panel!=='place-panel')return;
+      if(!surfaceRoute?.reachable||!surfaceRoute.points?.length)return;
+      button.textContent=t('返回地面');
+      button.hidden=false;
+      button.disabled=false;
+      button.onclick=()=>startWuyiReturnToSurfaceRoute(surfaceRoute);
+    }).catch(()=>{});
+  }
 }
 
 function updateInteractionHint(){
@@ -1502,6 +1585,7 @@ function tick(){
     runActorFrame(input.consumeFrame(start,now),(step,controls)=>world.update(step,controls,advanceClock,now));
   }else input.consumeFrame(now,now);
   world.pumpStreaming();
+  if(undergroundMapFocus.isAutoFocused())syncUndergroundMapFocus();
   // The map and passport own navigation input during route planning.
   // Keep their panels live while the 3D background waits for the new route.
   // Menus need a quiet background, while movement and live photography keep

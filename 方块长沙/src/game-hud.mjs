@@ -62,6 +62,425 @@ function drawNextStop(c, marker) {
   c.lineWidth=2.5;c.strokeStyle='#741996';c.stroke();c.restore();
 }
 
+export const MAP_MIN_SCALE = 0.0002;
+export const MAP_MAX_SCALE = 3;
+
+export function formatMapScaleText(scale, barPx = 80, { underground = false } = {}) {
+  const safeScale = Number.isFinite(scale) && scale > 0 ? scale : MAP_MIN_SCALE;
+  const meters = barPx / safeScale;
+  const roundedMeters = Math.max(1, Math.round(meters));
+  if (underground) return `${roundedMeters} m`;
+  return `${(meters / 1000).toFixed(1)} km`;
+}
+
+function collectUndergroundBounds(underground) {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  const include = (p) => {
+    const x = Array.isArray(p) ? p[0] : p?.x;
+    const z = Array.isArray(p) ? p[1] : p?.z;
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  };
+  for (const passage of underground?.passages ?? []) {
+    for (const p of passage.polygon ?? []) include(p);
+    for (const p of passage.points ?? []) include(p);
+  }
+  const exitPoints = [];
+  for (const exit of underground?.exits ?? []) {
+    const pt = exit?.point;
+    if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.z)) continue;
+    include(pt);
+    exitPoints.push(pt);
+  }
+  if (!Number.isFinite(minX)) return null;
+  return { minX, maxX, minZ, maxZ, exitPoints };
+}
+
+export function undergroundBadgeText(underground) {
+  if(!underground?.level)return '';
+  if(underground.level==='sunken')return t('下沉层');
+  if(underground.level==='stairs')return t('地下通道');
+  const active=underground.passages?.find(p=>p.id===underground.spaceId);
+  if(active?.sourceFloor==='B1')return t('地下 · B1');
+  if(active?.sourceFloor==='G2')return t('地下 · G2');
+  return t('地下 · B1/G2');
+}
+
+function undergroundBadgeCandidates(underground) {
+  const full=undergroundBadgeText(underground);
+  if(!full)return [];
+  const list=[full];
+  const push=text=>{if(text&&!list.includes(text))list.push(text);};
+  if(underground.level==='sunken'){
+    push(getLocale()==='en'?'Sunk':'下沉');
+  }else if(underground.level==='stairs'){
+    push(getLocale()==='en'?'Stairs':'通道');
+    push('UG');
+  }else{
+    const active=underground.passages?.find(p=>p.id===underground.spaceId);
+    const levelStr=String(underground.level??'');
+    const floor=active?.sourceFloor==='B1'||active?.sourceFloor==='G2'
+      ? active.sourceFloor
+      : (/\b(B1|G2)\b/i.test(levelStr)?levelStr.match(/\b(B1|G2)\b/i)[1].toUpperCase():'');
+    if(floor){
+      push(floor);
+    }else{
+      push('B1/G2');
+      push('G2');
+    }
+  }
+  return list;
+}
+
+export function computeUndergroundMapView(underground, width = 800, height = 500, { minScale = MAP_MIN_SCALE, maxScale = MAP_MAX_SCALE, padding = 72 } = {}) {
+  if(!underground?.level||!underground.passages?.length)return null;
+  const bounds=collectUndergroundBounds(underground);
+  if(!bounds)return null;
+  const {minX,maxX,minZ,maxZ}=bounds;
+  const w=Number.isFinite(width)&&width>0?width:800;
+  const h=Number.isFinite(height)&&height>0?height:500;
+  const spanX=Math.max(12,maxX-minX);
+  const spanZ=Math.max(12,maxZ-minZ);
+  const usableW=Math.max(80,w-padding*2);
+  const usableH=Math.max(80,h-padding*2);
+  const fitScale=Math.min(usableW/spanX,usableH/spanZ)*0.85;
+  const scale=Math.max(minScale,Math.min(maxScale,fitScale));
+  return {cx:(minX+maxX)/2,cz:(minZ+maxZ)/2,scale};
+}
+
+export function isUndergroundMapActive(underground) {
+  return Boolean(underground?.level && underground.passages?.length);
+}
+
+export function computeMinimapScale(size, underground = null) {
+  const s = Number.isFinite(size) && size > 0 ? size : 196;
+  const surfaceScale = s / 440;
+  if (!isUndergroundMapActive(underground)) return surfaceScale;
+  const bounds = collectUndergroundBounds(underground);
+  const span = bounds ? Math.max(12, bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ) : 34;
+  const fitScale = (s * 0.48) / span;
+  const exitPoints = bounds?.exitPoints ?? [];
+  let minExitDist = Infinity;
+  for (let i = 0; i < exitPoints.length; i += 1) {
+    for (let j = i + 1; j < exitPoints.length; j += 1) {
+      const d = Math.hypot(exitPoints[j].x - exitPoints[i].x, exitPoints[j].z - exitPoints[i].z);
+      if (d > 1e-3 && d < minExitDist) minExitDist = d;
+    }
+  }
+  const exitScale = Number.isFinite(minExitDist) ? 9 / minExitDist : 0;
+  const maxScale = s <= 100 ? 2.4 : 3.2;
+  return Math.max(surfaceScale, Math.min(maxScale, Math.max(fitScale, exitScale)));
+}
+
+export function computeMinimapView(size, state, underground = null) {
+  const s = Number.isFinite(size) && size > 0 ? size : 196;
+  const active = isUndergroundMapActive(underground);
+  const scale = computeMinimapScale(s, active ? underground : null);
+  const fallbackX = Number.isFinite(state?.x) ? state.x : 0;
+  const fallbackZ = Number.isFinite(state?.z) ? state.z : 0;
+  if (!active) return { cx: fallbackX, cz: fallbackZ, scale };
+  const bounds = collectUndergroundBounds(underground);
+  if (!bounds) return { cx: fallbackX, cz: fallbackZ, scale };
+  return { cx: (bounds.minX + bounds.maxX) / 2, cz: (bounds.minZ + bounds.maxZ) / 2, scale };
+}
+
+function computeMinimapScaleBar(size, scale, undergroundActive) {
+  if (!undergroundActive) {
+    return {
+      label: t('100米'),
+      x: size - 57,
+      y: size - 17,
+      width: 50,
+      height: 11,
+      centered: false,
+    };
+  }
+  const targetW = size <= 100 ? 36 : 50;
+  const minW = 28;
+  const maxW = Math.max(minW, size - 16);
+  const candidates = [5, 10, 15, 20, 25, 30, 40, 50, 100];
+  let bestMeters = null;
+  let bestDiff = Infinity;
+  for (const m of candidates) {
+    const w = Math.round(m * scale);
+    if (w < minW || w > maxW) continue;
+    const diff = Math.abs(w - targetW);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestMeters = m;
+    }
+  }
+  const meters = bestMeters ?? Math.max(1, Math.round(targetW / scale));
+  const width = Math.max(minW, Math.min(maxW, Math.round(meters * scale)));
+  const padRight = size <= 100 ? 4 : 6;
+  const x = Math.max(4, size - width - padRight);
+  return {
+    label: formatDistance(meters),
+    x,
+    y: size - 17,
+    width: Math.min(width, size - x - 2),
+    height: 11,
+    centered: true,
+  };
+}
+
+export function createUndergroundMapFocusState() {
+  let autoFocused = false;
+  let savedSurfaceView = null;
+  const cloneView = (view) => (
+    view && Number.isFinite(view.cx) && Number.isFinite(view.cz) && Number.isFinite(view.scale)
+      ? { cx: view.cx, cz: view.cz, scale: view.scale }
+      : null
+  );
+  const consumeSurfaceView = () => {
+    const restored = savedSurfaceView;
+    savedSurfaceView = null;
+    return restored ? { ...restored } : null;
+  };
+  return {
+    sync(underground, targetView = null) {
+      if (!isUndergroundMapActive(underground)) {
+        autoFocused = false;
+        const restored = consumeSurfaceView();
+        if (restored && targetView) {
+          targetView.cx = restored.cx;
+          targetView.cz = restored.cz;
+          targetView.scale = restored.scale;
+        }
+        return restored;
+      }
+      return null;
+    },
+    shouldAutoFocus(underground) {
+      if (!isUndergroundMapActive(underground)) {
+        autoFocused = false;
+        return false;
+      }
+      return !autoFocused;
+    },
+    markFocused(surfaceView = null) {
+      if (!savedSurfaceView) savedSurfaceView = cloneView(surfaceView);
+      autoFocused = true;
+    },
+    hasSavedSurfaceView() {
+      return Boolean(savedSurfaceView);
+    },
+    isAutoFocused() {
+      return autoFocused;
+    },
+    reset() {
+      autoFocused = false;
+      savedSurfaceView = null;
+    },
+  };
+}
+
+function rectsOverlap(a, b, pad = 0) {
+  return a.x-pad<b.x+b.width&&b.x-pad<a.x+a.width&&a.y-pad<b.y+b.height&&b.y-pad<a.y+a.height;
+}
+
+function rectEdgePoint(rect, tx, ty) {
+  const cx=rect.x+rect.width/2,cy=rect.y+rect.height/2,dx=tx-cx,dy=ty-cy;
+  if(Math.hypot(dx,dy)<1e-6)return [cx,cy];
+  const scale=1/Math.max(Math.abs(dx)/(rect.width/2),Math.abs(dy)/(rect.height/2));
+  return scale>=1?[tx,ty]:[cx+dx*scale,cy+dy*scale];
+}
+
+function undergroundBadgeAvoidRects(underground, width) {
+  if(!Number.isFinite(width))return [];
+  const badge=measureUndergroundMapBadge(null,underground,{width,y:5});
+  if(!badge)return [];
+  const rects=[{x:badge.x,y:Math.max(0,badge.y-1),width:badge.width,height:badge.height+2}];
+  if(width>=320)rects.push({x:10,y:10,width:badge.width+6,height:20});
+  return rects;
+}
+
+export function layoutUndergroundExitLabels(exits, {project,width,height,protectedRects=[],margin=2,gap=3}={}) {
+  const items=[];
+  for(const exit of exits??[]){
+    if(!exit?.point||!Number.isFinite(exit.point.x)||!Number.isFinite(exit.point.z))continue;
+    const [ex,ey]=project(exit.point.x,exit.point.z);
+    if(ex<-16||ey<-16||ex>width+16||ey>height+16)continue;
+    const label=String(exit.id??'');
+    items.push({id:exit.id,label,ex,ey,bw:Math.max(22,label.length*7+8),bh:14});
+  }
+  if(!items.length)return [];
+  const mx=items.reduce((sum,p)=>sum+p.ex,0)/items.length;
+  const my=items.reduce((sum,p)=>sum+p.ey,0)/items.length;
+  const clampRect=(cx,cy,bw,bh)=>({
+    x:Math.max(margin,Math.min(width-bw-margin,cx-bw/2)),
+    y:Math.max(margin,Math.min(height-bh-margin,cy-bh/2)),
+    width:bw,height:bh,
+  });
+  const inBounds=r=>r.x>=margin-1e-6&&r.y>=margin-1e-6&&r.x+r.width<=width-margin+1e-6&&r.y+r.height<=height-margin+1e-6;
+  const coversDot=(r,pad=3)=>items.some(p=>p.ex>=r.x-pad&&p.ex<=r.x+r.width+pad&&p.ey>=r.y-pad&&p.ey<=r.y+r.height+pad);
+  const placed=[];
+  for(let i=0;i<items.length;i++){
+    const item=items[i];
+    const crowded=items.some((o,j)=>j!==i&&Math.abs(o.ex-item.ex)<(item.bw+o.bw)/2+gap+2&&Math.abs(o.ey-item.ey)<(item.bh+o.bh)/2+gap+2);
+    const vx=item.ex-mx,vy=item.ey-my,len=Math.hypot(vx,vy);
+    let ux,uy;
+    if(len>1e-3){ux=vx/len;uy=vy/len;}
+    else if(items.length>1){const a=Math.PI+(i*Math.PI*2)/items.length;ux=Math.cos(a);uy=Math.sin(a);}
+    else{ux=0;uy=-1;}
+    const candidates=[];
+    if(!crowded)candidates.push([0,0]);
+    const radii=[Math.max(item.bw/2+8,item.bh/2+8),24,30,38,48];
+    const angles=[0,.55,-.55,1.15,-1.15,Math.PI/2,-Math.PI/2,2.2,-2.2,Math.PI];
+    for(const r of radii){
+      for(const a of angles){
+        const ca=Math.cos(a),sa=Math.sin(a);
+        candidates.push([(ux*ca-uy*sa)*r,(ux*sa+uy*ca)*r]);
+      }
+    }
+    candidates.push([0,-20],[0,20],[-24,0],[24,0],[-24,-18],[24,-18],[-24,18],[24,18],[0,-34],[0,34],[-38,0],[38,0]);
+    const pick=(checkDots,checkProtected,pad)=>{
+      for(const [dx,dy] of candidates){
+        const rect=clampRect(item.ex+dx,item.ey+dy,item.bw,item.bh);
+        if(!inBounds(rect))continue;
+        if(placed.some(p=>rectsOverlap(rect,p.rect,pad)))continue;
+        if(checkProtected&&protectedRects.some(r=>rectsOverlap(rect,r,1)))continue;
+        if(checkDots&&coversDot(rect,3))continue;
+        return rect;
+      }
+      return null;
+    };
+    let rect=pick(true,true,gap)||pick(false,true,1);
+    if(!rect){
+      let best=null,bestDist=Infinity;
+      for(let gy=margin;gy<=height-item.bh-margin;gy+=6){
+        for(let gx=margin;gx<=width-item.bw-margin;gx+=6){
+          const r={x:gx,y:gy,width:item.bw,height:item.bh};
+          if(placed.some(p=>rectsOverlap(r,p.rect,1))||protectedRects.some(pr=>rectsOverlap(r,pr,0)))continue;
+          const d=Math.hypot(gx+item.bw/2-item.ex,gy+item.bh/2-item.ey);
+          if(d<bestDist){bestDist=d;best=r;}
+        }
+      }
+      rect=best||pick(false,false,1)||clampRect(item.ex,item.ey,item.bw,item.bh);
+    }
+    placed.push({id:item.id,label:item.label,anchor:[item.ex,item.ey],rect,leaderFrom:rectEdgePoint(rect,item.ex,item.ey)});
+  }
+  return placed;
+}
+
+export function drawUndergroundMapLayer(c, underground, {project,width,height,font=canvasFont(10,700),protectedRects,avoidRects,passages=true,exits=true}={}) {
+  if(!underground?.level||!underground.passages?.length||(!passages&&!exits))return false;
+  c.save();
+  if(typeof c.rect==='function'&&typeof c.clip==='function'){c.beginPath();c.rect(0,0,width,height);c.clip();}
+  if(passages){
+    for(const passage of underground.passages){
+      if(passage.polygon?.length>=3){
+        c.beginPath();
+        passage.polygon.forEach((p,i)=>{const q=Array.isArray(p)?project(p[0],p[1]):project(p.x,p.z);i?c.lineTo(...q):c.moveTo(...q);});
+        c.closePath();
+        const active=passage.id===underground.spaceId;
+        c.fillStyle=active?'rgba(20, 62, 74, 0.86)':'rgba(26, 46, 56, 0.72)';
+        c.fill();
+        c.lineWidth=active?2:1.5;
+        c.strokeStyle=active?'#88e3ec':'#58b4c0';
+        c.stroke();
+      }
+      if(passage.points?.length>=2){
+        c.beginPath();
+        passage.points.forEach((p,i)=>{const q=Array.isArray(p)?project(p[0],p[1]):project(p.x,p.z);i?c.lineTo(...q):c.moveTo(...q);});
+        c.setLineDash([4,3]);c.lineWidth=1.5;c.strokeStyle='#c8f6fa';c.stroke();c.setLineDash([]);
+      }
+    }
+  }
+  if(exits){
+    const avoid=[...(protectedRects??[]),...(avoidRects??[]),...undergroundBadgeAvoidRects(underground,width)];
+    const exitLayouts=layoutUndergroundExitLabels(underground.exits,{project,width,height,protectedRects:avoid});
+    for(const item of exitLayouts){
+      const [ex,ey]=item.anchor,[lx,ly]=item.leaderFrom;
+      if(Math.hypot(ex-lx,ey-ly)>.5){
+        c.beginPath();c.moveTo(lx,ly);c.lineTo(ex,ey);
+        c.lineWidth=1;c.strokeStyle='#a8f0f6';c.stroke();
+      }
+      if(typeof c.arc==='function'){
+        c.beginPath();c.arc(ex,ey,2.5,0,Math.PI*2);
+        c.fillStyle='#a8f0f6';c.fill();
+        c.lineWidth=1;c.strokeStyle='#103440';c.stroke();
+      }else{
+        c.fillStyle='#a8f0f6';c.fillRect(ex-2,ey-2,4,4);
+      }
+    }
+    c.font=font;c.textAlign='center';c.textBaseline='middle';
+    for(const item of exitLayouts){
+      const {x:rx,y:ry,width:bw,height:bh}=item.rect;
+      c.fillStyle='#184e5e';c.fillRect(rx,ry,bw,bh);
+      c.strokeStyle='#a8f0f6';c.lineWidth=1;c.strokeRect(rx+.5,ry+.5,bw-1,bh-1);
+      c.fillStyle='#f4feff';c.fillText(item.label,rx+bw/2,ry+bh/2);
+    }
+  }
+  c.restore();
+  return true;
+}
+
+export function measureUndergroundMapBadge(c, underground, {width,x,y=5,font=canvasFont(10,700)}={}) {
+  const candidates=undergroundBadgeCandidates(underground);
+  if(!candidates.length)return null;
+  const hasWidth=Number.isFinite(width)&&width>0;
+  const fixedX=Number.isFinite(x);
+  const minX=hasWidth&&width<=100?22:28;
+  const padRight=hasWidth&&width<=100?3:6;
+  const maxW=hasWidth?Math.max(0,width-(fixedX?x:minX)-padRight):Infinity;
+  const measure=text=>(c&&typeof c.measureText==='function'?c.measureText(text).width:text.length*7);
+  let saved=false;
+  if(c&&typeof c.measureText==='function'){
+    if(typeof c.save==='function'){c.save();saved=true;}
+    c.font=font;
+  }
+  let chosen=null;
+  try{
+    for(const cand of candidates){
+      const textW=measure(cand);
+      for(const padX of [12,6,4]){
+        const bw=Math.ceil(textW+padX);
+        if(bw<=maxW){
+          chosen={label:cand,bw};
+          break;
+        }
+      }
+      if(chosen)break;
+    }
+    if(!chosen){
+      const fallback=candidates[candidates.length-1];
+      const rawBw=Math.ceil(measure(fallback)+4);
+      chosen={label:fallback,bw:hasWidth?Math.min(rawBw,Math.max(0,maxW)):rawBw};
+    }
+  }finally{
+    if(saved&&typeof c.restore==='function')c.restore();
+  }
+  const bh=16;
+  let bw=chosen.bw;
+  let bx=fixedX?x:Math.max(minX,(width||0)-bw-padRight);
+  if(hasWidth){
+    if(bx<0)bx=0;
+    if(bx+bw>width){
+      if(!fixedX)bx=Math.max(0,width-bw-padRight);
+      if(bx+bw>width)bw=Math.max(0,width-bx);
+    }
+  }
+  return {x:bx,y,width:bw,height:bh,label:chosen.label};
+}
+
+export function drawUndergroundMapBadge(c, underground, {width,x,y=5,font=canvasFont(10,700)}={}) {
+  const rect=measureUndergroundMapBadge(c,underground,{width,x,y,font});
+  if(!rect)return null;
+  const {x:bx,width:bw,height:bh,label}=rect;
+  c.save();
+  c.font=font;
+  c.fillStyle='#163d4a';c.fillRect(bx,y,bw,bh);
+  c.strokeStyle='#7ad8e3';c.lineWidth=1;c.strokeRect(bx+.5,y+.5,bw-1,bh-1);
+  c.fillStyle='#f2fdff';c.textAlign='center';c.textBaseline='middle';
+  c.fillText(label,bx+bw/2,y+bh/2);
+  c.restore();
+  return rect;
+}
+
 export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,narratives=null,narrativesEn=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null,getTrail=()=>null}) {
   let signature='',poiVisuals=null,pack6Art=initialPack6Art,lastTime='day';
   const selectedChapters=new Map();
@@ -173,24 +592,45 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     if (!document.hidden && !$("minimap-button").hidden) drawMinimap(state,data);
   }
   function drawMinimap(state, data) {
-    const canvas = $('mini-map'), size = canvas.clientWidth||196, dpr = Math.min(devicePixelRatio || 1, 2), scale = size / 440;
+    const canvas = $('mini-map'), size = canvas.clientWidth||196, dpr = Math.min(devicePixelRatio || 1, 2);
+    const underground=typeof world.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
+    const undergroundActive=isUndergroundMapActive(underground);
+    const {cx:viewCx,cz:viewCz,scale}=computeMinimapView(size,state,undergroundActive?underground:null);
+    const scaleKey=Number(scale.toFixed(4));
+    const scaleBar=computeMinimapScaleBar(size,scale,undergroundActive);
     const pixels=Math.round(size*dpr), padding=16, extent=size+2*padding;
-    const grid=padding/scale, cx=Math.round(state.x/grid)*grid, cz=Math.round(state.z/grid)*grid;
-    const baseKey=[size,dpr,cx,cz,world.getLocalMapRevision()].join('/');
+    const grid=padding/scale, cx=Math.round(viewCx/grid)*grid, cz=Math.round(viewCz/grid)*grid;
+    const baseKey=[size,dpr,scaleKey,cx,cz,world.getLocalMapRevision()].join('/');
     const route=getRoute(),trail=getTrail(),routePoints=route?.reachable?route.points:null;
-    const xy=mapProjection(state.x,state.z,scale,size,size);
+    const xy=mapProjection(viewCx,viewCz,scale,size,size);
+    const [rawPlayerX,rawPlayerY]=undergroundActive?xy(state.x,state.z):[size/2,size/2];
+    const arrowMargin=12;
+    const playerX=undergroundActive?Math.max(arrowMargin,Math.min(size-arrowMargin,rawPlayerX)):size/2;
+    const playerY=undergroundActive?Math.max(arrowMargin,Math.min(size-arrowMargin,rawPlayerY)):size/2;
     const goal=experience.tracked(data);
     let goalPoint=null;
     if(goal){const [gx,gy]=xy(goal.world.x,goal.world.z);const dx=gx-size/2,dy=gy-size/2;
       const ratio=Math.min(1,(size/2-12)/Math.max(Math.abs(dx),Math.abs(dy),1));
       goalPoint=[size/2+dx*ratio,size/2+dy*ratio];}
-    const protectedRects=[centeredMapRect(size/2,size/2,24,24),{x:size-60,y:size-20,width:56,height:16},{x:4,y:3,width:20,height:18}];
+    const protectedRects=[
+      centeredMapRect(playerX,playerY,24,24),
+      undergroundActive
+        ? {x:Math.max(0,scaleBar.x-2),y:Math.max(0,scaleBar.y-2),width:scaleBar.width+4,height:scaleBar.height+4}
+        : {x:size-60,y:size-20,width:56,height:16},
+      {x:4,y:3,width:20,height:18},
+    ];
     if(goalPoint)protectedRects.push(centeredMapRect(...goalPoint,18,18));
+    const undergroundBadge=undergroundActive?undergroundBadgeText(underground):'';
+    if(undergroundActive){
+      const est=measureUndergroundMapBadge(null,underground,{width:size,y:5,font:canvasFont(10,700)});
+      if(est)protectedRects.push({x:est.x,y:Math.max(0,est.y-1),width:est.width,height:est.height+2});
+    }
     const marker=layoutNextStop(route,getJourney().exploration?.current(),data.explorationV1?.active,xy,size,protectedRects);
     updateNextStopLabel($('mini-next-stop'),marker);
-    const npcs=world.getNpcMapPositions().filter(n=>Math.abs(n.x-state.x)<220&&Math.abs(n.z-state.z)<220);
-    const frameKey=JSON.stringify([baseKey,state.x,state.z,state.yaw,trail?.revision,data.trackedTarget,
-      Object.keys(data.discoveries),npcs,marker]);
+    const npcs=world.getNpcMapPositions().filter(n=>Math.abs(n.x-viewCx)<220&&Math.abs(n.z-viewCz)<220);
+    const frameKey=JSON.stringify([baseKey,viewCx,viewCz,state.x,state.z,state.yaw,trail?.revision,data.trackedTarget,
+      Object.keys(data.discoveries),npcs,marker,
+      undergroundActive?[underground.level,underground.spaceId,undergroundBadge,underground.passages.length,underground.exits?.length??0]:null]);
     if(frameKey===miniFrameKey && miniSegmentsKey[0]===routePoints)return;
     miniFrameKey=frameKey;
     if(!miniBase||miniBaseKey!==baseKey){
@@ -209,8 +649,11 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     }
     if(canvas.width!==pixels||canvas.height!==pixels){canvas.width=pixels;canvas.height=pixels;}
     const c=canvas.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);
-    c.drawImage(miniBase,-padding+(cx-state.x)*scale,-padding+(cz-state.z)*scale,miniBase.width/dpr,miniBase.height/dpr);
-    const segmentKey=[routePoints,trail?.revision,state.x,state.z,size];
+    const miniBadgeRect=undergroundActive?measureUndergroundMapBadge(c,underground,{width:size,y:5,font:canvasFont(10,700)}):null;
+    if(miniBadgeRect)protectedRects.push(miniBadgeRect);
+    c.drawImage(miniBase,-padding+(cx-viewCx)*scale,-padding+(cz-viewCz)*scale,miniBase.width/dpr,miniBase.height/dpr);
+    if(undergroundActive)drawUndergroundMapLayer(c,underground,{project:xy,width:size,height:size,font:canvasFont(9,700),protectedRects,exits:false});
+    const segmentKey=[routePoints,trail?.revision,viewCx,viewCz,size,scaleKey];
     if(segmentKey.some((value,i)=>value!==miniSegmentsKey[i])){
       miniSegmentsKey=segmentKey;
       miniRoute=visibleMapSegments(routePoints??[],xy,size,size);
@@ -227,8 +670,19 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     if(goalPoint){c.save();c.translate(...goalPoint);c.rotate(Math.PI/4);
       c.fillStyle='#ffd56c';c.fillRect(-4,-4,8,8);c.strokeStyle='#242a31';c.strokeRect(-4,-4,8,8);c.restore();}
     for (const n of npcs) { const [x, y] = xy(n.x, n.z);if (x > 2 && y > 2 && x < size - 2 && y < size - 2) { c.fillStyle = '#765348';c.fillRect(x - 1, y - 1, 3, 3); } }
-    c.save();c.translate(size / 2, size / 2);c.rotate(state.yaw);c.beginPath();c.moveTo(0, -9);c.lineTo(6, 7);c.lineTo(0, 3);c.lineTo(-6, 7);c.closePath();c.fillStyle = '#fff9e6';c.fill();c.strokeStyle = '#283a38';c.lineWidth = 2;c.stroke();c.restore();
-    c.fillStyle = '#253b37';c.font = canvasFont(12,700);c.fillText(t('北'), 9, 17);c.fillStyle = '#f5eccc';c.fillRect(size - 57, size - 17, 50, 11);c.fillStyle = '#354740';c.font = canvasFont(10);c.fillText(t('100米'), size - 52, size - 8);
+    c.save();c.translate(playerX, playerY);c.rotate(state.yaw);c.beginPath();c.moveTo(0, -9);c.lineTo(6, 7);c.lineTo(0, 3);c.lineTo(-6, 7);c.closePath();c.fillStyle = '#fff9e6';c.fill();c.strokeStyle = '#283a38';c.lineJoin = 'round';c.lineWidth = 2;c.stroke();c.restore();
+    if(undergroundActive)drawUndergroundMapLayer(c,underground,{project:xy,width:size,height:size,font:canvasFont(9,700),protectedRects,passages:false});
+    c.fillStyle = '#253b37';c.font = canvasFont(12,700);c.fillText(t('北'), 9, 17);
+    c.fillStyle = '#f5eccc';c.fillRect(scaleBar.x, scaleBar.y, scaleBar.width, scaleBar.height);
+    c.fillStyle = '#354740';c.font = canvasFont(10);
+    if(scaleBar.centered){
+      c.save();c.textAlign='center';c.textBaseline='middle';
+      c.fillText(scaleBar.label, scaleBar.x + scaleBar.width / 2, scaleBar.y + scaleBar.height / 2);
+      c.restore();
+    }else{
+      c.fillText(scaleBar.label, size - 52, size - 8);
+    }
+    if(undergroundActive)drawUndergroundMapBadge(c,underground,{width:size,y:5,font:canvasFont(10,700)});
     if(marker)drawNextStop(c,marker);
   }
   function setPoiVisuals(value){poiVisuals=value;signature='';if(world&&getJourney())update(world.getState());}

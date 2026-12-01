@@ -6,6 +6,8 @@ import { DEFAULT_LOCALE, getLocale, html, LOCALE_KEY, localizedPack, message, pr
 import { PHOTO_LOOKOUTS, filterPlacesForVisit } from '../src/city-experience.mjs';
 import { ITINERARIES } from '../src/itineraries.mjs';
 import { resolvePoiGuideChapters } from '../src/audio-guide-v2.mjs';
+import { COURT_TRANSIT } from '../src/wuyi-transit.mjs';
+import { WUYI_TRANSIT_EXITS } from '../src/place-interactions.mjs';
 
 const pack = name => readFile(new URL('../data/' + name + '.json', import.meta.url), 'utf8').then(JSON.parse);
 const storage = values => ({getItem: key => values[key] ?? null});
@@ -72,6 +74,42 @@ test('locale selects real content packs and round trips without changing data', 
     assert.equal(render(), original);
     assert.equal(preferredGuide(chapters), undefined);
     assert.equal(t(place.name), place.name);
+  } finally {
+    setLocale(DEFAULT_LOCALE);
+  }
+});
+
+test('English covers 6C/hall/6D underground guide, minimap badges and return-to-surface copy', () => {
+  const keys = [
+    ...COURT_TRANSIT.rooms.map(room => room.level),
+    ...COURT_TRANSIT.rooms.map(room => room.objectName),
+    ...Object.values(WUYI_TRANSIT_EXITS),
+    '五一广场地下 6C–6D 公共连接（估算重建，乘车区域与站台未建）。6C 通往下沉庭院，6D 通往商业 G2。',
+    '五一广场地下公共连接 · 估算重建，非实测站厅',
+    '已建公共出口',
+    '返回地面',
+    '五一广场地面出口',
+    '已规划返回地面路线，请沿通道与楼梯步行返回地面。',
+    '地下 · B1',
+    '地下 · G2',
+    '地下 · B1/G2',
+    '下沉层',
+    '地下通道',
+  ];
+  try {
+    setLocale('en');
+    for (const key of keys) {
+      assert.ok(EN[key], `missing EN key: ${key}`);
+      const translated = t(key);
+      assert.notEqual(translated, key);
+      assert.doesNotMatch(translated, /\p{Script=Han}/u, `untranslated Han in: ${translated}`);
+    }
+    const exitLine = message`${'6C'} 出口 · 通往${WUYI_TRANSIT_EXITS['6C']}`;
+    assert.equal(exitLine, 'Exit 6C · To Sunken Courtyard');
+    const distLine = message`约 ${42} 米 · 沿现有通道与楼梯返回地面。`;
+    assert.equal(distLine, 'About 42 m · Follow the existing passage and stairs back to ground level.');
+    setLocale('zh-CN');
+    for (const key of keys) assert.equal(t(key), key);
   } finally {
     setLocale(DEFAULT_LOCALE);
   }
