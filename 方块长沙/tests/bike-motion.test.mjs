@@ -49,6 +49,14 @@ test('forward prefetch includes both sides of a crossed corner and drops stale h
   assert.deepEqual(bikePrefetchKeys(position,{x:-12,z:-12},options),[]);
   assert.deepEqual(bikePrefetchKeys(position,{x:12,z:12},{...options,hasChunk:key=>key==='1_1'}),['1_1']);
 });
+test('a designated public plaza shares walking space at a capped speed',()=>{
+  const plaza={outdoorPublicArea:true,sharedPlaza:true};
+  assert.deepEqual(classifyRideBand(plaza),{allowed:true,basis:'shared-plaza-rule',direction:0,speedLimit:4,sprintLimit:4});
+  for(const restricted of [{indoor:true},{steppedTread:true},{sourceTags:{bicycle:'no'}},{sourceTags:{access:'private'}}]){
+    assert.equal(classifyRideBand({...plaza,...restricted}).allowed,false);
+  }
+  assert.equal(classifyRideBand({sharedPlaza:true}).allowed,false);
+});
 test('scan the 515 frozen manifest chunks using the runtime road band classifier',async t=>{
   const read=async path=>JSON.parse(await readFile(new URL('../'+path,import.meta.url),'utf8'));
   const manifest=await read('data/world-manifest.json');

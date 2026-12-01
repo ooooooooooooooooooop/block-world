@@ -1,8 +1,17 @@
 import {normalizePhotoFilter} from './photo-filters.mjs';
 import {PHOTO_LOOKOUTS} from './city-experience.mjs';
 import {subjectIdentity} from './place-bindings.mjs';
+import {dedupePhotoSubjects} from './scene-subjects.mjs';
 
 const STAMPS='photoStamps';
+
+function normalizeAlbumSubjects(photo){
+  if(!Array.isArray(photo.visibleSubjects))return photo;
+  const visibleSubjects=dedupePhotoSubjects(photo.visibleSubjects.filter(subject=>subject&&typeof subject==='object'));
+  if(visibleSubjects.length===photo.visibleSubjects.length&&visibleSubjects.every((s,i)=>
+    s===photo.visibleSubjects[i]||JSON.stringify(s)===JSON.stringify(photo.visibleSubjects[i])))return photo;
+  return {...photo,visibleSubjects};
+}
 
 export function stampReceipts(photo) {
   if (!(photo?.blob instanceof Blob) || !photo.blob.size || !Array.isArray(photo.visibleSubjects)) return [];
@@ -75,6 +84,7 @@ export function readPhotoStamps(db) {
 // Identity, capacity and insertion share one transaction, including other tabs.
 // A saved original is immutable; retrying the same id never replaces its image.
 export function storeAlbumPhoto(db, photo, {limit=100,includePreviousStamps=false}={}) {
+  photo=normalizeAlbumSubjects(photo);
   return new Promise((resolve,reject)=>{
     const tx=db.transaction(['photos',STAMPS],'readwrite'),store=tx.objectStore('photos');
     const stampStore=tx.objectStore(STAMPS);
@@ -87,7 +97,7 @@ export function storeAlbumPhoto(db, photo, {limit=100,includePreviousStamps=fals
     tx.onabort=()=>reject(failure||tx.error||new Error('存储事务未完成'));
     const existing=store.get(photo.id);
     existing.onsuccess=()=>{
-      if(existing.result){saved=existing.result;return;}
+      if(existing.result){saved=normalizeAlbumSubjects(existing.result);return;}
       const count=store.count();
       count.onsuccess=()=>{
         if(count.result>=limit){abort(new Error(`相册已满${limit}张，请下载照片后清理。`));return;}
@@ -128,5 +138,5 @@ export function filterAlbumPhotos(items, {type='all',time='all',weather='all',fi
     const typeMatches = type === 'all' || (type === 'landmark' && facets.landmark) || (type === 'group' && facets.group);
     return typeMatches && (time === 'all' || time === facets.time) &&
       (weather === 'all' || weather === facets.weather) && (filter === 'all' || filter === facets.filter);
-  }).sort((a,b)=>String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
+  }).sort((a,b)=>String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? ''))).map(normalizeAlbumSubjects);
 }

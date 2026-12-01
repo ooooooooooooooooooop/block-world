@@ -1,5 +1,6 @@
 export const BIKE_BODY = Object.freeze({radius:.36,height:2.05,gap:0,halfWheelbase:.50});
 export const BIKE_SPEED = Object.freeze({cruise:12,sprint:18,shared:7,sharedSprint:9,rain:12});
+const PLAZA_RIDE_SPEED = 4;
 export const BIKE_ACCELERATION = 4;
 export const BIKE_BRAKING = Object.freeze({dry:9,rain:7,cruise:3,safety:6});
 export const BIKE_COAST_DAMPING = .8;
@@ -23,11 +24,13 @@ export function classifyRideBand(road,band={}){
     road.tunnel||tags.tunnel==='yes'||road.steppedTread||road.indoor||tags.indoor==='yes';
   const basis=forbidden?null:kind==='cycleway'?'explicit-cycleway':
     permits(side?sideBicycle:bicycle)?'explicit-bicycle-tag':
+    road.outdoorPublicArea&&road.sharedPlaza?'shared-plaza-rule':
     shared.has(kind)||road.outdoorPublicArea||band.role==='kerb'&&urban.has(kind)?'outdoor-shared-path':
     !side&&urban.has(kind)?'urban-road-rule':null;
   const oneway=tags['oneway:bicycle']??(side?null:tags.oneway??road.oneway);
   const direction=oneway==='-1'?-1:oneway===true||['yes','1','true'].includes(oneway)?1:0;
   const slow=side||band.role==='kerb'||shared.has(kind)||road.outdoorPublicArea||band.role==='walkway'&&kind!=='cycleway';
+  if(basis==='shared-plaza-rule')return {allowed:true,basis,direction,speedLimit:PLAZA_RIDE_SPEED,sprintLimit:PLAZA_RIDE_SPEED};
   return {allowed:Boolean(basis),basis,direction,
     speedLimit:basis?(slow?BIKE_SPEED.shared:BIKE_SPEED.cruise):0,sprintLimit:basis?(slow?BIKE_SPEED.sharedSprint:BIKE_SPEED.sprint):0};
 }

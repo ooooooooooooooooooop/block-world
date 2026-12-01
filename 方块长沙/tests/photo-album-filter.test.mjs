@@ -31,3 +31,17 @@ test('四维使用 AND 组合，照片可同时命中地标和合影，倒序返
   assert.deepEqual(filterAlbumPhotos(items,{weather:'clear',filter:'none'}),[legacy]);
   assert.deepEqual(filterAlbumPhotos(items),[newest,legacy,older]);
 });
+
+test('旧照片中的钢廊架构件读取为同一主体，保留来源和旧键',()=>{
+  const name='五一广场钢廊架';
+  const photo={visibleSubjects:[{name,osmId:'1552467172',visibleSamples:1},
+    {name,objectId:'osm:way/1552467173',visibleSamples:3,sourceKeys:['way/1552467173']}]};
+  const [normalized]=filterAlbumPhotos([photo]);
+  assert.equal(normalized.visibleSubjects.length,1);
+  const [canopy]=normalized.visibleSubjects;
+  assert.equal(canopy.objectId,'site:wuyi-steel-canopy');
+  assert.equal(canopy.visibleSamples,3);
+  assert.deepEqual(canopy.sourceKeys,['way/1552467173']);
+  assert.ok(canopy.legacySubjectKeys.includes('osm:1552467172'));
+  assert.equal(photo.visibleSubjects.length,2);
+});

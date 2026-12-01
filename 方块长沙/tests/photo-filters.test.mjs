@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {PHOTO_FILTERS,applyPhotoFilter,normalizePhotoFilter} from '../src/photo-filters.mjs';
+import {DEFAULT_PHOTO_FILTER,PHOTO_FILTERS,applyPhotoFilter,normalizePhotoFilter} from '../src/photo-filters.mjs';
 
 function fixture(supported=true) {
   const draws=[],gradients=[];
@@ -26,6 +26,7 @@ function fixture(supported=true) {
 
 test('原色与未知预设直接复用源画布，预设顺序与参数不可改写',()=>{
   const f=fixture();
+  assert.deepEqual(PHOTO_FILTERS.find(p=>p.id===DEFAULT_PHOTO_FILTER),{id:'none',label:'原色',tone:'none',vignette:0});
   assert.deepEqual(PHOTO_FILTERS.map(p=>p.id),['none','changsha-film','xiangjiang-cool','misty-vintage','night-neon']);
   assert.ok(Object.isFrozen(PHOTO_FILTERS)&&PHOTO_FILTERS.every(Object.isFrozen));
   for(const id of ['none',undefined,'unknown','__proto__']){

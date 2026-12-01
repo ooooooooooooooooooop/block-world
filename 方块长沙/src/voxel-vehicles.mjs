@@ -19,6 +19,8 @@ export function vehicleParts(type) {
   const parts = [];
   const box = (role,x,y,z,sx,sy,sz,color=null,glow=0) =>
     parts.push({role,x,y,z,sx,sy,sz,color,glow});
+  const wheel = (role,x,y,z,depth,r,color) =>
+    box(role,x,y,z,depth,2*r,2*r,color);
 
   // The sill above each axle and the narrower underbody leave a stepped wheel opening.
   box('underbody',0,belt/2+.13,0,w*.69,belt-.26,l-.13,trim);
@@ -28,12 +30,9 @@ export function vehicleParts(type) {
   }
   for(const z of [-axle,axle]) for(const side of [-1,1]){
     const x = side*w*.465, depth = w*.15;
-    box('tire',x,radius,z,depth,2*radius,1.42*radius,rubber);
-    for(const edge of [-1,1]){
-      box('tire',x,radius,z+edge*.855*radius,depth,1.42*radius,.29*radius,rubber);
-    }
-    box('rim',x+side*depth*.51,radius,z,.025,radius*.88,radius*.89,0xa8b2b3);
-    box('hub',x+side*depth*.54,radius,z,.026,radius*.36,radius*.37,0x526069);
+    wheel('tire',x,radius,z,depth,radius,rubber);
+    wheel('rim',x+side*depth*.51,radius,z,.025,radius*.445,0xa8b2b3);
+    wheel('hub',x+side*(depth*.51+.016),radius,z,.026,radius*.185,0x526069);
   }
   for(const side of [-1,1]){
     const z = side*(l/2-.065), y = h*.56;
@@ -84,20 +83,23 @@ export function vehicleParts(type) {
   return parts;
 }
 
-// The four archetypes share box indices and normals. Each vertex selects just
+// The four archetypes share slot topology. Each vertex selects just
 // one prebuilt position and trim colour using the instance's model index.
 export function createVehicleModelBatch(painted, capacity, lighting) {
-  const unit = new THREE.BoxGeometry();
+  const box = new THREE.BoxGeometry();
+  const wheel = new THREE.CylinderGeometry(.5,.5,1,12).rotateZ(Math.PI/2);
   const models=Object.keys(VEHICLE_MODELS).map(type=>vehicleParts(type).filter(p=>(p.color===null)===painted));
   const partCount=Math.max(...models.map(parts=>parts.length));
   const normals = [], uvs = [], indices = [];
-  const source = unit.attributes;
+  const slots=Array.from({length:partCount},(_,i)=>models[0][i]&&
+    ['tire','rim','hub'].includes(models[0][i].role)?wheel:box);
   const geometry = new THREE.BufferGeometry();
   const color = new THREE.Color();
   Object.values(VEHICLE_MODELS).forEach(({width,height,length}, model)=>{
     const positions=[], colors=[];
     for(let slot=0;slot<partCount;slot++){
       const part=models[model][slot];
+      const source=slots[slot].attributes;
       color.setHex(part?.color ?? 0xffffff);
       for(let i=0;i<source.position.count;i++){
         positions.push(...(part?[
@@ -112,12 +114,14 @@ export function createVehicleModelBatch(painted, capacity, lighting) {
     geometry.setAttribute('variantPosition'+model,new THREE.Float32BufferAttribute(positions,4));
     if(!painted)geometry.setAttribute('variantTint'+model,new THREE.Float32BufferAttribute(colors,3));
   });
-  for(let slot=0;slot<partCount;slot++){
-    for(const i of unit.index.array)indices.push(i+slot*source.position.count);
-    normals.push(...source.normal.array);
-    uvs.push(...source.uv.array);
+  let offset=0;
+  for(const slot of slots){
+    for(const i of slot.index.array)indices.push(i+offset);
+    normals.push(...slot.attributes.normal.array);
+    uvs.push(...slot.attributes.uv.array);
+    offset+=slot.attributes.position.count;
   }
-  unit.dispose();
+  box.dispose();wheel.dispose();
   geometry.setIndex(indices);
   for(const [name,values,size] of [['normal',normals,3],['uv',uvs,2]]){
     geometry.setAttribute(name,new THREE.Float32BufferAttribute(values,size));

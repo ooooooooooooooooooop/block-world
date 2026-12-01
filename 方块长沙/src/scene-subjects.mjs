@@ -1,7 +1,49 @@
 import * as THREE from 'three';
 import {reliefSamples} from './facade-relief-instances.mjs';
 import {SCENIC_QUERY_LAYER} from './scenic-static-batches.mjs';
+import {subjectIdentity} from './place-bindings.mjs';
 const sourceRenderLayers = new THREE.Layers();
+const canopyName='五一广场钢廊架';
+const canopyId='site:wuyi-steel-canopy';
+const canopyAliases=Array.from({length:5},(_,i)=>1552467172+i)
+ .flatMap(id=>['osm:way/'+id,'osm:'+id]);
+
+export function dedupePhotoSubjects(subjects){
+ const groups=new Map();
+ for(const subject of subjects){
+  let id;
+  try{id=subjectIdentity(subject);}catch{groups.set(Symbol(),subject);continue;}
+  const name=subject.name?.normalize?.('NFKC').trim().replace(/\s+/g,' ');
+  const canopy=name===canopyName||id===canopyId||canopyAliases.includes(id);
+  const key=canopy?canopyId:id??(name?'name:'+name:Symbol());
+  const previous=groups.get(key);
+  if(!previous&&!canopy){groups.set(key,subject);continue;}
+  const strongest=previous?.visibleSamples>subject.visibleSamples?previous:subject;
+  const union=field=>[...new Set([...(previous?.[field]??[]),...(subject[field]??[])])];
+  const merged={...strongest,poiIds:union('poiIds'),sourceKeys:union('sourceKeys'),
+   sourceRefs:[...new Map(union('sourceRefs').map(ref=>[JSON.stringify(ref),ref])).values()],
+   legacySubjectKeys:union('legacySubjectKeys')};
+  if(canopy){
+   merged.objectId=canopyId;merged.name=canopyName;
+   merged.legacySubjectKeys=[...new Set([...merged.legacySubjectKeys,...canopyAliases])];
+   delete merged.osmId;delete merged.osmType;
+  }
+  groups.set(key,merged);
+ }
+ return [...groups.values()];
+}
+
+function projectedArea(bounds,camera){
+ const points=[];
+ for(const x of [bounds.min.x,bounds.max.x])for(const y of [bounds.min.y,bounds.max.y])for(const z of [bounds.min.z,bounds.max.z]){
+  const point=new THREE.Vector3(x,y,z).applyMatrix4(camera.matrixWorldInverse);
+  if(point.z>=-camera.near)return 1;
+  points.push(point.applyMatrix4(camera.projectionMatrix));
+ }
+ const span=axis=>Math.max(0,Math.min(.98,Math.max(...points.map(p=>p[axis])))-
+  Math.max(-.98,Math.min(...points.map(p=>p[axis]))));
+ return span('x')*span('y')/4;
+}
 export function isDecorativeVisual(object){
  for(let p=object;p;p=p.parent)if(p.userData?.decorativeVisual)return true;
  return false;
@@ -45,15 +87,23 @@ export function visibleObjectSubjects(objects,camera,root,{maxDistance=Infinity,
  root.updateMatrixWorld(true);camera.updateMatrixWorld(true);
  const projection=new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),frustum=new THREE.Frustum().setFromProjectionMatrix(projection),ray=new THREE.Raycaster(),origin=camera.getWorldPosition(new THREE.Vector3()),subjects=[];
  ray.layers.enable(SCENIC_QUERY_LAYER);
- for(const object of objects){const roots=new Set(object.roots instanceof Map?object.roots.keys():object.roots);let visibleSamples=0;
+ for(const object of objects){const roots=new Set(object.roots instanceof Map?object.roots.keys():object.roots);let visibleSamples=0,score=0;
   for(const obj of roots){const bounds=new THREE.Box3().setFromObject(obj);if(bounds.isEmpty()||bounds.distanceToPoint(origin)>=maxDistance||!frustum.intersectsBox(bounds))continue;const center=bounds.getCenter(new THREE.Vector3());let visible=0;
-   const check=point=>{const projected=point.clone().project(camera);if(Math.abs(projected.x)>1||Math.abs(projected.y)>1||projected.z>1||projected.z< -1||origin.distanceTo(point)>=maxDistance)return false;
-    ray.far=Math.min(maxDistance,origin.distanceTo(point)+.02);ray.set(origin,point.clone().sub(origin).normalize());const hit=ray.intersectObject(root,true).find(h=>h.distance<maxDistance&&isOpaqueHit(h,camera,root)&&(includeDecorativeOccluders||!isDecorativeVisual(h.object)));let parent=hit?.object;while(parent&&!roots.has(parent))parent=parent.parent;return Boolean(parent);
+   const area=projectedArea(bounds,camera);if(area<.00015)continue;
+   const check=point=>{const projected=point.clone().project(camera);if(Math.abs(projected.x)>.98||Math.abs(projected.y)>.98||projected.z>1||projected.z< -1||origin.distanceTo(point)>=maxDistance)return false;
+    ray.far=Math.min(maxDistance,origin.distanceTo(point)+.02);ray.set(origin,point.clone().sub(origin).normalize());const hit=ray.intersectObject(root,true).find(h=>h.distance<maxDistance&&isOpaqueHit(h,camera,root)&&(includeDecorativeOccluders||!isDecorativeVisual(h.object)));let parent=hit?.object;while(parent&&!roots.has(parent))parent=parent.parent;
+    if(!parent)return false;
+    const hitNdc=hit.point.clone().project(camera);
+    const centrality=Math.max(Math.abs(hitNdc.x),Math.abs(hitNdc.y));
+    if(centrality>.9&&area<.015)return false;
+    score=Math.max(score,area*(1-.8*centrality**2));
+    return true;
    };
    for(const fraction of[.25,.5,.85]){const point=center.clone();point.y=bounds.min.y+(bounds.max.y-bounds.min.y)*fraction;if(check(point))visible++;}
    if(!visible){let probes=0;for(const point of surfaceSamples(obj,frustum,origin,maxDistance)){const projected=point.clone().project(camera);if(Math.abs(projected.x)>1||Math.abs(projected.y)>1||projected.z>1||projected.z< -1)continue;if(probes++>=12)break;if(check(point)&&++visible>=3)break;}}
    visibleSamples=Math.max(visibleSamples,visible);
   }
-  if(visibleSamples){const sourceKey=[...object.sourceKeys??[]][0],match=sourceKey?.match(/^(node|way|relation)\/(\d+)$/);subjects.push({objectId:object.objectId,name:object.name,poiIds:[...object.poiIds??[]],sourceKeys:[...object.sourceKeys??[]],legacySubjectKeys:[...object.legacySubjectKeys??[]],sourceRefs:structuredClone(object.sources??[]),...(match?{osmType:match[1],osmId:match[2]}:{}),visibleSamples});}
- }return subjects;
+  if(visibleSamples){const sourceKey=[...object.sourceKeys??[]][0],match=sourceKey?.match(/^(node|way|relation)\/(\d+)$/);subjects.push({score,subject:{objectId:object.objectId,name:object.name,poiIds:[...object.poiIds??[]],sourceKeys:[...object.sourceKeys??[]],legacySubjectKeys:[...object.legacySubjectKeys??[]],sourceRefs:structuredClone(object.sources??[]),...(match?{osmType:match[1],osmId:match[2]}:{}),visibleSamples}});}
+ }
+ return dedupePhotoSubjects(subjects.sort((a,b)=>b.score-a.score).map(({subject})=>subject));
 }

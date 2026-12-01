@@ -1,5 +1,6 @@
+export const DEFAULT_PHOTO_FILTER = 'none';
 export const PHOTO_FILTERS = Object.freeze([
-  {id:'none', label:'原色', tone:'none', vignette:0},
+  {id:DEFAULT_PHOTO_FILTER, label:'原色', tone:'none', vignette:0},
   {id:'changsha-film', label:'长沙胶片', tone:'contrast(1.08) saturate(0.88) sepia(0.15)', vignette:0.13},
   {id:'xiangjiang-cool', label:'湘江清冷', tone:'contrast(1.03) saturate(0.86) hue-rotate(12deg)', vignette:0.10},
   {id:'misty-vintage', label:'烟雨旧照', tone:'brightness(1.06) contrast(0.88) saturate(0.74) sepia(0.21)', vignette:0.09},
@@ -7,7 +8,7 @@ export const PHOTO_FILTERS = Object.freeze([
 ].map(preset=>Object.freeze(preset)));
 
 export function normalizePhotoFilter(value) {
-  return PHOTO_FILTERS.find(preset=>preset.id===value)?.id ?? 'none';
+  return PHOTO_FILTERS.find(preset=>preset.id===value)?.id ?? DEFAULT_PHOTO_FILTER;
 }
 
 const filterSupport = new WeakMap();

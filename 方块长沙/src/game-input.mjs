@@ -48,12 +48,13 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
   const now = () => win.performance?.now() ?? performance.now();
   let sampledAt = now();
   let drag = false, travel = 0, lastX = 0, lastY = 0, yaw = 0, pitch = 0;
+  let orbitWheel = 0;
   function listen(target, type, fn, options) { target.addEventListener(type, fn, options);
     removers.push(() => target.removeEventListener(type, fn, options)); }
   const touch = movePad && bindTouchControls({ canvas, pad: movePad, listen, getContext,
     onLook(dx, dy) { yaw += dx; pitch += dy; }, onMove: onManualMove, onStop: onTouchStop });
   function clear() { keys.clear(); sampledKeys.clear(); changes.length = 0; sampledAt = now();
-    touch?.clear(); drag = false; yaw = pitch = 0; canvas.style.cursor = ''; }
+    touch?.clear(); drag = false; yaw = pitch = orbitWheel = 0; canvas.style.cursor = ''; }
   function changeKey(e, down) {
     if (keys.has(e.code) === down) return;
     if (down) keys.add(e.code); else keys.delete(e.code);
@@ -97,6 +98,12 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
     canvas.focus({preventScroll:true}); canvas.style.cursor = 'grabbing';
   });
   listen(canvas, 'contextmenu', e => e.preventDefault());
+  listen(canvas, 'wheel', e => {
+    if (!getContext().movement || getModal?.() || e.ctrlKey || !Number.isFinite(e.deltaY) || !e.deltaY) return;
+    const pixels = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * canvas.clientHeight : e.deltaY;
+    orbitWheel += Math.max(-240, Math.min(240, pixels));
+    e.preventDefault();
+  }, {passive:false});
   listen(win, 'mouseup', () => { drag = false; canvas.style.cursor = ''; });
   listen(win, 'mousemove', e => {
     if (!getContext().look) return;
@@ -136,8 +143,9 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
     const context = getContext(), result = {
       ...movement(keys, context),
       yawDelta: context.look ? yaw : 0, pitchDelta: context.look ? pitch : 0,
+      ...(context.movement && orbitWheel ? {orbitZoom:{pixels:orbitWheel}} : {}),
     };
-    yaw = pitch = 0; return result;
+    yaw = pitch = orbitWheel = 0; return result;
   }
   function consumeFrame(start, end) {
     if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end < sampledAt)
@@ -161,7 +169,10 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
       used++;
     }
     add(end); changes.splice(0, used); sampledAt = end;
-    if (intervals.length) Object.assign(intervals[0].input, {yawDelta:look.yawDelta,pitchDelta:look.pitchDelta});
+    if (intervals.length) {
+      const {yawDelta,pitchDelta,orbitZoom} = look;
+      Object.assign(intervals[0].input, {yawDelta,pitchDelta,...(orbitZoom?{orbitZoom}:{})});
+    }
     return intervals;
   }
   return { clear, sample, consumeFrame, dispose() { clear(); for (const remove of removers) remove(); touch?.dispose(); } };

@@ -113,6 +113,7 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
 
   const arms = [];
   const legs = [];
+  const knees = [];
   for (const side of [-1, 1]) {
     const arm = new THREE.Group();
     arm.name = side < 0 ? 'arm-left' : 'arm-right';
@@ -127,9 +128,11 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     leg.name = side < 0 ? 'leg-left' : 'leg-right';
     leg.position.set(side * 0.18, 0.70, 0);
     root.add(leg);
-    box(leg, 'trouser-leg', 0.29, 0.63, 0.32, 0, -0.31, 0, trousers);
-    box(leg, 'trouser-cuff', 0.30, 0.07, 0.33, 0, -0.605, 0, trim);
-    box(leg, 'shoe', 0.32, 0.15, 0.44, 0, -0.635, -0.035, shoe);
+    const thigh=box(leg, 'trouser-leg', 0.29, 0.63, 0.32, 0, -0.31, 0, trousers);
+    const knee=new THREE.Group();leg.add(knee);
+    const shin=box(knee, 'trouser-cuff', 0.30, 0.07, 0.33, 0, -0.605, 0, trim);
+    const foot=box(knee, 'shoe', 0.32, 0.15, 0.44, 0, -0.635, -0.035, shoe);
+    knees.push({knee,thigh,shin,foot});
     legs.push(leg);
   }
 
@@ -194,6 +197,7 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   let wasCycling=false;
   function pose({mode='idle',steer=0,phase=0,speed=0,run=false,dt=0,polish=false,idlePhase=phase,umbrellaOpen=false,handGlow=false,lantern=false}={}) {
     const cycling=mode==='bike';
+    const jumping=mode==='jump';
     const blend=dt>0&&!(wasCycling&&!cycling)?1-Math.exp(-18*dt):1;
     wasCycling=cycling;
     const walking=mode==='walk', photographing=mode==='photo'||mode==='selfie'||mode==='camera'||mode==='group-photo';
@@ -204,16 +208,25 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
       const wave=(mode==='selfie'||mode==='wave'||mode==='group-photo')&&i===1;
       const shoulder=polish&&walking&&run?Math.sin(phase)*.04:0;
       const idleSway=polish&&mode==='idle'?Math.sin(idlePhase)*.025:0;
-      const ax=cycling?.68:photographing&&i===0?1.08:open&&i===1?.48:lit&&i===0?.31:
+      const ax=cycling?.68:jumping?(i?.45:1.20):photographing&&i===0?1.08:open&&i===1?.48:lit&&i===0?.31:
         (i?-1:1)*(swing+shoulder+idleSway);
-      const az=cycling?(i?-.13:.13):wave?2.35+Math.sin(phase*2)*.10:0;
+      const az=cycling?(i?-.13:.13):jumping?(i?.20:-.20):wave?2.35+Math.sin(phase*2)*.10:0;
       const gripBlend=(open&&i===1||lit&&i===0)?1:blend;
       arms[i].rotation.x+=(ax-arms[i].rotation.x)*gripBlend;
       arms[i].rotation.z+=(az-arms[i].rotation.z)*gripBlend;
       arms[i].rotation.y=cycling?steer*.65:0;
       legs[i].position.y=cycling?.94+.13*Math.sin(phase+i*Math.PI):.70;
       legs[i].position.z=cycling?.09:0;
-      legs[i].rotation.x+=((cycling?.19+.25*Math.cos(phase+i*Math.PI):walking?swing*(i?1:-1):0)-legs[i].rotation.x)*blend;
+      legs[i].rotation.x+=((cycling?.19+.25*Math.cos(phase+i*Math.PI):jumping?(i?.46:.82):walking?swing*(i?1:-1):0)-legs[i].rotation.x)*blend;
+      const {knee,thigh,shin,foot}=knees[i];
+      knee.position.y=jumping?-.31:0;
+      knee.rotation.x=jumping?(i?-.99:-1.27):0;
+      thigh.position.y=jumping?-.155:-.31;
+      thigh.scale.y=jumping?.33/.63:1;
+      shin.position.y=jumping?-.145:-.605;
+      shin.scale.y=jumping?.30/.07:1;
+      shin.material=jumping?trousers:trim;
+      foot.position.y=jumping?-.325:-.635;
     }
     cameraProp.visible=photographing;
     cameraProp.rotation.x=-arms[0].rotation.x;
