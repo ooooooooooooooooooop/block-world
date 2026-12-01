@@ -74,7 +74,7 @@ export function* loadedInteractionPlaces(entries, from, {standingAt,bodyRadius,t
         if(!room||transitSpaceId!==undefined&&transitSpaceId!==room.id)continue;
         const anchors=transitAnchors(from,record.points,standingAt);
         if(anchors.length)yield {
-          id:room.id,kind:'foyer',name:room.level,anchors,estimated:true,basis:COURT_TRANSIT.basis,
+          id:room.id,kind:'foyer',name:room.level,anchors,estimated:true,basis:COURT_TRANSIT.basis,priorityOverNpc:true,
           description:'五一广场地下 6C–6D 公共连接（估算重建，乘车区域与站台未建）。6C 通往下沉庭院，6D 通往商业 G2。',
           exits:WUYI_TRANSIT_EXITS,
         };

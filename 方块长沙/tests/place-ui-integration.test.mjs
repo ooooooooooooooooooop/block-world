@@ -10,6 +10,7 @@ import {nearbyPlaceDestinations} from '../src/place-interactions.mjs';
 import {createJourney} from '../src/journey.mjs';
 import {planCurrentRoute} from '../src/route-resume.mjs';
 import {SURFACE_METRO_EXITS} from '../src/wuyi-metro-exits.mjs';
+import {MAP_MAX_SCALE,MAP_MIN_SCALE,computeUndergroundMapView,createUndergroundMapFocusState,drawUndergroundMapBadge,drawUndergroundMapLayer,formatMapScaleText,isUndergroundMapActive,measureUndergroundMapBadge} from '../src/game-hud.mjs';
 import * as i18n from '../src/i18n.mjs';
 
 const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
@@ -52,7 +53,8 @@ function fixture(){
     createArrivalBannerTracker,createJourney,planCurrentRoute,nearbyPlaceDestinations,bindGameInput,focusModal,restoreModalFocus,
     createExportLock,testWorld:world,testCalls:calls,
     testJourney:createJourney({pois:[destination],legacyVisited:[destination.id]}),setTimeout:()=>0,clearTimeout(){},
-    localStorage:{setItem(){}},manifest:{},requestAnimationFrame(){}});
+    localStorage:{setItem(){}},manifest:{},requestAnimationFrame(){},
+    MAP_MAX_SCALE,MAP_MIN_SCALE,computeUndergroundMapView,createUndergroundMapFocusState,drawUndergroundMapBadge,drawUndergroundMapLayer,formatMapScaleText,isUndergroundMapActive,measureUndergroundMapBadge});
   const key=code=>{
     clock+=10;
     const event=new Event('keydown',{cancelable:true});

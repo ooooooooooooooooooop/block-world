@@ -1836,7 +1836,10 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     for(const {road:sourceRoad}of nearby){
       const road=pedestrianExecution(entry,sourceRoad);if(!road)continue;
       const corridor=corridorFor(road);
-      const copies=road.authored?3:Math.max(1,road.crossSection?.bands.filter(b=>b.role==='sidewalk').length??0);
+      // Two ambient lanes can occupy the whole 6C throat while waiting for
+      // each other. Keep a single walker on the short reconstructed foyer.
+      const copies=wuyiTransitRoomForPath(sourceRoad)?.portalId==='6C'?1:
+        road.authored?3:Math.max(1,road.crossSection?.bands.filter(b=>b.role==='sidewalk').length??0);
       const routeSignature=JSON.stringify({kind:road.kind,width:road.width,points:road.points,frames:road.frames,bands:road.crossSection?.bands});
       for(let copy=0;copy<copies;copy++){
         const id=`${entry.key}:${road.id}:${copy}`;

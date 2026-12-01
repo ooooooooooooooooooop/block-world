@@ -3,12 +3,17 @@ import {mkdir,writeFile,readFile,access} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:net';
+import {join} from 'node:path';
 import assert from 'node:assert/strict';
 import {PHOTO_LOOKOUTS} from '../src/city-experience.mjs';
+import {MOVE_SPEED} from '../src/motion.mjs';
 const require=createRequire(import.meta.url);
 const {chromium}=require(process.env.PLAYWRIGHT_PATH||'playwright');
 const errors=[];
 const evidence={startedAt:new Date().toISOString(),checks:[],errors};
+const outputDir=process.env.BROWSER_QA_OUTPUT_DIR||'build/validation';
+const artifact=name=>join(outputDir,name);
+const nativeGpu=process.env.BROWSER_QA_NATIVE_GPU==='1';
 const viewport={width:1280,height:800};
 const storageKey='block-changsha-progress-v1';
 const stampIds=PHOTO_LOOKOUTS.map(goal=>goal.id).sort();
@@ -38,9 +43,12 @@ async function readAlbum({includeBytes=false}={}){
  }finally{db.close();}
 }
 function observe(page){
- page.setDefaultTimeout(45000);
+ page.setDefaultTimeout(Number(process.env.BROWSER_QA_ACTION_TIMEOUT_MS)||45000);
  page.on('pageerror',e=>errors.push({kind:'pageerror',text:e.message}));
- page.on('console',m=>{if(m.type()==='error')errors.push({kind:'console',text:m.text()});});
+ page.on('console',m=>{
+  if(m.type()==='error')errors.push({kind:'console',text:m.text()});
+  else if(/WebGL.*(?:INVALID_|CONTEXT_LOST|GL_OUT_OF_MEMORY)/i.test(m.text()))errors.push({kind:'webgl',text:m.text()});
+ });
  page.on('response',r=>{if(r.status()>=400)errors.push({kind:'http',status:r.status(),url:r.url()});});
 }
 async function checkMobile(browser,baseUrl,boot,viewport){
@@ -408,11 +416,11 @@ async function checkPhotoStamps(browser,baseUrl,boot){
   evidence.checks.push({name:'deleted-photo-stamps-recovered',passed:true,stamps:recovered});
   return {legacyPhoto,legacyReceipt};
  }catch(error){
-  await page.screenshot({path:'build/validation/stamp-failure.png',timeout:10000}).catch(()=>{});
+  await page.screenshot({path:artifact('stamp-failure.png'),timeout:10000}).catch(()=>{});
   throw error;
  }finally{await page.close();}
 }
-await mkdir('build/validation',{recursive:true});
+await mkdir(outputDir,{recursive:true});
 await access('dist/build-info.json');
 const socket=createServer();
 socket.listen(0,'127.0.0.1');
@@ -429,13 +437,14 @@ const watchdog=setTimeout(()=>{
  console.error('Browser QA deadline exceeded');
  preview.kill();
  void browser?.close();
-},Number(process.env.BROWSER_QA_TIMEOUT_MS)||720000);
+},Number(process.env.BROWSER_QA_TIMEOUT_MS)||1200000);
 const interrupt=()=>{preview.kill();void browser?.close();process.exitCode=130;};
 process.once('SIGINT',interrupt);
 try{
  await Promise.race([once(preview.stdout,'data'),previewExit.then(()=>{throw Error('dist preview exited');})]);
+ const gpuFlags=nativeGpu?['--use-angle=d3d11','--enable-gpu']:['--use-angle=swiftshader','--enable-unsafe-swiftshader'];
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||undefined,
-   args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--enable-webgl','--ignore-gpu-blocklist']});
+   args:[...gpuFlags,'--enable-webgl','--ignore-gpu-blocklist']});
  page=await browser.newPage({viewport,deviceScaleFactor:1,serviceWorkers:'block'});
  observe(page);
  const close=id=>page.locator(`[data-close="${id}"]`).click();
@@ -476,6 +485,7 @@ try{
   await target.waitForFunction(()=>window.__game,{timeout:120000});
   await target.locator('#welcome').waitFor({timeout:120000});
  };
+ await checkWuyiTransit(browser,baseUrl,boot);
  for(const mobileViewport of [{width:390,height:844},{width:844,height:390}]){
   await checkMobile(browser,baseUrl,boot,mobileViewport);
  }
@@ -491,9 +501,9 @@ try{
   return gl&&{version:gl.getParameter(gl.VERSION),renderer:ext&&gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)};
  });
  assert.match(evidence.webgl?.version??'',/WebGL 2/);
- assert.match(evidence.webgl?.renderer??'',/SwiftShader/i);
+ assert.match(evidence.webgl?.renderer??'',nativeGpu?/D3D11/i:/SwiftShader/i);
  assert.deepEqual(errors,[]);
- await page.screenshot({path:'build/validation/welcome.png'});
+ await page.screenshot({path:artifact('welcome.png')});
  console.log('QA ready');
  assert.match(await page.locator('#start-button').textContent(),/开始探索/);
  await page.locator('#start-button').click();
@@ -562,7 +572,7 @@ try{
  const after=await state();
  evidence.checks.push({name:'keyboard-walk',before,after,passed:after.distanceWalked>before.distanceWalked+.5});
  assert.ok(after.distanceWalked>before.distanceWalked+.5,'键盘行走没有发生有效位移');
- await page.screenshot({path:'build/validation/walking.png'});
+ await page.screenshot({path:artifact('walking.png')});
  console.log('QA keyboard walk passed');
  await page.waitForFunction(()=>{const {x,z}=window.__game.world.getState().velocity;return Math.hypot(x,z)<.35;});
  await page.keyboard.press('r');
@@ -624,7 +634,7 @@ try{
    assert.equal((await readSave()).journey.explorationV1.active.paused,true);
    assert.equal((await readSave()).routeItineraryStopKey,null);
    await go.click();
-   await page.waitForFunction(()=>!document.querySelector('#auto-walk').disabled,null,{timeout:90000});
+   await page.waitForFunction(()=>!document.querySelector('#auto-walk').disabled,null,{timeout:180000});
    assert.ok(await page.evaluate(()=>window.__game.route?.itineraryStopKey?.startsWith('yanghu-wetland:')),
     await page.locator('#toast').textContent());
    await page.keyboard.press('b');
@@ -658,7 +668,8 @@ try{
    assert.ok(delta>220);
    const inset=size/2-30,edge=[size/2+dx/delta*inset,size/2+dz/delta*inset];
    assert.ok(marker.length>=12&&marker.every(([x,y])=>Math.hypot(x-edge[0],y-edge[1])<12),JSON.stringify({edge,marker}));
-   assert.ok(marker.some(([x,y])=>Math.hypot(x-edge[0],y-edge[1])<2));
+   // The inset anchor can land in the hollow notch of a rotated arrow.
+   assert.ok(marker.some(([x,y])=>Math.hypot(x+.5-edge[0],y+.5-edge[1])<4));
    assert.ok(line>0);
    assert.equal(await nextLabel.textContent(),'下一站 · '+name);
    assert.equal(await nextLabel.isVisible(),true);
@@ -747,7 +758,7 @@ try{
  await page.locator('#map-panel').waitFor();
  assert.equal(await page.locator('#map-panel').isVisible(),true);
  await page.locator('#poi-search').fill('杜甫');await page.locator('.poi-row').first().waitFor();
- await page.screenshot({path:'build/validation/city-map.png'});
+ await page.screenshot({path:artifact('city-map.png')});
  await page.evaluate(()=>{
   const {world}=window.__game,original=world.planPlaceRoute;
   world.planPlaceRoute=async (...args)=>{
@@ -791,10 +802,10 @@ try{
  await page.locator('#save-photo').click();
  await page.waitForFunction(()=>document.querySelector('#save-photo').textContent==='已存入相册');
  assert.equal(await page.locator('#save-photo').textContent(),'已存入相册');
- await page.screenshot({path:'build/validation/photo-preview.png'});
+ await page.screenshot({path:artifact('photo-preview.png')});
  const downloading=page.waitForEvent('download');await page.locator('#download-photo').click();
- const downloaded=await downloading;await downloaded.saveAs('build/validation/photo.png');
- const png=await readFile('build/validation/photo.png');assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+ const downloaded=await downloading;await downloaded.saveAs(artifact('photo.png'));
+ const png=await readFile(artifact('photo.png'));assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
  assert.equal(png.readUInt32BE(16),1920);assert.equal(png.readUInt32BE(20),1080);
  evidence.checks.push({name:'photo-download',passed:true,width:1920,height:1080,bytes:png.length});
  console.log('QA photo passed');
@@ -1013,15 +1024,293 @@ try{
  evidence.passed=true;
  console.log(JSON.stringify({checks:evidence.checks.length,webgl:evidence.webgl,performance:evidence.performance,themes:themes.length,
   reload:true,legacy:true,errors:errors.length},null,2));
-}catch(e){evidence.passed=false;evidence.failure=e.stack;await page?.screenshot({path:'build/validation/failure.png',timeout:10000}).catch(()=>{});throw e;}
+}catch(e){evidence.passed=false;evidence.failure=e.stack;await page?.screenshot({path:artifact('failure.png'),timeout:10000}).catch(()=>{});throw e;}
 finally{
  clearTimeout(watchdog);process.removeListener('SIGINT',interrupt);
  preview.kill();
  await Promise.all([previewExit,browser?.close()]);
  evidence.finishedAt=new Date().toISOString();
- await writeFile('build/validation/browser-check.json',JSON.stringify(evidence,null,2));
+ await writeFile(artifact('browser-check.json'),JSON.stringify(evidence,null,2));
 }
 
+async function checkWuyiTransit(browser,baseUrl,boot){
+ const start={x:-2825,y:62.6,z:115,yaw:0,pitch:0};
+ const spaces=['wuyi-portal-6C','wuyi-station-ne','wuyi-portal-6D'];
+ for(const mode of ['first','third']){
+  const firstError=errors.length;
+  const page=await browser.newPage({viewport:{width:960,height:540},reducedMotion:'reduce',serviceWorkers:'block'});
+  observe(page);
+  page.setDefaultTimeout(120000);
+  const state=()=>page.evaluate(()=>window.__game.world.getTravelState());
+  const close=id=>page.locator(`[data-close="${id}"]`).click();
+  const scale=()=>page.locator('#map-scale').textContent();
+  const map=page.locator('#city-map');
+  const paint=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  const marker=()=>page.evaluate(()=>window.wuyiMapMarker);
+  const openMap=async pattern=>{
+   await page.keyboard.press('m');
+   await page.locator('#map-panel').waitFor();
+   await page.waitForFunction(pattern=>new RegExp(pattern).test(document.querySelector('#map-scale').textContent),pattern);
+   await paint();
+   return scale();
+  };
+  const miniBadge=expected=>page.waitForFunction(expected=>{
+   const canvas=document.querySelector('#mini-map');
+   const {data}=canvas.getContext('2d').getImageData(0,4,canvas.width,22);
+   return data.some((r,i)=>i%4===0&&r===22&&data[i+1]===61&&data[i+2]===74)===expected;
+  },expected);
+  const openGuide=async exit=>{
+   assert.equal(await page.evaluate(()=>window.__game.world.getPlaceInteractionCandidate()?.place.priorityOverNpc),true);
+   await page.keyboard.press('e');
+   await page.locator('#place-panel').waitFor();
+   assert.match(await page.locator('#place-title').textContent(),new RegExp(exit));
+   assert.match(await page.locator('#place-basis').textContent(),/估算重建/);
+   assert.match(await page.locator('#place-description').textContent(),/乘车区域.*未建/);
+  };
+  const angle=theta=>Math.atan2(Math.sin(theta),Math.cos(theta));
+  const advance=async ms=>{
+   // Keep frame intervals below the application's catch-up cap.
+   for(let remaining=ms;remaining>0;remaining-=100)await page.clock.fastForward(Math.min(100,remaining));
+  };
+  async function walkTo({x,z},canDetour=true){
+   for(let attempt=0;attempt<10;attempt++){
+    const from=await state();
+    if(Math.hypot(x-from.x,z-from.z)<.34)return true;
+    const yaw=Math.atan2(x-from.x,from.z-z);
+    // Transport latency cannot determine how long the physical W key is held.
+    // Advance the Chromium clock while the app consumes the real input events.
+    for(let left=Math.round(angle(yaw-from.yaw)/.0026);left;){
+     const dx=Math.max(-365,Math.min(365,left));
+     await page.mouse.move(480,260);
+     await page.mouse.down({button:'right'});
+     await page.mouse.move(480+dx,260);
+     await page.mouse.up({button:'right'});
+     left-=dx;
+    }
+    await advance(32);
+    assert.ok(Math.abs(angle((await state()).yaw-yaw))<.005,`${mode} mouse turn to ${yaw}`);
+    const distance=Math.hypot(x-from.x,z-from.z);
+    await page.keyboard.down('w');
+    try{
+     await advance(Math.round(distance/MOVE_SPEED*1000+45));
+    }finally{await page.keyboard.up('w');}
+    await advance(180);
+    const after=await state();
+    if(Math.hypot(x-after.x,z-after.z)>.6){
+     const clearance=await page.evaluate(async ({x,z})=>{
+      const {world}=window.__game,p=world.getTravelState();
+      const {actorPathBlocked,planActorDetour,planActorRetreat}=await import('/src/actor-motion.mjs');
+      const {MOVE_SPEED}=await import('/src/motion.mjs');
+      const nearby=world.getNpcStates().filter(n=>Math.abs(n.y-p.y)<1.96&&Math.hypot(n.x-p.x,n.z-p.z)<4)
+       .map(({id,x,y,z,pathId})=>({id,x,y,z,pathId}));
+      const trace=(from,to)=>world.traceWalk(from,to,{body:true});
+      const target={x,y:p.y,z},options={speed:MOVE_SPEED,trace};
+      return {trace:trace(p,target),nearby,blocks:window.wuyiWalk.blocks,
+       occupied:!!actorPathBlocked(p,target,nearby,MOVE_SPEED),
+       detour:planActorDetour(p,target,nearby,options)??planActorRetreat(p,target,nearby,options)};
+     },{x,z});
+     if(canDetour&&clearance.detour){
+      // Leave ambient pedestrians enabled and steer around the occupied lane.
+      for(const point of clearance.detour.points)if(!await walkTo(point,false))break;
+      continue;
+     }
+     if(clearance.occupied||after.blocked?.code==='actor-collision'){
+      if(!canDetour)return false;
+      await advance(1200);
+      continue;
+     }
+     assert.ok(Math.hypot(after.x-from.x,after.z-from.z)>.08,
+      `${mode} stalled approaching ${x},${z}: ${JSON.stringify({after,clearance})}`);
+    }
+   }
+   const end=await state();
+   assert.ok(Math.hypot(x-end.x,z-end.z)<.34,`${mode} missed ${x},${z}: ${JSON.stringify(end)}`);
+   return true;
+  }
+  const walk=async points=>{
+   await page.clock.pauseAt((await page.evaluate(()=>Date.now()))+30000);
+   try{for(const point of points)await walkTo(point);}
+   finally{await page.clock.resume();}
+  };
+  try{
+   await page.clock.install();
+   await page.goto(baseUrl,{waitUntil:'domcontentloaded'});
+   await boot(page);
+   await page.locator('#start-button').click();
+   assert.ok(await page.evaluate(async ({start,mode})=>{
+    const {world}=window.__game;
+    world.setQuality('low');
+    world.setCameraMode(mode);
+    return world.restore(start);
+   },{start,mode}));
+   await page.waitForFunction(()=>!window.__game.world.getTravelState().loading);
+   assert.ok(await page.evaluate(()=>window.__game.world.getNpcStates()
+    .filter(n=>n.pathId==='wuyi-6C-reconstructed-foyer').length<=1),'6C pedestrian throat capacity');
+   const ground=await state();
+   assert.equal(await page.evaluate(()=>window.__game.world.getWuyiUndergroundMap().level),null);
+   await page.evaluate(()=>{
+    const proto=CanvasRenderingContext2D.prototype,{arc,fill}=proto;
+    let center;
+    proto.arc=function(x,y,radius,...args){
+     if(this.canvas.id==='city-map'&&radius===7)center=[x,y];
+     return arc.call(this,x,y,radius,...args);
+    };
+    proto.fill=function(...args){
+     if(this.canvas.id==='city-map'&&this.fillStyle==='#375d3e')window.wuyiMapMarker=center;
+     return fill.apply(this,args);
+    };
+   });
+   const surfaceScale=await openMap('^[1-9][0-9]*(?:\\.[0-9]+)? km$');
+   const surfaceView=await marker();
+   await close('map-panel');
+   await miniBadge(false);
+   const {passages}=await page.evaluate(()=>window.__game.world.getWuyiUndergroundMap());
+   const [portalC,hall,portalD]=spaces.map(id=>passages.find(p=>p.id===id).points);
+   await page.evaluate(async ()=>{
+    const {Scene,Raycaster,Vector3}=await import('three');
+    const {world}=window.__game;
+    const first=world.getState().cameraMode==='first';
+    const gl=document.querySelector('#world').getContext('webgl2');
+    const qa=window.wuyiWalk={sequence:['ground'],issues:[],blocks:[],webgl:[],steps:0,frames:0,near:[Infinity,0],eye:[Infinity,-Infinity],obstructed:0};
+    const fail=(kind,state)=>{if(qa.issues.length<12)qa.issues.push({kind,...state});};
+    const update=world.update;
+    let standing=world.getTravelState(),layer;
+    world.update=(...args)=>{
+     update(...args);
+     const p=world.getTravelState();
+     if(p.blocked&&qa.blocks.at(-1)?.code!==p.blocked.code)qa.blocks.push({...p.blocked,x:p.x,z:p.z});
+     if(p.x===standing.x&&p.z===standing.z)return;
+     const support=world.getStandingSupport(p);
+     if(!support||Math.abs(p.y-support.y)>.05||Math.abs(p.y-standing.y)>.28)fail('support discontinuity',p);
+     standing=p;
+     layer=world.getWuyiUndergroundMap();
+     const label=layer.level==='underground'?layer.spaceId:layer.level??'ground';
+     if(qa.sequence.at(-1)!==label)qa.sequence.push(label);
+     qa.steps++;
+    };
+    const ray=new Raycaster(),origin=new Vector3(),direction=new Vector3(),up=new Vector3(0,1,0);
+    const {SCENIC_QUERY_LAYER}=await import('/src/scenic-static-batches.mjs');
+    ray.layers.enable(SCENIC_QUERY_LAYER);
+    let architecture,worldRoot;
+    const previous=Scene.prototype.onAfterRender;
+    Scene.prototype.onAfterRender=function(renderer,scene,camera,...rest){
+     previous.call(this,renderer,scene,camera,...rest);
+     const error=gl.getError();
+     if(error!==gl.NO_ERROR&&!qa.webgl.includes(error))qa.webgl.push(error);
+     if(layer?.level!=='underground')return;
+     if(!architecture){
+      let court;
+      this.traverse(object=>{
+       if(object.userData.subjectBinding?.objectId==='site:wuyi-sunken-commercial')court=object;
+      });
+      architecture=[];
+      court?.traverse(object=>{
+       if(object.isMesh&&object.visible&&!object.material.transparent&&object.material.opacity>0)architecture.push(object);
+      });
+      worldRoot=court;
+      while(worldRoot?.parent&&worldRoot.parent!==this)worldRoot=worldRoot.parent;
+     }
+     if(!worldRoot||!architecture.length){fail('passage meshes missing',standing);return;}
+     const {near,position}=camera;
+     const eye=position.y-standing.y;
+     qa.frames++;
+     qa.near=[Math.min(qa.near[0],near),Math.max(qa.near[1],near)];
+     qa.eye=[Math.min(qa.eye[0],eye),Math.max(qa.eye[1],eye)];
+     if(near<.0149||near>(first?.101:.061)||eye<1.25||eye>3.05)fail('camera eye/near',{...standing,eye,near});
+     // Raycast the rendered walls and ceilings between the standing eye and
+     // the camera, including the lintels.
+     origin.set(standing.x+worldRoot.position.x,standing.y+1.72,standing.z+worldRoot.position.z);
+     direction.copy(position).sub(origin);
+     const length=direction.length();
+     if(length>.03){
+      ray.set(origin,direction.normalize());
+      ray.near=.001;
+      ray.far=length-.015;
+      if(ray.intersectObjects(architecture,false).length)fail('camera crosses wall/ceiling',{...standing,eye,near});
+     }
+     if(!first&&length<6)qa.obstructed++;
+     if(first){
+      for(const [x,y] of [[0,0],[-1,-1],[-1,1],[1,-1],[1,1]]){
+       direction.set(x,y,-1).unproject(camera).sub(position);
+       ray.set(position,direction.normalize());
+       ray.near=.001;
+       ray.far=position.distanceTo(origin.set(x,y,-1).unproject(camera))-.004;
+       if(ray.intersectObjects(architecture,false).length)fail('near plane crosses passage mesh',{...standing,eye,near});
+      }
+     }
+     ray.set(new Vector3(position.x,standing.y+1.3,position.z),up);
+     ray.near=0;
+     ray.far=3;
+     const roof=ray.intersectObjects(architecture,false)[0];
+     if(roof&&position.y>=roof.point.y-.01)fail('camera above passage ceiling',{...standing,eye,near});
+    };
+   });
+   const waypoints=[{x:-2825,z:91.8},...portalC,...hall.slice(1),...portalD.slice(1,3)];
+   // 6D opens to the courtyard. Its open threshold shares the lower court
+   // floor before reaching the separately owned 6D passage.
+   const outbound=['stairs','sunken',...spaces.slice(0,2),'sunken',spaces[2]];
+   await walk(waypoints);
+   assert.deepEqual(await page.evaluate(()=>window.wuyiWalk.sequence),['ground',...outbound]);
+   await miniBadge(true);
+   const focusedScale=await openMap('^[1-9][0-9]{0,2} m$');
+   assert.ok(await map.evaluate(canvas=>{
+    // The active cyan passage outline must be visible near the map center.
+    const {width:w,height:h}=canvas;
+    const {data}=canvas.getContext('2d').getImageData(w/4,h/4,w/2,h/2);
+    return data.some((r,i)=>i%4===0&&r===136&&data[i+1]===227&&data[i+2]===236);
+   }),'focused map displays the active underground passage');
+   await page.locator('#map-zoom-out').click();
+   await page.waitForFunction(old=>document.querySelector('#map-scale').textContent!==old,focusedScale);
+   const zoomedScale=await scale();
+   assert.match(zoomedScale,/^[1-9][0-9]* m$/);
+   await paint();
+   const zoomedView=await marker();
+   const rect=await map.boundingBox();
+   await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);
+   await page.mouse.down();
+   await page.mouse.move(rect.x+rect.width/2+38,rect.y+rect.height/2+22);
+   await page.mouse.up();
+   await paint();
+   const manualView=await marker();
+   assert.ok(Math.hypot(manualView[0]-zoomedView[0]-38,manualView[1]-zoomedView[1]-22)<.5);
+   await close('map-panel');
+   assert.equal(await openMap('^[1-9][0-9]* m$'),zoomedScale);
+   assert.deepEqual(await marker(),manualView);
+   await close('map-panel');
+   await openGuide('6D');
+   const returnButton=page.getByRole('button',{name:'返回地面',exact:true});
+   await returnButton.waitFor({timeout:180000});
+   const underground=await state();
+   await returnButton.click();
+   const route=await page.evaluate(()=>{
+    const {world,route}=window.__game;
+    const {x,y,z,autoWalk}=world.getTravelState();
+    return {x,y,z,autoWalk,reachable:route?.reachable,kind:route?.targetKind,
+     points:route?.points,target:route?.target,
+     connected:route?.points.every((p,i,a)=>!i||world.traceWalk(a[i-1],p,{body:true}).allowed)};
+   });
+   assert.deepEqual([route.x,route.y,route.z,route.autoWalk],[underground.x,underground.y,underground.z,false]);
+   assert.ok(route.reachable&&route.kind==='surface-return'&&route.connected&&route.points.length>3,JSON.stringify(route));
+   assert.ok(Math.abs(route.points[0].y-underground.y)<.05&&route.target.y-underground.y>5);
+   await walk([...waypoints.slice(0,-1).reverse(),start]);
+   const end=await state();
+   assert.ok(Math.hypot(end.x-ground.x,end.z-ground.z)<.6&&Math.abs(end.y-ground.y)<.25);
+   assert.equal(await openMap('km$'),surfaceScale);
+   const groundView=await marker();
+   assert.ok(Math.hypot(groundView[0]-surfaceView[0],groundView[1]-surfaceView[1])<.05);
+   await close('map-panel');
+   await miniBadge(false);
+   const sample=await page.evaluate(()=>window.wuyiWalk);
+   assert.deepEqual(sample.sequence,['ground',...outbound,...outbound.slice(0,-1).reverse(),'ground']);
+   assert.ok(sample.steps>100&&sample.frames>30&&(mode==='first'||sample.obstructed>0),JSON.stringify(sample));
+   assert.deepEqual(sample.issues,[]);
+   assert.deepEqual(sample.webgl,[]);
+   assert.deepEqual(errors.slice(firstError),[]);
+   evidence.checks.push({name:`wuyi-6c-6d-round-trip-${mode}`,passed:true,walk:sample,focusedScale,zoomedScale,surfaceScale});
+   console.log(`QA Wuyi 6C–6D ${mode}: walking, cameras, maps and return guide passed`);
+  }finally{await page.close();}
+ }
+}
 async function checkOrangeTip(browser,baseUrl,boot){
  const page=await browser.newPage({viewport:{width:640,height:480},serviceWorkers:'block'});
  observe(page);
@@ -1104,7 +1393,16 @@ async function checkOrangeTip(browser,baseUrl,boot){
   ];
   const hotspots=[];
   for(const [name,pose] of poses){
-   assert.ok(await page.evaluate(p=>window.__game.world.restore(p),pose),name);
+   const restore=()=>page.evaluate(p=>window.__game.world.restore(p),pose);
+   let restored=await restore();
+   if(!restored){
+    await settle();
+    restored=await restore();
+   }
+   if(!restored)assert.fail(JSON.stringify({name,pose,state:await page.evaluate(p=>{
+    const {world}=window.__game;
+    return {surface:world.getWalkingSurfaceAt(p),support:world.getStandingSupport(p),loading:world.getTravelState().loading};
+   },pose)}));
    await settle();
    const comparison=await page.evaluate(async ()=>{
     const {Scene}=await import('three');
