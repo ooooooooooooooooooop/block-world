@@ -32,22 +32,41 @@ export function scenicFootwayElevations(entries){
 
 // Navigation may use a retained source walking node before the tile is loaded.
 // Arrival always requires its loaded, physically qualified counterpart below.
-export function scenicDestination(poi,from,bindings){
- const cityStop=cityStopByKey.get(poi?.destinationAnchorId);
+function registeredDestinations(poi,bindings){
+ const requested=poi.itineraryStopKey??poi.destinationAnchorId;
+ const cityStop=cityStopByKey.get(requested);
  if(cityStop&&cityStop.poiId===poi.id){
   const current=bindings.get(cityStop.poiId)?.anchors.get(cityStop.key);
-  return current?structuredClone(current):{
+  return [current?structuredClone(current):{
    id:cityStop.key,role:cityStop.role,world:{...cityStop.destination.world},public:null,
    sourceVersion:cityStop.sourceVersion,
-  };
+  }];
  }
- const area=scenicAreaFor(poi);if(!area)return null;
- const requested=poi.destinationAnchorId,stops=requested?area.stops.filter(s=>anchorId(area,s)===requested):area.stops;
- const stop=[...stops].sort((a,b)=>Math.hypot(a.world.x-from.x,a.world.z-from.z)-Math.hypot(b.world.x-from.x,b.world.z-from.z))[0];
- if(!stop)return null;
- const current=bindings.get(area.poiId)?.anchors.get(anchorId(area,stop));
- if(current?.public)return {...current,objectId:area.objectId};
- return {id:anchorId(area,stop),role:stop.role,objectId:area.objectId,world:{...stop.world},connectionId:null,public:null,source:{url:area.source,graphNode:stop.nodeId},sourceVersion:SCENIC_DATA.version,qualification:'source-walking-node-awaiting-loaded-support'};
+ const area=scenicAreaFor(poi);if(!area)return [];
+ return area.stops.filter(stop=>!requested||anchorId(area,stop)===requested).map(stop=>{
+  const id=anchorId(area,stop),current=bindings.get(area.poiId)?.anchors.get(id);
+  if(current)return {...current,objectId:area.objectId};
+  return {id,role:stop.role,objectId:area.objectId,world:{...stop.world},connectionId:null,public:null,source:{url:area.source,graphNode:stop.nodeId},sourceVersion:SCENIC_DATA.version,qualification:'source-walking-node-awaiting-loaded-support'};
+ });
+}
+
+export function scenicCandidates(poi,bindings){
+ return registeredDestinations(poi,bindings).filter(anchor=>anchor.public===true);
+}
+
+// With a planner, evaluate the complete walk to each supported arrival.
+// Without one the synchronous legacy lookup supplies an anchor for streaming.
+export function scenicDestination(poi,from,bindings,plan){
+ const registered=registeredDestinations(poi,bindings),publicAnchors=registered.filter(a=>a.public===true);
+ if(!plan)return publicAnchors[0]??registered[0]??null;
+ return (async()=>{
+  let best=null;
+  for(const anchor of publicAnchors){
+   const route=await plan(anchor,from);
+   if(route?.reachable&&Number.isFinite(route.distance)&&(!best||route.distance<best.route.distance))best={...anchor,route};
+  }
+  return best;
+ })();
 }
 
 export function registerCityScenicPlaces(entry,bindings,standingAt,bodyWalk){

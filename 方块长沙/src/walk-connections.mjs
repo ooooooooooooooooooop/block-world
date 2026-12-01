@@ -78,20 +78,28 @@ export function traceLoadedWalk(from,to,{trace,isLoaded,heightAt,chunkSize,suppo
  * target intervals retain their own validity and source fractional costs.
  * A cache belongs to exactly one graph/environment snapshot.
  */
-export async function findWalkRoute(graph,start,target,{trace,isCurrent=()=>true,cache=new Map(),budgetMs=24,...options}={}){
+export async function findWalkRoute(graph,start,target,{trace,isCurrent=()=>true,cache=new Map(),budgetMs=24,anchorId=null,...options}={}){
  if(typeof trace!=='function')throw new TypeError('A walking route requires a physical trace');
  if(!(budgetMs>0)||!Number.isFinite(budgetMs))throw new RangeError('Invalid route work budget');
  const excluded=new Set(),evidence={attempts:0,computed:0,reused:0,rejected:[],deferred:[],yieldCount:0},now=()=>performance.now();let slice=now();
  const check=()=>{if(!isCurrent())throw new Error('navigation-environment-changed');};
  const checkpoint=async()=>{check();if(now()-slice<budgetMs)return;await new Promise(resolve=>setTimeout(resolve,0));evidence.yieldCount++;slice=now();check();};
  const key=(edgeId,fromT,toT)=>JSON.stringify([edgeId,fromT,toT]);
+ let preferBands=graph?.hasWalkingBands;
  while(true){
   await checkpoint();evidence.attempts++;
-  const route=await findRouteAsync(graph,start,target,{...options,checkpoint,segmentAccept:(edge,fromT,toT)=>!excluded.has(key(edge.id,fromT,toT))&&(!options.segmentAccept||options.segmentAccept(edge,fromT,toT))});
-  check();if(!route.reachable)return{...route,physicalValidation:evidence};
+  const route=await findRouteAsync(graph,start,target,{...options,checkpoint,segmentAccept:(edge,fromT,toT)=>(!preferBands||!edge.hasSidewalk||fromT===toT)&&!excluded.has(key(edge.id,fromT,toT))&&(!options.segmentAccept||options.segmentAccept(edge,fromT,toT))});
+  check();
+  if(!route.reachable&&preferBands){preferBands=false;continue;}
+  route.anchorId=anchorId;
+  route.rejectReason=route.reachable?null:evidence.rejected.at(-1)?.rejectReason??route.reason;
+  if(!route.reachable)return{...route,physicalValidation:evidence};
   let invalid=false;const deferred=[];
   for(const segment of route.segments){
-   await checkpoint();const k=key(segment.edgeId,segment.fromT,segment.toT);let result;
+   await checkpoint();
+   const edge=graph.edges[segment.edgeId];
+   Object.assign(segment,{kind:edge.kind,source:edge.source,sourceSegment:edge.sourceSegment});
+   const k=key(segment.edgeId,segment.fromT,segment.toT);let result;
    if(cache.has(k)){result=cache.get(k);evidence.reused++;}else{
     result=await trace(segment.from,segment.to,segment);check();
     if(typeof result?.allowed!=='boolean')throw new TypeError('Invalid route physical result');
@@ -99,7 +107,7 @@ export async function findWalkRoute(graph,start,target,{trace,isCurrent=()=>true
     if(result.reverseProof)cache.set(key(segment.edgeId,segment.toT,segment.fromT),result.reverseProof);
     evidence.computed++;
    }
-   if(!result.allowed){excluded.add(k);invalid=true;evidence.rejected.push({...segment,reason:result.reason,at:result.last});}
+   if(!result.allowed){excluded.add(k);invalid=true;evidence.rejected.push({...segment,anchorId,rejectReason:result.reason,reason:result.reason,at:result.last});}
    if(result.deferred?.length)deferred.push({edgeId:segment.edgeId,sourceEdge:segment.sourceEdge,fromT:segment.fromT,toT:segment.toT,from:segment.from,to:segment.to,ranges:result.deferred});
   }
   check();if(!invalid){evidence.deferred=deferred;return{...route,physicalValidation:evidence};}
@@ -162,7 +170,7 @@ export function executionWalkPath(path,connection){
  * Local contact edges exist only after a complete physical walk succeeds.
  * It does not invent a station beyond an exit's closed modeled end.
  */
-export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,bridgeContactTrace=bodyTrace,standingAt,roadHeight,prepareConnections,nativeAreaEdges=new Map(),nativeAreaNodes=new Map(),sourceFootways=[],joinRadius=24,roadRadius=150,isCurrent=()=>true,budgetMs=24}={}){
+export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,bridgeContactTrace=bodyTrace,standingAt,roadHeight,prepareConnections,nativeAreaEdges=new Map(),nativeAreaNodes=new Map(),sourceFootways=[],loadedRoads=[],joinRadius=24,roadRadius=150,isCurrent=()=>true,budgetMs=24}={}){
  const now=()=>performance.now(),began=now(),timings={},nodes=[],edges=[],local=[],ports=new Map(),byContact=new Map(),accepted=[],rejected=[],parents=new Map();
  // Results belong to this immutable construction only. Direction and exact
  // XYZ stay in the key: stairs and stacked floors are not interchangeable.
@@ -310,10 +318,50 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
  timings.roadContacts=now()-began-timings.connectionLayout-timings.roadHeights-timings.authoredPaths-timings.localContacts;
  const assemblyBegan=now();
  const portGroups=new Map();for(const p of ports.values()){if(!portGroups.has(p.edge.id))portGroups.set(p.edge.id,[]);portGroups.get(p.edge.id).push(p);}
+ // Bind loaded ribbon geometry only to consecutive matching native graph nodes.
+ // Each sidewalk and each lateral crossing still requires an actual body walk.
+ const bandsByPair=new Map(),pair=(a,b)=>[String(a),String(b)].sort().join('/');
+ for(const road of loadedRoads){
+  if(road.walkable===false||!road.frames||!road.nativeNodeIds)continue;
+  for(const band of road.crossSection?.bands??[]){
+   if(!['sidewalk','walkway'].includes(band.role)||band.max-band.min<2*ACTOR_BODY.radius)continue;
+   const offset=(band.max+band.min)/2;
+   for(let i=1;i<road.points.length;i++){
+    const ids=road.nativeNodeIds.slice(i-1,i+1);
+    if(ids.length!==2||ids.some(id=>!liveRoadNodes.has(id)))continue;
+    const ends=ids.map((id,j)=>{
+     const k=i-1+j,raw=road.points[k],frame=road.frames[k],node=liveRoadNodes.get(id);
+     if(horizontal(raw,node)>.02||Math.abs(raw.y+band.y-node.y)>1.25)return null;
+     const p={x:raw.x+frame[0]*offset,z:raw.z+frame[1]*offset,y:raw.y+band.y};
+     const y=roadHeight(p);return Number.isFinite(y)&&Math.abs(y-p.y)<=1.25?{...p,y}:null;
+    });
+    if(ends.some(p=>!p))continue;
+    const key=pair(...ids);
+    if(!bandsByPair.has(key))bandsByPair.set(key,[]);
+    bandsByPair.get(key).push({ids,ends,road,band,i});
+   }
+  }
+ }
+ const bandNodes=new Map(),bandEdges=new Set();
  let sourceEdges=0;
  for(const e of roads.edges){
   if(++sourceEdges%512===0)await yieldFrame();
   const area=nativeAreaEdges.get([String(e.fromId),String(e.toId)].sort().join('/')),source={network:'road',sourceEdge:e.id,...(e.sourceBinding?{sourceBinding:e.sourceBinding,physicalValidation:e.physicalValidation}: {}),...(area?{sourceBinding:area,physicalValidation:'required-at-runtime'}:{})};
+  for(const {ids,ends,road,band,i} of bandsByPair.get(pair(e.fromId,e.toId))??[]){
+   const order=ids[0]===e.fromId?[0,1]:[1,0],meta={network:'local',kind:band.role,sourceEdge:e.id,source:road.sourceKey??road.id,sourceSegment:i-1};
+   const [a,b]=order.map(j=>{
+    const p=ends[j],key=JSON.stringify([road.id,band.side,band.role,ids[j],p.x,p.y,p.z]);
+    if(!bandNodes.has(key)){
+     const id='walk-band:'+bandNodes.size;bandNodes.set(key,id);
+     nodes.push([id,p.x,p.y,p.z,{network:'local'}]);
+     edges.push([ids[j],id,distance(liveRoadNodes.get(ids[j]),p),false,{...meta,kind:'band-crossing'}]);
+    }
+    return bandNodes.get(key);
+   });
+   const k=JSON.stringify([a,b,e.id]);
+   if(!bandEdges.has(k)){edges.push([a,b,distance(...ends),!e.reverse,meta]);bandEdges.add(k);}
+   source.hasSidewalk=true;
+  }
   const group=portGroups.get(e.id);if(!group){edges.push([e.fromId,e.toId,e.distance,!e.reverse,source]);continue;}
   const chain=[{id:e.fromId,t:0},...group.sort((a,b)=>a.t-b.t),{id:e.toId,t:1}];
   for(let i=1;i<chain.length;i++)edges.push([chain[i-1].id,chain[i].id,e.distance*(chain[i].t-chain[i-1].t),!e.reverse,source]);
@@ -323,6 +371,7 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
   if(a&&b)edges.push([a.id,b.id,distance(a,b),false,{network:'road',sourceBinding:source,physicalValidation:'required-at-runtime'}]);
  }
  const graph=await buildGraphAsync({nodes,edges,snapRadius:roads.snapRadius},{checkpoint:yieldFrame});
+ graph.hasWalkingBands=bandEdges.size>0;
  checkCurrent();recordSlice();timings.graphAssembly=now()-assemblyBegan;
  timings.total=now()-began;evidence.timings=timings;evidence.yieldCount=yieldCount;evidence.scheduling={budgetMs,method:nativeYield?'scheduler.yield+timer-fairness':'setTimeout',fairYieldEvery:8,fairYieldCount,computeMs,yieldWaitMs,maxSliceMs};
  evidence.localNodes=local.length;evidence.roadContacts=ports.size;evidence.localEdges=edges.filter(e=>e[4]?.network==='local').length;
