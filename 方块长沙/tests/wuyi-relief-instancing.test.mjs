@@ -102,9 +102,11 @@ test('Wuyi relief instancing preserves scene queries and survives ten chunk evic
     world.setTime('day');const day=materials();
     world.setTime('night');const night=materials();
     world.setTime('day');
-    return {subjects,bindings:world.getPlaceBindings(),walkSpaces:evidence.walkSpaces,
+    const observed={subjects,bindings:world.getPlaceBindings(),walkSpaces:evidence.walkSpaces,
       camera:evidence.cameraPose,day,night,
       probes:probes.map(p=>[world.getWalkingSurfaceAt(p),world.getStandingSupport(p),world.traceWalk(start,p,{body:true})])};
+    world.setCameraMode('third');
+    return observed;
   };
   const legacy=await createWorld({...config,visualDetails:{wuyiReliefInstancing:false}});
   t.after(legacy.dispose);

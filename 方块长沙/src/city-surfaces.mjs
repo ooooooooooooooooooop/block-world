@@ -346,7 +346,7 @@ export function createRoadWetness(){
                 float microGlint = 1.0 + 0.16 * (wetMicroSheen - 0.5);
                 sheen += hemisphereLights[0].skyColor * (0.018 + 0.16 * wetFresnel) * gloss * microGlint * (0.35 + 0.65 * wetDistFade);
               #endif
-              outgoingLight += uRainWetness * min(sheen, vec3(0.24));
+              outgoingLight += uRainWetness * min(sheen, vec3(0.12));
             }`);
       };
       return material;

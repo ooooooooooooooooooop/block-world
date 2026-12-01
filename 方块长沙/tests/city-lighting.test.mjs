@@ -105,11 +105,12 @@ test('共用天空着色、浮云色板同步与 createCityLighting 幂等单次
   assert.match(sampleCitySkyGLSL, /smoothstep\(0\.0, 0\.025, abs\(h\)\)/);
   assert.match(sampleCitySkyGLSL, /smoothstep\(0\.0, 0\.035, h\)/);
 
-  // Clouds read from CITY_LIGHTING[mode].cloud (sunset emissiveIntensity = 0.24)
+  // Clouds read from the sunset palette.
   const cloudScene = new THREE.Scene();
   const clouds = createCityClouds(cloudScene, { cloudCount: 4 });
   clouds.setTime('sunset');
-  assert.equal(clouds.mesh.material.emissiveIntensity, 0.24);
+  assert.equal(CITY_LIGHTING.sunset.cloud.emissiveIntensity, 0.28);
+  assert.equal(clouds.mesh.material.emissiveIntensity, CITY_LIGHTING.sunset.cloud.emissiveIntensity);
   assert.equal(clouds.mesh.material.color.getHex(), CITY_LIGHTING.sunset.cloud.color);
   clouds.dispose();
 

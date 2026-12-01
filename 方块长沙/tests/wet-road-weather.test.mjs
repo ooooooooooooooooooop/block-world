@@ -28,7 +28,7 @@ test('shared asphalt and paving shaders use the same weather and origin uniforms
   assert.match(vertexShader,/vWetRoadXZ = \(modelMatrix \* wetRoadPosition\)\.xz \+ uRenderOrigin;/);
   assert.match(fragmentShader,/float roughnessFactor = 1\.0;\s+if \(uRainWetness > 0\.0\) \{[^}]+diffuseColor\.rgb \*=[^}]+roughnessFactor = mix/);
   assert.match(fragmentShader,/if \(uRainWetness > 0\.0 && dotNL > 0\.0\) \{[^}]+directSpecular \+=/);
-  assert.match(fragmentShader,/if \(uRainWetness > 0\.0\) \{[\s\S]*?outgoingLight \+= uRainWetness \* min\(sheen, vec3\(0\.12\)\);/);
+  assert.match(fragmentShader,/if \(uRainWetness > 0\.0\) \{[^}]+outgoingLight \+= uRainWetness \* min\(sheen, vec3\(0\.12\)\);/);
   const point=new THREE.Vector2(3601.5,-692.25);
   for (const [x,z] of [[0,0],[3072,-1024],[4096,0]]) {
     const rebased=point.clone().sub(new THREE.Vector2(x,z));

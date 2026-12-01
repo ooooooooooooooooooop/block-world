@@ -87,15 +87,15 @@ test('ten world lifetimes release ambient geometry, material and instance buffer
   }
 });
 
-test('ripples only feed rain sheen and leave dry shader output untouched', () => {
+test('wet film and micro sheen only affect rain shading', () => {
   const wet = createRoadWetness();
   const mat = wet.apply(new THREE.MeshLambertMaterial());
   const shader = {...THREE.ShaderLib.lambert,uniforms:{}};
   mat.onBeforeCompile(shader);
   const source = shader.fragmentShader;
-  assert.match(source,/fwidth\(rainCell\);[\s\S]*?if \(uRainWetness > 0\.0\) \{[^}]+rippleSheen = rippleMask \* ring/);
-  assert.match(source,/if \(uRainWetness > 0\.0\) \{\s+vec3 sheen = reflectedLight.directSpecular \+ vec3\(rippleSheen\);[^}]+outgoingLight \+= uRainWetness \* min\(sheen/);
-  assert.match(source,/rippleDelta \/ max\(rippleDistance, 0\.001\)/);
+  assert.match(source,/if \(uRainWetness > 0\.0\) \{[^}]+wetFilm = smoothstep[^}]+shimmerFade = [^;]+\* wetFilm;[^}]+wetMicroSheen = shimmerFade \*/);
+  assert.match(source,/if \(uRainWetness > 0\.0\) \{[^}]+microGlint = [^;]+wetMicroSheen[^}]+sheen \+= [^;]+\* microGlint[^}]+outgoingLight \+= uRainWetness \* min\(sheen/);
+  assert.doesNotMatch(source,/rippleDelta|rippleSheen/);
   for(const mode of ['clear','rain','mist']){
     wet.setWeather(mode);
     wet.setTime(3.5);
