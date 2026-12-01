@@ -7,7 +7,8 @@ import{heiwadoCurvedFootprint,heiwadoFascias,inPolygon,WUYI_PATHS}from'../src/wu
 import{HEIWADO_RETAIL,retailRecess,LANDSCAPE_CORES,COURT_PORTALS,courtPortalAt,COURT_SECTION,CENTRAL_COURT,inCentralCourt}from'../src/wuyi-place.mjs';
 import{undergroundOffset,undergroundBoundary,flightAt,courtEdgesAt,SUNKEN_COURT}from'../src/wuyi-underground.mjs';
 import{decorateWuyiEntrances}from'../src/wuyi-entrances.mjs';
-import{hitsFurniture,hitsBuilding}from'../src/world.mjs';
+import{disposeTree,hitsFurniture,hitsBuilding}from'../src/world.mjs';
+import{batchScenicStaticMeshes,SCENIC_QUERY_LAYER}from'../src/scenic-static-batches.mjs';
 import{SURFACE_METRO_EXITS,surfaceExitOffset}from'../src/wuyi-metro-exits.mjs';
 import{decorateSurfaceMetroExits}from'../src/wuyi-metro-render.mjs';
 const area=p=>Math.abs(p.reduce((a,v,i)=>{const w=p[(i+1)%p.length];return a+v[0]*w[1]-w[0]*v[1]},0))/2;
@@ -66,6 +67,113 @@ test('assembled 6C and 6D frames and arch colliders retain their portal sources'
   for(const collider of colliders)assert.equal(collider.source,source,collider.id);
  }
 });
+
+function mockPassageCanvas(t){
+ const previousDocument=globalThis.document;
+ const paintedText=[], strokes=[];
+ const context={
+  fillRect(){},beginPath(){},moveTo(){},lineTo(){},save(){},restore(){},translate(){},
+  stroke(){strokes.push({color:this.strokeStyle,width:this.lineWidth});},
+  measureText:text=>({width:text.length*28}),fillText(text){paintedText.push(text);}
+ };
+ globalThis.document={createElement:()=>({getContext(){context.canvas=this;return context;}})};
+ t.after(()=>{
+  if(previousDocument)globalThis.document=previousDocument;
+  else delete globalThis.document;
+ });
+ return {paintedText,strokes};
+}
+
+test('every public passage arrow points along the next leg toward its named exit',t=>{
+ mockPassageCanvas(t);
+ const root=new THREE.Group(),entry={originX:-3072,originZ:0,furniture:[],pedestrianPaths:[]};
+ decorateWuyiEntrances(root,entry,()=>62.5,materials(),()=>{});
+ root.position.set(entry.originX,0,entry.originZ);
+ root.updateMatrixWorld(true);
+
+ const pathPoints=id=>entry.pedestrianPaths.find(path=>path.id===id).points;
+ const foyer6C=pathPoints('wuyi-6C-reconstructed-foyer');
+ const station=pathPoints('wuyi-station-ne-public');
+ const foyer6D=pathPoints('wuyi-6D-reconstructed-foyer');
+ // Each sign uses the local leg of the connected route before the next turn.
+ const legs=new Map([
+  ['wuyi-portal-6C:wall:0',['6C',foyer6C[1],foyer6C[0]]],
+  ['wuyi-portal-6C:wall:5',['6D',foyer6C[1],foyer6C[2]]],
+  ['wuyi-station-ne:wall:0',['6C',station[3],station[2]]],
+  ['wuyi-station-ne:wall:1',['6C',station[4],station[3]]],
+  ['wuyi-station-ne:wall:2',['6D',station[4],station[5]]],
+  ['wuyi-station-ne:wall:3',['6D',station[6],station[7]]],
+  ['wuyi-portal-6D:wall:1',['6C',foyer6D[2],foyer6D[1]]],
+  ['wuyi-portal-6D:wall:2',['6D',foyer6D[2],foyer6D[3]]]
+ ]);
+ const checked=[],misdirected=[];
+ root.traverse(mesh=>{
+  const sign=mesh.userData.passageFinish;
+  if(!sign?.text || !/[←→]/.test(sign.text))return;
+  const id=sign.wallId.match(/^.+:wall:\d+/)[0];
+  assert.ok(legs.has(id),id);
+  const [exit,from,to]=legs.get(id);
+  assert.deepEqual(sign.text.match(/6[CD]/g),[exit],id);
+  const arrows=sign.text.match(/[←→]/g);
+  assert.equal(arrows.length,1,id);
+  const arrow=new THREE.Vector3(arrows[0]==='←'?-1:1,0,0).transformDirection(mesh.matrixWorld);
+  const route=new THREE.Vector3(to.x-from.x,0,to.z-from.z).normalize();
+  const dot=arrow.dot(route);
+  const result=`${id} → ${exit} (${arrow.x.toFixed(3)}, ${arrow.z.toFixed(3)}) dot=${dot.toFixed(3)}`;
+  t.diagnostic(result);
+  if(!(dot>0))misdirected.push(result);
+  checked.push(id);
+ });
+ assert.deepEqual(checked.sort(),[...legs.keys()].sort());
+ assert.deepEqual(misdirected,[]);
+});
+
+test('public passage finishes share one draw, stay flush and release on each reload',t=>{
+ const {paintedText,strokes}=mockPassageCanvas(t);
+ for(let round=0;round<10;round++){
+  paintedText.length=strokes.length=0;
+  const root=new THREE.Group(),entry={originX:-3072,originZ:0,furniture:[],pedestrianPaths:[]};
+  decorateWuyiEntrances(root,entry,()=>62.5,materials(),()=>{});
+  const finishes=root.children.filter(mesh=>mesh.userData.passageFinish);
+  const {material}=finishes[0];
+  assert.ok(finishes.every(mesh=>mesh.material===material && mesh.userData.passageFinish.estimated));
+  assert.equal(root.children.filter(object=>object.isPointLight).length,0);
+  const byKind=kind=>finishes.filter(mesh=>mesh.userData.passageFinish.kind===kind);
+  const passages=entry.undergroundEvidence.passages;
+  assert.deepEqual(byKind('ceiling-light-band').map(m=>m.userData.passageFinish.passageId),passages.map(p=>p.id));
+  assert.deepEqual(byKind('floor').map(m=>m.position.y),passages.map(p=>p.floorY));
+  assert.deepEqual(byKind('portal').map(m=>m.name),['6C','6D']);
+  assert.deepEqual(new Set(byKind('direction').map(m=>m.userData.passageFinish.passageId)),new Set(passages.map(p=>p.id)));
+  assert.deepEqual(byKind('boundary').map(m=>m.name),['乘车区域未建 · 仅开放 6C–6D 公共通道']);
+  assert.deepEqual(paintedText,finishes.map(mesh=>mesh.userData.passageFinish.text).filter(Boolean));
+  assert.ok(strokes.length>=5&&strokes.every(stroke=>stroke.width>0));
+  for(const mesh of finishes){
+   const {kind,wallId,passageId}=mesh.userData.passageFinish;
+   const room=passages.find(p=>p.id===passageId);
+   if(kind==='ceiling-light-band'){
+    assert.equal(mesh.position.y,room.ceilingY);
+    assert.ok(mesh.geometry.attributes.position.array.every((v,i)=>i%3!==1||Math.abs(v)<1e-5));
+   }
+   if(!wallId)continue;
+   const wall=entry.furniture.find(item=>item.id===wallId);
+   const normal=new THREE.Vector3(Math.sin(mesh.rotation.y),0,Math.cos(mesh.rotation.y));
+   assert.ok(Math.abs((mesh.position.x+entry.originX-wall.x)*normal.x+
+    (mesh.position.z+entry.originZ-wall.z)*normal.z-wall.halfAcross)<1e-8);
+   assert.ok(mesh.position.y-mesh.geometry.parameters.height/2>=room.floorY-1e-8);
+   assert.ok(mesh.position.y+mesh.geometry.parameters.height/2<=room.ceilingY);
+  }
+  batchScenicStaticMeshes(root);
+  const batches=root.children.filter(mesh=>mesh.material===material&&mesh.layers.mask===1);
+  assert.equal(batches.length,1);
+  assert.ok(finishes.every(mesh=>mesh.layers.isEnabled(SCENIC_QUERY_LAYER)));
+  const resources=[material,material.map,batches[0].geometry,...finishes.map(mesh=>mesh.geometry)];
+  const disposals=resources.map(()=>0);
+  resources.forEach((resource,i)=>resource.addEventListener('dispose',()=>disposals[i]++));
+  disposeTree(root);
+  assert.ok(disposals.every(count=>count===1),`reload ${round+1}`);
+ }
+});
+
 test('sourced 6D is a G2 station boundary below the stair, preserving its ground and positional estimates',()=>{
  const p=COURT_PORTALS.find(p=>p.id==='6D');assert.equal(p.placed,true);assert.ok(flightAt(p.x,p.z));assert.equal(courtPortalAt(p.x,p.z).id,'6D');assert.equal(p.sourceFloor,'G2');assert.match(p.floorSource,/sse.com.cn/);assert.equal(p.positionAccuracyProven,false);assert.equal(p.connectionEstimated,true);
  const top=flightAt(p.x,p.z);assert.ok(top);assert.notEqual(undergroundOffset(p.x,p.z,0),-SUNKEN_COURT.depth);assert.equal(undergroundOffset(p.x,p.z,-SUNKEN_COURT.depth),-SUNKEN_COURT.depth);

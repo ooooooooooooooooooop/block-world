@@ -10,11 +10,110 @@ import {createPassageNetwork,passageArchLayout,passageFloorCutouts} from './pass
 import {createCourtTransit} from './wuyi-transit.mjs';
 import {createPathFrontage} from './retail-frontage.mjs';
 import {createFacadePath} from './facade-wall-plan.mjs';
+import {drawFittedText} from './typography.mjs';
 import{COURT_BAYS,COURT_SECTION,COURT_PORTALS,COURT_FRONTAGE_BASIS}from'./wuyi-place.mjs';
 import {
   COURT_BRIDGE, SUNKEN_COURT, GROUND_FLIGHTS, flightOffset,
   courtEdgesAt, courtOutline, COURT_TERRACE
 } from './wuyi-underground.mjs';
+
+// One opaque, chunk-owned atlas draws the finished ceiling, flush wall/floor
+// graphics and all wayfinding. Collision and walk support use the original shell.
+function createPassageFinish(entry, passages, route) {
+  const canvas = globalThis.document?.createElement('canvas');
+  if (!canvas) return null;
+  canvas.width = 2048;
+  canvas.height = 1024;
+  const ctx = canvas.getContext('2d');
+  const points = passages.flatMap(room => room.polygon);
+  const minX = Math.min(...points.map(p => p[0])) - .5;
+  const minZ = Math.min(...points.map(p => p[1])) - .5;
+  const scale = 768 / Math.max(
+    Math.max(...points.map(p => p[0])) - minX + .5,
+    Math.max(...points.map(p => p[1])) - minZ + .5
+  );
+  function fill(color, x, y, w, h) {
+    ctx.fillStyle = color;
+    ctx.fillRect(x,y,w,h);
+  }
+  function stripe(offset, color, width) {
+    ctx.beginPath();
+    ctx.lineCap = ctx.lineJoin = 'round';
+    for (const [i,[x,z]] of route.entries()) {
+      const px = offset + (x-minX)*scale, py = (z-minZ)*scale;
+      if (i) ctx.lineTo(px,py); else ctx.moveTo(px,py);
+    }
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width * scale;
+    ctx.stroke();
+  }
+  fill('#b8b5aa',0,0,768,768);
+  fill('#aaa9a0',768,0,768,768);
+  for (let p=0;p<768;p+=1.2*scale) {
+    fill('#aeaba1',p,0,1,768);
+    fill('#a3a39a',0,p,768,1);
+    fill('#96978f',768+p,0,1,768);
+    fill('#96978f',768,p,768,1);
+  }
+  stripe(0,'#c7c3b3',1.85);
+  stripe(0,'#d8d2bf',1.12);
+  stripe(0,'#e9dfca',.65);
+  stripe(0,'#f6ebd4',.28);
+  stripe(768,'#b8b8ae',1.22);
+  fill('#646c68',0,800,128,32);
+  fill('#a6a498',144,800,128,32);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  const material = new THREE.MeshBasicMaterial({
+    map,toneMapped:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1
+  });
+  material.name = 'wuyi-public-passage-atlas';
+  let signRow = 0;
+  function atlasUV(geometry, project) {
+    const uv = geometry.attributes.uv, positions = geometry.attributes.position;
+    for (let i=0;i<uv.count;i++) {
+      const [x,y] = project(i,uv,positions);
+      uv.setXY(i,x/canvas.width,1-y/canvas.height);
+    }
+  }
+  function mark(mesh, evidence) {
+    mesh.userData.passageFinish = {...evidence,estimated:true};
+    return mesh;
+  }
+  function surface(mesh, kind, passageId) {
+    const offset = kind === 'floor' ? 768 : 0;
+    mesh.material = material;
+    mesh.receiveShadow = false;
+    atlasUV(mesh.geometry,(i,uv,p)=>[
+      offset+(p.getX(i)+entry.originX-minX)*scale,(p.getZ(i)+entry.originZ-minZ)*scale
+    ]);
+    return mark(mesh,{kind,passageId});
+  }
+  function panel({x,y,z,width,height,rotation,kind,text,wallId,passageId,orange}) {
+    const geometry = new THREE.PlaneGeometry(width,height);
+    let rect;
+    if (text) {
+      const h = Math.min(70,Math.floor(472*height/width)), w = Math.round(h*width/height);
+      const left = 1552, top = 12+signRow++*92;
+      fill(orange?'#d06e25':kind==='boundary'?'#414846':'#253d43',left-4,top-4,w+8,h+8);
+      ctx.save();
+      ctx.translate(left,top);
+      drawFittedText(ctx,text,{width:w,height:h,color:'#fff5df',maxHeight:.72});
+      ctx.restore();
+      rect = [left,top,w,h];
+    } else {
+      rect = [kind==='skirting'?16:160,808,96,16];
+    }
+    atlasUV(geometry,(i,uv)=>[rect[0]+uv.getX(i)*rect[2],rect[1]+(1-uv.getY(i))*rect[3]]);
+    const mesh = new THREE.Mesh(geometry,material);
+    mesh.position.set(x-entry.originX,y,z-entry.originZ);
+    mesh.rotation.y = rotation;
+    mesh.name = text ?? 'wuyi-passage-'+kind;
+    return mark(mesh,{kind,text,wallId,passageId});
+  }
+  return {surface,panel};
+}
 
 // Visible curved court estimated from dated images; its outline and walking sampler share one source.
 export function decorateWuyiEntrances(group, entry, sample, m, sign, {portals=COURT_PORTALS,transitPlan=createCourtTransit(portals)}={}) {
@@ -487,6 +586,31 @@ export function decorateWuyiEntrances(group, entry, sample, m, sign, {portals=CO
   // Joined non-fare public rooms share one finished datum. Their local outlines
   // are reconstruction estimates; they do not create a surface entrance.
   const portalFrames=[];
+  const c=portals.find(p=>p.id==='6C');
+  const finish=createPassageFinish(entry,passages,[
+    [c.connectorEndX+.4,c.joinZ],[c.x+1.4,c.joinZ],
+    ...transitPlan.paths.flatMap(path=>path.points)
+  ]);
+  // Boards face approaching walkers at turns. Wall indices refer to the
+  // reconstructed room outlines, with the station's inner wall closing the
+  // modeled public space toward the unbuilt fare area.
+  const wallSigns={
+    'wuyi-portal-6C':{
+      '0':['6C · 下沉庭院 →',.16,2.8],
+      '5':['← 6D · 商业 G2',.46,2.6]
+    },
+    'wuyi-station-ne':{
+      '0':['6C · 下沉庭院 →',.38,2.8],
+      '1':['6C · 下沉庭院 →',.9,2.8],
+      '2':['← 6D · 商业 G2',.09,2.8],
+      '3':['← 6D · 商业 G2',.32,2.8],
+      '6':['乘车区域未建 · 仅开放 6C–6D 公共通道',.5,5.4,'boundary']
+    },
+    'wuyi-portal-6D':{
+      '1':['6C · 下沉庭院 →',.63,2.8],
+      '2':['← 6D · 商业 G2',.12,2.8]
+    }
+  };
   for(const passage of passages){
     const {portal,floorY,ceilingY}=passage;
     let floorGeo=new THREE.ShapeGeometry(regionShape(passage,entry));floorGeo.rotateX(-Math.PI/2);
@@ -498,8 +622,31 @@ export function decorateWuyiEntrances(group, entry, sample, m, sign, {portals=CO
     const uv=[];for(let i=0;i<floorGeo.attributes.position.count;i++)uv.push((floorGeo.attributes.position.getX(i)+entry.originX)/4,(floorGeo.attributes.position.getZ(i)+entry.originZ)/4);floorGeo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
     const floorMesh=new THREE.Mesh(floorGeo,m.pavement);floorMesh.position.y=floorY;floorMesh.receiveShadow=true;walkSurface(floorMesh,{id:passage.id,objectId:passage.objectId,spaceId:passage.id,levelRef:spatialLevelReference({objectId:passage.objectId,spaceId:passage.id,sourceLevel:passage.sourceFloor,label:passage.level,sourceVersion:'court-transit-assembly-v1',y:floorY,source:passage.source,estimated:true}),kind:'floor',placeName:passage.objectName??'五一广场地下公共连接',level:passage.level,acoustics:{enclosure:'interior',basis:'same factory builds actual passage ceiling'},source:passage.source});group.add(floorMesh);
     const ceilingGeo=floorGeo.clone(),indices=Array.from(ceilingGeo.index.array);for(let i=0;i<indices.length;i+=3)[indices[i+1],indices[i+2]]=[indices[i+2],indices[i+1]];ceilingGeo.setIndex(indices);ceilingGeo.computeVertexNormals();const ceilingMesh=new THREE.Mesh(ceilingGeo,m.cream);ceilingMesh.position.y=ceilingY;ceilingMesh.name=passage.id+':ceiling';ceilingMesh.userData.passage={id:passage.id,floorY,ceilingY,clearHeight:passage.clearHeight};group.add(ceilingMesh);
+    if(finish){
+      finish.surface(floorMesh,'floor',passage.id);
+      finish.surface(ceilingMesh,'ceiling-light-band',passage.id);
+    }
     for(const wall of passage.walls){const {a,b,collision}=wall,length=Math.hypot(b.x-a.x,b.z-a.z),angle=Math.atan2(-(b.z-a.z),b.x-a.x);
       const mesh=orientedBox(m.cream,collision.x,collision.minY,collision.z,length,collision.maxY-collision.minY,collision.halfAcross*2,angle);mesh.name=collision.id;entry.furniture.push(collision);
+      if(!finish || collision.minY>floorY+.01)continue;
+      const tx=(b.x-a.x)/length,tz=(b.z-a.z)/length;
+      const inside=regionContains(passage,collision.x-tz*.02,collision.z+tx*.02)?1:-1;
+      const nx=-tz*inside,nz=tx*inside;
+      function wallPanel(kind,width,height,centre,y,text){
+        group.add(finish.panel({
+          kind,text,width,height,wallId:collision.id,passageId:passage.id,
+          x:a.x+(b.x-a.x)*centre+nx*collision.halfAcross,y:floorY+y,
+          z:a.z+(b.z-a.z)*centre+nz*collision.halfAcross,rotation:Math.atan2(nx,nz)
+        }));
+      }
+      wallPanel('skirting',length,.2,.5,.1);
+      wallPanel('wall-trim',length,.14,.5,1.18);
+      const board=wallSigns[passage.id]?.[collision.id.split(':wall:')[1].split(':')[0]];
+      if(board && length>.6){
+        const [text,fraction,preferredWidth,kind='direction']=board;
+        const width=Math.min(preferredWidth,length-.2), margin=(width/2+.1)/length;
+        wallPanel(kind,width,kind==='boundary'?.76:.57,Math.min(1-margin,Math.max(margin,fraction)),1.98,text);
+      }
     }
     if(!portal)continue;
     // Unequal, physically open arches follow the portal's doorway profile.
@@ -521,9 +668,12 @@ export function decorateWuyiEntrances(group, entry, sample, m, sign, {portals=CO
       }
     }
     addBuiltMesh(spandrel,m.orange);
-    if(typeof sign==='function'){const p=point(0,frame.clearHeight-.15,.24);sign(group,portal.id,p[0]-entry.originX,p[1],p[2]-entry.originZ,.7,.25,Math.atan2(nx,nz),'#d06e25','#fff5df');}
+    if(finish){
+      const p=point(0,frame.clearHeight-.15,.24);
+      group.add(finish.panel({x:p[0],y:p[1],z:p[2],width:.7,height:.25,
+        rotation:Math.atan2(nx,nz),kind:'portal',text:portal.id,passageId:passage.id,orange:true}));
+    }else if(typeof sign==='function'){const p=point(0,frame.clearHeight-.15,.24);sign(group,portal.id,p[0]-entry.originX,p[1],p[2]-entry.originZ,.7,.25,Math.atan2(nx,nz),'#d06e25','#fff5df');}
   }
-  const c=portals.find(p=>p.id==='6C');
   entry.pedestrianPaths.push({id:'wuyi-6C-reconstructed-foyer',objectId:courtObject,spaceId:'wuyi-portal-6C',sourceFloor:'G2',kind:'footway',width:1.3,points:[[c.connectorEndX+.4,c.joinZ],[c.x+1.4,c.joinZ],[c.x+1.4,c.z]].map(([x,z])=>({x,y:transit.floorY,z})),authored:true,placement:c.basis});
   for(const p of transitPlan.paths)entry.pedestrianPaths.push({...p,kind:'footway',points:p.points.map(([x,z])=>({x,y:transit.floorY,z})),authored:true,placement:transitPlan.basis});
   const courtPath = [];
