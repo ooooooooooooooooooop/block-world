@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { prepareRoadSection, roadBandGeometry } from '../src/road-sections.mjs';
 import { compileTrafficRoad, createTrafficSystem } from '../src/traffic-system.mjs';
+import {poleSiteClear} from '../src/eye-level-streetscape.mjs';
 import { createStreetscapeKit } from '../src/streetscape-details.mjs';
 import { isDecorativeVisual, visibleObjectSubjects } from '../src/scene-subjects.mjs';
 import { snapshotCameraOccluders } from '../src/camera-rig.mjs';
@@ -155,4 +156,43 @@ test('decorations leave walking, actor sweeps, camera occluders and photo subjec
     return result;
   }
   assert.deepEqual(snapshot(true), snapshot(false));
+});
+
+test('pole cylinder clears deck underside and stays outside vehicle bands',()=>{
+  const {entry}=tile(4096),road=entry.roads[0];
+  assert.equal(poleSiteClear(entry,4120,4116.1,3,.2,5),false);
+  assert.equal(poleSiteClear(entry,4120,4117,3,.2,5),true);
+  road.bridge=true;
+  assert.equal(poleSiteClear(entry,4120,4110,0,.2,5),false);
+  assert.equal(poleSiteClear(entry,4120,4110,-6,.2,5),true);
+});
+
+test('estimated bridge edges follow the deck and piers reach clear ground',()=>{
+  const {entry}=tile(4096),road=entry.roads[0],kit=kitFor();
+  road.bridge=true;road.stations=[10,110];road.sourceLength=120;
+  road.points[1].x=4196;
+  const details=kit.buildChunkDetails(entry,{heightAt:()=>-3,eyeLevelStreetscape:false});
+  const mesh=details.group.getObjectByName('estimated-bridge-structure');
+  assert.ok(mesh && mesh.count>=3);
+  const matrix=new THREE.Matrix4();
+  mesh.getMatrixAt(0,matrix);
+  assert.ok(Math.abs(matrix.elements[9]-2.56)<1e-5);
+  assert.ok(matrix.elements[5]>.75);
+  mesh.getMatrixAt(2,matrix);
+  assert.ok(Math.abs(matrix.elements[13]-matrix.elements[5]/2+3)<1e-5);
+  disposeTree(entry.group);kit.dispose();
+});
+
+test('tagged arterial dashes follow the carriageway slope within the marking budget',()=>{
+  const {entry}=tile(4096),road=entry.roads[0],kit=kitFor();
+  road.sourceTags={lanes:'2',oneway:'yes'};
+  const details=kit.buildChunkDetails(entry,{heightAt:()=>3,roadHeight:(r,x)=>3+(x-4096)*.01});
+  const marks=details.group.getObjectByName('streetscape-crosswalk'),matrix=new THREE.Matrix4();
+  assert.ok(marks && marks.count<=420);
+  const dash=Array.from({length:marks.count},(_,i)=>{
+    marks.getMatrixAt(i,matrix);return matrix.elements.slice();
+  }).find(e=>Math.abs(e[9]-.03)<1e-5);
+  assert.ok(dash);
+  assert.ok(Math.abs(dash[13]-(3+dash[12]*.01+.025))<1e-5);
+  disposeTree(entry.group);kit.dispose();
 });

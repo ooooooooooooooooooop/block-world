@@ -97,11 +97,31 @@ export function ribbonFrames(points){
     return[x*scale,z*scale];
   });
 }
+// On short source segments a change of miter can advance the inside edge
+// farther than the centreline. Relax only conflicting pairs of section normals.
+function bridgeFrames(road) {
+  const frames=road.frames.map(frame=>frame.slice());
+  const extent=Math.max(...road.crossSection.bands.flatMap(b=>[Math.abs(b.min),Math.abs(b.max)]));
+  for(let pass=0;pass<64;pass++){
+    let changed=false;
+    for(let i=1;i<frames.length;i++){
+      const a=frames[i-1],b=frames[i],p=road.points[i-1],q=road.points[i];
+      const dx=q.x-p.x,dz=q.z-p.z;
+      const twist=Math.abs(a[0]*b[1]-a[1]*b[0])*extent;
+      if(twist<=.98*Math.min(dx*a[1]-dz*a[0],dx*b[1]-dz*b[0]))continue;
+      const average=[(a[0]+b[0])/2,(a[1]+b[1])/2];
+      frames[i-1]=average;frames[i]=average;changed=true;
+    }
+    if(!changed)break;
+  }
+  return frames;
+}
 export function prepareRoadSection(road,entry={originX:0,originZ:0}){
   Object.assign(road,resolveRoadDimensions(road));
   road.crossSection=roadCrossSection(road);
   road.sectionOrigin={originX:entry.originX,originZ:entry.originZ};
   road.frames=road.frames?.length===road.points.length?road.frames:ribbonFrames(road.points);
+  if(road.bridge && !walking.test(road.kind))road.frames=bridgeFrames(road);
   if(Number.isFinite(road.renderMargin)){
     for(const band of road.crossSection.bands.filter(b=>b.reference)){
       const offset=Math.max(Math.abs(band.min),Math.abs(band.max));

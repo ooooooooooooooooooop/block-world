@@ -1,7 +1,7 @@
 import { blendPreset } from './time-of-day.mjs';
 import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {allowsMotorMarkings} from './road-sections.mjs';
+import {allowsMotorMarkings,roadBridgeSection} from './road-sections.mjs';
 import { regionContains } from './surface-openings.mjs';
 import { SCENIC_COMPOUNDS } from './scenic-compounds.mjs';
 import { MEMORIAL_FACADES } from './heritage-sites.mjs';
@@ -173,11 +173,11 @@ function pathOverlaps(points, x, z, r) {
   });
 }
 
-function vergeClear(entry, candidate, supportingRoad, supportingArea) {
+function vergeClear(entry, candidate, supportingRoad, supportingArea, supportingSolidId) {
   const { x, z, radius: r } = candidate;
   const box = { minX: x - r, minZ: z - r, maxX: x + r, maxZ: z + r };
   const query = index => index?.query(box.minX, box.minZ, box.maxX, box.maxZ);
-  if (entry.groundOpenings?.overlaps(box) || query(entry.furnitureIndex)?.length ||
+  if (entry.groundOpenings?.overlaps(box) || query(entry.furnitureIndex)?.some(item=>!supportingSolidId || item.spaceId!==supportingSolidId) ||
       (query(entry.buildingIndex) ?? entry.buildings ?? []).some(b => regionOverlaps(b, x, z, r)) ||
       [...entry.water ?? [], ...entry.publicAreas ?? [], ...entry.elevatedPublicAreas ?? []].some(a => a!==supportingArea && regionOverlaps(a, x, z, r))) return false;
   if ((entry.walkConnections ?? []).some(c =>
@@ -535,6 +535,7 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
       return false;
     };
 
+    const bridgeParts=[],laneMarks=[];
     // 1) Crosswalks, street trees, planters & street furniture along major roads
     const treeOccupied = [];
     const tooCloseToTree = (wx, wz, minD = 9) => {
@@ -553,6 +554,45 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
         if(node==null)continue;
         if(nodeOwners.has(node)&&nodeOwners.get(node)!==road.id)junctions.add(node);
         else nodeOwners.set(node,road.id);
+      }
+    }
+    for(const road of entry.roads??[]){
+      const bands=road.crossSection?.bands??[];
+      const carriageway=bands.find(b=>b.role==='carriageway');
+      const section=carriageway && roadBridgeSection(road,carriageway);
+      if(road.areaSpine || !section || !road.frames || !road.stations)continue;
+      const edges=[bands.reduce((a,b)=>a.min<b.min?a:b),bands.reduce((a,b)=>a.max>b.max?a:b)];
+      for(let i=1;i<road.points.length;i++){
+        const a=road.points[i-1],b=road.points[i],s0=road.stations[i-1],s1=road.stations[i];
+        if(!(s1>s0))continue;
+        for(const [side,band] of edges.entries()){
+          const offset=side?band.max-.12:band.min+.12;
+          const edge=(p,j)=>({x:p.x+road.frames[j][0]*offset,z:p.z+road.frames[j][1]*offset});
+          const start=edge(a,i-1),end=edge(b,i);
+          const dx=end.x-start.x,dz=end.z-start.z;
+          // Leave the source approaches and shared road junctions open.
+          const first=junctions.has(road.nativeNodeIds?.[i-1])?s0+4:4;
+          const last=junctions.has(road.nativeNodeIds?.[i])?s1-4:road.sourceLength-4;
+          let lo=Math.max(0,(first-s0)/(s1-s0)),hi=Math.min(1,(last-s0)/(s1-s0));
+          for(const [v,delta,min] of [[start.x,dx,ox],[start.z,dz,oz]]){
+            if(!delta){if(v<min || v>=min+size)hi=-1;continue;}
+            const u=(min-v)/delta,w=(min+size-v)/delta;
+            lo=Math.max(lo,Math.min(u,w));hi=Math.min(hi,Math.max(u,w));
+          }
+          if(!(hi>lo))continue;
+          const mid=(hi+lo)/2,x=start.x+dx*mid,z=start.z+dz*mid;
+          const top=a.y+(b.y-a.y)*mid+band.y;
+          bridgeParts.push({x:x-ox,z:z-oz,y:top+(.75-section.depth)/2,ry:Math.atan2(dx,dz),
+            sx:.24,sy:.75+section.depth,sz:Math.hypot(dx,dz)*(hi-lo),riseX:0,riseZ:(b.y-a.y)*(hi-lo)});
+        }
+        if(entry.surfaceEvidence?.some(e=>e.role==='source-arch-bridge' && e.sourceKey==='way/'+road.id))continue;
+        for(let station=Math.ceil(Math.max(12,s0)/32)*32;station<s1 && station<road.sourceLength-12;station+=32){
+          const t=(station-s0)/(s1-s0),x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t;
+          const top=a.y+(b.y-a.y)*t+carriageway.y-section.depth,base=heightAt?.(x,z);
+          if(!Number.isFinite(base)||top-base<3||!inside(x,z,1.6)||blockedSpot(x,z,base)||
+             !vergeClear(entry,{x,z,radius:1.6},road,null,entry.key+'-bridge-'+road.id))continue;
+          bridgeParts.push({x:x-ox,z:z-oz,y:(top+base)/2,ry:Math.atan2(b.x-a.x,b.z-a.z),sx:2.2,sy:top-base,sz:1.4});
+        }
       }
     }
     if (ecologyEnabled) for (const road of entry.roads ?? []) {
@@ -620,6 +660,26 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
           }
           for(let s=0;s<stripeCount;s++)addMark(3.6,((s+.5)/stripeCount-.5)*stripeSpan,.45,2.4);
           addMark(5.8,0,stripeSpan,.28);
+        }
+      }
+
+      const tags=road.sourceTags??{};
+      const lanes=Number(tags.lanes??(tags.lane_markings==='yes' && roadHalf>=3?2:0));
+      if(tags.lane_markings!=='no' && roadHeight && Number.isInteger(lanes) && lanes>=2 && lanes<=8 && allowsMotorMarkings(road)){
+        for(let i=1;i<pts.length;i++){
+          const a=pts[i-1],b=pts[i],dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
+          const tx=dx/len,tz=dz/len;
+          for(let d=8;d<len-8 && laneMarks.length<160;d+=12){
+            for(let lane=1;lane<lanes && laneMarks.length<160;lane++){
+              const offset=roadHalf*(2*lane/lanes-1);
+              const x=a.x+tx*d-tz*offset,z=a.z+tz*d+tx*offset;
+              if(!inside(x,z,1.6))continue;
+              const h=[-1.5,0,1.5].map(u=>roadHeight(road,x+tx*u,z+tz*u));
+              if(!h.every(Number.isFinite)||Math.abs(h[0]+h[2]-2*h[1])>.025)continue;
+              laneMarks.push({x:x-ox,z:z-oz,y:h[1]+.025,ry:Math.atan2(tx,tz),sx:.14,sy:.012,sz:3,riseX:0,riseZ:h[2]-h[0],
+                color:road.sourceTags?.oneway!=='yes' && !(road.sourceTags?.oneway==='-1') && lane*2===lanes?0xf2ca68:0xffffff});
+            }
+          }
         }
       }
 
@@ -844,7 +904,9 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
         Float32Array.from(historic.items,item=>item.label),1));
       Object.assign(historicMesh.userData,{curated:true,gates:historic.evidence,memorials:historic.memorials});
     }
+    markings.push(...laneMarks.slice(0,Math.max(0,420-markings.length)));
     const meshes = [
+      buildInstancedBoxes(bridgeParts, matPlanter, 'estimated-bridge-structure'),
       buildInstancedBoxes(markings, matMarking, 'streetscape-crosswalk'),
       buildInstancedBoxes(planters, matPlanter, 'streetscape-planter'),
       buildInstancedBoxes(trunks, matTrunk, 'streetscape-trunk'),

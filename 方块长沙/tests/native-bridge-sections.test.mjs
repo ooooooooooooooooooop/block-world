@@ -28,6 +28,17 @@ test('real curved carriageway caps build physical indexes even where ribbon tria
  for(const[tile,id]of[['-2_0','307003476'],['-4_0','121994392'],['-3_1','1517646615'],['-3_-4','30611648']]){
   const raw=JSON.parse(fs.readFileSync('data/chunks/'+tile+'.json')).roads.find(r=>r.id===id),[ix,iz]=tile.split('_').map(Number),e={originX:ix*1024,originZ:iz*1024,group:new T.Group()};
   assert.ok(raw,id);e.group.position.set(e.originX,0,e.originZ);const r=make(raw,e),band=r.crossSection.bands.find(b=>b.role==='carriageway'),g=closeRoadDeckGeometry(roadBandGeometry(r,band,e),e),m=new T.Mesh(g,new T.MeshBasicMaterial());
+  const top=roadBandGeometry(r,band,e),positions=top.attributes.position,idx=top.index;
+  for(let k=0;k<idx.count;k+=3){
+    const [a,b,c]=[0,1,2].map(j=>new T.Vector3().fromBufferAttribute(positions,idx.getX(k+j)));
+    const normal=b.clone().sub(a).cross(c.clone().sub(a));
+    assert.ok(normal.y>=0,id+' folded top triangle '+k);
+    if(normal.y<1e-5)continue;
+    const centre=a.add(b).add(c).divideScalar(3);
+    const support=roadSectionSurfaceAt(r,centre.x+e.originX,centre.z+e.originZ,0);
+    assert.ok(support && Math.abs(support.y-centre.y-.03)<1e-4,id+' support mismatch');
+  }
+  top.dispose();
   walkSurface(m,{id});walkSolid(m,{id,mode:'profiled-solid',walkableCap:true});e.group.add(m);
   let index;try{index=createWalkSurfaceIndex(e.group);assert.ok(index.obstacles.length>0,id);}finally{index?.dispose();g.dispose();m.material.dispose();}
  }

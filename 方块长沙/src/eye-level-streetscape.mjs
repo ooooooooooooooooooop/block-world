@@ -46,6 +46,48 @@ function project(segment, x, z) {
   return Math.hypot(x - a.x - t * tx,z - a.z - t * tz);
 }
 
+function discTouchesRing(ring,x,z,radius){
+  if(regionContains({polygon:ring},x,z))return true;
+  return ring.some(([ax,az],i)=>{
+    const [bx,bz]=ring[(i+1)%ring.length],vx=bx-ax,vz=bz-az;
+    const t=Math.max(0,Math.min(1,((x-ax)*vx+(z-az)*vz)/(vx*vx+vz*vz||1)));
+    return Math.hypot(x-ax-t*vx,z-az-t*vz)<=radius;
+  });
+}
+
+// Test a vertical cylinder against the actual swept section quadrilaterals.
+export function poleSiteClear(entry,x,z,y,radius,height,overheadOnly=false) {
+  // sectionBounds includes the full miter extent, including the part outside
+  // the ordinary centreline-based nearby-road index.
+  for(const area of entry.elevatedPublicAreas??[]){
+    if(discTouchesRing(area.polygon,x,z,radius))return false;
+  }
+  for(const road of entry.roads??[]){
+    const bounds=road.sectionBounds;
+    if(bounds && (x+radius<bounds.minX || x-radius>bounds.maxX || z+radius<bounds.minZ || z-radius>bounds.maxZ))continue;
+    if(road.tunnel)continue;
+    const elevated=road.bridge||road.elevationMode==='elevated';
+    if(!elevated&&(overheadOnly||!allowsMotorMarkings(road)))continue;
+    const bands=road.crossSection?.bands??[{min:-road.width/2,max:road.width/2}];
+    for(let i=1;i<road.points.length;i++){
+      const a=road.points[i-1],b=road.points[i];
+      if(elevated && (Math.min(a.y,b.y)-.5>y+height || Math.max(a.y,b.y)+1<y))continue;
+      const dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
+      if(!len)continue;
+      const offset=(p,j,d)=>{
+        const [nx,nz]=road.frames?.[j]??[-dz/len,dx/len];
+        return [p.x+nx*d,p.z+nz*d];
+      };
+      for(const band of bands){
+        if(!elevated && band.role && band.role!=='carriageway')continue;
+        const ring=[offset(a,i-1,band.min),offset(a,i-1,band.max),offset(b,i,band.max),offset(b,i,band.min)];
+        if(discTouchesRing(ring,x,z,radius))return false;
+      }
+    }
+  }
+  return true;
+}
+
 const palettes = {
   timber: 0x855e41, iron: 0x354446, stone: 0x96958b, tile: 0x47756c,
   leaf: 0x577747, tip: 0x789350, teal: 0x25796f, glass: 0x72999a,
@@ -182,6 +224,7 @@ export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, res
     const height = {signal:5.4,shelter:2.5,streetlamp:3.3}[kind] ?? 1.2;
     const sample = water ? heightAt : (px,pz) => groundAt(px,pz,support);
     const floor = sample(x,z);
+    if ((kind==='streetlamp' || kind==='signal') && !poleSiteClear(entry,x,z,floor,Math.hypot(width,depth)/2,height))return null;
     const count = Math.max(1, Math.ceil(width/.25));
     const radius = Math.hypot(width/count/2,depth/2) + .06;
     const points = Array.from({length:count}, (_,i) => {
@@ -304,6 +347,7 @@ export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, res
             if(!usableSidewalk && ![.6,1,1.3].every(d=>
               Math.abs(groundAt(x-nx*d,z-nz*d)-floor)<.25 &&
               clear(x-nx*d,z-nz*d,.3,road)))continue;
+            if (!poleSiteClear(entry,x-nx*1.4,z-nz*1.4,floor+4.55,1.5,.85,true))continue;
             const prop=ground('signal',road,x,z,s.tx,s.tz,.34,.34,road.width/2,
               usableSidewalk?s.a.y+(s.b.y-s.a.y)*t/s.length+band.y:undefined,null,null,[-nx,-nz]);
             if (!prop) continue;
