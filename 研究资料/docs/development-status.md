@@ -1,5 +1,19 @@
 # 开发状态
 
+## Stage 19 五一地铁 6C/6D 地下可探索性深化（2026-12-01，HEAD `7f03da20`）
+
+围绕五一广场下沉商业与 6C/6D 地下公共连接通道的真实可探索性，按“定边界与相机 → 烘焙灯带与导视 → 地下小地图/导览/声景 → 双视角实走 E2E”四步串行落地，全程严格遵守诚实工程契约（不虚构未建乘车区/站台/闸机/品牌），五热点昼夜 **ΔDrawCall＝ΔPointLight＝0**，每步均通过跨家族只读盲审并经 4 处同机位 1280×720 前后对比实景图核验。
+
+| 本地提交 | 五一地下深化工程与专项验证 |
+|---|---|
+| `25227fa3` | **19-1 · 来源修正与地下双视角防穿顶**：[wuyi-place.mjs](../../方块长沙/src/wuyi-place.mjs) 移除磁盘不存在的旧决策 JSON 引用，改引现存[五一广场多层空间与视觉手感验收-20261015.md](五一广场多层空间与视觉手感验收-20261015.md) 并注明历史 JSON/照片缺席，保留估算标注并修复 [wuyi-entrances.mjs](../../方块长沙/src/wuyi-entrances.mjs) 门框/拱头 `source` 回退；[camera-rig.mjs](../../方块长沙/src/camera-rig.mjs) 与 [world.mjs](../../方块长沙/src/world.mjs) 增加楼梯、2.85/3.05 m 顶棚与门拱过梁约束（1P/3P 260 点零穿顶，南台阶无误降眼高）。五热点 ΔDC/ΔPointLight `0/0`，AG-1 审查 `PASS`。 |
+| `3ef216a0` | **19-2 · 单图集烘焙顶棚灯带、方向导视与诚实边界（0 DC）**：[wuyi-entrances.mjs](../../方块长沙/src/wuyi-entrances.mjs) 将贴顶暖白亮带、室内地砖、踢脚/墙腰、6C/6D 双向箭头导视及「乘车区域未建 · 仅开放 6C–6D 公共通道」边界牌合入单张 2048×1024 图集批次（1 DC，相对基线净 ΔDC＝0），8 块箭头牌 3D 世界方向与路径点积均为 `+1.000`，标注 `estimated:true`，10 轮 `disposeTree` 零泄漏。五热点 ΔDC/ΔPointLight `0/0`，AG-1 审查 `PASS`。 |
+| `9a06b5ae` | **19-3A · 分层 E 键导览、室内声景与返地面数据接口**：[place-interactions.mjs](../../方块长沙/src/place-interactions.mjs)、[place-soundscapes.mjs](../../方块长沙/src/place-soundscapes.mjs) 与 [world.mjs](../../方块长沙/src/world.mjs) 新增 6C/站厅/6D 估算导览、±2 m 高程与室内双门控地下拟制声景（地面正上方零串音、无 AudioContext 降级），并导出只读 `getWuyiUndergroundMap()` 与逐段 `bodyWalk` 校验的 `planWuyiReturnToSurface()`。五热点 ΔDC/ΔPointLight `0/0`，AG-1 审查 `PASS`。 |
+| `172dc56a` | **19-3B · 地下小地图/全图图层、返地面 UI 与双语**：[game-hud.mjs](../../方块长沙/src/game-hud.mjs)、[app.mjs](../../方块长沙/src/app.mjs) 与 [i18n-en.mjs](../../方块长沙/src/i18n-en.mjs) 接入地下自适应室内小地图（含 80 px 触屏窄画布紧凑楼层角标、6C/6D 防重叠引线标签、玩家标记下层排序、下沉步道 `z=-48` 视口取景与旋转箭头描边留白）、800×500 全图自动聚焦与离地视口恢复（地下统一按米显示比例尺，地面维持原格式）、地下 E 键面板「返回地面」按钮及完整中英双语。五热点 ΔDC/ΔPointLight `0/0`，Codex 审查 `MINOR` 修复复验全通。 |
+| `7f03da20` | **19-4 · 双视角双向实走 E2E 与实机缺陷修复**：[browser.mjs](../../方块长沙/tests/browser.mjs) 新增 `checkWuyiTransit` 实走验收，覆盖地面↔南台阶↔下沉庭院↔6C↔站厅↔6D 第一/第三人称真实键鼠往返、镜头净空、地下 E 键与地图交互；修复实走暴露的地下三室 E 键被市民对话抢占（[place-interactions.mjs](../../方块长沙/src/place-interactions.mjs)）与 6C 窄口行人阻塞（[world.mjs](../../方块长沙/src/world.mjs)），并同步 [photo-ui-integration.test.mjs](../../方块长沙/tests/photo-ui-integration.test.mjs) 与 [place-ui-integration.test.mjs](../../方块长沙/tests/place-ui-integration.test.mjs) VM 夹具。完整 `browser.mjs` **29/29 通过、0 错误**，AG-1 审查 `PASS`。 |
+
+**整合验收回执（Stage 19 收官）**。在 `--test-concurrency=3` 与默认 4 GiB Node 堆下，全量 `npm run verify` 通过 **1,568/1,568** 项（0 fail / 0 cancelled / 0 skipped / 0 todo，建筑资产校验与 515 分块构建通过，`repo-guard.mjs --all` 检查 **18,766** 项通过，沿用 478 项存量基线），`tests/build.mjs` 校验 **6,333/6,333** 文件一致，Python 全量单测 **216/216** 通过（7.659 s）；真实 Chromium `tests/browser.mjs` **29/29** 组通过（0 错误），4 处同机位 1280×720 终版实景图控制台/页面/WebGL 错误均为 0。
+
 ## Stage 18 全城 515 块零白名单普适质变（2026-12-01，HEAD `8976b8f5`）
 
 围绕“让全城 515 块任意非景点普通街角都自带想玩欲望”，拆除原仅覆盖 ~20 块的地名/路名白名单，按道路断面、水岸边界、地表生态、体素载具与树形、全局着色与微生命 5 条普适主线推进，全部以 4 处随机盲抽普通街角（距四大景点均 `> 1.1 km`）的 1280×720 实机对比图验收并通过 AG-1 跨家族盲审。
