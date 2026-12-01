@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {cityMicroReliefGLSL} from './city-materials.mjs';
 import {regionContains} from './surface-openings.mjs';
 
 // Land use describes function, not pavement. Physical cover claims take priority.
@@ -220,10 +221,18 @@ export function createRoadWetness(){
   return {
     setWeather(mode){uniforms.uRainWetness.value=Number(mode==='rain');},
     setOrigin(x,z){uniforms.uRenderOrigin.value.set(x,z);},
-    apply(material){
+    apply(material,relief=null){
+      const paving=relief?.texture==='paving';
+      // Three includes defines in its program key. Keep the wet-road hook's
+      // public key stable for callers that use it to find weather uniforms.
+      if(relief)material.defines={...material.defines,CITY_ROAD_RELIEF:paving?2:1};
       material.customProgramCacheKey=()=> 'road-wetness-lambert-v1';
       material.onBeforeCompile=shader=>{
         Object.assign(shader.uniforms,uniforms);
+        if(relief){
+          const {uCitySunDirection,uCityNight}=relief;
+          Object.assign(shader.uniforms,{uCitySunDirection,uCityNight});
+        }
         shader.vertexShader=shader.vertexShader
           .replace('#include <common>',`#include <common>
             uniform vec2 uRenderOrigin;
@@ -241,6 +250,9 @@ export function createRoadWetness(){
           .replace('#include <common>',`#include <common>
             uniform float uRainWetness;
             varying vec2 vWetRoadXZ;
+            ${relief?`uniform vec3 uCitySunDirection;
+            uniform float uCityNight;
+            ${cityMicroReliefGLSL}`:''}
 
             float wetRoadHash(vec2 p) {
               vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -274,6 +286,21 @@ export function createRoadWetness(){
                 reflectedLight.directSpecular += irradiance * min(distribution * visibility * fresnel, 0.35);
               }`))
           .replace('#include <lights_lambert_fragment>',`
+            ${relief?`// Shade the mineral surface before applying the weather layer.
+            vec2 roadCell = vWetRoadXZ * ${paving?'vec2(2.0, 2.6)':'vec2(15.0, 17.0)'};
+            vec2 roadFootprint = abs(dFdx(roadCell)) + abs(dFdy(roadCell));
+            vec3 roadNormal = citySafeDirection(normal * mat3(viewMatrix));
+            float roadGrazing = cityGrazingLight(roadNormal, uCitySunDirection) * (1.0 - uCityNight);
+            ${paving?`vec2 roadCrossJoint = cityJointRelief(roadCell.y, roadFootprint.y);
+            vec2 roadLongJoint = cityJointRelief(roadCell.x + 0.5 * mod(floor(roadCell.y), 2.0), roadFootprint.x);
+            float roadBaseRelief = -0.065 * max(roadCrossJoint.x, roadLongJoint.x)
+              + 0.13 * roadGrazing * dot(vec2(roadLongJoint.y, roadCrossJoint.y), uCitySunDirection.xz);`
+            :`float roadGrainFade = 1.0 - smoothstep(0.12, 0.50, max(roadFootprint.x, roadFootprint.y));
+            float roadGrain = wetRoadHash(floor(roadCell)) - 0.5;
+            vec2 roadAggregateSlope = sin(roadCell * 6.2831853);
+            float roadBaseRelief = roadGrainFade * (0.10 * roadGrain
+              + 0.035 * roadGrazing * dot(roadAggregateSlope, uCitySunDirection.xz));`}
+            diffuseColor.rgb *= 1.0 + roadBaseRelief;`:''}
             float roughnessFactor = 1.0;
             if (uRainWetness > 0.0) {
               float field = 0.76 * wetRoadNoise(vWetRoadXZ * vec2(0.29, 0.22))

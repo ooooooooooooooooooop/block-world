@@ -1,5 +1,23 @@
 import * as THREE from 'three';
 
+export const cityMicroReliefGLSL = /* glsl */`
+vec3 citySafeDirection(vec3 v) {
+  return v * inversesqrt(max(dot(v, v), 1e-8));
+}
+// A recessed joint with opposite slopes and a footprint-filtered bevel.
+vec2 cityJointRelief(float phase, float footprint) {
+  float x = fract(phase + 0.5) - 0.5;
+  float aa = clamp(footprint, 0.015, 0.12);
+  float joint = 1.0 - smoothstep(0.025, 0.025 + aa, abs(x));
+  float bevel = smoothstep(0.0, 0.025, abs(x)) * joint * sign(x);
+  return vec2(joint, bevel) * (1.0 - smoothstep(0.10, 0.38, footprint));
+}
+float cityGrazingLight(vec3 normal, vec3 sun) {
+  float facing = clamp(dot(normal, sun), 0.0, 1.0);
+  return smoothstep(0.0, 0.16, facing) * (1.0 - 0.65 * facing);
+}
+`;
+
 export const CITY_MATERIAL_VERSION=1;
 export const CITY_COLOUR_OUTPUT=Object.freeze({version:1,input:'sRGB',working:'Linear-sRGB',output:'sRGB',toneMapping:'NeutralToneMapping',exposure:1.02});
 export function configureCityColourOutput(renderer){

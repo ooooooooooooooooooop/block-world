@@ -903,7 +903,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const groundMat = colorMaterial(0xffffff,{map:surfaces.texture('grass')});
   const bridgeMat = colorMaterial(0x8b8170);
   const facadeMeta=surfaces.getFacadeMeta();
-  const cityBuildingKit=createBuildingKit({surfaces,createMaterial:materials.create,facadeReferences:facadeMeta.references,facadeRows:facadeMeta.rows,facadeVariants:facadeMeta.variantProfiles??facadeMeta.variants,facadeEmissive:facadeMeta.emissiveAtlas??null,enhancedFacades:true,facadeLookOptions});
+  const cityBuildingKit=createBuildingKit({surfaces,createMaterial:materials.create,facadeReferences:facadeMeta.references,facadeRows:facadeMeta.rows,facadeVariants:facadeMeta.variantProfiles??facadeMeta.variants,facadeEmissive:facadeMeta.emissiveAtlas??null,enhancedFacades:true,facadeLookOptions,skyUniforms:lighting.facadeSkyUniforms});
   const npcGlowThreshold=.02;
   let clock = presetClock('day'), clockSample = null, photoClock = null, clockSuspended = false;
   let facadeGlowCurrent=0,facadeGlowFrom=0,facadeGlowTarget=0,facadeGlowElapsed=0,facadeGlowDuration=0;
@@ -930,7 +930,9 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     const color=profile.color??0xffffff, key=profile.texture+':'+color;
     if (!surfaceMaterials.has(key)) {
       const material=colorMaterial(color,{map:surfaces.texture(profile.texture)});
-      if (profile.texture==='asphalt'||profile.texture==='paving') cityWeather.roadWetness.apply(material);
+      if (profile.texture==='asphalt'||profile.texture==='paving') cityWeather.roadWetness.apply(material,{
+        texture:profile.texture,uCitySunDirection:lighting.facadeSkyUniforms.uCitySunDirection,uCityNight:lighting.facadeSkyUniforms.uCityNight,
+      });
       material.userData.worldShared=true;
       surfaceMaterials.set(key,material);
     }
@@ -2417,6 +2419,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     rebaseCameraPosition(camera,oldX,oldZ,renderOriginX,renderOriginZ);
     worldRoot.position.set(-renderOriginX, 0, -renderOriginZ);
     cityWeather.roadWetness.setOrigin(renderOriginX,renderOriginZ);
+    cityBuildingKit.setOrigin(renderOriginX,renderOriginZ);
     worldRoot.updateMatrixWorld(true);
     shadowDirty = true;
   }

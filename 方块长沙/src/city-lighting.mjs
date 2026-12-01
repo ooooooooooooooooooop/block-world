@@ -435,6 +435,15 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
   return {
     setTime,
     setTimeOfDay,
+    facadeSkyUniforms: {
+      uFacadeSkyTop: sharedSkyUniforms.top,
+      uFacadeSkyHorizon: sharedSkyUniforms.horizon,
+      uFacadeSkyBottom: sharedSkyUniforms.bottom,
+      uCitySunDirection: sharedSkyUniforms.uSunDir,
+      uFacadeSunColor: sharedSkyUniforms.uHaloColor,
+      uFacadeSunset: sharedSkyUniforms.uSunsetBand,
+      uCityNight: skyMaterial.uniforms.uNight,
+    },
     update(camera, player, originX = 0, originZ = 0) {
       sky.position.copy(camera.position);
       const ridgeCamera = skyMaterial.uniforms.uRidgeCamera.value;
