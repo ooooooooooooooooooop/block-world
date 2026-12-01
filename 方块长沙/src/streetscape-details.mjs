@@ -1,10 +1,12 @@
 import { blendPreset } from './time-of-day.mjs';
 import * as THREE from 'three';
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {allowsMotorMarkings} from './road-sections.mjs';
 import { regionContains } from './surface-openings.mjs';
 import { SCENIC_COMPOUNDS } from './scenic-compounds.mjs';
 import { MEMORIAL_FACADES } from './heritage-sites.mjs';
 import { setCanopyAttributes } from './canopy-foliage.mjs';
+import {voxelTreeLook,voxelTreeCrown} from './environment-variants.mjs';
 import {addEyeLevelStreetscape, intersectionSignalPhase} from './eye-level-streetscape.mjs';
 import {createPlanarIndex} from './planar-index.mjs';
 import {landSurfaceProfile} from './city-surfaces.mjs';
@@ -356,7 +358,15 @@ function polygonSignedArea(ring) {
 
 function buildInstancedBoxes(items, material, name, capacity=items.length) {
   if (!capacity) return null;
-  const geometry = new THREE.BoxGeometry(1, 1, 1);
+  let geometry = new THREE.BoxGeometry(1, 1, 1);
+  if (name === 'streetscape-trunk') {
+    const parts = [geometry];
+    for(const side of [-1,1]){
+      parts.push(new THREE.BoxGeometry(.60,.32,.58).rotateZ(-side*1.12).translate(side*.73,.37,0));
+    }
+    geometry = mergeGeometries(parts);
+    parts.forEach(part=>part.dispose());
+  }
   if (name === 'streetscape-canopy') setCanopyAttributes(geometry, items.map(item => item.crown));
   const mesh = new THREE.InstancedMesh(geometry, material, capacity);
   mesh.name = name;
@@ -646,7 +656,8 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
 
             if (r < 0.72) {
               // Voxel street tree + granite planter box
-              const scale = 0.85 + hash2D(wx, wz, 19) * 0.45;
+              const look = voxelTreeLook(wx,wz,'street');
+              const scale = .92 + hash2D(wx,wz,19)*.22;
               const trunkH = 2.4 * scale;
               planters.push({ x: wx - ox, y: wy + 0.16, z: wz - oz, ry: yaw, sx: 1.35, sy: 0.32, sz: 1.35 });
               if (ecologyEnabled) {
@@ -664,14 +675,14 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
                 }
                 vergeCandidates.push({ road, yaw, side, x: wx + nx * side * 1.15, z: wz + nz * side * 1.15 });
               }
-              trunks.push({ x: wx - ox, y: wy + 0.32 + trunkH * 0.5, z: wz - oz, ry: yaw, sx: 0.34, sy: trunkH, sz: 0.34 });
-              const leafColor = LEAF_COLORS[Math.floor(hash2D(wx, wz, 31) * LEAF_COLORS.length)];
-              const crownW = 2.5 * scale;
-              const crownH = 1.65 * scale;
+              trunks.push({ x: wx - ox, y: wy + 0.32 + trunkH * 0.5, z: wz - oz, ry: look.yaw, sx: 0.34, sy: trunkH, sz: 0.34 });
               const anchor = wy + 0.32 + trunkH;
-              const crown = { x: wx - ox, z: wz - oz, base: anchor - crownH * .15, anchor, top: anchor + crownH * 1.375 };
-              leaves.push({ x: crown.x, y: anchor + crownH * 0.35, z: crown.z, ry: yaw, sx: crownW, sy: crownH, sz: crownW, color: leafColor, crown });
-              leaves.push({ x: crown.x, y: anchor + crownH * 1.05, z: crown.z, ry: yaw, sx: crownW * 0.68, sy: crownH * 0.65, sz: crownW * 0.68, color: leafColor, crown });
+              const base = anchor-.67*scale, height = 2.65*scale;
+              const crown = {x:wx-ox,z:wz-oz,base,anchor,top:base+height*look.height};
+              const cos = Math.cos(look.yaw), sin = Math.sin(look.yaw);
+              for(const {position:[x,y,z],size:[sx,sy,sz],tint} of voxelTreeCrown(look,2.65*scale,base,height)){
+                leaves.push({x:crown.x+x*cos+z*sin,y,z:crown.z-x*sin+z*cos,ry:look.yaw,sx,sy,sz,color:tint,crown});
+              }
             } else if (accents.length < 260) {
               // Wooden street bench + small green planter box
               const benchColor = BENCH_COLORS[Math.floor(hash2D(wx, wz, 43) * BENCH_COLORS.length)];

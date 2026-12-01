@@ -8,6 +8,7 @@ import {createPlanarIndex,furnitureBounds} from '../src/planar-index.mjs';
 import {hitsFurniture,segmentHitsFurniture} from '../src/world.mjs';
 import {ACTOR_BODY} from '../src/actor-motion.mjs';
 import {createPixelPalette} from '../src/pixel-surfaces.mjs';
+import {voxelTreeLook,voxelTreeCrown} from '../src/environment-variants.mjs';
 const data=resolve(process.env.ENVIRONMENT_DATA_DIR??'data');
 const catalog=JSON.parse(readFileSync(resolve(data,'environment-objects.json'),'utf8'));
 const manifest=JSON.parse(readFileSync(resolve(data,'world-manifest.json'),'utf8'));
@@ -63,8 +64,13 @@ test('one profile revision changes multiple actual source instances and their co
  const surfaces=createPixelPalette(),materialFor=role=>new THREE.MeshLambertMaterial({map:surfaces.texture(role==='leaf'?'leaf':'bark')});
  const a=createEnvironmentKit({materialFor}),b=createEnvironmentKit({materialFor,profiles:{...ENVIRONMENT_PROFILES,tree:{height:9,crownDiameter:6,trunkDiameter:.5}}}),ae=entry(),be=entry();const aa=a.build(ae,rows),bb=b.build(be,rows);
  for(let i=0;i<2;i++){assert.equal(aa.objects[i].dimensions.height,7.5);assert.equal(bb.objects[i].dimensions.height,9);assert.equal(aa.objects[i].x,bb.objects[i].x);near(ae.furniture[i].halfAlong,.175);near(be.furniture[i].halfAlong,.25);}
- assert.equal(aa.root.children.length,2);assert.equal(aa.root.children[1].count,6);assert.equal(aa.root.children[0].geometry.attributes.instancePartSize.count,2);assert.ok(aa.root.children[0].material.userData.worldShared);
- const matrix=new THREE.Matrix4();aa.root.children[0].getMatrixAt(0,matrix);const p=new THREE.Vector3(),q=new THREE.Quaternion(),s=new THREE.Vector3();matrix.decompose(p,q,s);near(p.x,rows[0].x-ae.originX,1e-3);near(p.y,20+7.5*.64/2);near(s.x,.35);
+ assert.equal(aa.root.children.length,2);
+ const leafCount=rows.reduce((n,row)=>n+voxelTreeCrown(voxelTreeLook(row.x,row.z),5,0,1).length,0);
+ assert.equal(aa.root.children[1].count,leafCount);
+ assert.equal(aa.root.children[0].geometry.attributes.instancePartSize.count,rows.length*4);
+ assert.ok(aa.root.children[0].material.userData.worldShared);
+ const matrix=new THREE.Matrix4();aa.root.children[0].getMatrixAt(0,matrix);const p=new THREE.Vector3(),q=new THREE.Quaternion(),s=new THREE.Vector3();matrix.decompose(p,q,s);near(p.x,rows[0].x-ae.originX,1e-3);near(p.y-s.y/2,20);near(s.x,.35);
+ aa.root.children[0].getMatrixAt(1,matrix);matrix.decompose(p,q,s);near(p.y+s.y/2,20+7.5*.64);near(s.x,.35*.72);
  const shader={vertexShader:'#include <uv_vertex>'};aa.root.children[0].material.onBeforeCompile(shader);assert.ok(shader.vertexShader.includes('instancePartSize'));assert.ok(shader.vertexShader.includes('facePosition*faceSize/'));
  const other=a.build(entry(),[rows[0]]);assert.equal(other.root.children[0].material,aa.root.children[0].material);assert.notEqual(other.root.children[0].geometry,aa.root.children[0].geometry);aa.root.children[0].geometry.dispose();assert.equal(a.evidence().disposed,false);
  a.dispose();b.dispose();surfaces.dispose();assert.equal(a.evidence().disposed,true);assert.throws(()=>a.build(entry(),rows),/disposed/);

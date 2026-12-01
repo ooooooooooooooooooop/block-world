@@ -3,7 +3,8 @@ import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
 import {createChunkBuildQueue,disposeTree,sampleTerrain} from '../src/world.mjs';
-import {createEnvironmentKit,environmentColliders,resolveEnvironmentObject} from '../src/environment-objects.mjs';
+import {createEnvironmentKit,environmentColliders,environmentParts,resolveEnvironmentObject} from '../src/environment-objects.mjs';
+import {voxelTreeCrown,voxelTreeLook} from '../src/environment-variants.mjs';
 import {coverTrees,readGroundCover} from '../src/ground-cover.mjs';
 import {partitionRenderItems} from '../src/render-batches.mjs';
 
@@ -90,12 +91,18 @@ test('riverside canopy batches retain every collider and release chunk-owned buf
   colliders+=entry.furniture.length;
   for(const role of ['leaf','bark']){
    const meshes=root.children.filter(mesh=>mesh.name===`environment-${role}`);
-   const points=meshes.flatMap(mesh=>Array.from({length:mesh.count},(_,i)=>{
-    const matrix=new THREE.Matrix4();
-    mesh.getMatrixAt(i,matrix);
-    return matrix.elements.slice(12,15);
-   }));
-   assert.equal(points.length,records.length,key);
+   const ownership=new Map();
+   for(const mesh of meshes){
+    assert.equal(mesh.userData.instanceOwners.length,mesh.count,key);
+    for(const id of mesh.userData.instanceOwners)ownership.set(id,(ownership.get(id)??0)+1);
+   }
+   assert.equal(ownership.size,records.length,key);
+   const points=records.map(row=>{
+    const count=role==='leaf'?voxelTreeCrown(voxelTreeLook(row.x,row.z),1,0,1).length:4;
+    assert.equal(ownership.get(row.id),count,row.id);
+    const {position}=environmentParts(resolveEnvironmentObject(row)).find(p=>p.role===role);
+    return [row.x-entry.originX,row.y+position[1],row.z-entry.originZ];
+   });
    before+=partitionRenderItems(points,p=>p,{trianglesPerItem:12,maxTriangles:2048}).length;
    after+=batches.filter(batch=>batch.role===role).length;
   }

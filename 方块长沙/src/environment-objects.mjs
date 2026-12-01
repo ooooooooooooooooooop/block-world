@@ -7,7 +7,7 @@ import {createSceneSignTexture} from './scene-signs.mjs';
 import {chunkKey} from './geo.mjs';
 import {createPlanarIndex} from './planar-index.mjs';
 import {setCanopyAttributes} from './canopy-foliage.mjs';
-import {ENVIRONMENT_VARIANTS,resolveEnvironmentVariant,treeVariantParts,environmentCrownRadius} from './environment-variants.mjs';
+import {ENVIRONMENT_VARIANTS,resolveEnvironmentVariant,treeVariantParts,environmentCrownRadius,voxelTreeLook,voxelTreeCrown} from './environment-variants.mjs';
 import {FURNITURE_PROFILES,FURNITURE_VARIANTS,resolveFurnitureVariant,validateFurnitureDimensions,furnitureParts,groundFurniture,furnitureEmitters} from './street-furniture.mjs';
 export {ENVIRONMENT_VARIANTS,environmentCrownRadius} from './environment-variants.mjs';
 export {FURNITURE_VARIANTS,furnitureEmitters} from './street-furniture.mjs';
@@ -84,6 +84,25 @@ export function environmentParts(object){
  }else if(object.profile==='guidepost'){const post=.12,depth=.08;box('metal',0,0,0,post,d.height,post,true);box('sign',0,d.height-.5,-(post+depth)/2,d.width,.34,depth,true);}
  return parts;
 }
+
+function treePresentation(object,parts){
+ if(object.form||!['tree','canopy-proxy'].includes(object.kind))return null;
+ const look=voxelTreeLook(object.x,object.z,object.treeHabitat);
+ const stem=parts.find(p=>p.role==='bark'), hosts=parts.filter(p=>p.role==='leaf');
+ const scale=object.scale??object.dimensions.scale??1;
+ const stemTop=stem.size[1], height=object.dimensions.height*scale;
+ const width=object.dimensions.crownDiameter*scale, base=stemTop*.75;
+ const leaves=voxelTreeCrown(look,width,base,height-base);
+ const forkTop=stemTop+Math.min(height-stemTop,.3)*.4;
+ const branches=[-1,1].map(side=>({role:'bark',lodDetail:true,from:[0,stemTop*.62,0],
+  to:[side*width*.125,forkTop,side*width*.046],width:stem.size[0]*.55}));
+ const lower={...stem,position:[0,stemTop*.31,0],size:[stem.size[0],stemTop*.62,stem.size[2]]};
+ const upper={...stem,position:[0,stemTop*.81,0],size:[stem.size[0]*.72,stemTop*.38,stem.size[2]*.72]};
+ // Keep visual additions in the spatial partitions of the existing envelope.
+ const replacements=new Map([[stem,[lower,upper,...branches]]]);
+ hosts.forEach((host,i)=>replacements.set(host,leaves.filter((_,j)=>j%hosts.length===i)));
+ return {look,replacements};
+}
 export function environmentLabel(object){
  const board=environmentParts(object).find(p=>p.role==='sign'),text=object.tags?.name;if(!board||!text)return null;
  return {text,width:board.size[0]*.94,height:board.size[1]*.88,position:[board.position[0],board.position[1],board.position[2]-board.size[2]/2-.003],yaw:Math.PI};
@@ -134,7 +153,8 @@ function createWoodPass(unit, sources, shadowFrustum, shadow) {
  mesh.raycast=()=>{};
  const box=new THREE.Box3(),worldMatrix=new THREE.Matrix4(),inverse=new THREE.Matrix4();
  const previous=new THREE.Frustum(),local=new THREE.Frustum();
- const instance=new THREE.Matrix4();
+ const instance=new THREE.Matrix4(),instanceCenter=new THREE.Vector3();
+ const detailDistance=90;
  let initialized=false, selected=[];
  mesh.boundingSphere=new THREE.Sphere();
  mesh.boundingBox=new THREE.Box3();
@@ -150,20 +170,24 @@ function createWoodPass(unit, sources, shadowFrustum, shadow) {
   inverse.copy(worldMatrix).invert();
   for(const plane of local.planes)plane.applyMatrix4(inverse);
   const visible=[];
+  const near=local.planes[5];
   let sourceOrder=sources;
   if(!shadow){
    // Match the original opaque z order within this material and chunk.
-   const near=local.planes[5];
    sourceOrder=[...sources].sort((a,b)=>near.distanceToPoint(a.boundingSphere.center)-near.distanceToPoint(b.boundingSphere.center)||a.id-b.id);
   }
   for(const source of sourceOrder){
    const cell=source.boundingBox;
-   if(!local.intersectsBox(box.copy(cell).expandByScalar(.002)))continue;
-   const contained=local.planes.every(({normal,constant})=>constant+
+   const singleSource=sources.length===1;
+   if(singleSource?!local.intersectsSphere(source.boundingSphere):!local.intersectsBox(box.copy(cell).expandByScalar(.002)))continue;
+   // A single pre-existing batch keeps its original sphere culling.
+   const contained=singleSource||local.planes.every(({normal,constant})=>constant+
     normal.x*(normal.x<0?cell.max.x:cell.min.x)+
     normal.y*(normal.y<0?cell.max.y:cell.min.y)+
     normal.z*(normal.z<0?cell.max.z:cell.min.z)>.002);
-   if(contained){
+   const details=shadow?null:source.userData.treeLodDetails;
+   const useLod=details&&near.distanceToPoint(source.boundingSphere.center)+source.boundingSphere.radius>detailDistance;
+   if(contained&&!useLod){
     visible.push(source,0,source.count);
     continue;
    }
@@ -177,7 +201,9 @@ function createWoodPass(unit, sources, shadowFrustum, shadow) {
     const z=(Math.abs(m[2])+Math.abs(m[6])+Math.abs(m[10]))*.5+.002;
     box.min.set(m[12]-x,m[13]-y,m[14]-z);
     box.max.set(m[12]+x,m[13]+y,m[14]+z);
-    if(local.intersectsBox(box)){
+    // Keep the trunk and at least three connected tiers at distance.
+    const omit=useLod&&details[i]&&near.distanceToPoint(instanceCenter.set(m[12],m[13],m[14]))>detailDistance;
+    if(!omit&&(contained||local.intersectsBox(box))){
      if(start<0)start=i;
     }else if(start>=0){
      visible.push(source,start,i);
@@ -227,19 +253,28 @@ export function createEnvironmentKit({materialFor,woodShadowFrustum=null,profile
   for(const row of records){
    const object=groundFurniture(resolveEnvironmentObject(row,{profiles,variants,furnitureVariants}),heightAt);if(!Number.isFinite(object.y))throw new RangeError('Environment object has no finite ground elevation');const q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),object.yaw);objects.push(object);
    const parts=environmentParts(object);
-   const leaves=parts.filter(part=>part.role==='leaf');
+   const presentation=treePresentation(object,parts);
+   const rendered=parts.flatMap(p=>presentation?.replacements.get(p)??[p]);
+   const treeRotation=presentation?new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),object.yaw+presentation.look.yaw):q;
+   const leaves=rendered.filter(part=>part.role==='leaf');
    let crown;
    if(leaves.length){
     const base=Math.min(...leaves.map(part=>part.position[1]-part.size[1]/2));
     const top=Math.max(...leaves.map(part=>part.position[1]+part.size[1]/2));
-    const anchor=Math.max(base,...parts.filter(part=>part.role==='bark').map(part=>
+    const anchor=Math.max(base,...rendered.filter(part=>part.role==='bark').map(part=>
      part.from?Math.max(part.from[1],part.to[1])+part.width/2:part.position[1]+part.size[1]/2));
     crown={x:object.x-entry.originX,z:object.z-entry.originZ,base:object.y+base,top:object.y+top,anchor:object.y+anchor};
    }
+   const itemFor=(part,rotation)=>{
+    const t=componentTransform(part);t.position.applyQuaternion(rotation).add(new THREE.Vector3(object.x-entry.originX,object.y,object.z-entry.originZ));t.rotation.premultiply(rotation);
+    const tint=part.role==='leaf'?new THREE.Color(object.leafTint??0xffffff).multiply(new THREE.Color(part.tint??0xffffff)):new THREE.Color(0xffffff);
+    return {matrix:new THREE.Matrix4().compose(t.position,t.rotation,t.size),size:t.size,tint,id:object.id,crown,lodDetail:part.lodDetail};
+   };
    const batchParts = [];
    for(const part of parts){
-    const t=componentTransform(part);t.position.applyQuaternion(q).add(new THREE.Vector3(object.x-entry.originX,object.y,object.z-entry.originZ));t.rotation.premultiply(q);
-    const item={matrix:new THREE.Matrix4().compose(t.position,t.rotation,t.size),size:t.size,tint:part.role==='leaf'?object.leafTint??0xffffff:0xffffff,id:object.id,crown};
+    const item=itemFor(part,q);
+    const replacements=presentation?.replacements.get(part);
+    if(replacements)item.replacements=replacements.map(p=>itemFor(p,p===part?q:treeRotation));
     batchParts.push(item);
     if(part.detailOf!=null){
      // Trim inherits the host part's spatial partition and material batch.
@@ -263,11 +298,12 @@ export function createEnvironmentKit({materialFor,woodShadowFrustum=null,profile
   for(const [role,all]of batches)for(const partition of partitionRenderItems(all,p=>[p.matrix.elements[12],p.matrix.elements[13],p.matrix.elements[14]],{
    trianglesPerItem:12,maxTriangles:role==='leaf'||role==='bark'?12288:undefined
   })){
-   const parts=partition.flatMap(item=>item.details?[item,...item.details]:[item]);
+   const parts=partition.flatMap(item=>item.replacements??(item.details?[item,...item.details]:[item]));
    const geometry=unit.clone();geometry.setAttribute('instancePartSize',new THREE.InstancedBufferAttribute(new Float32Array(parts.flatMap(p=>p.size.toArray())),3));
    if(role==='leaf')setCanopyAttributes(geometry,parts.map(p=>p.crown));
    const mesh=new THREE.InstancedMesh(geometry,material(role),parts.length);mesh.name=`environment-${role}`;parts.forEach((p,i)=>{mesh.setMatrixAt(i,p.matrix);mesh.setColorAt(i,new THREE.Color(p.tint));});mesh.castShadow=castShadow;mesh.receiveShadow=true;mesh.computeBoundingBox();mesh.computeBoundingSphere();const centre=mesh.boundingBox.getCenter(new THREE.Vector3()),cell=renderCellKey(centre.x,centre.y,centre.z);mesh.userData.environment=true;mesh.userData.renderCell=cell;mesh.userData.instanceOwners=parts.map(p=>p.id);root.add(mesh);evidence.push({role,cell,instances:parts.length,metreUv:!!mesh.material.map,dimensionEntries:geometry.attributes.instancePartSize.count,castShadow});
    if(woodPassBatching&&woodShadowFrustum&&(role==='leaf'||role==='bark')){
+    if(parts.some(p=>p.lodDetail))mesh.userData.treeLodDetails=Uint8Array.from(parts,p=>Number(Boolean(p.lodDetail)));
     if(!woodSources.has(role))woodSources.set(role,[]);
     woodSources.get(role).push(mesh);
    }
@@ -275,7 +311,7 @@ export function createEnvironmentKit({materialFor,woodShadowFrustum=null,profile
   entry.group.add(root);
   function attachWoodPasses(){
    for(const sources of woodSources.values()){
-    if(sources.length<2)continue;
+    if(sources.length<2&&!sources[0].userData.treeLodDetails)continue;
     for(const source of sources)source.intersectsFrustum=()=>false;
     root.add(createWoodPass(unit,sources,woodShadowFrustum,false));
     if(castShadow)root.add(createWoodPass(unit,sources,woodShadowFrustum,true));

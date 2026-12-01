@@ -1295,6 +1295,15 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     }
 
     const trees = cover?coverTrees(cover).filter(t=>!inWuyi(t.x+entry.originX,t.z+entry.originZ)).map(t=>({...t,y:sampleTerrain(entry,t.x+entry.originX,t.z+entry.originZ)})):[];
+    const shoreTexels=margins?.image;
+    for(const tree of trees){
+      tree.habitat=tree.y>=70?'woodland':'park';
+      if(shoreTexels){
+        const col=clamp(Math.floor(tree.x/size*shoreTexels.width),0,shoreTexels.width-1);
+        const row=clamp(Math.floor(tree.z/size*shoreTexels.height),0,shoreTexels.height-1);
+        if(shoreTexels.data[(row*shoreTexels.width+col)*2+1]>0)tree.habitat='riverbank';
+      }
+    }
     for (const area of data.landuse ?? []) {
       const profile=landSurfaceProfile(area);
       entry.surfaceEvidence.push({sourceKey:area.sourceKey,kind:area.kind,profile,holes:area.holes?.length??0});
@@ -1322,7 +1331,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
         for (let z=minZ+12;z<maxZ&&trees.length<100;z+=35) for(let x=minX+12;x<maxX&&trees.length<100;x+=35) {
           const jitter=Math.sin(x*.014+z*.021)*7,tx=x+jitter,tz=z-jitter;
           const occupied=(data.roads??[]).some(r=>(r.points??[]).some((p,i,points)=>{if(!i)return false;const a=points[i-1],dx=p[0]-a[0],dz=p[2]-a[2],t=clamp(((tx-a[0])*dx+(tz-a[2])*dz)/(dx*dx+dz*dz||1),0,1);return Math.hypot(tx-a[0]-t*dx,tz-a[2]-t*dz)<(r.width??4)/2+2;}))||[...(data.buildings??[]),...(data.water??[])].some(a=>pointInPolygon(tx,tz,a.polygon??[])&&!(a.holes??[]).some(h=>pointInPolygon(tx,tz,h)));
-          if(!occupied&&!inWuyi(tx,tz)&&pointInPolygon(tx,tz,area.polygon)&&!(area.holes??[]).some(h=>pointInPolygon(tx,tz,h)))trees.push({x:tx-entry.originX,y:sampleTerrain(entry,tx,tz),z:tz-entry.originZ,scale:1,shade:0});
+          if(!occupied&&!inWuyi(tx,tz)&&pointInPolygon(tx,tz,area.polygon)&&!(area.holes??[]).some(h=>pointInPolygon(tx,tz,h)))trees.push({x:tx-entry.originX,y:sampleTerrain(entry,tx,tz),z:tz-entry.originZ,scale:1,shade:0,habitat:'woodland'});
         }
       }
     }
@@ -1571,7 +1580,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     // mapped and authored objects, but do not plant proxy trunks in a mapped
     // pedestrian surface that is meant to remain openly walkable.
     const procedural=trees.filter(t=>!publicAreaContains(entry.publicAreas,t.x+entry.originX,t.z+entry.originZ)&&!entry.elevatedPublicAreas.some(a=>publicAreaContains([a],t.x+entry.originX,t.z+entry.originZ)&&a.height(t.x+entry.originX,t.z+entry.originZ)-(t.y??0)<3)&&!landscape.suppressesProxy(t.x+entry.originX,t.z+entry.originZ,1.85*t.scale)&&!environmentSource?.suppressesProxy(t.x+entry.originX,t.z+entry.originZ,1.85*t.scale)&&!heritageKit.suppressesProxy(entry,t.x+entry.originX,t.z+entry.originZ,t.y)&&!furnitureSite.suppressesProxy(t.x+entry.originX,t.z+entry.originZ,1.85*t.scale));
-    const proxies=procedural.map(t=>({id:`cover:${entry.key}:${Math.round(t.x*10)}:${Math.round(t.z*10)}`,kind:'canopy-proxy',...scenicForestAppearance(t.x+entry.originX,t.z+entry.originZ,t.y),x:t.x+entry.originX,z:t.z+entry.originZ,y:t.y,scale:t.scale,leafTint:TREE_SHADES[t.shade],source:{state:'procedural-estimate',source:'ESA WorldCover 2021 class; existing deterministic representative, not a mapped individual tree',observedAt:null}})).filter(o=>!landscape.conflictsWithClearance(resolveEnvironmentObject(o)));
+    const proxies=procedural.map(t=>({id:`cover:${entry.key}:${Math.round(t.x*10)}:${Math.round(t.z*10)}`,kind:'canopy-proxy',...scenicForestAppearance(t.x+entry.originX,t.z+entry.originZ,t.y),x:t.x+entry.originX,z:t.z+entry.originZ,y:t.y,scale:t.scale,treeHabitat:t.habitat,leafTint:TREE_SHADES[t.shade],source:{state:'procedural-estimate',source:'ESA WorldCover 2021 class; existing deterministic representative, not a mapped individual tree',observedAt:null}})).filter(o=>!landscape.conflictsWithClearance(resolveEnvironmentObject(o)));
     const compoundObjects=compoundEnvironmentObjects(entry,(x,z)=>sampleTerrain(entry,x,z));
     const environment=environmentKit.build(entry,[...proxies,...landscape.objects,...mapped,...furnitureSite.objects,...compoundObjects],{heightAt:(x,z)=>sampleTerrain(entry,x,z),woodPassBatching});
     const treeObjects=environment.objects.filter(o=>o.kind==='tree'||o.kind==='canopy-proxy');

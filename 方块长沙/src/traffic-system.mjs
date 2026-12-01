@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import {createVehicleModelBatch, VEHICLE_MODELS} from './voxel-vehicles.mjs';
 import { createPlanarIndex } from './planar-index.mjs';
 import { activityFalloff } from './regional-ambience.mjs';
 import {intersectionSignalAxis,intersectionSignalPhase} from './eye-level-streetscape.mjs';
@@ -304,12 +305,15 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
   const root = new THREE.Group();
   root.name = 'traffic';
   root.userData = { ...DECORATION };
+  const modelLighting = { value: 0 };
+  const modelNames = Object.keys(VEHICLE_MODELS);
   if (enabled) worldRoot.add(root);
   const meshes = enabled ? ['body', 'cabin', 'headlights', 'taillights'].map((role, i) => {
     const glow = i === 2 ? 0xffdcaa : 0xff3030;
-    const material = i < 2 ? new THREE.MeshLambertMaterial({ color: i ? 0x344657 : 0xffffff }) :
-      new THREE.MeshLambertMaterial({ color: glow, emissive: glow, emissiveIntensity: 1.25 });
-    const mesh = new THREE.InstancedMesh(i < 2 ? new THREE.BoxGeometry() : lightPair(), material, PRESETS.high[0]);
+    const mesh = i < 2 ? createVehicleModelBatch(i === 0, PRESETS.high[0], modelLighting) :
+      new THREE.InstancedMesh(lightPair(), new THREE.MeshLambertMaterial({
+        color: glow, emissive: glow, emissiveIntensity: 1.25,
+      }), PRESETS.high[0]);
     mesh.name = 'traffic-' + role;
     mesh.userData = { ...DECORATION };
     mesh.raycast = () => {};
@@ -406,6 +410,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
   function setTime(value) {
     if (!['day', 'sunset', 'night'].includes(value)) return;
     mode = value;
+    modelLighting.value = mode === 'day' ? 0 : 1.25;
     setPoolOpacity(POOL_OPACITY[mode]);
     for (const mesh of meshes.slice(2)) {
       mesh.visible = mode !== 'day';
@@ -415,6 +420,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
   function setLightingSample(sample) {
     mode = sample.time;
     const glow = sample.glow.traffic;
+    modelLighting.value = mode !== 'day' && Number.isFinite(glow) ? 1.25 * THREE.MathUtils.clamp(glow, 0, 1) : 0;
     setPoolOpacity(mode === 'day' || !Number.isFinite(glow) ? 0 : POOL_OPACITY.night * THREE.MathUtils.clamp(glow, 0, 1));
     for (let i=2;i<meshes.length;i++) {
       meshes[i].visible = true;
@@ -512,11 +518,10 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       if (count >= limit) break;
       const pick = hash(id + ':type');
       const busPose = pick >= .96 && lane.width >= 3.2 && vehiclePose(lane, piece, s, 5.1, 2.8);
-      const type = busPose ? 'bus' : pick >= .86 && pick < .96 ? 'taxi' : 'car';
+      const type = busPose ? 'bus' : pick >= .86 && pick < .96 ? 'taxi' : pick >= .61 ? 'suv' : 'sedan';
       const pose = busPose || vehiclePose(lane, piece, s, 2.18, 1.36);
       if (!pose) continue;
-      const bus = type === 'bus', width = bus ? 2.45 : 1.78, length = bus ? 10.1 : 4.25;
-      const height = bus ? 2.24 : .8;
+      const bus = type === 'bus', {width, length, height} = VEHICLE_MODELS[type];
       body.position.set(pose.x - renderOriginX, pose.y + .018, pose.z - renderOriginZ);
       body.rotation.set(-pose.pitch, pose.yaw, 0, 'YXZ');
       body.updateMatrix();
@@ -527,9 +532,12 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
         mesh.setMatrixAt(count, matrix.multiplyMatrices(body.matrix, part.matrix));
       };
       place(meshes[0], height / 2, 0, width, height, length);
-      place(meshes[1], height + (bus ? .35 : .24), -.08, width * .84, bus ? .7 : .48, length * (bus ? .94 : .54));
-      place(meshes[2], height * .56, length / 2, width, .19, .1);
-      place(meshes[3], height * .56, -length / 2, width, .16, .1);
+      meshes[1].setMatrixAt(count, matrix);
+      for (const mesh of [meshes[0], meshes[1]]) {
+        mesh.geometry.attributes.vehicleModel.setX(count, modelNames.indexOf(type));
+      }
+      place(meshes[2], height * .56, length / 2, width, .18, .027);
+      place(meshes[3], height * .56, -length / 2, width, .15, .027);
       const poolStart = length / 2 + 1;
       const span = pools.visible && pools.count < pools.instanceMatrix.count
         ? supportedPoolLength(lane, piece, s, pose, poolStart, bus ? 12 : 10) : 0;
@@ -541,7 +549,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
         part.updateMatrix();
         pools.setMatrixAt(pools.count++, matrix.multiplyMatrices(body.matrix, part.matrix));
       }
-      meshes[0].setColorAt(count, color.setHex(type === 'taxi' ? 0xe5b635 :
+      meshes[0].setColorAt(count, color.setHex(type === 'taxi' ? (hash(id + ':paint') < .5 ? 0x25877b : 0x397a9c) :
         type === 'bus' ? 0x528478 : PAINTS[Math.floor(hash(id + ':paint') * PAINTS.length)]));
       counts[type] = (counts[type] ?? 0) + 1;
       coordinates[count * 3] = pose.x;
@@ -563,6 +571,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     for (const mesh of meshes) {
       mesh.count = count;
       mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.geometry.attributes.vehicleModel) mesh.geometry.attributes.vehicleModel.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
     if (pools.count) pools.instanceMatrix.needsUpdate = true;

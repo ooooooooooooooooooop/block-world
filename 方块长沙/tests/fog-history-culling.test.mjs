@@ -27,9 +27,10 @@ function mainPass(scene,camera) {
     new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
   let calls = 0, triangles = 0;
   scene.traverseVisible(object => {
+    // Match WebGLRenderer so packed wood passes count their selected instances.
     if (!(object.isMesh || object.isLine || object.isPoints || object.isSprite) ||
         !camera.layers.test(object.layers) || (object.frustumCulled &&
-        !(object.isSprite ? frustum.intersectsSprite(object) : frustum.intersectsObject(object)))) return;
+        !object.intersectsFrustum(frustum))) return;
     const {geometry,material} = object;
     const available = geometry.index?.count ?? geometry.attributes.position.count;
     const drawEnd = Math.min(available,geometry.drawRange.start + geometry.drawRange.count);

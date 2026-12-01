@@ -1,6 +1,64 @@
 // Reusable form is a model estimate. A species tag, an observed crown shape,
 // dimensions and the placement of a real tree have separate evidence.
 const freeze=o=>{if(o&&typeof o==='object'){Object.values(o).forEach(freeze);Object.freeze(o);}return o;};
+
+// [x, bottom, z, width, height, depth], normalized to the crown envelope.
+const VOXEL_CROWNS = {
+ camphor: {
+  tint:[0xafd8b2,0xc9efa9,0xf2f5bc],
+  silhouette:[0,3,5],
+  tiers:[[0,0,0,.62,.38,.56],[-.23,.16,.02,.50,.43,.61],[.22,.12,-.02,.54,.48,.69],
+   [0,.35,0,.76,.35,.81],[-.08,.53,.08,.61,.31,.61],[.12,.68,-.05,.39,.32,.40]],
+ },
+ umbrella: {
+  tint:[0xb4d9a0,0xd4e5a8,0xf0e6ac],
+  silhouette:[0,5,6],
+  tiers:[[0,0,0,.37,.50,.47],[-.29,.30,0,.42,.34,.66],[.27,.27,.02,.45,.40,.64],
+   [.01,.32,-.24,.65,.33,.46],[-.02,.29,.27,.64,.34,.43],
+   [0,.49,0,.86,.26,.74],[.05,.73,.04,.55,.27,.58]],
+ },
+ pine: {
+  tint:[0x83c1ac,0x9ed3ac,0xb8d6b0],
+  silhouette:[0,2,3,4],
+  tiers:[[0,0,0,.98,.30,.70],[0,.013,0,.70,.30,.98],[.02,.25,-.01,.76,.29,.69],
+   [-.02,.49,.01,.56,.29,.53],[.02,.73,0,.33,.27,.35]],
+ },
+ willow: {
+  tint:[0xd0e3a0,0xe4eaa4,0xf3edab],
+  silhouette:[0,2,4],
+  tiers:[[0,.05,0,.54,.69,.61],[-.10,.58,.04,.66,.31,.65],[.07,.72,-.08,.46,.28,.45],
+   [-.29,.07,.03,.32,.61,.46],[.31,0,-.08,.34,.66,.43],[-.01,.06,.30,.44,.60,.30],
+   [.03,.14,-.28,.44,.56,.34]],
+ },
+};
+
+function treeSeed(x,z,salt){
+ let n=Math.imul(Math.round(x*10),374761393)^Math.imul(Math.round(z*10),668265263)^Math.imul(salt,1013904223);
+ n=Math.imul(n^(n>>>13),1274126177);
+ return ((n^(n>>>16))>>>0)/4294967296;
+}
+
+export function voxelTreeLook(x,z,habitat){
+ const roll=treeSeed(x,z,1);
+ const preferred=habitat==='riverbank'?'willow':habitat==='street'?'umbrella':habitat==='woodland'?'pine':'camphor';
+ const shapes=Object.keys(VOXEL_CROWNS);
+ const bias=habitat==='park'?.22:.43;
+ const shape=roll<bias?preferred:shapes[Math.floor((roll-bias)/(1-bias)*shapes.length)];
+ return {
+  shape, yaw:treeSeed(x,z,2)*Math.PI*2, width:.78+treeSeed(x,z,3)*.48,
+  height:.78+treeSeed(x,z,4)*.48, tint:treeSeed(x,z,5),
+ };
+}
+
+export function voxelTreeCrown(look,diameter,bottom,height){
+ const {tiers,tint,silhouette}=VOXEL_CROWNS[look.shape],w=diameter*look.width*(look.shape==='pine'?.81:1);
+ const h=height*look.height;
+ return tiers.map(([x,y,z,sx,sy,sz],i)=>({
+  role:'leaf', position:[x*w,bottom+(y+sy/2)*h,z*w], size:[sx*w,sy*h,sz*w],
+  tint:tint[(i+Math.floor(look.tint*tint.length))%tint.length],
+  lodDetail:!silhouette.includes(i),
+ }));
+}
 export const ENVIRONMENT_VARIANTS=freeze({
  'mature-broadleaf':{id:'mature-broadleaf',kind:'tree',form:'branching',stemRatio:.64,crownBaseRatio:.48,basis:'Mature multi-lobed canopy from documented mountain/river-side photographs; no species or individual-tree survey',reference:'https://www.enghunan.gov.cn/hneng/Tourism/TourHunan/Changsha_55545/TouristAttractions/202606/t20260611_33999264.html'},
  'spreading-crown':{id:'spreading-crown',kind:'tree',form:'spreading',stemRatio:.59,crownBaseRatio:.52,basis:'Photo-informed spreading broadleaf model; not a species or tree survey',reference:'https://www.hunantoday.cn/news/xhn/201902/14546786.html'},
