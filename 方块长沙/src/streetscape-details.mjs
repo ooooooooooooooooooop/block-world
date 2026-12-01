@@ -6,6 +6,9 @@ import { SCENIC_COMPOUNDS } from './scenic-compounds.mjs';
 import { MEMORIAL_FACADES } from './heritage-sites.mjs';
 import { setCanopyAttributes } from './canopy-foliage.mjs';
 import {addEyeLevelStreetscape, intersectionSignalPhase} from './eye-level-streetscape.mjs';
+import {createPlanarIndex} from './planar-index.mjs';
+import {landSurfaceProfile} from './city-surfaces.mjs';
+import {waterHeightAt} from './water-bodies.mjs';
 
 // Expressive streetscape & architectural visual details (crosswalks, street trees,
 // planters, benches, storefront awnings, glowing Changsha signs, rooftop boxes).
@@ -191,6 +194,119 @@ function vergeClear(entry, candidate, supportingRoad, supportingArea) {
   });
 }
 
+const naturalColours=[0x779c47,0x608842,0x858e46,0x53783b,0x9cab59];
+const groundPlantRadius=.55; // Includes the largest cluster and full wind excursion.
+const boundsOfRegion=({polygon})=>{
+  let minX=Infinity,minZ=Infinity,maxX=-Infinity,maxZ=-Infinity;
+  for(const [x,z] of polygon){minX=Math.min(minX,x);minZ=Math.min(minZ,z);maxX=Math.max(maxX,x);maxZ=Math.max(maxZ,z);}
+  return {minX,minZ,maxX,maxZ};
+};
+
+export function naturalGroundPlants(entry, areas, heightAt, streetTrees=[], view=null) {
+  const {originX:ox,originZ:oz}=entry,size=entry.terrain.size, plants=new Map();
+  const inView=(x,z)=>!view||(x-view.x)**2+(z-view.z)**2<=view.distance**2;
+  const green=/^(park|garden|grass|grassland|meadow|forest|wood|scrub|greenfield|recreation_ground|construction|brownfield|flowerbed)$/;
+  const mapped=areas.filter(a=>a.polygon?.length>=3).map(a=>{
+    const texture=landSurfaceProfile(a)?.texture;
+    return {polygon:a.polygon,holes:a.holes,eligible:texture?['grass','earth'].includes(texture):green.test(a.kind),hard:!!texture&&!['grass','earth'].includes(texture)};
+  });
+  const regions=createPlanarIndex(mapped,boundsOfRegion,{cellSize:64});
+  const footprints=createPlanarIndex([...(entry.heritageFootprints??[]),...(entry.sourceModelFootprints??[])].filter(a=>a.polygon?.length>=3),boundsOfRegion,{cellSize:32});
+  const add=(x,z,kind,shore)=>{
+    const r=groundPlantRadius;
+    if(x-r<ox||z-r<oz||x+r>=ox+size||z+r>=oz+size||!inView(x,z))return;
+    const key=Math.floor(x*1.4)+':'+Math.floor(z*1.4);
+    if(plants.has(key))return;
+    const nearby=regions.query(x-r,z-r,x+r,z+r);
+    if(nearby.some(a=>a.hard&&regionOverlaps(a,x,z,r)))return;
+    const layer=entry.groundCover?.layerAt(x-ox,z-oz);
+    if(!kind){
+      const mappedGreen=nearby.some(a=>a.eligible&&regionContains(a,x,z));
+      if(!mappedGreen&&layer==='built')return;
+      if(!mappedGreen&&hash2D(x,z,312)>(layer==='wet'?.27:.62))return;
+      kind=hash2D(x,z,297)<.09?'wildflower':'grass';
+    }
+    const y=heightAt(x,z);
+    if(!Number.isFinite(y)||!vergeClear(entry,{x,z,radius:r})||
+       shore&&y<waterHeightAt(shore,x,z)+.06||
+       entry.walkSurfaceIndex?.footprintPatches(x,z,r,y,.6,s=>!s.footprintOnly).length||
+       footprints.query(x-r,z-r,x+r,z+r).some(a=>regionOverlaps(a,x,z,r)))return;
+    if(Math.max(...[[x+r,z],[x-r,z],[x,z+r],[x,z-r]].map(([a,b])=>Math.abs(heightAt(a,b)-y)))>.32)return;
+    plants.set(key,{x,z,y,kind,decorativeVisual:true});
+  };
+  // Sample both sides of source shore lines. Excluding water polygons with
+  // a footprint margin resolves the inland side, including lake islands.
+  let shoreSamples=0;
+  for(const water of entry.water??[])for(const line of water.shoreLines??[]) {
+    let remaining=1.4;
+    for(let i=1;i<line.length&&shoreSamples<1800;i++){
+      const [ax,az]=line[i-1],[bx,bz]=line[i],dx=bx-ax,dz=bz-az,len=Math.hypot(dx,dz);
+      for(;remaining<len&&shoreSamples<1800;remaining+=2.8,shoreSamples++){
+        const x=ax+dx*remaining/len,z=az+dz*remaining/len;
+        for(const side of [-1,1]){
+          const r=hash2D(x,z,251+side),offset=side*(.85+r*3.05);
+          add(x-dz/len*offset,z+dx/len*offset,r<.31?'pebbles':'reeds',water);
+          const stone=side*(1.1+r*2.4);
+          add(x+dx/len*.9-dz/len*stone,z+dz/len*.9+dx/len*stone,'pebbles',water);
+        }
+      }
+      remaining-=len;
+    }
+  }
+  for(const {x,z} of [...entry.trees??[],...streetTrees].slice(0,1500)){
+    const angle=hash2D(x,z,292)*Math.PI*2;
+    for(let i=0;i<3;i++){
+      const a=angle+i*2.094,r=1.4+i*.5;
+      add(x+r*Math.cos(a),z+r*Math.sin(a),i===0?'shrub':null);
+    }
+  }
+  const step=Math.max(7.5,size/136),last=Math.floor(size/step)-1;
+  const first=(world,origin)=>view?Math.max(0,Math.floor((world-view.distance-2-origin)/step)):0;
+  const end=(world,origin)=>view?Math.min(last,Math.floor((world+view.distance+2-origin)/step)):last;
+  for(let j=first(view?.z,oz);j<=end(view?.z,oz);j++)for(let i=first(view?.x,ox);i<=end(view?.x,ox);i++){
+    const x=ox+(i+.12+.76*hash2D(ox+i,oz+j,281))*step;
+    const z=oz+(j+.12+.76*hash2D(ox+i,oz+j,283))*step;
+    add(x,z,null);
+    const kind=plants.get(Math.floor(x*1.4)+':'+Math.floor(z*1.4))?.kind;
+    if(kind==='grass'&&hash2D(x,z,284)<.62){
+      add(x+1.1,z+.7,'grass');
+      add(x-.8,z+1.2,'grass');
+    }
+  }
+  return [...plants.values()];
+}
+
+function plantBoxes(plant, ox, oz) {
+  const {x,z,y,kind}=plant, r=hash2D(x,z,144),s=.74+r*.53;
+  const color=naturalColours[Math.floor(r*naturalColours.length)];
+  const boxes=[];
+  const angle=r*Math.PI*2,cos=Math.cos(angle),sin=Math.sin(angle);
+  const box=(dx,bottom,dz,sx,sy,sz,tint,lean=0,sway=1)=>{
+    boxes.push({x:x-ox+(dx*cos-dz*sin)*s,z:z-oz+(dx*sin+dz*cos)*s,y:y+(bottom+sy/2)*s,
+      sx:sx*s,sy:sy*s,sz:sz*s,ry:angle,rz:lean,color:tint,wind:[x,z,y,sway+1]});
+  };
+  if(kind==='pebbles'){
+    box(-.12,-.03,0,.22,.13,.16,0xa4a69c,0,0);
+    box(-.12,.075,0,.15,.047,.12,0xb2b1a4,0,0);
+    box(.11,-.025,.10,.13,.10,.11,0x888c83,0,0);
+  }else if(kind==='shrub'){
+    box(0,-.02,0,.48,.22,.34,0x566e41,0,.55);
+    box(.03,.15,-.025,.35,.21,.28,color,0,.55);
+    box(.06,.31,-.025,.19,.09,.16,0x809951,0,.55);
+  }else{
+    const reed=kind==='reeds',h=reed?.68:.25,w=reed?.047:.059;
+    box(-.11,0,0,w,h*.70,w,color,.26);
+    box(.02,-.01,0,w,h,w,0x758b4b,-.10);
+    box(.15,0,.08,w,h*.61,w,0x9aa05b,-.35);
+    if(reed)box(.045,h*.94,0,.069,.17,.069,0x6f583d,-.10);
+    if(kind==='wildflower'){
+      box(.08,0,-.10,.025,.30,.025,0x647a3f);
+      box(.08,.28,-.10,.102,.038,.085,r<.5?0xf1edcf:0xe7d68c);
+    }
+  }
+  return boxes;
+}
+
 function fitVerge(heightAt, x, z, yaw, sx, sz) {
   if (!heightAt) return null;
   const c = Math.cos(yaw), s = Math.sin(yaw);
@@ -238,35 +354,35 @@ function polygonSignedArea(ring) {
   return area * 0.5;
 }
 
-function buildInstancedBoxes(items, material, name) {
-  if (!items.length) return null;
+function buildInstancedBoxes(items, material, name, capacity=items.length) {
+  if (!capacity) return null;
   const geometry = new THREE.BoxGeometry(1, 1, 1);
   if (name === 'streetscape-canopy') setCanopyAttributes(geometry, items.map(item => item.crown));
-  const mesh = new THREE.InstancedMesh(geometry, material, items.length);
+  const mesh = new THREE.InstancedMesh(geometry, material, capacity);
   mesh.name = name;
   mesh.castShadow = false;
   mesh.receiveShadow = true;
   mesh.userData = { decorativeVisual: true, estimated: true, role: name };
-  const dummy = new THREE.Object3D();
-  const color = new THREE.Color();
-  for (let i = 0; i < items.length; i += 1) {
-    const it = items[i];
-    dummy.position.set(it.x, it.y, it.z);
-    dummy.rotation.set(it.rx || 0, it.ry || 0, it.rz || 0);
-    dummy.scale.set(it.sx, it.sy, it.sz);
-    dummy.updateMatrix();
-    if(it.riseX!==undefined){dummy.matrix.elements[1]=it.riseX;dummy.matrix.elements[9]=it.riseZ;}
-    mesh.setMatrixAt(i, dummy.matrix);
-    if (it.color !== undefined) {
-      color.setHex(it.color);
-      mesh.setColorAt(i, color);
-    }
-  }
+  writeBoxInstances(mesh,items);
+  mesh.count=items.length;
   mesh.instanceMatrix.needsUpdate = true;
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   mesh.computeBoundingBox();
   mesh.computeBoundingSphere();
   return mesh;
+}
+
+const boxTransform=new THREE.Object3D(), boxTint=new THREE.Color();
+function writeBoxInstances(mesh,items,offset=0) {
+  for(const [i,it] of items.entries()){
+    boxTransform.position.set(it.x,it.y,it.z);
+    boxTransform.rotation.set(it.rx||0,it.ry||0,it.rz||0);
+    boxTransform.scale.set(it.sx,it.sy,it.sz);
+    boxTransform.updateMatrix();
+    if(it.riseX!==undefined){boxTransform.matrix.elements[1]=it.riseX;boxTransform.matrix.elements[9]=it.riseZ;}
+    mesh.setMatrixAt(offset+i,boxTransform.matrix);
+    if(it.color!==undefined)mesh.setColorAt(offset+i,boxTint.setHex(it.color));
+  }
 }
 
 export function createStreetscapeKit({ surfaces, createMaterial }) {
@@ -275,11 +391,34 @@ export function createStreetscapeKit({ surfaces, createMaterial }) {
   const matTrunk = createMaterial(0x7c5a3c, { map: surfaces.texture('bark') });
   const matLeaf = createMaterial(0xffffff, { map: surfaces.texture('leaf') });
   const matGroundcover = createMaterial(0xffffff, { map: matLeaf.map });
+  const groundWind={value:0},groundClock={value:0};
+  function applyGroundWind(shader, preserveLeafMap){
+    Object.assign(shader.uniforms,{groundWind,groundClock});
+    shader.vertexShader='attribute vec4 groundPlant; uniform float groundWind, groundClock; varying float vGroundPlant;\n'+
+      shader.vertexShader.replace('#include <project_vertex>',`#include <project_vertex>
+        vGroundPlant=groundPlant.w;
+        if(groundWind>0.0 && groundPlant.w>1.0){
+          float y=(instanceMatrix*vec4(transformed,1.0)).y;
+          float bend=clamp((y-groundPlant.z)*1.65,0.0,1.0);
+          float phase=dot(groundPlant.xy,vec2(.18,.124))+groundClock;
+          vec3 wind=vec3(sin(phase),0.0,.58*cos(phase*2.0))*(groundWind*(groundPlant.w-1.0)*bend*bend);
+          mvPosition.xyz+=mat3(viewMatrix)*wind;
+          gl_Position=projectionMatrix*mvPosition;
+        }`);
+    if(preserveLeafMap)shader.fragmentShader='varying float vGroundPlant;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
+      vec4 untexturedGround=diffuseColor;
+      #include <map_fragment>
+      if(vGroundPlant>0.0)diffuseColor=untexturedGround;
+    `);
+  };
+  matGroundcover.onBeforeCompile=shader=>applyGroundWind(shader,true);
+  matGroundcover.customProgramCacheKey=()=>'ground-plant-wind-v1';
   const matAccent = createMaterial(0xffffff);
   const signalColours = {red:1,amber:2,green:3};
   const signalAspect = {value:new THREE.Vector2(3,4)};
   const accentGlow = {value:0};
   matAccent.onBeforeCompile = shader => {
+    applyGroundWind(shader,false);
     shader.uniforms.signalAspect = signalAspect;
     shader.uniforms.accentGlow = accentGlow;
     const varyings = 'varying vec2 vStreetLight;\n';
@@ -292,10 +431,11 @@ float activeSignal = vStreetLight.y > 0.5 && (abs(vStreetLight.y - signalAspect.
 diffuseColor.rgb *= vStreetLight.y > 0.5 && activeSignal < 0.5 ? 0.12 : 1.0;
 totalEmissiveRadiance += diffuseColor.rgb * (accentGlow * vStreetLight.x + activeSignal * 1.15);`);
   };
-  matAccent.customProgramCacheKey = () => 'street-accent-signal-and-lantern-glow';
+  matAccent.customProgramCacheKey = () => 'street-accent-signal-and-lantern-glow-ground-wind';
   let signalSeconds = 0;
   function updateSignals(dt) {
     signalSeconds += dt;
+    if(Number.isFinite(dt))groundClock.value=(groundClock.value+Math.max(0,Math.min(.1,dt))*1.65)%(Math.PI*2);
     signalAspect.value.set(signalColours[intersectionSignalPhase(signalSeconds,'x')],
       3+signalColours[intersectionSignalPhase(signalSeconds,'z')]);
   }
@@ -361,7 +501,7 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     accentGlow.value = matHistoric.emissiveIntensity;
   }
 
-  function buildChunkDetails(entry, { heightAt, buildingsAt, waterAt, roadHeight, reserved, ecologyAllowed, ecologyEnabled = true, eyeLevelStreetscape = true, eyeLevelReserved = reserved, greenAreas = entry.landuse ?? [], surfaceAt, memorials, taipingGate, deferAccents = false } = {}) {
+  function buildChunkDetails(entry, { heightAt, buildingsAt, waterAt, roadHeight, reserved, ecologyAllowed, ecologyEnabled = true, naturalEcology=false, eyeLevelStreetscape = true, eyeLevelReserved = reserved, greenAreas = entry.landuse ?? [], surfaceAt, memorials, taipingGate, deferAccents = false } = {}) {
     const group = new THREE.Group();
     group.name = `streetscape-${entry.key}`;
     group.userData = { decorativeVisual: true, estimated: true, role: 'expressive-streetscape-visual' };
@@ -707,13 +847,27 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     const medium = groundcover.slice(0, 48);
     const highGroundcover = [...groundcover.slice(48), ...extraGroundcover].slice(0, 96 - medium.length);
     const highVerges = verges.slice(0, 144 - medium.length - highGroundcover.length);
+    const legacy=[...medium,...highGroundcover,...highVerges];
+    const streetTrees=treeOccupied.map(([x,z])=>({x,z}));
+    const plantsAt=naturalEcology&&ecologyEnabled
+      ? view=>naturalGroundPlants(entry,greenAreas,heightAt,streetTrees,view):null;
+    const capacity=legacy.length+(plantsAt?1600:0);
     const ecology = {
-      mesh: buildInstancedBoxes([...medium, ...highGroundcover, ...highVerges], matGroundcover, 'streetscape-ecology'),
+      mesh: buildInstancedBoxes(legacy, matGroundcover, 'streetscape-ecology',capacity),
       mediumCount: medium.length,
       highCount: medium.length + highGroundcover.length + highVerges.length,
       counts: { groundcover: medium.length + highGroundcover.length, verges: highVerges.length },
+      plantsAt,legacy,
     };
     if (ecology.mesh) {
+      const {mesh}=ecology;
+      ecology.baseBox=mesh.boundingBox.clone();
+      ecology.baseSphere=mesh.boundingSphere.clone();
+      mesh.geometry.setAttribute('groundPlant',new THREE.InstancedBufferAttribute(new Float32Array(capacity*4),4));
+      if(plantsAt){
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        mesh.geometry.getAttribute('groundPlant').setUsage(THREE.DynamicDrawUsage);
+      }
       ecology.mesh.raycast = () => {};
       ecology.mesh.count = 0;
       ecology.mesh.visible = false;
@@ -758,12 +912,15 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
         clear:(x,z,r,road,area)=>vergeClear(entry,{x,z,radius:r},road,area) &&
           !priorGroundProps.some(p=>Math.hypot(p.x+ox-x,p.z+oz-z)<r+Math.hypot(p.sx,p.sz)/2+.16),
       });
-      const mesh=buildInstancedBoxes(accents,matAccent,'streetscape-accent');
+      const mesh=accents.length?buildInstancedBoxes(accents,matAccent,'streetscape-accent',accents.length+(plantsAt?1600:0)):null;
       if(mesh){
-        const lights=new THREE.InstancedBufferAttribute(
-          Float32Array.from(accents.flatMap(item=>[item.glow??0,item.signal??0])),2);
+        const lightValues=new Float32Array(mesh.instanceMatrix.count*2);
+        for(const [i,item] of accents.entries())lightValues.set([item.glow??0,item.signal??0],i*2);
+        const lights=new THREE.InstancedBufferAttribute(lightValues,2);
+        lights.count=mesh.count;
         mesh.geometry.setAttribute('streetLight',lights);
-        if(baseCount<mesh.count){
+        mesh.geometry.setAttribute('groundPlant',new THREE.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count*4),4));
+        if(baseCount<mesh.count||plantsAt){
           const full={count:mesh.count,box:mesh.boundingBox,sphere:mesh.boundingSphere};
           mesh.count=baseCount;
           mesh.boundingBox=null;
@@ -807,9 +964,23 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     }
   }
 
-  function syncEcology(entries, { quality, cameraWorld, enabled = true }) {
+  const ecologyFrustum=new THREE.Frustum(),viewProjection=new THREE.Matrix4(),worldSphere=new THREE.Sphere();
+  function syncEcology(entries, { quality, cameraWorld, enabled = true, reducedMotion=false,
+    camera,originX=0,originZ=0 }) {
+    groundWind.value=reducedMotion?0:.068;
+    if(camera){
+      camera.updateMatrixWorld();
+      ecologyFrustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+    }
+    const intersects=(entry,sphere)=>{
+      if(!camera||sphere.isEmpty())return false;
+      worldSphere.copy(sphere);
+      worldSphere.center.x+=entry.originX-originX;
+      worldSphere.center.z+=entry.originZ-originZ;
+      return ecologyFrustum.intersectsSphere(worldSphere);
+    };
     const [countKey, radius, limit] = quality === 'high' ? ['highCount', 160, 3] : ['mediumCount', 100, 2];
-    const candidates = [];
+    const candidates = [],fallback=[];
     for (const entry of entries) {
       const ecology = (entry.streetscape ?? entry).ecology;
       if (!ecology?.mesh) continue;
@@ -817,17 +988,77 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
       const dx = Math.max(entry.originX - cameraWorld.x, cameraWorld.x - entry.originX - size, 0);
       const dz = Math.max(entry.originZ - cameraWorld.z, cameraWorld.z - entry.originZ - size, 0);
       const distance = Math.hypot(dx, dz), active = ecology.mesh.visible;
-      if (enabled && quality !== 'low' && ecology[countKey] && distance <= radius + (active ? 15 : 0)) {
-        candidates.push({ ecology, key: entry.key, score: distance - (active ? 15 : 0) });
+      if (enabled && quality !== 'low' && distance <= radius + (active ? 15 : 0)) {
+        const candidate={ecology,entry,key:entry.key,score:distance-(active?15:0)};
+        if(ecology[countKey])candidates.push(candidate);
+        else if(ecology.plantsAt)fallback.push(candidate);
       }
       ecology.mesh.count = 0;
       ecology.mesh.visible = false;
     }
-    candidates.sort((a, b) => a.score - b.score || String(a.key).localeCompare(String(b.key)));
+    const order=(a,b)=>a.score-b.score||String(a.key).localeCompare(String(b.key));
+    const selected=candidates.sort(order).slice(0,limit);
+    const nearestFallback=fallback.sort(order)[0];
+    if(nearestFallback&&(!selected.length||nearestFallback.score<selected[0].score))selected.push(nearestFallback);
     ecologyEvidence = { chunks: 0, instances: 0, drawCalls: 0 };
-    for (const { ecology } of candidates.slice(0, limit)) {
-      ecology.mesh.count = ecology[countKey];
-      ecology.mesh.visible = true;
+    for (const { ecology,entry } of selected) {
+      const {mesh,plantsAt}=ecology;
+      mesh.count=ecology[countKey];
+      if(plantsAt){
+        const cell=8,x=Math.floor(cameraWorld.x/cell)*cell+cell/2,z=Math.floor(cameraWorld.z/cell)*cell+cell/2;
+        const distance=quality==='high'?68:51;
+        const accent=entry.streetscape?.accents;
+        const shareAccent=Boolean(accent&&accent.mesh.count===accent.full.count&&
+          !intersects(entry,ecology.baseSphere)&&intersects(entry,accent.full.sphere));
+        const target=shareAccent?accent.mesh:mesh;
+        const targetBase=target.count;
+        const key=x+':'+z+':'+quality+':'+shareAccent;
+        if(ecology.viewKey!==key){
+          const near=plantsAt({x,z,distance})
+            .map(p=>({p,d:(p.x-x)**2+(p.z-z)**2})).sort((a,b)=>a.d-b.d);
+          const boxes=[];
+          for(const {p} of near.slice(0,320))boxes.push(...plantBoxes(p,entry.originX,entry.originZ));
+          if(quality==='high'){
+            writeBoxInstances(mesh,ecology.legacy);
+            mesh.geometry.getAttribute('groundPlant').array.fill(0,0,mesh.count*4);
+            mesh.geometry.getAttribute('groundPlant').needsUpdate=true;
+            mesh.instanceMatrix.needsUpdate=true;
+            if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
+          }
+          writeBoxInstances(target,boxes,targetBase);
+          const wind=target.geometry.getAttribute('groundPlant');
+          // High-quality legacy instances can occupy slots used by medium flora.
+          wind.array.fill(0,0,targetBase*4);
+          for(const [i,b] of boxes.entries())wind.array.set(b.wind,(targetBase+i)*4);
+          wind.needsUpdate=true;
+          target.instanceMatrix.needsUpdate=true;
+          if(target.instanceColor)target.instanceColor.needsUpdate=true;
+          ecology.plantCount=boxes.length;
+          ecology.viewKey=key;
+          target.count+=boxes.length;
+          target.boundingBox=null;
+          target.boundingSphere=null;
+          target.computeBoundingBox();
+          target.computeBoundingSphere();
+          const baseBox=shareAccent?accent.full.box:ecology.baseBox;
+          const baseSphere=shareAccent?accent.full.sphere:ecology.baseSphere;
+          target.boundingBox.union(baseBox).expandByScalar(.075);
+          target.boundingSphere.union(baseSphere);
+          if(boxes.length)target.boundingSphere.radius+=.075;
+          ecology.plantBounds={box:target.boundingBox,sphere:target.boundingSphere};
+        }else{
+          target.count+=ecology.plantCount;
+          target.boundingBox=ecology.plantBounds.box;
+          target.boundingSphere=ecology.plantBounds.sphere;
+        }
+        if(shareAccent){
+          accent.lights.count=target.count;
+          mesh.boundingBox=ecology.baseBox;
+          mesh.boundingSphere=ecology.baseSphere;
+        }
+      }
+      mesh.visible=mesh.count>0;
+      if(!mesh.visible)continue;
       ecologyEvidence.instances += ecology.mesh.count;
       ecologyEvidence.chunks++;
       ecologyEvidence.drawCalls++;

@@ -16,7 +16,7 @@ import {acceptedActorSupport} from './actor-support.mjs';
 import {createCitizenState,citizenActivity,holdCitizenActivity,releaseCitizenActivity,advanceCitizenActivity,citizenBehavior,citizenSpeed,companionPace,scenicHeading} from './citizen-state.mjs';
 import * as THREE from 'three';
 import {createPixelPalette} from './pixel-surfaces.mjs';
-import {readGroundCover,coverTrees,coverArrayTexture,coverMaterial,TREE_SHADES} from './ground-cover.mjs';
+import {readGroundCover,coverTrees,coverArrayTexture,coverMaterial,naturalGroundMargins,featherGreenSurface,TREE_SHADES} from './ground-cover.mjs';
 import {landSurfaceProfile,roadSurfaceProfile,conformGroundGeometry,cutGroundGeometry,horizontalSurfaceUV,verticalSurfaceUV,shoreSurfaceUV,useShoreWaterline} from './city-surfaces.mjs';
 import {validatePublicAreas,createPublicAreaMesh,publicAreaContains,publicAreaStandingHeight} from './public-areas.mjs';
 import {compactAreaDecks,assembleCompactAreaDeck} from './public-decks.mjs';
@@ -1275,7 +1275,10 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     // Physical ground cover (remote sensing) where the producer supplied it;
     // older chunks without it keep the uniform grass ground.
     const cover=readGroundCover(data.groundCover,size);entry.groundCover=cover;
-    const baseMaterial=cover?coverMaterial(coverArray,cover,entry,{createMaterial:materials.create}):terrainMaterial;
+    const greenAreas=(data.landuse??[]).filter(a=>a.polygon?.length>=3&&landSurfaceProfile(a)?.texture==='grass');
+    const margins=naturalGroundMargins(entry,greenAreas,data.water??[]);
+    const baseMaterial=cover?coverMaterial(coverArray,cover,entry,{createMaterial:materials.create,margins}):terrainMaterial;
+    const greenMaterials=new Map();
     if(cover)entry.surfaceEvidence.push({role:'ground-cover',source:'esa-worldcover-2021-v200',cell:cover.cell,shares:cover.shares,trees:cover.trees.length/4,appearance:baseMaterial.userData.groundCoverAppearance});
     if(data.dryGround){
       geometry.dispose();
@@ -1296,10 +1299,22 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       const profile=landSurfaceProfile(area);
       entry.surfaceEvidence.push({sourceKey:area.sourceKey,kind:area.kind,profile,holes:area.holes?.length??0});
       if(profile){
-        const material=surfaceMaterial(profile),local=ring=>ring.map(([x,z])=>[x-entry.originX,z-entry.originZ]);
+        let material=surfaceMaterial(profile);
+        const local=ring=>ring.map(([x,z])=>[x-entry.originX,z-entry.originZ]);
         const surface=polygonSurface(local(area.polygon??[]),material,0,(area.holes??[]).map(local));
         if(surface&&(area.polygon??[]).every(([x,z])=>inWuyi(x,z)))surface.geometry.dispose();
-        else if(surface){surface.geometry=horizontalSurfaceUV(carveSurfaceOpenings(conformGroundGeometry(surface.geometry,entry,sampleTerrain),entry,entry.groundOpenings),entry,material.map.userData.repeatMetres);entry.group.add(surface);}
+        else if(surface){
+          if(margins&&profile.texture==='grass'){
+            if(!greenMaterials.has(material)){
+              const feathered=featherGreenSurface(material.clone(),entry,margins);
+              feathered.userData.worldShared=false;
+              if(!cover&&greenMaterials.size===0)feathered.addEventListener('dispose',()=>margins.dispose());
+              greenMaterials.set(material,feathered);
+            }
+            surface.material=greenMaterials.get(material);
+          }
+          surface.geometry=horizontalSurfaceUV(carveSurfaceOpenings(conformGroundGeometry(surface.geometry,entry,sampleTerrain),entry,entry.groundOpenings),entry,material.map.userData.repeatMetres);entry.group.add(surface);
+        }
       }
       if (!cover && /^(forest|wood)$/.test(area.kind) && area.polygon?.length >= 3) {
         const minX = Math.max(entry.originX, Math.min(...area.polygon.map(p=>p[0]))), maxX = Math.min(entry.originX+size, Math.max(...area.polygon.map(p=>p[0])));
@@ -1311,6 +1326,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
         }
       }
     }
+    if(!cover&&!greenMaterials.size)margins?.dispose();
     for (const water of data.water ?? []) {
       const local = (water.polygon ?? []).map(([x, z]) => [x - entry.originX, z - entry.originZ]);
       const holes = (water.holes ?? []).map(ring => ring.map(([x,z]) => [x-entry.originX,z-entry.originZ]));
@@ -1605,7 +1621,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       ||heritageKit.suppressesProxy(entry,x,z,y)||reservesAirOrObjects(x,z,y,r,height);
     const landmarkClearances=refinedLandmarkRoots.map(root=>new THREE.Box3().setFromObject(root,true).expandByScalar(1.5));
     entry.streetscape=streetscapeKit.buildChunkDetails(entry,{heightAt:(x,z)=>sampleTerrain(entry,x,z),buildingsAt:(x,z,y)=>buildingAt(entry,x,z,y,ACTOR_BODY),
-      ecologyEnabled, eyeLevelStreetscape:visualDetails.eyeLevelStreetscape!==false, greenAreas:data.landuse ?? [],
+      ecologyEnabled, naturalEcology:visualDetails.naturalEcology!==false, eyeLevelStreetscape:visualDetails.eyeLevelStreetscape!==false, greenAreas:data.landuse ?? [],
       surfaceAt:streetSurface,taipingGate,deferAccents:true,
       eyeLevelReserved:(x,z,y,r,height,placement)=>reservesAirOrObjects(x,z,y,r,height)
         ||landmarkClearances.some(({min,max})=>x+r>=min.x&&x-r<=max.x&&z+r>=min.z&&z-r<=max.z)
@@ -3003,8 +3019,9 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       blend:clockSample?.pmrem,reducedMotion:visualDetails.reducedMotion});
     traffic.sync({cameraWorld:player, renderOriginX, renderOriginZ, weather,signalSeconds:streetscapeKit.getSignalTime()});
     riverBoats.sync({cameraWorld,renderOriginX,renderOriginZ,loadedEntries:entries});
-    streetscapeKit.syncEcology(entries.values(), {quality:qualityMode, cameraWorld, enabled:ecologyEnabled});
     streetscapeKit.syncAccents(entries.values(),cameraWorld);
+    streetscapeKit.syncEcology(entries.values(), {quality:qualityMode, cameraWorld, enabled:ecologyEnabled,
+      camera,originX:renderOriginX,originZ:renderOriginZ,reducedMotion:visualDetails.reducedMotion||motionPreference?.matches});
     cityWater.syncOrigin(renderOriginX, renderOriginZ, cameraWorld.x, cameraWorld.z);
     cityWater.syncArchReflections(archLighting?.archRibMaterial, entries.values(), cameraWorld.x, cameraWorld.z);
     cityWeather.syncFrame(camera, renderOriginX, renderOriginZ, cameraShelter);

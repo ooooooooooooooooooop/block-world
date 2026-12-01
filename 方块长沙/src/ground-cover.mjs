@@ -23,6 +23,82 @@ export const COVER_LOOKS={
 };
 export const TREE_SHADES=[0xffffff,0xd9e6c9,0xc2d6b6];
 
+const groundNoise=`
+ float groundHash(vec2 p) {
+  vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973));
+  q+=dot(q,q.yzx+33.33);
+  return fract((q.x+q.y)*q.z);
+ }
+ float groundPatch(vec2 p) {
+  vec2 i=floor(p), f=fract(p);
+  f=f*f*(3.0-2.0*f);
+  return mix(mix(groundHash(i),groundHash(i+vec2(1,0)),f.x),
+   mix(groundHash(i+vec2(0,1)),groundHash(i+1.0),f.x),f.y);
+ }
+`;
+
+// The two channels describe distance to mapped green edges and real shore
+// lines. Work in short spans so diagonal edges never scan their entire AABB.
+export function naturalGroundMargins(entry, greens, waters) {
+ const greenRings=greens.flatMap(a=>[a.polygon,...a.holes??[]]);
+ const shores=waters.flatMap(w=>w.shoreLines??[]);
+ if(!greenRings.length&&!shores.length)return null;
+ const size=entry.terrain.size,n=Math.ceil(size/2),step=size/n;
+ const pixels=new Uint8Array(n*n*2);
+ const raster=(a,b,channel,radius)=>{
+  const ax=a[0]-entry.originX,az=a[1]-entry.originZ,dx=b[0]-a[0],dz=b[1]-a[1];
+  const length=Math.hypot(dx,dz);
+  if(!length)return;
+  const spans=Math.ceil(length/8);
+  for(let i=0;i<spans;i++){
+   const x0=ax+dx*i/spans,x1=ax+dx*(i+1)/spans,z0=az+dz*i/spans,z1=az+dz*(i+1)/spans;
+   const lo=v=>Math.max(0,Math.floor((v-radius)/step));
+   const hi=v=>Math.min(n-1,Math.floor((v+radius)/step));
+   for(let z=lo(Math.min(z0,z1));z<=hi(Math.max(z0,z1));z++)for(let x=lo(Math.min(x0,x1));x<=hi(Math.max(x0,x1));x++){
+    const px=(x+.5)*step-ax,pz=(z+.5)*step-az;
+    const t=THREE.MathUtils.clamp((px*dx+pz*dz)/(length*length),0,1);
+    const strength=1-Math.hypot(px-t*dx,pz-t*dz)/radius;
+    const index=(z*n+x)*2+channel;
+    pixels[index]=Math.max(pixels[index],Math.round(255*strength));
+   }
+  }
+ };
+ for(const ring of greenRings)for(let i=0;i<ring.length;i++){
+  const a=ring[i],b=ring[(i+1)%ring.length];
+  // A polygon clipped to its owner has no visible boundary at the tile cut.
+  if([entry.originX,entry.originX+size].some(x=>a[0]===x&&b[0]===x)||
+     [entry.originZ,entry.originZ+size].some(z=>a[1]===z&&b[1]===z))continue;
+  raster(a,b,0,4.5);
+ }
+ for(const line of shores)for(let i=1;i<line.length;i++)raster(line[i-1],line[i],1,6);
+ const texture=new THREE.DataTexture(pixels,n,n,THREE.RGFormat);
+ texture.magFilter=texture.minFilter=THREE.LinearFilter;
+ texture.needsUpdate=true;
+ return texture;
+}
+
+export function featherGreenSurface(material, entry, margins) {
+ const repeat=material.map.userData.repeatMetres;
+ material.onBeforeCompile=shader=>{
+  Object.assign(shader.uniforms,{greenMargins:{value:margins},greenRepeat:{value:repeat},
+   greenChunk:{value:entry.terrain.size},greenOrigin:{value:new THREE.Vector2(entry.originX,entry.originZ)}});
+  shader.fragmentShader=`uniform sampler2D greenMargins;
+   uniform float greenRepeat, greenChunk;
+   uniform vec2 greenOrigin;
+   ${groundNoise}`+shader.fragmentShader.replace('#include <map_fragment>',`
+    #include <map_fragment>
+    vec2 greenWorld=vMapUv*greenRepeat;
+    float edge=texture2D(greenMargins,(greenWorld-greenOrigin)/greenChunk).r;
+    float patches=groundPatch(greenWorld*.65);
+    float speckle=groundHash(floor(greenWorld*12.0));
+    if (edge>0.0 && speckle<clamp((edge-.12)*1.7 + (patches-.5)*edge,0.0,1.0)) discard;
+    diffuseColor.rgb*=.86+.24*groundPatch(greenWorld*.24);
+   `);
+ };
+ material.customProgramCacheKey=()=>'green-edge-dither-v1';
+ return material;
+}
+
 function base64Bytes(text){
  if(typeof atob==='function')return Uint8Array.from(atob(text),c=>c.charCodeAt(0));
  return new Uint8Array(Buffer.from(text,'base64'));
@@ -95,20 +171,43 @@ export function refreshCoverArrayTexture(arrayTexture,getPixels){
 // Per-chunk Lambert ground: object-space XZ is chunk-local metres (ground
 // meshes sit at the chunk origin), so merged or clipped geometry needs no
 // extra attributes. World metres keep texture continuity across chunks.
-export function coverMaterial(arrayTexture,cover,entry,{createMaterial=createCityMaterial}={}){
+export function coverMaterial(arrayTexture,cover,entry,{createMaterial=createCityMaterial,margins=null}={}){
  const index=coverIndexTexture(cover),material=createMaterial(0xffffff);
  material.userData.groundCover=true;
  material.userData.groundCoverAppearance={version:3,state:'coarse-class-default-estimate',observedYear:2021,sourceResolutionMetres:10,runtimeCellMetres:cover.cell,documentation:'https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/docs/WorldCover_PUM_V2.0.pdf',built:{class:'buildings-roads-and-other-artificial-cover',surfaceMaterial:null,detailedLayoutObserved:false,inferredVegetation:false,appearance:'authored-neutral-mineral-base'},crop:{class:'cropland',sourceClassRetained:true,fieldRowsInferred:false,rowSpacingMetres:null,rowDirection:null,appearance:'authored-neutral-herbaceous-base'},override:'explicit mapped surface or source-bound assembled finish'};
- material.addEventListener('dispose',()=>index.dispose());
+ material.addEventListener('dispose',()=>{index.dispose();margins?.dispose();});
  material.onBeforeCompile=shader=>{
   Object.assign(shader.uniforms,{coverArray:{value:arrayTexture},coverIndex:{value:index},coverRepeat:{value:arrayTexture.userData.repeatMetres},
-   coverChunk:{value:cover.size*cover.cell},coverOrigin:{value:new THREE.Vector2(entry.originX,entry.originZ)}});
+   coverChunk:{value:cover.size*cover.cell},coverCell:{value:cover.cell},coverOrigin:{value:new THREE.Vector2(entry.originX,entry.originZ)},coverMargins:{value:margins}});
   shader.vertexShader='varying vec2 vCoverXZ;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvCoverXZ=position.xz;');
-  shader.fragmentShader='uniform sampler2DArray coverArray;\nuniform sampler2D coverIndex;\nuniform float coverRepeat;\nuniform float coverChunk;\nuniform vec2 coverOrigin;\nvarying vec2 vCoverXZ;\n'+
+  shader.fragmentShader=`uniform sampler2DArray coverArray;
+   uniform sampler2D coverIndex, coverMargins;
+   uniform float coverRepeat, coverChunk, coverCell;
+   uniform vec2 coverOrigin;
+   varying vec2 vCoverXZ;
+   ${groundNoise}`+
    shader.fragmentShader.replace('#include <map_fragment>',`
-    float coverLayer=floor(texture2D(coverIndex,clamp(vCoverXZ/coverChunk,0.0,0.99999)).r*255.0+.5);
-    diffuseColor*=texture(coverArray,vec3((vCoverXZ+coverOrigin)/coverRepeat,coverLayer));`);
+    vec2 groundWorld=vCoverXZ+coverOrigin;
+    float mottling=groundPatch(groundWorld*.27);
+    vec2 wobble=vec2(mottling,groundPatch(groundWorld*.33+17.0))-.5;
+    vec2 dither=vec2(groundHash(floor(groundWorld*10.0)),groundHash(floor(groundWorld*10.0)+58.0))-.5;
+    vec2 lookup=vCoverXZ+wobble*coverCell*.48+dither*coverCell*.38;
+    float coverLayer=floor(texture2D(coverIndex,clamp(lookup/coverChunk,0.0,0.99999)).r*255.0+.5);
+    vec3 ground=texture(coverArray,vec3(groundWorld/coverRepeat,coverLayer)).rgb;
+    float grain=groundHash(floor(groundWorld*16.0));
+    float grit=smoothstep(.90,.995,grain);
+    vec3 stoneEarth=mix(vec3(.234,.218,.174),vec3(.301,.287,.218),mottling);
+    vec3 loam=mix(stoneEarth,vec3(.162,.198,.101),smoothstep(.38,.75,mottling)*.65);
+    if(coverLayer>4.5 && coverLayer<6.5){
+     ground=mix(ground,loam,.88)+grit*.036;
+    }else if(coverLayer>3.5 && coverLayer<4.5){
+     ground=mix(ground,stoneEarth,.47)+grit*.023;
+    }else{
+     ground=mix(ground,loam,.25+.17*mottling);
+    }
+    ${margins?'float shore=texture2D(coverMargins,vCoverXZ/coverChunk).g; ground=mix(ground,stoneEarth*.88+grit*.05,smoothstep(.06,.72,shore*(.76+mottling*.45))*.65);':''}
+    diffuseColor.rgb*=ground*(.89+.22*mottling);`);
  };
- material.customProgramCacheKey=()=>'ground-cover-v1';
+ material.customProgramCacheKey=()=>margins?'ground-cover-margins-v2':'ground-cover-v2';
  return material;
 }
