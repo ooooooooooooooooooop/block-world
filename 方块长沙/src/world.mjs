@@ -1465,6 +1465,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       }
       return upper+.08;
     }
+    const refinedLandmarkRoots=[];
     for (const building of data.buildings ?? []) {
       const id=String(building.id), tianxin=entry.key==='-3_1'&&id==='481120086'&&visualDetails.refineTianxin!==false;
       const poiId=tianxin?TIANXIN_POI_ID:entry.key==='-6_8'?MUSEUM_POI_IDS[id]:null;
@@ -1472,6 +1473,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
         const built=tianxin?createTianxinTerrace(building,entry,landmarkGround):createMuseumExterior(building,entry,landmarkGround);
         const {root,evidence}=built, anchor=built.anchor??{...built.spot,y:roadOrTerrainHeight(entry,built.spot.x,built.spot.z)};
         entry.group.add(root);
+        refinedLandmarkRoots.push(root);
         entry.refinedLandmarks.push(built.pavilion??root);
         refinedPoiIds.add(poiId);
         placeBindings.register({objectId:'osm:'+evidence.sourceKey,name:building.name,poiIds:[poiId],
@@ -1601,10 +1603,12 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       ||furnitureSite.suppressesProxy(x,z,r);
     const reservesFurniture=(x,z,y,r,height)=>landscape.reservesDecoration({x,z},r)
       ||heritageKit.suppressesProxy(entry,x,z,y)||reservesAirOrObjects(x,z,y,r,height);
+    const landmarkClearances=refinedLandmarkRoots.map(root=>new THREE.Box3().setFromObject(root,true).expandByScalar(1.5));
     entry.streetscape=streetscapeKit.buildChunkDetails(entry,{heightAt:(x,z)=>sampleTerrain(entry,x,z),buildingsAt:(x,z,y)=>buildingAt(entry,x,z,y,ACTOR_BODY),
       ecologyEnabled, eyeLevelStreetscape:visualDetails.eyeLevelStreetscape!==false, greenAreas:data.landuse ?? [],
-      surfaceAt:streetSurface,taipingGate,
+      surfaceAt:streetSurface,taipingGate,deferAccents:true,
       eyeLevelReserved:(x,z,y,r,height,placement)=>reservesAirOrObjects(x,z,y,r,height)
+        ||landmarkClearances.some(({min,max})=>x+r>=min.x&&x-r<=max.x&&z+r>=min.z&&z-r<=max.z)
         ||(placement==='verge' && reservesFurniture(x,z,y,r,height))
         ||(placement==='promenade' && heritageKit.suppressesProxy(entry,x,z,y)),
       memorials:memorialFacadesForEntry(entry,data.buildings??[],(x,z)=>sampleTerrain(entry,x,z)),
@@ -1635,6 +1639,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     entry.environmentEvidence.publicFurniture={...publicFurniture.diagnostics,
       objects:publicFurniture.objects.filter(o=>o.proceduralPublicFurniture),batches:publicFurniture.batches};
     entry.furnitureIndex=createPlanarIndex(entry.furniture,furnitureBounds);
+    entry.streetscape.finalizeAccents();
     const decorationRoot=entry.streetscape.group,hasDecorations=decorationRoot.parent===entry.group;
     if(hasDecorations)entry.group.remove(decorationRoot);
     entry.visibleSurfaceOwnership=resolveVisibleSurfaces(entry.group);
@@ -2999,6 +3004,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     traffic.sync({cameraWorld:player, renderOriginX, renderOriginZ, weather,signalSeconds:streetscapeKit.getSignalTime()});
     riverBoats.sync({cameraWorld,renderOriginX,renderOriginZ,loadedEntries:entries});
     streetscapeKit.syncEcology(entries.values(), {quality:qualityMode, cameraWorld, enabled:ecologyEnabled});
+    streetscapeKit.syncAccents(entries.values(),cameraWorld);
     cityWater.syncOrigin(renderOriginX, renderOriginZ, cameraWorld.x, cameraWorld.z);
     cityWater.syncArchReflections(archLighting?.archRibMaterial, entries.values(), cameraWorld.x, cameraWorld.z);
     cityWeather.syncFrame(camera, renderOriginX, renderOriginZ, cameraShelter);

@@ -361,7 +361,7 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     accentGlow.value = matHistoric.emissiveIntensity;
   }
 
-  function buildChunkDetails(entry, { heightAt, buildingsAt, waterAt, roadHeight, reserved, ecologyAllowed, ecologyEnabled = true, eyeLevelStreetscape = true, eyeLevelReserved = reserved, greenAreas = entry.landuse ?? [], surfaceAt, memorials, taipingGate } = {}) {
+  function buildChunkDetails(entry, { heightAt, buildingsAt, waterAt, roadHeight, reserved, ecologyAllowed, ecologyEnabled = true, eyeLevelStreetscape = true, eyeLevelReserved = reserved, greenAreas = entry.landuse ?? [], surfaceAt, memorials, taipingGate, deferAccents = false } = {}) {
     const group = new THREE.Group();
     group.name = `streetscape-${entry.key}`;
     group.userData = { decorativeVisual: true, estimated: true, role: 'expressive-streetscape-visual' };
@@ -693,21 +693,11 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
         Float32Array.from(historic.items,item=>item.label),1));
       Object.assign(historicMesh.userData,{curated:true,gates:historic.evidence,memorials:historic.memorials});
     }
-    const eyeLevel = eyeLevelStreetscape ? addEyeLevelStreetscape(entry,{
-      accents,heightAt,surfaceAt,reserved:eyeLevelReserved,openings:entry.groundOpenings,
-      clear:(x,z,r,road,area)=>vergeClear(entry,{x,z,radius:r},road,area) &&
-        !priorGroundProps.some(p=>
-          Math.hypot(p.x+ox-x,p.z+oz-z)<r+Math.hypot(p.sx,p.sz)/2+.16),
-    }) : {props:[],signals:[]};
-    const accentMesh = buildInstancedBoxes(accents, matAccent, 'streetscape-accent');
-    if (accentMesh) accentMesh.geometry.setAttribute('streetLight',new THREE.InstancedBufferAttribute(
-      Float32Array.from(accents.flatMap(item=>[item.glow??0,item.signal??0])),2));
     const meshes = [
       buildInstancedBoxes(markings, matMarking, 'streetscape-crosswalk'),
       buildInstancedBoxes(planters, matPlanter, 'streetscape-planter'),
       buildInstancedBoxes(trunks, matTrunk, 'streetscape-trunk'),
       buildInstancedBoxes(leaves, matLeaf, 'streetscape-canopy'),
-      accentMesh,
       buildInstancedBoxes(roofs, matRoof, 'streetscape-roof'),
       buildInstancedBoxes(signs, matSign, 'streetscape-sign'),
       historicMesh,
@@ -731,10 +721,10 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     }
     if (group.children.length) entry.group.add(group);
 
-    return {
+    const details = {
       group,
       ecology,
-      eyeLevel,
+      eyeLevel:{props:[],signals:[]},
       treeContacts: trunks.map(({ x, y, z, ry, sy }) => ({
         x: x + ox, y: y - sy / 2, z: z + oz, yaw: ry, width: 1.3, gradeX: 0, gradeZ: 0,
       })),
@@ -759,6 +749,62 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
         drawCalls: meshes.length,
       },
     };
+    // Let physical public furniture claim its existing positions before
+    // fitting cosmetic accents. Only one accent buffer is ever allocated.
+    function finalizeAccents(){
+      const baseCount=accents.length;
+      if(eyeLevelStreetscape)details.eyeLevel=addEyeLevelStreetscape(entry,{
+        accents,heightAt,surfaceAt,reserved:eyeLevelReserved,openings:entry.groundOpenings,greenAreas,
+        clear:(x,z,r,road,area)=>vergeClear(entry,{x,z,radius:r},road,area) &&
+          !priorGroundProps.some(p=>Math.hypot(p.x+ox-x,p.z+oz-z)<r+Math.hypot(p.sx,p.sz)/2+.16),
+      });
+      const mesh=buildInstancedBoxes(accents,matAccent,'streetscape-accent');
+      if(mesh){
+        const lights=new THREE.InstancedBufferAttribute(
+          Float32Array.from(accents.flatMap(item=>[item.glow??0,item.signal??0])),2);
+        mesh.geometry.setAttribute('streetLight',lights);
+        if(baseCount<mesh.count){
+          const full={count:mesh.count,box:mesh.boundingBox,sphere:mesh.boundingSphere};
+          mesh.count=baseCount;
+          mesh.boundingBox=null;
+          mesh.boundingSphere=null;
+          mesh.computeBoundingBox();
+          mesh.computeBoundingSphere();
+          details.accents={mesh,lights,full,base:{count:baseCount,box:mesh.boundingBox,sphere:mesh.boundingSphere}};
+          mesh.count=full.count;
+          mesh.boundingBox=full.box;
+          mesh.boundingSphere=full.sphere;
+        }
+        group.add(mesh);
+        if(!group.parent)entry.group.add(group);
+        ++details.counts.drawCalls;
+      }
+      details.counts.accents=accents.length;
+      delete details.finalizeAccents;
+    }
+    if(deferAccents)details.finalizeAccents=finalizeAccents;
+    else finalizeAccents();
+    return details;
+  }
+
+  function syncAccents(entries,cameraWorld){
+    for(const entry of entries){
+      const accents=entry.streetscape?.accents;
+      if(!accents)continue;
+      const {mesh,lights,base,full}=accents;
+      const size=entry.terrain.size;
+      const dx=Math.max(entry.originX-cameraWorld.x,cameraWorld.x-entry.originX-size,0);
+      const dz=Math.max(entry.originZ-cameraWorld.z,cameraWorld.z-entry.originZ-size,0);
+      const active=Math.hypot(dx,dz)<=128?full:base;
+      if(mesh.count===active.count)continue;
+      // Both ranges share the same GPU buffers and material. Instance
+      // attributes expose the active prefix while retaining their capacity.
+      mesh.count=active.count;
+      lights.count=active.count;
+      mesh.visible=active.count>0;
+      mesh.boundingBox=active.box;
+      mesh.boundingSphere=active.sphere;
+    }
   }
 
   function syncEcology(entries, { quality, cameraWorld, enabled = true }) {
@@ -798,6 +844,7 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     updateSignals,
     getSignalTime:()=>signalSeconds,
     syncEcology,
+    syncAccents,
     setTime,
     setLightingSample,
     dispose,
