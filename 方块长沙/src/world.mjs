@@ -2,7 +2,7 @@ import {BIKE_BODY,BIKE_BRAKING,BIKE_MAX_STEP,BIKE_SPEED,bikeBodyPoints,bikePrefe
 import {createBikeModel} from './bike-model.mjs';
 import {applyPhotoFilter,normalizePhotoFilter} from './photo-filters.mjs';
 import {compoundRoadProfile,compoundSupportOwners} from './scenic-compounds.mjs';
-import {SCENIC_DATA,scenicOwnsPoi,scenicForestAppearance,scenicDestination,prepareScenicRoutes,registerScenicPlaces,registerCityScenicPlaces,cityScenicDeparture,isScenicArrival,scenicSourceFootways,scenicFootwayElevations} from './scenic-routes.mjs';
+import {SCENIC_DATA,scenicAreaFor,scenicOwnsPoi,scenicForestAppearance,scenicDestination,prepareScenicRoutes,registerScenicPlaces,registerCityScenicPlaces,cityScenicDeparture,isScenicArrival,scenicSourceFootways,scenicFootwayElevations} from './scenic-routes.mjs';
 import {createBuildingKit,createBuildingGeometry,buildingSolidFootprint} from './building-facade.mjs';
 import {roofHeightAt} from './building-roofs.mjs';
 import {actorReachability,ACTOR_INTERACTION_RULES} from './actor-interaction.mjs';
@@ -42,12 +42,12 @@ import {createAmbientLife} from './ambient-life.mjs';
 import {createHeightRiverFog} from './height-river-fog.mjs';
 import {createCanopyFoliage} from './canopy-foliage.mjs';
 import {createCityWater} from './city-water.mjs';
-import {isHistoricAlley} from './eye-level-streetscape.mjs';
+import {isHistoricAlley,poleSiteClear} from './eye-level-streetscape.mjs';
 import {createStreetscapeKit} from './streetscape-details.mjs';
 import {buildPublicFurniture} from './procedural-public-furniture.mjs';
 import {compileTrafficRoad,createTrafficSystem} from './traffic-system.mjs';
 import {createCityMaterialLibrary,configureCityColourOutput,cityColourEvidence} from './city-materials.mjs';
-import {createEnvironmentKit,validateEnvironmentCatalog,resolveEnvironmentObject,environmentColliders} from './environment-objects.mjs';
+import {createEnvironmentKit,validateEnvironmentCatalog,resolveEnvironmentObject,environmentParts,environmentColliders} from './environment-objects.mjs';
 import {streetFurnitureSite} from './street-furniture-sites.mjs';
 import {createEnvironmentLighting} from './environment-lighting.mjs';
 import {createAmbienceRegions,nearbyNpcDensity,regionalAmbience,citizenScenery,footstepSurface,acousticEnclosure,passingTrafficSound} from './regional-ambience.mjs';
@@ -337,23 +337,23 @@ export function sampleBaseTerrain(entry, x, z) {
 export function sampleTerrain(entry,x,z){return entry?.siteGrading?.sample(x,z)??sampleBaseTerrain(entry,x,z);}
 
 export function nearestRoadSurface(entry, x, z, referenceHeight = null) {
-  const layers = new Map();
+  const layers=new Map();
   const terrainY = sampleTerrain(entry,x,z) ?? -Infinity;
   const roads=entry?.roads??[],candidates=entry?.roadIndex?.isCurrent(roads)?entry.roadIndex.query(x,z):roads;
   for (const road of candidates) {
     const surface=roadSectionSurfaceAt(road,x,z,terrainY);if(!surface)continue;
     let distance=Infinity;
     for(let i=1;i<road.points.length;i++){const a=road.points[i-1],b=road.points[i],dx=b.x-a.x,dz=b.z-a.z,t=clamp(((x-a.x)*dx+(z-a.z)*dz)/(dx*dx+dz*dz||1),0,1);distance=Math.min(distance,Math.hypot(x-a.x-dx*t,z-a.z-dz*t));}
-    const layer = Number(road.layer) || (road.bridge ? 1 : road.tunnel ? -1 : 0);
-    if (!layers.has(layer) || surface.y > layers.get(layer).y) {
-      layers.set(layer, { ...surface, bridge: surface.bridge??road.bridge, elevationMode:road.elevationMode, distance, id:road.id, historicAlley:isHistoricAlley(road) });
-    }
+    const score=Number.isFinite(referenceHeight)?Math.abs(surface.y-referenceHeight)+distance*.025:distance;
+    const layer=Number(road.layer)||(road.bridge?1:road.tunnel?-1:0);
+    // Different ramps can share a nominal OSM layer while crossing at distinct heights.
+    const key=road.bridge&&Number.isFinite(referenceHeight)?'bridge:'+road.id:layer;
+    const current=layers.get(key);
+    if(!current||surface.y>current.y)layers.set(key,{...surface,score,distance,id:road.id,
+      bridge:surface.bridge??road.bridge,sourceKey:road.sourceKey??road.id,elevationMode:road.elevationMode,historicAlley:isHistoricAlley(road)});
   }
-  let closest = null;
-  for (const surface of layers.values()) {
-    const score = Number.isFinite(referenceHeight) ? Math.abs(surface.y - referenceHeight) + surface.distance * .025 : surface.distance;
-    if (!closest || score < closest.score) closest = {...surface,score};
-  }
+  let closest=null;
+  for(const candidate of layers.values())if(!closest||candidate.score<closest.score)closest=candidate;
   return closest;
 }
 
@@ -975,7 +975,9 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   const destinationReadiness=createDestinationReadiness({limit:maxCache,load:key=>loadChunkKey(key,true),evict:evictChunks,
     initialKeys:poi=>{
       const destination=scenicDestination(poi,player,placeBindings)??placeBindings.destination(poi,{from:player}),binding=heritageBindingForPoi(poi);
-      const points=sourceModelKit.destinationPoints(poiObjectId(poi));
+      const points=[...sourceModelKit.destinationPoints(poiObjectId(poi))];
+      if(!poi.itineraryStopKey&&!poi.destinationAnchorId)
+        for(const stop of scenicAreaFor(poi)?.stops??[])points.push(stop.world);
       const supportOwners=[...entries.values()].filter(e=>e.walkSurfaceIndex?.footprintPatches(player.x,player.z,ACTOR_BODY.radius+ACTOR_BODY.gap/2,player.groundY,.2).length).map(e=>e.key);
       return [keyAt(player.x,player.z),...supportOwners,...compoundSupportOwners(findEntry(player.x,player.z),player.x,player.z),binding?.owner,...points.map(p=>keyAt(p.x,p.z)),...(destination?[keyAt(destination.world.x,destination.world.z)]:[])].filter(k=>chunkSources[k]);
     },
@@ -1027,6 +1029,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   let renderOriginX = 0, renderOriginZ = 0;
   let disposed = false, photoMode = false, photoOptions = {}, cameraMode = 'third', timeMode = 'day';
   let weather = 'clear', cameraShelter = 'outdoor', playerUnderBridge = false, lastShelterAt = -Infinity;
+  let routeSuffix=[],travelVersion=0,stallTime=0,bestKnotDistance=Infinity,trackedKnot=-1;
   let routePoints = [], routeIndex = 0, autoWalk = false, blocked = null, lastStateEmit = 0, lastNeighborhood = '', lastNpcRefresh = 0;
   let routeLine = null, moveVelocity={x:0,z:0}, walkPhase=0,idlePhase=0,cameraFeetY=null;
   let spatialRevision=0,walkingGraphCache=null,pendingWalkingNetwork=null;
@@ -1591,7 +1594,18 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     const procedural=trees.filter(t=>!publicAreaContains(entry.publicAreas,t.x+entry.originX,t.z+entry.originZ)&&!entry.elevatedPublicAreas.some(a=>publicAreaContains([a],t.x+entry.originX,t.z+entry.originZ)&&a.height(t.x+entry.originX,t.z+entry.originZ)-(t.y??0)<3)&&!landscape.suppressesProxy(t.x+entry.originX,t.z+entry.originZ,1.85*t.scale)&&!environmentSource?.suppressesProxy(t.x+entry.originX,t.z+entry.originZ,1.85*t.scale)&&!heritageKit.suppressesProxy(entry,t.x+entry.originX,t.z+entry.originZ,t.y)&&!furnitureSite.suppressesProxy(t.x+entry.originX,t.z+entry.originZ,1.85*t.scale));
     const proxies=procedural.map(t=>({id:`cover:${entry.key}:${Math.round(t.x*10)}:${Math.round(t.z*10)}`,kind:'canopy-proxy',...scenicForestAppearance(t.x+entry.originX,t.z+entry.originZ,t.y),x:t.x+entry.originX,z:t.z+entry.originZ,y:t.y,scale:t.scale,treeHabitat:t.habitat,leafTint:TREE_SHADES[t.shade],source:{state:'procedural-estimate',source:'ESA WorldCover 2021 class; existing deterministic representative, not a mapped individual tree',observedAt:null}})).filter(o=>!landscape.conflictsWithClearance(resolveEnvironmentObject(o)));
     const compoundObjects=compoundEnvironmentObjects(entry,(x,z)=>sampleTerrain(entry,x,z));
-    const environment=environmentKit.build(entry,[...proxies,...landscape.objects,...mapped,...furnitureSite.objects,...compoundObjects],{heightAt:(x,z)=>sampleTerrain(entry,x,z),woodPassBatching});
+    const objects=[...proxies,...landscape.objects,...mapped,...furnitureSite.objects,...compoundObjects].filter(o=>{
+      if(!['lamp','guidepost'].includes(o.kind))return true;
+      const object=resolveEnvironmentObject(o),y=o.y??sampleTerrain(entry,o.x,o.z);
+      return environmentParts(object).every(part=>{
+        const center=part.position??part.from.map((v,i)=>(v+part.to[i])/2);
+        const extent=part.size??part.from.map((v,i)=>Math.abs(v-part.to[i])+part.width);
+        const [px,py,pz]=center,[w,h,d]=extent,c=Math.cos(object.yaw),n=Math.sin(object.yaw);
+        const bottom=py-h/2;
+        return poleSiteClear(entry,o.x+c*px+n*pz,o.z-n*px+c*pz,y+bottom,Math.hypot(w,d)/2,h,bottom>1.8);
+      });
+    });
+    const environment=environmentKit.build(entry,objects,{heightAt:(x,z)=>sampleTerrain(entry,x,z),woodPassBatching});
     const treeObjects=environment.objects.filter(o=>o.kind==='tree'||o.kind==='canopy-proxy');
     entry.treeContacts=[...treeObjects,...(entry.wuyiEnvironment?.objects??[]).filter(o=>o.kind==='tree')].map(o=>{
       const {x,y,z,yaw,dimensions}=o;
@@ -1770,7 +1784,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       if (d < nearestDistance) { nearestDistance = d; nearestPoi = { id: poi.id ?? null, name: poi.name ?? '', distance: d }; }
     }
     const state = {
-      x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch,
+      ...getJourney(),x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch,
       distanceWalked: player.distanceWalked,bodyYaw:playerMade.root.rotation.y,velocity:{...moveVelocity}, activeChunks: entries.size, npcCount: npcs.length,
       nearestPoi, loading: inflight.size > 0, blocked: blocked ? { ...blocked } : null,
       mobility:mobilityState(),cameraMode, photoMode, autoWalk, time:timeMode, clock:getClockState(), weather,
@@ -2255,7 +2269,15 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   }
   function walkStep(from,to,{jump=false,loadMissing=false,query=null}={}){
     const support=query?null:authoredSurface(to.x,to.z,from.y);
-    const y=query?query.surfaceAt(to.x,to.z,from.y):walkingSurface(findEntry(to.x,to.z),to.x,to.z,from.y,support);
+    let y=query?query.surfaceAt(to.x,to.z,from.y):walkingSurface(findEntry(to.x,to.z),to.x,to.z,from.y,support);
+    if(!query&&(!support||support.kind==='native-public-area')&&Number.isFinite(y)&&Math.abs(y-from.y)>.25){
+      const prior=nearestRoadSurface(findEntry(from.x,from.z),from.x,from.z,from.y);
+      if(prior?.bridge&&Math.abs(prior.y-from.y)<.15){
+        const next=nearestRoadSurface(findEntry(to.x,to.z),to.x,to.z,from.y);
+        if(next&&next.sourceKey===prior.sourceKey&&next.role===prior.role&&next.side===prior.side&&
+          Math.abs(next.y-from.y)<=.72&&Math.hypot(to.x-from.x,to.z-from.z)<=1)y=next.y;
+      }
+    }
     const issue=collisionReason(to.x,to.z,jump,from.y,from,{loadMissing,resolvedY:y,query});
     const swept=!issue&&furnitureAcross(from,{...to,y},from.y,query),obstruction=issue??(swept?{code:'street-furniture',message:'前方有障碍，请从通道绕行。'}:null);
     if(obstruction){
@@ -2266,8 +2288,15 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     return {y,blocked:false,support};
   }
   function staticWalk(from,to,query=null){return traceWalk(from,to,{probeStep:query?(a,b)=>walkStep(a,b,{query}):walkStep});}
+  function vehicleAt(x,z,y){
+    return traffic.queryVehicleObstacles(x,z,y,ACTOR_BODY.radius).some(v=>v.minY<y+ACTOR_BODY.height&&v.maxY>y);
+  }
   function supportedWalkStep(from,to,options){
     const step=walkStep(from,to,options);
+    if(options.loadMissing&&!step.blocked&&vehicleAt(to.x,to.z,step.y)){
+      const issue={code:'vehicle-collision',message:'前方有车辆，请稍候。'};
+      return {...step,blocked:true,reason:issue.code,issue};
+    }
     // A regular step already checked occupancy at these exact feet
     // coordinates. A tread contact may have changed the height.
     if(step.blocked||acceptedActorSupport(from,to,step,(pose,supportOptions)=>
@@ -2302,7 +2331,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     const footwayElevations=scenicFootwayElevations(entries.values());
     const roadHeight=p=>walkingSurface(findEntry(p.x,p.z),p.x,p.z,footwayElevations.get(p.id)??p.y);
     const {nativeAreaEdges,nativeAreaNodes}=sourceAreaBindings([...entries.values()].flatMap(entry=>entry.elevatedPublicAreas??[]));
-    const task=buildWalkNetwork(roads,fittedConnections(),{nativeAreaEdges,nativeAreaNodes,sourceFootways:scenicSourceFootways,bodyTrace:(a,b)=>bodyWalk(a,b,{countProbes:false}),
+    const task=buildWalkNetwork(roads,fittedConnections(),{loadedRoads:[...entries.values()].flatMap(e=>e.roads),nativeAreaEdges,nativeAreaNodes,sourceFootways:scenicSourceFootways,bodyTrace:(a,b)=>bodyWalk(a,b,{countProbes:false}),
       bridgeContactTrace:(a,b)=>bodyWalk(a,b,{countProbes:false,spacing:.07}),
       prepareConnections:(records,{checkpoint,trace})=>fitSourceConnections(records,{checkpoint,trace,supportAt:(record,p)=>{
         if(record.layoutPolicy==='source-interface')return connectionStanding(record,p,{query,maxVertical:.2});
@@ -2328,7 +2357,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     }
     return [...keys];
   }
-  async function planWalkingRoute(roads,target,{connectionId=null,roadNodeId=null,departure=null,nearbyScenic=false,isCurrent=()=>true}={}){
+  async function planWalkingRoute(roads,target,{anchorId=null,connectionId=null,roadNodeId=null,departure=null,nearbyScenic=false,isCurrent=()=>true}={}){
     const network=await walkingNetwork(roads,{isCurrent});if(!isCurrent())throw new Error('navigation-cancelled');if(disposed||network.revision!==spatialRevision)throw new Error('navigation-environment-changed');const from=departure?.approach??{x:player.x,y:player.groundY,z:player.z};
     const traceBody=(a,b)=>bodyWalk(a,b,{countProbes:false});
     const traceLoaded=(a,b)=>traceLoadedWalk(a,b,{trace:traceBody,chunkSize:size,supportRadius:actorSupportReach,
@@ -2341,7 +2370,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       return cache.get(key);
     };
     const result=await findWalkRoute(network.graph,from,target,{
-      isCurrent:()=>{if(!isCurrent())throw new Error('navigation-cancelled');return !disposed&&network.revision===spatialRevision;},cache:network.routeChecks,
+      isCurrent:()=>{if(!isCurrent())throw new Error('navigation-cancelled');return !disposed&&network.revision===spatialRevision;},cache:network.routeChecks,anchorId,
       trace:(a,b,segment)=>{
         if(segment.network!=='road')return traceBody(a,b);
         const forward=traceLoaded(a,b);
@@ -2358,7 +2387,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
         if(roadNodeId!=null)return atRoadNode(c,roadNodeId);
         if(connectionId)return c.edge.record===connectionId&&qualify(arrivals,c.point,()=>traceBody(c.point,target).allowed);
         if(nearbyScenic)return qualify(arrivals,c.point,()=>traceBody(c.point,target).allowed&&traceBody(target,c.point).allowed);
-        return c.edge.network==='road'||Number.isFinite(target?.y)&&['bridge-sidewalk','source-ground-road'].includes(c.edge.kind);
+        return c.edge.network==='road'||Number.isFinite(target?.y)&&['bridge-sidewalk','source-ground-road','sidewalk','walkway'].includes(c.edge.kind);
       },
     });
     if(result.reachable){const p=result.points[0];if(Math.hypot(from.x-p.x,from.y-p.y,from.z-p.z)>1e-6){result.points.unshift(from);result.distance+=Math.hypot(from.x-p.x,from.y-p.y,from.z-p.z);}result.accessBasis='source roads plus modeled connections; all loaded route intervals physically verified';result.targetKind=connectionId?'modeled-connection':'road-vicinity';}
@@ -2370,10 +2399,11 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     if(poi.itineraryStopKey && (destination?.id!==poi.itineraryStopKey || destination.public!==true))
       return {reachable:false,reason:'scenic-anchor-unavailable'};
     if(!destination)return{reachable:false,reason:'place-position-unavailable'};
+    const planDestination=async destination=>{
     const {approach,world}=destination;
     const plan=async(target,options)=>{
       while(true){
-        const route=await planWalkingRoute(roads,target,{...options,isCurrent});
+        const route=await planWalkingRoute(roads,target,{...options,anchorId:destination.id,isCurrent});
         if(!poi.itineraryStopKey||!route.reachable||!route.physicalValidation.deferred.length)return route;
         const missing=pendingRouteChunks(route);
         if(!missing.length||!await retain(missing,{fitBudget:true}))return route;
@@ -2401,12 +2431,32 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       return {...result,destination};
     }
     const result=await plan(world,{connectionId:destination.connectionId});return{...result,destination};
+    };
+    let failure;
+    const best=await scenicDestination(poi,player,placeBindings,async anchor=>{
+      const route=await planDestination(anchor);
+      if(!route.reachable)failure=route;
+      return route;
+    });
+    return best?.route??failure??planDestination(destination);
     },{isCurrent:()=>!disposed&&isCurrent()});
   }
 
   // Movement consumers can sample a frame without recomputing nearby visits.
+  function getJourney(){
+    const end=routePoints[routeIndex],start=routePoints[routeIndex-1];
+    let remainingMeters=end?routeSuffix[routeIndex]:0;
+    if(end&&start){
+      const dx=end.x-start.x,dz=end.z-start.z;
+      const t=clamp(((player.x-start.x)*dx+(player.z-start.z)*dz)/(dx*dx+dz*dz||1),0,1);
+      remainingMeters+=(1-t)*Math.hypot(dx,end.y-start.y,dz);
+    }else if(end)remainingMeters+=Math.hypot(player.x-end.x,player.z-end.z);
+    const stopReason=blocked&&routePoints.length?{...blocked,recoverable:true}:null;
+    return {remainingMeters,estimatedSeconds:remainingMeters/MOVE_SPEED,stopReason,
+      phase:!routePoints.length?'idle':!end?'arrived':stopReason?'blocked':autoWalk?'walking':'ready'};
+  }
   function getTravelState() {
-    return {x:player.x,y:player.y,z:player.z,yaw:player.yaw,loading:inflight.size>0,
+    return {...getJourney(),x:player.x,y:player.y,z:player.z,yaw:player.yaw,loading:inflight.size>0,
       blocked:blocked?{...blocked}:null,mobility:mobilityState(),autoWalk,routeIndex,
       autoSteering:{...autoSteering,active:Boolean(autoBypass),actorId:autoBypass?.actorId??null,
         waypoints:autoBypass?.points.length??0,candidateSpeed:autoBypass?.speed??null,
@@ -2524,7 +2574,20 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     autoRetry=Math.max(0,autoRetry-dt);
     if(autoBypass&&(autoBypass.revision!==spatialRevision||autoBypass.index!==routeIndex))autoBypass=null;
     const pointHeight=p=>p.network==='road'?walkingSurface(findEntry(p.x,p.z),p.x,p.z,player.groundY)??p.y:p.y;
-    while (routeIndex < routePoints.length && Math.hypot(routePoints[routeIndex].x - player.x, routePoints[routeIndex].z - player.z) < 0.02){
+    while(routeIndex<routePoints.length){
+      const knot=routePoints[routeIndex],next=routePoints[routeIndex+1];
+      const gap=Math.hypot(knot.x-from.x,knot.z-from.z);
+      if(gap>=.02){
+        if(!next)break;
+        const dx=next.x-knot.x,dz=next.z-knot.z,length2=dx*dx+dz*dz;
+        const progress=length2?((from.x-knot.x)*dx+(from.z-knot.z)*dz)/length2:0;
+        const passed=progress>0&&progress<1&&gap<4&&
+          Math.hypot(from.x-knot.x-dx*progress,from.z-knot.z-dz*progress)<.35;
+        if((gap>.22&&!passed)||Math.abs(pointHeight(knot)-from.y)>.35)break;
+        const length=Math.hypot(next.x-knot.x,next.z-knot.z),t=Math.min(1,Math.max(0,progress)+.4/(length||1));
+        const ahead={x:knot.x+(next.x-knot.x)*t,z:knot.z+(next.z-knot.z)*t};
+        if(!bodyWalk(from,ahead,{countProbes:false}).allowed)break;
+      }
       if(Math.abs(pointHeight(routePoints[routeIndex])-player.groundY)>.35){autoWalk=false;blocked={code:'route-level-mismatch',message:'路线接点与当前楼层未接通，已停止行走。'};return null;}routeIndex++;
     }
     if(autoBypass&&autoBypass.index!==routeIndex){if(autoBypass.type!=='follow')autoSteering.completed++;autoBypass=null;}
@@ -2538,6 +2601,13 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     const knot=routePoints[routeIndex],next=routePoints[routeIndex+1];
     if(canPassOccupiedKnot(from,{...knot,y:pointHeight(knot)},next,actors,{speed:MOVE_SPEED,trace:bodyWalk})){routeIndex++;autoBypass=null;autoSteering.passedOccupiedPoints++;}
     const target=routePoints[routeIndex],distance=Math.hypot(target.x-from.x,target.z-from.z),aheadDistance=Math.min(distance,5),ahead={x:from.x+(target.x-from.x)*aheadDistance/(distance||1),y:from.y+(target.y-from.y)*aheadDistance/(distance||1),z:from.z+(target.z-from.z)*aheadDistance/(distance||1)};
+    if(trackedKnot!==routeIndex||distance<bestKnotDistance-.05){
+      trackedKnot=routeIndex;bestKnotDistance=distance;stallTime=0;
+    }else if(!['chunk-loading','chunk-unavailable'].includes(blocked?.code)&&(stallTime+=dt)>30){
+      autoWalk=false;autoBypass=null;moveVelocity={x:0,z:0};
+      blocked={code:blocked?.code??'route-obstructed',message:'通道暂时受阻，可恢复自动步行。'};
+      return null;
+    }
     if(autoBypass?.type==='yield-wait'){
       autoBypass.age+=dt;const other=actors.find(a=>a.id===autoBypass.actorId),dx=target.x-from.x,dz=target.z-from.z,len=Math.hypot(dx,dz)||1;
       // The oncoming person keeps their own activity and movement. Resume only
@@ -2570,7 +2640,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       }
       if(!autoBypass){
         autoYieldWait+=dt;
-        if(autoYieldWait>=1.5){
+        if(autoYieldWait>=1.5&&stallTime<8){
           const retreat=planActorRetreat(from,target,actors,{speed:MOVE_SPEED,trace:bodyWalk,preferredSide:autoSide});autoYieldWait=0;
           if(retreat){autoBypass={...retreat,revision:spatialRevision,index:routeIndex};autoSteering.retreats++;}
         }
@@ -2817,7 +2887,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       clock.hour = advanceHour(clock.hour, dt);
       applyClockLighting();
     }
-    traffic.update(dt);
+    traffic.update(dt,{yieldActors:refreshActorBodies()});
     streetscapeKit.updateSignals(dt);
     riverBoats.update(dt);
     let command = {
@@ -2888,8 +2958,33 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
       // Keep tangential motion along a wall, with the same collision predicate
       // checking each candidate. Steps, ledges, water and missing data never slide.
       if(issue&&!auto&&['building-collision','street-furniture','actor-collision'].includes(issue.code)){
-        const choices=[[nx,player.z],[player.x,nz]].filter(([x,z])=>Math.hypot(x-player.x,z-player.z)>1e-6&&!moveIssue(x,z)).sort((a,b)=>Math.hypot(b[0]-player.x,b[1]-player.z)-Math.hypot(a[0]-player.x,a[1]-player.z));
-        if(choices.length){[nx,nz]=choices[0];moveVelocity={x:(nx-player.x)/moveDt,z:(nz-player.z)/moveDt};issue=null;}
+        const radius=ACTOR_BODY.radius,feet=player.groundY;
+        let clearance=null;
+        for(const entry of supportOwners(nx,nz,radius)){
+          if(issue.code==='building-collision'){
+            const hit=entry.buildings.find(b=>hitsBuilding(b,nx,nz,feet,ACTOR_BODY));
+            if(hit){clearance=(x,z)=>regionClearance(hit,x,z);break;}
+          }else if(issue.code==='street-furniture'){
+            const hit=entry.furnitureIndex?.query(nx-radius,nz-radius,nx+radius,nz+radius)
+              .find(b=>hitsFurniture({furniture:[b]},nx,nz,feet,ACTOR_BODY));
+            if(hit){clearance=(x,z)=>footprintClearance(hit,x,z);break;}
+          }
+        }
+        if(issue.actorId){
+          const actor=actors.find(a=>a.id===issue.actorId);
+          if(actor)clearance=(x,z)=>Math.hypot(x-actor.x,z-actor.z);
+        }
+        if(clearance){
+          const h=.001,tx=clearance(nx,nz+h)-clearance(nx,nz-h),tz=clearance(nx-h,nz)-clearance(nx+h,nz);
+          const norm=tx*tx+tz*tz;
+          if(norm>1e-12){
+            const along=((nx-player.x)*tx+(nz-player.z)*tz)/norm;
+            const x=player.x+tx*along,z=player.z+tz*along;
+            if(Math.hypot(x-player.x,z-player.z)>1e-6&&!moveIssue(x,z)){
+              nx=x;nz=z;moveVelocity={x:(x-player.x)/moveDt,z:(z-player.z)/moveDt};issue=null;
+            }
+          }
+        }
       }
       if (issue) {
         moveVelocity={x:0,z:0};moving=false;blocked=issue;
@@ -3246,6 +3341,12 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
   function setRoute(route) {
     if (routeLine) { worldRoot.remove(routeLine); disposeTree(routeLine); routeLine = null; }
     routePoints = route?.reachable && Array.isArray(route.points) ? route.points.map(point3).filter((p) => [p.x, p.y, p.z].every(Number.isFinite)) : [];
+    travelVersion++;
+    routeSuffix=new Array(routePoints.length).fill(0);
+    for(let i=routePoints.length-2;i>=0;i--){
+      const a=routePoints[i],b=routePoints[i+1];
+      routeSuffix[i]=routeSuffix[i+1]+Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z);
+    }
     routeIndex = 0; autoWalk = false;autoBypass=null;autoRetry=0;autoYieldWait=0;
     if (routePoints.length > 1) {
       const geometry = new THREE.BufferGeometry().setFromPoints(routePoints.map(p => new THREE.Vector3(p.x, p.y + .4, p.z)));
@@ -3257,7 +3358,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     else blocked = null;
     notifyState(true);
   }
-  function setAutoWalk(enabled) { autoWalk = Boolean(!riding() && enabled && routePoints.length > 1); if(!autoWalk){autoBypass=null;autoRetry=0;}if (!autoWalk && blocked?.code === 'route-start-off-road') blocked = null; notifyState(true); }
+  function setAutoWalk(enabled) { trackedKnot=-1; autoWalk = Boolean(!riding() && enabled && routePoints.length > 1); if(!autoWalk){autoBypass=null;autoRetry=0;}if (!autoWalk && blocked?.code === 'route-start-off-road') blocked = null; notifyState(true); }
 
   function interactionReachability(npc){
     return actorReachability(player,npc.root.position,{probeStep:({x,z,previous})=>{
@@ -3463,7 +3564,32 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     return blob;
   }
 
+  async function quickTravelTo(target,{isCurrent=()=>true,signal}={}){
+    const version=++travelVersion,current=()=>!disposed&&travelVersion===version&&!signal?.aborted&&isCurrent();
+    const poi=pois.find(p=>p.id===(target?.id??target));
+    if(!poi)return {ok:false,reason:'unknown-place'};
+    const requested=target.itineraryStopKey??target.destinationAnchorId;
+    const place=requested?{...poi,destinationAnchorId:requested}:poi;
+    try{return await destinationReadiness.run(place,async retain=>{
+      const anchor=scenicDestination(place,player,placeBindings)??placeBindings.destination(place,{records:fittedConnections(),from:player});
+      if(!anchor?.public||!['entrance','observation'].includes(anchor.role)||requested&&anchor.id!==requested)return {ok:false,reason:'unverified-anchor'};
+      const {x,y,z}=anchor.world;
+      await retain([...supportChunkKeys(x,z),...compoundSupportOwners(findEntry(x,z),x,z)].filter(k=>chunkSources[k]));
+      if(!current())return {ok:false,reason:'navigation-cancelled'};
+      const road=nearestRoadSurface(findEntry(x,z),x,z,y);
+      const floor=standingSupport({x,y,z},{maxVertical:.2});
+      if(!floor||road?.role==='carriageway'&&Math.abs(road.y-y)<.6||vehicleAt(x,z,floor.y)||
+        refreshActorBodies().some(a=>a.id!=='player'&&a.y<floor.y+ACTOR_BODY.height&&a.y+ACTOR_BODY.height>floor.y&&Math.hypot(a.x-x,a.z-z)<2*ACTOR_BODY.radius+ACTOR_BODY.gap))return {ok:false,reason:'unsafe-landing'};
+      const yaw=anchor.approach?Math.atan2(x-anchor.approach.x,anchor.approach.z-z):player.yaw;
+      resetBike();endInteraction();moveVelocity={x:0,z:0};stride.reset();footsteps.length=0;
+      Object.assign(player,{x,z,y:floor.y,groundY:floor.y,safe:{x,y:floor.y,z},yaw,jumpOffset:0,jumpVelocity:0,jumpWasDown:false});
+      playerMade.root.position.set(x,floor.y,z);playerMade.root.rotation.y=-yaw;
+      onPositionReset?.();rebaseIfNeeded();requestNeighborhood();updateCamera();setRoute(null);
+      return {ok:true,reason:null,anchorId:anchor.id};
+    },{isCurrent:current});}catch(error){return {ok:false,reason:error.message};}
+  }
   async function restore(state) {
+    travelVersion++;
     onPositionReset?.();
     const saved=state?.mobility;
     mobility.distanceRidden=Number.isFinite(saved?.distanceRidden)&&saved.distanceRidden>=0?saved.distanceRidden:0;
@@ -3558,7 +3684,7 @@ export async function createWorld({ canvas, manifest, pois = [], buildingHeightE
     }
   }
   notifyState(true);
-  return { update, render, resize, pumpStreaming:inflight.pump, retryStreaming, getScenicArrival, getTravelState,
+  return { update, render, resize, pumpStreaming:inflight.pump, retryStreaming, getScenicArrival, getTravelState,quickTravelTo,
     getSignalTraffic:traffic.signalVehicles,
     getIntersectionSignalTime:streetscapeKit.getSignalTime,
     getEyeLevelStreetscape:()=>[...entries.values()].map(e=>({chunkKey:e.key,...e.streetscape?.eyeLevel})),

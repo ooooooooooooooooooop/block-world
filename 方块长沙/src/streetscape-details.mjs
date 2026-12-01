@@ -382,6 +382,31 @@ function buildInstancedBoxes(items, material, name, capacity=items.length) {
   return mesh;
 }
 
+function buildStoneDetails(planters, bridgeParts, material) {
+  const mesh=buildInstancedBoxes([...planters,...bridgeParts],material,'streetscape-planter');
+  if(!bridgeParts.length)return mesh;
+
+  // Distant bridge pieces can shift the shared sphere off the original
+  // planter cluster or make it intersect empty space between the two.
+  mesh.count=planters.length;
+  mesh.computeBoundingSphere();
+  const planterSphere=mesh.boundingSphere.clone();
+  mesh.count=planters.length+bridgeParts.length;
+  mesh.computeBoundingSphere();
+  const matrix=new THREE.Matrix4(),sphere=new THREE.Sphere(),box=new THREE.Box3();
+  const bridgeBounds=bridgeParts.map((_,i)=>{
+    mesh.getMatrixAt(planters.length+i,matrix);
+    return mesh.geometry.boundingBox.clone().applyMatrix4(matrix);
+  });
+  mesh.intersectsFrustum=frustum=>{
+    if(planters.length&&frustum.intersectsSphere(sphere.copy(planterSphere).applyMatrix4(mesh.matrixWorld)))return true;
+    return frustum.intersectsObject(mesh)&&bridgeBounds.some(bound=>
+      frustum.intersectsBox(box.copy(bound).applyMatrix4(mesh.matrixWorld)));
+  };
+  mesh.userData.bridgeInstanceStart=planters.length;
+  return mesh;
+}
+
 const boxTransform=new THREE.Object3D(), boxTint=new THREE.Color();
 function writeBoxInstances(mesh,items,offset=0) {
   for(const [i,it] of items.entries()){
@@ -906,9 +931,8 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     }
     markings.push(...laneMarks.slice(0,Math.max(0,420-markings.length)));
     const meshes = [
-      buildInstancedBoxes(bridgeParts, matPlanter, 'estimated-bridge-structure'),
       buildInstancedBoxes(markings, matMarking, 'streetscape-crosswalk'),
-      buildInstancedBoxes(planters, matPlanter, 'streetscape-planter'),
+      buildStoneDetails(planters,bridgeParts,matPlanter),
       buildInstancedBoxes(trunks, matTrunk, 'streetscape-trunk'),
       buildInstancedBoxes(leaves, matLeaf, 'streetscape-canopy'),
       buildInstancedBoxes(roofs, matRoof, 'streetscape-roof'),

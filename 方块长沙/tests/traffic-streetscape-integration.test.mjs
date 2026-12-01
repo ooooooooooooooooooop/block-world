@@ -172,13 +172,13 @@ test('estimated bridge edges follow the deck and piers reach clear ground',()=>{
   road.bridge=true;road.stations=[10,110];road.sourceLength=120;
   road.points[1].x=4196;
   const details=kit.buildChunkDetails(entry,{heightAt:()=>-3,eyeLevelStreetscape:false});
-  const mesh=details.group.getObjectByName('estimated-bridge-structure');
-  assert.ok(mesh && mesh.count>=3);
+  const mesh=details.group.getObjectByName('streetscape-planter');
+  assert.ok(mesh && mesh.count-mesh.userData.bridgeInstanceStart>=3);
   const matrix=new THREE.Matrix4();
-  mesh.getMatrixAt(0,matrix);
+  mesh.getMatrixAt(mesh.userData.bridgeInstanceStart,matrix);
   assert.ok(Math.abs(matrix.elements[9]-2.56)<1e-5);
   assert.ok(matrix.elements[5]>.75);
-  mesh.getMatrixAt(2,matrix);
+  mesh.getMatrixAt(mesh.userData.bridgeInstanceStart+2,matrix);
   assert.ok(Math.abs(matrix.elements[13]-matrix.elements[5]/2+3)<1e-5);
   disposeTree(entry.group);kit.dispose();
 });
