@@ -58,7 +58,7 @@ async function checkMobile(browser,baseUrl,boot,viewport){
  const tap=selector=>page.locator(selector).tap();
  const close=id=>tap(`[data-close="${id}"]`);
  const state=()=>page.evaluate(()=>window.__game.world.getState());
- const orientation=viewport.width<viewport.height?'portrait':'landscape';
+ const orientation=`${viewport.width<viewport.height?'portrait':'landscape'}-${viewport.width}x${viewport.height}`;
  try{
   await page.goto(baseUrl,{waitUntil:'domcontentloaded'});
   await boot(page);
@@ -77,7 +77,14 @@ async function checkMobile(browser,baseUrl,boot,viewport){
    },selectors);
    assert.ok(layout.fits,JSON.stringify({orientation,selectors,...layout}));
   };
-  await checkLayout(['#topbar','#minimap-button','#touch-move','#touch-actions','#toolbar']);
+  await checkLayout(['#topbar','#minimap-button','#touch-move','#touch-look','#touch-actions','#toolbar']);
+  const checkSeparate=async(a,b)=>{
+   const separated=await page.evaluate(([a,b])=>{
+    const x=document.querySelector(a).getBoundingClientRect(),y=document.querySelector(b).getBoundingClientRect();
+    return x.right<=y.left||y.right<=x.left||x.bottom<=y.top||y.bottom<=x.top;
+   },[a,b]);
+   assert.ok(separated,`${orientation}: ${a} overlaps ${b}`);
+  };
   const budget=await page.evaluate(async()=>{
    const {Scene}=await import('three');
    const before=Scene.prototype.onBeforeRender;
@@ -132,17 +139,37 @@ async function checkMobile(browser,baseUrl,boot,viewport){
   await tap('#minimap-button');
   assert.equal(await page.locator('#touch-controls').isVisible(),false);
   await checkLayout(['#map-zoom-in','#map-reset','[data-close="map-panel"]','#poi-search']);
+  const mapLayout=await page.evaluate(()=>({
+   listOverflow:getComputedStyle(document.querySelector('#poi-list')).overflowY,
+   detailOverflow:getComputedStyle(document.querySelector('#poi-detail')).overflowY,
+   sidebarOverflow:getComputedStyle(document.querySelector('.map-sidebar-scroll')).overflowY,
+   resetWhiteSpace:getComputedStyle(document.querySelector('#map-reset')).whiteSpace,
+   legendOpen:document.querySelector('#map-metro-legend').open,
+   legendContent:getComputedStyle(document.querySelector('.map-legend-content')).display,
+  }));
+  assert.equal(mapLayout.listOverflow,'visible');
+  assert.equal(mapLayout.detailOverflow,'visible');
+  assert.equal(mapLayout.sidebarOverflow,'auto');
+  assert.equal(mapLayout.resetWhiteSpace,'nowrap');
+  assert.equal(mapLayout.legendOpen,false);
+  if(viewport.width<=700){
+   assert.equal(mapLayout.legendContent,'none');
+   await checkSeparate('#map-panel .panel-footer','#toolbar');
+  }
   await page.locator('#poi-search').fill('橘子洲');
   await page.locator('#poi-list').getByText('橘子洲',{exact:true}).tap();
   await tap('.poi-route-button');
   await page.waitForFunction(()=>window.__game.route?.reachable===true);
-  await checkLayout(['#touch-move','#route-card','#touch-actions','#toolbar']);
+  await checkLayout(['#touch-move','#touch-look','#route-card','#touch-actions','#toolbar']);
   for(const [button,panel] of [['#journey-button','journey-panel'],['#album-button','album-panel'],['#settings-button','settings-panel']]){
    await tap(button);
    await checkLayout([`[data-close="${panel}"]`]);
+   if(panel==='settings-panel')await checkSeparate('#settings-panel','#toolbar');
    await close(panel);
   }
   await tap('#touch-photo');
+  assert.equal(await page.locator('#route-card').isVisible(),false);
+  assert.equal(await page.locator('#objectives').isVisible(),false);
   await checkLayout(['#exit-photo','#photo-grid','#shutter']);
   const initialAim=(await state()).photoAim;
   async function tilt(dy){
@@ -485,10 +512,14 @@ try{
   await target.waitForFunction(()=>window.__game,{timeout:120000});
   await target.locator('#welcome').waitFor({timeout:120000});
  };
- await checkWuyiTransit(browser,baseUrl,boot);
- for(const mobileViewport of [{width:390,height:844},{width:844,height:390}]){
+ const mobileOnly=process.env.BROWSER_QA_MOBILE_ONLY==='1';
+ if(!mobileOnly)await checkWuyiTransit(browser,baseUrl,boot);
+ const mobileViewports=[{width:390,height:640},{width:390,height:844},{width:844,height:390}]
+  .filter(({width,height})=>!process.env.BROWSER_QA_MOBILE_VIEWPORT||process.env.BROWSER_QA_MOBILE_VIEWPORT===`${width}x${height}`);
+ for(const mobileViewport of mobileViewports){
   await checkMobile(browser,baseUrl,boot,mobileViewport);
  }
+ if(!mobileOnly){
  await checkOfflineTravel(browser,baseUrl,boot);
  await checkOrangeTip(browser,baseUrl,boot);
  await page.goto(baseUrl,{waitUntil:'domcontentloaded'});
@@ -1024,6 +1055,10 @@ try{
  evidence.passed=true;
  console.log(JSON.stringify({checks:evidence.checks.length,webgl:evidence.webgl,performance:evidence.performance,themes:themes.length,
   reload:true,legacy:true,errors:errors.length},null,2));
+ }else{
+ evidence.passed=true;
+ console.log(JSON.stringify({mobileOnly:true,checks:evidence.checks.length,errors:errors.length},null,2));
+ }
 }catch(e){evidence.passed=false;evidence.failure=e.stack;await page?.screenshot({path:artifact('failure.png'),timeout:10000}).catch(()=>{});throw e;}
 finally{
  clearTimeout(watchdog);process.removeListener('SIGINT',interrupt);

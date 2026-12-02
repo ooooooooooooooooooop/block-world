@@ -14,7 +14,9 @@ export function bindTouchControls({ canvas, pad, listen, getContext, onLook, onM
   const coarse = win.matchMedia('(pointer: coarse)');
   let usedTouch = false;
   function activate() {
-    doc.body.toggleAttribute('data-touch', coarse.matches || usedTouch);
+    const active = coarse.matches || usedTouch;
+    doc.body.toggleAttribute('data-touch', active);
+    if (!active) { stopMove(); stopLook(); }
   }
   activate();
   listen(coarse, 'change', activate);
@@ -69,6 +71,7 @@ export function bindTouchControls({ canvas, pad, listen, getContext, onLook, onM
     listen(pad, type, e => { if (move?.id === e.pointerId) stopMove(); });
     listen(canvas, type, e => { if (look?.id === e.pointerId) stopLook(); });
   }
+  listen(win, 'pagehide', () => { stopMove(); stopLook(); });
   return {
     get vector() { return vector; },
     clear() { stopMove(); stopLook(); },

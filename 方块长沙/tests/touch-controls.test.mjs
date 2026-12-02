@@ -5,7 +5,7 @@ import {createPlaySession} from '../src/play-session.mjs';
 import {joystickVector} from '../src/touch-controls.mjs';
 import {clampCameraPitch} from '../src/camera-rig.mjs';
 
-function fixture() {
+function fixture({padSize=100}={}) {
   const win = new EventTarget(), doc = new EventTarget(), coarse = new EventTarget();
   let clock = 0, stops = 0;
   const attributes = new Set(), listeners = new Set();
@@ -26,6 +26,7 @@ function fixture() {
     });
   }
   const canvas = target(), pad = target();
+  pad.clientWidth = padSize;
   for (const target of [win, doc, coarse, canvas, pad]) {
     const add = target.addEventListener.bind(target), remove = target.removeEventListener.bind(target);
     target.addEventListener = (type, fn, options) => { listeners.add(fn); add(type, fn, options); };
@@ -82,12 +83,13 @@ test('large touch drags clamp pitch in roaming and selfie framing', () => {
 });
 
 test('release and every interruption immediately discard captured movement', () => {
-  for (const cause of ['pointerup','pointercancel','lostpointercapture','blur','hidden','map','passport','album','photo','dispose']) {
+  for (const cause of ['pointerup','pointercancel','lostpointercapture','blur','pagehide','hidden','map','passport','album','photo','dispose']) {
     const f = fixture();
     f.move();
     assert.equal(f.input.sample().forward,1);
     if (cause.startsWith('pointer') || cause === 'lostpointercapture') f.pointer(f.pad,cause,1);
     if (cause === 'blur') f.win.dispatchEvent(new Event('blur'));
+    if (cause === 'pagehide') f.win.dispatchEvent(new Event('pagehide'));
     if (cause === 'hidden') { f.doc.hidden = true; f.doc.dispatchEvent(new Event('visibilitychange')); }
     if (['map','passport','album'].includes(cause)) { f.session.open(cause); f.session.close(); }
     if (cause === 'photo') { f.session.enterPhoto(); f.session.exitPhoto(); }
@@ -114,4 +116,25 @@ test('first touch activates mobile controls and disposal removes every listener 
   assert.equal(f.attributes.size+f.canvas.capture.size+f.pad.capture.size,0);
   f.move();
   assert.equal(f.input.sample().forward,0);
+});
+
+test('390x640 touch coordinates activate the 108px pad and a separate look finger', () => {
+  const f = fixture({padSize:108});
+  f.pointer(f.win,'pointerdown',1,62,524);
+  assert.ok(f.attributes.has('data-touch'));
+  f.pointer(f.pad,'pointerdown',1,62,524);
+  f.pointer(f.pad,'pointermove',1,62,466);
+  f.pointer(f.canvas,'pointerdown',2,300,270);
+  f.pointer(f.canvas,'pointermove',2,330,298);
+  const [{input}] = f.frame();
+  assert.equal(input.forward,1);
+  assert.ok(Math.abs(input.yawDelta-.12)<1e-10);
+  assert.ok(Math.abs(input.pitchDelta+.084)<1e-10);
+  f.pointer(f.canvas,'pointerup',2,330,298);
+  f.pointer(f.pad,'pointerup',1,62,466);
+  assert.equal(f.input.sample().forward,0);
+  assert.equal(f.input.sample().yawDelta,0);
+  assert.equal(f.stops,1);
+  assert.equal(f.pad.capture.size+f.canvas.capture.size,0);
+  f.input.dispose();
 });
