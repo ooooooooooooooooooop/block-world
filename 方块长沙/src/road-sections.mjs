@@ -227,9 +227,10 @@ function carriagewayJoin(a,b){
 }
 
 // Keep the existing ribbon triangles authoritative on either side of the wedge.
-function cutCarriagewayJoint(positions,indices,records,entry){
+function cutCarriagewayJoint(positions,indices,records,entry,sampleGround){
   const openings=[];
-  for(const {road,index} of records){
+  const edges=records.map(({road,index})=>{
+    const edges=[];
     const start=index===0?0:index-1;
     for(const band of road.crossSection.bands){
       const [a,b,c,d]=bandVertices(road,band,entry).slice(start,start+2).flat();
@@ -237,10 +238,34 @@ function cutCarriagewayJoint(positions,indices,records,entry){
         const [p,q,r]=vertices;
         if(Math.abs((q.x-p.x)*(r.z-p.z)-(q.z-p.z)*(r.x-p.x))<=1e-8)continue;
         openings.push({id:String(openings.length),layers:['joint'],polygon:vertices.map(p=>[p.x,p.z])});
+        for(const [from,to] of [[p,q],[q,r],[r,p]])edges.push({from,to,band});
       }
     }
+    return {road,edges};
+  });
+  const cut=createSurfaceOpenings(openings).cut(positions,indices,{...entry,layer:'joint'});
+  // At a clipped ribbon edge retain its height. Across the gap, blend the
+  // incident edge profiles using distance measured in the horizontal plane.
+  const nearest=(x,z,{road,edges})=>{
+    let distance=Infinity,height=0;
+    for(const {from,to,band} of edges){
+      const dx=to.x-from.x,dz=to.z-from.z,length2=dx*dx+dz*dz;
+      if(length2===0)continue;
+      const t=Math.max(0,Math.min(1,((x-from.x)*dx+(z-from.z)*dz)/length2));
+      const px=from.x+dx*t,pz=from.z+dz*t,d=Math.hypot(x-px,z-pz);
+      if(d>=distance)continue;
+      distance=d;
+      height=road.groundConforming?sampleGround(entry,px,pz)+band.y:from.y+(to.y-from.y)*t;
+    }
+    return {distance,height};
+  };
+  for(let i=0;i<cut.positions.length;i+=3){
+    const x=cut.positions[i]+entry.originX,z=cut.positions[i+2]+entry.originZ;
+    const [a,b]=edges.map(record=>nearest(x,z,record)),sum=a.distance+b.distance;
+    if(Number.isFinite(sum))cut.positions[i+1]=sum>1e-7?
+      (a.height*b.distance+b.height*a.distance)/sum:(a.height+b.height)/2;
   }
-  return createSurfaceOpenings(openings).cut(positions,indices,{...entry,layer:'joint'});
+  return cut;
 }
 
 export function roadJointPatches(roads,entry,sampleGround){
@@ -302,7 +327,7 @@ export function roadJointPatches(roads,entry,sampleGround){
   const positions=hull.flatMap(p=>[p.x-entry.originX,p.y,p.z-entry.originZ]),indices=[];for(let k=1;k<hull.length-1;k++)indices.push(0,k+1,k);
   const add=(positions,indices,part,footprint)=>{const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setIndex(indices);geometry.computeVertexNormals();const triangles=[];for(let k=0;k<indices.length;k+=3)triangles.push(indices.slice(k,k+3).map(i=>({x:Math.fround(positions[i*3])+entry.originX,y:Math.fround(positions[i*3+1]),z:Math.fround(positions[i*3+2])+entry.originZ})));for(const item of[a,b])endpointSurfaces.get(item.road).push({triangles,bridge:a.road.bridge||b.road.bridge,material:a.band.profile.texture});patches.push({geometry,profile:a.band.profile,roads:[a.road.id,b.road.id],rideBands:[a,b].map(item=>({...item.band.rideBand,road:item.road})),point:{x:a.p.x,z:a.p.z},nativeNodeId:a.nativeNodeId,area,landing:platform,part,footprint});};
   if(newCarriageway){
-    const cut=cutCarriagewayJoint(positions,indices,[a,b],entry);
+    const cut=cutCarriagewayJoint(positions,indices,[a,b],entry,sampleGround);
     if(cut.indices.length){
       add(cut.positions,cut.indices,'core',hull.map(p=>[p.x,p.z]));
       patches.at(-1).carriageway=true;

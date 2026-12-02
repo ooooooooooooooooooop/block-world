@@ -12,7 +12,7 @@ import {CITY_ITINERARIES} from '../src/itineraries.mjs';
 import {fixture} from './helpers/city-route-world.mjs';
 import {sweepActors} from '../src/actor-motion.mjs';
 
-test('Dufu north and south entrances support the full walking body in both directions',async t=>{
+test('Dufu east, north and south entrances support the full walking body in both directions',async t=>{
  const {options,manifest}=fixture(t);
  const {destination}=CITY_ITINERARIES.flatMap(route=>route.stops).find(stop=>stop.observationId==='dufu-pavilion:observation');
  const world=await createWorld({...options,manifest:{...manifest,start:destination.world},budgetNpcCorridorWidths:false});
@@ -23,6 +23,26 @@ test('Dufu north and south entrances support the full walking body in both direc
   }
   assert.equal(world.getState().loading,false);
   const records=world.getWalkConnectionEvidence().records;
+  const east=records.find(r=>r.id==='dufu-pavilion:entrance-steps');
+  assert.ok(east);
+  const [foot,head]=east.points;
+  const length=Math.hypot(head.x-foot.x,head.z-foot.z);
+  const dx=(head.x-foot.x)/length,dz=(head.z-foot.z)/length;
+  for(const lateral of [0,-.5,.5]){
+   const points=[-.45,length+.45].map((distance,i)=>{
+    const pose={x:foot.x+distance*dx-lateral*dz,z:foot.z+distance*dz+lateral*dx,y:east.points[i].y};
+    const support=world.getStandingSupport(pose);
+    assert.ok(support,JSON.stringify({pose,lateral}));
+    return {...pose,y:support.y};
+   });
+   for(const [from,to] of [points,[...points].reverse()]){
+    const trace=world.traceWalk(from,to,{body:true});
+    if(!trace.allowed){
+     const at={x:from.x+(to.x-from.x)*trace.at,z:from.z+(to.z-from.z)*trace.at};
+     assert.fail(JSON.stringify({east,from,to,lateral,trace,contact:world.inspectStepContact(trace.last,at)}));
+    }
+   }
+  }
   const crossings=new Map();
   for(const entrance of ['north-gallery-entry','south-pavilion-entry']){
    const id='dufu-pavilion:'+entrance;

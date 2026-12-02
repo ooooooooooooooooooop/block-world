@@ -1,10 +1,40 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import * as T from 'three';
-import {prepareRoadSection,roadBandGeometry,roadBridgeSection,closeRoadDeckGeometry,roadSectionSurfaceAt} from '../src/road-sections.mjs';
+import {prepareRoadSection,roadBandGeometry,roadBridgeSection,closeRoadDeckGeometry,roadSectionSurfaceAt,roadJointPatches} from '../src/road-sections.mjs';
 import {horizontalSurfaceUV,cutGroundGeometry} from '../src/city-surfaces.mjs';
 import {createSurfaceOpenings} from '../src/surface-openings.mjs';
 import {walkSurface,walkSolid,createWalkSurfaceIndex} from '../src/walk-spaces.mjs';
 import {hitsFurniture,segmentHitsFurniture} from '../src/world.mjs';import {ACTOR_BODY} from '../src/actor-motion.mjs';
 const make=(raw,e)=>prepareRoadSection({...raw,points:raw.points.map(([x,y,z])=>({x,y,z})),groundConforming:raw.elevationMode==='ground'},e);
+
+test('the Daximen central seam follows the rising ribbon edge at the clipped vertices',()=>{
+ const entry={originX:-4096,originZ:0};
+ const ids=['1519654501','1112911795'];
+ const {roads}=JSON.parse(fs.readFileSync('data/chunks/-4_0.json'));
+ const incident=ids.map(id=>make(roads.find(road=>road.id===id),entry));
+ const patches=roadJointPatches(incident,entry,()=>0);
+ try{
+  assert.equal(patches.length,1);
+  const [patch]=patches;
+  assert.equal(patch.nativeNodeId,7792259522);
+  assert.equal(patch.carriageway,true);
+  const points=patch.geometry.attributes.position;
+  const ribbon=roadBandGeometry(incident[0],incident[0].crossSection.bands[0],entry);
+  try{
+   const r=ribbon.attributes.position;
+   const a=new T.Vector3().fromBufferAttribute(r,0),b=new T.Vector3().fromBufferAttribute(r,2);
+   const dx=b.x-a.x,dz=b.z-a.z,length2=dx*dx+dz*dz;
+   const contacts=[];
+   for(let i=0;i<points.count;i++){
+    const p=new T.Vector3().fromBufferAttribute(points,i);
+    const t=((p.x-a.x)*dx+(p.z-a.z)*dz)/length2;
+    if(t<0||t>1||Math.hypot(p.x-a.x-t*dx,p.z-a.z-t*dz)>1e-4)continue;
+    assert.ok(Math.abs(p.y-(a.y+t*(b.y-a.y)))<.01,JSON.stringify({p,t,expected:a.y+t*(b.y-a.y)}));
+    contacts.push(p.y);
+   }
+   assert.ok(Math.max(...contacts)-Math.min(...contacts)>.01);
+  }finally{ribbon.dispose();}
+ }finally{for(const patch of patches)patch.geometry.dispose();}
+});
 function closed(g){const p=g.attributes.position,edges=new Map(),key=i=>[p.getX(i),p.getY(i),p.getZ(i)].join(',');let volume=0;for(let i=0;i<p.count;i+=3){for(let j=0;j<3;j++){const k=[key(i+j),key(i+(j+1)%3)].sort().join('/');edges.set(k,(edges.get(k)??0)+1);}const a=new T.Vector3().fromBufferAttribute(p,i),b=new T.Vector3().fromBufferAttribute(p,i+1),c=new T.Vector3().fromBufferAttribute(p,i+2);volume+=a.dot(b.cross(c))/6;}assert.ok([...edges.values()].every(n=>n===2),'All structural edges must be paired');assert.ok(volume>0,'Outward shell winding');}
 test('both real native bridge sections retain exact deck/support, close below and allow physical bodies on rising caps',()=>{for(const[tile,id]of[['-12_1','785866822'],['-10_0','1350612777']]){const raw=JSON.parse(fs.readFileSync('data/chunks/'+tile+'.json')).roads.find(r=>r.id===id),[tx,tz]=tile.split('_').map(Number),e={originX:tx*1024,originZ:tz*1024,group:new T.Group()},r=make(raw,e),band=r.crossSection.bands[0],profile=roadBridgeSection(r,band),g=closeRoadDeckGeometry(horizontalSurfaceUV(roadBandGeometry(r,band,e),e,8),e,profile.depth,8),m=new T.Mesh(g,new T.MeshBasicMaterial());closed(g);e.group.position.set(e.originX,0,e.originZ);walkSurface(m,{id,footprintOnly:true});walkSolid(m,{id,mode:'profiled-solid',kind:'native-bridge-deck',walkableCap:true,footContactSkin:.025});e.group.add(m);e.walkSurfaceIndex=createWalkSurfaceIndex(e.group);e.furniture=e.walkSurfaceIndex.obstacles;
  try{for(let i=1;i<r.points.length;i++){const a=r.points[i-1],b=r.points[i],at=t=>({x:a.x+(b.x-a.x)*t,z:a.z+(b.z-a.z)*t}),height=(x,z)=>roadSectionSurfaceAt(r,x,z,0).y;for(const t of[.15,.5,.85]){const p=at(t),y=height(p.x,p.z),hit=new T.Raycaster(new T.Vector3(p.x,y+3,p.z),new T.Vector3(0,-1,0)).intersectObject(m)[0],low=new T.Raycaster(new T.Vector3(p.x,y-3,p.z),new T.Vector3(0,1,0)).intersectObject(m)[0];assert.ok(Math.abs(hit.point.y+.03-y)<1e-5);assert.ok(Math.abs(low.point.y+.36+.03-y)<1e-5);assert.equal(hitsFurniture(e,p.x,p.z,y,ACTOR_BODY),false);assert.equal(hitsFurniture(e,p.x,p.z,y-.8,ACTOR_BODY),true);assert.equal(hitsFurniture(e,p.x,p.z,y-3,ACTOR_BODY),false);}for(const[aa,bb]of[[at(.1),at(.9)],[at(.9),at(.1)]])assert.equal(segmentHitsFurniture(e,{...aa,y:height(aa.x,aa.z)},{...bb,y:height(bb.x,bb.z)},height,ACTOR_BODY),false,id+' sloping cap sweep');}}finally{e.walkSurfaceIndex.dispose();g.dispose();m.material.dispose();}}});
