@@ -118,3 +118,30 @@ test('English covers 6C/hall/6D underground guide, minimap badges and return-to-
     setLocale(DEFAULT_LOCALE);
   }
 });
+
+test('English covers core Changsha landmarks and commercial places without duplicate EN keys', async () => {
+  const source = await readFile(new URL('../src/i18n-en.mjs', import.meta.url), 'utf8');
+  const seen = new Set();
+  for (const match of source.matchAll(/^\s*"((?:\\.|[^"\\])*)":/gm)) {
+    const key = JSON.parse(`"${match[1]}"`);
+    assert.equal(seen.has(key), false, `duplicate EN key: ${key}`);
+    seen.add(key);
+  }
+  const corePlaces = [
+    '平和堂百货', '长沙IFS', '长沙国金中心', '五一广场钢廊架', '新世界百货', '王府井百货',
+    '黄兴南路步行商业街', '坡子街', '火宫殿', '杜甫江阁', '橘子洲', '岳麓山', '爱晚亭',
+    '天心阁', '潮宗街', '太平老街', '大西门', '乾益升粮栈', '航务局湘江公司办事处旧址',
+    '湘江风光带', '长沙府城',
+  ];
+  try {
+    setLocale('en');
+    for (const name of corePlaces) {
+      assert.ok(EN[name], `missing EN place key: ${name}`);
+      const translated = t(name);
+      assert.notEqual(translated, name);
+      assert.doesNotMatch(translated, /\p{Script=Han}/u, `untranslated Han in: ${translated}`);
+    }
+  } finally {
+    setLocale(DEFAULT_LOCALE);
+  }
+});

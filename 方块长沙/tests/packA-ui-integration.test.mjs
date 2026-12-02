@@ -1673,3 +1673,35 @@ test('underground map focus saves surface mapView before focusing and restores i
   assert.match(app, /const restored=undergroundMapFocus\.sync\(underground,mapView\);/);
   assert.match(app, /if\(restored&&visible\('map-panel'\)\)drawMap\(\);/);
 });
+
+test('boot shows #welcome immediately, parallelizes fonts/environment loading, and lazy-loads graph.json on demand', async () => {
+  const app = await readFile(path.join(ROOT, 'src/app.mjs'), 'utf8');
+  const bootStart = app.indexOf('async function boot()');
+  assert.ok(bootStart > 0);
+  const bootBody = app.slice(bootStart);
+  assert.ok(
+    bootBody.indexOf("$('welcome').hidden=false;") < bootBody.indexOf('await Promise.all('),
+    '#welcome should be shown before awaiting heavy JSON payloads',
+  );
+  assert.match(bootBody, /const environmentObjectsPromise=manifestPromise\.then\(loadEnvironmentObjects\);/);
+  assert.match(bootBody, /const fontsPromise=loadCityFonts\(\);/);
+  assert.doesNotMatch(bootBody, /ensureGraph\(/, 'boot() must not eagerly prefetch 13MB graph.json');
+  const openMapMatch = app.match(/async function openMap\([^)]*\)\{[\s\S]*?\n\}/);
+  assert.ok(openMapMatch, 'openMap should exist');
+  assert.match(openMapMatch[0], /ensureGraph\(\)/, 'openMap should trigger on-demand ensureGraph()');
+});
+
+test('styles.css positions #guide-player on the left map canvas safe area on desktop and keeps narrow screens within bounds', async () => {
+  const css = await readFile(path.join(ROOT, 'styles.css'), 'utf8');
+  const desktopRule = css.match(/body\[data-panel="map-panel"\] #guide-player\s*\{([^}]*)\}/);
+  assert.ok(desktopRule, 'desktop map-panel #guide-player rule should exist');
+  assert.match(desktopRule[1], /left:\s*calc\(5vw \+ 14px\)/);
+  assert.match(desktopRule[1], /right:\s*auto/);
+  assert.match(desktopRule[1], /max-width:\s*min\(360px,\s*44vw\)/);
+
+  const mobileSection = css.slice(css.lastIndexOf('@media (max-width:700px)'));
+  const mobileRule = mobileSection.match(/body\[data-panel="map-panel"\] #guide-player\s*\{([^}]*)\}/);
+  assert.ok(mobileRule, 'mobile map-panel #guide-player rule should exist');
+  assert.match(mobileRule[1], /max-width:\s*min\(320px,\s*calc\(100vw - 44px\)\)/);
+  assert.match(mobileRule[1], /transform:\s*none/);
+});

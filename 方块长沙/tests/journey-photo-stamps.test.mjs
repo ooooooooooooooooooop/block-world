@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
 import {PHOTO_LOOKOUTS,completedLookout} from '../src/city-experience.mjs';
 import {createJourney,guideSubjects} from '../src/journey.mjs';
@@ -174,4 +175,43 @@ test('only opaque first hits count and the two towers must appear in a single sh
   wall.material.transparent=true;
   wall.material.opacity=.5;
   assert.deepEqual((await save('pair')).stamps,[{id:pair.id,photoId:'pair'}]);
+});
+
+test('photo previewMeta.place prefers visibleSubjects[0].name over nearestPoi when placeBinding is absent',()=>{
+  const appSource=readFileSync(new URL('../src/app.mjs',import.meta.url),'utf8');
+  const placeExprMatch=appSource.match(/previewMeta=\{id:photoId\(\),place:([^,]+),poiId:/);
+  assert.ok(placeExprMatch,'previewMeta.place expression should exist in src/app.mjs');
+  const resolvePlace=new Function('captured','visibleSubjects','s',`return (${placeExprMatch[1]});`);
+  assert.equal(
+    resolvePlace(
+      {placeBinding:null},
+      [{objectId:'site:wuyi-steel-canopy',name:'五一广场钢廊架'}],
+      {nearestPoi:{id:'osm-relation-13580383',name:'长沙府城',distance:120}},
+    ),
+    '五一广场钢廊架',
+  );
+  assert.equal(
+    resolvePlace(
+      {placeBinding:{name:'五一广场下沉商业',level:'G2'}},
+      [{objectId:'site:wuyi-steel-canopy',name:'五一广场钢廊架'}],
+      {nearestPoi:{id:'osm-relation-13580383',name:'长沙府城',distance:120}},
+    ),
+    '五一广场下沉商业 G2',
+  );
+  assert.equal(
+    resolvePlace(
+      {placeBinding:null},
+      [],
+      {nearestPoi:{id:'osm-relation-13580383',name:'长沙府城',distance:120}},
+    ),
+    '长沙府城',
+  );
+  assert.equal(
+    resolvePlace(
+      {placeBinding:null},
+      [],
+      {nearestPoi:{id:'far',name:'远郊',distance:800}},
+    ),
+    '长沙漫游',
+  );
 });

@@ -454,10 +454,10 @@ body.photo-mode #guide-player{display:none}
 .map-legend summary { display:none; }
 .map-legend-content { display:flex; flex-wrap:wrap; align-items:center; gap:7px; }
 body[data-panel="map-panel"] #guide-player {
-  right:calc(5vw + 14px); bottom:calc(8vh + 42px);
-  max-height:120px; overflow:auto;
+  left:calc(5vw + 14px); right:auto; bottom:calc(8vh + 82px);
+  width:min(320px, calc(90vw - 356px)); max-width:min(360px, 44vw);
+  max-height:120px; overflow:auto; transform:none;
 }
-body[data-panel="map-panel"]:has(#guide-player:not([hidden])) .map-sidebar-scroll { padding-bottom:140px; }
 #poi-detail :is(.detail-actions,.detail-action-group,.poi-actions) { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0; }
 #poi-detail .detail-action { flex:1 1 120px; width:auto; min-width:0; min-height:40px; padding:8px 10px; white-space:nowrap; }
 #poi-detail > .detail-action + .detail-action { margin-top:8px; }
@@ -517,9 +517,11 @@ body.photo-mode :is(#objectives,#route-card,#target-bearing,#arrival-banner,#gui
   #map-scale { right:8px; bottom:8px; }
   #map-panel .panel-footer { min-height:28px; padding:4px 8px; }
   body[data-panel="map-panel"] #guide-player {
-    right:22px; bottom:calc(118px + env(safe-area-inset-bottom));
-    width:min(320px,calc(100vw - 44px));
+    left:22px; right:22px; bottom:calc(118px + env(safe-area-inset-bottom));
+    width:auto; max-width:min(320px,calc(100vw - 44px));
+    transform:none;
   }
+  body[data-panel="map-panel"]:has(#guide-player:not([hidden])) .map-sidebar-scroll { padding-bottom:140px; }
   #travel-stamps.stamp-wall { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .photo-stamp-wall { grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); }
   .stamp-wall-entry strong { font-size:11px; }

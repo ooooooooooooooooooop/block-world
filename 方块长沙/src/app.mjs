@@ -45,6 +45,7 @@ let routePlanRequest=0,planningPoi=null,lastRender=0,quickTravelRequest=null;
 let trail,passportLedger,lastWalkPosition,passportSignature='',panelReturnFocus=null;
 let parentModal=null;
 let mapFrame=0,tickFrame=0,mapObserver,appSuspended=false;
+let pendingStart=null;
 let restingBenchId=null,panelRevision=0,districtBoundaries=[],announcedDiscoveries=new Set();
 const arrivalBanner=createArrivalBannerTracker();
 let currentCompletion=null;
@@ -181,8 +182,40 @@ function syncFirstPhotoHint(){
   }
   hint.textContent=Object.keys(journey.snapshot().photos).length?'':' · '+t('按 C 拍下并保存第一张照片，开启留影集章。');
 }
-function start(){syncFirstPhotoHint();trail?.reset();lastWalkPosition=null;arrivalBanner.reset();announcedDiscoveries=new Set(Object.keys(journey.snapshot().discoveries));session.start();syncAudioActivity();$('welcome').hidden=true;for(const id of hudIds)$(id).hidden=false;$('walk-hint').hidden=false;setTimeout(()=>$('walk-hint').hidden=true,6500);hud.update(world.getState());}
+function setWelcomeBootStatus(messageText){
+  const welcome=$('welcome');
+  if(!welcome)return;
+  let status=$('welcome-boot-status');
+  if(!messageText){
+    if(status)status.hidden=true;
+    return;
+  }
+  if(!status&&typeof welcome.append==='function'){
+    status=document.createElement('p');
+    status.id='welcome-boot-status';
+    status.className='quiet';
+    status.setAttribute?.('role','status');
+    status.setAttribute?.('aria-live','polite');
+    welcome.append(status);
+  }
+  if(status){status.textContent=messageText;status.hidden=false;}
+}
+function start(){
+  if(!world||!hud||!journey){
+    pendingStart='start';
+    setWelcomeBootStatus(t('铺好脚下的道路，准备附近的风景…'));
+    return;
+  }
+  pendingStart=null;
+  syncFirstPhotoHint();trail?.reset();lastWalkPosition=null;arrivalBanner.reset();announcedDiscoveries=new Set(Object.keys(journey.snapshot().discoveries));session.start();syncAudioActivity();$('welcome').hidden=true;for(const id of hudIds)$(id).hidden=false;$('walk-hint').hidden=false;setTimeout(()=>$('walk-hint').hidden=true,6500);hud.update(world.getState());
+}
 async function continueJourney(){
+  if(!world||!hud||!journey){
+    pendingStart='continue';
+    setWelcomeBootStatus(t('铺好脚下的道路，准备附近的风景…'));
+    return;
+  }
+  pendingStart=null;
   const state=readProgress();
   if(!state)return start();
   if($('continue-button').disabled)return;
@@ -234,7 +267,7 @@ async function takePhoto(event){
     const existingPhotos=Object.values(journey?.snapshot()?.photos??{});
     const firstVisit=Boolean(primaryPoiId)&&!existingPhotos.some(item=>item.poiId===primaryPoiId||item.chroniclePoiId===primaryPoiId||item.placeBinding?.poiIds?.includes(primaryPoiId));
     const albumCaption=primaryPoiId?pickAlbumCaption(poiChronicles,primaryPoiId,{timeMode:captured.time,firstVisit}):null;
-    previewMeta={id:photoId(),place:captured.placeBinding?`${captured.placeBinding.name}${captured.placeBinding.level?' '+captured.placeBinding.level:''}`:s.nearestPoi?.distance<500?s.nearestPoi.name:'长沙漫游',poiId:captured.placeBinding?.poiIds?.[0]??null,chroniclePoiId:primaryPoiId,albumCaption,placeBinding:captured.placeBinding,associationMethod:'owned-space caption; visible source objects ray-tested separately',visibleSubjects,createdAt:captured.capturedAt,visiblePeople:captured.visiblePeople,companionId:captured.companionId,photoView:captured.photoView,camera:{yaw:captured.yaw,pitch:captured.pitch,fov:captured.fov},world:{x:s.x,y:s.y,z:s.z},time:captured.time,weather:captured.weather,...(captured.timeOfDay?{timeOfDay:captured.timeOfDay}:{}),filter:captured.filter,ratio,width,height};
+    previewMeta={id:photoId(),place:captured.placeBinding?`${captured.placeBinding.name}${captured.placeBinding.level?' '+captured.placeBinding.level:''}`:visibleSubjects[0]?.name||(s.nearestPoi?.distance<500?s.nearestPoi.name:'长沙漫游'),poiId:captured.placeBinding?.poiIds?.[0]??null,chroniclePoiId:primaryPoiId,albumCaption,placeBinding:captured.placeBinding,associationMethod:'owned-space caption; visible source objects ray-tested separately',visibleSubjects,createdAt:captured.capturedAt,visiblePeople:captured.visiblePeople,companionId:captured.companionId,photoView:captured.photoView,camera:{yaw:captured.yaw,pitch:captured.pitch,fov:captured.fov},world:{x:s.x,y:s.y,z:s.z},time:captured.time,weather:captured.weather,...(captured.timeOfDay?{timeOfDay:captured.timeOfDay}:{}),filter:captured.filter,ratio,width,height};
     previewBlob=capturedBlob;showPreviewImage();
     const timeLabel = captured.timeOfDay
       ? formatClockHour(captured.timeOfDay.hour) + ' · ' + t(captured.timeOfDay.phase)
@@ -611,6 +644,7 @@ async function openMap(district=null,trigger){
    selectedPoi=null;selectedMetro=null;$('poi-detail').hidden=true;
  }
  showPanel('map-panel',trigger);
+ void ensureGraph().catch(()=>{});
  const openRevision=panelRevision;
  if(selectedMetro)selectMetroExit(selectedMetro);else if(selectedPoi)selectPoi(selectedPoi);else renderPoiList();
  const undergroundNow=typeof world?.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
@@ -1815,34 +1849,59 @@ async function boot(){try{
  try { setLocale(readLocale(window.localStorage)); } catch { setLocale(); }
  syncStaticLocale=bindStaticLocale(document);
  syncLocale();
+ $('welcome-language').onchange=()=>chooseLocale($('welcome-language').value);
+ $('welcome-language').onkeydown=$('welcome-language').onkeyup=event=>{
+  if(event.code!=='Escape'&&event.code!=='Tab')event.stopPropagation();
+ };
+ $('start-button').onclick=start;
+ $('continue-button').onclick=continueJourney;
+ $('start-button').setAttribute('aria-busy','true');
+ $('continue-button').hidden=!readProgress();
+ $('welcome').dataset.bootState='loading';
+ setWelcomeBootStatus(t('读取城市与景点资料…'));
+ $('loading').hidden=true;$('welcome').hidden=false;
  // The first visit can exceed the browser's default 250 timing entries
  // before the worker takes control, including the spawn chunk and textures.
  if(isSecureContext&&'serviceWorker' in navigator)performance.setResourceTimingBufferSize?.(1024);
+ const manifestPromise=loadJson('/data/world-manifest.json');
+ const environmentObjectsPromise=manifestPromise.then(loadEnvironmentObjects);
+ const fontsPromise=loadCityFonts();
+ const dbPromise=initDb().then(opened=>{db=opened;return opened;}).catch(()=>null);
+ const pack6ArtPromise=loadOptionalJson('./data/pack6-art.json',validPack6Art).then(data=>{
+  if(data){pack6Art=data;renderWelcomeCover();}
+  return data;
+ });
  const facadeData=Promise.all([
   loadOptionalJson('/data/district-boundaries.geojson',data=>Array.isArray(data?.features)),
   loadOptionalJson('/data/water-bodies.json',data=>Array.isArray(data?.bodies)),
  ]);
- const results=await Promise.all([
-  loadJson('/data/world-manifest.json'),loadJson('/data/pois.json'),loadJson('/data/sources.json'),loadJson('/data/data-report.json'),loadJson('/data/building-height-evidence.json'),loadJson('/data/building-assets.json'),loadJson('/data/building-exteriors.json'),loadJson('/data/public-areas.json'),
-  loadOptionalJson('/data/poi-narratives.json',validNarratives),loadOptionalJson('/data/npc-dialogues.json',validNpcDialogues),Promise.resolve(null),loadOptionalJson('./data/audio-guides-v2.json',validAudioGuidesV2),loadPoiVisuals(),
-  loadOptionalJson('./data/pack6-art.json',validPack6Art),loadOptionalJson('./data/npc-dialogues-v2.json',validNpcDialoguesV2),loadOptionalJson('./data/walk-stories.json',validWalkStories),loadOptionalJson('./data/poi-chronicles.json',validPoiChronicles),loadOptionalJson('./data/audio-guides-en.json',validAudioGuidesEn),loadOptionalJson('./data/walk-stories-en.json',validWalkStoriesEn),loadOptionalJson('./data/poi-narratives-en.json',validPoiNarrativesEn),
+ const [results,environmentObjects,[districtData,waterBodies]]=await Promise.all([
+  Promise.all([
+   manifestPromise,loadJson('/data/pois.json'),loadJson('/data/sources.json'),loadJson('/data/data-report.json'),loadJson('/data/building-height-evidence.json'),loadJson('/data/building-assets.json'),loadJson('/data/building-exteriors.json'),loadJson('/data/public-areas.json'),
+   loadOptionalJson('/data/poi-narratives.json',validNarratives),loadOptionalJson('/data/npc-dialogues.json',validNpcDialogues),Promise.resolve(null),loadOptionalJson('./data/audio-guides-v2.json',validAudioGuidesV2),loadPoiVisuals(),
+   pack6ArtPromise,loadOptionalJson('./data/npc-dialogues-v2.json',validNpcDialoguesV2),loadOptionalJson('./data/walk-stories.json',validWalkStories),loadOptionalJson('./data/poi-chronicles.json',validPoiChronicles),loadOptionalJson('./data/audio-guides-en.json',validAudioGuidesEn),loadOptionalJson('./data/walk-stories-en.json',validWalkStoriesEn),loadOptionalJson('./data/poi-narratives-en.json',validPoiNarrativesEn),
+  ]),
+  environmentObjectsPromise,
+  facadeData,
+  fontsPromise,
  ]);
  [manifest]=results;poiNarratives=results[8];npcDialogues=results[9];audioGuides=results[10];audioGuidesV2=results[11];poiVisuals=results[12];pack6Art=results[13];npcDialoguesV2=results[14];walkStories=results[15];poiChronicles=results[16];audioGuidesEn=results[17];walkStoriesEn=results[18];poiNarrativesEn=results[19];dialoguePicker=createDialoguePicker(npcDialoguesV2,npcDialogues);publicAreaCatalog=results[7];pois=productionPlaces(withCompoundPlaces(Array.isArray(results[1])?results[1]:results[1].records));sources=results[2].sources||results[2];report=results[3];
  registerPlaceNames(pois,poiNarrativesEn);
  passportLedger=createPassportLedger(Array.isArray(results[1])?results[1]:results[1].records);trail=createBreadcrumbTrail();
- const [districtData,waterBodies]=await facadeData;
  districtBoundaries=compileDistrictBoundaries(districtData,manifest.origin);
  const districtContext=createDistrictFacadeContext({districts:districtBoundaries,waterBodies});
- $('loading-text').textContent=t('铺好脚下的道路，准备附近的风景…');await loadCityFonts();const environmentObjects=await loadEnvironmentObjects(manifest);
+ setWelcomeBootStatus(t('铺好脚下的道路，准备附近的风景…'));
  world=await createWorld({canvas:$('world'),manifest,pois,environmentObjects,waterBodies,publicAreas:publicAreaCatalog,buildingHeightEvidence:results[4],buildingSourceSha256:results[5].sourceSha256,buildingExteriorCatalog:results[6],facadeLookOptions:{districtContext},budgetNpcCorridorWidths:new URLSearchParams(location.search).get('npcCorridorBudget')!=='0',onFootstep:step=>audio?.footstep(step),onWalkStep:(from,to)=>{
     if(!session.snapshot().movement||appSuspended||document.hidden||!document.hasFocus())return;
     trail.walk(from,to,performance.now());lastWalkPosition=to;
   },onPositionReset:()=>{trail.breakSegment();lastWalkPosition=null;},onNotice:message=>toast(typeof message==='string'?message:message.message)});if(world.getState().blocked)throw new Error(world.getState().blocked.message);
  audio=createCityAudio({foreground:false,preferences:readAudioPreferences(),guidePreferences:readGuideAudioPreferences(),onGuideUnsupported:message=>toast(message)});audio.update(world.getAmbience());const stored=readProgress();journey=createJourney({pois,saved:stored?.journey,legacyVisited:stored?.visited||[],distance:stored?.distanceWalked,distanceRidden:stored?.mobility?.distanceRidden,onComplete:showCompletion});visited=new Set(stored?.visited||[]);experience=createCityExperience(pois,poiNarratives);
+ await dbPromise;
  await restoreAlbumProgress();
- hud=createGameHud({world,pois,getRoute:()=>route,getTrail:()=>trail,getJourney:()=>journey,experience,onTrack:trackLookout,onPhoto:openPhotoById,narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuides,audioGuidesV2,audioGuidesEn,pack6Art,onGuide:toggleAudioGuide,onVoiceClip:playNpcVoice,getGuideState:()=>audio.guideState()});hud.setPoiVisuals(poiVisuals);hud.setPack6Art(pack6Art);bind();syncLocale();$('continue-button').hidden=!readProgress();$('loading').hidden=true;$('welcome').hidden=false;tickFrame=requestAnimationFrame(tick);
+ hud=createGameHud({world,pois,getRoute:()=>route,getTrail:()=>trail,getJourney:()=>journey,experience,onTrack:trackLookout,onPhoto:openPhotoById,narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuides,audioGuidesV2,audioGuidesEn,pack6Art,onGuide:toggleAudioGuide,onVoiceClip:playNpcVoice,getGuideState:()=>audio.guideState()});hud.setPoiVisuals(poiVisuals);hud.setPack6Art(pack6Art);bind();syncLocale();$('continue-button').hidden=!readProgress();$('start-button').removeAttribute('aria-busy');$('welcome').dataset.bootState='ready';setWelcomeBootStatus('');$('loading').hidden=true;$('welcome').hidden=false;tickFrame=requestAnimationFrame(tick);
  window.__game={world,audio,manifest,pois,narratives:poiNarratives,narrativesEn:poiNarrativesEn,dialogues:npcDialogues,dialoguesV2:npcDialoguesV2,audioGuides,audioGuidesV2,audioGuidesEn,poiVisuals,pack6Art,walkStories,walkStoriesEn,poiChronicles,setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};
- console.info('方块长沙 ready',{pois:pois.length,chunks:Object.keys(manifest.chunks).length});if(typeof requestIdleCallback==='function'){requestIdleCallback(()=>ensureGraph().catch(()=>{}),{timeout:4000});}else{setTimeout(()=>ensureGraph().catch(()=>{}),1500);}
+ if(pendingStart==='continue')void continueJourney();else if(pendingStart==='start')start();
+ console.info('方块长沙 ready',{pois:pois.length,chunks:Object.keys(manifest.chunks).length});
  if(isSecureContext&&'serviceWorker' in navigator){
   const prepareOffline=()=>void import('./pwa.mjs').then(({registerOffline})=>registerOffline()).catch(()=>{});
   requestAnimationFrame(()=>{
@@ -1850,5 +1909,5 @@ async function boot(){try{
    else setTimeout(prepareOffline,1500);
   });
  }
-}catch(e){console.error(e);$('loading').innerHTML=html`<strong>城市暂未准备好</strong><p>${escapeHtml(e.message)}</p><p>请确认游戏文件完整、本地服务正在运行，然后刷新重试。</p>`;}}
+}catch(e){console.error(e);$('welcome').hidden=true;$('loading').hidden=false;$('loading').innerHTML=html`<strong>城市暂未准备好</strong><p>${escapeHtml(e.message)}</p><p>请确认游戏文件完整、本地服务正在运行，然后刷新重试。</p>`;}}
 boot();
