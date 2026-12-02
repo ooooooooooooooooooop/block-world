@@ -764,6 +764,7 @@ export const EN = Object.freeze({
   "路线暂时受阻。": "The route is temporarily blocked.",
   "等前方地图加载后继续。": "Continue when the map ahead has loaded.",
   "等地图恢复后再试。": "Try again when the map is available.",
+  "等车辆通过后继续。": "Continue after the vehicle passes.",
   "沿楼梯或通道到达对应楼层，再重新规划。": "Use the stairs or passage to reach the correct floor, then plan again.",
   "走到附近道路后，取消当前路线并重新规划。": "Reach a nearby road, cancel this route, then plan again.",
   "可手动绕行，再继续前行。": "Walk around the obstruction manually, then resume.",

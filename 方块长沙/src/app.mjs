@@ -1792,7 +1792,7 @@ function tick(){
     }
     for(const id of visitSince.keys())if(!eligibleIds.has(id))visitSince.delete(id);
     if(auto&&!state.autoWalk){auto=false;$('auto-walk').textContent=t('沿路线前行');}
-    if(state.blocked&&auto&&!['chunk-loading','chunk-unavailable','actor-collision'].includes(state.blocked.code)){auto=false;world.setAutoWalk(false);$('auto-walk').textContent=t('继续前行');toast(state.blocked.message);}
+    if(state.blocked&&auto&&!['chunk-loading','chunk-unavailable','actor-collision','vehicle-collision'].includes(state.blocked.code)){auto=false;world.setAutoWalk(false);$('auto-walk').textContent=t('继续前行');toast(state.blocked.message);}
     hud.setArrivalBanner(arrivalBanner.update({now,district:foreground?districtAt(state,districtBoundaries):null,newDiscoveries,visible:foreground}));
     updateInteractionHint();hud.update(state);syncRouteLocale();updatePassport();
     if(visible('map-panel'))drawMap();

@@ -28,6 +28,7 @@ export function routeProgressText({remainingMeters,estimatedSeconds,phase,stopRe
   const next={
     'chunk-loading':'等前方地图加载后继续。',
     'chunk-unavailable':'等地图恢复后再试。',
+    'vehicle-collision':'等车辆通过后继续。',
     'route-level-mismatch':'沿楼梯或通道到达对应楼层，再重新规划。',
     'route-start-off-road':'走到附近道路后，取消当前路线并重新规划。',
   }[stopReason.code]??'可手动绕行，再继续前行。';

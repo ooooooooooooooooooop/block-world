@@ -9,6 +9,8 @@ test('live route text follows the remaining distance, ETA and obstruction',()=>{
   assert.match(routeProgressText({remainingMeters:0,estimatedSeconds:0,phase:'arrived'}),/已走完路线/);
   assert.match(routeProgressText({remainingMeters:120,estimatedSeconds:75,phase:'blocked',
     stopReason:{code:'route-level-mismatch',message:'楼层未接通。'}}),/楼层未接通。.*重新规划/);
+  assert.match(routeProgressText({remainingMeters:120,estimatedSeconds:75,phase:'blocked',
+    stopReason:{code:'vehicle-collision',message:'前方有车辆。'}}),/等车辆通过后继续/);
 });
 
 test('low-zoom places aggregate without swallowing selected or overlapping special markers',()=>{
