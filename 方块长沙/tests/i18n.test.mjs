@@ -58,6 +58,10 @@ test('locale selects real content packs and round trips without changing data', 
     const original = render();
     assert.equal(localizedPack(radio, radioEn), radio);
     setLocale('en');
+    assert.equal(t('· 仅资料'), '· Guide only');
+    assert.equal(t('前方有车辆，请稍候。'), 'Vehicle ahead. Please wait.');
+    const children = message` · ${2} 个子地点`;
+    assert.equal(message`到访 ${1}/${3}${children}${t(' · 已留足迹')}`, 'Visited 1/3 · 2 sublocations · Trail recorded');
     assert.equal(localizedPack(radio, radioEn), radioEn);
     assert.equal(localizedPack(narratives, narrativesEn), narrativesEn);
     assert.equal(localizedPack(radio, null), radio);

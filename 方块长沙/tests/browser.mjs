@@ -151,9 +151,9 @@ async function checkMobile(browser,baseUrl,boot,viewport){
   assert.equal(mapLayout.detailOverflow,'visible');
   assert.equal(mapLayout.sidebarOverflow,'auto');
   assert.equal(mapLayout.resetWhiteSpace,'nowrap');
-  assert.equal(mapLayout.legendOpen,false);
+  assert.equal(mapLayout.legendOpen,viewport.width>700);
+  assert.equal(mapLayout.legendContent,viewport.width<=700?'none':'flex');
   if(viewport.width<=700){
-   assert.equal(mapLayout.legendContent,'none');
    await checkSeparate('#map-panel .panel-footer','#toolbar');
   }
   await page.locator('#poi-search').fill('橘子洲');

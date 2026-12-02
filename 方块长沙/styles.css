@@ -458,7 +458,7 @@ body[data-panel="map-panel"] #guide-player {
   max-height:120px; overflow:auto;
 }
 body[data-panel="map-panel"]:has(#guide-player:not([hidden])) .map-sidebar-scroll { padding-bottom:140px; }
-#poi-detail :is(.detail-actions,.detail-action-group) { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0; }
+#poi-detail :is(.detail-actions,.detail-action-group,.poi-actions) { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0; }
 #poi-detail .detail-action { flex:1 1 120px; width:auto; min-width:0; min-height:40px; padding:8px 10px; white-space:nowrap; }
 #poi-detail > .detail-action + .detail-action { margin-top:8px; }
 #poi-detail .quick-travel-btn { background:#dbb35f; color:#202630; border-color:#f2d58e; font-weight:600; }

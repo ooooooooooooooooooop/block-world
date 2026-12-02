@@ -1019,7 +1019,7 @@ function selectPoi(p){
   }
   if(changed){const points=tour.legs.flatMap(l=>l.points),xs=points.map(p=>p[0]),zs=points.map(p=>p[2]),r=$('city-map').getBoundingClientRect();mapView.cx=(Math.min(...xs)+Math.max(...xs))/2;mapView.cz=(Math.min(...zs)+Math.max(...zs))/2;mapView.scale=Math.min(r.width/(Math.max(...xs)-Math.min(...xs)+180),r.height/(Math.max(...zs)-Math.min(...zs)+180))*.85;}
  }
- for(const child of components){const button=document.createElement('button');button.className='poi-row';button.textContent=`${t(child.name)} · ${districtLabel(child)}${hasMapPosition(child)?' ↗':t(' · 仅资料')}`;button.onclick=()=>selectPoi(child);d.querySelector('.poi-components').append(button);}
+ for(const child of components){const button=document.createElement('button');button.className='poi-row';button.textContent=`${t(child.name)} · ${districtLabel(child)} ${hasMapPosition(child)?'↗':t('· 仅资料')}`;button.onclick=()=>selectPoi(child);d.querySelector('.poi-components').append(button);}
  drawMap();
 }
 function selectMetroExit(marker){
@@ -1388,6 +1388,8 @@ function paintMap(){
   const hit={...marker,...item};
   mapMarkers.push(hit);protectedRects.push(hit.rect);
  }
+ const surface=mapMarkers.filter(marker=>marker.exit&&!marker.underground);
+ drawMetroMarkers(c,surface,{width:w,height:h,font:canvasFont(10,700)});
  c.beginPath();c.arc(px,py,7,0,Math.PI*2);c.fillStyle='#375d3e';c.fill();c.strokeStyle='#fff';c.lineWidth=2;c.stroke();
  c.save();c.translate(px,py);c.rotate(state.yaw);c.beginPath();c.moveTo(0,-5);c.lineTo(3,3);c.lineTo(0,1);c.lineTo(-3,3);c.closePath();c.fillStyle='#fff';c.fill();c.restore();
  c.font=canvasFont(10);c.fillStyle='#45653d';c.fillText(t('我在这里'),px+11,py+4);
@@ -1411,8 +1413,6 @@ function paintMap(){
   }
   mapMarkers.push(marker);
  }
- const surface=mapMarkers.filter(marker=>marker.exit&&!marker.underground);
- drawMetroMarkers(c,surface,{width:w,height:h,font:canvasFont(10,700)});
  for(const {anchor,rect,label,place,stop} of mapMarkers){
   if(!place&&!stop)continue;
   const x=rect.x+rect.width/2,y=rect.y+rect.height/2;
@@ -1808,6 +1808,10 @@ async function loadEnvironmentObjects(manifest){
  if(hash!==binding.catalogSha256)throw new Error(t('环境资料与当前地图版本不一致'));return JSON.parse(new TextDecoder().decode(bytes));
 }
 async function boot(){try{
+ const narrowMap=window.matchMedia('(max-width: 700px)');
+ const syncMapLegend=()=>{$('map-metro-legend').open=!narrowMap.matches;};
+ syncMapLegend();
+ narrowMap.addEventListener('change',syncMapLegend);
  try { setLocale(readLocale(window.localStorage)); } catch { setLocale(); }
  syncStaticLocale=bindStaticLocale(document);
  syncLocale();
