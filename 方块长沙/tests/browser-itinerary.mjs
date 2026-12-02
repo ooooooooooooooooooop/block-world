@@ -54,6 +54,7 @@ async function checkCrossDistrictTrip(baseUrl){
  const started=performance.now();
  const profile=await mkdtemp(join(tmpdir(),'block-changsha-trip-'));
  const photoProfile=await mkdtemp(join(tmpdir(),'block-changsha-stamps-'));
+ const fastTravelProfile=await mkdtemp(join(tmpdir(),'block-changsha-fast-travel-'));
  const id='xiangjiang-night',goal=PHOTO_LOOKOUTS.find(photo=>photo.id==='photo:taiping-north-gate');
  let page,result;
  const open=async (button,dir=profile,beforeStart)=>{
@@ -211,7 +212,7 @@ async function checkCrossDistrictTrip(baseUrl){
   return {photo,stamps,png,sha256:createHash('sha256').update(png).digest('hex')};
  };
  try{
-  await open('#start-button');
+  await open('#start-button',fastTravelProfile);
   assert.match(await page.locator('#walk-hint').textContent(),/第一张照片/);
   await page.locator('#map-button').click();
   await page.locator('#poi-search').fill('杜甫江阁');
@@ -238,6 +239,9 @@ async function checkCrossDistrictTrip(baseUrl){
   assert.equal(afterFast.mobility.distanceRidden,beforeFast.mobility.distanceRidden);
   assert.deepEqual((await save()).journey.discoveries,discoveries);
   evidence.checks.push({name:'fast-travel-atomic-and-distance-neutral',passed:true});
+  await tripContext.close();
+  tripContext=null;
+  await open('#start-button');
 
   const trip=await page.evaluate(async id=>{
    const {CITY_ITINERARIES}=await import('/src/itineraries.mjs');
@@ -455,8 +459,10 @@ async function checkCrossDistrictTrip(baseUrl){
    tripContext=null;
    await rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
    await rm(photoProfile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+   await rm(fastTravelProfile,{recursive:true,force:true,maxRetries:5,retryDelay:200});
    await assert.rejects(access(profile),{code:'ENOENT'});
    await assert.rejects(access(photoProfile),{code:'ENOENT'});
+   await assert.rejects(access(fastTravelProfile),{code:'ENOENT'});
   }
  }
  evidence.checks.push({name:'persistent-cross-district-trip',passed:true,...result,seconds:(performance.now()-started)/1000});
