@@ -4,7 +4,7 @@ import {ITINERARIES} from './itineraries.mjs';
 import {canvasFont} from './typography.mjs';
 import {COMPOUND_DRY_GROUND} from './scenic-compounds.mjs';
 import {bearingTo,PHOTO_LOOKOUTS,playerDistrict} from './city-experience.mjs';
-import {buildStampWallEntries,resolvePoiPostcard,resolvePoiStamp,stampDisplayName} from './poi-visuals.mjs';
+import {buildStampWallEntries,resolvePoiPostcard,resolvePoiSilhouette,resolvePoiStamp,stampDisplayName} from './poi-visuals.mjs';
 import {guideSubjects} from './journey.mjs';
 import {guideDurationSeconds,pickDefaultGuideChapter,resolvePoiGuideChapters} from './audio-guide-v2.mjs';
 import {resolveNpcPortrait} from './city-stories.mjs';
@@ -609,16 +609,34 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
       const stampWall=buildStampWallEntries(poiVisuals,Object.keys(data.discoveries)).filter(stamp=>!PHOTO_LOOKOUTS.some(goal=>goal.id===stamp.id));
       if(stampWall.length){
         $('travel-stamps').className='stamp-wall';
-        $('travel-stamps').innerHTML=html`<p class="stamp-wall-heading">星城集章陈列墙 · 走近地标，点亮朱印</p>`+stampWall.map((stamp,index)=>html`<article class="stamp-wall-entry ${stamp.visited?'visited':'unvisited'} tilt-${index%3}"><span class="stamp-paper"><img src="/${escape(stamp.path)}" alt="${escape(t(stamp.name))}朱印" loading="lazy" decoding="async" width="128" height="128"></span><strong>${stampNameMarkup(stamp.name)}</strong><small>${stamp.visited?t('已盖章'):t('待盖章')}</small></article>`).join('');
+        $('travel-stamps').innerHTML=html`<p class="stamp-wall-heading">星城集章陈列墙 · 走近地标，点亮朱印</p>`+stampWall.map((stamp,index)=>{
+          const silhouette=!stamp.visited?resolvePoiSilhouette(poiVisuals,stamp.id):null;
+          const imgSrc=silhouette?silhouette.path:stamp.path;
+          const imgAttrs=silhouette?` class="is-silhouette" data-fallback-src="/${escape(stamp.path)}"`:'';
+          return html`<article class="stamp-wall-entry ${stamp.visited?'visited':'unvisited'} tilt-${index%3}"><span class="stamp-paper"><img${imgAttrs} src="/${escape(imgSrc)}" alt="${escape(t(stamp.name))}朱印" loading="lazy" decoding="async" width="128" height="128"></span><strong>${stampNameMarkup(stamp.name)}</strong><small>${stamp.visited?t('已盖章'):t('待盖章')}</small></article>`;
+        }).join('');
       }else{
         $('travel-stamps').className='';
         $('travel-stamps').innerHTML=achieved.map(g=>`<span class="travel-stamp"${g.stampNote?` title="${escape(g.stampNote)}"`:''}>${escape(g.stamp)}${g.stampNote?`<small class="stamp-note">${escape(g.stampNote)}</small>`:''}</span>`).join('')||html`<p class="empty-note">喜欢的地方与照片，会成为这趟旅程的记录。</p>`;
       }
       $('travel-stamps').innerHTML+=html`<section class="photo-stamp-wall" aria-label="留影朱印"><h4 class="stamp-wall-heading">留影朱印</h4>${PHOTO_LOOKOUTS.map(goal=>{
         const stamped=data.photoStamps?.includes(goal.id),visual=resolvePoiStamp(poiVisuals,goal.id);
-        return `<article class="stamp-wall-entry ${stamped?'visited':'unvisited'}" data-photo-stamp-id="${escape(goal.id)}"><span class="stamp-paper">${visual?`<img src="/${escape(visual.path)}" alt="" loading="lazy" decoding="async" width="128" height="128">`:`<span class="photo-stamp-seal">${escape(t(goal.stamp))}</span>`}</span><strong>${stampNameMarkup(goal.short)}</strong><small title="${escape(t(goal.detail))}">${stamped?t('已盖章'):t('待盖章')}</small></article>`;
+        const silhouette=!stamped&&visual?resolvePoiSilhouette(poiVisuals,goal.id):null;
+        const imgSrc=silhouette?silhouette.path:visual?.path;
+        const imgAttrs=silhouette?` class="is-silhouette" data-fallback-src="/${escape(visual.path)}"`:'';
+        return `<article class="stamp-wall-entry ${stamped?'visited':'unvisited'}" data-photo-stamp-id="${escape(goal.id)}"><span class="stamp-paper">${visual?`<img${imgAttrs} src="/${escape(imgSrc)}" alt="" loading="lazy" decoding="async" width="128" height="128">`:`<span class="photo-stamp-seal">${escape(t(goal.stamp))}</span>`}</span><strong>${stampNameMarkup(goal.short)}</strong><small title="${escape(t(goal.detail))}">${stamped?t('已盖章'):t('待盖章')}</small></article>`;
       }).join('')}</section>`;
       if(PHOTO_LOOKOUTS.some(goal=>!data.photoStamps?.includes(goal.id)))$('travel-stamps').innerHTML+=html`<p class="empty-note">把朱印对应的地标清晰拍入画面，再保存到相册。</p>`;
+      if(typeof $('travel-stamps').querySelectorAll==='function'){
+        for(const img of $('travel-stamps').querySelectorAll('img.is-silhouette[data-fallback-src]')){
+          img.addEventListener('error',()=>{
+            const fallback=img.dataset.fallbackSrc;
+            img.classList.remove('is-silhouette');
+            delete img.dataset.fallbackSrc;
+            if(fallback)img.src=fallback;
+          },{once:true});
+        }
+      }
       $('encounter-list').innerHTML=Object.values(data.encounters).map(e=>{
         const portrait=e.portraitPath?{path:e.portraitPath,name:e.name}:resolveNpcPortrait(pack6Art,e.roleKey||e.role||e.name,e.npcSeed??e.id);
         return `<article class="field-card encounter-card">${portrait?html`<div class="npc-portrait-frame"><img src="/${escape(portrait.path)}" alt="${escape(portrait.name||e.name)}立绘" width="58" height="58" loading="lazy" decoding="async"></div>`:''}<div class="encounter-body"><small>${escape(t(e.place))}</small><h3>${escape(t(e.name))}</h3><p>${escape(e.message)}</p>${e.greetingAudioPath?html`<button type="button" class="secondary encounter-voice-button" data-voice-path="${escape(e.greetingAudioPath)}">重听市民语音</button>`:''}</div></article>`;

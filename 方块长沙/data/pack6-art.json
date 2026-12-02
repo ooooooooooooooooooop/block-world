@@ -8,8 +8,8 @@
     "path": "assets/ui/welcome-cover.webp",
     "width": 960,
     "height": 540,
-    "bytes": 160078,
-    "sha256": "10df9dc1f5e04230e52f90e1eadcdf4adfb7742bb314eefb5580e3aebc40b2db"
+    "bytes": 183504,
+    "sha256": "585c98d404d0b5625caf74a56df7d5fd729751716038e12d594b2ca2aaf223c8"
   },
   "banners": [
     {
@@ -18,8 +18,8 @@
       "path": "assets/ui/banners/orange-isle.webp",
       "width": 768,
       "height": 512,
-      "bytes": 133410,
-      "sha256": "21c75b52b98d401007c4449386da15548f655e541e2d6279c0241071d99cfb91",
+      "bytes": 132670,
+      "sha256": "8f1d73ddd079d418f78317ddc56627335634493536a6ef8462bf2576f2de668d",
       "routeId": "orange-isle",
       "poiId": "cs-prd-04272c9c79"
     },
@@ -29,8 +29,8 @@
       "path": "assets/ui/banners/yuelu-mountain.webp",
       "width": 768,
       "height": 512,
-      "bytes": 141520,
-      "sha256": "939ce631a648f55833d67ff1bc0649f650a8533c1b035084f5f44dc9265afaea",
+      "bytes": 143244,
+      "sha256": "3e7a978d0afd94646fa06d454d7f4e79e8ef719ce6ec5810c5b4b779fd1c78dc",
       "routeId": "yuelu-mountain",
       "poiId": "cs-prd-7e7dbeef49"
     },
@@ -40,8 +40,8 @@
       "path": "assets/ui/banners/yanghu-wetland.webp",
       "width": 768,
       "height": 512,
-      "bytes": 129940,
-      "sha256": "55817b02e8ceff6cda05a7d7a691563f75976b9cc5afd06a50c01a417c68c09c",
+      "bytes": 143228,
+      "sha256": "a0fa7f47676b8066f4e1279e8489605ee402e6b4333e57da31fe6e49ed8efd50",
       "routeId": "yanghu-wetland",
       "poiId": "cs-a-2025-0068"
     },
@@ -51,8 +51,8 @@
       "path": "assets/ui/banners/houhu-art-park.webp",
       "width": 768,
       "height": 512,
-      "bytes": 131176,
-      "sha256": "714e3b5287628d68078553a87c518e96fd4d90b87edc4c871ace066c18cc1970",
+      "bytes": 135362,
+      "sha256": "d4f996b7eb0d8fc09f4c47fc44bce24ef01ec583b6c22b8d6a0175ba312faed1",
       "routeId": "houhu-art-park",
       "poiId": "osm-way-983563026"
     },
@@ -62,8 +62,8 @@
       "path": "assets/ui/banners/hunan-botanical.webp",
       "width": 768,
       "height": 512,
-      "bytes": 139136,
-      "sha256": "584fa88f236b90d65b2dad9c7c5b4f290aafd551bf08e5a645f5de79e89fbb21",
+      "bytes": 141768,
+      "sha256": "b189f496d013f54d214fe51220e0042fc81a327e174882719976cfbe3fec5aec",
       "routeId": "hunan-botanical",
       "poiId": "cs-a-2025-0052"
     },
@@ -73,8 +73,8 @@
       "path": "assets/ui/banners/meixi-lake.webp",
       "width": 768,
       "height": 512,
-      "bytes": 130688,
-      "sha256": "73320097b97b41efd5b416efd4142918d8b49e9281834c256e0466d6feba8cb0",
+      "bytes": 137616,
+      "sha256": "6c1be359488dd55c2e296b31edfe131014fbb937fded4cc1bba37cd5c4f80ff2",
       "routeId": "meixi-lake",
       "poiId": "osm-way-902352037"
     }

@@ -45,7 +45,16 @@ function redact(value) {
   return text.replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]');
 }
 
-function parseFlags(argv) {
+export const REFERENCE_PROMPT_SUFFIX = 'full-bleed, no border, no text, no stamp, no watermark, strict 2:1 isometric pixel art matching the reference image geometry and proportions, crisp voxel Changsha city style';
+
+export const REFERENCE_DETAIL_HINTS = Object.freeze({
+  'cs-prd-7e7dbeef49': 'lush layered autumn maple and pine hillside, traditional red-column Aiwan Pavilion mid-slope, mountain peak TV tower, rich natural pixel foliage texture, NOT a flat green square block',
+  'photo:ifs-pair': 'detailed steel-and-glass curtain wall window grids on tall T1 and shorter T2 skyscrapers, rooftop sculptural accent, vibrant Changsha IFS commercial podium storefronts, pedestrian street life and trees, rich architectural pixel detail, NOT plain untextured cubes',
+  'photo:heiwado': 'detailed warm cream stone commercial facade with multi-story illuminated window bays, curved corner glass atrium showing escalators, lively red ground-floor arcade storefronts, pedestrian crosswalk and Changsha street buses, rich architectural pixel detail, NOT untextured toy blocks',
+  'cs-prd-fccc3ef517': 'bustling Changsha Wuyi Square downtown plaza, detailed subway entrance glass canopies, central landmark sculpture, lush street trees, surrounding commercial tower facades with glowing window grids, lively pedestrians and buses, rich urban pixel art detail, NOT plain solid cubes',
+});
+
+export function parseFlags(argv) {
   const flags = {};
   let positional = null;
   for (let index = 0; index < argv.length; index += 1) {
@@ -137,6 +146,88 @@ function candidatePrompt(item, candidateIndex = 0) {
   const hints = item.candidateHints ?? [];
   if (!hints.length || candidateIndex == null) return item.prompt;
   return `${item.prompt}\n构图变体：${hints[candidateIndex % hints.length]}`;
+}
+
+export function buildReferencePrompt(basePrompt, referenceImage = null, itemId = null) {
+  const prompt = String(basePrompt ?? '');
+  if (!referenceImage) return prompt;
+  const detailHint = itemId ? REFERENCE_DETAIL_HINTS[String(itemId)] : null;
+  if (detailHint) {
+    return `${prompt}\n${REFERENCE_PROMPT_SUFFIX}, ${detailHint}`;
+  }
+  return `${prompt}\n${REFERENCE_PROMPT_SUFFIX}`;
+}
+
+export function fileSha256(filePath) {
+  return createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
+
+export function computeReferenceCacheKey({
+  prompt,
+  model,
+  quality,
+  background,
+  referenceSha256 = null,
+}) {
+  return createHash('sha256')
+    .update(JSON.stringify({
+      promptHash: promptHash(String(prompt ?? '')),
+      model: String(model ?? ''),
+      quality: String(quality ?? ''),
+      background: String(background ?? ''),
+      referenceSha256: referenceSha256 || null,
+    }))
+    .digest('hex');
+}
+
+export function buildRawCandidateFilename(safeId, candidate, referenceSha256 = null) {
+  if (referenceSha256) {
+    return `${safeId}-c${candidate}-ref-${String(referenceSha256).slice(0, 12)}.png`;
+  }
+  return `${safeId}-c${candidate}.png`;
+}
+
+export function resolveReferenceImagesForItems(items, referenceDir) {
+  const map = new Map();
+  if (!referenceDir) return map;
+  const resolvedDir = path.resolve(String(referenceDir));
+  if (!fs.existsSync(resolvedDir) || !fs.statSync(resolvedDir).isDirectory()) {
+    throw new Error(`--reference-dir 目录不存在：${resolvedDir}`);
+  }
+  for (const item of items) {
+    if (map.has(item.safeId)) continue;
+    const refPath = path.join(resolvedDir, `${item.safeId}.png`);
+    if (!fs.existsSync(refPath) || !fs.statSync(refPath).isFile()) {
+      throw new Error(`缺少参考图（${item.id}）：${refPath}`);
+    }
+    map.set(item.safeId, {
+      path: refPath,
+      sha256: fileSha256(refPath),
+    });
+  }
+  return map;
+}
+
+export function buildMagpieGenerateArgs({
+  prompt,
+  model,
+  size,
+  quality,
+  background,
+  referenceImage = null,
+}) {
+  const args = [
+    'tool',
+    'generate_image',
+    '--model', model,
+    `--prompt=${prompt}`,
+    '--size', size,
+    '--quality', quality,
+  ];
+  if (background) args.push('--background', background);
+  if (referenceImage) args.push('--reference_images', String(referenceImage));
+  args.push('--json');
+  return args;
 }
 
 function parseEnvText(text) {
@@ -442,6 +533,7 @@ async function generateViaMagpieOnce({
   size,
   quality,
   background,
+  referenceImage = null,
   execMagpie = defaultExecMagpie,
   fetchImpl = null,
   retries = MAGPIE_MAX_RETRIES,
@@ -449,16 +541,14 @@ async function generateViaMagpieOnce({
   pollIntervalMs = MAGPIE_POLL_INTERVAL_MS,
   maxPollAttempts = MAGPIE_MAX_POLL_ATTEMPTS,
 }) {
-  const args = [
-    'tool',
-    'generate_image',
-    '--model', model,
-    `--prompt=${prompt}`,
-    '--size', size,
-    '--quality', quality,
-  ];
-  if (background) args.push('--background', background);
-  args.push('--json');
+  const args = buildMagpieGenerateArgs({
+    prompt,
+    model,
+    size,
+    quality,
+    background,
+    referenceImage,
+  });
 
   let parsed = await execMagpieWithRetry(args, { execMagpie, retries, retryBaseDelayMs });
 
@@ -510,6 +600,7 @@ export async function generateViaMagpie(options) {
     size,
     quality,
     background,
+    referenceImage = null,
     execMagpie = defaultExecMagpie,
     fetchImpl = null,
     retries = MAGPIE_MAX_RETRIES,
@@ -526,6 +617,7 @@ export async function generateViaMagpie(options) {
         size,
         quality,
         background,
+        referenceImage,
         execMagpie,
         fetchImpl,
         retries,
@@ -547,6 +639,7 @@ export async function generateViaMagpie(options) {
         size,
         quality,
         background: 'opaque',
+        referenceImage,
         execMagpie,
         fetchImpl,
         retries,
@@ -563,6 +656,9 @@ export async function generateViaMagpie(options) {
 async function requestImage(config, options) {
   if (config?.backend === 'magpie') {
     return generateViaMagpie(options);
+  }
+  if (options.referenceImage) {
+    throw new Error('--reference-dir 参考图生图仅支持 --backend magpie');
   }
   try {
     return { ...(await requestImageOnce(config, options)), transparentFallback: false, backend: 'openai' };
@@ -634,18 +730,32 @@ async function generateToFile(config, {
   candidate = null,
   command,
   force = false,
+  referenceImage = null,
+  referenceSha256 = null,
 }) {
-  const prompt = candidatePrompt(item, candidate == null ? null : candidate - 1);
+  const basePrompt = candidatePrompt(item, candidate == null ? null : candidate - 1);
+  const prompt = buildReferencePrompt(basePrompt, referenceImage, item?.id ?? null);
   const hash = promptHash(prompt);
   const kind = kindOf(item);
   const requestedBackground = kind === 'stamps' ? 'transparent' : 'opaque';
+  const cacheKey = computeReferenceCacheKey({
+    prompt,
+    model,
+    quality,
+    background: requestedBackground,
+    referenceSha256,
+  });
   const metaFile = `${file}.meta.json`;
   const previous = await readJson(metaFile);
+  const referenceMatches = referenceSha256
+    ? previous?.referenceSha256 === referenceSha256 && previous?.cacheKey === cacheKey
+    : !previous?.referenceSha256;
   const cacheValid = !force && fs.existsSync(file)
     && previous?.promptHash === hash
     && previous?.model === model
     && previous?.quality === quality
-    && previous?.requestedBackground === requestedBackground;
+    && previous?.requestedBackground === requestedBackground
+    && referenceMatches;
   if (cacheValid) {
     return { skipped: true, usage: previous.usage ?? {}, costUsd: previous.costUsd ?? exactUsageCost(previous.usage), meta: previous };
   }
@@ -655,6 +765,7 @@ async function generateToFile(config, {
     size: item.size,
     quality,
     background: requestedBackground,
+    referenceImage,
   });
   const backend = config?.backend ?? 'openai';
   const costUsd = backend === 'magpie' ? 0 : exactUsageCost(result.usage);
@@ -668,6 +779,9 @@ async function generateToFile(config, {
     backend,
     quality,
     promptHash: hash,
+    cacheKey,
+    referenceImage: referenceImage ? path.relative(ROOT, referenceImage).replaceAll(path.sep, '/') : null,
+    referenceSha256: referenceSha256 || null,
     prompt,
     size: item.size,
     outputFormat: 'png',
@@ -691,6 +805,8 @@ async function generateToFile(config, {
     providerModel: meta.providerModel,
     quality,
     promptHash: hash,
+    cacheKey,
+    referenceSha256: referenceSha256 || null,
     inputTokens: Number(result.usage?.input_tokens ?? 0),
     outputTokens: Number(result.usage?.output_tokens ?? 0),
     costUsd,
@@ -813,6 +929,7 @@ async function runCommand(flags) {
   const tier2Candidates = positiveInteger(flags['tier2-candidates'], 1, '--tier2-candidates');
   const concurrency = positiveInteger(flags.concurrency, 4, '--concurrency');
   const items = selectedRunItems(flags);
+  const referenceMap = resolveReferenceImagesForItems(items, flags['reference-dir']);
   const tasks = items.flatMap((item) => {
     const count = item.tier === 1 ? tier1Candidates : tier2Candidates;
     return Array.from({ length: count }, (_, index) => ({ item, candidate: index + 1 }));
@@ -825,7 +942,9 @@ async function runCommand(flags) {
     while (cursor < tasks.length) {
       const task = tasks[cursor++];
       const kind = kindOf(task.item);
-      const file = path.join(CACHE_DIR, 'raw', kind, spec.cacheDirName, `${task.item.safeId}-c${task.candidate}.png`);
+      const ref = referenceMap.get(task.item.safeId) ?? null;
+      const filename = buildRawCandidateFilename(task.item.safeId, task.candidate, ref?.sha256 ?? null);
+      const file = path.join(CACHE_DIR, 'raw', kind, spec.cacheDirName, filename);
       const result = await generateToFile(config, {
         item: task.item,
         model: spec.cacheModel,
@@ -835,6 +954,8 @@ async function runCommand(flags) {
         candidate: task.candidate,
         command: 'run',
         force: Boolean(flags.force),
+        referenceImage: ref?.path ?? null,
+        referenceSha256: ref?.sha256 ?? null,
       });
       completed += 1;
       totalCostUsd += result.costUsd;
@@ -852,7 +973,7 @@ async function main() {
   else if (command === 'dump-catalog') await dumpCatalogCommand();
   else if (command === 'pilot') await pilotCommand(flags);
   else if (command === 'run') await runCommand(flags);
-  else throw new Error('用法：--estimate；--dump-catalog；--pilot [--models a,b] [--backend openai|magpie]；run [--kind postcards|stamps|all] [--model gpt-image-2] [--backend openai|magpie] [--cache-model gpt-image-2]');
+  else throw new Error('用法：--estimate；--dump-catalog；--pilot [--models a,b] [--backend openai|magpie]；run [--kind postcards|stamps|all] [--ids a,b] [--reference-dir <dir>] [--model gpt-image-2] [--backend openai|magpie] [--cache-model gpt-image-2]');
 }
 
 const invokedDirectly = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;

@@ -28,7 +28,7 @@ import {photoId,sha256} from './browser-crypto.mjs';
 import {bindLanPanel} from './lan-panel.mjs';
 import {createCityExperience,bearingTo,canQuickTravel,filterPlacesForVisit,hasMapPosition,placeComponents,playerDistrict,productionPlaces,PHOTO_LOOKOUTS} from './city-experience.mjs';
 import {createDialoguePicker,DIALOGUE_ZONE_LABELS,representativeDialogue,resolveDialogueZone,resolveDialogueZoneV2,resolveNpcPersona} from './npc-dialogue.mjs';
-import {buildStampWallEntries,loadPoiVisuals,resolvePoiPostcard,resolvePoiStamp} from './poi-visuals.mjs';
+import {buildStampWallEntries,isPoiStampUnlocked,loadPoiVisuals,resolvePoiPostcard,resolvePoiSilhouette,resolvePoiStamp} from './poi-visuals.mjs';
 import {guideDurationSeconds,pickDefaultGuideChapter,resolvePoiGuideChapters,resolveScenicStopGuide,resolveScenicStopGuideEn,validAudioGuidesEn,validAudioGuidesV2} from './audio-guide-v2.mjs';
 import {pickAlbumCaption,resolveNpcPortrait,resolvePoiChronicle,resolveRouteBanner,validNpcDialoguesV2,validPack6Art,validPoiChronicles,validPoiNarrativesEn,validWalkStories,validWalkStoriesEn} from './city-stories.mjs';
 
@@ -910,9 +910,22 @@ function appendPoiVisuals(container,poi){
   const caption=document.createElement('span');caption.textContent=t('星城明信片 · 点击查看大图');button.append(image,caption);button.onclick=()=>openPostcardLightbox(postcard,button);section.append(button);
  }
  if(stamp){
-  const stampVisited=visited.has(poi.id)||[...visited].some(id=>resolvePoiStamp(poiVisuals,id)?.id===stamp.id);
+  const journeySnapshot=journey?.snapshot?.();
+  const visitedIds=new Set([...visited,...Object.keys(journeySnapshot?.discoveries??{})]);
+  const photoStamps=journeySnapshot?.photoStamps??[];
+  const stampVisited=isPoiStampUnlocked(poiVisuals,poi,{visitedIds,photoStamps});
+  const silhouette=!stampVisited?resolvePoiSilhouette(poiVisuals,poi.id):null;
   const badge=document.createElement('div');badge.className=`poi-stamp-badge ${stampVisited?'visited':'unvisited'}`;
-  const paper=document.createElement('span');paper.className='stamp-paper';const image=document.createElement('img');image.src='/'+stamp.path;image.alt=message`${stamp.name}朱印徽章`;image.loading='lazy';image.decoding='async';image.width=stamp.width||128;image.height=stamp.height||128;paper.append(image);
+  const paper=document.createElement('span');paper.className='stamp-paper';
+  const image=document.createElement('img');
+  if(silhouette){
+   image.className='is-silhouette';
+   image.src='/'+silhouette.path;
+   image.addEventListener('error',()=>{image.classList.remove('is-silhouette');image.src='/'+stamp.path;},{once:true});
+  }else{
+   image.src='/'+stamp.path;
+  }
+  image.alt=message`${stamp.name}朱印徽章`;image.loading='lazy';image.decoding='async';image.width=silhouette?.width||stamp.width||128;image.height=silhouette?.height||stamp.height||128;paper.append(image);
   const label=document.createElement('span');label.textContent=stampVisited?t('已盖章'):t('待盖章');badge.append(paper,label);section.append(badge);
  }
  container.prepend(section);

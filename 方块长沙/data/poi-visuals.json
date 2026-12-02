@@ -32,8 +32,8 @@
       "path": "assets/ui/postcards/cs-a-2025-0022.webp",
       "width": 640,
       "height": 426,
-      "bytes": 84330,
-      "sha256": "ae1a2d4376d509a99e0ce46fac84b476602637c0cf8063a2e2d27d85b063d7aa"
+      "bytes": 102758,
+      "sha256": "02fe4f1a7fa6ebe385428e216fecd33a8d71cfed67993d2c9c54af1a350dd016"
     },
     {
       "id": "cs-a-2025-0023",
@@ -41,8 +41,8 @@
       "path": "assets/ui/postcards/cs-a-2025-0023.webp",
       "width": 640,
       "height": 426,
-      "bytes": 89572,
-      "sha256": "38d5b8b1e038c714e001ea443863ba922b15eefc26173d604cea60a40959b856"
+      "bytes": 89302,
+      "sha256": "df039c8d51cf8702d5ca4d90c98f0ee540f08d3d5ae98edcfc32a563771f0447"
     },
     {
       "id": "cs-a-2025-0051",
@@ -122,8 +122,8 @@
       "path": "assets/ui/postcards/cs-a-2025-0251.webp",
       "width": 640,
       "height": 426,
-      "bytes": 107854,
-      "sha256": "c682246a9c746d1a12d5ffaebf329db13761dab0f99f07262de91dd2fb90a9a8"
+      "bytes": 95122,
+      "sha256": "fe0e0a529e9642de6f7e7fd10412dc8c4c642f5e89a512588f79cfacc781812a"
     },
     {
       "id": "cs-prd-04272c9c79",
@@ -131,8 +131,8 @@
       "path": "assets/ui/postcards/cs-prd-04272c9c79.webp",
       "width": 640,
       "height": 426,
-      "bytes": 106426,
-      "sha256": "972cc5955cc7f1b37db46a7774076512f4d8646d7b4122dc9b19802866c3d719"
+      "bytes": 97108,
+      "sha256": "e7cc69b93bcca57c40559e530061e1497b58d23a86d2e8f1351c919e829e4436"
     },
     {
       "id": "cs-prd-2771a121b4",
@@ -158,8 +158,8 @@
       "path": "assets/ui/postcards/cs-prd-4612f9c845.webp",
       "width": 640,
       "height": 426,
-      "bytes": 111628,
-      "sha256": "2782edc0cfa5ffc047126929a428736fe14fef86ce8be7c1b0701bde13cee288"
+      "bytes": 98920,
+      "sha256": "6c12d1bd5becf13763b9d425f59a926d6bde53b39bf317c1cef20488243fdcce"
     },
     {
       "id": "cs-prd-4bedd46839",
@@ -167,8 +167,8 @@
       "path": "assets/ui/postcards/cs-prd-4bedd46839.webp",
       "width": 640,
       "height": 426,
-      "bytes": 110864,
-      "sha256": "fea916381ca78642397e39766e0614943435fe40a97094cd07561d6da1a838a2"
+      "bytes": 103536,
+      "sha256": "5b738e7296b0703e969b02c9fd68ceed759429db4d28ac5e7699435395174f0a"
     },
     {
       "id": "cs-prd-5e5f29b166",
@@ -176,8 +176,8 @@
       "path": "assets/ui/postcards/cs-prd-5e5f29b166.webp",
       "width": 640,
       "height": 426,
-      "bytes": 97360,
-      "sha256": "5518258ab847fa160a79228fdf2bec1de2c91e29de327423d5462aec5a4c9cdb"
+      "bytes": 92960,
+      "sha256": "61f21e74e127d626a393b22397b519bb2b405c1affb3ed3c903f37da94681249"
     },
     {
       "id": "cs-prd-65a73941e5",
@@ -185,8 +185,8 @@
       "path": "assets/ui/postcards/cs-prd-65a73941e5.webp",
       "width": 640,
       "height": 426,
-      "bytes": 98362,
-      "sha256": "227c3d29e318456741f8f04ec19d255a895d4135fc3066f01255ce320da7de0d"
+      "bytes": 90582,
+      "sha256": "a9f9848de5b23c2bcc084eccd5151b4d1153068ad7de8cd78d495e8fec9cbbcf"
     },
     {
       "id": "cs-prd-70eee17876",
@@ -194,8 +194,8 @@
       "path": "assets/ui/postcards/cs-prd-70eee17876.webp",
       "width": 640,
       "height": 426,
-      "bytes": 112304,
-      "sha256": "b1d931ef471e0336d26c367f2dea8d296441c061a2df098a16946cb7a053481e"
+      "bytes": 106890,
+      "sha256": "baddbca208cc5da22fe00fd0a63f0720f22906ebb431ba78ac9a65e5dbb85275"
     },
     {
       "id": "cs-prd-70f6972909",
@@ -203,8 +203,8 @@
       "path": "assets/ui/postcards/cs-prd-70f6972909.webp",
       "width": 640,
       "height": 426,
-      "bytes": 84904,
-      "sha256": "aead9db295860394644340ce08b8f71af5a71b60e86c2383932fbd45c8bc43a8"
+      "bytes": 79628,
+      "sha256": "d3cd06340ac7dcabae88218a08cc601a4a18c0ca2a3196a9345981a32acdce5a"
     },
     {
       "id": "cs-prd-713a4d0628",
@@ -212,8 +212,8 @@
       "path": "assets/ui/postcards/cs-prd-713a4d0628.webp",
       "width": 640,
       "height": 426,
-      "bytes": 112214,
-      "sha256": "858d249c4ae39e4c2971f79e5ee72aafa00b5e33a652f37c3bb4373be8b3fed3"
+      "bytes": 105500,
+      "sha256": "01014522fbe92bdfafd404f8cfa6c797ac5b62a2bec07e99d13c632ce46d9393"
     },
     {
       "id": "cs-prd-738ac9ea06",
@@ -239,8 +239,8 @@
       "path": "assets/ui/postcards/cs-prd-7e7dbeef49.webp",
       "width": 640,
       "height": 426,
-      "bytes": 112096,
-      "sha256": "6c1f5f210789c8834f81f169b4f341cd5186ac43bb761ce31572421dd3a5df5c"
+      "bytes": 101250,
+      "sha256": "b4bed1a648b14a5712194f43068ecda453f3bdf7bdc02ba46d107487c76b78ce"
     },
     {
       "id": "cs-prd-884c9c0cc8",
@@ -257,8 +257,8 @@
       "path": "assets/ui/postcards/cs-prd-8fd28c3acb.webp",
       "width": 640,
       "height": 426,
-      "bytes": 107630,
-      "sha256": "484c637fb83496c90de059243085557620a4b9d7fb5a354e2ba7807ea655d604"
+      "bytes": 96802,
+      "sha256": "2278e5dc5ad8a02f18c8f8cb1148d8272f3f8c593872df368b38213137f4a2f9"
     },
     {
       "id": "cs-prd-94383b3f5e",
@@ -284,8 +284,8 @@
       "path": "assets/ui/postcards/cs-prd-c0042e3c70.webp",
       "width": 640,
       "height": 426,
-      "bytes": 95554,
-      "sha256": "59c09abc4929eb6c5a859c64ec7a8a08ffbd6d62b73d5034eee56f67b2f41918"
+      "bytes": 91294,
+      "sha256": "251197d4de769e0999b966811a5021d1888852d994943f449f9eefe7218ab741"
     },
     {
       "id": "cs-prd-c348ba0aff",
@@ -293,8 +293,8 @@
       "path": "assets/ui/postcards/cs-prd-c348ba0aff.webp",
       "width": 640,
       "height": 426,
-      "bytes": 99830,
-      "sha256": "fc243825d1d22b2a8115be66dc299207256706d5004c240418d7cb9d48ca4161"
+      "bytes": 98682,
+      "sha256": "274514fb0703d62612f3abe3563e5aba8fed103d756f659e4a78c0f974e89017"
     },
     {
       "id": "cs-prd-d54d76d804",
@@ -329,8 +329,8 @@
       "path": "assets/ui/postcards/cs-prd-fccc3ef517.webp",
       "width": 640,
       "height": 426,
-      "bytes": 98896,
-      "sha256": "bf2b899d8a9e7c016799f9063766b4ee5b4c3b6d23881604833e2c5ef11a4d5f"
+      "bytes": 109798,
+      "sha256": "d6617bb5b0ef079b6bdf8c8f12390f24c0fb56f7e1856b78b8d2addd3595dc80"
     },
     {
       "id": "cs-prd-fdf01f852b",
@@ -347,8 +347,8 @@
       "path": "assets/ui/postcards/photo-heiwado.webp",
       "width": 640,
       "height": 426,
-      "bytes": 111418,
-      "sha256": "36edffebacce60029ce8ea92d0083a8844566dfe24667f0a9e423d056fc8fa82"
+      "bytes": 109682,
+      "sha256": "cf434e2ead190677351139b287cb06d58dd20f0ff6edf21ec407477e65b4aa51"
     },
     {
       "id": "photo:ifs-pair",
@@ -356,8 +356,8 @@
       "path": "assets/ui/postcards/photo-ifs-pair.webp",
       "width": 640,
       "height": 426,
-      "bytes": 108402,
-      "sha256": "8ca015c9ee0df258d4845af4c036ba9dfedf84e8e1c33afc04d55ef5bee14014"
+      "bytes": 110936,
+      "sha256": "b964b305f3b3c8ce752737de757172cd68c9e1e8b427a1402292ca7c640f02ee"
     },
     {
       "id": "osm-node-12096798377",
@@ -1080,6 +1080,359 @@
       "height": 128,
       "bytes": 6508,
       "sha256": "4c6a0c355231e61094d13c526a3d7ac0b719a76bdbff401e2b778cfd0b893a3b"
+    }
+  ],
+  "silhouettes": [
+    {
+      "id": "cs-prd-4bedd46839",
+      "name": "爱晚亭",
+      "path": "assets/ui/silhouettes/cs-prd-4bedd46839.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 392,
+      "sha256": "eed1237308299d9642e2d4cd4d2a76f6663869d63b23679f5a7d7316072dcb2f"
+    },
+    {
+      "id": "cs-prd-8fd28c3acb",
+      "name": "杜甫江阁",
+      "path": "assets/ui/silhouettes/cs-prd-8fd28c3acb.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 382,
+      "sha256": "55b181cf7d6a5b545d24db97e2394c80793f016ea494492f1c68124b05f58d78"
+    },
+    {
+      "id": "photo:ifs-pair",
+      "name": "国金双塔同框",
+      "path": "assets/ui/silhouettes/photo-ifs-pair.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 306,
+      "sha256": "a4aeb8b256b55727ad237ab671e66faa4d065d17956146ad05547318a3cd3dd5"
+    },
+    {
+      "id": "cs-a-2025-0022",
+      "name": "长沙天心阁",
+      "path": "assets/ui/silhouettes/cs-a-2025-0022.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 378,
+      "sha256": "03ad779c87334a4e656b7b4006170e1ba58cf059036b562f4fdd3ddf095d020c"
+    },
+    {
+      "id": "cs-prd-04272c9c79",
+      "name": "橘子洲",
+      "path": "assets/ui/silhouettes/cs-prd-04272c9c79.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 322,
+      "sha256": "d7214b4f9c5c0d4feb6c78a62f9b0b979a459ea0b1c2d9fd314395ed64fa5075"
+    },
+    {
+      "id": "cs-prd-65a73941e5",
+      "name": "橘子洲青年毛泽东艺术雕塑",
+      "path": "assets/ui/silhouettes/cs-prd-65a73941e5.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 320,
+      "sha256": "ff8ef8306324570bd34e8b173640d951ed544393553517d2e570829a39856ed8"
+    },
+    {
+      "id": "cs-prd-4612f9c845",
+      "name": "岳麓书院",
+      "path": "assets/ui/silhouettes/cs-prd-4612f9c845.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 342,
+      "sha256": "9ef0eb044c29cabe1036ee733f3690af509f686a861fe65ac9acd03954e72d46"
+    },
+    {
+      "id": "cs-prd-7e7dbeef49",
+      "name": "岳麓山",
+      "path": "assets/ui/silhouettes/cs-prd-7e7dbeef49.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 340,
+      "sha256": "8500fe8514a0b22f61ce0a4126d87ae1ca919e8b7b5195e9926b98da9a49d803"
+    },
+    {
+      "id": "cs-a-2025-0023",
+      "name": "湖南省博物馆",
+      "path": "assets/ui/silhouettes/cs-a-2025-0023.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 368,
+      "sha256": "02c580b5558d3c49a2bd353235c2ff2fc59ed5b57a5d6dbca5cddfe42ded212b"
+    },
+    {
+      "id": "cs-prd-c0042e3c70",
+      "name": "梅溪湖国际文化艺术中心",
+      "path": "assets/ui/silhouettes/cs-prd-c0042e3c70.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 346,
+      "sha256": "caa2ae5f093c1947ee6ac0c23bbe66bbc8cf85d53a524e77bd4b0c86caaf1bb5"
+    },
+    {
+      "id": "cs-prd-70f6972909",
+      "name": "谢子龙影像艺术馆",
+      "path": "assets/ui/silhouettes/cs-prd-70f6972909.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 322,
+      "sha256": "3a0a8feb2476412868cdf6b1e5f9109037ca279fef0be915bb7bdf6870ccb24f"
+    },
+    {
+      "id": "cs-prd-c348ba0aff",
+      "name": "李自健美术馆",
+      "path": "assets/ui/silhouettes/cs-prd-c348ba0aff.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 364,
+      "sha256": "c50f525454d0ead0da9c2fec447e4ad9d5f39de3066a30e0b9dcd885aaf272e5"
+    },
+    {
+      "id": "cs-prd-5e5f29b166",
+      "name": "烈士公园",
+      "path": "assets/ui/silhouettes/cs-prd-5e5f29b166.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 334,
+      "sha256": "09abc91d38f4f8a76dd4de7a05100a5a1b13613e8d9af9efe4d309c73fb40dd0"
+    },
+    {
+      "id": "cs-prd-fccc3ef517",
+      "name": "五一广场",
+      "path": "assets/ui/silhouettes/cs-prd-fccc3ef517.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 332,
+      "sha256": "5fdd1d7cdbee28e01b19be60a9d580d2858fbfab8207d628d33e08cfca34939e"
+    },
+    {
+      "id": "photo:heiwado",
+      "name": "平和堂街角",
+      "path": "assets/ui/silhouettes/photo-heiwado.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 344,
+      "sha256": "4c71db7020c021eeb8828c2b5754ad544418ef23241327ee3d19422c59bf940a"
+    },
+    {
+      "id": "cs-prd-70eee17876",
+      "name": "太平街",
+      "path": "assets/ui/silhouettes/cs-prd-70eee17876.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 340,
+      "sha256": "4310f6daa2b51d6308ee3d3cfc9aa7a4cf1a040c415ac58c5a424c4dc5346bc5"
+    },
+    {
+      "id": "cs-prd-713a4d0628",
+      "name": "坡子街",
+      "path": "assets/ui/silhouettes/cs-prd-713a4d0628.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 352,
+      "sha256": "cdf75f22a12bfa110ebc09d372fd27a3e5c88c8e23ef01aea387300b95214734"
+    },
+    {
+      "id": "cs-a-2025-0251",
+      "name": "潮宗街文化旅游区",
+      "path": "assets/ui/silhouettes/cs-a-2025-0251.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 344,
+      "sha256": "6e539d0d6b906c54f98c896641cf7d4712ef14a6e78c5387ee661476e44fd08b"
+    },
+    {
+      "id": "cs-a-2025-0014",
+      "name": "长沙世界之窗",
+      "path": "assets/ui/silhouettes/cs-a-2025-0014.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 362,
+      "sha256": "dd5a76a71ae5fa9b3f3629c64f31be82c069a266d3b20b1dc1148e05d5256be7"
+    },
+    {
+      "id": "cs-a-2025-0017",
+      "name": "长沙海底世界",
+      "path": "assets/ui/silhouettes/cs-a-2025-0017.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 318,
+      "sha256": "bd060708b96017ec1faa6b23347a3841d053ac9fbf65b8bfe29f522dae7089b8"
+    },
+    {
+      "id": "cs-a-2025-0051",
+      "name": "长沙生态动物园",
+      "path": "assets/ui/silhouettes/cs-a-2025-0051.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 342,
+      "sha256": "cb9f45feed46d6b8922bd25a6f92734d130f7ac31e751729cc04b2edc14c11c1"
+    },
+    {
+      "id": "cs-a-2025-0052",
+      "name": "湖南省森林植物园",
+      "path": "assets/ui/silhouettes/cs-a-2025-0052.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 328,
+      "sha256": "8e78fcb7975055779f68e0a5cb52b299648fffb1ba8f8e20aa7c4cec2e1d159f"
+    },
+    {
+      "id": "cs-a-2025-0068",
+      "name": "长沙市洋湖湿地景区",
+      "path": "assets/ui/silhouettes/cs-a-2025-0068.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 354,
+      "sha256": "36be71e34efa16387aefa6f4415488cc5a3cd3405a76451376fec6962fd470ff"
+    },
+    {
+      "id": "cs-a-2025-0120",
+      "name": "长沙滨江文化园景区",
+      "path": "assets/ui/silhouettes/cs-a-2025-0120.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 320,
+      "sha256": "ded509a64529ba57c761b8e17d1b090fcb20d336937580393a80dca0897e2a4b"
+    },
+    {
+      "id": "cs-a-2025-0219",
+      "name": "浏阳河婚庆文化园",
+      "path": "assets/ui/silhouettes/cs-a-2025-0219.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 354,
+      "sha256": "8abf823284c4b47f55dafeab4387573ec6cb65bec18363f711d712f9fd629c77"
+    },
+    {
+      "id": "cs-a-2025-0231",
+      "name": "湖南省科学技术馆",
+      "path": "assets/ui/silhouettes/cs-a-2025-0231.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 328,
+      "sha256": "0b057e7cbf44bfe8311861a53c54f56fe2d9e4dce636019b7bba361a32d28148"
+    },
+    {
+      "id": "cs-a-2025-0232",
+      "name": "长沙渔人码头旅游景区",
+      "path": "assets/ui/silhouettes/cs-a-2025-0232.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 348,
+      "sha256": "66b06f88a62999f30a8da59c5ef949e93bd9b3ff802784ad25c512fa69506c9a"
+    },
+    {
+      "id": "cs-a-2025-0233",
+      "name": "湖南雨花非遗馆",
+      "path": "assets/ui/silhouettes/cs-a-2025-0233.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 336,
+      "sha256": "4898d8d7989c1b992ffdd51ae4dd82c147f39430d36ba094337cc520b2447483"
+    },
+    {
+      "id": "cs-prd-2771a121b4",
+      "name": "梅溪湖",
+      "path": "assets/ui/silhouettes/cs-prd-2771a121b4.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 324,
+      "sha256": "9b452881c88b48bd0b7386d19cbca8aed19ed89313c8bd87ab39c3a53bed81a6"
+    },
+    {
+      "id": "cs-prd-3377ea4fb8",
+      "name": "后湖",
+      "path": "assets/ui/silhouettes/cs-prd-3377ea4fb8.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 358,
+      "sha256": "72ce884206cb80d7b0049b9409fd64dfdf2cea0b2486ded99a72070da219f812"
+    },
+    {
+      "id": "cs-prd-738ac9ea06",
+      "name": "都正街",
+      "path": "assets/ui/silhouettes/cs-prd-738ac9ea06.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 328,
+      "sha256": "5fa620db3962b8fe5cc9dbd5f2d58e2b9464cbb1c64cfb41c473863afcd70264"
+    },
+    {
+      "id": "cs-prd-7b295601e3",
+      "name": "麓山寺",
+      "path": "assets/ui/silhouettes/cs-prd-7b295601e3.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 364,
+      "sha256": "0130634f16c899e483dda268b57d614ae7d673b09af5d63d9fc1943ff182fdba"
+    },
+    {
+      "id": "cs-prd-884c9c0cc8",
+      "name": "西文庙坪",
+      "path": "assets/ui/silhouettes/cs-prd-884c9c0cc8.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 346,
+      "sha256": "56ee90dff196c1639573ca4aa7eea2ea47c3241cfc0896baa4ee7e090b93048a"
+    },
+    {
+      "id": "cs-prd-94383b3f5e",
+      "name": "贾谊故居",
+      "path": "assets/ui/silhouettes/cs-prd-94383b3f5e.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 320,
+      "sha256": "520b4ba32eea8388e1d750ba2f9e0b5eb1a997641a9c256cd46c2920a268f711"
+    },
+    {
+      "id": "cs-prd-bfcf83fa87",
+      "name": "长沙简牍博物馆",
+      "path": "assets/ui/silhouettes/cs-prd-bfcf83fa87.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 374,
+      "sha256": "cf7895a3efb012c368b894619ec9d3782dea08e60aa11def4f2cf0adf2fc419d"
+    },
+    {
+      "id": "cs-prd-d54d76d804",
+      "name": "云麓宫",
+      "path": "assets/ui/silhouettes/cs-prd-d54d76d804.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 356,
+      "sha256": "cd89553d30d4f68861b4de43886627e4bc3028cbca5a6479aa378bc9f0e03107"
+    },
+    {
+      "id": "cs-prd-e4f8ac08be",
+      "name": "天心阁古城墙",
+      "path": "assets/ui/silhouettes/cs-prd-e4f8ac08be.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 366,
+      "sha256": "8ef67738bae39969fab53e3aba128ae386a9a874564e3502f43aeacb355393ff"
+    },
+    {
+      "id": "cs-prd-ea5ea0dc05",
+      "name": "开福寺",
+      "path": "assets/ui/silhouettes/cs-prd-ea5ea0dc05.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 368,
+      "sha256": "8825e26d9552aebcbaf774430fd486b96134e7753eac50044b813198e77369bd"
+    },
+    {
+      "id": "cs-prd-fdf01f852b",
+      "name": "隆平水稻博物馆",
+      "path": "assets/ui/silhouettes/cs-prd-fdf01f852b.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 326,
+      "sha256": "8a081e34dd3f566fb85dae3d0a6d109f337baaccb04cff3130959c3f537f5375"
     }
   ]
 }

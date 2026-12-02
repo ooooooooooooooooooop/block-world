@@ -26,6 +26,7 @@ export const PACK6_DEFAULT_CONCURRENCY = 3;
 export const PACK6_EXPECTED_BANNER_COUNT = 7;
 export const PACK6_EXPECTED_PORTRAIT_COUNT = 14;
 export const PACK6_EXPECTED_TOTAL_SLOTS = 21;
+export const PACK6_REFERENCE_PROMPT_SUFFIX = 'full-bleed, no border, no text, no watermark, strict 2:1 isometric pixel art matching the reference geometry';
 
 const MAGPIE_MAX_BUFFER = 64 * 1024 * 1024;
 const MAGPIE_EXEC_TIMEOUT_MS = 180_000;
@@ -220,7 +221,7 @@ function qualityFlag(flags) {
   return quality;
 }
 
-function parseFlags(argv) {
+export function parseFlags(argv) {
   const flags = {};
   let positional = null;
   for (let index = 0; index < argv.length; index += 1) {
@@ -390,12 +391,122 @@ export function candidatePrompt(item, candidateIndex = 0) {
   return `${item.prompt}\n构图变体：${hints[candidateIndex % hints.length]}`;
 }
 
+export function buildReferencePrompt(basePrompt, referenceImage = null) {
+  const prompt = String(basePrompt ?? '');
+  if (!referenceImage) return prompt;
+  return `${prompt}\n${PACK6_REFERENCE_PROMPT_SUFFIX}`;
+}
+
+export function fileSha256(filePath) {
+  return createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
+
+export function computeReferenceCacheKey({
+  prompt,
+  providerModel,
+  quality,
+  background,
+  referenceSha256 = null,
+}) {
+  return createHash('sha256')
+    .update(JSON.stringify({
+      promptHash: promptHash(String(prompt ?? '')),
+      providerModel: String(providerModel ?? ''),
+      quality: String(quality ?? ''),
+      background: String(background ?? ''),
+      referenceSha256: referenceSha256 || null,
+    }))
+    .digest('hex');
+}
+
+export function buildRawCandidateFilename(safeId, candidate, referenceSha256 = null) {
+  if (referenceSha256) {
+    return `${safeId}-c${candidate}-ref-${String(referenceSha256).slice(0, 12)}.png`;
+  }
+  return `${safeId}-c${candidate}.png`;
+}
+
+export function resolveWelcomeCoverReference(items, referenceImage) {
+  if (!referenceImage) return null;
+  if (!Array.isArray(items) || items.length !== 1 || items[0]?.id !== 'welcome-cover') {
+    throw new Error('--reference-image 仅可用于 welcome-cover 槽位（请配合 --only welcome-cover 或 --ids welcome-cover）');
+  }
+  const resolvedPath = path.resolve(String(referenceImage));
+  if (!fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isFile()) {
+    throw new Error(`缺少参考图文件：${resolvedPath}`);
+  }
+  return {
+    path: resolvedPath,
+    sha256: fileSha256(resolvedPath),
+  };
+}
+
+export function resolveReferenceImagesForItems(items, referenceDir) {
+  const map = new Map();
+  if (!referenceDir) return map;
+  const resolvedDir = path.resolve(String(referenceDir));
+  if (!fs.existsSync(resolvedDir) || !fs.statSync(resolvedDir).isDirectory()) {
+    throw new Error(`--reference-dir 目录不存在：${resolvedDir}`);
+  }
+  for (const item of items) {
+    if (item.kind !== 'banners' || item.slotType !== 'route-banner') {
+      throw new Error(`--reference-dir 仅可用于 banners 游线槽位（收到 ${item.kind}:${item.id}）`);
+    }
+    if (map.has(item.safeId)) continue;
+    const refPath = path.join(resolvedDir, `${item.safeId}.png`);
+    if (!fs.existsSync(refPath) || !fs.statSync(refPath).isFile()) {
+      throw new Error(`缺少参考图（${item.id}）：${refPath}`);
+    }
+    map.set(item.safeId, {
+      path: refPath,
+      sha256: fileSha256(refPath),
+    });
+  }
+  return map;
+}
+
+export function buildMagpieGenerateArgs({
+  prompt,
+  model,
+  size,
+  quality,
+  background,
+  referenceImage = null,
+}) {
+  const args = [
+    'tool',
+    'generate_image',
+    '--model', model,
+    `--prompt=${prompt}`,
+    '--size', size,
+    '--quality', quality,
+  ];
+  if (background) args.push('--background', background);
+  if (referenceImage) args.push('--reference_images', String(referenceImage));
+  args.push('--json');
+  return args;
+}
+
 export function selectedRunItems(flags = {}, catalog = buildPack6ArtCatalog()) {
+  if (flags.only != null && flags.only !== false) {
+    const only = String(flags.only).trim();
+    if (!only) throw new Error('--only 不得为空');
+    if (only === 'banners') {
+      return catalog.banners.filter((item) => item.slotType === 'route-banner');
+    }
+    const all = [...catalog.banners, ...catalog.portraits];
+    const matched = all.filter((item) => item.id === only || item.safeId === only);
+    if (!matched.length) throw new Error(`--only 指定的槽位不存在：${only}`);
+    return matched;
+  }
   const kind = String(flags.kind ?? 'all').trim().toLowerCase();
   if (!['banners', 'portraits', 'all'].includes(kind)) {
     throw new Error('--kind 仅支持 banners、portraits 或 all');
   }
-  const items = kind === 'all' ? [...catalog.banners, ...catalog.portraits] : catalog[kind];
+  let items = kind === 'all' ? [...catalog.banners, ...catalog.portraits] : catalog[kind];
+  if (kind === 'banners' && flags['reference-dir']) {
+    items = items.filter((item) => item.slotType === 'route-banner');
+  }
   if (!flags.ids) return items;
   const ids = String(flags.ids).split(',').map((value) => value.trim()).filter(Boolean);
   if (!ids.length) throw new Error('--ids 不得为空');
@@ -647,6 +758,7 @@ async function generateViaMagpieOnce({
   size,
   quality,
   background,
+  referenceImage = null,
   execMagpie = defaultExecMagpie,
   fetchImpl = null,
   retries = MAGPIE_MAX_RETRIES,
@@ -654,16 +766,14 @@ async function generateViaMagpieOnce({
   pollIntervalMs = MAGPIE_POLL_INTERVAL_MS,
   maxPollAttempts = MAGPIE_MAX_POLL_ATTEMPTS,
 }) {
-  const args = [
-    'tool',
-    'generate_image',
-    '--model', model,
-    `--prompt=${prompt}`,
-    '--size', size,
-    '--quality', quality,
-  ];
-  if (background) args.push('--background', background);
-  args.push('--json');
+  const args = buildMagpieGenerateArgs({
+    prompt,
+    model,
+    size,
+    quality,
+    background,
+    referenceImage,
+  });
 
   let parsed = await execMagpieWithRetry(args, { execMagpie, retries, retryBaseDelayMs });
 
@@ -716,6 +826,7 @@ export async function generateViaMagpie(options) {
     size,
     quality = 'high',
     background = 'opaque',
+    referenceImage = null,
     execMagpie = defaultExecMagpie,
     fetchImpl = null,
     retries = MAGPIE_MAX_RETRIES,
@@ -732,6 +843,7 @@ export async function generateViaMagpie(options) {
         size,
         quality,
         background,
+        referenceImage,
         execMagpie,
         fetchImpl,
         retries,
@@ -754,6 +866,7 @@ export async function generateViaMagpie(options) {
         size,
         quality,
         background: 'opaque',
+        referenceImage,
         execMagpie,
         fetchImpl,
         retries,
@@ -804,20 +917,34 @@ async function generateToFile({
   file,
   candidate,
   force = false,
+  referenceImage = null,
+  referenceSha256 = null,
   execMagpie = defaultExecMagpie,
   fetchImpl = null,
 }) {
-  const prompt = candidatePrompt(item, candidate - 1);
+  const basePrompt = candidatePrompt(item, candidate - 1);
+  const prompt = buildReferencePrompt(basePrompt, referenceImage);
   const hash = promptHash(prompt);
   const requestedBackground = item.requestedBackground;
+  const cacheKey = computeReferenceCacheKey({
+    prompt,
+    providerModel,
+    quality,
+    background: requestedBackground,
+    referenceSha256,
+  });
   const metaFile = `${file}.meta.json`;
   const previous = await readJson(metaFile);
+  const referenceMatches = referenceSha256
+    ? previous?.referenceSha256 === referenceSha256 && previous?.cacheKey === cacheKey
+    : !previous?.referenceSha256;
   const cacheValid = !force
     && fs.existsSync(file)
     && previous?.promptHash === hash
     && previous?.providerModel === providerModel
     && previous?.quality === quality
-    && previous?.requestedBackground === requestedBackground;
+    && previous?.requestedBackground === requestedBackground
+    && referenceMatches;
   if (cacheValid) {
     return { skipped: true, costUsd: 0, meta: previous };
   }
@@ -827,6 +954,7 @@ async function generateToFile({
     size: item.size,
     quality,
     background: requestedBackground,
+    referenceImage,
     execMagpie,
     fetchImpl,
   });
@@ -840,6 +968,9 @@ async function generateToFile({
     providerModel: result.providerModel,
     quality,
     promptHash: hash,
+    cacheKey,
+    referenceImage: referenceImage ? path.relative(ROOT, referenceImage).replaceAll(path.sep, '/') : null,
+    referenceSha256: referenceSha256 || null,
     prompt,
     size: item.size,
     outputFormat: 'png',
@@ -860,6 +991,8 @@ async function generateToFile({
     providerModel: meta.providerModel,
     quality,
     promptHash: hash,
+    cacheKey,
+    referenceSha256: referenceSha256 || null,
     costUsd: 0,
   });
   return { skipped: false, costUsd: 0, meta };
@@ -890,6 +1023,11 @@ async function runCommand(flags, catalog) {
   const candidates = positiveInteger(flags.candidates, PACK6_DEFAULT_CANDIDATES, '--candidates');
   const concurrency = positiveInteger(flags.concurrency, PACK6_DEFAULT_CONCURRENCY, '--concurrency');
   const items = selectedRunItems(flags, catalog);
+  if (flags['reference-image'] && flags['reference-dir']) {
+    throw new Error('--reference-image 与 --reference-dir 不能同时使用');
+  }
+  const welcomeRef = resolveWelcomeCoverReference(items, flags['reference-image']);
+  const referenceMap = resolveReferenceImagesForItems(items, flags['reference-dir']);
   const tasks = items.flatMap((item) => Array.from({ length: candidates }, (_, index) => ({
     item,
     candidate: index + 1,
@@ -903,7 +1041,9 @@ async function runCommand(flags, catalog) {
   async function worker() {
     while (cursor < tasks.length) {
       const task = tasks[cursor++];
-      const file = path.join(RAW_DIR, task.item.kind, `${task.item.safeId}-c${task.candidate}.png`);
+      const ref = referenceMap.get(task.item.safeId) ?? (task.item.id === 'welcome-cover' ? welcomeRef : null);
+      const filename = buildRawCandidateFilename(task.item.safeId, task.candidate, ref?.sha256 ?? null);
+      const file = path.join(RAW_DIR, task.item.kind, filename);
       const result = await generateToFile({
         item: task.item,
         providerModel: spec.providerModel,
@@ -911,6 +1051,8 @@ async function runCommand(flags, catalog) {
         file,
         candidate: task.candidate,
         force: Boolean(flags.force),
+        referenceImage: ref?.path ?? null,
+        referenceSha256: ref?.sha256 ?? null,
       });
       completed += 1;
       if (result.skipped) skippedCount += 1;
@@ -935,7 +1077,7 @@ async function main() {
   else if (command === 'dump-catalog') await dumpCatalogCommand(flags, catalog);
   else if (command === 'run') await runCommand(flags, catalog);
   else {
-    throw new Error('用法：--estimate；--dump-catalog [--stdout]；run [--kind banners|portraits|all] [--ids a,b] [--candidates 2] [--concurrency 3] [--quality high] [--model codex/gpt-image-2] [--force]');
+    throw new Error('用法：--estimate；--dump-catalog [--stdout]；run [--kind banners|portraits|all] [--ids a,b] [--only welcome-cover|banners] [--reference-image <path>] [--reference-dir <dir>] [--candidates 2] [--concurrency 3] [--quality high] [--model codex/gpt-image-2] [--force]');
   }
 }
 

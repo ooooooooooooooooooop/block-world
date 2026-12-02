@@ -129,6 +129,16 @@ if(visualsText!==null){
   let info;try{info=await stat(file);}catch(e){if(e.code==='ENOENT')throw new Error(`Declared visual file is missing for ${record.id}: ${record.path}`);throw e;}
   if(!info.isFile())throw new Error(`Declared visual path is not a file for ${record.id}: ${record.path}`);
  }
+ if(visuals.silhouettes!==undefined){
+  if(!Array.isArray(visuals.silhouettes))throw new Error('Invalid data/poi-visuals.json silhouettes structure');
+  for(const record of visuals.silhouettes){
+   if(!record||typeof record.id!=='string'||!record.id||typeof record.name!=='string'||!record.name||typeof record.path!=='string'||!/^assets\/ui\/silhouettes\/[^/]+\.webp$/.test(record.path)||record.width!==128||record.height!==128)throw new Error('Invalid silhouettes visual record');
+   const file=resolve(root,record.path),assets=resolve(root,'assets/ui');
+   if(!file.startsWith(assets+'/')&&!file.startsWith(assets+'\\'))throw new Error(`Visual path escapes assets/ui: ${record.path}`);
+   let info;try{info=await stat(file);}catch(e){if(e.code==='ENOENT')throw new Error(`Declared visual file is missing for ${record.id}: ${record.path}`);throw e;}
+   if(!info.isFile())throw new Error(`Declared visual path is not a file for ${record.id}: ${record.path}`);
+  }
+ }
  await cp(resolve(root,'data/poi-visuals.json'),visualsOut);
 }else await rm(visualsOut,{force:true});
 const {validPack6Art,validNpcDialoguesV2,validWalkStories,validPoiChronicles}=await import('../src/city-stories.mjs');

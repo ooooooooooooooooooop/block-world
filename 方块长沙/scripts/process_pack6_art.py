@@ -35,11 +35,10 @@ def _flat_pixels(image):
     return image.get_flattened_data() if hasattr(image, "get_flattened_data") else image.getdata()
 
 
-def load_catalog(persist=True):
+def load_catalog():
     """Regenerate from the Node catalog so Pack-6 slots stay single-source-of-truth."""
     cmd = ["node", "scripts/generate-pack6-art.mjs", "--dump-catalog"]
-    if not persist:
-        cmd.append("--stdout")
+    cmd.append("--stdout")
     result = subprocess.run(
         cmd,
         cwd=ROOT,
@@ -50,11 +49,7 @@ def load_catalog(persist=True):
     )
     if result.returncode:
         raise RuntimeError(f"Node 包 6 清册导出失败：{result.stderr.strip() or result.stdout.strip()}")
-    if persist:
-        with CATALOG_FILE.open("r", encoding="utf-8") as handle:
-            catalog = json.load(handle)
-    else:
-        catalog = json.loads(result.stdout)
+    catalog = json.loads(result.stdout)
     if len(catalog.get("banners", [])) != 7 or len(catalog.get("portraits", [])) != 14:
         raise ValueError("包 6 清册必须精确包含 7 张全景横幅与 14 款路人立绘")
     return catalog
@@ -73,15 +68,69 @@ def atomic_write(file, content):
             os.unlink(temporary)
 
 
-def atomic_json(file, value):
-    content = (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    atomic_write(file, content)
+def json_bytes(value):
+    return (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
-def atomic_image(file, image, image_format="PNG"):
+def png_bytes(image):
     buffer = io.BytesIO()
-    image.save(buffer, format=image_format)
-    atomic_write(file, buffer.getvalue())
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _commit_staged_writes(staged_writes):
+    prepared = []
+    committed = []
+    temporary_paths = []
+    errors = []
+    failure = None
+
+    def stage(target, suffix, content):
+        with tempfile.NamedTemporaryFile(dir=target.parent, prefix=target.name + ".",
+                                         suffix=suffix, delete=False) as handle:
+            path = Path(handle.name)
+            temporary_paths.append(path)
+            handle.write(content)
+            handle.flush()
+        return path
+
+    try:
+        for path, content in staged_writes:
+            target = Path(path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temp = stage(target, ".tmp", content)
+            backup = stage(target, ".bak", target.read_bytes()) if target.exists() else None
+            prepared.append((target, temp, backup))
+
+        for target, temp, backup in prepared:
+            try:
+                os.replace(temp, target)
+            finally:
+                # A wrapper may report failure after the rename completed.
+                if not temp.exists():
+                    committed.append((target, backup))
+    except BaseException as exc:
+        failure = exc
+        for target, backup in reversed(committed):
+            try:
+                if backup is None:
+                    target.unlink(missing_ok=True)
+                else:
+                    os.replace(backup, target)
+            except Exception as error:
+                errors.append(f"restore {target}: {error}")
+        raise
+    finally:
+        for path in temporary_paths:
+            try:
+                path.unlink(missing_ok=True)
+            except Exception as error:
+                errors.append(f"remove {path}: {error}")
+        if errors:
+            details = RuntimeError("\n".join(errors))
+            if failure is not None:
+                raise failure from details
+            raise details
 
 
 def sha256(content):
@@ -284,11 +333,40 @@ def portrait_score(result):
     }
 
 
-def select_candidate(item, raw_dir):
+def resolve_reference_sha(reference_image):
+    ref_path = Path(reference_image)
+    if not ref_path.is_file():
+        raise FileNotFoundError(f"缺少参考图文件：{ref_path}")
+    return sha256(ref_path.read_bytes())
+
+
+def resolve_reference_dir_shas(items, reference_dir):
+    ref_dir = Path(reference_dir)
+    if not ref_dir.is_dir():
+        raise FileNotFoundError(f"参考图目录不存在：{ref_dir}")
+    shas = {}
+    for item in items:
+        ref_path = ref_dir / f"{item['safeId']}.png"
+        if not ref_path.is_file():
+            raise FileNotFoundError(f"缺少横幅参考图（{item['id']}）：{ref_path}")
+        shas[item["id"]] = sha256(ref_path.read_bytes())
+    return shas
+
+
+def select_candidate(item, raw_dir, *, reference_sha=None):
     kind_dir = Path(raw_dir) / item["kind"]
-    files = sorted(kind_dir.glob(item["safeId"] + "-c*.png"))
-    if not files:
-        raise FileNotFoundError(f"缺少 {item['kind']}/{item['id']} 的候选原图：{kind_dir}")
+    if reference_sha:
+        ref_tag = str(reference_sha)[:12]
+        files = sorted(kind_dir.glob(f"{item['safeId']}-c*-ref-{ref_tag}.png"))
+        if not files:
+            raise FileNotFoundError(f"缺少 {item['kind']}/{item['id']} 对应参考图 SHA ({ref_tag}) 的候选原图：{kind_dir}")
+    else:
+        files = sorted(kind_dir.glob(item["safeId"] + "-c*.png"))
+        if not files:
+            raise FileNotFoundError(f"缺少 {item['kind']}/{item['id']} 的候选原图：{kind_dir}")
+        ref_files = [file for file in files if "-ref-" in file.stem]
+        if ref_files:
+            files = ref_files
     best = None
     metrics = []
     for file in files:
@@ -365,7 +443,7 @@ def manifest_document(welcome_cover, route_banners, portraits_by_role):
     }
 
 
-def write_contact_sheet(entries, kind, file):
+def contact_sheet_bytes(entries, kind):
     columns = 2 if kind == "banners" else 7
     cell_width, cell_height = (420, 270) if kind == "banners" else (164, 184)
     rows = math.ceil(len(entries) / columns)
@@ -386,21 +464,137 @@ def write_contact_sheet(entries, kind, file):
             panel.alpha_composite(thumb, (6, 6))
             sheet.paste(panel.convert("RGB"), (x + 12, y + 8))
         draw.text((x + 12, y + cell_height - 26), item["safeId"][:34], fill="#f2e8d5")
-    atomic_image(file, sheet)
+    return png_bytes(sheet)
 
 
-def pack_catalog(catalog, *, raw_dir=RAW_DIR, assets_dir=ASSETS_DIR, manifest_file=MANIFEST_FILE, preview_dir=PREVIEW_DIR):
+def pack_welcome_cover_only(
+    catalog,
+    *,
+    raw_dir=RAW_DIR,
+    assets_dir=ASSETS_DIR,
+    manifest_file=MANIFEST_FILE,
+    preview_dir=PREVIEW_DIR,
+    reference_image=None,
+    catalog_file=None,
+):
+    manifest_file = Path(manifest_file)
+    if not manifest_file.is_file():
+        raise FileNotFoundError(f"单项更新 welcome-cover 要求既有 manifest 存在：{manifest_file}")
+    existing = json.loads(manifest_file.read_text(encoding="utf-8"))
+    if not isinstance(existing.get("banners"), list) or not isinstance(existing.get("portraitsByRole"), dict):
+        raise ValueError(f"既有 manifest 缺少 banners 或 portraitsByRole：{manifest_file}")
+    item = next((entry for entry in catalog["banners"] if entry.get("slotType") == "welcome-cover" or entry["id"] == "welcome-cover"), None)
+    if item is None:
+        raise ValueError("包 6 清册缺少 welcome-cover 槽位")
+    reference_sha = resolve_reference_sha(reference_image) if reference_image is not None else None
+    result, metrics = select_candidate(item, raw_dir, reference_sha=reference_sha)
+    target_path = output_file_for(item, assets_dir)
+    welcome_cover = banner_record(item, result)
+    document = manifest_document(welcome_cover, existing["banners"], existing["portraitsByRole"])
+
+    staged_writes = [(catalog_file, json_bytes(catalog))] if catalog_file else []
+    staged_writes.append((target_path, result["bytes"]))
+    if preview_dir is not None:
+        staged_writes.append((Path(preview_dir) / "welcome-cover-selection-metrics.json", json_bytes({"banners:welcome-cover": metrics})))
+    staged_writes.append((manifest_file, json_bytes(document)))
+    _commit_staged_writes(staged_writes)
+    return document
+
+
+def pack_banners_only(
+    catalog,
+    *,
+    raw_dir=RAW_DIR,
+    assets_dir=ASSETS_DIR,
+    manifest_file=MANIFEST_FILE,
+    preview_dir=PREVIEW_DIR,
+    reference_dir=None,
+    catalog_file=None,
+):
+    manifest_file = Path(manifest_file)
+    if not manifest_file.is_file():
+        raise FileNotFoundError(f"单项更新 banners 要求既有 manifest 存在：{manifest_file}")
+    existing = json.loads(manifest_file.read_text(encoding="utf-8"))
+    if not isinstance(existing.get("welcomeCover"), dict) or not isinstance(existing.get("portraitsByRole"), dict):
+        raise ValueError(f"既有 manifest 缺少 welcomeCover 或 portraitsByRole：{manifest_file}")
+    route_items = [entry for entry in catalog["banners"] if entry.get("slotType") == "route-banner"]
+    if len(route_items) != 6:
+        raise ValueError(f"包 6 清册必须包含 6 张景区路线横幅，当前为 {len(route_items)}")
+    ref_shas = resolve_reference_dir_shas(route_items, reference_dir) if reference_dir is not None else {}
+
+    route_banners = []
+    preview_entries = []
+    selection_metrics = {}
+    staged_writes = [(catalog_file, json_bytes(catalog))] if catalog_file else []
+
+    for item in route_items:
+        result, metrics = select_candidate(item, raw_dir, reference_sha=ref_shas.get(item["id"]))
+        selection_metrics[f"banners:{item['id']}"] = metrics
+        target_path = output_file_for(item, assets_dir)
+        staged_writes.append((target_path, result["bytes"]))
+        route_banners.append(banner_record(item, result))
+        preview_entries.append((item, result["image"]))
+
+    document = manifest_document(existing["welcomeCover"], route_banners, existing["portraitsByRole"])
+    if preview_dir is not None:
+        staged_writes.append((Path(preview_dir) / "banners-contact-sheet.png", contact_sheet_bytes(preview_entries, "banners")))
+        staged_writes.append((Path(preview_dir) / "banners-selection-metrics.json", json_bytes(selection_metrics)))
+    staged_writes.append((manifest_file, json_bytes(document)))
+    _commit_staged_writes(staged_writes)
+    return document
+
+
+def pack_catalog(
+    catalog,
+    *,
+    raw_dir=RAW_DIR,
+    assets_dir=ASSETS_DIR,
+    manifest_file=MANIFEST_FILE,
+    preview_dir=PREVIEW_DIR,
+    only=None,
+    reference_image=None,
+    reference_dir=None,
+    catalog_file=None,
+):
+    if only is not None:
+        normalized = str(only).strip()
+        if normalized == "welcome-cover":
+            return pack_welcome_cover_only(
+                catalog,
+                raw_dir=raw_dir,
+                assets_dir=assets_dir,
+                manifest_file=manifest_file,
+                preview_dir=preview_dir,
+                reference_image=reference_image,
+                catalog_file=catalog_file,
+            )
+        if normalized == "banners":
+            return pack_banners_only(
+                catalog,
+                raw_dir=raw_dir,
+                assets_dir=assets_dir,
+                manifest_file=manifest_file,
+                preview_dir=preview_dir,
+                reference_dir=reference_dir,
+                catalog_file=catalog_file,
+            )
+        raise ValueError(f"--only / --slot 当前仅支持 welcome-cover 或 banners，收到：{normalized}")
+    welcome_ref_sha = resolve_reference_sha(reference_image) if reference_image is not None else None
+    route_items = [entry for entry in catalog["banners"] if entry.get("slotType") == "route-banner"]
+    banner_ref_shas = resolve_reference_dir_shas(route_items, reference_dir) if reference_dir is not None else {}
     welcome_cover = None
     route_banners = []
     portraits_by_role = {}
     preview_entries = {"banners": [], "portraits": []}
     selection_metrics = {}
+    staged_writes = [(catalog_file, json_bytes(catalog))] if catalog_file else []
 
     for item in catalog["banners"]:
-        result, metrics = select_candidate(item, raw_dir)
+        item_ref_sha = welcome_ref_sha if item.get("slotType") == "welcome-cover" else banner_ref_shas.get(item["id"])
+        result, metrics = select_candidate(item, raw_dir, reference_sha=item_ref_sha)
         selection_metrics[f"banners:{item['id']}"] = metrics
         target_path = output_file_for(item, assets_dir)
-        atomic_write(target_path, result["bytes"])
+        staged_writes.append((target_path, result["bytes"]))
         record = banner_record(item, result)
         if item.get("slotType") == "welcome-cover":
             welcome_cover = record
@@ -412,7 +606,7 @@ def pack_catalog(catalog, *, raw_dir=RAW_DIR, assets_dir=ASSETS_DIR, manifest_fi
         result, metrics = select_candidate(item, raw_dir)
         selection_metrics[f"portraits:{item['id']}"] = metrics
         target_path = output_file_for(item, assets_dir)
-        atomic_write(target_path, result["bytes"])
+        staged_writes.append((target_path, result["bytes"]))
         record = portrait_record(item, result)
         portraits_by_role.setdefault(item["role"], []).append(record)
         preview_entries["portraits"].append((item, result["image"]))
@@ -422,13 +616,14 @@ def pack_catalog(catalog, *, raw_dir=RAW_DIR, assets_dir=ASSETS_DIR, manifest_fi
     if len(portraits_by_role) != 7 or any(len(items) != 2 for items in portraits_by_role.values()):
         raise ValueError("包 6B 打包结果必须包含 7 类角色 × 2 造型共 14 款立绘")
 
-    if preview_dir is not None:
-        write_contact_sheet(preview_entries["banners"], "banners", Path(preview_dir) / "banners-contact-sheet.png")
-        write_contact_sheet(preview_entries["portraits"], "portraits", Path(preview_dir) / "portraits-contact-sheet.png")
-        atomic_json(Path(preview_dir) / "selection-metrics.json", selection_metrics)
-
     document = manifest_document(welcome_cover, route_banners, portraits_by_role)
-    atomic_json(manifest_file, document)
+
+    if preview_dir is not None:
+        staged_writes.append((Path(preview_dir) / "banners-contact-sheet.png", contact_sheet_bytes(preview_entries["banners"], "banners")))
+        staged_writes.append((Path(preview_dir) / "portraits-contact-sheet.png", contact_sheet_bytes(preview_entries["portraits"], "portraits")))
+        staged_writes.append((Path(preview_dir) / "selection-metrics.json", json_bytes(selection_metrics)))
+    staged_writes.append((manifest_file, json_bytes(document)))
+    _commit_staged_writes(staged_writes)
     return document
 
 
@@ -470,7 +665,7 @@ def _make_synthetic_portrait(seed_index, *, transparent=False, bg="#F7F3EC"):
 
 
 def self_test():
-    catalog = load_catalog(persist=False)
+    catalog = load_catalog()
     with tempfile.TemporaryDirectory(prefix="pack6-self-test-") as temporary:
         temp_root = Path(temporary)
         temp_raw = temp_root / "raw"
@@ -512,12 +707,12 @@ def self_test():
 
         # 2) End-to-end synthetic 21-slot x 2-candidate pack test inside temp dir only.
         for index, item in enumerate(catalog["banners"]):
-            atomic_image(temp_raw / "banners" / f"{item['safeId']}-c1.png", _make_synthetic_banner(index, white_frame=True))
-            atomic_image(temp_raw / "banners" / f"{item['safeId']}-c2.png", _make_synthetic_banner(index, white_frame=False))
+            atomic_write(temp_raw / "banners" / f"{item['safeId']}-c1.png", png_bytes(_make_synthetic_banner(index, white_frame=True)))
+            atomic_write(temp_raw / "banners" / f"{item['safeId']}-c2.png", png_bytes(_make_synthetic_banner(index, white_frame=False)))
 
         for index, item in enumerate(catalog["portraits"]):
-            atomic_image(temp_raw / "portraits" / f"{item['safeId']}-c1.png", _make_synthetic_portrait(index, transparent=False, bg="#FFFFFF"))
-            atomic_image(temp_raw / "portraits" / f"{item['safeId']}-c2.png", _make_synthetic_portrait(index, transparent=True))
+            atomic_write(temp_raw / "portraits" / f"{item['safeId']}-c1.png", png_bytes(_make_synthetic_portrait(index, transparent=False, bg="#FFFFFF")))
+            atomic_write(temp_raw / "portraits" / f"{item['safeId']}-c2.png", png_bytes(_make_synthetic_portrait(index, transparent=True)))
 
         packed = pack_catalog(
             catalog,
@@ -570,22 +765,35 @@ def main():
     parser.add_argument("--raw-dir", default=str(RAW_DIR))
     parser.add_argument("--assets-dir", default=str(ASSETS_DIR))
     parser.add_argument("--manifest-file", default=str(MANIFEST_FILE))
+    parser.add_argument("--preview-dir", default=str(PREVIEW_DIR))
+    parser.add_argument("--only", "--slot", dest="only", default=None, help="仅单项更新指定槽位（支持 welcome-cover 或 banners）")
+    parser.add_argument("--reference-image", default=None, help="welcome-cover 参考图路径；指定时仅筛选匹配该参考图 SHA 的封面候选原图")
+    parser.add_argument("--reference-dir", default=None, help="6 条游线横幅参考图目录；指定时按各横幅参考图 SHA 精确筛选候选原图")
     args = parser.parse_args()
 
     if args.self_test:
         self_test()
         return
 
-    catalog = load_catalog(persist=True)
+    catalog = load_catalog()
     document = pack_catalog(
         catalog,
         raw_dir=Path(args.raw_dir),
+        catalog_file=CATALOG_FILE,
         assets_dir=Path(args.assets_dir),
         manifest_file=Path(args.manifest_file),
-        preview_dir=PREVIEW_DIR,
+        preview_dir=Path(args.preview_dir),
+        only=args.only,
+        reference_image=Path(args.reference_image) if args.reference_image else None,
+        reference_dir=Path(args.reference_dir) if args.reference_dir else None,
     )
-    portrait_count = sum(len(items) for items in document["portraitsByRole"].values())
-    print(f"pack6 完成：1 张主封面 + {len(document['banners'])} 张景区路线封面 + {portrait_count} 款路人立绘；data/pack6-art.json 已原子写出。")
+    if args.only == "welcome-cover":
+        print(f"pack6 单项更新完成：{args.only} ({document['welcomeCover']['width']}x{document['welcomeCover']['height']}, {document['welcomeCover']['bytes']} bytes)；其余 banners 与 portraitsByRole 完整保留。")
+    elif args.only == "banners":
+        print(f"pack6 批次更新完成：{args.only}（{len(document['banners'])} 张 768x512 游线横幅）；welcomeCover 与 portraitsByRole 完整保留。")
+    else:
+        portrait_count = sum(len(items) for items in document["portraitsByRole"].values())
+        print(f"pack6 完成：1 张主封面 + {len(document['banners'])} 张景区路线封面 + {portrait_count} 款路人立绘；data/pack6-art.json 已原子写出。")
 
 
 if __name__ == "__main__":

@@ -148,6 +148,7 @@ body.photo-mode #guide-player{display:none}
 .stamp-wall-entry.visited small{color:#e9bf72}.stamp-wall-entry.visited.tilt-0{transform:rotate(-1.4deg)}.stamp-wall-entry.visited.tilt-1{transform:rotate(1.1deg)}.stamp-wall-entry.visited.tilt-2{transform:rotate(-.6deg)}
 .stamp-wall-entry.unvisited .stamp-paper{border-color:#827c70;background:rgba(225,222,211,.82)}
 .stamp-wall-entry.unvisited img{filter:grayscale(1);opacity:.24}.stamp-wall-entry.unvisited strong{color:#a9afb0}
+.poi-stamp-badge.unvisited img.is-silhouette,.stamp-wall-entry.unvisited img.is-silhouette{image-rendering:pixelated;filter:none;opacity:.92}
 #guide-places .guide-place-postcard{display:block;width:100%;height:auto;aspect-ratio:3/2;object-fit:cover;margin:0 0 12px;border:4px solid #eee3cb;box-shadow:2px 3px 0 #10182088;background:#17242b}
 #postcard-lightbox{position:fixed;inset:0;z-index:40;display:grid;place-items:center;padding:4vh 4vw;background:#0a111bdc;backdrop-filter:blur(4px)}
 .postcard-lightbox-card{position:relative;width:min(940px,92vw);max-height:92vh;overflow:auto;padding:23px;background:#222b37;border:2px solid #a99570;box-shadow:8px 8px 0 #080d14aa}
