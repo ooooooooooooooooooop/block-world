@@ -2,9 +2,28 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {PHOTO_LOOKOUTS,completedLookout} from '../src/city-experience.mjs';
-import {createJourney} from '../src/journey.mjs';
+import {createJourney,guideSubjects} from '../src/journey.mjs';
 import {openPhotoAlbum,readPhotoStamps,storeAlbumPhoto} from '../src/photo-album.mjs';
 import {visibleObjectSubjects} from '../src/scene-subjects.mjs';
+
+test('guide collapses legacy canopy pieces and typed aliases, preserving distinct same-name places',()=>{
+  const subjects=Object.fromEntries([
+    ['osm:1552467172','五一广场钢廊架'],['osm:way/1552467173','五一广场钢廊架'],['site:wuyi-steel-canopy','五一广场钢廊架'],
+    ['osm:54321','旧街'],['osm:way/54321','旧街'],['osm:relation/12345','旧街'],
+  ].map(([key,name])=>[key,{key,name,firstPhotoId:key}]));
+  assert.deepEqual(guideSubjects({subjects}).map(subject=>subject.key),['site:wuyi-steel-canopy','osm:way/54321','osm:relation/12345']);
+  assert.equal(Object.keys(subjects).length,6);
+});
+
+test('journey restores independent cycling mileage and keeps the walking-only goal',()=>{
+  const journey=createJourney({saved:{schemaVersion:2,distance:45},distanceRidden:250});
+  journey.observeDistance(49,1250);
+  const restored=createJourney({saved:journey.snapshot(),distance:20,distanceRidden:5});
+  assert.equal(restored.snapshot().distance,49);
+  assert.equal(restored.snapshot().distanceRidden,1250);
+  assert.equal(restored.goals().find(g=>g.id==='first-walk').done,false);
+  assert.equal(restored.milestones({rows:[]}).find(g=>g.id==='first-ride').done,true);
+});
 
 // Exercise the request ordering and keep writes private until the commit event.
 function albumFixture(legacy=null) {

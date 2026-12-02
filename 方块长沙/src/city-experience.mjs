@@ -1,6 +1,12 @@
 import { WUYI } from './wuyi-data.mjs';
 import {SCENIC_COMPOUNDS} from './scenic-compounds-data.mjs';
 import {poiObjectId,connectionEntranceAnchors} from './place-bindings.mjs';
+export const playerDistrict = name => !name || /待核/.test(name) ? '其他地点' : name;
+export const hasMapPosition = place => Number.isFinite(place?.world?.x) && Number.isFinite(place?.world?.z);
+export function canQuickTravel(place, destination) {
+  return hasMapPosition(place) && destination?.public === true &&
+    ['entrance','observation'].includes(destination.role);
+}
 const center = id => {
   const points = WUYI.features[id].polygon.slice(0,-1);
   return { x: points.reduce((sum,p)=>sum+p[0],0)/points.length,

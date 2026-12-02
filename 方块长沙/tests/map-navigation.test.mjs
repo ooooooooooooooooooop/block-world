@@ -1,6 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {BREADCRUMB_LIMIT,createBreadcrumbTrail,mapProjection,visibleMapSegments} from '../src/map-navigation.mjs';
+import {layoutMapPlaces,pickMapMarker,routeProgressText} from '../src/game-hud.mjs';
+
+test('live route text follows the remaining distance, ETA and obstruction',()=>{
+  assert.match(routeProgressText({remainingMeters:1510,estimatedSeconds:600,phase:'walking'}),/1\.5 公里 · 约 10 分钟/);
+  assert.match(routeProgressText({remainingMeters:120,estimatedSeconds:75,phase:'walking'}),/120 米 · 约 2 分钟/);
+  assert.match(routeProgressText({remainingMeters:0,estimatedSeconds:0,phase:'arrived'}),/已走完路线/);
+  assert.match(routeProgressText({remainingMeters:120,estimatedSeconds:75,phase:'blocked',
+    stopReason:{code:'route-level-mismatch',message:'楼层未接通。'}}),/楼层未接通。.*重新规划/);
+});
+
+test('low-zoom places aggregate without swallowing selected or overlapping special markers',()=>{
+  const places=[['a',80,80],['b',85,83],['selected',82,84],['outside',500,500]].map(([id,x,z])=>({id,world:{x,z}}));
+  const special={rect:{x:74,y:75,width:16,height:16},stop:'metro'};
+  const options={project:(x,z)=>[x,z],width:200,height:200,selectedId:'selected',protectedRects:[special.rect]};
+  const [group]=layoutMapPlaces(places,{...options,scale:.02});
+  assert.deepEqual(group.places.map(p=>p.id),['a','b']);
+  assert.equal(pickMapMarker([group,special],82,82),special);
+  assert.equal(pickMapMarker([group,special],group.rect.x+group.radius,group.rect.y+group.radius),group);
+  assert.deepEqual(layoutMapPlaces(places,{...options,scale:.2}).map(m=>m.places.length),[1,1]);
+});
 
 test('breadcrumb sampling follows cumulative displacement, turns and the interval floor',()=>{
   const trail=createBreadcrumbTrail();

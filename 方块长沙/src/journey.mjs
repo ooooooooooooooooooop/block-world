@@ -2,12 +2,41 @@ import {createItineraryProgress,LANDMARK_STAMPS} from './itineraries.mjs';
 import {ALBUM_TIMES,ALBUM_WEATHERS} from './photo-album.mjs';
 import {subjectIdentity} from './place-bindings.mjs';
 import {PHOTO_LOOKOUTS} from './city-experience.mjs';
+import {dedupePhotoSubjects} from './scene-subjects.mjs';
 // Travel progress is shared by the HUD, journal, field guide and local save.
 // Only completed world interactions and successful photo transactions enter it.
 const records = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 const finiteDistance = (value) => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
 
-export function createJourney({ pois = [], saved, legacyVisited = [], distance = 0, onComplete } = {}) {
+export function guideSubjects(data) {
+  const aliases = new Map();
+  const register = (alias, key) => {
+    if (alias && key) aliases.set(alias, aliases.has(alias) && aliases.get(alias) !== key ? null : key);
+  };
+  for (const [savedKey, subject] of Object.entries(data.subjects ?? {})) {
+    const key = subject?.objectId ?? subject?.key ?? savedKey;
+    const typed = key.match?.(/^osm:(?:way|node|relation)\/(\d+)$/);
+    if (typed) register('osm:'+typed[1], key);
+  }
+  for (const photo of Object.values(data.photos ?? {})) {
+    for (const subject of Array.isArray(photo?.subjects) ? photo.subjects : []) {
+      const key = subject.objectId ?? (subject.osmType ? subjectIdentity(subject) : null);
+      if (!key) continue;
+      for (const alias of subject.legacySubjectKeys ?? []) register(alias, key);
+      if (subject.osmId != null) register('osm:'+subject.osmId, key);
+    }
+  }
+  const unique = new Map();
+  for (const [savedKey, subject] of Object.entries(data.subjects ?? {})) {
+    if (!subject?.name) continue;
+    const identity = subject.objectId ?? subject.key ?? savedKey;
+    const key = aliases.get(identity) ?? identity;
+    if (!unique.has(key) || identity === key) unique.set(key, {...subject,key,objectId:key});
+  }
+  return dedupePhotoSubjects([...unique.values()]).map(subject=>({...subject,key:subject.objectId}));
+}
+
+export function createJourney({ pois = [], saved, legacyVisited = [], distance = 0, distanceRidden = 0, onComplete } = {}) {
   const restored = records(saved);
   const exploration = createItineraryProgress(restored.explorationV1,onComplete);
   const lookoutIds = PHOTO_LOOKOUTS.map(goal=>goal.id);
@@ -26,6 +55,7 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
     subjects: { ...records(restored.subjects) },
     encounters: { ...records(restored.encounters) },
     distance: Math.max(finiteDistance(distance), finiteDistance(restored.distance)),
+    distanceRidden: Math.max(finiteDistance(distanceRidden), finiteDistance(restored.distanceRidden)),
   };
   for (const id of Array.isArray(legacyVisited)?legacyVisited:[]) {
     const poi = pois.find((p) => p.id === id);
@@ -75,7 +105,10 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
     };
     return true;
   }
-  function observeDistance(value) { state.distance = Math.max(state.distance, finiteDistance(value)); }
+  function observeDistance(walked, ridden) {
+    state.distance = Math.max(state.distance, finiteDistance(walked));
+    state.distanceRidden = Math.max(state.distanceRidden, finiteDistance(ridden));
+  }
   function goals() {
     const photoCount = Object.keys(state.photos).length, chatCount = Object.keys(state.encounters).length;
     return [
@@ -93,7 +126,7 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
       if (!restoring) onComplete?.({kind:'photo',...photoCollection});
     }
   }
-  function milestones(ledger, distanceRidden=0) {
+  function milestones(ledger, distanceRidden=state.distanceRidden) {
     const photos = Object.values(state.photos), progress = exploration.snapshot();
     const goal = (id,title,detail,count,target=1) => ({
       id,title,detail,done:count>=target,progress:Math.min(target,count),target,

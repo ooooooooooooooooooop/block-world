@@ -108,7 +108,9 @@ async function checkCrossDistrictTrip(baseUrl){
   }
  };
  const routeKey=key=>page.waitForFunction(key=>window.__game.route?.itineraryStopKey===key,key,{timeout:90000});
- const walkRoute=async (name,{start=()=>page.locator('#auto-walk').press('Enter')}={})=>{
+ const walkRoute=async (name,{start=async()=>{
+  if(!(await state()).autoWalk)await page.locator('#auto-walk').press('Enter');
+ }}={})=>{
   await start();
   const deadline=performance.now()+150000;
   let movement;
@@ -210,6 +212,33 @@ async function checkCrossDistrictTrip(baseUrl){
  };
  try{
   await open('#start-button');
+  assert.match(await page.locator('#walk-hint').textContent(),/第一张照片/);
+  await page.locator('#map-button').click();
+  await page.locator('#poi-search').fill('杜甫江阁');
+  await page.locator('#poi-list .poi-row').filter({hasText:'杜甫江阁'}).first().click();
+  assert.match(await page.locator('#poi-count').textContent(),/当前地图显示 \d+ 处 · \d+ 处可在地图查看/);
+  const fast=page.locator('#poi-detail [data-action="quick-travel"]');
+  const beforeFast=await state();
+  await page.evaluate(()=>{
+   const {world}=window.__game,original=world.quickTravelTo;
+   world.quickTravelTo=async ()=>{
+    world.quickTravelTo=original;
+    return {ok:false,reason:'unsafe-landing'};
+   };
+  });
+  await fast.click();
+  await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('无法安全抵达'));
+  const failedFast=await state(),discoveries=(await save()).journey.discoveries;
+  assert.deepEqual([failedFast.x,failedFast.y,failedFast.z],[beforeFast.x,beforeFast.y,beforeFast.z]);
+  await fast.click();
+  await page.locator('#map-panel').waitFor({state:'hidden'});
+  const afterFast=await state();
+  assert.ok(Math.hypot(afterFast.x-beforeFast.x,afterFast.z-beforeFast.z)>10);
+  assert.equal(afterFast.distanceWalked,beforeFast.distanceWalked);
+  assert.equal(afterFast.mobility.distanceRidden,beforeFast.mobility.distanceRidden);
+  assert.deepEqual((await save()).journey.discoveries,discoveries);
+  evidence.checks.push({name:'fast-travel-atomic-and-distance-neutral',passed:true});
+
   const trip=await page.evaluate(async id=>{
    const {CITY_ITINERARIES}=await import('/src/itineraries.mjs');
    const trip=CITY_ITINERARIES.find(t=>t.id===id);
@@ -225,7 +254,6 @@ async function checkCrossDistrictTrip(baseUrl){
    return game.world.restore({x,z});
   }),true);
   await page.keyboard.press('b');
-  await passport('start').and(page.locator(`[data-value="${id}"]`)).click();
   await page.evaluate(()=>{
    const {world}=window.__game,original=world.planPlaceRoute;
    world.planPlaceRoute=async (...args)=>{
@@ -239,6 +267,7 @@ async function checkCrossDistrictTrip(baseUrl){
     return result;
    };
   });
+  await passport('start').and(page.locator(`[data-value="${id}"]`)).click();
   await passport('go').click();
   await page.waitForFunction(()=>window.qaReleaseRoute,null,{timeout:90000});
   await close('journey-panel');
@@ -270,6 +299,7 @@ async function checkCrossDistrictTrip(baseUrl){
     else await passport('go').click();
     await page.waitForFunction(key=>window.__game.route?.itineraryStopKey===key,stop.key,{timeout:90000});
     await page.locator('#journey-panel').waitFor({state:'hidden'});
+    if(!(index===3&&attempt===1))assert.equal((await state()).autoWalk,true,'前往本站应直接开始行走');
     const route=await page.evaluate(()=>{
      const {route,world}=window.__game,{x,z}=world.getState(),destination=route.destination.world;
      return {reachable:route.reachable,distance:route.distance,
@@ -277,6 +307,11 @@ async function checkCrossDistrictTrip(baseUrl){
       sourceRoad:route.segments.some(s=>s.network==='road'&&s.sourceEdge!=null)};
     });
     assert.ok(route.reachable&&route.distance>0&&route.sourceRoad,JSON.stringify(route));
+    if(index===0&&attempt===1){
+     const before=await page.locator('#route-distance').textContent();
+     await page.evaluate(()=>{for(let i=0;i<20;i++)window.__game.world.update(.1,{},false);});
+     await page.waitForFunction(text=>document.querySelector('#route-distance').textContent!==text,before);
+    }
     const pixels=await readMapPixels(page);
     assert.ok(pixels.marker.length>0,`${stop.name}: missing next-stop marker`);
     if(route.offMap){

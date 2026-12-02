@@ -15,6 +15,7 @@ import {
   createCityAudio,
 } from '../src/city-audio.mjs';
 import { SCENIC_DATA } from '../src/scenic-routes.mjs';
+import { canQuickTravel, playerDistrict } from '../src/city-experience.mjs';
 import {
   MAP_MAX_SCALE,
   MAP_MIN_SCALE,
@@ -29,7 +30,18 @@ import {
   isUndergroundMapActive,
   layoutUndergroundExitLabels,
   measureUndergroundMapBadge,
+  renderPassport,
 } from '../src/game-hud.mjs';
+
+test('quick travel requires a located public target and exposes player-friendly district labels',()=>{
+  const place={world:{x:0,z:42}};
+  assert.equal(canQuickTravel(place,{public:true,role:'entrance'}),true);
+  assert.equal(canQuickTravel(place,{public:true,role:'observation'}),true);
+  assert.equal(canQuickTravel(place,{public:true,role:'representative'}),false);
+  assert.equal(canQuickTravel(place,{public:null,role:'entrance'}),false);
+  assert.equal(canQuickTravel({world:null},{public:true,role:'observation'}),false);
+  assert.equal(playerDistrict('归属待核'),'其他地点');
+});
 import { mapProjection } from '../src/map-navigation.mjs';
 import { COURT_PORTALS } from '../src/wuyi-place.mjs';
 import { COURT_TRANSIT } from '../src/wuyi-transit.mjs';
@@ -366,6 +378,7 @@ test('game-hud.mjs 图鉴卡片在播放/加载指定章节时自动同步并高
         observeDistance: noop,
         snapshot: () => ({
           distance: 120,
+          distanceRidden: 1450,
           photos: {},
           discoveries: { 'shared-poi': { id: 'shared-poi', name: '天心阁' } },
           encounters: {},
@@ -389,6 +402,13 @@ test('game-hud.mjs 图鉴卡片在播放/加载指定章节时自动同步并高
 
     // 1) 白天默认高亮主章
     hud.update(state);
+    const stats=fakeDocument.getElementById('journey-stats').innerHTML;
+    assert.match(stats,/120 米<\/strong><span>步行里程/);
+    assert.match(stats,/1\.4 公里<\/strong><span>骑行里程/);
+    renderPassport({ledger:{total:42,rows:[{name:'归属待核',visited:0,total:2,pending:2,open:true}],alongWay:[]},
+      progress:{active:null,completed:{}},milestones:[]});
+    assert.equal(fakeDocument.getElementById('passport-summary').textContent,'护照收录 42 处主景点');
+    assert.match(fakeDocument.getElementById('passport-districts').innerHTML,/>其他地点<\/button>/);
     assert.match(guidePlaces.innerHTML, /class="guide-chapter-tab active" data-guide-poi="shared-poi" data-guide-chapter="primary" aria-pressed="true"/);
     assert.match(guidePlaces.innerHTML, /data-guide-id="primary:shared-poi">收听主章语音导览/);
 
@@ -554,7 +574,7 @@ test('drawMinimap renders underground 6C-hall-6D layer and badge only when activ
 test('app.mjs openPlace and paintMap wire underground return-to-surface navigation and preserve modal focus trap', async () => {
   const app = await readFile(path.join(ROOT, 'src/app.mjs'), 'utf8');
   assert.match(app, /drawUndergroundMapLayer\(c,underground,\{[^}]*exits:false\}/);
-  assert.match(app, /fillText\(t\('我在这里'\),px\+11,py\+4\);[\s\S]*?drawUndergroundMapLayer\(c,underground,\{[^}]*passages:false\}\)[\s\S]*?drawUndergroundMapBadge\(c,underground,/);
+  assert.match(app, /fillText\(t\('我在这里'\),px\+11,py\+4\);[\s\S]*?drawUndergroundMapLayer\(c,underground,\{[^}]*passages:false,[\s\S]*?drawUndergroundMapBadge\(c,underground,/);
   const openPlaceBlock = app.match(/function openPlace\(\{place\}\)\{[\s\S]*?\n\}/)?.[0] ?? '';
   assert.ok(openPlaceBlock, 'openPlace should exist');
   assert.match(openPlaceBlock, /const places=foyer\?\[\]:world\.getMapPlaces\(\)/);

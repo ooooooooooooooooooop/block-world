@@ -63,6 +63,13 @@ export function resolvePoiStamp(visuals, poiId) {
   return resolveVisual(visuals, 'stamps', poiId);
 }
 
+export function stampDisplayName(name) {
+  const characters = Array.from(name);
+  return characters.length >= 4 && characters.every(character => /\p{Script=Han}/u.test(character))
+    ? [characters.slice(0,Math.ceil(characters.length/2)).join(''),characters.slice(Math.ceil(characters.length/2)).join('')]
+    : [name];
+}
+
 export function buildStampWallEntries(visuals, visitedIds = []) {
   if (!Array.isArray(visuals?.stamps)) return [];
   const visited = new Set();
