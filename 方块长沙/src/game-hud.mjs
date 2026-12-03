@@ -16,10 +16,10 @@ const escape = text => String(text??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':
 const subjectName = s => ({'527545451':t('长沙国金中心 T2'),'527545453':t('长沙国金中心 T1')}[s.key?.replace(/^osm:(?:way\/)?/,'')] || s.name);
 const formatDistance = m => m<1000?message`${Math.round(m)} 米`:message`${(m/1000).toFixed(1)} 公里`;
 
-function stampNameMarkup(name) {
+export function stampNameMarkup(name, { breakLines = false } = {}) {
   const parts=stampDisplayName(t(name));
-  return parts.length===1?escape(parts[0]):
-    parts.map(part=>`<span style="white-space:nowrap">${escape(part)}</span>`).join('<wbr>');
+  return parts.length<=1?escape(parts[0]??''):
+    parts.map(part=>`<span class="stamp-name-part">${escape(part)}</span>`).join(breakLines?'<br>':'<wbr>');
 }
 
 export function routeProgressText({remainingMeters,estimatedSeconds,phase,stopReason}) {
@@ -624,7 +624,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
         const silhouette=!stamped&&visual?resolvePoiSilhouette(poiVisuals,goal.id):null;
         const imgSrc=silhouette?silhouette.path:visual?.path;
         const imgAttrs=silhouette?` class="is-silhouette" data-fallback-src="/${escape(visual.path)}"`:'';
-        return `<article class="stamp-wall-entry ${stamped?'visited':'unvisited'}" data-photo-stamp-id="${escape(goal.id)}"><span class="stamp-paper">${visual?`<img${imgAttrs} src="/${escape(imgSrc)}" alt="" loading="lazy" decoding="async" width="128" height="128">`:`<span class="photo-stamp-seal">${escape(t(goal.stamp))}</span>`}</span><strong>${stampNameMarkup(goal.short)}</strong><small title="${escape(t(goal.detail))}">${stamped?t('已盖章'):t('待盖章')}</small></article>`;
+        return `<article class="stamp-wall-entry ${stamped?'visited':'unvisited'}" data-photo-stamp-id="${escape(goal.id)}"><span class="stamp-paper">${visual?`<img${imgAttrs} src="/${escape(imgSrc)}" alt="" loading="lazy" decoding="async" width="128" height="128">`:`<span class="photo-stamp-seal">${stampNameMarkup(goal.stamp,{breakLines:true})}</span>`}</span><strong>${stampNameMarkup(goal.short)}</strong><small title="${escape(t(goal.detail))}">${stamped?t('已盖章'):t('待盖章')}</small></article>`;
       }).join('')}</section>`;
       if(PHOTO_LOOKOUTS.some(goal=>!data.photoStamps?.includes(goal.id)))$('travel-stamps').innerHTML+=html`<p class="empty-note">把朱印对应的地标清晰拍入画面，再保存到相册。</p>`;
       if(typeof $('travel-stamps').querySelectorAll==='function'){

@@ -12,8 +12,9 @@ import {
   resolvePoiSilhouette,
   resolvePoiStamp,
   resolvePoiStampState,
+  stampDisplayName,
 } from '../src/poi-visuals.mjs';
-import { createGameHud } from '../src/game-hud.mjs';
+import { createGameHud, stampNameMarkup } from '../src/game-hud.mjs';
 import { PHOTO_LOOKOUTS } from '../src/city-experience.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -290,4 +291,33 @@ test('留影朱印（photo:ifs-pair）按 photoStamps 判定解锁，不因普�
   const appSrc = await readFile(path.join(ROOT, 'src/app.mjs'), 'utf8');
   assert.match(appSrc, /photoStamps=journeySnapshot\?\.photoStamps\?\?\[\]/);
   assert.match(appSrc, /isPoiStampUnlocked\(poiVisuals,poi,\{visitedIds,photoStamps\}\)/);
+});
+
+test('长中文地名与留影朱印文字排版平衡分行，不产生单字孤行或非法 HTML', () => {
+  const cases = [
+    ['老街留影', ['老街', '留影']],
+    ['影像馆留影', ['影像馆', '留影']],
+    ['美术馆留影', ['美术馆', '留影']],
+    ['隆平水稻博物馆', ['隆平水稻', '博物馆']],
+    ['长沙生态动物园', ['长沙生态', '动物园']],
+    ['太平街北口牌坊', ['太平街', '北口牌坊']],
+    ['谢子龙影像艺术馆', ['谢子龙', '影像艺术馆']],
+    ['橘子洲青年毛泽东艺术雕塑', ['橘子洲', '青年毛泽东', '艺术雕塑']],
+    ['梅溪湖国际文化艺术中心', ['梅溪湖', '国际文化', '艺术中心']],
+  ];
+  for (const [name, expected] of cases) {
+    const parts = stampDisplayName(name);
+    assert.deepEqual(parts, expected, `unexpected split for ${name}`);
+    assert.equal(parts.join(''), name);
+    assert.ok(parts.every((part) => Array.from(part).length >= 2), `single-char orphan in ${name}: ${parts.join('/')}`);
+    const inlineMarkup = stampNameMarkup(name);
+    const sealMarkup = stampNameMarkup(name, { breakLines: true });
+    assert.equal((inlineMarkup.match(/<span class="stamp-name-part">/g) || []).length, parts.length);
+    assert.equal((inlineMarkup.match(/<\/span>/g) || []).length, parts.length);
+    assert.equal((inlineMarkup.match(/<wbr>/g) || []).length, parts.length - 1);
+    assert.equal((sealMarkup.match(/<br>/g) || []).length, parts.length - 1);
+  }
+  assert.deepEqual(stampDisplayName('岳麓山'), ['岳麓山']);
+  assert.equal(stampNameMarkup('岳麓山'), '岳麓山');
+  assert.equal(stampNameMarkup('<script>alert(1)</script>'), '&lt;script&gt;alert(1)&lt;/script&gt;');
 });

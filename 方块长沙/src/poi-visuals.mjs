@@ -82,11 +82,77 @@ export function resolvePoiSilhouette(visuals, poiOrId) {
   return resolveVisual(visuals, 'silhouettes', poiId);
 }
 
+const STAMP_HAN_PREFIXES = [
+  '湖南省', '长沙市', '橘子洲', '梅溪湖', '太平街', '天心阁',
+  '谢子龙', '李自健', '浏阳河', '潮宗街', '长沙', '湖南',
+];
+const STAMP_HAN_SUFFIXES = [
+  '文化艺术中心', '文化园景区', '文化旅游区', '森林植物园', '影像艺术馆',
+  '科学技术馆', '婚庆文化园', '旅游景区', '湿地景区', '艺术雕塑',
+  '北口牌坊', '艺术中心', '博物馆', '动物园', '植物园', '艺术馆',
+  '美术馆', '文化园', '非遗馆', '古城墙', '天际线', '留影',
+  '景区', '广场', '公园', '书院', '故居', '码头',
+];
+
+function splitHanStampName(text, maxLine = 5) {
+  const chars = Array.from(text);
+  const len = chars.length;
+  if (len <= 3) return [text];
+  if (len > 9) {
+    for (const prefix of STAMP_HAN_PREFIXES) {
+      const prefixLen = Array.from(prefix).length;
+      if (text.startsWith(prefix) && prefixLen >= 2 && prefixLen <= maxLine && len - prefixLen >= 4) {
+        return [prefix, ...splitHanStampName(chars.slice(prefixLen).join(''), maxLine)];
+      }
+    }
+    for (const suffix of STAMP_HAN_SUFFIXES) {
+      const suffixLen = Array.from(suffix).length;
+      if (text.endsWith(suffix) && suffixLen >= 2 && suffixLen <= maxLine && len - suffixLen >= 4) {
+        return [...splitHanStampName(chars.slice(0, len - suffixLen).join(''), maxLine), suffix];
+      }
+    }
+    const lines = Math.ceil(len / maxLine);
+    const parts = [];
+    let offset = 0;
+    for (let idx = 0; idx < lines; idx += 1) {
+      const remaining = len - offset;
+      const take = Math.ceil(remaining / (lines - idx));
+      parts.push(chars.slice(offset, offset + take).join(''));
+      offset += take;
+    }
+    return parts;
+  }
+
+  let bestIndex = Math.ceil(len / 2);
+  let bestScore = Infinity;
+  for (let i = 2; i <= len - 2; i += 1) {
+    const left = chars.slice(0, i).join('');
+    const right = chars.slice(i).join('');
+    const leftLen = i;
+    const rightLen = len - i;
+    let score = Math.abs(leftLen - len / 2) * 2;
+    if (leftLen > maxLine) score += (leftLen - maxLine) * 3;
+    if (rightLen > maxLine) score += (rightLen - maxLine) * 3;
+    const hasPrefix = STAMP_HAN_PREFIXES.includes(left);
+    const hasSuffix = STAMP_HAN_SUFFIXES.includes(right);
+    if (hasPrefix && hasSuffix) score -= 5;
+    else if (hasPrefix || hasSuffix) score -= 4;
+    if (leftLen < rightLen) score += 0.05;
+    if (score < bestScore) {
+      bestScore = score;
+      bestIndex = i;
+    }
+  }
+  return [chars.slice(0, bestIndex).join(''), chars.slice(bestIndex).join('')];
+}
+
 export function stampDisplayName(name) {
-  const characters = Array.from(name);
+  const trimmed = String(name ?? '').trim();
+  if (!trimmed) return [''];
+  const characters = Array.from(trimmed);
   return characters.length >= 4 && characters.every(character => /\p{Script=Han}/u.test(character))
-    ? [characters.slice(0,Math.ceil(characters.length/2)).join(''),characters.slice(Math.ceil(characters.length/2)).join('')]
-    : [name];
+    ? splitHanStampName(trimmed)
+    : [trimmed];
 }
 
 export function isPhotoStamp(stamp) {

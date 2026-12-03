@@ -60,6 +60,7 @@ try {
   await fits(['#welcome']);
   await page.setViewportSize({width:390,height:844});
   await tap('#start-button');
+  await page.locator('#topbar').waitFor();
   await expectText('#district-name', /Changsha/);
   await expectText('#touch-interact', /^Interact$/);
   const hud = ['#topbar','#minimap-button','#touch-move','#touch-actions','#toolbar'];
@@ -74,11 +75,57 @@ try {
   assert.equal(await page.locator('[data-photo-stamp-id]').count(), 5);
   await expectText('#passport-itineraries', /Orange Isle Panorama/);
   await expectText('.photo-stamp-wall', /Heiwado/);
+  const silhouetteResult = await page.evaluate(async () => {
+    const imgs = [...document.querySelectorAll('#travel-stamps img.is-silhouette')];
+    for (const img of imgs) {
+      img.loading = 'eager';
+      img.scrollIntoView({ block: 'nearest' });
+    }
+    await Promise.all(imgs.map((img) => (
+      img.complete ? Promise.resolve() : new Promise((resolve) => {
+        img.addEventListener('load', resolve, { once: true });
+        img.addEventListener('error', resolve, { once: true });
+      })
+    )));
+    const allStampImgs = [...document.querySelectorAll('#travel-stamps img')];
+    const unvisitedStampImgs = [...document.querySelectorAll('#travel-stamps .unvisited img')];
+    return {
+      totalCount: allStampImgs.length,
+      unvisitedCount: unvisitedStampImgs.length,
+      count: imgs.length,
+      badPaths: imgs.filter((img) => !/\/assets\/ui\/silhouettes\/[^/]+\.webp$/.test(img.getAttribute('src') || '')).map((img) => img.getAttribute('src')),
+      broken: imgs.filter((img) => !img.complete || img.naturalWidth !== 128 || img.naturalHeight !== 128).map((img) => ({ src: img.getAttribute('src'), naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight })),
+    };
+  });
+  assert.equal(silhouetteResult.totalCount, 39, `expected 39 total stamp wall entries, got ${silhouetteResult.totalCount}`);
+  assert.equal(silhouetteResult.count, silhouetteResult.unvisitedCount, `expected every unvisited stamp (${silhouetteResult.unvisitedCount}) to render a silhouette, got ${silhouetteResult.count}`);
+  assert.ok(silhouetteResult.count >= 35, `expected unvisited stamp silhouettes, got ${silhouetteResult.count}`);
+  assert.deepEqual(silhouetteResult.badPaths, []);
+  assert.deepEqual(silhouetteResult.broken, []);
   await close('journey-panel');
 
   await tap('#tasks-button');
   assert.equal(await page.locator('[data-radio-lang=en]').getAttribute('class'), 'primary');
   await expectText('#walk-radio-list', /Episode 1/);
+  const bannerResult = await page.evaluate(async () => {
+    const imgs = [...document.querySelectorAll('#tasks-panel img[src*="/assets/ui/banners/"]')];
+    for (const img of imgs) {
+      img.loading = 'eager';
+      img.scrollIntoView({ block: 'nearest' });
+    }
+    await Promise.all(imgs.map((img) => (
+      img.complete ? Promise.resolve() : new Promise((resolve) => {
+        img.addEventListener('load', resolve, { once: true });
+        img.addEventListener('error', resolve, { once: true });
+      })
+    )));
+    return {
+      count: imgs.length,
+      broken: imgs.filter((img) => !img.complete || img.naturalWidth === 0).map((img) => ({ src: img.getAttribute('src'), naturalWidth: img.naturalWidth })),
+    };
+  });
+  assert.ok(bannerResult.count >= 6, `expected itinerary banners, got ${bannerResult.count}`);
+  assert.deepEqual(bannerResult.broken, []);
   await close('tasks-panel');
 
   await tap('#minimap-button');

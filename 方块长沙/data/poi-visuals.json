@@ -14,8 +14,8 @@
       "path": "assets/ui/postcards/cs-a-2025-0014.webp",
       "width": 640,
       "height": 426,
-      "bytes": 91754,
-      "sha256": "787979bfb40e906e26eb6711fc6fe814e8501744a74c105df099e82c0501c978"
+      "bytes": 96916,
+      "sha256": "62013e8a9cfb7c8f8f9658725afe661e725de8051dd860fba72daf429af96089"
     },
     {
       "id": "cs-a-2025-0017",
@@ -23,8 +23,8 @@
       "path": "assets/ui/postcards/cs-a-2025-0017.webp",
       "width": 640,
       "height": 426,
-      "bytes": 85238,
-      "sha256": "661325750cbcb2a72fde4b953145da0057d8a58bd38e10179dfb281a5eb61641"
+      "bytes": 93296,
+      "sha256": "4d0029af3a1f65a3f7c3fb6b7e8b7d6cad76fc890673de09be9bcbf239ac78f1"
     },
     {
       "id": "cs-a-2025-0022",
@@ -50,8 +50,8 @@
       "path": "assets/ui/postcards/cs-a-2025-0051.webp",
       "width": 640,
       "height": 426,
-      "bytes": 95726,
-      "sha256": "1865309e1b35943f4bea65860831f22c37ee9b1fabac8dbad168359c26d1ecbd"
+      "bytes": 85048,
+      "sha256": "e6681367ae7c43267fe187e22fa58fcbce8afd8b43ee8c6e65cf9b5f5950fab0"
     },
     {
       "id": "cs-a-2025-0052",
@@ -59,8 +59,8 @@
       "path": "assets/ui/postcards/cs-a-2025-0052.webp",
       "width": 640,
       "height": 426,
-      "bytes": 110748,
-      "sha256": "bea028d9cccd2783cc9fe0eb704c88b630acafb322830d5d6ad3fd232b2cc26d"
+      "bytes": 106540,
+      "sha256": "d07872dc7062b92db83123128471b1950324b49856b4f44f998488b72febcd06"
     },
     {
       "id": "cs-a-2025-0068",
@@ -68,8 +68,8 @@
       "path": "assets/ui/postcards/cs-a-2025-0068.webp",
       "width": 640,
       "height": 426,
-      "bytes": 85608,
-      "sha256": "b7ff6b6ffefac3398f565ae5733c75e72f66baa98a907036063cc2ecb13833ec"
+      "bytes": 100314,
+      "sha256": "b2a9fd654c957fdf7d9e049cbf5dce0d3e11a434ef141f65a3fbd0819f0a3053"
     },
     {
       "id": "cs-a-2025-0120",
@@ -77,8 +77,8 @@
       "path": "assets/ui/postcards/cs-a-2025-0120.webp",
       "width": 640,
       "height": 426,
-      "bytes": 80986,
-      "sha256": "5e57a96a7dcbc49acaf4a4368464bfdca32cf1a949215d7e511c30644e36f2e9"
+      "bytes": 95248,
+      "sha256": "7a2cff249b1dab9c99921defeb29fbea3c680fdf2add2fc8060fd65eba983e3b"
     },
     {
       "id": "cs-a-2025-0219",
@@ -86,8 +86,8 @@
       "path": "assets/ui/postcards/cs-a-2025-0219.webp",
       "width": 640,
       "height": 426,
-      "bytes": 84564,
-      "sha256": "fd7142a57bf957537fb35f3b773b3b55e1e535a38ac69bbbbca3f51a59f6a8b8"
+      "bytes": 92308,
+      "sha256": "87d85ae63910e04b68b923f827f1080ea055ce0194589d9fce30bbac55dd9acf"
     },
     {
       "id": "cs-a-2025-0231",
@@ -95,8 +95,8 @@
       "path": "assets/ui/postcards/cs-a-2025-0231.webp",
       "width": 640,
       "height": 426,
-      "bytes": 88862,
-      "sha256": "bc47e47155bba81528bc93950bc5c38ab01922f3da0baf91ee201a91d47e7325"
+      "bytes": 88570,
+      "sha256": "bcccc22e91f29bdf0854f8a1f5d5290175db5997c15b1945c7aba402c3996cfa"
     },
     {
       "id": "cs-a-2025-0232",
@@ -104,8 +104,8 @@
       "path": "assets/ui/postcards/cs-a-2025-0232.webp",
       "width": 640,
       "height": 426,
-      "bytes": 107790,
-      "sha256": "52ed1fd04cdddeae0e11f367a562c393c2897bad7cbbe29cc6c00c5afb510842"
+      "bytes": 108900,
+      "sha256": "5272a6796b47c5c7e6a254b2d68ac9e896004ef2b3dc329d2704e5d27f080b7d"
     },
     {
       "id": "cs-a-2025-0233",
@@ -113,8 +113,8 @@
       "path": "assets/ui/postcards/cs-a-2025-0233.webp",
       "width": 640,
       "height": 426,
-      "bytes": 82744,
-      "sha256": "1cfdbae07843dee4797e5c4c19b3c8ac19bfb73ef38659a2d60f0f576b5bfc32"
+      "bytes": 92520,
+      "sha256": "c44f3a0aa535fd4bd3a099d542957d5704cd5180b84ac81fa50d13566c9e28a8"
     },
     {
       "id": "cs-a-2025-0251",
@@ -140,8 +140,8 @@
       "path": "assets/ui/postcards/cs-prd-2771a121b4.webp",
       "width": 640,
       "height": 426,
-      "bytes": 102216,
-      "sha256": "a1f8e29205ee411bf1f9f56ebb5e8e5998f1de91d8b679ab7393631342629b55"
+      "bytes": 100442,
+      "sha256": "5ca59e78a55045ea000a3e1bc556f34676061533cac00001a2d5835f697acf5f"
     },
     {
       "id": "cs-prd-3377ea4fb8",
@@ -149,8 +149,8 @@
       "path": "assets/ui/postcards/cs-prd-3377ea4fb8.webp",
       "width": 640,
       "height": 426,
-      "bytes": 101102,
-      "sha256": "d80f6f185e32e1e8999d77f1a6d2cab91f2d84b3ad28f2aad00f348a506eed9b"
+      "bytes": 100776,
+      "sha256": "a82a3ddf50462e141cc448f6ec22dd3fac48c84f0c9e19221413ca4c5de7cf92"
     },
     {
       "id": "cs-prd-4612f9c845",
@@ -221,8 +221,8 @@
       "path": "assets/ui/postcards/cs-prd-738ac9ea06.webp",
       "width": 640,
       "height": 426,
-      "bytes": 104352,
-      "sha256": "35523a8f2c810667cd8ed07e7727f2d3d3f63a7485ddfd38c9bb9a5ed887dd97"
+      "bytes": 109152,
+      "sha256": "152cf7d68e9481782a915ee919cabd7fea9266c3744d32c8f5a75924159903ce"
     },
     {
       "id": "cs-prd-7b295601e3",
@@ -230,8 +230,8 @@
       "path": "assets/ui/postcards/cs-prd-7b295601e3.webp",
       "width": 640,
       "height": 426,
-      "bytes": 110934,
-      "sha256": "7b848c37a6151343ae0a05838f7b10ec791786eeaa8b9de2b28dddaebfc1d552"
+      "bytes": 106604,
+      "sha256": "e76f2fc09596ff469f2d59c0eafd26eb960d400d3004913440a9bd1e856cf58b"
     },
     {
       "id": "cs-prd-7e7dbeef49",
@@ -248,8 +248,8 @@
       "path": "assets/ui/postcards/cs-prd-884c9c0cc8.webp",
       "width": 640,
       "height": 426,
-      "bytes": 103682,
-      "sha256": "182ed346fd388370316f2ae8aa4e5fa401ec94534fcead8c9f3adadeaa2ef1ac"
+      "bytes": 85814,
+      "sha256": "0d17a5924469149cccea09ce2640c49c08890346c8d5d1506d54e5f99d68d63c"
     },
     {
       "id": "cs-prd-8fd28c3acb",
@@ -266,8 +266,8 @@
       "path": "assets/ui/postcards/cs-prd-94383b3f5e.webp",
       "width": 640,
       "height": 426,
-      "bytes": 109288,
-      "sha256": "01caf36405bbe4222b06f01b22bd5ff4cbdd01875c3c623eb485b14e7c17047f"
+      "bytes": 100960,
+      "sha256": "ac66d7f4f124916bb2f6d70b63d8d427e0adeaec5d56ea0a0f3d5ba66b8382f4"
     },
     {
       "id": "cs-prd-bfcf83fa87",
@@ -275,8 +275,8 @@
       "path": "assets/ui/postcards/cs-prd-bfcf83fa87.webp",
       "width": 640,
       "height": 426,
-      "bytes": 100136,
-      "sha256": "4477ed5ffff18d73441a8e7db693c0eb7fb73490a09001a152c5a606ed805494"
+      "bytes": 101198,
+      "sha256": "d46b2425d747207c8691768d0cd8d47e7186009b6b32181c15c5290019829f4f"
     },
     {
       "id": "cs-prd-c0042e3c70",
@@ -302,8 +302,8 @@
       "path": "assets/ui/postcards/cs-prd-d54d76d804.webp",
       "width": 640,
       "height": 426,
-      "bytes": 108160,
-      "sha256": "08cab8e081dbdc4f3bc71ba87d04d17e207e56a32fd5b8c8047fa243e08942f1"
+      "bytes": 99246,
+      "sha256": "f9cfe627bdf166150011c79a15ab7c58d50c6524cd605a438d9da52caf3ee9c8"
     },
     {
       "id": "cs-prd-e4f8ac08be",
@@ -311,8 +311,8 @@
       "path": "assets/ui/postcards/cs-prd-e4f8ac08be.webp",
       "width": 640,
       "height": 426,
-      "bytes": 107954,
-      "sha256": "f2208b6768e01edbd72cc7c58fb4307986be5a2d0cb736e2162cb43e0501b9ab"
+      "bytes": 108578,
+      "sha256": "7ef4b0754544440efb31a2a797deabef28341603ad1d45668c586202af5791ee"
     },
     {
       "id": "cs-prd-ea5ea0dc05",
@@ -320,8 +320,8 @@
       "path": "assets/ui/postcards/cs-prd-ea5ea0dc05.webp",
       "width": 640,
       "height": 426,
-      "bytes": 98142,
-      "sha256": "56767e31e4459e9a8d9440a20a273086950527225a8c5827123a04813d0f09d3"
+      "bytes": 104490,
+      "sha256": "ca18a0adf720ad44d9944ae8341dfc83996b6b246609c2d4aa657ced8eed880f"
     },
     {
       "id": "cs-prd-fccc3ef517",
@@ -338,8 +338,8 @@
       "path": "assets/ui/postcards/cs-prd-fdf01f852b.webp",
       "width": 640,
       "height": 426,
-      "bytes": 97702,
-      "sha256": "90c96f627a32ecf23a28b693160a76a9b28e9b420c1e16492890fe4db0aad8aa"
+      "bytes": 99440,
+      "sha256": "ee91fc8da03419b46b58a62c2883a607932733bf9b86765ec86e17ec461dfb07"
     },
     {
       "id": "photo:heiwado",
