@@ -26,10 +26,10 @@ export const MEMORIAL_FACADES = Object.freeze({
  },
 });
 
-function buildingPolygonClearance(buildings, skip, px, pz) {
+function buildingPolygonClearance(bounds, skip, px, pz) {
  let minDist = Infinity;
- for (const other of buildings) {
-  if (other === skip || !(other.polygon?.length >= 3)) continue;
+ for (const {other,minX,maxX,minZ,maxZ,pad} of bounds) {
+  if (other === skip || Math.max(minX-px,px-maxX,minZ-pz,pz-maxZ)>minDist+pad) continue;
   if (regionContains(other, px, pz)) return 0;
   const ring = other.polygon;
   for (let i = 0; i < ring.length; i++) {
@@ -44,6 +44,21 @@ function buildingPolygonClearance(buildings, skip, px, pz) {
 }
 
 export function memorialFacadesForEntry(entry, buildings, heightAt) {
+ if(!buildings.some(building=>MEMORIAL_FACADES[building.assetSource?.key]))return [];
+ const bounds=[];
+ for(const other of buildings){
+  if(!(other.polygon?.length>=3))continue;
+  let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity,pad=1e-8;
+  const ring=other.polygon;
+  for(let i=0;i<ring.length;i++){
+   const [x,z]=ring[i], [nextX,nextZ]=ring[(i+1)%ring.length];
+   minX=Math.min(minX,x);maxX=Math.max(maxX,x);minZ=Math.min(minZ,z);maxZ=Math.max(maxZ,z);
+   const longest=Math.max(Math.abs(nextX-x),Math.abs(nextZ-z));
+   if(longest>0)pad=Math.max(pad,1e-8+1e-8/longest);
+  }
+  // Match the tolerance of the ring boundary test before pruning candidates.
+  bounds.push({other,minX,maxX,minZ,maxZ,pad});
+ }
  return buildings.flatMap(building=>{
   const sourceKey=building.assetSource?.key, recipe=MEMORIAL_FACADES[sourceKey];
   if(!recipe)return [];
@@ -69,10 +84,10 @@ export function memorialFacadesForEntry(entry, buildings, heightAt) {
     const approachDist=Math.hypot(px-recipe.approach.x,pz-recipe.approach.z);
     for(const standoff of [2.2,2.6,3.1,1.7]){
      const sx=fx+nx*standoff,sz=fz+nz*standoff;
-     const centerClear=buildingPolygonClearance(buildings,building,sx,sz);
-     const leftClear=buildingPolygonClearance(buildings,building,sx-ux*1.35,sz-uz*1.35);
-     const rightClear=buildingPolygonClearance(buildings,building,sx+ux*1.35,sz+uz*1.35);
-     const midClear=buildingPolygonClearance(buildings,building,fx+nx*standoff*.5,fz+nz*standoff*.5);
+     const centerClear=buildingPolygonClearance(bounds,building,sx,sz);
+     const leftClear=buildingPolygonClearance(bounds,building,sx-ux*1.35,sz-uz*1.35);
+     const rightClear=buildingPolygonClearance(bounds,building,sx+ux*1.35,sz+uz*1.35);
+     const midClear=buildingPolygonClearance(bounds,building,fx+nx*standoff*.5,fz+nz*standoff*.5);
      const lateralClear=Math.min(leftClear,rightClear);
      const viewClear=Math.min(centerClear,lateralClear,midClear);
      // Prefer an unobstructed viewing pocket near the public approach with room on both sides.

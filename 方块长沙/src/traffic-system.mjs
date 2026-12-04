@@ -116,10 +116,10 @@ export function resolveTrafficLanes(road) {
   return { lanes, basis: directionTag == null || laneTags.every(n => n == null) ? 'visual-estimate' : 'source-tags' };
 }
 
-const bounds = points => ({
-  minX: Math.min(...points.map(p => p.x)), maxX: Math.max(...points.map(p => p.x)),
-  minZ: Math.min(...points.map(p => p.z)), maxZ: Math.max(...points.map(p => p.z)),
-});
+function bounds(a,b,c=b) {
+  return {minX:Math.min(a.x,b.x,c.x),maxX:Math.max(a.x,b.x,c.x),
+    minZ:Math.min(a.z,b.z,c.z),maxZ:Math.max(a.z,b.z,c.z)};
+}
 const lerp = (a, b, t) => a + (b - a) * t;
 
 // Clip an affine coordinate against a half-space.
@@ -130,24 +130,33 @@ function clip(span, a, b) {
   return span[0] < span[1];
 }
 
+// Index face offsets. The Three.js buffer already owns the vertices, so only
+// the candidate currently being clipped needs transformed lane weights.
 function topTriangles(geometry) {
-  const { index, attributes: { position } } = geometry;
-  const triangles = [];
-  for (let i = 0; i < (index?.count ?? position.count); i += 3) {
-    const vertices = [i, i + 1, i + 2].map(j => {
-      const k = index ? index.getX(j) : j;
-      return { x: position.getX(k), y: position.getY(k), z: position.getZ(k) };
-    });
-    const [a, b, c] = vertices;
-    const det = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
-    if (Math.abs(det) < 1e-10) continue;
-    triangles.push({ vertices, weights(p) {
-      const u = ((p.x - a.x) * (c.z - a.z) - (p.z - a.z) * (c.x - a.x)) / det;
-      const v = ((b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x)) / det;
-      return [1 - u - v, u, v];
-    } });
+  const {index,attributes:{position}}=geometry;
+  const a={},b={},c={};
+  function vertex(out,offset){
+    const i=index?index.getX(offset):offset;
+    out.x=position.getX(i);out.y=position.getY(i);out.z=position.getZ(i);
   }
-  return createPlanarIndex(triangles, t => bounds(t.vertices));
+  function read(offset){
+    vertex(a,offset);vertex(b,offset+1);vertex(c,offset+2);
+    return (b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x);
+  }
+  const offsets=[];
+  for(let i=0;i<(index?.count??position.count);i+=3){
+    if(Math.abs(read(i))>=1e-10)offsets.push(i);
+  }
+  const spatial=createPlanarIndex(offsets,offset=>{
+    read(offset);
+    return bounds(a,b,c);
+  });
+  function weights(out,p,det){
+    const u=((p.x-a.x)*(c.z-a.z)-(p.z-a.z)*(c.x-a.x))/det;
+    const v=((b.x-a.x)*(p.z-a.z)-(b.z-a.z)*(p.x-a.x))/det;
+    out[0]=1-u-v;out[1]=u;out[2]=v;
+  }
+  return {query:spatial.query,read,weights,vertices:[a,b,c]};
 }
 
 export function compileTrafficRoad(entry, road, topGeometry) {
@@ -163,6 +172,7 @@ export function compileTrafficRoad(entry, road, topGeometry) {
     return { lanes: [], reason: 'source-stations' };
   }
   const surface = topTriangles(topGeometry);
+  const wa=new Float64Array(3),wb=new Float64Array(3);
   const { originX: ox = 0, originZ: oz = 0, terrain } = entry;
   const size = terrain?.size ?? Infinity;
   const lanes = resolved.lanes.map(lane => {
@@ -171,22 +181,23 @@ export function compileTrafficRoad(entry, road, topGeometry) {
     }));
     const pieces = [];
     for (let i = 1; i < path.length; i++) {
-      const a = path[i - 1], b = path[i], box = bounds([a, b]);
+      const a = path[i - 1], b = path[i], box = bounds(a,b);
       const owned = [0, 1];
       if (!clip(owned, a.x, b.x) || !clip(owned, a.z, b.z) ||
           Math.min(a.x, b.x) >= size || Math.min(a.z, b.z) >= size ||
           !clip(owned, size - a.x, size - b.x) || !clip(owned, size - a.z, size - b.z)) continue;
       for (const tri of surface.query(box.minX, box.minZ, box.maxX, box.maxZ)) {
-        const wa = tri.weights(a), wb = tri.weights(b);
+        const det=surface.read(tri);
+        surface.weights(wa,a,det);surface.weights(wb,b,det);
         const span = [...owned];
         if (!wa.every((w, j) => clip(span, w + 1e-8, wb[j] + 1e-8))) continue;
         const point = t => ({
           x: ox + lerp(a.x, b.x, t), z: oz + lerp(a.z, b.z, t),
-          y: tri.vertices.reduce((sum, p, j) => sum + p.y * lerp(wa[j], wb[j], t), 0),
+          y: surface.vertices.reduce((sum, p, j) => sum + p.y * lerp(wa[j], wb[j], t), 0),
           s: lerp(stations[i - 1], stations[i], t),
         });
-        const start = point(span[0]), end = point(span[1]);
-        if (end.s - start.s > EPS) pieces.push({ start, end });
+        if (lerp(stations[i-1],stations[i],span[1])-lerp(stations[i-1],stations[i],span[0])>EPS)
+          pieces.push({start:point(span[0]),end:point(span[1])});
       }
     }
     return { ...lane, pieces, key: JSON.stringify([sourceKey, lane.direction, lane.index]) };
@@ -434,10 +445,26 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       const cars=tracked.get(lane.key);
       if(cars&&!lane.stops.length&&!yieldActors)tracked.delete(lane.key);
       else if(cars)for(const car of cars.values())car.lane=lane;
-      for (const piece of lane.pieces) indexed.push({ lane, piece });
+      // Consecutive pieces in the exact same broad-phase cells have the same
+      // query order. Index their combined box and keep exact per-piece tests.
+      let group;
+      for(let i=0;i<lane.pieces.length;i++){
+        const {start,end}=lane.pieces[i];
+        const box=bounds(start,end);
+        const left=Math.floor(box.minX/64),right=Math.floor(box.maxX/64);
+        const top=Math.floor(box.minZ/64),bottom=Math.floor(box.maxZ/64);
+        if(group && group.left===left && group.right===right && group.top===top && group.bottom===bottom){
+          group.end=i+1;
+          group.minX=Math.min(group.minX,box.minX);group.maxX=Math.max(group.maxX,box.maxX);
+          group.minZ=Math.min(group.minZ,box.minZ);group.maxZ=Math.max(group.maxZ,box.maxZ);
+        }else{
+          group={lane,first:i,end:i+1,left,right,top,bottom,minX:box.minX,maxX:box.maxX,minZ:box.minZ,maxZ:box.maxZ};
+          indexed.push(group);
+        }
+      }
     }
     for(const key of tracked.keys())if(!lanes.has(key))tracked.delete(key);
-    spatialIndex = createPlanarIndex(indexed, ({ piece }) => bounds([piece.start, piece.end]), { cellSize: 64 });
+    spatialIndex = createPlanarIndex(indexed, group=>group, { cellSize: 64 });
     dirty = false;
   }
   function setTime(value) {
@@ -533,7 +560,8 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     let candidates = [];
     const seen = new Set();
     const { x, z } = cameraWorld;
-    for (const { lane, piece } of spatialIndex.query(x - range, z - range, x + range, z + range)) {
+    for (const {lane,first,end} of spatialIndex.query(x-range,z-range,x+range,z+range)) for(let j=first;j<end;j++){
+      const piece=lane.pieces[j];
       const { start: a, end: b } = piece, { spacing } = lane;
       const phase = lane.phase + time * lane.direction * 9;
       for (let i = Math.ceil((a.s - phase) / spacing); phase + i * spacing < b.s; i++) {

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {levelElevation} from './building-levels.mjs';
 import {ownVisibleSurface} from './surface-ownership.mjs';
+import {drawFittedText,fontStack} from './typography.mjs';
 
 const polygonKey=(polygon,holes=[])=>JSON.stringify([polygon,holes]);
 const heightFor=(plan,front,levels,{baseElevation,floors}={})=>{
@@ -44,11 +45,71 @@ export function resolveIndoorRetail(plan,{levels,baseElevation,floors}){
 // Source-backed storefront instances use one modelling recipe. The room behind
 // each window is a shallow display pocket, with physical glazing at its front;
 // tenant identity is never inferred from a random facade colour or old name.
-export function renderIndoorRetail(fronts,entry,{materials:m,box,sign}){
+export function addIndoorSignBatches(signs,doc=globalThis.document) {
+ const columns=4,tileWidth=512,tileHeight=64,pageSize=128;
+ if(!signs.length)return;
+ const family=fontStack(doc);
+ for(let start=0;start<signs.length;start+=pageSize){
+  const page=signs.slice(start,start+pageSize),canvas=doc.createElement('canvas');
+  canvas.width=columns*tileWidth;canvas.height=Math.ceil(page.length/columns)*tileHeight;
+  const context=canvas.getContext('2d'),texture=new THREE.CanvasTexture(canvas);
+  texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=4;
+  const material=new THREE.MeshBasicMaterial({map:texture,toneMapped:false,alphaTest:.35,alphaToCoverage:true});
+  const batches=new Map();
+  for(const [index,{level,front:f}] of page.entries()){
+   if(!batches.has(level))batches.set(level,{vertices:[],uv:[],indices:[]});
+   const {vertices,uv,indices}=batches.get(level),w=Math.min(f.width-.5,9),h=.40;
+   const scale=Math.min((tileWidth-8)/w,(tileHeight-8)/h),width=w*scale,height=h*scale;
+   const x=index%columns*tileWidth+(tileWidth-width)/2,y=Math.floor(index/columns)*tileHeight+(tileHeight-height)/2;
+   drawFittedText(context,f.tenant,{width,height,x,y,color:'#fff5df',family});
+   const vertex=vertices.length/3;
+   for(const [across,up] of [[0,1],[1,1],[0,0],[1,0]]){
+    const offset=(across-.5)*w;
+    vertices.push(f.localX+f.nz*offset+f.nx*.12,f.floorY+f.height-.34+(up-.5)*h,f.localZ-f.nx*offset+f.nz*.12);
+    uv.push((x+across*width)/canvas.width,1-(y+(1-up)*height)/canvas.height);
+   }
+   indices.push(vertex,vertex+2,vertex+1,vertex+2,vertex+3,vertex+1);
+  }
+  for(const [level,{vertices,uv,indices}] of batches){
+   const geometry=new THREE.BufferGeometry();
+   geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+   geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+   geometry.setIndex(indices);
+   const mesh=new THREE.Mesh(geometry,material);
+   mesh.userData.decorativeVisual=true;
+   mesh.userData.referenceLabel=true;
+   level.add(mesh);
+  }
+ }
+}
+
+export function renderIndoorRetail(fronts,entry,{materials:m,box:buildBox,sign,visibility}){
  const root=new THREE.Group();root.name='source-indoor-retail';entry.indoorRetail??=[];entry.furniture??=[];
+ const levels=new Map(),signs=[],instances=new Map();
+ const transform=new THREE.Object3D();
  for(const f of fronts){
+  let level=root;
+  if(visibility){
+   if(!levels.has(f.level)){
+    const group=new THREE.Group();group.name='indoor-retail-'+f.level;
+    levels.set(f.level,group);root.add(group);
+    entry.retailRenderLevels??=[];
+    entry.retailRenderLevels.push({group,...visibility(f)});
+   }
+   level=levels.get(f.level);
+  }
   const group=new THREE.Group();group.name=f.id;group.position.set(f.x-entry.originX,f.floorY,f.z-entry.originZ);group.rotation.y=Math.atan2(f.nx,f.nz);
   group.userData.indoorRetail={id:f.id,tenant:f.tenant,unit:f.unit,level:f.level,sourceAreaId:f.sourceAreaId};root.add(group);
+  const box=(group,material,x,y,z,sx,sy,sz)=>{
+   // The named finished floor and display pedestals keep their ownership
+   // metadata. Repeating untextured trim and display parts share unit boxes.
+   if(!visibility||material.map||material===m.floor||material===m.stone)return buildBox(group,material,x,y,z,sx,sy,sz);
+   if(!instances.has(level))instances.set(level,new Map());
+   const materials=instances.get(level);
+   if(!materials.has(material))materials.set(material,[]);
+   materials.get(material).push(group.position.x+f.nz*x+f.nx*z,group.position.y+y+sy/2,
+    group.position.z-f.nx*x+f.nz*z,group.rotation.y,sx,sy,sz);
+  };
   const w=f.width,h=f.height,d=f.depth;
   ownVisibleSurface(box(group,m.floor,0,-.05,-d/2,w,.05,d),{id:f.id+':floor-finish',priority:2,level:f.level,anchor:f.floorAnchor,source:f.source});
   // Adjacent fronts of one tenant share the Boolean pocket union. Its actual
@@ -64,7 +125,10 @@ export function renderIndoorRetail(fronts,entry,{materials:m,box,sign}){
   for(let i=1;i<panelCount;i++)box(group,m.metal,-w/2+w*i/panelCount,0,.028,.045,h-.67,.07);
   const glass=new THREE.Mesh(new THREE.PlaneGeometry(w-.12,h-.70),m.glass);glass.position.set(0,(h-.70)/2+.025,.045);group.add(glass);
   // One wordmark per source unit prevents its name repeating on every edge.
-  if(f.sign)sign(group,f.tenant,0,h-.34,.12,Math.min(w-.5,9),.40,0,null,'#fff5df');
+  if(f.sign){
+   if(visibility)signs.push({level,front:{...f,localX:group.position.x,localZ:group.position.z}});
+   else sign(group,f.tenant,0,h-.34,.12,Math.min(w-.5,9),.40,0,null,'#fff5df');
+  }
   const displays=Math.max(1,Math.min(4,Math.floor(w/4)));
   for(let i=0;i<displays;i++){
    const x=(i-(displays-1)/2)*Math.min(3.5,w/(displays+.3)),z=-d*.54;
@@ -90,8 +154,23 @@ export function renderIndoorRetail(fronts,entry,{materials:m,box,sign}){
   // Existing material batching can now merge all shared trim/display meshes;
   // adding another unit does not require a separate set of draw calls.
   group.updateMatrix();
-  for(const mesh of [...group.children]){mesh.applyMatrix4(group.matrix);mesh.userData.indoorRetailId=f.id;root.add(mesh);}
+  for(const mesh of [...group.children]){mesh.applyMatrix4(group.matrix);mesh.userData.indoorRetailId=f.id;level.add(mesh);}
   root.remove(group);
  }
+ for(const [level,materials] of instances)for(const [material,parts] of materials){
+  const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(),material,parts.length/7);
+  mesh.castShadow=mesh.receiveShadow=true;
+  for(let i=0;i<parts.length;i+=7){
+   transform.position.fromArray(parts,i);
+   transform.rotation.y=parts[i+3];
+   transform.scale.fromArray(parts,i+4);
+   transform.updateMatrix();
+   mesh.setMatrixAt(i/7,transform.matrix);
+  }
+  mesh.computeBoundingBox();
+  mesh.computeBoundingSphere();
+  level.add(mesh);
+ }
+ if(signs.length)addIndoorSignBatches(signs);
  return root;
 }

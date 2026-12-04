@@ -12,6 +12,46 @@ const oldStreet = /^(太平街|坡子街|潮宗街|都正街)$/;
 const groundRoad = road => !road.bridge && !road.tunnel && !road.areaSpine &&
   !['elevated', 'tunnel', 'underground'].includes(road.elevationMode);
 export const isHistoricAlley = road => road.width <= 9 && oldStreet.test(road.name??'');
+
+// Keep query instances intact while compacting the submitted prefix by cell.
+export function limitStreetInstances(mesh,cellKey,maxDistance) {
+ const total=mesh.count,sourceBox=mesh.boundingBox,sourceSphere=mesh.boundingSphere;
+ const channels=[mesh.instanceMatrix,mesh.instanceColor,
+  ...Object.values(mesh.geometry.attributes).filter(a=>a.isInstancedBufferAttribute)]
+  .filter(Boolean).map(attribute=>({attribute,source:attribute.array.slice()}));
+ const cells=new Map(),cellSize=64,baseRaycast=mesh.raycast;
+ for(let i=0;i<total;i++){
+  const [x,z]=cellKey(i),col=Math.floor(x/cellSize),row=Math.floor(z/cellSize),key=col+','+row;
+  if(!cells.has(key))cells.set(key,{x:col*cellSize,z:row*cellSize,indices:[]});
+  cells.get(key).indices.push(i);
+ }
+ mesh.raycast=function(ray,hits){
+  const count=this.count,attribute=this.instanceMatrix,array=attribute.array;
+  this.count=total;attribute.array=channels[0].source;
+  try{baseRaycast.call(this,ray,hits);}
+  finally{this.count=count;attribute.array=array;}
+ };
+ let previous='';
+ return (x,z,quality)=>{
+  const full=quality==='high',step=16;
+  const cx=Math.floor(x/step)*step+step/2,cz=Math.floor(z/step)*step+step/2;
+  const key=full?'full':cx+','+cz;
+  if(key===previous)return;
+  previous=key;
+  const selected=full?[...cells.values()]:[...cells.values()].filter(cell=>{
+   const dx=Math.max(cell.x-cx,cx-cell.x-cellSize,0),dz=Math.max(cell.z-cz,cz-cell.z-cellSize,0);
+   return dx*dx+dz*dz<=maxDistance**2;
+  });
+  const indices=selected.flatMap(cell=>cell.indices).sort((a,b)=>a-b);
+  mesh.count=indices.length;
+  for(const {attribute,source} of channels){
+   const {array,itemSize}=attribute;
+   for(const [dest,from] of indices.entries())for(let k=0;k<itemSize;k++)array[dest*itemSize+k]=source[from*itemSize+k];
+   attribute.needsUpdate=true;
+  }
+  mesh.boundingBox=sourceBox;mesh.boundingSphere=sourceSphere;
+ };
+}
 const roadKey = road => road.sourceKey ?? 'way/' + road.id;
 
 // Simulation seconds, not daylight hours. One second of all-red separates

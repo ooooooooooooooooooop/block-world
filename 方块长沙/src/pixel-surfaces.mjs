@@ -216,9 +216,24 @@ export function createPixelPalette({anisotropy=1}={}) {
     }
     let loaded=0,facadeAtlasLoaded=false;
     const {atlas}=manifest;
+    const emissivePath=typeof atlas.emissiveAtlas==='string'&&atlas.emissiveAtlas?atlas.emissiveAtlas
+      :typeof manifest.emissiveAtlas==='string'&&manifest.emissiveAtlas?manifest.emissiveAtlas:null;
+    // Start independent image reads together. Apply surface overrides in
+    // manifest order so a repeated slot keeps its existing precedence.
+    const captureImage=path=>loadImage(path).then(image=>({image}),error=>({error}));
+    const atlasImages=Promise.all([captureImage(atlas.path),captureImage(atlas.rolesMaskPath)]);
+    const emissiveImage=emissivePath ? captureImage(emissivePath) : null;
+    const surfaceImages=manifest.surfaces.map(surface=>{
+      const kind=typeof surface?.slotKey==='string'?surface.slotKey.replace(/^surfaces\//,''):'';
+      const spec=Object.hasOwn(SPECS,kind)?SPECS[kind]:null;
+      return {surface,kind,spec,result:spec && captureImage(surface.path)};
+    });
     try {
       const tileSize=atlas.tileSize??68;
-      const [albedo,roles]=await Promise.all([loadImage(atlas.path),loadImage(atlas.rolesMaskPath)]);
+      const [albedo,roles]=(await atlasImages).map(({image,error})=>{
+        if(error)throw error;
+        return image;
+      });
       if(albedo.width!==roles.width||albedo.height!==roles.height||albedo.width!==atlas.columns*tileSize||albedo.height!==atlas.rows*tileSize)throw new Error('Facade atlas dimensions do not match manifest');
       const unpacked=unpackAtlasPixels({albedoRgba:albedo.data,rolesMaskRgba:roles.data,width:albedo.width,height:albedo.height,rows:atlas.rows,tileSize});
       overrides.set('buildingAtlas',{...unpacked,size:albedo.width,repeatMetres:null});
@@ -244,11 +259,10 @@ export function createPixelPalette({anisotropy=1}={}) {
         variantProfiles[family]=variants[family].map(profileIndex=>({profileIndex,heightBand:bands.get(profileIndex)??null}));
       }
       let emissiveTexture=null;
-      const emissivePath=typeof atlas.emissiveAtlas==='string'&&atlas.emissiveAtlas?atlas.emissiveAtlas
-        :typeof manifest.emissiveAtlas==='string'&&manifest.emissiveAtlas?manifest.emissiveAtlas:null;
-      if(emissivePath) {
+      if(emissiveImage) {
         try {
-          const emissive=await loadImage(emissivePath);
+          const {image:emissive,error}=await emissiveImage;
+          if(error)throw error;
           if(emissive.width!==albedo.width||emissive.height!==albedo.height)throw new Error('Facade emissive atlas dimensions do not match facade atlas');
           const unpackedEmissive=unpackEmissiveAtlasPixels({emissiveRgba:emissive.data,width:emissive.width,height:emissive.height,rows:atlas.rows,tileSize});
           overrides.set('buildingEmissive',{...unpackedEmissive,size:emissive.width,repeatMetres:null});
@@ -274,11 +288,11 @@ export function createPixelPalette({anisotropy=1}={}) {
       facadeMeta={rows:atlas.rows,references:extractFacadeReferences(manifest.facades,atlas.columns*atlas.rows),variants,variantProfiles,emissiveAtlas:emissiveTexture};
       facadeAtlasLoaded=true;loaded++;
     } catch(error) {console.warn('外部立面图集未加载：',error.message);}
-    for(const surface of manifest.surfaces) {
+    for(const {surface,kind,spec,result} of surfaceImages) {
       try {
-        const kind=typeof surface.slotKey==='string'?surface.slotKey.replace(/^surfaces\//,''):'',spec=Object.hasOwn(SPECS,kind)?SPECS[kind]:null;
         if(!spec)throw new Error(`Unknown surface: ${kind}`);
-        const image=await loadImage(surface.path);
+        const {image,error}=await result;
+        if(error)throw error;
         if(image.width!==spec[0]||image.height!==spec[0])throw new Error(`${kind}: expected ${spec[0]}×${spec[0]}`);
         const repeatMetres=Number.isFinite(surface.repeatMetres)&&surface.repeatMetres>0?surface.repeatMetres:spec[1];
         const pixels={data:flipSurfacePixels(image.data,image.width,image.height),width:image.width,height:image.height,size:image.width,repeatMetres};

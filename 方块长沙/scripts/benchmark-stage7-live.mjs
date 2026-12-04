@@ -6,11 +6,15 @@ import {mkdir, readFile, stat, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
 import {dirname, extname, resolve, sep} from 'node:path';
+import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const dist = resolve(root, 'dist');
-const output = fileURLToPath(new URL('../../研究资料/artifacts/stage7-perf-baseline/report.json', import.meta.url));
+const waveB12 = process.argv.includes('--wave-b1-2');
+const waveB13 = process.argv.includes('--wave-b1-3');
+const output = waveB13 ? resolve(tmpdir(),`changsha-wave-b1-3-${Date.now()}.json`) : waveB12 ? resolve(tmpdir(),`changsha-wave-b1-2-${Date.now()}.json`) :
+  fileURLToPath(new URL('../../研究资料/artifacts/stage7-perf-baseline/report.json', import.meta.url));
 const require = createRequire(import.meta.url);
 const localCache = process.env.LOCALAPPDATA;
 const cachedPlaywright = resolve(localCache ?? root, 'npm-cache/_npx/d259c73f2fdb5a35/node_modules/playwright');
@@ -81,11 +85,16 @@ const report = {
     frames: 'Nearest-rank percentile. 120 foreground rAF intervals after streaming and 30 settling frames, normal game loop, first-person view; Three.js counters from the same frames.',
     memory: 'Three.js resource counts and CDP JSHeapUsedSize, not VRAM bytes. Unforced GC; compare same site at cycle boundaries. Same-document cycles allow natural LRU eviction. Reloads are measured separately.',
   },
-  thresholds: {startupP95Ms: 15000, frameP95Ms: 33.3},
+  thresholds: {startupP95Ms: waveB13 ? 4000 : 15000, neighborhoodP95Ms: 9500, frameP95Ms: 33.3},
   browserProbes: [], coldStartup: [], hotspots: [], roamCycles: [], reloads: [], errors: [],
 };
 let browser;
 let stage = 'probe';
+let heapSampler, pendingHeapSample;
+if(waveB12){
+  report.methodology.memory += ' CDP samples every 100 ms during all ten same-document rounds, plus all stop snapshots.';
+  console.log('Report',output);
+}
 
 async function save() {
   await mkdir(dirname(output), {recursive: true});
@@ -164,6 +173,78 @@ async function selectBrowser() {
     if (found) return found;
   }
   throw Error('No Chromium candidate provided WebGL2');
+}
+
+async function measureColdVisit(page, url) {
+  await page.addInitScript(() => {
+    performance.setResourceTimingBufferSize(4096);
+    let first, expected;
+    function milestone(timestamp) {
+      const entries = [...performance.getEntriesByType('navigation'), ...performance.getEntriesByType('resource')];
+      const transferSize = entries.reduce((total, resource) =>
+        total + (resource.responseEnd > 0 && resource.responseEnd <= timestamp ? resource.transferSize : 0), 0);
+      return {ms: timestamp, transferSize};
+    }
+    function observeFrame() {
+      const timestamp = performance.now();
+      const game = window.__game;
+      const welcome = document.querySelector('#welcome');
+      const render = window.__stage7Renderer?.info.render;
+      if (game && welcome?.dataset.bootState === 'ready' && !welcome.hidden &&
+          welcome.getClientRects().length && render?.frame > 0 && render.calls > 0) {
+        const state = game.world.getTravelState();
+        const loaded = game.world.getVisibleSurfaceEvidence();
+        if (!state.blocked && Number.isFinite(state.y) && loaded.length > 0) {
+          if (!first) {
+            const {chunkSize, start, chunks} = game.manifest;
+            const x = Math.floor(start.x / chunkSize), z = Math.floor(start.z / chunkSize);
+            if (!loaded.some(chunk => chunk.owner === `${x}_${z}`)) {
+              requestAnimationFrame(observeFrame);
+              return;
+            }
+            expected = [];
+            for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+              const key = `${x + dx}_${z + dz}`;
+              if (chunks[key]) expected.push(key);
+            }
+            first = milestone(timestamp);
+            window.__stage7First = first;
+          }
+          const committed = performance.getEntriesByName('city-welcome-neighborhood-ready','mark')[0];
+          if (committed && expected.every(key => loaded.some(chunk => chunk.owner === key))) {
+            const neighborhood = milestone(committed.startTime);
+            window.__stage7Cold = {
+              firstFrameMs: first.ms, neighborhoodMs: neighborhood.ms, observedAfterCommitMs: timestamp, expectedChunks: expected,
+              firstFrameTransferSize: first.transferSize, neighborhoodTransferSize: neighborhood.transferSize,
+            };
+            return;
+          }
+        }
+      }
+      requestAnimationFrame(observeFrame);
+    }
+    requestAnimationFrame(observeFrame);
+  });
+  const navigation = await page.goto(url, {waitUntil: 'commit'});
+  assert.equal(navigation.status(), 200);
+  const timing = await page.waitForFunction(() => window.__stage7Cold, null, {timeout: 25000}).catch(async cause => {
+    const state = await page.evaluate(() => ({
+      boot: document.querySelector('#welcome')?.dataset.bootState,
+      welcomeHidden: document.querySelector('#welcome')?.hidden,
+      first: window.__stage7First,
+      render: window.__stage7Renderer?.info.render,
+      state: window.__game?.world.getTravelState(),
+      loaded: window.__game?.world.getVisibleSurfaceEvidence().map(chunk => chunk.owner),
+    }));
+    throw new Error('Cold visit did not complete: ' + JSON.stringify(state), {cause});
+  });
+  try {
+    const row = await timing.jsonValue();
+    assert.ok(row.firstFrameTransferSize > 0 && row.neighborhoodTransferSize >= row.firstFrameTransferSize);
+    return row;
+  } finally {
+    await timing.dispose();
+  }
 }
 
 async function ready(page, navigate) {
@@ -278,6 +359,7 @@ async function snapshot(page, cdp) {
         ...renderer.info.memory, activeChunks: state.activeChunks, loading: state.loading,
         loadedChunkKeys: window.__game.world.getVisibleSurfaceEvidence().map(entry => entry.owner).sort(),
         canvas: {width: gl.drawingBufferWidth, height: gl.drawingBufferHeight}, quality: window.__game.world.getQuality(),
+        shadows: renderer.shadowMap.enabled,
         frame: renderer.info.render.frame, webglError: gl.getError(), contextLost: gl.isContextLost(),
       };
     })),
@@ -290,6 +372,7 @@ try {
   const url = `http://127.0.0.1:${server.address().port}/?stage7`;
   browser = await selectBrowser();
   console.log('GPU', report.environment.identity.renderer);
+  if(waveB13)console.log('Report',output);
   if (checkpoint) {
     assert.equal(checkpoint.coldStartup.length, 20);
     assert.equal(checkpoint.revision, report.revision);
@@ -304,13 +387,14 @@ try {
     report.environment.gameIdentity = checkpoint.environment.gameIdentity;
     report.environment.hardwareWebGL2 = isHardware(report.environment.gameIdentity);
   }
-  for (let run = report.coldStartup.length + 1; run <= 20; run++) {
+  for (let run = report.coldStartup.length + 1; !waveB12 && run <= 20; run++) {
     stage = `cold-${run}`;
     const context = await browser.newContext({viewport, serviceWorkers: 'block'});
     try {
       const page = await context.newPage();
       observe(page);
-      const row = {run, ...await ready(page, () => page.goto(url, {waitUntil: 'commit'}))};
+      const timing = waveB13 ? await measureColdVisit(page, url) : await ready(page, () => page.goto(url, {waitUntil: 'commit'}));
+      const row = {run, ...timing};
       if (run === 1) {
         report.environment.gameIdentity = await rendererIdentity(page, true);
         report.environment.hardwareWebGL2 = isHardware(report.environment.gameIdentity);
@@ -322,8 +406,17 @@ try {
       await save();
     }
   }
-  report.startupStats = stats(report.coldStartup.map(row => row.firstFrameMs));
-  report.neighborhoodStats = stats(report.coldStartup.map(row => row.neighborhoodMs));
+  if (!waveB12) {
+    report.startupStats = stats(report.coldStartup.map(row => row.firstFrameMs));
+    report.neighborhoodStats = stats(report.coldStartup.map(row => row.neighborhoodMs));
+  }
+  if (waveB13) {
+    report.transferSize = Object.fromEntries(['firstFrame', 'neighborhood'].map(key => {
+      const bytes = report.coldStartup.map(row => row[key + 'TransferSize']);
+      return [key, {bytes: stats(bytes), MiB: stats(bytes.map(value => value / 1024**2))}];
+    }));
+    report.methodology.startup = 'Navigation time origin to rAF observation after the first real render with a visible welcome and valid spawn, then to the application mark at completion of all 3x3 manifest chunk commits, cross-checked against entry keys. Fresh BrowserContext, Service Worker blocked. Cumulative navigation and completed resource transferSize at each milestone, including response headers. Same browser process and OS cache.';
+  }
   const context = await browser.newContext({viewport, serviceWorkers: 'block'});
   const page = await context.newPage();
   observe(page);
@@ -331,11 +424,14 @@ try {
   await cdp.send('Performance.enable');
   stage = 'hotspot-setup';
   await ready(page, () => page.goto(url, {waitUntil: 'commit'}));
-  assert.deepEqual(await rendererIdentity(page, true), report.environment.gameIdentity);
+  const gameIdentity = await rendererIdentity(page,true);
+  if (waveB12) report.environment.gameIdentity = gameIdentity;
+  else assert.deepEqual(gameIdentity, report.environment.gameIdentity);
   await page.locator('#start-button').click();
   await page.evaluate(() => window.__game.world.setCameraMode('first'));
+  if (waveB12 || waveB13) await page.evaluate(() => window.__game.world.setQuality('medium'));
   const poses = new Map();
-  for (const site of sites.slice(0, 5)) {
+  for (const site of sites.slice(0, waveB12 || waveB13 ? 1 : 5)) {
     stage = site.name;
     const pose = await move(page, site);
     poses.set(site.name, pose);
@@ -347,11 +443,29 @@ try {
       end: await snapshot(page, cdp), frames};
     assert.ok(row.rendererFramesAdvanced >= 115, 'Too few game frames during rAF sampling');
     report.hotspots.push(row);
-    console.log(stage, frameMs, row.calls.p50, row.triangles.p50);
+    console.log(stage, frameMs, row.calls, row.triangles, row.end.jsHeapUsedSizeBytes);
     await save();
   }
   const itinerary = [sites[1], sites[3], sites[5], sites[6], sites[0]];
-  for (let run = 1; run <= 10; run++) {
+  if (waveB12) {
+    report.roamHeapSamples = 0;
+    report.roamHeapPeakBytes = 0;
+    heapSampler = setInterval(() => {
+      if (pendingHeapSample) return;
+      const requestedStage=stage;
+      pendingHeapSample = cdp.send('Performance.getMetrics').then(({metrics})=>{
+        const heap = metrics.find(metric=>metric.name==='JSHeapUsedSize');
+        if (!heap) return;
+        report.roamHeapSamples++;
+        if(heap.value>report.roamHeapPeakBytes){
+          report.roamHeapPeakBytes=heap.value;
+          report.intervalHeapPeak={requestedStage,receivedStage:stage,bytes:heap.value};
+        }
+      },error=>report.errors.push({stage,kind:'heap sample',message:error.message}))
+        .finally(()=>{pendingHeapSample=null;});
+    },100);
+  }
+  for (let run = 1; !waveB13 && run <= 10; run++) {
     const cycle = {run, stops: []};
     report.roamCycles.push(cycle);
     for (const site of itinerary) {
@@ -365,7 +479,11 @@ try {
     console.log('roam', run, cycle.stops.at(-1));
     await save();
   }
-  for (let run = 1; run <= 10; run++) {
+  clearInterval(heapSampler);
+  await pendingHeapSample;
+  if (waveB12) report.roamHeapPeakBytes = Math.max(report.roamHeapPeakBytes,
+    ...report.roamCycles.flatMap(cycle=>cycle.stops.map(stop=>stop.jsHeapUsedSizeBytes)));
+  for (let run = 1; !waveB12 && !waveB13 && run <= 10; run++) {
     stage = `reload-${run}`;
     const errorsBefore = report.errors.length;
     const timing = await ready(page, () => page.reload({waitUntil: 'commit'}));
@@ -378,10 +496,52 @@ try {
     await save();
   }
   await context.close();
-  report.gates = {hardwareWebGL2: report.environment.hardwareWebGL2,
+  const wuyi = report.hotspots[0];
+  if (waveB13) {
+    assert.equal(wuyi.end.quality,'medium');
+    assert.equal(wuyi.end.shadows,true);
+    report.lowHotspots=[];
+    for (const size of [viewport, {width: 390, height: 844}]) {
+      stage = `low-${size.width}x${size.height}`;
+      const lowContext = await browser.newContext({viewport: size, serviceWorkers: 'block'});
+      try {
+        const lowPage = await lowContext.newPage();
+        observe(lowPage);
+        await ready(lowPage, () => lowPage.goto(url, {waitUntil: 'commit'}));
+        await lowPage.locator('#start-button').click();
+        await lowPage.evaluate(() => {
+          window.__game.world.setQuality('low');
+          window.__game.world.setCameraMode('first');
+        });
+        await move(lowPage, sites[0]);
+        const frames = await sample(lowPage, 120);
+        assert.ok(frames.at(-1).frame - frames[0].frame >= 115);
+        const lowCdp = await lowContext.newCDPSession(lowPage);
+        await lowCdp.send('Performance.enable');
+        const end = await snapshot(lowPage, lowCdp);
+        assert.equal(end.quality, 'low');
+        assert.equal(end.shadows, false);
+        report.lowHotspots.push({viewport: size, frameMs: stats(frames.map(row => row.ms)), end, frames});
+        await save();
+      } finally {
+        await lowContext.close();
+      }
+    }
+  }
+  report.gates = waveB13 ? {
+    rtx5080: report.environment.hardwareWebGL2 && /RTX 5080\b/i.test(report.environment.gameIdentity.renderer),
+    startup: report.startupStats.p95 < report.thresholds.startupP95Ms,
+    neighborhood: report.neighborhoodStats.p95 < report.thresholds.neighborhoodP95Ms,
+    lowFrames: report.lowHotspots.every(row => row.frameMs.p95 <= report.thresholds.frameP95Ms),
+    calls: wuyi.calls.p50 <= 500 && wuyi.calls.p95 <= 650,
+    triangles: wuyi.triangles.p95 <= 2_000_000,
+  } : waveB12 ? {
+    calls:wuyi.calls.p50<=500&&wuyi.calls.p95<=650, triangles:wuyi.triangles.p95<=2_000_000,
+    roamHeap:report.roamHeapPeakBytes<1024**3,
+  } : {hardwareWebGL2: report.environment.hardwareWebGL2,
     startup: report.startupStats.p95 <= report.thresholds.startupP95Ms,
     hotspots: report.hotspots.every(row => row.frameMs.p95 <= report.thresholds.frameP95Ms)};
-  const stableSamples = [...report.hotspots.map(row => row.end), ...report.roamCycles.flatMap(row => row.stops), ...report.reloads];
+  const stableSamples = [...(report.lowHotspots??[]).map(row => row.end), ...report.hotspots.map(row => row.end), ...report.roamCycles.flatMap(row => row.stops), ...report.reloads];
   report.diagnostics = {
     consoleErrors: report.errors.filter(row => row.kind === 'console').length,
     pageErrors: report.errors.filter(row => row.kind === 'pageerror').length,
@@ -391,12 +551,24 @@ try {
     lostContextSamples: stableSamples.filter(row => row.contextLost).length,
   };
   report.status = 'completed';
+  if (waveB13) {
+    console.log('Wave B1-3', report.gates);
+    if (Object.values(report.gates).some(passed=>!passed)) process.exitCode=1;
+  }
+  if (waveB12) {
+    assert.equal(wuyi.end.quality,'medium');
+    assert.equal(wuyi.end.shadows,true);
+    assert.ok(report.roamHeapSamples>0);
+    console.log('Wave B1-2',report.gates,'peak GiB',report.roamHeapPeakBytes/1024**3);
+    if (Object.values(report.gates).some(passed=>!passed)) process.exitCode=1;
+  }
 } catch (error) {
   report.status = 'incomplete';
   report.failure = {stage, message: error.stack};
   console.error(report.failure);
   process.exitCode = 1;
 } finally {
+  clearInterval(heapSampler);
   try {
     await browser?.close();
   } finally {

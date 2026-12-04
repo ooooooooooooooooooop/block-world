@@ -11,7 +11,9 @@
     "build": "node scripts/check-building-assets.mjs && node scripts/build.mjs",
     "check:assets": "node scripts/check-building-assets.mjs",
     "test": "node --test --test-concurrency=3 tests/*.test.mjs",
+    "test:browser": "node scripts/run-browser-tests.mjs",
     "verify": "npm test && npm run build && node scripts/guard/repo-guard.mjs --all",
+    "verify:release": "npm run verify && npm run test:browser",
     "data": "python scripts/prepare_project.py"
   },
   "dependencies": {

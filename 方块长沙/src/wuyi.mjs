@@ -150,7 +150,7 @@ function sign(group,text,x,y,z,w,h,rotation=0,bg='#243d46',fg='#fff1cb'){
 function footprintSurface(polygon,m,y,holes=[]){const s=new THREE.Shape();polygon.forEach(([x,z],i)=>i?s.lineTo(x,-z):s.moveTo(x,-z));s.closePath();for(const ring of holes){const h=new THREE.Path();ring.forEach(([x,z],i)=>i?h.lineTo(x,-z):h.moveTo(x,-z));h.closePath();s.holes.push(h);}const g=new THREE.ShapeGeometry(s);g.rotateX(-Math.PI/2);uvWorld(g,8,8);const o=new THREE.Mesh(g,m);o.position.y=y;o.receiveShadow=true;return o;}
 // Keep authored surfaces inside their owning tile before sampling its terrain.
 export function clipTilePolygon(poly,size=1024){for(const[axis,bound,greater]of[[0,0,true],[0,size,false],[1,0,true],[1,size,false]]){const out=[];for(let i=0;i<poly.length;i++){const a=poly[i],b=poly[(i+1)%poly.length],ai=greater?a[axis]>=bound:a[axis]<=bound,bi=greater?b[axis]>=bound:b[axis]<=bound;if(ai)out.push(a);if(ai!==bi){const t=(bound-a[axis])/(b[axis]-a[axis]);out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]);}}poly=out;if(poly.length<3)return[];}return poly;}
-export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LEVELS,createMaterial=createCityMaterial,environmentSource=null,plantingProfiles=PLANTING_PROFILES,outdoorPavement=null}={}){
+export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LEVELS,createMaterial=createCityMaterial,environmentSource=null,plantingProfiles=PLANTING_PROFILES,outdoorPavement=null,streamingRenderDetails=false}={}){
  const mat=(color,extra={})=>{const m=createMaterial(color,extra);m.userData.worldShared=true;return m;};
  const ownsSurfaces=!surfaces;surfaces??=createPixelPalette({anisotropy});
  const lights=windowLights(),glass=mat(0xffffff,{map:surfaces.texture('glass'),metalness:.08,roughness:.28,emissive:0xffffff,emissiveMap:lights,emissiveIntensity:.04}),stone=mat(0xf2eee2,{map:surfaces.texture('stone-facade'),emissive:0xffffff,emissiveMap:lights,emissiveIntensity:.025});
@@ -158,7 +158,8 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  const white=mat(0xffffff,{map:whiteCladding(),emissive:0xcbd7d8,emissiveIntensity:.12}),aqua=mat(0xc0e5de,{map:surfaces.texture('glass'),roughness:.24,metalness:.18}),grass=mat(0xffffff,{map:surfaces.texture('grass')}),goldLeaf=mat(0xd0b545),bronze=mat(0x785d3c),flower=mat(0xd7a441),sculpture=mat(0xe9ebe1,{metalness:.25,roughness:.4}),clearGlass=mat(0xc9e6df,{transparent:true,opacity:.28,roughness:.18,side:THREE.DoubleSide}),orange=mat(0xd67b2a);
  const heiwadoWhite=mat(0xffffff,{map:heiwadoCladding()});
  const podiumStone=mat(0xffffff,{map:podiumPanels()}),podiumGlass=mat(0xffffff,{map:podiumPanels(true)}),retailMarbleMaterial=mat(0xffffff,{map:retailMarble()});
- const gradientGlass=mat(0xffffff,{vertexColors:true,transparent:true,depthWrite:false,side:THREE.DoubleSide});
+ const gradientGlass=mat(0xffffff,{vertexColors:true,transparent:true,depthWrite:false,side:THREE.DoubleSide,forceSinglePass:true});
+ const paneGlass=mat(0xc9e6df,{transparent:true,opacity:.28,roughness:.18,side:THREE.DoubleSide,forceSinglePass:true});
  // Thin cladding ribbons share the real exterior plane. Depth bias prevents
  // coplanar flicker without expanding the building into its bounding rectangle.
  const ribbonTrim=trim.clone();ribbonTrim.polygonOffset=true;ribbonTrim.polygonOffsetFactor=-1;ribbonTrim.polygonOffsetUnits=-1;
@@ -170,13 +171,13 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  const showcaseAtlas=heiwadoShowcase();
  const showcase=mat(0xffffff,{map:showcaseAtlas,emissiveMap:showcaseAtlas,emissive:0xffdfb4,emissiveIntensity:0,transparent:true,opacity:.58,roughness:.24,side:THREE.DoubleSide});
  showcase.name='heiwado-l1-showcase';showcase.userData.estimated=true;
- const pooled=[facadeMetal,facadePale,facadeLight,podiumStone,podiumGlass,retailMarbleMaterial,gradientGlass,ribbonTrim,heiwadoWhite,glass,stone,pavement,asphalt,trim,dark,cream,wood,leaf,trunk,hedge,glow,red,white,aqua,grass,goldLeaf,bronze,flower,sculpture,clearGlass,showcase,orange];for(const m of pooled)for(const t of[m.map,m.emissiveMap])if(t){t.anisotropy=anisotropy;t.needsUpdate=true;}
+ const pooled=[facadeMetal,facadePale,facadeLight,podiumStone,podiumGlass,retailMarbleMaterial,gradientGlass,ribbonTrim,heiwadoWhite,glass,stone,pavement,asphalt,trim,dark,cream,wood,leaf,trunk,hedge,glow,red,white,aqua,grass,goldLeaf,bronze,flower,sculpture,clearGlass,paneGlass,showcase,orange];for(const m of pooled)for(const t of[m.map,m.emissiveMap])if(t){t.anisotropy=anisotropy;t.needsUpdate=true;}
  for(const [name,m]of Object.entries({glass,aqua,sculpture,clearGlass})){m.name=`city-${name}`;m.userData.cityMaterial.colourSource={state:'authored-default',source:null,observedAt:null,basis:'existing model inputs; colour and optical values remain estimates'};}
  const interiorWall=mat(0xd8d4c8),interiorCeiling=mat(0xefeee7);pooled.push(interiorWall,interiorCeiling);
  const indoorFloor=mat(0xe9dfc8,{map:surfaces.texture('paving')}),indoorDisplay=mat(0x343533),indoorMannequin=mat(0xe9e4d8);pooled.push(indoorFloor,indoorDisplay,indoorMannequin);
- const indoorMaterials={floor:indoorFloor,wall:interiorWall,ceiling:interiorCeiling,back:glow,metal:facadeMetal,glass:clearGlass,light:facadeLight,stone:cream,wood,display:indoorDisplay,mannequin:indoorMannequin};
+ const indoorMaterials={floor:indoorFloor,wall:interiorWall,ceiling:interiorCeiling,back:glow,metal:facadeMetal,glass:paneGlass,light:facadeLight,stone:cream,wood,display:indoorDisplay,mannequin:indoorMannequin};
  const claddingMaterials={podiumStone,podiumGlass,heiwadoWhite,dark,pavement,facadeMetal,facadePale,facadeLight,interiorWall,interiorCeiling};
- const retailMaterials={pavement,cream,dark,trim,clearGlass,gradientGlass,wood,glow,red,orange,aqua,retailMarble:retailMarbleMaterial};
+ const retailMaterials={pavement,cream,dark,trim,clearGlass:paneGlass,gradientGlass,wood,glow,red,orange,aqua,retailMarble:retailMarbleMaterial};
  const buildings=new Map(),objects=new Map(),siteRoots=[],lampPositions=[];let currentEnvironmentTime='day';
  const environmentKit=createEnvironmentKit({materialFor:role=>{const original={bark:trunk,leaf,wood,stone:cream,metal:dark,light:glow,sign:cream}[role];return mat(original.color.getHex(),{map:role==='metal'?surfaces.texture('iron'):role==='wood'?surfaces.texture('wood'):original.map,emissive:original.emissive,emissiveIntensity:original.emissiveIntensity});}});
  function ground(entry,sample,x,z,offset=.03){return (sample(entry,x+entry.originX,z+entry.originZ)??0)+offset;}
@@ -267,8 +268,16 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
     ...massing.roofSolids.map(v=>({...v,minHeight:deckTop,maxHeight:height}))],IFS_CIRCULATION,levels),IFS_INDOOR_RETAIL,levels,floorBindings);
    addCladVolumes(volumes,false,wuyiFacadeRegions({id,polygon:ps,entry,heightMeters:height,baseElevation:y,frontages:shell.frontages,lowerTop,volumes,levels}));
    entry.furniture??=[];group.add(renderCirculation(circulation,entry,{floor:indoorFloor,metal:facadeMetal,glass:clearGlass,light:facadeLight}));
-   bindPublicApproaches(circulation,entry,{heightAt:sampleGround});
-   group.add(renderIndoorRetail(resolveIndoorRetail(IFS_INDOOR_RETAIL,{levels,...floorBindings}),entry,{materials:indoorMaterials,box,sign}));
+   const approaches=bindPublicApproaches(circulation,entry,{heightAt:sampleGround});
+   group.add(renderIndoorRetail(resolveIndoorRetail(IFS_INDOOR_RETAIL,{levels,...floorBindings}),entry,{
+    materials:indoorMaterials,box,sign,visibility:streamingRenderDetails?front=>({
+     volume:{polygon:ps,holes:building.holes},minY:front.floorY-.25,
+     maxY:y+levelElevation(levels,front.nextLevel)+.25,
+     portals:approaches.filter(path=>path.supportDomain.level===front.level)
+      .flatMap(path=>path.points.filter(point=>point.supportRole==='indoor')
+       .map(point=>({...point,y:point.y+1.65}))),
+    }):null,
+   }));
    group.userData.publicCirculation={id:circulation.id,floors:circulation.floors.map(f=>({id:f.id,level:f.level,y:f.y})),stairs:circulation.stairs,source:circulation.source,mapVersion:circulation.mapVersion,dimensionsEstimated:circulation.dimensionsEstimated};
    const localRing=ring=>ring.map(([x,z])=>[x-entry.originX,z-entry.originZ]);
    for(const p of massing.deck){const surface=footprintSurface(localRing(p.polygon),pavement,y+deckTop+.02,p.holes.map(localRing));surface.name='ifs-open-roof-deck';group.add(surface);}

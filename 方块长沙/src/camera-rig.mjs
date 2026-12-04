@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import {SCENIC_QUERY_LAYER} from './scenic-static-batches.mjs';
 const cameraSnapshots=new WeakMap();
+const opaqueQueryData=Object.freeze({});
+const decorativeQueryData=Object.freeze({decorativeVisual:true});
 const DEFAULT_NEAR=.10, PASSAGE_NEAR=.06, MIN_NEAR=.015, EYE_HEIGHT=1.72;
 
 function firstOpaqueHit(ray, meshes) {
@@ -95,27 +97,59 @@ export function portraitFraming({width,height,depth=0,fov,aspect,targetHeight=1.
 export function snapshotCameraOccluders(root) {
   root.updateWorldMatrix(true,true);
   const inverse = root.matrixWorld.clone().invert(), records = [];
+  const matrix = new THREE.Matrix4(), bounds = new THREE.Box3();
+  const blockSize = 256, stride = 22;
+  let block;
   root.traverse(mesh => {
     if (!mesh.isMesh || !mesh.visible) return;
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     if (!materials.some(m => m && !m.transparent && m.opacity > 0)) return;
     if (mesh.isInstancedMesh) mesh.computeBoundingBox();
     else if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-    const matrix = new THREE.Matrix4().multiplyMatrices(inverse,mesh.matrixWorld);
-    const bounds = (mesh.isInstancedMesh ? mesh.boundingBox : mesh.geometry.boundingBox).clone().applyMatrix4(matrix);
-    const record={mesh,matrix,bounds};records.push(record);cameraSnapshots.set(mesh,record);
+    matrix.multiplyMatrices(inverse,mesh.matrixWorld);
+    bounds.copy(mesh.isInstancedMesh ? mesh.boundingBox : mesh.geometry.boundingBox).applyMatrix4(matrix);
+    const offset = (records.length % blockSize) * stride;
+    if (!offset) block = new Float64Array(stride * blockSize);
+    bounds.min.toArray(block,offset);
+    bounds.max.toArray(block,offset+3);
+    matrix.toArray(block,offset+6);
+    const record={mesh,block,offset};records.push(record);cameraSnapshots.set(mesh,record);
   });
   return records;
 }
 
+export function compactDetachedCameraOccluders(records) {
+  for(const record of records){
+    const source=record.mesh;
+    if(source.parent||source.isInstancedMesh||source.isSkinnedMesh||
+      source.raycast!==THREE.Mesh.prototype.raycast||source.getVertexPosition!==THREE.Mesh.prototype.getVertexPosition||
+      Object.keys(source.geometry.morphAttributes).length)continue;
+    // Batching already disposed this mesh's GPU resources. Its ray query only
+    // needs the original shape and state, without a second scene node.
+    const {index,groups,drawRange,boundingBox,boundingSphere,attributes:{position,normal,uv,uv1}}=source.geometry;
+    const geometry=Object.assign(Object.create(THREE.BufferGeometry.prototype),{
+      index,groups,drawRange,boundingBox,boundingSphere,attributes:{position,normal,uv,uv1},morphAttributes:{},
+    });
+    const mesh=Object.assign(Object.create(THREE.Mesh.prototype),{
+      isMesh:true,id:source.id,name:source.name,geometry,material:source.material,
+      visible:source.visible,userData:source.userData.decorativeVisual?decorativeQueryData:opaqueQueryData,
+      layers:source.layers,matrixWorld:source.matrixWorld,
+      morphTargetInfluences:source.morphTargetInfluences,children:[],parent:null,
+    });
+    record.mesh=mesh;
+    cameraSnapshots.set(mesh,record);
+  }
+}
+
 export function nearCameraOccluders(records, rootMatrix, point, radius) {
   const found = [], radiusSquared = radius * radius;
-  for (const {mesh,matrix,bounds} of records) {
-    const dx = Math.max(bounds.min.x-point.x,0,point.x-bounds.max.x);
-    const dy = Math.max(bounds.min.y-point.y,0,point.y-bounds.max.y);
-    const dz = Math.max(bounds.min.z-point.z,0,point.z-bounds.max.z);
+  const matrix = new THREE.Matrix4();
+  for (const {mesh,block,offset} of records) {
+    const dx = Math.max(block[offset]-point.x,0,point.x-block[offset+3]);
+    const dy = Math.max(block[offset+1]-point.y,0,point.y-block[offset+4]);
+    const dz = Math.max(block[offset+2]-point.z,0,point.z-block[offset+5]);
     if (dx*dx+dy*dy+dz*dz > radiusSquared) continue;
-    mesh.matrixWorld.multiplyMatrices(rootMatrix,matrix);
+    mesh.matrixWorld.multiplyMatrices(rootMatrix,matrix.fromArray(block,offset+6));
     found.push(mesh);
   }
   return found;

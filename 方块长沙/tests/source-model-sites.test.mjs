@@ -1,11 +1,51 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {sourceModelPoint,sourceModelColliders,prepareSourceModelSite,sourcePolygonFrame,alignSourceModelPose,sourceModelOwnership,sourceModelApproaches} from '../src/source-model-sites.mjs';
-import {hitsFurniture} from '../src/world.mjs';
+import {createSourceModelKit,sourceModelPoint,sourceModelColliders,prepareSourceModelSite,sourcePolygonFrame,alignSourceModelPose,sourceModelOwnership,sourceModelApproaches} from '../src/source-model-sites.mjs';
+import {createChunkBuildQueue,hitsFurniture} from '../src/world.mjs';
 
 const site={id:'fixture',objectId:'osm:way/1',sourceKey:'way/1',modelId:'solid',x:20,z:30,yaw:Math.PI/2,
   supportPolygon:[[-2,-1],[2,-1],[2,1],[-2,1]],ground:{blend:2},source:{state:'test'}};
+
+test('a streamed model owner cannot commit before its source geometry and collision data',async t=>{
+  const definition={id:'solid',url:'/model.glb',collisionUrl:'/collision.json',metres:[4,2,2],license:'fixture'};
+  const catalog={schemaVersion:1,version:'test',models:[definition],sites:[site]};
+  const fetched=[];
+  let finishCollision,loads=0;
+  t.mock.method(globalThis,'fetch',async url=>{
+    fetched.push(url);
+    if(url==='/catalog.json')return {ok:true,json:async()=>catalog};
+    assert.equal(url,'/collision.json');
+    return new Promise(resolve=>{finishCollision=()=>resolve({
+      ok:true,json:async()=>({schemaVersion:1,units:'metres',boxes:[[-2,0,-1,2,2,1]]}),
+    });});
+  });
+  const kit=await createSourceModelKit({deferModels:true,catalogUrl:'/catalog.json',loadModels:async ({catalog})=>{
+    loads++;
+    assert.deepEqual(catalog.models,[definition]);
+    return {get:()=>({size:definition.metres}),dispose(){}};
+  }});
+  t.after(kit.dispose);
+  const built=[];
+  const queue=createChunkBuildQueue({
+    sources:{spawn:{},owner:{}}, keep:()=>true, priority:()=>0,
+    prepare:key=>kit.ensureChunk(key==='spawn'?64:0,0,64),
+    build:key=>{built.push(key);return key;},
+  });
+  assert.equal(await queue.request('spawn',true),'spawn');
+  assert.deepEqual(fetched,['/catalog.json']);
+  const owner=queue.request('owner',true);
+  const sameDependency=kit.ensureChunk(0,0,64);
+  await Promise.resolve();
+  assert.deepEqual(built,['spawn']);
+  assert.equal(queue.pump(),0);
+  assert.equal(loads,1);
+  finishCollision();
+  await sameDependency;
+  assert.equal(await owner,'owner');
+  assert.deepEqual(fetched,['/catalog.json','/collision.json']);
+  assert.equal(kit.ensureChunk(0,0,64),undefined);
+});
 
 test('footprint axes survive node densification, reversed winding and large geographic translation',()=>{
   const original=[[0,0],[10,2],[9,5],[-1,3]],dense=original.flatMap((a,i)=>Array.from({length:i===0?31:3},(_,j)=>{const b=original[(i+1)%4],n=i===0?31:3;return[a[0]+(b[0]-a[0])*j/n+1e6,a[1]+(b[1]-a[1])*j/n-2e6];}));

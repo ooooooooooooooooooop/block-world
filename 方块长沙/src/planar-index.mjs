@@ -1,7 +1,9 @@
 // Immutable-chunk broad phase. Exact collision predicates remain the authority.
-export function createPlanarIndex(items,boundsOf,{cellSize=16}={}){
+export function createPlanarIndex(items,boundsOf,{cellSize=16,packed=items.length>=4096}={}){
  if(!(Number.isFinite(cellSize)&&cellSize>0))throw new RangeError('Invalid index cell size');
  const rows=new Map(),length=items.length;
+ const bounds=packed?new Float64Array(length*8):null;
+ const cellCounts=packed?[]:null;
  let cellCount=0,minItemX=Infinity,minItemZ=Infinity,maxItemX=-Infinity,maxItemZ=-Infinity;
  for(let i=0;i<length;i++){
   const b=boundsOf(items[i]);
@@ -11,17 +13,52 @@ export function createPlanarIndex(items,boundsOf,{cellSize=16}={}){
   maxItemX=Math.max(maxItemX,b.maxX);maxItemZ=Math.max(maxItemZ,b.maxZ);
   const left=Math.floor(b.minX/cellSize),right=Math.floor(b.maxX/cellSize);
   const top=Math.floor(b.minZ/cellSize),bottom=Math.floor(b.maxZ/cellSize);
-  const record={minX:b.minX,minZ:b.minZ,maxX:b.maxX,maxZ:b.maxZ,index:i,left,right,top,bottom};
+  const record=packed?i:{minX:b.minX,minZ:b.minZ,maxX:b.maxX,maxZ:b.maxZ,index:i,left,right,top,bottom};
+  if(packed){
+   const offset=i*8;
+   bounds[offset]=b.minX;bounds[offset+1]=b.minZ;bounds[offset+2]=b.maxX;bounds[offset+3]=b.maxZ;
+   bounds[offset+4]=left;bounds[offset+5]=right;bounds[offset+6]=top;bounds[offset+7]=bottom;
+  }
   for(let z=top;z<=bottom;z++){
    let row=rows.get(z);
    if(!row){row=new Map();rows.set(z,row);}
    for(let x=left;x<=right;x++){
     let cell=row.get(x);
-    if(!cell){cell=[];row.set(x,cell);cellCount++;}
-    cell.push(record);
+    if(cell===undefined){
+     cell=packed?cellCount:[];
+     row.set(x,cell);cellCount++;
+    }
+    if(packed)cellCounts[cell]=(cellCounts[cell]??0)+1;
+    else cell.push(record);
    }
   }
  }
+ let cellItems,cellOffsets;
+ if(packed){
+  cellOffsets=new Uint32Array(cellCount+1);
+  for(let i=0;i<cellCount;i++)cellOffsets[i+1]=cellOffsets[i]+cellCounts[i];
+  cellItems=new Uint32Array(cellOffsets[cellCount]);
+  const next=cellOffsets.slice(0,cellCount);
+  for(let i=0;i<length;i++){
+   const offset=i*8;
+   for(let z=bounds[offset+6];z<=bounds[offset+7];z++){
+    const row=rows.get(z);
+    for(let x=bounds[offset+4];x<=bounds[offset+5];x++)cellItems[next[row.get(x)]++]=i;
+   }
+  }
+  cellCounts.length=0;
+ }
+ const cellAt=(row,x)=>{
+  const cell=row?.get(x);
+  return packed&&cell!==undefined?cellItems.subarray(cellOffsets[cell],cellOffsets[cell+1]):cell;
+ };
+ const recordIndex=b=>packed?b:b.index;
+ const intersects=(b,x0,z0,x1,z1)=>{
+  if(!packed)return b.maxX>=x0&&b.minX<=x1&&b.maxZ>=z0&&b.minZ<=z1;
+  const i=b*8;
+  return bounds[i+2]>=x0&&bounds[i]<=x1&&bounds[i+3]>=z0&&bounds[i+1]<=z1;
+ };
+ const firstX=b=>packed?bounds[b*8+4]:b.left,firstZ=b=>packed?bounds[b*8+6]:b.top;
  const query=(minX,minZ,maxX=minX,maxZ=minZ)=>{
   const found=[];
   if(!length)return found;
@@ -29,10 +66,8 @@ export function createPlanarIndex(items,boundsOf,{cellSize=16}={}){
   const top=Math.floor(minZ/cellSize),bottom=Math.floor(maxZ/cellSize);
   const e=1e-7,loX=minX-e,loZ=minZ-e,hiX=maxX+e,hiZ=maxZ+e;
   if(top===bottom&&left===right){
-   const cell=rows.get(top)?.get(left);
-   if(cell)for(const b of cell){
-    if(b.maxX>=loX&&b.minX<=hiX&&b.maxZ>=loZ&&b.minZ<=hiZ)found.push(items[b.index]);
-   }
+   const cell=cellAt(rows.get(top),left);
+   if(cell)for(const b of cell)if(intersects(b,loX,loZ,hiX,hiZ))found.push(items[recordIndex(b)]);
    return found;
   }
   const seen=new Set();
@@ -40,10 +75,10 @@ export function createPlanarIndex(items,boundsOf,{cellSize=16}={}){
    const row=rows.get(z);
    if(!row)continue;
    for(let x=left;x<=right;x++){
-    const cell=row.get(x);
+    const cell=cellAt(row,x);
     if(!cell)continue;
-    for(const b of cell)if(b.maxX>=loX&&b.minX<=hiX&&b.maxZ>=loZ&&b.minZ<=hiZ&&!seen.has(b)){
-     seen.add(b);found.push(items[b.index]);
+    for(const b of cell)if(intersects(b,loX,loZ,hiX,hiZ)&&!seen.has(b)){
+     seen.add(b);found.push(items[recordIndex(b)]);
     }
    }
   }
@@ -59,23 +94,24 @@ export function createPlanarIndex(items,boundsOf,{cellSize=16}={}){
   for(let z=top;z<=bottom;z++){
    const row=rows.get(z);if(!row)continue;
    for(let x=left;x<=right;x++){
-    for(const b of row.get(x)??[])if(b.maxX>=minX-e&&b.minX<=maxX+e&&b.maxZ>=minZ-e&&b.minZ<=maxZ+e)records.add(b);
+    for(const b of cellAt(row,x)??[])if(intersects(b,minX-e,minZ-e,maxX+e,maxZ+e))records.add(b);
    }
   }
   if(!records.size)return null;
-  const candidates=[...records].sort((a,b)=>a.index-b.index);
+  const candidates=[...records].sort((a,b)=>recordIndex(a)-recordIndex(b));
   return {isCurrent,query(x0,z0,x1=x0,z1=z0){
    if(x0<minX||z0<minZ||x1>maxX||z1>maxZ)return query(x0,z0,x1,z1);
    const left=Math.floor(x0/cellSize),right=Math.floor(x1/cellSize);
    const top=Math.floor(z0/cellSize),bottom=Math.floor(z1/cellSize),found=[],single=left===right&&top===bottom;
    for(const b of candidates){
-    if(b.right<left||b.left>right||b.bottom<top||b.top>bottom)continue;
-    if(b.maxX>=x0-e&&b.minX<=x1+e&&b.maxZ>=z0-e&&b.minZ<=z1+e)found.push(single?items[b.index]:b);
+    if((packed?bounds[b*8+5]:b.right)<left||firstX(b)>right||
+      (packed?bounds[b*8+7]:b.bottom)<top||firstZ(b)>bottom)continue;
+    if(intersects(b,x0-e,z0-e,x1+e,z1+e))found.push(single?items[recordIndex(b)]:b);
    }
    if(single||!found.length)return found;
    // Retain the first-cell order of query(), including ties in surface picks.
-   found.sort((a,b)=>Math.max(top,a.top)-Math.max(top,b.top)||Math.max(left,a.left)-Math.max(left,b.left)||a.index-b.index);
-   for(let i=0;i<found.length;i++)found[i]=items[found[i].index];
+   found.sort((a,b)=>Math.max(top,firstZ(a))-Math.max(top,firstZ(b))||Math.max(left,firstX(a))-Math.max(left,firstX(b))||recordIndex(a)-recordIndex(b));
+   for(let i=0;i<found.length;i++)found[i]=items[recordIndex(found[i])];
    return found;
   }};
  }

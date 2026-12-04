@@ -763,7 +763,11 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     banner.hidden=!event;
     if(banner.textContent!==message)banner.textContent=message;
   }
-  return {update,setPoiVisuals,setPack6Art,setArrivalBanner,
+  function setGuideContent(content){
+    ({narratives,narrativesEn,audioGuidesV2,audioGuidesEn,poiVisuals}=content);
+    signature='';
+  }
+  return {update,setPoiVisuals,setPack6Art,setArrivalBanner,setGuideContent,
     resetLocale(){signature=statsSignature=miniFrameKey='';selectedChapters.clear();},
     dispose(){
       listeners.abort();miniBase=null;miniRoute=[];miniTrail=[];

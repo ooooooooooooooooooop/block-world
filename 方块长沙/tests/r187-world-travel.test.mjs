@@ -5,7 +5,7 @@ import {MOVE_SPEED,RUN_SPEED} from '../src/motion.mjs';
 import {CITY_ITINERARIES} from '../src/itineraries.mjs';
 import {fixture} from './helpers/city-route-world.mjs';
 
-test('startup paints the core before one background build per idle callback',async t=>{
+test('startup paints the core before budgeted background builds on frame ticks',async t=>{
   const {options}=fixture(t);
   const terrain={size:128,resolution:17,heights:Array(289).fill(10)};
   const chunks={};
@@ -13,32 +13,20 @@ test('startup paints the core before one background build per idle callback',asy
     const key=ix+'_'+iz;
     chunks[key]={key,ix,iz,terrain,roads:[],buildings:[],water:[]};
   }
-  const scheduled=new Map();
-  let callbackId=0;
   Object.assign(options.canvas.ownerDocument.defaultView,{
-    requestIdleCallback(callback){scheduled.set(++callbackId,callback);return callbackId;},
-    cancelIdleCallback(id){scheduled.delete(id);}
+    requestAnimationFrame(){return 1;},
+    requestIdleCallback(){assert.fail('chunk streaming must not wait for idle');},
   });
   const world=await createWorld({canvas:options.canvas,rendererFactory:options.rendererFactory,
     sourceModelFactory:options.sourceModelFactory,manifest:{schemaVersion:1,chunkSize:128,start:{x:64,z:64},chunks}});
   t.after(world.dispose);
   assert.equal(world.getState().activeChunks,1);
   assert.ok(world.getStandingSupport(world.getState()));
-  world.pumpStreaming();
-  assert.equal(scheduled.size,0);
+  assert.equal(world.pumpStreaming(),0);
   world.render();
-  world.pumpStreaming();
-  world.pumpStreaming();
-  assert.equal(scheduled.size,1);
-  const runIdle=budget=>{
-    const [id,callback]=scheduled.entries().next().value;
-    scheduled.delete(id);
-    callback({timeRemaining:()=>budget,didTimeout:false});
-  };
-  runIdle(2);
+  assert.equal(world.pumpStreaming(-Infinity),0);
   assert.equal(world.getState().activeChunks,1);
-  world.pumpStreaming();
-  runIdle(10);
+  assert.equal(world.pumpStreaming(Infinity),1);
   assert.equal(world.getState().activeChunks,2);
   assert.ok(await world.restore({x:192,y:10,z:64}));
   assert.equal(world.getState().x,192);

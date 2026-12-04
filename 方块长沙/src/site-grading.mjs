@@ -62,7 +62,7 @@ export function createSiteGrading(fields,entry,rawHeightAt){
   }
   return tx+tz<=1?a+(b-a)*tx+(c-a)*tz:d+(c-d)*(1-tx)+(b-d)*(1-tz);
  };
- return{fields:normalized,step,sample,active,
+ return{fields:normalized,step,sample,active,clearSamples:()=>cache.clear(),
   datum(x,z,y){return active(x,z)?y+sample(x,z)-rawHeightAt(x,z):y;},
   touches(minX,minZ,maxX,maxZ){return normalized.some(f=>f.bounds.minX<=maxX&&f.bounds.maxX>=minX&&f.bounds.minZ<=maxZ&&f.bounds.maxZ>=minZ);},
   evidence(){return{step,rawDEMEdited:false,fields:normalized.map(f=>({...f,estimated:true})),sampledVertices};}

@@ -5,9 +5,9 @@ import {allowsMotorMarkings,roadBridgeSection} from './road-sections.mjs';
 import { regionContains } from './surface-openings.mjs';
 import { SCENIC_COMPOUNDS } from './scenic-compounds.mjs';
 import { MEMORIAL_FACADES } from './heritage-sites.mjs';
-import { setCanopyAttributes } from './canopy-foliage.mjs';
+import { canopyCellPoint, setCanopyAttributes } from './canopy-foliage.mjs';
 import {voxelTreeLook,voxelTreeCrown} from './environment-variants.mjs';
-import {addEyeLevelStreetscape, intersectionSignalPhase} from './eye-level-streetscape.mjs';
+import {addEyeLevelStreetscape, intersectionSignalPhase, limitStreetInstances} from './eye-level-streetscape.mjs';
 import {createPlanarIndex} from './planar-index.mjs';
 import {landSurfaceProfile} from './city-surfaces.mjs';
 import {waterHeightAt} from './water-bodies.mjs';
@@ -420,7 +420,7 @@ function writeBoxInstances(mesh,items,offset=0) {
   }
 }
 
-export function createStreetscapeKit({ surfaces, createMaterial }) {
+export function createStreetscapeKit({ surfaces, createMaterial, streamingRenderDetails = false }) {
   const matMarking = createMaterial(0xf3f1e8);
   const matPlanter = createMaterial(0xb4b8bc, { map: surfaces.texture('stone') });
   const matTrunk = createMaterial(0x7c5a3c, { map: surfaces.texture('bark') });
@@ -940,14 +940,27 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
       historicMesh,
     ].filter(Boolean);
 
-    for (const m of meshes) group.add(m);
+    const distanceLimits=new Map([
+      ['streetscape-crosswalk',220],['streetscape-planter',255],['streetscape-trunk',310],
+      ['streetscape-canopy',310],['streetscape-roof',255],['streetscape-sign',220],
+    ]);
+    const viewLimits=[];
+    for (const mesh of meshes) {
+      group.add(mesh);
+      const distance=distanceLimits.get(mesh.name);
+      if(streamingRenderDetails&&distance && !(mesh.name==='streetscape-planter'&&bridgeParts.length)){
+        const matrices=mesh.instanceMatrix.array;
+        const point=mesh.name==='streetscape-canopy'?i=>canopyCellPoint(mesh,i):i=>[matrices[i*16+12],matrices[i*16+14]];
+        viewLimits.push(limitStreetInstances(mesh,point,distance));
+      }
+    }
     const medium = groundcover.slice(0, 48);
     const highGroundcover = [...groundcover.slice(48), ...extraGroundcover].slice(0, 96 - medium.length);
     const highVerges = verges.slice(0, 144 - medium.length - highGroundcover.length);
     const legacy=[...medium,...highGroundcover,...highVerges];
     const streetTrees=treeOccupied.map(([x,z])=>({x,z}));
     const plantsAt=naturalEcology&&ecologyEnabled
-      ? view=>naturalGroundPlants(entry,greenAreas,heightAt,streetTrees,view):null;
+      ? naturalGroundPlants.bind(null,entry,greenAreas,heightAt,streetTrees):null;
     const capacity=legacy.length+(plantsAt?1600:0);
     const ecology = {
       mesh: buildInstancedBoxes(legacy, matGroundcover, 'streetscape-ecology',capacity),
@@ -1002,6 +1015,7 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     };
     // Let physical public furniture claim its existing positions before
     // fitting cosmetic accents. Only one accent buffer is ever allocated.
+    details.viewLimits=viewLimits;
     function finalizeAccents(){
       const baseCount=accents.length;
       if(eyeLevelStreetscape)details.eyeLevel=addEyeLevelStreetscape(entry,{

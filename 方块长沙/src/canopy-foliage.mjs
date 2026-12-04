@@ -8,14 +8,23 @@ const LIGHT = {
 };
 const { clamp } = THREE.MathUtils;
 
+export function canopyCellPoint(mesh,index) {
+  const crown=mesh.geometry.getAttribute('instanceCrown');
+  return [crown.getX(index),crown.getY(index)];
+}
+
 // Box positions are in the batch's coordinate space. All pieces of a crown
 // share an anchor, height range and the highest fixed trunk/branch contact.
 export function setCanopyAttributes(geometry, crowns) {
-  geometry.setAttribute('instanceCrown', new THREE.InstancedBufferAttribute(
-    new Float32Array(crowns.flatMap(({ x, z, base, top }) => [x, z, base, 1 / Math.max(.01, top - base)])), 4));
-  geometry.setAttribute('instanceCrownWindBase', new THREE.InstancedBufferAttribute(
-    new Float32Array(crowns.map(({ base, anchor, top }) =>
-      clamp((anchor - base) / Math.max(.01, top - base), 0, 1))), 1));
+  const geometryData=new Float32Array(crowns.length*4),windBase=new Float32Array(crowns.length);
+  for(const [i,{x,z,base,top,anchor}] of crowns.entries()){
+    const start=i*4,height=Math.max(.01,top-base);
+    geometryData[start]=x;geometryData[start+1]=z;
+    geometryData[start+2]=base;geometryData[start+3]=1/height;
+    windBase[i]=clamp((anchor-base)/height,0,1);
+  }
+  geometry.setAttribute('instanceCrown',new THREE.InstancedBufferAttribute(geometryData,4));
+  geometry.setAttribute('instanceCrownWindBase',new THREE.InstancedBufferAttribute(windBase,1));
 }
 
 export function createCanopyFoliage({ motionPreference } = {}) {

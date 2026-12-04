@@ -143,11 +143,37 @@ export function roadSidewalkEdge(road,band){
   const side=band.side==='right'?1:0;
   return bandVertices(road,band).map(row=>row[side]);
 }
+// Keep the same rounded world vertices for drawing and standing queries.
+function packedBand(road,band,entry){
+  const frames=road.frames??ribbonFrames(road.points);
+  const vertices=new Float64Array(road.points.length*6);
+  for(let i=0;i<road.points.length;i++){
+    const p=road.points[i],[fx,fz]=frames[i];
+    for(let side=0;side<2;side++){
+      const at=i*6+side*3,offset=side?band.max:band.min;
+      vertices[at]=Math.fround(p.x+fx*offset-entry.originX)+entry.originX;
+      vertices[at+1]=Math.fround(p.y+band.y);
+      vertices[at+2]=Math.fround(p.z+fz*offset-entry.originZ)+entry.originZ;
+    }
+  }
+  return vertices;
+}
 export function roadBandGeometry(road,band,entry){
-  const vertices=bandVertices(road,band,entry),positions=[],indices=[];
-  for(const row of vertices)for(const p of row)positions.push(p.x-entry.originX,p.y,p.z-entry.originZ);
-  for(let i=1;i<vertices.length;i++){const a=(i-1)*2,b=i*2;indices.push(a,a+1,b,a+1,b+1,b);}
-  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));g.setIndex(indices);g.computeVertexNormals();g.userData.roadBandTopology='shared-indexed-strip';return g;
+  const vertices=packedBand(road,band,entry),positions=new Float32Array(vertices.length);
+  for(let i=0;i<vertices.length;i+=3){
+    positions[i]=vertices[i]-entry.originX;positions[i+1]=vertices[i+1];positions[i+2]=vertices[i+2]-entry.originZ;
+  }
+  const count=road.points.length;
+  const Index=count*2>65535?Uint32Array:Uint16Array;
+  const indices=new Index(Math.max(0,count-1)*6);
+  for(let i=1;i<count;i++){
+    const a=(i-1)*2,b=i*2,at=(i-1)*6;
+    indices[at]=a;indices[at+1]=a+1;indices[at+2]=b;
+    indices[at+3]=a+1;indices[at+4]=b+1;indices[at+5]=b;
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(positions,3));
+  g.setIndex(new THREE.BufferAttribute(indices,1));g.computeVertexNormals();g.userData.roadBandTopology='shared-indexed-strip';return g;
 }
 
 // Close the *finished* top after terrain/opening processing. Boundary edges
@@ -347,14 +373,21 @@ function triangleY(p,a,b,c){
   surfaceRay.origin.set(p.x,Math.max(a.y,b.y,c.y)+1,p.z);va.set(a.x,a.y,a.z);vb.set(b.x,b.y,b.z);vc.set(c.x,c.y,c.z);
   return surfaceRay.intersectTriangle(va,vb,vc,false,surfaceHit)?.y??null;
 }
-const footprints=new WeakMap();
+const footprints=new WeakMap(),bandPointD=new THREE.Vector3();
 export function roadSectionSurfaceAt(road,x,z,groundY){
   if(!road.crossSection)prepareRoadSection(road);
   const b=road.sectionBounds;if(x<b.minX||x>b.maxX||z<b.minZ||z>b.maxZ)return null;
-  let data=footprints.get(road);if(!data){data=road.crossSection.bands.map(band=>({band,rows:bandVertices(road,band)}));footprints.set(road,data);}
+  let data=footprints.get(road);if(!data){data=road.crossSection.bands.map(band=>({band,vertices:packedBand(road,band,road.sectionOrigin??{originX:0,originZ:0})}));footprints.set(road,data);}
   let result=null;
-  for(const {band,rows}of data)for(let i=1;i<rows.length;i++){
-    const [a,b]=rows[i-1],[c,d]=rows[i],y=triangleY({x,z},a,b,c)??triangleY({x,z},b,d,c);
+  for(const {band,vertices}of data)for(let at=0;at+11<vertices.length;at+=6){
+    va.fromArray(vertices,at);vb.fromArray(vertices,at+3);vc.fromArray(vertices,at+6);
+    surfaceRay.origin.set(x,Math.max(va.y,vb.y,vc.y)+1,z);
+    let y=surfaceRay.intersectTriangle(va,vb,vc,false,surfaceHit)?.y;
+    if(y==null){
+      bandPointD.fromArray(vertices,at+9);
+      surfaceRay.origin.y=Math.max(vb.y,bandPointD.y,vc.y)+1;
+      y=surfaceRay.intersectTriangle(vb,bandPointD,vc,false,surfaceHit)?.y;
+    }
     if(y==null)continue;
     const height=(road.groundConforming?groundY+band.y:y)+ROAD_SECTION_DEFAULTS.feetClearance;
     if(!result||height>result.y)result={y:height,role:band.role,side:band.side,material:band.profile.texture};

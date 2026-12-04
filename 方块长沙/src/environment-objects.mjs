@@ -107,19 +107,35 @@ export function environmentLabel(object){
  const board=environmentParts(object).find(p=>p.role==='sign'),text=object.tags?.name;if(!board||!text)return null;
  return {text,width:board.size[0]*.94,height:board.size[1]*.88,position:[board.position[0],board.position[1],board.position[2]-board.size[2]/2-.003],yaw:Math.PI};
 }
-function componentTransform(part){
- const position=new THREE.Vector3(),rotation=new THREE.Quaternion(),size=new THREE.Vector3();
- if(part.from){const a=new THREE.Vector3(...part.from),b=new THREE.Vector3(...part.to),delta=b.clone().sub(a);position.copy(a).add(b).multiplyScalar(.5);size.set(part.width,delta.length(),part.width);rotation.setFromUnitVectors(new THREE.Vector3(0,1,0),delta.normalize());}
- else{position.fromArray(part.position);size.fromArray(part.size);}
- return {position,rotation,size};
+const up=new THREE.Vector3(0,1,0);
+function componentTransform(part,transform={position:new THREE.Vector3(),rotation:new THREE.Quaternion(),size:new THREE.Vector3(),
+ from:new THREE.Vector3(),to:new THREE.Vector3(),delta:new THREE.Vector3()}){
+ const {position,rotation,size,from,to,delta}=transform;
+ if(part.from){
+  from.fromArray(part.from);to.fromArray(part.to);delta.subVectors(to,from);
+  position.copy(from).add(to).multiplyScalar(.5);
+  size.set(part.width,delta.length(),part.width);
+  rotation.setFromUnitVectors(up,delta.normalize());
+ }else{position.fromArray(part.position);size.fromArray(part.size);rotation.identity();}
+ return transform;
 }
 // Store finished solid dimensions. The shared actor sweep adds body clearance.
-export function environmentColliders(object,{baseElevation=0}={}){
+export function environmentColliders(object,{baseElevation=0,parts=environmentParts(object)}={}){
  const rotation=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),object.yaw),result=[];
- for(const part of environmentParts(object).filter(p=>p.solid)){
-  const t=componentTransform(part),bounds=new THREE.Box3().setFromPoints(Array.from({length:8},(_,i)=>new THREE.Vector3((i&1?1:-1)*t.size.x/2,(i&2?1:-1)*t.size.y/2,(i&4?1:-1)*t.size.z/2).applyQuaternion(t.rotation).add(t.position)));
-  const center=bounds.getCenter(new THREE.Vector3()),size=bounds.getSize(new THREE.Vector3());center.applyQuaternion(rotation);
-  result.push({x:object.x+center.x,z:object.z+center.z,alongX:Math.cos(object.yaw),alongZ:-Math.sin(object.yaw),halfAlong:size.x/2,halfAcross:size.z/2,
+ let transform;
+ const bounds=new THREE.Box3(),corner=new THREE.Vector3(),center=new THREE.Vector3(),size=new THREE.Vector3();
+ const alongX=Math.cos(object.yaw),alongZ=-Math.sin(object.yaw);
+ for(const part of parts){
+  if(!part.solid)continue;
+  transform=componentTransform(part,transform);
+  const t=transform;
+  bounds.makeEmpty();
+  for(let i=0;i<8;i++){
+   corner.set((i&1?1:-1)*t.size.x/2,(i&2?1:-1)*t.size.y/2,(i&4?1:-1)*t.size.z/2);
+   bounds.expandByPoint(corner.applyQuaternion(t.rotation).add(t.position));
+  }
+  bounds.getCenter(center).applyQuaternion(rotation);bounds.getSize(size);
+  result.push({x:object.x+center.x,z:object.z+center.z,alongX,alongZ,halfAlong:size.x/2,halfAcross:size.z/2,
    minY:baseElevation+bounds.min.y,maxY:baseElevation+bounds.max.y,kind:object.kind,environmentId:object.id,physicalSize:[size.x,size.y,size.z]});
  }
  return result;
@@ -250,6 +266,15 @@ export function createEnvironmentKit({materialFor,woodShadowFrustum=null,profile
  const material=role=>{if(!materials.has(role)){const m=materialFor(role);m.userData.worldShared=true;if(m.map)useInstancedSurfaceUV(m,m.map.userData.repeatMetres);if(role==='light')m.emissiveIntensity=lampIntensity();materials.set(role,m);}return materials.get(role);};
  function build(entry,records,{heightAt=null,castShadow=true,woodPassBatching=false}={}){
   if(disposed)throw new Error('Environment kit disposed');const root=new THREE.Group();root.name='shared-environment';const batches=new Map(),objects=[];
+  // Large forest chunks can stage tens of thousands of transforms. Keep the
+  // original doubles for spatial partitioning without one Matrix4 per part.
+  const blocks=[],blockSize=4096,stride=22,matrix=new THREE.Matrix4();
+  const origin=new THREE.Vector3(),tint=new THREE.Color(),partTint=new THREE.Color();
+  const transform={position:new THREE.Vector3(),rotation:new THREE.Quaternion(),size:new THREE.Vector3(),
+   from:new THREE.Vector3(),to:new THREE.Vector3(),delta:new THREE.Vector3()};
+  let partCount=0;
+  const blockOf=slot=>blocks[Math.floor(slot/blockSize)];
+  const offsetOf=slot=>slot%blockSize*stride;
   for(const row of records){
    const object=groundFurniture(resolveEnvironmentObject(row,{profiles,variants,furnitureVariants}),heightAt);if(!Number.isFinite(object.y))throw new RangeError('Environment object has no finite ground elevation');const q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),object.yaw);objects.push(object);
    const parts=environmentParts(object);
@@ -265,10 +290,18 @@ export function createEnvironmentKit({materialFor,woodShadowFrustum=null,profile
      part.from?Math.max(part.from[1],part.to[1])+part.width/2:part.position[1]+part.size[1]/2));
     crown={x:object.x-entry.originX,z:object.z-entry.originZ,base:object.y+base,top:object.y+top,anchor:object.y+anchor};
    }
+   origin.set(object.x-entry.originX,object.y,object.z-entry.originZ);
    const itemFor=(part,rotation)=>{
-    const t=componentTransform(part);t.position.applyQuaternion(rotation).add(new THREE.Vector3(object.x-entry.originX,object.y,object.z-entry.originZ));t.rotation.premultiply(rotation);
-    const tint=part.role==='leaf'?new THREE.Color(object.leafTint??0xffffff).multiply(new THREE.Color(part.tint??0xffffff)):new THREE.Color(0xffffff);
-    return {matrix:new THREE.Matrix4().compose(t.position,t.rotation,t.size),size:t.size,tint,id:object.id,crown,lodDetail:part.lodDetail};
+    const t=componentTransform(part,transform);t.position.applyQuaternion(rotation).add(origin);t.rotation.premultiply(rotation);
+    tint.set(part.role==='leaf'?object.leafTint??0xffffff:0xffffff);
+    if(part.role==='leaf')tint.multiply(partTint.set(part.tint??0xffffff));
+    const slot=partCount++,offset=offsetOf(slot);
+    if(offset===0)blocks.push(new Float64Array(blockSize*stride));
+    const block=blockOf(slot);
+    block.set(matrix.compose(t.position,t.rotation,t.size).elements,offset);
+    t.size.toArray(block,offset+16);
+    tint.toArray(block,offset+19);
+    return {slot,id:object.id,crown,lodDetail:part.lodDetail};
    };
    const batchParts = [];
    for(const part of parts){
@@ -284,7 +317,7 @@ export function createEnvironmentKit({materialFor,woodShadowFrustum=null,profile
      batches.get(part.role).push(item);
     }
    }
-   entry.furniture??=[];entry.furniture.push(...environmentColliders(object,{baseElevation:object.y}));
+   entry.furniture??=[];entry.furniture.push(...environmentColliders(object,{baseElevation:object.y,parts}));
    entry.environmentLightEmitters??=[];
    if(object.emitLight!==false)entry.environmentLightEmitters.push(...furnitureEmitters(object));
    const labelSpec=object.kind==='guidepost'?environmentLabel(object):null;
@@ -295,19 +328,33 @@ export function createEnvironmentKit({materialFor,woodShadowFrustum=null,profile
    }
   }
   const evidence=[],woodSources=new Map();
-  for(const [role,all]of batches)for(const partition of partitionRenderItems(all,p=>[p.matrix.elements[12],p.matrix.elements[13],p.matrix.elements[14]],{
+  const partCentre=({slot})=>{
+   const block=blockOf(slot),offset=offsetOf(slot);
+   return [block[offset+12],block[offset+13],block[offset+14]];
+  };
+  for(const [role,all]of batches)for(const partition of partitionRenderItems(all,partCentre,{
    trianglesPerItem:12,maxTriangles:role==='leaf'||role==='bark'?12288:undefined
   })){
    const parts=partition.flatMap(item=>item.replacements??(item.details?[item,...item.details]:[item]));
-   const geometry=unit.clone();geometry.setAttribute('instancePartSize',new THREE.InstancedBufferAttribute(new Float32Array(parts.flatMap(p=>p.size.toArray())),3));
+   const geometry=unit.clone(),sizes=new Float32Array(parts.length*3),colors=new Float32Array(parts.length*3);
+   geometry.setAttribute('instancePartSize',new THREE.InstancedBufferAttribute(sizes,3));
    if(role==='leaf')setCanopyAttributes(geometry,parts.map(p=>p.crown));
-   const mesh=new THREE.InstancedMesh(geometry,material(role),parts.length);mesh.name=`environment-${role}`;parts.forEach((p,i)=>{mesh.setMatrixAt(i,p.matrix);mesh.setColorAt(i,new THREE.Color(p.tint));});mesh.castShadow=castShadow;mesh.receiveShadow=true;mesh.computeBoundingBox();mesh.computeBoundingSphere();const centre=mesh.boundingBox.getCenter(new THREE.Vector3()),cell=renderCellKey(centre.x,centre.y,centre.z);mesh.userData.environment=true;mesh.userData.renderCell=cell;mesh.userData.instanceOwners=parts.map(p=>p.id);root.add(mesh);evidence.push({role,cell,instances:parts.length,metreUv:!!mesh.material.map,dimensionEntries:geometry.attributes.instancePartSize.count,castShadow});
+   const mesh=new THREE.InstancedMesh(geometry,material(role),parts.length);mesh.name=`environment-${role}`;
+   mesh.instanceColor=new THREE.InstancedBufferAttribute(colors,3);
+   for(const [i,{slot}] of parts.entries()){
+    const block=blockOf(slot),offset=offsetOf(slot);
+    for(let k=0;k<16;k++)mesh.instanceMatrix.array[i*16+k]=block[offset+k];
+    for(let k=0;k<3;k++){sizes[i*3+k]=block[offset+16+k];colors[i*3+k]=block[offset+19+k];}
+   }
+   mesh.castShadow=castShadow;mesh.receiveShadow=true;mesh.computeBoundingBox();mesh.computeBoundingSphere();const centre=mesh.boundingBox.getCenter(new THREE.Vector3()),cell=renderCellKey(centre.x,centre.y,centre.z);mesh.userData.environment=true;mesh.userData.renderCell=cell;mesh.userData.instanceOwners=parts.map(p=>p.id);root.add(mesh);evidence.push({role,cell,instances:parts.length,metreUv:!!mesh.material.map,dimensionEntries:geometry.attributes.instancePartSize.count,castShadow});
    if(woodPassBatching&&woodShadowFrustum&&(role==='leaf'||role==='bark')){
     if(parts.some(p=>p.lodDetail))mesh.userData.treeLodDetails=Uint8Array.from(parts,p=>Number(Boolean(p.lodDetail)));
     if(!woodSources.has(role))woodSources.set(role,[]);
     woodSources.get(role).push(mesh);
    }
   }
+  batches.clear();
+  blocks.length=0;
   entry.group.add(root);
   function attachWoodPasses(){
    for(const sources of woodSources.values()){

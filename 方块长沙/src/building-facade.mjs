@@ -314,7 +314,7 @@ export function partitionFacadeBands(geometry,bands,{cap={id:'roof',material:'pa
     return result;
   }finally{if(g!==geometry)g.dispose();}
 }
-function applyAssetFacade(geometry,{rings,dimensions,asset,rules,facadeLook=null,entry}){
+function applyAssetFacade(geometry,{rings,dimensions,asset,rules,facadeLook=null,entry,scratch}){
   const layout=facadeLayout(dimensions,asset,rules),edges=planFacadeWalls(rings,layout,rules),p=geometry.attributes.position,n=geometry.attributes.normal;
   const topMeters=layout.baseTop+layout.upperFloors*layout.upperFloorHeight;
   const appearance=compileBuildingAppearance({id:asset.sourceKey??`family-${asset.family}`,source:asset.basis,bands:[
@@ -322,7 +322,15 @@ function applyAssetFacade(geometry,{rings,dimensions,asset,rules,facadeLook=null
     ...(layout.upperFloors>0?[{id:'upper',from:layout.baseTop,to:topMeters,material:'facadeAtlas',zone:1,repeatWidth:layout.bayWidth,repeatHeight:layout.upperFloorHeight}]:[])
   ]},{baseMeters:layout.minHeightMeters,topMeters});
   const ground=appearance.bands.find(b=>b.id==='ground'),upper=appearance.bands.find(b=>b.id==='upper');
-  const positions=[],normals=[],uv=[],colors=[],tiles=[],roles=[],bayCounts=[];
+  // One height-plane cut yields at most three non-degenerate triangles per face.
+  const capacity=p.count*3, elements=capacity*14;
+  if(scratch.array.length<elements)scratch.array=new Float32Array(elements);
+  const buffer=scratch.array;
+  const positions=buffer.subarray(0,capacity*3),normals=buffer.subarray(capacity*3,capacity*6);
+  const uv=buffer.subarray(capacity*6,capacity*8),colors=buffer.subarray(capacity*8,capacity*11);
+  const tiles=buffer.subarray(capacity*11,capacity*12),roles=buffer.subarray(capacity*12,capacity*13);
+  const bayCounts=buffer.subarray(capacity*13,elements);
+  let count=0;
   const splitTopFloors=Math.max(1,layout.upperFloors>0?Math.round(layout.upperFloors):1);
   const splitFlags=layout.groundFloorHeight>0?1:0;
   const roof=geometry.userData.roofProfile;
@@ -339,14 +347,21 @@ function applyAssetFacade(geometry,{rings,dimensions,asset,rules,facadeLook=null
       const tri=[vertices[0],vertices[k],vertices[k+1]],a=new THREE.Vector3(...tri[1]).sub(new THREE.Vector3(...tri[0])),b=new THREE.Vector3(...tri[2]).sub(new THREE.Vector3(...tri[0]));
       if(a.cross(b).lengthSq()<1e-12)continue;
       for(const v of tri){
-        positions.push(...v);normals.push(...normal);tiles.push(asset.profile.index*3+zone);roles.push(role);
-        bayCounts.push(foundation||zone===2?-1:edge.bays.count);
-        if(packedWall)colors.push(packedWall[0],packedWall[1],packedWall[2]);
-        else colors.push(shade,roofGreen,districtRoof?-facadeLook.swatch:shade);
-        if(foundation)uv.push(((v[0]-edge.a[0])*edge.dx+(v[2]-edge.a[1])*edge.dz)/(edge.length*4),v[1]/2);
-        else if(zone===2)uv.push((v[0]+(districtRoof?entry.originX:0))/4,(v[2]+(districtRoof?entry.originZ:0))/4);
-        else uv.push(edge.bays.count?(wallRunAlong(edge,v[0],v[2])-edge.bays.start)/edge.bays.pitch:0,
-          zone===0?(v[1]-ground.minHeight)/ground.repeatHeight:(v[1]-(upper?.minHeight??layout.baseTop))/(upper?.repeatHeight??layout.upperFloorHeight));
+        positions.set(v,count*3);normals.set(normal,count*3);tiles[count]=asset.profile.index*3+zone;
+        roles[count]=role;bayCounts[count]=foundation||zone===2?-1:edge.bays.count;
+        colors[count*3]=packedWall?packedWall[0]:shade;colors[count*3+1]=packedWall?packedWall[1]:roofGreen;
+        colors[count*3+2]=packedWall?packedWall[2]:districtRoof?-facadeLook.swatch:shade;
+        if(foundation){
+          uv[count*2]=((v[0]-edge.a[0])*edge.dx+(v[2]-edge.a[1])*edge.dz)/(edge.length*4);
+          uv[count*2+1]=v[1]/2;
+        }else if(zone===2){
+          uv[count*2]=(v[0]+(districtRoof?entry.originX:0))/4;
+          uv[count*2+1]=(v[2]+(districtRoof?entry.originZ:0))/4;
+        }else{
+          uv[count*2]=edge.bays.count?(wallRunAlong(edge,v[0],v[2])-edge.bays.start)/edge.bays.pitch:0;
+          uv[count*2+1]=zone===0?(v[1]-ground.minHeight)/ground.repeatHeight:(v[1]-(upper?.minHeight??layout.baseTop))/(upper?.repeatHeight??layout.upperFloorHeight);
+        }
+        count++;
       }
     }
   };
@@ -360,13 +375,26 @@ function applyAssetFacade(geometry,{rings,dimensions,asset,rules,facadeLook=null
     if(ground){emit(clipAtHeight(tri,ground.maxHeight,true),normal,ground.zone,edge);emit(clipAtHeight(tri,ground.maxHeight,false),normal,upper?.zone??1,edge);}
     else emit(tri,normal,1,edge);
   }
-  geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));
-  geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
-  geometry.setAttribute('facadeTile',new THREE.Float32BufferAttribute(tiles,1));geometry.clearGroups();
-  geometry.setAttribute('surfaceRole',new THREE.Float32BufferAttribute(roles,1));
-  geometry.setAttribute('facadeBays',new THREE.Float32BufferAttribute(bayCounts,1));
-  return {...layout,appearanceVersion:appearance.version,appearanceBands:appearance.bands,wallLayoutVersion:2,wallLayouts:edges.map(e=>({a:e.a,b:e.b,length:e.length,role:e.role,ringIndex:e.ringIndex,
-    runId:e.runId,runLength:e.runLength,runClosed:e.runClosed,runOffset:e.runOffset,runDirection:e.runDirection,hardStart:e.hardStart,hardEnd:e.hardEnd,...e.bays}))};
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions.subarray(0,count*3),3));geometry.setAttribute('normal',new THREE.Float32BufferAttribute(normals.subarray(0,count*3),3));
+  geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv.subarray(0,count*2),2));geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors.subarray(0,count*3),3));
+  geometry.setAttribute('facadeTile',new THREE.Float32BufferAttribute(tiles.subarray(0,count*1),1));geometry.clearGroups();
+  geometry.setAttribute('surfaceRole',new THREE.Float32BufferAttribute(roles.subarray(0,count*1),1));
+  geometry.setAttribute('facadeBays',new THREE.Float32BufferAttribute(bayCounts.subarray(0,count*1),1));
+  return {...layout,appearanceVersion:appearance.version,appearanceBands:appearance.bands,wallLayoutVersion:2};
+}
+
+// Wall evidence is queried by the inspector. The renderer has already baked
+// these bays into vertex attributes. Keep only its local source rings until read.
+function attachWallLayouts(record,rings,bayWidth,rules){
+  const layout={bayWidth},options={smoothAngleDegrees:rules.smoothAngleDegrees,
+    cornerMarginMeters:rules.cornerMarginMeters,minBayFraction:rules.minBayFraction};
+  Object.defineProperty(record,'wallLayouts',{enumerable:true,configurable:true,get(){
+    const value=planFacadeWalls(rings,layout,options).map(e=>({a:e.a,b:e.b,length:e.length,role:e.role,ringIndex:e.ringIndex,
+      runId:e.runId,runLength:e.runLength,runClosed:e.runClosed,runOffset:e.runOffset,runDirection:e.runDirection,
+      hardStart:e.hardStart,hardEnd:e.hardEnd,...e.bays}));
+    Object.defineProperty(this,'wallLayouts',{value,writable:true,enumerable:true,configurable:true});
+    return value;
+  },set(value){Object.defineProperty(this,'wallLayouts',{value,writable:true,enumerable:true,configurable:true});}});
 }
 
 // Use the same attribute layout and material as the wall/roof triangles.
@@ -897,6 +925,7 @@ export function selectFacadeProfile(building,asset,facadeVariants,dimensions=nul
   return pool[(hash>>>0)%pool.length].profileIndex;
 }
 export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_ASSETS,createMaterial=createCityMaterial,materialDefaults,facadeVariants=null,facadeRows=FACADE_ATLAS.rows,facadeReferences=null,facadeEmissive,enhancedFacades=false,facadeLookOptions=null,skyUniforms=null}={}) {
+  const facadeScratch={array:new Float32Array(0)};
   const palette=createBuildingMaterialPalette();
   const facadeOrigin={value:new THREE.Vector2()};
   if(facadeReferences)palette.recomputeReferences(facadeReferences);
@@ -935,7 +964,7 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
         :null;
       const profileIndex=facadeLook?facadeLook.profileIndex:baseProfileIndex;
       const asset=profileIndex===baseAsset.profile.index?baseAsset:{...baseAsset,profile:{...baseAsset.profile,index:profileIndex}};
-      const layout=asset.sourceType?applyAssetFacade(geometry,{rings,dimensions:wallDimensions,asset,rules,facadeLook,entry}):applyFacadeUV(geometry,{rings,dimensions:wallDimensions,rules,facadeLook,entry});
+      const layout=asset.sourceType?applyAssetFacade(geometry,{rings,dimensions:wallDimensions,asset,rules,facadeLook,entry,scratch:facadeScratch}):applyFacadeUV(geometry,{rings,dimensions:wallDimensions,rules,facadeLook,entry});
       if(!geometry.attributes.facadeTile){const tile=new Float32Array(geometry.attributes.position.count);for(let i=0;i<tile.length;i++)tile[i]=asset.profile.index*3+(Math.abs(geometry.attributes.normal.getY(i))>.5?2:1);geometry.setAttribute('facadeTile',new THREE.BufferAttribute(tile,1));}
       if(!geometry.attributes.facadeBays)geometry.setAttribute('facadeBays',new THREE.BufferAttribute(new Float32Array(geometry.attributes.position.count).fill(-1),1));
       const pieces=[];
@@ -982,6 +1011,7 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
         }}:{}),
         assetVersion:asset.version,facadeRuleVersion:rules.version,materialRoles:{...materialRoles,paletteIndex},
         verification:'shared-authored-facade; source roof shapes where supported; window layout and missing roof dimensions require place review'};
+      if(asset.sourceType)attachWallLayouts(mesh.userData.building,rings,layout.bayWidth,rules);
       entry.facadeEvidence??=[];entry.facadeEvidence.push(mesh.userData.building);
       return mesh;
     },

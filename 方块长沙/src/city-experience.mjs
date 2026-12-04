@@ -49,7 +49,7 @@ export function completedLookout(goal, saved) {
     (goal.objectIds??goal.subjects).every((key,index) => (photo.subjectKeys||[]).includes(key)||(goal.subjects?.[index]&&(photo.subjectKeys||[]).includes(goal.subjects[index]))));
 }
 export function createCityExperience(pois=[],narratives=null) {
-  const narrativeById=narratives?.byId??narratives;
+  let narrativeById=narratives?.byId??narratives;
   const located=p=>p.id&&Number.isFinite(p.world?.x)&&Number.isFinite(p.world?.z);
   const visitGoal=p=>{const poiId=p.visitPoiId??p.id,n=narrativeById?.[poiId];return {id:'visit:'+poiId,poiId,objectId:poiObjectId(p),pointRole:p.pointRole??'representative',title:'走近'+p.name,short:p.name,type:'visit',world:p.world,
       district:p.district,detail:n?.detail??'沿可通行的道路走近并停留，留下到访记录；入口以现场通行条件为准。',stamp:n?.stamp??p.name+'足迹',stampNote:n?.stampNote??'',hasNarrative:Boolean(n?.detail)};};
@@ -66,6 +66,16 @@ export function createCityExperience(pois=[],narratives=null) {
   for(const p of pois.filter(p=>p.visitPoiId))registerPlace(p);
   const resolved=(goal,state)=>{const target=goal.type==='visit'?state?.visitTargets?.[goal.poiId]:null;if(!target)return goal;const accessHint=target.pointRole==='entrance'?'沿开放步道至入口停留':'至公共观景点停留';return goal.hasNarrative?{...goal,...target,accessHint,detail:`${goal.detail}（${accessHint}）`}:{...goal,...target,detail:target.pointRole==='entrance'?'沿开放步道到达入口，停留片刻留下足迹。':'走到公共观景点，停留片刻留下足迹。'};};
   return {
+    setNarratives(value){
+      narrativeById=value?.byId??value;
+      for(const goal of all){
+        if(goal.type!=='visit')continue;
+        const narrative=narrativeById?.[goal.poiId];
+        if(narrative?.detail){goal.detail=narrative.detail;goal.hasNarrative=true;}
+        if(narrative?.stamp)goal.stamp=narrative.stamp;
+        if(narrative?.stampNote)goal.stampNote=narrative.stampNote;
+      }
+    },
     registerPlace,
     get:id=>byId.get(id)||null,
     nearby(state,saved) {

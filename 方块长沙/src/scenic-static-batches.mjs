@@ -6,7 +6,7 @@ export const SCENIC_QUERY_LAYER = 31;
 const stateKeys = ['castShadow','receiveShadow','renderOrder','frustumCulled','customDepthMaterial','customDistanceMaterial'];
 const channels = new Set(['position','normal','uv','uv1','uv2','uv3','color','heritageLightWeight']);
 
-function rangesFor(mesh) {
+function rangesFor(mesh,includeRetailDetails) {
   const {geometry, material} = mesh;
   if (!mesh.isMesh || mesh.children.length || mesh.layers.mask !== 1 ||
       mesh.isInstancedMesh || mesh.isBatchedMesh || mesh.isSkinnedMesh ||
@@ -24,7 +24,7 @@ function rangesFor(mesh) {
   const {attributes,index,drawRange} = geometry;
   const isXYZ = a => a?.itemSize === 3 && !a.normalized && a.array?.constructor === Float32Array;
   if (!isXYZ(attributes.position) || !isXYZ(attributes.normal) ||
-      Object.entries(attributes).some(([name,a]) => !channels.has(name) || a.isInterleavedBufferAttribute ||
+      Object.entries(attributes).some(([name,a]) => (!channels.has(name)&&!(includeRetailDetails&&name==='surfaceRole')) || a.isInterleavedBufferAttribute ||
         a.isFloat16BufferAttribute || a.isInstancedBufferAttribute || a.count !== attributes.position.count) ||
       index?.isInterleavedBufferAttribute) return null;
   const ranges = [];
@@ -47,36 +47,51 @@ function rangesFor(mesh) {
 function writeBatch(ranges) {
   const {mesh,material} = ranges[0];
   const {attributes} = mesh.geometry;
-  const sharedMatrix = ranges.every(range => range.mesh.matrix.equals(mesh.matrix));
+  const firstMatrix=ranges[0].matrix;
+  const sharedMatrix = ranges.every(range => range.matrix.equals(firstMatrix));
   const count = ranges.reduce((sum,range) => sum + range.count,0);
+  const fullIndexed = ranges.every(({mesh,start,count})=>!mesh.geometry.index ||
+    (start===0&&count===mesh.geometry.index.count));
+  const vertexCount = ranges.reduce((sum,{mesh,count})=>sum+(mesh.geometry.index ?
+    mesh.geometry.attributes.position.count : count),0);
+  const Index = vertexCount <= 65536 ? Uint16Array : Uint32Array;
+  const vertexBytes = Object.values(attributes).reduce((sum,a)=>sum+a.itemSize*a.array.BYTES_PER_ELEMENT,0);
+  const indices = fullIndexed && (count-vertexCount)*vertexBytes > count*Index.BYTES_PER_ELEMENT ?
+    new Index(count) : null;
   const geometry = new THREE.BufferGeometry();
   const outputs = Object.entries(attributes).map(([name,a]) => {
-    const array = new a.array.constructor(count * a.itemSize);
+    const array = new a.array.constructor((indices ? vertexCount : count) * a.itemSize);
     const attribute = new THREE.BufferAttribute(array,a.itemSize,a.normalized);
     attribute.gpuType = a.gpuType;
     geometry.setAttribute(name,attribute);
     return {name,array,size:a.itemSize};
   });
   const vector = new THREE.Vector3(), normalMatrix = new THREE.Matrix3();
-  let dest = 0;
-  for (const {mesh:source,start,count} of ranges) {
+  let dest = 0, destIndex=0;
+  for (const {mesh:source,start,count,matrix} of ranges) {
     const {attributes,index} = source.geometry;
-    const end = start + count;
-    if (!sharedMatrix) normalMatrix.getNormalMatrix(source.matrix);
+    const from = indices && index ? 0 : start;
+    const length = indices && index ? attributes.position.count : count;
+    const end = from + length;
+    const expanded = indices ? null : index;
+    if(indices){
+      for(let i=0;i<count;i++)indices[destIndex++]=dest+(index ? index.getX(i) : i);
+    }
+    if (!sharedMatrix) normalMatrix.getNormalMatrix(matrix);
     for (const {name,array,size} of outputs) {
       const attr = attributes[name], input = attr.array;
       let offset = dest * size;
       if (!sharedMatrix && name === 'position') {
-        for (let i=start;i<end;i++,offset+=3) {
-          vector.fromBufferAttribute(attr,index ? index.getX(i) : i).applyMatrix4(source.matrix).toArray(array,offset);
+        for (let i=from;i<end;i++,offset+=3) {
+          vector.fromBufferAttribute(attr,expanded ? expanded.getX(i) : i).applyMatrix4(matrix).toArray(array,offset);
         }
       } else if (!sharedMatrix && name === 'normal') {
-        for (let i=start;i<end;i++,offset+=3) {
-          vector.fromBufferAttribute(attr,index ? index.getX(i) : i).applyMatrix3(normalMatrix).toArray(array,offset);
+        for (let i=from;i<end;i++,offset+=3) {
+          vector.fromBufferAttribute(attr,expanded ? expanded.getX(i) : i).applyMatrix3(normalMatrix).toArray(array,offset);
         }
-      } else if (!index) {
+      } else if (!expanded) {
         const last = end * size;
-        for (let i=start*size;i<last;i++) array[offset++] = input[i];
+        for (let i=from*size;i<last;i++) array[offset++] = input[i];
       } else {
         for (let i=start;i<end;i++) {
           const first = index.getX(i) * size;
@@ -84,11 +99,12 @@ function writeBatch(ranges) {
         }
       }
     }
-    dest += count;
+    dest += length;
   }
+  if(indices)geometry.setIndex(new THREE.BufferAttribute(indices,1));
   const batch = new THREE.Mesh(geometry,material);
   batch.matrixAutoUpdate = false;
-  if (sharedMatrix) batch.matrix.copy(mesh.matrix);
+  if (sharedMatrix) batch.matrix.copy(firstMatrix);
   batch.userData.scenicStaticBatch = true;
   batch.raycast = skipRaycast;
   // CPU bounds and ray queries still see each source at its original resolution.
@@ -100,7 +116,7 @@ function writeBatch(ranges) {
   return batch;
 }
 
-export function batchScenicStaticMeshes(root) {
+export function batchScenicStaticMeshes(root,{includeRetailDetails=false}={}) {
   const groups = [];
   root.traverse(group => { if (group.isGroup) groups.push(group); });
   for (const group of groups) {
@@ -111,18 +127,26 @@ export function batchScenicStaticMeshes(root) {
     if (skip) continue;
     const buckets = new Map(), sources = new Set();
     let drawCount = 0;
-    for (const mesh of group.children) {
-      const ranges = rangesFor(mesh);
+    const children=includeRetailDetails?group.children.flatMap(child=>group.userData.retailFrontage&&child.isGroup&&
+      child.userData.floorAnchor&&child.visible&&!child.animations.length ? child.children : [child]):group.children;
+    for (const mesh of children) {
+      const ranges = rangesFor(mesh,includeRetailDetails);
       if (!ranges) continue;
       if (mesh.matrixAutoUpdate) mesh.updateMatrix();
-      if (!(mesh.matrix.determinant() > 0)) continue;
+      let matrix=mesh.matrix;
+      if(mesh.parent!==group){
+        if(mesh.parent.matrixAutoUpdate)mesh.parent.updateMatrix();
+        matrix=new THREE.Matrix4().multiplyMatrices(mesh.parent.matrix,matrix);
+      }
+      if (!(matrix.determinant() > 0)) continue;
       const layout = Object.entries(mesh.geometry.attributes).sort(([a],[b]) => a.localeCompare(b))
         .map(([name,a]) => [name,a.itemSize,a.array.constructor.name,a.normalized,a.gpuType].join(':')).join(',');
       sources.add(mesh);
       drawCount += ranges.length;
       // Section cut geometry depends on keeping its exact double-precision mount.
-      const mount = mesh.userData.floorSection ? mesh.matrix.elements.join(',') : '';
+      const mount = mesh.userData.floorSection ? matrix.elements.join(',') : '';
       for (const range of ranges) {
+        range.matrix=matrix;
         const key = [range.material.id,mesh.layers.mask,...stateKeys.map(k => mesh[k]?.id ?? mesh[k]),layout,mount].join('|');
         if (!buckets.has(key)) buckets.set(key,[]);
         buckets.get(key).push(range);

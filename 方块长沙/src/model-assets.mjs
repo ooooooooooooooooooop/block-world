@@ -105,10 +105,14 @@ export async function createModelLibrary(catalog, {load, anisotropy = 1} = {}) {
   };
 }
 
-export async function loadCityModels({anisotropy = 1, catalogUrl = '/assets/models/city-kit/catalog.json'} = {}) {
+export async function loadCityModelCatalog(catalogUrl) {
   const response = await fetch(catalogUrl);
   if (!response.ok) throw new Error(`City model catalog HTTP ${response.status}`);
-  const catalog = await response.json();
+  return response.json();
+}
+
+export async function loadCityModels({anisotropy = 1, catalogUrl = '/assets/models/city-kit/catalog.json', catalog} = {}) {
+  catalog ??= await loadCityModelCatalog(catalogUrl);
   const {GLTFLoader} = await import('three/addons/loaders/GLTFLoader.js');
   const loader = new GLTFLoader();
   return createModelLibrary(catalog, {anisotropy, load: url => loader.loadAsync(url)});

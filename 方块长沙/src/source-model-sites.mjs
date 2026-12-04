@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {loadCityModels} from './model-assets.mjs';
+import {loadCityModelCatalog,loadCityModels} from './model-assets.mjs';
 import {registerWalkConnection} from './walk-connections.mjs';
 
 // Integrate polygon area, not its vertices: adding map nodes must not rotate
@@ -142,24 +142,54 @@ function sculptureMaterial(original, height, front, strengths) {
   return material;
 }
 
-export async function createSourceModelKit({catalogUrl = '/assets/models/landmarks/catalog.json', anisotropy = 1, loadModels = loadCityModels} = {}) {
-  const library = await loadModels({catalogUrl, anisotropy});
+export async function createSourceModelKit({catalogUrl = '/assets/models/landmarks/catalog.json', anisotropy = 1, loadModels = loadCityModels, deferModels = false} = {}) {
+  const eagerLibrary = deferModels ? null : await loadModels({catalogUrl, anisotropy});
+  const catalog = eagerLibrary?.catalog ?? await loadCityModelCatalog(catalogUrl);
+  const libraries = new Map(), pending = new Map();
   const solids = new Map();
-  try {
-    for (const definition of library.catalog.models) {
-      const model = library.get(definition.id);
-      if (!definition.metres?.every((n, i) => Number.isFinite(n) && Math.abs(n - model.size[i]) < 1e-4)) throw new RangeError('Source model calibration differs from loaded geometry');
-      const response = await fetch(definition.collisionUrl);
-      if (!response.ok) throw new Error('Source model collision HTTP ' + response.status);
-      const collision = await response.json();
-      if (collision.schemaVersion !== 1 || collision.units !== 'metres' || !collision.boxes?.length) throw new TypeError('Invalid source model collision data');
-      solids.set(definition.id, collision.boxes);
-    }
-  } catch (error) { library.dispose(); throw error; }
-  const sites = library.catalog.sites;
-  if (!Array.isArray(sites) || new Set(sites.map(s => s.id)).size !== sites.length) {library.dispose(); throw new TypeError('Invalid source model site catalogue');}
+  const getModel = id => (eagerLibrary ?? libraries.get(id)).get(id);
+  let disposed = false;
+  async function validateModel(definition, library) {
+    const model = library.get(definition.id);
+    if (!definition.metres?.every((n, i) => Number.isFinite(n) && Math.abs(n - model.size[i]) < 1e-4)) throw new RangeError('Source model calibration differs from loaded geometry');
+    const response = await fetch(definition.collisionUrl);
+    if (!response.ok) throw new Error('Source model collision HTTP ' + response.status);
+    const collision = await response.json();
+    if (collision.schemaVersion !== 1 || collision.units !== 'metres' || !collision.boxes?.length) throw new TypeError('Invalid source model collision data');
+    return collision.boxes;
+  }
+  const sites = catalog.sites;
   let ownership;
-  try { ownership = sourceModelOwnership(sites); } catch (error) { library.dispose(); throw error; }
+  try {
+    if (!Array.isArray(sites) || new Set(sites.map(s => s.id)).size !== sites.length) throw new TypeError('Invalid source model site catalogue');
+    ownership = sourceModelOwnership(sites);
+    if (eagerLibrary) {
+      for (const definition of catalog.models) solids.set(definition.id, await validateModel(definition,eagerLibrary));
+    } else {
+      const ids = new Set(catalog.models.map(model => model.id));
+      if (catalog.schemaVersion !== 1 || !ids.size || ids.size !== catalog.models.length ||
+          catalog.models.some(model => !model.id || !model.url || !model.license) ||
+          sites.some(site => !ids.has(site.modelId))) throw new TypeError('Invalid source model catalogue');
+    }
+  } catch (error) { eagerLibrary?.dispose(); throw error; }
+  const sitesAt = (x,z,size) => sites.filter(site => site.x >= x && site.x < x+size && site.z >= z && site.z < z+size);
+  function ensureModel(id) {
+    if (pending.has(id)) return pending.get(id);
+    const definition = catalog.models.find(model => model.id === id);
+    const task = loadModels({catalogUrl, anisotropy, catalog:{...catalog,models:[definition]}}).then(async library => {
+      try {
+        const boxes = await validateModel(definition,library);
+        if (disposed) throw new Error('Source model kit disposed');
+        libraries.set(id,library);
+        solids.set(id,boxes);
+      } catch (error) {
+        library.dispose();
+        throw error;
+      }
+    }).finally(() => pending.delete(id));
+    pending.set(id,task);
+    return task;
+  }
   const derived = new Map();
   const glazingByEntry = new Map();
   let glazingIntensity = MUSEUM_GLAZING.day;
@@ -195,6 +225,11 @@ export async function createSourceModelKit({catalogUrl = '/assets/models/landmar
   };
   return {
     ...ownership,
+    ensureChunk(x,z,size) {
+      if (eagerLibrary) return;
+      const ids = new Set(sitesAt(x,z,size).map(site => site.modelId).filter(id => !libraries.has(id)));
+      if (ids.size) return Promise.all([...ids].map(ensureModel));
+    },
     setTime(mode) {
       if (!['day', 'sunset', 'night'].includes(mode)) return;
       strengths.value.set(...SCULPTURE_LIGHTING[mode]);
@@ -210,15 +245,15 @@ export async function createSourceModelKit({catalogUrl = '/assets/models/landmar
       return sites.filter(s=>s.objectId===objectId).flatMap(s=>[{x:s.x,z:s.z},...(s.approaches??[]).flatMap(a=>a.points.map(p=>sourceModelPoint(s,p[0],p[1])))]);
     },
     prepare(entry, heightAt) {
-      entry.sourceModelSites = sites.filter(s => s.x >= entry.originX && s.x < entry.originX + entry.terrain.size && s.z >= entry.originZ && s.z < entry.originZ + entry.terrain.size)
-        .map(s => prepareSourceModelSite(s, library.get(s.modelId), entry, heightAt));
+      entry.sourceModelSites = sitesAt(entry.originX,entry.originZ,entry.terrain.size)
+        .map(s => prepareSourceModelSite(s, getModel(s.modelId), entry, heightAt));
       entry.sourceModelFootprints = entry.sourceModelSites.map(p => ({polygon: p.polygon, holes: [], objectId: p.site.objectId}));
       return entry.sourceModelSites.map(p => p.grading);
     },
     decorate(entry, heightAt) {
       entry.sourceModels = [];
       for (const prepared of entry.sourceModelSites ?? []) {
-        const {site, baseY} = prepared, model = library.get(site.modelId), group = new THREE.Group();
+        const {site, baseY} = prepared, model = getModel(site.modelId), group = new THREE.Group();
         group.name = site.id; group.position.set(site.x - entry.originX, baseY, site.z - entry.originZ); group.rotation.y = site.yaw;
         for (const part of model.parts) {
           let material = part.material;
@@ -232,7 +267,7 @@ export async function createSourceModelKit({catalogUrl = '/assets/models/landmar
         }
         const collision = sourceModelColliders(site, solids.get(site.modelId), baseY);
         group.userData.sourceModel = {id: site.id, objectId: site.objectId, modelId: site.modelId,
-          dimensionsMetres: model.size, source: site.source, sourceVersion: library.catalog.version,
+          dimensionsMetres: model.size, source: site.source, sourceVersion: catalog.version,
           pose: {x: site.x, y: baseY, z: site.z, yaw: site.yaw}, poseBasis: site.poseBasis,
           sourceKey: site.sourceKey, colliderCount: collision.length};
         entry.group.add(group); entry.furniture ??= []; entry.furniture.push(...collision);
@@ -244,7 +279,7 @@ export async function createSourceModelKit({catalogUrl = '/assets/models/landmar
       return (entry.sourceModels ?? []).map(({root, prepared}) => ({root, objectId: prepared.site.objectId,
         name: prepared.site.name, kind: 'source-model', poiIds: prepared.site.poiIds,
         sourceKeys: [prepared.site.sourceKey], source: prepared.site.source, observation: prepared.site.observation,
-        sourceVersion:library.catalog.version}));
+        sourceVersion:catalog.version}));
     },
     mapBuildings(entry) {
       return (entry.sourceModels??[]).filter(p=>p.prepared.site.replaces?.buildings?.length)
@@ -252,14 +287,19 @@ export async function createSourceModelKit({catalogUrl = '/assets/models/landmar
           representation:'source-model-exterior',minY:prepared.baseY,maxY:prepared.baseY+prepared.modelSize[1]}));
     },
     evidence(entries) {
-      return {version: library.catalog.version, library: library.evidence(), instances: entries.flatMap(e => (e.sourceModels ?? []).map(({root, prepared, ...record}) => ({...record, owner: e.key, groundPolygon: prepared.polygon}))) };
+      const library = eagerLibrary?.evidence() ?? {version:catalog.version,units:'metres',
+        models:catalog.models.flatMap(model => libraries.get(model.id)?.evidence().models ?? [])};
+      return {version: catalog.version, library, instances: entries.flatMap(e => (e.sourceModels ?? []).map(({root, prepared, ...record}) => ({...record, owner: e.key, groundPolygon: prepared.polygon}))) };
     },
     releaseEntry,
     dispose() {
+      disposed=true;
       for (const entry of glazingByEntry.keys()) releaseEntry(entry);
       for (const material of derived.values()) material.dispose();
       derived.clear();
-      library.dispose();
+      eagerLibrary?.dispose();
+      for (const library of libraries.values()) library.dispose();
+      libraries.clear();solids.clear();
     },
   };
 }

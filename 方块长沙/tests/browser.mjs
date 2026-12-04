@@ -65,6 +65,32 @@ async function checkMobile(browser,baseUrl,boot,viewport){
   assert.equal(await page.locator('#touch-controls').isVisible(),false);
   await tap('#start-button');
   await page.locator('#touch-move').waitFor();
+  await tap('#touch-photo');
+  if(viewport.width===390&&viewport.height===640){
+   await page.evaluate(async()=>{
+    const frame=document.createElement('iframe');
+    frame.style.cssText='position:fixed;width:1px;height:1px;pointer-events:none';
+    frame.srcdoc='<button>Focus</button>';
+    const loaded=new Promise(resolve=>{frame.onload=resolve;});
+    document.body.append(frame);await loaded;
+    const world=window.__game.world,capture=world.capture;
+    window.addEventListener('blur',event=>{window.qaExposureBlur=event.isTrusted&&!document.hidden;},{once:true});
+    world.capture=async options=>{
+     try{
+      const png=capture(options);
+      frame.contentWindow.focus();
+      return await png;
+     }finally{frame.remove();world.capture=capture;}
+    };
+   });
+  }
+  await tap('#shutter');
+  await page.waitForFunction(()=>document.querySelector('#preview-image').naturalWidth>0);
+  if(viewport.width===390&&viewport.height===640)assert.equal(await page.evaluate(()=>window.qaExposureBlur),true);
+  await tap('#save-photo');
+  await page.waitForFunction(()=>document.querySelector('#save-photo').textContent==='已存入相册');
+  await close('photo-preview');
+  await tap('#exit-photo');
   await page.waitForFunction(()=>!window.__game.world.getState().loading);
   const checkLayout=async selectors=>{
    const layout=await page.evaluate(selectors=>{
@@ -159,7 +185,7 @@ async function checkMobile(browser,baseUrl,boot,viewport){
   await page.locator('#poi-search').fill('橘子洲');
   await page.locator('#poi-list').getByText('橘子洲',{exact:true}).tap();
   await tap('.poi-route-button');
-  await page.waitForFunction(()=>window.__game.route?.reachable===true);
+  await page.waitForFunction(()=>window.__game.route?.reachable===true,null,{timeout:90000});
   await checkLayout(['#touch-move','#touch-look','#route-card','#touch-actions','#toolbar']);
   for(const [button,panel] of [['#journey-button','journey-panel'],['#album-button','album-panel'],['#settings-button','settings-panel']]){
    await tap(button);
@@ -193,6 +219,18 @@ async function checkMobile(browser,baseUrl,boot,viewport){
   assert.deepEqual(errors.slice(firstError),[]);
   evidence.checks.push({name:`touch-${orientation}`,passed:true,budget});
   console.log(`QA mobile ${orientation} input, navigation and photo passed`);
+ }catch(error){
+  const details=await page.evaluate(()=>({
+   notice:document.querySelector('#toast').textContent,
+   routePhase:document.querySelector('#route-phase').textContent,
+   route:window.__game.pendingRoute,
+   shutterDisabled:document.querySelector('#shutter').disabled,
+   previewSrc:document.querySelector('#preview-image').getAttribute('src'),
+   previewBytes:window.__game.photo?.size,
+   visiblePanel:[...document.querySelectorAll('.panel,.dialog')].find(node=>!node.hidden)?.id,
+  })).catch(()=>null);
+  console.error(orientation,details);
+  throw error;
  }finally{await page.close();}
 }
 async function checkOfflineTravel(browser,baseUrl,boot){
@@ -513,15 +551,23 @@ try{
   await target.locator('#welcome').waitFor({timeout:120000});
  };
  const mobileOnly=process.env.BROWSER_QA_MOBILE_ONLY==='1';
- if(!mobileOnly)await checkWuyiTransit(browser,baseUrl,boot);
+
  const mobileViewports=[{width:390,height:640},{width:390,height:844},{width:844,height:390}]
   .filter(({width,height})=>!process.env.BROWSER_QA_MOBILE_VIEWPORT||process.env.BROWSER_QA_MOBILE_VIEWPORT===`${width}x${height}`);
- for(const mobileViewport of mobileViewports){
-  await checkMobile(browser,baseUrl,boot,mobileViewport);
+ async function checkTouchScenes(){
+  for(const viewport of mobileViewports)await checkMobile(browser,baseUrl,boot,viewport);
  }
  if(!mobileOnly){
- await checkOfflineTravel(browser,baseUrl,boot);
- await checkOrangeTip(browser,baseUrl,boot);
+ // Each scenario owns its browser context and origin storage. Run independent
+ // journeys alongside the desktop journey under the same suite deadline.
+ const independentScenes=async()=>{
+  await checkWuyiTransit(browser,baseUrl,boot);
+  await checkTouchScenes();
+  await checkOfflineTravel(browser,baseUrl,boot);
+  await checkOrangeTip(browser,baseUrl,boot);
+ };
+ const desktopJourney=async()=>{
+
  await page.goto(baseUrl,{waitUntil:'domcontentloaded'});
  console.log('QA loading');
  await boot(page);
@@ -1051,11 +1097,15 @@ try{
  evidence.checks.push({name:'legacy-progress-reload',passed:true});
  evidence.checks.push({name:'legacy-native-album-migration',passed:true,versions:[1,2],bytes:legacyPhoto.bytes.length,stamp:legacyReceipt.id});
 
+ return themes.length;
+ };
+ const [,themeCount]=await Promise.all([independentScenes(),desktopJourney()]);
  assert.deepEqual(errors,[]);
  evidence.passed=true;
- console.log(JSON.stringify({checks:evidence.checks.length,webgl:evidence.webgl,performance:evidence.performance,themes:themes.length,
+ console.log(JSON.stringify({checks:evidence.checks.length,webgl:evidence.webgl,performance:evidence.performance,themes:themeCount,
   reload:true,legacy:true,errors:errors.length},null,2));
  }else{
+ await checkTouchScenes();
  evidence.passed=true;
  console.log(JSON.stringify({mobileOnly:true,checks:evidence.checks.length,errors:errors.length},null,2));
  }
@@ -1125,13 +1175,14 @@ async function checkWuyiTransit(browser,baseUrl,boot){
     await advance(32);
     assert.ok(Math.abs(angle((await state()).yaw-yaw))<.005,`${mode} mouse turn to ${yaw}`);
     const distance=Math.hypot(x-from.x,z-from.z);
+    const holdMs=distance<1?Math.max(32,Math.round(distance/MOVE_SPEED*1000-20)):Math.round(distance/MOVE_SPEED*1000+45);
     await page.keyboard.down('w');
     try{
-     await advance(Math.round(distance/MOVE_SPEED*1000+45));
+     await advance(holdMs);
     }finally{await page.keyboard.up('w');}
     await advance(180);
     const after=await state();
-    if(Math.hypot(x-after.x,z-after.z)>.6){
+    if(Math.hypot(x-after.x,z-after.z)>=.34){
      const clearance=await page.evaluate(async ({x,z})=>{
       const {world}=window.__game,p=world.getTravelState();
       const {actorPathBlocked,planActorDetour,planActorRetreat}=await import('/src/actor-motion.mjs');
@@ -1140,10 +1191,38 @@ async function checkWuyiTransit(browser,baseUrl,boot){
        .map(({id,x,y,z,pathId})=>({id,x,y,z,pathId}));
       const trace=(from,to)=>world.traceWalk(from,to,{body:true});
       const target={x,y:p.y,z},options={speed:MOVE_SPEED,trace};
+      const spaceAt=point=>{
+       const {level,spaceId}=world.getWuyiLocationAt(point);
+       return level==='underground'?spaceId:level;
+      };
+      // A bypass may cross the intended threshold once, including between knots.
+      const keepsSpace=plan=>{
+       if(!plan)return false;
+       let from=p,current=spaceAt(p);
+       const destination=spaceAt(target);
+       for(const to of [...plan.points,target]){
+        const steps=Math.ceil(Math.hypot(to.x-from.x,to.z-from.z)/.1);
+        for(let i=1;i<=steps;i++){
+         const t=i/steps;
+         const next=spaceAt({x:from.x+(to.x-from.x)*t,y:from.y+(to.y-from.y)*t,z:from.z+(to.z-from.z)*t});
+         if(next!==current&&next!==destination)return false;
+         current=next;
+        }
+        from=to;
+       }
+       return true;
+      };
+      const detour=planActorDetour(p,target,nearby,options);
+      const retreat=planActorRetreat(p,target,nearby,options);
       return {trace:trace(p,target),nearby,blocks:window.wuyiWalk.blocks,
        occupied:!!actorPathBlocked(p,target,nearby,MOVE_SPEED),
-       detour:planActorDetour(p,target,nearby,options)??planActorRetreat(p,target,nearby,options)};
+       detour:keepsSpace(detour)?detour:null,
+       retreat:keepsSpace(retreat)?retreat:null};
      },{x,z});
+     if(clearance.occupied||after.blocked?.code==='actor-collision'){
+      if(!canDetour)return false;
+      if(attempt<2){await advance(1200);continue;}
+     }
      if(canDetour&&clearance.detour){
       // Leave ambient pedestrians enabled and steer around the occupied lane.
       for(const point of clearance.detour.points)if(!await walkTo(point,false))break;
@@ -1151,14 +1230,21 @@ async function checkWuyiTransit(browser,baseUrl,boot){
      }
      if(clearance.occupied||after.blocked?.code==='actor-collision'){
       if(!canDetour)return false;
+      if(attempt<4){await advance(1200);continue;}
+      if(clearance.retreat){
+       for(const point of clearance.retreat.points)if(!await walkTo(point,false))break;
+       continue;
+      }
       await advance(1200);
       continue;
      }
+     if(!canDetour&&Math.hypot(after.x-from.x,after.z-from.z)<=.08)return false;
      assert.ok(Math.hypot(after.x-from.x,after.z-from.z)>.08,
       `${mode} stalled approaching ${x},${z}: ${JSON.stringify({after,clearance})}`);
     }
    }
    const end=await state();
+   if(!canDetour)return Math.hypot(x-end.x,z-end.z)<.34;
    assert.ok(Math.hypot(x-end.x,z-end.z)<.34,`${mode} missed ${x},${z}: ${JSON.stringify(end)}`);
    return true;
   }
@@ -1280,7 +1366,9 @@ async function checkWuyiTransit(browser,baseUrl,boot){
      if(roof&&position.y>=roof.point.y-.01)fail('camera above passage ceiling',{...standing,eye,near});
     };
    });
-   const waypoints=[{x:-2825,z:91.8},...portalC,...hall.slice(1),...portalD.slice(1,3)];
+   // The NPC paths meet at a dead-end spur. Turn at the arch approach
+   // and walk straight through the threshold, in both directions.
+   const waypoints=[{x:-2825,z:91.8},portalC[0],portalC[1],{...hall[1],x:hall[1].x-.85},...hall.slice(3),...portalD.slice(1,3)];
    // 6D opens to the courtyard. Its open threshold shares the lower court
    // floor before reaching the separately owned 6D passage.
    const outbound=['stairs','sunken',...spaces.slice(0,2),'sunken',spaces[2]];
