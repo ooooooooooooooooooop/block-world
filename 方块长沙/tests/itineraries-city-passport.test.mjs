@@ -48,7 +48,7 @@ test('real Changsha chunks support navigation and single passport receipts on al
     ],
     'xiangjiang-culture':[
       ['cs-a-2025-0023','osm:way/269856520',11593563897],
-      ['cs-prd-04272c9c79','osm:relation/16734077',12779252842],
+      ['cs-prd-04272c9c79','osm:relation/16734077',3741318546],
       ['cs-prd-4612f9c845','osm:way/272516791',14170551066],
     ],
   };
@@ -87,7 +87,14 @@ test('real Changsha chunks support navigation and single passport receipts on al
       assert.ok(bikeStart.every((p,i)=>!segmentHitsFurniture({furniture},p,bikeEnd[i],null,BIKE_BODY)),stop.name);
       if(stop.observationId)assert.equal(anchor.source.observationId,stop.observationId);
       const metres=Math.hypot(anchor.approach.x-anchor.world.x,anchor.approach.z-anchor.world.z);
-      if(stop.observationId==='dufu-pavilion:observation')assert.equal(metres.toFixed(2),'6.76');
+      if(stop.observationId==='dufu-pavilion:observation'){
+        assert.equal(metres.toFixed(2),'6.76');
+        assert.equal(anchor.pitch,.50);
+      }
+      if(stop.nodeId===3741318546){
+        assert.deepEqual(anchor.viewTarget,stop.destination.viewTarget);
+        assert.equal(anchor.pitch,stop.destination.pitch);
+      }
       for(const axis of ['x','y','z'])assert.ok(Math.abs(route.points.at(-1)[axis]-anchor.world[axis])<1e-6);
       for(let angle=0;angle<360&&(!probes.has('level')||!probes.has('within-radius'));angle+=15){
         const theta=angle*Math.PI/180,point={x:anchor.world.x+3.9*Math.cos(theta),z:anchor.world.z+3.9*Math.sin(theta),y:anchor.world.y};

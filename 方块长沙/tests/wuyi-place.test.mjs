@@ -145,7 +145,14 @@ test('public passage finishes share one draw, stay flush and release on each rel
   assert.deepEqual(byKind('portal').map(m=>m.name),['6C','6D']);
   assert.deepEqual(new Set(byKind('direction').map(m=>m.userData.passageFinish.passageId)),new Set(passages.map(p=>p.id)));
   assert.deepEqual(byKind('boundary').map(m=>m.name),['乘车区域未建 · 仅开放 6C–6D 公共通道']);
-  assert.deepEqual(paintedText,finishes.map(mesh=>mesh.userData.passageFinish.text).filter(Boolean));
+  const signText=finishes.map(mesh=>mesh.userData.passageFinish.text).filter(Boolean);
+  assert.deepEqual(paintedText.slice(-signText.length),signText);
+  assert.deepEqual(paintedText.slice(0,-signText.length),[
+   '1·2','五一广场','地铁 1 / 2 号线','IFS','国金中心 IFS','商业 G2 · 五一商圈','步','坡子街','城市漫步 · 长沙老街'
+  ]);
+  const fittings=root.getObjectByName('wuyi-passage-fittings');
+  assert.equal(fittings.material.map,material.map);
+  assert.ok(fittings.geometry.attributes.uv.array.some((value,i)=>i%2===1&&value<.15));
   assert.ok(strokes.length>=5&&strokes.every(stroke=>stroke.width>0));
   for(const mesh of finishes){
    const {kind,wallId,passageId}=mesh.userData.passageFinish;

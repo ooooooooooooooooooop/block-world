@@ -19,6 +19,10 @@ const themes = [
 
 // Node coordinates are copied from data/graph.json. Loaded chunks supply the
 // actual walking elevation and the two existing observation anchors.
+// OSM way/1165042478 representative point retained in data/pois.json.
+export const sculptureView={viewTarget:{x:-4427.649,z:3216.379},pitch:.38};
+// Frame the pavilion from the east plaza with a slight northward bias.
+const dufuView={viewTarget:{x:-3620,z:1275.8},pitch:.50};
 const cityThemes = [
   ['old-town', '老城烟火线', [
     ['cs-a-2025-0251','潮宗街',13889328422,-3132.9319604350017,48.83768310493586,-728.616882738151],
@@ -32,7 +36,7 @@ const cityThemes = [
     ['osm-way-1527129546','航务局旧址',13918322097,-3370.6521322726608,45.22461436983755,402.00357356827783],
     ['cs-prd-8fd28c3acb','杜甫江阁',12097223136,-3578.444140009243,35.30777519356171,1283.013313766504,'dufu-pavilion:observation'],
     ['osm-way-547357069','湘江风光带',13915051285,-3630.343143638436,37.38416404304831,1725.8810793205396],
-    ['cs-prd-04272c9c79','橘子洲',12779252842,-4297.602047936099,32.52975818756083,1164.212490044865,'orange-isle:middle:arrival'],
+    ['cs-prd-04272c9c79','橘子洲',3741318546,-4376.861704537161,37.21165091043018,3216.150903134329],
   ]],
   ['yanghu-houhu-ride', '洋湖—后湖艺术骑行线', [
     ['cs-a-2025-0068','洋湖湿地',10185630760,-7950.876397860351,29.233802738650635,7816.068982235349],
@@ -42,7 +46,7 @@ const cityThemes = [
   ]],
   ['xiangjiang-culture', '湘江文博漫游线', [
     ['cs-a-2025-0023','湖南省博物馆',11593563897,-1163.9351129396994,58.14860407277583,-1835.3192772865295],
-    ['cs-prd-04272c9c79','橘子洲',12779252842,-4297.602047936099,32.52975818756083,1164.212490044865],
+    ['cs-prd-04272c9c79','橘子洲',3741318546,-4376.861704537161,37.21165091043018,3216.150903134329],
     ['cs-prd-4612f9c845','岳麓书院',14170551066,-6266.57929610956,64.33934808812195,1799.7479711197193],
   ]],
 ];
@@ -51,7 +55,9 @@ export const CITY_ITINERARIES = cityThemes.map(([id,title,rows]) => ({
   id,title,stops:rows.map(([poiId,name,nodeId,x,y,z,observationId]) => {
     const key = `${id}:${poiId}:arrival`;
     return {key,name,poiId,nodeId,observationId,role:'observation',sourceVersion:'city-itineraries-3c-v1',
-      destination:{id:poiId,name,world:{x,y,z},destinationAnchorId:key}};
+      destination:{id:poiId,name,world:{x,y,z},destinationAnchorId:key,
+        ...(nodeId===3741318546?sculptureView:{}),
+        ...(observationId==='dufu-pavilion:observation'?dufuView:{})}};
   }),
 }));
 
@@ -69,7 +75,8 @@ export function buildItineraries(data = SCENIC_DATA) {
       const key = `${id}:${stop.id}:arrival`;
       return {key,name:stop.name,poiId:stop.poiId,role:stop.role,sourceVersion:data.version,
         destination:{id:area.poiId,name:stop.name,world:{...stop.world},objectId:area.objectId,
-          scenicAreaId:id,destinationAnchorId:key}};
+          scenicAreaId:id,destinationAnchorId:key,
+          ...(key==='orange-isle:sculpture:arrival'?sculptureView:{})}};
     })}];
   });
   return [...scenicThemes,...CITY_ITINERARIES];

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
-import {CITY_LIGHTING,createCityLighting,resolveCityLighting} from '../src/city-lighting.mjs';
+import {CITY_LIGHTING,applyCityShadowPolicy,createCityLighting,resolveCityLighting} from '../src/city-lighting.mjs';
 import {createCityClouds} from '../src/city-clouds.mjs';
 import {createCityWater} from '../src/city-water.mjs';
 import {makeBlockPerson} from '../src/character.mjs';
@@ -11,7 +11,9 @@ import {createPixelPalette} from '../src/pixel-surfaces.mjs';
 import {createCitizenState,citizenActivity,citizenBehavior,holdCitizenActivity,releaseCitizenActivity} from '../src/citizen-state.mjs';
 import {presetClock,readClock,PRESET_HOURS,wrapHour,advanceHour} from '../src/time-of-day.mjs';
 import {rainShelter} from '../src/city-weather.mjs';
-import {createWalkingStride} from '../src/camera-rig.mjs';
+import {clampCameraPitch,createThirdPersonRig,createWalkingStride} from '../src/camera-rig.mjs';
+import {wuyiStart} from '../src/wuyi.mjs';
+import {WUYI} from '../src/wuyi-data.mjs';
 import {isHistoricAlley} from '../src/eye-level-streetscape.mjs';
 import {createWalkSurfaceIndex,walkSurface,walkSurfaceAt} from '../src/walk-spaces.mjs';
 import {applyPhotoFilter,normalizePhotoFilter} from '../src/photo-filters.mjs';
@@ -64,6 +66,73 @@ test('coverage reads the existing indexed surfaces without changing support or o
  entry.walkSurfaceIndex.dispose();deck.dispose();bridge.material.dispose();
 });
 
+test('desktop and portrait orbits clear the ground at Wuyi and the welcome API controls the avatar',()=>{
+ const source=readFileSync(new URL('../src/world.mjs',import.meta.url),'utf8');
+ const cameraSource=source.slice(source.indexOf('  function updateCamera('),source.indexOf('  function nearestPoi('));
+ const factory=new Function('st',`
+  const {THREE,createThirdPersonRig,clampCameraPitch,wuyiStart,floor}=st;
+  const camera=new THREE.PerspectiveCamera(65,1.6),cameraRig=createThirdPersonRig(camera);
+  const player={x:0,y:0,z:0,groundY:0,yaw:wuyiStart.yaw,pitch:wuyiStart.pitch};
+  const playerMade={root:new THREE.Group()};
+  const bike={root:new THREE.Group()},handlebars=new THREE.Group(),mobility={speed:0};
+  const riding=()=>false,inWuyi=()=>true,cameraOccludersAt=()=>[floor],passageCamera={setNear(){}};
+  const syncWeatherShelter=()=>{},syncChunkVisibility=()=>{},renderOriginX=0,renderOriginZ=0;
+  const baseFov=65,BIKE_SPEED={sprint:1},orbitTarget=7,cameraMode='third',WALKING_EYE_HEIGHT=1.72;
+  const sampleAt=()=>floor.position.y,authoredSurface=()=>null;
+  let cameraFeetY,orbitDistance=7,portraitOrbitOffset=0,bikeView=0,bikeFov=0,shadowDirty=false;
+  let photoMode=false,photoOptions={},photoAim=null,welcomePreview=false;
+  ${cameraSource}
+  return {camera,player,avatar:playerMade.root,setWelcomePreview,updateCamera,rig:cameraRig,
+   photo(){photoMode=true;photoOptions={view:'third'};photoAim={...player,pitch:0};}};
+ `);
+ const floor=new THREE.Mesh(new THREE.PlaneGeometry(40,40),new THREE.MeshBasicMaterial());
+ floor.rotation.x=-Math.PI/2;
+ floor.updateMatrixWorld();
+ assert.match(source,/return \{ update, render, resize,[^\n]*\bsetWelcomePreview\b/);
+ const {camera,player,avatar,setWelcomePreview,updateCamera,rig,photo}=factory({
+  THREE,createThirdPersonRig,clampCameraPitch,wuyiStart,floor,
+ });
+ const checkTowerFraming=()=>{
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld();
+  for(const id of ['527545453','527545451']){
+   const tower=WUYI.features[id];
+   for(const [x,z] of tower.polygon){
+    const projected=new THREE.Vector3(x-wuyiStart.x,Number(tower.heightTag),z-wuyiStart.z).project(camera);
+    assert.ok(Math.abs(projected.x)<1&&projected.y<=.92,`Wuyi tower ${id} top ${projected.toArray()}`);
+   }
+  }
+ };
+ updateCamera();
+ checkTowerFraming();
+ assert.equal(rig.getEvidence().orbitMeters,7);
+ assert.equal(rig.getEvidence().blocked,false);
+ assert.ok(camera.position.length()>5.6);
+ assert.equal(avatar.visible,true);
+ setWelcomePreview(true);
+ assert.equal(avatar.visible,false);
+ updateCamera();
+ assert.equal(avatar.visible,false);
+ setWelcomePreview(false);
+ assert.equal(avatar.visible,true);
+ camera.aspect=390/844;
+ updateCamera(1/60);
+ assert.ok(rig.getEvidence().orbitMeters>7 && rig.getEvidence().orbitMeters<8);
+ for(let i=0;i<90;i++)updateCamera(1/60);
+ checkTowerFraming();
+ assert.ok(rig.getEvidence().orbitMeters>10);
+ assert.equal(rig.getEvidence().blocked,false);
+ assert.equal(avatar.visible,true);
+ player.pitch=1.35;
+ camera.aspect=1.6;
+ updateCamera();
+ assert.equal(rig.getEvidence().blocked,false);
+ assert.equal(avatar.visible,true);
+ photo();updateCamera();
+ assert.equal(rig.getEvidence().orbitMeters,9);
+ floor.geometry.dispose();floor.material.dispose();
+});
+
 test('actual capture routine freezes weather and restores the live canvas before encoding',async()=>{
  const source=readFileSync(new URL('../src/world.mjs',import.meta.url),'utf8');
  const captureSource=source.slice(source.indexOf('  function getLastCapture('),source.indexOf('  async function restore('));
@@ -72,7 +141,7 @@ test('actual capture routine freezes weather and restores the live canvas before
   const photoOptions={},player={x:1,z:1},npcs=[],routeLine=null,scene={},photoAim=null,cameraMode='first',timeMode='day',disposed=false;
   const fitPortrait=()=>{},syncNpcPoses=()=>{},findEntry=()=>true,updateCamera=()=>{},prepareFrame=()=>{},cityColourEvidence=()=>null,photoSubjects=()=>[],photoPeople=()=>[],currentPlace=()=>null;
   const placeBindings={observationAt:()=>null},resize=()=>renderer.setSize(200,100),render=()=>{};
-  let weather='rain',photoMode=true,shadowDirty=false,lastCaptureEvidence=null,captureSequence=0,lastEncodedCapture=0;
+  let weather='rain',photoMode=true,captureHidesNpcs=false,shadowDirty=false,lastCaptureEvidence=null,captureSequence=0,lastEncodedCapture=0;
   const captureEvidenceByBlob=new WeakMap(),{applyPhotoFilter,normalizePhotoFilter}=st;
   let hour=23.99;
   const getClockState=()=>({kind:'clock',hour,phase:'夜晚'});
@@ -127,7 +196,7 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
  const factory=new Function('st',`
   const {THREE,makeBlockPerson,createPeopleBatch,createPixelPalette,createCitizenState,citizenActivity,citizenBehavior,
    holdCitizenActivity,releaseCitizenActivity,rainShelter,createWalkingStride,isHistoricAlley,
-   applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,PRESET_HOURS,wrapHour,advanceHour}=st;
+   applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,PRESET_HOURS,wrapHour,advanceHour,applyCityShadowPolicy}=st;
   const worldRoot=new THREE.Group(),surfaces=createPixelPalette(),entries=new Map(),renders=[];
   const playerMade=makeBlockPerson(false,undefined,0,{surfaces}),player={x:1,y:0,z:1,groundY:0,yaw:0,pitch:0};
   worldRoot.add(playerMade.root);
@@ -138,7 +207,7 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
   const npcs=[npc],npcId=n=>n.citizen.id,peopleBatch=createPeopleBatch({surfaces,idOf:npcId});
   const streetPresence=true,stride=createWalkingStride(),footsteps=[];
   worldRoot.add(peopleBatch.root);
-  let disposed=false,spatialRevision=0,photoMode=false,photoOptions={},photoAim=null,photoAspect=1,cameraMode='third';
+  let disposed=false,spatialRevision=0,photoMode=false,photoOptions={},photoAim=null,photoAspect=1,cameraMode='third',activeConversation=null;
   let weather='clear',timeMode='day',cameraShelter='outdoor',playerUnderBridge=false,renderOriginX=0,renderOriginZ=0;
   let shadowDirty=false,casterChanged=false,moveVelocity={},framing=null,support=null,shelterReads=0,sceneryReads=0;
   let facadeGlowCurrent=0,facadeGlowFrom=0,facadeGlowTarget=0,facadeGlowElapsed=0,facadeGlowDuration=0;
@@ -153,37 +222,45 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
    lighting=service,cityWater=service,cityClouds=service,streetscapeKit=service,wuyiKit=service,environmentKit=service,
    streetLighting=service,cityBuildingKit=null,cityWeather=service;
   const isWeatherMode=mode=>['rain','clear','mist'].includes(mode);
-  const syncWeatherFog=()=>{},syncWeatherShelter=()=>{},notifyState=()=>observations.push(getClockState()),resize=()=>{},updateCamera=()=>{};
+  const syncChunkVisibility=()=>{},syncWeatherShelter=()=>{},notifyState=()=>observations.push(getClockState()),resize=()=>{},updateCamera=()=>{};
   const portraitFraming=value=>(framing=value),interactionReachability=()=>({allowed:true});
-  const scene={},routeLine=null,camera={fov:65,updateProjectionMatrix(){}};
+  const scene={fog:new THREE.Fog(0,600,2100)},routeLine=null,camera=new THREE.PerspectiveCamera(65);
+  const npcCameraDirection=new THREE.Vector3(),sun=new THREE.DirectionalLight();
+  const qualityMode='medium',QUALITY_PRESETS={medium:{shadows:true,fogNear:600,fogFar:2100}};
   const riding=()=>false,baseFov=65;
   let bikeFov=0,bikeView=0;
   const inspect=()=>({
    umbrella:person.root.getObjectByName('umbrella').visible,glow:person.root.getObjectByName('hand-glow').visible,
    parts:peopleBatch.evidence().count,expected:npc.root.visible?npc.parts.filter(p=>p.userData.renderEnabled!==false).length:0,
   });
-  const renderer={compile(){},setSize(){},render(){renders.push(inspect());}};
+  const renderer={shadowMap:{},compile(){},setSize(){},render(){renders.push(inspect());}};
   const canvas={ownerDocument:{createElement:()=>({
    getContext:()=>({drawImage(){}}),toBlob:cb=>cb(new Blob(['png'],{type:'image/png'})),
   })}};
-  const prepareFrame=()=>syncNpcBatch(),render=()=>{prepareFrame();renderer.render();};
+  const prepareFrame=()=>{syncNpcVisibility();syncNpcBatch();};
+  const render=()=>{prepareFrame();renderer.render();};
   const cityColourEvidence=()=>null,photoSubjects=()=>[],photoPeople=()=>[],currentPlace=()=>null;
   const placeBindings={observationAt:()=>null},captureEvidenceByBlob=new WeakMap();
   let captureSequence=0,lastEncodedCapture=0,lastCaptureEvidence=null;
+  ${section('function nearViewCone','\nconst YICHUN_RETAINING_BUILDINGS')}
   ${section('  let peopleDirty','  const playerMade')}
   ${section('  function npcEnvironment','  function updateNpcs')}
-  ${section('  function setWeather','  function setQuality')}
+  ${section('  function syncWeatherFog','  function setQuality')}
   ${section('  function getClockState','  function setPhotoView')}
   ${section('  function getLastCapture','  async function restore')}
-  return {npc,setWeather,setTime,setTimeFlow,setTimeOfDay,setPhotoMode,getClockState,capture,renders,observations,inspect,framing:()=>framing,
+  return {npc,setWeather,setTime,setTimeFlow,setTimeOfDay,setPhotoMode,getClockState,capture,renders,observations,inspect,framing:()=>framing,shadowMap:renderer.shadowMap,fog:scene.fog,
    refresh:(floor)=>npcEnvironment(npc,floor),reads:()=>[shelterReads,sceneryReads],revise:()=>spatialRevision++,
    support:floor=>{support=floor;}};
  `);
  const world=factory({THREE,makeBlockPerson,createPeopleBatch,createPixelPalette,createCitizenState,citizenActivity,citizenBehavior,
   holdCitizenActivity,releaseCitizenActivity,rainShelter,createWalkingStride,isHistoricAlley,
-  applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,PRESET_HOURS,wrapHour,advanceHour});
+  applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,PRESET_HOURS,wrapHour,advanceHour,applyCityShadowPolicy});
  const {npc}=world,activity=structuredClone(npc.citizen.activity),phase=npc.citizen.phase;
  world.setWeather('rain');world.setTime('night');
+ assert.equal(world.shadowMap.enabled,false);
+ const fogAt=depth=>THREE.MathUtils.smoothstep(depth,world.fog.near,world.fog.far);
+ assert.ok(fogAt(250)<.04 && fogAt(440)<.35);
+ assert.ok(fogAt(550)>.4 && fogAt(550)<.75);
  await world.capture();
  assert.deepEqual(world.renders[0],{umbrella:true,glow:true,parts:world.renders[0].expected,expected:world.renders[0].expected});
  assert.ok(world.renders[0].parts>0);
@@ -219,7 +296,10 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
  world.support(interior);assert.equal(world.refresh(interior).shelter,'interior');
  world.revise();world.refresh();assert.deepEqual(world.reads(),[5,3]);
  npc.root.position.x=10;world.refresh();assert.deepEqual(world.reads(),[6,4]);
- world.setWeather('clear');world.setWeather('rain');assert.deepEqual(world.reads(),[7,4]);
+ world.setWeather('clear');
+ assert.equal(world.shadowMap.enabled,true);
+ assert.deepEqual([world.fog.near,world.fog.far],[600,2100]);
+ world.setWeather('rain');assert.deepEqual(world.reads(),[7,4]);
  await world.capture();assert.equal(world.renders.at(-2).umbrella,false);
 
  world.setTimeOfDay(23.99);world.setTimeFlow(true);

@@ -101,6 +101,26 @@ test('open third-person composition uses a 7 metre orbit, photography keeps 9',(
   assert.equal(e.orbitMeters,7);assert.equal(e.blocked,false);assert.ok(Math.abs(camera.position.z-7)<1e-10);
   e=rig.update({...pose,photo:true,dt:0});assert.equal(e.orbitMeters,9);assert.ok(Math.abs(camera.position.z-9)<1e-10);
 });
+test('upward views keep their horizontal orbit above opaque ground and still respect walls',()=>{
+  const ground=new THREE.Mesh(new THREE.BoxGeometry(30,.2,30),new THREE.MeshBasicMaterial());
+  ground.position.y=.2;
+  ground.updateWorldMatrix(true,false);
+  const {camera,rig}=setup();
+  for(const pitch of [.29,.55,1.35]){
+    const state=rig.update({...pose,pitch,dt:0,occluders:[ground],groundAt:()=>.3});
+    assert.equal(state.blocked,false);
+    assert.equal(state.hideAvatar,false);
+    assert.ok(camera.position.y>=1.1-1e-8);
+    assert.ok(camera.position.z>=5.6-1e-8);
+  }
+  const close=wall();
+  close.position.z=2.4;
+  close.updateWorldMatrix(true,false);
+  const state=rig.update({...pose,pitch:.55,occluders:[close,ground],groundAt:()=>.3});
+  assert.equal(state.blocked,true);
+  assert.ok(state.solvedDistance>1.6 && state.solvedDistance<2.2);
+  assert.equal(state.hideAvatar,true);
+});
 test('a ground-level opaque wall immediately pulls the camera in front of its face',()=>{
   const {camera,rig}=setup();rig.update(pose);const e=rig.update({...pose,occluders:[wall()]});
   assert.equal(e.blocked,true);assert.ok(e.hitRays>=1);assert.ok(camera.position.z<2.9-.2);

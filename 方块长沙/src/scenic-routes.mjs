@@ -1,5 +1,5 @@
 import {SCENIC_DATA} from './scenic-data.mjs';
-import {CITY_ITINERARIES} from './itineraries.mjs';
+import {CITY_ITINERARIES,sculptureView} from './itineraries.mjs';
 import {registerWalkConnection,clipGroundWalkPath} from './walk-connections.mjs';
 
 export {SCENIC_DATA};
@@ -86,7 +86,9 @@ export function registerCityScenicPlaces(entry,bindings,standingAt,bodyWalk){
   const source={graphNode:stop.nodeId,graph:'data/graph.json',
     ...(observation?{observationId:observation.id,observationSource:observation.source}:{})};
   bindings.addAnchor(place.objectId,{id:stop.key,role:stop.role,world,owner:entry.key,
-    public:true,connectionId:null,approach,source,sourceVersion:stop.sourceVersion});
+    public:true,connectionId:null,approach,source,sourceVersion:stop.sourceVersion,
+    ...(stop.destination.viewTarget?{viewTarget:stop.destination.viewTarget}:{}),
+    ...(Number.isFinite(stop.destination.pitch)?{pitch:stop.destination.pitch}:{})});
  }
 }
 
@@ -128,6 +130,7 @@ export function registerScenicPlaces(entry,bindings,standingAt){
   const support=standingAt({...stop.world,bind:'outdoor-ground'}),world={...stop.world,...(support?{y:support.y}:{})};
   const parent=bindings.ensure({objectId:area.objectId,name:area.name,poiIds:[area.poiId],source});
   const record={id,role:stop.role,world,owner:entry.key,public:Boolean(support),connectionId:id,source,sourceVersion:SCENIC_DATA.version,positionContext:'outdoor-ground'};
+  if(id==='orange-isle:sculpture:arrival')Object.assign(record,sculptureView);
   bindings.addAnchor(parent.objectId,record);
   const child=stop.poiId&&bindings.get(stop.poiId);
   if(child&&child.objectId!==parent.objectId)bindings.addAnchor(child.objectId,{...record,id:id+':child',role:'observation'});

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 const LIFT = .025;
 const SAMPLE_STEP = .35;
-const OPACITY = { day: .34, sunset: .23, night: .17 };
+const OPACITY = { day: .64, sunset: .43, night: .29 };
 
 export function contactGrade(x, y, z, surfaceAt) {
   const axis = (dx, dz) => {
@@ -22,7 +22,7 @@ export function contactOpacity(time, weather, sunIntensity, lightBlend) {
   const opacity = lightBlend
     ? THREE.MathUtils.lerp(OPACITY[lightBlend.a], OPACITY[lightBlend.b], lightBlend.weight)
     : OPACITY[time];
-  return opacity * (.78 + .22 * daylight) * (weather === 'rain' ? .69 : weather === 'clear' ? 1 : .8);
+  return opacity * (.78 + .22 * daylight) * (weather === 'rain' ? .96 : weather === 'clear' ? 1 : .8);
 }
 
 export function createContactShadows(worldRoot, dynamicCapacity) {
@@ -58,10 +58,11 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
       uniform float shadowWeight;
       uniform vec3 transmission;
       void main() {
-        float radial = 1.0 - smoothstep(0.08, 1.0, length(ellipse));
+        float radial = 1.0 - smoothstep(0.30, 1.0, length(ellipse));
         vec3 edge = min(shadowPosition, 1.0 - shadowPosition);
         float inside = smoothstep(0.0, 0.13, min(edge.x, min(edge.y, edge.z)));
         float alpha = radial * radial * strength * (1.0 - inside * shadowWeight);
+        alpha *= 1.0 + 0.18 * (1.0 - smoothstep(0.0, 0.55, length(ellipse)));
         #ifdef USE_FOG
           #ifdef FOG_EXP2
             alpha *= exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
@@ -124,13 +125,15 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
     },
     sync({ npcs, player, playerRoot, bikeRoot, traffic, surfaceAt, time, weather, sunIntensity, lightBlend, directionalMatrix }) {
       material.uniforms.strength.value = contactOpacity(time, weather, sunIntensity, lightBlend);
-      material.uniforms.shadowWeight.value = directionalMatrix ? .42 : 0;
+      material.uniforms.shadowWeight.value = directionalMatrix ? .24 : 0;
       if (directionalMatrix) material.uniforms.shadowMatrix.value.copy(directionalMatrix);
       movers.count = 0;
       const actor = (root, y, width, length) => {
         if (!root.visible) return;
         const { x, z } = root.position;
         if (![x, y, z].every(Number.isFinite)) return;
+        const floor = surfaceAt(x, z, y);
+        if (Number.isFinite(floor) && Math.abs(floor - y) <= .08) y = floor;
         const { gradeX, gradeZ } = contactGrade(x, y, z, surfaceAt);
         writeMover(x, y, z, root.rotation.y, width, length, gradeX, gradeZ);
       };

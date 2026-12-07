@@ -165,14 +165,25 @@ export function createThirdPersonRig(camera) {
   ray.layers.enable(SCENIC_QUERY_LAYER);
   let distance = null, evidence = null, lastQuery = null;
 
-  function update({ x, y, z, yaw, pitch, photo = false, dt = 0, occluders = [],orbitMeters=null,lookAhead=2,targetHeight=1.55,eyeHeight=null,passageEyeY=null }) {
+  function update({ x, y, z, yaw, pitch, photo = false, dt = 0, occluders = [],orbitMeters=null,lookAhead=2,targetHeight=1.55,eyeHeight=null,passageEyeY=null,groundAt=()=>y }) {
     const orbit = orbitMeters??(photo ? 9 : 7);
     const fx = Math.sin(yaw), fz = -Math.cos(yaw);
     const passage=passageEyeY!==null;
     anchor.set(x, passageEyeY??y+EYE_HEIGHT, z);
-    desired.set(x - fx * orbit * Math.cos(pitch),
-      y + (eyeHeight??(1.55 + (photo ? 1.8 : 1.1))) - Math.sin(pitch) * orbit,
-      z - fz * orbit * Math.cos(pitch));
+    let horizontalOrbit = orbit * Math.cos(pitch);
+    const desiredY = y + (eyeHeight??(1.55 + (photo ? 1.8 : 1.1))) - Math.sin(pitch) * orbit;
+    let groundLift = 0;
+    if (!passage && pitch > .12) {
+      let ground = groundAt(x - fx * horizontalOrbit, z - fz * horizontalOrbit);
+      if (Number.isFinite(ground) && desiredY < ground + .8) {
+        if (horizontalOrbit < orbit * .8) {
+          horizontalOrbit = orbit * .8;
+          ground = groundAt(x - fx * horizontalOrbit, z - fz * horizontalOrbit);
+        }
+        if (Number.isFinite(ground)) groundLift = Math.max(0, ground + .8 - desiredY);
+      }
+    }
+    desired.set(x - fx * horizontalOrbit, desiredY + groundLift, z - fz * horizontalOrbit);
     direction.copy(desired).sub(anchor);
     const idealDistance = direction.length();
     direction.normalize();
@@ -211,10 +222,10 @@ export function createThirdPersonRig(camera) {
     if (distance == null || dt <= 0 || limit < distance) distance = limit;
     else distance += (limit - distance) * (1 - Math.exp(-10 * dt));
     camera.position.copy(anchor).addScaledVector(direction, Math.min(distance, limit));
-    target.set(x + fx * lookAhead, y + targetHeight, z + fz * lookAhead);
+    target.set(x + fx * lookAhead, y + targetHeight + groundLift, z + fz * lookAhead);
     camera.lookAt(target);
     evidence = { orbitMeters: orbit, idealDistance, solvedDistance: Math.min(distance, limit),
-      blocked: limit < idealDistance - 1e-5, hideAvatar: distance < 1.6, hitRays: hitCount, candidateMeshes: meshes.length, rayCount: 5, performedRayCount:queryReused?0:5,queryReused:Boolean(queryReused) };
+      blocked: limit < idealDistance - 1e-5, hideAvatar: distance < 2.2, hitRays: hitCount, candidateMeshes: meshes.length, rayCount: 5, performedRayCount:queryReused?0:5,queryReused:Boolean(queryReused) };
     return evidence;
   }
 

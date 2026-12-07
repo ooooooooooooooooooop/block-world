@@ -162,7 +162,7 @@ test('quality tiers preserve city photography, navigation and resource ownership
   world.render();
   assert.equal(camera.far,1632);
   world.setWeather('rain');
-  assert.equal(camera.far,1600*.58+32);
+  assert.equal(camera.far,1600*.4+32);
   world.setWeather('mist');
   assert.equal(camera.far,1600*.72+32);
   world.setWeather('clear');

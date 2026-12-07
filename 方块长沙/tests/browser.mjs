@@ -104,12 +104,26 @@ async function checkMobile(browser,baseUrl,boot,viewport){
    assert.ok(layout.fits,JSON.stringify({orientation,selectors,...layout}));
   };
   await checkLayout(['#topbar','#minimap-button','#touch-move','#touch-look','#touch-actions','#toolbar']);
-  const checkSeparate=async(a,b)=>{
-   const separated=await page.evaluate(([a,b])=>{
-    const x=document.querySelector(a).getBoundingClientRect(),y=document.querySelector(b).getBoundingClientRect();
-    return x.right<=y.left||y.right<=x.left||x.bottom<=y.top||y.bottom<=x.top;
-   },[a,b]);
-   assert.ok(separated,`${orientation}: ${a} overlaps ${b}`);
+  const checkSeparate=async(a,b,{allowHidden=['#toolbar']}={})=>{
+   const result=await page.evaluate(([a,b,allowHidden])=>{
+    const ea=document.querySelector(a),eb=document.querySelector(b);
+    if(!ea||!eb)return {ok:false,reason:`missing element (${!ea?a:''}${!ea&&!eb?', ':''}${!eb?b:''})`};
+    const isHidden=el=>{
+     if(el.hidden)return true;
+     const style=getComputedStyle(el);
+     if(style.display==='none'||style.visibility==='hidden'||parseFloat(style.opacity)===0)return true;
+     const r=el.getBoundingClientRect();
+     return r.width===0&&r.height===0;
+    };
+    const hiddenA=isHidden(ea),hiddenB=isHidden(eb);
+    if(hiddenA&&!allowHidden.includes(a))return {ok:false,reason:`unexpectedly hidden (${a})`};
+    if(hiddenB&&!allowHidden.includes(b))return {ok:false,reason:`unexpectedly hidden (${b})`};
+    if(hiddenA||hiddenB)return {ok:true};
+    const x=ea.getBoundingClientRect(),y=eb.getBoundingClientRect();
+    const separated=x.right<=y.left||y.right<=x.left||x.bottom<=y.top||y.bottom<=x.top;
+    return {ok:separated,reason:separated?null:`${a} overlaps ${b}`};
+   },[a,b,allowHidden]);
+   assert.ok(result.ok,`${orientation}: ${result.reason||`${a} overlaps ${b}`}`);
   };
   const budget=await page.evaluate(async()=>{
    const {Scene}=await import('three');
@@ -208,7 +222,7 @@ async function checkMobile(browser,baseUrl,boot,viewport){
    const current=window.__game.world.getState().photoAim;
    return current.yaw>aim.yaw+.08&&current.pitch<aim.pitch-.16;
   },initialAim);
-  for(let i=0;i<7;i++)await tilt(70);
+  for(let i=0;i<12;i++)await tilt(70);
   await page.waitForFunction(()=>window.__game.world.getState().photoAim.pitch===-1.3);
   await tap('#shutter');
   await page.waitForFunction(()=>document.querySelector('#preview-image').naturalWidth>0);

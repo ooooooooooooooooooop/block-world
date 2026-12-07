@@ -233,17 +233,28 @@ export function createRoadWetness(){
     setWeather(mode){uniforms.uRainWetness.value=Number(mode==='rain');},
     setTime(seconds){if(Number.isFinite(seconds))uniforms.uRainRippleTime.value=seconds%256;},
     setOrigin(x,z){uniforms.uRenderOrigin.value.set(x,z);},
-    apply(material,relief=null){
-      const paving=relief?.texture==='paving';
+    apply(material,surface=null){
+      const ground=surface?.texture==='ground';
+      const relief=surface&&!ground;
+      const paving=surface?.texture==='paving';
+      const skyReflection=Boolean(surface?.uFacadeSkyTop && surface?.uFacadeSkyHorizon);
+      const compileBase=material.onBeforeCompile;
+      const baseKey=material.customProgramCacheKey();
       // Three includes defines in its program key. Keep the wet-road hook's
       // public key stable for callers that use it to find weather uniforms.
       if(relief)material.defines={...material.defines,CITY_ROAD_RELIEF:paving?2:1};
-      material.customProgramCacheKey=()=> 'road-wetness-lambert-v1';
-      material.onBeforeCompile=shader=>{
+      if(skyReflection)material.defines={...material.defines,CITY_ROAD_SKY_REFLECTION:1};
+      material.customProgramCacheKey=()=> ground?`ground-wetness-lambert:${baseKey}`:'road-wetness-lambert-v1';
+      material.onBeforeCompile=(shader,renderer)=>{
+        compileBase.call(material,shader,renderer);
         Object.assign(shader.uniforms,uniforms);
         if(relief){
-          const {uCitySunDirection,uCityNight}=relief;
+          const {uCitySunDirection,uCityNight}=surface;
           Object.assign(shader.uniforms,{uCitySunDirection,uCityNight});
+        }
+        if(skyReflection){
+          const {uFacadeSkyTop,uFacadeSkyHorizon}=surface;
+          Object.assign(shader.uniforms,{uFacadeSkyTop,uFacadeSkyHorizon});
         }
         shader.vertexShader=shader.vertexShader
           .replace('#include <common>',`#include <common>
@@ -262,6 +273,7 @@ export function createRoadWetness(){
           .replace('#include <common>',`#include <common>
             uniform float uRainWetness, uRainRippleTime;
             varying vec2 vWetRoadXZ;
+            ${skyReflection?'uniform vec3 uFacadeSkyTop, uFacadeSkyHorizon;':''}
             ${relief?`uniform vec3 uCitySunDirection;
             uniform float uCityNight;
             ${cityMicroReliefGLSL}`:''}
@@ -295,13 +307,14 @@ export function createRoadWetness(){
                   dotNL * sqrt(nv * nv * (1.0 - a2) + a2) +
                   nv * sqrt(dotNL * dotNL * (1.0 - a2) + a2), 0.001);
                 float fresnel = 0.02 + 0.98 * pow(1.0 - saturate(dot(geometryViewDir, halfDir)), 5.0);
-                reflectedLight.directSpecular += irradiance * min(distribution * visibility * fresnel, 0.35);
+                reflectedLight.directSpecular += irradiance * min(1.7 * distribution * visibility * fresnel, 0.55);
               }`))
           .replace('#include <lights_lambert_fragment>',`
             // Evaluate screen-space derivatives before the weather branch.
             vec2 wetFootprint = fwidth(vWetRoadXZ);
             float wetPixel = max(wetFootprint.x, wetFootprint.y);
             float wetFilm = 0.0;
+            float skyPuddle = 0.0;
             float wetMicroSheen = 0.0;
             ${relief?`// Shade the mineral surface before applying the weather layer.
             vec2 roadCell = vWetRoadXZ * ${paving?'vec2(2.0, 2.6)':'vec2(15.0, 17.0)'};
@@ -310,7 +323,9 @@ export function createRoadWetness(){
             float roadGrazing = cityGrazingLight(roadNormal, uCitySunDirection) * (1.0 - uCityNight);
             ${paving?`vec2 roadCrossJoint = cityJointRelief(roadCell.y, roadFootprint.y);
             vec2 roadLongJoint = cityJointRelief(roadCell.x + 0.5 * mod(floor(roadCell.y), 2.0), roadFootprint.x);
-            float roadBaseRelief = -0.065 * max(roadCrossJoint.x, roadLongJoint.x)
+            float stoneJoint = max(roadCrossJoint.x, roadLongJoint.x);
+            diffuseColor.rgb *= 1.0 - 0.25 * uCityNight;
+            float roadBaseRelief = -0.065 * stoneJoint
               + 0.13 * roadGrazing * dot(vec2(roadLongJoint.y, roadCrossJoint.y), uCitySunDirection.xz);`
             :`float roadGrainFade = 1.0 - smoothstep(0.12, 0.50, max(roadFootprint.x, roadFootprint.y));
             float roadGrain = wetRoadHash(floor(roadCell)) - 0.5;
@@ -320,12 +335,22 @@ export function createRoadWetness(){
             diffuseColor.rgb *= 1.0 + roadBaseRelief;`:''}
             float roughnessFactor = 1.0;
             if (uRainWetness > 0.0) {
-              float broadFilm = 0.68 * wetRoadNoise(vWetRoadXZ * vec2(0.14, 0.11))
-                              + 0.32 * wetRoadNoise(vWetRoadXZ * vec2(0.42, 0.37));
               float levelness = saturate(dot(normal, viewMatrix[1].xyz));
-              wetFilm = smoothstep(0.32, 0.76, broadFilm) * smoothstep(0.55, 0.92, levelness);
-              diffuseColor.rgb *= 1.0 - uRainWetness * mix(0.13, 0.25, wetFilm);
-              roughnessFactor = mix(1.0, mix(0.36, 0.14, wetFilm), uRainWetness);
+              ${paving?`float puddleNoise = 0.055 + 0.72 * wetRoadNoise(vWetRoadXZ * vec2(0.24, 0.21))
+                                           + 0.28 * wetRoadNoise(vWetRoadXZ * vec2(0.56, 0.49));
+              wetFilm = smoothstep(0.54, 0.68, puddleNoise) * smoothstep(0.87, 0.995, levelness);
+              wetFilm = smoothstep(0.06, 0.94, wetFilm);
+              diffuseColor.rgb *= 1.0 - uRainWetness * (mix(0.33, 0.44, wetFilm)
+                                                      + stoneJoint * mix(0.13, 0.07, wetFilm));
+              roughnessFactor = mix(1.0, 0.16, uRainWetness * wetFilm);`:
+              `float broadFilm = 0.68 * wetRoadNoise(vWetRoadXZ * vec2(0.14, 0.11))
+                              + 0.32 * wetRoadNoise(vWetRoadXZ * vec2(0.42, 0.37));
+              wetFilm = smoothstep(0.38, 0.63, broadFilm) * smoothstep(0.55, 0.92, levelness);
+              float puddleEdge = clamp(wetPixel * 0.07, 0.012, 0.09);
+              skyPuddle = smoothstep(0.56 - puddleEdge, 0.56 + puddleEdge, broadFilm)
+                        * smoothstep(0.87, 0.995, levelness);
+              diffuseColor.rgb *= 1.0 - uRainWetness * ${ground?'mix(0.23, 0.38, broadFilm)':'mix(0.28, 0.36, wetFilm)'};
+              roughnessFactor = mix(1.0, ${ground?'mix(0.78, 0.55, wetFilm)':'mix(0.34, 0.10, wetFilm)'}, uRainWetness);`}
               float shimmerFade = (1.0 - smoothstep(0.06, 0.32, wetPixel)) * wetFilm;
               float microA = wetRoadNoise(vWetRoadXZ * 3.1 + vec2(uRainRippleTime * 0.55, -uRainRippleTime * 0.41));
               float microB = wetRoadNoise(vWetRoadXZ * 5.7 - vec2(uRainRippleTime * 0.37, uRainRippleTime * 0.51));
@@ -337,16 +362,27 @@ export function createRoadWetness(){
             if (uRainWetness > 0.0) {
               float wetViewDist = length(vViewPosition);
               float wetDistFade = 1.0 - smoothstep(45.0, 185.0, wetViewDist);
-              float wetGrazing = pow(1.0 - saturate(dot(normal, geometryViewDir)), 3.6);
-              float wetFresnel = 0.04 + 0.96 * wetGrazing;
-              vec3 sheen = reflectedLight.directSpecular * (0.85 + 0.35 * wetFilm);
+              float wetFresnel = 0.04 + 0.96 * pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.5);
+              vec3 reflectedSky = vec3(0.0);
+              ${skyReflection?`vec3 reflectionDir = reflect(-geometryViewDir, normal);
+              float reflectedElevation = saturate(dot(reflectionDir, viewMatrix[1].xyz));
+              reflectedSky = mix(uFacadeSkyHorizon, uFacadeSkyTop, pow(reflectedElevation, 0.55));`: `
               #if NUM_HEMI_LIGHTS > 0
-                // Soft sky-reflection glaze over the damp water film, attenuated with distance.
-                float gloss = (1.0 - roughnessFactor) * (0.55 + 0.45 * wetFilm);
-                float microGlint = 1.0 + 0.16 * (wetMicroSheen - 0.5);
-                sheen += hemisphereLights[0].skyColor * (0.018 + 0.16 * wetFresnel) * gloss * microGlint * (0.35 + 0.65 * wetDistFade);
-              #endif
-              outgoingLight += uRainWetness * min(sheen, vec3(0.12));
+                reflectedSky = hemisphereLights[0].skyColor;
+              #endif`}
+              float microGlint = 0.93 + 0.42 * wetMicroSheen;
+              ${paving?`// Keep the reflected sky inside the puddle mask, including the direct glint.
+              vec3 puddleSky = reflectedSky * vec3(0.62, 0.82, 1.04);
+              vec3 sheen = puddleSky * (0.14 + 0.28 * wetFresnel) * microGlint
+                         + 0.45 * reflectedLight.directSpecular;
+              outgoingLight += uRainWetness * wetFilm * wetDistFade * min(sheen, vec3(0.30));`:
+              `vec3 sheen = reflectedLight.directSpecular * mix(0.65, 1.55, wetFilm);
+              float puddleGloss = (1.0 - roughnessFactor) * ${ground?'mix(0.16, 0.38, wetFilm)':'mix(0.20, 1.0, wetFilm)'};
+              sheen += reflectedSky * (${ground?'0.08 + 0.85':'0.06 + 1.55'} * wetFresnel) * puddleGloss * microGlint * (0.18 + 0.82 * wetDistFade);
+              // Broad sky highlights remain visible under overcast lighting without a direct sun glint.
+              vec3 puddleSky = reflectedSky * vec3(0.85, 0.95, 1.06);
+              sheen += puddleSky * skyPuddle * wetDistFade * (0.27 + 0.48 * wetFresnel);
+              outgoingLight += uRainWetness * min(sheen, vec3(${ground?'0.09':'0.38'}) + 0.24 * skyPuddle);`}
             }`);
       };
       return material;

@@ -50,8 +50,8 @@ export const CITY_LIGHTING = Object.freeze({
     bottom: 0x1e293d,
     skyLight: 0x9bb2e5,
     groundLight: 0x646c91,
-    hemi: 0.83,
-    fill: 0.16,
+    hemi: 0.40,
+    fill: 0.058,
     key: 0.26,
     keyColor: 0xacc8ff,
     haloColor: 0x8eb4ff,
@@ -65,7 +65,7 @@ export const CITY_LIGHTING = Object.freeze({
 
 const WEATHER_PALETTES = Object.fromEntries(Object.entries(CITY_LIGHTING).map(([time, base]) => {
   const blend = (from, to, amount) => new THREE.Color(from).lerp(new THREE.Color(to), amount).getHex();
-  const blueGray = 0x71858a;
+  const rainTint = time === 'night' ? 0x15243b : 0x667c91;
   return [time, {
     mist: Object.freeze({
       ...base, key: base.key * 0.78, hemi: base.hemi * 1.02, fill: base.fill * 1.05,
@@ -73,9 +73,11 @@ const WEATHER_PALETTES = Object.fromEntries(Object.entries(CITY_LIGHTING).map(([
       cloud: Object.freeze({ ...base.cloud, color: blend(base.cloud.color, base.horizon, 0.25), opacity: base.cloud.opacity * 0.82 }),
     }),
     rain: Object.freeze({
-      ...base, key: base.key * 0.55, hemi: base.hemi * 0.92, fill: base.fill * 1.06,
-      top: blend(blend(base.top, base.horizon, 0.45), blueGray, 0.15), haloStrength: base.haloStrength * 0.35,
-      cloud: Object.freeze({ ...base.cloud, color: blend(base.cloud.color, blueGray, 0.40), opacity: Math.min(0.98, base.cloud.opacity * 1.12) }),
+      ...base, key: base.key * 0.22, hemi: base.hemi * 0.86, fill: base.fill,
+      keyColor: blend(base.keyColor, rainTint, 0.50),
+      top: blend(base.top, rainTint, 0.62), horizon: blend(base.horizon, rainTint, 0.80),
+      haloStrength: base.haloStrength * 0.06,
+      cloud: Object.freeze({ ...base.cloud, color: blend(base.cloud.color, rainTint, 0.40), opacity: Math.min(0.98, base.cloud.opacity * 1.12) }),
     }),
   }];
 }));
@@ -83,6 +85,11 @@ const WEATHER_PALETTES = Object.fromEntries(Object.entries(CITY_LIGHTING).map(([
 export function resolveCityLighting(time, weather = 'clear') {
   if (!Object.hasOwn(CITY_LIGHTING, time)) return undefined;
   return weather === 'mist' || weather === 'rain' ? WEATHER_PALETTES[time][weather] : CITY_LIGHTING[time];
+}
+
+export function applyCityShadowPolicy(sun, qualityShadows, weather) {
+  sun.castShadow = qualityShadows && weather !== 'rain';
+  return sun.castShadow;
 }
 
 const DEG2RAD = Math.PI / 180;
@@ -421,7 +428,7 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
     if (disposed || !p) return;
     mode = value;
     continuousBasis = undefined;
-    applyPalette(p, MODE_SHADOW_BASES[mode]);
+    applyPalette(p, MODE_SHADOW_BASES[mode], false, weather === 'rain' ? 0.04 : 1);
     const environment = getEnvironment(mode);
     if (environment !== boundEnvironment) {
       materials.setEnvironment(environment);
@@ -437,7 +444,7 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
     mode = sample.time;
     const skyDirection = setCelestialDirection(p.azimuthDeg, p.elevationDeg);
     continuousBasis = createShadowBasis(setCelestialDirection(p.azimuthDeg, Math.max(p.elevationDeg, 12)));
-    applyPalette(p, continuousBasis, true, sample.keyScale, skyDirection);
+    applyPalette(p, continuousBasis, true, sample.keyScale * (weather === 'rain' ? 0.04 : 1), skyDirection);
     const { a, b, weight } = sample.pmrem;
     materials.setEnvironmentBlend(environments.get(a).texture, environments.get(b).texture, weight);
     boundEnvironment = undefined;
@@ -494,6 +501,7 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
           source: 'existing authored sky; not captured building reflections',
         },
         shadowTexelMetres: (sun.shadow.camera.right - sun.shadow.camera.left) / sun.shadow.mapSize.x,
+        castShadow: sun.castShadow,
         shadowAlignment: 'absolute-world light-space texel grid',
       };
     },

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createCityWeather} from '../src/city-weather.mjs';
+import {coverMaterial} from '../src/ground-cover.mjs';
 import {disposeTree,mergeStaticMeshes} from '../src/world.mjs';
 
 function compile(material) {
@@ -14,27 +15,66 @@ function compile(material) {
 test('shared asphalt and paving shaders use the same weather and origin uniforms',t=>{
   const weather=createCityWeather(new THREE.Scene());
   const asphalt=weather.roadWetness.apply(new THREE.MeshLambertMaterial());
-  const paving=weather.roadWetness.apply(new THREE.MeshLambertMaterial());
+  const skyTop={value:new THREE.Color(0x5d9ecc)},skyHorizon={value:new THREE.Color(0xd0e6ed)};
+  const paving=weather.roadWetness.apply(new THREE.MeshLambertMaterial(),{
+    texture:'paving',uCitySunDirection:{value:new THREE.Vector3(0,1,0)},uCityNight:{value:0},
+    uFacadeSkyTop:skyTop,uFacadeSkyHorizon:skyHorizon,
+  });
   t.after(()=>{weather.dispose();asphalt.dispose();paving.dispose();});
   const {vertexShader,fragmentShader,uniforms}=compile(asphalt);
   assert.equal(asphalt.customProgramCacheKey(),'road-wetness-lambert-v1');
   assert.equal(paving.customProgramCacheKey(),asphalt.customProgramCacheKey());
-  assert.equal(compile(paving).uniforms.uRainWetness,uniforms.uRainWetness);
-  assert.equal(compile(paving).uniforms.uRenderOrigin,uniforms.uRenderOrigin);
+  const pavingShader=compile(paving);
+  assert.equal(pavingShader.uniforms.uRainWetness,uniforms.uRainWetness);
+  assert.equal(pavingShader.uniforms.uRenderOrigin,uniforms.uRenderOrigin);
+  assert.equal(pavingShader.uniforms.uFacadeSkyTop,skyTop);
+  assert.equal(pavingShader.uniforms.uFacadeSkyHorizon,skyHorizon);
+  assert.match(pavingShader.fragmentShader,/reflect\(-geometryViewDir, normal\)/);
+  assert.match(pavingShader.fragmentShader,/reflectedSky = mix\(uFacadeSkyHorizon, uFacadeSkyTop,/);
   for (const [mode,wetness] of [['clear',0],['mist',0],['rain',1],['mist',0],['rain',1],['clear',0]]) {
     weather.setWeather(mode);
     assert.strictEqual(uniforms.uRainWetness.value,wetness);
   }
   assert.match(vertexShader,/vWetRoadXZ = \(modelMatrix \* wetRoadPosition\)\.xz \+ uRenderOrigin;/);
-  assert.match(fragmentShader,/float roughnessFactor = 1\.0;\s+if \(uRainWetness > 0\.0\) \{[^}]+diffuseColor\.rgb \*=[^}]+roughnessFactor = mix/);
+  assert.match(fragmentShader,/float roughnessFactor = 1\.0;\s+if \(uRainWetness > 0\.0\) \{[^}]+diffuseColor\.rgb \*= 1\.0 - uRainWetness \* mix\(0\.28, 0\.36, wetFilm\);[^}]+roughnessFactor = mix/);
+  assert.match(fragmentShader,/if \(uRainWetness > 0\.0\) \{[^}]+skyPuddle = smoothstep[^;]+levelness\);/);
+  assert.match(fragmentShader,/if \(uRainWetness > 0\.0\) \{[^}]+sheen \+= puddleSky \* skyPuddle \* wetDistFade/);
+  const stoneShader=pavingShader.fragmentShader;
+  assert.match(stoneShader,/float roughnessFactor = 1\.0;\s+if \(uRainWetness > 0\.0\) \{[^}]+wetFilm = smoothstep\(0\.54, 0\.68, puddleNoise\)[^}]+diffuseColor\.rgb \*= 1\.0 - uRainWetness \* \(mix\(0\.33, 0\.44, wetFilm\)\s+\+ stoneJoint \* mix\(0\.13, 0\.07, wetFilm\)\)/);
+  assert.match(stoneShader,/#include <envmap_fragment>\s+if \(uRainWetness > 0\.0\) \{[^}]+puddleSky = reflectedSky \* vec3\(0\.62, 0\.82, 1\.04\)[^}]+outgoingLight \+= uRainWetness \* wetFilm \* wetDistFade \* min\(sheen, vec3\(0\.30\)\)/);
+  assert.equal([...stoneShader.matchAll(/outgoingLight \+=/g)].length,1);
   assert.match(fragmentShader,/if \(uRainWetness > 0\.0 && dotNL > 0\.0\) \{[^}]+directSpecular \+=/);
-  assert.match(fragmentShader,/if \(uRainWetness > 0\.0\) \{[^}]+outgoingLight \+= uRainWetness \* min\(sheen, vec3\(0\.12\)\);/);
+  assert.match(fragmentShader,/if \(uRainWetness > 0\.0\) \{[^}]+outgoingLight \+= uRainWetness \* min\(sheen, vec3\(0\.38\) \+ 0\.24 \* skyPuddle\);/);
+  assert.match(fragmentShader,/wetFresnel = 0\.04 \+ 0\.96 \* pow\(1\.0 - saturate\(dot\(normal, geometryViewDir\)\), 2\.5\)/);
+  assert.match(fragmentShader,/puddleGloss = \(1\.0 - roughnessFactor\) \* mix\(0\.20, 1\.0, wetFilm\)/);
+  assert.match(fragmentShader,/sheen \+= reflectedSky \* \(0\.06 \+ 1\.55 \* wetFresnel\) \* puddleGloss/);
   const point=new THREE.Vector2(3601.5,-692.25);
   for (const [x,z] of [[0,0],[3072,-1024],[4096,0]]) {
     const rebased=point.clone().sub(new THREE.Vector2(x,z));
     weather.roadWetness.setOrigin(x,z);
     assert.deepEqual(rebased.add(uniforms.uRenderOrigin.value),point);
   }
+});
+
+test('wet ground preserves ground-cover sampling and shares the rain switch',t=>{
+  const weather=createCityWeather(new THREE.Scene());
+  const array=new THREE.DataArrayTexture(new Uint8Array(4),1,1,1);
+  array.userData.repeatMetres=8;
+  const cover={size:1,cell:10,cells:new Uint8Array([2])};
+  const ground=weather.roadWetness.apply(coverMaterial(array,cover,{originX:0,originZ:0}),{texture:'ground'});
+  const road=weather.roadWetness.apply(new THREE.MeshLambertMaterial());
+  t.after(()=>{ground.dispose();array.dispose();road.dispose();weather.dispose();});
+  const {uniforms,fragmentShader}=compile(ground);
+  assert.equal(uniforms.uRainWetness,compile(road).uniforms.uRainWetness);
+  assert.match(ground.customProgramCacheKey(),/ground-cover-v2/);
+  assert.match(fragmentShader,/texture\(coverArray,vec3\(/);
+  assert.match(fragmentShader,/if \(uRainWetness > 0\.0\) \{[^}]+diffuseColor\.rgb \*= 1\.0 - uRainWetness \* mix\(0\.23, 0\.38, broadFilm\);/);
+  assert.match(fragmentShader,/sheen \+= puddleSky \* skyPuddle \* wetDistFade/);
+  assert.match(fragmentShader,/outgoingLight \+= uRainWetness \* min\(sheen, vec3\(0\.09\) \+ 0\.24 \* skyPuddle\)/);
+  weather.setWeather('rain');
+  assert.equal(uniforms.uRainWetness.value,1);
+  weather.setWeather('clear');
+  assert.equal(uniforms.uRainWetness.value,0);
 });
 
 test('ten road batch unloads release geometry and retain shared material until shutdown',()=>{
