@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { advanceHour, formatClockHour, presetClock, readClock, sampleTimeOfDay } from '../src/time-of-day.mjs';
+import { advanceHour, formatClockHour, presetClock, readClock, realtimeHourFromDate, REALTIME_TIME_SCALE, DAY_LENGTH_SECONDS, sampleTimeOfDay } from '../src/time-of-day.mjs';
 import { resolveCityLighting, setCelestialDirection } from '../src/city-lighting.mjs';
 import { makeBlockPerson } from '../src/character.mjs';
 import { createCityMaterialLibrary } from '../src/city-materials.mjs';
@@ -13,10 +13,12 @@ import { Color, CubeUVReflectionMapping, Group, Texture } from 'three';
 const sample = (hour, weather = 'clear') => sampleTimeOfDay(hour, weather, resolveCityLighting);
 const close = (a,b,epsilon=1e-9) => assert.ok(Math.abs(a-b)<epsilon, `${a} vs ${b}`);
 
-test('24 foreground minutes complete a full day; hours and save values normalize', () => {
-  close(advanceHour(0,60),1);
-  close(advanceHour(13,1440),13);
-  close(advanceHour(23+59/60,2),1/60);
+test('One real hour completes a city day; hours and save values normalize', () => {
+  assert.equal(DAY_LENGTH_SECONDS,3600);
+  assert.equal(REALTIME_TIME_SCALE,24);
+  close(advanceHour(0,150),1);
+  close(advanceHour(13,3600),13);
+  close(advanceHour(23+59/60,5),1/60);
   assert.equal(formatClockHour(23+59/60),'23:59');
   assert.equal(formatClockHour(1/60),'00:01');
   for (const [time,hour] of [['day',12],['sunset',17.5],['night',21]]) {
@@ -25,6 +27,23 @@ test('24 foreground minutes complete a full day; hours and save values normalize
   }
   assert.deepEqual(readClock({time:'night',clockV1:{kind:'clock',hour:-.25,playing:true}}),{kind:'clock',hour:23.75,playing:true});
   assert.deepEqual(readClock({time:'constructor'}),presetClock('day'));
+});
+
+test('the realtime clock samples the local wall clock directly at 1:24', t => {
+  const date = (hour,minute,second=0,ms=0) => new Date(2026,11,7,hour,minute,second,ms);
+  for (const hour of [0,8,23]) {
+    for (const [minute,second,expected] of [[0,0,0],[15,0,6],[30,0,12],[45,0,18],[52,30,21]]) {
+      const now = date(hour,minute,second);
+      close(realtimeHourFromDate(now),expected);
+      close(realtimeHourFromDate(now.getTime()),expected);
+    }
+  }
+  close(realtimeHourFromDate(date(23,59,59,500)),24-1/300);
+  t.mock.timers.enable({apis:['Date'],now:date(12,15)});
+  assert.deepEqual(readClock(),{kind:'realtime',hour:6,playing:true});
+  t.mock.timers.setTime(date(12,52,30).getTime());
+  assert.deepEqual(readClock({clockV1:{kind:'realtime',hour:2,playing:false}}),
+    {kind:'realtime',hour:21,playing:true});
 });
 
 test('control points blend in linear-sRGB and hand over the directional key at zero energy', () => {

@@ -1,10 +1,22 @@
 import * as THREE from 'three';
 
 export const PRESET_HOURS = Object.freeze({ day: 12, sunset: 17.5, night: 21 });
-export const DAY_LENGTH_SECONDS = 1440;
+export const DAY_LENGTH_SECONDS = 3600;
+export const REALTIME_TIME_SCALE = 24;
 
 export const wrapHour = hour => ((hour % 24) + 24) % 24;
 export const advanceHour = (hour, dt) => wrapHour(hour + 24 * dt / DAY_LENGTH_SECONDS);
+export function realtimeHourFromDate(now = new Date()) {
+  const date = new Date(now);
+  const seconds = date.getHours() * 3600 + date.getMinutes() * 60 +
+    date.getSeconds() + date.getMilliseconds() / 1000;
+  return seconds * REALTIME_TIME_SCALE / 3600 % 24;
+}
+
+export function realtimeClock() {
+  return { kind: 'realtime', hour: realtimeHourFromDate(), playing: true };
+}
+
 const smooth = t => t * t * (3 - 2 * t);
 
 export function presetClock(time) {
@@ -13,6 +25,7 @@ export function presetClock(time) {
 
 export function readClock(save) {
   const clock = save?.clockV1;
+  if (!save || clock?.kind === 'realtime') return realtimeClock();
   if (clock?.kind === 'clock' && Number.isFinite(clock.hour)) {
     return { kind: 'clock', hour: wrapHour(clock.hour), playing: clock.playing === true };
   }

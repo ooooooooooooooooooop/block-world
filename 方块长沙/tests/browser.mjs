@@ -600,6 +600,7 @@ try{
  await page.locator('#start-button').click();
  assert.equal(await page.locator('#touch-controls').isVisible(),false);
  await page.locator('#settings-button').click();
+ await page.evaluate(()=>window.__game.setTestTime(12));
  const sound=page.locator('#sound-button');
  const musicVolume=page.locator('#music-volume');
  assert.equal(await musicVolume.inputValue(),'40');
@@ -612,7 +613,7 @@ try{
  const musicStartPose=await state();
  assert.equal(await page.evaluate(p=>window.__game.world.restore(p),photoPoses[1]),true);
  await page.waitForFunction(()=>window.__game.audio.evidence().music?.track==='street-day');
- await page.locator('#time-setting').selectOption('night');
+ await page.evaluate(()=>window.__game.setTestTime(21));
  await page.waitForFunction(()=>window.__game.audio.evidence().music?.track==='street-night');
  const guideStarted=await page.evaluate(()=>window.__game.audio.playGuide({
   audioPath:'assets/audio/guides-v2/primary/cs-a-2025-0007.ogg',
@@ -649,13 +650,13 @@ try{
  assert.deepEqual(renderDelta,[0,0]);
  await sound.click();
  assert.equal(await page.evaluate(()=>window.__game.audio.evidence().music.voices),0);
- await page.locator('#time-setting').selectOption('day');
+ await page.evaluate(()=>window.__game.resetRealtimeClock());
  assert.equal(await page.evaluate(p=>window.__game.world.restore(p),musicStartPose),true);
  await close('settings-panel');
  evidence.checks.push({name:'bgm-real-decode-crossfade-guide-duck-and-mute',passed:true,renderDelta});
  await page.keyboard.press('h');
  await page.locator('#help-panel').waitFor();
- assert.match(await page.locator('#help-panel').textContent(),/R \/ G.*骑行或下车.*车铃.*B \/.*漫游护照.*时间流逝/s);
+ assert.match(await page.locator('#help-panel').textContent(),/R \/ G.*骑行或下车.*车铃.*B \/.*漫游护照.*现实 1 小时/s);
  await close('help-panel');
  const before=await state();
  await page.evaluate(distance=>window.qaWalkStart=distance,before.distanceWalked);
@@ -677,21 +678,34 @@ try{
  evidence.checks.push({name:'ride-pedal-bell-dismount',passed:true,distance:(await state()).mobility.distanceRidden});
 
  await page.locator('#settings-button').click();
- await page.locator('#time-flow').check();
- assert.equal((await readSave()).clockV1.playing,true);
- await page.locator('#time-flow').uncheck();
- assert.equal((await readSave()).clockV1.playing,false);
- await page.locator('#time-hour').evaluate(control=>{
-  control.value='1140';control.dispatchEvent(new Event('input',{bubbles:true}));
- });
- assert.equal((await state()).clock.hour,19);
- assert.notEqual((await readSave()).clockV1.hour,19);
- await page.locator('#time-hour').dispatchEvent('change');
- assert.deepEqual((await readSave()).clockV1,{kind:'clock',hour:19,playing:false});
- await page.locator('#time-flow').check();
- assert.equal((await readSave()).clockV1.playing,true);
+ assert.equal(await page.locator('#time-setting,#time-hour,#time-flow').count(),0);
  await close('settings-panel');
- evidence.checks.push({name:'clock-immediate-save',passed:true});
+ const override=await page.evaluate(()=>{
+  window.__game.setTestTime(19,{playing:true});
+  return window.__game.world.getClockState();
+ });
+ assert.deepEqual([override.kind,override.hour,override.playing],['clock',19,true]);
+ await page.evaluate(()=>window.__game.setTestTime(12));
+ const clock=page.locator('#world-time'),oldClock=page.locator('#time-easter-egg');
+ assert.equal(await oldClock.isVisible(),false);
+ const unlocked=await clock.evaluate(button=>{
+  let detail;
+  window.addEventListener('block-changsha:time-easter-egg',event=>{detail=event.detail;},{once:true});
+  for(let i=0;i<5;i++)button.click();
+  return detail;
+ });
+ assert.deepEqual(unlocked,{unlocked:true,hour:12,mode:'day'});
+ await oldClock.locator('[data-hour="21"]').click();
+ assert.deepEqual((await readSave()).clockV1,{kind:'clock',hour:21,playing:false});
+ await page.locator('#time-easter-egg-reset').click();
+ assert.equal(await oldClock.isVisible(),false);
+ assert.equal((await state()).clock.kind,'realtime');
+ await page.keyboard.press('c');
+ await page.locator('#photo-time').selectOption('sunset');
+ assert.equal((await state()).clock.hour,17.5);
+ await page.locator('#exit-photo').click();
+ assert.equal((await state()).clock.kind,'realtime');
+ evidence.checks.push({name:'realtime-test-override-photo-and-easter-egg',passed:true});
 
  await page.keyboard.press('b');
  await page.locator('#journey-panel').waitFor();
@@ -918,7 +932,6 @@ try{
  await page.keyboard.press('h');
  const stored=await readSave();
  assert.ok(stored.distanceWalked>.5);await page.reload({waitUntil:'domcontentloaded'});await boot(page);
- const savedOnReload=await readSave();
  await page.locator('#continue-button').click();
  await page.locator('#welcome').waitFor({state:'hidden'});
  await page.locator('#help-panel').waitFor();
@@ -935,9 +948,8 @@ try{
  assert.ok(Math.hypot(restored.x-stored.x,restored.z-stored.z)<1);
  assert.equal(restored.mobility.mode,'walk');
  assert.ok(restored.mobility.distanceRidden>1000);
- assert.equal(restored.clock.kind,'clock');
+ assert.equal(restored.clock.kind,'realtime');
  assert.equal(restored.clock.playing,true);
- assert.ok(Math.abs(restored.clock.hour-savedOnReload.clockV1.hour)<.15);
  evidence.checks.push({name:'progress-reload',passed:true,stored:{x:stored.x,z:stored.z},restored:{x:restored.x,z:restored.z,mobility:restored.mobility.mode,clock:restored.clock}});
 
  evidence.performance=await page.evaluate(async()=>{
@@ -1097,7 +1109,8 @@ try{
  const old=await legacy.evaluate(()=>window.__game.world.getState());
  assert.ok(Math.hypot(old.x-stored.x,old.z-stored.z)<1);
  assert.equal(old.mobility.mode,'walk');
- assert.deepEqual([old.clock.kind,old.clock.hour,old.clock.playing],['preset',21,false]);
+ assert.equal(old.clock.kind,'realtime');
+ assert.equal(old.clock.playing,true);
  const migrated=await legacy.evaluate(readAlbum,{includeBytes:true});
  assert.equal(migrated.version,2);
  assert.deepEqual(migrated.stamps,[legacyReceipt]);

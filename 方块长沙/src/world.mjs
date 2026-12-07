@@ -55,11 +55,14 @@ import {createEnvironmentLighting} from './environment-lighting.mjs';
 import {createAmbienceRegions,nearbyNpcDensity,regionalAmbience,citizenScenery,footstepSurface,acousticEnclosure,passingTrafficSound} from './regional-ambience.mjs';
 import {createPlanarIndex,furnitureBounds} from './planar-index.mjs';
 import {makeBlockPerson} from './character.mjs';
+import {NAMED_NPCS,isStoryPassage,namedNpcStoryKey} from './story-quests.mjs';
+import {COURT_TRANSIT} from './wuyi-transit.mjs';
+import {inPolygon} from './wuyi-site.mjs';
 import {clampCameraPitch,createThirdPersonRig,createPassageCameraClearance,snapshotCameraOccluders,compactDetachedCameraOccluders,nearCameraOccluders,portraitFraming,createWalkingStride} from './camera-rig.mjs';
 import {MOVE_SPEED,RUN_SPEED,dampAngle,dampVelocity,arriveVelocity,bodyHeading} from './motion.mjs';
 import { chunkKey } from './geo.mjs';
 import { createChunkStreamingScheduler, fetchChunkBytes, shouldShortCircuitOfflineChunkLoad } from './chunk-streaming.mjs';
-import { advanceHour, blendPreset, presetClock, readClock, PRESET_HOURS, wrapHour } from './time-of-day.mjs';
+import { advanceHour, blendPreset, presetClock, readClock, realtimeClock, realtimeHourFromDate, PRESET_HOURS, wrapHour } from './time-of-day.mjs';
 import {createLandmark,setLandmarkTime,createMuseumExterior,MUSEUM_POI_IDS} from './landmarks.mjs';
 import {createSourceModelKit} from './source-model-sites.mjs';
 import {createHeritageKit,HERITAGE_ASSEMBLY_VERSION} from './heritage-kit.mjs';
@@ -225,6 +228,21 @@ const point3 = (p) => Array.isArray(p)
 
 export function npcPathLayout(road,copy){
  return roadPedestrianLayout(road,copy);
+}
+
+const storyCast=Object.values(NAMED_NPCS);
+export function storyPassageSpaceAt(x,z,support){
+  if(isStoryPassage(support?.spaceId))return support.spaceId;
+  // At the 6D doorway the continuous public floor is owned by the lower court.
+  if(support?.id!=='wuyi-court-lower'||support.kind!=='floor')return null;
+  return COURT_TRANSIT.rooms.find(room=>inPolygon(x,z,room.polygon))?.id??null;
+}
+
+export function hasNpcSpawnSlot(npcCount,namedCount,{named=false,spaceId}={}){
+  // The fixed caretaker owns the underground link; ambient routes must not
+  // spill into the 6C bottleneck from either adjoining room.
+  if(!named&&isStoryPassage(spaceId))return false;
+  return npcCount<40&&(named||npcCount-namedCount<40-storyCast.length);
 }
 
 function pointInPolygon(x, z, polygon) {
@@ -950,7 +968,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const facadeMeta=surfaces.getFacadeMeta();
   const cityBuildingKit=createBuildingKit({surfaces,createMaterial:materials.create,facadeReferences:facadeMeta.references,facadeRows:facadeMeta.rows,facadeVariants:facadeMeta.variantProfiles??facadeMeta.variants,facadeEmissive:facadeMeta.emissiveAtlas??null,enhancedFacades:true,facadeLookOptions,commercialNightBoost:.80,skyUniforms:lighting.facadeSkyUniforms});
   const npcGlowThreshold=.02;
-  let clock = presetClock('day'), clockSample = null, photoClock = null, clockSuspended = false;
+  let clock = realtimeClock(), clockSample = null, photoClock = null, clockSuspended = false;
+  let clockTransition = null, lastRealtimeFrame;
   let facadeGlowCurrent=0,facadeGlowFrom=0,facadeGlowTarget=0,facadeGlowElapsed=0,facadeGlowDuration=0;
   const heritageKit=createHeritageKit({surfaces,createMaterial:materials.create});
   const cityWater = createCityWater({ material: colorMaterial(0x437f92), quality: qualityMode });
@@ -1908,7 +1927,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     const state = {
       ...getJourney(),x: player.x, y: player.y, z: player.z, yaw: player.yaw, pitch: player.pitch,
-      distanceWalked: player.distanceWalked,bodyYaw:playerMade.root.rotation.y,velocity:{...moveVelocity}, activeChunks: entries.size, npcCount: npcs.length,
+      distanceWalked: player.distanceWalked,questPassageSpaceId:questPassageSpaceId(),bodyYaw:playerMade.root.rotation.y,velocity:{...moveVelocity}, activeChunks: entries.size, npcCount: npcs.length,
       nearestPoi, loading: inflight.size > 0, blocked: blocked ? { ...blocked } : null,
       mobility:mobilityState(),cameraMode, photoMode, autoWalk, time:timeMode, clock:getClockState(), weather,
     };
@@ -2004,20 +2023,40 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function spawnNpcs(entry) {
     if(!Number.isFinite(player.y))return;
     const anchor=player;
+    for(const npc of storyCast){
+      const {x,y,z,spaceId,bind,source}=npc.anchor;
+      const id=namedNpcStoryKey(npc.id);
+      if(keyAt(x,z)!==entry.key||Math.hypot(x-anchor.x,z-anchor.z)>250)continue;
+      if(!hasNpcSpawnSlot(npcs.length,0,{named:true})||npcs.some(n=>npcId(n)===id))continue;
+      const support=standingSupport({x,y,z,bind});
+      if(!support||(spaceId&&authoredSurface(x,z,support.y)?.spaceId!==spaceId))continue;
+      if(Math.abs(anchor.y-support.y)<ACTOR_BODY.height&&Math.hypot(anchor.x-x,anchor.z-z)<1)continue;
+      const citizen=citizens.get(id)??createCitizenState(id);
+      citizen.activity.kind='idle';
+      const person=makeBlockPerson(true,npc.shirt,citizen.profile.seed,{surfaces,appearance:citizen.profile.appearance});
+      const parts=[];
+      person.root.traverse(o=>{if(o.isMesh){parts.push(o);o.visible=false;}});
+      person.root.position.set(x,support.y,z);
+      worldRoot.add(person.root);citizens.set(id,citizen);
+      npcs.push({...person,parts,citizen,namedNpc:npc,entryKey:entry.key,roadId:source,road:{},path:[],
+        pathDistance:0,direction:1,speed:0,locomotion:'idle',name:npc.name.zh});
+    }
+    const namedCount=npcs.filter(npc=>npc.namedNpc).length;
     const forwardX=Math.sin(anchor.yaw),forwardZ=-Math.cos(anchor.yaw);
     const roads=[...(entry.pedestrianPaths||[]),...entry.roads];
     const nearby=roads.map(road=>({road,near:Math.min(...road.points.map(p=>Math.hypot(p.x-anchor.x,p.z-anchor.z)))})).filter(o=>!o.road.areaSpine&&o.near<250&&!/motorway|trunk|construction|proposed/.test(o.road.kind||'')&&o.road.walkable!==false).sort((a,b)=>Number(Boolean(b.road.authored))-Number(Boolean(a.road.authored))||a.near-b.near);
     for(const {road:sourceRoad}of nearby){
+      const spaceId=wuyiTransitRoomForPath(sourceRoad)?.id??sourceRoad.spaceId;
+      if(!hasNpcSpawnSlot(npcs.length,namedCount))break;
+      if(!hasNpcSpawnSlot(npcs.length,namedCount,{spaceId}))continue;
       const road=pedestrianExecution(entry,sourceRoad);if(!road)continue;
       const corridor=corridorFor(road);
-      // Two ambient lanes can occupy the whole 6C throat while waiting for
-      // each other. Keep a single walker on the short reconstructed foyer.
-      const copies=wuyiTransitRoomForPath(sourceRoad)?.portalId==='6C'?1:
-        road.authored?3:Math.max(1,road.crossSection?.bands.filter(b=>b.role==='sidewalk').length??0);
+      const copies=road.authored?3:Math.max(1,road.crossSection?.bands.filter(b=>b.role==='sidewalk').length??0);
       const routeSignature=JSON.stringify({kind:road.kind,width:road.width,points:road.points,frames:road.frames,bands:road.crossSection?.bands});
       for(let copy=0;copy<copies;copy++){
         const id=`${entry.key}:${road.id}:${copy}`;
-        if(npcs.length>=40)return;if(npcs.some(n=>npcId(n)===id))continue;
+        if(!hasNpcSpawnSlot(npcs.length,namedCount))break;
+        if(npcs.some(n=>npcId(n)===id))continue;
         if(road.points.length<2)continue;
         const citizen=citizens.get(id)??createCitizenState(id);
         const cached=citizen.travel?.routeSignature===routeSignature?citizen.travel:null;
@@ -2657,6 +2696,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         mode:autoBypass?.type??(autoBypass?'bypass':null)}};
   }
 
+  function questPassageSpaceId(surface){
+    if(riding()||player.jumpOffset)return null;
+    const support=surface===undefined?authoredSurface(player.x,player.z,player.groundY):surface;
+    return storyPassageSpaceAt(player.x,player.z,support);
+  }
+
   function getScenicArrival(poi) {
     const anchor=scenicDestination(poi,player,placeBindings);
     if (!anchor || anchor.id!==poi.destinationAnchorId) return null;
@@ -3064,6 +3109,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       // Spawn refreshes must not reset an already animated person's gait.
       if(dt===0&&npc.surfaceInitialized)continue;
       let context=npcEnvironment(npc);
+      if(npc.namedNpc){
+        npc.citizen.phase+=dt;
+        npc.surfaceInitialized=true;
+        const heading=citizenActivity(npc.citizen).heading;
+        if(Number.isFinite(heading))npc.root.rotation.y=dampAngle(npc.root.rotation.y,heading,dt,12);
+        syncNpcPose(npc,dt,context);
+        continue;
+      }
       advanceCitizenActivity(npc.citizen,dt,context);
       const activity=citizenActivity(npc.citizen),held=activity.held,behavior=citizenBehavior(activity,context);
       const partner=npc.companionId&&npcs.find(n=>npcId(n)===npc.companionId);
@@ -3177,7 +3230,15 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if (disposed || !Number.isFinite(player.x)) return;
     const dt = clamp(Number(dtSeconds) || 0, 0, 0.1);
     canopyFoliage?.update(dt);
-    if (dt && advanceClock && !clockSuspended && !photoMode && clock.playing) {
+    if (clock.kind === 'realtime') syncRealtimeClock(frame);
+    else if (dt && clockTransition) {
+      const move = clockTransition;
+      move.elapsed = Math.min(1,move.elapsed+dt/.8);
+      const blend = move.elapsed ** 2 * (3-2*move.elapsed);
+      clock.hour = move.elapsed===1 ? move.to : wrapHour(move.from+move.delta*blend);
+      if (move.elapsed===1) clockTransition = null;
+      applyClockLighting();
+    } else if (dt && advanceClock && !clockSuspended && !photoMode && clock.playing) {
       clock.hour = advanceHour(clock.hour, dt);
       applyClockLighting();
     }
@@ -3295,7 +3356,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         player.distanceWalked += Math.hypot(nx - player.x, nz - player.z);
         player.x = nx; player.z = nz; player.groundY = nextY;
         player.safe = { x: player.x, y: player.groundY, z: player.z };
-        onWalkStep?.(from,{x:nx,z:nz});
+        onWalkStep?.(from,{x:nx,z:nz},{questPassageSpaceId:questPassageSpaceId(),distanceWalked:player.distanceWalked});
       }
     }
     if (player.jumpVelocity !== 0) {
@@ -3513,58 +3574,91 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(forceShadow||shadowDirty)sceneryShadow.invalidate();
     syncShadowUpdate(forceShadow);
   }
-  function render() {
+  function render(frame) {
     if (disposed || !Number.isFinite(player.x)) return;
+    syncRealtimeClock(frame);
     if(routeLine)routeLine.visible=!photoMode;
     prepareFrame();renderer.render(scene, camera);
     streaming.markFirstFrameRendered();
   }
 
+  function syncRealtimeClock(frame, warm = true) {
+    if (photoMode || clock.kind !== 'realtime' || (frame !== undefined && frame === lastRealtimeFrame)) return;
+    lastRealtimeFrame = frame;
+    const hour = realtimeHourFromDate();
+    if (clockSample && clock.hour === hour) return;
+    clock.hour = hour;
+    applyClockLighting(warm);
+  }
+  function resetRealtimeClock() {
+    if (disposed) return;
+    restoreClock({kind:'realtime', weather});
+  }
   function getClockState({ roaming = false } = {}) {
     if (roaming && photoClock) return {...photoClock.state};
-    return {...clock,time:timeMode,weather,phase:clockSample?.phase ?? null};
+    if (roaming && clockTransition) return {...clock,hour:clockTransition.to,time:timeMode,weather,phase:null};
+    // Dawn shares the sunset lighting mode. Only its evening interval is dusk.
+    const phase=clockSample?.time==='sunset'&&clock.hour>=12?'黄昏':clockSample?.phase??null;
+    return {...clock,time:timeMode,weather,phase};
   }
-  function applyClockLighting() {
+  function applyClockLighting(warm = true) {
     const activating = !clockSample;
     const sample = lighting.setTimeOfDay(clock.hour, weather);
     clockSample = sample;
     timeMode = sample.time;
     for (const kit of [cityWater, cityClouds, traffic, archLighting, riverBoats, heritageKit,
       sourceModelKit, streetscapeKit, wuyiKit, environmentKit, streetLighting, cityBuildingKit]) {
-      kit?.setLightingSample(sample);
+      kit?.setLightingSample?.(sample);
     }
     for (const entry of entries.values()) for(const landmark of entry.refinedLandmarks)setLandmarkTime(landmark,sample);
     facadeGlowCurrent = sample.glow.facade;
     facadeGlowDuration = 0;
-    if (activating) {
+    if (activating && warm) {
       shadowDirty = true;
       syncNpcPoses();
       prepareFrame();
-      renderer.compile(scene,camera);
+      renderer.compile?.(scene,camera);
     }
   }
   function setTimeFlow(playing) {
     if (disposed || photoMode) return;
-    if (playing && clock.kind === 'preset') clock.kind = 'clock';
+    if (clock.kind === 'realtime' || playing && clock.kind === 'preset') clock.kind = 'clock';
     clock.playing = playing === true;
     if (clock.playing && !clockSample) applyClockLighting();
     notifyState(true);
   }
   function setTimeOfDay(hour) {
     if (disposed || !Number.isFinite(hour)) return;
-    clock = {kind:'clock',hour:wrapHour(hour),playing:clock.playing};
+    clockTransition = null;
+    clock = {kind:'clock',hour:wrapHour(hour),playing:!photoMode && clock.kind === 'clock' && clock.playing};
     applyClockLighting();
     shadowDirty = true;
     syncNpcPoses();notifyState(true);
   }
+  function setClockHour(hour, {playing = true, immediate = false} = {}) {
+    if (disposed || photoMode || !Number.isFinite(hour)) return;
+    if (immediate) {
+      clock.playing = playing === true;
+      clock.kind = 'clock';
+      setTimeOfDay(hour);
+      return;
+    }
+    const from = clock.hour, to = wrapHour(hour);
+    const delta = wrapHour(to-from+12)-12;
+    clock = {kind:'clock',hour:from,playing:playing===true};
+    clockTransition = {from,to,delta,elapsed:0};
+    if (!clockSample) applyClockLighting();
+    notifyState(true);
+  }
   function restoreClock(state, {notify = true, facade = null} = {}) {
     if (disposed || !state) return;
+    clockTransition = null;
     const previousWeather = weather;
     if (isWeatherMode(state.weather)) weather = state.weather;
     if (previousWeather !== weather) syncShadowPolicy();
     clock = readClock({clockV1:state,time:state.time ??
       Object.keys(PRESET_HOURS).find(mode=>PRESET_HOURS[mode]===state.hour)});
-    if (clock.kind === 'clock') applyClockLighting();
+    if (clock.kind !== 'preset') applyClockLighting();
     else {
       const time = Object.keys(PRESET_HOURS).find(mode=>PRESET_HOURS[mode]===clock.hour);
       setTime(time, false);
@@ -3580,6 +3674,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
 
   function setTime(mode, notify = true) {
     if (!Object.hasOwn(PRESET_HOURS, mode)) return;
+    clockTransition = null;
     clock = presetClock(mode);
     clockSample = null;
     timeMode = mode;
@@ -3625,9 +3720,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(enabled&&riding())return false;
     if(enabled&&options.companionId){const candidate=npcs.find(n=>npcId(n)===options.companionId);if(!candidate||!interactionReachability(candidate).allowed){options={...options,companionId:null};emitNotice('请走到同一处步道，再邀请路人合影。',{code:'companion-not-reachable'});}}
     if(enabled&&!photoMode){
+      if (clockTransition) setTimeOfDay(clockTransition.to);
+      syncRealtimeClock();
       stride.reset();footsteps.length=0;
       bikeFov=0;bikeView=0;
-      photoClock = {state:getClockState(),facade:[facadeGlowCurrent,facadeGlowFrom,facadeGlowTarget,facadeGlowElapsed,facadeGlowDuration]};
+      photoClock = {state:getClockState()};
     }
     if(enabled&&!photoMode)photoAim={yaw:player.yaw,pitch:player.pitch,resumeFov:baseFov,resumeBodyYaw:playerMade.root.rotation.y};
     const previousCompanion=npcs.find(n=>npcId(n)===photoOptions.companionId);
@@ -3639,9 +3736,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(photoMode!==enabled) shadowDirty=true;
     photoMode=enabled;
     if (!enabled && photoClock) {
-      const {state,facade} = photoClock;
+      const {state} = photoClock;
       photoClock = null;
-      restoreClock(state,{notify:false,facade});
+      restoreClock({kind:'realtime',weather:state.weather},{notify:false});
     }
     if(enabled){photoOptions={...photoOptions,...options};photoOptions.view??='first';
       const invited=npcs.find(n=>npcId(n)===photoOptions.companionId);
@@ -3688,13 +3785,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   function findInteractionNpc(){
     return npcs.filter(n=>Math.abs(n.root.position.y-player.y)<=ACTOR_INTERACTION_RULES.maxLevelDifference&&Math.hypot(n.root.position.x-player.x,n.root.position.z-player.z)<ACTOR_INTERACTION_RULES.radius)
-      .sort((a,b)=>Math.hypot(a.root.position.x-player.x,a.root.position.y-player.y,a.root.position.z-player.z)-Math.hypot(b.root.position.x-player.x,b.root.position.y-player.y,b.root.position.z-player.z))
+      .sort((a,b)=>Number(Boolean(b.namedNpc))-Number(Boolean(a.namedNpc))||
+        Math.hypot(a.root.position.x-player.x,a.root.position.y-player.y,a.root.position.z-player.z)-Math.hypot(b.root.position.x-player.x,b.root.position.y-player.y,b.root.position.z-player.z))
       .find(n=>interactionReachability(n).allowed);
   }
   function getInteractionCandidate(){
     if(riding())return null;
     const near=findInteractionNpc();
-    if(near&&getPlaceInteractionCandidate()?.place.priorityOverNpc)return null;
+    if(near&&!near.namedNpc&&getPlaceInteractionCandidate()?.place.priorityOverNpc)return null;
     return near?{id:npcId(near),name:near.name,x:near.root.position.x,y:near.root.position.y,z:near.root.position.z}:null;
   }
   function getPlaceInteractionCandidate() {
@@ -3797,8 +3895,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function interact() {
     if(riding())return {found:false,message:'下车后交互'};
     const placeCandidate=getPlaceInteractionCandidate();
-    if(placeCandidate?.place.priorityOverNpc)return {found:false,placeCandidate};
     const near=findInteractionNpc();
+    if(!near?.namedNpc&&placeCandidate?.place.priorityOverNpc)return {found:false,placeCandidate};
     if (!near) return {found:false,placeCandidate,message:'走近一位路人，再按 E 打个招呼。'};
     if(activeConversation&&activeConversation!==npcId(near))endInteraction();
     activeConversation=npcId(near);holdCitizenActivity(near.citizen,'conversation',{kind:'talk',heading:bodyHeading(player.x-near.root.position.x,player.z-near.root.position.z)},near.root.rotation.y);near.behavior=citizenActivity(near.citizen).kind;
@@ -3818,7 +3916,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       (LOCAL_PLACES.has(npcPlace.placeId)||LOCAL_PLACES.has(playerPlace.placeId));
     return {found:true,npcId:npcId(near),npcSeed:near.citizen.profile.seed,inWuyi:atWuyi,
       representativePlace:crossesLocalBoundary?{placeId:null,weight:0}:npcPlace,
-      role:near.name,place:atWuyi?'五一广场附近':'长沙街头',name:near.name,message};
+      role:near.name,place:atWuyi?'五一广场附近':'长沙街头',name:near.name,message,
+      ...(near.namedNpc?{namedNpcId:near.namedNpc.id,namedNpcRole:near.namedNpc.role.zh,namedNpcName:near.name}:{})};
   }
 
   function photoPeople(framing=camera) {
@@ -3872,7 +3971,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       captureHidesNpcs = previousCaptureVisibility || hideNpcs;
       prepareFrame(true);renderer.render(scene, camera);
       const {kind,hour,phase} = getClockState();
-      captureEvidence={weather,time:timeMode,...(kind==='clock'?{timeOfDay:{hour,phase}}:{}),routeGuide:{present:Boolean(routeLine),visible:Boolean(routeLine?.visible)},colourPipeline:cityColourEvidence(renderer),capturedAt:new Date().toISOString(),visibleSubjects:photoSubjects(camera),placeBinding:currentPlace()??placeBindings.observationAt({x:player.x,y:player.groundY,z:player.z}),visiblePeople:photoPeople(camera),companionId:photoOptions.companionId||null,photoView:photoOptions.view||cameraMode,yaw:photoAim?.yaw??player.yaw,pitch:photoAim?.pitch??player.pitch,fov:camera.fov};
+      captureEvidence={weather,time:timeMode,...(kind!=='preset'?{timeOfDay:{hour,phase}}:{}),routeGuide:{present:Boolean(routeLine),visible:Boolean(routeLine?.visible)},colourPipeline:cityColourEvidence(renderer),capturedAt:new Date().toISOString(),visibleSubjects:photoSubjects(camera),placeBinding:currentPlace()??placeBindings.observationAt({x:player.x,y:player.groundY,z:player.z}),visiblePeople:photoPeople(camera),companionId:photoOptions.companionId||null,photoView:photoOptions.view||cameraMode,yaw:photoAim?.yaw??player.yaw,pitch:photoAim?.pitch??player.pitch,fov:camera.fov};
       outputCanvas = canvas.ownerDocument.createElement('canvas');
       outputCanvas.width = targetWidth; outputCanvas.height = targetHeight;
       const context = outputCanvas.getContext('2d');
@@ -4045,10 +4144,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       requestNeighborhood(); updateCamera();
     }
   }
+  syncRealtimeClock(undefined, false);
   notifyState(true);
   return { update, render, resize, pumpStreaming:pumpStreaming, retryStreaming, setWelcomePreview,
     hasBuiltNeighborhood:()=>neighborhood.size>0 && [...neighborhood].every(key=>entries.has(key)),
-    getScenicArrival, getTravelState,quickTravelTo,
+    getScenicArrival, getTravelState,quickTravelTo,setClockHour,resetRealtimeClock,
+    setClockPlaying:setTimeFlow, setTimeMode:setTime,
     getSignalTraffic:traffic.signalVehicles,
     getIntersectionSignalTime:streetscapeKit.getSignalTime,
     getEyeLevelStreetscape:()=>[...entries.values()].map(e=>({chunkKey:e.key,...e.streetscape?.eyeLevel})),
@@ -4074,7 +4175,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     for(const area of SCENIC_DATA.areas){const target=scenicDestination({id:area.poiId},visitPosition,placeBindings);if(target)visitTargets[area.poiId]={world:target.world,pointRole:target.role,objectId:area.objectId,connectionId:target.connectionId,public:target.public};}
     return { ...getTravelState(), pitch: player.pitch, distanceWalked: player.distanceWalked,bodyYaw:playerMade.root.rotation.y,velocity:{...moveVelocity},
       activeChunks: entries.size, npcCount: npcs.length,
-      place,arrivals,visitTargets,
+      place,arrivals,visitTargets,questPassageSpaceId:questPassageSpaceId(surface),
       nearestPoi: poi ? { id: poi.id ?? null, name: poi.name ?? '',objectId:poiObjectId(poi),pointRole:'representative',eligibleVisit:!place?.objectId||place.objectId===poiObjectId(poi),distance: Math.hypot(Number(poi.world.x) - player.x, Number(poi.world.z) - player.z) } : null,
       cameraMode, cameraFov:photoMode?camera.fov:baseFov, photoMode, photoView:photoOptions.view||null, photoAim:photoAim?{yaw:photoAim.yaw,pitch:photoAim.pitch}:null, time: timeMode, clock: getClockState(), weather, routePointCount: routePoints.length };
   }, getPublicElevatedAreaMap:()=>[...entries.values()].flatMap(e=>(e.elevatedPublicAreas??[]).map(({id,sourceKey,polygon,holes})=>({id,sourceKey,polygon,holes}))), getLocalMap:()=>{const local=[...entries.values()].filter(e=>Math.abs(e.originX+size/2-player.x)<size&&Math.abs(e.originZ+size/2-player.z)<size);return{roads:local.flatMap(e=>e.roads.filter(r=>!r.areaSpine)),areas:local.flatMap(e=>[...(e.publicAreas??[]),...(e.elevatedPublicAreas??[])]),water:local.flatMap(e=>e.water),buildings:local.flatMap(e=>[...e.buildings,...sourceModelKit.mapBuildings(e),...heritageKit.mapBuildings(e)])};}, getCitizenState:citizenSnapshot, getNpcStates:()=>npcs.map(n=>({id:npcId(n),name:n.name,companionId:n.companionId??null,activity:{kind:n.citizen.activity.kind,remaining:n.citizen.activity.remaining,cycle:n.citizen.activity.cycle,heading:n.citizen.activity.heading,heldBy:Object.keys(n.citizen.interruptions)},direction:n.direction,profileSpeed:n.speed,identitySeed:n.citizen.profile.seed,heading:n.root.rotation.y,initialized:Boolean(n.surfaceInitialized),x:n.root.position.x,y:n.root.position.y,z:n.root.position.z,behavior:n.behavior,locomotion:n.locomotion,speed:Math.hypot(n.velocity?.x??0,n.velocity?.z??0),visible:n.root.visible,pathId:n.roadId,pathDistance:n.pathDistance,surfaceOffset:n.root.position.y-(sampleTerrain(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z)??n.root.position.y),groundError:Math.abs(n.root.position.y-(walkingSurface(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z,n.root.position.y)??n.root.position.y)),intersectsBuilding:buildingsAt(n.root.position.x,n.root.position.z,n.root.position.y),intersectsFurniture:furnitureAt(n.root.position.x,n.root.position.z,n.root.position.y),intersectsWater:waterAt(findEntry(n.root.position.x,n.root.position.z),n.root.position.x,n.root.position.z,n.root.position.y)})), getSourceModelEvidence:()=>sourceModelKit.evidence([...entries.values()]), getSceneEvidence:()=>{syncNpcBatch();return {traffic:traffic.evidence(),riverBoats:riverBoats.evidence(),archRibLighting:archRibEvidence(),streetEcology:{enabled:ecologyEnabled,...streetscapeKit.evidence().ecology},siteGrading:[...entries.values()].filter(e=>e.siteGrading?.fields.length).map(e=>({owner:e.key,...e.siteGrading.evidence()})),routeGuide:{present:Boolean(routeLine),visible:Boolean(routeLine?.visible)},collisionBody:{...ACTOR_BODY,staticClearance:'shared-body-cylinder',stepSolids:'standing-tread-profile'},ambience:ambienceAtPlayer(),ambienceRegions:[...entries.values()].map(e=>e.ambienceRegions.evidence()),heritage:[...entries.values()].flatMap(e=>e.heritage??[]),heritageLibrary:heritageKit.evidence(),plantingBeds:[...entries.values()].flatMap(e=>e.plantingBeds??[]),surfaceOpenings:wuyiKit.surfaceOpenings.evidence(),walkSpaces:[...entries.values()].map(e=>({key:e.key,...e.walkSurfaceIndex.evidence()})),indoorRetail:[...entries.values()].flatMap(e=>e.indoorRetail??[]),circulations:[...entries.values()].flatMap(e=>e.circulations??[]),retailFrontages:[...entries.values()].flatMap(e=>e.retailFrontages??[]),rejectedBuildings:[...entries.values()].flatMap(e=>e.rejectedBuildings||[]),cityFacades:[...entries.values()].flatMap(e=>e.facadeEvidence||[]),wuyiBuildings:[...wuyiKit.buildings.values()],npcRenderedParts:peopleBatch.evidence().count,npcExpectedParts:npcs.filter(n=>n.root.visible).reduce((sum,n)=>sum+n.parts.filter(m=>m.userData.renderEnabled!==false).length,0),npcCapacity:peopleBatch.evidence().capacity,npcBatches:peopleBatch.evidence().batches,environment:[...entries.values()].map(e=>({chunkKey:e.key,...e.environmentEvidence,wuyi:e.wuyiEnvironment,index:e.furnitureIndex?.evidence()})),environmentLibrary:environmentKit.evidence(),wuyiEnvironmentLibrary:wuyiKit.environmentEvidence(),pixelSurfaces:surfaces.evidence(),buildingMaterialPalette:cityBuildingKit.evidence(),cityFacadeBatches:[...entries.values()].flatMap(e=>e.group.children.filter(m=>m.material?.userData?.cityFacadeAtlas).map(m=>({vertices:m.geometry.attributes.position.count,paletteEntries:m.geometry.attributes.facadePalette?.count??0,paletteStorage:m.geometry.attributes.facadePalette?.array.constructor.name??null}))),materials:materials.evidence(),colourPipeline:cityColourEvidence(renderer),lighting:lighting.evidence(),weather:{...cityWeather.evidence(),fogNear:scene.fog?.near??null,fogFar:scene.fog?.far??null,playerUnderBridge},streetLighting:streetLighting.evidence(),environmentEmitters:[...entries.values()].flatMap(e=>e.environmentLightEmitters??[]),cameraPose:{x:camera.position.x+renderOriginX,y:camera.position.y,z:camera.position.z+renderOriginZ,smoothedFeetY:cameraFeetY,rig:cameraRig.getEvidence()},renderCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,cameraFov:camera.fov,renderer:renderer.getContext().getParameter(renderer.getContext().RENDERER),unmaskedRenderer:(()=>{const gl=renderer.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info');return ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):null;})(),furniture:[...entries.values()].flatMap(e=>e.furniture||[]),underground:[...entries.values()].flatMap(e=>e.undergroundEvidence?[e.undergroundEvidence]:[]),surfaceMetro:[...entries.values()].flatMap(e=>e.surfaceMetroEvidence||[]),surfaceModel:'Wuyi photo-informed grading with boundary blend; approximate, not surveyed'};},stopMovement,getRenderGroundContacts({includePlayer=false}={}){worldRoot.updateMatrixWorld(true);const ray=new THREE.Raycaster(),out=[];ray.layers.enable(SCENIC_QUERY_LAYER);for(const n of [...npcs,...(includePlayer?[{name:"player",root:playerMade.root,roadId:"player"}]:[])]){ray.set(new THREE.Vector3(n.root.position.x-renderOriginX,n.root.position.y+2.3,n.root.position.z-renderOriginZ),new THREE.Vector3(0,-1,0));ray.far=5;const hits=ray.intersectObject(worldRoot,true).filter(h=>{if(isDecorativeVisual(h.object)||peopleBatch.ownsMesh(h.object)||h.object.material?.transparent||h.face.normal.y<.5)return false;let o=h.object;while(o){if(o===playerMade.root||o===bike.root||npcs.some(n=>n.root===o))return false;o=o.parent;}return true;});const h=nearestFootSurface(hits,n.root.position.y);out.push({name:n.name,x:n.root.position.x,z:n.root.position.z,feetY:n.root.position.y,path:n.roadId,visibleSurfaceY:h?.point.y??null,delta:h?h.point.y-n.root.position.y:null,material:h?.object.material?.color?.getHexString(),pixelSurface:h?.object.material?.map?.userData?.pixelSurface});}return out;},getPhotoSubjects({width=1920,height=1080}={}){updateCamera();const framing=camera.clone();framing.aspect=width/height;framing.updateProjectionMatrix();return photoSubjects(framing);},setCameraFov(value){camera.fov=clamp(Number(value)||65,32,85);if(!photoMode)baseFov=camera.fov;camera.updateProjectionMatrix();}, setReviewLabelsVisible:wuyiKit.setLabelsVisible, setPhotoAspect, setTime, setTimeFlow, setTimeOfDay, getClockState, restoreClock, setClockSuspended(value){clockSuspended=Boolean(value);}, setWeather, setQuality, getQuality:()=>qualityMode, setCameraMode, setPhotoMode, setPhotoView, endInteraction, getPhotoResumeFov:()=>photoAim?.resumeFov??baseFov, getLastCapture, capture, setRoute, setAutoWalk, restore, interact, dispose };

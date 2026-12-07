@@ -9,7 +9,7 @@ import {makeBlockPerson} from '../src/character.mjs';
 import {createPeopleBatch} from '../src/people-batch.mjs';
 import {createPixelPalette} from '../src/pixel-surfaces.mjs';
 import {createCitizenState,citizenActivity,citizenBehavior,holdCitizenActivity,releaseCitizenActivity} from '../src/citizen-state.mjs';
-import {presetClock,readClock,PRESET_HOURS,wrapHour,advanceHour} from '../src/time-of-day.mjs';
+import {presetClock,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour} from '../src/time-of-day.mjs';
 import {rainShelter} from '../src/city-weather.mjs';
 import {clampCameraPitch,createThirdPersonRig,createWalkingStride} from '../src/camera-rig.mjs';
 import {wuyiStart} from '../src/wuyi.mjs';
@@ -196,7 +196,7 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
  const factory=new Function('st',`
   const {THREE,makeBlockPerson,createPeopleBatch,createPixelPalette,createCitizenState,citizenActivity,citizenBehavior,
    holdCitizenActivity,releaseCitizenActivity,rainShelter,createWalkingStride,isHistoricAlley,
-   applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,PRESET_HOURS,wrapHour,advanceHour,applyCityShadowPolicy}=st;
+   applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour,applyCityShadowPolicy}=st;
   const worldRoot=new THREE.Group(),surfaces=createPixelPalette(),entries=new Map(),renders=[];
   const playerMade=makeBlockPerson(false,undefined,0,{surfaces}),player={x:1,y:0,z:1,groundY:0,yaw:0,pitch:0};
   worldRoot.add(playerMade.root);
@@ -214,7 +214,7 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
   const npcGlowThreshold=.02,keyAt=(x,z)=>Math.floor(x/10),findEntry=()=>true;
   const authoredSurface=()=>{shelterReads++;return support;};
   const citizenScenery=()=>{sceneryReads++;return {region:'park',target:null};};
-  let clock=presetClock('day'),clockSample=null,photoClock=null;
+  let clock=presetClock('day'),clockSample=null,photoClock=null,lastRealtimeFrame;
   const service={setTime(){},setWeather(){},syncFrame(){},setLightingSample(){},
    setTimeOfDay(hour,weather){return {hour,weather,time:'night',phase:'夜晚',glow:{facade:1,npc:1}};}};
   const observations=[];
@@ -246,7 +246,7 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
   ${section('  let peopleDirty','  const playerMade')}
   ${section('  function npcEnvironment','  function updateNpcs')}
   ${section('  function syncWeatherFog','  function setQuality')}
-  ${section('  function getClockState','  function setPhotoView')}
+  ${section('  function syncRealtimeClock','  function setPhotoView')}
   ${section('  function getLastCapture','  async function restore')}
   return {npc,setWeather,setTime,setTimeFlow,setTimeOfDay,setPhotoMode,getClockState,capture,renders,observations,inspect,framing:()=>framing,shadowMap:renderer.shadowMap,fog:scene.fog,
    refresh:(floor)=>npcEnvironment(npc,floor),reads:()=>[shelterReads,sceneryReads],revise:()=>spatialRevision++,
@@ -254,7 +254,7 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
  `);
  const world=factory({THREE,makeBlockPerson,createPeopleBatch,createPixelPalette,createCitizenState,citizenActivity,citizenBehavior,
   holdCitizenActivity,releaseCitizenActivity,rainShelter,createWalkingStride,isHistoricAlley,
-  applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,PRESET_HOURS,wrapHour,advanceHour,applyCityShadowPolicy});
+  applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour,applyCityShadowPolicy});
  const {npc}=world,activity=structuredClone(npc.citizen.activity),phase=npc.citizen.phase;
  world.setWeather('rain');world.setTime('night');
  assert.equal(world.shadowMap.enabled,false);
@@ -311,6 +311,9 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
  assert.deepEqual(world.getClockState({roaming:true}),roaming);
  const observations=world.observations.length;
  world.setPhotoMode(false);
- assert.deepEqual(world.observations.slice(observations),[roaming]);
- assert.deepEqual(world.getClockState(),roaming);
+ const resumed=world.getClockState();
+ assert.deepEqual(world.observations.slice(observations),[resumed]);
+ assert.equal(resumed.kind,'realtime');
+ assert.equal(resumed.playing,true);
+ assert.equal(resumed.weather,roaming.weather);
 });

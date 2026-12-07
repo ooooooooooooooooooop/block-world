@@ -1,6 +1,6 @@
 // Bump on releases that change offline resources. Waiting workers let open
 // pages finish with their current cache before activating the new version.
-const VERSION = '15';
+const VERSION = '17';
 const SHELL = 'bw-shell-' + VERSION;
 const RUNTIME = 'bw-runtime-' + VERSION;
 const RUNTIME_LIMIT = 1024;
@@ -21,6 +21,8 @@ const shellPaths = [
   './src/startup-scheduler.mjs',
   './src/world-render-policy.mjs',
   './src/i18n.mjs', './src/i18n-en.mjs',
+  './src/story-quests.mjs', './src/photo-scoring.mjs',
+  './src/photo-filters.mjs', './src/custom-postcard.mjs', './src/game-hud.mjs',
   './src/postcard-zip.mjs', './src/contact-shadows.mjs', './src/height-river-fog.mjs',
   './src/canopy-foliage.mjs', './src/ambient-life.mjs', './src/eye-level-streetscape.mjs',
   './src/voxel-vehicles.mjs',

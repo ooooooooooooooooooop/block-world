@@ -183,6 +183,7 @@ test('ten academy chunk reloads release each pass once and keep the depth box sh
  const world=await createWorld({...options,environmentObjects,publicAreas,pois:records,manifest:{...manifest,chunks,start:academy,cacheLimit:9},
   rendererFactory:()=>({...rendererFactory(),render(s,c){scene=s;camera=c;}})});
  t.after(world.dispose);
+ world.setTimeMode('day');
  world.setCameraMode('first');
  const shared=new Map();
  const watch=(target,tracked)=>{

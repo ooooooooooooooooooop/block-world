@@ -126,7 +126,62 @@ function drawBatchPostcard(context, image, width, height, text) {
   context.restore();
 }
 
-export async function renderCustomPostcard(photo,{document:doc=globalThis.document,batch}={}) {
+export const POSTCARD_FRAMES=Object.freeze([
+  {id:'classic',label:'经典',labelEn:'Classic'},
+  {id:'retro-stamp',label:'手账邮戳框',labelEn:'Travel Postmark'},
+  {id:'neon-night',label:'五一夜色框',labelEn:'Wuyi After Dark'},
+  {id:'story-commemorative',label:'老城烟火纪念框',labelEn:'Old Town Keepsake'},
+  {id:'street-life-photographer',label:'街巷人间框',labelEn:'Faces of the Street'},
+  {id:'changsha-light-collector',label:'长沙光影收藏家',labelEn:'Changsha Light Collector'},
+].map(Object.freeze));
+
+function decoratePostcard(ctx,style,badge,chapter) {
+  const w=ctx.canvas.width,h=ctx.canvas.height,u=Math.min(w,h)/1060;
+  const frame=POSTCARD_FRAMES.find(f=>f.id===style)?.id;
+  const stars=typeof badge==='number' ? badge : badge?.stars;
+  const title=cleanText(chapter);
+  if (!frame || frame==='classic') return;
+  ctx.save();
+  const rim=(inset,color,line)=>{
+    ctx.strokeStyle=color;
+    ctx.lineWidth=line*u;
+    ctx.strokeRect(inset*u,inset*u,w-2*inset*u,h-2*inset*u);
+  };
+  let ink='#963e30';
+  if(frame==='retro-stamp') {
+    rim(12,'#866447',3);
+    ctx.setLineDash([12*u,8*u]);
+    rim(22,'#a85841',4);
+    ctx.setLineDash([]);
+  } else if(frame==='neon-night') {
+    ink='#562463';
+    rim(15,'#30253d',20);
+    rim(10,'#61e3df',3);
+    rim(20,'#f480b4',4);
+  } else if(frame==='story-commemorative') {
+    rim(12,'#ad813d',4);
+    rim(23,ink,2);
+    ctx.fillStyle=ink;
+    for(const x of [15*u,w-32*u]) for(const y of [15*u,h-32*u]) ctx.fillRect(x,y,17*u,17*u);
+  } else if(frame==='street-life-photographer') {
+    ink='#3b6254';
+    rim(14,ink,5);
+    rim(22,'#a9ad73',2);
+  } else if(frame==='changsha-light-collector') {
+    ink='#39365a';
+    rim(14,ink,8);
+    rim(24,'#c29a5c',3);
+  }
+  if(Number.isFinite(stars) && stars>=1) {
+    ctx.fillStyle=ink;
+    ctx.fillRect(w-250*u,28*u,190*u,24*u);
+    drawText(ctx,'★'.repeat(Math.min(5,Math.floor(stars))),w-248*u,28*u,186*u,24*u,{color:'#fff1cf'});
+  }
+  drawText(ctx,title,58*u,28*u,w-340*u,24*u,{color:ink});
+  ctx.restore();
+}
+
+export async function renderCustomPostcard(photo,{document:doc=globalThis.document,batch,frameStyle,scoreBadge,chapterStamp}={}) {
   let image, bitmap, url, canvas;
   try {
     const view = doc.defaultView;
@@ -152,6 +207,7 @@ export async function renderCustomPostcard(photo,{document:doc=globalThis.docume
     if (!context) throw new Error(t('无法创建明信片画布'));
     if (batch) drawBatchPostcard(context,image,width,height,batch);
     else drawSinglePostcard(context,image,width,height,photo);
+    decoratePostcard(context,frameStyle,scoreBadge,chapterStamp);
 
     return await new Promise((resolve,reject)=>canvas.toBlob(blob=>{
       if (blob?.size && blob.type==='image/png') resolve(blob);

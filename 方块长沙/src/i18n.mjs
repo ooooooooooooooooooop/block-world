@@ -3,6 +3,7 @@ import { EN } from './i18n-en.mjs';
 export const DEFAULT_LOCALE = 'zh-CN';
 export const LOCALE_KEY = 'block-changsha-locale';
 export const PROGRESS_KEY = 'block-changsha-progress-v1';
+export const TIME_EASTER_EGG_NOTICE = '咔哒——拨动了五一老钟的发条，暂借片刻长沙旧时光！';
 
 export function sanitizeLocale(value) {
   return value === 'en' ? 'en' : DEFAULT_LOCALE;
@@ -37,6 +38,11 @@ export function registerPlaceNames(records, narratives) {
 
 export function localizedPack(chinese, english) {
   return locale === 'en' ? english ?? chinese : chinese;
+}
+
+export function localizedText(value) {
+  if(typeof value==='string')return t(value);
+  return localizedPack(value?.zh??'',value?.en);
 }
 
 export function preferredGuide(chapters) {

@@ -1,6 +1,10 @@
-import { getLocale, html, localizedPack, message, preferredGuide, t } from './i18n.mjs';
+import { getLocale, html, localizedPack, message, localizedText, preferredGuide, t } from './i18n.mjs';
 import {drawMapNavigation,mapProjection,visibleMapSegments} from './map-navigation.mjs';
 import {ITINERARIES} from './itineraries.mjs';
+import * as storyContent from './story-quests.mjs';
+import {getActiveQuestSummary,NAMED_NPCS} from './story-quests.mjs';
+import {COURT_PORTALS} from './wuyi-place.mjs';
+import {COURT_TRANSIT} from './wuyi-transit.mjs';
 import {canvasFont} from './typography.mjs';
 import {COMPOUND_DRY_GROUND} from './scenic-compounds.mjs';
 import {bearingTo,PHOTO_LOOKOUTS,playerDistrict} from './city-experience.mjs';
@@ -15,12 +19,112 @@ const $ = id => document.getElementById(id);
 const escape = text => String(text??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const subjectName = s => ({'527545451':t('长沙国金中心 T2'),'527545453':t('长沙国金中心 T1')}[s.key?.replace(/^osm:(?:way\/)?/,'')] || s.name);
 const formatDistance = m => m<1000?message`${Math.round(m)} 米`:message`${(m/1000).toFixed(1)} 公里`;
+const passageEntry=COURT_PORTALS.find(portal=>portal.id==='6C');
+const hall=COURT_TRANSIT.paths.find(path=>path.spaceId==='wuyi-station-ne');
+const foyer=COURT_TRANSIT.paths.find(path=>path.spaceId==='wuyi-portal-6D');
+const passagePath=[
+  [passageEntry.connectorEndX+.4,passageEntry.joinZ],[hall.points[0][0],passageEntry.joinZ],
+  ...hall.points,...foyer.points.slice(1,-1),
+];
+const reversePassagePath=[...passagePath].reverse();
+const streetLookout=PHOTO_LOOKOUTS.find(goal=>goal.id==='photo:heiwado').observationWorld;
+
+function nextPassagePoint(state,points){
+  let next=1,nearest=Infinity;
+  for(let i=1;i<points.length;i++){
+    const [x,z]=points[i-1], [endX,endZ]=points[i], dx=endX-x,dz=endZ-z;
+    const projection=Math.max(0,Math.min(1,((state.x-x)*dx+(state.z-z)*dz)/(dx*dx+dz*dz)));
+    const distance=Math.hypot(state.x-x-projection*dx,state.z-z-projection*dz);
+    if(distance<=nearest){nearest=distance;next=i;}
+  }
+  if(next<points.length-1&&Math.hypot(state.x-points[next][0],state.z-points[next][1])<.6)next++;
+  const [x,z]=points[next];
+  return {x,z};
+}
+
+export function storyObjective(journey,state) {
+  if(!journey?.getQuest)return null;
+  const summary=getActiveQuestSummary(journey,getLocale());
+  if(!summary)return null;
+  const quest=journey.getQuest(summary.id);
+  let world=summary.anchor, target=summary.npcName;
+  if(summary.phase==='awaiting-photo'){
+    world=streetLookout;target=t('平和堂取景点');
+  }else if(summary.npcId==='chen'&&!quest.crossedPassage){
+    if(!quest.passageStart){
+      world=passageEntry;target=t('下沉广场 6C 门厅');
+    }else{
+      const reverse=quest.passageStart.space==='wuyi-portal-6D';
+      world=nextPassagePoint(state,reverse?reversePassagePath:passagePath);
+      target=quest.visitedHall
+        ? reverse?t('下沉广场 6C 门厅'):localizedText({zh:'6D 门厅',en:'6D foyer'})
+        : t('五一广场站公共连接');
+    }
+  }
+  const bearing=bearingTo(state,world);
+  return {...summary,...bearing,world,target,waypoint:`${target} · ${t(bearing.label)} · ${formatDistance(bearing.distance)}`};
+}
+
+const cityChapters={
+  'orange-isle':["沿洲头的步道，看看江水如何把楼、树和人的倒影连在一起。","到了望江亭，回头才看清这一程一直有江水作伴。",["从拱极楼前出发，让楼影给这一卷开头。","在江神庙外停步，听水声绕过树梢。","沿海关公廨外的游道，找一扇朝江的窗。","走到正门，再回望刚刚走过的洲岸。","美孚洋行外，老墙的颜色在江光里浅了一层。","走到洲中段，换一边听风。","在唐生智公馆外，把树荫留进画面。","经过都市圈展示馆，隔江辨认城市的轮廓。","走到非遗馆前，想一想哪门手艺值得带回家讲。","站在青年雕塑前，留一点天空给仰望的人。","望江亭外，把最后一阵江风也记下来。"]],
+  'yuelu-mountain':["从书院门口入山，让桥影和亭檐带路。","到麓山寺外，山脚的书声仿佛还在树间。",["从书院门前起步，收一笔门楣的线条。","风雩亭前停一停，看看石桥下的光。","连桥把博物馆和园路接在一幅画里。","爱晚亭的檐角，从枝叶间露出一小截。","沿麓山寺东侧慢行，把最后一段留给山风。"]],
+  'yanghu-wetland':["从园路走向湖岸，沿着水鸟眼里的天际线散步。","绕到湖的另一边，白鹭塔成了给来路定位的记号。",["在南侧园路放慢脚步，等水面从草叶间露出来。","西南湖岸的波纹，把天光分成细细的亮线。","在前场回望白鹭塔，塔影和湖岸各占半幅。","走上东岸步桥，看桥栏的影子落进水里。","东北侧桥上再看一眼，记住今天的水色。"]],
+  'houhu-art-park':["从东岸进来，把后湖当作一册打开的写生簿。","过了云裳桥，翻到写生簿最后一页，湖面还在换颜色。",["东岸小路走近水边，先给湖面留出空白。","艺术中心外，试着用几根直线勾出墙面。","贴着东侧湖岸走，把倒影当成第二幅画。","在云裳桥东北端，看岸线怎样折进桥影。","到了西南岛岸，转身给来时的桥留个侧影。"]],
+  'old-town':[
+    '从潮宗街的巷口出发，沿老街追一盏收摊后还亮着的灯。',
+    '走到天心阁回望，来时那几条小巷已经连成了一幅老城夜图。',
+    ['顺着潮宗街的石板路，听老城开场。','太平街拐角，铺面和门楣把街景收进窄窄一框。','走到贾谊故居，热闹的街里多了一处可以停步的院落。','到了坡子街，脚步慢下来，闻闻食摊飘来的香。','都正街的屋檐把视线引向下一段窄巷。','站到天心阁下，回想路上那盏没熄的灯。'],
+  ],
+  'xiangjiang-night':[
+    '沿江往南走，看看灯是怎样一盏一盏交给湘江的。',
+    '回头看，江阁与岸线的灯影已经在水上连成一条光带。',
+    ['从航务局旧址起步，把江岸当作取景框的一边。','走到杜甫江阁，抬头看看屋檐外那一段江面。','在风光带贴着江走，让两岸灯影进入同一个画面。','橘子洲到了，江水从两边绕过脚下。'],
+  ],
+  'yanghu-houhu-ride':[
+    '从湿地的风里出发，沿途把水、建筑和画室收进一趟骑行。',
+    '从洋湖的水生植物到后湖的画室，这一路有四种看长沙的方式。',
+    ['先在洋湖水边骑一段，记下路边的风声。','到影像艺术馆停一停，换一个角度看建筑的边线。','美术馆临水的一面，把天空和湖色一起借进来。','抵达后湖，把脚步留给巷里的画室。'],
+  ],
+  'xiangjiang-culture':[
+    '从博物馆出发，隔江接上橘子洲和岳麓书院。三站各留一段自己的见闻。',
+    '从博物馆、江心到书院，长沙的几段故事在这条路上接了起来。',
+    ['先在博物馆门前停步，想一件最想看的藏品。','到橘子洲望向两岸，听江声接过上一站的故事。','走到岳麓书院，把最后一页留给院门里的书声。'],
+  ],
+};
+const chapterByStop=new Map(ITINERARIES.flatMap(trip=>
+  trip.stops.map((stop,index)=>[stop.key,cityChapters[trip.id][2][index]])));
+
+export function itineraryChapter(id,stopKey) {
+  const chapter=Object.hasOwn(cityChapters,id)?cityChapters[id]:null;
+  return {intro:t(chapter?.[0]??'沿着每站的打卡点，读完这段长沙。'),
+    ending:t(chapter?.[1]??'最后一站也留下了脚印，这一章长沙可以收进明信片了。'),
+    reflection:t(chapterByStop.get(stopKey)??'')};
+}
+
+export function itineraryFinale(receipt,data,scores) {
+  if(receipt.kind!=='itinerary')return null;
+  const trip=ITINERARIES.find(item=>item.id===receipt.id);
+  if(!trip)return null;
+  const stars=Math.max(0,...[...scores].map(shot=>shot.stars));
+  const distance=formatDistance((data.distance??0)+(data.distanceRidden??0));
+  const named=Object.keys(NAMED_NPCS).filter(id=>data.npcMemory?.[id]?.met).length;
+  const cityCover={'old-town':'cs-a-2025-0251','xiangjiang-night':'cs-prd-8fd28c3acb',
+    'yanghu-houhu-ride':'cs-a-2025-0068','xiangjiang-culture':'cs-a-2025-0023'}[trip.id];
+  const cover=cityCover?`/assets/ui/postcards/${cityCover}.webp`:`/assets/ui/banners/${trip.id}.webp`;
+  return {title:t(trip.title),cover,ending:itineraryChapter(trip.id).ending,stats:[
+    message`累计漫游 ${distance}`,
+    message`路线打卡 ${trip.stops.length}/${trip.stops.length} 站`,
+    stars?message`最高摄影 ${'★'.repeat(stars)}`:t('尚无摄影评分'),
+    message`已遇具名街坊 ${named}/${Object.keys(NAMED_NPCS).length} 位`,
+  ]};
+}
 
 export function formatWorldTimeText(stateOrClock) {
   const clock = stateOrClock?.clock ?? stateOrClock;
-  const timeText = clock?.kind === 'clock'
+  const timeText = Number.isFinite(clock?.hour) && clock.phase
     ? `${formatClockHour(clock.hour)} · ${t(clock.phase)}`
     : ({ day: t('白天'), sunset: t('黄昏'), night: t('夜晚') }[stateOrClock?.time ?? clock?.time] || t('白天'));
+  if (clock?.kind === 'realtime') return timeText;
   const weather = stateOrClock?.weather ?? clock?.weather ?? 'clear';
   const weatherLabel = { clear: t('晴天'), mist: t('薄雾'), rain: t('小雨') }[weather] || t('晴天');
   return `${timeText} · ${weatherLabel}`;
@@ -554,6 +658,7 @@ export function drawUndergroundMapBadge(c, underground, {width,x,y=5,font=canvas
 
 export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,onPostcard=()=>{},narratives=null,narrativesEn=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null,getTrail=()=>null}) {
   let signature='',statsSignature='',poiVisuals=null,pack6Art=initialPack6Art,lastTime='day';
+  let guideStory=false;
   const selectedChapters=new Map();
   const listeners=new AbortController();
   let miniBase, miniBaseKey='', miniFrameKey='', miniSegmentsKey=[], miniRoute=[], miniTrail=[];
@@ -571,6 +676,10 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
   }
   for(const id of ['tracked-goals','task-list']) listen(id,e=>{
     const button=e.target.closest('[data-track]');if(button)onTrack(button.dataset.track||null);
+  });
+  listen('story-guide',()=>{
+    guideStory=!guideStory;
+    update(world.getState());
   });
   listen('encounter-list',e=>{
     const button=e.target.closest('[data-voice-path]');
@@ -618,7 +727,9 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
       : t(g.detail);
     return `<li class="${g.done?'done':''}${selected?' selected':''}"><span class="goal-check">${g.done?'✓':g.type==='photo'?'▣':'◇'}</span><div><strong>${escape(goalTitle(g))}</strong><small>${g.done?t('已留下记录'):escape(detail)}</small><span class="lookout-bearing">${escape(t(g.label||''))} · ${formatDistance(g.distance||0)}${g.type==='photo'?t(' · 摄影'):t(' · 到访')}</span></div><button class="track-lookout" data-track="${selected?'':escape(g.id)}" aria-label="${selected?t('取消关注'):(t('关注')+escape(goalTitle(g)))}">${selected?t('取消'):t('关注')}</button></li>`;}
   function update(state){
-    const journey=getJourney();journey.observeDistance(state.distanceWalked);const data=journey.snapshot();
+    const journey=getJourney();
+    if(!journey)return;
+    journey.observeDistance(state.distanceWalked);const data=journey.snapshot();
     const narrativeById=localizedPack(narratives,narrativesEn)?.byId??narratives;
     const nearest=pois.find(p=>p.id===state.nearestPoi?.id);
     $('place-name').textContent=state.place?`${t(state.place.name)}${state.place.level?' · '+t(state.place.level):''}`:state.arrivals?.length?t(state.arrivals[0].name):nearest&&state.nearestPoi.distance<350?message`${nearest.name}附近`:t('长沙街头');
@@ -629,6 +740,33 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     $('compass-direction').textContent=[t('北'),t('东北'),t('东'),t('东南'),t('南'),t('西南'),t('西'),t('西北')][((Math.round(state.yaw/(Math.PI/4))%8)+8)%8];
     const nearby=experience.nearby(state,data),tracked=experience.tracked(data,state);
     const trackedRow=tracked?{...tracked,...bearingTo(state,tracked.world)}:null;
+    const storyCard=$('story-objective');
+    const story=storyCard&&journey.getQuest?storyObjective(journey,state):null;
+    if(!story)guideStory=false;
+    if(storyCard){
+      storyCard.hidden=!story;
+      if(story){
+        const heat=story.sideQuest?.status==='carrying'?storyContent.getSteamedEggStatus?.(journey):null;
+        let meter=storyCard.querySelector?.('.egg-warmth');
+        if(heat?.active){
+          if(!meter){
+            meter=document.createElement('label');
+            meter.className='egg-warmth';
+            meter.append(document.createElement('span'),document.createElement('progress'));
+            storyCard.append(meter);
+          }
+          const bar=meter.lastElementChild;
+          bar.max=100;bar.value=heat.tempPct;
+          meter.firstElementChild.textContent=t('蒸蛋保温')+' · '+(getLocale()==='en'?heat.labelEn:heat.labelZh);
+        }else meter?.remove();
+        const guide=$('story-guide');
+        const label=guideStory?t('隐藏方位标记'):t('显示方位标记');
+        guide.setAttribute('aria-pressed',String(guideStory));
+        for(const [element,value] of [[$('story-title'),story.title],[$('story-detail'),story.detail],[$('story-direction'),story.waypoint],[guide,label]]){
+          if(element.textContent!==value)element.textContent=value;
+        }
+      }
+    }
     const goals=trackedRow?[trackedRow,...nearby.filter(g=>g.id!==tracked.id).slice(0,1)]:nearby.slice(0,2);
     const timeMode=state.time||'day';
     if(timeMode!==lastTime){lastTime=timeMode;selectedChapters.clear();}
@@ -721,11 +859,13 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
         return html`<article class="field-card guide-place-card">${postcardMarkup}<small>已到访</small><h3>${escape(t(p.name))}</h3>${n?.culturalIntro?`<p class="guide-narrative">${escape(n.culturalIntro)}</p>`:''}${photo?.framing?html`<p class="guide-narrative">摄影看点 · ${escape(photo.framing)}${timeLabel?message` · 建议${timeLabel}`:''}</p>`:''}${guide?html`${chapterTabs}<button class="secondary guide-audio-button" data-guide-poi="${escape(p.id)}" data-guide-id="${escape(guide.id)}">${escape(guideButtonLabel)}</button><details class="guide-transcript"${guideExpanded?' open':''}><summary>${transcriptSummary}</summary><p${transcriptLang}>${escape(guide.transcript)}</p></details>`:''}${n?.stampNote?`<small class="stamp-note">${escape(n.stampNote)}</small>`:''}</article>`;
       }).join('')||html`<p class="empty-note">走近并停留，留下自己的足迹。</p>`;
     }
-    $('target-bearing').hidden=!trackedRow;
-    if(trackedRow)$('target-bearing').textContent=`${trackedRow.done?t('✓ 已记录'):t(trackedRow.label)} · ${t(trackedRow.short)} · ${formatDistance(trackedRow.distance)}`;
-    if (!document.hidden && !$("minimap-button").hidden) drawMinimap(state,data);
+    const bearing=guideStory?story.waypoint:trackedRow?
+      `${trackedRow.done?t('✓ 已记录'):t(trackedRow.label)} · ${t(trackedRow.short)} · ${formatDistance(trackedRow.distance)}`:'';
+    $('target-bearing').hidden=!bearing;
+    if($('target-bearing').textContent!==bearing)$('target-bearing').textContent=bearing;
+    if (!document.hidden && !$("minimap-button").hidden) drawMinimap(state,data,guideStory?story:null);
   }
-  function drawMinimap(state, data) {
+  function drawMinimap(state, data, story) {
     const canvas = $('mini-map'), size = canvas.clientWidth||196, dpr = Math.min(devicePixelRatio || 1, 2);
     const underground=typeof world.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
     const undergroundActive=isUndergroundMapActive(underground);
@@ -741,7 +881,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const arrowMargin=12;
     const playerX=undergroundActive?Math.max(arrowMargin,Math.min(size-arrowMargin,rawPlayerX)):size/2;
     const playerY=undergroundActive?Math.max(arrowMargin,Math.min(size-arrowMargin,rawPlayerY)):size/2;
-    const goal=experience.tracked(data);
+    const goal=story??experience.tracked(data);
     let goalPoint=null;
     if(goal){const [gx,gy]=xy(goal.world.x,goal.world.z);const dx=gx-size/2,dy=gy-size/2;
       const ratio=Math.min(1,(size/2-12)/Math.max(Math.abs(dx),Math.abs(dy),1));
@@ -762,7 +902,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const marker=layoutNextStop(route,getJourney().exploration?.current(),data.explorationV1?.active,xy,size,protectedRects);
     updateNextStopLabel($('mini-next-stop'),marker);
     const npcs=world.getNpcMapPositions().filter(n=>Math.abs(n.x-viewCx)<220&&Math.abs(n.z-viewCz)<220);
-    const frameKey=JSON.stringify([baseKey,viewCx,viewCz,state.x,state.z,state.yaw,trail?.revision,data.trackedTarget,
+    const frameKey=JSON.stringify([baseKey,viewCx,viewCz,state.x,state.z,state.yaw,trail?.revision,goalPoint,
       Object.keys(data.discoveries),npcs,marker,
       undergroundActive?[underground.level,underground.spaceId,undergroundBadge,underground.passages.length,underground.exits?.length??0]:null]);
     if(frameKey===miniFrameKey && miniSegmentsKey[0]===routePoints)return;
@@ -853,7 +993,28 @@ export function completionReceiptText(receipt) {
   };
 }
 
-export function renderPassport({ledger,progress,milestones,photoCollection}) {
+export function storyArchiveMarkup(data){
+  const local=value=>escape(localizedText(value));
+  const neighbours=Object.entries(NAMED_NPCS).map(([id,npc])=>{
+    const memory=data.npcMemory?.[id]??{};
+    const notes=[memory.met?'记得初次见面':'尚未相识'];
+    if(memory.firstChoice)notes.push(memory.firstChoice==='egg-first'?'记得先送蒸蛋':'记得先拍暮色');
+    if(memory.eggDelivered)notes.push('记得送达的蒸蛋');
+    if(memory.photoTier)notes.push('记得收到的照片');
+    if(memory.completed)notes.push('已收进画册');
+    return `<li><strong>${local(npc.name)}</strong> · ${notes.map(note=>escape(t(note))).join(' · ')}</li>`;
+  }).join('');
+  const archives=(storyContent.STORY_ARCHIVES??[]).filter(entry=>data.unlocks?.[entry.id]).map(entry=>
+    `<article><h4>${local(entry.title)}</h4><small>${local(entry.era)}</small><svg viewBox="0 0 240 68" role="img" aria-label="${escape(t('档案插画：地下茶摊的收摊灯'))}"><rect width="240" height="68" fill="#3c4446"/><path d="M0 58h145v-7h16v-7h16v-7h16v-7h16v-7h31v45H0z" fill="#87877b"/><path d="M22 30h87v6H22zm8 15h67v8H30zm4 8h5v12h-5zm54 0h5v12h-5z" fill="#b78a66"/><path d="M65 0v17" stroke="#e2bc7c"/><path d="m57 23 5-7h7l5 7z" fill="#ffd997"/><path d="M51 28h29l12 16H39z" fill="#eab766" opacity=".35"/></svg><p>${local(entry.body)}</p><small>${local(entry.note)}</small></article>`).join('');
+  const act=storyContent.ACT2_QUEST,quest=data.quests?.[act?.id];
+  const goals=act&&quest?act.goals.map(goal=>`<li>${quest.photos?.[goal.id]?'✓':'○'} ${local(goal.detail)}</li>`).join(''):'';
+  const portfolio=goals?`<h4>${local(act.title)} · ${Object.keys(quest.photos??{}).length}/${act.goals.length}</h4><ul>${goals}</ul>`:'';
+  const earned=Boolean(data.unlocks?.['changsha-light-collector-badge']);
+  const badge=`<article id="changsha-light-collector-badge" class="collector-badge${earned?' earned':''}"><strong>${escape(t('长沙光影收藏家徽章'))}</strong><p>${escape(t(earned?'已获得':'完成阿满的三张采风照'))}</p></article>`;
+  return `<h3>${escape(t('街坊记忆与老城档案'))}</h3><ul>${neighbours}</ul>${archives}${portfolio}${badge}`;
+}
+
+export function renderPassport({ledger,progress,milestones,photoCollection,storyData}) {
   const button=(action,label,{value='',disabled=false}={}) =>
     `<button type="button" class="secondary" data-passport="${action}" data-value="${escape(value)}" ${disabled?'disabled':''}>${escape(label)}</button>`;
   const {active,completed}=progress;
@@ -863,7 +1024,7 @@ export function renderPassport({ledger,progress,milestones,photoCollection}) {
   $('passport-receipts').innerHTML=receipts.map(receipt=>{
     const {title,detail}=completionReceiptText(receipt);
     const date=receipt.at?new Intl.DateTimeFormat(getLocale(),{dateStyle:'medium'}).format(new Date(receipt.at)):null;
-    return `<li data-completion="${receipt.id??'photo'}"><strong>${escape(title)}</strong><small>${escape(detail)}${date?` · <time datetime="${escape(receipt.at)}">${escape(date)}</time>`:''}</small></li>`;
+    return `<li data-completion="${receipt.id??'photo'}"><strong>${escape(title)}</strong><small>${escape(detail)}${date?` · <time datetime="${escape(receipt.at)}">${escape(date)}</time>`:''}</small>${receipt.kind==='itinerary'?button('finale',t('查看终点纪念'),{value:receipt.id}):''}</li>`;
   }).join('');
   $('passport-summary').textContent=message`护照收录 ${ledger.total} 处主景点`;
   $('passport-districts').innerHTML=ledger.rows.map(row=>{
@@ -879,11 +1040,20 @@ export function renderPassport({ledger,progress,milestones,photoCollection}) {
     button('end',t('结束')),
     ...(!active.order[active.index]&&active.order.some(key=>!active.receipts[key])?[button('retry',t('重访跳过站点'))]:[]),
   ].join(''):'';
-  $('passport-itineraries').innerHTML=theme?`<h4>${escape(t(theme.title))}${active.paused&&active.order[active.index]?t(' · 已暂停'):''}</h4><div class="passport-actions">${controls}</div><ol>${active.order.map((key,i)=>{
+  $('passport-itineraries').innerHTML=theme?`<h4>${escape(t(theme.title))}${active.paused&&active.order[active.index]?t(' · 已暂停'):''}</h4><p>${escape(itineraryChapter(theme.id).intro)}</p><div class="passport-actions">${controls}</div><ol>${active.order.map((key,i)=>{
     const stop=theme.stops.find(item=>item.key===key);
     const status=active.receipts[key]?t('已到达'):i<active.index?t('已跳过'):i===active.index?t('本站'):t('待游览');
-    return `<li>${escape(t(stop.name))} <small>${status}</small>${i>active.index?` ${button('up',t('上移'),{value:key,disabled:i===active.index+1})} ${button('down',t('下移'),{value:key,disabled:i===active.order.length-1})}`:''}</li>`;
+    const reflection=i===active.index||active.receipts[key]?itineraryChapter(theme.id,key).reflection:'';
+    return `<li>${escape(t(stop.name))} <small>${status}</small>${reflection?`<p class="chapter-reflection">${escape(reflection)}</p>`:''}${i>active.index?` ${button('up',t('上移'),{value:key,disabled:i===active.index+1})} ${button('down',t('下移'),{value:key,disabled:i===active.order.length-1})}`:''}</li>`;
   }).join('')}</ol>`:ITINERARIES.map(item=>button('start',message`${item.title} · ${item.stops.length} 站${completed[item.id]?t(' · 已完成'):''}`,{value:item.id})).join(' ');
+  if(storyData){
+    let section=$('passport-story-archive');
+    if(!section){
+      section=document.createElement('section');section.id='passport-story-archive';
+      $('passport-milestones').after(section);
+    }
+    section.innerHTML=storyArchiveMarkup(storyData);
+  }
   $('passport-milestones').innerHTML=milestones.map(goal=>
     `<li><strong>${escape(t(goal.title))}</strong> <span>${goal.done?'✓ ':''}${goal.progress}/${goal.target}</span><small>${escape(t(goal.detail))}</small></li>`).join('');
 }

@@ -87,7 +87,7 @@ export function visibleObjectSubjects(objects,camera,root,{maxDistance=Infinity,
  root.updateMatrixWorld(true);camera.updateMatrixWorld(true);
  const projection=new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),frustum=new THREE.Frustum().setFromProjectionMatrix(projection),ray=new THREE.Raycaster(),origin=camera.getWorldPosition(new THREE.Vector3()),subjects=[];
  ray.layers.enable(SCENIC_QUERY_LAYER);
- for(const object of objects){const roots=new Set(object.roots instanceof Map?object.roots.keys():object.roots);let visibleSamples=0,score=0;
+ for(const object of objects){const roots=new Set(object.roots instanceof Map?object.roots.keys():object.roots);let visibleSamples=0,score=0,visibleArea=0,visibleCentrality=0;
   for(const obj of roots){const bounds=new THREE.Box3().setFromObject(obj);if(bounds.isEmpty()||bounds.distanceToPoint(origin)>=maxDistance||!frustum.intersectsBox(bounds))continue;const center=bounds.getCenter(new THREE.Vector3());let visible=0;
    const area=projectedArea(bounds,camera);if(area<.00015)continue;
    const check=point=>{const projected=point.clone().project(camera);if(Math.abs(projected.x)>.98||Math.abs(projected.y)>.98||projected.z>1||projected.z< -1||origin.distanceTo(point)>=maxDistance)return false;
@@ -96,14 +96,23 @@ export function visibleObjectSubjects(objects,camera,root,{maxDistance=Infinity,
     const hitNdc=hit.point.clone().project(camera);
     const centrality=Math.max(Math.abs(hitNdc.x),Math.abs(hitNdc.y));
     if(centrality>.9&&area<.015)return false;
-    score=Math.max(score,area*(1-.8*centrality**2));
+    const sampleScore=area*(1-.8*centrality**2);
+    if(sampleScore>score){
+     // Expose centredness from the subject bounds centre so visual trim with identical bounds stays invariant.
+     const centerNdc=center.clone().project(camera);
+     const centerOffset=Math.max(Math.abs(centerNdc.x),Math.abs(centerNdc.y));
+     score=sampleScore;visibleArea=area;visibleCentrality=THREE.MathUtils.clamp(1-centerOffset,0,1);
+    }
     return true;
    };
    for(const fraction of[.25,.5,.85]){const point=center.clone();point.y=bounds.min.y+(bounds.max.y-bounds.min.y)*fraction;if(check(point))visible++;}
    if(!visible){let probes=0;for(const point of surfaceSamples(obj,frustum,origin,maxDistance)){const projected=point.clone().project(camera);if(Math.abs(projected.x)>1||Math.abs(projected.y)>1||projected.z>1||projected.z< -1)continue;if(probes++>=12)break;if(check(point)&&++visible>=3)break;}}
    visibleSamples=Math.max(visibleSamples,visible);
   }
-  if(visibleSamples){const sourceKey=[...object.sourceKeys??[]][0],match=sourceKey?.match(/^(node|way|relation)\/(\d+)$/);subjects.push({score,subject:{objectId:object.objectId,name:object.name,poiIds:[...object.poiIds??[]],sourceKeys:[...object.sourceKeys??[]],legacySubjectKeys:[...object.legacySubjectKeys??[]],sourceRefs:structuredClone(object.sources??[]),...(match?{osmType:match[1],osmId:match[2]}:{}),visibleSamples}});}
+  if(visibleSamples){
+   // A landmark can own geometry from another OSM element. Keep that provenance in sourceKeys.
+   const sourceKey=object.objectId?.startsWith('osm:')?object.objectId.slice(4):[...object.sourceKeys??[]][0];
+   const match=sourceKey?.match(/^(node|way|relation)\/(\d+)$/);subjects.push({score,subject:{objectId:object.objectId,name:object.name,poiIds:[...object.poiIds??[]],sourceKeys:[...object.sourceKeys??[]],legacySubjectKeys:[...object.legacySubjectKeys??[]],sourceRefs:structuredClone(object.sources??[]),...(match?{osmType:match[1],osmId:match[2]}:{}),visibleSamples,area:visibleArea,centrality:visibleCentrality}});}
  }
  return dedupePhotoSubjects(subjects.sort((a,b)=>b.score-a.score).map(({subject})=>subject));
 }

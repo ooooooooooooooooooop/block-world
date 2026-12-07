@@ -27,7 +27,57 @@
 /* One visual language for city exploration, conversation and photography. */
 #topbar{width:286px;min-height:63px;padding:8px 12px;border-color:#667080}
 #place-name{font-size:18px;font-weight:600;letter-spacing:.02em;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#world-time{white-space:nowrap}
+#world-time {
+  white-space:nowrap;
+  pointer-events:auto;
+  touch-action:manipulation;
+  user-select:none;
+  background:none;
+  border:0;
+  box-shadow:none;
+  padding:4px 0 4px 2px;
+  font-variant-numeric:tabular-nums;
+}
+#time-easter-egg {
+  grid-column:1 / -1;
+  display:grid;
+  grid-template-columns:minmax(0, 1fr) auto;
+  align-items:center;
+  gap:4px;
+  margin-top:4px;
+  padding:5px;
+  color:#e9d193;
+  background:#142a2c;
+  border:1px solid #8f7a52;
+  border-radius:6px;
+  pointer-events:auto;
+  font-size:12px;
+}
+#time-easter-egg button {
+  padding:4px;
+  min-height:25px;
+  border:1px solid #766748;
+  border-radius:4px;
+  background:#213739;
+  color:#f1dba3;
+  font-size:inherit;
+  line-height:1.2;
+}
+.time-easter-egg-presets {
+  grid-column:1 / -1;
+  display:grid;
+  grid-template-columns:repeat(2, minmax(0, 1fr));
+  gap:4px;
+}
+#time-easter-egg-reset { grid-column:1 / -1; }
+#time-easter-egg-close { min-width:25px; }
+#topbar:has(#time-easter-egg:not([hidden])) ~ #objectives { margin-top:130px; }
+@media (max-height:500px) {
+  #topbar:has(#time-easter-egg:not([hidden])) ~ #objectives { visibility:hidden; }
+}
+@media (max-width:700px) {
+  #time-easter-egg { font-size:10px; }
+}
 #objectives{top:88px;width:286px;border-color:#667080}
 .hud-caption{font-weight:600;padding:7px 10px}
 .goal-list li{gap:6px;padding:9px 0}.goal-list strong{font-weight:600;font-size:13px}
@@ -296,8 +346,7 @@ body:has(:is(.panel,.dialog,#welcome,#photo-panel,#postcard-lightbox):not([hidde
 .map-navigation-legend .passport-selected { outline: 1.5px solid #a64428; outline-offset: 2px; }
 .map-navigation-legend .passport-trail { width: 18px; height: 0; border: 0; border-top: 2px dotted #526e65; border-radius: 0; }
 
-.settings-panel .time-flow-setting { justify-content: flex-start; gap: .5rem; }
-#time-hour-value { font-variant-numeric: tabular-nums; }
+#photo-hour-value { font-variant-numeric: tabular-nums; }
 
 #touch-controls { display:none; }
 [data-touch] {
@@ -738,4 +787,415 @@ body[data-panel]:not([data-panel=""]) :is(#topbar,#objectives,#compass,#minimap-
 }
 @media (orientation:landscape) and (max-height:500px) {
   [data-touch][data-play-mode="explore"][data-panel=""] #touch-look { top:calc(var(--safe-top) + 100px); right:calc(var(--safe-right) + 104px); min-height:40px; }
+}
+#story-objective {
+  display:grid;
+  gap:4px;
+  padding:9px 11px;
+  border-inline-start:3px solid #c99b57;
+  background:#313a3cee;
+  overflow-wrap:anywhere;
+}
+#story-title { color:#f2d798; }
+#story-detail { margin:0; line-height:1.45; }
+#story-direction { color:#d2dbcd; }
+#story-guide { justify-self:start; min-height:40px; max-width:100%; }
+#npc-message { white-space:pre-line; }
+.npc-story-choices { display:grid; gap:7px; margin-block:0 12px; }
+.npc-story-choices button { min-height:40px; text-align:start; overflow-wrap:anywhere; }
+.npc-story-choices small { display:block; font-weight:400; }
+.photo-score { margin-top:12px; padding:8px 12px; background:#242d38; border-inline-start:3px solid #c99b57; }
+.photo-score strong { color:#f2d798; }
+.photo-score p { margin:4px 0 0; }
+.photo-score ul,#completion-stats { display:flex; flex-wrap:wrap; gap:3px 14px; padding:0; margin:5px 0; list-style:none; }
+.postcard-custom { padding:0 12px 8px; margin-top:8px; }
+.postcard-custom summary { min-height:44px; padding-block:10px; cursor:pointer; }
+.postcard-custom summary:focus-visible { outline:3px solid #efc571; outline-offset:2px; }
+.postcard-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr)); align-items:end; gap:8px; }
+.postcard-options label,.postcard-options select { display:block; min-width:0; width:100%; }
+.postcard-options :is(select,button) { min-height:44px; }
+#photo-filter { max-inline-size:min(160px,40vw); }
+.postcard-custom-image { display:block; max-width:100%; max-height:420px; margin:10px auto 0; object-fit:contain; }
+.album-viewer-content { display:flex; flex:1; min-height:0; flex-direction:column; overflow:auto; }
+.album-viewer-content:has(.postcard-custom[open]) .album-photo-body { flex:none; height:min(40vh,340px); }
+.album-viewer-content .postcard-custom { flex:none; }
+.chapter-reflection { color:#d0ddce; margin:2px 0 5px; font-size:.85em; }
+#completion-stats { color:#e5dfc9; font-size:.85rem; }
+#save-route-postcard { pointer-events:auto; min-height:44px; margin-top:6px; }
+#completion-card { max-height:calc(100dvh - 24px); overflow:auto; }
+#completion-card:has(#completion-finale:not([hidden])) { pointer-events:auto; }
+.completion-content { min-width:0; }
+#toast { pointer-events:none; }
+@media(prefers-reduced-motion:no-preference) {
+  #completion-card:not([hidden]):has(#completion-finale:not([hidden])) { animation:route-finale-in .3s ease-out; }
+  @keyframes route-finale-in {
+    from { opacity:0; transform:translateY(-8px); }
+    to { opacity:1; transform:translateY(0); }
+  }
+}
+
+@media(max-width:700px) {
+  body #objectives:has(#story-objective:not([hidden])) {
+    display:block;
+    top:calc(max(8px,env(safe-area-inset-top)) + 56px);
+    left:max(8px,env(safe-area-inset-left));
+    width:min(216px,calc(100vw - 120px));
+    font-size:12px;
+  }
+  #objectives:has(#story-objective:not([hidden])) :is(.hud-caption,.goal-list) { display:none; }
+  body:has(#story-objective:not([hidden])) #target-bearing { display:none; }
+  body:has(#story-objective:not([hidden])) #arrival-banner {
+    left:auto; right:max(8px,env(safe-area-inset-right));
+    top:calc(max(8px,env(safe-area-inset-top)) + 130px);
+    max-width:100px; transform:none; overflow-wrap:anywhere;
+  }
+  body:has(#completion-card:not([hidden])) :is(#topbar,#objectives,#minimap-button) { visibility:hidden; }
+  #photo-preview #preview-image { max-height:29dvh; }
+  #photo-preview .dialog-actions button { min-height:40px; }
+}
+
+.egg-warmth { display:flex; align-items:center; gap:.5rem; font-size:.8rem; }
+.egg-warmth progress { flex:1; min-width:2.5rem; height:.55rem; accent-color:#d19b59; }
+.collector-badge { border:2px dashed #8f8170; margin-top:.8rem; border-radius:.5rem; }
+#passport-story-archive .collector-badge.earned { background:#fff0b8; border:2px solid #a06b14; }
+#passport-story-archive article { padding:.75rem; background:#f5ecd9; color:#463c32; }
+#passport-story-archive svg { width:100%; max-width:24rem; display:block; margin:.5rem 0; }
+
+/* Game-styled modal scrollbars, dark cyan-gold <select> controls, passport tabs & route stop alignment. */
+:is(
+  .panel,
+  .dialog,
+  .collection-body,
+  .panel-body,
+  .map-sidebar-scroll,
+  #poi-list,
+  #poi-detail,
+  #album-grid,
+  .album-viewer-content,
+  .postcard-lightbox-card,
+  #photo-preview,
+  #passport-panel,
+  #map-panel,
+  #album-panel,
+  #journey-panel,
+  #guide-panel,
+  #tasks-panel,
+  #settings-panel,
+  #help-panel,
+  #lan-panel,
+  #place-panel,
+  #npc-dialog,
+  #welcome,
+  #completion-card,
+  #route-card,
+  #guide-player p,
+  .photo-options
+) {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(212, 175, 95, 0.45) rgba(14, 22, 26, 0.4);
+}
+:is(
+  .panel,
+  .dialog,
+  .collection-body,
+  .panel-body,
+  .map-sidebar-scroll,
+  #poi-list,
+  #poi-detail,
+  #album-grid,
+  .album-viewer-content,
+  .postcard-lightbox-card,
+  #photo-preview,
+  #passport-panel,
+  #map-panel,
+  #album-panel,
+  #journey-panel,
+  #guide-panel,
+  #tasks-panel,
+  #settings-panel,
+  #help-panel,
+  #lan-panel,
+  #place-panel,
+  #npc-dialog,
+  #welcome,
+  #completion-card,
+  #route-card,
+  #guide-player p,
+  .photo-options
+)::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+:is(
+  .panel,
+  .dialog,
+  .collection-body,
+  .panel-body,
+  .map-sidebar-scroll,
+  #poi-list,
+  #poi-detail,
+  #album-grid,
+  .album-viewer-content,
+  .postcard-lightbox-card,
+  #photo-preview,
+  #passport-panel,
+  #map-panel,
+  #album-panel,
+  #journey-panel,
+  #guide-panel,
+  #tasks-panel,
+  #settings-panel,
+  #help-panel,
+  #lan-panel,
+  #place-panel,
+  #npc-dialog,
+  #welcome,
+  #completion-card,
+  #route-card,
+  #guide-player p,
+  .photo-options
+)::-webkit-scrollbar-track {
+  background: rgba(14, 22, 26, 0.4);
+  border-radius: 999px;
+}
+:is(
+  .panel,
+  .dialog,
+  .collection-body,
+  .panel-body,
+  .map-sidebar-scroll,
+  #poi-list,
+  #poi-detail,
+  #album-grid,
+  .album-viewer-content,
+  .postcard-lightbox-card,
+  #photo-preview,
+  #passport-panel,
+  #map-panel,
+  #album-panel,
+  #journey-panel,
+  #guide-panel,
+  #tasks-panel,
+  #settings-panel,
+  #help-panel,
+  #lan-panel,
+  #place-panel,
+  #npc-dialog,
+  #welcome,
+  #completion-card,
+  #route-card,
+  #guide-player p,
+  .photo-options
+)::-webkit-scrollbar-thumb {
+  background: rgba(212, 175, 95, 0.45);
+  border-radius: 999px;
+  border: 1px solid rgba(14, 22, 26, 0.45);
+}
+:is(
+  .panel,
+  .dialog,
+  .collection-body,
+  .panel-body,
+  .map-sidebar-scroll,
+  #poi-list,
+  #poi-detail,
+  #album-grid,
+  .album-viewer-content,
+  .postcard-lightbox-card,
+  #photo-preview,
+  #passport-panel,
+  #map-panel,
+  #album-panel,
+  #journey-panel,
+  #guide-panel,
+  #tasks-panel,
+  #settings-panel,
+  #help-panel,
+  #lan-panel,
+  #place-panel,
+  #npc-dialog,
+  #welcome,
+  #completion-card,
+  #route-card,
+  #guide-player p,
+  .photo-options
+)::-webkit-scrollbar-thumb:hover {
+  background: rgba(232, 198, 118, 0.72);
+}
+:is(
+  .panel,
+  .dialog,
+  .collection-body,
+  .panel-body,
+  .map-sidebar-scroll,
+  #poi-list,
+  #poi-detail,
+  #album-grid,
+  .album-viewer-content,
+  .postcard-lightbox-card,
+  #photo-preview,
+  #passport-panel,
+  #map-panel,
+  #album-panel,
+  #journey-panel,
+  #guide-panel,
+  #tasks-panel,
+  #settings-panel,
+  #help-panel,
+  #lan-panel,
+  #place-panel,
+  #npc-dialog,
+  #welcome,
+  #completion-card,
+  #route-card,
+  #guide-player p,
+  .photo-options
+)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+:is(.panel, .dialog, #welcome, #photo-panel, #settings-panel, #photo-preview, #album-panel, #album-viewer, #map-panel) select,
+#welcome-language {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  color-scheme: dark;
+  background-color: #16242c;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath fill='none' stroke='%23e6c87a' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' d='M1.5 1.5 6 6l4.5-4.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 8px;
+  border: 1px solid rgba(212, 175, 95, 0.55);
+  border-radius: 3px;
+  color: #f1ecd9;
+  padding: 7px 32px 7px 11px;
+  line-height: 1.35;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(8, 14, 20, 0.35);
+  transition: border-color .15s ease, background-color .15s ease;
+}
+:is(.panel, .dialog, #welcome, #photo-panel, #settings-panel, #photo-preview, #album-panel, #album-viewer, #map-panel) select:hover,
+#welcome-language:hover {
+  background-color: #1d2f3a;
+  border-color: rgba(239, 197, 113, 0.85);
+}
+:is(.panel, .dialog, #welcome, #photo-panel, #settings-panel, #photo-preview, #album-panel, #album-viewer, #map-panel) select:focus-visible,
+#welcome-language:focus-visible {
+  border-color: #efc571;
+  outline: 2px solid #efc571;
+  outline-offset: 2px;
+}
+:is(.panel, .dialog, #welcome, #photo-panel, #settings-panel, #photo-preview, #album-panel, #album-viewer, #map-panel) select option,
+:is(.panel, .dialog, #welcome, #photo-panel, #settings-panel, #photo-preview, #album-panel, #album-viewer, #map-panel) select optgroup,
+#welcome-language option {
+  background-color: #16242c;
+  color: #f1ecd9;
+}
+#photo-panel .photo-options select {
+  padding: 5px 28px 5px 9px;
+  background-position: right 8px center;
+}
+.postcard-options label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: #d6dfd8;
+  font-size: 13px;
+}
+
+.collection-body {
+  flex: 1;
+  min-height: 0;
+  scroll-padding-top: 16px;
+}
+#passport-itineraries:has(> button) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 2px 4px;
+  overflow: visible;
+}
+#passport-itineraries > button {
+  margin: 0;
+  padding: 9px 14px;
+  min-height: 40px;
+  line-height: 1.4;
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+.passport-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+.passport-actions button {
+  margin: 0;
+  min-height: 40px;
+  padding: 8px 14px;
+  line-height: 1.35;
+}
+#passport-itineraries ol {
+  list-style: none;
+  counter-reset: route-stop;
+  padding: 0;
+  margin: 12px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#passport-itineraries ol li {
+  counter-increment: route-stop;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px 12px;
+  background: rgba(20, 30, 38, 0.55);
+  border: 1px solid rgba(110, 128, 145, 0.32);
+  border-radius: 3px;
+}
+#passport-itineraries ol li::before {
+  content: counter(route-stop) ".";
+  color: #e6cb89;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  min-width: 1.6em;
+  flex: none;
+}
+#passport-itineraries ol li small {
+  color: #b7c5c0;
+  line-height: 1.4;
+}
+#passport-itineraries ol li .chapter-reflection {
+  flex: 1 0 100%;
+  margin: 2px 0 0 calc(1.6em + 8px);
+}
+#passport-itineraries ol li button {
+  margin: 0;
+  min-width: 64px;
+  min-height: 40px;
+  padding: 6px 12px;
+  line-height: 1.2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  white-space: nowrap;
+}
+#passport-itineraries ol li button:first-of-type {
+  margin-left: auto;
+}
+@media (max-width: 700px) {
+  #passport-itineraries ol li {
+    padding: 8px 10px;
+  }
+  #passport-itineraries ol li button {
+    min-width: 56px;
+    min-height: 40px;
+    padding: 6px 10px;
+  }
 }

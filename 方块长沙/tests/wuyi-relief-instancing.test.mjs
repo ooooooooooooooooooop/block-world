@@ -110,6 +110,7 @@ test('Wuyi relief instancing preserves scene queries and survives ten chunk evic
   };
   const legacy=await createWorld({...config,visualDetails:{wuyiReliefInstancing:false}});
   t.after(legacy.dispose);
+  legacy.setTimeMode('day');
   await settle(legacy);
   const before=measure(legacy),beforeBehavior=behavior(legacy,before);
   assert.equal(before.bars.length,474);
@@ -141,6 +142,7 @@ test('Wuyi relief instancing preserves scene queries and survives ten chunk evic
   t.after(()=>{Group.prototype.remove=remove;});
   const world=await createWorld(config);
   t.after(world.dispose);
+  world.setTimeMode('day');
   await settle(world);
   const after=measure(world);
   assert.deepEqual(after.groups.map(mesh=>mesh.count).sort((a,b)=>a-b),[31,84,359]);

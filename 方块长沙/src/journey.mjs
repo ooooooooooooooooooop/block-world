@@ -54,6 +54,9 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
     photos: { ...records(restored.photos) },
     subjects: { ...records(restored.subjects) },
     encounters: { ...records(restored.encounters) },
+    quests: structuredClone(records(restored.quests)),
+    npcMemory: structuredClone(records(restored.npcMemory)),
+    unlocks: structuredClone(records(restored.unlocks)),
     distance: Math.max(finiteDistance(distance), finiteDistance(restored.distance)),
     distanceRidden: Math.max(finiteDistance(distanceRidden), finiteDistance(restored.distanceRidden)),
   };
@@ -75,6 +78,7 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
       const hydration = {};
       if (time && !Object.hasOwn(ALBUM_TIMES,previous.time)) hydration.time=time;
       if (weather && !Object.hasOwn(ALBUM_WEATHERS,previous.weather)) hydration.weather=weather;
+      if (meta.manualTimeOrWeatherSwitch === true && !previous.manualTimeOrWeatherSwitch) hydration.manualTimeOrWeatherSwitch=true;
       if (!Object.keys(hydration).length) return false;
       state.photos[meta.id] = {...previous,...hydration};
       return true;
@@ -82,7 +86,10 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
     // A location caption never unlocks a building. Retain the ray-tested result.
     const capturedAt = meta.createdAt || new Date().toISOString();
     const subjects = Array.isArray(meta.visibleSubjects) ? meta.visibleSubjects.filter((s) => (s.objectId||s.osmId) && s.name && s.visibleSamples > 0) : [];
-    state.photos[meta.id] = { id: meta.id, place: meta.place || '长沙街头', at: capturedAt,placeBinding:structuredClone(meta.placeBinding??null),...(time?{time}:{}),...(weather?{weather}:{}),subjects:structuredClone(subjects),subjectKeys:subjects.map(subjectIdentity), people: (meta.visiblePeople || []).filter(p => p.id && p.visibleSamples >= 2).map(p => ({id:p.id,name:p.name})) };
+    const timeOfDay = Number.isFinite(meta.timeOfDay?.hour) ? {hour:meta.timeOfDay.hour} : null;
+    state.photos[meta.id] = { id: meta.id, place: meta.place || '长沙街头', at: capturedAt,placeBinding:structuredClone(meta.placeBinding??null),...(time?{time}:{}),...(timeOfDay?{timeOfDay}:{}),...(weather?{weather}:{}),
+      ...(meta.manualTimeOrWeatherSwitch === true ? {manualTimeOrWeatherSwitch:true} : {}),
+      subjects:structuredClone(subjects),subjectKeys:subjects.map(subjectIdentity), people: (meta.visiblePeople || []).filter(p => p.id && p.visibleSamples >= 2).map(p => ({id:p.id,name:p.name})) };
     for (const subject of subjects) {
       const key=subjectIdentity(subject);for(const alias of subject.legacySubjectKeys??[]){if(alias!==key&&state.subjects[alias]){state.subjects[key]??={...state.subjects[alias],key,objectId:key};delete state.subjects[alias];}}
       if (!state.subjects[key]) state.subjects[key] = {key,objectId:subject.objectId??null,name:subject.name,poiIds:structuredClone(subject.poiIds??[]),sourceRefs:structuredClone(subject.sourceRefs??[]),firstPhotoId:meta.id,at:capturedAt,method:'visible-ray-samples'};
@@ -142,6 +149,24 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
     ];
   }
   return { discover, savedPhoto, recordPhotoStamps, talk, observeDistance, goals, milestones, exploration,
+    getSavedPhotoIds: () => Object.keys(state.photos),
+    getSavedPhoto: id => Object.hasOwn(state.photos,id) ? structuredClone(state.photos[id]) : null,
+    getQuest: id => structuredClone(Object.hasOwn(state.quests,id)?records(state.quests[id]):{}),
+    getNpcMemory: id => structuredClone(Object.hasOwn(state.npcMemory,id)?records(state.npcMemory[id]):{}),
+    getUnlock: id => Object.hasOwn(state.unlocks,id) ? structuredClone(state.unlocks[id]) : null,
+    mergeQuest(id, patch) {
+      const previous=Object.hasOwn(state.quests,id)?records(state.quests[id]):{};
+      state.quests={...state.quests,[id]:{...previous,...structuredClone(records(patch))}};
+    },
+    mergeNpcMemory(id, patch) {
+      const previous=Object.hasOwn(state.npcMemory,id)?records(state.npcMemory[id]):{};
+      state.npcMemory={...state.npcMemory,[id]:{...previous,...structuredClone(records(patch))}};
+    },
+    grantUnlock(id, value=true) {
+      if(Object.hasOwn(state.unlocks,id))return false;
+      state.unlocks={...state.unlocks,[id]:structuredClone(value)};
+      return true;
+    },
     track(id) {state.trackedTarget = typeof id === 'string' ? id : null;},
     snapshot: () => structuredClone({...state,photoStamps:[...photoStamps],photoCollection,explorationV1:exploration.snapshot()}),
   };

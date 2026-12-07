@@ -72,6 +72,7 @@ test('ten world lifetimes release ambient geometry, material and instance buffer
     const world=await createWorld({...options,manifest,environmentObjects:null,publicAreas:null,
       rendererFactory:()=>({...rendererFactory(),render(value){scene=value;}})});
     try {
+      world.setTimeMode('day');
       world.render();
       const [mesh] = scene.getObjectsByProperty('name','ambient-life-particles');
       assert.ok(mesh.visible && mesh.count > 0);
