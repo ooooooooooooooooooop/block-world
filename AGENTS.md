@@ -25,3 +25,9 @@
 | **自动化回归与守卫隔离测试** | `npm test`（含 `tests/repo-guard.test.mjs`）与 `npm run verify` | 提交前 / 任务验收 | 统一验收入口：`npm test && npm run build && node scripts/guard/repo-guard.mjs --all` |
 | **诚实工程契约（严禁伪造未测绘 GPS）** | 人工核实（对照 `研究资料/docs/development-contract.md`） | 涉及坐标/数据源改动时人工审查 | 机器守卫不替代人工判断，严禁伪造未测绘 GPS 或将估算数据标为实测 |
 | **探图/改进台账同步** | 人工核实（`研究资料/docs/探图与改进台账.md`） | 任务要求更新台账时 | 按既有格式追加真实核验记录 |
+
+## 5. 提交规范
+
+- 一主题一提交。提交正文必须包含本次 `npm test` 的摘要行与 `npm run build` 的构建结果。
+- 原探图与改进台账已冻结。自拆分起，新条目追加到 `研究资料/docs/台账/` 下对应主题文件，并在 `索引.md` 增加一行，链接到新条目。
+- 检索台账时排除 `研究资料/artifacts/**` 下的文档快照。仓库根目录检索示例：`rg -g '*.md' -g '!研究资料/artifacts/**' '关键词' 研究资料`。
