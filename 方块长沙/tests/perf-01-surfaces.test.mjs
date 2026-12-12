@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import * as THREE from 'three';
 import {ownVisibleSurface,resolveVisibleSurfaces} from '../src/surface-ownership.mjs';
 
-const revision='1c79a18d4ec6e3b46236603827f5c0b042061d8a';
-const root=new URL('..',import.meta.url);
-const source=execFileSync('git',['show',`${revision}:方块长沙/src/surface-ownership.mjs`],{cwd:root,encoding:'utf8'})
+const fixtureUrl=new URL('./fixtures/surface.1c79a18d.json',import.meta.url);
+const source=JSON.parse(readFileSync(fixtureUrl)).modules['src/surface-ownership.mjs']
  .replace(/from '([^']+)'/g,(_,id)=>`from '${id==='three'?import.meta.resolve(id):new URL('../src/'+id,import.meta.url).href}'`);
 const {resolveVisibleSurfaces:baseline}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
 

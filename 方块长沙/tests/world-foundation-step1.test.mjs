@@ -190,6 +190,7 @@ test('ten world disposals release voxel cloud and environment batches, surfaces 
       assert.ok([cloud,bark,iron,glass].every(mesh=>mesh?.isInstancedMesh));
       assert.equal(bark.material.map.userData.pixelSurface, 'bark');
       assert.equal(iron.material.map.userData.pixelSurface, 'iron');
+      world.setTime('day');
       const dayGlow = glass.material.emissiveIntensity;
       const pointLights = () => {let count=0;scene.traverse(object=>{count+=Number(Boolean(object.isPointLight));});return count;};
       const dayLights = pointLights();

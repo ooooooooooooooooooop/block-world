@@ -208,6 +208,16 @@ if(chroniclesText!==null){
  await cp(resolve(root,'data/poi-chronicles.json'),chroniclesOut);
 }else await rm(chroniclesOut,{force:true});
 const evidenceData = JSON.parse(await readFile(resolve(out, 'data/building-height-evidence.json'), 'utf8'));
+let sourceSha256=null;
+try {
+  const bytes=await readFile(resolve(root,'data/raw/changsha-world.osm.json'));
+  sourceSha256=createHash('sha256').update(bytes).digest('hex');
+} catch(error) {
+  if(error.code!=='ENOENT')throw error;
+  console.warn('Missing data/raw/changsha-world.osm.json: building with unverified OSM height evidence.');
+  evidenceData.sourceVerified=false;
+}
+if(sourceSha256!==null&&sourceSha256!==evidenceData.sourceSha256)throw new Error('Building height evidence OSM SHA mismatch');
 evidenceData._validated = true;
 await writeFile(resolve(out, 'data/building-height-evidence.json'), JSON.stringify(evidenceData));
 const publicAreas=JSON.parse(await readFile(resolve(root,'data/public-areas.json'),'utf8'));
@@ -243,5 +253,5 @@ for(const path of ['loaders/GLTFLoader.js','utils/BufferGeometryUtils.js','utils
   await mkdir(resolve(out,'vendor/three/addons',path,'..'),{recursive:true});
   await cp(resolve(root,'node_modules/three/examples/jsm',path),resolve(out,'vendor/three/addons',path));
 }
-await writeFile(resolve(out,'build-info.json'),JSON.stringify({builtAt:new Date().toISOString(),schemaVersion:1,chunks:Object.keys(manifest.chunks).length},null,2));
+await writeFile(resolve(out,'build-info.json'),JSON.stringify({builtAt:new Date().toISOString(),schemaVersion:1,rawSourceVerified:sourceSha256!==null,sourceSha256,chunks:Object.keys(manifest.chunks).length},null,2));
 console.log(`Built ${out}; ${Object.keys(manifest.chunks).length} geographical chunks`);

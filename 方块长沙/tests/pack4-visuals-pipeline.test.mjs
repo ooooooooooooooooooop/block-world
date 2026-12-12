@@ -1,3 +1,4 @@
+import { resolvePython } from './helpers/python.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -124,8 +125,10 @@ test('selectedRunItems 在 --kind all 配合 --ids 时同时返回明信片与�
   );
 });
 
-test('Pillow 包 4 后处理 --self-test（含米白底抠图与非白角保护）离线执行成功', () => {
-  const result = spawnSync('C:\\Users\\yexue\\anaconda3\\python.exe', ['scripts/process_poi_visuals.py', '--self-test'], {
+test('Pillow 包 4 后处理 --self-test（含米白底抠图与非白角保护）离线执行成功', (t) => {
+  const python = resolvePython(t);
+  if (!python) return;
+  const result = spawnSync(python, ['scripts/process_poi_visuals.py', '--self-test'], {
     cwd: ROOT,
     encoding: 'utf8',
     timeout: 120_000,
@@ -400,7 +403,9 @@ test('generate-poi-visuals 参考图模式：参数解析、缺图报错、Promp
   }
 });
 
-test('process_poi_visuals.py --ids 局部合并更新指定明信片，同时原样保留其余明信片、朱印与 silhouettes', () => {
+test('process_poi_visuals.py --ids 局部合并更新指定明信片，同时原样保留其余明信片、朱印与 silhouettes', (t) => {
+  const python = resolvePython(t);
+  if (!python) return;
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'pack4-partial-merge-'));
   try {
     const cacheDir = path.join(tmpDir, 'cache');
@@ -430,13 +435,13 @@ test('process_poi_visuals.py --ids 局部合并更新指定明信片，同时原
     writeFileSync(manifestFile, JSON.stringify(seedManifest, null, 2));
 
     // Use python Pillow to create a synthetic 1536x1024 ref candidate PNG inside tmpDir
-    const genPng = spawnSync('python', [
+    const genPng = spawnSync(python, [
       '-c',
       `from PIL import Image, ImageDraw; img = Image.new('RGB', (1536, 1024), '#c8a882'); d = ImageDraw.Draw(img); d.rectangle((200, 180, 1300, 920), fill='#3b6680'); img.save(r'''${path.join(rawPostcardsDir, 'photo-ifs-pair-c1-ref-abcdef123456.png')}''')`,
     ], { cwd: ROOT, encoding: 'utf8', timeout: 30_000 });
     assert.equal(genPng.status, 0, genPng.stderr || genPng.stdout);
 
-    const run = spawnSync('python', [
+    const run = spawnSync(python, [
       'scripts/process_poi_visuals.py',
       '--pack',
       '--ids', 'photo:ifs-pair',
@@ -472,8 +477,10 @@ test('process_poi_visuals.py --ids 局部合并更新指定明信片，同时原
   }
 });
 
-test('generate-pixel-iso.py --dump-ids 对齐 39 全套朱印地标与 6 游线横幅，--silhouettes 隔离写出 128x128 无损 WebP 并保留 manifest 既有字段', () => {
-  const dump = spawnSync('python', ['scripts/generate-pixel-iso.py', '--dump-ids'], {
+test('generate-pixel-iso.py --dump-ids 对齐 39 全套朱印地标与 6 游线横幅，--silhouettes 隔离写出 128x128 无损 WebP 并保留 manifest 既有字段', (t) => {
+  const python = resolvePython(t);
+  if (!python) return;
+  const dump = spawnSync(python, ['scripts/generate-pixel-iso.py', '--dump-ids'], {
     cwd: ROOT,
     encoding: 'utf8',
     timeout: 30_000,
@@ -491,7 +498,7 @@ test('generate-pixel-iso.py --dump-ids 对齐 39 全套朱印地标与 6 游线�
     assert.equal(row.name, match.name);
   }
 
-  const dumpBanners = spawnSync('python', ['scripts/generate-pixel-iso.py', '--dump-banners'], {
+  const dumpBanners = spawnSync(python, ['scripts/generate-pixel-iso.py', '--dump-banners'], {
     cwd: ROOT,
     encoding: 'utf8',
     timeout: 30_000,
@@ -519,7 +526,7 @@ test('generate-pixel-iso.py --dump-ids 对齐 39 全套朱印地标与 6 游线�
     };
     writeFileSync(manifestFile, JSON.stringify(seed, null, 2));
 
-    const run = spawnSync('python', [
+    const run = spawnSync(python, [
       'scripts/generate-pixel-iso.py',
       '--drafts-only',
       '--silhouettes',
@@ -575,7 +582,9 @@ test('buildReferencePrompt 对 4 个精修地标在参考图模式下追加细�
   assert.equal(buildReferencePrompt(basePrompt, refPath, 'cs-prd-4bedd46839'), `${basePrompt}\n${REFERENCE_PROMPT_SUFFIX}`);
 });
 
-test('process_poi_visuals.py 带 --reference-dir 仅筛选匹配本次参考图 SHA 的候选原图，屏蔽高分旧批次图', () => {
+test('process_poi_visuals.py 带 --reference-dir 仅筛选匹配本次参考图 SHA 的候选原图，屏蔽高分旧批次图', (t) => {
+  const python = resolvePython(t);
+  if (!python) return;
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'pack4-ref-sha-filter-'));
   try {
     const cacheDir = path.join(tmpDir, 'cache');
@@ -608,7 +617,7 @@ test('process_poi_visuals.py 带 --reference-dir 仅筛选匹配本次参考图 
     writeFileSync(manifestFile, seedManifestText);
 
     // 放入高分旧批次纯文生图与旧参考图批次候选
-    const makeOldCandidates = spawnSync('python', [
+    const makeOldCandidates = spawnSync(python, [
       '-c',
       `from PIL import Image, ImageDraw
 img = Image.new('RGB', (1536, 1024), '#223344')
@@ -623,7 +632,7 @@ img.save(r'''${path.join(rawPostcardsDir, 'photo-ifs-pair-c1-ref-000000000000.pn
     assert.equal(makeOldCandidates.status, 0, makeOldCandidates.stderr || makeOldCandidates.stdout);
 
     // 1) 当新参考图 SHA 候选缺失时，必须报错退出且旧 WebP 与 manifest 纹丝不动
-    const missingRun = spawnSync('python', [
+    const missingRun = spawnSync(python, [
       'scripts/process_poi_visuals.py',
       '--pack',
       '--ids', 'photo:ifs-pair',
@@ -640,7 +649,7 @@ img.save(r'''${path.join(rawPostcardsDir, 'photo-ifs-pair-c1-ref-000000000000.pn
 
     // 2) 写入低分但匹配当前参考图 SHA 的候选原图，必须只选中该新候选
     const newCandidateName = `photo-ifs-pair-c1-ref-${refSha12}.png`;
-    const makeNewCandidate = spawnSync('python', [
+    const makeNewCandidate = spawnSync(python, [
       '-c',
       `from PIL import Image
 img = Image.new('RGB', (1536, 1024), '#8a9a7b')
@@ -648,7 +657,7 @@ img.save(r'''${path.join(rawPostcardsDir, newCandidateName)}''')`,
     ], { cwd: ROOT, encoding: 'utf8', timeout: 30_000 });
     assert.equal(makeNewCandidate.status, 0, makeNewCandidate.stderr || makeNewCandidate.stdout);
 
-    const okRun = spawnSync('python', [
+    const okRun = spawnSync(python, [
       'scripts/process_poi_visuals.py',
       '--pack',
       '--ids', 'photo:ifs-pair',
@@ -672,7 +681,9 @@ img.save(r'''${path.join(rawPostcardsDir, newCandidateName)}''')`,
   }
 });
 
-test('process_poi_visuals.py 多 ID 局部回写若第 2 张缺图则退出码非 0 且第 1 张原有 WebP 与 manifest 零脏写', () => {
+test('process_poi_visuals.py 多 ID 局部回写若第 2 张缺图则退出码非 0 且第 1 张原有 WebP 与 manifest 零脏写', (t) => {
+  const python = resolvePython(t);
+  if (!python) return;
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'pack4-atomic-rollback-'));
   try {
     const cacheDir = path.join(tmpDir, 'cache');
@@ -702,13 +713,13 @@ test('process_poi_visuals.py 多 ID 局部回写若第 2 张缺图则退出码�
     writeFileSync(manifestFile, seedManifestText);
 
     // 仅提供第 1 张候选，第 2 张 photo:ifs-pair 故意缺图
-    const genFirst = spawnSync('python', [
+    const genFirst = spawnSync(python, [
       '-c',
       `from PIL import Image, ImageDraw; img = Image.new('RGB', (1536, 1024), '#c8a882'); d = ImageDraw.Draw(img); d.rectangle((100, 100, 1400, 900), fill='#3b6680'); img.save(r'''${path.join(rawPostcardsDir, 'cs-prd-4bedd46839-c1.png')}''')`,
     ], { cwd: ROOT, encoding: 'utf8', timeout: 30_000 });
     assert.equal(genFirst.status, 0, genFirst.stderr || genFirst.stdout);
 
-    const run = spawnSync('python', [
+    const run = spawnSync(python, [
       'scripts/process_poi_visuals.py',
       '--pack',
       '--ids', 'cs-prd-4bedd46839,photo:ifs-pair',
@@ -727,7 +738,9 @@ test('process_poi_visuals.py 多 ID 局部回写若第 2 张缺图则退出码�
   }
 });
 
-test('manifest replace failure restores every packed file byte for byte', () => {
+test('manifest replace failure restores every packed file byte for byte', (t) => {
+  const python = resolvePython(t);
+  if (!python) return;
   const dir = mkdtempSync(path.join(os.tmpdir(), 'rollback-'));
   try {
     const original = new Map([
@@ -742,7 +755,7 @@ test('manifest replace failure restores every packed file byte for byte', () => 
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, bytes);
     }
-    const result = spawnSync('python', ['-B', '-c', `
+    const result = spawnSync(python, ['-B', '-c', `
 import json, os, sys
 from pathlib import Path
 from types import SimpleNamespace

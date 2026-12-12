@@ -22,17 +22,26 @@ const registrationSha=sha(readFileSync('data/ifs-source-registration.json')),reg
 for(const registration of [IFS_MASSING.reference.calibration,IFS_CIRCULATION.sourceRegistration,IFS_INDOOR_RETAIL.calibration]){
  if(registration?.sha256!==registrationSha||registration.implementationSha256!==registrationCodeSha)throw new Error('Source registration changed: regenerate massing, circulation and retail together before building');
 }
-const rawBytes=readFileSync('data/raw/changsha-world.osm.json'),raw=JSON.parse(rawBytes),sources=new Map();
+let rawBytes;
+try {
+  rawBytes=readFileSync('data/raw/changsha-world.osm.json');
+} catch(error) {
+  if(error.code!=='ENOENT')throw error;
+  console.warn('Missing data/raw/changsha-world.osm.json: original OSM identity and source tags cannot be verified.');
+}
+const rawSourceVerified=rawBytes!==undefined;
+const sourceSha256=rawSourceVerified?sha(rawBytes):null;
+const raw=rawSourceVerified?JSON.parse(rawBytes):null,sources=new Map();
 const heightEvidence=validateBuildingHeightEvidence(JSON.parse(readFileSync(`${dataDir}/building-height-evidence.json`)));
-if(heightEvidence.sourceSha256!==sha(rawBytes))throw new Error('Building height evidence belongs to a different OSM snapshot; reimport before building');
-for(const [kind,field]of [['way','ways'],['relation','relations']])for(const row of raw[field])if(row.tags?.building||row.tags?.['building:part'])sources.set(`${kind}/${row.id}`,row);
-const report={schemaVersion:1,sourceSha256:sha(rawBytes),instances:0,sourceEntities:0,chunksWithBuildings:0,
+if(rawSourceVerified&&heightEvidence.sourceSha256!==sourceSha256)throw new Error('Building height evidence belongs to a different OSM snapshot; reimport before building');
+if(rawSourceVerified)for(const [kind,field]of [['way','ways'],['relation','relations']])for(const row of raw[field])if(row.tags?.building||row.tags?.['building:part'])sources.set(`${kind}/${row.id}`,row);
+const report={schemaVersion:1,sourceSha256,instances:0,sourceEntities:0,chunksWithBuildings:0,
   families:{},raisedInstances:0,canonicalInstances:0,canonicalFrames:0,cutWallTrianglesRemoved:0,
   checkedCanonicalGeometry:0,volumeInstances:0,volumeSourceKeys:[],rejectedExistingFootprints:[],errors:[],realCases:[],crossChunkSample:null,
   limitation:'Validates the existing building snapshot and shared production contract; not all-city completeness or real-scene fidelity.'};
 const entities=new Set(),frames=new Map(),caseChoices=new Map(),surfaces=createPixelPalette(),kit=createBuildingKit({surfaces});
 const adoptedHeightKeys=new Set(),remainingDefaultKeys=new Set(),heightFrames=new Map();let adoptedHeightInstances=0;
-for(const key of Object.keys(heightEvidence.entries))if(!sources.has(key))throw new Error(`Height estimate has no typed source ${key}`);
+for(const key of Object.keys(heightEvidence.entries))if(rawSourceVerified&&!sources.has(key))throw new Error(`Height estimate has no typed source ${key}`);
 function candidateRoad(chunk,target){
   const choices=[];
   for(const road of chunk.roads??[])for(let i=1;i<road.points.length;i++){
@@ -45,7 +54,7 @@ function candidateRoad(chunk,target){
 const volumeKeys=new Set(),volumeFrames=new Map();
 const activeManifest=JSON.parse(readFileSync(`${dataDir}/world-manifest.json`));
 const terrainGrading=activeManifest.terrain?.grading,gradePadding=activeManifest.chunkSize/((activeManifest.terrain?.sourceResolution??17)-1);
-const exteriorBytes=readFileSync(`${dataDir}/building-exteriors.json`),exteriorCatalog=validateBuildingExteriors(JSON.parse(exteriorBytes),report.sourceSha256),chunkIdentities=[];
+const exteriorBytes=readFileSync(`${dataDir}/building-exteriors.json`),exteriorCatalog=validateBuildingExteriors(JSON.parse(exteriorBytes),heightEvidence.sourceSha256),chunkIdentities=[];
 if(sha(exteriorBytes)!==activeManifest.buildingExteriors?.catalogSha256)throw new Error('Building exterior catalog differs from manifest; regenerate source surface plans');
 for(const key of Object.keys(activeManifest.chunks).sort()){
   if(!/^-?\d+_-?\d+$/.test(key)||activeManifest.chunks[key]!==`data/chunks/${key}.json`)throw new Error('Unsafe active chunk path');
@@ -57,10 +66,10 @@ for(const key of Object.keys(activeManifest.chunks).sort()){
     const d=b.baseDatum;
     if(d&&terrainGrading?.fields.some(f=>d.x>=f.bounds.minX-gradePadding&&d.x<=f.bounds.maxX+gradePadding&&d.z>=f.bounds.minZ-gradePadding&&d.z<=f.bounds.maxZ+gradePadding)&&
        (d.terrainGrading?.datum!==terrainGrading.datum||!Number.isFinite(d.terrainGrading?.correction)))report.errors.push({key,error:'building ground grading missing or mismatched'});
-    if(!row){report.errors.push({chunk:chunk.key,id:b.id,error:'unresolved source asset'});continue;}
+    if(rawSourceVerified&&!row){report.errors.push({chunk:chunk.key,id:b.id,error:'unresolved source asset'});continue;}
     if(b.assetSource.schemaVersion!==1||b.assetSource.independentMeasurement!==false)report.errors.push({key,error:'invalid source status/schema'});
-    for(const [tag,value]of Object.entries(b.assetSource.tags))if(row.tags[tag]!==value)report.errors.push({key,tag,error:'source tag altered'});
-    if(b.assetSource.tags.building!==row.tags.building)report.errors.push({key,error:'source building type missing'});
+    if(row)for(const [tag,value]of Object.entries(b.assetSource.tags))if(row.tags[tag]!==value)report.errors.push({key,tag,error:'source tag altered'});
+    if(row&&b.assetSource.tags.building!==row.tags.building)report.errors.push({key,error:'source building type missing'});
     const asset=resolveBuildingAsset(b),dimensions=resolveWuyiHeight(b,heightEvidence);report.families[asset.family]=(report.families[asset.family]??0)+1;
     if(dimensions.decision==='external-height-estimate'){
       adoptedHeightInstances++;adoptedHeightKeys.add(key);
@@ -104,7 +113,7 @@ for(const key of Object.keys(activeManifest.chunks).sort()){
 if(sha(chunkIdentities.join(''))!==exteriorCatalog.chunksSha256||exteriorCatalog.chunksSha256!==activeManifest.buildingExteriors.chunksSha256)throw new Error('Building exterior plans refer to a different active chunk snapshot');
 report.exteriorPlans={...exteriorCatalog.counts,catalogSha256:sha(exteriorBytes),chunksSha256:exteriorCatalog.chunksSha256};
 report.sourceEntities=entities.size;report.canonicalFrames=frames.size;
-report.heightEvidence={provider:heightEvidence.provider,license:heightEvidence.license,catalogSourceEntities:Object.keys(heightEvidence.entries).length,
+report.heightEvidence={...(rawSourceVerified?{}:{sourceVerified:false}),provider:heightEvidence.provider,license:heightEvidence.license,catalogSourceEntities:Object.keys(heightEvidence.entries).length,
   adoptedSourceEntities:adoptedHeightKeys.size,adoptedInstances:adoptedHeightInstances,remainingDefaultSourceEntities:remainingDefaultKeys.size,
   higherPriorityDecisions:Object.keys(heightEvidence.entries).filter(key=>entities.has(key)&&!adoptedHeightKeys.has(key)),
   outsideActiveScopeSourceEntities:Object.keys(heightEvidence.entries).filter(key=>!entities.has(key)).length};
@@ -112,12 +121,12 @@ for(const [key,frame]of frames)if(frame.some(v=>JSON.stringify(v.datum)!==JSON.s
 for(const [key,frames]of volumeFrames)if(frames.some(v=>JSON.stringify(v)!==JSON.stringify(frames[0])))report.errors.push({key,error:'assembly shared datum mismatch'});
 report.volumeSourceKeys=[...volumeKeys].sort();
 const metadata=JSON.parse(readFileSync(`${dataDir}/building-assets.json`));
-if(metadata.sourceSha256!==report.sourceSha256||metadata.instances!==report.instances)report.errors.push({error:'asset report/source snapshot mismatch'});
+if(metadata.sourceSha256!==heightEvidence.sourceSha256||metadata.instances!==report.instances)report.errors.push({error:'asset report/source snapshot mismatch'});
 if(metadata.buildingVolumeSchemaVersion){
   const catalogue=JSON.parse(readFileSync(`${dataDir}/building-assemblies.json`));
-  if(catalogue.sourceSha256!==report.sourceSha256||catalogue.parts.length!==metadata.sourceParts)report.errors.push({error:'volume catalogue/source mismatch'});
+  if(catalogue.sourceSha256!==heightEvidence.sourceSha256||catalogue.parts.length!==metadata.sourceParts)report.errors.push({error:'volume catalogue/source mismatch'});
   for(const part of catalogue.parts)if(part.hasUsableDimensions&&!entities.has(part.key)&&!part.conflicts?.length)report.errors.push({key:part.key,error:'resolved source part missing from produced solids'});
-  if(catalogue.parts.some(p=>!sources.has(p.key)))report.errors.push({error:'catalogue part missing from original intermediate source'});
+  if(rawSourceVerified&&catalogue.parts.some(p=>!sources.has(p.key)))report.errors.push({error:'catalogue part missing from original intermediate source'});
 }
 report.realCases=[...caseChoices.values()];report.passed=report.errors.length===0;kit.dispose();surfaces.dispose();
 if(process.argv.includes('--output')){

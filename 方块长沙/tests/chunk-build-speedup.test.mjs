@@ -144,18 +144,13 @@ function renderDigest(group,staticMeshes){
   return hash.digest('hex');
 }
 
-const cpuBaseline='98c42a8f534c73bdf5890aa534454abedc048c00';
-const cpuChangedModules=['building-facade','building-volumes','city-surfaces','heritage-roofs','render-batches','site-grading','space-boundaries','surface-ownership','walk-spaces','world'];
 const batchCompare=process.env.BLOCK_WORLD_BATCH_COMPARE==='1';
-const batchCpuBaseline='ebbd17066f0d9263f89ae49669c61ce83bdea442';
 
 function instrumentWorld(t,profile=false,captureStatic=profile){
   const world=file('src/world.mjs').href,surfaces=file('src/city-surfaces.mjs').href;
   const baseline=process.env.BLOCK_WORLD_CPU_BASELINE==='1'
-    ?new Map((batchCompare?['render-batches','world']:cpuChangedModules).map(name=>{
-      const path='src/'+name+'.mjs';
-      return [file(path).href,execFileSync('git',['show',(batchCompare?batchCpuBaseline:cpuBaseline)+':./'+path],{encoding:'utf8',maxBuffer:4*1024*1024})];
-    })):null;
+    ?new Map(Object.entries(read(batchCompare?'tests/fixtures/chunk.ebbd1706.json':'tests/fixtures/chunk.98c42a8f.json').modules)
+      .map(([path,source])=>[file(path).href,source])):null;
   const replace=(source,needle,replacement)=>{
     assert.ok(source.includes(needle),needle);
     return source.replace(needle,replacement);

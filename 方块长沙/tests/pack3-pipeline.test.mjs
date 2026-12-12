@@ -1,3 +1,4 @@
+import { resolvePython } from './helpers/python.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -71,8 +72,10 @@ test('generate-textures --estimate --tier recommended 纯离线执行成功', ()
   assert.match(result.stdout, /recommended\s+48\s+16\s+64/);
 });
 
-test('Pillow 像素化流水线 --self-test 离线执行成功', () => {
-  const result = spawnSync('C:\\Users\\yexue\\anaconda3\\python.exe', ['scripts/pixelize_textures.py', '--self-test'], {
+test('Pillow 像素化流水线 --self-test 离线执行成功', (t) => {
+  const python = resolvePython(t);
+  if (!python) return;
+  const result = spawnSync(python, ['scripts/pixelize_textures.py', '--self-test'], {
     cwd: ROOT, encoding: 'utf8', timeout: 120_000,
     env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
   });

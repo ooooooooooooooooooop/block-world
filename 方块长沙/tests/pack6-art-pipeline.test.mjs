@@ -1,3 +1,4 @@
+import { resolvePython } from './helpers/python.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -240,8 +241,10 @@ test('parseMagpieImageResponse 与 generateViaMagpie 离线 mock 覆盖轮询、
   assert.equal(calls2.length, 2);
 });
 
-test('Pillow 包 6 后处理 process_pack6_art.py --self-test 纯离线全绿且不污染工作区', () => {
-  const result = spawnSync('C:\\Users\\yexue\\anaconda3\\python.exe', ['scripts/process_pack6_art.py', '--self-test'], {
+test('Pillow 包 6 后处理 process_pack6_art.py --self-test 纯离线全绿且不污染工作区', (t) => {
+  const python = resolvePython(t);
+  if (!python) return;
+  const result = spawnSync(python, ['scripts/process_pack6_art.py', '--self-test'], {
     cwd: ROOT,
     encoding: 'utf8',
     timeout: 120_000,
@@ -327,7 +330,9 @@ test('generate-pack6-art --only welcome-cover 与 --reference-image 校验、SHA
   }
 });
 
-test('process_pack6_art.py --only welcome-cover 单项更新主封面并完整保留 banners 与 portraitsByRole', () => {
+test('process_pack6_art.py --only welcome-cover 单项更新主封面并完整保留 banners 与 portraitsByRole', (t) => {
+  const python = resolvePython(t);
+  if (!python) return;
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'pack6-only-cover-'));
   try {
     const rawDir = path.join(tmpDir, 'raw');
@@ -361,13 +366,13 @@ test('process_pack6_art.py --only welcome-cover 单项更新主封面并完整�
     };
     writeFileSync(manifestFile, JSON.stringify(seedManifest, null, 2));
 
-    const genPng = spawnSync('python', [
+    const genPng = spawnSync(python, [
       '-c',
       `from PIL import Image, ImageDraw; img = Image.new('RGB', (1536, 1024), '#80a8c8'); d = ImageDraw.Draw(img); d.rectangle((120, 220, 1416, 900), fill='#4e94b5'); img.save(r'''${path.join(rawDir, 'banners', 'welcome-cover-c1-ref-123456abcdef.png')}''')`,
     ], { cwd: ROOT, encoding: 'utf8', timeout: 30_000 });
     assert.equal(genPng.status, 0, genPng.stderr || genPng.stdout);
 
-    const run = spawnSync('python', [
+    const run = spawnSync(python, [
       'scripts/process_pack6_art.py',
       '--pack',
       '--only', 'welcome-cover',
@@ -398,7 +403,9 @@ test('process_pack6_art.py --only welcome-cover 单项更新主封面并完整�
   }
 });
 
-test('process_pack6_art.py 带 --reference-image 仅选匹配本次参考图 SHA 的封面候选，屏蔽高分旧批次原图', () => {
+test('process_pack6_art.py 带 --reference-image 仅选匹配本次参考图 SHA 的封面候选，屏蔽高分旧批次原图', (t) => {
+  const python = resolvePython(t);
+  if (!python) return;
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'pack6-ref-sha-filter-'));
   try {
     const rawDir = path.join(tmpDir, 'raw');
@@ -443,7 +450,7 @@ test('process_pack6_art.py 带 --reference-image 仅选匹配本次参考图 SHA
     writeFileSync(manifestFile, seedManifestText);
 
     // 放入高分旧批次纯文生图与旧参考图候选
-    const makeOld = spawnSync('python', [
+    const makeOld = spawnSync(python, [
       '-c',
       `from PIL import Image, ImageDraw
 img = Image.new('RGB', (1536, 1024), '#1e2c3a')
@@ -458,7 +465,7 @@ img.save(r'''${path.join(rawDir, 'banners', 'welcome-cover-c1-ref-000000000000.p
     assert.equal(makeOld.status, 0, makeOld.stderr || makeOld.stdout);
 
     // 1) 无匹配新参考图 SHA 候选时必须报错退出，且原封面与 manifest 零改动
-    const missingRun = spawnSync('python', [
+    const missingRun = spawnSync(python, [
       'scripts/process_pack6_art.py',
       '--pack',
       '--only', 'welcome-cover',
@@ -474,7 +481,7 @@ img.save(r'''${path.join(rawDir, 'banners', 'welcome-cover-c1-ref-000000000000.p
 
     // 2) 加入低分但匹配本次参考图 SHA 的新候选，必须只选中该新候选
     const newCandidateName = `welcome-cover-c1-ref-${refSha12}.png`;
-    const makeNew = spawnSync('python', [
+    const makeNew = spawnSync(python, [
       '-c',
       `from PIL import Image
 img = Image.new('RGB', (1536, 1024), '#6b8e78')
@@ -482,7 +489,7 @@ img.save(r'''${path.join(rawDir, 'banners', newCandidateName)}''')`,
     ], { cwd: ROOT, encoding: 'utf8', timeout: 30_000 });
     assert.equal(makeNew.status, 0, makeNew.stderr || makeNew.stdout);
 
-    const okRun = spawnSync('python', [
+    const okRun = spawnSync(python, [
       'scripts/process_pack6_art.py',
       '--pack',
       '--only', 'welcome-cover',
@@ -509,7 +516,9 @@ img.save(r'''${path.join(rawDir, 'banners', newCandidateName)}''')`,
   }
 });
 
-test('manifest replace failure restores every packed file byte for byte', () => {
+test('manifest replace failure restores every packed file byte for byte', (t) => {
+  const python = resolvePython(t);
+  if (!python) return;
   const dir = mkdtempSync(path.join(os.tmpdir(), 'rollback-'));
   try {
     const original = new Map([
@@ -524,7 +533,7 @@ test('manifest replace failure restores every packed file byte for byte', () => 
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, bytes);
     }
-    const result = spawnSync('python', ['-B', '-c', `
+    const result = spawnSync(python, ['-B', '-c', `
 import json, os, sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -619,7 +628,9 @@ test('generate-pack6-art --kind banners / --only banners 与 --reference-dir 缺
   }
 });
 
-test('process_pack6_art.py --only banners --reference-dir 按 SHA 筛选、保留 welcomeCover/portraitsByRole 且故障回滚', () => {
+test('process_pack6_art.py --only banners --reference-dir 按 SHA 筛选、保留 welcomeCover/portraitsByRole 且故障回滚', (t) => {
+  const python = resolvePython(t);
+  if (!python) return;
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'pack6-only-banners-'));
   try {
     const rawDir = path.join(tmpDir, 'raw');
@@ -677,7 +688,7 @@ test('process_pack6_art.py --only banners --reference-dir 按 SHA 筛选、保�
     writeFileSync(manifestFile, seedManifestText);
 
     // 1) 放入高分旧批次原图（无新 SHA 候选）：必须报错退出且原有横幅与 manifest 零改动
-    const makeOld = spawnSync('python', [
+    const makeOld = spawnSync(python, [
       '-c',
       `from pathlib import Path
 from PIL import Image, ImageDraw
@@ -692,7 +703,7 @@ for sid in ${JSON.stringify(routeBanners.map((i) => i.safeId))}:
     ], { cwd: ROOT, encoding: 'utf8', timeout: 30_000 });
     assert.equal(makeOld.status, 0, makeOld.stderr || makeOld.stdout);
 
-    const missingRun = spawnSync('python', [
+    const missingRun = spawnSync(python, [
       'scripts/process_pack6_art.py',
       '--pack',
       '--only', 'banners',
@@ -710,7 +721,7 @@ for sid in ${JSON.stringify(routeBanners.map((i) => i.safeId))}:
 
     // 2) 放入匹配当前参考图 SHA 的 6 张新候选：精确选中新候选并完整保留 welcomeCover 与 portraitsByRole
     const expectedCandidates = routeBanners.map((item) => `${item.safeId}-c1-ref-${refSha12ById.get(item.id)}.png`);
-    const makeNew = spawnSync('python', [
+    const makeNew = spawnSync(python, [
       '-c',
       `from pathlib import Path
 from PIL import Image
@@ -720,7 +731,7 @@ for name in ${JSON.stringify(expectedCandidates)}:
     ], { cwd: ROOT, encoding: 'utf8', timeout: 30_000 });
     assert.equal(makeNew.status, 0, makeNew.stderr || makeNew.stdout);
 
-    const okRun = spawnSync('python', [
+    const okRun = spawnSync(python, [
       'scripts/process_pack6_art.py',
       '--pack',
       '--only', 'banners',
@@ -757,7 +768,7 @@ for name in ${JSON.stringify(expectedCandidates)}:
     const beforeBanners = new Map(
       routeBanners.map((item) => [item.safeId, readFileSync(path.join(assetsDir, 'banners', `${item.safeId}.webp`))]),
     );
-    const rollbackRun = spawnSync('python', ['-B', '-c', `
+    const rollbackRun = spawnSync(python, ['-B', '-c', `
 import json, os, sys
 from pathlib import Path
 from PIL import Image
@@ -839,10 +850,12 @@ test('generate-pack6-art --kind banners --reference-dir 仅含 6 张横幅 PNG �
   }
 });
 
-test('process_pack6_art.py 事务回滚使用临时文件+os.replace，禁止原地截断且异常时不残留临时文件', () => {
+test('process_pack6_art.py 事务回滚使用临时文件+os.replace，禁止原地截断且异常时不残留临时文件', (t) => {
+  const python = resolvePython(t);
+  if (!python) return;
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'pack6-atomic-rollback-'));
   try {
-    const result = spawnSync('python', ['-B', '-c', `
+    const result = spawnSync(python, ['-B', '-c', `
 import os, sys
 from pathlib import Path
 from scripts import process_pack6_art as p

@@ -9,3 +9,8 @@
 # 其他文本文件默认自动检测
 * text=auto
 data/road-profiles.json text eol=lf
+
+# Preserve the byte sequences signed by the data catalogs.
+scripts/source_registration.py text eol=lf
+scripts/compile_scenic_architecture.py text eol=crlf
+data/ifs-source-registration.json text eol=crlf

@@ -1,3 +1,4 @@
+import { resolvePython } from './helpers/python.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -65,7 +66,9 @@ test('generate-textures 离线估算支持 Magpie、only-missing、kind 与 slot
   assert.match(result.stdout, /top\s+96\s+20\s+116/);
 });
 
-test('Pillow 96 槽与夜景图集自检通过且不污染生产资产', () => {
+test('Pillow 96 槽与夜景图集自检通过且不污染生产资产', (t) => {
+  const python = resolvePython(t);
+  if (!python) return;
   const manifest = path.join(ROOT, 'data', 'texture-manifest.json');
   const packed = path.join(ROOT, 'assets', 'textures', 'packed');
   const digest = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
@@ -73,7 +76,7 @@ test('Pillow 96 槽与夜景图集自检通过且不污染生产资产', () => {
     manifest: digest(manifest),
     packed: Object.fromEntries(readdirSync(packed).map((name) => [name, digest(path.join(packed, name))])),
   };
-  const result = spawnSync('C:\\Users\\yexue\\anaconda3\\python.exe', ['scripts/pixelize_textures.py', '--self-test'], {
+  const result = spawnSync(python, ['scripts/pixelize_textures.py', '--self-test'], {
     cwd: ROOT, encoding: 'utf8', timeout: 120_000,
     env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
   });
