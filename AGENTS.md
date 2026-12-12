@@ -6,7 +6,7 @@
 
 ## 2. 必跑验证命令（在 `方块长沙/` 下执行）
 - 统一验收：`cd 方块长沙 && npm run verify`（依次执行 `npm test`、`npm run build` 与 `repo-guard.mjs --all`）
-- 单元测试：`cd 方块长沙 && npm test`（执行 `node --test tests/*.test.mjs`）
+- 单元测试：`cd 方块长沙 && npm test`（执行 `node --test --test-concurrency=3 tests/*.test.mjs`）。用例数以 `npm test` 实时输出为准。
 - 构建与资产校验：`cd 方块长沙 && npm run build`（含 `check-building-assets.mjs` 与 `build.mjs`）
 - 本地开发服务：`cd 方块长沙 && npm run dev`（默认监听 `http://127.0.0.1:4173`）
 

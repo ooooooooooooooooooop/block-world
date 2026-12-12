@@ -53,6 +53,8 @@ npm run dev
 
 ## 验证与构建
 
+在本目录运行以下命令。统一验收中的单元测试用例数以 `npm test` 实时输出为准。
+
 ```powershell
 npm run verify
 node tests/build.mjs

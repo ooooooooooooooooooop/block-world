@@ -162,7 +162,7 @@ export const EN = Object.freeze({
   "从广场出发，自己决定下一站。": "Start at the square and pick your next stop.",
   "沿街看城，和路人聊聊，把喜欢的画面带走。": "See the sights, meet locals and take photos along the way.",
   "自由行走": "Free roaming",
-  "全域地理": "Real geography",
+  "真实城区地理": "Real urban geography",
   "城市摄影": "City photos",
   "开始探索": "Start exploring",
   "继续上次的旅程 →": "Continue journey →",
