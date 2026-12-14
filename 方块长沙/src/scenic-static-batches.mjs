@@ -127,8 +127,10 @@ export function batchScenicStaticMeshes(root,{includeRetailDetails=false}={}) {
     if (skip) continue;
     const buckets = new Map(), sources = new Set();
     let drawCount = 0;
-    const children=includeRetailDetails?group.children.flatMap(child=>group.userData.retailFrontage&&child.isGroup&&
-      child.userData.floorAnchor&&child.visible&&!child.animations.length ? child.children : [child]):group.children;
+    const children=includeRetailDetails?group.children.flatMap(child=>{
+      const staticDetail=child.userData.plantingBed||(group.userData.retailFrontage&&child.userData.floorAnchor);
+      return staticDetail&&child.isGroup&&child.visible&&!child.animations.length ? child.children : [child];
+    }):group.children;
     for (const mesh of children) {
       const ranges = rangesFor(mesh,includeRetailDetails);
       if (!ranges) continue;

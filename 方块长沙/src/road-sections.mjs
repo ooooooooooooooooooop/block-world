@@ -10,7 +10,7 @@ import roadDimensions from '../data/road-dimensions.json' with {type:'json'};
 // Width is carriageway width, excluding attached sidewalks (OSM Key:width).
 export const ROAD_SECTION_DEFAULTS=Object.freeze(roadProfiles.section);
 const walking=/^(footway|path|pedestrian|steps|bridleway|cycleway)$/;
-const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+import {clamp} from './util/geom.mjs';
 
 export function allowsMotorMarkings(road) {
   const tags = road.sourceTags ?? {};

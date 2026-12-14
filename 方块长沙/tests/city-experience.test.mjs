@@ -21,15 +21,22 @@ test('photo goals require real visible subjects in one successfully saved photog
  journey.savedPhoto({id:'d',visibleSubjects:[{osmId:'527545453',name:'T1',visibleSamples:2},{osmId:'527545451',name:'T2',visibleSamples:0}]});assert.equal(completedLookout(goal,journey.snapshot()),false);
  journey.savedPhoto({id:'e',visibleSubjects:[{osmId:'527545453',name:'T1',visibleSamples:2},{osmId:'527545451',name:'T2',visibleSamples:2}]});assert.equal(completedLookout(goal,journey.snapshot()),true);
 });
-test('tracking does not complete anything and survives a save without discarding legacy records',()=>{
+test('legacy photo tracking round-trips without restoring a foreground marker',()=>{
  const journey=createJourney({saved:{schemaVersion:1,photos:{old:{id:'old',subjectKeys:[]}},discoveries:{old:{name:'旧足迹'}}}});
  journey.track('photo:heiwado');const saved=journey.snapshot();assert.equal(completedLookout(PHOTO_LOOKOUTS[0],saved),false);
- const copy=createJourney({saved});assert.equal(copy.snapshot().trackedTarget,'photo:heiwado');assert.ok(copy.snapshot().photos.old);assert.ok(copy.snapshot().discoveries.old);
+ const copy=createJourney({saved}),experience=createCityExperience(),state=PHOTO_LOOKOUTS[0].observationWorld??PHOTO_LOOKOUTS[0].world;
+ assert.equal(copy.snapshot().trackedTarget,'photo:heiwado');assert.ok(copy.snapshot().photos.old);assert.ok(copy.snapshot().discoveries.old);
+ assert.equal(experience.get('photo:heiwado').type,'photo');
+ assert.equal(experience.tracked(copy.snapshot(),state),null);
+ assert.deepEqual(experience.nearby(state,copy.snapshot()),[]);
 });
 test('visit opportunities use public destinations; representative coordinates and distance counters cannot substitute arrival',()=>{
  const experience=createCityExperience([{id:'real',name:'地点',world:{x:100,z:0}},{id:'unknown',name:'未知'}]);
- const saved=createJourney({distance:100000}).snapshot(),state={x:0,z:0,visitTargets:{real:{world:{x:80,z:0},pointRole:'observation'}}};const nearby=experience.nearby(state,saved);
+ const journey=createJourney({distance:100000});journey.track('visit:real');
+ const saved=journey.snapshot(),state={x:0,z:0,visitTargets:{real:{world:{x:80,z:0},pointRole:'observation'}}};const nearby=experience.nearby(state,saved);
  assert.equal(experience.get('visit:unknown'),null);assert.equal(nearby.find(g=>g.id==='visit:real').done,false);
+ assert.deepEqual(nearby.map(goal=>goal.id),['visit:real']);
+ assert.deepEqual(experience.tracked(saved,state).world,{x:80,z:0});
  assert.equal(nearby.find(g=>g.id==='visit:real').distance,80);assert.equal(experience.nearby({x:0,z:0},saved).some(g=>g.id==='visit:real'),false);
  saved.discoveries.real={id:'real'};assert.equal(experience.nearby(state,saved).find(g=>g.id==='visit:real').done,true);
 });

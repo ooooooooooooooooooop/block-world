@@ -15,7 +15,9 @@ export {FURNITURE_VARIANTS,furnitureEmitters} from './street-furniture.mjs';
 export const ENVIRONMENT_VERSION=3;
 // Presentation estimates, feet at (0,0,0), +Y up, front towards local -Z.
 export const ENVIRONMENT_PROFILES=Object.freeze({
- 'canopy-proxy':Object.freeze({height:5.7,crownDiameter:3.7,trunkDiameter:.65}),
+ // WorldCover class representative. Estimated mid-sized subtropical broadleaf
+ // dimensions, informed by the camphor habit in Flora of China (iPlant).
+ 'canopy-proxy':Object.freeze({height:10.5,crownDiameter:7.8,trunkDiameter:.32}),
  tree:Object.freeze({height:7.5,crownDiameter:5,trunkDiameter:.35}),
  'woodland-tree':Object.freeze({height:16,crownDiameter:12,trunkDiameter:.55}),
  understorey:Object.freeze({height:1.3,width:2.5,depth:2.2}),
@@ -63,7 +65,7 @@ export function resolveEnvironmentObject(record,{profiles=ENVIRONMENT_PROFILES,v
  if(record.scale!=null&&!(Number.isFinite(record.scale)&&record.scale>0))throw new RangeError('Invalid environment scale');
  const bearing=sourceBearing(tags.direction),yaw=record.yaw??(bearing==null?0:-bearing*Math.PI/180);
  if(!Number.isFinite(yaw))throw new RangeError('Invalid environment yaw');
- return {...record,profile,version:ENVIRONMENT_VERSION,form,stabilisation,dimensions,dimensionClaims:claims,dimensionsEstimated:Object.keys(dimensions).filter(k=>!claims[k]),yaw,
+ return {...record,...(profile==='canopy-proxy'?{estimated:true}:{}),profile,version:ENVIRONMENT_VERSION,form,stabilisation,dimensions,dimensionClaims:claims,dimensionsEstimated:Object.keys(dimensions).filter(k=>!claims[k]),yaw,
   orientationBasis:record.orientationBasis??(bearing==null?'authored default orientation; estimate':'OSM direction clockwise from north; rotationY=-bearing'),
   warnings,source:record.source??{state:'authored-estimate',observedAt:null,basis:'existing authored/procedural placement'}};
 }
@@ -72,7 +74,7 @@ export function environmentParts(object){
  const variant=treeVariantParts(object);if(variant)return variant;
  const d=object.dimensions,s=object.scale??d.scale??1,parts=[];
  const box=(role,x,y,z,w,h,depth,solid=false)=>parts.push({role,position:[x*s,(y+h/2)*s,z*s],size:[w*s,h*s,depth*s],solid});
- if(object.profile==='canopy-proxy'){box('bark',0,0,0,d.trunkDiameter,d.height*3/5.7,d.trunkDiameter,true);box('leaf',0,d.height*2.3/5.7,0,d.crownDiameter,d.height*3.4/5.7,d.crownDiameter);}
+ if(object.profile==='canopy-proxy'){box('bark',0,0,0,d.trunkDiameter,d.height*.53,d.trunkDiameter,true);box('leaf',0,d.height*.40,0,d.crownDiameter,d.height*.60,d.crownDiameter);}
  else if(object.profile==='tree'){
   const h=d.height,w=d.crownDiameter;box('bark',0,0,0,d.trunkDiameter,h*.64,d.trunkDiameter,true);box('leaf',0,h*.4,0,w*.72,h*.6,w*.8);
   for(const sign of [-1,1])box('leaf',sign*w*.22,h*.43,0,w*.56,h*.42,w*.7);
@@ -87,14 +89,17 @@ export function environmentParts(object){
 
 function treePresentation(object,parts){
  if(object.form||!['tree','canopy-proxy'].includes(object.kind))return null;
+ const proxy=object.profile==='canopy-proxy';
  const look=voxelTreeLook(object.x,object.z,object.treeHabitat);
  const stem=parts.find(p=>p.role==='bark'), hosts=parts.filter(p=>p.role==='leaf');
  const scale=object.scale??object.dimensions.scale??1;
  const stemTop=stem.size[1], height=object.dimensions.height*scale;
- const width=object.dimensions.crownDiameter*scale, base=stemTop*.75;
- const leaves=voxelTreeCrown(look,width,base,height-base);
+ const width=object.dimensions.crownDiameter*scale, base=proxy?height*.40:stemTop*.75;
+ // Proxy size already varies through WorldCover scale. Keep rendered crown
+ // corners and tops in the envelope consumed by the aerial clearance check.
+ const leaves=voxelTreeCrown(proxy?{...look,height:1}:look,width,base,height-base,{fitRadius:proxy});
  const forkTop=stemTop+Math.min(height-stemTop,.3)*.4;
- const branches=[-1,1].map(side=>({role:'bark',lodDetail:true,from:[0,stemTop*.62,0],
+ const branches=[-1,1].map(side=>({role:'bark',lodDetail:true,from:[0,proxy?base+stem.size[0]/2:stemTop*.62,0],
   to:[side*width*.125,forkTop,side*width*.046],width:stem.size[0]*.55}));
  const lower={...stem,position:[0,stemTop*.31,0],size:[stem.size[0],stemTop*.62,stem.size[2]]};
  const upper={...stem,position:[0,stemTop*.81,0],size:[stem.size[0]*.72,stemTop*.38,stem.size[2]*.72]};
@@ -170,7 +175,7 @@ function createWoodPass(unit, sources, shadowFrustum, shadow) {
  const box=new THREE.Box3(),worldMatrix=new THREE.Matrix4(),inverse=new THREE.Matrix4();
  const previous=new THREE.Frustum(),local=new THREE.Frustum();
  const instance=new THREE.Matrix4(),instanceCenter=new THREE.Vector3();
- const detailDistance=90;
+ const detailDistance=35;
  let initialized=false, selected=[];
  mesh.boundingSphere=new THREE.Sphere();
  mesh.boundingBox=new THREE.Box3();
@@ -196,8 +201,7 @@ function createWoodPass(unit, sources, shadowFrustum, shadow) {
    const cell=source.boundingBox;
    const singleSource=sources.length===1;
    if(singleSource?!local.intersectsSphere(source.boundingSphere):!local.intersectsBox(box.copy(cell).expandByScalar(.002)))continue;
-   // A single pre-existing batch keeps its original sphere culling.
-   const contained=singleSource||local.planes.every(({normal,constant})=>constant+
+   const contained=local.planes.every(({normal,constant})=>constant+
     normal.x*(normal.x<0?cell.max.x:cell.min.x)+
     normal.y*(normal.y<0?cell.max.y:cell.min.y)+
     normal.z*(normal.z<0?cell.max.z:cell.min.z)>.002);

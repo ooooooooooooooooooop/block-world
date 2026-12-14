@@ -5,13 +5,13 @@ import * as THREE from 'three';
 import {CITY_LIGHTING,applyCityShadowPolicy,createCityLighting,resolveCityLighting} from '../src/city-lighting.mjs';
 import {createCityClouds} from '../src/city-clouds.mjs';
 import {createCityWater} from '../src/city-water.mjs';
-import {makeBlockPerson} from '../src/character.mjs';
+import {CHARACTER_BODY,makeBlockPerson} from '../src/character.mjs';
 import {createPeopleBatch} from '../src/people-batch.mjs';
 import {createPixelPalette} from '../src/pixel-surfaces.mjs';
 import {createCitizenState,citizenActivity,citizenBehavior,holdCitizenActivity,releaseCitizenActivity} from '../src/citizen-state.mjs';
 import {presetClock,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour} from '../src/time-of-day.mjs';
 import {rainShelter} from '../src/city-weather.mjs';
-import {clampCameraPitch,createThirdPersonRig,createWalkingStride} from '../src/camera-rig.mjs';
+import {clampCameraPitch,createThirdPersonRig,createWalkingStride,STREET_ORBIT_METRES,PHOTO_ORBIT_METRES} from '../src/camera-rig.mjs';
 import {wuyiStart} from '../src/wuyi.mjs';
 import {WUYI} from '../src/wuyi-data.mjs';
 import {isHistoricAlley} from '../src/eye-level-streetscape.mjs';
@@ -70,16 +70,18 @@ test('desktop and portrait orbits clear the ground at Wuyi and the welcome API c
  const source=readFileSync(new URL('../src/world.mjs',import.meta.url),'utf8');
  const cameraSource=source.slice(source.indexOf('  function updateCamera('),source.indexOf('  function nearestPoi('));
  const factory=new Function('st',`
-  const {THREE,createThirdPersonRig,clampCameraPitch,wuyiStart,floor}=st;
+  const {THREE,CHARACTER_BODY,createThirdPersonRig,clampCameraPitch,wuyiStart,floor,STREET_ORBIT_METRES,PHOTO_ORBIT_METRES}=st;
   const camera=new THREE.PerspectiveCamera(65,1.6),cameraRig=createThirdPersonRig(camera);
   const player={x:0,y:0,z:0,groundY:0,yaw:wuyiStart.yaw,pitch:wuyiStart.pitch};
+  const streetSpot=null,streetSeat=null,streetKind=spot=>spot?.interactionKind,syncStreetEffects=()=>{};
+  let benchBlend=0,benchCamera=null;
   const playerMade={root:new THREE.Group()};
   const bike={root:new THREE.Group()},handlebars=new THREE.Group(),mobility={speed:0};
   const riding=()=>false,inWuyi=()=>true,cameraOccludersAt=()=>[floor],passageCamera={setNear(){}};
   const syncWeatherShelter=()=>{},syncChunkVisibility=()=>{},renderOriginX=0,renderOriginZ=0;
-  const baseFov=65,BIKE_SPEED={sprint:1},orbitTarget=7,cameraMode='third',WALKING_EYE_HEIGHT=1.72;
+  const baseFov=65,BIKE_SPEED={sprint:1},orbitTarget=STREET_ORBIT_METRES,cameraMode='third',WALKING_EYE_HEIGHT=CHARACTER_BODY.eyeY;
   const sampleAt=()=>floor.position.y,authoredSurface=()=>null;
-  let cameraFeetY,orbitDistance=7,portraitOrbitOffset=0,bikeView=0,bikeFov=0,shadowDirty=false;
+  let cameraFeetY,orbitDistance=STREET_ORBIT_METRES,bikeView=0,bikeFov=0,shadowDirty=false;
   let photoMode=false,photoOptions={},photoAim=null,welcomePreview=false;
   ${cameraSource}
   return {camera,player,avatar:playerMade.root,setWelcomePreview,updateCamera,rig:cameraRig,
@@ -90,7 +92,7 @@ test('desktop and portrait orbits clear the ground at Wuyi and the welcome API c
  floor.updateMatrixWorld();
  assert.match(source,/return \{ update, render, resize,[^\n]*\bsetWelcomePreview\b/);
  const {camera,player,avatar,setWelcomePreview,updateCamera,rig,photo}=factory({
-  THREE,createThirdPersonRig,clampCameraPitch,wuyiStart,floor,
+  THREE,CHARACTER_BODY,createThirdPersonRig,clampCameraPitch,wuyiStart,floor,STREET_ORBIT_METRES,PHOTO_ORBIT_METRES,
  });
  const checkTowerFraming=()=>{
   camera.updateProjectionMatrix();
@@ -105,9 +107,9 @@ test('desktop and portrait orbits clear the ground at Wuyi and the welcome API c
  };
  updateCamera();
  checkTowerFraming();
- assert.equal(rig.getEvidence().orbitMeters,7);
+ assert.equal(rig.getEvidence().orbitMeters,STREET_ORBIT_METRES);
  assert.equal(rig.getEvidence().blocked,false);
- assert.ok(camera.position.length()>5.6);
+ assert.ok(camera.position.length()>STREET_ORBIT_METRES*.8);
  assert.equal(avatar.visible,true);
  setWelcomePreview(true);
  assert.equal(avatar.visible,false);
@@ -117,10 +119,10 @@ test('desktop and portrait orbits clear the ground at Wuyi and the welcome API c
  assert.equal(avatar.visible,true);
  camera.aspect=390/844;
  updateCamera(1/60);
- assert.ok(rig.getEvidence().orbitMeters>7 && rig.getEvidence().orbitMeters<8);
+ assert.equal(rig.getEvidence().orbitMeters,STREET_ORBIT_METRES);
  for(let i=0;i<90;i++)updateCamera(1/60);
  checkTowerFraming();
- assert.ok(rig.getEvidence().orbitMeters>10);
+ assert.equal(rig.getEvidence().orbitMeters,STREET_ORBIT_METRES);
  assert.equal(rig.getEvidence().blocked,false);
  assert.equal(avatar.visible,true);
  player.pitch=1.35;
@@ -135,7 +137,9 @@ test('desktop and portrait orbits clear the ground at Wuyi and the welcome API c
 
 test('actual capture routine freezes weather and restores the live canvas before encoding',async()=>{
  const source=readFileSync(new URL('../src/world.mjs',import.meta.url),'utf8');
- const captureSource=source.slice(source.indexOf('  function getLastCapture('),source.indexOf('  async function restore('));
+ const photo=readFileSync(new URL('../src/world-photo.mjs',import.meta.url),'utf8');
+ const captureSource=photo.slice(photo.indexOf('  function getLastCapture('),photo.lastIndexOf('\n  return {'));
+
  const factory=new Function('st',`
   let {renderer,canvas,camera}=st;
   const photoOptions={},player={x:1,z:1},npcs=[],routeLine=null,scene={},photoAim=null,cameraMode='first',timeMode='day',disposed=false;
@@ -145,6 +149,16 @@ test('actual capture routine freezes weather and restores the live canvas before
   const captureEvidenceByBlob=new WeakMap(),{applyPhotoFilter,normalizePhotoFilter}=st;
   let hour=23.99;
   const getClockState=()=>({kind:'clock',hour,phase:'夜晚'});
+  const photoState={
+    get photoMode(){return photoMode;},set photoMode(value){photoMode=value;},get photoOptions(){return photoOptions;},set photoOptions(value){photoOptions=value;},get photoAim(){return photoAim;},set photoAim(value){photoAim=value;},
+    get photoAspect(){return photoAspect;},set photoAspect(value){photoAspect=value;},get clockTransition(){return clockTransition;},get bikeFov(){return bikeFov;},set bikeFov(value){bikeFov=value;},
+    get bikeView(){return bikeView;},set bikeView(value){bikeView=value;},get photoClock(){return photoClock;},set photoClock(value){photoClock=value;},get baseFov(){return baseFov;},
+    get shadowDirty(){return shadowDirty;},set shadowDirty(value){shadowDirty=value;},get moveVelocity(){return moveVelocity;},set moveVelocity(value){moveVelocity=value;},get renderOriginX(){return renderOriginX;},
+    get renderOriginZ(){return renderOriginZ;},get lastCaptureEvidence(){return lastCaptureEvidence;},set lastCaptureEvidence(value){lastCaptureEvidence=value;},get disposed(){return disposed;},
+    get captureHidesNpcs(){return captureHidesNpcs;},set captureHidesNpcs(value){captureHidesNpcs=value;},get routeLine(){return routeLine;},get weather(){return weather;},
+    get timeMode(){return timeMode;},get cameraMode(){return cameraMode;},get captureSequence(){return captureSequence;},set captureSequence(value){captureSequence=value;},
+    get lastEncodedCapture(){return lastEncodedCapture;},set lastEncodedCapture(value){lastEncodedCapture=value;}
+  };
   ${captureSource}
   return {capture,last:getLastCapture,clear:()=>{weather='clear';photoMode=false;hour=.01;}};
  `);
@@ -192,9 +206,12 @@ test('actual capture routine freezes weather and restores the live canvas before
 
 test('world pose sync caches queries and captures rain, handheld glow and group poses without a frame',async()=>{
  const source=readFileSync(new URL('../src/world.mjs',import.meta.url),'utf8');
+ const photo=readFileSync(new URL('../src/world-photo.mjs',import.meta.url),'utf8');
+ const npcSource=readFileSync(new URL('../src/world-npc.mjs',import.meta.url),'utf8');
+ const clockSource=readFileSync(new URL('../src/world-clock.mjs',import.meta.url),'utf8');
  const section=(start,end)=>source.slice(source.indexOf(start),source.indexOf(end,source.indexOf(start)));
  const factory=new Function('st',`
-  const {THREE,makeBlockPerson,createPeopleBatch,createPixelPalette,createCitizenState,citizenActivity,citizenBehavior,
+  const {THREE,CHARACTER_BODY,makeBlockPerson,createPeopleBatch,createPixelPalette,createCitizenState,citizenActivity,citizenBehavior,
    holdCitizenActivity,releaseCitizenActivity,rainShelter,createWalkingStride,isHistoricAlley,
    applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour,applyCityShadowPolicy}=st;
   const worldRoot=new THREE.Group(),surfaces=createPixelPalette(),entries=new Map(),renders=[];
@@ -244,15 +261,41 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
   let captureSequence=0,lastEncodedCapture=0,lastCaptureEvidence=null;
   ${section('function nearViewCone','\nconst YICHUN_RETAINING_BUILDINGS')}
   ${section('  let peopleDirty','  const playerMade')}
-  ${section('  function npcEnvironment','  function updateNpcs')}
+  const npcState={
+    get moveVelocity(){return moveVelocity;},get spatialRevision(){return spatialRevision;},get weather(){return weather;},
+    get timeMode(){return timeMode;},get photoOptions(){return photoOptions;},get clockSample(){return clockSample;},
+    get facadeGlowCurrent(){return facadeGlowCurrent;},get peopleDirty(){return peopleDirty;},set peopleDirty(value){peopleDirty=value;},get photoMode(){return photoMode;},
+    get activeConversation(){return activeConversation;},get renderOriginX(){return renderOriginX;},get renderOriginZ(){return renderOriginZ;},
+    get captureHidesNpcs(){return captureHidesNpcs;},get lastNpcFrame(){return lastNpcFrame;},set lastNpcFrame(value){lastNpcFrame=value;},get npcUpdateParity(){return npcUpdateParity;},set npcUpdateParity(value){npcUpdateParity=value;},
+    get corridorRevision(){return corridorRevision;}
+  };
+  ${npcSource.slice(npcSource.indexOf('  function npcEnvironment'),npcSource.indexOf('  function updateNpcs'))}
   ${section('  function syncWeatherFog','  function setQuality')}
-  ${section('  function syncRealtimeClock','  function setPhotoView')}
-  ${section('  function getLastCapture','  async function restore')}
+  const clockState={
+    get photoMode(){return photoMode;},get clock(){return clock;},set clock(value){clock=value;},get lastRealtimeFrame(){return lastRealtimeFrame;},set lastRealtimeFrame(value){lastRealtimeFrame=value;},
+    get clockSample(){return clockSample;},set clockSample(value){clockSample=value;},get disposed(){return disposed;},get weather(){return weather;},set weather(value){weather=value;},
+    get photoClock(){return photoClock;},get clockTransition(){return clockTransition;},set clockTransition(value){clockTransition=value;},get timeMode(){return timeMode;},set timeMode(value){timeMode=value;},
+    get facadeGlowCurrent(){return facadeGlowCurrent;},set facadeGlowCurrent(value){facadeGlowCurrent=value;},get facadeGlowDuration(){return facadeGlowDuration;},set facadeGlowDuration(value){facadeGlowDuration=value;},get shadowDirty(){return shadowDirty;},set shadowDirty(value){shadowDirty=value;},
+    get facadeGlowFrom(){return facadeGlowFrom;},set facadeGlowFrom(value){facadeGlowFrom=value;},get facadeGlowTarget(){return facadeGlowTarget;},set facadeGlowTarget(value){facadeGlowTarget=value;},get facadeGlowElapsed(){return facadeGlowElapsed;},set facadeGlowElapsed(value){facadeGlowElapsed=value;}
+  };
+  ${clockSource.slice(clockSource.indexOf('  function syncRealtimeClock'),clockSource.lastIndexOf('\n  return {'))}
+  const photoState={
+    get photoMode(){return photoMode;},set photoMode(value){photoMode=value;},get photoOptions(){return photoOptions;},set photoOptions(value){photoOptions=value;},get photoAim(){return photoAim;},set photoAim(value){photoAim=value;},
+    get photoAspect(){return photoAspect;},set photoAspect(value){photoAspect=value;},get clockTransition(){return clockTransition;},get bikeFov(){return bikeFov;},set bikeFov(value){bikeFov=value;},
+    get bikeView(){return bikeView;},set bikeView(value){bikeView=value;},get photoClock(){return photoClock;},set photoClock(value){photoClock=value;},get baseFov(){return baseFov;},
+    get shadowDirty(){return shadowDirty;},set shadowDirty(value){shadowDirty=value;},get moveVelocity(){return moveVelocity;},set moveVelocity(value){moveVelocity=value;},get renderOriginX(){return renderOriginX;},
+    get renderOriginZ(){return renderOriginZ;},get lastCaptureEvidence(){return lastCaptureEvidence;},set lastCaptureEvidence(value){lastCaptureEvidence=value;},get disposed(){return disposed;},
+    get captureHidesNpcs(){return captureHidesNpcs;},set captureHidesNpcs(value){captureHidesNpcs=value;},get routeLine(){return routeLine;},get weather(){return weather;},
+    get timeMode(){return timeMode;},get cameraMode(){return cameraMode;},get captureSequence(){return captureSequence;},set captureSequence(value){captureSequence=value;},
+    get lastEncodedCapture(){return lastEncodedCapture;},set lastEncodedCapture(value){lastEncodedCapture=value;}
+  };
+  ${photo.slice(photo.indexOf('  function fitPortrait('),photo.indexOf('  function setPhotoView('))}
+  ${photo.slice(photo.indexOf('  function getLastCapture('),photo.lastIndexOf('\n  return {'))}
   return {npc,setWeather,setTime,setTimeFlow,setTimeOfDay,setPhotoMode,getClockState,capture,renders,observations,inspect,framing:()=>framing,shadowMap:renderer.shadowMap,fog:scene.fog,
    refresh:(floor)=>npcEnvironment(npc,floor),reads:()=>[shelterReads,sceneryReads],revise:()=>spatialRevision++,
    support:floor=>{support=floor;}};
  `);
- const world=factory({THREE,makeBlockPerson,createPeopleBatch,createPixelPalette,createCitizenState,citizenActivity,citizenBehavior,
+ const world=factory({THREE,CHARACTER_BODY,makeBlockPerson,createPeopleBatch,createPixelPalette,createCitizenState,citizenActivity,citizenBehavior,
   holdCitizenActivity,releaseCitizenActivity,rainShelter,createWalkingStride,isHistoricAlley,
   applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour,applyCityShadowPolicy});
  const {npc}=world,activity=structuredClone(npc.citizen.activity),phase=npc.citizen.phase;

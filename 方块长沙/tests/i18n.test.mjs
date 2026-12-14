@@ -8,8 +8,65 @@ import { ITINERARIES } from '../src/itineraries.mjs';
 import { resolvePoiGuideChapters } from '../src/audio-guide-v2.mjs';
 import { COURT_TRANSIT } from '../src/wuyi-transit.mjs';
 import { WUYI_TRANSIT_EXITS } from '../src/place-interactions.mjs';
+import { streetPlayControls } from '../src/game-hud.mjs';
+import { createFoodPlay } from '../src/food-play.mjs';
+import { createRiverPlay, RIVER_CATCH_POOL, riverBenchView } from '../src/river-play.mjs';
+import { ACTIVITIES, CURRENCY, PRODUCTS } from '../src/economy-catalog.mjs';
+import { ECONOMY_CODES } from '../src/economy-core.mjs';
+import { ECONOMY_ACTIVITY_DESCRIPTIONS, ECONOMY_PRODUCT_DESCRIPTIONS, formatCoins, formatEconomyError } from '../src/economy-ui.mjs';
 
 const pack = name => readFile(new URL('../data/' + name + '.json', import.meta.url), 'utf8').then(JSON.parse);
+
+test('street-life prompts, controls, catches and clock lines render in English', async () => {
+  const {spots}=await pack('street-life');
+  const food=createFoodPlay(),river=createRiverPlay({rng:()=>0});
+  const base={food:food.getState(),river:river.getState()};
+  const foodSpots=spots.filter(spot=>spot.interactionKind?.startsWith('food-'));
+  const fishing=spots.find(spot=>spot.interactionKind==='river-fishing');
+  const bench=spots.find(spot=>spot.interactionKind==='river-bench');
+  const tea=spots.find(spot=>spot.kind==='tea');
+  const views=[...foodSpots,fishing,bench,tea].map(candidate=>({...base,candidate}));
+  views.push(
+    {...base,spot:tea},
+    {...base,held:{kind:'food'}},
+    {...base,held:{kind:'drink',giftable:true}},
+    {...base,held:{kind:'toy',usable:true}},
+    {...base,toy:{sku:'bubble-wand'}},
+    {...base,order:{phase:'ready'}},
+    {...base,spot:foodSpots[0],order:{phase:'cooking',interactionKind:foodSpots[0].interactionKind,selections:[]}},
+    {...base,spot:foodSpots[0],order:{phase:'ready',interactionKind:foodSpots[0].interactionKind,selections:[]}},
+  );
+  for(const spot of foodSpots){
+    views.push({...base,spot,food:food.getState()});
+    food.start(spot,spot);
+    views.push({...base,spot,food:food.getState()});
+    food.update(3,spot);
+    views.push({...base,spot,food:food.getState()});
+    food.exit();
+  }
+  river.enter(fishing);
+  views.push({...base,spot:fishing,river:river.getState()});
+  river.act('cast');
+  views.push({...base,spot:fishing,river:river.getState()});
+  river.update(1);
+  views.push({...base,spot:fishing,river:river.getState()});
+  river.update(10);
+  views.push({...base,spot:fishing,river:river.getState()});
+  for(const caught of RIVER_CATCH_POOL)views.push({...base,spot:fishing,
+    river:{phase:'caught',catch:caught,quip:caught.quip}});
+  for(const hour of [6,12,18,23])views.push({...base,spot:bench,river:{bench:riverBenchView(hour)}});
+  try{
+    setLocale('en');
+    for(const view of views){
+      const {line,buttons}=streetPlayControls(view);
+      assert.doesNotMatch([line,...buttons.map(({label})=>label)].join(' '),/\p{Script=Han}/u);
+      for(const button of buttons){
+        assert.notEqual(button.action,'photo');
+        assert.notEqual(button.action,'catch-photo');
+      }
+    }
+  }finally{setLocale(DEFAULT_LOCALE);}
+});
 const storage = values => ({getItem: key => values[key] ?? null});
 
 test('Chinese is the default and invalid preferences return to Chinese', () => {
@@ -59,6 +116,7 @@ test('locale selects real content packs and round trips without changing data', 
     assert.equal(localizedPack(radio, radioEn), radio);
     setLocale('en');
     assert.equal(t('· 仅资料'), '· Guide only');
+    assert.equal(t('滴，共享单车已解锁'), 'Beep! Your shared bike is unlocked.');
     assert.equal(t('前方有车辆，请稍候。'), 'Vehicle ahead. Please wait.');
     const children = message` · ${2} 个子地点`;
     assert.equal(message`到访 ${1}/${3}${children}${t(' · 已留足迹')}`, 'Visited 1/3 · 2 sublocations · Trail recorded');
@@ -140,6 +198,39 @@ test('English covers core Changsha landmarks and commercial places without dupli
       const translated = t(name);
       assert.notEqual(translated, name);
       assert.doesNotMatch(translated, /\p{Script=Han}/u, `untranslated Han in: ${translated}`);
+    }
+  } finally {
+    setLocale(DEFAULT_LOCALE);
+  }
+});
+
+test('English covers all 8 economy products, 2 activities, currency and all economy error codes', () => {
+  assert.equal(Object.keys(PRODUCTS).length, 8);
+  assert.equal(Object.keys(ACTIVITIES).length, 2);
+  try {
+    setLocale('en');
+    assert.doesNotMatch(t(CURRENCY.name), /\p{Script=Han}/u);
+    assert.doesNotMatch(formatCoins(42), /\p{Script=Han}/u);
+    for (const [sku, product] of Object.entries(PRODUCTS)) {
+      const name = t(product.name);
+      const desc = t(ECONOMY_PRODUCT_DESCRIPTIONS[sku]);
+      assert.notEqual(name, product.name, `missing EN product name: ${sku}`);
+      assert.doesNotMatch(name, /\p{Script=Han}/u, `untranslated product name: ${name}`);
+      assert.ok(desc && desc !== ECONOMY_PRODUCT_DESCRIPTIONS[sku], `missing EN product desc: ${sku}`);
+      assert.doesNotMatch(desc, /\p{Script=Han}/u, `untranslated product desc: ${desc}`);
+    }
+    for (const [activityId, activity] of Object.entries(ACTIVITIES)) {
+      const name = t(activity.name);
+      const desc = t(ECONOMY_ACTIVITY_DESCRIPTIONS[activityId]);
+      assert.notEqual(name, activity.name, `missing EN activity name: ${activityId}`);
+      assert.doesNotMatch(name, /\p{Script=Han}/u, `untranslated activity name: ${name}`);
+      assert.ok(desc && desc !== ECONOMY_ACTIVITY_DESCRIPTIONS[activityId], `missing EN activity desc: ${activityId}`);
+      assert.doesNotMatch(desc, /\p{Script=Han}/u, `untranslated activity desc: ${desc}`);
+    }
+    for (const code of Object.values(ECONOMY_CODES)) {
+      const msg = formatEconomyError(code);
+      assert.ok(msg.trim(), `empty error message for ${code}`);
+      assert.doesNotMatch(msg, /\p{Script=Han}/u, `untranslated error code ${code}: ${msg}`);
     }
   } finally {
     setLocale(DEFAULT_LOCALE);

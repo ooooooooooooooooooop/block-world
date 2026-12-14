@@ -52,7 +52,7 @@ test('连拍与取景参数变化不重复计数，第三个独立高分画面�
   assert.notEqual(place('site:a'),place('site:b'));
 });
 
-test('单张挑战照独立发奖，所有奖励均对应真实滤镜或相框',()=>{
+test('单张挑战照只解锁摄影收藏，旧故事相框仍可读取',()=>{
   const ids=new Set([...UNLOCKABLE_PHOTO_FILTERS,...POSTCARD_FRAMES].map(p=>p.id));
   for(const c of PHOTO_CHALLENGES) assert.ok(c.rewards.every(id=>ids.has(id)));
   const result=evaluatePhotoUnlocks([shot({time:'night',weather:'rain',visibleSubjects:[],placeBinding:{objectId:'site:wuyi'}})]);
@@ -62,6 +62,10 @@ test('单张挑战照独立发奖，所有奖励均对应真实滤镜或相框',
   const questRewards=[...main.rewards,main.eggReward,main.archiveReward,...ACT2_QUEST.rewards];
   assert.ok(PHOTO_CHALLENGES.every(c=>c.rewards.every(id=>!questRewards.includes(id))));
   assert.ok(POSTCARD_FRAMES.some(frame=>frame.id===ACT2_QUEST.rewards[1]));
+  const oldRewards=Object.fromEntries(questRewards.map(id=>[id,true]));
+  const saved=evaluatePhotoUnlocks([shot({visibleSubjects:[tower,second],time:'sunset'})],oldRewards);
+  for (const id of questRewards) assert.ok(saved.unlocks.includes(id));
+  assert.ok(saved.newlyUnlocked.every(id=>ids.has(id)&&!questRewards.includes(id)));
   assert.deepEqual(evaluatePhotoUnlocks([{challengeMatched:['street-life']}]).newlyUnlocked,['street-life-photographer']);
 });
 

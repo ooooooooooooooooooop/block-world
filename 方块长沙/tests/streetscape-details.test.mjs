@@ -22,6 +22,64 @@ function ecologyFixture({ heightAt = () => 10, amend = () => {}, ...options } = 
   return { kit, entry, ecology: entry.streetscape.ecology, dispose() { disposeTree(entry.group); kit.dispose(); } };
 }
 
+test('source street-tree stations cross tile cuts once, with separate arterial and narrow street metre envelopes',()=>{
+ const kit=createStreetscapeKit({surfaces:{texture:()=>null},createMaterial:color=>new THREE.MeshLambertMaterial({color})});
+ const build=(originX,x0,x1)=>{
+  const entry={originX,originZ:0,key:String(originX),terrain:{size:100},group:new THREE.Group(),buildings:[],
+   roads:[['primary',18,24],['residential',6,72]].map(([kind,width,z])=>({
+    kind,width,id:kind,sourceLength:180,stations:[x0-10,x1-10],
+    points:[{x:x0,y:10,z},{x:x1,y:10,z}],
+   }))};
+  return kit.buildChunkDetails(entry,{heightAt:()=>10,ecologyEnabled:false,eyeLevelStreetscape:false}).group;
+ };
+ const left=build(0,10,100),right=build(100,100,190);
+ try{
+  const seen=new Set(), heights={arterial:[],local:[]};
+  for(const meshGroup of [left,right]){
+   const {roads,rows}=meshGroup.userData.streetTrees;
+   assert.ok(rows.some(r=>r.form==='arterial')&&rows.some(r=>r.form==='local'));
+   for(const road of roads){
+    assert.equal(road.candidates,road.trees+road.benches+Object.values(road.rejected).reduce((a,b)=>a+b));
+   }
+   const canopy=meshGroup.getObjectByName('streetscape-canopy');
+   const crowns=canopy.geometry.getAttribute('instanceCrown'),originX=meshGroup===left?0:100;
+   for(const row of rows){
+    const key=row.roadId+':'+row.station+':'+row.side;
+    assert.ok(!seen.has(key),key);
+    seen.add(key);
+    assert.ok(row.x>=originX&&row.x<originX+100);
+    assert.equal((row.station-9)%(row.form==='arterial'?18:16),0);
+    for(let i=0;i<canopy.count;i++){
+     if(Math.abs(crowns.getX(i)+originX-row.x)>.001||Math.abs(crowns.getY(i)-row.z)>.001)continue;
+     const base=crowns.getZ(i)-row.y;
+     assert.ok(base>=(row.form==='arterial'?4.5:2.79));
+     heights[row.form].push(base+1/crowns.getW(i));
+    }
+   }
+  }
+  assert.ok(Math.min(...heights.arterial)>Math.max(...heights.local));
+  assert.ok(left.userData.streetTrees.rows.some(r=>r.x>94));
+  assert.ok(right.userData.streetTrees.rows.some(r=>r.x<=115));
+ }finally{disposeTree(left);disposeTree(right);kit.dispose();}
+});
+
+test('long arterial rows share the existing chunk quota with eligible side streets',()=>{
+ const kit=createStreetscapeKit({surfaces:{texture:()=>null},createMaterial:color=>new THREE.MeshLambertMaterial({color})});
+ const terrain={size:6000},group=new THREE.Group();
+ const roads=[['primary',18,50],['residential',6,130]].map(([kind,width,z])=>({
+  id:kind,kind,width,sourceLength:5000,stations:[0,5000],
+  points:[{x:10,y:10,z},{x:5010,y:10,z}],
+ }));
+ try{
+  const details=kit.buildChunkDetails({originX:0,originZ:0,key:'quota',terrain,group,roads},
+   {heightAt:()=>10,ecologyEnabled:false,eyeLevelStreetscape:false});
+  const [arterial,local]=details.group.userData.streetTrees.roads;
+  assert.equal(details.counts.trees,220);
+  assert.ok(arterial.trees>90&&local.trees>90);
+  assert.ok(arterial.rejected.budget>0&&local.rejected.budget>0);
+ }finally{disposeTree(group);kit.dispose();}
+});
+
 test('ecology uses a deterministic static prefix across quality levels', () => {
   const a = ecologyFixture(), b = ecologyFixture();
   assert.ok(a.ecology.mediumCount > 0 && a.ecology.mediumCount <= 48);

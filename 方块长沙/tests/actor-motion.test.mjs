@@ -1,7 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import {makeBlockPerson} from '../src/character.mjs';
 import {sweepActors,pedestrianLane,actorPathBlocked,planActorDetour,sampleActorVelocity,canPassOccupiedKnot,ACTOR_BODY} from '../src/actor-motion.mjs';
 const person={id:'citizen',x:3,y:0,z:0};
+
+test('the walking collision cylinder clears the rendered body through a metre-wide passage',()=>{
+ const actor=makeBlockPerson({isNpc:true,appearance:{style:2,bag:3,outerwear:2}}), point=new THREE.Vector3();
+ for(let step=0;step<24;step++){
+  actor.pose({mode:'walk',phase:step*Math.PI/12,run:true,polish:true});
+  actor.root.updateMatrixWorld(true);
+  actor.root.traverseVisible(mesh=>{
+   if(!mesh.isMesh||mesh.name.startsWith('tote-'))return;
+   const {position}=mesh.geometry.attributes;
+   for(let i=0;i<position.count;i++){
+    point.fromBufferAttribute(position,i).applyMatrix4(mesh.matrixWorld);
+    assert.ok(Math.hypot(point.x,point.z)<=ACTOR_BODY.radius,`${mesh.name}: ${point.toArray()}`);
+    assert.ok(point.y<=ACTOR_BODY.height,mesh.name);
+   }
+  });
+ }
+ const corridor=offset=>Math.abs(offset)+ACTOR_BODY.radius<=.5;
+ assert.ok(corridor(0));
+ assert.ok(!corridor(.08));
+});
 test('a predicted crossing uses the same occupancy for passing an intermediate knot and steering',()=>{
  const from={x:0,y:0,z:0},knot={x:.7,y:0,z:0},next={x:3,y:0,z:0},actor={id:'crossing',x:.7,y:0,z:1.3,vx:0,vz:-8},options={speed:8,trace:()=>({allowed:true})};
  assert.ok(Math.hypot(actor.x-knot.x,actor.z-knot.z)>ACTOR_BODY.radius*2+ACTOR_BODY.gap);assert.ok(actorPathBlocked(from,knot,[actor],8));assert.equal(canPassOccupiedKnot(from,knot,next,[actor],options),true);

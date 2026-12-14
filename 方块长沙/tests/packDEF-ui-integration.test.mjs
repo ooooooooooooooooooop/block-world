@@ -379,7 +379,7 @@ test('包 F：game-hud.mjs 图鉴卡片支持 EN 一键切换并在 audioGuidesE
 
 test('前端接线、build.mjs 条件校验与 compress-audio-opus.mjs 缺失目录容错', async () => {
   const [appSrc, buildSrc] = await Promise.all([
-    readFile(path.join(ROOT, 'src/app.mjs'), 'utf8'),
+    Promise.all(['app','app-guide'].map(name=>readFile(path.join(ROOT, 'src/'+name+'.mjs'), 'utf8'))).then(parts=>parts.join('\n')),
     readFile(path.join(ROOT, 'scripts/build.mjs'), 'utf8'),
   ]);
 

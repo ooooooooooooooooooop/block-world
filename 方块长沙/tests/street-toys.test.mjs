@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as THREE from 'three';
+import {makeBlockPerson} from '../src/character.mjs';
+import {PRODUCTS} from '../src/economy-catalog.mjs';
+import {createStreetToys,STREET_HORN_COOLDOWN} from '../src/street-toys.mjs';
+
+const effect=(sku,target='self')=>({...PRODUCTS[sku].effect,sku,target});
+
+function fixture(t){
+  const parent=new THREE.Group(),firstPersonMount=new THREE.Group();
+  const local=makeBlockPerson(),peer=makeBlockPerson();
+  const events=[],sounds=[];
+  const at={x:10,y:6,z:15,yaw:0};
+  parent.add(local.root,peer.root,firstPersonMount);
+  local.root.position.set(at.x,at.y,at.z);
+  firstPersonMount.position.set(at.x,at.y+1.2,at.z-.8);
+  peer.root.position.set(at.x+1,at.y,at.z);
+  const toys=createStreetToys({parent,playerRoot:local.root,firstPersonMount,keyAt:()=> 'chunk',
+    random:()=>.55,onEvent:event=>events.push(event),onSound:sound=>sounds.push(sound)});
+  t.after(toys.dispose);
+  toys.setView(at);
+  const apply=(sku,target)=>toys.applyEffects({ok:true,effects:[effect(sku,target)]});
+  return {parent,local,peer,at,toys,apply,events,sounds,firstPersonMount};
+}
+
+test('idle street toys add zero visible mesh submissions and zero point lights',t=>{
+  const {parent,toys}=fixture(t);
+  toys.update(.1);
+  let visible=0;
+  parent.getObjectByName('street-toy-particles').traverseVisible(object=>visible+=Number(Boolean(object.isMesh)));
+  assert.equal(visible,0);
+  assert.deepEqual(toys.getState().particles,{active:0,free:160,draws:0});
+  parent.traverse(object=>assert.equal(Boolean(object.isPointLight),false));
+});
+
+test('confetti falls while bubbles drift, pop and release all pool slots',t=>{
+  const {parent,toys,apply}=fixture(t);
+  const matrix=new THREE.Matrix4();
+  const position=(batch)=>new THREE.Vector3().setFromMatrixPosition((batch.getMatrixAt(0,matrix),matrix));
+  assert.equal(toys.applyEffects({ok:false,effects:[effect('confetti-cannon')]}),false);
+  assert.equal(apply('confetti-cannon'),true);
+  const paper=parent.getObjectByName('street-toy-paper');
+  assert.equal(paper.count,48);
+  const start=position(paper);
+  toys.update(.2);
+  assert.ok(position(paper).y>start.y);
+  toys.update(1.15);
+  assert.ok(position(paper).y<start.y);
+  toys.update(2);
+  assert.equal(toys.getState().particles.free,160);
+  assert.equal(apply('bubble-wand'),true);
+  const bubble=parent.getObjectByName('street-toy-bubble');
+  assert.equal(bubble.count,12);
+  const blown=position(bubble);
+  toys.update(.3);
+  assert.ok(position(bubble).x>blown.x);
+  toys.update(2.3);
+  assert.ok(toys.getState().particles.active>0);
+  toys.update(.01);
+  assert.ok(parent.getObjectByName('street-toy-mist').count>0);
+  toys.update(1);
+  assert.deepEqual(toys.getState().particles,{active:0,free:160,draws:0});
+});
+
+test('drinks emit steam and frost, apply warmth and cooling, and support handoff',t=>{
+  const {parent,local,peer,at,toys,apply,events,firstPersonMount}=fixture(t);
+  toys.setView(at,{first:true});
+  assert.equal(toys.act('hold','hot-milk-tea'),true);
+  assert.ok(firstPersonMount.getObjectByName('street-toy-hot-milk-tea'));
+  toys.update(.12);
+  const mist=parent.getObjectByName('street-toy-mist'),color=new THREE.Color();
+  assert.ok(mist.count>0);
+  mist.getColorAt(0,color);
+  assert.equal(color.getHex(),0xffdfba);
+  assert.equal(apply('hot-milk-tea'),true);
+  assert.equal(toys.getState().status,'warm');
+  assert.equal(toys.getState().action,'sip');
+  assert.equal(local.root.userData.streetToyPose.kind,'sip');
+  toys.update(1);
+  assert.equal(toys.act('hold','iced-drink'),true);
+  toys.update(.12);
+  mist.getColorAt(0,color);
+  assert.equal(color.getHex(),0xa1eaff);
+  assert.equal(apply('iced-drink'),true);
+  assert.equal(toys.getState().status,'cool');
+  toys.update(31);
+  assert.equal(toys.getState().status,null);
+  assert.equal(toys.setPeer('friend',peer.root,{...at,x:at.x+1}),true);
+  assert.equal(toys.act('hold','hot-milk-tea'),true);
+  assert.equal(apply('hot-milk-tea','friend'),true);
+  assert.equal(toys.getState().held,null);
+  assert.equal(toys.getState().status,null);
+  assert.equal(toys.getState().action,'gift');
+  assert.deepEqual(events.at(-1),{type:'action',action:'drink',sku:'hot-milk-tea',target:'friend'});
+  assert.ok(toys.getState().particles.active>0);
+});
+
+test('horn cooldown and wearable actions retain slots and release transient effects',t=>{
+  const {parent,local,at,toys,apply,sounds}=fixture(t);
+  assert.equal(apply('novelty-horn'),true);
+  assert.equal(apply('novelty-horn'),false);
+  assert.equal(toys.getState().action,'horn');
+  toys.update(STREET_HORN_COOLDOWN);
+  assert.equal(apply('novelty-horn'),true);
+  assert.deepEqual(sounds,['novelty-horn','novelty-horn']);
+  assert.equal(apply('funny-mask'),true);
+  assert.ok(local.root.getObjectByName('street-toy-funny-mask'));
+  assert.equal(apply('bouncing-duck-hat'),true);
+  assert.equal(local.root.getObjectByName('street-toy-funny-mask'),undefined);
+  assert.equal(toys.act('nod'),true);
+  toys.update(.28);
+  local.pose();
+  assert.ok(local.root.getObjectByName('street-toy-bouncing-duck-hat').position.y>.09);
+  assert.equal(apply('glow-bracelet'),true);
+  const bracelet=local.root.getObjectByName('street-toy-glow-bracelet');
+  assert.ok(bracelet.children[0].material.emissive.getHex());
+  assert.equal(toys.act('wave'),true);
+  local.pose();
+  toys.update(.08);
+  assert.ok(parent.getObjectByName('street-toy-paper').count>0);
+  toys.releaseChunk('chunk');
+  assert.deepEqual(toys.getState().particles,{active:0,free:160,draws:0});
+  toys.setView(at,{blocked:true});
+  assert.equal(toys.act('wave'),false);
+  assert.equal(toys.getState().action,null);
+  assert.equal(toys.getState().equipment.wrist,'glow-bracelet');
+  toys.setView(at);
+  assert.equal(toys.act('unequip','head'),true);
+  assert.equal(local.root.getObjectByName('street-toy-bouncing-duck-hat'),undefined);
+  assert.equal(toys.restoreEquipment({head:'funny-mask',wrist:'bubble-wand'}),true);
+  assert.deepEqual(toys.getState().equipment,{head:'funny-mask'});
+  assert.equal(toys.act('unequip','head'),true);
+  assert.deepEqual(toys.getState().equipment,{});
+  parent.traverse(object=>assert.equal(Boolean(object.isPointLight),false));
+});
+
+test('peer toys share resources, are distance culled and are detached when a peer leaves',t=>{
+  const {parent,local,peer,at,toys,apply}=fixture(t);
+  const peerContainer=new THREE.Group();
+  parent.add(peerContainer);
+  peerContainer.add(peer.root);
+  apply('funny-mask');
+  const near={...at,x:at.x+1};
+  assert.equal(toys.setPeer('friend',peer.root,near,{equipment:{head:'funny-mask'}}),true);
+  const mask=actor=>actor.root.getObjectByName('street-toy-funny-mask').children[0];
+  assert.equal(mask(peer).geometry,mask(local).geometry);
+  assert.equal(mask(peer).material,mask(local).material);
+  assert.equal(toys.applyPeerAction('friend',{action:'bubble',sku:'bubble-wand'}),true);
+  assert.equal(parent.getObjectByName('street-toy-bubble').count,12);
+  assert.equal(toys.setPeer('friend',peer.root,{...at,x:at.x+80}),true);
+  assert.equal(peer.root.getObjectByName('street-toy-funny-mask'),undefined);
+  assert.equal(toys.setPeer('friend',peer.root,near),true);
+  assert.equal(mask(peer).geometry,mask(local).geometry);
+  peerContainer.removeFromParent();
+  assert.equal(peer.root.getObjectByName('street-toy-funny-mask'),undefined);
+  assert.equal(toys.removePeer('friend'),false);
+  assert.equal(toys.getState().particles.active,0);
+  assert.equal(toys.applyPeerAction('friend',{action:'bubble',sku:'bubble-wand'}),false);
+});

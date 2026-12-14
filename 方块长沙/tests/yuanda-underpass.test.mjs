@@ -66,7 +66,7 @@ function fixture(t,raw=read('chunks/3_-1.json')){
 test('both Binhe Road directions clear the two rendered deck soffits across the carriageway',t=>{
   const {e}=fixture(t);
   const baseline=process.env.R171_BASELINE_TILE ? fixture(t,JSON.parse(readFileSync(process.env.R171_BASELINE_TILE))).e : null;
-  assert.deepEqual(ACTOR_BODY,{radius:.5,height:1.96,gap:.05});
+  assert.deepEqual(ACTOR_BODY,{radius:.47,height:1.82,gap:.05});
   const envelope={...ACTOR_BODY,height:catalogue.parameters.roadClearance,radius:catalogue.parameters.bodyMargin};
   let checked=0,nominalFailures=0,oldFailures=0,nominalRegressions=0;
   for(const id of lowers){

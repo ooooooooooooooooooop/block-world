@@ -1,3 +1,4 @@
+import {appBody} from './helpers/app-vm.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -10,7 +11,7 @@ import {MAP_MAX_SCALE,MAP_MIN_SCALE,computeUndergroundMapView,createUndergroundM
 import {createExportLock} from '../src/postcard-zip.mjs';
 
 const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
-const app=read('../src/app.mjs').replace(/^import .*\r?\n/gm,'').replace(/boot\(\);\s*$/,'');
+const app=appBody();
 const html=read('../index.html');
 const png=new Blob(['original'],{type:'image/png'});
 const original={id:'legacy',place:'长沙漫游',blob:png,createdAt:'2026-06-01',width:2,height:2};
@@ -35,8 +36,10 @@ function fixture(){
   const api=runInNewContext(app+`
     dbAction=(mode,fn)=>new Promise((resolve,reject)=>requests.push({resolve,reject,query:fn({getAll:()=>null,get:id=>id})}));
     download=(blob,name)=>downloads.push({blob,name});
-    world={stopMovement(){calls.push('stop');}};
+    world={stopMovement(){calls.push('stop');},getState:()=>({mobility:{mode:'walk'}}),
+      setPhotoMode(){},setCameraFov(){},getClockState:()=>({hour:12})};
     input={clear(){calls.push('clear');}};
+    syncPhotoFrame=()=>{};
     bindPhotoControls();
     ({saveWhilePreviewing(roaming){
         world.getState=()=>({distanceWalked:24,cameraFov:35,time:'sunset',weather:'rain',clock:{hour:17.5}});
@@ -46,8 +49,10 @@ function fixture(){
         journey={observeDistance(){},snapshot:()=>({})};
         return JSON.parse(JSON.stringify(progress()));
       },openAlbum,openPhotoById,openAlbumPhoto,closePanels,showPanel,exportCustomPostcard,suspendPhotoPage,resumePhotoPage,syncPhotoFilter,
+      enterPhoto,
       preview(photo){previewMeta=photo;previewBlob=photo.blob;showPreviewImage();showPanel('photo-preview');}});
-  `,{...i18n,document,performance,createPlaySession:()=>session,createDialoguePicker:()=>null,createArrivalBannerTracker:()=>({update(){}}),
+  `,{...i18n,document:{...document,body:{classList:{add(){}}}},performance,createPlaySession:()=>session,createDialoguePicker:()=>null,createArrivalBannerTracker:()=>({update(){}}),
+    formatClockHour:String,
     PHOTO_FILTERS,normalizePhotoFilter,ALBUM_TIMES,ALBUM_WEATHERS,getAlbumFacets,filterAlbumPhotos,URL,
     pickAlbumCaption:()=>null,setTimeout:()=>null,clearTimeout(){},
     Option:class{constructor(label,value){Object.assign(this,{label,value});}},
@@ -56,6 +61,15 @@ function fixture(){
     MAP_MAX_SCALE,MAP_MIN_SCALE,computeUndergroundMapView,createUndergroundMapFocusState,drawUndergroundMapBadge,drawUndergroundMapLayer,formatMapScaleText,isUndergroundMapActive,measureUndergroundMapBadge});
   return {api,session,get,created,revoked,requests,exports,downloads,calls};
 }
+
+test('主动进入相机只读取仍存在的界面元素',()=>{
+  const f=fixture();
+  assert.doesNotMatch(html,/id="(?:objectives|story-note|first-photo-hint)"/);
+  f.api.enterPhoto();
+  assert.equal(f.session.photography,true);
+  assert.equal(f.get('photo-panel').hidden,false);
+  assert.equal(f.get('toolbar').hidden,true);
+});
 
 test('摄影预览滤镜只作用于活动构图，聚焦筛选控件时屏蔽游戏快捷键',()=>{
   const f=fixture();f.session.enterPhoto();f.get('photo-panel').hidden=false;

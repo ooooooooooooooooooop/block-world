@@ -1,0 +1,268 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import * as THREE from 'three';
+import {prepareRoadSection} from '../src/road-sections.mjs';
+import {createSourceModelKit} from '../src/source-model-sites.mjs';
+import {createStreetLife,streetLifeFootprint,streetLifePlacement,streetLifeStoolAnchors} from '../src/street-life.mjs';
+import {createWorld,disposeTree,sampleBaseTerrain} from '../src/world.mjs';
+import {COURT_PORTALS} from '../src/wuyi-place.mjs';
+import {addEyeLevelStreetscape} from '../src/eye-level-streetscape.mjs';
+
+const read=path=>JSON.parse(readFileSync(new URL('../data/'+path,import.meta.url),'utf8'));
+const catalog=read('street-life.json');
+const manifest=read('world-manifest.json');
+const publicAreas=read('public-areas.json');
+const spotKey=({x,z})=>Math.floor(x/manifest.chunkSize)+'_'+Math.floor(z/manifest.chunkSize);
+const chunks=Object.fromEntries([...new Set(catalog.spots.map(spotKey))].map(key=>[key,read(manifest.chunks[key].slice(5))]));
+
+test('estimated street life has six categories, four districts with docks, and distinct river interactions',()=>{
+  const counts={};
+  for(const spot of catalog.spots){
+    assert.equal(spot.estimated,true);
+    assert.equal(spot.source,'curated-street-life-estimate');
+    assert.ok(spot.evidenceNote.length>=15);
+    assert.ok(!('gps' in spot||'lat' in spot||'lon' in spot));
+    counts[spot.kind]=(counts[spot.kind]??0)+1;
+  }
+  assert.deepEqual(counts,{tea:1,tofu:1,noodles:1,neon:1,river:2,'scooter-dock':4});
+  assert.equal(new Set(catalog.spots.map(s=>s.id)).size,catalog.spots.length);
+  assert.deepEqual(catalog.spots.filter(s=>s.kind==='river').map(s=>s.interactionKind),['river-bench','river-fishing']);
+  const docks=catalog.spots.filter(s=>s.kind==='scooter-dock');
+  assert.equal(new Set(docks.map(s=>s.district)).size,4);
+  assert.equal(new Set(docks.map(s=>s.glbSlot)).size,4);
+  assert.ok(docks.every(s=>s.interactionKind==='scooter-dock'&&s.glbSlot));
+});
+
+function loadedSurface(key){
+  const data=chunks[key],areas=publicAreas.chunks[key]??[];
+  const entry={originX:data.ix*manifest.chunkSize,originZ:data.iz*manifest.chunkSize,terrain:data.terrain};
+  const roads=data.roads.filter(r=>!areas.some(a=>a.id===r.id)).map(r=>prepareRoadSection({
+    ...r,points:r.points.map(([x,y,z])=>({x,y,z})),groundConforming:r.elevationMode==='ground',
+  },entry));
+  return {roads,areas,water:data.water,heightAt:(x,z)=>sampleBaseTerrain(entry,x,z)};
+}
+
+test('all real-data footprints fit pavement away from road and protected paths',()=>{
+  const surfaces=new Map(Object.keys(chunks).map(key=>[key,loadedSurface(key)]));
+  for(const spot of catalog.spots){
+    const key=spotKey(spot),surface=surfaces.get(key);
+    assert.ok(Number.isFinite(streetLifePlacement(spot,surface)),spot.id);
+    for(const portal of COURT_PORTALS){
+      const corners=streetLifeFootprint(spot);
+      assert.ok(corners.every(([x,z])=>Math.hypot(portal.x-x,portal.z-z)>10),spot.id+' near '+portal.id);
+      const shift={...spot,x:portal.x,z:portal.z};
+      assert.equal(streetLifePlacement(shift,{roads:[],areas:[],water:[],heightAt:()=>50}),null);
+    }
+  }
+  const neon=catalog.spots.find(s=>s.kind==='neon');
+  const {roads,...surface}=surfaces.get(spotKey(neon));
+  const host=roads.find(r=>r.id==='184960666');
+  const cuttingRoad=prepareRoadSection({
+    id:'cut',kind:'secondary',width:7,points:[{x:neon.x-6,y:50,z:neon.z},{x:neon.x+6,y:50,z:neon.z}],
+  });
+  assert.equal(streetLifePlacement(neon,{...surface,roads:[host,cuttingRoad]}),null);
+  assert.equal(streetLifePlacement(neon,{...surface,roads:[host],paths:[{
+    width:2,points:[{x:neon.x-6,z:neon.z},{x:neon.x+6,z:neon.z}],
+  }]}),null);
+});
+
+function drawingCanvas(){
+  const labels=[],images=[];
+  const ctx={
+    fillRect(){},strokeRect(){},fillText(label){labels.push(label);},drawImage(image){images.push(image);},
+  };
+  return {labels,images,getContext:()=>ctx};
+}
+
+test('food stalls share a .92 m counter and 2.30 m canopy, with steam above the cooker',()=>{
+  for(const source of catalog.spots.filter(spot=>['tea','tofu','noodles'].includes(spot.kind))){
+    const spot={...source,x:0,z:0,yaw:0};
+    const kit=createStreetLife({...catalog,spots:[spot]},{createCanvas:drawingCanvas});
+    const root=kit.mountChunk({key:'scale',originX:0,originZ:0,group:new THREE.Group()},[{spot,y:10}]);
+    const {position}=root.children.find(o=>o.isMesh).geometry.attributes;
+    const levels=Array.from({length:position.count},(_,i)=>position.getY(i)-10);
+    for(const value of [0,.92,2.30])assert.ok(levels.some(y=>Math.abs(y-value)<1e-5),spot.kind);
+    const steam=root.getObjectByName(spot.id+':steam');
+    if(steam)assert.ok(Math.abs(steam.position.y-11.28)<1e-5);
+    kit.dispose();
+  }
+});
+
+test('municipal pole heights follow the road class and cantilever heads clear 5.5 m',()=>{
+  const entry={key:'scale',originX:0,originZ:0,terrain:{size:240}};
+  const point=(x,z)=>({x,y:0,z});
+  const road=(id,kind,width,a,b,nativeNodeIds)=>prepareRoadSection({
+    id,kind,width,sourceTags:{sidewalk:'both','sidewalk:width':'2.4'},points:[a,b],nativeNodeIds,
+  },entry);
+  entry.roads=[
+    road('main','primary',13,point(15,90),point(210,90),['a','junction']),
+    road('cross','secondary',9,point(210,24),point(210,90),['b','junction']),
+    road('small','residential',6,point(30,155),point(210,155),['c','d']),
+    road('other','secondary',14,point(14,205),point(215,205),['e','f']),
+  ];
+  const accents=[];
+  const {props,signals}=addEyeLevelStreetscape(entry,{accents,heightAt:()=>0,clear:()=>true,
+    reserved:(x,z,y,r,h)=>x<55&&h>7});
+  for(const [kind,height] of [['streetlamp-primary',10],['streetlamp-secondary',8]]){
+    const p=props.find(prop=>prop.kind===kind);
+    assert.ok(p,kind);
+    assert.ok(accents.some(a=>a.x===p.x&&a.z===p.z&&a.y+a.sy/2===height));
+  }
+  const shelter=props.find(p=>p.kind==='shelter');
+  assert.ok(shelter);
+  const roof=accents.find(a=>a.x===shelter.x&&a.z===shelter.z&&a.sy===.10&&a.sz>1.5);
+  assert.ok(roof.y-roof.sy/2>=2.5&&roof.sx>=3.2&&roof.sz>=1.5);
+  assert.ok(signals.length&&signals.every(s=>s.clearance>=5.5));
+  for(const signal of signals){
+    const lampHead=accents.find(a=>a.sx===.29&&a.sy===.70&&Math.hypot(a.x-signal.x,a.z-signal.z)<2.65);
+    assert.ok(lampHead.y-lampHead.sy/2>=signal.clearance);
+  }
+});
+
+test('merged street props and emissive panels use no new lights and hot-swap one atlas tile',()=>{
+  const canvas=drawingCanvas(),kit=createStreetLife(catalog,{createCanvas:()=>canvas});
+  const placements=catalog.spots.map(spot=>({spot,y:20}));
+  const entry={key:'test',originX:-4096,originZ:-1024,group:new THREE.Group()};
+  const root=kit.mountChunk(entry,placements),meshes=[];
+  root.traverse(object=>{
+    assert.ok(!object.isPointLight);
+    if(object.isMesh)meshes.push(object);
+  });
+  assert.equal(meshes.length,1);
+  const [panel]=meshes;
+  const triangles=panel.geometry.index.count/3;
+  assert.ok(triangles>0&&triangles<4500,triangles);
+  const finish=panel.geometry.getAttribute('surfaceFinish');
+  assert.equal(finish.count,panel.geometry.getAttribute('position').count);
+  const surfaceTypes=new Set();
+  for(let i=0;i<finish.count;i++){
+    const emission=finish.getX(i);
+    surfaceTypes.add(emission===0?'solid':finish.getW(i)===.5?'glow':'sign');
+  }
+  assert.deepEqual(surfaceTypes,new Set(['solid','glow','sign']));
+  assert.equal(panel.material.emissiveMap,panel.material.map);
+  assert.ok(root.getObjectByName('dufu-scooters').isGroup);
+  assert.equal(root.getObjectByName('taiping-tofu:steam').userData.effectAnchor,'steam');
+  assert.ok(canvas.labels.includes('湘韵茶铺'));
+  const atlas=panel.material.map,version=atlas.version,image={width:8,height:8};
+  assert.equal(kit.applyBrandSlot('xiangyun-tea',{label:'湘风',texture:image}),true);
+  assert.deepEqual(canvas.images,[image]);
+  assert.equal(canvas.labels.at(-1),'湘风');
+  assert.equal(atlas.version,version+1);
+  assert.equal(kit.applyBrandSlot('xiangyun-tea',{label:null,texture:null}),true);
+  assert.equal(canvas.labels.at(-1),'湘韵茶铺');
+  assert.equal(kit.applyBrandSlot('missing',{label:'未知'}),false);
+  assert.throws(()=>{kit.getStreetLifeSpots()[0].x=1;},TypeError);
+  assert.deepEqual(kit.findNearbyStreetLife(placements[0].spot.x,placements[0].spot.z,1).map(s=>s.id),['wuyi-tea']);
+  let atlasDisposals=0,chunkGeometryDisposals=0;
+  atlas.addEventListener('dispose',()=>atlasDisposals++);
+  meshes[0].geometry.addEventListener('dispose',()=>chunkGeometryDisposals++);
+  kit.releaseChunk(entry.key);disposeTree(root);
+  assert.deepEqual(kit.getStreetLifeSpots(),[]);
+  assert.equal(atlasDisposals,0);
+  assert.equal(chunkGeometryDisposals,1);
+  kit.dispose();
+  assert.equal(atlasDisposals,1);
+  assert.equal(chunkGeometryDisposals,1);
+});
+
+test('the world loads and exposes the street props on the production chunk geometry',async t=>{
+  const gradient={addColorStop(){}};
+  const drawing=new Proxy({}, {get:(object,key)=>object[key]??(()=>gradient)});
+  const documentBefore=globalThis.document;
+  globalThis.document={createElement:()=>({getContext:()=>drawing})};
+  t.after(()=>{globalThis.document=documentBefore;});
+  const canvas={style:{},ownerDocument:{defaultView:{innerWidth:800,innerHeight:600}},width:800,height:600};
+  const rendererFactory=()=>({
+    shadowMap:{},xr:{enabled:false},capabilities:{getMaxAnisotropy:()=>1},
+    state:{buffers:{depth:{getReversed:()=>false}}},getRenderTarget:()=>null,
+    getActiveCubeFace:()=>0,getActiveMipmapLevel:()=>0,getClearColor:color=>color.setHex(0),
+    info:{render:{calls:0,triangles:0}},getContext:()=>({getParameter:()=>null,getExtension:()=>null}),
+    render(){},setRenderTarget(){},clearDepth(){},setPixelRatio(){},setSize(){},dispose(){},
+  });
+  const sourceModelFactory=options=>createSourceModelKit({...options,loadModels:async()=>({catalog:{models:[],sites:[]},dispose(){}})});
+  const {buildingExteriors,...runtimeManifest}=manifest;
+  const areaDocument={...publicAreas,chunks:Object.fromEntries(Object.keys(chunks).filter(key=>publicAreas.chunks[key]).map(key=>[key,publicAreas.chunks[key]]))};
+  areaDocument.areaIds=[...new Set(Object.values(areaDocument.chunks).flat().map(a=>a.id))];
+  const environmentObjects=read('environment-objects.json');
+  environmentObjects.activeChunkKeys=Object.keys(chunks).sort();
+  environmentObjects.objects=environmentObjects.objects.filter(row=>chunks[row.chunkKey]);
+  environmentObjects.byChunk=Object.fromEntries(Object.entries(environmentObjects.byChunk).filter(([key])=>chunks[key]));
+  for(const kind of ['tree','bench','lamp','guidepost'])
+    environmentObjects.counts[kind]=environmentObjects.objects.filter(row=>row.kind===kind).length;
+  const world=await createWorld({
+    canvas,manifest:{...runtimeManifest,chunks,start:{x:-2767,z:-25}},rendererFactory,sourceModelFactory,
+    buildingSourceSha256:publicAreas.sourceSha256,publicAreas:areaDocument,environmentObjects,streetLifeCatalog:catalog,
+    onNotice:(message,details)=>{if(details?.code==='chunk-error')console.error(message);},
+  });
+  t.after(world.dispose);
+  for(const key of Object.keys(chunks)){
+    if(world.getStreetLifeSpots().some(spot=>spotKey(spot)===key))continue;
+    const spot=catalog.spots.find(item=>spotKey(item)===key);
+    await world.restore({x:spot.x,z:spot.z});
+  }
+  assert.deepEqual(world.getStreetLifeSpots().map(s=>s.id).sort(),catalog.spots.map(s=>s.id).sort());
+  const colliders=world.debug.getSceneEvidence().furniture.filter(item=>item.kind==='street-life');
+  const stalls=world.getStreetLifeSpots().filter(spot=>['tea','tofu','noodles'].includes(spot.kind));
+  const kit=createStreetLife(catalog,{createCanvas:drawingCanvas});
+  t.after(()=>kit.dispose());
+  for(const spot of stalls){
+    const collider=colliders.find(item=>item.id===spot.id);
+    assert.ok(collider,spot.id);
+    const entry={key:spot.id,originX:spot.x,originZ:spot.z,group:new THREE.Group()};
+    const root=kit.mountChunk(entry,[{spot,y:0}]);
+    t.after(()=>disposeTree(root));
+    const bounds=new THREE.Box3().setFromObject(root,true);
+    assert.ok(Math.abs(collider.maxY-spot.y-bounds.max.y)<1e-6,spot.id);
+  }
+  assert.equal(world.applyBrandSlot('xiangyun-tea',{label:'新招牌'}),true);
+});
+
+test('plastic stools reuse stall batches on checked pavement offsets, avoid corridors, and clear on chunk release',()=>{
+  const surfaces=new Map(Object.keys(chunks).map(key=>[key,loadedSurface(key)]));
+  const stallSpots=catalog.spots.filter(spot=>['tea','tofu','noodles'].includes(spot.kind));
+  const kit=createStreetLife(catalog,{createCanvas:drawingCanvas});
+  const placements=[];
+  for(const spot of stallSpots){
+    const surface=surfaces.get(spotKey(spot));
+    const y=streetLifePlacement(spot,surface);
+    assert.ok(Number.isFinite(y),spot.id);
+    const stools=streetLifeStoolAnchors(spot,surface,y);
+    assert.ok(stools.length>=1&&stools.length<=2,spot.id);
+    for(const stool of stools){
+      assert.equal(stool.kind,'plastic-stool');
+      assert.equal(stool.estimated,true);
+      assert.ok(!('gps' in stool||'lat' in stool||'lon' in stool));
+      // Stool must pass the same pavement/corridor check as streetLifePlacement
+      const recheck=streetLifePlacement({...spot,x:stool.x,z:stool.z,width:.38,depth:.38},surface);
+      assert.ok(Number.isFinite(recheck),stool.id);
+    }
+    // Cutting road across stool offsets blocks stool placement
+    const cuttingRoad=prepareRoadSection({
+      id:'cut-stool',kind:'secondary',width:7,points:[{x:spot.x-6,y,z:spot.z},{x:spot.x+6,y,z:spot.z}],
+    });
+    assert.deepEqual(streetLifeStoolAnchors(spot,{...surface,roads:[...surface.roads,cuttingRoad]},y),[]);
+    placements.push({spot,y,stools});
+  }
+
+  const entry={key:'stool-chunk',originX:-3072,originZ:0,group:new THREE.Group()};
+  const root=kit.mountChunk(entry,placements);
+  const meshes=[];
+  let pointLights=0;
+  root.traverse(object=>{
+    if(object.isPointLight)pointLights++;
+    if(object.isMesh)meshes.push(object);
+  });
+  assert.equal(pointLights,0);
+  assert.equal(meshes.length,1);
+  assert.ok(kit.getStoolAnchors().length>=stallSpots.length);
+  const firstStool=kit.getStoolAnchors()[0];
+  assert.ok(root.getObjectByName(firstStool.id)?.userData.seatAnchor);
+  assert.equal(kit.findNearbyStools(firstStool.x,firstStool.z,1)[0].id,firstStool.id);
+
+  kit.releaseChunk(entry.key);
+  disposeTree(root);
+  assert.deepEqual(kit.getStoolAnchors(),[]);
+  kit.dispose();
+});

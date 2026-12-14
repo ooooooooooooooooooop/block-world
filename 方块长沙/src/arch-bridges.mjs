@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {closeRoadDeckGeometry,roadBridgeSection,ROAD_SECTION_DEFAULTS} from './road-sections.mjs';
 import {walkSolid} from './walk-spaces.mjs';
 
-const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+import {clamp} from './util/geom.mjs';
 export function catenaryOrdinate(t,m){
  if(!Number.isFinite(t)||!Number.isFinite(m)||m<=1||m>20)throw new RangeError('Invalid catenary parameter');
  return (m-Math.cosh(Math.acosh(m)*(2*clamp(t,0,1)-1)))/(m-1);

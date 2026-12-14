@@ -82,7 +82,7 @@ test('traffic unregister clears the first frame and reuses instance buffers acro
   const { entry, record } = tile(4096);
   for (let i = 0; i < 50; i++) {
     traffic.register(entry.key, [record]);
-    for (const [mode, draws] of [['day', 2], ['sunset', 5], ['night', 5]]) {
+    for (const [mode, draws] of [['day', 2], ['sunset', 4], ['night', 4]]) {
       traffic.setTime(mode);
       traffic.sync({ cameraWorld });
       assert.equal(traffic.evidence().drawCalls, draws);
@@ -142,7 +142,7 @@ test('decorations leave walking, actor sweeps, camera occluders and photo subjec
       ray.set(p.add(new THREE.Vector3(0, 10, 0)), new THREE.Vector3(0, -1, 0));
       assert.equal(ray.intersectObject(mesh).length, 0);
     });
-    assert.equal(visibleBatches, enabled ? 6 : 0);
+    assert.equal(visibleBatches, enabled ? 5 : 0);
     const walk = createWalkSurfaceIndex(entry.group);
     const from = { x: 4130, y: 3, z: 4105 }, to = { x: 4150, y: 3, z: 4105 };
     const npc = { ...ACTOR_BODY, id: 'npc', x: 4140, y: 3, z: 4105 };

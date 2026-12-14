@@ -7,6 +7,7 @@ import {createPeopleBatch} from '../src/people-batch.mjs';
 
 function parts(root){const a=[];root.traverse(o=>{if(o.isMesh)a.push(o);});return a;}
 function span(g,axis,normalAxis){const p=g.attributes.position,n=g.attributes.normal,u=g.attributes.uv,a=[];for(let i=0;i<p.count;i++)if(n.getComponent(i,normalAxis)>.9)a.push(u.getComponent(i,axis));return Math.max(...a)-Math.min(...a);}
+function shirtBodyWorldWidth(torso){return torso.geometry.parameters.width*torso.getWorldScale(new THREE.Vector3()).x;}
 
 test('surface palette shares correctly annotated textures without stretching pixels to object bounds',()=>{
  const palette=createPixelPalette();const a=palette.texture('grass');assert.equal(a,palette.texture('grass'));
@@ -33,7 +34,9 @@ test('all original character variants and photo props fit the textured crowd cap
   const person=makeBlockPerson(npc,0x578298,v,{surfaces:palette});person.pose({mode:'selfie'});person.root.updateMatrixWorld(true);
   const grouped={};for(const part of parts(person.root)){const kind=part.material.userData.pixelSurface;grouped[kind]=(grouped[kind]||0)+1;}
   for(const[k,count]of Object.entries(grouped))assert.ok(count<=CHARACTER_SURFACE_PART_LIMITS[k],`${v}/${npc}: ${k} ${count}`);
-  const torso=parts(person.root).find(p=>p.name==='shirt-body');assert.ok(Math.abs(span(torso.geometry,0,2)*32/(torso.geometry.parameters.width*.9)-32)<1e-5);
+  const torso=person.root.getObjectByName('shirt-body');
+  const texels=span(torso.geometry,0,2)*torso.material.map.image.width;
+  assert.ok(Math.abs(texels/shirtBodyWorldWidth(torso)-32)<1e-5);
  }palette.dispose();
 });
 
@@ -46,7 +49,8 @@ test('crowd batching preserves identity, tint, world texel scale and ray visibil
  person.root.position.x+=.1;world.updateMatrixWorld(true);assert.equal(batch.update([actor]),true);
  assert.equal(batch.evidence().count,actor.parts.filter(p=>p.userData.renderEnabled!==false).length);assert.equal(batch.evidence().batches.filter(b=>b.textured).length,4);
  const cloth=batch.root.children.find(o=>o.name==='people-cloth'),color=new THREE.Color();cloth.getColorAt(0,color);assert.equal(color.getHex(),0x985e75);
- const size=cloth.geometry.attributes.instancePartSize;assert.ok(Math.abs(size.getX(0)-.72*.9)<1e-6);
+ const torso=person.root.getObjectByName('shirt-body');
+ const size=cloth.geometry.attributes.instancePartSize;assert.ok(Math.abs(size.getX(0)-shirtBodyWorldWidth(torso))<1e-6);
  const ray=new THREE.Raycaster(new THREE.Vector3(0,1,0),new THREE.Vector3(0,0,-1),.1,10);batch.root.updateMatrixWorld(true);
  assert.ok(batch.rayHits(ray).length>0);assert.ok(batch.rayHits(ray).every(h=>h.ownerId==='travel-7'));
  actor.parts[0].rotation.x+=.15;world.updateMatrixWorld(true);assert.equal(batch.update([actor]),true);

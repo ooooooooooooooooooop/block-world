@@ -225,7 +225,7 @@ test('R177 preserves the catalogue geometry and every one of the 16,088 R176 pas
 
 for(const group of groups){
   test(`the production actor clears both directions under ${group.id}`,t=>{
-    assert.deepEqual(ACTOR_BODY,{radius:.5,height:1.96,gap:.05});
+    assert.deepEqual(ACTOR_BODY,{radius:.47,height:1.82,gap:.05});
     const raw=read(`chunks/${group.tile}.json`);
     for(const upper of group.uppers)assert.ok(raw.roads.some(road=>road.id===String(upper)&&road.bridge));
     const rows=constraints.filter(row=>group.uppers.includes(row.upper)&&group.lowers.includes(row.lower));

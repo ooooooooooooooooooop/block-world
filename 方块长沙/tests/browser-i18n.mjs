@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { LOCALE_KEY, PROGRESS_KEY } from '../src/i18n.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
-const server = spawn(process.execPath, ['scripts/serve.mjs', 'dist'], {
+const server = spawn(process.execPath, ['scripts/serve.mjs', process.env.BROWSER_QA_ROOT || 'dist'], {
   env: {...process.env, PORT: '0'}, stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true,
 });
 const serverExit = once(server, 'exit');
@@ -32,6 +32,10 @@ try {
   });
   await page.addInitScript(() => localStorage.setItem('block-changsha-quality', 'low'));
   const tap = selector => page.locator(selector).tap();
+  const tool = async selector => {
+    await tap('#tools-menu-toggle');
+    await tap('#tools-menu '+selector);
+  };
   const close = id => tap(`[data-close="${id}"]`);
   const expectText = async (selector, pattern) => assert.match(await page.locator(selector).textContent(), pattern);
   async function fits(selectors) {
@@ -48,7 +52,7 @@ try {
     assert.ok(layout.valid, JSON.stringify({selectors,...layout}));
   }
 
-  await page.goto(local);
+  await page.goto(new URL('?debug=1',local).href);
   await page.locator('#welcome').waitFor();
   assert.equal(await page.locator('html').getAttribute('lang'), 'zh-CN');
   await page.locator('#welcome-language').selectOption('en');
@@ -59,8 +63,23 @@ try {
   await page.setViewportSize({width:844,height:390});
   await fits(['#welcome']);
   await page.setViewportSize({width:390,height:844});
+  await expectText('#character-edit', /^Customize character$/);
+  await tap('#character-edit');
+  await expectText('#character-title', /^Customize character$/);
+  await page.locator('#character-hairStyle').selectOption('5');
+  await page.locator('#welcome-language').selectOption('zh-CN');
+  await expectText('#character-title', /^捏脸$/);
+  assert.equal(await page.locator('#character-hairStyle').inputValue(), '5');
+  await page.locator('#welcome-language').selectOption('en');
+  await expectText('#character-hairStyle option:checked', /^Ear-length bob$/);
+  await expectText('#character-cancel', /^Cancel$/);
+  await tap('#character-cancel');
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), PROGRESS_KEY), null);
+  await expectText('#start-button', /^Start roaming$/);
   await tap('#start-button');
   await page.locator('#topbar').waitFor();
+  assert.equal(await page.locator('#objectives').count(), 0);
+  assert.equal(await page.locator('#first-photo-hint').count(), 0);
   await expectText('#district-name', /Changsha/);
   await expectText('#touch-interact', /^Interact$/);
   const hud = ['#topbar','#minimap-button','#touch-move','#touch-actions','#toolbar'];
@@ -69,7 +88,10 @@ try {
   await fits(hud);
   await page.setViewportSize({width:390,height:844});
 
-  await tap('#journey-button');
+  await tool('#guide-button');
+  await page.locator('#guide-panel').waitFor();
+  await close('guide-panel');
+  await tool('#journey-button');
   await expectText('#journey-title', /Travel Passport/);
   assert.equal(await page.locator('[data-passport=start]').count(), 8);
   assert.equal(await page.locator('[data-photo-stamp-id]').count(), 5);
@@ -129,7 +151,7 @@ try {
   await close('tasks-panel');
 
   await tap('#minimap-button');
-  await expectText('#map-title', /Changsha Map/);
+  await expectText('#map-title', /^Changsha City Map$/);
   assert.match(await page.locator('#poi-search').getAttribute('placeholder'), /^Search/);
   await fits(['#map-zoom-in','#map-reset','[data-close="map-panel"]','#poi-search']);
   await page.locator('#poi-search').fill('Taiping Street');
@@ -143,7 +165,7 @@ try {
   await expectText('#route-name', /Taiping Street/);
   await expectText('#route-distance', /min on foot/);
 
-  await tap('#touch-photo');
+  await tool('#touch-photo');
   await expectText('#exit-photo', /Back to roaming/);
   await expectText('#photo-filter', /Changsha Film/);
   await fits(['#exit-photo','#photo-grid','#shutter']);
@@ -185,7 +207,7 @@ try {
   await verifyReloadedSave();
   await context.setOffline(false);
   await tap('#continue-button');
-  await tap('#album-button');
+  await tool('#album-button');
   await expectText('#album-title', /My Changsha Album/);
   await page.locator('.album-item').waitFor();
   assert.equal(await page.locator('.album-item').count(), 1);

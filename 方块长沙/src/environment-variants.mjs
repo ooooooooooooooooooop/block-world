@@ -50,8 +50,14 @@ export function voxelTreeLook(x,z,habitat){
  };
 }
 
-export function voxelTreeCrown(look,diameter,bottom,height){
- const {tiers,tint,silhouette}=VOXEL_CROWNS[look.shape],w=diameter*look.width*(look.shape==='pine'?.81:1);
+const crownCornerDiameter=Object.fromEntries(Object.entries(VOXEL_CROWNS).map(([shape,{tiers}])=>[
+ shape,2*Math.max(...tiers.map(([x,,z,sx,,sz])=>Math.hypot(Math.abs(x)+sx/2,Math.abs(z)+sz/2))),
+]));
+
+export function voxelTreeCrown(look,diameter,bottom,height,{fitRadius=false}={}){
+ const {tiers,tint,silhouette}=VOXEL_CROWNS[look.shape];
+ // Radius-fit crowns stay within the same circular envelope at every yaw.
+ const w=fitRadius?diameter/crownCornerDiameter[look.shape]:diameter*look.width*(look.shape==='pine'?.81:1);
  const h=height*look.height;
  return tiers.map(([x,y,z,sx,sy,sz],i)=>({
   role:'leaf', position:[x*w,bottom+(y+sy/2)*h,z*w], size:[sx*w,sy*h,sz*w],

@@ -7,9 +7,48 @@ import {registerOffline} from '../src/pwa.mjs';
 const root = new URL('../', import.meta.url);
 const origin = 'https://city.test/';
 const source = await readFile(new URL('sw.js', root), 'utf8');
-const version = /const VERSION = '([^']+)'/.exec(source)[1];
+const version = 'development-2';
 const shell = 'bw-shell-' + version;
-const runtime = 'bw-runtime-' + version;
+const data = 'bw-data-' + version, media = 'bw-media-' + version;
+const v02EconomyModules = [
+  '/src/economy-core.mjs',
+  '/src/economy-store.mjs',
+  '/src/economy-catalog.mjs',
+  '/src/economy-ui.mjs',
+  '/src/street-orders.mjs',
+  '/src/street-tricks.mjs',
+  '/src/street-toys.mjs',
+  '/src/street-toy-visuals.mjs',
+];
+const lazyRoomModules = [
+  '/src/room-protocol.mjs',
+  '/src/multiplayer-client.mjs',
+  '/src/multiplayer-peers.mjs',
+];
+
+async function collectStaticImportClosure(entries) {
+  const visited = new Set();
+  const queue = [...entries];
+  while (queue.length) {
+    const pathname = queue.shift();
+    if (visited.has(pathname)) continue;
+    visited.add(pathname);
+    const fileUrl = new URL(pathname.slice(1), root);
+    const code = await readFile(fileUrl, 'utf8');
+    for (const match of code.matchAll(/(?:^|\n)\s*import\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/g)) {
+      const specifier = match[1];
+      if (specifier === 'three') {
+        visited.add('/vendor/three/three.module.js');
+        continue;
+      }
+      if (!specifier.startsWith('.')) continue;
+      const resolved = new URL(specifier, fileUrl);
+      const rel = '/' + resolved.href.slice(root.href.length);
+      if (!visited.has(rel)) queue.push(rel);
+    }
+  }
+  return [...visited].sort();
+}
 
 function worker(script = source) {
   const handlers = new Map(), stores = new Map();
@@ -77,8 +116,18 @@ test('install precaches the shell and fails on an incomplete response', async ()
   const sw = worker();
   await sw.event('install');
   const paths = [...sw.stores.get(shell).keys()].map(url => new URL(url).pathname);
-  for (const path of ['/', '/styles.css', '/manifest.webmanifest', '/src/app.mjs', '/vendor/three/three.module.js']) {
+  for (const path of ['/', '/styles.css', '/manifest.webmanifest', '/src/app.mjs',
+    '/src/player-appearance.mjs', '/src/player-preview.mjs', '/src/app-character-creator.mjs',
+    '/src/street-life.mjs', ...v02EconomyModules, '/vendor/three/three.module.js']) {
     assert.ok(paths.includes(path), path);
+  }
+  const closure = await collectStaticImportClosure(v02EconomyModules);
+  for (const path of closure) {
+    assert.ok(paths.includes(path), `missing closure module in shell: ${path}`);
+    assert.ok(!lazyRoomModules.includes(path), `offline economy closure must stay separate from lazyRoomModules: ${path}`);
+  }
+  for (const roomPath of lazyRoomModules) {
+    assert.ok(!paths.includes(roomPath), `lazyRoomModule must not be precached in shell: ${roomPath}`);
   }
   assert.ok(paths.every(path => !path.startsWith('/data/')));
   const failed = worker();
@@ -92,11 +141,13 @@ test('shell and runtime refresh online and fall back to visited resources offlin
   await sw.event('install');
   sw.setNetwork(() => new Response('updated'));
   assert.equal(await (await sw.fetch('/index.html?inspect')).text(), 'updated');
+  assert.equal(await (await sw.fetch('/data/street-life.json')).text(), 'updated');
   assert.equal(await (await sw.fetch('/data/chunks/0_0.json')).text(), 'updated');
   sw.setNetwork(() => new Response('new chunk'));
   assert.equal(await (await sw.fetch('/data/chunks/0_0.json')).text(), 'new chunk');
   sw.setNetwork(() => { throw new Error('offline'); });
   assert.equal(await (await sw.fetch('/')).text(), 'updated');
+  assert.equal(await (await sw.fetch('/data/street-life.json')).text(), 'updated');
   assert.equal(await (await sw.fetch('/data/chunks/0_0.json')).text(), 'new chunk');
   assert.equal((await sw.fetch('/data/chunks/0_1.json')).type, 'error');
 });
@@ -118,23 +169,33 @@ test('does not write errors, partials or non-200 success responses', async () =>
     sw.setNetwork(() => new Response('', {status, headers: status === 200 ? {'Content-Range': 'bytes 0-0/10'} : {}}));
     assert.equal((await sw.fetch('/assets/a.png')).status, status);
   }
-  assert.equal(sw.stores.get(runtime).size, 0);
+  assert.equal(sw.stores.get(media).size, 0);
 });
 
-test('first-visit seed reuses resource URLs and bounds the runtime cache', async () => {
-  const sw = worker(source.replace('RUNTIME_LIMIT = 1024', 'RUNTIME_LIMIT = 2'));
-  const urls = ['/data/chunks/0_0.json', '/assets/sky.png'].map(path => new URL(path, origin).href);
-  await sw.event('message', {data: {type: 'seed-offline', urls}});
-  assert.deepEqual([...sw.stores.get(runtime).keys()], urls);
-  await Promise.all([sw.fetch('/assets/next.png'), sw.fetch('/assets/last.png')]);
-  assert.deepEqual([...sw.stores.get(runtime).keys()], ['/assets/next.png', '/assets/last.png'].map(path => origin.slice(0, -1) + path));
+test('first-visit seed separates data and media and evicts by last use and bytes', async () => {
+  const sw=worker(source.replace('150 * 1024 * 1024','12').replace('300 * 1024 * 1024','12'));
+  const urls=['data/chunks/0_0.json','assets/sky.png'].map(path=>origin+path);
+  await sw.event('message',{data:{type:'seed-offline',urls}});
+  assert.deepEqual([...sw.stores.get(data).keys()],[urls[0]]);
+  assert.deepEqual([...sw.stores.get(media).keys()],[urls[1]]);
+  await sw.fetch('/assets/next.png');
+  sw.setNetwork(()=>{throw Error('offline');});
+  assert.equal(await (await sw.fetch('/assets/sky.png')).text(),'online');
+  sw.setNetwork(()=>new Response('online'));
+  await sw.fetch('/assets/last.png');
+  assert.deepEqual([...sw.stores.get(media).keys()],[urls[1],origin+'assets/last.png']);
+  await sw.event('install');
+  for(let n=0;n<2000;n++)await sw.fetch('/data/chunks/'+n+'_0.json');
+  assert.deepEqual([...sw.stores.get(data).keys()],[origin+'data/chunks/1998_0.json',origin+'data/chunks/1999_0.json']);
+  for(const path of ['src/app.mjs','src/pwa.mjs','vendor/three/three.module.js'])assert.ok(sw.stores.get(shell).has(origin+path));
+  assert.equal(sw.stores.get(media).size,2);
 });
 
 test('activation prunes obsolete game caches only and claims the client', async () => {
   const sw = worker();
-  for (const name of ['bw-shell-old', 'bw-runtime-old', shell, runtime, 'other-app']) await sw.caches.open(name);
+  for (const name of ['bw-shell-old', 'bw-runtime-old', 'bw-data-old','bw-media-old', shell, data, media, 'other-app']) await sw.caches.open(name);
   await sw.event('activate');
-  assert.deepEqual(await sw.caches.keys(), [shell, runtime, 'other-app']);
+  assert.deepEqual(await sw.caches.keys(), [shell, data, media, 'other-app']);
   assert.equal(sw.claimed, true);
 });
 
@@ -148,4 +209,56 @@ test('registration silently handles blocked, missing and insecure environments',
   await registerOffline({isSecureContext: true, navigator: {}});
   await registerOffline({isSecureContext: false, navigator: {serviceWorker: {register}}});
   assert.deepEqual(calls, [{url: './sw.js', options: {updateViaCache: 'none'}}]);
+});
+
+test('worker version is deterministic and tracks source bytes',async t=>{
+  const {mkdtemp,writeFile,mkdir,readdir,rm}=await import('node:fs/promises');
+  const {resolve}=await import('node:path');
+  const {tmpdir}=await import('node:os');
+  const {createHash}=await import('node:crypto');
+  const base=await mkdtemp(resolve(tmpdir(),'cs-worker-'));
+  t.after(()=>rm(base,{recursive:true,force:true}));
+  await mkdir(resolve(base,'src'));
+  const build=await readFile(new URL('scripts/build.mjs',root),'utf8');
+  const fingerprint=runInNewContext('('+build.slice(build.indexOf('async function workerFingerprint'),build.indexOf('const template=await readFile'))+')',{createHash,resolve,readdir,readFile});
+  const path=resolve(base,'src/feature.mjs');
+  await writeFile(path,'one');
+  const original=await fingerprint(base,source);
+  assert.deepEqual([...original.modules],['./src/feature.mjs']);
+  assert.equal((await fingerprint(base,source)).version,original.version);
+  await writeFile(path,'two');
+  assert.notEqual((await fingerprint(base,source)).version,original.version);
+});
+
+test('built sw.js precaches full v0.2 economy & toy closure and separates lazyRoomModules', async () => {
+  const closure = await collectStaticImportClosure(v02EconomyModules);
+  assert.ok(source.includes('/* buildModules */'));
+  for (const roomPath of lazyRoomModules) {
+    assert.ok(!closure.includes(roomPath), `offline economy closure depends on lazy room module ${roomPath}`);
+  }
+  let distWorker = null;
+  try {
+    distWorker = await readFile(new URL('dist/sw.js', root), 'utf8');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  if (distWorker) {
+    assert.ok(!distWorker.includes("const VERSION = 'development'"), 'dist/sw.js must inject a built VERSION');
+    assert.ok(!distWorker.includes('/* buildModules */'), 'dist/sw.js must replace /* buildModules */ marker');
+    const builtVersionMatch = /const VERSION = '([^']+)'/.exec(distWorker);
+    assert.ok(builtVersionMatch && builtVersionMatch[1].length === 20);
+    const builtSw = worker(distWorker);
+    await builtSw.event('install');
+    const builtShell = 'bw-shell-' + builtVersionMatch[1];
+    const builtPaths = [...builtSw.stores.get(builtShell).keys()].map(url => new URL(url).pathname);
+    for (const path of closure) {
+      assert.ok(builtPaths.includes(path), `dist/sw.js missing v0.2 closure module: ${path}`);
+    }
+    for (const roomPath of lazyRoomModules) {
+      assert.ok(!builtPaths.includes(roomPath), `dist/sw.js must keep lazyRoomModule out of shell: ${roomPath}`);
+    }
+    await builtSw.caches.open('bw-shell-development-1');
+    await builtSw.event('activate');
+    assert.ok(!(await builtSw.caches.keys()).includes('bw-shell-development-1'));
+  }
 });

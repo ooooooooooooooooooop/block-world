@@ -178,7 +178,7 @@ test('only opaque first hits count and the two towers must appear in a single sh
 });
 
 test('photo previewMeta.place prefers visibleSubjects[0].name over nearestPoi when placeBinding is absent',()=>{
-  const appSource=readFileSync(new URL('../src/app.mjs',import.meta.url),'utf8');
+  const appSource=readFileSync(new URL('../src/app-album.mjs',import.meta.url),'utf8');
   const placeExprMatch=appSource.match(/previewMeta=\{id:photoId\(\),place:([^,]+),poiId:/);
   assert.ok(placeExprMatch,'previewMeta.place expression should exist in src/app.mjs');
   const resolvePlace=new Function('captured','visibleSubjects','s',`return (${placeExprMatch[1]});`);

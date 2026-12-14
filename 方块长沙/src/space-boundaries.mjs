@@ -135,7 +135,9 @@ function standingCapRise(boundary,radius,point){
    if(Math.hypot(point.x-c.a[0]-dx*t,point.z-c.a[1]-dz*t)<=reach)slope=Math.max(slope,c.slope);
   }
  }
- return radius*slope+(boundary.contactTolerance??1e-6)*2+(boundary.footContactSkin??0);
+ // Bridge cap facets need a half-metre interpolation span at their seams.
+ // The collision footprint still uses the actor's actual radius.
+ return Math.max(radius,.5)*slope+(boundary.contactTolerance??1e-6)*2+(boundary.footContactSkin??0);
 }
 export function triangleSolidHit(boundary,point,radius,height){
  if(point.y>=boundary.maxY-1e-6||point.y+height<=boundary.minY+1e-6)return false;

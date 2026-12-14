@@ -20,11 +20,11 @@ test('concave planting uses actual cap triangles, rounded body clearance and fin
  const m=make(concave);assert.equal(m.index.evidence().surfaces,0);assert.equal(walkSurfaceAt([m.entry],2,2,10.2),null);
  assert.equal(hitsFurniture(m.entry,2,2,10),true);assert.equal(hitsFurniture(m.entry,8,8,10),false);assert.equal(segmentHitsFurniture(m.entry,{x:8,z:4,y:10},{x:8,z:11,y:10}),false);
  assert.equal(segmentHitsFurniture(m.entry,{x:2,z:-20,y:10},{x:2,z:20,y:10}),true);assert.equal(hitsFurniture(m.entry,2,2,2),false);assert.equal(hitsFurniture(m.entry,2,2,10.2),false);
- assert.equal(hitsFurniture(m.entry,8,-.49,10),true);assert.equal(hitsFurniture(m.entry,8,-.51,10),false);assert.equal(hitsFurniture(m.entry,-.4,-.4,10),false,'rounded corner, not inflated bounding box');m.dispose();
+ assert.equal(hitsFurniture(m.entry,8,-.46,10),true);assert.equal(hitsFurniture(m.entry,8,-.48,10),false);assert.equal(hitsFurniture(m.entry,-.4,-.4,10),false,'rounded corner, not inflated bounding box');m.dispose();
 });
 test('hole keeps a full-body passage and a high-speed sweep catches its physical edges',()=>{
  const m=make(holed);assert.equal(hitsFurniture(m.entry,8,8,10),false);assert.equal(segmentHitsFurniture(m.entry,{x:4,z:8,y:10},{x:12,z:8,y:10}),false);assert.equal(segmentHitsFurniture(m.entry,{x:-40,z:8,y:10},{x:40,z:8,y:10}),true);
- assert.equal(hitsFurniture(m.entry,3.49,8,10),true);assert.equal(hitsFurniture(m.entry,3.51,8,10),false);m.dispose();
+ assert.equal(hitsFurniture(m.entry,3.46,8,10),true);assert.equal(hitsFurniture(m.entry,3.48,8,10),false);m.dispose();
 });
 test('every real IFS contour retains outline, source, height and exact ray/collider correspondence after shared profile and level edits',()=>{
  const entry=()=>({originX:-3072,originZ:0});

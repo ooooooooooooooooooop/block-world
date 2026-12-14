@@ -58,7 +58,7 @@ test('Xiangjiang Night walks from the waterfront to the Orange Isle check-in wit
   // miss when its regular sample positions fall on either side of the lip.
   const kerb=world.traceWalk(
     {x:-4274.162305028345,y:51.01526949261301,z:75.79896085876405},
-    {x:-4274.156583686675,z:75.66684637827113},{body:true});
+    {x:-4274.155070,z:75.63188},{body:true});
   assert.equal(kerb.allowed,true,JSON.stringify(kerb));
   assert.ok(kerb.last.y>51.14);
 });

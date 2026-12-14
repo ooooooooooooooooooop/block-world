@@ -187,8 +187,8 @@ test('515 production tiles sweep with source IDs, verified anchors, bounded batc
 
 test('E keeps NPC priority and movement clears procedural rest',()=>{
  const source=readFileSync('src/app.mjs','utf8');
- const press=source.slice(source.indexOf("if(action==='interact'"),source.indexOf("if(action==='interact'")+650);
- assert.ok(press.indexOf('world.interact()')<press.indexOf('world.getPlaceInteractionCandidate()'));
+ const press=source.slice(source.indexOf('function handleAction('),source.indexOf('function syncBikeControls('));
+ assert.match(press,/world\.interact\(\)[\s\S]*?world\.getPlaceInteractionCandidate\(\)/);
  assert.match(source,/const npc=world\.getInteractionCandidate\(\),candidate=npc\?null:/);
  assert.match(source,/if\(restingBenchId&&candidate\?\.place\.id!==restingBenchId\)clearRest\(\)/);
  assert.match(source,/bench\?\.proceduralPublicFurniture\?/);

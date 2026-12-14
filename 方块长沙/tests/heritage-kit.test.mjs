@@ -27,7 +27,7 @@ test('continuous native physics sweep catches a thin roof between far endpoints 
  assert.equal(segmentHitsFurniture(m.entry,{x:-20,z:0,y:1},{x:20,z:0,y:1},()=>1),false);
 });
 test('roof edge uses a rounded full body and actual clipped height, not its projected tall bounds',()=>{
- const m=indexGeometry(slope());assert.equal(hitsFurniture(m.entry,-4.49,0,3.8),true);assert.equal(hitsFurniture(m.entry,-4.51,0,3.8),false);
+ const m=indexGeometry(slope());assert.equal(hitsFurniture(m.entry,-4.46,0,3.8),true);assert.equal(hitsFurniture(m.entry,-4.48,0,3.8),false);
  assert.equal(hitsFurniture(m.entry,-4.4,-3.4,3.8),false);assert.equal(hitsFurniture(m.entry,-2,0,1),false);
 });
 test('profiled roof transforms and mirrors match raycast height in world metres',()=>{

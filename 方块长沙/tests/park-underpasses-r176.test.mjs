@@ -39,7 +39,7 @@ test('R176 recovers exactly 22 Malanshan samples and preserves all 16066 R175 pa
 
 for(const {tile,deck,lower} of crossings){
   test(`the production body clears Malanshan ${deck}/${lower} in both directions`,t=>{
-    assert.deepEqual(ACTOR_BODY,{radius:.5,height:1.96,gap:.05});
+    assert.deepEqual(ACTOR_BODY,{radius:.47,height:1.82,gap:.05});
     const e=greenwayUnderpassFixture(t,read(`chunks/${tile}.json`),new Set([deck,lower].map(String)));
     const road=e.roads.find(r=>r.id===String(lower));
     assert.ok(road.groundConforming&&e.furniture.some(o=>o.spaceId===String(deck)));

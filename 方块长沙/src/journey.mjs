@@ -6,6 +6,7 @@ import {dedupePhotoSubjects} from './scene-subjects.mjs';
 // Travel progress is shared by the HUD, journal, field guide and local save.
 // Only completed world interactions and successful photo transactions enter it.
 const records = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+const streetFindId = /^[a-z][a-z0-9-]{0,47}$/;
 const finiteDistance = (value) => Number.isFinite(Number(value)) ? Math.max(0, Number(value)) : 0;
 
 export function guideSubjects(data) {
@@ -57,6 +58,10 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
     quests: structuredClone(records(restored.quests)),
     npcMemory: structuredClone(records(restored.npcMemory)),
     unlocks: structuredClone(records(restored.unlocks)),
+    streetFinds: Object.fromEntries(['food','catch'].map(kind=>[kind,Object.fromEntries(
+      Object.entries(records(restored.streetFinds?.[kind]))
+        .filter(([id,count])=>streetFindId.test(id)&&Number.isSafeInteger(count)&&count>0),
+    )])),
     distance: Math.max(finiteDistance(distance), finiteDistance(restored.distance)),
     distanceRidden: Math.max(finiteDistance(distanceRidden), finiteDistance(restored.distanceRidden)),
   };
@@ -149,6 +154,14 @@ export function createJourney({ pois = [], saved, legacyVisited = [], distance =
     ];
   }
   return { discover, savedPhoto, recordPhotoStamps, talk, observeDistance, goals, milestones, exploration,
+    recordStreetFind(kind,id){
+      if(!Object.hasOwn(state.streetFinds,kind)||typeof id!=='string'||!streetFindId.test(id))return false;
+      const finds=state.streetFinds[kind];
+      const count=Object.hasOwn(finds,id)?finds[id]:0;
+      if(count===Number.MAX_SAFE_INTEGER)return false;
+      finds[id]=count+1;
+      return true;
+    },
     getSavedPhotoIds: () => Object.keys(state.photos),
     getSavedPhoto: id => Object.hasOwn(state.photos,id) ? structuredClone(state.photos[id]) : null,
     getQuest: id => structuredClone(Object.hasOwn(state.quests,id)?records(state.quests[id]):{}),

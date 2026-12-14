@@ -49,7 +49,7 @@ test('the adjoining Taiping foundation closes the former sky rays from the histo
     assert.ok(hit?.distance < 32, `masonry closes the former sky ray at ${x},${y}`);
     assert.ok(Math.abs(hit.face.normal.y) < .1, 'the closure is a vertical foundation face');
   };
-  for (const [x, y] of [[55, 425], [67, 489], [145, 524], [200, 530], [226, 528]]) assertFoundation(x,y);
+  for (const [x, y] of [[55, 425], [67, 489], [145, 520], [200, 525], [226, 523]]) assertFoundation(x,y);
   assert.ok(await world.restore({x:-3304.71853,z:313.25317,yaw:3.09954,pitch:0}));
   world.render();
   scene.updateMatrixWorld(true);

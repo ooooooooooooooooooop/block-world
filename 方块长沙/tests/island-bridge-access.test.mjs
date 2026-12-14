@@ -53,20 +53,31 @@ function fixture(t){
 function walking(e){
  const surface=(x,z,ref)=>walkSurfaceAt([e],x,z,ref)?.y??roadOrTerrainHeight(e,x,z,ref);
  const blocked=(x,z,y)=>hitsFurniture(e,x,z,y,ACTOR_BODY)||e.buildings.some(b=>hitsBuilding(b,x,z,y,ACTOR_BODY));
+ const standingFurniture=e.furniture.filter(b=>b.kind!=='walking-solid');
+ const standingEntry={furniture:standingFurniture,furnitureIndex:createPlanarIndex(standingFurniture,furnitureBounds)};
  const fits=(x,z,y)=>walkFootprintFits([e],x,z,y,bodyRadius);
- const contact=(a,b,y,checks)=>walkStepContact([e],a,b,{radius:bodyRadius,baseY:y,onCandidate:c=>checks?.push(c),clearSweep:(p,caps)=>clearStepSweep([e],a,p,caps,ACTOR_BODY,y),clearDescent:p=>clearStepDescent([e],a,p)});
+ const contact=(a,b,y,checks,accept=()=>true)=>walkStepContact([e],a,b,{radius:bodyRadius,baseY:y,onCandidate:c=>checks?.push(c),
+  clearSweep:(p,caps)=>accept(p)&&clearStepSweep([e],a,p,caps,ACTOR_BODY,y),clearDescent:p=>accept(p)&&clearStepDescent([e],a,p)});
  const stand=(p,{resolvedY,supportReferenceY}={})=>{
   let y=resolvedY??surface(p.x,p.z,p.y);
   if(resolvedY==null&&p.y>y+.05&&p.y-y<=.72){const step=contact({...p,y},p,y);if(step&&Math.abs(step.y-p.y)<.05){y=step.y;supportReferenceY=step.supportReferenceY;}}
-  return Math.abs(p.y-y)<=.2&&!blocked(p.x,p.z,y)&&fits(p.x,p.z,supportReferenceY??y)&&!hitsFurniture(e,p.x,p.z,y,{...ACTOR_BODY,radius:bodyRadius})?{y}:null;
+  return Math.abs(p.y-y)<=.2&&fits(p.x,p.z,supportReferenceY??y)&&
+   !e.buildings.some(b=>hitsBuilding(b,p.x,p.z,y,ACTOR_BODY))&&
+   !hitsFurniture(standingEntry,p.x,p.z,y,{...ACTOR_BODY,radius:bodyRadius})?{y}:null;
  };
- const trace=(a,b)=>traceWalk(a,b,{probeStep:(from,to)=>{
+ const trace=(a,b,{spacing}={})=>traceWalk(a,b,{spacing,probeStep:(from,to)=>{
   const y=surface(to.x,to.z,from.y),target={...to,y};
   if(Math.abs(y-from.y)>.72)return{blocked:true,reason:'step-height'};
   const at=(x,z)=>sweptFootHeight(from,target,x,z,surface(x,z,from.y));
   const occupied=blocked(to.x,to.z,y)||segmentHitsFurniture(e,from,target,at,ACTOR_BODY);
   const checks=[],step=occupied?contact(from,to,y,checks):null,result=step?{y:step.y,supportReferenceY:step.supportReferenceY}:{y,blocked:occupied};
-  return acceptedActorSupport(from,to,result,stand)?result:{y:result.y,blocked:true,reason:occupied?JSON.stringify({y,to,checks,hits:e.furnitureIndex.query(to.x-.7,to.z-.7,to.x+.7,to.z+.7).filter(o=>segmentHitsFurniture({furniture:[o]},from,target,at,ACTOR_BODY)).map(o=>o.spaceId??o.id)}):'incomplete-body-support'};
+  if(acceptedActorSupport(from,to,result,stand))return result;
+  if(!result.blocked){
+   const baseY=result.supportReferenceY??result.y;
+   const landing=contact(from,to,baseY,checks,p=>acceptedActorSupport(from,to,{y:p.y,supportReferenceY:baseY},stand));
+   if(landing)return {y:landing.y,supportReferenceY:landing.supportReferenceY};
+  }
+  return {y:result.y,blocked:true,reason:occupied?JSON.stringify({y,to,checks,hits:e.furnitureIndex.query(to.x-.7,to.z-.7,to.x+.7,to.z+.7).filter(o=>segmentHitsFurniture({furniture:[o]},from,target,at,ACTOR_BODY)).map(o=>o.spaceId??o.id)}):'incomplete-body-support'};
  }});
  return{stand,surface,trace};
 }
@@ -119,14 +130,16 @@ test('the actual island road graph and the two sidewalk profiles route up and do
  const roads=buildGraph({nodes,edges:rawGraph.edges.filter(([a,b])=>ids.has(a)&&ids.has(b)),snapRadius:rawGraph.snapRadius});
  const pathFor=r=>[...e.pedestrianPaths,...e.navigationPaths].find(p=>p.id===r.id);
  const connections=e.walkConnections.map(r=>fitWalkConnection(r,{corridor:createWalkCorridor(pathFor(r),{fits:p=>Boolean(stand(p)),hasModel:()=>true}),standingAt:stand}));
- const network=await buildWalkNetwork(roads,connections,{trace,bodyTrace:trace,standingAt:stand,roadHeight:p=>surface(p.x,p.z,p.y)});
+ const network=await buildWalkNetwork(roads,connections,{trace,bodyTrace:trace,
+  bridgeContactTrace:(a,b)=>trace(a,b,{spacing:.07}),standingAt:stand,roadHeight:p=>surface(p.x,p.z,p.y)});
  for(const fact of facts){
   const id=fact.id+':path',sidewalk=connections.find(r=>r.id==='source-bridge-sidewalk:'+fact.hostRoad),deck=fact.points.at(-1);
   const upper=sidewalk.points.find(p=>Math.abs(p.x-deck.x)>8&&Math.abs(p.x-deck.x)<11);
   assert.ok(upper,'tested upper destination is beyond the stair mouth');
   const foot=fact.points[0],lower=connections.find(r=>r.id==='source-ground-road:'+fact.groundRoad),ground=lower.points.find(p=>Math.hypot(p.x-foot.x,p.z-foot.z)>7);
   assert.ok(ground,'tested lower destination lies on the existing road beyond the stair foot');
-  for(const p of [foot,deck])assert.ok(network.evidence.accepted.some(r=>r.kind==='road-contact'&&Math.hypot(network.graph.nodes.get(r.from).x-p.x,network.graph.nodes.get(r.from).z-p.z)<.01),'both levels join the original road graph');
+  for(const p of [foot,deck])assert.ok(network.evidence.accepted.some(r=>r.kind==='road-contact'&&Math.hypot(network.graph.nodes.get(r.from).x-p.x,network.graph.nodes.get(r.from).z-p.z)<.01),
+   `both levels join the original road graph: ${id} ${JSON.stringify(p)}`);
   for(const [from,to]of [[ground,upper],[upper,ground]]){
    const route=await findWalkRoute(network.graph,from,to,{trace,maxStartDistance:5,targetRadius:5});
    assert.ok(route.reachable,`${id} ${route.reason}; ${JSON.stringify({from,to,contacts:network.evidence.accepted.filter(r=>r.kind==='road-contact').map(r=>[network.graph.nodes.get(r.from),network.graph.nodes.get(r.to)]),rejected:route.physicalValidation.rejected.slice(0,4),network:network.evidence.rejected.slice(0,4)})}`);

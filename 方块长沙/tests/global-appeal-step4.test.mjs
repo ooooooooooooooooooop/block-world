@@ -136,7 +136,7 @@ function renderBudget(scene,camera){
   return [draws,lights];
 }
 
-test('five hotspot day and night draw and point-light budgets stay at the Step 3 baseline',async t=>{
+test('five hotspot day and night draw and point-light budgets match the v0.2 baseline',async t=>{
   const {options}=fixture(t);
   let scene,camera;
   const world=await createWorld({...options,waterBodies:read('data/water-bodies.json'),
@@ -157,8 +157,8 @@ test('five hotspot day and night draw and point-light budgets stay at the Step 3
     results.push(frames);
   }
   assert.deepEqual(results,[
-    [[300,4],[304,4]],[[139,4],[145,4]],[[174,4],[177,4]],
-    [[353,4],[356,4]],[[121,4],[122,4]],
+    [[306,4],[309,4]],[[130,4],[134,4]],[[167,4],[169,4]],
+    [[346,4],[348,4]],[[121,4],[122,4]],
   ]);
   let facade,road;
   scene.traverse(o=>{

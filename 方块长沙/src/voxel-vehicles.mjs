@@ -1,21 +1,23 @@
 import * as THREE from 'three';
 
 export const VEHICLE_MODELS = {
-  sedan: { width: 1.78, length: 4.25, height: .8 },
-  taxi: { width: 1.78, length: 4.25, height: .8 },
-  suv: { width: 1.78, length: 4.25, height: .8 },
-  bus: { width: 2.45, length: 10.1, height: 2.24 },
+  // Nominal body dimensions in metres, excluding mirrors and roof fittings.
+  sedan: { width: 1.8, length: 4.6, height: 1.45, halfAxle: 1.35, lampY: .48 },
+  taxi: { width: 1.82, length: 4.72, height: 1.48, halfAxle: 1.39, lampY: .49 },
+  suv: { width: 1.88, length: 4.7, height: 1.72, halfAxle: 1.39, lampY: .59 },
+  bus: { width: 2.5, length: 10.9, height: 3.0, halfAxle: 2.76, lampY: 1.05 },
 };
 const glass = 0x304757, sky = 0x668697, rubber = 0x1d2025, trim = 0x333d44;
 
 export function vehicleParts(type) {
-  const {width:w,length:l,height:h} = VEHICLE_MODELS[type];
+  const {width:w,length:l,height:h,halfAxle:axle,lampY} = VEHICLE_MODELS[type];
   const bus = type === 'bus', suv = type === 'suv', taxi = type === 'taxi';
-  const axle = bus ? 2.8 : 1.36, radius = bus ? .49 : suv ? .37 : .32;
-  const belt = bus ? 1.47 : suv ? .93 : .78;
-  const cabin = bus ? l-.34 : suv ? 2.93 : 2.22;
-  const windowH = bus ? .93 : suv ? .51 : .40;
-  const top = belt + windowH, rear = bus ? 0 : suv ? -.42 : -.20;
+  const radius = bus ? .49 : suv ? .37 : .32;
+  const belt = bus ? 1.68 : suv ? 1.06 : taxi ? .90 : .87;
+  const cabin = bus ? l-.38 : suv ? 3.12 : taxi ? 2.58 : 2.48;
+  const roofThickness = .098;
+  const top = h-roofThickness, windowH = top-belt;
+  const rear = bus ? 0 : suv ? -.42 : -.20;
   const parts = [];
   const box = (role,x,y,z,sx,sy,sz,color=null,glow=0) =>
     parts.push({role,x,y,z,sx,sy,sz,color,glow});
@@ -35,17 +37,17 @@ export function vehicleParts(type) {
     wheel('hub',x+side*(depth*.51+.016),radius,z,.026,radius*.185,0x526069);
   }
   for(const side of [-1,1]){
-    const z = side*(l/2-.065), y = h*.56;
+    const z = side*(l/2-.066), y = lampY;
     box('bumper',0,bus?.35:.28,z,w*.95,.14,.124,trim);
     box('bumper-edge',0,bus?.43:.36,z,w*.84,.036,.131,0x889398);
     for(const x of [-.34*w,.34*w]){
       box('lamp-bezel',x,y,z,w*.277,.25,.12,trim);
-      box('lamp-lens',x,y,side*(l/2-.018),w*.23,side>0?.18:.15,.037,side>0?0xe4e6cc:0xcb3840);
+      box('lamp-lens',x,y,side*(l/2-.019),w*.23,side>0?.18:.15,.037,side>0?0xe4e6cc:0xcb3840);
     }
   }
-  box('grille',0,h*.56,l/2-.017,w*.39,bus?.43:.23,.037,0x202a30);
+  box('grille',0,lampY,l/2-.02,w*.39,bus?.43:.23,.037,0x202a30);
   for(let row=-1;row<=1;row++){
-    box('grille-slat',0,h*.56+row*(bus?.1:.06),l/2+.004,w*.34,.018,.017,0x8a9699);
+    box('grille-slat',0,lampY+row*(bus?.1:.06),l/2-.0085,w*.34,.018,.017,0x8a9699);
   }
   const cabinW = bus ? w : w*.87, pillar = taxi ? 0xeff0e4 : null;
   const stepInset = bus ? .035 : suv ? .074 : .13;
@@ -53,7 +55,7 @@ export function vehicleParts(type) {
     box('cabin-frame',0,belt+windowH*(step+.5)/3,rear,cabinW-.04,windowH/3,
       cabin-2*(stepInset*step+.04),pillar);
   }
-  box('roof',0,top+.038,rear,cabinW,.098,cabin-(bus?.05:suv?.24:.53),pillar);
+  box('roof',0,top+roofThickness/2,rear,cabinW,roofThickness,cabin-(bus?.05:suv?.24:.53),pillar);
   for(const side of [-1,1]){
     const x = side*(cabinW/2-.01), bays = bus ? 5 : 2;
     const bay = (cabin-4*stepInset-.25)/bays;
@@ -62,7 +64,7 @@ export function vehicleParts(type) {
       box('side-window',x,belt+windowH*.48,z,.055,windowH*.83,bay-.065,glass);
       box('window-reflection',x+side*.029,belt+windowH*.76,z,.008,.032,bay-.14,sky);
     }
-    box('mirror',side*(w*.51+.04),belt+.08,rear+cabin*.39,.17,.13,.20,trim);
+    box('mirror',side*(w/2+.04),belt+.08,rear+cabin*.39,.17,.13,.20,trim);
     if(suv)box('roof-rail',side*w*.30,top+.135,rear,.085,.10,cabin*.74,trim);
     if(taxi)box('two-tone-stripe',side*w*.498,belt-.09,0,.022,.16,l-.28,0xeff0e4);
   }

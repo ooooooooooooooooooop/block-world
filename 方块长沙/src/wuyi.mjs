@@ -43,7 +43,7 @@ import {clipGroundWalkPath,registerWalkConnection} from './walk-connections.mjs'
 const inside = (x,z,b=WUYI.sampleBounds)=>x>=b.minX&&x<=b.maxX&&z>=b.minZ&&z<=b.maxZ;
 export const inWuyi = inside;
 // Public ground inside OSM park 268748336. Aim between the source tower footprints; camera placement is estimated.
-export const wuyiStart = {...WUYI.start,x:-2790,z:93,yaw:2.53,pitch:.52};
+export const wuyiStart = {...WUYI.start,x:-2790,z:93,yaw:2.53,pitch:.58};
 // Coarse DEM contains rooftop/viaduct artifacts here. Photo-informed local grading
 // is an authored approximation, not a surveyed elevation. Blend at its boundary.
 const legacyGrade=[{type:'rectangular-plane',bounds:WUYI.sampleBounds,blend:100,origin:[-2864,124],targetY:62.5,gradient:[.0013,.0035]}];

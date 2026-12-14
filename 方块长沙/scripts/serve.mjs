@@ -16,9 +16,22 @@ const lanControl=isGame?createLanControl({gameRoot}):null,compressionCache=creat
 const types={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.geojson':'application/geo+json; charset=utf-8','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml','.woff2':'font/woff2','.woff':'font/woff','.csv':'text/csv; charset=utf-8','.wav':'audio/wav','.mp3':'audio/mpeg','.ogg':'audio/ogg','.glb':'model/gltf-binary'};
 types['.webmanifest']='application/manifest+json';
 const compressible=new Set(['.html','.mjs','.js','.css','.json','.geojson','.svg','.csv','.webmanifest']);
+const controls=new Set(['/__game_lan','/__game_health','/__game_shutdown']);
+function acceptsControlHost(req){
+  const authority=req.headers.host?.toLowerCase();
+  const activePort=req.socket.localPort;
+  if(!authority||!activePort)return false;
+  if(['127.0.0.1','localhost','[::1]'].some(name=>authority===name+':'+activePort))return true;
+  return lan&&lanAddresses(activePort).some(({address})=>authority===address+':'+activePort);
+}
 const server=http.createServer(async(req,res)=>{
   let requested;try{requested=decodeURIComponent(new URL(req.url,'http://localhost').pathname);}catch{res.writeHead(400).end();return;}
   if(requested.includes('\\')){res.writeHead(400).end();return;}
+  if(controls.has(requested)&&!acceptsControlHost(req)){
+    req.resume();
+    res.writeHead(403,{'Cache-Control':'no-store'}).end('Forbidden');
+    return;
+  }
   if(requested==='/') requested='/index.html';
   if(requested==='/__game_lan'&&lanControl){await lanControl.handle(req,res,{canManage:local(req)&&root===gameRoot&&!lan});return;}
   if(requested==='/__game_health'){

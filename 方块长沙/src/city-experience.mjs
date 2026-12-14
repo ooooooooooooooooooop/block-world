@@ -54,12 +54,12 @@ export function createCityExperience(pois=[],narratives=null) {
   const visitGoal=p=>{const poiId=p.visitPoiId??p.id,n=narrativeById?.[poiId];return {id:'visit:'+poiId,poiId,objectId:poiObjectId(p),pointRole:p.pointRole??'representative',title:'走近'+p.name,short:p.name,type:'visit',world:p.world,
       district:p.district,detail:n?.detail??'沿可通行的道路走近并停留，留下到访记录；入口以现场通行条件为准。',stamp:n?.stamp??p.name+'足迹',stampNote:n?.stampNote??'',hasNarrative:Boolean(n?.detail)};};
   const visits=pois.filter(located).map(visitGoal);
-  const all=[...PHOTO_LOOKOUTS.map(g=>({...g,representativeWorld:g.world,world:g.observationWorld??g.world,pointRole:g.observationWorld?'observation':g.pointRole})),...visits];
-  const byId = new Map(all.map(g=>[g.id,g]));
+  const photoLookouts=PHOTO_LOOKOUTS.map(g=>({...g,representativeWorld:g.world,world:g.observationWorld??g.world,pointRole:g.observationWorld?'observation':g.pointRole}));
+  const byId = new Map([...photoLookouts,...visits].map(g=>[g.id,g]));
   function registerPlace(place){
     if(!located(place))return null;
     const goal=visitGoal(place);
-    if(!byId.has(goal.id)){byId.set(goal.id,goal);all.push(goal);}
+    if(!byId.has(goal.id)){byId.set(goal.id,goal);visits.push(goal);}
     byId.set('visit:'+place.id,byId.get(goal.id));
     return byId.get(goal.id);
   }
@@ -68,8 +68,7 @@ export function createCityExperience(pois=[],narratives=null) {
   return {
     setNarratives(value){
       narrativeById=value?.byId??value;
-      for(const goal of all){
-        if(goal.type!=='visit')continue;
+      for(const goal of visits){
         const narrative=narrativeById?.[goal.poiId];
         if(narrative?.detail){goal.detail=narrative.detail;goal.hasNarrative=true;}
         if(narrative?.stamp)goal.stamp=narrative.stamp;
@@ -79,12 +78,11 @@ export function createCityExperience(pois=[],narratives=null) {
     registerPlace,
     get:id=>byId.get(id)||null,
     nearby(state,saved) {
-      const annotated=all.map(g=>{const goal=resolved(g,state);return {...goal,...bearingTo(state,goal.world),done:completedLookout(goal,saved)};});
-      const photos=annotated.filter(g=>g.type==='photo'&&g.distance<1800).sort((a,b)=>a.distance-b.distance);
-      const places=annotated.filter(g=>g.type==='visit'&&(state.visitTargets?.[g.poiId]||state.arrivals?.some(a=>a.poiId===g.poiId))&&g.distance<5000).sort((a,b)=>a.distance-b.distance).slice(0,4);
-      return [...photos,...places];
+      const annotated=visits.map(g=>{const goal=resolved(g,state);return {...goal,...bearingTo(state,goal.world),done:completedLookout(goal,saved)};});
+      return annotated.filter(g=>(state.visitTargets?.[g.poiId]||state.arrivals?.some(a=>a.poiId===g.poiId))&&g.distance<5000).sort((a,b)=>a.distance-b.distance).slice(0,4);
     },
     tracked(saved,state=null) { let original=byId.get(saved.trackedTarget);
+      if(original?.type==='photo')return null;
       if(!original&&saved.trackedTarget?.startsWith('visit:')){
         const key=saved.trackedTarget.slice(6);
         for(const [poiId,target] of Object.entries(state?.visitTargets??{})){

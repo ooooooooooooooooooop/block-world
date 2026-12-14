@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import {CHARACTER_BIKE_CONTACTS,CHARACTER_BODY} from '../src/character.mjs';
 import {createWorld} from '../src/world.mjs';
 import {bindGameInput} from '../src/game-input.mjs';
 import {runActorFrame,ACTOR_BODY} from '../src/actor-motion.mjs';
@@ -18,6 +19,9 @@ test('opening clearance, jump and both cycling cameras on the real Wuyi scene',a
   const start=world.getState(),people=world.getNpcStates();
   assert.ok(people.length>0);
   assert.ok(people.every(n=>Math.abs(n.y-start.y)>=ACTOR_BODY.height||Math.hypot(n.x-start.x,n.z-start.z)>=12));
+  world.setCameraMode('first');
+  world.render();
+  assert.ok(Math.abs(camera.position.y-start.y-CHARACTER_BODY.eyeY)<1e-8);
   world.setCameraMode('third');
   world.update(.05,{jump:true});
   world.render();
@@ -37,18 +41,37 @@ test('opening clearance, jump and both cycling cameras on the real Wuyi scene',a
   assert.equal(world.inspectBikeSite().cruise,4,JSON.stringify(world.inspectBikeSite()));
   assert.equal(world.requestBikeToggle().accepted,true);
   world.update(.05,{forward:1});
-  for(let i=0;i<20;i++)world.update(.05);
+  for(let i=0;i<12;i++)world.update(.05,{forward:1,run:true});
+  for(let i=0;i<5;i++)world.update(.05,{forward:1,right:1,run:true});
   world.render();
   const bike=scene.getObjectByName('shared-bike');
   const bars=camera.getObjectByName('first-person-bike-handlebars');
   assert.ok(bike.visible&&!bars.visible);
-  assert.ok(Math.abs(camera.position.x-bike.getWorldPosition(new THREE.Vector3()).x)>1);
+  const offset=camera.position.clone().sub(bike.getWorldPosition(new THREE.Vector3()));
+  const {heading}=world.getState().mobility;
+  assert.ok(Math.hypot(offset.x,offset.z)>2.2);
+  assert.ok(Math.abs(offset.x*Math.cos(heading)+offset.z*Math.sin(heading))>.85);
+  assert.ok(Math.abs(bike.rotation.x)>.001&&Math.abs(bike.rotation.z)>.001);
   world.setCameraMode('first');
   world.render();
   assert.ok(bars.visible&&!bike.visible);
   assert.ok(bars.position.y<0&&bars.position.z<0&&bars.count>0);
+  const {gripX,gripY,gripZ,steeringPivotZ}=CHARACTER_BIKE_CONTACTS;
+  const eyes=[];
+  player.traverse(node=>{if(node.name==='eye-white')eyes.push(node.getWorldPosition(new THREE.Vector3()));});
+  assert.ok(camera.position.distanceTo(eyes[0].lerp(eyes[1],.5))<1e-8);
+  assert.equal(bars.rotation.x,bike.rotation.x);
+  assert.equal(bars.rotation.z,bike.rotation.z);
+  assert.ok(bars.rotation.y!==0);
+  for(const [side,name] of [[-1,'left'],[1,'right']]){
+    const grip=new THREE.Vector3(side*gripX,gripY,gripZ).applyAxisAngle(new THREE.Vector3(0,1,0),bars.rotation.y);
+    grip.z+=steeringPivotZ;
+    const palm=player.getObjectByName('arm-'+name).getObjectByName('hand').parent;
+    assert.ok(palm.getWorldPosition(new THREE.Vector3()).distanceTo(bike.localToWorld(grip))<.002);
+  }
   assert.equal(world.requestBikeDismount(),true);
-  world.update(.05);
+  for(let i=0;i<40&&world.getState().mobility.mode!=='walk';i++)world.update(.05);
+  assert.equal(world.getState().mobility.mode,'walk');
   assert.equal(bars.visible,false);
 
   const destination=CITY_ITINERARIES.flatMap(i=>i.stops).find(s=>s.observationId==='dufu-pavilion:observation');

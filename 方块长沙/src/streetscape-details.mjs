@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {allowsMotorMarkings,roadBridgeSection} from './road-sections.mjs';
 import { regionContains } from './surface-openings.mjs';
-import { SCENIC_COMPOUNDS } from './scenic-compounds.mjs';
+import { SCENIC_COMPOUNDS, compoundAirClearances } from './scenic-compounds.mjs';
+import { conflictsWithLandscapeAir } from './landscape-assembly.mjs';
 import { MEMORIAL_FACADES } from './heritage-sites.mjs';
 import { canopyCellPoint, setCanopyAttributes } from './canopy-foliage.mjs';
 import {voxelTreeLook,voxelTreeCrown} from './environment-variants.mjs';
@@ -147,6 +148,19 @@ const BENCH_COLORS = Object.freeze([0x8c5b34, 0x7a4e2d, 0x9b683e]);
 const ROOF_COLORS = Object.freeze([0x8c9298, 0x747b82, 0xa2a7ac, 0x697078]);
 const MAJOR_ROAD_KINDS = new Set(['primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street']);
 const VERGE_KINDS = new Set(['grass', 'grassland', 'meadow', 'scrub', 'flowerbed', 'greenery', 'planting']);
+// Estimated, pruned subtropical broadleaf forms. Crown diameter here is the
+// diameter of the enclosing circle, including voxel corners at every yaw.
+const STREET_TREE_FORMS = {
+  arterial:{height:12,crown:9.5,dbh:.43,spacing:18,minSpacing:10},
+  collector:{height:9.8,crown:7.0,dbh:.32,spacing:17,minSpacing:9},
+  local:{height:7.5,crown:4.4,dbh:.22,spacing:16,minSpacing:8},
+};
+
+function streetTreeForm(road) {
+  if(road.kind==='primary' && road.width>=12)return 'arterial';
+  if(['primary','secondary','tertiary'].includes(road.kind) && road.width>=8)return 'collector';
+  return 'local';
+}
 
 function segmentDistance(x, z, ax, az, bx, bz) {
   const dx = bx - ax, dz = bz - az;
@@ -171,6 +185,46 @@ function pathOverlaps(points, x, z, r) {
     const a = points[Math.max(0, i - 1)];
     return segmentDistance(x, z, a.x, a.z, b.x, b.z) < r;
   });
+}
+
+function streetCrownBase(entry,x,z,ground,top,radius) {
+  // CJJ/T 75-2023 §4.3.3. The buffers cover the road deck and canopy sway.
+  let base=ground+2.8;
+  const roads=entry.roadIndex?.query(x-radius,z-radius,x+radius,z+radius)??entry.roads??[];
+  for(const road of roads){
+    if(road.tunnel)continue;
+    const bands=road.crossSection?.bands??[];
+    const motor=allowsMotorMarkings(road);
+    const occupiedBands=bands.length?bands.filter(b=>['carriageway','sidewalk','walkway','cycleway'].includes(b.role)):
+      [{role:motor?'carriageway':'walkway',min:-(road.width??6)/2,max:(road.width??6)/2,y:0}];
+    for(let i=1;i<road.points.length;i++){
+      const a=road.points[i-1],b=road.points[i],dx=b.x-a.x,dz=b.z-a.z,length=Math.hypot(dx,dz);
+      if(!length)continue;
+      const station=((x-a.x)*dx+(z-a.z)*dz)/length;
+      const distance=segmentDistance(x,z,a.x,a.z,b.x,b.z);
+      const highStation=Math.max(0,Math.min(length,station+Math.sign(b.y-a.y)*radius));
+      const lowStation=Math.max(0,Math.min(length,station-Math.sign(b.y-a.y)*radius));
+      for(const band of occupiedBands){
+        if(distance>=Math.max(Math.abs(band.min),Math.abs(band.max))+radius)continue;
+        const surface=a.y+(b.y-a.y)*highStation/length+(band.y??0);
+        if(road.bridge&&top<=a.y+(b.y-a.y)*lowStation/length+(band.y??0)-(roadBridgeSection(road,band)?.depth??.75))continue;
+        base=Math.max(base,surface+(motor&&band.role==='carriageway'?4.65:2.65));
+      }
+    }
+  }
+  return base;
+}
+
+function streetCrownRoom(entry,x,z,base,top,radius){
+  const buildings=entry.buildingIndex?.query(x-radius,z-radius,x+radius,z+radius)??entry.buildings??[];
+  const protectedRegions=[...(entry.heritageFootprints??[]),...(entry.sourceModelFootprints??[])];
+  let room=radius;
+  for(const b of [...buildings,...protectedRegions]){
+    if(!b.polygon||b.polygon.length<3||(b.maxY??Infinity)<=base||(b.minY??-Infinity)>=top)continue;
+    if(regionContains(b,x,z))return 0;
+    room=Math.min(room,...[b.polygon,...(b.holes??[])].map(ring=>boundaryDistance(ring,x,z)));
+  }
+  return room;
 }
 
 function vergeClear(entry, candidate, supportingRoad, supportingArea, supportingSolidId) {
@@ -296,11 +350,13 @@ function plantBoxes(plant, ox, oz) {
     box(.03,.15,-.025,.35,.21,.28,color,0,.55);
     box(.06,.31,-.025,.19,.09,.16,0x809951,0,.55);
   }else{
-    const reed=kind==='reeds',h=reed?.68:.25,w=reed?.047:.059;
-    box(-.11,0,0,w,h*.70,w,color,.26);
+    // Estimated young/short bank reeds, with slightly exaggerated stems for
+    // voxel readability. A tall stand can reach 3 m in the regional flora.
+    const reed=kind==='reeds',h=reed?1.28:.25,w=reed?.016:.059;
+    box(-.11,0,0,w,h*.70,w,color,reed?.10:.26);
     box(.02,-.01,0,w,h,w,0x758b4b,-.10);
-    box(.15,0,.08,w,h*.61,w,0x9aa05b,-.35);
-    if(reed)box(.045,h*.94,0,.069,.17,.069,0x6f583d,-.10);
+    box(.15,0,.08,w,h*.61,w,0x9aa05b,reed?-.12:-.35);
+    if(reed)box(.071,h*.94,0,.094,.17,.076,0x887653,-.10);
     if(kind==='wildflower'){
       box(.08,0,-.10,.025,.30,.025,0x647a3f);
       box(.08,.28,-.10,.102,.038,.085,r<.5?0xf1edcf:0xe7d68c);
@@ -328,25 +384,8 @@ function fitVerge(heightAt, x, z, yaw, sx, sz) {
   return { y, riseX, riseZ, corners };
 }
 
-function hash2D(x, z, salt = 0) {
-  let h = (Math.imul(Math.round(x * 10), 374761393) ^ Math.imul(Math.round(z * 10), 668265263) ^ Math.imul(salt, 1442695041)) >>> 0;
-  h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0;
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-}
+import {hash2D,pointInPolygon as pointInPolygon2D} from './util/geom.mjs';
 
-function pointInPolygon2D(px, pz, ring) {
-  let inside = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const xi = ring[i][0];
-    const zi = ring[i][1];
-    const xj = ring[j][0];
-    const zj = ring[j][1];
-    if (((zi > pz) !== (zj > pz)) && (px < ((xj - xi) * (pz - zi)) / ((zj - zi) || 1e-9) + xi)) {
-      inside = !inside;
-    }
-  }
-  return inside;
-}
 
 function polygonSignedArea(ring) {
   let area = 0;
@@ -379,6 +418,18 @@ function buildInstancedBoxes(items, material, name, capacity=items.length) {
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   mesh.computeBoundingBox();
   mesh.computeBoundingSphere();
+  if (name === 'streetscape-roof' || name === 'streetscape-sign' || name === 'streetscape-crosswalk') {
+    // Scattered fixtures can share a sphere that covers streets with no
+    // instances. Confirm one box intersects before submitting the batch.
+    geometry.computeBoundingBox();
+    const matrix = new THREE.Matrix4(), worldBox = new THREE.Box3();
+    const bounds = items.map((_, i) => {
+      mesh.getMatrixAt(i, matrix);
+      return geometry.boundingBox.clone().applyMatrix4(matrix);
+    });
+    mesh.intersectsFrustum = frustum => frustum.intersectsObject(mesh) &&
+      bounds.some(bound => frustum.intersectsBox(worldBox.copy(bound).applyMatrix4(mesh.matrixWorld)));
+  }
   return mesh;
 }
 
@@ -561,8 +612,10 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     };
 
     const bridgeParts=[],laneMarks=[];
+    const airClearances=Number.isFinite(size)?compoundAirClearances(entry):[];
     // 1) Crosswalks, street trees, planters & street furniture along major roads
     const treeOccupied = [];
+    const roadTreeEvidence = [], streetTreeRows=[], treeRoads=[];
     const tooCloseToTree = (wx, wz, minD = 9) => {
       const m2 = minD * minD;
       for (const t of treeOccupied) {
@@ -708,22 +761,33 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
         }
       }
 
-      // 1b) Street trees & benches along outer verge
-      const spacing = 22;
-      let distAcc = 9;
-      for (let i = 1; i < pts.length && trunks.length < 220; i += 1) {
+      treeRoads.push({road,pts,totalLen,halfExtent,form:streetTreeForm(road)});
+    }
+
+    function* plantStreetRow({road,pts,totalLen,halfExtent,form}){
+      const profile=STREET_TREE_FORMS[form],{spacing}=profile;
+      const treeEvidence={roadId:road.id,name:road.name??null,kind:road.kind,form,spacing,candidates:0,trees:0,benches:0,
+        rejected:{owner:0,grade:0,reserved:0,blocked:0,spacing:0,junction:0,canopyRoom:0,air:0,budget:0}};
+      const rejected=treeEvidence.rejected;
+      roadTreeEvidence.push(treeEvidence);
+      let previousEnd=0;
+      for (let i = 1; i < pts.length; i += 1) {
         const a = pts[i - 1];
         const b = pts[i];
         const segLen = Math.hypot(b.x - a.x, b.z - a.z);
-        if (segLen < 1) continue;
+        const s0=road.stations?.[i-1]??previousEnd,s1=road.stations?.[i]??s0+segLen;
+        previousEnd=s1;
+        if (!(s1>s0&&segLen>0)) continue;
         const tx = (b.x - a.x) / segLen;
         const tz = (b.z - a.z) / segLen;
         const nx = -tz;
         const nz = tx;
         const yaw = Math.atan2(tx, tz);
-        let cursor = distAcc;
-        while (cursor < segLen - 4 && trunks.length < 220) {
-          const t = cursor / segLen;
+        // Source stations keep the rhythm across clipped parts and chunks.
+        // The stem owns one tile; the crown may extend over its boundary.
+        for(let station=9+Math.max(0,Math.ceil((s0-9)/spacing))*spacing;
+          station<s1&&station<(road.sourceLength??totalLen)-4;station+=spacing){
+          const t = (station-s0)/(s1-s0);
           const px = a.x + (b.x - a.x) * t;
           const pz = a.z + (b.z - a.z) * t;
           const py = a.y + (b.y - a.y) * t;
@@ -731,19 +795,36 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
             const offset = halfExtent + 2.4;
             const wx = px + nx * offset * side;
             const wz = pz + nz * offset * side;
-            if(!inside(wx,wz,2.35))continue;
+            treeEvidence.candidates++;
+            if(size!=null&&(wx<ox||wz<oz||wx>=ox+size||wz>=oz+size)){rejected.owner++;continue;}
             const wy = heightAt ? heightAt(wx, wz) : py;
-            if (!Number.isFinite(wy) || Math.abs(wy - py) > 1.2) continue;
-            if (reserved?.(wx,wz,wy,2.35,6.5)||blockedSpot(wx, wz, wy) || tooCloseToTree(wx, wz, 11)) continue;
-
+            if (!Number.isFinite(wy) || Math.abs(wy - py) > 1.2){rejected.grade++;continue;}
             const r = hash2D(wx, wz, side + 7);
-            treeOccupied.push([wx, wz]);
+            const isTree=r<.72;
+            const scale=.91+hash2D(wx,wz,19)*.18;
+            const height=profile.height*scale,diameter=profile.crown*scale,dbh=profile.dbh*scale;
+            if(reserved?.(wx,wz,wy,2.35,isTree?height:6.5)){rejected.reserved++;continue;}
+            if(blockedSpot(wx,wz,wy)){rejected.blocked++;continue;}
+            if(tooCloseToTree(wx,wz,profile.minSpacing)){rejected.spacing++;continue;}
+            if(junctions.has(road.nativeNodeIds?.[i-1])&&station-s0<7||
+               junctions.has(road.nativeNodeIds?.[i])&&s1-station<7){rejected.junction++;continue;}
 
-            if (r < 0.72) {
+            if (isTree) {
+              if(trunks.length>=220){rejected.budget++;continue;}
+              const base=streetCrownBase(entry,wx,wz,wy,wy+height,diameter/2+.18);
+              if(base>wy+height-1.2){rejected.grade++;continue;}
+              const fitted=2*(streetCrownRoom(entry,wx,wz,base,wy+height,diameter/2+.18)-.18);
+              if(fitted<diameter*.7){rejected.canopyRoom++;continue;}
+              const swayingDiameter=fitted+.36;
+              if(conflictsWithLandscapeAir({x:wx,z:wz,y:wy,dimensions:{height,crownDiameter:swayingDiameter}},airClearances)){
+                rejected.air++;continue;
+              }
               // Voxel street tree + granite planter box
-              const look = voxelTreeLook(wx,wz,'street');
-              const scale = .92 + hash2D(wx,wz,19)*.22;
-              const trunkH = 2.4 * scale;
+              const look = {...voxelTreeLook(wx,wz,'street'),height:1};
+              const anchor=base+(wy+height-base)*.26,trunkH=anchor-wy-.32;
+              treeOccupied.push([wx,wz]);
+              treeEvidence.trees++;
+              streetTreeRows.push({x:wx,y:wy,z:wz,roadId:road.id,name:road.name??null,form,station,side,estimated:true});
               planters.push({ x: wx - ox, y: wy + 0.16, z: wz - oz, ry: yaw, sx: 1.35, sy: 0.32, sz: 1.35 });
               if (ecologyEnabled) {
                 const count = 2 + Math.floor(hash2D(wx, wz, 67) * 3);
@@ -760,27 +841,31 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
                 }
                 vergeCandidates.push({ road, yaw, side, x: wx + nx * side * 1.15, z: wz + nz * side * 1.15 });
               }
-              trunks.push({ x: wx - ox, y: wy + 0.32 + trunkH * 0.5, z: wz - oz, ry: look.yaw, sx: 0.34, sy: trunkH, sz: 0.34 });
-              const anchor = wy + 0.32 + trunkH;
-              const base = anchor-.67*scale, height = 2.65*scale;
-              const crown = {x:wx-ox,z:wz-oz,base,anchor,top:base+height*look.height};
+              trunks.push({ x: wx - ox, y: wy + 0.32 + trunkH * 0.5, z: wz - oz, ry: look.yaw, sx: dbh, sy: trunkH, sz: dbh });
+              const crown = {x:wx-ox,z:wz-oz,base,anchor,top:wy+height};
               const cos = Math.cos(look.yaw), sin = Math.sin(look.yaw);
-              for(const {position:[x,y,z],size:[sx,sy,sz],tint} of voxelTreeCrown(look,2.65*scale,base,height)){
+              for(const {position:[x,y,z],size:[sx,sy,sz],tint} of voxelTreeCrown(look,fitted,base,crown.top-base,{fitRadius:true})){
                 leaves.push({x:crown.x+x*cos+z*sin,y,z:crown.z-x*sin+z*cos,ry:look.yaw,sx,sy,sz,color:tint,crown});
               }
+              yield;
             } else if (accents.length < 260) {
+              treeOccupied.push([wx,wz]);
+              treeEvidence.benches++;
               // Wooden street bench + small green planter box
               const benchColor = BENCH_COLORS[Math.floor(hash2D(wx, wz, 43) * BENCH_COLORS.length)];
               accents.push({ x: wx - ox, y: wy + 0.42, z: wz - oz, ry: yaw, sx: 0.52, sy: 0.12, sz: 1.75, color: benchColor });
               accents.push({ x: wx + nx * side * 0.22 - ox, y: wy + 0.72, z: wz + nz * side * 0.22 - oz, ry: yaw, sx: 0.1, sy: 0.5, sz: 1.75, color: benchColor });
               planters.push({ x: wx - ox, y: wy + 0.18, z: wz - oz, ry: yaw, sx: 0.48, sy: 0.36, sz: 1.5 });
-            }
+            } else rejected.budget++;
           }
-          cursor += spacing;
         }
-        distAcc = Math.max(0, cursor - segLen);
       }
     }
+    // Give each eligible road a turn before the first long road can fill the
+    // tile budget. Continue scanning after the cap to account for rejections.
+    let rows=treeRoads.sort((a,b)=>STREET_TREE_FORMS[b.form].height-STREET_TREE_FORMS[a.form].height).map(plantStreetRow);
+    while(rows.length)rows=rows.filter(row=>!row.next().done);
+    group.userData.streetTrees={roads:roadTreeEvidence,rows:streetTreeRows};
 
     const green = greenAreas.filter(a => VERGE_KINDS.has(a.kind) && a.polygon?.length >= 3);
     for (const candidate of vergeCandidates) {

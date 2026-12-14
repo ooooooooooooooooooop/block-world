@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import {CHARACTER_BODY,makeBlockPerson} from '../src/character.mjs';
 import {createPassageCameraClearance,createThirdPersonRig,snapshotCameraOccluders,nearCameraOccluders} from '../src/camera-rig.mjs';
 import {decorateWuyiEntrances} from '../src/wuyi-entrances.mjs';
 import {GROUND_FLIGHTS,flightOffset} from '../src/wuyi-underground.mjs';
@@ -33,7 +34,7 @@ test('the assembled 6C, station and 6D roofs stop a rising boom in the correct s
     const supportY=room.floorY,x=worldX-entry.originX;
     const occluders=nearCameraOccluders(snapshots,root.matrixWorld,{x,y:supportY+1.72,z},10);
     const eye=clearance.eyeY({x,z,supportY,feetY:supportY+.8,occluders});
-    assert.ok(eye>=supportY+1.72&&eye<room.ceilingY,id);
+    assert.ok(eye>=supportY+CHARACTER_BODY.eyeY&&eye<room.ceilingY,id);
     assert.ok(Math.abs(room.ceilingY-supportY-clearHeight)<1e-8,id);
     clearance.setNear(0,{thirdPerson:true,occluders});
     const result=rig.update({x,y:supportY,z,yaw,pitch:-1.25,passageEyeY:eye,occluders});
@@ -75,7 +76,7 @@ test('assembled Wuyi south stair treads and rails leave standing eye height clea
     const x=worldX-entry.originX;
     const occluders=nearCameraOccluders(snapshots,root.matrixWorld,{x,y:supportY,z},4);
     const eye=clearance.eyeY({x,z,supportY,feetY:supportY,occluders});
-    assert.ok(Math.abs(eye-supportY-1.72)<1e-8,`${worldX},${z}: ${eye-supportY} m`);
+    assert.ok(Math.abs(eye-supportY-CHARACTER_BODY.eyeY)<1e-8,`${worldX},${z}: ${eye-supportY} m`);
   }
 });
 
@@ -83,23 +84,40 @@ test('both stair treads bound eye lag on descent and ascent while retaining the 
   const {camera}=setup(),clearance=createPassageCameraClearance(camera);
   for(const flight of GROUND_FLIGHTS)for(const sign of [-1,1]){
     let feetY=62.5+flightOffset(flight,sign===1?0:flight.length);
-    let previousEye=feetY+1.72;
+    let previousEye=feetY+CHARACTER_BODY.eyeY;
     for(let i=0;i<=90;i++){
       const along=flight.length*(sign===1?i:90-i)/90;
       const supportY=62.5+flightOffset(flight,along);
       feetY+=(supportY-feetY)*(1-Math.exp(-18/60));
       const eye=clearance.eyeY({x:0,z:0,supportY,feetY,occluders:[]});
-      assert.ok(Math.abs(eye-supportY-1.72)<=.241);
+      assert.ok(Math.abs(eye-supportY-CHARACTER_BODY.eyeY)<=.241);
       assert.ok(Math.abs(eye-previousEye)<.20);
       previousEye=eye;
     }
   }
 });
 
-test('open third-person composition uses a 7 metre orbit, photography keeps 9',()=>{
-  const {camera,rig}=setup();let e=rig.update(pose);
-  assert.equal(e.orbitMeters,7);assert.equal(e.blocked,false);assert.ok(Math.abs(camera.position.z-7)<1e-10);
-  e=rig.update({...pose,photo:true,dt:0});assert.equal(e.orbitMeters,9);assert.ok(Math.abs(camera.position.z-9)<1e-10);
+test('street composition frames feet and hair at 2.8 metres in landscape and portrait',()=>{
+  const {camera,rig}=setup(),person=makeBlockPerson(),{eyeY,topY}=person.getBodyAnchors();
+  for(const aspect of [16/9,9/16]){
+    camera.aspect=aspect;camera.updateProjectionMatrix();
+    const e=rig.update(pose);
+    camera.updateMatrixWorld();
+    assert.equal(e.solvedDistance,2.8);
+    assert.equal(e.hideAvatar,false);
+    assert.equal(e.blocked,false);
+    assert.equal(camera.position.y,eyeY);
+    for(const point of [new THREE.Vector3(.45,0,0),new THREE.Vector3(-.45,topY,0)]){
+      point.project(camera);
+      assert.ok(Math.abs(point.x)<1&&Math.abs(point.y)<1&&Math.abs(point.z)<1);
+    }
+    assert.ok(Math.abs(camera.getWorldDirection(new THREE.Vector3()).y)<.05);
+  }
+});
+test('third-person photography retains its independent nine metre orbit',()=>{
+  const {camera,rig}=setup();
+  const e=rig.update({...pose,photo:true,dt:0});
+  assert.equal(e.orbitMeters,9);assert.ok(Math.abs(camera.position.z-9)<1e-10);
 });
 test('upward views keep their horizontal orbit above opaque ground and still respect walls',()=>{
   const ground=new THREE.Mesh(new THREE.BoxGeometry(30,.2,30),new THREE.MeshBasicMaterial());
@@ -111,7 +129,7 @@ test('upward views keep their horizontal orbit above opaque ground and still res
     assert.equal(state.blocked,false);
     assert.equal(state.hideAvatar,false);
     assert.ok(camera.position.y>=1.1-1e-8);
-    assert.ok(camera.position.z>=5.6-1e-8);
+    assert.ok(camera.position.z>=2.24-1e-8);
   }
   const close=wall();
   close.position.z=2.4;
@@ -119,7 +137,7 @@ test('upward views keep their horizontal orbit above opaque ground and still res
   const state=rig.update({...pose,pitch:.55,occluders:[close,ground],groundAt:()=>.3});
   assert.equal(state.blocked,true);
   assert.ok(state.solvedDistance>1.6 && state.solvedDistance<2.2);
-  assert.equal(state.hideAvatar,true);
+  assert.equal(state.hideAvatar,false);
 });
 test('a ground-level opaque wall immediately pulls the camera in front of its face',()=>{
   const {camera,rig}=setup();rig.update(pose);const e=rig.update({...pose,occluders:[wall()]});
@@ -140,7 +158,7 @@ test('restoring camera distance is frame-rate independent and never overshoots',
 });
 test('changing yaw has no additional smoothing delay',()=>{
   const {camera,rig}=setup();rig.update(pose);rig.update({...pose,yaw:Math.PI/2});
-  assert.ok(camera.position.x<-6.9);assert.ok(Math.abs(camera.position.z)<1e-10);
+  assert.ok(camera.position.x<-2.79);assert.ok(Math.abs(camera.position.z)<1e-10);
 });
 
 test('query shapes retain exact transforms after batching and floating-origin rebasing',()=>{
@@ -167,6 +185,16 @@ test('a close obstruction hides the avatar until the camera has room to show it'
   const {rig}=setup(),close=wall();close.position.z=1.1;close.updateWorldMatrix(true,true);
   let e=rig.update({...pose,occluders:[close]});assert.equal(e.hideAvatar,true);
   for(let i=0;i<60;i++)e=rig.update(pose);assert.equal(e.hideAvatar,false);
+});
+
+test('a shortened street boom keeps the feet inside the frustum when there is room',()=>{
+  const {camera,rig}=setup(),close=wall();
+  close.position.z=2.28;close.updateMatrixWorld(true);
+  const e=rig.update({...pose,occluders:[close]});
+  camera.updateMatrixWorld();
+  assert.ok(e.blocked&&!e.hideAvatar&&e.solvedDistance<2);
+  assert.ok(new THREE.Vector3(0,0,.15).project(camera).y>-1);
+  assert.ok(new THREE.Vector3(0,CHARACTER_BODY.crownY,.15).project(camera).y<1);
 });
 
 test('unchanged source-snapshot obstruction is reused while recovery still integrates every step',()=>{

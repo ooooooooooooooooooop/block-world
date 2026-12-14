@@ -9,12 +9,45 @@ import {hitsFurniture,segmentHitsFurniture} from '../src/world.mjs';
 import {ACTOR_BODY} from '../src/actor-motion.mjs';
 import {createPixelPalette} from '../src/pixel-surfaces.mjs';
 import {voxelTreeLook,voxelTreeCrown} from '../src/environment-variants.mjs';
+import {createAmbientLife} from '../src/ambient-life.mjs';
 const data=resolve(process.env.ENVIRONMENT_DATA_DIR??'data');
 const catalog=JSON.parse(readFileSync(resolve(data,'environment-objects.json'),'utf8'));
 const manifest=JSON.parse(readFileSync(resolve(data,'world-manifest.json'),'utf8'));
 const near=(a,b,tolerance=1e-6)=>assert.ok(Math.abs(a-b)<tolerance,`${a} vs ${b}`);
 const record=(kind,tags={})=>({id:'node/1',kind,x:-7,z:3,y:20,tags,source:{url:'https://www.openstreetmap.org/node/1',state:'source-claim',observedAt:null}});
 const entry=()=>({originX:-1024,originZ:0,group:new THREE.Group(),furniture:[]});
+
+test('river birds use small gull body length and extended wingspan in the existing particle batch',()=>{
+ const scene=new THREE.Scene(),life=createAmbientLife(scene,(_x,_z,sky)=>sky?{y:20,open:true}:{y:null});
+ const mesh=scene.getObjectByName('ambient-life-particles');
+ const matrix=new THREE.Matrix4(),inverse=new THREE.Matrix4(),point=new THREE.Vector3(),size=new THREE.Vector3(),rotation=new THREE.Quaternion();
+ const cube=new THREE.Box3(new THREE.Vector3(-.5,-.5,-.5),new THREE.Vector3(.5,.5,.5));
+ let widest=0,fullBirds=0;
+ try{
+  for(const seconds of [0,.25,.5,.75,1]){
+   life.sync({x:0,z:0,quality:'low',seconds});
+   assert.equal(mesh.count%5,0);
+   for(let i=0;i<mesh.count;i+=5){
+    mesh.getMatrixAt(i,matrix);
+    matrix.decompose(point,rotation,size);
+    if(size.z<.3199)continue; // Ignore distance-faded silhouettes.
+    fullBirds++;
+    inverse.compose(point,rotation,new THREE.Vector3(1,1,1)).invert();
+    const body=new THREE.Box3(),wings=new THREE.Box3();
+    for(let part=0;part<5;part++){
+     mesh.getMatrixAt(i+part,matrix);
+     const box=cube.clone().applyMatrix4(matrix.premultiply(inverse));
+     (part<3?body:wings).union(box);
+    }
+    assert.ok(body.max.z-body.min.z>=.38&&body.max.z-body.min.z<=.43);
+    widest=Math.max(widest,wings.max.x-wings.min.x);
+   }
+  }
+  assert.ok(fullBirds>0);
+  assert.ok(widest>=.95&&widest<=1.15);
+  assert.equal(scene.children.length,1);
+ }finally{life.dispose();}
+});
 
 test('OSM compass direction faces north/east correctly in a local -Z front model',()=>{
  for(const [tag,n]of [['N',0],['E',90],['SSW',202.5],['360',0],[' 22.5 ',22.5]]){assert.equal(sourceBearing(tag),n);const o=resolveEnvironmentObject(record('bench',{direction:tag})),f=new THREE.Vector3(0,0,-1).applyAxisAngle(new THREE.Vector3(0,1,0),o.yaw);near(f.x,Math.sin(n*Math.PI/180));near(f.z,-Math.cos(n*Math.PI/180));}
@@ -28,8 +61,33 @@ test('source dimensions keep DBH millimetres, circumference metres and source es
  assert.throws(()=>resolveEnvironmentObject({...record('bench'),dimensions:{backrest:'yes'}}),RangeError);
  assert.throws(()=>resolveEnvironmentObject({...record('tree'),scale:0}),RangeError);
 });
-test('proxy retains the old two-box geometry and physical dimensions; source trees have a separate profile',()=>{
- const parts=environmentParts(resolveEnvironmentObject({...record('canopy-proxy'),scale:1.2}));assert.equal(parts.length,2);assert.deepEqual(parts[0].size,[.65*1.2,3*1.2,.65*1.2]);assert.deepEqual(parts[1].size,[3.7*1.2,3.4*1.2,3.7*1.2]);near(parts[1].position[1],4*1.2);
+test('estimated cover trees keep their rendered crown within the clearance envelope and their DBH at player scale',()=>{
+ const proxy={...record('canopy-proxy'),scale:1.2},resolved=resolveEnvironmentObject(proxy);
+ assert.equal(resolved.estimated,true);
+ const kit=createEnvironmentKit({materialFor:()=>new THREE.MeshLambertMaterial()});
+ for(const habitat of ['street','park','riverbank','woodland']){
+  const rows=Array.from({length:16},(_,i)=>({...proxy,id:'proxy:'+i,x:i*21,z:i*4,treeHabitat:habitat}));
+  const {root}=kit.build(entry(),rows);
+  const matrix=new THREE.Matrix4(),v=new THREE.Vector3();
+  const counts=new Map();
+  for(const mesh of root.children.filter(m=>m.name==='environment-leaf')){
+   for(let i=0;i<mesh.count;i++){
+    mesh.getMatrixAt(i,matrix);
+    const row=rows[Number(mesh.userData.instanceOwners[i].slice(6))];
+    const extrema=counts.get(row.id)??{min:Infinity,max:-Infinity};
+    for(const x of [-.5,.5])for(const y of [-.5,.5])for(const z of [-.5,.5]){
+     v.set(x,y,z).applyMatrix4(matrix);
+     assert.ok(Math.hypot(v.x-row.x-1024,v.z-row.z)<=7.8*1.2/2+.0002);
+     extrema.min=Math.min(extrema.min,v.y-row.y);extrema.max=Math.max(extrema.max,v.y-row.y);
+    }
+    counts.set(row.id,extrema);
+   }
+  }
+  assert.equal(counts.size,rows.length);
+  for(const {min,max} of counts.values()){near(min,4.2*1.2,1e-4);near(max,10.5*1.2,1e-4);}
+ }
+ near(environmentParts(resolved)[0].size[0],.32*1.2);
+ kit.dispose();
  const t=resolveEnvironmentObject(record('tree',{height:'12',diameter_crown:'8'})),p=environmentParts(t);near(Math.max(...p.map(a=>a.position[1]+a.size[1]/2)),12);near(Math.max(...p.map(a=>a.position[0]+a.size[0]/2))-Math.min(...p.map(a=>a.position[0]-a.size[0]/2)),8);assert.equal(p.filter(a=>a.solid).length,1);
 });
 test('bench backrest, facing and colliders derive from the same component metres',()=>{

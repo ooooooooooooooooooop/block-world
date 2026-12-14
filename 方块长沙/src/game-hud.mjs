@@ -15,7 +15,83 @@ import {resolveNpcPortrait} from './city-stories.mjs';
 import {centeredMapRect,drawMetroMarkers,layoutMetroMarkers} from './metro-map-layer.mjs';
 import {SURFACE_METRO_EXITS} from './wuyi-metro-exits.mjs';
 import { formatClockHour } from './time-of-day.mjs';
+import {NOODLE_STYLES} from './food-play.mjs';
+import {RIVER_CATCH_POOL} from './river-play.mjs';
 const $ = id => document.getElementById(id);
+
+export function streetPlayControls(state){
+  const buttons=[];
+  const add=(action,label,options={})=>buttons.push({action,label,...options});
+  const stop=label=>add('exit',t(label));
+  let line=localizedText(state.line);
+  const {spot,candidate,food,river,held,order,toy}=state;
+  if(spot){
+    if(spot.interactionKind==='river-bench'){
+      line=t(river?.bench?.line??'');
+      add('interact',t('起身'),{key:true});
+    }else if(spot.interactionKind==='river-fishing'){
+      if(river?.phase==='caught'){
+        line=localizedPack(river.catch.name,river.catch.nameEn)+' · '+t(river.quip);
+        add('hold',t('举起来'));
+        add('release',t('放回湘江'));
+      }else{
+        if(river?.phase==='casting')line=t('甩竿中…');
+        if(river?.phase==='waiting')line=t('浮漂随江水晃悠。');
+        if(river?.phase==='idle')add('interact',t('甩竿'),{key:true});
+        if(river?.phase==='biting')add('interact',t('浮漂动了，提竿！'),{key:true});
+      }
+      stop('收竿');
+    }else if(spot.kind==='tea'){
+      add('interact',t('端杯热茶'),{key:true});
+      stop('离开');
+    }else if(order?.phase==='cooking'){
+      if(order.interactionKind==='food-noodles'){
+        for(const option of NOODLE_STYLES)add('noodles',localizedPack(option.labelZh,option.labelEn),{value:option.id,pressed:order.noodleStyle===option.id});
+      }
+      for(const choice of food?.choices??[])add('select',localizedPack(choice.labelZh,choice.labelEn),
+        {value:choice.id,pressed:(order.selections??[]).includes(choice.id)});
+      add('plate',t('端碗'),{key:true});
+      stop('取消接单');
+    }else if(order?.phase==='ready'){
+      add('deliver',t('交付'),{key:true});
+      stop('取消接单');
+    }else{
+      if(food?.phase==='idle'){
+        for(const option of NOODLE_STYLES)add('noodles',localizedPack(option.labelZh,option.labelEn),{value:option.id});
+        add('accept-order',t('接单'));
+      }else if(food?.phase==='frying'||food?.phase==='boiling'){
+        line=t(food.phase==='frying'?'油锅滋滋响…':'米粉在汤里翻滚…');
+      }else{
+        for(const choice of food?.choices??[])add('select',localizedPack(choice.labelZh,choice.labelEn),
+          {value:choice.id,pressed:(food?.selections??[]).includes(choice.id)});
+        add('interact',t('端碗'),{key:true});
+      }
+      stop('收摊');
+    }
+  }else{
+    if(candidate){
+      const label={'food-stinky-tofu':'炸臭豆腐','food-noodles':'嗦碗粉',
+        'river-fishing':'湘江垂钓','river-bench':'坐下'}[candidate.interactionKind]??'湘韵茶铺';
+      add('interact',t(label),{key:true});
+      if(candidate.interactionKind?.startsWith('food-')&&(!order||order.phase==='idle')){
+        add('accept-order',t('接单'));
+      }
+    }
+    if(order?.phase==='ready'){
+      add('deliver',t('交付'),{key:!candidate});
+    }
+    if(held){
+      if(held.kind==='food')add('bite',t('恰一口'));
+      if(held.kind==='food'||held.kind==='tea'||held.kind==='drink'||held.giftable)add('share',t('递给旁人'));
+      if(held.kind==='toy'||held.usable)add('use-toy',t('使用玩具'));
+      add('stow',t('收起手持物'));
+    }
+    if(toy&&!buttons.some(button=>button.action==='use-toy')){
+      add('use-toy',t('使用玩具'));
+    }
+  }
+  return {buttons,line};
+}
 const escape = text => String(text??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const subjectName = s => ({'527545451':t('长沙国金中心 T2'),'527545453':t('长沙国金中心 T1')}[s.key?.replace(/^osm:(?:way\/)?/,'')] || s.name);
 const formatDistance = m => m<1000?message`${Math.round(m)} 米`:message`${(m/1000).toFixed(1)} 公里`;
@@ -658,7 +734,6 @@ export function drawUndergroundMapBadge(c, underground, {width,x,y=5,font=canvas
 
 export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,onPostcard=()=>{},narratives=null,narrativesEn=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null,getTrail=()=>null}) {
   let signature='',statsSignature='',poiVisuals=null,pack6Art=initialPack6Art,lastTime='day';
-  let guideStory=false;
   const selectedChapters=new Map();
   const listeners=new AbortController();
   let miniBase, miniBaseKey='', miniFrameKey='', miniSegmentsKey=[], miniRoute=[], miniTrail=[];
@@ -674,12 +749,8 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const active=(chosen&&chapters.find(c=>c.chapter===chosen))||preferredGuide(chapters)||pickDefaultGuideChapter(chapters,timeMode);
     return {chapters,active};
   }
-  for(const id of ['tracked-goals','task-list']) listen(id,e=>{
+  listen('task-list',e=>{
     const button=e.target.closest('[data-track]');if(button)onTrack(button.dataset.track||null);
-  });
-  listen('story-guide',()=>{
-    guideStory=!guideStory;
-    update(world.getState());
   });
   listen('encounter-list',e=>{
     const button=e.target.closest('[data-voice-path]');
@@ -739,45 +810,16 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     if(worldTimeEl.dataset)worldTimeEl.dataset.weather=state.weather||state.clock?.weather||'clear';
     $('compass-direction').textContent=[t('北'),t('东北'),t('东'),t('东南'),t('南'),t('西南'),t('西'),t('西北')][((Math.round(state.yaw/(Math.PI/4))%8)+8)%8];
     const nearby=experience.nearby(state,data),tracked=experience.tracked(data,state);
-    const trackedRow=tracked?{...tracked,...bearingTo(state,tracked.world)}:null;
-    const storyCard=$('story-objective');
-    const story=storyCard&&journey.getQuest?storyObjective(journey,state):null;
-    if(!story)guideStory=false;
-    if(storyCard){
-      storyCard.hidden=!story;
-      if(story){
-        const heat=story.sideQuest?.status==='carrying'?storyContent.getSteamedEggStatus?.(journey):null;
-        let meter=storyCard.querySelector?.('.egg-warmth');
-        if(heat?.active){
-          if(!meter){
-            meter=document.createElement('label');
-            meter.className='egg-warmth';
-            meter.append(document.createElement('span'),document.createElement('progress'));
-            storyCard.append(meter);
-          }
-          const bar=meter.lastElementChild;
-          bar.max=100;bar.value=heat.tempPct;
-          meter.firstElementChild.textContent=t('蒸蛋保温')+' · '+(getLocale()==='en'?heat.labelEn:heat.labelZh);
-        }else meter?.remove();
-        const guide=$('story-guide');
-        const label=guideStory?t('隐藏方位标记'):t('显示方位标记');
-        guide.setAttribute('aria-pressed',String(guideStory));
-        for(const [element,value] of [[$('story-title'),story.title],[$('story-detail'),story.detail],[$('story-direction'),story.waypoint],[guide,label]]){
-          if(element.textContent!==value)element.textContent=value;
-        }
-      }
-    }
-    const goals=trackedRow?[trackedRow,...nearby.filter(g=>g.id!==tracked.id).slice(0,1)]:nearby.slice(0,2);
+    const trackedRow=tracked&&tracked.type!=='photo'?{...tracked,...bearingTo(state,tracked.world)}:null;
     const timeMode=state.time||'day';
     if(timeMode!==lastTime){lastTime=timeMode;selectedChapters.clear();}
     const guideState=getGuideState();
-    const next=JSON.stringify([nearby.map(g=>[g.id,g.done,Math.round(g.distance/10),g.label]),data.trackedTarget,tracked?.id??null,Object.keys(data.photos),data.photoStamps,Object.keys(data.discoveries),Object.keys(data.encounters),timeMode,guideState?.id,guideState?.status,[...selectedChapters.entries()],poiVisuals?.postcards?.length??0]);
+    const next=JSON.stringify([nearby.map(g=>[g.id,g.done,Math.round(g.distance/10),g.label]),data.trackedTarget,trackedRow?.id??null,Object.keys(data.photos),data.photoStamps,Object.keys(data.discoveries),Object.keys(data.encounters),timeMode,guideState?.id,guideState?.status,[...selectedChapters.entries()],poiVisuals?.postcards?.length??0]);
     const stats=html`<div><strong>${formatDistance(data.distance)}</strong><span>步行里程</span></div><div><strong>${formatDistance(data.distanceRidden??0)}</strong><span>骑行里程</span></div><div><strong>${message`${Object.keys(data.photos).length} 张`}</strong><span>留下的照片</span></div><div><strong>${message`${Object.keys(data.discoveries).length} 处`}</strong><span>到访地点</span></div><div><strong>${message`${Object.keys(data.encounters).length} 位`}</strong><span>街角相遇</span></div>`;
     if(stats!==statsSignature){statsSignature=stats;$('journey-stats').innerHTML=stats;}
     if(next!==signature){signature=next;
-      $('tracked-goals').innerHTML=goals.map(g=>row(g,g.id===tracked?.id)).join('')||html`<li>打开地图，选择想去的地方。</li>`;
-      $('task-list').innerHTML=nearby.map(g=>row(g,g.id===tracked?.id)).join('')||html`<li>附近暂无已登记看点，可在游览地图中选择目的地。</li>`;
-      $('task-summary').textContent=tracked?message`正在关注：${goalTitle(tracked)} · 随时可以更换`:t('挑一个想看的地方，也可以直接自由行走。');
+      $('task-list').innerHTML=nearby.map(g=>row(g,g.id===trackedRow?.id)).join('')||html`<li>附近暂无已登记看点，可在城市地图中选择目的地。</li>`;
+      $('task-summary').textContent=trackedRow?message`正在关注：${goalTitle(trackedRow)} · 随时可以更换`:t('挑一个想看的地方，也可以直接自由行走。');
       const achieved=Object.values(data.discoveries).map(p=>{const n=narrativeById?.[p.id];return {stamp:n?.stamp||(p.name+t('足迹')),stampNote:n?.stampNote??''};});
       const stampWall=buildStampWallEntries(poiVisuals,Object.keys(data.discoveries)).filter(stamp=>!PHOTO_LOOKOUTS.some(goal=>goal.id===stamp.id));
       if(stampWall.length){
@@ -799,7 +841,6 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
         const imgAttrs=silhouette?` class="is-silhouette" data-fallback-src="/${escape(visual.path)}"`:'';
         return `<article class="stamp-wall-entry ${stamped?'visited':'unvisited'}" data-photo-stamp-id="${escape(goal.id)}"><span class="stamp-paper">${visual?`<img${imgAttrs} src="/${escape(imgSrc)}" alt="" loading="lazy" decoding="async" width="128" height="128">`:`<span class="photo-stamp-seal">${stampNameMarkup(goal.stamp,{breakLines:true})}</span>`}</span><strong>${stampNameMarkup(goal.short)}</strong><small title="${escape(t(goal.detail))}">${stamped?t('已盖章'):t('待盖章')}</small></article>`;
       }).join('')}</section>`;
-      if(PHOTO_LOOKOUTS.some(goal=>!data.photoStamps?.includes(goal.id)))$('travel-stamps').innerHTML+=html`<p class="empty-note">把朱印对应的地标清晰拍入画面，再保存到相册。</p>`;
       if(typeof $('travel-stamps').querySelectorAll==='function'){
         for(const img of $('travel-stamps').querySelectorAll('img.is-silhouette[data-fallback-src]')){
           img.addEventListener('error',()=>{
@@ -859,13 +900,13 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
         return html`<article class="field-card guide-place-card">${postcardMarkup}<small>已到访</small><h3>${escape(t(p.name))}</h3>${n?.culturalIntro?`<p class="guide-narrative">${escape(n.culturalIntro)}</p>`:''}${photo?.framing?html`<p class="guide-narrative">摄影看点 · ${escape(photo.framing)}${timeLabel?message` · 建议${timeLabel}`:''}</p>`:''}${guide?html`${chapterTabs}<button class="secondary guide-audio-button" data-guide-poi="${escape(p.id)}" data-guide-id="${escape(guide.id)}">${escape(guideButtonLabel)}</button><details class="guide-transcript"${guideExpanded?' open':''}><summary>${transcriptSummary}</summary><p${transcriptLang}>${escape(guide.transcript)}</p></details>`:''}${n?.stampNote?`<small class="stamp-note">${escape(n.stampNote)}</small>`:''}</article>`;
       }).join('')||html`<p class="empty-note">走近并停留，留下自己的足迹。</p>`;
     }
-    const bearing=guideStory?story.waypoint:trackedRow?
+    const bearing=trackedRow?
       `${trackedRow.done?t('✓ 已记录'):t(trackedRow.label)} · ${t(trackedRow.short)} · ${formatDistance(trackedRow.distance)}`:'';
     $('target-bearing').hidden=!bearing;
     if($('target-bearing').textContent!==bearing)$('target-bearing').textContent=bearing;
-    if (!document.hidden && !$("minimap-button").hidden) drawMinimap(state,data,guideStory?story:null);
+    if (!document.hidden && !$("minimap-button").hidden) drawMinimap(state,data);
   }
-  function drawMinimap(state, data, story) {
+  function drawMinimap(state, data) {
     const canvas = $('mini-map'), size = canvas.clientWidth||196, dpr = Math.min(devicePixelRatio || 1, 2);
     const underground=typeof world.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
     const undergroundActive=isUndergroundMapActive(underground);
@@ -881,7 +922,8 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     const arrowMargin=12;
     const playerX=undergroundActive?Math.max(arrowMargin,Math.min(size-arrowMargin,rawPlayerX)):size/2;
     const playerY=undergroundActive?Math.max(arrowMargin,Math.min(size-arrowMargin,rawPlayerY)):size/2;
-    const goal=story??experience.tracked(data);
+    const trackedGoal=experience.tracked(data);
+    const goal=trackedGoal&&trackedGoal.type!=='photo'?trackedGoal:null;
     let goalPoint=null;
     if(goal){const [gx,gy]=xy(goal.world.x,goal.world.z);const dx=gx-size/2,dy=gy-size/2;
       const ratio=Math.min(1,(size/2-12)/Math.max(Math.abs(dx),Math.abs(dy),1));
@@ -1007,10 +1049,11 @@ export function storyArchiveMarkup(data){
   const archives=(storyContent.STORY_ARCHIVES??[]).filter(entry=>data.unlocks?.[entry.id]).map(entry=>
     `<article><h4>${local(entry.title)}</h4><small>${local(entry.era)}</small><svg viewBox="0 0 240 68" role="img" aria-label="${escape(t('档案插画：地下茶摊的收摊灯'))}"><rect width="240" height="68" fill="#3c4446"/><path d="M0 58h145v-7h16v-7h16v-7h16v-7h16v-7h31v45H0z" fill="#87877b"/><path d="M22 30h87v6H22zm8 15h67v8H30zm4 8h5v12h-5zm54 0h5v12h-5z" fill="#b78a66"/><path d="M65 0v17" stroke="#e2bc7c"/><path d="m57 23 5-7h7l5 7z" fill="#ffd997"/><path d="M51 28h29l12 16H39z" fill="#eab766" opacity=".35"/></svg><p>${local(entry.body)}</p><small>${local(entry.note)}</small></article>`).join('');
   const act=storyContent.ACT2_QUEST,quest=data.quests?.[act?.id];
-  const goals=act&&quest?act.goals.map(goal=>`<li>${quest.photos?.[goal.id]?'✓':'○'} ${local(goal.detail)}</li>`).join(''):'';
-  const portfolio=goals?`<h4>${local(act.title)} · ${Object.keys(quest.photos??{}).length}/${act.goals.length}</h4><ul>${goals}</ul>`:'';
+  const savedGoals=act&&quest?act.goals.filter(goal=>quest.photos?.[goal.id]):[];
+  const goals=savedGoals.map(goal=>`<li>✓ ${local(goal.detail)}</li>`).join('');
+  const portfolio=goals?`<h4>${local(act.title)} · ${savedGoals.length}/${act.goals.length}</h4><ul>${goals}</ul>`:'';
   const earned=Boolean(data.unlocks?.['changsha-light-collector-badge']);
-  const badge=`<article id="changsha-light-collector-badge" class="collector-badge${earned?' earned':''}"><strong>${escape(t('长沙光影收藏家徽章'))}</strong><p>${escape(t(earned?'已获得':'完成阿满的三张采风照'))}</p></article>`;
+  const badge=earned?`<article id="changsha-light-collector-badge" class="collector-badge earned"><strong>${escape(t('长沙光影收藏家徽章'))}</strong><p>${escape(t('已获得'))}</p></article>`:'';
   return `<h3>${escape(t('街坊记忆与老城档案'))}</h3><ul>${neighbours}</ul>${archives}${portfolio}${badge}`;
 }
 
@@ -1032,6 +1075,23 @@ export function renderPassport({ledger,progress,milestones,photoCollection,story
     return `<li>${row.open?button('district',t(playerDistrict(row.name)),{value:row.name}):escape(t(playerDistrict(row.name)))} <small>${row.open?details:t('当前版本未开放')}</small></li>`;
   }).join('');
   $('passport-discoveries').textContent=ledger.alongWay.map(place=>t(place.name)).join(getLocale()==='en'?', ':'、')||t('暂无记录');
+  if(storyData?.streetFinds){
+    let streetFinds=$('passport-street-finds');
+    if(!streetFinds){
+      streetFinds=document.createElement('section');
+      streetFinds.id='passport-street-finds';
+      streetFinds.className='passport-section';
+      $('passport-discoveries').parentElement.after(streetFinds);
+    }
+    const finds=storyData?.streetFinds;
+    const food=[['stinky-tofu',t('臭豆腐')],['rice-noodles',t('长沙米粉')]]
+      .map(([id,name])=>[name,finds?.food?.[id]]);
+    const catches=RIVER_CATCH_POOL.map(item=>[localizedPack(item.name,item.nameEn),finds?.catch?.[item.id]]);
+    const rows=[...food,...catches].filter(([,count])=>count>0);
+    streetFinds.hidden=!rows.length;
+    if(rows.length)streetFinds.innerHTML=`<h3>${escape(t('小吃与渔获'))}</h3><ul>${rows.map(([name,count])=>
+      `<li>${escape(name)} × ${count}</li>`).join('')}</ul>`;
+  }
   const theme=ITINERARIES.find(item=>item.id===active?.id);
   const controls=theme?[
     button('go',t('前往本站'),{disabled:!active.order[active.index]||Boolean(active.receipts[active.order[active.index]])}),

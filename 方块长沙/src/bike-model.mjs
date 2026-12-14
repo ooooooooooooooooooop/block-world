@@ -24,8 +24,13 @@ export function createBikeModel(){
   const paint=new THREE.MeshStandardMaterial(), glow=new THREE.MeshBasicMaterial();
   const parts=new THREE.InstancedMesh(geometry,paint,frame.length+fork.length+wheel.length*2);
   const lamps=new THREE.InstancedMesh(geometry,glow,2);
+  // Parked and ridden meshes are scenery, never a walkable raycast surface.
+  parts.raycast=lamps.raycast=()=>{};
   parts.frustumCulled=lamps.frustumCulled=false;
   root.name='shared-bike';
+  root.rotation.order='YXZ';
+  const parked=new THREE.Group();
+  parked.name='parked-shared-bike';
   root.add(parts,lamps);
   const local=new THREE.Object3D(), front=new THREE.Object3D(), rolling=new THREE.Object3D();
   const matrix=new THREE.Matrix4(), frontWheel=new THREE.Matrix4(), color=new THREE.Color();
@@ -36,7 +41,8 @@ export function createBikeModel(){
     mesh.setMatrixAt(index,parent?matrix.multiplyMatrices(parent,local.matrix):local.matrix);
     mesh.setColorAt(index,color.setHex(part.color));
   }
-  function update({distance=0,steer=0,lean=0,nightWeight=0}={}){
+  function update({distance=0,steer=0,lean=0,pitch=0,nightWeight=0}={}){
+    root.rotation.x=pitch;
     angle=(angle+distance/.32)%(2*Math.PI);root.rotation.z=lean;
     front.position.z=-.50;front.rotation.y=steer;front.updateMatrix();
     let index=0;
@@ -55,5 +61,14 @@ export function createBikeModel(){
     parts.instanceColor.needsUpdate=lamps.instanceColor.needsUpdate=true;
   }
   update();
-  return {root,update,dispose(){root.remove(parts,lamps);parts.dispose();lamps.dispose();geometry.dispose();paint.dispose();glow.dispose();}};
+  function unpark(){
+    if(parked.parent){root.add(parts,lamps);parked.removeFromParent();}
+  }
+  function park(){
+    if(!root.parent)return;
+    parked.position.copy(root.position);
+    parked.rotation.set(0,root.rotation.y,.045,'YXZ');
+    root.parent.add(parked);parked.add(parts,lamps);
+  }
+  return {root,update,park,unpark,dispose(){unpark();root.remove(parts,lamps);parts.dispose();lamps.dispose();geometry.dispose();paint.dispose();glow.dispose();}};
 }

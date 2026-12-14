@@ -315,7 +315,7 @@ test('styles.css 将 #guide-player 置于面板之上且低于明信片灯箱，
 });
 
 test('app.mjs 为命中 stopsById 的游线子站渲染 textContent 防 XSS 的可折叠内联导览词', async () => {
-  const app = await readFile(path.join(ROOT, 'src/app.mjs'), 'utf8');
+  const app = (await Promise.all(['app-guide','app'].map(name=>readFile(path.join(ROOT,'src/'+name+'.mjs'),'utf8')))).join('\n');
   const stopBlock = app.match(/if\(stopGuide\)\{[\s\S]*?list\.append\(row\);/)?.[0] ?? '';
   assert.ok(stopBlock, '应存在 stopGuide 子站渲染分支');
   assert.match(stopBlock, /document\.createElement\('details'\);details\.className='guide-transcript'/);
@@ -450,7 +450,8 @@ test('game-hud.mjs 图鉴卡片在播放/加载指定章节时自动同步并高
 });
 
 test('weather selectors dispatch together and photo mode restores the previous weather',async()=>{
- const [html,app]=await Promise.all(['index.html','src/app.mjs'].map(file=>readFile(path.join(ROOT,file),'utf8')));
+ const [html,main,album]=await Promise.all(['index.html','src/app.mjs','src/app-album.mjs'].map(file=>readFile(path.join(ROOT,file),'utf8')));
+ const app=main+'\n'+album;
  for(const id of ['weather-setting','photo-weather']){
   const select=html.match(new RegExp(`<select id="${id}">([^]*?)</select>`));
   assert.deepEqual([...select[1].matchAll(/value="([^"]+)"/g)].map(match=>match[1]),['clear','mist','rain']);
@@ -572,7 +573,7 @@ test('drawMinimap renders underground 6C-hall-6D layer and badge only when activ
 });
 
 test('app.mjs openPlace and paintMap wire underground return-to-surface navigation and preserve modal focus trap', async () => {
-  const app = await readFile(path.join(ROOT, 'src/app.mjs'), 'utf8');
+  const app = (await Promise.all(['app-map','app'].map(name=>readFile(path.join(ROOT, 'src/'+name+'.mjs'), 'utf8')))).join('\n');
   assert.match(app, /drawUndergroundMapLayer\(c,underground,\{[^}]*exits:false\}/);
   assert.match(app, /fillText\(t\('我在这里'\),px\+11,py\+4\);[\s\S]*?drawUndergroundMapLayer\(c,underground,\{[^}]*passages:false,[\s\S]*?drawUndergroundMapBadge\(c,underground,/);
   const openPlaceBlock = app.match(/function openPlace\(\{place\}\)\{[\s\S]*?\n\}/)?.[0] ?? '';
@@ -1016,7 +1017,7 @@ test('computeUndergroundMapView focuses 800x500 full map on real COURT_TRANSIT/C
   }
 
   // Verify app.mjs wires legend-bottom badge placement, badge avoidance, and first-open underground focus
-  const app = await readFile(path.join(ROOT, 'src/app.mjs'), 'utf8');
+  const app = (await Promise.all(['app-map','app'].map(name=>readFile(path.join(ROOT, 'src/'+name+'.mjs'), 'utf8')))).join('\n');
   assert.match(app, /if\(id==='map-navigation-legend'&&box\.height>0\)legendBottom=Math\.max\(legendBottom,local\.y\+local\.height\)/);
   assert.match(app, /const undergroundBadgeY=Math\.max\(48,Math\.ceil\(legendBottom\+8\)\)/);
   assert.match(app, /measureUndergroundMapBadge\(c,underground,\{x:12,y:undergroundBadgeY,width:w/);
@@ -1157,7 +1158,7 @@ test('underground map auto-focus ignores surface selectedPoi, resets on surface 
   assert.notDeepEqual(mapView, manualView);
 
   // 校验 app.mjs 接线：openMap 无 !selectedPoi / district 过滤限制、地下不 resetMap、await ensureMap() 后校验面板版本与可见性，且 tick() 在回到地面时同步重置
-  const app = await readFile(path.join(ROOT, 'src/app.mjs'), 'utf8');
+  const app = (await Promise.all(['app-map','app'].map(name=>readFile(path.join(ROOT, 'src/'+name+'.mjs'), 'utf8')))).join('\n');
   const openMapBlock = app.match(/async function openMap\([^]*?\n\}/)?.[0] ?? '';
   assert.ok(openMapBlock, 'openMap should exist');
   assert.match(openMapBlock, /const openRevision=panelRevision;/);
@@ -1614,7 +1615,7 @@ test('formatMapScaleText renders meters for underground full-map scale and km fo
   assert.equal(formatMapScaleText(0.05), '1.6 km');
   assert.equal(formatMapScaleText(0.02), '4.0 km');
 
-  const app = await readFile(path.join(ROOT, 'src/app.mjs'), 'utf8');
+  const app = (await Promise.all(['app-map','app'].map(name=>readFile(path.join(ROOT, 'src/'+name+'.mjs'), 'utf8')))).join('\n');
   assert.match(app, /\$\('map-scale'\)\.textContent=formatMapScaleText\(mapView\.scale,80,\{underground:undergroundActive\}\);/);
 });
 
@@ -1667,7 +1668,7 @@ test('underground map focus saves surface mapView before focusing and restores i
   assert.equal(focusState.sync(surfaceUnderground, mapView), null);
   assert.deepEqual(mapView, laterSurfaceView);
 
-  const app = await readFile(path.join(ROOT, 'src/app.mjs'), 'utf8');
+  const app = (await Promise.all(['app-map','app'].map(name=>readFile(path.join(ROOT, 'src/'+name+'.mjs'), 'utf8')))).join('\n');
   assert.match(app, /const surfaceSnapshot=\{cx:mapView\.cx,cz:mapView\.cz,scale:mapView\.scale\};/);
   assert.match(app, /undergroundMapFocus\.markFocused\(surfaceSnapshot\);/);
   assert.match(app, /const restored=undergroundMapFocus\.sync\(underground,mapView\);/);
@@ -1675,7 +1676,7 @@ test('underground map focus saves surface mapView before focusing and restores i
 });
 
 test('boot shows #welcome immediately, parallelizes fonts/environment loading, and lazy-loads graph.json on demand', async () => {
-  const app = await readFile(path.join(ROOT, 'src/app.mjs'), 'utf8');
+  const app = (await Promise.all(['app-map','app'].map(name=>readFile(path.join(ROOT, 'src/'+name+'.mjs'), 'utf8')))).join('\n');
   const bootStart = app.indexOf('async function boot()');
   assert.ok(bootStart > 0);
   const bootBody = app.slice(bootStart);
@@ -1699,8 +1700,9 @@ test('styles.css positions #guide-player on the left map canvas safe area on des
   assert.match(desktopRule[1], /right:\s*auto/);
   assert.match(desktopRule[1], /max-width:\s*min\(360px,\s*44vw\)/);
 
-  const mobileSection = css.slice(css.lastIndexOf('@media (max-width:700px)'));
-  const mobileRule = mobileSection.match(/body\[data-panel="map-panel"\] #guide-player\s*\{([^}]*)\}/);
+  const mobileBlocks = css.matchAll(/@media\s*\(max-width:\s*700px\)\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g);
+  const mobileRule = Array.from(mobileBlocks, block =>
+    block[1].match(/body\[data-panel="map-panel"\] #guide-player\s*\{([^}]*)\}/)).filter(Boolean).at(-1);
   assert.ok(mobileRule, 'mobile map-panel #guide-player rule should exist');
   assert.match(mobileRule[1], /max-width:\s*min\(320px,\s*calc\(100vw - 44px\)\)/);
   assert.match(mobileRule[1], /transform:\s*none/);

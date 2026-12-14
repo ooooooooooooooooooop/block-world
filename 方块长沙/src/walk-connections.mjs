@@ -210,9 +210,10 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
   if(byContact.has(key)){const n=byContact.get(key);if(!n.recordIds.includes(c.id))n.recordIds.push(c.id);n.roadAccess||=raw.roadAccess;return n;}
   const n={...p,id:`walk:${local.length}`,spaceId:c.spaceId,network:'local',recordIds:[c.id]};nodes.push([n.id,n.x,n.y,n.z,{spaceId:n.spaceId,level:n.level,network:n.network}]);local.push(n);byContact.set(key,n);return n;
  };
- const link=async(a,b,meta)=>{
+ const link=async(a,b,meta,check=meta.physicalValidation==='body'?checkedBodyTrace:checkedTrace)=>{
   if(!a||!b||a.id===b.id)return false;
-  const check=meta.physicalValidation==='body'?checkedBodyTrace:checkedTrace,forward=await check(a,b),back=meta.oneWay?null:forward.allowed?await check(b,a):null;
+  const forward=await check(a,b),back=meta.oneWay?null:forward.allowed?await check(b,a):null;
+  checkCurrent();
   if(!forward.allowed||back&&!back.allowed){rejected.push({...meta,reason:!forward.allowed?forward.reason:back.reason,at:!forward.allowed?forward.last:back.last});return false;}
   const row=[a.id,b.id,distance(a,b),meta.oneWay===true,{network:'local',...meta}],acceptance={from:a.id,to:b.id,...meta};edges.push(row);accepted.push(acceptance);if(!meta.oneWay)merge(a.id,b.id);return{row,acceptance};
  };
@@ -308,11 +309,17 @@ export async function buildWalkNetwork(roads,connections,{trace,bodyTrace=trace,
    const endpoints=attachedEndpoints.get(component)??new Set(),contactKey=n.id+':'+p.edge.id+':'+p.t.toFixed(8);
    if(usedContacts.has(contactKey)||pass===0&&endpoints.has(n.id))continue;
    const needsBody=n.recordIds.some(id=>bodyRecords.has(id));
-   const traceContact=n.level==='bridge-sidewalk'?bridgeContactTrace:needsBody?checkedBodyTrace:checkedTrace;
-   const forward=await traceContact(n,point),back=forward.allowed?await traceContact(point,n):null;await yieldFrame();if(!forward.allowed||!back.allowed)continue;
-   const key=p.edge.id+':'+p.t.toFixed(8);let port=ports.get(key);
-   if(!port){port={...point,id:`road-contact:${key}`,edge:p.edge,t:p.t};ports.set(key,port);nodes.push([port.id,port.x,port.y,port.z,{network:'road'}]);}
-   if(!await link(n,port,{kind:'road-contact',roadEdge:p.edge.id,basis:'source road projection on finished road; loaded-model physical walk',...(needsBody?{physicalValidation:'body'}:{})}))continue;
+   const bridgeSidewalk=n.level==='bridge-sidewalk';
+   const traceContact=bridgeSidewalk?bridgeContactTrace:needsBody?checkedBodyTrace:checkedTrace;
+   const key=p.edge.id+':'+p.t.toFixed(8),existing=ports.get(key);
+   const port=existing??{...point,id:`road-contact:${key}`,edge:p.edge,t:p.t};
+   const forward=await traceContact(n,port),back=forward.allowed?await traceContact(port,n):null;
+   await yieldFrame();
+   if(!forward.allowed||!back?.allowed)continue;
+   // Bridge contacts have a finer sweep spacing than the general trace cache.
+   const check=bridgeSidewalk?(a=>a===n?forward:back):traceContact;
+   if(!await link(n,port,{kind:'road-contact',roadEdge:p.edge.id,basis:'source road projection on finished road; loaded-model physical walk',...(needsBody?{physicalValidation:'body'}:{})},check))continue;
+   if(!existing){ports.set(key,port);nodes.push([port.id,port.x,port.y,port.z,{network:'road'}]);}
    attached.set(component,(attached.get(component)??0)+1);endpoints.add(n.id);attachedEndpoints.set(component,endpoints);usedContacts.add(contactKey);
  }
  timings.roadContacts=now()-began-timings.connectionLayout-timings.roadHeights-timings.authoredPaths-timings.localContacts;

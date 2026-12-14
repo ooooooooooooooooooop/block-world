@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {readFile} from 'node:fs/promises';
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {createServer, request} from 'node:http';
 import {createRequire} from 'node:module';
+import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
@@ -14,6 +15,9 @@ const upgrade = version + '-qa';
 const progressKey = 'block-changsha-progress-v1';
 const qualityKey = 'block-changsha-quality';
 const host = '127.0.0.1';
+const outputDir = process.env.BROWSER_QA_OUTPUT_DIR || 'build/validation';
+await mkdir(outputDir, {recursive: true});
+const artifact = name => join(outputDir, name);
 
 async function waitUntil(check, description) {
   const deadline = Date.now() + 90_000;
@@ -65,11 +69,18 @@ try {
   const context = await browser.newContext({serviceWorkers: 'allow', viewport: {width: 640, height: 480}});
   const errors = [];
   const failedRequests = [];
+  const offlineLeaks = {crossOriginRequests: [], webSockets: []};
   const observe = page => {
     const resources = new Set();
     page.setDefaultTimeout(90_000);
     page.on('pageerror', error => errors.push(error.message));
     page.on('requestfailed', request => failedRequests.push([request.url(), request.failure()?.errorText]));
+    page.on('request', request => {
+      if (outage && new URL(request.url()).origin !== new URL(baseUrl).origin) {
+        offlineLeaks.crossOriginRequests.push(request.url());
+      }
+    });
+    page.on('websocket', socket => { if (outage) offlineLeaks.webSockets.push(socket.url()); });
     page.on('response', response => {
       const url = new URL(response.url());
       if (response.status() === 200 && url.origin === new URL(baseUrl).origin &&
@@ -103,9 +114,34 @@ try {
     await page.locator('#exit-photo').click();
     assert.equal(await page.locator('canvas#world').evaluate(canvas => canvas.getContext('webgl2').getError()), 0);
   };
+  const choices = {eyeShape: '2', eyeSpacing: '2', mouthShape: '2', skinTone: '4', hairStyle: '4', hairColor: '4', shirtColor: '5'};
+  const expectedAppearance = 'p1-2224445';
+  const playerParts = async () => {
+    const handle = await page.evaluateHandle(async () => {
+      const {Scene} = await import('three');
+      const previous = Scene.prototype.onBeforeRender;
+      let scene;
+      Scene.prototype.onBeforeRender = function () { if (this.getObjectByName('block-person-player')) scene = this; };
+      try { window.__game.world.render(); return scene; } finally { Scene.prototype.onBeforeRender = previous; }
+    });
+    try {
+      return await handle.evaluate(scene => {
+        const player = scene?.getObjectByName('block-person-player');
+        if (!player) throw new Error('Offline player mesh was not rendered');
+        const part = name => {
+          const mesh = player.getObjectByName(name);
+          return mesh && {color: mesh.material.color.getHexString(), scale: mesh.scale.toArray(), position: mesh.position.toArray()};
+        };
+        return {visible: player.visible, head: part('head'), hairCap: part('hair-cap'), hairBun: part('hair-bun'),
+          shirt: part('shirt-body'), eyeWhite: part('eye-white'), eyePupil: part('eye-pupil'), mouth: part('mouth')};
+      });
+    } finally { await handle.dispose(); }
+  };
   const saved = () => page.evaluate(async ({progressKey, qualityKey}) => {
     const {openPhotoAlbum} = await import('/src/photo-album.mjs');
+    const {openEconomyStore} = await import('/src/economy-store.mjs');
     const db = await openPhotoAlbum();
+    const economyStore = openEconomyStore();
     try {
       const tx = db.transaction(['photos', 'photoStamps'], 'readonly');
       const photos = tx.objectStore('photos').getAll(), stamps = tx.objectStore('photoStamps').getAll();
@@ -114,17 +150,90 @@ try {
         const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await photo.blob.arrayBuffer()));
         return {id: photo.id, size: photo.blob.size, hash: Array.from(digest)};
       }));
-      const {journey, x, y, z} = JSON.parse(localStorage.getItem(progressKey));
-      return {passport: journey.explorationV1, position: {x, y, z}, quality: localStorage.getItem(qualityKey),
-        photos: fingerprints, stamps: stamps.result};
-    } finally { db.close(); }
+      const economyResult = await economyStore.snapshot();
+      if (!economyResult.ok) throw new Error('Economy snapshot failed: ' + economyResult.code);
+      const {journey, x, y, z, playerAppearance} = JSON.parse(localStorage.getItem(progressKey));
+      return {passport: journey.explorationV1, position: {x, y, z}, playerAppearance,
+        quality: localStorage.getItem(qualityKey), photos: fingerprints, stamps: stamps.result,
+        economy: economyResult.snapshot};
+    } finally {
+      economyStore.close();
+      db.close();
+    }
   }, {progressKey, qualityKey});
+  const completeStreetTrick = async () => {
+    const beforeBalance = Number(await page.locator('#wallet-balance').textContent());
+    const startBtn = page.locator('#street-life-actions [data-street-action="trick-start"]');
+    await startBtn.waitFor({state: 'visible'});
+    await startBtn.click({force: true});
+    await page.waitForFunction(() => window.__game?.world?.getStreetPlayState?.()?.trick?.phase === 'active');
+    let lastClickedIndex = -1;
+    for (;;) {
+      const nextStep = await page.waitForFunction(prevIndex => {
+        const trick = window.__game?.world?.getStreetPlayState?.()?.trick;
+        if (!trick || trick.phase !== 'active') return {done: true};
+        const step = trick.currentStep;
+        if (!step || step.index <= prevIndex) return false;
+        if (trick.elapsedSeconds >= step.windowStart + 0.05 && trick.elapsedSeconds <= step.windowEnd) {
+          return {done: false, index: step.index, action: step.action};
+        }
+        return false;
+      }, lastClickedIndex, {polling: 40});
+      const stepInfo = await nextStep.jsonValue();
+      if (stepInfo.done) break;
+      lastClickedIndex = stepInfo.index;
+      const inputBtn = page.locator(`#street-life-actions [data-street-action="trick-input"][data-value="${stepInfo.action}"]`);
+      try {
+        await inputBtn.click({force: true, timeout: 5000});
+      } catch (error) {
+        const active = await page.evaluate(() => window.__game?.world?.getStreetPlayState?.()?.trick?.phase === 'active');
+        if (!active) break;
+        throw error;
+      }
+    }
+    await page.waitForFunction(prev => Number(document.querySelector('#wallet-balance')?.textContent) > prev, beforeBalance);
+    const afterBalance = Number(await page.locator('#wallet-balance').textContent());
+    assert.ok(afterBalance > beforeBalance, `expected balance to increase after street trick: ${beforeBalance} -> ${afterBalance}`);
+    return afterBalance - beforeBalance;
+  };
+  const buyInShop = async (sku, expectedPrice) => {
+    const beforeBalance = Number(await page.locator('#wallet-balance').textContent());
+    await page.locator('#shop-button').click();
+    await page.locator('#shop-panel').waitFor({state: 'visible'});
+    const btn = page.locator(`#shop-panel [data-economy-action="purchase"][data-sku="${sku}"]`);
+    await btn.waitFor({state: 'visible'});
+    await btn.click();
+    await page.waitForFunction(({prev, price}) => Number(document.querySelector('#wallet-balance')?.textContent) === prev - price,
+      {prev: beforeBalance, price: expectedPrice});
+    await close('shop-panel');
+    await page.locator('#shop-panel').waitFor({state: 'hidden'});
+  };
+  const actInInventory = async (action, sku) => {
+    await page.locator('#inventory-button').click();
+    await page.locator('#inventory-panel').waitFor({state: 'visible'});
+    const btn = page.locator(`#inventory-panel [data-economy-action="${action}"][data-sku="${sku}"]`);
+    await btn.waitFor({state: 'visible'});
+    await btn.click();
+    if (action === 'equip') {
+      await page.waitForFunction(targetSku => {
+        const el = document.querySelector(`#inventory-panel [data-economy-action="equip"][data-sku="${targetSku}"]`);
+        return Boolean(el && el.disabled);
+      }, sku);
+    } else {
+      await page.waitForFunction(() => {
+        const status = document.querySelector('#inventory-panel .economy-status');
+        return Boolean(status && status.dataset.tone === 'success' && status.textContent.trim().length > 0);
+      });
+    }
+    await close('inventory-panel');
+    await page.locator('#inventory-panel').waitFor({state: 'hidden'});
+  };
   const offlineReady = activeVersion => waitUntil(() => page.evaluate(async ({version, urls}) => {
     if (!navigator.serviceWorker.controller) return false;
     const names = await caches.keys();
-    const cacheNames = names.filter(name => /^bw-(shell|runtime)-/.test(name));
-    if (cacheNames.length !== 2 || !cacheNames.includes('bw-shell-' + version) ||
-      !cacheNames.includes('bw-runtime-' + version)) return false;
+    const cacheNames = names.filter(name => /^bw-(shell|data|media)-/.test(name));
+    if (cacheNames.length !== 3 || !cacheNames.includes('bw-shell-' + version) ||
+      !cacheNames.includes('bw-data-' + version) || !cacheNames.includes('bw-media-' + version)) return false;
     const entries = await Promise.all(cacheNames.map(async name => (await (await caches.open(name)).keys()).map(key => key.url)));
     const cached = new Set(entries.flat());
     return urls.some(url => new URL(url).pathname.startsWith('/data/chunks/')) && urls.every(url => cached.has(url));
@@ -147,7 +256,7 @@ try {
     }
   };
 
-  await page.goto(baseUrl, {waitUntil: 'domcontentloaded'});
+  await page.goto(new URL('?debug=1',baseUrl).href, {waitUntil: 'domcontentloaded'});
   await world();
   await offlineReady(version);
   await page.locator('#start-button').click();
@@ -172,6 +281,12 @@ try {
 
   await reloadOffline();
   assert.deepEqual(await saved(), before);
+  await page.locator('#character-edit').click();
+  for (const [field, value] of Object.entries(choices)) {
+    await page.locator('#character-' + field).selectOption(value);
+  }
+  await page.screenshot({path: artifact('pwa-offline-character-editor.png')});
+  await page.locator('#character-confirm').click();
   await page.locator('#continue-button').click();
   await page.locator('#welcome').waitFor({state: 'hidden'});
   const restored = await page.evaluate(() => window.__game.world.getState());
@@ -181,13 +296,151 @@ try {
   assert.ok(await page.locator('#passport-itineraries [data-passport="go"]').isVisible());
   await close('journey-panel');
   await capture();
+  const earnedRound1 = await completeStreetTrick();
+  assert.ok(earnedRound1 >= 20, `expected valid street trick reward, got ${earnedRound1}`);
+  await buyInShop('hot-milk-tea', 8);
+  await actInInventory('use', 'hot-milk-tea');
+  await page.locator('#settings-button').click();
+  await page.locator('#save-progress').click();
+  await close('settings-panel');
   const offline = await saved();
+  assert.equal(offline.playerAppearance, expectedAppearance);
   assert.equal(offline.photos.length, 2);
   assert.deepEqual(offline.photos.find(photo => photo.id === before.photos[0].id), before.photos[0]);
   assert.deepEqual(offline.passport, before.passport);
   assert.deepEqual(offline.stamps.filter(stamp => stamp.photoId === before.photos[0].id), before.stamps);
+  assert.equal(offline.economy.balance, Number(await page.locator('#wallet-balance').textContent()));
+  assert.equal(Object.keys(offline.economy.settlements).length, 1);
+  console.log('PASS: first visit, offline seven-field character edit, city entry, real PNG capture, offline earn/buy/use and saved passport/settings');
+
+  await reloadOffline();
+  assert.deepEqual(await saved(), offline);
+  await page.locator('#character-edit').click();
+  for (const [field, value] of Object.entries(choices)) {
+    assert.equal(await page.locator('#character-' + field).inputValue(), value);
+  }
+  await page.screenshot({path: artifact('pwa-offline-restored-editor.png')});
+  await page.locator('#character-cancel').click();
+  assert.equal(await page.locator('#character-edit').evaluate(element => element === document.activeElement), true);
+  await page.locator('#continue-button').click();
+  await page.locator('#welcome').waitFor({state: 'hidden'});
+  assert.equal(Number(await page.locator('#wallet-balance').textContent()), offline.economy.balance);
+  const restoredAgain = await page.evaluate(() => window.__game.world.getState());
+  assert.ok(Math.hypot(restoredAgain.x - offline.position.x, restoredAgain.z - offline.position.z) < .5);
+  const restoredParts = await playerParts();
+  assert.equal(restoredParts.visible, true);
+  assert.equal(restoredParts.head.color, '95644e');
+  assert.equal(restoredParts.hairCap.color, '89817b');
+  assert.ok(restoredParts.hairBun);
+  assert.equal(restoredParts.shirt.color, 'b65861');
+
+  // Offline reload recovery: continue earning via real street trick challenge, then buy & equip wearable.
+  while (Number(await page.locator('#wallet-balance').textContent()) < 43) {
+    const earned = await completeStreetTrick();
+    assert.ok(earned >= 20);
+  }
+  await buyInShop('glow-bracelet', 35);
+  await actInInventory('equip', 'glow-bracelet');
+  while (Number(await page.locator('#wallet-balance').textContent()) >= 24) {
+    await buyInShop('iced-drink', 8);
+  }
+  const preRaceSaved = await saved();
+  const preRaceBalance = preRaceSaved.economy.balance;
+  assert.equal(preRaceSaved.economy.equipment.wrist, 'glow-bracelet');
+  assert.ok(preRaceBalance >= 8 && preRaceBalance < 24,
+    `expected pre-race balance in [8, 24), got ${preRaceBalance}`);
+
+  // Two-tab concurrent IndexedDB race & atomic transaction conservation while fully offline.
+  const page2 = await context.newPage();
+  observe(page2);
+  try {
+    const res2 = await page2.goto(new URL('?debug=1', baseUrl).href, {waitUntil: 'domcontentloaded'});
+    assert.equal(res2.fromServiceWorker(), true);
+
+    // Race 1 (if balance >= 16): two tabs concurrently submit the same operationId (idempotency + atomicity).
+    let balanceBeforeInsufficientRace = preRaceBalance;
+    let stockBeforeInsufficientRace = preRaceSaved.economy.inventory['iced-drink'] ?? 0;
+    if (balanceBeforeInsufficientRace >= 16) {
+      const [dupTab1, dupTab2] = await Promise.all([
+        page.evaluate(async () => {
+          const {openEconomyStore} = await import('/src/economy-store.mjs');
+          const store = openEconomyStore();
+          try { return await store.purchase({operationId: 'pwa-race-same-op', sku: 'iced-drink', quantity: 1}); }
+          finally { store.close(); }
+        }),
+        page2.evaluate(async () => {
+          const {openEconomyStore} = await import('/src/economy-store.mjs');
+          const store = openEconomyStore();
+          try { return await store.purchase({operationId: 'pwa-race-same-op', sku: 'iced-drink', quantity: 1}); }
+          finally { store.close(); }
+        }),
+      ]);
+      const dupResults = [dupTab1, dupTab2];
+      assert.equal(dupResults.filter(r => r.ok).length, 1, `expected exactly 1 winner in same-op race: ${JSON.stringify(dupResults)}`);
+      assert.equal(dupResults.filter(r => !r.ok && r.code === 'duplicate_operation').length, 1,
+        `expected exactly 1 duplicate_operation in same-op race: ${JSON.stringify(dupResults)}`);
+      const afterDup = await saved();
+      assert.equal(afterDup.economy.balance, balanceBeforeInsufficientRace - 8);
+      assert.equal(afterDup.economy.inventory['iced-drink'] ?? 0, stockBeforeInsufficientRace + 1);
+      balanceBeforeInsufficientRace = afterDup.economy.balance;
+      stockBeforeInsufficientRace = afterDup.economy.inventory['iced-drink'] ?? 0;
+    }
+
+    // Race 2: balance is now strictly in [8, 16); two tabs concurrently spend 8 coins with distinct operationIds.
+    // Exactly one must win and the other must fail with insufficient_funds (balance conservation).
+    assert.ok(balanceBeforeInsufficientRace >= 8 && balanceBeforeInsufficientRace < 16,
+      `expected balance in [8, 16) for single-winner race, got ${balanceBeforeInsufficientRace}`);
+    const [raceTab1, raceTab2] = await Promise.all([
+      page.evaluate(async () => {
+        const {openEconomyStore} = await import('/src/economy-store.mjs');
+        const store = openEconomyStore();
+        try { return await store.purchase({operationId: 'pwa-race-tab1', sku: 'iced-drink', quantity: 1}); }
+        finally { store.close(); }
+      }),
+      page2.evaluate(async () => {
+        const {openEconomyStore} = await import('/src/economy-store.mjs');
+        const store = openEconomyStore();
+        try { return await store.purchase({operationId: 'pwa-race-tab2', sku: 'iced-drink', quantity: 1}); }
+        finally { store.close(); }
+      }),
+    ]);
+    const raceResults = [raceTab1, raceTab2];
+    assert.equal(raceResults.filter(r => r.ok).length, 1, `expected exactly 1 winner in balance race: ${JSON.stringify(raceResults)}`);
+    assert.equal(raceResults.filter(r => !r.ok && r.code === 'insufficient_funds').length, 1,
+      `expected exactly 1 insufficient_funds in balance race: ${JSON.stringify(raceResults)}`);
+    const afterRace = await saved();
+    assert.equal(afterRace.economy.balance, balanceBeforeInsufficientRace - 8);
+    assert.equal(afterRace.economy.inventory['iced-drink'] ?? 0, stockBeforeInsufficientRace + 1);
+
+    // Atomic rejection: insufficient funds must leave balance and inventory untouched.
+    const rejected = await page.evaluate(async () => {
+      const {openEconomyStore} = await import('/src/economy-store.mjs');
+      const store = openEconomyStore();
+      try { return await store.purchase({operationId: 'pwa-atomic-reject-mask', sku: 'funny-mask', quantity: 1}); }
+      finally { store.close(); }
+    });
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.code, 'insufficient_funds');
+    assert.deepEqual((await saved()).economy, afterRace.economy);
+  } finally {
+    await page2.close();
+  }
+  console.log('PASS: offline real IndexedDB atomic transaction and two-tab concurrent race balance conservation');
+
+  const offlineAfterEconomy = await saved();
+  assert.equal(offlineAfterEconomy.economy.equipment.wrist, 'glow-bracelet');
+  assert.equal(offlineAfterEconomy.economy.inventory['glow-bracelet'], 1);
+  assert.equal(offlineAfterEconomy.playerAppearance, expectedAppearance);
+  assert.equal(offlineAfterEconomy.photos.length, 2);
+  assert.deepEqual(offlineAfterEconomy.passport, before.passport);
+  await page.screenshot({path: artifact('pwa-offline-restored-world.png')});
   assert.deepEqual(errors, []);
-  console.log('PASS: first visit, offline reload, real PNG capture and saved passport/settings');
+  assert.deepEqual(offlineLeaks, {crossOriginRequests: [], webSockets: []});
+  await writeFile(artifact('pwa-offline-character-evidence.json'), JSON.stringify({
+    appearance: expectedAppearance, choices, before, offline, offlineAfterEconomy, restoredAgain, restoredParts,
+    offlineLeaks, errors,
+  }, null, 2));
+  console.log('PASS: second offline reload restores all seven fields, player mesh, position and offline economy earn/buy/equip loop with zero external requests/WebSockets');
 
   outage = false;
   await context.setOffline(false);
@@ -211,17 +464,18 @@ try {
   }));
   page = await context.newPage();
   resources = observe(page);
-  await page.goto(baseUrl, {waitUntil: 'domcontentloaded'});
+  await page.goto(new URL('?debug=1',baseUrl).href, {waitUntil: 'domcontentloaded'});
   await world();
   await offlineReady(upgrade);
   const names = await page.evaluate(() => caches.keys());
   assert.ok(names.includes('another-app'));
-  assert.deepEqual(names.filter(name => /^bw-(shell|runtime)-/.test(name)).sort(),
-    ['bw-runtime-' + upgrade, 'bw-shell-' + upgrade]);
+  assert.deepEqual(names.filter(name => /^bw-(shell|data|media)-/.test(name)).sort(),
+    ['bw-data-' + upgrade, 'bw-media-' + upgrade, 'bw-shell-' + upgrade]);
   await reloadOffline();
-  assert.deepEqual(await saved(), offline);
+  assert.deepEqual(await saved(), offlineAfterEconomy);
   assert.deepEqual(errors, []);
-  console.log('PASS: actual worker upgrade, obsolete caches pruned, second offline reload, photos and progress intact');
+  assert.deepEqual(offlineLeaks, {crossOriginRequests: [], webSockets: []});
+  console.log('PASS: actual worker upgrade, obsolete caches pruned, third offline reload, economy ledger, photos, appearance and progress intact');
   console.log(`PWA QA: 0 console/page/WebGL errors, ${rejectedRequests} requests rejected by origin outage`);
 } finally {
   await browser?.close();

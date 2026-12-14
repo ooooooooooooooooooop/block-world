@@ -1,9 +1,12 @@
-// Bump on releases that change offline resources. Waiting workers let open
+// Build injects a content fingerprint. Waiting workers let open
 // pages finish with their current cache before activating the new version.
-const VERSION = '17';
-const SHELL = 'bw-shell-' + VERSION;
-const RUNTIME = 'bw-runtime-' + VERSION;
-const RUNTIME_LIMIT = 1024;
+const VERSION = 'development';
+const cacheVersion = VERSION === 'development' ? 'development-2' : VERSION;
+const SHELL = 'bw-shell-' + cacheVersion;
+const DATA = 'bw-data-' + cacheVersion;
+const MEDIA = 'bw-media-' + cacheVersion;
+const DATA_BYTES = 300 * 1024 * 1024;
+const MEDIA_BYTES = 150 * 1024 * 1024;
 const scope = new URL(self.registration.scope);
 const stampVisualIds = [
   'cs-a-2025-0014', 'cs-a-2025-0017', 'cs-a-2025-0022', 'cs-a-2025-0023', 'cs-a-2025-0051',
@@ -16,18 +19,24 @@ const stampVisualIds = [
   'cs-prd-fccc3ef517', 'cs-prd-fdf01f852b', 'photo-heiwado', 'photo-ifs-pair',
 ];
 const shellPaths = [
-  './', './styles.css', './manifest.webmanifest', './src/app.mjs', './src/pwa.mjs',
+  './', './styles.css', './manifest.webmanifest',
+  // Unbuilt development server fallback; build replaces the entire array.
+  .../* buildModules */ ['./src/app.mjs','./src/pwa.mjs',
   './src/chunk-streaming.mjs',
   './src/startup-scheduler.mjs',
   './src/world-render-policy.mjs',
   './src/i18n.mjs', './src/i18n-en.mjs',
+  './src/player-appearance.mjs', './src/player-preview.mjs', './src/app-character-creator.mjs',
   './src/story-quests.mjs', './src/photo-scoring.mjs',
   './src/photo-filters.mjs', './src/custom-postcard.mjs', './src/game-hud.mjs',
   './src/postcard-zip.mjs', './src/contact-shadows.mjs', './src/height-river-fog.mjs',
   './src/canopy-foliage.mjs', './src/ambient-life.mjs', './src/eye-level-streetscape.mjs',
   './src/voxel-vehicles.mjs',
-  './src/streetscape-clearance.mjs',
+  './src/streetscape-clearance.mjs', './src/street-life.mjs', './src/food-play.mjs', './src/river-play.mjs',
+  './src/economy-core.mjs', './src/economy-store.mjs', './src/economy-catalog.mjs', './src/economy-ui.mjs',
+  './src/street-orders.mjs', './src/street-tricks.mjs', './src/street-toys.mjs', './src/street-toy-visuals.mjs',
   './vendor/three/three.module.js', './vendor/three/three.core.js',
+  ],
   './assets/ui/icon-192.png', './assets/ui/icon-512.png',
   './assets/ui/welcome-cover.webp',
   // The app mounts these images during boot. Lazy image requests may start
@@ -37,7 +46,9 @@ const shellPaths = [
   './assets/ui/banners/yanghu-wetland.webp', './assets/ui/banners/yuelu-mountain.webp',
   ...stampVisualIds.flatMap(id => [`./assets/ui/silhouettes/${id}.webp`, `./assets/ui/stamps/${id}.webp`]),
 ];
-const shellUrls = new Set(shellPaths.map(path => new URL(path, scope).href));
+// Room modules are requested on explicit join and cached through the src route.
+const lazyRoomModules = new Set(['./src/room-protocol.mjs', './src/multiplayer-client.mjs', './src/multiplayer-peers.mjs']);
+const shellUrls = new Set(shellPaths.filter(path => !lazyRoomModules.has(path)).map(path => new URL(path, scope).href));
 const entry = scope.href;
 
 function classify(url, navigation = false) {
@@ -49,7 +60,8 @@ function classify(url, navigation = false) {
   const key = url.href;
   if (shellUrls.has(key)) return {name: SHELL, key};
   if (/^(?:src\/.*\.mjs|data\/(?!raw\/).*\.(?:json|geojson)|(?:assets|vendor)\/.+)$/.test(path)) {
-    return {name: RUNTIME, key};
+    if(path.startsWith('src/') || path.startsWith('vendor/'))return {name:SHELL,key};
+    return {name:path.startsWith('data/') ? DATA : MEDIA, key};
   }
 }
 
@@ -71,23 +83,60 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const obsolete = (await caches.keys()).filter(name =>
-      /^(bw-shell-|bw-runtime-)/.test(name) && name !== SHELL && name !== RUNTIME);
+      /^bw-(shell|runtime|media|data)-/.test(name) && ![SHELL,DATA,MEDIA].includes(name));
     await Promise.all(obsolete.map(name => caches.delete(name)));
     await self.clients.claim();
   })());
 });
 
-let trimQueue = Promise.resolve();
-async function store(cache, target, response) {
-  await cache.put(target.key, response);
-  if (target.name !== RUNTIME) return;
-  // Serializing eviction prevents concurrent writes from evicting extra entries.
-  trimQueue = trimQueue.catch(() => {}).then(async () => {
-    const keys = await cache.keys();
-    const excess = keys.length - RUNTIME_LIMIT;
-    if (excess > 0) await Promise.all(keys.slice(0, excess).map(key => cache.delete(key)));
+// Map insertion order records access order. Persist it across worker restarts
+// separately from response bodies, preserving response URLs and headers.
+const indexes = new Map();
+let pending = Promise.resolve();
+function record(cache,target,response){
+  if(target.name===SHELL)return response ? cache.put(target.key,response) : Promise.resolve();
+  const {name,key}=target;
+  const job=pending.then(async()=>{
+    const metadata=await caches.open(SHELL);
+    const id=new URL('__lru/'+name,scope).href;
+    let index=indexes.get(name);
+    if(!index){
+      const saved=await metadata.match(id);
+      index=new Map(saved ? await saved.json() : []);
+      const keys=new Set((await cache.keys()).map(request=>request.url??request));
+      for(const url of index.keys())if(!keys.has(url))index.delete(url);
+      for(const url of keys)if(!index.has(url)){
+        const item=await cache.match(url);
+        if(item)index.set(url,(await item.arrayBuffer()).byteLength);
+      }
+      indexes.set(name,index);
+    }
+    let budget=name===DATA ? DATA_BYTES : MEDIA_BYTES;
+    try{
+      const quota=(await self.navigator?.storage?.estimate())?.quota;
+      if(Number.isFinite(quota))budget=Math.min(budget,Math.floor(quota*(name===DATA ? .5 : .25)));
+    }catch{ /* Storage estimates are optional. */ }
+    const size=response ? (await response.clone().arrayBuffer()).byteLength : index.get(key);
+    if(size===undefined)return;
+    index.delete(key);
+    if(size>budget){
+      await cache.delete(key);
+    }else{
+      let bytes=size;
+      for(const n of index.values())bytes+=n;
+      for(const [url,n] of index){
+        if(bytes<=budget)break;
+        await cache.delete(url);
+        index.delete(url);
+        bytes-=n;
+      }
+      if(response)await cache.put(key,response);
+      index.set(key,size);
+    }
+    await metadata.put(id,new Response(JSON.stringify([...index])));
   });
-  await trimQueue;
+  pending=job.catch(()=>indexes.delete(name));
+  return job;
 }
 
 self.addEventListener('fetch', event => {
@@ -98,14 +147,19 @@ self.addEventListener('fetch', event => {
   let writing;
   const response = (async () => {
     const openCache = caches.open(target.name).catch(() => null);
-    const cached = async () => (await openCache)?.match(target.key).catch(() => undefined);
+    const cached = async () => {
+      const cache=await openCache;
+      const hit=await cache?.match(target.key).catch(()=>undefined);
+      if(hit)writing=record(cache,target).catch(()=>{});
+      return hit;
+    };
     try {
       // Read deployed modules and their bound catalogs together, even while
       // a newly installed worker is waiting for another tab to close.
       const fresh = await fetch(request);
       if (cacheable(fresh)) {
         const copy = fresh.clone();
-        writing = openCache.then(cache => cache && store(cache, target, copy)).catch(() => {});
+        writing = openCache.then(cache => cache && record(cache, target, copy)).catch(() => {});
       }
       if (fresh.status >= 500) return await cached() ?? fresh;
       return fresh;
@@ -120,17 +174,18 @@ self.addEventListener('fetch', event => {
 self.addEventListener('message', event => {
   if (event.data?.type !== 'seed-offline' || !Array.isArray(event.data.urls)) return;
   event.waitUntil((async () => {
-    const cache = await caches.open(RUNTIME);
-    const urls = [...new Set(event.data.urls)].slice(0, RUNTIME_LIMIT).values();
+    const urls = [...new Set(event.data.urls)].slice(0, 4096).values();
     // The first page loaded before control. Recover its completed requests
     // through the browser's HTTP cache, with limited network concurrency.
     await Promise.all(Array.from({length: 4}, async () => {
       for (const value of urls) {
         try {
           const target = classify(new URL(value));
-          if (target?.name !== RUNTIME || await cache.match(target.key)) continue;
+          if(!target)continue;
+          const cache=await caches.open(target.name);
+          if(await cache.match(target.key))continue;
           const response = await fetch(target.key);
-          if (cacheable(response)) await store(cache, target, response);
+          if (cacheable(response)) await record(cache, target, response);
         } catch {
           // A disappearing optional resource must not prevent the other writes.
         }

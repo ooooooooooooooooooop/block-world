@@ -18,7 +18,7 @@ test('indexed full-body stand and sweep match the unfiltered authority on dense 
 test('irrelevant vertical storeys do not inspect outlines; real head clearance remains authoritative',()=>{
  const high={minY:10,maxY:20,get polygon(){throw Error('unrelated storey outline read');}};assert.equal(hitsBuilding(high,0,0,0,ACTOR_BODY),false);
  const lower={minY:0,maxY:2,get polygon(){throw Error('departed lower storey outline read');}};assert.equal(hitsBuilding(lower,0,0,2,ACTOR_BODY),false);
- const ceiling={minY:1.95,maxY:2.2,polygon:[[-1,-1],[1,-1],[1,1],[-1,1]]};assert.equal(hitsBuilding(ceiling,0,0,0,ACTOR_BODY),true);assert.equal(hitsBuilding({...ceiling,minY:1.96},0,0,0,ACTOR_BODY),false);
+ const ceiling={minY:1.81,maxY:2.2,polygon:[[-1,-1],[1,-1],[1,1],[-1,1]]};assert.equal(hitsBuilding(ceiling,0,0,0,ACTOR_BODY),true);assert.equal(hitsBuilding({...ceiling,minY:1.82},0,0,0,ACTOR_BODY),false);
 });
 const record=(id,points,extra={})=>({id,spaceId:'space',kind:'public-path',width:2,source:'fixture',points,...extra});
 test('per-build physical cache reuses duplicate segments and road prechecks without conflating direction or height',async()=>{

@@ -1,6 +1,35 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn,execFileSync} from 'node:child_process';
+import {request} from 'node:http';
+import {once} from 'node:events';
+
+function statusForHost(port,path,host,method='GET'){
+ return new Promise((resolve,reject)=>{
+  const req=request({hostname:'127.0.0.1',port,path,method,headers:{Host:host,'X-Block-Changsha':'launcher'}},res=>{
+   res.resume();resolve(res.statusCode);
+  });
+  req.on('error',reject);req.end();
+ });
+}
+
+test('control endpoints check the actual ephemeral port and local authorities', {timeout:15000},async()=>{
+ const child=spawn(process.execPath,['scripts/serve.mjs'],{env:{...process.env,PORT:'0'},stdio:'pipe',windowsHide:true});
+ const exited=once(child,'exit');
+ try{
+  const [line]=await once(child.stdout,'data');
+  const port=Number(new URL(JSON.parse(line.toString()).local).port);
+  for(const path of ['/__game_lan','/__game_health','/__game_shutdown']){
+   for(const host of ['evil.example','localhost:'+(port+1),'127.0.0.1.evil.example:'+port,'192.168.1.2:'+port]){
+    assert.equal(await statusForHost(port,path,host),403);
+   }
+  }
+  for(const host of ['localhost','127.0.0.1','[::1]'])assert.equal(await statusForHost(port,'/__game_health',host+':'+port),200);
+  assert.equal(await statusForHost(port,'/__game_lan','localhost:'+port),200);
+  const launcher=JSON.parse(execFileSync(process.execPath,['scripts/start.mjs','--port',String(port),'--no-open'],{windowsHide:true,encoding:'utf8'}));
+  assert.ok(launcher.ready&&launcher.reused);
+ }finally{child.kill();await exited;}
+});
 import net from 'node:net';
 import {resolve} from 'node:path';
 import {lanAddresses} from '../scripts/lan-info.mjs';
@@ -15,6 +44,9 @@ test('LAN server serves the game, protects production inputs, and accepts only h
  const base=`http://127.0.0.1:${port}`;
  try{
   let ready=false;for(let i=0;i<60;i++){try{const r=await fetch(base+'/__game_health');ready=r.ok;}catch{}if(ready)break;await new Promise(r=>setTimeout(r,70));}assert.ok(ready,output);
+  for(const path of ['/__game_lan','/__game_health','/__game_shutdown']){
+   assert.equal(await statusForHost(port,path,'evil.example:'+port,path==='/__game_shutdown'?'POST':'GET'),403);
+  }
   const status=await(await fetch(base+'/__game_health')).json();assert.equal(status.host,'0.0.0.0');assert.equal(status.mode,'lan');assert.equal(status.root,resolve('dist'));
   assert.match(await(await fetch(base+'/')).text(),/方块长沙/);assert.match(await(await fetch(base+'/__lan')).text(),/局域网/);
   for(const path of['/data/raw/input.json','/data/authoring/provenance.json','/scripts/build.mjs','/build/server.log','/研究资料/index.html','/.git/config'])assert.equal((await fetch(base+path)).status,403,path);

@@ -23,7 +23,7 @@ test('orange west underpass keeps the production body clear of every actual deck
  e.walkSurfaceIndex=createWalkSurfaceIndex(e.group);e.furniture=e.walkSurfaceIndex.obstacles;
  let directions=0;
  try{
-  assert.deepEqual(ACTOR_BODY,{radius:.5,height:1.96,gap:.05});
+  assert.deepEqual(ACTOR_BODY,{radius:.47,height:1.82,gap:.05});
   for(const r of tile.roads.filter(r=>['1030960408','1030960409','1198442727','553071073'].includes(r.id))){
    const points=r.points.filter(p=>p[2]>15&&p[2]<110).map(([x,y,z])=>({x,y:y+.15,z}));
    for(let i=1;i<points.length;i++){

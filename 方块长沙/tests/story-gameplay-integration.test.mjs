@@ -1,10 +1,11 @@
+import {appControllers} from './helpers/app-vm.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createContext,runInContext} from 'node:vm';
 import {createJourney} from '../src/journey.mjs';
 import {ITINERARIES} from '../src/itineraries.mjs';
-import {completionReceiptText,formatWorldTimeText,itineraryChapter,itineraryFinale,storyObjective,storyArchiveMarkup} from '../src/game-hud.mjs';
+import {completionReceiptText,createGameHud,formatWorldTimeText,itineraryChapter,itineraryFinale,storyObjective,storyArchiveMarkup} from '../src/game-hud.mjs';
 import {getLocale,localizedText,message,setLocale,t,TIME_EASTER_EGG_NOTICE} from '../src/i18n.mjs';
 import * as story from '../src/story-quests.mjs';
 import * as scoring from '../src/photo-scoring.mjs';
@@ -33,7 +34,7 @@ test('photo scoring accepts a landmark whose mesh comes from a different OSM ele
 });
 
 const source=await readFile(new URL('../src/app.mjs',import.meta.url),'utf8');
-const appBody=source.slice(source.indexOf('const $=')).replace(/\bboot\(\);\s*$/,'');
+const appBody=appControllers()+source.slice(source.indexOf('const $=')).replace(/\bboot\(\);\s*$/,'');
 const markup=await readFile(new URL('../index.html',import.meta.url),'utf8');
 const noop=()=>{};
 function appHarness(){
@@ -46,6 +47,7 @@ function appHarness(){
       replaceChildren(...items){this.children=items;this.options=items;this.value=items[0]?.value??'';},
       get firstElementChild(){return this.children[0];},
       closest:()=>({open:false}),removeAttribute:noop,setAttribute:noop,focus:noop,
+      listeners:new Map(),addEventListener(type,fn){this.listeners.set(type,fn);},
       append(...nodes){this.children.push(...nodes);},
     };
   }
@@ -61,9 +63,10 @@ function appHarness(){
   const context=createContext({...filters,...story,...scoring,POSTCARD_FRAMES,createJourney,
     completionReceiptText,itineraryFinale,getLocale,t,message,localizedText,storyObjective,formatWorldTimeText,TIME_EASTER_EGG_NOTICE,
     PHOTO_LOOKOUTS:[], canvasFont:()=> '18px serif',formatClockHour:()=> '17:45',
-    createPlaySession:()=>({panel:null,started:true,photography:true,start:noop}),createDialoguePicker:noop,
+    createPlaySession:()=>({panel:null,started:true,photography:true,
+      start(){this.started=true;this.photography=false;},snapshot(){return {movement:!this.photography&&!this.panel};}}),createDialoguePicker:noop,
     createArrivalBannerTracker:()=>({reset:noop}),createUndergroundMapFocusState:noop,createExportLock:noop,
-    document:{getElementById:byId,createElement:tag=>tag==='canvas'?canvas:element()},
+    document:{getElementById:byId,createElement:tag=>tag==='canvas'?canvas:element(),hasFocus:()=>true},
     Option:function(label,value){this.label=label;this.value=value;},
     gallery,fetch:async path=>{covers.push(path);return {ok:true,blob:async()=>new Blob(['cover'])};},
     renderCustomPostcard:async(photo,options)=>{cards.push({photo,options});return new Blob(['card'],{type:'image/png'});},
@@ -90,14 +93,33 @@ function appHarness(){
     setWrite:value=>{written=value;}};
 }
 
-test('welcome starts free exploration and both story hooks on the realtime clock',()=>{
-  for(const [button,phase] of [['start-button',undefined],['welcome-photo','awaiting-photo'],['welcome-egg','awaiting-egg']]){
-    const {evaluate,byId}=appHarness();
-    evaluate("world.getClockState=()=>({kind:'realtime',hour:6});world.setClockHour=()=>{throw Error('unexpected override');};syncAudioActivity=()=>{};bindWelcomeStarts()");
-    byId(button).onclick();
-    assert.equal(evaluate('world.getClockState().hour'),6);
-    if(phase)assert.equal(evaluate("journey.getQuest('old-town-story').phase"),phase);
-  }
+test('welcome opens free roaming on the realtime clock with no story note or tutorial',t=>{
+  const {evaluate,byId,context}=appHarness();
+  const previousDocument=globalThis.document;
+  globalThis.document={getElementById:byId,hidden:true};
+  t.after(()=>{try{context.activeHud?.dispose();}finally{globalThis.document=previousDocument;}});
+  context.activeHud=createGameHud({world:evaluate('world'),pois:[],getJourney:()=>evaluate('journey'),
+    experience:{nearby:()=>[],tracked:()=>null}});
+  evaluate(`hud=activeHud;session.started=false;
+    world.getClockState=()=>({kind:'realtime',hour:6});
+    world.setClockHour=()=>{throw Error('unexpected override');};
+    syncAudioActivity=()=>{};bindWelcomeStarts()`);
+  byId('start-button').onclick();
+  assert.match(markup,/id="start-button"[^>]*>开始漫步/);
+  assert.doesNotMatch(markup,/id="welcome-(photo|egg)"/);
+  assert.doesNotMatch(markup,/id="(?:objectives|story-objective|story-note|story-show|story-guide)"/);
+  assert.equal(evaluate('world.getClockState().hour'),6);
+  assert.equal(evaluate('session.started'),true);
+  assert.equal(evaluate('session.panel'),null);
+  assert.equal(byId('walk-hint').hidden,true);
+  assert.equal(evaluate('storyObjective(journey,world.getState())'),null);
+
+  evaluate(`world.interact=()=>({found:true,npcId:'zhou',namedNpcId:'zhou'});
+    handleAction('interact');`);
+  assert.deepEqual(byId('npc-story-choices').children.map(button=>button.dataset.storyChoice),['egg-first']);
+  byId('npc-story-choices').children[0].onclick();
+  assert.equal(evaluate('storyObjective(journey,world.getState())'),null);
+  assert.equal(byId('target-bearing').hidden,true);
 });
 
 test('the loaded world exits photo lighting at the current realtime hour',async t=>{
@@ -135,7 +157,6 @@ test('five HUD clicks inside three seconds expose Wuyi clockwork and either exit
     world.getClockState=()=>world.clock;
     world.setClockHour=(hour,{playing,immediate})=>{world.clock={kind:'clock',hour,time:'night',playing,immediate};};
     world.resetRealtimeClock=()=>{world.clock={kind:'realtime',hour:12,time:'day',phase:'正午'};};
-    applyNamedNpcChoice(journey,'zhou','photo-first');
     bindTimeEasterEgg();
   `);
   evaluate('setTestTime(19,{playing:true})');
@@ -161,7 +182,7 @@ test('five HUD clicks inside three seconds expose Wuyi clockwork and either exit
   panel.onclick({target:{dataset:{hour:'21'}}});
   assert.equal(evaluate('world.clock.hour'),21);
   assert.equal(evaluate('world.clock.playing'),false);
-  assert.equal(evaluate('manualTimeOrWeatherSwitch'),true);
+  assert.equal(evaluate('manualTimeOrWeatherSwitch'),false);
   byId('time-easter-egg-reset').onclick();
   assert.equal(panel.hidden,true);
   assert.equal(evaluate('world.clock.kind'),'realtime');
@@ -231,20 +252,20 @@ test('production pavement and public passage support a direct walk to Zhou and a
   assert.equal(await world.restore({x,z,y:story.NAMED_NPCS.chen.anchor.y}),true);
   world.update(.1,{},false);
   assert.equal(story.applyNamedNpcChoice(journey,'zhou','egg-first').changed,true);
-  assert.match(storyObjective(journey,world.getTravelState()).target,/6C/);
+  assert.equal(storyObjective(journey,world.getTravelState()),null);
   for(const point of hall.points.slice(1))walkTo(world,point);
   for(const point of foyer.points.slice(1,3))walkTo(world,point);
   const chen=story.NAMED_NPCS.chen.anchor;
   walkTo(world,[foyer.points[2][0],chen.z+1]);
   assert.deepEqual(states.filter((id,i)=>id&&id!==states[i-1]),['wuyi-portal-6C','wuyi-station-ne','wuyi-portal-6D']);
-  assert.deepEqual(stages,['五一广场站公共连接','6D 门厅','陈爹']);
+  assert.deepEqual(stages,[]);
   const result=world.interact();
   assert.equal(result.namedNpcId,'chen-die');
   assert.equal(result.npcId,'chen');
   context.result=result;
   evaluate('openNpc(result)');
   const [button]=byId('npc-story-choices').children;
-  assert.equal(button.children[0],'递上热蒸蛋');
+  assert.equal(button.children[0],'递上蒸蛋');
   button.onclick();
   assert.equal(journey.getQuest('steamed-egg').status,'delivered');
   assert.equal(journey.getUnlock('old-street-tea'),true);
@@ -256,8 +277,8 @@ test('production pavement and public passage support a direct walk to Zhou and a
   assert.equal(world.interact().namedNpcId,'aman');
 });
 
-test('saving the final portfolio shot unlocks the frame and passport badge immediately',async()=>{
-  const {evaluate,byId,context,notifications}=appHarness();
+test('legacy portfolio saves remain readable in passport without forcing new photo homework',async()=>{
+  const {evaluate,byId,context}=appHarness();
   const act=story.ACT2_QUEST;
   context.finalSubject=act.goals[2].objectIds[0];
   evaluate(`journey.mergeQuest('old-town-story',{phase:'completed'});
@@ -269,11 +290,14 @@ test('saving the final portfolio shot unlocks the frame and passport badge immed
   const frame=()=>byId('album-postcard-frame').options.find(o=>o.value==='changsha-light-collector');
   const page=()=>storyArchiveMarkup(evaluate('journey.snapshot()'));
   assert.equal(frame().disabled,true);
-  assert.match(page(),/完成阿满的三张采风照/);
+  assert.doesNotMatch(page(),/完成阿满的三张采风照/);
+  assert.match(page(),/2\/3/);
+  assert.doesNotMatch(page(),/○/);
   await evaluate('savePhoto()');
+  assert.equal(frame().disabled,true);
+  evaluate(`journey.grantUnlock('changsha-light-collector-badge');journey.grantUnlock('changsha-light-collector');syncPhotographyOptions();`);
   assert.equal(frame().disabled,false);
   assert.match(page(),/id="changsha-light-collector-badge" class="collector-badge earned"/);
-  assert.ok(notifications.some(line=>line.includes('徽章和相框已解锁')));
 });
 
 const towers=['527545453','527545451'].map(id=>({
@@ -282,56 +306,36 @@ const towers=['527545453','527545451'].map(id=>({
 const photo={visibleSubjects:towers,visiblePeople:[{id:'local',visibleSamples:3,faceVisible:true}],
   time:'sunset',weather:'clear',filter:'none',capturedAt:'2026-12-07T09:45:00Z'};
 
-test('welcome sets up the dilemma and both real NPC branches reach the ending through saved evidence',async()=>{
-  assert.match(markup,/暮色将至.*周姨.*陈爹.*热蒸蛋/);
-  assert.ok(markup.indexOf('id="story-objective"')<markup.indexOf('id="tracked-goals"'));
-  assert.match(source,/foreground&&recordQuestLocationVisit\(journey,state\)/);
-  for(const branch of ['egg-first','photo-first']){
-    const app=appHarness(),{evaluate,byId}=app;
-    app.context.testCapture=photo;
-    const open=id=>evaluate(`openNpc({found:true,npcId:'named:${id}',namedNpcId:'${story.NAMED_NPCS[id].id}'})`);
-    const choose=id=>byId('npc-story-choices').children.find(button=>button.dataset.storyChoice===id).onclick();
-    const cross=()=>evaluate(`['wuyi-portal-6C','wuyi-station-ne','wuyi-portal-6D'].forEach((questPassageSpaceId,i)=>
-      recordQuestLocationVisit(journey,{questPassageSpaceId,distanceWalked:i*20}));`);
-    assert.match(evaluate('storyObjective(journey,{x:0,z:0}).waypoint'),/周姨.*米|周姨.*公里/);
-    open('zhou');
-    assert.deepEqual(byId('npc-story-choices').children.map(button=>button.dataset.storyChoice),['egg-first','photo-first']);
-    choose(branch);
-    if(branch==='egg-first'){
-      evaluate('markManualSwitch()');
-      assert.equal(evaluate('manualTimeOrWeatherSwitch'),true);
-      evaluate('manualTimeOrWeatherSwitch=false');
-      cross();open('chen');choose('deliver-egg');
-      assert.equal(evaluate("journey.getNpcMemory('zhou').eggDelivered"),true);
-    }
-    evaluate('session.panel=null');
-    await evaluate('takePhoto()');
-    assert.equal(byId('photo-preview').hidden,false);
-    assert.equal(byId('save-photo').disabled,false);
-    assert.match(byId('photo-score').innerHTML,/★{4,5} · \d+\/100.*\n.*主体.*构图.*光线与天气.*街头人气/);
-    app.setWrite(false);
-    await evaluate('savePhoto()');
-    assert.equal(evaluate("journey.getQuest('old-town-story').phase"),'awaiting-photo');
-    app.setWrite(true);
-    await evaluate('savePhoto()');
-    assert.equal(evaluate("journey.getQuest('old-town-story').phase"),'awaiting-chen');
-    assert.equal(evaluate("journey.getUnlock('retro-stamp')"),true);
-    if(branch==='photo-first'){
-      open('chen');
-      assert.equal(byId('npc-story-choices').hidden,true);
-      cross();
-    }
-    open('chen');
-    assert.ok(byId('npc-story-choices').children.some(button=>button.children[0]==='交上照片'));
-    choose('deliver-photo');open('aman');
-    assert.match(byId('npc-message').textContent,branch==='egg-first'?/蒸蛋/:/天光/);
-    choose('tell-story');
-    assert.equal(evaluate('storyObjective(journey,{x:0,z:0}).id'),story.ACT2_QUEST.id);
-    assert.equal(evaluate("createJourney({saved:journey.snapshot()}).getNpcMemory('aman').completed"),true);
-    assert.ok(app.notifications.some(line=>line.includes('老城烟火纪念框')));
-    assert.equal(Boolean(evaluate("journey.getUnlock('old-street-tea')")),branch==='egg-first');
-    assert.equal(byId('album-postcard-frame').options.find(option=>option.value==='story-commemorative').disabled,false);
-  }
+test('street encounter keeps steamed-egg handoff optional without forced photography progression',async()=>{
+  assert.doesNotMatch(markup,/id="(?:objectives|story-objective|story-note|story-show|story-guide)"/);
+  const app=appHarness(),{evaluate,byId}=app;
+  app.context.testCapture=photo;
+  const open=id=>evaluate(`openNpc({found:true,npcId:'named:${id}',namedNpcId:'${story.NAMED_NPCS[id].id}'})`);
+  const choose=id=>byId('npc-story-choices').children.find(button=>button.dataset.storyChoice===id).onclick();
+  assert.equal(evaluate('storyObjective(journey,{x:0,z:0})'),null);
+  open('zhou');
+  assert.deepEqual(byId('npc-story-choices').children.map(button=>button.dataset.storyChoice),['egg-first']);
+  choose('egg-first');
+  assert.equal(evaluate('storyObjective(journey,{x:0,z:0})'),null);
+  open('chen');
+  assert.deepEqual(byId('npc-story-choices').children.map(button=>button.dataset.storyChoice),['deliver-egg']);
+  choose('deliver-egg');
+  assert.equal(evaluate("journey.getNpcMemory('zhou').eggDelivered"),true);
+  assert.equal(evaluate("journey.getUnlock('old-street-tea')"),true);
+
+  evaluate('session.panel=null');
+  await evaluate('takePhoto()');
+  assert.equal(byId('photo-preview').hidden,false);
+  assert.equal(byId('save-photo').disabled,false);
+  assert.match(byId('photo-score').innerHTML,/★{4,5} · \d+\/100.*\n.*主体.*构图.*光线与天气.*街头人气/);
+  await evaluate('savePhoto()');
+  assert.equal(evaluate("journey.getQuest('old-town-story').phase"),undefined);
+
+  open('aman');
+  assert.match(byId('npc-message').textContent,/冒气|余温|蒸蛋/);
+  evaluate(`journey.mergeNpcMemory('aman',{completed:true});journey.grantUnlock('story-commemorative');syncPhotographyOptions();`);
+  assert.equal(evaluate("createJourney({saved:journey.snapshot()}).getNpcMemory('aman').completed"),true);
+  assert.equal(byId('album-postcard-frame').options.find(option=>option.value==='story-commemorative').disabled,false);
 });
 
 test('photo rewards use distinct shot conditions and surface unlock hints',()=>{
@@ -429,7 +433,7 @@ test('passport archive exposes unlocked full text and portfolio receipts in both
   }
 });
 
-test('accepting the errand keeps realtime and a manual switch follows the saved photo',async()=>{
+test('accepting the steamed-egg errand keeps realtime without triggering photo quest state',async()=>{
   const {evaluate,byId,context}=appHarness();
   context.testCapture=photo;
   evaluate(`world.getState=()=>({time:'day',x:0,y:62,z:0});
@@ -438,12 +442,11 @@ test('accepting the errand keeps realtime and a manual switch follows the saved 
     setPhotoHour(21);
     openNpc({namedNpcId:'zhou'});`);
   assert.equal(evaluate('manualTimeOrWeatherSwitch'),false);
-  evaluate('manualTimeOrWeatherSwitch=true');
-  byId('npc-story-choices').children.find(b=>b.dataset.storyChoice==='photo-first').onclick();
+  byId('npc-story-choices').children.find(b=>b.dataset.storyChoice==='egg-first').onclick();
   assert.equal(evaluate('world.appliedHour'),21);
   assert.equal(evaluate('manualTimeOrWeatherSwitch'),false);
   evaluate("setPhotoHour(17.5);session.panel=null;");
   await evaluate('takePhoto()');
   await evaluate('savePhoto()');
-  assert.equal(evaluate("journey.getQuest('old-town-story').photo.manualTimeOrWeatherSwitch"),true);
+  assert.equal(evaluate("journey.getQuest('old-town-story').photo"),undefined);
 });

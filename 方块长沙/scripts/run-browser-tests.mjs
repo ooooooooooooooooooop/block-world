@@ -3,15 +3,18 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const SUITES = [
   'tests/browser.mjs',
   'tests/browser-i18n.mjs',
   'tests/browser-pwa.mjs',
   'tests/browser-a11y-postcard.mjs',
+  'tests/browser-multiplayer.mjs',
+  'tests/browser-economy.mjs',
 ];
 
-function resolvePlaywrightPath() {
+export function resolvePlaywrightPath() {
   if (process.env.PLAYWRIGHT_PATH) return process.env.PLAYWRIGHT_PATH;
   const require = createRequire(import.meta.url);
   try {
@@ -41,7 +44,7 @@ function resolvePlaywrightPath() {
   return candidates[0]?.path || '';
 }
 
-function resolveChromiumPath() {
+export function resolveChromiumPath() {
   if (process.env.CHROMIUM_PATH) return process.env.CHROMIUM_PATH;
   const cacheRoots = [
     process.env.PLAYWRIGHT_BROWSERS_PATH && process.env.PLAYWRIGHT_BROWSERS_PATH !== '0'
@@ -141,7 +144,9 @@ async function main() {
   console.log(`\n[test:browser] All ${results.length}/${selectedSuites.length} suites passed in ${totalSec}s`);
 }
 
-main().catch((error) => {
-  console.error(`\n[test:browser] ${error.message}`);
-  process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main().catch((error) => {
+    console.error(`\n[test:browser] ${error.message}`);
+    process.exit(1);
+  });
+}

@@ -36,7 +36,7 @@ test('headlight pools add at most one draw, zero lights, and cap writes at capac
     assert.ok(i < this.instanceMatrix.count);
     write.call(this, i, matrix);
   };
-  for (const [mode, calls] of [['day', 2], ['sunset', 5], ['night', 5], ['day', 2]]) {
+  for (const [mode, calls] of [['day', 2], ['sunset', 4], ['night', 4], ['day', 2]]) {
     traffic.setTime(mode);
     traffic.sync({ cameraWorld });
     assert.equal(traffic.evidence().vehicles, pool.instanceMatrix.count);

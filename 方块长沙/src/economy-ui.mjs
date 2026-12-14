@@ -1,0 +1,446 @@
+import { ACTIVITIES, CURRENCY, PRODUCTS } from './economy-catalog.mjs';
+import { ECONOMY_CODES } from './economy-core.mjs';
+import { message, t } from './i18n.mjs';
+
+const C = ECONOMY_CODES;
+
+const escape = text => String(text ?? '').replace(/[&<>"']/g, ch => ({
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+}[ch]));
+
+export const ECONOMY_KIND_LABELS = Object.freeze({
+  consumable: '消耗品',
+  reusable: '重复玩具',
+  wearable: '穿戴装扮',
+});
+
+export const ECONOMY_SLOT_LABELS = Object.freeze({
+  head: '头饰',
+  wrist: '腕饰',
+});
+
+export const ECONOMY_PRODUCT_DESCRIPTIONS = Object.freeze({
+  'confetti-cannon': '拉响一把彩纸，在街头撒出热闹烟火感。',
+  'funny-mask': '戴上搞怪头套，回头率瞬间拉满。',
+  'hot-milk-tea': '捧一杯热奶茶暖手，也能递给身旁的街坊或朋友。',
+  'iced-drink': '来一杯冰爽饮品解暑，同样支持赠饮分享。',
+  'bubble-wand': '随时在街角吹出一串漂浮泡泡，可反复玩耍。',
+  'novelty-horn': '按响街头搞怪喇叭，和路人打个热闹招呼。',
+  'glow-bracelet': '佩戴在手腕上的夜光手环，夜晚逛街更显眼。',
+  'bouncing-duck-hat': '走路会跟着轻轻弹跳的小鸭帽，自在又俏皮。',
+});
+
+export const ECONOMY_ACTIVITY_DESCRIPTIONS = Object.freeze({
+  'street-stall-order': '在街头小吃摊接单、按要求配料控火并及时交付，完成后结算长沙币。',
+  'street-skill-challenge': '在街头按节拍完成连续动作组合，根据命中表现结算长沙币。',
+});
+
+export const ECONOMY_ERROR_MESSAGES = Object.freeze({
+  [C.OK]: '操作已完成。',
+  [C.INVALID_STATE]: '账本状态异常，请刷新后重试。',
+  [C.INVALID_ID]: '操作编号无效，请重试。',
+  [C.UNKNOWN_ACTIVITY]: '未识别的街头活动。',
+  [C.INVALID_OUTCOME]: '活动结算结果无效。',
+  [C.DUPLICATE_SETTLEMENT]: '该笔活动奖励已结算过。',
+  [C.DUPLICATE_OPERATION]: '该笔操作已处理，请勿重复提交。',
+  [C.UNKNOWN_SKU]: '未找到对应的商品。',
+  [C.INVALID_QUANTITY]: '购买数量无效。',
+  [C.AMOUNT_OVERFLOW]: '金额超出可记录范围。',
+  [C.INSUFFICIENT_FUNDS]: '长沙币余额不足，先去街头接单或挑战吧。',
+  [C.INSUFFICIENT_STOCK]: '背包内没有可用库存。',
+  [C.ALREADY_OWNED]: '已拥有该物品，无需重复购买。',
+  [C.NOT_USABLE]: '该物品属于穿戴装扮，请在背包中装备。',
+  [C.NOT_EQUIPPABLE]: '该物品无法装备。',
+  [C.ALREADY_EQUIPPED]: '该装扮已经装备在身上了。',
+  [C.INVALID_TARGET]: '附近没有可赠饮的对象，请走近街坊或朋友再试。',
+  [C.NOT_GIFTABLE]: '该物品暂不支持赠饮。',
+  [C.DB_UNAVAILABLE]: '本地账本暂不可用，商店与背包当前仅可浏览。',
+  [C.TRANSACTION_ABORTED]: '账本写入中断，请稍后重试。',
+  [C.STORE_CLOSED]: '本地账本已关闭，请重新打开页面后再试。',
+});
+
+export function formatCoins(amount) {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  return message`${safe} ${CURRENCY.name}`;
+}
+
+export function formatEconomyError(code) {
+  if (!code) return '';
+  const source = Object.hasOwn(ECONOMY_ERROR_MESSAGES, code)
+    ? ECONOMY_ERROR_MESSAGES[code]
+    : '操作暂不可用，请稍后重试。';
+  return t(source);
+}
+
+function focusableElements(container) {
+  if (!container || typeof container.querySelectorAll !== 'function') return [];
+  return [...container.querySelectorAll('button:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+    .filter(el => !el.hidden);
+}
+
+export function createEconomyUi({
+  doc = globalThis.document,
+  shopPanel = doc?.getElementById?.('shop-panel') ?? null,
+  inventoryPanel = doc?.getElementById?.('inventory-panel') ?? null,
+  walletBalance = doc?.getElementById?.('wallet-balance') ?? null,
+  walletButton = doc?.getElementById?.('wallet-button') ?? null,
+  onPurchase = async () => ({ ok: false, code: C.DB_UNAVAILABLE }),
+  onUse = async () => ({ ok: false, code: C.DB_UNAVAILABLE }),
+  onEquip = async () => ({ ok: false, code: C.DB_UNAVAILABLE }),
+  onGift = async () => ({ ok: false, code: C.DB_UNAVAILABLE }),
+  getGiftTarget = () => null,
+  onClose = () => {},
+  available: initialAvailable = true,
+} = {}) {
+  const listeners = new AbortController();
+  let snapshot = null;
+  let available = Boolean(initialAvailable);
+  let openPanel = null;
+  let lastTrigger = null;
+  let statusMessage = '';
+  let statusTone = 'info';
+  let errorCode = null;
+  let pending = false;
+
+  const panelElement = name => (name === 'shop' ? shopPanel : name === 'inventory' ? inventoryPanel : null);
+  const panelId = name => (name === 'shop' ? 'shop-panel' : name === 'inventory' ? 'inventory-panel' : null);
+
+  function setStatus(text, tone = 'info', code = null) {
+    statusMessage = text;
+    statusTone = tone;
+    errorCode = code;
+  }
+
+  function updateWallet() {
+    const valid = available && snapshot && Number.isFinite(snapshot.balance);
+    if (walletBalance) {
+      const value = valid ? String(snapshot.balance) : '--';
+      if (walletBalance.textContent !== value) walletBalance.textContent = value;
+    }
+    if (walletButton && typeof walletButton.setAttribute === 'function') {
+      const label = valid
+        ? message`钱包 · ${snapshot.balance} ${CURRENCY.name}`
+        : t('钱包 · 暂不可用');
+      walletButton.setAttribute('aria-label', label);
+    }
+  }
+
+  function effectiveStatus() {
+    if (!available || !snapshot) {
+      return { text: formatEconomyError(errorCode || C.DB_UNAVAILABLE), tone: 'error' };
+    }
+    return { text: statusMessage, tone: statusTone };
+  }
+
+  function renderShop() {
+    if (!shopPanel) return;
+    const balance = snapshot?.balance ?? 0;
+    const inventory = snapshot?.inventory ?? {};
+    const equipment = snapshot?.equipment ?? {};
+    const usable = Boolean(available && snapshot);
+    const status = effectiveStatus();
+
+    const cards = Object.entries(PRODUCTS).map(([sku, item]) => {
+      const stock = inventory[sku] ?? 0;
+      const owned = stock > 0;
+      const equipped = item.kind === 'wearable' && equipment[item.slot] === sku;
+      const alreadyOwned = item.kind !== 'consumable' && owned;
+      const insufficient = usable && !alreadyOwned && balance < item.price;
+      const kindLabel = t(ECONOMY_KIND_LABELS[item.kind] ?? item.kind);
+      const slotBadge = item.slot ? `<span class="economy-badge">${escape(t(ECONOMY_SLOT_LABELS[item.slot] ?? item.slot))}</span>` : '';
+      const giftBadge = item.giftable ? `<span class="economy-badge">${escape(t('可赠饮'))}</span>` : '';
+      const equippedBadge = equipped ? `<span class="economy-badge is-highlight">${escape(t('已装备'))}</span>` : '';
+      const stockText = item.kind === 'consumable'
+        ? message`库存 ${stock}`
+        : (owned ? t('已拥有') : t('未拥有'));
+      const buttonLabel = !usable
+        ? t('暂不可用')
+        : alreadyOwned
+          ? t('已拥有')
+          : insufficient
+            ? t('余额不足')
+            : t('购买');
+      const disabledAttr = (!usable || alreadyOwned || pending) ? ' disabled' : '';
+      const ariaDisabledAttr = insufficient ? ' aria-disabled="true" data-insufficient="true"' : '';
+      const buttonClass = (!usable || alreadyOwned || insufficient) ? 'secondary' : 'primary';
+
+      return `<article class="economy-card${equipped ? ' is-equipped' : ''}" data-sku="${escape(sku)}">
+        <div class="economy-card-head">
+          <h3>${escape(t(item.name))}</h3>
+          <span class="economy-price">${escape(formatCoins(item.price))}</span>
+        </div>
+        <div class="economy-card-badges">
+          <span class="economy-badge">${escape(kindLabel)}</span>${slotBadge}${giftBadge}${equippedBadge}
+        </div>
+        <p class="economy-card-desc">${escape(t(ECONOMY_PRODUCT_DESCRIPTIONS[sku] ?? ''))}</p>
+        <div class="economy-card-footer">
+          <span class="economy-stock">${escape(stockText)}</span>
+          <div class="economy-actions">
+            <button type="button" class="${buttonClass}" data-economy-action="purchase" data-sku="${escape(sku)}" aria-label="${escape(message`购买${item.name}`)}"${disabledAttr}${ariaDisabledAttr}>${escape(buttonLabel)}</button>
+          </div>
+        </div>
+      </article>`;
+    }).join('');
+
+    const activityItems = Object.entries(ACTIVITIES).map(([activityId, activity]) => {
+      const { standard, excellent } = activity.rewards;
+      return `<li><strong>${escape(t(activity.name))} · ${escape(message`${standard}–${excellent} ${CURRENCY.name}`)}</strong><span>${escape(t(ECONOMY_ACTIVITY_DESCRIPTIONS[activityId] ?? ''))}</span></li>`;
+    }).join('');
+
+    shopPanel.innerHTML = `<header class="panel-header">
+      <div class="economy-header-meta">
+        <div>
+          <p class="eyebrow">${escape(t('自由挣钱，随手买玩具'))}</p>
+          <h2 id="shop-title">${escape(t('街头小店'))}</h2>
+        </div>
+        <span class="economy-balance-pill" data-economy-balance>${escape(usable ? formatCoins(balance) : t('余额暂不可用'))}</span>
+      </div>
+      <button type="button" class="close" data-close="shop-panel" aria-label="${escape(t('关闭商店'))}">×</button>
+    </header>
+    <div class="economy-body">
+      <p class="economy-status" role="status" aria-live="polite" data-tone="${escape(status.tone)}">${escape(status.text)}</p>
+      <div class="economy-grid">${cards}</div>
+      <section class="economy-activities" aria-label="${escape(t('街头挣币方式'))}">
+        <h3>${escape(t('街头挣币方式'))}</h3>
+        <ul class="economy-activity-list">${activityItems}</ul>
+      </section>
+    </div>`;
+  }
+
+  function renderInventory() {
+    if (!inventoryPanel) return;
+    const balance = snapshot?.balance ?? 0;
+    const inventory = snapshot?.inventory ?? {};
+    const equipment = snapshot?.equipment ?? {};
+    const usable = Boolean(available && snapshot);
+    const status = effectiveStatus();
+    const target = getGiftTarget();
+    const ownedEntries = Object.entries(PRODUCTS).filter(([sku]) => (inventory[sku] ?? 0) > 0);
+
+    const cards = ownedEntries.length
+      ? ownedEntries.map(([sku, item]) => {
+        const stock = inventory[sku] ?? 0;
+        const equipped = item.kind === 'wearable' && equipment[item.slot] === sku;
+        const kindLabel = t(ECONOMY_KIND_LABELS[item.kind] ?? item.kind);
+        const equippedBadge = equipped ? `<span class="economy-badge is-highlight">${escape(t('已装备'))}</span>` : '';
+        const stockText = item.kind === 'consumable' ? message`数量 × ${stock}` : t('已拥有');
+        const actions = [];
+        if (item.kind === 'wearable') {
+          const disabledAttr = (!usable || equipped || pending) ? ' disabled' : '';
+          actions.push(`<button type="button" class="${equipped ? 'secondary' : 'primary'}" data-economy-action="equip" data-sku="${escape(sku)}" aria-label="${escape(message`装备${item.name}`)}"${disabledAttr}>${escape(equipped ? t('已装备') : t('装备'))}</button>`);
+        } else {
+          const disabledAttr = (!usable || pending) ? ' disabled' : '';
+          actions.push(`<button type="button" class="primary" data-economy-action="use" data-sku="${escape(sku)}" aria-label="${escape(message`使用${item.name}`)}"${disabledAttr}>${escape(t('使用'))}</button>`);
+          if (item.giftable) {
+            const noTargetAttr = !target ? ' aria-disabled="true" data-no-target="true"' : '';
+            actions.push(`<button type="button" class="secondary" data-economy-action="gift" data-sku="${escape(sku)}" aria-label="${escape(message`赠饮${item.name}`)}"${disabledAttr}${noTargetAttr}>${escape(t('赠饮'))}</button>`);
+          }
+        }
+        return `<article class="economy-card${equipped ? ' is-equipped' : ''}" data-sku="${escape(sku)}">
+          <div class="economy-card-head">
+            <h3>${escape(t(item.name))}</h3>
+            <span class="economy-stock">${escape(stockText)}</span>
+          </div>
+          <div class="economy-card-badges">
+            <span class="economy-badge">${escape(kindLabel)}</span>${equippedBadge}
+          </div>
+          <p class="economy-card-desc">${escape(t(ECONOMY_PRODUCT_DESCRIPTIONS[sku] ?? ''))}</p>
+          <div class="economy-card-footer">
+            <div class="economy-actions">${actions.join('')}</div>
+          </div>
+        </article>`;
+      }).join('')
+      : `<p class="empty-note">${escape(t('背包还是空的，去街头小店逛逛吧。'))}</p>`;
+
+    inventoryPanel.innerHTML = `<header class="panel-header">
+      <div class="economy-header-meta">
+        <div>
+          <p class="eyebrow">${escape(t('随身玩具与街头装扮'))}</p>
+          <h2 id="inventory-title">${escape(t('我的背包'))}</h2>
+        </div>
+        <span class="economy-balance-pill" data-economy-balance>${escape(usable ? formatCoins(balance) : t('余额暂不可用'))}</span>
+      </div>
+      <button type="button" class="close" data-close="inventory-panel" aria-label="${escape(t('关闭背包'))}">×</button>
+    </header>
+    <div class="economy-body">
+      <p class="economy-status" role="status" aria-live="polite" data-tone="${escape(status.tone)}">${escape(status.text)}</p>
+      <div class="economy-grid">${cards}</div>
+    </div>`;
+  }
+
+  function render(nextSnapshot = snapshot, options = {}) {
+    if (options.available !== undefined) available = Boolean(options.available);
+    if (nextSnapshot !== undefined) snapshot = nextSnapshot;
+    if (options.errorCode !== undefined) {
+      if (options.errorCode) setStatus(formatEconomyError(options.errorCode), 'error', options.errorCode);
+      else setStatus('', 'info', null);
+    }
+    updateWallet();
+    renderShop();
+    renderInventory();
+  }
+
+  async function handleAction(action, sku) {
+    if (pending) return { ok: false, code: C.DUPLICATE_OPERATION };
+    if (!available || !snapshot) {
+      setStatus(formatEconomyError(C.DB_UNAVAILABLE), 'error', C.DB_UNAVAILABLE);
+      render();
+      return { ok: false, code: C.DB_UNAVAILABLE };
+    }
+    const item = PRODUCTS[sku];
+    if (!item) {
+      setStatus(formatEconomyError(C.UNKNOWN_SKU), 'error', C.UNKNOWN_SKU);
+      render();
+      return { ok: false, code: C.UNKNOWN_SKU };
+    }
+    if (action === 'purchase' && (snapshot.balance ?? 0) < item.price) {
+      setStatus(formatEconomyError(C.INSUFFICIENT_FUNDS), 'error', C.INSUFFICIENT_FUNDS);
+      render();
+      return { ok: false, code: C.INSUFFICIENT_FUNDS };
+    }
+    let giftTarget = null;
+    if (action === 'gift') {
+      const resolved = getGiftTarget();
+      giftTarget = typeof resolved === 'string' ? resolved : resolved?.id ?? null;
+      if (!giftTarget) {
+        setStatus(formatEconomyError(C.INVALID_TARGET), 'error', C.INVALID_TARGET);
+        render();
+        return { ok: false, code: C.INVALID_TARGET };
+      }
+    }
+
+    pending = true;
+    let result;
+    try {
+      if (action === 'purchase') result = await onPurchase({ sku, quantity: 1 });
+      else if (action === 'use') result = await onUse({ sku });
+      else if (action === 'equip') result = await onEquip({ sku });
+      else if (action === 'gift') result = await onGift({ sku, target: giftTarget });
+      else result = { ok: false, code: C.INVALID_ID };
+    } catch {
+      result = { ok: false, code: C.TRANSACTION_ABORTED };
+    } finally {
+      pending = false;
+    }
+
+    if (result?.snapshot) snapshot = result.snapshot;
+    if (result?.ok) {
+      const feedback = action === 'purchase'
+        ? message`已购买${item.name}。`
+        : action === 'equip'
+          ? message`已装备${item.name}。`
+          : action === 'gift'
+            ? message`已送出${item.name}。`
+            : message`已使用${item.name}。`;
+      setStatus(feedback, 'success', null);
+    } else {
+      const code = result?.code ?? C.TRANSACTION_ABORTED;
+      if (code === C.DB_UNAVAILABLE || code === C.STORE_CLOSED) available = false;
+      setStatus(formatEconomyError(code), 'error', code);
+    }
+    render();
+    return result;
+  }
+
+  function handlePanelClick(event) {
+    const closeButton = event.target?.closest?.('[data-close]');
+    if (closeButton) {
+      close();
+      return;
+    }
+    const actionButton = event.target?.closest?.('[data-economy-action]');
+    if (!actionButton || actionButton.disabled) return;
+    const action = actionButton.dataset?.economyAction;
+    const sku = actionButton.dataset?.sku;
+    if (action && sku) void handleAction(action, sku);
+  }
+
+  function handleKeydown(event) {
+    if (!openPanel) return;
+    if (event.key === 'Escape') {
+      event.preventDefault?.();
+      close();
+      return;
+    }
+    if (event.key === 'Tab') {
+      const activeEl = panelElement(openPanel);
+      const focusables = focusableElements(activeEl);
+      if (focusables.length < 2) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (event.shiftKey && doc?.activeElement === first) {
+        event.preventDefault?.();
+        last.focus?.();
+      } else if (!event.shiftKey && doc?.activeElement === last) {
+        event.preventDefault?.();
+        first.focus?.();
+      }
+    }
+  }
+
+  for (const el of [shopPanel, inventoryPanel]) {
+    el?.addEventListener?.('click', handlePanelClick, { signal: listeners.signal });
+    el?.addEventListener?.('keydown', handleKeydown, { signal: listeners.signal });
+  }
+  doc?.addEventListener?.('keydown', handleKeydown, { signal: listeners.signal });
+
+  function open(name, trigger = null) {
+    if (name !== 'shop' && name !== 'inventory') return false;
+    lastTrigger = trigger ?? doc?.activeElement ?? lastTrigger;
+    openPanel = name;
+    if (shopPanel) shopPanel.hidden = name !== 'shop';
+    if (inventoryPanel) inventoryPanel.hidden = name !== 'inventory';
+    render();
+    const targetPanel = panelElement(name);
+    const focusables = focusableElements(targetPanel);
+    if (focusables.length) focusables[0].focus?.();
+    else targetPanel?.focus?.();
+    return true;
+  }
+
+  function close(name = null) {
+    if (name && openPanel !== name) return false;
+    const closed = openPanel;
+    openPanel = null;
+    if (shopPanel) shopPanel.hidden = true;
+    if (inventoryPanel) inventoryPanel.hidden = true;
+    const trigger = lastTrigger;
+    lastTrigger = null;
+    trigger?.focus?.();
+    if (closed) onClose(panelId(closed));
+    return Boolean(closed);
+  }
+
+  function setError(code) {
+    setStatus(formatEconomyError(code), 'error', code);
+    render();
+  }
+
+  function clearError() {
+    setStatus('', 'info', null);
+    render();
+  }
+
+  function setAvailable(flag) {
+    available = Boolean(flag);
+    render();
+  }
+
+  return {
+    render,
+    open,
+    close,
+    handleAction,
+    setError,
+    clearError,
+    setAvailable,
+    getState: () => ({ openPanel, snapshot, available, errorCode, statusMessage, statusTone }),
+    dispose() {
+      listeners.abort();
+    },
+  };
+}

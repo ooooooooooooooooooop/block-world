@@ -1,6 +1,6 @@
 // Metre-based actor occupancy shared by player movement and pedestrian steering.
 // Planning a lane is separate from accepting a physical step (Reynolds, GDC99).
-export const ACTOR_BODY=Object.freeze({radius:.5,height:1.96,gap:.05});
+export const ACTOR_BODY=Object.freeze({radius:.47,height:1.82,gap:.05});
 
 // Reserve a step for each input interval before spending the remaining budget
 // on held input. A burst with more transitions than substeps retains a jump
@@ -36,7 +36,7 @@ export function shouldDeferNpcStep({frameParity,idParity,deferred,position,playe
  return !neighbors.some(other=>other.id!==id&&
   (position.x-other.x)**2+(position.z-other.z)**2<=5**2&&Math.abs(position.y-other.y)<ACTOR_BODY.height);
 }
-const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+import {clamp} from './util/geom.mjs';
 const overlap=(a,b)=>a.y<(b.y+(b.height??ACTOR_BODY.height))-.000001&&a.y+(a.height??ACTOR_BODY.height)>b.y+.000001;
 
 // Continuous cylinder sweep; a run frame cannot tunnel through a stationary

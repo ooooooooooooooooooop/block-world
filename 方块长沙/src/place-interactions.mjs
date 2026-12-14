@@ -28,14 +28,90 @@ function transitAnchors(from,points,standingAt) {
     });
 }
 
-export function findPlaceInteraction(from, places, {canReach=()=>true,radius=3,maxLevelDifference=.9}={}) {
+export function createSeatOccupancy() {
+  const seatToRecord=new Map();
+  const actorToSeat=new Map();
+
+  function sit(seatId,actorId,{chunkKey=null,spotId=null}={}) {
+    if(typeof seatId!=='string'||!seatId||typeof actorId!=='string'||!actorId){
+      return {ok:false,reason:'invalid-args'};
+    }
+    const existing=seatToRecord.get(seatId);
+    if(existing&&existing.actorId!==actorId){
+      return {ok:false,reason:'occupied',occupiedBy:existing.actorId};
+    }
+    if(existing&&existing.actorId===actorId){
+      return {ok:true,seatId,actorId,alreadySeated:true};
+    }
+    const previousSeat=actorToSeat.get(actorId);
+    if(previousSeat)seatToRecord.delete(previousSeat);
+    const record=Object.freeze({seatId,actorId,chunkKey,spotId});
+    seatToRecord.set(seatId,record);
+    actorToSeat.set(actorId,seatId);
+    return {ok:true,seatId,actorId,previousSeatId:previousSeat??null};
+  }
+
+  function standUp(actorId) {
+    if(typeof actorId!=='string'||!actorId)return {ok:false,reason:'invalid-args'};
+    const seatId=actorToSeat.get(actorId);
+    if(!seatId)return {ok:false,reason:'not-seated'};
+    actorToSeat.delete(actorId);
+    seatToRecord.delete(seatId);
+    return {ok:true,seatId,actorId};
+  }
+
+  function isOccupied(seatId,viewerActorId=null) {
+    const record=seatToRecord.get(seatId);
+    return Boolean(record&&record.actorId!==viewerActorId);
+  }
+
+  function releaseChunk(chunkKey) {
+    const released=[];
+    for(const [seatId,record] of seatToRecord.entries()){
+      if(record.chunkKey!==chunkKey)continue;
+      seatToRecord.delete(seatId);
+      if(actorToSeat.get(record.actorId)===seatId)actorToSeat.delete(record.actorId);
+      released.push(record);
+    }
+    return Object.freeze(released);
+  }
+
+  return {
+    sit,
+    standUp,
+    isOccupied,
+    getOccupant:seatId=>seatToRecord.get(seatId)?.actorId??null,
+    getActorSeat:actorId=>{
+      const seatId=actorToSeat.get(actorId);
+      return seatId?seatToRecord.get(seatId)??null:null;
+    },
+    releaseChunk,
+    getState:()=>Object.freeze({
+      seats:Object.freeze([...seatToRecord.values()]),
+      occupiedCount:seatToRecord.size,
+    }),
+  };
+}
+
+export function findPlaceInteraction(from, places, {
+  canReach=()=>true,
+  radius=3,
+  maxLevelDifference=.9,
+  isSeatOccupied=null,
+  actorId=null,
+}={}) {
   const candidates=[];
   for (const place of places) for (const anchor of place.anchors) {
+    const seatId=anchor.seatId??(place.kind==='plastic-stool'?anchor.id:null);
+    if (seatId) {
+      if (typeof isSeatOccupied==='function'&&isSeatOccupied(seatId,actorId)) continue;
+      if (anchor.occupiedBy!=null&&anchor.occupiedBy!==actorId) continue;
+    }
     const dy=anchor.y-from.y, horizontal=Math.hypot(anchor.x-from.x,anchor.z-from.z);
     const distance=Math.hypot(horizontal,dy);
     if ((place.kind==='landmark-guide'?horizontal:distance)<=radius && Math.abs(dy)<=maxLevelDifference) candidates.push({place,anchor,distance});
   }
-  candidates.sort((a,b)=>a.distance-b.distance || a.place.id.localeCompare(b.place.id));
+  candidates.sort((a,b)=>a.distance-b.distance || a.place.id.localeCompare(b.place.id) || String(a.anchor.seatId??a.anchor.id??'').localeCompare(String(b.anchor.seatId??b.anchor.id??'')));
   return candidates.find(({anchor,place})=>canReach(from,anchor,place))??null;
 }
 
@@ -109,6 +185,28 @@ export function* loadedInteractionPlaces(entries, from, {standingAt,bodyRadius,t
       if(estimated&&!anchors.length)continue;
       yield {id:object.id,kind:object.kind,name:object.tags?.name??(object.kind==='bench'?'长椅':'路牌'),anchors,
         ...(estimated?{estimated:true,basis:object.basis}:{})};
+    }
+    if (entry.streetLifeStools?.length) {
+      const grouped=new Map();
+      for (const stool of entry.streetLifeStools) {
+        if (Math.hypot(stool.x-from.x,stool.z-from.z)>5) continue;
+        const support=standingAt(stool);
+        if (!support||Math.abs(support.y-stool.y)>.25) continue;
+        const spotId=stool.spotId??'street-life';
+        if (!grouped.has(spotId)) grouped.set(spotId,[]);
+        grouped.get(spotId).push({...stool,y:support.y});
+      }
+      for (const [spotId,anchors] of grouped.entries()) {
+        yield {
+          id:`${spotId}:stools`,
+          kind:'plastic-stool',
+          name:'塑料凳',
+          spotId,
+          anchors,
+          estimated:true,
+          basis:anchors[0].basis,
+        };
+      }
     }
   }
 }

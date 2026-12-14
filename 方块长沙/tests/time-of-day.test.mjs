@@ -95,13 +95,22 @@ test('continuous daytime frees the NPC hand and hides both boat light batches un
   const npcs=[npc],peopleBatch=createPeopleBatch({surfaces,idOf:()=>1});
   worldRoot.add(peopleBatch.root);
   const source=readFileSync(new URL('../src/world.mjs',import.meta.url),'utf8');
-  const section=(start,end)=>source.slice(source.indexOf(start),source.indexOf(end,source.indexOf(start)));
+  const npcSource=readFileSync(new URL('../src/world-npc.mjs',import.meta.url),'utf8');
+ const section=(start,end)=>source.slice(source.indexOf(start),source.indexOf(end,source.indexOf(start)));
   const syncPeople=new Function('worldRoot','npcs','peopleBatch',`
     const npcGlowThreshold=.02,photoMode=false,photoOptions={},streetPresence=true;
     const citizenActivity=()=>null,citizenBehavior=()=>'walk';
     let clockSample=null,facadeGlowCurrent=0,timeMode='day',casterChanged=false;
     ${section('  let peopleDirty','  const playerMade')}
-    ${section('  function syncNpcPose(','  function updateNpcs')}
+    const npcState={
+    get moveVelocity(){return moveVelocity;},get spatialRevision(){return spatialRevision;},get weather(){return weather;},
+    get timeMode(){return timeMode;},get photoOptions(){return photoOptions;},get clockSample(){return clockSample;},
+    get facadeGlowCurrent(){return facadeGlowCurrent;},get peopleDirty(){return peopleDirty;},set peopleDirty(value){peopleDirty=value;},get photoMode(){return photoMode;},
+    get activeConversation(){return activeConversation;},get renderOriginX(){return renderOriginX;},get renderOriginZ(){return renderOriginZ;},
+    get captureHidesNpcs(){return captureHidesNpcs;},get lastNpcFrame(){return lastNpcFrame;},set lastNpcFrame(value){lastNpcFrame=value;},get npcUpdateParity(){return npcUpdateParity;},set npcUpdateParity(value){npcUpdateParity=value;},
+    get corridorRevision(){return corridorRevision;}
+  };
+  ${npcSource.slice(npcSource.indexOf('  function syncNpcPose('),npcSource.indexOf('  function updateNpcs'))}
     return sample=>{
       clockSample=sample;
       timeMode=sample.time;

@@ -50,7 +50,7 @@ test('R179 preserves the native graph topology and horizontal coordinates', () =
 
 for (const group of groups) {
   test(`R179 released bidirectional actor sweeps for ${group.id}`, t => {
-    assert.deepEqual(ACTOR_BODY, {radius: .5, height: 1.96, gap: .05});
+    assert.deepEqual(ACTOR_BODY, {radius: .47, height: 1.82, gap: .05});
     const target = constraints.flatMap((row, i) =>
       row.upper === group.host && group.lowers.includes(row.lower) ? [i] : []);
     assert.deepEqual(target, group.targetIndices);

@@ -1,7 +1,14 @@
-import {cp,mkdir,readFile,writeFile,readdir,rm,stat} from 'node:fs/promises';
+import {cp,mkdir,mkdtemp,rename,lstat,readFile,writeFile,readdir,rm,stat} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {createHash} from 'node:crypto';
-const root=process.cwd(),out=resolve(root,'dist');
+const root=process.cwd(),live=resolve(root,'dist'),previous=resolve(root,'build/dist.prev');
+await mkdir(resolve(root,'build'),{recursive:true});
+const out=await mkdtemp(resolve(root,'build/dist.tmp-'));
+async function existingDirectory(path){
+ const entry=await lstat(path).catch(error=>{if(error.code!=='ENOENT')throw error;});
+ if(entry&&!entry.isDirectory())throw Error('Unexpected output path: '+path);
+ return Boolean(entry);
+}
 for(const family of ['city-kit','landmarks']){
  const base='assets/models/'+family,catalog=JSON.parse(await readFile(resolve(root,base,'catalog.json'),'utf8'));
  for(const item of [...catalog.models.map(model=>({path:model.url.replace('/'+base+'/',''),sha256:model.sha256})),...catalog.dependencies]){
@@ -23,7 +30,7 @@ console.log('Xiangjiang boat route audit passed for '+boatAudit.routes.map(r=>r.
 await mkdir(out,{recursive:true});
 for(const item of ['index.html','styles.css','manifest.webmanifest','sw.js','src','assets'])await cp(resolve(root,item),resolve(out,item),{recursive:true});
 await mkdir(resolve(out,'data'),{recursive:true});
-for(const item of ['pois.json','pois.csv','sources.json','world-manifest.json','graph.json','map.json','data-report.json','building-assets.json','building-assemblies.json','building-height-evidence.json','building-exteriors.json','urban-boundary.geojson','district-boundaries.geojson','urban-scope-source.json','road-profiles.json','road-dimensions.json','water-bodies.json','public-areas.json'])await cp(resolve(root,'data',item),resolve(out,'data',item));
+for(const item of ['pois.json','pois.csv','sources.json','world-manifest.json','graph.json','map.json','data-report.json','building-assets.json','building-height-evidence.json','building-exteriors.json','urban-boundary.geojson','district-boundaries.geojson','urban-scope-source.json','road-profiles.json','road-dimensions.json','water-bodies.json','public-areas.json','street-life.json'])await cp(resolve(root,'data',item),resolve(out,'data',item));
 const narrativesSource=resolve(root,'data/poi-narratives.json'),narrativesOut=resolve(out,'data/poi-narratives.json');
 await mkdir(resolve(out,'data/authoring'),{recursive:true});
 await cp(resolve(root,'data/authoring/orange-tip.json'),resolve(out,'data/authoring/orange-tip.json'));
@@ -253,5 +260,39 @@ for(const path of ['loaders/GLTFLoader.js','utils/BufferGeometryUtils.js','utils
   await mkdir(resolve(out,'vendor/three/addons',path,'..'),{recursive:true});
   await cp(resolve(root,'node_modules/three/examples/jsm',path),resolve(out,'vendor/three/addons',path));
 }
+// Include only deployed content; timestamps and previous worker output are excluded.
+async function workerFingerprint(base,template){
+ const hash=createHash('sha256').update(template);
+ const modules=[];
+ async function scan(folder){
+  const entries=await readdir(resolve(base,folder),{withFileTypes:true});
+  for(const item of entries.sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0)){
+   const path=folder?folder+'/'+item.name:item.name;
+   if(item.isDirectory()){await scan(path);continue;}
+   if(!item.isFile()||path==='build-info.json'||path==='sw.js')continue;
+   if(/^(src|vendor)\/.*\.m?js$/.test(path))modules.push('./'+path);
+   hash.update(JSON.stringify(path)).update(createHash('sha256').update(await readFile(resolve(base,path))).digest());
+  }
+ }
+ await scan('');
+ return {version:hash.digest('hex').slice(0,20),modules};
+}
+const template=await readFile(resolve(root,'sw.js'),'utf8');
+const {version,modules}=await workerFingerprint(out,template);
+const worker=template.replace("const VERSION = 'development'", "const VERSION = '"+version+"'")
+ .replace(/\/\* buildModules \*\/ \[[^\]]*\]/,()=>JSON.stringify(modules));
+if(worker===template||worker.includes('/* buildModules */'))throw Error('Missing service worker injection');
+await writeFile(resolve(out,'sw.js'),worker);
 await writeFile(resolve(out,'build-info.json'),JSON.stringify({builtAt:new Date().toISOString(),schemaVersion:1,rawSourceVerified:sourceSha256!==null,sourceSha256,chunks:Object.keys(manifest.chunks).length},null,2));
-console.log(`Built ${out}; ${Object.keys(manifest.chunks).length} geographical chunks`);
+// Windows cannot replace a populated directory in one rename. Publish only
+// after validation and restore the old tree if the second rename fails.
+if(await existingDirectory(live)){
+ if(await existingDirectory(previous)){
+  const archive=await mkdtemp(resolve(root,'build/dist.archive-'));
+  await rename(previous,resolve(archive,'dist'));
+ }
+ await rename(live,previous);
+ try{await rename(out,live);}
+ catch(error){await rename(previous,live);throw error;}
+}else await rename(out,live);
+console.log(`Built ${live}; ${Object.keys(manifest.chunks).length} geographical chunks`);

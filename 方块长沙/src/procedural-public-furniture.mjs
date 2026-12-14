@@ -25,11 +25,7 @@ const tagged=value=>value!=null&&value!=='no'&&value!==false;
 const lerp=(a,b,t)=>a+(b-a)*t;
 const roadPart=s=>s.id.includes('-road-');
 
-function hash(text){
- let value=2166136261;
- for(let i=0;i<text.length;i++)value=Math.imul(value^text.charCodeAt(i),16777619);
- return value>>>0;
-}
+import {furnitureHash as hash} from './util/geom.mjs';
 
 export function eligibleFurnitureRoad(road){
  const tags=road.sourceTags??{},stations=road.stations;

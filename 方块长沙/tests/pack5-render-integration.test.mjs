@@ -276,7 +276,7 @@ test('useFacadeAtlas 注入 cityNightGlow / cityEmissiveMap 并由 setTime 驱�
 });
 
 test('world.mjs 与 build.mjs 已完成 setTime 联动与 emissiveAtlas 兼容校验接线', () => {
-  const worldSource = readFileSync(path.join(ROOT, 'src', 'world.mjs'), 'utf8');
+  const worldSource = readFileSync(path.join(ROOT, 'src', 'world.mjs'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'src', 'world-clock.mjs'), 'utf8');
   assert.match(worldSource, /cityBuildingKit\?\.setTime\?\.\(mode\)/);
   assert.match(worldSource, /facadeVariants:\s*facadeMeta\.variantProfiles\s*\?\?\s*facadeMeta\.variants/);
   assert.match(worldSource, /facadeEmissive:\s*facadeMeta\.emissiveAtlas\s*\?\?\s*null/);

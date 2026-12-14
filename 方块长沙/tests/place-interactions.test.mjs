@@ -8,7 +8,7 @@ import {ACTOR_BODY} from '../src/actor-motion.mjs';
 import {actorReachability} from '../src/actor-interaction.mjs';
 import {createSourceModelKit} from '../src/source-model-sites.mjs';
 import {createModelLibrary} from '../src/model-assets.mjs';
-import {findPlaceInteraction,loadedInteractionPlaces,nearbyPlaceDestinations} from '../src/place-interactions.mjs';
+import {createSeatOccupancy,findPlaceInteraction,loadedInteractionPlaces,nearbyPlaceDestinations} from '../src/place-interactions.mjs';
 import {decorateSurfaceMetroExits} from '../src/wuyi-metro-render.mjs';
 import {SURFACE_METRO_EXITS} from '../src/wuyi-metro-exits.mjs';
 import {COURT_TRANSIT} from '../src/wuyi-transit.mjs';
@@ -562,4 +562,48 @@ test('nearby destinations retain point roles and source scope, ordered by horizo
     {poiId:'a',name:'a',direction:'南',distanceMeters:5,pointRole:'entrance'},
     {poiId:'b',name:'b',direction:'东北',distanceMeters:5,pointRole:'representative'}
   ]);
+});
+
+test('plastic stools support multi-seat co-sitting, immediate stand-up release, level checks, and chunk unload cleanup',()=>{
+  const occupancy=createSeatOccupancy();
+  const entry={
+    key:'-3_0',
+    streetLifeStools:[
+      {id:'taiping-tofu:stool:0',seatId:'taiping-tofu:stool:0',spotId:'taiping-tofu',kind:'plastic-stool',x:0,y:25,z:0,estimated:true,basis:'stall offset'},
+      {id:'taiping-tofu:stool:1',seatId:'taiping-tofu:stool:1',spotId:'taiping-tofu',kind:'plastic-stool',x:1,y:25,z:0,estimated:true,basis:'stall offset'},
+    ],
+  };
+  const from=p(0.2,25,0);
+  const places=()=>[...loadedInteractionPlaces([entry],from,options)];
+
+  // Level difference > 0.9m rejects stool interaction
+  assert.equal(findPlaceInteraction(p(0.2,26.1,0),places()),null);
+
+  // First actor gets nearest free stool (stool:0) and sits
+  const firstCandidate=findPlaceInteraction(from,places(),{isSeatOccupied:occupancy.isOccupied,actorId:'alice'});
+  assert.equal(firstCandidate?.anchor.seatId,'taiping-tofu:stool:0');
+  assert.equal(occupancy.sit(firstCandidate.anchor.seatId,'alice',{chunkKey:'-3_0',spotId:'taiping-tofu'}).ok,true);
+
+  // Second actor cannot sit on occupied stool:0; findPlaceInteraction automatically picks free stool:1 for co-sitting
+  assert.equal(occupancy.sit('taiping-tofu:stool:0','bob',{chunkKey:'-3_0'}).ok,false);
+  const secondCandidate=findPlaceInteraction(from,places(),{isSeatOccupied:occupancy.isOccupied,actorId:'bob'});
+  assert.equal(secondCandidate?.anchor.seatId,'taiping-tofu:stool:1');
+  assert.equal(occupancy.sit(secondCandidate.anchor.seatId,'bob',{chunkKey:'-3_0',spotId:'taiping-tofu'}).ok,true);
+
+  // Both seats occupied -> third actor gets null
+  assert.equal(findPlaceInteraction(from,places(),{isSeatOccupied:occupancy.isOccupied,actorId:'carol'}),null);
+
+  // Immediate stand-up releases stool:0 right away
+  const stood=occupancy.standUp('alice');
+  assert.deepEqual(stood,{ok:true,seatId:'taiping-tofu:stool:0',actorId:'alice'});
+  assert.equal(occupancy.isOccupied('taiping-tofu:stool:0','carol'),false);
+  const thirdCandidate=findPlaceInteraction(from,places(),{isSeatOccupied:occupancy.isOccupied,actorId:'carol'});
+  assert.equal(thirdCandidate?.anchor.seatId,'taiping-tofu:stool:0');
+
+  // Chunk unload releases all remaining seats in that chunk
+  const released=occupancy.releaseChunk('-3_0');
+  assert.equal(released.length,1);
+  assert.equal(released[0].actorId,'bob');
+  assert.equal(occupancy.getState().occupiedCount,0);
+  assert.equal(occupancy.getActorSeat('bob'),null);
 });

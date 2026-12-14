@@ -382,15 +382,20 @@ export function walkFootprintFits(entries,x,z,referenceHeight,radius,{maxStep=.7
 // A body's leading foot can meet a tread before its centre enters that face.
 // Use only finished, public, solid caps that actually intersect the footprint;
 // a nearby roof, wall or the far side of a floor opening is not a step.
+function contactCapHeight(t,{x,z}){
+  const {a,b,c}=t,ux=b[0]-a[0],uz=b[2]-a[2],vx=c[0]-a[0],vz=c[2]-a[2],det=ux*vz-uz*vx;
+  const u=((x-a[0])*vz-(z-a[2])*vx)/det,v=(ux*(z-a[2])-uz*(x-a[0]))/det;
+  let y=a[1]+u*(b[1]-a[1])+v*(c[1]-a[1]);
+  if(u<0||v<0||u+v>1){let distance=Infinity;for(const[p,q]of[[a,b],[b,c],[c,a]]){const dx=q[0]-p[0],dz=q[2]-p[2],s=Math.max(0,Math.min(1,((x-p[0])*dx+(z-p[2])*dz)/(dx*dx+dz*dz))),d=Math.hypot(x-p[0]-dx*s,z-p[2]-dz*s);if(d<distance){distance=d;y=p[1]+(q[1]-p[1])*s;}}}
+  return y;
+}
+
 export function walkStepContact(entries,from,to,{radius,maxStep=.72,baseY=from.y,clearSweep,clearDescent=null,onCandidate=null}={}){
  if(!(radius>0&&maxStep>0)||typeof clearSweep!=='function')throw new TypeError('Step contact needs a body and swept clearance');
  const owners=Array.from(entries),contacts=[];
  for(const entry of owners)for(const t of entry.walkSurfaceIndex?.stepCaps?.(to.x,to.z,radius)??[]){
   if(!t.metadata.stepCap||!t.metadata.solidId||footprintClearance({triangle:[t.a,t.b,t.c].map(p=>[p[0],p[2]])},to.x,to.z)>=radius)continue;
-  const {a,b,c}=t,ux=b[0]-a[0],uz=b[2]-a[2],vx=c[0]-a[0],vz=c[2]-a[2],det=ux*vz-uz*vx;
-  const u=((to.x-a[0])*vz-(to.z-a[2])*vx)/det,v=(ux*(to.z-a[2])-uz*(to.x-a[0]))/det;
-  let y=a[1]+u*(b[1]-a[1])+v*(c[1]-a[1]);
-  if(u<0||v<0||u+v>1){let distance=Infinity;for(const[p,q]of[[a,b],[b,c],[c,a]]){const dx=q[0]-p[0],dz=q[2]-p[2],s=Math.max(0,Math.min(1,((to.x-p[0])*dx+(to.z-p[2])*dz)/(dx*dx+dz*dz))),d=Math.hypot(to.x-p[0]-dx*s,to.z-p[2]-dz*s);if(d<distance){distance=d;y=p[1]+(q[1]-p[1])*s;}}}
+  const y=contactCapHeight(t,to);
   // Continuous bridge caps are not arbitrary stair risers. Their declared lip
   // bounds leading-foot contact; real authored treads retain their own policy.
   const riseLimit=Math.min(maxStep,t.metadata.maxLeadingRise??maxStep);
@@ -409,7 +414,16 @@ export function walkStepContact(entries,from,to,{radius,maxStep=.72,baseY=from.y
   // destination, checking both complete body envelopes against existing solids.
   if(clearDescent&&from.y>baseY+1e-5&&from.y-baseY<=maxStep){
    for(const entry of owners)for(const t of entry.walkSurfaceIndex?.stepCaps?.(from.x,from.z,radius)??[]){
-    if(!t.metadata.steppedTread||Math.abs(t.a[1]-from.y)>1e-5||footprintClearance({triangle:[t.a,t.b,t.c].map(p=>[p[0],p[2]])},from.x,from.z)>=radius)continue;
+    const triangle=[t.a,t.b,t.c].map(p=>[p[0],p[2]]);
+    if(footprintClearance({triangle},from.x,from.z)>=radius)continue;
+    const {steppedTread,maxLeadingRise}=t.metadata;
+    // A sloped bridge kerb can obstruct a diagonal descent even when
+    // both standing poses fit. Check the finished cap at the starting feet.
+    const capY=steppedTread?t.a[1]:contactCapHeight(t,from);
+    const onTread=steppedTread&&Math.abs(capY-from.y)<=1e-5;
+    const onLowCap=Number.isFinite(maxLeadingRise)&&from.y-baseY<=maxLeadingRise&&
+      Number.isFinite(capY)&&Math.abs(capY-from.y)<=1e-5;
+    if(!onTread&&!onLowCap)continue;
     if(walkFootprintFits(owners,to.x,to.z,baseY,radius,{maxStep})&&clearDescent({...to,y:baseY}))return{y:baseY,solidId:t.metadata.solidId,kind:'trailing-foot-release',supportReferenceY:baseY};
     break;
    }

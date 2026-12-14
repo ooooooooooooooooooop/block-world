@@ -12,8 +12,11 @@ const require=createRequire(import.meta.url);
 const {chromium}=require(process.env.PLAYWRIGHT_PATH||'playwright');
 const errors=[];
 const evidence={startedAt:new Date().toISOString(),checks:[],errors};
+const gpuFlags=process.env.BROWSER_QA_NATIVE_GPU==='1'
+ ?['--use-gl=angle','--use-angle=d3d11','--disable-software-rasterizer']
+ :['--use-angle=swiftshader','--enable-unsafe-swiftshader'];
 const browserOptions={headless:true,executablePath:process.env.CHROMIUM_PATH||undefined,
- args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--enable-webgl','--ignore-gpu-blocklist']};
+ args:[...gpuFlags,'--enable-webgl','--ignore-gpu-blocklist']};
 const storageKey='block-changsha-progress-v1';
 async function readAlbum({includeBytes=false}={}){
  const request=indexedDB.open('block-changsha-album');
@@ -65,7 +68,6 @@ async function checkCrossDistrictTrip(baseUrl){
   observe(page);
   await page.addInitScript(()=>{
    localStorage.setItem('block-changsha-quality','low');
-   localStorage.setItem('block-changsha-guide-audio-v1',JSON.stringify({autoPlay:false}));
    window.completionAnnouncements=[];
    document.addEventListener('DOMContentLoaded',()=>{
     const region=document.querySelector('#completion-announcement');
@@ -73,7 +75,7 @@ async function checkCrossDistrictTrip(baseUrl){
       .observe(region,{childList:true,characterData:true,subtree:true});
    });
   });
-  await page.goto(baseUrl,{waitUntil:'domcontentloaded'});
+  await page.goto(new URL('?debug=1',baseUrl).href,{waitUntil:'domcontentloaded'});
   await page.waitForFunction(()=>window.__game,{timeout:120000});
   await page.locator('#welcome').waitFor({timeout:120000});
   const webgl=await page.locator('#world').evaluate(canvas=>{
@@ -88,6 +90,7 @@ async function checkCrossDistrictTrip(baseUrl){
  };
  const state=()=>page.evaluate(()=>window.__game.world.getState());
  const save=()=>page.evaluate(key=>JSON.parse(localStorage.getItem(key)),storageKey);
+ const savedDiscoveries=async()=>(await save())?.journey?.discoveries??{};
  const passport=action=>page.locator(`#passport-itineraries [data-passport="${action}"]`);
  const statuses=()=>page.locator('#passport-itineraries ol li small').allTextContents();
  const close=id=>page.locator(`[data-close="${id}"]`).click();
@@ -213,13 +216,23 @@ async function checkCrossDistrictTrip(baseUrl){
  };
  try{
   await open('#start-button',fastTravelProfile);
-  assert.match(await page.locator('#walk-hint').textContent(),/第一张照片/);
+  assert.equal(await page.evaluate(()=>localStorage.getItem('block-changsha-guide-audio-v1')),null);
+  await page.locator('#settings-button').click();
+  assert.equal(await page.locator('#guide-autoplay-button').getAttribute('aria-checked'),'false');
+  await close('settings-panel');
+  assert.equal(await page.locator('#first-photo-hint').count(),0);
   await page.locator('#map-button').click();
   await page.locator('#poi-search').fill('杜甫江阁');
   await page.locator('#poi-list .poi-row').filter({hasText:'杜甫江阁'}).first().click();
+  const arrivalId='cs-prd-8fd28c3acb';
+  const guideRequests=[];
+  page.on('request',request=>{
+   if(new URL(request.url()).pathname.startsWith('/assets/audio/guides'))guideRequests.push(request.url());
+  });
   assert.match(await page.locator('#poi-count').textContent(),/当前地图显示 \d+ 处 · \d+ 处可在地图查看/);
   const fast=page.locator('#poi-detail [data-action="quick-travel"]');
   const beforeFast=await state();
+  const beforeDiscoveries=await savedDiscoveries();
   await page.evaluate(()=>{
    const {world}=window.__game,original=world.quickTravelTo;
    world.quickTravelTo=async ()=>{
@@ -229,16 +242,35 @@ async function checkCrossDistrictTrip(baseUrl){
   });
   await fast.click();
   await page.waitForFunction(()=>document.querySelector('#toast').textContent.includes('无法安全抵达'));
-  const failedFast=await state(),discoveries=(await save()).journey.discoveries;
+  const failedFast=await state(),discoveries=await savedDiscoveries();
   assert.deepEqual([failedFast.x,failedFast.y,failedFast.z],[beforeFast.x,beforeFast.y,beforeFast.z]);
+  assert.deepEqual(discoveries,beforeDiscoveries);
   await fast.click();
   await page.locator('#map-panel').waitFor({state:'hidden'});
   const afterFast=await state();
   assert.ok(Math.hypot(afterFast.x-beforeFast.x,afterFast.z-beforeFast.z)>10);
   assert.equal(afterFast.distanceWalked,beforeFast.distanceWalked);
   assert.equal(afterFast.mobility.distanceRidden,beforeFast.mobility.distanceRidden);
-  assert.deepEqual((await save()).journey.discoveries,discoveries);
+  const discoveriesAfterTravel={...await savedDiscoveries()};
+  // A slow browser can already complete the ordinary dwell-based discovery
+  // before Playwright resumes after the panel closes.
+  if(!Object.hasOwn(discoveries,arrivalId))delete discoveriesAfterTravel[arrivalId];
+  assert.deepEqual(discoveriesAfterTravel,discoveries);
   evidence.checks.push({name:'fast-travel-atomic-and-distance-neutral',passed:true});
+  await page.waitForFunction(id=>{
+   const game=window.__game;
+   return game.world.getState().arrivals.some(arrival=>arrival.poiId===id)
+    &&Boolean(game.audioGuidesV2?.byId?.[id]?.chapters?.primary?.audioPath);
+  },arrivalId);
+  await page.waitForFunction(({key,id})=>JSON.parse(localStorage.getItem(key))?.visited?.includes(id),
+   {key:storageKey,id:arrivalId});
+  assert.deepEqual(await page.evaluate(()=>{
+   const {audio}=window.__game;
+   return {autoPlay:audio.guidePreferences().autoPlay,status:audio.guideState().status,id:audio.guideState().id};
+  }),{autoPlay:false,status:'idle',id:null});
+  assert.deepEqual(guideRequests,[]);
+  evidence.checks.push({name:'fresh-guide-default-keeps-audio-idle-on-arrival',passed:true});
+  console.log('PASS: fresh profile arrived at Dufu Pavilion without an automatic guide audio request');
   await tripContext.close();
   tripContext=null;
   await open('#start-button');

@@ -7,6 +7,17 @@ const distanceToSegment=(p,a,b)=>{const dx=b.x-a.x,dz=b.z-a.z,t=Math.max(0,Math.
 const point=p=>Array.isArray(p)?{x:p[0],z:p[2]}:p;
 const ellipse=(p,site,radius)=>((p.x-site.centre.x)/radius[0])**2+((p.z-site.centre.z)/radius[1])**2<1;
 
+export function conflictsWithLandscapeAir(o,airClearances){
+ return airClearances.some(c=>{
+  const a=point(c.from),b=point(c.to),dx=b.x-a.x,dz=b.z-a.z,length=Math.hypot(dx,dz),t=Math.max(0,Math.min(1,((o.x-a.x)*dx+(o.z-a.z)*dz)/(length*length||1)));
+  const scale=o.scale??o.dimensions.scale??1;
+  // The proxy radius fits the static rotated voxels. Add maximum shader sway.
+  const r=(o.dimensions.crownDiameter??Math.hypot(o.dimensions.width,o.dimensions.depth))*scale/2+(o.profile==='canopy-proxy'?.18:0);
+  const y=c.from[1]+(c.to[1]-c.from[1])*t,slope=Math.abs(c.to[1]-c.from[1])/(length||1)*r;
+  return distanceToSegment(o,a,b)<r+c.width/2&&o.y+o.dimensions.height*scale>y-c.below-slope&&o.y<y+c.above+slope;
+ });
+}
+
 // One terrain/occupation consumer produces repeatable scene fields. It never
 // edits the DEM or invents mapped tree identities. Rendered trunks/outcrops use
 // the existing environment component geometry and collider producer together.
@@ -17,11 +28,7 @@ export function compileLandscapeAssembly({entry,data,cover,sites,heightAt,paths=
  const lines=[...(data.roads??[]),...paths].flatMap(path=>{const points=path.points??[];return points.slice(1).map((b,i)=>({a:point(points[i]),b:point(b),width:path.width??2}));});
  const nearRegion=(p,r,margin)=>regionContains(r,p.x,p.z)||margin>0&&r.polygon.some((a,i)=>distanceToSegment(p,{x:a[0],z:a[1]},{x:r.polygon[(i+1)%r.polygon.length][0],z:r.polygon[(i+1)%r.polygon.length][1]})<margin);
  const occupied=(p,margin,site,allowShore=false)=>(allowShore?hardReserved:reserved).some(r=>nearRegion(p,r,margin))||lines.some(l=>distanceToSegment(p,l.a,l.b)<l.width/2+margin)||(site.viewReservations??[]).some(l=>distanceToSegment(p,l.a,l.b)<l.width/2+margin);
- const conflictsWithClearance=o=>airClearances.some(c=>{
-  const a=point(c.from),b=point(c.to),dx=b.x-a.x,dz=b.z-a.z,length=Math.hypot(dx,dz),t=Math.max(0,Math.min(1,((o.x-a.x)*dx+(o.z-a.z)*dz)/(length*length||1)));
-  const scale=o.scale??1,r=(o.dimensions.crownDiameter??Math.hypot(o.dimensions.width,o.dimensions.depth))*scale/2,y=c.from[1]+(c.to[1]-c.from[1])*t,slope=Math.abs(c.to[1]-c.from[1])/(length||1)*r;
-  return distanceToSegment(o,a,b)<r+c.width/2&&o.y+o.dimensions.height*scale>y-c.below-slope&&o.y<y+c.above+slope;
- });
+ const conflictsWithClearance=o=>conflictsWithLandscapeAir(o,airClearances);
  const objects=[],fields=[],rejected={outsideCover:0,publicOrBuilt:0,mappedSource:0,invalidGround:0,airClearance:0};
  for(const site of sites){
   for(const field of site.fields){

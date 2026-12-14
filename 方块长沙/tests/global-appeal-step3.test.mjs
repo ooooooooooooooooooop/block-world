@@ -41,13 +41,13 @@ test('four deterministic vehicle models share the traffic slots, contacts and ni
   const root=new THREE.Group(),traffic=createTrafficSystem({worldRoot:root,quality:'high'});
   t.after(traffic.dispose);
   const lanes=Array.from({length:32},(_,i)=>({
-    key:'lane-'+i,direction:i%2?-1:1,width:3.6,pieces:[{
+    key:'lane-'+i,direction:i%2?-1:1,width:2.92,roadKind:'primary',pieces:[{
       start:{s:0,x:0,y:10,z:i*4},end:{s:1000,x:1000,y:10,z:i*4},
     }],
   }));
   traffic.register('city',[{lanes}]);
   const render=()=>traffic.sync({cameraWorld:{x:500,z:64},renderOriginX:1024,renderOriginZ:-1024});
-  for(const [time,draws] of [['day',2],['sunset',5],['night',5]]){
+  for(const [time,draws] of [['day',2],['sunset',4],['night',4]]){
     traffic.setTime(time);render();
     const {vehicles,counts,drawCalls}=traffic.evidence();
     assert.equal(drawCalls,draws);
@@ -62,6 +62,14 @@ test('four deterministic vehicle models share the traffic slots, contacts and ni
       assert.ok(Math.hypot(base.x+1024-x,base.y-y-.018,base.z-1024-z)<.001);
     });
     assert.equal(contacts,vehicles);
+    const lamps=root.getObjectByName('traffic-lights');
+    assert.equal(lamps.visible,time!=='day');
+    assert.equal(lamps.count,2*vehicles);
+    const lampColor=new THREE.Color();
+    lamps.getColorAt(0,lampColor);
+    assert.equal(lampColor.getHex(),0xffdcaa);
+    lamps.getColorAt(1,lampColor);
+    assert.equal(lampColor.getHex(),0xff3030);
     assert.equal(root.getObjectByName('traffic-headlight-pools').count,time==='day'?0:vehicles);
     assert.ok(root.children.every(o=>!o.isLight));
   }
@@ -130,7 +138,7 @@ function renderBudget(scene,camera){
   return [draws,lights];
 }
 
-test('five hotspot day/night scenes match the pre-change render budget',async t=>{
+test('five hotspot day/night scenes match the v0.2 render budget',async t=>{
   const {options}=fixture(t);
   let scene,camera;
   const world=await createWorld({...options,waterBodies:read('data/water-bodies.json'),
@@ -147,10 +155,10 @@ test('five hotspot day/night scenes match the pre-change render budget',async t=
     results.push(frames);
   }
   t.diagnostic(JSON.stringify(results));
-  // Render traversal recorded from Step 2 (2d25918f) at these poses.
+  // Street-life batches add six visible calls at Wuyi and two at Yanghu.
   assert.deepEqual(results,[
-    [[300,4],[304,4]],[[139,4],[145,4]],[[174,4],[177,4]],
-    [[353,4],[356,4]],[[121,4],[122,4]],
+    [[306,4],[309,4]],[[130,4],[134,4]],[[167,4],[169,4]],
+    [[346,4],[348,4]],[[121,4],[122,4]],
   ]);
 });
 

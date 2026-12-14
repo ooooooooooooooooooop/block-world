@@ -111,12 +111,14 @@ export function createAmbientLife(scene, sampleSite, motionPreference) {
           emit(px + offset.x, py + offset.y, pz + offset.z, sx * scale, sy * scale,
             sz * scale, 0, yaw, roll, color);
         };
-        birdPart(0, 0, 0, .27, .24, .82, 0, colors.plumage);
-        birdPart(0, .10, .39, .16, .16, .28, 0, colors.plumage);
-        birdPart(0, .09, .59, .075, .065, .23, 0, colors.bill);
+        // Estimated small gull silhouette. Cornell Lab's black-headed gull
+        // reference gives 0.37–0.43 m length and 0.94–1.10 m wingspan.
+        birdPart(0, 0, 0, .12, .116, .32, 0, colors.plumage);
+        birdPart(0, .045, .14, .085, .082, .125, 0, colors.plumage);
+        birdPart(0, .036, .214, .034, .031, .064, 0, colors.bill);
         for (const side of [-1, 1]) {
-          birdPart(side * (.12 + .35 * Math.cos(flap)), .04 + .35 * Math.sin(flap),
-            -.07, .72, .09, .28, side * flap, colors.wing);
+          birdPart(side * (.046 + .238 * Math.cos(flap)), .025 + .238 * Math.sin(flap),
+            -.031, .476, .037, .135, side * flap, colors.wing);
         }
       }
     }

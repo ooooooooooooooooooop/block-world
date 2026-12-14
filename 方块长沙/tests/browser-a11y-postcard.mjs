@@ -7,7 +7,7 @@ import {createRequire} from 'node:module';
 import {crc32} from 'node:zlib';
 
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
-const server=spawn(process.execPath,['scripts/serve.mjs','dist'],{
+const server=spawn(process.execPath,['scripts/serve.mjs',process.env.BROWSER_QA_ROOT||'dist'],{
   env:{...process.env,PORT:'0'},stdio:['ignore','pipe','inherit'],windowsHide:true,
 });
 const serverExit=once(server,'exit');
@@ -55,6 +55,10 @@ async function verifyAlbum(context,local,locale,touch){
     if(touch)await page.locator(selector).tap();
     else{await tabTo(selector);await press('Enter');}
   };
+  const activateTool=async selector=>{
+    await activate('#tools-menu-toggle');
+    await activate('#tools-menu '+selector);
+  };
   async function cycle(panel){
     const selector='#'+panel;
     assert.equal(await page.locator(selector).getAttribute('aria-modal'),'true');
@@ -66,11 +70,21 @@ async function verifyAlbum(context,local,locale,touch){
     await press('Tab');
     assert.equal(await focusMatches(close),true);
   }
-  await page.goto(local);
+  await page.goto(new URL('?debug=1',local).href);
   await page.locator('#start-button').waitFor();
   await activate('#start-button');
   await page.waitForFunction(()=>window.__game&&!window.__game.world.getState().loading);
   await page.evaluate(()=>window.__game.setManualSimulation(true));
+  assert.equal(await page.locator('#objectives,#first-photo-hint').count(),0);
+  for(const [tool,panel] of [['#journey-button','#journey-panel'],['#guide-button','#guide-panel']]){
+    await activateTool(tool);
+    await page.locator(panel).waitFor();
+    await press('Escape');
+    assert.equal(await focusMatches('#tools-menu-toggle'),true);
+  }
+  await activateTool(touch?'#touch-photo':'#camera-button');
+  await activate('#exit-photo');
+  assert.equal(await focusMatches('#tools-menu-toggle'),true);
   await activate('#settings-button');
   await cycle('settings-panel');
   await press('Escape');
@@ -95,7 +109,7 @@ async function verifyAlbum(context,local,locale,touch){
       }
     }finally{db.close();}
   });
-  await activate('#album-button');
+  await activateTool('#album-button');
   await page.locator('.album-item').nth(2).waitFor();
   await cycle('album-panel');
   await activate('.album-item:first-child .album-open');
@@ -103,8 +117,8 @@ async function verifyAlbum(context,local,locale,touch){
   await press('Escape');
   assert.equal(await focusMatches('.album-item:first-child .album-open'),true);
   await press('Escape');
-  assert.equal(await focusMatches('#album-button'),true);
-  await activate('#album-button');
+  assert.equal(await focusMatches('#tools-menu-toggle'),true);
+  await activateTool('#album-button');
   await page.locator('.album-item').nth(2).waitFor();
 
   if(touch){

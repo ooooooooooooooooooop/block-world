@@ -1,0 +1,282 @@
+import http from 'node:http';
+import { createHash, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { pathToFileURL } from 'node:url';
+import { GIFT_INVITE_MS, MAX_PAYLOAD_BYTES, MAX_ROOM_PEERS, SOCIAL_CAPABILITY, validateClientMessage } from './room-protocol.mjs';
+import { createSeatOccupancy } from '../src/place-interactions.mjs';
+
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const guid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+
+function frame(opcode, payload) {
+  const header = Buffer.alloc(payload.length < 126 ? 2 : 4);
+  header[0] = 0x80 | opcode;
+  header[1] = header.length === 2 ? payload.length : 126;
+  if (header.length === 4) header.writeUInt16BE(payload.length, 2);
+  return Buffer.concat([header, payload]);
+}
+
+function attachTransport(socket, onText) {
+  let pending = Buffer.alloc(0);
+  let fragments = null;
+  let size = 0;
+  let stopped = false;
+  let closeDeadline;
+  let awaitingPong = false;
+  const arrivals = [];
+  const write = (opcode, payload) => {
+    if (socket.writableLength > 64 * 1024) socket.destroy();
+    else if (!stopped && socket.writable) socket.write(frame(opcode, payload));
+  };
+  function stop() {
+    stopped = true;
+    pending = Buffer.alloc(0);
+    fragments = null;
+    size = 0;
+  }
+  socket.once('close', () => {
+    stop();
+    clearTimeout(closeDeadline);
+    clearInterval(heartbeat);
+  });
+  const heartbeat = setInterval(() => {
+    if (awaitingPong) return socket.destroy();
+    awaitingPong = true;
+    write(9, Buffer.alloc(0));
+  }, 15_000);
+  heartbeat.unref();
+  function finish(payload) {
+    if (stopped) return;
+    stop();
+    closeDeadline = setTimeout(() => socket.destroy(), 1000);
+    socket.end(frame(8, payload));
+  }
+  function close(code) {
+    const payload = Buffer.alloc(2);
+    payload.writeUInt16BE(code);
+    finish(payload);
+  }
+  function consume(chunk) {
+    if (stopped) return;
+    pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+    while (!stopped && pending.length >= 2) {
+      const [flags, lengthByte] = pending;
+      const fin = Boolean(flags & 128);
+      const opcode = flags & 15;
+      let length = lengthByte & 127;
+      let offset = 2;
+      if ((flags & 112) || !(lengthByte & 128)) return close(1002);
+      if (opcode >= 8 && (!fin || length > 125)) return close(1002);
+      if (length === 127) return close(1009);
+      if (length === 126) {
+        if (pending.length < 4) return;
+        length = pending.readUInt16BE(2);
+        if (length < 126) return close(1002);
+        offset = 4;
+      }
+      if (opcode < 8 && size + length > MAX_PAYLOAD_BYTES) return close(1009);
+      const end = offset + 4 + length;
+      if (pending.length < end) return;
+      const mask = pending.subarray(offset, offset + 4);
+      const payload = pending.subarray(offset + 4, end);
+      pending = pending.subarray(end);
+      for (let i = 0; i < length; i++) payload[i] ^= mask[i % 4];
+      if (opcode === 8) {
+        if (length === 1) return close(1002);
+        if (length >= 2) {
+          const code = payload.readUInt16BE();
+          if (!(code >= 3000 && code < 5000) &&
+              !(code >= 1000 && code <= 1014 && ![1004, 1005, 1006].includes(code))) return close(1002);
+          try { decoder.decode(payload.subarray(2)); } catch { return close(1007); }
+        }
+        return finish(payload);
+      }
+      // Charge every frame, including control and empty fragments, against a sliding window.
+      const now = performance.now();
+      while (arrivals.length && now - arrivals[0] >= 1000) arrivals.shift();
+      if (arrivals.length >= 25) return close(1008);
+      arrivals.push(now);
+      if (opcode === 9) { write(10, payload); continue; }
+      if (opcode === 10) { if (!length) awaitingPong = false; continue; }
+      if (opcode === 2) return close(1003);
+      if (opcode !== (fragments ? 0 : 1)) return close(1002);
+      fragments ??= [];
+      // Copy only used bytes so a fragment cannot retain an entire TCP chunk.
+      if (length) fragments.push(Buffer.from(payload));
+      size += length;
+      if (!fin) continue;
+      let text;
+      try { text = decoder.decode(Buffer.concat(fragments, size)); } catch { return close(1007); }
+      fragments = null;
+      size = 0;
+      onText(text);
+    }
+  }
+  socket.on('data', consume);
+  return { consume, close, send(message) {
+    const payload = Buffer.from(JSON.stringify(message));
+    if (payload.length > MAX_PAYLOAD_BYTES) return close(1009);
+    write(1, payload);
+  } };
+}
+
+function acceptOrigin(origin, allowed) {
+  if (origin === undefined) return true;
+  try {
+    const url = new URL(origin);
+    if (!['http:', 'https:'].includes(url.protocol) || url.origin !== origin) return false;
+    return allowed ? allowed.has(origin) : ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  } catch { return false; }
+}
+
+export async function startRoomServer({ host = '127.0.0.1', port = 0, allowedOrigins = null,
+  now = () => performance.now() } = {}) {
+  const allowed = allowedOrigins === null ? null : new Set(allowedOrigins);
+  const rooms = new Map();
+  const sockets = new Set();
+  const server = http.createServer((_req, res) => res.writeHead(404).end());
+  server.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => socket.destroy());
+    if (!acceptOrigin(req.headers.origin, allowed)) return socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    const key = req.headers['sec-websocket-key'];
+    if (req.method !== 'GET' || req.headers.upgrade?.toLowerCase() !== 'websocket'
+        || !req.headers.connection?.toLowerCase().split(/\s*,\s*/).includes('upgrade')
+        || req.headers['sec-websocket-version'] !== '13' || !/^[\w+/]{22}==$/.test(key)
+        || Buffer.from(key, 'base64').toString('base64') !== key) {
+      return socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+    }
+    const accept = createHash('sha1').update(key + guid).digest('base64');
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+    sockets.add(socket);
+    const joinDeadline = setTimeout(() => socket.destroy(), 10000);
+    const peerId = randomUUID();
+    let room, roomCode, member, seats;
+    function broadcast(message, {social = false, includeSelf = false} = {}) {
+      for (const [id, peer] of room) {
+        if ((includeSelf || id !== peerId) && (!social || peer.member.social)) peer.send(message);
+      }
+    }
+    const error = code => transport.send({ v: 1, type: 'error', code });
+    function socialAction(message) {
+      if (!member.social) return error('social_unsupported');
+      const own = room.get(peerId);
+      const {v, type, seatId, targetId, inviteSeq} = message;
+      if (type === 'sit' || type === 'stand') {
+        if (type === 'sit') {
+          const result = seats.sit(seatId, peerId);
+          if (!result.ok) return error('seat_occupied');
+          if (result.alreadySeated) return;
+        } else {
+          if (seats.getActorSeat(peerId)?.seatId !== seatId) return;
+          seats.standUp(peerId);
+        }
+        own.seatInState = undefined;
+        return broadcast({v, type: 'peer_' + type, peerId, seatId}, {social: true, includeSelf: true});
+      }
+      if (type === 'toy' || type === 'wear') {
+        return broadcast({v, type: 'peer_' + type, peerId, productId: message.productId}, {social: true});
+      }
+      const other = room.get(targetId);
+      if (targetId === peerId || !other?.member.social) return error('social_unsupported');
+      const at = now();
+      if (type === 'drink_invite') {
+        if (inviteSeq <= own.lastInviteSeq) return;
+        own.lastInviteSeq = inviteSeq;
+        if (own.invite?.expires > at) return error('drink_pending');
+        own.invite = {targetId, inviteSeq, drinkId: message.drinkId, expires: at + GIFT_INVITE_MS};
+        return other.send({v, type: 'drink_invite', peerId, inviteSeq, drinkId: message.drinkId});
+      }
+      const invite = other.invite;
+      if (!invite || invite.targetId !== peerId || invite.inviteSeq !== inviteSeq) return;
+      other.invite = null;
+      if (invite.expires <= at) return;
+      const reply = {v, type: 'drink_result', peerId: targetId, targetId: peerId, inviteSeq,
+        drinkId: invite.drinkId, accepted: message.accepted};
+      own.send(reply);
+      other.send(reply);
+    }
+    const transport = attachTransport(socket, text => {
+      let message;
+      try { message = validateClientMessage(JSON.parse(text)); } catch { /* invalid JSON */ }
+      if (!message) return error('invalid_message');
+      if (message.type === 'join') {
+        if (room) return error('already_joined');
+        roomCode = message.roomCode;
+        const entry = rooms.get(roomCode) ?? {members: new Map(), seats: createSeatOccupancy()};
+        const {members} = entry;
+        if (members.size >= MAX_ROOM_PEERS) {
+          error('room_full');
+          return transport.close(1008);
+        }
+        room = members;
+        seats = entry.seats;
+        clearTimeout(joinDeadline);
+        member = {peerId, name: message.name, avatar: message.avatar, state: null,
+          ...(message.social && {social: message.social})};
+        const roster = Array.from(room.values(), p => p.member);
+        const welcome = {v: 1, type: 'welcome', peerId, roomCode, peers: [...roster],
+          ...(member.social && {social: SOCIAL_CAPABILITY})};
+        while (Buffer.byteLength(JSON.stringify(welcome)) > MAX_PAYLOAD_BYTES) welcome.peers.pop();
+        transport.send(welcome);
+        for (const peer of roster.slice(welcome.peers.length)) transport.send({v: 1, type: 'peer_join', ...peer});
+        if (member.social) {
+          for (const seat of seats.getState().seats) {
+            transport.send({v: 1, type: 'peer_sit', peerId: seat.actorId, seatId: seat.seatId});
+          }
+        }
+        room.set(peerId, {member, send: transport.send, lastInviteSeq: -1, invite: null});
+        rooms.set(roomCode, entry);
+        return broadcast({ v: 1, type: 'peer_join', ...member });
+      }
+      if (!room) return error('join_required');
+      const { v, type, ...fields } = message;
+      if (!['state', 'bubble', 'pose'].includes(type)) return socialAction(message);
+      if (type === 'state') {
+        const previous = member.state;
+        if (previous && fields.seq <= previous.seq) return;
+        member.state = fields;
+        const own = room.get(peerId);
+        const seatId = seats.getActorSeat(peerId)?.seatId;
+        if (seatId && own.seatInState === seatId && fields.mode !== 'sit') {
+          seats.standUp(peerId);
+          broadcast({v, type: 'peer_stand', peerId, seatId}, {social: true, includeSelf: true});
+        }
+        own.seatInState = fields.mode === 'sit' ? seatId : undefined;
+      }
+      broadcast({ v, type: 'peer_' + type, peerId, ...fields });
+    });
+    socket.on('end', () => socket.end());
+    socket.on('close', () => {
+      clearTimeout(joinDeadline);
+      sockets.delete(socket);
+      if (!room) return;
+      seats.standUp(peerId);
+      room.delete(peerId);
+      for (const peer of room.values()) if (peer.invite?.targetId === peerId) peer.invite = null;
+      if (room.size) broadcast({ v: 1, type: 'peer_leave', peerId });
+      else rooms.delete(roomCode);
+    });
+    if (head.length) transport.consume(head);
+  });
+  server.listen(port, host);
+  await once(server, 'listening');
+  const address = server.address();
+  return {
+    server, port: address.port, url: 'ws://' + (host.includes(':') ? '[' + host + ']' : host) + ':' + address.port,
+    getRoomCount: () => rooms.size,
+    close: async () => {
+      const closed = once(server, 'close');
+      server.close();
+      for (const socket of sockets) socket.destroy();
+      await closed;
+    },
+  };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { url } = await startRoomServer({
+    host: process.env.HOST || '127.0.0.1', port: Number(process.env.PORT ?? 4174),
+    allowedOrigins: process.env.ALLOWED_ORIGINS?.split(',').map(origin => origin.trim()),
+  });
+  console.log('Room server listening at ' + url);
+}

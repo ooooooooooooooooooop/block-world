@@ -138,7 +138,7 @@ test('failed streaming stops all travel at loaded support and retries after back
   assert.equal(requests,2);
   assert.equal(world.getState().loading,false);
   connection.onLine=false;
-  elapsed+=2001;
+  elapsed+=4001;
   assert.ok(move({forward:-1},12).z<walk.z);
   assert.equal(requests,2);
   assert.equal(await world.restore(start),true);
@@ -167,6 +167,7 @@ test('failed streaming stops all travel at loaded support and retries after back
   assert.equal(requests,3);
   available=true;
   world.retryStreaming();
+  assert.equal(world.getState().loading,true,'explicit reconnect immediately starts loading during backoff');
   await settle();
   assert.equal(requests,4);
   assert.equal(world.pumpStreaming(),1);

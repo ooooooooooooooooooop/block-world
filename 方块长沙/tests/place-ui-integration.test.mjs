@@ -1,3 +1,4 @@
+import {appControllers} from './helpers/app-vm.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -15,7 +16,7 @@ import {MAP_MAX_SCALE,MAP_MIN_SCALE,computeUndergroundMapView,createUndergroundM
 import * as i18n from '../src/i18n.mjs';
 
 const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
-const app=read('../src/app.mjs').replace(/^import .*\r?\n/gm,'').replace(/boot\(\);\s*$/,'');
+const app=appControllers()+read('../src/app.mjs').replace(/^import .*\r?\n/gm,'').replace(/boot\(\);\s*$/,'');
 const html=read('../index.html');
 
 function fixture(){

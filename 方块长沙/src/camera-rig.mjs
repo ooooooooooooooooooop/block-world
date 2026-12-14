@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import {SCENIC_QUERY_LAYER} from './scenic-static-batches.mjs';
+import {CHARACTER_BODY} from './character.mjs';
 const cameraSnapshots=new WeakMap();
 const opaqueQueryData=Object.freeze({});
 const decorativeQueryData=Object.freeze({decorativeVisual:true});
-const DEFAULT_NEAR=.10, PASSAGE_NEAR=.06, MIN_NEAR=.015, EYE_HEIGHT=1.72;
+const DEFAULT_NEAR=.10, PASSAGE_NEAR=.06, MIN_NEAR=.015;
+export const STREET_ORBIT_METRES=2.8;
+export const PHOTO_ORBIT_METRES=9;
 
 function firstOpaqueHit(ray, meshes) {
   return ray.intersectObjects(meshes, false).find(({object,face})=>{
@@ -24,7 +27,7 @@ export function createPassageCameraClearance(camera) {
     ray.set(origin,upward);ray.near=0;ray.far=3;
     const roof=firstOpaqueHit(ray,occluders)?.point.y??Infinity;
     const feet=Math.max(supportY-.24,Math.min(supportY+.24,feetY));
-    return Math.min(feet+EYE_HEIGHT+eyeOffset,roof-.16);
+    return Math.min(feet+CHARACTER_BODY.eyeY+eyeOffset,roof-.16);
   }
 
   function setNear(dt,{yaw,pitch,occluders,thirdPerson=false}={}) {
@@ -165,13 +168,16 @@ export function createThirdPersonRig(camera) {
   ray.layers.enable(SCENIC_QUERY_LAYER);
   let distance = null, evidence = null, lastQuery = null;
 
-  function update({ x, y, z, yaw, pitch, photo = false, dt = 0, occluders = [],orbitMeters=null,lookAhead=2,targetHeight=1.55,eyeHeight=null,passageEyeY=null,groundAt=()=>y }) {
-    const orbit = orbitMeters??(photo ? 9 : 7);
+  function update({ x, y, z, yaw, pitch, photo = false, dt = 0, occluders = [],
+    orbitMeters=photo?PHOTO_ORBIT_METRES:STREET_ORBIT_METRES,lookAhead=2,
+    targetHeight=photo?1.55:CHARACTER_BODY.shoulderY,eyeHeight=photo?3.35:CHARACTER_BODY.eyeY,
+    anchorHeight=CHARACTER_BODY.eyeY,passageEyeY=null,groundAt=()=>y }) {
+    const orbit = orbitMeters;
     const fx = Math.sin(yaw), fz = -Math.cos(yaw);
     const passage=passageEyeY!==null;
-    anchor.set(x, passageEyeY??y+EYE_HEIGHT, z);
+    anchor.set(x, passageEyeY??y+anchorHeight, z);
     let horizontalOrbit = orbit * Math.cos(pitch);
-    const desiredY = y + (eyeHeight??(1.55 + (photo ? 1.8 : 1.1))) - Math.sin(pitch) * orbit;
+    const desiredY = y + eyeHeight - Math.sin(pitch) * orbit;
     let groundLift = 0;
     if (!passage && pitch > .12) {
       let ground = groundAt(x - fx * horizontalOrbit, z - fz * horizontalOrbit);
@@ -221,11 +227,16 @@ export function createThirdPersonRig(camera) {
     if(!queryReused)lastQuery=reusable?{key,limit,hitCount}:null;
     if (distance == null || dt <= 0 || limit < distance) distance = limit;
     else distance += (limit - distance) * (1 - Math.exp(-10 * dt));
-    camera.position.copy(anchor).addScaledVector(direction, Math.min(distance, limit));
-    target.set(x + fx * lookAhead, y + targetHeight + groundLift, z + fz * lookAhead);
+    const solvedDistance=Math.min(distance,limit);
+    camera.position.copy(anchor).addScaledVector(direction,solvedDistance);
+    // When the boom gets close, follow the torso to keep the feet in the frustum.
+    const closeFraming=photo?0:1-THREE.MathUtils.smoothstep(solvedDistance,1.4,2.7);
+    const aimAhead=lookAhead*(1-.7*closeFraming);
+    const aimHeight=THREE.MathUtils.lerp(targetHeight,CHARACTER_BODY.hipY,closeFraming);
+    target.set(x + fx * aimAhead, y + aimHeight + groundLift, z + fz * aimAhead);
     camera.lookAt(target);
-    evidence = { orbitMeters: orbit, idealDistance, solvedDistance: Math.min(distance, limit),
-      blocked: limit < idealDistance - 1e-5, hideAvatar: distance < 2.2, hitRays: hitCount, candidateMeshes: meshes.length, rayCount: 5, performedRayCount:queryReused?0:5,queryReused:Boolean(queryReused) };
+    evidence = { orbitMeters: orbit, idealDistance, solvedDistance,
+      blocked: limit < idealDistance - 1e-5, hideAvatar: distance < 1.05, hitRays: hitCount, candidateMeshes: meshes.length, rayCount: 5, performedRayCount:queryReused?0:5,queryReused:Boolean(queryReused) };
     return evidence;
   }
 

@@ -1,7 +1,7 @@
 import {ACTOR_BODY} from './actor-motion.mjs';
 import {roadStation,ribbonFrames,roadPedestrianLayout} from './road-sections.mjs';
 
-const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+import {clamp} from './util/geom.mjs';
 
 // A route supplies intent and source width. Its centre-space corridor is a
 // separate, revision-owned query against the finished model, not a new width

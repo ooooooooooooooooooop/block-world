@@ -6,7 +6,7 @@ import {createCityMusic,musicTrack} from './city-music.mjs';
 // not audio devices. These restrained synthetic beds are replaceable at S7.
 export const AMBIENCE_LAYERS=Object.freeze({air:{type:'lowpass',frequency:1150,Q:.4,gain:.13},foliage:{type:'bandpass',frequency:2100,Q:.55,gain:.09},road:{type:'lowpass',frequency:340,Q:.4,gain:.22},water:{type:'bandpass',frequency:760,Q:.45,gain:.13},room:{type:'lowpass',frequency:180,Q:.4,gain:.18}});
 export function audioPreferences(value){return{enabled:value?.enabled===true,volume:Number.isFinite(value?.volume)?unit(value.volume):.35,musicVolume:Number.isFinite(value?.musicVolume)?unit(value.musicVolume):.4};}
-export function guideAudioPreferences(value){return{enabled:value?.enabled===undefined?true:value.enabled===true,autoPlay:value?.autoPlay===undefined?true:value.autoPlay===true,volume:Number.isFinite(value?.volume)?Math.max(0,Math.min(1,value.volume)):.85};}
+export function guideAudioPreferences(value){return{enabled:value?.enabled===undefined?true:value.enabled===true,autoPlay:value?.autoPlay===true,volume:Number.isFinite(value?.volume)?Math.max(0,Math.min(1,value.volume)):.85};}
 function noiseBuffer(context){
  const buffer=context.createBuffer(2,Math.round(context.sampleRate*16),context.sampleRate);
  for(let channel=0;channel<2;channel++){const out=buffer.getChannelData(channel);let seed=314159+channel*951,b0=0,b1=0,b2=0;

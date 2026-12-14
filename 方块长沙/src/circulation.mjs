@@ -11,7 +11,7 @@ function contains(x,z,ring){let inside=false;for(let i=0,j=ring.length-1;i<ring.
  const a=ring[j],b=ring[i];if((a[1]>z)!==(b[1]>z)&&x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0])inside=!inside;
 }return inside;}
 const inRegion=(x,z,r)=>contains(x,z,r.polygon)&&!(r.holes??[]).some(h=>contains(x,z,h));
-const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+import {clamp} from './util/geom.mjs';
 function sameRing(a,b){
  const close=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1])<1e-6;
  const ring=r=>r.length>1&&close(r[0],r.at(-1))?r.slice(0,-1):r;

@@ -1,13 +1,13 @@
 export const BIKE_BODY = Object.freeze({radius:.36,height:2.05,gap:0,halfWheelbase:.50});
 export const BIKE_SPEED = Object.freeze({cruise:12,sprint:18,shared:7,sharedSprint:9,rain:12});
 const PLAZA_RIDE_SPEED = 4;
-export const BIKE_ACCELERATION = 4;
+export const BIKE_ACCELERATION = 5;
 export const BIKE_BRAKING = Object.freeze({dry:9,rain:7,cruise:3,safety:6});
 export const BIKE_COAST_DAMPING = .8;
-export const BIKE_TURN = Object.freeze({maxRate:100*Math.PI/180,lateralLimit:3.5,leanTime:.12});
+export const BIKE_TURN = Object.freeze({maxRate:100*Math.PI/180,lateralLimit:3.5,leanTime:.10});
 export const BIKE_MAX_STEP = .05;
 export const BIKE_MAX_STEER = 25*Math.PI/180;
-export const BIKE_MAX_LEAN = 12*Math.PI/180;
+export const BIKE_MAX_LEAN = 15*Math.PI/180;
 const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
 const urban=new Set(['residential','living_street','unclassified','tertiary','secondary','primary','service']);
 const shared=new Set(['pedestrian','footway','path','track']);
@@ -58,10 +58,19 @@ export function stepBike(state,input,dt,options={}){
   const turn=options.stopping?0:angular*dt;
   const distance=(speed+nextSpeed)*dt/2;
   const middle=heading+turn/2;
-  const leanTarget=clamp(-Math.atan2(speed*angular,9.81),-BIKE_MAX_LEAN,BIKE_MAX_LEAN);
+  const leanTarget=options.stopping?0:clamp(-Math.atan2(speed*angular,9.81),-BIKE_MAX_LEAN,BIKE_MAX_LEAN);
+  // A damped pitch spring compresses under braking and rebounds when the wheels stop.
+  const acceleration=dt?(nextSpeed-speed)/dt:0;
+  const targetPitch=acceleration<0&&(braking||options.stopping)?-.085:
+    input.run&&pedaling&&acceleration>0?.07*Math.max(0,1-speed/6):0;
+  const previousPitch=state.pitch||0,previousRate=state.pitchRate||0;
+  const delta=previousPitch-targetPitch,decay=Math.exp(-9*dt);
+  const cos=Math.cos(14*dt),sin=Math.sin(14*dt);
+  const pitch=targetPitch+decay*(delta*cos+(previousRate+9*delta)*sin/14);
+  const pitchRate=decay*(previousRate*cos-(277*delta+9*previousRate)*sin/14);
   return {speed:nextSpeed,heading:heading+turn,steer:-steerInput*BIKE_MAX_STEER,
     lean:(state.lean||0)+(leanTarget-(state.lean||0))*(1-Math.exp(-dt/BIKE_TURN.leanTime)),
-    distance,dx:Math.sin(middle)*distance,dz:-Math.cos(middle)*distance,pedaling};
+    pitch,pitchRate,distance,dx:Math.sin(middle)*distance,dz:-Math.cos(middle)*distance,pedaling};
 }
 
 export function bikePrefetchKeys(position,velocity,{size,hasChunk=()=>true,maxKeys=3}){

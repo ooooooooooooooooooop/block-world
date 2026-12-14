@@ -68,6 +68,7 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
     target?.tagName==='TEXTAREA' || (target?.tagName==='INPUT' && !['range','checkbox','button'].includes(target.type)); }
   listen(win, 'keydown', e => {
     const action = ACTION_KEYS[e.code];
+    if (e.defaultPrevented) { if (action === 'back') clear(); return; }
     if (action === 'back') { e.preventDefault(); clear(); if (!e.repeat) onAction(action); return; }
     const context = getContext();
     const modal = getModal?.();

@@ -8,6 +8,7 @@ import {createTrafficSystem} from '../src/traffic-system.mjs';
 import {companionPace,scenicHeading} from '../src/citizen-state.mjs';
 import {sweepActors} from '../src/actor-motion.mjs';
 import {createWorld} from '../src/world.mjs';
+import {CHARACTER_BODY} from '../src/character.mjs';
 import {createSourceModelKit} from '../src/source-model-sites.mjs';
 import {fixture,rendererFactory} from './helpers/city-route-world.mjs';
 
@@ -53,25 +54,25 @@ test('live first-person camera gates the stride at rest, in photo mode, on a bik
         const {y,smoothedFeetY}=world.getSceneEvidence().cameraPose;
         return y-smoothedFeetY;
       };
-      assert.ok(Math.abs(sample()-1.72)<1e-10);
+      assert.ok(Math.abs(sample()-CHARACTER_BODY.eyeY)<1e-10);
       const gait=Array.from({length:12},()=>sample({forward:1}));
-      if(reducedMotion)assert.ok(gait.every(y=>Math.abs(y-1.72)<1e-10));
-      else assert.ok(gait.some(y=>Math.abs(y-1.72)>.02));
+      if(reducedMotion)assert.ok(gait.every(y=>Math.abs(y-CHARACTER_BODY.eyeY)<1e-10));
+      else assert.ok(gait.some(y=>Math.abs(y-CHARACTER_BODY.eyeY)>.02));
       assert.ok(contacts.some(step=>step.material==='asphalt'));
       assert.deepEqual(world.getAmbience().footsteps.at(-1),contacts.at(-1));
       preference.matches=true;
-      assert.ok(Math.abs(sample({forward:1})-1.72)<1e-10);
+      assert.ok(Math.abs(sample({forward:1})-CHARACTER_BODY.eyeY)<1e-10);
       preference.matches=false;
       world.setPhotoMode(true,{view:'first'});
-      assert.ok(Math.abs(sample()-1.72)<1e-10);
+      assert.ok(Math.abs(sample()-CHARACTER_BODY.eyeY)<1e-10);
       world.setPhotoMode(false);
       for(let i=0;i<20;i++)sample();
-      assert.ok(Math.abs(sample()-1.72)<1e-10);
+      assert.ok(Math.abs(sample()-CHARACTER_BODY.eyeY)<1e-10);
       assert.ok(await world.restore(pose));
       assert.equal(world.requestBikeToggle().accepted,true);
       // The pre-existing bike seating offset is static when mounted.
       world.setCameraMode('first');
-      for(let i=0;i<8;i++)assert.ok(Math.abs(sample({forward:1})-1.62)<1e-10);
+      for(let i=0;i<8;i++)assert.ok(Math.abs(sample({forward:1})-1.5910380392976715)<1e-10);
       assert.deepEqual(world.getAmbience().footsteps,[]);
     }finally{world.dispose();}
   }
@@ -233,7 +234,9 @@ test('ten Wuyi world lifecycles release the traffic batches and renderer exactly
       const resources=traffic.children.flatMap(mesh=>[mesh,mesh.geometry,mesh.material]);
       const counts=resources.map(()=>0);
       resources.forEach((resource,i)=>resource.addEventListener('dispose',()=>counts[i]++));
-      assert.equal(resources.length,15);
+      assert.deepEqual(traffic.children.map(mesh=>mesh.name),
+        ['traffic-body','traffic-cabin','traffic-lights','traffic-headlight-pools']);
+      assert.equal(resources.length,12);
       world.dispose();world.dispose();
       assert.ok(counts.every(count=>count===1));
       assert.equal(rendererDisposals,1);

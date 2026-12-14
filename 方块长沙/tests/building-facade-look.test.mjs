@@ -633,7 +633,7 @@ test('4. GLSL 与雾契约：旧 API 原串不变；增强 shader 双路径合�
   assert.notEqual(enhWith.customProgramCacheKey(), enhWithout.customProgramCacheKey());
 
   // 确认 world.mjs 已启用 enhancedFacades: true 与 1.2s 平滑过渡
-  const worldSource = readFileSync(path.join(ROOT, 'src', 'world.mjs'), 'utf8');
+  const worldSource = readFileSync(path.join(ROOT, 'src', 'world.mjs'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'src', 'world-clock.mjs'), 'utf8');
   assert.match(worldSource, /enhancedFacades:\s*true/);
   assert.match(worldSource, /facadeGlowDuration\s*=\s*1\.2/);
 

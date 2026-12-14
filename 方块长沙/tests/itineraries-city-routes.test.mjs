@@ -200,6 +200,8 @@ test('real city photo subjects require an unobstructed frame and a saved photo f
     'photo:li-zijian-museum':{radii:[55,75,95],lift:7},
   };
   for(const goal of PHOTO_LOOKOUTS){
+    // Earlier album photos can legitimately contain subjects from this lookout.
+    const lookoutJourney=createJourney();
     const {radii,lift,position}=cameraProbes[goal.id];
     const look=point=>({
       yaw:Math.atan2(goal.world.x-point.x,point.z-goal.world.z),
@@ -221,7 +223,7 @@ test('real city photo subjects require an unobstructed frame and a saved photo f
     if(goal.id==='photo:taiping-north-gate'){
       assert.deepEqual(bindings.filter(b=>b.sourceKeys.includes('way/1382705166')).map(b=>b.objectId),goal.objectIds);
     }
-    assert.equal(completedLookout(goal,journey.snapshot()),false,goal.title);
+    assert.equal(completedLookout(goal,lookoutJourney.snapshot()),false,goal.title);
     world.render();
     const wall=new Mesh(new BoxGeometry(14,14,.3),new MeshBasicMaterial());
     const root=scene.children.find(o=>o.isGroup);
@@ -233,14 +235,14 @@ test('real city photo subjects require an unobstructed frame and a saved photo f
     const occluded=world.getPhotoSubjects();
     wall.removeFromParent();wall.geometry.dispose();wall.material.dispose();
     assert.equal(identify(occluded),false,goal.title);
-    journey.savedPhoto({id:goal.id+':wall',visibleSubjects:occluded});
-    assert.equal(completedLookout(goal,journey.snapshot()),false,goal.title);
+    lookoutJourney.savedPhoto({id:goal.id+':wall',visibleSubjects:occluded});
+    assert.equal(completedLookout(goal,lookoutJourney.snapshot()),false,goal.title);
     const aim=look(frame);
     assert.equal(await world.restore({...frame,...aim,yaw:aim.yaw+Math.PI}),true);
     const behind=world.getPhotoSubjects();
     assert.equal(identify(behind),false,goal.title);
-    journey.savedPhoto({id:goal.id+':back',visibleSubjects:behind});
-    assert.equal(completedLookout(goal,journey.snapshot()),false,goal.title);
+    lookoutJourney.savedPhoto({id:goal.id+':back',visibleSubjects:behind});
+    assert.equal(completedLookout(goal,lookoutJourney.snapshot()),false,goal.title);
     assert.equal(await world.restore({...frame,...aim}),true);
     const blob=await world.capture({width:320,height:180});
     const saved={id:goal.id,blob,...world.getLastCapture(blob)};
@@ -251,7 +253,8 @@ test('real city photo subjects require an unobstructed frame and a saved photo f
     assert.ok(stamps.has(goal.id));
     journey.recordPhotoStamps(result.stamps);
     assert.equal(journey.savedPhoto(saved),true);
-    assert.equal(completedLookout(goal,journey.snapshot()),true,goal.title);
+    assert.equal(lookoutJourney.savedPhoto(saved),true);
+    assert.equal(completedLookout(goal,lookoutJourney.snapshot()),true,goal.title);
     assert.deepEqual(await storeAlbumPhoto(db,saved),{inserted:false,photo:saved,stamps:[]});
     assert.equal(journey.savedPhoto(saved),false);
   }

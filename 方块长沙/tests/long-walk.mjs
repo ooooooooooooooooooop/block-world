@@ -11,7 +11,7 @@ const evidence={startedAt:new Date().toISOString(),method:'浏览器内调用同
 const watchdog=setTimeout(async()=>{console.error('Long walk deadline exceeded');await browser.close();},240000);
 await mkdir('build/validation',{recursive:true});
 try{
- await page.goto('http://127.0.0.1:4173',{waitUntil:'domcontentloaded'});
+ await page.goto(new URL('?debug=1','http://127.0.0.1:4173').href,{waitUntil:'domcontentloaded'});
  await page.waitForFunction(()=>window.__game,{timeout:120000});
  const route=await page.evaluate(async name=>{
   const g=window.__game;g.start();g.setManualSimulation(true);

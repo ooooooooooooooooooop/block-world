@@ -17,7 +17,7 @@ export function createPeopleBatch({surfaces,maxPeople=40,idOf}={}) {
     mesh.name=`people-${kind}`;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);mesh.count=0;
     if(glow)mesh.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(capacity*3),3).setUsage(THREE.DynamicDrawUsage);
     mesh.visible=false;
-    mesh.castShadow=mesh.receiveShadow=!glow;mesh.frustumCulled=false;mesh.userData.instanceOwners=[];
+    mesh.castShadow=mesh.receiveShadow=!glow;mesh.frustumCulled=glow;mesh.userData.instanceOwners=[];
     batches.set(kind,mesh);root.add(mesh);
   }
   const inverse=new THREE.Matrix4(),matrix=new THREE.Matrix4(),scale=new THREE.Vector3(),worldScale=new THREE.Vector3();

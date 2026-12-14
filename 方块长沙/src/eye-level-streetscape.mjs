@@ -132,6 +132,10 @@ const palettes = {
   timber: 0x855e41, iron: 0x354446, stone: 0x96958b, tile: 0x47756c,
   leaf: 0x577747, tip: 0x789350, teal: 0x25796f, glass: 0x72999a,
 };
+const signalLift = 1.1;
+const shelterSize = {width:3.24,depth:1.58,height:2.65};
+const lampHeight = kind => kind === 'streetlamp-primary' ? 10 : kind === 'streetlamp-secondary' ? 8 : 3.26;
+const isLamp = kind => kind.startsWith('streetlamp');
 
 function furniture(kind, box) {
   const {timber, iron, stone, tile, leaf, tip, teal, glass} = palettes;
@@ -154,13 +158,14 @@ function furniture(kind, box) {
       box(u,.65,.239,.27,.105,.012,0x232d2d);
     }
   } else if (kind === 'shelter') {
-    for (const u of [-1.10,1.10]) box(u,1.16,-.37,.095,2.32,.095,iron);
-    box(0,1.46,-.38,2.17,1.34,.055,glass);
-    box(0,2.34,0,2.52,.10,1.10,teal);
-    box(0,2.24,.51,2.52,.14,.06,iron);
-    furniture('bench',box);
-    box(-1.11,1.91,.05,.17,.39,.42,teal);
-    box(-1.11,1.94,.28,.12,.06,.012,0xe4e2c8);
+    const {width,depth,height}=shelterSize;
+    for (const u of [-1.42,1.42]) box(u,1.275,-.65,.095,2.55,.095,iron);
+    box(0,1.55,-.65,2.84,1.52,.055,glass);
+    box(0,height-.05,0,width-.04,.10,depth-.04,teal);
+    box(0,2.57,.72,width-.04,.14,.06,iron);
+    furniture('bench',(u,h,v,...rest)=>box(u,h,v-.34,...rest));
+    box(-1.42,1.91,-.35,.17,.39,.42,teal);
+    box(-1.42,1.94,-.12,.12,.06,.012,0xe4e2c8);
   } else if (kind === 'bike-rack') {
     box(0,.13,0,1.95,.12,.1,iron);
     for (const u of [-.68,0,.68]) {
@@ -185,11 +190,13 @@ function furniture(kind, box) {
     box(-.37,.09,.03,.61,.26,.48,0x8f8879);
     box(.06,.13,-.07,.51,.33,.41,stone);
     box(.42,.06,.06,.36,.20,.35,0xb2a48d);
-  } else if (kind === 'streetlamp') {
+  } else if (isLamp(kind)) {
     box(0,.13,0,.28,.26,.28,stone);
-    box(0,1.63,0,.09,3.26,.09,iron);
-    box(0,3.22,.12,.08,.08,.31,iron);
-    box(0,3.14,.23,.20,.10,.22,0xffcf90,.75);
+    const height=lampHeight(kind), municipal=kind!=='streetlamp';
+    const reach=municipal?1.65:.23, shaft=municipal?.14:.09;
+    box(0,height/2,0,shaft,height,shaft,iron);
+    box(0,height-.04,reach/2,.08,.08,reach+.08,iron);
+    box(0,height-.12,reach,municipal?.31:.20,.10,municipal?.48:.22,0xffcf90,.75);
   } else {
     box(0,.07,0,.35,.14,.35,stone);
     box(0,.33,0,.26,.48,.26,kind === 'bollard' ? iron : stone);
@@ -261,10 +268,13 @@ export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, res
       const dz=protectedPoints[i+1]*clearance.unitMetres-localZ;
       if(Math.abs(dx*tx+dz*tz)<=halfAlong && Math.abs(dx*nx+dz*nz)<=halfAcross)return null;
     }
-    const height = {signal:5.4,shelter:2.5,streetlamp:3.3}[kind] ?? 1.2;
+    const height = isLamp(kind)?lampHeight(kind):kind==='signal'?5.4+signalLift:
+      kind==='shelter'?shelterSize.height:1.2;
     const sample = water ? heightAt : (px,pz) => groundAt(px,pz,support);
     const floor = sample(x,z);
-    if ((kind==='streetlamp' || kind==='signal') && !poleSiteClear(entry,x,z,floor,Math.hypot(width,depth)/2,height))return null;
+    if ((isLamp(kind) || kind==='signal') && !poleSiteClear(entry,x,z,floor,Math.hypot(width,depth)/2,height))return null;
+    if (isLamp(kind) && kind!=='streetlamp' &&
+        !poleSiteClear(entry,x+facing[0]*.91,z+facing[1]*.91,floor+height-.18,1.04,.18,true))return null;
     const count = Math.max(1, Math.ceil(width/.25));
     const radius = Math.hypot(width/count/2,depth/2) + .06;
     const points = Array.from({length:count}, (_,i) => {
@@ -292,7 +302,7 @@ export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, res
     });
     if (!valid) return null;
     const record = {kind,road:road?roadKey(road):publicEdge?.sourceKey??water?.sourceKey,
-      x,y:floor,z,tx,tz,width,depth,ground:true,margin,estimated:true,
+      x,y:floor,z,tx,tz,width,depth,height,ground:true,margin,estimated:true,
       ...(water && {water:water.sourceKey}),...(facing && {facing})};
     props.push(record);
     return record;
@@ -383,22 +393,26 @@ export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, res
             const x=s.a.x+s.tx*t-s.tz*offset,z=s.a.z+s.tz*t+s.tx*offset;
             const setback=Math.hypot(x-p.x,z-p.z);
             if (setback<9 || setback>24) continue;
-            const floor=groundAt(x,z);
+            const approachY=s.a.y+(s.b.y-s.a.y)*t/s.length;
+            const support=usableSidewalk?approachY+band.y:undefined;
+            const floor=groundAt(x,z,support);
             if(!usableSidewalk && ![.6,1,1.3].every(d=>
               Math.abs(groundAt(x-nx*d,z-nz*d)-floor)<.25 &&
               clear(x-nx*d,z-nz*d,.3,road)))continue;
-            if (!poleSiteClear(entry,x-nx*1.4,z-nz*1.4,floor+4.55,1.5,.85,true))continue;
-            const prop=ground('signal',road,x,z,s.tx,s.tz,.34,.34,road.width/2,
-              usableSidewalk?s.a.y+(s.b.y-s.a.y)*t/s.length+band.y:undefined,null,null,[-nx,-nz]);
+            const armRoadY=Math.max(...[0,1.4,2.82].flatMap(d=>[-.18,.18].map(u=>
+              groundAt(x-nx*d+s.tx*u,z-nz*d+s.tz*u,approachY))));
+            if (floor+4.605+signalLift-armRoadY<5.5 ||
+                !poleSiteClear(entry,x-nx*1.4,z-nz*1.4,floor+4.55+signalLift,1.5,.85,true))continue;
+            const prop=ground('signal',road,x,z,s.tx,s.tz,.34,.34,road.width/2,support,null,null,[-nx,-nz]);
             if (!prop) continue;
             const axis=intersectionSignalAxis(s.tx,s.tz);
             const box=boxFrame(x,prop.y,z,s.tx,s.tz,nx,nz);
             box(0,.08,0,.34,.16,.34,palettes.iron);
-            box(0,2.66,0,.14,5.32,.14,0x656e6b);
-            box(0,5.29,-1.34,.105,.13,2.76,0x656e6b);
-            box(0,4.98,-2.63,.29,.70,.32,0x262e2e);
+            box(0,(5.32+signalLift)/2,0,.14,5.32+signalLift,.14,0x656e6b);
+            box(0,5.29+signalLift,-1.34,.105,.13,2.76,0x656e6b);
+            box(0,4.98+signalLift,-2.63,.29,.70,.32,0x262e2e);
             for(const [j,color] of [0xda2923,0xf6b029,0x49d682].entries()){
-              const y=5.21-j*.22;
+              const y=5.21-j*.22+signalLift;
               box(0,y,-2.63,.33,.08,.36,0x242b2b);
               for (const face of [-1,1]) box(face*.151,y-.055,-2.63,.026,.125,.14,color,0,1+j+(axis==='z'?3:0));
             }
@@ -406,7 +420,8 @@ export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, res
               sourceKey:roadKey(approach),
               setback:Math.max(...[...junction.values()].filter(other=>other!==approach).map(other=>other.width/2),3)+2,
             }));
-            signals.push({...prop,axis,junctionId:id,junction:{x:p.x,y:p.y,z:p.z,approaches}});
+            signals.push({...prop,axis,clearance:prop.y+4.605+signalLift-armRoadY,
+              junctionId:id,junction:{x:p.x,y:p.y,z:p.z,approaches}});
             seenJunctions.push(p);
             return;
           }
@@ -415,14 +430,15 @@ export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, res
     });
   }
 
-  const streetKinds=[['shelter',2.56,1.14],['planter',1.52,.57],['bins',.94,.51],
+  const streetKinds=[['shelter',shelterSize.width,shelterSize.depth],['planter',1.52,.57],['bins',.94,.51],
     ['bike-rack',2.02,1.53],['bollard',.37,.37],['bench',1.4,.51]];
-  const walkKinds=[streetKinds[1],streetKinds[5],['bollard-light',.37,.37]];
+  const walkKinds=[streetKinds[1],streetKinds[5],['bollard-light',.37,.37],['streetlamp',.32,.78]];
   const localKinds=[streetKinds[1],streetKinds[5],streetKinds[2],streetKinds[4],['streetlamp',.32,.78]];
   const cellCounts=new Map();
   for (const road of [...major,...neighborhood]) {
     const isMajor=arterial.test(road.kind), isWalk=pedestrian.test(road.kind);
     const bands=(road.crossSection?.bands ?? []).filter(b=>b.role==='sidewalk');
+    const municipalLamp=road.kind==='trunk'||road.kind==='primary'?'streetlamp-primary':'streetlamp-secondary';
     const kinds=isMajor?streetKinds:isWalk?walkKinds:localKinds;
     const spacing=isMajor?17:28;
     let roadCount=0;
@@ -444,11 +460,15 @@ export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, res
           const edge=band?(side>0?band.max:band.min):side*roadExtent.get(road);
           const nx=-s.tz*side,nz=s.tx*side;
           const n=Math.floor((s.station+t)/spacing)+(side===1?0:2);
-          for (let j=0;j<kinds.length;j++) {
-            const [kind,width,depth]=kinds[(n+j)%kinds.length];
+          const rotated=kinds.map((_,j)=>kinds[(n+j)%kinds.length]);
+          const lamp=[municipalLamp,.34,.34];
+          const candidates=isMajor
+            ? rotated[0][0]==='shelter'?[rotated[0],lamp,...rotated.slice(1)]:[lamp,...rotated]
+            : rotated;
+          for (const [kind,width,depth] of candidates) {
             if (kind==='shelter' && (road.width<10 || !band || band.max-band.min<1.5 ||
               props.some(p=>p.kind===kind && Math.hypot(px-p.x,pz-p.z)<95))) continue;
-            if (kind==='streetlamp' && (road.sourceTags?.lit==='yes' ||
+            if (isLamp(kind) && ((!isMajor && road.sourceTags?.lit==='yes') ||
               props.some(p=>p.kind===kind && Math.hypot(px-p.x,pz-p.z)<70))) continue;
             // Footpath verges reserve the full horizontal prop radius around
             // the walk band, including construction overhangs and bends.

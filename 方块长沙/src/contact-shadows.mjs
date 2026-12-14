@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CHARACTER_BODY } from './character.mjs';
 
 const LIFT = .025;
 const SAMPLE_STEP = .35;
@@ -139,7 +140,7 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
       };
       for (const npc of npcs) actor(npc.root, npc.root.position.y, 1.62, 1.22);
       if (bikeRoot.visible) actor(bikeRoot, player.groundY, 1.52, 2.75);
-      else actor(playerRoot, player.groundY, 1.72, 1.30);
+      else actor(playerRoot, player.groundY, CHARACTER_BODY.crownY, 1.30);
       traffic.forEachContact(writeMover);
       finish(movers);
 
