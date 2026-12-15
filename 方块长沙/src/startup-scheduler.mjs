@@ -1,6 +1,6 @@
 // Chunk commits are atomic. Budget their admission rather than interrupting
 // construction halfway through updating the scene and collision indexes.
-export function createStartupScheduler({pump, hasNeighborhoodInflight, currentChunkKey, now = () => performance.now()}) {
+export function createStartupScheduler({pump, hasNeighborhoodInflight, currentChunkKey, frameScheduler, now = () => performance.now()}) {
   let startupChunk = null;
   let firstFrameRendered = false;
   let skippedFrames = 0;
@@ -20,6 +20,12 @@ export function createStartupScheduler({pump, hasNeighborhoodInflight, currentCh
     getStartupChunk: () => startupChunk,
     pump(deadline = Infinity) {
       if (disposed) return 0;
+      if (frameScheduler) {
+        if (startupChunk && currentChunkKey() === startupChunk && hasNeighborhoodInflight()) {
+          if (!firstFrameRendered) return 0;
+        } else startupChunk = null;
+        return pump();
+      }
       if (!startupChunk || currentChunkKey() !== startupChunk || !hasNeighborhoodInflight()) {
         startupChunk = null;
         return pump();
@@ -40,6 +46,19 @@ export function createStartupScheduler({pump, hasNeighborhoodInflight, currentCh
   };
 }
 
-export function afterFirstPaint(run) {
-  requestAnimationFrame(() => setTimeout(run, 0));
+export async function driveStartupFrames(ready, { scheduler, requestFrame, cancelFrame }) {
+  let frame;
+  let idleFrames = 0;
+  function advance(timestamp) {
+    scheduler.beginFrame(timestamp);
+    const slices = scheduler.drainBudget('chunks', { forceUrgent: idleFrames >= 1 });
+    idleFrames = slices > 0 ? 0 : idleFrames + 1;
+    frame = requestFrame(advance);
+  }
+  frame = requestFrame(advance);
+  try {
+    return await ready;
+  } finally {
+    cancelFrame(frame);
+  }
 }

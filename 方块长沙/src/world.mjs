@@ -79,7 +79,8 @@ import {inPolygon} from './wuyi-site.mjs';
 import {clampCameraPitch,createThirdPersonRig,createPassageCameraClearance,snapshotCameraOccluders,compactDetachedCameraOccluders,nearCameraOccluders,portraitFraming,createWalkingStride,STREET_ORBIT_METRES,PHOTO_ORBIT_METRES} from './camera-rig.mjs';
 import {MOVE_SPEED,RUN_SPEED,dampAngle,dampVelocity,arriveVelocity,bodyHeading} from './motion.mjs';
 import { chunkKey } from './geo.mjs';
-import { createChunkStreamingScheduler, fetchChunkBytes, shouldShortCircuitOfflineChunkLoad } from './chunk-streaming.mjs';
+import { createBudgetedChunkStreaming, createChunkStreamingScheduler, fetchChunkBytes, shouldShortCircuitOfflineChunkLoad } from './chunk-streaming.mjs';
+import { createChunkDecodeStepper } from './chunk-worker.mjs';
 import { advanceHour, blendPreset, presetClock, readClock, realtimeClock, realtimeHourFromDate, PRESET_HOURS, wrapHour } from './time-of-day.mjs';
 import {createLandmark,setLandmarkTime,createMuseumExterior,MUSEUM_POI_IDS} from './landmarks.mjs';
 import {createSourceModelKit} from './source-model-sites.mjs';
@@ -469,13 +470,14 @@ export function rebaseCameraPosition(camera,oldX,oldZ,newX,newZ){
   camera.position.z+=oldZ-newZ;
 }
 
-export function disposeTree(root) {
+export function disposeTree(root, visitResource = (_kind, _id, release) => release()) {
   const disposedMaterials = new Set(), disposedTextures = new Set(), disposedGeometries = new Set();
   root?.traverse?.((obj) => {
-    if(obj.isInstancedMesh && typeof obj.dispose === 'function') obj.dispose();
+    if(obj.isInstancedMesh && typeof obj.dispose === 'function') visitResource('geometry',obj,()=>obj.dispose());
     if(obj.geometry&&!obj.userData?.sharedGeometry&&!disposedGeometries.has(obj.geometry)){
       disposedGeometries.add(obj.geometry);
-      obj.geometry.dispose?.();
+      const geometry=obj.geometry;
+      visitResource('geometry',geometry,()=>geometry.dispose?.());
     }
     const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
     for (const material of materials) {
@@ -484,9 +486,9 @@ export function disposeTree(root) {
       for (const texture of Object.values(material)) {
         if (!texture?.isTexture || texture.userData.sharedSurface || texture.userData.worldShared || disposedTextures.has(texture)) continue;
         disposedTextures.add(texture);
-        texture.dispose();
+        visitResource('texture',texture,()=>texture.dispose());
       }
-      material.dispose();
+      visitResource('material',material,()=>material.dispose());
     }
   });
 }
@@ -919,7 +921,7 @@ export function createArchBridgeLighting(archStructureMaterial) {
   };
 }
 
-export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, cityAudio, playerAppearance } = {}) {
+export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, cityAudio, playerAppearance } = {}) {
   if (!canvas) throw new TypeError('createWorld requires a canvas');
   if (!manifest || manifest.schemaVersion !== 1) throw new TypeError('Unsupported or missing world manifest schemaVersion');
   const heightEvidence=validateBuildingHeightEvidence(buildingHeightEvidence);
@@ -1051,8 +1053,18 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const wuyiKit=createWuyiKit({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy()),surfaces,createMaterial:materials.create,environmentSource,streamingRenderDetails,
     outdoorPavement:surfaceMaterial({texture:'paving'}),outdoorGrass:groundMat});
   const gradingModels=new Map();let gradingRevision=0;
-  const sourceBase=datum=>{let y=gradedSourceDatum(datum,terrainGrading,gradeGround);for(const model of gradingModels.values())if(model.active(datum.x,datum.z)){y=model.datum(datum.x,datum.z,y);break;}return y;};
-  const exteriorResolver=createBuildingExteriorResolver(exteriorCatalog,{resolveDimensions:b=>resolveWuyiHeight(b,heightEvidence),resolveBase:b=>sourceBase(b.baseDatum),baseRevision:()=>gradingRevision,
+  let buildingEntry;
+  const sourceBase=datum=>{
+    const y=gradedSourceDatum(datum,terrainGrading,gradeGround);
+    for(const [key,model] of gradingModels){
+      const grading=key===buildingEntry?.key?buildingEntry.siteGrading:model;
+      if(grading?.active(datum.x,datum.z))return grading.datum(datum.x,datum.z,y);
+    }
+    const local=buildingEntry?.siteGrading;
+    return local?.active(datum.x,datum.z)?local.datum(datum.x,datum.z,y):y;
+  };
+  const exteriorResolver=createBuildingExteriorResolver(exteriorCatalog,{resolveDimensions:b=>resolveWuyiHeight(b,heightEvidence),resolveBase:b=>sourceBase(b.baseDatum),
+    baseRevision:()=>buildingEntry?.siteGrading?.fields.length?`${gradingRevision}:${buildingEntry.key}`:gradingRevision,
     excludedSourceKeys:new Set([...Object.keys(wuyiKit.WUYI.features).map(id=>'way/'+id),...heritageKit.evidence().sourceBindings])});
   const entries = new Map(), failed = createChunkFailures(message=>emitNotice(message)), neighborhood = new Set(), restorePins=new Map();
   const startupWindow=canvas.ownerDocument?.defaultView;
@@ -1060,7 +1072,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const bikeAhead=new Map();
   const sceneryShadow=cacheSceneryShadow(renderer,sun,entries);
   const pinned=key=>restorePins.has(key)||destinationReadiness.isPinned(key);
-  const inflight=createChunkBuildQueue({
+  const queueOptions={
     sources:chunkSources,build:commitChunk,keep:key=>bikeAhead.has(key)||neighborhood.has(key)||pinned(key)||
       [...entries.values()].some(e=>e.heritageSites?.some(site=>site.owner===key)),
     prepare:key=>{
@@ -1079,18 +1091,41 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       failed.record(key,error,phase);
       rideLookahead=null;
     },
-    async fetchChunk(source,signal){
+    async fetchChunk(source,signal,priority){
       if(spawnPrefetch){
         const pending=spawnPrefetch;
         spawnPrefetch=null;
         const prefetched=await pending;
         if(prefetched?.source===source)return prefetched.data;
       }
-      return fetchChunkBytes(source,signal);
+      return fetchChunkBytes(source,signal,priority);
     },
-  });
+  };
+  const inflight=frameScheduler?createBudgetedChunkStreaming({
+    ...queueOptions,scheduler:frameScheduler,resourceRegistry,
+    useWorker:useWorker&&typeof globalThis.Worker==='function',
+    createWorker:()=>new Worker(new URL('./chunk-worker.mjs',import.meta.url),{type:'module'}),
+    priority:key=>key===keyAt(player.x,player.z)?'underfoot':bikeAhead.has(key)?'near':neighborhood.has(key)?'visible':'prefetch',
+    stageSteps:[startChunkBuild,advanceChunkBuild],
+    onPublish(key,staged){
+      const {entry,trackResource}=staged;
+      if(!canCommitChunk(key))throw new DOMException('Chunk no longer fits working set','AbortError');
+      retireDepartingChunks(key);
+      evictChunks(key,true,1);
+      publishChunk(key,entry,trackResource);
+      evictChunks(key);
+      return entry;
+    },
+    onDetach:(_key,entry)=>detachChunk(entry),
+    onRollback(_key,{entry}){
+      if(!entry)return;
+      if(entries.get(entry.key)===entry)detachChunk(entry);
+      else discardChunkBuild(entry);
+    },
+  }):createChunkBuildQueue(queueOptions);
   const streaming=createChunkStreamingScheduler({
     pump:()=>inflight.pump(),
+    frameScheduler,
     hasNeighborhoodInflight:()=>[...neighborhood].some(key=>inflight.has(key)),
     currentChunkKey:()=>keyAt(player.x,player.z),
   });
@@ -1533,14 +1568,19 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return{revision:spatialRevision,records};
   }
   function sampleAt(x, z) {return walkingSurface(findEntry(x,z),x,z,player.groundY);}
-  function makeTerrain(entry, data) {
+  function makeTerrain(entry,data){
+    for(const _ of buildTerrain(entry,data)){} // Standalone callers drive the same assembly synchronously.
+  }
+  function* buildTerrain(entry, data, preparedTerrain) {
+    const commit=action=>entry.pendingMounts?entry.pendingMounts.push(action):action();
+    const sliced=entry.pendingMounts&&useSlicedPipeline;
     const heightAt=sampleTerrain.bind(null,entry);
     const sourceModelGrading=sourceModelKit.prepare(entry,sampleBaseTerrain);
     const precincts=heritageKit.prepare(entry,data,pois,sampleBaseTerrain);
     entry.dryGroundRegions=(entry.heritageSites??[]).flatMap(s=>s.dryGroundRegions??[]);
     const gradingSource={originX:entry.originX,originZ:entry.originZ,terrain:entry.terrain};
     entry.siteGrading=createSiteGrading([...heritageGradingFields(entry.heritageSites,data),...sourceModelGrading],gradingSource,sampleBaseTerrain.bind(null,gradingSource));
-    if(entry.siteGrading.fields.length){gradingModels.set(entry.key,entry.siteGrading);gradingRevision++;}
+    if(entry.siteGrading.fields.length&&!entry.pendingMounts){gradingModels.set(entry.key,entry.siteGrading);gradingRevision++;}
     entry.groundOpenings=precinctGroundOpenings(precincts,wuyiKit.surfaceOpenings);
     const furnitureSite=streetFurnitureSite(entry,data,heightAt);
     const t = entry.terrain;
@@ -1561,24 +1601,33 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         surface.geometry=horizontalSurfaceUV(carveSurfaceOpenings(conformGroundGeometry(surface.geometry,entry,sampleTerrain,0),entry,entry.groundOpenings),entry,8);walkSurface(surface,{id:entry.key+'-dry-ground',footprintOnly:true});entry.group.add(surface);
       }
     }else{
-      const positions = [], indices = [];
-      for (let iz = 0; iz < t.resolution; iz++) {
-        for (let ix = 0; ix < t.resolution; ix++) {
-          const n = iz * t.resolution + ix;
-          positions.push(ix * t.size / (t.resolution - 1), t.heights[n], iz * t.size / (t.resolution - 1));
-        }
-      }
-      for (let iz = 0; iz < t.resolution - 1; iz++) for (let ix = 0; ix < t.resolution - 1; ix++) {
-        const a = iz * t.resolution + ix, b = a + 1, c = a + t.resolution, d = c + 1;
-        indices.push(a, c, b, b, c, d);
-      }
       const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      geometry.setIndex(indices); geometry.computeVertexNormals();
+      if(preparedTerrain){
+        // Reuse the Worker topology, but apply the world's graded heights.
+        for(let i=0;i<t.heights.length;i++)preparedTerrain.positions[i*3+1]=t.heights[i];
+        geometry.setAttribute('position',new THREE.BufferAttribute(preparedTerrain.positions,3));
+        geometry.setIndex(new THREE.BufferAttribute(preparedTerrain.indices,1));
+      }else{
+        const positions = [], indices = [];
+        for (let iz = 0; iz < t.resolution; iz++) {
+          for (let ix = 0; ix < t.resolution; ix++) {
+            const n = iz * t.resolution + ix;
+            positions.push(ix * t.size / (t.resolution - 1), t.heights[n], iz * t.size / (t.resolution - 1));
+          }
+        }
+        for (let iz = 0; iz < t.resolution - 1; iz++) for (let ix = 0; ix < t.resolution - 1; ix++) {
+          const a = iz * t.resolution + ix, b = a + 1, c = a + t.resolution, d = c + 1;
+          indices.push(a, c, b, b, c, d);
+        }
+        geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+        geometry.setIndex(indices);
+      }
+      geometry.computeVertexNormals();
       const ground=entry.siteGrading.fields.length?conformGroundGeometry(geometry,entry,sampleTerrain,0):geometry;
       const mesh = new THREE.Mesh(horizontalSurfaceUV(carveSurfaceOpenings(ground,entry,entry.groundOpenings),entry,8), baseMaterial); mesh.receiveShadow = true; mesh.castShadow = false;
       walkSurface(mesh,{id:entry.key+'-terrain',footprintOnly:true});entry.group.add(mesh);
     }
+    if(sliced)yield;
 
     const trees = cover?coverTrees(cover).filter(t=>!inWuyi(t.x+entry.originX,t.z+entry.originZ)).map(t=>({...t,y:sampleTerrain(entry,t.x+entry.originX,t.z+entry.originZ)})):[];
     const shoreTexels=margins?.image;
@@ -1591,6 +1640,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
     }
     for (const area of data.landuse ?? []) {
+      if(sliced)yield;
       const profile=landSurfaceProfile(area);
       entry.surfaceEvidence.push({sourceKey:area.sourceKey,kind:area.kind,profile,holes:area.holes?.length??0});
       if(profile){
@@ -1623,6 +1673,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     if(!cover&&!greenMaterials.size)margins?.dispose();
     for (const water of data.water ?? []) {
+      if(sliced)yield;
       const local = (water.polygon ?? []).map(([x, z]) => [x - entry.originX, z - entry.originZ]);
       const holes = (water.holes ?? []).map(ring => ring.map(([x,z]) => [x-entry.originX,z-entry.originZ]));
       const mesh = polygonSurface(local, waterMat, 0, holes);
@@ -1644,6 +1695,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     // ribbon around its boundary. The original native graph remains intact.
     entry.publicAreas=publicAreaKit?.forChunk(entry.key)??[];
     for(const area of entry.publicAreas){
+      if(sliced)yield;
       const profile=roadSurfaceProfile(area),material=surfaceMaterial(profile);
       const mesh=createPublicAreaMesh(area,entry,material,sampleTerrain,(g,e)=>
         carveSurfaceOpenings(g,e,e.groundOpenings,{rejectFlatFloat32Slivers:true}));
@@ -1654,6 +1706,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     entry.elevatedPublicAreas=[...compactAreaDecks(data,entry,publicAreaKit),...spanningPublicDecks(data,entry,spanningDeckConfig)];
     const elevatedAreaIds=new Set(entry.elevatedPublicAreas.map(a=>String(a.id)));
     for (const sourceRoad of [...(data.roads??[]),...furnitureSite.roads]) {
+      if(sliced)yield;
       const road=compoundRoadProfile(sourceRoad);
       if(road.replacementId)continue;
       if(publicAreaKit?.ownsRoad(road))continue;
@@ -1691,6 +1744,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     if (trafficEnabled) entry.trafficRoads = [];
     for(const sectionRoad of entry.roads){
+      if(sliced)yield;
       const road=sectionRoad;if(road.areaSpine)continue;
       const landingCuts=roadLandingCuts(roadJoints,road.id,entry);
       for(const band of sectionRoad.crossSection.bands){
@@ -1738,6 +1792,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         new THREE.Vector3(0,-1,0),0,.5);
     }
     for(const [i,joint] of roadJoints.entries()){
+      if(sliced)yield;
       const material=surfaceMaterial(joint.profile);let geometry=carveSurfaceOpenings(joint.geometry,entry,joint.landing?jointOpenings:entry.groundOpenings);horizontalSurfaceUV(geometry,entry,material.map?.userData.repeatMetres??2);
       if(joint.landing&&geometry.attributes.position.count)geometry=closeRoadDeckGeometry(geometry,entry,.12,material.map?.userData.repeatMetres??2);
       const mesh=new THREE.Mesh(geometry,material),id=entry.key+'-road-joint-'+joint.roads.join('-')+'-'+i;mesh.receiveShadow=true;walkSurface(mesh,{id,footprintOnly:!joint.landing,rideBands:joint.rideBands,...(joint.landing?{priority:joint.part==='core'?-2:-1,defaultPriority:2,kind:'native-landing',public:true,maxLeadingRise:.2}:{})});if(joint.landing)walkSolid(mesh,{id,kind:'walking-solid',mode:'profiled-solid',contactGroup:entry.key+'-native-walking-caps',walkableCap:true,footContactSkin:.025});entry.group.add(mesh);
@@ -1798,6 +1853,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     const refinedLandmarkRoots=[];
     for (const building of data.buildings ?? []) {
+      if(sliced)yield;
       const id=String(building.id), tianxin=entry.key==='-3_1'&&id==='481120086'&&visualDetails.refineTianxin!==false;
       const poiId=tianxin?TIANXIN_POI_ID:entry.key==='-6_8'?MUSEUM_POI_IDS[id]:null;
       if(poiId){
@@ -1807,8 +1863,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         refinedLandmarkRoots.push(root);
         entry.refinedLandmarks.push(built.pavilion??root);
         refinedPoiIds.add(poiId);
-        placeBindings.register({objectId:'osm:'+evidence.sourceKey,name:building.name,poiIds:[poiId],
-          sourceKeys:[evidence.sourceKey],source:evidence.source},root,{owner:entry.key});
+        commit(()=>placeBindings.register({objectId:'osm:'+evidence.sourceKey,name:building.name,poiIds:[poiId],
+          sourceKeys:[evidence.sourceKey],source:evidence.source},root,{owner:entry.key}));
         entry.landmarkGuides??=[];
         entry.landmarkGuides.push({id:poiId,kind:'landmark-guide',
           name:tianxin?'登临天心阁 / 古城墙导览':building.name+'建筑导览',
@@ -1842,7 +1898,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         shopfrontClearance:envelope=>shopfrontClearance(building,y,envelope),
       }),named=placeBindings.get(building.assetSource?.key);let physicalRoot=producedRoot;
       if(named&&producedRoot.isMesh){physicalRoot=new THREE.Group();physicalRoot.add(producedRoot);}entry.group.add(physicalRoot);
-      if(named)placeBindings.register({objectId:named.objectId,name:named.name,sourceKeys:[building.assetSource.key],source:{url:'https://www.openstreetmap.org/'+building.assetSource.key,snapshot:'data/chunks/'+entry.key+'.json'}},physicalRoot,{owner:entry.key});
+      if(named)commit(()=>placeBindings.register({objectId:named.objectId,name:named.name,sourceKeys:[building.assetSource.key],source:{url:'https://www.openstreetmap.org/'+building.assetSource.key,snapshot:'data/chunks/'+entry.key+'.json'}},physicalRoot,{owner:entry.key}));
       if(!detailed?.userData.noSolidFootprint){const footprints=detailed?.userData.collisionFootprints??[{...buildingSolidFootprint(geometry,{building,dimensions,baseElevation:y}),polygon:detailed?.userData.collisionPolygon??polygon}];for(const footprint of footprints)entry.buildings.push({id:String(building.id),chunkKey:entry.key,volumeId:building.structure?.id??null,height,sourceKey:building.assetSource?.key??null,...footprint});}
     }
     for (const poi of pois) {
@@ -1857,9 +1913,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       if (landmark.userData.tianxinRefined) entry.refinedLandmarks.push(landmark);
       landmark.position.set(x - entry.originX, y, z - entry.originZ);
       entry.group.add(landmark);
-      placeBindings.register({objectId:poiObjectId(poi),name:poi.name,poiIds:[poi.id],source:{url:poi.position?.source??null,representation:'unverified-graybox'}},landmark,{owner:entry.key});
+      commit(()=>placeBindings.register({objectId:poiObjectId(poi),name:poi.name,poiIds:[poi.id],source:{url:poi.position?.source??null,representation:'unverified-graybox'}},landmark,{owner:entry.key}));
     }
     for(const landmark of entry.refinedLandmarks)setLandmarkTime(landmark,clockSample??timeMode);
+    if(sliced)yield;
     const streetSurface=roadOrTerrainHeight.bind(null,entry);
     const taipingGate=fitTaipingNorthGate(entry,streetSurface);
     heritageKit.decorate(entry,data,pois,(owner,x,z)=>{
@@ -1932,7 +1989,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     entry.environmentEvidence={version:1,mapped:environment.objects.filter(o=>mappedIds.has(o.id)),authored:environment.objects.filter(o=>authoredIds.has(o.id)),landscape:{...landscape.evidence,objects:environment.objects.filter(o=>landscapeIds.has(o.id))},procedural:{before:trees.length,count:proxies.length,suppressed:trees.length-proxies.length,profile:'canopy-proxy',basis:'coverage class representative; not individually observed'},conflicts,batches:environment.batches};
     // Capture owned source semantics alongside physics, before render batching
     // replaces individual floor meshes and their per-component metadata.
-    entry.group.traverse(root=>{if(root.userData.walkSurface)placeBindings.registerSpace(root.userData.walkSurface,entry.key);});
+    entry.group.traverse(root=>{if(root.userData.walkSurface){
+      const surface=root.userData.walkSurface;
+      commit(()=>placeBindings.registerSpace(surface,entry.key));
+    }});
     const outdoorDecks=new Map(entry.elevatedPublicAreas.map(area=>[area.sourceKey,area]));
     entry.group.traverse(mesh=>{
       const surface=mesh.userData.walkSurface;
@@ -1940,6 +2000,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       const deck=surface?.kind==='native-bridge'&&outdoorDecks.get(surface.sourceKey);
       if(deck&&!surface.rideBand)surface.rideBand=classifyRideBand({...deck,outdoorPublicArea:true});
     });
+    if(sliced)yield;
     entry.walkSurfaceIndex=createWalkSurfaceIndex(entry.group,{fastWalkExtraction:visualDetails.fastWalkExtraction,compactWalkContacts:visualDetails.compactWalkContacts});
     entry.walkBounds=new THREE.Box3();
     const supportBounds=new THREE.Box3(),localSize=new THREE.Vector3();
@@ -1988,6 +2049,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       ||streetLifePlacements.some(({spot})=>Math.hypot(x-spot.x,z-spot.z)<r+Math.hypot(spot.width,spot.depth)/2)
       ||heritageKit.suppressesProxy(entry,x,z,y)||reservesAirOrObjects(x,z,y,r,height);
     const landmarkClearances=refinedLandmarkRoots.map(root=>new THREE.Box3().setFromObject(root,true).expandByScalar(1.5));
+    if(sliced)yield;
     entry.streetscape=streetscapeKit.buildChunkDetails(entry,{heightAt,buildingsAt:(x,z,y)=>buildingAt(entry,x,z,y,ACTOR_BODY),
       ecologyEnabled, naturalEcology:visualDetails.naturalEcology!==false, eyeLevelStreetscape:visualDetails.eyeLevelStreetscape!==false, greenAreas:data.landuse ?? [],
       surfaceAt:streetSurface,taipingGate,deferAccents:true,
@@ -2025,6 +2087,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     entry.furnitureIndex=createPlanarIndex(entry.furniture,furnitureBounds);
     entry.streetscape.occupancy.length=0;
     entry.streetscape.finalizeAccents();
+    if(sliced)yield;
     const decorationRoot=entry.streetscape.group,hasDecorations=decorationRoot.parent===entry.group;
     if(hasDecorations)entry.group.remove(decorationRoot);
     entry.visibleSurfaceOwnership=resolveVisibleSurfaces(entry.group);
@@ -2039,7 +2102,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       blocked:(x,z,y)=>buildingAt(entry,x,z,y,ACTOR_BODY)||hitsFurniture(entry,x,z,y),
     };
     const seatClearance=ACTOR_BODY.radius+ACTOR_BODY.gap/2+.025;
-    streetLife.mountChunk(entry,streetLifePlacements.map(({spot,y})=>{
+    const furnishedSpots=streetLifePlacements.map(({spot,y})=>{
       const anchors=streetLifeStoolAnchors(spot,stoolSurface,y);
       const sin=Math.sin(spot.yaw),cos=Math.cos(spot.yaw);
       const stools=anchors.flatMap(seat=>{
@@ -2054,7 +2117,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         return [{...seat,u,v,x,z,y:stoolY}];
       });
       return {spot,y,stools};
-    }));
+    });
+    commit(()=>{
+      const streetRoot=streetLife.mountChunk(entry,furnishedSpots);
+      if(streetRoot)entry.worldBounds?.expandByObject(streetRoot);
+    });
   }
 
   function registerSceneSources(entry){
@@ -2097,7 +2164,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const place=surfacePlaceBinding(surface);return place?{...place,poiIds:[...placeBindings.get(place.objectId)?.poiIds??[]]}:null;
   }
   let reliefUnitBox = null;
-  function makeEntry(data, ix, iz, key) {
+  function initChunkEntry(data,ix,iz,key){
     if (!data || typeof data !== 'object') throw new Error(`Chunk ${key} has no JSON object`);
     const terrain = terrainValues(data.terrain);
     if (!terrain) throw new Error(`Chunk ${key} has invalid terrain grid; movement remains blocked`);
@@ -2113,16 +2180,49 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       group: new THREE.Group(), roads: [], water: [], buildings: [], surfaceEvidence: [], lastUsed: performance.now(),
     };
     entry.group.position.set(entry.originX, 0, entry.originZ);
+    return entry;
+  }
+  function finishChunkBuild(entry,data){
+    entry.ambienceRegions=createAmbienceRegions(entry,data);
+    entry.worldBounds = new THREE.Box3().setFromObject(entry.group);
+  }
+  function discardChunkBuild(entry){
+    entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);
+    wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);streetLife.releaseChunk(entry.key);
+    disposeTree(entry.group);
+  }
+  function startChunkBuild({key,staged,decoded,trackResource,setKind}){
+    if(!canCommitChunk(key))return 'cancel';
+    const [ix,iz]=key.split('_').map(Number);
+    const entry=initChunkEntry(decoded.parsed,ix,iz,key);
+    entry.pendingMounts=[];
+    staged.entry=entry;
+    staged.trackResource=trackResource;
+    staged.build=buildTerrain(entry,decoded.parsed,decoded.stats.terrain);
+    setKind('chunk-build');
+  }
+  function advanceChunkBuild({staged,decoded,now,sliceDeadline}){
+    const {entry,build}=staged;
+    buildingEntry=entry;
+    try{
+      do{
+        if(build.next().done){
+          finishChunkBuild(entry,decoded.parsed);
+          staged.build=null;
+          return 'done';
+        }
+      }while(!useSlicedPipeline||now()<sliceDeadline);
+      return 'continue';
+    }finally{buildingEntry=undefined;}
+  }
+  function makeEntry(data, ix, iz, key) {
+    const entry=initChunkEntry(data,ix,iz,key);
     const previousGrading=gradingModels.get(key);
     try{
       makeTerrain(entry,data);
-      entry.ambienceRegions=createAmbienceRegions(entry,data);
-      // Detached chunk roots already use map coordinates, before render-origin rebasing.
-      entry.worldBounds = new THREE.Box3().setFromObject(entry.group);
+      finishChunkBuild(entry,data);
     }catch(error){
-      entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);
-      streetLife.releaseChunk(key);
-      disposeTree(entry.group);
+      discardChunkBuild(entry);
       if(gradingModels.get(key)!==previousGrading){
         if(previousGrading)gradingModels.set(key,previousGrading);else gradingModels.delete(key);
         gradingRevision++;
@@ -2198,18 +2298,38 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
 
   function commitChunk(key,data){
     // A speculative owner may finish after the working set has filled the cache.
-    if(neighborhood.size>=maxCache&&!neighborhood.has(key)&&!pinned(key)&&!bikeAhead.has(key)&&
-       key!==keyAt(player.x,player.z))return null;
-    // Keep queued network chunks encoded until their individual build slot.
-    if(data instanceof ArrayBuffer)data=JSON.parse(new TextDecoder().decode(data));
+    if(!canCommitChunk(key))return null;
+    if(data instanceof ArrayBuffer){
+      const decoder=createChunkDecodeStepper(data,{key});
+      let decoded;
+      while(!(decoded=decoder.step())){}
+      if(!decoded.ok)throw new Error(decoded.error);
+      data=decoded.parsed;
+    }
     retireDepartingChunks(key);
     evictChunks(key,true,1);
     const [ix,iz]=key.split('_').map(Number),entry=makeEntry(data,ix,iz,key);
-    freezeStaticGroup(entry.group);
-    entries.set(key,entry);
-    spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;
-    worldRoot.add(entry.group);
+    publishChunk(key,entry);
+    evictChunks(key);
+    return entry;
+  }
+
+  function canCommitChunk(key){
+    return neighborhood.size<maxCache||neighborhood.has(key)||pinned(key)||bikeAhead.has(key)||key===keyAt(player.x,player.z);
+  }
+
+  function publishChunk(key,entry,trackResource){
+    const previousGrading=gradingModels.get(key);
     try{
+      if(entry.pendingMounts){
+        if(entry.siteGrading.fields.length){gradingModels.set(key,entry.siteGrading);gradingRevision++;}
+        for(const mount of entry.pendingMounts)mount();
+        entry.pendingMounts=null;
+      }
+      freezeStaticGroup(entry.group);
+      entries.set(key,entry);
+      spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;
+      worldRoot.add(entry.group);
       registerSceneSources(entry);
       if(scenicStaticBatching){
         if(streamingRenderDetails)batchScenicStaticMeshes(entry.group,{includeRetailDetails:true});
@@ -2223,8 +2343,21 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       spawnNpcs(entry);
       contactShadows.register(key,entry.group,[...entry.staticContacts,...entry.streetscape.treeContacts]);
       if(trafficEnabled)traffic.register(key,entry.trafficRoads,streetPresence?entry.streetscape.eyeLevel.signals:[]);
+      if(trackResource){
+        const owned=entry.pipelineResources=new Set();
+        disposeTree(entry.group,(kind,id,release)=>{
+          trackResource({kind,id,release});
+          owned.add(id);
+        });
+      }
     }catch(error){
-      releaseChunk(entry);
+      if(gradingModels.get(key)!==previousGrading){
+        if(previousGrading)gradingModels.set(key,previousGrading);else gradingModels.delete(key);
+        gradingRevision++;
+      }
+      if(!trackResource){
+        if(entries.get(key)===entry)releaseChunk(entry);else discardChunkBuild(entry);
+      }
       throw error;
     }
     if(trimFoggedHistory){
@@ -2235,8 +2368,6 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       if(owner&&owner!==key)void loadChunkKey(owner);
     }
     failed.delete(key);
-    evictChunks(key);
-    return entry;
   }
 
   function spawnNpcs(entry) {
@@ -2342,6 +2473,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function releaseChunk(entry){
+    if(frameScheduler){
+      void inflight.retire(entry.key).catch(()=>{});
+    }else detachChunk(entry);
+  }
+
+  function detachChunk(entry){
     if(streetSeat?.chunkKey===entry.key||streetSpot&&keyAt(streetSpot.x,streetSpot.z)===entry.key)exitStreetPlay();
     else if(fishingCast&&keyAt(fishingCast.water.x,fishingCast.water.z)===entry.key)cancelFishing();
     seats.releaseChunk(entry.key);
@@ -2351,7 +2488,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     contactShadows.unregister(entry.key);
     residentGeometryBytes-=entry.geometryBytes??0;
     entries.delete(entry.key);spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;
-    entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);worldRoot.remove(entry.group);disposeTree(entry.group);
+    entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);worldRoot.remove(entry.group);
+    disposeTree(entry.group,(_kind,id,release)=>{if(!entry.pipelineResources?.has(id))release();});
     entry.furnitureIndex=null;entry.furniture.length=0;entry.streetscape=null;
     entry.retailRenderLevels?.splice(0);
     entry.cameraOccluders?.splice(0);
@@ -4738,7 +4876,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       playerMade.root.position.set(player.x, player.y, player.z);
       spawnNpcs(entry);
     playerMade.root.rotation.y=-player.yaw;
-      if(startupWindow?.requestAnimationFrame)streaming.beginStartup(entry.key);
+      if(frameScheduler||typeof startupWindow?.requestAnimationFrame==='function')streaming.beginStartup(entry.key);
       requestNeighborhood(); streetToyContext(); updateCamera();
     }
   }

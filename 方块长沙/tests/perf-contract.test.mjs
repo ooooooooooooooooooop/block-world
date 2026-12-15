@@ -1,0 +1,860 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { test } from 'node:test';
+import { Worker } from 'node:worker_threads';
+import { createFrameBudgetScheduler } from '../src/frame-budget.mjs';
+import { computePercentile, createFrameMetrics, createResourceRegistry } from '../src/frame-metrics.mjs';
+import { createChunkDecodeStepper, decodeChunkPayload } from '../src/chunk-worker.mjs';
+import { createChunkPipeline } from '../src/chunk-pipeline.mjs';
+import { driveStartupFrames } from '../src/startup-scheduler.mjs';
+import { createWorld } from '../src/world.mjs';
+import { rendererFactory } from './helpers/city-route-world.mjs';
+import { createSourceModelKit } from '../src/source-model-sites.mjs';
+
+const payload = key => ({
+  key, terrain: { resolution: 2, size: 16, heights: [[0, 1], [2, 3]] },
+  buildings: [{ id: 1, polygon: [[1, 2], [3, 2], [1, 4]], height: 5 }],
+});
+
+function virtualFrames(options = {}) {
+  let time = 0;
+  let raf = 0;
+  const scheduler = createFrameBudgetScheduler({ ...options, now: () => time });
+  return {
+    scheduler,
+    add: ms => { time += ms; },
+    begin(lateness = 0) {
+      time = Math.max(time, raf + lateness);
+      const id = scheduler.beginFrame(raf);
+      raf += 1000 / 60;
+      return id;
+    },
+    drain(max = 30) {
+      for (let i = 0; scheduler.pendingTasks && i < max; i++) {
+        this.begin();
+        scheduler.drainBudget();
+      }
+      assert.equal(scheduler.pendingTasks, 0, 'work must finish within the virtual frame limit');
+    },
+  };
+}
+
+function mockWorkers() {
+  const instances = [];
+  return {
+    instances,
+    createWorker() {
+      const instance = {
+        messages: [],
+        postMessage(data, transfer) { this.messages.push(structuredClone(data, { transfer })); },
+        reply(i) {
+          const request = this.messages[i];
+          this.onmessage?.({ data: decodeChunkPayload(request.payload, request) });
+        },
+        terminate() { this.terminated = true; },
+      };
+      instances.push(instance);
+      return instance;
+    },
+  };
+}
+
+test('rAF queue time and 120-frame render tail reserve the subsequent stages', () => {
+  const { scheduler, begin, add } = virtualFrames();
+  for (let i = 0; i < 120; i++) {
+    begin();
+    scheduler.runStage('render', () => add(7));
+  }
+  begin(2);
+  assert.ok(Math.abs(scheduler.reserveRenderMs() - 7) < 1e-9);
+  scheduler.runStage('sim', () => add(2));
+  scheduler.runStage('present', () => add(1));
+  let ran = false;
+  scheduler.enqueueTask({
+    id: 'prefetch', kind: 'test', priority: 'prefetch', estimatedMs: 0.6,
+    step() { ran = true; return 'done'; },
+  });
+  scheduler.drainBudget();
+  assert.equal(ran, false);
+  assert.ok(scheduler.metrics.snapshot().queuedMs.max >= 2);
+  assert.equal(scheduler.metrics.snapshot().frameCount, 120);
+});
+
+test('simulation overflow preserves authoritative order and skips same-frame optional work', () => {
+  const { scheduler, begin, add } = virtualFrames();
+  const order = [];
+  const record = name => () => { order.push(name); return 'done'; };
+  scheduler.enqueueTask({ id: 'foot', kind: 'test', priority: 'underfoot', step: record('underfoot') });
+  begin();
+  scheduler.runStage('sim', () => { add(4); order.push('sim first'); });
+  scheduler.runStage('sim', record('sim second'));
+  scheduler.runStage('ui', record('optional ui'), { optional: true });
+  scheduler.runStage('render', record('render'));
+  assert.equal(scheduler.drainBudget(), 0);
+  assert.equal(scheduler.optionalCancelled, true);
+  assert.ok(scheduler.metrics.snapshot().overflowMs.sim.max >= 0.5);
+  assert.deepEqual(order, ['sim first', 'sim second', 'render']);
+  begin();
+  scheduler.drainBudget();
+  assert.equal(order.at(-1), 'underfoot');
+});
+
+test('scheduler admits each slice using its estimate and recent measured tail', () => {
+  const { scheduler, begin, add } = virtualFrames();
+  scheduler.enqueueTask({
+    id: 1, kind: 'mesh', estimatedMs: 0.2, step() { add(0.8); return 'done'; },
+  });
+  begin();
+  scheduler.drainBudget();
+  let ran = false;
+  scheduler.enqueueTask({ id: 2, kind: 'mesh', estimatedMs: 0.2, step() { ran = true; return 'done'; } });
+  begin();
+  scheduler.runStage('chunks', () => add(1.3));
+  assert.equal(scheduler.drainBudget(), 0);
+  assert.equal(ran, false);
+  begin();
+  scheduler.drainBudget();
+  assert.equal(ran, true);
+});
+
+test('same-frame slice forecasts prevent repeating an unexpectedly expensive slice', () => {
+  const { scheduler, begin, add } = virtualFrames();
+  let slices = 0;
+  scheduler.enqueueTask({
+    id: 'heavy', kind: 'test', estimatedMs: 0.3,
+    step() { add(1.1); return ++slices === 2 ? 'done' : 'continue'; },
+  });
+  begin();
+  assert.equal(scheduler.drainBudget(), 1);
+  begin();
+  assert.equal(scheduler.drainBudget(), 1);
+  assert.equal(slices, 2);
+});
+
+test('a 2.1 ms build tail still admits one critical slice on the next frame', () => {
+  const { scheduler, begin, add } = virtualFrames({ maxSlicesPerDrain: 1, agingMs: 10 });
+  const order = [];
+  const enqueue = (id, priority, ms = 0, kind = 'chunk-build') => scheduler.enqueueTask({
+    id, kind, priority, estimatedMs: 0.2,
+    step() { add(ms); order.push(id); return 'done'; },
+  });
+  enqueue('cold', 'visible', 2.1);
+  begin();
+  assert.equal(scheduler.drainBudget(), 1);
+  assert.equal(scheduler.metrics.recentP95('chunk-build'), 2.1);
+  assert.ok(Math.abs(scheduler.metrics.snapshot().overflowMs.chunks.max - 0.1) < 1e-9);
+
+  enqueue('explicit', 'explicit', 2.1);
+  begin();
+  assert.equal(scheduler.drainBudget(), 1);
+  assert.deepEqual(order, ['cold', 'explicit']);
+
+  enqueue('prefetch', 'prefetch', 0.2, 'chunk-fetch');
+  enqueue('decoration', 'visible', 0.2, 'decoration');
+  enqueue('underfoot', 'underfoot');
+  enqueue('aged-visible', 'visible');
+  begin();
+  assert.equal(scheduler.degradation, 2);
+  assert.equal(scheduler.drainBudget(), 1);
+  assert.equal(order.at(-1), 'underfoot');
+  assert.equal(scheduler.drainBudget(), 0, 'a second drain gets no extra admission override');
+  begin();
+  assert.equal(scheduler.drainBudget(), 1);
+  assert.deepEqual(order, ['cold', 'explicit', 'underfoot', 'aged-visible']);
+  assert.equal(scheduler.pendingTasks, 2, 'degradation still pauses prefetch and decoration');
+});
+
+test('age promotes queued work and recovery reopens prefetch before decoration', () => {
+  const { scheduler, add } = virtualFrames({ agingMs: 30, maxSlicesPerDrain: 1 });
+  const order = [];
+  const enqueue = (id, priority, kind = 'test') => scheduler.enqueueTask({
+    id, kind, priority, step: () => { order.push(id); return 'done'; },
+  });
+  enqueue('aged', 'prefetch');
+  add(110);
+  enqueue('explicit', 'explicit');
+  scheduler.beginFrame(110);
+  scheduler.drainBudget();
+  assert.deepEqual(order, ['aged']);
+  assert.equal(scheduler.metrics.snapshot().maxTaskAgeMs, 110);
+  scheduler.drainBudget();
+  enqueue('dispose', 'dispose');
+  enqueue('foot', 'underfoot');
+  scheduler.setMemoryPressure(true);
+  scheduler.drainBudget();
+  assert.equal(order.at(-1), 'dispose');
+  scheduler.drainBudget();
+
+  for (let i = 0; i < 2; i++) {
+    scheduler.beginFrame(110 + i * 4);
+    scheduler.runStage('sim', () => add(4));
+  }
+  scheduler.beginFrame(118);
+  assert.equal(scheduler.degradation, 2);
+  enqueue('prefetch', 'prefetch');
+  enqueue('decoration', 'visible', 'decoration');
+  assert.equal(scheduler.drainBudget(), 0);
+  scheduler.beginFrame(118);
+  scheduler.beginFrame(118);
+  assert.equal(scheduler.degradation, 1);
+  scheduler.drainBudget();
+  assert.equal(order.at(-1), 'prefetch');
+  scheduler.beginFrame(118);
+  scheduler.beginFrame(118);
+  assert.equal(scheduler.degradation, 0);
+  scheduler.drainBudget();
+  assert.equal(order.at(-1), 'decoration');
+});
+
+test('disabled frame budget independently preserves stage and queue execution', () => {
+  const { scheduler, begin, add } = virtualFrames({ enabled: false });
+  begin(20);
+  scheduler.runStage('sim', () => add(50));
+  let ran = false;
+  scheduler.enqueueTask({ id: 'fallback', kind: 'test', estimatedMs: 50, step() { ran = true; return 'done'; } });
+  scheduler.drainBudget();
+  assert.equal(ran, true);
+  assert.equal(scheduler.optionalCancelled, false);
+});
+
+test('frame metrics expire old intervals, stage times, long tasks and cross-chunk spikes', () => {
+  const metrics = createFrameMetrics({ windowSize: 2 });
+  assert.equal(computePercentile([9, 1, 4, 3], 50), 3);
+  metrics.beginFrame(0);
+  metrics.beginFrame(50);
+  metrics.recordStage('chunks', 0.6);
+  metrics.recordChunkSlice('mesh', 0.6);
+  metrics.markCrossChunk();
+  metrics.recordLongTask(49);
+  metrics.recordLongTask(50);
+  metrics.beginFrame(66);
+  let report = metrics.snapshot();
+  assert.equal(report.frameIntervalMs.p95, 50);
+  assert.equal(report.crossChunkSpikes, 1);
+  assert.equal(report.longTaskCount, 1);
+  assert.equal(report.chunkSliceMs.p99, 0.6);
+  assert.equal(report.chunkFrameTotalMs.p99, 0.6);
+  metrics.beginFrame(82);
+  report = metrics.snapshot();
+  assert.equal(report.crossChunkSpikes + report.longTaskCount + report.chunkSliceMs.count, 0);
+});
+
+test('worker protocol and local decoder agree on object and transferred byte inputs', async t => {
+  const script = `
+    import { parentPort } from 'node:worker_threads';
+    globalThis.self = { postMessage: (result, transfer) => parentPort.postMessage(result, transfer) };
+    await import(${JSON.stringify(new URL('../src/chunk-worker.mjs', import.meta.url).href)});
+    parentPort.on('message', data => self.onmessage({ data }));
+  `;
+  const worker = new Worker(new URL(`data:text/javascript,${encodeURIComponent(script)}`), { type: 'module' });
+  t.after(() => worker.terminate());
+  const identity = { key: '0_0', worldGen: 1, requestGen: 3 };
+  const input = payload(identity.key);
+  const expected = decodeChunkPayload(input, identity);
+  assert.equal(expected.ok, true);
+  const bytes = new TextEncoder().encode(JSON.stringify(input));
+  assert.deepEqual(decodeChunkPayload(bytes, identity), expected);
+  assert.deepEqual([...expected.stats.terrain.indices], [0, 2, 1, 1, 2, 3]);
+  assert.deepEqual([...expected.stats.buildingBounds], [1, 2, 3, 4]);
+  for (const [data, transfer] of [[new Uint8Array([255]), []], [input, []], [bytes.buffer, [bytes.buffer]]]) {
+    const result = once(worker, 'message');
+    const local = decodeChunkPayload(data, identity);
+    worker.postMessage({ type: 'decode', payload: data, ...identity }, transfer);
+    assert.deepEqual((await result)[0], local);
+  }
+  assert.equal(bytes.byteLength, 0);
+  assert.equal(decodeChunkPayload({ ...input, terrain: { ...input.terrain, heights: [1] } }, identity).ok, false);
+  assert.equal(decodeChunkPayload({ ...input, buildings: [{ polygon: [] }] }, identity).ok, false);
+  assert.equal(decodeChunkPayload(input, { ...identity, key: 'wrong' }).ok, false);
+
+  const object = { ...input, '长沙': ['"\u0000', undefined, , NaN, '🚲'], omitted: undefined };
+  const stepper = createChunkDecodeStepper(object, identity, { batchSize: 1 });
+  let result;
+  let slices = 0;
+  do {
+    result = stepper.step();
+    slices++;
+  } while (!result && slices < 100);
+  assert.ok(slices > 15);
+  assert.equal(result?.byteLength, Buffer.byteLength(JSON.stringify(object)));
+  assert.equal(stepper.step(), result);
+  const custom = { ...input, toJSON: () => '长沙' };
+  assert.equal(decodeChunkPayload(custom, identity).byteLength, Buffer.byteLength(JSON.stringify(custom)));
+});
+
+test('historic production-format fixtures decode without changing source fields', () => {
+  for (const filename of ['r181-r180-chunk.json', 'r182-r181-chunk.json', 'r184-r182-chunk.json']) {
+    const bytes = readFileSync(new URL(`./fixtures/${filename}`, import.meta.url));
+    const original = JSON.parse(bytes);
+    const result = decodeChunkPayload(bytes, { key: original.key });
+    assert.equal(result.ok, true, result.error);
+    assert.deepEqual(result.parsed, original);
+    assert.equal(result.stats.vertexCount, original.terrain.resolution ** 2);
+  }
+});
+
+test('a real main-thread decode tail is sliced and leaves the next explicit request and build runnable', async () => {
+  const key = '-4_0';
+  let raw;
+  try {
+    raw = readFileSync(new URL('../data/chunks/-4_0.json', import.meta.url));
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    raw = new TextEncoder().encode(JSON.stringify({
+      key,
+      terrain: { resolution: 65, size: 256, heights: Array(65 ** 2).fill(0) },
+      buildings: Array.from({ length: 784 }, () => ({
+        polygon: Array.from({ length: 8 }, (_, i) => [i, i * 2]),
+      })),
+    }));
+  }
+  const frames = virtualFrames();
+  const { scheduler, begin, add } = frames;
+  const expected = decodeChunkPayload(raw, { key, worldGen: 0, requestGen: 1 });
+  assert.equal(expected.ok, true);
+  const enqueue = scheduler.enqueueTask;
+  let cold = true;
+  let validationSlices = 0;
+  scheduler.enqueueTask = task => {
+    let kind = task.kind;
+    return enqueue({
+      ...task,
+      step(ctx) {
+        if (kind === 'chunk-decode-fallback' && cold) {
+          add(13.77); // Replay the observed parse tail independently of machine speed.
+          cold = false;
+        }
+        if (kind === 'chunk-decode-fallback-validation') validationSlices++;
+        return task.step({
+          ...ctx,
+          setKind(nextKind) { kind = nextKind; ctx.setKind(nextKind); },
+        });
+      },
+    });
+  };
+  const built = [];
+  const pipeline = createChunkPipeline({
+    scheduler, useWorker: false,
+    onPublish: publishedKey => publishedKey,
+    stageSteps: [({ key: stagedKey, decoded }) => {
+      built.push(stagedKey);
+      assert.equal(decoded.parsed.key, stagedKey);
+      if (stagedKey === key) assert.deepEqual(decoded, expected);
+    }],
+  });
+  const local = pipeline.requestChunk(key, raw, { explicit: true });
+  begin();
+  scheduler.drainBudget();
+  assert.deepEqual(built, []);
+  assert.equal(validationSlices, 0);
+  assert.equal(scheduler.metrics.recentP95('chunk-decode-fallback'), 13.77);
+  frames.drain();
+  assert.equal(await local, key);
+  const footprintPoints = expected.parsed.buildings.reduce((count, { polygon }) => count + polygon.length, 0);
+  assert.ok(validationSlices >= Math.ceil((expected.stats.vertexCount + footprintPoints) / 256));
+  assert.equal(pipeline.degradedMainThreadDecodes, 1);
+  assert.equal(scheduler.metrics.recentP95('chunk-build'), 0);
+
+  const requestedAt = scheduler.frameId;
+  const explicit = pipeline.requestChunk('next', payload('next'), { explicit: true });
+  scheduler.enqueueTask({
+    id: 'independent-build', kind: 'chunk-build', priority: 'visible', estimatedMs: 0.3,
+    step() { add(0.25); built.push('independent-build'); return 'done'; },
+  });
+  begin();
+  scheduler.drainBudget();
+  assert.deepEqual(built, [key, 'independent-build']);
+  assert.equal(pipeline.getState('next'), 'decoding');
+  begin();
+  scheduler.drainBudget();
+  assert.equal(pipeline.getState('next'), 'ready');
+  assert.equal(scheduler.frameId, requestedAt + 2);
+  assert.equal(await explicit, 'next');
+  assert.equal(pipeline.degradedMainThreadDecodes, 2);
+  assert.equal(scheduler.metrics.recentP95('chunk-build'), 0.25);
+});
+
+test('explicit requests promote queued work without bypassing staging or frame limits', async () => {
+  const frames = virtualFrames({ maxSlicesPerDrain: 1 });
+  const order = [];
+  const pipeline = createChunkPipeline({
+    scheduler: frames.scheduler, useWorker: false, stageSteps: ['terrain', 'roads'],
+    onStage: (step, { key }) => { order.push([step, key]); },
+    onPublish: key => { order.push(['publish', key]); return key; },
+  });
+  const prefetch = pipeline.requestChunk('far', payload('far'), { priority: 'prefetch' });
+  const explicit = pipeline.requestChunk('here', payload('here'), { explicit: true });
+  assert.deepEqual(order, []);
+  frames.begin();
+  frames.scheduler.drainBudget();
+  assert.deepEqual(order, []);
+  frames.drain();
+  assert.deepEqual(order.slice(0, 3), [['terrain', 'here'], ['roads', 'here'], ['publish', 'here']]);
+  assert.deepEqual(await Promise.all([explicit, prefetch]), ['here', 'far']);
+});
+
+test('cancelled, out-of-order and pre-reset Worker replies never publish a ghost chunk', async () => {
+  const frames = virtualFrames();
+  const workers = mockWorkers();
+  const published = [];
+  const pipeline = createChunkPipeline({
+    scheduler: frames.scheduler, createWorker: workers.createWorker,
+    onPublish: key => published.push(key),
+  });
+  const pump = () => { frames.begin(); frames.scheduler.drainBudget(); };
+  const first = pipeline.requestChunk('same', payload('same'));
+  const firstRejected = assert.rejects(first, { name: 'AbortError' });
+  pump();
+  const [oldWorker] = workers.instances;
+  const lateMessage = oldWorker.onmessage;
+  pipeline.cancelChunk('same');
+  await firstRejected;
+  oldWorker.reply(0);
+
+  const second = pipeline.requestChunk('same', payload('same'));
+  const secondRejected = assert.rejects(second, { name: 'AbortError' });
+  pump();
+  oldWorker.reply(0);
+  pump();
+  assert.deepEqual(published, []);
+  assert.equal(oldWorker.messages.length, 2);
+  await pipeline.resetWorld();
+  await secondRejected;
+  assert.equal(pipeline.worldGeneration, 1);
+  lateMessage({ data: decodeChunkPayload(payload('same'), oldWorker.messages[1]) });
+
+  const fresh = pipeline.requestChunk('same', payload('same'));
+  pump();
+  workers.instances[1].reply(0);
+  frames.drain();
+  await fresh;
+  assert.deepEqual(published, ['same']);
+  await pipeline.dispose();
+  assert.equal(pipeline.resourceRegistry.auditLeaks().ok, true);
+});
+
+test('reset aborts an in-flight source and ignores its late resolution', async () => {
+  const frames = virtualFrames();
+  const source = Promise.withResolvers();
+  let signal;
+  const pipeline = createChunkPipeline({
+    scheduler: frames.scheduler, useWorker: false,
+    onPublish: () => assert.fail('Stale source must never publish'),
+  });
+  const request = pipeline.requestChunk('a', abortSignal => {
+    signal = abortSignal;
+    return source.promise;
+  });
+  const rejection = assert.rejects(request, { name: 'AbortError' });
+  frames.begin();
+  frames.scheduler.drainBudget();
+  assert.equal(signal.aborted, false);
+  await pipeline.resetWorld();
+  assert.equal(signal.aborted, true);
+  source.resolve(payload('a'));
+  await rejection;
+  frames.drain();
+  assert.equal(pipeline.getState('a'), 'disposed');
+});
+
+test('upload quotas are shared per frame across chunks and publication waits for upload', async () => {
+  const frames = virtualFrames();
+  const ledger = new Map();
+  const published = [];
+  const bytesPerChunk = 600 * 1024;
+  const pipeline = createChunkPipeline({
+    scheduler: frames.scheduler, useWorker: false,
+    stageSteps: [({ key, queueUpload }) => queueUpload({
+      bytes: bytesPerChunk, materialVariants: 2,
+      upload: ({ offset, bytes, materialVariants }) => {
+        const frame = frames.scheduler.frameId;
+        const total = ledger.get(frame) ?? { bytes: 0, materialVariants: 0 };
+        total.bytes += bytes;
+        total.materialVariants += materialVariants;
+        ledger.set(frame, total);
+        if (bytes && offset + bytes === bytesPerChunk) published.push(`uploaded ${key}`);
+      },
+    })],
+    onPublish: key => {
+      assert.ok(published.includes(`uploaded ${key}`));
+      published.push(key);
+    },
+  });
+  const requests = ['a', 'b'].map(key => pipeline.requestChunk(key, payload(key)));
+  frames.drain();
+  await Promise.all(requests);
+  assert.ok(ledger.size >= 4);
+  assert.ok([...ledger.values()].every(l => l.bytes <= 512 * 1024 && l.materialVariants <= 1));
+  assert.equal([...ledger.values()].reduce((n, l) => n + l.bytes, 0), 2 * bytesPerChunk);
+  assert.equal([...ledger.values()].reduce((n, l) => n + l.materialVariants, 0), 4);
+});
+
+test('failed publication rolls back new resources and leaves the resident chunk usable', async () => {
+  const frames = virtualFrames();
+  const registry = createResourceRegistry();
+  const events = [];
+  let version = 0;
+  const pipeline = createChunkPipeline({
+    scheduler: frames.scheduler, resourceRegistry: registry, useWorker: false,
+    stageSteps: [({ trackResource, staged }) => {
+      const id = ++version;
+      staged.id = id;
+      trackResource({ kind: 'geometry', id, release: () => events.push(`released ${id}`) });
+    }],
+    onPublish: (_, staged, meta) => {
+      if (meta.previous) throw new Error('publish failed');
+      return staged.id;
+    },
+    onRollback: (_, staged, meta) => {
+      assert.equal(meta.previous, 1);
+      events.push(`rolled back ${staged.id}`);
+    },
+  });
+  const initial = pipeline.requestChunk('resident', payload('resident'));
+  frames.drain();
+  assert.equal(await initial, 1);
+  const replacement = pipeline.requestChunk('resident', payload('resident'), { replace: true });
+  const rejection = assert.rejects(replacement, /publish failed/);
+  frames.drain();
+  await rejection;
+  assert.deepEqual(events, ['rolled back 2', 'released 2']);
+  assert.equal(await pipeline.requestChunk('resident'), 1);
+  assert.equal(registry.auditLeaks().byKind.geometry, 1);
+  await pipeline.dispose();
+  assert.equal(registry.auditLeaks().byKind.geometry, 0);
+});
+
+test('upload failure is rolled back, and release failure stays visible in the registry', async () => {
+  const frames = virtualFrames();
+  const errors = [];
+  const pipeline = createChunkPipeline({
+    scheduler: frames.scheduler, useWorker: false,
+    stageSteps: [({ trackResource, queueUpload }) => {
+      trackResource({ kind: 'geometry', id: 1, release() { throw new Error('release failed'); } });
+      trackResource({ kind: 'texture', id: 2, release() {} });
+      queueUpload({ bytes: 1, upload() { throw new Error('upload failed'); } });
+    }],
+    onPublish: () => assert.fail('Failed uploads cannot be published'),
+    onError: error => errors.push(error),
+  });
+  const rejection = assert.rejects(pipeline.requestChunk('a', payload('a')), /upload failed/);
+  frames.drain();
+  await rejection;
+  assert.equal(pipeline.getState('a'), 'disposed');
+  const audit = pipeline.resourceRegistry.auditLeaks();
+  assert.equal(audit.ok, false);
+  assert.deepEqual(audit.orphans.map(({ id }) => id), [1]);
+  assert.equal(errors[0].errors[0].message, 'release failed');
+});
+
+test('Worker failures retry retained binary data and each switch is independent', async () => {
+  const frames = virtualFrames();
+  const workers = mockWorkers();
+  const chunk = payload('a');
+  const bytes = new TextEncoder().encode(JSON.stringify(chunk));
+  const publishKey = (_key, staged) => staged.key;
+  const stageKey = ({ staged, decoded }) => { staged.key = decoded.parsed.key; };
+  const sliced = createChunkPipeline({
+    scheduler: frames.scheduler, createWorker: workers.createWorker, stageSteps: [stageKey],
+    onPublish: publishKey,
+  });
+  const first = sliced.requestChunk('a', bytes);
+  frames.begin();
+  frames.scheduler.drainBudget();
+  workers.instances[0].onerror();
+  frames.drain();
+  assert.equal(await first, 'a');
+  assert.equal(sliced.workerFallbacks, 1);
+  assert.equal(sliced.degradedMainThreadDecodes, 1);
+  assert.ok(bytes.byteLength > 0);
+
+  const unsliced = createChunkPipeline({
+    useSlicedPipeline: false, createWorker: workers.createWorker, stageSteps: [stageKey],
+    onPublish: publishKey,
+  });
+  const cancelled = unsliced.requestChunk('a', chunk);
+  const rejection = assert.rejects(cancelled, { name: 'AbortError' });
+  const waiting = unsliced.requestChunk('b', payload('b'));
+  unsliced.cancelChunk('a');
+  workers.instances[1].reply(0);
+  workers.instances[1].reply(1);
+  await rejection;
+  assert.equal(await waiting, 'b');
+  assert.equal(unsliced.degradedMainThreadDecodes, 0);
+  assert.equal(unsliced.scheduler.pendingTasks, 0);
+  await unsliced.dispose();
+
+  const local = createChunkPipeline({
+    useSlicedPipeline: false, useWorker: false, stageSteps: [stageKey], onPublish: publishKey,
+    createWorker: () => assert.fail('Worker disabled'),
+  });
+  const immediate = local.requestChunk('a', chunk);
+  assert.equal(local.getState('a'), 'ready');
+  assert.equal(await immediate, 'a');
+  assert.equal(local.degradedMainThreadDecodes, 1);
+});
+
+test('ten load/retire cycles detach immediately and unregister every released resource', async () => {
+  const frames = virtualFrames({ maxSlicesPerDrain: 2 });
+  const registry = createResourceRegistry();
+  const resources = ['geometry', 'material', 'texture', 'shadowTarget', 'program', 'listener'];
+  const mounted = new Set();
+  let releases = 0;
+  const pipeline = createChunkPipeline({
+    scheduler: frames.scheduler, useWorker: false, resourceRegistry: registry,
+    stageSteps: [({ trackResource }) => {
+      for (const kind of resources) trackResource({ kind, id: 1, release: () => { releases++; } });
+    }],
+    onPublish: key => mounted.add(key),
+    onDetach: key => mounted.delete(key),
+  });
+  for (let cycle = 0; cycle < 10; cycle++) {
+    const request = pipeline.requestChunk('route', payload('route'));
+    frames.drain();
+    await request;
+    const retirement = pipeline.retireChunk('route');
+    assert.equal(pipeline.getState('route'), 'retiring');
+    assert.equal(mounted.size, 0);
+    assert.equal(releases, cycle * resources.length);
+    frames.drain();
+    await retirement;
+    const audit = registry.auditLeaks();
+    assert.ok(audit.ok);
+    assert.ok(Object.values(audit.byKind).every(count => count === 0));
+  }
+  assert.equal(releases, 10 * resources.length);
+});
+
+test('resource gate fails on an orphan, a newly registered light and a pool excess', () => {
+  const registry = createResourceRegistry();
+  registry.registerResource('geometry', 1, { owner: 'retired-chunk' });
+  assert.equal(registry.auditLeaks().ok, false);
+  assert.equal(registry.auditLeaks().orphans.length, 1);
+  registry.unregisterResource('geometry', 1);
+  registry.registerResource('pointLight', 1, { owner: 'world' });
+  assert.equal(registry.auditLeaks({ allowedOwners: ['world'] }).ok, false);
+  assert.equal(registry.auditLeaks({ allowedOwners: ['world'] }).addedPointLights, 1);
+  assert.equal(registry.auditLeaks({ allowedOwners: ['world'], basePointLights: 1 }).ok, true);
+  registry.registerResource('texture', 1, { owner: 'pool', bytes: 300 });
+  assert.equal(registry.auditLeaks({ allowedOwners: ['world'], basePointLights: 1, maxPoolBytes: 299 }).ok, false);
+});
+
+for (const useWorker of [true, false]) {
+  test(`world startup and explicit restore share the frame scheduler (${useWorker ? 'Worker' : 'local decode'})`, async t => {
+    const frames = virtualFrames({ maxSlicesPerDrain: 1 });
+    const resourceRegistry = createResourceRegistry();
+    const gradient = { addColorStop() {} };
+    const drawing = new Proxy({}, { get: (obj, key) => obj[key] ?? (() => gradient) });
+    t.mock.method(globalThis, 'fetch', async source => {
+      const key = source === 'spawn.json' ? '0_0' : '40_0';
+      return Response.json({ key, terrain: { resolution: 17, size: 128, heights: Array(289).fill(10) } });
+    });
+    const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    const originalWorker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
+    globalThis.document = { createElement: () => ({ getContext: () => drawing }) };
+    const messages = [];
+    const workers = [];
+    class ProtocolWorker {
+      constructor(url) { this.url = url; workers.push(this); }
+      postMessage(message, transfer) {
+        const request = structuredClone(message, { transfer });
+        messages.push(request);
+        queueMicrotask(() => this.onmessage?.({ data: decodeChunkPayload(request.payload, request) }));
+      }
+      terminate() { this.terminated = true; }
+    }
+    if (useWorker) globalThis.Worker = ProtocolWorker;
+    else delete globalThis.Worker;
+    t.after(() => {
+      if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
+      else delete globalThis.document;
+      if (originalWorker) Object.defineProperty(globalThis, 'Worker', originalWorker);
+      else delete globalThis.Worker;
+    });
+    const canvas = { style: {}, ownerDocument: { defaultView: { innerWidth: 800, innerHeight: 600 } } };
+    const manifest = { schemaVersion: 1, chunkSize: 128, start: { x: 64, z: 64 },
+      chunks: { '0_0': 'spawn.json', '40_0': 'destination.json' } };
+    const sourceModelFactory = options => createSourceModelKit({ ...options,
+      loadModels: async () => ({ catalog: { models: [], sites: [] }, dispose() {} }) });
+    const ready = createWorld({ canvas, manifest, rendererFactory, sourceModelFactory,
+      frameScheduler: frames.scheduler, resourceRegistry, visualDetails: { streamingRenderDetails: true } });
+    const handles = new Map();
+    let nextHandle = 0;
+    const worldReady = driveStartupFrames(ready, {
+      scheduler: frames.scheduler,
+      requestFrame(run) { handles.set(++nextHandle, run); return nextHandle; },
+      cancelFrame(id) { handles.delete(id); },
+    });
+    for (let i = 0; handles.size && i < 100; i++) {
+      const [[id, run]] = handles;
+      handles.delete(id);
+      run(i * 16);
+      await new Promise(setImmediate);
+    }
+    assert.equal(handles.size, 0, 'startup driver stops after spawn publishes');
+    const world = await worldReady;
+    t.after(world.dispose);
+    assert.equal(world.getState().activeChunks, 1);
+    assert.ok(world.getStandingSupport(world.getState()));
+    const spawn = { x: 64, z: 64, y: 10 };
+    const spawnGeometry = resourceRegistry.auditLeaks().byKind.geometry;
+    const target = { x: 5184, z: 64, y: 10 };
+    const restoring = world.restore(target);
+    await new Promise(setImmediate);
+    assert.equal(world.getStandingSupport(target), null);
+    frames.begin();
+    frames.scheduler.runStage('sim', () => frames.add(4));
+    assert.equal(world.pumpStreaming(), 0, 'explicit restore obeys simulation debt');
+    for (let i = 0; frames.scheduler.pendingTasks && i < 100; i++) {
+      frames.begin();
+      world.pumpStreaming();
+      await new Promise(setImmediate);
+    }
+    assert.equal(frames.scheduler.pendingTasks, 0);
+    assert.equal(await restoring, true);
+    assert.ok(world.getStandingSupport(target));
+    assert.equal(world.getStandingSupport(spawn), null);
+    assert.equal(resourceRegistry.auditLeaks().byKind.geometry, spawnGeometry, 'eviction releases spawn geometry');
+    assert.equal(workers.length, Number(useWorker));
+    if (useWorker) {
+      assert.match(workers[0].url.pathname, /\/src\/chunk-worker\.mjs$/);
+      assert.deepEqual(messages.map(({ key }) => key), ['0_0', '40_0']);
+      assert.ok(messages.every(({ payload }) => payload instanceof ArrayBuffer));
+    }
+    world.dispose();
+    assert.ok(resourceRegistry.auditLeaks().ok);
+    assert.ok(workers.every(worker => worker.terminated));
+  });
+}
+
+test('sustained simulation overflow still guarantees urgent forward progress while blocking prefetch', () => {
+  const { scheduler, begin, add } = virtualFrames();
+  const order = [];
+  scheduler.enqueueTask({
+    id: 'explicit-urgent', kind: 'chunk-build', priority: 'explicit', estimatedMs: 0.5,
+    step() { add(0.4); order.push('explicit'); return 'done'; },
+  });
+  scheduler.enqueueTask({
+    id: 'bg-prefetch', kind: 'chunk-build', priority: 'prefetch', estimatedMs: 0.2,
+    step() { order.push('prefetch'); return 'done'; },
+  });
+  // Frame 1: single sim spike defers chunks for one frame.
+  begin();
+  scheduler.runStage('sim', () => add(4));
+  assert.equal(scheduler.optionalCancelled, true);
+  assert.equal(scheduler.drainBudget('chunks'), 0);
+  assert.deepEqual(order, []);
+  // Frame 2: sustained sim overflow must still admit one urgent slice, never starve prefetch in.
+  begin();
+  scheduler.runStage('sim', () => add(4));
+  assert.equal(scheduler.optionalCancelled, true);
+  assert.equal(scheduler.drainBudget('chunks'), 1);
+  assert.deepEqual(order, ['explicit']);
+  // Subsequent overflow frames keep prefetch blocked until sim recovers.
+  begin();
+  scheduler.runStage('sim', () => add(4));
+  assert.equal(scheduler.drainBudget('chunks'), 0);
+  assert.deepEqual(order, ['explicit']);
+});
+
+test('late rAF callbacks and over-budget earlier stages cannot deadlock urgent chunks', () => {
+  const late = virtualFrames();
+  let lateRuns = 0;
+  late.scheduler.enqueueTask({
+    id: 'late-explicit', kind: 'chunk-build', priority: 'explicit', estimatedMs: 0.5,
+    step() { lateRuns++; return 'done'; },
+  });
+  late.scheduler.enqueueTask({
+    id: 'late-prefetch', kind: 'chunk-build', priority: 'prefetch', estimatedMs: 0.2,
+    step() { lateRuns += 100; return 'done'; },
+  });
+  // Every rAF arrives 12ms late (well past chunks deadline ~7.5ms).
+  late.begin(12);
+  assert.equal(late.scheduler.drainBudget('chunks'), 0);
+  late.begin(12);
+  assert.equal(late.scheduler.drainBudget('chunks'), 1);
+  assert.equal(lateRuns, 1);
+
+  // Earlier stages consume 3ms + 5ms = 8ms (> 7.5ms chunks deadline) without tripping optionalCancelled.
+  const heavy = virtualFrames();
+  let heavyRuns = 0;
+  heavy.scheduler.enqueueTask({
+    id: 'heavy-explicit', kind: 'chunk-build', priority: 'explicit', estimatedMs: 0.5,
+    step() { heavyRuns++; return 'done'; },
+  });
+  heavy.begin();
+  heavy.scheduler.runStage('sim', () => heavy.add(3));
+  heavy.scheduler.runStage('present', () => heavy.add(5));
+  assert.equal(heavy.scheduler.optionalCancelled, false);
+  assert.equal(heavy.scheduler.drainBudget('chunks'), 0);
+  heavy.begin();
+  heavy.scheduler.runStage('sim', () => heavy.add(3));
+  heavy.scheduler.runStage('present', () => heavy.add(5));
+  assert.equal(heavy.scheduler.drainBudget('chunks'), 1);
+  assert.equal(heavyRuns, 1);
+});
+
+test('driveStartupFrames completes even when every rAF arrives late on a busy main thread', async () => {
+  let time = 12;
+  const scheduler = createFrameBudgetScheduler({ now: () => time });
+  let resolveReady;
+  const ready = new Promise(resolve => { resolveReady = resolve; });
+  let steps = 0;
+  scheduler.enqueueTask({
+    id: 'startup-chunk', kind: 'chunk-build', priority: 'explicit', estimatedMs: 0.5,
+    step() {
+      steps++;
+      if (steps >= 2) {
+        resolveReady('booted');
+        return 'done';
+      }
+      return 'continue';
+    },
+  });
+  const handles = new Map();
+  let nextHandle = 1;
+  const booting = driveStartupFrames(ready, {
+    scheduler,
+    requestFrame: fn => { const id = nextHandle++; handles.set(id, fn); return id; },
+    cancelFrame: id => { handles.delete(id); },
+  });
+  for (let i = 0; i < 10 && handles.size; i++) {
+    const [[id, run]] = handles;
+    handles.delete(id);
+    const raf = i * 16.6;
+    time = raf + 12;
+    run(raf);
+    await new Promise(setImmediate);
+  }
+  assert.equal(await booting, 'booted');
+  assert.equal(steps, 2);
+  assert.equal(handles.size, 0);
+});
+
+test('source boundaries freeze existing rAF call sites and the existing PointLight constructor', () => {
+  const src = new URL('../src/', import.meta.url);
+  // WP-1B owns startup wiring. Existing UI-local loops and the startup capability
+  // probe are also frozen here so none of these modules can add another frame driver.
+  const legacyRaf = new Map([
+    ['app-map.mjs', ['if(!ui.mapFrame&&!ui.appSuspended&&!document.hidden&&visible(\'map-panel\'))ui.mapFrame=requestAnimationFrame(()=>{']],
+    ['character-creator-v2.mjs', Array(2).fill('frame = previewWindow.requestAnimationFrame(animate);')],
+    ['world.mjs', ["if(frameScheduler||typeof startupWindow?.requestAnimationFrame==='function')streaming.beginStartup(entry.key);"]],
+  ]);
+  for (const filename of readdirSync(src).filter(name => name.endsWith('.mjs'))) {
+    const source = readFileSync(new URL(filename, src), 'utf8');
+    if (filename === 'chunk-worker.mjs') {
+      assert.doesNotMatch(source, /\b(?:window|document)\s*(?:\?\.|[.\[])|['"`]three(?:[/\w.-]*)['"`]/);
+    }
+    if (filename !== 'app.mjs') {
+      const allowed = [...(legacyRaf.get(filename) ?? [])];
+      for (const line of source.split(/\r?\n/).filter(line => /\brequestAnimationFrame\b/.test(line))) {
+        const match = allowed.indexOf(line.trim());
+        assert.ok(match >= 0, `${filename} adds an rAF reference`);
+        allowed.splice(match, 1);
+      }
+    }
+    const lights = [...source.matchAll(/\bnew\s+(?:THREE\s*\.\s*)?PointLight\b/g)].length;
+    assert.ok(lights <= (filename === 'environment-lighting.mjs' ? 1 : 0), `${filename} adds a PointLight constructor`);
+  }
+});

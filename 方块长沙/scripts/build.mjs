@@ -279,6 +279,9 @@ async function workerFingerprint(base,template){
 }
 const template=await readFile(resolve(root,'sw.js'),'utf8');
 const {version,modules}=await workerFingerprint(out,template);
+for(const module of ['chunk-worker','chunk-pipeline','frame-budget','frame-metrics']){
+ if(!modules.includes(`./src/${module}.mjs`))throw Error(`Missing performance module from offline build: ${module}`);
+}
 const worker=template.replace("const VERSION = 'development'", "const VERSION = '"+version+"'")
  .replace(/\/\* buildModules \*\/ \[[^\]]*\]/,()=>JSON.stringify(modules));
 if(worker===template||worker.includes('/* buildModules */'))throw Error('Missing service worker injection');
