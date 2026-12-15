@@ -3,7 +3,7 @@ import {
   createEconomyState, creditNoodleShift, debitCityLife, debitFoodOrder, ECONOMY_CODES, economyResult,
   endVehicleRide, equip, equipVehiclePart, keepCatch,
   purchase, readEconomyState, releaseCatch, rentVehicle, selectFishingGear, sellCatch, settle, settleSharedRide,
-  startSharedRide, startTestDrive, tradeInVehicle, use,
+  startSharedRide, startTestDrive, tradeInVehicle, updateNightMarketPickup, use,
 } from './economy-core.mjs';
 import { isOfflineNoodleSettlement } from './noodle-shop.mjs';
 
@@ -19,8 +19,12 @@ export function commitCityLifeDebit(store, input, indexedDB) {
 }
 
 export function commitFoodOrder(store, { operationId, order, playerPosition, kind }, indexedDB) {
-  if (kind !== 'milk-tea' && kind !== 'noodles') return Promise.resolve(economyResult(C.INVALID_ID));
+  if (!['milk-tea', 'noodles', 'night-market'].includes(kind)) return Promise.resolve(economyResult(C.INVALID_ID));
   return commitCityLife(store, state => debitFoodOrder(state, { operationId, order, playerPosition, kind }));
+}
+
+export function commitNightMarketPickup(store, input) {
+  return commitCityLife(store, state => updateNightMarketPickup(state, input));
 }
 
 export function commitNoodleShiftPay(store, receipt, indexedDB) {

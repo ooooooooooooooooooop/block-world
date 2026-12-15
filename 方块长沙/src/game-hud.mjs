@@ -17,7 +17,7 @@ import {SURFACE_METRO_EXITS} from './wuyi-metro-exits.mjs';
 import { formatClockHour } from './time-of-day.mjs';
 import {NOODLE_STYLES} from './food-play.mjs';
 import {RIVER_CATCH_POOL} from './river-play.mjs';
-import {quoteCatch} from './fish-market.mjs';
+import {quoteCatch,quoteFishMarketV2} from './fish-market.mjs';
 import {CURRENCY} from './economy-catalog.mjs';
 import {getDeliveryRoute} from './delivery-routes.mjs';
 import {formatEconomyError} from './economy-ui.mjs';
@@ -53,7 +53,8 @@ export function formatCaughtSummary(caught, quip = null) {
     parts.push(t(FISHING_RARITY_LABELS[caught.rarity]));
   }
   const speciesId = caught.speciesId ?? caught.id;
-  const price = speciesId ? quoteCatch({ speciesId, weightG: caught.weightG, lengthCm: caught.lengthCm }) : null;
+  const fish = { speciesId, weightG: caught.weightG, lengthCm: caught.lengthCm };
+  const price = caught.ruleVersion === 2 ? quoteFishMarketV2(fish) : quoteCatch(fish);
   if (price !== null) parts.push(message`参考价 ${price} ${CURRENCY.name}`);
   const note = quip ?? caught.quip ?? '';
   if (note) parts.push(t(note));
@@ -84,6 +85,7 @@ export function fishingMeterState(river) {
     tensionZone,
     showStamina,
     stamina,
+    ...(river?.ruleVersion === 2 && { surgeWarning: showTension && river.hudCue?.telegraph === 'surge-incoming' }),
   };
 }
 
@@ -256,6 +258,17 @@ export function streetPlayControls(state){
   const stop=label=>add('exit',t(label));
   let line=localizedText(state.line);
   const {spot,candidate,food,river,held,order,toy}=state;
+  if(state.venue){
+    const {venue,inside,station,atExit}=state.venue;
+    line=t(venue.name);
+    if(!inside)add('venue-enter',t('进店'),{key:true,value:venue.portalId});
+    else{
+      if(station)add('venue-service',t(station.id==='pickup'?'取餐':'柜台服务'),{key:true,value:station.id});
+      if(atExit)add('venue-exit',t('出门'),{key:!station});
+      if(!station&&!atExit)line='';
+    }
+    return {line,buttons};
+  }
   if(spot){
     if(spot.interactionKind==='river-bench'){
       line=t(river?.bench?.line??'');
@@ -278,7 +291,9 @@ export function streetPlayControls(state){
         line=t('浮漂沉了，快提竿！');
         add('hook',t('提竿！'),{key:true});
       }else if(phase==='fighting'){
-        line=t('溜鱼中：按住收线，松开泄力，把张力稳在安全区。');
+        line=fishingMeterState(river).surgeWarning
+          ? `⚠ ${t('鱼要急冲，松手泄力！')}`
+          : t('溜鱼中：按住收线，松开泄力，把张力稳在安全区。');
         add('reel',t('按住收线'),{key:true,holdAction:'reel-start',releaseAction:'reel-stop'});
       }else if(phase==='escaped'){
         line=t(FISHING_ESCAPE_LINES[river?.escapeReason]??'这条鱼溜走了，再甩一竿吧。');

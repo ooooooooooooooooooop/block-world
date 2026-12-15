@@ -16,6 +16,8 @@ const offlineEntries = [
   'src/contact-shadows.mjs', 'src/spatial-grid.mjs',
   'src/phone-app-features.mjs',
   'src/changsha-milktea.mjs', 'src/noodle-shop.mjs',
+  'src/activity-coordinator.mjs', 'src/overlay-manager.mjs',
+  'src/venue-registry.mjs', 'src/venue-runtime.mjs', 'src/night-market.mjs',
 ];
 const roomModules = [
   'src/room-protocol.mjs', 'src/multiplayer-client.mjs', 'src/multiplayer-peers.mjs',
@@ -121,7 +123,7 @@ test('development and built shells can load vehicle and rendering modules on fir
 test('activation removes the previous development caches and preserves the installed shell', async () => {
   const sw = worker(source);
   const old = ['bw-shell-development-6', 'bw-data-development-6', 'bw-media-development-6', 'bw-runtime-legacy'];
-  const current = ['bw-shell-development-11', 'bw-data-development-11', 'bw-media-development-11'];
+  const current = ['bw-shell-development-12', 'bw-data-development-12', 'bw-media-development-12'];
   for (const name of [...old, 'other-app']) await sw.caches.open(name);
   await sw.dispatch('install');
   assert.deepEqual(await sw.caches.keys(), [...old, 'other-app', current[0]]);

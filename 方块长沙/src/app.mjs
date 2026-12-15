@@ -6,7 +6,9 @@ import {encodePlayerAppearance} from './player-appearance.mjs';
 import {normalizeCharacterIdentityV2} from './character-creator-v2.mjs';
 import {bindCarpoolControls,bindLanPanel} from './lan-panel.mjs';
 import {vehicleSpec} from './vehicle-contract.mjs';
-import {openEconomyStore} from './economy-store.mjs';
+import {commitNightMarketPickup,openEconomyStore} from './economy-store.mjs';
+import {createActivityCoordinator} from './activity-coordinator.mjs';
+import {isNearNightMarketStall,NIGHT_MARKET_STALL} from './night-market.mjs';
 import {commitCityLifeDebit,commitFoodOrder,commitNoodleShiftPay,createEconomyUi,formatCoins,formatEconomyError,mountVehicleComparison} from './economy-ui.mjs';
 import {isNearMilkTeaShop,MILK_TEA_BRANDS} from './changsha-milktea.mjs';
 import {createNoodleShopShift,isNearNoodleShop,NOODLE_SHOPS} from './noodle-shop.mjs';
@@ -93,6 +95,28 @@ const TAXI_PHONE_TIERS={taxi:'巡游出租车',comfort:'舒适快车',luxury:'�
 let taxiSession,taxiPlanning=false,taxiError,taxiReceipt,taxiPhoneRefresh,taxiPassenger=false,taxiBumpPhase=0,taxiLandingSample=-1;
 let sharedTransition,sharedEndAt;
 let fishingLoadout,fishingPress=null;
+const activities=typeof createActivityCoordinator==='function'?createActivityCoordinator():null;
+let venueServiceToken=null;
+
+function activityAllowed(action,notify=true){
+  const ok=activities?.guardAction(action).ok??true;
+  if(!ok&&notify)toast(t('请先结束当前活动。'));
+  return ok;
+}
+
+function syncMotionActivity(){
+  if(!activities)return;
+  const mode=activities.getSnapshot().mode;
+  if(mode==='fishing'){
+    if(world.getStreetPlayState().spot?.interactionKind!=='river-fishing')activities.exit(mode);
+  }else if(mode==='passenger'){
+    if(!taxiPassenger)activities.exit(mode);
+  }else if(mode==='walk'||mode==='driving'){
+    const riding=Boolean(world.getRideDisplay());
+    if(mode==='walk'&&riding)activities.enter('driving');
+    else if(mode==='driving'&&!riding)activities.exit(mode);
+  }
+}
 const arrivalBanner=createArrivalBannerTracker();
 let currentCompletion=null;
 let routePostcardPending=false,manualTimeOrWeatherSwitch=false;
@@ -166,6 +190,14 @@ function foodShopsAt(position){
 }
 function economyLocationContext(){
   const position=world?.getTravelState?.()??world?.getState();
+  const interior=world?.getVenueInteraction?.();
+  if(interior?.inside){
+    const {kind,serviceId}=interior.venue;
+    const valid=Boolean(venueServiceToken&&world.venueServicePosition(venueServiceToken));
+    return {atDealer:valid&&kind==='dealership',atShop:false,atFishMarket:false,atNightMarket:false,
+      foodShops:valid&&['tea','noodles'].includes(kind)?[serviceId]:[],
+      serviceShops:valid&&['fashion','barber'].includes(kind)?[serviceId]:[]};
+  }
   const nearby=position?world.findNearbyStreetLife?.(position.x,position.z,3)??[]:[];
   const spots=nearby.filter(spot=>Math.abs(spot.y-position.y)<1.2);
   return {
@@ -174,11 +206,22 @@ function economyLocationContext(){
         .some(spot=>dealerSpotIds.has(spot.id)&&Math.abs(spot.y-position.y)<1.2))),
     atShop:spots.some(spot=>shopKinds.has(spot.kind)),
     atFishMarket:spots.some(spot=>spot.id===fishMarketSpotId),
+    fishMarketPricing:world?.getFishMarketPricing?.(),
+    atNightMarket:Boolean(nightMarketPosition()),
     foodShops:foodShopsAt(position),
     serviceShops:playerAppearance&&world?.findNearbyStreetLife?SERVICE_SHOPS.filter(shop=>isNearServiceShop(position,shop.id)&&
       world.findNearbyStreetLife(position.x,position.z,shop.radiusMeters)
         .some(spot=>spot.id===shop.anchorId&&Math.abs(spot.y-position.y)<1.2)).map(shop=>shop.id):[],
   };
+}
+
+function nightMarketPosition(){
+  if(typeof NIGHT_MARKET_STALL==='undefined'||world?.getVenueInteraction?.()?.inside)return null;
+  const position=world?.getTravelState?.();
+  if(position?.mobility?.mode!=='walk'||taxiPassenger||friendsPanel?.isPassenger()||
+     !isNearNightMarketStall(position))return null;
+  return world.findNearbyStreetLife?.(position.x,position.z,NIGHT_MARKET_STALL.radiusMeters)
+    .some(spot=>spot.id===NIGHT_MARKET_STALL.id&&Math.abs(spot.y-position.y)<1.2)?position:null;
 }
 function locateEconomyShop({id,name,anchorId=id}){
   const spot=streetLifeCatalog.spots.find(spot=>spot.id===anchorId);
@@ -208,6 +251,7 @@ function bindEconomy(){
     getAppearance:()=>playerAppearance,
     onServicePurchase:purchaseAppearanceService,
     onFoodOrder:purchasePreparedFood,
+    onNightMarketPickup:completeNightMarketPickup,
     onNoodleShift:runNoodleShift,
     getNoodleShift:()=>noodleShift,
   getLanNoodleShift:()=>friendsPanel?.noodleView(),
@@ -273,14 +317,28 @@ function newEconomyOperationId(){
   return globalThis.crypto?.randomUUID?.()??`${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
+function foodServicePosition(shopId,near,token=venueServiceToken){
+  const venue=world.getVenueInteraction?.();
+  if(venue?.inside||token){
+    const position=token&&venue?.venue.serviceId===shopId&&world.venueServicePosition(token);
+    return position&&near(position,shopId)?position:null;
+  }
+  const position=world.getTravelState();
+  return near(position,shopId)&&foodShopsAt(position).includes(shopId)?position:null;
+}
+
 async function purchasePreparedFood(kind,order){
+  if(kind==='night-market'){
+    return scooterSession.commit(store=>commitFoodOrder(store,{
+      operationId:newEconomyOperationId(),kind,order:{...order,hour:world.getClockState({roaming:true}).hour},
+      playerPosition:nightMarketPosition,
+    }));
+  }
   const tea=kind==='milk-tea';
   const near=tea?isNearMilkTeaShop:isNearNoodleShop;
+  const token=venueServiceToken;
   const result=await scooterSession.commit(store=>commitFoodOrder(store,{
-    operationId:newEconomyOperationId(),kind,order,playerPosition:()=>{
-      const position=world.getTravelState();
-      return near(position,order.shopId)&&foodShopsAt(position).includes(order.shopId)?position:null;
-    },
+    operationId:newEconomyOperationId(),kind,order,playerPosition:()=>foodServicePosition(order.shopId,near,token),
   }));
   const effect=result.effects.find(effect=>effect.type==='prepared-food');
   if(effect&&!economyDisposed){
@@ -294,11 +352,28 @@ async function purchasePreparedFood(kind,order){
   return result;
 }
 
+async function completeNightMarketPickup(action,operationId){
+  const result=await scooterSession.commit(store=>commitNightMarketPickup(store,{
+    operationId,action,playerPosition:nightMarketPosition,
+    handsFull:()=>Boolean(preparedFood?.until>performance.now()||world.getStreetPlayState?.().held),
+  }));
+  const effect=result.effects.find(item=>item.type==='night-market-food');
+  if(effect&&!economyDisposed){
+    preparedFood={...effect,until:performance.now()+effect.durationSec*1000};
+    world.reactToNightMarketFood?.();
+    world.applyStreetEconomyEffects(economyResult(economyCodes.OK,null,[{
+      type:'apply-drink-status',sku:'hot-milk-tea',target:'self',
+    }]));
+    toast(t(effect.moodNote));
+    syncStreetPlay();
+  }
+  return result;
+}
+
 async function runNoodleShift(action,shopId,preparation){
   if(action==='lan-leave')return friendsPanel?.noodleAction(action)??economyResult('NOODLE_ROOM_REQUIRED');
   if(action.startsWith('lan-')&&!friendsPanel?.joined())return economyResult('NOODLE_ROOM_REQUIRED');
-  const position=world.getTravelState();
-  if(!isNearNoodleShop(position,shopId)||!foodShopsAt(position).includes(shopId))return economyResult('OUT_OF_SHOP_RANGE');
+  if(!foodServicePosition(shopId,isNearNoodleShop))return economyResult('OUT_OF_SHOP_RANGE');
   if(action.startsWith('lan-'))return shopId==='pozi-noodles'?
     friendsPanel.noodleAction(action,preparation):economyResult('OUT_OF_SHOP_RANGE');
   if(action==='solo'){
@@ -346,11 +421,13 @@ function syncPhoneStatus(){
 
 function purchaseAppearanceService({shopId,itemId,changes}){
   const catalog=shopId===BARBER_SHOP.id?BARBER_SERVICES:FASHION_ITEMS;
+  const token=venueServiceToken;
   return scooterSession.commit(store=>commitCityLifeDebit(store,{
     operationId:newEconomyOperationId(),kind:'appearance-service',intent:{shopId,itemId,changes},quote:state=>{
       const context=economyLocationContext();
       if(!context.serviceShops.includes(shopId))return economyResult('OUT_OF_SHOP_RANGE');
-      const quote=quoteServiceTransaction({shopId,itemId,changes,playerPos:world.getTravelState(),
+      const playerPos=token?world.venueServicePosition(token):world.getTravelState();
+      const quote=quoteServiceTransaction({shopId,itemId,changes,playerPos,
         balance:state.balance,appearance:playerAppearance});
       return quote.ok?{ok:true,amount:quote.priceYuan,label:catalog.find(item=>item.id===itemId).name,
         appearance:quote.appearance,meta:{shopId,itemId}}:quote;
@@ -424,6 +501,7 @@ function taxiAction(action){
     return true;
   }
   if(action==='taxi-board'&&ride.status==='boarding'){
+    if(!activityAllowed('board'))return true;
     const player=world.getTravelState();
     if(world.getState().mobility.mode!=='walk'||Math.abs(player.y-ride.position.y)>2.4||
       Math.hypot(player.x-ride.position.x,player.z-ride.position.z)>18){
@@ -432,6 +510,10 @@ function taxiAction(action){
     }
     input?.clear();world.stopMovement();cancelRoute();
     taxiSession.board();
+    if(taxiSession.snapshot().status==='riding'){
+      activities?.enter('passenger');
+      taxiPassenger=true;
+    }
     return true;
   }
   if(action==='taxi-exit'&&ride.status==='riding'&&!ride.settlement){
@@ -460,10 +542,12 @@ function stepTaxi(dt){
     saveProgress();
   }
   taxiPassenger=inCabin;
+  if(!inCabin)activities?.exit('passenger');
 }
 
 async function callTaxi(tier,destination){
   if(friendsPanel?.isPassenger()||taxiPlanning||taxiReceipt||['dispatching','arriving','boarding','riding'].includes(taxiSession?.snapshot().status))return;
+  if(!activityAllowed('board'))return;
   taxiError=null;taxiPlanning=true;taxiPhoneRefresh?.();
   try{
     const start=world.getTravelState(),hour=world.getClockState({roaming:true}).hour;
@@ -487,7 +571,7 @@ async function callTaxi(tier,destination){
     const trip=await planTaxiRoadTrip(roads,start,destination,{tier,checkpoint:async()=>{
       if(performance.now()-sliceStarted>9){await new Promise(resolve=>setTimeout(resolve,0));sliceStarted=performance.now();}
     }});
-    if(economyDisposed||appSuspended)return;
+    if(economyDisposed||appSuspended||!activityAllowed('board',false))return;
     const now=world.getTravelState();
     if(!trip||Math.hypot(now.x-start.x,now.z-start.z)>4||Math.abs(now.y-start.y)>1){
       taxiError=tier==='taxi'?'TAXI_HAIL_ROAD_REQUIRED':'INVALID_TAXI_ROUTE';return;
@@ -808,6 +892,9 @@ function restoreFishingLoadout(snapshot){
 }
 async function commitFishingAction(method,request={}){
   if(!scooterSession||economyDisposed)return economyResult(economyCodes.STORE_CLOSED);
+  const activity=activities?.getSnapshot();
+  const locks=activity?.mode==='fishing'&&['beginFishingCast','keepCatch','releaseCatch'].includes(method)
+    ? activities.setSettling(true,{...activity,actionKinds:['board','quick_travel','shortcut','switch_network']}).ok:false;
   const result=await scooterSession.commit(store=>{
     if(method==='sellCatch'&&!economyLocationContext().atFishMarket)return economyResult('fish_market_required');
     if(method==='purchase'&&!economyLocationContext().atShop)return economyResult('shop_required');
@@ -823,9 +910,12 @@ async function commitFishingAction(method,request={}){
     }
     if(method==='purchase'||method==='sellCatch'){
       request={...request,pricingContext:economyPricingContext()};
+      if(method==='sellCatch'&&world.getFishMarketPricing){
+        request.pricingContext={...request.pricingContext,...world.getFishMarketPricing()};
+      }
     }
     return store[method](request);
-  });
+  }).finally(()=>{if(locks)activities.setSettling(false,activity);});
   if(!result.ok&&!economyDisposed&&!document.hidden){
     toast(method==='beginFishingCast'&&result.code===economyCodes.INSUFFICIENT_STOCK
       ? localizedText({zh:'请在街边商铺备好鱼竿和鱼饵，再到江边抛竿。',en:'Get a rod and bait at a street shop before casting.'})
@@ -987,7 +1077,8 @@ function showPanel(id,trigger=document.activeElement){
   const previous=session.panel;
   trigger=closeToolsMenu(trigger);
   if(!previous)panelReturnFocus=trigger;
-  release({keepStreet:Boolean(economyPanels[id])||id==='friends-panel'});
+  release({keepStreet:Boolean(economyPanels[id])||id==='friends-panel'||
+    id==='map-panel'&&activities?.getSnapshot().mode==='fishing'});
   if((['album-panel','journey-panel','guide-panel'].includes(previous)&&id==='album-viewer')||
       (previous==='settings-panel'&&id==='lan-panel')){
     parentModal={id:previous,trigger};
@@ -1161,6 +1252,7 @@ function start(){
   saveProgress();
 }
 async function continueJourney(){
+  if(!activityAllowed('load_save'))return;
   if(session.started||resumingJourney||pendingStart)return;
   if(!world||!hud||!journey){queueWelcomeEntry('continue');return;}
   const state=readProgress();
@@ -1537,6 +1629,7 @@ function syncPhotoFrame(){
   syncPhotoFilter();
 }
 function enterPhoto({companionId=null,view=world?.getStreetPlayState?.().held?'selfie':'first'}={}){
+  if(world.getVenueInteraction?.()?.inside)return;
   if(taxiPassenger||friendsPanel?.isPassenger())return;
   if(!session.started)return;
   if(world.getState().mobility.mode!=='walk'){
@@ -2012,11 +2105,12 @@ function cancelQuickTravel(){
 }
 async function quickTravel(p,target){
   if(taxiPassenger||friendsPanel?.isPassenger())return;
+  if(!activityAllowed('quick_travel'))return;
   cancelRoute({renderSelection:false});
   const request=new AbortController(),revision=panelRevision,version=routePlanRequest;
   quickTravelRequest=request;
   const isCurrent=()=>quickTravelRequest===request&&panelRevision===revision&&routePlanRequest===version&&
-    session.panel==='map-panel'&&selectedPoi?.id===p.id&&!document.hidden;
+    session.panel==='map-panel'&&selectedPoi?.id===p.id&&!document.hidden&&activityAllowed('quick_travel',false);
   selectPoi(p);
   toast(t('正在准备目的地…'));
   const result=await world.quickTravelTo(target,{isCurrent,signal:request.signal});
@@ -2043,6 +2137,7 @@ async function quickTravel(p,target){
   toast(message`已抵达 ${t(p.name)}。`);
 }
 function startRouteWalk(){
+  if(!activityAllowed('shortcut'))return;
   if(taxiPassenger||friendsPanel?.isPassenger())return;
   if(!route||!explorationVisible())return;
   if(world.getTravelState().mobility.mode!=='walk'){
@@ -2180,6 +2275,7 @@ function bindFriendsPanel(){
   const taxiBusy=()=>taxiPlanning||['dispatching','arriving','boarding','riding'].includes(taxiSession?.snapshot().status);
   const alight=()=>client?.act('carpool_alight');
   const renderCarpool=bindCarpoolControls({document,panel:$('friends-actions'),onAlight:alight,onBoard:id=>{
+    if(!activityAllowed('board'))return;
     if(taxiBusy()||world.getTravelState().mobility.mode!=='walk')return toast(carpoolErrors.CARPOOL_WALK_REQUIRED);
     world.exitStreetPlay();input?.clear();world.stopMovement();saveProgress();
     if(!client.act('carpool_board',{targetId:id}))toast('房间操作暂未送达，请重试。');
@@ -2199,6 +2295,7 @@ function bindFriendsPanel(){
   function finishCarpool(){
     if(!carpoolSeat&&!carpoolRide)return;
     carpoolSeat=null;
+    activities?.exit('carpool');
     if(carpoolRide){
       world.setTaxiLanding(carpoolRide);
       world.syncTaxiPassenger(null,carpoolRide);
@@ -2217,6 +2314,7 @@ function bindFriendsPanel(){
     if(event.type==='carpool_state'&&event.peerId===event.selfId){
       if(!event.driverId)return finishCarpool();
       if(taxiBusy()||world.getTravelState().mobility.mode!=='walk'){alight();return;}
+      if(!carpoolSeat&&activities&&!activities.enter('carpool').ok){alight();return;}
       carpoolSeat=event;
       lastLandingAt=0;
       quickTravelRequest?.abort();quickTravelRequest=null;
@@ -2389,6 +2487,7 @@ function bindFriendsPanel(){
   $('friends-button').onclick=e=>showPanel('friends-panel',e.currentTarget);
   form.onsubmit=async event=>{
     event.preventDefault();
+    if(!activityAllowed('switch_network'))return;
     if(loading||status==='connecting'||status==='joined')return;
     const request={server:server.value,roomCode:room.value.trim(),name:name.value.trim()};
     const attempt=++generation;
@@ -2792,7 +2891,7 @@ function bind(){
       routePlanRequest++;
       audio.setActive(false).catch(console.error);return;
     }
-    economyDisposed=true;economyUi.dispose();scooterSession.dispose();
+    economyDisposed=true;activities?.dispose();economyUi.dispose();scooterSession.dispose();
     routePlanRequest++;appListeners.abort();unsubscribeSession();unsubscribeGuide();unsubscribeRadio();input.dispose();hud.dispose();
     $('journey-panel').onclick=null;
     canvas.onpointerdown=canvas.onpointermove=canvas.onpointerup=canvas.onwheel=canvas.onpointercancel=canvas.onlostpointercapture=null;
@@ -2871,6 +2970,7 @@ function openPlace({place}){
 }
 
 function streetControls(state){
+  if(state.venue?.inside||state.spot?.interactionKind==='river-fishing')return streetPlayControls(state);
   const taxi=taxiDisplay();
   if(taxi&&['dispatching','arriving','boarding','riding'].includes(taxi.status)&&!taxi.settlement)return taxiRideControls(taxi);
   const commerce=economyLocationContext();
@@ -2881,6 +2981,17 @@ function streetControls(state){
   }
   if(!state.seat&&commerce.foodShops.some(id=>noodleCounters.some(shop=>shop.id===id))){
     foodButtons.push({action:'food-counter',value:'noodles',label:t('坡子街米粉铺')});
+  }
+  if(commerce.atNightMarket&&!state.seat&&!state.spot){
+    foodButtons.push({action:'food-counter',value:'night-market',label:t('坡子街夜市小吃')});
+  }
+  const heldTicket=phoneEconomy?.nightMarketTickets?.[phoneEconomy.nightMarketHeldTicketId];
+  if(heldTicket?.status==='picked_up'&&!state.spot){
+    foodButtons.push({action:'night-eat',value:heldTicket.operationId,label:t('趁热吃')});
+  }
+  if(state.venue&&!state.spot){
+    const controls=streetPlayControls(state);
+    return {...controls,buttons:[...controls.buttons,...foodButtons]};
   }
   if(service&&!state.spot&&!state.seat&&(!state.order||state.order.phase==='idle')){
     const shop=SERVICE_SHOPS.find(({id})=>id===service);
@@ -3021,6 +3132,7 @@ function syncStreetPlay(){
   const bar=$('street-life-bar');
   if(!bar)return;
   const state=explorationVisible()?world.getStreetPlayState?.():null;
+  if(state)state.venue=world.getVenueInteraction?.();
   updateFishingMeter(document,state?.spot?.interactionKind==='river-fishing'?state.river:null);
   if(!state){bar.hidden=true;return;}
   const {buttons,line:streetLine}=streetControls(state);
@@ -3069,7 +3181,41 @@ function syncStreetPlay(){
 }
 
 function streetAction(action,value){
+  const portal=world.getVenueInteraction?.();
+  if(portal?.inside||action.startsWith('venue-')||action==='interact'&&portal){
+    if(portal?.inside){
+      if(action==='venue-exit'||(['interact','exit'].includes(action)&&portal.atExit&&!portal.station)){
+        if(world.exitVenue()){
+          venueServiceToken=null;
+          activities?.exit('indoor');
+          trail?.breakSegment();lastWalkPosition=null;
+        }
+      }else if((action==='venue-service'||action==='interact')&&portal.station){
+        const token=world.issueVenueServiceToken(value??portal.station.id);
+        if(token){
+          venueServiceToken=token;
+          const {kind,serviceId}=portal.venue;
+          if(kind==='fashion'||kind==='barber')openAppearanceShop(serviceId);
+          else{
+            showPanel('shop-panel');
+            if(kind==='tea'||kind==='noodles')void economyUi.handleAction('open-food',kind==='tea'?'milk-tea':kind);
+            else economyUi.focusDealership?.();
+          }
+        }
+      }
+    }else if(portal&&activityAllowed('board')&&(!value||value===portal.venue.portalId)&&world.enterVenue(portal.venue.portalId)){
+      activities?.enter('indoor');
+      input?.clear();clearRest();trail?.breakSegment();lastWalkPosition=null;
+      if(auto){auto=false;$('auto-walk').textContent=t('沿路线前行');}
+    }
+    syncStreetPlay();
+    return true;
+  }
   if(action.startsWith('taxi-')){taxiAction(action);syncStreetPlay();return true;}
+  if(action==='night-eat'){
+    void reportScooterResult(completeNightMarketPickup('eat',value));
+    return true;
+  }
   if(action==='service-shop')return openAppearanceShop(value);
   if(action==='food-counter'){
     showPanel('shop-panel');
@@ -3092,9 +3238,14 @@ function streetAction(action,value){
     }
   }
   if(action==='reel')action=fishingInput()?.phase==='biting'?'hook':'reel-start';
+  const startsFishing=['interact','charge-start','cast'].includes(action)&&
+    world.getStreetPlayState?.().candidate?.interactionKind==='river-fishing';
+  if(startsFishing&&(!activityAllowed('board')||activities&&!activities.canEnter('fishing')))return true;
   if(action==='exit'&&fishingPress)finishFishingPress({cancel:true});
   const acted=world.actStreetPlay?.(action,value);
   if(!acted)return action==='order-plate'||action==='order-deliver';
+  if(startsFishing&&world.getStreetPlayState?.().spot?.interactionKind==='river-fishing')activities?.enter('fishing');
+  syncMotionActivity();
   if(['interact','charge-start','cast','order-start','sit'].includes(action)&&auto){
     auto=false;$('auto-walk').textContent=t('沿路线前行');
   }
@@ -3107,7 +3258,7 @@ function updateInteractionHint(){
   const hint=$('npc-hint');
   if(!explorationVisible()){clearRest();hint.hidden=true;return;}
   const street=world.getStreetPlayState?.();
-  if(street?.spot||street?.candidate||street?.seat){hint.hidden=true;return;}
+  if(street?.spot||street?.candidate||street?.seat||world.getVenueInteraction?.()){hint.hidden=true;return;}
   const npc=world.getInteractionCandidate(),candidate=npc?null:world.getPlaceInteractionCandidate();
   if(restingBenchId&&candidate?.place.id!==restingBenchId)clearRest();
   const action=npc?t('聊聊长沙'):{metro:t('查看出入口'),foyer:t('查看出入口'),guidepost:t('查看路牌'),bench:t('小憩'),memorial:t('阅读纪念铭牌'),'landmark-guide':candidate?.place.name}[candidate?.place.kind];
@@ -3141,8 +3292,12 @@ function dealerAtPlayer(kind,position=world?.getTravelState?.()){
 
 async function dealerTransaction(kind,commit,stage=true){
   if(!world.stageDealerVehicle)return commit();
-  const shop=stage?dealerAtPlayer(kind):null;
-  if(stage&&!shop)return economyResult('dealer_required');
+  const interior=world.getVenueInteraction?.();
+  const shop=stage?(interior?.inside
+    ? dealerAtPlayer(kind,venueServiceToken&&world.venueServicePosition(venueServiceToken))
+    : dealerAtPlayer(kind)):null;
+  if(stage&&(!shop||interior?.inside&&shop.id!==interior.venue.serviceId)||
+    !stage&&!economyLocationContext().atDealer)return economyResult('dealer_required');
   const result=await commit();
   if(result?.ok&&stage&&!economyDisposed){
     await scooterSession.select(kind,{restore:true});
@@ -3161,6 +3316,7 @@ function openAppearanceShop(shopId=economyLocationContext().serviceShops[0]){
 
 async function dealerPickup(){
   if(!explorationVisible()||!nearVehicleShop()||sharedTransition||scooterSession.view().selected==='bike')return;
+  if(!activityAllowed('board'))return;
   input?.clear();
   world.stopMovement();
   const result=await reportScooterResult(scooterSession.toggleVehicle());
@@ -3170,6 +3326,7 @@ async function dealerPickup(){
 function afterRideToggle(result){
   if(result?.accepted){input?.clear();trail?.breakSegment();lastWalkPosition=null;}
   syncBikeControls(world.getState().mobility);
+  syncMotionActivity();
   if(result?.reason==='vehicle-unavailable')toast(t('请先在车库选用这辆车'));
   return result;
 }
@@ -3186,6 +3343,7 @@ function settleSharedScooter(ride,endedAt){
 function toggleRide(){
   if(taxiPassenger||friendsPanel?.isPassenger())return;
   if(sharedTransition)return sharedTransition;
+  if(world.getState().mobility.mode==='walk'&&!activityAllowed('board'))return;
   if(world.getState().mobility.mode!=='walk'||!world.getStreetPlayState?.().candidate?.shared){
     return afterRideToggle(world.requestBikeToggle());
   }
@@ -3202,7 +3360,7 @@ function toggleRide(){
     }));
     if(!start.ok){toast(formatEconomyError(start.code));return start;}
     const ride=start.snapshot.sharedRide;
-    const result=explorationVisible()&&world.getStreetPlayState().candidate?.id===candidate.id
+    const result=explorationVisible()&&activityAllowed('board',false)&&world.getStreetPlayState().candidate?.id===candidate.id
       ?afterRideToggle(world.requestBikeToggle()):null;
     if(!result?.accepted)await settleSharedScooter(ride,ride.startedAt);
     return result;
@@ -3248,6 +3406,7 @@ function handleAction(action,value){
     return;
   }
   if(!session.started)return;
+  if(['vehicle-select','vehicle-equip','vehicle-trade-in'].includes(action)&&!activityAllowed('swap_vehicle'))return economyResult('activity_busy');
   if(action==='vehicle-select')return reportScooterResult(scooterSession?.select(value));
   if(action==='vehicle-equip')return reportScooterResult(scooterSession?.writeVehicle('equipVehiclePart',{sku:value}));
   if(action==='vehicle-test-drive')return dealerTransaction(value.vehicleId,()=>scooterSession?.startTestDrive(value));
@@ -3272,8 +3431,9 @@ function handleAction(action,value){
     return;
   }
   if(action==='interact'&&explorationVisible()){
+    if(world.getVenueInteraction?.()&&streetAction('interact'))return;
     const status=taxiSession?.snapshot().status;
-    if(status==='boarding'&&taxiAction('taxi-board'))return;
+    if(status==='boarding'&&activityAllowed('board',false)&&taxiAction('taxi-board'))return;
     if(taxiPassenger&&taxiAction('taxi-exit'))return;
   }
   if(taxiPassenger)return;
@@ -3295,6 +3455,7 @@ function handleAction(action,value){
       return;
     }
     if(restingBenchId){clearRest();return;}
+    if(world.getState().mobility.mode==='walk'&&!activityAllowed('board'))return;
     streetAction('exit');
     return toggleRide();
   }
@@ -3351,8 +3512,9 @@ function tick(rafTimestamp){
       if(inCarpool)friendsPanel.stepCarpool(now);
       const simulate=(step,controls,present)=>{
         if(!inCarpool&&audioInForeground())stepTaxi(step);
+        if(!advanceClock&&activities?.getSnapshot().mode==='fishing')return;
         let movement=controls;
-        if(preparedFood?.until>now&&!controls.run&&(controls.forward||controls.right)&&
+        if(preparedFood?.until>now&&Number.isFinite(preparedFood.walkSpeedBoost)&&!controls.run&&(controls.forward||controls.right)&&
             world.getState().mobility.mode==='walk'){
           const length=Math.hypot(controls.forward,controls.right);
           const divisor=controls.analog?Math.max(1,length):length;
@@ -3370,6 +3532,7 @@ function tick(rafTimestamp){
         pendingControls=controls;
       });
       if(pendingControls!==undefined)simulate(pendingStep,pendingControls,true);
+      syncMotionActivity();
       if(advanceClock&&!inCarpool){
         const advance=scooterSession?.advanceDelivery();
         if(advance)void advance.then(result=>{
@@ -3416,7 +3579,7 @@ function tick(rafTimestamp){
   });
   frameScheduler.runStage('ui',()=>{
     if(session.started && !session.photography)syncClockControls();
-    if(now-lastStreetHud>=100){
+    if(now-lastStreetHud>=(activities?.getSnapshot().mode==='fishing'?33:100)){
       lastStreetHud=now;syncStreetPlay();
       friendsPanel?.updateCarpoolControls();
       taxiPhoneRefresh?.();
@@ -3580,7 +3743,7 @@ async function boot(){try{
  const worldReady=createWorld({canvas:$('world'),manifest,pois,playerAppearance,environmentObjects,waterBodies,spawnPrefetch,publicAreas:publicAreaCatalog,buildingHeightEvidence:heightEvidence,buildingSourceSha256:buildingAssets.sourceSha256,buildingExteriorCatalog:exteriorCatalog,facadeLookOptions:{districtContext},visualDetails:{streamingRenderDetails:true},budgetNpcCorridorWidths:perfOptions.get('npcCorridorBudget')!=='0',onStreetFind:(kind,id)=>{if(journey?.recordStreetFind(kind,id))saveProgress();},onFootstep:step=>audio?.footstep(step),
   frameScheduler,useWorker:perfOptions.get('useWorker')!=='0',useSlicedPipeline:perfOptions.get('useSlicedPipeline')!=='0',
   onStreetActivityComplete:activity=>void settleStreetActivity(activity),
-  onFishingAction:commitFishingAction,
+   onFishingAction:commitFishingAction,fishingRuleVersion:2,
   cityAudio:{playFishingCue:(...args)=>audio?.playFishingCue(...args)},
   onStreetToyEvent:event=>friendsPanel?.presentStreetEvent(event),
   onWalkStep:(from,to)=>{

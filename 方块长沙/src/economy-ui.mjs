@@ -6,7 +6,9 @@ import { resolveVehicleEntitlement, SCOOTER_PERFORMANCE_PARTS } from './scooter-
 import { ECONOMY_CODES, economyResult } from './economy-core.mjs';
 import { BARBER_SERVICES, BARBER_SHOP, FASHION_ITEMS, SERVICE_SHOPS } from './fashion-barber.mjs';
 import { CHARACTER_V2_OPTIONS } from './character-creator-v2.mjs';
-import { getMarketSpecies, quoteCatch } from './fish-market.mjs';
+import { getMarketSpecies, quoteCatch, quoteFishMarketV2 } from './fish-market.mjs';
+import { FISHING_CATCH_POOL_V2 } from './fishing-catalog.mjs';
+import { NIGHT_MARKET_MENU, NIGHT_MARKET_STALL, quoteNightMarketOrder } from './night-market.mjs';
 import { getLocale, localizedPack, localizedText, message, t } from './i18n.mjs';
 import { requiresRentalShop } from './rental-shop.mjs';
 import { compareVehicles } from './phone-app-features.mjs';
@@ -144,6 +146,10 @@ export const ECONOMY_ACTIVITY_DESCRIPTIONS = Object.freeze({
 
 const LOCATION_ERRORS = Object.freeze({
   OUT_OF_SHOP_RANGE: '请前往对应门店办理',
+  activity_busy: '请先结束当前活动。',
+  HANDS_FULL: '手上已有食物，请先吃完。',
+  NIGHT_MARKET_TICKET_NOT_FOUND: '找不到这张取餐票。',
+  NIGHT_MARKET_NOT_HELD: '请先凭票取餐。',
   FACE_LOCKED_AFTER_CREATION: '角色创建后，五官与肤色已锁定。',
   dealer_required: { zh: '请前往对应门店办理：五一广场车行、湘江风光带名车馆或太平老城机车店。', en: 'Visit a dealer at Wuyi Square, the Xiang River Promenade, or Taiping Old Street.' },
   shop_required: { zh: '请前往对应门店办理：走近街边商铺或小吃摊。', en: 'Visit a street shop or food stall to make this purchase.' },
@@ -312,7 +318,7 @@ function formatFishWeight(weightG) {
 }
 
 function fishDisplayName(fish) {
-  const species = getMarketSpecies(fish?.speciesId);
+  const species = getMarketSpecies(fish?.speciesId) ?? FISHING_CATCH_POOL_V2.find(item => item.id === fish?.speciesId);
   if (species) return localizedPack(species.name, species.nameEn);
   return localizedPack(fish?.name ?? fish?.speciesId ?? '', fish?.nameEn);
 }
@@ -345,6 +351,7 @@ export function createEconomyUi({
   onLocateShop = () => {},
   onServicePurchase,
   onFoodOrder,
+  onNightMarketPickup,
   onNoodleShift,
   getNoodleShift = () => null,
   getLanNoodleShift = () => null,
@@ -373,12 +380,44 @@ export function createEconomyUi({
     sweetness: 'full', ice: 'normal', toppings: [] };
   const noodleOrder = { shopId: NOODLE_SHOPS[0].id, main: 'shredded-pork', noodle: 'flat',
     heat: 'mild', sides: [], extras: [] };
+  const nightOrder = { itemId: 'stinky-tofu', portionId: undefined, spiceId: undefined,
+    flavorId: undefined, extras: [] };
+
+  function nightMarketLabel(order) {
+    if (getLocale() === 'zh') return order.mealLabel;
+    return [t(NIGHT_MARKET_MENU[order.itemId].name), ...[order.portion, order.spice, order.flavor, ...order.extras]
+      .filter(Boolean).map(choice => t(choice.name))].join(' · ');
+  }
+
+  function renderNightMarket(usable, action) {
+    const { atNightMarket } = getLocationContext();
+    const item = NIGHT_MARKET_MENU[nightOrder.itemId];
+    // The actual debit always quotes again with the player's live position.
+    const quote = quoteNightMarketOrder({ ...nightOrder, playerPos: NIGHT_MARKET_STALL });
+    const select = (field, label, choices) => choices.length ? `<label>${escape(t(label))}
+      <select data-food-field="${field}">${choices.map(([id, option]) => `<option value="${id}"${id === nightOrder[field] ? ' selected' : ''}>${escape(t(option.name))}</option>`).join('')}</select></label>` : '';
+    const tickets = Object.values(snapshot?.nightMarketTickets ?? {}).filter(ticket => ticket.status !== 'eaten');
+    return `<article class="economy-card"><h3>${escape(t('坡子街夜市小吃'))}</h3>
+      ${select('itemId', '小吃', Object.entries(NIGHT_MARKET_MENU))}
+      ${select('portionId', '份量', Object.entries(item.portions))}
+      ${select('spiceId', '辣度', Object.entries(item.spices))}
+      ${select('flavorId', '口味', Object.entries(item.flavors))}
+      ${Object.values(item.extras).map(choice => `<label><input type="checkbox" data-food-field="extras" value="${choice.id}"${nightOrder.extras.includes(choice.id) ? ' checked' : ''}> ${escape(t(choice.name))}</label>`).join('')}
+      ${quote.ok ? `<p aria-live="polite">${escape(nightMarketLabel(quote))} · <strong>${escape(formatCoins(quote.amount))}</strong></p>` : ''}
+      <div class="economy-actions">${action('buy-food', 'night-market', '下单取票', !quote.ok || !atNightMarket || !usable || pending)}</div>
+      ${tickets.map(({order, operationId, status}) => `<div class="economy-actions"><span>${escape(nightMarketLabel(order))}</span>
+        ${action(status === 'pending' ? 'night-pickup' : 'night-eat', escape(operationId),
+          status === 'pending' ? '取餐' : '趁热吃', !usable || pending || status === 'pending' && !atNightMarket)}</div>`).join('')}
+      </article>`;
+  }
 
   function renderFoodCounter(usable) {
     if (!onFoodOrder) return '';
     const action = (type, id, label, disabled = false) =>
       `<button type="button" data-economy-action="${type}" data-sku="${id}"${disabled ? ' disabled' : ''}>${escape(t(label))}</button>`;
-    const tabs = action('open-food', 'milk-tea', '长沙茶饮定制') + action('open-food', 'noodles', '坡子街米粉铺');
+    const tabs = action('open-food', 'milk-tea', '长沙茶饮定制') + action('open-food', 'noodles', '坡子街米粉铺')
+      + (onNightMarketPickup ? action('open-food', 'night-market', '坡子街夜市小吃') : '');
+    if (foodTab === 'night-market') return `<section id="city-food-counter" class="economy-section"><div class="economy-actions">${tabs}</div>${renderNightMarket(usable, action)}</section>`;
     if (!foodTab) return `<section id="city-food-counter" class="economy-section"><div class="economy-actions">${tabs}</div></section>`;
     const tea = foodTab === 'milk-tea';
     const order = tea ? teaOrder : noodleOrder;
@@ -452,7 +491,7 @@ export function createEconomyUi({
   function handleFoodChange(event) {
     const field = event.target?.dataset?.foodField;
     if (!foodTab || !field || pending) return;
-    const order = foodTab === 'milk-tea' ? teaOrder : noodleOrder;
+    const order = foodTab === 'milk-tea' ? teaOrder : foodTab === 'night-market' ? nightOrder : noodleOrder;
     if (!Object.hasOwn(order, field)) return;
     const { value, checked } = event.target;
     if (Array.isArray(order[field])) {
@@ -462,6 +501,9 @@ export function createEconomyUi({
     if (order === teaOrder) {
       if (field === 'shopId') teaOrder.drinkId = Object.keys(MILK_TEA_BRANDS.find(brand => brand.id === value).drinks)[0];
       if (!milkTeaIceChoices(teaOrder.drinkId).includes(teaOrder.ice)) teaOrder.ice = 'normal';
+    }
+    if (order === nightOrder && field === 'itemId') {
+      Object.assign(nightOrder, { portionId: undefined, spiceId: undefined, flavorId: undefined, extras: [] });
     }
     const section = shopPanel.querySelector('#city-food-counter');
     section.outerHTML = renderFoodCounter(Boolean(available && snapshot));
@@ -544,7 +586,7 @@ export function createEconomyUi({
     const items = basketEntries.map(([catchId, fish]) => {
       const species = getMarketSpecies(fish.speciesId);
       const name = fishDisplayName(fish);
-      const price = quoteCatch(fish, pricingContext);
+      const price = fishQuote(fish);
       const rarityLabel = species?.rarity && Object.hasOwn(RARITY_LABELS, species.rarity)
         ? t(RARITY_LABELS[species.rarity])
         : '';
@@ -1009,8 +1051,14 @@ export function createEconomyUi({
     }
   }
 
+  function fishQuote(fish) {
+    return fish.ruleVersion === 2 || getLocationContext().fishMarketPricing?.shopId === 'dufu-fishing'
+      ? quoteFishMarketV2(fish) : quoteCatch(fish, pricingContext);
+  }
+
   async function handleAction(action, targetId, changes) {
-    if (action === 'open-food' && onFoodOrder && ['milk-tea', 'noodles'].includes(targetId)) {
+    if (action === 'open-food' && onFoodOrder && (['milk-tea', 'noodles'].includes(targetId) ||
+        targetId === 'night-market' && onNightMarketPickup)) {
       foodTab = targetId;
       const nearby = getLocationContext().foodShops ?? [];
       if (foodTab === 'milk-tea') {
@@ -1020,7 +1068,7 @@ export function createEconomyUi({
           teaOrder.drinkId = Object.keys(brand.drinks)[0];
           teaOrder.ice = 'normal';
         }
-      } else {
+      } else if (foodTab === 'noodles') {
         const counter = NOODLE_SHOPS.find(({ id }) => nearby.includes(id));
         if (counter) noodleOrder.shopId = counter.id;
       }
@@ -1028,16 +1076,31 @@ export function createEconomyUi({
       shopPanel?.querySelector?.('#city-food-counter')?.scrollIntoView?.({ block: 'nearest' });
       return economyResult(C.OK);
     }
+    if (['night-pickup', 'night-eat'].includes(action) && onNightMarketPickup) {
+      if (pending) return economyResult(C.DUPLICATE_OPERATION);
+      pending = true;
+      let result;
+      try { result = await onNightMarketPickup(action === 'night-pickup' ? 'pickup' : 'eat', targetId); }
+      catch { result = economyResult(C.TRANSACTION_ABORTED); }
+      finally { pending = false; }
+      if (result.snapshot) snapshot = result.snapshot;
+      if (result.ok) setStatus(() => t(action === 'night-pickup' ? '已取餐。' : '已吃完。'), 'success');
+      else setStatus(formatEconomyError(result.code), 'error', result.code);
+      render();
+      return result;
+    }
     if ((action === 'buy-food' && onFoodOrder) || (action === 'noodle-shift' && onNoodleShift)) {
       if (pending) return economyResult(C.DUPLICATE_OPERATION);
       pending = true;
       let result;
       try {
         result = action === 'buy-food'
-          ? await onFoodOrder(targetId, structuredClone(targetId === 'milk-tea' ? teaOrder : noodleOrder))
+          ? await onFoodOrder(targetId, structuredClone(targetId === 'milk-tea' ? teaOrder :
+            targetId === 'night-market' ? nightOrder : noodleOrder))
           : await onNoodleShift(targetId, noodleOrder.shopId, changes);
       } catch { result = economyResult(C.TRANSACTION_ABORTED); }
       finally { pending = false; }
+      if (result.snapshot) snapshot = result.snapshot;
       if (result.ok) setStatus(() => t(action === 'buy-food' ? '已出单。' : targetId.startsWith('lan-') ?
         '已发送房间操作。' : '操作已完成。'), 'success');
       else setStatus(formatEconomyError(result.code), 'error', result.code);
@@ -1153,7 +1216,7 @@ export function createEconomyUi({
         return { ok: false, code: C.CATCH_NOT_IN_BASKET };
       }
       const fishName = fishDisplayName(fish);
-      const expectedQuote = quoteCatch(fish, pricingContext);
+      const expectedQuote = fishQuote(fish);
       pending = true;
       let result;
       try {
@@ -1356,6 +1419,7 @@ export function createEconomyUi({
 
   return {
     render,
+    focusDealership: () => shopPanel?.querySelector?.('#vehicle-picker')?.scrollIntoView?.({ block: 'nearest' }),
     renderPhoneWallet(target) {
       const balance = available && snapshot ? formatCoins(snapshot.balance) : '—';
       target.innerHTML = `<p class="phone-wallet-balance">${escape(balance)}</p>${renderLedger('phone-wallet-ledger-title')}`;

@@ -9,6 +9,8 @@ import {createFoodPlay,FOOD_PLAY_RADIUS} from './food-play.mjs';
 import {createStreetOrders} from './street-orders.mjs';
 import {createStreetHorn,createStreetToys} from './street-toys.mjs';
 import {createRiverPlay,RIVER_FISHING_RANGE_M} from './river-play.mjs';
+import {VENUES,getVenue} from './venue-registry.mjs';
+import {createVenueInstance,createVenueTransitionController} from './venue-runtime.mjs';
 import {exposeWorldDebug} from './world-debug.mjs';
 import {bikeBodyPoints,classifyRideBand,stepBike,stepScooter} from './bike-motion.mjs';
 import {createBikeModel} from './bike-model.mjs';
@@ -1008,7 +1010,7 @@ export async function planTaxiRoadTrip(chunks, start, destination, {tier,checkpo
   return null;
 }
 
-export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, actorSpatialGridEnabled=true, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, cityAudio, playerAppearance } = {}) {
+export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, actorSpatialGridEnabled=true, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, fishingRuleVersion=1, cityAudio, playerAppearance } = {}) {
   if (!canvas) throw new TypeError('createWorld requires a canvas');
   if (!manifest || manifest.schemaVersion !== 1) throw new TypeError('Unsupported or missing world manifest schemaVersion');
   const heightEvidence=validateBuildingHeightEvidence(buildingHeightEvidence);
@@ -1184,7 +1186,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     shadowDirty=true;
   }
   canvas.addEventListener?.('webglcontextrestored',onContextRestored);
-  const pinned=key=>restorePins.has(key)||destinationReadiness.isPinned(key);
+  const pinned=key=>restorePins.has(key)||venueSupports.has(key)||destinationReadiness.isPinned(key);
+  const venueSupports=new Set();
   const queueOptions={
     sources:chunkSources,build:commitChunk,keep:key=>bikeAhead.has(key)||neighborhood.has(key)||pinned(key)||
       [...entries.values()].some(e=>e.heritageSites?.some(site=>site.owner===key)),
@@ -1476,7 +1479,30 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     onSound:(sound,position)=>onStreetToySound?onStreetToySound(sound,position):streetHorn.play()});
   const streetPeers=new Set();
   const streetPeerPosition=new THREE.Vector3();
-  const riverPlay=createRiverPlay();
+  const fishingV2=fishingRuleVersion===2;
+  const riverPlay=createRiverPlay({ruleVersion:fishingV2?2:1});
+  const venueCamera=new THREE.PerspectiveCamera(65,1,.035,35);
+  const venueFront=new THREE.Group();
+  venueFront.name='venue-door';
+  venueFront.visible=false;
+  const doorGeometry=new THREE.BoxGeometry(1,1,1);
+  const doorFrame=new THREE.MeshStandardMaterial({color:0x694c3d,roughness:.8});
+  const doorSign=new THREE.MeshStandardMaterial({color:0xcba15c,emissive:0x9a551a,emissiveIntensity:.3});
+  const doorPanel=new THREE.MeshStandardMaterial({color:0x45424c,roughness:.9});
+  for(const [material,y,x,width,height,depth] of [
+    [doorPanel,1.08,0,1.23,2.16,.12],[doorFrame,1.1,-.71,.16,2.2,.2],[doorFrame,1.1,.71,.16,2.2,.2],
+    [doorFrame,2.18,0,1.58,.16,.23],[doorSign,2.42,0,1.28,.31,.17],[doorSign,1.02,.42,.09,.21,.23],
+  ]){
+    const piece=new THREE.Mesh(doorGeometry,material);
+    piece.position.set(x,y,0);
+    piece.scale.set(width,height,depth);
+    venueFront.add(piece);
+  }
+  venueFront.traverse(node=>{node.userData.renderDomain='mutable-slot';});
+  scene.add(venueFront);
+  let shownVenue=null;
+  let venueYaw=0,venuePitch=0;
+  const venues=createVenueTransitionController({checkOutdoorSafe:checkVenueLanding,canUsePortal:canUseVenuePortal});
   const streetFx=new THREE.Group();
   const fishingVisuals=createFishingVisuals({parent:worldRoot,maxActors:1});
   const steam=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial({
@@ -2428,6 +2454,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function pumpStreaming(deadline){
+    if(venues.instance)return;
     return streaming.pump(deadline);
   }
 
@@ -2981,6 +3008,116 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     return {y:step.y,blocked:true,reason:'incomplete-body-support'};
   }
+
+  function checkVenueLanding(candidate){
+    const {x,z}=candidate,y=candidate.y??player.groundY;
+    if(!withinBounds(x,z,bounds)||!entries.has(keyAt(x,z)))return null;
+    const support=standingSupport({x,y,z},{maxVertical:.35});
+    if(!support||waterAt(findEntry(x,z),x,z,support.y)||vehicleAt(x,z,support.y))return null;
+    if(refreshActorBodies().some(actor=>actor.id!=='player'&&
+      Math.abs(actor.y-support.y)<ACTOR_BODY.height&&
+      Math.hypot(actor.x-x,actor.z-z)<ACTOR_BODY.radius+(actor.radius??ACTOR_BODY.radius)+ACTOR_BODY.gap))return null;
+    return {x,y:support.y,z};
+  }
+
+  function canUseVenuePortal(venue,position){
+    if(disposed||riding()||passengerView||photoMode||player.jumpOffset||player.jumpVelocity||
+      activeConversation||streetSeat||streetSpot||streetOrders.getState().phase!=='idle')return false;
+    const {x,z,yaw}=venue.door;
+    const floor=walkingSurface(findEntry(x,z),x,z);
+    if(!Number.isFinite(floor)||Math.abs(floor-position.y)>.6)return false;
+    const front={x:x+Math.sin(yaw)*.45,z:z+Math.cos(yaw)*.45};
+    return bodyWalk(position,front,{countProbes:false,checkVehicles:true}).allowed;
+  }
+
+  function blocksVehicleOrTravel(){
+    return Boolean(venues.instance||fishingV2&&streetKind(streetSpot)==='river-fishing');
+  }
+
+  function getVenueInteraction(){
+    if(disposed)return null;
+    const {instance,position}=venues;
+    if(instance){
+      const venue=getVenue(instance.venueId),station=instance.findStation(position);
+      return {venue,inside:true,position,station,atExit:Math.hypot(position.x-instance.entrance.x,
+        position.z-instance.entrance.z)<=1.4};
+    }
+    const at={x:player.x,y:player.groundY,z:player.z};
+    const venue=VENUES.map(entry=>{
+      const {x,z,yaw}=entry.door;
+      const dx=at.x-x,dz=at.z-z;
+      const outward=dx*Math.sin(yaw)+dz*Math.cos(yaw);
+      return {entry,distance:Math.hypot(dx,dz),near:outward>=0&&outward<=2.8&&
+        Math.abs(dx*Math.cos(yaw)-dz*Math.sin(yaw))<=1.3};
+    }).filter(item=>item.near).sort((a,b)=>a.distance-b.distance)
+      .find(({entry})=>canUseVenuePortal(entry,at))?.entry;
+    return venue?{venue,inside:false}:null;
+  }
+
+  function syncVenueFront(){
+    const distance=venue=>Math.hypot(venue.door.x-player.x,venue.door.z-player.z);
+    const nearby=VENUES.filter(venue=>distance(venue)<=24).sort((a,b)=>distance(a)-distance(b))[0];
+    const venue=nearby??(shownVenue&&distance(shownVenue)<=36?shownVenue:null);
+    shownVenue=venue;
+    const door=venue?.door;
+    const y=door&&walkingSurface(findEntry(door.x,door.z),door.x,door.z);
+    venueFront.visible=Number.isFinite(y)&&Math.abs(y-player.groundY)<1.7;
+    if(venueFront.visible){
+      venueFront.position.set(door.x-renderOriginX,y,door.z-renderOriginZ);
+      venueFront.rotation.y=door.yaw;
+    }
+  }
+
+  function syncVenueCamera(){
+    const {x,y,z}=venues.position;
+    venueCamera.position.set(x,y+1.58,z);
+    venueCamera.rotation.set(venuePitch,-venueYaw,0,'YXZ');
+  }
+
+  function enterVenue(portalId){
+    const position={x:player.x,y:player.groundY,z:player.z};
+    const ticket=venues.beginEnter({portalId,position,active:true});
+    if(!ticket)return false;
+    try{
+      if(!venues.completeEnter(ticket,createVenueInstance(THREE,{venueId:ticket.venueId}),position))return false;
+    }catch(error){
+      venues.cancelEnter(ticket);
+      console.warn('Venue preparation failed',error);
+      return false;
+    }
+    travelVersion++;
+    for(const point of [position,...getVenue(ticket.venueId).outdoorReturnPoints]){
+      for(const key of supportChunkKeys(point.x,point.z))if(entries.has(key))venueSupports.add(key);
+    }
+    stopMovement();
+    setAutoWalk(false);
+    venueYaw=venuePitch=0;
+    syncVenueCamera();
+    return true;
+  }
+
+  function exitVenue(){
+    const landing=venues.exit({active:true});
+    if(!landing)return false;
+    venueSupports.clear();
+    renderer.renderLists?.dispose();
+    Object.assign(player,{...landing,groundY:landing.y,safe:{...landing}});
+    playerMade.root.position.set(landing.x,landing.y,landing.z);
+    stopMovement();
+    stride.reset();
+    cameraRig.reset();
+    rebaseIfNeeded();
+    requestNeighborhood();
+    updateCamera();
+    return true;
+  }
+
+  function venueServicePosition(token){
+    if(!venues.validateServiceToken(token))return null;
+    const venue=getVenue(token.venueId);
+    return streetLife.findNearbyStreetLife(venue.door.x,venue.door.z,40)
+      .find(spot=>spot.id===venue.anchorId&&Math.abs(spot.y-player.groundY)<1.2)??null;
+  }
   function bodyWalk(from,to,{countProbes=true,spacing=.14,checkVehicles=false}={}){
     return traceWalk(from,to,{spacing,probeStep:(a,b)=>{
       if(countProbes)autoSteering.probes++;
@@ -3312,6 +3449,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return null;
   }
   function canMountVehicle(kind='bike',loadout=vehicleLoadout,shopId){
+    if(blocksVehicleOrTravel())return {accepted:false,reason:'activity_busy'};
     const reason=vehicleMountRestriction(kind,normalizedWorldLoadout(loadout));
     if(reason)return {accepted:false,reason};
     if(shopId)return Boolean(findDealerDeparture(shopId,kind))
@@ -3343,6 +3481,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return result.accepted?{accepted:true}:{accepted:false,reason:result.reason};
   }
   function requestVehicleMount(kind,{fromDock=false,shopId}={}){
+    if(blocksVehicleOrTravel())
+      return {accepted:false,mode:mobility.mode,reason:'activity_busy'};
     const target=fromDock?null:vehicleCandidate();
     const reason=vehicleMountRestriction(kind,vehicleLoadout,target?.shared&&target.vehicleKind===kind);
     if(!fromDock&&(!target||target.vehicleKind!==kind)&&(!reason||reason==='vehicle-unavailable')){
@@ -3608,6 +3748,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function requestBikeToggle(){
+    if(blocksVehicleOrTravel())
+      return {accepted:false,mode:mobility.mode,reason:'activity_busy'};
     if(!riding())return requestVehicleMount(vehicleCandidate()?.vehicleKind??'bike');
     const accepted=requestBikeDismount();
     streetToyContext();
@@ -3851,6 +3993,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return changed;
   }
 
+  function reactToNightMarketFood(){
+    if(disposed)return;
+    bitePuff=.85;
+    syncStreetEffects(cameraMode==='first');
+  }
+
   function syncStreetPeer(actor,state){
     actor.root.getWorldPosition(streetPeerPosition);
     const x=streetPeerPosition.x+renderOriginX,y=streetPeerPosition.y,z=streetPeerPosition.z+renderOriginZ;
@@ -3914,7 +4062,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const x=spot.x+dx*distance,z=spot.z+dz*distance;
     const water=findEntry(x,z)?.water.find(area=>regionContains(area,x,z));
     const y=water&&waterHeightAt(water,x,z);
-    return Number.isFinite(y)?{x,y,z}:null;
+    return Number.isFinite(y)?{x,y,z,...(fishingV2&&{bodyId:water.waterBodyId??water.sourceKey??water.id})}:null;
   }
 
   function playFishingCue(cue,options){
@@ -3972,8 +4120,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const loadout=fishingLoadout,id=`cast:${streetSession}:${++fishingSequence}`;
     const cast={id,water,distance,loadout,pending:null,recorded:false,held:null};
     fishingCast=cast;
-    return submitFishingAction(cast,'beginFishingCast',{castId:id,...loadout},()=>{
-      riverPlay.act('cast',{castId:id,rodEffects:FISHING_RODS[loadout.rodSku].effect,
+    return submitFishingAction(cast,'beginFishingCast',{castId:id,...loadout,...(fishingV2&&{ruleVersion:2})},()=>{
+      riverPlay.act('cast',{castId:id,waterBodyId:water.bodyId,rodEffects:FISHING_RODS[loadout.rodSku].effect,
         baitEffects:FISHING_BAITS[loadout.baitSku].effect});
       playFishingCue('cast',{eventId:`${id}:cast`});
       syncStreetEffects(cameraMode==='first');
@@ -4035,7 +4183,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function actStreetPlay(action,value){
-    if(disposed)return false;
+    if(disposed||venues.instance)return false;
     if(action==='exit')return exitStreetPlay();
     if(action==='stow'&&cancelFishing())return true;
     const interior=streetToyContext();
@@ -4587,6 +4735,18 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function update(dtSeconds, input = {}, advanceClock = true, frame, present = true) {
     if (disposed || !Number.isFinite(player.x)) return;
     const dt = clamp(Number(dtSeconds) || 0, 0, 0.1);
+    if(venues.instance){
+      venueYaw+=Number(input.yawDelta)||0;
+      venuePitch=clamp(venuePitch+(Number(input.pitchDelta)||0),-.85,.7);
+      const forward=Number(input.forward)||0,right=Number(input.right)||0;
+      const step=dt*2.6/Math.max(1,Math.hypot(forward,right));
+      const sin=Math.sin(venueYaw),cos=Math.cos(venueYaw);
+      if(forward||right)venues.moveIndoor({x:(forward*sin+right*cos)*step,z:(right*sin-forward*cos)*step},
+        ACTOR_BODY.radius);
+      venues.update(dt);
+      syncVenueCamera();
+      return;
+    }
     canopyFoliage?.update(dt);
     if (clock.kind === 'realtime') syncRealtimeClock(frame);
     else if (dt && clockTransition) {
@@ -4845,6 +5005,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const width = Math.max(1, Math.round(rect?.width || canvas.clientWidth || canvas.width || 1));
     const height = Math.max(1, Math.round(rect?.height || canvas.clientHeight || canvas.height || 1));
     renderer.setSize(width, height, false); camera.aspect = width / height; camera.updateProjectionMatrix();
+    venueCamera.aspect=camera.aspect;
+    venueCamera.updateProjectionMatrix();
   }
 
   function syncShadowUpdate(force = false) {
@@ -5041,6 +5203,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   function render(frame) {
     if (disposed || !Number.isFinite(player.x)) return;
+    if(venues.instance){
+      renderer.render(venues.instance.scene,venueCamera);
+      return;
+    }
+    syncVenueFront();
     syncDealerships();
     if(!frameScheduler)resourcePool.drainEvictions(4);
     syncRealtimeClock(frame);
@@ -5095,6 +5262,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   });
 
   function setPhotoMode(enabled,options){
+    if(enabled&&venues.instance)return;
     if(enabled&&!photoMode&&!riding())exitStreetPlay({preserveToyHold:true});
     const result=changePhotoMode(enabled,options);
     streetToyContext();
@@ -5283,6 +5451,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
 
 
   async function quickTravelTo(target,{isCurrent=()=>true,signal}={}){
+    if(blocksVehicleOrTravel())return {ok:false,reason:'activity_busy'};
     const version=++travelVersion,current=()=>!disposed&&travelVersion===version&&!signal?.aborted&&isCurrent();
     const poi=pois.find(p=>p.id===(target?.id??target));
     if(!poi)return {ok:false,reason:'unknown-place'};
@@ -5321,6 +5490,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     },{isCurrent:current});}catch(error){return {ok:false,reason:error.message};}
   }
   async function restore(state) {
+    if(venues.instance)return false;
     exitStreetPlay();
     holdStreetItem(null);
     streetLineTime=bitePuff=benchBlend=0;
@@ -5394,6 +5564,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function dispose() {
     if (disposed) return;
     cancelFishing();
+    venues.dispose();
+    venueSupports.clear();
+    venueFront.removeFromParent();
+    venueFront.clear();
+    doorGeometry.dispose();
+    doorFrame.dispose();
+    doorPanel.dispose();
+    doorSign.dispose();
     disposed = true;
     taxiSession?.dispose();
     for(const showcase of dealerships.values())showcase.dispose();
@@ -5508,6 +5686,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   canvas.ownerDocument?.addEventListener?.('visibilitychange',cancelHiddenFishing);
   // Additional queries preserve the published enumerable control surface.
   return Object.defineProperties(world,{
+    getVenueInteraction:{value:getVenueInteraction},
+    enterVenue:{value:enterVenue},
+    exitVenue:{value:exitVenue},
+    issueVenueServiceToken:{value:venues.issueServiceToken},
+    venueServicePosition:{value:venueServicePosition},
+    reactToNightMarketFood:{value:reactToNightMarketFood},
+    getFishMarketPricing:{value:()=>({shopId:'dufu-fishing'})},
     setVehicleLoadout:{value:setVehicleLoadout},
     canMountVehicle:{value:canMountVehicle},
     requestVehicleMount:{value:requestVehicleMount},

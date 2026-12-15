@@ -286,6 +286,8 @@ for(const module of [
  './src/dealership-world.mjs','./src/taxi-ride-session.mjs','./src/fashion-barber.mjs',
  './src/phone-app-features.mjs',
  './src/changsha-milktea.mjs','./src/noodle-shop.mjs',
+ './src/activity-coordinator.mjs','./src/overlay-manager.mjs',
+ './src/venue-registry.mjs','./src/venue-runtime.mjs','./src/night-market.mjs',
  './vendor/three/addons/utils/BufferGeometryUtils.js',
 ]){
  if(!modules.includes(module))throw Error(`Missing required module from offline build: ${module}`);
