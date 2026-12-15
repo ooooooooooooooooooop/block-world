@@ -7,6 +7,7 @@ import {
   createCityWater,
   shoreCrossingsAtZ,
   BANK_ANCHOR_COUNT,
+  LOCAL_RIPPLE_LIMIT,
   XIANGJIANG_BANK_ANCHORS,
   WATER_PALETTE,
 } from '../src/city-water.mjs';
@@ -297,4 +298,71 @@ test('water weather uses legacy GLSL and cache keys except for medium and high r
   assert.equal(compileLambert(material).fragmentShader,baseline.fragmentShader);
   water.dispose();
  }
+});
+
+test('city-water 有限局部涟漪：闲置 0 绘制、共享环形几何、2048m 原点迁移与自动回收', () => {
+  const parent = new THREE.Group();
+  const mat = new THREE.MeshLambertMaterial({ color: 0x437f92 });
+  const water = createCityWater({ material: mat, quality: 'medium', rippleParent: parent });
+
+  // Idle state: strictly 0 draw calls, 0 PointLight
+  assert.equal(water.rippleMesh.parent, parent);
+  assert.equal(water.rippleMesh.visible, false);
+  assert.equal(water.rippleMesh.count, 0);
+  assert.equal(water.getRippleState().drawCalls, 0);
+  let pointLights = 0;
+  parent.traverse((n) => { if (n.isPointLight) pointLights += 1; });
+  assert.equal(pointLights, 0);
+
+  // Invalid coordinates are ignored without activating draw calls
+  assert.equal(water.emitRipple({ x: NaN, z: 10 }), false);
+  assert.equal(water.getRippleState().active, 0);
+  assert.equal(water.getRippleState().drawCalls, 0);
+
+  // Emit a local ripple at absolute world position and verify 2048m origin rebase invariance
+  const worldX = -4120.5;
+  const worldY = 29.5;
+  const worldZ = 256.25;
+  water.syncOrigin(0, 0);
+  assert.equal(water.emitRipple({ x: worldX, y: worldY, z: worldZ, duration: 0.8, maxRadius: 1.8 }), true);
+  assert.equal(water.getRippleState().active, 1);
+  assert.equal(water.getRippleState().drawCalls, 1);
+  assert.equal(water.rippleMesh.visible, true);
+
+  const matrixBefore = new THREE.Matrix4();
+  const posBefore = new THREE.Vector3();
+  water.rippleMesh.getMatrixAt(0, matrixBefore);
+  posBefore.setFromMatrixPosition(matrixBefore);
+  assert.ok(Math.abs((posBefore.x + water.uniforms.uWorldOrigin.value.x) - worldX) < 1e-6);
+  assert.ok(Math.abs((posBefore.z + water.uniforms.uWorldOrigin.value.y) - worldZ) < 1e-6);
+
+  // Rebase origin by (-2048, 2048) while keeping same camera coords
+  water.syncOrigin(-2048, 2048, 0, 0);
+  const matrixAfter = new THREE.Matrix4();
+  const posAfter = new THREE.Vector3();
+  water.rippleMesh.getMatrixAt(0, matrixAfter);
+  posAfter.setFromMatrixPosition(matrixAfter);
+  assert.ok(Math.abs((posAfter.x + water.uniforms.uWorldOrigin.value.x) - worldX) < 1e-6);
+  assert.ok(Math.abs((posAfter.z + water.uniforms.uWorldOrigin.value.y) - worldZ) < 1e-6);
+  assert.ok(Math.abs(posAfter.x - (worldX - (-2048))) < 1e-6);
+  assert.ok(Math.abs(posAfter.z - (worldZ - 2048)) < 1e-6);
+
+  // Bounded capacity: emitting beyond LOCAL_RIPPLE_LIMIT caps active count and keeps 1 draw call
+  for (let i = 0; i < LOCAL_RIPPLE_LIMIT + 5; i += 1) {
+    water.emitRipple({ x: worldX + i, y: worldY, z: worldZ, duration: 0.5 });
+  }
+  assert.equal(water.getRippleState().active, LOCAL_RIPPLE_LIMIT);
+  assert.equal(water.getRippleState().drawCalls, 1);
+
+  // Advance until all ripples expire -> back to 0 draw calls
+  for (let i = 0; i < 12; i += 1) water.advance(0.1);
+  assert.equal(water.getRippleState().active, 0);
+  assert.equal(water.getRippleState().drawCalls, 0);
+  assert.equal(water.rippleMesh.visible, false);
+
+  // Dispose detaches and ignores further emissions
+  water.dispose();
+  assert.equal(water.rippleMesh.parent, null);
+  assert.equal(water.emitRipple({ x: worldX, y: worldY, z: worldZ }), false);
+  assert.equal(water.getRippleState().drawCalls, 0);
 });

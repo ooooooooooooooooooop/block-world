@@ -6,6 +6,13 @@ import {createServer, request} from 'node:http';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {PRODUCTS} from '../src/economy-catalog.mjs';
+import {quoteCatch} from '../src/fish-market.mjs';
+import {advanceFishing, basketFish, graphicsStatus, ledger, reachFishingBank, resolveBasketFish} from './browser-fishing.mjs';
+
+const drinkPrice = PRODUCTS['iced-drink'].price;
+const braceletPrice = PRODUCTS['glow-bracelet'].price;
+const rodPrice = PRODUCTS['elastic-rod'].price;
 
 const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH || 'playwright');
 const worker = await readFile('dist/sw.js', 'utf8');
@@ -65,7 +72,10 @@ try {
   assert.equal((await fetch(baseUrl + 'manifest.webmanifest')).headers.get('content-type'), 'application/manifest+json');
   assert.equal((await fetch(baseUrl + 'sw.js')).headers.get('cache-control'), 'no-cache');
   browser = await chromium.launch({headless: true, executablePath: process.env.CHROMIUM_PATH || undefined,
-    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-webgl', '--ignore-gpu-blocklist']});
+    args: [...(process.env.BROWSER_QA_NATIVE_GPU === '1'
+      ? ['--use-gl=angle', '--use-angle=d3d11', '--disable-software-rasterizer']
+      : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']),
+    '--enable-webgl', '--ignore-gpu-blocklist']});
   const context = await browser.newContext({serviceWorkers: 'allow', viewport: {width: 640, height: 480}});
   const errors = [];
   const failedRequests = [];
@@ -87,7 +97,9 @@ try {
         /^\/(src|assets|vendor|data)\//.test(url.pathname)) resources.add(url.href);
     });
     page.on('console', message => {
-      if (message.type() === 'error') errors.push([message.text(), message.location().url]);
+      if (message.type() === 'error' || /GL_INVALID|CONTEXT_LOST|WebGL.*(?:error|context lost)/i.test(message.text())) {
+        errors.push([message.text(), message.location().url]);
+      }
     });
     return resources;
   };
@@ -162,38 +174,23 @@ try {
     }
   }, {progressKey, qualityKey});
   const completeStreetTrick = async () => {
+    await page.evaluate(() => window.__game.setManualSimulation(true));
     const beforeBalance = Number(await page.locator('#wallet-balance').textContent());
     const startBtn = page.locator('#street-life-actions [data-street-action="trick-start"]');
     await startBtn.waitFor({state: 'visible'});
     await startBtn.click({force: true});
     await page.waitForFunction(() => window.__game?.world?.getStreetPlayState?.()?.trick?.phase === 'active');
-    let lastClickedIndex = -1;
     for (;;) {
-      const nextStep = await page.waitForFunction(prevIndex => {
-        const trick = window.__game?.world?.getStreetPlayState?.()?.trick;
-        if (!trick || trick.phase !== 'active') return {done: true};
-        const step = trick.currentStep;
-        if (!step || step.index <= prevIndex) return false;
-        if (trick.elapsedSeconds >= step.windowStart + 0.05 && trick.elapsedSeconds <= step.windowEnd) {
-          return {done: false, index: step.index, action: step.action};
-        }
-        return false;
-      }, lastClickedIndex, {polling: 40});
-      const stepInfo = await nextStep.jsonValue();
-      if (stepInfo.done) break;
-      lastClickedIndex = stepInfo.index;
-      const inputBtn = page.locator(`#street-life-actions [data-street-action="trick-input"][data-value="${stepInfo.action}"]`);
-      try {
-        await inputBtn.click({force: true, timeout: 5000});
-      } catch (error) {
-        const active = await page.evaluate(() => window.__game?.world?.getStreetPlayState?.()?.trick?.phase === 'active');
-        if (!active) break;
-        throw error;
-      }
+      const trick = await page.evaluate(() => window.__game.world.getStreetPlayState().trick);
+      if (trick.phase !== 'active') break;
+      const step = trick.currentStep;
+      await advanceFishing(page, (step.windowStart + step.windowEnd) / 2 - trick.elapsedSeconds);
+      await page.locator(`#street-life-actions [data-street-action="trick-input"][data-value="${step.action}"]`).click();
     }
     await page.waitForFunction(prev => Number(document.querySelector('#wallet-balance')?.textContent) > prev, beforeBalance);
     const afterBalance = Number(await page.locator('#wallet-balance').textContent());
     assert.ok(afterBalance > beforeBalance, `expected balance to increase after street trick: ${beforeBalance} -> ${afterBalance}`);
+    await page.evaluate(() => window.__game.setManualSimulation(false));
     return afterBalance - beforeBalance;
   };
   const buyInShop = async (sku, expectedPrice) => {
@@ -271,6 +268,12 @@ try {
   await page.locator('#save-progress').click();
   await close('settings-panel');
   await capture();
+  const photoPose = await page.evaluate(() => {
+    const {x, z, yaw, pitch} = window.__game.world.getState();
+    return {x, z, yaw, pitch};
+  });
+  await reachFishingBank(page);
+  assert.equal(await page.evaluate(pose => window.__game.world.restore(pose), photoPose), true);
   const before = await saved();
   assert.equal(before.photos.length, 1);
   assert.ok(before.stamps.length > 0);
@@ -298,7 +301,7 @@ try {
   await capture();
   const earnedRound1 = await completeStreetTrick();
   assert.ok(earnedRound1 >= 20, `expected valid street trick reward, got ${earnedRound1}`);
-  await buyInShop('hot-milk-tea', 8);
+  await buyInShop('hot-milk-tea', PRODUCTS['hot-milk-tea'].price);
   await actInInventory('use', 'hot-milk-tea');
   await page.locator('#settings-button').click();
   await page.locator('#save-progress').click();
@@ -335,20 +338,20 @@ try {
   assert.equal(restoredParts.shirt.color, 'b65861');
 
   // Offline reload recovery: continue earning via real street trick challenge, then buy & equip wearable.
-  while (Number(await page.locator('#wallet-balance').textContent()) < 43) {
+  while (Number(await page.locator('#wallet-balance').textContent()) < braceletPrice + 2 * drinkPrice) {
     const earned = await completeStreetTrick();
     assert.ok(earned >= 20);
   }
-  await buyInShop('glow-bracelet', 35);
+  await buyInShop('glow-bracelet', braceletPrice);
   await actInInventory('equip', 'glow-bracelet');
-  while (Number(await page.locator('#wallet-balance').textContent()) >= 24) {
-    await buyInShop('iced-drink', 8);
+  while (Number(await page.locator('#wallet-balance').textContent()) >= 3 * drinkPrice) {
+    await buyInShop('iced-drink', drinkPrice);
   }
   const preRaceSaved = await saved();
   const preRaceBalance = preRaceSaved.economy.balance;
   assert.equal(preRaceSaved.economy.equipment.wrist, 'glow-bracelet');
-  assert.ok(preRaceBalance >= 8 && preRaceBalance < 24,
-    `expected pre-race balance in [8, 24), got ${preRaceBalance}`);
+  assert.ok(preRaceBalance >= 2 * drinkPrice && preRaceBalance < 3 * drinkPrice,
+    `expected pre-race balance between two and three drinks, got ${preRaceBalance}`);
 
   // Two-tab concurrent IndexedDB race & atomic transaction conservation while fully offline.
   const page2 = await context.newPage();
@@ -357,10 +360,10 @@ try {
     const res2 = await page2.goto(new URL('?debug=1', baseUrl).href, {waitUntil: 'domcontentloaded'});
     assert.equal(res2.fromServiceWorker(), true);
 
-    // Race 1 (if balance >= 16): two tabs concurrently submit the same operationId (idempotency + atomicity).
+    // Race 1: two tabs concurrently submit the same operationId (idempotency + atomicity).
     let balanceBeforeInsufficientRace = preRaceBalance;
     let stockBeforeInsufficientRace = preRaceSaved.economy.inventory['iced-drink'] ?? 0;
-    if (balanceBeforeInsufficientRace >= 16) {
+    {
       const [dupTab1, dupTab2] = await Promise.all([
         page.evaluate(async () => {
           const {openEconomyStore} = await import('/src/economy-store.mjs');
@@ -380,16 +383,16 @@ try {
       assert.equal(dupResults.filter(r => !r.ok && r.code === 'duplicate_operation').length, 1,
         `expected exactly 1 duplicate_operation in same-op race: ${JSON.stringify(dupResults)}`);
       const afterDup = await saved();
-      assert.equal(afterDup.economy.balance, balanceBeforeInsufficientRace - 8);
+      assert.equal(afterDup.economy.balance, balanceBeforeInsufficientRace - drinkPrice);
       assert.equal(afterDup.economy.inventory['iced-drink'] ?? 0, stockBeforeInsufficientRace + 1);
       balanceBeforeInsufficientRace = afterDup.economy.balance;
       stockBeforeInsufficientRace = afterDup.economy.inventory['iced-drink'] ?? 0;
     }
 
-    // Race 2: balance is now strictly in [8, 16); two tabs concurrently spend 8 coins with distinct operationIds.
+    // Race 2: one drink remains affordable, and both tabs try to buy it.
     // Exactly one must win and the other must fail with insufficient_funds (balance conservation).
-    assert.ok(balanceBeforeInsufficientRace >= 8 && balanceBeforeInsufficientRace < 16,
-      `expected balance in [8, 16) for single-winner race, got ${balanceBeforeInsufficientRace}`);
+    assert.ok(balanceBeforeInsufficientRace >= drinkPrice && balanceBeforeInsufficientRace < 2 * drinkPrice,
+      `expected balance for exactly one drink for single-winner race, got ${balanceBeforeInsufficientRace}`);
     const [raceTab1, raceTab2] = await Promise.all([
       page.evaluate(async () => {
         const {openEconomyStore} = await import('/src/economy-store.mjs');
@@ -409,7 +412,7 @@ try {
     assert.equal(raceResults.filter(r => !r.ok && r.code === 'insufficient_funds').length, 1,
       `expected exactly 1 insufficient_funds in balance race: ${JSON.stringify(raceResults)}`);
     const afterRace = await saved();
-    assert.equal(afterRace.economy.balance, balanceBeforeInsufficientRace - 8);
+    assert.equal(afterRace.economy.balance, balanceBeforeInsufficientRace - drinkPrice);
     assert.equal(afterRace.economy.inventory['iced-drink'] ?? 0, stockBeforeInsufficientRace + 1);
 
     // Atomic rejection: insufficient funds must leave balance and inventory untouched.
@@ -426,6 +429,31 @@ try {
     await page2.close();
   }
   console.log('PASS: offline real IndexedDB atomic transaction and two-tab concurrent race balance conservation');
+
+  assert.equal(await page.evaluate(() => navigator.onLine), false);
+  await reachFishingBank(page);
+  await page.evaluate(() => window.__game.setManualSimulation(true));
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const fish = await basketFish(page, {fishOnly: true});
+    const beforeSale = (await ledger(page)).balance;
+    await resolveBasketFish(page, fish, 'sell-catch');
+    const sale = await ledger(page);
+    assert.equal(sale.balance, beforeSale + quoteCatch(fish.saved));
+    assert.equal(sale.fishReceipts[fish.id].status, 'sold');
+    if (sale.balance >= rodPrice) break;
+  }
+  assert.ok((await ledger(page)).balance >= rodPrice);
+  await buyInShop('elastic-rod', rodPrice);
+  const afterFishing = await ledger(page);
+  assert.deepEqual(await graphicsStatus(page), {error: 0, lost: false});
+  assert.equal(afterFishing.inventory['elastic-rod'], 1);
+  assert.deepEqual(afterFishing.fishBasket, {});
+  assert.equal(await page.evaluate(pose => window.__game.world.restore(pose), photoPose), true);
+  await reloadOffline();
+  assert.deepEqual(await ledger(page), afterFishing);
+  await page.locator('#continue-button').click();
+  await page.locator('#welcome').waitFor({state: 'hidden'});
+  console.log('PASS: actual dist offline cast, land, sell, buy rod and reload with identical IndexedDB ledger');
 
   const offlineAfterEconomy = await saved();
   assert.equal(offlineAfterEconomy.economy.equipment.wrist, 'glow-bracelet');

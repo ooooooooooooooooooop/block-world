@@ -155,6 +155,7 @@ export const XIANGJIANG_BANK_ANCHORS = Object.freeze([
 ].flatMap(([z, ...xs]) => xs.map((x) => Object.freeze([x, z]))));
 
 export const BANK_ANCHOR_COUNT = 32;
+export const LOCAL_RIPPLE_LIMIT = 12;
 const BANK_VIEW_DISTANCE = 1450;
 const BANK_VIEW_FADE = 180;
 
@@ -383,7 +384,7 @@ vec2 cityRainSlope(vec2 grid) {
 }
 `;
 
-export function createCityWater({ material, quality = 'medium' } = {}) {
+export function createCityWater({ material, quality = 'medium', rippleParent = null } = {}) {
   if (!material) throw new TypeError('createCityWater requires a material');
   let currentQuality = Object.hasOwn(WATER_QUALITY_CONFIG, quality) ? quality : 'medium';
   let config = WATER_QUALITY_CONFIG[currentQuality];
@@ -426,6 +427,112 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
   const nearestIndices = new Uint16Array(BANK_ANCHOR_COUNT + 1);
   let lastCameraX;
   let lastCameraZ;
+
+  // Bounded local ripple pool using one shared ring geometry and one instanced mesh.
+  // Idle draw call count is strictly 0 (count = 0, visible = false).
+  const rippleGeometry = new THREE.RingGeometry(0.76, 1.0, 20);
+  rippleGeometry.rotateX(-Math.PI / 2);
+  const rippleMaterial = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.62,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const rippleMesh = new THREE.InstancedMesh(rippleGeometry, rippleMaterial, LOCAL_RIPPLE_LIMIT);
+  rippleMesh.name = 'city-water-local-ripples';
+  rippleMesh.frustumCulled = false;
+  rippleMesh.count = 0;
+  rippleMesh.visible = false;
+  rippleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  if (rippleParent?.add) rippleParent.add(rippleMesh);
+  const rippleScratch = new THREE.Object3D();
+  const rippleColor = new THREE.Color();
+  const activeRipples = [];
+
+  function syncRipples() {
+    if (disposed || activeRipples.length === 0) {
+      rippleMesh.count = 0;
+      rippleMesh.visible = false;
+      return;
+    }
+    const ox = uniforms.uWorldOrigin.value.x;
+    const oz = uniforms.uWorldOrigin.value.y;
+    for (let i = 0; i < activeRipples.length; i += 1) {
+      const r = activeRipples[i];
+      const t = Math.max(0, Math.min(1, r.age / r.duration));
+      const ease = 1 - (1 - t) * (1 - t);
+      const radius = r.minRadius + (r.maxRadius - r.minRadius) * ease;
+      const fade = (1 - t) * r.strength;
+      rippleScratch.position.set(r.worldX - ox, r.y + 0.025, r.worldZ - oz);
+      rippleScratch.rotation.set(0, 0, 0);
+      rippleScratch.scale.set(radius, 1, radius);
+      rippleScratch.updateMatrix();
+      rippleMesh.setMatrixAt(i, rippleScratch.matrix);
+      rippleColor.setHex(r.baseColor).multiplyScalar(0.35 + 0.65 * fade);
+      rippleMesh.setColorAt(i, rippleColor);
+    }
+    rippleMesh.count = activeRipples.length;
+    rippleMesh.visible = true;
+    rippleMesh.instanceMatrix.needsUpdate = true;
+    if (rippleMesh.instanceColor) rippleMesh.instanceColor.needsUpdate = true;
+  }
+
+  function emitRipple({
+    x,
+    y = 0,
+    z,
+    minRadius = 0.16,
+    maxRadius = 1.45,
+    duration = 0.9,
+    strength = 1,
+    color = 0xd1f1e7,
+  } = {}) {
+    if (disposed) return false;
+    const worldX = Number(x);
+    const worldZ = Number(z);
+    if (!Number.isFinite(worldX) || !Number.isFinite(worldZ)) return false;
+    const safeMin = Math.max(0.05, Number.isFinite(Number(minRadius)) ? Number(minRadius) : 0.16);
+    const safeMax = Math.max(safeMin + 0.05, Number.isFinite(Number(maxRadius)) ? Number(maxRadius) : 1.45);
+    const safeDuration = Math.max(0.1, Number.isFinite(Number(duration)) ? Number(duration) : 0.9);
+    const safeStrength = Math.max(0.05, Math.min(1, Number.isFinite(Number(strength)) ? Number(strength) : 1));
+    if (activeRipples.length >= LOCAL_RIPPLE_LIMIT) activeRipples.shift();
+    activeRipples.push({
+      worldX,
+      y: Number.isFinite(Number(y)) ? Number(y) : 0,
+      worldZ,
+      minRadius: safeMin,
+      maxRadius: safeMax,
+      duration: safeDuration,
+      age: 0,
+      strength: safeStrength,
+      baseColor: Number.isFinite(Number(color)) ? Number(color) : 0xd1f1e7,
+    });
+    syncRipples();
+    return true;
+  }
+
+  function clearRipples() {
+    activeRipples.length = 0;
+    syncRipples();
+  }
+
+  function attachRipples(parent) {
+    if (disposed) return false;
+    rippleMesh.removeFromParent();
+    if (parent?.add) parent.add(rippleMesh);
+    return true;
+  }
+
+  function getRippleState() {
+    return {
+      active: activeRipples.length,
+      capacity: LOCAL_RIPPLE_LIMIT,
+      visible: rippleMesh.visible,
+      drawCalls: rippleMesh.visible && rippleMesh.count > 0 ? 1 : 0,
+      origin: [uniforms.uWorldOrigin.value.x, uniforms.uWorldOrigin.value.y],
+    };
+  }
 
   function setTime(value, nextWeather = 'clear') {
     if (!Object.hasOwn(CITY_LIGHTING, value) || !Object.hasOwn(WATER_PALETTE, value)) return;
@@ -512,6 +619,15 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
     const step = Math.max(0, Math.min(Number(dt) || 0, 0.1));
     uniforms.uPhase.value = (uniforms.uPhase.value + step * 0.65) % TWO_PI;
     uniforms.uRainTime.value = (uniforms.uRainTime.value + step * 1.4) % 1;
+    if (!disposed && activeRipples.length > 0) {
+      for (let i = activeRipples.length - 1; i >= 0; i -= 1) {
+        activeRipples[i].age += step;
+        if (activeRipples[i].age >= activeRipples[i].duration) {
+          activeRipples.splice(i, 1);
+        }
+      }
+      syncRipples();
+    }
   }
 
   function syncOrigin(x = 0, z = 0, cameraX, cameraZ) {
@@ -522,6 +638,7 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
       uniforms.uWorldOrigin.value.x % RAIN_GRID_PERIOD,
       uniforms.uWorldOrigin.value.y % RAIN_GRID_PERIOD,
     );
+    if (activeRipples.length > 0) syncRipples();
     const viewX = Number.isFinite(cameraX) ? cameraX : uniforms.uWorldOrigin.value.x;
     const viewZ = Number.isFinite(cameraZ) ? cameraZ : uniforms.uWorldOrigin.value.y;
     if (viewX === lastCameraX && viewZ === lastCameraZ) return;
@@ -613,18 +730,30 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    activeRipples.length = 0;
+    rippleMesh.count = 0;
+    rippleMesh.visible = false;
+    rippleMesh.removeFromParent();
+    rippleMesh.dispose();
+    rippleGeometry.dispose();
+    rippleMaterial.dispose();
     material.dispose();
   }
 
   return {
     material,
     uniforms,
+    rippleMesh,
     setTime,
     setLightingSample,
     setQuality,
     advance,
     syncOrigin,
     syncArchReflections,
+    emitRipple,
+    clearRipples,
+    attachRipples,
+    getRippleState,
     dispose,
     evidence: () => ({
       version: WATER_SHADER_VERSION,
@@ -635,6 +764,7 @@ export function createCityWater({ material, quality = 'medium' } = {}) {
       ...config,
       phase: uniforms.uPhase.value,
       origin: [uniforms.uWorldOrigin.value.x, uniforms.uWorldOrigin.value.y],
+      ripples: getRippleState(),
     }),
   };
 }

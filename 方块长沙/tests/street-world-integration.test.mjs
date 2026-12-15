@@ -106,7 +106,8 @@ test('cycling stows the drink and clears particles while preserving equipped acc
   assert.equal(await world.restore({x:74,z:95,yaw:0}),true);
   world.setCameraMode('first');
   world.restoreStreetToyEquipment({head:'bouncing-duck-hat'});
-  const purchaseResult=purchase({...createEconomyState(),balance:8},{operationId:'purchase',sku:'iced-drink'});
+  const purchaseResult=purchase({...createEconomyState(),balance:PRODUCTS['iced-drink'].price},
+    {operationId:'purchase',sku:'iced-drink'});
   assert.equal(world.applyStreetEconomyEffects(purchaseResult),true);
   tick(.22);
   assert.ok(world.getStreetToyState().particles.active>0);

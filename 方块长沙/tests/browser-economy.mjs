@@ -3,8 +3,9 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createRequire} from 'node:module';
 import {startRoomServer} from '../server/room-server.mjs';
-import {ACTIVITIES, PRODUCTS} from '../src/economy-catalog.mjs';
+import {ACTIVITIES, FISHING_BAITS, FISHING_RODS, PRODUCTS} from '../src/economy-catalog.mjs';
 import {resolveChromiumPath, resolvePlaywrightPath} from '../scripts/run-browser-tests.mjs';
+import {ledger} from './browser-fishing.mjs';
 
 const {chromium}=createRequire(import.meta.url)(resolvePlaywrightPath() || 'playwright');
 const server=spawn(process.execPath,['scripts/serve.mjs',process.env.BROWSER_QA_ROOT || 'dist'],{
@@ -13,6 +14,8 @@ const server=spawn(process.execPath,['scripts/serve.mjs',process.env.BROWSER_QA_
 const serverExit=once(server,'exit');
 const errors=[];
 let browser,room,baseUrl;
+const toys=Object.entries(PRODUCTS).filter(([, item]) => !item.kind.startsWith('fishing-'));
+const paidFishing=Object.entries({...FISHING_RODS, ...FISHING_BAITS}).filter(([, item]) => item.price > 0);
 const totalCost=Object.values(PRODUCTS).reduce((sum,item)=>sum+item.price,0);
 const noPhoto='#objectives,#first-photo-hint';
 const click=(page,id)=>page.locator('#'+id).click();
@@ -50,7 +53,7 @@ async function openPlayer(locale,name) {
   await page.evaluate(()=>window.__game.setManualSimulation(true));
   await click(page,'shop-button');
   assert.equal(await page.locator('#shop-title').textContent(),locale==='en'?'Street Shop':'街头小店');
-  assert.equal(await page.locator('#shop-panel [data-economy-action="purchase"]').count(),8);
+  assert.equal(await page.locator('#shop-panel [data-economy-action="purchase"]').count(),toys.length+paidFishing.length);
   await close(page,'shop-panel');
   return {page,name};
 }
@@ -132,16 +135,33 @@ async function purchaseAndPlay(page) {
   await page.waitForFunction(()=>!window.__game.world.getState().loading);
   let balance=await wallet(page);
   await click(page,'shop-button');
-  for(const [sku,product] of Object.entries(PRODUCTS)){
+  for(const [sku,product] of toys){
     await itemButton(page,'shop-panel','purchase',sku).click();
     balance-=product.price;
     await verifyBalance(page,balance);
     await success(page,'shop-panel','已购买'+product.name+'。');
   }
+  for(const [sku,product] of paidFishing){
+    const openingLedger=await ledger(page);
+    const buy=itemButton(page,'shop-panel','purchase',sku);
+    await buy.click();
+    balance-=product.price;
+    await verifyBalance(page,balance);
+    const operation=product.kind==='fishing-rod'?'select-rod':'select-bait';
+    const select=itemButton(page,'shop-panel',operation,sku);
+    await select.click();
+    await page.waitForFunction(({operation,sku})=>document.querySelector(
+      '#shop-panel [data-economy-action="'+operation+'"][data-sku="'+sku+'"]')?.closest('article').classList.contains('is-equipped'),{operation,sku});
+    const closingLedger=await ledger(page);
+    const slot=product.kind==='fishing-rod'?'rodSku':'baitSku';
+    assert.equal(closingLedger.fishingLoadout[slot],sku);
+    assert.equal(closingLedger.inventory[sku],(openingLedger.inventory[sku]??0)+1);
+    assert.equal(await buy.isDisabled(),product.kind==='fishing-rod');
+  }
   await close(page,'shop-panel');
   await click(page,'inventory-button');
-  assert.equal(await page.locator('#inventory-panel article[data-sku]').count(),8);
-  for(const [sku,product] of Object.entries(PRODUCTS)){
+  assert.equal(await page.locator('#inventory-panel article[data-sku]').count(),Object.keys(PRODUCTS).length);
+  for(const [sku,product] of toys){
     const operation=product.kind==='wearable'?'equip':'use';
     await itemButton(page,'inventory-panel',operation,sku).click();
     await success(page,'inventory-panel',(operation==='equip'?'已装备':'已使用')+product.name+'。');
@@ -227,7 +247,7 @@ try {
   }
   console.log('PASS: income from two activities and sufficient balance earned through short orders');
   await purchaseAndPlay(page);
-  console.log('PASS: both income sources, carrying a bowl while walking, all eight purchases and toy effects');
+  console.log('PASS: both income sources, carrying a bowl while walking, all toy effects, permanent rods and selectable consumable baits');
   const guest=await openPlayer('en','Guest');
   room=await startRoomServer({port:0});
   await joinRoom(host);

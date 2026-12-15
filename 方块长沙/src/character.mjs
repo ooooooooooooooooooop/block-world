@@ -94,22 +94,117 @@ const STREET_PROPS = {
 const PROP_SCALE = {'tofu-cup':.48,'noodle-bowl':.57,'tea-cup':.42,
   'fish-trophy':.68,'red-crayfish':.58,'sandy-slipper':.71,'torn-ferry-ticket':.53,'glowing-breeze-bottle':.52};
 
-export function setStreetProp(mount, visual) {
-  if (mount.userData.visual === visual) return;
+const DEFAULT_FISH_TROPHY_COLORS = Object.freeze({
+  body: 0x8eb8b2,
+  mid: 0x83a6a4,
+  tail: 0x65928d,
+  eye: 0x22272b,
+});
+
+export const FISH_TROPHY_PALETTE = Object.freeze({
+  'topmouth-culter': Object.freeze({ body: 0x9ec4c2, mid: 0x86aeb0, tail: 0x689194, eye: 0x22272b }),
+  'mandarin-fish': Object.freeze({ body: 0xd0a768, mid: 0xb78b4e, tail: 0x8f6b39, eye: 0x22272b }),
+  'grass-carp': Object.freeze({ body: 0x8b9c66, mid: 0x748554, tail: 0x5c6d42, eye: 0x22272b }),
+  'crucian-carp': Object.freeze({ body: 0xc29e6c, mid: 0xa68352, tail: 0x85663d, eye: 0x22272b }),
+  'common-carp': Object.freeze({ body: 0xd99e42, mid: 0xbe812d, tail: 0x996120, eye: 0x22272b }),
+  'silver-carp': Object.freeze({ body: 0xc4d4da, mid: 0xa5bac2, tail: 0x849ca6, eye: 0x22272b }),
+  'bighead-carp': Object.freeze({ body: 0x8a7d6d, mid: 0x726556, tail: 0x584d41, eye: 0x22272b }),
+  'catfish': Object.freeze({ body: 0x4f585e, mid: 0x3d454a, tail: 0x2e353a, eye: 0x1e2328 }),
+});
+
+const FISH_TROPHY_ALIASES = Object.freeze({
+  'silver-culter': 'topmouth-culter',
+  'spotted-mandarin-fish': 'mandarin-fish',
+  'olive-grass-carp': 'grass-carp',
+  'bronze-crucian-carp': 'crucian-carp',
+  'golden-crucian-carp': 'crucian-carp',
+  'gold-common-carp': 'common-carp',
+  'pearl-silver-carp': 'silver-carp',
+  'pale-silver-carp': 'silver-carp',
+  'mottled-bighead-carp': 'bighead-carp',
+  'dark-amur-catfish': 'catfish',
+  'amur-catfish': 'catfish',
+});
+
+function resolveFishSpeciesKey(candidate) {
+  if (typeof candidate !== 'string' || !candidate) return null;
+  if (Object.hasOwn(FISH_TROPHY_PALETTE, candidate)) return candidate;
+  if (Object.hasOwn(FISH_TROPHY_ALIASES, candidate)) return FISH_TROPHY_ALIASES[candidate];
+  return null;
+}
+
+export function resolveFishWeightScale(weightG, lengthCm) {
+  const w = Number(weightG);
+  if (Number.isFinite(w) && w > 0) {
+    return Math.max(0.72, Math.min(1.48, Math.pow(w / 600, 0.25)));
+  }
+  const len = Number(lengthCm);
+  if (Number.isFinite(len) && len > 0) {
+    return Math.max(0.72, Math.min(1.48, len / 38));
+  }
+  return 1;
+}
+
+export function resolveFishTrophyVisual(visual, options = {}) {
+  const obj = visual && typeof visual === 'object' ? visual : null;
+  const rawVisual = obj ? (obj.heldVisual ?? obj.visual ?? obj.fishId ?? obj.speciesId ?? obj.id ?? null) : visual;
+  const meta = obj ? { ...obj, ...(options && typeof options === 'object' ? options : {}) } : (options && typeof options === 'object' ? options : {});
+  if (!rawVisual && !meta.fishId && !meta.speciesId) return null;
+  const visualName = typeof rawVisual === 'string' ? rawVisual : null;
+  if (visualName && visualName !== 'fish-trophy' && Object.hasOwn(STREET_PROPS, visualName)) {
+    return {
+      propKey: visualName,
+      visualLabel: visualName,
+      isFish: false,
+      speciesId: null,
+      colors: null,
+      weightScale: 1,
+      signature: visualName,
+    };
+  }
+  const speciesId = resolveFishSpeciesKey(meta.fishId)
+    ?? resolveFishSpeciesKey(meta.speciesId)
+    ?? resolveFishSpeciesKey(meta.id)
+    ?? resolveFishSpeciesKey(visualName);
+  const colors = speciesId ? FISH_TROPHY_PALETTE[speciesId] : DEFAULT_FISH_TROPHY_COLORS;
+  const weightScale = resolveFishWeightScale(meta.weightG, meta.lengthCm);
+  const visualLabel = visualName || speciesId || 'fish-trophy';
+  return {
+    propKey: 'fish-trophy',
+    visualLabel,
+    isFish: true,
+    speciesId,
+    colors,
+    weightScale,
+    signature: `fish-trophy:${speciesId ?? 'default'}:${weightScale.toFixed(4)}`,
+  };
+}
+
+export function setStreetProp(mount, visual, options) {
+  const resolved = resolveFishTrophyVisual(visual, options);
+  const nextSignature = resolved ? resolved.signature : null;
+  if (mount.userData.propSignature === nextSignature && mount.userData.visual === (resolved?.visualLabel ?? null)) return;
   for (const part of [...mount.children]) {
     part.geometry.dispose();
     part.material.dispose();
     mount.remove(part);
   }
-  mount.userData.visual = visual;
-  if (!visual) return;
-  const tint = {'olive-grass-carp':0x8b9c66,'spotted-mandarin-fish':0xd0a768}[visual];
-  const key = STREET_PROPS[visual] ? visual : 'fish-trophy';
-  const scale = PROP_SCALE[key];
-  const base = Math.min(...STREET_PROPS[key].map(([,h,,,y])=>y-h/2));
-  for (const [w,h,d,x,y,z,color] of STREET_PROPS[key]) {
-    const mat = new THREE.MeshLambertMaterial({color:tint && color===0x8eb8b2?tint:color});
-    const part = box(mount, visual, w*scale,h*scale,d*scale,x*scale,(y-base)*scale,z*scale,mat);
+  mount.userData.visual = resolved?.visualLabel ?? null;
+  mount.userData.propSignature = nextSignature;
+  mount.userData.fishTrophy = resolved?.isFish
+    ? { speciesId: resolved.speciesId, weightScale: resolved.weightScale, colors: resolved.colors }
+    : null;
+  if (!resolved) return;
+  const key = resolved.propKey;
+  const scale = PROP_SCALE[key] * resolved.weightScale;
+  const parts = STREET_PROPS[key];
+  const base = Math.min(...parts.map(([,h,,,y])=>y-h/2));
+  const fishSlots = resolved.isFish ? [resolved.colors.body, resolved.colors.mid, resolved.colors.tail, resolved.colors.eye] : null;
+  for (let i = 0; i < parts.length; i += 1) {
+    const [w,h,d,x,y,z,color] = parts[i];
+    const partColor = fishSlots ? (fishSlots[i] ?? color) : color;
+    const mat = new THREE.MeshLambertMaterial({color: partColor});
+    const part = box(mount, resolved.visualLabel, w*scale,h*scale,d*scale,x*scale,(y-base)*scale,z*scale,mat);
     part.castShadow = false;
   }
 }
@@ -462,5 +557,5 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   }
   pose();
   return {root,arms,legs,pose,getBodyAnchors,getContactPoints,
-    setStreetProp:visual=>{if(streetHand)setStreetProp(streetHand,visual);}, ...(!isNpc && {setPlayerAppearance})};
+    setStreetProp:(visual,options)=>{if(streetHand)setStreetProp(streetHand,visual,options);}, ...(!isNpc && {setPlayerAppearance})};
 }

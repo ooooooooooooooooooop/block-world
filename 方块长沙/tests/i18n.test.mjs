@@ -46,14 +46,21 @@ test('street-life prompts, controls, catches and clock lines render in English',
   }
   river.enter(fishing);
   views.push({...base,spot:fishing,river:river.getState()});
+  river.act('charge-start');
+  views.push({...base,spot:fishing,river:river.getState()});
   river.act('cast');
   views.push({...base,spot:fishing,river:river.getState()});
   river.update(1);
   views.push({...base,spot:fishing,river:river.getState()});
   river.update(10);
   views.push({...base,spot:fishing,river:river.getState()});
+  river.act('hook');
+  views.push({...base,spot:fishing,river:river.getState()});
+  for(const reason of ['line-break','hook-slip','missed-bite',null]){
+    views.push({...base,spot:fishing,river:{phase:'escaped',escapeReason:reason}});
+  }
   for(const caught of RIVER_CATCH_POOL)views.push({...base,spot:fishing,
-    river:{phase:'caught',catch:caught,quip:caught.quip}});
+    river:{phase:'caught',catch:{...caught,weightG:caught.weightG[0],lengthCm:caught.lengthCm[0]},quip:caught.quip}});
   for(const hour of [6,12,18,23])views.push({...base,spot:bench,river:{bench:riverBenchView(hour)}});
   try{
     setLocale('en');
@@ -204,8 +211,8 @@ test('English covers core Changsha landmarks and commercial places without dupli
   }
 });
 
-test('English covers all 8 economy products, 2 activities, currency and all economy error codes', () => {
-  assert.equal(Object.keys(PRODUCTS).length, 8);
+test('English covers all 15 economy products, 2 activities, fishing species, currency and all economy error codes', () => {
+  assert.equal(Object.keys(PRODUCTS).length, 15);
   assert.equal(Object.keys(ACTIVITIES).length, 2);
   try {
     setLocale('en');
@@ -218,6 +225,11 @@ test('English covers all 8 economy products, 2 activities, currency and all econ
       assert.doesNotMatch(name, /\p{Script=Han}/u, `untranslated product name: ${name}`);
       assert.ok(desc && desc !== ECONOMY_PRODUCT_DESCRIPTIONS[sku], `missing EN product desc: ${sku}`);
       assert.doesNotMatch(desc, /\p{Script=Han}/u, `untranslated product desc: ${desc}`);
+    }
+    for (const species of RIVER_CATCH_POOL) {
+      const name = t(species.name);
+      assert.notEqual(name, species.name, `missing EN catch name: ${species.id}`);
+      assert.doesNotMatch(name, /\p{Script=Han}/u, `untranslated catch name: ${name}`);
     }
     for (const [activityId, activity] of Object.entries(ACTIVITIES)) {
       const name = t(activity.name);

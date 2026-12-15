@@ -1,5 +1,6 @@
 import {
-  createEconomyState, ECONOMY_CODES, economyResult, equip, purchase, readEconomyState, settle, use,
+  beginFishingCast, createEconomyState, ECONOMY_CODES, economyResult, equip, keepCatch,
+  purchase, readEconomyState, releaseCatch, selectFishingGear, sellCatch, settle, use,
 } from './economy-core.mjs';
 
 const DB_NAME = 'block-changsha-economy-offline';
@@ -102,6 +103,11 @@ export function openEconomyStore(options = {}) {
     purchase: input => run('readwrite', state => purchase(state, input)),
     use: input => run('readwrite', state => use(state, input)),
     equip: input => run('readwrite', state => equip(state, input)),
+    beginFishingCast: input => run('readwrite', state => beginFishingCast(state, input)),
+    keepCatch: input => run('readwrite', state => keepCatch(state, input)),
+    releaseCatch: input => run('readwrite', state => releaseCatch(state, input)),
+    sellCatch: input => run('readwrite', state => sellCatch(state, input)),
+    selectFishingGear: input => run('readwrite', state => selectFishingGear(state, input)),
     close() {
       closed = true;
       connection?.close();

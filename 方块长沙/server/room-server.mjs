@@ -2,7 +2,8 @@ import http from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
-import { GIFT_INVITE_MS, MAX_PAYLOAD_BYTES, MAX_ROOM_PEERS, SOCIAL_CAPABILITY, validateClientMessage } from './room-protocol.mjs';
+import { FISHING_SNAPSHOT_TTL_MS, GIFT_INVITE_MS, MAX_PAYLOAD_BYTES, MAX_ROOM_PEERS,
+  SOCIAL_CAPABILITY, validateClientMessage } from './room-protocol.mjs';
 import { createSeatOccupancy } from '../src/place-interactions.mjs';
 
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -213,7 +214,14 @@ export async function startRoomServer({ host = '127.0.0.1', port = 0, allowedOri
         clearTimeout(joinDeadline);
         member = {peerId, name: message.name, avatar: message.avatar, state: null,
           ...(message.social && {social: message.social})};
-        const roster = Array.from(room.values(), p => p.member);
+        const at = now();
+        const roster = Array.from(room.values(), peer => {
+          const {member: latest, fishingAt} = peer;
+          const {state} = latest;
+          if (!state?.fishing || at - fishingAt < FISHING_SNAPSHOT_TTL_MS) return latest;
+          return {...latest, state: {...state, fishing: null,
+            heldItem: state.heldItem === 'fish-trophy' ? null : state.heldItem}};
+        });
         const welcome = {v: 1, type: 'welcome', peerId, roomCode, peers: [...roster],
           ...(member.social && {social: SOCIAL_CAPABILITY})};
         while (Buffer.byteLength(JSON.stringify(welcome)) > MAX_PAYLOAD_BYTES) welcome.peers.pop();
@@ -236,6 +244,7 @@ export async function startRoomServer({ host = '127.0.0.1', port = 0, allowedOri
         if (previous && fields.seq <= previous.seq) return;
         member.state = fields;
         const own = room.get(peerId);
+        if (fields.fishing) own.fishingAt = now();
         const seatId = seats.getActorSeat(peerId)?.seatId;
         if (seatId && own.seatInState === seatId && fields.mode !== 'sit') {
           seats.standUp(peerId);

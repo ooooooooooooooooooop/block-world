@@ -1626,3 +1626,144 @@ body:not([data-touch]) #touch-photo { display:none; }
   .economy-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
   .economy-card { padding:9px 10px; gap:5px; }
 }
+
+/* v0.3 Wave 2 WP6: Fishing realtime meters, basket/market sections & mobile layout. */
+.fishing-meter {
+  display:flex;
+  flex-direction:column;
+  gap:6px;
+  margin:0 0 6px;
+  padding:6px 8px;
+  border-radius:7px;
+  background:rgba(15, 31, 34, 0.9);
+  border:1px solid rgba(183, 151, 98, 0.48);
+  min-width:min(280px, calc(100vw - 44px));
+}
+.fishing-meter[hidden],
+.fishing-meter-row[hidden] { display:none; }
+.fishing-meter-row {
+  display:grid;
+  grid-template-columns:auto minmax(140px, 1fr);
+  align-items:center;
+  gap:8px;
+}
+.fishing-meter-label {
+  font-size:12px;
+  color:#eed9a4;
+  white-space:nowrap;
+}
+.fishing-meter-track {
+  position:relative;
+  height:12px;
+  border-radius:999px;
+  background:#0e1d22;
+  border:1px solid rgba(169, 193, 198, 0.38);
+  overflow:hidden;
+}
+.fishing-safe-zone {
+  position:absolute;
+  top:0;
+  bottom:0;
+  left:var(--safe-min, 28%);
+  width:calc(var(--safe-max, 72%) - var(--safe-min, 28%));
+  background:rgba(116, 196, 134, 0.34);
+  border-inline:1px solid rgba(154, 234, 168, 0.72);
+  pointer-events:none;
+}
+.fishing-meter-fill {
+  position:absolute;
+  top:0;
+  bottom:0;
+  left:0;
+  width:var(--meter-value, 0%);
+  border-radius:999px;
+  pointer-events:none;
+}
+[data-meter-fill="charge"] {
+  background:linear-gradient(90deg, #6ab587, #efc571);
+}
+[data-meter-fill="tension"] {
+  background:rgba(128, 214, 156, 0.55);
+}
+#fishing-tension[data-zone="slack"] [data-meter-fill="tension"] {
+  background:rgba(116, 179, 224, 0.55);
+}
+#fishing-tension[data-zone="danger"] [data-meter-fill="tension"] {
+  background:rgba(227, 102, 82, 0.72);
+}
+[data-meter-fill="stamina"] {
+  background:linear-gradient(90deg, #e0a64b, #6dc29b);
+}
+.fishing-meter-needle {
+  position:absolute;
+  top:-1px;
+  bottom:-1px;
+  left:var(--meter-value, 50%);
+  width:4px;
+  transform:translateX(-50%);
+  border-radius:2px;
+  background:#fff6dc;
+  box-shadow:0 0 4px rgba(10, 20, 24, 0.85);
+  pointer-events:none;
+}
+#fishing-tension[data-zone="danger"] .fishing-meter-needle {
+  background:#ff947c;
+}
+#street-life-actions button[data-hold-action] {
+  user-select:none;
+  -webkit-user-select:none;
+  touch-action:none;
+}
+.economy-section {
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+}
+.economy-section + .economy-section {
+  border-top:1px solid rgba(145, 168, 179, 0.24);
+  padding-top:12px;
+}
+.economy-section-title {
+  margin:0;
+  font-size:14px;
+  color:#e8cb86;
+}
+.fish-basket-card {
+  border-color:#5d827e;
+  background:#182b2e;
+}
+[data-touch] .fishing-meter {
+  min-width:min(240px, calc(100vw - var(--safe-left) - var(--safe-right) - 228px));
+}
+[data-touch] #street-life-actions button[data-hold-action] {
+  min-width:88px;
+  min-height:44px;
+}
+@media (max-width:700px) {
+  .fishing-meter {
+    min-width:min(240px, calc(100vw - 36px));
+    padding:5px 7px;
+    gap:4px;
+  }
+  .fishing-meter-row {
+    grid-template-columns:auto minmax(110px, 1fr);
+    gap:6px;
+  }
+}
+@media (orientation:landscape) and (max-height:500px) {
+  #street-life-bar {
+    bottom:64px;
+    padding:4px 6px;
+  }
+  [data-touch] #street-life-bar {
+    bottom:calc(var(--safe-bottom) + var(--touch-row) + 8px);
+    max-width:min(460px, calc(100vw - var(--safe-left) - var(--safe-right) - 208px));
+  }
+  .fishing-meter {
+    margin-bottom:4px;
+    padding:4px 6px;
+    gap:4px;
+  }
+  .fishing-meter-track { height:10px; }
+  #street-life-actions button { min-height:36px; padding:4px 8px; }
+}

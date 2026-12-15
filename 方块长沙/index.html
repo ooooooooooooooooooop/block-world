@@ -26,6 +26,28 @@
   </div>
   <section id="street-life-bar" hidden aria-label="街头互动">
     <p id="street-life-line" role="status" aria-atomic="true" hidden></p>
+    <div id="fishing-meter" class="fishing-meter" hidden aria-label="钓鱼仪表">
+      <div id="fishing-charge" class="fishing-meter-row" hidden data-value="0">
+        <span class="fishing-meter-label">抛竿蓄力</span>
+        <div class="fishing-meter-track" role="progressbar" aria-label="抛竿蓄力" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="fishing-meter-fill" data-meter-fill="charge"></div>
+        </div>
+      </div>
+      <div id="fishing-tension" class="fishing-meter-row" hidden data-value="0.5" data-zone="safe">
+        <span class="fishing-meter-label">鱼线张力</span>
+        <div class="fishing-meter-track" role="progressbar" aria-label="鱼线张力" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+          <div class="fishing-safe-zone" data-safe-zone></div>
+          <div class="fishing-meter-fill" data-meter-fill="tension"></div>
+          <div class="fishing-meter-needle" data-meter-needle="tension"></div>
+        </div>
+      </div>
+      <div id="fishing-stamina" class="fishing-meter-row" hidden data-value="1">
+        <span class="fishing-meter-label">鱼儿体力</span>
+        <div class="fishing-meter-track" role="progressbar" aria-label="鱼儿体力" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">
+          <div class="fishing-meter-fill" data-meter-fill="stamina"></div>
+        </div>
+      </div>
+    </div>
     <div id="street-life-actions"></div>
   </section>
   <div id="loading" role="status"><span class="loader"></span><strong>正在准备你的长沙</strong><p id="loading-text">读取城市与景点资料…</p></div>

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import {createRiverPlay, RIVER_CATCH_POOL, RIVER_FISHING_RANGE_M, riverBenchView} from '../src/river-play.mjs';
+import {FISHING_SPECIES} from '../src/fishing-catalog.mjs';
 
 const {spots} = JSON.parse(readFileSync(new URL('../data/street-life.json', import.meta.url), 'utf8'));
 const fishing = spots.find(spot => spot.interactionKind === 'river-fishing');
@@ -11,8 +12,17 @@ const nonRiver = spots.find(spot => spot.kind !== 'river');
 function catchWith(play) {
   play.enter(fishing);
   play.act('cast');
-  play.update(11);
-  return play.act('reel');
+  for (let i = 0; i < 112 && play.getState().phase !== 'biting'; i++) play.update(0.1);
+  let state = play.act('hook');
+  let reeling = false;
+  for (let i = 0; i < 600 && state.phase === 'fighting'; i++) {
+    if (state.rod.tension <= 0.43) reeling = true;
+    if (state.rod.tension >= 0.58) reeling = false;
+    play.act(reeling ? 'reel-start' : 'reel-stop');
+    state = play.update(0.1);
+  }
+  assert.equal(state.phase, 'caught');
+  return state;
 }
 
 test('accepts the two catalog river interactions and rejects invalid or distant nodes', () => {
@@ -36,7 +46,7 @@ test('invalid or mismatched catalog IDs preserve an active cast', () => {
   }
 });
 
-test('fishing advances through the cast, wave motion, splash and manual reel', () => {
+test('fishing advances through the cast, wave motion, splash and hook window', () => {
   const play = createRiverPlay({rng: () => 0});
   play.enter(fishing);
   assert.equal(play.act('cast').phase, 'casting');
@@ -48,47 +58,54 @@ test('fishing advances through the cast, wave motion, splash and manual reel', (
   assert.notEqual(wave.lateralOffsetM, still.lateralOffsetM);
   assert.notEqual(wave.heightOffsetM, still.heightOffsetM);
   assert.equal(wave.splash, 0);
-  assert.equal(play.act('reel').phase, 'waiting');
+  assert.equal(play.act('hook').phase, 'waiting');
   assert.equal(play.update(1.99).phase, 'waiting');
   const bite = play.update(0.02);
   assert.equal(bite.phase, 'biting');
   assert.equal(bite.rod.bobber.submerged, true);
   assert.ok(bite.rod.bobber.heightOffsetM < -0.08);
   assert.ok(bite.rod.bobber.splash > 0);
-  assert.equal(play.update(120).phase, 'biting');
-  const landed = play.act('reel');
-  assert.equal(landed.phase, 'caught');
-  assert.equal(landed.rod.bobber, null);
-  assert.equal(landed.catch.id, 'topmouth-culter');
-  assert.equal(landed.quip, landed.catch.quip);
+  assert.equal(play.act('hook').phase, 'fighting');
+  assert.equal(play.getState().catch, null);
+  assert.equal(play.getState().rod.tension, 0.5);
 });
 
-test('seeded timing yields the same bobber state across frame sizes', () => {
-  const coarse = createRiverPlay({rng: () => 0.5});
-  const fine = createRiverPlay({rng: () => 0.5});
-  for (const play of [coarse, fine]) {
-    play.enter(fishing);
-    play.act('cast');
-  }
-  assert.equal(fine.update(7.19).phase, 'waiting');
-  const bite = fine.update(0.21);
-  const single = coarse.update(7.4);
-  assert.equal(single.phase, 'biting');
-  assert.equal(bite.phase, single.phase);
-  assert.ok(Math.abs(bite.rod.bobber.splash - single.rod.bobber.splash) < 1e-12);
+test('tap, short hold and full hold cast progressively farther at the same spot', () => {
+  const play = createRiverPlay({seed: 7});
+  play.enter(fishing);
+  const tap = play.act('cast');
+  play.exit();
+  play.enter(fishing);
+  assert.equal(play.act('charge-start').phase, 'charging');
+  assert.equal(play.update(0.625).rod.charge, 0.496);
+  const short = play.act('cast');
+  play.exit();
+  play.enter(fishing);
+  play.act('charge-start');
+  assert.equal(play.update(10).rod.charge, 1);
+  const full = play.act('cast');
+  assert.ok(tap.rod.lineLengthM < short.rod.lineLengthM);
+  assert.ok(short.rod.lineLengthM < full.rod.lineLengthM);
+  assert.equal(tap.rod.charge, 0);
 });
 
-test('RNG can reproduce every catch and each has usable photo metadata', () => {
+test('RNG can reproduce every catch and the market species catalog excludes nonfish', () => {
+  assert.equal(FISHING_SPECIES.length, 8);
+  assert.ok(FISHING_SPECIES.every(item => item.kind === 'fish'));
   let lower = 0;
   const total = RIVER_CATCH_POOL.reduce((sum, item) => sum + item.weight, 0);
   const visuals = new Set();
   for (const item of RIVER_CATCH_POOL) {
-    const samples = [0, (lower + item.weight / 2) / total];
+    const samples = [0, (lower + item.weight / 2) / total, 0.5];
     const play = createRiverPlay({rng: () => samples.shift()});
-    assert.equal(catchWith(play).catch, item);
+    const {catch: caught, castId} = catchWith(play);
+    assert.equal(caught.id, item.id);
+    assert.equal(caught.catchId, castId);
+    assert.ok(caught.weightG >= item.weightG[0] && caught.weightG <= item.weightG[1]);
+    assert.ok(caught.lengthCm >= item.lengthCm[0] && caught.lengthCm <= item.lengthCm[1]);
     assert.equal(samples.length, 0);
-    assert.ok(item.name && item.nameEn && item.quip && item.rarity && item.heldVisual);
-    assert.ok(item.lengthCm > 0 && item.weightG > 0);
+    assert.ok(item.name && item.nameEn && item.rarity && item.heldVisual);
+    if (item.kind === 'crustacean') assert.equal(play.act('keep').catch, null);
     visuals.add(item.heldVisual);
     lower += item.weight;
   }
@@ -99,6 +116,7 @@ test('holding exposes the prop for photos after leaving and stow clears it', () 
   const play = createRiverPlay({rng: () => 0.999});
   const {catch: souvenir} = catchWith(play);
   assert.equal(souvenir.id, 'bottled-night-breeze');
+  assert.equal(play.act('keep').catch, souvenir);
   const held = play.act('hold');
   assert.equal(held.phase, 'idle');
   assert.equal(held.catch, null);
@@ -119,9 +137,11 @@ test('releasing clears the catch, adds a quip and permits a fresh cast', () => {
   assert.equal(released.held, null);
   assert.match(released.quip, /回了湘江/);
   assert.notEqual(released.quip, first.quip);
-  assert.equal(play.act('cast').quip, null);
-  play.update(4);
-  assert.equal(play.act('reel').catch, first.catch);
+  const second = catchWith(play);
+  assert.equal(second.catch.id, first.catch.id);
+  assert.notEqual(second.catch.catchId, first.catch.catchId);
+  assert.equal(play.act('keep').catch, null);
+  assert.equal(play.act('keep').phase, 'idle');
 });
 
 test('fishing stays active at exactly five horizontal metres and exits beyond five', () => {
@@ -140,15 +160,21 @@ test('fishing stays active at exactly five horizontal metres and exits beyond fi
 
 test('exit immediately clears any transient fishing phase and allows a new visit', () => {
   const play = createRiverPlay({rng: () => 0});
-  for (const phase of ['idle', 'casting', 'waiting', 'biting', 'caught']) {
+  for (const phase of ['idle', 'charging', 'casting', 'waiting', 'biting', 'fighting', 'caught', 'escaped']) {
     play.enter(fishing);
-    if (phase !== 'idle') play.act('cast');
+    if (phase === 'charging') play.act('charge-start');
+    if (!['idle', 'charging', 'caught'].includes(phase)) play.act('cast');
     if (phase === 'waiting') play.update(1);
-    if (phase === 'biting' || phase === 'caught') play.update(4);
-    if (phase === 'caught') play.act('reel');
+    if (phase === 'biting' || phase === 'fighting') play.update(4);
+    if (phase === 'fighting') play.act('hook');
+    if (phase === 'caught') catchWith(play);
+    if (phase === 'escaped') play.update(8);
     assert.equal(play.getState().phase, phase);
     const state = play.update(0, {exit: true});
-    assert.deepEqual(state, {spot: null, phase: 'idle', rod: null, bench: null, catch: null, held: null, quip: null});
+    assert.deepEqual(state, {
+      spot: null, phase: 'idle', rod: null, bench: null, catch: null, held: null,
+      quip: null, castId: null, escapeReason: null,
+    });
   }
 });
 

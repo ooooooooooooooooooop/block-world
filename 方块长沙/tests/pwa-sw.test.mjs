@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {readFile, readdir} from 'node:fs/promises';
 import test from 'node:test';
 import {runInNewContext} from 'node:vm';
 import {registerOffline} from '../src/pwa.mjs';
@@ -7,10 +7,10 @@ import {registerOffline} from '../src/pwa.mjs';
 const root = new URL('../', import.meta.url);
 const origin = 'https://city.test/';
 const source = await readFile(new URL('sw.js', root), 'utf8');
-const version = 'development-2';
+const version = 'development-3';
 const shell = 'bw-shell-' + version;
 const data = 'bw-data-' + version, media = 'bw-media-' + version;
-const v02EconomyModules = [
+const v03EconomyModules = [
   '/src/economy-core.mjs',
   '/src/economy-store.mjs',
   '/src/economy-catalog.mjs',
@@ -19,6 +19,9 @@ const v02EconomyModules = [
   '/src/street-tricks.mjs',
   '/src/street-toys.mjs',
   '/src/street-toy-visuals.mjs',
+  '/src/fishing-catalog.mjs',
+  '/src/fish-market.mjs',
+  '/src/fishing-visuals.mjs',
 ];
 const lazyRoomModules = [
   '/src/room-protocol.mjs',
@@ -118,10 +121,10 @@ test('install precaches the shell and fails on an incomplete response', async ()
   const paths = [...sw.stores.get(shell).keys()].map(url => new URL(url).pathname);
   for (const path of ['/', '/styles.css', '/manifest.webmanifest', '/src/app.mjs',
     '/src/player-appearance.mjs', '/src/player-preview.mjs', '/src/app-character-creator.mjs',
-    '/src/street-life.mjs', ...v02EconomyModules, '/vendor/three/three.module.js']) {
+    '/src/street-life.mjs', ...v03EconomyModules, '/vendor/three/three.module.js']) {
     assert.ok(paths.includes(path), path);
   }
-  const closure = await collectStaticImportClosure(v02EconomyModules);
+  const closure = await collectStaticImportClosure(v03EconomyModules);
   for (const path of closure) {
     assert.ok(paths.includes(path), `missing closure module in shell: ${path}`);
     assert.ok(!lazyRoomModules.includes(path), `offline economy closure must stay separate from lazyRoomModules: ${path}`);
@@ -230,35 +233,27 @@ test('worker version is deterministic and tracks source bytes',async t=>{
   assert.notEqual((await fingerprint(base,source)).version,original.version);
 });
 
-test('built sw.js precaches full v0.2 economy & toy closure and separates lazyRoomModules', async () => {
-  const closure = await collectStaticImportClosure(v02EconomyModules);
+test('built sw.js precaches full v0.3 economy, toy and fishing closure and separates lazyRoomModules', async () => {
+  const closure = await collectStaticImportClosure(v03EconomyModules);
   assert.ok(source.includes('/* buildModules */'));
   for (const roomPath of lazyRoomModules) {
     assert.ok(!closure.includes(roomPath), `offline economy closure depends on lazy room module ${roomPath}`);
   }
-  let distWorker = null;
-  try {
-    distWorker = await readFile(new URL('dist/sw.js', root), 'utf8');
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-  }
-  if (distWorker) {
-    assert.ok(!distWorker.includes("const VERSION = 'development'"), 'dist/sw.js must inject a built VERSION');
-    assert.ok(!distWorker.includes('/* buildModules */'), 'dist/sw.js must replace /* buildModules */ marker');
-    const builtVersionMatch = /const VERSION = '([^']+)'/.exec(distWorker);
-    assert.ok(builtVersionMatch && builtVersionMatch[1].length === 20);
-    const builtSw = worker(distWorker);
-    await builtSw.event('install');
-    const builtShell = 'bw-shell-' + builtVersionMatch[1];
-    const builtPaths = [...builtSw.stores.get(builtShell).keys()].map(url => new URL(url).pathname);
-    for (const path of closure) {
-      assert.ok(builtPaths.includes(path), `dist/sw.js missing v0.2 closure module: ${path}`);
-    }
-    for (const roomPath of lazyRoomModules) {
-      assert.ok(!builtPaths.includes(roomPath), `dist/sw.js must keep lazyRoomModule out of shell: ${roomPath}`);
-    }
-    await builtSw.caches.open('bw-shell-development-1');
-    await builtSw.event('activate');
-    assert.ok(!(await builtSw.caches.keys()).includes('bw-shell-development-1'));
-  }
+  // verify runs the unit tests before the build. tests/build.mjs checks
+  // the deployed worker independently of this simulated install.
+  const modules = (await readdir(new URL('src/', root))).filter(name => name.endsWith('.mjs'))
+    .map(name => './src/' + name);
+  modules.push('./vendor/three/three.module.js', './vendor/three/three.core.js');
+  const version = '12345678901234567890';
+  const generated = source.replace("'development'", "'" + version + "'")
+    .replace(/\/\* buildModules \*\/ \[[^\]]*\]/, () => JSON.stringify(modules));
+  assert.ok(!generated.includes('/* buildModules */'));
+  const builtSw = worker(generated);
+  await builtSw.event('install');
+  const builtPaths = [...builtSw.stores.get('bw-shell-' + version).keys()].map(url => new URL(url).pathname);
+  for (const path of closure) assert.ok(builtPaths.includes(path), 'missing v0.3 closure module: ' + path);
+  for (const path of lazyRoomModules) assert.ok(!builtPaths.includes(path), 'precached lazy room module: ' + path);
+  await builtSw.caches.open('bw-shell-development-2');
+  await builtSw.event('activate');
+  assert.ok(!(await builtSw.caches.keys()).includes('bw-shell-development-2'));
 });

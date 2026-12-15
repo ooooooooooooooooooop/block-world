@@ -36,10 +36,14 @@ for(const path of checkedFiles){
   const builtText=built.toString('utf8');
   assert.ok(!builtText.includes("const VERSION = 'development'"),'dist/sw.js still has development VERSION');
   assert.ok(!builtText.includes('/* buildModules */'),'dist/sw.js still contains /* buildModules */ marker');
-  const v02Modules=['./src/economy-core.mjs','./src/economy-store.mjs','./src/economy-catalog.mjs','./src/economy-ui.mjs','./src/street-orders.mjs','./src/street-tricks.mjs','./src/street-toys.mjs','./src/street-toy-visuals.mjs'];
+  const v03Modules=[
+   './src/economy-core.mjs','./src/economy-store.mjs','./src/economy-catalog.mjs','./src/economy-ui.mjs',
+   './src/street-orders.mjs','./src/street-tricks.mjs','./src/street-toys.mjs','./src/street-toy-visuals.mjs',
+   './src/fishing-catalog.mjs','./src/fish-market.mjs','./src/fishing-visuals.mjs',
+  ];
   const lazyRoomModules=new Set(['./src/room-protocol.mjs','./src/multiplayer-client.mjs','./src/multiplayer-peers.mjs']);
   const closure=new Set();
-  const queue=[...v02Modules];
+  const queue=[...v03Modules];
   while(queue.length){
    const rel=queue.shift();
    if(closure.has(rel))continue;
@@ -57,9 +61,9 @@ for(const path of checkedFiles){
    }
   }
   for(const rel of closure){
-   assert.ok(modules.includes(rel),'dist/sw.js missing v0.2 offline closure module: '+rel);
-   assert.ok(builtText.includes(JSON.stringify(rel)),'dist/sw.js body missing v0.2 closure module literal: '+rel);
-   assert.ok(!lazyRoomModules.has(rel),'v0.2 offline closure must not depend on lazyRoomModules: '+rel);
+   assert.ok(modules.includes(rel),'dist/sw.js missing v0.3 offline closure module: '+rel);
+   assert.ok(builtText.includes(JSON.stringify(rel)),'dist/sw.js body missing v0.3 closure module literal: '+rel);
+   assert.ok(!lazyRoomModules.has(rel),'v0.3 offline closure must not depend on lazyRoomModules: '+rel);
   }
   for(const old of ['r171','r172'])assert.ok(!(await readdir('dist')).includes(old));
   assert.ok(!(await readdir('dist/data')).includes('building-assemblies.json'));

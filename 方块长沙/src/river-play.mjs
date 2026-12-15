@@ -1,39 +1,22 @@
 import streetLife from '../data/street-life.json' with {type: 'json'};
+import {FISHING_CATCH_POOL, fishingPull} from './fishing-catalog.mjs';
 
 const riverKinds = new Map(streetLife.spots
   .filter(node => ['river-fishing', 'river-bench'].includes(node.interactionKind))
   .map(node => [node.id, node.interactionKind]));
 
+export {FISHING_CATCH_POOL as RIVER_CATCH_POOL};
 export const RIVER_FISHING_RANGE_M = 5;
-const CAST_SECONDS = 0.7;
+
+const STEP_SECONDS = 0.01;
+const CAST_TICKS = 70;
+const CHARGE_TICKS = 125;
+const BITE_TICKS = 135;
+const UNSAFE_TICKS = 85;
+const SAFE_MIN = 0.28;
+const SAFE_MAX = 0.72;
+const LANDING_DISTANCE_M = 0.8;
 const WORLD_DAY_SECONDS = 24 * 60;
-
-// Fictional game catches. All measurements are in-game display values.
-export const RIVER_CATCH_POOL = Object.freeze([
-  {id: 'topmouth-culter', kind: 'fish', name: '湘江翘嘴', nameEn: 'Xiang River Topmouth Culter',
-    lengthCm: 38, weightG: 590, rarity: 'common', weight: 33, heldVisual: 'silver-culter',
-    quip: '嘴角天生上扬，拍照都不用喊茄子。'},
-  {id: 'mandarin-fish', kind: 'fish', name: '桂鱼', nameEn: 'Mandarin Fish',
-    lengthCm: 29, weightG: 710, rarity: 'uncommon', weight: 12, heldVisual: 'spotted-mandarin-fish',
-    quip: '一身斑点，像是自带了件花衬衫。'},
-  {id: 'grass-carp', kind: 'fish', name: '草鱼', nameEn: 'Grass Carp',
-    lengthCm: 46, weightG: 1300, rarity: 'common', weight: 27, heldVisual: 'olive-grass-carp',
-    quip: '这位刚吃完江底自助，正准备散步。'},
-  {id: 'crayfish', kind: 'crustacean', name: '小龙虾', nameEn: 'Crayfish',
-    lengthCm: 11, weightG: 52, rarity: 'common', weight: 16, heldVisual: 'red-crayfish',
-    quip: '两只钳子举得老高，好像它才是钓鱼的。'},
-  {id: 'orange-isle-slipper', kind: 'souvenir', name: '一只沾着橘子洲沙子的旧拖鞋', nameEn: 'Sandy Orange Isle Slipper',
-    lengthCm: 25, weightG: 140, rarity: 'uncommon', weight: 7, heldVisual: 'sandy-slipper',
-    quip: '左脚漂到了这里，右脚可能还在橘子洲。'},
-  {id: 'ferry-ticket', kind: 'souvenir', name: '半张湿漉漉的轮渡旧船票', nameEn: 'Soggy Half of an Old Ferry Ticket',
-    lengthCm: 5, weightG: 2, rarity: 'rare', weight: 4, heldVisual: 'torn-ferry-ticket',
-    quip: '只剩半张票，江风倒是管够。'},
-  {id: 'bottled-night-breeze', kind: 'souvenir', name: '湘江夜风瓶', nameEn: 'Bottled Xiang River Night Breeze',
-    lengthCm: 14, weightG: 170, rarity: 'rare', weight: 1, heldVisual: 'glowing-breeze-bottle',
-    quip: '瓶盖一松，漏出来一小口昨晚的江风。'},
-].map(item => Object.freeze(item)));
-
-const CATCH_WEIGHT = RIVER_CATCH_POOL.reduce((sum, item) => sum + item.weight, 0);
 const WIND = '江风顺着水面吹来，吹一会儿再走也行。';
 const RELEASE_LINES = Object.freeze({
   fish: '一摆尾就回了湘江，连个再见都没顾上。',
@@ -41,13 +24,44 @@ const RELEASE_LINES = Object.freeze({
   souvenir: '把这点故事放回湘江，水面慢慢合上了。',
 });
 
-function chooseCatch(random) {
-  let roll = random() * CATCH_WEIGHT;
-  for (const item of RIVER_CATCH_POOL) {
-    if (roll < item.weight) return item;
-    roll -= item.weight;
-  }
-  return RIVER_CATCH_POOL.at(-1);
+const clamp = (value, min = 0, max = 1) => Math.max(min, Math.min(value, max));
+const mix = (min, max, fraction) => min + (max - min) * fraction;
+const multiplier = value => Number.isFinite(value) ? clamp(value, 0.5, 2) : 1;
+
+function seedNumber(seed) {
+  let hash = 2166136261;
+  for (const char of String(seed)) hash = Math.imul(hash ^ char.codePointAt(0), 16777619);
+  return hash >>> 0;
+}
+
+function seededRandom(seed) {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let sample = Math.imul(state ^ (state >>> 15), state | 1);
+    sample ^= sample + Math.imul(sample ^ (sample >>> 7), sample | 61);
+    return ((sample ^ (sample >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function sampleCatch(castId, bait, random) {
+  const weights = FISHING_CATCH_POOL.map(item => {
+    let weight = item.weight;
+    if (item.kind === 'fish' && item.weightG[1] >= 2000) weight *= multiplier(bait.largeFishOddsMultiplier);
+    if (item.kind === 'fish' && item.fightPattern === bait.preferredFightPattern) {
+      weight *= multiplier(bait.preferredFightOddsMultiplier);
+    }
+    return weight;
+  });
+  let roll = random() * weights.reduce((sum, weight) => sum + weight, 0);
+  const index = weights.findIndex(weight => (roll -= weight) < 0);
+  const {weightG, lengthCm, weight, ...item} = FISHING_CATCH_POOL.at(index);
+  const size = random();
+  return Object.freeze({
+    ...item, catchId: castId,
+    weightG: Math.round(mix(...weightG, size)),
+    lengthCm: Math.round(mix(...lengthCm, size)),
+  });
 }
 
 /** World clock hour in [0, 24). The clock can also wrap across midnight. */
@@ -60,54 +74,84 @@ export function riverBenchView(clockHour) {
 }
 
 /**
- * Pass a placed street-life spot to enter. Update uses real elapsed seconds,
- * player {x,z} in world metres and world controls {forward,right,exit}.
- * Supply clockHour from the world clock to follow it exactly. The standalone
- * clock runs one game day per 24 real minutes. All angles are radians.
- * Fishing actions: cast from idle, reel on a bite, then hold or release.
- * Hold replaces the current photo prop. Stow clears it, and exit ends the
- * activity while leaving the held prop available for photos away from shore.
+ * Update takes elapsed seconds, a player position in world metres, and optional world clock.
+ * act('cast', {castId, rodEffects, baitEffects}) accepts the catalog effect records.
+ * Use the supplied or returned castId for the ledger transaction. Where keeping
+ * requires that transaction, call act('keep') after the ledger accepts the catch.
+ * Hold preserves a display prop until stow.
+ * Seeded IDs are for replays. Live play generates IDs independent of the simulation RNG.
  */
-export function createRiverPlay({rng = Math.random, clockHour = 12} = {}) {
+export function createRiverPlay({seed, rng, clockHour = 12} = {}) {
+  const seedKey = seed === undefined ? null : seedNumber(seed);
+  const source = rng ?? (seedKey === null ? Math.random : seededRandom(seedKey));
+  const random = () => {
+    const value = source();
+    return Number.isFinite(value) ? clamp(value, 0, 1 - Number.EPSILON) : 0;
+  };
+  let castNumber = 0;
   let spot = null;
   let phase = 'idle';
-  let elapsed = 0;
-  let biteAfter = 0;
-  let candidate = null;
+  let elapsedTicks = 0;
+  let remainder = 0;
+  let cast = null;
+  let caught = null;
   let held = null;
   let quip = null;
+  let escapeReason = null;
+
+  function setPhase(next) {
+    phase = next;
+    elapsedTicks = 0;
+  }
 
   function getState() {
     let rod = null;
     let bench = null;
-    if (phase === 'casting') {
-      rod = {castProgress: elapsed / CAST_SECONDS, bobber: null};
-    } else if (phase === 'waiting' || phase === 'biting') {
-      const biting = phase === 'biting';
-      rod = {castProgress: 1, bobber: {
-        lateralOffsetM: Math.sin(elapsed * 1.6) * 0.045,
-        heightOffsetM: Math.sin(elapsed * 3.1) * 0.025 - (biting ? 0.11 : 0),
-        splash: biting ? Math.max(0, 1 - elapsed / 0.75) : 0,
-        submerged: biting,
-      }};
-    } else if (phase === 'caught') {
-      rod = {castProgress: 1, bobber: null};
-    } else if (phase === 'seated') {
+    if (phase === 'seated') {
       bench = {
         ...riverBenchView(clockHour), wind: WIND,
         camera: {facing: {x: Math.sin(spot.yaw), z: Math.cos(spot.yaw)},
           yawOffset: 0.08, pitchOffset: -0.05, easeSeconds: 0.8},
       };
+    } else if (cast || phase === 'charging') {
+      let bobber = null;
+      if (['waiting', 'biting', 'fighting'].includes(phase)) {
+        const seconds = elapsedTicks * STEP_SECONDS;
+        const submerged = phase !== 'waiting';
+        bobber = {
+          lateralOffsetM: Math.sin(seconds * 1.6) * 0.045,
+          heightOffsetM: Math.sin(seconds * 3.1) * 0.025 - (submerged ? 0.11 : 0),
+          splash: phase === 'biting' ? Math.max(0, 1 - seconds / 0.75) : 0,
+          submerged,
+        };
+      }
+      rod = {
+        castProgress: phase === 'charging' ? 0 : phase === 'casting' ? elapsedTicks / CAST_TICKS : 1,
+        charge: phase === 'charging' ? clamp(elapsedTicks / CHARGE_TICKS) : cast.charge,
+        bobber,
+        tension: cast?.tension ?? 0,
+        safeMin: SAFE_MIN,
+        safeMax: SAFE_MAX,
+        stamina: cast?.stamina ?? 1,
+        lineLengthM: cast?.lineLengthM ?? 0,
+        bend: clamp((cast?.tension ?? 0) * 1.12),
+      };
     }
-    return {spot, phase, rod, bench, catch: candidate, held, quip};
+    return {spot, phase, rod, bench, catch: caught, held, quip, castId: cast?.id ?? null, escapeReason};
+  }
+
+  function reset() {
+    setPhase('idle');
+    remainder = 0;
+    cast = null;
+    caught = null;
+    quip = null;
+    escapeReason = null;
   }
 
   function exit() {
+    reset();
     spot = null;
-    phase = 'idle';
-    elapsed = 0;
-    candidate = null;
-    quip = null;
     return getState();
   }
 
@@ -119,51 +163,126 @@ export function createRiverPlay({rng = Math.random, clockHour = 12} = {}) {
     if (spot?.id === node.id && spot?.interactionKind === node.interactionKind) return getState();
     exit();
     spot = Object.freeze({...node});
-    if (spot.interactionKind === 'river-bench') phase = 'seated';
+    if (spot.interactionKind === 'river-bench') setPhase('seated');
     return getState();
   }
 
-  function act(action) {
+  function startCast({castId, rodEffects = {}, baitEffects = {}}) {
+    const charge = phase === 'charging' ? clamp(elapsedTicks / CHARGE_TICKS) : 0;
+    reset();
+    castNumber++;
+    let id = castId;
+    if (typeof id !== 'string' || !id || id.trim() !== id) {
+      id = seedKey === null
+        ? 'cast:' + Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)),
+          byte => byte.toString(16).padStart(2, '0')).join('')
+        : `cast:seed-${seedKey}-${castNumber}`;
+    }
+    const waitSeconds = (3 + random() * 7) * multiplier(baitEffects?.waitMultiplier);
+    cast = {
+      id, charge, waitTicks: Math.ceil(waitSeconds / STEP_SECONDS),
+      candidate: sampleCatch(id, baitEffects ?? {}, random),
+      surge: multiplier(rodEffects?.surgeMultiplier),
+      reelSpeed: multiplier(rodEffects?.reelSpeedMultiplier),
+      lineControl: multiplier(rodEffects?.lineControlMultiplier),
+      tension: 0, stamina: 1, lineLengthM: mix(8, 16, charge),
+      reeling: false, unsafeTicks: 0,
+    };
+    setPhase('casting');
+  }
+
+  function act(action, options) {
     if (action === 'exit') return exit();
     if (action === 'stow') held = null;
-    if (action === 'cast' && phase === 'idle' && spot?.interactionKind === 'river-fishing') {
-      biteAfter = 3 + rng() * 7;
-      quip = null;
-      elapsed = 0;
-      phase = 'casting';
-    } else if (action === 'reel' && phase === 'biting') {
-      candidate = chooseCatch(rng);
-      quip = candidate.quip;
-      phase = 'caught';
-    } else if (phase === 'caught' && (action === 'hold' || action === 'release')) {
-      if (action === 'hold') held = candidate;
-      else quip = RELEASE_LINES[candidate.kind];
-      candidate = null;
-      phase = 'idle';
+    if (spot?.interactionKind !== 'river-fishing') return getState();
+
+    if (action === 'charge-start' && (phase === 'idle' || phase === 'escaped')) {
+      reset();
+      setPhase('charging');
+    } else if (action === 'cast' && ['idle', 'charging', 'escaped'].includes(phase)) {
+      startCast(options ?? {});
+    } else if (action === 'hook' && phase === 'biting') {
+      cast.tension = 0.5;
+      setPhase('fighting');
+    } else if (phase === 'fighting' && (action === 'reel-start' || action === 'reel-stop')) {
+      cast.reeling = action === 'reel-start';
+    } else if (phase === 'caught' && ['hold', 'release', 'keep'].includes(action)) {
+      if (action === 'keep' && caught.kind === 'souvenir') return getState();
+      const releaseLine = action === 'release' ? RELEASE_LINES[caught.kind] : null;
+      if (action === 'hold') held = caught;
+      reset();
+      quip = releaseLine;
     }
     return getState();
   }
 
+  function escape(reason) {
+    escapeReason = reason;
+    setPhase('escaped');
+  }
+
+  function fightTick() {
+    const {candidate, reeling, stamina, surge, lineControl, reelSpeed} = cast;
+    const pull = fishingPull(candidate.fightPattern, elapsedTicks * STEP_SECONDS) * stamina * surge;
+    const tensionRate = (reeling ? 0.33 : -0.36) + pull * 0.26 / lineControl;
+    cast.tension = clamp(cast.tension + tensionRate * STEP_SECONDS);
+    const tight = cast.tension > SAFE_MAX;
+    const slack = cast.tension < SAFE_MIN;
+    if (tight || slack) {
+      cast.unsafeTicks++;
+      if (cast.unsafeTicks >= UNSAFE_TICKS) escape(tight ? 'line-break' : 'hook-slip');
+      return;
+    }
+
+    cast.unsafeTicks = 0;
+    cast.stamina = clamp(stamina - STEP_SECONDS * (reeling ? 0.086 : 0.036));
+    const lineSpeed = reeling ? pull * 0.40 - 1.06 * reelSpeed : pull * 0.34;
+    cast.lineLengthM = clamp(cast.lineLengthM + lineSpeed * STEP_SECONDS, LANDING_DISTANCE_M, 24);
+    if (cast.stamina === 0 && cast.lineLengthM <= LANDING_DISTANCE_M) {
+      caught = candidate;
+      quip = candidate.quip ?? null;
+      setPhase('caught');
+    }
+  }
+
+  function simulationTick() {
+    elapsedTicks++;
+    switch (phase) {
+      case 'casting':
+        if (elapsedTicks >= CAST_TICKS) setPhase('waiting');
+        break;
+      case 'waiting':
+        if (elapsedTicks >= cast.waitTicks) setPhase('biting');
+        break;
+      case 'biting':
+        if (elapsedTicks >= BITE_TICKS) escape('missed-bite');
+        break;
+      case 'fighting':
+        fightTick();
+        break;
+    }
+  }
+
   function update(dt, {position, forward = 0, right = 0, exit: wantsExit = false, clockHour: worldHour} = {}) {
     const seconds = Number.isFinite(dt) && dt > 0 ? dt : 0;
-    clockHour = Number.isFinite(worldHour) ? worldHour : (clockHour + seconds * 24 / WORLD_DAY_SECONDS) % 24;
+    clockHour = Number.isFinite(worldHour) ? worldHour : (clockHour + seconds % WORLD_DAY_SECONDS / 60) % 24;
     if (!spot) return getState();
     if (wantsExit || (phase === 'seated' && (forward || right))) return exit();
     if (spot.interactionKind === 'river-fishing' && position
       && Math.hypot(position.x - spot.x, position.z - spot.z) > RIVER_FISHING_RANGE_M) return exit();
 
-    if (phase === 'casting' || phase === 'waiting' || phase === 'biting') elapsed += seconds;
-    if (phase === 'casting' && elapsed >= CAST_SECONDS) {
-      phase = 'waiting';
-      elapsed -= CAST_SECONDS;
-    }
-    if (phase === 'waiting' && elapsed >= biteAfter) {
-      phase = 'biting';
-      elapsed -= biteAfter;
+    if (phase === 'charging' || ['casting', 'waiting', 'biting', 'fighting'].includes(phase)) {
+      remainder += seconds;
+      const steps = Math.floor(remainder / STEP_SECONDS + 1e-9);
+      remainder = Math.max(0, remainder - steps * STEP_SECONDS);
+      if (phase === 'charging') {
+        elapsedTicks = Math.min(CHARGE_TICKS, elapsedTicks + steps);
+      } else {
+        for (let i = 0; i < steps && phase !== 'caught' && phase !== 'escaped'; i++) simulationTick();
+      }
     }
     return getState();
   }
 
-  // Render held.heldVisual in both the live scene and photo capture.
   return {enter, act, update, exit, getState};
 }

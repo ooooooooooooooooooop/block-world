@@ -1,7 +1,7 @@
 // Build injects a content fingerprint. Waiting workers let open
 // pages finish with their current cache before activating the new version.
 const VERSION = 'development';
-const cacheVersion = VERSION === 'development' ? 'development-2' : VERSION;
+const cacheVersion = VERSION === 'development' ? 'development-3' : VERSION;
 const SHELL = 'bw-shell-' + cacheVersion;
 const DATA = 'bw-data-' + cacheVersion;
 const MEDIA = 'bw-media-' + cacheVersion;
@@ -33,6 +33,8 @@ const shellPaths = [
   './src/canopy-foliage.mjs', './src/ambient-life.mjs', './src/eye-level-streetscape.mjs',
   './src/voxel-vehicles.mjs',
   './src/streetscape-clearance.mjs', './src/street-life.mjs', './src/food-play.mjs', './src/river-play.mjs',
+  './src/building-assets.mjs', './src/character.mjs', './src/pixel-surfaces.mjs',
+  './src/fishing-catalog.mjs', './src/fish-market.mjs', './src/fishing-visuals.mjs',
   './src/economy-core.mjs', './src/economy-store.mjs', './src/economy-catalog.mjs', './src/economy-ui.mjs',
   './src/street-orders.mjs', './src/street-tricks.mjs', './src/street-toys.mjs', './src/street-toy-visuals.mjs',
   './vendor/three/three.module.js', './vendor/three/three.core.js',

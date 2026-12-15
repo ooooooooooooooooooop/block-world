@@ -34,6 +34,23 @@ const FOOTSTEP_VOICES={
  stone:[2350,1.1,.082,.17],asphalt:[620,.65,.12,.22],
  wood:[400,2.3,.15,.24],grass:[1350,.5,.16,.15],splash:[3100,.75,.18,.13],
 };
+export const FISHING_CUES=Object.freeze({
+ cast:Object.freeze({duration:.16,cooldown:.16}),
+ splash:Object.freeze({duration:.19,cooldown:.14}),
+ bite:Object.freeze({duration:.22,cooldown:.18}),
+ reel:Object.freeze({duration:.075,cooldown:.07}),
+ snap:Object.freeze({duration:.22,cooldown:.22}),
+ catch:Object.freeze({duration:.34,cooldown:.24}),
+});
+const FISHING_CUE_ALIASES=Object.freeze({
+ plop:'splash',escaped:'snap',break:'snap',caught:'catch',land:'catch',
+});
+function normalizeFishingCue(cue){
+ if(typeof cue!=='string')return null;
+ if(Object.hasOwn(FISHING_CUES,cue))return cue;
+ if(Object.hasOwn(FISHING_CUE_ALIASES,cue))return FISHING_CUE_ALIASES[cue];
+ return null;
+}
 function disconnect(node){try{node?.disconnect();}catch{/* A partially connected node may already be detached. */}}
 function stop(node){try{node?.stop();}catch{/* Creation can fail before start. */}disconnect(node);}
 function resetParam(param,value){param.cancelScheduledValues(0);param.value=value;}
@@ -72,6 +89,11 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
  let rain=null,raining=false,rainFailures=0;
  let bikeNoise=null,bell=null,bellAt=-Infinity;
  const stepVoices=new Set();
+ const fishingVoices=new Set();
+ const fishingLastAt=new Map();
+ const fishingEventIds=new Set();
+ const fishingEventOrder=[];
+ let fishingPlayed=0,lastFishingCue=null;
  let passing=null,lastStep=0,enclosure=-1;
  function streetVoice(frequency,q,pan,loop=false){
   const nodes=[];
@@ -148,7 +170,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
  function between([a,b]){return a+(b-a)*random();}
  function countNodes(){
   return disposed?0:baseNodes+(crowd?3:0)+(lfo?1:0)+modulations.reduce((n,m)=>n+m.depths.length+1,0)+(event?2:0)+(rain?4:0)+(bikeNoise?3:0)+(bell?3:0)+
-   (passing?.nodes.length??0)+[...stepVoices].reduce((sum,voice)=>sum+voice.nodes.length,0);
+   (passing?.nodes.length??0)+[...stepVoices].reduce((sum,voice)=>sum+voice.nodes.length,0)+[...fishingVoices].reduce((sum,voice)=>sum+voice.nodes.length,0);
  }
  function recordPeak(){peakNodes=Math.max(peakNodes,countNodes());}
  if(enabled.activity){
@@ -310,6 +332,134 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   }
   disconnect(branch.gain);
  }
+ function releaseFishingVoice(voice){
+  if(!voice)return;
+  for(const src of voice.sources){src.onended=null;stop(src);}
+  for(const node of voice.others)disconnect(node);
+  fishingVoices.delete(voice);
+ }
+ function releaseAllFishingVoices(){
+  for(const voice of [...fishingVoices])releaseFishingVoice(voice);
+ }
+ function recordFishingEvent(eventKey){
+  if(!eventKey)return;
+  fishingEventIds.add(eventKey);
+  fishingEventOrder.push(eventKey);
+  while(fishingEventOrder.length>32)fishingEventIds.delete(fishingEventOrder.shift());
+ }
+ function playFishingCue(rawCue,options={}){
+  const cue=normalizeFishingCue(rawCue);
+  if(!cue||disposed||!running||fishingVoices.size>=6)return false;
+  const now=context.currentTime,spec=FISHING_CUES[cue];
+  const rawKey=options?.eventId??options?.dedupeKey??options?.key??null;
+  const eventKey=rawKey!=null&&rawKey!==''?String(rawKey):null;
+  if(eventKey&&fishingEventIds.has(eventKey))return false;
+  const previousAt=fishingLastAt.get(cue);
+  if(previousAt!==undefined&&now-previousAt<spec.cooldown)return false;
+  const hasOsc=typeof context.createOscillator==='function';
+  if(cue!=='cast'&&!hasOsc)return false;
+  const voice={sources:[],others:[],nodes:[]};
+  const trackSource=node=>{voice.sources.push(node);voice.nodes.push(node);return node;};
+  const trackNode=node=>{voice.others.push(node);voice.nodes.push(node);return node;};
+  const intensity=options?.intensity===undefined?1:Math.max(.2,Math.min(1,Number(options.intensity)||1));
+  const tension=unit(options?.tension??0);
+  try{
+   const env=trackNode(context.createGain());
+   env.gain.value=0;
+   env.connect(output);
+   const end=now+spec.duration;
+   let primary=null;
+   if(cue==='cast'){
+    const src=trackSource(context.createBufferSource()),filter=trackNode(context.createBiquadFilter());
+    src.buffer=buffer;src.loop=false;
+    filter.type='bandpass';filter.Q.value=1.2;
+    filter.frequency.setValueAtTime(520,now);
+    filter.frequency.linearRampToValueAtTime(1480,end);
+    env.gain.setValueAtTime(0,now);
+    env.gain.linearRampToValueAtTime(.085*intensity,now+.03);
+    env.gain.linearRampToValueAtTime(0,end);
+    src.connect(filter).connect(env);
+    primary=src;
+    src.start(now,random()*10);src.stop(end);
+   }else if(cue==='splash'){
+    const osc=trackSource(context.createOscillator());
+    osc.type='sine';
+    osc.frequency.setValueAtTime(540,now);
+    osc.frequency.linearRampToValueAtTime(190,now+.13);
+    osc.connect(env);
+    const noise=trackSource(context.createBufferSource()),filter=trackNode(context.createBiquadFilter());
+    noise.buffer=buffer;noise.loop=false;
+    filter.type='bandpass';filter.frequency.value=1450;filter.Q.value=.7;
+    noise.connect(filter).connect(env);
+    env.gain.setValueAtTime(0,now);
+    env.gain.linearRampToValueAtTime(.09*intensity,now+.012);
+    env.gain.setTargetAtTime(0,now+.02,.045);
+    primary=noise;
+    osc.start(now);osc.stop(now+.14);
+    noise.start(now,random()*10);noise.stop(end);
+   }else if(cue==='bite'){
+    const osc=trackSource(context.createOscillator());
+    osc.type='sine';
+    osc.frequency.setValueAtTime(880,now);
+    osc.frequency.setValueAtTime(1180,now+.10);
+    osc.connect(env);
+    env.gain.setValueAtTime(0,now);
+    env.gain.linearRampToValueAtTime(.095*intensity,now+.01);
+    env.gain.linearRampToValueAtTime(0,now+.085);
+    env.gain.setValueAtTime(0,now+.10);
+    env.gain.linearRampToValueAtTime(.095*intensity,now+.11);
+    env.gain.linearRampToValueAtTime(0,end);
+    primary=osc;
+    osc.start(now);osc.stop(end);
+   }else if(cue==='reel'){
+    const osc=trackSource(context.createOscillator());
+    osc.type='triangle';
+    const baseHz=680+420*tension;
+    osc.frequency.setValueAtTime(baseHz,now);
+    osc.frequency.linearRampToValueAtTime(baseHz*1.12,end);
+    osc.connect(env);
+    env.gain.setValueAtTime(0,now);
+    env.gain.linearRampToValueAtTime(.055*intensity,now+.008);
+    env.gain.linearRampToValueAtTime(0,end);
+    primary=osc;
+    osc.start(now);osc.stop(end);
+   }else if(cue==='snap'){
+    const osc=trackSource(context.createOscillator());
+    osc.type='sawtooth';
+    osc.frequency.setValueAtTime(920,now);
+    osc.frequency.linearRampToValueAtTime(160,end);
+    osc.connect(env);
+    env.gain.setValueAtTime(0,now);
+    env.gain.linearRampToValueAtTime(.10*intensity,now+.006);
+    env.gain.linearRampToValueAtTime(0,end);
+    primary=osc;
+    osc.start(now);osc.stop(end);
+   }else if(cue==='catch'){
+    const osc=trackSource(context.createOscillator());
+    osc.type='sine';
+    osc.frequency.setValueAtTime(660,now);
+    osc.frequency.setValueAtTime(990,now+.13);
+    osc.connect(env);
+    env.gain.setValueAtTime(0,now);
+    env.gain.linearRampToValueAtTime(.095*intensity,now+.015);
+    env.gain.linearRampToValueAtTime(.035*intensity,now+.12);
+    env.gain.linearRampToValueAtTime(.10*intensity,now+.145);
+    env.gain.linearRampToValueAtTime(0,end);
+    primary=osc;
+    osc.start(now);osc.stop(end);
+   }
+   fishingVoices.add(voice);
+   fishingLastAt.set(cue,now);
+   recordFishingEvent(eventKey);
+   fishingPlayed++;lastFishingCue=cue;
+   primary.onended=()=>releaseFishingVoice(voice);
+   recordPeak();
+   return true;
+  }catch{
+   releaseFishingVoice(voice);
+   return false;
+  }
+ }
  function ringBikeBell(){
   const now=context.currentTime;
   if(disposed||!running||bell||now-bellAt<.45||typeof context.createOscillator!=='function')return false;
@@ -359,7 +509,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   if(next===running)return;
   running=next;
   if(running){startModulation();return;}
-  resetEcology();stopModulation();releaseRain();releaseBikeNoise();releaseBell();raining=false;
+  resetEcology();stopModulation();releaseRain();releaseBikeNoise();releaseBell();releaseAllFishingVoices();raining=false;
   for(const voice of stepVoices)releaseStreetVoice(voice);
   if(passing){releaseStreetVoice(passing);passing=null;}
   for(const voice of voices){resetParam(voice.gain.gain,0);voice.target=0;}
@@ -372,7 +522,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   voice.target=target;voice.gain.gain.setTargetAtTime(target,context.currentTime,fade);
  }
  return{
-  setRunning,ringBikeBell,footstep,
+  setRunning,ringBikeBell,playFishingCue,footstep,
   update(mix,scene){
    if(disposed||running===false)return;
    const placeId=scene?.place?.placeId;
@@ -394,15 +544,17 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
    if(running===false)resetParam(duckGain.gain,unit(value));
    else duckGain.gain.setTargetAtTime(unit(value),context.currentTime,fadeTime);
   },
-  silence(){if(!disposed){releaseBikeNoise();releaseBell();output.gain.cancelScheduledValues(0);output.gain.value=0;}},
+  silence(){if(!disposed){releaseBikeNoise();releaseBell();releaseAllFishingVoices();output.gain.cancelScheduledValues(0);output.gain.value=0;}},
   evidence:()=>({voices:disposed?0:voices.length,bufferBytes:disposed?0:buffer.length*buffer.numberOfChannels*4,fadeTimeConstant:fade,targets:Object.fromEntries(voices.map(v=>[v.kind,v.target])),gains:Object.fromEntries(voices.map(v=>[v.kind,v.gain.gain.value])),master:output.gain.value,duck:duckGain.gain.value,disposed,
    soundscape:{supported,enabled:{...enabled},running:Boolean(running),nodes:countNodes(),peakNodes,lfo:Boolean(lfo),crowdTarget:crowd?.target??0,
     rain:{active:Boolean(rain),target:rain?.target??0,cutoff:rain?.cutoff??0,failures:rainFailures},
    ecology:{period,greenEntered,deadline,event:event?.kind??null,end:event?.end??null,played},
-   street:{lastStep,activeSteps:stepVoices.size,passing:Boolean(passing),enclosure}}}),
+   street:{lastStep,activeSteps:stepVoices.size,passing:Boolean(passing),enclosure},
+   fishing:{active:fishingVoices.size,played:fishingPlayed,lastCue:lastFishingCue}}}),
   dispose(){
    if(disposed)return;
    setRunning(false);disposed=true;
+   fishingLastAt.clear();fishingEventIds.clear();fishingEventOrder.length=0;
    for(const v of voices){stop(v.source);disconnect(v.filter);disconnect(v.highpass);disconnect(v.gain);}
    if(crowd){stop(crowd.source);disconnect(crowd.filter);disconnect(crowd.gain);crowd=null;}
    voices.length=0;water=foliage=null;disconnect(output);disconnect(duckGain);buffer=null;
@@ -676,6 +828,7 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
   },
   retryMusic(){if(disposed)return;music?.retry();syncMusic();},
   ringBikeBell:()=>Boolean(wantsAmbience()&&context?.state==='running'&&graph?.ringBikeBell()),
+  playFishingCue:(cue,options)=>Boolean(!pending&&wantsAmbience()&&context?.state==='running'&&graph?.playFishingCue(cue,options)),
   preferences:()=>({...pref}),
   needsUnlock:()=>Boolean(wantsContext()&&context&&['suspended','interrupted'].includes(context.state)),
   async unlock(){await reconcile({gesture:true});},

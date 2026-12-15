@@ -55,6 +55,8 @@ import {createAmbientLife} from './ambient-life.mjs';
 import {createHeightRiverFog} from './height-river-fog.mjs';
 import {createCanopyFoliage} from './canopy-foliage.mjs';
 import {createCityWater} from './city-water.mjs';
+import {createFishingVisuals,FISHING_ACTIVE_PHASES} from './fishing-visuals.mjs';
+import {DEFAULT_FISHING_LOADOUT,FISHING_RODS,FISHING_BAITS} from './economy-catalog.mjs';
 import {isHistoricAlley,poleSiteClear} from './eye-level-streetscape.mjs';
 import {createStreetscapeKit} from './streetscape-details.mjs';
 import {buildPublicFurniture} from './procedural-public-furniture.mjs';
@@ -913,7 +915,7 @@ export function createArchBridgeLighting(archStructureMaterial) {
   };
 }
 
-export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, playerAppearance } = {}) {
+export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, cityAudio, playerAppearance } = {}) {
   if (!canvas) throw new TypeError('createWorld requires a canvas');
   if (!manifest || manifest.schemaVersion !== 1) throw new TypeError('Unsupported or missing world manifest schemaVersion');
   const heightEvidence=validateBuildingHeightEvidence(buildingHeightEvidence);
@@ -1011,7 +1013,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let clockTransition = null, lastRealtimeFrame;
   let facadeGlowCurrent=0,facadeGlowFrom=0,facadeGlowTarget=0,facadeGlowElapsed=0,facadeGlowDuration=0;
   const heritageKit=createHeritageKit({surfaces,createMaterial:materials.create});
-  const cityWater = createCityWater({ material: colorMaterial(0x437f92), quality: qualityMode });
+  const cityWater = createCityWater({ material: colorMaterial(0x437f92), quality: qualityMode, rippleParent:scene });
   const waterMat = cityWater.material;
   const shoreMat=useShoreWaterline(colorMaterial(0xffffff,{map:surfaces.texture('revetment'),side:THREE.DoubleSide}));shoreMat.userData.worldShared=true;
   const waterCutMat=colorMaterial(0xffffff,{map:surfaces.texture('earth'),side:THREE.DoubleSide});waterCutMat.userData.worldShared=true;
@@ -1189,7 +1191,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let routeLine = null, moveVelocity={x:0,z:0}, walkPhase=0,idlePhase=0,cameraFeetY=null;
   let streetSpot=null,streetEntryYaw=0,streetHeld=null,streetLine=null,streetLineTime=0,bitePuff=0;
   let streetSeat=null,streetTrickMove=null;
-  let streetFxTime=0,benchBlend=0,benchCamera=null,fishingWater=null;
+  let streetFxTime=0,benchBlend=0,benchCamera=null;
+  let fishingLoadout=DEFAULT_FISHING_LOADOUT,fishingCast=null,fishingSequence=0,fishingPulse=0;
   const foodPlay=createFoodPlay({onChange(state,event){
     if(event.type==='serve'){
       holdStreetItem(state.held.heldVisual,'food');
@@ -1230,24 +1233,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const streetPeerPosition=new THREE.Vector3();
   const riverPlay=createRiverPlay();
   const streetFx=new THREE.Group();
+  const fishingVisuals=createFishingVisuals({parent:worldRoot,maxActors:1});
   const steam=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial({
     color:0xece1c2,transparent:true,opacity:.55,depthWrite:false,
   }),12);
   steam.frustumCulled=false;
   const steamPiece=new THREE.Object3D();
-  const castLineGeometry=new THREE.BufferGeometry().setAttribute('position',new THREE.BufferAttribute(new Float32Array(6),3));
-  const castLine=new THREE.Line(castLineGeometry,new THREE.LineBasicMaterial({color:0xeaead1,transparent:true,opacity:.82}));
-  castLine.frustumCulled=false;
-  const bobber=new THREE.Mesh(new THREE.BoxGeometry(.19,.17,.19),new THREE.MeshBasicMaterial({color:0xff674d}));
-  const ripple=new THREE.Mesh(new THREE.RingGeometry(.82,1,16),new THREE.MeshBasicMaterial({
-    color:0xd1f1e7,transparent:true,opacity:.6,depthWrite:false,side:THREE.DoubleSide,
-  }));
-  ripple.rotation.x=-Math.PI/2;
-  const fishingRod=new THREE.Mesh(new THREE.BoxGeometry(.045,1,.045),new THREE.MeshLambertMaterial({color:0xa16d40}));
-  const rodTip=new THREE.Vector3(),rodGrip=new THREE.Vector3(),rodAxis=new THREE.Vector3();
-  const upAxis=new THREE.Vector3(0,1,0);
-  for(const object of [steam,castLine,bobber,ripple,fishingRod])object.visible=false;
-  streetFx.add(steam,castLine,bobber,ripple,fishingRod);
+  steam.visible=false;
+  streetFx.add(steam);
   worldRoot.add(streetFx);
   let spatialRevision=0,walkingGraphCache=null,pendingWalkingNetwork=null;
   let visitConnectionRevision=-1,visitConnections=[];
@@ -2288,6 +2281,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
 
   function releaseChunk(entry){
     if(streetSeat?.chunkKey===entry.key||streetSpot&&keyAt(streetSpot.x,streetSpot.z)===entry.key)exitStreetPlay();
+    else if(fishingCast&&keyAt(fishingCast.water.x,fishingCast.water.z)===entry.key)cancelFishing();
     seats.releaseChunk(entry.key);
     streetToys.releaseChunk(entry.key);
     streetLife.releaseChunk(entry.key);
@@ -2700,10 +2694,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         &&(!streetKind(spot).startsWith('food-')||spot.distance<=FOOD_PLAY_RADIUS))??null;
   }
 
-  function holdStreetItem(visual,kind){
+  function holdStreetItem(visual,kind,options){
     streetHeld=visual?Object.freeze({visual,kind}):null;
-    playerMade.setStreetProp(visual);
-    setStreetProp(streetHandView,visual);
+    playerMade.setStreetProp(visual,options);
+    setStreetProp(streetHandView,visual,options);
   }
 
   function streetSeated(){
@@ -2832,28 +2826,148 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const hadTrick=streetTricks.cancel();
     const hadToy=streetToys.exit({preserveHeld:preserveToyHold});
     streetTrickMove=null;
-    if(hadSpot){
-      foodPlay.exit();
-      riverPlay.exit();
-    }
+    if(hadSpot)foodPlay.exit();
+    cancelFishing();
+    riverPlay.exit();
     streetSpot=null;
-    fishingWater=null;
     return hadSpot||hadSeat||hadOrder||hadTrick||hadToy;
   }
 
-  function findFishingWater(spot){
+  function setFishingLoadout({rodSku,baitSku}={}){
+    if(disposed||!Object.hasOwn(FISHING_RODS,rodSku)||!Object.hasOwn(FISHING_BAITS,baitSku))return false;
+    fishingLoadout=Object.freeze({rodSku,baitSku});
+    return true;
+  }
+
+  function findFishingWater(spot,distance){
     const dx=Math.sin(spot.yaw),dz=Math.cos(spot.yaw);
-    for(let distance=4;distance<=44;distance+=1){
-      const x=spot.x+dx*distance,z=spot.z+dz*distance;
-      const water=findEntry(x,z)?.water.find(area=>regionContains(area,x,z));
-      if(water)return {x,y:waterHeightAt(water,x,z),z};
+    const x=spot.x+dx*distance,z=spot.z+dz*distance;
+    const water=findEntry(x,z)?.water.find(area=>regionContains(area,x,z));
+    const y=water&&waterHeightAt(water,x,z);
+    return Number.isFinite(y)?{x,y,z}:null;
+  }
+
+  function playFishingCue(cue,options){
+    cityAudio?.playFishingCue?.(cue,options);
+  }
+
+  function discardFishingReceipt(cast){
+    if(!cast?.recorded||cast.pending)return;
+    cast.recorded=false;
+    // A discarded cast may still have a receipt, but it can never be kept by this session.
+    void Promise.resolve().then(()=>onFishingAction('releaseCatch',{catchId:cast.id})).catch(()=>{});
+  }
+
+  function cancelFishing(){
+    if(streetKind(streetSpot)!=='river-fishing')return false;
+    const cast=fishingCast;
+    fishingCast=null;
+    streetSpot=null;
+    riverPlay.act('stow');
+    riverPlay.exit();
+    if(streetHeld?.kind==='catch')holdStreetItem(null);
+    fishingVisuals.hide('local');
+    cityWater.clearRipples();
+    discardFishingReceipt(cast);
+    return true;
+  }
+
+  function submitFishingAction(cast,method,request,accept){
+    cast.pending=method;
+    const finish=ok=>{
+      cast.pending=null;
+      if(ok)cast.recorded=method==='beginFishingCast'&&Boolean(onFishingAction);
+      if(disposed||cast!==fishingCast){
+        discardFishingReceipt(cast);
+        return;
+      }
+      if(ok)accept();
+      else if(method==='beginFishingCast')fishingCast=null;
+    };
+    if(!onFishingAction){
+      finish(method!=='keepCatch'&&cast.loadout.baitSku===DEFAULT_FISHING_LOADOUT.baitSku
+        &&cast.loadout.rodSku===DEFAULT_FISHING_LOADOUT.rodSku);
+    }else{
+      // The request owns this cast until its receipt settles. Exit can invalidate it.
+      void Promise.resolve().then(()=>cast===fishingCast&&onFishingAction(method,request))
+        .then(result=>finish(result===true||result?.ok===true),()=>finish(false));
     }
-    return null;
+    return true;
+  }
+
+  function startFishingCast(river){
+    const distance=8+8*(river.rod?.charge??0);
+    const water=findFishingWater(streetSpot,distance);
+    if(!water)return false;
+    const loadout=fishingLoadout,id=`cast:${streetSession}:${++fishingSequence}`;
+    const cast={id,water,distance,loadout,pending:null,recorded:false,held:null};
+    fishingCast=cast;
+    return submitFishingAction(cast,'beginFishingCast',{castId:id,...loadout},()=>{
+      riverPlay.act('cast',{castId:id,rodEffects:FISHING_RODS[loadout.rodSku].effect,
+        baitEffects:FISHING_BAITS[loadout.baitSku].effect});
+      playFishingCue('cast',{eventId:`${id}:cast`});
+      syncStreetEffects(cameraMode==='first');
+    });
+  }
+
+  function actFishing(action,river){
+    const cast=fishingCast;
+    if(action==='stow'||action==='charge-cancel')return cancelFishing();
+    if(cast?.pending)return false;
+    if(action==='interact'){
+      action={idle:'cast',charging:'cast',escaped:'cast',biting:'hook'}[river.phase];
+    }
+    if(!cast?.held&&['idle','charging','escaped'].includes(river.phase)){
+      if(action==='cast')return startFishingCast(river);
+      if(action==='charge-start'&&river.phase!=='charging'){
+        riverPlay.act(action);
+        syncStreetEffects(cameraMode==='first');
+        return true;
+      }
+    }
+    if((action==='hook'||action==='reel')&&river.phase==='biting'){
+      riverPlay.act('hook');
+      fishingPulse=0;
+      return true;
+    }
+    if(river.phase==='fighting'&&(action==='reel-start'||action==='reel-stop')){
+      riverPlay.act(action);
+      return true;
+    }
+    if(action==='hold'&&river.catch){
+      cast.held=river.catch;
+      riverPlay.act(action);
+      holdStreetItem(cast.held.heldVisual,'catch',cast.held);
+      fishingVisuals.hide('local');
+      return true;
+    }
+    const caught=river.catch??cast?.held;
+    if(!caught||!['keep','release'].includes(action)||action==='keep'&&caught.kind==='souvenir')return false;
+    const {catchId,id:speciesId,weightG,lengthCm}=caught;
+    const request=action==='keep'?{catchId,speciesId,weightG,lengthCm}:{catchId};
+    return submitFishingAction(cast,action==='keep'?'keepCatch':'releaseCatch',request,()=>{
+      const next=riverPlay.act(action);
+      riverPlay.act('stow');
+      if(streetHeld?.kind==='catch')holdStreetItem(null);
+      if(next.quip)showStreetLine(next.quip);
+      fishingCast=null;
+      fishingVisuals.hide('local');
+      cityWater.clearRipples();
+    });
+  }
+
+  function fishingSnapshot(river=riverPlay.getState()){
+    if(streetKind(streetSpot)!=='river-fishing')return null;
+    const caught=river.catch??fishingCast?.held;
+    return {phase:caught?'caught':river.phase,rodSku:fishingCast?.loadout.rodSku??fishingLoadout.rodSku,
+      bend:river.rod?.bend??0,tension:river.rod?.tension??0,castProgress:river.rod?.castProgress??0,
+      fishId:caught?.id??null,weightG:caught?.weightG??null};
   }
 
   function actStreetPlay(action,value){
     if(disposed)return false;
     if(action==='exit')return exitStreetPlay();
+    if(action==='stow'&&cancelFishing())return true;
     const interior=streetToyContext();
     if(riding()||photoMode||interior)return false;
     if(action==='sit')return sitStreetSeat(value);
@@ -2898,8 +3012,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       return true;
     }
     if(action==='bite'&&streetHeld?.kind==='food')return foodPlay.bite();
-    if(!streetSpot&&action==='interact'){
+    if(!streetSpot&&(action==='interact'||action==='charge-start'||action==='cast')){
       const spot=streetCandidate();
+      if(action!=='interact'&&(streetSeat||streetKind(spot)!=='river-fishing'
+        ||streetOrders.getState().phase!=='idle'||streetTricks.getState().phase==='active'))return false;
       if(!spot)return sitStreetSeat();
       streetSpot=spot;
       streetEntryYaw=player.yaw;
@@ -2908,9 +3024,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       const kind=streetKind(spot);
       if(kind==='food-stinky-tofu')foodPlay.start(spot,player);
       if(kind.startsWith('river-')){
-        riverPlay.enter(spot,player);
-        if(kind==='river-fishing')return actStreetPlay('cast');
+        const river=riverPlay.enter(spot,player);
+        if(!river.spot){streetSpot=null;return false;}
         moveVelocity={x:0,z:0};
+        if(kind==='river-fishing'&&action!=='interact')return actFishing(action,river);
       }
       return true;
     }
@@ -2932,29 +3049,17 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }else if(kind==='river-bench'){
       if(action==='interact')exitStreetPlay();
     }else if(kind==='river-fishing'){
-      if((action==='cast'||action==='interact')&&river.phase==='idle'){
-        fishingWater=findFishingWater(streetSpot);
-        riverPlay.act('cast');
-      }else if((action==='reel'||action==='interact')&&river.phase==='biting'){
-        const caught=riverPlay.act('reel').catch;
-        if(caught)onStreetFind?.('catch',caught.id);
-      }else if(river.phase==='caught'&&(action==='hold'||action==='release')){
-        const next=riverPlay.act(action);
-        if(action==='hold'){
-          holdStreetItem(next.held.heldVisual,'catch');
-          exitStreetPlay();
-        }else{
-          showStreetLine(next.quip);
-          fishingWater=null;
-        }
-      }
+      return actFishing(action,river);
     }
     return true;
   }
 
   function getStreetPlayState(){
+    const river=riverPlay.getState();
     return {spot:streetSpot,candidate:streetSpot?null:streetCandidate(),
-      food:foodPlay.getState(),river:riverPlay.getState(),held:streetHeld,
+      food:foodPlay.getState(),river:{...river,castId:fishingCast?.id??river.castId,
+        pending:fishingCast?.pending??null,water:fishingCast?{...fishingCast.water}:null},
+      held:streetHeld,
       line:streetLineTime>0?streetLine:null,order:streetOrders.getState(),trick:streetTricks.getState(),
       seat:streetSeat?{...streetSeat}:null,seats:seats.getState(),toys:streetToys.getState()};
   }
@@ -2988,10 +3093,37 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       return;
     }
     if(kind.startsWith('food-'))foodPlay.update(dt,player);
-    if(kind.startsWith('river-'))riverPlay.update(dt,{position:player,clockHour:clock.hour});
+    if(kind==='river-bench')riverPlay.update(dt,{position:player,clockHour:clock.hour});
+    if(kind!=='river-fishing')return;
+    playerMade.root.rotation.y=bodyHeading(Math.sin(streetSpot.yaw),Math.cos(streetSpot.yaw));
+    if(fishingCast?.pending)return;
+    const previous=riverPlay.getState().phase;
+    const river=riverPlay.update(dt,{position:player,clockHour:clock.hour});
+    const cast=fishingCast;
+    if(!cast||cast.held)return;
+    let cue=null;
+    if(river.phase==='waiting'&&previous!==river.phase)cue='splash';
+    if(river.phase==='biting'&&previous!==river.phase)cue='bite';
+    if(river.phase==='fighting'){
+      cast.water=findFishingWater(streetSpot,Math.min(cast.distance,river.rod.lineLengthM))??cast.water;
+      fishingPulse-=dt;
+      if(fishingPulse<=0){cue='reel';fishingPulse=.45;}
+    }
+    if(river.phase==='caught'&&previous!==river.phase)cue='catch';
+    if(river.phase==='escaped'&&previous!==river.phase){
+      playFishingCue('snap',{eventId:`${cast.id}:snap`});
+      discardFishingReceipt(cast);
+      fishingCast=null;
+      cityWater.clearRipples();
+    }
+    if(cue){
+      cityWater.emitRipple({...cast.water,strength:cue==='reel'?.8:1});
+      playFishingCue(cue,{tension:river.rod?.tension,eventId:cue==='reel'?undefined:`${cast.id}:${cue}`});
+    }
+    if(cue==='catch')onStreetFind?.('catch',river.catch.id);
   }
 
-  function syncStreetEffects(firstPerson){
+  function syncStreetEffects(firstPerson,dt=0){
     const food=foodPlay.getState(),river=riverPlay.getState();
     streetHandView.visible=firstPerson&&!riding()&&Boolean(streetHeld)&&!toyHandView.children.length;
     if(firstPerson&&(streetHandView.visible||toyHandView.children.length)){
@@ -3028,37 +3160,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
       steam.instanceMatrix.needsUpdate=true;
     }
-    const rod=river.rod,water=fishingWater,wet=Boolean(rod?.bobber&&water);
-    fishingRod.visible=Boolean(rod);
-    castLine.visible=Boolean(rod&&water&&river.phase!=='caught');
-    bobber.visible=wet;
-    ripple.visible=wet;
-    if(!rod)return;
-    const faceX=Math.sin(streetSpot.yaw),faceZ=Math.cos(streetSpot.yaw);
-    const swing=river.phase==='casting'?Math.sin(rod.castProgress*Math.PI):0;
-    rodGrip.set(player.x+faceZ*.38+faceX*.4,player.y+1.06,player.z-faceX*.38+faceZ*.4);
-    const reach=river.phase==='caught'?.45:1.95-1.4*swing;
-    rodTip.set(rodGrip.x+faceX*reach,rodGrip.y+.8+swing*1.2,rodGrip.z+faceZ*reach);
-    rodAxis.subVectors(rodTip,rodGrip);
-    fishingRod.position.copy(rodGrip).addScaledVector(rodAxis,.5);
-    fishingRod.scale.y=rodAxis.length();
-    fishingRod.quaternion.setFromUnitVectors(upAxis,rodAxis.normalize());
-    if(!water)return;
-    const float=rod.bobber;
-    const drift=float?.lateralOffsetM??0;
-    const x=water.x+faceZ*drift,z=water.z-faceX*drift;
-    const y=water.y+(float?.heightOffsetM??0)+.075;
-    bobber.position.set(x,y,z);
-    ripple.position.set(x,water.y+.025,z);
-    ripple.scale.setScalar(float?.submerged ? .55+float.splash : .28+.06*Math.sin(streetFxTime*4));
-    if(castLine.visible){
-      const end=rod.castProgress;
-      const points=castLineGeometry.attributes.position;
-      points.setXYZ(0,rodTip.x,rodTip.y,rodTip.z);
-      points.setXYZ(1,THREE.MathUtils.lerp(rodTip.x,x,end),THREE.MathUtils.lerp(rodTip.y,y,end)+swing*.7,
-        THREE.MathUtils.lerp(rodTip.z,z,end));
-      points.needsUpdate=true;
-    }
+    if(streetKind(streetSpot)==='river-fishing'&&FISHING_ACTIVE_PHASES.includes(river.phase)){
+      fishingVisuals.update({...river,origin:player,water:fishingCast?.water,
+        rodSku:fishingCast?.loadout.rodSku??fishingLoadout.rodSku,
+        facing:{x:Math.sin(streetSpot.yaw),z:Math.cos(streetSpot.yaw)}},dt);
+    }else fishingVisuals.hide('local');
   }
 
   function updateCamera(dt=0,forceShelter=true) {
@@ -3079,7 +3185,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const seatOffset=streetSeat?.40:benchBlend*.62;
     const focusX=benchBlend?THREE.MathUtils.lerp(player.x,benchCamera.x,benchBlend):player.x;
     const focusZ=benchBlend?THREE.MathUtils.lerp(player.z,benchCamera.z,benchBlend):player.z;
-    syncStreetEffects(mode==='first'&&!photoMode);
+    syncStreetEffects(mode==='first'&&!photoMode,dt);
     const fx=Math.sin(aim.yaw),fz=-Math.cos(aim.yaw);
     const support=inWuyi(player.x,player.z)?authoredSurface(player.x,player.z,player.groundY):null;
     const passage=support && (support.id==='wuyi-court-lower'||support.id==='wuyi-court-gallery'||
@@ -3673,12 +3779,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   function prepareFrame(forceShadow = false) {
     if(friends){
-      const now=performance.now(),spotKind=streetKind(streetSpot),body=playerMade.root;
+      const now=performance.now(),body=playerMade.root;
       friends.frame(now,{renderOriginX,renderOriginZ,x:player.x,z:player.z},()=>{
         const {x,y,z}=body.position;
-        const held=streetHeld?.visual;
-        return {x,y,z,yaw:body.rotation.y,mode:riding()?'bike':streetSeated()?'sit':spotKind==='river-fishing'?'fish':'walk',
-          heldItem:held==='olive-grass-carp'||held==='spotted-mandarin-fish'?'fish-trophy':held??null};
+        const fishing=fishingSnapshot();
+        return {x,y,z,yaw:body.rotation.y,mode:riding()?'bike':streetSeated()?'sit':fishing?'fish':'walk',
+          heldItem:fishing?.fishId?'fish-trophy':streetHeld?.visual??null,fishing};
       },riding()?null:playerMade,streetHeld?.visual);
       if(streetPeers.size){
         const visible=new Map(friends.actors().map(actor=>[actor.id,actor]));
@@ -4062,11 +4168,15 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
 
   function dispose() {
     if (disposed) return;
+    cancelFishing();
     disposed = true;
+    canvas.ownerDocument?.defaultView?.removeEventListener?.('blur',cancelFishing);
+    canvas.ownerDocument?.removeEventListener?.('visibilitychange',cancelHiddenFishing);
     for(const id of streetPeers)removeStreetPeerPresentation(id);
     friends?.dispose();friends=undefined;
     bike.dispose();
     camera.remove(streetHandView);disposeTree(streetHandView);
+    fishingVisuals.dispose();
     worldRoot.remove(streetFx);disposeTree(streetFx);
     camera.remove(handlebars);handlebars.dispose();handlebars.geometry.dispose();handlebars.material.dispose();
     traffic.dispose();
@@ -4148,6 +4258,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     isDecorativeVisual,bike,nearestFootSurface,updateCamera,photoSubjects,get qualityMode(){return qualityMode;},
     getLastCapture
   });
+  function cancelHiddenFishing(){
+    if(canvas.ownerDocument?.hidden)cancelFishing();
+  }
+  canvas.ownerDocument?.defaultView?.addEventListener?.('blur',cancelFishing);
+  canvas.ownerDocument?.addEventListener?.('visibilitychange',cancelHiddenFishing);
   // Additional queries preserve the published enumerable control surface.
   return Object.defineProperties(world,{
     getStreetLifeSpots:{value:streetLife.getStreetLifeSpots},
@@ -4156,6 +4271,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     getStreetPlayState:{value:getStreetPlayState},
     actStreetPlay:{value:actStreetPlay},
     exitStreetPlay:{value:exitStreetPlay},
+    setFishingLoadout:{value:setFishingLoadout},
+    setFishingAudio:{value:audio=>{cityAudio=audio;}},
+    cancelFishing:{value:cancelFishing},
     applyStreetEconomyEffects:{value:applyStreetEconomyEffects},
     getStreetToyState:{value:streetToys.getState},
     restoreStreetToyEquipment:{value:streetToys.restoreEquipment},
@@ -4164,8 +4282,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     removeStreetPeerPresentation:{value:removeStreetPeerPresentation},
     attachFriends:{value:create=>{
       for(const id of streetPeers)removeStreetPeerPresentation(id);
+      if(friends)cancelFishing();
       friends?.dispose();
-      friends=create({scene,surfaces});
+      friends=create({scene,surfaces,onDisconnect:cancelFishing});
       return friends;
     }},
     inspectFriends:{value:()=>friends?.inspect()??[]},

@@ -21,7 +21,7 @@ export function createMultiplayerClient({
   onStatus = () => {}, onPeer = () => {}, onDrop = () => {}, onClear = () => {},
   onSocial = () => {}, lifecycle = globalThis.window,
 } = {}) {
-  let socket, timer, status = 'idle', seq = 0, lastSent = -Infinity, self;
+  let socket, timer, status = 'idle', seq = 0, lastSent = -Infinity, self, sendsFishing = false;
   let social = false, inviteSeq = 0, outgoing;
   const members = new Map();
   const seats = new Map();
@@ -39,6 +39,7 @@ export function createMultiplayerClient({
     lifecycle?.removeEventListener('offline', goOffline);
     lifecycle?.removeEventListener('pagehide', unload);
     self = undefined;
+    sendsFishing = false;
     social = false;
     outgoing = undefined;
     members.clear();
@@ -178,14 +179,19 @@ export function createMultiplayerClient({
   }
   function update(readState, at = now()) {
     if (status !== 'joined' || at - lastSent < STATE_INTERVAL_MS) return;
-    const state = validateClientMessage({...readState(), v, type: 'state', seq});
+    const sample = readState();
+    const state = validateClientMessage({
+      ...sample, v, type: 'state', seq,
+      ...(sendsFishing && sample?.fishing === undefined && {fishing: null}),
+    });
     if (state && send(state)) {
+      sendsFishing ||= Object.hasOwn(state, 'fishing');
       seq++;
       lastSent = at;
     }
   }
   function act(type, fields) {
-    if (status !== 'joined') return false;
+    if (status !== 'joined' || type === 'state') return false;
     const message = validateClientMessage({...fields, v, type, ...(type === 'drink_invite' && {inviteSeq})});
     if (!message) return false;
     if (socialActions.includes(type) && !supportsSocial(message.targetId)) return false;

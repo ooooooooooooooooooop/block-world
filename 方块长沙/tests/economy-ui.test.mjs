@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { ACTIVITIES, PRODUCTS } from '../src/economy-catalog.mjs';
-import { createEconomyState, ECONOMY_CODES, equip, gift, purchase, settle, use } from '../src/economy-core.mjs';
+import { ACTIVITIES, FISHING_BAITS, FISHING_RODS, PRODUCTS } from '../src/economy-catalog.mjs';
+import {
+  beginFishingCast, createEconomyState, ECONOMY_CODES, equip, gift, keepCatch,
+  purchase, releaseCatch, selectFishingGear, sellCatch, settle, use,
+} from '../src/economy-core.mjs';
 import { createEconomyUi, formatEconomyError } from '../src/economy-ui.mjs';
 import { streetPlayControls } from '../src/game-hud.mjs';
 import { DEFAULT_LOCALE, setLocale } from '../src/i18n.mjs';
@@ -145,17 +148,17 @@ test('economy-ui handles purchase, use, equip and gift callbacks with live snaps
   ui.render(state);
   assert.equal(doc.getElementById('wallet-balance').textContent, '95');
 
-  // Buy hot milk tea (8) x2
+  // Buy hot milk tea (16) x2
   const buyTea1 = await ui.handleAction('purchase', 'hot-milk-tea');
   assert.equal(buyTea1.ok, true);
-  assert.equal(doc.getElementById('wallet-balance').textContent, '87');
-  await ui.handleAction('purchase', 'hot-milk-tea');
   assert.equal(doc.getElementById('wallet-balance').textContent, '79');
+  await ui.handleAction('purchase', 'hot-milk-tea');
+  assert.equal(doc.getElementById('wallet-balance').textContent, '63');
 
-  // Buy glow bracelet (35) and equip it
+  // Buy glow bracelet (12) and equip it
   const buyBracelet = await ui.handleAction('purchase', 'glow-bracelet');
   assert.equal(buyBracelet.ok, true);
-  assert.equal(doc.getElementById('wallet-balance').textContent, '44');
+  assert.equal(doc.getElementById('wallet-balance').textContent, '51');
   const eqRes = await ui.handleAction('equip', 'glow-bracelet');
   assert.equal(eqRes.ok, true);
   assert.match(doc.getElementById('inventory-panel').innerHTML, /已装备/);
@@ -167,14 +170,15 @@ test('economy-ui handles purchase, use, equip and gift callbacks with live snaps
   assert.equal(giftRes.ok, true);
   assert.deepEqual(events.at(-1), ['gift', 'hot-milk-tea', 'npc:zhou']);
 
-  // Trying to buy funny-mask (80) with balance 44 shows insufficient funds error
+  // Buy iced-drink (15) -> balance 36; trying to buy funny-mask (48) shows insufficient funds error
+  await ui.handleAction('purchase', 'iced-drink');
+  assert.equal(doc.getElementById('wallet-balance').textContent, '36');
   const failBuy = await ui.handleAction('purchase', 'funny-mask');
   assert.equal(failBuy.ok, false);
   assert.equal(failBuy.code, ECONOMY_CODES.INSUFFICIENT_FUNDS);
   assert.ok(doc.getElementById('shop-panel').innerHTML.includes(formatEconomyError(ECONOMY_CODES.INSUFFICIENT_FUNDS)));
 
   // Gifting when no target nearby returns invalid_target
-  await ui.handleAction('purchase', 'iced-drink');
   nearbyTarget = null;
   const failGift = await ui.handleAction('gift', 'iced-drink');
   assert.equal(failGift.ok, false);
@@ -266,12 +270,106 @@ test('index.html downgrades legacy tourist tools into #tools-menu and removes ma
   assert.doesNotMatch(touchActionsMatch[0], /id="touch-photo"/);
 });
 
+test('economy-ui supports fishing rods/baits, switching back to free gear, fish basket and fish market', async () => {
+  const doc = makeMockDoc();
+  let state = createEconomyState();
+  for (let i = 1; i <= 4; i++) {
+    state = settle(state, {
+      activityId: 'street-skill-challenge',
+      settlementId: `fish-seed-${i}`,
+      outcome: 'excellent',
+    }).snapshot;
+  }
+  // Balance: 140
+  state = beginFishingCast(state, { castId: 'cast-1' }).snapshot;
+  state = keepCatch(state, { catchId: 'cast-1', speciesId: 'topmouth-culter', weightG: 500, lengthCm: 36 }).snapshot;
+  state = beginFishingCast(state, { castId: 'cast-2' }).snapshot;
+  state = keepCatch(state, { catchId: 'cast-2', speciesId: 'crayfish', weightG: 52, lengthCm: 11 }).snapshot;
+
+  let opSeq = 0;
+  const nextOp = () => `fish-op-${++opSeq}`;
+  const ui = createEconomyUi({
+    doc,
+    onPurchase: async ({ sku, quantity }) => {
+      const res = purchase(state, { operationId: nextOp(), sku, quantity });
+      if (res.ok) state = res.snapshot;
+      return res;
+    },
+    onSelectFishingGear: async ({ rodSku, baitSku }) => {
+      const res = selectFishingGear(state, { operationId: nextOp(), rodSku, baitSku });
+      if (res.ok) state = res.snapshot;
+      return res;
+    },
+    onSellCatch: async ({ catchId }) => {
+      const res = sellCatch(state, { catchId });
+      if (res.ok) state = res.snapshot;
+      return res;
+    },
+    onReleaseCatch: async ({ catchId }) => {
+      const res = releaseCatch(state, { catchId });
+      if (res.ok) state = res.snapshot;
+      return res;
+    },
+  });
+
+  ui.render(state);
+  const shopHtml = doc.getElementById('shop-panel').innerHTML;
+  const invHtml = doc.getElementById('inventory-panel').innerHTML;
+  for (const sku of [...Object.keys(FISHING_RODS), ...Object.keys(FISHING_BAITS)]) {
+    assert.match(shopHtml, new RegExp(`data-sku="${sku}"`), `shop missing ${sku}`);
+  }
+  assert.match(shopHtml, /id="fish-market"/);
+  assert.match(invHtml, /id="fish-basket"/);
+  assert.match(shopHtml, /湘江翘嘴/);
+  assert.match(invHtml, /小龙虾/);
+
+  // Purchase elastic-rod (98) and quick-bait (10), select them, then switch back to free gear
+  assert.equal((await ui.handleAction('purchase', 'elastic-rod')).ok, true);
+  assert.equal((await ui.handleAction('purchase', 'quick-bait')).ok, true);
+  assert.equal(doc.getElementById('wallet-balance').textContent, '32');
+  assert.match(doc.getElementById('inventory-panel').innerHTML, /剩余 1/);
+
+  assert.equal((await ui.handleAction('select-rod', 'elastic-rod')).ok, true);
+  assert.equal((await ui.handleAction('select-bait', 'quick-bait')).ok, true);
+  assert.deepEqual(state.fishingLoadout, { rodSku: 'elastic-rod', baitSku: 'quick-bait' });
+
+  assert.equal((await ui.handleAction('select-rod', 'basic-rod')).ok, true);
+  assert.equal((await ui.handleAction('select-bait', 'plain-bait')).ok, true);
+  assert.deepEqual(state.fishingLoadout, { rodSku: 'basic-rod', baitSku: 'plain-bait' });
+
+  // Sell topmouth-culter (500g * 40 / 500 = 40 coins) and release crayfish
+  const sellRes = await ui.handleAction('sell-catch', 'cast-1');
+  assert.equal(sellRes.ok, true);
+  assert.equal(doc.getElementById('wallet-balance').textContent, '72');
+  assert.equal(Object.hasOwn(state.fishBasket, 'cast-1'), false);
+
+  const relRes = await ui.handleAction('release-catch', 'cast-2');
+  assert.equal(relRes.ok, true);
+  assert.equal(doc.getElementById('wallet-balance').textContent, '72');
+  assert.equal(Object.keys(state.fishBasket).length, 0);
+
+  // Verify full English rendering with fish in basket
+  state = beginFishingCast(state, { castId: 'cast-en' }).snapshot;
+  state = keepCatch(state, { catchId: 'cast-en', speciesId: 'mandarin-fish', weightG: 600, lengthCm: 30 }).snapshot;
+  try {
+    setLocale('en');
+    ui.render(state);
+    assert.doesNotMatch(doc.getElementById('shop-panel').innerHTML, /\p{Script=Han}/u);
+    assert.doesNotMatch(doc.getElementById('inventory-panel').innerHTML, /\p{Script=Han}/u);
+    assert.match(doc.getElementById('shop-panel').innerHTML, /Mandarin Fish/);
+    assert.match(doc.getElementById('inventory-panel').innerHTML, /Fish Basket/);
+  } finally {
+    setLocale(DEFAULT_LOCALE);
+  }
+  ui.dispose();
+});
+
 test('streetPlayControls removes catch-photo/photo and provides sandbox street actions', () => {
   const fishingCaught = streetPlayControls({
     spot: { interactionKind: 'river-fishing' },
-    river: { phase: 'caught', catch: { name: '湘江翘嘴', nameEn: 'Topmouth culter' }, quip: '好大一条！' },
+    river: { phase: 'caught', catch: { id: 'topmouth-culter', kind: 'fish', name: '湘江翘嘴', nameEn: 'Topmouth culter', weightG: 500, lengthCm: 36, rarity: 'common' }, quip: '好大一条！' },
   });
-  assert.deepEqual(fishingCaught.buttons.map(b => b.action), ['hold', 'release', 'exit']);
+  assert.deepEqual(fishingCaught.buttons.map(b => b.action), ['keep', 'hold', 'release', 'exit']);
 
   const heldFood = streetPlayControls({ held: { kind: 'food' }, toy: { sku: 'bubble-wand' } });
   assert.deepEqual(heldFood.buttons.map(b => b.action), ['bite', 'share', 'stow', 'use-toy']);

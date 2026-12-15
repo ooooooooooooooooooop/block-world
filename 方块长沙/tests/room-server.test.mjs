@@ -5,7 +5,8 @@ import { request } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { startRoomServer } from '../server/room-server.mjs';
-import { BUBBLE_PRESETS, GIFT_INVITE_MS, MAX_PAYLOAD_BYTES, MAX_ROOM_PEERS, SOCIAL_CAPABILITY } from '../server/room-protocol.mjs';
+import { BUBBLE_PRESETS, FISHING_SNAPSHOT_TTL_MS, GIFT_INVITE_MS, MAX_PAYLOAD_BYTES,
+  MAX_ROOM_PEERS, SOCIAL_CAPABILITY } from '../server/room-protocol.mjs';
 
 const join = { v: 1, type: 'join', roomCode: 'Cs01', name: '小湘', avatar: 'rider' };
 const state = { v: 1, type: 'state', seq: 1, x: -2, y: 0, z: 3, yaw: 0.5, mode: 'bike', heldItem: 'tofu-cup' };
@@ -85,6 +86,41 @@ test('ninth join gets room_full and a policy close', async t => {
   extra.send(join);
   assert.equal((await extra.next()).code, 'room_full');
   assert.equal(await extra.closed, 1008);
+});
+
+test('mixed v1 room relays only approved fishing fields and expires the roster snapshot', async t => {
+  let time = 0;
+  const server = await fixture(t, {now: () => time});
+  const fisher = await enter(server, social);
+  const legacy = await enter(server);
+  await fisher.next();
+  const fishing = {phase:'caught', rodSku:'basic-rod', bend:.3, tension:.4, castProgress:1,
+    fishId:'grass-carp', weightG:1300};
+  const fraud = {balance:1234, fishBasket:{}, fishReceipts:{}, settlementId:'fish-sale:abc', operation:'sellCatch'};
+  const caught = {...state, mode:'fish', heldItem:'fish-trophy', fishing};
+  fisher.send({...caught, ...fraud, fishing:{...fishing, ...fraud}});
+  const relay = {peerId:fisher.welcome.peerId, type:'peer_state'};
+  assert.deepEqual(await legacy.next(), {...caught, ...relay});
+  legacy.send(state);
+  assert.deepEqual(await fisher.next(), {...state, type:'peer_state', peerId:legacy.welcome.peerId});
+  fisher.send({...caught, seq:0, fishing:null});
+  fisher.send({...caught, seq:2, fishing:{...fishing, weightG:50000}});
+  assert.equal((await fisher.next()).code, 'invalid_message');
+
+  time = FISHING_SNAPSHOT_TTL_MS - 1;
+  const fresh = await enter(server);
+  assert.deepEqual(fresh.welcome.peers[0].state.fishing, fishing);
+  assert.equal(fresh.welcome.peers[0].state.seq, caught.seq);
+  assert.equal((await legacy.next()).type, 'peer_join');
+  time++;
+  const late = await enter(server);
+  assert.equal(late.welcome.peers[0].state.fishing, null);
+  assert.equal(late.welcome.peers[0].state.heldItem, null);
+  assert.equal((await legacy.next()).type, 'peer_join');
+  fisher.send({...caught, seq:2, fishing:null});
+  assert.deepEqual(await legacy.next(), {...caught, ...relay, seq:2, heldItem:null, fishing:null});
+  fisher.socket.close(1000);
+  assert.deepEqual(await legacy.next(), {v:1, type:'peer_leave', peerId:fisher.welcome.peerId});
 });
 
 test('invalid messages are private errors and oversized packets close only their sender', async t => {
@@ -205,7 +241,7 @@ test('drink replies are private and target-bound with one outcome before expiry'
 });
 
 test('filters social traffic for legacy peers and keeps a full UTF-8 roster within the packet limit', async t => {
-  const server = await fixture(t);
+  const server = await fixture(t, {now: () => 0});
   const a = await enter(server,social);
   const b = await enter(server,social);
   await a.next();
@@ -225,7 +261,10 @@ test('filters social traffic for legacy peers and keeps a full UTF-8 roster with
   a.send({v:1,type:'pose',poseId:'raise-fish'});
   assert.equal((await old.next()).poseId,'raise-fish');
   const denseRoom = {roomCode:'DENSE',name:'😺'.repeat(16),avatar:'x'.repeat(32),...social};
-  const denseState = {...state,x:Number.MAX_VALUE,y:-Number.MAX_VALUE,z:Number.MAX_VALUE,heldItem:'x'.repeat(32)};
+  const fishing = {phase:'caught', rodSku:'carbon-rod', bend:1, tension:1, castProgress:1,
+    fishId:'bighead-carp', weightG:3150};
+  const denseState = {...state, x:Number.MAX_VALUE, y:-Number.MAX_VALUE, z:Number.MAX_VALUE,
+    mode:'fish', heldItem:'x'.repeat(32), fishing};
   const prior = [];
   for (let i=0;i<MAX_ROOM_PEERS-1;i++) {
     const peer = await enter(server,denseRoom);
@@ -245,6 +284,7 @@ test('filters social traffic for legacy peers and keeps a full UTF-8 roster with
   }
   assert.deepEqual(roster.map(peer=>peer.peerId),prior);
   assert.ok(roster.every(peer=>peer.state.x===Number.MAX_VALUE));
+  for (const peer of roster) assert.deepEqual(peer.state.fishing, fishing);
 });
 
 test('origin policy accepts loopback or explicit origins and rejects unrelated sites', async t => {

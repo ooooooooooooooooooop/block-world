@@ -12,6 +12,7 @@ const SUITES = [
   'tests/browser-a11y-postcard.mjs',
   'tests/browser-multiplayer.mjs',
   'tests/browser-economy.mjs',
+  'tests/browser-fishing.mjs',
 ];
 
 export function resolvePlaywrightPath() {

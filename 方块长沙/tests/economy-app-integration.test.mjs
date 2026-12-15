@@ -7,10 +7,10 @@ import {createPlaySession} from '../src/play-session.mjs';
 import {createEconomyUi,formatCoins,formatEconomyError} from '../src/economy-ui.mjs';
 import {ECONOMY_CODES as economyCodes,economyResult} from '../src/economy-core.mjs';
 import {openEconomyStore} from '../src/economy-store.mjs';
-import {PRODUCTS} from '../src/economy-catalog.mjs';
+import {DEFAULT_FISHING_LOADOUT,PRODUCTS} from '../src/economy-catalog.mjs';
 import {createStreetOrders,STREET_ORDER_COOK_DURATION_SECONDS} from '../src/street-orders.mjs';
 import {FOOD_RECIPES,NOODLE_STYLES} from '../src/food-play.mjs';
-import {createUndergroundMapFocusState,streetPlayControls} from '../src/game-hud.mjs';
+import {createUndergroundMapFocusState,streetPlayControls,updateFishingMeter} from '../src/game-hud.mjs';
 import {createStreetTricks,TRICK_ACTIONS} from '../src/street-tricks.mjs';
 import {createExportLock} from '../src/postcard-zip.mjs';
 import * as i18n from '../src/i18n.mjs';
@@ -22,7 +22,7 @@ const app=appBody().replace(/import\('\.(\/[^']+)'\)/g,"loadModule('.$1')");
 const orderReward={activityId:'street-stall-order',settlementId:'order-1',outcome:'excellent'};
 const position={x:0,y:0,z:0};
 
-function ledgerFixture(){
+export function ledgerFixture(){
   let committed,holdCommit,queue=Promise.resolve();
   const indexedDB={open(){
     const request={result:{
@@ -61,8 +61,9 @@ function ledgerFixture(){
   return {open:()=>openEconomyStore({indexedDB}),beforeCommit(fn){holdCommit=fn;},read:()=>structuredClone(committed)};
 }
 
-function fixture(ledger=ledgerFixture()){
+export function fixture(ledger=ledgerFixture(),extendWorld){
   const document=new EventTarget();
+  const window=new EventTarget();
   document.hidden=false;
   document.hasFocus=()=>true;
   class Element extends EventTarget {
@@ -80,6 +81,7 @@ function fixture(ledger=ledgerFixture()){
     prepend(...children){this.children.unshift(...children);}
     get firstElementChild(){return this.children[0];}
     contains(target){return target===this||this.children.some(child=>child.contains?.(target));}
+    closest(selector){return selector==='button[data-street-action]'&&this.dataset.streetAction?this:null;}
     querySelectorAll(){return [];}
     setAttribute(key,value){this.attributes.set(key,value);}
     getAttribute(key){return this.attributes.get(key);}
@@ -137,32 +139,34 @@ function fixture(ledger=ledgerFixture()){
       createMultiplayerClient:options=>clientModule.createMultiplayerClient({...options,WebSocketType:Socket})};
     assert.equal(id,'./multiplayer-peers.mjs');
     return {createMultiplayerPeers:()=>({
-      receive(member,event){roomEvents.push([event,member.peerId]);},
+      receive(member,event){roomEvents.push([event,member.peerId,member.state?.fishing]);},
       render(){},actors:()=>[],remove(){},clear(){},
     })};
   };
   const api=runInNewContext(app+`
     world=worldMock; syncPhotoFilter=()=>{};
-    ({bindEconomy,settleStreetActivity,streetAction,syncStreetPlay,showPanel,closePanels,handleAction,
+    ({bindEconomy,settleStreetActivity,commitEconomyAction,commitFishingAction,streetAction,syncStreetPlay,showPanel,closePanels,handleAction,
+      bindStreetInput(){bindStreetActionInput((target,type,fn,options)=>target.addEventListener(type,fn,options));},
       join(){friendsPanel=bindFriendsPanel();return $('friends-form').onsubmit({preventDefault(){}});},
       present(event){friendsPanel.presentStreetEvent(event);},
       click(action,sku){return economyUi.handleAction(action,sku);},
       close(){friendsPanel?.leave();economyUi.dispose();economyStore.close();}});
   `,{
-    ...i18n,document,performance,URLSearchParams,location:{search:'?room=ROOM&roomServer=ws%3A%2F%2Flocalhost'},
+    ...i18n,document,window,performance,URLSearchParams,location:{search:'?room=ROOM&roomServer=ws%3A%2F%2Flocalhost'},
     createPlaySession:()=>session,createDialoguePicker:()=>null,createArrivalBannerTracker:()=>({update(){}}),
     openEconomyStore:ledger.open,createEconomyUi:options=>createEconomyUi({...options,doc:document}),
-    economyCodes,economyResult,formatCoins,formatEconomyError,PRODUCTS,streetPlayControls,
+    economyCodes,economyResult,formatCoins,formatEconomyError,DEFAULT_FISHING_LOADOUT,PRODUCTS,streetPlayControls,updateFishingMeter,
     createUndergroundMapFocusState,createExportLock,FOOD_RECIPES,NOODLE_STYLES,TRICK_ACTIONS,
     loadModule,worldMock,Option:class{constructor(label,value){Object.assign(this,{label,value});}},
     encodePlayerAppearance:()=>undefined,setTimeout:()=>0,clearTimeout(){},focusModal(){},restoreModalFocus(target){target?.focus();},
   });
+  extendWorld?.(worldMock,api);
   onComplete=api.settleStreetActivity;
-  return {api,session,document,orders,tricks,byId,ledger,effects,restored,roomEvents,streetActions,settlements,
+  return {api,session,document,window,orders,tricks,byId,ledger,effects,restored,roomEvents,streetActions,settlements,
     get socket(){return socket;},get room(){return room;}};
 }
 
-test('short order, shop, consumable and equipment persist with one settlement and one action per click',async()=>{
+if(import.meta.main)test('short order, shop, consumable and equipment persist with one settlement and one action per click',async()=>{
   const f=fixture(),{api,byId,ledger,orders}=f;
   await api.bindEconomy();
   const buttons=()=>byId('street-life-actions').children.map(button=>button.dataset.streetAction);
@@ -212,7 +216,7 @@ test('short order, shop, consumable and equipment persist with one settlement an
   await api.click('use','confetti-cannon');
   await api.click('purchase','glow-bracelet');
   await api.click('equip','glow-bracelet');
-  assert.equal(ledger.read().balance,5);
+  assert.equal(ledger.read().balance,33);
   assert.deepEqual(f.effects.map(effect=>effect.type),
     ['purchase-completed','burst-confetti','purchase-completed','set-avatar-accessory']);
   assert.ok(Object.keys(ledger.read().operations).every(id=>id.length>0));
@@ -220,7 +224,7 @@ test('short order, shop, consumable and equipment persist with one settlement an
 
   const refreshed=fixture(ledger);
   await refreshed.api.bindEconomy();
-  assert.equal(refreshed.byId('wallet-balance').textContent,'5');
+  assert.equal(refreshed.byId('wallet-balance').textContent,'33');
   assert.deepEqual(refreshed.restored,[{wrist:'glow-bracelet'}]);
   assert.match(refreshed.byId('inventory-panel').innerHTML,/发光手环/);
   assert.doesNotMatch(refreshed.byId('inventory-panel').innerHTML,/彩纸炮/);
@@ -228,7 +232,7 @@ test('short order, shop, consumable and equipment persist with one settlement an
   refreshed.api.close();
 });
 
-test('Escape closes the tools menu, restores summary focus and keeps the held bowl',async()=>{
+if(import.meta.main)test('Escape closes the tools menu, restores summary focus and keeps the held bowl',async()=>{
   const {api,byId,document,streetActions}=fixture();
   await api.bindEconomy();
   byId('tools-menu').open=true;
@@ -241,7 +245,7 @@ test('Escape closes the tools menu, restores summary focus and keeps the held bo
   api.close();
 });
 
-test('only committed local actions emit effects and room messages stay outside the ledger',async t=>{
+if(import.meta.main)test('only committed local actions emit effects and room messages stay outside the ledger',async t=>{
   const f=fixture(),{api,ledger,byId}=f;
   await api.bindEconomy();
   t.after(()=>api.close());

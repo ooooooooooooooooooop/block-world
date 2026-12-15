@@ -1,8 +1,10 @@
 import {PRODUCTS} from './economy-catalog.mjs';
+import {FISHING_CATCH_POOL} from './fishing-catalog.mjs';
 
 export const PROTOCOL_VERSION = 1;
 export const MAX_ROOM_PEERS = 8;
 export const MAX_PAYLOAD_BYTES = 1024;
+export const FISHING_SNAPSHOT_TTL_MS = 1000;
 
 export const BUBBLE_PRESETS = Object.freeze([
   ['meal', '恰饭冒', 'Have you eaten?'],
@@ -22,6 +24,22 @@ const shortId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,32}$/.te
 const seatIdOK = id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,64}:stool:\d{1,3}$/.test(id);
 const sequenceOK = value => Number.isSafeInteger(value) && value >= 0;
 const productIs = (id, test) => typeof id === 'string' && Object.hasOwn(PRODUCTS, id) && test(PRODUCTS[id]);
+const fishingPhases = ['idle', 'charging', 'casting', 'waiting', 'biting', 'fighting', 'caught', 'escaped', 'seated'];
+const fishWeights = new Map(FISHING_CATCH_POOL.map(({id, weightG}) => [id, weightG]));
+
+function validateFishing(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const {phase, rodSku, bend, tension, castProgress, fishId, weightG} = input;
+  if (!fishingPhases.includes(phase) || !productIs(rodSku, item => item.kind === 'fishing-rod') ||
+      ![bend, tension, castProgress].every(value => Number.isFinite(value) && value >= 0 && value <= 1)) return null;
+  if (fishId !== null || weightG !== null) {
+    const range = fishWeights.get(fishId);
+    if (!range || !Number.isFinite(weightG) || weightG < range[0] || weightG > range[1]) return null;
+  }
+  const quantize = value => Math.round(value * 1000) / 1000;
+  return {phase, rodSku, bend: quantize(bend), tension: quantize(tension),
+    castProgress: quantize(castProgress), fishId, weightG};
+}
 
 // Returns a fresh wire message with accepted fields only, or null on invalid input.
 export function validateClientMessage(input) {
@@ -38,10 +56,16 @@ export function validateClientMessage(input) {
         ...(input.social === SOCIAL_CAPABILITY && {social: SOCIAL_CAPABILITY}) };
     }
     case 'state': {
-      const { seq, x, y, z, yaw, mode, heldItem } = input;
+      const { seq, x, y, z, yaw, mode, heldItem, fishing } = input;
       if (!sequenceOK(seq) || ![x, y, z, yaw].every(Number.isFinite)
           || !modes.includes(mode) || !(heldItem === null || shortId(heldItem))) return null;
-      return { v, type, seq, x, y, z, yaw, mode, heldItem };
+      const state = { v, type, seq, x, y, z, yaw, mode, heldItem };
+      if (fishing === undefined) return state;
+      const display = fishing === null ? null : validateFishing(fishing);
+      if (fishing !== null && !display) return null;
+      state.fishing = mode === 'fish' ? display : null;
+      if (!state.fishing && state.heldItem === 'fish-trophy') state.heldItem = null;
+      return state;
     }
     case 'bubble':
       return BUBBLE_PRESETS.some(({ id }) => id === input.presetId) ? { v, type, presetId: input.presetId } : null;

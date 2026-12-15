@@ -6,7 +6,7 @@ import {encodePlayerAppearance} from './player-appearance.mjs';
 import {openEconomyStore} from './economy-store.mjs';
 import {createEconomyUi,formatCoins,formatEconomyError} from './economy-ui.mjs';
 import {ECONOMY_CODES as economyCodes,economyResult} from './economy-core.mjs';
-import {PRODUCTS} from './economy-catalog.mjs';
+import {DEFAULT_FISHING_LOADOUT,PRODUCTS} from './economy-catalog.mjs';
 import {FOOD_RECIPES,NOODLE_STYLES} from './food-play.mjs';
 import {TRICK_ACTIONS} from './street-tricks.mjs';
 import {prefetchSpawnChunk} from './chunk-streaming.mjs';
@@ -26,7 +26,7 @@ import {evaluatePhotoShot} from './photo-scoring.mjs';
 import {planCurrentRoute,resumeDestination} from './route-resume.mjs';
 import {CITY_ITINERARIES,createPassportLedger,UNKNOWN_DISTRICT,DISTRICTS} from './itineraries.mjs';
 import {createBreadcrumbTrail} from './map-navigation.mjs';
-import {MAP_MAX_SCALE,MAP_MIN_SCALE,MAP_PLACE_CLUSTER_SCALE,classifyPostcardSeries,completionReceiptText,createGameHud,createUndergroundMapFocusState,formatWorldTimeText,isUndergroundMapActive,itineraryChapter,itineraryFinale,postcardSeriesLabel,renderPassport,routeProgressText,pickMapMarker,streetPlayControls} from './game-hud.mjs';
+import {MAP_MAX_SCALE,MAP_MIN_SCALE,MAP_PLACE_CLUSTER_SCALE,classifyPostcardSeries,completionReceiptText,createGameHud,createUndergroundMapFocusState,formatWorldTimeText,isUndergroundMapActive,itineraryChapter,itineraryFinale,postcardSeriesLabel,renderPassport,routeProgressText,pickMapMarker,streetPlayControls,updateFishingMeter} from './game-hud.mjs';
 import {createPlaySession} from './play-session.mjs';
 import {isWeatherMode} from './city-weather.mjs';
 import {bindGameInput,focusModal,restoreModalFocus} from './game-input.mjs';
@@ -68,6 +68,7 @@ let characterCreator,playerAppearance,appearanceConfirmed=false,resumingJourney=
 let restingBenchId=null,panelRevision=0,districtBoundaries=[],announcedDiscoveries=new Set();
 let streetButtonsKey='',lastStreetHud=-Infinity;
 let economyStore,economyUi,economyReady,economyDisposed=false;
+let fishingLoadout,fishingWrites=Promise.resolve(),fishingPress=null;
 const arrivalBanner=createArrivalBannerTracker();
 let currentCompletion=null;
 let routePostcardPending=false,manualTimeOrWeatherSwitch=false;
@@ -124,18 +125,66 @@ function bindEconomy(){
     onUse:request=>commitEconomyAction('use',request),
     onEquip:request=>commitEconomyAction('equip',request),
     onGift:request=>commitEconomyAction('use',request),
+    onSelectFishingGear:request=>commitFishingAction('selectFishingGear',request),
+    onSellCatch:request=>commitFishingAction('sellCatch',request),
+    onReleaseCatch:request=>commitFishingAction('releaseCatch',request),
     getGiftTarget:economyGiftTarget,
     onClose:id=>{if(session.panel===id)closePanels();},
   });
   economyReady=economyStore.snapshot().then(result=>{
     if(economyDisposed)return;
     economyUi.render(result.snapshot,{available:result.ok,errorCode:result.ok?null:result.code});
-    if(result.ok)world.restoreStreetToyEquipment(result.snapshot.equipment);
+    if(result.ok){
+      restoreFishingLoadout(result.snapshot);
+      world.restoreStreetToyEquipment(result.snapshot.equipment);
+    }
   });
   return economyReady;
 }
+function newEconomyOperationId(){
+  return globalThis.crypto?.randomUUID?.()??`${Date.now()}-${Math.random()}`;
+}
+function restoreFishingLoadout(snapshot){
+  const loadout=snapshot.fishingLoadout??DEFAULT_FISHING_LOADOUT;
+  if(fishingLoadout?.rodSku===loadout.rodSku&&fishingLoadout?.baitSku===loadout.baitSku)return;
+  fishingLoadout=loadout;
+  world.setFishingLoadout?.(loadout);
+}
+function commitFishingAction(method,request={}){
+  const write=fishingWrites.then(async()=>{
+    await economyReady;
+    if(!economyStore||economyDisposed)return economyResult(economyCodes.STORE_CLOSED);
+    if(method==='selectFishingGear'){
+      const {sku,rodSku,baitSku}=request;
+      const loadout=fishingLoadout??DEFAULT_FISHING_LOADOUT;
+      request={
+        rodSku:rodSku??(PRODUCTS[sku]?.kind==='fishing-rod'?sku:loadout.rodSku),
+        baitSku:baitSku??(PRODUCTS[sku]?.kind==='fishing-bait'?sku:loadout.baitSku),
+        operationId:request.operationId??newEconomyOperationId(),
+      };
+    }
+    const result=await economyStore[method](request);
+    if(!economyDisposed){
+      if(result.ok){
+        restoreFishingLoadout(result.snapshot);
+        economyUi.render(result.snapshot);
+      }else if(!document.hidden){
+        toast(formatEconomyError(result.code));
+      }
+    }
+    return result.ok?result:economyResult(result.code);
+  });
+  fishingWrites=write.catch(()=>{});
+  return write;
+}
 async function commitEconomyAction(method,request){
   const {sku,target}=request;
+  const kind=PRODUCTS[sku]?.kind;
+  if(kind==='fishing-rod'||kind==='fishing-bait'){
+    if(method==='equip')return commitFishingAction('selectFishingGear',request);
+    if(method==='purchase')return commitFishingAction('purchase',{...request,operationId:newEconomyOperationId()});
+    return economyResult(economyCodes.NOT_USABLE);
+  }
   const roomTarget=target?.startsWith('room:')?target.slice(5):null;
   const invite=roomTarget?friendsPanel?.prepareGift(roomTarget,sku):null;
   if((roomTarget&&!invite)||(target&&!roomTarget&&economyGiftTarget()?.id!==target)){
@@ -146,11 +195,11 @@ async function commitEconomyAction(method,request){
     toast(sku==='novelty-horn'&&!toy?.blocked?'喇叭歇一会儿再按。':'回到街头再使用。');
     return economyResult('use_unavailable');
   }
-  const operationId=globalThis.crypto?.randomUUID?.()??`${Date.now()}-${Math.random()}`;
+  const operationId=newEconomyOperationId();
   const result=await economyStore[method]({...request,operationId});
   if(result.ok&&!economyDisposed){
     world.applyStreetEconomyEffects(result);
-    if(method==='equip')friendsPanel?.wear(sku);
+    if(method==='equip'&&kind==='wearable')friendsPanel?.wear(sku);
     invite?.();
     syncStreetPlay();
   }
@@ -229,6 +278,7 @@ async function saveRoutePostcard(){
 function cancelCapture(){captureRequest++;$('countdown').hidden=true;$('shutter').disabled=false;}
 function clearRest(){if(restingBenchId){restingBenchId=null;$('npc-hint').hidden=true;}}
 function hideExplorationFeedback({keepStreet=false}={}){
+  finishFishingPress({cancel:true});
   clearRest();$('npc-hint').hidden=true;
   if(!keepStreet)world?.actStreetPlay?.('exit');
   const streetBar=$('street-life-bar');
@@ -1495,6 +1545,7 @@ function bindFriendsPanel(){
             },
             onDrop(id){dropPeer(id);peers.remove(id);},
             onClear(){
+              world.cancelFishing?.();
               for(const id of roomPeers.keys())world.removeStreetPeerPresentation(id);
               roomPeers.clear();incomingDrinks.clear();renderInvitations();
               announcedSeat=null;outgoingUntil=0;peers.clear();resetPose();
@@ -1505,7 +1556,9 @@ function bindFriendsPanel(){
               if(next==='joined'){
                 const seatId=world.getStreetPlayState().seat?.seatId??null;
                 presentStreetEvent({type:'presentation',state:{seatId}});
-                for(const sku of Object.values(world.getStreetToyState().equipment))client.act('wear',{productId:sku});
+                for(const sku of Object.values(world.getStreetToyState().equipment)){
+                  if(PRODUCTS[sku]?.kind==='wearable')client.act('wear',{productId:sku});
+                }
               }
             },
           });
@@ -1514,8 +1567,7 @@ function bindFriendsPanel(){
               if(client.status!=='joined')return;
               client.update(()=>{
                 const state=readState();
-                state.heldItem=HELD_ITEMS.includes(state.heldItem)?state.heldItem:null;
-                return state;
+                return {...state,heldItem:HELD_ITEMS.includes(state.heldItem)?state.heldItem:null};
               },at);
               peers.render(at,renderOriginX,renderOriginZ,x,z);
               for(const peer of roomPeers.values()){
@@ -1771,14 +1823,12 @@ function bind(){
       if(event.detail>1&&event.target?.closest?.('[data-economy-action]'))event.stopImmediatePropagation();
     },{capture:true});
   }
-  listen($('street-life-actions'),'click',event=>{
-    const control=event.target.closest('button[data-street-action]');
-    if(control&&explorationVisible())streetAction(control.dataset.streetAction,control.dataset.value);
-  });
+  bindStreetActionInput(listen);
   const recovery=$('graphics-recovery');
   listen($('world'),'webglcontextlost',event=>{
     event.preventDefault();
     graphicsPaused=true;
+    finishFishingPress({cancel:true});
     cancelAnimationFrame(tickFrame);
     saveProgress();
     recovery.hidden=false;
@@ -1943,10 +1993,102 @@ function streetControls(state){
   return {line,buttons:buttons.filter(button=>button.action!=='share'&&button.action!=='use-toy')
     .map(button=>button.action==='accept-order'?{...button,action:'order-start'}:button)};
 }
+function fishingInput(state=world?.getStreetPlayState?.()){
+  if(!state||state.seat||state.toys?.blocked||
+      (state.order&&state.order.phase!=='idle')||state.trick?.phase==='active')return null;
+  const spot=state.spot??state.candidate;
+  if(spot?.interactionKind!=='river-fishing')return null;
+  return {spotId:spot.id,phase:state.spot?state.river?.phase??'idle':'idle',castId:state.river?.castId};
+}
+function fishingPressAction(action,input){
+  if(!input||!['interact','cast','charge-start','hook','reel','reel-start'].includes(action))return null;
+  if(['idle','charging','escaped'].includes(input.phase)&&['interact','cast','charge-start'].includes(action))return 'charge-start';
+  if(input.phase==='biting'&&['interact','hook','reel'].includes(action))return 'hook';
+  if(input.phase==='fighting'&&['interact','reel','reel-start'].includes(action))return 'reel-start';
+  return null;
+}
+function startFishingPress(source,action,control){
+  const current=fishingInput();
+  const pressAction=fishingPressAction(action,current);
+  if(!pressAction)return false;
+  if(!fishingPress){
+    fishingPress={...current,source,action:pressAction,control};
+    if(current.phase!=='charging'&&!streetAction(pressAction))fishingPress=null;
+  }
+  return true;
+}
+function finishFishingPress({cancel=false}={}){
+  const press=fishingPress;
+  if(!press)return;
+  fishingPress=null;
+  const current=fishingInput();
+  if(current?.spotId===press.spotId){
+    if(press.action==='reel-start'&&current.castId===press.castId)streetAction('reel-stop');
+    if(press.action==='charge-start'&&current.phase==='charging'){
+      streetAction(cancel||!explorationVisible()?'charge-cancel':'cast');
+    }
+  }
+  if(typeof press.source==='number'){
+    const actions=$('street-life-actions');
+    if(actions.hasPointerCapture?.(press.source))actions.releasePointerCapture(press.source);
+  }
+  syncStreetPlay();
+}
+function bindStreetActionInput(listen){
+  const actions=$('street-life-actions');
+  const button=event=>event.target?.closest?.('button[data-street-action]');
+  const enabled=()=>!appSuspended&&!graphicsPaused&&explorationVisible();
+  const endPointer=(event,cancel)=>{
+    if(fishingPress?.source===event.pointerId)finishFishingPress({cancel});
+  };
+  listen(actions,'pointerdown',event=>{
+    const control=button(event);
+    if(!enabled()||!control||control.disabled||event.button!==0||event.isPrimary===false)return;
+    if(!startFishingPress(event.pointerId,control.dataset.streetAction,control))return;
+    event.preventDefault();
+    if(fishingPress?.source===event.pointerId)actions.setPointerCapture?.(event.pointerId);
+  });
+  listen(window,'pointerup',event=>endPointer(event,false),{capture:true});
+  listen(window,'pointercancel',event=>endPointer(event,true),{capture:true});
+  listen(actions,'lostpointercapture',event=>endPointer(event,true));
+  listen(window,'blur',()=>finishFishingPress({cancel:true}));
+  listen(document,'visibilitychange',()=>{if(document.hidden)finishFishingPress({cancel:true});});
+  listen(actions,'focusout',event=>{
+    if(typeof fishingPress?.source==='string'&&fishingPress.control===event.target)finishFishingPress({cancel:true});
+  });
+  listen(actions,'click',event=>{
+    const control=button(event);
+    if(!enabled()||!control||control.disabled)return;
+    const {streetAction:action,value}=control.dataset;
+    if(control.dataset.fishingPress&&(event.detail>0||event.pointerType||event.sourceCapabilities?.firesTouchEvents))return;
+    if(action==='reel'||action==='reel-start')return;
+    streetAction(action,value);
+  });
+  listen(window,'keydown',event=>{
+    if(event.defaultPrevented||!enabled()||event.isComposing||event.ctrlKey||event.altKey||event.metaKey)return;
+    const control=button(event);
+    const target=event.target;
+    const interact=event.code==='KeyE'&&!target?.isContentEditable&&
+      !target?.closest?.('textarea, input, select, [contenteditable="true"]');
+    const action=interact?'interact':
+      control&&actions.contains(control)&&!control.disabled&&['Space','Enter'].includes(event.code)?control.dataset.streetAction:null;
+    if(!action)return;
+    if(fishingPress?.source===event.code||
+        (event.repeat?fishingPressAction(action,fishingInput()):startFishingPress(event.code,action,interact?null:control))){
+      event.preventDefault();
+    }
+  },{capture:true});
+  listen(window,'keyup',event=>{
+    if(fishingPress?.source!==event.code)return;
+    event.preventDefault();
+    finishFishingPress({cancel:!enabled()});
+  },{capture:true});
+}
 function syncStreetPlay(){
   const bar=$('street-life-bar');
   if(!bar)return;
   const state=explorationVisible()?world.getStreetPlayState?.():null;
+  updateFishingMeter(document,state?.spot?.interactionKind==='river-fishing'?state.river:null);
   if(!state){bar.hidden=true;return;}
   const {buttons,line}=streetControls(state);
   bar.hidden=!buttons.length&&!line;
@@ -1956,12 +2098,18 @@ function syncStreetPlay(){
   const key=JSON.stringify(buttons.map(({pressed,...button})=>button));
   const actions=$('street-life-actions');
   if(key!==streetButtonsKey){
+    if(fishingPress?.control&&actions.contains(fishingPress.control))return;
     const focused=actions.contains(document.activeElement)?document.activeElement.dataset:null;
     streetButtonsKey=key;
-    actions.replaceChildren(...buttons.map(({action,label,value,key})=>{
+    actions.replaceChildren(...buttons.map(({action,label,value,key,holdAction})=>{
       const button=document.createElement('button');
       button.type='button';
       button.dataset.streetAction=action;
+      const pressAction=fishingPressAction(action,fishingInput(state));
+      if(pressAction)button.dataset.fishingPress='true';
+      if(holdAction||pressAction==='charge-start'||pressAction==='reel-start'){
+        button.dataset.holdAction=holdAction??pressAction;
+      }
       if(value)button.dataset.value=value;
       button.textContent=label;
       if(key){
@@ -1991,10 +2139,21 @@ function streetAction(action,value){
     if(state?.order?.phase==='cooking')action='order-plate';
     else if(state?.order?.phase==='ready')action='order-deliver';
     else if(state?.trick?.phase==='active')return true;
+    else{
+      const fishing=fishingInput(state);
+      if(fishing){
+        if(['idle','charging','escaped'].includes(fishing.phase))action='cast';
+        else if(fishing.phase==='biting')action='hook';
+        else if(fishing.phase==='caught'&&state.river.catch?.kind!=='souvenir')action='keep';
+        else return true;
+      }
+    }
   }
+  if(action==='reel')action=fishingInput()?.phase==='biting'?'hook':'reel-start';
+  if(action==='exit'&&fishingPress)finishFishingPress({cancel:true});
   const acted=world.actStreetPlay?.(action,value);
   if(!acted)return action==='order-plate'||action==='order-deliver';
-  if(['interact','order-start','trick-start','sit'].includes(action)&&auto){
+  if(['interact','charge-start','cast','order-start','trick-start','sit'].includes(action)&&auto){
     auto=false;$('auto-walk').textContent=t('沿路线前行');
   }
   clearRest();
@@ -2255,6 +2414,8 @@ async function boot(){try{
  setWelcomeBootStatus(t('铺好脚下的道路，准备附近的风景…'));
  world=await createWorld({canvas:$('world'),manifest,pois,playerAppearance,environmentObjects,waterBodies,spawnPrefetch,publicAreas:publicAreaCatalog,buildingHeightEvidence:heightEvidence,buildingSourceSha256:buildingAssets.sourceSha256,buildingExteriorCatalog:exteriorCatalog,facadeLookOptions:{districtContext},visualDetails:{streamingRenderDetails:true},budgetNpcCorridorWidths:new URLSearchParams(location.search).get('npcCorridorBudget')!=='0',onStreetFind:(kind,id)=>{if(journey?.recordStreetFind(kind,id))saveProgress();},onFootstep:step=>audio?.footstep(step),
   onStreetActivityComplete:activity=>void settleStreetActivity(activity),
+  onFishingAction:commitFishingAction,
+  cityAudio:{playFishingCue:(...args)=>audio?.playFishingCue(...args)},
   onStreetToyEvent:event=>friendsPanel?.presentStreetEvent(event),
   onWalkStep:(from,to)=>{
     if(!session.snapshot().movement||appSuspended||document.hidden||!document.hasFocus())return;

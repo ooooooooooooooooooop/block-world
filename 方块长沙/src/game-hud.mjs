@@ -17,7 +17,206 @@ import {SURFACE_METRO_EXITS} from './wuyi-metro-exits.mjs';
 import { formatClockHour } from './time-of-day.mjs';
 import {NOODLE_STYLES} from './food-play.mjs';
 import {RIVER_CATCH_POOL} from './river-play.mjs';
+import {quoteCatch} from './fish-market.mjs';
+import {CURRENCY} from './economy-catalog.mjs';
 const $ = id => document.getElementById(id);
+
+const FISHING_RARITY_LABELS = Object.freeze({
+  common: '常见',
+  uncommon: '少见',
+  rare: '稀有',
+});
+
+const FISHING_ESCAPE_LINES = Object.freeze({
+  'line-break': '鱼线绷得太紧断了，松手泄力再试一竿。',
+  'hook-slip': '鱼线松了脱钩了，保持张力在安全区再试。',
+  'missed-bite': '慢了一拍，鱼跑了，再甩一竿吧。',
+});
+
+const clamp01 = value => (Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0);
+
+export function formatCatchWeight(weightG) {
+  if (!Number.isFinite(weightG) || weightG <= 0) return '';
+  const grams = Math.round(weightG);
+  const jin = (grams / 500).toFixed(2);
+  return message`${grams}g（${jin}斤）`;
+}
+
+export function formatCaughtSummary(caught, quip = null) {
+  if (!caught) return '';
+  const parts = [localizedPack(caught.name, caught.nameEn)];
+  const weightText = formatCatchWeight(caught.weightG);
+  if (weightText) parts.push(weightText);
+  if (caught.rarity && Object.hasOwn(FISHING_RARITY_LABELS, caught.rarity)) {
+    parts.push(t(FISHING_RARITY_LABELS[caught.rarity]));
+  }
+  const speciesId = caught.speciesId ?? caught.id;
+  const price = speciesId ? quoteCatch({ speciesId, weightG: caught.weightG, lengthCm: caught.lengthCm }) : null;
+  if (price !== null) parts.push(message`参考价 ${price} ${CURRENCY.name}`);
+  const note = quip ?? caught.quip ?? '';
+  if (note) parts.push(t(note));
+  return parts.filter(Boolean).join(' · ');
+}
+
+export function fishingMeterState(river) {
+  const phase = river?.phase ?? 'idle';
+  const rod = river?.rod ?? null;
+  const showCharge = phase === 'charging';
+  const showTension = phase === 'fighting';
+  const showStamina = phase === 'fighting';
+  const charge = clamp01(rod?.charge ?? 0);
+  const tension = clamp01(rod?.tension ?? 0.5);
+  const safeMin = clamp01(rod?.safeMin ?? 0.28);
+  const safeMax = clamp01(rod?.safeMax ?? 0.72);
+  const stamina = clamp01(rod?.stamina ?? 1);
+  const tensionZone = tension < safeMin ? 'slack' : tension > safeMax ? 'danger' : 'safe';
+  return {
+    visible: showCharge || showTension || showStamina,
+    phase,
+    showCharge,
+    charge,
+    showTension,
+    tension,
+    safeMin,
+    safeMax,
+    tensionZone,
+    showStamina,
+    stamina,
+  };
+}
+
+function setMeterPercent(el, prop, fraction) {
+  if (!el) return;
+  const pct = `${(clamp01(fraction) * 100).toFixed(1)}%`;
+  if (el.style) el.style[prop] = pct;
+}
+
+export function updateFishingMeter(doc, river) {
+  const meter = doc?.getElementById?.('fishing-meter');
+  if (!meter) return null;
+  const state = fishingMeterState(river);
+  meter.hidden = !state.visible;
+  if (meter.dataset) meter.dataset.phase = state.phase;
+
+  const chargeRow = doc.getElementById?.('fishing-charge');
+  if (chargeRow) {
+    chargeRow.hidden = !state.showCharge;
+    if (chargeRow.dataset) chargeRow.dataset.value = state.charge.toFixed(3);
+    if (chargeRow.style?.setProperty) chargeRow.style.setProperty('--meter-value', `${(state.charge * 100).toFixed(1)}%`);
+    const track = chargeRow.querySelector?.('[role="progressbar"]');
+    track?.setAttribute?.('aria-valuenow', String(Math.round(state.charge * 100)));
+    setMeterPercent(chargeRow.querySelector?.('[data-meter-fill="charge"]'), 'width', state.charge);
+  }
+
+  const tensionRow = doc.getElementById?.('fishing-tension');
+  if (tensionRow) {
+    tensionRow.hidden = !state.showTension;
+    if (tensionRow.dataset) {
+      tensionRow.dataset.value = state.tension.toFixed(3);
+      tensionRow.dataset.zone = state.tensionZone;
+      tensionRow.dataset.safeMin = state.safeMin.toFixed(3);
+      tensionRow.dataset.safeMax = state.safeMax.toFixed(3);
+    }
+    if (tensionRow.style?.setProperty) {
+      tensionRow.style.setProperty('--meter-value', `${(state.tension * 100).toFixed(1)}%`);
+      tensionRow.style.setProperty('--safe-min', `${(state.safeMin * 100).toFixed(1)}%`);
+      tensionRow.style.setProperty('--safe-max', `${(state.safeMax * 100).toFixed(1)}%`);
+    }
+    const track = tensionRow.querySelector?.('[role="progressbar"]');
+    track?.setAttribute?.('aria-valuenow', String(Math.round(state.tension * 100)));
+    const safeZone = tensionRow.querySelector?.('[data-safe-zone]');
+    if (safeZone?.style) {
+      safeZone.style.left = `${(state.safeMin * 100).toFixed(1)}%`;
+      safeZone.style.width = `${(Math.max(0, state.safeMax - state.safeMin) * 100).toFixed(1)}%`;
+    }
+    setMeterPercent(tensionRow.querySelector?.('[data-meter-fill="tension"]'), 'width', state.tension);
+    setMeterPercent(tensionRow.querySelector?.('[data-meter-needle="tension"]'), 'left', state.tension);
+  }
+
+  const staminaRow = doc.getElementById?.('fishing-stamina');
+  if (staminaRow) {
+    staminaRow.hidden = !state.showStamina;
+    if (staminaRow.dataset) staminaRow.dataset.value = state.stamina.toFixed(3);
+    if (staminaRow.style?.setProperty) staminaRow.style.setProperty('--meter-value', `${(state.stamina * 100).toFixed(1)}%`);
+    const track = staminaRow.querySelector?.('[role="progressbar"]');
+    track?.setAttribute?.('aria-valuenow', String(Math.round(state.stamina * 100)));
+    setMeterPercent(staminaRow.querySelector?.('[data-meter-fill="stamina"]'), 'width', state.stamina);
+  }
+
+  return state;
+}
+
+function applyButtonProps(doc, button, item) {
+  if (button.dataset) {
+    button.dataset.streetAction = item.action;
+    if (item.value) button.dataset.value = item.value;
+    else delete button.dataset.value;
+    if (item.holdAction) button.dataset.holdAction = item.holdAction;
+    else delete button.dataset.holdAction;
+    if (item.releaseAction) button.dataset.releaseAction = item.releaseAction;
+    else delete button.dataset.releaseAction;
+  }
+  if (item.pressed !== undefined) button.setAttribute?.('aria-pressed', item.pressed ? 'true' : 'false');
+  else button.removeAttribute?.('aria-pressed');
+  if (item.key) button.setAttribute?.('aria-keyshortcuts', 'E');
+  else button.removeAttribute?.('aria-keyshortcuts');
+
+  const labelEl = button.querySelector?.('[data-button-label]');
+  if (labelEl) {
+    if (labelEl.textContent !== item.label) labelEl.textContent = item.label;
+  } else if (typeof doc?.createElement === 'function' && typeof button.replaceChildren === 'function') {
+    const nodes = [];
+    if (item.key) {
+      const hint = doc.createElement('kbd');
+      hint.textContent = 'E';
+      nodes.push(hint);
+    }
+    const span = doc.createElement('span');
+    if (span.dataset) span.dataset.buttonLabel = '';
+    span.textContent = item.label;
+    nodes.push(span);
+    button.replaceChildren(...nodes);
+  } else {
+    button.textContent = item.label;
+  }
+}
+
+export function syncFishingHud(doc, state) {
+  const bar = doc?.getElementById?.('street-life-bar');
+  if (!bar) return null;
+  const controls = streetPlayControls(state ?? {});
+  const meter = updateFishingMeter(doc, state?.spot?.interactionKind === 'river-fishing' ? state.river : null);
+  const hasVisible = Boolean(controls.buttons.length || controls.line || meter?.visible);
+  bar.hidden = !hasVisible;
+
+  const lineEl = doc.getElementById?.('street-life-line');
+  if (lineEl) {
+    lineEl.hidden = !controls.line;
+    if (lineEl.textContent !== controls.line) lineEl.textContent = controls.line;
+  }
+
+  const actionsEl = doc.getElementById?.('street-life-actions');
+  if (actionsEl) {
+    const existing = Array.from(actionsEl.children ?? []);
+    const sameShape = existing.length === controls.buttons.length
+      && controls.buttons.every((item, index) => (
+        existing[index]?.dataset?.streetAction === item.action
+        && (existing[index]?.dataset?.value ?? '') === (item.value ?? '')
+      ));
+    if (sameShape) {
+      controls.buttons.forEach((item, index) => applyButtonProps(doc, existing[index], item));
+    } else if (typeof doc.createElement === 'function' && typeof actionsEl.replaceChildren === 'function') {
+      const nextButtons = controls.buttons.map(item => {
+        const button = doc.createElement('button');
+        button.type = 'button';
+        applyButtonProps(doc, button, item);
+        return button;
+      });
+      actionsEl.replaceChildren(...nextButtons);
+    }
+  }
+  return { ...controls, meter };
+}
 
 export function streetPlayControls(state){
   const buttons=[];
@@ -30,15 +229,31 @@ export function streetPlayControls(state){
       line=t(river?.bench?.line??'');
       add('interact',t('起身'),{key:true});
     }else if(spot.interactionKind==='river-fishing'){
-      if(river?.phase==='caught'){
-        line=localizedPack(river.catch.name,river.catch.nameEn)+' · '+t(river.quip);
+      const phase=river?.phase??'idle';
+      if(phase==='caught'){
+        line=formatCaughtSummary(river.catch,river.quip);
+        if(river?.catch?.kind!=='souvenir')add('keep',t('收入鱼篓'),{key:true});
         add('hold',t('举起来'));
         add('release',t('放回湘江'));
+      }else if(phase==='charging'){
+        line=t('蓄力中，松开甩竿。');
+        add('cast',t('松开抛竿'),{key:true,pressed:true,holdAction:'charge-start',releaseAction:'cast'});
+      }else if(phase==='casting'){
+        line=t('甩竿中…');
+      }else if(phase==='waiting'){
+        line=t('浮漂随江水晃悠，耐心等鱼咬钩。');
+      }else if(phase==='biting'){
+        line=t('浮漂沉了，快提竿！');
+        add('hook',t('提竿！'),{key:true});
+      }else if(phase==='fighting'){
+        line=t('溜鱼中：按住收线，松开泄力，把张力稳在安全区。');
+        add('reel',t('按住收线'),{key:true,holdAction:'reel-start',releaseAction:'reel-stop'});
+      }else if(phase==='escaped'){
+        line=t(FISHING_ESCAPE_LINES[river?.escapeReason]??'这条鱼溜走了，再甩一竿吧。');
+        add('cast',t('再甩一竿'),{key:true,holdAction:'charge-start',releaseAction:'cast'});
       }else{
-        if(river?.phase==='casting')line=t('甩竿中…');
-        if(river?.phase==='waiting')line=t('浮漂随江水晃悠。');
-        if(river?.phase==='idle')add('interact',t('甩竿'),{key:true});
-        if(river?.phase==='biting')add('interact',t('浮漂动了，提竿！'),{key:true});
+        line=river?.quip?t(river.quip):t('按住蓄力抛竿，松开即可甩入湘江。');
+        add('cast',t('蓄力抛竿'),{key:true,holdAction:'charge-start',releaseAction:'cast'});
       }
       stop('收竿');
     }else if(spot.kind==='tea'){

@@ -8,6 +8,10 @@ import {createRequire} from 'node:module';
 import {startRoomServer} from '../server/room-server.mjs';
 import {MAX_PAYLOAD_BYTES, SOCIAL_CAPABILITY} from '../src/room-protocol.mjs';
 import {resolveChromiumPath,resolvePlaywrightPath} from '../scripts/run-browser-tests.mjs';
+import {
+  advanceFishing, castFishing, fishingPhase, graphicsStatus, hookFishing, landFishing, ledger,
+  reachFishingBank, streetButton, waitForBite,
+} from './browser-fishing.mjs';
 
 const {chromium}=createRequire(import.meta.url)(resolvePlaywrightPath()||'playwright');
 const nativeGpu=(process.env.BROWSER_QA_NATIVE_GPU??(process.platform==='win32'?'1':'0'))==='1';
@@ -60,6 +64,11 @@ try {
     const page=await context.newPage();
     page.setDefaultTimeout(90_000);
     page.on('pageerror',error=>errors.push(error.message));
+    page.on('console',entry=>{
+      if(entry.type()==='error'||/GL_INVALID|CONTEXT_LOST|WebGL.*(?:error|context lost)/i.test(entry.text())){
+        errors.push(entry.text());
+      }
+    });
     const sockets=[],modules=[],frames=[];
     page.on('websocket',socket=>{
       sockets.push(socket.url());
@@ -448,11 +457,77 @@ try {
   }
   console.log('OK held tofu, pose, both actors in exported selfie');
 
+  await close(b.locator('#photo-preview'));
+  await b.locator('#exit-photo').click();
+  await reachFishingBank(a, -1.2);
+  await reachFishingBank(b, 1.2);
+  for(const page of [a,b]){
+    await page.evaluate(()=>{
+      window.__game.setManualSimulation(true);
+      const original=CanvasRenderingContext2D.prototype.fillText;
+      window.roomFishLabels=new WeakMap();
+      CanvasRenderingContext2D.prototype.fillText=function(text,...args){
+        if(/^\d+ (?:克|g)$/.test(text))window.roomFishLabels.set(this.canvas,text);
+        return original.call(this,text,...args);
+      };
+    });
+  }
+  for(const [angler,observer] of [[a,b],[b,a]]){
+    const before=await ledger(observer);
+    await castFishing(angler);
+    await advanceFishing(angler,.25);
+    await peer(observer,()=>{
+      const remote=window.__game.world.inspectFriends()[0];
+      const rig=window.roomTestScene.getObjectByName('fishing-rig-'+remote?.id);
+      return remote?.visible&&remote.fishing?.phase==='casting'&&remote.fishing.castProgress>0
+        &&rig?.visible&&rig.getObjectByName('fishing-rod')?.visible;
+    });
+    await waitForBite(angler);
+    await hookFishing(angler);
+    await advanceFishing(angler,.2);
+    await peer(observer,()=>{
+      const remote=window.__game.world.inspectFriends()[0];
+      const rig=window.roomTestScene.getObjectByName('fishing-rig-'+remote?.id);
+      return remote?.fishing?.phase==='fighting'&&remote.fishing.bend>0&&remote.fishing.tension>0
+        &&rig?.getObjectByName('fishing-line')?.visible;
+    });
+    let fish=await landFishing(angler);
+    for(let attempt=1;fish.kind!=='fish'&&attempt<8;attempt++){
+      await streetButton(angler,'release').click();
+      await fishingPhase(angler,'idle');
+      await castFishing(angler);
+      await waitForBite(angler);
+      await hookFishing(angler);
+      fish=await landFishing(angler);
+    }
+    assert.equal(fish.kind,'fish','eight casts produced no fish to display');
+    await streetButton(angler,'hold').click();
+    await peer(observer,({weightG,id})=>{
+      const remote=window.__game.world.inspectFriends()[0];
+      const actor=window.roomTestScene.children.find(node=>node.name==='room-peer'&&node.visible);
+      const hand=actor?.getObjectByName('street-life-hand');
+      const weightSprite=actor?.children.some(node=>{
+        const text=node.isSprite&&node.visible&&window.roomFishLabels.get(node.material.map?.image);
+        return text===weightG+' 克'||text===weightG+' g';
+      });
+      return remote?.fishing?.phase==='caught'&&remote.fishing.fishId===id&&remote.fishing.weightG===weightG
+        &&remote.pose==='raise-fish'&&hand?.userData.fishTrophy?.speciesId===id
+        &&hand.children.some(node=>node.isMesh&&node.visible)&&weightSprite;
+    },fish);
+    await streetButton(angler,'exit').click();
+    await fishingPhase(angler,'idle');
+    await peer(observer,()=>!window.__game.world.inspectFriends()[0]?.fishing);
+    const after=await ledger(observer);
+    assert.equal(after.balance,before.balance);
+    assert.deepEqual(after.fishBasket,before.fishBasket);
+    evidence.rounds.push({fishing:{fishId:fish.id,weightG:fish.weightG,observerBalance:after.balance}});
+  }
+  for(const page of [a,b])assert.deepEqual(await graphicsStatus(page),{error:0,lost:false});
+  console.log('OK same-bank fishing in both directions: cast, rod bend, fight, trophy and rendered weight, unchanged observer balance and basket');
+
   await a.context().close();
   await b.waitForFunction(()=>window.__game.world.inspectFriends().length===0,null,{timeout:5000});
   assert.equal(room.getRoomCount(),1);
-  await close(b.locator('#photo-preview'));
-  await b.locator('#exit-photo').click();
   await b.locator('#friends-button').click();
   await b.locator('#friends-leave').click();
   await b.locator('#friends-form').waitFor();

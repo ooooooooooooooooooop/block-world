@@ -75,6 +75,25 @@ test('interpolates in global space across origin boundaries and shortest yaw arc
   assert.deepEqual(interpolatePeer(mid,{...to,x:8000},.04),{...to,x:8000});
 });
 
+test('sends fishing with the normal sampling interval and signals clear after an omitted snapshot', t => {
+  const client = createMultiplayerClient({WebSocketType: Socket});
+  t.after(client.leave);
+  client.join({server:'ws://localhost',roomCode:'ROOM',name:'Host'});
+  const socket = Socket.latest;
+  socket.open();
+  socket.receive({type:'welcome',peerId:'host',roomCode:'ROOM',peers:[]});
+  const fishing = {phase:'casting', rodSku:'basic-rod', bend:.123456, tension:0, castProgress:.5,
+    fishId:null, weightG:null};
+  assert.equal(client.act('state', {...local, mode:'fish', seq:99, fishing}), false);
+  client.update(() => ({...local, mode:'fish', fishing:{...fishing, balance:100}}), 0);
+  client.update(() => assert.fail('sampled before interval'), STATE_INTERVAL_MS - 1);
+  client.update(() => ({...local, mode:'fish', fishing:undefined}), STATE_INTERVAL_MS);
+  client.update(() => local, 2 * STATE_INTERVAL_MS);
+  assert.deepEqual(socket.messages.slice(1).map(({seq, fishing}) => [seq, fishing]), [
+    [0,{...fishing, bend:.123}], [1,null], [2,null],
+  ]);
+});
+
 test('keeps room appearance from either roster path and sends it only at join', t => {
   const received = [];
   const client = createMultiplayerClient({WebSocketType: Socket, onPeer: member => received.push(member)});

@@ -2,15 +2,18 @@ import * as THREE from 'three';
 import {makeBlockPerson} from './character.mjs';
 import {decodePlayerAppearance} from './player-appearance.mjs';
 import {createBikeModel} from './bike-model.mjs';
-import {BUBBLE_PRESETS, SOCIAL_EFFECT_MS} from './room-protocol.mjs';
+import {BUBBLE_PRESETS, FISHING_SNAPSHOT_TTL_MS, MAX_ROOM_PEERS, SOCIAL_EFFECT_MS} from './room-protocol.mjs';
 import {HELD_ITEMS, POSE_DURATION_MS} from './multiplayer-client.mjs';
 import {PRODUCTS} from './economy-catalog.mjs';
 import {createStreetToyVisuals, STREET_TOY_RANGE} from './street-toy-visuals.mjs';
+import {createFishingVisuals, FISHING_ACTIVE_PHASES} from './fishing-visuals.mjs';
 
 const BUBBLE_DURATION_MS = 5000;
 const DISPLAY_DISTANCE = 120;
 const NAMEPLATE_OFFSET = .31;
 const BUBBLE_OFFSET = .74;
+const FISH_WEIGHT_OFFSET = 1.12;
+const FISHING_DISPLAY_DISTANCE = 24;
 const poseProps = {'hold-bowl': 'noodle-bowl', 'raise-fish': 'fish-trophy'};
 const toyFeedback = {
   'burst-confetti': {gesture: 'gift', particle: 'confetti', countKey: 'particleCount'},
@@ -77,11 +80,21 @@ export function createMultiplayerPeers({scene, surfaces, getLocale}) {
   const peers = new Map();
   const crown = new THREE.Vector3();
   const particleSpace = new THREE.Group();
-  let lastFrame, visuals;
+  let lastFrame, visuals, fishingVisuals;
+  function clearFishing(peer) {
+    if (!peer.visibleFishing) return;
+    fishingVisuals?.hide(peer.id);
+    disposeLabel(peer.fishWeight);
+    if (peer.visibleFishing.phase === 'caught') peer.person.setStreetProp(null);
+    peer.fishWeight = null;
+    peer.fishWeightText = null;
+    peer.visibleFishing = null;
+  }
   function remove(id) {
     const peer = peers.get(id);
     if (!peer) return;
     peers.delete(id);
+    clearFishing(peer);
     peer.root.removeFromParent();
     disposeLabel(peer.nameplate);
     disposeLabel(peer.bubbleSprite);
@@ -101,6 +114,8 @@ export function createMultiplayerPeers({scene, surfaces, getLocale}) {
     for (const id of peers.keys()) remove(id);
     visuals?.dispose();
     visuals = undefined;
+    fishingVisuals?.dispose();
+    fishingVisuals = undefined;
     particleSpace.removeFromParent();
     lastFrame = undefined;
   }
@@ -142,8 +157,18 @@ export function createMultiplayerPeers({scene, surfaces, getLocale}) {
         headFrame, topY, phase: 0, target: member.state, effects: new Map()};
       peers.set(peer.id, peer);
     }
-    if (event === 'state') peer.target = member.state;
-    if (event === 'state' || event === 'seat') peer.seatId = member.seatId ?? null;
+    if (event === 'state') {
+      peer.target = member.state;
+      peer.fishingAt = at;
+      peer.supportsFishing ||= Object.hasOwn(member.state, 'fishing');
+    }
+    if (event === 'state' || event === 'seat') {
+      peer.seatId = member.seatId ?? null;
+      if (peer.seatId || peer.target.mode !== 'fish' || !FISHING_ACTIVE_PHASES.includes(peer.target.fishing?.phase)) {
+        peer.fishingAt = undefined;
+        clearFishing(peer);
+      }
+    }
     if (event === 'bubble') peer.bubble = {id: action.presetId, expires: at + BUBBLE_DURATION_MS};
     if (event === 'pose') peer.pose = {id: action.poseId, expires: at + POSE_DURATION_MS};
     if (event === 'toy' || event === 'wear') showEffect(peer, event, action.productId, at);
@@ -160,11 +185,29 @@ export function createMultiplayerPeers({scene, surfaces, getLocale}) {
       const distance = oldX === undefined ? 0 : Math.hypot(position.x - oldX, position.z - oldZ);
       const seated = Boolean(peer.seatId) || state.mode === 'sit';
       const bike = !seated && state.mode === 'bike';
-      const pose = !bike && !peer.seatId && peer.pose?.expires > at ? peer.pose.id : null;
       peer.root.position.set(position.x - originX, position.y, position.z - originZ);
       peer.root.rotation.y = position.yaw;
       const viewDistance = Math.hypot(position.x - x, position.z - z);
       peer.root.visible = viewDistance <= DISPLAY_DISTANCE;
+      const fishing = !seated && state.mode === 'fish' && viewDistance <= FISHING_DISPLAY_DISTANCE &&
+        at - peer.fishingAt < FISHING_SNAPSHOT_TTL_MS && FISHING_ACTIVE_PHASES.includes(state.fishing?.phase)
+        ? state.fishing : null;
+      if (fishing) {
+        fishingVisuals ??= createFishingVisuals({parent: scene, maxActors: MAX_ROOM_PEERS - 1});
+        fishingVisuals.update(peer.id, {origin: peer.root.position, yaw: position.yaw, fishing}, dt);
+        peer.visibleFishing = fishing;
+      } else clearFishing(peer);
+      const catchInHand = fishing?.phase === 'caught' && fishing.fishId ? fishing : null;
+      const pose = catchInHand ? 'raise-fish' :
+        !fishing && !bike && !peer.seatId && peer.pose?.expires > at ? peer.pose.id : null;
+      const weightText = catchInHand
+        ? `${catchInHand.weightG} ${getLocale() === 'en' ? 'g' : '克'}` : null;
+      if (peer.fishWeightText !== weightText) {
+        disposeLabel(peer.fishWeight);
+        peer.fishWeight = weightText ? label(weightText, true) : null;
+        if (peer.fishWeight) peer.root.add(peer.fishWeight);
+        peer.fishWeightText = weightText;
+      }
       for (const [slot, effect] of peer.effects) {
         if (effect.expires <= at) {
           effect.model.removeFromParent();
@@ -190,7 +233,7 @@ export function createMultiplayerPeers({scene, surfaces, getLocale}) {
       }
       peer.phase += distance * (bike ? 4 : 2.2);
       const hand = peer.effects.get('hand');
-      const gesture = !bike && !pose && hand?.gesture && at - hand.start < 950;
+      const gesture = !fishing && !bike && !pose && hand?.gesture && at - hand.start < 950;
       if (hand) hand.model.visible = Boolean(gesture);
       peer.person.root.userData.streetToyHand = Boolean(gesture);
       peer.person.root.userData.streetToyPose = gesture ? {kind: hand.gesture, progress: (at - hand.start) / 950} : null;
@@ -201,12 +244,18 @@ export function createMultiplayerPeers({scene, surfaces, getLocale}) {
             {owner: peer.id, yaw: position.yaw});
         }
       }
-      const held = poseProps[pose] ?? state.heldItem;
-      peer.person.setStreetProp(HELD_ITEMS.includes(held) ? held : null);
+      const transmittedHeld = peer.supportsFishing && state.heldItem === 'fish-trophy' ? null : state.heldItem;
+      const held = poseProps[pose] ?? (fishing ? null : transmittedHeld);
+      peer.person.setStreetProp(HELD_ITEMS.includes(held) ? held : null, catchInHand ?? undefined);
       if (pose) applyFriendPose(peer.person, pose, at / 1000);
       else {
         peer.person.pose({mode: bike ? 'bike' : seated ? 'seated' : distance > .002 ? 'walk' : 'idle', phase: peer.phase, dt});
-        if (!seated && !gesture && state.mode === 'fish') {
+        if (fishing) {
+          const {phase, bend, tension, castProgress} = fishing;
+          peer.person.arms[1].rotation.x = phase === 'casting' ? -2.2 + 1.4 * castProgress :
+            phase === 'charging' ? -2.2 : -1 - .65 * bend - .15 * tension;
+          peer.person.root.userData.pose = phase;
+        } else if (!peer.supportsFishing && !seated && !gesture && state.mode === 'fish') {
           peer.person.arms[1].rotation.x = -1;
           peer.person.root.userData.pose = 'fish';
         }
@@ -217,6 +266,7 @@ export function createMultiplayerPeers({scene, surfaces, getLocale}) {
       peer.root.worldToLocal(peer.headFrame.localToWorld(crown));
       peer.nameplate.position.set(crown.x, crown.y + NAMEPLATE_OFFSET, crown.z);
       peer.bubbleSprite?.position.set(crown.x, crown.y + BUBBLE_OFFSET, crown.z);
+      peer.fishWeight?.position.set(crown.x, crown.y + FISH_WEIGHT_OFFSET, crown.z);
     }
     visuals?.update(dt, {x, z});
   }
@@ -228,6 +278,7 @@ export function createMultiplayerPeers({scene, surfaces, getLocale}) {
     bike: Boolean(peer.bike?.root.visible), held: peer.person.root.getObjectByName('street-life-hand')?.userData.visual,
     bubble: peer.bubbleText, pose: peer.person.root.userData.pose,
     seatId: peer.seatId ?? null, socialEffects: [...peer.effects.values()].map(effect => effect.id),
+    fishing: peer.visibleFishing ? {...peer.visibleFishing} : null,
   }));
   return {receive, remove, clear, render, actors, inspect};
 }
