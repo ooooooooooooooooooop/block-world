@@ -1,4 +1,47 @@
 import { t } from './i18n.mjs';
+import { vehicleSpec } from './vehicle-contract.mjs';
+
+export function bindCarpoolControls({document, panel, onBoard, onAlight}) {
+ const details=document.createElement('div');
+ const hud=document.createElement('button');
+ hud.id='carpool-alight';
+ hud.type='button';
+ hud.className='secondary';
+ hud.style.cssText='position:fixed;bottom:5rem;left:50%;transform:translateX(-50%);z-index:10';
+ hud.hidden=true;
+ hud.onclick=onAlight;
+ document?.body?.append?.(hud);
+ panel.append(details);
+ let signature;
+ return ({candidates, seat, showHud})=>{
+  const spec=seat&&vehicleSpec(seat.vehicleId);
+  const description=spec?[t(spec.name),t(seat.seatIndex===0?'副驾':'后排'),
+   t('乘坐舒适度')+' '+Math.round(spec.rideFeel.passengerComfort*100)+'%'].join(' · '):'';
+  const next=JSON.stringify([description,t('下车'),t('上车同乘'),candidates]);
+  hud.hidden=!seat||!showHud;
+  if(next===signature)return;
+  signature=next;
+  details.replaceChildren();
+  const button=(label,click)=>{
+   const control=document.createElement('button');
+   control.type='button';control.className='secondary';control.textContent=label;control.onclick=click;
+   return control;
+  };
+  if(spec){
+   const row=document.createElement('p');row.textContent=description+' ';
+   row.append(button(t('下车'),onAlight));
+   details.append(row);
+   hud.textContent=t('下车')+' · '+description;
+  }else{
+   for(const {id,name,vehicleId} of candidates){
+    const row=document.createElement('p');
+    row.textContent=name+' · '+t(vehicleSpec(vehicleId).name)+' ';
+    row.append(button(t('上车同乘'),()=>onBoard(id)));
+    details.append(row);
+   }
+  }
+ };
+}
 // LAN is a menu action. No network polling or DOM work runs during exploration.
 export function bindLanPanel({document,openPanel}){
  const $=id=>document.getElementById(id);let state=null,busy=false;

@@ -4,6 +4,8 @@ import {createAlbumController} from './app-album.mjs';
 import {bindCharacterCreator,readPlayerAppearance} from './app-character-creator.mjs';
 import {encodePlayerAppearance} from './player-appearance.mjs';
 import {normalizeCharacterIdentityV2} from './character-creator-v2.mjs';
+import {bindCarpoolControls,bindLanPanel} from './lan-panel.mjs';
+import {vehicleSpec} from './vehicle-contract.mjs';
 import {openEconomyStore} from './economy-store.mjs';
 import {commitCityLifeDebit,commitFoodOrder,commitNoodleShiftPay,createEconomyUi,formatCoins,formatEconomyError,mountVehicleComparison} from './economy-ui.mjs';
 import {isNearMilkTeaShop,MILK_TEA_BRANDS} from './changsha-milktea.mjs';
@@ -56,7 +58,6 @@ import {normalizePhotoFilter} from './photo-filters.mjs';
 import {renderCustomPostcard} from './custom-postcard.mjs';
 import {createExportLock,downloadBlob} from './postcard-zip.mjs';
 import {sha256} from './browser-crypto.mjs';
-import {bindLanPanel} from './lan-panel.mjs';
 import {createCityExperience,bearingTo,canQuickTravel,filterPlacesForVisit,hasMapPosition,placeComponents,playerDistrict,productionPlaces} from './city-experience.mjs';
 import {createDialoguePicker,DIALOGUE_ZONE_LABELS,representativeDialogue,resolveDialogueZone,resolveDialogueZoneV2,resolveNpcPersona} from './npc-dialogue.mjs';
 import {isPoiStampUnlocked,loadPoiVisuals,resolvePoiPostcard,resolvePoiSilhouette,resolvePoiStamp} from './poi-visuals.mjs';
@@ -209,6 +210,7 @@ function bindEconomy(){
     onFoodOrder:purchasePreparedFood,
     onNoodleShift:runNoodleShift,
     getNoodleShift:()=>noodleShift,
+  getLanNoodleShift:()=>friendsPanel?.noodleView(),
     onClose:id=>{if(session.panel===id)closePanels();},
   });
   // The session may issue a vehicle only while the player is at a visible shop.
@@ -293,9 +295,12 @@ async function purchasePreparedFood(kind,order){
 }
 
 async function runNoodleShift(action,shopId,preparation){
+  if(action==='lan-leave')return friendsPanel?.noodleAction(action)??economyResult('NOODLE_ROOM_REQUIRED');
+  if(action.startsWith('lan-')&&!friendsPanel?.joined())return economyResult('NOODLE_ROOM_REQUIRED');
   const position=world.getTravelState();
   if(!isNearNoodleShop(position,shopId)||!foodShopsAt(position).includes(shopId))return economyResult('OUT_OF_SHOP_RANGE');
-  if(action==='lan-coop')return economyResult('NOODLE_LAN_UNAVAILABLE');
+  if(action.startsWith('lan-'))return shopId==='pozi-noodles'?
+    friendsPanel.noodleAction(action,preparation):economyResult('OUT_OF_SHOP_RANGE');
   if(action==='solo'){
     if(noodleShift)return economyResult('NOODLE_WRONG_STEP');
     const shift=createNoodleShopShift({mode:'solo',participants:['self']});
@@ -458,7 +463,7 @@ function stepTaxi(dt){
 }
 
 async function callTaxi(tier,destination){
-  if(taxiPlanning||taxiReceipt||['dispatching','arriving','boarding','riding'].includes(taxiSession?.snapshot().status))return;
+  if(friendsPanel?.isPassenger()||taxiPlanning||taxiReceipt||['dispatching','arriving','boarding','riding'].includes(taxiSession?.snapshot().status))return;
   taxiError=null;taxiPlanning=true;taxiPhoneRefresh?.();
   try{
     const start=world.getTravelState(),hour=world.getClockState({roaming:true}).hour;
@@ -1099,7 +1104,7 @@ function syncWeatherControls(value){
 }
 function worldVersion(){return manifest.buildingExteriors?.chunksSha256??manifest.version??1;}
 function progress(){const {clock,...state}=world.getState();const {time,weather,kind,hour,playing}=world.getClockState({roaming:true});journey.observeDistance(state.distanceWalked,state.mobility?.distanceRidden);return {...state,...(playerAppearance&&{playerAppearance:encodePlayerAppearance(playerAppearance)}),manualTimeOrWeatherSwitch,locale:getLocale(),cameraFov:world.getPhotoResumeFov(),journey:journey.snapshot(),visited:[...visited],time,weather,clockV1:{kind,hour,playing},viewMode,routePoiId:planningPoi?.id??route?.poiId??pendingRoute?.poi.id??null,routeItineraryStopKey:planningPoi?.itineraryStopKey??route?.itineraryStopKey??pendingRoute?.poi.itineraryStopKey??null,helpOpen:session.panel==='help-panel',savedAt:new Date().toISOString(),worldVersion:worldVersion(),photoPreferences:{fov:Number($('photo-zoom').value),ratio:$('photo-ratio').value,npcs:$('photo-npcs').checked,filter:normalizePhotoFilter($('photo-filter').value),phoneFilter:selectedPhoneCameraFilter}};}
-function saveProgress(announce=false){if(!world||!session.started)return;try{localStorage.setItem(PROGRESS_KEY,JSON.stringify({...progress(),characterIdentity:playerAppearance}));if(announce)toast(localizedText({zh:'生活进度已保存，下次可以从这里继续。',en:'Progress saved. You can continue from here next time.'}));}catch{toast(t('浏览器未能保存进度，请检查存储空间或隐私设置。'));}}
+function saveProgress(announce=false){if(!world||!session.started||friendsPanel?.isPassenger())return;try{localStorage.setItem(PROGRESS_KEY,JSON.stringify({...progress(),characterIdentity:playerAppearance}));if(announce)toast(localizedText({zh:'生活进度已保存，下次可以从这里继续。',en:'Progress saved. You can continue from here next time.'}));}catch{toast(t('浏览器未能保存进度，请检查存储空间或隐私设置。'));}}
 function readProgress(){try{return JSON.parse(localStorage.getItem(PROGRESS_KEY)||'null');}catch{return null;}}
 function setWelcomeBootStatus(messageText){
   const welcome=$('welcome');
@@ -1532,7 +1537,7 @@ function syncPhotoFrame(){
   syncPhotoFilter();
 }
 function enterPhoto({companionId=null,view=world?.getStreetPlayState?.().held?'selfie':'first'}={}){
-  if(taxiPassenger)return;
+  if(taxiPassenger||friendsPanel?.isPassenger())return;
   if(!session.started)return;
   if(world.getState().mobility.mode!=='walk'){
     world.requestBikeDismount(()=>enterPhoto({companionId,view}));return;
@@ -2006,7 +2011,7 @@ function cancelQuickTravel(){
   toast(t('已取消快速前往。'));
 }
 async function quickTravel(p,target){
-  if(taxiPassenger)return;
+  if(taxiPassenger||friendsPanel?.isPassenger())return;
   cancelRoute({renderSelection:false});
   const request=new AbortController(),revision=panelRevision,version=routePlanRequest;
   quickTravelRequest=request;
@@ -2038,7 +2043,7 @@ async function quickTravel(p,target){
   toast(message`已抵达 ${t(p.name)}。`);
 }
 function startRouteWalk(){
-  if(taxiPassenger)return;
+  if(taxiPassenger||friendsPanel?.isPassenger())return;
   if(!route||!explorationVisible())return;
   if(world.getTravelState().mobility.mode!=='walk'){
     const current=route;
@@ -2155,14 +2160,105 @@ function bindFriendsPanel(){
   const bubble=$('friends-bubble'), pose=$('friends-pose'), invite=$('friends-invite');
   const params=new URLSearchParams(location.search);
   room.value=(params.get('room')??'').slice(0,12);
-  server.value=(params.get('roomServer')??'').slice(0,512);
+  const localRoomUrl=location.protocol==='http:'?`ws://${location.host}/__game_room`:'';
+  server.value=(params.get('roomServer')??localRoomUrl).slice(0,512);
   let client, presets, loading=false, generation=0, status='idle', copyNotice='';
+  let coopProtocol, carpoolPose, carpoolSeat, carpoolRide, lastLandingAt=0;
   const roomPeers=new Map(), incomingDrinks=new Map();
   let announcedSeat=null,outgoingUntil=0,inviteDuration=0,inviteTimer;
   const invitations=document.createElement('div');
   $('friends-actions').append(invitations);
   const rideInvitations=document.createElement('div');
   $('friends-actions').append(rideInvitations);
+  const carpoolErrors={
+    CARPOOL_WALK_REQUIRED:'请先回到步行状态再上车。',
+    CARPOOL_DRIVER_REQUIRED:'好友当前无法载客。',
+    CARPOOL_OUT_OF_RANGE:'请走到好友的车旁再上车。',
+    NO_PASSENGER_SEAT:'这辆车没有乘客座位。',
+    VEHICLE_FULL:'这辆车已经坐满了。',
+  };
+  const taxiBusy=()=>taxiPlanning||['dispatching','arriving','boarding','riding'].includes(taxiSession?.snapshot().status);
+  const alight=()=>client?.act('carpool_alight');
+  const renderCarpool=bindCarpoolControls({document,panel:$('friends-actions'),onAlight:alight,onBoard:id=>{
+    if(taxiBusy()||world.getTravelState().mobility.mode!=='walk')return toast(carpoolErrors.CARPOOL_WALK_REQUIRED);
+    world.exitStreetPlay();input?.clear();world.stopMovement();saveProgress();
+    if(!client.act('carpool_board',{targetId:id}))toast('房间操作暂未送达，请重试。');
+  }});
+  function updateCarpoolControls(){
+    if(!client?.supportsCoop()&&!carpoolSeat)return;
+    let candidates=[];
+    if(!carpoolSeat&&visible('friends-panel')){
+      const {x,y,z}=world.getTravelState();
+      candidates=[...roomPeers.values()].filter(({state,coop})=>coop&&state?.mode==='bike'&&
+        vehicleSpec(state.ride?.kind??'bike')?.rideFeel.passengerCapacity>0&&
+        Math.hypot(state.x-x,state.y-y,state.z-z)<=coopProtocol.CARPOOL_BOARD_RANGE)
+        .map(({peerId,name,state})=>({id:peerId,name,vehicleId:state.ride?.kind??'bike'}));
+    }
+    renderCarpool({candidates,seat:carpoolSeat,showHud:explorationVisible()});
+  }
+  function finishCarpool(){
+    if(!carpoolSeat&&!carpoolRide)return;
+    carpoolSeat=null;
+    if(carpoolRide){
+      world.setTaxiLanding(carpoolRide);
+      world.syncTaxiPassenger(null,carpoolRide);
+      carpoolRide=null;
+      saveProgress();
+    }
+    input?.clear();trail?.breakSegment();lastWalkPosition=null;
+    updateCarpoolControls();
+  }
+  function coopEvent(event){
+    if(event.type==='noodle_state'&&visible('shop-panel'))economyUi.render();
+    if(event.type==='coop_error'){
+      if(event.action.startsWith('noodle_')&&visible('shop-panel'))economyUi.setError(event.code);
+      else toast(carpoolErrors[event.code]??'房间操作暂未送达，请重试。');
+    }
+    if(event.type==='carpool_state'&&event.peerId===event.selfId){
+      if(!event.driverId)return finishCarpool();
+      if(taxiBusy()||world.getTravelState().mobility.mode!=='walk'){alight();return;}
+      carpoolSeat=event;
+      lastLandingAt=0;
+      quickTravelRequest?.abort();quickTravelRequest=null;
+      if(session.photography)exitPhoto();
+      closePanels();
+      input?.clear();world.stopMovement();world.setAutoWalk(false);
+      trail?.breakSegment();lastWalkPosition=null;
+      updateCarpoolControls();
+    }
+  }
+  function stepCarpool(now){
+    if(!carpoolSeat)return;
+    const driver=carpoolPose?.(carpoolSeat.driverId);
+    if(!driver)return;
+    const seat=coopProtocol.seatPose(driver,carpoolSeat);
+    const sin=Math.sin(seat.yaw),cos=Math.cos(seat.yaw);
+    carpoolRide={vehicleId:carpoolSeat.vehicleId,position:driver,yaw:driver.yaw};
+    // Use the world's passenger camera and collision-checked landing path.
+    world.syncTaxiPassenger({
+      position:{x:seat.x+sin*4.7,y:seat.y+2.7,z:seat.z+cos*4.7},
+      target:{x:seat.x-sin*3,y:seat.y+.9,z:seat.z-cos*3},cabinIsolation:0,
+    },{position:seat,yaw:seat.yaw});
+    if(now-lastLandingAt>=300){lastLandingAt=now;world.setTaxiLanding(carpoolRide);}
+  }
+  function noodleView(){
+    const view=client?.getNoodleState();
+    if(!view)return null;
+    return {...view,selfId:client.selfId,working:view.participants.includes(client.selfId),
+      peerName:id=>roomPeers.get(id)?.name??t('好友')};
+  }
+  function noodleAction(action,preparation){
+    if(!client?.supportsCoop())return economyResult('NOODLE_UNSUPPORTED');
+    const view=noodleView();
+    let sent;
+    if(action==='lan-coop')sent=client.act('noodle_join');
+    else if(action==='lan-leave')sent=client.act('noodle_leave');
+    else if(action.startsWith('lan-claim-'))sent=client.act('noodle_claim',{station:action.slice(10)});
+    else if(action.startsWith('lan-step-')){
+      sent=client.act('noodle_step',{station:action.slice(9),orderId:view?.order?.id,preparation});
+    }
+    return economyResult(sent?economyCodes.OK:'COOP_SEND_FAILED');
+  }
   let rideInviteSignature;
   function renderRideInvites(){
     const candidates=[...roomPeers.values()].filter(peer=>client?.supportsRide(peer.peerId));
@@ -2288,7 +2384,7 @@ function bindFriendsPanel(){
   function locale(){
     for(const option of bubble.options)option.textContent=presets.find(p=>p.id===option.value)[getLocale()==='en'?'en':'zh'];
     for(const option of pose.options)option.textContent=t(poseLabels[option.value]);
-    render();renderInvitations();renderRideInvites();
+    render();renderInvitations();renderRideInvites();updateCarpoolControls();
   }
   $('friends-button').onclick=e=>showPanel('friends-panel',e.currentTarget);
   form.onsubmit=async event=>{
@@ -2299,11 +2395,12 @@ function bindFriendsPanel(){
     copyNotice='';invite.hidden=true;loading=true;status='connecting';render();
     try{
       if(!client){
-        const [{createMultiplayerClient,POSE_DURATION_MS,HELD_ITEMS},{createMultiplayerPeers,applyFriendPose},protocol]=await Promise.all([
+        const [{createMultiplayerClient,POSE_DURATION_MS,HELD_ITEMS},{createMultiplayerPeers,applyFriendPose,carpoolSeatPose},protocol]=await Promise.all([
           import('./multiplayer-client.mjs'),import('./multiplayer-peers.mjs'),import('./room-protocol.mjs'),
         ]);
         if(attempt!==generation)return;
         presets=protocol.BUBBLE_PRESETS;
+        coopProtocol={...protocol,seatPose:carpoolSeatPose};
         inviteDuration=protocol.GIFT_INVITE_MS;
         for(const preset of presets)bubble.add(new Option('',preset.id));
         for(const id of protocol.POSE_IDS)pose.add(new Option('',id));
@@ -2314,6 +2411,7 @@ function bindFriendsPanel(){
         };
         const friends=world.attachFriends(({scene,surfaces})=>{
           const peers=createMultiplayerPeers({scene,surfaces,getLocale,onRideHorn:({sku})=>audio?.ringBikeBell(sku??null)});
+          carpoolPose=peers.getPose;
           client=createMultiplayerClient({
             onPeer(member,event,at,action){
               if(event==='state'||event==='seat'){
@@ -2329,9 +2427,13 @@ function bindFriendsPanel(){
               for(const id of roomPeers.keys())world.removeStreetPeerPresentation(id);
               roomPeers.clear();incomingDrinks.clear();renderInvitations();renderRideInvites();
               scooterSession?.setRoom(null);
+              finishCarpool();
+              renderCarpool({candidates:[],seat:null,showHud:false});
+              if(visible('shop-panel'))economyUi.render();
               announcedSeat=null;outgoingUntil=0;peers.clear();resetPose();
             },
             onSocial:social,
+            onCoop:coopEvent,
             onChallenge:event=>{
               scooterSession?.receiveChallenge(event);
               if(event.status==='invited'&&event.participantIds[1]===event.selfId)toast(localizedText({zh:'收到比拼邀请，打开好友面板回应。',en:'Open Friends to answer your ride challenge invitation.'}));
@@ -2353,12 +2455,15 @@ function bindFriendsPanel(){
           return {
             frame(at,{renderOriginX,renderOriginZ,x,z},readState,person,held){
               if(client.status!=='joined')return;
-              const ride=scooterSession?.ride();
+              let localDriver;
               client.update(()=>{
-                const state=readState();
-                return {...state,...(ride&&state.mode==='bike'&&{ride}),heldItem:HELD_ITEMS.includes(state.heldItem)?state.heldItem:null};
+                localDriver=readState();
+                return {...localDriver,heldItem:HELD_ITEMS.includes(localDriver.heldItem)?localDriver.heldItem:null};
               },at);
-              peers.render(at,renderOriginX,renderOriginZ,x,z);
+              peers.render(at,renderOriginX,renderOriginZ,x,z,{
+                selfId:client.selfId,getSeat:client.getCarpool,
+                localDriver:client.hasLocalPassengers()?(localDriver??readState()):null,
+              });
               for(const peer of roomPeers.values()){
                 world.setStreetPeerPresentation(peer.peerId,{seatId:peer.seatId??null});
               }
@@ -2397,7 +2502,7 @@ function bindFriendsPanel(){
   $('friends-copy').onclick=async()=>{
     const link=new URL(location.pathname,location.origin);
     link.searchParams.set('room',room.value.trim().toUpperCase());
-    link.searchParams.set('roomServer',server.value.trim());
+    if(server.value.trim()!==localRoomUrl)link.searchParams.set('roomServer',server.value.trim());
     try{await navigator.clipboard.writeText(link.href);copyNotice='已复制邀请链接。';}
     catch{
       if(status!=='joined')return;
@@ -2409,7 +2514,9 @@ function bindFriendsPanel(){
     }
     if(status==='joined')render();
   };
-  return {locale,leave,giftTarget,prepareGift,presentStreetEvent,renderRideInvites,wear:sku=>client?.act('wear',{productId:sku})};
+  return {locale,leave,giftTarget,prepareGift,presentStreetEvent,renderRideInvites,wear:sku=>client?.act('wear',{productId:sku}),
+    joined:()=>status==='joined',noodleView,noodleAction,stepCarpool,updateCarpoolControls,alight,
+    isPassenger:()=>Boolean(carpoolSeat)};
 }
 
 function syncLocale() {
@@ -3077,7 +3184,7 @@ function settleSharedScooter(ride,endedAt){
 }
 
 function toggleRide(){
-  if(taxiPassenger)return;
+  if(taxiPassenger||friendsPanel?.isPassenger())return;
   if(sharedTransition)return sharedTransition;
   if(world.getState().mobility.mode!=='walk'||!world.getStreetPlayState?.().candidate?.shared){
     return afterRideToggle(world.requestBikeToggle());
@@ -3160,6 +3267,10 @@ function handleAction(action,value){
     if(action==='map')openMap();else if(action==='album')openAlbum();else showPanel(id);return;
   }
   if(session.panel)return;
+  if(friendsPanel?.isPassenger()){
+    if(action==='interact'||action==='bike')return friendsPanel.alight();
+    return;
+  }
   if(action==='interact'&&explorationVisible()){
     const status=taxiSession?.snapshot().status;
     if(status==='boarding'&&taxiAction('taxi-board'))return;
@@ -3236,8 +3347,10 @@ function tick(rafTimestamp){
   frameScheduler.runStage('sim',()=>{
     if(!manualSimulation && !preparingWelcome){
       const advanceClock=explorationVisible()&&!$('smartphone-shell')?.open;
+      const inCarpool=friendsPanel?.isPassenger();
+      if(inCarpool)friendsPanel.stepCarpool(now);
       const simulate=(step,controls,present)=>{
-        if(audioInForeground())stepTaxi(step);
+        if(!inCarpool&&audioInForeground())stepTaxi(step);
         let movement=controls;
         if(preparedFood?.until>now&&!controls.run&&(controls.forward||controls.right)&&
             world.getState().mobility.mode==='walk'){
@@ -3246,8 +3359,8 @@ function tick(rafTimestamp){
           const pace=MOVE_SPEED/RUN_SPEED*(1+preparedFood.walkSpeedBoost)/divisor;
           movement={...controls,run:true,analog:true,forward:controls.forward*pace,right:controls.right*pace};
         }
-        world.update(step,taxiPassenger?{}:movement,advanceClock,now,present);
-        if(advanceClock&&!taxiPassenger)scooterSession?.sampleDelivery();
+        world.update(step,taxiPassenger||inCarpool?{}:movement,advanceClock,now,present);
+        if(advanceClock&&!taxiPassenger&&!inCarpool)scooterSession?.sampleDelivery();
       };
       // Hold one step so the final update can present before its delivery sample.
       let pendingStep,pendingControls;
@@ -3257,7 +3370,7 @@ function tick(rafTimestamp){
         pendingControls=controls;
       });
       if(pendingControls!==undefined)simulate(pendingStep,pendingControls,true);
-      if(advanceClock){
+      if(advanceClock&&!inCarpool){
         const advance=scooterSession?.advanceDelivery();
         if(advance)void advance.then(result=>{
           if(result.code!==economyCodes.INVALID_RIDE_EVIDENCE)deliveryFeedback=result.ok?undefined:{errorCode:result.code};
@@ -3305,6 +3418,7 @@ function tick(rafTimestamp){
     if(session.started && !session.photography)syncClockControls();
     if(now-lastStreetHud>=100){
       lastStreetHud=now;syncStreetPlay();
+      friendsPanel?.updateCarpoolControls();
       taxiPhoneRefresh?.();
       hud.syncRideHud?.({...world.getTravelState?.(),photoMode:!explorationVisible()});
     }

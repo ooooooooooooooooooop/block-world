@@ -3,11 +3,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { FISHING_SNAPSHOT_TTL_MS, GIFT_INVITE_MS, MAX_PAYLOAD_BYTES, MAX_ROOM_PEERS,
+  CARPOOL_BOARD_RANGE, COOP_ACTIONS, COOP_CAPABILITY, NOODLE_ROOM_SHOP,
   RIDE_CAPABILITY, RIDE_CHALLENGE_ACTIONS, RIDE_HORN_COOLDOWN_MS, RIDE_SNAPSHOT_TTL_MS,
-  SOCIAL_CAPABILITY, staticRideDisplay, validateClientMessage } from './room-protocol.mjs';
+  SOCIAL_CAPABILITY, legacyRoomState, staticRideDisplay, validateClientMessage } from './room-protocol.mjs';
 import { createSeatOccupancy } from '../src/place-interactions.mjs';
 import { DELIVERY_ROUTES } from '../src/delivery-routes.mjs';
 import { createRideChallengeRoutes, createRideChallenges, deliveryRideRoutes } from '../src/ride-challenge.mjs';
+import { createNoodleShopShift, isNearNoodleShop, NOODLE_STATIONS } from '../src/noodle-shop.mjs';
+import { vehicleSpec } from '../src/vehicle-contract.mjs';
 
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const guid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -133,16 +136,120 @@ function acceptOrigin(origin, allowed) {
   } catch { return false; }
 }
 
-export async function startRoomServer({ host = '127.0.0.1', port = 0, allowedOrigins = null,
+function createRoomCoop(roomId, members, now) {
+  let shift, order = null, total = 0, coopTip = 0;
+  const participants = new Set(), locks = new Map(), carpools = new Map();
+  const nearShop = state => state?.mode === 'walk' && isNearNoodleShop(state, NOODLE_ROOM_SHOP);
+  const rideId = state => state?.mode === 'bike' ? state.ride?.kind ?? 'bike' : null;
+  function sendNoodles(peerId, peer, balances) {
+    peer.send({v: 1, type: 'noodle_state', participants: [...participants], locks: Object.fromEntries(locks),
+      order, roomLedger: {ledgerScope: 'lan-room', balance: balances[peerId] ?? 0, total, coopTip}});
+  }
+  function publishNoodles() {
+    const balances = shift.roomBalances();
+    for (const [id, peer] of members) if (peer.member.coop) sendNoodles(id, peer, balances);
+  }
+  function leaveShop(id) {
+    if (!participants.delete(id)) return;
+    shift.removeParticipant(id);
+    for (const [station, actorId] of locks) if (actorId === id) locks.delete(station);
+    publishNoodles();
+  }
+  function noodleAction(id, message) {
+    const {type, station, orderId, preparation} = message;
+    if (type === 'noodle_leave') return leaveShop(id);
+    if (!nearShop(members.get(id).state) || carpools.has(id)) return 'OUT_OF_SHOP_RANGE';
+    if (type === 'noodle_join') {
+      if (participants.has(id)) return;
+      if (participants.size >= NOODLE_STATIONS.length) return 'NOODLE_SHIFT_FULL';
+      if (shift) shift.addParticipant(id);
+      else shift = createNoodleShopShift({mode: 'lan-coop', roomId, participants: [id]});
+      participants.add(id);
+      order ??= shift.spawnOrder().order;
+      return publishNoodles();
+    }
+    if (!participants.has(id)) return 'NOODLE_ACTOR_REQUIRED';
+    if (type === 'noodle_claim') {
+      const result = shift.lockStation(station, id);
+      if (!result.ok) return result.code;
+      if (locks.get(station) === id) return;
+      locks.set(station, id);
+      return publishNoodles();
+    }
+    if (orderId !== order?.id || station !== order.nextStation) return 'NOODLE_WRONG_STEP';
+    if (locks.get(station) !== id) return locks.has(station) ? 'NOODLE_STATION_TAKEN' : 'NOODLE_ACTOR_REQUIRED';
+    if (station === 'boil' && preparation !== order.order.noodle ||
+        station === 'top' && preparation !== order.order.main) return 'NOODLE_WRONG_PREPARATION';
+    const result = shift.advanceStep(orderId, station, id);
+    if (!result.ok) return result.code;
+    locks.delete(station);
+    if (result.settlement) {
+      total += result.settlement.amount;
+      coopTip += result.settlement.coopTip;
+      order = shift.spawnOrder().order;
+    } else order = result.order;
+    publishNoodles();
+  }
+  function publishCarpool(seat) {
+    for (const peer of members.values()) if (peer.member.coop) peer.send(seat);
+  }
+  function alight(id) {
+    if (carpools.delete(id)) publishCarpool({v: 1, type: 'carpool_state', peerId: id, driverId: null});
+  }
+  function carpoolAction(id, {type, targetId}, seated) {
+    if (type === 'carpool_alight') return alight(id);
+    const passenger = members.get(id), driver = members.get(targetId), at = now();
+    if (!passenger.state || passenger.state.mode !== 'walk' || seated || at - passenger.stateAt >= 1000) {
+      return 'CARPOOL_WALK_REQUIRED';
+    }
+    if (carpools.has(id)) return 'CARPOOL_WALK_REQUIRED';
+    const vehicleId = driver && rideId(driver.state);
+    if (!vehicleId || !driver.member.coop || targetId === id || carpools.has(targetId) ||
+        at - driver.stateAt >= 1000) return 'CARPOOL_DRIVER_REQUIRED';
+    const capacity = vehicleSpec(vehicleId).rideFeel.passengerCapacity;
+    if (!capacity) return 'NO_PASSENGER_SEAT';
+    const {x, y, z} = passenger.state;
+    if (Math.hypot(x - driver.state.x, y - driver.state.y, z - driver.state.z) > CARPOOL_BOARD_RANGE) {
+      return 'CARPOOL_OUT_OF_RANGE';
+    }
+    const occupied = new Set([...carpools.values()].filter(seat => seat.driverId === targetId).map(seat => seat.seatIndex));
+    const seatIndex = Array.from({length: capacity}, (_, index) => index).find(index => !occupied.has(index));
+    if (seatIndex === undefined) return 'VEHICLE_FULL';
+    const seat = {v: 1, type: 'carpool_state', peerId: id, driverId: targetId, vehicleId, seatIndex};
+    carpools.set(id, seat);
+    leaveShop(id);
+    publishCarpool(seat);
+  }
+  return {
+    isPassenger: id => carpools.has(id),
+    act(id, message, seated) {
+      return message.type.startsWith('noodle_') ? noodleAction(id, message) : carpoolAction(id, message, seated);
+    },
+    sync(id, state) {
+      if (!nearShop(state)) leaveShop(id);
+      if (state?.mode !== 'walk') alight(id);
+      for (const [actorId, seat] of carpools) {
+        if (seat.driverId === id && seat.vehicleId !== rideId(state)) alight(actorId);
+      }
+    },
+    welcome(id, peer) {
+      if (shift) sendNoodles(id, peer, shift.roomBalances());
+      for (const seat of carpools.values()) peer.send(seat);
+    },
+  };
+}
+
+export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade,
   now = () => performance.now(), rideRoutes = deliveryRideRoutes(DELIVERY_ROUTES) } = {}) {
   const allowed = allowedOrigins === null ? null : new Set(allowedOrigins);
   const rooms = new Map();
   const routes = createRideChallengeRoutes(rideRoutes);
   const sockets = new Set();
-  const server = http.createServer((_req, res) => res.writeHead(404).end());
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => socket.destroy());
-    if (!acceptOrigin(req.headers.origin, allowed)) return socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    if (!(acceptsUpgrade ? acceptsUpgrade(req) : acceptOrigin(req.headers.origin, allowed))) {
+      return socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    }
     const key = req.headers['sec-websocket-key'];
     if (req.method !== 'GET' || req.headers.upgrade?.toLowerCase() !== 'websocket'
         || !req.headers.connection?.toLowerCase().split(/\s*,\s*/).includes('upgrade')
@@ -155,11 +262,11 @@ export async function startRoomServer({ host = '127.0.0.1', port = 0, allowedOri
     sockets.add(socket);
     const joinDeadline = setTimeout(() => socket.destroy(), 10000);
     const peerId = randomUUID();
-    let room, roomCode, member, seats, challenges;
+    let room, roomCode, member, seats, challenges, coop;
     function broadcast(message, {social = false, ride = false, includeSelf = false} = {}) {
       for (const [id, peer] of room) {
         if ((includeSelf || id !== peerId) && (!social || peer.member.social) && (!ride || peer.supported)) {
-          peer.send(message);
+          peer.send(message.type === 'peer_state' ? legacyRoomState(message, peer.member.coop) : message);
         }
       }
     }
@@ -170,6 +277,7 @@ export async function startRoomServer({ host = '127.0.0.1', port = 0, allowedOri
       const {v, type, seatId, targetId, inviteSeq} = message;
       if (type === 'sit' || type === 'stand') {
         if (type === 'sit') {
+          if (coop.isPassenger(peerId)) return error('social_unsupported');
           const result = seats.sit(seatId, peerId);
           if (!result.ok) return error('seat_occupied');
           if (result.alreadySeated) return;
@@ -212,7 +320,8 @@ export async function startRoomServer({ host = '127.0.0.1', port = 0, allowedOri
         let entry = rooms.get(roomCode);
         if (!entry) {
           const members = new Map();
-          entry = {members, seats: createSeatOccupancy(), challenges: createRideChallenges({
+          entry = {members, seats: createSeatOccupancy(), coop: createRoomCoop(roomCode, members, now),
+            challenges: createRideChallenges({
             routes, now, newId: randomUUID, members,
             publish(event, recipients) {
               for (const [id, peer] of members) {
@@ -229,9 +338,11 @@ export async function startRoomServer({ host = '127.0.0.1', port = 0, allowedOri
         room = members;
         seats = entry.seats;
         challenges = entry.challenges;
+        coop = entry.coop;
         clearTimeout(joinDeadline);
         member = {peerId, name: message.name, avatar: message.avatar, state: null,
-          ...(message.social && {social: message.social}), ...(message.ride && {ride: message.ride})};
+          ...(message.social && {social: message.social}), ...(message.ride && {ride: message.ride}),
+          ...(message.coop && {coop: message.coop})};
         const at = now();
         const roster = Array.from(room.values(), peer => {
           const {member: latest, fishingAt} = peer;
@@ -243,10 +354,11 @@ export async function startRoomServer({ host = '127.0.0.1', port = 0, allowedOri
             snapshot.fishing = null;
             if (snapshot.heldItem === 'fish-trophy') snapshot.heldItem = null;
           }
-          return {...latest, state: snapshot};
+          return {...latest, state: legacyRoomState(snapshot, member.coop)};
         });
         const welcome = {v: 1, type: 'welcome', peerId, roomCode, peers: [...roster],
-          ...(member.social && {social: SOCIAL_CAPABILITY}), ...(member.ride && {ride: RIDE_CAPABILITY})};
+          ...(member.social && {social: SOCIAL_CAPABILITY}), ...(member.ride && {ride: RIDE_CAPABILITY}),
+          ...(member.coop && {coop: COOP_CAPABILITY})};
         while (Buffer.byteLength(JSON.stringify(welcome)) > MAX_PAYLOAD_BYTES) welcome.peers.pop();
         transport.send(welcome);
         for (const peer of roster.slice(welcome.peers.length)) transport.send({v: 1, type: 'peer_join', ...peer});
@@ -259,11 +371,18 @@ export async function startRoomServer({ host = '127.0.0.1', port = 0, allowedOri
         room.set(peerId, {member, supported: Boolean(member.ride), send: transport.send,
           lastInviteSeq: -1, invite: null, hornSeq: -1, hornAt: -Infinity,
           get state() { return member.state; }});
+        if (member.coop) coop.welcome(peerId, room.get(peerId));
         rooms.set(roomCode, entry);
         return broadcast({ v: 1, type: 'peer_join', ...member });
       }
       if (!room) return error('join_required');
       const { v, type, ...fields } = message;
+      if (COOP_ACTIONS.includes(type)) {
+        if (!member.coop) return error('invalid_message');
+        const code = coop.act(peerId, message, Boolean(seats.getActorSeat(peerId)));
+        if (code) transport.send({v, type: 'coop_error', action: type, code});
+        return;
+      }
       if (RIDE_CHALLENGE_ACTIONS.includes(type)) {
         if (!member.ride || !challenges.act(peerId, message)) return error('ride_challenge_unavailable');
         return;
@@ -285,6 +404,7 @@ export async function startRoomServer({ host = '127.0.0.1', port = 0, allowedOri
         member.state = fields;
         const own = room.get(peerId);
         own.stateAt = now();
+        coop.sync(peerId, fields);
         if (fields.fishing) own.fishingAt = own.stateAt;
         const seatId = seats.getActorSeat(peerId)?.seatId;
         if (seatId && own.seatInState === seatId && fields.mode !== 'sit') {
@@ -303,6 +423,7 @@ export async function startRoomServer({ host = '127.0.0.1', port = 0, allowedOri
       if (!room) return;
       seats.standUp(peerId);
       room.delete(peerId);
+      coop.sync(peerId, null);
       challenges.drop(peerId);
       for (const peer of room.values()) if (peer.invite?.targetId === peerId) peer.invite = null;
       if (room.size) broadcast({ v: 1, type: 'peer_leave', peerId });
@@ -310,19 +431,28 @@ export async function startRoomServer({ host = '127.0.0.1', port = 0, allowedOri
     });
     if (head.length) transport.consume(head);
   });
-  server.listen(port, host);
-  await once(server, 'listening');
   const sweep = setInterval(() => { for (const room of rooms.values()) room.challenges.sweep(); }, 250);
   sweep.unref();
   server.once('close', () => clearInterval(sweep));
+  return {
+    getRoomCount: () => rooms.size,
+    disconnect: () => { for (const socket of sockets) socket.destroy(); },
+  };
+}
+
+export async function startRoomServer({host = '127.0.0.1', port = 0, ...options} = {}) {
+  const server = http.createServer((_req, res) => res.writeHead(404).end());
+  const rooms = attachRoomServer(server, options);
+  server.listen(port, host);
+  await once(server, 'listening');
   const address = server.address();
   return {
     server, port: address.port, url: 'ws://' + (host.includes(':') ? '[' + host + ']' : host) + ':' + address.port,
-    getRoomCount: () => rooms.size,
+    getRoomCount: rooms.getRoomCount,
     close: async () => {
       const closed = once(server, 'close');
       server.close();
-      for (const socket of sockets) socket.destroy();
+      rooms.disconnect();
       await closed;
     },
   };

@@ -1,6 +1,9 @@
 import {PRODUCTS} from './economy-catalog.mjs';
 import {FISHING_CATCH_POOL} from './fishing-catalog.mjs';
 import {sanitizeRideDisplay, VEHICLE_KINDS, VEHICLE_PART_SLOTS} from './scooter-contract.mjs';
+import {NOODLE_EXTRAS, NOODLE_HEAT, NOODLE_MAINS, NOODLE_SIDES, NOODLE_STATIONS,
+  NOODLE_STYLES} from './noodle-shop.mjs';
+import {vehicleSpec} from './vehicle-contract.mjs';
 
 export const PROTOCOL_VERSION = 1;
 export const MAX_ROOM_PEERS = 8;
@@ -10,6 +13,14 @@ export const RIDE_SNAPSHOT_TTL_MS = 320;
 export const RIDE_CAPABILITY = 'street-ride-1';
 export const RIDE_HORN_COOLDOWN_MS = 500;
 export const RIDE_CHALLENGE_ACTIONS = Object.freeze(['ride_invite', 'ride_reply', 'ride_cancel', 'ride_leave']);
+export const COOP_CAPABILITY = 'street-coop-1';
+export const NOODLE_ROOM_SHOP = 'pozi-noodles';
+export const CARPOOL_BOARD_RANGE = 4;
+export const COOP_ACTIONS = Object.freeze(['noodle_join', 'noodle_claim', 'noodle_step', 'noodle_leave',
+  'carpool_board', 'carpool_alight']);
+export const COOP_ERRORS = Object.freeze(['NOODLE_UNSUPPORTED', 'NOODLE_ACTOR_REQUIRED', 'NOODLE_SHIFT_FULL',
+  'OUT_OF_SHOP_RANGE', 'NOODLE_STATION_TAKEN', 'NOODLE_WRONG_STEP', 'NOODLE_WRONG_PREPARATION',
+  'CARPOOL_WALK_REQUIRED', 'CARPOOL_DRIVER_REQUIRED', 'CARPOOL_OUT_OF_RANGE', 'NO_PASSENGER_SEAT', 'VEHICLE_FULL']);
 
 export const BUBBLE_PRESETS = Object.freeze([
   ['meal', '恰饭冒', 'Have you eaten?'],
@@ -28,12 +39,17 @@ const modes = ['walk', 'bike', 'sit', 'fish'];
 const shortId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,32}$/.test(value);
 const seatIdOK = id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,64}:stool:\d{1,3}$/.test(id);
 const sequenceOK = value => Number.isSafeInteger(value) && value >= 0;
+const orderIdOK = id => typeof id === 'string' && /^[\w-]{1,80}:\d{1,12}$/.test(id);
+const stationOK = station => NOODLE_STATIONS.includes(station);
 const productIs = (id, test) => typeof id === 'string' && Object.hasOwn(PRODUCTS, id) && test(PRODUCTS[id]);
 const fishingPhases = ['idle', 'charging', 'casting', 'waiting', 'biting', 'fighting', 'caught', 'escaped', 'seated'];
 const fishWeights = new Map(FISHING_CATCH_POOL.map(({id, weightG}) => [id, weightG]));
 
 function validateRide(input) {
-  if (!VEHICLE_KINDS.includes(input?.kind)) return null;
+  if (!VEHICLE_KINDS.includes(input?.kind)) {
+    const spec = vehicleSpec(input?.kind);
+    return spec ? {kind: spec.id, modelId: spec.id, stunt: 'none', phase: 0, lean: 0, pitch: 0} : null;
+  }
   const ride = sanitizeRideDisplay(input);
   if (!ride) return null;
   for (const slot of VEHICLE_PART_SLOTS) {
@@ -42,8 +58,49 @@ function validateRide(input) {
   return ride;
 }
 
+export function readCoopEvent(raw) {
+  if (raw?.v !== PROTOCOL_VERSION) return null;
+  if (raw.type === 'coop_error') {
+    const {action, code} = raw;
+    return COOP_ACTIONS.includes(action) && COOP_ERRORS.includes(code) ? {type: raw.type, action, code} : null;
+  }
+  if (raw.type === 'carpool_state') {
+    const {peerId, driverId, vehicleId, seatIndex} = raw;
+    if (!peerIdOK(peerId)) return null;
+    if (driverId === null) return {type: raw.type, peerId, driverId};
+    const capacity = vehicleSpec(vehicleId)?.rideFeel.passengerCapacity;
+    if (!peerIdOK(driverId) || driverId === peerId || capacity === undefined ||
+        !sequenceOK(seatIndex) || seatIndex >= capacity) return null;
+    return {type: raw.type, peerId, driverId, vehicleId, seatIndex};
+  }
+  if (raw.type !== 'noodle_state') return null;
+  const {participants, locks, order, roomLedger} = raw;
+  if (!Array.isArray(participants) || participants.length > NOODLE_STATIONS.length ||
+      !participants.every(peerIdOK) || new Set(participants).size !== participants.length ||
+      !locks || typeof locks !== 'object' || Array.isArray(locks) ||
+      !Object.entries(locks).every(([station, peerId]) => stationOK(station) && participants.includes(peerId)) ||
+      roomLedger?.ledgerScope !== 'lan-room' ||
+      ![roomLedger.balance, roomLedger.total, roomLedger.coopTip].every(sequenceOK) ||
+      roomLedger.balance > roomLedger.total || roomLedger.coopTip > roomLedger.total) return null;
+  if (order !== null) {
+    if (!orderIdOK(order?.id) || !stationOK(order.nextStation)) return null;
+    const selection = order.order;
+    const idsOK = (ids, catalog) => Array.isArray(ids) && ids.length <= Object.keys(catalog).length &&
+      ids.every(id => typeof id === 'string' && Object.hasOwn(catalog, id)) && new Set(ids).size === ids.length;
+    if (!selection || !idsOK([selection.noodle], NOODLE_STYLES) || !idsOK([selection.main], NOODLE_MAINS) ||
+        !idsOK([selection.heat], NOODLE_HEAT) || !idsOK(selection.sides, NOODLE_SIDES) ||
+        !idsOK(selection.extras, NOODLE_EXTRAS)) return null;
+  }
+  return {type: raw.type, participants, locks, order, roomLedger};
+}
+
 export function staticRideDisplay(ride) {
   return ride && {...ride, stunt: 'none', phase: 0, lean: 0, pitch: 0};
+}
+
+export function legacyRoomState(state, supportsCoop) {
+  return !supportsCoop && state?.ride && !VEHICLE_KINDS.includes(state.ride.kind)
+    ? {...state, ride: null} : state;
 }
 
 function validateFishing(input) {
@@ -73,6 +130,7 @@ export function validateClientMessage(input) {
       if (!clean) return null;
       return { v, type, roomCode: roomCode.toUpperCase(), name: [...clean].slice(0, 16).join(''), avatar,
         ...(input.social === SOCIAL_CAPABILITY && {social: SOCIAL_CAPABILITY}),
+        ...(input.coop === COOP_CAPABILITY && {coop: COOP_CAPABILITY}),
         ...(input.ride === RIDE_CAPABILITY && {ride: RIDE_CAPABILITY}) };
     }
     case 'state': {
@@ -93,6 +151,19 @@ export function validateClientMessage(input) {
       }
       return state;
     }
+    case 'noodle_join':
+    case 'noodle_leave':
+    case 'carpool_alight':
+      return {v, type};
+    case 'noodle_claim':
+      return stationOK(input.station) ? {v, type, station: input.station} : null;
+    case 'noodle_step': {
+      const {orderId, station, preparation} = input;
+      if (!orderIdOK(orderId) || !stationOK(station) || (preparation !== undefined && !shortId(preparation))) return null;
+      return {v, type, orderId, station, ...(preparation !== undefined && {preparation})};
+    }
+    case 'carpool_board':
+      return peerIdOK(input.targetId) ? {v, type, targetId: input.targetId} : null;
     case 'ride_horn':
       return sequenceOK(input.seq) ? {v, type, seq: input.seq} : null;
     case 'ride_invite':

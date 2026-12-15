@@ -4,6 +4,8 @@ import test from 'node:test';
 import {runInNewContext} from 'node:vm';
 import {appBody} from './helpers/app-vm.mjs';
 import {createPlaySession} from '../src/play-session.mjs';
+import {bindCarpoolControls} from '../src/lan-panel.mjs';
+import {vehicleSpec} from '../src/vehicle-contract.mjs';
 import {createEconomyUi,formatCoins,formatEconomyError} from '../src/economy-ui.mjs';
 import {createEconomyState,ECONOMY_CODES as economyCodes,economyResult} from '../src/economy-core.mjs';
 import {openEconomyStore} from '../src/economy-store.mjs';
@@ -96,6 +98,7 @@ export function fixture(ledger=ledgerFixture(),extendWorld){
   const nodes=new Map([...markup.matchAll(/\bid="([^"]+)"/g)].map(([,id])=>[id,new Element()]));
   const byId=id=>nodes.get(id)??null;
   document.getElementById=byId;document.createElement=()=>new Element();
+  document.body=new Element();
   const session=createPlaySession();session.start();
   const effects=[],restored=[],roomEvents=[],streetActions=[],settlements=[];
   let socket,room,onComplete,seat=null;
@@ -161,6 +164,7 @@ export function fixture(ledger=ledgerFixture(),extendWorld){
   `,{
     ...i18n,document,window,performance,URLSearchParams,location:{search:'?room=ROOM&roomServer=ws%3A%2F%2Flocalhost'},
     createPlaySession:()=>session,createDialoguePicker:()=>null,createArrivalBannerTracker:()=>({update(){}}),
+    bindCarpoolControls,vehicleSpec,
     openEconomyStore:ledger.open,createEconomyUi:options=>createEconomyUi({...options,doc:document}),
     createScooterSession,DELIVERY_ROUTES,getDeliveryRoute,qualifyDeliveryPickup,isWeatherMode,
     economyCodes,economyResult,formatCoins,formatEconomyError,DEFAULT_FISHING_LOADOUT,PRODUCTS,streetPlayControls,updateFishingMeter,
@@ -297,9 +301,10 @@ if(import.meta.main)test('app publishes the committed scooter and the same ride 
   const ledger=ledgerFixture({...createEconomyState(),balance:PRODUCTS.scooter.price+300});
   const route=DELIVERY_ROUTES[0],horn='scooter-horn-dual',heard=[];
   let loadout,mode='walk';
+  const getRideDisplay=()=>mode==='ride'?{...loadout,kind:'scooter',stunt:'wheelie',phase:.2}:null;
   const f=fixture(ledger,world=>Object.assign(world,{
     getState:()=>({...position,mobility:{mode,vehicleKind:mode==='ride'?'scooter':'bike',speed:0}}),
-    getRideDisplay:()=>mode==='ride'?{...loadout,kind:'scooter',stunt:'wheelie',phase:.2}:null,
+    getRideDisplay,
     setVehicleLoadout:value=>{loadout=value;},requestVehicleMount(kind,{fromDock}){
       assert.equal(kind,'scooter');assert.equal(fromDock,true);mode='ride';return {accepted:true};
     },
@@ -329,7 +334,7 @@ if(import.meta.main)test('app publishes the committed scooter and the same ride 
   socket.open();
   socket.receive({type:'welcome',peerId:'self',roomCode:'ROOM',ride:protocol.RIDE_CAPABILITY,
     peers:[{peerId:'friend',name:'朋友',ride:protocol.RIDE_CAPABILITY,state:{...position,yaw:0,mode:'walk',heldItem:null,seq:0}}]});
-  room.frame(100,{renderOriginX:0,renderOriginZ:0,...position},()=>({...position,yaw:0,mode:'bike'}));
+  room.frame(100,{renderOriginX:0,renderOriginZ:0,...position},()=>({...position,yaw:0,mode:'bike',ride:getRideDisplay()}));
   const sent=socket.messages.find(message=>message.type==='state');
   assert.equal(sent.ride.kind,'scooter');
   assert.equal(sent.ride.horn,horn);

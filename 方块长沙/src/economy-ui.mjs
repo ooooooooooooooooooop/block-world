@@ -253,7 +253,12 @@ export const ECONOMY_ERROR_MESSAGES = Object.freeze({
   INVALID_FOOD_ORDER: '请核对点单选项。',
   NOODLE_WRONG_STEP: '请按粉单工序操作。',
   NOODLE_WRONG_PREPARATION: '这份和粉单对不上，再看一眼。',
-  NOODLE_LAN_UNAVAILABLE: '当前房间服务暂不支持米粉铺协作。',
+  NOODLE_ROOM_REQUIRED: '请先加入局域网房间再开启联机协作',
+  NOODLE_UNSUPPORTED: '当前房间服务暂不支持米粉铺协作。',
+  NOODLE_ACTOR_REQUIRED: '请先加入班次并认领工位。',
+  NOODLE_SHIFT_FULL: '这个班次已有四位店员。',
+  NOODLE_STATION_TAKEN: '好友已认领这个工位。',
+  COOP_SEND_FAILED: '房间操作暂未送达，请重试。',
   [C.MOUNT_FAILED]: '这里暂时无法骑行，换个宽敞的地方再试。',
   [C.RIDE_ACTIVE]: '请先结束当前骑行。',
   [C.NO_ACTIVE_RIDE]: '当前没有租用骑行。',
@@ -422,6 +427,7 @@ export function createEconomyUi({
   onFoodOrder,
   onNoodleShift,
   getNoodleShift = () => null,
+  getLanNoodleShift = () => null,
   getAppearance = () => null,
   onSellCatch = async () => ({ ok: false, code: C.DB_UNAVAILABLE }),
   onReleaseCatch = async () => ({ ok: false, code: C.DB_UNAVAILABLE }),
@@ -491,8 +497,27 @@ export function createEconomyUi({
         ? action('noodle-shift', shift.order.nextStation, stations[shift.order.nextStation], pending)
         : shift?.settlement ? action('noodle-shift', 'settle', '结算工钱', pending || !usable)
           : action('noodle-shift', 'solo', '开启单机班次', pending || !usable)}
-      ${action('noodle-shift', 'lan-coop', '联机协作', pending)}
       </div>${shift?.order ? `<p role="status">${escape(quoteNoodleBowl(shift.order.order).label(t))}</p>` : ''}` : '';
+    const lan = !tea && shop.id === 'pozi-noodles' && onNoodleShift ? getLanNoodleShift() : null;
+    const lanStation = lan?.order?.nextStation;
+    const lanPrep = lanStation === 'boil' ? NOODLE_STYLES : lanStation === 'top' ? NOODLE_MAINS : null;
+    const claims = {order:'认领接单工位',boil:'认领烫粉工位',top:'认领盖码工位',serve:'认领出餐工位'};
+    const lanActions = !tea && shop.id === 'pozi-noodles' && onNoodleShift ? `<div class="economy-actions">
+      ${lan?.working ? Object.entries(claims).map(([id,label])=>{
+        const owner = lan.locks[id];
+        return action('noodle-shift', 'lan-claim-'+id, label, pending || Boolean(owner)) +
+          (owner ? `<span>${escape(owner===lan.selfId?t('你'):lan.peerName(owner))}</span>` : '');
+      }).join('') + action('noodle-shift', 'lan-leave', '离开联机班次', pending)
+      : action('noodle-shift', 'lan-coop', '联机协作', pending)}
+      </div>${lan?.working && lan.order ? `<p role="status">${escape(quoteNoodleBowl(lan.order.order).label(t))}</p>
+      <div class="economy-actions">${lanPrep ? `<label>${escape(t(lanStation==='boil'?'粉型':'招牌码子'))}
+        <select data-lan-shift-choice>${Object.values(lanPrep).map(({id,name})=>
+          `<option value="${id}">${escape(t(name))}</option>`).join('')}</select></label>` : ''}
+      ${action('noodle-shift', 'lan-step-'+lanStation, stations[lanStation], pending || lan.locks[lanStation]!==lan.selfId)}
+      </div>` : ''}
+      ${lan?.roomLedger ? `<p aria-live="polite">${[['你的房间工钱',lan.roomLedger.balance],
+        ['房间累计工钱',lan.roomLedger.total],['累计协作小费',lan.roomLedger.coopTip]]
+        .map(([label,value])=>escape(t(label))+' '+escape(formatCoins(value))).join(' · ')}</p>` : ''}` : '';
     return `<section id="city-food-counter" class="economy-section">
       <div class="economy-actions">${tabs}</div><article class="economy-card">
         <h3>${escape(t(shop.name))} · ${escape(t(shop.district))}</h3>
@@ -500,7 +525,7 @@ export function createEconomyUi({
         ${quote.ok ? `<p aria-live="polite">${escape(quote.label(t))} · <strong>${escape(formatCoins(quote.amount))}</strong></p>` : ''}
         <div class="economy-actions">${action('buy-food', foodTab, tea ? '点单并饮用' : '下单堂食', !quote.ok || !usable || pending)}
           ${action('locate-shop', shop.id, '定位门店')}</div>
-        ${shiftActions}
+        ${shiftActions}${lanActions}
       </article></section>`;
   }
 
@@ -1093,7 +1118,8 @@ export function createEconomyUi({
           : await onNoodleShift(targetId, noodleOrder.shopId, changes);
       } catch { result = economyResult(C.TRANSACTION_ABORTED); }
       finally { pending = false; }
-      if (result.ok) setStatus(() => t(action === 'buy-food' ? '已出单。' : '操作已完成。'), 'success');
+      if (result.ok) setStatus(() => t(action === 'buy-food' ? '已出单。' : targetId.startsWith('lan-') ?
+        '已发送房间操作。' : '操作已完成。'), 'success');
       else setStatus(formatEconomyError(result.code), 'error', result.code);
       render();
       if (!result.ok) shopPanel?.querySelector?.('.economy-status')?.scrollIntoView?.({ block: 'nearest' });
@@ -1331,7 +1357,8 @@ export function createEconomyUi({
     const card = action==='buy-service'?actionButton.closest('.economy-card'):null;
     const changes = card?Object.fromEntries([...card.querySelectorAll('[data-service-field]')]
       .map(select=>[select.dataset.serviceField,Number(select.value)]))
-      : action==='noodle-shift'?shopPanel.querySelector('[data-shift-choice]')?.value:undefined;
+      : action==='noodle-shift'?shopPanel.querySelector(targetId.startsWith('lan-')?
+        '[data-lan-shift-choice]':'[data-shift-choice]')?.value:undefined;
     if (action && targetId) void handleAction(action, targetId, changes);
   }
 

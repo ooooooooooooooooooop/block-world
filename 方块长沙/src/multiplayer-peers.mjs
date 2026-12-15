@@ -3,6 +3,8 @@ import {makeBlockPerson} from './character.mjs';
 import {decodePlayerAppearance} from './player-appearance.mjs';
 import {createBikeModel} from './bike-model.mjs';
 import {createScooterModel} from './scooter-model.mjs';
+import {vehicleSpec} from './vehicle-contract.mjs';
+import {createVehicleModel} from './vehicle-models.mjs';
 import {VEHICLE_PART_SLOTS} from './scooter-contract.mjs';
 import {BUBBLE_PRESETS, FISHING_SNAPSHOT_TTL_MS, MAX_ROOM_PEERS, RIDE_SNAPSHOT_TTL_MS,
   SOCIAL_EFFECT_MS, staticRideDisplay} from './room-protocol.mjs';
@@ -34,6 +36,16 @@ export function interpolatePeer(current, target, dt) {
   const angle = target.yaw - current.yaw;
   current.yaw += Math.atan2(Math.sin(angle), Math.cos(angle)) * alpha;
   return current;
+}
+
+export function carpoolSeatPose(driver, {vehicleId, seatIndex}) {
+  const {category, dimensions: {width, wheelbase}} = vehicleSpec(vehicleId);
+  const car = category === 'car';
+  const side = car ? width * (seatIndex === 0 ? .23 : ((seatIndex - 1) % 3 - 1) * .25) : 0;
+  const rear = car ? wheelbase * (seatIndex === 0 ? -.13 : .24 + .25 * Math.floor((seatIndex - 1) / 3)) : wheelbase * .3;
+  const sin = Math.sin(driver.yaw), cos = Math.cos(driver.yaw);
+  return {x: driver.x + side * cos + rear * sin, y: driver.y + (car ? .34 : .25),
+    z: driver.z - side * sin + rear * cos, yaw: driver.yaw};
 }
 
 export function applyFriendPose(person, poseId, phase) {
@@ -110,6 +122,7 @@ export function createMultiplayerPeers({scene, surfaces, getLocale, onRideHorn =
     clearHorn(peer);
     peer.bike?.dispose();
     peer.scooter?.dispose();
+    peer.vehicle?.dispose();
     for (const effect of peer.effects.values()) effect.model.removeFromParent();
     visuals?.clear(id);
     const materials = new Set();
@@ -233,18 +246,32 @@ export function createMultiplayerPeers({scene, surfaces, getLocale, onRideHorn =
       peer.bikeAnimated = kind === 'bike' && Boolean(ride?.lean || ride?.pitch);
     }
     if (peer.scooter) peer.scooter.root.visible = kind === 'scooter';
+    if (kind && kind !== 'bike' && kind !== 'scooter') {
+      if (peer.vehicle?.vehicleId !== kind) {
+        peer.vehicle?.dispose();
+        peer.vehicle = createVehicleModel(kind);
+        peer.root.add(peer.vehicle.root);
+      }
+      peer.vehicle.update({distance, speed: dt > 0 ? distance / dt : 0, dt});
+    }
+    if (peer.vehicle) peer.vehicle.root.visible = peer.vehicle.vehicleId === kind;
     return kind;
   }
-  function render(at, originX, originZ, x, z) {
+  function render(at, originX, originZ, x, z, carpool) {
     const dt = Math.min(.15, Math.max(0, (at - (lastFrame ?? at)) / 1000));
     lastFrame = at;
     particleSpace.position.set(-originX, 0, -originZ);
+    for (const peer of peers.values()) peer.current = interpolatePeer(peer.current, peer.target, dt);
     for (const peer of peers.values()) {
-      const oldX = peer.current?.x, oldZ = peer.current?.z;
+      const oldX = peer.presented?.x, oldZ = peer.presented?.z;
       const state = peer.target;
-      const position = peer.current = interpolatePeer(peer.current, state, dt);
+      const seat = carpool?.getSeat(peer.id);
+      const driver = seat?.driverId === carpool?.selfId ? carpool?.localDriver : peers.get(seat?.driverId)?.current;
+      const passenger = Boolean(seat && driver);
+      const position = passenger ? carpoolSeatPose(driver, seat) : peer.current;
+      peer.presented = {...position};
       const distance = oldX === undefined ? 0 : Math.hypot(position.x - oldX, position.z - oldZ);
-      const seated = Boolean(peer.seatId) || state.mode === 'sit';
+      const seated = passenger || Boolean(peer.seatId) || state.mode === 'sit';
       const riding = !seated && state.mode === 'bike';
       peer.root.position.set(position.x - originX, position.y, position.z - originZ);
       peer.root.rotation.y = position.yaw;
@@ -260,7 +287,7 @@ export function createMultiplayerPeers({scene, surfaces, getLocale, onRideHorn =
       } else clearFishing(peer);
       const catchInHand = fishing?.phase === 'caught' && fishing.fishId ? fishing : null;
       const pose = catchInHand ? 'raise-fish' :
-        !fishing && !riding && !peer.seatId && peer.pose?.expires > at ? peer.pose.id : null;
+        !fishing && !riding && !seated && peer.pose?.expires > at ? peer.pose.id : null;
       const weightText = catchInHand
         ? `${catchInHand.weightG} ${getLocale() === 'en' ? 'g' : '克'}` : null;
       if (peer.fishWeightText !== weightText) {
@@ -294,7 +321,7 @@ export function createMultiplayerPeers({scene, surfaces, getLocale, onRideHorn =
       const vehicle = renderRide(peer, riding, distance, dt, at);
       peer.phase += distance * (riding ? 4 : 2.2);
       const hand = peer.effects.get('hand');
-      const gesture = !fishing && !riding && !pose && hand?.gesture && at - hand.start < 950;
+      const gesture = !fishing && !riding && !seated && !pose && hand?.gesture && at - hand.start < 950;
       if (hand) hand.model.visible = Boolean(gesture);
       peer.person.root.userData.streetToyHand = Boolean(gesture);
       peer.person.root.userData.streetToyPose = gesture ? {kind: hand.gesture, progress: (at - hand.start) / 950} : null;
@@ -310,7 +337,7 @@ export function createMultiplayerPeers({scene, surfaces, getLocale, onRideHorn =
       peer.person.setStreetProp(HELD_ITEMS.includes(held) ? held : null, catchInHand ?? undefined);
       if (pose) applyFriendPose(peer.person, pose, at / 1000);
       else {
-        peer.person.pose({mode: vehicle ?? (seated ? 'seated' : distance > .002 ? 'walk' : 'idle'), phase: peer.phase, dt,
+        peer.person.pose({mode: seated || peer.vehicle?.root.visible ? 'seated' : vehicle ?? (distance > .002 ? 'walk' : 'idle'), phase: peer.phase, dt,
           bikePitch: peer.renderedRide?.pitch, bikeLean: peer.renderedRide?.lean});
         if (fishing) {
           const {phase, bend, tension, castProgress} = fishing;
@@ -337,12 +364,12 @@ export function createMultiplayerPeers({scene, surfaces, getLocale, onRideHorn =
     .map(peer => ({id: peer.id, name: peer.name, root: peer.person.root, remote: true}));
   const inspect = () => [...peers.values()].map(peer => ({
     id: peer.id, name: peer.name, avatar: peer.avatar, visible: peer.root.visible, target: {...peer.target},
-    local: peer.root.position.toArray(), global: peer.current && {...peer.current},
+    local: peer.root.position.toArray(), global: peer.presented && {...peer.presented},
     bike: Boolean(peer.bike?.root.visible), held: peer.person.root.getObjectByName('street-life-hand')?.userData.visual,
     scooter: Boolean(peer.scooter?.root.visible), ride: peer.renderedRide && {...peer.renderedRide},
     bubble: peer.bubbleText, pose: peer.person.root.userData.pose,
     seatId: peer.seatId ?? null, socialEffects: [...peer.effects.values()].map(effect => effect.id),
     fishing: peer.visibleFishing ? {...peer.visibleFishing} : null,
   }));
-  return {receive, remove, clear, render, actors, inspect};
+  return {receive, remove, clear, render, actors, inspect, getPose: id => peers.get(id)?.current};
 }

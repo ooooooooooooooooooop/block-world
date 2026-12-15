@@ -6,6 +6,7 @@ import {lanAddresses,lanPage} from './lan-info.mjs';
 import {fileURLToPath} from 'node:url';
 import {createCompressionCache} from './static-compression.mjs';
 import {createLanControl} from './lan-control.mjs';
+import {attachRoomServer} from '../server/room-server.mjs';
 const root=resolve(process.argv[2]||process.cwd());
 const port=Number(process.env.PORT||4173);
 const lan=process.argv.includes('--lan'),host=lan?'0.0.0.0':'127.0.0.1';
@@ -41,7 +42,7 @@ const server=http.createServer(async(req,res)=>{
   }
   if(requested==='/__game_shutdown'){
     if(!lan||!local(req)||req.method!=='POST'||req.headers['x-block-changsha']!=='launcher'){res.writeHead(403).end('Forbidden');return;}
-    res.end('Stopped');server.close(()=>process.exit(0));server.closeIdleConnections();return;
+    res.end('Stopped');rooms?.disconnect();server.close(()=>process.exit(0));server.closeIdleConnections();return;
   }
   if(lan&&requested==='/__lan'){res.setHeader('Content-Type','text/html; charset=utf-8');res.setHeader('Cache-Control','no-store');res.end(lanPage(port));return;}
   if(!['GET','HEAD'].includes(req.method)){res.writeHead(405).end();return;}
@@ -96,6 +97,12 @@ const server=http.createServer(async(req,res)=>{
     stream.pipe(res);
   }
 });
+const rooms=isGame?attachRoomServer(server,{acceptsUpgrade(req){
+  return req.url==='/__game_room'&&acceptsControlHost(req)&&
+    (req.headers.origin===undefined||req.headers.origin==='http://'+req.headers.host);
+}}):null;
 server.on('error',e=>{console.error(e.code==='EADDRINUSE'?`端口 ${port} 已被占用。`:e.message);process.exitCode=1;});
 server.listen(port,host,()=>console.log(JSON.stringify({local:`http://127.0.0.1:${server.address().port}`,host,...(lan?{lan:lanAddresses(port)}:{})})));
-for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>server.close(()=>process.exit(0)));
+for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{
+  rooms?.disconnect();server.close(()=>process.exit(0));
+});
