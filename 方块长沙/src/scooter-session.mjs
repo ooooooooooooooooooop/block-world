@@ -9,7 +9,7 @@ const activeChallenge = new Set(['invited','staging','racing']);
 const accepted = result => result === true || result?.accepted === true;
 
 export function createScooterSession({world,openStore,newOperationId,onCommit=()=>{},onChange=()=>{},
-  canMove=()=>true,now=Date.now,getPricingContext=()=>undefined}) {
+  canMove=()=>true,now=Date.now,getPricingContext=()=>undefined,getLocationContext}) {
   let store,ready,snapshot,selected='bike',rentalRide,workflow,disposed=false,sceneRevision=0;
   let evidenceRevision,attemptedCheckpoint,mountRevision;
   let writes=Promise.resolve(),challenge=null,room=null,outgoingUntil=0,replyPending=null;
@@ -20,6 +20,7 @@ export function createScooterSession({world,openStore,newOperationId,onCommit=()
   const mobility=()=>travel().mobility;
   const ride=()=>sanitizeRideDisplay(world.getRideDisplay?.());
   const delivery=()=>normalizeDeliveryRun(snapshot?.delivery);
+  const atDealer=()=>!getLocationContext||getLocationContext().atDealer===true;
 
   function syncLoadout(){
     const state=mobility();
@@ -88,13 +89,17 @@ export function createScooterSession({world,openStore,newOperationId,onCommit=()
   }
 
   function writeVehicle(method,{sku,quantity,expectedUnitPrice,operationId=newOperationId()}={}){
-    return commit(store=>store[method](method==='purchase'
-      ? {sku,quantity:quantity??1,expectedUnitPrice,operationId,pricingContext:getPricingContext()}
-      : {sku,operationId}),`${method}:${sku}`);
+    return commit(store=>{
+      if(!atDealer())return economyResult('dealer_required');
+      return store[method](method==='purchase'
+        ? {sku,quantity:quantity??1,expectedUnitPrice,operationId,pricingContext:getPricingContext()}
+        : {sku,operationId});
+    },`${method}:${sku}`);
   }
 
   function acquire(method,{vehicleId,mode,operationId=newOperationId()}={}){
     return serialize(`${method}:${vehicleId}:${mode??''}`,async()=>{
+      if(!atDealer())return economyResult('dealer_required');
       if(method==='tradeInVehicle'&&mobility()?.mode!=='walk'&&mobility()?.vehicleKind===vehicleId){
         return economyResult(C.RIDE_ACTIVE);
       }
@@ -106,8 +111,9 @@ export function createScooterSession({world,openStore,newOperationId,onCommit=()
     });
   }
 
-  function select(kind){
-    return serialize('select:'+kind,()=>{
+  function select(kind,{restore=false}={}){
+    return serialize(`select:${kind}:${restore}`,()=>{
+      if(!restore&&!atDealer())return economyResult('dealer_required');
       if(!vehicleSpec(kind))return economyResult(C.INVALID_ID);
       if(entitlement(kind).kind!==kind)return economyResult(C.VEHICLE_REQUIRED);
       selected=kind;syncLoadout();onChange();

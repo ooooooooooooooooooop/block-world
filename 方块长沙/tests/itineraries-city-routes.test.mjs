@@ -325,7 +325,7 @@ test('track 2 landmarks preserve outdoor travel, guides and batched chunk owners
   const yaw=Math.atan2(b.x-a.x,-(b.z-a.z));
   assert.equal(await world.restore({...a,yaw}),true);
   checkWalk(world.getState(),b);
-  assert.ok(world.requestBikeToggle().accepted);
+  assert.ok(world.requestVehicleMount('bike',{fromDock:true}).accepted);
   const start=world.getState();
   for(let i=0;i<44;i++)world.update(.025,{forward:1});
   assert.ok(Math.hypot(world.getState().x-start.x,world.getState().z-start.z)>1);

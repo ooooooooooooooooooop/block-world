@@ -11,6 +11,7 @@ import * as story from '../src/story-quests.mjs';
 import * as scoring from '../src/photo-scoring.mjs';
 import * as filters from '../src/photo-filters.mjs';
 import {POSTCARD_FRAMES} from '../src/custom-postcard.mjs';
+import {RENTAL_SHOPS} from '../src/rental-shop.mjs';
 
 import * as THREE from 'three';
 import {visibleObjectSubjects} from '../src/scene-subjects.mjs';
@@ -60,7 +61,7 @@ function appHarness(){
     getContext:()=>({fillRect:noop,strokeRect:noop,fillText:value=>paints.push(value)}),
     toBlob:callback=>callback(new Blob(['png'],{type:'image/png'})),
   };
-  const context=createContext({...filters,...story,...scoring,POSTCARD_FRAMES,createJourney,
+  const context=createContext({...filters,...story,...scoring,POSTCARD_FRAMES,createJourney,RENTAL_SHOPS,
     completionReceiptText,itineraryFinale,getLocale,t,message,localizedText,storyObjective,formatWorldTimeText,TIME_EASTER_EGG_NOTICE,
     PHOTO_LOOKOUTS:[], canvasFont:()=> '18px serif',formatClockHour:()=> '17:45',
     createPlaySession:()=>({panel:null,started:true,photography:true,
@@ -80,7 +81,7 @@ function appHarness(){
   runInContext(appBody+`
     journey=createJourney({onComplete:showCompletion});
     db={};dbAction=async()=>gallery;
-    world={getState:()=>({x:0,y:62,z:0}),getClockState:()=>({kind:'realtime',hour:12}),
+    world={getState:()=>({x:0,y:62,z:0,mobility:{mode:'walk'}}),getClockState:()=>({kind:'realtime',hour:12}),
       capture:async()=>new Blob(['image']),
       getLastCapture:()=>testCapture};
     hud={update(){}};
@@ -105,7 +106,7 @@ test('welcome opens free roaming on the realtime clock with no story note or tut
     world.setClockHour=()=>{throw Error('unexpected override');};
     syncAudioActivity=()=>{};bindWelcomeStarts()`);
   byId('start-button').onclick();
-  assert.match(markup,/id="start-button"[^>]*>开始漫步/);
+  assert.match(markup,/id="start-button"[^>]*>进入长沙/);
   assert.doesNotMatch(markup,/id="welcome-(photo|egg)"/);
   assert.doesNotMatch(markup,/id="(?:objectives|story-objective|story-note|story-show|story-guide)"/);
   assert.equal(evaluate('world.getClockState().hour'),6);

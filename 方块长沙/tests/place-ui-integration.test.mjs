@@ -12,6 +12,7 @@ import {createJourney} from '../src/journey.mjs';
 import {hasMapPosition} from '../src/city-experience.mjs';
 import {planCurrentRoute} from '../src/route-resume.mjs';
 import {SURFACE_METRO_EXITS} from '../src/wuyi-metro-exits.mjs';
+import {RENTAL_SHOPS} from '../src/rental-shop.mjs';
 import {MAP_MAX_SCALE,MAP_MIN_SCALE,computeUndergroundMapView,createUndergroundMapFocusState,drawUndergroundMapBadge,drawUndergroundMapLayer,formatMapScaleText,isUndergroundMapActive,measureUndergroundMapBadge,routeProgressText} from '../src/game-hud.mjs';
 import * as i18n from '../src/i18n.mjs';
 
@@ -38,7 +39,8 @@ function fixture(){
   const session=createPlaySession(),metro={kind:'metro',id:'metro',exit:SURFACE_METRO_EXITS[0]};
   const world={npc:false,place:metro,interact(){calls.push('npc');return {found:this.npc,message:'原提示'};},
     getInteractionCandidate(){return this.npc;},getPlaceInteractionCandidate(){calls.push('place');return this.place?{place:this.place}:null;},
-    stopMovement(){},endInteraction(){},setAutoWalk(){},setRoute(){},getMapPlaces:()=>[destination],getState:()=>({x:0,y:0,z:0,distanceWalked:0}),
+    stopMovement(){},endInteraction(){},setAutoWalk(){},setRoute(){},getMapPlaces:()=>[destination],
+    getState:()=>({x:0,y:0,z:0,distanceWalked:0,mobility:{mode:'walk'}}),
     getTravelState:()=>({phase:'walking',remainingMeters:4,estimatedSeconds:3})};
   let pendingRoute;
   world.planPlaceRoute=(_,p)=>{calls.push(p.id);return new Promise(resolve=>{pendingRoute=resolve;});};
@@ -54,7 +56,7 @@ function fixture(){
     ({start,showPanel,closePanels,handleAction,updateInteractionHint,get resting(){return restingBenchId;},get announced(){return announcedDiscoveries;},input});
   `,{...i18n,document,performance:win.performance,createPlaySession:()=>session,createDialoguePicker:()=>null,
     createArrivalBannerTracker,createJourney,planCurrentRoute,nearbyPlaceDestinations,hasMapPosition,routeProgressText,bindGameInput,focusModal,restoreModalFocus,
-    createExportLock,testWorld:world,testCalls:calls,
+    createExportLock,RENTAL_SHOPS,testWorld:world,testCalls:calls,
     testJourney:createJourney({pois:[destination],legacyVisited:[destination.id]}),setTimeout:()=>0,clearTimeout(){},
     localStorage:{setItem(){}},manifest:{},requestAnimationFrame(){},
     MAP_MAX_SCALE,MAP_MIN_SCALE,computeUndergroundMapView,createUndergroundMapFocusState,drawUndergroundMapBadge,drawUndergroundMapLayer,formatMapScaleText,isUndergroundMapActive,measureUndergroundMapBadge});

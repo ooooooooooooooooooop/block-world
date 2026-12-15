@@ -16,8 +16,8 @@ test('the eight launch products have base coin prices and executable effects', (
     'confetti-cannon': 15, 'funny-mask': 48, 'hot-milk-tea': 16, 'iced-drink': 15,
     'bubble-wand': 18, 'novelty-horn': 25, 'glow-bracelet': 12, 'bouncing-duck-hat': 35,
   };
-  const toys = Object.entries(PRODUCTS).filter(([sku, item]) =>
-    !item.kind.startsWith('fishing-') && !Object.hasOwn(VEHICLE_PRODUCTS, sku));
+  const toys = Object.entries(PRODUCTS).filter(([, item]) =>
+    ['consumable', 'wearable', 'reusable'].includes(item.kind));
   assert.deepEqual(Object.fromEntries(toys.map(([sku, item]) => [sku, item.price])), prices);
   const effects = toys.map(([sku, item]) => {
     assert.equal(Object.isFrozen(item), true);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { ACTIVITIES, FISHING_BAITS, FISHING_RODS, PRODUCTS, quoteProduct, quoteVehicleRental, SCOOTER_RENTAL_SKU, VEHICLE_PRODUCTS } from '../src/economy-catalog.mjs';
+import { ACTIVITIES, PRODUCTS, quoteProduct, quoteVehicleRental, SCOOTER_RENTAL_SKU, VEHICLE_PRODUCTS } from '../src/economy-catalog.mjs';
 import {
   beginFishingCast, createEconomyState, ECONOMY_CODES, equip, equipVehiclePart, gift, keepCatch,
   purchase, releaseCatch, rentVehicle, selectFishingGear, sellCatch, settle, startTestDrive, tradeInVehicle, use,
@@ -13,6 +13,8 @@ import { DEFAULT_LOCALE, setLocale } from '../src/i18n.mjs';
 import { SCOOTER_PERFORMANCE_PARTS } from '../src/scooter-contract.mjs';
 import { requiresRentalShop } from '../src/rental-shop.mjs';
 import { quoteVehicleTradeIn, VEHICLE_CATALOG, VEHICLE_CATEGORIES } from '../src/vehicle-contract.mjs';
+
+const atStorefront = () => ({ atDealer: true, atShop: true, atFishMarket: true });
 
 function makeMockElement(id) {
   const listeners = new Map();
@@ -84,12 +86,12 @@ test('economy-ui renders catalog products, activities, live wallet balance and e
 
   const shopHtml = doc.getElementById('shop-panel').innerHTML;
   for (const [sku, item] of Object.entries(PRODUCTS)) {
+    if (sku === 'basic-rod' || sku === 'plain-bait') continue;
     assert.match(shopHtml, new RegExp(`data-sku="${sku}"`), `missing sku ${sku}`);
     assert.ok(shopHtml.includes(item.name), `missing product name ${item.name}`);
   }
-  for (const activity of Object.values(ACTIVITIES)) {
-    assert.ok(shopHtml.includes(activity.name), `missing activity name ${activity.name}`);
-  }
+  assert.ok(shopHtml.includes(ACTIVITIES['street-stall-order'].name));
+  assert.ok(!shopHtml.includes(ACTIVITIES['street-skill-challenge'].name));
 
   const invHtml = doc.getElementById('inventory-panel').innerHTML;
   assert.match(invHtml, /背包还是空的/);
@@ -110,7 +112,7 @@ test('vehicle cards separate catalog groups and use confirmed purchase, selectio
     return result;
   };
   const ui = createEconomyUi({
-    doc, onPurchase: request => commit(purchase, request),
+    doc, getLocationContext: atStorefront, onPurchase: request => commit(purchase, request),
     onEquipVehiclePart: request => commit(equipVehiclePart, request),
     onSelectVehicle: async () => ({ ok: allowSelection, code: allowSelection ? ECONOMY_CODES.OK : ECONOMY_CODES.VEHICLE_REQUIRED }),
   });
@@ -149,7 +151,7 @@ test('shop displays interval-based shared transport rates and lets owners restor
     scooter: 1, [SCOOTER_PERFORMANCE_PARTS.tire]: 1, [SCOOTER_PERFORMANCE_PARTS.suspension]: 1,
   } };
   let sequence = 0;
-  const ui = createEconomyUi({ doc, onEquipVehiclePart({ sku }) {
+  const ui = createEconomyUi({ doc, getLocationContext: atStorefront, onEquipVehiclePart({ sku }) {
     const result = equipVehiclePart(state, { sku, operationId: `performance-${++sequence}` });
     if (result.ok) state = result.snapshot;
     return result;
@@ -197,7 +199,7 @@ test('vehicle dealer groups all 24 models, preserves the scooter pass and render
     return result;
   }
   const ui = createEconomyUi({
-    doc, getPricingContext: () => pricing,
+    doc, getLocationContext: atStorefront, getPricingContext: () => pricing,
     onPurchase: request => commit(purchase, request),
     onStartTestDrive: request => commit(startTestDrive, request),
     onRentVehicle: request => commit(rentVehicle, request),
@@ -266,6 +268,57 @@ test('vehicle dealer groups all 24 models, preserves the scooter pass and render
   }
 });
 
+test('phone actions check the matching live location before calling any transaction', async () => {
+  const doc = makeMockDoc();
+  let location = {};
+  const calls = [];
+  const record = action => request => {
+    calls.push({ action, request });
+    return { ok: true };
+  };
+  const ui = createEconomyUi({
+    doc,
+    getLocationContext: () => location,
+    shopLocations: [{ id: 'dealer', name: '五一广场车行' }],
+    onLocateShop: record('locate'),
+    onPurchase: record('purchase'),
+    onSelectVehicle: record('select-vehicle'),
+    onEquipVehiclePart: record('equip-vehicle-part'),
+    onStartTestDrive: record('test-drive'),
+    onRentVehicle: record('rent'),
+    onTradeInVehicle: record('trade-in-vehicle'),
+    onSellCatch: record('sell-catch'),
+  });
+  ui.render({
+    ...createEconomyState(), balance: 5000,
+    fishBasket: { fish: { speciesId: 'topmouth-culter', weightG: 500, lengthCm: 36 } },
+  });
+  const dealerActions = [
+    ['purchase', 'scooter'], ['purchase', 'scooter-rental'], ['purchase', 'scooter-paint-chili-red'],
+    ['select-vehicle', 'bike'], ['equip-vehicle-part', 'scooter-stock-paint'],
+    ['test-drive', 'scooter'], ['single-rent', 'scooter'], ['day-rent', 'scooter'], ['trade-in-vehicle', 'scooter'],
+  ];
+  for (const args of dealerActions) {
+    assert.equal((await ui.handleAction(...args)).code, 'dealer_required', args.join(' '));
+  }
+  assert.equal((await ui.handleAction('purchase', 'bamboo-rod')).code, 'shop_required');
+  assert.equal((await ui.handleAction('sell-catch', 'fish')).code, 'fish_market_required');
+  assert.match(doc.getElementById('shop-panel').innerHTML, /请前往对应门店办理.*鱼获收购点/);
+  assert.equal(calls.length, 0);
+  assert.equal((await ui.handleAction('locate-shop', 'dealer')).ok, true);
+
+  location = { atDealer: true };
+  assert.equal((await ui.handleAction('sell-catch', 'fish')).code, 'fish_market_required');
+  for (const args of dealerActions) assert.equal((await ui.handleAction(...args)).ok, true, args.join(' '));
+  location = { atShop: true };
+  assert.equal((await ui.handleAction('purchase', 'bamboo-rod')).ok, true);
+  assert.equal((await ui.handleAction('purchase', 'scooter')).code, 'dealer_required');
+  location = { atFishMarket: true };
+  assert.equal((await ui.handleAction('sell-catch', 'fish')).ok, true);
+  assert.equal(calls.length, dealerActions.length + 3);
+  ui.dispose();
+});
+
 test('purchase and fish sale submit the same quotes shown in the panels', async () => {
   const doc = makeMockDoc();
   const sku = 'carbon-rod';
@@ -279,7 +332,7 @@ test('purchase and fish sale submit the same quotes shown in the panels', async 
     calls.push(request);
     return { ok: true };
   };
-  const ui = createEconomyUi({ doc, getPricingContext: () => context, onPurchase: ok, onSellCatch: ok });
+  const ui = createEconomyUi({ doc, getLocationContext: atStorefront, getPricingContext: () => context, onPurchase: ok, onSellCatch: ok });
   ui.render({ ...createEconomyState(), balance: 500, fishBasket: { [catchId]: fish } });
   const shop = doc.getElementById('shop-panel').innerHTML;
   const bag = doc.getElementById('inventory-panel').innerHTML;
@@ -317,6 +370,7 @@ test('economy-ui handles purchase, use, equip and gift callbacks with live snaps
 
   const ui = createEconomyUi({
     doc,
+    getLocationContext: atStorefront,
     getGiftTarget: () => nearbyTarget,
     onPurchase: async ({ sku, quantity }) => {
       events.push(['purchase', sku, quantity]);
@@ -393,6 +447,7 @@ test('economy-ui surfaces unavailable state and supports Escape close with focus
   const ui = createEconomyUi({
     doc,
     available: false,
+    getLocationContext: atStorefront,
     onClose: id => closed.push(id),
   });
   ui.render(null, { available: false });
@@ -477,7 +532,7 @@ test('index.html downgrades legacy tourist tools into #tools-menu and removes ma
   assert.doesNotMatch(touchActionsMatch[0], /id="touch-photo"/);
 });
 
-test('economy-ui supports fishing rods/baits, switching back to free gear, fish basket and fish market', async () => {
+test('economy-ui offers only paid fishing gear and preserves the fish basket and market', async () => {
   const doc = makeMockDoc();
   let state = createEconomyState();
   for (let i = 1; i <= 4; i++) {
@@ -497,6 +552,7 @@ test('economy-ui supports fishing rods/baits, switching back to free gear, fish 
   const nextOp = () => `fish-op-${++opSeq}`;
   const ui = createEconomyUi({
     doc,
+    getLocationContext: atStorefront,
     onPurchase: async ({ sku, quantity }) => {
       const res = purchase(state, { operationId: nextOp(), sku, quantity });
       if (res.ok) state = res.snapshot;
@@ -522,37 +578,37 @@ test('economy-ui supports fishing rods/baits, switching back to free gear, fish 
   ui.render(state);
   const shopHtml = doc.getElementById('shop-panel').innerHTML;
   const invHtml = doc.getElementById('inventory-panel').innerHTML;
-  for (const sku of [...Object.keys(FISHING_RODS), ...Object.keys(FISHING_BAITS)]) {
+  for (const sku of ['rod-rental', 'bamboo-rod', 'plain-bait-pack', 'elastic-rod', 'carbon-rod', 'quick-bait', 'large-fish-bait', 'surge-fish-bait']) {
     assert.match(shopHtml, new RegExp(`data-sku="${sku}"`), `shop missing ${sku}`);
   }
   assert.match(shopHtml, /id="fish-market"/);
   assert.match(invHtml, /id="fish-basket"/);
   assert.match(shopHtml, /湘江翘嘴/);
   assert.match(invHtml, /小龙虾/);
+  assert.doesNotMatch(shopHtml + invHtml, /data-sku="(?:basic-rod|plain-bait)"|切回免费|免费骑行|免费单车/);
 
-  // Purchase elastic-rod (98) and quick-bait (10), select them, then switch back to free gear
-  assert.equal((await ui.handleAction('purchase', 'elastic-rod')).ok, true);
-  assert.equal((await ui.handleAction('purchase', 'quick-bait')).ok, true);
-  assert.equal(doc.getElementById('wallet-balance').textContent, '32');
-  assert.match(doc.getElementById('inventory-panel').innerHTML, /剩余 1/);
+  for (const sku of ['bamboo-rod', 'rod-rental', 'plain-bait-pack']) {
+    assert.equal((await ui.handleAction('purchase', sku)).ok, true);
+  }
+  assert.equal(doc.getElementById('wallet-balance').textContent, '75');
+  assert.equal(state.inventory['plain-bait-pack'], 20);
+  assert.match(doc.getElementById('inventory-panel').innerHTML, /剩余 20/);
 
-  assert.equal((await ui.handleAction('select-rod', 'elastic-rod')).ok, true);
-  assert.equal((await ui.handleAction('select-bait', 'quick-bait')).ok, true);
-  assert.deepEqual(state.fishingLoadout, { rodSku: 'elastic-rod', baitSku: 'quick-bait' });
-
-  assert.equal((await ui.handleAction('select-rod', 'basic-rod')).ok, true);
-  assert.equal((await ui.handleAction('select-bait', 'plain-bait')).ok, true);
-  assert.deepEqual(state.fishingLoadout, { rodSku: 'basic-rod', baitSku: 'plain-bait' });
+  assert.equal((await ui.handleAction('select-rod', 'bamboo-rod')).ok, true);
+  assert.equal((await ui.handleAction('select-bait', 'plain-bait-pack')).ok, true);
+  assert.equal((await ui.handleAction('select-rod', 'basic-rod')).code, ECONOMY_CODES.UNKNOWN_SKU);
+  assert.equal((await ui.handleAction('select-bait', 'plain-bait')).code, ECONOMY_CODES.UNKNOWN_SKU);
+  assert.deepEqual(state.fishingLoadout, { rodSku: 'bamboo-rod', baitSku: 'plain-bait-pack' });
 
   // Sell topmouth-culter (500g * 40 / 500 = 40 coins) and release crayfish
   const sellRes = await ui.handleAction('sell-catch', 'cast-1');
   assert.equal(sellRes.ok, true);
-  assert.equal(doc.getElementById('wallet-balance').textContent, '72');
+  assert.equal(doc.getElementById('wallet-balance').textContent, '115');
   assert.equal(Object.hasOwn(state.fishBasket, 'cast-1'), false);
 
   const relRes = await ui.handleAction('release-catch', 'cast-2');
   assert.equal(relRes.ok, true);
-  assert.equal(doc.getElementById('wallet-balance').textContent, '72');
+  assert.equal(doc.getElementById('wallet-balance').textContent, '115');
   assert.equal(Object.keys(state.fishBasket).length, 0);
 
   // Verify full English rendering with fish in basket

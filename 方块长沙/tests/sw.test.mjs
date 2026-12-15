@@ -111,8 +111,8 @@ test('development and built shells can load the offline vehicle import closure o
 
 test('activation removes the previous development caches and preserves the installed shell', async () => {
   const sw = worker(source);
-  const old = ['bw-shell-development-5', 'bw-data-development-5', 'bw-media-development-5', 'bw-runtime-legacy'];
-  const current = ['bw-shell-development-6', 'bw-data-development-6', 'bw-media-development-6'];
+  const old = ['bw-shell-development-6', 'bw-data-development-6', 'bw-media-development-6', 'bw-runtime-legacy'];
+  const current = ['bw-shell-development-7', 'bw-data-development-7', 'bw-media-development-7'];
   for (const name of [...old, 'other-app']) await sw.caches.open(name);
   await sw.dispatch('install');
   assert.deepEqual(await sw.caches.keys(), [...old, 'other-app', current[0]]);

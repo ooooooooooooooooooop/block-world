@@ -80,7 +80,7 @@ export function testPhysicalTravel(id,{pair,reverse}={}){
           world.setAutoWalk(false);
           world.stopMovement();
           world.update(0,{yawDelta:heading-state.yaw},false);
-          if(world.requestBikeToggle().accepted){mounted=true;break;}
+          if(world.requestVehicleMount('bike', { fromDock: true }).accepted){mounted=true;break;}
           world.setAutoWalk(true);
         }
         world.update(.1,{},false);

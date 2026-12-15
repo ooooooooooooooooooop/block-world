@@ -133,11 +133,14 @@ test('warm direct light, cool hemisphere and bounded low-sun haze converge at th
   mesh.material.dispose();
 });
 
-test('glass HUD preserves route, touch, keyboard and focus layout hooks', () => {
+test('HUD preserves route, touch, keyboard and focus layout hooks without background blur', () => {
   const html=readFileSync(file('index.html'),'utf8'), css=readFileSync(file('styles.css'),'utf8');
   for(const id of ['route-card','touch-move','touch-actions','toolbar','topbar','walk-hint','cancel-route','auto-walk'])
     assert.ok(html.includes('id="'+id+'"'));
-  assert.match(css,/backdrop-filter:blur\(8px\)/);
+  const chrome=css.match(/:is\(#topbar,#toolbar,#minimap-button,#route-card,#walk-hint,#npc-hint,#compass\)\s*\{([^}]*)\}/)?.[1];
+  assert.ok(chrome);
+  assert.match(chrome,/background:rgba\(23,34,45,\.88\)/);
+  assert.doesNotMatch(chrome,/backdrop-filter/);
   assert.match(css,/\[data-touch\] #route-card \{\s*left:calc\(var\(--safe-left\) \+ 114px\)/);
   assert.match(css,/\[data-touch\] #touch-move \{[^}]+width:108px/);
   assert.match(css,/button:focus-visible[^{}]+\{outline:/);

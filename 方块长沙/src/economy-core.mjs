@@ -9,6 +9,7 @@ import {
 } from './delivery-contract.mjs';
 import { canCarryDelivery, quoteDeliveryRoute } from './delivery-routes.mjs';
 import { normalizeDeliveryOrder, validateDeliveryOrderInput } from './delivery.mjs';
+import { STARTER_PHONE_ID } from './phone-catalog.mjs';
 import { FISH_SALE_ACTIVITY_ID, FISH_SALE_PREFIX, quoteCatch } from './fish-market.mjs';
 import {
   DEFAULT_VEHICLE_LOADOUT, normalizeVehicleLoadout, resolveVehicleEntitlement, SCOOTER_PERFORMANCE_PARTS,
@@ -236,7 +237,7 @@ export function purchase(state, input, pricingContext) {
   if (product.kind === 'vehicle-rental') {
     if (ownsScooter || activeRental(state, Date.now()) || state.vehicleRide) return economyResult(C.ALREADY_OWNED, state);
   }
-  if (sku === DEFAULT_FISHING_LOADOUT.rodSku || sku === DEFAULT_FISHING_LOADOUT.baitSku) {
+  if (sku === DEFAULT_FISHING_LOADOUT.rodSku || sku === DEFAULT_FISHING_LOADOUT.baitSku || sku === STARTER_PHONE_ID) {
     return economyResult(C.ALREADY_OWNED, state);
   }
   if (product.kind !== 'consumable' && product.kind !== 'fishing-bait') {
@@ -458,9 +459,10 @@ export function equip(state, input) {
   const rejection = checkOperation(state, operationId, sku);
   if (rejection) return rejection;
   const product = PRODUCTS[sku];
-  if (product.kind !== 'wearable') return economyResult(C.NOT_EQUIPPABLE, state);
-  if (!(state.inventory[sku] > 0)) return economyResult(C.INSUFFICIENT_STOCK, state);
-  if (state.equipment[product.slot] === sku) return economyResult(C.ALREADY_EQUIPPED, state);
+  if (product.kind !== 'wearable' && product.kind !== 'phone') return economyResult(C.NOT_EQUIPPABLE, state);
+  if (sku !== STARTER_PHONE_ID && !(state.inventory[sku] > 0)) return economyResult(C.INSUFFICIENT_STOCK, state);
+  const equipped = state.equipment[product.slot] ?? (product.kind === 'phone' ? STARTER_PHONE_ID : null);
+  if (equipped === sku) return economyResult(C.ALREADY_EQUIPPED, state);
   return economyResult(C.OK, {
     ...state,
     equipment: { ...state.equipment, [product.slot]: sku },

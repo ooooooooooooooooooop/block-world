@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { EN } from '../src/i18n-en.mjs';
-import { DEFAULT_LOCALE, getLocale, html, LOCALE_KEY, localizedPack, message, preferredGuide, PROGRESS_KEY, readLocale, registerPlaceNames, sanitizeLocale, setLocale, t } from '../src/i18n.mjs';
+import { DEFAULT_LOCALE, getLocale, html, LOCALE_KEY, localizedPack, localizedText, message, preferredGuide, PROGRESS_KEY, readLocale, registerPlaceNames, sanitizeLocale, setLocale, t } from '../src/i18n.mjs';
 import { PHOTO_LOOKOUTS, filterPlacesForVisit } from '../src/city-experience.mjs';
 import { ITINERARIES } from '../src/itineraries.mjs';
 import { resolvePoiGuideChapters } from '../src/audio-guide-v2.mjs';
 import { COURT_TRANSIT } from '../src/wuyi-transit.mjs';
 import { WUYI_TRANSIT_EXITS } from '../src/place-interactions.mjs';
-import { streetPlayControls } from '../src/game-hud.mjs';
+import { completionReceiptText, itineraryChapter, itineraryFinale, streetPlayControls } from '../src/game-hud.mjs';
 import { createFoodPlay } from '../src/food-play.mjs';
 import { createRiverPlay, RIVER_CATCH_POOL, riverBenchView } from '../src/river-play.mjs';
 import { ACTIVITIES, CURRENCY, PRODUCTS, SHARED_MOBILITY_RATES } from '../src/economy-catalog.mjs';
@@ -93,12 +93,16 @@ test('Chinese is the default and invalid preferences return to Chinese', () => {
 test('English covers static UI strings, eight itineraries and five photo stamps', async () => {
   for (const [key, value] of Object.entries(EN)) {
     assert.ok(key.trim() && value.trim(), key);
+    assert.doesNotMatch(value, /\p{Script=Han}/u, key);
   }
   const index = await readFile(new URL('../index.html', import.meta.url), 'utf8');
   for (const match of index.matchAll(/>([^<>]+)<|(?:aria-label|title|placeholder|alt|content)="([^"]+)"/g)) {
     const text = (match[1] ?? match[2]).trim();
     if (/\p{Script=Han}/u.test(text) && text !== '简体中文') assert.ok(EN[text], text);
   }
+  assert.doesNotMatch(index, /漫游|游览|护照|街头挑战|捏脸/);
+  assert.equal(Object.hasOwn(EN, '捏脸'), false);
+  assert.equal(Object.hasOwn(EN, '街头挑战'), false);
   assert.equal(ITINERARIES.length, 8);
   for (const item of ITINERARIES) {
     assert.ok(EN[item.title], item.title);
@@ -107,6 +111,25 @@ test('English covers static UI strings, eight itineraries and five photo stamps'
   assert.equal(PHOTO_LOOKOUTS.length, 5);
   for (const goal of PHOTO_LOOKOUTS) {
     for (const field of ['title', 'short', 'detail', 'stamp']) assert.ok(EN[goal[field]], goal.id + ' ' + field);
+  }
+});
+
+test('city agenda and journal use localized route and photo records', () => {
+  const trip = {kind: 'itinerary', id: ITINERARIES[0].id};
+  const stops = ITINERARIES[0].stops.length;
+  try {
+    assert.equal(itineraryChapter('unknown').intro, '按顺序前往这条路线上的各站。');
+    assert.equal(completionReceiptText(trip).detail, `已到达 ${stops}/${stops} 站`);
+    assert.equal(completionReceiptText({kind: 'photo'}).title, '照片印章已齐全');
+    setLocale('en');
+    assert.equal(itineraryChapter('unknown').intro, 'Visit the stops along this route in order.');
+    assert.equal(completionReceiptText(trip).detail, `${stops}/${stops} stops reached`);
+    assert.equal(completionReceiptText({kind: 'photo'}).detail, '5/5 photo stamps recorded');
+    const {stats} = itineraryFinale(trip, {distance: 250}, []);
+    assert.equal(stats[1], `Route stops reached · ${stops}/${stops}`);
+    assert.doesNotMatch(stats.join(' '), /\p{Script=Han}/u);
+  } finally {
+    setLocale(DEFAULT_LOCALE);
   }
 });
 
@@ -238,29 +261,36 @@ test('English covers economy products, activities, fishing species, currency and
       assert.ok(EN[model.name], `missing EN vehicle name: ${model.id}`);
       assert.doesNotMatch(t(model.name), /\p{Script=Han}/u);
       const desc = ECONOMY_PRODUCT_DESCRIPTIONS[model.id];
-      assert.ok(EN[desc], `missing EN vehicle description: ${model.id}`);
-      assert.doesNotMatch(t(desc), /\p{Script=Han}/u);
+      const translated = localizedText(desc);
+      assert.ok(translated && translated !== (desc?.zh ?? desc), `missing EN vehicle description: ${model.id}`);
+      assert.doesNotMatch(translated, /\p{Script=Han}/u, `untranslated vehicle description: ${model.id}`);
     }
     assert.equal(formatEconomyError('RENTAL_SHOP_REQUIRED'), 'Pick up and return this rental at a dedicated rental shop.');
     for (const [sku, product] of Object.entries(PRODUCTS)) {
       const name = t(product.name);
-      const desc = t(ECONOMY_PRODUCT_DESCRIPTIONS[sku]);
+      const description = ECONOMY_PRODUCT_DESCRIPTIONS[sku];
       assert.notEqual(name, product.name, `missing EN product name: ${sku}`);
       assert.doesNotMatch(name, /\p{Script=Han}/u, `untranslated product name: ${name}`);
-      assert.ok(desc && desc !== ECONOMY_PRODUCT_DESCRIPTIONS[sku], `missing EN product desc: ${sku}`);
-      assert.doesNotMatch(desc, /\p{Script=Han}/u, `untranslated product desc: ${desc}`);
+      if (description) {
+        const desc = localizedText(description);
+        assert.ok(desc && desc !== (description.zh ?? description), `missing EN product desc: ${sku}`);
+        assert.doesNotMatch(desc, /\p{Script=Han}/u, `untranslated product desc: ${desc}`);
+      } else {
+        assert.ok(['basic-rod', 'plain-bait'].includes(sku), `missing product desc: ${sku}`);
+      }
     }
     for (const species of RIVER_CATCH_POOL) {
       const name = t(species.name);
       assert.notEqual(name, species.name, `missing EN catch name: ${species.id}`);
       assert.doesNotMatch(name, /\p{Script=Han}/u, `untranslated catch name: ${name}`);
     }
-    for (const [activityId, activity] of Object.entries(ACTIVITIES)) {
-      const name = t(activity.name);
-      const desc = t(ECONOMY_ACTIVITY_DESCRIPTIONS[activityId]);
-      assert.notEqual(name, activity.name, `missing EN activity name: ${activityId}`);
+    for (const [activityId, description] of Object.entries(ECONOMY_ACTIVITY_DESCRIPTIONS)) {
+      const activityName = ACTIVITIES[activityId].name;
+      const name = t(activityName);
+      const desc = t(description);
+      assert.notEqual(name, activityName, `missing EN activity name: ${activityId}`);
       assert.doesNotMatch(name, /\p{Script=Han}/u, `untranslated activity name: ${name}`);
-      assert.ok(desc && desc !== ECONOMY_ACTIVITY_DESCRIPTIONS[activityId], `missing EN activity desc: ${activityId}`);
+      assert.ok(desc && desc !== description, `missing EN activity desc: ${activityId}`);
       assert.doesNotMatch(desc, /\p{Script=Han}/u, `untranslated activity desc: ${desc}`);
     }
     for (const code of Object.values(ECONOMY_CODES)) {

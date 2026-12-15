@@ -82,10 +82,10 @@ test('receipt display and announcement strings are fully localized',t=>{
   t.after(()=>setLocale('zh-CN'));
   const trip={kind:'itinerary',id:'xiangjiang-night'},photo={kind:'photo'};
   setLocale('zh-CN');
-  assert.deepEqual(completionReceiptText(trip),{title:'已完成：湘江夜景线',detail:'已打卡 4/4 站'});
-  assert.deepEqual(completionReceiptText(photo),{title:'地标留影集齐了',detail:'已收集 5/5 枚地标留影朱印'});
+  assert.deepEqual(completionReceiptText(trip),{title:'已完成：湘江夜景线',detail:'已到达 4/4 站'});
+  assert.deepEqual(completionReceiptText(photo),{title:'照片印章已齐全',detail:'已收录 5/5 枚照片印章'});
   setLocale('en');
-  assert.deepEqual(completionReceiptText(trip),{title:'Completed: Xiang River at Night',detail:'4/4 stops checked in'});
-  assert.deepEqual(completionReceiptText(photo),{title:'Photo stamp collection complete',detail:'5/5 landmark photo stamps collected'});
+  assert.deepEqual(completionReceiptText(trip),{title:'Completed: Xiang River at Night',detail:'4/4 stops reached'});
+  assert.deepEqual(completionReceiptText(photo),{title:'Photo stamp collection complete',detail:'5/5 photo stamps recorded'});
   for(const {id} of ITINERARIES)assert.doesNotMatch(completionReceiptText({kind:'itinerary',id}).title,/\p{Script=Han}/u);
 });

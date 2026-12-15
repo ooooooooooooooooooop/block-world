@@ -852,7 +852,7 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
   if(!canPlayMedia())return false;
   radioCallback=typeof onStateChange==='function'?onStateChange:null;
   const episodeKey=String(episode.key||episode.id||episode.title||'radio-episode');
-  const episodeTitle=String(episode.title||t('星城漫步电台'));
+  const episodeTitle=String(episode.title||t('星城电台'));
   const routeId=episode.routeId??null;
   const summary=String(episode.summary||'');
   const fullTranscript=clips.map(c=>`${c.speaker?c.speaker+'：':''}${c.text||''}`).join('\n');

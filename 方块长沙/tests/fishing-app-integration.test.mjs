@@ -2,16 +2,26 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import streetLife from '../data/street-life.json' with {type:'json'};
 import {createRiverPlay} from '../src/river-play.mjs';
-import {FISHING_BAITS,FISHING_RODS} from '../src/economy-catalog.mjs';
+import {FISHING_BAITS,FISHING_RODS,quoteProduct} from '../src/economy-catalog.mjs';
 import {quoteCatch} from '../src/fish-market.mjs';
-import {ECONOMY_CODES as C} from '../src/economy-core.mjs';
+import {createEconomyState,ECONOMY_CODES as C} from '../src/economy-core.mjs';
 import {SOCIAL_CAPABILITY} from '../src/room-protocol.mjs';
 import {fixture,ledgerFixture} from './economy-app-integration.test.mjs';
 
 const spot=streetLife.spots.find(node=>node.interactionKind==='river-fishing');
 const position={x:0,y:0,z:0,yaw:0,mode:'fish',heldItem:null};
+const gearPrice=quoteProduct('bamboo-rod')+quoteProduct('plain-bait-pack');
 
-function fishingFixture(ledger=ledgerFixture()){
+async function buyFishingGear(f){
+  f.visit('stall');
+  assert.ok((await f.api.click('purchase','bamboo-rod')).ok);
+  assert.ok((await f.api.click('purchase','plain-bait-pack')).ok);
+  assert.ok((await f.api.click('select-rod','bamboo-rod')).ok);
+  assert.ok((await f.api.click('select-bait','plain-bait-pack')).ok);
+  f.visit('market');
+}
+
+function fishingFixture(ledger=ledgerFixture({...createEconomyState(),balance:gearPrice})){
   const rolls=[0,0,.95];
   const river=createRiverPlay({rng:()=>rolls.shift()??0});
   const loadouts=[],writes=[];
@@ -72,6 +82,8 @@ test('touch charges until release, E taps to hook and held E reels against the l
   const f=fishingFixture(),{api,river,writes}=f;
   t.after(api.close);
   await api.bindEconomy();
+  assert.equal((await api.commitFishingAction('beginFishingCast',{castId:'cast:no-gear'})).code,C.INSUFFICIENT_STOCK);
+  await buyFishingGear(f);
   api.syncStreetPlay();
   const button=f.button('interact');
   assert.equal(f.pointer('pointerdown',{target:button}).defaultPrevented,true);
@@ -111,6 +123,7 @@ test('pointer cancellation and focus loss stop input and leave E available for a
   const f=fishingFixture(),{api,river,writes}=f;
   t.after(api.close);
   await api.bindEconomy();
+  await buyFishingGear(f);
   api.syncStreetPlay();
   f.pointer('pointerdown',{target:f.button('interact')});
   f.pointer('pointercancel');
@@ -136,17 +149,21 @@ test('pointer cancellation and focus loss stop input and leave E available for a
 });
 
 test('committed bait, catch sale and gear survive reload while room fishing stays visual',async t=>{
-  const ledger=ledgerFixture();
+  const startingBalance=gearPrice+quoteProduct('elastic-rod');
+  const ledger=ledgerFixture({...createEconomyState(),balance:startingBalance});
   const f=fishingFixture(ledger),{api,river,writes}=f;
   t.after(api.close);
   await api.bindEconomy();
+  await buyFishingGear(f);
+  f.visit('stall');
   for(const settlementId of ['order-first','order-second']){
     await api.settleStreetActivity({activityId:'street-stall-order',settlementId,outcome:'excellent'});
   }
   assert.equal((await api.click('purchase','quick-bait')).ok,true);
   assert.equal((await api.click('select-bait','quick-bait')).ok,true);
   assert.equal(f.loadouts.at(-1).baitSku,'quick-bait');
-  assert.equal(f.byId('wallet-balance').textContent,'40');
+  const remaining=startingBalance-gearPrice+50-quoteProduct('quick-bait');
+  assert.equal(f.byId('wallet-balance').textContent,String(remaining));
 
   ledger.beforeCommit(tx=>tx.abort());
   f.key('keydown');f.key('keyup');
@@ -181,18 +198,20 @@ test('committed bait, catch sale and gear survive reload while room fishing stay
   const reopened=fishingFixture(ledger);
   t.after(reopened.api.close);
   await reopened.api.bindEconomy();
+  reopened.visit('market');
   assert.equal(reopened.loadouts[0].baitSku,'quick-bait');
   assert.match(reopened.byId('inventory-panel').innerHTML,/data-economy-action="sell-catch"/);
   ledger.beforeCommit(tx=>tx.abort());
   assert.equal((await reopened.api.click('sell-catch',fish.catchId)).code,C.TRANSACTION_ABORTED);
-  assert.equal(reopened.byId('wallet-balance').textContent,'40');
+  assert.equal(reopened.byId('wallet-balance').textContent,String(remaining));
   assert.ok(ledger.read().fishBasket[fish.catchId]);
   assert.equal((await reopened.api.click('sell-catch',fish.catchId)).ok,true);
-  assert.equal(ledger.read().balance,40+price);
+  assert.equal(ledger.read().balance,remaining+price);
   assert.deepEqual(ledger.read().fishBasket,{});
   assert.equal((await reopened.api.commitFishingAction('sellCatch',{catchId:fish.catchId})).code,C.DUPLICATE_SETTLEMENT);
+  reopened.visit('stall');
   assert.equal((await reopened.api.click('purchase','elastic-rod')).ok,true);
-  assert.equal((await reopened.api.click('select-bait','plain-bait')).ok,true);
+  assert.equal((await reopened.api.click('select-bait','plain-bait-pack')).ok,true);
 
   reopened.byId('friends-name').value='小林';
   await reopened.api.join();
@@ -203,7 +222,7 @@ test('committed bait, catch sale and gear survive reload while room fishing stay
   ]});
   ledger.beforeCommit(tx=>tx.abort());
   assert.equal((await reopened.api.commitEconomyAction('equip',{sku:'elastic-rod'})).code,C.TRANSACTION_ABORTED);
-  assert.equal(reopened.loadouts.at(-1).rodSku,'basic-rod');
+  assert.equal(reopened.loadouts.at(-1).rodSku,'bamboo-rod');
   assert.equal((await reopened.api.commitEconomyAction('equip',{sku:'elastic-rod'})).ok,true);
   assert.equal(reopened.loadouts.at(-1).rodSku,'elastic-rod');
   assert.deepEqual(reopened.effects,[]);
@@ -211,7 +230,7 @@ test('committed bait, catch sale and gear survive reload while room fishing stay
 
   const fishing={phase:'caught',rodSku:'elastic-rod',bend:.5,tension:.4,castProgress:1,fishId:fish.id,weightG:fish.weightG};
   const before=ledger.read();
-  assert.equal(before.balance,40+price-98);
+  assert.equal(before.balance,remaining+price-quoteProduct('elastic-rod'));
   room.frame(100,position,()=>Object.freeze({...position,fishing}));
   assert.deepEqual(socket.messages.find(message=>message.type==='state')?.fishing,fishing);
   socket.receive({type:'peer_state',peerId:'peer',...position,fishing,seq:1});
@@ -224,13 +243,14 @@ test('committed bait, catch sale and gear survive reload while room fishing stay
   const refreshed=fishingFixture(ledger);
   t.after(refreshed.api.close);
   await refreshed.api.bindEconomy();
-  assert.deepEqual(refreshed.loadouts,[{rodSku:'elastic-rod',baitSku:'plain-bait'}]);
+  assert.deepEqual(refreshed.loadouts,[{rodSku:'elastic-rod',baitSku:'plain-bait-pack'}]);
 });
 
 test('a failed basket release stays retryable and a released catch cannot be sold',async t=>{
   const f=fishingFixture(),{api,ledger}=f;
   t.after(api.close);
   await api.bindEconomy();
+  await buyFishingGear(f);
   const catchId='cast:basket-release';
   assert.equal((await api.commitFishingAction('beginFishingCast',{castId:catchId})).ok,true);
   assert.equal((await api.commitFishingAction('keepCatch',{

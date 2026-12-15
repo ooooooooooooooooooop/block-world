@@ -38,8 +38,8 @@ function syncGuidePlayer(){
  if(state.status==='idle')return;
  if(useRadio){
   const clipTag=state.clipCount>0&&state.clipIndex>=0?`（${state.clipIndex+1}/${state.clipCount}${state.speaker?' · '+state.speaker:''}）`:'';
-  $('guide-place').textContent=`${state.title||t('星城漫步电台')}${clipTag}`;
-  $('guide-status').textContent=state.status==='paused'?t('电台暂停'):state.status==='loading'?t('电台准备中'):state.status==='unsupported'?t('电台文稿'):t('漫步电台');
+  $('guide-place').textContent=`${state.title||t('星城电台')}${clipTag}`;
+  $('guide-status').textContent=state.status==='paused'?t('电台暂停'):state.status==='loading'?t('电台准备中'):state.status==='unsupported'?t('电台文稿'):t('星城电台');
   $('guide-transcript').textContent=state.text?`${state.speaker?state.speaker+'：':''}${state.text}\n\n${state.transcript||''}`:(state.transcript||'');
  }else{
   $('guide-place').textContent=state.title||t('语音导览');

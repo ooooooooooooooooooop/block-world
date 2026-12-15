@@ -38,6 +38,11 @@ test('createWorld keeps the published API enumerable keys',async t=>{
     },key);
     assert.equal(typeof world[key],'function',key);
   }
+  assert.equal(world.getStreetPlayState().trick,null);
+  assert.equal(world.actStreetPlay('trick-start'),false);
+  assert.equal(world.actStreetPlay('trick-input','jump'),false);
+  assert.equal(world.actStreetPlay('trick-cancel'),false);
+  assert.equal(world.getStreetPlayState().trick,null);
   for(const key of Object.keys(world).filter(name=>/^(get|inspect|trace)/.test(name))){
     assert.equal(typeof world.debug[key],'function',key);
   }

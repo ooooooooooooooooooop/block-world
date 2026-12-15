@@ -83,7 +83,7 @@ test('100 full scooter cycles on world geometry and with moving actors',async t=
       const z=npc.z<36?60:12;
       assert.ok(await world.restore({...site,z,yaw:z>npc.z?0:Math.PI}),label);
     }
-    assert.equal(world.requestVehicleMount('scooter').accepted,true,`${label} ${JSON.stringify(world.inspectBikeSite())}`);
+    assert.equal(world.requestVehicleMount('scooter',{fromDock:true}).accepted,true,`${label} ${JSON.stringify(world.inspectBikeSite())}`);
     const support=world.inspectBikeSite();
     assert.ok(Number.isFinite(support.y),label);
     const trajectory=[];
@@ -190,19 +190,19 @@ test('scooter mount preflight leaves travel, visuals and notifications untouched
 
   assert.ok(await world.restore({x:116,z:32}));
   check(restricted);
-  assert.equal(world.requestVehicleMount('scooter').reason,restricted.reason);
+  assert.equal(world.requestVehicleMount('scooter',{fromDock:true}).reason,restricted.reason);
 
   assert.ok(await world.restore({x:44,z:74.7,yaw:0}));
   check(restricted);
-  assert.equal(world.requestVehicleMount('scooter').reason,restricted.reason);
+  assert.equal(world.requestVehicleMount('scooter',{fromDock:true}).reason,restricted.reason);
 
   assert.ok(await world.restore(start));
   world.setPhotoMode(true);
   check(restricted);
-  assert.equal(world.requestVehicleMount('scooter').reason,restricted.reason);
+  assert.equal(world.requestVehicleMount('scooter',{fromDock:true}).reason,restricted.reason);
   world.setPhotoMode(false);
   check({accepted:true});
-  assert.ok(world.requestVehicleMount('scooter').accepted);
+  assert.ok(world.requestVehicleMount('scooter',{fromDock:true}).accepted);
   assert.equal(notices.at(-1),'bike-mount');
   check({accepted:false,reason:'already-riding'});
 });
@@ -214,17 +214,17 @@ test('scooter gates, safe saves, frame cap, quantization and sanitized network p
   const baselinePointLights=countPointLights();
   const start={x:18,z:105,yaw:0};
   assert.ok(await world.restore(start));
-  assert.equal(world.requestVehicleMount('scooter').reason,'vehicle-unavailable');
+  assert.equal(world.requestVehicleMount('scooter',{fromDock:true}).reason,'vehicle-unavailable');
   assert.equal(world.requestVehicleMount('car').reason,'invalid-vehicle');
   assert.equal(world.requestBikeDismount(),false);
   world.setVehicleLoadout({...loadout,front:'untrusted'});
   assert.ok(await world.restore({x:116,z:32}));
-  assert.equal(world.requestVehicleMount('scooter').accepted,false);
+  assert.equal(world.requestVehicleMount('scooter',{fromDock:true}).accepted,false);
   assert.ok(await world.restore(start));
   world.setPhotoMode(true);
-  assert.equal(world.requestVehicleMount('scooter').accepted,false);
+  assert.equal(world.requestVehicleMount('scooter',{fromDock:true}).accepted,false);
   world.setPhotoMode(false);
-  assert.ok(world.requestVehicleMount('scooter').accepted);
+  assert.ok(world.requestVehicleMount('scooter',{fromDock:true}).accepted);
   assert.equal(world.requestVehicleMount('bike').reason,'already-riding');
   assert.equal(world.ringBikeBell(),true);
   assert.equal(world.ringBikeBell(),false);
@@ -284,12 +284,12 @@ test('all 24 vehicles mount, move, dismount and release with zero added PointLig
     world.setVehicleLoadout(null);
     if(!legacy){
       assert.equal(view.scene.getObjectByName(id),undefined,id);
-      assert.equal(world.requestVehicleMount(id).reason,'vehicle-unavailable',id);
+      assert.equal(world.requestVehicleMount(id,{fromDock:true}).reason,'vehicle-unavailable',id);
     }
     assert.deepEqual(world.canMountVehicle(id,selected),{accepted:true},id);
     if(!legacy)assert.equal(view.scene.getObjectByName(id),undefined,`${id}: preview allocates no model`);
     assert.equal(world.setVehicleLoadout(selected).modelId,id);
-    assert.equal(world.requestVehicleMount(id).accepted,true,id);
+    assert.equal(world.requestVehicleMount(id,{fromDock:true}).accepted,true,id);
     const model=view.scene.getObjectByName(id==='bike'?'shared-bike':id);
     assert.ok(model?.parent,id);
     assert.equal(world.getRideDisplay().kind,id);
@@ -320,9 +320,14 @@ test('all 24 vehicles mount, move, dismount and release with zero added PointLig
     assert.equal(world.getRideDisplay(),null,id);
     assert.equal(pointLights(),baseline,id);
     if(!legacy){
+      assert.ok(model.parent,`${id}: parked model stays in the world`);
+      assert.equal(released.size,0,id);
+      assert.equal(world.getStreetPlayState().candidate?.vehicleKind,id);
+      assert.equal(world.requestVehicleMount(id).accepted,true,id);
+      assert.equal(view.scene.getObjectByName(id),model,id);
+      assert.ok(await world.restore(moved),id);
       assert.equal(model.parent,null,id);
       assert.deepEqual(released,resources,id);
-      assert.ok(await world.restore(moved),id);
       assert.equal(world.getTravelState().mobility.speed,0,id);
       const restored=view.scene.getObjectByName(id);
       assert.ok(restored&&restored!==model,id);
@@ -350,11 +355,11 @@ test('universal road access uses class at mount and width at the moving footprin
   world.setVehicleLoadout(loadout);
   assert.ok(await world.restore({x:56,z:30,yaw:0}));
   assert.deepEqual(world.canMountVehicle('micro-ev'),{accepted:false,reason:'road-class'});
-  assert.equal(world.requestVehicleMount('micro-ev').reason,'road-class');
+  assert.equal(world.requestVehicleMount('micro-ev',{fromDock:true}).reason,'road-class');
   assert.ok(await world.restore({x:122,z:65,yaw:0}));
   assert.deepEqual(world.canMountVehicle('micro-ev'),{accepted:false,reason:'corridor-too-narrow'});
   assert.ok(await world.restore({x:122,z:100,yaw:0}));
-  assert.equal(world.requestVehicleMount('micro-ev').accepted,true);
+  assert.equal(world.requestVehicleMount('micro-ev',{fromDock:true}).accepted,true);
   for(let i=0;i<100;i++)world.update(.05,forward,false);
   const stopped=world.getTravelState();
   assert.equal(stopped.mobility.stopReason,'corridor-too-narrow');
@@ -372,7 +377,7 @@ test('all four chassis publish live ride audio context and clear it on dismount'
   for(const [kind,chassis] of Object.entries(vehicles)){
     assert.ok(await world.restore({x:18,z:105,yaw:0}));
     world.setVehicleLoadout(kind==='scooter'?loadout:{modelId:kind});
-    assert.equal(world.requestVehicleMount(kind).accepted,true);
+    assert.equal(world.requestVehicleMount(kind,{fromDock:true}).accepted,true);
     for(let i=0;i<8;i++)world.update(.05,forward,false);
     const {ride,bikeSpeed}=world.getAmbience();
     assert.deepEqual({kind:ride.kind,chassis:ride.chassis,reversing:ride.reversing,cargoWeightKg:ride.cargoWeightKg},
@@ -398,7 +403,7 @@ test('four-wheel cruise follows from farther back with a shallow, roof-clearing 
   async function mount(kind){
     assert.ok(await world.restore(start));
     world.setVehicleLoadout({modelId:kind});
-    assert.equal(world.requestVehicleMount(kind).accepted,true);
+    assert.equal(world.requestVehicleMount(kind,{fromDock:true}).accepted,true);
     for(let i=0;i<15;i++)world.update(.05,forward,false);
     world.render();
   }

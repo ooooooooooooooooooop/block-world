@@ -173,7 +173,7 @@ test('exit invalidates old receipts and riding, turning, blur and disconnect cle
   assert.equal(river().phase,'casting');
   assert.ok(calls.some(({method,request})=>method==='releaseCatch'&&request.catchId===oldId));
 
-  assert.equal(world.requestBikeToggle().accepted,true);
+  assert.equal(world.requestVehicleMount('bike',{fromDock:true}).accepted,true);
   assert.equal(world.getState().mobility.mode,'ride');
   world.render();
   assert.equal(getPacket().fishing,null);

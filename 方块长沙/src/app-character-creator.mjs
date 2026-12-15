@@ -1,6 +1,9 @@
 import {decodePlayerAppearance,normalizePlayerAppearance,PLAYER_APPEARANCE_OPTIONS} from './player-appearance.mjs';
-import {createPlayerPreview} from './player-preview.mjs';
 import {t} from './i18n.mjs';
+import {
+  CHARACTER_PREVIEW_ACTIONS, CHARACTER_STYLE_PRESETS, CHARACTER_V2_OPTIONS,
+  createCharacterCreationSession, createCharacterIdentityPreview,
+} from './character-creator-v2.mjs';
 
 const labels = {
   eyeShape: ['眼型', '经典眼型', '宽眼', '高眼'],
@@ -20,38 +23,164 @@ export function readPlayerAppearance(value) {
 }
 
 export function bindCharacterCreator({document, getAppearance, onConfirm,
-  previewFactory = createPlayerPreview, observeSize = callback => new ResizeObserver(callback)}) {
+  isNewSave = () => !document.getElementById('continue-button')?.matches?.(':not([hidden])'),
+  previewFactory = createCharacterIdentityPreview, observeSize = callback => new ResizeObserver(callback)}) {
   const $ = id => document.getElementById(id);
   const welcome = $('welcome'), actions = $('welcome-actions'), editor = $('character-editor');
   const trigger = $('character-edit'), canvas = $('character-canvas'), world = $('world');
   const status = $('character-preview-status'), face = $('character-face'), full = $('character-full');
-  const controls = Object.entries(PLAYER_APPEARANCE_OPTIONS).map(([field, options]) => {
-    const label = document.createElement('label'), caption = document.createElement('span');
-    const select = document.createElement('select');
-    select.id = `character-${field}`;
-    const choices = options.map((_, index) => {
-      const option = document.createElement('option');
-      option.value = String(index);
-      select.append(option);
-      return option;
-    });
-    label.append(caption, select);
-    $('character-options').append(label);
-    select.onchange = () => {
-      if (!draft) return;
-      draft = {...draft, [field]: Number(select.value)};
-      updatePreview(() => preview?.setAppearance(draft));
-    };
-    return {field, caption, select, choices};
+  const optionsPanel = $('character-options');
+  const controls = [];
+  const localized = [];
+  let session, preview, observer, worldWasInert;
+
+  function makeElement(tag, parent, text) {
+    const element = document.createElement(tag);
+    if (text) localized.push([element, text]);
+    parent.append(element);
+    return element;
+  }
+
+  function makeChoice(parent, name, items) {
+    const label = makeElement('label', parent);
+    makeElement('span', label, name);
+    const select = makeElement('select', label);
+    for (const [value, caption] of items) makeElement('option', select, caption).value = String(value);
+    return select;
+  }
+
+  function apply(result, refreshPreview = true) {
+    if (!result?.ok) return;
+    syncControls();
+    if (result.changed && refreshPreview) updatePreview(() => preview?.setAppearance(session.identity));
+  }
+
+  function appearanceChoice(parent, field, name, options, prefix) {
+    const select = makeChoice(parent, name, options.map((caption, index) => [index, caption]));
+    select.id = prefix + field;
+    select.onchange = () => apply(session?.setOption(field, Number(select.value)));
+    controls.push({field, select, size: options.length});
+    return select;
+  }
+
+  function button(parent, text, onclick) {
+    const element = makeElement('button', parent, text);
+    element.type = 'button';
+    element.className = 'secondary';
+    element.onclick = onclick;
+    return element;
+  }
+
+  for (const [field, [name, ...options]] of Object.entries(labels)) {
+    appearanceChoice(optionsPanel, field, name, options, 'character-');
+  }
+  const preset = makeChoice(optionsPanel, '起手风格', [['', '选择风格'], ...CHARACTER_STYLE_PRESETS.map(({id, name}) => [id, name])]);
+  preset.id = 'character-preset';
+  preset.onchange = () => apply(session?.applyPreset(preset.value));
+
+  const nicknameLabel = makeElement('label', optionsPanel);
+  makeElement('span', nicknameLabel, '昵称（选填）');
+  const nickname = makeElement('input', nicknameLabel);
+  nickname.id = 'character-nickname';
+  nickname.type = 'text';
+  nickname.autocomplete = 'off';
+  if (nickname.style) Object.assign(nickname.style, {
+    width: '100%', minWidth: '0', minHeight: '40px', boxSizing: 'border-box',
+    background: '#253a34', color: '#e2e9d2', border: '1px solid #819071',
+    borderRadius: '2px', paddingInline: '7px', font: 'inherit',
   });
-  let draft, preview, observer, worldWasInert;
+  nickname.setAttribute('aria-describedby', 'character-nickname-status');
+  const feedback = makeElement('small', nicknameLabel);
+  feedback.id = 'character-nickname-status';
+  feedback.setAttribute('aria-live', 'polite');
+
+  const detailNames = {
+    faceShape: '脸型', irisColor: '瞳色', browShape: '眉形', blush: '腮红',
+    freckles: '雀斑', mustache: '小胡子', top: '上装', bottoms: '下装', shoes: '鞋款',
+    glasses: '眼镜', hat: '帽子', backpack: '背包', earrings: '耳饰',
+  };
+  const details = makeElement('details', optionsPanel);
+  if (details.style) details.style.gridColumn = '1 / -1';
+  makeElement('summary', details, '精细外观');
+  const detailOptions = makeElement('div', details);
+  detailOptions.className = 'character-options';
+  const lockNotice = makeElement('small', details, '五官与肤色在角色创建后固定。');
+  for (const [field, options] of Object.entries(CHARACTER_V2_OPTIONS)) {
+    // Shirt dye has the same range in both editors.
+    if (field !== 'shirtColor') {
+      appearanceChoice(detailOptions, field, labels[field]?.[0] ?? detailNames[field], options, 'character-detail-');
+    }
+  }
+  const resetChoice = makeChoice(details, '恢复项目', Object.keys(CHARACTER_V2_OPTIONS)
+    .map(field => [field, labels[field]?.[0] ?? detailNames[field]]).concat([['nickname', '昵称']]));
+  button(details, '恢复本项', () => apply(session?.resetOption(resetChoice.value), resetChoice.value !== 'nickname'));
+  const undo = button(details, '撤销', () => {
+    if (session?.undo()) apply({ok: true, changed: true});
+  });
+  const redo = button(details, '重做', () => {
+    if (session?.redo()) apply({ok: true, changed: true});
+  });
+  const actionLabels = ['站立', '走路', '跑步', '骑行', '挥手'];
+  const action = makeChoice(optionsPanel, '试演动作', CHARACTER_PREVIEW_ACTIONS.map((id, index) => [id, actionLabels[index]]));
+  action.id = 'character-action';
+  action.onchange = () => {
+    if (session?.setAction(action.value)) {
+      if (action.value !== 'idle' && session.preview.view !== 'full') showView('full');
+      updatePreview(() => preview?.setAction?.(action.value));
+    }
+  };
+  const angleLabel = makeElement('label', optionsPanel);
+  makeElement('span', angleLabel, '旋转预览');
+  const angle = makeElement('input', angleLabel);
+  angle.id = 'character-angle';
+  angle.type = 'range';
+  angle.min = '0';
+  angle.max = '359';
+  angle.oninput = () => {
+    if (session?.setAngle(Number(angle.value))) updatePreview(() => preview?.setAngle?.(session.preview.angle));
+  };
+
+  function clearNicknameFeedback() {
+    feedback.textContent = '';
+    nickname.setAttribute('aria-invalid', 'false');
+  }
+
+  function updateNickname() {
+    if (!session || nickname.value === session.identity.nickname) {
+      clearNicknameFeedback();
+      return true;
+    }
+    const result = nickname.value === '' ? session.clearNickname() : session.setNickname(nickname.value);
+    if (result.ok) {
+      apply(result, false);
+      return true;
+    }
+    feedback.textContent = t(result.code === 'NICKNAME_TOO_LONG'
+      ? '昵称最多 12 个字。' : '请输入文字或数字，可用空格、间隔号、连字符或下划线分隔。');
+    nickname.setAttribute('aria-invalid', 'true');
+    return false;
+  }
+
+  nickname.onchange = updateNickname;
+  nickname.addEventListener('input', clearNicknameFeedback);
+
+  function syncControls() {
+    const identity = session.identity;
+    for (const {field, select, size} of controls) {
+      select.value = identity[field] < size ? String(identity[field]) : '';
+      select.disabled = session.isLocked(field);
+    }
+    preset.value = CHARACTER_STYLE_PRESETS.find(({appearance}) =>
+      Object.entries(appearance).every(([field, value]) => identity[field] === value))?.id ?? '';
+    nickname.value = identity.nickname;
+    clearNicknameFeedback();
+    undo.disabled = !session.canUndo;
+    redo.disabled = !session.canRedo;
+    lockNotice.hidden = !session.isLocked('faceShape');
+  }
 
   function locale() {
-    for (const {field, caption, choices} of controls) {
-      const [name, ...options] = labels[field];
-      caption.textContent = t(name);
-      choices.forEach((option, index) => { option.textContent = t(options[index]); });
-    }
+    for (const [element, caption] of localized) element.textContent = t(caption);
   }
 
   function releasePreview() {
@@ -65,8 +194,8 @@ export function bindCharacterCreator({document, getAppearance, onConfirm,
     releasePreview();
     canvas.hidden = true;
     status.hidden = false;
-    face.disabled = full.disabled = true;
-    if (document.activeElement === face || document.activeElement === full) controls[0].select.focus();
+    face.disabled = full.disabled = action.disabled = angle.disabled = true;
+    if ([face, full, action, angle].includes(document.activeElement)) preset.focus();
   }
 
   function updatePreview(update) {
@@ -74,35 +203,41 @@ export function bindCharacterCreator({document, getAppearance, onConfirm,
   }
 
   function showView(view) {
+    if (!session?.setView(view)) return;
     face.setAttribute('aria-pressed', String(view === 'face'));
     full.setAttribute('aria-pressed', String(view === 'full'));
     updatePreview(() => preview?.setView(view));
   }
 
   function open() {
-    if (draft || trigger.disabled || welcome.hidden) return;
-    draft = normalizePlayerAppearance(getAppearance());
-    for (const {field, select} of controls) select.value = String(draft[field]);
+    if (session || trigger.disabled || welcome.hidden) return;
+    session = createCharacterCreationSession({
+      initial: getAppearance(), isNewSave: typeof isNewSave === 'function' ? isNewSave() : isNewSave,
+    });
+    syncControls();
+    details.open = false;
+    action.value = 'idle';
+    angle.value = '0';
     worldWasInert = world.inert;
     world.inert = true;
     actions.hidden = true;
     editor.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
     canvas.hidden = status.hidden = true;
-    face.disabled = full.disabled = false;
+    face.disabled = full.disabled = action.disabled = angle.disabled = false;
     showView('face');
     updatePreview(() => {
       canvas.hidden = false;
-      preview = previewFactory({canvas, appearance: draft, view: 'face'});
+      preview = previewFactory({canvas, appearance: session.identity, view: 'face'});
       observer = observeSize(() => updatePreview(() => preview?.resize()));
       observer.observe(canvas);
     });
-    (face.disabled ? controls[0].select : face).focus();
+    (face.disabled ? preset : face).focus();
   }
 
   function close({restoreFocus = true} = {}) {
-    if (!draft) return;
-    draft = null;
+    if (!session) return;
+    session = null;
     releasePreview();
     editor.hidden = true;
     actions.hidden = false;
@@ -116,21 +251,24 @@ export function bindCharacterCreator({document, getAppearance, onConfirm,
   full.onclick = () => showView('full');
   $('character-cancel').onclick = () => close();
   $('character-confirm').onclick = () => {
-    if (!draft) return;
-    onConfirm(draft);
+    if (!session || !updateNickname()) {
+      if (session) nickname.focus();
+      return;
+    }
+    onConfirm(session.identity);
     close();
   };
-  canvas.addEventListener('webglcontextlost', () => { if (draft) previewUnavailable(); });
+  canvas.addEventListener('webglcontextlost', () => { if (session) previewUnavailable(); });
   welcome.addEventListener('keydown', event => {
-    if (draft && event.key !== 'Escape') event.stopPropagation();
+    if (session && event.key !== 'Escape') event.stopPropagation();
   });
   document.addEventListener('keydown', event => {
-    if (!draft || event.key !== 'Escape' || event.defaultPrevented) return;
+    if (!session || event.key !== 'Escape' || event.defaultPrevented) return;
     event.stopPropagation();
     event.preventDefault();
     close();
   });
-  welcome.addEventListener('keyup', event => { if (draft) event.stopPropagation(); });
+  welcome.addEventListener('keyup', event => { if (session) event.stopPropagation(); });
   locale();
   return {locale, close};
 }

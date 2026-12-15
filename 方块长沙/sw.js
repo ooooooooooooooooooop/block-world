@@ -1,7 +1,7 @@
 // Build injects a content fingerprint. Waiting workers let open
 // pages finish with their current cache before activating the new version.
 const VERSION = 'development';
-const cacheVersion = VERSION === 'development' ? 'development-6' : VERSION;
+const cacheVersion = VERSION === 'development' ? 'development-7' : VERSION;
 const SHELL = 'bw-shell-' + cacheVersion;
 const DATA = 'bw-data-' + cacheVersion;
 const MEDIA = 'bw-media-' + cacheVersion;
@@ -27,6 +27,7 @@ const shellPaths = [
   './src/world-render-policy.mjs',
   './src/i18n.mjs', './src/i18n-en.mjs',
   './src/player-appearance.mjs', './src/player-preview.mjs', './src/app-character-creator.mjs',
+  './src/character-creator-v2.mjs', './src/phone-catalog.mjs', './src/smartphone-os.mjs',
   './src/story-quests.mjs', './src/photo-scoring.mjs',
   './src/photo-filters.mjs', './src/custom-postcard.mjs', './src/game-hud.mjs',
   './src/postcard-zip.mjs', './src/contact-shadows.mjs', './src/height-river-fog.mjs',

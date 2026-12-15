@@ -76,7 +76,7 @@ test('bell and rolling nodes share ambience control and release on silence/dispo
   const baseline=context.nodes.length;
   graph.update({}, {bikeSpeed:18});
   const [noise,filter,gain]=context.nodes.slice(baseline);
-  assert.equal(filter.frequency.value,1200);assert.equal(gain.gain.value,.04);
+  assert.equal(filter.frequency.value,1320);assert.equal(gain.gain.value,.026);
   assert.equal(graph.ringBikeBell(),true);assert.equal(graph.ringBikeBell(),false);
   const tones=context.nodes.filter(node=>node.kind==='oscillator');
   assert.deepEqual(tones.map(node=>node.frequency.value),[1250,1900]);
@@ -142,7 +142,7 @@ test('failed streaming stops all travel at loaded support and retries after back
   assert.ok(move({forward:-1},12).z<walk.z);
   assert.equal(requests,2);
   assert.equal(await world.restore(start),true);
-  assert.equal(world.requestBikeToggle().accepted,true);
+  assert.equal(world.requestVehicleMount('bike',{fromDock:true}).accepted,true);
   const bike=move({...forward,run:true});
   assert.equal(bike.mobility.stopReason,'chunk-unavailable');
   assert.equal(bike.mobility.speed,0);
@@ -199,9 +199,8 @@ test('world mounts, brakes before a forbidden surface, dismounts and restores ol
   const world=await createWorld({canvas,manifest,rendererFactory:testRenderer,sourceModelFactory});t.after(world.dispose);
   const original=world.getState();
   assert.equal(original.mobility.mode,'walk');
-  assert.equal(world.requestBikeToggle().accepted,true,JSON.stringify(world.inspectBikeSite()));
+  assert.equal(world.requestVehicleMount('bike',{fromDock:true}).accepted,true,JSON.stringify(world.inspectBikeSite()));
   assert.equal(world.ringBikeBell(),true);assert.equal(world.ringBikeBell(),false);
-  assert.equal(world.interact().found,false);
   assert.equal(world.getInteractionCandidate(),null);
   assert.equal(world.getPlaceInteractionCandidate(),null);
   assert.equal(world.setPhotoMode(true),false);
@@ -224,7 +223,7 @@ test('world mounts, brakes before a forbidden surface, dismounts and restores ol
   assert.equal(world.getRideDisplay().kind,'bike');
   assert.equal(world.getState().mobility.speed,0);
   assert.equal(world.getState().mobility.distanceRidden,stopped.mobility.distanceRidden);
-  assert.equal(world.requestBikeToggle().mode,'walk');
+  assert.deepEqual(world.interact(),{found:false,vehicle:{accepted:true,mode:'walk',reason:null}});
   assert.equal(world.getRideDisplay(),null);
   world.update(.05,{jump:true});
   assert.equal(world.getState().y,world.getWalkingSurfaceAt(world.getState()));
@@ -232,7 +231,7 @@ test('world mounts, brakes before a forbidden surface, dismounts and restores ol
   assert.equal(world.getState().cameraFov,70);
 
   assert.equal(await world.restore({...original,yaw:Math.PI}),true);
-  assert.equal(world.requestBikeToggle().accepted,true);
+  assert.equal(world.requestVehicleMount('bike',{fromDock:true}).accepted,true);
   for(let i=0;i<100;i++)world.update(.05,{forward:1,run:true});
   const edge=world.getState();
   assert.equal(edge.mobility.stopReason,'chunk-loading');
@@ -244,14 +243,14 @@ test('world mounts, brakes before a forbidden surface, dismounts and restores ol
   assert.ok(world.getState().z>128);
 
   assert.equal(await world.restore({x:44,z:25,y:10.15,yaw:0}),true);
-  assert.equal(world.requestBikeToggle().accepted,false);
+  assert.equal(world.requestVehicleMount('bike',{fromDock:true}).accepted,false);
 
   assert.equal(await world.restore({x:38.65,z:44,y:10.15,yaw:0}),true);
   assert.equal(world.inspectBikeSite().reason,'ride-water');
-  assert.equal(world.requestBikeToggle().accepted,false);
+  assert.equal(world.requestVehicleMount('bike',{fromDock:true}).accepted,false);
 
   assert.equal(await world.restore({x:92,z:230,y:10.15,yaw:0}),true);
-  assert.equal(world.requestBikeToggle().accepted,true);
+  assert.equal(world.requestVehicleMount('bike',{fromDock:true}).accepted,true);
   for(let i=0;i<65;i++)world.update(.05,{forward:1});
   assert.ok(world.getState().z<218,'1.6 m bridge must remain rideable above water');
 });
@@ -273,9 +272,9 @@ test('same-elevation forbidden road overrides rideable road regardless of order 
     const world=await createWorld({canvas,manifest,rendererFactory:testRenderer,sourceModelFactory});
     try{
       assert.equal(world.inspectBikeSite().reason,'ride-restricted');
-      assert.equal(world.requestBikeToggle().accepted,false);
+      assert.equal(world.requestVehicleMount('bike',{fromDock:true}).accepted,false);
       assert.equal(await world.restore({x:32,z:64,y:10.15,yaw:0}),true);
-      assert.equal(world.requestBikeToggle().accepted,true);
+      assert.equal(world.requestVehicleMount('bike',{fromDock:true}).accepted,true);
       const [contact]=world.getRenderGroundContacts({includePlayer:true});
       assert.ok(contact&&Math.abs(contact.delta)<.25,JSON.stringify(contact));
     }finally{world.dispose();}

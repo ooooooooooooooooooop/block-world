@@ -407,7 +407,7 @@ test('game-hud.mjs 图鉴卡片在播放/加载指定章节时自动同步并高
     assert.match(stats,/1\.4 公里<\/strong><span>骑行里程/);
     renderPassport({ledger:{total:42,rows:[{name:'归属待核',visited:0,total:2,pending:2,open:true}],alongWay:[]},
       progress:{active:null,completed:{}},milestones:[]});
-    assert.equal(fakeDocument.getElementById('passport-summary').textContent,'护照收录 42 处主景点');
+    assert.equal(fakeDocument.getElementById('passport-summary').textContent,'出行地图收录 42 处地点');
     assert.match(fakeDocument.getElementById('passport-districts').innerHTML,/>其他地点<\/button>/);
     assert.match(guidePlaces.innerHTML, /class="guide-chapter-tab active" data-guide-poi="shared-poi" data-guide-chapter="primary" aria-pressed="true"/);
     assert.match(guidePlaces.innerHTML, /data-guide-id="primary:shared-poi">收听主章语音导览/);

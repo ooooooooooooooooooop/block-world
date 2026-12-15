@@ -1,0 +1,185 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  CHARACTER_STYLE_PRESETS, CHARACTER_V2_OPTIONS, createCharacterCreationSession,
+  createCharacterIdentityPreview, normalizeCharacterIdentityV2, validateCharacterNickname,
+} from '../src/character-creator-v2.mjs';
+import {bindCharacterCreator} from '../src/app-character-creator.mjs';
+import {encodePlayerAppearance} from '../src/player-appearance.mjs';
+
+test('four local styles have distinct silhouettes and contain only appearance choices', () => {
+  assert.deepEqual(CHARACTER_STYLE_PRESETS.map(({id, name}) => [id, name]), [
+    ['changsha-trendy', '长沙潮人'], ['river-angler', '江边钓客'],
+    ['city-cyclist', '骑行青年'], ['street-foodie', '街头食客'],
+  ]);
+  for (const field of ['hairStyle', 'top', 'bottoms', 'shoes']) {
+    assert.equal(new Set(CHARACTER_STYLE_PRESETS.map(({appearance}) => appearance[field])).size, 4, field);
+  }
+  for (const {appearance} of CHARACTER_STYLE_PRESETS) {
+    for (const [field, choice] of Object.entries(appearance)) {
+      assert.ok(CHARACTER_V2_OPTIONS[field]?.[choice], field);
+    }
+  }
+  assert.deepEqual(Object.fromEntries(Object.entries(CHARACTER_V2_OPTIONS).map(([field, values]) => [field, values.length])), {
+    faceShape: 5, skinTone: 8, eyeShape: 6, eyeSpacing: 5, irisColor: 6, browShape: 6, mouthShape: 6,
+    blush: 3, freckles: 3, mustache: 3, hairStyle: 16, hairColor: 12, top: 10, shirtColor: 6,
+    bottoms: 8, shoes: 8, glasses: 4, hat: 5, backpack: 4, earrings: 3,
+  });
+});
+
+test('v1 codes and records retain all original indices through normalization and migration', () => {
+  const legacy = {eyeShape: 2, eyeSpacing: 1, mouthShape: 2, skinTone: 4, hairStyle: 5,
+    hairColor: 4, shirtColor: 3};
+  const code = encodePlayerAppearance(legacy);
+  for (const raw of [code, legacy, {...legacy, version: 1}, {...legacy, schemaVersion: 1}]) {
+    const identity = normalizeCharacterIdentityV2(raw);
+    assert.equal(identity.schemaVersion, 2);
+    assert.equal(encodePlayerAppearance(identity), code);
+    assert.equal(identity.top, 0);
+    assert.equal(identity.backpack, 1);
+    assert.deepEqual(normalizeCharacterIdentityV2(identity), identity);
+  }
+  const identity = normalizeCharacterIdentityV2({schemaVersion: 2, nickname: '长沙阿湘', hairStyle: 15});
+  assert.equal(identity.hairStyle, 15);
+  assert.equal(identity.nickname, '长沙阿湘');
+  assert.equal(normalizeCharacterIdentityV2({schemaVersion: 3, hairStyle: 5}).hairStyle, 0);
+});
+
+test('presets undo as one edit, redo preserves snapshots, and resetting one field preserves other edits', () => {
+  const session = createCharacterCreationSession({initial: {hairStyle: 1, shirtColor: 5}});
+  const initial = session.identity;
+  assert.equal(session.applyPreset('river-angler').ok, true);
+  const styled = session.identity;
+  assert.equal(session.resetOption('shirtColor').ok, true);
+  assert.deepEqual(session.identity, {...styled, shirtColor: initial.shirtColor});
+  assert.equal(session.undo(), true);
+  assert.deepEqual(session.identity, styled);
+  assert.equal(session.undo(), true);
+  assert.deepEqual(session.identity, initial);
+  assert.equal(session.undo(), false);
+  assert.equal(session.redo(), true);
+  assert.deepEqual(session.identity, styled);
+  assert.equal(session.canRedo, true);
+  assert.equal(session.setOption('top', -1).ok, false);
+  assert.equal(session.canRedo, true);
+  assert.equal(session.setNickname('星城小满').ok, true);
+  assert.equal(session.canRedo, false);
+  const copy = session.identity;
+  copy.top = -1;
+  assert.equal(session.identity.top, styled.top);
+});
+
+test('existing saves lock facial features and skin through edits, presets, reset and history', () => {
+  const original = {skinTone: 5, eyeShape: 2, eyeSpacing: 1, mouthShape: 2};
+  const fresh = createCharacterCreationSession({initial: original, isNewSave: true});
+  const saved = createCharacterCreationSession({initial: original, isNewSave: false});
+  const fields = ['faceShape','skinTone','eyeShape','eyeSpacing','irisColor','browShape',
+    'mouthShape','blush','freckles','mustache'];
+  for (const field of fields) {
+    const value = (saved.identity[field]+1) % CHARACTER_V2_OPTIONS[field].length;
+    assert.equal(fresh.setOption(field, value).ok, true);
+    assert.deepEqual(saved.setOption(field, value), {ok: false, code: 'FACE_LOCKED_AFTER_CREATION'}, field);
+  }
+  assert.equal(saved.canUndo, false);
+  const locked = saved.identity;
+  assert.equal(saved.applyPreset('city-cyclist').ok, true);
+  assert.equal(saved.resetOption('eyeShape').changed, false);
+  assert.equal(saved.setOption('hairStyle', 15).ok, true);
+  assert.equal(saved.undo(), true);
+  assert.equal(saved.redo(), true);
+  for (const field of fields) assert.equal(saved.identity[field], locked[field], field);
+});
+
+test('nicknames validate and participate in history, while preview controls remain independent', () => {
+  const session = createCharacterCreationSession();
+  assert.deepEqual(validateCharacterNickname('  星城·阿湘  '), {ok: true, value: '星城·阿湘'});
+  assert.deepEqual(validateCharacterNickname('Tom_7'), {ok: true, value: 'Tom_7'});
+  for (const [nickname, code] of [[' ', 'NICKNAME_REQUIRED'], ['湘'.repeat(13), 'NICKNAME_TOO_LONG'],
+    ['长\n沙', 'NICKNAME_CHARACTERS'], ['<湘>', 'NICKNAME_CHARACTERS'], ['湘\u202e7', 'NICKNAME_CHARACTERS']]) {
+    assert.deepEqual(session.setNickname(nickname), {ok: false, code});
+  }
+  assert.equal(session.canUndo, false);
+  session.setNickname('星城');
+  session.clearNickname();
+  session.undo();
+  assert.equal(session.identity.nickname, '星城');
+  session.setAngle(-30);
+  assert.equal(session.setAngle(Infinity), false);
+  assert.equal(session.setView('full'), true);
+  for (const action of ['idle','walk','run','ride','wave']) assert.equal(session.setAction(action), true);
+  assert.equal(session.setAction('unknown'), false);
+  assert.deepEqual(session.preview, {angle: 330, view: 'full', action: 'wave'});
+  assert.equal(session.redo(), true);
+  assert.equal(session.identity.nickname, '');
+});
+
+test('full v2 range constructs a preview and trial actions reuse the character rig', () => {
+  let next, root, rendered = 0;
+  const canvas = {clientWidth: 400, clientHeight: 300, ownerDocument: {defaultView: {
+    requestAnimationFrame: callback => { next = callback; return 1; },
+    cancelAnimationFrame: () => { next = undefined; },
+  }}};
+  const preview = createCharacterIdentityPreview({canvas, rendererFactory: () => ({
+    setPixelRatio() {}, setSize() {}, dispose() {},
+    render(scene) { root = scene.getObjectByName('block-person-player'); rendered++; },
+  })});
+  const tallest = Object.fromEntries(Object.entries(CHARACTER_V2_OPTIONS).map(([field, values]) => [field, values.length-1]));
+  preview.setAppearance(tallest);
+  preview.setView('full');
+  preview.setAngle(180);
+  assert.equal(root.rotation.y, Math.PI);
+  assert.notEqual(root.getObjectByName('head').scale.x, 1);
+  for (const [action, mode] of [['walk','walk'], ['run','walk'], ['ride','bike'], ['wave','wave']]) {
+    preview.setAction(action);
+    next(100);
+    assert.equal(root.userData.pose, mode);
+  }
+  assert.ok(rendered >= 8);
+  preview.dispose();
+  assert.equal(next, undefined);
+});
+
+test('welcome editor applies a v2 preset, keeps the existing face disabled and confirms nickname', () => {
+  const nodes = new Map();
+  function element() {
+    return {children: [], hidden: false, append(child) { this.children.push(child); },
+      addEventListener() {}, setAttribute() {}, focus() {}};
+  }
+  function $(id) {
+    function find(node) {
+      if (node.id === id) return node;
+      for (const child of node.children) {
+        const match = find(child);
+        if (match) return match;
+      }
+    }
+    for (const node of nodes.values()) {
+      const match = find(node);
+      if (match) return match;
+    }
+    if (!nodes.has(id)) nodes.set(id, element());
+    return nodes.get(id);
+  }
+  let confirmed;
+  bindCharacterCreator({
+    document: {getElementById: $, createElement: element, addEventListener() {}},
+    getAppearance: () => 'p1-2124543', isNewSave: false,
+    onConfirm: value => { confirmed = value; },
+    previewFactory: () => ({setAppearance() {}, dispose() {}}),
+    observeSize: () => ({observe() {}, disconnect() {}}),
+  });
+  $('character-edit').onclick();
+  assert.equal($('character-eyeShape').disabled, true);
+  assert.equal($('character-detail-skinTone').disabled, true);
+  $('character-preset').value = 'city-cyclist';
+  $('character-preset').onchange();
+  $('character-nickname').value = '<湘>';
+  $('character-confirm').onclick();
+  assert.equal(confirmed, undefined);
+  $('character-nickname').value = '湘江小满';
+  $('character-confirm').onclick();
+  assert.equal(confirmed.nickname, '湘江小满');
+  assert.equal(confirmed.hairStyle, 7);
+  assert.equal(confirmed.skinTone, 4);
+  assert.equal(confirmed.eyeShape, 2);
+});

@@ -1,11 +1,11 @@
 import {
-  ACTIVITIES, CURRENCY, DEFAULT_FISHING_LOADOUT, FISHING_BAITS, FISHING_RODS, PRODUCTS,
+  ACTIVITIES, CURRENCY, DEFAULT_FISHING_LOADOUT, FISHING_BAITS, FISHING_RODS, FISHING_ROD_RENTAL_SKU, PRODUCTS,
   quoteProduct, quoteVehicleRental, SCOOTER_SKU, SCOOTER_RENTAL_SKU, SHARED_MOBILITY_RATES, VEHICLE_PRODUCTS,
 } from './economy-catalog.mjs';
 import { resolveVehicleEntitlement, SCOOTER_PERFORMANCE_PARTS } from './scooter-contract.mjs';
 import { ECONOMY_CODES } from './economy-core.mjs';
 import { getMarketSpecies, quoteCatch } from './fish-market.mjs';
-import { getLocale, localizedPack, message, t } from './i18n.mjs';
+import { getLocale, localizedPack, localizedText, message, t } from './i18n.mjs';
 import { requiresRentalShop } from './rental-shop.mjs';
 import { resolveUniversalVehicleEntitlement, VEHICLE_CATALOG, VEHICLE_CATEGORIES, vehicleSpec } from './vehicle-contract.mjs';
 
@@ -76,22 +76,20 @@ export const ECONOMY_PRODUCT_DESCRIPTIONS = Object.freeze({
   'novelty-horn': '按响街头搞怪喇叭，和路人打个热闹招呼。',
   'glow-bracelet': '佩戴在手腕上的夜光手环，夜晚逛街更显眼。',
   'bouncing-duck-hat': '走路会跟着轻轻弹跳的小鸭帽，自在又俏皮。',
-  'basic-rod': '免费基础钓竿，手感均衡，随时可切回使用。',
   'rod-rental': '租一支入门竿，抛竿时消耗一次租用。',
   'bamboo-rod': '手感均衡的入门竹竿，买下后可反复使用。',
   'elastic-rod': '韧性更好，缓冲急冲鱼的爆发拉力，张力更容易稳住。',
   'carbon-rod': '轻巧灵敏，收线更快、控线更利落，适合挑战大鱼。',
-  'plain-bait': '免费普通鱼饵，不限量供应，随时都能甩竿。',
   'plain-bait-pack': '一包 20 份（可用 20 竿），每竿消耗 1 份。',
   'quick-bait': '香味散得快，等鱼咬钩时间缩短约 25%（每竿消耗 1 份）。',
   'large-fish-bait': '重窝诱大物，大鱼上钩几率提升 60%（每竿消耗 1 份）。',
   'surge-fish-bait': '更易吸引翘嘴、桂鱼、鲢鱼等急冲型鱼类（每竿消耗 1 份）。',
   [SCOOTER_SKU]: '可长久使用，也能换车漆、喇叭和前后配件。',
   [SCOOTER_RENTAL_SKU]: '下一次成功骑上电驴时使用，租用车保留原厂配置。',
-  bike: '免费骑行，能捎一格小件货物。',
+  bike: { zh: '通勤车架，能捎一格小件货物。', en: 'Commuter frame with room for one small item.' },
   'road-bike': '踩踏响应直接，硬朗车架传回更多路感。',
   skateboard: '短轴距，转向灵活，适合穿过窄巷。',
-  'folding-bike': '比免费单车更轻巧，仍能搭载少量货物。',
+  'folding-bike': { zh: '车架轻巧，仍能搭载少量货物。', en: 'Lightweight frame with room for a small load.' },
   'smart-ebike': '低速好控制，过路缝比打工电驴更柔和。',
   'retro-moped': '加速快，适合沿主路骑行。',
   'sport-moto': '油门响应快，悬挂偏硬，路面起伏更直接。',
@@ -120,11 +118,21 @@ export const ECONOMY_PRODUCT_DESCRIPTIONS = Object.freeze({
   'scooter-wind-plaid-quilt': '在车头挂上一床格纹挡风被。',
   [SCOOTER_PERFORMANCE_PARTS.tire]: '雨天刹车更利落，转向打滑更少。',
   [SCOOTER_PERFORMANCE_PARTS.suspension]: '减轻车身俯仰晃动，重载起步和爬坡更稳。',
+  'pixel-mini': '紧凑直屏 · 单手操作',
+  'outdoor-rugged': '防水护角 · 雨天弱信号增强',
+  'photo-ultra': '大底传感器 · 长焦 · 胶片与夜景滤镜',
+  'sleek-titanium': '轻薄钛金属 · 胶囊状态栏',
+  'fold-pro': '内外双屏 · 展开支持分屏',
 });
 
 export const ECONOMY_ACTIVITY_DESCRIPTIONS = Object.freeze({
   'street-stall-order': '在街头小吃摊接单、按要求配料控火并及时交付，完成后结算长沙币。',
-  'street-skill-challenge': '在街头按节拍完成连续动作组合，根据命中表现结算长沙币。',
+});
+
+const LOCATION_ERRORS = Object.freeze({
+  dealer_required: { zh: '请前往对应门店办理：五一广场车行、湘江风光带名车馆或太平老城机车店。', en: 'Visit a dealer at Wuyi Square, the Xiang River Promenade, or Taiping Old Street.' },
+  shop_required: { zh: '请前往对应门店办理：走近街边商铺或小吃摊。', en: 'Visit a street shop or food stall to make this purchase.' },
+  fish_market_required: { zh: '请前往对应门店办理：杜甫江阁南侧湘江步道的鱼获收购点。', en: 'Sell your catch at the riverside market south of Dufu Pavilion.' },
 });
 
 export const ECONOMY_ERROR_MESSAGES = Object.freeze({
@@ -138,7 +146,7 @@ export const ECONOMY_ERROR_MESSAGES = Object.freeze({
   [C.UNKNOWN_SKU]: '未找到对应的商品。',
   [C.INVALID_QUANTITY]: '购买数量无效。',
   [C.AMOUNT_OVERFLOW]: '金额超出可记录范围。',
-  [C.INSUFFICIENT_FUNDS]: '长沙币余额不足，先去街头接单或挑战吧。',
+  [C.INSUFFICIENT_FUNDS]: { zh: '长沙币余额不足。', en: 'Insufficient Changsha Coins.' },
   [C.INSUFFICIENT_STOCK]: '背包内没有可用库存。',
   [C.ALREADY_OWNED]: '已拥有该物品，无需重复购买。',
   [C.QUOTE_CHANGED]: '价格已更新，请确认后再购买。',
@@ -183,10 +191,11 @@ export function formatCoins(amount) {
 
 export function formatEconomyError(code) {
   if (!code) return '';
+  if (Object.hasOwn(LOCATION_ERRORS, code)) return localizedText(LOCATION_ERRORS[code]);
   const source = Object.hasOwn(ECONOMY_ERROR_MESSAGES, code)
     ? ECONOMY_ERROR_MESSAGES[code]
     : '操作暂不可用，请稍后重试。';
-  return t(source);
+  return localizedText(source);
 }
 
 function isFishingSku(sku) {
@@ -194,11 +203,8 @@ function isFishingSku(sku) {
 }
 
 const fishingProducts = [...Object.getOwnPropertyNames(FISHING_RODS), ...Object.getOwnPropertyNames(FISHING_BAITS)]
-  .map(sku => [sku, PRODUCTS[sku]]);
-
-function isFreeFishingSku(sku) {
-  return sku === DEFAULT_FISHING_LOADOUT.rodSku || sku === DEFAULT_FISHING_LOADOUT.baitSku;
-}
+  .map(sku => [sku, PRODUCTS[sku]])
+  .filter(([, item]) => item.price > 0);
 
 function resolveLoadout(snapshot) {
   const loadout = snapshot?.fishingLoadout;
@@ -243,6 +249,9 @@ export function createEconomyUi({
   onRentVehicle = async () => ({ ok: false, code: C.INVALID_ID }),
   onTradeInVehicle = async () => ({ ok: false, code: C.INVALID_ID }),
   getPricingContext = () => undefined,
+  getLocationContext = () => ({}),
+  shopLocations = [],
+  onLocateShop = () => {},
   onSellCatch = async () => ({ ok: false, code: C.DB_UNAVAILABLE }),
   onReleaseCatch = async () => ({ ok: false, code: C.DB_UNAVAILABLE }),
   getGiftTarget = () => null,
@@ -338,21 +347,20 @@ export function createEconomyUi({
 
   function renderFishingCard(sku, item, { balance, inventory, loadout, usable, inShop }) {
     const isRod = item.kind === 'fishing-rod';
-    const isFree = isFreeFishingSku(sku);
+    const isRental = sku === FISHING_ROD_RENTAL_SKU;
     const stock = inventory[sku] ?? 0;
-    const owned = isFree || stock > 0;
-    const active = isRod ? loadout.rodSku === sku : loadout.baitSku === sku;
+    const owned = stock > 0;
+    const active = owned && (isRod ? loadout.rodSku === sku : loadout.baitSku === sku);
     const kindLabel = t(ECONOMY_KIND_LABELS[item.kind] ?? item.kind);
     const price = quoteProduct(sku, pricingContext);
-    const priceText = isFree ? t('免费') : formatCoins(price);
+    const priceText = formatCoins(price);
     const activeBadge = active ? `<span class="economy-badge is-highlight">${escape(t('使用中'))}</span>` : '';
-    const freeBadge = isFree ? `<span class="economy-badge">${escape(t('免费'))}</span>` : '';
-    const stockText = isRod
+    const stockText = isRod && !isRental
       ? (owned ? t('已拥有') : t('未拥有'))
-      : (isFree ? t('不限量') : message`剩余 ${stock}`);
+      : message`剩余 ${stock}`;
 
     const actions = [];
-    if (inShop && !isFree) {
+    if (inShop) {
       const alreadyOwned = isRod && owned;
       const insufficient = usable && !alreadyOwned && balance < price;
       const buttonLabel = !usable
@@ -361,7 +369,7 @@ export function createEconomyUi({
           ? t('已拥有')
           : insufficient
             ? t('余额不足')
-            : t('购买');
+            : isRental ? localizedText({ zh: '租用', en: 'Rent' }) : t('购买');
       const disabledAttr = (!usable || alreadyOwned || pending) ? ' disabled' : '';
       const ariaDisabledAttr = insufficient ? ' aria-disabled="true" data-insufficient="true"' : '';
       const buttonClass = (!usable || alreadyOwned || insufficient) ? 'secondary' : 'primary';
@@ -371,7 +379,7 @@ export function createEconomyUi({
     if (owned) {
       const selectAction = isRod ? 'select-rod' : 'select-bait';
       const selectDisabled = (!usable || active || pending) ? ' disabled' : '';
-      const selectLabel = active ? t('使用中') : (isFree ? t('切回免费') : t('选用'));
+      const selectLabel = active ? t('使用中') : t('选用');
       actions.push(`<button type="button" class="${active ? 'secondary' : 'primary'}" data-economy-action="${selectAction}" data-sku="${escape(sku)}" aria-label="${escape(message`选中${item.name}`)}"${selectDisabled}>${escape(selectLabel)}</button>`);
     }
 
@@ -381,7 +389,7 @@ export function createEconomyUi({
         <span class="economy-price">${escape(priceText)}</span>
       </div>
       <div class="economy-card-badges">
-        <span class="economy-badge">${escape(kindLabel)}</span>${freeBadge}${activeBadge}
+        <span class="economy-badge">${escape(kindLabel)}</span>${activeBadge}
       </div>
       <p class="economy-card-desc">${escape(t(ECONOMY_PRODUCT_DESCRIPTIONS[sku] ?? ''))}</p>
       <div class="economy-card-footer">
@@ -412,8 +420,8 @@ export function createEconomyUi({
     }
     function card(sku, item, detail, actions) {
       return `<article class="economy-card" data-sku="${escape(sku)}">
-        <div class="economy-card-head"><h3>${escape(t(item.name))}</h3><span class="economy-price">${escape(item.price ? formatCoins(item.price) : t('免费'))}</span></div>
-        ${ECONOMY_PRODUCT_DESCRIPTIONS[sku] ? `<p class="economy-card-desc">${escape(t(ECONOMY_PRODUCT_DESCRIPTIONS[sku]))}</p>` : ''}
+        <div class="economy-card-head"><h3>${escape(t(item.name))}</h3>${item.price ? `<span class="economy-price">${escape(formatCoins(item.price))}</span>` : ''}</div>
+        ${ECONOMY_PRODUCT_DESCRIPTIONS[sku] ? `<p class="economy-card-desc">${escape(localizedText(ECONOMY_PRODUCT_DESCRIPTIONS[sku]))}</p>` : ''}
         ${detail}<div class="economy-actions">${actions}</div>
       </article>`;
     }
@@ -533,6 +541,15 @@ export function createEconomyUi({
     </section>`;
   }
 
+  function renderLocations() {
+    if (!shopLocations.length) return '';
+    const title = localizedText({ zh: '门店位置', en: 'Shop locations' });
+    return `<section class="economy-section"><h3 class="economy-section-title">${escape(title)}</h3>
+      <div class="economy-actions">${shopLocations.map(({ id, name }) =>
+        `<button type="button" class="secondary" data-economy-action="locate-shop" data-sku="${escape(id)}">${escape(localizedText(name))}</button>`).join('')}</div>
+    </section>`;
+  }
+
   function renderShop() {
     if (!shopPanel) return;
     const balance = snapshot?.balance ?? 0;
@@ -597,10 +614,14 @@ export function createEconomyUi({
       sellLabel: '卖出',
     });
 
-    const activityItems = Object.entries(ACTIVITIES).map(([activityId, activity]) => {
+    const activityItems = Object.entries(ECONOMY_ACTIVITY_DESCRIPTIONS).map(([activityId, description]) => {
+      const activity = ACTIVITIES[activityId];
       const { standard, excellent } = activity.rewards;
-      return `<li><strong>${escape(t(activity.name))} · ${escape(message`${standard}–${excellent} ${CURRENCY.name}`)}</strong><span>${escape(t(ECONOMY_ACTIVITY_DESCRIPTIONS[activityId] ?? ''))}</span></li>`;
-    }).join('') + `<li><strong>${escape(t('湘江垂钓与鱼市卖鱼'))}</strong><span>${escape(t('在湘江风光带垂钓并将鱼获收入鱼篓，随时可到鱼市按重量卖出换取长沙币。'))}</span></li>`;
+      return `<li><strong>${escape(t(activity.name))} · ${escape(message`${standard}–${excellent} ${CURRENCY.name}`)}</strong><span>${escape(t(description))}</span></li>`;
+    }).join('') + `<li><strong>${escape(t('湘江垂钓与鱼市卖鱼'))}</strong><span>${escape(localizedText({
+      zh: '鱼获可带到杜甫江阁南侧的湘江步道，按重量出售。',
+      en: 'Bring your catch to the riverside path south of Dufu Pavilion to sell it by weight.',
+    }))}</span></li>`;
 
     const vehicleSections = renderVehicleSections(true, usable);
     const vehicleTemplate = doc?.getElementById?.('vehicle-ui-template')?.content;
@@ -616,6 +637,7 @@ export function createEconomyUi({
     </header>
     <div class="economy-body">
       <p class="economy-status" role="status" aria-live="polite" data-tone="${escape(status.tone)}">${escape(status.text)}</p>
+      ${renderLocations()}
       ${vehicleTemplate ? '<div class="vehicle-shop-sections"></div>' : vehicleSectionsMarkup(vehicleSections)}
       <section class="economy-section" aria-label="${escape(t('街头玩具与装扮'))}">
         <h3 class="economy-section-title">${escape(t('街头玩具与装扮'))}</h3>
@@ -658,7 +680,7 @@ export function createEconomyUi({
       .filter(([sku]) => !isFishingSku(sku) && !Object.hasOwn(VEHICLE_PRODUCTS, sku) && (inventory[sku] ?? 0) > 0);
 
     const fishingLoadoutCards = fishingProducts
-      .filter(([sku]) => isFreeFishingSku(sku) || (inventory[sku] ?? 0) > 0 || loadout.rodSku === sku || loadout.baitSku === sku)
+      .filter(([sku]) => (inventory[sku] ?? 0) > 0)
       .map(([sku, item]) => renderFishingCard(sku, item, { balance, inventory, loadout, usable, inShop: false })).join('');
 
     const basketMarkup = renderCatchList(basketEntries, {
@@ -715,6 +737,7 @@ export function createEconomyUi({
     <div class="economy-body">
       <p class="economy-status" role="status" aria-live="polite" data-tone="${escape(status.tone)}">${escape(status.text)}</p>
       ${renderLedger()}
+      ${renderLocations()}
       ${vehicleSectionsMarkup(renderVehicleSections(false, usable))}
       <section class="economy-section" aria-label="${escape(t('钓具搭配'))}">
         <h3 class="economy-section-title">${escape(t('钓具搭配'))}</h3>
@@ -757,7 +780,25 @@ export function createEconomyUi({
   }
 
   async function handleAction(action, targetId) {
+    if (action === 'locate-shop') {
+      const location = shopLocations.find(({ id }) => id === targetId);
+      if (!location) return { ok: false, code: C.INVALID_TARGET };
+      onLocateShop(location);
+      return { ok: true, code: C.OK };
+    }
     if (pending) return { ok: false, code: C.DUPLICATE_OPERATION };
+    const { atDealer, atShop, atFishMarket } = getLocationContext();
+    const vehicleAction = action === 'select-vehicle' || action === 'equip-vehicle-part'
+      || Object.hasOwn(VEHICLE_ACTION_LABELS, action)
+      || (action === 'purchase' && Object.hasOwn(VEHICLE_PRODUCTS, targetId));
+    const locationError = vehicleAction && atDealer !== true ? 'dealer_required'
+      : action === 'purchase' && !vehicleAction && atShop !== true ? 'shop_required'
+      : action === 'sell-catch' && atFishMarket !== true ? 'fish_market_required' : null;
+    if (locationError) {
+      setError(locationError);
+      panelElement(openPanel)?.querySelector?.('.economy-status')?.scrollIntoView?.({ block: 'nearest' });
+      return { ok: false, code: locationError };
+    }
     if (action === 'select-vehicle') {
       const entitlement = resolveUniversalVehicleEntitlement(snapshot, targetId, Date.now());
       if (targetId !== 'bike' && (!available || targetId !== entitlement.kind)) {
@@ -876,7 +917,11 @@ export function createEconomyUi({
       render();
       return { ok: false, code: C.INSUFFICIENT_FUNDS };
     }
-    if ((action === 'select-rod' || action === 'select-bait') && !isFreeFishingSku(sku) && !(snapshot.inventory?.[sku] > 0)) {
+    if (isFishingSku(sku) && item.price === 0) {
+      setError(C.UNKNOWN_SKU);
+      return { ok: false, code: C.UNKNOWN_SKU };
+    }
+    if ((action === 'select-rod' || action === 'select-bait') && !(snapshot.inventory?.[sku] > 0)) {
       setStatus(formatEconomyError(C.INSUFFICIENT_STOCK), 'error', C.INSUFFICIENT_STOCK);
       render();
       return { ok: false, code: C.INSUFFICIENT_STOCK };

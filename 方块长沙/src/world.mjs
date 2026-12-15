@@ -5,7 +5,6 @@ import {createWorldPhoto} from './world-photo.mjs';
 import {createStreetLife,streetLifePlacement,streetLifeStoolAnchors} from './street-life.mjs';
 import {createFoodPlay,FOOD_PLAY_RADIUS} from './food-play.mjs';
 import {createStreetOrders} from './street-orders.mjs';
-import {createStreetTricks} from './street-tricks.mjs';
 import {createStreetHorn,createStreetToys} from './street-toys.mjs';
 import {createRiverPlay,RIVER_FISHING_RANGE_M} from './river-play.mjs';
 import {exposeWorldDebug} from './world-debug.mjs';
@@ -53,7 +52,7 @@ import {partitionRenderGeometry,partitionTriangleCentres,partitionFacadeTrim,ren
 import {batchScenicStaticMeshes,SCENIC_QUERY_LAYER} from './scenic-static-batches.mjs';
 import {cacheSceneryShadow,chunkCacheLimit,chunkGeometryBytes,createRetailPortalSight,createShadowRefreshPolicy,indoorRetailVisible} from './world-render-policy.mjs';
 export {shadowRefreshDue} from './world-render-policy.mjs';
-import {applyCityShadowPolicy,createCityLighting} from './city-lighting.mjs';
+import {applyCityShadowPolicy,createCityLighting,SHADOW_TARGET_MOVE_METRES} from './city-lighting.mjs';
 import {createCityClouds} from './city-clouds.mjs';
 import {createCityWeather,isWeatherMode,rainShelter} from './city-weather.mjs';
 import {createAmbientLife} from './ambient-life.mjs';
@@ -793,7 +792,7 @@ export function createChunkFailures(notify, now=()=>performance.now()){
       if(phase==='building'||error instanceof SyntaxError){
         records.set(key,{broken:true});
         console.error('Chunk build failed: '+key,error?.stack??error);
-        notify(localizedNotice`地图分块 ${key} 构建失败，本次游览将跳过该区域。`);
+        notify(localizedNotice`地图分块 ${key} 构建失败，当前暂无法进入该区域。`);
         return;
       }
       const delay=Math.min(60000,(previous?.delay??1000)*2);
@@ -953,11 +952,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const QUALITY_PRESETS = {
     low: { maxDpr: 0.85, shadows: false, shadowMapSize: 1024, shadowIntervalMs: Infinity, fogNear: 450, fogFar: 1600, cameraFar: 6000, waterWaves: 1, waterBankLights: false },
     medium: { maxDpr: 1.25, shadows: true, shadowMapSize: 1024, shadowIntervalMs: 80, fogNear: 600, fogFar: 2100, cameraFar: 6000, waterWaves: 2, waterBankLights: true },
-    high: { maxDpr: 1.5, shadows: true, shadowMapSize: 2048, shadowIntervalMs: 0, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
+    high: { maxDpr: 1.5, shadows: true, shadowMapSize: 2048, shadowIntervalMs: 40, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
   };
   let qualityMode = 'medium';
   let shadowDirty = true;
-  const shouldRefreshShadow=createShadowRefreshPolicy(),lastShadowMatrix=new THREE.Matrix4();
+  const shouldRefreshShadow=createShadowRefreshPolicy(SHADOW_TARGET_MOVE_METRES),lastShadowMatrix=new THREE.Matrix4();
   const retailPortalSight=createRetailPortalSight();
   let npcShadowDirty = false;
   const renderer = rendererFactory({ canvas, antialias: true, alpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
@@ -1163,10 +1162,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     distanceRidden:mobility.distanceRidden,stopReason:mobility.stopReason});
   const riding=()=>mobility.mode!=='walk';
   const activeVehicle=()=>universalVehicle??(mobility.vehicleKind==='scooter'?scooter:bike);
-  let universalVehicle=null;
+  let universalVehicle=null,parkedUniversal=null,sharedScooter=false;
   function releaseUniversalVehicle(){
     universalVehicle?.dispose();
     universalVehicle=null;
+    parkedUniversal?.dispose();
+    parkedUniversal=null;
   }
   let vehicleLoadout=normalizeVehicleLoadout(),scooterLoadout=vehicleLoadout;
   let deliveryCargoWeightKg=0;
@@ -1244,7 +1245,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let routePoints = [], routeIndex = 0, autoWalk = false, blocked = null, lastStateEmit = 0, lastNeighborhood = '', lastNpcRefresh = 0;
   let routeLine = null, moveVelocity={x:0,z:0}, walkPhase=0,idlePhase=0,cameraFeetY=null;
   let streetSpot=null,streetEntryYaw=0,streetHeld=null,streetLine=null,streetLineTime=0,bitePuff=0;
-  let streetSeat=null,streetTrickMove=null;
+  let streetSeat=null;
   let streetFxTime=0,benchBlend=0,benchCamera=null;
   let fishingLoadout=DEFAULT_FISHING_LOADOUT,fishingCast=null,fishingSequence=0,fishingPulse=0;
   const foodPlay=createFoodPlay({onChange(state,event){
@@ -1259,15 +1260,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(event.bubble)showStreetLine(event.bubble);
   }});
   const streetSession=globalThis.crypto?.randomUUID?.()??`${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const completeStreetActivity=(_,event)=>{
-    if(event.type==='complete')onStreetActivityComplete?.(event.completedActivity);
-  };
   const streetOrders=createStreetOrders({idPrefix:`street-order:${streetSession}`,onChange(state,event){
     if(event.type==='plate')holdStreetItem(state.interactionKind==='food-noodles'?'noodle-bowl':'tofu-cup','order');
     else if(state.phase==='idle'&&streetHeld?.kind==='order')holdStreetItem(null);
-    completeStreetActivity(state,event);
+    if(event.type==='complete')onStreetActivityComplete?.(event.completedActivity);
   }});
-  const streetTricks=createStreetTricks({idPrefix:`street-trick:${streetSession}`,onChange:completeStreetActivity});
   const seats=createSeatOccupancy();
   const streetHorn=createStreetHorn();
   const toyHandView=new THREE.Group();
@@ -2455,7 +2452,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     findEntry,withinBounds,bounds,chunkBoundary,keyAt,
     sweepActors,entries,segmentHitsFurniture,buildingAt,traceWalk,walkStep,ACTOR_HEIGHT,ACTOR_BODY,bodyHeading,
   };
-  const {bikeSite,resetBike:resetVehicle,mountBike,requestBikeDismount:dismountBike,requestBikeToggle:toggleBike,stopMovement:stopVehicle,ringBikeBell,updateBikeAhead,updateBike}=createWorldBike({
+  const {bikeSite,resetBike:resetVehicle,mountBike,requestBikeDismount:dismountBike,stopMovement:stopVehicle,ringBikeBell,updateBikeAhead,updateBike}=createWorldBike({
     ...bikeGeometry,bodyFootprintFits,mobility,stepRide:stepLegacyRide,
     emitNotice:(message,details)=>emitNotice(details.code==='bike-mount'&&mobility.vehicleKind==='scooter'?
       '滴，电驴已启动':message,details),
@@ -2473,6 +2470,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function resetBike(){
     resetVehicle();
     releaseUniversalVehicle();
+    sharedScooter=false;
     mobility.vehicleKind='bike';
     clearRideTiming();
   }
@@ -2764,8 +2762,22 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return spot?.interactionKind??(spot?.kind==='tea'?'tea-kiosk':null);
   }
 
+  function vehicleCandidate(){
+    if(riding()||photoMode||player.jumpOffset>0)return null;
+    const parked=mobility.parked;
+    if(parked&&Math.abs(parked.y-player.groundY)<1.2&&Math.hypot(parked.x-player.x,parked.z-player.z)<=3){
+      return {...parked,id:'parked-vehicle',label:'停放的车辆',interactionKind:'parked-vehicle',
+        vehicleKind:parked.vehicleKind??'bike',shared:sharedScooter,prompt:'按 E 扫码骑走'};
+    }
+    const dock=streetLife.findNearbyStreetLife(player.x,player.z,3)
+      .find(spot=>streetKind(spot)==='scooter-dock'&&Math.abs(spot.y-player.groundY)<1.2);
+    return dock?{...dock,vehicleKind:'scooter',shared:true,prompt:'按 E 扫码骑走'}:null;
+  }
+
   function streetCandidate(){
     if(riding()||photoMode||player.jumpOffset>0)return null;
+    const vehicle=vehicleCandidate();
+    if(vehicle)return vehicle;
     return streetLife.findNearbyStreetLife(player.x,player.z,RIVER_FISHING_RANGE_M)
       .find(spot=>streetKind(spot)&&streetKind(spot)!=='scooter-dock'
         &&Math.abs(spot.y-player.groundY)<1.2
@@ -2866,10 +2878,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return stepUniversalVehicle({...state,vehicleId:kind,remainder:0},command,dt,
       {...env,loadout:scooterLoadout,cargoWeightKg:deliveryCargoWeightKg});
   }
-  function vehicleMountRestriction(kind,loadout=vehicleLoadout){
+  function vehicleMountRestriction(kind,loadout=vehicleLoadout,shared=false){
     if(disposed||!vehicleSpec(kind))return 'invalid-vehicle';
     if(riding())return 'already-riding';
-    if(kind!=='bike'&&loadout.modelId!==kind)return 'vehicle-unavailable';
+    if(kind!=='bike'&&!shared&&loadout.modelId!==kind)return 'vehicle-unavailable';
     if(kind!=='bike'&&streetKind(streetSpot)==='river-fishing')return 'ride-restricted';
     return null;
   }
@@ -2902,36 +2914,77 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const result=preview.requestBikeToggle();
     return result.accepted?{accepted:true}:{accepted:false,reason:result.reason};
   }
-  function requestVehicleMount(kind){
-    const reason=vehicleMountRestriction(kind);
+  function requestVehicleMount(kind,{fromDock=false}={}){
+    const target=fromDock?null:vehicleCandidate();
+    const reason=vehicleMountRestriction(kind,vehicleLoadout,target?.shared&&target.vehicleKind===kind);
+    if(!fromDock&&(!target||target.vehicleKind!==kind)&&(!reason||reason==='vehicle-unavailable')){
+      emitNotice('请前往附近的停放点或车行',{code:'bike-mount-denied'});
+      return {accepted:false,mode:mobility.mode,reason:'vehicle-not-nearby'};
+    }
     if(reason)return {accepted:false,mode:mobility.mode,reason};
-    if(!VEHICLE_KINDS.includes(kind)){
-      const site=universalMountSite(kind,player.yaw);
-      if(site.reason)return {accepted:false,mode:mobility.mode,reason:site.reason};
-      mountUniversalVehicle(kind,player.yaw,site);
-      return {accepted:true,mode:mobility.mode,reason:null};
+    const previous={x:player.x,y:player.y,z:player.z,groundY:player.groundY};
+    let sites=[{x:player.x,y:player.groundY,z:player.z,heading:player.yaw}];
+    if(target?.interactionKind==='parked-vehicle')sites=[target];
+    if(target?.interactionKind==='scooter-dock'){
+      // Board from the nearest clear departure space beside the static rack.
+      const {x,y,z,yaw,width,depth}=target;
+      const end=width/2+1.15,side=depth/2+.85;
+      const offsets=[[0,side],[0,-side],[0,2.2],[0,-2.2],
+        [end,0],[-end,0],[end,side],[-end,side],[end,-side],[-end,-side]];
+      sites=offsets.map(([along,across])=>({
+        x:x+Math.cos(yaw)*along+Math.sin(yaw)*across,y,
+        z:z-Math.sin(yaw)*along+Math.cos(yaw)*across,
+        heading:Math.PI/2-yaw,
+      })).sort((a,b)=>Math.hypot(a.x-player.x,a.z-player.z)-Math.hypot(b.x-player.x,b.z-player.z));
     }
     const previousKind=mobility.vehicleKind;
-    mobility.vehicleKind=kind;
-    const result=toggleBike();
-    if(result.accepted){
-      clearRideTiming();
-      exitStreetPlay({preserveToyHold:true});
-      syncScooterVisual();
-      ridePose();
-    }else mobility.vehicleKind=previousKind;
-    streetToyContext();
-    return result;
-  }
-  function requestBikeToggle(){
-    if(!riding())return requestVehicleMount('bike');
-    if(universalVehicle){
-      const accepted=requestBikeDismount();
-      return {accepted,mode:mobility.mode,reason:accepted?null:mobility.stopReason};
+    let failure='ride-restricted';
+    for(const site of sites){
+      const approach=target&&bodyWalk({x:previous.x,y:previous.groundY,z:previous.z},site,{countProbes:false});
+      if(approach&&!approach.allowed)continue;
+      const y=approach?.last.y??site.y;
+      Object.assign(player,{x:site.x,y,z:site.z,groundY:y});
+      const mountFailure=mountVehicleAt(kind,site.heading);
+      if(!mountFailure){
+        sharedScooter=Boolean(target?.shared);
+        if(target)vehiclePositionReset();
+        return {accepted:true,mode:mobility.mode,reason:null};
+      }
+      failure=mountFailure;
+      Object.assign(player,previous);
+      mobility.vehicleKind=previousKind;
     }
-    const result=toggleBike();
+    const road=target?.kind==='scooter-dock'&&findEntry(target.x,target.z)?.roads
+      .find(road=>(road.sourceKey??'way/'+road.id)===target.surface);
+    emitNotice(road?.sourceTags?.bicycle==='dismount'
+      ?'该路段需下车推行，请前往其他停放点':'这里没有安全的上车位置',{code:'bike-mount-denied'});
+    return {accepted:false,mode:mobility.mode,reason:failure};
+  }
+
+  function mountVehicleAt(kind,heading){
+    if(!VEHICLE_KINDS.includes(kind)){
+      const site=universalMountSite(kind,heading);
+      if(site.reason)return site.reason;
+      mountUniversalVehicle(kind,heading,site);
+      return null;
+    }
+    mobility.vehicleKind=kind;
+    if(!mountBike(heading))return 'ride-restricted';
+    parkedUniversal?.dispose();
+    parkedUniversal=null;
+    clearRideTiming();
+    exitStreetPlay({preserveToyHold:true});
+    syncScooterVisual();
+    ridePose();
     streetToyContext();
-    return result;
+    return null;
+  }
+
+  function requestBikeToggle(){
+    if(!riding())return requestVehicleMount(vehicleCandidate()?.vehicleKind??'bike');
+    const accepted=requestBikeDismount();
+    streetToyContext();
+    return {accepted,mode:mobility.mode,reason:accepted?null:mobility.stopReason};
   }
 
   function rideBodyPoints(point,heading,kind){
@@ -3060,8 +3113,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function mountUniversalVehicle(kind,heading,{y,slope}){
-    const model=createVehicleModel(kind,{loadout:vehicleLoadout});
+    const model=parkedUniversal?.vehicleId===kind?parkedUniversal:createVehicleModel(kind,{loadout:vehicleLoadout});
+    if(model===parkedUniversal)parkedUniversal=null;
     resetBike();
+    model.unpark();
     universalVehicle=model;
     worldRoot.add(model.root);
     Object.assign(mobility,createVehicleMotionState(kind),{
@@ -3090,7 +3145,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       emitNotice('这里没有安全落脚点',{code:'no-dismount'});
       return false;
     }
+    const vehicleKind=mobility.vehicleKind,heading=mobility.heading,model=universalVehicle;
+    universalVehicle=null;
     resetBike();
+    parkedUniversal=model;
+    model.park();
+    mobility.parked={...from,heading,vehicleKind};
     Object.assign(player,{...landing,groundY:landing.y,safe:{...landing},jumpVelocity:0,jumpOffset:0,jumpWasDown:false});
     suppressJump=true;
     playerMade.root.position.set(player.x,player.y,player.z);
@@ -3208,14 +3268,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const hadSpot=Boolean(streetSpot);
     const hadSeat=standStreetSeat();
     const hadOrder=streetOrders.cancel();
-    const hadTrick=streetTricks.cancel();
     const hadToy=streetToys.exit({preserveHeld:preserveToyHold});
-    streetTrickMove=null;
     if(hadSpot)foodPlay.exit();
     cancelFishing();
     riverPlay.exit();
     streetSpot=null;
-    return hadSpot||hadSeat||hadOrder||hadTrick||hadToy;
+    return hadSpot||hadSeat||hadOrder||hadToy;
   }
 
   function setFishingLoadout({rodSku,baitSku}={}){
@@ -3374,23 +3432,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(action==='order-plate')return streetOrders.plate();
     if(action==='order-deliver')return streetOrders.deliver(player);
     if(action==='order-cancel')return streetOrders.cancel();
-    if(action==='trick-start'){
-      if(streetTricks.getState().phase==='active'||player.jumpOffset>0)return false;
-      exitStreetPlay();
-      setAutoWalk(false);
-      return streetTricks.start(player);
-    }
-    if(action==='trick-input'){
-      const result=streetTricks.input(value,player);
-      if(result.ok)streetTrickMove={action:value,progress:0};
-      return result;
-    }
-    if(action==='trick-cancel'){
-      streetTrickMove=null;
-      return streetTricks.cancel();
-    }
     if(action==='interact'&&streetSeat)return standStreetSeat();
-    if(action==='interact'&&(streetOrders.getState().phase!=='idle'||streetTricks.getState().phase==='active'))return false;
+    if(action==='interact'&&streetOrders.getState().phase!=='idle')return false;
     if(action==='stow'&&streetHeld){
       holdStreetItem(null);
       riverPlay.act('stow');
@@ -3400,8 +3443,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(!streetSpot&&(action==='interact'||action==='charge-start'||action==='cast')){
       const spot=streetCandidate();
       if(action!=='interact'&&(streetSeat||streetKind(spot)!=='river-fishing'
-        ||streetOrders.getState().phase!=='idle'||streetTricks.getState().phase==='active'))return false;
+        ||streetOrders.getState().phase!=='idle'))return false;
       if(!spot)return sitStreetSeat();
+      if(spot.vehicleKind)return requestVehicleMount(spot.vehicleKind).accepted;
       streetSpot=spot;
       streetEntryYaw=player.yaw;
       streetLineTime=0;
@@ -3445,7 +3489,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       food:foodPlay.getState(),river:{...river,castId:fishingCast?.id??river.castId,
         pending:fishingCast?.pending??null,water:fishingCast?{...fishingCast.water}:null},
       held:streetHeld,
-      line:streetLineTime>0?streetLine:null,order:streetOrders.getState(),trick:streetTricks.getState(),
+      line:streetLineTime>0?streetLine:null,order:streetOrders.getState(),trick:null,
       seat:streetSeat?{...streetSeat}:null,seats:seats.getState(),toys:streetToys.getState()};
   }
 
@@ -3453,19 +3497,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     streetFxTime+=dt;
     streetLineTime=Math.max(0,streetLineTime-dt);
     bitePuff=Math.max(0,bitePuff-dt);
-    if(streetTrickMove){
-      streetTrickMove.progress+=dt/.42;
-      if(streetTrickMove.progress>=1)streetTrickMove=null;
-    }
     const interior=streetToyContext();
     streetToys.update(dt);
     if(riding()||photoMode||interior){
-      if(streetSpot||streetSeat||streetOrders.getState().phase!=='idle'||streetTricks.getState().phase==='active')exitStreetPlay({preserveToyHold:true});
+      if(streetSpot||streetSeat||streetOrders.getState().phase!=='idle')exitStreetPlay({preserveToyHold:true});
       return;
     }
     if(streetSeat&&(command.forward||command.right||command.jump))standStreetSeat();
     streetOrders.update(dt,player);
-    streetTricks.update(dt,player);
     if(!streetSpot)return;
     const kind=streetKind(streetSpot);
     const distance=Math.hypot(player.x-streetSpot.x,player.z-streetSpot.z);
@@ -3910,7 +3949,6 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       clock.hour = advanceHour(clock.hour, dt);
       applyClockLighting();
     }
-    traffic.update(dt,{yieldActors:refreshActorBodies()});
     streetscapeKit.updateSignals(dt);
     riverBoats.update(dt);
     let command = {
@@ -4061,7 +4099,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const seated=streetSeated();
     if(seated)poseStreetSeat();
     playerMade.pose({mode:photoMode?photoPose():seated?'seated':player.jumpOffset>0?'jump':moving?'walk':'idle',phase:photoMode?performance.now()/1000:walkPhase,
-      speed:Math.hypot(moveVelocity.x,moveVelocity.z),run:command.run,polish:!photoMode&&cameraMode==='third',idlePhase,dt,trick:streetTrickMove});
+      speed:Math.hypot(moveVelocity.x,moveVelocity.z),run:command.run,polish:!photoMode&&cameraMode==='third',idlePhase,dt});
 
     const fx = vx || Math.sin(player.yaw), fz = vz || -Math.cos(player.yaw);
     requestNeighborhood(fx, fz);
@@ -4086,7 +4124,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       if (t >= 1) { facadeGlowCurrent = facadeGlowTarget; facadeGlowDuration = 0; }
       cityBuildingKit?.setNightGlow?.(facadeGlowCurrent);
     }
-    rebaseIfNeeded(); updateNpcs(dt,Boolean(input.yawDelta||input.pitchDelta),frame); updateCamera(dt,false); cityWater.advance(dt); cityWeather.advance(dt); cityClouds.update(dt,player.x,player.z,renderOriginX,renderOriginZ); evictChunks(); notifyState();
+    rebaseIfNeeded();
+    updateNpcs(dt,Boolean(input.yawDelta||input.pitchDelta),frame);
+    // NPC collision updates already maintain these positions. Traffic copies
+    // the positions immediately and does not need the actors' velocities.
+    traffic.update(dt,{yieldActors:bodies});
+    updateCamera(dt,false); cityWater.advance(dt); cityWeather.advance(dt); cityClouds.update(dt,player.x,player.z,renderOriginX,renderOriginZ); evictChunks(); notifyState();
     if (performance.now() - lastNpcRefresh > 1200) {
       lastNpcRefresh = performance.now();
       for (let i = npcs.length - 1; i >= 0; i--) if (Math.hypot(npcs[i].root.position.x - player.x, npcs[i].root.position.z - player.z) > 300) {
@@ -4195,7 +4238,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const contactSurfaceAt=(x,z,y)=>walkingSurface(findEntry(x,z),x,z,y);
   function syncContactShadows(){
     contactShadows.sync({npcs,player,playerRoot:playerMade.root,bikeRoot:activeVehicle().root,traffic,
-      surfaceAt:contactSurfaceAt,time:timeMode,weather,sunIntensity:sun.intensity,lightBlend:clockSample?.pmrem,
+      surfaceAt:contactSurfaceAt,surfaceRevision:spatialRevision,time:timeMode,weather,sunIntensity:sun.intensity,lightBlend:clockSample?.pmrem,
       directionalMatrix:renderer.shadowMap.enabled?sun.shadow.matrix:null});
   }
   function sampleAmbientSite(x, z, sky) {
@@ -4214,6 +4257,21 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     return { y, green: region === 'park' || entry.trees?.some(tree =>
       (tree.x - x) ** 2 + (tree.z - z) ** 2 < 14 ** 2) };
+  }
+  const casterTransforms = new WeakMap();
+  function trackShadowCaster(root) {
+    let last = casterTransforms.get(root);
+    if (!last) {
+      last = { position: new THREE.Vector3(), rotation: new THREE.Quaternion(), visible: false };
+      casterTransforms.set(root,last);
+    }
+    const changed = last.visible !== root.visible ||
+      (root.visible && (!last.position.equals(root.position) || !last.rotation.equals(root.quaternion)));
+    if (!changed) return;
+    last.position.copy(root.position);
+    last.rotation.copy(root.quaternion);
+    last.visible = root.visible;
+    npcShadowDirty = true;
   }
   function prepareFrame(forceShadow = false) {
     syncScooterVisual();
@@ -4277,11 +4335,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     // until the quality throttle admits a redraw.
     lastShadowMatrix.copy(sun.shadow.matrix);
     sun.shadow.updateMatrices(sun);
-    syncContactShadows();
-    sun.shadow.matrix.copy(lastShadowMatrix);
     syncNpcBatch(sun.shadow.getFrustum());
+    trackShadowCaster(playerMade.root);
+    trackShadowCaster(activeVehicle().root);
+    if (parkedUniversal) trackShadowCaster(parkedUniversal.root);
     if(forceShadow||shadowDirty)sceneryShadow.invalidate();
     syncShadowUpdate(forceShadow);
+    if (!renderer.shadowMap.needsUpdate) sun.shadow.matrix.copy(lastShadowMatrix);
+    syncContactShadows();
   }
   function render(frame) {
     if (disposed || !Number.isFinite(player.x)) return;
@@ -4476,7 +4537,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function interact() {
-    if(riding())return {found:false,message:'下车后交互'};
+    if(riding()||vehicleCandidate())return {found:false,vehicle:requestBikeToggle()};
     const placeCandidate=getPlaceInteractionCandidate();
     const near=findInteractionNpc();
     if(!near?.namedNpc&&placeCandidate?.place.priorityOverNpc)return {found:false,placeCandidate};

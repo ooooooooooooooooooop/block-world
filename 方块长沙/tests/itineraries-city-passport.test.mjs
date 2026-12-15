@@ -109,15 +109,15 @@ test('real Changsha chunks support navigation and single passport receipts on al
         probes.add(kind);
       }
       assert.equal(await world.restore(anchor.world),true);
-      if(!exercised.has('bicycle')&&world.requestBikeToggle().accepted){
+      const cyclingStart=theme.id==='yanghu-houhu-ride'&&stop===theme.stops[0];
+      const mounted=(!exercised.has('bicycle')||cyclingStart)&&
+        world.requestVehicleMount('bike',{fromDock:true}).accepted;
+      if(mounted){
         assert.equal(world.getState().mobility.mode,'ride');
         assert.equal(world.getScenicArrival(stop.destination)?.anchorId,stop.key);
         exercised.add('bicycle');
       }
-      if(theme.id==='yanghu-houhu-ride'&&stop===theme.stops[0]){
-        assert.equal(world.requestBikeToggle().accepted,true,stop.name);
-        assert.equal(world.getState().mobility.mode,'ride');
-      }
+      if(cyclingStart)assert.equal(mounted,true,stop.name);
       const arrival=world.getScenicArrival(stop.destination);
       assert.deepEqual(arrival,{anchorId:stop.key,role:stop.role,sourceVersion:stop.sourceVersion});
       assert.equal(trip.arrive(arrival),true);

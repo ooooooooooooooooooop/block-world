@@ -142,7 +142,7 @@ test('stationary input, walk, resets, jumps, missing chunks and wall time earn n
   assert.deepEqual(progress.getProgress(), {nextCheckpoint:0,activeRideMs:0,riddenDistance:0,parked:false});
   assert.equal(progress.getAdvanceInput(), null);
   assert.equal(progress.getCompleteInput(), null);
-  progress.sample(pose(3.6,0,910), 50);
-  progress.sample(pose(4,0,910.4), 50);
+  progress.sample(pose(3.8,0,910), 50);
+  progress.sample(pose(4,0,910.2), 50);
   assert.equal(progress.getAdvanceInput().checkpointId, 'turn');
 });

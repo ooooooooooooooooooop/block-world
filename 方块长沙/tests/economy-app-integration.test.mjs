@@ -12,11 +12,11 @@ import {DELIVERY_ROUTES,getDeliveryRoute} from '../src/delivery-routes.mjs';
 import {qualifyDeliveryPickup} from '../src/delivery.mjs';
 import {DEFAULT_FISHING_LOADOUT,PRODUCTS,quoteProduct,quoteVehicleRental} from '../src/economy-catalog.mjs';
 import {quoteCatch} from '../src/fish-market.mjs';
+import {RENTAL_SHOPS} from '../src/rental-shop.mjs';
 import {isWeatherMode} from '../src/city-weather.mjs';
 import {createStreetOrders,STREET_ORDER_COOK_DURATION_SECONDS} from '../src/street-orders.mjs';
 import {FOOD_RECIPES,NOODLE_STYLES} from '../src/food-play.mjs';
 import {createUndergroundMapFocusState,streetPlayControls,updateFishingMeter} from '../src/game-hud.mjs';
-import {createStreetTricks,TRICK_ACTIONS} from '../src/street-tricks.mjs';
 import {createExportLock} from '../src/postcard-zip.mjs';
 import * as i18n from '../src/i18n.mjs';
 import * as clientModule from '../src/multiplayer-client.mjs';
@@ -106,15 +106,17 @@ export function fixture(ledger=ledgerFixture(),extendWorld){
     send(data){this.messages.push(JSON.parse(data));}
     receive(message){this.dispatchEvent(new MessageEvent('message',{data:JSON.stringify({v:1,...message})}));}
   }
-  const stall={...position,id:'stall',interactionKind:'food-stinky-tofu'};
+  const stall={...position,id:'taiping-tofu',kind:'tofu',interactionKind:'food-stinky-tofu'};
+  const shops={stall,dealer:{...position,id:RENTAL_SHOPS[0].anchorId},market:{...position,id:'dufu-fishing'}};
+  let nearby=stall;
   const onActivityChange=(_,event)=>{
     if(event.type==='complete')settlements.push(onComplete(event.completedActivity));
   };
   const orders=createStreetOrders({onChange:onActivityChange});
-  const tricks=createStreetTricks({onChange:onActivityChange});
   const worldMock={
     getState:()=>position,getInteractionCandidate:()=>null,getStreetToyState:()=>({equipment:{}}),
-    getStreetPlayState:()=>({order:orders.getState(),trick:tricks.getState(),candidate:stall,seat}),
+    findNearbyStreetLife:()=>nearby?[nearby]:[],
+    getStreetPlayState:()=>({order:orders.getState(),trick:null,candidate:nearby===stall?stall:null,seat}),
     getPlaceInteractionCandidate:()=>({place:{kind:'plastic-stool'},anchor:{seatId:'stall:stool:0'}}),
     applyStreetEconomyEffects(result){effects.push(result.effects[0]);},
     restoreStreetToyEquipment(equipment){restored.push(equipment);},
@@ -124,8 +126,6 @@ export function fixture(ledger=ledgerFixture(),extendWorld){
       if(action==='order-select')return orders.select(value);
       if(action==='order-plate')return orders.plate();
       if(action==='order-deliver')return orders.deliver(position);
-      if(action==='trick-start')return tricks.start(position);
-      if(action==='trick-input')return tricks.input(value,position);
       if(action==='sit'||action==='stand'){
         seat=action==='sit'?{seatId:value}:null;
         api.present({type:'presentation',state:{seatId:seat?.seatId??null}});
@@ -152,7 +152,7 @@ export function fixture(ledger=ledgerFixture(),extendWorld){
   const api=runInNewContext(app+`
     world=worldMock; syncPhotoFilter=()=>{};
     ({bindEconomy,settleStreetActivity,commitEconomyAction,commitFishingAction,streetAction,syncStreetPlay,showPanel,closePanels,handleAction,
-      deliveryAction,deliveryHudState,rideChallengeHudState,get scooter(){return scooterSession;},
+      dealerPickup,deliveryAction,deliveryHudState,rideChallengeHudState,get scooter(){return scooterSession;},
       bindStreetInput(){bindStreetActionInput((target,type,fn,options)=>target.addEventListener(type,fn,options));},
       join(){friendsPanel=bindFriendsPanel();return $('friends-form').onsubmit({preventDefault(){}});},
       present(event){friendsPanel.presentStreetEvent(event);},
@@ -164,13 +164,14 @@ export function fixture(ledger=ledgerFixture(),extendWorld){
     openEconomyStore:ledger.open,createEconomyUi:options=>createEconomyUi({...options,doc:document}),
     createScooterSession,DELIVERY_ROUTES,getDeliveryRoute,qualifyDeliveryPickup,isWeatherMode,
     economyCodes,economyResult,formatCoins,formatEconomyError,DEFAULT_FISHING_LOADOUT,PRODUCTS,streetPlayControls,updateFishingMeter,
-    createUndergroundMapFocusState,createExportLock,FOOD_RECIPES,NOODLE_STYLES,TRICK_ACTIONS,
+    createUndergroundMapFocusState,createExportLock,FOOD_RECIPES,NOODLE_STYLES,RENTAL_SHOPS,
     loadModule,worldMock,Option:class{constructor(label,value){Object.assign(this,{label,value});}},
     encodePlayerAppearance:()=>undefined,setTimeout:()=>0,clearTimeout(){},focusModal(){},restoreModalFocus(target){target?.focus();},
   });
   extendWorld?.(worldMock,api);
   onComplete=api.settleStreetActivity;
-  return {api,session,document,window,orders,tricks,byId,ledger,effects,restored,roomEvents,streetActions,settlements,
+  return {api,session,document,window,orders,byId,ledger,effects,restored,roomEvents,streetActions,settlements,
+    visit(shop){nearby=shops[shop]??null;},
     get socket(){return socket;},get room(){return room;}};
 }
 
@@ -198,15 +199,9 @@ if(import.meta.main)test('short order, shop, consumable and equipment persist wi
   await api.settleStreetActivity(orders.getState().lastCompleted);
   assert.equal(ledger.read().balance,25);
 
-  api.streetAction('trick-start');
-  assert.ok(buttons().includes('trick-input'));
-  while(f.tricks.getState().phase==='active'){
-    const {currentStep,elapsedSeconds}=f.tricks.getState();
-    f.tricks.update(currentStep.idealTime-elapsedSeconds,position);
-    api.streetAction('trick-input',currentStep.action);
-  }
-  await Promise.all(f.settlements);
-  assert.equal(ledger.read().balance,60);
+  assert.ok(!buttons().includes('trick-start'));
+  await api.settleStreetActivity(orderReward);
+  assert.equal(ledger.read().balance,50);
   let finishWrite,enteredWrite;
   const inFlight=new Promise(resolve=>{enteredWrite=resolve;});
   ledger.beforeCommit(()=>new Promise(resolve=>{finishWrite=resolve;enteredWrite();}));
@@ -224,7 +219,8 @@ if(import.meta.main)test('short order, shop, consumable and equipment persist wi
   await api.click('use','confetti-cannon');
   await api.click('purchase','glow-bracelet');
   await api.click('equip','glow-bracelet');
-  assert.equal(ledger.read().balance,33);
+  const remaining=50-quoteProduct('confetti-cannon')-quoteProduct('glow-bracelet');
+  assert.equal(ledger.read().balance,remaining);
   assert.deepEqual(f.effects.map(effect=>effect.type),
     ['purchase-completed','burst-confetti','purchase-completed','set-avatar-accessory']);
   assert.ok(Object.keys(ledger.read().operations).every(id=>id.length>0));
@@ -232,7 +228,7 @@ if(import.meta.main)test('short order, shop, consumable and equipment persist wi
 
   const refreshed=fixture(ledger);
   await refreshed.api.bindEconomy();
-  assert.equal(refreshed.byId('wallet-balance').textContent,'33');
+  assert.equal(refreshed.byId('wallet-balance').textContent,String(remaining));
   assert.deepEqual(refreshed.restored,[{wrist:'glow-bracelet'}]);
   assert.match(refreshed.byId('inventory-panel').innerHTML,/发光手环/);
   assert.doesNotMatch(refreshed.byId('inventory-panel').innerHTML,/data-sku="confetti-cannon"/);
@@ -304,8 +300,8 @@ if(import.meta.main)test('app publishes the committed scooter and the same ride 
   const f=fixture(ledger,world=>Object.assign(world,{
     getState:()=>({...position,mobility:{mode,vehicleKind:mode==='ride'?'scooter':'bike',speed:0}}),
     getRideDisplay:()=>mode==='ride'?{...loadout,kind:'scooter',stunt:'wheelie',phase:.2}:null,
-    setVehicleLoadout:value=>{loadout=value;},requestVehicleMount(kind){
-      assert.equal(kind,'scooter');mode='ride';return {accepted:true};
+    setVehicleLoadout:value=>{loadout=value;},requestVehicleMount(kind,{fromDock}){
+      assert.equal(kind,'scooter');assert.equal(fromDock,true);mode='ride';return {accepted:true};
     },
     requestBikeToggle(){mode='walk';return {accepted:true};},
     ringBikeBell(){heard.push(loadout.horn);return true;},
@@ -313,6 +309,8 @@ if(import.meta.main)test('app publishes the committed scooter and the same ride 
   const {api,byId}=f;
   await api.bindEconomy();
   t.after(()=>api.close());
+  assert.equal((await api.handleAction('vehicle-select','scooter')).code,'dealer_required');
+  f.visit('dealer');
   assert.equal((await api.handleAction('vehicle-select','scooter')).code,'vehicle_required');
   ledger.beforeCommit(tx=>tx.abort());
   assert.equal((await api.click('purchase','scooter')).code,'transaction_aborted');
@@ -323,7 +321,7 @@ if(import.meta.main)test('app publishes the committed scooter and the same ride 
   assert.ok((await api.click('equip-vehicle-part',horn)).ok);
   assert.ok((await api.handleAction('vehicle-select','scooter')).ok);
   api.closePanels();
-  assert.ok((await api.handleAction('bike')).accepted);
+  assert.ok((await api.dealerPickup()).accepted);
 
   byId('friends-name').value='小林';
   await api.join();
@@ -398,11 +396,13 @@ if(import.meta.main)test('shop transactions use the current roaming clock and pu
   let clock;
   const balance=PRODUCTS.scooter.price+PRODUCTS['folding-bike'].price+300;
   const ledger=ledgerFixture({...createEconomyState(),balance});
-  const {api,byId}=fixture(ledger,world=>{
+  const f=fixture(ledger,world=>{
     world.getClockState=({roaming})=>{assert.equal(roaming,true);return clock;};
   });
+  const {api,byId}=f;
   t.after(api.close);
   await api.bindEconomy();
+  f.visit('dealer');
   const buy=await api.click('purchase','folding-bike');
   assert.ok(buy.ok);
   assert.equal(buy.effects[0].amount,quoteProduct('folding-bike'));
@@ -433,6 +433,11 @@ if(import.meta.main)test('shop transactions use the current roaming clock and pu
   assert.equal(ledger.read().ledger.at(-1).amount,-rentAmount);
 
   const fish={catchId:'cast:live-price',speciesId:'grass-carp',weightG:1200,lengthCm:42};
+  f.visit('stall');
+  for(const sku of ['bamboo-rod','plain-bait-pack'])assert.ok((await api.click('purchase',sku)).ok);
+  assert.ok((await api.click('select-rod','bamboo-rod')).ok);
+  assert.ok((await api.click('select-bait','plain-bait-pack')).ok);
+  f.visit('market');
   assert.ok((await api.commitFishingAction('beginFishingCast',{castId:fish.catchId})).ok);
   assert.ok((await api.commitFishingAction('keepCatch',fish)).ok);
   const sold=await api.click('sell-catch',fish.catchId);

@@ -59,7 +59,8 @@ function fixture({db=indexedDBFixture({legacy:{...createEconomyState(),balance:9
 }
 
 test('vehicle ownership and parts become usable after commit; aborted writes leave the current loadout intact',async t=>{
-  const f=fixture(),{session,db}=f;
+  const startingBalance=VEHICLE_CATALOG.scooter.price+300;
+  const f=fixture({db:indexedDBFixture({legacy:{...createEconomyState(),balance:startingBalance}})}),{session,db}=f;
   t.after(()=>session.dispose());
   await session.initialize();
   assert.equal(session.view().entitlement.kind,'bike');
@@ -207,9 +208,11 @@ test('free trial and day rental access follow committed receipts and expire',asy
 });
 
 test('single rental consumes one mount and a trade-in publishes the verified credit once',async t=>{
-  const {session,db,commits}=fixture();
-  t.after(()=>session.dispose());
   const vehicleId='folding-bike';
+  const {price,singleRentalPrice}=VEHICLE_CATALOG[vehicleId];
+  const startingBalance=price+singleRentalPrice;
+  const {session,db,commits}=fixture({db:indexedDBFixture({legacy:{...createEconomyState(),balance:startingBalance}})});
+  t.after(()=>session.dispose());
   const rented=await session.rentVehicle({vehicleId,mode:'single-rent'});
   assert.ok(rented.ok);
   assert.ok((await session.select(vehicleId)).ok);
@@ -236,14 +239,13 @@ test('single rental consumes one mount and a trade-in publishes the verified cre
   assert.equal((await exchange).code,'transaction_aborted');
   assert.ok((await session.tradeInVehicle(request)).ok);
   assert.equal((await session.tradeInVehicle(request)).code,'duplicate_operation');
-  const {price,singleRentalPrice}=VEHICLE_CATALOG[vehicleId];
   const credit=quoteVehicleTradeIn(vehicleId,price);
   assert.equal(session.entitlement(vehicleId).kind,'bike');
   assert.deepEqual(commits.at(-1).snapshot.ledger,db.committed().ledger);
   assert.deepEqual(db.committed().ledger.map(row=>[row.kind,row.amount,row.balanceAfter]),[
-    ['rent-vehicle',-singleRentalPrice,900-singleRentalPrice],
-    ['purchase',-price,900-singleRentalPrice-price],
-    ['trade-in-vehicle',credit,900-singleRentalPrice-price+credit],
+    ['rent-vehicle',-singleRentalPrice,price],
+    ['purchase',-price,0],
+    ['trade-in-vehicle',credit,credit],
   ]);
 });
 

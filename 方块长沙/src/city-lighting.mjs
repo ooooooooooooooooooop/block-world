@@ -97,6 +97,7 @@ const WORLD_UP = new THREE.Vector3(0, 1, 0);
 const FALLBACK_UP = new THREE.Vector3(0, 0, -1);
 const LEGACY_SUN_OFFSET = new THREE.Vector3(-100, 180, 70);
 const SUN_DISTANCE = Math.hypot(100, 180, 70);
+export const SHADOW_TARGET_MOVE_METRES = 4;
 
 // World +X is East, +Z is South. Azimuth is clockwise from North (-Z).
 export function setCelestialDirection(azimuthDeg, elevationDeg, out = new THREE.Vector3()) {
@@ -302,6 +303,8 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
   const fill = new THREE.AmbientLight(0xffffff);
   scene.add(hemi, fill, sun.target);
   const target = new THREE.Vector3();
+  const shadowAnchor = new THREE.Vector3(Infinity, 0, 0);
+  let shadowBasis;
 
   const sharedSkyUniforms = {
     top: { value: new THREE.Color() },
@@ -478,11 +481,15 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
       if (player) {
         const basis = continuousBasis ?? MODE_SHADOW_BASES[mode];
         target.set(player.x, player.groundY, player.z);
-        snapShadowTarget(target, sun.shadow, target, basis);
+        // Hold the absolute-world grid between anchor moves so an actor-only
+        // redraw can reuse the scenery depth. Follow slow sun movement in steps.
+        if (target.distanceToSquared(shadowAnchor) >= SHADOW_TARGET_MOVE_METRES ** 2) shadowAnchor.copy(target);
+        if (!shadowBasis || shadowBasis.direction.distanceToSquared(basis.direction) >= .002 ** 2) shadowBasis = basis;
+        snapShadowTarget(shadowAnchor, sun.shadow, target, shadowBasis);
         target.x -= originX;
         target.z -= originZ;
         sun.target.position.copy(target);
-        sun.position.copy(target).addScaledVector(basis.direction, SUN_DISTANCE);
+        sun.position.copy(target).addScaledVector(shadowBasis.direction, SUN_DISTANCE);
       }
     },
     evidence() {

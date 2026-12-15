@@ -39,7 +39,7 @@ test('opening clearance, jump and both cycling cameras on the real Wuyi scene',a
 
   assert.ok(await world.restore({x:-2849,z:126,yaw:0,pitch:0}));
   assert.equal(world.inspectBikeSite().cruise,4,JSON.stringify(world.inspectBikeSite()));
-  assert.equal(world.requestBikeToggle().accepted,true);
+  assert.equal(world.requestVehicleMount('bike',{fromDock:true}).accepted,true);
   world.update(.05,{forward:1});
   for(let i=0;i<12;i++)world.update(.05,{forward:1,run:true});
   for(let i=0;i<5;i++)world.update(.05,{forward:1,right:1,run:true});

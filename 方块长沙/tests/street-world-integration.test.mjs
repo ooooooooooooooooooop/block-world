@@ -111,7 +111,7 @@ test('cycling stows the drink and clears particles while preserving equipped acc
   assert.equal(world.applyStreetEconomyEffects(purchaseResult),true);
   tick(.22);
   assert.ok(world.getStreetToyState().particles.active>0);
-  world.requestBikeToggle();
+  world.requestVehicleMount('bike',{fromDock:true});
   assert.equal(world.getState().mobility.mode,'ride');
   assert.equal(world.getStreetToyState().blocked,true);
   assert.equal(world.getStreetToyState().particles.draws,0);
@@ -125,7 +125,7 @@ test('cycling stows the drink and clears particles while preserving equipped acc
   assert.ok(camera.getObjectByName('street-toy-iced-drink'));
 });
 
-test('stall and trick complete exactly once through the world activity callback',async t=>{
+test('stall completes exactly once and removed tricks emit no activity callback',async t=>{
   const {world,tick,completed}=await fixture(t);
   assert.equal(world.getStreetPlayState().candidate?.id,'test-tofu');
   assert.equal(world.actStreetPlay('order-start'),true);
@@ -143,16 +143,11 @@ test('stall and trick complete exactly once through the world activity callback'
   assert.equal(completed[0].outcome,'excellent');
   assert.equal(world.getStreetPlayState().held,null);
 
-  assert.equal(world.actStreetPlay('trick-start'),true);
-  const count=world.getStreetPlayState().trick.totalSteps;
-  for(let i=0;i<count;i++){
-    const {currentStep,elapsedSeconds}=world.getStreetPlayState().trick;
-    tick(currentStep.idealTime-elapsedSeconds);
-    assert.equal(world.actStreetPlay('trick-input',currentStep.action).ok,true);
-  }
+  assert.equal(world.actStreetPlay('trick-start'),false);
+  assert.equal(world.actStreetPlay('trick-input','hop'),false);
+  assert.equal(world.getStreetPlayState().trick,null);
   tick(.2);
-  assert.deepEqual(completed.map(item=>item.activityId),['street-stall-order','street-skill-challenge']);
-  assert.equal(new Set(completed.map(item=>item.settlementId)).size,2);
+  assert.deepEqual(completed.map(item=>item.activityId),['street-stall-order']);
 });
 
 test('a peer can reserve a stool and show a toy while the player sits for free',async t=>{

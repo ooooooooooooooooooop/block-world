@@ -12,7 +12,7 @@ import {
 } from '../src/vehicle-contract.mjs';
 
 const catalog = {
-  bike: ['bicycle', 'human-light', 'alley', 'lean', 0, 0, 0, '免费单车'],
+  bike: ['bicycle', 'human-light', 'alley', 'lean', 0, 0, 0, '慢安特·平把车'],
   'road-bike': ['bicycle', 'human-light', 'alley', 'lean', 3880, 12, 45, '苦行·破风手公路车'],
   skateboard: ['bicycle', 'human-light', 'alley', 'lean', 299, 3, 15, '垫底·街头滑板'],
   'folding-bike': ['bicycle', 'human-light', 'alley', 'lean', 1680, 6, 25, '大布·对半折'],

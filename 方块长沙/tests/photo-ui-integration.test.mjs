@@ -9,6 +9,7 @@ import {ALBUM_TIMES,ALBUM_WEATHERS,getAlbumFacets,filterAlbumPhotos} from '../sr
 import * as i18n from '../src/i18n.mjs';
 import {MAP_MAX_SCALE,MAP_MIN_SCALE,computeUndergroundMapView,createUndergroundMapFocusState,drawUndergroundMapBadge,drawUndergroundMapLayer,formatMapScaleText,isUndergroundMapActive,measureUndergroundMapBadge} from '../src/game-hud.mjs';
 import {createExportLock} from '../src/postcard-zip.mjs';
+import {RENTAL_SHOPS} from '../src/rental-shop.mjs';
 
 const read=path=>readFileSync(new URL(path,import.meta.url),'utf8');
 const app=appBody();
@@ -52,7 +53,7 @@ function fixture(){
       enterPhoto,
       preview(photo){previewMeta=photo;previewBlob=photo.blob;showPreviewImage();showPanel('photo-preview');}});
   `,{...i18n,document:{...document,body:{classList:{add(){}}}},performance,createPlaySession:()=>session,createDialoguePicker:()=>null,createArrivalBannerTracker:()=>({update(){}}),
-    formatClockHour:String,
+    formatClockHour:String,RENTAL_SHOPS,
     PHOTO_FILTERS,normalizePhotoFilter,ALBUM_TIMES,ALBUM_WEATHERS,getAlbumFacets,filterAlbumPhotos,URL,
     pickAlbumCaption:()=>null,setTimeout:()=>null,clearTimeout(){},
     Option:class{constructor(label,value){Object.assign(this,{label,value});}},

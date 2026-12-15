@@ -3,6 +3,8 @@ import { CHARACTER_BODY } from './character.mjs';
 
 const LIFT = .025;
 const SAMPLE_STEP = .35;
+const NPC_RESAMPLE_DISTANCE_SQ = .05 ** 2;
+const NPC_GRADE_DISTANCE_SQ = 25 ** 2;
 const OPACITY = { day: .64, sunset: .43, night: .29 };
 
 export function contactGrade(x, y, z, surfaceAt) {
@@ -88,6 +90,8 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
   movers.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   let trees = null, treesDirty = false, disposed = false;
   const owners = new Map();
+  let npcSamples = new WeakMap();
+  let lastSurfaceAt, lastSurfaceRevision;
   const matrix = new THREE.Matrix4();
   const write = (mesh, x, y, z, yaw, width, length, gradeX, gradeZ) => {
     if (![x, y, z, yaw, width, length, gradeX, gradeZ].every(Number.isFinite)) return;
@@ -124,10 +128,15 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
       treesDirty = true;
       if (trees) { trees.count = 0; trees.visible = false; }
     },
-    sync({ npcs, player, playerRoot, bikeRoot, traffic, surfaceAt, time, weather, sunIntensity, lightBlend, directionalMatrix }) {
+    sync({ npcs, player, playerRoot, bikeRoot, traffic, surfaceAt, surfaceRevision, time, weather, sunIntensity, lightBlend, directionalMatrix }) {
       material.uniforms.strength.value = contactOpacity(time, weather, sunIntensity, lightBlend);
       material.uniforms.shadowWeight.value = directionalMatrix ? .24 : 0;
       if (directionalMatrix) material.uniforms.shadowMatrix.value.copy(directionalMatrix);
+      if (surfaceAt !== lastSurfaceAt || surfaceRevision !== lastSurfaceRevision) {
+        npcSamples = new WeakMap();
+        lastSurfaceAt = surfaceAt;
+        lastSurfaceRevision = surfaceRevision;
+      }
       movers.count = 0;
       const actor = (root, y, width, length) => {
         if (!root.visible) return;
@@ -138,7 +147,26 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
         const { gradeX, gradeZ } = contactGrade(x, y, z, surfaceAt);
         writeMover(x, y, z, root.rotation.y, width, length, gradeX, gradeZ);
       };
-      for (const npc of npcs) actor(npc.root, npc.root.position.y, 1.62, 1.22);
+      const playerX = player.x ?? playerRoot.position.x;
+      const playerZ = player.z ?? playerRoot.position.z;
+      for (const npc of npcs) {
+        const { root } = npc;
+        if (!root.visible) continue;
+        const { x, y, z } = root.position;
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+        const near = (x - playerX) ** 2 + (z - playerZ) ** 2 <= NPC_GRADE_DISTANCE_SQ;
+        let sample = npcSamples.get(npc);
+        if (!sample || sample.near !== near ||
+            (x - sample.x) ** 2 + (y - sample.y) ** 2 + (z - sample.z) ** 2 >= NPC_RESAMPLE_DISTANCE_SQ) {
+          const surface = surfaceAt(x, z, y);
+          const floor = Number.isFinite(surface) && Math.abs(surface - y) <= .08 ? surface : y;
+          const grade = near ? contactGrade(x, floor, z, surfaceAt) : { gradeX: 0, gradeZ: 0 };
+          sample = { x, y, z, floor, ...grade, near };
+          npcSamples.set(npc, sample);
+        }
+        const floor = sample.floor + (x - sample.x) * sample.gradeX + (z - sample.z) * sample.gradeZ;
+        writeMover(x, floor, z, root.rotation.y, 1.62, 1.22, sample.gradeX, sample.gradeZ);
+      }
       if (bikeRoot.visible) actor(bikeRoot, player.groundY, 1.52, 2.75);
       else actor(playerRoot, player.groundY, CHARACTER_BODY.crownY, 1.30);
       traffic.forEachContact(writeMover);

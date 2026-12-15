@@ -70,7 +70,7 @@ const scooter = vehicleProfile('scooter');
 // Bike and scooter use their legacy runtime profiles separately from these catalog targets.
 export const VEHICLE_CATALOG = Object.freeze({
   bike: spec({
-    id: 'bike', category: 'bicycle', chassis: 'human-light', powertrain: 'pedal', name: '免费单车',
+    id: 'bike', category: 'bicycle', chassis: 'human-light', powertrain: 'pedal', name: '慢安特·平把车',
     price: 0, singleRentalPrice: 0, dayRentalPrice: 0, roadClass: 'alley',
     cargoSlots: 1, cargoWeightKg: 12,
     dimensions: { length: 1.64, width: 0.65, height: 1.10, wheelbase: bike.wheelbase, trackWidth: 0, turningRadius: 1.4 },

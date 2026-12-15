@@ -1,5 +1,6 @@
 import { VEHICLE_CATALOG, vehicleSpec } from './vehicle-contract.mjs';
 import { SCOOTER_PERFORMANCE_PARTS } from './scooter-contract.mjs';
+import { PHONE_CATALOG, STARTER_PHONE_ID } from './phone-catalog.mjs';
 
 export const CURRENCY = Object.freeze({ id: 'changsha-coin', name: '长沙币' });
 
@@ -107,7 +108,12 @@ export const VEHICLE_PRODUCTS = Object.freeze(Object.defineProperties(
   Object.fromEntries(Object.entries(additionalVehicleProducts).map(([id, value]) => [id, { value }])),
 ));
 
-export const PRODUCTS = Object.freeze({
+const phoneProduct = phone => product(phone.name, phone.price, 'phone',
+  { type: 'equip-phone', phoneId: phone.id }, { slot: 'phone' });
+const phoneProducts = Object.fromEntries(Object.values(PHONE_CATALOG)
+  .filter(phone => phone.price > 0).map(phone => [phone.id, phoneProduct(phone)]));
+
+export const PRODUCTS = Object.freeze(Object.defineProperty({
   'confetti-cannon': product('彩纸炮', 15, 'consumable',
     { type: 'burst-confetti', particleCount: 48 }),
   'funny-mask': product('滑稽头套', 48, 'wearable',
@@ -130,7 +136,8 @@ export const PRODUCTS = Object.freeze({
   ...paidPlainBait,
   ...VEHICLE_PRODUCTS,
   ...additionalVehicleProducts,
-});
+  ...phoneProducts,
+}, STARTER_PHONE_ID, { value: phoneProduct(PHONE_CATALOG[STARTER_PHONE_ID]) }));
 
 const shopMarkup = new Map([
   ['wuyi-shop', 6],
@@ -154,7 +161,8 @@ export function resolvePricingTimeBand({ timeBand, hour } = {}) {
 
 export function quoteProduct(sku, context = {}) {
   if (typeof sku !== 'string' || !Object.hasOwn(PRODUCTS, sku)) return null;
-  const { price, effect } = PRODUCTS[sku];
+  const { price, effect, kind } = PRODUCTS[sku];
+  if (kind === 'phone') return price;
   const vehicle = effect.type === 'own-vehicle' ? vehicleSpec(effect.modelId) : null;
   if (vehicle?.fixedPrice) return vehicle.price;
   return quotePrice(price, context, effect.status);

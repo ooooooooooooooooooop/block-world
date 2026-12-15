@@ -30,7 +30,8 @@ export function shadowRefreshDue(force,dirty,interval,elapsed,target,lastTarget,
   return force || dirty || interval === 0 || (elapsed >= interval && (castersChanged || !target.equals(lastTarget)));
 }
 
-export function createShadowRefreshPolicy() {
+export function createShadowRefreshPolicy(movementMetres = 1) {
+  const movementSquared = movementMetres ** 2;
   const target = new THREE.Vector3(Infinity,0,0);
   const camera = new THREE.Vector3(Infinity,0,0);
   const direction = new THREE.Vector3();
@@ -38,8 +39,8 @@ export function createShadowRefreshPolicy() {
   let last = -Infinity;
   return ({force,dirty,interval,now,sun,eye,castersChanged=false}) => {
     nextDirection.subVectors(sun.position,sun.target.position).normalize();
-    const changed = target.distanceToSquared(sun.target.position) >= 1 ||
-      camera.distanceToSquared(eye) >= 1 || nextDirection.distanceToSquared(direction) >= .002 ** 2;
+    const changed = target.distanceToSquared(sun.target.position) >= movementSquared ||
+      camera.distanceToSquared(eye) >= movementSquared || nextDirection.distanceToSquared(direction) >= .002 ** 2;
     const elapsed=now-last;
     if (!shadowRefreshDue(force,dirty,interval,elapsed,target,target,changed||castersChanged)) return false;
     target.copy(sun.target.position);
