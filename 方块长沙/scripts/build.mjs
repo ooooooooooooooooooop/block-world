@@ -281,6 +281,7 @@ const template=await readFile(resolve(root,'sw.js'),'utf8');
 const {version,modules}=await workerFingerprint(out,template);
 for(const module of [
  './src/chunk-worker.mjs','./src/chunk-pipeline.mjs','./src/frame-budget.mjs','./src/frame-metrics.mjs',
+ './src/spatial-grid.mjs','./src/frame-context.mjs',
  './src/render-pages.mjs','./src/render-batches.mjs','./src/resource-pool.mjs','./src/shadow-pass.mjs',
  './vendor/three/addons/utils/BufferGeometryUtils.js',
 ]){

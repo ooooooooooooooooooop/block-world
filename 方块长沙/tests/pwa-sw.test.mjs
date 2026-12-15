@@ -7,7 +7,7 @@ import {registerOffline} from '../src/pwa.mjs';
 const root = new URL('../', import.meta.url);
 const origin = 'https://city.test/';
 const source = await readFile(new URL('sw.js', root), 'utf8');
-const version = 'development-9';
+const version = 'development-10';
 const shell = 'bw-shell-' + version;
 const data = 'bw-data-' + version, media = 'bw-media-' + version;
 const offlineEconomyModules = [
@@ -15,6 +15,8 @@ const offlineEconomyModules = [
 '/src/chunk-pipeline.mjs',
 '/src/frame-budget.mjs',
 '/src/frame-metrics.mjs',
+'/src/spatial-grid.mjs',
+'/src/frame-context.mjs',
 '/src/economy-core.mjs',
   '/src/economy-store.mjs',
   '/src/economy-catalog.mjs',

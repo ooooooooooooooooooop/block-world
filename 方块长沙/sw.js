@@ -1,7 +1,7 @@
 // Build injects a content fingerprint. Waiting workers let open
 // pages finish with their current cache before activating the new version.
 const VERSION = 'development';
-const cacheVersion = VERSION === 'development' ? 'development-9' : VERSION;
+const cacheVersion = VERSION === 'development' ? 'development-10' : VERSION;
 const SHELL = 'bw-shell-' + cacheVersion;
 const DATA = 'bw-data-' + cacheVersion;
 const MEDIA = 'bw-media-' + cacheVersion;
@@ -25,6 +25,7 @@ const shellPaths = [
   './src/chunk-streaming.mjs',
   './src/chunk-worker.mjs', './src/chunk-pipeline.mjs',
   './src/frame-budget.mjs', './src/frame-metrics.mjs',
+  './src/spatial-grid.mjs', './src/frame-context.mjs',
   './src/render-pages.mjs', './src/render-batches.mjs', './src/resource-pool.mjs', './src/shadow-pass.mjs',
   './src/startup-scheduler.mjs',
   './src/world-render-policy.mjs',

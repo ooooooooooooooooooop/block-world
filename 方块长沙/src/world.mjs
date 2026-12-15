@@ -1,4 +1,5 @@
 import {createWorldClock} from './world-clock.mjs';
+import {createFrameContext} from './frame-context.mjs';
 import {createWorldNpc} from './world-npc.mjs';
 import {createWorldBike} from './world-bike.mjs';
 import {createWorldPhoto} from './world-photo.mjs';
@@ -1091,7 +1092,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     excludedSourceKeys:new Set([...Object.keys(wuyiKit.WUYI.features).map(id=>'way/'+id),...heritageKit.evidence().sourceBindings])});
   const entries = new Map(), failed = createChunkFailures(message=>emitNotice(message)), neighborhood = new Set(), restorePins=new Map();
   const startupWindow=canvas.ownerDocument?.defaultView;
+  const frameContext = createFrameContext({vectorCapacity:0,boxCapacity:0,matrixCapacity:0});
   const fogCameraWorld = new THREE.Vector3();
+  const nearbyOwners = new Set();
+  let visibilityRevision, visibilityNeighborhood, visibilityLimit, visibilityCull;
   const bikeAhead=new Map();
   const sceneryShadow=cacheSceneryShadow(renderer,sun,function*(){
     yield* renderPages.getCommittedPages();
@@ -2629,15 +2633,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       camera.far = far;
       camera.updateProjectionMatrix();
     }
-    fogCameraWorld.copy(camera.position);
-    fogCameraWorld.x += renderOriginX;
-    fogCameraWorld.z += renderOriginZ;
-    const nearbyOwners = new Set();
-    if (cull) {
-      for (const key of neighborhood) {
-        for (const site of entries.get(key)?.heritageSites ?? []) nearbyOwners.add(site.owner);
-      }
-    }
+    const x=camera.position.x+renderOriginX,y=camera.position.y,z=camera.position.z+renderOriginZ;
+    if (visibilityRevision===spatialRevision && visibilityNeighborhood===lastNeighborhood &&
+        visibilityLimit===limit && visibilityCull===cull &&
+        (!cull || (fogCameraWorld.x===x && fogCameraWorld.y===y && fogCameraWorld.z===z))) return;
+    visibilityRevision=spatialRevision;
+    visibilityNeighborhood=lastNeighborhood;
+    visibilityLimit=limit;
+    visibilityCull=cull;
+    fogCameraWorld.set(x,y,z);
+    if (cull) collectNeighborhoodOwners(nearbyOwners);
     let pagesChanged=false;
     for (const entry of entries.values()) {
       const {key,group,worldBounds,renderPageItems}=entry;
@@ -2665,32 +2670,52 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const pruneHistory=pruneFogged&&trimFoggedHistory&&scene.fog?.isFog&&Number.isFinite(player.x)&&Number.isFinite(player.y);
     if (entries.size <= limit&&!pruneHistory) return;
     const currentKey = Number.isFinite(player.x) ? keyAt(player.x, player.z) : null;
-    const candidates = [...entries.values()].filter((entry) => !neighborhood.has(entry.key)&&entry.key !== currentKey&&entry.key!==protectedKey&&!pinned(entry.key)&&!bikeAhead.has(entry.key)&&
-      !(riding()&&rideBodyPoints(player,mobility.heading,mobility.vehicleKind).some(p=>playerChunkTouches(p,entry.key))))
-      .sort((a, b) => a.lastUsed - b.lastUsed);
+    const candidates=evictionCandidates;
+    candidates.length=0;
+    const ridePoints=riding()?rideBodyPoints(player,mobility.heading,mobility.vehicleKind):null;
+    for(const entry of entries.values()){
+      const {key}=entry;
+      if(neighborhood.has(key)||key===currentKey||key===protectedKey||pinned(key)||bikeAhead.has(key))continue;
+      if(ridePoints?.some(p=>playerChunkTouches(p,key)))continue;
+      candidates.push(entry);
+    }
+    candidates.sort(byLastUsed);
     if(pruneHistory){
-      const owners=new Set([...neighborhood].flatMap(key=>(entries.get(key)?.heritageSites??[]).map(site=>site.owner)));
+      const owners=evictionOwners;
+      collectNeighborhoodOwners(owners);
       const far=QUALITY_PRESETS[qualityMode].fogFar+fogCullMargin;
       for(let i=candidates.length-1;i>=0;i--){
         const entry=candidates[i];
         if(neighborhood.has(entry.key)||owners.has(entry.key)||entry.worldBounds.isEmpty()||
           entry.worldBounds.distanceToPoint(player)<=far)continue;
         releaseChunk(entry);
-        candidates.splice(i,1);
+        candidates[i]=null;
       }
       // A dense district can exhaust the history budget before its slot
       // limit. Preserve the working neighborhood and its source owners.
-      for(let i=0;i<candidates.length&&residentGeometryBytes>geometryBudget;){
+      for(let i=0;i<candidates.length&&residentGeometryBytes>geometryBudget;i++){
         const entry=candidates[i];
-        if(neighborhood.has(entry.key)||owners.has(entry.key)){i++;continue;}
+        if(!entry||neighborhood.has(entry.key)||owners.has(entry.key))continue;
         releaseChunk(entry);
-        candidates.splice(i,1);
+        candidates[i]=null;
       }
     }
-    while (entries.size > limit && candidates.length) {
-      releaseChunk(candidates.shift());
+    for(let i=0;i<candidates.length&&entries.size>limit;i++){
+      if(candidates[i])releaseChunk(candidates[i]);
     }
+    candidates.length=0;
     inflight.cancelStale();
+  }
+
+  const evictionCandidates = [], evictionOwners = new Set();
+  const byLastUsed = (a,b) => a.lastUsed-b.lastUsed;
+
+  function collectNeighborhoodOwners(owners) {
+    owners.clear();
+    for (const key of neighborhood) {
+      const sites = entries.get(key)?.heritageSites;
+      if (sites) for (const site of sites) owners.add(site.owner);
+    }
   }
 
   function requestNeighborhood(fx = 0, fz = 0) {
@@ -4203,7 +4228,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
 
 
   function updateNpcs(dt,viewChanged,frame){return advanceNpcs(dt,viewChanged,frame);}
-  function update(dtSeconds, input = {}, advanceClock = true, frame) {
+  let presentationDt = 0;
+  function update(dtSeconds, input = {}, advanceClock = true, frame, present = true) {
     if (disposed || !Number.isFinite(player.x)) return;
     const dt = clamp(Number(dtSeconds) || 0, 0, 0.1);
     canopyFoliage?.update(dt);
@@ -4299,8 +4325,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       blocked = null;
       // Check the travelled segment as well as its endpoint: a fast frame must
       // not skip a thin rail or column. Keep each probe below 14 cm.
-      const resolvedMoves=[],actors=refreshActorBodies();
-      const moveIssue=(x,z)=>{let issue=null;const walk=traceWalk({x:player.x,y:player.groundY,z:player.z},{x,z},{probeStep:(from,to)=>{const result=supportedWalkStep(from,to,{jump:command.jump,loadMissing:true});issue=result.issue;return result;}});if(!walk.allowed)return issue??{code:walk.reason,message:'前方通道暂不可通行。'};const actor=sweepActors({x:player.x,y:player.y,z:player.z},{x,y:walk.last.y+player.jumpOffset,z},actors,'player');if(actor)return{code:'actor-collision',message:'前方有路人，请从身旁绕行。',actorId:actor.id};resolvedMoves.push({x,z,y:walk.last.y});return null;};
+      let nextY;
+      const actors=refreshActorBodies();
+      const moveIssue=(x,z)=>{let issue=null;const walk=traceWalk({x:player.x,y:player.groundY,z:player.z},{x,z},{probeStep:(from,to)=>{const result=supportedWalkStep(from,to,{jump:command.jump,loadMissing:true});issue=result.issue;return result;}});if(!walk.allowed)return issue??{code:walk.reason,message:'前方通道暂不可通行。'};const actor=sweepActors({x:player.x,y:player.y,z:player.z},{x,y:walk.last.y+player.jumpOffset,z},actors,'player');if(actor)return{code:'actor-collision',message:'前方有路人，请从身旁绕行。',actorId:actor.id};nextY=walk.last.y;return null;};
       let issue = moveIssue(nx, nz);
       if(issue&&auto&&['street-furniture','incomplete-body-support'].includes(issue.code)){
         for(const fraction of [.5,.25]){
@@ -4346,7 +4373,6 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         if(issue.code!=='chunk-loading'&&(issue.code!=='chunk-unavailable'||previousBlock?.code!==issue.code||previousBlock.key!==issue.key))emitNotice(issue.message,issue);
       }
       else {
-        const nextY = resolvedMoves.find(p=>p.x===nx&&p.z===nz).y;
         const from = {x:player.x,z:player.z};
         player.distanceWalked += Math.hypot(nx - player.x, nz - player.z);
         player.x = nx; player.z = nz; player.groundY = nextY;
@@ -4399,7 +4425,17 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     // NPC collision updates already maintain these positions. Traffic copies
     // the positions immediately and does not need the actors' velocities.
     traffic.update(dt,{yieldActors:bodies});
-    updateCamera(dt,false); cityWater.advance(dt); cityWeather.advance(dt); cityClouds.update(dt,player.x,player.z,renderOriginX,renderOriginZ); evictChunks(); notifyState();
+    presentationDt += dt;
+    if(present)updateCamera(presentationDt,false);
+    // Ripples can be spawned by a single simulation step, so age them per step.
+    cityWater.advance(dt);
+    if(present){
+      cityWeather.advance(presentationDt);
+      cityClouds.update(presentationDt,player.x,player.z,renderOriginX,renderOriginZ);
+      presentationDt=0;
+    }
+    evictChunks();
+    if(present)notifyState();
     if (performance.now() - lastNpcRefresh > 1200) {
       lastNpcRefresh = performance.now();
       for (let i = npcs.length - 1; i >= 0; i--) if (Math.hypot(npcs[i].root.position.x - player.x, npcs[i].root.position.z - player.z) > 300) {
@@ -4407,9 +4443,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
       // Loading completion order must not let distant chunks consume every
       // pedestrian slot before the player's actual place gets its crowd.
-      const neighborhood=[...entries.values()].filter(entry=>Math.hypot(entry.originX+size/2-player.x,entry.originZ+size/2-player.z)<size*1.5);
-      neighborhood.sort((a,b)=>Number(b.key===current?.key)-Number(a.key===current?.key)||Math.hypot(a.originX+size/2-player.x,a.originZ+size/2-player.z)-Math.hypot(b.originX+size/2-player.x,b.originZ+size/2-player.z));
-      for(const entry of neighborhood)spawnNpcs(entry);
+      const candidates=frameContext.candidates;
+      candidates.length=0;
+      for(const entry of entries.values()){
+        if(Math.hypot(entry.originX+size/2-player.x,entry.originZ+size/2-player.z)<size*1.5)candidates.push(entry);
+      }
+      candidates.sort((a,b)=>Number(b.key===current?.key)-Number(a.key===current?.key)||Math.hypot(a.originX+size/2-player.x,a.originZ+size/2-player.z)-Math.hypot(b.originX+size/2-player.x,b.originZ+size/2-player.z));
+      for(const entry of candidates)spawnNpcs(entry);
+      candidates.length=0;
     }
   }
 
@@ -4549,6 +4590,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     npcShadowDirty = true;
   }
   function prepareFrame(forceShadow = false) {
+    frameContext.beginFrame();
     syncScooterVisual();
     if(friends){
       const now=performance.now(),body=playerMade.root;
@@ -4559,7 +4601,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           heldItem:fishing?.fishId?'fish-trophy':streetHeld?.visual??null,fishing,ride:getRideDisplay()};
       },riding()?null:playerMade,streetHeld?.visual);
       if(streetPeers.size){
-        const visible=new Map(friends.actors().map(actor=>[actor.id,actor]));
+        const visible=frameContext.friendMap;
+        for(const actor of friends.actors())visible.set(actor.id,actor);
         for(const id of streetPeers){
           const actor=visible.get(id);
           if(actor)syncStreetPeer(actor);

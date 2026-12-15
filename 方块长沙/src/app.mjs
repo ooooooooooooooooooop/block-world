@@ -2672,10 +2672,18 @@ function tick(rafTimestamp){
   frameScheduler.runStage('sim',()=>{
     if(!manualSimulation && !preparingWelcome){
       const advanceClock=explorationVisible()&&!$('smartphone-shell')?.open;
-      runActorFrame(input.consumeFrame(start,now),(step,controls)=>{
-        world.update(step,controls,advanceClock,now);
+      const simulate=(step,controls,present)=>{
+        world.update(step,controls,advanceClock,now,present);
         if(advanceClock)scooterSession?.sampleDelivery();
+      };
+      // Hold one step so the final update can present before its delivery sample.
+      let pendingStep,pendingControls;
+      runActorFrame(input.consumeFrame(start,now),(step,controls)=>{
+        if(pendingControls!==undefined)simulate(pendingStep,pendingControls,false);
+        pendingStep=step;
+        pendingControls=controls;
       });
+      if(pendingControls!==undefined)simulate(pendingStep,pendingControls,true);
       if(advanceClock){
         const advance=scooterSession?.advanceDelivery();
         if(advance)void advance.then(result=>{

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CHARACTER_BODY } from './character.mjs';
+import { createDirtyRangeTracker } from './frame-context.mjs';
 
 const LIFT = .025;
 const SAMPLE_STEP = .35;
@@ -7,17 +8,19 @@ const NPC_RESAMPLE_DISTANCE_SQ = .05 ** 2;
 const NPC_GRADE_DISTANCE_SQ = 25 ** 2;
 const OPACITY = { day: .64, sunset: .43, night: .29 };
 
+function gradeAxis(x, y, z, dx, dz, surfaceAt) {
+  const plus = surfaceAt(x + dx, z + dz, y);
+  const minus = surfaceAt(x - dx, z - dz, y);
+  const plusNear = Number.isFinite(plus) && Math.abs(plus - y) <= .22;
+  const minusNear = Number.isFinite(minus) && Math.abs(minus - y) <= .22;
+  if (plusNear && minusNear) return (plus - minus) / (2 * SAMPLE_STEP);
+  if (plusNear) return (plus - y) / SAMPLE_STEP;
+  if (minusNear) return (y - minus) / SAMPLE_STEP;
+  return 0;
+}
+
 export function contactGrade(x, y, z, surfaceAt) {
-  const axis = (dx, dz) => {
-    const plus = surfaceAt(x + dx, z + dz, y);
-    const minus = surfaceAt(x - dx, z - dz, y);
-    const nearby = value => Number.isFinite(value) && Math.abs(value - y) <= .22;
-    if (nearby(plus) && nearby(minus)) return (plus - minus) / (2 * SAMPLE_STEP);
-    if (nearby(plus)) return (plus - y) / SAMPLE_STEP;
-    if (nearby(minus)) return (y - minus) / SAMPLE_STEP;
-    return 0;
-  };
-  return { gradeX: axis(SAMPLE_STEP, 0), gradeZ: axis(0, SAMPLE_STEP) };
+  return { gradeX: gradeAxis(x, y, z, SAMPLE_STEP, 0, surfaceAt), gradeZ: gradeAxis(x, y, z, 0, SAMPLE_STEP, surfaceAt) };
 }
 
 export function contactOpacity(time, weather, sunIntensity, lightBlend) {
@@ -87,14 +90,41 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
     return mesh;
   };
   const movers = createBatch('movers', dynamicCapacity);
-  movers.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const moverMatrices = movers.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const dirtyRange = createDirtyRangeTracker();
+  const uploadRange = { start: 0, count: 0 };
+  const moverValues = new Float64Array(dynamicCapacity * 8).fill(NaN);
+  moverMatrices.onUpload(() => {
+    dirtyRange.reset();
+    moverMatrices.clearUpdateRanges();
+  });
   let trees = null, treesDirty = false, disposed = false;
   const owners = new Map();
   let npcSamples = new WeakMap();
   let lastSurfaceAt, lastSurfaceRevision;
   const matrix = new THREE.Matrix4();
   const write = (mesh, x, y, z, yaw, width, length, gradeX, gradeZ) => {
-    if (![x, y, z, yaw, width, length, gradeX, gradeZ].every(Number.isFinite)) return;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !Number.isFinite(yaw) ||
+        !Number.isFinite(width) || !Number.isFinite(length) || !Number.isFinite(gradeX) || !Number.isFinite(gradeZ)) return;
+    const slot = mesh.count;
+    if (slot >= mesh.instanceMatrix.count) return;
+    mesh.count++;
+    if (mesh === movers) {
+      const i = slot * 8;
+      if (moverValues[i] === x && moverValues[i + 1] === y && moverValues[i + 2] === z &&
+          moverValues[i + 3] === yaw && moverValues[i + 4] === width && moverValues[i + 5] === length &&
+          moverValues[i + 6] === gradeX && moverValues[i + 7] === gradeZ) return;
+      moverValues[i] = x;
+      moverValues[i + 1] = y;
+      moverValues[i + 2] = z;
+      moverValues[i + 3] = yaw;
+      moverValues[i + 4] = width;
+      moverValues[i + 5] = length;
+      moverValues[i + 6] = gradeX;
+      moverValues[i + 7] = gradeZ;
+      dirtyRange.mark(slot);
+      moversChanged = true;
+    }
     const c = Math.cos(yaw), s = Math.sin(yaw);
     // Shear the plane onto the support grade while keeping the footprint in XZ.
     matrix.set(
@@ -103,7 +133,7 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
       -s * width, 0, c * length, z,
       0, 0, 0, 1,
     );
-    mesh.setMatrixAt(mesh.count++, matrix);
+    mesh.setMatrixAt(slot, matrix);
   };
   const finish = mesh => {
     mesh.visible = mesh.count > 0;
@@ -117,6 +147,16 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
   };
   const writeMover = (x, y, z, yaw, width, length, gradeX = 0, gradeZ = 0) =>
     write(movers, x, y, z, yaw, width, length, gradeX, gradeZ);
+  let moversChanged = false;
+  function writeActor(root, y, width, length, surfaceAt) {
+    if (!root.visible) return;
+    const { x, z } = root.position;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
+    const floor = surfaceAt(x, z, y);
+    if (Number.isFinite(floor) && Math.abs(floor - y) <= .08) y = floor;
+    writeMover(x, y, z, root.rotation.y, width, length,
+      gradeAxis(x, y, z, SAMPLE_STEP, 0, surfaceAt), gradeAxis(x, y, z, 0, SAMPLE_STEP, surfaceAt));
+  }
   return {
     register(key, group, records) {
       if (!records.length) return;
@@ -137,16 +177,9 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
         lastSurfaceAt = surfaceAt;
         lastSurfaceRevision = surfaceRevision;
       }
+      const previousCount = movers.count;
       movers.count = 0;
-      const actor = (root, y, width, length) => {
-        if (!root.visible) return;
-        const { x, z } = root.position;
-        if (![x, y, z].every(Number.isFinite)) return;
-        const floor = surfaceAt(x, z, y);
-        if (Number.isFinite(floor) && Math.abs(floor - y) <= .08) y = floor;
-        const { gradeX, gradeZ } = contactGrade(x, y, z, surfaceAt);
-        writeMover(x, y, z, root.rotation.y, width, length, gradeX, gradeZ);
-      };
+      moversChanged = false;
       const playerX = player.x ?? playerRoot.position.x;
       const playerZ = player.z ?? playerRoot.position.z;
       for (const npc of npcs) {
@@ -160,17 +193,30 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
             (x - sample.x) ** 2 + (y - sample.y) ** 2 + (z - sample.z) ** 2 >= NPC_RESAMPLE_DISTANCE_SQ) {
           const surface = surfaceAt(x, z, y);
           const floor = Number.isFinite(surface) && Math.abs(surface - y) <= .08 ? surface : y;
-          const grade = near ? contactGrade(x, floor, z, surfaceAt) : { gradeX: 0, gradeZ: 0 };
-          sample = { x, y, z, floor, ...grade, near };
-          npcSamples.set(npc, sample);
+          if (!sample) npcSamples.set(npc, sample = {});
+          sample.x = x;
+          sample.y = y;
+          sample.z = z;
+          sample.floor = floor;
+          sample.near = near;
+          sample.gradeX = near ? gradeAxis(x, floor, z, SAMPLE_STEP, 0, surfaceAt) : 0;
+          sample.gradeZ = near ? gradeAxis(x, floor, z, 0, SAMPLE_STEP, surfaceAt) : 0;
         }
         const floor = sample.floor + (x - sample.x) * sample.gradeX + (z - sample.z) * sample.gradeZ;
         writeMover(x, floor, z, root.rotation.y, 1.62, 1.22, sample.gradeX, sample.gradeZ);
       }
-      if (bikeRoot.visible) actor(bikeRoot, player.groundY, 1.52, 2.75);
-      else actor(playerRoot, player.groundY, CHARACTER_BODY.crownY, 1.30);
+      if (bikeRoot.visible) writeActor(bikeRoot, player.groundY, 1.52, 2.75, surfaceAt);
+      else writeActor(playerRoot, player.groundY, CHARACTER_BODY.crownY, 1.30, surfaceAt);
       traffic.forEachContact(writeMover);
-      finish(movers);
+      movers.visible = movers.count > 0;
+      if (moversChanged) {
+        // A culled mesh can carry pending writes across multiple syncs.
+        uploadRange.start = dirtyRange.minDirty * 16;
+        uploadRange.count = (dirtyRange.maxDirty - dirtyRange.minDirty + 1) * 16;
+        if (!moverMatrices.updateRanges.length) moverMatrices.updateRanges.push(uploadRange);
+        moverMatrices.needsUpdate = true;
+      }
+      if (movers.visible && (moversChanged || movers.count !== previousCount)) movers.computeBoundingSphere();
 
       let required = 0;
       for (const owner of owners.values()) {

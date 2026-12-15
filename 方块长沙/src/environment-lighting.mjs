@@ -3,16 +3,37 @@ import * as THREE from 'three';
 export function createEnvironmentLighting(parent,{capacity=4}={}){
  if(!Number.isInteger(capacity)||capacity<1||capacity>8)throw new RangeError('Invalid environment light capacity');
  const root=new THREE.Group();root.name='shared-street-light-pool';parent.add(root);const lights=Array.from({length:capacity},()=>{const l=new THREE.PointLight(0xffffff,0,14,2);l.visible=false;root.add(l);return l;});
- let mode='day',disposed=false,selected=[],clockGlow=null;
+ const selected=[],selectedDistances=new Float64Array(capacity);
+ let mode='day',disposed=false,clockGlow=null;
  let lastEmitters,lastCount,lastX,lastZ,appliedGlow;
  function hide() {
   if (lastEmitters === undefined && appliedGlow === undefined) return;
   lastEmitters = appliedGlow = undefined;
-  selected = [];
+  selected.length = 0;
   for (const light of lights) {
    light.visible = false;
    light.intensity = 0;
    delete light.userData.emitterId;
+  }
+ }
+ function selectEmitters(emitters, x, z) {
+  selected.length = 0;
+  for (const emitter of emitters) {
+   const distance = (emitter.x - x) ** 2 + (emitter.z - z) ** 2;
+   if (!(emitter.range > 0 && distance < emitter.range ** 2)) continue;
+   let slot = selected.length;
+   while (slot > 0) {
+    const previous = selectedDistances[slot - 1];
+    if (distance > previous || (distance === previous && emitter.id.localeCompare(selected[slot - 1].id) >= 0)) break;
+    slot--;
+   }
+   if (slot === capacity) continue;
+   for (let i = Math.min(selected.length, capacity - 1); i > slot; i--) {
+    selected[i] = selected[i - 1];
+    selectedDistances[i] = selectedDistances[i - 1];
+   }
+   selected[slot] = emitter;
+   selectedDistances[slot] = distance;
   }
  }
  function update(player,emitters){
@@ -25,9 +46,7 @@ export function createEnvironmentLighting(parent,{capacity=4}={}){
   const changed = emitters !== lastEmitters || emitters.length !== lastCount ||
     (x - lastX) ** 2 + (z - lastZ) ** 2 > 1.5 ** 2;
   if (changed) {
-   const distanceSq = e => (e.x - x) ** 2 + (e.z - z) ** 2;
-   selected = emitters.filter(e => e.range > 0 && distanceSq(e) < e.range ** 2)
-    .sort((a, b) => distanceSq(a) - distanceSq(b) || a.id.localeCompare(b.id)).slice(0, capacity);
+   selectEmitters(emitters, x, z);
    lastEmitters = emitters;
    lastCount = emitters.length;
    lastX = x;
