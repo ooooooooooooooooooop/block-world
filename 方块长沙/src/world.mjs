@@ -1,5 +1,6 @@
 import {createWorldClock} from './world-clock.mjs';
 import {createFrameContext} from './frame-context.mjs';
+import {createSpatialGrid} from './spatial-grid.mjs';
 import {createWorldNpc} from './world-npc.mjs';
 import {createWorldBike} from './world-bike.mjs';
 import {createWorldPhoto} from './world-photo.mjs';
@@ -31,7 +32,7 @@ import {representativePlaceAt} from './npc-dialogue.mjs';
 import {LOCAL_PLACES,LOCAL_PLACE_SOURCES,wuyiUndergroundSoundscape} from './place-soundscapes.mjs';
 import {ITINERARIES} from './itineraries.mjs';
 
-import {ACTOR_BODY,sweepActors,pedestrianLane,actorPathBlocked,planActorDetour,sampleActorVelocity,canPassOccupiedKnot,planActorRetreat,shouldDeferNpcStep} from './actor-motion.mjs';
+import {ACTOR_BODY,sweepActors,pedestrianLane,actorPathBlocked,planActorDetour,sampleActorVelocity,canPassOccupiedKnot,planActorRetreat} from './actor-motion.mjs';
 import {acceptedActorSupport} from './actor-support.mjs';
 import {createCitizenState,citizenActivity,holdCitizenActivity,releaseCitizenActivity,advanceCitizenActivity,citizenBehavior,citizenSpeed,companionPace,scenicHeading} from './citizen-state.mjs';
 import * as THREE from 'three';
@@ -1007,7 +1008,7 @@ export async function planTaxiRoadTrip(chunks, start, destination, {tier,checkpo
   return null;
 }
 
-export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, cityAudio, playerAppearance } = {}) {
+export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, actorSpatialGridEnabled=true, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, cityAudio, playerAppearance } = {}) {
   if (!canvas) throw new TypeError('createWorld requires a canvas');
   if (!manifest || manifest.schemaVersion !== 1) throw new TypeError('Unsupported or missing world manifest schemaVersion');
   const heightEvidence=validateBuildingHeightEvidence(buildingHeightEvidence);
@@ -1254,6 +1255,44 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   });
   const npcs = [], citizens = new Map();
   const npcId=n=>n.citizen.id;
+  const actorSpatialGrid=createSpatialGrid({cellSize:16,enabled:actorSpatialGridEnabled});
+  const actorBounds={minX:0,minZ:0,maxX:0,maxZ:0};
+  function indexNpc(npc){
+    const {x,z}=npc.root.position;
+    actorBounds.minX=actorBounds.maxX=x;
+    actorBounds.minZ=actorBounds.maxZ=z;
+    // Anchored story actors are static. Each anchor can also retire independently
+    // when the crowd radius shrinks before its source chunk is evicted.
+    if(npc.namedNpc)actorSpatialGrid.registerStatic(npcId(npc),actorBounds,{owner:npc,data:npc});
+    else actorSpatialGrid.upsertDynamic(npcId(npc),actorBounds,npc.spatialData??(npc.spatialData={data:npc}));
+  }
+  function unindexNpc(npc){
+    const position=npc.root.position;
+    delete position.set;
+    delete position.copy;
+    if(npc.namedNpc)actorSpatialGrid.removeOwner(npc);
+    else actorSpatialGrid.removeDynamic(npcId(npc));
+  }
+  function registerNpc(npc){
+    const position=npc.root.position;
+    // Simulation and scene consumers both move the actor through its Three.js position.
+    // Keep the grid current before either caller can issue another world query.
+    const {set,copy}=position;
+    position.set=function(x,y,z){
+      const previousX=this.x,previousZ=this.z;
+      set.call(this,x,y,z);
+      if(this.x!==previousX||this.z!==previousZ)indexNpc(npc);
+      return this;
+    };
+    position.copy=function(source){
+      const previousX=this.x,previousZ=this.z;
+      copy.call(this,source);
+      if(this.x!==previousX||this.z!==previousZ)indexNpc(npc);
+      return this;
+    };
+    npcs.push(npc);
+    indexNpc(npc);
+  }
   let activeConversation=null,photoAim=null,lastCaptureEvidence=null;
   let captureSequence=0,lastEncodedCapture=0;
   const captureEvidenceByBlob = new WeakMap();
@@ -2596,7 +2635,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       person.root.traverse(o=>{if(o.isMesh){parts.push(o);o.visible=false;}});
       person.root.position.set(x,support.y,z);
       worldRoot.add(person.root);citizens.set(id,citizen);
-      npcs.push({...person,parts,citizen,namedNpc:npc,entryKey:entry.key,roadId:source,road:{},path:[],
+      registerNpc({...person,parts,citizen,namedNpc:npc,entryKey:entry.key,roadId:source,road:{},path:[],
         pathDistance:0,direction:1,speed:0,locomotion:'idle',name:npc.name.zh});
     }
     const namedCount=npcs.filter(npc=>npc.namedNpc).length;
@@ -2660,15 +2699,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         citizens.set(id,citizen);
         if(paired)companion.companionId=id;
         const companionId=paired?npcId(companion):cached?.companionId??null;
-        npcs.push({...person,parts,citizen,companionId,routeSignature,entryKey:entry.key,roadId:road.id,road,copy,path:road.points,pathFrames:road.frames,pathWidth,minLane,maxLane,pathDistance:spawnDistance,laneOffset,currentLane:initialLane,direction:cached?.direction??(paired?companion.direction:seed%2?1:-1),speed,behavior:citizenActivity(citizen).kind,phase:citizen.phase,gaitPhase:cached?.gaitPhase??0,name});
+        registerNpc({...person,parts,citizen,companionId,routeSignature,entryKey:entry.key,roadId:road.id,road,copy,path:road.points,pathFrames:road.frames,pathWidth,minLane,maxLane,pathDistance:spawnDistance,laneOffset,currentLane:initialLane,direction:cached?.direction??(paired?companion.direction:seed%2?1:-1),speed,behavior:citizenActivity(citizen).kind,phase:citizen.phase,gaitPhase:cached?.gaitPhase??0,name});
       }
     }
-    updateNpcs(0);
+    updateNpcs(0,false,undefined,false);
   }
 
   function citizenTravel(npc){return{routeSignature:npc.routeSignature,distance:npc.pathDistance,direction:npc.direction,lane:npc.currentLane??npc.laneOffset,preferredLane:npc.laneOffset,companionId:npc.companionId??null,gaitPhase:npc.gaitPhase??0,heading:npc.root.rotation.y,position:{x:npc.root.position.x,y:npc.root.position.y,z:npc.root.position.z}};}
   function parkNpc(index){
     const npc=npcs[index],id=npcId(npc);npc.citizen.travel=citizenTravel(npc);
+    unindexNpc(npc);
     releaseCitizenActivity(npc.citizen,'conversation');releaseCitizenActivity(npc.citizen,'photo');
     if(activeConversation===id)activeConversation=null;
     if(photoOptions.companionId===id)photoOptions.companionId=null;
@@ -4499,9 +4539,19 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return { forward: 1, right: 0, run: false, jump: false, speed,target:{x:p.x,z:p.z},dt };
   }
 
-  const bodySlots=[],bodies=[],npcView=new THREE.Frustum(),npcViewMatrix=new THREE.Matrix4(),npcViewSphere=new THREE.Sphere();
-  let npcUpdateParity=0,lastNpcFrame;
-  const {refreshActorBodies,npcEnvironment,photoPose,syncNpcPose,syncNpcVisibility,syncNpcPoses,updateNpcs:advanceNpcs}=createWorldNpc({
+  const bodySlots=[],bodies=[],localNpcBodies=[];
+  function queryNpcBodies(from,to,radius){
+    if(!actorSpatialGrid.enabled)return bodies;
+    const hits=actorSpatialGrid.querySwept(from.x,from.z,to.x,to.z,radius,frameContext.nearActors);
+    localNpcBodies.length=0;
+    // Preserve the original tie order: player, registered NPCs, then bike bodies.
+    localNpcBodies.push(bodies[0]);
+    for(const {data:npc} of hits)localNpcBodies.push(npc.actorBody);
+    for(let i=npcs.length+1;i<bodies.length;i++)localNpcBodies.push(bodies[i]);
+    hits.length=0;
+    return localNpcBodies;
+  }
+  const {refreshActorBodies,npcEnvironment,photoPose,syncNpcPose,syncNpcVisibility,syncNpcPoses,updateNpcs,presentNpcPoses}=createWorldNpc({
     bodySlots,bodies,npcs,player,npcId,riding,
     BIKE_BODY:{get radius(){return universalVehicle?rideBodyPoints(player,mobility.heading,mobility.vehicleKind)[1].radius:
       vehicleProfile(mobility.vehicleKind).collision.radius;},
@@ -4510,16 +4560,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     ACTOR_BODY,bikeBodyPoints:(point,heading)=>rideBodyPoints(point,heading,
       point===player?mobility.vehicleKind:point.vehicleKind),mobility,keyAt,citizenScenery,entries,findEntry,
     streetPresence,isHistoricAlley,roadStation,authoredSurface,rainShelter,citizenActivity,citizenBehavior,
-    npcGlowThreshold,camera,npcCameraDirection,nearViewCone,standingSupport,visualDetails,npcView,
-    npcViewMatrix,dampAngle,advanceCitizenActivity,corridorFor,companionPace,citizenSpeed,shouldDeferNpcStep,
-    npcViewSphere,clamp,enqueueNpcWidth,pedestrianLane,walkStep,sweepActors,acceptedActorSupport,
-    bodyHeading,scenicHeading,npcWidthTasks,
+    npcGlowThreshold,camera,npcCameraDirection,nearViewCone,standingSupport,visualDetails,
+    dampAngle,advanceCitizenActivity,corridorFor,companionPace,citizenSpeed,
+    clamp,enqueueNpcWidth,pedestrianLane,walkStep,sweepActors,acceptedActorSupport,
+    bodyHeading,scenicHeading,npcWidthTasks,queryNpcBodies,
   npcState:{
     get moveVelocity(){return moveVelocity;},get spatialRevision(){return spatialRevision;},get weather(){return weather;},
     get timeMode(){return timeMode;},get photoOptions(){return photoOptions;},get clockSample(){return clockSample;},
     get facadeGlowCurrent(){return facadeGlowCurrent;},get peopleDirty(){return peopleDirty;},set peopleDirty(value){peopleDirty=value;},get photoMode(){return photoMode;},
     get activeConversation(){return activeConversation;},get renderOriginX(){return renderOriginX;},get renderOriginZ(){return renderOriginZ;},
-    get captureHidesNpcs(){return captureHidesNpcs;},get lastNpcFrame(){return lastNpcFrame;},set lastNpcFrame(value){lastNpcFrame=value;},get npcUpdateParity(){return npcUpdateParity;},set npcUpdateParity(value){npcUpdateParity=value;},
+    get captureHidesNpcs(){return captureHidesNpcs;},
     get corridorRevision(){return corridorRevision;}
   }
   });
@@ -4531,8 +4581,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
 
 
 
-  function updateNpcs(dt,viewChanged,frame){return advanceNpcs(dt,viewChanged,frame);}
   let presentationDt = 0;
+  let forceNpcPresentation=false;
+  const lastNpcViewDirection=new THREE.Vector3();
   function update(dtSeconds, input = {}, advanceClock = true, frame, present = true) {
     if (disposed || !Number.isFinite(player.x)) return;
     const dt = clamp(Number(dtSeconds) || 0, 0, 0.1);
@@ -4633,8 +4684,19 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       // Check the travelled segment as well as its endpoint: a fast frame must
       // not skip a thin rail or column. Keep each probe below 14 cm.
       let nextY;
-      const actors=refreshActorBodies();
-      const moveIssue=(x,z)=>{let issue=null;const walk=traceWalk({x:player.x,y:player.groundY,z:player.z},{x,z},{probeStep:(from,to)=>{const result=supportedWalkStep(from,to,{jump:command.jump,loadMissing:true});issue=result.issue;return result;}});if(!walk.allowed)return issue??{code:walk.reason,message:'前方通道暂不可通行。'};const actor=sweepActors({x:player.x,y:player.y,z:player.z},{x,y:walk.last.y+player.jumpOffset,z},actors,'player');if(actor)return{code:'actor-collision',message:'前方有路人，请从身旁绕行。',actorId:actor.id};nextY=walk.last.y;return null;};
+      refreshActorBodies();
+      const moveIssue=(x,z)=>{
+        let issue=null;
+        const walk=traceWalk({x:player.x,y:player.groundY,z:player.z},{x,z},{probeStep:(from,to)=>{
+          const result=supportedWalkStep(from,to,{jump:command.jump,loadMissing:true});issue=result.issue;return result;
+        }});
+        if(!walk.allowed)return issue??{code:walk.reason,message:'前方通道暂不可通行。'};
+        const from={x:player.x,y:player.y,z:player.z},to={x,y:walk.last.y+player.jumpOffset,z};
+        const actors=queryNpcBodies(from,to,2*ACTOR_BODY.radius+ACTOR_BODY.gap);
+        const actor=sweepActors(from,to,actors,'player');
+        if(actor)return{code:'actor-collision',message:'前方有路人，请从身旁绕行。',actorId:actor.id};
+        nextY=walk.last.y;return null;
+      };
       let issue = moveIssue(nx, nz);
       if(issue&&auto&&['street-furniture','incomplete-body-support'].includes(issue.code)){
         for(const fraction of [.5,.25]){
@@ -4660,7 +4722,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           }
         }
         if(issue.actorId){
-          const actor=actors.find(a=>a.id===issue.actorId);
+          const actor=bodies.find(a=>a.id===issue.actorId);
           if(actor)clearance=(x,z)=>Math.hypot(x-actor.x,z-actor.z);
         }
         if(clearance){
@@ -4728,14 +4790,20 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       cityBuildingKit?.setNightGlow?.(facadeGlowCurrent);
     }
     rebaseIfNeeded();
-    updateNpcs(dt,Boolean(input.yawDelta||input.pitchDelta),frame);
+    updateNpcs(dt,false,frame,false);
     // NPC collision updates already maintain these positions. Traffic copies
     // the positions immediately and does not need the actors' velocities.
     traffic.update(dt,{yieldActors:bodies});
     presentationDt += dt;
+    forceNpcPresentation ||= input.forceImmediate===true;
     if(present){
       if(passengerView)updateTaxiCamera(presentationDt);
       else updateCamera(presentationDt,false);
+      camera.getWorldDirection(npcCameraDirection);
+      const cameraCut=lastNpcViewDirection.dot(npcCameraDirection)<Math.cos(Math.PI/12);
+      lastNpcViewDirection.copy(npcCameraDirection);
+      presentNpcPoses(presentationDt,forceNpcPresentation||cameraCut);
+      forceNpcPresentation=false;
     }
     // Ripples can be spawned by a single simulation step, so age them per step.
     cityWater.advance(dt);
@@ -4997,7 +5065,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   });
 
 
-  function setCameraMode(mode) { if (mode === 'first' || mode === 'third') { cameraMode = mode; streetToyContext(); updateCamera(); notifyState(true); } }
+  function setCameraMode(mode) {
+    if(mode!=='first'&&mode!=='third')return;
+    forceNpcPresentation ||= cameraMode!==mode;
+    cameraMode=mode;
+    streetToyContext();
+    updateCamera();
+    notifyState(true);
+  }
   const {setPhotoMode:changePhotoMode,setPhotoView,setPhotoAspect,fitPortrait,getLastCapture,capture}=createWorldPhoto({
     syncNpcPoses,worldRoot,npcs,npcId,playerMade,THREE,player,
     portraitFraming,camera,riding,interactionReachability,emitNotice,setTimeOfDay,syncRealtimeClock,
@@ -5056,7 +5131,18 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }});
   }
   function findInteractionNpc(){
-    return npcs.filter(n=>Math.abs(n.root.position.y-player.y)<=ACTOR_INTERACTION_RULES.maxLevelDifference&&Math.hypot(n.root.position.x-player.x,n.root.position.z-player.z)<ACTOR_INTERACTION_RULES.radius)
+    const radius=ACTOR_INTERACTION_RULES.radius;
+    let candidates=npcs;
+    if(actorSpatialGrid.enabled&&Number.isFinite(player.x)&&Number.isFinite(player.z)){
+      actorBounds.minX=player.x-radius;
+      actorBounds.minZ=player.z-radius;
+      actorBounds.maxX=player.x+radius;
+      actorBounds.maxZ=player.z+radius;
+      const hits=actorSpatialGrid.queryInto(actorBounds,frameContext.nearActors);
+      candidates=hits.map(entry=>entry.data);
+      hits.length=0;
+    }
+    return candidates.filter(n=>Math.abs(n.root.position.y-player.y)<=ACTOR_INTERACTION_RULES.maxLevelDifference&&Math.hypot(n.root.position.x-player.x,n.root.position.z-player.z)<radius)
       .sort((a,b)=>Number(Boolean(b.namedNpc))-Number(Boolean(a.namedNpc))||
         Math.hypot(a.root.position.x-player.x,a.root.position.y-player.y,a.root.position.z-player.z)-Math.hypot(b.root.position.x-player.x,b.root.position.y-player.y,b.root.position.z-player.z))
       .find(n=>interactionReachability(n).allowed);
@@ -5343,8 +5429,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     gradingModels.clear();
     contactShadows.dispose();
     ambientLife.dispose();
-    for (const npc of npcs) { worldRoot.remove(npc.root); disposeTree(npc.root); }
+    for (const npc of npcs) { unindexNpc(npc); worldRoot.remove(npc.root); disposeTree(npc.root); }
     npcs.length = 0;citizens.clear();npcWidthTasks.clear();corridors.clear();
+    bodies.length=0;localNpcBodies.length=0;frameContext.beginFrame();
     if (routeLine) { worldRoot.remove(routeLine); disposeTree(routeLine); routeLine = null; }
     playerDecorations.dispose();
     worldRoot.remove(playerMade.root); disposeTree(playerMade.root);
@@ -5409,6 +5496,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     get renderOriginZ(){return renderOriginZ;},get cameraFeetY(){return cameraFeetY;},cameraRig,worldRoot,THREE,SCENIC_QUERY_LAYER,
     isDecorativeVisual,vehicleRoots:[bike.root,scooter.root],nearestFootSurface,updateCamera,photoSubjects,get qualityMode(){return qualityMode;},
     getLastCapture
+  });
+  Object.defineProperties(world.debug,{
+    actorSpatialGridEnabled:{get:()=>actorSpatialGrid.enabled,set:enabled=>{actorSpatialGrid.enabled=enabled;}},
+    inspectActorSpatialGrid:{value:bounds=>actorSpatialGrid.queryInto(bounds,[]).map(entry=>entry.id)},
   });
   function cancelHiddenFishing(){
     if(canvas.ownerDocument?.hidden)cancelFishing();

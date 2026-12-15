@@ -396,6 +396,153 @@ test('world presents only the final substep, keeps simulation and single-step up
   assert.equal(batched.removeStreetPeerPresentation(first.id), false);
 });
 
+async function createActorTestWorld(t, options = {}) {
+  const terrain = { size: 256, resolution: 17, heights: Array(289).fill(10) };
+  const road = (id, x, z0, z1) => ({
+    id, kind: 'residential', width: 12, walkable: true, points: [[x, 10, z0], [x, 10, z1]],
+  });
+  const world = await createWorld({
+    canvas: { style: {}, ownerDocument: { defaultView: { innerWidth: 800, innerHeight: 600 } } },
+    rendererFactory, budgetNpcCorridorWidths: false, useSlicedPipeline: false,
+    sourceModelFactory: options => createSourceModelKit({
+      ...options, loadModels: async () => ({ catalog: { models: [], sites: [] }, dispose() {} }),
+    }),
+    visualDetails: { streamingRenderDetails: true },
+    manifest: {
+      schemaVersion: 1, chunkSize: 256, start: { x: 44, z: 60 },
+      chunks: {
+        '0_0': { key: '0_0', ix: 0, iz: 0, terrain, roads: [
+          road(101, 44, 12, 110), road(102, 105, 44, 120), road(103, 180, 44, 120),
+        ] },
+        '16_0': { key: '16_0', ix: 16, iz: 0, terrain },
+      },
+    },
+    ...options,
+  });
+  t.after(world.dispose);
+  return world;
+}
+
+function setupActorTestDocument(t) {
+  const drawing = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  globalThis.document = { createElement: () => ({ getContext: () => drawing }) };
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, 'document', descriptor);
+    else delete globalThis.document;
+  });
+}
+
+test('production actor grid follows NPCs across cells and clears retired and disposed entries', async t => {
+  setupActorTestDocument(t);
+  let scene;
+  const world = await createActorTestWorld(t, {
+    rendererFactory: () => ({ ...rendererFactory(), render(value) { scene = value; } }),
+  });
+  const idsIn = world.debug.inspectActorSpatialGrid;
+  const all = bounds(-256, -256, 4608, 512);
+  const square = ({ x, z }) => {
+    const x0 = Math.floor(x / 16) * 16, z0 = Math.floor(z / 16) * 16;
+    return bounds(x0, z0, x0 + 16 - 1e-8, z0 + 16 - 1e-8);
+  };
+  const initial = world.getNpcStates();
+  assert.ok(initial.length >= 3);
+  assert.deepEqual(idsIn(all), initial.map(npc => npc.id));
+  let crossed = false;
+  for (let frame = 0; frame < 240 && !crossed; frame++) {
+    world.update(.05);
+    for (const [index, npc] of world.getNpcStates().entries()) {
+      const oldCell = square(initial[index]), newCell = square(npc);
+      if (oldCell.minX === newCell.minX && oldCell.minZ === newCell.minZ) continue;
+      assert.ok(idsIn(newCell).includes(npc.id));
+      assert.ok(!idsIn(oldCell).includes(npc.id));
+      crossed = true;
+    }
+  }
+  assert.ok(crossed, 'fixture must exercise an authoritative cell crossing');
+  world.render();
+  const position = scene.getObjectByName('block-person-npc').position;
+  const original = position.clone();
+  const [movedId] = idsIn(bounds(original.x, original.z));
+  assert.ok(movedId);
+  position.set(240, original.y, 240);
+  assert.deepEqual(idsIn(bounds(240, 240)), [movedId]);
+  assert.deepEqual(idsIn(bounds(original.x, original.z)), []);
+  position.copy(original);
+  assert.deepEqual(idsIn(bounds(original.x, original.z)), [movedId]);
+  assert.equal(await world.restore({ x: 4140, z: 60 }), true);
+  assert.deepEqual(world.getNpcStates(), []);
+  position.set(240, original.y, 240);
+  assert.deepEqual(idsIn(all), []);
+  assert.equal(await world.restore({ x: 44, z: 60 }), true);
+  world.update(0);
+  assert.ok(idsIn(all).length > 0, 'dispose must start with a populated grid');
+  world.dispose();
+  assert.deepEqual(idsIn(all), []);
+});
+
+test('production indexed and full-scan interaction and avoidance agree', async t => {
+  setupActorTestDocument(t);
+  const indexed = await createActorTestWorld(t);
+  const scanned = await createActorTestWorld(t, { actorSpatialGridEnabled: false });
+  const target = indexed.getNpcStates().find(npc => npc.pathId === 101);
+  const yaw = target.direction === 1 ? 0 : Math.PI;
+  for (const world of [indexed, scanned]) {
+    assert.equal(await world.restore({ x: target.x, z: target.z + target.direction * 2.5, yaw }), true);
+    assert.equal(world.getInteractionCandidate()?.id, target.id);
+    assert.equal(world.interact().npcId, target.id);
+  }
+  let blockedByActor = false;
+  for (let frame = 0; frame < 85; frame++) {
+    if (frame === 12) indexed.debug.actorSpatialGridEnabled = false;
+    if (frame === 17) indexed.debug.actorSpatialGridEnabled = true;
+    for (const world of [indexed, scanned]) world.update(1 / 60, { forward: 1 });
+    assert.deepEqual(indexed.getMapPose(), scanned.getMapPose());
+    assert.deepEqual(indexed.getNpcStates(), scanned.getNpcStates());
+    assert.deepEqual(indexed.getInteractionCandidate(), scanned.getInteractionCandidate());
+    blockedByActor ||= indexed.getState().blocked?.code === 'actor-collision';
+  }
+  assert.ok(blockedByActor, JSON.stringify({
+    player: indexed.getMapPose(), blocked: indexed.getState().blocked, target,
+  }));
+});
+
+test('production visual staggering preserves smooth movement and forces a camera-cut refresh', async t => {
+  setupActorTestDocument(t);
+  let scene;
+  const world = await createActorTestWorld(t, {
+    rendererFactory: () => ({ ...rendererFactory(), render(value) { scene = value; } }),
+  });
+  world.update(1 / 60);
+  world.render();
+  const actors = [];
+  scene.traverse(root => {
+    if (root.name !== 'block-person-npc') return;
+    const distance = Math.hypot(root.position.x - 44, root.position.z - 60);
+    actors.push({ root, distance, pose: t.mock.method(root.children[0].rotation, 'set').mock });
+  });
+  assert.ok(actors.some(actor => actor.distance <= 35));
+  assert.ok(actors.some(actor => actor.distance > 35 && actor.distance <= 100));
+  assert.ok(actors.some(actor => actor.distance > 100));
+  let movedWithoutPose = false;
+  for (let frame = 0; frame < 60; frame++) {
+    const before = actors.map(({ root, pose }) => [root.position.clone(), pose.callCount()]);
+    world.update(1 / 60);
+    movedWithoutPose ||= actors.some(({ root, pose }, index) =>
+      !root.position.equals(before[index][0]) && pose.callCount() === before[index][1]);
+  }
+  assert.ok(movedWithoutPose, 'authoritative position must advance on skipped visual frames');
+  for (const { distance, pose } of actors) {
+    assert.equal(pose.callCount(), distance <= 35 ? 60 : distance <= 100 ? 15 : 5);
+  }
+  const counts = actors.map(({ pose }) => pose.callCount());
+  world.update(.005, { yawDelta: Math.PI / 2 }, true, 100, false);
+  world.update(.005, {}, true, 100, true);
+  assert.deepEqual(actors.map(({ pose }) => pose.callCount()), counts.map(count => count + 1));
+  world.update(.005, { forceImmediate: true });
+  assert.deepEqual(actors.map(({ pose }) => pose.callCount()), counts.map(count => count + 2));
+});
+
 test('contact shadows upload only changed slots and preserve pending ranges through stationary frames', t => {
   const root = new Group(), playerRoot = new Object3D(), bikeRoot = new Object3D();
   playerRoot.visible = bikeRoot.visible = false;

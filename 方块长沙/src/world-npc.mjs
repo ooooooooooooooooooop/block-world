@@ -1,4 +1,5 @@
 import {CHARACTER_BODY} from './character.mjs';
+import {createVisualStaggerPolicy} from './frame-context.mjs';
 
 // Both controllers receive the same per-world mobility object.
 const bellListeners=new WeakMap();
@@ -10,11 +11,13 @@ export function createWorldNpc({
     bodySlots,bodies,npcs,player,npcId,riding,BIKE_BODY,
     ACTOR_BODY,bikeBodyPoints,mobility,keyAt,citizenScenery,entries,findEntry,
     streetPresence,isHistoricAlley,roadStation,authoredSurface,rainShelter,citizenActivity,citizenBehavior,
-    npcGlowThreshold,camera,npcCameraDirection,nearViewCone,standingSupport,visualDetails,npcView,
-    npcViewMatrix,dampAngle,advanceCitizenActivity,corridorFor,companionPace,citizenSpeed,shouldDeferNpcStep,
-    npcViewSphere,clamp,enqueueNpcWidth,pedestrianLane,walkStep,sweepActors,acceptedActorSupport,
-    bodyHeading,scenicHeading,npcWidthTasks,npcState
+    npcGlowThreshold,camera,npcCameraDirection,nearViewCone,standingSupport,visualDetails,
+    dampAngle,advanceCitizenActivity,corridorFor,companionPace,citizenSpeed,
+    clamp,enqueueNpcWidth,pedestrianLane,walkStep,sweepActors,acceptedActorSupport,
+    bodyHeading,scenicHeading,npcWidthTasks,npcState,queryNpcBodies
 }){
+  const visualPolicy=createVisualStaggerPolicy({nearDist:35,midDist:100,midHz:15,farHz:5,baseHz:60});
+  let visualTime=0,visualTick=0,lastNpcFrame;
   function reactToBell(origin,radius){
     const fx=Math.sin(origin.heading),fz=-Math.cos(origin.heading);
     for(const npc of npcs){
@@ -26,17 +29,20 @@ export function createWorldNpc({
     }
   }
   bellListeners.set(mobility,reactToBell);
-  function writeActorBody(index,id,position,velocity){
-    const body=bodySlots[index]??(bodySlots[index]={});
+  function writeActorBody(index,id,position,velocity,body=bodySlots[index]??(bodySlots[index]={})){
     body.id=id;body.x=position.x;body.y=position.y;body.z=position.z;
     body.vx=velocity?.x??0;body.vz=velocity?.z??0;
     bodies[index]=body;
   }
 
+  function writeNpcBody(index,npc){
+    writeActorBody(index,npcId(npc),npc.root.position,npc.velocity,npc.actorBody??(npc.actorBody={}));
+  }
+
   function refreshActorBodies(){
     bodies.length=npcs.length+1;
     writeActorBody(0,'player',player,npcState.moveVelocity);
-    for(let i=0;i<npcs.length;i++)writeActorBody(i+1,npcId(npcs[i]),npcs[i].root.position,npcs[i].velocity);
+    for(let i=0;i<npcs.length;i++)writeNpcBody(i+1,npcs[i]);
     bodies[0].radius=riding()?BIKE_BODY.radius:ACTOR_BODY.radius;
     bodies[0].height=riding()?BIKE_BODY.height:ACTOR_BODY.height;
     if(riding())for(const end of bikeBodyPoints(player,mobility.heading).filter((_,i)=>i!==1)){
@@ -116,37 +122,54 @@ export function createWorldNpc({
   }
 
   function syncNpcPoses(){
-    for(const npc of npcs){npc.deferredMove=0;npc.lodRevision=-1;syncNpcPose(npc);}
+    for(const npc of npcs)refreshNpcPose(npc,npcEnvironment(npc));
     syncNpcVisibility();
     npcState.peopleDirty=true;
+  }
+
+  function refreshNpcPose(npc,context){
+    syncNpcPose(npc,npc.visualDt??0,context);
+    npc.visualDt=0;
+  }
+
+  function presentNpcPoses(dt,forceImmediate=false){
+    visualTime+=dt;
+    const nextTick=Math.floor(visualTime*60+1e-8);
+    const force=forceImmediate||npcState.photoMode||npcState.activeConversation||visualDetails.distantNpcLod===false;
+    for(const npc of npcs){
+      if(!npc.visualDt)continue;
+      const p=npc.root.position,distance=Math.hypot(p.x-player.x,p.y-player.y,p.z-player.z);
+      let due=force||distance<=35;
+      // At low or irregular frame rates, consider every phase crossed since presentation.
+      for(let tick=Math.max(visualTick+1,nextTick-11);!due&&tick<=nextTick;tick++){
+        due=visualPolicy.shouldRefresh(npcId(npc),distance,tick);
+      }
+      if(due)refreshNpcPose(npc,npc.visualContext);
+    }
+    visualTick=nextTick;
   }
 
   function npcStandingSupport(p,options){
     return standingSupport(p,{...options,endpointClear:options.supportReferenceY==null});
   }
 
-  function updateNpcs(dt,viewChanged=false,frame) {
+  function updateNpcs(dt,viewChanged=false,frame,present=true) {
     const neighbors=refreshActorBodies();
     const forwardX=Math.sin(player.yaw),forwardZ=-Math.cos(player.yaw);
-    const useLod=dt>0&&!viewChanged&&!npcState.photoMode&&!npcState.activeConversation&&visualDetails.distantNpcLod!==false;
-    if(useLod){
-      camera.updateMatrixWorld();
-      npcView.setFromProjectionMatrix(npcViewMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),camera.coordinateSystem,camera.reversedDepth);
-    }
-    const sameFrame=frame!==undefined&&frame===npcState.lastNpcFrame;
-    if(dt>0&&!sameFrame)npcState.npcUpdateParity^=1;
-    if(dt>0)npcState.lastNpcFrame=frame;
+    const sameFrame=frame!==undefined&&frame===lastNpcFrame;
+    if(dt>0)lastNpcFrame=frame;
     for (let i=0;i<npcs.length;i++) {
       const npc=npcs[i],id=npcId(npc),position=npc.root.position;
       // Spawn refreshes must not reset an already animated person's gait.
-      if(dt===0&&npc.surfaceInitialized)continue;
+      if(dt===0&&npc.poseState)continue;
       let context=npcEnvironment(npc);
+      const yaw=npc.root.rotation.y;
       if(npc.namedNpc){
         npc.citizen.phase+=dt;
         npc.surfaceInitialized=true;
         const heading=citizenActivity(npc.citizen).heading;
         if(Number.isFinite(heading))npc.root.rotation.y=dampAngle(npc.root.rotation.y,heading,dt,12);
-        syncNpcPose(npc,dt,context);
+        queueNpcPose(npc,dt,context,yaw);
         continue;
       }
       advanceCitizenActivity(npc.citizen,dt,context);
@@ -161,32 +184,10 @@ export function createWorldNpc({
         direction:partner.direction,distance:partner.pathDistance,speed:partner.speed,
         walking:citizenActivity(partner.citizen).kind==='walk',
       },citizenSpeed(npc.citizen,context));
-      let deferred=false;
-      if(useLod&&!bell&&!held&&behavior==='walk'&&npc.behavior==='walk'&&npc.lodRevision===npcState.spatialRevision){
-        npc.lodParity??=Array.from(id).reduce((n,c)=>n^c.charCodeAt(0),0)&1;
-        if(shouldDeferNpcStep({frameParity:npcState.npcUpdateParity,idParity:npc.lodParity,deferred:sameFrame?0:npc.deferredMove,position,player,neighbors,id})){
-          npcViewSphere.center.set(position.x-npcState.renderOriginX,position.y+1,position.z-npcState.renderOriginZ);
-          npcViewSphere.radius=2;
-          deferred=!npcView.intersectsSphere(npcViewSphere);
-        }
-      }
-      if(deferred){
-        npc.deferredMove=Math.min((npc.deferredMove??0)+dt,.05);
-        syncNpcPose(npc,0,context);
-        continue;
-      }
-      let remaining=dt;
-      const maxStep=npc.deferredMove>0?.05:dt;
-      if(dt>0){
-        if(!held&&behavior==='walk')remaining+=npc.deferredMove??0;
-        npc.deferredMove=0;
-      }
       npc.velocity={x:0,z:0};npc.locomotion='idle';
       // Locomotion follows the person's current activity. Proximity alone must
       // not make someone abandon looking, taking a photo or a conversation.
-      while (!held && behavior === 'walk' && npc.path.length >= 2 && remaining>1e-9) {
-        const dt=Math.min(maxStep,remaining);
-        remaining-=dt;
+      if (!held && behavior === 'walk' && npc.path.length >= 2 && dt>1e-9) {
         if (npc.pathTotalLength === undefined) npc.pathTotalLength = npc.path.reduce((sum, p, i) => i ? sum + Math.hypot(p.x - npc.path[i - 1].x, p.z - npc.path[i - 1].z) : sum, 0);
         const total = npc.pathTotalLength;
         let next = npc.pathDistance + npc.direction * speed * dt;
@@ -198,7 +199,8 @@ export function createWorldNpc({
         npc.currentLane??=npc.laneOffset||0;
         const laneCentre=(minLane+limit)/2,laneRadius=(limit-minLane)/2,normalLength=Math.hypot(at.nx,at.nz)||1;
         const laneScale=corridor?normalLength:1;
-        let goal=laneCentre+pedestrianLane({position:old,velocity:{x:at.tx*npc.direction*speed,z:at.tz*npc.direction*speed},normal:{x:at.nx/normalLength,z:at.nz/normalLength},lane:(npc.currentLane-laneCentre)*laneScale,preferredLane:((npc.laneOffset||0)-laneCentre)*laneScale,limit:laneRadius*laneScale,neighbors,excludeId:id})/laneScale;
+        const localNeighbors=queryNpcBodies?.(old,old,5)??neighbors;
+        let goal=laneCentre+pedestrianLane({position:old,velocity:{x:at.tx*npc.direction*speed,z:at.tz*npc.direction*speed},normal:{x:at.nx/normalLength,z:at.nz/normalLength},lane:(npc.currentLane-laneCentre)*laneScale,preferredLane:((npc.laneOffset||0)-laneCentre)*laneScale,limit:laneRadius*laneScale,neighbors:localNeighbors,excludeId:id})/laneScale;
         if(bell){
           const away=Math.sign((old.x-bell.origin.x)*at.nx+(old.z-bell.origin.z)*at.nz)||1;
           goal=bell.lane+away*.45/laneScale;
@@ -219,20 +221,21 @@ export function createWorldNpc({
           // Commit exactly the accepted support/contact result, as the player
           // does. Re-sampling the lower centre face after a raised leading-foot
           // contact used to place a walking citizen inside the bridge slab.
-          if(step.blocked||Math.abs(y-old.y)>.72||sweepActors(old,{x,y,z},neighbors,id)||
+          const endpoint={x,y,z};
+          if(step.blocked||Math.abs(y-old.y)>.72||sweepActors(old,endpoint,
+             queryNpcBodies?.(old,endpoint,2*ACTOR_BODY.radius+ACTOR_BODY.gap)??neighbors,id)||
              !acceptedActorSupport(old,{x,z},step,npcStandingSupport))continue;
-          selected={...candidate,x,y,z,support:step.support,stable:!step.stepContact&&!step.support&&Math.abs(y-old.y)<.025};break;
+          selected={...candidate,x,y,z,support:step.support};break;
         }
         const advanced=selected&&Math.abs(selected.distance-npc.pathDistance)>.002;
-        if(selected){const dx=selected.x-old.x,dz=selected.z-old.z,moved=Math.hypot(dx,dz);
+        if(selected){const dx=selected.x-old.x,dy=selected.y-old.y,dz=selected.z-old.z,moved=Math.hypot(dx,dz);
           npc.pathDistance=selected.distance;npc.currentLane=selected.lane;npc.surfaceInitialized=true;
           npc.velocity={x:dx/dt,z:dz/dt};npc.locomotion=moved>.002?'walk':'waiting';
           npc.gaitPhase=(npc.gaitPhase||0)+moved*5;npc.root.position.set(selected.x,selected.y,selected.z);
-          npc.lodRevision=selected.stable&&moved>.002?npcState.spatialRevision:-1;
-          writeActorBody(i+1,id,npc.root.position,npc.velocity);
+          if(moved>0||dy!==0)npcState.peopleDirty=true;
           context=npcEnvironment(npc,selected.support);
           if(moved>.002){npc.citizen.activity.heading=null;if(!bell)npc.root.rotation.y=dampAngle(npc.root.rotation.y,bodyHeading(dx,dz),dt,12);}
-        }else{npc.velocity={x:0,z:0};npc.locomotion='waiting';npc.lodRevision=-1;}
+        }else{npc.velocity={x:0,z:0};npc.locomotion='waiting';}
         // A blocked pedestrian can turn around on their existing path. The
         // next step still goes through the same swept and standing checks.
         npc.blockedMoveTime=advanced?0:(npc.blockedMoveTime??0)+dt;
@@ -251,8 +254,8 @@ export function createWorldNpc({
       }
       if(bell)heading=bodyHeading(bell.origin.x-position.x,bell.origin.z-position.z);
       if((bell||npc.locomotion!=='walk')&&Number.isFinite(heading))npc.root.rotation.y=dampAngle(npc.root.rotation.y,heading,dt,12);
-      syncNpcPose(npc,dt,context);
-      writeActorBody(i+1,id,npc.root.position,npc.velocity);
+      queueNpcPose(npc,dt,context,yaw);
+      writeNpcBody(i+1,npc);
     }
     if(dt>0&&!sameFrame&&npcState.corridorRevision===npcState.spatialRevision&&npcWidthTasks.size){
       // Share one budget across all citizens and simulation substeps.
@@ -264,6 +267,16 @@ export function createWorldNpc({
         if(!task())npcWidthTasks.add(task);
       }while(npcWidthTasks.size&&performance.now()<deadline);
     }
+    if(present)presentNpcPoses(dt,viewChanged);
   }
-  return {reactToBell,refreshActorBodies,npcEnvironment,photoPose,syncNpcPose,syncNpcVisibility,syncNpcPoses,updateNpcs};
+
+  function queueNpcPose(npc,dt,context,previousYaw){
+    npc.behavior=citizenBehavior(citizenActivity(npc.citizen),context);
+    if(npc.root.rotation.y!==previousYaw)npcState.peopleDirty=true;
+    npc.visualContext=context;
+    npc.visualDt=(npc.visualDt??0)+dt;
+    if(dt===0)refreshNpcPose(npc,context);
+  }
+
+  return {reactToBell,refreshActorBodies,npcEnvironment,photoPose,syncNpcPose,syncNpcVisibility,syncNpcPoses,updateNpcs,presentNpcPoses};
 }
