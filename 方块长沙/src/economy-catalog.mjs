@@ -1,4 +1,5 @@
 import { VEHICLE_CATALOG, vehicleSpec } from './vehicle-contract.mjs';
+import { SCOOTER_PERFORMANCE_PARTS } from './scooter-contract.mjs';
 
 export const CURRENCY = Object.freeze({ id: 'changsha-coin', name: '长沙币' });
 
@@ -11,16 +12,33 @@ export const DEFAULT_FISHING_LOADOUT = Object.freeze({
   baitSku: 'plain-bait',
 });
 
-export const FISHING_RODS = Object.freeze({
+const basicRodEffect = { type: 'fishing-rod', surgeMultiplier: 1, reelSpeedMultiplier: 1, lineControlMultiplier: 1 };
+export const FISHING_ROD_RENTAL_SKU = 'rod-rental';
+const paidFishingRods = {
+  [FISHING_ROD_RENTAL_SKU]: product('入门竿单次租用', 10, 'fishing-rod', basicRodEffect),
+  'bamboo-rod': product('入门竹竿', 45, 'fishing-rod', basicRodEffect),
+};
+const paidPlainBait = {
+  'plain-bait-pack': product('普通鱼饵（20 份装）', 10, 'fishing-bait',
+    { type: 'fishing-bait' }, { unitsPerPurchase: 20 }),
+};
+
+// Keep v0.3 menu enumeration stable while allowing direct lookups for paid gear.
+function fishingGear(legacy, additions) {
+  return Object.freeze(Object.defineProperties(legacy,
+    Object.fromEntries(Object.entries(additions).map(([sku, value]) => [sku, { value }]))));
+}
+
+export const FISHING_RODS = fishingGear({
   'basic-rod': product('基础竿', 0, 'fishing-rod',
-    { type: 'fishing-rod', surgeMultiplier: 1, reelSpeedMultiplier: 1, lineControlMultiplier: 1 }),
+    basicRodEffect),
   'elastic-rod': product('弹性竿', 98, 'fishing-rod',
     { type: 'fishing-rod', surgeMultiplier: 0.78, reelSpeedMultiplier: 0.9, lineControlMultiplier: 1 }),
   'carbon-rod': product('碳素竿', 198, 'fishing-rod',
     { type: 'fishing-rod', surgeMultiplier: 1.12, reelSpeedMultiplier: 1.25, lineControlMultiplier: 1.15 }),
-});
+}, paidFishingRods);
 
-export const FISHING_BAITS = Object.freeze({
+export const FISHING_BAITS = fishingGear({
   'plain-bait': product('普通饵', 0, 'fishing-bait', { type: 'fishing-bait' }),
   'quick-bait': product('快口饵', 10, 'fishing-bait',
     { type: 'fishing-bait', waitMultiplier: 0.75 }),
@@ -28,7 +46,31 @@ export const FISHING_BAITS = Object.freeze({
     { type: 'fishing-bait', largeFishOddsMultiplier: 1.6 }),
   'surge-fish-bait': product('急冲鱼饵', 12, 'fishing-bait',
     { type: 'fishing-bait', preferredFightPattern: 'surge', preferredFightOddsMultiplier: 1.8 }),
+}, paidPlainBait);
+
+function sharedRate(name, intervalMinutes, intervalFee, minimumFee = 0, perKm = 0) {
+  return Object.freeze({
+    name, category: 'shared', intervalMs: intervalMinutes * 60_000, intervalFee, minimumFee, perKm,
+    startFee: 0, hourlyRate: intervalFee * (60 / intervalMinutes),
+  });
+}
+
+export const SHARED_MOBILITY_RATES = Object.freeze({
+  'shared-bike': sharedRate('丑团单车', 30, 2),
+  'shared-ebike': sharedRate('拜拜电单车', 15, 3),
+  'shared-car': sharedRate('来活分时汽车', 15, 5, 15, 1),
 });
+
+export function quoteSharedRideFee(kind, durationMs, distanceKm = 0) {
+  if (typeof kind !== 'string' || !Object.hasOwn(SHARED_MOBILITY_RATES, kind) ||
+      !Number.isSafeInteger(durationMs) || durationMs < 0 ||
+      !Number.isFinite(distanceKm) || distanceKm < 0 || distanceKm > Number.MAX_SAFE_INTEGER) return null;
+  const { intervalMs, intervalFee, minimumFee, perKm } = SHARED_MOBILITY_RATES[kind];
+  const timeFee = Math.ceil(durationMs / intervalMs) * intervalFee;
+  // The ledger uses whole coins, so round the combined fare once.
+  const fee = Math.max(minimumFee, Math.round(timeFee + distanceKm * perKm));
+  return Number.isSafeInteger(fee) ? fee : null;
+}
 
 export const SCOOTER_SKU = 'scooter';
 export const SCOOTER_RENTAL_SKU = 'scooter-rental';
@@ -38,8 +80,10 @@ function scooterPart(name, price, slot) {
 }
 
 const legacyVehicleProducts = {
-  [SCOOTER_SKU]: product('电驴', 600, 'vehicle', { type: 'own-vehicle', modelId: SCOOTER_SKU }),
-  [SCOOTER_RENTAL_SKU]: product('电驴单次租用券', 12, 'vehicle-rental', { type: 'rent-vehicle', modelId: SCOOTER_SKU }),
+  [SCOOTER_SKU]: product(VEHICLE_CATALOG[SCOOTER_SKU].name, VEHICLE_CATALOG[SCOOTER_SKU].price,
+    'vehicle', { type: 'own-vehicle', modelId: SCOOTER_SKU }),
+  [SCOOTER_RENTAL_SKU]: product('电驴单次租用券', VEHICLE_CATALOG[SCOOTER_SKU].singleRentalPrice,
+    'vehicle-rental', { type: 'rent-vehicle', modelId: SCOOTER_SKU }),
   'scooter-paint-xiangjiang-blue': scooterPart('湘江蓝车漆', 120, 'paint'),
   'scooter-paint-chili-red': scooterPart('辣椒红车漆', 120, 'paint'),
   'scooter-horn-dual': scooterPart('双音电子喇叭', 40, 'horn'),
@@ -47,6 +91,8 @@ const legacyVehicleProducts = {
   'scooter-rear-utility-box': scooterPart('实用尾箱', 70, 'rear'),
   'scooter-front-rattan-basket': scooterPart('藤纹前篮', 55, 'front'),
   'scooter-wind-plaid-quilt': scooterPart('格纹挡风被', 75, 'wind'),
+  [SCOOTER_PERFORMANCE_PARTS.tire]: scooterPart('全天候雨胎', 160, 'tire'),
+  [SCOOTER_PERFORMANCE_PARTS.suspension]: scooterPart('强化后簧', 180, 'suspension'),
 };
 
 const additionalVehicleProducts = Object.fromEntries(
@@ -80,6 +126,8 @@ export const PRODUCTS = Object.freeze({
     { type: 'set-avatar-accessory', accessory: 'bouncing-duck-hat', animation: 'bounce' }, { slot: 'head' }),
   ...FISHING_RODS,
   ...FISHING_BAITS,
+  ...paidFishingRods,
+  ...paidPlainBait,
   ...VEHICLE_PRODUCTS,
   ...additionalVehicleProducts,
 });
@@ -107,13 +155,16 @@ export function resolvePricingTimeBand({ timeBand, hour } = {}) {
 export function quoteProduct(sku, context = {}) {
   if (typeof sku !== 'string' || !Object.hasOwn(PRODUCTS, sku)) return null;
   const { price, effect } = PRODUCTS[sku];
+  const vehicle = effect.type === 'own-vehicle' ? vehicleSpec(effect.modelId) : null;
+  if (vehicle?.fixedPrice) return vehicle.price;
   return quotePrice(price, context, effect.status);
 }
 
 export function quoteVehicleRental(vehicleId, mode, context) {
   const model = vehicleSpec(vehicleId);
   if (!model || (mode !== 'single-rent' && mode !== 'day-rent')) return null;
-  return quotePrice(mode === 'single-rent' ? model.singleRentalPrice : model.dayRentalPrice, context);
+  const price = mode === 'single-rent' ? model.singleRentalPrice : model.dayRentalPrice;
+  return model.fixedPrice ? price : quotePrice(price, context);
 }
 
 function quotePrice(price, context, status) {

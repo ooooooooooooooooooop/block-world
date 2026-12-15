@@ -1,8 +1,8 @@
 import {
   advanceDelivery, beginDelivery, beginFishingCast, beginVehicleRide, cancelDelivery, completeDelivery,
   createEconomyState, ECONOMY_CODES, economyResult, endVehicleRide, equip, equipVehiclePart, keepCatch,
-  purchase, readEconomyState, releaseCatch, rentVehicle, selectFishingGear, sellCatch, settle,
-  startTestDrive, tradeInVehicle, use,
+  purchase, readEconomyState, releaseCatch, rentVehicle, selectFishingGear, sellCatch, settle, settleSharedRide,
+  startSharedRide, startTestDrive, tradeInVehicle, use,
 } from './economy-core.mjs';
 
 const DB_NAME = 'block-changsha-economy-offline';
@@ -133,6 +133,8 @@ export function openEconomyStore(options = {}) {
   };
   // Preserve enumeration of the original store API for existing callers.
   return Object.freeze(Object.defineProperties(store, {
+    startSharedRide: { value: input => run('readwrite', state => startSharedRide(state, input)) },
+    settleSharedRide: { value: input => run('readwrite', state => settleSharedRide(state, input)) },
     startTestDrive: { value: input => run('readwrite', state => startTestDrive(state, input)) },
     rentVehicle: { value: input => run('readwrite', state => rentVehicle(state, input,
       input?.pricingContext ?? pricingContext)) },

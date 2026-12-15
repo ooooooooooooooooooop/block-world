@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {DELIVERY_ROUTES, getDeliveryRoute} from '../src/delivery-routes.mjs';
+import {DELIVERY_ROUTES, getDeliveryRoute, quoteDeliveryOffer} from '../src/delivery-routes.mjs';
 import {createDeliveryProgress, qualifyDeliveryPickup} from '../src/delivery.mjs';
 import {advanceDelivery, beginDelivery, completeDelivery, createEconomyState} from '../src/economy-core.mjs';
 
@@ -38,6 +38,49 @@ test('pickup requires proximity on the same level, with a current run version', 
   assert.equal(qualifyDeliveryPickup(fixtureRoute, pose(5,0,0), run.runId), null);
   assert.equal(qualifyDeliveryPickup(fixtureRoute, pose(0,0,0,{y:1}), run.runId), null);
   assert.equal(createDeliveryProgress(fixtureRoute, {...run, routeVersion:2}), null);
+});
+
+test('freight quotes and pickup eligibility follow cargo slots while the bike keeps its free single', () => {
+  const route = getDeliveryRoute('fuqing-street');
+  const dry = {hour:12, weather:'clear'};
+  const wetNight = {hour:23, weather:'rain'};
+  const quote = (cargoTier, pricingContext) => quoteDeliveryOffer(route.routeId, {cargoTier, pricingContext});
+  assert.equal(quote('single', dry).reward, route.reward);
+  assert.equal(quote('single', wetNight).reward, route.reward);
+  assert.equal(quote('single', wetNight).minCargoSlots, 0);
+  assert.equal(quote('batch', dry).cargoWeightKg, 80);
+  assert.equal(quote('batch', dry).minCargoSlots, 3);
+  assert.equal(quote('bulk', dry).cargoWeightKg, 220);
+  assert.equal(quote('bulk', dry).minCargoSlots, 6);
+  assert.ok(quote('bulk', wetNight).reward > quote('bulk', dry).reward);
+  assert.equal(quote('constructor', dry), null);
+  assert.equal(quoteDeliveryOffer('unknown-route'), null);
+
+  const pickup = (cargoTier, vehicleKind) => qualifyDeliveryPickup(route, route.pickup, run.runId,
+    {cargoTier, vehicleKind});
+  assert.equal(pickup('single', 'bike').cargoTier, 'single');
+  assert.equal(pickup('batch', 'bike'), null);
+  assert.equal(pickup('bulk', 'bike'), null);
+  assert.equal(pickup('batch', 'micro-ev'), null);
+  for (const vehicleKind of ['cargo-trike', 'canopy-trike', 'changsha-taxi']) {
+    assert.equal(pickup('batch', vehicleKind).cargoTier, 'batch');
+    assert.equal(pickup('bulk', vehicleKind), null);
+  }
+  assert.equal(pickup('bulk', 'food-van').cargoTier, 'bulk');
+});
+
+test('freight progress exposes the locked load and requires a vehicle that can carry it', () => {
+  const progress = createDeliveryProgress(fixtureRoute, {...run, cargoTier:'bulk',
+    cargoWeightKg:220, lockedReward:192});
+  assert.equal(progress.cargoWeightKg, 220);
+  progress.sample(pose(2.5,0,0), 100, 'bike');
+  progress.sample(pose(4,0,1.5), 100, 'bike');
+  assert.equal(progress.getAdvanceInput(), null);
+  progress.sample(pose(2.5,0,0), 100, 'food-van');
+  progress.sample(pose(4,0,1.5), 100, 'food-van');
+  assert.equal(progress.getAdvanceInput().checkpointId, 'turn');
+  assert.equal(createDeliveryProgress(fixtureRoute, run).cargoWeightKg, 0);
+  assert.equal(createDeliveryProgress(fixtureRoute, {...run, cargoTier:'bulk', cargoWeightKg:220}), null);
 });
 
 test('a detour can earn ordered checkpoints and a parked delivery pays the free bike once', () => {

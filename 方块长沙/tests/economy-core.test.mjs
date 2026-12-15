@@ -4,7 +4,7 @@ import {
   beginFishingCast, createEconomyState, equip, equipVehiclePart, gift, keepCatch, purchase, readEconomyState,
   releaseCatch, selectFishingGear, sellCatch, settle, use,
 } from '../src/economy-core.mjs';
-import { DEFAULT_FISHING_LOADOUT, quoteProduct } from '../src/economy-catalog.mjs';
+import { DEFAULT_FISHING_LOADOUT, PRODUCTS, quoteProduct } from '../src/economy-catalog.mjs';
 import { normalizeDeliveryRun } from '../src/delivery-contract.mjs';
 import { quoteCatch } from '../src/fish-market.mjs';
 import { DEFAULT_VEHICLE_LOADOUT, resolveVehicleEntitlement } from '../src/scooter-contract.mjs';
@@ -168,7 +168,7 @@ test('old ledgers gain fishing fields while retaining wallet, assets and receipt
 });
 
 test('vehicle prices match charged prices and same-slot replacements retain permanent parts', () => {
-  const base = funded(1000);
+  const base = funded(PRODUCTS.scooter.price + 400);
   const red = 'scooter-paint-chili-red';
   const blue = 'scooter-paint-xiangjiang-blue';
   const buyScooter = { sku: 'scooter', operationId: 'buy-scooter' };

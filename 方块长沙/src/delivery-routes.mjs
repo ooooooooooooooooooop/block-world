@@ -1,4 +1,36 @@
 import {DELIVERY_CONTRACT_VERSION} from './delivery-contract.mjs';
+import {resolvePricingTimeBand} from './economy-catalog.mjs';
+import {vehicleSpec} from './vehicle-contract.mjs';
+
+export const DELIVERY_CARGO_TIERS = Object.freeze({
+  single: Object.freeze({minCargoSlots:0, cargoWeightKg:0, rewardMultiplier:1}),
+  batch: Object.freeze({minCargoSlots:3, cargoWeightKg:80, rewardMultiplier:2}),
+  bulk: Object.freeze({minCargoSlots:6, cargoWeightKg:220, rewardMultiplier:4}),
+});
+
+const freightTimePremium = new Map([['evening', 8], ['late-night', 15]]);
+
+export function canCarryDelivery(vehicleKind, cargoTier) {
+  if (typeof cargoTier !== 'string' || !Object.hasOwn(DELIVERY_CARGO_TIERS, cargoTier)) return false;
+  const {minCargoSlots, cargoWeightKg} = DELIVERY_CARGO_TIERS[cargoTier];
+  if (minCargoSlots === 0) return true;
+  const vehicle = vehicleSpec(vehicleKind);
+  return !!vehicle && vehicle.cargoSlots >= minCargoSlots && vehicle.cargoWeightKg >= cargoWeightKg;
+}
+
+// Shared by the public route board and the ledger's verified world route.
+export function quoteDeliveryRoute(route, {cargoTier = 'single', pricingContext} = {}) {
+  if (!route || typeof cargoTier !== 'string' || !Object.hasOwn(DELIVERY_CARGO_TIERS, cargoTier)) return null;
+  const {minCargoSlots, cargoWeightKg, rewardMultiplier} = DELIVERY_CARGO_TIERS[cargoTier];
+  // Legacy single deliveries keep their fixed tariff. Freight pays a rain
+  // premium for slower trips and an evening/night premium for scarce capacity.
+  const premium = cargoTier === 'single' ? 0 :
+    (freightTimePremium.get(resolvePricingTimeBand(pricingContext ?? {})) ?? 0) +
+    (pricingContext?.weather === 'rain' ? 12 : 0);
+  const reward = Math.round(route.reward * rewardMultiplier * (1 + premium / 100));
+  if (!Number.isSafeInteger(reward) || reward <= 0) return null;
+  return {routeId:route.routeId, cargoTier, minCargoSlots, cargoWeightKg, reward};
+}
 
 // Pickup and handoff are roadside zones on source graph nodes. Coordinates are
 // copied from data/graph.json in world metres, with the source elevation datum.
@@ -9,6 +41,7 @@ function route({routeId, name, experience, roadId, chunkKeys, length, reward, au
     routeId, name, experience, version:DELIVERY_CONTRACT_VERSION,
     sourceNodeIds:Object.freeze(anchors.map(anchor => anchor[1])),
     roadIds:Object.freeze([roadId]), chunkKeys:Object.freeze(chunkKeys), length, reward, auditSpeed,
+    cargoTier:'single',
     pickup, checkpoints:Object.freeze(checkpoints),
     minRideDistance:Math.floor(length * .72), minRideMs:20_000,
     verifiedAt:'2026-12-15',
@@ -74,4 +107,8 @@ export const DELIVERY_ROUTES = Object.freeze([
 
 export function getDeliveryRoute(routeId) {
   return DELIVERY_ROUTES.find(route => route.routeId === routeId) ?? null;
+}
+
+export function quoteDeliveryOffer(routeId, options) {
+  return quoteDeliveryRoute(getDeliveryRoute(routeId), options);
 }

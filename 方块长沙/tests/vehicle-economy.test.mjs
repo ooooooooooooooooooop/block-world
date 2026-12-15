@@ -11,18 +11,19 @@ import { indexedDBFixture } from './delivery-ledger.test.mjs';
 
 const NOW = Date.now();
 const PRICING = { shopId: 'taiping-stall', hour: 8, weather: 'rain' };
-const INITIAL_BALANCE = 20_000;
+const INITIAL_BALANCE = 5_000_000;
 const funded = (balance = INITIAL_BALANCE) => ({ ...createEconomyState(), balance });
 const ownership = (snapshot, vehicleId, nowMs = NOW) =>
   resolveUniversalVehicleEntitlement(snapshot, vehicleId, nowMs).mode;
 
+const fixedPriceModels = new Set(Object.values(VEHICLE_CATALOG).filter(v => v.fixedPrice).map(v => v.id));
 for (const { id: vehicleId, price, singleRentalPrice, dayRentalPrice } of Object.values(VEHICLE_CATALOG)) {
   test(`${vehicleId}: purchase, trial, both rental modes and trade-in`, async t => {
     const store = openEconomyStore({ ...indexedDBFixture({ legacy: funded() }), canMountVehicle: () => true });
     t.after(() => store.close());
     const trial = { operationId: 'trial', vehicleId, nowMs: NOW, durationMs: 500 };
     const rent = { operationId: 'rent', vehicleId, nowMs: NOW, mode: 'single-rent', pricingContext: PRICING };
-    const buy = { operationId: 'buy', sku: vehicleId };
+    const buy = { operationId: 'buy', sku: vehicleId, pricingContext: PRICING };
     const trade = { operationId: 'trade', vehicleId, nowMs: NOW };
 
     if (price === 0) {
@@ -40,7 +41,9 @@ for (const { id: vehicleId, price, singleRentalPrice, dayRentalPrice } of Object
 
     assert.equal(PRODUCTS[vehicleId].effect.modelId, vehicleId);
     assert.equal(quoteProduct(vehicleId), price);
-    assert.equal(quoteProduct(vehicleId, PRICING), Math.round(price * 0.88));
+    const priceScale = fixedPriceModels.has(vehicleId) ? 1 : 0.88;
+    const purchasePrice = Math.round(price * priceScale);
+    assert.equal(quoteProduct(vehicleId, PRICING), purchasePrice);
     const started = await store.startTestDrive(trial);
     assert.equal(started.ok, true);
     assert.equal(started.snapshot.balance, INITIAL_BALANCE);
@@ -53,7 +56,7 @@ for (const { id: vehicleId, price, singleRentalPrice, dayRentalPrice } of Object
 
     const single = await store.rentVehicle(rent);
     assert.equal(single.ok, true);
-    const singlePrice = Math.round(singleRentalPrice * 0.88);
+    const singlePrice = Math.round(singleRentalPrice * priceScale);
     assert.equal(single.snapshot.balance, INITIAL_BALANCE - singlePrice);
     assert.equal(ownership(single.snapshot, vehicleId), 'single-rent');
     assert.equal(single.snapshot.vehicleRental.remainingUses, 1);
@@ -66,7 +69,7 @@ for (const { id: vehicleId, price, singleRentalPrice, dayRentalPrice } of Object
 
     const day = await store.rentVehicle({ ...rent, operationId: 'day', mode: 'day-rent' });
     assert.equal(day.ok, true);
-    const dayPrice = Math.round(dayRentalPrice * 0.88);
+    const dayPrice = Math.round(dayRentalPrice * priceScale);
     assert.equal(day.snapshot.ledger.at(-1).amount, -dayPrice);
     assert.equal(ownership(day.snapshot, vehicleId), 'day-rent');
     assert.equal(ownership(day.snapshot, vehicleId, NOW + 86_400_000), 'free');
@@ -81,9 +84,9 @@ for (const { id: vehicleId, price, singleRentalPrice, dayRentalPrice } of Object
     const sold = await store.tradeInVehicle({ ...trade, paidPrice: price * 100 });
     assert.equal(sold.ok, true);
     assert.equal(ownership(sold.snapshot, vehicleId), 'free');
-    const reclaimed = quoteVehicleTradeIn(vehicleId, price);
-    assert.deepEqual(sold.snapshot.ledger.map(row => row.amount), [-singlePrice, -dayPrice, -price, reclaimed]);
-    assert.equal(sold.snapshot.balance, INITIAL_BALANCE - singlePrice - dayPrice - price + reclaimed);
+    const reclaimed = quoteVehicleTradeIn(vehicleId, purchasePrice);
+    assert.deepEqual(sold.snapshot.ledger.map(row => row.amount), [-singlePrice, -dayPrice, -purchasePrice, reclaimed]);
+    assert.equal(sold.snapshot.balance, INITIAL_BALANCE - singlePrice - dayPrice - purchasePrice + reclaimed);
     assert.equal((await store.tradeInVehicle(trade)).code, 'duplicate_operation');
     assert.equal((await store.tradeInVehicle({ ...trade, operationId: 'another-sale' })).code, 'vehicle_required');
   });
@@ -147,7 +150,7 @@ test('ledger records one signed, validated movement per successful operation and
   assert.ok(rented.ok);
   const rows = rented.snapshot.ledger;
   assert.deepEqual(rows.map(({ kind }) => kind), ['activity', 'purchase', 'delivery', 'fish-sale', 'rent-vehicle']);
-  assert.deepEqual(rows.map(({ amount }) => amount), [20, -15, 50, 47, -9]);
+  assert.deepEqual(rows.map(({ amount }) => amount), [20, -15, 50, 47, -15]);
   let balance = 0;
   for (const row of rows) {
     assert.deepEqual(normalizeLedgerEntry(row), row);
@@ -166,7 +169,7 @@ test('ledger records one signed, validated movement per successful operation and
 });
 
 test('failed IndexedDB commits roll back ownership, balance, ledger and operation dedupe', async t => {
-  const fixture = indexedDBFixture({ legacy: funded(150) });
+  const fixture = indexedDBFixture({ legacy: funded(350) });
   const store = openEconomyStore(fixture);
   const other = openEconomyStore(fixture);
   t.after(() => { store.close(); other.close(); });

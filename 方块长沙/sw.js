@@ -1,7 +1,7 @@
 // Build injects a content fingerprint. Waiting workers let open
 // pages finish with their current cache before activating the new version.
 const VERSION = 'development';
-const cacheVersion = VERSION === 'development' ? 'development-5' : VERSION;
+const cacheVersion = VERSION === 'development' ? 'development-6' : VERSION;
 const SHELL = 'bw-shell-' + cacheVersion;
 const DATA = 'bw-data-' + cacheVersion;
 const MEDIA = 'bw-media-' + cacheVersion;
@@ -40,9 +40,11 @@ const shellPaths = [
   './src/scooter-contract.mjs', './src/scooter-model.mjs', './src/scooter-session.mjs',
   './src/bike-model.mjs', './src/bike-motion.mjs',
   './src/vehicle-contract.mjs', './src/vehicle-motion.mjs', './src/vehicle-models.mjs',
+  './src/rental-shop.mjs', './src/taxi-service.mjs', './src/browser-crypto.mjs',
   './src/delivery-contract.mjs', './src/delivery-routes.mjs', './src/delivery.mjs',
   './vendor/three/three.module.js', './vendor/three/three.core.js',
   ],
+  './data/street-life.json',
   './assets/ui/icon-192.png', './assets/ui/icon-512.png',
   './assets/ui/welcome-cover.webp',
   // The app mounts these images during boot. Lazy image requests may start

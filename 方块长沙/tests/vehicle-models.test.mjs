@@ -6,8 +6,11 @@ import { VEHICLE_CATALOG, vehicleSpec } from '../src/vehicle-contract.mjs';
 import { createVehicleModel } from '../src/vehicle-models.mjs';
 
 const wheelCounts = {
-  bike: 2, skateboard: 4, 'folding-bike': 2, scooter: 2, 'retro-moped': 2,
+  bike: 2, 'road-bike': 2, skateboard: 4, 'folding-bike': 2, scooter: 2,
+  'smart-ebike': 2, 'retro-moped': 2, 'sport-moto': 2,
   'cargo-trike': 3, 'canopy-trike': 3, 'micro-ev': 4, 'changsha-taxi': 4, 'food-van': 4,
+  'hybrid-sedan': 4, 'city-hatchback': 4, 'star-hatch': 4, 'urban-suv': 4, 'sport-coupe': 4, 'cargo-van': 4,
+  'luxury-suv': 4, 'luxury-sedan': 4, 'hardcore-g': 4, supercar: 4, 'heavy-adv': 2,
 };
 const edge = [-.5, .5];
 const matrix = new THREE.Matrix4(), point = new THREE.Vector3();
@@ -141,6 +144,43 @@ test('loadout changes reuse painted batches and keep taxi trim and scooter acces
   assert.equal(scooter.root.getObjectByName('scooter-delivery-box').visible, true);
   scooter.setLoadout(null);
   assert.equal(scooter.root.getObjectByName('scooter-delivery-box').visible, false);
+});
+
+test('premium silhouettes retain distinguishing geometry beyond their paint', t => {
+  function parts(id, batch) {
+    const model = createVehicleModel(id);
+    t.after(model.dispose);
+    const mesh = model.root.getObjectByName(batch);
+    const { width, height, length } = vehicleSpec(id).dimensions;
+    return Array.from({ length: mesh.count }, (_, index) => {
+      mesh.getMatrixAt(index, matrix);
+      const m = matrix.elements;
+      return { x: m[12] / width, y: m[13] / height, z: m[14] / length,
+        width: m[0] / width, height: m[5] / height, depth: m[10] / length };
+    });
+  }
+  const suvBars = parts('luxury-suv', 'lamps').filter(part => part.width > .9 && part.height < .04);
+  assert.equal(suvBars.length, 2);
+  assert.ok(suvBars.some(part => part.z < -.45) && suvBars.some(part => part.z > .45));
+
+  const sedan = parts('luxury-sedan', 'paint');
+  assert.ok(sedan.some(part => part.z < -.3 && part.y > .52 && part.y < .62));
+  assert.ok(sedan.some(part => part.z > .3 && part.y > .52 && part.y < .62));
+  assert.ok(sedan.some(part => part.y > .92 && part.depth > .35));
+
+  const offroader = parts('hardcore-g', 'body');
+  assert.ok(offroader.some(part => part.z > .43 && part.y > .57 && part.width > .3 && part.height > .38));
+  assert.equal(offroader.filter(part => Math.abs(part.x) > .45 && part.y > .47 && part.depth > .21).length, 4);
+
+  const supercar = parts('supercar', 'body');
+  assert.ok(supercar.some(part => part.z > .35 && part.y > .8 && part.width > .9));
+  const seams = supercar.filter(part => Math.abs(part.x) > .48 && part.depth > .05 && part.depth < .06);
+  assert.equal(seams.length, 10);
+  assert.ok(seams[0].y < seams[4].y && seams[0].z > seams[4].z);
+
+  const adv = parts('heavy-adv', 'body');
+  assert.ok(adv.some(part => part.z < -.24 && part.y > .95 && part.width > .3));
+  assert.equal(adv.filter(part => part.z > .25 && part.depth > .2 && part.height > .15).length, 3);
 });
 
 test('unknown vehicle IDs fail before allocating model resources', () => {

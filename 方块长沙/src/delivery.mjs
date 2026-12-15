@@ -2,7 +2,8 @@ import {
   deriveDeliverySettlementId, normalizeDeliveryRun,
   validateAdvanceDeliveryInput, validateBeginDeliveryInput, validateCompleteDeliveryInput,
 } from './delivery-contract.mjs';
-import {VEHICLE_KINDS, vehicleProfile} from './scooter-contract.mjs';
+import {canCarryDelivery, DELIVERY_CARGO_TIERS} from './delivery-routes.mjs';
+import {vehicleSpec} from './vehicle-contract.mjs';
 
 const MAX_WORLD_TICK_MS = 100;
 const MIN_MOVE = 0.001;
@@ -14,16 +15,45 @@ const inZone = (point, zone) => positionOK(point) &&
   Math.hypot(point.x - zone.x, point.z - zone.z) <= zone.radius &&
   Math.abs(point.y - zone.y) <= zone.verticalTolerance;
 
-export function qualifyDeliveryPickup(route, position, operationId) {
-  return route && inZone(position, route.pickup)
-    ? validateBeginDeliveryInput({operationId, routeId:route.routeId}) : null;
+export function validateDeliveryOrderInput(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  if (!Object.hasOwn(input, 'cargoTier')) return validateBeginDeliveryInput(input);
+  if (Reflect.ownKeys(input).length !== 3 || !Object.hasOwn(input, 'operationId') ||
+      !Object.hasOwn(input, 'routeId')) return null;
+  const {operationId, routeId, cargoTier} = input;
+  if (typeof cargoTier !== 'string' || !Object.hasOwn(DELIVERY_CARGO_TIERS, cargoTier)) return null;
+  const action = validateBeginDeliveryInput({operationId, routeId});
+  return action && {...action, cargoTier};
+}
+
+export function normalizeDeliveryOrder(raw) {
+  const run = normalizeDeliveryRun(raw);
+  if (run.status === 'idle') return run;
+  const {cargoTier, cargoWeightKg, lockedReward} = raw;
+  if (typeof cargoTier === 'string' && Object.hasOwn(DELIVERY_CARGO_TIERS, cargoTier) &&
+      cargoWeightKg === DELIVERY_CARGO_TIERS[cargoTier].cargoWeightKg &&
+      Number.isSafeInteger(lockedReward) && lockedReward > 0) {
+    return {...run, cargoTier, cargoWeightKg, lockedReward};
+  }
+  // Only saves predating order locks may use the legacy fixed single fare.
+  if (run.status === 'active' &&
+      ['cargoTier', 'cargoWeightKg', 'lockedReward'].some(field => Object.hasOwn(raw, field))) {
+    return {...run, status:'expired'};
+  }
+  return run;
+}
+
+export function qualifyDeliveryPickup(route, position, operationId, {cargoTier, vehicleKind = 'bike'} = {}) {
+  if (!route || !inZone(position, route.pickup) || !canCarryDelivery(vehicleKind, cargoTier ?? 'single')) return null;
+  return validateDeliveryOrderInput({operationId, routeId:route.routeId,
+    ...(cargoTier !== undefined && {cargoTier})});
 }
 
 // The world calls sample immediately after each physics update, with the same
 // simulated dt. Bind reset to onPositionReset and scene/visibility changes.
 // The ledger owns persistence, checkpoint acknowledgements and coin settlement.
 export function createDeliveryProgress(route, rawRun) {
-  const run = normalizeDeliveryRun(rawRun);
+  const run = normalizeDeliveryOrder(rawRun);
   if (run.status !== 'active' || run.routeId !== route?.routeId ||
       run.routeVersion !== route.version || run.nextCheckpoint > route.checkpoints.length) return null;
   let nextCheckpoint = run.nextCheckpoint, previous = null, pending = null;
@@ -38,7 +68,9 @@ export function createDeliveryProgress(route, rawRun) {
   }
 
   function sample(state, dtMs, kind = 'bike') {
-    if (!positionOK(state) || !VEHICLE_KINDS.includes(kind) || !Number.isFinite(dtMs) ||
+    const vehicle = vehicleSpec(kind);
+    if (!positionOK(state) || !vehicle || !canCarryDelivery(kind, run.cargoTier ?? 'single') ||
+        !Number.isFinite(dtMs) ||
         dtMs <= 0 || dtMs > MAX_WORLD_TICK_MS || unavailable.has(state.mobility?.stopReason) ||
         unavailable.has(state.blocked?.code)) {
       reset();
@@ -57,7 +89,7 @@ export function createDeliveryProgress(route, rawRun) {
     }
     const displacement = Math.hypot(state.x - last.x, state.z - last.z);
     const delta = distanceRidden - last.distanceRidden;
-    const maxDistance = vehicleProfile(kind).speed.sprint * dtMs / 1000 + .01;
+    const maxDistance = vehicle.dynamics.boostSpeed * dtMs / 1000 + .01;
     if (delta < 0 || delta > maxDistance || displacement > maxDistance ||
         Math.abs(state.y - last.y) > .35 || (delta + .005 < displacement && mode === 'ride')) {
       reset();
@@ -84,7 +116,7 @@ export function createDeliveryProgress(route, rawRun) {
   }
 
   function acknowledge(raw) {
-    const accepted = normalizeDeliveryRun(raw);
+    const accepted = normalizeDeliveryOrder(raw);
     if (!pending || accepted.runId !== run.runId || accepted.routeId !== route.routeId ||
         accepted.routeVersion !== route.version || accepted.status !== 'active' ||
         accepted.nextCheckpoint !== nextCheckpoint + 1 ||
@@ -101,6 +133,7 @@ export function createDeliveryProgress(route, rawRun) {
 
   const workflow = {
     sample, reset, acknowledge,
+    cargoWeightKg:run.cargoWeightKg ?? 0,
     getAdvanceInput: () => pending && structuredClone(pending),
     getProgress: () => ({nextCheckpoint, activeRideMs:savedMs + Math.floor(rideMs),
       riddenDistance:savedDistance + ridden, parked:parkedMs >= PARK_MS}),

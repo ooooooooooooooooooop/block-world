@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {Vector3} from 'three';
 import {ACTOR_BODY} from '../src/actor-motion.mjs';
 import {bikeBodyPoints} from '../src/bike-motion.mjs';
+import {createAmbienceGraph} from '../src/city-audio.mjs';
 import {SCOOTER_PART_IDS} from '../src/scooter-model.mjs';
 import {FIXED_PHYSICS_STEP,MAX_FRAME_DT,sanitizeRideDisplay} from '../src/scooter-contract.mjs';
 import {VEHICLE_CATALOG} from '../src/vehicle-contract.mjs';
@@ -266,7 +268,7 @@ test('scooter gates, safe saves, frame cap, quantization and sanitized network p
   assert.equal(world.getRideDisplay().kind,'bike');
 });
 
-test('all ten vehicles mount, move, dismount and release with zero added PointLights',async t=>{
+test('all 24 vehicles mount, move, dismount and release with zero added PointLights',async t=>{
   const view=await fixture(t);
   const {world}=view;
   const start={x:18,z:105,yaw:0};
@@ -274,7 +276,7 @@ test('all ten vehicles mount, move, dismount and release with zero added PointLi
   const baseline=pointLights();
   const ids=Object.keys(VEHICLE_CATALOG);
   const legacyResources=[];
-  assert.equal(ids.length,10);
+  assert.equal(ids.length,24);
   for(const id of ids){
     const legacy=id==='bike'||id==='scooter';
     const selected={modelId:id};
@@ -359,4 +361,133 @@ test('universal road access uses class at mount and width at the moving footprin
   assert.equal(stopped.mobility.speed,0);
   assert.ok(stopped.z>=78+VEHICLE_CATALOG['micro-ev'].dimensions.length/2-1e-5&&stopped.z<81,stopped.z);
   assert.equal(world.requestBikeDismount(),true);
+});
+
+test('all four chassis publish live ride audio context and clear it on dismount',async t=>{
+  const {world}=await fixture(t);
+  const vehicles={
+    skateboard:'human-light',scooter:'powered-two-wheel',
+    'cargo-trike':'cargo-trike','micro-ev':'urban-four-wheel',
+  };
+  for(const [kind,chassis] of Object.entries(vehicles)){
+    assert.ok(await world.restore({x:18,z:105,yaw:0}));
+    world.setVehicleLoadout(kind==='scooter'?loadout:{modelId:kind});
+    assert.equal(world.requestVehicleMount(kind).accepted,true);
+    for(let i=0;i<8;i++)world.update(.05,forward,false);
+    const {ride,bikeSpeed}=world.getAmbience();
+    assert.deepEqual({kind:ride.kind,chassis:ride.chassis,reversing:ride.reversing,cargoWeightKg:ride.cargoWeightKg},
+      {kind,chassis,reversing:false,cargoWeightKg:0});
+    assert.ok(ride.speed>0,kind);
+    assert.equal(ride.speed,bikeSpeed);
+    assert.equal(ride.throttle,1);
+    assert.equal(ride.brake,false);
+    if(kind==='scooter')assert.equal(ride.horn,loadout.horn);
+    world.update(.05,{forward:-1},false);
+    assert.equal(world.getAmbience().ride.brake,true);
+    assert.equal(world.getAmbience().ride.reversing,false);
+    assert.ok(world.requestBikeDismount());
+    for(let i=0;i<60&&world.getTravelState().mobility.mode==='stopping';i++)world.update(.05,{},false);
+    assert.equal(world.getAmbience().ride,null);
+  }
+});
+
+test('four-wheel cruise follows from farther back with a shallow, roof-clearing sightline',async t=>{
+  const view=await fixture(t);
+  const {world}=view;
+  const start={x:18,z:105,yaw:0,pitch:-.12};
+  async function mount(kind){
+    assert.ok(await world.restore(start));
+    world.setVehicleLoadout({modelId:kind});
+    assert.equal(world.requestVehicleMount(kind).accepted,true);
+    for(let i=0;i<15;i++)world.update(.05,forward,false);
+    world.render();
+  }
+  const direction=()=>view.camera.getWorldDirection(new Vector3());
+  await mount('bike');
+  const bike=view.scene.getObjectByName('shared-bike').getWorldPosition(new Vector3());
+  const distanceBehind=vehicle=>view.camera.position.z-vehicle.z;
+  const bikeDistance=distanceBehind(bike);
+  for(const kind of ['micro-ev','changsha-taxi','food-van']){
+    await mount(kind);
+    const vehicle=view.scene.getObjectByName(kind).getWorldPosition(new Vector3());
+    const {height,length}=VEHICLE_CATALOG[kind].dimensions;
+    const {position}=view.camera;
+    const facing=direction();
+    assert.ok(distanceBehind(vehicle)>bikeDistance+.7,kind);
+    assert.ok(distanceBehind(vehicle)>length/2,kind);
+    assert.ok(Math.abs(facing.y)<.15,kind);
+    const front=vehicle.z-length/2;
+    const viewAtFront=position.y+facing.y*(front-position.z)/facing.z;
+    assert.ok(viewAtFront>vehicle.y+height+.1,kind);
+  }
+  const before=direction();
+  world.update(.05,{yawDelta:.42},false);
+  const turn=before.angleTo(direction());
+  assert.ok(turn>.04&&turn<.23,turn);
+  for(let i=0;i<12;i++)world.update(.05,{},false);
+  assert.ok(before.angleTo(direction())>.38);
+});
+
+test('chassis sound layers respond to load and reverse and release every vehicle node',()=>{
+  const nodes=[];
+  const param=()=>({
+    value:0,setTargetAtTime(value){this.value=value;},setValueAtTime(value){this.value=value;},
+    linearRampToValueAtTime(){},cancelScheduledValues(){},
+  });
+  function node(kind){
+    const voice={kind,gain:param(),frequency:param(),Q:param(),
+      connect(target){this.target=target;return target;},disconnect(){this.target=null;},start(){},stop(){}};
+    nodes.push(voice);
+    return voice;
+  }
+  const context={currentTime:0,sampleRate:100,destination:{},
+    createBuffer:(channels,length)=>({numberOfChannels:channels,length,getChannelData:()=>new Float32Array(length)}),
+    createGain:()=>node('gain'),createBiquadFilter:()=>node('filter'),
+    createBufferSource:()=>node('noise'),createOscillator:()=>node('motor'),
+  };
+  const graph=createAmbienceGraph(context,{soundscape:false,layers:{}});
+  graph.setRunning(true);
+  const base=graph.evidence().soundscape.nodes;
+  const ride=(chassis,data={})=>graph.update({}, {ride:{chassis,speed:5,throttle:1,...data}});
+  const tones=[],tireFilters=[];
+  for(const chassis of ['human-light','powered-two-wheel','cargo-trike','urban-four-wheel']){
+    const start=nodes.length;
+    ride(chassis);
+    const created=nodes.slice(start);
+    const motor=created.find(voice=>voice.kind==='motor');
+    tireFilters.push(created.find(voice=>voice.kind==='filter').frequency.value);
+    if(chassis==='human-light')assert.equal(motor,undefined);
+    else tones.push(motor.frequency.value);
+    if(chassis==='cargo-trike'){
+      const unloaded={hz:motor.frequency.value,gain:motor.target.gain.value};
+      ride(chassis,{cargoWeightKg:180});
+      assert.ok(motor.frequency.value<unloaded.hz&&motor.target.gain.value>unloaded.gain);
+    }
+    if(chassis==='urban-four-wheel'){
+      const before=nodes.length;
+      ride(chassis,{reversing:true});
+      const cue=nodes[before];
+      assert.equal(cue.frequency.value,720);
+      assert.equal(cue.target.target,motor.target.target);
+      cue.onended();
+      ride(chassis,{reversing:true});
+      assert.equal(nodes.length,before+2);
+      context.currentTime=1;
+      ride(chassis,{reversing:true});
+      assert.equal(nodes.length,before+4);
+      ride(chassis,{reversing:false});
+      assert.ok(nodes.slice(before).every(voice=>!voice.target));
+      ride(chassis,{reversing:true});
+      assert.equal(nodes.length,before+4);
+    }
+    graph.silence();
+    assert.equal(graph.evidence().soundscape.nodes,base);
+    assert.ok(nodes.slice(start).every(voice=>!voice.target));
+  }
+  assert.equal(new Set(tireFilters).size,4);
+  assert.ok(tones[1]<tones[2]&&tones[2]<tones[0],tones);
+  ride('urban-four-wheel',{reversing:true});
+  graph.dispose();
+  assert.equal(graph.evidence().soundscape.nodes,0);
+  assert.ok(nodes.every(voice=>!voice.target));
 });

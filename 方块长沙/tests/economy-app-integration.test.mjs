@@ -298,7 +298,7 @@ if(import.meta.main)test('only committed local actions emit effects and room mes
 });
 
 if(import.meta.main)test('app publishes the committed scooter and the same ride display to the room, horn and challenge',async t=>{
-  const ledger=ledgerFixture({...createEconomyState(),balance:900});
+  const ledger=ledgerFixture({...createEconomyState(),balance:PRODUCTS.scooter.price+300});
   const route=DELIVERY_ROUTES[0],horn='scooter-horn-dual',heard=[];
   let loadout,mode='walk';
   const f=fixture(ledger,world=>Object.assign(world,{
@@ -396,7 +396,8 @@ if(import.meta.main)test('app delivery keeps its wallet and reward receipt behin
 
 if(import.meta.main)test('shop transactions use the current roaming clock and publish committed ledger rows',async t=>{
   let clock;
-  const ledger=ledgerFixture({...createEconomyState(),balance:900});
+  const balance=PRODUCTS.scooter.price+PRODUCTS['folding-bike'].price+300;
+  const ledger=ledgerFixture({...createEconomyState(),balance});
   const {api,byId}=fixture(ledger,world=>{
     world.getClockState=({roaming})=>{assert.equal(roaming,true);return clock;};
   });

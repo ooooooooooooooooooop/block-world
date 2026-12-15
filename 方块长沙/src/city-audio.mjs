@@ -2,7 +2,7 @@ import { t } from './i18n.mjs';
 import {LOCAL_PLACES} from './place-soundscapes.mjs';
 import {createCityMusic,musicTrack} from './city-music.mjs';
 import {SCOOTER_PART_IDS} from './scooter-model.mjs';
-import {vehicleProfile} from './scooter-contract.mjs';
+import {vehicleSpec} from './vehicle-contract.mjs';
 
 // A few continuous, non-positional background beds. Region owners hold geometry,
 // not audio devices. These restrained synthetic beds are replaceable at S7.
@@ -18,7 +18,16 @@ function noiseBuffer(context){
  }return buffer;
 }
 const unit=value=>Number.isFinite(value)?Math.max(0,Math.min(1,value)):0;
-const scooterCruise=vehicleProfile('scooter').speed.cruise;
+const scooterCruise=vehicleSpec('scooter').dynamics.cruiseSpeed;
+const RIDE_SOUND={
+ 'human-light':{tireHz:420,tireSweep:900,tireGain:.026},
+ 'powered-two-wheel':{tireHz:350,tireSweep:850,tireGain:.04,
+  motor:{type:'triangle',baseHz:77,sweepHz:214,driveHz:29,rollGain:.012,driveGain:.041}},
+ 'cargo-trike':{tireHz:230,tireSweep:480,tireGain:.044,
+  motor:{type:'triangle',baseHz:54,sweepHz:61,driveHz:11,rollGain:.029,driveGain:.052}},
+ 'urban-four-wheel':{tireHz:165,tireSweep:565,tireGain:.067,
+  motor:{type:'sine',baseHz:63,sweepHz:102,driveHz:18,rollGain:.025,driveGain:.033}},
+};
 const PLACE_BEDS=new Map([
  ['wuyi-square',{crowd:.9}],
  ['dufu-pavilion',{water:.92,air:.45}],
@@ -90,8 +99,8 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
  let crowd=null,lfo=null,modulations=[],running=null,greenEntered=false,period=null,deadline=null,event=null;
  let seed=314159,peakNodes=baseNodes,played=0;
  let rain=null,raining=false,rainFailures=0;
- let bikeNoise=null,bell=null,bellAt=-Infinity,motor=null;
- let horn=null,previousScooterSpeed=0;
+ let bikeNoise=null,bell=null,bellAt=-Infinity,motor=null,reverseCue=null,nextReverseCue=0;
+ let horn=null,previousRideSpeed=0,previousChassis=null;
  const stepVoices=new Set();
  const fishingVoices=new Set();
  const fishingLastAt=new Map();
@@ -173,7 +182,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
  function random(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;}
  function between([a,b]){return a+(b-a)*random();}
  function countNodes(){
-  return disposed?0:baseNodes+(crowd?3:0)+(lfo?1:0)+modulations.reduce((n,m)=>n+m.depths.length+1,0)+(event?2:0)+(rain?4:0)+(bikeNoise?3:0)+(bell?3:0)+(motor?2:0)+
+  return disposed?0:baseNodes+(crowd?3:0)+(lfo?1:0)+modulations.reduce((n,m)=>n+m.depths.length+1,0)+(event?2:0)+(rain?4:0)+(bikeNoise?3:0)+(bell?3:0)+(motor?2:0)+(reverseCue?2:0)+
    (passing?.nodes.length??0)+[...stepVoices].reduce((sum,voice)=>sum+voice.nodes.length,0)+[...fishingVoices].reduce((sum,voice)=>sum+voice.nodes.length,0);
  }
  function recordPeak(){peakNodes=Math.max(peakNodes,countNodes());}
@@ -342,9 +351,15 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   if(branch.source)branch.source.onended=null;
   stop(branch.source);disconnect(branch.gain);
  }
+ function releaseReverseCue(branch=reverseCue){
+  if(!branch)return;
+  if(branch===reverseCue)reverseCue=null;
+  if(branch.source)branch.source.onended=null;
+  stop(branch.source);disconnect(branch.gain);
+ }
  function releaseVehicleAudio(){
-  releaseBikeNoise();releaseBell();releaseMotor();
-  previousScooterSpeed=0;horn=null;
+  releaseBikeNoise();releaseBell();releaseMotor();releaseReverseCue();
+  nextReverseCue=0;previousRideSpeed=0;previousChassis=null;horn=null;
  }
  function releaseFishingVoice(voice){
   if(!voice)return;
@@ -499,9 +514,9 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
    recordPeak();return true;
   }catch{releaseBell(branch);return false;}
  }
- function updateMotor(speed,drive){
+ function updateMotor(profile,speed,cruise,drive,load){
   const now=context.currentTime;
-  if(speed<.35&&drive===0){
+  if(!profile||(speed<.35&&drive===0)){
    if(motor&&!motor.ending){
     const branch=motor;
     branch.ending=true;
@@ -516,18 +531,38 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
    const branch={};
    try{
     branch.source=context.createOscillator();branch.gain=context.createGain();
-    branch.source.type='triangle';branch.source.frequency.value=88;
+    branch.source.type=profile.type;branch.source.frequency.value=profile.baseHz;
     branch.gain.gain.value=0;
     branch.source.connect(branch.gain).connect(output);
     branch.source.start(now);motor=branch;recordPeak();
    }catch{releaseMotor(branch);return;}
   }
-  const rolling=unit(speed/scooterCruise);
-  motor.source.frequency.setTargetAtTime(77+214*rolling+29*drive,now,drive?.055:.14);
-  motor.gain.gain.setTargetAtTime(.012*rolling+.041*drive,now,drive?.036:.12);
+  const rolling=unit(speed/cruise);
+  const frequency=(profile.baseHz+profile.sweepHz*rolling+profile.driveHz*drive)*(1-.16*load);
+  const gain=profile.rollGain*rolling+profile.driveGain*drive*(1+.40*load);
+  motor.source.frequency.setTargetAtTime(frequency,now,drive?.055:.14);
+  motor.gain.gain.setTargetAtTime(gain,now,drive?.036:.12);
  }
- function updateBikeNoise(value,{wetBrake=0,skid=0}={}){
-  const speed=Number(value)||0,now=context.currentTime;
+ function updateReverseCue(reversing){
+  if(!reversing){releaseReverseCue();return;}
+  const now=context.currentTime;
+  if(reverseCue||now<nextReverseCue||typeof context.createOscillator!=='function')return;
+  nextReverseCue=now+.9;
+  const branch={};
+  try{
+   branch.source=context.createOscillator();branch.gain=context.createGain();
+   branch.source.type='sine';branch.source.frequency.value=720;
+   const envelope=branch.gain.gain;
+   envelope.setValueAtTime(0,now);
+   envelope.linearRampToValueAtTime(.026,now+.015);
+   envelope.linearRampToValueAtTime(0,now+.135);
+   branch.source.connect(branch.gain).connect(output);
+   reverseCue=branch;branch.source.onended=()=>releaseReverseCue(branch);
+   branch.source.start(now);branch.source.stop(now+.145);recordPeak();
+  }catch{releaseReverseCue(branch);}
+ }
+ function updateBikeNoise(speed,profile,{wetBrake=0,skid=0,skateboard=false}={}){
+  const now=context.currentTime;
   if(speed<.5&&!wetBrake&&!skid){
    const branch=bikeNoise;
    if(branch&&!branch.ending){
@@ -546,9 +581,10 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
     branch.source.start(now);bikeNoise=branch;recordPeak();
    }catch{if(branch.source)releaseBikeNoise(branch);return;}
   }
-  bikeNoise.filter.frequency.value=350+850*unit(speed/18)+1550*wetBrake+480*skid;
+  const rolling=unit(speed/18);
+  bikeNoise.filter.frequency.value=profile.tireHz+profile.tireSweep*rolling+(skateboard?480:0)+1550*wetBrake+480*skid;
   bikeNoise.filter.Q.value=.65+2.15*skid;
-  bikeNoise.gain.gain.setTargetAtTime(.04*unit(speed/18)+.072*wetBrake+.095*skid,now,.07);
+  bikeNoise.gain.gain.setTargetAtTime(profile.tireGain*rolling+.072*wetBrake+.095*skid,now,.07);
  }
  function setRunning(value){
   const next=Boolean(value)&&!disposed;
@@ -581,25 +617,30 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
    for(const v of voices)setTarget(v,placeMix(v.kind,v.kind==='road'&&!enabled.activity?(scene?.legacyRoad??mix?.road):mix?.[v.kind]));
    if(crowd)setTarget(crowd,placeMix('crowd',mix?.crowd));
    updateRain(mix,scene);
-   // The scooter integrator supplies ride state alongside the legacy bikeSpeed.
+   // Older callers may provide only bikeSpeed or a scooter ride without chassis.
    const ride=scene?.ride;
-   if(ride?.kind==='scooter'){
-    horn=ride.horn??ride.loadout?.horn;
-    const speed=Math.max(0,Number(ride.speed??scene.bikeSpeed)||0);
-    const brake=unit(Number(ride.brake));
-    const drive=brake?0:unit(Number(ride.throttle??(speed>previousScooterSpeed)));
-    previousScooterSpeed=speed;
-    const movement=unit(speed/3);
-    updateMotor(speed,drive);
-    updateBikeNoise(speed,{
-     wetBrake:unit(ride.wetness??scene.wetness)*brake*movement,
-     skid:(ride.stunt==='skid'?Math.max(.55,unit(ride.slip)):unit(ride.slip))*movement,
-    });
-   }else{
-    horn=null;previousScooterSpeed=0;
-    updateMotor(0,0);
-    updateBikeNoise(scene?.bikeSpeed);
-   }
+   const vehicle=vehicleSpec(ride?.kind);
+   const rideChassis=ride?.chassis??vehicle?.chassis;
+   const chassis=Object.hasOwn(RIDE_SOUND,rideChassis)?rideChassis:null;
+   const profile=RIDE_SOUND[chassis??'human-light'];
+   if(chassis&&previousChassis&&chassis!==previousChassis){releaseMotor();previousRideSpeed=0;}
+   previousChassis=chassis;
+   horn=ride?.kind==='scooter'?(ride.horn??ride.loadout?.horn):null;
+   const speedValue=Number(ride?.speed??scene?.bikeSpeed);
+   const speed=Number.isFinite(speedValue)?Math.abs(speedValue):0;
+   const brake=unit(Number(ride?.brake));
+   const drive=brake?0:unit(Number(ride?.throttle??(speed>previousRideSpeed)));
+   previousRideSpeed=ride?speed:0;
+   const cruise=vehicle?.dynamics.cruiseSpeed??scooterCruise;
+   const load=unit(Number(ride?.cargoWeightKg)/Math.max(1,vehicle?.cargoWeightKg??180));
+   const movement=unit(speed/3);
+   updateMotor(profile.motor,speed,cruise,drive,load);
+   updateBikeNoise(speed,profile,{
+    wetBrake:unit(ride?.wetness??scene?.wetness)*brake*movement,
+    skid:(ride?.stunt==='skid'?Math.max(.55,unit(ride.slip)):unit(ride?.slip))*movement,
+    skateboard:ride?.kind==='skateboard',
+   });
+   updateReverseCue(chassis==='urban-four-wheel'&&ride?.reversing===true);
    if(running){updateEcology(scene);updateStreet(scene);}
   },
   volume(value){if(!disposed)output.gain.setTargetAtTime(Math.max(0,Math.min(1,value)),context.currentTime,.04);},

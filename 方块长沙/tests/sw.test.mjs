@@ -9,6 +9,7 @@ const source = await readFile(new URL('sw.js', root), 'utf8');
 const offlineEntries = [
   'src/scooter-contract.mjs', 'src/scooter-model.mjs', 'src/scooter-session.mjs',
   'src/vehicle-contract.mjs', 'src/vehicle-motion.mjs', 'src/vehicle-models.mjs',
+  'src/rental-shop.mjs', 'src/taxi-service.mjs',
   'src/delivery-contract.mjs', 'src/delivery-routes.mjs', 'src/delivery.mjs',
 ];
 const roomModules = [
@@ -80,6 +81,8 @@ function worker(script) {
 test('development and built shells can load the offline vehicle import closure on first offline use', async () => {
   const closure = await offlineModuleClosure();
   assert.ok(closure.has('vendor/three/three.core.js'), 'Three.js core import was not traversed');
+  assert.ok(closure.has('data/street-life.json'), 'Rental shop anchor data import was not traversed');
+  assert.ok(closure.has('src/browser-crypto.mjs'), 'Taxi settlement ID import was not traversed');
   const modules = (await readdir(new URL('src/', root)))
     .filter(name => name.endsWith('.mjs')).map(name => './src/' + name);
   modules.push('./vendor/three/three.module.js', './vendor/three/three.core.js');
@@ -108,8 +111,8 @@ test('development and built shells can load the offline vehicle import closure o
 
 test('activation removes the previous development caches and preserves the installed shell', async () => {
   const sw = worker(source);
-  const old = ['bw-shell-development-4', 'bw-data-development-4', 'bw-media-development-4', 'bw-runtime-legacy'];
-  const current = ['bw-shell-development-5', 'bw-data-development-5', 'bw-media-development-5'];
+  const old = ['bw-shell-development-5', 'bw-data-development-5', 'bw-media-development-5', 'bw-runtime-legacy'];
+  const current = ['bw-shell-development-6', 'bw-data-development-6', 'bw-media-development-6'];
   for (const name of [...old, 'other-app']) await sw.caches.open(name);
   await sw.dispatch('install');
   assert.deepEqual(await sw.caches.keys(), [...old, 'other-app', current[0]]);

@@ -6,11 +6,13 @@ import {
   beginFishingCast, createEconomyState, ECONOMY_CODES, equip, equipVehiclePart, gift, keepCatch,
   purchase, releaseCatch, rentVehicle, selectFishingGear, sellCatch, settle, startTestDrive, tradeInVehicle, use,
 } from '../src/economy-core.mjs';
-import { createEconomyUi, formatEconomyError } from '../src/economy-ui.mjs';
+import { createEconomyUi, formatEconomyError, VEHICLE_CATEGORY_LABELS } from '../src/economy-ui.mjs';
 import { quoteCatch } from '../src/fish-market.mjs';
 import { streetPlayControls } from '../src/game-hud.mjs';
 import { DEFAULT_LOCALE, setLocale } from '../src/i18n.mjs';
-import { CHASSIS_CLASSES, quoteVehicleTradeIn, VEHICLE_CATALOG } from '../src/vehicle-contract.mjs';
+import { SCOOTER_PERFORMANCE_PARTS } from '../src/scooter-contract.mjs';
+import { requiresRentalShop } from '../src/rental-shop.mjs';
+import { quoteVehicleTradeIn, VEHICLE_CATALOG, VEHICLE_CATEGORIES } from '../src/vehicle-contract.mjs';
 
 function makeMockElement(id) {
   const listeners = new Map();
@@ -96,7 +98,10 @@ test('economy-ui renders catalog products, activities, live wallet balance and e
 
 test('vehicle cards separate catalog groups and use confirmed purchase, selection, swap and reset receipts', async () => {
   const doc = makeMockDoc();
-  let state = { ...createEconomyState(), balance: 850 };
+  const paint = 'scooter-paint-xiangjiang-blue';
+  const upgrade = 'scooter-paint-chili-red';
+  const balance = quoteProduct('scooter') + quoteProduct(paint) + quoteProduct(upgrade) + 10;
+  let state = { ...createEconomyState(), balance };
   let operation = 0;
   let allowSelection = false;
   const commit = (fn, request) => {
@@ -112,8 +117,6 @@ test('vehicle cards separate catalog groups and use confirmed purchase, selectio
   ui.render(state);
   const shop = doc.getElementById('shop-panel');
   const bag = doc.getElementById('inventory-panel');
-  const paint = 'scooter-paint-xiangjiang-blue';
-  const upgrade = 'scooter-paint-chili-red';
   const street = shop.innerHTML.split('aria-label="街头玩具与装扮"')[1].split('</section>')[0];
   for (const sku of Object.keys(VEHICLE_PRODUCTS)) assert.ok(!street.includes(sku), sku);
   assert.match(shop.innerHTML, /需要电驴/);
@@ -140,12 +143,53 @@ test('vehicle cards separate catalog groups and use confirmed purchase, selectio
   ui.dispose();
 });
 
-test('vehicle dealer groups the ten models, preserves the scooter pass and renders confirmed transactions', async () => {
+test('shop displays interval-based shared transport rates and lets owners restore both performance slots', async () => {
+  const doc = makeMockDoc();
+  let state = { ...createEconomyState(), inventory: {
+    scooter: 1, [SCOOTER_PERFORMANCE_PARTS.tire]: 1, [SCOOTER_PERFORMANCE_PARTS.suspension]: 1,
+  } };
+  let sequence = 0;
+  const ui = createEconomyUi({ doc, onEquipVehiclePart({ sku }) {
+    const result = equipVehiclePart(state, { sku, operationId: `performance-${++sequence}` });
+    if (result.ok) state = result.snapshot;
+    return result;
+  } });
+  try {
+    ui.render(state);
+    const shop = doc.getElementById('shop-panel');
+    const bag = doc.getElementById('inventory-panel');
+    const sharedCard = shop.innerHTML.match(/<article[^>]+data-shared-mobility>[\s\S]*?<\/article>/)?.[0];
+    assert.match(sharedCard, /<h4>共享出行<\/h4>/);
+    assert.match(sharedCard, /<dt>丑团单车<\/dt>\s*<dd>2 长沙币\/30 分钟<\/dd>/);
+    assert.match(sharedCard, /<dt>拜拜电单车<\/dt>\s*<dd>3 长沙币\/15 分钟<\/dd>/);
+    assert.match(sharedCard, /<dt>来活分时汽车<\/dt>\s*<dd>5 长沙币\/15 分钟 \+ 1 长沙币\/公里（最低 15 长沙币）<\/dd>/);
+    assert.doesNotMatch(bag.innerHTML, /data-shared-mobility/);
+
+    for (const [slot, factory, upgrade] of [
+      ['tire', '原厂轮胎', '全天候雨胎'], ['suspension', '原厂后簧', '强化后簧'],
+    ]) {
+      const sku = SCOOTER_PERFORMANCE_PARTS[slot];
+      assert.match(bag.innerHTML, new RegExp(`<dt>原厂</dt><dd>${factory}</dd>`));
+      assert.match(bag.innerHTML, new RegExp(`<dt>候选件</dt><dd>${upgrade}</dd>`));
+      assert.equal((await ui.handleAction('equip-vehicle-part', sku)).ok, true);
+      assert.match(bag.innerHTML, new RegExp(`<dt>当前装备</dt><dd>${upgrade}</dd>`));
+      const resetSku = `scooter-stock-${slot}`;
+      assert.match(bag.innerHTML, new RegExp(`data-economy-action="equip-vehicle-part" data-sku="${resetSku}"`));
+      assert.equal((await ui.handleAction('equip-vehicle-part', resetSku)).ok, true);
+      assert.match(bag.innerHTML, new RegExp(`<dt>当前装备</dt><dd>${factory}</dd>`));
+    }
+  } finally {
+    ui.dispose();
+  }
+});
+
+test('vehicle dealer groups all 24 models, preserves the scooter pass and renders confirmed transactions', async () => {
   const doc = makeMockDoc();
   const shop = doc.getElementById('shop-panel');
   const bag = doc.getElementById('inventory-panel');
   const pricing = { shopId: 'vehicle-dealer', hour: 23 };
-  let state = { ...createEconomyState(), balance: 1000 };
+  const startingBalance = 5000;
+  let state = { ...createEconomyState(), balance: startingBalance };
   let operation = 0;
   function commit(fn, request) {
     const result = fn(state, { ...request, operationId: `dealer-${++operation}` }, pricing);
@@ -161,13 +205,27 @@ test('vehicle dealer groups the ten models, preserves the scooter pass and rende
   });
   try {
     ui.render(state);
-    assert.deepEqual([...shop.innerHTML.matchAll(/data-vehicle-chassis="([^"]+)"/g)].map(match => match[1]), CHASSIS_CLASSES);
-    const articles = [...shop.innerHTML.matchAll(/<article class="economy-card" data-sku="([^"]+)">([\s\S]*?)<\/article>/g)];
-    const models = articles.filter(([, sku]) => Object.hasOwn(VEHICLE_CATALOG, sku));
-    assert.equal(models.length, 10);
+    assert.deepEqual([...shop.innerHTML.matchAll(/data-vehicle-category="([^"]+)"/g)].map(match => match[1]), ['shared', ...VEHICLE_CATEGORIES]);
+    const sections = [...shop.innerHTML.matchAll(/<section[^>]+data-vehicle-category="([^"]+)">([\s\S]*?)<\/section>/g)];
+    const models = sections.flatMap(([, category, section]) => {
+      assert.ok(section.includes(VEHICLE_CATEGORY_LABELS[category]));
+      const articles = [...section.matchAll(/<article class="economy-card" data-sku="([^"]+)">([\s\S]*?)<\/article>/g)];
+      const group = articles.filter(([, sku]) => Object.hasOwn(VEHICLE_CATALOG, sku));
+      assert.deepEqual(group.map(([, sku]) => sku), Object.values(VEHICLE_CATALOG).filter(model => model.category === category).map(model => model.id));
+      return group;
+    });
+    assert.equal(models.length, 24);
     for (const [, sku, markup] of models) {
+      assert.ok(markup.includes(`<h3>${VEHICLE_CATALOG[sku].name}</h3>`), sku);
+      assert.match(markup, /<p class="economy-card-desc">[^<]+<\/p>/, sku);
+      assert.equal(markup.includes('租用此车请到专门租车门店提车和还车。'), requiresRentalShop(sku), sku);
       const actions = [...markup.matchAll(/data-economy-action="([^"]+)"/g)].map(match => match[1]);
       assert.deepEqual(actions, sku === 'bike' ? ['select-vehicle'] : ['test-drive', 'single-rent', 'day-rent', 'purchase', 'trade-in-vehicle']);
+      if (VEHICLE_CATALOG[sku].fixedPrice) {
+        const { dayRentalPrice, price } = VEHICLE_CATALOG[sku];
+        assert.ok(markup.includes(`日租 · ${dayRentalPrice} 长沙币`));
+        assert.ok(markup.includes(`${price} 长沙币`));
+      }
     }
     assert.ok(shop.innerHTML.includes(`data-economy-action="purchase" data-sku="${SCOOTER_RENTAL_SKU}"`));
     assert.match(bag.innerHTML, /暂无收支记录/);
@@ -188,7 +246,7 @@ test('vehicle dealer groups the ten models, preserves the scooter pass and rende
     assert.equal(ui.getPreferredVehicle(), 'bike');
     assert.equal((await ui.handleAction('single-rent', 'skateboard')).ok, true);
     const singleRate = quoteVehicleRental('skateboard', 'single-rent', pricing);
-    const finalBalance = 1000 - dayRate - buyPrice + tradeCredit - singleRate;
+    const finalBalance = startingBalance - dayRate - buyPrice + tradeCredit - singleRate;
     assert.equal(state.balance, finalBalance);
 
     setLocale('en');
@@ -196,7 +254,8 @@ test('vehicle dealer groups the ten models, preserves the scooter pass and rende
     const ledger = bag.innerHTML.slice(bag.innerHTML.indexOf('<h3 id="economy-ledger-title"'));
     assert.match(ledger, /Transaction history/);
     assert.match(ledger, /<time datetime="\d{4}-\d{2}-\d{2}T/);
-    assert.ok(ledger.indexOf('Single ride · Street skateboard') < ledger.indexOf('Trade in · Folding bicycle'));
+    const singleRide = ledger.indexOf('Single ride · Last Place Street Skateboard');
+    assert.ok(singleRide >= 0 && singleRide < ledger.indexOf('Trade in · Big Cloth Half-Fold Bike'));
     assert.ok(ledger.includes(`<td>+${tradeCredit} Changsha Coins</td>`));
     assert.ok(ledger.includes(`<td>-${buyPrice} Changsha Coins</td>`));
     assert.ok(ledger.includes(`<td>${finalBalance} Changsha Coins</td>`));
@@ -381,6 +440,11 @@ test('economy-ui renders completely in English without leftover Han characters',
     assert.doesNotMatch(invHtml, /\p{Script=Han}/u);
     assert.doesNotMatch(walletLabel, /\p{Script=Han}/u);
     assert.match(shopHtml, /Street Shop/);
+    assert.match(shopHtml, /<dt>Ugly Crew Bikes<\/dt>\s*<dd>2 Changsha Coins\/30 min<\/dd>/);
+    assert.match(shopHtml, /<dt>Bye-Bye E-Bikes<\/dt>\s*<dd>3 Changsha Coins\/15 min<\/dd>/);
+    assert.match(shopHtml, /<dt>Here Comes a Job Car Share<\/dt>\s*<dd>5 Changsha Coins\/15 min \+ 1 Changsha Coins\/km \(minimum 15 Changsha Coins\)<\/dd>/);
+    assert.match(shopHtml, /Plain Bait \(20 Portions\)<\/h3>\s*<span class="economy-price">10 Changsha Coins<\/span>/);
+    assert.match(shopHtml, /20 portions per pack \(enough for 20 casts\)\. Each cast uses one portion\./);
     assert.match(invHtml, /My Inventory/);
   } finally {
     setLocale(DEFAULT_LOCALE);

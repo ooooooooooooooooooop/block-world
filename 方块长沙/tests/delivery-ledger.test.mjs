@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deriveDeliverySettlementId } from '../src/delivery-contract.mjs';
+import { PRODUCTS } from '../src/economy-catalog.mjs';
 import { openEconomyStore } from '../src/economy-store.mjs';
 import { DEFAULT_VEHICLE_LOADOUT, resolveVehicleEntitlement } from '../src/scooter-contract.mjs';
 
@@ -102,7 +103,7 @@ export function indexedDBFixture({ failUpgrade = false, legacy } = {}) {
 }
 
 const legacy = {
-  namespace: 'offline', currency: 'changsha-coin', balance: 620, inventory: { 'iced-drink': 1 },
+  namespace: 'offline', currency: 'changsha-coin', balance: PRODUCTS.scooter.price + 20, inventory: { 'iced-drink': 1 },
   equipment: {}, orders: { old: { sku: 'iced-drink' } }, settlements: {}, operations: { old: 'purchase' },
 };
 const order = { operationId: 'run-a', routeId: 'test-route' };
@@ -119,6 +120,10 @@ function worldFixture() {
   return {
     version: route.version,
     parked: false,
+    vehicleKind: 'bike',
+    pricingContext: { hour: 12, weather: 'clear' },
+    getVehicleKind() { return this.vehicleKind; },
+    getPricingContext() { return this.pricingContext; },
     getRoute(id) { return id === route.routeId ? { ...route, version: this.version } : null; },
     verifyCheckpoint(run, input) {
       return verifiedLeg?.runId === run.runId && verifiedLeg.checkpointId === input.checkpointId &&
@@ -194,12 +199,45 @@ if (import.meta.main) {
     store.close();
   });
 
-  test('an active delivery survives reopening, rolls back on abort and settles only once across tabs', async () => {
+  test('the ledger checks freight capacity and entitlement while single delivery remains free', async () => {
     const deliveryWorld = worldFixture();
-    const fixture = indexedDBFixture({ legacy });
+    const fixture = indexedDBFixture({ legacy: { ...legacy, inventory: { 'cargo-trike': 1 } } });
+    const store = openEconomyStore({ ...fixture, deliveryWorld });
+    const bulk = { ...order, cargoTier: 'bulk' };
+    assert.equal((await store.beginDelivery(bulk)).code, 'delivery_vehicle_capacity');
+    deliveryWorld.vehicleKind = 'food-van';
+    assert.equal((await store.beginDelivery(bulk)).code, 'delivery_vehicle_capacity');
+    deliveryWorld.vehicleKind = 'cargo-trike';
+    assert.equal((await store.beginDelivery(bulk)).code, 'delivery_vehicle_capacity');
+    assert.equal((await store.beginDelivery({ ...bulk, lockedReward: 99999 })).code, 'invalid_delivery_input');
+    assert.equal((await store.beginDelivery({ ...bulk, pricingContext: { weather: 'rain' } })).code,
+      'invalid_delivery_input');
+    const batch = await store.beginDelivery({ ...order, cargoTier: 'batch' });
+    assert.equal(batch.ok, true);
+    assert.equal(batch.snapshot.delivery.cargoWeightKg, 80);
+    assert.equal(batch.snapshot.delivery.lockedReward, route.reward * 2);
+    await store.cancelDelivery({ runId: order.operationId });
+    deliveryWorld.vehicleKind = 'bike';
+    const single = await store.beginDelivery({ ...order, operationId: 'single' });
+    assert.equal(single.ok, true);
+    assert.equal(single.snapshot.delivery.cargoTier, 'single');
+    assert.equal(single.snapshot.delivery.lockedReward, route.reward);
+    store.close();
+  });
+
+  test('freight locks its quote across weather changes and reopening, and settles atomically only once', async () => {
+    const deliveryWorld = worldFixture();
+    deliveryWorld.vehicleKind = 'food-van';
+    const fixture = indexedDBFixture({ legacy: { ...legacy, inventory: { 'food-van': 1 } } });
     const opts = { ...fixture, deliveryWorld };
     const initial = openEconomyStore(opts);
-    await initial.beginDelivery(order);
+    const accepted = await initial.beginDelivery({ ...order, cargoTier: 'bulk' });
+    assert.equal(accepted.ok, true);
+    const lockedReward = route.reward * 4;
+    assert.equal(accepted.snapshot.delivery.lockedReward, lockedReward);
+    assert.equal(accepted.snapshot.delivery.cargoWeightKg, 220);
+    deliveryWorld.pricingContext.hour = 23;
+    deliveryWorld.pricingContext.weather = 'rain';
     await deliveryWorld.advance(initial, leg('mid'));
     initial.close();
 
@@ -210,29 +248,54 @@ if (import.meta.main) {
     assert.equal(reloaded.nextCheckpoint, 1);
     assert.equal(reloaded.activeRideMs, 10_000);
     assert.equal(reloaded.riddenDistance, 100);
+    assert.equal(reloaded.lockedReward, lockedReward);
+    assert.equal(reloaded.cargoWeightKg, 220);
     await deliveryWorld.advance(second, leg('finish'));
     deliveryWorld.parked = true;
 
     const before = fixture.committed();
     fixture.beforeCommit((tx, draft) => {
-      assert.equal(draft.balance, legacy.balance + route.reward);
+      assert.equal(draft.balance, legacy.balance + lockedReward);
       assert.equal(draft.delivery.status, 'completed');
-      assert.equal(Object.values(draft.settlements)[0].settlementId, complete.settlementId);
+      const [receipt] = Object.values(draft.settlements);
+      assert.equal(receipt.settlementId, complete.settlementId);
+      assert.equal(receipt.amount, lockedReward);
+      assert.equal(draft.ledger.at(-1).amount, lockedReward);
+      assert.equal(draft.ledger.at(-1).balanceAfter, draft.balance);
       tx.abort();
     });
     assert.equal((await first.completeDelivery(complete)).code, 'transaction_aborted');
     assert.deepEqual(fixture.committed(), before);
     const results = await Promise.all([first.completeDelivery(complete), second.completeDelivery(complete)]);
     assert.deepEqual(results.map(result => result.code).sort(), ['duplicate_settlement', 'ok']);
-    assert.equal(results.find(result => result.ok).effects[0].amount, route.reward);
-    await first.beginDelivery({ ...order, operationId: 'new-run' });
+    assert.equal(results.find(result => result.ok).effects[0].amount, lockedReward);
+    assert.equal(fixture.committed().ledger.length, 1);
+    const next = await first.beginDelivery({ ...order, operationId: 'new-run', cargoTier: 'bulk' });
+    assert.equal(next.snapshot.delivery.lockedReward, Math.round(lockedReward * 1.27));
     first.close();
     second.close();
 
     const reopened = openEconomyStore(opts);
     assert.equal((await reopened.completeDelivery(complete)).code, 'duplicate_settlement');
-    assert.equal((await reopened.snapshot()).snapshot.balance, legacy.balance + route.reward);
+    assert.equal((await reopened.snapshot()).snapshot.balance, legacy.balance + lockedReward);
     reopened.close();
+  });
+
+  test('a legacy active delivery without a quote can finish at its original fixed reward', async () => {
+    const deliveryWorld = worldFixture();
+    deliveryWorld.parked = true;
+    deliveryWorld.pricingContext = { hour: 23, weather: 'rain' };
+    const fixture = indexedDBFixture({ legacy: {
+      ...legacy,
+      operations: { ...legacy.operations, [order.operationId]: 'begin-delivery' },
+      delivery: { runId: order.operationId, routeId: route.routeId, routeVersion: route.version,
+        status: 'active', nextCheckpoint: 2, activeRideMs: 20_000, riddenDistance: 200 },
+    } });
+    const store = openEconomyStore({ ...fixture, deliveryWorld });
+    const result = await store.completeDelivery(complete);
+    assert.equal(result.ok, true);
+    assert.equal(result.snapshot.balance, legacy.balance + route.reward);
+    store.close();
   });
 
   test('rental consumes once after mount checks and commit, persists the ride, and never enables parts', async () => {

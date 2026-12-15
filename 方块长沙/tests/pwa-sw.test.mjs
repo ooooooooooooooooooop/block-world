@@ -7,7 +7,7 @@ import {registerOffline} from '../src/pwa.mjs';
 const root = new URL('../', import.meta.url);
 const origin = 'https://city.test/';
 const source = await readFile(new URL('sw.js', root), 'utf8');
-const version = 'development-5';
+const version = 'development-6';
 const shell = 'bw-shell-' + version;
 const data = 'bw-data-' + version, media = 'bw-media-' + version;
 const offlineEconomyModules = [
@@ -28,6 +28,8 @@ const offlineEconomyModules = [
   '/src/vehicle-contract.mjs',
   '/src/vehicle-motion.mjs',
   '/src/vehicle-models.mjs',
+  '/src/rental-shop.mjs',
+  '/src/taxi-service.mjs',
   '/src/delivery-contract.mjs',
   '/src/delivery-routes.mjs',
   '/src/delivery.mjs',
@@ -142,7 +144,7 @@ test('install precaches the shell and fails on an incomplete response', async ()
   for (const roomPath of lazyRoomModules) {
     assert.ok(!paths.includes(roomPath), `lazyRoomModule must not be precached in shell: ${roomPath}`);
   }
-  assert.ok(paths.every(path => !path.startsWith('/data/')));
+  assert.deepEqual(paths.filter(path => path.startsWith('/data/')), ['/data/street-life.json']);
   const failed = worker();
   failed.setNetwork(() => new Response('', {status: 201}));
   await assert.rejects(failed.event('install'), /Incomplete offline shell/);

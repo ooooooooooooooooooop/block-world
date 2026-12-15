@@ -1,12 +1,13 @@
 import {
   ACTIVITIES, CURRENCY, DEFAULT_FISHING_LOADOUT, FISHING_BAITS, FISHING_RODS, PRODUCTS,
-  quoteProduct, quoteVehicleRental, SCOOTER_SKU, SCOOTER_RENTAL_SKU, VEHICLE_PRODUCTS,
+  quoteProduct, quoteVehicleRental, SCOOTER_SKU, SCOOTER_RENTAL_SKU, SHARED_MOBILITY_RATES, VEHICLE_PRODUCTS,
 } from './economy-catalog.mjs';
-import { resolveVehicleEntitlement, VEHICLE_PART_SLOTS } from './scooter-contract.mjs';
+import { resolveVehicleEntitlement, SCOOTER_PERFORMANCE_PARTS } from './scooter-contract.mjs';
 import { ECONOMY_CODES } from './economy-core.mjs';
 import { getMarketSpecies, quoteCatch } from './fish-market.mjs';
 import { getLocale, localizedPack, message, t } from './i18n.mjs';
-import { CHASSIS_CLASSES, resolveUniversalVehicleEntitlement, VEHICLE_CATALOG, vehicleSpec } from './vehicle-contract.mjs';
+import { requiresRentalShop } from './rental-shop.mjs';
+import { resolveUniversalVehicleEntitlement, VEHICLE_CATALOG, VEHICLE_CATEGORIES, vehicleSpec } from './vehicle-contract.mjs';
 
 const C = ECONOMY_CODES;
 
@@ -37,10 +38,13 @@ export const ECONOMY_SLOT_LABELS = Object.freeze({
   rear: '车尾',
   front: '车头',
   wind: '挡风',
+  tire: '轮胎',
+  suspension: '后悬挂',
 });
 
 const FACTORY_LABELS = Object.freeze({
   paint: '原厂车漆', horn: '原厂喇叭', rear: '原厂后座', front: '原厂车头', wind: '无挡风被',
+  tire: '原厂轮胎', suspension: '原厂后簧',
 });
 
 const RARITY_LABELS = Object.freeze({
@@ -49,11 +53,14 @@ const RARITY_LABELS = Object.freeze({
   rare: '稀有',
 });
 
-const CHASSIS_LABELS = Object.freeze({
-  'human-light': '轻型人力底盘',
-  'powered-two-wheel': '动力两轮底盘',
-  'cargo-trike': '载货三轮底盘',
-  'urban-four-wheel': '城市四轮底盘',
+export const VEHICLE_CATEGORY_LABELS = Object.freeze({
+  bicycle: '自行车',
+  ebike: '电动车',
+  moped: '踏板摩托',
+  motorcycle: '跨骑摩托',
+  'trike-van': '三轮与商用',
+  car: '城市四轮汽车',
+  shared: '共享出行',
 });
 
 const VEHICLE_ACTION_LABELS = Object.freeze({
@@ -70,22 +77,40 @@ export const ECONOMY_PRODUCT_DESCRIPTIONS = Object.freeze({
   'glow-bracelet': '佩戴在手腕上的夜光手环，夜晚逛街更显眼。',
   'bouncing-duck-hat': '走路会跟着轻轻弹跳的小鸭帽，自在又俏皮。',
   'basic-rod': '免费基础钓竿，手感均衡，随时可切回使用。',
+  'rod-rental': '租一支入门竿，抛竿时消耗一次租用。',
+  'bamboo-rod': '手感均衡的入门竹竿，买下后可反复使用。',
   'elastic-rod': '韧性更好，缓冲急冲鱼的爆发拉力，张力更容易稳住。',
   'carbon-rod': '轻巧灵敏，收线更快、控线更利落，适合挑战大鱼。',
   'plain-bait': '免费普通鱼饵，不限量供应，随时都能甩竿。',
+  'plain-bait-pack': '一包 20 份（可用 20 竿），每竿消耗 1 份。',
   'quick-bait': '香味散得快，等鱼咬钩时间缩短约 25%（每竿消耗 1 份）。',
   'large-fish-bait': '重窝诱大物，大鱼上钩几率提升 60%（每竿消耗 1 份）。',
   'surge-fish-bait': '更易吸引翘嘴、桂鱼、鲢鱼等急冲型鱼类（每竿消耗 1 份）。',
   [SCOOTER_SKU]: '可长久使用，也能换车漆、喇叭和前后配件。',
   [SCOOTER_RENTAL_SKU]: '下一次成功骑上电驴时使用，租用车保留原厂配置。',
+  bike: '免费骑行，能捎一格小件货物。',
+  'road-bike': '踩踏响应直接，硬朗车架传回更多路感。',
   skateboard: '短轴距，转向灵活，适合穿过窄巷。',
   'folding-bike': '比免费单车更轻巧，仍能搭载少量货物。',
+  'smart-ebike': '低速好控制，过路缝比打工电驴更柔和。',
   'retro-moped': '加速快，适合沿主路骑行。',
+  'sport-moto': '油门响应快，悬挂偏硬，路面起伏更直接。',
   'cargo-trike': '敞开式货斗，可装载大件货物。',
   'canopy-trike': '带顶棚的货运三轮，转弯需要留出空间。',
   'micro-ev': '紧凑四轮代步车，适合走主路。',
   'changsha-taxi': '长沙街头常见的出租车型，适合沿主路巡游。',
   'food-van': '车身宽，载货空间大，适合在主路行驶。',
+  'hybrid-sedan': '绿牌三厢，起步平顺，后备厢可装四格货物。',
+  'city-hatchback': '短尾两厢，转弯省空间，适合在街口掉头。',
+  'star-hatch': '小巧两厢，过接缝比剁椒鱼头更柔和。',
+  'urban-suv': '高底盘配车顶行李架，雨天更稳，可载五格、最多 180 公斤。',
+  'sport-coupe': '低趴溜背配尾翼，起步快，刹车干脆。',
+  'cargo-van': '平顶方厢配侧滑门，可载六格、最多 260 公斤。',
+  'luxury-suv': '悬挂滤震柔和，后排安静，能装六格行李。',
+  'luxury-sedan': '滤震与隔音出色，后排几乎听不见路面杂音。',
+  'hardcore-g': '坐姿高、视野开阔，悬挂比豪华轿车硬朗。',
+  supercar: '低坐姿带来直接路感，起步和制动都很迅速。',
+  'heavy-adv': '高坐姿配柔韧悬挂，过起伏路面更从容。',
   'scooter-paint-xiangjiang-blue': '换上清透的湘江蓝车漆。',
   'scooter-paint-chili-red': '换上醒目的辣椒红车漆。',
   'scooter-horn-dual': '把原厂提示音换成双音电子喇叭。',
@@ -93,6 +118,8 @@ export const ECONOMY_PRODUCT_DESCRIPTIONS = Object.freeze({
   'scooter-rear-utility-box': '后座装上低调的实用尾箱。',
   'scooter-front-rattan-basket': '车头加上一只藤纹前篮。',
   'scooter-wind-plaid-quilt': '在车头挂上一床格纹挡风被。',
+  [SCOOTER_PERFORMANCE_PARTS.tire]: '雨天刹车更利落，转向打滑更少。',
+  [SCOOTER_PERFORMANCE_PARTS.suspension]: '减轻车身俯仰晃动，重载起步和爬坡更稳。',
 });
 
 export const ECONOMY_ACTIVITY_DESCRIPTIONS = Object.freeze({
@@ -119,11 +146,13 @@ export const ECONOMY_ERROR_MESSAGES = Object.freeze({
   [C.INVALID_VEHICLE_INPUT]: '载具操作无效，请重试。',
   [C.VEHICLE_RENTAL_ACTIVE]: '已有有效的试驾或租用，请结束后再试。',
   [C.VEHICLE_PAYMENT_UNVERIFIED]: '找不到可核验的购车记录，暂无法置换。',
+  RENTAL_SHOP_REQUIRED: '租用此车请到专门租车门店提车和还车。',
   [C.MOUNT_FAILED]: '这里暂时无法骑行，换个宽敞的地方再试。',
   [C.RIDE_ACTIVE]: '请先结束当前骑行。',
   [C.NO_ACTIVE_RIDE]: '当前没有租用骑行。',
   [C.INVALID_DELIVERY_INPUT]: '配送操作无效，请重试。',
   [C.DELIVERY_ACTIVE]: '已有配送进行中。',
+  [C.DELIVERY_VEHICLE_CAPACITY]: '当前车辆装不下这单货。',
   [C.UNKNOWN_DELIVERY_ROUTE]: '未找到这条配送路线。',
   [C.NO_ACTIVE_DELIVERY]: '当前没有进行中的配送。',
   [C.DELIVERY_VERSION_CHANGED]: '配送路线已经更新，请重新接单。',
@@ -163,6 +192,9 @@ export function formatEconomyError(code) {
 function isFishingSku(sku) {
   return Object.hasOwn(FISHING_RODS, sku) || Object.hasOwn(FISHING_BAITS, sku);
 }
+
+const fishingProducts = [...Object.getOwnPropertyNames(FISHING_RODS), ...Object.getOwnPropertyNames(FISHING_BAITS)]
+  .map(sku => [sku, PRODUCTS[sku]]);
 
 function isFreeFishingSku(sku) {
   return sku === DEFAULT_FISHING_LOADOUT.rodSku || sku === DEFAULT_FISHING_LOADOUT.baitSku;
@@ -389,10 +421,9 @@ export function createEconomyUi({
     const choose = (sku, name) => button('select-vehicle', sku, '选用', {
       pressed: selected === sku, disabled: sku !== 'bike' && !usable, name,
     });
-    const vehicles = CHASSIS_CLASSES.map(chassis => {
-      let cards = Object.values(VEHICLE_CATALOG).filter(model => model.chassis === chassis).map(model => {
-        const { id: sku } = model;
-        const name = sku === SCOOTER_SKU ? VEHICLE_PRODUCTS[sku].name : model.name;
+    const vehicles = VEHICLE_CATEGORIES.map(category => {
+      let cards = Object.values(VEHICLE_CATALOG).filter(model => model.category === category).map(model => {
+        const { id: sku, name } = model;
         if (sku === 'bike') return card(sku, model, '', choose(sku, name));
         const access = resolveUniversalVehicleEntitlement(snapshot, sku, nowMs);
         const owned = access.mode === 'owned';
@@ -419,9 +450,11 @@ export function createEconomyUi({
         }
         const accessLabel = selectable && !owned ? VEHICLE_ACTION_LABELS[access.mode] : null;
         const detail = accessLabel ? `<span class="economy-stock">${escape(t(accessLabel))}</span>` : stock(owned);
-        return card(sku, { name, price }, detail, actions.join(''));
+        const shopNote = inShop && requiresRentalShop(sku)
+          ? `<p class="economy-card-desc">${escape(t(ECONOMY_ERROR_MESSAGES.RENTAL_SHOP_REQUIRED))}</p>` : '';
+        return card(sku, { name, price }, detail + shopNote, actions.join(''));
       }).join('');
-      if (chassis === VEHICLE_CATALOG.scooter.chassis && (inShop || legacyPass)) {
+      if (category === VEHICLE_CATALOG.scooter.category && (inShop || legacyPass)) {
         const sku = SCOOTER_RENTAL_SKU;
         const item = { ...VEHICLE_PRODUCTS[sku], price: quoteProduct(sku, pricingContext) };
         const purchase = inShop && (ownsScooter || snapshot?.vehicleRide || (rentalMode && rentalMode !== 'free'))
@@ -429,8 +462,8 @@ export function createEconomyUi({
           : shopButton(sku, item, legacyPass, false);
         cards += card(sku, item, stock(legacyPass), purchase + (legacyPass ? choose(SCOOTER_SKU, item.name) : ''));
       }
-      return cards && `<section class="economy-section" data-vehicle-chassis="${chassis}">
-        <h4 class="economy-section-title">${escape(t(CHASSIS_LABELS[chassis]))}</h4><div class="economy-grid">${cards}</div>
+      return cards && `<section class="economy-section" data-vehicle-category="${category}">
+        <h4 class="economy-section-title">${escape(t(VEHICLE_CATEGORY_LABELS[category]))}</h4><div class="economy-grid">${cards}</div>
       </section>`;
     }).join('');
     const parts = Object.entries(VEHICLE_PRODUCTS).flatMap(([sku, item]) => {
@@ -453,8 +486,17 @@ export function createEconomyUi({
       return [card(sku, offer, `<span class="economy-badge">${escape(t(ECONOMY_SLOT_LABELS[slot]))}</span>${stock(owned)}${compare}`,
         shopButton(sku, offer, owned, !ownsScooter) + install + reset)];
     }).join('');
+    const sharedMobility = inShop ? `<article class="economy-card" data-vehicle-category="shared" data-shared-mobility>
+      <div class="economy-card-head"><h4>${escape(t(VEHICLE_CATEGORY_LABELS.shared))}</h4></div>
+      <dl class="vehicle-comparison">${Object.values(SHARED_MOBILITY_RATES).map(({ name, intervalMs, intervalFee, perKm, minimumFee }) => {
+        const timeRate = message`${formatCoins(intervalFee)}/${intervalMs / 60_000} 分钟`;
+        const distanceRate = perKm > 0 ? message` + ${formatCoins(perKm)}/公里` : '';
+        const minimum = minimumFee > 0 ? message`（最低 ${formatCoins(minimumFee)}）` : '';
+        return `<div><dt>${escape(t(name))}</dt><dd>${escape(timeRate + distanceRate + minimum)}</dd></div>`;
+      }).join('')}</dl>
+    </article>` : '';
     return {
-      vehicles: `<h3 class="economy-section-title">${escape(t('车辆'))}</h3>${vehicles}`,
+      vehicles: `<h3 class="economy-section-title">${escape(t('车辆'))}</h3>${sharedMobility}${vehicles}`,
       parts: `<h3 class="economy-section-title">${escape(t('改装'))}</h3>`,
       preview: parts ? `<div class="economy-grid">${parts}</div>` : `<p class="empty-note">${escape(t('背包里还没有改装件。'))}</p>`,
     };
@@ -546,10 +588,8 @@ export function createEconomyUi({
         </article>`;
       }).join('');
 
-    const fishingCards = [
-      ...Object.entries(FISHING_RODS),
-      ...Object.entries(FISHING_BAITS),
-    ].map(([sku, item]) => renderFishingCard(sku, item, { balance, inventory, loadout, usable, inShop: true })).join('');
+    const fishingCards = fishingProducts
+      .map(([sku, item]) => renderFishingCard(sku, item, { balance, inventory, loadout, usable, inShop: true })).join('');
 
     const fishMarketMarkup = renderCatchList(basketEntries, {
       usable,
@@ -617,10 +657,9 @@ export function createEconomyUi({
     const ownedStreetEntries = Object.entries(PRODUCTS)
       .filter(([sku]) => !isFishingSku(sku) && !Object.hasOwn(VEHICLE_PRODUCTS, sku) && (inventory[sku] ?? 0) > 0);
 
-    const fishingLoadoutCards = [
-      ...Object.entries(FISHING_RODS).filter(([sku]) => isFreeFishingSku(sku) || (inventory[sku] ?? 0) > 0 || loadout.rodSku === sku),
-      ...Object.entries(FISHING_BAITS).filter(([sku]) => isFreeFishingSku(sku) || (inventory[sku] ?? 0) > 0 || loadout.baitSku === sku),
-    ].map(([sku, item]) => renderFishingCard(sku, item, { balance, inventory, loadout, usable, inShop: false })).join('');
+    const fishingLoadoutCards = fishingProducts
+      .filter(([sku]) => isFreeFishingSku(sku) || (inventory[sku] ?? 0) > 0 || loadout.rodSku === sku || loadout.baitSku === sku)
+      .map(([sku, item]) => renderFishingCard(sku, item, { balance, inventory, loadout, usable, inShop: false })).join('');
 
     const basketMarkup = renderCatchList(basketEntries, {
       usable,
@@ -817,7 +856,7 @@ export function createEconomyUi({
     }
 
     const sku = targetId;
-    const factorySlot = action === 'equip-vehicle-part' ? VEHICLE_PART_SLOTS.find(slot => sku === `scooter-stock-${slot}`) : null;
+    const factorySlot = action === 'equip-vehicle-part' ? Object.keys(FACTORY_LABELS).find(slot => sku === `scooter-stock-${slot}`) : null;
     const item = factorySlot ? { name: FACTORY_LABELS[factorySlot], slot: factorySlot, kind: 'vehicle-part' }
       : Object.hasOwn(PRODUCTS, sku) ? PRODUCTS[sku] : null;
     if (!item) {

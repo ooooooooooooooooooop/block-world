@@ -9,7 +9,7 @@ import {createStreetTricks} from './street-tricks.mjs';
 import {createStreetHorn,createStreetToys} from './street-toys.mjs';
 import {createRiverPlay,RIVER_FISHING_RANGE_M} from './river-play.mjs';
 import {exposeWorldDebug} from './world-debug.mjs';
-import {bikeBodyPoints,classifyRideBand} from './bike-motion.mjs';
+import {bikeBodyPoints,classifyRideBand,stepBike,stepScooter} from './bike-motion.mjs';
 import {createBikeModel} from './bike-model.mjs';
 import {createScooterModel,SCOOTER_PART_IDS} from './scooter-model.mjs';
 import {createDefaultVehicleMotion,FIXED_PHYSICS_STEP,MAX_FRAME_DT,normalizeVehicleLoadout,sanitizeRideDisplay,VEHICLE_KINDS,vehicleProfile} from './scooter-contract.mjs';
@@ -1169,6 +1169,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     universalVehicle=null;
   }
   let vehicleLoadout=normalizeVehicleLoadout(),scooterLoadout=vehicleLoadout;
+  let deliveryCargoWeightKg=0;
   let scooterTime=0,rideFrame,rideFrameTime=0,rideSampleMs=0,positionRevision=0;
   let scooterVisual=null,scooterVisualDt=0,rideThrottle=0,rideBrake=false;
   function clearRideTiming(){
@@ -1211,7 +1212,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     mobility.vehicleKind,phase:mobility.phase,
     speed:mobility.speed,steer:mobility.steer,bikePitch:mobility.pitch,bikeLean:mobility.lean,dt});
   let bellAt=-Infinity, afterDismount=null, baseFov=camera.fov, bikeFov=0, bikeView=0, suppressJump=false;
-  let orbitTarget=STREET_ORBIT_METRES, orbitDistance=STREET_ORBIT_METRES, lastOrbitZoom;
+  let orbitTarget=STREET_ORBIT_METRES, orbitDistance=STREET_ORBIT_METRES, lastOrbitZoom, cruiseYaw=null;
   let welcomePreview=false;
   const handlebars=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial(),6);
   handlebars.name='first-person-bike-handlebars';
@@ -1363,14 +1364,19 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     };
     const underground=wuyiUndergroundSoundscape(player,ground.support);
     const support=Math.abs(player.y-ground.support?.y)<2?ground.support:null;
+    const vehicle=riding()?vehicleSpec(mobility.vehicleKind):null;
+    const rideSpeed=vehicle?Math.abs(mobility.speed):0;
     return {...regionalAmbience(player,entries.values(),{
       support,time:timeMode,weather,underBridge:ground.shelter==='bridge',
       trafficActivity:traffic.activityAt(player.x,player.y,player.z),npcDensity:nearbyNpcDensity(player,npcs),
     }),...(underground?{...underground,legacyRoad:0}:{}),
       place:underground?{placeId:null,weight:0}:representativePlace({x:player.x,y:player.groundY,z:player.z}),
-      bikeSpeed:riding()?mobility.speed:0,
-      ride:riding()&&mobility.vehicleKind==='scooter'?{kind:'scooter',horn:scooterLoadout.horn,
-        speed:mobility.speed,throttle:rideThrottle,brake:rideBrake,stunt:mobility.stunt,
+      bikeSpeed:rideSpeed,
+      ride:vehicle?{kind:vehicle.id,chassis:vehicle.chassis,
+        ...(vehicle.id==='scooter'?{horn:scooterLoadout.horn}:{}),
+        speed:rideSpeed,throttle:rideThrottle,brake:rideBrake,stunt:mobility.stunt,
+        reversing:mobility.reversing===true||mobility.speed<0,
+        cargoWeightKg:Math.min(deliveryCargoWeightKg,vehicle.cargoWeightKg),
         slip:Math.abs(mobility.slip),wetness:Number(weather==='rain'&&ground.shelter==='outdoor')}:null,
       acousticEnclosure:ground.enclosure,
       footsteps:footsteps.filter(step=>stepClock-step.at<.3),
@@ -2450,7 +2456,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     sweepActors,entries,segmentHitsFurniture,buildingAt,traceWalk,walkStep,ACTOR_HEIGHT,ACTOR_BODY,bodyHeading,
   };
   const {bikeSite,resetBike:resetVehicle,mountBike,requestBikeDismount:dismountBike,requestBikeToggle:toggleBike,stopMovement:stopVehicle,ringBikeBell,updateBikeAhead,updateBike}=createWorldBike({
-    ...bikeGeometry,bodyFootprintFits,mobility,
+    ...bikeGeometry,bodyFootprintFits,mobility,stepRide:stepLegacyRide,
     emitNotice:(message,details)=>emitNotice(details.code==='bike-mount'&&mobility.vehicleKind==='scooter'?
       '滴，电驴已启动':message,details),
     player,refreshActorBodies:()=>refreshActorBodies(),standingSupport,
@@ -2840,13 +2846,25 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     return normalizeVehicleLoadout(loadout);
   }
-  function setVehicleLoadout(loadout){
+  function setVehicleLoadout(loadout,delivery){
+    if(delivery!==undefined){
+      deliveryCargoWeightKg=delivery?.status==='active'&&Number.isFinite(delivery.cargoWeightKg)
+        ?Math.max(0,delivery.cargoWeightKg):0;
+    }
     vehicleLoadout=normalizedWorldLoadout(loadout);
     if(vehicleLoadout.modelId==='scooter'){
       scooterLoadout=vehicleLoadout;
       scooter.setLoadout(scooterLoadout);
     }
     return {...vehicleLoadout};
+  }
+  function stepLegacyRide(kind,state,command,dt,env){
+    if(kind==='bike')return stepBike(state,command,dt,env);
+    if(!deliveryCargoWeightKg&&!(env.wet&&scooterLoadout.tire)&&!scooterLoadout.suspension){
+      return stepScooter(state,command,dt,env);
+    }
+    return stepUniversalVehicle({...state,vehicleId:kind,remainder:0},command,dt,
+      {...env,loadout:scooterLoadout,cargoWeightKg:deliveryCargoWeightKg});
   }
   function vehicleMountRestriction(kind,loadout=vehicleLoadout){
     if(disposed||!vehicleSpec(kind))return 'invalid-vehicle';
@@ -3106,7 +3124,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     let from={x:player.x,y:player.groundY,z:player.z},distance=0,reason=null;
     for(let i=0;i<steps;i++){
       const next=stepUniversalVehicle(mobility,command,FIXED_PHYSICS_STEP,
-        {wet,stopping,slope:Math.tan(mobility.groundPitch)});
+        {wet,stopping,slope:Math.tan(mobility.groundPitch),loadout:vehicleLoadout,cargoWeightKg:deliveryCargoWeightKg});
       rideSampleMs+=FIXED_PHYSICS_STEP*1000;
       if(next.distance>0){
         const to={x:from.x+next.dx,z:from.z+next.dz};
@@ -3549,6 +3567,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       pitch:THREE.MathUtils.lerp(player.pitch,benchCamera.pitch,benchBlend),
     }:player;
     const mode=photoMode?(photoOptions.view||'first'):cameraMode;
+    const vehicle=riding()?vehicleSpec(mobility.vehicleKind):null;
+    const cruise=!photoMode&&mode==='third'&&vehicle?.chassis==='urban-four-wheel';
+    if(!cruise)cruiseYaw=null;
     const seatOffset=streetSeat?.40:benchBlend*.62;
     const focusX=benchBlend?THREE.MathUtils.lerp(player.x,benchCamera.x,benchBlend):player.x;
     const focusZ=benchBlend?THREE.MathUtils.lerp(player.z,benchCamera.z,benchBlend):player.z;
@@ -3563,7 +3584,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     bikeView+=((riding()?1:0)-bikeView)*blend;
     if(!photoMode){
       const sprint=universalVehicle?vehicleSpec(mobility.vehicleKind).dynamics.boostSpeed:vehicleProfile(mobility.vehicleKind).speed.sprint;
-      bikeFov+=((riding()?5*mobility.speed/sprint:0)-bikeFov)*blend;
+      const speedFov=cruise?1.5:5;
+      bikeFov+=((riding()?speedFov*Math.abs(mobility.speed)/sprint:0)-bikeFov)*blend;
       const fov=Math.min(85,baseFov+bikeFov);
       if(camera.fov!==fov){camera.fov=fov;camera.updateProjectionMatrix();}
     }
@@ -3609,19 +3631,31 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       const companion=photoMode&&mode==='selfie'?npcs.find(n=>npcId(n)===photoOptions.companionId):null;
       const anchor=companion?{x:(player.x+companion.root.position.x)/2,y:(cameraFeetY+companion.root.position.y)/2,z:(player.z+companion.root.position.z)/2}:{x:focusX,y:cameraFeetY-seatOffset,z:focusZ};
       const portrait=photoMode&&mode==='selfie'?photoAim.framing:null;
-      const orbitMeters=orbitDistance+.7*bikeView;
-      const pitch=clampCameraPitch(aim.pitch-.10*bikeView);
+      const roof=cruise?vehicle.dimensions.height:0;
+      const anchorHeight=cruise?roof+.45:riderEyeOffset;
+      const orbitMeters=cruise?orbitDistance+1.4+vehicle.dimensions.length*.20:orbitDistance+.7*bikeView;
+      const pitch=cruise?clamp(-.07+(aim.pitch+.12)*.33,-.29,.035):clampCameraPitch(aim.pitch-.10*bikeView);
+      let yaw=aim.yaw-.43*bikeView;
+      if(cruise){
+        if(cruiseYaw===null||dt<=0)cruiseYaw=aim.yaw;
+        else{
+          const turn=aim.yaw-cruiseYaw;
+          cruiseYaw+=Math.atan2(Math.sin(turn),Math.cos(turn))*(1-Math.exp(-dt/.12));
+        }
+        yaw=cruiseYaw;
+      }
       const radius=photoMode?Math.max(15,(portrait?.orbitMeters??PHOTO_ORBIT_METRES)+4):orbitMeters+4;
-      const occluders=cameraOccludersAt({...anchor,y:anchor.y+riderEyeOffset},radius);
+      const occluders=cameraOccludersAt({...anchor,y:anchor.y+anchorHeight},radius);
       const x=anchor.x-renderOriginX,z=anchor.z-renderOriginZ;
       const passageEyeY=passage?passageCamera.eyeY({x,z,supportY:support.y,feetY:anchor.y,
-        eyeOffset:riderEyeOffset-WALKING_EYE_HEIGHT,occluders}):null;
+        eyeOffset:anchorHeight-WALKING_EYE_HEIGHT,occluders}):null;
       passageCamera.setNear(dt,passage?{thirdPerson:true,occluders}:undefined);
-      const rigState=cameraRig.update({x,y:anchor.y,z,yaw:aim.yaw-.43*bikeView,
+      const rigState=cameraRig.update({x,y:anchor.y,z,yaw,
         pitch,photo:photoMode,dt,occluders,passageEyeY,
         groundAt:(cameraX,cameraZ)=>sampleAt(cameraX+renderOriginX,cameraZ+renderOriginZ),
-        ...(!photoMode?{orbitMeters,anchorHeight:riderEyeOffset,eyeHeight:riderEyeOffset+.18*bikeView,
-          targetHeight:THREE.MathUtils.lerp(CHARACTER_BODY.shoulderY,riderEyeOffset-.20,bikeView)}:{}),...portrait});
+        ...(!photoMode?{orbitMeters,anchorHeight,eyeHeight:cruise?roof+.65:riderEyeOffset+.18*bikeView,
+          targetHeight:cruise?roof+.12:THREE.MathUtils.lerp(CHARACTER_BODY.shoulderY,riderEyeOffset-.20,bikeView),
+          ...(cruise?{lookAhead:vehicle.dimensions.length/2+5}:{})}:{}),...portrait});
       syncPlayerVisibility(mode,rigState);
       if(photoMode&&mode==='selfie') {
         playerMade.root.rotation.y=bodyHeading(camera.position.x+renderOriginX-player.x,camera.position.z+renderOriginZ-player.z);
@@ -3908,6 +3942,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     aim.yaw += Number(input.yawDelta)||0;
     aim.pitch=clampCameraPitch(aim.pitch+(Number(input.pitchDelta)||0),photoMode&&photoOptions.view==='selfie');
     if(wasRiding){
+      rideBrake=command.brake||command.jump||command.forward<0||mobility.mode==='stopping';
+      rideThrottle=rideBrake?0:clamp(command.forward,0,1);
       if(universalVehicle){
         updateUniversalVehicle(dt,command,frame);
       }else if(mobility.vehicleKind==='scooter'){
@@ -3919,8 +3955,6 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         const simulated=steps*FIXED_PHYSICS_STEP;
         scooterTime=Math.max(0,scooterTime-simulated);
         rideSampleMs=simulated*1000;
-        rideBrake=command.brake||command.jump||command.forward<0||mobility.mode==='stopping';
-        rideThrottle=rideBrake?0:clamp(command.forward,0,1);
         if(steps){
           scooterVisualDt+=simulated;
           updateBike(simulated,command);

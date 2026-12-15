@@ -5,6 +5,10 @@ export const FIXED_PHYSICS_STEP = 1 / 120;
 export const MAX_FRAME_DT = 0.05;
 export const RIDE_INVITE_MS = 15_000;
 export const VEHICLE_PART_SLOTS = Object.freeze(['paint', 'horn', 'rear', 'front', 'wind']);
+export const SCOOTER_PERFORMANCE_PARTS = Object.freeze({
+  tire: 'scooter-tire-rain',
+  suspension: 'scooter-suspension-heavy',
+});
 export const SCOOTER_DOM_IDS = Object.freeze([
   'vehicle-picker', 'vehicle-loadout', 'vehicle-preview', 'touch-wheelie', 'touch-brake',
   'delivery-board', 'delivery-status', 'delivery-action', 'ride-challenge', 'ride-challenge-status',
@@ -88,6 +92,11 @@ export function normalizeVehicleLoadout(raw) {
   for (const slot of VEHICLE_PART_SLOTS) {
     loadout[slot] = loadout.modelId === SCOOTER_PROFILE.modelId ? partId(slot, input[slot]) : null;
   }
+  if (loadout.modelId === SCOOTER_PROFILE.modelId) {
+    for (const [slot, sku] of Object.entries(SCOOTER_PERFORMANCE_PARTS)) {
+      if (input[slot] === sku) loadout[slot] = sku;
+    }
+  }
   return loadout;
 }
 
@@ -117,6 +126,9 @@ export function resolveVehicleEntitlement(snapshot, desiredKind) {
     if (equipped.modelId === loadout.modelId) {
       for (const slot of VEHICLE_PART_SLOTS) {
         if (hasStock(inventory, equipped[slot])) loadout[slot] = equipped[slot];
+      }
+      for (const [slot, sku] of Object.entries(SCOOTER_PERFORMANCE_PARTS)) {
+        if (equipped[slot] === sku && hasStock(inventory, sku)) loadout[slot] = sku;
       }
     }
   }

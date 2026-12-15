@@ -11,10 +11,11 @@ import { WUYI_TRANSIT_EXITS } from '../src/place-interactions.mjs';
 import { streetPlayControls } from '../src/game-hud.mjs';
 import { createFoodPlay } from '../src/food-play.mjs';
 import { createRiverPlay, RIVER_CATCH_POOL, riverBenchView } from '../src/river-play.mjs';
-import { ACTIVITIES, CURRENCY, PRODUCTS } from '../src/economy-catalog.mjs';
+import { ACTIVITIES, CURRENCY, PRODUCTS, SHARED_MOBILITY_RATES } from '../src/economy-catalog.mjs';
 import { ECONOMY_CODES } from '../src/economy-core.mjs';
 import { VEHICLE_CATALOG } from '../src/vehicle-contract.mjs';
-import { ECONOMY_ACTIVITY_DESCRIPTIONS, ECONOMY_ERROR_MESSAGES, ECONOMY_PRODUCT_DESCRIPTIONS, formatCoins, formatEconomyError } from '../src/economy-ui.mjs';
+import { RENTAL_SHOPS } from '../src/rental-shop.mjs';
+import { ECONOMY_ACTIVITY_DESCRIPTIONS, ECONOMY_ERROR_MESSAGES, ECONOMY_PRODUCT_DESCRIPTIONS, formatCoins, formatEconomyError, VEHICLE_CATEGORY_LABELS } from '../src/economy-ui.mjs';
 
 const pack = name => readFile(new URL('../data/' + name + '.json', import.meta.url), 'utf8').then(JSON.parse);
 
@@ -193,6 +194,7 @@ test('English covers core Changsha landmarks and commercial places without dupli
     assert.equal(seen.has(key), false, `duplicate EN key: ${key}`);
     seen.add(key);
   }
+  assert.deepEqual(seen, new Set(Object.keys(EN)));
   const corePlaces = [
     '平和堂百货', '长沙IFS', '长沙国金中心', '五一广场钢廊架', '新世界百货', '王府井百货',
     '黄兴南路步行商业街', '坡子街', '火宫殿', '杜甫江阁', '橘子洲', '岳麓山', '爱晚亭',
@@ -220,10 +222,26 @@ test('English covers economy products, activities, fishing species, currency and
     assert.equal(t(ECONOMY_PRODUCT_DESCRIPTIONS['hot-milk-tea']), 'Enjoy a fresh milk tea, or share one with a neighbour or friend.');
     assert.doesNotMatch(t(CURRENCY.name), /\p{Script=Han}/u);
     assert.doesNotMatch(formatCoins(42), /\p{Script=Han}/u);
+    const mobilityLabels = [
+      ...Object.values(VEHICLE_CATEGORY_LABELS),
+      ...Object.values(SHARED_MOBILITY_RATES).map(({ name }) => name),
+      ...RENTAL_SHOPS.map(({ name }) => name),
+      '租车门店', '提车', '还车', '打车', '路边打车', '手机叫车',
+      '经济型网约车', '舒适型网约车', '豪华型网约车', '计价器',
+      '轮胎', '后悬挂', '原厂轮胎', '原厂后簧',
+    ];
+    for (const label of mobilityLabels) {
+      assert.ok(EN[label], `missing EN label: ${label}`);
+      assert.doesNotMatch(t(label), /\p{Script=Han}/u);
+    }
     for (const model of Object.values(VEHICLE_CATALOG)) {
       assert.ok(EN[model.name], `missing EN vehicle name: ${model.id}`);
       assert.doesNotMatch(t(model.name), /\p{Script=Han}/u);
+      const desc = ECONOMY_PRODUCT_DESCRIPTIONS[model.id];
+      assert.ok(EN[desc], `missing EN vehicle description: ${model.id}`);
+      assert.doesNotMatch(t(desc), /\p{Script=Han}/u);
     }
+    assert.equal(formatEconomyError('RENTAL_SHOP_REQUIRED'), 'Pick up and return this rental at a dedicated rental shop.');
     for (const [sku, product] of Object.entries(PRODUCTS)) {
       const name = t(product.name);
       const desc = t(ECONOMY_PRODUCT_DESCRIPTIONS[sku]);
