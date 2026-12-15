@@ -10,6 +10,7 @@ const offlineEntries = [
   'src/scooter-contract.mjs', 'src/scooter-model.mjs', 'src/scooter-session.mjs',
   'src/vehicle-contract.mjs', 'src/vehicle-motion.mjs', 'src/vehicle-models.mjs',
   'src/rental-shop.mjs', 'src/taxi-service.mjs',
+  'src/dealership-world.mjs', 'src/taxi-ride-session.mjs', 'src/fashion-barber.mjs',
   'src/delivery-contract.mjs', 'src/delivery-routes.mjs', 'src/delivery.mjs',
   'src/render-pages.mjs', 'src/resource-pool.mjs', 'src/shadow-pass.mjs',
   'src/contact-shadows.mjs', 'src/spatial-grid.mjs',

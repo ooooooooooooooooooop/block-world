@@ -1,7 +1,7 @@
 import {decodePlayerAppearance, PLAYER_APPEARANCE_OPTIONS} from './player-appearance.mjs';
 import * as THREE from 'three';
 import {CHARACTER_BODY, makeBlockPerson} from './character.mjs';
-import {createPixelPalette} from './pixel-surfaces.mjs';
+import {boxSurfaceUV, createPixelPalette} from './pixel-surfaces.mjs';
 
 // The v1 choices occupy the same indices in v2, including the separate shirt dye.
 const choices = {
@@ -196,7 +196,7 @@ const HAIR_CUTS = [
   [[.073,.079,.079,-.083,.15,.032],[.073,.079,.079,.083,.15,.032]], // 双丸子
 ];
 
-function decoratePreview(root, look) {
+export function applyCharacterV2Decorations(root, look) {
   const parts = new Map();
   root.traverse(mesh => {
     if (!mesh.isMesh) return;
@@ -209,44 +209,70 @@ function decoratePreview(root, look) {
   const shirt = first('shirt-body');
   const cloth = shirt.material;
   const trim = first('shirt-collar').material;
-  const accent = new THREE.MeshLambertMaterial({color: 0xeadeb8});
-  const metal = new THREE.MeshLambertMaterial({color: look.earrings === 2 ? 0xe0ad59 : 0xc3d7e2});
-  const used = new Set();
-  function piece(parent, material, width, height, depth, x, y, z) {
-    used.add(material);
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), material);
+  const meshes = [], materials = [], restore = [];
+  function material(color) {
+    const result = new THREE.MeshLambertMaterial({color});
+    materials.push(result);
+    return result;
+  }
+  function set(target, key, value) {
+    const previous = target[key];
+    restore.push(() => { target[key] = previous; });
+    target[key] = value;
+  }
+  function setVector(vector, ...values) {
+    const previous = vector.clone();
+    restore.push(() => vector.copy(previous));
+    vector.set(...values);
+  }
+  function setColor(target, color) {
+    const previous = target.color.clone();
+    restore.push(() => target.color.copy(previous));
+    target.color.setHex(color);
+  }
+  let accent;
+  const accentMaterial = () => accent ??= material(0xeadeb8);
+  const metal = look.earrings ? material(look.earrings === 2 ? 0xe0ad59 : 0xc3d7e2) : null;
+  const lens = look.glasses === 3 ? material(0x534138) : null;
+  function piece(parent, material, width, height, depth, x, y, z, name = 'detail') {
+    const geometry = new THREE.BoxGeometry(width, height, depth);
+    if (material.map) boxSurfaceUV(geometry,material.map.userData.repeatMetres);
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = `appearance-v2-${name}`;
+    mesh.castShadow = mesh.receiveShadow = true;
     mesh.position.set(x,y,z);
     parent.add(mesh);
+    meshes.push(mesh);
     return mesh;
   }
-  // Attach new materials only when a choice adds a mesh, so disposal follows the rig.
   const [headWidth, headHeight] = FACE_SCALES[look.faceShape];
-  head.scale.set(headWidth,headHeight,1);
-  if (look.skinTone >= 6) head.material.color.setHex(EXTRA_SKINS[look.skinTone-6]);
+  if (look.faceShape) setVector(head.scale,headWidth,headHeight,1);
+  if (look.skinTone >= 6) setColor(head.material,EXTRA_SKINS[look.skinTone-6]);
   const hair = first('hair-cap').material;
-  if (look.hairColor >= 6) hair.color.setHex(EXTRA_HAIR_COLORS[look.hairColor-6]);
+  if (look.hairColor >= 6) setColor(hair,EXTRA_HAIR_COLORS[look.hairColor-6]);
   if (look.hairStyle >= 6) {
     for (const mesh of frame.children) {
-      if (mesh.material === hair && mesh.name !== 'hair-cap') mesh.visible = false;
+      if (mesh.material === hair && mesh.name !== 'hair-cap') set(mesh,'visible',false);
     }
-    if (look.hairStyle === 14) first('hair-cap').scale.x = .84;
+    if (look.hairStyle === 14) set(first('hair-cap').scale,'x',.84);
     for (const [w,h,d,x,y,z] of HAIR_CUTS[look.hairStyle-6]) {
-      piece(frame,hair,w,h,d,x,head.position.y+y,z);
+      piece(frame,hair,w,h,d,x,head.position.y+y,z,`hair-${look.hairStyle}`);
     }
   }
-  const faceInk = new THREE.MeshLambertMaterial({color: IRIS_COLORS[look.irisColor]});
+  const faceInk = look.irisColor ? material(IRIS_COLORS[look.irisColor]) : null;
   const eyeY = CHARACTER_BODY.eyeY;
   for (const [i, white] of parts.get('eye-white').entries()) {
     const side = i === 0 ? -1 : 1;
     const pupil = parts.get('eye-pupil')[i];
-    pupil.material = faceInk;
+    if (faceInk) set(pupil,'material',faceInk);
     const extraSpacing = [.033,.061][look.eyeSpacing-3];
-    if (extraSpacing) white.position.x = pupil.position.x = side*extraSpacing;
+    if (extraSpacing) for (const eye of [white,pupil]) set(eye.position,'x',side*extraSpacing);
     if (look.eyeShape >= 3) {
       const [x,y,tilt] = EXTRA_EYES[look.eyeShape-3];
-      white.scale.set(x,y,1);
-      pupil.scale.set(x,y,1);
-      white.rotation.z = pupil.rotation.z = side*tilt;
+      for (const eye of [white,pupil]) {
+        setVector(eye.scale,x,y,1);
+        set(eye.rotation,'z',side*tilt);
+      }
     }
     if (look.browShape) {
       const brow = piece(frame,hair,.028,look.browShape === 3 ? .008 : .005,.004,white.position.x,eyeY+.023,-.096);
@@ -256,17 +282,17 @@ function decoratePreview(root, look) {
     if (look.glasses) {
       const width = look.glasses === 2 ? .040 : .036;
       const rim = look.glasses === 1 ? .002 : .004;
-      for (const dy of [-.013,.013]) piece(frame,hair,width,rim,.006,white.position.x,eyeY+dy,-.104);
-      for (const dx of [-width/2,width/2]) piece(frame,hair,rim,.027,.006,white.position.x+dx,eyeY,-.104);
-      if (look.glasses === 3) piece(frame,trim,.033,.023,.004,white.position.x,eyeY,-.102);
+      for (const dy of [-.013,.013]) piece(frame,hair,width,rim,.006,white.position.x,eyeY+dy,-.104,'glasses');
+      for (const dx of [-width/2,width/2]) piece(frame,hair,rim,.027,.006,white.position.x+dx,eyeY,-.104,'glasses');
+      if (lens) piece(frame,lens,.033,.023,.004,white.position.x,eyeY,-.102,'glasses');
     }
     if (look.earrings) {
-      piece(frame,metal,.011,look.earrings === 2 ? .024 : .009,.01,side*headWidth*.085,eyeY-.054,-.027);
+      piece(frame,metal,.011,look.earrings === 2 ? .024 : .009,.01,side*headWidth*.085,eyeY-.054,-.027,'earrings');
     }
   }
   if (look.glasses) piece(frame,hair,.033,.004,.006,0,eyeY+.002,-.104);
   if (look.blush) {
-    const blush = new THREE.MeshLambertMaterial({color: look.blush === 1 ? 0xdd8b77 : 0xbd6268});
+    const blush = material(look.blush === 1 ? 0xdd8b77 : 0xbd6268);
     for (const side of [-1,1]) piece(frame,blush,.025,.008,.003,side*.057,eyeY-.036,-.093);
   }
   if (look.freckles) {
@@ -277,7 +303,7 @@ function decoratePreview(root, look) {
   }
   const mouth = first('mouth');
   if (look.mouthShape >= 3) {
-    mouth.scale.set(...EXTRA_MOUTHS[look.mouthShape-3],1);
+    setVector(mouth.scale,...EXTRA_MOUTHS[look.mouthShape-3],1);
     if (look.mouthShape === 3) for (const side of [-1,1]) {
       piece(frame,mouth.material,.011,.006,.006,side*.021,mouth.position.y+.005,-.092).rotation.z=side*.38;
     }
@@ -287,22 +313,22 @@ function decoratePreview(root, look) {
   }
   if (look.hat) {
     const width = look.hat === 2 ? .242 : .194;
-    piece(frame,trim,.181,.057,.180,0,1.784,.002);
+    piece(frame,trim,.181,.057,.180,0,1.784,.002,'hat');
     if (look.hat === 2 || look.hat === 4) piece(frame,cloth,width,.022,width,0,1.756,.003);
     else piece(frame,cloth,width,.017,.103,0,1.761,-.102);
-    if (look.hat === 3) piece(frame,accent,.025,.046,.016,0,1.788,-.091);
+    if (look.hat === 3) piece(frame,accentMaterial(),.025,.046,.016,0,1.788,-.091);
   }
   const torso = shirt.parent;
-  const front = (mat,w,h,x,y) => piece(torso,mat,w,h,.018,x,y,-.126);
-  if (look.top === 1 || look.top === 4 || look.top === 9) front(accent,.012,.435,0,1.16);
+  const front = (mat,w,h,x,y) => piece(torso,mat,w,h,.018,x,y,-.126,'top');
+  if (look.top === 1 || look.top === 4 || look.top === 9) front(accentMaterial(),.012,.435,0,1.16);
   if (look.top === 1 || look.top === 9) {
-    for (const sleeve of parts.get('sleeve')) sleeve.material = trim;
+    for (const sleeve of parts.get('sleeve')) set(sleeve,'material',trim);
   }
   if (look.top === 2) for (const side of [-1,1]) {
     front(trim,.103,.44,side*.119,1.15);
-    front(accent,.067,.049,side*.119,1.08);
+    front(accentMaterial(),.067,.049,side*.119,1.08);
   }
-  if (look.top === 3) front(accent,.299,.058,0,1.245);
+  if (look.top === 3) front(accentMaterial(),.299,.058,0,1.245);
   if (look.top === 4) front(trim,.164,.044,0,1.43);
   if (look.top === 5) {
     piece(torso,trim,.196,.136,.103,0,1.402,.086);
@@ -314,37 +340,55 @@ function decoratePreview(root, look) {
   }
   if (look.top === 7) {
     front(trim,.207,.322,0,1.103);
-    front(accent,.105,.058,0,1.016);
+    front(accentMaterial(),.105,.058,0,1.016);
   }
   const pants = first('pelvis').material;
-  pants.color.setHex(PANTS_COLORS[look.bottoms]);
+  if (look.bottoms) setColor(pants,PANTS_COLORS[look.bottoms]);
   for (const [index, leg] of parts.get('trouser-leg').entries()) {
     const outer = index ? 1 : -1;
-    if (look.bottoms === 2) piece(leg,trim,.032,.119,.079,outer*.067,-.035,-.012);
-    if (look.bottoms === 3 || look.bottoms === 4) piece(leg,accent,.009,.32,.014,outer*.065,0,-.079);
+    if (look.bottoms === 2) piece(leg,trim,.032,.119,.079,outer*.067,-.035,-.012,'bottoms');
+    if (look.bottoms === 3 || look.bottoms === 4) piece(leg,accentMaterial(),.009,.32,.014,outer*.065,0,-.079);
   }
   if (look.bottoms === 5 || look.bottoms === 7) for (const cuff of parts.get('trouser-cuff')) {
-    cuff.material = head.material;
+    set(cuff,'material',head.material);
     if (look.bottoms === 5) piece(cuff,pants,.114,.20,.124,0,.088,0);
   }
-  for (const shoe of parts.get('shoe')) {
-    shoe.material.color.setHex(SHOE_COLORS[look.shoes]);
-    if (!look.shoes) continue;
-    if (look.shoes === 2 || look.shoes === 6) piece(shoe,shoe.material,.116,.104,.114,0,.058,.044);
-    else piece(shoe,look.shoes === 5 ? shoe.material : trim,.117,.018,.213,0,-.026,-.004);
-    if ([1,3,4,6,7].includes(look.shoes)) {
-      piece(shoe,accent,.068,.006,.026,0,.043,-.026);
-      if (look.shoes !== 3) piece(shoe,accent,.066,.006,.01,0,.043,-.057);
+  if (look.shoes) {
+    setColor(first('shoe').material,SHOE_COLORS[look.shoes]);
+    for (const shoe of parts.get('shoe')) {
+      if (look.shoes === 2 || look.shoes === 6) piece(shoe,shoe.material,.116,.104,.114,0,.058,.044,'shoes');
+      else piece(shoe,look.shoes === 5 ? shoe.material : trim,.117,.018,.213,0,-.026,-.004,'shoes');
+      if ([1,3,4,6,7].includes(look.shoes)) {
+        piece(shoe,accentMaterial(),.068,.006,.026,0,.043,-.026);
+        if (look.shoes !== 3) piece(shoe,accentMaterial(),.066,.006,.01,0,.043,-.057);
+      }
     }
   }
-  if (look.backpack === 3) {
-    piece(torso,trim,.228,.360,.147,0,1.19,.174);
-    piece(torso,accent,.224,.063,.151,0,1.372,.178);
-    piece(torso,cloth,.025,.287,.018,0,1.213,.251);
+  if (look.backpack === 1) {
+    piece(torso,trim,.264,.371,.118,0,1.19,.167,'backpack');
+    piece(torso,cloth,.205,.142,.030,0,1.109,.231,'backpack');
   }
-  if (!used.has(accent)) accent.dispose();
-  if (!used.has(metal)) metal.dispose();
-  return frame;
+  if (look.backpack === 2) {
+    piece(torso,trim,.164,.174,.064,.145,1.013,-.141,'backpack');
+    piece(torso,cloth,.022,.385,.013,.033,1.212,-.133,'backpack').rotation.z=.57;
+  }
+  if (look.backpack === 3) {
+    piece(torso,trim,.228,.360,.147,0,1.19,.174,'backpack');
+    piece(torso,accentMaterial(),.224,.063,.151,0,1.372,.178,'backpack');
+    piece(torso,cloth,.025,.287,.018,0,1.213,.251,'backpack');
+  }
+  return {
+    head:frame,
+    dispose() {
+      for (const mesh of meshes) {
+        mesh.removeFromParent();
+        mesh.geometry.dispose();
+      }
+      for (const undo of restore.reverse()) undo();
+      for (const material of materials) material.dispose();
+      meshes.length = restore.length = materials.length = 0;
+    },
+  };
 }
 
 export function createCharacterIdentityPreview({canvas, appearance, view = 'face',
@@ -360,10 +404,12 @@ export function createCharacterIdentityPreview({canvas, appearance, view = 'face
   scene.add(fill,key);
   const previewWindow = canvas.ownerDocument.defaultView;
   const bounds = new THREE.Box3(), partBounds = new THREE.Box3(), center = new THREE.Vector3();
-  let person, head, angle = 0, action = 'idle', frame, pixelRatio, width, height;
+  let person, head, decorations, angle = 0, action = 'idle', frame, pixelRatio, width, height;
 
   function removePerson() {
     if (!person) return;
+    decorations?.dispose();
+    decorations = null;
     const materials = new Set();
     person.root.traverse(mesh => {
       if (!mesh.isMesh) return;
@@ -423,9 +469,10 @@ export function createCharacterIdentityPreview({canvas, appearance, view = 'face
     person = makeBlockPerson({
       surfaces,
       playerAppearance: look,
-      appearance: {bag: look.backpack === 3 ? 0 : look.backpack},
+      appearance: {bag: 0},
     });
-    head = decoratePreview(person.root,look);
+    decorations = applyCharacterV2Decorations(person.root,look);
+    head = decorations.head;
     scene.add(person.root);
     resize();
   }

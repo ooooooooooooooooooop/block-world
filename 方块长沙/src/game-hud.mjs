@@ -220,6 +220,36 @@ export function syncFishingHud(doc, state) {
   return { ...controls, meter };
 }
 
+export function taxiRideControls(ride){
+  const empty={line:'',buttons:[]};
+  if(!ride)return empty;
+  const button=(action,label,key=false)=>({action,label:t(label),key});
+  const errors={
+    INSUFFICIENT_FUNDS:'余额不足，无法支付车费。',
+    insufficient_funds:'余额不足，无法支付车费。',
+    TAXI_HAIL_ROAD_REQUIRED:'请在可接驾的主路或街道旁呼叫巡游出租车。',
+    INVALID_TAXI_ROUTE:'未找到可通车的路线，请换一个上下车地点。',
+    TAXI_WALK_REQUIRED:'请先下车，再呼叫出租车。',
+  };
+  if(ride.error)return {line:errors[ride.error]?t(errors[ride.error]):formatEconomyError(ride.error),
+    buttons:ride.settlement?[button('taxi-retry','重试支付')]:[]};
+  if(ride.status==='planning')return {...empty,line:t('正在规划接驾路线')};
+  if(ride.status==='dispatching'||ride.status==='arriving'){
+    return {line:t(ride.status==='dispatching'?'正在派车':'司机正在前往接驾点'),
+      buttons:[button('taxi-cancel','取消叫车')]};
+  }
+  if(ride.status==='boarding'){
+    return {line:t('车辆已到达'),buttons:[button('taxi-board','上车',true),button('taxi-cancel','取消叫车')]};
+  }
+  if(ride.status==='settled')return {...empty,line:message`已支付车费 ${ride.fareYuan} 长沙币`};
+  if(ride.status==='unpaid')return {line:t('有一笔车费待支付'),buttons:[button('taxi-retry','重试支付')]};
+  if(ride.settlement)return {...empty,line:t('正在结算车费')};
+  if(ride.status!=='riding')return empty;
+  const fare=message`计价器 · ${ride.distanceKm.toFixed(2)} km · ${ride.fareYuan} 长沙币`;
+  return {line:ride.pullingOver?`${fare} · ${t('正在靠边停车')}`:fare,
+    buttons:ride.pullingOver?[]:[button('taxi-exit','路边下车',true)]};
+}
+
 export function streetPlayControls(state){
   const buttons=[];
   const add=(action,label,options={})=>buttons.push({action,label,...options});

@@ -19,7 +19,8 @@ test('共享两轮街头可取，汽车、豪车和机车按车型到对应门�
     assert.deepEqual(canRentAtPosition(id, pickup), { ok: true, shop: null });
   }
   for (const [id, shop] of [['micro-ev', wuyi], ['shared-car', wuyi], ['cargo-van', wuyi],
-    ['sport-coupe', xiangjiang], ['urban-suv', xiangjiang], ['sport-moto', taiping], ['retro-moped', taiping]]) {
+    ...['sport-coupe', 'urban-suv', 'luxury-sedan', 'luxury-suv', 'hardcore-g', 'supercar']
+      .map(id => [id, xiangjiang]), ['sport-moto', taiping], ['retro-moped', taiping]]) {
     assert.equal(requiresRentalShop(id), true, id);
     assert.deepEqual(canRentAtPosition(id, shop), { ok: true, shop });
     assert.deepEqual(canRentAtPosition(id, pickup), { ok: false, code: 'RENTAL_SHOP_REQUIRED', nearestShop: shop });

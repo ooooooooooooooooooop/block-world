@@ -283,9 +283,10 @@ for(const module of [
  './src/chunk-worker.mjs','./src/chunk-pipeline.mjs','./src/frame-budget.mjs','./src/frame-metrics.mjs',
  './src/spatial-grid.mjs','./src/frame-context.mjs',
  './src/render-pages.mjs','./src/render-batches.mjs','./src/resource-pool.mjs','./src/shadow-pass.mjs',
+ './src/dealership-world.mjs','./src/taxi-ride-session.mjs','./src/fashion-barber.mjs',
  './vendor/three/addons/utils/BufferGeometryUtils.js',
 ]){
- if(!modules.includes(module))throw Error(`Missing performance module from offline build: ${module}`);
+ if(!modules.includes(module))throw Error(`Missing required module from offline build: ${module}`);
 }
 const worker=template.replace("const VERSION = 'development'", "const VERSION = '"+version+"'")
  .replace(/\/\* buildModules \*\/ \[[^\]]*\]/,()=>JSON.stringify(modules));

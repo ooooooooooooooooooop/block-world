@@ -3,13 +3,67 @@ import {
   quoteProduct, quoteVehicleRental, SCOOTER_SKU, SCOOTER_RENTAL_SKU, SHARED_MOBILITY_RATES, VEHICLE_PRODUCTS,
 } from './economy-catalog.mjs';
 import { resolveVehicleEntitlement, SCOOTER_PERFORMANCE_PARTS } from './scooter-contract.mjs';
-import { ECONOMY_CODES } from './economy-core.mjs';
+import { createEconomyState, ECONOMY_CODES, economyResult, readEconomyState } from './economy-core.mjs';
+import { BARBER_SERVICES, BARBER_SHOP, FASHION_ITEMS, SERVICE_SHOPS } from './fashion-barber.mjs';
+import { CHARACTER_V2_OPTIONS } from './character-creator-v2.mjs';
 import { getMarketSpecies, quoteCatch } from './fish-market.mjs';
 import { getLocale, localizedPack, localizedText, message, t } from './i18n.mjs';
 import { requiresRentalShop } from './rental-shop.mjs';
 import { resolveUniversalVehicleEntitlement, VEHICLE_CATALOG, VEHICLE_CATEGORIES, vehicleSpec } from './vehicle-contract.mjs';
 
 const C = ECONOMY_CODES;
+
+// The existing offline store owns schema creation. These debits use its same
+// record and transaction lock, including when another tab is writing to it.
+export async function commitCityLifeDebit(store, {operationId, kind, quote}, indexedDB = globalThis.indexedDB) {
+  const initialized = await store.snapshot();
+  if (!initialized.ok) return initialized;
+  return new Promise(resolve => {
+    let open;
+    try { open = indexedDB.open('block-changsha-economy-offline'); }
+    catch { resolve(economyResult(C.DB_UNAVAILABLE)); return; }
+    open.onupgradeneeded = () => open.transaction.abort();
+    open.onerror = () => resolve(economyResult(C.DB_UNAVAILABLE));
+    open.onsuccess = () => {
+      const db = open.result;
+      let tx;
+      try { tx = db.transaction('ledger', 'readwrite'); }
+      catch { db.close(); resolve(economyResult(C.DB_UNAVAILABLE)); return; }
+      let result;
+      tx.onabort = () => { db.close(); resolve(economyResult(C.TRANSACTION_ABORTED)); };
+      tx.oncomplete = () => { db.close(); resolve(result); };
+      const ledger = tx.objectStore('ledger');
+      const read = ledger.get('offline');
+      read.onsuccess = () => {
+        try {
+          const current = readEconomyState(read.result ?? createEconomyState(), {includeLedger:true});
+          if (!current.ok) { result = current; return; }
+          const state = current.snapshot;
+          if (Object.hasOwn(state.operations, operationId)) {
+            result = state.operations[operationId] === kind
+              ? economyResult(C.OK, state) : economyResult(C.DUPLICATE_OPERATION);
+            return;
+          }
+          const order = quote(state);
+          if (!order.ok) { result = economyResult(order.code); return; }
+          if (!Number.isSafeInteger(order.amount) || order.amount <= 0) {
+            result = economyResult(C.INVALID_ID);
+            return;
+          }
+          if (state.balance < order.amount) { result = economyResult(C.INSUFFICIENT_FUNDS); return; }
+          const balance = state.balance - order.amount;
+          const id = `ledger:${Object.keys(state.operations).length + Object.keys(state.settlements).length + 1}`;
+          const entry = {id,at:Date.now(),kind,amount:-order.amount,balanceAfter:balance,label:order.label,
+            meta:{...order.meta,operationId}};
+          const next = {...state,balance,operations:{...state.operations,[operationId]:kind},
+            ledger:[...state.ledger.slice(-199),entry]};
+          ledger.put(next, 'offline');
+          result = economyResult(C.OK, next, order.appearance ? [{type:'appearance-purchased',appearance:order.appearance}] : []);
+        } catch { tx.abort(); }
+      };
+    };
+  });
+}
 
 const escape = text => String(text ?? '').replace(/[&<>"']/g, ch => ({
   '&': '&amp;',
@@ -130,6 +184,8 @@ export const ECONOMY_ACTIVITY_DESCRIPTIONS = Object.freeze({
 });
 
 const LOCATION_ERRORS = Object.freeze({
+  OUT_OF_SHOP_RANGE: '请前往对应门店办理',
+  FACE_LOCKED_AFTER_CREATION: '角色创建后，五官与肤色已锁定。',
   dealer_required: { zh: '请前往对应门店办理：五一广场车行、湘江风光带名车馆或太平老城机车店。', en: 'Visit a dealer at Wuyi Square, the Xiang River Promenade, or Taiping Old Street.' },
   shop_required: { zh: '请前往对应门店办理：走近街边商铺或小吃摊。', en: 'Visit a street shop or food stall to make this purchase.' },
   fish_market_required: { zh: '请前往对应门店办理：杜甫江阁南侧湘江步道的鱼获收购点。', en: 'Sell your catch at the riverside market south of Dufu Pavilion.' },
@@ -252,6 +308,8 @@ export function createEconomyUi({
   getLocationContext = () => ({}),
   shopLocations = [],
   onLocateShop = () => {},
+  onServicePurchase,
+  getAppearance = () => null,
   onSellCatch = async () => ({ ok: false, code: C.DB_UNAVAILABLE }),
   onReleaseCatch = async () => ({ ok: false, code: C.DB_UNAVAILABLE }),
   getGiftTarget = () => null,
@@ -270,6 +328,37 @@ export function createEconomyUi({
   let pending = false;
   let preferredVehicle = 'bike';
   let pricingContext;
+  let serviceShopId = null;
+
+  function renderServiceShops(usable) {
+    if (!onServicePurchase) return '';
+    const tabs = SERVICE_SHOPS.map(({id,name})=>
+      `<button type="button" data-economy-action="open-service" data-sku="${escape(id)}" aria-pressed="${id===serviceShopId}">${escape(t(name))}</button>`).join('');
+    const shop = SERVICE_SHOPS.find(({id})=>id===serviceShopId);
+    if (!shop) return `<section id="city-service-shop" class="economy-section"><div class="economy-actions">${tabs}</div></section>`;
+    const barber = shop === BARBER_SHOP;
+    const appearance = getAppearance();
+    const atShop = getLocationContext().serviceShops?.includes(shop.id);
+    const labels = {hairStyle:'发型',hairColor:'发色',shirtColor:'上衣色'};
+    const cards = (barber ? BARBER_SERVICES : FASHION_ITEMS).map(item=>{
+      const fields = barber ? item.fields : Object.hasOwn(item.appearance,'shirtColor') ? ['shirtColor'] : [];
+      const options = fields.map(field=>
+        `<label>${escape(t(labels[field]))}
+          <select data-service-field="${field}">${CHARACTER_V2_OPTIONS[field].map((option,index)=>
+            `<option value="${index}"${index===(appearance?.[field]??item.appearance?.[field]??0)?' selected':''}>${escape(t(option))}</option>`).join('')}</select>
+        </label>`).join('');
+      return `<article class="economy-card">
+        <strong>${escape(t(item.name))}</strong><span>${escape(formatCoins(item.priceYuan))}</span>
+        ${options}<button type="button" data-economy-action="buy-service" data-sku="${escape(item.id)}"${!usable||pending?' disabled':''}>
+          ${escape(t(barber?'确认理发':'购买并换上'))}</button>
+      </article>`;
+    }).join('');
+    return `<section id="city-service-shop" class="economy-section" aria-label="${escape(t(shop.name))}">
+      <div class="economy-actions">${tabs}</div>
+      ${atShop?'':`<p>${escape(t('请前往对应门店办理'))}</p>`}
+      <div class="economy-grid">${cards}</div>
+    </section>`;
+  }
 
   const panelElement = name => (name === 'shop' ? shopPanel : name === 'inventory' ? inventoryPanel : null);
   const panelId = name => (name === 'shop' ? 'shop-panel' : name === 'inventory' ? 'inventory-panel' : null);
@@ -638,6 +727,7 @@ export function createEconomyUi({
     <div class="economy-body">
       <p class="economy-status" role="status" aria-live="polite" data-tone="${escape(status.tone)}">${escape(status.text)}</p>
       ${renderLocations()}
+      ${renderServiceShops(usable)}
       ${vehicleTemplate ? '<div class="vehicle-shop-sections"></div>' : vehicleSectionsMarkup(vehicleSections)}
       <section class="economy-section" aria-label="${escape(t('街头玩具与装扮'))}">
         <h3 class="economy-section-title">${escape(t('街头玩具与装扮'))}</h3>
@@ -779,7 +869,27 @@ export function createEconomyUi({
     }
   }
 
-  async function handleAction(action, targetId) {
+  async function handleAction(action, targetId, changes) {
+    if (action === 'open-service') {
+      if (!SERVICE_SHOPS.some(({id})=>id===targetId)) return economyResult(C.INVALID_ID);
+      serviceShopId = targetId;
+      render();
+      shopPanel?.querySelector?.('#city-service-shop')?.scrollIntoView?.({block:'start'});
+      return economyResult(C.OK);
+    }
+    if (action === 'buy-service' && onServicePurchase) {
+      if (pending) return economyResult(C.DUPLICATE_OPERATION);
+      pending = true;
+      let result;
+      try { result = await onServicePurchase({shopId:serviceShopId,itemId:targetId,changes}); }
+      catch { result = economyResult(C.TRANSACTION_ABORTED); }
+      finally { pending = false; }
+      if (result.ok) setStatus(()=>t('已更新角色造型。'),'success');
+      else setStatus(formatEconomyError(result.code),'error',result.code);
+      render();
+      shopPanel?.querySelector?.('.economy-status')?.scrollIntoView?.({block:'nearest'});
+      return result;
+    }
     if (action === 'locate-shop') {
       const location = shopLocations.find(({ id }) => id === targetId);
       if (!location) return { ok: false, code: C.INVALID_TARGET };
@@ -989,7 +1099,10 @@ export function createEconomyUi({
     if (!actionButton || actionButton.disabled) return;
     const action = actionButton.dataset?.economyAction;
     const targetId = actionButton.dataset?.sku || actionButton.dataset?.catchId;
-    if (action && targetId) void handleAction(action, targetId);
+    const card = action==='buy-service'?actionButton.closest('.economy-card'):null;
+    const changes = card?Object.fromEntries([...card.querySelectorAll('[data-service-field]')]
+      .map(select=>[select.dataset.serviceField,Number(select.value)])):undefined;
+    if (action && targetId) void handleAction(action, targetId, changes);
   }
 
   function handleKeydown(event) {
