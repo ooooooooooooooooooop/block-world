@@ -4,6 +4,7 @@ import {ACTOR_BODY} from '../src/actor-motion.mjs';
 import {bikeBodyPoints} from '../src/bike-motion.mjs';
 import {SCOOTER_PART_IDS} from '../src/scooter-model.mjs';
 import {FIXED_PHYSICS_STEP,MAX_FRAME_DT,sanitizeRideDisplay} from '../src/scooter-contract.mjs';
+import {VEHICLE_CATALOG} from '../src/vehicle-contract.mjs';
 import {createSourceModelKit} from '../src/source-model-sites.mjs';
 import {createWorld,hitsBuilding} from '../src/world.mjs';
 
@@ -15,7 +16,7 @@ const water={id:'test-water',kind:'water',polygon:rectangle(61,70,75,74),surface
 const loadout={modelId:'scooter',paint:SCOOTER_PART_IDS.blue,horn:SCOOTER_PART_IDS.horn};
 const forward={forward:1,run:true};
 
-async function fixture(t,{onNotice,onState}={}){
+async function fixture(t,{onNotice,onState,extraRoads=[]}={}){
   const drawing=new Proxy({}, {get:(object,key)=>object[key]??(()=>({addColorStop(){}}))});
   const prior=globalThis.document;
   globalThis.document={createElement:()=>({getContext:()=>drawing})};
@@ -33,7 +34,7 @@ async function fixture(t,{onNotice,onState}={}){
   const manifest={schemaVersion:1,chunkSize:128,start:{x:18,z:92},chunks:{
     '0_0':{key:'0_0',ix:0,iz:0,terrain,roads:[
       road('plain',18,8,130),road('wall',44,10,121),road('water',68,10,121),road('npc',94,8,63),
-      road('steps',116,15,45,'steps'),
+      road('steps',116,15,45,'steps'),...extraRoads,
     ],buildings:[wall],water:[water]},
     '0_1':{key:'0_1',ix:0,iz:1,terrain,roads:[road('next',18,126,246)]},
   }};
@@ -263,4 +264,99 @@ test('scooter gates, safe saves, frame cap, quantization and sanitized network p
   assert.equal(world.getRideDisplay().kind,'bike');
   assert.ok(await world.restore({...start,mobility:{...saved.mobility,vehicleKind:undefined}}));
   assert.equal(world.getRideDisplay().kind,'bike');
+});
+
+test('all ten vehicles mount, move, dismount and release with zero added PointLights',async t=>{
+  const view=await fixture(t);
+  const {world}=view;
+  const start={x:18,z:105,yaw:0};
+  const pointLights=()=>{let count=0;view.scene.traverse(node=>{if(node.isPointLight)count++;});return count;};
+  const baseline=pointLights();
+  const ids=Object.keys(VEHICLE_CATALOG);
+  const legacyResources=[];
+  assert.equal(ids.length,10);
+  for(const id of ids){
+    const legacy=id==='bike'||id==='scooter';
+    const selected={modelId:id};
+    assert.ok(await world.restore(start),id);
+    world.setVehicleLoadout(null);
+    if(!legacy){
+      assert.equal(view.scene.getObjectByName(id),undefined,id);
+      assert.equal(world.requestVehicleMount(id).reason,'vehicle-unavailable',id);
+    }
+    assert.deepEqual(world.canMountVehicle(id,selected),{accepted:true},id);
+    if(!legacy)assert.equal(view.scene.getObjectByName(id),undefined,`${id}: preview allocates no model`);
+    assert.equal(world.setVehicleLoadout(selected).modelId,id);
+    assert.equal(world.requestVehicleMount(id).accepted,true,id);
+    const model=view.scene.getObjectByName(id==='bike'?'shared-bike':id);
+    assert.ok(model?.parent,id);
+    assert.equal(world.getRideDisplay().kind,id);
+    assert.equal(world.getTravelState().mobility.vehicleKind,id);
+    assert.equal(pointLights(),baseline,id);
+    const resources=new Set(),released=new Set();
+    model.traverse(node=>{
+      if(node.geometry)resources.add(node.geometry);
+      if(node.material&&!Array.isArray(node.material))resources.add(node.material);
+    });
+    assert.ok(resources.size>0,id);
+    for(const resource of resources)resource.addEventListener('dispose',()=>released.add(resource));
+    if(legacy)legacyResources.push({id,released,resources});
+    if(!legacy){
+      world.update(.003,forward,false,1);
+      assert.equal(world.getDeliveryEvidence().dtMs,0,id);
+      world.update(.006,forward,false,1);
+      assert.equal(world.getDeliveryEvidence().dtMs,FIXED_PHYSICS_STEP*1000,id);
+    }
+    for(let i=0;i<18;i++)world.update(.05,forward,false);
+    const moved=world.getTravelState();
+    assert.equal(moved.mobility.mode,'ride',id);
+    assert.ok(moved.z<start.z-.25&&moved.mobility.speed>0,id);
+    assert.equal(world.requestVehicleMount('bike').reason,'already-riding',id);
+    assert.ok(world.requestBikeDismount(),id);
+    for(let i=0;i<60&&world.getTravelState().mobility.mode==='stopping';i++)world.update(.05,{},false);
+    assert.equal(world.getTravelState().mobility.mode,'walk',id);
+    assert.equal(world.getRideDisplay(),null,id);
+    assert.equal(pointLights(),baseline,id);
+    if(!legacy){
+      assert.equal(model.parent,null,id);
+      assert.deepEqual(released,resources,id);
+      assert.ok(await world.restore(moved),id);
+      assert.equal(world.getTravelState().mobility.speed,0,id);
+      const restored=view.scene.getObjectByName(id);
+      assert.ok(restored&&restored!==model,id);
+    }
+  }
+  const model=view.scene.getObjectByName(ids.at(-1));
+  const geometry=model.getObjectByProperty('isMesh',true).geometry;
+  let disposed=false;
+  geometry.addEventListener('dispose',()=>{disposed=true;});
+  world.dispose();
+  assert.ok(disposed&&model.parent===null);
+  for(const {id,released,resources} of legacyResources)assert.deepEqual(released,resources,id);
+});
+
+test('universal road access uses class at mount and width at the moving footprint',async t=>{
+  const roadAt=(id,x,z,end,width,roadClass)=>({
+    ...road(id,x,z,end),width,roadClass,sourceTags:{},
+  });
+  const {world}=await fixture(t,{extraRoads:[
+    roadAt('wide',122,78,119,9,'avenue'),
+    roadAt('narrow',122,50,78,1.7,'avenue'),
+    roadAt('street',56,12,45,6,'street'),
+  ]});
+  const loadout={modelId:'micro-ev'};
+  world.setVehicleLoadout(loadout);
+  assert.ok(await world.restore({x:56,z:30,yaw:0}));
+  assert.deepEqual(world.canMountVehicle('micro-ev'),{accepted:false,reason:'road-class'});
+  assert.equal(world.requestVehicleMount('micro-ev').reason,'road-class');
+  assert.ok(await world.restore({x:122,z:65,yaw:0}));
+  assert.deepEqual(world.canMountVehicle('micro-ev'),{accepted:false,reason:'corridor-too-narrow'});
+  assert.ok(await world.restore({x:122,z:100,yaw:0}));
+  assert.equal(world.requestVehicleMount('micro-ev').accepted,true);
+  for(let i=0;i<100;i++)world.update(.05,forward,false);
+  const stopped=world.getTravelState();
+  assert.equal(stopped.mobility.stopReason,'corridor-too-narrow');
+  assert.equal(stopped.mobility.speed,0);
+  assert.ok(stopped.z>=78+VEHICLE_CATALOG['micro-ev'].dimensions.length/2-1e-5&&stopped.z<81,stopped.z);
+  assert.equal(world.requestBikeDismount(),true);
 });

@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { ACTIVITIES, FISHING_BAITS, FISHING_RODS, PRODUCTS, VEHICLE_PRODUCTS } from '../src/economy-catalog.mjs';
+import { ACTIVITIES, FISHING_BAITS, FISHING_RODS, PRODUCTS, quoteProduct, quoteVehicleRental, SCOOTER_RENTAL_SKU, VEHICLE_PRODUCTS } from '../src/economy-catalog.mjs';
 import {
   beginFishingCast, createEconomyState, ECONOMY_CODES, equip, equipVehiclePart, gift, keepCatch,
-  purchase, releaseCatch, selectFishingGear, sellCatch, settle, use,
+  purchase, releaseCatch, rentVehicle, selectFishingGear, sellCatch, settle, startTestDrive, tradeInVehicle, use,
 } from '../src/economy-core.mjs';
 import { createEconomyUi, formatEconomyError } from '../src/economy-ui.mjs';
+import { quoteCatch } from '../src/fish-market.mjs';
 import { streetPlayControls } from '../src/game-hud.mjs';
 import { DEFAULT_LOCALE, setLocale } from '../src/i18n.mjs';
+import { CHASSIS_CLASSES, quoteVehicleTradeIn, VEHICLE_CATALOG } from '../src/vehicle-contract.mjs';
 
 function makeMockElement(id) {
   const listeners = new Map();
@@ -135,6 +137,98 @@ test('vehicle cards separate catalog groups and use confirmed purchase, selectio
   assert.equal((await ui.handleAction('equip-vehicle-part', 'scooter-stock-paint')).ok, true);
   assert.match(bag.innerHTML, /<dt>当前装备<\/dt><dd>原厂车漆/);
   assert.match(bag.innerHTML, /data-sku="scooter-paint-xiangjiang-blue"/);
+  ui.dispose();
+});
+
+test('vehicle dealer groups the ten models, preserves the scooter pass and renders confirmed transactions', async () => {
+  const doc = makeMockDoc();
+  const shop = doc.getElementById('shop-panel');
+  const bag = doc.getElementById('inventory-panel');
+  const pricing = { shopId: 'vehicle-dealer', hour: 23 };
+  let state = { ...createEconomyState(), balance: 1000 };
+  let operation = 0;
+  function commit(fn, request) {
+    const result = fn(state, { ...request, operationId: `dealer-${++operation}` }, pricing);
+    if (result.ok) state = result.snapshot;
+    return result;
+  }
+  const ui = createEconomyUi({
+    doc, getPricingContext: () => pricing,
+    onPurchase: request => commit(purchase, request),
+    onStartTestDrive: request => commit(startTestDrive, request),
+    onRentVehicle: request => commit(rentVehicle, request),
+    onTradeInVehicle: request => commit(tradeInVehicle, request),
+  });
+  try {
+    ui.render(state);
+    assert.deepEqual([...shop.innerHTML.matchAll(/data-vehicle-chassis="([^"]+)"/g)].map(match => match[1]), CHASSIS_CLASSES);
+    const articles = [...shop.innerHTML.matchAll(/<article class="economy-card" data-sku="([^"]+)">([\s\S]*?)<\/article>/g)];
+    const models = articles.filter(([, sku]) => Object.hasOwn(VEHICLE_CATALOG, sku));
+    assert.equal(models.length, 10);
+    for (const [, sku, markup] of models) {
+      const actions = [...markup.matchAll(/data-economy-action="([^"]+)"/g)].map(match => match[1]);
+      assert.deepEqual(actions, sku === 'bike' ? ['select-vehicle'] : ['test-drive', 'single-rent', 'day-rent', 'purchase', 'trade-in-vehicle']);
+    }
+    assert.ok(shop.innerHTML.includes(`data-economy-action="purchase" data-sku="${SCOOTER_RENTAL_SKU}"`));
+    assert.match(bag.innerHTML, /暂无收支记录/);
+
+    const sku = 'folding-bike';
+    const dayRate = quoteVehicleRental(sku, 'day-rent', pricing);
+    const buyPrice = quoteProduct(sku, pricing);
+    const tradeCredit = quoteVehicleTradeIn(sku, buyPrice);
+    assert.ok(shop.innerHTML.includes(`日租 · ${dayRate} 长沙币`));
+    assert.equal((await ui.handleAction('test-drive', sku)).ok, true);
+    assert.equal(ui.getPreferredVehicle(), sku);
+    assert.equal(state.ledger.length, 0);
+    assert.equal((await ui.handleAction('day-rent', sku)).ok, true);
+    assert.equal(state.vehicleRental.mode, 'day-rent');
+    assert.equal((await ui.handleAction('purchase', sku)).ok, true);
+    assert.match(bag.innerHTML, /data-sku="folding-bike" aria-pressed="true"/);
+    assert.equal((await ui.handleAction('trade-in-vehicle', sku)).ok, true);
+    assert.equal(ui.getPreferredVehicle(), 'bike');
+    assert.equal((await ui.handleAction('single-rent', 'skateboard')).ok, true);
+    const singleRate = quoteVehicleRental('skateboard', 'single-rent', pricing);
+    const finalBalance = 1000 - dayRate - buyPrice + tradeCredit - singleRate;
+    assert.equal(state.balance, finalBalance);
+
+    setLocale('en');
+    ui.render(state);
+    const ledger = bag.innerHTML.slice(bag.innerHTML.indexOf('<h3 id="economy-ledger-title"'));
+    assert.match(ledger, /Transaction history/);
+    assert.match(ledger, /<time datetime="\d{4}-\d{2}-\d{2}T/);
+    assert.ok(ledger.indexOf('Single ride · Street skateboard') < ledger.indexOf('Trade in · Folding bicycle'));
+    assert.ok(ledger.includes(`<td>+${tradeCredit} Changsha Coins</td>`));
+    assert.ok(ledger.includes(`<td>-${buyPrice} Changsha Coins</td>`));
+    assert.ok(ledger.includes(`<td>${finalBalance} Changsha Coins</td>`));
+    assert.doesNotMatch(shop.innerHTML + bag.innerHTML, /\p{Script=Han}/u);
+  } finally {
+    setLocale(DEFAULT_LOCALE);
+    ui.dispose();
+  }
+});
+
+test('purchase and fish sale submit the same quotes shown in the panels', async () => {
+  const doc = makeMockDoc();
+  const sku = 'carbon-rod';
+  const catchId = 'market-fish';
+  const fish = { speciesId: 'mandarin-fish', weightG: 600, lengthCm: 30 };
+  const context = { hour: 7, weather: 'rain' };
+  const purchasePrice = quoteProduct(sku, context);
+  const fishPrice = quoteCatch(fish, context);
+  const calls = [];
+  const ok = request => {
+    calls.push(request);
+    return { ok: true };
+  };
+  const ui = createEconomyUi({ doc, getPricingContext: () => context, onPurchase: ok, onSellCatch: ok });
+  ui.render({ ...createEconomyState(), balance: 500, fishBasket: { [catchId]: fish } });
+  const shop = doc.getElementById('shop-panel').innerHTML;
+  const bag = doc.getElementById('inventory-panel').innerHTML;
+  assert.match(shop, new RegExp(`data-sku="${sku}">[^]*?economy-price">${purchasePrice} 长沙币`));
+  assert.match(bag, new RegExp(`data-catch-id="${catchId}"[^]*?economy-price">${fishPrice} 长沙币`));
+  await ui.handleAction('purchase', sku);
+  await ui.handleAction('sell-catch', catchId);
+  assert.deepEqual(calls, [{ sku, quantity: 1, expectedUnitPrice: purchasePrice }, { catchId, expectedUnitPrice: fishPrice }]);
   ui.dispose();
 });
 

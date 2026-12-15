@@ -49,7 +49,7 @@ async function openLegacyPlayer(browser, baseUrl, errors, {mobile = false} = {})
         }, 'offline');
       };
     });
-  }, {pickup: pickupRoute.pickup, balance: mobile ? PRODUCTS.scooter.price : 0});
+  }, {pickup: pickupRoute.pickup, balance: mobile ? Math.ceil(PRODUCTS.scooter.price * 1.2) : 0});
   await page.unroute(fixtureUrl);
   await page.goto(new URL('?debug=1', baseUrl).href);
   await page.locator('#welcome[data-boot-state="ready"]').waitFor({timeout: 120_000});

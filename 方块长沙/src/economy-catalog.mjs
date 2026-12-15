@@ -1,3 +1,5 @@
+import { VEHICLE_CATALOG, vehicleSpec } from './vehicle-contract.mjs';
+
 export const CURRENCY = Object.freeze({ id: 'changsha-coin', name: '长沙币' });
 
 function product(name, price, kind, effect, options = {}) {
@@ -35,7 +37,7 @@ function scooterPart(name, price, slot) {
   return product(name, price, 'vehicle-part', { type: 'equip-vehicle-part', slot }, { slot });
 }
 
-export const VEHICLE_PRODUCTS = Object.freeze({
+const legacyVehicleProducts = {
   [SCOOTER_SKU]: product('电驴', 600, 'vehicle', { type: 'own-vehicle', modelId: SCOOTER_SKU }),
   [SCOOTER_RENTAL_SKU]: product('电驴单次租用券', 12, 'vehicle-rental', { type: 'rent-vehicle', modelId: SCOOTER_SKU }),
   'scooter-paint-xiangjiang-blue': scooterPart('湘江蓝车漆', 120, 'paint'),
@@ -45,7 +47,19 @@ export const VEHICLE_PRODUCTS = Object.freeze({
   'scooter-rear-utility-box': scooterPart('实用尾箱', 70, 'rear'),
   'scooter-front-rattan-basket': scooterPart('藤纹前篮', 55, 'front'),
   'scooter-wind-plaid-quilt': scooterPart('格纹挡风被', 75, 'wind'),
-});
+};
+
+const additionalVehicleProducts = Object.fromEntries(
+  Object.values(VEHICLE_CATALOG)
+    .filter(({ id, price }) => price > 0 && !Object.hasOwn(legacyVehicleProducts, id))
+    .map(({ id, name, price }) => [id, product(name, price, 'vehicle', { type: 'own-vehicle', modelId: id })]),
+);
+
+// Keep the legacy scooter shop's enumeration stable while supporting all vehicle lookups.
+export const VEHICLE_PRODUCTS = Object.freeze(Object.defineProperties(
+  legacyVehicleProducts,
+  Object.fromEntries(Object.entries(additionalVehicleProducts).map(([id, value]) => [id, { value }])),
+));
 
 export const PRODUCTS = Object.freeze({
   'confetti-cannon': product('彩纸炮', 15, 'consumable',
@@ -67,6 +81,7 @@ export const PRODUCTS = Object.freeze({
   ...FISHING_RODS,
   ...FISHING_BAITS,
   ...VEHICLE_PRODUCTS,
+  ...additionalVehicleProducts,
 });
 
 const shopMarkup = new Map([
@@ -92,11 +107,21 @@ export function resolvePricingTimeBand({ timeBand, hour } = {}) {
 export function quoteProduct(sku, context = {}) {
   if (typeof sku !== 'string' || !Object.hasOwn(PRODUCTS, sku)) return null;
   const { price, effect } = PRODUCTS[sku];
+  return quotePrice(price, context, effect.status);
+}
+
+export function quoteVehicleRental(vehicleId, mode, context) {
+  const model = vehicleSpec(vehicleId);
+  if (!model || (mode !== 'single-rent' && mode !== 'day-rent')) return null;
+  return quotePrice(mode === 'single-rent' ? model.singleRentalPrice : model.dayRentalPrice, context);
+}
+
+function quotePrice(price, context, status) {
   if (price === 0) return 0;
 
   const { shopId, weather } = context ?? {};
   // Rain increases demand for warm drinks and reduces demand for other goods.
-  const rainMarkup = effect.status === 'warm' ? 6 : effect.status === 'cool' ? -5 : -3;
+  const rainMarkup = status === 'warm' ? 6 : status === 'cool' ? -5 : -3;
   const markup = (shopMarkup.get(shopId) ?? 0)
     + (timeMarkup.get(resolvePricingTimeBand(context ?? {})) ?? 0)
     + (weather === 'rain' ? rainMarkup : 0);

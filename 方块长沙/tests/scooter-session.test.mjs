@@ -4,6 +4,8 @@ import {createEconomyState} from '../src/economy-core.mjs';
 import {openEconomyStore} from '../src/economy-store.mjs';
 import {DELIVERY_ROUTES} from '../src/delivery-routes.mjs';
 import {createScooterSession} from '../src/scooter-session.mjs';
+import {quoteVehicleRental} from '../src/economy-catalog.mjs';
+import {VEHICLE_CATALOG,quoteVehicleTradeIn} from '../src/vehicle-contract.mjs';
 import {indexedDBFixture} from './delivery-ledger.test.mjs';
 
 const route=DELIVERY_ROUTES[0];
@@ -18,7 +20,8 @@ function holdNextCommit(db){
   return {entered:entered.promise,release:release.resolve};
 }
 
-function fixture({db=indexedDBFixture({legacy:{...createEconomyState(),balance:900}}),unavailable=false}={}){
+function fixture({db=indexedDBFixture({legacy:{...createEconomyState(),balance:900}}),unavailable=false,
+  now,getPricingContext}={}){
   let id=0,canMove=true,canMount=true,loadout;
   let evidence={...route.pickup,kind:'bike',dtMs:100,positionRevision:0,
     mobility:{mode:'walk',vehicleKind:'bike',speed:0,distanceRidden:0}};
@@ -37,7 +40,7 @@ function fixture({db=indexedDBFixture({legacy:{...createEconomyState(),balance:9
       evidence.mobility.mode='walk';return {accepted:true};
     },
   };
-  const session=createScooterSession({world,newOperationId:()=>`op-${++id}`,canMove:()=>canMove,
+  const session=createScooterSession({world,newOperationId:()=>`op-${++id}`,canMove:()=>canMove,now,getPricingContext,
     openStore:options=>openEconomyStore({...options,indexedDB:unavailable?null:db.indexedDB}),
     onCommit:result=>commits.push(result),
   });
@@ -136,6 +139,112 @@ test('an unavailable ledger gates scooters and leaves the free bicycle available
   assert.equal((await f.session.select('scooter')).code,'vehicle_required');
   assert.equal((await f.session.toggleVehicle()).accepted,true);
   assert.deepEqual(f.mounts,['bike']);
+});
+
+test('every catalog vehicle can be selected and mounted with its own loadout',async t=>{
+  const ids=Object.keys(VEHICLE_CATALOG);
+  const inventory=Object.fromEntries(ids.filter(kind=>kind!=='bike').map(kind=>[kind,1]));
+  const db=indexedDBFixture({legacy:{...createEconomyState(),inventory}});
+  const f=fixture({db});
+  t.after(()=>f.session.dispose());
+  for(const kind of ids){
+    assert.ok((await f.session.select(kind)).ok,kind);
+    assert.ok((await f.session.toggleVehicle()).accepted,kind);
+    if(kind!=='bike')assert.equal(f.loadout.modelId,kind);
+    assert.ok((await f.session.toggleVehicle()).accepted,kind);
+  }
+  assert.deepEqual(f.mounts,ids);
+});
+
+test('free trial and day rental access follow committed receipts and expire',async t=>{
+  let nowMs=Date.now();
+  const pricingContext={hour:7,weather:'rain'};
+  const f=fixture({now:()=>nowMs,getPricingContext:()=>pricingContext});
+  const {session,db,commits,mounts}=f;
+  t.after(()=>session.dispose());
+  await session.initialize();
+  const vehicleId='micro-ev';
+  const trialHold=holdNextCommit(db);
+  const trial=session.startTestDrive({vehicleId});
+  await trialHold.entered;
+  assert.equal(session.entitlement(vehicleId).kind,'bike');
+  assert.equal(commits.length,1);
+  assert.deepEqual(mounts,[]);
+  trialHold.release();
+  const grant=await trial;
+  assert.equal(grant.snapshot.balance,900);
+  assert.deepEqual(grant.snapshot.ledger,[]);
+  assert.equal(session.entitlement(vehicleId).mode,'test-drive');
+  assert.ok((await session.select(vehicleId)).ok);
+  assert.ok((await session.toggleVehicle()).accepted);
+  assert.equal(db.committed().vehicleRental.mode,'test-drive');
+  nowMs=grant.snapshot.vehicleRental.expiresAt;
+  session.observeMobility();
+  assert.equal(f.world.getState().mobility.mode,'walk');
+  assert.equal(session.view().selected,'bike');
+
+  const request={vehicleId,mode:'day-rent'};
+  const rentHold=holdNextCommit(db);
+  const rent=session.rentVehicle(request);
+  await rentHold.entered;
+  assert.equal(commits.at(-1).snapshot.balance,900);
+  assert.equal(session.entitlement(vehicleId).kind,'bike');
+  rentHold.release('abort');
+  assert.equal((await rent).code,'transaction_aborted');
+  const rented=await session.rentVehicle(request);
+  const amount=quoteVehicleRental(vehicleId,'day-rent',pricingContext);
+  assert.equal(rented.snapshot.vehicleRental.expiresAt-nowMs,24*60*60*1000);
+  assert.ok((await session.select(vehicleId)).ok);
+  for(let n=0;n<2;n++){
+    assert.ok((await session.toggleVehicle()).accepted);
+    assert.ok((await session.toggleVehicle()).accepted);
+    await session.observeMobility();
+  }
+  assert.equal(db.committed().vehicleRide,null);
+  assert.deepEqual(db.committed().ledger.map(row=>[row.kind,row.amount,row.balanceAfter]),
+    [['rent-vehicle',-amount,900-amount]]);
+  assert.deepEqual(commits.at(-1).snapshot.ledger,db.committed().ledger);
+});
+
+test('single rental consumes one mount and a trade-in publishes the verified credit once',async t=>{
+  const {session,db,commits}=fixture();
+  t.after(()=>session.dispose());
+  const vehicleId='folding-bike';
+  const rented=await session.rentVehicle({vehicleId,mode:'single-rent'});
+  assert.ok(rented.ok);
+  assert.ok((await session.select(vehicleId)).ok);
+  assert.ok((await session.toggleVehicle()).accepted);
+  assert.equal(db.committed().vehicleRental,null);
+  assert.equal(db.committed().vehicleRide.kind,vehicleId);
+  await session.toggleVehicle();
+  await session.observeMobility();
+  assert.equal(session.entitlement(vehicleId).kind,'bike');
+  const purchased=await session.writeVehicle('purchase',{sku:vehicleId});
+  assert.ok(purchased.ok);
+  await session.select(vehicleId);
+  assert.ok((await session.toggleVehicle()).accepted);
+  assert.equal((await session.tradeInVehicle({vehicleId})).code,'ride_active');
+  await session.toggleVehicle();
+
+  const request={vehicleId,operationId:'verified-trade'};
+  const hold=holdNextCommit(db);
+  const exchange=session.tradeInVehicle(request);
+  await hold.entered;
+  assert.equal(session.entitlement(vehicleId).mode,'owned');
+  assert.deepEqual(commits.at(-1).snapshot.ledger,purchased.snapshot.ledger);
+  hold.release('abort');
+  assert.equal((await exchange).code,'transaction_aborted');
+  assert.ok((await session.tradeInVehicle(request)).ok);
+  assert.equal((await session.tradeInVehicle(request)).code,'duplicate_operation');
+  const {price,singleRentalPrice}=VEHICLE_CATALOG[vehicleId];
+  const credit=quoteVehicleTradeIn(vehicleId,price);
+  assert.equal(session.entitlement(vehicleId).kind,'bike');
+  assert.deepEqual(commits.at(-1).snapshot.ledger,db.committed().ledger);
+  assert.deepEqual(db.committed().ledger.map(row=>[row.kind,row.amount,row.balanceAfter]),[
+    ['rent-vehicle',-singleRentalPrice,900-singleRentalPrice],
+    ['purchase',-price,900-singleRentalPrice-price],
+    ['trade-in-vehicle',credit,900-singleRentalPrice-price+credit],
+  ]);
 });
 
 test('delivery requires pickup and simulated checkpoints, settles exactly once after parking and supports cancelling',async t=>{

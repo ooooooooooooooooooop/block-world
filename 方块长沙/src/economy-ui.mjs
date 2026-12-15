@@ -1,11 +1,12 @@
 import {
   ACTIVITIES, CURRENCY, DEFAULT_FISHING_LOADOUT, FISHING_BAITS, FISHING_RODS, PRODUCTS,
-  SCOOTER_SKU, SCOOTER_RENTAL_SKU, VEHICLE_PRODUCTS,
+  quoteProduct, quoteVehicleRental, SCOOTER_SKU, SCOOTER_RENTAL_SKU, VEHICLE_PRODUCTS,
 } from './economy-catalog.mjs';
 import { resolveVehicleEntitlement, VEHICLE_PART_SLOTS } from './scooter-contract.mjs';
 import { ECONOMY_CODES } from './economy-core.mjs';
 import { getMarketSpecies, quoteCatch } from './fish-market.mjs';
-import { localizedPack, message, t } from './i18n.mjs';
+import { getLocale, localizedPack, message, t } from './i18n.mjs';
+import { CHASSIS_CLASSES, resolveUniversalVehicleEntitlement, VEHICLE_CATALOG, vehicleSpec } from './vehicle-contract.mjs';
 
 const C = ECONOMY_CODES;
 
@@ -48,6 +49,17 @@ const RARITY_LABELS = Object.freeze({
   rare: '稀有',
 });
 
+const CHASSIS_LABELS = Object.freeze({
+  'human-light': '轻型人力底盘',
+  'powered-two-wheel': '动力两轮底盘',
+  'cargo-trike': '载货三轮底盘',
+  'urban-four-wheel': '城市四轮底盘',
+});
+
+const VEHICLE_ACTION_LABELS = Object.freeze({
+  'test-drive': '免费试驾', 'single-rent': '次租', 'day-rent': '日租', 'trade-in-vehicle': '二手置换',
+});
+
 export const ECONOMY_PRODUCT_DESCRIPTIONS = Object.freeze({
   'confetti-cannon': '拉响一把彩纸，在街头撒出热闹烟火感。',
   'funny-mask': '戴上搞怪头套，回头率瞬间拉满。',
@@ -66,6 +78,14 @@ export const ECONOMY_PRODUCT_DESCRIPTIONS = Object.freeze({
   'surge-fish-bait': '更易吸引翘嘴、桂鱼、鲢鱼等急冲型鱼类（每竿消耗 1 份）。',
   [SCOOTER_SKU]: '可长久使用，也能换车漆、喇叭和前后配件。',
   [SCOOTER_RENTAL_SKU]: '下一次成功骑上电驴时使用，租用车保留原厂配置。',
+  skateboard: '短轴距，转向灵活，适合穿过窄巷。',
+  'folding-bike': '比免费单车更轻巧，仍能搭载少量货物。',
+  'retro-moped': '加速快，适合沿主路骑行。',
+  'cargo-trike': '敞开式货斗，可装载大件货物。',
+  'canopy-trike': '带顶棚的货运三轮，转弯需要留出空间。',
+  'micro-ev': '紧凑四轮代步车，适合走主路。',
+  'changsha-taxi': '长沙街头常见的出租车型，适合沿主路巡游。',
+  'food-van': '车身宽，载货空间大，适合在主路行驶。',
   'scooter-paint-xiangjiang-blue': '换上清透的湘江蓝车漆。',
   'scooter-paint-chili-red': '换上醒目的辣椒红车漆。',
   'scooter-horn-dual': '把原厂提示音换成双音电子喇叭。',
@@ -96,6 +116,9 @@ export const ECONOMY_ERROR_MESSAGES = Object.freeze({
   [C.ALREADY_OWNED]: '已拥有该物品，无需重复购买。',
   [C.QUOTE_CHANGED]: '价格已更新，请确认后再购买。',
   [C.VEHICLE_REQUIRED]: '需要拥有电驴才能改装，租用车使用原厂配置。',
+  [C.INVALID_VEHICLE_INPUT]: '载具操作无效，请重试。',
+  [C.VEHICLE_RENTAL_ACTIVE]: '已有有效的试驾或租用，请结束后再试。',
+  [C.VEHICLE_PAYMENT_UNVERIFIED]: '找不到可核验的购车记录，暂无法置换。',
   [C.MOUNT_FAILED]: '这里暂时无法骑行，换个宽敞的地方再试。',
   [C.RIDE_ACTIVE]: '请先结束当前骑行。',
   [C.NO_ACTIVE_RIDE]: '当前没有租用骑行。',
@@ -184,6 +207,10 @@ export function createEconomyUi({
   onSelectFishingGear = async () => ({ ok: false, code: C.DB_UNAVAILABLE }),
   onEquipVehiclePart = async () => ({ ok: false, code: C.DB_UNAVAILABLE }),
   onSelectVehicle = () => {},
+  onStartTestDrive = async () => ({ ok: false, code: C.INVALID_ID }),
+  onRentVehicle = async () => ({ ok: false, code: C.INVALID_ID }),
+  onTradeInVehicle = async () => ({ ok: false, code: C.INVALID_ID }),
+  getPricingContext = () => undefined,
   onSellCatch = async () => ({ ok: false, code: C.DB_UNAVAILABLE }),
   onReleaseCatch = async () => ({ ok: false, code: C.DB_UNAVAILABLE }),
   getGiftTarget = () => null,
@@ -201,6 +228,7 @@ export function createEconomyUi({
   let errorCode = null;
   let pending = false;
   let preferredVehicle = 'bike';
+  let pricingContext;
 
   const panelElement = name => (name === 'shop' ? shopPanel : name === 'inventory' ? inventoryPanel : null);
   const panelId = name => (name === 'shop' ? 'shop-panel' : name === 'inventory' ? 'inventory-panel' : null);
@@ -247,7 +275,7 @@ export function createEconomyUi({
     const items = basketEntries.map(([catchId, fish]) => {
       const species = getMarketSpecies(fish.speciesId);
       const name = fishDisplayName(fish);
-      const price = quoteCatch(fish);
+      const price = quoteCatch(fish, pricingContext);
       const rarityLabel = species?.rarity && Object.hasOwn(RARITY_LABELS, species.rarity)
         ? t(RARITY_LABELS[species.rarity])
         : '';
@@ -283,7 +311,8 @@ export function createEconomyUi({
     const owned = isFree || stock > 0;
     const active = isRod ? loadout.rodSku === sku : loadout.baitSku === sku;
     const kindLabel = t(ECONOMY_KIND_LABELS[item.kind] ?? item.kind);
-    const priceText = isFree ? t('免费') : formatCoins(item.price);
+    const price = quoteProduct(sku, pricingContext);
+    const priceText = isFree ? t('免费') : formatCoins(price);
     const activeBadge = active ? `<span class="economy-badge is-highlight">${escape(t('使用中'))}</span>` : '';
     const freeBadge = isFree ? `<span class="economy-badge">${escape(t('免费'))}</span>` : '';
     const stockText = isRod
@@ -293,7 +322,7 @@ export function createEconomyUi({
     const actions = [];
     if (inShop && !isFree) {
       const alreadyOwned = isRod && owned;
-      const insufficient = usable && !alreadyOwned && balance < item.price;
+      const insufficient = usable && !alreadyOwned && balance < price;
       const buttonLabel = !usable
         ? t('暂不可用')
         : alreadyOwned
@@ -331,13 +360,18 @@ export function createEconomyUi({
   }
 
   function renderVehicleSections(inShop, usable) {
-    const entitlement = resolveVehicleEntitlement({ ...snapshot, nowMs: Date.now() }, SCOOTER_SKU);
+    const nowMs = Date.now();
+    const entitlement = resolveVehicleEntitlement({ ...snapshot, nowMs }, SCOOTER_SKU);
     const ownsScooter = entitlement.source === 'owned';
-    const hasRental = entitlement.source === 'rental';
-    const selected = entitlement.kind === SCOOTER_SKU ? preferredVehicle : 'bike';
+    const rental = snapshot?.vehicleRental;
+    const rentalMode = rental && resolveUniversalVehicleEntitlement({ vehicleRental: rental }, rental.kind, nowMs).mode;
+    const legacyPass = !ownsScooter && rental?.kind === SCOOTER_SKU && rental.mode === undefined && rentalMode === 'single-rent';
+    const selected = resolveUniversalVehicleEntitlement(snapshot, preferredVehicle, nowMs).kind;
     const balance = snapshot?.balance ?? 0;
-    const button = (action, sku, label, { disabled = false, pressed, insufficient = false, name } = {}) =>
-      `<button type="button" class="${disabled || insufficient ? 'secondary' : 'primary'}" data-economy-action="${action}" data-sku="${escape(sku)}"${disabled || pending ? ' disabled' : ''}${pressed === undefined ? '' : ` aria-pressed="${pressed}"`}${insufficient ? ' aria-disabled="true" data-insufficient="true"' : ''}${name ? ` aria-label="${escape(`${t(label)} · ${t(name)}`)}"` : ''}>${escape(t(label))}</button>`;
+    const button = (action, sku, label, { disabled = false, pressed, insufficient = false, name, price } = {}) => {
+      const caption = price === undefined ? t(label) : `${t(label)} · ${formatCoins(price)}`;
+      return `<button type="button" class="${disabled || insufficient ? 'secondary' : 'primary'}" data-economy-action="${action}" data-sku="${escape(sku)}"${disabled || pending ? ' disabled' : ''}${pressed === undefined ? '' : ` aria-pressed="${pressed}"`}${insufficient ? ' aria-disabled="true" data-insufficient="true"' : ''}${name ? ` aria-label="${escape(`${caption} · ${t(name)}`)}"` : ''}>${escape(caption)}</button>`;
+    };
     function shopButton(sku, item, owned, blocked) {
       if (!inShop) return '';
       const insufficient = usable && !owned && !blocked && balance < item.price;
@@ -351,19 +385,53 @@ export function createEconomyUi({
         ${detail}<div class="economy-actions">${actions}</div>
       </article>`;
     }
-    const bike = card('bike', { name: '单车', price: 0 }, '',
-      button('select-vehicle', 'bike', '选用', { pressed: selected === 'bike', name: '单车' }));
     const stock = owned => `<span class="economy-stock">${escape(t(owned ? '已拥有' : '未拥有'))}</span>`;
-    const vehicles = bike + [SCOOTER_SKU, SCOOTER_RENTAL_SKU].flatMap(sku => {
-      const item = VEHICLE_PRODUCTS[sku];
-      const rental = sku === SCOOTER_RENTAL_SKU;
-      const owned = rental ? hasRental : ownsScooter;
-      if (!inShop && !owned) return [];
-      const choose = owned ? button('select-vehicle', SCOOTER_SKU, '选用', { pressed: selected === SCOOTER_SKU, name: item.name }) : '';
-      const purchase = rental && (ownsScooter || snapshot?.vehicleRide)
-        ? button('purchase', sku, '无需租用', { disabled: true, name: item.name })
-        : shopButton(sku, item, owned, false);
-      return [card(sku, item, stock(owned), purchase + choose)];
+    const choose = (sku, name) => button('select-vehicle', sku, '选用', {
+      pressed: selected === sku, disabled: sku !== 'bike' && !usable, name,
+    });
+    const vehicles = CHASSIS_CLASSES.map(chassis => {
+      let cards = Object.values(VEHICLE_CATALOG).filter(model => model.chassis === chassis).map(model => {
+        const { id: sku } = model;
+        const name = sku === SCOOTER_SKU ? VEHICLE_PRODUCTS[sku].name : model.name;
+        if (sku === 'bike') return card(sku, model, '', choose(sku, name));
+        const access = resolveUniversalVehicleEntitlement(snapshot, sku, nowMs);
+        const owned = access.mode === 'owned';
+        const selectable = access.kind === sku;
+        if (!inShop && (!selectable || (sku === SCOOTER_SKU && legacyPass))) return '';
+        const actions = [];
+        if (selectable && !(sku === SCOOTER_SKU && legacyPass)) actions.push(choose(sku, name));
+        const price = quoteProduct(sku, pricingContext);
+        if (inShop) {
+          const rentalActive = rentalMode === 'single-rent' || rentalMode === 'day-rent';
+          const rideActive = Boolean(snapshot?.vehicleRide);
+          for (const action of ['test-drive', 'single-rent', 'day-rent']) {
+            const trial = action === 'test-drive';
+            const rentPrice = trial ? undefined : quoteVehicleRental(sku, action, pricingContext);
+            const disabled = !usable || owned || rideActive || rentalActive || (trial && rentalMode === 'test-drive');
+            actions.push(button(action, sku, VEHICLE_ACTION_LABELS[action], {
+              disabled, name, price: rentPrice, insufficient: !disabled && !trial && balance < rentPrice,
+            }));
+          }
+          actions.push(button('purchase', sku, '买断', { disabled: !usable || owned, name, insufficient: usable && !owned && balance < price }));
+          actions.push(button('trade-in-vehicle', sku, VEHICLE_ACTION_LABELS['trade-in-vehicle'], {
+            disabled: !usable || !owned || snapshot?.vehicleRide?.kind === sku, name,
+          }));
+        }
+        const accessLabel = selectable && !owned ? VEHICLE_ACTION_LABELS[access.mode] : null;
+        const detail = accessLabel ? `<span class="economy-stock">${escape(t(accessLabel))}</span>` : stock(owned);
+        return card(sku, { name, price }, detail, actions.join(''));
+      }).join('');
+      if (chassis === VEHICLE_CATALOG.scooter.chassis && (inShop || legacyPass)) {
+        const sku = SCOOTER_RENTAL_SKU;
+        const item = { ...VEHICLE_PRODUCTS[sku], price: quoteProduct(sku, pricingContext) };
+        const purchase = inShop && (ownsScooter || snapshot?.vehicleRide || (rentalMode && rentalMode !== 'free'))
+          ? button('purchase', sku, '无需租用', { disabled: true, name: item.name })
+          : shopButton(sku, item, legacyPass, false);
+        cards += card(sku, item, stock(legacyPass), purchase + (legacyPass ? choose(SCOOTER_SKU, item.name) : ''));
+      }
+      return cards && `<section class="economy-section" data-vehicle-chassis="${chassis}">
+        <h4 class="economy-section-title">${escape(t(CHASSIS_LABELS[chassis]))}</h4><div class="economy-grid">${cards}</div>
+      </section>`;
     }).join('');
     const parts = Object.entries(VEHICLE_PRODUCTS).flatMap(([sku, item]) => {
       if (item.kind !== 'vehicle-part') return [];
@@ -381,11 +449,12 @@ export function createEconomyUi({
       const install = owned ? button('equip-vehicle-part', sku, active ? '已装备' : currentSku ? '替换同槽配件' : '装备',
         { disabled: !usable || !ownsScooter || active, name: item.name }) : '';
       const reset = active ? button('equip-vehicle-part', `scooter-stock-${slot}`, '恢复原厂', { disabled: !usable, name: factory }) : '';
-      return [card(sku, item, `<span class="economy-badge">${escape(t(ECONOMY_SLOT_LABELS[slot]))}</span>${stock(owned)}${compare}`,
-        shopButton(sku, item, owned, !ownsScooter) + install + reset)];
+      const offer = { ...item, price: quoteProduct(sku, pricingContext) };
+      return [card(sku, offer, `<span class="economy-badge">${escape(t(ECONOMY_SLOT_LABELS[slot]))}</span>${stock(owned)}${compare}`,
+        shopButton(sku, offer, owned, !ownsScooter) + install + reset)];
     }).join('');
     return {
-      vehicles: `<h3 class="economy-section-title">${escape(t('车辆'))}</h3><div class="economy-grid">${vehicles}</div>`,
+      vehicles: `<h3 class="economy-section-title">${escape(t('车辆'))}</h3>${vehicles}`,
       parts: `<h3 class="economy-section-title">${escape(t('改装'))}</h3>`,
       preview: parts ? `<div class="economy-grid">${parts}</div>` : `<p class="empty-note">${escape(t('背包里还没有改装件。'))}</p>`,
     };
@@ -394,6 +463,32 @@ export function createEconomyUi({
   function vehicleSectionsMarkup(sections) {
     return `<section class="economy-section">${sections.vehicles}</section>
       <section class="economy-section">${sections.parts}${sections.preview}</section>`;
+  }
+
+  function renderLedger() {
+    const ledger = snapshot?.ledger;
+    const entries = Array.isArray(ledger) ? ledger.slice(-20).reverse() : [];
+    const title = t('逐笔收支账单');
+    const formatter = new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' });
+    const rows = entries.map(({ at, kind, label, amount, balanceAfter, meta }) => {
+      const date = new Date(at);
+      const action = kind === 'rent-vehicle' ? VEHICLE_ACTION_LABELS[meta?.mode]
+        : kind === 'trade-in-vehicle' ? VEHICLE_ACTION_LABELS[kind] : null;
+      const item = action ? `${t(action)} · ${t(label)}` : t(label);
+      return `<tr>
+        <td><time datetime="${date.toISOString()}">${escape(formatter.format(date))}</time></td>
+        <td>${escape(item)}</td>
+        <td>${amount > 0 ? '+' : ''}${escape(formatCoins(amount))}</td>
+        <td>${escape(formatCoins(balanceAfter))}</td>
+      </tr>`;
+    }).join('');
+    return `<section class="economy-section" aria-labelledby="economy-ledger-title">
+      <h3 id="economy-ledger-title" class="economy-section-title">${escape(title)}</h3>
+      ${rows ? `<table aria-labelledby="economy-ledger-title">
+        <thead><tr>${['时间', '项目', '收支额', '结余'].map(label => `<th scope="col">${escape(t(label))}</th>`).join('')}</tr></thead>
+        <tbody>${rows}</tbody>
+      </table>` : `<p class="empty-note">${escape(t('暂无收支记录。'))}</p>`}
+    </section>`;
   }
 
   function renderShop() {
@@ -413,7 +508,8 @@ export function createEconomyUi({
         const owned = stock > 0;
         const equipped = item.kind === 'wearable' && equipment[item.slot] === sku;
         const alreadyOwned = item.kind !== 'consumable' && owned;
-        const insufficient = usable && !alreadyOwned && balance < item.price;
+        const price = quoteProduct(sku, pricingContext);
+        const insufficient = usable && !alreadyOwned && balance < price;
         const kindLabel = t(ECONOMY_KIND_LABELS[item.kind] ?? item.kind);
         const slotBadge = item.slot ? `<span class="economy-badge">${escape(t(ECONOMY_SLOT_LABELS[item.slot] ?? item.slot))}</span>` : '';
         const giftBadge = item.giftable ? `<span class="economy-badge">${escape(t('可赠饮'))}</span>` : '';
@@ -435,7 +531,7 @@ export function createEconomyUi({
         return `<article class="economy-card${equipped ? ' is-equipped' : ''}" data-sku="${escape(sku)}">
           <div class="economy-card-head">
             <h3>${escape(t(item.name))}</h3>
-            <span class="economy-price">${escape(formatCoins(item.price))}</span>
+            <span class="economy-price">${escape(formatCoins(price))}</span>
           </div>
           <div class="economy-card-badges">
             <span class="economy-badge">${escape(kindLabel)}</span>${slotBadge}${giftBadge}${equippedBadge}
@@ -579,6 +675,7 @@ export function createEconomyUi({
     </header>
     <div class="economy-body">
       <p class="economy-status" role="status" aria-live="polite" data-tone="${escape(status.tone)}">${escape(status.text)}</p>
+      ${renderLedger()}
       ${vehicleSectionsMarkup(renderVehicleSections(false, usable))}
       <section class="economy-section" aria-label="${escape(t('钓具搭配'))}">
         <h3 class="economy-section-title">${escape(t('钓具搭配'))}</h3>
@@ -605,6 +702,7 @@ export function createEconomyUi({
     const panel = panelElement(openPanel);
     const active = doc?.activeElement;
     const focusedAction = panel?.contains?.(active) ? active.dataset : null;
+    pricingContext = getPricingContext();
     updateWallet();
     renderShop();
     renderInventory();
@@ -622,7 +720,7 @@ export function createEconomyUi({
   async function handleAction(action, targetId) {
     if (pending) return { ok: false, code: C.DUPLICATE_OPERATION };
     if (action === 'select-vehicle') {
-      const entitlement = resolveVehicleEntitlement({ ...snapshot, nowMs: Date.now() }, SCOOTER_SKU);
+      const entitlement = resolveUniversalVehicleEntitlement(snapshot, targetId, Date.now());
       if (targetId !== 'bike' && (!available || targetId !== entitlement.kind)) {
         setError(C.VEHICLE_REQUIRED);
         return { ok: false, code: C.VEHICLE_REQUIRED };
@@ -650,6 +748,38 @@ export function createEconomyUi({
       return { ok: false, code: C.DB_UNAVAILABLE };
     }
 
+    if (Object.hasOwn(VEHICLE_ACTION_LABELS, action)) {
+      const model = vehicleSpec(targetId);
+      if (!model?.price) {
+        setError(C.VEHICLE_REQUIRED);
+        return { ok: false, code: C.VEHICLE_REQUIRED };
+      }
+      const request = { vehicleId: targetId };
+      pending = true;
+      let result;
+      try {
+        if (action === 'test-drive') result = await onStartTestDrive(request);
+        else if (action === 'trade-in-vehicle') result = await onTradeInVehicle(request);
+        else result = await onRentVehicle({ ...request, mode: action });
+      } catch {
+        result = { ok: false, code: C.TRANSACTION_ABORTED };
+      } finally {
+        pending = false;
+      }
+      if (result?.snapshot) snapshot = result.snapshot;
+      if (result?.ok) {
+        if (action !== 'trade-in-vehicle') preferredVehicle = targetId;
+        else if (preferredVehicle === targetId) preferredVehicle = 'bike';
+        setStatus(() => message`已办理${VEHICLE_ACTION_LABELS[action]}：${model.name}。`, 'success');
+      } else {
+        const code = result?.code ?? C.TRANSACTION_ABORTED;
+        if (code === C.DB_UNAVAILABLE || code === C.STORE_CLOSED) available = false;
+        setStatus(formatEconomyError(code), 'error', code);
+      }
+      render();
+      return result;
+    }
+
     if (action === 'sell-catch' || action === 'release-catch') {
       const fish = snapshot.fishBasket?.[targetId];
       if (!fish) {
@@ -658,12 +788,12 @@ export function createEconomyUi({
         return { ok: false, code: C.CATCH_NOT_IN_BASKET };
       }
       const fishName = fishDisplayName(fish);
-      const expectedQuote = quoteCatch(fish);
+      const expectedQuote = quoteCatch(fish, pricingContext);
       pending = true;
       let result;
       try {
         result = action === 'sell-catch'
-          ? await onSellCatch({ catchId: targetId })
+          ? await onSellCatch({ catchId: targetId, expectedUnitPrice: expectedQuote ?? undefined })
           : await onReleaseCatch({ catchId: targetId });
       } catch {
         result = { ok: false, code: C.TRANSACTION_ABORTED };
@@ -701,7 +831,8 @@ export function createEconomyUi({
       return { ok: false, code: C.NOT_EQUIPPABLE };
     }
     const previousPart = action === 'equip-vehicle-part' ? VEHICLE_PRODUCTS[entitlement.loadout[item.slot]] : null;
-    if (action === 'purchase' && (snapshot.balance ?? 0) < item.price) {
+    const price = action === 'purchase' ? quoteProduct(sku, pricingContext) : null;
+    if (action === 'purchase' && (snapshot.balance ?? 0) < price) {
       setStatus(formatEconomyError(C.INSUFFICIENT_FUNDS), 'error', C.INSUFFICIENT_FUNDS);
       render();
       return { ok: false, code: C.INSUFFICIENT_FUNDS };
@@ -727,7 +858,7 @@ export function createEconomyUi({
     pending = true;
     let result;
     try {
-      if (action === 'purchase') result = await onPurchase({ sku, quantity: 1 });
+      if (action === 'purchase') result = await onPurchase({ sku, quantity: 1, expectedUnitPrice: price });
       else if (action === 'use') result = await onUse({ sku });
       else if (action === 'equip') result = await onEquip({ sku });
       else if (action === 'equip-vehicle-part') result = await onEquipVehiclePart({ sku });

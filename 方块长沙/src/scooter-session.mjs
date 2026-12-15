@@ -2,22 +2,30 @@ import {ECONOMY_CODES as C,economyResult} from './economy-core.mjs';
 import {normalizeDeliveryRun} from './delivery-contract.mjs';
 import {createDeliveryProgress,qualifyDeliveryPickup} from './delivery.mjs';
 import {getDeliveryRoute} from './delivery-routes.mjs';
-import {RIDE_INVITE_MS,resolveVehicleEntitlement,sanitizeRideDisplay} from './scooter-contract.mjs';
+import {RIDE_INVITE_MS,sanitizeRideDisplay} from './scooter-contract.mjs';
+import {resolveUniversalVehicleEntitlement,vehicleSpec} from './vehicle-contract.mjs';
 
 const activeChallenge = new Set(['invited','staging','racing']);
 const accepted = result => result === true || result?.accepted === true;
 
 export function createScooterSession({world,openStore,newOperationId,onCommit=()=>{},onChange=()=>{},
-  canMove=()=>true,now=Date.now}) {
+  canMove=()=>true,now=Date.now,getPricingContext=()=>undefined}) {
   let store,ready,snapshot,selected='bike',rentalRide,workflow,disposed=false,sceneRevision=0;
   let evidenceRevision,attemptedCheckpoint,mountRevision;
   let writes=Promise.resolve(),challenge=null,room=null,outgoingUntil=0,replyPending=null;
   const pending=new Map();
-  const entitlement=(kind=selected)=>resolveVehicleEntitlement(snapshot&&{...snapshot,nowMs:now()},kind);
+  const entitlement=(kind=selected)=>rentalRide?.kind===kind
+    ? rentalRide : resolveUniversalVehicleEntitlement(snapshot,kind,now());
   const travel=()=>world.getTravelState?.()??world.getState();
   const mobility=()=>travel().mobility;
   const ride=()=>sanitizeRideDisplay(world.getRideDisplay?.());
   const delivery=()=>normalizeDeliveryRun(snapshot?.delivery);
+
+  function syncLoadout(){
+    const state=mobility();
+    const kind=state?.mode==='walk'||!state?.vehicleKind?selected:state.vehicleKind;
+    world.setVehicleLoadout?.(entitlement(kind==='bike'?'scooter':kind).loadout);
+  }
 
   function receive(result,{initial=false}={}) {
     if(disposed)return result;
@@ -30,11 +38,11 @@ export function createScooterSession({world,openStore,newOperationId,onCommit=()
         if(!advanced||!workflow?.acknowledge(run))workflow=createDeliveryProgress(getDeliveryRoute(run.routeId),run);
         attemptedCheckpoint=undefined;
       }
-      if(!rentalRide&&entitlement().kind!==selected)selected='bike';
-      world.setVehicleLoadout?.(rentalRide?.loadout??entitlement('scooter').loadout);
+      if(entitlement().kind!==selected)selected='bike';
+      syncLoadout();
       onCommit(result,{initial});
     }else if(initial||result.code===C.DB_UNAVAILABLE||result.code===C.STORE_CLOSED){
-      snapshot=undefined;selected='bike';workflow=null;
+      snapshot=undefined;selected='bike';workflow=null;rentalRide=null;
       world.setVehicleLoadout?.(entitlement().loadout);
       onCommit(result,{initial});
     }
@@ -45,7 +53,8 @@ export function createScooterSession({world,openStore,newOperationId,onCommit=()
   function initialize(){
     if(ready)return ready;
     store=openStore({
-      canMountScooter:()=>canMove()&&mountRevision===sceneRevision&&accepted(world.canMountVehicle?.('scooter')),
+      canMountVehicle:({kind,loadout})=>canMove()&&mountRevision===sceneRevision&&
+        accepted(world.canMountVehicle?.(kind,loadout)),
       deliveryWorld:{getRoute:getDeliveryRoute,
         verifyCheckpoint:(run,action)=>workflow?.verifyCheckpoint(run,action)===true,
         canComplete:run=>canMove()&&workflow?.canComplete(run)===true},
@@ -74,26 +83,44 @@ export function createScooterSession({world,openStore,newOperationId,onCommit=()
     return result;
   }
 
-  function writeVehicle(method,{sku,quantity,operationId=newOperationId()}={}){
-    const input=method==='purchase'?{sku,quantity:quantity??1,operationId}:{sku,operationId};
-    return serialize(`${method}:${sku}`,async()=>receive(await store[method](input)));
+  function commit(work,key=Symbol()){
+    return serialize(key,async()=>receive(await work(store)));
+  }
+
+  function writeVehicle(method,{sku,quantity,expectedUnitPrice,operationId=newOperationId()}={}){
+    return commit(store=>store[method](method==='purchase'
+      ? {sku,quantity:quantity??1,expectedUnitPrice,operationId,pricingContext:getPricingContext()}
+      : {sku,operationId}),`${method}:${sku}`);
+  }
+
+  function acquire(method,{vehicleId,mode,operationId=newOperationId()}={}){
+    return serialize(`${method}:${vehicleId}:${mode??''}`,async()=>{
+      if(method==='tradeInVehicle'&&mobility()?.mode!=='walk'&&mobility()?.vehicleKind===vehicleId){
+        return economyResult(C.RIDE_ACTIVE);
+      }
+      const input={vehicleId,operationId,nowMs:now()};
+      if(method==='rentVehicle')Object.assign(input,{mode,pricingContext:getPricingContext()});
+      const result=await store[method](input);
+      if(result.ok&&!disposed&&method!=='tradeInVehicle')selected=vehicleId;
+      return receive(result);
+    });
   }
 
   function select(kind){
     return serialize('select:'+kind,()=>{
-      if(!['bike','scooter'].includes(kind))return economyResult(C.INVALID_ID);
-      if(kind==='scooter'&&!rentalRide&&entitlement(kind).kind!==kind)return economyResult(C.VEHICLE_REQUIRED);
-      selected=kind;onChange();
+      if(!vehicleSpec(kind))return economyResult(C.INVALID_ID);
+      if(entitlement(kind).kind!==kind)return economyResult(C.VEHICLE_REQUIRED);
+      selected=kind;syncLoadout();onChange();
       return economyResult(C.OK);
     });
   }
 
-  function mountRental(revision){
+  function mount(available,revision){
     if(disposed||!canMove()||revision!==sceneRevision)return economyResult(C.MOUNT_FAILED);
-    world.setVehicleLoadout?.(rentalRide.loadout);
-    const result=world.requestVehicleMount?.('scooter');
-    rentalRide.mounted=accepted(result);
-    return rentalRide.mounted?result:economyResult(C.MOUNT_FAILED);
+    world.setVehicleLoadout?.(available.loadout);
+    const result=world.requestVehicleMount?.(available.kind);
+    if(available===rentalRide)rentalRide.mounted=accepted(result);
+    return result??economyResult(C.MOUNT_FAILED);
   }
 
   async function endRental(){
@@ -102,9 +129,9 @@ export function createScooterSession({world,openStore,newOperationId,onCommit=()
     if(result.ok||result.code===C.NO_ACTIVE_RIDE){
       rentalRide=null;
       if(result.ok)receive(result);
-      else {if(entitlement().kind!==selected)selected='bike';onChange();}
+      else {if(entitlement().kind!==selected)selected='bike';syncLoadout();onChange();}
     }
-    return result;
+    return result.ok||result.code===C.NO_ACTIVE_RIDE?result:receive(result);
   }
 
   function toggleVehicle(){
@@ -113,34 +140,34 @@ export function createScooterSession({world,openStore,newOperationId,onCommit=()
       if(!canMove()||revision!==sceneRevision)return economyResult(C.MOUNT_FAILED);
       if(mobility()?.mode!=='walk'||selected==='bike')return world.requestBikeToggle();
       if(rentalRide){
-        if(!rentalRide.mounted)return mountRental(revision);
+        if(!rentalRide.mounted&&rentalRide.kind===selected)return mount(rentalRide,revision);
         const ended=await endRental();
         if(ended&&!ended.ok&&ended.code!==C.NO_ACTIVE_RIDE)return ended;
       }
       const available=entitlement();
-      if(available.kind!=='scooter')return world.requestBikeToggle();
-      if(available.source==='owned'){
-        world.setVehicleLoadout?.(available.loadout);
-        return world.requestVehicleMount?.('scooter')??economyResult(C.MOUNT_FAILED);
-      }
+      if(available.kind==='bike'){selected='bike';onChange();return world.requestBikeToggle();}
+      if(available.source==='owned')return mount(available,revision);
       mountRevision=revision;
-      const result=await store.beginVehicleRide({kind:'scooter',operationId:newOperationId()}).finally(()=>{mountRevision=undefined;});
+      const result=await store.beginVehicleRide({kind:selected,operationId:newOperationId()}).finally(()=>{mountRevision=undefined;});
       if(!result.ok)return receive(result);
       const vehicle=result.effects.find(effect=>effect.type==='vehicle-ride-started');
       if(disposed)return economyResult(C.STORE_CLOSED);
-      if(vehicle.source!=='rental'){
-        receive(result);
-        return canMove()&&revision===sceneRevision?world.requestVehicleMount?.('scooter')??economyResult(C.MOUNT_FAILED):economyResult(C.MOUNT_FAILED);
-      }
       // Keep a committed first mount available if a panel or an obstacle intervenes.
-      rentalRide={...vehicle,mounted:false};
+      if(result.snapshot.vehicleRide)rentalRide={...vehicle,mode:'single-rent',mounted:false};
       receive(result);
-      return mountRental(revision);
+      const committed=entitlement(vehicle.kind);
+      return committed.kind===vehicle.kind?mount(committed,revision):economyResult(C.VEHICLE_REQUIRED);
     });
   }
 
   function observeMobility(){
-    if(rentalRide?.mounted&&mobility()?.mode==='walk')return serialize('end-rental',endRental);
+    const state=mobility();
+    if(rentalRide?.mounted&&state?.mode==='walk')return serialize('end-rental',endRental);
+    if(state?.mode==='ride'&&state.vehicleKind&&state.vehicleKind!=='bike'&&
+      entitlement(state.vehicleKind).kind!==state.vehicleKind){
+      world.requestBikeToggle();
+      if(entitlement().kind!==selected){selected='bike';onChange();}
+    }
   }
 
   function resetMotion(){sceneRevision++;evidenceRevision=undefined;workflow?.reset();}
@@ -225,8 +252,11 @@ export function createScooterSession({world,openStore,newOperationId,onCommit=()
   }
 
   return {
-    initialize,get store(){return store;},get mountPending(){return pending.has('mount')&&selected==='scooter';},
-    writeVehicle,select,toggleVehicle,observeMobility,resetMotion,resetPosition,
+    initialize,get store(){return store;},get mountPending(){return pending.has('mount')&&selected!=='bike';},
+    commit,writeVehicle,entitlement,select,toggleVehicle,observeMobility,resetMotion,resetPosition,
+    startTestDrive:input=>acquire('startTestDrive',input),
+    rentVehicle:input=>acquire('rentVehicle',input),
+    tradeInVehicle:input=>acquire('tradeInVehicle',input),
     beginDelivery,sampleDelivery,advanceDelivery,completeDelivery,cancelDelivery,ride,
     setRoom,receiveChallenge,challengeAction,sendHorn:display=>display&&room?.act('ride_horn',{}),
     view:()=>({selected,entitlement:entitlement('scooter'),available:Boolean(snapshot),run:delivery(),

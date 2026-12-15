@@ -13,6 +13,7 @@ import { createFoodPlay } from '../src/food-play.mjs';
 import { createRiverPlay, RIVER_CATCH_POOL, riverBenchView } from '../src/river-play.mjs';
 import { ACTIVITIES, CURRENCY, PRODUCTS } from '../src/economy-catalog.mjs';
 import { ECONOMY_CODES } from '../src/economy-core.mjs';
+import { VEHICLE_CATALOG } from '../src/vehicle-contract.mjs';
 import { ECONOMY_ACTIVITY_DESCRIPTIONS, ECONOMY_ERROR_MESSAGES, ECONOMY_PRODUCT_DESCRIPTIONS, formatCoins, formatEconomyError } from '../src/economy-ui.mjs';
 
 const pack = name => readFile(new URL('../data/' + name + '.json', import.meta.url), 'utf8').then(JSON.parse);
@@ -219,6 +220,10 @@ test('English covers economy products, activities, fishing species, currency and
     assert.equal(t(ECONOMY_PRODUCT_DESCRIPTIONS['hot-milk-tea']), 'Enjoy a fresh milk tea, or share one with a neighbour or friend.');
     assert.doesNotMatch(t(CURRENCY.name), /\p{Script=Han}/u);
     assert.doesNotMatch(formatCoins(42), /\p{Script=Han}/u);
+    for (const model of Object.values(VEHICLE_CATALOG)) {
+      assert.ok(EN[model.name], `missing EN vehicle name: ${model.id}`);
+      assert.doesNotMatch(t(model.name), /\p{Script=Han}/u);
+    }
     for (const [sku, product] of Object.entries(PRODUCTS)) {
       const name = t(product.name);
       const desc = t(ECONOMY_PRODUCT_DESCRIPTIONS[sku]);

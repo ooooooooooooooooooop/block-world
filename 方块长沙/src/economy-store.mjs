@@ -1,7 +1,8 @@
 import {
   advanceDelivery, beginDelivery, beginFishingCast, beginVehicleRide, cancelDelivery, completeDelivery,
   createEconomyState, ECONOMY_CODES, economyResult, endVehicleRide, equip, equipVehiclePart, keepCatch,
-  purchase, readEconomyState, releaseCatch, selectFishingGear, sellCatch, settle, use,
+  purchase, readEconomyState, releaseCatch, rentVehicle, selectFishingGear, sellCatch, settle,
+  startTestDrive, tradeInVehicle, use,
 } from './economy-core.mjs';
 
 const DB_NAME = 'block-changsha-economy-offline';
@@ -76,7 +77,7 @@ function transact(db, mode, update) {
 // options.indexedDB can supply a native-compatible adapter. The namespace is fixed.
 // All methods except close return a promise. A drink use with another target is a gift.
 export function openEconomyStore(options = {}) {
-  const { deliveryWorld, canMountScooter, pricingContext } = options;
+  const { deliveryWorld, canMountScooter, canMountVehicle, pricingContext } = options;
   let closed = false;
   let connection;
   const ready = connect(options).then(db => {
@@ -99,22 +100,25 @@ export function openEconomyStore(options = {}) {
     return transact(connection, mode, update);
   }
 
-  return Object.freeze({
-    snapshot: () => run('readonly', readEconomyState),
+  const store = {
+    snapshot: () => run('readonly', state => readEconomyState(state, { includeLedger: true })),
     settle: completedActivity => run('readwrite', state => settle(state, completedActivity)),
-    purchase: input => run('readwrite', state => purchase(state, input, pricingContext)),
+    purchase: input => run('readwrite', state => purchase(state, input,
+      input?.pricingContext ?? pricingContext)),
     use: input => run('readwrite', state => use(state, input)),
     equip: input => run('readwrite', state => equip(state, input)),
     beginFishingCast: input => run('readwrite', state => beginFishingCast(state, input)),
     keepCatch: input => run('readwrite', state => keepCatch(state, input)),
     releaseCatch: input => run('readwrite', state => releaseCatch(state, input)),
-    sellCatch: input => run('readwrite', state => sellCatch(state, input)),
+    sellCatch: input => run('readwrite', state => sellCatch(state, input,
+      input?.pricingContext ?? pricingContext)),
     selectFishingGear: input => run('readwrite', state => selectFishingGear(state, input)),
     equipVehiclePart: input => run('readwrite', state => equipVehiclePart(state, input)),
     // The mount callback checks world feasibility synchronously. Publish the mount after commit.
     beginVehicleRide: input => input?.kind === 'bike'
       ? Promise.resolve(beginVehicleRide(null, input))
-      : run('readwrite', state => beginVehicleRide(state, input, canMountScooter)),
+      : run('readwrite', state => beginVehicleRide(state, input,
+        canMountVehicle ?? (input?.kind === 'scooter' ? canMountScooter : undefined))),
     endVehicleRide: input => run('readwrite', state => endVehicleRide(state, input)),
     beginDelivery: input => run('readwrite', state => beginDelivery(state, input, deliveryWorld)),
     advanceDelivery: input => run('readwrite', state => advanceDelivery(state, input, deliveryWorld)),
@@ -126,5 +130,12 @@ export function openEconomyStore(options = {}) {
       connection = undefined;
       return economyResult(C.OK);
     },
-  });
+  };
+  // Preserve enumeration of the original store API for existing callers.
+  return Object.freeze(Object.defineProperties(store, {
+    startTestDrive: { value: input => run('readwrite', state => startTestDrive(state, input)) },
+    rentVehicle: { value: input => run('readwrite', state => rentVehicle(state, input,
+      input?.pricingContext ?? pricingContext)) },
+    tradeInVehicle: { value: input => run('readwrite', state => tradeInVehicle(state, input)) },
+  }));
 }

@@ -8,6 +8,7 @@ const scope = new URL('https://city.test/changsha/');
 const source = await readFile(new URL('sw.js', root), 'utf8');
 const offlineEntries = [
   'src/scooter-contract.mjs', 'src/scooter-model.mjs', 'src/scooter-session.mjs',
+  'src/vehicle-contract.mjs', 'src/vehicle-motion.mjs', 'src/vehicle-models.mjs',
   'src/delivery-contract.mjs', 'src/delivery-routes.mjs', 'src/delivery.mjs',
 ];
 const roomModules = [
@@ -76,7 +77,7 @@ function worker(script) {
   };
 }
 
-test('v0.4 development and built shells can load the offline import closure on first offline use', async () => {
+test('development and built shells can load the offline vehicle import closure on first offline use', async () => {
   const closure = await offlineModuleClosure();
   assert.ok(closure.has('vendor/three/three.core.js'), 'Three.js core import was not traversed');
   const modules = (await readdir(new URL('src/', root)))
@@ -105,10 +106,10 @@ test('v0.4 development and built shells can load the offline import closure on f
   }
 });
 
-test('v0.4 activation removes the v0.3 caches and preserves the installed shell', async () => {
+test('activation removes the previous development caches and preserves the installed shell', async () => {
   const sw = worker(source);
-  const old = ['bw-shell-development-3', 'bw-data-development-3', 'bw-media-development-3', 'bw-runtime-legacy'];
-  const current = ['bw-shell-development-4', 'bw-data-development-4', 'bw-media-development-4'];
+  const old = ['bw-shell-development-4', 'bw-data-development-4', 'bw-media-development-4', 'bw-runtime-legacy'];
+  const current = ['bw-shell-development-5', 'bw-data-development-5', 'bw-media-development-5'];
   for (const name of [...old, 'other-app']) await sw.caches.open(name);
   await sw.dispatch('install');
   assert.deepEqual(await sw.caches.keys(), [...old, 'other-app', current[0]]);
@@ -117,6 +118,6 @@ test('v0.4 activation removes the v0.3 caches and preserves the installed shell'
   assert.deepEqual(await sw.caches.keys(), ['other-app', ...current]);
   assert.ok(sw.claimed);
   sw.goOffline();
-  const path = 'src/scooter-session.mjs';
+  const path = 'src/vehicle-models.mjs';
   assert.equal(await (await sw.fetch(path)).text(), new URL(path, scope).href);
 });

@@ -1,6 +1,6 @@
 import {
   ACTIVITIES, CURRENCY, DEFAULT_FISHING_LOADOUT, FISHING_BAITS, FISHING_RODS, PRODUCTS,
-  quoteProduct, SCOOTER_RENTAL_SKU, SCOOTER_SKU,
+  quoteProduct, quoteVehicleRental, SCOOTER_RENTAL_SKU, SCOOTER_SKU,
 } from './economy-catalog.mjs';
 import {
   DELIVERY_ACTIVITY_ID, deriveDeliverySettlementId, normalizeDeliveryRun,
@@ -11,6 +11,9 @@ import { FISH_SALE_ACTIVITY_ID, FISH_SALE_PREFIX, quoteCatch } from './fish-mark
 import {
   DEFAULT_VEHICLE_LOADOUT, normalizeVehicleLoadout, resolveVehicleEntitlement, VEHICLE_PART_SLOTS,
 } from './scooter-contract.mjs';
+import {
+  normalizeLedgerEntry, quoteVehicleTradeIn, resolveUniversalVehicleEntitlement, vehicleSpec,
+} from './vehicle-contract.mjs';
 
 export const ECONOMY_CODES = Object.freeze({
   OK: 'ok',
@@ -28,6 +31,9 @@ export const ECONOMY_CODES = Object.freeze({
   ALREADY_OWNED: 'already_owned',
   QUOTE_CHANGED: 'quote_changed',
   VEHICLE_REQUIRED: 'vehicle_required',
+  INVALID_VEHICLE_INPUT: 'invalid_vehicle_input',
+  VEHICLE_RENTAL_ACTIVE: 'vehicle_rental_active',
+  VEHICLE_PAYMENT_UNVERIFIED: 'vehicle_payment_unverified',
   MOUNT_FAILED: 'mount_failed',
   RIDE_ACTIVE: 'ride_active',
   NO_ACTIVE_RIDE: 'no_active_ride',
@@ -56,6 +62,9 @@ export const ECONOMY_CODES = Object.freeze({
 });
 
 const C = ECONOMY_CODES;
+const LEDGER_LIMIT = 200;
+const SINGLE_RENT_MS = 60 * 60 * 1000;
+const DAY_RENT_MS = 24 * SINGLE_RENT_MS;
 
 function vehicleDefaults() {
   return {
@@ -74,6 +83,7 @@ export function createEconomyState() {
     orders: {},
     settlements: {},
     operations: {},
+    ledger: [],
     fishBasket: {},
     fishReceipts: {},
     fishingLoadout: { ...DEFAULT_FISHING_LOADOUT },
@@ -91,6 +101,26 @@ function isId(value) {
 
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isEpochMs(value) {
+  return Number.isSafeInteger(value) && value >= 0 && value <= 8_640_000_000_000_000;
+}
+
+function normalizeRental(rental) {
+  const model = vehicleSpec(rental?.kind);
+  if (!model?.price) return null;
+  const { mode, expiresAt, remainingUses } = rental;
+  if (model.id === SCOOTER_SKU && mode === undefined && remainingUses === 1 &&
+      (expiresAt === undefined || isEpochMs(expiresAt))) return rental;
+  if (!isEpochMs(expiresAt)) return null;
+  return mode === 'test-drive' || mode === 'day-rent' ||
+    (mode === 'single-rent' && remainingUses === 1) ? rental : null;
+}
+
+function activeRental(state, nowMs) {
+  const rental = state.vehicleRental;
+  return rental && (rental.expiresAt === undefined || nowMs < rental.expiresAt) ? rental : null;
 }
 
 function isState(state) {
@@ -114,17 +144,32 @@ function normalizeState(state) {
     fishReceipts: fishReceipts ?? {},
     fishingLoadout: fishingLoadout ?? { ...DEFAULT_FISHING_LOADOUT },
     vehicleLoadout: normalizeVehicleLoadout(vehicleLoadout),
-    vehicleRental: vehicleRental?.kind === SCOOTER_SKU && vehicleRental.remainingUses === 1
-      ? vehicleRental : null,
-    vehicleRide: vehicleRide?.kind === SCOOTER_SKU && vehicleRide.source === 'rental' &&
+    vehicleRental: normalizeRental(vehicleRental),
+    vehicleRide: vehicleSpec(vehicleRide?.kind)?.price > 0 && vehicleRide.source === 'rental' &&
       isId(vehicleRide.operationId) && Object.hasOwn(state.operations, vehicleRide.operationId) &&
       state.operations[vehicleRide.operationId] === 'begin-vehicle-ride' ? vehicleRide : null,
     delivery: normalizeDeliveryRun(delivery),
+    ledger: Array.isArray(state.ledger)
+      ? state.ledger.slice(-LEDGER_LIMIT).map(normalizeLedgerEntry).filter(Boolean) : [],
   };
 }
 
-export function readEconomyState(state) {
+function recordMovement(state, kind, amount, label, meta, at = Date.now()) {
+  // Operation and settlement receipts are append-only, even after the ledger rolls over.
+  const sequence = Object.keys(state.operations).length + Object.keys(state.settlements).length;
+  const entry = normalizeLedgerEntry({
+    id: `ledger:${sequence}`, at, kind, amount, balanceAfter: state.balance, label, meta,
+  });
+  if (!entry) throw new Error('Invalid economy ledger movement');
+  return { ...state, ledger: [...state.ledger.slice(1 - LEDGER_LIMIT), entry] };
+}
+
+export function readEconomyState(state, { includeLedger = false } = {}) {
   const snapshot = normalizeState(state);
+  // Reading a pre-ledger core snapshot keeps its legacy enumerable shape.
+  if (snapshot && !includeLedger && !Object.hasOwn(state, 'ledger')) {
+    Object.defineProperty(snapshot, 'ledger', { enumerable: false });
+  }
   return snapshot ? economyResult(C.OK, snapshot) : economyResult(C.INVALID_STATE);
 }
 
@@ -147,11 +192,13 @@ export function settle(state, input) {
   const balance = state.balance + amount;
   if (!Number.isSafeInteger(balance)) return economyResult(C.AMOUNT_OVERFLOW, state);
   const receipt = { activityId, settlementId, outcome, amount };
-  return economyResult(C.OK, {
+  const next = {
     ...state,
     balance,
     settlements: { ...state.settlements, [key]: receipt },
-  }, [{ type: 'reward-settled', ...receipt }]);
+  };
+  return economyResult(C.OK, recordMovement(next, 'activity', amount, ACTIVITIES[activityId].name, receipt),
+    [{ type: 'reward-settled', ...receipt }]);
 }
 
 function checkOperation(state, operationId, sku) {
@@ -177,7 +224,7 @@ export function purchase(state, input, pricingContext) {
   const ownsScooter = resolveVehicleEntitlement(state, SCOOTER_SKU).source === 'owned';
   if (product.kind === 'vehicle-part' && !ownsScooter) return economyResult(C.VEHICLE_REQUIRED, state);
   if (product.kind === 'vehicle-rental') {
-    if (ownsScooter || state.vehicleRental || state.vehicleRide) return economyResult(C.ALREADY_OWNED, state);
+    if (ownsScooter || activeRental(state, Date.now()) || state.vehicleRide) return economyResult(C.ALREADY_OWNED, state);
   }
   if (sku === DEFAULT_FISHING_LOADOUT.rodSku || sku === DEFAULT_FISHING_LOADOUT.baitSku) {
     return economyResult(C.ALREADY_OWNED, state);
@@ -197,14 +244,121 @@ export function purchase(state, input, pricingContext) {
   }
   if (state.balance < amount) return economyResult(C.INSUFFICIENT_FUNDS, state);
   const order = { operationId, sku, quantity, amount };
-  return economyResult(C.OK, {
+  const next = {
     ...state,
     balance: state.balance - amount,
     inventory: product.kind === 'vehicle-rental' ? state.inventory : { ...state.inventory, [sku]: remainingStock },
     vehicleRental: product.kind === 'vehicle-rental' ? { kind: SCOOTER_SKU, remainingUses: 1 } : state.vehicleRental,
     orders: { ...state.orders, [operationId]: order },
     operations: { ...state.operations, [operationId]: 'purchase' },
-  }, [{ type: 'purchase-completed', ...order }]);
+  };
+  if (product.kind === 'vehicle') {
+    next.vehiclePurchaseIds = { ...state.vehiclePurchaseIds, [sku]: operationId };
+    if (state.vehicleRental?.kind === sku && state.vehicleRental.mode !== undefined) next.vehicleRental = null;
+  }
+  return economyResult(C.OK, recordMovement(next, 'purchase', -amount, product.name, order),
+    [{ type: 'purchase-completed', ...order }]);
+}
+
+function checkVehicleOperation(state, operationId, vehicleId, nowMs) {
+  if (!state) return economyResult(C.INVALID_STATE);
+  if (!isId(operationId)) return economyResult(C.INVALID_ID, state);
+  if (Object.hasOwn(state.operations, operationId)) return economyResult(C.DUPLICATE_OPERATION, state);
+  if (!isEpochMs(nowMs)) return economyResult(C.INVALID_VEHICLE_INPUT, state);
+  if (!vehicleSpec(vehicleId)?.price) return economyResult(C.VEHICLE_REQUIRED, state);
+  return null;
+}
+
+function grantTemporaryVehicle(state, input, mode, durationMs, amount) {
+  const { operationId, vehicleId, nowMs } = input;
+  if (!Number.isSafeInteger(durationMs) || durationMs <= 0 || !isEpochMs(nowMs + durationMs)) {
+    return economyResult(C.INVALID_VEHICLE_INPUT, state);
+  }
+  const expiresAt = nowMs + durationMs;
+  if (resolveUniversalVehicleEntitlement(state, vehicleId, nowMs).mode === 'owned') {
+    return economyResult(C.ALREADY_OWNED, state);
+  }
+  if (state.vehicleRide) return economyResult(C.RIDE_ACTIVE, state);
+  const current = activeRental(state, nowMs);
+  if (current && (current.mode !== 'test-drive' || mode === 'test-drive')) {
+    return economyResult(C.VEHICLE_RENTAL_ACTIVE, state);
+  }
+  if (state.balance < amount) return economyResult(C.INSUFFICIENT_FUNDS, state);
+  const vehicleRental = { kind: vehicleId, mode, expiresAt };
+  if (mode === 'single-rent') vehicleRental.remainingUses = 1;
+  const type = mode === 'test-drive' ? 'test-drive-started' : 'vehicle-rented';
+  const next = {
+    ...state,
+    balance: state.balance - amount,
+    vehicleRental,
+    operations: { ...state.operations, [operationId]: mode === 'test-drive' ? 'start-test-drive' : 'rent-vehicle' },
+  };
+  const meta = { operationId, vehicleId, mode, expiresAt };
+  const snapshot = amount === 0 ? next
+    : recordMovement(next, 'rent-vehicle', -amount, vehicleSpec(vehicleId).name, meta, nowMs);
+  return economyResult(C.OK, snapshot, [{ type, ...meta, amount }]);
+}
+
+export function startTestDrive(state, input) {
+  const { operationId, vehicleId, nowMs = Date.now(), durationMs = 5 * 60 * 1000 } = input ?? {};
+  state = normalizeState(state);
+  const rejection = checkVehicleOperation(state, operationId, vehicleId, nowMs);
+  return rejection ?? grantTemporaryVehicle(state, { operationId, vehicleId, nowMs }, 'test-drive', durationMs, 0);
+}
+
+export function rentVehicle(state, input, pricingContext = input?.pricingContext) {
+  const { operationId, vehicleId, mode, nowMs = Date.now() } = input ?? {};
+  state = normalizeState(state);
+  const rejection = checkVehicleOperation(state, operationId, vehicleId, nowMs);
+  if (rejection) return rejection;
+  const amount = quoteVehicleRental(vehicleId, mode, pricingContext);
+  if (amount === null) return economyResult(C.INVALID_VEHICLE_INPUT, state);
+  const durationMs = mode === 'single-rent' ? SINGLE_RENT_MS : DAY_RENT_MS;
+  return grantTemporaryVehicle(state, { operationId, vehicleId, nowMs }, mode, durationMs, amount);
+}
+
+function vehiclePaidPrice(state, vehicleId) {
+  const purchaseId = state.vehiclePurchaseIds?.[vehicleId];
+  const matches = order => order?.sku === vehicleId && order.quantity === 1 &&
+    Number.isSafeInteger(order.amount) && order.amount >= 0 && isId(order.operationId) &&
+    Object.hasOwn(state.operations, order.operationId) && state.operations[order.operationId] === 'purchase';
+  if (purchaseId !== undefined) {
+    const order = Object.hasOwn(state.orders, purchaseId) ? state.orders[purchaseId] : null;
+    return matches(order) ? order.amount : null;
+  }
+  // Before this version only the scooter could be bought and it could never be sold.
+  if (vehicleId !== SCOOTER_SKU) return null;
+  const orders = Object.values(state.orders).filter(matches);
+  return orders.length === 1 ? orders[0].amount : null;
+}
+
+export function tradeInVehicle(state, input) {
+  const { operationId, vehicleId, nowMs = Date.now() } = input ?? {};
+  state = normalizeState(state);
+  const rejection = checkVehicleOperation(state, operationId, vehicleId, nowMs);
+  if (rejection) return rejection;
+  if (resolveUniversalVehicleEntitlement(state, vehicleId, nowMs).mode !== 'owned') {
+    return economyResult(C.VEHICLE_REQUIRED, state);
+  }
+  if (state.vehicleRide?.kind === vehicleId) return economyResult(C.RIDE_ACTIVE, state);
+  const paidPrice = vehiclePaidPrice(state, vehicleId);
+  if (paidPrice === null) return economyResult(C.VEHICLE_PAYMENT_UNVERIFIED, state);
+  const amount = quoteVehicleTradeIn(vehicleId, paidPrice);
+  const balance = state.balance + amount;
+  if (!Number.isSafeInteger(balance)) return economyResult(C.AMOUNT_OVERFLOW, state);
+  const inventory = { ...state.inventory };
+  delete inventory[vehicleId];
+  const vehiclePurchaseIds = { ...state.vehiclePurchaseIds };
+  delete vehiclePurchaseIds[vehicleId];
+  const next = {
+    ...state, balance, inventory, vehiclePurchaseIds,
+    vehicleLoadout: vehicleId === SCOOTER_SKU ? { ...DEFAULT_VEHICLE_LOADOUT } : state.vehicleLoadout,
+    vehicleRental: state.vehicleRental?.kind === vehicleId ? null : state.vehicleRental,
+    operations: { ...state.operations, [operationId]: 'trade-in-vehicle' },
+  };
+  const meta = { operationId, vehicleId, paidPrice };
+  return economyResult(C.OK, recordMovement(next, 'trade-in-vehicle', amount, vehicleSpec(vehicleId).name, meta, nowMs),
+    [{ type: 'vehicle-traded-in', ...meta, amount }]);
 }
 
 function useItem(state, input, gifting) {
@@ -283,25 +437,28 @@ export function equipVehiclePart(state, input) {
   }, [{ type: 'equip-vehicle-part', slot, sku: equippedSku, loadout: vehicleLoadout }]);
 }
 
-export function beginVehicleRide(state, input, canMountScooter) {
+export function beginVehicleRide(state, input, canMountVehicle) {
   if (input?.kind === 'bike') {
     return economyResult(C.OK, null, [{ type: 'vehicle-ride-started', ...resolveVehicleEntitlement(null, 'bike') }]);
   }
   state = normalizeState(state);
   if (!state) return economyResult(C.INVALID_STATE);
   const { kind, operationId } = input ?? {};
-  if (kind !== SCOOTER_SKU || !isId(operationId)) return economyResult(C.INVALID_ID, state);
+  if (!vehicleSpec(kind) || !isId(operationId)) return economyResult(C.INVALID_ID, state);
   if (Object.hasOwn(state.operations, operationId)) return economyResult(C.DUPLICATE_OPERATION, state);
   if (state.vehicleRide) return economyResult(C.RIDE_ACTIVE, state);
-  const entitlement = resolveVehicleEntitlement({ ...state, nowMs: Date.now() }, kind);
+  const nowMs = Date.now();
+  const universal = resolveUniversalVehicleEntitlement(state, kind, nowMs);
+  const legacyScooter = kind === SCOOTER_SKU && (universal.mode === 'owned' || state.vehicleRental?.mode === undefined);
+  const entitlement = legacyScooter ? resolveVehicleEntitlement({ ...state, nowMs }, kind) : universal;
   if (entitlement.kind !== kind) return economyResult(C.VEHICLE_REQUIRED, state);
-  if (canMountScooter?.(entitlement) !== true) return economyResult(C.MOUNT_FAILED, state);
+  if (canMountVehicle?.(entitlement) !== true) return economyResult(C.MOUNT_FAILED, state);
   const { source } = entitlement;
-  const rented = source === 'rental';
+  const singleRent = universal.mode === 'single-rent';
   return economyResult(C.OK, {
     ...state,
-    vehicleRental: rented ? null : state.vehicleRental,
-    vehicleRide: rented ? { kind, source, operationId } : null,
+    vehicleRental: singleRent ? null : state.vehicleRental,
+    vehicleRide: singleRent ? { kind, source, operationId } : null,
     operations: { ...state.operations, [operationId]: 'begin-vehicle-ride' },
   }, [{ type: 'vehicle-ride-started', ...entitlement, operationId }]);
 }
@@ -400,11 +557,13 @@ export function completeDelivery(state, input, world) {
   if (!Number.isSafeInteger(balance)) return economyResult(C.AMOUNT_OVERFLOW, state);
   const receipt = { activityId: DELIVERY_ACTIVITY_ID, settlementId, runId, routeId: run.routeId,
     routeVersion: run.routeVersion, amount };
-  return economyResult(C.OK, {
+  const next = {
     ...state, balance,
     delivery: { ...run, status: 'completed', settlementId },
     settlements: { ...state.settlements, [key]: receipt },
-  }, [{ type: 'reward-settled', ...receipt }]);
+  };
+  return economyResult(C.OK, recordMovement(next, 'delivery', amount, '配送结算', receipt),
+    [{ type: 'reward-settled', ...receipt }]);
 }
 
 export function cancelDelivery(state, input) {
@@ -530,11 +689,13 @@ export function sellCatch(state, input, pricingContext) {
   const fishBasket = { ...state.fishBasket };
   delete fishBasket[catchId];
   const settlement = { activityId, settlementId, catchId, amount };
-  return economyResult(C.OK, {
+  const next = {
     ...state,
     balance,
     fishBasket,
     fishReceipts: { ...state.fishReceipts, [catchId]: { ...receipt, status: 'sold', settlementId, amount } },
     settlements: { ...state.settlements, [key]: settlement },
-  }, [{ type: 'catch-sold', ...settlement }]);
+  };
+  return economyResult(C.OK, recordMovement(next, 'fish-sale', amount, '卖鱼', settlement),
+    [{ type: 'catch-sold', ...settlement }]);
 }

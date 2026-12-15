@@ -10,7 +10,9 @@ import {openEconomyStore} from '../src/economy-store.mjs';
 import {createScooterSession} from '../src/scooter-session.mjs';
 import {DELIVERY_ROUTES,getDeliveryRoute} from '../src/delivery-routes.mjs';
 import {qualifyDeliveryPickup} from '../src/delivery.mjs';
-import {DEFAULT_FISHING_LOADOUT,PRODUCTS} from '../src/economy-catalog.mjs';
+import {DEFAULT_FISHING_LOADOUT,PRODUCTS,quoteProduct,quoteVehicleRental} from '../src/economy-catalog.mjs';
+import {quoteCatch} from '../src/fish-market.mjs';
+import {isWeatherMode} from '../src/city-weather.mjs';
 import {createStreetOrders,STREET_ORDER_COOK_DURATION_SECONDS} from '../src/street-orders.mjs';
 import {FOOD_RECIPES,NOODLE_STYLES} from '../src/food-play.mjs';
 import {createUndergroundMapFocusState,streetPlayControls,updateFishingMeter} from '../src/game-hud.mjs';
@@ -160,7 +162,7 @@ export function fixture(ledger=ledgerFixture(),extendWorld){
     ...i18n,document,window,performance,URLSearchParams,location:{search:'?room=ROOM&roomServer=ws%3A%2F%2Flocalhost'},
     createPlaySession:()=>session,createDialoguePicker:()=>null,createArrivalBannerTracker:()=>({update(){}}),
     openEconomyStore:ledger.open,createEconomyUi:options=>createEconomyUi({...options,doc:document}),
-    createScooterSession,DELIVERY_ROUTES,getDeliveryRoute,qualifyDeliveryPickup,
+    createScooterSession,DELIVERY_ROUTES,getDeliveryRoute,qualifyDeliveryPickup,isWeatherMode,
     economyCodes,economyResult,formatCoins,formatEconomyError,DEFAULT_FISHING_LOADOUT,PRODUCTS,streetPlayControls,updateFishingMeter,
     createUndergroundMapFocusState,createExportLock,FOOD_RECIPES,NOODLE_STYLES,TRICK_ACTIONS,
     loadModule,worldMock,Option:class{constructor(label,value){Object.assign(this,{label,value});}},
@@ -233,7 +235,8 @@ if(import.meta.main)test('short order, shop, consumable and equipment persist wi
   assert.equal(refreshed.byId('wallet-balance').textContent,'33');
   assert.deepEqual(refreshed.restored,[{wrist:'glow-bracelet'}]);
   assert.match(refreshed.byId('inventory-panel').innerHTML,/发光手环/);
-  assert.doesNotMatch(refreshed.byId('inventory-panel').innerHTML,/彩纸炮/);
+  assert.doesNotMatch(refreshed.byId('inventory-panel').innerHTML,/data-sku="confetti-cannon"/);
+  assert.match(refreshed.byId('inventory-panel').innerHTML,/<td>彩纸炮<\/td>/);
   assert.deepEqual(refreshed.effects,[]);
   refreshed.api.close();
 });
@@ -389,4 +392,55 @@ if(import.meta.main)test('app delivery keeps its wallet and reward receipt behin
   assert.equal(api.deliveryHudState().completed.reward,route.reward);
   assert.equal(byId('wallet-balance').textContent,String(route.reward));
   assert.equal(Object.keys(ledger.read().settlements).length,1);
+});
+
+if(import.meta.main)test('shop transactions use the current roaming clock and publish committed ledger rows',async t=>{
+  let clock;
+  const ledger=ledgerFixture({...createEconomyState(),balance:900});
+  const {api,byId}=fixture(ledger,world=>{
+    world.getClockState=({roaming})=>{assert.equal(roaming,true);return clock;};
+  });
+  t.after(api.close);
+  await api.bindEconomy();
+  const buy=await api.click('purchase','folding-bike');
+  assert.ok(buy.ok);
+  assert.equal(buy.effects[0].amount,quoteProduct('folding-bike'));
+  clock={hour:23,weather:'clear'};
+  api.showPanel('shop-panel',byId('wallet-button'));
+  const buyAtNight=await api.click('purchase','scooter');
+  assert.ok(buyAtNight.ok);
+  assert.notEqual(quoteProduct('scooter',clock),quoteProduct('scooter'));
+  assert.equal(buyAtNight.effects[0].amount,quoteProduct('scooter',clock));
+  assert.ok((await api.click('trade-in-vehicle','scooter')).ok);
+
+  clock={hour:7,weather:'rain'};
+  const testDrive=await api.click('test-drive','micro-ev');
+  assert.ok(testDrive.ok);
+  assert.equal(api.scooter.view().selected,'micro-ev');
+  assert.equal(api.scooter.entitlement('micro-ev').mode,'test-drive');
+  const beforeRent=ledger.read();
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  ledger.beforeCommit(async()=>{entered.resolve();await release.promise;});
+  const rent=api.click('day-rent','micro-ev');
+  await entered.promise;
+  assert.equal(api.scooter.entitlement('micro-ev').mode,'test-drive');
+  assert.equal(byId('wallet-balance').textContent,String(beforeRent.balance));
+  release.resolve();
+  assert.ok((await rent).ok);
+  assert.equal(api.scooter.entitlement('micro-ev').mode,'day-rent');
+  const rentAmount=quoteVehicleRental('micro-ev','day-rent',clock);
+  assert.equal(ledger.read().ledger.at(-1).amount,-rentAmount);
+
+  const fish={catchId:'cast:live-price',speciesId:'grass-carp',weightG:1200,lengthCm:42};
+  assert.ok((await api.commitFishingAction('beginFishingCast',{castId:fish.catchId})).ok);
+  assert.ok((await api.commitFishingAction('keepCatch',fish)).ok);
+  const sold=await api.click('sell-catch',fish.catchId);
+  const fishPrice=quoteCatch(fish,clock);
+  assert.ok(sold.ok);
+  assert.notEqual(fishPrice,quoteCatch(fish));
+  const committed=ledger.read();
+  assert.equal(committed.ledger.at(-1).amount,fishPrice);
+  assert.equal(committed.ledger.at(-1).balanceAfter,committed.balance);
+  assert.equal(byId('wallet-balance').textContent,String(committed.balance));
+  assert.match(byId('inventory-panel').innerHTML,new RegExp(`\\+${fishPrice} 长沙币`));
 });

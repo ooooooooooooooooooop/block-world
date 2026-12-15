@@ -70,9 +70,9 @@ let pendingStart=null;
 let characterCreator,playerAppearance,appearanceConfirmed=false,resumingJourney=false;
 let restingBenchId=null,panelRevision=0,districtBoundaries=[],announcedDiscoveries=new Set();
 let streetButtonsKey='',lastStreetHud=-Infinity;
-let economyStore,economyUi,economyReady,economyDisposed=false;
+let economyUi,economyReady,economyDisposed=false;
 let scooterSession,deliveryFeedback;
-let fishingLoadout,fishingWrites=Promise.resolve(),fishingPress=null;
+let fishingLoadout,fishingPress=null;
 const arrivalBanner=createArrivalBannerTracker();
 let currentCompletion=null;
 let routePostcardPending=false,manualTimeOrWeatherSwitch=false;
@@ -134,15 +134,20 @@ function bindEconomy(){
     getGiftTarget:economyGiftTarget,
     onEquipVehiclePart:({sku})=>handleAction('vehicle-equip',sku),
     onSelectVehicle:kind=>handleAction('vehicle-select',kind),
+    onStartTestDrive:request=>handleAction('vehicle-test-drive',request),
+    onRentVehicle:request=>handleAction('vehicle-rent',request),
+    onTradeInVehicle:request=>handleAction('vehicle-trade-in',request),
+    getPricingContext:economyPricingContext,
     onClose:id=>{if(session.panel===id)closePanels();},
   });
   scooterSession=createScooterSession({world,openStore:openEconomyStore,newOperationId:newEconomyOperationId,
+    getPricingContext:economyPricingContext,
     canMove:()=>!graphicsPaused&&!appSuspended&&explorationVisible(),onChange:()=>friendsPanel?.renderRideInvites(),
     onCommit(result,{initial}){
       if(result.ok){
+        restoreFishingLoadout(result.snapshot);
         economyUi.render(result.snapshot,initial?{available:true,errorCode:null}:undefined);
         if(initial){
-          restoreFishingLoadout(result.snapshot);
           world.restoreStreetToyEquipment(result.snapshot.equipment);
         }
         const reward=result.effects.find(effect=>effect.type==='reward-settled'&&effect.runId);
@@ -154,8 +159,12 @@ function bindEconomy(){
     },
   });
   economyReady=scooterSession.initialize();
-  economyStore=scooterSession.store;
   return economyReady;
+}
+function economyPricingContext(){
+  const {hour,weather}=world?.getClockState?.({roaming:true})??{};
+  if(!Number.isFinite(hour)||hour<0||hour>=24||!isWeatherMode(weather))return undefined;
+  return {hour,weather};
 }
 function newEconomyOperationId(){
   return globalThis.crypto?.randomUUID?.()??`${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -166,10 +175,9 @@ function restoreFishingLoadout(snapshot){
   fishingLoadout=loadout;
   world.setFishingLoadout?.(loadout);
 }
-function commitFishingAction(method,request={}){
-  const write=fishingWrites.then(async()=>{
-    await economyReady;
-    if(!economyStore||economyDisposed)return economyResult(economyCodes.STORE_CLOSED);
+async function commitFishingAction(method,request={}){
+  if(!scooterSession||economyDisposed)return economyResult(economyCodes.STORE_CLOSED);
+  const result=await scooterSession.commit(store=>{
     if(method==='selectFishingGear'){
       const {sku,rodSku,baitSku}=request;
       const loadout=fishingLoadout??DEFAULT_FISHING_LOADOUT;
@@ -179,19 +187,13 @@ function commitFishingAction(method,request={}){
         operationId:request.operationId??newEconomyOperationId(),
       };
     }
-    const result=await economyStore[method](request);
-    if(!economyDisposed){
-      if(result.ok){
-        restoreFishingLoadout(result.snapshot);
-        economyUi.render(result.snapshot);
-      }else if(!document.hidden){
-        toast(formatEconomyError(result.code));
-      }
+    if(method==='purchase'||method==='sellCatch'){
+      request={...request,pricingContext:economyPricingContext()};
     }
-    return result.ok?result:economyResult(result.code);
+    return store[method](request);
   });
-  fishingWrites=write.catch(()=>{});
-  return write;
+  if(!result.ok&&!economyDisposed&&!document.hidden)toast(formatEconomyError(result.code));
+  return result;
 }
 async function commitEconomyAction(method,request){
   const {sku,target}=request;
@@ -217,7 +219,9 @@ async function commitEconomyAction(method,request){
     return economyResult('use_unavailable');
   }
   const operationId=newEconomyOperationId();
-  const result=await economyStore[method]({...request,operationId});
+  const result=await scooterSession.commit(store=>store[method]({...request,operationId,
+    ...(method==='purchase'&&{pricingContext:economyPricingContext()}),
+  }));
   if(result.ok&&!economyDisposed){
     world.applyStreetEconomyEffects(result);
     if(method==='equip'&&kind==='wearable')friendsPanel?.wear(sku);
@@ -227,15 +231,13 @@ async function commitEconomyAction(method,request){
   return result;
 }
 async function settleStreetActivity(activity){
-  await economyReady;
-  if(!economyStore||economyDisposed)return;
-  let result=await economyStore.settle(activity);
-  if(result.code===economyCodes.TRANSACTION_ABORTED&&!economyDisposed){
-    result=await economyStore.settle(activity);
-  }
+  if(!scooterSession||economyDisposed)return;
+  const result=await scooterSession.commit(async store=>{
+    const first=await store.settle(activity);
+    return first.code===economyCodes.TRANSACTION_ABORTED&&!economyDisposed?store.settle(activity):first;
+  });
   if(economyDisposed)return;
   if(result.ok){
-    economyUi.render(result.snapshot);
     if(!document.hidden)toast('+'+formatCoins(result.effects[0].amount));
   }else if(result.code!==economyCodes.DUPLICATE_SETTLEMENT){
     const unavailable=result.code===economyCodes.DB_UNAVAILABLE||result.code===economyCodes.STORE_CLOSED;
@@ -512,10 +514,10 @@ async function continueJourney(){
   try{
     const changed=state.worldVersion!=null&&state.worldVersion!==worldVersion();
     await economyReady;
-    const savedScooter=state.mobility?.vehicleKind==='scooter';
-    const ownsScooter=scooterSession?.view().entitlement.source==='owned';
-    const eligibleState=savedScooter&&!ownsScooter?{...state,mobility:{...state.mobility,vehicleKind:'bike'}}:state;
-    if(savedScooter&&ownsScooter)await scooterSession.select('scooter');
+    const savedVehicle=state.mobility?.vehicleKind;
+    const ownsVehicle=scooterSession?.entitlement(savedVehicle).source==='owned';
+    const eligibleState=savedVehicle&&!ownsVehicle?{...state,mobility:{...state.mobility,vehicleKind:'bike'}}:state;
+    if(savedVehicle&&ownsVehicle)await scooterSession.select(savedVehicle);
     const resume=changed?{...eligibleState,x:manifest.start.x,z:manifest.start.z,y:undefined,
       yaw:0,pitch:-.12,mobility:{distanceRidden:state.mobility?.distanceRidden}}:eligibleState;
     const safeStart=changed?world.getState():null;
@@ -1894,8 +1896,13 @@ function bind(){
   const appListeners=new AbortController();
   const listen=(target,type,fn,options)=>target.addEventListener(type,fn,{...options,signal:appListeners.signal});
   for(const id of Object.keys(economyPanels)){
+    let previousAction;
     listen($(id),'click',event=>{
-      if(event.detail>1&&event.target?.closest?.('[data-economy-action]'))event.stopImmediatePropagation();
+      const action=event.target?.closest?.('[data-economy-action]')?.dataset;
+      const repeated=action&&previousAction&&action.economyAction===previousAction.economyAction
+        &&action.sku===previousAction.sku&&action.catchId===previousAction.catchId;
+      previousAction=action;
+      if(event.detail>1&&repeated)event.stopImmediatePropagation();
     },{capture:true});
   }
   bindStreetActionInput(listen);
@@ -2304,6 +2311,9 @@ function handleAction(action,value){
   if(!session.started)return;
   if(action==='vehicle-select')return reportScooterResult(scooterSession?.select(value));
   if(action==='vehicle-equip')return reportScooterResult(scooterSession?.writeVehicle('equipVehiclePart',{sku:value}));
+  if(action==='vehicle-test-drive')return scooterSession?.startTestDrive(value);
+  if(action==='vehicle-rent')return scooterSession?.rentVehicle(value);
+  if(action==='vehicle-trade-in')return scooterSession?.tradeInVehicle(value);
   if(action==='ride-invite'){
     const sent=scooterSession?.challengeAction('invite',value);
     if(!sent)toast(localizedText({zh:'比拼邀请暂未送达。',en:'The race invitation could not be sent.'}));
@@ -2342,7 +2352,7 @@ function handleAction(action,value){
       syncBikeControls(world.getState().mobility);
       return result;
     };
-    if(scooterSession?.view().selected==='scooter'){
+    if(scooterSession&&scooterSession.view().selected!=='bike'){
       if(world.getState().mobility?.mode==='walk'){input?.clear();world.stopMovement();}
       return reportScooterResult(scooterSession.toggleVehicle()).then(afterToggle);
     }
