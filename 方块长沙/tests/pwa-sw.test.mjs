@@ -7,7 +7,7 @@ import {registerOffline} from '../src/pwa.mjs';
 const root = new URL('../', import.meta.url);
 const origin = 'https://city.test/';
 const source = await readFile(new URL('sw.js', root), 'utf8');
-const version = 'development-8';
+const version = 'development-9';
 const shell = 'bw-shell-' + version;
 const data = 'bw-data-' + version, media = 'bw-media-' + version;
 const offlineEconomyModules = [

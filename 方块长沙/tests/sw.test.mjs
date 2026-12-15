@@ -11,6 +11,7 @@ const offlineEntries = [
   'src/vehicle-contract.mjs', 'src/vehicle-motion.mjs', 'src/vehicle-models.mjs',
   'src/rental-shop.mjs', 'src/taxi-service.mjs',
   'src/delivery-contract.mjs', 'src/delivery-routes.mjs', 'src/delivery.mjs',
+  'src/render-pages.mjs', 'src/resource-pool.mjs', 'src/shadow-pass.mjs',
 ];
 const roomModules = [
   'src/room-protocol.mjs', 'src/multiplayer-client.mjs', 'src/multiplayer-peers.mjs',
@@ -21,11 +22,14 @@ async function offlineModuleClosure() {
   const pending = new Set(offlineEntries);
   for (const path of pending) {
     const file = new URL(path, root);
-    const localPath = path.replace(/^vendor\/three\//, 'node_modules/three/build/');
+    const localPath = path.startsWith('vendor/three/addons/')
+      ? path.replace('vendor/three/addons/', 'node_modules/three/examples/jsm/')
+      : path.replace(/^vendor\/three\//, 'node_modules/three/build/');
     const code = await readFile(new URL(localPath, root), 'utf8');
     const imports = /(?:^|\n)\s*(?:import\s+(?:[^'";]*?\s+from\s+)?|export\s+(?:\*(?:\s+as\s+\w+)?|\{[^}]*\})\s+from\s+)['"]([^'"]+)['"]/g;
     for (const [, specifier] of code.matchAll(imports)) {
       if (specifier === 'three') pending.add('vendor/three/three.module.js');
+      else if (specifier.startsWith('three/addons/')) pending.add('vendor/' + specifier);
       else if (specifier.startsWith('.')) pending.add(new URL(specifier, file).href.slice(root.href.length));
       else assert.fail(`Unmapped import in ${path}: ${specifier}`);
     }
@@ -78,14 +82,15 @@ function worker(script) {
   };
 }
 
-test('development and built shells can load the offline vehicle import closure on first offline use', async () => {
+test('development and built shells can load vehicle and rendering modules on first offline use', async () => {
   const closure = await offlineModuleClosure();
   assert.ok(closure.has('vendor/three/three.core.js'), 'Three.js core import was not traversed');
   assert.ok(closure.has('data/street-life.json'), 'Rental shop anchor data import was not traversed');
   assert.ok(closure.has('src/browser-crypto.mjs'), 'Taxi settlement ID import was not traversed');
   const modules = (await readdir(new URL('src/', root)))
     .filter(name => name.endsWith('.mjs')).map(name => './src/' + name);
-  modules.push('./vendor/three/three.module.js', './vendor/three/three.core.js');
+  modules.push('./vendor/three/three.module.js', './vendor/three/three.core.js',
+    './vendor/three/addons/utils/BufferGeometryUtils.js');
   const injected = source.replace("const VERSION = 'development'", "const VERSION = 'wp31-built'")
     .replace(/\/\* buildModules \*\/ \[[^\]]*\]/, () => JSON.stringify(modules));
   assert.ok(source.includes('/* buildModules */'));
@@ -112,7 +117,7 @@ test('development and built shells can load the offline vehicle import closure o
 test('activation removes the previous development caches and preserves the installed shell', async () => {
   const sw = worker(source);
   const old = ['bw-shell-development-6', 'bw-data-development-6', 'bw-media-development-6', 'bw-runtime-legacy'];
-  const current = ['bw-shell-development-8', 'bw-data-development-8', 'bw-media-development-8'];
+  const current = ['bw-shell-development-9', 'bw-data-development-9', 'bw-media-development-9'];
   for (const name of [...old, 'other-app']) await sw.caches.open(name);
   await sw.dispatch('install');
   assert.deepEqual(await sw.caches.keys(), [...old, 'other-app', current[0]]);
