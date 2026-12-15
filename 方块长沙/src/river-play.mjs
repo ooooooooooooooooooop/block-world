@@ -1,5 +1,5 @@
 import streetLife from '../data/street-life.json' with {type: 'json'};
-import {FISHING_CATCH_POOL, fishingPull} from './fishing-catalog.mjs';
+import {FISHING_CATCH_POOL, FISHING_CATCH_POOL_V2, fishingPull} from './fishing-catalog.mjs';
 
 const riverKinds = new Map(streetLife.spots
   .filter(node => ['river-fishing', 'river-bench'].includes(node.interactionKind))
@@ -16,6 +16,8 @@ const UNSAFE_TICKS = 85;
 const SAFE_MIN = 0.28;
 const SAFE_MAX = 0.72;
 const LANDING_DISTANCE_M = 0.8;
+const SURGE_WARNING_TICKS = 30;
+const FIRST_SURGE_TICK = 70;
 const WORLD_DAY_SECONDS = 24 * 60;
 const WIND = '江风顺着水面吹来，吹一会儿再走也行。';
 const RELEASE_LINES = Object.freeze({
@@ -44,9 +46,10 @@ function seededRandom(seed) {
   };
 }
 
-function sampleCatch(castId, bait, random) {
-  const weights = FISHING_CATCH_POOL.map(item => {
-    let weight = item.weight;
+function sampleCatch(castId, bait, random, castContext) {
+  const pool = castContext ? FISHING_CATCH_POOL_V2 : FISHING_CATCH_POOL;
+  const weights = pool.map(item => {
+    let weight = item.weight * (item.encounterWeights?.[castContext?.timeBand] ?? 1);
     if (item.kind === 'fish' && item.weightG[1] >= 2000) weight *= multiplier(bait.largeFishOddsMultiplier);
     if (item.kind === 'fish' && item.fightPattern === bait.preferredFightPattern) {
       weight *= multiplier(bait.preferredFightOddsMultiplier);
@@ -55,13 +58,40 @@ function sampleCatch(castId, bait, random) {
   });
   let roll = random() * weights.reduce((sum, weight) => sum + weight, 0);
   const index = weights.findIndex(weight => (roll -= weight) < 0);
-  const {weightG, lengthCm, weight, ...item} = FISHING_CATCH_POOL.at(index);
+  const {weightG, lengthCm, weight, encounterWeights, ...item} = pool.at(index);
   const size = random();
-  return Object.freeze({
+  const [minWeight, maxWeight] = weightG;
+  const weightGrams = Math.round(mix(minWeight, maxWeight, size));
+  const candidate = Object.freeze({
     ...item, catchId: castId,
-    weightG: Math.round(mix(...weightG, size)),
+    weightG: weightGrams,
     lengthCm: Math.round(mix(...lengthCm, size)),
+    ...(castContext ? {ruleVersion: castContext.ruleVersion} : {}),
   });
+  return {candidate, sizeFraction: maxWeight > minWeight ? (weightGrams - minWeight) / (maxWeight - minWeight) : 0};
+}
+
+function surgeTick(profile, tick) {
+  // The windup begins before the first pulse and repeats at the same offset each cycle.
+  const offset = tick - FIRST_SURGE_TICK;
+  return offset < 0 ? offset : offset % profile.burstPeriod;
+}
+
+function surgeWarningTicks(cast, tick) {
+  const {profile} = cast;
+  if (!profile?.burstPeriod) return 0;
+  const offset = surgeTick(profile, tick);
+  const until = offset < 0 ? -offset : profile.burstPeriod - offset;
+  return until <= SURGE_WARNING_TICKS ? until : 0;
+}
+
+function swimV2({candidate, profile}, tick) {
+  const pattern = candidate.fightPattern;
+  const steadyPull = pattern === 'surge' ? 0.08 : fishingPull(pattern, tick * STEP_SECONDS);
+  if (!profile.burstPeriod) return steadyPull;
+  const offset = surgeTick(profile, tick);
+  if (offset < 0 || offset >= profile.burstTicks) return steadyPull;
+  return steadyPull + mix(0.95, 1.3, profile.size) * Math.sin(Math.PI * offset / profile.burstTicks);
 }
 
 /** World clock hour in [0, 24). The clock can also wrap across midnight. */
@@ -75,13 +105,13 @@ export function riverBenchView(clockHour) {
 
 /**
  * Update takes elapsed seconds, a player position in world metres, and optional world clock.
- * act('cast', {castId, rodEffects, baitEffects}) accepts the catalog effect records.
+ * act('cast', {castId, ruleVersion, waterBodyId, rodEffects, baitEffects}) snapshots cast inputs.
  * Use the supplied or returned castId for the ledger transaction. Where keeping
  * requires that transaction, call act('keep') after the ledger accepts the catch.
  * Hold preserves a display prop until stow.
  * Seeded IDs are for replays. Live play generates IDs independent of the simulation RNG.
  */
-export function createRiverPlay({seed, rng, clockHour = 12} = {}) {
+export function createRiverPlay({seed, rng, clockHour = 12, ruleVersion = 1} = {}) {
   const seedKey = seed === undefined ? null : seedNumber(seed);
   const source = rng ?? (seedKey === null ? Math.random : seededRandom(seedKey));
   const random = () => {
@@ -107,6 +137,7 @@ export function createRiverPlay({seed, rng, clockHour = 12} = {}) {
   function getState() {
     let rod = null;
     let bench = null;
+    const warning = phase === 'fighting' ? surgeWarningTicks(cast, elapsedTicks) : 0;
     if (phase === 'seated') {
       bench = {
         ...riverBenchView(clockHour), wind: WIND,
@@ -114,12 +145,13 @@ export function createRiverPlay({seed, rng, clockHour = 12} = {}) {
           yawOffset: 0.08, pitchOffset: -0.05, easeSeconds: 0.8},
       };
     } else if (cast || phase === 'charging') {
+      const preBend = warning ? 1 - warning / SURGE_WARNING_TICKS : 0;
       let bobber = null;
       if (['waiting', 'biting', 'fighting'].includes(phase)) {
         const seconds = elapsedTicks * STEP_SECONDS;
         const submerged = phase !== 'waiting';
         bobber = {
-          lateralOffsetM: Math.sin(seconds * 1.6) * 0.045,
+          lateralOffsetM: Math.sin(seconds * 1.6) * 0.045 + preBend * 0.14,
           heightOffsetM: Math.sin(seconds * 3.1) * 0.025 - (submerged ? 0.11 : 0),
           splash: phase === 'biting' ? Math.max(0, 1 - seconds / 0.75) : 0,
           submerged,
@@ -134,10 +166,21 @@ export function createRiverPlay({seed, rng, clockHour = 12} = {}) {
         safeMax: SAFE_MAX,
         stamina: cast?.stamina ?? 1,
         lineLengthM: cast?.lineLengthM ?? 0,
-        bend: clamp((cast?.tension ?? 0) * 1.12),
+        bend: clamp((cast?.tension ?? 0) * 1.12 + preBend * 0.12),
       };
     }
-    return {spot, phase, rod, bench, catch: caught, held, quip, castId: cast?.id ?? null, escapeReason};
+    const state = {spot, phase, rod, bench, catch: caught, held, quip, castId: cast?.id ?? null, escapeReason};
+    if (!cast?.profile) return state;
+    const telegraph = warning ? 'surge-incoming' : null;
+    const {castContext} = cast;
+    return {
+      ...state, ruleVersion: castContext.ruleVersion, castContext, telegraph,
+      hudCue: {
+        tension: rod.tension, safeMin: SAFE_MIN, safeMax: SAFE_MAX,
+        tensionZone: rod.tension < SAFE_MIN ? 'slack' : rod.tension > SAFE_MAX ? 'tight' : 'safe',
+        stamina: rod.stamina, distanceM: rod.lineLengthM, telegraph,
+      },
+    };
   }
 
   function reset() {
@@ -167,7 +210,7 @@ export function createRiverPlay({seed, rng, clockHour = 12} = {}) {
     return getState();
   }
 
-  function startCast({castId, rodEffects = {}, baitEffects = {}}) {
+  function startCast({castId, ruleVersion: castRule = ruleVersion, waterBodyId, rodEffects = {}, baitEffects = {}}) {
     const charge = phase === 'charging' ? clamp(elapsedTicks / CHARGE_TICKS) : 0;
     reset();
     castNumber++;
@@ -178,15 +221,34 @@ export function createRiverPlay({seed, rng, clockHour = 12} = {}) {
           byte => byte.toString(16).padStart(2, '0')).join('')
         : `cast:seed-${seedKey}-${castNumber}`;
     }
-    const waitSeconds = (3 + random() * 7) * multiplier(baitEffects?.waitMultiplier);
+    const castContext = castRule === 2 ? Object.freeze({
+      ruleVersion: castRule,
+      seed: Math.floor(random() * 4294967296),
+      timeBand: riverBenchView(clockHour).phase,
+      waterBodyId: typeof waterBodyId === 'string' && waterBodyId ? waterBodyId : spot.surface ?? spot.id,
+    }) : null;
+    const castRandom = castContext ? seededRandom(castContext.seed) : random;
+    const waitSeconds = (3 + castRandom() * 7) * multiplier(baitEffects?.waitMultiplier);
+    const {candidate, sizeFraction} = sampleCatch(id, baitEffects ?? {}, castRandom, castContext);
+    let profile = null;
+    if (castContext) {
+      const {fightPattern, weightG} = candidate;
+      // Large sustained and returning fish can also muster a burst, with a longer recovery.
+      const bursts = fightPattern === 'surge' || (candidate.kind === 'fish' && weightG >= 1000);
+      profile = Object.freeze({
+        size: sizeFraction,
+        burstPeriod: bursts ? (fightPattern === 'surge' ? 235 : 350) : 0,
+        burstTicks: Math.round(mix(22, fightPattern === 'sustained' ? 70 : 47, sizeFraction)),
+      });
+    }
     cast = {
       id, charge, waitTicks: Math.ceil(waitSeconds / STEP_SECONDS),
-      candidate: sampleCatch(id, baitEffects ?? {}, random),
+      candidate, castContext, profile,
       surge: multiplier(rodEffects?.surgeMultiplier),
       reelSpeed: multiplier(rodEffects?.reelSpeedMultiplier),
       lineControl: multiplier(rodEffects?.lineControlMultiplier),
       tension: 0, stamina: 1, lineLengthM: mix(8, 16, charge),
-      reeling: false, unsafeTicks: 0,
+      reeling: false, unsafeTicks: 0, tightTicks: 0, slackTicks: 0,
     };
     setPhase('casting');
   }
@@ -222,21 +284,35 @@ export function createRiverPlay({seed, rng, clockHour = 12} = {}) {
   }
 
   function fightTick() {
-    const {candidate, reeling, stamina, surge, lineControl, reelSpeed} = cast;
-    const pull = fishingPull(candidate.fightPattern, elapsedTicks * STEP_SECONDS) * stamina * surge;
-    const tensionRate = (reeling ? 0.33 : -0.36) + pull * 0.26 / lineControl;
+    const {candidate, profile, reeling, stamina, surge, lineControl, reelSpeed} = cast;
+    const swim = profile ? swimV2(cast, elapsedTicks - 1) : fishingPull(candidate.fightPattern, elapsedTicks * STEP_SECONDS);
+    const pull = swim * stamina * surge;
+    const tensionFromFish = pull * 0.26 / lineControl;
+    // Bound the fish's contribution even with extreme rod multipliers. Holding gains
+    // at least 0.09/s and releasing sheds at least 0.09/s before saturation.
+    const tensionRate = (reeling ? 0.33 : -0.36)
+      + (profile ? clamp(tensionFromFish, -0.24, 0.27) : tensionFromFish);
     cast.tension = clamp(cast.tension + tensionRate * STEP_SECONDS);
     const tight = cast.tension > SAFE_MAX;
     const slack = cast.tension < SAFE_MIN;
-    if (tight || slack) {
+    if (profile) {
+      cast.tightTicks = tight ? cast.tightTicks + 1 : 0;
+      cast.slackTicks = slack ? cast.slackTicks + 1 : 0;
+      if (cast.tightTicks >= UNSAFE_TICKS) escape('line-snap');
+      else if (cast.slackTicks >= UNSAFE_TICKS) escape('hook-slip');
+      if (tight || slack) return;
+    } else if (tight || slack) {
       cast.unsafeTicks++;
       if (cast.unsafeTicks >= UNSAFE_TICKS) escape(tight ? 'line-break' : 'hook-slip');
       return;
     }
 
     cast.unsafeTicks = 0;
-    cast.stamina = clamp(stamina - STEP_SECONDS * (reeling ? 0.086 : 0.036));
-    const lineSpeed = reeling ? pull * 0.40 - 1.06 * reelSpeed : pull * 0.34;
+    const fatigue = profile ? (1 + 0.18 * clamp(swim)) * mix(1.18, 0.76, profile.size) : 1;
+    cast.stamina = clamp(stamina - STEP_SECONDS * (reeling ? 0.086 : 0.036) * fatigue);
+    const lineSpeed = profile
+      ? swim * stamina * (reeling ? 0.35 : 0.48) - (reeling ? 1.24 * reelSpeed : 0)
+      : reeling ? pull * 0.40 - 1.06 * reelSpeed : pull * 0.34;
     cast.lineLengthM = clamp(cast.lineLengthM + lineSpeed * STEP_SECONDS, LANDING_DISTANCE_M, 24);
     if (cast.stamina === 0 && cast.lineLengthM <= LANDING_DISTANCE_M) {
       caught = candidate;

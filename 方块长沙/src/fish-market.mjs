@@ -1,5 +1,5 @@
 import { resolvePricingTimeBand } from './economy-catalog.mjs';
-import { FISHING_CATCH_POOL } from './fishing-catalog.mjs';
+import { FISHING_CATCH_POOL, FISHING_CATCH_POOL_V2 } from './fishing-catalog.mjs';
 
 export const FISH_SALE_ACTIVITY_ID = 'fish-sale';
 export const FISH_SALE_PREFIX = FISH_SALE_ACTIVITY_ID + ':';
@@ -22,6 +22,37 @@ const pricePerJin = new Map([
 ]);
 const gramsPerJin = 500;
 const minimumSalePrice = 5;
+
+// Acquisition reference for the game, using dated wholesale/producer quotes.
+// Changsha Mawangdui, Sep 9–15 2023: https://www.fx361.com/page/2023/1112/22817636.shtml
+// Changsha Mawangdui, Nov 3 2026 (carp 500–999 g, black carp ≥2 kg): https://www.sohu.com/a/1096631696_121123895
+// For species without a local matched quote, use Hunan producer references:
+// Changde Anxiang, Dec 14 2026 (culter): https://www.cnhnb.com/hangqing/cdlist-2001421-127811/
+// Yueyang Junshan, Mar 17 2020 (catfish): https://hn.rednet.cn/content/2020/03/18/6870222.html
+// Rates apply uniformly within each simulated species. They are not live prices.
+const acquisitionYuanPerJin = new Map([
+  ['topmouth-culter', 7.65],
+  ['mandarin-fish', 108.67 / 2],
+  ['grass-carp', 14.5 / 2],
+  ['crucian-carp', 15 / 2],
+  ['common-carp', 14 / 2],
+  ['silver-carp', 7.5 / 2],
+  ['bighead-carp', 17 / 2],
+  ['catfish', 6],
+  ['yellow-catfish', 27.5 / 2],
+  ['black-carp', 18.5 / 2],
+]);
+const fishSpeciesV2 = new Set(FISHING_CATCH_POOL_V2.filter(({kind}) => kind === 'fish').map(({id}) => id));
+
+export function quoteFishMarketV2(catchItem) {
+  const {id, speciesId = id, kind, weightG, weightGrams = weightG} = catchItem ?? {};
+  if ((kind !== undefined && kind !== 'fish') || !fishSpeciesV2.has(speciesId)
+    || !Number.isFinite(weightGrams) || weightGrams <= 0) return null;
+  const pricePerJinYuan = acquisitionYuanPerJin.get(speciesId);
+  if (pricePerJinYuan === undefined) return null;
+  const amount = Math.round(weightGrams * pricePerJinYuan / gramsPerJin);
+  return Number.isSafeInteger(amount) ? Math.max(1, amount) : null;
+}
 
 const stallPremium = new Map([
   ['wuyi-shop', 4],

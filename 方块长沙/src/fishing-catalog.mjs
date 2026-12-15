@@ -1,4 +1,5 @@
 // Species selection: https://yyj.moa.gov.cn/gzdt/201904/t20190418_6195156.htm
+// Changsha reach survey: https://hunan.voc.com.cn/mobile/news/201208/27004547.html
 // Sizes, rarity and encounter weights are game simulation values.
 function entry({kind = 'fish', weightG, lengthCm, ...item}) {
   return Object.freeze({
@@ -55,6 +56,37 @@ export const FISHING_CATCH_POOL = Object.freeze([
     heldVisual: 'glowing-breeze-bottle', fightPattern: 'drift',
     quip: '瓶盖一松，漏出来一小口昨晚的江风。'}),
 ]);
+
+const extraSpeciesV2 = [
+  entry({id: 'yellow-catfish', name: '黄鸭叫', nameEn: 'Yellow Catfish',
+    weightG: [70, 300], lengthCm: [14, 29], rarity: 'uncommon', weight: 9,
+    heldVisual: 'dark-amur-catfish', fightPattern: 'return',
+    quip: '金黄的肚皮一翻，露出一点江底的泥。'}),
+  entry({id: 'black-carp', name: '湘江大青鱼', nameEn: 'Black Carp',
+    weightG: [2200, 6800], lengthCm: [53, 94], rarity: 'rare', weight: 4,
+    heldVisual: 'olive-grass-carp', fightPattern: 'sustained',
+    quip: '黑背在近岸翻了个身，溅起一圈白花。'}),
+];
+
+// Relative encounter multipliers, in dawn/day/sunset/night order. No closed hours.
+const encounterWeightsV2 = {
+  'topmouth-culter': [1.55, 0.8, 1.5, 0.65],
+  'mandarin-fish': [0.85, 0.65, 1.55, 1.15],
+  'grass-carp': [1.25, 1.2, 0.9, 0.6],
+  'crucian-carp': [1.5, 1.0, 1.15, 0.8],
+  'common-carp': [1.2, 0.9, 1.15, 1.0],
+  'silver-carp': [0.9, 1.35, 1.05, 0.55],
+  'bighead-carp': [1.05, 1.25, 1.0, 0.65],
+  'catfish': [0.75, 0.55, 1.15, 1.65],
+  'yellow-catfish': [0.9, 0.55, 1.25, 1.85],
+  'black-carp': [1.05, 0.8, 1.25, 0.95],
+};
+
+export const FISHING_CATCH_POOL_V2 = Object.freeze([...FISHING_CATCH_POOL, ...extraSpeciesV2].map(item => {
+  if (item.kind !== 'fish') return item;
+  const [dawn, day, sunset, night] = encounterWeightsV2[item.id];
+  return Object.freeze({...item, encounterWeights: Object.freeze({dawn, day, sunset, night})});
+}));
 
 // Signed pull in game units. Negative values mean the fish swims toward shore.
 export function fishingPull(pattern, seconds) {
