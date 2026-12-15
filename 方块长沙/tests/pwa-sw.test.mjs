@@ -21,6 +21,8 @@ const offlineEconomyModules = [
   '/src/economy-store.mjs',
   '/src/economy-catalog.mjs',
   '/src/economy-ui.mjs',
+  '/src/changsha-milktea.mjs',
+  '/src/noodle-shop.mjs',
   '/src/phone-app-features.mjs',
   '/src/street-orders.mjs',
   '/src/street-tricks.mjs',

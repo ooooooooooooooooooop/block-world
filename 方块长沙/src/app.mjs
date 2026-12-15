@@ -5,7 +5,10 @@ import {bindCharacterCreator,readPlayerAppearance} from './app-character-creator
 import {encodePlayerAppearance} from './player-appearance.mjs';
 import {normalizeCharacterIdentityV2} from './character-creator-v2.mjs';
 import {openEconomyStore} from './economy-store.mjs';
-import {commitCityLifeDebit,createEconomyUi,formatCoins,formatEconomyError,mountVehicleComparison} from './economy-ui.mjs';
+import {commitCityLifeDebit,commitFoodOrder,commitNoodleShiftPay,createEconomyUi,formatCoins,formatEconomyError,mountVehicleComparison} from './economy-ui.mjs';
+import {isNearMilkTeaShop,MILK_TEA_BRANDS} from './changsha-milktea.mjs';
+import {createNoodleShopShift,isNearNoodleShop,NOODLE_SHOPS} from './noodle-shop.mjs';
+import {MOVE_SPEED,RUN_SPEED} from './motion.mjs';
 import {ECONOMY_CODES as economyCodes,economyResult} from './economy-core.mjs';
 import {DEFAULT_FISHING_LOADOUT,PRODUCTS} from './economy-catalog.mjs';
 import {createScooterSession} from './scooter-session.mjs';
@@ -142,12 +145,24 @@ function economyGiftTarget(){
 const fishMarketSpotId='dufu-fishing';
 const dealerSpotIds=new Set(RENTAL_SHOPS.map(shop=>shop.anchorId));
 const shopKinds=new Set(['tea','tofu','noodles']);
+// The app can also be embedded by hosts that supply only the base economy bindings.
+const teaCounters=typeof MILK_TEA_BRANDS==='undefined'?[]:MILK_TEA_BRANDS;
+const noodleCounters=typeof NOODLE_SHOPS==='undefined'?[]:NOODLE_SHOPS;
+const foodCounters=[...teaCounters,...noodleCounters];
+let noodleShift,preparedFood;
 const shopLocations=[
   ...RENTAL_SHOPS.map(({anchorId:id,name})=>({id,name})),
   {id:'wuyi-tea',name:{zh:'五一广场 · 湘韵茶铺',en:'Wuyi Square · Xiangyun Tea Stall'}},
   {id:'taiping-tofu',name:{zh:'太平街 · 老街臭豆腐',en:'Taiping Old Street · Stinky Tofu Stall'}},
   {id:fishMarketSpotId,name:{zh:'杜甫江阁南侧 · 鱼获收购',en:'South of Dufu Pavilion · Fish Market'}},
+  ...foodCounters.map(({id,anchorId,name})=>({id,anchorId,name})),
 ];
+function foodShopsAt(position){
+  if(!foodCounters.length||!position||position.mobility?.mode!=='walk')return [];
+  const counters=world.findNearbyStreetLife?.(position.x,position.z,5)??[];
+  return foodCounters.filter(shop=>counters.some(spot=>spot.id===shop.anchorId&&Math.abs(spot.y-position.y)<1.2))
+    .map(shop=>shop.id);
+}
 function economyLocationContext(){
   const position=world?.getTravelState?.()??world?.getState();
   const nearby=position?world.findNearbyStreetLife?.(position.x,position.z,3)??[]:[];
@@ -158,13 +173,14 @@ function economyLocationContext(){
         .some(spot=>dealerSpotIds.has(spot.id)&&Math.abs(spot.y-position.y)<1.2))),
     atShop:spots.some(spot=>shopKinds.has(spot.kind)),
     atFishMarket:spots.some(spot=>spot.id===fishMarketSpotId),
+    foodShops:foodShopsAt(position),
     serviceShops:playerAppearance&&world?.findNearbyStreetLife?SERVICE_SHOPS.filter(shop=>isNearServiceShop(position,shop.id)&&
       world.findNearbyStreetLife(position.x,position.z,shop.radiusMeters)
         .some(spot=>spot.id===shop.anchorId&&Math.abs(spot.y-position.y)<1.2)).map(shop=>shop.id):[],
   };
 }
-function locateEconomyShop({id,name}){
-  const spot=streetLifeCatalog.spots.find(spot=>spot.id===id);
+function locateEconomyShop({id,name,anchorId=id}){
+  const spot=streetLifeCatalog.spots.find(spot=>spot.id===anchorId);
   if(spot)void planRoute({id:`commerce:${id}`,name:localizedText(name),world:{x:spot.x,z:spot.z}},
     {track:false,streetAnchor:true});
 }
@@ -190,6 +206,9 @@ function bindEconomy(){
     onLocateShop:locateEconomyShop,
     getAppearance:()=>playerAppearance,
     onServicePurchase:purchaseAppearanceService,
+    onFoodOrder:purchasePreparedFood,
+    onNoodleShift:runNoodleShift,
+    getNoodleShift:()=>noodleShift,
     onClose:id=>{if(session.panel===id)closePanels();},
   });
   // The session may issue a vehicle only while the player is at a visible shop.
@@ -250,6 +269,59 @@ function economyPricingContext(){
 }
 function newEconomyOperationId(){
   return globalThis.crypto?.randomUUID?.()??`${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+async function purchasePreparedFood(kind,order){
+  const tea=kind==='milk-tea';
+  const near=tea?isNearMilkTeaShop:isNearNoodleShop;
+  const result=await scooterSession.commit(store=>commitFoodOrder(store,{
+    operationId:newEconomyOperationId(),kind,order,playerPosition:()=>{
+      const position=world.getTravelState();
+      return near(position,order.shopId)&&foodShopsAt(position).includes(order.shopId)?position:null;
+    },
+  }));
+  const effect=result.effects.find(effect=>effect.type==='prepared-food');
+  if(effect&&!economyDisposed){
+    preparedFood={...effect,until:performance.now()+effect.durationSec*1000};
+    if(tea)world.applyStreetEconomyEffects(economyResult(economyCodes.OK,null,[{
+      type:'apply-drink-status',sku:effect.status==='warm'?'hot-milk-tea':'iced-drink',target:'self',
+    }]));
+    toast(t(effect.moodNote));
+    syncStreetPlay();
+  }
+  return result;
+}
+
+async function runNoodleShift(action,shopId,preparation){
+  const position=world.getTravelState();
+  if(!isNearNoodleShop(position,shopId)||!foodShopsAt(position).includes(shopId))return economyResult('OUT_OF_SHOP_RANGE');
+  if(action==='lan-coop')return economyResult('NOODLE_LAN_UNAVAILABLE');
+  if(action==='solo'){
+    if(noodleShift)return economyResult('NOODLE_WRONG_STEP');
+    const shift=createNoodleShopShift({mode:'solo',participants:['self']});
+    const seed=Math.floor(Math.random()*120);
+    noodleShift={shopId,shift,order:shift.spawnOrder(seed).order};
+    return economyResult(economyCodes.OK);
+  }
+  if(!noodleShift||noodleShift.shopId!==shopId)return economyResult('NOODLE_WRONG_STEP');
+  if(!noodleShift.settlement){
+    const selection=noodleShift.order.order;
+    if((action==='boil'&&preparation!==selection.noodle)||(action==='top'&&preparation!==selection.main)){
+      return economyResult('NOODLE_WRONG_PREPARATION');
+    }
+    const result=noodleShift.shift.advanceStep(noodleShift.order.id,action,'self');
+    if(!result.ok)return economyResult(result.code);
+    noodleShift.order=result.settlement?null:result.order;
+    if(!result.settlement)return economyResult(economyCodes.OK);
+    noodleShift.settlement=result.settlement;
+  }
+  const receipt=noodleShift.settlement;
+  const paid=await scooterSession.commit(store=>commitNoodleShiftPay(store,receipt));
+  if(paid.ok){
+    noodleShift=null;
+    toast(message`米粉铺工钱 +${receipt.amount} 长沙币`);
+  }
+  return paid;
 }
 
 function syncPhoneStatus(){
@@ -2694,11 +2766,19 @@ function openPlace({place}){
 function streetControls(state){
   const taxi=taxiDisplay();
   if(taxi&&['dispatching','arriving','boarding','riding'].includes(taxi.status)&&!taxi.settlement)return taxiRideControls(taxi);
-  const service=economyLocationContext().serviceShops[0];
+  const commerce=economyLocationContext();
+  const service=commerce.serviceShops[0];
+  const foodButtons=[];
+  if(!state.seat&&commerce.foodShops.some(id=>teaCounters.some(shop=>shop.id===id))){
+    foodButtons.push({action:'food-counter',value:'milk-tea',label:t('长沙茶饮定制')});
+  }
+  if(!state.seat&&commerce.foodShops.some(id=>noodleCounters.some(shop=>shop.id===id))){
+    foodButtons.push({action:'food-counter',value:'noodles',label:t('坡子街米粉铺')});
+  }
   if(service&&!state.spot&&!state.seat&&(!state.order||state.order.phase==='idle')){
     const shop=SERVICE_SHOPS.find(({id})=>id===service);
     const controls=streetPlayControls(state);
-    return {...controls,buttons:[{action:'service-shop',label:t(shop.name),value:service,key:true},...controls.buttons]};
+    return {...controls,buttons:[{action:'service-shop',label:t(shop.name),value:service,key:true},...foodButtons,...controls.buttons]};
   }
   const {order,seat,toys}=state;
   if(state.candidate?.vehicleKind&&!seat&&order?.phase==='idle'){
@@ -2736,7 +2816,7 @@ function streetControls(state){
       buttons.push({action:'sit',value:nearby.anchor.seatId,label:t('坐塑料凳')});
     }
   }
-  return {line,buttons:buttons.filter(button=>button.action!=='share'&&button.action!=='use-toy')
+  return {line,buttons:[...buttons,...foodButtons].filter(button=>button.action!=='share'&&button.action!=='use-toy')
     .map(button=>button.action==='accept-order'?{...button,action:'order-start'}:button)};
 }
 function fishingInput(state=world?.getStreetPlayState?.()){
@@ -2836,7 +2916,9 @@ function syncStreetPlay(){
   const state=explorationVisible()?world.getStreetPlayState?.():null;
   updateFishingMeter(document,state?.spot?.interactionKind==='river-fishing'?state.river:null);
   if(!state){bar.hidden=true;return;}
-  const {buttons,line}=streetControls(state);
+  const {buttons,line:streetLine}=streetControls(state);
+  const foodLine=preparedFood?.until>performance.now() ? t(preparedFood.moodNote) : '';
+  const line=[streetLine,foodLine].filter(Boolean).join(' · ');
   bar.hidden=!buttons.length&&!line;
   const status=$('street-life-line');
   status.hidden=!line;
@@ -2882,6 +2964,11 @@ function syncStreetPlay(){
 function streetAction(action,value){
   if(action.startsWith('taxi-')){taxiAction(action);syncStreetPlay();return true;}
   if(action==='service-shop')return openAppearanceShop(value);
+  if(action==='food-counter'){
+    showPanel('shop-panel');
+    void economyUi.handleAction('open-food',value);
+    return true;
+  }
   if(action==='interact'){
     const state=world.getStreetPlayState?.();
     if(state?.order?.phase==='cooking')action='order-plate';
@@ -3151,7 +3238,15 @@ function tick(rafTimestamp){
       const advanceClock=explorationVisible()&&!$('smartphone-shell')?.open;
       const simulate=(step,controls,present)=>{
         if(audioInForeground())stepTaxi(step);
-        world.update(step,taxiPassenger?{}:controls,advanceClock,now,present);
+        let movement=controls;
+        if(preparedFood?.until>now&&!controls.run&&(controls.forward||controls.right)&&
+            world.getState().mobility.mode==='walk'){
+          const length=Math.hypot(controls.forward,controls.right);
+          const divisor=controls.analog?Math.max(1,length):length;
+          const pace=MOVE_SPEED/RUN_SPEED*(1+preparedFood.walkSpeedBoost)/divisor;
+          movement={...controls,run:true,analog:true,forward:controls.forward*pace,right:controls.right*pace};
+        }
+        world.update(step,taxiPassenger?{}:movement,advanceClock,now,present);
         if(advanceClock&&!taxiPassenger)scooterSession?.sampleDelivery();
       };
       // Hold one step so the final update can present before its delivery sample.

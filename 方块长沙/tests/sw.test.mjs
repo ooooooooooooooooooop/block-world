@@ -15,6 +15,7 @@ const offlineEntries = [
   'src/render-pages.mjs', 'src/resource-pool.mjs', 'src/shadow-pass.mjs',
   'src/contact-shadows.mjs', 'src/spatial-grid.mjs',
   'src/phone-app-features.mjs',
+  'src/changsha-milktea.mjs', 'src/noodle-shop.mjs',
 ];
 const roomModules = [
   'src/room-protocol.mjs', 'src/multiplayer-client.mjs', 'src/multiplayer-peers.mjs',

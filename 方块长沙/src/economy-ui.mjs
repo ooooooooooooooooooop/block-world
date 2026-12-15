@@ -11,22 +11,58 @@ import { getLocale, localizedPack, localizedText, message, t } from './i18n.mjs'
 import { requiresRentalShop } from './rental-shop.mjs';
 import { compareVehicles } from './phone-app-features.mjs';
 import { resolveUniversalVehicleEntitlement, VEHICLE_CATALOG, VEHICLE_CATEGORIES, vehicleSpec } from './vehicle-contract.mjs';
+import {
+  MILK_TEA_BRANDS, MILK_TEA_ICE, MILK_TEA_SIZES, MILK_TEA_SWEETNESS, MILK_TEA_TOPPINGS,
+  milkTeaIceChoices, quoteMilkTeaOrder,
+} from './changsha-milktea.mjs';
+import {
+  isOfflineNoodleSettlement, NOODLE_EXTRAS, NOODLE_HEAT, NOODLE_MAINS, NOODLE_SHOPS, NOODLE_SIDES,
+  NOODLE_STYLES, quoteNoodleBowl,
+} from './noodle-shop.mjs';
 
 const C = ECONOMY_CODES;
 
 // The existing offline store owns schema creation. These debits use its same
 // record and transaction lock, including when another tab is writing to it.
-export async function commitCityLifeDebit(store, {operationId, kind, quote}, indexedDB = globalThis.indexedDB) {
+export function commitCityLifeDebit(store, input, indexedDB) {
+  return commitCityLifeMovement(store, input, -1, indexedDB);
+}
+
+export function commitFoodOrder(store, { operationId, order, playerPosition, kind }, indexedDB) {
+  if (!['milk-tea', 'noodles'].includes(kind)) return Promise.resolve(economyResult(C.INVALID_ID));
+  return commitCityLifeDebit(store, { operationId, kind, quote: () => {
+    const quote = (kind === 'milk-tea' ? quoteMilkTeaOrder : quoteNoodleBowl)({
+      ...order, pricingContext: { playerPos: playerPosition() },
+    });
+    return quote.ok ? { ...quote, label: quote.label(t), meta: { shopId: quote.shopId, ledgerScope: 'offline' },
+      effects: [{ type: 'prepared-food', kind, ...quote.effect }] } : quote;
+  } }, indexedDB);
+}
+
+export function commitNoodleShiftPay(store, receipt, indexedDB) {
+  if (!isOfflineNoodleSettlement(receipt)) return Promise.resolve(economyResult(C.INVALID_OUTCOME));
+  return commitCityLifeMovement(store, {
+    operationId: receipt.id, kind: 'noodle-shift', quote: () => ({
+      ok: true, amount: receipt.amount, label: t('米粉铺工钱'), meta: { ledgerScope: receipt.ledgerScope },
+    }),
+  }, 1, indexedDB);
+}
+
+async function commitCityLifeMovement(store, {operationId, kind, quote}, direction, indexedDB = globalThis.indexedDB) {
+  if (typeof operationId !== 'string' || !operationId || operationId.trim() !== operationId) return economyResult(C.INVALID_ID);
   const initialized = await store.snapshot();
   if (!initialized.ok) return initialized;
   return new Promise(resolve => {
     let open;
     try { open = indexedDB.open('block-changsha-economy-offline'); }
     catch { resolve(economyResult(C.DB_UNAVAILABLE)); return; }
+    let blocked = false;
     open.onupgradeneeded = () => open.transaction.abort();
+    open.onblocked = () => { blocked = true; resolve(economyResult(C.DB_UNAVAILABLE)); };
     open.onerror = () => resolve(economyResult(C.DB_UNAVAILABLE));
     open.onsuccess = () => {
       const db = open.result;
+      if (blocked) { db.close(); return; }
       let tx;
       try { tx = db.transaction('ledger', 'readwrite'); }
       catch { db.close(); resolve(economyResult(C.DB_UNAVAILABLE)); return; }
@@ -51,15 +87,17 @@ export async function commitCityLifeDebit(store, {operationId, kind, quote}, ind
             result = economyResult(C.INVALID_ID);
             return;
           }
-          if (state.balance < order.amount) { result = economyResult(C.INSUFFICIENT_FUNDS); return; }
-          const balance = state.balance - order.amount;
+          const movement = direction * order.amount;
+          const balance = state.balance + movement;
+          if (balance < 0) { result = economyResult(C.INSUFFICIENT_FUNDS); return; }
+          if (!Number.isSafeInteger(balance)) { result = economyResult(C.AMOUNT_OVERFLOW); return; }
           const id = `ledger:${Object.keys(state.operations).length + Object.keys(state.settlements).length + 1}`;
-          const entry = {id,at:Date.now(),kind,amount:-order.amount,balanceAfter:balance,label:order.label,
+          const entry = {id,at:Date.now(),kind,amount:movement,balanceAfter:balance,label:order.label,
             meta:{...order.meta,operationId}};
           const next = {...state,balance,operations:{...state.operations,[operationId]:kind},
             ledger:[...state.ledger.slice(-199),entry]};
           ledger.put(next, 'offline');
-          result = economyResult(C.OK, next, order.appearance ? [{type:'appearance-purchased',appearance:order.appearance}] : []);
+          result = economyResult(C.OK, next, order.appearance ? [{type:'appearance-purchased',appearance:order.appearance}] : order.effects);
         } catch { tx.abort(); }
       };
     };
@@ -212,6 +250,10 @@ export const ECONOMY_ERROR_MESSAGES = Object.freeze({
   [C.VEHICLE_RENTAL_ACTIVE]: '已有有效的试驾或租用，请结束后再试。',
   [C.VEHICLE_PAYMENT_UNVERIFIED]: '找不到可核验的购车记录，暂无法置换。',
   RENTAL_SHOP_REQUIRED: '租用此车请到专门租车门店提车和还车。',
+  INVALID_FOOD_ORDER: '请核对点单选项。',
+  NOODLE_WRONG_STEP: '请按粉单工序操作。',
+  NOODLE_WRONG_PREPARATION: '这份和粉单对不上，再看一眼。',
+  NOODLE_LAN_UNAVAILABLE: '当前房间服务暂不支持米粉铺协作。',
   [C.MOUNT_FAILED]: '这里暂时无法骑行，换个宽敞的地方再试。',
   [C.RIDE_ACTIVE]: '请先结束当前骑行。',
   [C.NO_ACTIVE_RIDE]: '当前没有租用骑行。',
@@ -377,6 +419,9 @@ export function createEconomyUi({
   shopLocations = [],
   onLocateShop = () => {},
   onServicePurchase,
+  onFoodOrder,
+  onNoodleShift,
+  getNoodleShift = () => null,
   getAppearance = () => null,
   onSellCatch = async () => ({ ok: false, code: C.DB_UNAVAILABLE }),
   onReleaseCatch = async () => ({ ok: false, code: C.DB_UNAVAILABLE }),
@@ -397,6 +442,87 @@ export function createEconomyUi({
   let preferredVehicle = 'bike';
   let pricingContext;
   let serviceShopId = null;
+  let foodTab = null;
+  const teaOrder = { shopId: MILK_TEA_BRANDS[0].id, drinkId: 'orchid-latte', size: 'medium',
+    sweetness: 'full', ice: 'normal', toppings: [] };
+  const noodleOrder = { shopId: NOODLE_SHOPS[0].id, main: 'shredded-pork', noodle: 'flat',
+    heat: 'mild', sides: [], extras: [] };
+
+  function renderFoodCounter(usable) {
+    if (!onFoodOrder) return '';
+    const action = (type, id, label, disabled = false) =>
+      `<button type="button" data-economy-action="${type}" data-sku="${id}"${disabled ? ' disabled' : ''}>${escape(t(label))}</button>`;
+    const tabs = action('open-food', 'milk-tea', '长沙茶饮定制') + action('open-food', 'noodles', '坡子街米粉铺');
+    if (!foodTab) return `<section id="city-food-counter" class="economy-section"><div class="economy-actions">${tabs}</div></section>`;
+    const tea = foodTab === 'milk-tea';
+    const order = tea ? teaOrder : noodleOrder;
+    const brand = MILK_TEA_BRANDS.find(({ id }) => id === teaOrder.shopId);
+    const shop = tea ? brand : NOODLE_SHOPS.find(({ id }) => id === order.shopId);
+    const priceLabel = (name, price) => price ? `${t(name)} · ${formatCoins(price)}` : t(name);
+    function select(field, label, options) {
+      return `<label>${escape(t(label))} <select data-food-field="${field}">${options.map(({ id, name, price }) =>
+        `<option value="${id}"${order[field] === id ? ' selected' : ''}>${escape(priceLabel(name, price))}</option>`).join('')}</select></label>`;
+    }
+    function checks(field, legend, catalog, limit) {
+      const picked = order[field];
+      return `<fieldset><legend>${escape(t(legend))}</legend>${Object.values(catalog).map(({ id, name, price }) =>
+        `<label><input type="checkbox" data-food-field="${field}" value="${id}"${picked.includes(id) ? ' checked'
+          : picked.length >= limit ? ' disabled' : ''}> ${escape(priceLabel(name, price))}</label>`).join('')}</fieldset>`;
+    }
+    const fields = tea
+      ? select('shopId', '品牌', MILK_TEA_BRANDS) + `<p>${escape(t(brand.category))}</p>`
+        + select('drinkId', '饮品', Object.values(brand.drinks)) + select('size', '杯型', Object.values(MILK_TEA_SIZES))
+        + select('sweetness', '甜度', Object.values(MILK_TEA_SWEETNESS))
+        + select('ice', '冰度', milkTeaIceChoices(order.drinkId).map(id => MILK_TEA_ICE[id]))
+        + checks('toppings', '小料（最多三种）', MILK_TEA_TOPPINGS, 3)
+      : select('shopId', '门店', NOODLE_SHOPS) + select('main', '招牌码子', Object.values(NOODLE_MAINS))
+        + select('noodle', '粉型', Object.values(NOODLE_STYLES)) + select('heat', '辣度', Object.values(NOODLE_HEAT))
+        + checks('sides', '免费小菜', NOODLE_SIDES) + checks('extras', '付费加码', NOODLE_EXTRAS);
+    const quote = tea ? quoteMilkTeaOrder(order) : quoteNoodleBowl(order);
+    const shift = !tea && getNoodleShift();
+    const stations = { order: '接单', boil: '烫粉', top: '盖码', serve: '出餐' };
+    const station = shift?.order?.nextStation;
+    const preparation = station === 'boil' ? [NOODLE_STYLES, '粉型']
+      : station === 'top' ? [NOODLE_MAINS, '招牌码子'] : null;
+    const shiftActions = !tea && onNoodleShift ? `<div class="economy-actions">
+      ${preparation ? `<label>${escape(t(preparation[1]))} <select data-shift-choice>${Object.values(preparation[0])
+        .map(({id,name})=>`<option value="${id}">${escape(t(name))}</option>`).join('')}</select></label>` : ''}
+      ${shift?.order
+        ? action('noodle-shift', shift.order.nextStation, stations[shift.order.nextStation], pending)
+        : shift?.settlement ? action('noodle-shift', 'settle', '结算工钱', pending || !usable)
+          : action('noodle-shift', 'solo', '开启单机班次', pending || !usable)}
+      ${action('noodle-shift', 'lan-coop', '联机协作', pending)}
+      </div>${shift?.order ? `<p role="status">${escape(quoteNoodleBowl(shift.order.order).label(t))}</p>` : ''}` : '';
+    return `<section id="city-food-counter" class="economy-section">
+      <div class="economy-actions">${tabs}</div><article class="economy-card">
+        <h3>${escape(t(shop.name))} · ${escape(t(shop.district))}</h3>
+        ${fields}
+        ${quote.ok ? `<p aria-live="polite">${escape(quote.label(t))} · <strong>${escape(formatCoins(quote.amount))}</strong></p>` : ''}
+        <div class="economy-actions">${action('buy-food', foodTab, tea ? '点单并饮用' : '下单堂食', !quote.ok || !usable || pending)}
+          ${action('locate-shop', shop.id, '定位门店')}</div>
+        ${shiftActions}
+      </article></section>`;
+  }
+
+  function handleFoodChange(event) {
+    const field = event.target?.dataset?.foodField;
+    if (!foodTab || !field || pending) return;
+    const order = foodTab === 'milk-tea' ? teaOrder : noodleOrder;
+    if (!Object.hasOwn(order, field)) return;
+    const { value, checked } = event.target;
+    if (Array.isArray(order[field])) {
+      if (checked && !order[field].includes(value) && (field !== 'toppings' || order[field].length < 3)) order[field].push(value);
+      if (!checked) order[field] = order[field].filter(id => id !== value);
+    } else order[field] = value;
+    if (order === teaOrder) {
+      if (field === 'shopId') teaOrder.drinkId = Object.keys(MILK_TEA_BRANDS.find(brand => brand.id === value).drinks)[0];
+      if (!milkTeaIceChoices(teaOrder.drinkId).includes(teaOrder.ice)) teaOrder.ice = 'normal';
+    }
+    const section = shopPanel.querySelector('#city-food-counter');
+    section.outerHTML = renderFoodCounter(Boolean(available && snapshot));
+    const controls = shopPanel.querySelectorAll(`[data-food-field="${field}"]`);
+    [...controls].find(control => control.tagName === 'SELECT' || control.value === value)?.focus({ preventScroll: true });
+  }
 
   function renderServiceShops(usable) {
     if (!onServicePurchase) return '';
@@ -796,6 +922,7 @@ export function createEconomyUi({
       <p class="economy-status" role="status" aria-live="polite" data-tone="${escape(status.tone)}">${escape(status.text)}</p>
       ${renderLocations()}
       ${renderServiceShops(usable)}
+      ${renderFoodCounter(usable)}
       ${vehicleTemplate ? '<div class="vehicle-shop-sections"></div>' : vehicleSectionsMarkup(vehicleSections)}
       <section class="economy-section" aria-label="${escape(t('街头玩具与装扮'))}">
         <h3 class="economy-section-title">${escape(t('街头玩具与装扮'))}</h3>
@@ -938,6 +1065,40 @@ export function createEconomyUi({
   }
 
   async function handleAction(action, targetId, changes) {
+    if (action === 'open-food' && onFoodOrder && ['milk-tea', 'noodles'].includes(targetId)) {
+      foodTab = targetId;
+      const nearby = getLocationContext().foodShops ?? [];
+      if (foodTab === 'milk-tea') {
+        const brand = MILK_TEA_BRANDS.find(({ id }) => nearby.includes(id));
+        if (brand && teaOrder.shopId !== brand.id) {
+          teaOrder.shopId = brand.id;
+          teaOrder.drinkId = Object.keys(brand.drinks)[0];
+          teaOrder.ice = 'normal';
+        }
+      } else {
+        const counter = NOODLE_SHOPS.find(({ id }) => nearby.includes(id));
+        if (counter) noodleOrder.shopId = counter.id;
+      }
+      render();
+      shopPanel?.querySelector?.('#city-food-counter')?.scrollIntoView?.({ block: 'nearest' });
+      return economyResult(C.OK);
+    }
+    if ((action === 'buy-food' && onFoodOrder) || (action === 'noodle-shift' && onNoodleShift)) {
+      if (pending) return economyResult(C.DUPLICATE_OPERATION);
+      pending = true;
+      let result;
+      try {
+        result = action === 'buy-food'
+          ? await onFoodOrder(targetId, structuredClone(targetId === 'milk-tea' ? teaOrder : noodleOrder))
+          : await onNoodleShift(targetId, noodleOrder.shopId, changes);
+      } catch { result = economyResult(C.TRANSACTION_ABORTED); }
+      finally { pending = false; }
+      if (result.ok) setStatus(() => t(action === 'buy-food' ? '已出单。' : '操作已完成。'), 'success');
+      else setStatus(formatEconomyError(result.code), 'error', result.code);
+      render();
+      if (!result.ok) shopPanel?.querySelector?.('.economy-status')?.scrollIntoView?.({ block: 'nearest' });
+      return result;
+    }
     if (action === 'open-service') {
       if (!SERVICE_SHOPS.some(({id})=>id===targetId)) return economyResult(C.INVALID_ID);
       serviceShopId = targetId;
@@ -1169,7 +1330,8 @@ export function createEconomyUi({
     const targetId = actionButton.dataset?.sku || actionButton.dataset?.catchId;
     const card = action==='buy-service'?actionButton.closest('.economy-card'):null;
     const changes = card?Object.fromEntries([...card.querySelectorAll('[data-service-field]')]
-      .map(select=>[select.dataset.serviceField,Number(select.value)])):undefined;
+      .map(select=>[select.dataset.serviceField,Number(select.value)]))
+      : action==='noodle-shift'?shopPanel.querySelector('[data-shift-choice]')?.value:undefined;
     if (action && targetId) void handleAction(action, targetId, changes);
   }
 
@@ -1201,6 +1363,7 @@ export function createEconomyUi({
     el?.addEventListener?.('keydown', handleKeydown, { signal: listeners.signal });
   }
   doc?.addEventListener?.('keydown', handleKeydown, { signal: listeners.signal });
+  shopPanel?.addEventListener?.('change', handleFoodChange, { signal: listeners.signal });
 
   function open(name, trigger = null) {
     if (name !== 'shop' && name !== 'inventory') return false;
