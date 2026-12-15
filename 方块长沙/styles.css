@@ -2031,7 +2031,7 @@ body[data-play-mode="explore"][data-panel=""]:not(.photo-mode) #phone-toggle {
   background:#101b2bea;
 }
 #phone-app-title { margin:0 0 10px; font-size:17px; }
-#phone-app-content #delivery-board { width:100%; margin:0; }
+#phone-app-content #delivery-board { width:100%; margin:0; box-sizing:border-box; }
 #phone-app-content #delivery-toggle { display:none; }
 #phone-app-content #delivery-details { max-block-size:none; }
 .phone-navigation { display:grid; place-items:center; }
@@ -2090,11 +2090,90 @@ body[data-play-mode="explore"][data-panel=""]:not(.photo-mode) #phone-toggle {
 [data-phone-style="titanium-thin"] .phone-status #phone-weather { margin-inline-start:auto; }
 [data-phone-style="titanium-thin"] .phone-status-icons { margin-inline-start:0; }
 #smartphone-shell[data-phone-style="book-fold"] {
-  --phone-width:542px;
+  --phone-width:344px;
   --screen-radius:20px;
   --rim:#9aa9af;
-  --wallpaper:linear-gradient(90deg,transparent 48.8%,#091e35b0 50%,transparent 51.2%),
-    radial-gradient(ellipse at 78% 15%,#327a88,transparent 55%),linear-gradient(130deg,#587ca5,#163b59 85%);
+  --wallpaper:radial-gradient(ellipse at 78% 15%,#327a88,transparent 55%),linear-gradient(130deg,#587ca5,#163b59 85%);
 }
 [data-phone-style="book-fold"] .phone-app-grid { grid-template-columns:repeat(auto-fit,minmax(64px,1fr)); }
 [data-phone-style="book-fold"] .phone-dock { width:min(94%,310px); align-self:center; }
+
+#smartphone-shell[data-phone-split] { --phone-width:840px; }
+.phone-fold-toggle {
+  border:1px solid #a8d6df91;
+  border-radius:8px;
+  padding:5px 9px;
+  color:#fff;
+  background:#1b3a50;
+}
+#smartphone-shell[data-phone-split] #phone-app-view {
+  display:grid;
+  grid-template-rows:auto minmax(0,1fr);
+  overflow:hidden;
+  padding:8px;
+}
+#smartphone-shell[data-phone-split] #phone-app-content {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:6px;
+  min-height:0;
+  background:#536675;
+}
+.phone-split-pane {
+  min-width:0;
+  overflow:auto;
+  overscroll-behavior:contain;
+  padding:8px;
+  background:#101b2b;
+  border-radius:8px;
+}
+.phone-split-pane > label, #phone-app-content [data-phone-pane-app="album"] > label {
+  display:block;
+  margin-bottom:10px;
+}
+#phone-app-content select {
+  display:block;
+  width:100%;
+  min-width:0;
+  margin-top:4px;
+  padding:5px;
+  color:#fff;
+  background:#243a50;
+  border:1px solid #67869e;
+  border-radius:6px;
+}
+#phone-live-map {
+  display:block;
+  width:min(100%,320px);
+  height:auto;
+  margin:0 auto 10px;
+  border-radius:8px;
+}
+.phone-compare-pickers {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px;
+}
+.phone-vehicle-compare h3 { margin:0 0 8px; font-size:15px; }
+.phone-vehicle-compare table, #phone-app-content [data-phone-pane-app="wallet"] table {
+  width:100%;
+  border-collapse:collapse;
+  margin-top:10px;
+  font-size:12px;
+  font-variant-numeric:tabular-nums;
+  overflow-wrap:anywhere;
+}
+.phone-vehicle-compare th, .phone-vehicle-compare td,
+#phone-app-content [data-phone-pane-app="wallet"] :is(th,td) {
+  padding:5px 3px;
+  border-bottom:1px solid #ffffff26;
+  text-align:start;
+}
+.phone-vehicle-compare td.compare-winner { color:#a7f4ce; font-weight:700; }
+.phone-vehicle-compare td button { width:100%; padding:4px; font-size:inherit; }
+.phone-compare-note { color:#c1d0e2; font-size:12px; }
+.phone-wallet-balance { margin:0; font-size:22px; font-weight:700; }
+@media(max-width:500px) {
+  .phone-split-pane { padding:4px; }
+  [data-phone-split] .phone-vehicle-compare table { font-size:11px; }
+}

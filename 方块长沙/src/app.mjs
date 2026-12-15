@@ -5,12 +5,14 @@ import {bindCharacterCreator,readPlayerAppearance} from './app-character-creator
 import {encodePlayerAppearance} from './player-appearance.mjs';
 import {normalizeCharacterIdentityV2} from './character-creator-v2.mjs';
 import {openEconomyStore} from './economy-store.mjs';
-import {commitCityLifeDebit,createEconomyUi,formatCoins,formatEconomyError} from './economy-ui.mjs';
+import {commitCityLifeDebit,createEconomyUi,formatCoins,formatEconomyError,mountVehicleComparison} from './economy-ui.mjs';
 import {ECONOMY_CODES as economyCodes,economyResult} from './economy-core.mjs';
 import {DEFAULT_FISHING_LOADOUT,PRODUCTS} from './economy-catalog.mjs';
 import {createScooterSession} from './scooter-session.mjs';
 import {PHONE_CATALOG,STARTER_PHONE_ID,getPhoneModel} from './phone-catalog.mjs';
 import {createSmartphoneOS,PHONE_APPS} from './smartphone-os.mjs';
+import {applyCameraFilterToImageData,cameraFilterLabel,getAvailableCameraFilters,resolveSplitViewState} from './phone-app-features.mjs';
+import {paintPhoneMap} from './game-hud.mjs';
 import {RENTAL_SHOPS} from './rental-shop.mjs';
 import {BARBER_SERVICES,BARBER_SHOP,FASHION_ITEMS,SERVICE_SHOPS,isNearServiceShop,quoteServiceTransaction} from './fashion-barber.mjs';
 import streetLifeCatalog from '../data/street-life.json' with {type:'json'};
@@ -81,7 +83,7 @@ let restingBenchId=null,panelRevision=0,districtBoundaries=[],announcedDiscoveri
 let streetButtonsKey='',lastStreetHud=-Infinity;
 let economyUi,economyReady,economyDisposed=false;
 let scooterSession,deliveryFeedback;
-let phoneOS,phoneEconomy,renderPhoneModels;
+let phoneOS,phoneEconomy,renderPhoneModels,syncPhoneApps;
 const TAXI_RECEIPT_PREFIX='block-changsha-pending-taxi-v1:';
 const TAXI_PHONE_TIERS={taxi:'巡游出租车',comfort:'舒适快车',luxury:'行政专车'};
 let taxiSession,taxiPlanning=false,taxiError,taxiReceipt,taxiPhoneRefresh,taxiPassenger=false,taxiBumpPhase=0,taxiLandingSample=-1;
@@ -213,11 +215,15 @@ function bindEconomy(){
       if(result.ok){
         phoneEconomy=result.snapshot;
         const phoneId=result.snapshot.equipment.phone;
+        const previousPhone=phoneOS?.getState().phoneId;
         if(phoneOS)phoneOS.switchPhone(getPhoneModel(phoneId)?phoneId:STARTER_PHONE_ID);
         syncPhoneStatus();
         renderPhoneModels?.();
         restoreFishingLoadout(result.snapshot);
         economyUi.render(result.snapshot,initial?{available:true,errorCode:null}:undefined);
+        const phoneChanged=previousPhone!==phoneOS?.getState().phoneId;
+        if(phoneChanged)syncPhoneCameraControl();
+        syncPhoneApps?.(phoneChanged);
         if(initial){
           world.restoreStreetToyEquipment(result.snapshot.equipment);
           const ride=result.snapshot.sharedRide;
@@ -421,7 +427,7 @@ async function callTaxi(tier,destination){
 }
 
 const phoneDetails={
-  'pixel-mini':'紧凑直屏 · 单手操作',
+  'pixel-mini':'紧凑直屏 · 单手操作 · 复古像素滤镜',
   'outdoor-rugged':'防水护角 · 雨天弱信号增强',
   'photo-ultra':'大底传感器 · 长焦 · 胶片与夜景滤镜',
   'sleek-titanium':'轻薄钛金属 · 胶囊状态栏',
@@ -431,29 +437,161 @@ const phoneDetails={
 function bindSmartphone(listen){
   const shell=$('smartphone-shell'),toggle=$('phone-toggle');
   if(!shell||!toggle)return;
+  const splitApps=['map','car-dealer','delivery','wallet'];
+  const home=$('phone-home'),view=$('phone-app-view'),title=$('phone-app-title'),content=$('phone-app-content');
+  const foldButton=document.createElement('button');
+  foldButton.type='button';
+  foldButton.className='phone-fold-toggle';
+  shell.querySelector('.phone-status').append(foldButton);
+  const closePhone=()=>shell.close();
+  const addButton=(container,label,action)=>{
+    const button=document.createElement('button');
+    button.type='button';
+    button.textContent=t(label);
+    button.onclick=action;
+    container.append(button);
+  };
+  const showView=appId=>{
+    home.hidden=true;
+    view.hidden=false;
+    title.textContent=t(PHONE_APPS[appId].name);
+  };
+  function renderApp(appId,target){
+    target.dataset.phonePaneApp=appId;
+    if(appId==='car-dealer'){
+      mountVehicleComparison(target,{
+        selection:phoneOS.getAppState(appId).filters.selection,
+        onChange:selection=>phoneOS.setAppState(appId,{filters:{selection}}),
+        onLocate:id=>{
+          const shop=RENTAL_SHOPS.find(entry=>entry.id===id);
+          if(!shop)return;
+          if(!phoneOS.getState().splitView)closePhone();
+          locateEconomyShop({id:shop.anchorId,name:shop.name});
+        },
+      });
+    }else if(appId==='map'){
+      const canvas=document.createElement('canvas');
+      canvas.id='phone-live-map';
+      canvas.setAttribute('aria-label',t('附近地图'));
+      target.append(canvas);
+      paintPhoneMap(canvas);
+      addButton(target,'查看完整地图',()=>{closePhone();void openMap(null,toggle);});
+    }else if(appId==='delivery'){
+      hud?.placePhoneDelivery?.(target);
+    }else if(appId==='wallet'){
+      economyUi?.renderPhoneWallet(target);
+    }else if(appId==='album'){
+      const label=document.createElement('label');
+      label.textContent=t('拍摄滤镜');
+      const select=document.createElement('select');
+      populatePhoneCameraSelect(select);
+      select.onchange=()=>setPhoneCameraFilter(select.value);
+      label.append(select);
+      target.append(label);
+      addButton(target,'打开相机',()=>{closePhone();enterPhoto();});
+      addButton(target,'查看已保存照片',()=>{closePhone();void openAlbum(toggle);});
+    }
+  }
+  function renderPhonePanes(){
+    const state=phoneOS.getState();
+    const {splitView}=resolveSplitViewState(state.phoneId,state);
+    const appId=state.activeAppId;
+    hud?.placePhoneDelivery?.(null);
+    content.replaceChildren();
+    shell.toggleAttribute('data-phone-split',Boolean(splitView));
+    showView(appId);
+    if(!splitView){
+      const pane=document.createElement('div');
+      content.append(pane);
+      renderApp(appId,pane);
+      return;
+    }
+    title.textContent=t('双屏');
+    const ids=[splitView.primaryAppId,splitView.secondaryAppId];
+    for(const [index,id] of ids.entries()){
+      const pane=document.createElement('section');
+      pane.className='phone-split-pane';
+      const label=document.createElement('label');
+      label.textContent=t(index===0?'左屏':'右屏');
+      const select=document.createElement('select');
+      select.replaceChildren(...splitApps.map(app=>new Option(t(PHONE_APPS[app].name),app)));
+      select.value=id;
+      select.onchange=()=>{
+        const next=[...ids];
+        next[index]=select.value;
+        if(next[0]===next[1])next[1-index]=id;
+        phoneOS.openSplitView(...next);
+        renderPhonePanes();
+        content.querySelectorAll('.phone-split-pane > label > select')[index]?.focus();
+      };
+      label.append(select);
+      pane.append(label);
+      const body=document.createElement('div');
+      pane.append(body);
+      content.append(pane);
+      renderApp(id,body);
+    }
+  }
+  syncPhoneApps=(changed=false)=>{
+    const state=phoneOS.getState();
+    const split=resolveSplitViewState(state.phoneId,state);
+    foldButton.hidden=!split.ok;
+    foldButton.textContent=t(split.unfolded?'合起单屏':'展开双屏');
+    foldButton.setAttribute('aria-pressed',String(Boolean(split.unfolded)));
+    if(!shell.open)return;
+    if(changed&&(shell.hasAttribute('data-phone-split')||state.activeAppId==='album')){
+      renderPhonePanes();
+    }else{
+      const wallet=content.querySelector('[data-phone-pane-app="wallet"]');
+      if(wallet)economyUi?.renderPhoneWallet(wallet);
+    }
+  };
+  listen(foldButton,'click',()=>{
+    const state=phoneOS.getState();
+    if(!resolveSplitViewState(state.phoneId,state).ok)return;
+    renderPhoneModels=undefined;
+    taxiPhoneRefresh=undefined;
+    phoneOS.setUnfolded(!state.unfolded);
+    if(!state.unfolded){
+      const primary=splitApps.includes(state.activeAppId)?state.activeAppId:'map';
+      phoneOS.openSplitView(primary,primary==='car-dealer'?'map':'car-dealer');
+    }
+    renderPhonePanes();
+    syncPhoneApps();
+    foldButton.focus();
+  });
   listen(toggle,'click',()=>{
     if(!shell.open)return;
     input?.clear();
     world?.stopMovement({preserveDismount:true});
     phoneOS.expand();
     syncPhoneStatus();
+    syncPhoneApps();
   });
   listen(shell,'close',()=>{
     if(shell.open)return;
     phoneOS.collapse();
+    phoneOS.setUnfolded(false);
     phoneOS.goHome();
+    shell.removeAttribute('data-phone-split');
     renderPhoneModels=undefined;
     taxiPhoneRefresh=undefined;
   });
-  listen($('phone-home-button'),'click',()=>{phoneOS.goHome();renderPhoneModels=undefined;taxiPhoneRefresh=undefined;});
+  listen($('phone-home-button'),'click',()=>{
+    phoneOS.goHome();
+    phoneOS.setUnfolded(false);
+    shell.removeAttribute('data-phone-split');
+    renderPhoneModels=undefined;
+    taxiPhoneRefresh=undefined;
+    syncPhoneApps();
+  });
   listen(window,'keydown',event=>{
     if(event.code!=='Tab'||event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
-    if(!shell.open&&(!explorationVisible()||event.target?.closest?.('input, select, textarea, [contenteditable]')))return;
+    if(shell.open||!explorationVisible()||event.target?.closest?.('input, select, textarea, [contenteditable]'))return;
     event.preventDefault();
     event.stopImmediatePropagation();
     if(event.repeat)return;
-    if(shell.open)shell.close();
-    else toggle.click();
+    toggle.click();
   },{capture:true});
   listen(shell,'phone-app-open',event=>{
     const {appId,content,closePhone}=event.detail;
@@ -461,8 +599,14 @@ function bindSmartphone(listen){
     phoneOS.openApp(appId);
     renderPhoneModels=undefined;
     taxiPhoneRefresh=undefined;
+    if(splitApps.includes(appId)||appId==='album'){
+      event.preventDefault();
+      renderPhonePanes();
+      title.focus();
+      return;
+    }
     if(!['shared-ride','taxi','settings'].includes(appId)){
-      const section={wallet:'#economy-ledger-title','car-dealer':'.vehicle-shop-sections',garage:'#vehicle-picker'}[appId];
+      const section=appId==='garage'?'#vehicle-picker':null;
       if(section)requestAnimationFrame(()=>document.querySelector(section)?.scrollIntoView({block:'start'}));
       return;
     }
@@ -882,7 +1026,7 @@ function syncWeatherControls(value){
   if(world&&audio)audio.update(world.getAmbience());
 }
 function worldVersion(){return manifest.buildingExteriors?.chunksSha256??manifest.version??1;}
-function progress(){const {clock,...state}=world.getState();const {time,weather,kind,hour,playing}=world.getClockState({roaming:true});journey.observeDistance(state.distanceWalked,state.mobility?.distanceRidden);return {...state,...(playerAppearance&&{playerAppearance:encodePlayerAppearance(playerAppearance)}),manualTimeOrWeatherSwitch,locale:getLocale(),cameraFov:world.getPhotoResumeFov(),journey:journey.snapshot(),visited:[...visited],time,weather,clockV1:{kind,hour,playing},viewMode,routePoiId:planningPoi?.id??route?.poiId??pendingRoute?.poi.id??null,routeItineraryStopKey:planningPoi?.itineraryStopKey??route?.itineraryStopKey??pendingRoute?.poi.itineraryStopKey??null,helpOpen:session.panel==='help-panel',savedAt:new Date().toISOString(),worldVersion:worldVersion(),photoPreferences:{fov:Number($('photo-zoom').value),ratio:$('photo-ratio').value,npcs:$('photo-npcs').checked,filter:normalizePhotoFilter($('photo-filter').value)}};}
+function progress(){const {clock,...state}=world.getState();const {time,weather,kind,hour,playing}=world.getClockState({roaming:true});journey.observeDistance(state.distanceWalked,state.mobility?.distanceRidden);return {...state,...(playerAppearance&&{playerAppearance:encodePlayerAppearance(playerAppearance)}),manualTimeOrWeatherSwitch,locale:getLocale(),cameraFov:world.getPhotoResumeFov(),journey:journey.snapshot(),visited:[...visited],time,weather,clockV1:{kind,hour,playing},viewMode,routePoiId:planningPoi?.id??route?.poiId??pendingRoute?.poi.id??null,routeItineraryStopKey:planningPoi?.itineraryStopKey??route?.itineraryStopKey??pendingRoute?.poi.itineraryStopKey??null,helpOpen:session.panel==='help-panel',savedAt:new Date().toISOString(),worldVersion:worldVersion(),photoPreferences:{fov:Number($('photo-zoom').value),ratio:$('photo-ratio').value,npcs:$('photo-npcs').checked,filter:normalizePhotoFilter($('photo-filter').value),phoneFilter:selectedPhoneCameraFilter}};}
 function saveProgress(announce=false){if(!world||!session.started)return;try{localStorage.setItem(PROGRESS_KEY,JSON.stringify({...progress(),characterIdentity:playerAppearance}));if(announce)toast(localizedText({zh:'生活进度已保存，下次可以从这里继续。',en:'Progress saved. You can continue from here next time.'}));}catch{toast(t('浏览器未能保存进度，请检查存储空间或隐私设置。'));}}
 function readProgress(){try{return JSON.parse(localStorage.getItem(PROGRESS_KEY)||'null');}catch{return null;}}
 function setWelcomeBootStatus(messageText){
@@ -973,6 +1117,7 @@ async function continueJourney(){
     const pref=state.photoPreferences;
     syncPhotographyOptions();
     setPhotographyFilter(pref?.filter);
+    setPhoneCameraFilter(pref?.phoneFilter,{persist:false});
     if(Number.isFinite(pref?.fov))$('photo-zoom').value=pref.fov;
     if(['16:9','1:1','9:16'].includes(pref?.ratio))$('photo-ratio').value=pref.ratio;
     if(typeof pref?.npcs==='boolean')$('photo-npcs').checked=pref.npcs;
@@ -990,6 +1135,56 @@ async function continueJourney(){
   }
 }
 
+let selectedPhoneCameraFilter='natural';
+const availablePhoneCameraFilters=()=>getAvailableCameraFilters(phoneOS?.getState().phoneId);
+const currentPhoneCameraFilter=()=>availablePhoneCameraFilters().includes(selectedPhoneCameraFilter)
+  ?selectedPhoneCameraFilter:'natural';
+
+function populatePhoneCameraSelect(select){
+  select.replaceChildren(...availablePhoneCameraFilters().map(id=>new Option(t(cameraFilterLabel(id)),id)));
+  select.value=currentPhoneCameraFilter();
+}
+function syncPhoneCameraControl(){
+  if(!phoneOS)return;
+  const select=$('phone-camera-filter');
+  if(select)populatePhoneCameraSelect(select);
+}
+function setPhoneCameraFilter(id,{persist=true}={}){
+  selectedPhoneCameraFilter=typeof id==='string'?id:'natural';
+  syncPhoneCameraControl();
+  if(persist)saveProgress();
+}
+
+// Preserve the world's capture evidence while the album receives the processed PNG.
+const processedCaptureEvidence=new WeakMap();
+const albumCaptureWorld={
+  getState:()=>world.getState(),
+  getLastCapture:blob=>processedCaptureEvidence.get(blob)??world.getLastCapture(blob),
+  async capture(options){
+    const filter=currentPhoneCameraFilter();
+    const raw=await world.capture({...options,filter:'none'});
+    if(filter==='natural')return raw;
+    const evidence=world.getLastCapture(raw);
+    const bitmap=await createImageBitmap(raw);
+    const canvas=document.createElement('canvas');
+    canvas.width=bitmap.width;
+    canvas.height=bitmap.height;
+    try{
+      const ctx=canvas.getContext('2d',{willReadFrequently:true});
+      ctx.drawImage(bitmap,0,0);
+      const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
+      ctx.putImageData(applyCameraFilterToImageData(pixels,filter),0,0);
+      const blob=await new Promise((resolve,reject)=>canvas.toBlob(
+        value=>value?resolve(value):reject(new Error(t('照片编码失败'))),'image/png'));
+      processedCaptureEvidence.set(blob,evidence);
+      return blob;
+    }finally{
+      bitmap.close();
+      canvas.width=canvas.height=0;
+    }
+  },
+};
+
 const {initDb,restoreAlbumProgress,takePhoto,savePhoto,photographyFilters,toastWithRewards,syncPhotographyOptions,setPhotographyFilter,clearStyledPostcard,clearPreview,showPreviewImage,releaseAlbumCardUrls,restoreAlbumCardUrls,clearAlbum,clearAlbumViewer,syncAlbumSelection,renderAlbum,openAlbum,loadAlbum,renderAlbumPhoto,openPhotoById,postcardFilter,exportCustomPostcard,exportAlbumBatch,grantPhotoUnlocks,openAlbumPhoto}=createAlbumController({
   $,
   get journey(){return journey;},
@@ -998,7 +1193,7 @@ const {initDb,restoreAlbumProgress,takePhoto,savePhoto,photographyFilters,toastW
   get photoScores(){return photoScores;},
   get refreshCompletionCard(){return refreshCompletionCard;},
   get toast(){return toast;},
-  get world(){return world;},
+  get world(){return phoneOS&&world ? albumCaptureWorld : world;},
   get session(){return session;},
   get captureRequest(){return captureRequest;},set captureRequest(value){captureRequest=value;},
   get encodingRequest(){return encodingRequest;},set encodingRequest(value){encodingRequest=value;},
@@ -1247,7 +1442,7 @@ function askNpc(){
 }
 
 function syncPhotoFilter(){
-  const active=session.photography&&!session.panel&&!$('photo-panel').hidden&&!photoPageHidden;
+  const active=!phoneOS&&session.photography&&!session.panel&&!$('photo-panel').hidden&&!photoPageHidden;
   const id=active?normalizePhotoFilter($('photo-filter').value):'none';
   const preset=photographyFilters().find(item=>item.id===id);
   const liveTone={'xiangjiang-film':'sepia(.12) saturate(.85)','wuyi-neon':'saturate(1.35) hue-rotate(8deg)','old-street-tea':'sepia(.28) saturate(1.08)'};
@@ -2156,6 +2351,7 @@ function syncLocale() {
   for(const id of ['language-setting','welcome-language'])$(id).value=getLocale();
   if(!world||!audio||!hud)return;
   syncPhotographyOptions();
+  syncPhoneCameraControl();
   for(const option of $('district-filter').options)if(option.value)option.textContent=t(playerDistrict(option.value));
   walkRadioLang=getLocale()==='en'?'en':'zh';
   renderWelcomeCover();renderScenicRoutesSection();renderWalkRadioSection();
@@ -2200,9 +2396,19 @@ function syncAudioActivity(){
   audio?.setActive(active).then(syncAudioSettings).catch(e=>toast(t('环境声暂未启动：')+e.message));
 }
 function bindPhotoControls(){
-  const filter=$('photo-filter');
+  let filter=$('photo-filter');
+  if(phoneOS){
+    const label=filter.parentElement;
+    const phoneFilter=document.createElement('select');
+    phoneFilter.id='phone-camera-filter';
+    filter.hidden=true;
+    label.append(phoneFilter);
+    label.after(filter);
+    filter=phoneFilter;
+  }
   syncPhotographyOptions();
-  filter.onchange=()=>{syncPhotoFilter();saveProgress();};
+  syncPhoneCameraControl();
+  filter.onchange=phoneOS?()=>setPhoneCameraFilter(filter.value):()=>{syncPhotoFilter();saveProgress();};
   for(const key of albumDimensions)$('album-filter-'+key).onchange=renderAlbum;
   const reset=$('album-reset-filters');
   reset.onclick=()=>{

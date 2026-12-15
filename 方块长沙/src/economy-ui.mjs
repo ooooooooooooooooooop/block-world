@@ -9,6 +9,7 @@ import { CHARACTER_V2_OPTIONS } from './character-creator-v2.mjs';
 import { getMarketSpecies, quoteCatch } from './fish-market.mjs';
 import { getLocale, localizedPack, localizedText, message, t } from './i18n.mjs';
 import { requiresRentalShop } from './rental-shop.mjs';
+import { compareVehicles } from './phone-app-features.mjs';
 import { resolveUniversalVehicleEntitlement, VEHICLE_CATALOG, VEHICLE_CATEGORIES, vehicleSpec } from './vehicle-contract.mjs';
 
 const C = ECONOMY_CODES;
@@ -243,6 +244,73 @@ export const ECONOMY_ERROR_MESSAGES = Object.freeze({
 export function formatCoins(amount) {
   const safe = Number.isFinite(amount) ? amount : 0;
   return message`${safe} ${CURRENCY.name}`;
+}
+
+const comparisonRows = [
+  ['购车价', 'priceYuan', '¥'], ['日租价', 'dayRentYuan', '¥'],
+  ['极速', 'topSpeedKmh', ' km/h'], ['座位数', 'seats', ''],
+  ['货位数', 'cargoSlots', ''], ['载重', 'cargoWeightKg', ' kg'],
+  ['加速', 'accelerationMps2', ' m/s²'], ['制动', 'brakeMps2', ' m/s²'],
+  ['转弯半径', 'turningRadiusMeters', ' m'], ['滤震', 'suspensionComfort', '%'],
+  ['隔音', 'cabinIsolation', '%'], ['乘坐舒适度', 'passengerComfort', '%'],
+];
+
+export function mountVehicleComparison(container, { onLocate, selection, onChange } = {}) {
+  const escape = value => String(value).replace(/[&<>"']/g, char =>
+    ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[char]);
+  const options = Object.values(VEHICLE_CATALOG).map(({ id, name }) =>
+    `<option value="${id}">${escape(t(name))}</option>`).join('');
+  container.innerHTML = `<section class="phone-vehicle-compare">
+    <h3>${escape(t('双车参数对比'))}</h3>
+    <div class="phone-compare-pickers">
+      <label>${escape(t('车辆 A'))}<select data-compare-a>${options}</select></label>
+      <label>${escape(t('车辆 B'))}<select data-compare-b>${options}</select></label>
+    </div>
+    <div data-compare-result></div>
+    <p class="phone-compare-note">${escape(t('购车、租车和试驾均在对应门店办理。'))}</p>
+  </section>`;
+  const left = container.querySelector('[data-compare-a]');
+  const right = container.querySelector('[data-compare-b]');
+  const result = container.querySelector('[data-compare-result]');
+  left.value = selection?.a ?? 'supercar';
+  right.value = selection?.b ?? 'luxury-sedan';
+  const number = new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 2 });
+  const display = (value, unit) => unit === '¥' ? '¥' + number.format(value) :
+    number.format(unit === '%' ? value * 100 : value) + unit;
+  const powertrains = { pedal:'人力', electric:'纯电', 'gas-cvt':'燃油无级变速',
+    hybrid:'混合动力', 'sport-high-rev':'高转速燃油' };
+  const steering = { lean:'倾身转向', trike:'三轮转向', ackermann:'阿克曼转向' };
+  const textRow = (label, a, b) => `<tr><th scope="row">${escape(t(label))}</th><td>${a}</td><td>${b}</td><td>—</td></tr>`;
+  function render() {
+    const { a, b, metrics } = compareVehicles(left.value, right.value);
+    const shop = car => car.shopId
+      ? `<button type="button" data-compare-shop="${car.shopId}">${escape(t(car.shopName))}</button>`
+      : escape(t('无指定门店'));
+    const rows = comparisonRows.map(([label, key, unit]) => {
+      const metric = metrics[key];
+      const highlighted = side => metric.winner === side ? ' class="compare-winner"' : '';
+      const delta = (metric.delta > 0 ? '+' : metric.delta < 0 ? '−' : '') + display(Math.abs(metric.delta), unit);
+      return `<tr><th scope="row">${escape(t(label))}</th>
+        <td${highlighted('a')}>${display(metric.a, unit)}</td>
+        <td${highlighted('b')}>${display(metric.b, unit)}</td><td>${delta}</td></tr>`;
+    }).join('');
+    result.innerHTML = `<table>
+      <thead><tr><th scope="col">${escape(t('参数'))}</th><th scope="col">A</th><th scope="col">B</th><th scope="col">${escape(t('差值 A−B'))}</th></tr></thead>
+      <tbody>${rows}
+        ${textRow('动力', escape(t(powertrains[a.powertrain])), escape(t(powertrains[b.powertrain])))}
+        ${textRow('转向', escape(t(steering[a.driveFeel.steeringModel])), escape(t(steering[b.driveFeel.steeringModel])))}
+        ${textRow('所属门店', shop(a), shop(b))}
+      </tbody></table>`;
+  }
+  left.onchange = right.onchange = () => {
+    onChange?.({ a:left.value, b:right.value });
+    render();
+  };
+  result.onclick = event => {
+    const button = event.target.closest('[data-compare-shop]');
+    if (button) onLocate?.(button.dataset.compareShop);
+  };
+  render();
 }
 
 export function formatEconomyError(code) {
@@ -604,7 +672,7 @@ export function createEconomyUi({
       <section class="economy-section">${sections.parts}${sections.preview}</section>`;
   }
 
-  function renderLedger() {
+  function renderLedger(titleId = 'economy-ledger-title') {
     const ledger = snapshot?.ledger;
     const entries = Array.isArray(ledger) ? ledger.slice(-20).reverse() : [];
     const title = t('逐笔收支账单');
@@ -621,9 +689,9 @@ export function createEconomyUi({
         <td>${escape(formatCoins(balanceAfter))}</td>
       </tr>`;
     }).join('');
-    return `<section class="economy-section" aria-labelledby="economy-ledger-title">
-      <h3 id="economy-ledger-title" class="economy-section-title">${escape(title)}</h3>
-      ${rows ? `<table aria-labelledby="economy-ledger-title">
+    return `<section class="economy-section" aria-labelledby="${titleId}">
+      <h3 id="${titleId}" class="economy-section-title">${escape(title)}</h3>
+      ${rows ? `<table aria-labelledby="${titleId}">
         <thead><tr>${['时间', '项目', '收支额', '结余'].map(label => `<th scope="col">${escape(t(label))}</th>`).join('')}</tr></thead>
         <tbody>${rows}</tbody>
       </table>` : `<p class="empty-note">${escape(t('暂无收支记录。'))}</p>`}
@@ -1178,6 +1246,10 @@ export function createEconomyUi({
 
   return {
     render,
+    renderPhoneWallet(target) {
+      const balance = available && snapshot ? formatCoins(snapshot.balance) : '—';
+      target.innerHTML = `<p class="phone-wallet-balance">${escape(balance)}</p>${renderLedger('phone-wallet-ledger-title')}`;
+    },
     open,
     close,
     handleAction,

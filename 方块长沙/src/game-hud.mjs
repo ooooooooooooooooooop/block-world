@@ -467,11 +467,15 @@ function bindPhone(listeners, refreshDelivery) {
   const deliveryParent = board.parentElement, deliveryNext = board.nextElementSibling;
   const options = {signal:listeners.signal};
 
-  function showHome() {
-    if (board.parentElement === content) {
+  function placePhoneDelivery(target) {
+    if (target) target.replaceChildren(board);
+    else if (shell.contains(board)) {
       deliveryParent.insertBefore(board, deliveryNext);
-      refreshDelivery();
-    }
+    } else return;
+    refreshDelivery();
+  }
+  function showHome() {
+    placePhoneDelivery(null);
     content.replaceChildren();
     view.hidden = true;
     home.hidden = false;
@@ -509,8 +513,7 @@ function bindPhone(listeners, refreshDelivery) {
       home.hidden = true;
       view.hidden = false;
       title.textContent = button.lastElementChild.textContent;
-      content.replaceChildren(board);
-      refreshDelivery();
+      placePhoneDelivery(content);
       title.focus();
     }
   }, options);
@@ -522,7 +525,15 @@ function bindPhone(listeners, refreshDelivery) {
     }
   }, options);
   shell.addEventListener('keydown', event => event.stopPropagation(), options);
-  return closePhone;
+  return { closePhone, placePhoneDelivery };
+}
+
+// The phone map mirrors the existing live map, including the route and floor layer.
+export function paintPhoneMap(target, source = $('mini-map')) {
+  if (!target || !source?.width || !source.height) return;
+  if (target.width !== source.width) target.width = source.width;
+  if (target.height !== source.height) target.height = source.height;
+  target.getContext('2d')?.drawImage(source, 0, 0);
 }
 
 export function classifyPostcardSeries(visuals, postcardOrId) {
@@ -1143,7 +1154,7 @@ export function createRideHud({
     const delivery = getDeliveryState();
     const {run, route = getDeliveryRoute(run?.routeId)} = delivery ?? {};
     const active = run?.status === 'active';
-    const insidePhone = board?.parentElement?.id === 'phone-app-content';
+    const insidePhone = Boolean(board?.closest?.('#smartphone-shell') || board?.parentElement?.id === 'phone-app-content');
     const nextRunId = active ? run.runId : null;
     if (runId !== nextRunId) {
       if (el('delivery-details')?.contains?.(doc.activeElement)) toggle?.focus();
@@ -1217,7 +1228,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
   const listeners=new AbortController();
   const rideHud=createRideHud({getDeliveryState,onDeliveryAction,getRideChallenge,onRideChallengeAction});
   let lastHudState;
-  const closePhone=bindPhone(listeners,()=>rideHud.update(lastHudState));
+  const phone=bindPhone(listeners,()=>rideHud.update(lastHudState));
   let miniBase, miniBaseKey='', miniFrameKey='', miniSegmentsKey=[], miniRoute=[], miniTrail=[];
   const listen=(id,fn)=>{const el=$(id);if(el)el.addEventListener('click',fn,{signal:listeners.signal});};
   function resolveHudGuide(poiId,timeMode=lastTime,guideState=getGuideState(),{preferPlaying=true}={}){
@@ -1510,6 +1521,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     }
     if(undergroundActive)drawUndergroundMapBadge(c,underground,{width:size,y:5,font:canvasFont(10,700)});
     if(marker)drawNextStop(c,marker);
+    paintPhoneMap($('phone-live-map'), canvas);
   }
   function setPoiVisuals(value){poiVisuals=value;signature='';if(world&&getJourney())update(world.getState());}
   function setPack6Art(value){pack6Art=value;signature='';if(world&&getJourney())update(world.getState());}
@@ -1524,9 +1536,10 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     signature='';
   }
   return {update,syncRideHud:rideHud.update,setPoiVisuals,setPack6Art,setArrivalBanner,setGuideContent,
+    placePhoneDelivery:phone?.placePhoneDelivery,
     resetLocale(){signature=statsSignature=miniFrameKey='';selectedChapters.clear();},
     dispose(){
-      closePhone?.();
+      phone?.closePhone();
       rideHud.dispose();
       listeners.abort();miniBase=null;miniRoute=[];miniTrail=[];
       const canvas=$('mini-map');canvas.width=canvas.height=0;

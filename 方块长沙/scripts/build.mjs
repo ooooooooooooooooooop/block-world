@@ -284,6 +284,7 @@ for(const module of [
  './src/spatial-grid.mjs','./src/frame-context.mjs',
  './src/render-pages.mjs','./src/render-batches.mjs','./src/resource-pool.mjs','./src/shadow-pass.mjs',
  './src/dealership-world.mjs','./src/taxi-ride-session.mjs','./src/fashion-barber.mjs',
+ './src/phone-app-features.mjs',
  './vendor/three/addons/utils/BufferGeometryUtils.js',
 ]){
  if(!modules.includes(module))throw Error(`Missing required module from offline build: ${module}`);
