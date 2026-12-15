@@ -31,7 +31,8 @@ test('createWorld keeps the published API enumerable keys',async t=>{
   assert.ok(world.debug);
   for(const key of ['getStreetLifeSpots','findNearbyStreetLife','applyBrandSlot','getStreetPlayState','actStreetPlay',
     'attachFriends','inspectFriends','exitStreetPlay','applyStreetEconomyEffects','getStreetToyState',
-    'restoreStreetToyEquipment','setStreetPeerPresentation','applyStreetPeerToyAction','removeStreetPeerPresentation']){
+    'restoreStreetToyEquipment','setStreetPeerPresentation','applyStreetPeerToyAction','removeStreetPeerPresentation',
+    'setVehicleLoadout','canMountVehicle','requestVehicleMount','getRideDisplay','getDeliveryEvidence']){
     assert.deepEqual(Object.getOwnPropertyDescriptor(world,key),{
       value:world[key],enumerable:false,configurable:false,writable:false,
     },key);
@@ -86,6 +87,7 @@ test('createWorld keeps the published API enumerable keys',async t=>{
     'hasBuiltNeighborhood',
     'inspectBikeSite',
     'inspectStepContact',
+    'inspectVehicleMotion',
     'interact',
     'planPlaceRoute',
     'planWalkingRoute',

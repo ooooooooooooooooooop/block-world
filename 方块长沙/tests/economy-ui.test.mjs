@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { ACTIVITIES, FISHING_BAITS, FISHING_RODS, PRODUCTS } from '../src/economy-catalog.mjs';
+import { ACTIVITIES, FISHING_BAITS, FISHING_RODS, PRODUCTS, VEHICLE_PRODUCTS } from '../src/economy-catalog.mjs';
 import {
-  beginFishingCast, createEconomyState, ECONOMY_CODES, equip, gift, keepCatch,
+  beginFishingCast, createEconomyState, ECONOMY_CODES, equip, equipVehiclePart, gift, keepCatch,
   purchase, releaseCatch, selectFishingGear, sellCatch, settle, use,
 } from '../src/economy-core.mjs';
 import { createEconomyUi, formatEconomyError } from '../src/economy-ui.mjs';
@@ -69,7 +69,7 @@ function makeMockDoc() {
   return doc;
 }
 
-test('economy-ui renders all 8 products, 2 activities, live wallet balance and empty inventory', () => {
+test('economy-ui renders catalog products, activities, live wallet balance and empty inventory', () => {
   const doc = makeMockDoc();
   const ui = createEconomyUi({ doc });
   const initial = createEconomyState();
@@ -89,6 +89,52 @@ test('economy-ui renders all 8 products, 2 activities, live wallet balance and e
 
   const invHtml = doc.getElementById('inventory-panel').innerHTML;
   assert.match(invHtml, /背包还是空的/);
+  ui.dispose();
+});
+
+test('vehicle cards separate catalog groups and use confirmed purchase, selection, swap and reset receipts', async () => {
+  const doc = makeMockDoc();
+  let state = { ...createEconomyState(), balance: 850 };
+  let operation = 0;
+  let allowSelection = false;
+  const commit = (fn, request) => {
+    const result = fn(state, { ...request, operationId: `vehicle-${++operation}` });
+    if (result.ok) state = result.snapshot;
+    return result;
+  };
+  const ui = createEconomyUi({
+    doc, onPurchase: request => commit(purchase, request),
+    onEquipVehiclePart: request => commit(equipVehiclePart, request),
+    onSelectVehicle: async () => ({ ok: allowSelection, code: allowSelection ? ECONOMY_CODES.OK : ECONOMY_CODES.VEHICLE_REQUIRED }),
+  });
+  ui.render(state);
+  const shop = doc.getElementById('shop-panel');
+  const bag = doc.getElementById('inventory-panel');
+  const paint = 'scooter-paint-xiangjiang-blue';
+  const upgrade = 'scooter-paint-chili-red';
+  const street = shop.innerHTML.split('aria-label="街头玩具与装扮"')[1].split('</section>')[0];
+  for (const sku of Object.keys(VEHICLE_PRODUCTS)) assert.ok(!street.includes(sku), sku);
+  assert.match(shop.innerHTML, /需要电驴/);
+  assert.ok(!bag.innerHTML.includes(paint));
+  assert.equal((await ui.handleAction('purchase', 'scooter')).ok, true);
+  assert.equal((await ui.handleAction('select-vehicle', 'scooter')).ok, false);
+  assert.equal(ui.getPreferredVehicle(), 'bike');
+  allowSelection = true;
+  assert.equal((await ui.handleAction('select-vehicle', 'scooter')).ok, true);
+  assert.equal(ui.getPreferredVehicle(), 'scooter');
+  assert.equal((await ui.handleAction('purchase', paint)).ok, true);
+  assert.equal((await ui.handleAction('purchase', upgrade)).ok, true);
+  assert.equal(doc.getElementById('wallet-balance').textContent, '10');
+  assert.match(shop.innerHTML, /余额不足/);
+  assert.equal((await ui.handleAction('equip-vehicle-part', paint)).ok, true);
+  assert.match(bag.innerHTML, /原厂车漆/);
+  assert.match(bag.innerHTML, /<dt>当前装备<\/dt><dd>湘江蓝车漆/);
+  assert.match(bag.innerHTML, /替换同槽配件/);
+  assert.equal((await ui.handleAction('equip-vehicle-part', upgrade)).ok, true);
+  assert.match(bag.innerHTML, /已将湘江蓝车漆换为辣椒红车漆/);
+  assert.equal((await ui.handleAction('equip-vehicle-part', 'scooter-stock-paint')).ok, true);
+  assert.match(bag.innerHTML, /<dt>当前装备<\/dt><dd>原厂车漆/);
+  assert.match(bag.innerHTML, /data-sku="scooter-paint-xiangjiang-blue"/);
   ui.dispose();
 });
 
@@ -262,9 +308,12 @@ test('index.html downgrades legacy tourist tools into #tools-menu and removes ma
 
   const toolsMenuMatch = html.match(/<details id="tools-menu"[\s\S]*?<\/details>/);
   assert.ok(toolsMenuMatch, 'missing #tools-menu');
-  for (const id of ['journey-button', 'camera-button', 'album-button', 'guide-button', 'touch-photo']) {
+  for (const id of ['tasks-button', 'journey-button', 'camera-button', 'album-button', 'guide-button', 'touch-photo']) {
     assert.match(toolsMenuMatch[0], new RegExp(`id="${id}"`), `${id} must be inside #tools-menu`);
   }
+  assert.equal(Array.from(html.matchAll(/id="tasks-button"/g)).length, 1);
+  assert.match(toolsMenuMatch[0], /id="tasks-button"[^>]*>[\s\S]*?<kbd>J<\/kbd><\/button>/);
+  assert.match(html, /id="tasks-panel"/);
   const touchActionsMatch = html.match(/<div id="touch-actions">[\s\S]*?<\/div>/);
   assert.ok(touchActionsMatch);
   assert.doesNotMatch(touchActionsMatch[0], /id="touch-photo"/);

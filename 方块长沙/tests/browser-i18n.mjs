@@ -126,7 +126,7 @@ try {
   assert.deepEqual(silhouetteResult.broken, []);
   await close('journey-panel');
 
-  await tap('#tasks-button');
+  await tool('#tasks-button');
   assert.equal(await page.locator('[data-radio-lang=en]').getAttribute('class'), 'primary');
   await expectText('#walk-radio-list', /Episode 1/);
   const bannerResult = await page.evaluate(async () => {

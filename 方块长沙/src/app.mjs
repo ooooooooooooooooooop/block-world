@@ -7,6 +7,9 @@ import {openEconomyStore} from './economy-store.mjs';
 import {createEconomyUi,formatCoins,formatEconomyError} from './economy-ui.mjs';
 import {ECONOMY_CODES as economyCodes,economyResult} from './economy-core.mjs';
 import {DEFAULT_FISHING_LOADOUT,PRODUCTS} from './economy-catalog.mjs';
+import {createScooterSession} from './scooter-session.mjs';
+import {DELIVERY_ROUTES,getDeliveryRoute} from './delivery-routes.mjs';
+import {qualifyDeliveryPickup} from './delivery.mjs';
 import {FOOD_RECIPES,NOODLE_STYLES} from './food-play.mjs';
 import {TRICK_ACTIONS} from './street-tricks.mjs';
 import {prefetchSpawnChunk} from './chunk-streaming.mjs';
@@ -68,6 +71,7 @@ let characterCreator,playerAppearance,appearanceConfirmed=false,resumingJourney=
 let restingBenchId=null,panelRevision=0,districtBoundaries=[],announcedDiscoveries=new Set();
 let streetButtonsKey='',lastStreetHud=-Infinity;
 let economyStore,economyUi,economyReady,economyDisposed=false;
+let scooterSession,deliveryFeedback;
 let fishingLoadout,fishingWrites=Promise.resolve(),fishingPress=null;
 const arrivalBanner=createArrivalBannerTracker();
 let currentCompletion=null;
@@ -81,7 +85,7 @@ const economyPanels={'shop-panel':'shop','inventory-panel':'inventory'};
 const panelIds=['map-panel','album-panel','settings-panel','photo-preview','npc-dialog','journey-panel','guide-panel','tasks-panel','help-panel','album-viewer','lan-panel','place-panel','friends-panel',...Object.keys(economyPanels)];
 let friendsPanel;
 const hudIds=['topbar','compass','minimap-button','toolbar'];
-const modalBackgroundIds=['world','touch-controls','loading','topbar','target-bearing','compass','arrival-banner','minimap-button','welcome','walk-hint','route-card','toolbar','photo-panel','npc-hint','guide-player','street-life-bar','completion-card','attribution'];
+const modalBackgroundIds=['world','touch-controls','loading','topbar','target-bearing','compass','arrival-banner','minimap-button','welcome','walk-hint','route-card','toolbar','photo-panel','npc-hint','guide-player','street-life-bar','delivery-board','ride-challenge','completion-card','attribution'];
 function syncModalOverlay(){
   const lightboxOpen=visible('postcard-lightbox');
   const activePanel=session.panel||null;
@@ -118,7 +122,6 @@ function economyGiftTarget(){
   return world?.getInteractionCandidate?.();
 }
 function bindEconomy(){
-  economyStore=openEconomyStore();
   economyUi=createEconomyUi({
     available:false,
     onPurchase:request=>commitEconomyAction('purchase',request),
@@ -129,20 +132,33 @@ function bindEconomy(){
     onSellCatch:request=>commitFishingAction('sellCatch',request),
     onReleaseCatch:request=>commitFishingAction('releaseCatch',request),
     getGiftTarget:economyGiftTarget,
+    onEquipVehiclePart:({sku})=>handleAction('vehicle-equip',sku),
+    onSelectVehicle:kind=>handleAction('vehicle-select',kind),
     onClose:id=>{if(session.panel===id)closePanels();},
   });
-  economyReady=economyStore.snapshot().then(result=>{
-    if(economyDisposed)return;
-    economyUi.render(result.snapshot,{available:result.ok,errorCode:result.ok?null:result.code});
-    if(result.ok){
-      restoreFishingLoadout(result.snapshot);
-      world.restoreStreetToyEquipment(result.snapshot.equipment);
-    }
+  scooterSession=createScooterSession({world,openStore:openEconomyStore,newOperationId:newEconomyOperationId,
+    canMove:()=>!graphicsPaused&&!appSuspended&&explorationVisible(),onChange:()=>friendsPanel?.renderRideInvites(),
+    onCommit(result,{initial}){
+      if(result.ok){
+        economyUi.render(result.snapshot,initial?{available:true,errorCode:null}:undefined);
+        if(initial){
+          restoreFishingLoadout(result.snapshot);
+          world.restoreStreetToyEquipment(result.snapshot.equipment);
+        }
+        const reward=result.effects.find(effect=>effect.type==='reward-settled'&&effect.runId);
+        if(reward){
+          deliveryFeedback={completed:{reward:reward.amount}};
+          if(!document.hidden)toast('+'+formatCoins(reward.amount));
+        }
+      }else economyUi.render(undefined,{available:false,errorCode:result.code});
+    },
   });
+  economyReady=scooterSession.initialize();
+  economyStore=scooterSession.store;
   return economyReady;
 }
 function newEconomyOperationId(){
-  return globalThis.crypto?.randomUUID?.()??`${Date.now()}-${Math.random()}`;
+  return globalThis.crypto?.randomUUID?.()??`${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 function restoreFishingLoadout(snapshot){
   const loadout=snapshot.fishingLoadout??DEFAULT_FISHING_LOADOUT;
@@ -180,6 +196,11 @@ function commitFishingAction(method,request={}){
 async function commitEconomyAction(method,request){
   const {sku,target}=request;
   const kind=PRODUCTS[sku]?.kind;
+  if(['vehicle','vehicle-part','vehicle-rental'].includes(kind)){
+    if(method==='purchase')return scooterSession.writeVehicle('purchase',request);
+    if(method==='equip'&&kind==='vehicle-part')return scooterSession.writeVehicle('equipVehiclePart',request);
+    return economyResult(economyCodes.NOT_USABLE);
+  }
   if(kind==='fishing-rod'||kind==='fishing-bait'){
     if(method==='equip')return commitFishingAction('selectFishingGear',request);
     if(method==='purchase')return commitFishingAction('purchase',{...request,operationId:newEconomyOperationId()});
@@ -286,7 +307,7 @@ function hideExplorationFeedback({keepStreet=false}={}){
   hud?.setArrivalBanner(arrivalBanner.update({visible:false}));
 }
 function explorationVisible(){return audioInForeground()&&session.snapshot().movement&&!visible('postcard-lightbox');}
-function release({keepExposure=false,keepStreet=false}={}){hideExplorationFeedback({keepStreet});if(!keepExposure)cancelCapture();input?.clear();world?.stopMovement();if(auto){auto=false;world?.setAutoWalk(false);$('auto-walk').textContent=t('沿路线前行');}if(document.pointerLockElement)document.exitPointerLock();}
+function release({keepExposure=false,keepStreet=false}={}){hideExplorationFeedback({keepStreet});if(!keepExposure)cancelCapture();input?.clear();scooterSession?.resetMotion();world?.stopMovement();if(auto){auto=false;world?.setAutoWalk(false);$('auto-walk').textContent=t('沿路线前行');}if(document.pointerLockElement)document.exitPointerLock();}
 function closeToolsMenu(trigger=document.activeElement){
   const menu=$('tools-menu');
   if(!menu?.open)return trigger;
@@ -490,8 +511,13 @@ async function continueJourney(){
   setWelcomeEntryDisabled(true);
   try{
     const changed=state.worldVersion!=null&&state.worldVersion!==worldVersion();
-    const resume=changed?{...state,x:manifest.start.x,z:manifest.start.z,y:undefined,
-      yaw:0,pitch:-.12,mobility:{distanceRidden:state.mobility?.distanceRidden}}:state;
+    await economyReady;
+    const savedScooter=state.mobility?.vehicleKind==='scooter';
+    const ownsScooter=scooterSession?.view().entitlement.source==='owned';
+    const eligibleState=savedScooter&&!ownsScooter?{...state,mobility:{...state.mobility,vehicleKind:'bike'}}:state;
+    if(savedScooter&&ownsScooter)await scooterSession.select('scooter');
+    const resume=changed?{...eligibleState,x:manifest.start.x,z:manifest.start.z,y:undefined,
+      yaw:0,pitch:-.12,mobility:{distanceRidden:state.mobility?.distanceRidden}}:eligibleState;
     const safeStart=changed?world.getState():null;
     let restored=await world.restore(resume);
     if(changed&&!restored){
@@ -1418,6 +1444,39 @@ function bindFriendsPanel(){
   let announcedSeat=null,outgoingUntil=0,inviteDuration=0,inviteTimer;
   const invitations=document.createElement('div');
   $('friends-actions').append(invitations);
+  const rideInvitations=document.createElement('div');
+  $('friends-actions').append(rideInvitations);
+  let rideInviteSignature;
+  function renderRideInvites(){
+    const candidates=[...roomPeers.values()].filter(peer=>client?.supportsRide(peer.peerId));
+    const challenge=scooterSession?.view().challenge;
+    const incoming=challenge?.status==='invited'&&challenge.participantIds[1]===challenge.selfId;
+    const signature=JSON.stringify([getLocale(),incoming?challenge.challengeId:null,candidates.map(({peerId,name})=>[peerId,name])]);
+    if(signature===rideInviteSignature)return;
+    rideInviteSignature=signature;
+    const rows=candidates.map(peer=>{
+      const row=document.createElement('p'),select=document.createElement('select'),button=document.createElement('button');
+      select.setAttribute('aria-label',localizedText({zh:'比拼路线',en:'Challenge route'}));
+      for(const route of DELIVERY_ROUTES)select.add(new Option(t(route.name),route.routeId));
+      button.type='button';button.textContent=getLocale()==='en'?`Race ${peer.name}`:`邀请 ${peer.name} 比拼`;
+      button.onclick=()=>{
+        if(handleAction('ride-invite',{targetId:peer.peerId,routeId:select.value}))closePanels();
+      };
+      row.append(select,button);return row;
+    });
+    if(incoming){
+      const row=document.createElement('p'),peer=roomPeers.get(challenge.participantIds[0]);
+      const route=getDeliveryRoute(challenge.route.id);
+      row.append([peer?.name,route&&t(route.name),localizedText({zh:'骑行比拼邀请',en:'Ride challenge invitation'})].filter(Boolean).join(' · '));
+      for(const [accept,label] of [[true,'接受'],[false,'婉拒']]){
+        const button=document.createElement('button');button.type='button';button.textContent=t(label);
+        button.onclick=()=>{if(handleAction('ride-reply',accept)&&accept)closePanels();};
+        row.append(button);
+      }
+      rows.unshift(row);
+    }
+    rideInvitations.replaceChildren(...rows);
+  }
   function renderInvitations(){
     clearTimeout(inviteTimer);
     const now=performance.now();
@@ -1442,7 +1501,7 @@ function bindFriendsPanel(){
   function dropPeer(id){
     roomPeers.delete(id);incomingDrinks.delete(id);
     world.removeStreetPeerPresentation(id);
-    renderInvitations();
+    renderInvitations();renderRideInvites();
   }
   function social(event){
     if(event.type==='sit'||event.type==='stand')return;
@@ -1512,7 +1571,7 @@ function bindFriendsPanel(){
   function locale(){
     for(const option of bubble.options)option.textContent=presets.find(p=>p.id===option.value)[getLocale()==='en'?'en':'zh'];
     for(const option of pose.options)option.textContent=t(poseLabels[option.value]);
-    render();renderInvitations();
+    render();renderInvitations();renderRideInvites();
   }
   $('friends-button').onclick=e=>showPanel('friends-panel',e.currentTarget);
   form.onsubmit=async event=>{
@@ -1537,23 +1596,35 @@ function bindFriendsPanel(){
           localPose=posedPerson=undefined;
         };
         const friends=world.attachFriends(({scene,surfaces})=>{
-          const peers=createMultiplayerPeers({scene,surfaces,getLocale});
+          const peers=createMultiplayerPeers({scene,surfaces,getLocale,onRideHorn:({sku})=>audio?.ringBikeBell(sku??null)});
           client=createMultiplayerClient({
             onPeer(member,event,at,action){
-              if(event==='state'||event==='seat')roomPeers.set(member.peerId,member);
+              if(event==='state'||event==='seat'){
+                const isNew=!roomPeers.has(member.peerId);
+                roomPeers.set(member.peerId,member);
+                if(isNew)renderRideInvites();
+              }
               peers.receive(member,event,at,action);
             },
             onDrop(id){dropPeer(id);peers.remove(id);},
             onClear(){
               world.cancelFishing?.();
               for(const id of roomPeers.keys())world.removeStreetPeerPresentation(id);
-              roomPeers.clear();incomingDrinks.clear();renderInvitations();
+              roomPeers.clear();incomingDrinks.clear();renderInvitations();renderRideInvites();
+              scooterSession?.setRoom(null);
               announcedSeat=null;outgoingUntil=0;peers.clear();resetPose();
             },
             onSocial:social,
+            onChallenge:event=>{
+              scooterSession?.receiveChallenge(event);
+              if(event.status==='invited'&&event.participantIds[1]===event.selfId)toast(localizedText({zh:'收到比拼邀请，打开好友面板回应。',en:'Open Friends to answer your ride challenge invitation.'}));
+              if(event.status==='unavailable')toast(localizedText({zh:'这场比拼暂不可用。',en:'This race is unavailable.'}));
+            },
             onStatus:next=>{
               status=next;render();
               if(next==='joined'){
+                scooterSession?.setRoom(client);
+                renderRideInvites();
                 const seatId=world.getStreetPlayState().seat?.seatId??null;
                 presentStreetEvent({type:'presentation',state:{seatId}});
                 for(const sku of Object.values(world.getStreetToyState().equipment)){
@@ -1565,9 +1636,10 @@ function bindFriendsPanel(){
           return {
             frame(at,{renderOriginX,renderOriginZ,x,z},readState,person,held){
               if(client.status!=='joined')return;
+              const ride=scooterSession?.ride();
               client.update(()=>{
                 const state=readState();
-                return {...state,heldItem:HELD_ITEMS.includes(state.heldItem)?state.heldItem:null};
+                return {...state,...(ride&&state.mode==='bike'&&{ride}),heldItem:HELD_ITEMS.includes(state.heldItem)?state.heldItem:null};
               },at);
               peers.render(at,renderOriginX,renderOriginZ,x,z);
               for(const peer of roomPeers.values()){
@@ -1620,7 +1692,7 @@ function bindFriendsPanel(){
     }
     if(status==='joined')render();
   };
-  return {locale,leave,giftTarget,prepareGift,presentStreetEvent,wear:sku=>client?.act('wear',{productId:sku})};
+  return {locale,leave,giftTarget,prepareGift,presentStreetEvent,renderRideInvites,wear:sku=>client?.act('wear',{productId:sku})};
 }
 
 function syncLocale() {
@@ -1806,14 +1878,17 @@ function bind(){
   $('journey-panel').onclick=passportAction;
   $('album-photo-back').onclick=()=>parentModal?.id==='album-panel'?dismissPanel():openAlbum();
   mapObserver=new ResizeObserver(drawMap);mapObserver.observe(canvas);
-  input=bindGameInput({canvas:$('world'),movePad:$('touch-move'),getContext:()=>session.snapshot(),getModal:activeModal,onAction:handleAction,
-    onInputBlocked:()=>world.stopMovement(),
+  input=bindGameInput({canvas:$('world'),movePad:$('touch-move'),getContext:()=>{
+    const context=session.snapshot();
+    return {...context,movement:context.movement&&!scooterSession?.mountPending,mobility:(world.getTravelState?.()??world.getState()).mobility};
+  },getModal:activeModal,onAction:handleAction,
+    onInputBlocked:()=>{scooterSession?.resetMotion();world.stopMovement();},
     onTouchStop:()=>world.stopMovement({preserveDismount:true}),
     onManualMove:()=>{clearRest();if(auto){auto=false;world.setAutoWalk(false);$('auto-walk').textContent=t('沿路线前行');}},
     onLockError:()=>toast(t('可以按住鼠标左键或右键拖动视角。'))});
   $('bike-button').onclick=()=>handleAction('bike');
   $('bell-button').onclick=()=>handleAction('bell');
-  const unsubscribeSession=session.subscribe(state=>{input.clear();document.body.dataset.playMode=state.mode;document.body.dataset.panel=state.panel||'';
+  const unsubscribeSession=session.subscribe(state=>{input.clear();scooterSession?.resetMotion();document.body.dataset.playMode=state.mode;document.body.dataset.panel=state.panel||'';
     syncModalOverlay();
     for(const button of $('toolbar').querySelectorAll('button')){if(button.id==='bike-button'||button.id==='bell-button')continue;button.setAttribute('aria-pressed',String(state.panel===(button.getAttribute('aria-controls')??button.id.replace('-button','-panel'))));}});
   const appListeners=new AbortController();
@@ -1828,7 +1903,7 @@ function bind(){
   listen($('world'),'webglcontextlost',event=>{
     event.preventDefault();
     graphicsPaused=true;
-    finishFishingPress({cancel:true});
+    release();
     cancelAnimationFrame(tickFrame);
     saveProgress();
     recovery.hidden=false;
@@ -1866,7 +1941,7 @@ function bind(){
       routePlanRequest++;
       audio.setActive(false).catch(console.error);return;
     }
-    economyDisposed=true;economyUi.dispose();economyStore.close();
+    economyDisposed=true;economyUi.dispose();scooterSession.dispose();
     routePlanRequest++;appListeners.abort();unsubscribeSession();unsubscribeGuide();unsubscribeRadio();input.dispose();hud.dispose();
     $('journey-panel').onclick=null;
     canvas.onpointerdown=canvas.onpointermove=canvas.onpointerup=canvas.onwheel=canvas.onpointercancel=canvas.onlostpointercapture=null;
@@ -2180,7 +2255,43 @@ function updateInteractionHint(){
   hint.hidden=!message;
 }
 
-function handleAction(action){
+function reportScooterResult(task){
+  return task?.then(result=>{
+    if(result&&!result.ok&&result.code&&result.code!==economyCodes.DUPLICATE_SETTLEMENT&&!economyDisposed&&!document.hidden){
+      toast(formatEconomyError(result.code));
+    }
+    return result;
+  });
+}
+
+function deliveryHudState(){
+  if(!scooterSession||!explorationVisible()||graphicsPaused||appSuspended)return null;
+  const {run,available,canComplete,advancePending}=scooterSession.view();
+  const position=world.getTravelState?.()??world.getState();
+  const offers=available?DELIVERY_ROUTES.map(item=>({
+    ...item,canPickup:Boolean(qualifyDeliveryPickup(item,position,'pickup-check')),
+  })):[];
+  return {run,offers,canComplete,advancePending,...deliveryFeedback};
+}
+
+async function deliveryAction(action,value){
+  const command=action==='complete'?'delivery-action':`delivery-${action}`;
+  const result=await handleAction(command,value);
+  if(result?.ok){
+    if(action!=='complete'&&result.effects?.every(effect=>effect.type!=='reward-settled'))deliveryFeedback=undefined;
+  }else if(result&&result.code!==economyCodes.DUPLICATE_SETTLEMENT){
+    deliveryFeedback={errorCode:result.code};
+  }
+  return result;
+}
+
+function rideChallengeHudState(){
+  if(!explorationVisible()||appSuspended||graphicsPaused)return null;
+  const view=scooterSession?.view();
+  return view&&(view.challenge||view.inviting)?{...view.challenge,inviting:view.inviting,ride:scooterSession.ride()}:null;
+}
+
+function handleAction(action,value){
   if(action==='back'){
     if(visible('postcard-lightbox')){closePostcardLightbox();return;}
     if(session.panel){dismissPanel();return;}
@@ -2191,19 +2302,51 @@ function handleAction(action){
     return;
   }
   if(!session.started)return;
+  if(action==='vehicle-select')return reportScooterResult(scooterSession?.select(value));
+  if(action==='vehicle-equip')return reportScooterResult(scooterSession?.writeVehicle('equipVehiclePart',{sku:value}));
+  if(action==='ride-invite'){
+    const sent=scooterSession?.challengeAction('invite',value);
+    if(!sent)toast(localizedText({zh:'比拼邀请暂未送达。',en:'The race invitation could not be sent.'}));
+    return sent;
+  }
+  if(action==='ride-reply'&&(!session.panel||session.panel==='friends-panel')){
+    return scooterSession?.challengeAction('reply',{accepted:value});
+  }
   const panels={map:'map',album:'album',journey:'journey',guide:'guide',tasks:'tasks',help:'help'};
   if(panels[action]){
     const id=panels[action]+'-panel';if(session.panel===id){closePanels();return;}
     if(action==='map')openMap();else if(action==='album')openAlbum();else showPanel(id);return;
   }
   if(session.panel)return;
+  if(action==='delivery-begin')return reportScooterResult(scooterSession?.beginDelivery(value));
+  if(['delivery-cancel','delivery-retry','delivery-action'].includes(action)){
+    if(value&&value!==scooterSession?.view().run.runId)return economyResult(economyCodes.NO_ACTIVE_DELIVERY);
+    const task=action==='delivery-cancel'?scooterSession?.cancelDelivery():action==='delivery-retry'?
+      scooterSession?.advanceDelivery({retry:true}):scooterSession?.completeDelivery();
+    return reportScooterResult(task);
+  }
+  if(action==='ride-leave')return scooterSession?.challengeAction('leave');
   if(action==='bike'||action==='bell'){
     if(!explorationVisible())return;
-    if(action==='bell'){if(world.ringBikeBell())audio?.ringBikeBell();return;}
+    if(action==='bell'){
+      if(world.ringBikeBell()){
+        const ride=scooterSession?.ride();
+        audio?.ringBikeBell(ride?.horn??null);scooterSession?.sendHorn(ride);
+      }
+      return;
+    }
     if(restingBenchId){clearRest();return;}
     streetAction('exit');
-    if(world.requestBikeToggle().accepted){input.clear();trail.breakSegment();lastWalkPosition=null;}
-    syncBikeControls(world.getState().mobility);return;
+    const afterToggle=result=>{
+      if(result?.accepted){input?.clear();trail?.breakSegment();lastWalkPosition=null;}
+      syncBikeControls(world.getState().mobility);
+      return result;
+    };
+    if(scooterSession?.view().selected==='scooter'){
+      if(world.getState().mobility?.mode==='walk'){input?.clear();world.stopMovement();}
+      return reportScooterResult(scooterSession.toggleVehicle()).then(afterToggle);
+    }
+    return afterToggle(world.requestBikeToggle());
   }
   if(action==='camera'){session.photography?exitPhoto():enterPhoto();return;}
   if(action==='view'){
@@ -2220,6 +2363,7 @@ function handleAction(action){
   }
 }
 function syncBikeControls(mobility){
+  if(!mobility)return;
   const riding=mobility.mode!=='walk', button=$('bike-button');
   button.setAttribute('aria-pressed',String(riding));
   button.querySelector('span').textContent=riding?t('下车'):t('骑行');
@@ -2246,7 +2390,17 @@ function tick(){
   const preparingWelcome=welcomeStreaming && !session.started;
   if(!manualSimulation && !preparingWelcome){
     const advanceClock=explorationVisible();
-    runActorFrame(input.consumeFrame(start,now),(step,controls)=>world.update(step,controls,advanceClock,now));
+    runActorFrame(input.consumeFrame(start,now),(step,controls)=>{
+      world.update(step,controls,advanceClock,now);
+      if(advanceClock)scooterSession?.sampleDelivery();
+    });
+    if(advanceClock){
+      const advance=scooterSession?.advanceDelivery();
+      if(advance)void advance.then(result=>{
+        if(result.code!==economyCodes.INVALID_RIDE_EVIDENCE)deliveryFeedback=result.ok?undefined:{errorCode:result.code};
+      });
+      void scooterSession?.observeMobility();
+    }
   }else input.consumeFrame(now,now);
   world.pumpStreaming(now + 8);
   if(undergroundMapFocus.isAutoFocused())syncUndergroundMapFocus();
@@ -2269,7 +2423,10 @@ function tick(){
     world.render(now);lastRender=now;
   }
   if(session.started && !session.photography)syncClockControls();
-  if(now-lastStreetHud>=100){lastStreetHud=now;syncStreetPlay();}
+  if(now-lastStreetHud>=100){
+    lastStreetHud=now;syncStreetPlay();
+    hud.syncRideHud?.({...world.getTravelState?.(),photoMode:!explorationVisible()});
+  }
   if(!preparingWelcome && now-lastAudio>100){lastAudio=now;audio.update(world.getAmbience());}
   if(!preparingWelcome && now-lastHud>500){
     syncAudioSettings();
@@ -2421,11 +2578,13 @@ async function boot(){try{
     if(!session.snapshot().movement||appSuspended||document.hidden||!document.hasFocus())return;
     trail.walk(from,to,performance.now());lastWalkPosition=to;
   },onPositionReset:()=>{
-    trail.breakSegment();lastWalkPosition=null;
+    trail.breakSegment();lastWalkPosition=null;input?.clear();scooterSession?.resetPosition();
   },onNotice:message=>toast(typeof message==='string'?message:message.message)});if(world.getState().blocked)throw new Error(world.getState().blocked.message);
- void bindEconomy();
+ await bindEconomy();
  audio=createCityAudio({foreground:false,preferences:readAudioPreferences(),guidePreferences:readGuideAudioPreferences(),onGuideUnsupported:message=>toast(message)});audio.update(world.getAmbience());const stored=readProgress();journey=createJourney({pois,saved:stored?.journey,legacyVisited:stored?.visited||[],distance:stored?.distanceWalked,distanceRidden:stored?.mobility?.distanceRidden});visited=new Set(stored?.visited||[]);experience=createCityExperience(pois,poiNarratives);
- hud=createGameHud({world,pois,getRoute:()=>route,getTrail:()=>trail,getJourney:()=>journey,experience,onTrack:trackLookout,onPhoto:openPhotoById,onPostcard:openPostcardLightbox,narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuides,audioGuidesV2,audioGuidesEn,pack6Art,onGuide:toggleAudioGuide,onVoiceClip:playNpcVoice,getGuideState:()=>audio.guideState()});bind();syncLocale();$('continue-button').hidden=!readProgress();$('start-button').removeAttribute('aria-busy');$('welcome').dataset.bootState='ready';setWelcomeBootStatus('');$('loading').hidden=true;$('welcome').hidden=false;world.setWelcomePreview?.(true);tickFrame=requestAnimationFrame(tick);
+ hud=createGameHud({world,pois,getRoute:()=>route,getTrail:()=>trail,getJourney:()=>journey,experience,onTrack:trackLookout,onPhoto:openPhotoById,onPostcard:openPostcardLightbox,narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuides,audioGuidesV2,audioGuidesEn,pack6Art,onGuide:toggleAudioGuide,onVoiceClip:playNpcVoice,getGuideState:()=>audio.guideState(),
+  getDeliveryState:deliveryHudState,onDeliveryAction:deliveryAction,getRideChallenge:rideChallengeHudState,onRideChallengeAction:()=>handleAction('ride-leave'),
+ });bind();syncLocale();$('continue-button').hidden=!readProgress();$('start-button').removeAttribute('aria-busy');$('welcome').dataset.bootState='ready';setWelcomeBootStatus('');$('loading').hidden=true;$('welcome').hidden=false;world.setWelcomePreview?.(true);tickFrame=requestAnimationFrame(tick);
  let debug=new URLSearchParams(location.search).get('debug')==='1';
  try{debug ||= ['1','true'].includes(localStorage.getItem('debug'));}catch{}
  if(debug)window.__game={world,audio,manifest,pois,setTestTime,resetRealtimeClock,get narratives(){return poiNarratives;},get narrativesEn(){return poiNarrativesEn;},get dialogues(){return npcDialogues;},get dialoguesV2(){return npcDialoguesV2;},audioGuides,get audioGuidesV2(){return audioGuidesV2;},get audioGuidesEn(){return audioGuidesEn;},get poiVisuals(){return poiVisuals;},pack6Art,get walkStories(){return walkStories;},get walkStoriesEn(){return walkStoriesEn;},get poiChronicles(){return poiChronicles;},setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};

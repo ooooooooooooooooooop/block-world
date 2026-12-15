@@ -13,7 +13,7 @@ import { createFoodPlay } from '../src/food-play.mjs';
 import { createRiverPlay, RIVER_CATCH_POOL, riverBenchView } from '../src/river-play.mjs';
 import { ACTIVITIES, CURRENCY, PRODUCTS } from '../src/economy-catalog.mjs';
 import { ECONOMY_CODES } from '../src/economy-core.mjs';
-import { ECONOMY_ACTIVITY_DESCRIPTIONS, ECONOMY_PRODUCT_DESCRIPTIONS, formatCoins, formatEconomyError } from '../src/economy-ui.mjs';
+import { ECONOMY_ACTIVITY_DESCRIPTIONS, ECONOMY_ERROR_MESSAGES, ECONOMY_PRODUCT_DESCRIPTIONS, formatCoins, formatEconomyError } from '../src/economy-ui.mjs';
 
 const pack = name => readFile(new URL('../data/' + name + '.json', import.meta.url), 'utf8').then(JSON.parse);
 
@@ -211,11 +211,12 @@ test('English covers core Changsha landmarks and commercial places without dupli
   }
 });
 
-test('English covers all 15 economy products, 2 activities, fishing species, currency and all economy error codes', () => {
-  assert.equal(Object.keys(PRODUCTS).length, 15);
+test('English covers economy products, activities, fishing species, currency and economy error codes', () => {
   assert.equal(Object.keys(ACTIVITIES).length, 2);
   try {
     setLocale('en');
+    assert.equal(ECONOMY_PRODUCT_DESCRIPTIONS['hot-milk-tea'], '来一杯鲜奶茶，也能递给身旁的街坊或朋友。');
+    assert.equal(t(ECONOMY_PRODUCT_DESCRIPTIONS['hot-milk-tea']), 'Enjoy a fresh milk tea, or share one with a neighbour or friend.');
     assert.doesNotMatch(t(CURRENCY.name), /\p{Script=Han}/u);
     assert.doesNotMatch(formatCoins(42), /\p{Script=Han}/u);
     for (const [sku, product] of Object.entries(PRODUCTS)) {
@@ -240,10 +241,12 @@ test('English covers all 15 economy products, 2 activities, fishing species, cur
       assert.doesNotMatch(desc, /\p{Script=Han}/u, `untranslated activity desc: ${desc}`);
     }
     for (const code of Object.values(ECONOMY_CODES)) {
+      assert.ok(ECONOMY_ERROR_MESSAGES[code], `missing dedicated error: ${code}`);
       const msg = formatEconomyError(code);
       assert.ok(msg.trim(), `empty error message for ${code}`);
       assert.doesNotMatch(msg, /\p{Script=Han}/u, `untranslated error code ${code}: ${msg}`);
     }
+    assert.equal(formatEconomyError('ride_challenge_unavailable'), 'Could not start or update the ride challenge.');
   } finally {
     setLocale(DEFAULT_LOCALE);
   }

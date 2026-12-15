@@ -16,21 +16,33 @@ const publicAreas=read('public-areas.json');
 const spotKey=({x,z})=>Math.floor(x/manifest.chunkSize)+'_'+Math.floor(z/manifest.chunkSize);
 const chunks=Object.fromEntries([...new Set(catalog.spots.map(spotKey))].map(key=>[key,read(manifest.chunks[key].slice(5))]));
 
-test('estimated street life has six categories, four districts with docks, and distinct river interactions',()=>{
+test('estimated street life preserves legacy spots and covers the expanded districts and river interactions',()=>{
+  const ids=catalog.spots.map(spot=>spot.id);
+  assert.deepEqual(ids.slice(0,10),[
+    'wuyi-tea','wuyi-dock','jiefang-neon','jiefang-dock','taiping-tofu','taiping-noodles',
+    'taiping-dock','dufu-bench','dufu-fishing','dufu-dock',
+  ]);
+  assert.equal(new Set(ids).size,ids.length);
   const counts={};
   for(const spot of catalog.spots){
+    for(const field of ['id','kind','district','label','surface'])
+      assert.ok(typeof spot[field]==='string'&&spot[field].trim(),field);
+    for(const field of ['x','z','yaw','width','depth'])
+      assert.ok(Number.isFinite(spot[field]),spot.id+' '+field);
+    assert.ok(spot.width>0&&spot.depth>0,spot.id);
     assert.equal(spot.estimated,true);
     assert.equal(spot.source,'curated-street-life-estimate');
     assert.ok(spot.evidenceNote.length>=15);
     assert.ok(!('gps' in spot||'lat' in spot||'lon' in spot));
     counts[spot.kind]=(counts[spot.kind]??0)+1;
   }
-  assert.deepEqual(counts,{tea:1,tofu:1,noodles:1,neon:1,river:2,'scooter-dock':4});
-  assert.equal(new Set(catalog.spots.map(s=>s.id)).size,catalog.spots.length);
-  assert.deepEqual(catalog.spots.filter(s=>s.kind==='river').map(s=>s.interactionKind),['river-bench','river-fishing']);
+  assert.deepEqual(counts,{tea:2,tofu:2,noodles:2,neon:1,river:6,'scooter-dock':6});
+  assert.deepEqual(catalog.spots.filter(s=>s.kind==='river').map(s=>s.interactionKind).sort(),[
+    'river-bench','river-bench','river-bench','river-fishing','river-fishing','river-fishing',
+  ]);
   const docks=catalog.spots.filter(s=>s.kind==='scooter-dock');
-  assert.equal(new Set(docks.map(s=>s.district)).size,4);
-  assert.equal(new Set(docks.map(s=>s.glbSlot)).size,4);
+  assert.equal(new Set(docks.map(s=>s.district)).size,docks.length);
+  assert.equal(new Set(docks.map(s=>s.glbSlot)).size,docks.length);
   assert.ok(docks.every(s=>s.interactionKind==='scooter-dock'&&s.glbSlot));
 });
 
@@ -122,30 +134,38 @@ test('municipal pole heights follow the road class and cantilever heads clear 5.
 
 test('merged street props and emissive panels use no new lights and hot-swap one atlas tile',()=>{
   const canvas=drawingCanvas(),kit=createStreetLife(catalog,{createCanvas:()=>canvas});
-  const placements=catalog.spots.map(spot=>({spot,y:20}));
-  const entry={key:'test',originX:-4096,originZ:-1024,group:new THREE.Group()};
-  const root=kit.mountChunk(entry,placements),meshes=[];
-  root.traverse(object=>{
-    assert.ok(!object.isPointLight);
-    if(object.isMesh)meshes.push(object);
-  });
-  assert.equal(meshes.length,1);
-  const [panel]=meshes;
-  const triangles=panel.geometry.index.count/3;
-  assert.ok(triangles>0&&triangles<4500,triangles);
-  const finish=panel.geometry.getAttribute('surfaceFinish');
-  assert.equal(finish.count,panel.geometry.getAttribute('position').count);
   const surfaceTypes=new Set();
-  for(let i=0;i<finish.count;i++){
-    const emission=finish.getX(i);
-    surfaceTypes.add(emission===0?'solid':finish.getW(i)===.5?'glow':'sign');
+  const batches=[];
+  for(const [key,{ix,iz}] of Object.entries(chunks)){
+    const surface=loadedSurface(key);
+    const placements=catalog.spots.filter(spot=>spotKey(spot)===key).map(spot=>({
+      spot,y:streetLifePlacement(spot,surface),surface,
+    }));
+    const entry={key,originX:ix*manifest.chunkSize,originZ:iz*manifest.chunkSize,group:new THREE.Group()};
+    const root=kit.mountChunk(entry,placements),meshes=[];
+    root.traverse(object=>{
+      assert.ok(!object.isPointLight,key);
+      if(object.isMesh)meshes.push(object);
+    });
+    assert.equal(meshes.length,1,key);
+    const [panel]=meshes;
+    const triangles=panel.geometry.index.count/3;
+    assert.ok(triangles>0&&triangles<=4500,key+': '+triangles+' triangles');
+    const finish=panel.geometry.getAttribute('surfaceFinish');
+    assert.equal(finish.count,panel.geometry.getAttribute('position').count,key);
+    for(let i=0;i<finish.count;i++){
+      const emission=finish.getX(i);
+      surfaceTypes.add(emission===0?'solid':finish.getW(i)===.5?'glow':'sign');
+    }
+    assert.equal(panel.material.emissiveMap,panel.material.map,key);
+    batches.push({key,root,panel});
   }
   assert.deepEqual(surfaceTypes,new Set(['solid','glow','sign']));
-  assert.equal(panel.material.emissiveMap,panel.material.map);
-  assert.ok(root.getObjectByName('dufu-scooters').isGroup);
-  assert.equal(root.getObjectByName('taiping-tofu:steam').userData.effectAnchor,'steam');
+  assert.ok(batches.some(({root})=>root.getObjectByName('dufu-scooters')?.isGroup));
+  assert.ok(batches.some(({root})=>root.getObjectByName('taiping-tofu:steam')?.userData.effectAnchor==='steam'));
   assert.ok(canvas.labels.includes('湘韵茶铺'));
-  const atlas=panel.material.map,version=atlas.version,image={width:8,height:8};
+  const atlas=batches[0].panel.material.map,version=atlas.version,image={width:8,height:8};
+  assert.ok(batches.every(({panel})=>panel.material.map===atlas));
   assert.equal(kit.applyBrandSlot('xiangyun-tea',{label:'湘风',texture:image}),true);
   assert.deepEqual(canvas.images,[image]);
   assert.equal(canvas.labels.at(-1),'湘风');
@@ -154,17 +174,20 @@ test('merged street props and emissive panels use no new lights and hot-swap one
   assert.equal(canvas.labels.at(-1),'湘韵茶铺');
   assert.equal(kit.applyBrandSlot('missing',{label:'未知'}),false);
   assert.throws(()=>{kit.getStreetLifeSpots()[0].x=1;},TypeError);
-  assert.deepEqual(kit.findNearbyStreetLife(placements[0].spot.x,placements[0].spot.z,1).map(s=>s.id),['wuyi-tea']);
+  const tea=catalog.spots.find(spot=>spot.id==='wuyi-tea');
+  assert.deepEqual(kit.findNearbyStreetLife(tea.x,tea.z,1).map(s=>s.id),['wuyi-tea']);
   let atlasDisposals=0,chunkGeometryDisposals=0;
   atlas.addEventListener('dispose',()=>atlasDisposals++);
-  meshes[0].geometry.addEventListener('dispose',()=>chunkGeometryDisposals++);
-  kit.releaseChunk(entry.key);disposeTree(root);
+  for(const {key,root,panel} of batches){
+    panel.geometry.addEventListener('dispose',()=>chunkGeometryDisposals++);
+    kit.releaseChunk(key);disposeTree(root);
+  }
   assert.deepEqual(kit.getStreetLifeSpots(),[]);
   assert.equal(atlasDisposals,0);
-  assert.equal(chunkGeometryDisposals,1);
+  assert.equal(chunkGeometryDisposals,batches.length);
   kit.dispose();
   assert.equal(atlasDisposals,1);
-  assert.equal(chunkGeometryDisposals,1);
+  assert.equal(chunkGeometryDisposals,batches.length);
 });
 
 test('the world loads and exposes the street props on the production chunk geometry',async t=>{

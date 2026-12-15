@@ -2,8 +2,11 @@ import * as THREE from 'three';
 import {makeBlockPerson} from './character.mjs';
 import {decodePlayerAppearance} from './player-appearance.mjs';
 import {createBikeModel} from './bike-model.mjs';
-import {BUBBLE_PRESETS, FISHING_SNAPSHOT_TTL_MS, MAX_ROOM_PEERS, SOCIAL_EFFECT_MS} from './room-protocol.mjs';
-import {HELD_ITEMS, POSE_DURATION_MS} from './multiplayer-client.mjs';
+import {createScooterModel} from './scooter-model.mjs';
+import {VEHICLE_PART_SLOTS} from './scooter-contract.mjs';
+import {BUBBLE_PRESETS, FISHING_SNAPSHOT_TTL_MS, MAX_ROOM_PEERS, RIDE_SNAPSHOT_TTL_MS,
+  SOCIAL_EFFECT_MS, staticRideDisplay} from './room-protocol.mjs';
+import {HELD_ITEMS, POSE_DURATION_MS, STATE_INTERVAL_MS} from './multiplayer-client.mjs';
 import {PRODUCTS} from './economy-catalog.mjs';
 import {createStreetToyVisuals, STREET_TOY_RANGE} from './street-toy-visuals.mjs';
 import {createFishingVisuals, FISHING_ACTIVE_PHASES} from './fishing-visuals.mjs';
@@ -14,6 +17,7 @@ const NAMEPLATE_OFFSET = .31;
 const BUBBLE_OFFSET = .74;
 const FISH_WEIGHT_OFFSET = 1.12;
 const FISHING_DISPLAY_DISTANCE = 24;
+const HORN_DISPLAY_MS = 450;
 const poseProps = {'hold-bowl': 'noodle-bowl', 'raise-fish': 'fish-trophy'};
 const toyFeedback = {
   'burst-confetti': {gesture: 'gift', particle: 'confetti', countKey: 'particleCount'},
@@ -76,11 +80,16 @@ function disposeLabel(sprite) {
   sprite.material.dispose();
 }
 
-export function createMultiplayerPeers({scene, surfaces, getLocale}) {
+export function createMultiplayerPeers({scene, surfaces, getLocale, onRideHorn = () => {}}) {
   const peers = new Map();
   const crown = new THREE.Vector3();
   const particleSpace = new THREE.Group();
   let lastFrame, visuals, fishingVisuals;
+  function clearHorn(peer) {
+    peer.horn = null;
+    disposeLabel(peer.hornSprite);
+    peer.hornSprite = null;
+  }
   function clearFishing(peer) {
     if (!peer.visibleFishing) return;
     fishingVisuals?.hide(peer.id);
@@ -98,7 +107,9 @@ export function createMultiplayerPeers({scene, surfaces, getLocale}) {
     peer.root.removeFromParent();
     disposeLabel(peer.nameplate);
     disposeLabel(peer.bubbleSprite);
+    clearHorn(peer);
     peer.bike?.dispose();
+    peer.scooter?.dispose();
     for (const effect of peer.effects.values()) effect.model.removeFromParent();
     visuals?.clear(id);
     const materials = new Set();
@@ -158,12 +169,22 @@ export function createMultiplayerPeers({scene, surfaces, getLocale}) {
       peers.set(peer.id, peer);
     }
     if (event === 'state') {
+      if (Number.isSafeInteger(member.state.seq) && member.state.seq <= peer.stateSeq) return;
+      peer.stateSeq = member.state.seq;
+      peer.previousRide = peer.target.mode === 'bike' ? peer.renderedRide : null;
+      peer.rideAt = at;
       peer.target = member.state;
       peer.fishingAt = at;
       peer.supportsFishing ||= Object.hasOwn(member.state, 'fishing');
     }
+    if (event === 'ride_horn' && peer.target.mode === 'bike' && !peer.seatId && action.seq > (peer.hornSeq ?? -1)) {
+      clearHorn(peer);
+      peer.hornSeq = action.seq;
+      peer.horn = {at, sku: peer.target.ride?.horn ?? null};
+    }
     if (event === 'state' || event === 'seat') {
       peer.seatId = member.seatId ?? null;
+      if (peer.seatId || peer.target.mode !== 'bike') clearHorn(peer);
       if (peer.seatId || peer.target.mode !== 'fish' || !FISHING_ACTIVE_PHASES.includes(peer.target.fishing?.phase)) {
         peer.fishingAt = undefined;
         clearFishing(peer);
@@ -173,6 +194,46 @@ export function createMultiplayerPeers({scene, surfaces, getLocale}) {
     if (event === 'pose') peer.pose = {id: action.poseId, expires: at + POSE_DURATION_MS};
     if (event === 'toy' || event === 'wear') showEffect(peer, event, action.productId, at);
     if (event === 'drink') showEffect(peer, event, action.drinkId, at);
+  }
+  function rideMotion(peer, at) {
+    const ride = peer.target.ride;
+    if (!ride) return null;
+    const age = at - peer.rideAt;
+    if (age >= RIDE_SNAPSHOT_TTL_MS) return staticRideDisplay(ride);
+    const from = peer.previousRide?.kind === ride.kind ? peer.previousRide : staticRideDisplay(ride);
+    const t = THREE.MathUtils.clamp(age / STATE_INTERVAL_MS, 0, 1);
+    const fade = THREE.MathUtils.clamp((RIDE_SNAPSHOT_TTL_MS - age) / STATE_INTERVAL_MS, 0, 1);
+    const phase = from.stunt === ride.stunt ? THREE.MathUtils.lerp(from.phase, ride.phase, t) : ride.phase;
+    return {...ride, phase, pitch: THREE.MathUtils.lerp(from.pitch, ride.pitch, t) * fade,
+      lean: THREE.MathUtils.lerp(from.lean, ride.lean, t) * fade};
+  }
+  function renderRide(peer, riding, distance, dt, at) {
+    const ride = peer.renderedRide = riding ? rideMotion(peer, at) : null;
+    const kind = riding ? ride?.kind ?? 'bike' : null;
+    if (kind === 'bike' && !peer.bike) {
+      peer.bike = createBikeModel();
+      peer.root.add(peer.bike.root);
+    }
+    if (kind === 'scooter') {
+      if (!peer.scooter) {
+        peer.scooter = createScooterModel();
+        peer.root.add(peer.scooter.root);
+      }
+      if (VEHICLE_PART_SLOTS.some(slot => ride[slot] !== peer.scooterLoadout?.[slot])) {
+        peer.scooter.setLoadout(ride);
+        peer.scooterLoadout = ride;
+      }
+      peer.scooter.update({distance, speed: dt > 0 ? distance / dt : 0, dt, lean: ride.lean, pitch: ride.pitch});
+    }
+    if (peer.bike) {
+      peer.bike.root.visible = kind === 'bike';
+      if ((kind === 'bike' && (distance || ride)) || peer.bikeAnimated) {
+        peer.bike.update(kind === 'bike' ? {distance, lean: ride?.lean, pitch: ride?.pitch} : {});
+      }
+      peer.bikeAnimated = kind === 'bike' && Boolean(ride?.lean || ride?.pitch);
+    }
+    if (peer.scooter) peer.scooter.root.visible = kind === 'scooter';
+    return kind;
   }
   function render(at, originX, originZ, x, z) {
     const dt = Math.min(.15, Math.max(0, (at - (lastFrame ?? at)) / 1000));
@@ -184,7 +245,7 @@ export function createMultiplayerPeers({scene, surfaces, getLocale}) {
       const position = peer.current = interpolatePeer(peer.current, state, dt);
       const distance = oldX === undefined ? 0 : Math.hypot(position.x - oldX, position.z - oldZ);
       const seated = Boolean(peer.seatId) || state.mode === 'sit';
-      const bike = !seated && state.mode === 'bike';
+      const riding = !seated && state.mode === 'bike';
       peer.root.position.set(position.x - originX, position.y, position.z - originZ);
       peer.root.rotation.y = position.yaw;
       const viewDistance = Math.hypot(position.x - x, position.z - z);
@@ -199,7 +260,7 @@ export function createMultiplayerPeers({scene, surfaces, getLocale}) {
       } else clearFishing(peer);
       const catchInHand = fishing?.phase === 'caught' && fishing.fishId ? fishing : null;
       const pose = catchInHand ? 'raise-fish' :
-        !fishing && !bike && !peer.seatId && peer.pose?.expires > at ? peer.pose.id : null;
+        !fishing && !riding && !peer.seatId && peer.pose?.expires > at ? peer.pose.id : null;
       const weightText = catchInHand
         ? `${catchInHand.weightG} ${getLocale() === 'en' ? 'g' : '克'}` : null;
       if (peer.fishWeightText !== weightText) {
@@ -222,18 +283,18 @@ export function createMultiplayerPeers({scene, surfaces, getLocale}) {
         if (peer.bubbleSprite) peer.root.add(peer.bubbleSprite);
         peer.bubbleText = text;
       }
+      if (!riding || viewDistance > STREET_TOY_RANGE || at - peer.horn?.at >= HORN_DISPLAY_MS) {
+        clearHorn(peer);
+      } else if (peer.horn && !peer.hornSprite) {
+        peer.hornSprite = label('♪', true);
+        peer.root.add(peer.hornSprite);
+        onRideHorn({peerId: peer.id, sku: peer.horn.sku, position: {...position}});
+      }
       if (!peer.root.visible) continue;
-      if (bike && !peer.bike) {
-        peer.bike = createBikeModel();
-        peer.root.add(peer.bike.root);
-      }
-      if (peer.bike) {
-        peer.bike.root.visible = bike;
-        if (bike && distance) peer.bike.update({distance});
-      }
-      peer.phase += distance * (bike ? 4 : 2.2);
+      const vehicle = renderRide(peer, riding, distance, dt, at);
+      peer.phase += distance * (riding ? 4 : 2.2);
       const hand = peer.effects.get('hand');
-      const gesture = !fishing && !bike && !pose && hand?.gesture && at - hand.start < 950;
+      const gesture = !fishing && !riding && !pose && hand?.gesture && at - hand.start < 950;
       if (hand) hand.model.visible = Boolean(gesture);
       peer.person.root.userData.streetToyHand = Boolean(gesture);
       peer.person.root.userData.streetToyPose = gesture ? {kind: hand.gesture, progress: (at - hand.start) / 950} : null;
@@ -249,7 +310,8 @@ export function createMultiplayerPeers({scene, surfaces, getLocale}) {
       peer.person.setStreetProp(HELD_ITEMS.includes(held) ? held : null, catchInHand ?? undefined);
       if (pose) applyFriendPose(peer.person, pose, at / 1000);
       else {
-        peer.person.pose({mode: bike ? 'bike' : seated ? 'seated' : distance > .002 ? 'walk' : 'idle', phase: peer.phase, dt});
+        peer.person.pose({mode: vehicle ?? (seated ? 'seated' : distance > .002 ? 'walk' : 'idle'), phase: peer.phase, dt,
+          bikePitch: peer.renderedRide?.pitch, bikeLean: peer.renderedRide?.lean});
         if (fishing) {
           const {phase, bend, tension, castProgress} = fishing;
           peer.person.arms[1].rotation.x = phase === 'casting' ? -2.2 + 1.4 * castProgress :
@@ -267,6 +329,7 @@ export function createMultiplayerPeers({scene, surfaces, getLocale}) {
       peer.nameplate.position.set(crown.x, crown.y + NAMEPLATE_OFFSET, crown.z);
       peer.bubbleSprite?.position.set(crown.x, crown.y + BUBBLE_OFFSET, crown.z);
       peer.fishWeight?.position.set(crown.x, crown.y + FISH_WEIGHT_OFFSET, crown.z);
+      peer.hornSprite?.position.set(crown.x, crown.y + FISH_WEIGHT_OFFSET, crown.z);
     }
     visuals?.update(dt, {x, z});
   }
@@ -276,6 +339,7 @@ export function createMultiplayerPeers({scene, surfaces, getLocale}) {
     id: peer.id, name: peer.name, avatar: peer.avatar, visible: peer.root.visible, target: {...peer.target},
     local: peer.root.position.toArray(), global: peer.current && {...peer.current},
     bike: Boolean(peer.bike?.root.visible), held: peer.person.root.getObjectByName('street-life-hand')?.userData.visual,
+    scooter: Boolean(peer.scooter?.root.visible), ride: peer.renderedRide && {...peer.renderedRide},
     bubble: peer.bubbleText, pose: peer.person.root.userData.pose,
     seatId: peer.seatId ?? null, socialEffects: [...peer.effects.values()].map(effect => effect.id),
     fishing: peer.visibleFishing ? {...peer.visibleFishing} : null,

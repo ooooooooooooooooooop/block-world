@@ -1,107 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openEconomyStore } from '../src/economy-store.mjs';
+import { indexedDBFixture } from './delivery-ledger.test.mjs';
 
 const OFFLINE_DB = 'block-changsha-economy-offline';
 const order = { activityId: 'street-stall-order', settlementId: 'run-1', outcome: 'good' };
 const buy = { operationId: 'buy-1', sku: 'confetti-cannon', quantity: 1 };
-
-// The adapter serializes transactions across connections. A put succeeds on the
-// private draft before the simulated commit can be delayed or aborted.
-function indexedDBFixture({ failUpgrade = false, legacy } = {}) {
-  let committed = new Map(legacy ? [['offline', structuredClone(legacy)]] : []);
-  let initialized = Boolean(legacy);
-  let transactionQueue = Promise.resolve();
-  let beforeCommit;
-  const openings = [];
-  const connections = [];
-  const indexedDB = {
-    open(name, version) {
-      openings.push({ name, version });
-      const request = {};
-      let closed = false;
-      const db = {
-        createObjectStore(store) {
-          assert.equal(store, 'ledger');
-          if (failUpgrade) throw new Error('schema write failed');
-        },
-        close() { closed = true; },
-        transaction(store, mode) {
-          assert.equal(closed, false);
-          assert.equal(store, 'ledger');
-          assert.ok(['readonly', 'readwrite'].includes(mode));
-          const pending = [];
-          let aborted = false;
-          const tx = {
-            abort() { aborted = true; },
-            objectStore(name) {
-              assert.equal(name, store);
-              return {
-                get(key) {
-                  assert.equal(key, 'offline');
-                  const read = {};
-                  pending.push(draft => {
-                    read.result = structuredClone(draft.get(key));
-                    read.onsuccess();
-                  });
-                  return read;
-                },
-                put(value, key) {
-                  assert.equal(mode, 'readwrite');
-                  assert.equal(key, 'offline');
-                  const write = {};
-                  const copy = structuredClone(value);
-                  pending.push(draft => {
-                    draft.set(key, copy);
-                    write.onsuccess?.();
-                  });
-                  return write;
-                },
-              };
-            },
-          };
-          transactionQueue = transactionQueue.then(async () => {
-            const draft = new Map(committed);
-            while (pending.length > 0 && !aborted) pending.shift()(draft);
-            if (mode === 'readwrite' && beforeCommit) {
-              const hook = beforeCommit;
-              beforeCommit = undefined;
-              await hook(tx, draft.get('offline'));
-            }
-            if (aborted) {
-              tx.onabort();
-              return;
-            }
-            if (mode === 'readwrite') committed = draft;
-            tx.oncomplete();
-          });
-          return tx;
-        },
-      };
-      connections.push(db);
-      queueMicrotask(() => {
-        request.result = db;
-        if (!initialized) {
-          let aborted = false;
-          request.transaction = { abort() { aborted = true; } };
-          request.onupgradeneeded();
-          if (aborted) {
-            request.onerror();
-            return;
-          }
-          initialized = true;
-        }
-        request.onsuccess();
-      });
-      return request;
-    },
-  };
-  return {
-    indexedDB, openings, connections,
-    beforeCommit(hook) { beforeCommit = hook; },
-    committed() { return structuredClone(committed.get('offline')); },
-  };
-}
 
 test('two connections compete atomically when only one purchase is affordable', async () => {
   const fixture = indexedDBFixture();
@@ -110,7 +14,8 @@ test('two connections compete atomically when only one purchase is affordable', 
   assert.equal(Object.isFrozen(first), true);
   assert.deepEqual(Object.keys(first), [
     'snapshot', 'settle', 'purchase', 'use', 'equip', 'beginFishingCast', 'keepCatch',
-    'releaseCatch', 'sellCatch', 'selectFishingGear', 'close',
+    'releaseCatch', 'sellCatch', 'selectFishingGear', 'equipVehiclePart', 'beginVehicleRide',
+    'endVehicleRide', 'beginDelivery', 'advanceDelivery', 'completeDelivery', 'cancelDelivery', 'close',
   ]);
   assert.equal((await first.settle(order)).snapshot.balance, 20);
   const results = await Promise.all([first.purchase(buy), second.purchase({ ...buy, operationId: 'buy-2' })]);

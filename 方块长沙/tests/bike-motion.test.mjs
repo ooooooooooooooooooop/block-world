@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import * as THREE from 'three';
-import {stepBike,classifyRideBand,bikePrefetchKeys,BIKE_MAX_STEER} from '../src/bike-motion.mjs';
+import {stepBike,classifyRideBand,bikeBodyPoints,bikePrefetchKeys,BIKE_MAX_STEER} from '../src/bike-motion.mjs';
+import {vehicleProfile} from '../src/scooter-contract.mjs';
 import {roadCrossSection} from '../src/road-sections.mjs';
 import {createWorldBike} from '../src/world-bike.mjs';
 import {createWorldNpc} from '../src/world-npc.mjs';
@@ -65,6 +66,16 @@ test('slow frames cap at 50ms, Space and S brake, rain weakens braking',()=>{
   assert.equal(stepBike(state,{jump:true},.05,{wet:true}).speed,9.65);
   assert.equal(stepBike(state,{forward:1},.05,{stopDistance:0}).speed,9.7);
   assert.equal(stepBike(state,{forward:1},.05,{speedLimit:7}).speed,9.85);
+});
+
+test('legacy bicycle callers keep the original footprint and stepping leaves inputs intact',()=>{
+  const point=Object.freeze({x:0,y:2,z:0}),state=Object.freeze({speed:8,heading:.2});
+  const input=Object.freeze({forward:1,right:.5,jump:true});
+  const profile=vehicleProfile('bike');
+  const footprint=bikeBodyPoints(point,0);
+  assert.deepEqual(footprint.map(p=>p.z),[profile.collision.halfWheelbase,0,-profile.collision.halfWheelbase]);
+  assert.ok(footprint.every(p=>p.radius===profile.collision.radius&&p.height===profile.collision.height));
+  assert.deepEqual(stepBike(state,input,1/60),stepBike(state,input,1/60));
 });
 
 test('a short sprint lifts the bars, braking dips them and the stopped bike settles',()=>{

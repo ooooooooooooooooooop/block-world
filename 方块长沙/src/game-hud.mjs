@@ -19,6 +19,8 @@ import {NOODLE_STYLES} from './food-play.mjs';
 import {RIVER_CATCH_POOL} from './river-play.mjs';
 import {quoteCatch} from './fish-market.mjs';
 import {CURRENCY} from './economy-catalog.mjs';
+import {getDeliveryRoute} from './delivery-routes.mjs';
+import {formatEconomyError} from './economy-ui.mjs';
 const $ = id => document.getElementById(id);
 
 const FISHING_RARITY_LABELS = Object.freeze({
@@ -947,10 +949,169 @@ export function drawUndergroundMapBadge(c, underground, {width,x,y=5,font=canvas
   return rect;
 }
 
-export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,onPostcard=()=>{},narratives=null,narrativesEn=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null,getTrail=()=>null}) {
+const CHALLENGE_STATUS = Object.freeze({
+  invited: '骑行比拼邀请已发出',
+  staging: '骑到起点准备出发',
+  racing: '骑行比拼进行中',
+  finished: '骑行比拼已结束',
+  declined: '骑行比拼邀请已谢绝',
+  cancelled: '骑行比拼已取消',
+  left: '对方已离开骑行比拼',
+  expired: '骑行比拼已超时',
+});
+
+export function deliveryHudTarget(state, run, route) {
+  if (run?.status !== 'active' || route?.routeId !== run.routeId) return null;
+  const point = route.checkpoints[run.nextCheckpoint] ?? route.checkpoints.at(-1);
+  if (!point || !Number.isFinite(state?.x) || !Number.isFinite(state?.z)) return null;
+  const {label, distance} = bearingTo(state, point);
+  const destination = route.checkpoints.at(-1);
+  const routeName = t(route.name);
+  const name = point === destination ? message`${routeName}交货点` : message`${routeName}途经点`;
+  return {point, destination, line: `${name} · ${t(label)} · ${formatDistance(distance)}`};
+}
+
+export function deliveryMapMarker(project, point, size, origin = [size / 2, size / 2]) {
+  const [x, y] = project(point.x, point.z);
+  const [originX, originY] = origin;
+  const dx = x - originX, dy = y - originY;
+  const margin = 10;
+  const limit = (delta, start) => delta === 0 ? Infinity : (delta > 0 ? size - margin - start : margin - start) / delta;
+  const ratio = Math.min(1, limit(dx, originX), limit(dy, originY));
+  return {x: originX + ratio * dx, y: originY + ratio * dy, angle: Math.atan2(dy, dx), offMap: ratio < 1};
+}
+
+function paintDeliveryMarker(c, marker, waypoint) {
+  c.save();
+  c.translate(marker.x, marker.y);
+  c.fillStyle = waypoint ? '#eaf9ff' : '#56d9ee';
+  c.strokeStyle = '#163845';
+  c.lineWidth = 2;
+  if (marker.offMap) {
+    c.rotate(marker.angle);
+    c.beginPath(); c.moveTo(6, 0); c.lineTo(-4, -4); c.lineTo(-4, 4); c.closePath();
+    c.fill(); c.stroke();
+  } else {
+    c.fillRect(-4, -4, 8, 8);
+    c.strokeRect(-4, -4, 8, 8);
+  }
+  c.restore();
+}
+
+export function createRideHud({
+  doc = globalThis.document, getDeliveryState = () => null, onDeliveryAction = () => {},
+  getRideChallenge = () => null, onRideChallengeAction = () => {},
+} = {}) {
+  const listeners = new AbortController();
+  const el = id => doc?.getElementById(id);
+  const board = el('delivery-board'), toggle = el('delivery-toggle'), action = el('delivery-action');
+  const offers = el('delivery-offers'), cancel = el('delivery-cancel'), direction = el('delivery-direction');
+  const challengeAction = el('ride-challenge-action');
+  let expanded = false, directionHidden = false, runId = null, lastState = null;
+  let challenge = null, acceptedChallenge = null, dismissedChallenge = null, lastOffers = null, deliveryAction = null;
+  const listen = (node, fn) => node?.addEventListener('click', fn, {signal: listeners.signal});
+  const visible = (node, show) => { if (node && node.hidden === show) node.hidden = !show; };
+  const write = (node, text) => { if (node && node.textContent !== text) node.textContent = text; };
+  const attribute = (node, name, value) => {
+    if (typeof node?.setAttribute !== 'function') return;
+    if (typeof node.getAttribute !== 'function' || node.getAttribute(name) !== value) node.setAttribute(name, value);
+  };
+  listen(toggle, () => { expanded = !expanded; update(lastState); });
+  listen(direction, () => { directionHidden = !directionHidden; update(lastState); });
+  listen(cancel, () => { if (runId) void onDeliveryAction('cancel', runId); });
+  listen(action, () => { if (deliveryAction && runId) void onDeliveryAction(deliveryAction, runId); });
+  listen(offers, event => {
+    const button = event.target.closest('[data-delivery-route]');
+    if (button && !button.disabled) void onDeliveryAction('begin', button.dataset.deliveryRoute);
+  });
+  listen(challengeAction, () => {
+    if (!challenge) return;
+    if (['invited','staging','racing'].includes(challenge.status)) {
+      void onRideChallengeAction('cancel', challenge.challengeId);
+    } else {
+      dismissedChallenge = challenge.challengeId;
+      update(lastState);
+    }
+  });
+  function update(state) {
+    lastState = state;
+    const riding = state?.mobility?.mode === 'ride' && !state.photoMode && !state.inTransit;
+    visible(el('touch-brake'), Boolean(riding));
+    visible(el('touch-wheelie'), Boolean(riding && state.mobility.vehicleKind === 'scooter'));
+    const delivery = getDeliveryState();
+    const {run, route = getDeliveryRoute(run?.routeId)} = delivery ?? {};
+    const active = run?.status === 'active';
+    const nextRunId = active ? run.runId : null;
+    if (runId !== nextRunId) {
+      if (el('delivery-details')?.contains?.(doc.activeElement)) toggle?.focus();
+      expanded = false;
+      directionHidden = false;
+      runId = nextRunId;
+    }
+    const availableOffers = delivery?.offers ?? [];
+    visible(board, Boolean(active || availableOffers.length || delivery?.errorCode || delivery?.completed));
+    visible(el('delivery-details'), expanded);
+    attribute(toggle, 'aria-expanded', String(expanded));
+    const target = active && !directionHidden ? deliveryHudTarget(state, run, route) : null;
+    const status = el('delivery-status');
+    const completed = delivery?.completed;
+    const line = target?.line ?? (active && !directionHidden ? t('配送进行中') : completed
+      ? message`配送完成，获得 ${completed.reward} ${t(CURRENCY.name)}。` : '');
+    visible(status, Boolean(line));
+    write(status, line);
+    attribute(status, 'title', line);
+    visible(cancel, active);
+    visible(direction, active);
+    attribute(direction, 'aria-pressed', String(directionHidden));
+    write(direction, t(directionHidden ? '显示配送方向' : '隐藏配送方向'));
+    deliveryAction = active && (delivery?.canComplete ? 'complete' : delivery?.advancePending ? 'retry' : null);
+    visible(action, Boolean(deliveryAction));
+    write(action, t(deliveryAction === 'retry' ? '重试检查点' : '交货'));
+    const feedback = el('delivery-feedback');
+    const error = delivery?.errorCode ? formatEconomyError(delivery.errorCode) : '';
+    visible(feedback, Boolean(error));
+    write(feedback, error);
+    const offerMarkup = !active ? availableOffers.map(offer => {
+      const label = `${t(offer.name)} · ${formatDistance(offer.length)} · ${offer.reward} ${t(CURRENCY.name)}`;
+      return `<button type="button" data-delivery-route="${escape(offer.routeId)}"${offer.canPickup === false ? ' disabled' : ''}>${escape(message`接单：${label}`)}</button>`;
+    }).join('') : '';
+    if (offers && offerMarkup !== lastOffers) {
+      offers.innerHTML = offerMarkup;
+      lastOffers = offerMarkup;
+    }
+    challenge = getRideChallenge();
+    const statusLabel = CHALLENGE_STATUS[challenge?.status];
+    const involved = Boolean(challenge?.selfId && challenge.participantIds?.includes(challenge.selfId));
+    if (!challenge) acceptedChallenge = null;
+    else if (involved && ['staging','racing','finished'].includes(challenge.status)) acceptedChallenge = challenge.challengeId;
+    const show = Boolean(statusLabel && involved &&
+      (challenge.participantIds[0] === challenge.selfId || acceptedChallenge === challenge.challengeId) &&
+      challenge.challengeId !== dismissedChallenge);
+    const inviting = challenge?.inviting === true;
+    visible(el('ride-challenge'), show || inviting);
+    visible(challengeAction, show);
+    if (show) {
+      const raceRoute = getDeliveryRoute(challenge.route?.id);
+      const timeMs = challenge.riders?.find(rider => rider.peerId === challenge.selfId)?.timeMs;
+      const result = challenge.status === 'finished' && Number.isFinite(timeMs)
+        ? message`${(timeMs / 1000).toFixed(2)} 秒` : '';
+      const won = challenge.status === 'finished' && challenge.winnerId === challenge.selfId ? t('你赢了') : '';
+      const vehicle = challenge.ride?.kind === 'scooter' ? t('电驴') : challenge.ride?.kind === 'bike' ? t('单车') : '';
+      write(el('ride-challenge-status'), [raceRoute && t(raceRoute.name), t(statusLabel), vehicle, result, won].filter(Boolean).join(' · '));
+      write(challengeAction, t(['invited','staging','racing'].includes(challenge.status) ? '退出比拼' : '关闭'));
+    } else if (inviting) {
+      write(el('ride-challenge-status'), t(CHALLENGE_STATUS.invited));
+    }
+    return target;
+  }
+  return {update, dispose: () => listeners.abort()};
+}
+
+export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,onPostcard=()=>{},narratives=null,narrativesEn=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null,getTrail=()=>null,getDeliveryState,onDeliveryAction,getRideChallenge,onRideChallengeAction}) {
   let signature='',statsSignature='',poiVisuals=null,pack6Art=initialPack6Art,lastTime='day';
   const selectedChapters=new Map();
   const listeners=new AbortController();
+  const rideHud=createRideHud({getDeliveryState,onDeliveryAction,getRideChallenge,onRideChallengeAction});
   let miniBase, miniBaseKey='', miniFrameKey='', miniSegmentsKey=[], miniRoute=[], miniTrail=[];
   const listen=(id,fn)=>{const el=$(id);if(el)el.addEventListener('click',fn,{signal:listeners.signal});};
   function resolveHudGuide(poiId,timeMode=lastTime,guideState=getGuideState(),{preferPlaying=true}={}){
@@ -1013,6 +1174,19 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
       : t(g.detail);
     return `<li class="${g.done?'done':''}${selected?' selected':''}"><span class="goal-check">${g.done?'✓':g.type==='photo'?'▣':'◇'}</span><div><strong>${escape(goalTitle(g))}</strong><small>${g.done?t('已留下记录'):escape(detail)}</small><span class="lookout-bearing">${escape(t(g.label||''))} · ${formatDistance(g.distance||0)}${g.type==='photo'?t(' · 摄影'):t(' · 到访')}</span></div><button class="track-lookout" data-track="${selected?'':escape(g.id)}" aria-label="${selected?t('取消关注'):(t('关注')+escape(goalTitle(g)))}">${selected?t('取消'):t('关注')}</button></li>`;}
   function update(state){
+    const drinkLine=$('drink-status');
+    if(drinkLine){
+      const {status,statusRemainingMs}=world?.getStreetToyState?.()??{};
+      let label='';
+      if(Number.isFinite(statusRemainingMs)&&statusRemainingMs>0){
+        const seconds=Math.ceil(statusRemainingMs/1000);
+        if(status==='warm')label=message`鲜奶茶余韵 · 剩 ${seconds}s`;
+        if(status==='cool')label=message`冰饮清爽 · 剩 ${seconds}s`;
+      }
+      drinkLine.hidden=!label;
+      if(drinkLine.textContent!==label)drinkLine.textContent=label;
+    }
+    const deliveryTarget=rideHud.update(state);
     const journey=getJourney();
     if(!journey)return;
     journey.observeDistance(state.distanceWalked);const data=journey.snapshot();
@@ -1119,9 +1293,9 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
       `${trackedRow.done?t('✓ 已记录'):t(trackedRow.label)} · ${t(trackedRow.short)} · ${formatDistance(trackedRow.distance)}`:'';
     $('target-bearing').hidden=!bearing;
     if($('target-bearing').textContent!==bearing)$('target-bearing').textContent=bearing;
-    if (!document.hidden && !$("minimap-button").hidden) drawMinimap(state,data);
+    if (!document.hidden && !$("minimap-button").hidden) drawMinimap(state,data,deliveryTarget);
   }
-  function drawMinimap(state, data) {
+  function drawMinimap(state, data, deliveryTarget) {
     const canvas = $('mini-map'), size = canvas.clientWidth||196, dpr = Math.min(devicePixelRatio || 1, 2);
     const underground=typeof world.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
     const undergroundActive=isUndergroundMapActive(underground);
@@ -1151,6 +1325,13 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
       {x:4,y:3,width:20,height:18},
     ];
     if(goalPoint)protectedRects.push(centeredMapRect(...goalPoint,18,18));
+    const deliveryMarker=deliveryTarget && !undergroundActive
+      ? deliveryMapMarker(xy,deliveryTarget.destination,size) : null;
+    const deliveryCheckpoint=deliveryMarker && deliveryTarget.point !== deliveryTarget.destination
+      ? deliveryMapMarker(xy,deliveryTarget.point,size) : null;
+    for(const point of [deliveryMarker,deliveryCheckpoint]){
+      if(point)protectedRects.push(centeredMapRect(point.x,point.y,16,16));
+    }
     const undergroundBadge=undergroundActive?undergroundBadgeText(underground):'';
     if(undergroundActive){
       const est=measureUndergroundMapBadge(null,underground,{width:size,y:5,font:canvasFont(10,700)});
@@ -1160,7 +1341,7 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     updateNextStopLabel($('mini-next-stop'),marker);
     const npcs=world.getNpcMapPositions().filter(n=>Math.abs(n.x-viewCx)<220&&Math.abs(n.z-viewCz)<220);
     const frameKey=JSON.stringify([baseKey,viewCx,viewCz,state.x,state.z,state.yaw,trail?.revision,goalPoint,
-      Object.keys(data.discoveries),npcs,marker,
+      Object.keys(data.discoveries),npcs,marker,deliveryMarker,deliveryCheckpoint,
       undergroundActive?[underground.level,underground.spaceId,undergroundBadge,underground.passages.length,underground.exits?.length??0]:null]);
     if(frameKey===miniFrameKey && miniSegmentsKey[0]===routePoints)return;
     miniFrameKey=frameKey;
@@ -1200,6 +1381,10 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     drawMetroMarkers(c,layoutMetroMarkers(SURFACE_METRO_EXITS,{project:xy,width:size,height:size,protectedRects,protectedSegments}),{width:size,height:size,font:canvasFont(10,700)});
     if(goalPoint){c.save();c.translate(...goalPoint);c.rotate(Math.PI/4);
       c.fillStyle='#ffd56c';c.fillRect(-4,-4,8,8);c.strokeStyle='#242a31';c.strokeRect(-4,-4,8,8);c.restore();}
+    if(deliveryMarker)paintDeliveryMarker(c,deliveryMarker,false);
+    if(deliveryCheckpoint && (!deliveryMarker.offMap || Math.hypot(deliveryCheckpoint.x-deliveryMarker.x,deliveryCheckpoint.y-deliveryMarker.y)>10)){
+      paintDeliveryMarker(c,deliveryCheckpoint,true);
+    }
     for (const n of npcs) { const [x, y] = xy(n.x, n.z);if (x > 2 && y > 2 && x < size - 2 && y < size - 2) { c.fillStyle = '#765348';c.fillRect(x - 1, y - 1, 3, 3); } }
     c.save();c.translate(playerX, playerY);c.rotate(state.yaw);c.beginPath();c.moveTo(0, -9);c.lineTo(6, 7);c.lineTo(0, 3);c.lineTo(-6, 7);c.closePath();c.fillStyle = '#fff9e6';c.fill();c.strokeStyle = '#283a38';c.lineJoin = 'round';c.lineWidth = 2;c.stroke();c.restore();
     if(undergroundActive)drawUndergroundMapLayer(c,underground,{project:xy,width:size,height:size,font:canvasFont(9,700),protectedRects,passages:false});
@@ -1228,9 +1413,10 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     ({narratives,narrativesEn,audioGuidesV2,audioGuidesEn,poiVisuals}=content);
     signature='';
   }
-  return {update,setPoiVisuals,setPack6Art,setArrivalBanner,setGuideContent,
+  return {update,syncRideHud:rideHud.update,setPoiVisuals,setPack6Art,setArrivalBanner,setGuideContent,
     resetLocale(){signature=statsSignature=miniFrameKey='';selectedChapters.clear();},
     dispose(){
+      rideHud.dispose();
       listeners.abort();miniBase=null;miniRoute=[];miniTrail=[];
       const canvas=$('mini-map');canvas.width=canvas.height=0;
       updateNextStopLabel($('mini-next-stop'),null);

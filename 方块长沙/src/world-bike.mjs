@@ -1,13 +1,15 @@
 import {notifyBikeBell} from './world-npc.mjs';
+import {bikeBodyPoints,bikePrefetchKeys,rideSafetyBrake,stepBike,stepScooter,traceBike} from './bike-motion.mjs';
+import {createDefaultVehicleMotion,FIXED_PHYSICS_STEP,MAX_FRAME_DT,vehicleProfile} from './scooter-contract.mjs';
 
 export function createWorldBike({
     supportOwners,inWuyiApron,isGroundPatch,wuyiApronRide,pointInPolygon,waterHeightAt,clamp,
-    bikeBodyPoints,BIKE_BODY,findEntry,withinBounds,bounds,chunkBoundary,keyAt,
+    findEntry,withinBounds,bounds,chunkBoundary,keyAt,
     bodyFootprintFits,sweepActors,entries,segmentHitsFurniture,buildingAt,mobility,emitNotice,
     player,refreshActorBodies,traceWalk,walkStep,standingSupport,ACTOR_HEIGHT,ACTOR_BODY,
     bike,bikeAhead,inflight,stride,footsteps,setAutoWalk,playerMade,
-    onPositionReset,notifyState,riding,bikePrefetchKeys,size,chunkSources,loadChunkKey,
-    bodyHeading,BIKE_BRAKING,BIKE_MAX_STEP,BIKE_SPEED,stepBike,traceBike,bikeState
+    onPositionReset,notifyState,riding,size,chunkSources,loadChunkKey,
+    bodyHeading,bikeState
 }){
   function ridePatch(x,z,reference){
     let result=null;
@@ -63,13 +65,23 @@ export function createWorldBike({
     return against;
   }
 
-  function bikeSite(point,heading,{moving=false,full=true}={}){
+  function bikeSite(point,heading,{moving=false,full=true,kind=mobility.vehicleKind}={}){
     const fx=Math.sin(heading),fz=-Math.cos(heading),rx=-fz,rz=fx;
+    const scooter=kind==='scooter';
     let cruise=Infinity,sprint=Infinity,y=null,groundPitch=0;
-    for(const wheel of bikeBodyPoints(point,heading)){
-      const sides=full?[0,-BIKE_BODY.radius,BIKE_BODY.radius]:[0];
-      for(const side of sides){
-        const x=wheel.x+rx*side,z=wheel.z+rz*side,entry=findEntry(x,z);
+    for(const wheel of bikeBodyPoints(point,heading,kind)){
+      const {radius}=wheel;
+      const offsets=[[0,0]];
+      if(full||scooter)offsets.push([0,-radius],[0,radius]);
+      // Sample the whole scooter envelope even during the cheaper braking preview.
+      if(scooter){
+        const diagonal=radius*Math.SQRT1_2;
+        offsets.push([-radius,0],[radius,0],[-diagonal,-diagonal],[-diagonal,diagonal],
+          [diagonal,-diagonal],[diagonal,diagonal]);
+      }
+      for(const [along,side] of offsets){
+        const center=along===0&&side===0;
+        const x=wheel.x+rx*side+fx*along,z=wheel.z+rz*side+fz*along,entry=findEntry(x,z);
         if(!withinBounds(x,z,bounds))return {reason:'missing-chunk'};
         if(!entry)return {reason:chunkBoundary(keyAt(x,z)).code};
         const patch=ridePatch(x,z,point.y);
@@ -77,17 +89,17 @@ export function createWorldBike({
         if(Math.abs(patch.gx*fx+patch.gz*fz)>.12+1e-6||Math.abs(patch.gx*rx+patch.gz*rz)>.08+1e-6)return {reason:'ride-slope'};
         if(patch.y-point.y>.16+1e-5||point.y-patch.y>.24+1e-5)return {reason:'ride-ledge'};
         if(bikeWaterAt(entry,x,z,patch.y,patch))return {reason:'ride-water'};
-        if(side===0&&full)for(const [dx,dz] of [[rx,rz],[-rx,-rz],[fx,fz],[-fx,-fz]]){
-          const margin=BIKE_BODY.radius+.25,wx=wheel.x+dx*margin,wz=wheel.z+dz*margin;
+        if(center&&full)for(const [dx,dz] of [[rx,rz],[-rx,-rz],[fx,fz],[-fx,-fz]]){
+          const margin=radius+.25,wx=wheel.x+dx*margin,wz=wheel.z+dz*margin;
           const wetEntry=findEntry(wx,wz);
           if(wetEntry&&bikeWaterAt(wetEntry,wx,wz,patch.y))return {reason:'ride-water'};
         }
-        if(side===0&&full&&!bodyFootprintFits(entry,x,z,patch.y,BIKE_BODY.radius,.24,metadata=>{
+        if(center&&full&&!bodyFootprintFits(entry,x,z,patch.y,radius,.24,metadata=>{
           const bands=metadata.rideBands??(metadata.rideBand?[metadata.rideBand]:[]);
-          if(!bands.length&&inWuyiApron(x,z,BIKE_BODY.radius/Math.cos(Math.PI/12))&&isGroundPatch(entry,metadata))return true;
+          if(!bands.length&&inWuyiApron(x,z,radius/Math.cos(Math.PI/12))&&isGroundPatch(entry,metadata))return true;
           return !metadata.steppedTread&&metadata.kind!=='stairs'&&bands.length>0&&bands.every(b=>b.allowed);
         }))return {reason:'ride-unsupported'};
-        if(side===0&&wheel.x===point.x&&wheel.z===point.z){
+        if(center&&wheel.x===point.x&&wheel.z===point.z){
           y=patch.y;
           groundPitch=Math.atan(patch.gx*fx+patch.gz*fz);
         }
@@ -97,18 +109,32 @@ export function createWorldBike({
     return {y:y??point.y,cruise,sprint,groundPitch};
   }
 
-  function bikeProbe(from,to,heading,previousHeading,actors){
-    const site=bikeSite(to,heading,{moving:Math.hypot(to.x-from.x,to.z-from.z)>1e-8});
+  function movingActorHit(from,to,actor,startTime,endTime){
+    const vx=actor.vx??0,vz=actor.vz??0;
+    return sweepActors({...from,x:from.x-vx*startTime,z:from.z-vz*startTime},
+      {...to,x:to.x-vx*endTime,z:to.z-vz*endTime},[actor],'player');
+  }
+
+  function bikeProbe(from,to,heading,previousHeading,actors,profile,
+    {full=true,startTime=0,endTime=0}={}){
+    const {kind,collision}=profile;
+    const site=bikeSite(to,heading,{kind,full,moving:Math.hypot(to.x-from.x,to.z-from.z)>1e-8});
     if(site.reason)return site;
-    const starts=bikeBodyPoints(from,previousHeading), ends=bikeBodyPoints({...to,y:site.y},heading);
+    const starts=bikeBodyPoints(from,previousHeading,kind), ends=bikeBodyPoints({...to,y:site.y},heading,kind);
     for(let i=0;i<ends.length;i++){
       const a=starts[i],b=ends[i],mx=(a.x+b.x)/2,mz=(a.z+b.z)/2;
-      if(sweepActors(a,b,actors,'player'))return {reason:'actor-collision'};
-      const envelope={...BIKE_BODY,radius:BIKE_BODY.radius+Math.hypot(a.x-b.x,a.z-b.z)/2,
-        height:BIKE_BODY.height+Math.abs(a.y-b.y)};
+      if(kind==='bike'||endTime===0){
+        if(actors.length&&sweepActors(a,b,actors,'player'))return {reason:'actor-collision'};
+      }else for(const actor of actors){
+        if(actor.id!=='player'&&movingActorHit(a,b,actor,startTime,endTime))return {reason:'actor-collision'};
+      }
+      const bottom=Math.min(a.y,b.y);
+      const envelope={...collision,height:collision.height+Math.abs(a.y-b.y)};
+      if(full)envelope.radius+=Math.hypot(a.x-b.x,a.z-b.z)/2;
       for(const entry of entries.values()){
-        if(segmentHitsFurniture(entry,a,b,null,BIKE_BODY)||
-           buildingAt(entry,mx,mz,Math.min(a.y,b.y),envelope))return {reason:'bike-obstacle'};
+        if(segmentHitsFurniture(entry,a,b,null,collision)||
+           buildingAt(entry,mx,mz,bottom,envelope)||
+           !full&&buildingAt(entry,b.x,b.z,bottom,envelope))return {reason:'bike-obstacle'};
       }
     }
     return site;
@@ -124,15 +150,17 @@ export function createWorldBike({
 
   function bikeLanding(from={x:player.x,y:player.groundY,z:player.z}){
     const actors=refreshActorBodies().filter(a=>a.id!=='parked-bike');
-    const clearance=BIKE_BODY.radius+ACTOR_BODY.radius+ACTOR_BODY.gap;
-    for(const offset of [1,-1,1.25,-1.25]){
+    const body=bikeBodyPoints(from,mobility.heading,mobility.vehicleKind);
+    const clearance=vehicleProfile(mobility.vehicleKind).collision.radius+ACTOR_BODY.radius+ACTOR_BODY.gap;
+    const side=Math.max(1,clearance+.05);
+    for(const offset of [side,-side,side+.25,-side-.25]){
       const target={x:from.x+Math.cos(mobility.heading)*offset,z:from.z+Math.sin(mobility.heading)*offset};
       const trace=traceWalk(from,target,{probeStep:(a,b)=>{
         const step=walkStep(a,b);
         return step.blocked||Math.abs(step.y-from.y)>.12||!standingSupport({...b,y:step.y},{resolvedY:step.y})?
           {...step,blocked:true}:step;
       }});
-      if(!trace.allowed||Math.hypot(trace.last.x-from.x,trace.last.z-from.z)<clearance||
+      if(!trace.allowed||body.some(p=>Math.hypot(trace.last.x-p.x,trace.last.z-p.z)<clearance)||
          Math.abs(trace.last.y-from.y)>.12||!standingSupport(trace.last,{maxVertical:.12})||
          actors.some(a=>a.id!=='player'&&Math.abs(a.y-trace.last.y)<ACTOR_HEIGHT&&
            Math.hypot(a.x-trace.last.x,a.z-trace.last.z)<ACTOR_BODY.radius*2+ACTOR_BODY.gap)||
@@ -146,7 +174,8 @@ export function createWorldBike({
     bike.unpark();
     mobility.parked=null;
     Object.assign(mobility,{mode:'walk',speed:0,stopReason:null,lean:0,steer:0,phase:0,
-      pitch:0,motionPitch:0,pitchRate:0,groundPitch:0});
+      pitch:0,motionPitch:0,pitchRate:0,groundPitch:0,stunt:'none',stuntPhase:0,slip:0,recovery:0,
+      wheelieHold:0,wheelieSpent:false});
     bike.root.visible=false;bikeState.afterDismount=null;bikeState.rideLookahead=null;bikeAhead.clear();inflight.cancelStale();
     bikeState.moveVelocity={x:0,z:0};
   }
@@ -154,6 +183,7 @@ export function createWorldBike({
   function mountBike(heading=player.yaw){
     if(bikeState.photoMode||bikeState.activeConversation||player.jumpOffset||player.jumpVelocity||Math.hypot(bikeState.moveVelocity.x,bikeState.moveVelocity.z)>.35)return false;
     const point={x:player.x,y:player.groundY,z:player.z},actors=refreshActorBodies().filter(a=>a.id!=='parked-bike');
+    const profile=vehicleProfile(mobility.vehicleKind);
     if(!standingSupport(point,{maxVertical:.16}))return false;
     const site=bikeSite(point,heading);
     if(site.reason)return false;
@@ -161,14 +191,15 @@ export function createWorldBike({
     const original=mobility.heading;mobility.heading=heading;
     // Check occupied endpoints separately because sweepActors permits separation
     // from an existing overlap, including a stationary query.
-    const occupied=bikeBodyPoints(point,heading).some(p=>actors.some(a=>a.id!=='player'&&
-      Math.abs(p.y-a.y)<BIKE_BODY.height&&Math.hypot(p.x-a.x,p.z-a.z)<p.radius+(a.radius??ACTOR_BODY.radius)+ACTOR_BODY.gap));
-    if(occupied||bikeProbe(point,point,heading,heading,actors).reason||!bikeLanding(point)){
+    const occupied=bikeBodyPoints(point,heading,profile.kind).some(p=>actors.some(a=>a.id!=='player'&&
+      p.y<a.y+(a.height??ACTOR_HEIGHT)&&p.y+p.height>a.y&&
+      Math.hypot(p.x-a.x,p.z-a.z)<p.radius+(a.radius??ACTOR_BODY.radius)+ACTOR_BODY.gap));
+    if(occupied||bikeProbe(point,point,heading,heading,actors,profile).reason||!bikeLanding(point)){
       mobility.heading=original;return false;
     }
     Object.assign(player,{y:point.y,groundY:point.y,safe:{...point}});
-    Object.assign(mobility,{mode:'ride',speed:0,stopReason:null,
-      pitch:site.groundPitch,groundPitch:site.groundPitch,motionPitch:0,pitchRate:0});
+    Object.assign(mobility,createDefaultVehicleMotion(profile.kind),{mode:'ride',heading,stopReason:null,phase:0,
+      pitch:site.groundPitch,groundPitch:site.groundPitch,wheelieHold:0,wheelieSpent:false});
     stride.reset();footsteps.length=0;
     bikeState.rideLookahead=null;
     bikeState.moveVelocity={x:0,z:0};player.jumpWasDown=false;bikeState.blocked=null;
@@ -192,6 +223,7 @@ export function createWorldBike({
     bike.update({nightWeight:bikeState.facadeGlowCurrent});
     bike.park();
     mobility.parked={x:player.x,y:player.groundY,z:player.z,heading:mobility.heading};
+    if(mobility.vehicleKind==='scooter')mobility.parked.vehicleKind=mobility.vehicleKind;
     Object.assign(player,{x:landing.x,z:landing.z,y:landing.y,groundY:landing.y,safe:{...landing},
       jumpOffset:0,jumpVelocity:0,jumpWasDown:false});
     bikeState.suppressJump=true;playerMade.pose();playerMade.root.position.set(player.x,player.y,player.z);
@@ -216,6 +248,7 @@ export function createWorldBike({
     stride.reset();footsteps.length=0;
     bikeState.moveVelocity={x:0,z:0};
     mobility.speed=0;
+    Object.assign(mobility,{stunt:'none',stuntPhase:0,slip:0,recovery:0,wheelieHold:0,wheelieSpent:false});
     if(!preserveDismount){
       bikeState.afterDismount=null;
       if(mobility.mode==='stopping'){
@@ -227,7 +260,7 @@ export function createWorldBike({
   }
 
   function ringBikeBell(){
-    const now=performance.now();
+    const now=Date.now();
     if(mobility.mode!=='ride'||bikeState.photoMode||now-bikeState.bellAt<450)return false;
     bikeState.bellAt=now;
     notifyBikeBell(mobility,{x:player.x,y:player.groundY,z:player.z,heading:mobility.heading},7);
@@ -235,9 +268,10 @@ export function createWorldBike({
   }
 
   function updateBikeAhead(){
-    const position={x:player.x,z:player.z},v=mobility.speed;
-    const keys=bikePrefetchKeys(position,{x:Math.sin(mobility.heading)*v,z:-Math.cos(mobility.heading)*v},
-      {size,hasChunk:key=>Boolean(chunkSources[key])});
+    const position={x:player.x,z:player.z};
+    const heading=mobility.heading+(mobility.slip??0),speed=mobility.speed;
+    const keys=bikePrefetchKeys(position,{x:Math.sin(heading)*speed,z:-Math.cos(heading)*speed},
+      {size,kind:mobility.vehicleKind,wet:bikeState.weather==='rain',hasChunk:key=>Boolean(chunkSources[key])});
     bikeAhead.clear();
     for(const [index,key] of keys.entries()){
       bikeAhead.set(key,index);if(!entries.has(key)&&!inflight.has(key))void loadChunkKey(key);
@@ -250,53 +284,104 @@ export function createWorldBike({
     bike.update({distance,steer:mobility.steer,lean:mobility.lean,pitch:mobility.pitch,nightWeight:bikeState.facadeGlowCurrent});
   }
 
-  function bikeBrakeZone(from,heading){
-    const fx=Math.sin(heading),fz=-Math.cos(heading),speed=mobility.speed;
-    const horizon=Math.max(2,speed*speed/(2*BIKE_BRAKING.safety)+speed*BIKE_MAX_STEP+1.5);
-    const cached=bikeState.rideLookahead,advance=cached&&(from.x-cached.x)*fx+(from.z-cached.z)*fz;
-    if(cached&&cached.revision===bikeState.spatialRevision&&Math.abs(cached.heading-heading)<.015&&
+  function bikeBrakeZone(from,heading,travelHeading,speed,profile,wet,cached){
+    const fx=Math.sin(travelHeading),fz=-Math.cos(travelHeading);
+    const safety=rideSafetyBrake(profile,wet);
+    const horizon=Math.max(2,speed*speed/(2*safety)+speed*MAX_FRAME_DT+1.5);
+    const advance=cached&&(from.x-cached.x)*fx+(from.z-cached.z)*fz;
+    if(cached&&cached.kind===profile.kind&&cached.wet===wet&&cached.revision===bikeState.spatialRevision&&
+       Math.abs(cached.heading-heading)<.015&&Math.abs(cached.travelHeading-travelHeading)<.015&&
        advance>=0&&advance<1&&Math.abs((from.x-cached.x)*fz-(from.z-cached.z)*fx)<.04&&
-       cached.offline===(globalThis.navigator?.onLine===false)&&cached.horizon>=horizon+advance)return {...cached,distance:cached.distance-advance,
-         sharedDistance:cached.sharedDistance-advance};
-    let y=from.y,distance=Infinity,sharedDistance=Infinity,reason=null;
+       cached.offline===(globalThis.navigator?.onLine===false)&&cached.horizon>=horizon+advance)return cached;
+    let previous=from,distance=Infinity,sharedDistance=Infinity,reason=null;
     const checkedHorizon=horizon+1;
     for(let offset=.35;offset<=checkedHorizon+.35;offset+=.35){
-      const site=bikeSite({x:from.x+fx*offset,y,z:from.z+fz*offset},heading,{moving:true,full:false});
+      const next={x:from.x+fx*offset,y:previous.y,z:from.z+fz*offset};
+      const site=profile.kind==='scooter'?bikeProbe(previous,next,heading,heading,[],profile,{full:false}):
+        bikeSite(next,heading,{moving:true,full:false,kind:profile.kind});
       if(site.reason){distance=Math.max(0,offset-.85);reason=site.reason;break;}
-      if(site.sprint<=BIKE_SPEED.sharedSprint)sharedDistance=Math.min(sharedDistance,Math.max(0,offset-.75));
-      y=site.y;
+      if(site.sprint<=profile.speed.sharedSprint)sharedDistance=Math.min(sharedDistance,Math.max(0,offset-.75));
+      previous={...next,y:site.y};
     }
-    bikeState.rideLookahead={...from,heading,horizon:checkedHorizon,distance,sharedDistance,reason,revision:bikeState.spatialRevision,offline:globalThis.navigator?.onLine===false};
-    return bikeState.rideLookahead;
+    return {...from,heading,travelHeading,horizon:checkedHorizon,distance,sharedDistance,reason,kind:profile.kind,wet,
+      revision:bikeState.spatialRevision,offline:globalThis.navigator?.onLine===false};
+  }
+
+  function bikeActorDistance(from,heading,travelHeading,speed,profile,actors,elapsed){
+    const horizon=Math.max(1,speed)*.8,dx=Math.sin(travelHeading)*horizon,dz=-Math.cos(travelHeading)*horizon;
+    let distance=Infinity;
+    for(const actor of actors){
+      if(actor.id==='player'||Math.hypot(from.x-actor.x,from.z-actor.z)>
+        horizon+Math.hypot(actor.vx??0,actor.vz??0)*(.8+elapsed)+profile.wheelbase+
+        profile.collision.rearOverhang+profile.collision.radius+(actor.radius??ACTOR_BODY.radius)+ACTOR_BODY.gap)continue;
+      for(const point of bikeBodyPoints(from,heading,profile.kind)){
+        const hit=movingActorHit(point,{...point,x:point.x+dx,z:point.z+dz},actor,elapsed,elapsed+.8);
+        if(hit)distance=Math.min(distance,horizon*hit.t);
+      }
+    }
+    return distance;
   }
 
   function updateBike(dt,command){
-    const from={x:player.x,y:player.groundY,z:player.z},heading=mobility.heading;
-    const site=bikeSite(from,heading,{full:false});
-    const motion={...mobility,pitch:mobility.motionPitch};
-    const predicted=stepBike(motion,command,dt,{stopping:mobility.mode==='stopping'});
-    const zone=command.forward>0||mobility.speed>0?bikeBrakeZone(from,predicted.heading):null;
-    const step=stepBike(motion,command,dt,{wet:bikeState.weather==='rain',stopping:mobility.mode==='stopping',
-      speedLimit:(command.run?site.sprint:site.cruise)??0,stopDistance:zone?.distance,
-      approachDistance:zone?.sharedDistance,approachSpeed:command.run?BIKE_SPEED.sharedSprint:BIKE_SPEED.shared});
+    const profile=vehicleProfile(mobility.vehicleKind),{kind,speed:limits,wheelRadius}=profile;
+    const scooter=kind==='scooter',stepVehicle=scooter?stepScooter:stepBike;
+    const wet=bikeState.weather==='rain',stopping=mobility.mode==='stopping';
+    const frameDt=clamp(dt,0,MAX_FRAME_DT);
+    const interval=scooter?FIXED_PHYSICS_STEP:MAX_FRAME_DT;
     const actors=refreshActorBodies();
-    const trace=traceBike(from,{x:from.x+step.dx,z:from.z+step.dz},{heading:step.heading,fromHeading:heading,
-      probe:(a,b,angle,previous)=>bikeProbe(a,b,angle,previous,actors)});
-    mobility.heading=trace.heading;mobility.speed=trace.reason?0:step.speed;
-    mobility.lean=trace.reason?0:step.lean;mobility.steer=step.steer;
-    const groundPitch=site.groundPitch??mobility.groundPitch;
-    mobility.groundPitch+=(groundPitch-mobility.groundPitch)*(1-Math.exp(-12*dt));
-    mobility.motionPitch=step.pitch;mobility.pitchRate=step.pitchRate;
-    mobility.pitch=mobility.groundPitch+step.pitch;
-    mobility.distanceRidden+=trace.distance;
-    if(step.pedaling)mobility.phase+=trace.distance/.32;
-    const {x,y,z}=trace.last;
+    let from={x:player.x,y:player.groundY,z:player.z};
+    let motion={...mobility,pitch:mobility.motionPitch};
+    let lookahead=bikeState.rideLookahead,distance=0,reason=null;
+    for(let elapsed=0;elapsed<frameDt-1e-9;elapsed+=interval){
+      const duration=Math.min(frameDt-elapsed,interval),{heading,speed}=motion;
+      const site=bikeSite(from,heading,{full:false,kind});
+      const options={wet,stopping,speedLimit:(command.run?site.sprint:site.cruise)??0};
+      const predicted=stepVehicle(motion,command,duration,options);
+      const travelHeading=predicted.heading+(scooter?predicted.slip:0);
+      let stopDistance,approachDistance;
+      reason=null;
+      if(command.forward>0||speed>0){
+        lookahead=bikeBrakeZone(from,predicted.heading,travelHeading,speed,profile,wet,lookahead);
+        const advance=(from.x-lookahead.x)*Math.sin(travelHeading)-(from.z-lookahead.z)*Math.cos(travelHeading);
+        stopDistance=lookahead.distance-advance;
+        approachDistance=lookahead.sharedDistance-advance;
+        reason=lookahead.reason;
+        if(scooter){
+          const actorDistance=bikeActorDistance(from,predicted.heading,travelHeading,speed,profile,actors,elapsed);
+          if(actorDistance<stopDistance){stopDistance=actorDistance;reason='actor-collision';}
+        }
+      }
+      const step=stepVehicle(motion,command,duration,{...options,stopDistance,approachDistance,
+        approachSpeed:command.run?limits.sharedSprint:limits.shared});
+      const trace=traceBike(from,{x:from.x+step.dx,z:from.z+step.dz},{kind,heading:step.heading,fromHeading:heading,
+        probe:(a,b,angle,previous,start,end)=>bikeProbe(a,b,angle,previous,actors,profile,
+          {startTime:elapsed+start*duration,endTime:elapsed+end*duration})});
+      const oldGroundPitch=motion.groundPitch??0;
+      const groundPitch=oldGroundPitch+((site.groundPitch??oldGroundPitch)-oldGroundPitch)*(1-Math.exp(-12*duration));
+      Object.assign(motion,{heading:trace.heading,speed:trace.reason?0:step.speed,
+        lean:trace.reason?0:step.lean,steer:step.steer,groundPitch,motionPitch:step.pitch,
+        pitch:groundPitch+step.pitch,pitchRate:step.pitchRate});
+      if(scooter){
+        const {stunt,stuntPhase,slip,recovery,wheelieHold,wheelieSpent}=step;
+        Object.assign(motion,trace.reason?
+          {stunt:'none',stuntPhase:0,slip:0,recovery,wheelieHold:0,wheelieSpent}:
+          {stunt,stuntPhase,slip,recovery,wheelieHold,wheelieSpent});
+      }
+      if(step.pedaling)motion.phase+=trace.distance/wheelRadius;
+      from=trace.last;distance+=trace.distance;
+      if(trace.reason){reason=trace.reason;break;}
+      if(stopping&&motion.speed<=.35)break;
+    }
+    motion.distanceRidden+=distance;
+    Object.assign(mobility,motion);
+    bikeState.rideLookahead=lookahead;
+    const {x,y,z}=from,travelHeading=mobility.heading+(scooter?mobility.slip??0:0);
     Object.assign(player,{x,y,z,groundY:y,safe:{x,y,z}});
-    bikeState.moveVelocity={x:Math.sin(mobility.heading)*mobility.speed,z:-Math.cos(mobility.heading)*mobility.speed};
-    syncBikeVisual(trace.distance);updateBikeAhead();
-    if(mobility.mode==='stopping'){
+    bikeState.moveVelocity={x:Math.sin(travelHeading)*mobility.speed,z:-Math.cos(travelHeading)*mobility.speed};
+    syncBikeVisual(distance);updateBikeAhead();
+    if(stopping){
       if(mobility.speed<=.35)finishBikeDismount();
-    }else if(trace.reason||zone?.reason||mobility.stopReason!=='no-dismount')bikeNotice(trace.reason??zone?.reason??null);
+    }else if(reason||mobility.stopReason!=='no-dismount')bikeNotice(reason);
   }
   return {bikeSite,resetBike,mountBike,requestBikeDismount,requestBikeToggle,stopMovement,ringBikeBell,updateBikeAhead,updateBike};
 }

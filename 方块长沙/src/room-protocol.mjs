@@ -1,10 +1,15 @@
 import {PRODUCTS} from './economy-catalog.mjs';
 import {FISHING_CATCH_POOL} from './fishing-catalog.mjs';
+import {sanitizeRideDisplay, VEHICLE_KINDS, VEHICLE_PART_SLOTS} from './scooter-contract.mjs';
 
 export const PROTOCOL_VERSION = 1;
 export const MAX_ROOM_PEERS = 8;
 export const MAX_PAYLOAD_BYTES = 1024;
 export const FISHING_SNAPSHOT_TTL_MS = 1000;
+export const RIDE_SNAPSHOT_TTL_MS = 320;
+export const RIDE_CAPABILITY = 'street-ride-1';
+export const RIDE_HORN_COOLDOWN_MS = 500;
+export const RIDE_CHALLENGE_ACTIONS = Object.freeze(['ride_invite', 'ride_reply', 'ride_cancel', 'ride_leave']);
 
 export const BUBBLE_PRESETS = Object.freeze([
   ['meal', '恰饭冒', 'Have you eaten?'],
@@ -26,6 +31,20 @@ const sequenceOK = value => Number.isSafeInteger(value) && value >= 0;
 const productIs = (id, test) => typeof id === 'string' && Object.hasOwn(PRODUCTS, id) && test(PRODUCTS[id]);
 const fishingPhases = ['idle', 'charging', 'casting', 'waiting', 'biting', 'fighting', 'caught', 'escaped', 'seated'];
 const fishWeights = new Map(FISHING_CATCH_POOL.map(({id, weightG}) => [id, weightG]));
+
+function validateRide(input) {
+  if (!VEHICLE_KINDS.includes(input?.kind)) return null;
+  const ride = sanitizeRideDisplay(input);
+  if (!ride) return null;
+  for (const slot of VEHICLE_PART_SLOTS) {
+    if (!productIs(ride[slot], item => item.kind === 'vehicle-part' && item.slot === slot)) ride[slot] = null;
+  }
+  return ride;
+}
+
+export function staticRideDisplay(ride) {
+  return ride && {...ride, stunt: 'none', phase: 0, lean: 0, pitch: 0};
+}
 
 function validateFishing(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
@@ -53,20 +72,38 @@ export function validateClientMessage(input) {
       const clean = name.replace(/<[^>]*>/g, '').replace(/[<>&"'`\p{Cc}\p{Cf}]/gu, '').trim();
       if (!clean) return null;
       return { v, type, roomCode: roomCode.toUpperCase(), name: [...clean].slice(0, 16).join(''), avatar,
-        ...(input.social === SOCIAL_CAPABILITY && {social: SOCIAL_CAPABILITY}) };
+        ...(input.social === SOCIAL_CAPABILITY && {social: SOCIAL_CAPABILITY}),
+        ...(input.ride === RIDE_CAPABILITY && {ride: RIDE_CAPABILITY}) };
     }
     case 'state': {
-      const { seq, x, y, z, yaw, mode, heldItem, fishing } = input;
+      const { seq, x, y, z, yaw, mode, heldItem, fishing, ride } = input;
       if (!sequenceOK(seq) || ![x, y, z, yaw].every(Number.isFinite)
           || !modes.includes(mode) || !(heldItem === null || shortId(heldItem))) return null;
       const state = { v, type, seq, x, y, z, yaw, mode, heldItem };
-      if (fishing === undefined) return state;
-      const display = fishing === null ? null : validateFishing(fishing);
-      if (fishing !== null && !display) return null;
-      state.fishing = mode === 'fish' ? display : null;
-      if (!state.fishing && state.heldItem === 'fish-trophy') state.heldItem = null;
+      if (fishing !== undefined) {
+        const display = fishing === null ? null : validateFishing(fishing);
+        if (fishing !== null && !display) return null;
+        state.fishing = mode === 'fish' ? display : null;
+        if (!state.fishing && state.heldItem === 'fish-trophy') state.heldItem = null;
+      }
+      if (ride !== undefined) {
+        const display = ride === null ? null : validateRide(ride);
+        if (ride !== null && !display) return null;
+        state.ride = mode === 'bike' ? display : null;
+      }
       return state;
     }
+    case 'ride_horn':
+      return sequenceOK(input.seq) ? {v, type, seq: input.seq} : null;
+    case 'ride_invite':
+      return peerIdOK(input.targetId) && peerIdOK(input.routeId)
+        ? {v, type, targetId: input.targetId, routeId: input.routeId} : null;
+    case 'ride_reply':
+      return peerIdOK(input.challengeId) && typeof input.accepted === 'boolean'
+        ? {v, type, challengeId: input.challengeId, accepted: input.accepted} : null;
+    case 'ride_cancel':
+    case 'ride_leave':
+      return peerIdOK(input.challengeId) ? {v, type, challengeId: input.challengeId} : null;
     case 'bubble':
       return BUBBLE_PRESETS.some(({ id }) => id === input.presetId) ? { v, type, presetId: input.presetId } : null;
     case 'pose':

@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict';
+import {readFile, readdir} from 'node:fs/promises';
+import test from 'node:test';
+import {runInNewContext} from 'node:vm';
+
+const root = new URL('../', import.meta.url);
+const scope = new URL('https://city.test/changsha/');
+const source = await readFile(new URL('sw.js', root), 'utf8');
+const offlineEntries = [
+  'src/scooter-contract.mjs', 'src/scooter-model.mjs', 'src/scooter-session.mjs',
+  'src/delivery-contract.mjs', 'src/delivery-routes.mjs', 'src/delivery.mjs',
+];
+const roomModules = [
+  'src/room-protocol.mjs', 'src/multiplayer-client.mjs', 'src/multiplayer-peers.mjs',
+  'src/ride-challenge.mjs', 'server/room-server.mjs', 'server/room-protocol.mjs',
+];
+
+async function offlineModuleClosure() {
+  const pending = new Set(offlineEntries);
+  for (const path of pending) {
+    const file = new URL(path, root);
+    const localPath = path.replace(/^vendor\/three\//, 'node_modules/three/build/');
+    const code = await readFile(new URL(localPath, root), 'utf8');
+    const imports = /(?:^|\n)\s*(?:import\s+(?:[^'";]*?\s+from\s+)?|export\s+(?:\*(?:\s+as\s+\w+)?|\{[^}]*\})\s+from\s+)['"]([^'"]+)['"]/g;
+    for (const [, specifier] of code.matchAll(imports)) {
+      if (specifier === 'three') pending.add('vendor/three/three.module.js');
+      else if (specifier.startsWith('.')) pending.add(new URL(specifier, file).href.slice(root.href.length));
+      else assert.fail(`Unmapped import in ${path}: ${specifier}`);
+    }
+  }
+  return pending;
+}
+
+function worker(script) {
+  const handlers = new Map();
+  const stores = new Map();
+  const cacheRequests = [];
+  let online = true;
+  let claimed = false;
+  const caches = {
+    async open(name) {
+      if (!stores.has(name)) stores.set(name, new Map());
+      const entries = stores.get(name);
+      return {
+        async put(url, response) { entries.set(url, response); },
+        async match(url) { return entries.get(url)?.clone(); },
+      };
+    },
+    async keys() { return [...stores.keys()]; },
+    async delete(name) { return stores.delete(name); },
+  };
+  runInNewContext(script, {
+    URL, Response, caches,
+    async fetch(url) {
+      if (!online) throw new Error('offline');
+      cacheRequests.push(url);
+      return new Response(url);
+    },
+    self: {
+      registration: {scope: scope.href},
+      clients: {async claim() { claimed = true; }},
+      addEventListener(type, handler) { handlers.set(type, handler); },
+    },
+  });
+  return {
+    caches, cacheRequests, get claimed() { return claimed; },
+    goOffline() { online = false; },
+    async dispatch(type, request) {
+      const pending = [];
+      let response;
+      handlers.get(type)({request, waitUntil: p => pending.push(p), respondWith: p => { response = p; }});
+      await Promise.all(pending);
+      return response;
+    },
+    fetch(path) { return this.dispatch('fetch', new Request(new URL(path, scope))); },
+  };
+}
+
+test('v0.4 development and built shells can load the offline import closure on first offline use', async () => {
+  const closure = await offlineModuleClosure();
+  assert.ok(closure.has('vendor/three/three.core.js'), 'Three.js core import was not traversed');
+  const modules = (await readdir(new URL('src/', root)))
+    .filter(name => name.endsWith('.mjs')).map(name => './src/' + name);
+  modules.push('./vendor/three/three.module.js', './vendor/three/three.core.js');
+  const injected = source.replace("const VERSION = 'development'", "const VERSION = 'wp31-built'")
+    .replace(/\/\* buildModules \*\/ \[[^\]]*\]/, () => JSON.stringify(modules));
+  assert.ok(source.includes('/* buildModules */'));
+  assert.ok(!injected.includes('/* buildModules */'));
+
+  for (const [variant, script] of [['development', source], ['built', injected]]) {
+    const sw = worker(script);
+    await sw.dispatch('install');
+    assert.ok(!sw.claimed, `${variant}: install claimed active clients`);
+    sw.goOffline();
+    for (const path of closure) {
+      const url = new URL(path, scope).href;
+      assert.ok(sw.cacheRequests.includes(url), `${variant}: missing offline module ${path}`);
+      assert.equal(await (await sw.fetch(path)).text(), url, `${variant}: ${path}`);
+    }
+    for (const path of roomModules) {
+      assert.ok(!sw.cacheRequests.includes(new URL(path, scope).href), `${variant}: precached ${path}`);
+    }
+    assert.equal(await sw.fetch('server/room-server.mjs'), undefined);
+    assert.equal(await sw.fetch('__game_lan'), undefined);
+  }
+});
+
+test('v0.4 activation removes the v0.3 caches and preserves the installed shell', async () => {
+  const sw = worker(source);
+  const old = ['bw-shell-development-3', 'bw-data-development-3', 'bw-media-development-3', 'bw-runtime-legacy'];
+  const current = ['bw-shell-development-4', 'bw-data-development-4', 'bw-media-development-4'];
+  for (const name of [...old, 'other-app']) await sw.caches.open(name);
+  await sw.dispatch('install');
+  assert.deepEqual(await sw.caches.keys(), [...old, 'other-app', current[0]]);
+  for (const name of current.slice(1)) await sw.caches.open(name);
+  await sw.dispatch('activate');
+  assert.deepEqual(await sw.caches.keys(), ['other-app', ...current]);
+  assert.ok(sw.claimed);
+  sw.goOffline();
+  const path = 'src/scooter-session.mjs';
+  assert.equal(await (await sw.fetch(path)).text(), new URL(path, scope).href);
+});

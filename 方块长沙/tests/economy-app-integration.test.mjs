@@ -5,8 +5,11 @@ import {runInNewContext} from 'node:vm';
 import {appBody} from './helpers/app-vm.mjs';
 import {createPlaySession} from '../src/play-session.mjs';
 import {createEconomyUi,formatCoins,formatEconomyError} from '../src/economy-ui.mjs';
-import {ECONOMY_CODES as economyCodes,economyResult} from '../src/economy-core.mjs';
+import {createEconomyState,ECONOMY_CODES as economyCodes,economyResult} from '../src/economy-core.mjs';
 import {openEconomyStore} from '../src/economy-store.mjs';
+import {createScooterSession} from '../src/scooter-session.mjs';
+import {DELIVERY_ROUTES,getDeliveryRoute} from '../src/delivery-routes.mjs';
+import {qualifyDeliveryPickup} from '../src/delivery.mjs';
 import {DEFAULT_FISHING_LOADOUT,PRODUCTS} from '../src/economy-catalog.mjs';
 import {createStreetOrders,STREET_ORDER_COOK_DURATION_SECONDS} from '../src/street-orders.mjs';
 import {FOOD_RECIPES,NOODLE_STYLES} from '../src/food-play.mjs';
@@ -22,8 +25,8 @@ const app=appBody().replace(/import\('\.(\/[^']+)'\)/g,"loadModule('.$1')");
 const orderReward={activityId:'street-stall-order',settlementId:'order-1',outcome:'excellent'};
 const position={x:0,y:0,z:0};
 
-export function ledgerFixture(){
-  let committed,holdCommit,queue=Promise.resolve();
+export function ledgerFixture(initial){
+  let committed=initial&&structuredClone(initial),holdCommit,queue=Promise.resolve();
   const indexedDB={open(){
     const request={result:{
       close(){},
@@ -58,7 +61,7 @@ export function ledgerFixture(){
     queueMicrotask(()=>request.onsuccess());
     return request;
   }};
-  return {open:()=>openEconomyStore({indexedDB}),beforeCommit(fn){holdCommit=fn;},read:()=>structuredClone(committed)};
+  return {open:options=>openEconomyStore({...options,indexedDB}),beforeCommit(fn){holdCommit=fn;},read:()=>structuredClone(committed)};
 }
 
 export function fixture(ledger=ledgerFixture(),extendWorld){
@@ -82,6 +85,7 @@ export function fixture(ledger=ledgerFixture(),extendWorld){
     get firstElementChild(){return this.children[0];}
     contains(target){return target===this||this.children.some(child=>child.contains?.(target));}
     closest(selector){return selector==='button[data-street-action]'&&this.dataset.streetAction?this:null;}
+    querySelector(selector){return selector==='span'?(this.label??=new Element()):null;}
     querySelectorAll(){return [];}
     setAttribute(key,value){this.attributes.set(key,value);}
     getAttribute(key){return this.attributes.get(key);}
@@ -146,15 +150,17 @@ export function fixture(ledger=ledgerFixture(),extendWorld){
   const api=runInNewContext(app+`
     world=worldMock; syncPhotoFilter=()=>{};
     ({bindEconomy,settleStreetActivity,commitEconomyAction,commitFishingAction,streetAction,syncStreetPlay,showPanel,closePanels,handleAction,
+      deliveryAction,deliveryHudState,rideChallengeHudState,get scooter(){return scooterSession;},
       bindStreetInput(){bindStreetActionInput((target,type,fn,options)=>target.addEventListener(type,fn,options));},
       join(){friendsPanel=bindFriendsPanel();return $('friends-form').onsubmit({preventDefault(){}});},
       present(event){friendsPanel.presentStreetEvent(event);},
       click(action,sku){return economyUi.handleAction(action,sku);},
-      close(){friendsPanel?.leave();economyUi.dispose();economyStore.close();}});
+      close(){friendsPanel?.leave();economyDisposed=true;economyUi.dispose();scooterSession.dispose();}});
   `,{
     ...i18n,document,window,performance,URLSearchParams,location:{search:'?room=ROOM&roomServer=ws%3A%2F%2Flocalhost'},
     createPlaySession:()=>session,createDialoguePicker:()=>null,createArrivalBannerTracker:()=>({update(){}}),
     openEconomyStore:ledger.open,createEconomyUi:options=>createEconomyUi({...options,doc:document}),
+    createScooterSession,DELIVERY_ROUTES,getDeliveryRoute,qualifyDeliveryPickup,
     economyCodes,economyResult,formatCoins,formatEconomyError,DEFAULT_FISHING_LOADOUT,PRODUCTS,streetPlayControls,updateFishingMeter,
     createUndergroundMapFocusState,createExportLock,FOOD_RECIPES,NOODLE_STYLES,TRICK_ACTIONS,
     loadModule,worldMock,Option:class{constructor(label,value){Object.assign(this,{label,value});}},
@@ -286,4 +292,101 @@ if(import.meta.main)test('only committed local actions emit effects and room mes
   assert.equal((await api.click('gift','iced-drink')).ok,true);
   assert.equal(ledger.read().inventory['iced-drink'],undefined);
   assert.equal(socket.messages.filter(message=>message.type==='drink_invite').length,1);
+});
+
+if(import.meta.main)test('app publishes the committed scooter and the same ride display to the room, horn and challenge',async t=>{
+  const ledger=ledgerFixture({...createEconomyState(),balance:900});
+  const route=DELIVERY_ROUTES[0],horn='scooter-horn-dual',heard=[];
+  let loadout,mode='walk';
+  const f=fixture(ledger,world=>Object.assign(world,{
+    getState:()=>({...position,mobility:{mode,vehicleKind:mode==='ride'?'scooter':'bike',speed:0}}),
+    getRideDisplay:()=>mode==='ride'?{...loadout,kind:'scooter',stunt:'wheelie',phase:.2}:null,
+    setVehicleLoadout:value=>{loadout=value;},requestVehicleMount(kind){
+      assert.equal(kind,'scooter');mode='ride';return {accepted:true};
+    },
+    requestBikeToggle(){mode='walk';return {accepted:true};},
+    ringBikeBell(){heard.push(loadout.horn);return true;},
+  }));
+  const {api,byId}=f;
+  await api.bindEconomy();
+  t.after(()=>api.close());
+  assert.equal((await api.handleAction('vehicle-select','scooter')).code,'vehicle_required');
+  ledger.beforeCommit(tx=>tx.abort());
+  assert.equal((await api.click('purchase','scooter')).code,'transaction_aborted');
+  assert.equal(loadout.modelId,'bike');
+  assert.ok((await api.click('purchase','scooter')).ok);
+  assert.ok((await api.click('purchase',horn)).ok);
+  api.showPanel('inventory-panel',byId('inventory-button'));
+  assert.ok((await api.click('equip-vehicle-part',horn)).ok);
+  assert.ok((await api.handleAction('vehicle-select','scooter')).ok);
+  api.closePanels();
+  assert.ok((await api.handleAction('bike')).accepted);
+
+  byId('friends-name').value='小林';
+  await api.join();
+  const {socket,room}=f;
+  socket.open();
+  socket.receive({type:'welcome',peerId:'self',roomCode:'ROOM',ride:protocol.RIDE_CAPABILITY,
+    peers:[{peerId:'friend',name:'朋友',ride:protocol.RIDE_CAPABILITY,state:{...position,yaw:0,mode:'walk',heldItem:null,seq:0}}]});
+  room.frame(100,{renderOriginX:0,renderOriginZ:0,...position},()=>({...position,yaw:0,mode:'bike'}));
+  const sent=socket.messages.find(message=>message.type==='state');
+  assert.equal(sent.ride.kind,'scooter');
+  assert.equal(sent.ride.horn,horn);
+  api.handleAction('bell');
+  assert.deepEqual(heard,[horn]);
+  assert.ok(socket.messages.some(message=>message.type==='ride_horn'));
+  const before=ledger.read();
+  api.showPanel('friends-panel',byId('friends-button'));
+  socket.receive({type:'ride_challenge',challengeId:'race-1',seq:0,status:'invited',remainingMs:15000,elapsedMs:0,
+    route:{id:route.routeId,start:route.pickup,finish:route.checkpoints.at(-1)},participantIds:['friend','self'],
+    riders:[{peerId:'friend',ready:false,vehicle:null,timeMs:null},{peerId:'self',ready:false,vehicle:null,timeMs:null}],winnerId:null});
+  assert.ok(api.handleAction('ride-reply',true));
+  assert.ok(socket.messages.some(message=>message.type==='ride_reply'&&message.accepted));
+  api.closePanels();
+  assert.deepEqual(api.rideChallengeHudState().ride,sent.ride);
+  assert.ok(api.handleAction('ride-leave'));
+  assert.deepEqual(ledger.read(),before);
+  assert.ok((await api.handleAction('bike')).accepted);
+  room.frame(200,{renderOriginX:0,renderOriginZ:0,...position},()=>({...position,yaw:0,mode:'walk'}));
+  assert.equal(socket.messages.filter(message=>message.type==='state').at(-1).ride,null);
+});
+
+if(import.meta.main)test('app delivery keeps its wallet and reward receipt behind the commit boundary',async t=>{
+  const [route]=DELIVERY_ROUTES,[bend,finish]=route.checkpoints;
+  let evidence={...route.pickup,dtMs:100,kind:'bike',positionRevision:0,
+    mobility:{mode:'ride',vehicleKind:'bike',speed:0,distanceRidden:0}};
+  const f=fixture(undefined,world=>Object.assign(world,{getState:()=>evidence,getDeliveryEvidence:()=>evidence}));
+  const {api,ledger,byId}=f;
+  await api.bindEconomy();
+  t.after(()=>api.close());
+  assert.ok((await api.deliveryAction('begin',route.routeId)).ok);
+  api.scooter.sampleDelivery();
+  function sample(point,speed){
+    const distance=Math.hypot(point.x-evidence.x,point.z-evidence.z);
+    evidence={...evidence,x:point.x,y:point.y,z:point.z,
+      mobility:{...evidence.mobility,speed,distanceRidden:evidence.mobility.distanceRidden+distance}};
+    api.scooter.sampleDelivery();
+  }
+  for(const [start,end] of [[route.pickup,bend],[bend,finish]]){
+    const ticks=Math.ceil(Math.hypot(end.x-start.x,end.z-start.z)/.5);
+    for(let i=1;i<=ticks;i++)sample(Object.fromEntries(['x','y','z'].map(axis=>[axis,start[axis]+(end[axis]-start[axis])*i/ticks])),5);
+    assert.ok((await api.scooter.advanceDelivery()).ok);
+  }
+  for(let i=0;i<6;i++)sample(finish,0);
+  assert.equal(api.deliveryHudState().canComplete,true);
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  ledger.beforeCommit(async()=>{entered.resolve();await release.promise;});
+  const handoff=api.deliveryAction('complete');
+  const repeat=api.deliveryAction('complete');
+  await entered.promise;
+  assert.equal(api.deliveryHudState().completed,undefined);
+  assert.equal(byId('wallet-balance').textContent,'0');
+  api.showPanel('inventory-panel',byId('inventory-button'));
+  release.resolve();
+  assert.ok((await handoff).ok);
+  assert.ok((await repeat).ok);
+  api.closePanels();
+  assert.equal(api.deliveryHudState().completed.reward,route.reward);
+  assert.equal(byId('wallet-balance').textContent,String(route.reward));
+  assert.equal(Object.keys(ledger.read().settlements).length,1);
 });

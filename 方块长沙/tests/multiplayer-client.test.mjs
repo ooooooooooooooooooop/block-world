@@ -35,7 +35,8 @@ test('uses the shared protocol and opens a socket only after explicit valid join
   assert.equal(client.join({server:'ws://127.0.0.1:4174',roomCode:'room',name:'小林'}), true);
   Socket.latest.open();
   assert.deepEqual(Socket.latest.messages, [
-    {v:1,type:'join',roomCode:'ROOM',name:'小林',avatar:'default',social:protocol.SOCIAL_CAPABILITY},
+    {v:1,type:'join',roomCode:'ROOM',name:'小林',avatar:'default',social:protocol.SOCIAL_CAPABILITY,
+      ride:protocol.RIDE_CAPABILITY},
   ]);
   client.leave();
 });
@@ -92,6 +93,43 @@ test('sends fishing with the normal sampling interval and signals clear after an
   assert.deepEqual(socket.messages.slice(1).map(({seq, fishing}) => [seq, fishing]), [
     [0,{...fishing, bend:.123}], [1,null], [2,null],
   ]);
+});
+
+test('clears omitted ride presentation and ignores stale horn events across a reconnect', t => {
+  let at = 0;
+  const events = [];
+  const client = createMultiplayerClient({WebSocketType: Socket, now: () => at,
+    onPeer: (member, event) => events.push({event, ride: member.state.ride})});
+  t.after(client.leave);
+  const request = {server: 'ws://localhost', roomCode: 'ROOM', name: 'Host'};
+  const ride = {kind: 'scooter', stunt: 'skid', phase: .6, lean: .2};
+  const peerId = 'guest';
+  const bike = {...local, mode: 'bike'};
+  function connect() {
+    client.join(request);
+    const socket = Socket.latest;
+    socket.open();
+    socket.receive({type: 'welcome', peerId: 'host', roomCode: 'ROOM', ride: protocol.RIDE_CAPABILITY,
+      peers: [{peerId, name: 'Guest', ride: protocol.RIDE_CAPABILITY, state: {...bike, seq: 4, ride}}]});
+    return socket;
+  }
+  const socket = connect();
+  assert.equal(events[0].ride.stunt, 'none');
+  client.update(() => ({...bike, ride}), at);
+  at = STATE_INTERVAL_MS;
+  client.update(() => bike, at);
+  assert.deepEqual(socket.messages.slice(1).map(message => message.ride?.kind ?? message.ride), ['scooter', null]);
+  socket.receive({type: 'peer_state', peerId, ...bike, seq: 5, ride});
+  socket.receive({type: 'peer_ride_horn', peerId, seq: 2});
+  socket.receive({type: 'peer_ride_horn', peerId, seq: 1});
+  at += protocol.RIDE_SNAPSHOT_TTL_MS;
+  socket.receive({type: 'peer_ride_horn', peerId, seq: 3});
+  assert.equal(events.filter(({event}) => event === 'ride_horn').length, 1);
+  socket.close();
+  const fresh = connect();
+  socket.receive({type: 'peer_ride_horn', peerId, seq: 3});
+  fresh.receive({type: 'peer_ride_horn', peerId, seq: 0});
+  assert.equal(events.filter(({event}) => event === 'ride_horn').length, 2);
 });
 
 test('keeps room appearance from either roster path and sends it only at join', t => {

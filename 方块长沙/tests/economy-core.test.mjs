@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  beginFishingCast, createEconomyState, equip, gift, keepCatch, purchase, readEconomyState,
+  beginFishingCast, createEconomyState, equip, equipVehiclePart, gift, keepCatch, purchase, readEconomyState,
   releaseCatch, selectFishingGear, sellCatch, settle, use,
 } from '../src/economy-core.mjs';
-import { DEFAULT_FISHING_LOADOUT } from '../src/economy-catalog.mjs';
+import { DEFAULT_FISHING_LOADOUT, quoteProduct } from '../src/economy-catalog.mjs';
+import { normalizeDeliveryRun } from '../src/delivery-contract.mjs';
+import { quoteCatch } from '../src/fish-market.mjs';
+import { DEFAULT_VEHICLE_LOADOUT, resolveVehicleEntitlement } from '../src/scooter-contract.mjs';
 
 const order = { activityId: 'street-stall-order', settlementId: 'run-1', outcome: 'good' };
 const buy = { operationId: 'buy-1', sku: 'confetti-cannon', quantity: 1 };
@@ -67,6 +70,23 @@ test('purchase and use record operation IDs and consume only once', () => {
   assert.equal(use(used.snapshot, { ...action, operationId: 'fire-2' }).code, 'insufficient_stock');
 });
 
+test('purchase checks the displayed price against the ledger context before charging', () => {
+  const initial = funded(60);
+  const sku = 'hot-milk-tea';
+  const displayed = { shopId: 'riverside-kiosk', timeBand: 'morning', weather: 'clear' };
+  const current = { ...displayed, weather: 'rain' };
+  const input = { operationId: 'buy-tea', sku, quantity: 2, pricingContext: displayed, amount: 1 };
+  const rejected = purchase(initial, { ...input, expectedUnitPrice: quoteProduct(sku, displayed) }, current);
+  assert.deepEqual(rejected, { ok: false, code: 'quote_changed', snapshot: initial, effects: [] });
+
+  const unitPrice = quoteProduct(sku, current);
+  assert.equal(purchase(initial, { ...input, expectedUnitPrice: String(unitPrice) }, current).code, 'quote_changed');
+  const charged = purchase(rejected.snapshot, { ...input, expectedUnitPrice: unitPrice }, current);
+  assert.equal(charged.snapshot.balance, 60 - 2 * unitPrice);
+  assert.equal(charged.snapshot.orders[input.operationId].amount, 2 * unitPrice);
+  assert.equal(charged.effects[0].amount, 2 * unitPrice);
+});
+
 test('permanent assets are unique and equipment replaces only its own slot', () => {
   const mask = { operationId: 'buy-mask', sku: 'funny-mask' };
   assert.equal(purchase(funded(160), { ...mask, quantity: 2 }).code, 'invalid_quantity');
@@ -105,6 +125,25 @@ test('reusable toys keep their stock and gifted drinks emit a recipient status',
 
 const fish = { catchId: 'cast-1', speciesId: 'topmouth-culter', weightG: 590, lengthCm: 38 };
 
+test('fish sale rejects a stale unit quote and settles the recorded catch at the current rate', () => {
+  const initial = funded(20);
+  const cast = beginFishingCast(initial, { castId: fish.catchId }).snapshot;
+  const kept = keepCatch(cast, fish).snapshot;
+  const displayed = { shopId: 'taiping-stall', hour: 10, weather: 'clear' };
+  const current = { ...displayed, hour: 11, weather: 'rain' };
+  const input = { catchId: fish.catchId, weightG: 9999, amount: 9999, pricingContext: displayed };
+  const rejected = sellCatch(kept, { ...input, expectedUnitPrice: quoteCatch(fish, displayed) }, current);
+  assert.deepEqual(rejected, { ok: false, code: 'quote_changed', snapshot: kept, effects: [] });
+
+  const unitPrice = quoteCatch(fish, current);
+  assert.equal(sellCatch(kept, { ...input, expectedUnitPrice: String(unitPrice) }, current).code, 'quote_changed');
+  const sold = sellCatch(rejected.snapshot, { ...input, expectedUnitPrice: unitPrice }, current);
+  assert.equal(sold.snapshot.balance, 20 + unitPrice);
+  assert.equal(sold.snapshot.fishReceipts[fish.catchId].amount, unitPrice);
+  assert.equal(sold.effects[0].amount, unitPrice);
+  assert.equal(sellCatch(sold.snapshot, input, current).code, 'duplicate_settlement');
+});
+
 test('old ledgers gain fishing fields while retaining wallet, assets and receipts', () => {
   const legacy = {
     namespace: 'offline',
@@ -119,11 +158,40 @@ test('old ledgers gain fishing fields while retaining wallet, assets and receipt
   const normalized = readEconomyState(legacy).snapshot;
   assert.deepEqual(normalized, {
     ...legacy, fishBasket: {}, fishReceipts: {}, fishingLoadout: DEFAULT_FISHING_LOADOUT,
+    vehicleLoadout: DEFAULT_VEHICLE_LOADOUT, vehicleRental: null, vehicleRide: null,
+    delivery: normalizeDeliveryRun(null),
   });
   const cast = beginFishingCast(legacy, { castId: fish.catchId });
   assert.equal(cast.ok, true);
   for (const key of Object.keys(legacy)) assert.deepEqual(cast.snapshot[key], legacy[key]);
   assert.equal(legacy.fishReceipts, undefined);
+});
+
+test('vehicle prices match charged prices and same-slot replacements retain permanent parts', () => {
+  const base = funded(1000);
+  const red = 'scooter-paint-chili-red';
+  const blue = 'scooter-paint-xiangjiang-blue';
+  const buyScooter = { sku: 'scooter', operationId: 'buy-scooter' };
+  assert.equal(purchase(base, { ...buyScooter, expectedUnitPrice: 1 }).code, 'quote_changed');
+  const sold = purchase(base, { ...buyScooter, expectedUnitPrice: quoteProduct('scooter') });
+  assert.equal(sold.snapshot.balance, 400);
+  assert.equal(purchase(sold.snapshot, { ...buyScooter, operationId: 'another' }).code, 'already_owned');
+  const redBought = purchase(sold.snapshot, { sku: red, operationId: 'buy-red' }).snapshot;
+  const bothBought = purchase(redBought, { sku: blue, operationId: 'buy-blue' }).snapshot;
+  assert.equal(bothBought.balance, 160);
+  for (const sku of ['scooter', red, blue]) {
+    assert.equal(use(bothBought, { sku, operationId: 'use' }).code, 'not_usable');
+    assert.equal(gift(bothBought, { sku, operationId: 'gift', target: 'friend' }).code, 'not_giftable');
+  }
+  const redOn = equipVehiclePart(bothBought, { sku: red, operationId: 'equip-red' }).snapshot;
+  assert.equal(redOn.vehicleLoadout.paint, red);
+  const blueOn = equipVehiclePart(redOn, { sku: blue, operationId: 'equip-blue' }).snapshot;
+  assert.equal(blueOn.vehicleLoadout.paint, blue);
+  assert.equal(equipVehiclePart(blueOn, { sku: red, operationId: 'equip-red' }).code, 'duplicate_operation');
+  const reset = equipVehiclePart(blueOn, { sku: 'scooter-stock-paint', operationId: 'reset' }).snapshot;
+  assert.equal(reset.vehicleLoadout.paint, null);
+  assert.deepEqual(reset.inventory, { scooter: 1, [red]: 1, [blue]: 1 });
+  assert.equal(resolveVehicleEntitlement(reset, 'bike').source, 'free');
 });
 
 test('free gear casts at zero balance and exposes no generic purchase, use or equip shortcuts', () => {

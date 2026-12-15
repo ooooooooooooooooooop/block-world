@@ -75,3 +75,9 @@ test('full-frame held movement keeps the original cap and explicit pause clearin
  const held=fixture();held.key('keydown','KeyW',0);close(seconds(held.frame(750,1000),i=>i.forward===1),.25);held.input.dispose();
  const paused=fixture();paused.key('keydown','KeyW',100);paused.key('keyup','KeyW',140);paused.setClock(500);paused.context.movement=false;paused.input.clear();paused.context.movement=true;close(seconds(paused.frame(350,600),i=>i.forward!==0),0);paused.input.dispose();
 });
+
+test('clearing after the frame timestamp drops stale input without invalidating the frame',()=>{
+ const f=fixture();f.key('keydown','KeyW',10);f.setClock(25);f.input.clear();
+ close(seconds(f.input.consumeFrame(0,20),i=>i.forward!==0),0);
+ f.key('keydown','KeyD',22,30);close(seconds(f.frame(20,40),i=>i.right===1),.015);f.input.dispose();
+});

@@ -1,6 +1,8 @@
 import { t } from './i18n.mjs';
 import {LOCAL_PLACES} from './place-soundscapes.mjs';
 import {createCityMusic,musicTrack} from './city-music.mjs';
+import {SCOOTER_PART_IDS} from './scooter-model.mjs';
+import {vehicleProfile} from './scooter-contract.mjs';
 
 // A few continuous, non-positional background beds. Region owners hold geometry,
 // not audio devices. These restrained synthetic beds are replaceable at S7.
@@ -16,6 +18,7 @@ function noiseBuffer(context){
  }return buffer;
 }
 const unit=value=>Number.isFinite(value)?Math.max(0,Math.min(1,value)):0;
+const scooterCruise=vehicleProfile('scooter').speed.cruise;
 const PLACE_BEDS=new Map([
  ['wuyi-square',{crowd:.9}],
  ['dufu-pavilion',{water:.92,air:.45}],
@@ -87,7 +90,8 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
  let crowd=null,lfo=null,modulations=[],running=null,greenEntered=false,period=null,deadline=null,event=null;
  let seed=314159,peakNodes=baseNodes,played=0;
  let rain=null,raining=false,rainFailures=0;
- let bikeNoise=null,bell=null,bellAt=-Infinity;
+ let bikeNoise=null,bell=null,bellAt=-Infinity,motor=null;
+ let horn=null,previousScooterSpeed=0;
  const stepVoices=new Set();
  const fishingVoices=new Set();
  const fishingLastAt=new Map();
@@ -169,7 +173,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
  function random(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;}
  function between([a,b]){return a+(b-a)*random();}
  function countNodes(){
-  return disposed?0:baseNodes+(crowd?3:0)+(lfo?1:0)+modulations.reduce((n,m)=>n+m.depths.length+1,0)+(event?2:0)+(rain?4:0)+(bikeNoise?3:0)+(bell?3:0)+
+  return disposed?0:baseNodes+(crowd?3:0)+(lfo?1:0)+modulations.reduce((n,m)=>n+m.depths.length+1,0)+(event?2:0)+(rain?4:0)+(bikeNoise?3:0)+(bell?3:0)+(motor?2:0)+
    (passing?.nodes.length??0)+[...stepVoices].reduce((sum,voice)=>sum+voice.nodes.length,0)+[...fishingVoices].reduce((sum,voice)=>sum+voice.nodes.length,0);
  }
  function recordPeak(){peakNodes=Math.max(peakNodes,countNodes());}
@@ -322,15 +326,25 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   if(!branch)return;
   if(branch===bikeNoise)bikeNoise=null;
   branch.source.onended=null;
-  stop(branch.source);disconnect(branch.source);disconnect(branch.filter);disconnect(branch.gain);
+  stop(branch.source);disconnect(branch.filter);disconnect(branch.gain);
  }
  function releaseBell(branch=bell){
   if(!branch)return;
   if(branch===bell)bell=null;
   for(const oscillator of branch.oscillators){
-   oscillator.onended=null;stop(oscillator);disconnect(oscillator);
+   oscillator.onended=null;stop(oscillator);
   }
   disconnect(branch.gain);
+ }
+ function releaseMotor(branch=motor){
+  if(!branch)return;
+  if(branch===motor)motor=null;
+  if(branch.source)branch.source.onended=null;
+  stop(branch.source);disconnect(branch.gain);
+ }
+ function releaseVehicleAudio(){
+  releaseBikeNoise();releaseBell();releaseMotor();
+  previousScooterSpeed=0;horn=null;
  }
  function releaseFishingVoice(voice){
   if(!voice)return;
@@ -460,30 +474,61 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
    return false;
   }
  }
- function ringBikeBell(){
+ function ringBikeBell(loadout){
   const now=context.currentTime;
   if(disposed||!running||bell||now-bellAt<.45||typeof context.createOscillator!=='function')return false;
+  const electronic=(loadout===undefined?horn:typeof loadout==='string'?loadout:loadout?.horn)===SCOOTER_PART_IDS.horn;
+  const duration=electronic?.23:.185;
   const branch={gain:null,oscillators:[]};
   try{
    branch.gain=context.createGain();
    const envelope=branch.gain.gain;
    envelope.setValueAtTime(0,now);
-   envelope.linearRampToValueAtTime(.10,now+.005);
-   envelope.exponentialRampToValueAtTime(.0001,now+.185);
+   envelope.linearRampToValueAtTime(electronic?.078:.10,now+.005);
+   if(electronic)envelope.setValueAtTime(.078,now+.14);
+   envelope.exponentialRampToValueAtTime(.0001,now+duration);
    branch.gain.connect(output);
-   for(const frequency of [1250,1900]){
+   for(const frequency of electronic?[410,525]:[1250,1900]){
     const oscillator=context.createOscillator();branch.oscillators.push(oscillator);
+    if(electronic)oscillator.type='triangle';
     oscillator.frequency.value=frequency;oscillator.connect(branch.gain);
    }
    bell=branch;bellAt=now;
    branch.oscillators.at(-1).onended=()=>releaseBell(branch);
-   for(const oscillator of branch.oscillators){oscillator.start(now);oscillator.stop(now+.185);}
+   for(const oscillator of branch.oscillators){oscillator.start(now);oscillator.stop(now+duration);}
    recordPeak();return true;
   }catch{releaseBell(branch);return false;}
  }
- function updateBikeNoise(value){
+ function updateMotor(speed,drive){
+  const now=context.currentTime;
+  if(speed<.35&&drive===0){
+   if(motor&&!motor.ending){
+    const branch=motor;
+    branch.ending=true;
+    branch.gain.gain.setTargetAtTime(0,now,.03);
+    branch.source.onended=()=>releaseMotor(branch);
+    branch.source.stop(now+.18);
+   }
+   return;
+  }
+  if(motor?.ending)releaseMotor();
+  if(!motor){
+   const branch={};
+   try{
+    branch.source=context.createOscillator();branch.gain=context.createGain();
+    branch.source.type='triangle';branch.source.frequency.value=88;
+    branch.gain.gain.value=0;
+    branch.source.connect(branch.gain).connect(output);
+    branch.source.start(now);motor=branch;recordPeak();
+   }catch{releaseMotor(branch);return;}
+  }
+  const rolling=unit(speed/scooterCruise);
+  motor.source.frequency.setTargetAtTime(77+214*rolling+29*drive,now,drive?.055:.14);
+  motor.gain.gain.setTargetAtTime(.012*rolling+.041*drive,now,drive?.036:.12);
+ }
+ function updateBikeNoise(value,{wetBrake=0,skid=0}={}){
   const speed=Number(value)||0,now=context.currentTime;
-  if(speed<.5){
+  if(speed<.5&&!wetBrake&&!skid){
    const branch=bikeNoise;
    if(branch&&!branch.ending){
     branch.ending=true;branch.gain.gain.setTargetAtTime(0,now,.025);
@@ -501,15 +546,16 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
     branch.source.start(now);bikeNoise=branch;recordPeak();
    }catch{if(branch.source)releaseBikeNoise(branch);return;}
   }
-  bikeNoise.filter.frequency.value=350+850*unit(speed/18);
-  bikeNoise.gain.gain.setTargetAtTime(.04*unit(speed/18),now,.07);
+  bikeNoise.filter.frequency.value=350+850*unit(speed/18)+1550*wetBrake+480*skid;
+  bikeNoise.filter.Q.value=.65+2.15*skid;
+  bikeNoise.gain.gain.setTargetAtTime(.04*unit(speed/18)+.072*wetBrake+.095*skid,now,.07);
  }
  function setRunning(value){
   const next=Boolean(value)&&!disposed;
   if(next===running)return;
   running=next;
   if(running){startModulation();return;}
-  resetEcology();stopModulation();releaseRain();releaseBikeNoise();releaseBell();releaseAllFishingVoices();raining=false;
+  resetEcology();stopModulation();releaseRain();releaseVehicleAudio();releaseAllFishingVoices();raining=false;
   for(const voice of stepVoices)releaseStreetVoice(voice);
   if(passing){releaseStreetVoice(passing);passing=null;}
   for(const voice of voices){resetParam(voice.gain.gain,0);voice.target=0;}
@@ -535,7 +581,25 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
    for(const v of voices)setTarget(v,placeMix(v.kind,v.kind==='road'&&!enabled.activity?(scene?.legacyRoad??mix?.road):mix?.[v.kind]));
    if(crowd)setTarget(crowd,placeMix('crowd',mix?.crowd));
    updateRain(mix,scene);
-   updateBikeNoise(scene?.bikeSpeed);
+   // The scooter integrator supplies ride state alongside the legacy bikeSpeed.
+   const ride=scene?.ride;
+   if(ride?.kind==='scooter'){
+    horn=ride.horn??ride.loadout?.horn;
+    const speed=Math.max(0,Number(ride.speed??scene.bikeSpeed)||0);
+    const brake=unit(Number(ride.brake));
+    const drive=brake?0:unit(Number(ride.throttle??(speed>previousScooterSpeed)));
+    previousScooterSpeed=speed;
+    const movement=unit(speed/3);
+    updateMotor(speed,drive);
+    updateBikeNoise(speed,{
+     wetBrake:unit(ride.wetness??scene.wetness)*brake*movement,
+     skid:(ride.stunt==='skid'?Math.max(.55,unit(ride.slip)):unit(ride.slip))*movement,
+    });
+   }else{
+    horn=null;previousScooterSpeed=0;
+    updateMotor(0,0);
+    updateBikeNoise(scene?.bikeSpeed);
+   }
    if(running){updateEcology(scene);updateStreet(scene);}
   },
   volume(value){if(!disposed)output.gain.setTargetAtTime(Math.max(0,Math.min(1,value)),context.currentTime,.04);},
@@ -544,7 +608,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
    if(running===false)resetParam(duckGain.gain,unit(value));
    else duckGain.gain.setTargetAtTime(unit(value),context.currentTime,fadeTime);
   },
-  silence(){if(!disposed){releaseBikeNoise();releaseBell();releaseAllFishingVoices();output.gain.cancelScheduledValues(0);output.gain.value=0;}},
+  silence(){if(!disposed){releaseVehicleAudio();releaseAllFishingVoices();output.gain.cancelScheduledValues(0);output.gain.value=0;}},
   evidence:()=>({voices:disposed?0:voices.length,bufferBytes:disposed?0:buffer.length*buffer.numberOfChannels*4,fadeTimeConstant:fade,targets:Object.fromEntries(voices.map(v=>[v.kind,v.target])),gains:Object.fromEntries(voices.map(v=>[v.kind,v.gain.gain.value])),master:output.gain.value,duck:duckGain.gain.value,disposed,
    soundscape:{supported,enabled:{...enabled},running:Boolean(running),nodes:countNodes(),peakNodes,lfo:Boolean(lfo),crowdTarget:crowd?.target??0,
     rain:{active:Boolean(rain),target:rain?.target??0,cutoff:rain?.cutoff??0,failures:rainFailures},
@@ -827,7 +891,7 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
    }
   },
   retryMusic(){if(disposed)return;music?.retry();syncMusic();},
-  ringBikeBell:()=>Boolean(wantsAmbience()&&context?.state==='running'&&graph?.ringBikeBell()),
+  ringBikeBell:loadout=>Boolean(!pending&&wantsAmbience()&&context?.state==='running'&&graph?.ringBikeBell(loadout)),
   playFishingCue:(cue,options)=>Boolean(!pending&&wantsAmbience()&&context?.state==='running'&&graph?.playFishingCue(cue,options)),
   preferences:()=>({...pref}),
   needsUnlock:()=>Boolean(wantsContext()&&context&&['suspended','interrupted'].includes(context.state)),

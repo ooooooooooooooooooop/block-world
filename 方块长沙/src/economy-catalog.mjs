@@ -28,6 +28,25 @@ export const FISHING_BAITS = Object.freeze({
     { type: 'fishing-bait', preferredFightPattern: 'surge', preferredFightOddsMultiplier: 1.8 }),
 });
 
+export const SCOOTER_SKU = 'scooter';
+export const SCOOTER_RENTAL_SKU = 'scooter-rental';
+
+function scooterPart(name, price, slot) {
+  return product(name, price, 'vehicle-part', { type: 'equip-vehicle-part', slot }, { slot });
+}
+
+export const VEHICLE_PRODUCTS = Object.freeze({
+  [SCOOTER_SKU]: product('电驴', 600, 'vehicle', { type: 'own-vehicle', modelId: SCOOTER_SKU }),
+  [SCOOTER_RENTAL_SKU]: product('电驴单次租用券', 12, 'vehicle-rental', { type: 'rent-vehicle', modelId: SCOOTER_SKU }),
+  'scooter-paint-xiangjiang-blue': scooterPart('湘江蓝车漆', 120, 'paint'),
+  'scooter-paint-chili-red': scooterPart('辣椒红车漆', 120, 'paint'),
+  'scooter-horn-dual': scooterPart('双音电子喇叭', 40, 'horn'),
+  'scooter-rear-delivery-box': scooterPart('橙色配送尾箱', 90, 'rear'),
+  'scooter-rear-utility-box': scooterPart('实用尾箱', 70, 'rear'),
+  'scooter-front-rattan-basket': scooterPart('藤纹前篮', 55, 'front'),
+  'scooter-wind-plaid-quilt': scooterPart('格纹挡风被', 75, 'wind'),
+});
+
 export const PRODUCTS = Object.freeze({
   'confetti-cannon': product('彩纸炮', 15, 'consumable',
     { type: 'burst-confetti', particleCount: 48 }),
@@ -47,7 +66,43 @@ export const PRODUCTS = Object.freeze({
     { type: 'set-avatar-accessory', accessory: 'bouncing-duck-hat', animation: 'bounce' }, { slot: 'head' }),
   ...FISHING_RODS,
   ...FISHING_BAITS,
+  ...VEHICLE_PRODUCTS,
 });
+
+const shopMarkup = new Map([
+  ['wuyi-shop', 6],
+  ['taiping-stall', -6],
+  ['riverside-kiosk', 3],
+  ['vehicle-dealer', 4],
+]);
+const timeMarkup = new Map([
+  ['morning', -3], ['midday', 0], ['evening', 3], ['late-night', 5],
+]);
+
+// An explicit band takes precedence over a clock hour in [0, 24).
+export function resolvePricingTimeBand({ timeBand, hour } = {}) {
+  if (timeMarkup.has(timeBand)) return timeBand;
+  if (!Number.isFinite(hour) || hour < 0 || hour >= 24) return undefined;
+  if (hour < 6 || hour >= 22) return 'late-night';
+  if (hour < 11) return 'morning';
+  if (hour < 17) return 'midday';
+  return 'evening';
+}
+
+export function quoteProduct(sku, context = {}) {
+  if (typeof sku !== 'string' || !Object.hasOwn(PRODUCTS, sku)) return null;
+  const { price, effect } = PRODUCTS[sku];
+  if (price === 0) return 0;
+
+  const { shopId, weather } = context ?? {};
+  // Rain increases demand for warm drinks and reduces demand for other goods.
+  const rainMarkup = effect.status === 'warm' ? 6 : effect.status === 'cool' ? -5 : -3;
+  const markup = (shopMarkup.get(shopId) ?? 0)
+    + (timeMarkup.get(resolvePricingTimeBand(context ?? {})) ?? 0)
+    + (weather === 'rain' ? rainMarkup : 0);
+  const percent = Math.min(15, Math.max(-15, markup));
+  return Math.max(1, Math.round(price * (100 + percent) / 100));
+}
 
 function activity(name, rewards) {
   return Object.freeze({ name, rewards: Object.freeze(rewards) });

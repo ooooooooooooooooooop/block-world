@@ -3,7 +3,7 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createRequire} from 'node:module';
 import {startRoomServer} from '../server/room-server.mjs';
-import {ACTIVITIES, FISHING_BAITS, FISHING_RODS, PRODUCTS} from '../src/economy-catalog.mjs';
+import {ACTIVITIES, FISHING_BAITS, FISHING_RODS, PRODUCTS, SCOOTER_RENTAL_SKU, VEHICLE_PRODUCTS} from '../src/economy-catalog.mjs';
 import {resolveChromiumPath, resolvePlaywrightPath} from '../scripts/run-browser-tests.mjs';
 import {ledger} from './browser-fishing.mjs';
 
@@ -14,9 +14,11 @@ const server=spawn(process.execPath,['scripts/serve.mjs',process.env.BROWSER_QA_
 const serverExit=once(server,'exit');
 const errors=[];
 let browser,room,baseUrl;
-const toys=Object.entries(PRODUCTS).filter(([, item]) => !item.kind.startsWith('fishing-'));
+const shopPurchases=Object.entries(PRODUCTS).filter(([sku, item]) =>
+  sku!==SCOOTER_RENTAL_SKU && !item.kind.startsWith('fishing-'));
+const toys=shopPurchases.filter(([sku]) => !Object.hasOwn(VEHICLE_PRODUCTS, sku));
 const paidFishing=Object.entries({...FISHING_RODS, ...FISHING_BAITS}).filter(([, item]) => item.price > 0);
-const totalCost=Object.values(PRODUCTS).reduce((sum,item)=>sum+item.price,0);
+const totalCost=[...shopPurchases,...paidFishing].reduce((sum,[,item])=>sum+item.price,0);
 const noPhoto='#objectives,#first-photo-hint';
 const click=(page,id)=>page.locator('#'+id).click();
 const close=(page,id)=>page.locator('#'+id+' [data-close]').click();
@@ -53,7 +55,7 @@ async function openPlayer(locale,name) {
   await page.evaluate(()=>window.__game.setManualSimulation(true));
   await click(page,'shop-button');
   assert.equal(await page.locator('#shop-title').textContent(),locale==='en'?'Street Shop':'街头小店');
-  assert.equal(await page.locator('#shop-panel [data-economy-action="purchase"]').count(),toys.length+paidFishing.length);
+  assert.equal(await page.locator('#shop-panel [data-economy-action="purchase"]').count(),shopPurchases.length+paidFishing.length+1);
   await close(page,'shop-panel');
   return {page,name};
 }
@@ -135,12 +137,15 @@ async function purchaseAndPlay(page) {
   await page.waitForFunction(()=>!window.__game.world.getState().loading);
   let balance=await wallet(page);
   await click(page,'shop-button');
-  for(const [sku,product] of toys){
+  for(const [sku,product] of shopPurchases){
     await itemButton(page,'shop-panel','purchase',sku).click();
     balance-=product.price;
     await verifyBalance(page,balance);
     await success(page,'shop-panel','已购买'+product.name+'。');
   }
+  const rental=itemButton(page,'shop-panel','purchase',SCOOTER_RENTAL_SKU);
+  assert.equal(await rental.isDisabled(),true);
+  assert.equal((await rental.textContent()).trim(),'无需租用');
   for(const [sku,product] of paidFishing){
     const openingLedger=await ledger(page);
     const buy=itemButton(page,'shop-panel','purchase',sku);
@@ -160,7 +165,10 @@ async function purchaseAndPlay(page) {
   }
   await close(page,'shop-panel');
   await click(page,'inventory-button');
-  assert.equal(await page.locator('#inventory-panel article[data-sku]').count(),Object.keys(PRODUCTS).length);
+  const inventorySkus=await page.locator('#inventory-panel article[data-sku]')
+    .evaluateAll(cards=>cards.map(card=>card.dataset.sku));
+  assert.deepEqual(inventorySkus.sort(),['bike',...Object.keys(PRODUCTS)
+    .filter(sku=>sku!==SCOOTER_RENTAL_SKU)].sort());
   for(const [sku,product] of toys){
     const operation=product.kind==='wearable'?'equip':'use';
     await itemButton(page,'inventory-panel',operation,sku).click();

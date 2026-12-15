@@ -35,15 +35,20 @@ export function createBikeModel(){
   const local=new THREE.Object3D(), front=new THREE.Object3D(), rolling=new THREE.Object3D();
   const matrix=new THREE.Matrix4(), frontWheel=new THREE.Matrix4(), color=new THREE.Color();
   let angle=0;
+  let previousSteer;
   function place(mesh,index,part,parent){
     local.position.set(part.x,part.y,-part.z);local.scale.set(part.w,part.h,part.d);
     local.rotation.set(-part.angle,0,0);local.updateMatrix();
     mesh.setMatrixAt(index,parent?matrix.multiplyMatrices(parent,local.matrix):local.matrix);
-    mesh.setColorAt(index,color.setHex(part.color));
+    if(previousSteer===undefined)mesh.setColorAt(index,color.setHex(part.color));
   }
   function update({distance=0,steer=0,lean=0,pitch=0,nightWeight=0}={}){
     root.rotation.x=pitch;
-    angle=(angle+distance/.32)%(2*Math.PI);root.rotation.z=lean;
+    root.rotation.z=lean;
+    glow.color.setScalar(Math.max(.13,Math.min(1,nightWeight)));
+    if(!distance&&steer===previousSteer)return;
+    angle=(angle+distance/.32)%(2*Math.PI);
+    const firstFrame=previousSteer===undefined;
     front.position.z=-.50;front.rotation.y=steer;front.updateMatrix();
     let index=0;
     for(const part of frame)place(parts,index++,part);
@@ -56,9 +61,9 @@ export function createBikeModel(){
     }
     place(lamps,0,box(0,.96,.34,.11,.07,.04,0xfff0c9),front.matrix);
     place(lamps,1,box(0,.69,-.64,.12,.07,.05,0xff3b30));
-    glow.color.setScalar(Math.max(.13,Math.min(1,nightWeight)));
     parts.instanceMatrix.needsUpdate=lamps.instanceMatrix.needsUpdate=true;
-    parts.instanceColor.needsUpdate=lamps.instanceColor.needsUpdate=true;
+    if(firstFrame)parts.instanceColor.needsUpdate=lamps.instanceColor.needsUpdate=true;
+    previousSteer=steer;
   }
   update();
   function unpark(){

@@ -76,7 +76,8 @@ test('desktop and portrait orbits clear the ground at Wuyi and the welcome API c
   const streetSpot=null,streetSeat=null,streetKind=spot=>spot?.interactionKind,syncStreetEffects=()=>{};
   let benchBlend=0,benchCamera=null;
   const playerMade={root:new THREE.Group()};
-  const bike={root:new THREE.Group()},handlebars=new THREE.Group(),mobility={speed:0};
+  const bike={root:new THREE.Group()},scooter={root:new THREE.Group()},activeVehicle=()=>bike;
+  const handlebars=new THREE.Group(),mobility={speed:0};
   const riding=()=>false,inWuyi=()=>true,cameraOccludersAt=()=>[floor],passageCamera={setNear(){}};
   const syncWeatherShelter=()=>{},syncChunkVisibility=()=>{},renderOriginX=0,renderOriginZ=0;
   const baseFov=65,BIKE_SPEED={sprint:1},orbitTarget=STREET_ORBIT_METRES,cameraMode='third',WALKING_EYE_HEIGHT=CHARACTER_BODY.eyeY;

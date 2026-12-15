@@ -13,6 +13,7 @@ const SUITES = [
   'tests/browser-multiplayer.mjs',
   'tests/browser-economy.mjs',
   'tests/browser-fishing.mjs',
+  'tests/browser-scooter.mjs',
 ];
 
 export function resolvePlaywrightPath() {
@@ -113,6 +114,7 @@ async function main() {
   const playwrightPath = resolvePlaywrightPath();
   const chromiumPath = resolveChromiumPath();
   const env = { ...process.env };
+  if (!env.BROWSER_QA_ROOT) env.BROWSER_QA_ROOT = 'dist';
   if (playwrightPath) env.PLAYWRIGHT_PATH = playwrightPath;
   if (chromiumPath) env.CHROMIUM_PATH = chromiumPath;
   if (!env.BROWSER_QA_TIMEOUT_MS) env.BROWSER_QA_TIMEOUT_MS = '1200000';

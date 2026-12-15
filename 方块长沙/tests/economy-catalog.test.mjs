@@ -2,16 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ACTIVITIES, CURRENCY, DEFAULT_FISHING_LOADOUT, FISHING_BAITS, FISHING_RODS, PRODUCTS,
+  quoteProduct, VEHICLE_PRODUCTS,
 } from '../src/economy-catalog.mjs';
 import { createEconomyState, equip, purchase, use } from '../src/economy-core.mjs';
+import { quoteCatch } from '../src/fish-market.mjs';
+import { normalizeVehicleLoadout, VEHICLE_PART_SLOTS } from '../src/scooter-contract.mjs';
 
-test('the eight launch products have fixed coin prices and executable effects', () => {
+test('the eight launch products have base coin prices and executable effects', () => {
   assert.deepEqual(CURRENCY, { id: 'changsha-coin', name: '长沙币' });
   const prices = {
     'confetti-cannon': 15, 'funny-mask': 48, 'hot-milk-tea': 16, 'iced-drink': 15,
     'bubble-wand': 18, 'novelty-horn': 25, 'glow-bracelet': 12, 'bouncing-duck-hat': 35,
   };
-  const toys = Object.entries(PRODUCTS).filter(([, item]) => !item.kind.startsWith('fishing-'));
+  const toys = Object.entries(PRODUCTS).filter(([sku, item]) =>
+    !item.kind.startsWith('fishing-') && !Object.hasOwn(VEHICLE_PRODUCTS, sku));
   assert.deepEqual(Object.fromEntries(toys.map(([sku, item]) => [sku, item.price])), prices);
   const effects = toys.map(([sku, item]) => {
     assert.equal(Object.isFrozen(item), true);
@@ -31,6 +35,66 @@ test('the eight launch products have fixed coin prices and executable effects', 
   ]));
   assert.deepEqual(Object.entries(PRODUCTS).filter(([, item]) => item.giftable).map(([sku]) => sku),
     ['hot-milk-tea', 'iced-drink']);
+});
+
+test('scooter quotes and part SKUs match the vehicle catalog and loadout contract', () => {
+  const prices = {
+    scooter: 600, 'scooter-rental': 12,
+    'scooter-paint-xiangjiang-blue': 120, 'scooter-paint-chili-red': 120, 'scooter-horn-dual': 40,
+    'scooter-rear-delivery-box': 90, 'scooter-rear-utility-box': 70,
+    'scooter-front-rattan-basket': 55, 'scooter-wind-plaid-quilt': 75,
+  };
+  assert.deepEqual(Object.fromEntries(Object.keys(VEHICLE_PRODUCTS).map(sku => [sku, quoteProduct(sku)])), prices);
+  assert.equal(quoteProduct('constructor'), null);
+  for (const [sku, item] of Object.entries(VEHICLE_PRODUCTS)) {
+    assert.equal(PRODUCTS[sku], item);
+    if (item.kind !== 'vehicle-part') continue;
+    assert.ok(VEHICLE_PART_SLOTS.includes(item.slot));
+    assert.equal(normalizeVehicleLoadout({ modelId: 'scooter', [item.slot]: sku })[item.slot], sku);
+  }
+});
+
+test('product quotes combine shop, time and rain while preserving base and free prices', () => {
+  assert.equal(quoteProduct('funny-mask', { shopId: 'wuyi-shop' }), 51);
+  assert.equal(quoteProduct('funny-mask', { shopId: 'taiping-stall' }), 45);
+  assert.equal(quoteProduct('funny-mask', { shopId: 'riverside-kiosk' }), 49);
+  assert.equal(quoteProduct('scooter', { shopId: 'vehicle-dealer' }), 624);
+
+  const scooterAt = context => quoteProduct('scooter', { shopId: 'vehicle-dealer', ...context });
+  for (const [timeBand, hours, price] of [
+    ['morning', [6, 10.99], 606], ['midday', [11, 16.99], 624],
+    ['evening', [17, 21.99], 642], ['late-night', [0, 5.99, 22, 23.99], 654],
+  ]) {
+    assert.equal(scooterAt({ timeBand, hour: 12 }), price);
+    for (const hour of hours) assert.equal(scooterAt({ hour }), price);
+  }
+
+  const late = { shopId: 'wuyi-shop', timeBand: 'late-night' };
+  assert.equal(quoteProduct('hot-milk-tea', { ...late, weather: 'clear' }), 18);
+  assert.equal(quoteProduct('iced-drink', { ...late, weather: 'clear' }), 17);
+  assert.equal(quoteProduct('iced-drink', { ...late, weather: 'rain' }), 16);
+  assert.equal(quoteProduct('hot-milk-tea', { weather: 'clear' }), 16);
+  assert.equal(quoteProduct('hot-milk-tea', { weather: 'rain' }), 17);
+  for (const [sku, { price }] of Object.entries(PRODUCTS)) {
+    assert.equal(quoteProduct(sku, {}), price);
+    assert.equal(quoteProduct(sku, { shopId: '__proto__', timeBand: 'constructor', hour: 24, weather: {} }), price);
+    if (price === 0) assert.equal(quoteProduct(sku, { ...late, weather: 'rain' }), 0);
+  }
+});
+
+test('fish quotes reward morning demand and adjust for stall and weather', () => {
+  const fish = { speciesId: 'topmouth-culter', weightG: 590, lengthCm: 38 };
+  const at = context => quoteCatch(fish, context);
+  assert.equal(at(), 47);
+  assert.equal(at({}), 47);
+  assert.equal(at({ hour: 6 }), 51);
+  assert.equal(at({ hour: 12 }), 46);
+  assert.equal(at({ hour: 17 }), 48);
+  assert.equal(at({ hour: 22 }), 50);
+  assert.equal(at({ shopId: 'taiping-stall', timeBand: 'morning', weather: 'clear' }), 53);
+  assert.equal(at({ shopId: 'taiping-stall', timeBand: 'morning', weather: 'rain' }), 54);
+  assert.equal(at({ shopId: 'riverside-kiosk', timeBand: 'morning', weather: 'rain' }), 51);
+  assert.equal(quoteCatch({ ...fish, weightG: Infinity }, { weather: 'rain' }), null);
 });
 
 test('fishing gear offers permanent free defaults, differentiated rods and paid bait packs', () => {

@@ -3,8 +3,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { FISHING_SNAPSHOT_TTL_MS, GIFT_INVITE_MS, MAX_PAYLOAD_BYTES, MAX_ROOM_PEERS,
-  SOCIAL_CAPABILITY, validateClientMessage } from './room-protocol.mjs';
+  RIDE_CAPABILITY, RIDE_CHALLENGE_ACTIONS, RIDE_HORN_COOLDOWN_MS, RIDE_SNAPSHOT_TTL_MS,
+  SOCIAL_CAPABILITY, staticRideDisplay, validateClientMessage } from './room-protocol.mjs';
 import { createSeatOccupancy } from '../src/place-interactions.mjs';
+import { DELIVERY_ROUTES } from '../src/delivery-routes.mjs';
+import { createRideChallengeRoutes, createRideChallenges, deliveryRideRoutes } from '../src/ride-challenge.mjs';
 
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const guid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -131,9 +134,10 @@ function acceptOrigin(origin, allowed) {
 }
 
 export async function startRoomServer({ host = '127.0.0.1', port = 0, allowedOrigins = null,
-  now = () => performance.now() } = {}) {
+  now = () => performance.now(), rideRoutes = deliveryRideRoutes(DELIVERY_ROUTES) } = {}) {
   const allowed = allowedOrigins === null ? null : new Set(allowedOrigins);
   const rooms = new Map();
+  const routes = createRideChallengeRoutes(rideRoutes);
   const sockets = new Set();
   const server = http.createServer((_req, res) => res.writeHead(404).end());
   server.on('upgrade', (req, socket, head) => {
@@ -151,10 +155,12 @@ export async function startRoomServer({ host = '127.0.0.1', port = 0, allowedOri
     sockets.add(socket);
     const joinDeadline = setTimeout(() => socket.destroy(), 10000);
     const peerId = randomUUID();
-    let room, roomCode, member, seats;
-    function broadcast(message, {social = false, includeSelf = false} = {}) {
+    let room, roomCode, member, seats, challenges;
+    function broadcast(message, {social = false, ride = false, includeSelf = false} = {}) {
       for (const [id, peer] of room) {
-        if ((includeSelf || id !== peerId) && (!social || peer.member.social)) peer.send(message);
+        if ((includeSelf || id !== peerId) && (!social || peer.member.social) && (!ride || peer.supported)) {
+          peer.send(message);
+        }
       }
     }
     const error = code => transport.send({ v: 1, type: 'error', code });
@@ -203,7 +209,18 @@ export async function startRoomServer({ host = '127.0.0.1', port = 0, allowedOri
       if (message.type === 'join') {
         if (room) return error('already_joined');
         roomCode = message.roomCode;
-        const entry = rooms.get(roomCode) ?? {members: new Map(), seats: createSeatOccupancy()};
+        let entry = rooms.get(roomCode);
+        if (!entry) {
+          const members = new Map();
+          entry = {members, seats: createSeatOccupancy(), challenges: createRideChallenges({
+            routes, now, newId: randomUUID, members,
+            publish(event, recipients) {
+              for (const [id, peer] of members) {
+                if (peer.supported && (!recipients || recipients.includes(id))) peer.send(event);
+              }
+            },
+          })};
+        }
         const {members} = entry;
         if (members.size >= MAX_ROOM_PEERS) {
           error('room_full');
@@ -211,19 +228,25 @@ export async function startRoomServer({ host = '127.0.0.1', port = 0, allowedOri
         }
         room = members;
         seats = entry.seats;
+        challenges = entry.challenges;
         clearTimeout(joinDeadline);
         member = {peerId, name: message.name, avatar: message.avatar, state: null,
-          ...(message.social && {social: message.social})};
+          ...(message.social && {social: message.social}), ...(message.ride && {ride: message.ride})};
         const at = now();
         const roster = Array.from(room.values(), peer => {
           const {member: latest, fishingAt} = peer;
           const {state} = latest;
-          if (!state?.fishing || at - fishingAt < FISHING_SNAPSHOT_TTL_MS) return latest;
-          return {...latest, state: {...state, fishing: null,
-            heldItem: state.heldItem === 'fish-trophy' ? null : state.heldItem}};
+          if (!state) return latest;
+          const snapshot = {...state};
+          if (snapshot.ride) snapshot.ride = staticRideDisplay(snapshot.ride);
+          if (snapshot.fishing && at - fishingAt >= FISHING_SNAPSHOT_TTL_MS) {
+            snapshot.fishing = null;
+            if (snapshot.heldItem === 'fish-trophy') snapshot.heldItem = null;
+          }
+          return {...latest, state: snapshot};
         });
         const welcome = {v: 1, type: 'welcome', peerId, roomCode, peers: [...roster],
-          ...(member.social && {social: SOCIAL_CAPABILITY})};
+          ...(member.social && {social: SOCIAL_CAPABILITY}), ...(member.ride && {ride: RIDE_CAPABILITY})};
         while (Buffer.byteLength(JSON.stringify(welcome)) > MAX_PAYLOAD_BYTES) welcome.peers.pop();
         transport.send(welcome);
         for (const peer of roster.slice(welcome.peers.length)) transport.send({v: 1, type: 'peer_join', ...peer});
@@ -232,25 +255,44 @@ export async function startRoomServer({ host = '127.0.0.1', port = 0, allowedOri
             transport.send({v: 1, type: 'peer_sit', peerId: seat.actorId, seatId: seat.seatId});
           }
         }
-        room.set(peerId, {member, send: transport.send, lastInviteSeq: -1, invite: null});
+        if (member.ride) for (const snapshot of challenges.snapshots()) transport.send(snapshot);
+        room.set(peerId, {member, supported: Boolean(member.ride), send: transport.send,
+          lastInviteSeq: -1, invite: null, hornSeq: -1, hornAt: -Infinity,
+          get state() { return member.state; }});
         rooms.set(roomCode, entry);
         return broadcast({ v: 1, type: 'peer_join', ...member });
       }
       if (!room) return error('join_required');
       const { v, type, ...fields } = message;
+      if (RIDE_CHALLENGE_ACTIONS.includes(type)) {
+        if (!member.ride || !challenges.act(peerId, message)) return error('ride_challenge_unavailable');
+        return;
+      }
+      if (type === 'ride_horn') {
+        const own = room.get(peerId);
+        const at = now();
+        if (!member.ride || own.state?.mode !== 'bike' || at - own.stateAt >= RIDE_SNAPSHOT_TTL_MS ||
+            fields.seq <= own.hornSeq) return;
+        own.hornSeq = fields.seq;
+        if (at - own.hornAt < RIDE_HORN_COOLDOWN_MS) return;
+        own.hornAt = at;
+        return broadcast({v, type: 'peer_ride_horn', peerId, seq: fields.seq}, {ride: true});
+      }
       if (!['state', 'bubble', 'pose'].includes(type)) return socialAction(message);
       if (type === 'state') {
         const previous = member.state;
         if (previous && fields.seq <= previous.seq) return;
         member.state = fields;
         const own = room.get(peerId);
-        if (fields.fishing) own.fishingAt = now();
+        own.stateAt = now();
+        if (fields.fishing) own.fishingAt = own.stateAt;
         const seatId = seats.getActorSeat(peerId)?.seatId;
         if (seatId && own.seatInState === seatId && fields.mode !== 'sit') {
           seats.standUp(peerId);
           broadcast({v, type: 'peer_stand', peerId, seatId}, {social: true, includeSelf: true});
         }
         own.seatInState = fields.mode === 'sit' ? seatId : undefined;
+        challenges.sample(peerId);
       }
       broadcast({ v, type: 'peer_' + type, peerId, ...fields });
     });
@@ -261,6 +303,7 @@ export async function startRoomServer({ host = '127.0.0.1', port = 0, allowedOri
       if (!room) return;
       seats.standUp(peerId);
       room.delete(peerId);
+      challenges.drop(peerId);
       for (const peer of room.values()) if (peer.invite?.targetId === peerId) peer.invite = null;
       if (room.size) broadcast({ v: 1, type: 'peer_leave', peerId });
       else rooms.delete(roomCode);
@@ -269,6 +312,9 @@ export async function startRoomServer({ host = '127.0.0.1', port = 0, allowedOri
   });
   server.listen(port, host);
   await once(server, 'listening');
+  const sweep = setInterval(() => { for (const room of rooms.values()) room.challenges.sweep(); }, 250);
+  sweep.unref();
+  server.once('close', () => clearInterval(sweep));
   const address = server.address();
   return {
     server, port: address.port, url: 'ws://' + (host.includes(':') ? '[' + host + ']' : host) + ':' + address.port,

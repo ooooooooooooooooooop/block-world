@@ -1,5 +1,6 @@
 import {
-  beginFishingCast, createEconomyState, ECONOMY_CODES, economyResult, equip, keepCatch,
+  advanceDelivery, beginDelivery, beginFishingCast, beginVehicleRide, cancelDelivery, completeDelivery,
+  createEconomyState, ECONOMY_CODES, economyResult, endVehicleRide, equip, equipVehiclePart, keepCatch,
   purchase, readEconomyState, releaseCatch, selectFishingGear, sellCatch, settle, use,
 } from './economy-core.mjs';
 
@@ -75,6 +76,7 @@ function transact(db, mode, update) {
 // options.indexedDB can supply a native-compatible adapter. The namespace is fixed.
 // All methods except close return a promise. A drink use with another target is a gift.
 export function openEconomyStore(options = {}) {
+  const { deliveryWorld, canMountScooter, pricingContext } = options;
   let closed = false;
   let connection;
   const ready = connect(options).then(db => {
@@ -100,7 +102,7 @@ export function openEconomyStore(options = {}) {
   return Object.freeze({
     snapshot: () => run('readonly', readEconomyState),
     settle: completedActivity => run('readwrite', state => settle(state, completedActivity)),
-    purchase: input => run('readwrite', state => purchase(state, input)),
+    purchase: input => run('readwrite', state => purchase(state, input, pricingContext)),
     use: input => run('readwrite', state => use(state, input)),
     equip: input => run('readwrite', state => equip(state, input)),
     beginFishingCast: input => run('readwrite', state => beginFishingCast(state, input)),
@@ -108,6 +110,16 @@ export function openEconomyStore(options = {}) {
     releaseCatch: input => run('readwrite', state => releaseCatch(state, input)),
     sellCatch: input => run('readwrite', state => sellCatch(state, input)),
     selectFishingGear: input => run('readwrite', state => selectFishingGear(state, input)),
+    equipVehiclePart: input => run('readwrite', state => equipVehiclePart(state, input)),
+    // The mount callback checks world feasibility synchronously. Publish the mount after commit.
+    beginVehicleRide: input => input?.kind === 'bike'
+      ? Promise.resolve(beginVehicleRide(null, input))
+      : run('readwrite', state => beginVehicleRide(state, input, canMountScooter)),
+    endVehicleRide: input => run('readwrite', state => endVehicleRide(state, input)),
+    beginDelivery: input => run('readwrite', state => beginDelivery(state, input, deliveryWorld)),
+    advanceDelivery: input => run('readwrite', state => advanceDelivery(state, input, deliveryWorld)),
+    completeDelivery: input => run('readwrite', state => completeDelivery(state, input, deliveryWorld)),
+    cancelDelivery: input => run('readwrite', state => cancelDelivery(state, input)),
     close() {
       closed = true;
       connection?.close();

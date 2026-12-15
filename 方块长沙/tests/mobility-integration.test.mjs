@@ -221,9 +221,11 @@ test('world mounts, brakes before a forbidden surface, dismounts and restores ol
   assert.equal(world.getState().mobility.distanceRidden,999);
   assert.equal(await world.restore({...original,mobility:{...stopped.mobility,speed:18}}),true);
   assert.equal(world.getState().mobility.mode,'ride');
+  assert.equal(world.getRideDisplay().kind,'bike');
   assert.equal(world.getState().mobility.speed,0);
   assert.equal(world.getState().mobility.distanceRidden,stopped.mobility.distanceRidden);
   assert.equal(world.requestBikeToggle().mode,'walk');
+  assert.equal(world.getRideDisplay(),null);
   world.update(.05,{jump:true});
   assert.equal(world.getState().y,world.getWalkingSurfaceAt(world.getState()));
   world.setCameraFov(70);world.setPhotoMode(true);world.setCameraFov(42);world.setPhotoMode(false);

@@ -22,6 +22,8 @@
     <div id="touch-actions">
       <button id="touch-interact" type="button">互动</button>
       <button id="touch-bike" type="button" aria-pressed="false">骑行</button>
+      <button id="touch-brake" type="button" hidden>刹车</button>
+      <button id="touch-wheelie" type="button" hidden>翘头</button>
     </div>
   </div>
   <section id="street-life-bar" hidden aria-label="街头互动">
@@ -65,6 +67,28 @@
     </section>
   </header>
   <div id="target-bearing" hidden aria-live="polite"></div>
+  <div class="ride-hud">
+    <section id="delivery-board" class="ride-hud-card" aria-label="街头配送" hidden>
+      <div class="ride-hud-row">
+        <button id="delivery-toggle" type="button" aria-expanded="false" aria-controls="delivery-details">配送</button>
+        <span id="delivery-status" hidden></span>
+      </div>
+      <div id="delivery-details" hidden>
+        <div id="delivery-offers"></div>
+        <p id="delivery-feedback" role="status" hidden></p>
+        <button id="delivery-action" type="button" hidden></button>
+        <button id="delivery-cancel" type="button" hidden>取消配送</button>
+        <button id="delivery-direction" type="button" aria-pressed="false" hidden>隐藏配送方向</button>
+      </div>
+    </section>
+    <section id="ride-challenge" class="ride-hud-card" aria-label="骑行比拼" hidden>
+      <div class="ride-hud-row">
+        <span id="ride-challenge-status" role="status"></span>
+        <button id="ride-challenge-action" type="button" hidden></button>
+      </div>
+    </section>
+    <div id="drink-status" class="ride-hud-card" hidden></div>
+  </div>
   <div id="compass" hidden aria-label="当前朝向"><span>朝向</span><strong id="compass-direction">北</strong><i></i></div>
   <div id="arrival-banner" role="status" aria-live="polite" hidden></div>
   <button id="minimap-button" hidden aria-label="打开城市地图" aria-describedby="mini-next-stop"><canvas id="mini-map" width="196" height="196" aria-label="当前位置附近的真实地图"></canvas><span>地图 <kbd>M</kbd> · 本次漫游足迹</span><span id="mini-next-stop" hidden></span></button>
@@ -97,9 +121,15 @@
   </section>
   <div id="walk-hint" hidden><kbd>WASD</kbd> <span>沿街行走</span> · <span>按住鼠标拖动视角 ·</span> <kbd>Shift / 空格</kbd> <span>快走 / 跳跃</span> · <kbd>E</kbd> <span>互动</span> · <kbd>R</kbd> <span>骑行</span> · <kbd>M</kbd> <span>地图</span></div>
   <div id="route-card" hidden><div><span class="route-icon">↗</span><p><small id="route-phase">沿道路前往</small><strong id="route-name"></strong></p><button id="cancel-route" class="icon-button" aria-label="取消路线">×</button></div><p id="route-distance"></p><button id="auto-walk" class="secondary">沿路线前行</button></div>
-  <nav id="toolbar" hidden aria-label="游戏快捷栏"><button id="wallet-button" type="button" title="钱包" aria-label="钱包" aria-controls="shop-panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3zm2 2v8h14V8zm9 2h4v4h-4z"/></svg><span>钱包</span><strong id="wallet-balance">0</strong></button><button id="inventory-button" type="button" title="背包" aria-label="背包" aria-controls="inventory-panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v3h4v15H4V6h4zm2 2v1h4V5zM7 9v2h10V9zm0 4v5h10v-5z"/></svg><span>背包</span></button><button id="shop-button" type="button" title="商店" aria-label="商店" aria-controls="shop-panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18l1 5H2zm2 7h14v9H5zm3 2v5h3v-5zm5 0v3h3v-3z"/></svg><span>商店</span></button><button id="map-button" title="地图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zm6 1v10l6 2V8z"/></svg><span>地图</span><kbd>M</kbd></button><button id="tasks-button" title="任务"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v3h3v15H3V6h3zm0 6v2h2V9zm4 0v2h8V9zm-4 5v2h2v-2zm4 0v2h8v-2z"/></svg><span>任务</span><kbd>J</kbd></button><button id="bike-button" title="轻骑行切换"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M2 13h7v7H2zm2 2v3h3v-3zm11-2h7v7h-7zm2 2v3h3v-3zM6 6h4v2H9v1h8V7h-2V5h5v2h-1v6h-2v-2h-7v4h5v2H8v-4H7v-2h1V8H6z"/></svg><span>骑行</span><kbd>R</kbd></button><button id="bell-button" title="车铃" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4v2h3v3h2v7h2v3H3v-3h2V8h2V5h3zm0 16h4v2h-4z"/></svg><span>车铃</span><kbd>G</kbd></button><span id="bike-status" hidden></span><button id="friends-button" title="好友同屏" aria-label="好友同屏" aria-haspopup="dialog" aria-controls="friends-panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h6v6H3zm12 0h6v6h-6zM1 13h10v7H1zm12 0h10v7H13z"/></svg><span>好友</span></button><button id="settings-button" title="设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4v3h4v3h3v8h-3v3h-4v3h-4v-3H6v-3H3V8h3V5h4zm0 7v6h4V9z"/></svg><span>设置</span><kbd></kbd></button><button id="help-button" title="帮助"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v18H3zm5 4v3h3V9h3v2h-3v4h3v-2h3V7zm3 10v2h3v-2z"/></svg><span>帮助</span><kbd>H</kbd></button><details id="tools-menu" class="tools-menu"><summary id="tools-menu-toggle" title="更多工具" aria-label="更多工具"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h4v4H4zm6 0h4v4h-4zm6 0h4v4h-4z"/></svg><span>工具</span></summary><div class="tools-menu-list" role="group" aria-label="次级工具"><button id="journey-button" title="漫游护照"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h10v2h3v16H4zM7 7h6v2H7zm0 4h6v2H7zm0 4h4v2H7z"/></svg><span>护照</span><kbd>B</kbd></button><button id="camera-button" title="相机"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v3h5v15H3V6h5zm1 6v2H7v5h2v2h6v-2h2v-5h-2V9zm2 2h2v5h-2z"/></svg><span>相机</span><kbd>C</kbd></button><button id="album-button" title="相册"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v18H3zm3 3v12h12V6zm1 9 3-4 3 3 2-2 2 4H7z"/></svg><span>相册</span><kbd>P</kbd></button><button id="guide-button" title="图鉴"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h8v2h2V4h8v16h-8v2h-2v-2H3zm3 3v10h5V7zm7 0v10h5V7z"/></svg><span>图鉴</span><kbd>N</kbd></button><button id="touch-photo" type="button" title="拍照" aria-label="拍照"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v3h5v15H3V6h5zm1 6v2H7v5h2v2h6v-2h2v-5h-2V9zm2 2h2v5h-2z"/></svg><span>拍照</span></button></div></details></nav>
+  <nav id="toolbar" hidden aria-label="游戏快捷栏"><button id="wallet-button" type="button" title="钱包" aria-label="钱包" aria-controls="shop-panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v12H3zm2 2v8h14V8zm9 2h4v4h-4z"/></svg><span>钱包</span><strong id="wallet-balance">0</strong></button><button id="inventory-button" type="button" title="背包" aria-label="背包" aria-controls="inventory-panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v3h4v15H4V6h4zm2 2v1h4V5zM7 9v2h10V9zm0 4v5h10v-5z"/></svg><span>背包</span></button><button id="shop-button" type="button" title="商店" aria-label="商店" aria-controls="shop-panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18l1 5H2zm2 7h14v9H5zm3 2v5h3v-5zm5 0v3h3v-3z"/></svg><span>商店</span></button><button id="map-button" title="地图"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zm6 1v10l6 2V8z"/></svg><span>地图</span><kbd>M</kbd></button><button id="bike-button" title="轻骑行切换"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M2 13h7v7H2zm2 2v3h3v-3zm11-2h7v7h-7zm2 2v3h3v-3zM6 6h4v2H9v1h8V7h-2V5h5v2h-1v6h-2v-2h-7v4h5v2H8v-4H7v-2h1V8H6z"/></svg><span>骑行</span><kbd>R</kbd></button><button id="bell-button" title="车铃" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4v2h3v3h2v7h2v3H3v-3h2V8h2V5h3zm0 16h4v2h-4z"/></svg><span>车铃</span><kbd>G</kbd></button><span id="bike-status" hidden></span><button id="friends-button" title="好友同屏" aria-label="好友同屏" aria-haspopup="dialog" aria-controls="friends-panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h6v6H3zm12 0h6v6h-6zM1 13h10v7H1zm12 0h10v7H13z"/></svg><span>好友</span></button><button id="settings-button" title="设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4v3h4v3h3v8h-3v3h-4v3h-4v-3H6v-3H3V8h3V5h4zm0 7v6h4V9z"/></svg><span>设置</span><kbd></kbd></button><button id="help-button" title="帮助"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v18H3zm5 4v3h3V9h3v2h-3v4h3v-2h3V7zm3 10v2h3v-2z"/></svg><span>帮助</span><kbd>H</kbd></button><details id="tools-menu" class="tools-menu"><summary id="tools-menu-toggle" title="更多工具" aria-label="更多工具"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10h4v4H4zm6 0h4v4h-4zm6 0h4v4h-4z"/></svg><span>工具</span></summary><div class="tools-menu-list" role="group" aria-label="次级工具"><button id="tasks-button" title="任务"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v3h3v15H3V6h3zm0 6v2h2V9zm4 0v2h8V9zm-4 5v2h2v-2zm4 0v2h8v-2z"/></svg><span>任务</span><kbd>J</kbd></button><button id="journey-button" title="漫游护照"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h10v2h3v16H4zM7 7h6v2H7zm0 4h6v2H7zm0 4h4v2H7z"/></svg><span>护照</span><kbd>B</kbd></button><button id="camera-button" title="相机"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v3h5v15H3V6h5zm1 6v2H7v5h2v2h6v-2h2v-5h-2V9zm2 2h2v5h-2z"/></svg><span>相机</span><kbd>C</kbd></button><button id="album-button" title="相册"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h18v18H3zm3 3v12h12V6zm1 9 3-4 3 3 2-2 2 4H7z"/></svg><span>相册</span><kbd>P</kbd></button><button id="guide-button" title="图鉴"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h8v2h2V4h8v16h-8v2h-2v-2H3zm3 3v10h5V7zm7 0v10h5V7z"/></svg><span>图鉴</span><kbd>N</kbd></button><button id="touch-photo" type="button" title="拍照" aria-label="拍照"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v3h5v15H3V6h5zm1 6v2H7v5h2v2h6v-2h2v-5h-2V9zm2 2h2v5h-2z"/></svg><span>拍照</span></button></div></details></nav>
   <section id="shop-panel" role="dialog" aria-modal="true" class="panel economy-panel" hidden aria-labelledby="shop-title"></section>
   <section id="inventory-panel" role="dialog" aria-modal="true" class="panel economy-panel" hidden aria-labelledby="inventory-title"></section>
+  <template id="vehicle-ui-template">
+    <section id="vehicle-picker" class="economy-section"></section>
+    <section id="vehicle-loadout" class="economy-section">
+      <div id="vehicle-preview"></div>
+    </section>
+  </template>
   <div id="modal-backdrop" hidden aria-hidden="true"></div>
   <section id="friends-panel" class="dialog" role="dialog" aria-modal="true" aria-labelledby="friends-title" hidden>
     <button class="close" data-close="friends-panel" aria-label="关闭好友同屏">×</button>

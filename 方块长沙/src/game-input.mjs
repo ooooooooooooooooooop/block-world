@@ -5,8 +5,20 @@ export const ACTION_KEYS = Object.freeze({ Escape:'back', KeyM:'map', KeyC:'came
   KeyP:'album', KeyB:'journey', KeyN:'guide', KeyJ:'tasks', KeyH:'help',
   KeyV:'view', KeyF:'shutter', KeyE:'interact', KeyR:'bike', KeyG:'bell' });
 const MOVEMENT = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown',
-  'ArrowLeft','ArrowRight','Space','ShiftLeft','ShiftRight']);
+  'ArrowLeft','ArrowRight','Space','ShiftLeft','ShiftRight','KeyQ']);
+const TOUCH_RIDE_ACTIONS = ['touch-brake', 'touch-wheelie'];
 const FOCUSABLE = 'button, input, select, textarea, a[href], summary, [tabindex], [contenteditable="true"]';
+
+function rideActions(held, {movement, mobility}) {
+  const riding = movement && mobility?.mode === 'ride';
+  const scooter = riding && mobility.vehicleKind === 'scooter';
+  const back = held.has('KeyS') || held.has('ArrowDown');
+  const forward = held.has('KeyW') || held.has('ArrowUp');
+  return {
+    brake: Boolean(riding && (held.has('Space') || held.has('touch-brake') || (back && (scooter || !forward)))),
+    wheelie: Boolean(scooter && (held.has('KeyQ') || held.has('touch-wheelie'))),
+  };
+}
 
 function canFocus(element) {
   return element?.isConnected && !element.closest('[hidden], [inert]') &&
@@ -44,33 +56,84 @@ export function trapModalTab(event, panel) {
 
 export function bindGameInput({ canvas, movePad, getContext, getModal, onAction, onManualMove, onLockError, onInputBlocked, onTouchStop }) {
   const win = canvas.ownerDocument.defaultView, doc = canvas.ownerDocument;
-  const keys = new Set(), sampledKeys = new Set(), changes = [], removers = [];
+  const keys = new Set(), sampledKeys = new Set(), removers = [];
+  const ridePointers = new Map(), presses = new Set();
+  let changes = [];
   const now = () => win.performance?.now() ?? performance.now();
-  let sampledAt = now();
+  let sampledAt = now(), clearedAt = sampledAt;
+  let previousContext;
   let drag = false, travel = 0, lastX = 0, lastY = 0, yaw = 0, pitch = 0;
   let orbitWheel = 0;
   function listen(target, type, fn, options) { target.addEventListener(type, fn, options);
     removers.push(() => target.removeEventListener(type, fn, options)); }
-  const touch = movePad && bindTouchControls({ canvas, pad: movePad, listen, getContext,
+  const touch = movePad && bindTouchControls({ canvas, pad: movePad, listen, getContext: inputContext,
     onLook(dx, dy) { yaw += dx; pitch += dy; }, onMove: onManualMove, onStop: onTouchStop });
-  function clear() { keys.clear(); sampledKeys.clear(); changes.length = 0; sampledAt = now();
-    touch?.clear(); drag = false; yaw = pitch = orbitWheel = 0; canvas.style.cursor = ''; }
-  function changeKey(e, down) {
-    if (keys.has(e.code) === down) return;
-    if (down) keys.add(e.code); else keys.delete(e.code);
-    const clock = now(), stamp = Number(e.timeStamp);
+  function clear() {
+    keys.clear(); sampledKeys.clear(); changes.length = 0; presses.clear(); clearedAt = now();
+    for (const [code, {button, id}] of ridePointers) {
+      ridePointers.delete(code);
+      if (button.hasPointerCapture(id)) button.releasePointerCapture(id);
+    }
+    touch?.clear(); drag = false; yaw = pitch = orbitWheel = 0; canvas.style.cursor = '';
+  }
+  function changeKey(code, down, timeStamp) {
+    if (keys.has(code) === down) return;
+    if (down) keys.add(code); else keys.delete(code);
+    const clock = now(), stamp = Number(timeStamp);
     // Event and frame timestamps share the page's monotonic clock. Late events
     // cannot rewrite a frame already simulated; repeated keydowns add no time.
     const at = Number.isFinite(stamp) && stamp >= 0 && stamp <= clock + 1 ? stamp : clock;
-    changes.push({ at: Math.max(sampledAt, changes.at(-1)?.at ?? 0, at), code: e.code, down });
+    changes.push({ at: Math.max(sampledAt, clearedAt, changes.at(-1)?.at ?? 0, at), code, down });
   }
   function typing(target) { return target?.isContentEditable ||
     target?.tagName==='TEXTAREA' || (target?.tagName==='INPUT' && !['range','checkbox','button'].includes(target.type)); }
+  function inputContext() {
+    const context = getContext(), modal = getModal?.();
+    const blocked = Boolean(doc.hidden || context.panel || modal || typing(doc.activeElement));
+    // Ride callers supply the live mobility snapshot alongside the play session.
+    const {mode, vehicleKind} = context.mobility ?? {};
+    const current = [context.mode, context.panel, modal, context.movement, blocked, mode, vehicleKind];
+    const changed = previousContext?.some((value, index) => value !== current[index]);
+    previousContext = current;
+    if (changed) clear();
+    return blocked ? {...context, movement:false, look:false} : context;
+  }
+  inputContext();
+  for (const code of TOUCH_RIDE_ACTIONS) {
+    const button = doc.getElementById?.(code);
+    if (!button) continue;
+    const action = code === 'touch-brake' ? 'brake' : 'wheelie';
+    listen(button, 'pointerdown', e => {
+      const context = inputContext();
+      if (e.pointerType !== 'touch' || ridePointers.has(code) || !context.movement ||
+          context.mobility?.mode !== 'ride' || (action === 'wheelie' && context.mobility.vehicleKind !== 'scooter')) return;
+      e.preventDefault();
+      button.setPointerCapture(e.pointerId);
+      ridePointers.set(code, {button, id:e.pointerId});
+      changeKey(code, true, e.timeStamp);
+      onManualMove?.();
+    });
+    function endPress(e) {
+      const context = inputContext();
+      if (ridePointers.get(code)?.id !== e.pointerId) return;
+      ridePointers.delete(code);
+      if (e.type === 'pointerup') changeKey(code, false, e.timeStamp);
+      else {
+        // Cancel this finger's pending intent and preserve the other controls.
+        keys.delete(code);
+        sampledKeys.delete(code);
+        changes = changes.filter(change => change.code !== code);
+        if (!rideActions(sampledKeys, context)[action]) presses.delete(action);
+      }
+      if (button.hasPointerCapture(e.pointerId)) button.releasePointerCapture(e.pointerId);
+    }
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) listen(button, type, endPress);
+  }
   listen(win, 'keydown', e => {
     const action = ACTION_KEYS[e.code];
     if (e.defaultPrevented) { if (action === 'back') clear(); return; }
     if (action === 'back') { e.preventDefault(); clear(); if (!e.repeat) onAction(action); return; }
-    const context = getContext();
+    const context = inputContext();
     const modal = getModal?.();
     if (modal && e.code === 'Tab') {
       trapModalTab(e, modal);
@@ -83,15 +146,16 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
     }
     if (typing(doc.activeElement)) return;
     if ((action==='bike'||action==='bell')&&!context.movement) return;
-    if (action) { if (e.repeat) return; e.preventDefault(); onAction(action); return; }
+    if (action) { if (e.repeat) return; e.preventDefault(); onAction(action); inputContext(); return; }
     if (MOVEMENT.has(e.code) && context.movement) {
+      if (e.code === 'KeyQ' && (context.mobility?.mode !== 'ride' || context.mobility.vehicleKind !== 'scooter')) return;
       if(e.code==='Space'&&doc.activeElement?.matches?.('button, summary, input, select'))return;
       e.preventDefault();
       if(e.repeat&&!keys.has(e.code))return;
-      changeKey(e, true); onManualMove?.();
+      changeKey(e.code, true, e.timeStamp); onManualMove?.();
     }
   });
-  listen(win, 'keyup', e => { if (MOVEMENT.has(e.code)) changeKey(e, false); });
+  listen(win, 'keyup', e => { if (MOVEMENT.has(e.code)) changeKey(e.code, false, e.timeStamp); });
   listen(canvas, 'mousedown', e => {
     if (!getContext().look || ![0,2].includes(e.button)) return;
     if (e.button === 2 && doc.pointerLockElement) doc.exitPointerLock();
@@ -128,20 +192,23 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
     if(typing(e.target)){clear();onInputBlocked?.();}
   });
   listen(win, 'blur', clear);
-  listen(doc, 'visibilitychange', () => { if (doc.hidden) clear(); });
+  listen(win, 'pagehide', clear);
+  listen(win, 'pageshow', clear);
+  listen(doc, 'visibilitychange', clear);
   function movement(held, context) {
     const analog = context.movement && touch?.vector;
     const run = context.movement && (held.has('ShiftLeft')||held.has('ShiftRight'));
-    const jump = context.movement && held.has('Space');
-    if (analog && (analog.forward || analog.right)) return { ...analog, analog: true, run, jump };
+    const scooter = context.mobility?.mode === 'ride' && context.mobility.vehicleKind === 'scooter';
+    const actions = {run, jump: context.movement && !scooter && held.has('Space'), ...rideActions(held, context)};
+    if (analog && (analog.forward || analog.right)) return { ...analog, analog: true, ...actions };
     return {
       forward: context.movement ? Number(held.has('KeyW')||held.has('ArrowUp'))-Number(held.has('KeyS')||held.has('ArrowDown')) : 0,
       right: context.movement ? Number(held.has('KeyD')||held.has('ArrowRight'))-Number(held.has('KeyA')||held.has('ArrowLeft')) : 0,
-      run, jump,
+      ...actions,
     };
   }
-  function sample() {
-    const context = getContext(), result = {
+  function sample(context) {
+    const result = {
       ...movement(keys, context),
       yawDelta: context.look ? yaw : 0, pitchDelta: context.look ? pitch : 0,
       ...(context.movement && orbitWheel ? {orbitZoom:{pixels:orbitWheel}} : {}),
@@ -151,30 +218,41 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
   function consumeFrame(start, end) {
     if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end < sampledAt)
       throw new RangeError('Input frame must advance the monotonic clock');
-    const context = getContext(), look = sample(), intervals = [];
+    const context = inputContext(), look = sample(context), intervals = [];
     // Keep every pending transition. Compress its chronological time into the
     // capped simulation budget instead of dropping an early completed tap.
-    const sourceStart = Math.min(start, sampledAt), scale = end > sourceStart ? (end-start)/(end-sourceStart) : 0;
+    const sourceStart = Math.min(start, Math.max(sampledAt, clearedAt)), scale = end > sourceStart ? (end-start)/(end-sourceStart) : 0;
     let at = sourceStart, used = 0;
     const add = until => {
-      if (until > at && scale > 0) intervals.push({ dt: (until-at)/1000*scale, input: {
-        ...movement(sampledKeys, context), yawDelta: 0, pitchDelta: 0 } });
+      if (until > at && scale > 0) {
+        intervals.push({ dt: (until-at)/1000*scale, input: {
+          ...movement(sampledKeys, context), brakePressed:presses.has('brake'),
+          wheeliePressed:presses.has('wheelie'), yawDelta: 0, pitchDelta: 0 } });
+        presses.clear();
+      }
       at = Math.max(at, until);
     };
-    // Explicit menu, focus and visibility clearing still discard stale intent.
-    // A slow active frame retains short taps and carries the final held state.
+    // Presses follow the aggregate action, so pressing a second binding for
+    // an already held action does not retrigger it. A press at the exact end
+    // of an active frame goes on the first interval of the following frame.
     for (const change of changes) {
       if (change.at > end) break;
       add(Math.max(sourceStart, change.at));
+      const before = rideActions(sampledKeys, context);
       if (change.down) sampledKeys.add(change.code); else sampledKeys.delete(change.code);
+      const after = rideActions(sampledKeys, context);
+      if (after.brake && !before.brake) presses.add('brake');
+      if (after.wheelie && !before.wheelie) presses.add('wheelie');
       used++;
     }
     add(end); changes.splice(0, used); sampledAt = end;
+    if (start === end) presses.clear();
     if (intervals.length) {
       const {yawDelta,pitchDelta,orbitZoom} = look;
       Object.assign(intervals[0].input, {yawDelta,pitchDelta,...(orbitZoom?{orbitZoom}:{})});
     }
     return intervals;
   }
-  return { clear, sample, consumeFrame, dispose() { clear(); for (const remove of removers) remove(); touch?.dispose(); } };
+  return { clear, sample: () => sample(inputContext()), consumeFrame,
+    dispose() { clear(); for (const remove of removers) remove(); touch?.dispose(); } };
 }

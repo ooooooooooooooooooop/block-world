@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import {createPixelPalette,boxSurfaceUV} from './pixel-surfaces.mjs';
 import {PLAYER_APPEARANCE_OPTIONS, normalizePlayerAppearance} from './player-appearance.mjs';
+import {vehicleProfile} from './scooter-contract.mjs';
+import {applyScooterPose, scooterSteer} from './scooter-model.mjs';
 
 export const CHARACTER_PART_BUDGET = 48;
 export const CHARACTER_SURFACE_PART_LIMITS = {cloth:20,skin:5,flat:7,hair:7,leather:4,glow:1};
@@ -14,6 +16,13 @@ export const CHARACTER_BIKE_CONTACTS = Object.freeze({
   saddle:Object.freeze([0,.9025,.18]),
   gripX:.275, gripY:1.03, gripZ:.07, steeringPivotZ:-.5,
   pedalX:.126, pedalY:.4475, pedalTravelZ:.028,
+});
+const scooterContacts = vehicleProfile('scooter').contacts;
+export const CHARACTER_SCOOTER_CONTACTS = Object.freeze({
+  saddle: scooterContacts.saddle,
+  grip: scooterContacts.grip,
+  footboard: scooterContacts.foot,
+  steeringPivotZ: scooterContacts.frontWheel[2],
 });
 const THIGH=.385, SHIN=.365, ANKLE_Y=.09;
 const UPPER_ARM=.265, LOWER_ARM=.225, HAND_REACH=.08;
@@ -462,8 +471,9 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   seatContact.position.y=-PELVIS_HEIGHT/2;
   pelvis.add(seatContact);
   function pose({mode='idle',steer=0,phase=0,speed=0,run=false,dt=0,polish=false,idlePhase=phase,
-    umbrellaOpen=false,handGlow=false,lantern=false,bikePitch=0,bikeLean=0,trick=null}={}) {
-    const cycling=mode==='bike';
+    umbrellaOpen=false,handGlow=false,lantern=false,bikePitch=0,bikeLean=0,
+    pitch=bikePitch,lean=bikeLean,trick=null}={}) {
+    const scooter=mode==='scooter', cycling=mode==='bike'||scooter;
     const jumping=mode==='jump';
     const seated=mode==='seated', carrying=Boolean(streetHand?.userData.visual)&&!cycling;
     const toy=cycling?null:root.userData.streetToyPose;
@@ -472,12 +482,18 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     const blend=dt>0&&!(wasCycling&&!cycling)?1-Math.exp(-18*dt):1;
     wasCycling=cycling;
     const trickLift=trick?Math.sin(trick.progress*Math.PI):0;
-    rig.rotation.set(cycling?bikePitch:0,trick?.action==='spin'?2*Math.PI*trick.progress:0,cycling?bikeLean:0);
-    rig.position.set(trick?.action==='step-left'?-.18*trickLift:trick?.action==='step-right'?.18*trickLift:0,
-      trick?.action==='hop'?.22*trickLift:0,0);
+    if(scooter){
+      steer=scooterSteer(steer);
+      applyScooterPose(rig,{steer,pitch,lean});
+    }else{
+      rig.rotation.set(cycling?bikePitch:0,trick?.action==='spin'?2*Math.PI*trick.progress:0,cycling?bikeLean:0);
+      rig.position.set(trick?.action==='step-left'?-.18*trickLift:trick?.action==='step-right'?.18*trickLift:0,
+        trick?.action==='hop'?.22*trickLift:0,0);
+    }
     // The river bench caller sets the root .12 m below its ground reference.
-    const pelvisY=cycling?saddle[1]+PELVIS_HEIGHT/2:seated?.60:hipY;
-    pelvis.position.set(0,pelvisY,cycling?saddle[2]:0);
+    const seat=scooter?CHARACTER_SCOOTER_CONTACTS.saddle:saddle;
+    const pelvisY=cycling?seat[1]+PELVIS_HEIGHT/2:seated?.60:hipY;
+    pelvis.position.set(0,pelvisY,cycling?seat[2]:0);
     torso.rotation.x=cycling?-.65:0;
     torso.position.set(0,hipY,0).applyAxisAngle(X_AXIS,torso.rotation.x).negate().add(pelvis.position);
     const neckPivotY=1.48;
@@ -496,13 +512,24 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
       const side=i?1:-1, arm=arms[i], leg=legs[i], elbow=elbows[i], palm=palms[i];
       const {knee,foot}=knees[i];
       arm.position.set(side*shoulderX,shoulderY,0).applyAxisAngle(X_AXIS,torso.rotation.x).add(torso.position);
-      leg.position.set(side*(cycling?.102:.087),pelvis.position.y,pelvis.position.z);
+      leg.position.set(side*(scooter?.146:cycling?.102:.087),pelvis.position.y,pelvis.position.z);
       if(cycling){
         const sin=Math.sin(steer),cos=Math.cos(steer);
-        target.set(side*gripX*cos+gripZ*sin,gripY,steeringPivotZ+gripZ*cos-side*gripX*sin);
+        if(scooter){
+          const {grip,steeringPivotZ:pivot}=CHARACTER_SCOOTER_CONTACTS;
+          const offset=grip[2]-pivot;
+          target.set(side*grip[0]*cos+offset*sin,grip[1],pivot+offset*cos-side*grip[0]*sin);
+        }else{
+          target.set(side*gripX*cos+gripZ*sin,gripY,steeringPivotZ+gripZ*cos-side*gripX*sin);
+        }
         palm.quaternion.copy(solveArm(arm,elbow,target)).invert();
         palm.rotateY(steer);
-        target.set(side*pedalX,pedalY+ANKLE_Y,.058-side*pedalTravelZ*Math.cos(phase));
+        if(scooter){
+          const [x,y,z]=CHARACTER_SCOOTER_CONTACTS.footboard;
+          target.set(side*x,y+ANKLE_Y,z+.058);
+        }else{
+          target.set(side*pedalX,pedalY+ANKLE_Y,.058-side*pedalTravelZ*Math.cos(phase));
+        }
         foot.quaternion.copy(solveLeg(leg,knee,target)).invert();
         continue;
       }

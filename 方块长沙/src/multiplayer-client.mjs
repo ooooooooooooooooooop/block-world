@@ -1,5 +1,7 @@
 import {GIFT_INVITE_MS, MAX_PAYLOAD_BYTES, MAX_ROOM_PEERS, PROTOCOL_VERSION as v,
-  SOCIAL_CAPABILITY, peerIdOK, validateClientMessage} from './room-protocol.mjs';
+  RIDE_CAPABILITY, RIDE_CHALLENGE_ACTIONS, RIDE_HORN_COOLDOWN_MS, RIDE_SNAPSHOT_TTL_MS,
+  SOCIAL_CAPABILITY, peerIdOK, staticRideDisplay, validateClientMessage} from './room-protocol.mjs';
+import {readRideChallengeEvent} from './ride-challenge.mjs';
 
 export const STATE_INTERVAL_MS = 80;
 export const HELD_ITEMS = Object.freeze(['tofu-cup', 'noodle-bowl', 'fish-trophy']);
@@ -19,10 +21,11 @@ export function roomServerUrl(value) {
 export function createMultiplayerClient({
   WebSocketType = globalThis.WebSocket, now = () => performance.now(),
   onStatus = () => {}, onPeer = () => {}, onDrop = () => {}, onClear = () => {},
-  onSocial = () => {}, lifecycle = globalThis.window,
+  onSocial = () => {}, onChallenge = () => {}, lifecycle = globalThis.window,
 } = {}) {
   let socket, timer, status = 'idle', seq = 0, lastSent = -Infinity, self, sendsFishing = false;
   let social = false, inviteSeq = 0, outgoing;
+  let ride = false, sendsRide = false, lastChallengeSeq = -1, hornSeq = 0, lastHorn = -Infinity;
   const members = new Map();
   const seats = new Map();
   const incoming = new Map();
@@ -40,6 +43,10 @@ export function createMultiplayerClient({
     lifecycle?.removeEventListener('pagehide', unload);
     self = undefined;
     sendsFishing = false;
+    sendsRide = ride = false;
+    lastChallengeSeq = -1;
+    hornSeq = 0;
+    lastHorn = -Infinity;
     social = false;
     outgoing = undefined;
     members.clear();
@@ -56,11 +63,13 @@ export function createMultiplayerClient({
     socket.send(data);
     return true;
   }
-  function acceptState(member, raw, at) {
+  function acceptState(member, raw, at, snapshot = false) {
     const state = validateClientMessage({...raw, v, type: 'state'});
     if (!state || (member.state && state.seq <= member.state.seq)) return;
     if (!HELD_ITEMS.includes(state.heldItem)) state.heldItem = null;
+    if (snapshot && state.ride) state.ride = staticRideDisplay(state.ride);
     member.state = state;
+    member.stateAt = at;
     onPeer(member, 'state', at);
   }
   function addPeer(raw, at) {
@@ -72,8 +81,12 @@ export function createMultiplayerClient({
       member.social = SOCIAL_CAPABILITY;
       member.lastInviteSeq = -1;
     }
+    if (ride && raw.ride === RIDE_CAPABILITY) {
+      member.ride = RIDE_CAPABILITY;
+      member.lastHornSeq = -1;
+    }
     members.set(member.peerId, member);
-    if (raw.state) acceptState(member, raw.state, at);
+    if (raw.state) acceptState(member, raw.state, at, true);
   }
   function supportsSocial(peerId) {
     return social && (peerId === undefined || members.get(peerId)?.social === SOCIAL_CAPABILITY);
@@ -120,7 +133,8 @@ export function createMultiplayerClient({
   function join({server, roomCode, name, avatar}) {
     if (socket) return false;
     const url = roomServerUrl(server);
-    const request = validateClientMessage({v, type: 'join', roomCode, name, avatar, social: SOCIAL_CAPABILITY});
+    const request = validateClientMessage({v, type: 'join', roomCode, name, avatar, social: SOCIAL_CAPABILITY,
+      ride: RIDE_CAPABILITY});
     if (!url || !request) { setStatus('invalid'); return false; }
     let current;
     try { current = new WebSocketType(url); }
@@ -149,12 +163,24 @@ export function createMultiplayerClient({
         if (raw.type !== 'welcome' || !peerIdOK(raw.peerId) || raw.roomCode !== request.roomCode || !Array.isArray(raw.peers)) return;
         self = raw.peerId;
         social = raw.social === SOCIAL_CAPABILITY;
+        ride = raw.ride === RIDE_CAPABILITY;
         clearTimeout(timer);
         for (const peer of raw.peers.slice(0, MAX_ROOM_PEERS - 1)) addPeer(peer, at);
         setStatus('joined');
         return;
       }
       if (raw.type === 'peer_join') return addPeer(raw, at);
+      if (ride && raw.type === 'ride_challenge') {
+        const challenge = readRideChallengeEvent(raw);
+        if (challenge && challenge.seq > lastChallengeSeq) {
+          lastChallengeSeq = challenge.seq;
+          onChallenge({...challenge, receivedAt: at, selfId: self});
+        }
+        return;
+      }
+      if (ride && raw.type === 'error' && raw.code === 'ride_challenge_unavailable') {
+        return onChallenge({status: 'unavailable'});
+      }
       const member = members.get(raw.peerId);
       if (social && (raw.peerId === self || member?.social)) receiveSocial(raw, member, at);
       if (social && raw.type === 'error' && ['seat_occupied','social_unsupported','drink_pending'].includes(raw.code)) {
@@ -169,6 +195,13 @@ export function createMultiplayerClient({
         onDrop(raw.peerId);
       } else if (raw.type === 'peer_state') {
         acceptState(member, raw, at);
+      } else if (raw.type === 'peer_ride_horn' && member.ride && member.state?.mode === 'bike' &&
+          at - member.stateAt < RIDE_SNAPSHOT_TTL_MS) {
+        const action = validateClientMessage({...raw, v, type: 'ride_horn'});
+        if (action && action.seq > member.lastHornSeq) {
+          member.lastHornSeq = action.seq;
+          onPeer(member, 'ride_horn', at, action);
+        }
       } else if (raw.type === 'peer_bubble' || raw.type === 'peer_pose') {
         const type = raw.type.slice(5);
         const action = validateClientMessage({...raw, v, type});
@@ -183,17 +216,29 @@ export function createMultiplayerClient({
     const state = validateClientMessage({
       ...sample, v, type: 'state', seq,
       ...(sendsFishing && sample?.fishing === undefined && {fishing: null}),
+      ...(sendsRide && sample?.ride === undefined && {ride: null}),
     });
     if (state && send(state)) {
       sendsFishing ||= Object.hasOwn(state, 'fishing');
+      sendsRide ||= Object.hasOwn(state, 'ride');
       seq++;
       lastSent = at;
     }
   }
   function act(type, fields) {
-    if (status !== 'joined' || type === 'state') return false;
-    const message = validateClientMessage({...fields, v, type, ...(type === 'drink_invite' && {inviteSeq})});
+    if (status !== 'joined' || type === 'state' || type === 'join') return false;
+    const message = validateClientMessage({...fields, v, type, ...(type === 'drink_invite' && {inviteSeq}),
+      ...(type === 'ride_horn' && {seq: hornSeq})});
     if (!message) return false;
+    if (RIDE_CHALLENGE_ACTIONS.includes(type) &&
+        (!ride || (type === 'ride_invite' && !supportsRide(message.targetId)))) return false;
+    if (type === 'ride_horn') {
+      const at = now();
+      if (!ride || at - lastHorn < RIDE_HORN_COOLDOWN_MS || !send(message)) return false;
+      hornSeq++;
+      lastHorn = at;
+      return true;
+    }
     if (socialActions.includes(type) && !supportsSocial(message.targetId)) return false;
     if (type === 'drink_invite') {
       const at = now();
@@ -210,7 +255,10 @@ export function createMultiplayerClient({
     }
     return send(message);
   }
-  return {join, leave: () => leave(), update, act, supportsSocial,
+  function supportsRide(peerId) {
+    return ride && (peerId === undefined || members.get(peerId)?.ride === RIDE_CAPABILITY);
+  }
+  return {join, leave: () => leave(), update, act, supportsSocial, supportsRide,
     getSeat: (peerId = self) => seats.get(peerId) ?? null,
     isSeatOccupied: seatId => [...seats].some(([id, seat]) => id !== self && seat === seatId),
     releaseSeat: (seatId = seats.get(self)) => act('stand', {seatId}),

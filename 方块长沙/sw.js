@@ -1,7 +1,7 @@
 // Build injects a content fingerprint. Waiting workers let open
 // pages finish with their current cache before activating the new version.
 const VERSION = 'development';
-const cacheVersion = VERSION === 'development' ? 'development-3' : VERSION;
+const cacheVersion = VERSION === 'development' ? 'development-4' : VERSION;
 const SHELL = 'bw-shell-' + cacheVersion;
 const DATA = 'bw-data-' + cacheVersion;
 const MEDIA = 'bw-media-' + cacheVersion;
@@ -37,6 +37,8 @@ const shellPaths = [
   './src/fishing-catalog.mjs', './src/fish-market.mjs', './src/fishing-visuals.mjs',
   './src/economy-core.mjs', './src/economy-store.mjs', './src/economy-catalog.mjs', './src/economy-ui.mjs',
   './src/street-orders.mjs', './src/street-tricks.mjs', './src/street-toys.mjs', './src/street-toy-visuals.mjs',
+  './src/scooter-contract.mjs', './src/scooter-model.mjs', './src/scooter-session.mjs',
+  './src/delivery-contract.mjs', './src/delivery-routes.mjs', './src/delivery.mjs',
   './vendor/three/three.module.js', './vendor/three/three.core.js',
   ],
   './assets/ui/icon-192.png', './assets/ui/icon-512.png',
@@ -49,7 +51,9 @@ const shellPaths = [
   ...stampVisualIds.flatMap(id => [`./assets/ui/silhouettes/${id}.webp`, `./assets/ui/stamps/${id}.webp`]),
 ];
 // Room modules are requested on explicit join and cached through the src route.
-const lazyRoomModules = new Set(['./src/room-protocol.mjs', './src/multiplayer-client.mjs', './src/multiplayer-peers.mjs']);
+const lazyRoomModules = new Set([
+  './src/room-protocol.mjs', './src/multiplayer-client.mjs', './src/multiplayer-peers.mjs', './src/ride-challenge.mjs',
+]);
 const shellUrls = new Set(shellPaths.filter(path => !lazyRoomModules.has(path)).map(path => new URL(path, scope).href));
 const entry = scope.href;
 
