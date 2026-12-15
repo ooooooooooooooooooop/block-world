@@ -21,6 +21,7 @@ import {quoteCatch,quoteFishMarketV2} from './fish-market.mjs';
 import {CURRENCY} from './economy-catalog.mjs';
 import {getDeliveryRoute} from './delivery-routes.mjs';
 import {formatEconomyError} from './economy-ui.mjs';
+import {bearingTo as driverBearingTo} from './city-experience.mjs';
 const $ = id => document.getElementById(id);
 
 const FISHING_RARITY_LABELS = Object.freeze({
@@ -473,6 +474,24 @@ const phonePanelButtons = {
   map:'map-button', friends:'friends-button', bag:'inventory-button',
   album:'album-button', settings:'settings-button',
 };
+
+export function driverJobLine(job,position){
+  if(!job)return '';
+  if(job.status==='paid'){
+    const {fareYuan,rating,ratingReasons}=job.settlement;
+    const reasons=ratingReasons.map(reason=>{
+      const brakes=/^急刹 (\d+) 次$/.exec(reason);
+      return brakes?message`急刹 ${Number(brakes[1])} 次`:t(reason);
+    }).join(' · ');
+    return `${t('车费毛收入')} +${fareYuan} ${t(CURRENCY.name)} · ${t('乘客评价')} ${rating}/5 · ${reasons}`;
+  }
+  if(['arrived','settling'].includes(job.status))return t('乘客已下车，正在结算车费。');
+  if(!['pickup','onboard','driving'].includes(job.status)||!position)return '';
+  const target=job.status==='pickup'?job.order.pickup:job.order.destination;
+  const {distance,label}=driverBearingTo(position,target);
+  const instruction=t(job.status==='pickup'?'前往上车点':'送乘客到目的地');
+  return `${instruction} · ${t(label)} ${Math.round(distance)} m`;
+}
 
 function bindPhone(listeners, refreshDelivery) {
   const shell = $('smartphone-shell');

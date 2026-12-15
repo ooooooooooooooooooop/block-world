@@ -16,6 +16,10 @@ import { advanceNightMarketPickup, quoteNightMarketOrder, recordNightMarketPicku
 import { quoteMilkTeaOrder } from './changsha-milktea.mjs';
 import { isOfflineNoodleSettlement, quoteNoodleBowl } from './noodle-shop.mjs';
 import { t } from './i18n.mjs';
+import { evaluateLeaseStatus, endHousingLease, housingSpec, quoteHousingContract } from './housing-catalog.mjs';
+import { commitVehiclePickup, evictExpiredLeaseVehicles, parkVehicleInGarage, reclaimCustodyVehicle,
+  reserveVehiclePickup, rollbackVehiclePickup } from './garage-runtime.mjs';
+import { TAXI_TIERS } from './taxi-service.mjs';
 import {
   DEFAULT_VEHICLE_LOADOUT, normalizeVehicleLoadout, resolveVehicleEntitlement, SCOOTER_PERFORMANCE_PARTS,
   VEHICLE_PART_SLOTS,
@@ -351,6 +355,151 @@ export function readEconomyState(state, { includeLedger = false } = {}) {
   return snapshot ? economyResult(C.OK, snapshot) : economyResult(C.INVALID_STATE);
 }
 
+export function settleDriverOrder(state, input) {
+  state = normalizeState(state);
+  if (!state) return economyResult(C.INVALID_STATE);
+  const { ledgerScope, settlementKey, orderId, fareYuan, rating, ratingReasons, tier,
+    rawDistanceM, billableDistanceM } = input ?? {};
+  if (ledgerScope !== 'offline' || typeof orderId !== 'string' ||
+      !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,119}$/.test(orderId) || settlementKey !== `driver:${orderId}` ||
+      !Number.isSafeInteger(fareYuan) || fareYuan <= 0 || !Object.hasOwn(TAXI_TIERS, tier) ||
+      !Number.isInteger(rating) || rating < 1 || rating > 5 ||
+      !Array.isArray(ratingReasons) || ratingReasons.length > 3 ||
+      !ratingReasons.every(reason => typeof reason === 'string' && reason.length <= 80) ||
+      !Number.isFinite(rawDistanceM) || !Number.isFinite(billableDistanceM) ||
+      billableDistanceM <= 0 || rawDistanceM < billableDistanceM) return economyResult(C.INVALID_OUTCOME);
+  const business = state.receipts.business;
+  const previous = Object.hasOwn(business, settlementKey) && business[settlementKey];
+  if (previous) return { ...economyResult(C.OK, state), receipt: previous, replayed: true };
+  if (Object.hasOwn(state.operations, settlementKey)) return economyResult(C.DUPLICATE_OPERATION);
+  const balance = state.balance + fareYuan;
+  if (!Number.isSafeInteger(balance)) return economyResult(C.AMOUNT_OVERFLOW);
+  const receipt = { ledgerScope, settlementKey, orderId, fareYuan, rating, ratingReasons: [...ratingReasons],
+    tier, rawDistanceM, billableDistanceM };
+  const history = state.driver.historyReceiptIds;
+  const snapshot = recordMovement({
+    ...state, balance,
+    operations: { ...state.operations, [settlementKey]: 'driver-order' },
+    receipts: { ...state.receipts, business: { ...business, [settlementKey]: receipt } },
+    driver: { ...state.driver, activeOrder: null, historyReceiptIds: [...history, settlementKey],
+      reputation: (state.driver.reputation * history.length + rating) / (history.length + 1) },
+  }, 'driver-order', fareYuan, '车费毛收入', { settlementId: settlementKey, ledgerScope });
+  return { ...economyResult(C.OK, snapshot), receipt };
+}
+
+function garageState(state, nowMs) {
+  return {
+    ...state, nowMs,
+    housingOwnership: Object.fromEntries(Object.entries(state.homes).map(([id, home]) => [id, home.owned === true])),
+    housingLeases: Object.fromEntries(Object.entries(state.homes).map(([id, home]) => [id, home.lease])),
+  };
+}
+
+function garageFields(state, snapshot) {
+  return { ...state, garageSlots: snapshot.garageSlots, vehicleLocations: snapshot.vehicleLocations,
+    garageReservationSequence: snapshot.garageReservationSequence ?? 0, lastSeenMs: snapshot.lastSeenMs };
+}
+
+export function refreshHousingLeases(state, nowMs = Date.now()) {
+  state = normalizeState(state);
+  if (!state || !isEpochMs(nowMs)) return economyResult(C.INVALID_STATE);
+  const lastSeenMs = Math.max(nowMs, state.lastSeenMs ?? 0);
+  let next = state;
+  for (const [id, home] of Object.entries(state.homes)) {
+    const { status } = evaluateLeaseStatus(home.lease, nowMs, lastSeenMs);
+    if (home.owned || !['ended', 'expired'].includes(status)) continue;
+    if (Object.values(next.vehicleLocations).some(location => location.homeId === id &&
+      ['stored', 'reserved'].includes(location.state))) {
+      const eviction = evictExpiredLeaseVehicles(garageState(next, nowMs), id);
+      if (!eviction.ok) return economyResult(eviction.code);
+      next = garageFields(next, eviction.snapshot);
+    }
+    if (next.homeSpawnId === id) next = { ...next, homeSpawnId: null };
+  }
+  return { ...economyResult(C.OK, { ...next, lastSeenMs }),
+    replayed: next === state && (lastSeenMs === state.lastSeenMs || !Object.keys(state.homes).length) };
+}
+
+export function signHousingContract(state, { homeId, mode, periods = 1, operationId, nowMs = Date.now() } = {}) {
+  const refreshed = refreshHousingLeases(state, nowMs);
+  if (!refreshed.ok) return refreshed;
+  state = refreshed.snapshot;
+  if (!isId(operationId)) return economyResult(C.INVALID_ID);
+  const home = housingSpec(homeId);
+  const quote = quoteHousingContract({ homeId, mode, periods, startsAt: state.lastSeenMs });
+  if (!quote) return economyResult(C.INVALID_ID);
+  const current = state.homes[homeId];
+  const result = cityLifeMovement(state, {
+    operationId, kind: mode === 'purchase' ? 'home-purchase' : 'home-lease',
+    intent: { homeId, mode, periods }, direction: -1,
+    quote: () => {
+      if (current?.owned || evaluateLeaseStatus(current?.lease, nowMs, state.lastSeenMs).canOccupy) {
+        return economyResult(C.ALREADY_OWNED);
+      }
+      if (current?.lease && !current.lease.depositRefunded) return economyResult('housing-deposit-pending');
+      return { ok: true, amount: quote.total, label: home.name, meta: { homeId, ledgerScope: 'offline' } };
+    },
+  });
+  if (!result.ok || result.replayed) return result;
+  return { ...result, snapshot: { ...result.snapshot, homes: {
+    ...state.homes, [homeId]: mode === 'purchase' ? { owned: true } : { lease: { ...quote, operationId } },
+  } } };
+}
+
+export function endHomeLease(state, { homeId, nowMs = Date.now() } = {}) {
+  const refreshed = refreshHousingLeases(state, nowMs);
+  if (!refreshed.ok) return refreshed;
+  state = refreshed.snapshot;
+  const home = housingSpec(homeId);
+  const lease = home && state.homes[homeId]?.lease;
+  if (!lease) return economyResult('home-access-required');
+  if (lease.depositRefunded) return { ...economyResult(C.OK, state), replayed: refreshed.replayed, refund: 0 };
+  const ended = endHousingLease(lease, nowMs, state.lastSeenMs);
+  if (ended.status !== 'ended') return economyResult('home-access-required');
+  const refundKey = `home-refund:${homeId}:${lease.operationId ?? lease.startsAt}`;
+  const credit = cityLifeMovement(state, {
+    operationId: refundKey, kind: 'home-refund', direction: 1,
+    intent: { homeId, leaseId: lease.operationId ?? lease.startsAt },
+    quote: () => ({ ok: true, amount: ended.refund, label: home.name, meta: { homeId, ledgerScope: 'offline' } }),
+  });
+  if (!credit.ok) return credit;
+  const snapshot = { ...credit.snapshot, homes: { ...state.homes, [homeId]: { lease: ended.lease } } };
+  const released = refreshHousingLeases(snapshot, nowMs);
+  return released.ok ? { ...economyResult(C.OK, released.snapshot), refund: credit.replayed ? 0 : ended.refund } : released;
+}
+
+export function setHomeSpawn(state, { homeId = null, nowMs = Date.now() } = {}) {
+  const refreshed = refreshHousingLeases(state, nowMs);
+  if (!refreshed.ok) return refreshed;
+  state = refreshed.snapshot;
+  const home = housingSpec(homeId) && state.homes[homeId];
+  if (homeId !== null && !home?.owned && !evaluateLeaseStatus(home?.lease, nowMs, state.lastSeenMs).canOccupy) {
+    return economyResult('home-access-required');
+  }
+  return economyResult(C.OK, { ...state, homeSpawnId: homeId });
+}
+
+export function updatePrivateGarage(state, action, input = {}) {
+  const refreshed = refreshHousingLeases(state, input.nowMs);
+  if (!refreshed.ok) return refreshed;
+  state = refreshed.snapshot;
+  const operations = { park: parkVehicleInGarage, reserve: reserveVehiclePickup, commit: commitVehiclePickup,
+    rollback: rollbackVehiclePickup, reclaim: reclaimCustodyVehicle };
+  if (action === 'release') {
+    const current = Object.hasOwn(state.vehicleLocations, input.purchaseId) && state.vehicleLocations[input.purchaseId];
+    if (current?.state !== 'active') return economyResult('vehicle-unavailable');
+    const vehicleLocations = { ...state.vehicleLocations };
+    delete vehicleLocations[input.purchaseId];
+    return economyResult(C.OK, { ...state, vehicleLocations });
+  }
+  if (!Object.hasOwn(operations, action)) return economyResult(C.INVALID_ID);
+  if (['commit', 'rollback'].includes(action) &&
+      (!Number.isSafeInteger(input.reservationId) || input.reservationId < 1)) return economyResult('stale-reservation');
+  const result = operations[action](garageState(state, state.lastSeenMs), input);
+  if (!result.ok) return economyResult(result.code);
+  return { ...result, ...economyResult(C.OK, garageFields(state, result.snapshot)) };
+}
+
 export function settle(state, input) {
   const { activityId, settlementId, outcome } = input ?? {};
   state = normalizeState(state);
@@ -567,6 +716,9 @@ export function tradeInVehicle(state, input) {
     return economyResult(C.VEHICLE_REQUIRED, state);
   }
   if (state.vehicleRide?.kind === vehicleId) return economyResult(C.RIDE_ACTIVE, state);
+  if (Object.values(state.vehicleLocations).some(location => location.vehicleId === vehicleId)) {
+    return economyResult('vehicle-unavailable');
+  }
   const paidPrice = vehiclePaidPrice(state, vehicleId);
   if (paidPrice === null) return economyResult(C.VEHICLE_PAYMENT_UNVERIFIED, state);
   const amount = quoteVehicleTradeIn(vehicleId, paidPrice);
@@ -674,6 +826,10 @@ export function beginVehicleRide(state, input, canMountVehicle) {
   if (!vehicleSpec(kind) || !isId(operationId)) return economyResult(C.INVALID_ID, state);
   if (Object.hasOwn(state.operations, operationId)) return economyResult(C.DUPLICATE_OPERATION, state);
   if (state.vehicleRide) return economyResult(C.RIDE_ACTIVE, state);
+  if (Object.values(state.vehicleLocations).some(location =>
+    location.vehicleId === kind && ['stored', 'reserved', 'custody'].includes(location.state))) {
+    return economyResult('vehicle-unavailable', state);
+  }
   const nowMs = Date.now();
   const universal = resolveUniversalVehicleEntitlement(state, kind, nowMs);
   const legacyScooter = kind === SCOOTER_SKU && (universal.mode === 'owned' || state.vehicleRental?.mode === undefined);

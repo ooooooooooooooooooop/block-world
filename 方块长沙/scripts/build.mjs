@@ -287,6 +287,7 @@ for(const module of [
  './src/phone-app-features.mjs',
  './src/changsha-milktea.mjs','./src/noodle-shop.mjs',
  './src/activity-coordinator.mjs','./src/overlay-manager.mjs',
+ './src/driver-session.mjs','./src/housing-catalog.mjs','./src/garage-runtime.mjs','./src/beta-diagnostics.mjs',
  './src/venue-registry.mjs','./src/venue-runtime.mjs','./src/night-market.mjs',
  './vendor/three/addons/utils/BufferGeometryUtils.js',
 ]){

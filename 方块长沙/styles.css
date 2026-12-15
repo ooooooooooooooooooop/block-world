@@ -2177,3 +2177,58 @@ body[data-play-mode="explore"][data-panel=""]:not(.photo-mode) #phone-toggle {
   .phone-split-pane { padding:4px; }
   [data-phone-split] .phone-vehicle-compare table { font-size:11px; }
 }
+
+.phone-screen-tabs {
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+  margin-block-end:8px;
+}
+.phone-screen-tabs button { flex:1 1 100px; min-height:44px; overflow-wrap:anywhere; }
+.phone-screen-tabs button:is([aria-selected="true"],[aria-pressed="true"]) {
+  background:#385d6b;
+  border-color:#a7d9d8;
+}
+#smartphone-shell[data-phone-tabs] #phone-app-content {
+  grid-template-columns:minmax(0,1fr);
+  grid-template-rows:auto minmax(0,1fr);
+}
+.phone-vehicle-compare table { table-layout:fixed; }
+.garage-bays, .garage-bay { display:grid; gap:6px; min-width:0; }
+.garage-bay { border-top:1px solid #ffffff26; padding-block:8px; }
+.garage-bay select { max-width:100%; min-width:0; }
+.beta-diagnostics textarea { box-sizing:border-box; width:100%; resize:vertical; }
+#driver-job-hud {
+  position:fixed;
+  z-index:5;
+  top:calc(max(8px,env(safe-area-inset-top)) + 108px);
+  left:50%;
+  transform:translateX(-50%);
+  max-width:calc(100vw - 32px);
+  margin:0;
+  padding:8px 12px;
+  border-radius:10px;
+  background:#202c37;
+  color:#fff3d2;
+  pointer-events:none;
+}
+[data-touch] #touch-move {
+  width:var(--safe-joystick-size,108px);
+  height:var(--safe-joystick-size,108px);
+}
+[data-touch] #touch-actions button { min-width:var(--safe-touch-button,64px); }
+#touch-controls[inert] { visibility:hidden; }
+@media (max-width:500px), (max-height:479px) and (pointer:coarse) {
+  #settings-panel {
+    max-height:calc(100dvh - max(14px,env(safe-area-inset-top)) - max(14px,env(safe-area-inset-bottom)));
+    overflow:auto;
+    overscroll-behavior:contain;
+  }
+  .phone-vehicle-compare :is(th,td) { overflow-wrap:anywhere; white-space:normal; }
+  #driver-job-hud { width:max-content; max-width:calc(100vw - 32px); }
+}
+@media (orientation:landscape) and (max-height:479px) {
+  [data-touch] #touch-actions { grid-template-columns:repeat(2, minmax(44px,auto)); }
+  #smartphone-shell { inset:auto max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) auto; }
+  #driver-job-hud { top:calc(max(8px,env(safe-area-inset-top)) + 54px); }
+}

@@ -5,8 +5,13 @@ import {bindCharacterCreator,readPlayerAppearance} from './app-character-creator
 import {encodePlayerAppearance} from './player-appearance.mjs';
 import {normalizeCharacterIdentityV2} from './character-creator-v2.mjs';
 import {bindCarpoolControls,bindLanPanel} from './lan-panel.mjs';
-import {vehicleSpec} from './vehicle-contract.mjs';
-import {commitNightMarketPickup,openEconomyStore} from './economy-store.mjs';
+import {resolveUniversalVehicleEntitlement,vehicleSpec} from './vehicle-contract.mjs';
+import {commitDriverOrderSettlement,commitNightMarketPickup,openEconomyStore} from './economy-store.mjs';
+import {createDriverSession,getDriverVehicleEligibility} from './driver-session.mjs';
+import {HOUSING_CATALOG,housingSpec} from './housing-catalog.mjs';
+import {createOverlayManager,resolvePhoneLayoutMode} from './overlay-manager.mjs';
+import {computeSafeTouchLayout} from './touch-controls.mjs';
+import {copyDiagnosticsReport,createBetaDiagnostics} from './beta-diagnostics.mjs';
 import {createActivityCoordinator} from './activity-coordinator.mjs';
 import {isNearNightMarketStall,NIGHT_MARKET_STALL} from './night-market.mjs';
 import {commitCityLifeDebit,commitFoodOrder,commitNoodleShiftPay,createEconomyUi,formatCoins,formatEconomyError,mountVehicleComparison} from './economy-ui.mjs';
@@ -19,7 +24,7 @@ import {createScooterSession} from './scooter-session.mjs';
 import {PHONE_CATALOG,STARTER_PHONE_ID,getPhoneModel} from './phone-catalog.mjs';
 import {createSmartphoneOS,PHONE_APPS} from './smartphone-os.mjs';
 import {applyCameraFilterToImageData,cameraFilterLabel,getAvailableCameraFilters,resolveSplitViewState} from './phone-app-features.mjs';
-import {paintPhoneMap} from './game-hud.mjs';
+import {driverJobLine,paintPhoneMap} from './game-hud.mjs';
 import {RENTAL_SHOPS} from './rental-shop.mjs';
 import {BARBER_SERVICES,BARBER_SHOP,FASHION_ITEMS,SERVICE_SHOPS,isNearServiceShop,quoteServiceTransaction} from './fashion-barber.mjs';
 import streetLifeCatalog from '../data/street-life.json' with {type:'json'};
@@ -36,9 +41,9 @@ import { formatClockHour, PRESET_HOURS } from './time-of-day.mjs';
 import {loadCityFonts} from './typography.mjs';
 import {withCompoundPlaces} from './scenic-compounds.mjs';
 import {createCityAudio} from './city-audio.mjs';
-import {createWorld,planTaxiRoadTrip} from './world.mjs';
+import {buildTaxiRoadGraph,createWorld,planTaxiRoadTrip} from './world.mjs';
 import {runActorFrame} from './actor-motion.mjs';
-import {buildGraphAsync} from './routes.mjs';
+import {buildGraphAsync,routeProjections} from './routes.mjs';
 
 import {createJourney} from './journey.mjs';
 import {applyNamedNpcChoice,getNamedNpcDialog,namedNpcStoryKey} from './story-quests.mjs';
@@ -90,12 +95,17 @@ let streetButtonsKey='',lastStreetHud=-Infinity;
 let economyUi,economyReady,economyDisposed=false;
 let scooterSession,deliveryFeedback;
 let phoneOS,phoneEconomy,renderPhoneModels,syncPhoneApps;
+let overlays,managedPanel,garageTransition,garageActivePurchase,lastHousingRefresh=0;
+let driverSession,driverOrders=[],driverLoading,driverError,driverSettling,driverRetryAt=0,driverPhoneRefresh;
+let diagnostics;
 const TAXI_RECEIPT_PREFIX='block-changsha-pending-taxi-v1:';
 const TAXI_PHONE_TIERS={taxi:'巡游出租车',comfort:'舒适快车',luxury:'行政专车'};
 let taxiSession,taxiPlanning=false,taxiError,taxiReceipt,taxiPhoneRefresh,taxiPassenger=false,taxiBumpPhase=0,taxiLandingSample=-1;
 let sharedTransition,sharedEndAt;
 let fishingLoadout,fishingPress=null;
-const activities=typeof createActivityCoordinator==='function'?createActivityCoordinator():null;
+const activities=typeof createActivityCoordinator==='function'?createActivityCoordinator({
+  onChange:()=>overlays?.resetAllInputs('activity-change'),
+}):null;
 let venueServiceToken=null;
 
 function activityAllowed(action,notify=true){
@@ -136,9 +146,20 @@ function syncModalOverlay(){
   const hasModal=Boolean(activePanel)||lightboxOpen;
   const backdrop=$('modal-backdrop');
   if(backdrop)backdrop.hidden=!hasModal;
+  if(managedPanel!==activePanel){
+    if(managedPanel)overlays?.close(managedPanel);
+    managedPanel=activePanel;
+    if(activePanel)overlays?.open(activePanel,{layer:'modal',onClose:()=>{
+      if(session.panel===activePanel)dismissPanel();
+    },restoreFocusEl:panelReturnFocus});
+  }
+  if(lightboxOpen)overlays?.open('postcard-lightbox',{layer:'confirm',onClose:()=>{
+    if(visible('postcard-lightbox'))closePostcardLightbox();
+  }});
+  else overlays?.close('postcard-lightbox');
   for(const id of modalBackgroundIds){
     const el=$(id);
-    if(el)el.inert=hasModal;
+    if(el&&id!=='world')el.inert=hasModal||Boolean($('smartphone-shell')?.open);
   }
   for(const id of panelIds){
     const el=$(id);
@@ -147,7 +168,7 @@ function syncModalOverlay(){
   const lightbox=$('postcard-lightbox');
   if(lightbox)lightbox.inert=Boolean(activePanel)&&!lightboxOpen;
 }
-const panelOpen=()=>!session.started||Boolean(session.panel);
+const panelOpen=()=>!session.started||Boolean(session.panel)||Boolean(overlays?.isWorldInputBlocked());
 const activeModal=()=>$('smartphone-shell')?.open?$('smartphone-shell'):
   visible('postcard-lightbox')?$('postcard-lightbox'):session.panel?$(session.panel):null;
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -228,6 +249,74 @@ function locateEconomyShop({id,name,anchorId=id}){
   if(spot)void planRoute({id:`commerce:${id}`,name:localizedText(name),world:{x:spot.x,z:spot.z}},
     {track:false,streetAnchor:true});
 }
+
+function housingAction(action,id,selection){
+  const [homeId,value]=id.split('|');
+  if(action==='home-locate'){
+    const home=housingSpec(homeId);
+    if(!home)return economyResult(economyCodes.INVALID_ID);
+    locateEconomyShop(home);
+    return economyResult(economyCodes.OK);
+  }
+  if(!scooterSession||friendsPanel?.joined()||activities?.getSnapshot().mode==='driver_job')return economyResult('activity_busy');
+  if(action==='home-contract')return scooterSession.commit(store=>store.signHousingContract({
+    homeId,mode:value,operationId:newEconomyOperationId(),
+  }));
+  if(action==='home-end')return scooterSession.commit(store=>store.endHomeLease({homeId}));
+  if(action==='home-spawn')return scooterSession.commit(store=>store.setHomeSpawn({homeId:homeId==='default'?null:homeId}));
+  if(garageTransition)return garageTransition;
+  garageTransition=operateGarage(action,homeId,value,selection).finally(()=>{garageTransition=null;});
+  return garageTransition;
+}
+
+async function operateGarage(action,id,slotId,selectedPurchase){
+  const park=action==='garage-park';
+  const purchaseId=park?selectedPurchase:id;
+  const location=phoneEconomy?.vehicleLocations?.[purchaseId];
+  const home=housingSpec(park?id:location?.homeId);
+  if(!home)return economyResult('vehicle-unavailable');
+  const pose=world.getTravelState();
+  if(Math.hypot(pose.x-home.anchor.x,pose.z-home.anchor.z)>24)return economyResult('garage-nearby-required');
+  if(pose.mobility.mode!=='walk')return economyResult('garage-stop-required');
+  const commit=(step,input)=>scooterSession.commit(store=>store.updatePrivateGarage(step,{purchaseId,...input}));
+  if(park){
+    const vehicleId=Object.keys(phoneEconomy.vehiclePurchaseIds??{}).find(kind=>phoneEconomy.vehiclePurchaseIds[kind]===purchaseId);
+    const parked=world.getGarageParkedVehicle?.();
+    if(!vehicleId||parked?.vehicleKind!==vehicleId||Math.hypot(parked.x-home.anchor.x,parked.z-home.anchor.z)>24){
+      return economyResult('garage-stop-required');
+    }
+    const result=await commit('park',{vehicleId,homeId:home.id,slotId});
+    if(result.ok){
+      world.removeParkedGarageVehicle?.(vehicleId);
+      if(garageActivePurchase===purchaseId)garageActivePurchase=null;
+    }
+    return result;
+  }
+  if(location.state==='reserved'&&action==='garage-pickup'){
+    return commit('rollback',{reservationId:location.reservationId});
+  }
+  const reclaim=action==='garage-reclaim';
+  const reserved=reclaim?null:await commit('reserve');
+  if(reserved&&!reserved.ok)return reserved;
+  const reservationId=reserved?.reservationId;
+  const site=world.garageDeparture?.(home.id,location.vehicleId);
+  if(!site||!world.mountGarageVehicle(location.vehicleId,site)){
+    if(reservationId)await commit('rollback',{reservationId});
+    return economyResult(economyCodes.MOUNT_FAILED);
+  }
+  const result=await commit(reclaim?'reclaim':'commit',{reservationId});
+  if(!result.ok){
+    world.requestBikeDismount();
+    world.removeParkedGarageVehicle?.(location.vehicleId);
+    if(reservationId)await commit('rollback',{reservationId});
+    return result;
+  }
+  garageActivePurchase=purchaseId;
+  closePanels();
+  syncMotionActivity();
+  return result;
+}
+
 function bindEconomy(){
   economyUi=createEconomyUi({
     available:false,
@@ -253,6 +342,7 @@ function bindEconomy(){
     onFoodOrder:purchasePreparedFood,
     onNightMarketPickup:completeNightMarketPickup,
     onNoodleShift:runNoodleShift,
+    onHousingAction:housingAction,
     getNoodleShift:()=>noodleShift,
   getLanNoodleShift:()=>friendsPanel?.noodleView(),
     onClose:id=>{if(session.panel===id)closePanels();},
@@ -260,11 +350,13 @@ function bindEconomy(){
   // The session may issue a vehicle only while the player is at a visible shop.
   const dealerWorld=Object.create(world,{
     canMountVehicle:{value:(kind,loadout)=>{
+      if(isGaragedVehicle(kind))return false;
       if(!world.stageDealerVehicle)return nearVehicleShop()&&world.canMountVehicle?.(kind,loadout);
       const shop=dealerAtPlayer(kind);
       return shop&&world.canMountVehicle(kind,loadout,shop.id);
     }},
     requestVehicleMount:{value:kind=>{
+      if(isGaragedVehicle(kind))return {accepted:false,reason:'vehicle-unavailable'};
       if(!world.stageDealerVehicle)return nearVehicleShop()?world.requestVehicleMount(kind,{fromDock:true}):
         {accepted:false,reason:'vehicle-not-nearby'};
       const shop=dealerAtPlayer(kind);
@@ -307,6 +399,11 @@ function bindEconomy(){
   });
   economyReady=scooterSession.initialize();
   return economyReady;
+}
+function isGaragedVehicle(kind){
+  const id=phoneEconomy?.vehiclePurchaseIds?.[kind];
+  const location=phoneEconomy?.vehicleLocations?.[id];
+  return Boolean(location&&location.state!=='active');
 }
 function economyPricingContext(){
   const {hour,weather}=world?.getClockState?.({roaming:true})??{};
@@ -587,6 +684,136 @@ async function callTaxi(tier,destination){
   finally{taxiPlanning=false;taxiPhoneRefresh?.();}
 }
 
+async function loadDriverOrders(){
+  if(driverLoading||driverSession&&activities?.getSnapshot().mode==='driver_job')return;
+  driverLoading=true;
+  driverError=null;
+  try{
+    const origin=world.getTravelState();
+    const distance=point=>Math.hypot(point.x-origin.x,point.z-origin.z);
+    const targets=pois.filter(poi=>poi.world&&distance(poi.world)>180&&distance(poi.world)<1800)
+      .sort((a,b)=>distance(a.world)-distance(b.world)).slice(0,8);
+    const size=manifest.chunkSize,paths=new Set(),points=[origin,...targets.map(poi=>poi.world)];
+    const xs=points.map(point=>point.x),zs=points.map(point=>point.z);
+    for(let x=Math.floor((Math.min(...xs)-200)/size);x<=Math.floor((Math.max(...xs)+200)/size);x++){
+      for(let z=Math.floor((Math.min(...zs)-200)/size);z<=Math.floor((Math.max(...zs)+200)/size);z++){
+        const path=manifest.chunks[`${x}_${z}`];
+        if(path)paths.add(path);
+      }
+    }
+    const roads=[],files=[...paths];
+    for(let i=0;i<files.length;i+=3){
+      const batch=await Promise.allSettled(files.slice(i,i+3).map(path=>loadJson('/'+path)));
+      for(const result of batch)if(result.status==='fulfilled')roads.push({roads:result.value.roads});
+    }
+    const hour=world.getClockState({roaming:true}).hour,offers=[];
+    let slice=performance.now();
+    const checkpoint=async()=>{
+      if(performance.now()-slice<8)return;
+      await new Promise(resolve=>setTimeout(resolve,0));
+      slice=performance.now();
+    };
+    const roadGraph=await buildTaxiRoadGraph(roads,{checkpoint});
+    const pickup=routeProjections(roadGraph,origin,150).find(candidate=>
+      candidate.edge.roadClass&&candidate.verticalDistance<=2.4)?.point;
+    if(!pickup){
+      driverOrders=[];
+      driverError='DRIVER_NO_ROAD';
+      return;
+    }
+    for(const poi of targets){
+      const tier=['economy','taxi','comfort','luxury'][offers.length];
+      const trip=await planTaxiRoadTrip([],pickup,poi.world,{tier,checkpoint,roadGraph});
+      if(!trip)continue;
+      offers.push({orderId:crypto.randomUUID(),tier,hour,pickup:trip.pickup,
+        destination:trip.rideRoute.points.at(-1),estimatedDistanceM:trip.rideRoute.distance,
+        expiresAt:Date.now()+5*60_000,name:poi.name,route:trip.rideRoute});
+      if(offers.length===4)break;
+    }
+    driverOrders=offers;
+    if(!offers.length)driverError='DRIVER_NO_ROAD';
+  }catch{
+    driverError='DRIVER_NO_ROAD';
+  }finally{
+    driverLoading=false;
+    driverPhoneRefresh?.();
+  }
+}
+
+function driverEntitlement(){
+  const vehicleId=world?.getRideDisplay()?.kind;
+  const entitlement=resolveUniversalVehicleEntitlement(phoneEconomy,vehicleId,Date.now());
+  const lease=phoneEconomy?.vehicleRental;
+  if(entitlement.source==='rental'&&lease?.kind===vehicleId&&lease.commercialUse===true){
+    return {...entitlement,commercialUse:true,expiresAt:lease.expiresAt};
+  }
+  return entitlement;
+}
+
+function acceptDriverOrder(order,closePhone){
+  const delivery=scooterSession?.view().run;
+  if(friendsPanel?.joined()||taxiPlanning||taxiReceipt||
+    ['dispatching','arriving','boarding','riding'].includes(taxiSession?.snapshot().status)||
+    delivery?.status==='active'||garageTransition||activities?.getSnapshot().mode!=='driving')return;
+  const entitlement=driverEntitlement();
+  const candidate=createDriverSession({orders:driverOrders,
+    onSettle:receipt=>scooterSession.commit(store=>commitDriverOrderSettlement(store,receipt),receipt.settlementKey)});
+  const offered=candidate.offerOrder(order.orderId);
+  const accepted=offered.ok?candidate.acceptOrder({vehicleId:entitlement.kind,entitlement}):offered;
+  if(!accepted.ok){
+    driverError=accepted.code;
+    driverPhoneRefresh?.();
+    return;
+  }
+  activities.exit('driving');
+  if(!activities.enter('driver_job',{activityKey:order.orderId,assetKey:entitlement.kind}).ok){
+    syncMotionActivity();
+    return;
+  }
+  driverSession=candidate;
+  driverError=null;
+  driverRetryAt=0;
+  candidate.startPickup();
+  cancelRoute();
+  closePhone();
+}
+
+function finishDriverActivity(){
+  activities?.exit('driver_job');
+  world.setRoute(null);
+  syncMotionActivity();
+  driverPhoneRefresh?.();
+}
+
+function stepDriverJob(dt){
+  if(activities?.getSnapshot().mode!=='driver_job'||!driverSession)return;
+  const before=driverSession.snapshot();
+  const current=['pickup','onboard','driving'].includes(before.status)?driverSession.sampleMotion(world.getDriverMotion?.(dt)):before;
+  if(current.requiresReview){
+    driverError='DRIVER_MOTION_LOST';
+    driverSession.cancel();
+    finishDriverActivity();
+    toast(t(driverError));
+    return;
+  }
+  if(before.status==='pickup'&&current.status==='onboard'){
+    world.setRoute(driverOrders.find(order=>order.orderId===current.order.orderId)?.route);
+  }
+  if(current.status!=='arrived'||driverSettling||performance.now()<driverRetryAt)return;
+  driverSettling=true;
+  void driverSession.settle().then(result=>{
+    if(result.ok){
+      driverOrders=driverOrders.filter(order=>order.orderId!==result.settlement.orderId);
+      driverError=null;
+      finishDriverActivity();
+      toast(driverJobLine(driverSession.snapshot(),world.getTravelState()));
+    }else{
+      driverError=result.code;
+      driverRetryAt=performance.now()+3000;
+    }
+  }).finally(()=>{driverSettling=false;});
+}
+
 const phoneDetails={
   'pixel-mini':'紧凑直屏 · 单手操作 · 复古像素滤镜',
   'outdoor-rugged':'防水护角 · 雨天弱信号增强',
@@ -599,6 +826,7 @@ function bindSmartphone(listen){
   const shell=$('smartphone-shell'),toggle=$('phone-toggle');
   if(!shell||!toggle)return;
   const splitApps=['map','car-dealer','delivery','wallet'];
+  let activeSplitTab=0,layoutMode;
   const home=$('phone-home'),view=$('phone-app-view'),title=$('phone-app-title'),content=$('phone-app-content');
   const foldButton=document.createElement('button');
   foldButton.type='button';
@@ -659,7 +887,9 @@ function bindSmartphone(listen){
     const appId=state.activeAppId;
     hud?.placePhoneDelivery?.(null);
     content.replaceChildren();
+    layoutMode=resolvePhoneLayoutMode({width:window.innerWidth,height:window.innerHeight});
     shell.toggleAttribute('data-phone-split',Boolean(splitView));
+    shell.toggleAttribute('data-phone-tabs',Boolean(splitView&&layoutMode==='tabs'));
     showView(appId);
     if(!splitView){
       const pane=document.createElement('div');
@@ -669,7 +899,24 @@ function bindSmartphone(listen){
     }
     title.textContent=t('双屏');
     const ids=[splitView.primaryAppId,splitView.secondaryAppId];
+    if(layoutMode==='tabs'){
+      const tabs=document.createElement('div');
+      tabs.className='phone-screen-tabs';
+      tabs.setAttribute('role','tablist');
+      for(const [index,id] of ids.entries()){
+        addButton(tabs,PHONE_APPS[id].name,()=>{
+          activeSplitTab=index;
+          renderPhonePanes();
+          content.querySelectorAll('[role="tab"]')[index]?.focus();
+        });
+        const tab=tabs.lastElementChild;
+        tab.setAttribute('role','tab');
+        tab.setAttribute('aria-selected',String(index===activeSplitTab));
+      }
+      content.append(tabs);
+    }
     for(const [index,id] of ids.entries()){
+      if(layoutMode==='tabs'&&index!==activeSplitTab)continue;
       const pane=document.createElement('section');
       pane.className='phone-split-pane';
       const label=document.createElement('label');
@@ -683,7 +930,7 @@ function bindSmartphone(listen){
         if(next[0]===next[1])next[1-index]=id;
         phoneOS.openSplitView(...next);
         renderPhonePanes();
-        content.querySelectorAll('.phone-split-pane > label > select')[index]?.focus();
+        content.querySelectorAll('.phone-split-pane > label > select')[layoutMode==='tabs'?0:index]?.focus();
       };
       label.append(select);
       pane.append(label);
@@ -723,20 +970,27 @@ function bindSmartphone(listen){
   });
   listen(toggle,'click',()=>{
     if(!shell.open)return;
-    input?.clear();
-    world?.stopMovement({preserveDismount:true});
+    overlays?.open(shell.id,{layer:'modal',element:shell,restoreFocusEl:toggle,onClose:closePhone});
+    syncModalOverlay();
     phoneOS.expand();
     syncPhoneStatus();
     syncPhoneApps();
   });
   listen(shell,'close',()=>{
     if(shell.open)return;
+    overlays?.close(shell.id);
+    syncModalOverlay();
     phoneOS.collapse();
     phoneOS.setUnfolded(false);
     phoneOS.goHome();
     shell.removeAttribute('data-phone-split');
     renderPhoneModels=undefined;
     taxiPhoneRefresh=undefined;
+    driverPhoneRefresh=undefined;
+  });
+  listen(window,'resize',()=>{
+    const next=resolvePhoneLayoutMode({width:window.innerWidth,height:window.innerHeight});
+    if(shell.open&&shell.hasAttribute('data-phone-split')&&next!==layoutMode)renderPhonePanes();
   });
   listen($('phone-home-button'),'click',()=>{
     phoneOS.goHome();
@@ -812,7 +1066,65 @@ function bindSmartphone(listen){
         <p data-taxi-price></p><button type="button" data-taxi-call>${escapeHtml(t('立即呼叫'))}</button>
         <p data-taxi-status role="status"></p><div data-taxi-actions></div>
         <button type="button" data-taxi-map>${escapeHtml(t('在地图上查看目的地'))}</button>`;
-      const find=attr=>content.querySelector(`[data-taxi-${attr}]`);
+      const passenger=document.createElement('section'),driver=document.createElement('section');
+      passenger.append(...content.childNodes);
+      const tabs=document.createElement('div');
+      tabs.className='phone-screen-tabs';
+      const initialTab=phoneOS.getAppState('taxi').filters.tab;
+      function selectTaxiTab(tab){
+        passenger.hidden=tab==='driver';
+        driver.hidden=!passenger.hidden;
+        phoneOS.setAppState('taxi',{filters:{tab}});
+        for(const [index,button] of [...tabs.children].entries())button.setAttribute('aria-pressed',String(index===Number(passenger.hidden)));
+        if(tab==='driver'){
+          if(!driverOrders.length&&!driverLoading&&!driverError)void loadDriverOrders();
+          driverPhoneRefresh?.();
+        }
+      }
+      addButton(tabs,'乘客叫车',()=>selectTaxiTab('passenger'));
+      addButton(tabs,'司机接单',()=>selectTaxiTab('driver'));
+      content.append(tabs,passenger,driver);
+      driverPhoneRefresh=()=>{
+        if(driver.hidden||!driver.isConnected)return;
+        const current=driverSession?.snapshot(),pose=world.getTravelState();
+        const active=activities?.getSnapshot().mode==='driver_job';
+        const available=driverOrders.filter(order=>order.expiresAt>Date.now());
+        const entitlement=driverEntitlement();
+        const eligibility=getDriverVehicleEligibility(entitlement.kind,entitlement);
+        const status=driverError?formatEconomyError(driverError):driverJobLine(current,pose);
+        const signature=JSON.stringify([available.map(order=>order.orderId),active,status,
+          driverLoading,eligibility.tiers,friendsPanel?.joined(),getLocale()]);
+        if(driver.dataset.signature===signature)return;
+        driver.dataset.signature=signature;
+        const line=document.createElement('p');
+        line.setAttribute('role','status');
+        line.textContent=status||(driverLoading?t('正在寻找附近订单…'):t('驾驶符合条件的车辆后可接单。'));
+        driver.replaceChildren(line);
+        if(active){
+          if(['pickup','onboard','driving'].includes(current.status))addButton(driver,'取消司机订单',()=>{
+            if(driverSession.cancel().ok)finishDriverActivity();
+          });
+          return;
+        }
+        addButton(driver,'刷新附近订单',()=>void loadDriverOrders());
+        driver.lastElementChild.disabled=Boolean(driverLoading);
+        for(const order of available){
+          const card=document.createElement('article');
+          card.className='economy-card';
+          const name=document.createElement('strong');
+          name.textContent=`${t(order.name)} · ${t(TAXI_PHONE_TIERS[order.tier]??'经济快车')}`;
+          const quote=document.createElement('span');
+          quote.textContent=`${t('预计车费')} ${formatCoins(quoteTaxiFare({
+            tier:order.tier,hour:order.hour,distanceMeters:order.estimatedDistanceM,
+          }))}`;
+          card.append(name,quote);
+          addButton(card,'接单',()=>acceptDriverOrder(order,closePhone));
+          card.lastElementChild.disabled=!eligibility.tiers?.includes(order.tier)||Boolean(friendsPanel?.joined());
+          driver.append(card);
+        }
+      };
+      selectTaxiTab(initialTab==='driver'?'driver':'passenger');
+      const find=attr=>passenger.querySelector(`[data-taxi-${attr}]`);
       const tier=find('tier'),destination=find('destination'),call=find('call'),actions=find('actions');
       taxiPhoneRefresh=()=>{
         const state=taxiDisplay();
@@ -1245,11 +1557,22 @@ function enterWorld(){
   for(const id of hudIds)$(id).hidden=false;
   hud.update(world.getState());
 }
-function start(){
+async function start(){
   if(session.started||resumingJourney||pendingStart)return;
   if(!world||!hud||!journey){queueWelcomeEntry('start');return;}
-  enterWorld();
-  saveProgress();
+  const home=phoneEconomy?.homeSpawnId&&housingSpec(phoneEconomy.homeSpawnId);
+  if(home){
+    resumingJourney=true;
+    setWelcomeEntryDisabled(true);
+    try{
+      const refreshed=await scooterSession.commit(store=>store.refreshHousingLeases());
+      if(refreshed.ok&&refreshed.snapshot.homeSpawnId===home.id)await world.restoreHomeSpawn(home.id);
+    }finally{
+      resumingJourney=false;
+      setWelcomeEntryDisabled(false);
+    }
+  }
+  if(!appSuspended){enterWorld();saveProgress();}
 }
 async function continueJourney(){
   if(!activityAllowed('load_save'))return;
@@ -1263,7 +1586,7 @@ async function continueJourney(){
     const changed=state.worldVersion!=null&&state.worldVersion!==worldVersion();
     await economyReady;
     const savedVehicle=state.mobility?.vehicleKind;
-    const ownsVehicle=scooterSession?.entitlement(savedVehicle).source==='owned';
+    const ownsVehicle=scooterSession?.entitlement(savedVehicle).source==='owned'&&!isGaragedVehicle(savedVehicle);
     const eligibleState=savedVehicle&&savedVehicle!=='bike'&&!ownsVehicle
       ?{...state,mobility:{...state.mobility,mode:'walk',vehicleKind:'bike'}}:state;
     if(savedVehicle&&ownsVehicle)await scooterSession.select(savedVehicle,{restore:true});
@@ -2621,6 +2944,7 @@ function bindFriendsPanel(){
 function syncLocale() {
   syncStaticLocale();
   if($('smartphone-shell')?.open&&phoneOS?.getState().activeAppId==='taxi')taxiPhoneRefresh?.();
+  driverPhoneRefresh?.();
   characterCreator?.locale();
   friendsPanel?.locale();
   $('start-button').textContent=localizedText({zh:'进入长沙',en:'Enter Changsha'});
@@ -2776,7 +3100,20 @@ function bind(){
     if(Object.hasOwn(PRESET_HOURS,e.target.value))setPhotoHour(PRESET_HOURS[e.target.value]);
   };
   syncClockControls();
-  $('view-button').onclick=()=>{viewMode=viewMode==='third'?'first':'third';world.setCameraMode(viewMode);$('view-setting').value=viewMode;};$('view-setting').onchange=e=>{viewMode=e.target.value;world.setCameraMode(viewMode);};if($('quality-setting')){const savedQ=(()=>{try{return localStorage.getItem('block-changsha-quality');}catch{return null;}})();if(savedQ&&['low','medium','high'].includes(savedQ)){$('quality-setting').value=savedQ;world.setQuality(savedQ);}$('quality-setting').onchange=e=>{const q=e.target.value;world.setQuality(q);try{localStorage.setItem('block-changsha-quality',q);}catch{}};}$('save-progress').onclick=()=>saveProgress(true);
+  $('view-button').onclick=()=>{viewMode=viewMode==='third'?'first':'third';world.setCameraMode(viewMode);$('view-setting').value=viewMode;};
+  $('view-setting').onchange=e=>{viewMode=e.target.value;world.setCameraMode(viewMode);};
+  const qualitySetting=$('quality-setting');
+  if(qualitySetting){
+    let savedQuality;
+    try{savedQuality=localStorage.getItem('block-changsha-quality');}catch{}
+    if(['low','medium','high'].includes(savedQuality))world.setQuality(savedQuality);
+    qualitySetting.value=world.getBetaRenderState?.().activeQuality??'medium';
+    qualitySetting.onchange=()=>{
+      world.setQuality(qualitySetting.value);
+      try{localStorage.setItem('block-changsha-quality',qualitySetting.value);}catch{}
+    };
+  }
+  $('save-progress').onclick=()=>saveProgress(true);
   $('npc-done').onclick=()=>closePanels();$('npc-voice').onclick=()=>{if(npcConversation?.activeVoicePath)void playNpcVoice(npcConversation.activeVoicePath);};$('npc-more').onclick=moreNpc;$('npc-ask').onclick=askNpc;$('npc-photo').onclick=()=>enterPhoto({companionId:npcConversation.npcId,view:'selfie'});$('photo-view').onchange=e=>world.setPhotoView(e.target.value);$('photo-pose').onchange=e=>world.setPhotoMode(true,{pose:e.target.value});$('photo-zoom').oninput=e=>world.setCameraFov(e.target.value);$('exit-photo').onclick=exitPhoto;$('photo-grid').onclick=()=>{$('grid-lines').hidden=!$('grid-lines').hidden;$('photo-grid').setAttribute('aria-pressed',String(!$('grid-lines').hidden));};$('photo-ratio').onchange=syncPhotoFrame;$('photo-npcs').onchange=()=>world.setPhotoMode(true,{hideNpcs:!$('photo-npcs').checked});$('shutter').onclick=takePhoto;$('save-photo').onclick=savePhoto;$('download-photo').onclick=()=>previewBlob&&download(previewBlob,`方块长沙-${t(previewMeta.place)}-${previewMeta.id.slice(0,8)}.png`);
   $('auto-walk').onclick=()=>{
     if(pendingRoute){const {poi,walk}=pendingRoute;void planRoute(poi,{track:!poi.itineraryStopKey,walk});return;}
@@ -2816,7 +3153,7 @@ function bind(){
   mapObserver=new ResizeObserver(drawMap);mapObserver.observe(canvas);
   input=bindGameInput({canvas:$('world'),movePad:$('touch-move'),getContext:()=>{
     const context=session.snapshot();
-    return {...context,movement:context.movement&&!scooterSession?.mountPending&&!sharedTransition&&!$('smartphone-shell')?.open,
+    return {...context,movement:context.movement&&!scooterSession?.mountPending&&!sharedTransition&&!garageTransition&&!overlays?.isWorldInputBlocked(),
       mobility:(world.getTravelState?.()??world.getState()).mobility};
   },getModal:activeModal,onAction:handleAction,
     onInputBlocked:()=>{scooterSession?.resetMotion();world.stopMovement();},
@@ -2825,12 +3162,21 @@ function bind(){
     onLockError:()=>toast(t('可以按住鼠标左键或右键拖动视角。'))});
   $('bike-button').onclick=()=>handleAction('bike');
   $('bell-button').onclick=()=>handleAction('bell');
+  overlays=createOverlayManager({window,document,worldEl:$('world')});
+  overlays.registerInputReset(()=>{
+    input.clear();finishFishingPress({cancel:true});scooterSession?.resetMotion();
+    world.stopMovement({preserveDismount:true});
+    if(document.pointerLockElement)document.exitPointerLock();
+  });
   const unsubscribeSession=session.subscribe(state=>{input.clear();scooterSession?.resetMotion();document.body.dataset.playMode=state.mode;document.body.dataset.panel=state.panel||'';
     syncModalOverlay();
     for(const button of $('toolbar').querySelectorAll('button')){if(button.id==='bike-button'||button.id==='bell-button')continue;button.setAttribute('aria-pressed',String(state.panel===(button.getAttribute('aria-controls')??button.id.replace('-button','-panel'))));}});
   const appListeners=new AbortController();
   const listen=(target,type,fn,options)=>target.addEventListener(type,fn,{...options,signal:appListeners.signal});
   bindSmartphone(listen);
+  const detachDiagnostics=diagnostics?.attachWindowListeners(window);
+  bindBetaDiagnostics(listen);
+  bindSafeTouchLayout(listen);
   for(const id of Object.keys(economyPanels)){
     let previousAction;
     listen($(id),'click',event=>{
@@ -2891,7 +3237,7 @@ function bind(){
       routePlanRequest++;
       audio.setActive(false).catch(console.error);return;
     }
-    economyDisposed=true;activities?.dispose();economyUi.dispose();scooterSession.dispose();
+    economyDisposed=true;activities?.dispose();overlays.dispose();detachDiagnostics?.();economyUi.dispose();scooterSession.dispose();
     routePlanRequest++;appListeners.abort();unsubscribeSession();unsubscribeGuide();unsubscribeRadio();input.dispose();hud.dispose();
     $('journey-panel').onclick=null;
     canvas.onpointerdown=canvas.onpointermove=canvas.onpointerup=canvas.onwheel=canvas.onpointercancel=canvas.onlostpointercapture=null;
@@ -3343,6 +3689,13 @@ function settleSharedScooter(ride,endedAt){
 function toggleRide(){
   if(taxiPassenger||friendsPanel?.isPassenger())return;
   if(sharedTransition)return sharedTransition;
+  if(activities?.getSnapshot().mode==='driver_job'||garageTransition){
+    toast(t('请先结束当前活动。'));
+    return;
+  }
+  if(world.getTravelState?.()?.mobility?.mode==='walk'&&isGaragedVehicle(world.getStreetPlayState?.().candidate?.vehicleKind)){
+    return afterRideToggle({accepted:false,reason:'vehicle-unavailable'});
+  }
   if(world.getState().mobility.mode==='walk'&&!activityAllowed('board'))return;
   if(world.getState().mobility.mode!=='walk'||!world.getStreetPlayState?.().candidate?.shared){
     return afterRideToggle(world.requestBikeToggle());
@@ -3437,7 +3790,10 @@ function handleAction(action,value){
     if(taxiPassenger&&taxiAction('taxi-exit'))return;
   }
   if(taxiPassenger)return;
-  if(action==='delivery-begin')return reportScooterResult(scooterSession?.beginDelivery(value));
+  if(action==='delivery-begin'){
+    if(activities?.getSnapshot().mode==='driver_job')return economyResult('activity_busy');
+    return reportScooterResult(scooterSession?.beginDelivery(value));
+  }
   if(['delivery-cancel','delivery-retry','delivery-action'].includes(action)){
     if(value&&value!==scooterSession?.view().run.runId)return economyResult(economyCodes.NO_ACTIVE_DELIVERY);
     const task=action==='delivery-cancel'?scooterSession?.cancelDelivery():action==='delivery-retry'?
@@ -3498,6 +3854,77 @@ function syncBikeControls(mobility){
   if(hint.textContent!==message)hint.textContent=message;
   hint.hidden=!message;
 }
+function syncDirectionDHud(){
+  const hud=$('driver-job-hud');
+  if(!hud)return;
+  const active=activities?.getSnapshot().mode==='driver_job';
+  const line=active&&explorationVisible()&&!$('smartphone-shell')?.open
+    ?driverJobLine(driverSession?.snapshot(),world.getTravelState()):'';
+  if(hud.textContent!==line)hud.textContent=line;
+  hud.hidden=!line;
+}
+
+function syncPrivateGarage(){
+  if(!phoneEconomy||!session.started)return;
+  const {homes,vehicleLocations,homeSpawnId,lastSeenMs}=phoneEconomy;
+  const now=Math.max(Date.now(),lastSeenMs??0);
+  const activeHomes=Object.values(HOUSING_CATALOG).filter(({id})=>
+    homes[id]?.owned||homes[id]?.lease?.expiresAt>now&&!homes[id].lease.endedAt);
+  const pose=world.getTravelState();
+  const nearby=activeHomes.find(({anchor})=>Math.hypot(pose.x-anchor.x,pose.z-anchor.z)<24);
+  const parked=nearby?Object.entries(vehicleLocations).filter(([,location])=>location.homeId===nearby.id&&
+    ['stored','reserved'].includes(location.state)).map(([purchaseId,location])=>({purchaseId,...location})):[];
+  world.syncPrivateGarage?.(nearby?.id,parked);
+  const allowed=id=>activeHomes.some(home=>home.id===id);
+  const observeLease=Object.values(homes).some(({lease}={})=>lease&&!lease.endedAt&&
+    (lease.expiresAt<=now&&lease.expiresAt>(lastSeenMs??0)||
+      lease.expiresAt>now&&now-(lastSeenMs??0)>=30_000));
+  if(observeLease||(homeSpawnId&&!allowed(homeSpawnId))||Object.values(vehicleLocations).some(location=>
+    ['stored','reserved'].includes(location.state)&&!allowed(location.homeId))){
+    void scooterSession.commit(store=>store.refreshHousingLeases(),'housing-expiry');
+  }
+  if(garageActivePurchase&&!garageTransition&&pose.mobility.mode==='walk'){
+    const purchaseId=garageActivePurchase;
+    void scooterSession.commit(store=>store.updatePrivateGarage('release',{purchaseId}),`garage-release:${purchaseId}`)
+      .then(result=>{if(result.ok&&garageActivePurchase===purchaseId)garageActivePurchase=null;});
+  }
+}
+
+function bindSafeTouchLayout(listen){
+  const root=document.body;
+  function resizeTouch(){
+    const style=getComputedStyle(root);
+    const safeInsets=Object.fromEntries(['top','right','bottom','left'].map(edge=>[edge,parseFloat(style.getPropertyValue(`--safe-${edge}`))||0]));
+    const {joystick,primary}=computeSafeTouchLayout({width:window.innerWidth,height:window.innerHeight,safeInsets});
+    if(joystick)root.style.setProperty('--safe-joystick-size',`${joystick.width}px`);
+    if(primary)root.style.setProperty('--safe-touch-button',`${primary.width}px`);
+  }
+  resizeTouch();
+  listen(window,'resize',resizeTouch);
+  listen(window,'orientationchange',resizeTouch);
+}
+
+function bindBetaDiagnostics(listen){
+  const button=$('copy-beta-diagnostics');
+  if(!button)return;
+  const fallback=$('beta-diagnostics-fallback'),status=$('beta-diagnostics-status');
+  listen(button,'click',async()=>{
+    const playerPos=world.getTravelState(),size=Number(manifest.chunkSize)||1024;
+    const report=diagnostics.buildReport({
+      viewport:{width:window.innerWidth,height:window.innerHeight},
+      ...world.getBetaRenderState?.(),requestedQuality:$('quality-setting')?.value,
+      playerPos,chunkId:`${Math.floor(playerPos.x/size)}_${Math.floor(playerPos.z/size)}`,
+      activityMode:activities?.getSnapshot().mode,frameMetrics:frameMetrics.snapshot(),
+      swState:!navigator.serviceWorker?'unsupported':navigator.serviceWorker.controller?'controlled':'uncontrolled',
+      platformHint:navigator.userAgent,
+    });
+    const result=await copyDiagnosticsReport(report);
+    fallback.hidden=result.ok;
+    fallback.value=result.ok?'':result.text;
+    status.textContent=t(result.ok?'已复制内测诊断信息。':'剪贴板不可用，诊断文本已选中。');
+    if(!result.ok){fallback.focus();fallback.select();}
+  });
+}
 let frameMetrics,frameScheduler,lastFrameChunk;
 
 function tick(rafTimestamp){
@@ -3522,7 +3949,12 @@ function tick(rafTimestamp){
           movement={...controls,run:true,analog:true,forward:controls.forward*pace,right:controls.right*pace};
         }
         world.update(step,taxiPassenger||inCarpool?{}:movement,advanceClock,now,present);
-        if(advanceClock&&!taxiPassenger&&!inCarpool)scooterSession?.sampleDelivery();
+        if(advanceClock&&!taxiPassenger&&!inCarpool){
+          if(activities?.getSnapshot().mode==='driver_job'){
+            const sample=world.getDeliveryEvidence?.();
+            if(sample?.dtMs>0)stepDriverJob(sample.dtMs/1000);
+          }else scooterSession?.sampleDelivery();
+        }
       };
       // Hold one step so the final update can present before its delivery sample.
       let pendingStep,pendingControls;
@@ -3583,6 +4015,8 @@ function tick(rafTimestamp){
       lastStreetHud=now;syncStreetPlay();
       friendsPanel?.updateCarpoolControls();
       taxiPhoneRefresh?.();
+      driverPhoneRefresh?.();
+      syncDirectionDHud();
       hud.syncRideHud?.({...world.getTravelState?.(),photoMode:!explorationVisible()});
     }
     if(!preparingWelcome && now-lastAudio>100){lastAudio=now;audio.update(world.getAmbience());}
@@ -3624,6 +4058,10 @@ function tick(rafTimestamp){
       hud.setArrivalBanner(arrivalBanner.update({now,district:foreground?districtAt(state,districtBoundaries):null,newDiscoveries,visible:foreground}));
       updateInteractionHint();hud.update(state);syncPhoneStatus();syncRouteLocale();updatePassport();
       if(visible('map-panel'))drawMap();
+    }
+    if(now-lastHousingRefresh>=1000){
+      lastHousingRefresh=now;
+      syncPrivateGarage();
     }
     if(now-lastSave>30000){lastSave=now;saveProgress();}
   });
@@ -3669,6 +4107,7 @@ async function loadBackgroundCatalogs(){
 }
 
 async function boot(){try{
+ diagnostics=createBetaDiagnostics();
  phoneOS=createSmartphoneOS();
  const narrowMap=window.matchMedia('(max-width: 700px)');
  const syncMapLegend=()=>{$('map-metro-legend').open=!narrowMap.matches;};

@@ -1,7 +1,7 @@
 // Build injects a content fingerprint. Waiting workers let open
 // pages finish with their current cache before activating the new version.
 const VERSION = 'development';
-const cacheVersion = VERSION === 'development' ? 'development-12' : VERSION;
+const cacheVersion = VERSION === 'development' ? 'development-13' : VERSION;
 const SHELL = 'bw-shell-' + cacheVersion;
 const DATA = 'bw-data-' + cacheVersion;
 const MEDIA = 'bw-media-' + cacheVersion;
@@ -44,6 +44,7 @@ const shellPaths = [
   './src/economy-core.mjs', './src/economy-store.mjs', './src/economy-catalog.mjs', './src/economy-ui.mjs',
   './src/changsha-milktea.mjs', './src/noodle-shop.mjs',
   './src/activity-coordinator.mjs', './src/overlay-manager.mjs',
+  './src/driver-session.mjs', './src/housing-catalog.mjs', './src/garage-runtime.mjs', './src/beta-diagnostics.mjs',
   './src/venue-registry.mjs', './src/venue-runtime.mjs', './src/night-market.mjs',
   './src/street-orders.mjs', './src/street-tricks.mjs', './src/street-toys.mjs', './src/street-toy-visuals.mjs',
   './src/scooter-contract.mjs', './src/scooter-model.mjs', './src/scooter-session.mjs',

@@ -24,6 +24,7 @@ import {
 
 const C = ECONOMY_CODES;
 
+import { evaluateLeaseStatus, HOUSING_CATALOG } from './housing-catalog.mjs';
 export { commitCityLifeDebit, commitFoodOrder, commitNoodleShiftPay } from './economy-store.mjs';
 
 const escape = text => String(text ?? '').replace(/[&<>"']/g, ch => ({
@@ -157,6 +158,20 @@ const LOCATION_ERRORS = Object.freeze({
 });
 
 export const ECONOMY_ERROR_MESSAGES = Object.freeze({
+  DRIVER_NO_ROAD: '附近暂时没有可用的订单。',
+  DRIVER_ORDER_EXPIRED: '订单已过期，请刷新。',
+  DRIVER_MOTION_LOST: '行程中断，订单已取消。',
+  DRIVER_CREDIT_FAILED: '车费入账失败，正在重试。',
+  VEHICLE_INELIGIBLE: '当前车辆不符合这笔订单的要求。',
+  'housing-deposit-pending': '请先领取上一份租约的押金。',
+  'home-access-required': '此房源需要有效租约或产权。',
+  'vehicle-unavailable': '车辆当前不可用。',
+  'vehicle-in-use': '请先结束当前用车。',
+  'vehicle-does-not-fit': '车辆尺寸超出车位规格。',
+  'slot-occupied': '车位已被占用。',
+  'stale-reservation': '取车预留已失效。',
+  'garage-nearby-required': '请到房源的车库入口办理。',
+  'garage-stop-required': '请将自有车辆停稳并下车。',
   [C.OK]: '操作已完成。',
   [C.INVALID_STATE]: '账本状态异常，请刷新后重试。',
   [C.INVALID_ID]: '操作编号无效，请重试。',
@@ -360,6 +375,7 @@ export function createEconomyUi({
   onReleaseCatch = async () => ({ ok: false, code: C.DB_UNAVAILABLE }),
   getGiftTarget = () => null,
   onClose = () => {},
+  onHousingAction,
   available: initialAvailable = true,
 } = {}) {
   const listeners = new AbortController();
@@ -785,6 +801,60 @@ export function createEconomyUi({
       <section class="economy-section">${sections.parts}${sections.preview}</section>`;
   }
 
+  function renderHousing(inShop, usable) {
+    if (!onHousingAction) return '';
+    const control = (action, value, label, disabled = false) =>
+      `<button type="button" class="secondary" data-economy-action="${action}" data-sku="${escape(value)}"${disabled ? ' disabled' : ''}>${escape(t(label))}</button>`;
+    const now = Date.now();
+    const homeRows = Object.values(HOUSING_CATALOG).map(home => {
+      const { id, name, areaM2, slots, terms } = home;
+      const contract = snapshot?.homes?.[id];
+      const lease = contract?.lease;
+      const valid = evaluateLeaseStatus(lease, now, snapshot?.lastSeenMs);
+      const access = contract?.owned || valid.canUseGarage;
+      const termLabels = { nightly: '短住一晚', monthly: '月租一个月', purchase: '买断房产' };
+      const offers = Object.entries(terms).map(([mode, { rate, deposit }]) =>
+        `<div>${control('home-contract', `${id}|${mode}`, termLabels[mode], !usable || access || Boolean(lease && !lease.depositRefunded))}
+        <span>${escape(formatCoins(rate))}${deposit ? ' + ' + escape(t('押金')) + ' ' + escape(formatCoins(deposit)) : ''}</span></div>`).join('');
+      const ends = lease && !lease.depositRefunded
+        ? `<p>${escape(t('租约到期'))} <time>${escape(new Intl.DateTimeFormat(getLocale(), {dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Shanghai'}).format(lease.expiresAt))}</time>
+          ${control('home-end', id, valid.canOccupy ? '退租并退押金' : '领取押金', !usable)}</p>` : '';
+      const locations = snapshot?.vehicleLocations ?? {};
+      const availableVehicles = Object.entries(snapshot?.vehiclePurchaseIds ?? {}).filter(([, purchaseId]) =>
+        typeof purchaseId === 'string' && (!Object.hasOwn(locations, purchaseId) || locations[purchaseId].state === 'active'));
+      const bays = slots.map(slot => {
+        const purchaseId = snapshot?.garageSlots?.[`${id}:${slot.id}`];
+        const location = purchaseId && locations[purchaseId];
+        return `<div class="garage-bay"><strong>${escape(t('车位'))} ${slot.id} · ${escape(slot.floor)}</strong>
+          <span>${slot.width} × ${slot.length} × ${slot.height} m</span>
+          ${location ? `<span>${escape(t(vehicleSpec(location.vehicleId).name))}</span>
+            ${control('garage-pickup', purchaseId, location.state === 'reserved' ? '取消取车预留' : '取车', !usable)}`
+            : `<select data-garage-vehicle aria-label="${escape(t('选择归库车辆'))}">
+                ${availableVehicles.map(([vehicleId, purchaseId]) => `<option value="${escape(purchaseId)}">${escape(t(vehicleSpec(vehicleId).name))}</option>`).join('')}
+              </select>${control('garage-park', `${id}|${slot.id}`, '归库停车', !usable || !availableVehicles.length)}`}</div>`;
+      }).join('');
+      if (!inShop && !access) return '';
+      return `<article class="economy-card">
+        <h4>${escape(t(name))} · ${areaM2} m²</h4>
+        <div class="economy-actions">${control('home-locate', id, '查看位置')}
+        ${access ? control('home-spawn', id, snapshot.homeSpawnId === id ? '当前回家出生点' : '设为回家出生点',
+          !usable || snapshot.homeSpawnId === id) : ''}</div>
+        ${inShop ? offers : ''}${ends}
+        ${access ? `<div class="garage-bays">${bays}</div>` : ''}
+      </article>`;
+    }).join('');
+    const custody = !inShop ? Object.entries(snapshot?.vehicleLocations ?? {}).filter(([, location]) =>
+      location.state === 'custody').map(([purchaseId, location]) => `<article class="economy-card">
+        <strong>${escape(t(vehicleSpec(location.vehicleId).name))}</strong>
+        <span>${escape(t(HOUSING_CATALOG[location.homeId].name))}</span>
+        ${control('home-locate', location.homeId, '查看位置')}
+        ${control('garage-reclaim', purchaseId, '免费取回保管车', !usable)}</article>`).join('') : '';
+    return `<section id="${inShop ? 'housing-market' : 'private-garage'}" class="economy-section">
+      <h3>${escape(t(inShop ? '长沙安家（租房/买房）' : '私家车库'))}</h3>
+      ${!inShop && snapshot?.homeSpawnId ? control('home-spawn', 'default', '使用免费出生点', !usable) : ''}
+      <div class="economy-grid">${homeRows}${custody}</div></section>`;
+  }
+
   function renderLedger(titleId = 'economy-ledger-title') {
     const ledger = snapshot?.ledger;
     const entries = Array.isArray(ledger) ? ledger.slice(-20).reverse() : [];
@@ -911,6 +981,7 @@ export function createEconomyUi({
       ${renderServiceShops(usable)}
       ${renderFoodCounter(usable)}
       ${vehicleTemplate ? '<div class="vehicle-shop-sections"></div>' : vehicleSectionsMarkup(vehicleSections)}
+      ${renderHousing(true, usable)}
       <section class="economy-section" aria-label="${escape(t('街头玩具与装扮'))}">
         <h3 class="economy-section-title">${escape(t('街头玩具与装扮'))}</h3>
         <div class="economy-grid">${streetCards}</div>
@@ -1011,6 +1082,7 @@ export function createEconomyUi({
       ${renderLedger()}
       ${renderLocations()}
       ${vehicleSectionsMarkup(renderVehicleSections(false, usable))}
+      ${renderHousing(false, usable)}
       <section class="economy-section" aria-label="${escape(t('钓具搭配'))}">
         <h3 class="economy-section-title">${escape(t('钓具搭配'))}</h3>
         <div class="economy-grid">${fishingLoadoutCards}</div>
@@ -1057,6 +1129,19 @@ export function createEconomyUi({
   }
 
   async function handleAction(action, targetId, changes) {
+    if (onHousingAction && /^(home|garage)-/.test(action)) {
+      if (pending) return economyResult(C.DUPLICATE_OPERATION);
+      let result;
+      pending = true;
+      try { result = await onHousingAction(action, targetId, changes); }
+      catch { result = economyResult(C.TRANSACTION_ABORTED); }
+      finally { pending = false; }
+      if (result.snapshot) snapshot = result.snapshot;
+      if (result.ok && action !== 'home-locate') setStatus(() => t('操作已完成。'), 'success');
+      if (!result.ok) setStatus(formatEconomyError(result.code), 'error', result.code);
+      render();
+      return result;
+    }
     if (action === 'open-food' && onFoodOrder && (['milk-tea', 'noodles'].includes(targetId) ||
         targetId === 'night-market' && onNightMarketPickup)) {
       foodTab = targetId;
@@ -1338,7 +1423,8 @@ export function createEconomyUi({
     const action = actionButton.dataset?.economyAction;
     const targetId = actionButton.dataset?.sku || actionButton.dataset?.catchId;
     const card = action==='buy-service'?actionButton.closest('.economy-card'):null;
-    const changes = card?Object.fromEntries([...card.querySelectorAll('[data-service-field]')]
+    const changes = action==='garage-park'?actionButton.closest('.garage-bay')?.querySelector('[data-garage-vehicle]')?.value
+      :card?Object.fromEntries([...card.querySelectorAll('[data-service-field]')]
       .map(select=>[select.dataset.serviceField,Number(select.value)]))
       : action==='noodle-shift'?shopPanel.querySelector(targetId.startsWith('lan-')?
         '[data-lan-shift-choice]':'[data-shift-choice]')?.value:undefined;

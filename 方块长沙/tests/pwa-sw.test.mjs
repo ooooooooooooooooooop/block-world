@@ -7,7 +7,7 @@ import {registerOffline} from '../src/pwa.mjs';
 const root = new URL('../', import.meta.url);
 const origin = 'https://city.test/';
 const source = await readFile(new URL('sw.js', root), 'utf8');
-const version = 'development-12';
+const version = 'development-13';
 const shell = 'bw-shell-' + version;
 const data = 'bw-data-' + version, media = 'bw-media-' + version;
 const offlineEconomyModules = [
@@ -25,6 +25,10 @@ const offlineEconomyModules = [
   '/src/noodle-shop.mjs',
   '/src/activity-coordinator.mjs',
   '/src/overlay-manager.mjs',
+  '/src/driver-session.mjs',
+  '/src/housing-catalog.mjs',
+  '/src/garage-runtime.mjs',
+  '/src/beta-diagnostics.mjs',
   '/src/venue-registry.mjs',
   '/src/venue-runtime.mjs',
   '/src/night-market.mjs',

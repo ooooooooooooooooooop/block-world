@@ -4,6 +4,7 @@ import {
   endVehicleRide, equip, equipVehiclePart, keepCatch,
   purchase, readEconomyState, releaseCatch, rentVehicle, selectFishingGear, sellCatch, settle, settleSharedRide,
   startSharedRide, startTestDrive, tradeInVehicle, updateNightMarketPickup, use,
+  endHomeLease, refreshHousingLeases, setHomeSpawn, settleDriverOrder, signHousingContract, updatePrivateGarage,
 } from './economy-core.mjs';
 import { isOfflineNoodleSettlement } from './noodle-shop.mjs';
 
@@ -25,6 +26,11 @@ export function commitFoodOrder(store, { operationId, order, playerPosition, kin
 
 export function commitNightMarketPickup(store, input) {
   return commitCityLife(store, state => updateNightMarketPickup(state, input));
+}
+
+export function commitDriverOrderSettlement(store, receipt) {
+  if (receipt?.ledgerScope !== 'offline') return Promise.resolve(economyResult(C.INVALID_OUTCOME));
+  return commitCityLife(store, state => settleDriverOrder(state, receipt));
 }
 
 export function commitNoodleShiftPay(store, receipt, indexedDB) {
@@ -167,6 +173,11 @@ export function openEconomyStore(options = {}) {
   // Preserve enumeration of the original store API for existing callers.
   cityLifeTransactions.set(store, run);
   return Object.freeze(Object.defineProperties(store, {
+    signHousingContract: { value: input => run('readwrite', state => signHousingContract(state, input)) },
+    endHomeLease: { value: input => run('readwrite', state => endHomeLease(state, input)) },
+    setHomeSpawn: { value: input => run('readwrite', state => setHomeSpawn(state, input)) },
+    refreshHousingLeases: { value: nowMs => run('readwrite', state => refreshHousingLeases(state, nowMs)) },
+    updatePrivateGarage: { value: (action, input) => run('readwrite', state => updatePrivateGarage(state, action, input)) },
     startSharedRide: { value: input => run('readwrite', state => startSharedRide(state, input)) },
     settleSharedRide: { value: input => run('readwrite', state => settleSharedRide(state, input)) },
     startTestDrive: { value: input => run('readwrite', state => startTestDrive(state, input)) },
