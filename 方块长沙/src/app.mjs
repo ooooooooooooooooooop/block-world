@@ -4,7 +4,7 @@ import {createAlbumController} from './app-album.mjs';
 import {bindCharacterCreator,readPlayerAppearance} from './app-character-creator.mjs';
 import {encodePlayerAppearance} from './player-appearance.mjs';
 import {normalizeCharacterIdentityV2} from './character-creator-v2.mjs';
-import {bindCarpoolControls,bindLanPanel} from './lan-panel.mjs';
+import {bindCarpoolControls,bindLanPanel,staticRoomsNotice} from './lan-panel.mjs';
 import {resolveUniversalVehicleEntitlement,vehicleSpec} from './vehicle-contract.mjs';
 import {commitDriverOrderSettlement,commitNightMarketPickup,openEconomyStore} from './economy-store.mjs';
 import {createDriverSession,getDriverVehicleEligibility} from './driver-session.mjs';
@@ -173,6 +173,8 @@ const activeModal=()=>$('smartphone-shell')?.open?$('smartphone-shell'):
   visible('postcard-lightbox')?$('postcard-lightbox'):session.panel?$(session.panel):null;
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const loadJson=async path=>{const r=await fetch(path);if(!r.ok)throw new Error(`${path} 读取失败 (${r.status})`);return r.json();};
+const buildInfo=globalThis.window?.__BLOCK_CHANGSHA_BUILD__;
+const roomsEnabled=buildInfo?.roomsEnabled!==false;
 const loadOptionalJson=async(path,validator)=>{try{const r=await fetch(path);if(!r.ok)throw new Error(`${path} 读取失败 (${r.status})`);const data=await r.json();if(!validator(data))throw new Error(`${path} 结构不符合可选内容约定`);return data;}catch(e){console.warn(`可选内容未加载：${e.message}`);return null;}};
 const validNarratives=data=>data?.schemaVersion===1&&data?.contentScope==='expressive-narrative-only'&&data?.byId&&typeof data.byId==='object'&&!Array.isArray(data.byId);
 const validNpcDialogues=data=>data?.schemaVersion===1&&data?.contentScope==='expressive-dialogue-only'&&data?.byBucket&&typeof data.byBucket==='object'&&!Array.isArray(data.byBucket);
@@ -399,6 +401,14 @@ function bindEconomy(){
   });
   economyReady=scooterSession.initialize();
   return economyReady;
+}
+async function releaseStaleGarageVehicles(){
+  if(world.getTravelState().mobility.mode!=='walk')return;
+  for(const [purchaseId,location] of Object.entries(phoneEconomy?.vehicleLocations??{})){
+    if(location.state==='active'&&purchaseId!==garageActivePurchase){
+      await scooterSession.commit(store=>store.updatePrivateGarage('release',{purchaseId}),`garage-release:${purchaseId}`);
+    }
+  }
 }
 function isGaragedVehicle(kind){
   const id=phoneEconomy?.vehiclePurchaseIds?.[kind];
@@ -661,7 +671,7 @@ async function callTaxi(tier,destination){
     }
     const roads=[];
     for(let i=0;i<keys.length;i+=3){
-      const batch=await Promise.all(keys.slice(i,i+3).map(path=>loadJson('/'+path)));
+      const batch=await Promise.all(keys.slice(i,i+3).map(path=>loadJson('./'+path)));
       roads.push(...batch.map(({roads})=>({roads})));
     }
     let sliceStarted=performance.now();
@@ -703,7 +713,7 @@ async function loadDriverOrders(){
     }
     const roads=[],files=[...paths];
     for(let i=0;i<files.length;i+=3){
-      const batch=await Promise.allSettled(files.slice(i,i+3).map(path=>loadJson('/'+path)));
+      const batch=await Promise.allSettled(files.slice(i,i+3).map(path=>loadJson('./'+path)));
       for(const result of batch)if(result.status==='fulfilled')roads.push({roads:result.value.roads});
     }
     const hour=world.getClockState({roaming:true}).hour,offers=[];
@@ -1585,6 +1595,7 @@ async function continueJourney(){
   try{
     const changed=state.worldVersion!=null&&state.worldVersion!==worldVersion();
     await economyReady;
+    await releaseStaleGarageVehicles();
     const savedVehicle=state.mobility?.vehicleKind;
     const ownsVehicle=scooterSession?.entitlement(savedVehicle).source==='owned'&&!isGaragedVehicle(savedVehicle);
     const eligibleState=savedVehicle&&savedVehicle!=='bike'&&!ownsVehicle
@@ -1779,7 +1790,7 @@ function playNpcVoice(audioPath){
 function syncNpcPortrait(role,seed){
   const portrait=resolveNpcPortrait(pack6Art,role,seed);
   if(portrait){
-    $('npc-portrait').src='/'+portrait.path;
+    $('npc-portrait').src='./'+portrait.path;
     $('npc-portrait').alt=message`${portrait.name||t('路人')}像素立绘`;
     $('npc-portrait-frame').hidden=false;
   }else{
@@ -1989,7 +2000,7 @@ function exitPhoto(){
 async function ensureGraph(){
   if(!graphPromise){
     graphPromise=(async()=>{
-      const data=await loadJson('/data/graph.json');
+      const data=await loadJson('./data/graph.json');
       // Idle callbacks give scheduler.yield() background priority. Keep the
       // 12ms slices on ordinary tasks so continuous rendering cannot starve
       // the required graph initialization after its first yield.
@@ -2084,7 +2095,7 @@ function renderWelcomeCover(){
  const cover=pack6Art?.welcomeCover;
  if(!cover?.path){$('welcome-cover').hidden=true;return;}
  const img=$('welcome-cover-image');
- img.src='/'+cover.path;img.alt=t(cover.name||'星城长沙全景');
+ img.src='./'+cover.path;img.alt=t(cover.name||'星城长沙全景');
  if(cover.width)img.width=cover.width;
  if(cover.height)img.height=cover.height;
  $('welcome-cover').hidden=false;
@@ -2100,7 +2111,7 @@ function renderScenicRoutesSection(){
   const card=document.createElement('article');card.className='scenic-route';
   if(banner){
    const img=document.createElement('img');img.className='scenic-route-banner';
-   img.src='/'+banner.path;img.alt=t(area.name);img.loading='lazy';img.decoding='async';
+   img.src='./'+banner.path;img.alt=t(area.name);img.loading='lazy';img.decoding='async';
    img.width=banner.width||768;img.height=banner.height||512;
    card.append(img);
   }
@@ -2133,7 +2144,7 @@ function openPostcardLightbox(postcard,trigger){
  lightbox.dataset.postcardSeries=series;
  const badge=$('postcard-lightbox-series');
  if(badge){badge.textContent=postcardSeriesLabel(series);badge.dataset.postcardSeries=series;badge.hidden=false;}
- $('postcard-lightbox-image').src='/'+postcard.path;
+ $('postcard-lightbox-image').src='./'+postcard.path;
  $('postcard-lightbox-image').alt=message`${postcard.name}艺术明信片`;
  $('postcard-lightbox-title').textContent=t(postcard.name);
  lightbox.hidden=false;syncModalOverlay();input?.clear();focusModal(lightbox);
@@ -2152,7 +2163,7 @@ function appendPoiVisuals(container,poi){
   const series=classifyPostcardSeries(poiVisuals,postcard);
   const button=document.createElement('button');button.className='poi-postcard postcard-frame';button.type='button';button.dataset.postcardSeries=series;button.setAttribute('aria-label',message`查看${postcard.name}明信片大图`);
   const media=document.createElement('span');media.className='postcard-media';
-  const image=document.createElement('img');image.src='/'+postcard.path;image.alt=message`${postcard.name}艺术明信片`;image.loading='lazy';image.decoding='async';image.width=postcard.width||640;image.height=postcard.height||426;
+  const image=document.createElement('img');image.src='./'+postcard.path;image.alt=message`${postcard.name}艺术明信片`;image.loading='lazy';image.decoding='async';image.width=postcard.width||640;image.height=postcard.height||426;
   const badge=document.createElement('span');badge.className='postcard-series-badge';badge.dataset.postcardSeries=series;badge.textContent=postcardSeriesLabel(series);
   media.append(image,badge);
   const caption=document.createElement('span');caption.className='poi-postcard-caption';caption.textContent=t('星城明信片 · 点击查看大图');button.append(media,caption);button.onclick=()=>openPostcardLightbox(postcard,button);section.append(button);
@@ -2168,10 +2179,10 @@ function appendPoiVisuals(container,poi){
   const image=document.createElement('img');
   if(silhouette){
    image.className='is-silhouette';
-   image.src='/'+silhouette.path;
-   image.addEventListener('error',()=>{image.classList.remove('is-silhouette');image.src='/'+stamp.path;},{once:true});
+   image.src='./'+silhouette.path;
+   image.addEventListener('error',()=>{image.classList.remove('is-silhouette');image.src='./'+stamp.path;},{once:true});
   }else{
-   image.src='/'+stamp.path;
+   image.src='./'+stamp.path;
   }
   image.alt=message`${stamp.name}朱印徽章`;image.loading='lazy';image.decoding='async';image.width=silhouette?.width||stamp.width||128;image.height=silhouette?.height||stamp.height||128;paper.append(image);
   const label=document.createElement('span');label.textContent=stampVisited?t('已盖章'):t('待盖章');badge.append(paper,label);section.append(badge);
@@ -2258,7 +2269,7 @@ function selectPoi(p){
   const routeBanner=resolveRouteBanner(pack6Art,tour.id);
   if(routeBanner){
    const bannerImg=document.createElement('img');bannerImg.className='poi-scenic-banner';
-   bannerImg.src='/'+routeBanner.path;bannerImg.alt=t(tour.name);bannerImg.loading='lazy';bannerImg.decoding='async';
+   bannerImg.src='./'+routeBanner.path;bannerImg.alt=t(tour.name);bannerImg.loading='lazy';bannerImg.decoding='async';
    bannerImg.width=routeBanner.width||768;bannerImg.height=routeBanner.height||512;
    list.append(bannerImg);
   }
@@ -2574,6 +2585,14 @@ function syncRouteLocale(){
   }
 }
 function bindFriendsPanel(){
+  if(!roomsEnabled){
+    $('friends-form').hidden=true;
+    $('friends-button').onclick=e=>{
+      $('friends-status').textContent=staticRoomsNotice();
+      showPanel('friends-panel',e.currentTarget);
+    };
+    return null;
+  }
   const form=$('friends-form'), room=$('friends-room'), server=$('friends-server'), name=$('friends-name');
   const bubble=$('friends-bubble'), pose=$('friends-pose'), invite=$('friends-invite');
   const params=new URLSearchParams(location.search);
@@ -3057,7 +3076,7 @@ function bind(){
     };
   }
   bindPhotoControls();
-  bindLanPanel({document,openPanel:showPanel});
+  bindLanPanel({document,openPanel:showPanel,roomsEnabled});
   friendsPanel=bindFriendsPanel();
   for(const [button,panel] of [['wallet-button','shop-panel'],['shop-button','shop-panel'],['inventory-button','inventory-panel']]){
     $(button).onclick=e=>showPanel(panel,e.currentTarget);
@@ -3223,7 +3242,7 @@ function bind(){
     syncAudioActivity();
   });
   listen(window,'pagehide',e=>{
-    friendsPanel.leave();
+    friendsPanel?.leave();
     if(!e.persisted&&taxiPassenger){
       void taxiSession.cancel();
       const receipt=taxiSession.snapshot().settlement;
@@ -4071,7 +4090,7 @@ function tick(rafTimestamp){
 async function loadEnvironmentObjects(manifest){
  if(!manifest.environmentObjects)return null;
  const binding=manifest.environmentObjects;if(binding.catalogFile!=='data/environment-objects.json')throw new Error(t('环境资料路径不受支持'));
- const response=await fetch('/'+binding.catalogFile);if(!response.ok)throw new Error(t('环境资料加载失败'));const bytes=await response.arrayBuffer();
+ const response=await fetch('./'+binding.catalogFile);if(!response.ok)throw new Error(t('环境资料加载失败'));const bytes=await response.arrayBuffer();
  const hash=await sha256(bytes);
  if(hash!==binding.catalogSha256)throw new Error(t('环境资料与当前地图版本不一致'));return JSON.parse(new TextDecoder().decode(bytes));
 }
@@ -4080,10 +4099,10 @@ async function loadBackgroundCatalogs(){
   sourceData,reportData,narratives,dialogues,guidesV2,visuals,
   dialoguesV2,stories,chronicles,guidesEn,storiesEn,narrativesEn,
  ]=await Promise.all([
-  loadOptionalJson('/data/sources.json',data=>data && typeof data==='object'),
-  loadOptionalJson('/data/data-report.json',data=>data && typeof data==='object'),
-  loadOptionalJson('/data/poi-narratives.json',validNarratives),
-  loadOptionalJson('/data/npc-dialogues.json',validNpcDialogues),
+  loadOptionalJson('./data/sources.json',data=>data && typeof data==='object'),
+  loadOptionalJson('./data/data-report.json',data=>data && typeof data==='object'),
+  loadOptionalJson('./data/poi-narratives.json',validNarratives),
+  loadOptionalJson('./data/npc-dialogues.json',validNpcDialogues),
   loadOptionalJson('./data/audio-guides-v2.json',validAudioGuidesV2),
   loadPoiVisuals(),
   loadOptionalJson('./data/npc-dialogues-v2.json',validNpcDialoguesV2),
@@ -4107,7 +4126,7 @@ async function loadBackgroundCatalogs(){
 }
 
 async function boot(){try{
- diagnostics=createBetaDiagnostics();
+ diagnostics=createBetaDiagnostics({buildInfo});
  phoneOS=createSmartphoneOS();
  const narrowMap=window.matchMedia('(max-width: 700px)');
  const syncMapLegend=()=>{$('map-metro-legend').open=!narrowMap.matches;};
@@ -4138,7 +4157,7 @@ async function boot(){try{
  // The first visit can exceed the browser's default 250 timing entries
  // before the worker takes control, including the spawn chunk and textures.
  if(isSecureContext&&'serviceWorker' in navigator)performance.setResourceTimingBufferSize?.(1024);
- const manifestPromise=loadJson('/data/world-manifest.json');
+ const manifestPromise=loadJson('./data/world-manifest.json');
  const environmentObjectsPromise=manifestPromise.then(loadEnvironmentObjects);
  const spawnPrefetch=manifestPromise.then(prefetchSpawnChunk).catch(()=>null);
  const fontsPromise=loadCityFonts();
@@ -4148,13 +4167,13 @@ async function boot(){try{
   return data;
  });
  const facadeData=Promise.all([
-  loadOptionalJson('/data/district-boundaries.geojson',data=>Array.isArray(data?.features)),
-  loadOptionalJson('/data/water-bodies.json',data=>Array.isArray(data?.bodies)),
+  loadOptionalJson('./data/district-boundaries.geojson',data=>Array.isArray(data?.features)),
+  loadOptionalJson('./data/water-bodies.json',data=>Array.isArray(data?.bodies)),
  ]);
  const [[worldManifest,poiData,heightEvidence,buildingAssets,exteriorCatalog,publicAreas],environmentObjects,[districtData,waterBodies]]=await Promise.all([
   Promise.all([
-   manifestPromise,loadJson('/data/pois.json'),loadJson('/data/building-height-evidence.json'),
-   loadJson('/data/building-assets.json'),loadJson('/data/building-exteriors.json'),loadJson('/data/public-areas.json'),
+   manifestPromise,loadJson('./data/pois.json'),loadJson('./data/building-height-evidence.json'),
+   loadJson('./data/building-assets.json'),loadJson('./data/building-exteriors.json'),loadJson('./data/public-areas.json'),
   ]),
   environmentObjectsPromise,
   facadeData,
@@ -4196,6 +4215,7 @@ async function boot(){try{
  });
  if(world.getState().blocked)throw new Error(world.getState().blocked.message);
  await bindEconomy();
+ await releaseStaleGarageVehicles();
  taxiReceipt=readPendingTaxiReceipt();
  audio=createCityAudio({foreground:false,preferences:readAudioPreferences(),guidePreferences:readGuideAudioPreferences(),onGuideUnsupported:message=>toast(message)});audio.update(world.getAmbience());const stored=readProgress();journey=createJourney({pois,saved:stored?.journey,legacyVisited:stored?.visited||[],distance:stored?.distanceWalked,distanceRidden:stored?.mobility?.distanceRidden});visited=new Set(stored?.visited||[]);experience=createCityExperience(pois,poiNarratives);
  hud=createGameHud({world,pois,getRoute:()=>route,getTrail:()=>trail,getJourney:()=>journey,experience,onTrack:trackLookout,onPhoto:openPhotoById,onPostcard:openPostcardLightbox,narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuides,audioGuidesV2,audioGuidesEn,pack6Art,onGuide:toggleAudioGuide,onVoiceClip:playNpcVoice,getGuideState:()=>audio.guideState(),

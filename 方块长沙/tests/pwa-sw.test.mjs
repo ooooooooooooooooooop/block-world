@@ -86,7 +86,7 @@ async function collectStaticImportClosure(entries) {
   return [...visited].sort();
 }
 
-function worker(script = source) {
+function worker(script = source, scope = origin) {
   const handlers = new Map(), stores = new Map();
   let network = () => new Response('online');
   let claimed = false;
@@ -107,7 +107,7 @@ function worker(script = source) {
   runInNewContext(script, {
     URL, Response, caches, fetch: request => network(request),
     self: {
-      registration: {scope: origin},
+      registration: {scope},
       clients: {claim: async () => { claimed = true; }},
       addEventListener: (type, handler) => handlers.set(type, handler),
     },
@@ -123,9 +123,30 @@ function worker(script = source) {
       await Promise.all(pending);
       return response;
     },
-    fetch(path, init) { return this.event('fetch', {request: new Request(new URL(path, origin), init)}); },
+    fetch(path, init) { return this.event('fetch', {request: new Request(new URL(path, scope), init)}); },
   };
 }
+
+test('static beta installs only core files and upgrades caches within its scope', async () => {
+  const scope = new URL('beta/', origin).href;
+  const prefix = 'bw-scope:%2Fbeta%2F:';
+  const sw = worker(source.replace('const STATIC_BETA = false', 'const STATIC_BETA = true'), scope);
+  const requested = [];
+  sw.setNetwork(url => { requested.push(url); return new Response('online'); });
+  await sw.caches.open(shell);
+  await sw.caches.open(prefix + 'shell-previous');
+  await sw.event('install');
+  assert.deepEqual(requested.sort(), ['', 'styles.css', 'manifest.webmanifest', 'src/app.mjs',
+    'assets/ui/icon-192.png', 'assets/ui/icon-512.png'].map(path => new URL(path, scope).href).sort());
+  assert.equal(sw.claimed, false);
+  await sw.event('activate');
+  assert.ok(sw.claimed);
+  assert.ok(sw.stores.has(shell));
+  assert.ok(sw.stores.has(prefix + 'shell-' + version));
+  assert.ok(!sw.stores.has(prefix + 'shell-previous'));
+  assert.equal(await sw.fetch('/data/chunks/0_0.json'), undefined);
+  assert.equal((await sw.fetch('data/chunks/0_0.json')).status, 200);
+});
 
 test('manifest fields, PNG dimensions and HTML wiring', async () => {
   const manifest = JSON.parse(await readFile(new URL('manifest.webmanifest', root), 'utf8'));
@@ -259,11 +280,13 @@ test('worker version is deterministic and tracks source bytes',async t=>{
   const fingerprint=runInNewContext('('+build.slice(build.indexOf('async function workerFingerprint'),build.indexOf('const template=await readFile'))+')',{createHash,resolve,readdir,readFile});
   const path=resolve(base,'src/feature.mjs');
   await writeFile(path,'one');
-  const original=await fingerprint(base,source);
+  const identity={roomsEnabled:true};
+  const original=await fingerprint(base,source,identity);
   assert.deepEqual([...original.modules],['./src/feature.mjs']);
-  assert.equal((await fingerprint(base,source)).version,original.version);
+  assert.equal((await fingerprint(base,source,identity)).version,original.version);
+  assert.notEqual((await fingerprint(base,source,{roomsEnabled:false})).version,original.version);
   await writeFile(path,'two');
-  assert.notEqual((await fingerprint(base,source)).version,original.version);
+  assert.notEqual((await fingerprint(base,source,identity)).version,original.version);
 });
 
 test('built sw.js precaches the offline economy closure and excludes lazy room modules', async () => {

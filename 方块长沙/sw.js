@@ -1,13 +1,15 @@
 // Build injects a content fingerprint. Waiting workers let open
 // pages finish with their current cache before activating the new version.
 const VERSION = 'development';
+const STATIC_BETA = false;
 const cacheVersion = VERSION === 'development' ? 'development-13' : VERSION;
-const SHELL = 'bw-shell-' + cacheVersion;
-const DATA = 'bw-data-' + cacheVersion;
-const MEDIA = 'bw-media-' + cacheVersion;
+const scope = new URL(self.registration.scope);
+const prefix = scope.pathname === '/' ? 'bw-' : `bw-scope:${encodeURIComponent(scope.pathname)}:`;
+const SHELL = prefix + 'shell-' + cacheVersion;
+const DATA = prefix + 'data-' + cacheVersion;
+const MEDIA = prefix + 'media-' + cacheVersion;
 const DATA_BYTES = 300 * 1024 * 1024;
 const MEDIA_BYTES = 150 * 1024 * 1024;
-const scope = new URL(self.registration.scope);
 const stampVisualIds = [
   'cs-a-2025-0014', 'cs-a-2025-0017', 'cs-a-2025-0022', 'cs-a-2025-0023', 'cs-a-2025-0051',
   'cs-a-2025-0052', 'cs-a-2025-0068', 'cs-a-2025-0120', 'cs-a-2025-0219', 'cs-a-2025-0231',
@@ -71,6 +73,11 @@ const lazyRoomModules = new Set([
   './src/room-protocol.mjs', './src/multiplayer-client.mjs', './src/multiplayer-peers.mjs', './src/ride-challenge.mjs',
 ]);
 const shellUrls = new Set(shellPaths.filter(path => !lazyRoomModules.has(path)).map(path => new URL(path, scope).href));
+// Static visitors cache the rest of the app as it loads. No world data or
+// optional media should be downloaded just to install the worker.
+const installUrls = STATIC_BETA ? ['./','./styles.css','./manifest.webmanifest',
+  './src/app.mjs','./assets/ui/icon-192.png','./assets/ui/icon-512.png',
+].map(path => new URL(path,scope).href) : shellUrls;
 const entry = scope.href;
 
 function classify(url, navigation = false) {
@@ -92,7 +99,7 @@ const cacheable = response => response.status === 200 && !response.redirected &&
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
-    const responses = await Promise.all([...shellUrls].map(async url => {
+    const responses = await Promise.all([...installUrls].map(async url => {
       const response = await fetch(url, {cache: 'reload'});
       if (!cacheable(response)) throw new Error('Incomplete offline shell');
       return [url, response];
@@ -105,7 +112,8 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const obsolete = (await caches.keys()).filter(name =>
-      /^bw-(shell|runtime|media|data)-/.test(name) && ![SHELL,DATA,MEDIA].includes(name));
+      name.startsWith(prefix) && /^(shell|runtime|media|data)-/.test(name.slice(prefix.length)) &&
+      ![SHELL,DATA,MEDIA].includes(name));
     await Promise.all(obsolete.map(name => caches.delete(name)));
     await self.clients.claim();
   })());

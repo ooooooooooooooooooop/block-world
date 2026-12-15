@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const MiB = 1024 ** 2;
+const rootPath = /(?:\b(?:src|href)\s*=\s*(?:["']\/(?!\/)|\/(?!\/))|["'`]\/(?:vendor|src|data|assets)\/)/i;
+const coreFiles = [
+  'styles.css', 'manifest.webmanifest', 'sw.js', 'vendor/three/three.module.js',
+  'src/app.mjs', 'src/chunk-worker.mjs', 'src/chunk-pipeline.mjs', 'src/frame-budget.mjs',
+  'src/render-pages.mjs', 'src/resource-pool.mjs', 'src/activity-coordinator.mjs',
+  'src/venue-runtime.mjs', 'src/driver-session.mjs', 'src/garage-runtime.mjs',
+  'src/beta-diagnostics.mjs',
+];
+
+export async function auditStatic(directory = 'dist') {
+  const files = new Map();
+  async function scan(folder = '') {
+    for (const entry of await readdir(join(directory, folder), { withFileTypes: true })) {
+      const path = folder ? `${folder}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) await scan(path);
+      else {
+        assert.ok(entry.isFile(), `Non-regular deployable file: ${path}`);
+        files.set(path, (await stat(join(directory, path))).size);
+      }
+    }
+  }
+  await scan();
+  const read = path => readFile(join(directory, path), 'utf8');
+  const readJson = async path => JSON.parse(await read(path));
+  function requireFile(path) {
+    assert.ok(files.get(path) > 0, `Missing or empty deployable file: ${path}`);
+  }
+  function checkPaths(source, path) {
+    assert.equal(source.match(rootPath)?.[0], undefined, `Root-relative resource in ${path}`);
+  }
+  const html = await read('index.html');
+  checkPaths(html, 'index.html');
+  const info = await readJson('build-info.json');
+  assert.match(info.version, /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/);
+  assert.match(info.commit, /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i);
+  assert.ok(Number.isFinite(Date.parse(info.builtAt)), 'Invalid build time');
+  assert.equal(typeof info.dirty, 'boolean');
+  assert.equal(typeof info.rawSourceVerified, 'boolean');
+  assert.equal(info.roomsEnabled, false, 'Expected the static beta build');
+  const inline = html.match(/window\.__BLOCK_CHANGSHA_BUILD__ = (\{[^<]+\});<\/script>/);
+  assert.ok(inline, 'Missing inline build info');
+  assert.deepEqual(JSON.parse(inline[1]), info);
+
+  for (const path of coreFiles) requireFile(path);
+  const manifest = await readJson('manifest.webmanifest');
+  assert.equal(manifest.start_url, './');
+  assert.equal(manifest.scope, './');
+  for (const icon of manifest.icons) {
+    assert.match(icon.src, /^\.\/assets\//);
+    requireFile(icon.src.slice(2));
+  }
+  const { chunks } = await readJson('data/world-manifest.json');
+  const entries = Object.entries(chunks);
+  assert.ok(entries.length > 0);
+  assert.equal(entries.length, info.chunks);
+  for (const [key, path] of entries) {
+    assert.match(key, /^-?\d+_-?\d+$/);
+    assert.equal(path, `data/chunks/${key}.json`);
+    requireFile(path);
+  }
+  for (const path of files.keys()) {
+    if (/^(?:src\/.*\.mjs|assets\/models\/[^/]+\/catalog\.json)$/.test(path)) {
+      checkPaths(await read(path), path);
+    }
+  }
+
+  let bytes = 0;
+  let largest = { path: '', bytes: 0 };
+  for (const [path, size] of files) {
+    bytes += size;
+    if (size > largest.bytes) largest = { path, bytes: size };
+  }
+  return { count: files.size, bytes, largest, chunks: entries.length, info };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const { count, bytes, largest, chunks, info } = await auditStatic(process.argv[2]);
+  const size = value => `${(value / MiB).toFixed(2)} MiB (${value} bytes)`;
+  console.log(`[audit:static] PASS · ${count} files · ${size(bytes)} · ${chunks} geographical chunks`);
+  console.log(`[audit:static] Largest: ${largest.path} · ${size(largest.bytes)} · Cloudflare Pages limit: 25 MiB per file`);
+  if (largest.bytes > 25 * MiB) console.warn('[audit:static] This build exceeds the Cloudflare Pages per-file limit.');
+  console.log(`[audit:static] ${info.version} ${info.commit} · dirty=${info.dirty} · rawSourceVerified=${info.rawSourceVerified}`);
+}

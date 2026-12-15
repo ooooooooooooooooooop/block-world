@@ -1,7 +1,9 @@
 import {cp,mkdir,mkdtemp,rename,lstat,readFile,writeFile,readdir,rm,stat} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 const root=process.cwd(),live=resolve(root,'dist'),previous=resolve(root,'build/dist.prev');
+const roomsEnabled=!process.argv.includes('--beta-static');
 await mkdir(resolve(root,'build'),{recursive:true});
 const out=await mkdtemp(resolve(root,'build/dist.tmp-'));
 async function existingDirectory(path){
@@ -260,9 +262,32 @@ for(const path of ['loaders/GLTFLoader.js','utils/BufferGeometryUtils.js','utils
   await mkdir(resolve(out,'vendor/three/addons',path,'..'),{recursive:true});
   await cp(resolve(root,'node_modules/three/examples/jsm',path),resolve(out,'vendor/three/addons',path));
 }
+// These browser URLs live in source files outside the release write scope.
+// Rewrite only their deployed copies, after validating the source catalogs.
+for(const name of ['app-map','app-guide','city-audio','game-hud','pixel-surfaces','model-assets','source-model-sites']){
+ const file=resolve(out,`src/${name}.mjs`);
+ const source=await readFile(file,'utf8');
+ await writeFile(file,source.replace(/(["'`])\/(?=(?:data|assets)\/)/g,'$1./')
+  .replace(/(\b(?:src|href)=["'])\/(?=\$\{)/g,'$1./')
+  .replaceAll("'/'+","'./'+")
+  .replace("path.startsWith('/')?path:`/${path.replace(/^\\.\\//,'')}`",
+    "`./${path.replace(/^(?:\\.\\/|\\/)/,'')}`")
+  .replace("return './'+urlOrPath;","return urlOrPath;"));
+}
+for(const family of ['city-kit','landmarks']){
+ const file=resolve(out,`assets/models/${family}/catalog.json`);
+ const catalog=await readFile(file,'utf8');
+ await writeFile(file,catalog.replace(/"\/(?=assets\/)/g,'"./'));
+}
+const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
+const {version:releaseVersion}=JSON.parse(await readFile(resolve(root,'package.json'),'utf8'));
+const buildIdentity={version:releaseVersion,commit:git('rev-parse','HEAD'),
+ dirty:Boolean(git('status','--porcelain')),roomsEnabled,rawSourceVerified:sourceSha256!==null};
+const buildInfo={...buildIdentity,builtAt:new Date().toISOString(),schemaVersion:1,sourceSha256,
+ chunks:Object.keys(manifest.chunks).length};
 // Include only deployed content; timestamps and previous worker output are excluded.
-async function workerFingerprint(base,template){
- const hash=createHash('sha256').update(template);
+async function workerFingerprint(base,template,identity){
+ const hash=createHash('sha256').update(template).update(JSON.stringify(identity));
  const modules=[];
  async function scan(folder){
   const entries=await readdir(resolve(base,folder),{withFileTypes:true});
@@ -278,7 +303,7 @@ async function workerFingerprint(base,template){
  return {version:hash.digest('hex').slice(0,20),modules};
 }
 const template=await readFile(resolve(root,'sw.js'),'utf8');
-const {version,modules}=await workerFingerprint(out,template);
+const {version,modules}=await workerFingerprint(out,template,buildIdentity);
 for(const module of [
  './src/chunk-worker.mjs','./src/chunk-pipeline.mjs','./src/frame-budget.mjs','./src/frame-metrics.mjs',
  './src/spatial-grid.mjs','./src/frame-context.mjs',
@@ -294,10 +319,16 @@ for(const module of [
  if(!modules.includes(module))throw Error(`Missing required module from offline build: ${module}`);
 }
 const worker=template.replace("const VERSION = 'development'", "const VERSION = '"+version+"'")
- .replace(/\/\* buildModules \*\/ \[[^\]]*\]/,()=>JSON.stringify(modules));
+ .replace(/\/\* buildModules \*\/ \[[^\]]*\]/,()=>JSON.stringify(modules))
+ .replace('const STATIC_BETA = false',`const STATIC_BETA = ${!roomsEnabled}`);
 if(worker===template||worker.includes('/* buildModules */'))throw Error('Missing service worker injection');
 await writeFile(resolve(out,'sw.js'),worker);
-await writeFile(resolve(out,'build-info.json'),JSON.stringify({builtAt:new Date().toISOString(),schemaVersion:1,rawSourceVerified:sourceSha256!==null,sourceSha256,chunks:Object.keys(manifest.chunks).length},null,2));
+await writeFile(resolve(out,'build-info.json'),JSON.stringify(buildInfo,null,2));
+const indexFile=resolve(out,'index.html');
+const html=await readFile(indexFile,'utf8');
+if(!html.includes('</head>'))throw Error('Missing build metadata injection point');
+await writeFile(indexFile,html.replace('</head>',()=>
+ `  <script>window.__BLOCK_CHANGSHA_BUILD__ = ${JSON.stringify(buildInfo).replaceAll('<','\\u003c')};</script>\n</head>`));
 // Windows cannot replace a populated directory in one rename. Publish only
 // after validation and restore the old tree if the second rename fails.
 if(await existingDirectory(live)){

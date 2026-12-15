@@ -1,4 +1,4 @@
-import { t } from './i18n.mjs';
+import { localizedText, t } from './i18n.mjs';
 import { vehicleSpec } from './vehicle-contract.mjs';
 
 export function bindCarpoolControls({document, panel, onBoard, onAlight}) {
@@ -43,8 +43,24 @@ export function bindCarpoolControls({document, panel, onBoard, onAlight}) {
  };
 }
 // LAN is a menu action. No network polling or DOM work runs during exploration.
-export function bindLanPanel({document,openPanel}){
+export const staticRoomsNotice=()=>localizedText({
+ zh:'当前为公网单机内测版，局域网联机请使用本地模式',
+ en:'This public beta is single-player. Use the local build to play on a LAN.',
+});
+
+export function bindLanPanel({document,openPanel,roomsEnabled=true}){
  const $=id=>document.getElementById(id);let state=null,busy=false;
+ if(!roomsEnabled){
+  const open=()=>{
+   $('lan-state').textContent=staticRoomsNotice();
+   openPanel('lan-panel');
+  };
+  for(const child of $('lan-panel').children){
+   if(!child.matches('.close, #lan-title, #lan-state'))child.hidden=true;
+  }
+  $('welcome-lan').onclick=$('settings-lan').onclick=open;
+  return {open};
+ }
  const notice=text=>{$('lan-message').textContent=t(text);};
  const pending=on=>{busy=on;for(const id of['lan-start','lan-stop','lan-firewall','lan-refresh'])$(id).disabled=on;};
  function render(next){

@@ -10,6 +10,8 @@
     "lan": "npm run build && node scripts/start.mjs --lan",
     "lan:stop": "node scripts/start.mjs --lan --stop",
     "build": "node scripts/check-building-assets.mjs && node scripts/build.mjs",
+    "build:beta": "node scripts/beta-pack.mjs",
+    "audit:static": "node scripts/audit-static.mjs",
     "check:assets": "node scripts/check-building-assets.mjs",
     "test": "node scripts/test-timing.mjs all",
     "test:fast": "node scripts/test-timing.mjs fast",
