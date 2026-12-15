@@ -347,7 +347,7 @@ function syncPhoneStatus(){
 function purchaseAppearanceService({shopId,itemId,changes}){
   const catalog=shopId===BARBER_SHOP.id?BARBER_SERVICES:FASHION_ITEMS;
   return scooterSession.commit(store=>commitCityLifeDebit(store,{
-    operationId:newEconomyOperationId(),kind:'appearance-service',quote:state=>{
+    operationId:newEconomyOperationId(),kind:'appearance-service',intent:{shopId,itemId,changes},quote:state=>{
       const context=economyLocationContext();
       if(!context.serviceShops.includes(shopId))return economyResult('OUT_OF_SHOP_RANGE');
       const quote=quoteServiceTransaction({shopId,itemId,changes,playerPos:world.getTravelState(),

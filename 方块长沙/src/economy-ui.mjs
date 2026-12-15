@@ -3,7 +3,7 @@ import {
   quoteProduct, quoteVehicleRental, SCOOTER_SKU, SCOOTER_RENTAL_SKU, SHARED_MOBILITY_RATES, VEHICLE_PRODUCTS,
 } from './economy-catalog.mjs';
 import { resolveVehicleEntitlement, SCOOTER_PERFORMANCE_PARTS } from './scooter-contract.mjs';
-import { createEconomyState, ECONOMY_CODES, economyResult, readEconomyState } from './economy-core.mjs';
+import { ECONOMY_CODES, economyResult } from './economy-core.mjs';
 import { BARBER_SERVICES, BARBER_SHOP, FASHION_ITEMS, SERVICE_SHOPS } from './fashion-barber.mjs';
 import { CHARACTER_V2_OPTIONS } from './character-creator-v2.mjs';
 import { getMarketSpecies, quoteCatch } from './fish-market.mjs';
@@ -16,93 +16,13 @@ import {
   milkTeaIceChoices, quoteMilkTeaOrder,
 } from './changsha-milktea.mjs';
 import {
-  isOfflineNoodleSettlement, NOODLE_EXTRAS, NOODLE_HEAT, NOODLE_MAINS, NOODLE_SHOPS, NOODLE_SIDES,
+  NOODLE_EXTRAS, NOODLE_HEAT, NOODLE_MAINS, NOODLE_SHOPS, NOODLE_SIDES,
   NOODLE_STYLES, quoteNoodleBowl,
 } from './noodle-shop.mjs';
 
 const C = ECONOMY_CODES;
 
-// The existing offline store owns schema creation. These debits use its same
-// record and transaction lock, including when another tab is writing to it.
-export function commitCityLifeDebit(store, input, indexedDB) {
-  return commitCityLifeMovement(store, input, -1, indexedDB);
-}
-
-export function commitFoodOrder(store, { operationId, order, playerPosition, kind }, indexedDB) {
-  if (!['milk-tea', 'noodles'].includes(kind)) return Promise.resolve(economyResult(C.INVALID_ID));
-  return commitCityLifeDebit(store, { operationId, kind, quote: () => {
-    const quote = (kind === 'milk-tea' ? quoteMilkTeaOrder : quoteNoodleBowl)({
-      ...order, pricingContext: { playerPos: playerPosition() },
-    });
-    return quote.ok ? { ...quote, label: quote.label(t), meta: { shopId: quote.shopId, ledgerScope: 'offline' },
-      effects: [{ type: 'prepared-food', kind, ...quote.effect }] } : quote;
-  } }, indexedDB);
-}
-
-export function commitNoodleShiftPay(store, receipt, indexedDB) {
-  if (!isOfflineNoodleSettlement(receipt)) return Promise.resolve(economyResult(C.INVALID_OUTCOME));
-  return commitCityLifeMovement(store, {
-    operationId: receipt.id, kind: 'noodle-shift', quote: () => ({
-      ok: true, amount: receipt.amount, label: t('米粉铺工钱'), meta: { ledgerScope: receipt.ledgerScope },
-    }),
-  }, 1, indexedDB);
-}
-
-async function commitCityLifeMovement(store, {operationId, kind, quote}, direction, indexedDB = globalThis.indexedDB) {
-  if (typeof operationId !== 'string' || !operationId || operationId.trim() !== operationId) return economyResult(C.INVALID_ID);
-  const initialized = await store.snapshot();
-  if (!initialized.ok) return initialized;
-  return new Promise(resolve => {
-    let open;
-    try { open = indexedDB.open('block-changsha-economy-offline'); }
-    catch { resolve(economyResult(C.DB_UNAVAILABLE)); return; }
-    let blocked = false;
-    open.onupgradeneeded = () => open.transaction.abort();
-    open.onblocked = () => { blocked = true; resolve(economyResult(C.DB_UNAVAILABLE)); };
-    open.onerror = () => resolve(economyResult(C.DB_UNAVAILABLE));
-    open.onsuccess = () => {
-      const db = open.result;
-      if (blocked) { db.close(); return; }
-      let tx;
-      try { tx = db.transaction('ledger', 'readwrite'); }
-      catch { db.close(); resolve(economyResult(C.DB_UNAVAILABLE)); return; }
-      let result;
-      tx.onabort = () => { db.close(); resolve(economyResult(C.TRANSACTION_ABORTED)); };
-      tx.oncomplete = () => { db.close(); resolve(result); };
-      const ledger = tx.objectStore('ledger');
-      const read = ledger.get('offline');
-      read.onsuccess = () => {
-        try {
-          const current = readEconomyState(read.result ?? createEconomyState(), {includeLedger:true});
-          if (!current.ok) { result = current; return; }
-          const state = current.snapshot;
-          if (Object.hasOwn(state.operations, operationId)) {
-            result = state.operations[operationId] === kind
-              ? economyResult(C.OK, state) : economyResult(C.DUPLICATE_OPERATION);
-            return;
-          }
-          const order = quote(state);
-          if (!order.ok) { result = economyResult(order.code); return; }
-          if (!Number.isSafeInteger(order.amount) || order.amount <= 0) {
-            result = economyResult(C.INVALID_ID);
-            return;
-          }
-          const movement = direction * order.amount;
-          const balance = state.balance + movement;
-          if (balance < 0) { result = economyResult(C.INSUFFICIENT_FUNDS); return; }
-          if (!Number.isSafeInteger(balance)) { result = economyResult(C.AMOUNT_OVERFLOW); return; }
-          const id = `ledger:${Object.keys(state.operations).length + Object.keys(state.settlements).length + 1}`;
-          const entry = {id,at:Date.now(),kind,amount:movement,balanceAfter:balance,label:order.label,
-            meta:{...order.meta,operationId}};
-          const next = {...state,balance,operations:{...state.operations,[operationId]:kind},
-            ledger:[...state.ledger.slice(-199),entry]};
-          ledger.put(next, 'offline');
-          result = economyResult(C.OK, next, order.appearance ? [{type:'appearance-purchased',appearance:order.appearance}] : order.effects);
-        } catch { tx.abort(); }
-      };
-    };
-  });
-}
+export { commitCityLifeDebit, commitFoodOrder, commitNoodleShiftPay } from './economy-store.mjs';
 
 const escape = text => String(text ?? '').replace(/[&<>"']/g, ch => ({
   '&': '&amp;',

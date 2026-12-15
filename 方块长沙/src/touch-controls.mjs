@@ -6,6 +6,69 @@ export function joystickVector(dx, dy, radius) {
   return { forward: -dy / length * strength, right: dx / length * strength };
 }
 
+const TOUCH_GAP = 8;
+
+function nonnegative(value) {
+  return Number.isFinite(value) ? Math.max(0, value) : 0;
+}
+
+// Rects use CSS pixels in the supplied visible viewport. Null hides a control.
+export function computeSafeTouchLayout({ width, height, safeInsets = {}, mode = 'walk' }) {
+  const left = nonnegative(safeInsets.left) + TOUCH_GAP;
+  const top = nonnegative(safeInsets.top) + TOUCH_GAP;
+  const right = nonnegative(width) - nonnegative(safeInsets.right) - TOUCH_GAP;
+  const bottom = nonnegative(height) - nonnegative(safeInsets.bottom) - TOUCH_GAP;
+  const safeWidth = Math.max(0, right - left);
+  const safeHeight = Math.max(0, bottom - top);
+  const landscape = width > height;
+  const topHeight = Math.min(landscape ? 40 : 48, safeHeight);
+  const rect = (x, y, width, height) => width > 0 && height > 0 ? { x, y, width, height } : null;
+  const layout = {
+    topBar: rect(left, top, safeWidth, topHeight),
+    joystick: null,
+    primary: null,
+    secondary: null,
+    fishingMeter: null,
+    fishingPull: null,
+  };
+  const bottomHeight = Math.min(152, safeHeight - topHeight);
+
+  if (mode === 'fishing') {
+    const pullHeight = 80;
+    const meterHeight = 32;
+    if (bottomHeight < pullHeight + TOUCH_GAP + meterHeight) return layout;
+    const controlWidth = Math.min(safeWidth, 240);
+    const x = left + (safeWidth - controlWidth) / 2;
+    const pullY = bottom - pullHeight;
+    layout.fishingPull = rect(x, pullY, controlWidth, pullHeight);
+    layout.fishingMeter = rect(x, pullY - TOUCH_GAP - meterHeight, controlWidth, meterHeight);
+    return layout;
+  }
+
+  const passenger = mode === 'passenger';
+  const actionSize = landscape ? 48 : 64;
+  const padSize = landscape ? 96 : 112;
+  const mainSize = Math.min(actionSize, safeWidth, bottomHeight);
+  // Give the secondary button spare space after reserving the pad, down to 48px.
+  const preferredSecondary = Math.max(48, safeWidth - padSize - mainSize - 2 * TOUCH_GAP);
+  const secondarySize = Math.min(actionSize, preferredSecondary, safeWidth - mainSize - TOUCH_GAP, bottomHeight);
+  const hasSecondary = !passenger && secondarySize >= 48;
+  const actionWidth = mainSize >= 48 ? mainSize + (hasSecondary ? TOUCH_GAP + secondarySize : 0) : 0;
+  const centerY = bottom - bottomHeight / 2;
+  if (actionWidth) {
+    layout.primary = rect(right - actionWidth, centerY - mainSize / 2, mainSize, mainSize);
+    if (hasSecondary) {
+      layout.secondary = rect(right - secondarySize, centerY - secondarySize / 2, secondarySize, secondarySize);
+    }
+  }
+  if (!passenger) {
+    const padSpace = actionWidth ? safeWidth - actionWidth - TOUCH_GAP : safeWidth;
+    const size = Math.min(padSize, padSpace, bottomHeight);
+    layout.joystick = rect(left, centerY - size / 2, size, size);
+  }
+  return layout;
+}
+
 export function bindTouchControls({ canvas, pad, listen, getContext, onLook, onMove, onStop }) {
   const doc = canvas.ownerDocument, win = doc.defaultView;
   const knob = pad.querySelector('span');
@@ -16,7 +79,7 @@ export function bindTouchControls({ canvas, pad, listen, getContext, onLook, onM
   function activate() {
     const active = coarse.matches || usedTouch;
     doc.body.toggleAttribute('data-touch', active);
-    if (!active) { stopMove(); stopLook(); }
+    if (!active) reset();
   }
   activate();
   listen(coarse, 'change', activate);
@@ -39,42 +102,61 @@ export function bindTouchControls({ canvas, pad, listen, getContext, onLook, onM
     look = null;
     if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
   }
+  function reset() {
+    stopLook();
+    stopMove();
+  }
+  function canStart(e) {
+    return e.pointerType === 'touch' && !e.defaultPrevented && !doc.hidden &&
+      e.pointerId !== move?.id && e.pointerId !== look?.id;
+  }
+
   listen(pad, 'pointerdown', e => {
-    if (e.pointerType !== 'touch' || move || !getContext().movement || doc.hidden) return;
+    if (!canStart(e) || move || !getContext().movement) return;
     e.preventDefault();
     pad.setPointerCapture(e.pointerId);
     move = { id: e.pointerId, x: e.clientX, y: e.clientY, radius: pad.clientWidth * .32 };
   });
   listen(pad, 'pointermove', e => {
-    if (e.pointerId !== move?.id || !getContext().movement) return;
+    if (e.pointerId !== move?.id || !getContext().movement || !move) return;
     const dx = e.clientX - move.x, dy = e.clientY - move.y;
     const next = joystickVector(dx, dy, move.radius);
-    if ((next.forward || next.right) && !vector.forward && !vector.right) onMove?.();
-    if (!next.forward && !next.right && (vector.forward || vector.right)) onStop?.();
+    const wasMoving = Boolean(vector.forward || vector.right);
+    const isMoving = Boolean(next.forward || next.right);
     vector = next;
     const scale = Math.min(1, move.radius / (Math.hypot(dx, dy) || 1));
     knob.style.transform = `translate(${dx * scale}px, ${dy * scale}px)`;
+    if (isMoving && !wasMoving) onMove?.();
+    if (!isMoving && wasMoving) onStop?.();
   });
   listen(canvas, 'pointerdown', e => {
-    if (e.pointerType !== 'touch' || look || !getContext().look || doc.hidden) return;
+    if (!canStart(e) || look || e.composedPath?.().includes(pad) || !getContext().look) return;
     e.preventDefault();
     canvas.setPointerCapture(e.pointerId);
     look = { id: e.pointerId, x: e.clientX, y: e.clientY };
   });
   listen(canvas, 'pointermove', e => {
-    if (e.pointerId !== look?.id || !getContext().look) return;
-    onLook((e.clientX - look.x) * .004, (look.y - e.clientY) * .003);
+    if (e.pointerId !== look?.id || !getContext().look || !look) return;
+    const deltaX = (e.clientX - look.x) * .004;
+    const deltaY = (look.y - e.clientY) * .003;
     look.x = e.clientX;
     look.y = e.clientY;
+    onLook(deltaX, deltaY);
   });
-  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-    listen(pad, type, e => { if (move?.id === e.pointerId) stopMove(); });
-    listen(canvas, type, e => { if (look?.id === e.pointerId) stopLook(); });
+  listen(pad, 'pointerup', e => { if (move?.id === e.pointerId) stopMove(); });
+  listen(canvas, 'pointerup', e => { if (look?.id === e.pointerId) stopLook(); });
+  function interrupt(e) {
+    if (e.pointerId === move?.id || e.pointerId === look?.id) reset();
   }
-  listen(win, 'pagehide', () => { stopMove(); stopLook(); });
+  for (const type of ['pointercancel', 'lostpointercapture']) {
+    listen(pad, type, interrupt);
+    listen(canvas, type, interrupt);
+  }
+  listen(win, 'pagehide', reset);
   return {
     get vector() { return vector; },
-    clear() { stopMove(); stopLook(); },
-    dispose() { doc.body.removeAttribute('data-touch'); },
+    clear: reset,
+    reset,
+    dispose() { reset(); doc.body.removeAttribute('data-touch'); },
   };
 }

@@ -1,15 +1,39 @@
 import {
   advanceDelivery, beginDelivery, beginFishingCast, beginVehicleRide, cancelDelivery, completeDelivery,
-  createEconomyState, ECONOMY_CODES, economyResult, endVehicleRide, equip, equipVehiclePart, keepCatch,
+  createEconomyState, creditNoodleShift, debitCityLife, debitFoodOrder, ECONOMY_CODES, economyResult,
+  endVehicleRide, equip, equipVehiclePart, keepCatch,
   purchase, readEconomyState, releaseCatch, rentVehicle, selectFishingGear, sellCatch, settle, settleSharedRide,
   startSharedRide, startTestDrive, tradeInVehicle, use,
 } from './economy-core.mjs';
+import { isOfflineNoodleSettlement } from './noodle-shop.mjs';
 
 const DB_NAME = 'block-changsha-economy-offline';
 const DB_VERSION = 1;
 const STORE_NAME = 'ledger';
 const LEDGER_KEY = 'offline';
 const C = ECONOMY_CODES;
+const cityLifeTransactions = new WeakMap();
+
+export function commitCityLifeDebit(store, input, indexedDB) {
+  return commitCityLife(store, state => debitCityLife(state, input));
+}
+
+export function commitFoodOrder(store, { operationId, order, playerPosition, kind }, indexedDB) {
+  if (kind !== 'milk-tea' && kind !== 'noodles') return Promise.resolve(economyResult(C.INVALID_ID));
+  return commitCityLife(store, state => debitFoodOrder(state, { operationId, order, playerPosition, kind }));
+}
+
+export function commitNoodleShiftPay(store, receipt, indexedDB) {
+  if (!isOfflineNoodleSettlement(receipt)) return Promise.resolve(economyResult(C.INVALID_OUTCOME));
+  return commitCityLife(store, state => creditNoodleShift(state, receipt));
+}
+
+function commitCityLife(store, update) {
+  // Legacy callers can keep passing their adapter as argument three. The
+  // supplied store owns the connection, including its adapter and lifetime.
+  const run = cityLifeTransactions.get(store);
+  return run ? run('readwrite', update) : Promise.resolve(economyResult(C.DB_UNAVAILABLE));
+}
 
 function connect(options) {
   return new Promise(resolve => {
@@ -63,7 +87,12 @@ function transact(db, mode, update) {
           result = update(state);
           // The ledger includes the wallet, assets, orders and dedupe receipts.
           // Enqueue its replacement while the readwrite transaction is active.
-          if (mode === 'readwrite' && result.ok) ledger.put(result.snapshot, LEDGER_KEY);
+          if (mode === 'readwrite' && result.ok && !result.replayed) {
+            if (request.result !== undefined && state.schemaVersion !== result.snapshot.schemaVersion) {
+              result.snapshot.legacySnapshot = state;
+            }
+            ledger.put(result.snapshot, LEDGER_KEY);
+          }
         } catch {
           transaction.abort();
         }
@@ -132,6 +161,7 @@ export function openEconomyStore(options = {}) {
     },
   };
   // Preserve enumeration of the original store API for existing callers.
+  cityLifeTransactions.set(store, run);
   return Object.freeze(Object.defineProperties(store, {
     startSharedRide: { value: input => run('readwrite', state => startSharedRide(state, input)) },
     settleSharedRide: { value: input => run('readwrite', state => settleSharedRide(state, input)) },

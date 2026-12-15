@@ -1,6 +1,125 @@
 import * as THREE from 'three';
+import {computePercentile} from './frame-metrics.mjs';
 import {SCENIC_QUERY_LAYER} from './scenic-static-batches.mjs';
 import {createShadowPass, withProtectedRendererClear} from './shadow-pass.mjs';
+
+const MIB = 1024 ** 2;
+
+export function detectMobileRenderProfile({isMobileUA, coarsePointer, maxTouchPoints, shortSidePx, deviceMemoryGb} = {}) {
+  const hasTouch = maxTouchPoints > 0;
+  const compact = shortSidePx > 0 && shortSidePx <= 1024;
+  const mobile = Boolean(isMobileUA ||
+    (coarsePointer && maxTouchPoints !== 0 && (compact || !shortSidePx)) ||
+    (coarsePointer == null && hasTouch && shortSidePx > 0 && shortSidePx <= 600));
+  if (!mobile) return {mobile};
+
+  const weak = !Number.isFinite(deviceMemoryGb) || deviceMemoryGb <= 4;
+  return {
+    mobile, weak, quality: 'low', antialias: false,
+    maxDpr: weak ? 0.70 : 0.85, maxPixels: 900_000, maxChunks: weak ? 9 : 12,
+    geometryHighBytes: (weak ? 64 : 80) * MIB,
+    geometryLowBytes: (weak ? 48 : 64) * MIB,
+    textureHighBytes: 48 * MIB,
+    textureLowBytes: 36 * MIB,
+  };
+}
+
+/** One governor per world. Byte estimates must count uniquely owned allocations once. */
+export function createMobileMemoryGovernor(profile) {
+  if (!profile?.mobile) throw new TypeError('A mobile render profile is required');
+
+  const dprTiers = profile.weak ? [0.70, 0.60, 0.50] : [0.85, 0.70, 0.60];
+  let tier = 0;
+  let frameSamples = [];
+  let sampleMs = 0;
+  let stableMs = 0;
+  let stableWindowMs = 0;
+  let geometryPressure = false;
+  let texturePressure = false;
+  let stopPrefetch = false;
+
+  const getSnapshot = () => ({tier, maxDpr: Math.min(profile.maxDpr, dprTiers[tier]), stopPrefetch});
+
+  /**
+   * Chunks have key, visible, distance, lastUsed and byte estimates.
+   * Reclaimable entries are far displays and cold pools ordered by the caller.
+   * Fixed bytes cover remaining allocations, including pending decode/upload estimates.
+   * Apply releaseKeys before evictKeys, then resample actual ownership.
+   */
+  function planEviction({chunks = [], reclaimable = [], fixedBytes = {}, pinnedKeys = new Set()} = {}) {
+    const remaining = {chunks: chunks.length, geometryBytes: 0, textureBytes: 0};
+    const countBytes = ({geometryBytes = 0, textureBytes = 0}, sign) => {
+      remaining.geometryBytes += sign * geometryBytes;
+      remaining.textureBytes += sign * textureBytes;
+    };
+    countBytes(fixedBytes, 1);
+    for (const resource of reclaimable) countBytes(resource, 1);
+    for (const chunk of chunks) countBytes(chunk, 1);
+
+    geometryPressure = remaining.geometryBytes > (geometryPressure ? profile.geometryLowBytes : profile.geometryHighBytes);
+    texturePressure = remaining.textureBytes > (texturePressure ? profile.textureLowBytes : profile.textureHighBytes);
+    const geometryTarget = geometryPressure ? profile.geometryLowBytes : profile.geometryHighBytes;
+    const textureTarget = texturePressure ? profile.textureLowBytes : profile.textureHighBytes;
+    const overTarget = () => remaining.chunks > profile.maxChunks ||
+      remaining.geometryBytes > geometryTarget || remaining.textureBytes > textureTarget;
+    const helps = resource => (remaining.geometryBytes > geometryTarget && resource.geometryBytes > 0) ||
+      (remaining.textureBytes > textureTarget && resource.textureBytes > 0);
+
+    stopPrefetch = overTarget();
+    const releaseKeys = [], evictKeys = [];
+    if (stopPrefetch) {
+      stableWindowMs = stableMs = 0;
+      for (const resource of reclaimable) {
+        if (!pinnedKeys.has(resource.key) && helps(resource)) {
+          releaseKeys.push(resource.key);
+          countBytes(resource, -1);
+        }
+      }
+      const candidates = overTarget() ? chunks.filter(chunk => !pinnedKeys.has(chunk.key)).sort((a, b) =>
+        Number(Boolean(a.visible)) - Number(Boolean(b.visible)) ||
+        (b.distance ?? 0) - (a.distance ?? 0) || (a.lastUsed ?? 0) - (b.lastUsed ?? 0)) : [];
+      for (const chunk of candidates) {
+        if (!overTarget()) break;
+        if (remaining.chunks <= profile.maxChunks && !helps(chunk)) continue;
+        evictKeys.push(chunk.key);
+        remaining.chunks--;
+        countBytes(chunk, -1);
+      }
+    }
+    return {stopPrefetch, releaseKeys, evictKeys, remaining, blocked: overTarget()};
+  }
+
+  // Feed active frame intervals only. A paused/hidden frame clears the timing window.
+  function sampleFrame(intervalMs, {active = true} = {}) {
+    if (!active || !Number.isFinite(intervalMs) || intervalMs <= 0) {
+      frameSamples = [];
+      sampleMs = stableWindowMs = stableMs = 0;
+      return getSnapshot();
+    }
+
+    frameSamples.push(intervalMs);
+    sampleMs += intervalMs;
+    if (!stopPrefetch) stableWindowMs += intervalMs;
+    if (sampleMs < 3_000) return getSnapshot();
+
+    const p95 = computePercentile(frameSamples, 95);
+    if (p95 > 50) {
+      tier = Math.min(tier + 1, dprTiers.length - 1);
+      stableMs = 0;
+    } else {
+      stableMs += stableWindowMs;
+      if (stableMs >= 30_000) {
+        tier = Math.max(tier - 1, 0);
+        stableMs = 0;
+      }
+    }
+    frameSamples = [];
+    sampleMs = stableWindowMs = 0;
+    return getSnapshot();
+  }
+
+  return {planEviction, sampleFrame, getSnapshot};
+}
 
 export function chunkCacheLimit(explicit, mobile) {
   return THREE.MathUtils.clamp(Number(explicit) || (mobile ? 12 : 16), 9, 64);

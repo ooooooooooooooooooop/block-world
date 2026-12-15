@@ -11,6 +11,9 @@ import { canCarryDelivery, quoteDeliveryRoute } from './delivery-routes.mjs';
 import { normalizeDeliveryOrder, validateDeliveryOrderInput } from './delivery.mjs';
 import { STARTER_PHONE_ID } from './phone-catalog.mjs';
 import { FISH_SALE_ACTIVITY_ID, FISH_SALE_PREFIX, quoteCatch } from './fish-market.mjs';
+import { quoteMilkTeaOrder } from './changsha-milktea.mjs';
+import { isOfflineNoodleSettlement, quoteNoodleBowl } from './noodle-shop.mjs';
+import { t } from './i18n.mjs';
 import {
   DEFAULT_VEHICLE_LOADOUT, normalizeVehicleLoadout, resolveVehicleEntitlement, SCOOTER_PERFORMANCE_PARTS,
   VEHICLE_PART_SLOTS,
@@ -67,6 +70,7 @@ export const ECONOMY_CODES = Object.freeze({
 });
 
 const C = ECONOMY_CODES;
+const SCHEMA_VERSION = 2;
 const LEDGER_LIMIT = 200;
 const SINGLE_RENT_MS = 60 * 60 * 1000;
 const DAY_RENT_MS = 24 * SINGLE_RENT_MS;
@@ -76,6 +80,17 @@ function vehicleDefaults() {
   return {
     vehicleLoadout: { ...DEFAULT_VEHICLE_LOADOUT }, vehicleRental: null,
     vehicleRide: null, delivery: normalizeDeliveryRun(null),
+  };
+}
+
+function assetDefaults() {
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    driver: { activeOrder: null, reputation: 0, historyReceiptIds: [] },
+    homes: {},
+    garageSlots: {},
+    vehicleLocations: {},
+    receipts: { operations: {}, business: {} },
   };
 }
 
@@ -94,6 +109,7 @@ export function createEconomyState() {
     fishReceipts: {},
     fishingLoadout: { ...DEFAULT_FISHING_LOADOUT },
     ...vehicleDefaults(),
+    ...assetDefaults(),
   };
 }
 
@@ -137,6 +153,12 @@ function isState(state) {
 
 function normalizeState(state) {
   if (!isState(state)) return null;
+  if (state.schemaVersion !== undefined && state.schemaVersion !== 1 &&
+      state.schemaVersion !== SCHEMA_VERSION) return null;
+  const { driver, homes, garageSlots, vehicleLocations, receipts } = state;
+  if ([driver, homes, garageSlots, vehicleLocations, receipts, receipts?.operations, receipts?.business]
+    .some(value => value !== undefined && !isRecord(value))) return null;
+  const assets = assetDefaults();
   const { fishBasket, fishReceipts, fishingLoadout } = state;
   if ([fishBasket, fishReceipts, fishingLoadout].some(value => value !== undefined && !isRecord(value))) {
     return null;
@@ -150,7 +172,11 @@ function normalizeState(state) {
       state.operations[sharedRide.rideId] !== 'start-shared-ride')) return null;
   const { vehicleLoadout, vehicleRental, vehicleRide, delivery } = state;
   return {
+    ...assets,
     ...state,
+    schemaVersion: SCHEMA_VERSION,
+    driver: { ...assets.driver, ...driver },
+    receipts: { ...assets.receipts, ...receipts },
     fishBasket: fishBasket ?? {},
     fishReceipts: fishReceipts ?? {},
     fishingLoadout: fishingLoadout ?? { ...DEFAULT_FISHING_LOADOUT },
@@ -175,11 +201,122 @@ function recordMovement(state, kind, amount, label, meta, at = Date.now()) {
   return { ...state, ledger: [...state.ledger.slice(1 - LEDGER_LIMIT), entry] };
 }
 
+function canonicalIntent(value) {
+  return JSON.stringify(value, (_key, item) =>
+    isRecord(item) ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
+}
+
+function cityLifeMovement(state, { operationId, kind, quote, intent, direction, businessId }) {
+  state = normalizeState(state);
+  if (!state) return economyResult(C.INVALID_STATE);
+  if (!isId(operationId) || !isId(kind) || typeof quote !== 'function') return economyResult(C.INVALID_ID);
+  const { operations, business } = state.receipts;
+  const recorded = Object.hasOwn(state.operations, operationId);
+  const previous = Object.hasOwn(operations, operationId) ? operations[operationId] : null;
+  if ((recorded && state.operations[operationId] !== kind) ||
+      (previous && (previous.kind !== kind || Math.sign(previous.entry?.amount) !== direction))) {
+    return economyResult(C.DUPLICATE_OPERATION);
+  }
+
+  let fingerprint = intent === undefined ? undefined : canonicalIntent(intent);
+  let order;
+  if (fingerprint === undefined) {
+    order = quote(state);
+    if (!order.ok) {
+      // Older callers can only supply a quote. Balance and location failures
+      // prevent comparison with the original quote, but can replay its receipt.
+      const stateChanged = order.code === C.INSUFFICIENT_FUNDS ||
+        order.code === 'INSUFFICIENT_FUNDS' || order.code === 'OUT_OF_SHOP_RANGE';
+      if (previous && stateChanged) {
+        return { ...economyResult(C.OK, state), receipt: previous.entry, replayed: true };
+      }
+      return economyResult(recorded ? C.DUPLICATE_OPERATION : order.code);
+    }
+    if (order.meta?.ledgerScope === 'lan-room') return economyResult(C.INVALID_OUTCOME);
+    const { amount, meta, appearance, effects } = order;
+    fingerprint = canonicalIntent({ amount, meta, appearance, effects });
+  }
+  if (previous) {
+    return previous.fingerprint === fingerprint
+      ? { ...economyResult(C.OK, state), receipt: previous.entry, replayed: true }
+      : economyResult(C.DUPLICATE_OPERATION);
+  }
+  if (recorded) {
+    // Legacy taxi bills may still be pending in localStorage after a successful
+    // debit. Only replay a legacy bill whose surviving row proves the same fare.
+    const entry = kind === 'taxi-fare' && state.ledger.find(row =>
+      row.kind === kind && row.meta.operationId === operationId);
+    return entry && entry.amount === -order?.amount &&
+      canonicalIntent(entry.meta) === canonicalIntent({ ...order.meta, operationId })
+      ? { ...economyResult(C.OK, state), receipt: entry, replayed: true }
+      : economyResult(C.DUPLICATE_OPERATION);
+  }
+
+  order ??= quote(state);
+  if (!order.ok) return economyResult(order.code);
+  if (order.meta?.ledgerScope === 'lan-room') return economyResult(C.INVALID_OUTCOME);
+  if (!Number.isSafeInteger(order.amount) || order.amount <= 0) return economyResult(C.INVALID_ID);
+  const businessKey = isId(businessId ?? order.meta?.settlementId)
+    ? JSON.stringify([kind, businessId ?? order.meta.settlementId]) : null;
+  if (businessKey && (Object.hasOwn(business, businessKey) ||
+      state.operations[businessId ?? order.meta.settlementId] === kind ||
+      state.ledger.some(entry => entry.kind === kind && entry.meta.settlementId === order.meta?.settlementId &&
+        isId(order.meta?.settlementId)))) return economyResult(C.DUPLICATE_OPERATION);
+
+  const movement = direction * order.amount;
+  const balance = state.balance + movement;
+  if (balance < 0) return economyResult(C.INSUFFICIENT_FUNDS);
+  if (!Number.isSafeInteger(balance)) return economyResult(C.AMOUNT_OVERFLOW);
+  const snapshot = recordMovement({
+    ...state, balance, operations: { ...state.operations, [operationId]: kind },
+  }, kind, movement, order.label, { ...order.meta, operationId });
+  const entry = snapshot.ledger.at(-1);
+  snapshot.receipts = {
+    ...state.receipts,
+    operations: { ...operations, [operationId]: { kind, fingerprint, entry } },
+    business: businessKey ? { ...business, [businessKey]: operationId } : business,
+  };
+  const effects = order.appearance ? [{ type: 'appearance-purchased', appearance: order.appearance }] : order.effects;
+  return { ...economyResult(C.OK, snapshot, effects), receipt: entry };
+}
+
+export function debitCityLife(state, input) {
+  if (!input || ['milk-tea', 'noodles', 'noodle-shift'].includes(input.kind)) return economyResult(C.INVALID_ID);
+  return cityLifeMovement(state, { ...input, direction: -1, businessId: undefined });
+}
+
+export function debitFoodOrder(state, { operationId, order, playerPosition, kind }) {
+  if (kind !== 'milk-tea' && kind !== 'noodles') return economyResult(C.INVALID_ID);
+  const { pricingContext, ...intent } = order ?? {};
+  const quoteOrder = kind === 'milk-tea' ? quoteMilkTeaOrder : quoteNoodleBowl;
+  return cityLifeMovement(state, { operationId, kind, intent, direction: -1, quote: () => {
+    const quote = quoteOrder({ ...intent, pricingContext: { playerPos: playerPosition() } });
+    return quote.ok ? { ...quote, label: quote.label(t), meta: { shopId: quote.shopId, ledgerScope: 'offline' },
+      effects: [{ type: 'prepared-food', kind, ...quote.effect }] } : quote;
+  } });
+}
+
+export function creditNoodleShift(state, receipt) {
+  if (!isOfflineNoodleSettlement(receipt)) return economyResult(C.INVALID_OUTCOME);
+  return cityLifeMovement(state, {
+    operationId: receipt.id, kind: 'noodle-shift', intent: receipt, direction: 1,
+    businessId: receipt.id,
+    quote: () => ({
+      ok: true, amount: receipt.amount, label: t('米粉铺工钱'), meta: { ledgerScope: receipt.ledgerScope },
+    }),
+  });
+}
+
 export function readEconomyState(state, { includeLedger = false } = {}) {
   const snapshot = normalizeState(state);
   // Reading a pre-ledger core snapshot keeps its legacy enumerable shape.
   if (snapshot && !includeLedger && !Object.hasOwn(state, 'ledger')) {
     Object.defineProperty(snapshot, 'ledger', { enumerable: false });
+    if (state.schemaVersion === undefined) {
+      for (const field of Object.keys(assetDefaults())) {
+        if (!Object.hasOwn(state, field)) Object.defineProperty(snapshot, field, { enumerable: false });
+      }
+    }
   }
   return snapshot ? economyResult(C.OK, snapshot) : economyResult(C.INVALID_STATE);
 }
