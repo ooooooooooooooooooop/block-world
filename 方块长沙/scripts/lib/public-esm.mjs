@@ -78,13 +78,15 @@ export async function bundlePublic(out) {
   for (const [index, [tag]] of scripts.entries()) {
     html = html.replace(tag, tag.replace('./' + sources[index], './' + pageEntries[index]));
   }
-  html = html.replace(/<script type="importmap">[^<]*<\/script>/, '')
+  const cssHash = sha256(await readFile(resolve(out, 'styles.css'))).slice(0, 8);
+  html = html.replace('href="./styles.css"', `href="./styles.css?v=${cssHash}"`)
+    .replace(/<script type="importmap">[^<]*<\/script>/, '')
     .replace('</head>', preloads.map(path => `<link rel="modulepreload" href="./${path}">`).join('\n') + '\n</head>');
-  const manifest = { schemaVersion: 1, entries, pageEntries, preloads, worker, files };
+  const manifest = { schemaVersion: 1, cssHash, entries, pageEntries, preloads, worker, files };
   const json = JSON.stringify(manifest, null, 2);
   await writeFile(resolve(out, 'bundle-manifest.json'), json);
   await writeFile(htmlPath, html);
   // Only the staged src copy is retired; the Three.js license stays in vendor/.
   await rm(resolve(out, 'src'), { recursive: true });
-  return { manifest, fingerprint: sha256(json) };
+  return { manifest, cssHash, fingerprint: sha256(json) };
 }

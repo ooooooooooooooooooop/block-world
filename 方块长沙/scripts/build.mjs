@@ -360,7 +360,8 @@ if(!bundles)for(const module of [
 const worker=template.replace("const VERSION = 'development'", "const VERSION = '"+version+"'")
  .replace(/\/\* buildModules \*\/ \[[^\]]*\]/,()=>JSON.stringify(bundles?Object.keys(bundles.manifest.files).map(path=>'./'+path):modules))
  .replace('/* publicEntries */ []',()=>JSON.stringify(bundles?.manifest.pageEntries.map(path=>'./'+path)??[]))
- .replace('const SMALL_SHELL = false',`const SMALL_SHELL = ${target==='public'}`);
+ .replace('const SMALL_SHELL = false',`const SMALL_SHELL = ${target==='public'}`)
+ .replaceAll("'./styles.css'",bundles?.cssHash?`'./styles.css?v=${bundles.cssHash}'`:"'./styles.css'");
 if(worker===template||worker.includes('/* buildModules */'))throw Error('Missing service worker injection');
 await writeFile(resolve(out,'sw.js'),worker);
 if(bundles)buildInfo.cacheVersion=version;
