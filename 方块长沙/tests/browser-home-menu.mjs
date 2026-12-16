@@ -41,12 +41,16 @@ async function checkBetaEntry(browser, localUrl) {
   await page.route(beta+'/**',async route=>{
     const requested=new URL(route.request().url());
     if(requested.pathname==='/data/world-manifest.json')await initialManifest;
-    if(requested.pathname==='/accounts/v1/register'){
+    if(requested.pathname==='/api/account/capabilities')return route.fulfill({json:{emailCodeEnabled:true,oauth:{},registrationMode:'invite'}});
+    if(requested.pathname==='/accounts/v1/email/code')return route.fulfill({status:202,json:{challengeId:'test',retryAfterSeconds:60}});
+    if(requested.pathname==='/accounts/v1/email/register'){
       assert.equal(route.request().postDataJSON().inviteCode,'test-invite');
       requests.push('register');
-      return route.fulfill({json:{recoveryCode:'test-recovery-code'}});
+      return route.fulfill({json:{username:'beta-tester',recoveryCode:'test-recovery-code'},headers:{'X-CSRF-Token':'test-csrf'}});
     }
     if(requested.pathname==='/accounts/v1/session'){
+      if(route.request().method()==='GET')return route.fulfill({status:401,json:{code:'UNAUTHENTICATED'}});
+      assert.equal(route.request().postDataJSON().identifier,'beta-tester');
       requests.push('login');
       return route.fulfill({json:{nickname:'Beta tester'},headers:{'X-CSRF-Token':'test-csrf'}});
     }
@@ -56,7 +60,7 @@ async function checkBetaEntry(browser, localUrl) {
   const start=page.locator('#start-button'), account=page.locator('#account-panel');
   const creator=page.locator('#character-editor'), city=page.locator('#topbar');
   const fillAccount=async()=>{
-    await account.locator('[name=username]').fill('beta-tester');
+    await account.locator('[name=identifier]').fill('beta-tester');
     await account.locator('[name=password]').fill('test-password-123');
   };
   try {
@@ -70,9 +74,13 @@ async function checkBetaEntry(browser, localUrl) {
     await start.click();
     await account.waitFor();
     await page.locator('#account-register-mode').click();
-    await fillAccount();
+    await account.locator('[name=email]').fill('tester@example.test');
+    await page.locator('#auth-send').click();
+    await account.locator('[name=code]').fill('012345');
+    await account.locator('[name=password]').fill('test-password-123');
     await account.locator('[name=inviteCode]').fill('test-invite');
     await page.locator('#account-submit').click();
+    await page.locator('#auth-saved').click();
     await creator.waitFor();
     assert.equal(await account.isVisible(),false);
     await page.locator('#character-next').click();
@@ -80,25 +88,26 @@ async function checkBetaEntry(browser, localUrl) {
     await page.locator('#character-confirm').click();
     releaseManifest();
     await city.waitFor({timeout:120_000});
-    assert.deepEqual(requests,['register','login']);
+    assert.deepEqual(requests,['register']);
     console.log('PASS public beta: invitation registration resumes into character creation and city');
 
     await page.reload({waitUntil:'domcontentloaded'});
     await start.click();
     await account.waitFor();
     assert.equal(await city.isVisible(),false);
+    await page.locator('#auth-password').click();
     await fillAccount();
     await page.locator('#account-submit').click();
     await city.waitFor({timeout:120_000});
     assert.equal(await creator.isVisible(),false);
-    assert.deepEqual(requests,['register','login','login']);
+    assert.deepEqual(requests,['register','login']);
     console.log('PASS public beta: login resumes directly into the saved city');
 
     await page.goto(beta+'/?offline=1');
     await start.click();
     await city.waitFor({timeout:120_000});
     assert.equal(await account.isVisible(),false);
-    assert.deepEqual(requests,['register','login','login']);
+    assert.deepEqual(requests,['register','login']);
     assert.deepEqual(errors,[]);
     console.log('PASS explicit offline mode: city entry needs no account');
   } finally {

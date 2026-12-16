@@ -1,5 +1,5 @@
 import { cityServerUrl, createFriendRoomCode, normalizeFriendRoomCode, probeCityServer } from './online-client.mjs';
-import { localizedText, t } from './i18n.mjs';
+import { getLocale, localizedText, message, t } from './i18n.mjs';
 import { vehicleSpec } from './vehicle-contract.mjs';
 
 export function bindCarpoolControls({document, panel, onBoard, onAlight}) {
@@ -90,23 +90,76 @@ const accountErrors = {
   REGISTRATION_FULL: '内测注册名额已满，已有账号仍可登录。',
   REGISTRATION_CLOSED: '内测注册暂未开放。',
   INVALID_INVITE: '邀请码无效或已用完。',
-  INVALID_CREDENTIALS: '账号或密码有误。',
+  INVALID_CREDENTIALS: '邮箱、账号或密码有误',
   UNAUTHENTICATED: '请先登录账号。',
   USERNAME_TAKEN: '这个账号名已被使用。',
-  INVALID_REGISTRATION: '请检查账号名和密码格式。',
+  INVALID_EMAIL: '请输入有效的邮箱地址。',
+  INVALID_EMAIL_CODE: '验证码错误，请重新输入。',
+  EMAIL_CODE_EXPIRED: '验证码已过期或次数已用尽，请重新发送。',
+  EMAIL_CODE_DISABLED: '邮箱验证码服务暂不可用，可使用密码登录',
+  MAIL_TEMPORARILY_UNAVAILABLE: '邮件暂时无法发送，请稍后重试。',
+  EMAIL_ALREADY_REGISTERED: '此邮箱已注册，请返回登录。',
+  INVALID_PASSWORD: '请输入有效的新密码。',
+  INVALID_REGISTRATION: '请输入有效的新密码。',
+  EMAIL_ALREADY_BOUND: '此账号已绑定邮箱，无需重复绑定。',
+  OAUTH_IDENTITY_CONFLICT: '该第三方账号或邮箱存在绑定冲突，请使用原方式登录。',
+  OAUTH_DISABLED: '该第三方登录方式暂未开启。',
+  OAUTH_PENDING_INVALID: '登录确认已过期，请重新登录。',
+  OAUTH_PENDING_EXPIRED: '登录确认已过期，请重新登录。',
+
 };
 
-export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, requireBetaSession=false, cities, officialCityWss,
+export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, requireBetaSession=false, authReturn, offline=false, cities, officialCityWss,
   friendCityWss, prepareCharacter, readProfile, applyProfile, joinCity, leaveCity, networkReady, profileReady }) {
   const $ = id => document.getElementById(id);
   const form = $('account-form');
   const cityForm = $('online-form');
   const choice = $('online-source');
   const address = $('online-address');
-  let registering = false, working = false, review, selected, cityAttempt = 0;
+  let working = false, review, selected, cityAttempt = 0;
   let connected = false, connecting = false, cityStatus = '', accountStatus = '', syncTimer;
   let roomStatus = '', roomSuffix = '', probeAttempt = 0, probing = false;
-  let registration, sessionGeneration = 0;
+  let sessionGeneration = 0;
+  let mode = 'password', capabilities = null, capabilityFailed = false, methodChosen = false;
+  let challengeId = '', accountEmail = '', fieldError = '', cooldownTimer;
+  const deadlines = new Map();
+  const fields = form.elements;
+  const defaultMode = () => capabilities?.emailCodeEnabled ? 'login' : 'password';
+  const isPending = () => mode === 'invite' || mode === 'email_confirmation';
+  const cooldownKey = () => isPending() ? 'oauth-pending' : fields.email.value.trim().toLowerCase();
+  const disabledMessage = '邮箱验证码服务暂不可用，可使用密码登录';
+  function clearFieldError() {
+    fieldError = '';
+    $('auth-error').textContent = '';
+    for (const field of form.querySelectorAll('[aria-invalid]')) field.removeAttribute('aria-invalid');
+  }
+  function fieldNotice(field, label) {
+    clearFieldError();
+    fieldError = label;
+    $('auth-error').textContent = t(label);
+    if (field) {
+      field.setAttribute('aria-invalid', 'true');
+      field.focus();
+    }
+  }
+  function switchMode(next) {
+    mode = next;
+    challengeId = '';
+    fields.code.value = fields.password.value = fields.inviteCode.value = '';
+    clearFieldError();
+    accountNotice('');
+    renderAccount();
+  }
+  function renderCooldown() {
+    clearTimeout(cooldownTimer);
+    const button = $('auth-send');
+    const seconds = Math.max(0, Math.ceil(((deadlines.get(cooldownKey()) || 0) - Date.now()) / 1000));
+    button.disabled = working || seconds > 0 || !capabilities?.emailCodeEnabled;
+    button.textContent = seconds ? message`请在 ${seconds} 秒后重试` : t('发送验证码');
+    if (seconds && !button.hidden) cooldownTimer = setTimeout(renderCooldown, 1000);
+    if (!seconds) deadlines.delete(cooldownKey());
+  }
+  document.addEventListener('visibilitychange', renderCooldown);
   const accountNotice = label => { accountStatus = label; $('account-status').textContent = t(label); };
   const cityNotice = label => { cityStatus = label; $('online-status').textContent = t(label); };
   function roomNotice(label, suffix = '') {
@@ -125,14 +178,40 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     $('home-signin').hidden = client.signedIn || !onlineEnabled;
     $('account-controls').hidden = !onlineEnabled;
     $('account-unconfigured').hidden = client.apiConfigured;
-    form.hidden = !client.apiConfigured || client.signedIn;
-    $('account-session').hidden = !client.signedIn;
-    $('account-invite').hidden = !registering;
-    form.elements.password.autocomplete = registering ? 'new-password' : 'current-password';
-    $('account-submit').textContent = t(registering ? '注册账号' : '登录');
-    $('account-register-mode').textContent = t(registering ? '返回登录' : '限额注册');
-    for (const id of ['account-submit', 'account-register-mode', 'account-sync', 'account-logout', 'profile-export',
+    const pending = isPending(), password = mode === 'password', binding = mode === 'bind';
+    const available = onlineEnabled && !offline && client.apiConfigured;
+    const choosing = available && !client.signedIn && !pending;
+    $('account-methods').hidden = !choosing;
+    for (const provider of ['google','github']) $('auth-' + provider).hidden = capabilities?.oauth?.[provider] !== true;
+    $('auth-retry').hidden = !available || !capabilityFailed;
+    $('auth-disabled').hidden = !available || (!capabilityFailed && capabilities?.emailCodeEnabled !== false);
+    $('auth-email').setAttribute('aria-pressed', String(!password));
+    $('auth-password').setAttribute('aria-pressed', String(password));
+    form.hidden = !available || (client.signedIn && !binding);
+    $('account-session').hidden = !client.signedIn || binding;
+    $('auth-bind').hidden = Boolean(accountEmail) || !capabilities?.emailCodeEnabled;
+    const visible = {identifier:password, email:!pending && !password, code:!password && mode !== 'invite',
+      password:password || binding || mode === 'register' || mode === 'reset_password',
+      inviteCode:mode === 'invite' || (mode === 'register' && capabilities?.registrationMode === 'invite')};
+    for (const [name, show] of Object.entries(visible)) {
+      fields[name].closest('label').hidden = !show;
+      fields[name].readOnly = working;
+    }
+    $('auth-send').hidden = !visible.code;
+    fields.password.autocomplete = password || binding ? 'current-password' : 'new-password';
+    $('auth-password-label').textContent = t(password ? '密码' : binding ? '当前密码' : '设置新密码');
+    const headings = {invite:'输入内测邀请码完成建号', email_confirmation:'输入邮箱验证码确认归属', bind:'绑定邮箱',
+      register:'注册账号', reset_password:'重置密码'};
+    $('auth-heading').hidden = !headings[mode];
+    $('auth-heading').textContent = t(headings[mode] || '');
+    $('account-submit').textContent = t(pending ? '完成登录' : headings[mode] || '登录');
+    for (const id of ['account-register-mode','auth-reset']) $(id).hidden = !choosing || Boolean(headings[mode]);
+    $('auth-cancel').hidden = !headings[mode];
+    $('auth-error').textContent = t(fieldError);
+    for (const id of ['auth-google','auth-github','auth-password','auth-email','auth-bind','auth-cancel','auth-reset',
+      'account-submit', 'account-register-mode', 'account-sync', 'account-logout', 'profile-export',
       'profile-import', 'profile-apply', 'profile-keep-local', 'profile-use-cloud', 'profile-save-copy']) $(id).disabled = working;
+    renderCooldown();
   }
   function clearReview() {
     review = null;
@@ -188,18 +267,19 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
 
   const openAccount = event => { renderAccount(); openPanel('account-panel', event.currentTarget); };
   const openOnline = event => openPanel('online-panel', event.currentTarget);
-  function requestSignIn(trigger, resume, autoLogin=false) {
-    pendingEntry = {resume, autoLogin};
+  function requestSignIn(trigger, resume) {
+    pendingEntry = {resume};
     openAccount({ currentTarget: trigger });
   }
   function requireAccount(trigger, resume) {
     if (!requireBetaSession || client.signedIn) return false;
-    requestSignIn(trigger, resume, true);
+    requestSignIn(trigger, resume);
     return true;
   }
   for (const id of ['welcome-account', 'home-signin', 'settings-account', 'online-account','settings-profile']) {
     $(id).onclick = event => { pendingEntry = null; openAccount(event); };
   }
+  $('welcome-account').disabled = false;
   $('settings-account').hidden = $('online-account').hidden = !onlineEnabled;
   $('settings-online').hidden = !onlineEnabled;
   $('settings-online').onclick = openOnline;
@@ -221,46 +301,183 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     requestSignIn(trigger, () => enterOfficial({ currentTarget: trigger }));
   };
 
-  $('account-register-mode').onclick = () => { registering = !registering; accountNotice(''); renderAccount(); };
+  function choose(next) {
+    methodChosen = true;
+    if (next !== 'password' && !capabilities?.emailCodeEnabled) return accountNotice(disabledMessage);
+    if (next === 'register' && capabilities.registrationMode === 'closed') return accountNotice(accountErrors.REGISTRATION_CLOSED);
+    switchMode(next);
+  }
+  $('auth-email').onclick = () => choose('login');
+  $('auth-password').onclick = () => choose('password');
+  $('account-register-mode').onclick = () => choose('register');
+  $('auth-reset').onclick = () => choose('reset_password');
+  $('auth-bind').onclick = () => choose('bind');
+  for (const id of ['auth-email','auth-password']) $(id).onkeydown = event => {
+    if (!['ArrowLeft','ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    const other = $(id === 'auth-email' ? 'auth-password' : 'auth-email');
+    other.focus();
+    other.click();
+  };
+  function resumeEntry() {
+    const entry = pendingEntry;
+    pendingEntry = null;
+    if (!$('account-panel').hidden) entry?.resume();
+  }
+  function signedIn(result) {
+    const account = result.account ?? result;
+    accountName = account.nickname || account.displayName || account.username || account.email || t('已登录');
+    accountEmail = account.email || '';
+    sessionGeneration++;
+    clearReview();
+    form.reset();
+    switchMode(defaultMode());
+    accountNotice('已登录。可先核对并同步当前档案。');
+    if (result.recoveryCode) {
+      $('profile-recovery').value = result.recoveryCode;
+      $('account-recovery').hidden = false;
+      $('profile-recovery').focus();
+    } else resumeEntry();
+  }
+  $('auth-saved').onclick = () => {
+    $('profile-recovery').value = '';
+    $('account-recovery').hidden = true;
+    $('account-sync').focus();
+    resumeEntry();
+  };
+  $('auth-copy').onclick = async () => {
+    try { await navigator.clipboard.writeText($('profile-recovery').value); accountNotice('恢复码已复制。'); }
+    catch { $('profile-recovery').focus(); $('profile-recovery').select(); accountNotice('恢复码已选中，请复制。'); }
+  };
+  async function showPending() {
+    const {flow} = await client.pendingOAuth();
+    if (!['invite','email_confirmation'].includes(flow)) throw new Error('Unknown pending flow');
+    switchMode(flow);
+    openAccount({currentTarget:$('welcome-account')});
+    (flow === 'invite' ? fields.inviteCode : $('auth-send')).focus();
+  }
+  $('auth-cancel').onclick = () => run(async () => {
+    if (isPending()) await client.cancelOAuth();
+    switchMode(defaultMode());
+  });
+  function authFailure(error) {
+    if (error.code === 'UNAUTHENTICATED') clearSignedInView();
+    if (error.retryAfterSeconds > 0) {
+      $('account-status').textContent = message`请在 ${error.retryAfterSeconds} 秒后重试`;
+      deadlines.set(cooldownKey(), Date.now() + error.retryAfterSeconds * 1000);
+      renderCooldown();
+      return;
+    }
+    if (error.code === 'EMAIL_CODE_DISABLED') {
+      capabilities = {...capabilities, emailCodeEnabled:false};
+      if (!isPending()) switchMode('password');
+      return accountNotice(disabledMessage);
+    }
+    const field = {INVALID_EMAIL:'email',INVALID_EMAIL_CODE:'code',EMAIL_CODE_EXPIRED:'code',INVALID_INVITE:'inviteCode',
+      INVALID_CREDENTIALS:'password',INVALID_PASSWORD:'password',INVALID_REGISTRATION:'password',EMAIL_ALREADY_REGISTERED:'email'}[error.code];
+    const label = mode === 'bind' && error.code === 'EMAIL_ALREADY_REGISTERED'
+      ? '此邮箱已被其他账号使用。' : accountErrors[error.code];
+    fieldNotice(fields[field], label || '账号服务暂不可用，请稍后重试。');
+  }
+  function authWork(fn) {
+    return run(async () => { clearFieldError(); try { await fn(); } catch (error) { authFailure(error); } });
+  }
+  for (const provider of ['google','github']) $('auth-' + provider).onclick = () => authWork(async () => {
+    if (capabilities?.oauth?.[provider]) location.assign(await client.startOAuth(provider));
+  });
+  function validEmail() {
+    if (fields.email.value.trim() && fields.email.validity.valid) return true;
+    fieldNotice(fields.email, accountErrors.INVALID_EMAIL);
+    return false;
+  }
+  fields.email.oninput = () => { challengeId = ''; fields.code.value = ''; clearFieldError(); renderCooldown(); };
+  $('auth-send').onclick = () => authWork(async () => {
+    if (!capabilities?.emailCodeEnabled) return accountNotice(disabledMessage);
+    if (!isPending() && !validEmail()) return;
+    const email = fields.email.value.trim();
+    const locale = getLocale();
+    let result;
+    if (mode === 'bind') {
+      if (!fields.password.value) return fieldNotice(fields.password, '请输入当前密码。');
+      result = await client.sendBindingCode({email, password:fields.password.value, locale});
+    } else if (isPending()) result = await client.sendPendingCode({locale});
+    else result = await client.sendCode({email, purpose:mode, locale});
+    challengeId = result.challengeId;
+    deadlines.set(cooldownKey(), Date.now() + result.retryAfterSeconds * 1000);
+    accountNotice('如果此邮箱可用，你将收到验证码。');
+    fields.code.focus();
+  });
   form.onsubmit = event => {
     event.preventDefault();
-    void run(async () => {
-      const username = form.elements.username.value.trim();
-      const password = form.elements.password.value;
-      const inviteCode = form.elements.inviteCode.value.trim();
-      form.elements.password.value = '';
-      $('account-recovery').hidden = true;
-      $('profile-recovery').value = '';
-      if (registering) {
-        if (!registration || registration.username !== username || registration.inviteCode !== inviteCode) {
-          registration = { username, inviteCode, key: crypto.randomUUID() };
-        }
-        const result = await client.register({ username, password, inviteCode }, registration.key);
-        registration = null;
-        form.elements.inviteCode.value = '';
-        $('profile-recovery').value = result.recoveryCode ?? '';
-        $('account-recovery').hidden = !result.recoveryCode;
-        registering = false;
-        accountNotice('注册成功，请登录。');
-        if (!pendingEntry?.autoLogin || $('account-panel').hidden) return;
+    void authWork(async () => {
+      const email = fields.email.value.trim(), code = fields.code.value, password = fields.password.value;
+      const inviteCode = fields.inviteCode.value.trim();
+      if (mode === 'password') {
+        const identifier = fields.identifier.value.trim();
+        if (!identifier) return fieldNotice(fields.identifier, '请输入邮箱或账号。');
+        if (!password) return fieldNotice(fields.password, '请输入密码。');
+        return signedIn(await client.login({identifier,password}));
       }
-      const account = await client.login({ username, password });
-      accountName = account?.nickname || username;
-      sessionGeneration++;
-      clearReview();
-      accountNotice('已登录。可先核对并同步当前档案。');
-      const entry = pendingEntry;
-      pendingEntry = null;
-      if (!$('account-panel').hidden) entry?.resume();
+      if (!isPending() && !validEmail()) return;
+      if (mode !== 'invite') {
+        if (!/^\d{6}$/.test(code)) return fieldNotice(fields.code, '请输入 6 位数字验证码');
+        if (!challengeId) return fieldNotice(fields.code, '请先发送验证码。');
+      }
+      if ((mode === 'register' || mode === 'reset_password') && !password) return fieldNotice(fields.password, '请输入新密码。');
+      if (!$('account-invite').hidden && !inviteCode) return fieldNotice(fields.inviteCode, '请输入内测邀请码。');
+      const proof = {email,challengeId,code};
+      if (isPending()) {
+        const body = mode === 'invite' ? {inviteCode} : {challengeId,code};
+        const result = await client.completeOAuth(body);
+        if (result.flow === 'email_confirmation') return showPending();
+        return signedIn(result);
+      }
+      if (mode === 'bind') {
+        const bound = await client.bindEmail(proof);
+        accountEmail = bound.email;
+        switchMode(defaultMode());
+        return accountNotice('邮箱已绑定。');
+      }
+      if (mode === 'register') return signedIn(await client.emailRegister({...proof,password,
+        ...(!$('account-invite').hidden && {inviteCode})}));
+      if (mode === 'reset_password') return signedIn(await client.resetPassword({...proof,newPassword:password}));
+      signedIn(await client.emailLogin(proof));
     });
   };
+  async function loadCapabilities() {
+    try {
+      capabilities = await client.capabilities();
+      if (!capabilities) throw new Error('Missing capabilities');
+      capabilityFailed = false;
+      if (!methodChosen && !isPending()) mode = defaultMode();
+    } catch { capabilityFailed = true; }
+    renderAccount();
+  }
+  $('auth-retry').onclick = loadCapabilities;
+  if (onlineEnabled && client.apiConfigured && !offline) {
+    void loadCapabilities();
+    void (async () => {
+      try { signedIn(await client.restoreSession()); }
+      catch (error) {
+        if (authReturn === 'ok') { openAccount({currentTarget:$('welcome-account')}); authFailure(error); }
+      }
+      if (authReturn === 'pending') {
+        try { await showPending(); }
+        catch (error) { openAccount({currentTarget:$('welcome-account')}); accountNotice(accountErrors[error.code] || '登录确认已过期，请重新登录。'); }
+      } else if (authReturn === 'error') {
+        openAccount({currentTarget:$('welcome-account')});
+        accountNotice('第三方登录未完成，请重新登录。');
+      }
+    })();
+  }
   function clearSignedInView() {
     sessionGeneration++;
     clearTimeout(syncTimer);
     clearReview();
     disconnect();
-    registering = false;
-    registration = null;
+    mode = defaultMode();
+    accountEmail = challengeId = '';
+    clearFieldError();
     form.reset();
     $('account-recovery').hidden = true;
     $('profile-recovery').value = '';

@@ -2,7 +2,9 @@ import {
   createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomUUID,
   scryptSync, sign, timingSafeEqual, verify,
 } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
+import { authError as error, openAccountDatabase, pruneAuthDatabase, takeAuthRate } from './account-db.mjs';
+import { createEmailAuth, normalizeEmail } from './account-email.mjs';
+import { createOAuth, OAUTH_TTL_MS } from './account-oauth.mjs';
 import { normalizePortableProfile } from '../../src/profile-portable.mjs';
 
 export const PROFILE_MAX_BYTES = 1024 * 1024;
@@ -15,7 +17,6 @@ const SCRYPT_OPTIONS = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 };
 const MODES = new Set(['closed', 'invite', 'open']);
 const DUMMY_SALT = randomBytes(16);
 
-const error = (status, code) => ({ ok: false, status, code });
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const randomSecret = () => randomBytes(32).toString('base64url');
 const isSecret = value => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
@@ -37,6 +38,7 @@ function hashPassword(password, salt) {
 }
 
 function passwordMatches(account, password) {
+  if (account?.password_enabled === 0) account = null;
   const candidate = hashPassword(password, account?.salt ?? DUMMY_SALT);
   const expected = account?.passwordHash ?? Buffer.alloc(candidate.length);
   return timingSafeEqual(candidate, expected) && !!account;
@@ -55,8 +57,8 @@ function cityAudience(value, allowLocalWs) {
   return null;
 }
 
-function accountSummary(row) {
-  return { accountId: row.accountId, username: row.username };
+function accountSummary(account) {
+  return { accountId: account.accountId, username: account.username, email: account.email ?? null };
 }
 
 function profileSnapshot(row) {
@@ -72,64 +74,18 @@ function matchesRev(ifMatch, row) {
 
 export function createAccountService({
   dbPath, mode = 'closed', cap = 200, signingKey, issuer = DEFAULT_ISSUER,
-  allowLocalWs = false, now = Date.now,
+  allowLocalWs = false, now = Date.now, legacyUsernameRegistrationEnabled = true,
+  email: emailOptions, oauth: oauthOptions, mailer, fetchImpl,
 } = {}) {
   if (!dbPath || !MODES.has(mode) || !nonnegative(cap)) throw new TypeError('Invalid account service configuration');
   const injectedKey = signingKey?.type === 'private' ? signingKey : signingKey ? createPrivateKey(signingKey) : null;
   if (injectedKey && injectedKey.asymmetricKeyType !== 'ed25519') throw new TypeError('Expected an Ed25519 private key');
-  const db = new DatabaseSync(dbPath, { timeout: 5000 });
-  const run = (sql, ...params) => db.prepare(sql).run(...params);
-  const get = (sql, ...params) => db.prepare(sql).get(...params);
-  function transaction(action) {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const result = action();
-      db.exec('COMMIT');
-      return result;
-    } catch (failure) {
-      db.exec('ROLLBACK');
-      throw failure;
-    }
-  }
-
+  const database = openAccountDatabase(dbPath);
+  const { run, get, transaction } = database;
+  const emailAuth = createEmailAuth(database, { fetchImpl, ...emailOptions, ...(mailer && { mailer }), now });
+  const oauth = createOAuth(database, { fetchImpl, ...oauthOptions, now });
   let privateKey;
   try {
-    db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA foreign_keys = ON;
-      CREATE TABLE IF NOT EXISTS accounts (
-        accountId TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, salt BLOB NOT NULL,
-        passwordHash BLOB NOT NULL, recoveryHash TEXT NOT NULL UNIQUE
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS beta_config (
-        id INTEGER PRIMARY KEY CHECK (id = 1), mode TEXT NOT NULL CHECK (mode IN ('closed','invite','open')),
-        cap INTEGER NOT NULL CHECK (cap >= 0), used INTEGER NOT NULL DEFAULT 0 CHECK (used >= 0)
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS invites (
-        code TEXT PRIMARY KEY, maxUses INTEGER NOT NULL CHECK (maxUses > 0),
-        used INTEGER NOT NULL DEFAULT 0 CHECK (used BETWEEN 0 AND maxUses), expiresAt INTEGER NOT NULL
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS sessions (
-        sessionHash TEXT PRIMARY KEY, accountId TEXT NOT NULL REFERENCES accounts(accountId), expiresAt INTEGER NOT NULL
-      ) STRICT;
-      CREATE INDEX IF NOT EXISTS sessions_account ON sessions(accountId);
-      CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expiresAt);
-      CREATE TABLE IF NOT EXISTS profiles (
-        accountId TEXT PRIMARY KEY REFERENCES accounts(accountId), rev INTEGER NOT NULL,
-        etag TEXT NOT NULL, payloadJson TEXT NOT NULL, sha256 TEXT NOT NULL, updatedAt INTEGER NOT NULL
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS profile_versions (
-        accountId TEXT NOT NULL REFERENCES accounts(accountId), rev INTEGER NOT NULL,
-        etag TEXT NOT NULL, payloadJson TEXT NOT NULL, sha256 TEXT NOT NULL, updatedAt INTEGER NOT NULL,
-        PRIMARY KEY (accountId, rev)
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS register_idempotency (
-        keyHash TEXT PRIMARY KEY, accountId TEXT NOT NULL REFERENCES accounts(accountId), inviteHash TEXT NOT NULL
-      ) STRICT;
-      CREATE TABLE IF NOT EXISTS account_signing_key (
-        id INTEGER PRIMARY KEY CHECK (id = 1), privateKey BLOB NOT NULL
-      ) STRICT;
-    `);
     privateKey = transaction(() => {
       run('INSERT OR IGNORE INTO beta_config (id, mode, cap) VALUES (1, ?, ?)', mode, cap);
       if (injectedKey) return injectedKey;
@@ -139,11 +95,8 @@ export function createAccountService({
       run('INSERT INTO account_signing_key VALUES (1, ?)', key.export({ type: 'pkcs8', format: 'der' }));
       return key;
     });
-    if (dbPath !== ':memory:' && get('PRAGMA journal_mode').journal_mode !== 'wal') {
-      throw new Error('Account database requires WAL mode');
-    }
   } catch (failure) {
-    db.close();
+    database.close();
     throw failure;
   }
   const publicKeyPem = createPublicKey(privateKey).export({ type: 'spki', format: 'pem' });
@@ -164,7 +117,41 @@ export function createAccountService({
     return code;
   }
 
+  function registrationGate(inviteCode, { legacy = false, checkOnly = false } = {}) {
+    const config = getRegistrationConfig();
+    if (config.mode === 'closed') return error(403, 'REGISTRATION_CLOSED');
+    if (config.used >= config.cap) return error(409, 'REGISTRATION_FULL');
+    if (checkOnly || (config.mode !== 'invite' && !(legacy && inviteCode))) return null;
+    if (typeof inviteCode !== 'string' || !inviteCode.length || inviteCode.length > 128) {
+      return error(403, 'INVALID_INVITE');
+    }
+    const inviteHash = sha256(inviteCode);
+    const invite = get('SELECT * FROM invites WHERE code = ?', inviteHash);
+    if (!invite || invite.used >= invite.maxUses || invite.expiresAt <= now()) return error(403, 'INVALID_INVITE');
+    run('UPDATE invites SET used = used + 1 WHERE code = ?', inviteHash);
+    return null;
+  }
+
+  function insertAccount(username, password, email = null) {
+    if (!username) {
+      do {
+        username = 'player-' + randomBytes(12).toString('hex');
+      } while (get('SELECT 1 FROM accounts WHERE username = ?', username));
+    }
+    const accountId = randomUUID();
+    const salt = randomBytes(16);
+    const recoveryCode = password === null ? null : randomSecret();
+    run(`INSERT INTO accounts (accountId, username, salt, passwordHash, recoveryHash, email,
+      email_verified_at, password_enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    accountId, username, salt, password === null ? randomBytes(32) : hashPassword(password, salt),
+    recoveryCode ? sha256(recoveryCode) : randomBytes(32).toString('hex'),
+    email, email ? now() : null, Number(password !== null));
+    run('UPDATE beta_config SET used = used + 1 WHERE id = 1');
+    return { accountId, username, email, ...(recoveryCode && { recoveryCode }) };
+  }
+
   function register({ username, password, inviteCode, idempotencyKey } = {}) {
+    if (!legacyUsernameRegistrationEnabled) return error(403, 'EMAIL_VERIFICATION_REQUIRED');
     const key = usernameKey(username);
     if (!key || !validPassword(password) || (inviteCode !== undefined &&
       (typeof inviteCode !== 'string' || inviteCode.length > 128)) ||
@@ -178,25 +165,14 @@ export function createAccountService({
           JOIN accounts a USING (accountId) WHERE r.keyHash = ?`, keyHash);
         if (replay) return { replay };
       }
-      const config = getRegistrationConfig();
-      if (config.mode === 'closed') return error(403, 'REGISTRATION_CLOSED');
-      if (config.used >= config.cap) return error(409, 'REGISTRATION_FULL');
+      const unavailable = registrationGate(inviteCode, { checkOnly: true });
+      if (unavailable) return unavailable;
       if (get('SELECT 1 FROM accounts WHERE username = ?', key)) return error(409, 'USERNAME_TAKEN');
-      if (config.mode === 'invite' || inviteCode) {
-        const invite = get('SELECT * FROM invites WHERE code = ?', inviteHash);
-        if (!invite || invite.used >= invite.maxUses || invite.expiresAt <= now()) {
-          return error(403, 'INVALID_INVITE');
-        }
-        run('UPDATE invites SET used = used + 1 WHERE code = ?', inviteHash);
-      }
-      const accountId = randomUUID();
-      const salt = randomBytes(16);
-      const recoveryCode = randomSecret();
-      run('INSERT INTO accounts VALUES (?, ?, ?, ?, ?)', accountId, key, salt,
-        hashPassword(password, salt), sha256(recoveryCode));
-      run('UPDATE beta_config SET used = used + 1 WHERE id = 1');
-      if (keyHash) run('INSERT INTO register_idempotency VALUES (?, ?, ?)', keyHash, accountId, inviteHash);
-      return { ok: true, status: 201, accountId, username: key, recoveryCode };
+      const gate = registrationGate(inviteCode, { legacy: true });
+      if (gate) return gate;
+      const account = insertAccount(key, password);
+      if (keyHash) run('INSERT INTO register_idempotency VALUES (?, ?, ?)', keyHash, account.accountId, inviteHash);
+      return { ok: true, status: 201, ...account };
     });
     if (!outcome.replay) return outcome;
     const { replay } = outcome;
@@ -213,24 +189,27 @@ export function createAccountService({
     return { ok: true, status: 200, ...accountSummary(account), sessionToken, expiresAt, maxAge: SESSION_TTL_MS / 1000 };
   }
 
-  function login({ username, password } = {}) {
-    const key = usernameKey(username);
-    if (!key || !validPassword(password)) return error(401, 'INVALID_CREDENTIALS');
-    const account = get('SELECT * FROM accounts WHERE username = ?', key);
+  const accountByEmail = email => email && get('SELECT * FROM accounts WHERE email = ? AND email_verified_at IS NOT NULL', email);
+
+  function login({ username, identifier = username, password } = {}) {
+    if (!validPassword(password)) return error(401, 'INVALID_CREDENTIALS');
+    const account = typeof identifier === 'string' && identifier.includes('@')
+      ? accountByEmail(normalizeEmail(identifier))
+      : get('SELECT * FROM accounts WHERE username = ?', usernameKey(identifier));
     if (!passwordMatches(account, password)) return error(401, 'INVALID_CREDENTIALS');
     return transaction(() => {
       // A concurrent password recovery may have revoked the credentials during scrypt.
-      const current = get('SELECT passwordHash FROM accounts WHERE accountId = ?', account.accountId);
-      if (!current || !timingSafeEqual(current.passwordHash, account.passwordHash)) return error(401, 'INVALID_CREDENTIALS');
+      const current = get('SELECT passwordHash, password_enabled FROM accounts WHERE accountId = ?', account.accountId);
+      if (!current?.password_enabled || !timingSafeEqual(current.passwordHash, account.passwordHash)) return error(401, 'INVALID_CREDENTIALS');
       return createSession(account);
     });
   }
 
   function getSession(sessionToken) {
     if (!isSecret(sessionToken)) return null;
-    const row = get(`SELECT accountId, username, expiresAt FROM sessions JOIN accounts USING (accountId)
+    const row = get(`SELECT accountId, username, accounts.email, expiresAt FROM sessions JOIN accounts USING (accountId)
       WHERE sessionHash = ? AND expiresAt > ?`, sha256(sessionToken), now());
-    return row ? { ...row } : null;
+    return row ? { ...accountSummary(row), expiresAt: row.expiresAt } : null;
   }
 
   function logout(sessionToken) {
@@ -243,12 +222,205 @@ export function createAccountService({
     return transaction(() => {
       const account = get('SELECT * FROM accounts WHERE username = ? AND recoveryHash = ?', key, sha256(recoveryCode));
       if (!account) return error(401, 'INVALID_RECOVERY');
-      const nextRecoveryCode = randomSecret();
-      const salt = randomBytes(16);
-      run('UPDATE accounts SET salt = ?, passwordHash = ?, recoveryHash = ? WHERE accountId = ?',
-        salt, hashPassword(newPassword, salt), sha256(nextRecoveryCode), account.accountId);
-      run('DELETE FROM sessions WHERE accountId = ?', account.accountId);
-      return { ...createSession(account), recoveryCode: nextRecoveryCode };
+      return rotatePassword(account, newPassword);
+    });
+  }
+
+  function rotatePassword(account, newPassword) {
+    const recoveryCode = randomSecret();
+    const salt = randomBytes(16);
+    run(`UPDATE accounts SET salt = ?, passwordHash = ?, recoveryHash = ?, password_enabled = 1
+      WHERE accountId = ?`, salt, hashPassword(newPassword, salt), sha256(recoveryCode), account.accountId);
+    run('DELETE FROM sessions WHERE accountId = ?', account.accountId);
+    emailAuth.invalidateAccount(account.accountId, account.email);
+    return { ...createSession(account), recoveryCode };
+  }
+
+  function requestEmailCode({ email: address, purpose, locale }, ip) {
+    const email = normalizeEmail(address);
+    const background = purpose === 'login' || purpose === 'reset_password';
+    const target = background ? accountByEmail(email)?.accountId ?? null : null;
+    return emailAuth.issue({
+      email, purpose, ip, locale, background, target,
+      eligibility: () => !background || (!!target && accountByEmail(email)?.accountId === target),
+    });
+  }
+
+  function completeEmail(flow, { email: address, challengeId, code, password, newPassword, inviteCode }, ip) {
+    if ((flow === 'register' && !validPassword(password)) ||
+        (flow === 'reset_password' && !validPassword(newPassword))) return error(400, 'INVALID_PASSWORD');
+    const email = normalizeEmail(address);
+    return transaction(() => {
+      const account = accountByEmail(email);
+      const proof = emailAuth.verifyCode({ email, challengeId, code, flow, ip,
+        target: flow === 'register' ? null : account?.accountId ?? null });
+      if (!proof.ok) return proof;
+      if (flow === 'register') {
+        if (account) {
+          emailAuth.consume(challengeId);
+          return error(409, 'EMAIL_ALREADY_REGISTERED');
+        }
+        const gate = registrationGate(inviteCode);
+        if (gate) return gate;
+        const created = insertAccount(null, password, email);
+        emailAuth.consume(challengeId);
+        return { ...createSession(created), status: 201, recoveryCode: created.recoveryCode };
+      }
+      if (!account) return error(400, 'INVALID_EMAIL_CODE');
+      emailAuth.consume(challengeId);
+      return flow === 'reset_password' ? rotatePassword(account, newPassword) : createSession(account);
+    });
+  }
+
+  function requestBindCode({ email: address, password, locale }, sessionToken, ip) {
+    if (!emailAuth.enabled) return error(503, 'EMAIL_CODE_DISABLED');
+    const session = getSession(sessionToken);
+    if (!session) return error(401, 'UNAUTHENTICATED');
+    const account = get('SELECT * FROM accounts WHERE accountId = ?', session.accountId);
+    if (!validPassword(password) || !passwordMatches(account, password)) return error(401, 'INVALID_CREDENTIALS');
+    return emailAuth.issue({
+      email: normalizeEmail(address), purpose: 'login', flow: 'bind', target: account.accountId,
+      binding: sha256(sessionToken), ip, locale,
+      eligibility: () => {
+        if (!getSession(sessionToken)) return error(401, 'UNAUTHENTICATED');
+        if (get('SELECT email FROM accounts WHERE accountId = ?', account.accountId).email !== null) {
+          return error(409, 'EMAIL_ALREADY_BOUND');
+        }
+        return true;
+      },
+    });
+  }
+
+  function bindEmail({ email: address, challengeId, code }, sessionToken, ip) {
+    const email = normalizeEmail(address);
+    return transaction(() => {
+      const session = getSession(sessionToken);
+      if (!session) return error(401, 'UNAUTHENTICATED');
+      const proof = emailAuth.verifyCode({ email, flow: 'bind', challengeId, code, ip,
+        target: session.accountId, binding: sha256(sessionToken) });
+      if (!proof.ok) return proof;
+      emailAuth.consume(challengeId);
+      if (get('SELECT email FROM accounts WHERE accountId = ?', session.accountId).email !== null) {
+        return error(409, 'EMAIL_ALREADY_BOUND');
+      }
+      if (get('SELECT 1 FROM accounts WHERE email = ?', email)) return error(409, 'EMAIL_ALREADY_REGISTERED');
+      run('UPDATE accounts SET email = ?, email_verified_at = ? WHERE accountId = ?', email, now(), session.accountId);
+      return { ok: true, status: 200, ...accountSummary({ ...session, email }) };
+    });
+  }
+
+  const linkedAccount = identity => get(`SELECT a.* FROM accounts a JOIN account_identities i ON a.accountId = i.account_id
+    WHERE i.provider = ? AND i.provider_user_id = ?`, identity.provider, identity.providerUserId);
+
+  const hasProvider = (account, identity) => get('SELECT 1 FROM account_identities WHERE account_id = ? AND provider = ?',
+    account.accountId, identity.provider);
+
+  function attachIdentity(account, identity) {
+    run(`INSERT INTO account_identities (account_id, provider, provider_user_id, email, display_name, avatar_url,
+      created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`, account.accountId, identity.provider, identity.providerUserId,
+    identity.email, identity.displayName, identity.avatarUrl, now());
+    return createSession(account);
+  }
+
+  function createOAuthAccount(identity) {
+    return attachIdentity(insertAccount(null, null, identity.authoritative ? identity.email : null), identity);
+  }
+
+  async function oauthCallback(provider, query, browserBinding) {
+    let identity;
+    try {
+      identity = await oauth.identity(provider, query, browserBinding);
+    } catch {
+      return error(400, 'OAUTH_FAILED');
+    }
+    return transaction(() => {
+      const linked = linkedAccount(identity);
+      if (linked) return createSession(linked);
+      if (!identity.email) return error(403, 'OAUTH_VERIFIED_EMAIL_REQUIRED');
+      const owner = accountByEmail(identity.email);
+      if (owner) {
+        if (hasProvider(owner, identity)) return error(409, 'OAUTH_IDENTITY_CONFLICT');
+        if (identity.authoritative) return attachIdentity(owner, identity);
+        return oauth.createPending(identity, 'email_confirmation', owner.accountId);
+      }
+      const gate = registrationGate(undefined, { checkOnly: true });
+      if (gate) return gate;
+      if (getRegistrationConfig().mode === 'invite') return oauth.createPending(identity, 'invite');
+      return createOAuthAccount(identity);
+    });
+  }
+
+  const pendingError = () => error(401, 'OAUTH_PENDING_INVALID');
+
+  function oauthPending(token) {
+    const row = oauth.getPending(token);
+    if (!row) return pendingError();
+    return { ok: true, status: 200, flow: row.flow, expiresAt: row.expires_at };
+  }
+
+  function requestPendingCode({ locale }, token, ip) {
+    const row = oauth.getPending(token);
+    if (!row || row.flow !== 'email_confirmation') return pendingError();
+    return emailAuth.issue({
+      email: row.email, purpose: 'login', flow: 'oauth', target: row.target_account_id,
+      binding: row.token_hash, ip, locale,
+      eligibility: () => {
+        const current = oauth.getPending(token);
+        return current && accountByEmail(current.email)?.accountId === current.target_account_id
+          ? true : pendingError();
+      },
+    });
+  }
+
+  function completeOAuth({ inviteCode, challengeId, code }, token, ip) {
+    return transaction(() => {
+      const row = oauth.getPending(token);
+      if (!row) return pendingError();
+      const limited = takeAuthRate(database, now(), [['oauth-complete', ip, 30, OAUTH_TTL_MS]]);
+      if (limited) return limited;
+      const identity = {
+        provider: row.provider, providerUserId: row.provider_user_id, email: row.email,
+        authoritative: Boolean(row.authoritative), displayName: row.display_name, avatarUrl: row.avatar_url,
+      };
+      const attempt = failure => {
+        if (row.attempts >= 4) oauth.consumePending(token);
+        else run('UPDATE oauth_pending_tokens SET attempts = attempts + 1 WHERE token_hash = ?', row.token_hash);
+        return failure;
+      };
+      const linked = linkedAccount(identity);
+      if (linked) {
+        oauth.consumePending(token);
+        return createSession(linked);
+      }
+      const owner = accountByEmail(identity.email);
+      if (row.flow === 'email_confirmation' && owner?.accountId !== row.target_account_id) {
+        oauth.consumePending(token);
+        return error(409, 'OAUTH_IDENTITY_CONFLICT');
+      }
+      if (owner) {
+        if (hasProvider(owner, identity)) {
+          oauth.consumePending(token);
+          return error(409, 'OAUTH_IDENTITY_CONFLICT');
+        }
+        if (!identity.authoritative) {
+          if (row.flow !== 'email_confirmation') {
+            oauth.consumePending(token);
+            return oauth.createPending(identity, 'email_confirmation', owner.accountId, row.expires_at);
+          }
+          const proof = emailAuth.verifyCode({
+            email: row.email, flow: 'oauth', challengeId, code,
+            target: owner.accountId, binding: row.token_hash, ip,
+          });
+          if (!proof.ok) return proof.code === 'INVALID_EMAIL_CODE' ? attempt(proof) : proof;
+          emailAuth.consume(challengeId);
+        }
+        oauth.consumePending(token);
+        return attachIdentity(owner, identity);
+      }
+      const gate = registrationGate(inviteCode);
+      if (gate) return gate.code === 'INVALID_INVITE' ? attempt(gate) : gate;
+      oauth.consumePending(token);
+      return createOAuthAccount(identity);
     });
   }
 
@@ -305,10 +477,31 @@ export function createAccountService({
     return { ok: true, status: 200, ticket, expiresAt: claims.exp * 1000 };
   }
 
+  const cleanup = setInterval(() => {
+    try {
+      pruneAuthDatabase(database, now());
+    } catch (failure) {
+      if (failure?.code !== 'ERR_SQLITE_ERROR' || failure.errcode !== 5) throw failure;
+    }
+  }, 60_000);
+  cleanup.unref();
+
   return {
     register, login, logout, getSession, restoreWithRecoveryCode, getProfile, putProfile,
     issueCityTicket, getPublicKeyPem: () => publicKeyPem, configureRegistration, getRegistrationConfig,
-    createInvite, close: () => db.close(),
+    getCapabilities: () => ({
+      emailCodeEnabled: emailAuth.enabled, oauth: { ...oauth.capabilities },
+      registrationMode: getRegistrationConfig().mode,
+    }),
+    getMailMetrics: () => ({ ...emailAuth.metrics }),
+    requestEmailCode, completeEmail, requestBindCode, bindEmail,
+    oauthStart: oauth.start, oauthCallback, oauthPending, requestPendingCode, completeOAuth,
+    cancelOAuthPending: oauth.consumePending, createInvite,
+    close: () => {
+      clearInterval(cleanup);
+      emailAuth.close();
+      database.close();
+    },
   };
 }
 

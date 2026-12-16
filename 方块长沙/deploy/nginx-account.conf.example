@@ -1,0 +1,21 @@
+# In the http block, alongside the existing account_backend upstream:
+log_format account_auth_safe '$request_method $uri $status';
+
+# In the existing TLS server block:
+location ^~ /api/account/ {
+    proxy_pass http://account_backend/v1/;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Block-Client-IP $remote_addr;
+    proxy_cache off;
+    access_log /var/log/nginx/account-access.log account_auth_safe;
+}
+
+location ^~ /v1/ {
+    proxy_pass http://account_backend;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Block-Client-IP $remote_addr;
+    proxy_cache off;
+    access_log /var/log/nginx/account-access.log account_auth_safe;
+}

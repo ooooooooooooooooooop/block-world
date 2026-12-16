@@ -17,6 +17,18 @@ import { createEconomyState } from '../src/economy-core.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const accountOrigin = 'https://accounts.beta.test';
 const cityEndpoint = 'wss://city.beta.test/connect';
+const email = 'beta-player@example.test';
+const capabilitiesPath = '/api/account/capabilities';
+const sessionPath = '/v1/session';
+function anonymousBootstrap(method, path) {
+  if (method !== 'GET') return;
+  if (path === capabilitiesPath) return { status: 200,
+    json: { emailCodeEnabled: true, registrationMode: 'invite', oauth: { google: false, github: false } } };
+  if (path === sessionPath) return { status: 401, json: { code: 'UNAUTHENTICATED' } };
+}
+function expectedGuestResponse(response) {
+  return response.status() === 401 && response.request().method() === 'GET' && response.url() === accountOrigin + sessionPath;
+}
 const sampleProfile = {
   schemaVersion: 3, profileId: 'test-profile', avatarV2: {}, economy: createEconomyState(),
   cityState: {}, catalogVersion: 'test', updatedAt: 1,
@@ -206,10 +218,16 @@ test('public beta release', { timeout: 400_000 }, async t => {
       // Give that smoke test its own origin and request log.
       const rootOrigin = (await serveStatic(t, dist)).url;
       const page = await browser.newPage();
+      await page.route(accountOrigin + '/**', route => {
+        const request = route.request();
+        const reply = anonymousBootstrap(request.method(), new URL(request.url()).pathname);
+        return route.fulfill({ ...(reply ?? {status: 404}), headers: {
+          'Access-Control-Allow-Origin': rootOrigin, 'Access-Control-Allow-Credentials': 'true' } });
+      });
       const errors = [], scripts = new Set();
       page.on('pageerror', error => errors.push(error.message));
       page.on('response', response => {
-        if (response.status() >= 400) errors.push(response.status() + ' ' + response.url());
+        if (response.status() >= 400 && !expectedGuestResponse(response)) errors.push(response.status() + ' ' + response.url());
         const path = new URL(response.url()).pathname;
         if (/\.m?js$/.test(path) && path !== '/sw.js') scripts.add(path);
       });
@@ -240,7 +258,7 @@ test('public beta release', { timeout: 400_000 }, async t => {
         const errors = [], pageErrors = [], failures = [], sockets = [], workers = [];
         let reportBytes;
         const accountCalls = [], handshakes = [];
-        await context.route(accountOrigin + '/v1/**', async route => {
+        await context.route(accountOrigin + '/**', async route => {
           const request = route.request();
           const path = new URL(request.url()).pathname;
           const headers = { 'Access-Control-Allow-Origin': url, 'Access-Control-Allow-Credentials': 'true',
@@ -249,13 +267,22 @@ test('public beta release', { timeout: 400_000 }, async t => {
             'Access-Control-Expose-Headers': 'X-CSRF-Token, ETag', 'X-CSRF-Token': 'test-csrf' };
           if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
           accountCalls.push([request.method(), path]);
-          if (path === '/v1/register') {
-            assert.equal(request.postDataJSON().inviteCode, 'fixture-invite');
-            return route.fulfill({ status: 201, headers, json: { ok: true, recoveryCode: 'test-recovery' } });
+          const bootstrap = anonymousBootstrap(request.method(), path);
+          if (bootstrap) return route.fulfill({ headers, ...bootstrap });
+          if (path === '/v1/email/code') {
+            assert.equal(request.method(), 'POST');
+            assert.deepEqual(request.postDataJSON(), { email, purpose: 'register', locale: 'zh-CN' });
+            return route.fulfill({ status: 202, headers, json: { challengeId: 'fixture-challenge', retryAfterSeconds: 60 } });
+          }
+          if (path === '/v1/email/register') {
+            assert.equal(request.method(), 'POST');
+            assert.deepEqual(request.postDataJSON(), { email, challengeId: 'fixture-challenge',
+              code: '012345', password: 'test-password-123', inviteCode: 'fixture-invite' });
+            return route.fulfill({ status: 201, headers, json: { email, username: 'beta-player', recoveryCode: 'test-recovery' } });
           }
           if (path === '/v1/session') {
             if (request.method() === 'DELETE') return route.fulfill({ status: 204, headers });
-            return route.fulfill({ headers, json: { ok: true, username: 'beta-player' } });
+            return route.fulfill({ headers, json: { ok: true, username: 'beta-player', email } });
           }
           if (path === '/v1/city-ticket') {
             assert.deepEqual(request.postDataJSON(), { cityEndpoint, cityId: 'changsha' });
@@ -277,9 +304,15 @@ test('public beta release', { timeout: 400_000 }, async t => {
               lineId: 1, lineEpoch: 'test' }));
           });
         });
-        page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+        page.on('console', message => {
+          if (message.type() !== 'error') return;
+          if (message.location().url === accountOrigin + sessionPath && message.text().includes('401')) return;
+          errors.push(message.text());
+        });
         page.on('pageerror', error => pageErrors.push(error.message));
-        page.on('response', response => { if (response.status() >= 400) failures.push(`${response.status()} ${response.url()}`); });
+        page.on('response', response => {
+          if (response.status() >= 400 && !expectedGuestResponse(response)) failures.push(`${response.status()} ${response.url()}`);
+        });
         page.on('websocket', socket => sockets.push(socket.url()));
         page.on('worker', worker => workers.push(new URL(worker.url()).pathname));
         const click = selector => options.hasTouch ? page.locator(selector).tap() : page.locator(selector).click();
@@ -299,18 +332,19 @@ test('public beta release', { timeout: 400_000 }, async t => {
           assert.ok(workers.includes('/beta/' + bundles.worker), JSON.stringify(workers));
           assert.equal(await page.locator('#welcome-lan').isVisible(), false);
           assert.equal(await page.locator('#lan-start').isVisible(), false);
-          assert.deepEqual(accountCalls, []);
+          assert.deepEqual(accountCalls.slice().sort(), [['GET', capabilitiesPath], ['GET', sessionPath]]);
           assert.deepEqual(sockets, []);
           await click('#welcome-account');
           await click('#account-register-mode');
-          await page.locator('#account-form [name=username]').fill('beta-player');
+          await page.locator('#account-form [name=email]').fill(email);
+          await click('#auth-send');
+          await page.locator('#account-form [name=code]').fill('012345');
           await page.locator('#account-form [name=password]').fill('test-password-123');
           await page.locator('#account-form [name=inviteCode]').fill('fixture-invite');
           await click('#account-submit');
           await page.locator('#account-recovery').waitFor();
           assert.equal(await page.locator('#profile-recovery').inputValue(), 'test-recovery');
-          await page.locator('#account-form [name=password]').fill('test-password-123');
-          await click('#account-submit');
+          await click('#auth-saved');
           await page.locator('#account-sync').waitFor();
           const downloadEvent = page.waitForEvent('download');
           await click('#profile-export');
@@ -374,7 +408,8 @@ test('public beta release', { timeout: 400_000 }, async t => {
           await page.locator('#account-form').waitFor();
           assert.ok(accountCalls.some(([method, path]) => method === 'DELETE' && path === '/v1/session'));
           assert.equal(await page.locator('#profile-review').isVisible(), false);
-          assert.equal(await page.locator('#account-form [name=username]').inputValue(),'');
+          assert.equal(await page.locator('#account-form [name=email]').inputValue(),'');
+          assert.equal(await page.locator('#account-form [name=identifier]').inputValue(),'');
           assert.equal(await page.locator('#account-form [name=inviteCode]').inputValue(),'');
         } finally {
           t.diagnostic(JSON.stringify({ errors, pageErrors, failures, sockets, upgrades, workers, reportBytes }));

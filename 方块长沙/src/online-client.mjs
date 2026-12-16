@@ -68,7 +68,7 @@ export function createOnlineClient({ apiBaseUrl = '', fetcher = globalThis.fetch
   const base = apiBaseUrl ? accountApiUrl(apiBaseUrl) : '';
   let session = new AbortController();
   let csrf, signedIn = false, baseline, pending;
-  let authBusy = false;
+  let authBusy = false, authGeneration = 0;
 
   function reset() {
     session.abort();
@@ -77,9 +77,9 @@ export function createOnlineClient({ apiBaseUrl = '', fetcher = globalThis.fetch
     signedIn = false;
   }
 
-  async function request(path, { method = 'GET', body, headers, token = csrf, signal = session.signal } = {}) {
+  async function request(path, { method = 'GET', body, headers, token = csrf, endpointBase = base + '/v1/', signal = session.signal } = {}) {
     if (!base) throw failure('API_UNCONFIGURED');
-    const response = await fetcher(base + '/v1/' + path, {
+    const response = await fetcher(endpointBase + path, {
       method, signal, credentials: 'include', cache: 'no-store', redirect: 'error',
       headers: {
         ...(body !== undefined && { 'Content-Type': 'application/json' }),
@@ -88,14 +88,18 @@ export function createOnlineClient({ apiBaseUrl = '', fetcher = globalThis.fetch
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    const data = response.status === 204 ? null : await response.json();
+    const data = response.status === 204 ? null : await response.json().catch(error => {
+      if (response.ok) throw error;
+      return null;
+    });
     signal?.throwIfAborted();
-    if (!response.ok && response.status !== 412) {
-      if (response.status === 401 && token !== '1' && signal === session.signal) reset();
-      throw failure(data?.code ?? 'REQUEST_FAILED');
+    if (!response.ok && !(response.status === 412 && method === 'PUT' && path === 'me/profile')) {
+      if (response.status === 401 && token && token !== '1' && signal === session.signal) reset();
+      throw Object.assign(failure(data?.code ?? 'REQUEST_FAILED'), { status: response.status,
+        retryAfterSeconds: Number(response.headers.get('Retry-After') || data?.retryAfterSeconds) });
     }
     const responseCsrf = response.headers.get('X-CSRF-Token');
-    if (method === 'GET' && token && responseCsrf !== token) {
+    if (method === 'GET' && token && token !== '1' && responseCsrf !== token) {
       reset();
       throw failure('UNAUTHENTICATED');
     }
@@ -158,6 +162,36 @@ export function createOnlineClient({ apiBaseUrl = '', fetcher = globalThis.fetch
     return pending;
   }
 
+  function acceptSession(result) {
+    if (!result.csrf || !result.data) throw failure('REQUEST_FAILED');
+    csrf = result.csrf;
+    signedIn = true;
+    return result.data;
+  }
+
+  async function authenticate(path, body) {
+    if (authBusy || signedIn) throw failure('AUTH_BUSY');
+    authBusy = true;
+    authGeneration++;
+    try {
+      const result = await request(path, {method:'POST', token:'1', body});
+      if (path === 'oauth/complete' && result.data?.flow === 'email_confirmation') return result.data;
+      return acceptSession(result);
+    } catch (error) {
+      // If a write reached the server but its response was lost, recover its
+      // cookie before offering to submit another registration or password reset.
+      if (error instanceof TypeError && ['email/register','email/reset-password'].includes(path)) {
+        try {
+          const recovered = await request('session', {token:'1', signal:AbortSignal.timeout(8000)});
+          const account = recovered.data?.account ?? recovered.data;
+          if (account?.email?.toLowerCase() === body.email.trim().toLowerCase()) return acceptSession(recovered);
+        }
+        catch { /* Preserve the original failure. */ }
+      }
+      throw error;
+    } finally { authBusy = false; }
+  }
+
   return {
     get signedIn() { return signedIn; },
     get linked() { return signedIn && Boolean(baseline); },
@@ -168,16 +202,42 @@ export function createOnlineClient({ apiBaseUrl = '', fetcher = globalThis.fetch
         headers: { 'Idempotency-Key': idempotencyKey },
       })).data;
     },
-    async login({ username, password }) {
-      if (authBusy || signedIn) throw failure('AUTH_BUSY');
-      authBusy = true;
+    async capabilities() {
+      const options = {token:'1', signal:AbortSignal.timeout(8000)};
       try {
-        const result = await request('session', { method: 'POST', token: '1', body: { username, password } });
-        if (!result.csrf) throw failure('REQUEST_FAILED');
-        csrf = result.csrf;
-        signedIn = true;
-        return result.data;
-      } finally { authBusy = false; }
+        const {data} = await request('capabilities', {...options, endpointBase:new URL('/api/account/', base).href});
+        if (data) return data;
+      } catch (error) {
+        if (!(error.status || error instanceof SyntaxError)) throw error;
+      }
+      return (await request('capabilities', options)).data;
+    },
+    login({identifier, username, password}) {
+      return authenticate('session', {identifier:identifier ?? username, password});
+    },
+    async restoreSession() {
+      const generation = authGeneration;
+      const result = await request('session', {token:'1', signal:AbortSignal.timeout(8000)});
+      if (generation !== authGeneration || signedIn || authBusy) throw failure('AUTH_BUSY');
+      return acceptSession(result);
+    },
+    emailLogin(body) { return authenticate('email/session', body); },
+    emailRegister(body) { return authenticate('email/register', body); },
+    resetPassword(body) { return authenticate('email/reset-password', body); },
+    completeOAuth(body) { return authenticate('oauth/complete', body); },
+    async sendCode(body) { return (await request('email/code', {method:'POST', token:'1', body})).data; },
+    async sendBindingCode(body) { requireSession(); return (await request('me/email/code', {method:'POST', body})).data; },
+    async bindEmail(body) { requireSession(); return (await request('me/email', {method:'POST', body})).data; },
+    async pendingOAuth() { return (await request('oauth/pending', {token:'1'})).data; },
+    async sendPendingCode(body = {}) { return (await request('oauth/pending/email/code', {method:'POST', token:'1', body})).data; },
+    async cancelOAuth() { await request('oauth/pending', {method:'DELETE', token:'1', body:{}}); },
+    async startOAuth(provider) {
+      const endpoints = {google:'https://accounts.google.com/o/oauth2/v2/auth', github:'https://github.com/login/oauth/authorize'};
+      if (!Object.hasOwn(endpoints, provider)) throw failure('REQUEST_FAILED');
+      const {data} = await request('oauth/' + provider + '/start', {method:'POST', token:'1', body:{}});
+      const url = new URL(data.authorizationUrl);
+      if (url.origin + url.pathname !== endpoints[provider] || url.username || url.password) throw failure('REQUEST_FAILED');
+      return url.href;
     },
     async logout() {
       if (authBusy) throw failure('AUTH_BUSY');

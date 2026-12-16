@@ -1,5 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
+import { isIP } from 'node:net';
+import { OAUTH_FLOW_COOKIE, OAUTH_PENDING_COOKIE, OAUTH_TTL_MS } from './account-oauth.mjs';
 import { PROFILE_MAX_BYTES } from './account-service.mjs';
 
 export const SESSION_COOKIE = '__Host-block-world-session';
@@ -8,10 +10,16 @@ const EXPOSED_HEADERS = 'ETag, X-CSRF-Token, Retry-After';
 const COOKIE_ATTRIBUTES = 'Path=/; Secure; HttpOnly; SameSite=Strict';
 const MINUTE_MS = 60_000;
 const AUTH_BODY_MAX_BYTES = 4096;
-const PUBLIC_WRITES = new Set(['POST /v1/register', 'POST /v1/session', 'POST /v1/me/restore']);
+const PUBLIC_WRITES = new Set([
+  'POST /v1/register', 'POST /v1/session', 'POST /v1/me/restore',
+  'POST /v1/email/code', 'POST /v1/email/register', 'POST /v1/email/session', 'POST /v1/email/reset-password',
+  'POST /v1/oauth/google/start', 'POST /v1/oauth/github/start', 'POST /v1/oauth/pending/email/code',
+  'POST /v1/oauth/complete', 'DELETE /v1/oauth/pending',
+]);
 const ROUTES = new Set([
   ...PUBLIC_WRITES, 'DELETE /v1/session', 'GET /v1/me/profile', 'PUT /v1/me/profile',
-  'POST /v1/city-ticket', 'GET /v1/public-key', 'GET /v1/health',
+  'GET /v1/capabilities', 'GET /v1/session', 'GET /v1/oauth/pending',
+  'POST /v1/me/email/code', 'POST /v1/me/email', 'POST /v1/city-ticket', 'GET /v1/public-key', 'GET /v1/health',
 ]);
 const csrfToken = sessionToken => createHash('sha256').update('block-world-csrf:' + sessionToken).digest('base64url');
 
@@ -24,11 +32,48 @@ function fail(response, status, code) {
   send(response, status, { ok: false, status, code });
 }
 
-function sessionTokenFrom(request) {
-  const prefix = SESSION_COOKIE + '=';
+function cookieFrom(request, name) {
+  const prefix = name + '=';
   const matches = (request.headers.cookie ?? '').split(';').map(value => value.trim())
     .filter(value => value.startsWith(prefix));
   return matches.length === 1 ? matches[0].slice(prefix.length) : '';
+}
+
+function setCookie(response, name, value, maxAge, attributes = COOKIE_ATTRIBUTES) {
+  response.appendHeader('Set-Cookie', `${name}=${value}; ${attributes}; Max-Age=${maxAge}`);
+}
+
+const FLOW_ATTRIBUTES = 'Path=/; Secure; HttpOnly; SameSite=Lax';
+const CALLBACK_PATH = /^\/(?:v1|api\/account)\/oauth\/(google|github)\/callback$/;
+
+function setSession(response, token, maxAge) {
+  setCookie(response, SESSION_COOKIE, token, maxAge);
+  response.setHeader('X-CSRF-Token', csrfToken(token));
+}
+
+function sendAuthResult(response, result) {
+  const { sessionToken, maxAge, pendingToken, pendingMaxAge, browserBinding, ...body } = result;
+  if (sessionToken) setSession(response, sessionToken, maxAge);
+  if (pendingToken) setCookie(response, OAUTH_PENDING_COOKIE, pendingToken, pendingMaxAge);
+  if (browserBinding) setCookie(response, OAUTH_FLOW_COOKIE, browserBinding, OAUTH_TTL_MS / 1000, FLOW_ATTRIBUTES);
+  if (result.status === 429 && result.retryAfterSeconds) response.setHeader('Retry-After', String(result.retryAfterSeconds));
+  if (result.status === 202) return send(response, 202, {
+    challengeId: body.challengeId, retryAfterSeconds: body.retryAfterSeconds,
+  });
+  return send(response, result.status, body);
+}
+
+function canonicalIp(value) {
+  if (typeof value !== 'string' || value.includes('%')) return null;
+  const family = isIP(value);
+  if (family === 4) return value;
+  if (family !== 6) return null;
+  const ip = new URL('http://[' + value + ']').hostname.slice(1, -1);
+  const mapped = ip.match(/^::ffff:([a-f0-9]+):([a-f0-9]+)$/);
+  if (!mapped) return ip;
+  const upper = parseInt(mapped[1], 16);
+  const lower = parseInt(mapped[2], 16);
+  return [upper >>> 8, upper & 255, lower >>> 8, lower & 255].join('.');
 }
 
 function validCsrfHeader(header, expected) {
@@ -76,7 +121,7 @@ function createRateLimiter() {
 }
 
 export function createAccountHttpServer({
-  service, allowedOrigins = [], rateLimits = {},
+  service, allowedOrigins = [], rateLimits = {}, trustedProxyIps = [],
 } = {}) {
   if (!service) throw new TypeError('An account service is required');
   const origins = new Set(allowedOrigins);
@@ -90,6 +135,8 @@ export function createAccountHttpServer({
   if (!Object.values(limits).every(value => Number.isSafeInteger(value) && value > 0)) {
     throw new TypeError('Invalid request rate limit');
   }
+  const proxies = new Set(trustedProxyIps.map(canonicalIp));
+  if (proxies.has(null)) throw new TypeError('Invalid trusted proxy IP');
   const allowed = createRateLimiter();
   return createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
@@ -102,7 +149,9 @@ export function createAccountHttpServer({
       response.setHeader('Access-Control-Allow-Credentials', 'true');
       response.setHeader('Access-Control-Expose-Headers', EXPOSED_HEADERS);
     }
-    const route = request.method + ' ' + request.url;
+    const path = request.url === '/api/account/capabilities' ? '/v1/capabilities' : request.url;
+    const route = request.method + ' ' + path;
+    const callback = request.method === 'GET' && request.url.split('?', 1)[0].match(CALLBACK_PATH);
     const deny = (status, code) => {
       if (!request.complete) {
         response.setHeader('Connection', 'close');
@@ -114,12 +163,39 @@ export function createAccountHttpServer({
       response.setHeader('Retry-After', '60');
       return deny(429, 'RATE_LIMITED');
     };
+    const peer = canonicalIp(request.socket.remoteAddress) ?? '';
+    const ip = (proxies.has(peer) && canonicalIp(request.headers['x-block-client-ip'])) || peer;
+    if (callback) {
+      response.setHeader('Referrer-Policy', 'no-referrer');
+      let outcome = 'error';
+      if ((origin === undefined || trustedOrigin) && request.url.length <= 8192 && allowed('traffic:' + ip, limits.traffic)) {
+        try {
+          const result = await service.oauthCallback(callback[1],
+            new URLSearchParams(request.url.slice(callback[0].length)),
+            cookieFrom(request, OAUTH_FLOW_COOKIE));
+          if (result.ok) {
+            setCookie(response, OAUTH_FLOW_COOKIE, '', 0, FLOW_ATTRIBUTES);
+            if (result.sessionToken) {
+              setSession(response, result.sessionToken, result.maxAge);
+              setCookie(response, OAUTH_PENDING_COOKIE, '', 0);
+              outcome = 'ok';
+            } else if (result.pendingToken) {
+              setCookie(response, OAUTH_PENDING_COOKIE, result.pendingToken, result.pendingMaxAge);
+              outcome = 'pending';
+            }
+          }
+        } catch {
+          // Callback details can contain temporary credentials. Return only a fixed hint.
+        }
+      }
+      response.writeHead(303, { Location: '/#auth=' + outcome });
+      return response.end();
+    }
     if (origin !== undefined && !trustedOrigin) return deny(403, 'ORIGIN_DENIED');
-    const ip = request.socket.remoteAddress;
     if (!allowed('traffic:' + ip, limits.traffic)) return throttle();
     if (request.method === 'OPTIONS') {
       if (!trustedOrigin) return deny(403, 'ORIGIN_DENIED');
-      if (!ROUTES.has(request.headers['access-control-request-method'] + ' ' + request.url)) {
+      if (!ROUTES.has(request.headers['access-control-request-method'] + ' ' + path)) {
         return deny(404, 'NOT_FOUND');
       }
       response.writeHead(204, {
@@ -135,13 +211,22 @@ export function createAccountHttpServer({
     if (route === 'GET /v1/public-key') return send(response, 200, { publicKeyPem: service.getPublicKeyPem() });
     if (route === 'GET /v1/health') return send(response, 200, { ok: true });
 
-    const sessionToken = sessionTokenFrom(request);
-    const publicWrite = PUBLIC_WRITES.has(route);
     try {
+      if (route === 'GET /v1/capabilities') return send(response, 200, service.getCapabilities());
+      const pendingToken = cookieFrom(request, OAUTH_PENDING_COOKIE);
+      if (route === 'GET /v1/oauth/pending') return sendAuthResult(response, service.oauthPending(pendingToken));
+      const sessionToken = cookieFrom(request, SESSION_COOKIE);
+      const publicWrite = PUBLIC_WRITES.has(route);
       if (publicWrite) {
         // Custom header plus exact Origin rejects form posts and untrusted browser preflights.
         if (!validCsrfHeader(request.headers['x-csrf-token'], '1')) return deny(403, 'CSRF_DENIED');
         if (!allowed('auth:' + ip, limits.auth)) return throttle();
+        if (route === 'DELETE /v1/oauth/pending') {
+          service.cancelOAuthPending(pendingToken);
+          setCookie(response, OAUTH_PENDING_COOKIE, '', 0);
+          response.writeHead(204);
+          return response.end();
+        }
         const body = await jsonBody(request, AUTH_BODY_MAX_BYTES);
         if (route === 'POST /v1/register') {
           const { username, password, inviteCode } = body;
@@ -150,12 +235,25 @@ export function createAccountHttpServer({
           });
           return send(response, result.status, result);
         }
-        const result = route === 'POST /v1/session' ? service.login(body) : service.restoreWithRecoveryCode(body);
-        if (!result.ok) return send(response, result.status, result);
-        const { sessionToken: issued, maxAge, ...bodyResult } = result;
-        response.setHeader('Set-Cookie', `${SESSION_COOKIE}=${issued}; ${COOKIE_ATTRIBUTES}; Max-Age=${maxAge}`);
-        response.setHeader('X-CSRF-Token', csrfToken(issued));
-        return send(response, result.status, bodyResult);
+        let result;
+        switch (route) {
+          case 'POST /v1/session': result = service.login(body); break;
+          case 'POST /v1/me/restore': result = service.restoreWithRecoveryCode(body); break;
+          case 'POST /v1/email/code': result = await service.requestEmailCode(body, ip); break;
+          case 'POST /v1/email/register': result = service.completeEmail('register', body, ip); break;
+          case 'POST /v1/email/session': result = service.completeEmail('login', body, ip); break;
+          case 'POST /v1/email/reset-password': result = service.completeEmail('reset_password', body, ip); break;
+          case 'POST /v1/oauth/google/start': result = service.oauthStart('google', ip); break;
+          case 'POST /v1/oauth/github/start': result = service.oauthStart('github', ip); break;
+          case 'POST /v1/oauth/pending/email/code': result = await service.requestPendingCode(body, pendingToken, ip); break;
+          case 'POST /v1/oauth/complete':
+            result = service.completeOAuth(body, pendingToken, ip);
+            if (!result.pendingToken && !service.oauthPending(pendingToken).ok) {
+              setCookie(response, OAUTH_PENDING_COOKIE, '', 0);
+            }
+            break;
+        }
+        return sendAuthResult(response, result);
       }
 
       const session = service.getSession(sessionToken);
@@ -163,9 +261,10 @@ export function createAccountHttpServer({
       const csrf = csrfToken(sessionToken);
       if (write && !validCsrfHeader(request.headers['x-csrf-token'], csrf)) return deny(403, 'CSRF_DENIED');
       response.setHeader('X-CSRF-Token', csrf);
+      if (route === 'GET /v1/session') return send(response, 200, { ok: true, ...session });
       if (route === 'DELETE /v1/session') {
         service.logout(sessionToken);
-        response.setHeader('Set-Cookie', `${SESSION_COOKIE}=; ${COOKIE_ATTRIBUTES}; Max-Age=0`);
+        setCookie(response, SESSION_COOKIE, '', 0);
         response.removeHeader('X-CSRF-Token');
         response.writeHead(204);
         return response.end();
@@ -179,6 +278,8 @@ export function createAccountHttpServer({
       const body = await jsonBody(request, route === 'PUT /v1/me/profile' ? PROFILE_MAX_BYTES : AUTH_BODY_MAX_BYTES);
       // The request body may have taken time to stream. Re-check after reading it.
       if (!service.getSession(sessionToken)) return deny(401, 'UNAUTHENTICATED');
+      if (route === 'POST /v1/me/email/code') return sendAuthResult(response, await service.requestBindCode(body, sessionToken, ip));
+      if (route === 'POST /v1/me/email') return sendAuthResult(response, service.bindEmail(body, sessionToken, ip));
       if (route === 'POST /v1/city-ticket') {
         const result = service.issueCityTicket(session.accountId, body);
         return send(response, result.status, result);

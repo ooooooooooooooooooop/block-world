@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 
 const SUITES = [
   'tests/browser-home-menu.mjs',
+  'tests/browser-account-auth.mjs',
   'tests/browser.mjs',
   'tests/browser-i18n.mjs',
   'tests/browser-pwa.mjs',

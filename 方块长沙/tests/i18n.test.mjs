@@ -304,3 +304,18 @@ test('English covers economy products, activities, fishing species, currency and
     setLocale(DEFAULT_LOCALE);
   }
 });
+
+test('account errors and the resend countdown switch language with the form', () => {
+  try {
+    setLocale('en');
+    assert.equal(t('邮箱、账号或密码有误'), 'Incorrect email, username or password.');
+    assert.equal(t('登录确认已过期，请重新登录。'), 'Your sign-in confirmation expired. Sign in again.');
+    assert.equal(t('此账号已绑定邮箱，无需重复绑定。'), 'This account already has a linked email address.');
+    assert.equal(t('此邮箱已被其他账号使用。'), 'Another account already uses this email address.');
+    assert.equal(t('该第三方账号或邮箱存在绑定冲突，请使用原方式登录。'), 'This provider account or email has a linking conflict. Use your original sign-in method.');
+    assert.equal(t('该第三方登录方式暂未开启。'), 'This sign-in provider is currently unavailable.');
+    assert.equal(message`请在 ${12} 秒后重试`, 'Try again in 12 seconds');
+    setLocale(DEFAULT_LOCALE);
+    assert.equal(message`请在 ${12} 秒后重试`, '请在 12 秒后重试');
+  } finally { setLocale(DEFAULT_LOCALE); }
+});

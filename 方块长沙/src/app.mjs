@@ -180,6 +180,8 @@ const activeModal=()=>$('smartphone-shell')?.open?$('smartphone-shell'):
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const loadJson=async path=>{const r=await fetch(path);if(!r.ok)throw new Error(`${path} 读取失败 (${r.status})`);return r.json();};
 const buildInfo=globalThis.window?.__BLOCK_CHANGSHA_BUILD__;
+const authReturn = /^#auth=(ok|pending|error)$/.exec(location.hash)?.[1];
+if (authReturn) history.replaceState(history.state, '', location.pathname + location.search);
 const onlineEnabled=buildInfo?.onlineEnabled!==false;
 const lanControlEnabled=buildInfo?.lanControlEnabled!==false&&location.protocol!=='https:';
 const friendCityWss=onlineEnabled&&(buildInfo?.officialCityWss||
@@ -4413,7 +4415,8 @@ async function boot(){try{
  }
  if($('modal-backdrop'))$('modal-backdrop').onclick=()=>{if(session.panel??welcomePanel)dismissPanel();};
  onlinePanels=bindOnlinePanels({
-   document,openPanel:showPanel,onlineEnabled,requireBetaSession,client:createOnlineClient({apiBaseUrl:buildInfo?.apiBaseUrl}),
+   document,openPanel:showPanel,onlineEnabled,requireBetaSession,authReturn,
+   offline:new URLSearchParams(location.search).get('offline')==='1',client:createOnlineClient({apiBaseUrl:buildInfo?.apiBaseUrl}),
    cities:buildInfo?.cityDescriptors??[{id:'changsha'}],officialCityWss:buildInfo?.officialCityWss,
    friendCityWss,prepareCharacter(onCreated){
      if(savedCharacter||newCharacterConfirmed||session.started)return false;

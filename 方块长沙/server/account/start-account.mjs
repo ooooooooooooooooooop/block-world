@@ -12,15 +12,27 @@ async function main(env) {
   const allowedOrigins = (env.ALLOWED_ORIGINS ?? '').split(',').map(value => value.trim()).filter(Boolean);
   process.umask(0o077);
   if (dbPath !== ':memory:') mkdirSync(dirname(dbPath), { recursive: true });
-  const service = createAccountService({ dbPath, mode: env.BETA_MODE ?? 'invite', cap: Number(env.BETA_CAP ?? '200') });
+  const legacyRegistration = env.LEGACY_USERNAME_REGISTRATION_ENABLED ?? 'true';
+  if (!['true', 'false'].includes(legacyRegistration)) throw new TypeError('Invalid legacy registration setting');
+  const trustedProxyIps = (env.ACCOUNT_TRUSTED_PROXY_IPS ?? '').split(',').map(value => value.trim()).filter(Boolean);
+  const service = createAccountService({
+    dbPath, mode: env.BETA_MODE ?? 'invite', cap: Number(env.BETA_CAP ?? '200'),
+    legacyUsernameRegistrationEnabled: legacyRegistration === 'true',
+    email: { apiKey: env.RESEND_API_KEY, from: env.RESEND_FROM, secret: env.AUTH_EMAIL_CODE_SECRET },
+    oauth: {
+      publicOrigin: env.PUBLIC_ORIGIN, stateSecret: env.AUTH_OAUTH_STATE_SECRET,
+      google: { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET },
+      github: { clientId: env.GITHUB_CLIENT_ID, clientSecret: env.GITHUB_CLIENT_SECRET },
+    },
+  });
   let server;
   try {
-    server = createAccountHttpServer({ service, allowedOrigins });
-    await once(server.listen(port, host), 'listening');
     if (env.BETA_MODE !== undefined || env.BETA_CAP !== undefined) {
       const stored = service.getRegistrationConfig();
       service.configureRegistration({ mode: env.BETA_MODE ?? stored.mode, cap: Number(env.BETA_CAP ?? stored.cap) });
     }
+    server = createAccountHttpServer({ service, allowedOrigins, trustedProxyIps });
+    await once(server.listen(port, host), 'listening');
   } catch (error) {
     server?.close();
     service.close();

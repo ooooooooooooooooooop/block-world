@@ -13,7 +13,15 @@ http://{$PUBLIC_HOST:localhost} {
 {$PUBLIC_HOST:localhost} {
 	route {
 		import block-controls
-		reverse_proxy /v1/* account:4180
+		handle_path /api/account/* {
+			rewrite * /v1{uri}
+			reverse_proxy account:4180 {
+				header_up X-Block-Client-IP {remote_host}
+			}
+		}
+		reverse_proxy /v1/* account:4180 {
+			header_up X-Block-Client-IP {remote_host}
+		}
 		@city path /city /health
 		reverse_proxy @city city:4181
 		respond 404
