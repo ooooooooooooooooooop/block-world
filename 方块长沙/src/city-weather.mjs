@@ -62,10 +62,10 @@ void main() {
   vec3 axis = normalize(mat3(viewMatrix) * -velocity);
   vec3 side = cross(axis, normalize(-viewOffset + vec3(0.0, 0.0, 0.0001)));
   side = length(side) > 0.001 ? normalize(side) : vec3(1.0, 0.0, 0.0);
-  vec3 point = viewOffset + side * position.x * mix(0.015, 0.025, aRainSeed.w)
-    + axis * position.y * mix(0.24, 0.58, aRainSeed.w);
+  vec3 point = viewOffset + side * position.x * mix(0.004, 0.009, aRainSeed.w)
+    + axis * position.y * mix(0.12, 0.31, aRainSeed.w);
   float edge = max(max(abs(field.x), abs(field.y)), abs(field.z));
-  float nearFade = smoothstep(0.35, 1.4, -viewOffset.z);
+  float nearFade = smoothstep(1.0, 4.5, -viewOffset.z);
   float shelter = mix(uNearRain, 1.0, smoothstep(4.0, 12.0, length(offset)));
   vOpacity = (1.0 - smoothstep(0.38, 0.49, edge)) * nearFade * shelter * mix(0.55, 1.0, aRainSeed.w);
   vQuad = position.xy;
@@ -77,7 +77,7 @@ varying float vOpacity;
 varying vec2 vQuad;
 void main() {
   float edges = (1.0 - abs(vQuad.x)) * (1.0 - smoothstep(0.35, 1.0, abs(vQuad.y)));
-  gl_FragColor = vec4(0.50, 0.63, 0.72, vOpacity * edges * 0.65);
+  gl_FragColor = vec4(0.29, 0.43, 0.60, vOpacity * edges * 0.37);
   #include <colorspace_fragment>
 }
 `,

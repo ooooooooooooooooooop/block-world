@@ -55,7 +55,7 @@ for(const mobile of [false,true]){
     assert.equal(road.emitterLimit,0);
     weather.setWeather('rain');
     const rainDraws=scene.children.length;
-    for(const [quality,limit,range] of [['medium',mobile?2:4,35],['high',mobile?4:8,55]]){
+    for(const [quality,limit,range] of [['medium',mobile?2:4,48],['high',mobile?4:8,72]]){
       weather.setQuality(quality);
       const {uniforms,fragmentShader,vertexShader}=compile(material);
       assert.equal(material.defines.CITY_ROAD_EMITTER_LIMIT,limit);
@@ -72,13 +72,29 @@ for(const mobile of [false,true]){
       const edgeGain=uniforms.uRoadEmitterColors.value[0].x;
       road.syncEmitters(camera,11,1,[emitter(8)]);
       assert.ok(uniforms.uRoadEmitterColors.value[0].x>edgeGain);
+      const signRange=mobile?range:quality==='high'?138:90;
+      const sign={...emitter(signRange-1,{color:0x875cff}),facingX:-1};
+      road.syncEmitters(camera,11,1,[sign,{...sign,x:sign.x+1},{...sign,x:sign.x-1,surfaceY:15}]);
+      assert.equal(road.reflectionRange,signRange);
+      assert.equal(uniforms.uRoadEmitterCount.value,1);
+      assert.equal(uniforms.uRoadEmitters.value[0].x,sign.x);
+      assert.ok(uniforms.uRoadEmitterColors.value[0].z>uniforms.uRoadEmitterColors.value[0].x);
+      road.syncEmitters(camera,11,1,[...sources,sign,car]);
+      assert.equal(uniforms.uRoadEmitterCount.value,limit);
+      assert.equal(uniforms.uRoadEmitters.value[0].x,sign.x);
+      if(!mobile&&quality==='high'){
+        const cyan={...sign,x:sign.x-6,color:0x3ee4ff};
+        road.syncEmitters(camera,11,1,[...sources,sign,cyan,{...cyan,y:cyan.y+2}]);
+        assert.equal(uniforms.uRoadEmitters.value[0].x,cyan.x);
+        assert.equal(uniforms.uRoadEmitters.value[1].x,sign.x);
+      }
       road.syncEmitters(camera,11,0,sources);
       assert.equal(uniforms.uRoadEmitterCount.value,0);
       road.setOrigin(1024,-2048);
       assert.deepEqual(uniforms.uRenderOrigin.value.toArray(),[1024,-2048]);
       assert.match(vertexShader,/vWetRoadY = \(modelMatrix \* wetRoadPosition\)\.y/);
       assert.match(fragmentShader,/smoothstep\(0\.55, 1\.35, abs\(vWetRoadY - light\.w\)\)/);
-      assert.match(fragmentShader,/uRainWetness \* wetFilm \* wetDistFade\s+\* wetRoadReflectedLights/);
+      assert.match(fragmentShader,/uRainWetness \* reflectionFilm[^\n]+\s+\* wetRoadReflectedLights/);
       assert.equal(scene.children.length,rainDraws);
       assert.equal(scene.getObjectsByProperty('isPointLight',true).length,0);
     }

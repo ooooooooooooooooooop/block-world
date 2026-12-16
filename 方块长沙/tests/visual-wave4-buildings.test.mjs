@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import * as THREE from 'three';
 import {resolveBuildingAsset} from '../src/building-assets.mjs';
 import {resolveBuildingDimensions} from '../src/building-dimensions.mjs';
-import {createBuildingGeometry,createBuildingKit} from '../src/building-facade.mjs';
-import {fnv1a24,resolveFacadeLook,unpackFacadeVertexMetadata} from '../src/building-facade-look.mjs';
+import {createBuildingGeometry,createBuildingKit,createFacadeHalos} from '../src/building-facade.mjs';
+import {createCityMaterialLibrary} from '../src/city-materials.mjs';
+import {encodeOfficeSeed,evaluateFacadeDetail,FACADE_NIGHT_CLASS,fnv1a24,resolveFacadeLook,unpackFacadeVertexMetadata} from '../src/building-facade-look.mjs';
 import {flatRoofDetails,resolveBuildingRoof} from '../src/building-roofs.mjs';
 import {createPixelPalette} from '../src/pixel-surfaces.mjs';
 import {FACADE_VISUAL_RECIPES,FACADE_VISUAL_TILE_SCALE,FACADE_VISUAL_TRIM} from '../src/shared-building-visuals.mjs';
@@ -22,6 +24,61 @@ function create(kit,b,chunk=entry(),options={}){
 }
 const look=b=>resolveFacadeLook(b,resolveBuildingAsset(b),resolveBuildingDimensions(b));
 const recipeCode=tile=>Math.round((tile-Math.floor(tile))*FACADE_VISUAL_TILE_SCALE);
+
+test('commercial skyline lights offices in groups without reclassifying apartment towers',()=>{
+  const tower=look(record('office',{height:'64'}));
+  const apartment=look(record('apartments',{height:'64'}));
+  assert.equal(tower.nightClass,FACADE_NIGHT_CLASS.WUYI_SKYLINE);
+  assert.equal(apartment.nightClass,FACADE_NIGHT_CLASS.DOMESTIC);
+  const sample=(bay,floor)=>evaluateFacadeDetail({
+    u:bay+0.5,v:floor+0.5,bays:48,cityNightGlow:1,glassAlpha:1,
+    officeMarker:encodeOfficeSeed(tower.seed,false),
+    metadata:{wallSeed:tower.seed,nightClass:tower.nightClass,swatch:tower.swatch,topFloorCount:256},
+  }).emissive;
+  let lit=0,total=0,cool=0;
+  for(let floor=0;floor<256;floor++){
+    for(let bay=0;bay<48;bay+=3){
+      const [r,,b]=sample(bay,floor);
+      const enabled=r>0;
+      assert.equal(sample(bay+1,floor)[0]>0,enabled);
+      assert.equal(sample(bay+2,floor)[0]>0,enabled);
+      lit+=Number(enabled);
+      cool+=Number(enabled&&b>r);
+      total++;
+    }
+  }
+  assert.ok(lit/total>=.18&&lit/total<=.26);
+  assert.ok(cool/lit>=.80);
+});
+
+test('source office windows share the existing managed material and sky shader',()=>{
+  const library=createCityMaterialLibrary(),facades=createFacadeHalos();
+  const windowMap=new THREE.Texture(),geometry=new THREE.BoxGeometry();
+  windowMap.colorSpace=THREE.SRGBColorSpace;
+  const glass=library.create(0xffffff,{metalness:.08,emissiveMap:windowMap});
+  const room=library.create(0xffffff);
+  glass.userData.bloomRole='window';
+  const group=new THREE.Group();
+  group.add(new THREE.Mesh(geometry,[glass,room]),new THREE.Mesh(geometry,room));
+  try{
+    facades.add(group,[]);
+    facades.add(group,[]);
+    facades.setStrength(.34);
+    const shader={uniforms:{},fragmentShader:THREE.ShaderLib.standard.fragmentShader};
+    glass.onBeforeCompile(shader);
+    assert.match(glass.customProgramCacheKey(),/source-office-windows/);
+    assert.ok(shader.uniforms.cityEnvironmentA);
+    assert.equal(shader.uniforms.uSourceOfficeNight.value,1);
+    assert.equal(shader.fragmentShader.match(/float officeOpen/g)?.length,1);
+    assert.equal(group.children.length,2);
+    assert.doesNotMatch(room.customProgramCacheKey(),/source-office-windows/);
+  }finally{
+    facades.dispose();
+    library.dispose();
+    geometry.dispose();
+    windowMap.dispose();
+  }
+});
 
 test('shared recipes are frozen and selected by source family in either city context',()=>{
   assert.ok(Object.isFrozen(FACADE_VISUAL_RECIPES));

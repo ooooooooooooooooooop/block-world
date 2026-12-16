@@ -500,8 +500,65 @@ const officeClassGlsl=value=>`(${value} == ${nightClass.OFFICE}u || ${value} == 
 const signPaletteGlsl=FACADE_SIGN_COLORS.map(glslVec).join(', ');
 const signEmissionGlsl=FACADE_SIGN_EMISSION.map(glslVec).join(', ');
 
+// The source-model window materials already draw the entire façade. Use
+// their original projection for the office blocks and architectural strips.
+function applySourceWindowLook(material,night){
+  const glazed=material.isMeshStandardMaterial===true&&material.metalness>0;
+  // The material library wraps this setter to retain its managed sky pass.
+  material.customProgramCacheKey=()=>`source-office-windows-${Number(glazed)}`;
+  material.onBeforeCompile=shader=>{
+    shader.uniforms.uSourceOfficeNight=night;
+    shader.fragmentShader=shader.fragmentShader
+      .replace('#include <common>',`#include <common>
+        uniform float uSourceOfficeNight;
+        float cityOfficeHash(vec2 cell) {
+          return fract(52.9829189 * fract(dot(cell, vec2(0.06711056, 0.00583715))));
+        }
+        float cityOfficeStrip(float p, float width, float aa) {
+          return 1.0 - smoothstep(-aa, aa, abs(p) - width);
+        }`)
+      .replace('#include <emissivemap_fragment>',`
+        #ifdef USE_EMISSIVEMAP
+          vec2 officeUv = vEmissiveMapUv;
+          vec2 officeGrid = officeUv * vec2(8.0, 4.0);
+          vec2 officeCell = floor(officeGrid);
+          vec2 officeBlock = vec2(floor(officeCell.x / 3.0), officeCell.y);
+          float officeOpen = step(cityOfficeHash(vec2(15.0, officeCell.y)), 0.47)
+            * step(cityOfficeHash(officeBlock + 23.0), 0.48);
+          float officeHue = cityOfficeHash(officeBlock + 41.0);
+          vec3 officeRgb = officeHue < 0.14 ? vec3(1.0, 0.67, 0.34)
+            : officeHue < 0.56 ? vec3(0.31, 0.71, 0.95) : vec3(0.68, 0.85, 1.0);
+          vec2 officeIn = fract(officeGrid);
+          vec2 officeAA = clamp(fwidth(officeGrid) * 0.5, vec2(0.008), vec2(0.24));
+          float officePane = cityOfficeStrip(officeIn.x - 0.5, 0.35, officeAA.x)
+            * cityOfficeStrip(officeIn.y - 0.51, 0.27, officeAA.y);
+          float officeWall = 1.0 - smoothstep(0.12, 0.65, abs((normal * mat3(viewMatrix)).y));
+          float officeGain = totalEmissiveRadiance.r;
+          totalEmissiveRadiance = officeWall * officePane * officeRgb
+            * (0.008 * uSourceOfficeNight + 0.45 * officeOpen * officeGain);
+          vec3 officeGlass = mix(vec3(0.66, 0.83, 0.99), vec3(0.33, 0.49, 0.85), uSourceOfficeNight);
+          diffuseColor.rgb *= mix(vec3(1.0), officeGlass, officeWall * ${glazed?'1.0':'officePane'});
+          float officeLevel = floor(officeUv.y);
+          float officeBar = cityOfficeStrip(fract(officeUv.y) - 0.066, 0.015, officeAA.y / 4.0);
+          float officeRail = cityOfficeStrip(fract(officeUv.x * 0.5) - 0.12, 0.0075, officeAA.x / 16.0)
+            * smoothstep(0.09, 0.20, fract(officeUv.y)) * (1.0 - smoothstep(0.83, 0.94, fract(officeUv.y)));
+          vec3 officeCyan = vec3(0.025, 0.66, 1.0);
+          vec3 officeViolet = vec3(0.32, 0.12, 1.0);
+          vec3 officeMagenta = vec3(1.0, 0.08, 0.65);
+          float officeAccent = mod(officeLevel, 3.0);
+          vec3 officeBarRgb = officeAccent < 0.5 ? officeViolet
+            : officeAccent < 1.5 ? officeMagenta : officeCyan;
+          float officeUpper = smoothstep(0.90, 1.15, officeUv.y);
+          totalEmissiveRadiance += officeWall * officeUpper * uSourceOfficeNight *
+            (1.18 * officeBar * officeBarRgb + 1.36 * officeRail * officeCyan);
+        #endif`);
+  };
+}
+
 export function createFacadeHalos(){
   const strength={value:0};
+  const officeNight={value:0};
+  const sourceWindows=new WeakSet();
   let requestedStrength=0, bloomScale=1;
   function syncStrength(){
     strength.value=requestedStrength*bloomScale;
@@ -544,6 +601,14 @@ export function createFacadeHalos(){
   material.userData.worldShared=true;
   return {
     add(group,anchors){
+      group.traverse(({material})=>{
+        for(const finish of Array.isArray(material)?material:[material]){
+          if(finish?.userData?.bloomRole!=='window'||!finish.emissiveMap||sourceWindows.has(finish))continue;
+          sourceWindows.add(finish);
+          applySourceWindowLook(finish,officeNight);
+          finish.needsUpdate=true;
+        }
+      });
       if(!anchors.length)return;
       const batch=new THREE.InstancedMesh(new THREE.PlaneGeometry(),material,anchors.length);
       batch.name='wuyi-facade-halos';
@@ -564,6 +629,7 @@ export function createFacadeHalos(){
     },
     setStrength(value){
       requestedStrength=value;
+      officeNight.value=THREE.MathUtils.clamp(value/.34,0,1);
       syncStrength();
     },
     setScreenBloom(enabled){bloomScale=enabled?.36:1;syncStrength();},
@@ -818,6 +884,11 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
           vec3 cityWallMul = (vCityPalette < 0.5 ? vec3(1.0) : vCityWall) * mix(vec3(1.0), citySwatch_wall(citySwatch), cityFacadeColorStrength) * cityTrim;
           vec3 cityGlassMul = (vCityPalette < 0.5 ? vec3(1.0) : vCityGlass) * mix(vec3(1.0), citySwatch_glass(citySwatch), cityFacadeColorStrength);
           vec3 cityFrameMul = (vCityPalette < 0.5 ? vec3(1.0) : vCityFrame) * mix(vec3(1.0), citySwatch_frame(citySwatch), cityFacadeColorStrength) * cityTrim;
+          if (citySkyline && !cityIsGround) {
+            float citySlab = cityVisualBand(cityFy, 0.025, 0.16, cityFw.y);
+            cityWallMul *= mix(1.06 + 0.18 * citySlab, 0.58, cityNightGlow);
+            cityGlassMul *= mix(vec3(0.63, 0.82, 0.94), vec3(0.42, 0.61, 0.92), cityNightGlow);
+          }
           if (citySwatch >= 10u) {
             float cityRelief = 0.06 * cityDistrictWallRelief(citySwatch, vMapUv, cityFw);
             cityWallMul *= 1.0 - cityRelief;
@@ -1042,13 +1113,14 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
             } else if (cityOffice && !cityIsGround) {
               highp uint cityBuildingSeed = cityOfficeData & ${FACADE_OFFICE_SEED_MASK}u;
               float cityFloorHash = cityWindowHash(cityBuildingSeed, 0, cityFloor, ${FACADE_WINDOW_SALTS.officeFloor}u);
+              float cityWorkspace = cityWindowHash(citySeed, int(floor(float(cityBay) / 3.0)), cityFloor, ${FACADE_WINDOW_SALTS.enabled}u);
               bool cityOfficeOn = citySkyline
-                ? (cityFloorHash < ${coefficient('skylineOffice',0)} && cityRandOn < ${coefficient('skylineOffice',1)})
+                ? (cityFloorHash < ${coefficient('skylineOffice',0)} && cityWorkspace < ${coefficient('skylineOffice',1)})
                 : (cityFloorHash < ${coefficient('office',0)} && cityRandOn < ${coefficient('office',1)});
               cityEnabled = cityOfficeOn ? 1.0 : 0.0;
               cityLightRgb = citySkyline ? (cityRandTemp < ${coefficient('skylineVariation',1)} ? ${glslVec(detail.skylineAmber)} : ${glslVec(detail.skylineCyan)}) : ${glslVec(detail.officeRgb)};
               cityGain = citySkyline ? ${coefficient('skylineOffice',2)} * mix(${coefficient('skylineVariation',0)}, 1.0, cityRandOnset) : ${coefficient('office',2)};
-              if (citySkyline) cityGain *= 1.0 + cityCommercialBoost;
+              if (citySkyline) cityGain *= 1.0 + 0.25 * cityCommercialBoost;
               cityStart = ${coefficient('officeOnset',0)} + ${coefficient('officeOnset',1)} * cityWindowHash(cityBuildingSeed, 0, cityFloor, ${FACADE_WINDOW_SALTS.officeOnset}u);
               cityOnset = smoothstep(cityStart, cityStart + ${detail.officeOnset[2].toFixed(2)}, cityNightGlow);
             } else if (cityNightClass == ${nightClass.DOMESTIC}u) {
@@ -1088,27 +1160,27 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
             ? ${coefficient('skylineCrown',1)} * ${rampGlsl('skylineRamp','cityNightGlow')}
             : ${coefficient('crown',1)} * ${rampGlsl('crownRamp','cityNightGlow')};
           uint cityBuildingSeed = cityOfficeData & ${FACADE_OFFICE_SEED_MASK}u;
-          bool cityContour = uFacadeVisualQuality > 0.5 && (cityVisual == 1u || cityVisual == 2u)
-            && cityTotalFloors >= 8u && (cityBuildingSeed & 3u) != 0u;
+          bool cityContour = uFacadeVisualQuality > 0.5 && citySkyline && citySwatch > 0u;
           if (cityContour) {
             uint cityRhythm = (cityBuildingSeed >> 2u) % 3u;
-            float cityLine = cityVisualBand(cityTopDistance, 0.064, 0.145, cityFw.y);
-            float cityLowerLine = cityVisualBand(cityTopDistance, 0.255, 0.335, cityFw.y);
+            float cityLine = cityVisualBand(cityTopDistance, 0.02, 0.24, cityFw.y);
+            float cityLowerLine = cityVisualBand(cityTopDistance, 0.37, 0.54, cityFw.y);
             float cityRail = 0.0;
             if (cityRhythm == 2u && cityWindowAllowed) {
               float cityPitch = 3.0 + float((cityBuildingSeed >> 8u) & 1u);
               float cityRailX = mod(vMapUv.x + float((cityBuildingSeed >> 10u) & 3u), cityPitch);
-              float cityRun = cityVisualBand(cityTopDistance, 0.20, 2.78, cityFw.y);
-              float cityGap = 1.0 - cityVisualBand(cityFy, 0.10, 0.32, cityFw.y);
-              cityRail = cityVisualBand(cityRailX, 0.10, 0.215, cityFw.x) * cityRun * cityGap;
+              float cityRun = cityVisualBand(cityTopDistance, 0.25, 4.4, cityFw.y);
+              cityRail = cityVisualBand(cityRailX, 0.06, 0.24, cityFw.x) * cityRun;
               cityLine *= 0.64;
             }
-            vec3 cityMain = (cityBuildingSeed & 16u) == 0u ? vec3(0.18, 0.77, 0.92) : vec3(0.95, 0.58, 0.26);
-            vec3 citySecondary = mix(cityMain, vec3(0.55, 0.59, 0.94), uFacadeVisualQuality > 1.5 ? 0.52 : 0.0);
+            vec3 cityMain = (cityBuildingSeed & 16u) == 0u ? vec3(0.03, 0.66, 1.0) : vec3(0.38, 0.14, 1.0);
+            vec3 citySecondary = (cityBuildingSeed & 32u) == 0u ? vec3(1.0, 0.08, 0.62) : vec3(0.12, 0.45, 1.0);
             float cityPower = smoothstep(0.20, 0.89, cityNightGlow) * cityNightGlow;
             float citySecondaryMask = cityRhythm == 1u ? cityLowerLine : 0.0;
-            cityEmission += cityPower * cityDetailFade *
-              (1.06 * cityMain * cityLine + citySecondary * (cityRail + 0.78 * citySecondaryMask));
+            float cityContourDetail = 1.0 - smoothstep(0.36, 0.88, cityFw.y);
+            float cityContourPower = uFacadeVisualQuality > 1.5 ? 1.42 : 1.15;
+            cityEmission += cityPower * cityContourDetail * cityContourPower *
+              (cityMain * cityLine + citySecondary * (cityRail + 0.85 * citySecondaryMask));
           } else {
             cityEmission += ${glslVec(detail.crownRgb)} * cityCrown * cityNightGlow * cityRim * (citySkyline ? 1.0 + cityCommercialBoost : 1.0);
           }

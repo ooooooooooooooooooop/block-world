@@ -5,10 +5,10 @@ import { sampleTimeOfDay } from './time-of-day.mjs';
 // Values are art direction choices, not measured illumination of Changsha.
 const MORNING_LIGHTING = Object.freeze({
     azimuthDeg: 113, elevationDeg: 32,
-    top: 0x438fd0, horizon: 0xd2edf6, bottom: 0xbacfd5,
-    skyLight: 0xc7e6ff, groundLight: 0x90bac4,
-    hemi: 1.15, fill: 0.12, key: 2.05, exposure: 1.0,
-    keyColor: 0xfff1dc, haloColor: 0xffecd0, haloStrength: 0.37,
+    top: 0x2c9ddd, horizon: 0x95d4ed, bottom: 0x8fc8d8,
+    skyLight: 0xd4eeff, groundLight: 0xa8c0d7,
+    hemi: 1.40, fill: 0.15, key: 2.61, exposure: 1.12,
+    keyColor: 0xfff4e4, haloColor: 0xffecd0, haloStrength: 0.31,
     sunsetBand: 0, discRadiusDeg: 0.45, nightWeight: 0,
     cloud: Object.freeze({ color: 0xf4faff, emissive: 0xcce9ff, emissiveIntensity: 0.21, opacity: 0.85 }),
 });
@@ -17,16 +17,16 @@ export const CITY_LIGHTING = Object.freeze({
   day: Object.freeze({
     azimuthDeg: 145,
     elevationDeg: 55,
-    top: 0x559edd,
-    horizon: 0xdeeff5,
-    bottom: 0xc3d1cf,
-    skyLight: 0xd8ecff,
-    groundLight: 0xa5b5c9,
-    hemi: 1.20,
+    top: 0x3999df,
+    horizon: 0xa8dcf1,
+    bottom: 0x9cbfce,
+    skyLight: 0xd5edff,
+    groundLight: 0xabc8e0,
+    hemi: 1.24,
     fill: 0.14,
     key: 2.20,
-    exposure: 0.90,
-    keyColor: 0xfff3de,
+    exposure: 1.04,
+    keyColor: 0xfff5e6,
     haloColor: 0xfff5df,
     haloStrength: 0.32,
     sunsetBand: 0.0,
@@ -57,13 +57,13 @@ export const CITY_LIGHTING = Object.freeze({
   night: Object.freeze({
     azimuthDeg: 55,
     elevationDeg: 42,
-    top: 0x080c22,
-    horizon: 0x203254,
-    bottom: 0x1e293d,
-    skyLight: 0x91a8df,
-    groundLight: 0x646c91,
-    hemi: 0.32,
-    fill: 0.045,
+    top: 0x0c142b,
+    horizon: 0x304266,
+    bottom: 0x293957,
+    skyLight: 0x9fb8ef,
+    groundLight: 0x8b9dbb,
+    hemi: 0.44,
+    fill: 0.050,
     key: 0.24,
     exposure: 1.10,
     keyColor: 0xbcd1ff,
@@ -78,7 +78,8 @@ export const CITY_LIGHTING = Object.freeze({
 
 const WEATHER_PALETTES = Object.fromEntries(Object.entries({morning:MORNING_LIGHTING,...CITY_LIGHTING}).map(([time, base]) => {
   const blend = (from, to, amount) => new THREE.Color(from).lerp(new THREE.Color(to), amount).getHex();
-  const rainTint = time === 'night' ? 0x15243b : 0x667c91;
+  const nightRain = time === 'night';
+  const rainTint = nightRain ? 0x142541 : 0x667c91;
   return [time, {
     mist: Object.freeze({
       ...base, key: base.key * 0.78, hemi: base.hemi * 1.02, fill: base.fill * 1.05,
@@ -86,7 +87,8 @@ const WEATHER_PALETTES = Object.fromEntries(Object.entries({morning:MORNING_LIGH
       cloud: Object.freeze({ ...base.cloud, color: blend(base.cloud.color, base.horizon, 0.25), opacity: base.cloud.opacity * 0.82 }),
     }),
     rain: Object.freeze({
-      ...base, key: base.key * 0.22, hemi: base.hemi * 0.86, fill: base.fill,
+      ...base, key: base.key * 0.22, hemi: base.hemi * (nightRain ? 1.55 : 0.86),
+      fill: nightRain ? 0.095 : base.fill,
       keyColor: blend(base.keyColor, rainTint, 0.50),
       top: blend(base.top, rainTint, 0.62), horizon: blend(base.horizon, rainTint, 0.80),
       haloStrength: base.haloStrength * 0.06,
@@ -163,7 +165,7 @@ vec3 sampleCitySky(
   vec3 d = normalize(dir);
   float h = d.y;
   vec3 c = h >= 0.0
-    ? mix(horizon, skyTop, pow(h, 0.55))
+    ? mix(horizon, skyTop, pow(h, 0.39))
     : mix(horizon, skyBottom, min(1.0, -h * 2.0));
   float horizonBlend = 1.0 - smoothstep(0.0, 0.025, abs(h));
   c = mix(c, horizon, horizonBlend);

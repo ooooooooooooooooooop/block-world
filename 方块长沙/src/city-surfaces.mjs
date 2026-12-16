@@ -224,9 +224,9 @@ export function useShoreWaterline(material){
 }
 
 const ROAD_REFLECTION_TIERS = {
-  low: {desktop:0,mobile:0,range:0},
-  medium: {desktop:4,mobile:2,range:35},
-  high: {desktop:8,mobile:4,range:55},
+  low: {desktop:0,mobile:0,range:0,signRange:0},
+  medium: {desktop:4,mobile:2,range:48,signRange:90},
+  high: {desktop:8,mobile:4,range:72,signRange:138},
 };
 const REFLECTION_LAYER_FADE = [.55, 1.35];
 
@@ -261,16 +261,16 @@ const roadReflectionGLSL = `
       vec2 offset = vWetRoadXZ - eye - forward * along;
       offset += roadNormal.xz * min(along, 12.0) * 0.5;
       float gloss = 1.0 - roughness;
-      float width = uRoadEmitterColors[i].w + 0.018 * along + 0.48 * roughness;
-      float extent = clamp(0.19 * span + 4.0 * roughness, 1.4, 11.0);
+      float width = 1.40 * uRoadEmitterColors[i].w + 0.025 * along + 0.55 * roughness;
+      float extent = clamp(0.24 * span + 4.0 * roughness, 2.3, 15.0);
       vec2 band = vec2(dot(offset, side) / width, dot(offset, forward) / extent);
       float stripe = 1.0 - smoothstep(0.10, 1.0, dot(band, band));
       float incidence = lightHeight / length(vec3(toRoad, lightHeight));
       result += uRoadEmitterColors[i].rgb * stripe * layer * facingWeight
-        * level * mix(0.30, 1.0, gloss) * (0.35 + 0.65 * fresnel)
+        * level * mix(0.32, 1.0, gloss) * (0.76 + 0.54 * fresnel)
         * (0.55 + 0.45 * incidence) * ripple;
     }
-    return min(result, vec3(0.62));
+    return min(result, vec3(0.90));
   }`;
 
 export function createRoadWetness({quality='low', mobile=false}={}){
@@ -288,8 +288,10 @@ export function createRoadWetness({quality='low', mobile=false}={}){
   const reflectionMaterials=new Set();
   const color=new THREE.Color();
   const nearest=[];
+  const nearestSigns=[];
   let tier=ROAD_REFLECTION_TIERS[quality]??ROAD_REFLECTION_TIERS.low;
   const emitterLimit=()=>tier[mobile?'mobile':'desktop'];
+  const signRange=()=>mobile?tier.range:tier.signRange;
   function configureReflection(material){
     const limit=emitterLimit();
     if(limit)material.defines.CITY_ROAD_EMITTER_LIMIT=limit;
@@ -300,7 +302,7 @@ export function createRoadWetness({quality='low', mobile=false}={}){
     setWetness(value){uniforms.uRainWetness.value=value;},
     get wetness(){return uniforms.uRainWetness.value;},
     get emitterLimit(){return emitterLimit();},
-    get reflectionRange(){return tier.range;},
+    get reflectionRange(){return signRange();},
     get reflectsVehicles(){return tier===ROAD_REFLECTION_TIERS.high;},
     setQuality(value){
       if(!Object.hasOwn(ROAD_REFLECTION_TIERS,value)||tier===ROAD_REFLECTION_TIERS[value])return;
@@ -316,28 +318,44 @@ export function createRoadWetness({quality='low', mobile=false}={}){
       const limit=emitterLimit();
       if(!limit||!uniforms.uRainWetness.value||night<=.01)return;
       nearest.length=0;
+      nearestSigns.length=0;
+      const signSlots=Math.max(1,Math.floor(limit/3));
       for(const emitter of emitters){
         if(emitter.moving&&tier!==ROAD_REFLECTION_TIERS.high)continue;
         const {x,y,z,surfaceY}=emitter;
         if(![x,y,z,surfaceY,supportY].every(Number.isFinite)||y<=surfaceY||Math.abs(surfaceY-supportY)>2.5)continue;
         const distance=(x-camera.x)**2+(z-camera.z)**2;
-        if(distance>=tier.range**2)continue;
-        let slot=nearest.length;
-        while(slot>0&&distance<nearest[slot-1].distance)slot--;
-        if(slot>=limit*2)continue;
-        nearest.splice(slot,0,{emitter,distance});
-        if(nearest.length>limit*2)nearest.pop();
+        // Reserve a small share of the existing slots for visible signs so
+        // nearby traffic cannot fill the entire list before sight checks.
+        const sign=!emitter.moving&&Boolean(emitter.facingX||emitter.facingZ);
+        const range=sign?signRange():tier.range;
+        if(distance>=range**2)continue;
+        const priority=distance*(emitter.moving?1.25:1);
+        const candidates=sign?nearestSigns:nearest;
+        const capacity=sign?3*signSlots:2*limit;
+        let slot=candidates.length;
+        while(slot>0&&priority<candidates[slot-1].priority)slot--;
+        if(slot>=capacity)continue;
+        candidates.splice(slot,0,{emitter,distance,priority,sign,range});
+        if(candidates.length>capacity)candidates.pop();
       }
       let count=0;
-      for(const {emitter,distance} of nearest){
-        if(!visible(emitter))continue;
-        const {x,y,z,surfaceY,facingX=0,facingZ=0,width=.33,gain=.7}=emitter;
-        const fade=1-THREE.MathUtils.smoothstep(Math.sqrt(distance),tier.range*.7,tier.range);
-        color.setHex(emitter.color).multiplyScalar(fade*night*gain);
-        reflectionUniforms.uRoadEmitters.value[count].set(x,y,z,surfaceY);
-        reflectionUniforms.uRoadEmitterColors.value[count].set(color.r,color.g,color.b,width);
-        reflectionUniforms.uRoadEmitterFacing.value[count].set(facingX,facingZ);
-        if(++count===limit)break;
+      for(const candidates of [nearestSigns,nearest]){
+        const cap=candidates===nearestSigns?signSlots:limit;
+        for(const {emitter,distance,sign,range} of candidates){
+          const {x,y,z,surfaceY,facingX=0,facingZ=0,width=.33,gain=.7}=emitter;
+          // Stacked tubes over the same pavement use one slot. Keep the
+          // remaining sign slots available for a different reflection.
+          if(sign&&reflectionUniforms.uRoadEmitters.value.some((other,i)=>
+            i<count&&(other.x-x)**2+(other.z-z)**2<2.5**2))continue;
+          if(!visible(emitter))continue;
+          const fade=1-THREE.MathUtils.smoothstep(Math.sqrt(distance),range*.7,range);
+          color.setHex(emitter.color).multiplyScalar(fade*night*gain*(sign?2.25:1.12));
+          reflectionUniforms.uRoadEmitters.value[count].set(x,y,z,surfaceY);
+          reflectionUniforms.uRoadEmitterColors.value[count].set(color.r,color.g,color.b,width);
+          reflectionUniforms.uRoadEmitterFacing.value[count].set(facingX,facingZ);
+          if(++count===cap)break;
+        }
       }
       reflectionUniforms.uRoadEmitterCount.value=count;
     },
@@ -347,6 +365,10 @@ export function createRoadWetness({quality='low', mobile=false}={}){
       const ground=surface?.texture==='ground';
       const relief=surface&&!ground;
       const paving=surface?.texture==='paving';
+      const finish=material.map?.userData.pixelSurface;
+      const terrainCover=Boolean(material.userData.groundCover);
+      const grass=ground&&(finish==='grass'||terrainCover);
+      const earth=ground&&(finish==='earth'||finish==='gravel');
       const skyReflection=Boolean(surface?.uFacadeSkyTop && surface?.uFacadeSkyHorizon);
       const compileBase=material.onBeforeCompile;
       const baseKey=material.customProgramCacheKey();
@@ -359,7 +381,7 @@ export function createRoadWetness({quality='low', mobile=false}={}){
         reflectionMaterials.add(material);
         configureReflection(material);
       }
-      material.customProgramCacheKey=()=> ground?`ground-wetness-lambert:${baseKey}`:'road-wetness-lambert-v1';
+      material.customProgramCacheKey=()=> ground?`ground-wetness-lambert:${baseKey}:${grass?'grass':earth?'mineral':'plain'}`:'road-wetness-lambert-v1';
       material.onBeforeCompile=(shader,renderer)=>{
         compileBase.call(material,shader,renderer);
         Object.assign(shader.uniforms,uniforms);
@@ -436,6 +458,11 @@ export function createRoadWetness({quality='low', mobile=false}={}){
             float wetFilm = 0.0;
             float skyPuddle = 0.0;
             float wetMicroSheen = 0.0;
+            ${grass?`float vegetation = smoothstep(-0.025, 0.10, diffuseColor.g - diffuseColor.r);
+            ${terrainCover?'vegetation *= 1.0 - smoothstep(3.5, 4.0, coverLayer);':''}
+            diffuseColor.rgb *= mix(vec3(1.0), vec3(0.79, 1.27, 1.10), vegetation);
+            diffuseColor.rgb += vegetation * vec3(0.005, 0.022, 0.009);`:''}
+            ${earth?'diffuseColor.rgb *= vec3(1.00, 1.07, 1.16);':''}
             ${relief?`// Shade the mineral surface before applying the weather layer.
             vec2 roadCell = vWetRoadXZ * ${paving?'vec2(2.0, 2.6)':'vec2(15.0, 17.0)'};
             vec2 roadFootprint = abs(dFdx(roadCell)) + abs(dFdy(roadCell));
@@ -444,7 +471,7 @@ export function createRoadWetness({quality='low', mobile=false}={}){
             ${paving?`vec2 roadCrossJoint = cityJointRelief(roadCell.y, roadFootprint.y);
             vec2 roadLongJoint = cityJointRelief(roadCell.x + 0.5 * mod(floor(roadCell.y), 2.0), roadFootprint.x);
             float stoneJoint = max(roadCrossJoint.x, roadLongJoint.x);
-            diffuseColor.rgb *= 1.0 - 0.25 * uCityNight;
+            diffuseColor.rgb *= mix(vec3(1.09, 1.13, 1.19), vec3(0.75), uCityNight);
             float roadBaseRelief = -0.065 * stoneJoint
               + 0.13 * roadGrazing * dot(vec2(roadLongJoint.y, roadCrossJoint.y), uCitySunDirection.xz);`
             :`float roadGrainFade = 1.0 - smoothstep(0.12, 0.50, max(roadFootprint.x, roadFootprint.y));
@@ -501,10 +528,15 @@ export function createRoadWetness({quality='low', mobile=false}={}){
               sheen += reflectedSky * (${ground?'0.08 + 0.85':'0.06 + 1.55'} * wetFresnel) * puddleGloss * microGlint * (0.18 + 0.82 * wetDistFade);
               // Broad sky highlights remain visible under overcast lighting without a direct sun glint.
               vec3 puddleSky = reflectedSky * vec3(0.85, 0.95, 1.06);
-              sheen += puddleSky * skyPuddle * wetDistFade * (0.27 + 0.48 * wetFresnel);
+              sheen += puddleSky * skyPuddle * wetDistFade * (0.27 + 0.48 * wetFresnel)
+                ${grass?'* mix(1.0, 0.12, vegetation)':''};
               outgoingLight += uRainWetness * min(sheen, vec3(${ground?'0.09':'0.38'}) + 0.24 * skyPuddle);`}
-              ${coloredReflection?`outgoingLight += uRainWetness * wetFilm * wetDistFade
-                * wetRoadReflectedLights(normal, wetFresnel, roughnessFactor, microGlint);`:''}
+              ${coloredReflection?`
+              float reflectionFilm = smoothstep(0.06, 0.62, wetFilm);
+              float brokenReflection = mix(0.53, 1.23, wetRoadNoise(vWetRoadXZ * vec2(1.9, 2.2)) * 0.75 + 0.25);
+              outgoingLight += uRainWetness * reflectionFilm * (0.44 + 0.56 * wetDistFade)
+                * wetRoadReflectedLights(normal, wetFresnel, roughnessFactor, microGlint * brokenReflection);
+              outgoingLight += uRainWetness * reflectionFilm * wetDistFade * reflectedSky * 0.21;`:''}
             }`);
       };
       return material;

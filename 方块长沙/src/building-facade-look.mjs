@@ -100,7 +100,7 @@ export const FACADE_DETAIL=Object.freeze(Object.fromEntries(Object.entries({
   office:[0.52,0.81,0.55], officeRgb:[0.84,0.93,1.0], officeOnset:[0.12,0.40,0.10],
   crownRim:[0.018,0.042,0.095,0.145], crownFade:[0.045,0.14], crownRamp:[0.42,0.83],
   crownRgb:[0.83,0.91,1.0], crown:[10,0.23],
-  skylineOffice:[0.57,0.74,0.52], skylineVariation:[0.24,0.70], skylineCyan:[0.13,0.68,0.94], skylineAmber:[1.0,0.69,0.37],
+  skylineOffice:[0.46,0.50,0.40], skylineVariation:[0.38,0.13], skylineCyan:[0.35,0.76,1.0], skylineAmber:[1.0,0.69,0.37],
   skylineRim:[0.018,0.036,0.105,0.158], skylineSecondary:[0.245,0.28,0.32,0.37],
   skylineFade:[0.075,0.21], skylineRamp:[0.26,0.72], skylineCrown:[8,0.72], skylineFascia:[1.95],
   civicRgb:[1.0,0.90,0.72], civicGain:[0.48,0.70], civicHeight:[0.20,0.30,0.69,0.80], civicRamp:[0.19,0.44],
@@ -455,7 +455,8 @@ export function evaluateFacadeDetail({
       const start=d.officeOnset[0]+d.officeOnset[1]*windowHash(seed,0,floor,s.officeOnset);
       rgb=skyline?(windowHash(wallSeed,bay,floor,s.temperature)<d.skylineVariation[1]?d.skylineAmber:d.skylineCyan):d.officeRgb;
       const office=skyline?d.skylineOffice:d.office;
-      intensity=windowHash(seed,0,floor,s.officeFloor)<office[0]&&on<office[1]
+    const workspace=skyline?windowHash(wallSeed,Math.floor(bay/3),floor,s.enabled):on;
+    intensity=windowHash(seed,0,floor,s.officeFloor)<office[0]&&workspace<office[1]
         ?office[2]*smoothstepAscending(start,start+d.officeOnset[2],g)*g:0;
       if(skyline)intensity*=mix(d.skylineVariation[0],1,windowHash(wallSeed,bay,floor,s.onset));
     }else if(swatch>0&&nightClass===c.CIVIC){
@@ -802,9 +803,12 @@ export function resolveFacadeLook(building,asset,dimensions=null,{facadeRows=FAC
     else if(band==='high'&&OFFICE_HIGH_PROFILES.has(profileIndex))nightClass=FACADE_NIGHT_CLASS.OFFICE;
     else nightClass=FACADE_NIGHT_CLASS.DOMESTIC;
   }
-  if(anchor&&!isProtected&&grounded&&heightMeters>=24&&
-    Math.hypot(anchor.x-CENTRAL_COURT.x,anchor.z-CENTRAL_COURT.z)<430&&
-    (family==='commercial'||family==='office'||pickedCommercialForUnknown||(family==='unknown'&&band==='high'))){
+  const commercialUse=family==='commercial'||family==='office';
+  const centralBlock=anchor&&Math.hypot(anchor.x-CENTRAL_COURT.x,anchor.z-CENTRAL_COURT.z)<(commercialUse?500:430);
+  if(!isProtected&&grounded&&(
+    (heightMeters>=48&&commercialUse)||
+    (centralBlock&&heightMeters>=24&&(commercialUse||pickedCommercialForUnknown||(family==='unknown'&&band==='high')))
+  )){
     nightClass=FACADE_NIGHT_CLASS.WUYI_SKYLINE;
   }
 

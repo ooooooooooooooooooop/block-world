@@ -9,10 +9,10 @@ import {bloomBatchLimit,createSelectiveBloom} from '../src/selective-bloom.mjs';
 
 test('four light anchors keep distinct palettes, ratios and exposure with three legacy PMREM keys', () => {
   const expected = [
-    [8.5, 0x438fd0, 0xd2edf6, 0xfff1dc, 2.05, 1.15, .12, 1],
-    [12.5, 0x559edd, 0xdeeff5, 0xfff3de, 2.2, 1.2, .14, .90],
+    [8.5, 0x2c9ddd, 0x95d4ed, 0xfff4e4, 2.61, 1.40, .15, 1.12],
+    [12.5, 0x3999df, 0xa8dcf1, 0xfff5e6, 2.20, 1.24, .14, 1.04],
     [17.5, 0x4f6fa9, 0xf5bc85, 0xffb16f, 1.8, .88, .10, .98],
-    [22.5, 0x080c22, 0x203254, 0xbcd1ff, .24, .32, .045, 1.10],
+    [22.5, 0x0c142b, 0x304266, 0xbcd1ff, .24, .44, .050, 1.10],
   ];
   const sample = hour => sampleTimeOfDay(hour,'clear',resolveCityLighting);
   for (const [hour, ...values] of expected) {
