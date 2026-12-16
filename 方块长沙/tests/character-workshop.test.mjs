@@ -7,17 +7,25 @@ test('slider drag commits once and preserves typed nickname during live changes'
   const ui = fixture(), {$} = ui;
   ui.controller.open();
   const input = $('character-height'), nickname = $('character-nickname');
-  const [undo, redo] = $('character-toolbar').children[1].children;
-  nickname.value = '湘江行人';
+  const undo = $('character-undo');
   input.value = '190'; input.oninput();
   input.value = '198'; input.oninput(); input.onchange();
-  assert.equal(nickname.value, '湘江行人');
+  $('character-next').onclick();
+  nickname.value = '湘江行人';
+  assert.equal($('character-drawer').inert, true);
+  assert.deepEqual(ui.calls.slice(-3), [['view', 'full'], ['angle', 0], ['action', 'wave']]);
+  $('character-adjust').onclick();
+  assert.equal($('character-drawer').inert, false);
   undo.onclick();
   assert.equal(input.value, '174');
   assert.equal(undo.disabled, true);
-  redo.onclick();
+  $('character-editor').events.get('keydown')({
+    key: 'y', ctrlKey: true, stopPropagation() {}, preventDefault() {},
+  });
   assert.equal(input.value, '198');
-  $('character-confirm').onclick();
+  $('character-next').onclick();
+  assert.equal(nickname.value, '湘江行人');
+  $('character-resident').onsubmit({preventDefault() {}});
   assert.equal(ui.confirmed.nickname, '湘江行人');
   assert.equal(ui.confirmed.bodyMorph.height, 198);
 });
@@ -29,14 +37,14 @@ test('view switches keep the user angle and action when leaving close-ups', () =
   canvas.events.get('pointerdown')({pointerId: 1, button: 0, clientX: 10});
   canvas.events.get('pointermove')({pointerId: 1, clientX: 110});
   canvas.events.get('pointerup')({pointerId: 1});
-  $('character-actions-preview').children[1].onclick();
+  $('character-action').onclick();
   $('character-tab-features').onclick();
   assert.deepEqual(calls.slice(-3), [['action', 'idle'], ['view', 'face'], ['angle', 0]]);
   $('character-tab-decal').onclick();
   assert.deepEqual(calls.slice(-3), [['action', 'idle'], ['view', 'chest'], ['angle', 0]]);
   $('character-tab-wardrobe').onclick();
   assert.deepEqual(calls.slice(-3), [['view', 'full'], ['angle', 87], ['action', 'walk']]);
-  assert.equal($('character-toolbar').children[1].children[0].disabled, true);
+  assert.equal($('character-undo').disabled, true);
 });
 
 test('pixel preview updates before pointerup, undo restores transparency without a full appearance update', () => {
@@ -47,7 +55,7 @@ test('pixel preview updates before pointerup, undo restores transparency without
   const fire = (type, props) => canvas.events.get(type)({pointerId: 1, button: 0, preventDefault() {}, ...props});
   fire('pointerdown', {clientX: 5, clientY: 5});
   fire('pointermove', {clientX: 55, clientY: 5});
-  const undo = $('character-toolbar').children[1].children[0];
+  const undo = $('character-undo');
   assert.equal(calls.at(-1)[0], 'decal');
   assert.equal(undo.disabled, true);
   fire('pointerup', {clientX: 55, clientY: 5});
@@ -55,7 +63,8 @@ test('pixel preview updates before pointerup, undo restores transparency without
   undo.onclick();
   assert.deepEqual(calls.at(-1), ['decal', undefined]);
   assert.equal(undo.disabled, true);
-  $('character-confirm').onclick();
+  $('character-next').onclick();
+  $('character-resident').onsubmit({preventDefault() {}});
   assert.equal(ui.confirmed.pixelDecal, undefined);
   assert.equal(calls.some(call => call[0] === 'appearance'), false);
 });
@@ -63,12 +72,13 @@ test('pixel preview updates before pointerup, undo restores transparency without
 test('original color transactional reset clears custom RGB and undo restores it', () => {
   const ui = fixture({initial: {customColors: {shirt: '#00AAFF'}}}), {$, calls} = ui;
   ui.controller.open();
-  $('character-tab-colors').onclick();
-  const panel = $('character-panel-colors');
-  const original = panel.children.find(child => child.className === 'workshop-swatches').children;
+  $('character-tab-wardrobe').onclick();
+  const panel = $('character-panel-wardrobe');
+  const colors = panel.children.find(child => child.className === 'workshop-colors');
+  const original = colors.children.find(child => child.className === 'workshop-swatches').children;
   original[1].onclick();
   assert.equal(calls.at(-1)[1].customColors, undefined);
   assert.equal(calls.at(-1)[1].shirtColor, 1);
-  $('character-toolbar').children[1].children[0].onclick();
+  $('character-undo').onclick();
   assert.deepEqual(calls.at(-1)[1].customColors, {shirt: '#00AAFF'});
 });

@@ -74,6 +74,7 @@ async function checkBetaEntry(browser, localUrl) {
     await page.locator('#account-submit').click();
     await creator.waitFor();
     assert.equal(await account.isVisible(),false);
+    await page.locator('#character-next').click();
     await page.locator('#character-confirm').click();
     releaseManifest();
     await city.waitFor({timeout:120_000});
@@ -146,7 +147,7 @@ await withFishingBrowser(async (browser,url) => {
     assert.equal(await page.locator('#home-multiplayer').innerText(),'Multiplayer');
     await page.locator('#welcome-language').selectOption('zh-CN');
     for(const [trigger,panel] of [['home-multiplayer','home-network'],['welcome-account','account-panel'],
-      ['home-settings','settings-panel'],['character-edit','character-editor']]){
+      ['home-settings','settings-panel']]){
       await page.locator('#'+trigger).click();
       await page.locator('#'+panel).waitFor();
       await page.keyboard.press('Escape');
@@ -165,16 +166,23 @@ await withFishingBrowser(async (browser,url) => {
     }
     await page.locator('#start-button').click();
     assert.equal(await page.locator('#account-panel').isVisible(),false);
+    await page.locator('#character-next').click();
     await page.locator('#character-confirm').click();
     await page.locator('#topbar').waitFor();
     await page.reload({waitUntil:'domcontentloaded'});
     await page.locator('#welcome[data-boot-state="ready"]').waitFor({timeout:120000});
+    assert.equal(await page.locator('.home-tools #character-edit').count(), 0);
+    await page.locator('#home-settings').click();
     await page.locator('#character-edit').click();
-    assert.equal(await page.locator('#character-eyeShape').isDisabled(),true);
-    await page.locator('#character-hairStyle').selectOption('1');
-    await page.locator('#character-confirm').click();
+    await page.locator('#character-tab-features').click();
+    assert.equal(await page.locator('#character-eyeShape-0').isDisabled(), true);
+    await page.locator('#character-tab-hair').click();
+    await page.locator('#character-hairStyle-1').click();
+    await page.locator('#character-save').click();
+    await page.keyboard.press('Escape');
     await page.locator('#start-button').click();
     await page.locator('#topbar').waitFor();
+    assert.equal(await page.locator('#character-editor').isVisible(), false);
     assert.deepEqual(errors,[]);
     console.log('PASS local entry and layout',JSON.stringify({viewport,delta,overflow:after.overflow,textOffsets:after.offsets,cls:after.cls}));
     await page.close();

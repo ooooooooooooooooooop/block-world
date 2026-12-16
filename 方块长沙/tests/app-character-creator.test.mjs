@@ -18,15 +18,19 @@ export function fixture({failPreview = false, isNewSave = true, initial = DEFAUL
   function makeElement(tag, id) {
     const classes = new Set();
     const node = {
-      tagName: tag.toUpperCase(), hidden: false, inert: false,
+      tagName: tag.toUpperCase(), hidden: false, inert: false, value: '',
       children: [], attrs: new Map(), events: new Map(), style: {setProperty() {}},
       classList: {
         contains: name => classes.has(name), remove: (...names) => names.forEach(name => classes.delete(name)),
         toggle: name => classes.has(name) ? (classes.delete(name), false) : (classes.add(name), true),
       },
       append(...children) {
-        this.children.push(...children);
-        children.forEach(child => { child.parentElement = this; });
+        for (const child of children) {
+          const old = child.parentElement;
+          if (old) old.children.splice(old.children.indexOf(child), 1);
+          child.parentElement = this;
+          this.children.push(child);
+        }
       },
       setAttribute(key, value) { this.attrs.set(key, value); },
       addEventListener(type, fn) { this.events.set(type, fn); },
@@ -86,20 +90,24 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     assert.equal($('welcome-actions').hidden, false);
     $('character-edit').onclick();
     assert.equal($('character-hairStyle-0').attrs.get('aria-pressed'), 'true');
-    assert.equal($('character-full').attrs.get('aria-pressed'), 'true');
+    assert.equal($('character-tab-body').attrs.get('aria-selected'), 'true');
   });
 
-  test('WebGL failure keeps editing available and rapid confirmation commits only once', () => {
+  test('WebGL fallback allows both steps and rapid confirmation commits only once', () => {
     const ui = fixture({failPreview: true}), {$, calls} = ui;
-    $('character-edit').onclick();
+    ui.controller.open({enter: true});
     assert.equal($('character-canvas').hidden, true);
     assert.equal($('character-preview-status').hidden, false);
     $('character-hairStyle-1').onclick();
-    $('character-confirm').onclick();
-    $('character-confirm').onclick();
+    const submit = () => $('character-resident').onsubmit({preventDefault() {}});
+    submit();
+    assert.equal(calls.length, 1);
+    $('character-next').onclick();
+    submit();
+    submit();
     assert.equal(ui.confirmed.hairStyle, 1);
-    assert.equal(ui.focus, $('character-edit'));
-    assert.deepEqual(calls, [['open', 'p1-0000000', 'full', 32, 'idle'], ['confirm', {enter: false}]]);
+    assert.equal(ui.focus, $('start-button'));
+    assert.deepEqual(calls, [['open', 'p1-0000000', 'full', 32, 'idle'], ['confirm', {enter: true}]]);
   });
 
   test('v1 appearance keeps the encoded form and prefers an explicit eye shape to its alias', () => {
@@ -119,9 +127,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     ui.controller.open({enter: true});
     assert.equal(ui.$('character-eyeShape-0').disabled, true);
     assert.equal(ui.$('character-hairStyle-0').disabled, false);
-    assert.equal(ui.$('character-confirm').textContent, '以此造型进城');
-    ui.$('character-confirm').onclick();
-    ui.$('character-confirm').onclick();
+    assert.equal(ui.$('character-next').hidden, true);
+    assert.equal(ui.$('character-save').textContent, '保存造型');
+    ui.$('character-save').onclick();
+    ui.$('character-save').onclick();
     assert.deepEqual(ui.calls.filter(item => item[0] === 'confirm'), [['confirm', {enter: true}]]);
     assert.equal(ui.focus, ui.$('start-button'));
   });

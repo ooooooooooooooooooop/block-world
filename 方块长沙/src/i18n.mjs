@@ -2,13 +2,14 @@ import { EN } from './i18n-en.mjs';
 
 const WORKSHOP_EN = {
   '造型分类': 'Appearance categories',
-  '体型': 'Body', '五官': 'Face', '发型': 'Hair', '穿搭': 'Outfit', '配色': 'Colors', '胸画': 'Chest art',
-  '起手灵感': 'Starting looks', '比例': 'Proportions',
-  '身高': 'Height', '胖瘦': 'Build', '肩宽': 'Shoulders', '头身比': 'Head size', '腿长': 'Leg length',
-  '身高恢复': 'Reset height', '胖瘦恢复': 'Reset build', '肩宽恢复': 'Reset shoulders',
-  '头身比恢复': 'Reset head size', '腿长恢复': 'Reset leg length',
-  '大叔': 'Older gent', '阿姨': 'Auntie', '壮汉': 'Broad build', '娇小': 'Petite',
-  '高瘦': 'Tall and slim', '搞怪': 'Playful',
+  '身材': 'Body', '五官': 'Face', '发型': 'Hair', '穿搭': 'Outfit', '涂鸦': 'Decals',
+  '身高': 'Height', '胖瘦': 'Build', '肩宽': 'Shoulders', '头大小': 'Head size', '腿长': 'Leg length',
+  '返回': 'Back', '随机造型': 'Randomize look', '切换动作': 'Change pose',
+  '下一步': 'Next', '保存造型': 'Save look', '更换造型': 'Change look',
+  '市民名片': 'Resident Card', '长沙 · 五一广场': 'Changsha · Wuyi Square',
+  '给自己起个昵称': 'Choose your nickname', '试个长沙昵称': 'Suggest a Changsha nickname',
+  '← 返回微调': '← Adjust look', '确认落户 · 进入长沙': 'Settle in Changsha',
+  '自定义颜色': 'Custom color', '上衣': 'Top', '鞋': 'Shoes', '帽': 'Hat', '包': 'Bag',
   '五官与肤色在角色创建后固定。': 'Facial features and skin tone are locked after character creation.',
   '饰边': 'Trim', '裤色': 'Pants', '鞋色': 'Shoes', '帽色': 'Hat', '包色': 'Bag',
   '此部位已锁定': 'This color is locked', '原色': 'Original colors', '使用原色': 'Use original color',
@@ -16,7 +17,7 @@ const WORKSHOP_EN = {
   '铅笔': 'Pencil', '橡皮': 'Eraser', '吸管': 'Sample', '填充': 'Fill', '清空': 'Clear',
   '画笔颜色': 'Ink', '放大': 'Zoom in', '缩小': 'Zoom out', '平移': 'Pan',
   '小辣椒': 'Chili', '橘子洲橘子': 'Island orange', '臭豆腐': 'Stinky tofu', '像素爱心': 'Pixel heart',
-  '胸画画板。方向键移动，空格绘制。': 'Chest art canvas. Use arrow keys to move and Space to draw.',
+  '涂鸦画板。方向键移动，空格绘制。': 'Decal canvas. Use arrow keys to move and Space to draw.',
   '正脸': 'Front', '侧面': 'Side', '背面': 'Back', '步行': 'Walk', '轻跑': 'Jog',
 };
 

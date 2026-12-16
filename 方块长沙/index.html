@@ -109,7 +109,6 @@
       <header class="home-header">
         <div class="home-brand"><i aria-hidden="true">◆</i><b>方块世界</b><span id="home-city">长沙</span></div>
         <nav class="home-tools" aria-label="首页工具">
-          <button disabled id="character-edit" aria-controls="character-editor" aria-expanded="false">角色</button>
           <label class="home-language"><span>语言</span><select aria-label="语言" id="welcome-language"><option value="zh-CN" lang="zh-CN">简体中文</option><option value="en" lang="en">English</option></select></label>
           <button id="home-settings" aria-controls="settings-panel" disabled>设置</button>
           <button id="welcome-account" aria-controls="account-panel" disabled>登录 / 注册</button>
@@ -125,30 +124,34 @@
         <p id="welcome-boot-status" role="status" aria-live="polite">正在准备街区…</p>
       </div>
     </div>
-    <section id="character-editor" role="dialog" aria-labelledby="character-title" hidden>
+  </section>
+  <section id="character-editor" role="dialog" aria-modal="true" aria-labelledby="character-title" hidden>
       <header class="workshop-header">
-        <h2 id="character-title">创建角色</h2>
+        <button id="character-cancel" class="workshop-icon" type="button" aria-label="返回">←</button>
+        <h2 id="character-title">方块世界</h2>
         <div id="character-toolbar"></div>
       </header>
       <div class="character-preview">
         <canvas id="character-canvas" role="img" aria-label="人物外观预览"></canvas>
         <p id="character-preview-status" role="status" hidden>预览暂不可用，仍可选择外观。</p>
-        <div id="character-views" class="character-view" role="group" aria-label="预览角度">
-          <button id="character-face" type="button" aria-pressed="false">正脸</button>
-          <button id="character-full" type="button" aria-pressed="true">3/4</button>
-          <button id="character-side" type="button" aria-pressed="false">侧面</button>
-          <button id="character-back" type="button" aria-pressed="false">背面</button>
+      </div>
+      <div id="character-drawer" class="workshop-drawer">
+        <div id="character-tabs"></div>
+        <div id="character-options"></div>
+        <div class="character-actions">
+          <button id="character-next" class="workshop-primary" type="button">下一步</button>
+          <button id="character-save" class="workshop-primary" type="button" hidden>保存造型</button>
         </div>
-        <div id="character-actions-preview" class="character-view" role="group" aria-label="试演动作"></div>
       </div>
-      <div id="character-tabs"></div>
-      <div id="character-options" class="character-options"></div>
-      <div class="character-actions">
-        <button id="character-cancel" class="secondary" type="button">取消修改</button>
-        <button id="character-confirm" class="primary" type="button">用这个造型</button>
-      </div>
-    </section>
-
+      <form id="character-resident" class="resident-card" hidden>
+        <h3 id="character-resident-title">市民名片</h3>
+        <p class="resident-arrival"><span id="character-resident-place">长沙 · 五一广场</span><time id="character-resident-date"></time></p>
+        <div id="character-name-field"></div>
+        <div class="resident-actions">
+          <button id="character-adjust" type="button">← 返回微调</button>
+          <button id="character-confirm" class="workshop-primary" type="submit">确认落户 · 进入长沙</button>
+        </div>
+      </form>
   </section>
   <section id="home-network" class="dialog home-network" aria-labelledby="home-network-title" hidden>
     <button class="close" data-close="home-network" aria-label="关闭">×</button>
@@ -305,7 +308,7 @@
     </div>
     <img id="album-postcard-image" class="postcard-custom-image" alt="定制明信片预览" hidden>
   </details></div><footer class="panel-footer"><div class="album-viewer-meta"><p id="album-photo-caption" class="album-caption" hidden></p><span id="album-photo-info"></span><div id="album-photo-badges" class="photo-badges"></div></div><button id="export-album-postcard" class="secondary">导出明信片</button><button id="album-photo-download" class="primary">下载原图</button></footer></section>
-  <section id="settings-panel" class="dialog settings-panel" hidden aria-labelledby="settings-title"><button class="close" data-close="settings-panel" aria-label="关闭设置">×</button><p class="eyebrow">按自己的节奏</p><h2 id="settings-title">生活设置</h2><label class="language-setting">界面语言<select id="language-setting"><option value="zh-CN" lang="zh-CN">简体中文</option><option value="en" lang="en">English</option></select></label><label>画质档位<select id="quality-setting"><option value="low">流畅（高帧率）</option><option value="medium" selected>标准（推荐）</option><option value="high">精致（全阴影）</option></select></label><label>天气<select id="weather-setting"><option value="clear">晴</option><option value="mist">薄雾</option><option value="rain">烟雨</option></select></label><label>观察视角<select id="view-setting"><option value="third">第三人称</option><option value="first">第一人称</option></select></label><p class="quiet">进度每 30 秒自动保存。<br>可退出游戏，之后从存档继续。</p><button id="settings-account" class="secondary" hidden>账号与云档</button><button id="settings-online" class="secondary" hidden>在线服务器</button><button id="settings-profile" class="secondary">便携档案</button><button id="settings-lan" class="secondary" hidden>同一 Wi-Fi 好友</button><button id="save-progress" class="secondary">保存当前进度</button><button id="view-button" class="secondary">切换第一 / 第三人称 <kbd>V</kbd></button><button id="sound-button" class="secondary" role="switch" aria-checked="false">环境声与音乐：关闭</button><label>环境声音量 <output id="sound-volume-value" for="sound-volume">35%</output><input id="sound-volume" type="range" min="0" max="100" step="1" value="35"></label><label>背景音乐音量 <output id="music-volume-value" for="music-volume">40%</output><input id="music-volume" type="range" min="0" max="100" step="1" value="40"></label><p id="sound-status" class="quiet" aria-live="polite">开启后随所在环境自然变化</p><button id="guide-sound-button" class="secondary" role="switch" aria-checked="true">语音导览：开启</button><button id="guide-autoplay-button" class="secondary" role="switch" aria-checked="false">自动播报：关闭</button><label>导览音量 <output id="guide-volume-value" for="guide-volume">85%</output><input id="guide-volume" type="range" min="0" max="100" step="1" value="85"></label><p class="quiet">环境声与音乐共用开关，语音导览与自动播报均可按需开启。</p><div class="beta-diagnostics">
+  <section id="settings-panel" class="dialog settings-panel" hidden aria-labelledby="settings-title"><button class="close" data-close="settings-panel" aria-label="关闭设置">×</button><p class="eyebrow">按自己的节奏</p><h2 id="settings-title">生活设置</h2><label class="language-setting">界面语言<select id="language-setting"><option value="zh-CN" lang="zh-CN">简体中文</option><option value="en" lang="en">English</option></select></label><label>画质档位<select id="quality-setting"><option value="low">流畅（高帧率）</option><option value="medium" selected>标准（推荐）</option><option value="high">精致（全阴影）</option></select></label><label>天气<select id="weather-setting"><option value="clear">晴</option><option value="mist">薄雾</option><option value="rain">烟雨</option></select></label><label>观察视角<select id="view-setting"><option value="third">第三人称</option><option value="first">第一人称</option></select></label><p class="quiet">进度每 30 秒自动保存。<br>可退出游戏，之后从存档继续。</p><button id="settings-account" class="secondary" hidden>账号与云档</button><button id="settings-online" class="secondary" hidden>在线服务器</button><button disabled id="character-edit" class="secondary" type="button" aria-controls="character-editor" aria-expanded="false" hidden>更换造型</button><button id="settings-profile" class="secondary">便携档案</button><button id="settings-lan" class="secondary" hidden>同一 Wi-Fi 好友</button><button id="save-progress" class="secondary">保存当前进度</button><button id="view-button" class="secondary">切换第一 / 第三人称 <kbd>V</kbd></button><button id="sound-button" class="secondary" role="switch" aria-checked="false">环境声与音乐：关闭</button><label>环境声音量 <output id="sound-volume-value" for="sound-volume">35%</output><input id="sound-volume" type="range" min="0" max="100" step="1" value="35"></label><label>背景音乐音量 <output id="music-volume-value" for="music-volume">40%</output><input id="music-volume" type="range" min="0" max="100" step="1" value="40"></label><p id="sound-status" class="quiet" aria-live="polite">开启后随所在环境自然变化</p><button id="guide-sound-button" class="secondary" role="switch" aria-checked="true">语音导览：开启</button><button id="guide-autoplay-button" class="secondary" role="switch" aria-checked="false">自动播报：关闭</button><label>导览音量 <output id="guide-volume-value" for="guide-volume">85%</output><input id="guide-volume" type="range" min="0" max="100" step="1" value="85"></label><p class="quiet">环境声与音乐共用开关，语音导览与自动播报均可按需开启。</p><div class="beta-diagnostics">
     <button id="copy-beta-diagnostics" type="button" class="secondary">复制内测诊断信息</button>
     <p id="beta-diagnostics-status" class="quiet" role="status"></p>
     <textarea id="beta-diagnostics-fallback" readonly hidden aria-label="内测诊断信息" rows="5"></textarea>

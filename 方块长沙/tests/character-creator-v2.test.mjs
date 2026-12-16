@@ -139,24 +139,38 @@ test('full v2 range constructs a preview and trial actions reuse the character r
   assert.equal(next, undefined);
 });
 
-test('welcome editor applies a v2 preset, keeps the existing face disabled and confirms nickname', async () => {
+test('saved looks preserve locked facial features, skin, and nickname', async () => {
   const {fixture} = await import('./app-character-creator.test.mjs');
-  const ui = fixture({initial: 'p1-2124543', isNewSave: false}), {$} = ui;
+  const initial = {...normalizeCharacterIdentityV2('p1-2124543'), nickname: '湘江小满'};
+  const ui = fixture({initial, isNewSave: false}), {$} = ui;
   $('character-edit').onclick();
+  assert.equal($('character-custom-color').disabled, true);
   $('character-tab-features').onclick();
   assert.equal($('character-eyeShape-0').disabled, true);
   assert.equal($('character-mouthShape-0').disabled, true);
-  $('character-tab-wardrobe').onclick();
-  const cyclist = $('character-preset-city-cyclist');
-  if (cyclist?.onclick) cyclist.onclick();
-  $('character-nickname').value = '<湘>';
-  $('character-confirm').onclick();
-  assert.equal(ui.confirmed, 'p1-2124543');
-  $('character-nickname').value = '湘江小满';
-  $('character-confirm').onclick();
+  $('character-random').onclick();
+  $('character-save').onclick();
   assert.equal(ui.confirmed.nickname, '湘江小满');
-  assert.equal(ui.confirmed.skinTone, 4);
-  assert.equal(ui.confirmed.eyeShape, 2);
+  assert.equal(ui.confirmed.skinTone, initial.skinTone);
+  assert.equal(ui.confirmed.eyeShape, initial.eyeShape);
+});
+
+test('resident nickname validates live and on submit, with local suggestions', async () => {
+  const {fixture} = await import('./app-character-creator.test.mjs');
+  const ui = fixture(), {$} = ui;
+  ui.controller.open({enter: true});
+  $('character-next').onclick();
+  const nickname = $('character-nickname');
+  nickname.value = '<湘>';
+  nickname.events.get('input')();
+  assert.equal(nickname.attrs.get('aria-invalid'), 'true');
+  $('character-resident').onsubmit({preventDefault() {}});
+  assert.equal(ui.focus, nickname);
+  assert.equal(ui.calls.some(call => call[0] === 'confirm'), false);
+  $('character-name-random').onclick();
+  assert.equal(nickname.attrs.get('aria-invalid'), 'false');
+  $('character-resident').onsubmit({preventDefault() {}});
+  assert.equal(ui.confirmed.nickname, nickname.value);
 });
 
 test('workshop transactions coalesce changes, preserve a locked custom face and reset individual axes',()=>{

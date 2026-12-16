@@ -1,13 +1,13 @@
 
 import {decodePlayerAppearance, normalizePlayerAppearance, PLAYER_APPEARANCE_OPTIONS} from './player-appearance.mjs';
-import {t} from './i18n.mjs';
-import {CHARACTER_PREVIEW_ACTIONS, CHARACTER_V2_OPTIONS,
+import {getLocale, t} from './i18n.mjs';
+import {CHARACTER_V2_OPTIONS, validateCharacterNickname,
   createCharacterCreationSession, createCharacterIdentityPreview} from './character-creator-v2.mjs';
-import {BODY_MORPH_DEFAULTS, CHARACTER_COLOR_SLOTS, decodeDecalPixels, encodeDecalPixels} from './character-freedom.mjs';
+import {BODY_MORPH_DEFAULTS, decodeDecalPixels, encodeDecalPixels} from './character-freedom.mjs';
 import {bindPixelEditor, PIXEL_STICKERS, rgbBytes, rgbHex} from './character-pixel-editor.mjs';
 
-const tabs = {body: '体型', features: '五官', hair: '发型', wardrobe: '穿搭', colors: '配色', decal: '胸画'};
-const axes = {height: '身高', build: '胖瘦', shoulders: '肩宽', head: '头身比', legs: '腿长'};
+const tabs = {body: '身材', features: '五官', hair: '发型', wardrobe: '穿搭', decal: '涂鸦'};
+const axes = {height: '身高', build: '胖瘦', shoulders: '肩宽', head: '头大小', legs: '腿长'};
 const inspiration = [
   ['大叔', [170, 65, 20, -5, -35], {hairStyle: 14, hairColor: 10, top: 4}, {mustache: 1}],
   ['阿姨', [158, 35, -20, 10, -20], {hairStyle: 10, glasses: 1, top: 5, shirtColor: 2}, {}],
@@ -23,7 +23,8 @@ const cardGroups = {
   wardrobe: {top: '上装', bottoms: '下装', shoes: '鞋款', glasses: '眼镜',
     hat: '帽子', backpack: '背包', earrings: '耳饰'},
 };
-const slotNames = ['肤色', '发色', '瞳色', '上衣色', '饰边', '裤色', '鞋色', '帽色', '包色'];
+const slotNames = {skin: '肤色', hair: '发色', iris: '瞳色', shirt: '上衣色',
+  trim: '饰边', bottoms: '裤色', shoes: '鞋色', hat: '帽色', bag: '包色'};
 const hex = value => '#' + value.toString(16).padStart(6, '0').toUpperCase();
 const enumColors = {
   skin: ['skinTone', [...PLAYER_APPEARANCE_OPTIONS.skinTone, 0xf1b294, 0xa06946]],
@@ -36,9 +37,12 @@ const shoeColors = [0x24272a, 0xeee1cc, 0x445142, 0x21414b, 0xe1ece8, 0x634135, 
 const swatches = ['#F35649', '#FF9B36', '#FFDA83', '#85C276', '#5CA8AB', '#4D88B2',
   '#8E81B0', '#EE557D', '#F7F3ED', '#28292B', '#9B6A52', '#000000'];
 const pickerTools = {pen: '铅笔', eraser: '橡皮', picker: '吸管', fill: '填充'};
-const views = [['character-face', '正脸', 0, 'face'], ['character-full', '3/4', 32, 'full'],
-  ['character-side', '侧面', 90, 'full'], ['character-back', '背面', 180, 'full']];
-const actionNames = ['站立', '步行', '轻跑', '骑行', '挥手'];
+const actionNames = {idle: '站立', walk: '步行', run: '轻跑', wave: '挥手'};
+const actionOrder = Object.keys(actionNames);
+const names = ['湘江晚风', '橘洲听雨', '坡子街食客', '五一漫步者', '岳麓青衫'];
+const tabSlot = {body: 'skin', features: 'iris', hair: 'hair'};
+const wardrobe = {shirt: ['上衣', ['top']], trim: ['饰边', ['glasses', 'earrings']],
+  bottoms: ['下装', ['bottoms']], shoes: ['鞋', ['shoes']], hat: ['帽', ['hat']], bag: ['包', ['backpack']]};
 const validHex = /^#[0-9a-f]{6}$/i;
 
 export function readPlayerAppearance(value) {
@@ -70,10 +74,12 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
   const status = $('character-preview-status'), options = $('character-options');
   const tabBar = $('character-tabs'), header = $('character-toolbar');
   const localized = [], ariaLabels = [], panelMap = new Map(), cardControls = [], morphControls = [];
-  const previewControls = [], actionControls = [], viewControls = [], colorTabs = [], historyControls = [];
-  const recents = [];
-  let session, preview, observer, worldWasInert, enterOnConfirm, activeTab, returnView, drag, editing;
-  let activeSlot = 'shirt', pixelColor = swatches[0], activeTool = 'pen';
+  const historyControls = [];
+  const resident = $('character-resident'), drawer = $('character-drawer'), settings = $('settings-panel');
+  const next = $('character-next'), save = $('character-save'), adjust = $('character-adjust');
+  let session, preview, observer, worldWasInert, settingsWasInert, enterOnConfirm, activeTab, returnView, drag, editing;
+  let activeSlot = 'skin', outfitSlot = 'shirt', pixelColor = swatches[0], activeTool = 'pen';
+  let nameView, fresh, landingDate, lastLook = -1;
 
   function element(tag, parent, caption) {
     const node = document.createElement(tag);
@@ -105,40 +111,46 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     return element('h3', parent, caption);
   }
 
-  const nicknameLabel = element('label', header);
-  element('span', nicknameLabel, '昵称（选填）');
-  const nickname = element('input', nicknameLabel);
+  function icon(parent, glyph, caption, action, id) {
+    const node = button(parent, null, action, id);
+    node.textContent = glyph;
+    node.className = 'workshop-icon';
+    label(node, caption);
+    label(node, caption, 'title');
+    return node;
+  }
+
+  const nameField = $('character-name-field');
+  const nicknameLabel = element('label', nameField, '给自己起个昵称');
+  nicknameLabel.htmlFor = 'character-nickname';
+  const nameRow = group(nameField, 'resident-name-row');
+  const nickname = element('input', nameRow);
   nickname.id = 'character-nickname';
   nickname.type = 'text';
   nickname.autocomplete = 'off';
   nickname.setAttribute('aria-describedby', 'character-nickname-status');
-  const feedback = element('small', nicknameLabel);
+  label(nickname, '昵称（选填）', 'placeholder');
+  icon(nameRow, '🎲', '试个长沙昵称', () => {
+    const choices = names.filter(name => name !== nickname.value);
+    nickname.value = choices[Math.floor(Math.random() * choices.length)];
+    syncNickname();
+  }, 'character-name-random');
+  const nameMeta = group(nameField, 'resident-name-meta');
+  const feedback = element('small', nameMeta);
   feedback.id = 'character-nickname-status';
   feedback.setAttribute('aria-live', 'polite');
-  let nicknameError = '';
-  function clearNicknameFeedback() {
-    nicknameError = feedback.textContent = '';
-    nickname.setAttribute('aria-invalid', 'false');
-  }
+  const count = element('span', nameMeta);
+  nickname.addEventListener('input', syncNickname);
 
-  nickname.onchange = updateNickname;
-  nickname.addEventListener('input', clearNicknameFeedback);
-
-  function updateNickname() {
-    if (!session) return false;
-    clearNicknameFeedback();
-    if (nickname.value === session.identity.nickname) return true;
-    const result = nickname.value === '' ? session.clearNickname() : session.setNickname(nickname.value);
-    if (result.ok) {
-      nickname.value = session.identity.nickname;
-      syncHistory();
-      return true;
-    }
-    nicknameError = result.code === 'NICKNAME_TOO_LONG'
-      ? '昵称最多 12 个字。' : '请输入文字或数字，可用空格、间隔号、连字符或下划线分隔。';
-    feedback.textContent = t(nicknameError);
-    nickname.setAttribute('aria-invalid', 'true');
-    return false;
+  function syncNickname() {
+    const value = nickname.value;
+    const result = value === '' ? {ok: true} : validateCharacterNickname(value);
+    count.textContent = [...value.trim()].length + ' / 12';
+    const message = result.code === 'NICKNAME_TOO_LONG' ? '昵称最多 12 个字。'
+      : '请输入文字或数字，可用空格、间隔号、连字符或下划线分隔。';
+    feedback.textContent = result.ok ? '' : t(message);
+    nickname.setAttribute('aria-invalid', String(!result.ok));
+    return result.ok;
   }
 
   function addHistory(parent) {
@@ -147,7 +159,23 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     historyControls.push({undo, redo});
   }
 
-  addHistory(group(header, 'workshop-history'));
+  icon(header, '🎲', '随机造型', randomizeLook, 'character-random');
+  const undo = icon(header, '↩', '撤销', () => travelHistory('undo'), 'character-undo');
+  historyControls.push({undo});
+  const actionButton = icon(header, '▶', '切换动作', cycleAction, 'character-action');
+
+  function randomizeLook() {
+    if (!session) return;
+    finishEdit();
+    pixel.cancel();
+    lastLook = (lastLook + 1 + Math.floor(Math.random() * (inspiration.length - 1))) % inspiration.length;
+    const [name, values, look, faceLook] = inspiration[lastLook];
+    const patch = {...look, bodyMorph: Object.fromEntries(Object.keys(axes).map((axis, i) => [axis, values[i]])),
+      customColors: {hair: null, shirt: null}};
+    if (!session.isLocked('faceShape')) Object.assign(patch, faceLook);
+    if (name === '搞怪' && !session.identity.pixelDecal) patch.pixelDecal = encodeDecalPixels(PIXEL_STICKERS[0].pixels());
+    apply(session.updateEdit(patch), {reloadPixels: Boolean(patch.pixelDecal)});
+  }
   label(tabBar, '造型分类');
   tabBar.setAttribute('role', 'tablist');
   const tabKeys = Object.keys(tabs);
@@ -172,24 +200,6 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     panelMap.set(key, {tab, panel});
   }
   const body = panelMap.get('body').panel;
-  heading(body, '起手灵感');
-  const inspirationGrid = group(body, 'workshop-inspiration');
-  for (const [name, values, look, faceLook] of inspiration) {
-    const card = button(inspirationGrid, null, () => {
-      const patch = {...look, bodyMorph: Object.fromEntries(Object.keys(axes).map((axis, i) => [axis, values[i]]))};
-      if (!session.isLocked('faceShape')) Object.assign(patch, faceLook);
-      if (name === '搞怪') patch.pixelDecal = encodeDecalPixels(PIXEL_STICKERS[0].pixels());
-      apply(session.updateEdit(patch), {reloadPixels: Boolean(patch.pixelDecal)});
-    });
-    const silhouette = element('span', card);
-    silhouette.className = 'workshop-silhouette';
-    silhouette.setAttribute('aria-hidden', 'true');
-    silhouette.style.setProperty('--stature', String(values[0] / 190));
-    silhouette.style.setProperty('--width', String(1 + (values[1] + values[2]) / 390));
-    silhouette.style.setProperty('--head', String(1 + values[3] / 390));
-    element('span', card, name);
-  }
-  heading(body, '比例');
   for (const [axis, caption] of Object.entries(axes)) {
     const row = group(body, 'workshop-axis');
     const title = element('label', row, caption);
@@ -202,19 +212,26 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     const value = element('output', row);
     value.setAttribute('for', input.id);
     value.setAttribute('aria-live', 'off');
-    const reset = button(row, '恢复', () => apply(session.resetOption('bodyMorph.' + axis)));
-    label(reset, caption + '恢复');
     bindContinuous(input, () => ({bodyMorph: {[axis]: Number(input.value)}}));
     morphControls.push({axis, input, value});
   }
 
   const faceLocked = element('p', panelMap.get('features').panel, '五官与肤色在角色创建后固定。');
   faceLocked.className = 'workshop-notice';
+  const outfit = panelMap.get('wardrobe').panel;
+  const outfitBar = group(outfit, 'workshop-color-parts');
+  const outfitParts = Object.entries(wardrobe).map(([slot, [caption]]) =>
+    [slot, button(outfitBar, caption, () => selectOutfit(slot), 'character-clothes-' + slot)]);
+  const outfitRows = new Map();
   for (const [tab, fields] of Object.entries(cardGroups)) {
     const panel = panelMap.get(tab).panel;
     for (const [field, caption] of Object.entries(fields)) {
-      heading(panel, caption);
-      const row = group(panel, 'workshop-cards');
+      const container = group(panel, 'workshop-card-group');
+      if (tab === 'features' || field === 'earrings') heading(container, caption);
+      const row = group(container, 'workshop-cards');
+      row.setAttribute('role', 'group');
+      label(row, caption);
+      if (tab === 'wardrobe') outfitRows.set(field, container);
       CHARACTER_V2_OPTIONS[field].forEach((name, index) => {
         const card = button(row, null, () => apply(session.setOption(field, index)), 'character-' + field + '-' + index);
         if (field === 'hairStyle' || field === 'top') {
@@ -229,33 +246,47 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     }
   }
 
-  const colors = panelMap.get('colors').panel;
-  const colorParts = group(colors, 'workshop-color-parts');
-  for (const [index, slot] of CHARACTER_COLOR_SLOTS.entries()) {
-    const control = button(colorParts, slotNames[index], () => {
-      finishEdit();
-      activeSlot = slot;
-      syncColors(session.identity);
-    });
-    colorTabs.push({slot, control});
-  }
-  const colorLocked = element('p', colors, '此部位已锁定');
-  colorLocked.className = 'workshop-notice';
-  heading(colors, '原色');
-  const originalColors = group(colors, 'workshop-swatches');
-  const originals = Array.from({length: 12}, (_, index) => button(originalColors, null, () => {
-    const field = enumColors[activeSlot]?.[0];
-    const result = field ? session.setOption(field, index) : session.updateEdit({customColors: {[activeSlot]: null}});
-    apply(result);
+  const colors = group(body, 'workshop-colors');
+  const colorTitle = element('p', colors);
+  const dots = group(colors, 'workshop-swatches');
+  const paletteButtons = Array.from({length: 12}, (_, index) => button(dots, null, () => {
+    finishEdit();
+    const [field, values] = colorPalette(activeSlot);
+    if (field) apply(session.setOption(field, index));
+    else commitColor(index === 0 ? null : hex(values[index]));
   }));
-  heading(colors, '常用色');
-  const common = group(colors, 'workshop-swatches');
-  const commonButtons = swatches.map(value => makeSwatch(common, value, () => commitColor(value)));
-  heading(colors, '最近使用');
-  const recent = group(colors, 'workshop-swatches');
-  const recentEmpty = element('span', recent, '暂无记录');
-  const recentButtons = Array.from({length: 8}, (_, index) => button(recent, null, () => commitColor(recents[index])));
   const colorRow = group(colors, 'workshop-color-fields');
+  colorRow.id = 'character-custom-colors';
+  colorRow.hidden = true;
+  const customButton = button(dots, null, () => {
+    colorRow.hidden = !colorRow.hidden;
+    customButton.setAttribute('aria-expanded', String(!colorRow.hidden));
+    if (!colorRow.hidden) colorRow.scrollIntoView({block: 'nearest'});
+  }, 'character-custom-color');
+  customButton.className = 'workshop-rainbow';
+  customButton.setAttribute('aria-controls', colorRow.id);
+  label(customButton, '自定义颜色');
+
+  function colorPalette(slot) {
+    return enumColors[slot] ?? [null, [null, ...PLAYER_APPEARANCE_OPTIONS.shirtColor.slice(0, 6)]];
+  }
+
+  function selectOutfit(slot) {
+    finishEdit();
+    outfitSlot = slot;
+    for (const [key, control] of outfitParts) pressed(control, key === slot);
+    for (const [field, row] of outfitRows) row.hidden = !wardrobe[slot][1].includes(field);
+    selectColors(outfit, slot);
+  }
+
+  function selectColors(panel, slot) {
+    activeSlot = slot;
+    panel.append(colors);
+    colorRow.hidden = true;
+    customButton.setAttribute('aria-expanded', 'false');
+    syncColors(session.identity);
+  }
+
   const native = colorField(colorRow, '取色', 'color');
   const hexField = colorField(colorRow, 'HEX', 'text');
   hexField.maxLength = 7;
@@ -279,11 +310,7 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
       else syncColors(session.identity);
     };
   }
-  bindContinuous(native, () => ({customColors: {[activeSlot]: native.value.toUpperCase()}}), () => native.value.toUpperCase());
-  button(colors, '恢复本项', () => {
-    const field = enumColors[activeSlot]?.[0] ?? 'customColors.' + activeSlot;
-    apply(session.resetOption(field));
-  }, 'character-color-reset');
+  bindContinuous(native, () => ({customColors: {[activeSlot]: native.value.toUpperCase()}}));
 
   function colorField(parent, caption, type) {
     const field = element('label', parent);
@@ -299,55 +326,33 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     node.title = caption;
   }
 
-  function makeSwatch(parent, value, select) {
-    const control = button(parent, null, select);
-    paintSwatch(control, value);
-    return control;
-  }
-
-  function rememberColor(value) {
-    const index = recents.indexOf(value);
-    if (index >= 0) recents.splice(index, 1);
-    recents.unshift(value);
-    if (recents.length > 8) recents.pop();
-  }
-
   function commitColor(value) {
-    const result = session.updateEdit({customColors: {[activeSlot]: value}});
-    if (result.changed) rememberColor(value);
-    apply(result);
+    finishEdit();
+    apply(session.updateEdit({customColors: {[activeSlot]: value}}));
   }
 
   function syncColors(identity, source) {
     const custom = identity.customColors?.[activeSlot];
     const current = custom ?? baseColor(identity, activeSlot);
     const locked = session.isLocked(activeSlot);
-    colorLocked.hidden = !locked;
-    for (const {slot, control} of colorTabs) pressed(control, slot === activeSlot);
-    const [field, values] = enumColors[activeSlot] ?? [];
-    originals.forEach((node, index) => {
-      node.hidden = index >= (values?.length ?? 1);
+    colorTitle.textContent = t(slotNames[activeSlot]);
+    colorTitle.className = locked ? 'is-locked' : '';
+    const [field, values] = colorPalette(activeSlot);
+    paletteButtons.forEach((node, index) => {
+      node.hidden = index >= values.length;
       if (node.hidden) return;
       node.disabled = locked;
-      paintSwatch(node, values ? hex(values[index]) : baseColor(identity, activeSlot),
-        field ? t(CHARACTER_V2_OPTIONS[field][index]) : t('使用原色'));
-      pressed(node, !custom && (!field || identity[field] === index));
+      const value = values[index];
+      paintSwatch(node, value === null ? baseColor(identity, activeSlot) : hex(value),
+        field ? t(CHARACTER_V2_OPTIONS[field][index]) : value === null ? t('使用原色') : hex(value));
+      pressed(node, !custom && (field ? identity[field] === index : index === 0) ||
+        Boolean(custom && !field && value !== null && custom === hex(value)));
     });
-    commonButtons.forEach((node, index) => {
-      node.disabled = locked;
-      pressed(node, custom === swatches[index]);
-    });
-    recentEmpty.hidden = !!recents.length;
-    recentButtons.forEach((node, index) => {
-      node.hidden = !recents[index];
-      node.disabled = locked;
-      if (recents[index]) paintSwatch(node, recents[index]);
-      pressed(node, Boolean(custom && custom === recents[index]));
-    });
+    pressed(customButton, Boolean(custom));
     if (source !== native) native.value = current;
     if (document.activeElement !== hexField || source === native) hexField.value = current;
     rgbBytes(current).forEach((value, index) => { channels[index].value = String(value); });
-    for (const input of [native, hexField, ...channels, $('character-color-reset')]) input.disabled = locked;
+    for (const input of [native, hexField, ...channels, customButton]) input.disabled = locked;
   }
 
   const decal = panelMap.get('decal').panel;
@@ -375,7 +380,7 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
   const artArea = group(decal, 'workshop-art');
   const boardScroll = group(artArea, 'workshop-board-scroll');
   const board = group(boardScroll, 'workshop-board');
-  const pixelCanvas = label(element('canvas', board), '胸画画板。方向键移动，空格绘制。');
+  const pixelCanvas = label(element('canvas', board), '涂鸦画板。方向键移动，空格绘制。');
   pixelCanvas.id = 'character-pixel-canvas';
   pixelCanvas.tabIndex = 0;
   const pixelCursor = element('span', board);
@@ -422,33 +427,16 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     pixel.setPixels(identity.pixelDecal ? decodeDecalPixels(identity.pixelDecal.rgba) : null);
   }
 
-  for (const [id, caption, angle, view] of views) {
-    const control = $(id);
-    localized.push([control, caption]);
-    control.onclick = () => setView(view, angle);
-    viewControls.push({control, angle, view});
-    previewControls.push(control);
-  }
-  const actionRow = $('character-actions-preview');
-  label(actionRow, '试演动作');
-  CHARACTER_PREVIEW_ACTIONS.forEach((id, index) => {
-    const control = button(actionRow, actionNames[index], () => {
-      if (!session?.setAction(id)) return;
-      if (id !== 'idle' && session.preview.view !== 'full') setView('full', session.preview.angle);
-      updatePreview(() => preview?.setAction?.(id));
-      syncPreviewButtons();
-    });
-    actionControls.push({control, id});
-    previewControls.push(control);
-  });
   label(canvas, '人物外观预览');
-  label($('character-views'), '预览角度');
-  localized.push([status, '预览暂不可用，仍可选择外观。'], [$('character-cancel'), '取消修改']);
+  label($('character-cancel'), '返回');
+  localized.push([status, '预览暂不可用，仍可选择外观。'], [$('character-title'), '方块世界'],
+    [next, '下一步'], [save, '保存造型'], [adjust, '← 返回微调'],
+    [$('character-confirm'), '确认落户 · 进入长沙'], [$('character-resident-title'), '市民名片'],
+    [$('character-resident-place'), '长沙 · 五一广场'], [trigger, '更换造型']);
 
   function showAngle(angle) {
     session.setAngle(angle);
     updatePreview(() => preview?.setAngle?.(session.preview.angle));
-    syncPreviewButtons();
   }
 
   function setView(view, angle) {
@@ -457,14 +445,29 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     showAngle(angle);
   }
 
-  function syncPreviewButtons() {
-    const state = session.preview;
-    for (const {control, view, angle} of viewControls) pressed(control, state.view === view && state.angle === angle);
-    for (const {control, id} of actionControls) pressed(control, state.action === id);
+  function setAction(value) {
+    session.setAction(value);
+    updatePreview(() => preview?.setAction?.(value));
+    syncAction();
+  }
+
+  function syncAction() {
+    const caption = t('切换动作') + ' · ' + t(actionNames[session.preview.action]);
+    actionButton.setAttribute('aria-label', caption);
+    actionButton.title = caption;
+  }
+
+  function cycleAction() {
+    if (!session || nameView) return;
+    const index = actionOrder.indexOf(session.preview.action);
+    const value = actionOrder[(index + 1) % actionOrder.length];
+    if (session.preview.view !== 'full') setView('full', session.preview.angle);
+    if (returnView) returnView = {...returnView, action: value};
+    setAction(value);
   }
 
   canvas.addEventListener('pointerdown', event => {
-    if (!preview || drag || event.isPrimary === false || event.button !== 0) return;
+    if (!preview || nameView || drag || event.isPrimary === false || event.button !== 0) return;
     drag = {id: event.pointerId, x: event.clientX, angle: session.preview.angle};
     canvas.setPointerCapture(drag.id);
   });
@@ -488,15 +491,13 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     const focusView = key === 'features' ? 'face' : key === 'decal' ? 'chest' : null;
     if (focusView) {
       returnView ??= session.preview;
-      session.setAction('idle');
-      updatePreview(() => preview?.setAction?.('idle'));
+      setAction('idle');
       setView(focusView, 0);
     } else if (returnView) {
       const {view, angle, action} = returnView;
       returnView = undefined;
-      session.setAction(action);
       setView(view, angle);
-      updatePreview(() => preview?.setAction?.(action));
+      setAction(action);
     }
     activeTab = key;
     for (const [id, {tab, panel}] of panelMap) {
@@ -505,10 +506,12 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
       tab.tabIndex = selected ? 0 : -1;
       panel.hidden = !selected;
     }
+    if (key === 'wardrobe') selectOutfit(outfitSlot);
+    else if (tabSlot[key]) selectColors(panelMap.get(key).panel, tabSlot[key]);
     options.scrollTop = 0;
   }
 
-  function bindContinuous(input, patch, recentColor) {
+  function bindContinuous(input, patch) {
     const rangeKey = key => ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(key);
     let keyboardEditing = false;
     if (input.type === 'range') {
@@ -524,7 +527,7 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
       if (editing?.input !== input) {
         finishEdit();
         session.beginEdit();
-        editing = {input, recentColor};
+        editing = {input};
       }
       apply(session.updateEdit(patch()), {source: input});
     };
@@ -543,10 +546,8 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
 
   function finishEdit(cancel = false) {
     if (!editing) return;
-    const {recentColor} = editing;
     editing = undefined;
     const result = session.endEdit({cancel});
-    if (result.changed && recentColor) rememberColor(recentColor());
     apply(result, {visual: false});
     if (cancel) updatePreview(() => preview?.setAppearance(session.identity));
   }
@@ -557,10 +558,6 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     const prior = session.identity;
     if (!session[direction]()) return;
     const next = session.identity;
-    if (nickname.value === prior.nickname) {
-      nickname.value = next.nickname;
-      clearNicknameFeedback();
-    }
     const changedDecal = prior.pixelDecal?.rgba !== next.pixelDecal?.rgba;
     const changedLook = Object.keys({...prior, ...next}).some(field =>
       field !== 'pixelDecal' && field !== 'nickname' && JSON.stringify(prior[field]) !== JSON.stringify(next[field]));
@@ -581,7 +578,7 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
   function syncHistory() {
     for (const {undo, redo} of historyControls) {
       undo.disabled = !session.canUndo;
-      redo.disabled = !session.canRedo;
+      if (redo) redo.disabled = !session.canRedo;
     }
   }
 
@@ -589,6 +586,7 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     for (const {axis, input, value} of morphControls) {
       const number = identity.bodyMorph?.[axis] ?? BODY_MORPH_DEFAULTS[axis];
       if (source !== input) input.value = String(number);
+      input.style.setProperty('--fill', (number - Number(input.min)) / (Number(input.max) - Number(input.min)) * 100 + '%');
       value.textContent = axis === 'height' ? number + ' cm' : (number > 0 ? '+' : '') + number;
     }
     for (const {field, index, card} of cardControls) {
@@ -603,13 +601,18 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
   function newSave() { return typeof isNewSave === 'function' ? isNewSave() : isNewSave; }
 
   function locale() {
-    $('character-title').textContent = t(newSave() ? '创建角色' : '编辑角色');
-    $('character-confirm').textContent = t(enterOnConfirm ? '以此造型进城' : '用这个造型');
     for (const [node, caption] of localized) node.textContent = t(caption);
     for (const [node, caption, attribute] of ariaLabels) node.setAttribute(attribute, t(caption));
     zoom.textContent = t(boardScroll.classList.contains('is-zoomed') ? '缩小' : '放大');
-    feedback.textContent = t(nicknameError);
-    if (session) syncColors(session.identity);
+    trigger.hidden = newSave();
+    syncNickname();
+    if (session) {
+      syncColors(session.identity);
+      syncAction();
+      $('character-resident-date').textContent = new Intl.DateTimeFormat(getLocale(), {
+        year: 'numeric', month: 'short', day: 'numeric', timeZone: 'Asia/Shanghai',
+      }).format(landingDate);
+    }
   }
 
   function releasePreview() {
@@ -624,8 +627,8 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     releasePreview();
     canvas.hidden = true;
     status.hidden = false;
-    for (const control of previewControls) control.disabled = true;
-    if (previewControls.includes(document.activeElement)) panelMap.get(activeTab)?.tab.focus();
+    actionButton.disabled = true;
+    if (document.activeElement === actionButton) panelMap.get(activeTab)?.tab.focus();
   }
 
   function updatePreview(update) {
@@ -635,17 +638,27 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
   function open({enter = false} = {}) {
     if (session || trigger.disabled || welcome.hidden) return;
     enterOnConfirm = enter;
+    fresh = newSave();
+    landingDate = new Date();
     const initialPreview = {view: 'full', angle: 32, action: 'idle'};
-    session = createCharacterCreationSession({initial: getAppearance(), isNewSave: newSave(), ...initialPreview});
+    session = createCharacterCreationSession({initial: getAppearance(), isNewSave: fresh, ...initialPreview});
     worldWasInert = world.inert;
     world.inert = true;
+    settingsWasInert = settings.inert;
+    settings.inert = true;
+    welcome.inert = true;
     actions.hidden = true;
     editor.hidden = false;
+    resident.hidden = false;
+    resident.inert = true;
+    editor.setAttribute('data-step', 'shape');
     trigger.setAttribute('aria-expanded', 'true');
     status.hidden = true;
     canvas.hidden = false;
-    for (const control of previewControls) control.disabled = false;
-    activeSlot = 'shirt';
+    actionButton.disabled = false;
+    next.hidden = !fresh;
+    save.hidden = fresh;
+    outfitSlot = 'shirt';
     boardScroll.classList.remove('is-zoomed', 'is-panning');
     pan.hidden = true;
     pressed(pan, false);
@@ -654,11 +667,9 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     selectTool('pen');
     selectTab('body');
     nickname.value = session.identity.nickname;
-    clearNicknameFeedback();
     loadPixels(session.identity);
     syncControls(session.identity);
     locale();
-    syncPreviewButtons();
     updatePreview(() => {
       preview = previewFactory({canvas, appearance: session.identity, ...initialPreview});
       observer = observeSize(() => updatePreview(() => preview?.resize()));
@@ -671,28 +682,72 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     if (!session) return;
     pixel.cancel();
     stopRotation();
-    session = editing = activeTab = returnView = undefined;
+    session = editing = activeTab = returnView = nameView = undefined;
     releasePreview();
     editor.hidden = true;
+    resident.hidden = true;
+    drawer.inert = false;
     actions.hidden = false;
     trigger.setAttribute('aria-expanded', 'false');
     world.inert = worldWasInert;
+    settings.inert = settingsWasInert;
+    welcome.inert = false;
     if (restoreFocus) (enterOnConfirm ? $('start-button') : trigger).focus();
   }
 
-  trigger.onclick = open;
-  $('character-cancel').onclick = () => close();
-  $('character-confirm').onclick = () => {
-    if (!session) return;
+  function showName() {
+    if (!session || !fresh || nameView) return;
     pixel.cancel();
     finishEdit();
-    if (!updateNickname()) {
-      nickname.focus();
-      return;
+    stopRotation();
+    nameView = session.preview;
+    drawer.inert = true;
+    resident.inert = false;
+    editor.setAttribute('data-step', 'name');
+    setView('full', 0);
+    setAction('wave');
+    const title = $('character-resident-title');
+    title.tabIndex = -1;
+    title.focus({preventScroll: true});
+  }
+
+  function backToShape() {
+    const {view, angle, action} = nameView;
+    nameView = undefined;
+    drawer.inert = false;
+    resident.inert = true;
+    editor.setAttribute('data-step', 'shape');
+    setAction(action);
+    setView(view, angle);
+    next.focus({preventScroll: true});
+  }
+
+  function complete() {
+    if (!session || (fresh && !nameView)) return;
+    pixel.cancel();
+    finishEdit();
+    if (fresh) {
+      if (!syncNickname()) {
+        nickname.focus();
+        return;
+      }
+      if (nickname.value) session.setNickname(nickname.value);
+      else session.clearNickname();
     }
     const identity = session.identity;
     close();
     onConfirm(identity, {enter: enterOnConfirm});
+    trigger.hidden = newSave();
+  }
+
+  trigger.onclick = () => open();
+  $('character-cancel').onclick = () => close();
+  next.onclick = showName;
+  save.onclick = complete;
+  adjust.onclick = backToShape;
+  resident.onsubmit = event => {
+    event.preventDefault();
+    complete();
   };
   const cancelGestures = () => {
     pixel.cancel();
@@ -701,8 +756,18 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
   };
   document.defaultView?.addEventListener('blur', cancelGestures);
   canvas.addEventListener('webglcontextlost', () => { if (session) previewUnavailable(); });
-  welcome.addEventListener('keydown', event => {
+  editor.addEventListener('keydown', event => {
     if (!session || event.key === 'Escape') return;
+    if (event.key === 'Tab') {
+      const focusable = [...editor.querySelectorAll('button:not(:disabled), input:not(:disabled), [tabindex]')]
+        .filter(node => node.tabIndex >= 0 && node.getClientRects().length && !node.closest('[inert]') &&
+          document.defaultView.getComputedStyle(node).visibility === 'visible');
+      const first = focusable[0], last = focusable.at(-1);
+      if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    }
     event.stopPropagation();
     const typing = ['INPUT', 'TEXTAREA'].includes(event.target?.tagName) && event.target.type !== 'range';
     if (!typing && (event.ctrlKey || event.metaKey) && ['z', 'y'].includes(event.key.toLowerCase())) {
@@ -714,9 +779,10 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     if (!session || event.key !== 'Escape' || event.defaultPrevented) return;
     event.stopPropagation();
     event.preventDefault();
-    close();
-  });
-  welcome.addEventListener('keyup', event => { if (session) event.stopPropagation(); });
+    if (nameView) backToShape();
+    else close();
+  }, true);
+  editor.addEventListener('keyup', event => { if (session) event.stopPropagation(); });
   locale();
   return {locale, open, close};
 }
