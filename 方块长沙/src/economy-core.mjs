@@ -14,7 +14,7 @@ import { FISH_SALE_ACTIVITY_ID, FISH_SALE_PREFIX, quoteCatch, quoteFishMarketV2 
 import { FISHING_CATCH_POOL_V2 } from './fishing-catalog.mjs';
 import { advanceNightMarketPickup, quoteNightMarketOrder, recordNightMarketPickup } from './night-market.mjs';
 import { quoteMilkTeaOrder } from './changsha-milktea.mjs';
-import { isOfflineNoodleSettlement, quoteNoodleBowl } from './noodle-shop.mjs';
+import { quoteNoodleBowl, readNoodleReceipt } from './noodle-shop.mjs';
 import { t } from './i18n.mjs';
 import { evaluateLeaseStatus, endHousingLease, housingSpec, quoteHousingContract } from './housing-catalog.mjs';
 import { commitVehiclePickup, evictExpiredLeaseVehicles, parkVehicleInGarage, reclaimCustodyVehicle,
@@ -102,7 +102,7 @@ function assetDefaults() {
 
 export function createEconomyState() {
   return {
-    namespace: 'offline',
+    namespace: 'personal',
     currency: CURRENCY.id,
     balance: 0,
     inventory: {},
@@ -152,7 +152,7 @@ function activeRental(state, nowMs) {
 }
 
 function isState(state) {
-  return state?.namespace === 'offline' && state.currency === CURRENCY.id &&
+  return state?.currency === CURRENCY.id &&
     Number.isSafeInteger(state.balance) && state.balance >= 0 &&
     [state.inventory, state.equipment, state.orders, state.settlements, state.operations].every(isRecord);
 }
@@ -238,7 +238,6 @@ function cityLifeMovement(state, { operationId, kind, quote, intent, direction, 
       }
       return economyResult(recorded ? C.DUPLICATE_OPERATION : order.code);
     }
-    if (order.meta?.ledgerScope === 'lan-room') return economyResult(C.INVALID_OUTCOME);
     const { amount, meta, appearance, effects } = order;
     fingerprint = canonicalIntent({ amount, meta, appearance, effects });
   }
@@ -260,7 +259,6 @@ function cityLifeMovement(state, { operationId, kind, quote, intent, direction, 
 
   order ??= quote(state);
   if (!order.ok) return economyResult(order.code);
-  if (order.meta?.ledgerScope === 'lan-room') return economyResult(C.INVALID_OUTCOME);
   if (!Number.isSafeInteger(order.amount) || order.amount <= 0) return economyResult(C.INVALID_ID);
   const businessKey = isId(businessId ?? order.meta?.settlementId)
     ? JSON.stringify([kind, businessId ?? order.meta.settlementId]) : null;
@@ -304,7 +302,7 @@ export function debitFoodOrder(state, { operationId, order, playerPosition, kind
       pickup = recordNightMarketPickup(current, quote, operationId);
       if (!pickup.ok) return pickup;
       return { ok: true, amount: quote.amount, label: quote.mealLabel,
-        meta: { shopId: quote.stallId, ledgerScope: 'offline', ticketId: pickup.ticket.id } };
+        meta: { shopId: quote.stallId, ticketId: pickup.ticket.id } };
     } });
     if (!result.ok) return result;
     const snapshot = result.replayed ? result.snapshot
@@ -315,7 +313,7 @@ export function debitFoodOrder(state, { operationId, order, playerPosition, kind
   const quoteOrder = kind === 'milk-tea' ? quoteMilkTeaOrder : quoteNoodleBowl;
   return cityLifeMovement(state, { operationId, kind, intent, direction: -1, quote: () => {
     const quote = quoteOrder({ ...intent, pricingContext: { playerPos: playerPosition() } });
-    return quote.ok ? { ...quote, label: quote.label(t), meta: { shopId: quote.shopId, ledgerScope: 'offline' },
+    return quote.ok ? { ...quote, label: quote.label(t), meta: { shopId: quote.shopId },
       effects: [{ type: 'prepared-food', kind, ...quote.effect }] } : quote;
   } });
 }
@@ -330,14 +328,15 @@ export function updateNightMarketPickup(state, { operationId, action, playerPosi
     ticket: next.ticket, replayed: next.replayed };
 }
 
-export function creditNoodleShift(state, receipt) {
-  if (!isOfflineNoodleSettlement(receipt)) return economyResult(C.INVALID_OUTCOME);
+export function creditNoodleShift(state, input, actorId) {
+  const receipt = readNoodleReceipt(input);
+  if (!receipt || receipt.actorId !== actorId) return economyResult(C.INVALID_OUTCOME);
   return cityLifeMovement(state, {
-    operationId: receipt.id, kind: 'noodle-shift', intent: receipt, direction: 1,
-    businessId: receipt.id,
-    quote: () => ({
-      ok: true, amount: receipt.amount, label: t('米粉铺工钱'), meta: { ledgerScope: receipt.ledgerScope },
-    }),
+    operationId: receipt.eventId, kind: receipt.kind, intent: receipt, direction: 1,
+    quote: () => ({ ok: true, amount: receipt.amount, label: t('米粉铺工钱'), meta: {
+      eventId: receipt.eventId, receiptId: receipt.id, cityId: receipt.cityId, shopId: receipt.shopId,
+      actorId: receipt.actorId, provenance: receipt.provenance,
+    } }),
   });
 }
 
@@ -355,12 +354,14 @@ export function readEconomyState(state, { includeLedger = false } = {}) {
   return snapshot ? economyResult(C.OK, snapshot) : economyResult(C.INVALID_STATE);
 }
 
-export function settleDriverOrder(state, input) {
+export function settleDriverOrder(state, input, expectedActorId) {
   state = normalizeState(state);
   if (!state) return economyResult(C.INVALID_STATE);
-  const { ledgerScope, settlementKey, orderId, fareYuan, rating, ratingReasons, tier,
+  const { actorId, provenance, ledgerScope, settlementKey, orderId, fareYuan, rating, ratingReasons, tier,
     rawDistanceM, billableDistanceM } = input ?? {};
-  if (ledgerScope !== 'offline' || typeof orderId !== 'string' ||
+  if ((actorId !== undefined || expectedActorId !== undefined) &&
+      (!isId(actorId) || actorId !== expectedActorId)) return economyResult(C.INVALID_OUTCOME);
+  if (typeof orderId !== 'string' ||
       !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,119}$/.test(orderId) || settlementKey !== `driver:${orderId}` ||
       !Number.isSafeInteger(fareYuan) || fareYuan <= 0 || !Object.hasOwn(TAXI_TIERS, tier) ||
       !Number.isInteger(rating) || rating < 1 || rating > 5 ||
@@ -370,12 +371,18 @@ export function settleDriverOrder(state, input) {
       billableDistanceM <= 0 || rawDistanceM < billableDistanceM) return economyResult(C.INVALID_OUTCOME);
   const business = state.receipts.business;
   const previous = Object.hasOwn(business, settlementKey) && business[settlementKey];
-  if (previous) return { ...economyResult(C.OK, state), receipt: previous, replayed: true };
+  if (previous) return previous.actorId === undefined || previous.actorId === actorId
+    ? { ...economyResult(C.OK, state), receipt: previous, replayed: true }
+    : economyResult(C.INVALID_OUTCOME);
   if (Object.hasOwn(state.operations, settlementKey)) return economyResult(C.DUPLICATE_OPERATION);
   const balance = state.balance + fareYuan;
   if (!Number.isSafeInteger(balance)) return economyResult(C.AMOUNT_OVERFLOW);
-  const receipt = { ledgerScope, settlementKey, orderId, fareYuan, rating, ratingReasons: [...ratingReasons],
-    tier, rawDistanceM, billableDistanceM };
+  const source = typeof provenance === 'string' ? provenance : typeof ledgerScope === 'string' ? ledgerScope : undefined;
+  const receipt = { settlementKey, orderId, fareYuan, rating, ratingReasons: [...ratingReasons],
+    tier, rawDistanceM, billableDistanceM,
+    ...(actorId !== undefined && { actorId }),
+    ...(typeof ledgerScope === 'string' && { ledgerScope }),
+    ...(typeof provenance === 'string' && { provenance }) };
   const history = state.driver.historyReceiptIds;
   const snapshot = recordMovement({
     ...state, balance,
@@ -383,7 +390,9 @@ export function settleDriverOrder(state, input) {
     receipts: { ...state.receipts, business: { ...business, [settlementKey]: receipt } },
     driver: { ...state.driver, activeOrder: null, historyReceiptIds: [...history, settlementKey],
       reputation: (state.driver.reputation * history.length + rating) / (history.length + 1) },
-  }, 'driver-order', fareYuan, '车费毛收入', { settlementId: settlementKey, ledgerScope });
+  }, 'driver-order', fareYuan, '车费毛收入', {
+    settlementId: settlementKey, ...(source !== undefined && { provenance: source }),
+  });
   return { ...economyResult(C.OK, snapshot), receipt };
 }
 
@@ -437,7 +446,7 @@ export function signHousingContract(state, { homeId, mode, periods = 1, operatio
         return economyResult(C.ALREADY_OWNED);
       }
       if (current?.lease && !current.lease.depositRefunded) return economyResult('housing-deposit-pending');
-      return { ok: true, amount: quote.total, label: home.name, meta: { homeId, ledgerScope: 'offline' } };
+      return { ok: true, amount: quote.total, label: home.name, meta: { homeId } };
     },
   });
   if (!result.ok || result.replayed) return result;
@@ -460,7 +469,7 @@ export function endHomeLease(state, { homeId, nowMs = Date.now() } = {}) {
   const credit = cityLifeMovement(state, {
     operationId: refundKey, kind: 'home-refund', direction: 1,
     intent: { homeId, leaseId: lease.operationId ?? lease.startsAt },
-    quote: () => ({ ok: true, amount: ended.refund, label: home.name, meta: { homeId, ledgerScope: 'offline' } }),
+    quote: () => ({ ok: true, amount: ended.refund, label: home.name, meta: { homeId } }),
   });
   if (!credit.ok) return credit;
   const snapshot = { ...credit.snapshot, homes: { ...state.homes, [homeId]: { lease: ended.lease } } };

@@ -5,7 +5,8 @@ import { pathToFileURL } from 'node:url';
 import { FISHING_SNAPSHOT_TTL_MS, GIFT_INVITE_MS, MAX_PAYLOAD_BYTES, MAX_ROOM_PEERS,
   CARPOOL_BOARD_RANGE, COOP_ACTIONS, COOP_CAPABILITY, NOODLE_ROOM_SHOP,
   RIDE_CAPABILITY, RIDE_CHALLENGE_ACTIONS, RIDE_HORN_COOLDOWN_MS, RIDE_SNAPSHOT_TTL_MS,
-  SOCIAL_CAPABILITY, legacyRoomState, staticRideDisplay, validateClientMessage } from './room-protocol.mjs';
+  PROTOCOL_VERSION, SOCIAL_CAPABILITY, legacyRoomState, noodleReceiptProtocolOK, staticRideDisplay,
+  validateClientMessage } from './room-protocol.mjs';
 import { createSeatOccupancy } from '../src/place-interactions.mjs';
 import { DELIVERY_ROUTES } from '../src/delivery-routes.mjs';
 import { createRideChallengeRoutes, createRideChallenges, deliveryRideRoutes } from '../src/ride-challenge.mjs';
@@ -14,6 +15,8 @@ import { vehicleSpec } from '../src/vehicle-contract.mjs';
 
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const guid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const NOODLE_RECEIPT_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_PENDING_NOODLE_RECEIPTS = 4096;
 
 function frame(opcode, payload) {
   const header = Buffer.alloc(payload.length < 126 ? 2 : 4);
@@ -136,18 +139,17 @@ function acceptOrigin(origin, allowed) {
   } catch { return false; }
 }
 
-function createRoomCoop(roomId, members, now) {
-  let shift, order = null, total = 0, coopTip = 0;
+function createRoomCoop(members, now, receipts) {
+  let shift, order = null;
   const participants = new Set(), locks = new Map(), carpools = new Map();
   const nearShop = state => state?.mode === 'walk' && isNearNoodleShop(state, NOODLE_ROOM_SHOP);
   const rideId = state => state?.mode === 'bike' ? state.ride?.kind ?? 'bike' : null;
-  function sendNoodles(peerId, peer, balances) {
-    peer.send({v: 1, type: 'noodle_state', participants: [...participants], locks: Object.fromEntries(locks),
-      order, roomLedger: {ledgerScope: 'lan-room', balance: balances[peerId] ?? 0, total, coopTip}});
+  function sendNoodles(peer) {
+    peer.send({v: PROTOCOL_VERSION, type: 'noodle_state', participants: [...participants],
+      locks: Object.fromEntries(locks), order});
   }
   function publishNoodles() {
-    const balances = shift.roomBalances();
-    for (const [id, peer] of members) if (peer.member.coop) sendNoodles(id, peer, balances);
+    for (const peer of members.values()) if (peer.member.coop) sendNoodles(peer);
   }
   function leaveShop(id) {
     if (!participants.delete(id)) return;
@@ -157,13 +159,14 @@ function createRoomCoop(roomId, members, now) {
   }
   function noodleAction(id, message) {
     const {type, station, orderId, preparation} = message;
+    if (!members.get(id).receivesNoodleReceipts) return 'NOODLE_UNSUPPORTED';
     if (type === 'noodle_leave') return leaveShop(id);
     if (!nearShop(members.get(id).state) || carpools.has(id)) return 'OUT_OF_SHOP_RANGE';
     if (type === 'noodle_join') {
       if (participants.has(id)) return;
       if (participants.size >= NOODLE_STATIONS.length) return 'NOODLE_SHIFT_FULL';
       if (shift) shift.addParticipant(id);
-      else shift = createNoodleShopShift({mode: 'lan-coop', roomId, participants: [id]});
+      else shift = createNoodleShopShift({mode: 'lan-coop', shopId: NOODLE_ROOM_SHOP, participants: [id]});
       participants.add(id);
       order ??= shift.spawnOrder().order;
       return publishNoodles();
@@ -180,12 +183,12 @@ function createRoomCoop(roomId, members, now) {
     if (locks.get(station) !== id) return locks.has(station) ? 'NOODLE_STATION_TAKEN' : 'NOODLE_ACTOR_REQUIRED';
     if (station === 'boil' && preparation !== order.order.noodle ||
         station === 'top' && preparation !== order.order.main) return 'NOODLE_WRONG_PREPARATION';
+    if (station === 'serve' && !receipts.hasCapacity()) return 'NOODLE_RECEIPTS_BUSY';
     const result = shift.advanceStep(orderId, station, id);
     if (!result.ok) return result.code;
     locks.delete(station);
-    if (result.settlement) {
-      total += result.settlement.amount;
-      coopTip += result.settlement.coopTip;
+    if (result.event) {
+      for (const receipt of result.event.receipts) receipts.enqueue(receipt, members.get(receipt.actorId));
       order = shift.spawnOrder().order;
     } else order = result.order;
     publishNoodles();
@@ -232,9 +235,36 @@ function createRoomCoop(roomId, members, now) {
         if (seat.driverId === id && seat.vehicleId !== rideId(state)) alight(actorId);
       }
     },
-    welcome(id, peer) {
-      if (shift) sendNoodles(id, peer, shift.roomBalances());
+    welcome(peer) {
+      if (shift) sendNoodles(peer);
       for (const seat of carpools.values()) peer.send(seat);
+    },
+  };
+}
+
+function createNoodleReceiptOutbox(now) {
+  const pending = new Map();
+  function sweep() {
+    const at = now();
+    for (const [id, {expires}] of pending) {
+      if (expires > at) break;
+      pending.delete(id);
+    }
+  }
+  return {
+    sweep,
+    hasCapacity: () => pending.size <= MAX_PENDING_NOODLE_RECEIPTS - NOODLE_STATIONS.length,
+    enqueue(receipt, peer) {
+      const event = {v: PROTOCOL_VERSION, type: 'noodle_receipt', receipt};
+      pending.set(receipt.id, {event, expires: now() + NOODLE_RECEIPT_TTL_MS});
+      peer?.send(event);
+    },
+    resend(peerId, peer) {
+      sweep();
+      for (const {event} of pending.values()) if (event.receipt.actorId === peerId) peer.send(event);
+    },
+    acknowledge(peerId, eventId) {
+      pending.delete(`${eventId}:${peerId}`);
     },
   };
 }
@@ -245,6 +275,7 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
   const rooms = new Map();
   const routes = createRideChallengeRoutes(rideRoutes);
   const sockets = new Set();
+  const receipts = createNoodleReceiptOutbox(now);
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => socket.destroy());
     if (!(acceptsUpgrade ? acceptsUpgrade(req) : acceptOrigin(req.headers.origin, allowed))) {
@@ -258,11 +289,14 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
       return socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
     }
     const accept = createHash('sha1').update(key + guid).digest('base64');
-    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+    const receiptProtocol = req.headers['sec-websocket-protocol']?.split(',').map(value => value.trim())
+      .find(noodleReceiptProtocolOK);
+    const protocolHeader = receiptProtocol ? `Sec-WebSocket-Protocol: ${receiptProtocol}\r\n` : '';
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' +
+      accept + '\r\n' + protocolHeader + '\r\n');
     sockets.add(socket);
     const joinDeadline = setTimeout(() => socket.destroy(), 10000);
-    const peerId = randomUUID();
-    let room, roomCode, member, seats, challenges, coop;
+    let peerId, room, roomCode, member, seats, challenges, coop;
     function broadcast(message, {social = false, ride = false, includeSelf = false} = {}) {
       for (const [id, peer] of room) {
         if ((includeSelf || id !== peerId) && (!social || peer.member.social) && (!ride || peer.supported)) {
@@ -317,10 +351,14 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
       if (message.type === 'join') {
         if (room) return error('already_joined');
         roomCode = message.roomCode;
+        const receivesNoodleReceipts = Boolean(receiptProtocol && message.coop);
+        peerId = receivesNoodleReceipts
+          ? createHash('sha256').update(`${roomCode}:${receiptProtocol}`).digest('hex').slice(0, 32)
+          : randomUUID();
         let entry = rooms.get(roomCode);
         if (!entry) {
           const members = new Map();
-          entry = {members, seats: createSeatOccupancy(), coop: createRoomCoop(roomCode, members, now),
+          entry = {members, seats: createSeatOccupancy(), coop: createRoomCoop(members, now, receipts),
             challenges: createRideChallenges({
             routes, now, newId: randomUUID, members,
             publish(event, recipients) {
@@ -331,6 +369,10 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
           })};
         }
         const {members} = entry;
+        if (members.has(peerId)) {
+          error('already_joined');
+          return transport.close(1008);
+        }
         if (members.size >= MAX_ROOM_PEERS) {
           error('room_full');
           return transport.close(1008);
@@ -368,15 +410,21 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
           }
         }
         if (member.ride) for (const snapshot of challenges.snapshots()) transport.send(snapshot);
-        room.set(peerId, {member, supported: Boolean(member.ride), send: transport.send,
+        const peer = {member, supported: Boolean(member.ride), receivesNoodleReceipts, send: transport.send,
           lastInviteSeq: -1, invite: null, hornSeq: -1, hornAt: -Infinity,
-          get state() { return member.state; }});
-        if (member.coop) coop.welcome(peerId, room.get(peerId));
+          get state() { return member.state; }};
+        room.set(peerId, peer);
+        if (member.coop) coop.welcome(peer);
+        if (receivesNoodleReceipts) receipts.resend(peerId, peer);
         rooms.set(roomCode, entry);
         return broadcast({ v: 1, type: 'peer_join', ...member });
       }
       if (!room) return error('join_required');
       const { v, type, ...fields } = message;
+      if (type === 'noodle_receipt_ack') {
+        if (room.get(peerId).receivesNoodleReceipts) receipts.acknowledge(peerId, fields.eventId);
+        return;
+      }
       if (COOP_ACTIONS.includes(type)) {
         if (!member.coop) return error('invalid_message');
         const code = coop.act(peerId, message, Boolean(seats.getActorSeat(peerId)));
@@ -431,7 +479,10 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
     });
     if (head.length) transport.consume(head);
   });
-  const sweep = setInterval(() => { for (const room of rooms.values()) room.challenges.sweep(); }, 250);
+  const sweep = setInterval(() => {
+    receipts.sweep();
+    for (const room of rooms.values()) room.challenges.sweep();
+  }, 250);
   sweep.unref();
   server.once('close', () => clearInterval(sweep));
   return {

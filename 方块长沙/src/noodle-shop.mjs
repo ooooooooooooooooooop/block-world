@@ -22,7 +22,8 @@ export const NOODLE_EXTRAS = menuOptions([
 ]);
 export const NOODLE_STATIONS = Object.freeze(['order', 'boil', 'top', 'serve']);
 const fail = code => ({ ok: false, code });
-const validId = id => typeof id === 'string' && id.length > 0 && id.length <= 128 && id.trim() === id;
+const validActorId = id => typeof id === 'string' && /^[\w-]{1,40}$/.test(id);
+export const noodleEventIdOK = id => typeof id === 'string' && /^[\w-]{1,80}:\d{1,12}$/.test(id);
 
 export function isNearNoodleShop(position, shopId) {
   return isNearFoodCounter(position, NOODLE_SHOPS.find(shop => shop.id === shopId));
@@ -53,24 +54,25 @@ export function quoteNoodleBowl({
   return { ok: true, code: 'OK', shopId, amount, priceYuan: amount, bowlLabel: label(name => name), label, effect };
 }
 
-const offlineSettlements = new WeakSet();
-
-export function isOfflineNoodleSettlement(receipt) {
-  return receipt?.ledgerScope === 'offline' && offlineSettlements.has(receipt);
+export function readNoodleReceipt(receipt) {
+  if (!receipt || typeof receipt !== 'object' || Object.keys(receipt).length !== 8) return null;
+  const { eventId, id, cityId, shopId, actorId, amount, kind, provenance } = receipt;
+  if (!noodleEventIdOK(eventId) || !validActorId(actorId) || id !== `${eventId}:${actorId}` ||
+      cityId !== 'changsha' || !NOODLE_SHOPS.some(shop => shop.id === shopId) || kind !== 'noodle-shift' ||
+      !['solo', 'coop'].includes(provenance) || !Number.isInteger(amount) ||
+      amount < (provenance === 'solo' ? NOODLE_STATIONS.length : 1) ||
+      amount > NOODLE_STATIONS.length) return null;
+  return { eventId, id, cityId, shopId, actorId, amount, kind, provenance };
 }
 
-// A room service can own this engine and supply authenticated room actor IDs.
-// No mode in this engine has an offline store or a wallet write callback.
-export function createNoodleShopShift({ mode, roomId = null, participants = [] } = {}) {
+export function createNoodleShopShift({ mode, shopId = NOODLE_SHOPS[0].id, participants = [] } = {}) {
   if (!['solo', 'lan-coop'].includes(mode) || !Array.isArray(participants) ||
       participants.length < 1 || participants.length > (mode === 'solo' ? 1 : 4) ||
-      !participants.every(validId) || new Set(participants).size !== participants.length ||
-      (mode === 'lan-coop' && !validId(roomId))) throw new TypeError('Invalid noodle shop shift');
+      !participants.every(validActorId) || new Set(participants).size !== participants.length ||
+      !NOODLE_SHOPS.some(shop => shop.id === shopId)) throw new TypeError('Invalid noodle shop shift');
   const actors = new Set(participants);
   const orders = new Map();
   const locks = new Map();
-  const ledgerScope = mode === 'lan-coop' ? 'lan-room' : 'offline';
-  const roomLedger = new Map();
   const shiftId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   let sequence = 0;
 
@@ -89,7 +91,7 @@ export function createNoodleShopShift({ mode, roomId = null, participants = [] }
       sides: seed % 3 === 0 ? ['sour-beans'] : seed % 3 === 1 ? ['chopped-chili'] : [],
       extras: seed % 4 === 0 ? ['braised-egg'] : seed % 4 === 1 ? ['fried-egg'] : [],
     };
-    const order = { id: `${shiftId}:${++sequence}`, selection, quote: quoteNoodleBowl(selection), steps: [] };
+    const order = { id: `${shiftId}:${++sequence}`, selection, quote: quoteNoodleBowl({ ...selection, shopId }), steps: [] };
     orders.set(order.id, order);
     return { ok: true, code: 'OK', order: view(order) };
   }
@@ -113,7 +115,7 @@ export function createNoodleShopShift({ mode, roomId = null, participants = [] }
   }
 
   function addParticipant(actorId) {
-    if (mode !== 'lan-coop' || !validId(actorId) || actors.size >= 4 || actors.has(actorId)) return false;
+    if (mode !== 'lan-coop' || !validActorId(actorId) || actors.size >= 4 || actors.has(actorId)) return false;
     actors.add(actorId);
     return true;
   }
@@ -140,17 +142,14 @@ export function createNoodleShopShift({ mode, roomId = null, participants = [] }
       return { actorId: id, steps, amount: steps + Math.floor(tip), remainder: tip % 1 };
     }).sort((a, b) => b.remainder - a.remainder || b.steps - a.steps);
     const remaining = amount - shares.reduce((sum, share) => sum + share.amount, 0);
-    const payouts = Object.freeze(shares.map(({ actorId, steps, amount }, index) =>
-      Object.freeze({ actorId, steps, amount: amount + Number(index < remaining) })));
-    const settlement = Object.freeze({ id: order.id, roomId: mode === 'lan-coop' ? roomId : null, ledgerScope,
-      amount, payouts, coopTip, efficiency: contributors.length / NOODLE_STATIONS.length });
-    if (mode === 'solo') offlineSettlements.add(settlement);
-    else for (const payout of payouts) {
-      roomLedger.set(payout.actorId, (roomLedger.get(payout.actorId) ?? 0) + payout.amount);
-    }
-    return { ok: true, code: 'OK', order: view(order), settlement };
+    const eventId = order.id;
+    const provenance = mode === 'solo' ? 'solo' : 'coop';
+    const receipts = shares.map(({ actorId, amount }, index) => Object.freeze({
+      eventId, id: `${eventId}:${actorId}`, cityId: 'changsha', shopId, actorId,
+      amount: amount + Number(index < remaining), kind: 'noodle-shift', provenance,
+    }));
+    return { ok: true, code: 'OK', order: view(order), event: { eventId, receipts } };
   }
 
-  return Object.freeze({ ledgerScope, spawnOrder, lockStation, releaseStation, addParticipant, removeParticipant,
-    advanceStep, roomBalances: () => Object.fromEntries(roomLedger) });
+  return Object.freeze({ spawnOrder, lockStation, releaseStation, addParticipant, removeParticipant, advanceStep });
 }

@@ -72,12 +72,7 @@ test('quality tiers preserve city photography, navigation and resource ownership
         return new GLTFLoader().parseAsync(data.buffer.slice(data.byteOffset,data.byteOffset+data.byteLength),'');
       }})})
   };
-  const dpr = Object.getOwnPropertyDescriptor(globalThis,'devicePixelRatio');
-  const deviceRatio = value => Object.defineProperty(globalThis,'devicePixelRatio',{value,configurable:true});
-  t.after(() => {
-    if (dpr) Object.defineProperty(globalThis,'devicePixelRatio',dpr);
-    else delete globalThis.devicePixelRatio;
-  });
+  const deviceRatio = value => {canvas.ownerDocument.defaultView.devicePixelRatio=value;};
   deviceRatio(2);
 
   let scene, camera, ratio, pixels, rendererDisposals = 0;

@@ -6,8 +6,7 @@ import {
   startSharedRide, startTestDrive, tradeInVehicle, updateNightMarketPickup, use,
   endHomeLease, refreshHousingLeases, setHomeSpawn, settleDriverOrder, signHousingContract, updatePrivateGarage,
 } from './economy-core.mjs';
-import { isOfflineNoodleSettlement } from './noodle-shop.mjs';
-
+// Keep the established storage address so existing profiles open in place.
 const DB_NAME = 'block-changsha-economy-offline';
 const DB_VERSION = 1;
 const STORE_NAME = 'ledger';
@@ -28,19 +27,15 @@ export function commitNightMarketPickup(store, input) {
   return commitCityLife(store, state => updateNightMarketPickup(state, input));
 }
 
-export function commitDriverOrderSettlement(store, receipt) {
-  if (receipt?.ledgerScope !== 'offline') return Promise.resolve(economyResult(C.INVALID_OUTCOME));
-  return commitCityLife(store, state => settleDriverOrder(state, receipt));
+export function commitDriverOrderSettlement(store, receipt, actorId) {
+  return commitCityLife(store, state => settleDriverOrder(state, receipt, actorId));
 }
 
-export function commitNoodleShiftPay(store, receipt, indexedDB) {
-  if (!isOfflineNoodleSettlement(receipt)) return Promise.resolve(economyResult(C.INVALID_OUTCOME));
-  return commitCityLife(store, state => creditNoodleShift(state, receipt));
+export function commitNoodleShiftPay(store, receipt, actorId) {
+  return commitCityLife(store, state => creditNoodleShift(state, receipt, actorId));
 }
 
 function commitCityLife(store, update) {
-  // Legacy callers can keep passing their adapter as argument three. The
-  // supplied store owns the connection, including its adapter and lifetime.
   const run = cityLifeTransactions.get(store);
   return run ? run('readwrite', update) : Promise.resolve(economyResult(C.DB_UNAVAILABLE));
 }
@@ -113,7 +108,7 @@ function transact(db, mode, update) {
   });
 }
 
-// options.indexedDB can supply a native-compatible adapter. The namespace is fixed.
+// options.indexedDB can supply a native-compatible adapter.
 // All methods except close return a promise. A drink use with another target is a gift.
 export function openEconomyStore(options = {}) {
   const { deliveryWorld, canMountScooter, canMountVehicle, pricingContext } = options;

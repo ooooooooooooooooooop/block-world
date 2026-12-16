@@ -22,13 +22,20 @@ const accepted = result => {
   return result;
 };
 
-test('driver pickup, passenger stop and concurrent replay credit the offline account once', async t => {
+test('driver pickup, passenger stop and concurrent replay credit the personal profile once', async t => {
   const options=indexedDBFixture({legacy:{...createEconomyState(),balance:100,inventory:{'star-hatch':1}}});
   const first=open(t,options),second=open(t,options);
   const activity=createActivityCoordinator();
   const order={orderId:'integration-job',tier:'economy',hour:14,
     estimatedDistanceM:50,pickup:{x:0,z:0},destination:{x:50,z:0}};
-  const session=createDriverSession({orders:[order],onSettle:receipt=>commitDriverOrderSettlement(first,receipt)});
+  const personalReceipt=({ledgerScope,...receipt})=>({...receipt,actorId:'driver-1',provenance:'coop'});
+  const writes=[];
+  const commit=(store,receipt)=>{
+    const write=commitDriverOrderSettlement(store,receipt,'driver-1');
+    writes.push(write);
+    return write;
+  };
+  const session=createDriverSession({orders:[order],onSettle:receipt=>commit(first,personalReceipt(receipt))});
   assert.equal(session.listAvailableOrders().length,1);
   accepted(session.offerOrder(order.orderId));
   assert.equal(session.acceptOrder().code,'VEHICLE_INELIGIBLE');
@@ -43,17 +50,20 @@ test('driver pickup, passenger stop and concurrent replay credit the offline acc
   sample(25,25);
   sample(50,25);
   sample(50,0);
-  const {settlement:receipt}=sample(50,0);
+  const receipt=personalReceipt(sample(50,0).settlement);
   assert.equal(receipt.settlementKey,'driver:integration-job');
-  assert.equal((await commitDriverOrderSettlement(second,{...receipt,ledgerScope:'lan-room'})).ok,false);
-  const results=await Promise.all([session.settle(),commitDriverOrderSettlement(second,receipt)]);
+  assert.equal((await commitDriverOrderSettlement(second,receipt,'driver-2')).ok,false);
+  const results=await Promise.all([session.settle(),commit(second,receipt)]);
   results.forEach(accepted);
-  const replay=accepted(await commitDriverOrderSettlement(second,{...receipt,fareYuan:receipt.fareYuan+1}));
+  assert.equal((await Promise.all(writes)).filter(result=>result.replayed).length,1);
+  const replay=accepted(await commitDriverOrderSettlement(second,{...receipt,fareYuan:receipt.fareYuan+1,
+    provenance:'solo'},'driver-1'));
   assert.equal(replay.replayed,true);
   assert.deepEqual(replay.receipt,receipt);
   const {snapshot}=accepted(await first.snapshot());
   assert.equal(snapshot.balance,100+receipt.fareYuan);
   assert.deepEqual(snapshot.receipts.business[receipt.settlementKey],receipt);
+  assert.equal((await commitDriverOrderSettlement(second,{...receipt,actorId:'driver-2'},'driver-2')).ok,false);
   assert.equal(snapshot.ledger.filter(entry=>entry.kind==='driver-order').length,1);
   assert.match(driverJobLine(session.snapshot()),/乘客评价.*急刹.*终点停稳/);
 });

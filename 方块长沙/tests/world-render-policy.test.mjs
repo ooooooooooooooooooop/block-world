@@ -164,21 +164,31 @@ test('full cache preserves the working nine and destination pins, and repairs ab
   const source=readFileSync(new URL('../src/world.mjs',import.meta.url),'utf8');
   const body=source.slice(source.indexOf('  function evictChunks('),source.indexOf('  function playerChunkTouches('));
   const keys=Array.from({length:9},(_,i)=>String(i%3-1)+'_'+String(Math.floor(i/3)-1));
-  const entries=new Map([...keys,'destination','history'].map((key,i)=>[key,{key,lastUsed:i}]));
-  const pending=new Set(),requests=[];
-  const create=new Function('entries','neighborhood','pending','requests',`
+  const create=new Function('entries','neighborhood','pending','requests','memoryGovernor',`
     const maxCache=10,trimFoggedHistory=false,player={x:0,z:0},keyAt=()=>'0_0',toIndex=()=>[0,0];
     const pinned=k=>k==='destination',bikeAhead=new Set(),riding=()=>false;
     const inflight={cancelStale(){},has:k=>pending.has(k)},releaseChunk=e=>entries.delete(e.key);
+    const supportChunkKeys=()=>neighborhood,ownedTextureBytes=new Map(),fixedTextureBytes=0,frameScheduler=null;
+    const resourcePool={getStats:()=>({coldBytes:0,pendingBytes:0}),drainEvictions(){}};
     const loadChunkKey=k=>requests.push(k);
     let lastNeighborhood='0_0_0_0';
     ${body}
     return {evictChunks,requestNeighborhood};
   `);
-  const world=create(entries,new Set(keys),pending,requests);
-  world.evictChunks('destination',true,1);
-  assert.deepEqual([...entries.keys()],[...keys,'destination']);
-  entries.delete(keys[0]);entries.delete(keys[1]);pending.add(keys[1]);
-  world.requestNeighborhood();
-  assert.deepEqual(requests,[keys[0]]);
+  const mobileGovernor={planEviction({pinnedKeys}){
+    assert.deepEqual(pinnedKeys,new Set([...keys,'destination']));
+    return {stopPrefetch:false,releaseKeys:[],evictKeys:['history']};
+  }};
+  for(const memoryGovernor of [null,mobileGovernor]){
+    const entries=new Map([...keys,'destination','history'].map((key,i)=>[key,{
+      key,lastUsed:i,group:{visible:keys.includes(key)},worldBounds:{distanceToPoint:()=>0},
+    }]));
+    const pending=new Set(),requests=[];
+    const world=create(entries,new Set(keys),pending,requests,memoryGovernor);
+    world.evictChunks('destination',true,1);
+    assert.deepEqual([...entries.keys()],[...keys,'destination']);
+    entries.delete(keys[0]);entries.delete(keys[1]);pending.add(keys[1]);
+    world.requestNeighborhood();
+    assert.deepEqual(requests,[keys[0]]);
+  }
 });

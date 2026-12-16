@@ -485,7 +485,7 @@ async function runNoodleShift(action,shopId,preparation){
     friendsPanel.noodleAction(action,preparation):economyResult('OUT_OF_SHOP_RANGE');
   if(action==='solo'){
     if(noodleShift)return economyResult('NOODLE_WRONG_STEP');
-    const shift=createNoodleShopShift({mode:'solo',participants:['self']});
+    const shift=createNoodleShopShift({mode:'solo',shopId,participants:['self']});
     const seed=Math.floor(Math.random()*120);
     noodleShift={shopId,shift,order:shift.spawnOrder(seed).order};
     return economyResult(economyCodes.OK);
@@ -498,15 +498,15 @@ async function runNoodleShift(action,shopId,preparation){
     }
     const result=noodleShift.shift.advanceStep(noodleShift.order.id,action,'self');
     if(!result.ok)return economyResult(result.code);
-    noodleShift.order=result.settlement?null:result.order;
-    if(!result.settlement)return economyResult(economyCodes.OK);
-    noodleShift.settlement=result.settlement;
+    noodleShift.order=result.event?null:result.order;
+    if(!result.event)return economyResult(economyCodes.OK);
+    [noodleShift.settlement]=result.event.receipts;
   }
   const receipt=noodleShift.settlement;
-  const paid=await scooterSession.commit(store=>commitNoodleShiftPay(store,receipt));
+  const paid=await scooterSession.commit(store=>commitNoodleShiftPay(store,receipt,'self'));
   if(paid.ok){
     noodleShift=null;
-    toast(message`米粉铺工钱 +${receipt.amount} 长沙币`);
+    if(!paid.replayed)toast(message`米粉铺工钱 +${receipt.amount} 长沙币`);
   }
   return paid;
 }
@@ -767,7 +767,8 @@ function acceptDriverOrder(order,closePhone){
     delivery?.status==='active'||garageTransition||activities?.getSnapshot().mode!=='driving')return;
   const entitlement=driverEntitlement();
   const candidate=createDriverSession({orders:driverOrders,
-    onSettle:receipt=>scooterSession.commit(store=>commitDriverOrderSettlement(store,receipt),receipt.settlementKey)});
+    onSettle:receipt=>scooterSession.commit(
+      store=>commitDriverOrderSettlement(store,{...receipt,actorId:'self'},'self'),receipt.settlementKey)});
   const offered=candidate.offerOrder(order.orderId);
   const accepted=offered.ok?candidate.acceptOrder({vehicleId:entitlement.kind,entitlement}):offered;
   if(!accepted.ok){
@@ -2601,6 +2602,8 @@ function bindFriendsPanel(){
   server.value=(params.get('roomServer')??localRoomUrl).slice(0,512);
   let client, presets, loading=false, generation=0, status='idle', copyNotice='';
   let coopProtocol, carpoolPose, carpoolSeat, carpoolRide, lastLandingAt=0;
+  let receiptSocket, connectionRoom;
+  const receiptProtocols=new Map();
   const roomPeers=new Map(), incomingDrinks=new Map();
   let announcedSeat=null,outgoingUntil=0,inviteDuration=0,inviteTimer;
   const invitations=document.createElement('div');
@@ -2666,6 +2669,44 @@ function bindFriendsPanel(){
       trail?.breakSegment();lastWalkPosition=null;
       updateCarpoolControls();
     }
+  }
+  // Receive wallet events on the room socket without changing the room-state client.
+  function openRoomSocket(url){
+    const key=`block-changsha-noodle-receipts:${url}:${connectionRoom}`;
+    let protocol=receiptProtocols.get(key);
+    if(!protocol){
+      try{protocol=sessionStorage.getItem(key);}catch{}
+      if(!coopProtocol.noodleReceiptProtocolOK(protocol)){
+        const bytes=crypto.getRandomValues(new Uint8Array(16));
+        protocol=coopProtocol.NOODLE_RECEIPT_PROTOCOL_PREFIX+
+          Array.from(bytes,byte=>byte.toString(16).padStart(2,'0')).join('');
+        try{sessionStorage.setItem(key,protocol);}catch{}
+      }
+      receiptProtocols.set(key,protocol);
+    }
+    const socket=new WebSocket(url,protocol);
+    receiptSocket=socket;
+    socket.addEventListener('message',({data})=>{
+      if(receiptSocket!==socket||!client?.supportsCoop()||socket.protocol!==protocol||
+          typeof data!=='string'||data.length>coopProtocol.MAX_PAYLOAD_BYTES)return;
+      let raw;
+      try{raw=JSON.parse(data);}catch{return;}
+      if(raw?.type!=='noodle_receipt')return;
+      const event=coopProtocol.readCoopEvent(raw);
+      if(event?.receipt.actorId===client.selfId)void receiveNoodlePay(event.receipt,client.selfId,socket);
+    });
+    return socket;
+  }
+  async function receiveNoodlePay(receipt,selfId,socket){
+    const paid=await scooterSession.commit(store=>commitNoodleShiftPay(store,receipt,selfId));
+    if(!paid.ok){
+      toast(formatEconomyError(paid.code));
+      return;
+    }
+    if(receiptSocket===socket&&client.selfId===selfId){
+      client.act('noodle_receipt_ack',{eventId:receipt.eventId});
+    }
+    if(!paid.replayed)toast(message`米粉铺工钱 +${receipt.amount} 长沙币`);
   }
   function stepCarpool(now){
     if(!carpoolSeat)return;
@@ -2854,6 +2895,7 @@ function bindFriendsPanel(){
           const peers=createMultiplayerPeers({scene,surfaces,getLocale,onRideHorn:({sku})=>audio?.ringBikeBell(sku??null)});
           carpoolPose=peers.getPose;
           client=createMultiplayerClient({
+            WebSocketType:openRoomSocket,
             onPeer(member,event,at,action){
               if(event==='state'||event==='seat'){
                 const isNew=!roomPeers.has(member.peerId);
@@ -2864,6 +2906,7 @@ function bindFriendsPanel(){
             },
             onDrop(id){dropPeer(id);peers.remove(id);},
             onClear(){
+              receiptSocket=null;
               world.cancelFishing?.();
               for(const id of roomPeers.keys())world.removeStreetPeerPresentation(id);
               roomPeers.clear();incomingDrinks.clear();renderInvitations();renderRideInvites();
@@ -2927,6 +2970,7 @@ function bindFriendsPanel(){
         };
         locale();
       }
+      connectionRoom=request.roomCode.toUpperCase();
       client.join({...request,avatar:encodePlayerAppearance(playerAppearance)});
     }catch{
       if(attempt===generation)status='failed';

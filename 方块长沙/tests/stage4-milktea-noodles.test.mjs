@@ -58,7 +58,7 @@ test('tea receipt is atomic, idempotent and publishes a drink effect only on com
   assert.equal(first.effects[0].type, 'prepared-food');
   assert.equal(first.effects[0].status, 'cool');
   assert.equal(first.snapshot.ledger.at(-1).amount, -25);
-  assert.equal(first.snapshot.ledger.at(-1).meta.ledgerScope, 'offline');
+  assert.equal(first.snapshot.ledger.at(-1).meta.shopId, teaShop.id);
   assert.deepEqual(retry.effects, []);
   assert.equal(second.code, C.INSUFFICIENT_FUNDS);
   assert.equal(db.committed().balance, 5);
@@ -81,7 +81,7 @@ test('noodle menu prices, flat and round noodles, free sides and exact extras', 
   assert.ok(bowl.effect.staminaRecovery > quoteNoodleBowl().effect.staminaRecovery);
 });
 
-test('the diner receipt debits the offline wallet and grants satiety after commit', async () => {
+test('the diner receipt debits the personal wallet and grants satiety after commit', async () => {
   const db = fixture();
   const store = openEconomyStore(db);
   const result = await commitFoodOrder(store, {
@@ -97,25 +97,36 @@ test('the diner receipt debits the offline wallet and grants satiety after commi
 test('a solo shift enforces the station order and credits once even on retry', async () => {
   const db = fixture();
   const store = openEconomyStore(db);
-  const shift = createNoodleShopShift({ mode: 'solo', participants: ['self'] });
+  const shopId = NOODLE_SHOPS[1].id;
+  const shift = createNoodleShopShift({ mode: 'solo', shopId, participants: ['self'] });
   const { order } = shift.spawnOrder(3);
   assert.equal(shift.advanceStep(order.id, 'serve', 'self').code, 'NOODLE_WRONG_STEP');
   const steps = NOODLE_STATIONS.map(station => shift.advanceStep(order.id, station, 'self'));
   assert.deepEqual(steps.map(result => result.order.nextStation), ['boil', 'top', 'serve', null]);
-  const { settlement } = steps.at(-1);
-  assert.equal(settlement.ledgerScope, 'offline');
-  assert.equal(settlement.coopTip, 0);
+  const { event } = steps.at(-1);
+  assert.equal(event.eventId, order.id);
+  assert.equal(event.receipts.length, 1);
+  const [receipt] = event.receipts;
+  assert.deepEqual(receipt, { eventId: order.id, id: `${order.id}:self`, cityId: 'changsha',
+    shopId, actorId: 'self', amount: 4, kind: 'noodle-shift', provenance: 'solo' });
   assert.equal(shift.advanceStep(order.id, 'serve', 'self').ok, false);
-  await Promise.all([commitNoodleShiftPay(store, settlement, db.indexedDB),
-    commitNoodleShiftPay(store, settlement, db.indexedDB)]);
-  assert.equal(db.committed().balance, 60 + settlement.amount);
+  db.beforeCommit(tx => tx.abort());
+  assert.equal((await commitNoodleShiftPay(store, receipt, 'self')).code, C.TRANSACTION_ABORTED);
+  assert.equal(db.committed().balance, 60);
+  const [paid, retry] = await Promise.all([commitNoodleShiftPay(store, receipt, 'self'),
+    commitNoodleShiftPay(store, structuredClone(receipt), 'self')]);
+  assert.equal(paid.ok, true);
+  assert.equal(retry.replayed, true);
+  assert.equal(db.committed().balance, 64);
   assert.equal(db.committed().ledger.length, 1);
   store.close();
 });
 
-test('LAN co-op locks stations, pays contributors and cannot open or mutate the offline ledger', async () => {
-  const db = fixture();
-  const shift = createNoodleShopShift({ mode: 'lan-coop', roomId: 'ROOM', participants: ['a', 'b', 'c'] });
+test('LAN co-op issues a single event with individual shares for the contributors', async t => {
+  const dbB = fixture(), dbC = fixture(20);
+  const storeB = openEconomyStore(dbB), storeC = openEconomyStore(dbC);
+  t.after(() => { storeB.close(); storeC.close(); });
+  const shift = createNoodleShopShift({ mode: 'lan-coop', participants: ['a', 'b', 'c'] });
   const { order } = shift.spawnOrder(7);
   assert.equal(shift.lockStation('order', 'a').ok, true);
   assert.equal(shift.advanceStep(order.id, 'order', 'b').code, 'NOODLE_STATION_TAKEN');
@@ -125,21 +136,21 @@ test('LAN co-op locks stations, pays contributors and cannot open or mutate the 
   assert.equal(shift.advanceStep(order.id, 'boil', 'outsider').code, 'NOODLE_ACTOR_REQUIRED');
   shift.advanceStep(order.id, 'boil', 'b');
   shift.advanceStep(order.id, 'top', 'b');
-  const { settlement } = shift.advanceStep(order.id, 'serve', 'c');
-  assert.equal(settlement.ledgerScope, 'lan-room');
-  assert.equal(settlement.roomId, 'ROOM');
-  assert.ok(settlement.coopTip > 0);
-  assert.deepEqual(settlement.payouts.map(({ amount }) => amount), [4, 1]);
-  assert.deepEqual(shift.roomBalances(), { b: 4, c: 1 });
+  const { event } = shift.advanceStep(order.id, 'serve', 'c');
+  assert.equal(event.eventId, order.id);
+  assert.deepEqual(event.receipts.map(({ actorId, amount }) => [actorId, amount]), [['b', 4], ['c', 1]]);
+  assert.ok(event.receipts.every(receipt => receipt.eventId === event.eventId && receipt.provenance === 'coop'));
   assert.equal(shift.advanceStep(order.id, 'serve', 'c').ok, false);
-  assert.deepEqual(createNoodleShopShift({ mode: 'lan-coop', roomId: 'OTHER', participants: ['b'] }).roomBalances(), {});
-  const neverOpen = { snapshot: () => assert.fail('LAN settlement attempted offline store access') };
-  for (const receipt of [settlement, { ...settlement, ledgerScope: 'offline' }]) {
-    assert.equal((await commitNoodleShiftPay(neverOpen, receipt, db.indexedDB)).code, C.INVALID_OUTCOME);
+  const [payB, payC] = event.receipts;
+  for (const receipt of [event, payC, { ...payB, amount: 5 }, { ...payB, receipts: event.receipts }]) {
+    assert.equal((await commitNoodleShiftPay(storeB, receipt, 'b')).code, C.INVALID_OUTCOME);
   }
-  assert.deepEqual(db.committed().ledger, []);
-  assert.equal(db.committed().balance, 60);
-  assert.equal(db.openings.length, 0);
+  assert.equal((await commitNoodleShiftPay(storeB, payB, 'a')).code, C.INVALID_OUTCOME);
+  assert.equal((await commitNoodleShiftPay(storeB, payB, 'b')).snapshot.balance, 64);
+  assert.equal((await commitNoodleShiftPay(storeC, payC, 'c')).snapshot.balance, 21);
+  assert.equal((await commitNoodleShiftPay(storeB, { ...payB, amount: 3 }, 'b')).code, C.DUPLICATE_OPERATION);
+  assert.equal(dbB.committed().ledger.length, 1);
+  assert.equal(dbC.committed().ledger.length, 1);
 });
 
 test('shop UI exposes both menus and renders original menu labels in English', async () => {

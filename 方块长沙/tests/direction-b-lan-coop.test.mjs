@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
+import {randomBytes} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import test from 'node:test';
 import {startRoomServer} from '../server/room-server.mjs';
@@ -11,6 +12,7 @@ import {setLocale} from '../src/i18n.mjs';
 import {createMultiplayerClient, STATE_INTERVAL_MS} from '../src/multiplayer-client.mjs';
 import {carpoolSeatPose, interpolatePeer} from '../src/multiplayer-peers.mjs';
 import {NOODLE_SHOPS} from '../src/noodle-shop.mjs';
+import {NOODLE_RECEIPT_PROTOCOL_PREFIX, readCoopEvent} from '../src/room-protocol.mjs';
 import {vehicleSpec} from '../src/vehicle-contract.mjs';
 import {indexedDBFixture} from './delivery-ledger.test.mjs';
 
@@ -28,18 +30,30 @@ async function roomFixture(t) {
   const server = await startRoomServer({now: () => timestamp});
   t.after(server.close);
   return async ({name, roomCode = 'COOP'}) => {
-    const peers = new Map(), errors = [];
+    const peers = new Map(), errors = [], receipts = [];
+    const receiptProtocol = NOODLE_RECEIPT_PROTOCOL_PREFIX + randomBytes(16).toString('hex');
     const client = createMultiplayerClient({
+      WebSocketType: function (url) {
+        const socket = new WebSocket(url, receiptProtocol);
+        socket.addEventListener('message', ({data}) => {
+          const event = readCoopEvent(JSON.parse(data));
+          if (event?.type === 'noodle_receipt') receipts.push(event.receipt);
+        });
+        return socket;
+      },
       onCoop: event => { if (event.type === 'coop_error') errors.push(event); },
       onPeer: ({peerId, state}) => peers.set(peerId, state),
       onDrop: id => peers.delete(id),
     });
     t.after(client.leave);
-    assert.ok(client.join({server: server.url, roomCode, name}));
-    await until(() => client.status === 'joined', 'expected WebSocket room welcome');
-    assert.ok(client.supportsCoop());
+    async function join() {
+      assert.ok(client.join({server: server.url, roomCode, name}));
+      await until(() => client.status === 'joined', 'expected WebSocket room welcome');
+      assert.ok(client.supportsCoop());
+    }
+    await join();
     return {
-      client, peers,
+      client, peers, receipts, join,
       get id() { return client.selfId; },
       publish(fields) {
         timestamp += STATE_INTERVAL_MS;
@@ -54,13 +68,16 @@ async function roomFixture(t) {
   };
 }
 
-test('two room clients lock stations, serve one bowl, and receive only room earnings', async t => {
+test('two room clients earn +3/+2 in their personal profiles and reconnect without double pay', async t => {
   const connect = await roomFixture(t);
   const a = await connect({name: 'Cook'}), b = await connect({name: 'Server'});
   const outsider = await connect({name: 'Other room', roomCode: 'SOLO'});
-  const db = indexedDBFixture({legacy: {...createEconomyState(), balance: 73}});
-  const offline = openEconomyStore(db);
-  const before = (await offline.snapshot()).snapshot;
+  const spectator = await connect({name: 'Same room spectator'});
+  const dbA = indexedDBFixture({legacy: {...createEconomyState(), balance: 73, namespace: 'offline'}});
+  const dbB = indexedDBFixture({legacy: {...createEconomyState(), balance: 17}});
+  const storeA = openEconomyStore(dbA);
+  let storeB = openEconomyStore(dbB);
+  t.after(() => { storeA.close(); storeB.close(); });
   const [shop] = NOODLE_SHOPS;
   a.publish({x: shop.x, z: shop.z}); b.publish({x: 0, z: 0});
   a.send('noodle_join'); b.send('noodle_join');
@@ -70,7 +87,7 @@ test('two room clients lock stations, serve one bowl, and receive only room earn
   const initial = await until(() => b.client.getNoodleState()?.participants.length === 2 &&
     b.client.getNoodleState(), 'two workers joined');
   const {id: orderId, order} = initial.order;
-  assert.deepEqual(initial.roomLedger, {ledgerScope: 'lan-room', balance: 0, total: 0, coopTip: 0});
+  assert.equal(Object.hasOwn(initial, 'roomLedger'), false);
   a.send('noodle_claim', {station: 'order'});
   await until(() => b.client.getNoodleState()?.locks.order === a.id, 'shared order lock');
   b.send('noodle_claim', {station: 'order'});
@@ -89,13 +106,24 @@ test('two room clients lock stations, serve one bowl, and receive only room earn
   b.send('noodle_step', {orderId, station: 'serve'});
   b.send('noodle_step', {orderId, station: 'serve'});
   await b.error('noodle_step', 'NOODLE_WRONG_STEP');
-  const ledger = actor => actor.client.getNoodleState()?.roomLedger;
-  await until(() => ledger(a)?.total === 5 && ledger(b)?.total === 5, 'both received the room ledger');
-  assert.deepEqual([ledger(a).balance, ledger(b).balance, ledger(b).coopTip], [3, 2, 1]);
+  const payA = await until(() => a.receipts.shift(), 'first worker received a personal receipt');
+  const payB = await until(() => b.receipts.shift(), 'second worker received a personal receipt');
+  await until(() => spectator.client.getNoodleState()?.order.id !== orderId &&
+    spectator.client.getNoodleState()?.order, 'spectator saw the next bowl');
+  assert.deepEqual([payA.actorId, payB.actorId, payA.eventId, payB.eventId, payA.amount, payB.amount],
+    [a.id, b.id, orderId, orderId, 3, 2]);
+  assert.equal(spectator.receipts.length, 0);
+  assert.equal(outsider.receipts.length, 0);
   assert.equal(outsider.client.getNoodleState(), null);
-  assert.equal((await commitNoodleShiftPay(offline, {...ledger(a), id: orderId, amount: 3},
-    db.indexedDB)).code, ECONOMY_CODES.INVALID_OUTCOME);
-  assert.equal((await offline.snapshot()).snapshot.balance - before.balance, 0);
+  assert.equal((await commitNoodleShiftPay(storeA, payB, a.id)).code, ECONOMY_CODES.INVALID_OUTCOME);
+  assert.equal((await commitNoodleShiftPay(storeA, {...payA, amount: 5}, a.id)).code, ECONOMY_CODES.INVALID_OUTCOME);
+  assert.equal((await commitNoodleShiftPay(storeA, payA, a.id)).snapshot.balance, 76);
+  assert.equal((await commitNoodleShiftPay(storeB, payB, b.id)).snapshot.balance, 19);
+  a.send('noodle_receipt_ack', {eventId: orderId});
+  spectator.send('noodle_receipt_ack', {eventId: orderId});
+  spectator.publish({x: shop.x, z: shop.z});
+  spectator.send('noodle_claim', {station: 'order'});
+  await spectator.error('noodle_claim', 'NOODLE_ACTOR_REQUIRED');
 
   b.send('noodle_claim', {station: 'order'});
   await until(() => a.client.getNoodleState()?.locks.order === b.id, 'leaving worker owns order lock');
@@ -107,8 +135,28 @@ test('two room clients lock stations, serve one bowl, and receive only room earn
   b.client.leave();
   await until(() => a.client.getNoodleState()?.participants.length === 1 &&
     !a.client.getNoodleState().locks.order, 'disconnect released the lock');
+  storeB.close();
+  storeB = openEconomyStore(dbB);
+  await b.join();
+  assert.equal(b.id, payB.actorId);
+  const resent = await until(() => b.receipts.shift(), 'same actor received the unacknowledged receipt');
+  assert.deepEqual(resent, payB);
+  assert.equal((await storeB.snapshot()).snapshot.balance, 19);
+  const replay = await commitNoodleShiftPay(storeB, resent, b.id);
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.snapshot.balance, 19);
+  assert.equal(replay.snapshot.ledger.length, 1);
+  b.send('noodle_receipt_ack', {eventId: orderId});
   a.send('noodle_claim', {station: 'order'});
   await until(() => a.client.getNoodleState()?.locks.order === a.id, 'remaining worker can continue');
+  a.client.leave();
+  await until(() => b.client.getNoodleState()?.participants.length === 0, 'last worker left the counter');
+  await a.join();
+  assert.equal(a.id, payA.actorId);
+  a.publish({x: shop.x, z: shop.z});
+  a.send('noodle_claim', {station: 'order'});
+  await a.error('noodle_claim', 'NOODLE_ACTOR_REQUIRED');
+  assert.deepEqual(a.receipts, []);
 });
 
 test('carpool assigns real seats, follows moving pose, and releases on every driver exit', async t => {
@@ -192,17 +240,17 @@ test('the game HTTP server accepts same-origin room joins and rejects cross-orig
   }
 });
 
-test('the English noodle counter shows claims and room earnings with its own preparation control', async t => {
+test('the English noodle counter shows claims and its own preparation control', async t => {
   setLocale('en');
   t.after(() => setLocale('zh-CN'));
   const panel = {innerHTML: '', querySelector: () => null};
   const state = {working: true, selfId: 'worker', peerName: () => 'Friend',
     order: {nextStation: 'boil', order: {noodle: 'flat', main: 'shredded-pork', heat: 'mild'}},
-    locks: {boil: 'worker', order: 'other'}, roomLedger: {balance: 3, total: 5, coopTip: 1}};
+    locks: {boil: 'worker', order: 'other'}};
   const ui = createEconomyUi({shopPanel: panel, onFoodOrder() {}, onNoodleShift() {}, getLanNoodleShift: () => state});
   await ui.handleAction('open-food', 'noodles');
   assert.match(panel.innerHTML, /data-lan-shift-choice/);
   assert.match(panel.innerHTML, /data-sku="lan-claim-order" disabled>Claim order counter<\/button><span>Friend/);
   assert.match(panel.innerHTML, /data-sku="lan-step-boil">/);
-  assert.match(panel.innerHTML, /Your room earnings.*Total room earnings.*Total co-op tips/);
+  assert.doesNotMatch(panel.innerHTML, /Your room earnings|Total room earnings/);
 });

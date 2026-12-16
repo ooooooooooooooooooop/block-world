@@ -199,6 +199,7 @@ export const ECONOMY_ERROR_MESSAGES = Object.freeze({
   NOODLE_ACTOR_REQUIRED: '请先加入班次并认领工位。',
   NOODLE_SHIFT_FULL: '这个班次已有四位店员。',
   NOODLE_STATION_TAKEN: '好友已认领这个工位。',
+  NOODLE_RECEIPTS_BUSY: { zh: '工钱回执暂时积压，请稍后出餐。', en: 'Wage receipts are queued. Try serving again shortly.' },
   COOP_SEND_FAILED: '房间操作暂未送达，请重试。',
   [C.MOUNT_FAILED]: '这里暂时无法骑行，换个宽敞的地方再试。',
   [C.RIDE_ACTIVE]: '请先结束当前骑行。',
@@ -489,10 +490,7 @@ export function createEconomyUi({
         <select data-lan-shift-choice>${Object.values(lanPrep).map(({id,name})=>
           `<option value="${id}">${escape(t(name))}</option>`).join('')}</select></label>` : ''}
       ${action('noodle-shift', 'lan-step-'+lanStation, stations[lanStation], pending || lan.locks[lanStation]!==lan.selfId)}
-      </div>` : ''}
-      ${lan?.roomLedger ? `<p aria-live="polite">${[['你的房间工钱',lan.roomLedger.balance],
-        ['房间累计工钱',lan.roomLedger.total],['累计协作小费',lan.roomLedger.coopTip]]
-        .map(([label,value])=>escape(t(label))+' '+escape(formatCoins(value))).join(' · ')}</p>` : ''}` : '';
+      </div>` : ''}` : '';
     return `<section id="city-food-counter" class="economy-section">
       <div class="economy-actions">${tabs}</div><article class="economy-card">
         <h3>${escape(t(shop.name))} · ${escape(t(shop.district))}</h3>
