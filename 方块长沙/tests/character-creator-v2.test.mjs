@@ -139,20 +139,17 @@ test('full v2 range constructs a preview and trial actions reuse the character r
   assert.equal(next, undefined);
 });
 
-test('saved looks preserve locked facial features, skin, and nickname', async () => {
-  const {fixture} = await import('./app-character-creator.test.mjs');
+test('saved looks preserve locked facial features, skin, and nickname', () => {
   const initial = {...normalizeCharacterIdentityV2('p1-2124543'), nickname: '湘江小满'};
-  const ui = fixture({initial, isNewSave: false}), {$} = ui;
-  $('character-edit').onclick();
-  assert.equal($('character-custom-color').disabled, true);
-  $('character-tab-features').onclick();
-  assert.equal($('character-eyeShape-0').disabled, true);
-  assert.equal($('character-mouthShape-0').disabled, true);
-  $('character-random').onclick();
-  $('character-save').onclick();
-  assert.equal(ui.confirmed.nickname, '湘江小满');
-  assert.equal(ui.confirmed.skinTone, initial.skinTone);
-  assert.equal(ui.confirmed.eyeShape, initial.eyeShape);
+  const session = createCharacterCreationSession({initial, isNewSave: false});
+  for (const field of ['eyeShape', 'mouthShape', 'skinTone']) {
+    assert.equal(session.isLocked(field), true);
+    assert.deepEqual(session.setOption(field, (initial[field] + 1) % CHARACTER_V2_OPTIONS[field].length),
+      {ok: false, code: 'FACE_LOCKED_AFTER_CREATION'});
+  }
+  assert.equal(session.isLocked('nickname'), true);
+  assert.deepEqual(session.setNickname('橘洲行人'), {ok: false, code: 'NICKNAME_LOCKED_AFTER_CREATION'});
+  assert.deepEqual(session.identity, initial);
 });
 
 test('resident nickname validates live and on submit, with local suggestions', async () => {
@@ -161,6 +158,13 @@ test('resident nickname validates live and on submit, with local suggestions', a
   ui.controller.open({enter: true});
   $('character-next').onclick();
   const nickname = $('character-nickname');
+  for (const value of ['', '　 ']) {
+    nickname.value = value;
+    $('character-resident').onsubmit({preventDefault() {}});
+    assert.equal(ui.focus, nickname);
+    assert.equal($('character-nickname-status').textContent, '请先给自己起个名字');
+    assert.equal(ui.calls.some(call => call[0] === 'confirm'), false);
+  }
   nickname.value = '<湘>';
   nickname.events.get('input')();
   assert.equal(nickname.attrs.get('aria-invalid'), 'true');
@@ -179,6 +183,9 @@ test('workshop transactions coalesce changes, preserve a locked custom face and 
   assert.deepEqual(session.preview,{view:'full',angle:32,action:'idle'});
   assert.ok(session.setView('chest'));
   assert.equal(session.isLocked('customColors.iris'),true);
+  assert.equal(session.isLocked('nickname'),true);
+  assert.equal(session.setNickname('新名字').ok,false);
+  assert.equal(session.updateEdit({nickname:null}).ok,false);
   assert.ok(session.beginEdit());
   for(let i=0;i<45;i++)assert.equal(session.updateEdit({bodyMorph:{height:150+i}}).ok,true);
   assert.equal(session.canUndo,false);

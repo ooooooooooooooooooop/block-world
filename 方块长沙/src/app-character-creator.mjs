@@ -70,16 +70,17 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
   previewFactory = createCharacterIdentityPreview, observeSize = callback => new ResizeObserver(callback)}) {
   const $ = id => document.getElementById(id);
   const welcome = $('welcome'), actions = $('welcome-actions'), editor = $('character-editor');
-  const trigger = $('character-edit'), canvas = $('character-canvas'), world = $('world');
+  const canvas = $('character-canvas'), world = $('world');
   const status = $('character-preview-status'), options = $('character-options');
   const tabBar = $('character-tabs'), header = $('character-toolbar');
   const localized = [], ariaLabels = [], panelMap = new Map(), cardControls = [], morphControls = [];
   const historyControls = [];
   const resident = $('character-resident'), drawer = $('character-drawer'), settings = $('settings-panel');
-  const next = $('character-next'), save = $('character-save'), adjust = $('character-adjust');
+  const next = $('character-next'), adjust = $('character-adjust');
   let session, preview, observer, worldWasInert, settingsWasInert, enterOnConfirm, activeTab, returnView, drag, editing;
   let activeSlot = 'skin', outfitSlot = 'shirt', pixelColor = swatches[0], activeTool = 'pen';
-  let nameView, fresh, landingDate, lastLook = -1;
+  let creationConfirmed = false;
+  let nameView, landingDate, afterConfirm, lastLook = -1;
 
   function element(tag, parent, caption) {
     const node = document.createElement(tag);
@@ -121,16 +122,17 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
   }
 
   const nameField = $('character-name-field');
-  const nicknameLabel = element('label', nameField, '给自己起个昵称');
+  const nicknameLabel = element('label', nameField, '给自己起个名字');
   nicknameLabel.htmlFor = 'character-nickname';
   const nameRow = group(nameField, 'resident-name-row');
   const nickname = element('input', nameRow);
   nickname.id = 'character-nickname';
   nickname.type = 'text';
   nickname.autocomplete = 'off';
+  nickname.required = true;
   nickname.setAttribute('aria-describedby', 'character-nickname-status');
-  label(nickname, '昵称（选填）', 'placeholder');
-  icon(nameRow, '🎲', '试个长沙昵称', () => {
+  label(nickname, '输入你的名字', 'placeholder');
+  const nameDice = icon(nameRow, '🎲', '试个长沙昵称', () => {
     const choices = names.filter(name => name !== nickname.value);
     nickname.value = choices[Math.floor(Math.random() * choices.length)];
     syncNickname();
@@ -140,16 +142,17 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
   feedback.id = 'character-nickname-status';
   feedback.setAttribute('aria-live', 'polite');
   const count = element('span', nameMeta);
-  nickname.addEventListener('input', syncNickname);
+  nickname.addEventListener('input', () => syncNickname(true));
 
-  function syncNickname() {
+  function syncNickname(showRequired = false) {
     const value = nickname.value;
-    const result = value === '' ? {ok: true} : validateCharacterNickname(value);
+    const result = validateCharacterNickname(value);
     count.textContent = [...value.trim()].length + ' / 12';
-    const message = result.code === 'NICKNAME_TOO_LONG' ? '昵称最多 12 个字。'
-      : '请输入文字或数字，可用空格、间隔号、连字符或下划线分隔。';
-    feedback.textContent = result.ok ? '' : t(message);
-    nickname.setAttribute('aria-invalid', String(!result.ok));
+    const messages = {NICKNAME_REQUIRED: '请先给自己起个名字', NICKNAME_TOO_LONG: '昵称最多 12 个字。',
+      NICKNAME_CHARACTERS: '请输入文字或数字，可用空格、间隔号、连字符或下划线分隔。'};
+    const invalid = !nickname.disabled && !result.ok && (showRequired || result.code !== 'NICKNAME_REQUIRED');
+    feedback.textContent = invalid ? t(messages[result.code]) : '';
+    nickname.setAttribute('aria-invalid', String(invalid));
     return result.ok;
   }
 
@@ -200,6 +203,11 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     panelMap.set(key, {tab, panel});
   }
   const body = panelMap.get('body').panel;
+  const lockedNotices = [body, panelMap.get('features').panel].map(panel => {
+    const notice = element('p', panel, '五官与肤色在创建后已定型');
+    notice.className = 'workshop-notice';
+    return notice;
+  });
   for (const [axis, caption] of Object.entries(axes)) {
     const row = group(body, 'workshop-axis');
     const title = element('label', row, caption);
@@ -216,8 +224,6 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     morphControls.push({axis, input, value});
   }
 
-  const faceLocked = element('p', panelMap.get('features').panel, '五官与肤色在角色创建后固定。');
-  faceLocked.className = 'workshop-notice';
   const outfit = panelMap.get('wardrobe').panel;
   const outfitBar = group(outfit, 'workshop-color-parts');
   const outfitParts = Object.entries(wardrobe).map(([slot, [caption]]) =>
@@ -430,9 +436,9 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
   label(canvas, '人物外观预览');
   label($('character-cancel'), '返回');
   localized.push([status, '预览暂不可用，仍可选择外观。'], [$('character-title'), '方块世界'],
-    [next, '下一步'], [save, '保存造型'], [adjust, '← 返回微调'],
+    [next, '下一步'], [adjust, '← 返回微调'],
     [$('character-confirm'), '确认落户 · 进入长沙'], [$('character-resident-title'), '市民名片'],
-    [$('character-resident-place'), '长沙 · 五一广场'], [trigger, '更换造型']);
+    [$('character-resident-place'), '长沙 · 五一广场']);
 
   function showAngle(angle) {
     session.setAngle(angle);
@@ -593,7 +599,8 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
       pressed(card, identity[field] === index);
       card.disabled = session.isLocked(field);
     }
-    faceLocked.hidden = !session.isLocked('faceShape');
+    for (const notice of lockedNotices) notice.hidden = !session.isLocked('faceShape');
+    nickname.disabled = nameDice.disabled = session.isLocked('nickname');
     syncColors(identity, source);
     syncHistory();
   }
@@ -604,7 +611,6 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     for (const [node, caption] of localized) node.textContent = t(caption);
     for (const [node, caption, attribute] of ariaLabels) node.setAttribute(attribute, t(caption));
     zoom.textContent = t(boardScroll.classList.contains('is-zoomed') ? '缩小' : '放大');
-    trigger.hidden = newSave();
     syncNickname();
     if (session) {
       syncColors(session.identity);
@@ -635,13 +641,13 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     try { update(); } catch { previewUnavailable(); }
   }
 
-  function open({enter = false} = {}) {
-    if (session || trigger.disabled || welcome.hidden) return;
+  function open({enter = false, onCreated} = {}) {
+    if (session || creationConfirmed || !newSave() || welcome.hidden) return;
     enterOnConfirm = enter;
-    fresh = newSave();
+    afterConfirm = onCreated;
     landingDate = new Date();
     const initialPreview = {view: 'full', angle: 32, action: 'idle'};
-    session = createCharacterCreationSession({initial: getAppearance(), isNewSave: fresh, ...initialPreview});
+    session = createCharacterCreationSession({initial: getAppearance(), isNewSave: true, ...initialPreview});
     worldWasInert = world.inert;
     world.inert = true;
     settingsWasInert = settings.inert;
@@ -652,12 +658,9 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     resident.hidden = false;
     resident.inert = true;
     editor.setAttribute('data-step', 'shape');
-    trigger.setAttribute('aria-expanded', 'true');
     status.hidden = true;
     canvas.hidden = false;
     actionButton.disabled = false;
-    next.hidden = !fresh;
-    save.hidden = fresh;
     outfitSlot = 'shirt';
     boardScroll.classList.remove('is-zoomed', 'is-panning');
     pan.hidden = true;
@@ -682,21 +685,20 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     if (!session) return;
     pixel.cancel();
     stopRotation();
-    session = editing = activeTab = returnView = nameView = undefined;
+    session = editing = activeTab = returnView = nameView = afterConfirm = undefined;
     releasePreview();
     editor.hidden = true;
     resident.hidden = true;
     drawer.inert = false;
     actions.hidden = false;
-    trigger.setAttribute('aria-expanded', 'false');
     world.inert = worldWasInert;
     settings.inert = settingsWasInert;
     welcome.inert = false;
-    if (restoreFocus) (enterOnConfirm ? $('start-button') : trigger).focus();
+    if (restoreFocus) $('start-button').focus();
   }
 
   function showName() {
-    if (!session || !fresh || nameView) return;
+    if (!session || nameView) return;
     pixel.cancel();
     finishEdit();
     stopRotation();
@@ -723,27 +725,23 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
   }
 
   function complete() {
-    if (!session || (fresh && !nameView)) return;
+    if (!session || !nameView) return;
     pixel.cancel();
     finishEdit();
-    if (fresh) {
-      if (!syncNickname()) {
-        nickname.focus();
-        return;
-      }
-      if (nickname.value) session.setNickname(nickname.value);
-      else session.clearNickname();
+    if (!syncNickname(true) || !session.setNickname(nickname.value).ok) {
+      nickname.focus();
+      return;
     }
     const identity = session.identity;
+    const resume = afterConfirm;
+    creationConfirmed = true;
     close();
     onConfirm(identity, {enter: enterOnConfirm});
-    trigger.hidden = newSave();
+    resume?.();
   }
 
-  trigger.onclick = () => open();
   $('character-cancel').onclick = () => close();
   next.onclick = showName;
-  save.onclick = complete;
   adjust.onclick = backToShape;
   resident.onsubmit = event => {
     event.preventDefault();

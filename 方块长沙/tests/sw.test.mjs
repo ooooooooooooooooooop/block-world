@@ -72,6 +72,7 @@ function worker(script) {
     },
     self: {
       registration: {scope: scope.href},
+      async skipWaiting() {},
       clients: {async claim() { claimed = true; }},
       addEventListener(type, handler) { handlers.set(type, handler); },
     },

@@ -64,6 +64,7 @@ test('pixel preview updates before pointerup, undo restores transparency without
   assert.deepEqual(calls.at(-1), ['decal', undefined]);
   assert.equal(undo.disabled, true);
   $('character-next').onclick();
+  $('character-name-random').onclick();
   $('character-resident').onsubmit({preventDefault() {}});
   assert.equal(ui.confirmed.pixelDecal, undefined);
   assert.equal(calls.some(call => call[0] === 'appearance'), false);
@@ -81,4 +82,34 @@ test('original color transactional reset clears custom RGB and undo restores it'
   assert.equal(calls.at(-1)[1].shirtColor, 1);
   $('character-undo').onclick();
   assert.deepEqual(calls.at(-1)[1].customColors, {shirt: '#00AAFF'});
+});
+
+test('new characters can switch from iris controls to hair and outfit swatches and RGB', () => {
+  const ui = fixture({initial: {customColors: {skin: '#CC9988', iris: '#776655'}}});
+  const {$} = ui;
+  ui.controller.open();
+  $('character-tab-features').onclick();
+  assert.equal($('character-custom-color').disabled, false);
+  for (const [tab, value] of [['hair', 125], ['wardrobe', 235]]) {
+    $('character-tab-' + tab).onclick();
+    const colors = $('character-panel-' + tab).children.find(child => child.className === 'workshop-colors');
+    const swatch = colors.children.find(child => child.className === 'workshop-swatches').children[1];
+    assert.equal(swatch.disabled, false);
+    swatch.onclick();
+    const rainbow = $('character-custom-color');
+    assert.equal(rainbow.disabled, false);
+    rainbow.onclick();
+    const rgb = $('character-custom-colors').children.slice(-3).map(label => label.children[1]);
+    for (const channel of rgb) {
+      assert.equal(channel.disabled, false);
+      channel.valueAsNumber = value;
+    }
+    rgb[0].onchange();
+  }
+  $('character-next').onclick();
+  $('character-name-random').onclick();
+  $('character-resident').onsubmit({preventDefault() {}});
+  assert.equal(ui.confirmed.hairColor, 1);
+  assert.equal(ui.confirmed.shirtColor, 1);
+  assert.deepEqual(ui.confirmed.customColors, {skin: '#CC9988', iris: '#776655', hair: '#7D7D7D', shirt: '#EBEBEB'});
 });

@@ -181,7 +181,9 @@ const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 const loadJson=async path=>{const r=await fetch(path);if(!r.ok)throw new Error(`${path} 读取失败 (${r.status})`);return r.json();};
 const buildInfo=globalThis.window?.__BLOCK_CHANGSHA_BUILD__;
 const onlineEnabled=buildInfo?.onlineEnabled!==false;
-const lanControlEnabled=buildInfo?.lanControlEnabled!==false;
+const lanControlEnabled=buildInfo?.lanControlEnabled!==false&&location.protocol!=='https:';
+const friendCityWss=onlineEnabled&&(buildInfo?.officialCityWss||
+  (location.protocol==='https:'?'wss://play.wurank.top/city':null));
 const loadOptionalJson=async(path,validator)=>{try{const r=await fetch(path);if(!r.ok)throw new Error(`${path} 读取失败 (${r.status})`);const data=await r.json();if(!validator(data))throw new Error(`${path} 结构不符合可选内容约定`);return data;}catch(e){console.warn(`可选内容未加载：${e.message}`);return null;}};
 const validNarratives=data=>data?.schemaVersion===1&&data?.contentScope==='expressive-narrative-only'&&data?.byId&&typeof data.byId==='object'&&!Array.isArray(data.byId);
 const validNpcDialogues=data=>data?.schemaVersion===1&&data?.contentScope==='expressive-dialogue-only'&&data?.byBucket&&typeof data.byBucket==='object'&&!Array.isArray(data.byBucket);
@@ -1558,7 +1560,6 @@ function bindWelcomeStarts(requireAccount){
 }
 function setWelcomeEntryDisabled(disabled){
   $('start-button').disabled=disabled;
-  $('character-edit').disabled=disabled;
 }
 function syncWelcomeSave(saved){
   savedCharacter=Boolean(saved);
@@ -2683,10 +2684,10 @@ async function applyLocalPortableProfile(profile,backup){
   localStorage.setItem(PROGRESS_KEY,JSON.stringify(progressState));
   syncWelcomeSave(progressState);
 }
-async function joinPublicCity({endpoint,host,city,ticket,active,onStatus}){
+async function joinPublicCity({endpoint,host,city,ticket,roomCode,active,onStatus}){
   const {createMultiplayerPeers}=await import('./multiplayer-peers.mjs');
   if(!city.networkHash){
-    const [cityManifest,sharedCatalog]=await Promise.all([
+    const [cityManifest,{assets:sharedCatalog}]=await Promise.all([
       loadJson('./cities/changsha/manifest.json'),loadJson('./shared-assets/catalog.json'),
     ]);
     const context=createCityContext({cityManifest,sharedCatalog});
@@ -2706,7 +2707,7 @@ async function joinPublicCity({endpoint,host,city,ticket,active,onStatus}){
     },dispose(){view.clear();}};
   });
   let connection;
-  connection=connectCity({endpoint,confirmedHost:host,city,ticket,appearance:{
+  connection=connectCity({endpoint,confirmedHost:host,city,ticket,roomCode,appearance:{
     hair:String(playerAppearance.hair??0),outfit:String(playerAppearance.outfit??0),palette:String(playerAppearance.top??0),
   },onMessage(message){
     if(!active())return;
@@ -2719,7 +2720,13 @@ async function joinPublicCity({endpoint,host,city,ticket,active,onStatus}){
       }else if(!session.started){
         const enter=readProgress()?continueJourney:start;
         closePanels();
-        void enter().catch(()=>onStatus('failed'));
+        void enter().then(()=>{
+          if(roomCode&&active()&&admitted&&session.started&&!session.panel)showPanel('lan-panel',$('friends-button'));
+        }).catch(()=>{
+          if(active())onStatus('failed');
+          failed=true;
+          connection.close();
+        });
       }
     }else if(message.type==='error'&&!admitted){
       failed=true;onStatus(message.code);connection.close();
@@ -2758,8 +2765,10 @@ async function joinPublicCity({endpoint,host,city,ticket,active,onStatus}){
 }
 function bindFriendsPanel(){
   if(!lanControlEnabled){
-    $('friends-button').hidden=!onlineEnabled;
-    $('friends-button').onclick=e=>showPanel('online-panel',e.currentTarget);
+    const button=$('friends-button'),panel=friendCityWss?'lan-panel':'online-panel';
+    button.hidden=!onlineEnabled;
+    button.setAttribute('aria-controls',panel);
+    button.onclick=e=>showPanel(panel,e.currentTarget);
     return null;
   }
   const form=$('friends-form'), room=$('friends-room'), server=$('friends-server'), name=$('friends-name');
@@ -3298,7 +3307,7 @@ function bind(){
     };
   }
   bindPhotoControls();
-  bindLanPanel({document,openPanel:showPanel,lanControlEnabled});
+  bindLanPanel({document,openPanel:showPanel,lanControlEnabled,friendRoomsEnabled:Boolean(friendCityWss)});
   homeMenu=bindHomeMenu({document,buildInfo,showPanel});
   friendsPanel=bindFriendsPanel();
   for(const [button,panel] of [['wallet-button','shop-panel'],['shop-button','shop-panel'],['inventory-button','inventory-panel']]){
@@ -4406,6 +4415,12 @@ async function boot(){try{
  onlinePanels=bindOnlinePanels({
    document,openPanel:showPanel,onlineEnabled,requireBetaSession,client:createOnlineClient({apiBaseUrl:buildInfo?.apiBaseUrl}),
    cities:buildInfo?.cityDescriptors??[{id:'changsha'}],officialCityWss:buildInfo?.officialCityWss,
+   friendCityWss,prepareCharacter(onCreated){
+     if(savedCharacter||newCharacterConfirmed||session.started)return false;
+     closePanels();
+     characterCreator.open({onCreated});
+     return true;
+   },
    readProfile:readLocalPortableProfile,applyProfile:applyLocalPortableProfile,
    joinCity:joinPublicCity,leaveCity:()=>cityConnection?.close(),
    networkReady:()=>Boolean(world)&&activityAllowed('switch_network'),profileReady:portableProfileReady,

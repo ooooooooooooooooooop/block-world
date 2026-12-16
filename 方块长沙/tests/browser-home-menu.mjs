@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {PROGRESS_KEY} from '../src/i18n.mjs';
 import {withFishingBrowser} from './browser-fishing.mjs';
 
 function measure() {
@@ -75,6 +76,7 @@ async function checkBetaEntry(browser, localUrl) {
     await creator.waitFor();
     assert.equal(await account.isVisible(),false);
     await page.locator('#character-next').click();
+    await page.locator('#character-nickname').fill('湘江行人');
     await page.locator('#character-confirm').click();
     releaseManifest();
     await city.waitFor({timeout:120_000});
@@ -105,6 +107,8 @@ async function checkBetaEntry(browser, localUrl) {
   }
 }
 
+// Exercise the checkout by default, including changes made since the last release build.
+process.env.BROWSER_QA_ROOT ??= '.';
 await withFishingBrowser(async (browser,url) => {
   await checkBetaEntry(browser,url);
   for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
@@ -121,7 +125,7 @@ await withFishingBrowser(async (browser,url) => {
     const gate = new Promise(resolve=>{release=resolve;});
     await page.route(/\/(?:src\/app|[^/]*app-[^/]*)\.(?:mjs|js)(?:\?.*)?$/,async route=>{
       await gate; await route.continue();
-    });
+    }, {times: 1});
     await page.goto(url,{waitUntil:'commit'});
     let before;
     try {
@@ -166,19 +170,25 @@ await withFishingBrowser(async (browser,url) => {
     }
     await page.locator('#start-button').click();
     assert.equal(await page.locator('#account-panel').isVisible(),false);
+    await page.locator('#character-editor').waitFor();
+    await page.locator('#character-tab-features').click();
+    assert.equal(await page.locator('#character-eyeShape-0').isEnabled(), true);
+    await page.locator('#character-tab-hair').click();
+    await page.locator('#character-hairStyle-1').click();
     await page.locator('#character-next').click();
+    await page.locator('#character-nickname').fill('橘洲行人');
     await page.locator('#character-confirm').click();
     await page.locator('#topbar').waitFor();
     await page.reload({waitUntil:'domcontentloaded'});
     await page.locator('#welcome[data-boot-state="ready"]').waitFor({timeout:120000});
-    assert.equal(await page.locator('.home-tools #character-edit').count(), 0);
+    const saved = await page.evaluate(key => JSON.parse(localStorage.getItem(key)).characterIdentity, PROGRESS_KEY);
+    assert.equal(saved.nickname, '橘洲行人');
+    assert.equal(saved.hairStyle, 1);
+    assert.equal(await page.locator('#character-edit').count(), 0);
+    assert.equal(await page.locator('#character-editor').isVisible(), false);
     await page.locator('#home-settings').click();
-    await page.locator('#character-edit').click();
-    await page.locator('#character-tab-features').click();
-    assert.equal(await page.locator('#character-eyeShape-0').isDisabled(), true);
-    await page.locator('#character-tab-hair').click();
-    await page.locator('#character-hairStyle-1').click();
-    await page.locator('#character-save').click();
+    await page.locator('#settings-panel').waitFor();
+    assert.equal(await page.locator('#character-editor').isVisible(), false);
     await page.keyboard.press('Escape');
     await page.locator('#start-button').click();
     await page.locator('#topbar').waitFor();
@@ -187,4 +197,4 @@ await withFishingBrowser(async (browser,url) => {
     console.log('PASS local entry and layout',JSON.stringify({viewport,delta,overflow:after.overflow,textOffsets:after.offsets,cls:after.cls}));
     await page.close();
   }
-});
+}, {native: (process.env.BROWSER_QA_NATIVE_GPU ?? (process.platform === 'win32' ? '1' : '0')) === '1'});

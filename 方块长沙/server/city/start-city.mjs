@@ -9,7 +9,7 @@ import { createCityGateway, HANDSHAKE_BYTES } from './city-gateway.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const guid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const closeCodes = { SERVER_FULL: 1013, GATEWAY_CLOSED: 1001, MESSAGE_TOO_LARGE: 1009 };
+const closeCodes = { PROBE_COMPLETE: 1000, SERVER_FULL: 1013, GATEWAY_CLOSED: 1001, MESSAGE_TOO_LARGE: 1009 };
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 export async function readCityDirectory(enabledCities) {

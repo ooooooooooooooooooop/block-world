@@ -18,6 +18,44 @@ export function cityServerUrl(value) {
   return endpoint(value, 'wss:', 'ws:').href;
 }
 
+export function normalizeFriendRoomCode(value) {
+  const code = value.trim();
+  return /^[a-zA-Z0-9]{4,8}$/.test(code) ? code.toUpperCase() : null;
+}
+
+export function createFriendRoomCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  return Array.from(crypto.getRandomValues(new Uint8Array(6)), byte => alphabet[byte % alphabet.length]).join('');
+}
+
+export function probeCityServer(address) {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(cityServerUrl(address));
+    let opened = false;
+    const finish = cities => {
+      clearTimeout(timer);
+      socket.onclose = null;
+      if (opened) resolve(cities);
+      else reject(failure('CITY_UNREACHABLE'));
+      socket.close();
+    };
+    const timer = setTimeout(() => finish(null), 5000);
+    socket.onopen = () => {
+      opened = true;
+      socket.send(JSON.stringify({v: 2, type: 'probe'}));
+    };
+    socket.onmessage = ({data}) => {
+      if (typeof data !== 'string' || data.length > 8192) return;
+      let message;
+      try { message = JSON.parse(data); } catch { return; }
+      if (message?.v === 2 && message.type === 'catalog' && Array.isArray(message.cities) &&
+          message.cities.every(id => typeof id === 'string' && /^[a-z0-9-]{1,64}$/.test(id))) finish(message.cities);
+      else if (message?.v === 2 && message.type === 'error') finish(null);
+    };
+    socket.onclose = () => finish(null);
+  });
+}
+
 export function accountApiUrl(value) {
   return endpoint(value, 'https:', 'http:').href.replace(/\/+$/, '');
 }
@@ -166,7 +204,7 @@ export function createOnlineClient({ apiBaseUrl = '', fetcher = globalThis.fetch
 
 // Validate again at the dialing boundary. The UI must pass the normalized
 // hostname and port it displayed after the player's explicit confirmation.
-export function connectCity({ endpoint: address, confirmedHost, city, ticket, appearance, onMessage, onClose }) {
+export function connectCity({ endpoint: address, confirmedHost, city, ticket, roomCode, appearance, onMessage, onClose }) {
   const url = new URL(cityServerUrl(address));
   if (confirmedHost !== url.host) throw failure('CONFIRM_CITY_HOST');
   const socket = new WebSocket(url);
@@ -174,7 +212,7 @@ export function connectCity({ endpoint: address, confirmedHost, city, ticket, ap
   const timer = setTimeout(() => socket.close(), 8000);
   socket.onopen = () => socket.send(JSON.stringify({
     v: 2, type: 'hello', cityId: city.id, packVersion: city.packVersion, networkHash: city.networkHash,
-    ...(ticket && { ticket }), ...(appearance && { appearance }),
+    ...(ticket && { ticket }), ...(roomCode && { roomCode }), ...(appearance && { appearance }),
   }));
   socket.onmessage = ({ data }) => {
     if (typeof data !== 'string' || data.length > 8192) return;
@@ -183,6 +221,11 @@ export function connectCity({ endpoint: address, confirmedHost, city, ticket, ap
     if (message?.v !== 2) return;
     if (message.type === 'welcome' && message.cityId === city.id && message.networkHash === city.networkHash &&
         message.packVersion === city.packVersion) {
+      if (message.roomCode !== roomCode) {
+        onMessage({v: 2, type: 'error', code: 'ROOM_UNSUPPORTED'});
+        socket.close();
+        return;
+      }
       admitted = true;
       clearTimeout(timer);
     }

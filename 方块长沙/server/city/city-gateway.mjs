@@ -361,6 +361,10 @@ export function createCityGateway({
   }
 
   function chooseLine(partition, message) {
+    if (partition.roomCode && partition.lines.size) {
+      const [line] = partition.lines.values();
+      return line.members.size < lineCap ? {ok: true, line} : fail('LINE_FULL');
+    }
     if (message.lineId !== undefined) {
       const line = partition.lines.get(message.lineId);
       if (!line) return fail('LINE_NOT_FOUND');
@@ -381,6 +385,8 @@ export function createCityGateway({
 
   function admit(client, message) {
     if (message.type !== 'hello' || Object.hasOwn(message, 'actorId') ||
+        (message.roomCode !== undefined && (typeof message.roomCode !== 'string' ||
+          !/^[A-Z0-9]{4,8}$/.test(message.roomCode) || message.lineId !== undefined)) ||
         (message.lineId !== undefined && (!Number.isSafeInteger(message.lineId) || message.lineId < 1)) ||
         (message.friendIds !== undefined && (!Array.isArray(message.friendIds) ||
           message.friendIds.length > 30 || !message.friendIds.every(peerIdOK))) ||
@@ -389,7 +395,7 @@ export function createCityGateway({
         (message.appearance !== undefined && (!record(message.appearance) ||
           !Object.entries(message.appearance).every(([field, value]) =>
             ['hair', 'outfit', 'palette'].includes(field) && peerIdOK(value))))) return fail('INVALID_HELLO');
-    const {cityId, packVersion, networkHash} = message;
+    const {cityId, packVersion, networkHash, roomCode} = message;
     const versions = catalog.get(cityId);
     if (!versions) return fail('CITY_DISABLED');
     if (!hashOK(networkHash) || versions.get(packVersion) !== networkHash) return fail('PACK_MISMATCH');
@@ -409,7 +415,7 @@ export function createCityGateway({
       owner = 'guest:' + guest.id;
     }
     if (bans.has(owner)) return fail('BANNED');
-    const partitionKey = JSON.stringify([cityId, networkHash]);
+    const partitionKey = JSON.stringify(roomCode ? [cityId, networkHash, roomCode] : [cityId, networkHash]);
     let member = members.get(owner);
     if (member?.client) return fail('ALREADY_CONNECTED');
     if (member?.reservedUntil <= at) {
@@ -420,7 +426,7 @@ export function createCityGateway({
       (message.lineId === undefined || message.lineId === member.line.id);
     if (!member && members.size >= maxConnections) return fail('SERVER_FULL');
     if (!resumable) {
-      const partition = partitions.get(partitionKey) ?? {key: partitionKey, cityId, networkHash, lines: new Map(), nextLine: 1};
+      const partition = partitions.get(partitionKey) ?? {key: partitionKey, cityId, networkHash, roomCode, lines: new Map(), nextLine: 1};
       const selection = chooseLine(partition, message);
       if (!selection.ok) return selection;
       const {line} = selection;
@@ -439,6 +445,7 @@ export function createCityGateway({
     const {line, id} = member;
     if (member.position) setPosition(member, member.position);
     send(client, {type: 'welcome', actorId: id, cityId, packVersion, networkHash, lineId: line.id,
+      ...(roomCode && {roomCode}),
       lineEpoch: line.lineEpoch, resumed: resumable, guest: Boolean(guestToken), resumeToken: guestToken,
       capabilities: (message.capabilities ?? []).filter(value => ['carpool', 'noodles'].includes(value))});
     if (!client.closed) {
@@ -658,6 +665,11 @@ export function createCityGateway({
       return fail('RATE_LIMITED');
     }
     const result = readMessage(raw, client.member ? ACTION_BYTES : HANDSHAKE_BYTES);
+    if (result.ok && !client.member && result.value.type === 'probe') {
+      send(client, {type: 'catalog', cities: [...catalog.keys()]});
+      disconnect(client, 'PROBE_COMPLETE');
+      return ok;
+    }
     const response = result.ok ? (client.member ? act(client, result.value, at) : admit(client, result.value)) : result;
     if (!response.ok) {
       send(client, {type: 'error', code: response.code});

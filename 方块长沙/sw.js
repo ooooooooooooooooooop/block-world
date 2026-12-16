@@ -1,5 +1,4 @@
-// Build injects a content fingerprint. Waiting workers let open
-// pages finish with their current cache before activating the new version.
+// Build injects a content fingerprint for the offline shell.
 const VERSION = 'development';
 const SMALL_SHELL = false;
 const cacheVersion = VERSION === 'development' ? 'development-13' : VERSION;
@@ -29,11 +28,13 @@ const shellPaths = [
   './src/frame-budget.mjs', './src/frame-metrics.mjs',
   './src/spatial-grid.mjs', './src/frame-context.mjs',
   './src/render-pages.mjs', './src/render-batches.mjs', './src/resource-pool.mjs', './src/shadow-pass.mjs',
+  './src/motion.mjs', './src/scenic-static-batches.mjs', './src/shared-people-visuals.mjs',
   './src/startup-scheduler.mjs',
   './src/world-render-policy.mjs',
   './src/i18n.mjs', './src/i18n-en.mjs',
   './src/player-appearance.mjs', './src/player-preview.mjs', './src/app-character-creator.mjs',
-  './src/character-creator-v2.mjs', './src/phone-catalog.mjs', './src/smartphone-os.mjs',
+  './src/character-creator-v2.mjs', './src/character-freedom.mjs', './src/character-decal.mjs',
+  './src/character-pixel-editor.mjs', './src/phone-catalog.mjs', './src/smartphone-os.mjs',
   './src/phone-app-features.mjs',
   './src/story-quests.mjs', './src/photo-scoring.mjs',
   './src/photo-filters.mjs', './src/custom-postcard.mjs', './src/game-hud.mjs',
@@ -89,8 +90,8 @@ function classify(url, navigation = false) {
   if (/^(?:city|health)(?:\/|$)/i.test(decodedPath)) return;
   if (/(?:^|\/)(?:v1|accounts?|[^/]*ticket[^/]*|__game_[^/]*|__stage7_[^/]*)(?:\/|$)/i.test(decodedPath)) return;
   if ([...url.searchParams.keys()].some(key => /ticket|token|session|account/i.test(key))) return;
-  if (path === '' || path === 'index.html') return {name: SHELL, key: entry};
-  if (navigation) return;
+  if (path === '' || path === 'index.html') return {name: SHELL, key: entry, navigation: true};
+  if (navigation) return {name: SHELL, key: url.href, navigation: true};
   const key = url.href;
   if (shellUrls.has(key)) return {name: SHELL, key};
   if (SMALL_SHELL && path.startsWith('assets/bundles/')) return;
@@ -112,6 +113,7 @@ self.addEventListener('install', event => {
     }));
     const cache = await caches.open(SHELL);
     await Promise.all(responses.map(([url, response]) => cache.put(url, response)));
+    await self.skipWaiting();
   })());
 });
 
@@ -190,15 +192,12 @@ self.addEventListener('fetch', event => {
       return hit;
     };
     try {
-      // Open tabs keep their installed HTML, stylesheet and hashed modules
-      // together until this worker yields to the next release.
-      if (SMALL_SHELL && target.name === SHELL) {
+      if (SMALL_SHELL && target.name === SHELL && !target.navigation) {
         const hit = await cached();
         if (hit) return hit;
       }
-      // Read deployed modules and their bound catalogs together, even while
-      // a newly installed worker is waiting for another tab to close.
-      const fresh = await fetch(request);
+      // Revalidate HTML against the network even when the HTTP cache has a copy.
+      const fresh = target.navigation ? await fetch(request, {cache: 'no-cache'}) : await fetch(request);
       if (cacheable(fresh)) {
         const copy = fresh.clone();
         writing = openCache.then(cache => cache && record(cache, target, copy)).catch(() => {});

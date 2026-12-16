@@ -73,11 +73,11 @@ const FACE_FIELDS = new Set([
 const ENUM_COLOR_SLOTS = {skinTone:'skin',hairColor:'hair',irisColor:'iris',shirtColor:'shirt'};
 
 export function validateCharacterNickname(raw) {
+  if (typeof raw === 'string' && !raw.trim()) return {ok: false, code: 'NICKNAME_REQUIRED'};
   if (typeof raw !== 'string' || /[\p{Cc}\p{Cf}]/u.test(raw)) {
     return {ok: false, code: 'NICKNAME_CHARACTERS'};
   }
   const value = raw.trim();
-  if (!value) return {ok: false, code: 'NICKNAME_REQUIRED'};
   if ([...value].length > 12) return {ok: false, code: 'NICKNAME_TOO_LONG'};
   if (!/^[\p{L}\p{N}]+(?:[ _·-][\p{L}\p{N}]+)*$/u.test(value)) {
     return {ok: false, code: 'NICKNAME_CHARACTERS'};
@@ -119,7 +119,7 @@ export function createCharacterCreationSession({initial, isNewSave = true, view 
   const past = [], future = [];
   const faceLocked = isNewSave === false;
   const isLocked = field => faceLocked && (FACE_FIELDS.has(field) ||
-    ['skin','iris','customColors.skin','customColors.iris'].includes(field));
+    ['skin','iris','customColors.skin','customColors.iris','nickname'].includes(field));
   const equal = (a,b) => JSON.stringify(a)===JSON.stringify(b);
 
   function remember(previous) {
@@ -134,6 +134,7 @@ export function createCharacterCreationSession({initial, isNewSave = true, view 
     if(!patch||typeof patch!=='object'||Array.isArray(patch))return {ok:false,code:'INVALID_OPTION'};
     const next={...identity};
     for(const [field,value] of Object.entries(patch)){
+      if(field==='nickname'&&isLocked(field)&&value!==identity.nickname)return {ok:false,code:'NICKNAME_LOCKED_AFTER_CREATION'};
       if(Object.hasOwn(CHARACTER_V2_OPTIONS,field)){
         if(!validChoice(CHARACTER_V2_OPTIONS[field],value))return {ok:false,code:'INVALID_OPTION'};
         if(isLocked(field)&&value!==identity[field])return {ok:false,code:'FACE_LOCKED_AFTER_CREATION'};

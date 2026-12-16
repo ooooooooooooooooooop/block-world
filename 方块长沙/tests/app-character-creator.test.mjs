@@ -35,6 +35,7 @@ export function fixture({failPreview = false, isNewSave = true, initial = DEFAUL
       setAttribute(key, value) { this.attrs.set(key, value); },
       addEventListener(type, fn) { this.events.set(type, fn); },
       focus() { focus = this; },
+      scrollIntoView() {},
       getContext() { return null; },
       setPointerCapture() {}, hasPointerCapture() { return false; },
       getBoundingClientRect() { return {left: 0, top: 0, width: 160, height: 160}; },
@@ -44,6 +45,7 @@ export function fixture({failPreview = false, isNewSave = true, initial = DEFAUL
     if (id) node.id = id;
     return node;
   }
+  document.getElementById('character-editor').hidden = true;
   const controller = bindCharacterCreator({
     document, isNewSave: () => isNewSave, getAppearance: () => confirmed,
     onConfirm(value, options) { confirmed = value; calls.push(['confirm', options]); },
@@ -71,7 +73,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   test('creation opens a full 32° draft, translates in place and discards edits on Escape', t => {
     t.after(() => setLocale());
     const {$, controller, calls, documentEvents, resize} = fixture();
-    $('character-edit').onclick();
+    controller.open({enter: true});
     assert.deepEqual(calls[0], ['open', 'p1-0000000', 'full', 32, 'idle']);
     assert.equal($('world').inert, true);
     assert.equal($('welcome-actions').hidden, true);
@@ -88,7 +90,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     assert.deepEqual(calls.slice(-5), ['resize', 'stopped', 'prevented', 'disconnect', 'dispose']);
     assert.equal($('world').inert, false);
     assert.equal($('welcome-actions').hidden, false);
-    $('character-edit').onclick();
+    controller.open({enter: true});
     assert.equal($('character-hairStyle-0').attrs.get('aria-pressed'), 'true');
     assert.equal($('character-tab-body').attrs.get('aria-selected'), 'true');
   });
@@ -103,8 +105,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     submit();
     assert.equal(calls.length, 1);
     $('character-next').onclick();
+    $('character-name-random').onclick();
     submit();
     submit();
+    ui.controller.open({enter: true});
+    assert.equal($('character-editor').hidden, true);
     assert.equal(ui.confirmed.hairStyle, 1);
     assert.equal(ui.focus, $('start-button'));
     assert.deepEqual(calls, [['open', 'p1-0000000', 'full', 32, 'idle'], ['confirm', {enter: true}]]);
@@ -122,16 +127,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
   });
 
-  test('entry confirms once, returns focus and preserves saved facial locks', () => {
+  test('saved characters cannot open creation from single-player or online entry', () => {
     const ui = fixture({isNewSave: false});
     ui.controller.open({enter: true});
-    assert.equal(ui.$('character-eyeShape-0').disabled, true);
-    assert.equal(ui.$('character-hairStyle-0').disabled, false);
-    assert.equal(ui.$('character-next').hidden, true);
-    assert.equal(ui.$('character-save').textContent, '保存造型');
-    ui.$('character-save').onclick();
-    ui.$('character-save').onclick();
-    assert.deepEqual(ui.calls.filter(item => item[0] === 'confirm'), [['confirm', {enter: true}]]);
-    assert.equal(ui.focus, ui.$('start-button'));
+    ui.controller.open({onCreated: () => assert.fail('unexpected creation')});
+    assert.equal(ui.$('character-editor').hidden, true);
+    assert.equal(ui.$('world').inert, false);
+    assert.deepEqual(ui.calls, []);
   });
 }

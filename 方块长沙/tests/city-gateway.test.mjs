@@ -7,7 +7,9 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {createAoiGrid} from '../server/city/aoi-grid.mjs';
 import {attachCityGateway, createCityGateway, verifyCityTicket} from '../server/city/city-gateway.mjs';
+import {listenCity} from '../server/city/start-city.mjs';
 import {NOODLE_SHOPS, NOODLE_STATIONS} from '../src/noodle-shop.mjs';
+import {connectCity, createFriendRoomCode, normalizeFriendRoomCode, probeCityServer} from '../src/online-client.mjs';
 
 const epoch = 1_800_000_000_000;
 const expectedAudience = 'wss://city.example.test/city';
@@ -64,6 +66,49 @@ test('30 players share line one, player 31 opens line two, and global capacity s
   const rejected = client(gateway);
   assert.equal(rejected.hello.code, 'SERVER_FULL');
   assert.equal(rejected.received('error')[0].code, 'SERVER_FULL');
+});
+
+test('friend rooms isolate players by code, city and pack, and reject overflow instead of splitting the room', t => {
+  const {gateway} = harness(t, {lineCap: 2});
+  const roomCode = 'FRND23';
+  const first = client(gateway, {roomCode}), friend = client(gateway, {roomCode});
+  assert.equal(first.welcome.roomCode, roomCode);
+  assert.equal(first.welcome.lineEpoch, friend.welcome.lineEpoch);
+  assert.equal(client(gateway, {roomCode}).hello.code, 'LINE_FULL');
+  for (const value of ['abc123', 'AB CD', 'ABC', 'ABCD12345', 1234, null]) {
+    assert.equal(client(gateway, {roomCode: value}).hello.code, 'INVALID_HELLO');
+  }
+  const outsiders = [client(gateway), client(gateway, {roomCode: 'OTHR23'}),
+    client(gateway, {...pack('demo'), roomCode}), client(gateway, {...pack('changsha', '2.0.0', 'cd'.repeat(32)), roomCode})];
+  for (const player of [first, friend, ...outsiders]) assert.equal(player.move(10).ok, true);
+  assert.deepEqual(first.received('aoi').flatMap(frame => frame.enter.map(peer => peer.actorId)), [friend.welcome.actorId]);
+  assert.ok(outsiders.every(player => player.welcome.lineEpoch !== first.welcome.lineEpoch));
+});
+
+test('browser city client probes a real WebSocket and joins a ticket-protected friend room', async t => {
+  const server = await listenCity({port: 0, directory, enabledCities: 'changsha,demo', expectedAudience, publicKeyPem,
+    now: () => epoch});
+  t.after(() => server.close());
+  const endpoint = `ws://127.0.0.1:${server.port}/city`;
+  assert.deepEqual(await probeCityServer(endpoint), ['changsha', 'demo']);
+  assert.equal(server.stats().admitted, 0);
+  const roomCode = createFriendRoomCode();
+  assert.match(roomCode, /^[A-Z0-9]{6}$/);
+  assert.equal(normalizeFriendRoomCode(' ' + roomCode.toLowerCase() + ' '), roomCode);
+  function join(useTicket) {
+    return new Promise((resolve, reject) => {
+      const {cityId: id, ...descriptor} = pack('changsha');
+      const connection = connectCity({endpoint, confirmedHost: new URL(endpoint).host, city: {id, ...descriptor},
+        roomCode, ticket: useTicket ? ticket() : undefined, onMessage(message) {
+          if (message.type === 'welcome' || message.type === 'error') resolve(message);
+        }, onClose: () => reject(new Error('Closed before gateway reply'))});
+      t.after(() => connection.close());
+    });
+  }
+  assert.equal((await join(false)).code, 'TICKET_REQUIRED');
+  const [host, guest] = await Promise.all([join(true), join(true)]);
+  assert.equal(host.roomCode, roomCode);
+  assert.equal(guest.lineEpoch, host.lineEpoch);
 });
 
 test('friend preference, explicit line failure and 15-second reservation', t => {

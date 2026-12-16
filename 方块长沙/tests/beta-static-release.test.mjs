@@ -332,7 +332,11 @@ test('public beta release', { timeout: 400_000 }, async t => {
           await page.waitForFunction(() => document.querySelector('#account-status').textContent.includes('云档已同步'));
           await click('[data-close="account-panel"]');
           await click('#home-multiplayer');
-          assert.equal(await page.locator('#welcome-lan').isDisabled(), true);
+          assert.equal(await page.locator('#welcome-lan').isEnabled(), true);
+          await click('#welcome-lan');
+          assert.equal(await page.locator('#friend-room-create').isVisible(), true);
+          assert.equal(await page.locator('#lan-start').isVisible(), false);
+          await click('[data-close="lan-panel"]');
           await click('#welcome-online');
           await page.locator('#online-source').selectOption('community');
           await page.locator('#online-address').fill('wss://community.beta.test/line');

@@ -92,7 +92,7 @@ async function collectStaticImportClosure(entries) {
 function worker(script = source, scope = origin) {
   const handlers = new Map(), stores = new Map();
   let network = () => new Response('online');
-  let claimed = false;
+  let claimed = false, skipped = false;
   const caches = {
     async open(name) {
       if (!stores.has(name)) stores.set(name, new Map());
@@ -108,9 +108,10 @@ function worker(script = source, scope = origin) {
     delete: async name => stores.delete(name),
   };
   runInNewContext(script, {
-    URL, Response, caches, fetch: request => network(request),
+    URL, Response, caches, fetch: (request, options) => network(request, options),
     self: {
       registration: {scope},
+      skipWaiting: async () => { skipped = true; },
       clients: {claim: async () => { claimed = true; }},
       addEventListener: (type, handler) => handlers.set(type, handler),
     },
@@ -118,7 +119,7 @@ function worker(script = source, scope = origin) {
     get indexedDB() { assert.fail('Accessed IndexedDB'); },
   });
   return {
-    stores, caches, setNetwork(fn) { network = fn; }, get claimed() { return claimed; },
+    stores, caches, setNetwork(fn) { network = fn; }, get claimed() { return claimed; }, get skipped() { return skipped; },
     async event(type, props = {}) {
       const pending = [];
       let response;
@@ -145,6 +146,7 @@ test('static beta installs only core files and upgrades caches within its scope'
   assert.deepEqual(requested.sort(), ['', 'styles.css', 'manifest.webmanifest', entry,
     'assets/ui/icon-192.png', 'assets/ui/icon-512.png'].map(path => new URL(path, scope).href).sort());
   assert.equal(sw.claimed, false);
+  assert.equal(sw.skipped, true);
   await sw.event('activate');
   assert.ok(sw.claimed);
   assert.ok(sw.stores.has(shell));
@@ -157,6 +159,14 @@ test('static beta installs only core files and upgrades caches within its scope'
   }
   sw.setNetwork(() => assert.fail('Installed shell should stay on its own generation'));
   assert.equal(await (await sw.fetch(entry)).text(), 'online');
+  sw.setNetwork((request, options) => {
+    assert.equal(request.url, scope + 'index.html');
+    assert.equal(options.cache, 'no-cache');
+    return new Response('new home');
+  });
+  assert.equal(await (await sw.fetch('index.html')).text(), 'new home');
+  sw.setNetwork(() => { throw new TypeError('offline'); });
+  assert.equal(await (await sw.fetch('./')).text(), 'new home');
 });
 
 test('manifest fields, PNG dimensions and HTML wiring', async () => {

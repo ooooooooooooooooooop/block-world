@@ -1,4 +1,4 @@
-import { cityServerUrl } from './online-client.mjs';
+import { cityServerUrl, createFriendRoomCode, normalizeFriendRoomCode, probeCityServer } from './online-client.mjs';
 import { localizedText, t } from './i18n.mjs';
 import { vehicleSpec } from './vehicle-contract.mjs';
 
@@ -44,11 +44,14 @@ export function bindCarpoolControls({document, panel, onBoard, onAlight}) {
  };
 }
 // LAN is a menu action. No network polling or DOM work runs during exploration.
-export function bindLanPanel({document,openPanel,lanControlEnabled=true}){
+export function bindLanPanel({document,openPanel,lanControlEnabled=true,friendRoomsEnabled=false}){
  const $=id=>document.getElementById(id);let state=null,busy=false;
- $('welcome-lan').disabled=!lanControlEnabled;
- $('settings-lan').hidden=!lanControlEnabled;
- if(!lanControlEnabled)return;
+ const available=lanControlEnabled||friendRoomsEnabled;
+ $('welcome-lan').disabled=!available;
+ $('settings-lan').hidden=!available;
+ $('lan-local').hidden=!lanControlEnabled;
+ $('lan-friend-room').hidden=!friendRoomsEnabled;
+ if(!available)return;
  const notice=text=>{$('lan-message').textContent=t(text);};
  const pending=on=>{busy=on;for(const id of['lan-start','lan-stop','lan-firewall','lan-refresh'])$(id).disabled=on;};
  function render(next){
@@ -73,7 +76,10 @@ export function bindLanPanel({document,openPanel,lanControlEnabled=true}){
  async function act(action){if(busy)return;pending(true);notice(action==='start'?t('正在开启共享…'):action==='stop'?t('正在关闭共享…'):t('请在 Windows 管理员确认中允许连接…'));
   try{render(await request(action));notice(action==='start'?t('共享已开启，复制地址即可邀请其他电脑。'):action==='stop'?t('共享已关闭，本机游览可以继续。'):t('已允许专用网络内的其他设备连接。'));}catch(e){notice(e.message);}finally{pending(false);if(state)$('lan-firewall').disabled=!state.enabled;}
  }
- const open=event=>{openPanel('lan-panel',event?.currentTarget);$('lan-copy').hidden=true;refresh();};
+ const open=event=>{
+  openPanel('lan-panel',event?.currentTarget);
+  if(lanControlEnabled){$('lan-copy').hidden=true;void refresh();}
+ };
  $('welcome-lan').onclick=$('settings-lan').onclick=open;$('lan-refresh').onclick=refresh;
  for(const action of['start','stop','firewall'])$('lan-'+action).onclick=()=>act(action);
  return{open};
@@ -91,7 +97,7 @@ const accountErrors = {
 };
 
 export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, requireBetaSession=false, cities, officialCityWss,
-  readProfile, applyProfile, joinCity, leaveCity, networkReady, profileReady }) {
+  friendCityWss, prepareCharacter, readProfile, applyProfile, joinCity, leaveCity, networkReady, profileReady }) {
   const $ = id => document.getElementById(id);
   const form = $('account-form');
   const cityForm = $('online-form');
@@ -99,9 +105,15 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
   const address = $('online-address');
   let registering = false, working = false, review, selected, cityAttempt = 0;
   let connected = false, connecting = false, cityStatus = '', accountStatus = '', syncTimer;
+  let roomStatus = '', roomSuffix = '', probeAttempt = 0, probing = false;
   let registration, sessionGeneration = 0;
   const accountNotice = label => { accountStatus = label; $('account-status').textContent = t(label); };
   const cityNotice = label => { cityStatus = label; $('online-status').textContent = t(label); };
+  function roomNotice(label, suffix = '') {
+    roomStatus = label;
+    roomSuffix = suffix;
+    $('friend-room-status').textContent = t(label) + suffix;
+  }
   const errorNotice = error => {
     if (error.code === 'UNAUTHENTICATED' && !client.signedIn) clearSignedInView();
     if (error.name !== 'AbortError') accountNotice(accountErrors[error.code] ?? '账号或档案操作失败，请重试。');
@@ -193,7 +205,7 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
   $('settings-online').onclick = openOnline;
   $('welcome-online').disabled = $('home-official').disabled = !onlineEnabled;
   function openServer(source,event){
-    if(!connected && !connecting){choice.value=source;clearCitySelection();}
+    if(!connected && !connecting){choice.value=source;resetProbe();}
     openOnline(event);
   }
   $('welcome-online').onclick = event => openServer('community',event);
@@ -323,7 +335,11 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     $('online-confirm').hidden = !selected || connecting || connected;
     $('online-disconnect').hidden = !connecting && !connected;
     $('online-address-label').hidden = choice.value !== 'community';
+    $('online-test').hidden = $('online-community-help').hidden = choice.value !== 'community';
+    $('online-test').disabled = probing || connecting || connected;
     for (const id of ['online-city', 'online-source', 'online-address', 'online-review']) $(id).disabled = connecting || connected;
+    for (const id of ['friend-room-code', 'friend-room-create', 'friend-room-join']) $(id).disabled = connecting || connected;
+    $('friend-room-leave').hidden = !connecting && !connected;
   }
   function clearCitySelection() { selected = null; cityControls(); }
   function disconnect() {
@@ -332,10 +348,41 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     leaveCity();
     clearCitySelection();
     cityNotice('');
+    roomNotice('');
+    $('friend-room-share').hidden = true;
   }
   for (const city of cities) $('online-city').add(new Option('', city.id));
-  cityForm.oninput = clearCitySelection;
-  choice.onchange = clearCitySelection;
+  function resetProbe() {
+    probeAttempt++;
+    probing = false;
+    $('online-test-status').textContent = '';
+    clearCitySelection();
+  }
+  cityForm.oninput = resetProbe;
+  choice.onchange = resetProbe;
+  const cityName = id => t(id === 'changsha' ? '长沙' : id === 'demo' ? '合成演示城' : id);
+  $('online-test').onclick = async () => {
+    const attempt = ++probeAttempt;
+    const status = $('online-test-status');
+    probing = true;
+    cityControls();
+    try {
+      const endpoint = cityServerUrl(address.value);
+      status.textContent = t('正在测试连接…');
+      const available = await probeCityServer(endpoint);
+      if (attempt !== probeAttempt) return;
+      status.textContent = available?.length ? t('服务器可连接，可用城市：') + available.map(cityName).join('、')
+        : t('WebSocket 已连通，服务器未提供城市列表。');
+      if (available?.length && !available.includes($('online-city').value)) {
+        const match = cities.find(city => available.includes(city.id));
+        if (match) { $('online-city').value = match.id; clearCitySelection(); }
+      }
+    } catch {
+      if (attempt === probeAttempt) status.textContent = t('连接测试失败，请检查 WSS 地址和服务器状态。');
+    } finally {
+      if (attempt === probeAttempt) { probing = false; cityControls(); }
+    }
+  };
   cityForm.onsubmit = event => {
     event.preventDefault();
     clearCitySelection();
@@ -351,20 +398,26 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
       cityControls();
     } catch { cityNotice('请输入有效的 WSS 地址。'); }
   };
-  $('online-confirm').onclick = async () => {
-    if (!selected?.city || !networkReady()) return;
-    const trigger = $('online-confirm');
-    if (requireAccount(trigger, () => {
-      openOnline({ currentTarget: trigger });
-      void trigger.onclick();
-    })) return;
-    const target = selected, attempt = ++cityAttempt;
-    if (target.official && !client.signedIn) return cityNotice('请先登录账号。');
+  async function connect(target, trigger) {
+    if (!target?.city || connecting || connected || !networkReady()) return;
+    const {roomCode} = target;
+    const panel = roomCode ? 'lan-panel' : 'online-panel';
+    const resume = () => {
+      openPanel(panel, trigger);
+      void connect(target, trigger);
+    };
+    const notice = roomCode ? roomNotice : cityNotice;
+    if (requireAccount(trigger, resume)) return;
+    if (target.official && !roomCode && !client.signedIn) return notice('请先登录账号。');
+    if (!target.city.demo && prepareCharacter?.(resume)) return;
+    const attempt = ++cityAttempt;
     connecting = true;
-    cityNotice('正在连接城市…');
+    notice('正在连接城市…');
     cityControls();
     try {
-      const ticket = client.signedIn ? await client.requestCityTicket(target.endpoint, target.city.id) : undefined;
+      const usesOfficialAccount = target.official || target.endpoint === officialCityWss;
+      const ticket = usesOfficialAccount && client.signedIn && client.apiConfigured
+        ? await client.requestCityTicket(target.endpoint, target.city.id) : undefined;
       if (attempt !== cityAttempt) return;
       await joinCity({ ...target, ticket, active: () => attempt === cityAttempt,
         onStatus(next, lineId) {
@@ -373,27 +426,69 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
           connected = next === 'joined';
           const labels = { joined: '已连接线路', closed: '在线连接已断开。', failed: '在线连接失败，请核对地址和城市版本。',
             TICKET_REQUIRED: '此线路需要登录。', PACK_MISMATCH: '服务器城市版本与本机不兼容。',
-            SERVER_FULL: '线路已满，请稍后再试。', CITY_DISABLED: '此服务器未开放所选城市。' };
-          cityNotice(labels[next] ?? labels.failed);
-          if (connected) $('online-status').textContent += ' ' + lineId;
-          else clearCitySelection();
+            SERVER_FULL: '线路已满，请稍后再试。', LINE_FULL: '好友房间已满。',
+            ROOM_UNSUPPORTED: '此服务器尚未支持好友房间。', CITY_DISABLED: '此服务器未开放所选城市。' };
+          notice(labels[next] ?? labels.failed, connected ? ' ' + lineId : '');
+          if (roomCode) {
+            $('friend-room-share').hidden = !connected;
+            $('friend-room-share-code').value = roomCode;
+            if (connected) roomNotice('已加入好友房间', ' ' + roomCode);
+          } else if (connected) $('online-status').textContent += ' ' + lineId;
+          if (!connected) clearCitySelection();
           cityControls();
         } });
     } catch (error) {
       if (attempt !== cityAttempt) return;
       connecting = false;
-      cityNotice(accountErrors[error.code] ?? '在线连接失败，请核对地址和城市版本。');
+      notice(accountErrors[error.code] ?? '在线连接失败，请核对地址和城市版本。');
       cityControls();
     }
-  };
+  }
+  $('online-confirm').onclick = event => connect(selected, event?.currentTarget ?? $('online-confirm'));
   $('online-disconnect').onclick = disconnect;
+  function joinFriendRoom(roomCode, trigger) {
+    if (!roomCode) {
+      roomNotice('请输入 4–8 位字母或数字口令。');
+      $('friend-room-code').focus();
+      return;
+    }
+    try {
+      const endpoint = new URL(cityServerUrl(friendCityWss));
+      const city = cities.find(item => item.id === 'changsha');
+      if (!city) return roomNotice('此服务器未开放所选城市。');
+      void connect({endpoint: endpoint.href, host: endpoint.host, official: true, city, roomCode}, trigger);
+    } catch { roomNotice('此版本尚未配置官方线路。'); }
+  }
+  $('friend-room-create').onclick = event => {
+    const code = createFriendRoomCode();
+    $('friend-room-code').value = code;
+    joinFriendRoom(code, event.currentTarget);
+  };
+  $('friend-room-form').onsubmit = event => {
+    event.preventDefault();
+    joinFriendRoom(normalizeFriendRoomCode($('friend-room-code').value), $('friend-room-join'));
+  };
+  $('friend-room-copy').onclick = async () => {
+    const field = $('friend-room-share-code');
+    try {
+      await navigator.clipboard.writeText(field.value);
+      roomNotice('口令已复制', ' ' + field.value);
+    } catch {
+      field.focus();
+      field.select();
+      roomNotice('口令已选中，可长按或使用快捷键复制。');
+    }
+  };
+  $('friend-room-leave').onclick = disconnect;
   function locale() {
-    for (const option of $('online-city').options) option.textContent = t(option.value === 'demo' ? '合成演示城' : '长沙');
+    for (const option of $('online-city').options) option.textContent = cityName(option.value);
     accountNotice(accountStatus);
     cityNotice(cityStatus);
+    roomNotice(roomStatus, roomSuffix);
     renderAccount();
     renderReview();
   }
   locale();
+  cityControls();
   return { locale, scheduleSync, disconnect, requireAccount };
 }
