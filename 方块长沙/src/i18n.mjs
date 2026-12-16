@@ -1,5 +1,27 @@
 import { EN } from './i18n-en.mjs';
 
+const WORKSHOP_EN = {
+  '造型分类': 'Appearance categories',
+  '体型': 'Body', '五官': 'Face', '发型': 'Hair', '穿搭': 'Outfit', '配色': 'Colors', '胸画': 'Chest art',
+  '起手灵感': 'Starting looks', '比例': 'Proportions',
+  '身高': 'Height', '胖瘦': 'Build', '肩宽': 'Shoulders', '头身比': 'Head size', '腿长': 'Leg length',
+  '身高恢复': 'Reset height', '胖瘦恢复': 'Reset build', '肩宽恢复': 'Reset shoulders',
+  '头身比恢复': 'Reset head size', '腿长恢复': 'Reset leg length',
+  '大叔': 'Older gent', '阿姨': 'Auntie', '壮汉': 'Broad build', '娇小': 'Petite',
+  '高瘦': 'Tall and slim', '搞怪': 'Playful',
+  '五官与肤色在角色创建后固定。': 'Facial features and skin tone are locked after character creation.',
+  '饰边': 'Trim', '裤色': 'Pants', '鞋色': 'Shoes', '帽色': 'Hat', '包色': 'Bag',
+  '此部位已锁定': 'This color is locked', '原色': 'Original colors', '使用原色': 'Use original color',
+  '常用色': 'Palette', '最近使用': 'Recent colors', '暂无记录': 'No recent colors', '取色': 'Picker',
+  '铅笔': 'Pencil', '橡皮': 'Eraser', '吸管': 'Sample', '填充': 'Fill', '清空': 'Clear',
+  '画笔颜色': 'Ink', '放大': 'Zoom in', '缩小': 'Zoom out', '平移': 'Pan',
+  '小辣椒': 'Chili', '橘子洲橘子': 'Island orange', '臭豆腐': 'Stinky tofu', '像素爱心': 'Pixel heart',
+  '胸画画板。方向键移动，空格绘制。': 'Chest art canvas. Use arrow keys to move and Space to draw.',
+  '正脸': 'Front', '侧面': 'Side', '背面': 'Back', '步行': 'Walk', '轻跑': 'Jog',
+};
+
+const hasTranslation = key => Object.hasOwn(WORKSHOP_EN, key) || Object.hasOwn(EN, key);
+
 export const DEFAULT_LOCALE = 'zh-CN';
 export const LOCALE_KEY = 'block-changsha-locale';
 export const PROGRESS_KEY = 'block-changsha-progress-v1';
@@ -52,7 +74,8 @@ export function preferredGuide(chapters) {
 export function t(source) {
   if (locale !== 'en' || typeof source !== 'string') return source;
   const key = source.trim();
-  const translation = Object.hasOwn(EN, key) ? EN[key] : englishNames.get(key);
+  const translation = Object.hasOwn(WORKSHOP_EN, key) ? WORKSHOP_EN[key] :
+    Object.hasOwn(EN, key) ? EN[key] : englishNames.get(key);
   return translation === undefined ? source : source.replace(key, () => translation);
 }
 
@@ -89,12 +112,12 @@ export function bindStaticLocale(document) {
   const walker = document.createTreeWalker(document.documentElement, 4);
   while (walker.nextNode()) {
     const node = walker.currentNode;
-    if (Object.hasOwn(EN, node.data.trim())) text.push([node, node.data]);
+    if (hasTranslation(node.data.trim())) text.push([node, node.data]);
   }
   for (const element of document.querySelectorAll('[aria-label],[title],[placeholder],[alt],meta[name="description"]')) {
     for (const attribute of ['aria-label', 'title', 'placeholder', 'alt', 'content']) {
       const value = element.getAttribute(attribute);
-      if (value !== null && Object.hasOwn(EN, value)) attributes.push([element, attribute, value]);
+      if (value !== null && hasTranslation(value)) attributes.push([element, attribute, value]);
     }
   }
   return () => {

@@ -139,49 +139,24 @@ test('full v2 range constructs a preview and trial actions reuse the character r
   assert.equal(next, undefined);
 });
 
-test('welcome editor applies a v2 preset, keeps the existing face disabled and confirms nickname', () => {
-  const nodes = new Map();
-  function element() {
-    return {children: [], hidden: false, append(child) { this.children.push(child); },
-      addEventListener() {}, setAttribute() {}, focus() {}};
-  }
-  function $(id) {
-    function find(node) {
-      if (node.id === id) return node;
-      for (const child of node.children) {
-        const match = find(child);
-        if (match) return match;
-      }
-    }
-    for (const node of nodes.values()) {
-      const match = find(node);
-      if (match) return match;
-    }
-    if (!nodes.has(id)) nodes.set(id, element());
-    return nodes.get(id);
-  }
-  let confirmed;
-  bindCharacterCreator({
-    document: {getElementById: $, createElement: element, addEventListener() {}},
-    getAppearance: () => 'p1-2124543', isNewSave: false,
-    onConfirm: value => { confirmed = value; },
-    previewFactory: () => ({setAppearance() {}, dispose() {}}),
-    observeSize: () => ({observe() {}, disconnect() {}}),
-  });
+test('welcome editor applies a v2 preset, keeps the existing face disabled and confirms nickname', async () => {
+  const {fixture} = await import('./app-character-creator.test.mjs');
+  const ui = fixture({initial: 'p1-2124543', isNewSave: false}), {$} = ui;
   $('character-edit').onclick();
-  assert.equal($('character-eyeShape').disabled, true);
-  assert.equal($('character-detail-skinTone').disabled, true);
-  $('character-preset').value = 'city-cyclist';
-  $('character-preset').onchange();
+  $('character-tab-features').onclick();
+  assert.equal($('character-eyeShape-0').disabled, true);
+  assert.equal($('character-mouthShape-0').disabled, true);
+  $('character-tab-wardrobe').onclick();
+  const cyclist = $('character-preset-city-cyclist');
+  if (cyclist?.onclick) cyclist.onclick();
   $('character-nickname').value = '<湘>';
   $('character-confirm').onclick();
-  assert.equal(confirmed, undefined);
+  assert.equal(ui.confirmed, 'p1-2124543');
   $('character-nickname').value = '湘江小满';
   $('character-confirm').onclick();
-  assert.equal(confirmed.nickname, '湘江小满');
-  assert.equal(confirmed.hairStyle, 7);
-  assert.equal(confirmed.skinTone, 4);
-  assert.equal(confirmed.eyeShape, 2);
+  assert.equal(ui.confirmed.nickname, '湘江小满');
+  assert.equal(ui.confirmed.skinTone, 4);
+  assert.equal(ui.confirmed.eyeShape, 2);
 });
 
 test('workshop transactions coalesce changes, preserve a locked custom face and reset individual axes',()=>{

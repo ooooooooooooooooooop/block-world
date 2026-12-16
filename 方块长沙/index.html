@@ -125,16 +125,23 @@
         <p id="welcome-boot-status" role="status" aria-live="polite">正在准备街区…</p>
       </div>
     </div>
-    <section id="character-editor" aria-labelledby="character-title" hidden>
-      <h2 id="character-title">创建角色</h2>
+    <section id="character-editor" role="dialog" aria-labelledby="character-title" hidden>
+      <header class="workshop-header">
+        <h2 id="character-title">创建角色</h2>
+        <div id="character-toolbar"></div>
+      </header>
       <div class="character-preview">
         <canvas id="character-canvas" role="img" aria-label="人物外观预览"></canvas>
         <p id="character-preview-status" role="status" hidden>预览暂不可用，仍可选择外观。</p>
-        <div class="character-view" role="group" aria-label="预览角度">
-          <button id="character-face" class="secondary" type="button" aria-pressed="true">正脸</button>
-          <button id="character-full" class="secondary" type="button" aria-pressed="false">全身</button>
+        <div id="character-views" class="character-view" role="group" aria-label="预览角度">
+          <button id="character-face" type="button" aria-pressed="false">正脸</button>
+          <button id="character-full" type="button" aria-pressed="true">3/4</button>
+          <button id="character-side" type="button" aria-pressed="false">侧面</button>
+          <button id="character-back" type="button" aria-pressed="false">背面</button>
         </div>
+        <div id="character-actions-preview" class="character-view" role="group" aria-label="试演动作"></div>
       </div>
+      <div id="character-tabs"></div>
       <div id="character-options" class="character-options"></div>
       <div class="character-actions">
         <button id="character-cancel" class="secondary" type="button">取消修改</button>
