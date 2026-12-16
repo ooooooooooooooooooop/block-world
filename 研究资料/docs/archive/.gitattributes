@@ -1,0 +1,8 @@
+# Keep the original bytes stable when Git checks out archived evidence.
+/development-status.md.snapshot -text
+/stage11-wuyi-cpu-profile.md -text
+/stage13-wuyi-cpu-profile.md -text
+/stage15-batch-cpu-profile.md -text
+/定位核对.md -text
+/开发验收记录.md -text
+/方块长沙-深度审查与实施蓝图-20261212.md -text

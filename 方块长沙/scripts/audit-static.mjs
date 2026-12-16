@@ -17,6 +17,42 @@ const coreFiles = [
   'src/beta-diagnostics.mjs', 'src/city-context.mjs', 'src/profile-portable.mjs', 'src/online-client.mjs',
 ];
 
+function checkPublicStylesheet(html, sw, hash) {
+  const expected = ['./styles.css?v=' + hash];
+  const deployment = new URL('https://audit.invalid/release/');
+  function mainStyleReferences(refs) {
+    return refs.filter(ref => new URL(ref, deployment).pathname.endsWith('/styles.css'));
+  }
+
+  const markup = html.replace(/<!--[\s\S]*?-->|<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '');
+  const links = [...markup.matchAll(/<link\b[^>]*>/gi)];
+  const stylesheets = links.flatMap(([tag]) => {
+    const attributes = new Map();
+    for (const [, name, double, single, bare] of tag.slice(5, -1).matchAll(
+      /([^\s=/"'<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>\x60]+)))?/g,
+    )) {
+      const key = name.toLowerCase();
+      if (!attributes.has(key)) attributes.set(key, double ?? single ?? bare ?? '');
+    }
+    if (!attributes.get('rel')?.toLowerCase().split(/\s+/).includes('stylesheet')) return [];
+    return [attributes.get('href') ?? ''];
+  });
+  assert.deepEqual(mainStyleReferences(stylesheets), expected, 'index.html main stylesheet URL');
+
+  const lists = [
+    ['shellPaths', /^const shellPaths\s*=\s*\[([\s\S]*?)^\];/m],
+    ['SMALL_SHELL installUrls', /^const installUrls\s*=\s*SMALL_SHELL\s*\?\s*\[([\s\S]*?)^\]\.map\(/m],
+  ];
+  for (const [name, pattern] of lists) {
+    const body = sw.match(pattern)?.[1];
+    assert.ok(body, `Missing sw.js ${name} list`);
+    const refs = [...body.matchAll(/\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|(['"`])([^\r\n]*?)\1/g)]
+      .filter(match => match[1])
+      .map(match => match[2]);
+    assert.deepEqual(mainStyleReferences(refs), expected, `sw.js ${name} stylesheet URL`);
+  }
+}
+
 export async function auditStatic(directory = 'dist', expectedTarget) {
   const files = new Map();
   async function scan(folder = '') {
@@ -79,9 +115,11 @@ export async function auditStatic(directory = 'dist', expectedTarget) {
     assert.equal(info.bundled, true);
     const manifestText = await read('bundle-manifest.json');
     const digest = bytes => createHash('sha256').update(bytes).digest('hex');
-    assert.equal(digest(manifestText), info.bundleFingerprint);
+    assert.equal(digest(manifestText), info.bundleFingerprint, 'bundle-manifest.json fingerprint');
     const bundles = JSON.parse(manifestText);
     assert.equal(bundles.schemaVersion, 1);
+    const cssHash = digest(await readFile(join(directory, 'styles.css'))).slice(0, 8);
+    assert.equal(bundles.cssHash, cssHash, 'bundle-manifest.json styles.css content hash');
     const paths = Object.keys(bundles.files);
     assert.deepEqual(paths.sort(), [...files.keys()].filter(path => path.startsWith('assets/bundles/')).sort());
     assert.ok(![...files.keys()].some(path => /^src\/.*\.mjs$/.test(path)), 'Obsolete public source modules');
@@ -104,6 +142,7 @@ export async function auditStatic(directory = 'dist', expectedTarget) {
       for (const path of declared) assert.ok(paths.includes(path), path);
     }
     const sw = await read('sw.js');
+    checkPublicStylesheet(html, sw, cssHash);
     assert.match(info.cacheVersion, /^[a-f0-9]{20}$/);
     assert.ok(sw.includes(`const VERSION = '${info.cacheVersion}'`));
     assert.ok(sw.includes('const SMALL_SHELL = true') && sw.includes(JSON.stringify(pageRefs)));

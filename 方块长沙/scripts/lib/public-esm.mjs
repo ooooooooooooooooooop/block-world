@@ -33,6 +33,8 @@ function runtimeUrls(out, worker) {
 export async function bundlePublic(out) {
   const htmlPath = resolve(out, 'index.html');
   let html = await readFile(htmlPath, 'utf8');
+  const stylesheetHref = 'href="./styles.css"';
+  if (html.split(stylesheetHref).length !== 2) throw Error('Expected one index.html stylesheet injection point');
   const scripts = [...html.matchAll(/<script\b[^>]*\btype=["']module["'][^>]*>/gi)];
   const sources = scripts.map(([tag]) => {
     const src = /\bsrc=["']\.\/(src\/[\w/-]+\.mjs)["']/.exec(tag)?.[1];
@@ -79,7 +81,7 @@ export async function bundlePublic(out) {
     html = html.replace(tag, tag.replace('./' + sources[index], './' + pageEntries[index]));
   }
   const cssHash = sha256(await readFile(resolve(out, 'styles.css'))).slice(0, 8);
-  html = html.replace('href="./styles.css"', `href="./styles.css?v=${cssHash}"`)
+  html = html.replace(stylesheetHref, `href="./styles.css?v=${cssHash}"`)
     .replace(/<script type="importmap">[^<]*<\/script>/, '')
     .replace('</head>', preloads.map(path => `<link rel="modulepreload" href="./${path}">`).join('\n') + '\n</head>');
   const manifest = { schemaVersion: 1, cssHash, entries, pageEntries, preloads, worker, files };

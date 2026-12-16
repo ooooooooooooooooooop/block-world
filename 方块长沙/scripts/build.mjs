@@ -357,11 +357,13 @@ if(!bundles)for(const module of [
 ]){
  if(!modules.includes(module))throw Error(`Missing required module from offline build: ${module}`);
 }
+const stylesheetPath="'./styles.css'";
+if(bundles&&template.split(stylesheetPath).length!==3)throw Error('Expected two sw.js stylesheet injection points');
 const worker=template.replace("const VERSION = 'development'", "const VERSION = '"+version+"'")
  .replace(/\/\* buildModules \*\/ \[[^\]]*\]/,()=>JSON.stringify(bundles?Object.keys(bundles.manifest.files).map(path=>'./'+path):modules))
  .replace('/* publicEntries */ []',()=>JSON.stringify(bundles?.manifest.pageEntries.map(path=>'./'+path)??[]))
  .replace('const SMALL_SHELL = false',`const SMALL_SHELL = ${target==='public'}`)
- .replaceAll("'./styles.css'",bundles?.cssHash?`'./styles.css?v=${bundles.cssHash}'`:"'./styles.css'");
+ .replaceAll(stylesheetPath,bundles?`'./styles.css?v=${bundles.cssHash}'`:stylesheetPath);
 if(worker===template||worker.includes('/* buildModules */'))throw Error('Missing service worker injection');
 await writeFile(resolve(out,'sw.js'),worker);
 if(bundles)buildInfo.cacheVersion=version;
