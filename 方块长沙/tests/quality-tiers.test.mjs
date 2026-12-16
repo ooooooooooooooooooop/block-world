@@ -302,4 +302,22 @@ test('quality tiers preserve city photography, navigation and resource ownership
   world.dispose();
   assert.equal(rendererDisposals,1);
   assert.ok([...resources.values()].every(releases=>releases===1));
+
+  const phoneCanvas={
+    width:390,height:844,style:{},
+    ownerDocument:{...canvas.ownerDocument,defaultView:{
+      innerWidth:390,innerHeight:844,devicePixelRatio:3,navigator:{userAgent:'iPhone'},
+    }},
+  };
+  const phone=await createWorld({...config,canvas:phoneCanvas,rendererFactory:options=>{
+    assert.equal(options.antialias,true);
+    return rendererFactory();
+  }});
+  try {
+    for(const mode of ['low','medium','high']){
+      phone.setQuality(mode);
+      assert.equal(ratio,1.5);
+      assert.equal(pixels,585*1266);
+    }
+  } finally { phone.dispose(); }
 });

@@ -1084,8 +1084,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const bounds = manifest.bounds ?? null;
   const win=canvas.ownerDocument?.defaultView??globalThis;
   const nav=win.navigator;
+  const isAppleMobile=/iPhone|iPad|iPod/.test(nav?.userAgent??'')||
+    (nav?.platform==='MacIntel'&&nav.maxTouchPoints>1);
   const mobileProfile=detectMobileRenderProfile({
-    isMobileUA:nav?.userAgentData?.mobile??/Android|iPhone|iPad|Mobile/i.test(nav?.userAgent??''),
+    isAppleMobile,isMobileUA:isAppleMobile||(nav?.userAgentData?.mobile??/Android|Mobile/i.test(nav?.userAgent??'')),
     coarsePointer:win.matchMedia?.('(pointer: coarse)').matches, maxTouchPoints:nav?.maxTouchPoints,
     shortSidePx:Math.min(win.innerWidth??0,win.innerHeight??0),deviceMemoryGb:nav?.deviceMemory,
   });
@@ -1105,18 +1107,18 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const fogCullMargin = 32;
   const QUALITY_PRESETS = {
     low: { maxDpr: 0.85, shadows: false, shadowMapSize: 1024, shadowIntervalMs: Infinity, fogNear: 450, fogFar: 1600, cameraFar: 6000, waterWaves: 1, waterBankLights: false },
-    medium: { maxDpr: 1.25, shadows: true, shadowMapSize: 1024, shadowIntervalMs: 80, fogNear: 600, fogFar: 2100, cameraFar: 6000, waterWaves: 2, waterBankLights: true },
-    high: { maxDpr: 1.5, shadows: true, shadowMapSize: 2048, shadowIntervalMs: 40, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
+    medium: { maxDpr: 1.25, shadows: true, shadowMapSize: 1024, shadowIntervalMs: mobile?160:80, fogNear: 600, fogFar: 2100, cameraFar: 6000, waterWaves: 2, waterBankLights: true },
+    high: { maxDpr: 1.5, shadows: true, shadowMapSize: 2048, shadowIntervalMs: mobile?120:40, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
   };
   let qualityMode = mobileProfile.quality??'medium';
   let shadowDirty = true;
-  const shouldRefreshShadow=createShadowRefreshPolicy(SHADOW_TARGET_MOVE_METRES),lastShadowMatrix=new THREE.Matrix4();
+  const shouldRefreshShadow=createShadowRefreshPolicy(SHADOW_TARGET_MOVE_METRES,{throttleDirty:mobile}),lastShadowMatrix=new THREE.Matrix4();
   const retailPortalSight=createRetailPortalSight();
   let npcShadowDirty = false;
   const renderer = rendererFactory({ canvas, antialias: mobileProfile.antialias??true, alpha: false,
     preserveDrawingBuffer: false, powerPreference: mobile?'low-power':'high-performance' });
-  let pixelRatio = Math.min(win.devicePixelRatio || 1, QUALITY_PRESETS[qualityMode].maxDpr,mobileProfile.maxDpr??Infinity);
-  let lastMobileRender, lastTextureSample=-Infinity, fixedTextureBytes=0;
+  let pixelRatio = Math.min(win.devicePixelRatio || 1,mobileProfile.maxDpr??QUALITY_PRESETS[qualityMode].maxDpr);
+  let lastMobileRender, appliedMobileDprCap, lastTextureSample=-Infinity, fixedTextureBytes=0;
   const ownedTextureBytes=new Map();
   renderer.setPixelRatio(pixelRatio);
   let acesEnabled=visualDetails.acesEnabled!==false;
@@ -1149,7 +1151,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const bufferUploads=createChunkBufferUploads(frameScheduler && renderer.getContext?.());
   let compiledMaterials=new WeakMap();
   const renderPages=createRenderPages({
-    scheduler:frameScheduler, maxPagesPerFrame:visualDetails.maxPagesPerFrame??2,
+    scheduler:frameScheduler, maxPagesPerFrame:visualDetails.maxPagesPerFrame??(mobile?1:2),
     onSwap:()=>{shadowDirty=true;},
     prepareUpload(page){
       const batch=inflight.createUploadBatch();
@@ -1318,7 +1320,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     createWorker:()=>new Worker(new URL('./chunk-worker.mjs',import.meta.url),{type:'module'}),
     priority:key=>neighborPriority(key,{cx:Math.floor(player.x/size),cz:Math.floor(player.z/size),
       fx:forwardX,fz:forwardZ,pinned:pinned(key),ahead:bikeAhead.has(key),nearby:neighborhood.has(key)}),
-    maxUploadBytesPerFrame:visualDetails.maxUploadBytesPerFrame,
+    maxBackgroundChunks:mobile?1:undefined,
+    maxUploadBytesPerFrame:visualDetails.maxUploadBytesPerFrame??(mobile?256*1024:undefined),
     maxMaterialVariantsPerFrame:visualDetails.maxMaterialVariantsPerFrame,
     stageSteps:[startChunkBuild,advanceChunkBuild,prepareChunkPublication],
     onPublish(key,staged){
@@ -3273,7 +3276,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function staticOccupancy(entry,x,z,groundY,owners){
-    if(furnitureAt(x,z,groundY,owners))return {code:'street-furniture',message:'前方有实体障碍，请从旁边的步道绕行。'};
+    if(furnitureAt(x,z,groundY,owners))return {code:'street-furniture'};
     if(buildingsAt(x,z,groundY,owners))return {code:'building-collision',message:'前方建筑不可穿行。'};
     if(waterAt(entry,x,z,groundY,owners))return {code:'water-collision',message:'前方是水域，请沿真实桥梁或道路通行。'};
     return null;
@@ -3310,7 +3313,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
     }
     const issue=collisionReason(to.x,to.z,jump,from.y,from,{loadMissing,resolvedY:y,query});
-    const swept=!issue&&furnitureAcross(from,{...to,y},from.y,query),obstruction=issue??(swept?{code:'street-furniture',message:'前方有障碍，请从通道绕行。'}:null);
+    const swept=!issue&&furnitureAcross(from,{...to,y},from.y,query),obstruction=issue??(swept?{code:'street-furniture'}:null);
     if(obstruction){
       const contact=obstruction.code==='street-furniture'&&Number.isFinite(y)?stepContact(from,to,y):null;
       if(contact)return{y:contact.y,blocked:false,stepContact:contact.solidId,supportReferenceY:contact.supportReferenceY,support};
@@ -4455,7 +4458,6 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(stopping){
       if(mobility.speed<=.35)finishUniversalDismount();
     }else if(reason||mobility.stopReason!=='no-dismount'){
-      if(reason&&reason!==mobility.stopReason)emitNotice('前方不可通行，已停车',{code:reason});
       mobility.stopReason=reason;
     }
   }
@@ -5329,7 +5331,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         const from={x:player.x,y:player.y,z:player.z},to={x,y:walk.last.y+player.jumpOffset,z};
         const actors=queryNpcBodies(from,to,2*ACTOR_BODY.radius+ACTOR_BODY.gap);
         const actor=sweepActors(from,to,actors,'player');
-        if(actor)return{code:'actor-collision',message:'前方有路人，请从身旁绕行。',actorId:actor.id};
+        if(actor)return{code:'actor-collision',actorId:actor.id};
         nextY=walk.last.y;return null;
       };
       let issue = moveIssue(nx, nz);
@@ -5374,7 +5376,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
       if (issue) {
         moveVelocity={x:0,z:0};moving=false;blocked=issue;
-        if(issue.code!=='chunk-loading'&&(issue.code!=='chunk-unavailable'||previousBlock?.code!==issue.code||previousBlock.key!==issue.key))emitNotice(issue.message,issue);
+        if(['chunk-unavailable','missing-chunk','outside-bounds','missing-terrain'].includes(issue.code)&&
+          (previousBlock?.code!==issue.code||previousBlock.key!==issue.key))emitNotice(issue.message,issue);
       }
       else {
         const from = {x:player.x,z:player.z};
@@ -5474,8 +5477,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const rect = canvas.getBoundingClientRect?.();
     const width = Math.max(1, Math.round(rect?.width || canvas.clientWidth || canvas.width || 1));
     const height = Math.max(1, Math.round(rect?.height || canvas.clientHeight || canvas.height || 1));
-    const nextRatio=Math.min(win.devicePixelRatio||1,QUALITY_PRESETS[qualityMode].maxDpr,
-      memoryGovernor?.getSnapshot().maxDpr??Infinity,Math.sqrt((mobileProfile.maxPixels??Infinity)/(width*height)));
+    appliedMobileDprCap=memoryGovernor?.getSnapshot().maxDpr;
+    const nextRatio=memoryGovernor
+      ?Math.min(Math.max(1,win.devicePixelRatio||1),appliedMobileDprCap,
+        Math.max(1,Math.sqrt(mobileProfile.maxPixels/(width*height))))
+      :Math.min(win.devicePixelRatio||1,QUALITY_PRESETS[qualityMode].maxDpr);
     if(pixelRatio!==nextRatio){
       pixelRatio=nextRatio;
       renderer.setPixelRatio(pixelRatio);
@@ -5711,15 +5717,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     if(memoryGovernor&&Number.isFinite(frame)){
       const interval=frame-(lastMobileRender??frame);
-      const before=memoryGovernor.getSnapshot().maxDpr;
-      const sample=memoryGovernor.sampleFrame(interval,{active:interval<500&&!canvas.ownerDocument?.hidden});
+      memoryGovernor.sampleFrame(interval,{active:interval<500&&!canvas.ownerDocument?.hidden});
       lastMobileRender=frame;
-      if(before!==sample.maxDpr)resize();
       if(frame-lastTextureSample>=750){
         lastTextureSample=frame;
         sampleMobileTextures();
         evictChunks();
       }
+      if(appliedMobileDprCap!==memoryGovernor.getSnapshot().maxDpr)resize();
     }
     if(venues.instance){
       selectiveBloom.release();

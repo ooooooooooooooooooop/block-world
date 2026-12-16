@@ -7,7 +7,42 @@ import {addIndoorSignBatches} from '../src/indoor-retail.mjs';
 import {compactDetachedCameraOccluders,nearCameraOccluders,snapshotCameraOccluders} from '../src/camera-rig.mjs';
 import {createPlanarIndex} from '../src/planar-index.mjs';
 import {disposeTree} from '../src/world.mjs';
-import {chunkCacheLimit,chunkGeometryBytes,createRetailPortalSight,createShadowRefreshPolicy,indoorRetailVisible} from '../src/world-render-policy.mjs';
+import {chunkCacheLimit,chunkGeometryBytes,createMobileMemoryGovernor,createRetailPortalSight,createShadowRefreshPolicy,detectMobileRenderProfile,indoorRetailVisible} from '../src/world-render-policy.mjs';
+
+test('iPhone and normal Android start sharp while weak phones keep native CSS resolution',()=>{
+  const iphone=detectMobileRenderProfile({isMobileUA:true,isAppleMobile:true,shortSidePx:390});
+  const android=detectMobileRenderProfile({isMobileUA:true,deviceMemoryGb:8});
+  const weak=detectMobileRenderProfile({isMobileUA:true,deviceMemoryGb:4});
+  assert.deepEqual(iphone,android);
+  assert.deepEqual([iphone.maxDpr,iphone.maxPixels,iphone.antialias],[1.5,1_150_000,true]);
+  assert.deepEqual([weak.maxDpr,weak.antialias],[1,false]);
+  const normalGovernor=createMobileMemoryGovernor(iphone), weakGovernor=createMobileMemoryGovernor(weak);
+  for(let i=0;i<50;i++){
+    normalGovernor.sampleFrame(60);
+    weakGovernor.sampleFrame(60);
+  }
+  assert.equal(normalGovernor.getSnapshot().maxDpr,1.25);
+  for(let i=0;i<50;i++){
+    normalGovernor.sampleFrame(60);
+    weakGovernor.sampleFrame(60);
+  }
+  assert.equal(normalGovernor.getSnapshot().maxDpr,1);
+  assert.equal(weakGovernor.getSnapshot().maxDpr,1);
+  weakGovernor.planEviction({fixedBytes:{geometryBytes:65*1024**2}});
+  assert.equal(weakGovernor.getSnapshot().maxDpr,.9);
+  weakGovernor.planEviction();
+  assert.equal(weakGovernor.getSnapshot().maxDpr,1);
+});
+
+test('mobile shadow refresh coalesces streamed caster changes within the interval',()=>{
+  const due=createShadowRefreshPolicy(1,{throttleDirty:true});
+  const sun={position:new THREE.Vector3(30,40,0),target:{position:new THREE.Vector3()}};
+  const tick=(now,force=false)=>due({now,force,dirty:true,interval:160,sun,eye:new THREE.Vector3()});
+  assert.equal(tick(0),true);
+  assert.equal(tick(159),false);
+  assert.equal(tick(160),true);
+  assert.equal(tick(161,true),true);
+});
 
 test('retail visibility follows the volume, floor and unobstructed entrance',()=>{
   const fixture={volume:{polygon:[[0,0],[6,0],[6,6],[0,6]]},minY:3,maxY:7,portals:[{x:0,y:4.5,z:3}]};

@@ -141,10 +141,9 @@ export function createWorldBike({
   }
 
   function bikeNotice(reason){
-    const message=reason==='chunk-loading'?'前方地面正在加载':reason==='chunk-unavailable'?'前方地图暂不可用，已安全停车':reason==='missing-chunk'?'前方地图未开放':
-      reason==='no-dismount'?'这里没有安全落脚点':reason==='actor-collision'||reason==='bike-obstacle'?
-      '前方有障碍，请减速绕行':'前方请下车步行';
-    if(reason&&reason!==mobility.stopReason)emitNotice(message,{code:reason});
+    const message=reason==='chunk-unavailable'?'前方地图暂不可用，已安全停车':reason==='missing-chunk'?'前方地图未开放':
+      reason==='no-dismount'?'这里没有安全落脚点':null;
+    if(message&&reason!==mobility.stopReason)emitNotice(message,{code:reason});
     mobility.stopReason=reason;
   }
 

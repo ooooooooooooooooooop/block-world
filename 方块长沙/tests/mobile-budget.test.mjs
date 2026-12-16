@@ -91,16 +91,16 @@ test('settlement allows exit and locks only its repeated activity, actions and a
 const normalMobile = () => detectMobileRenderProfile({isMobileUA: true, deviceMemoryGb: 8});
 
 test('mobile profiles cover Safari, 4 GB Android, missing memory and fine-pointer touchscreen PCs', () => {
-  const safari = detectMobileRenderProfile({isMobileUA: true, maxTouchPoints: 5, shortSidePx: 390});
+  const safari = detectMobileRenderProfile({isMobileUA: true, isAppleMobile: true, maxTouchPoints: 5, shortSidePx: 390});
   const android = detectMobileRenderProfile({isMobileUA: true, coarsePointer: true, maxTouchPoints: 5,
     shortSidePx: 412, deviceMemoryGb: 4});
   const tablet = detectMobileRenderProfile({isMobileUA: false, coarsePointer: true, maxTouchPoints: 5, shortSidePx: 820});
-  assert.deepEqual(safari, android);
-  assert.deepEqual(tablet, safari);
-  assert.deepEqual(safari, {mobile: true, weak: true, quality: 'low', antialias: false, maxDpr: 0.70,
+  assert.deepEqual(safari, normalMobile());
+  assert.deepEqual(tablet, android);
+  assert.deepEqual(android, {mobile: true, weak: true, quality: 'low', antialias: false, maxDpr: 1,
     maxPixels: 900_000, maxChunks: 9, geometryHighBytes: 64 * MIB, geometryLowBytes: 48 * MIB,
     textureHighBytes: 48 * MIB, textureLowBytes: 36 * MIB});
-  assert.deepEqual(normalMobile(), {...safari, weak: false, maxDpr: 0.85, maxChunks: 12,
+  assert.deepEqual(safari, {...android, weak: false, antialias: true, maxDpr: 1.5, maxPixels: 1_150_000, maxChunks: 12,
     geometryHighBytes: 80 * MIB, geometryLowBytes: 64 * MIB});
   assert.deepEqual(detectMobileRenderProfile({isMobileUA: false, coarsePointer: false, maxTouchPoints: 10,
     shortSidePx: 800, deviceMemoryGb: 16}), {mobile: false});
@@ -166,8 +166,9 @@ test('frame P95 lowers one tier per 3 s and restores one per 30 s of active stab
   };
   assert.equal(frames(49, 60), 0);
   assert.equal(frames(1, 60), 1);
-  assert.equal(governor.getSnapshot().maxDpr, 0.70);
+  assert.equal(governor.getSnapshot().maxDpr, 1.25);
   assert.equal(frames(50, 60), 2);
+  assert.equal(governor.getSnapshot().maxDpr, 1);
   assert.equal(frames(599, 50), 2);
   assert.equal(frames(1, 50), 1);
   assert.equal(frames(300, 50), 1);

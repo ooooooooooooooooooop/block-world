@@ -1388,6 +1388,7 @@ function closeToolsMenu(trigger=document.activeElement){
 function closePanels(nextPanel=null){
   quickTravelRequest?.abort();quickTravelRequest=null;
   const wasOpen=Boolean(session.panel??welcomePanel);
+  const wasWelcomePanel=Boolean(welcomePanel);
   welcomePanel=null;
   panelRevision++;
   if(session.panel==='photo-preview')clearPreview();
@@ -1397,6 +1398,7 @@ function closePanels(nextPanel=null){
   if(session.panel==='npc-dialog'){audio?.stopVoiceClip();world?.endInteraction();}
   for(const id of panelIds){const panel=$(id);if(panel)panel.hidden=true;}
   session.close();economyUi?.close();input?.clear();stopMapDrawing();
+  if(wasWelcomePanel)syncModalOverlay();
   if(!nextPanel){
     syncPhotoFilter();
     const target=panelReturnFocus;
@@ -1538,12 +1540,20 @@ function setWelcomeBootStatus(messageText){
   if(messageText)status.textContent=messageText;
   status.style.opacity=messageText?'1':'0';
 }
-function bindWelcomeStarts(){
-  $('start-button').onclick=()=>{
+function bindWelcomeStarts(requireAccount){
+  function enterSinglePlayer(){
     startup?.mark('entry-click');
     if(savedCharacter)return continueJourney();
     if(newCharacterConfirmed)return start();
     characterCreator.open({enter:true});
+  }
+  const button=$('start-button');
+  button.onclick=()=>{
+    if(requireAccount?.(button,()=>{
+      closePanels();
+      void enterSinglePlayer();
+    }))return;
+    return enterSinglePlayer();
   };
 }
 function setWelcomeEntryDisabled(disabled){
@@ -3289,19 +3299,11 @@ function bind(){
   }
   bindPhotoControls();
   bindLanPanel({document,openPanel:showPanel,lanControlEnabled});
-  onlinePanels=bindOnlinePanels({
-    document,openPanel:showPanel,onlineEnabled,client:createOnlineClient({apiBaseUrl:buildInfo?.apiBaseUrl}),
-    cities:buildInfo?.cityDescriptors??[{id:'changsha'}],officialCityWss:buildInfo?.officialCityWss,
-    readProfile:readLocalPortableProfile,applyProfile:applyLocalPortableProfile,
-    joinCity:joinPublicCity,leaveCity:()=>cityConnection?.close(),
-    networkReady:()=>Boolean(world)&&activityAllowed('switch_network'),profileReady:portableProfileReady,
-  });
   homeMenu=bindHomeMenu({document,buildInfo,showPanel});
   friendsPanel=bindFriendsPanel();
   for(const [button,panel] of [['wallet-button','shop-panel'],['shop-button','shop-panel'],['inventory-button','inventory-panel']]){
     $(button).onclick=e=>showPanel(panel,e.currentTarget);
   }
-  bindWelcomeStarts();
   for(const id of ['map-button','minimap-button'])$(id).onclick=e=>openMap(null,e.currentTarget);
   $('camera-button').onclick=()=>enterPhoto();
   $('album-button').onclick=e=>openAlbum(e.currentTarget);
@@ -3310,16 +3312,7 @@ function bind(){
     const id=name+'-panel';
     $(name+'-button').onclick=e=>visible(id)?closePanels():showPanel(id,e.currentTarget);
   }
-  document.querySelectorAll('[data-close]').forEach(b=>{
-    if(!economyPanels[b.dataset.close])b.onclick=dismissPanel;
-  });
-  for(const id of [...panelIds,'postcard-lightbox']){
-    $(id).setAttribute('role','dialog');
-    $(id).setAttribute('aria-modal','true');
-    $(id).tabIndex=-1;
-  }
   $('postcard-lightbox-close').onclick=closePostcardLightbox;$('postcard-lightbox').onclick=e=>{if(e.target===$('postcard-lightbox'))closePostcardLightbox();};
-  if($('modal-backdrop'))$('modal-backdrop').onclick=()=>{if(session.panel??welcomePanel)dismissPanel();};
   for(const id of ['weather-setting','photo-weather']){
     const select=$(id);
     select.onchange=e=>setWeather(e.target.value);
@@ -3401,7 +3394,6 @@ function bind(){
     onLockError:()=>toast(t('可以按住鼠标左键或右键拖动视角。'))});
   $('bike-button').onclick=()=>handleAction('bike');
   $('bell-button').onclick=()=>handleAction('bell');
-  overlays=createOverlayManager({window,document,worldEl:$('world')});
   overlays.registerInputReset(()=>{
     input.clear();finishFishingPress({cancel:true});scooterSession?.resetMotion();
     world.stopMovement({preserveDismount:true});
@@ -4092,8 +4084,7 @@ function syncBikeControls(mobility){
       mobility.stopReason==='missing-chunk'?t('前方地图未开放'):
       mobility.stopReason==='dismount'?t('正在停车'):
       mobility.stopReason==='no-dismount'?t('这里没有安全落脚点'):
-      mobility.stopReason==='bike-obstacle'||mobility.stopReason==='actor-collision'?t('前方有障碍'):
-      mobility.stopReason?t('前方请下车步行'):Math.round(mobility.speed*3.6)+' km/h'):'';
+      Math.round(mobility.speed*3.6)+' km/h'):'';
   if(hint.textContent!==message)hint.textContent=message;
   hint.hidden=!message;
 }
@@ -4306,7 +4297,7 @@ function tick(rafTimestamp){
       }
       for(const id of visitSince.keys())if(!eligibleIds.has(id))visitSince.delete(id);
       if(auto&&!state.autoWalk){auto=false;$('auto-walk').textContent=t('沿路线前行');}
-      if(state.blocked&&auto&&!['chunk-loading','chunk-unavailable','actor-collision','vehicle-collision'].includes(state.blocked.code)){auto=false;world.setAutoWalk(false);$('auto-walk').textContent=t('继续前行');toast(state.blocked.message);}
+      if(state.blocked&&auto&&!['chunk-loading','chunk-unavailable','actor-collision','vehicle-collision'].includes(state.blocked.code)){auto=false;world.setAutoWalk(false);$('auto-walk').textContent=t('继续前行');if(state.blocked.message)toast(state.blocked.message);}
       hud.setArrivalBanner(arrivalBanner.update({now,district:foreground?districtAt(state,districtBoundaries):null,newDiscoveries,visible:foreground}));
       updateInteractionHint();hud.update(state);syncPhoneStatus();syncRouteLocale();updatePassport();
       if(visible('map-panel'))drawMap();
@@ -4399,7 +4390,27 @@ async function boot(){try{
  $('welcome-language').onkeydown=$('welcome-language').onkeyup=event=>{
   if(event.code!=='Escape'&&event.code!=='Tab')event.stopPropagation();
  };
- bindWelcomeStarts();
+ const localHost=/^(localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i.test(location.hostname);
+ const requireBetaSession=Boolean(onlineEnabled&&buildInfo?.apiBaseUrl&&buildInfo.target!=='local'&&!localHost&&
+   new URLSearchParams(location.search).get('offline')!=='1');
+ overlays=createOverlayManager({window,document,worldEl:$('world')});
+ document.querySelectorAll('[data-close]').forEach(button=>{
+   if(!economyPanels[button.dataset.close])button.onclick=dismissPanel;
+ });
+ for(const id of [...panelIds,'postcard-lightbox']){
+   $(id).setAttribute('role','dialog');
+   $(id).setAttribute('aria-modal','true');
+   $(id).tabIndex=-1;
+ }
+ if($('modal-backdrop'))$('modal-backdrop').onclick=()=>{if(session.panel??welcomePanel)dismissPanel();};
+ onlinePanels=bindOnlinePanels({
+   document,openPanel:showPanel,onlineEnabled,requireBetaSession,client:createOnlineClient({apiBaseUrl:buildInfo?.apiBaseUrl}),
+   cities:buildInfo?.cityDescriptors??[{id:'changsha'}],officialCityWss:buildInfo?.officialCityWss,
+   readProfile:readLocalPortableProfile,applyProfile:applyLocalPortableProfile,
+   joinCity:joinPublicCity,leaveCity:()=>cityConnection?.close(),
+   networkReady:()=>Boolean(world)&&activityAllowed('switch_network'),profileReady:portableProfileReady,
+ });
+ bindWelcomeStarts(onlinePanels.requireAccount);
  $('start-button').setAttribute('aria-busy','true');
  $('welcome').dataset.bootState='loading';
  setWelcomeBootStatus(t('读取城市与景点资料…'));
@@ -4464,11 +4475,11 @@ async function boot(){try{
     trail.walk(from,to,performance.now());lastWalkPosition=to;
   },onPositionReset:()=>{
     trail.breakSegment();lastWalkPosition=null;input?.clear();scooterSession?.resetPosition();
-  },onNotice:message=>toast(typeof message==='string'?message:message.message)});
+  },onNotice:message=>{const text=typeof message==='string'?message:message?.message;if(text)toast(text);}});
  world=await driveStartupFrames(worldReady,{scheduler:frameScheduler,
   requestFrame:run=>requestAnimationFrame(run),cancelFrame:id=>cancelAnimationFrame(id),
  });
- if(world.getState().blocked)throw new Error(world.getState().blocked.message);
+ if(world.getState().blocked)throw new Error(world.getState().blocked.message||world.getState().blocked.code||'world-blocked');
  await bindEconomy();
  await releaseStaleGarageVehicles();
  taxiReceipt=readPendingTaxiReceipt();

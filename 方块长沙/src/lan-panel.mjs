@@ -90,7 +90,7 @@ const accountErrors = {
   INVALID_REGISTRATION: '请检查账号名和密码格式。',
 };
 
-export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, cities, officialCityWss,
+export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, requireBetaSession=false, cities, officialCityWss,
   readProfile, applyProfile, joinCity, leaveCity, networkReady, profileReady }) {
   const $ = id => document.getElementById(id);
   const form = $('account-form');
@@ -107,7 +107,7 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, c
     if (error.name !== 'AbortError') accountNotice(accountErrors[error.code] ?? '账号或档案操作失败，请重试。');
   };
 
-  let accountName = '', resumeOfficial = false;
+  let accountName = '', pendingEntry = null;
   function renderAccount() {
     $('welcome-account').textContent = client.signedIn ? accountName : t('登录 / 注册');
     $('home-signin').hidden = client.signedIn || !onlineEnabled;
@@ -176,9 +176,17 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, c
 
   const openAccount = event => { renderAccount(); openPanel('account-panel', event.currentTarget); };
   const openOnline = event => openPanel('online-panel', event.currentTarget);
-  let resumeOfficialTrigger = null;
+  function requestSignIn(trigger, resume, autoLogin=false) {
+    pendingEntry = {resume, autoLogin};
+    openAccount({ currentTarget: trigger });
+  }
+  function requireAccount(trigger, resume) {
+    if (!requireBetaSession || client.signedIn) return false;
+    requestSignIn(trigger, resume, true);
+    return true;
+  }
   for (const id of ['welcome-account', 'home-signin', 'settings-account', 'online-account','settings-profile']) {
-    $(id).onclick = event => { resumeOfficial = false; resumeOfficialTrigger = null; openAccount(event); };
+    $(id).onclick = event => { pendingEntry = null; openAccount(event); };
   }
   $('settings-account').hidden = $('online-account').hidden = !onlineEnabled;
   $('settings-online').hidden = !onlineEnabled;
@@ -197,9 +205,8 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, c
   }
   $('home-official').onclick = event => {
     if(client.signedIn)return enterOfficial(event);
-    resumeOfficial=true;
-    resumeOfficialTrigger=event.currentTarget;
-    openAccount(event);
+    const trigger=event.currentTarget;
+    requestSignIn(trigger, () => enterOfficial({ currentTarget: trigger }));
   };
 
   $('account-register-mode').onclick = () => { registering = !registering; accountNotice(''); renderAccount(); };
@@ -223,19 +230,16 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, c
         $('account-recovery').hidden = !result.recoveryCode;
         registering = false;
         accountNotice('注册成功，请登录。');
-      } else {
-        const account = await client.login({ username, password });
-        accountName = account?.nickname || username;
-        sessionGeneration++;
-        clearReview();
-        accountNotice('已登录。可先核对并同步当前档案。');
-        if (resumeOfficial) {
-          const trigger = resumeOfficialTrigger ?? $('home-official');
-          resumeOfficial = false;
-          resumeOfficialTrigger = null;
-          enterOfficial({ currentTarget: trigger });
-        }
+        if (!pendingEntry?.autoLogin || $('account-panel').hidden) return;
       }
+      const account = await client.login({ username, password });
+      accountName = account?.nickname || username;
+      sessionGeneration++;
+      clearReview();
+      accountNotice('已登录。可先核对并同步当前档案。');
+      const entry = pendingEntry;
+      pendingEntry = null;
+      if (!$('account-panel').hidden) entry?.resume();
     });
   };
   function clearSignedInView() {
@@ -349,6 +353,11 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, c
   };
   $('online-confirm').onclick = async () => {
     if (!selected?.city || !networkReady()) return;
+    const trigger = $('online-confirm');
+    if (requireAccount(trigger, () => {
+      openOnline({ currentTarget: trigger });
+      void trigger.onclick();
+    })) return;
     const target = selected, attempt = ++cityAttempt;
     if (target.official && !client.signedIn) return cityNotice('请先登录账号。');
     connecting = true;
@@ -386,5 +395,5 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, c
     renderReview();
   }
   locale();
-  return { locale, scheduleSync, disconnect };
+  return { locale, scheduleSync, disconnect, requireAccount };
 }

@@ -596,8 +596,10 @@ export function routeProgressText({remainingMeters,estimatedSeconds,phase,stopRe
     'vehicle-collision':'等车辆通过后继续。',
     'route-level-mismatch':'沿楼梯或通道到达对应楼层，再重新规划。',
     'route-start-off-road':'走到附近道路后，取消当前路线并重新规划。',
-  }[stopReason.code]??'可手动绕行，再继续前行。';
-  return `${remaining}\n${t(stopReason.message || '路线暂时受阻。')} ${t(next)}`;
+  }[stopReason.code];
+  return next
+    ? `${remaining}\n${t(stopReason.message || '路线暂时受阻。')} ${t(next)}`
+    : `${remaining}\n${t('路线暂时受阻。')}`;
 }
 
 export function layoutNextStop(route, stop, active, project, size, protectedRects) {

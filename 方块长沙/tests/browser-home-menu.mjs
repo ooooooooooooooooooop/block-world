@@ -23,7 +23,89 @@ function measure() {
   };
 }
 
+async function checkBetaEntry(browser, localUrl) {
+  const page=await browser.newPage({serviceWorkers:'block'});
+  const beta='https://beta.example.test';
+  const requests=[];
+  const errors=[];
+  let releaseManifest;
+  const initialManifest=new Promise(resolve=>{releaseManifest=resolve;});
+  page.on('pageerror', error=>errors.push(error.message));
+  await page.addInitScript(apiBaseUrl=>{
+    Object.defineProperty(window,'__BLOCK_CHANGSHA_BUILD__',{
+      get:()=>({onlineEnabled:true,apiBaseUrl,lanControlEnabled:false}),
+      set(){},
+    });
+  },beta+'/accounts');
+  await page.route(beta+'/**',async route=>{
+    const requested=new URL(route.request().url());
+    if(requested.pathname==='/data/world-manifest.json')await initialManifest;
+    if(requested.pathname==='/accounts/v1/register'){
+      assert.equal(route.request().postDataJSON().inviteCode,'test-invite');
+      requests.push('register');
+      return route.fulfill({json:{recoveryCode:'test-recovery-code'}});
+    }
+    if(requested.pathname==='/accounts/v1/session'){
+      requests.push('login');
+      return route.fulfill({json:{nickname:'Beta tester'},headers:{'X-CSRF-Token':'test-csrf'}});
+    }
+    const response=await route.fetch({url:new URL(requested.pathname+requested.search,localUrl).href});
+    await route.fulfill({response});
+  });
+  const start=page.locator('#start-button'), account=page.locator('#account-panel');
+  const creator=page.locator('#character-editor'), city=page.locator('#topbar');
+  const fillAccount=async()=>{
+    await account.locator('[name=username]').fill('beta-tester');
+    await account.locator('[name=password]').fill('test-password-123');
+  };
+  try {
+    await page.goto(beta);
+    await start.click();
+    await account.waitFor();
+    assert.equal(await creator.isVisible(),false);
+    assert.equal(await city.isVisible(),false);
+    await page.keyboard.press('Escape');
+    await account.waitFor({state:'hidden'});
+    await start.click();
+    await account.waitFor();
+    await page.locator('#account-register-mode').click();
+    await fillAccount();
+    await account.locator('[name=inviteCode]').fill('test-invite');
+    await page.locator('#account-submit').click();
+    await creator.waitFor();
+    assert.equal(await account.isVisible(),false);
+    await page.locator('#character-confirm').click();
+    releaseManifest();
+    await city.waitFor({timeout:120_000});
+    assert.deepEqual(requests,['register','login']);
+    console.log('PASS public beta: invitation registration resumes into character creation and city');
+
+    await page.reload({waitUntil:'domcontentloaded'});
+    await start.click();
+    await account.waitFor();
+    assert.equal(await city.isVisible(),false);
+    await fillAccount();
+    await page.locator('#account-submit').click();
+    await city.waitFor({timeout:120_000});
+    assert.equal(await creator.isVisible(),false);
+    assert.deepEqual(requests,['register','login','login']);
+    console.log('PASS public beta: login resumes directly into the saved city');
+
+    await page.goto(beta+'/?offline=1');
+    await start.click();
+    await city.waitFor({timeout:120_000});
+    assert.equal(await account.isVisible(),false);
+    assert.deepEqual(requests,['register','login','login']);
+    assert.deepEqual(errors,[]);
+    console.log('PASS explicit offline mode: city entry needs no account');
+  } finally {
+    releaseManifest();
+    await page.close();
+  }
+}
+
 await withFishingBrowser(async (browser,url) => {
+  await checkBetaEntry(browser,url);
   for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
     const page = await browser.newPage({viewport,hasTouch:viewport.width===390,serviceWorkers:'block'});
     const errors=[];
@@ -82,6 +164,7 @@ await withFishingBrowser(async (browser,url) => {
       await page.keyboard.press('Escape');
     }
     await page.locator('#start-button').click();
+    assert.equal(await page.locator('#account-panel').isVisible(),false);
     await page.locator('#character-confirm').click();
     await page.locator('#topbar').waitFor();
     await page.reload({waitUntil:'domcontentloaded'});
@@ -93,7 +176,7 @@ await withFishingBrowser(async (browser,url) => {
     await page.locator('#start-button').click();
     await page.locator('#topbar').waitFor();
     assert.deepEqual(errors,[]);
-    console.log(JSON.stringify({viewport,delta,overflow:after.overflow,textOffsets:after.offsets,cls:after.cls}));
+    console.log('PASS local entry and layout',JSON.stringify({viewport,delta,overflow:after.overflow,textOffsets:after.offsets,cls:after.cls}));
     await page.close();
   }
 });

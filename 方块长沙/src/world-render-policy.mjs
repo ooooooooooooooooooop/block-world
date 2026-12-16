@@ -5,7 +5,7 @@ import {createShadowPass, withProtectedRendererClear} from './shadow-pass.mjs';
 
 const MIB = 1024 ** 2;
 
-export function detectMobileRenderProfile({isMobileUA, coarsePointer, maxTouchPoints, shortSidePx, deviceMemoryGb} = {}) {
+export function detectMobileRenderProfile({isMobileUA, isAppleMobile, coarsePointer, maxTouchPoints, shortSidePx, deviceMemoryGb} = {}) {
   const hasTouch = maxTouchPoints > 0;
   const compact = shortSidePx > 0 && shortSidePx <= 1024;
   const mobile = Boolean(isMobileUA ||
@@ -13,10 +13,11 @@ export function detectMobileRenderProfile({isMobileUA, coarsePointer, maxTouchPo
     (coarsePointer == null && hasTouch && shortSidePx > 0 && shortSidePx <= 600));
   if (!mobile) return {mobile};
 
-  const weak = !Number.isFinite(deviceMemoryGb) || deviceMemoryGb <= 4;
+  // Safari does not expose deviceMemory. Let its measured frame times drive fallback.
+  const weak = Number.isFinite(deviceMemoryGb) ? deviceMemoryGb <= 4 : !isAppleMobile;
   return {
-    mobile, weak, quality: 'low', antialias: false,
-    maxDpr: weak ? 0.70 : 0.85, maxPixels: 900_000, maxChunks: weak ? 9 : 12,
+    mobile, weak, quality: 'low', antialias: !weak,
+    maxDpr: weak ? 1 : 1.5, maxPixels: weak ? 900_000 : 1_150_000, maxChunks: weak ? 9 : 12,
     geometryHighBytes: (weak ? 64 : 80) * MIB,
     geometryLowBytes: (weak ? 48 : 64) * MIB,
     textureHighBytes: 48 * MIB,
@@ -28,7 +29,7 @@ export function detectMobileRenderProfile({isMobileUA, coarsePointer, maxTouchPo
 export function createMobileMemoryGovernor(profile) {
   if (!profile?.mobile) throw new TypeError('A mobile render profile is required');
 
-  const dprTiers = profile.weak ? [0.70, 0.60, 0.50] : [0.85, 0.70, 0.60];
+  const dprTiers = profile.weak ? [1, 1, .9] : [1.5, 1.25, 1];
   let tier = 0;
   let frameSamples = [];
   let sampleMs = 0;
@@ -37,8 +38,11 @@ export function createMobileMemoryGovernor(profile) {
   let geometryPressure = false;
   let texturePressure = false;
   let stopPrefetch = false;
+  let criticalMemory = false;
 
-  const getSnapshot = () => ({tier, maxDpr: Math.min(profile.maxDpr, dprTiers[tier]), stopPrefetch});
+  const getSnapshot = () => ({
+    tier, maxDpr: Math.min(profile.maxDpr, dprTiers[profile.weak && !criticalMemory ? 0 : tier]), stopPrefetch,
+  });
 
   /**
    * Chunks have key, visible, distance, lastUsed and byte estimates.
@@ -86,6 +90,7 @@ export function createMobileMemoryGovernor(profile) {
         countBytes(chunk, -1);
       }
     }
+    criticalMemory = remaining.geometryBytes > profile.geometryHighBytes || remaining.textureBytes > profile.textureHighBytes;
     return {stopPrefetch, releaseKeys, evictKeys, remaining, blocked: overTarget()};
   }
 
@@ -150,7 +155,7 @@ export function shadowRefreshDue(force,dirty,interval,elapsed,target,lastTarget,
   return force || dirty || interval === 0 || (elapsed >= interval && (castersChanged || !target.equals(lastTarget)));
 }
 
-export function createShadowRefreshPolicy(movementMetres = 1) {
+export function createShadowRefreshPolicy(movementMetres = 1, {throttleDirty = false} = {}) {
   const movementSquared = movementMetres ** 2;
   const target = new THREE.Vector3(Infinity,0,0);
   const camera = new THREE.Vector3(Infinity,0,0);
@@ -162,6 +167,7 @@ export function createShadowRefreshPolicy(movementMetres = 1) {
     const changed = target.distanceToSquared(sun.target.position) >= movementSquared ||
       camera.distanceToSquared(eye) >= movementSquared || nextDirection.distanceToSquared(direction) >= .002 ** 2;
     const elapsed=now-last;
+    if (throttleDirty && !force && elapsed < interval) return false;
     if (!shadowRefreshDue(force,dirty,interval,elapsed,target,target,changed||castersChanged)) return false;
     target.copy(sun.target.position);
     camera.copy(eye);
