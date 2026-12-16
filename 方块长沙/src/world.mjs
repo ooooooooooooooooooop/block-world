@@ -74,6 +74,7 @@ import {createAmbientLife} from './ambient-life.mjs';
 import {createHeightRiverFog} from './height-river-fog.mjs';
 import {createCanopyFoliage} from './canopy-foliage.mjs';
 import {createCityWater} from './city-water.mjs';
+import {VEHICLE_MODELS} from './voxel-vehicles.mjs';
 import {createFishingVisuals,FISHING_ACTIVE_PHASES} from './fishing-visuals.mjs';
 import {DEFAULT_FISHING_LOADOUT,FISHING_RODS,FISHING_BAITS} from './economy-catalog.mjs';
 import {isHistoricAlley,poleSiteClear} from './eye-level-streetscape.mjs';
@@ -573,6 +574,7 @@ function writeStaticBatch(meshes,material,weightedHeritage,maxTriangles=RENDER_B
   const tiles=facade&&count?new Float32Array(count):null;
   const roles=tiles?new Float32Array(count):null,bays=tiles?new Float32Array(count):null;
   const palettes=tiles?new Uint16Array(count):null;
+  const contactHeights=tiles&&material.defaultAttributeValues?.facadeContactHeight?new Float32Array(count):null;
   const trimBays=facade&&meshes.some(m=>m.userData.building?.architecturalTrim)?new Float32Array(count):null;
   // Partition centres must use the rounded Float32 positions in winding order.
   let vertexOffset=0;
@@ -646,7 +648,7 @@ function writeStaticBatch(meshes,material,weightedHeritage,maxTriangles=RENDER_B
   const normalMatrix=new THREE.Matrix3();
   let ordinal=0;
   for(const {mesh,indices,indexSize,start,count,reverse} of sources){
-    const {normal,uv,color,heritageLightWeight,facadeTile,surfaceRole,facadeBays,facadePalette}=mesh.geometry.attributes;
+    const {normal,uv,color,heritageLightWeight,facadeTile,surfaceRole,facadeBays,facadePalette,facadeContactHeight}=mesh.geometry.attributes;
     const n=normal.array,f=normalMatrix.getNormalMatrix(mesh.matrix).elements;
     const bits=new Uint32Array(n.buffer,n.byteOffset,n.length);
     let lastX,lastY,lastZ,normalX,normalY,normalZ;
@@ -676,12 +678,14 @@ function writeStaticBatch(meshes,material,weightedHeritage,maxTriangles=RENDER_B
         if(tiles){
           tiles[dest]=facadeTile?.getX(source)??1;roles[dest]=surfaceRole?.getX(source)??0;
           bays[dest]=facadeBays?.getX(source)??-1;palettes[dest]=facadePalette?.getX(source)??0;
+          if(contactHeights)contactHeights[dest]=facadeContactHeight?.getX(source)??0;
         }
       }
     }
   }
   const channels=[['position',positions,3],['normal',normals,3],['uv',uvs,2],['color',colors,colorSize]];
   if(weights)channels.push(['heritageLightWeight',weights,1]);
+  if(contactHeights)channels.push(['facadeContactHeight',contactHeights,1]);
   if(tiles){
     channels.push(['facadeTile',tiles,1],['surfaceRole',roles,1],['facadeBays',bays,1],['facadePalette',palettes,1]);
   }
@@ -705,6 +709,7 @@ function writeStaticBatch(meshes,material,weightedHeritage,maxTriangles=RENDER_B
 
 function cloneStaticBatch(meshes,material,weightedHeritage){
   const positions=[],normals=[],uvs=[],colors=[],facadeTiles=[],surfaceRoles=[],facadeBays=[],facadePalettes=[],heritageLightWeights=[];
+  const contactHeights=material.defaultAttributeValues?.facadeContactHeight?[]:null;
   const colorSize=meshes.some(m=>m.geometry.attributes.color?.itemSize===4)?4:3;
   for(const mesh of meshes){
     if(mesh.matrixAutoUpdate)mesh.updateMatrix();
@@ -715,6 +720,7 @@ function cloneStaticBatch(meshes,material,weightedHeritage){
       colors.push(color?.getX(i)??1,color?.getY(i)??1,color?.getZ(i)??1);
       if(colorSize===4)colors.push(color?.itemSize===4?color.getW(i):1);
       if(weightedHeritage)heritageLightWeights.push(g.attributes.heritageLightWeight.getX(i));
+      if(contactHeights)contactHeights.push(g.attributes.facadeContactHeight?.getX(i)??0);
       if(material.userData?.cityFacadeAtlas){facadeTiles.push(g.attributes.facadeTile?.getX(i)??1);surfaceRoles.push(g.attributes.surfaceRole?.getX(i)??0);facadeBays.push(g.attributes.facadeBays?.getX(i)??-1);facadePalettes.push(g.attributes.facadePalette?.getX(i)??0);}
     }
     g.dispose();
@@ -725,6 +731,7 @@ function cloneStaticBatch(meshes,material,weightedHeritage){
   if(surfaceRoles.length)geometry.setAttribute('surfaceRole',new THREE.Float32BufferAttribute(surfaceRoles,1));
   if(facadeBays.length)geometry.setAttribute('facadeBays',new THREE.Float32BufferAttribute(facadeBays,1));
   if(facadePalettes.length)geometry.setAttribute('facadePalette',new THREE.Uint16BufferAttribute(facadePalettes,1));
+  if(contactHeights)geometry.setAttribute('facadeContactHeight',new THREE.Float32BufferAttribute(contactHeights,1));
   return geometry;
 }
 
@@ -747,6 +754,7 @@ export function mergeStaticMeshes(group, material, {volumeTriangles,fastStaticBa
       switch(k){
         case 'position':case 'normal':case 'uv':case 'color':return false;
         case 'facadeTile':case 'surfaceRole':case 'facadeBays':case 'facadePalette':return !facade;
+        case 'facadeContactHeight':return !facade||!material.defaultAttributeValues?.facadeContactHeight;
         case 'heritageLightWeight':return !weightedHeritage;
         default:return true;
       }
@@ -1174,7 +1182,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const archLighting=archStructureMaterial?createArchBridgeLighting(archStructureMaterial):null;
   const lighting=createCityLighting(scene,sun,{renderer,materials});
   const cityClouds=createCityClouds(scene);
-  const cityWeather=createCityWeather(scene);
+  const cityWeather=createCityWeather(scene,{quality:qualityMode,mobile});
   const surfaces=createPixelPalette({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy())});
   const [sourceModelKit]=await Promise.all([
     sourceModelFactory({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy()),
@@ -1185,7 +1193,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const groundMat = cityWeather.roadWetness.apply(colorMaterial(0xffffff,{map:surfaces.texture('grass')}),wetGround);
   const bridgeMat = colorMaterial(0x8b8170);
   const facadeMeta=surfaces.getFacadeMeta();
-  const cityBuildingKit=createBuildingKit({surfaces,createMaterial:materials.create,facadeReferences:facadeMeta.references,facadeRows:facadeMeta.rows,facadeVariants:facadeMeta.variantProfiles??facadeMeta.variants,facadeEmissive:facadeMeta.emissiveAtlas??null,enhancedFacades:true,facadeLookOptions,commercialNightBoost:.80,skyUniforms:lighting.facadeSkyUniforms});
+  const cityBuildingKit=createBuildingKit({surfaces,createMaterial:materials.create,facadeReferences:facadeMeta.references,facadeRows:facadeMeta.rows,facadeVariants:facadeMeta.variantProfiles??facadeMeta.variants,facadeEmissive:facadeMeta.emissiveAtlas??null,enhancedFacades:true,facadeLookOptions,commercialNightBoost:.80,skyUniforms:lighting.facadeSkyUniforms,contactQuality:qualityMode});
   const npcGlowThreshold=.02;
   let clock = realtimeClock(), clockSample = null, photoClock = null, clockSuspended = false;
   let clockTransition = null, lastRealtimeFrame;
@@ -1211,13 +1219,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const traffic = createTrafficSystem({worldRoot, quality:qualityMode, enabled:trafficEnabled});
   const riverBoats=createRiverBoatSystem({worldRoot,routePlan:RIVER_BOAT_ROUTE_PLAN,quality:qualityMode,enabled:visualDetails.riverBoats!==false});
   const surfaceMaterials=new Map();
+  const prepareOutdoorRoad=(material,texture)=>cityWeather.roadWetness.apply(material,{
+    texture,reflections:true,...lighting.facadeSkyUniforms,
+  });
   function surfaceMaterial(profile) {
     const color=profile.color??0xffffff, key=profile.texture+':'+color;
     if (!surfaceMaterials.has(key)) {
       const material=colorMaterial(color,{map:surfaces.texture(profile.texture)});
-      if (profile.texture==='asphalt'||profile.texture==='paving') cityWeather.roadWetness.apply(material,{
-        texture:profile.texture,...lighting.facadeSkyUniforms,
-      });
+      if (profile.texture==='asphalt'||profile.texture==='paving') prepareOutdoorRoad(material,profile.texture);
       else if (['grass','earth','gravel'].includes(profile.texture)) cityWeather.roadWetness.apply(material,wetGround);
       material.userData.worldShared=true;
       surfaceMaterials.set(key,material);
@@ -1225,7 +1234,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return surfaceMaterials.get(key);
   }
   const wuyiKit=createWuyiKit({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy()),surfaces,createMaterial:materials.create,environmentSource,streamingRenderDetails,
-    outdoorPavement:surfaceMaterial({texture:'paving'}),outdoorGrass:groundMat});
+    outdoorPavement:surfaceMaterial({texture:'paving'}),outdoorGrass:groundMat,prepareOutdoorRoad});
   const gradingModels=new Map();let gradingRevision=0;
   let buildingEntry;
   const sourceBase=datum=>{
@@ -1384,11 +1393,26 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let captureSequence=0,lastEncodedCapture=0;
   const captureEvidenceByBlob = new WeakMap();
   let playerLook=normalizeCharacterIdentityV2(playerAppearance);
-  let lightEmittersCache = [], lightEmittersDirty = true;
+  let lightEmittersCache = [], wetEmittersCache = [], lightEmittersDirty = true;
   function getLightEmitters() {
     if (lightEmittersDirty) {
       lightEmittersCache = [];
-      for (const e of entries.values()) if (e.environmentLightEmitters?.length) lightEmittersCache.push(...e.environmentLightEmitters);
+      wetEmittersCache = [];
+      for (const entry of entries.values()) {
+        if(entry.wetSignEmitters)wetEmittersCache.push(...entry.wetSignEmitters);
+        if(!entry.environmentLightEmitters?.length)continue;
+        const lampBases=new Map();
+        for(const item of entry.furniture??[]){
+          if(item.kind==='lamp'){
+            lampBases.set(item.environmentId,Math.min(lampBases.get(item.environmentId)??Infinity,item.minY));
+          }
+        }
+        for(const lamp of entry.environmentLightEmitters){
+          lightEmittersCache.push(lamp);
+          const surfaceY=lampBases.get(lamp.environmentId)??sampleTerrain(entry,lamp.x,lamp.z);
+          wetEmittersCache.push({...lamp,surfaceY,gain:Math.min(1,lamp.intensity/180)});
+        }
+      }
       lightEmittersDirty = false;
     }
     return lightEmittersCache;
@@ -3625,6 +3649,52 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return occluders;
   }
 
+  const wetReflectionRay=new THREE.Raycaster();
+  wetReflectionRay.layers.enable(SCENIC_QUERY_LAYER);
+  const wetReflectionVector=new THREE.Vector3();
+  const wetReflectionSight=new WeakMap();
+  function syncWetReflections(cameraWorld) {
+    const road=cityWeather.roadWetness;
+    const night=cameraShelter==='interior'?0:
+      Math.max(clockSample?.glow.facade??0,clockSample?.glow.lamp??0);
+    if(!night||!road.wetness||!road.emitterLimit)return road.syncEmitters(cameraWorld,player.groundY,0,[]);
+    const range=road.reflectionRange;
+    const supportY=player.groundY;
+    function* nearbyEmitters(){
+      yield* wetEmittersCache;
+      if(!road.reflectsVehicles||timeMode==='day')return;
+      for(const vehicle of traffic.queryVehicleObstacles(cameraWorld.x,cameraWorld.z,supportY,range)){
+        const {length,lampY,width}=VEHICLE_MODELS[vehicle.type];
+        const dx=Math.sin(vehicle.yaw),dz=Math.cos(vehicle.yaw);
+        for(const end of [1,-1]){
+          const offset=end*(length*.5-.0125);
+          const surfaceY=vehicle.roadY+vehicle.grade*offset;
+          yield {x:vehicle.x+dx*offset,y:surfaceY+lampY,z:vehicle.z+dz*offset,surfaceY,
+            facingX:dx*end,facingZ:dz*end,moving:true,width:width*.42,
+            color:end===1?0xffdcaa:0xff3030,gain:end===1?1.05:.78};
+        }
+      }
+    }
+    let occluders;
+    road.syncEmitters(cameraWorld,supportY,night,nearbyEmitters(),emitter=>{
+      const cached=wetReflectionSight.get(emitter);
+      if(cached?.revision===spatialRevision&&
+        (cached.x-cameraWorld.x)**2+(cached.y-cameraWorld.y)**2+(cached.z-cameraWorld.z)**2<.65**2){
+        return cached.visible;
+      }
+      const direction=wetReflectionVector.set(emitter.x-cameraWorld.x,emitter.y-cameraWorld.y,emitter.z-cameraWorld.z);
+      const distance=direction.length();
+      if(distance<.2)return true;
+      wetReflectionRay.set(camera.position,direction.divideScalar(distance));
+      wetReflectionRay.near=.05;
+      wetReflectionRay.far=distance-.10;
+      occluders??=cameraOccludersAt(cameraWorld,range);
+      const visible=wetReflectionRay.intersectObjects(occluders,false).length===0;
+      if(!emitter.moving)wetReflectionSight.set(emitter,{...cameraWorld,revision:spatialRevision,visible});
+      return visible;
+    });
+  }
+
   function streetKind(spot){
     return spot?.interactionKind??(spot?.kind==='tea'?'tea-kiosk':null);
   }
@@ -5465,6 +5535,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     syncWeatherFog();
     cityWater.setQuality(mode);
     cityWeather.setQuality(mode);
+    cityBuildingKit.setQuality(mode);
     shadowDirty = true;
     resize();
     notifyState(true);
@@ -5584,6 +5655,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     cityWeather.syncFrame(camera, renderOriginX, renderOriginZ, cameraShelter);
     lighting.update(camera,player,renderOriginX,renderOriginZ);
     streetLighting.update(player,getLightEmitters());
+    syncWetReflections(cameraWorld);
     sun.updateWorldMatrix(true,false);
     sun.target.updateWorldMatrix(true,false);
     // The existing shadow texture still uses the last rendered transform

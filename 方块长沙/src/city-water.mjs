@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CITY_LIGHTING, resolveCityLighting, setCelestialDirection, sampleCitySkyGLSL } from './city-lighting.mjs';
 
 const TWO_PI = Math.PI * 2;
-const WATER_SHADER_VERSION = 4;
+const WATER_SHADER_VERSION = 5;
 const ARCH_RIBBON_LIMIT = 32;
 
 // Pure shoreline intersection helper: half-open Z interval crossing, sorted ascending by X.
@@ -158,9 +158,11 @@ export const BANK_ANCHOR_COUNT = 32;
 export const LOCAL_RIPPLE_LIMIT = 12;
 const BANK_VIEW_DISTANCE = 1450;
 const BANK_VIEW_FADE = 180;
+const LOW_SHORE_ANCHOR_COUNT = 8;
 
 export const WATER_PALETTE = Object.freeze({
-  day: Object.freeze({ shallow: 0x4b9b9a, deep: 0x245a70, glintStrength: 0.23, glintPower: 72.0, bankStrength: 0.0 }),
+  morning: Object.freeze({ shallow: 0x68beb4, deep: 0x205b6d, glintStrength: 0.92, glintPower: 112.0, bankStrength: 0.0 }),
+  day: Object.freeze({ shallow: 0x58b7a9, deep: 0x205d67, glintStrength: 0.65, glintPower: 96.0, bankStrength: 0.0 }),
   sunset: Object.freeze({ shallow: 0x477f8c, deep: 0x304858, glintStrength: 0.40, glintPower: 40.0, bankStrength: 0.0 }),
   night: Object.freeze({ shallow: 0x233d5b, deep: 0x12283f, glintStrength: 0.10, glintPower: 60.0, bankStrength: 0.18 }),
 });
@@ -197,9 +199,9 @@ uniform vec3 uWaterDeep;
 uniform float uGlintStrength;
 uniform float uGlintPower;
 uniform float uBankStrength;
-${config.bankLights ? `uniform vec2 uBankAnchors[${BANK_ANCHOR_COUNT}];
-uniform float uBankWeights[${BANK_ANCHOR_COUNT}];
-uniform int uArchRibbonCount;
+uniform vec2 uBankAnchors[${config.bankLights ? BANK_ANCHOR_COUNT : LOW_SHORE_ANCHOR_COUNT}];
+uniform float uBankWeights[${config.bankLights ? BANK_ANCHOR_COUNT : LOW_SHORE_ANCHOR_COUNT}];
+${config.bankLights ? `uniform int uArchRibbonCount;
 uniform vec4 uArchSegments[${ARCH_RIBBON_LIMIT}];
 uniform vec3 uArchProfile[${ARCH_RIBBON_LIMIT}];
 uniform vec3 uArchColor;
@@ -230,7 +232,6 @@ function buildWaterFragmentBody(config) {
   const glintShadowExpr = config.shadowMaskGlint ? 'getShadowMask()' : '1.0';
 
   const bankLightsBlock = config.bankLights ? /* glsl */`
-  float wShoreBlend = 0.0;
   vec3 wBankGlow = vec3(0.0);
   {
     vec2 wCamXZ = cameraPosition.xz + uWorldOrigin;
@@ -247,7 +248,7 @@ function buildWaterFragmentBody(config) {
       vec2 wAnchorDelta = wPxz - wAnchor;
       float wAnchorDistSq = dot(wAnchorDelta, wAnchorDelta);
       if (wAnchorDistSq >= 760.0 * 760.0) continue;
-      wShoreBlend = max(wShoreBlend, wViewFade * (1.0 - smoothstep(28.0 * 28.0, 110.0 * 110.0, wAnchorDistSq)));
+      wShoreBlend = max(wShoreBlend, wViewFade * (1.0 - smoothstep(20.0 * 20.0, 95.0 * 95.0, wAnchorDistSq)));
       if (uBankStrength <= 0.001) continue;
       vec2 wToAnchor = wAnchor - wCamXZ;
       float wAcross = dot(wToAnchor, wSide);
@@ -297,14 +298,18 @@ function buildWaterFragmentBody(config) {
     float wMicroPhase = dot(wWarped, wMicroDir) * 5.4 - 4.0 * uPhase;
     float wMicroFade = (1.0 - smoothstep(0.3, 1.1, fwidth(wMicroPhase)))
       * (1.0 - smoothstep(25.0, 120.0, length(wViewVec)));
-    wSlope += wMicroDir * (wMicroFade * 0.011 * sin(wMicroPhase));
     wSlope *= 1.0 - smoothstep(75.0, 420.0, length(wViewVec));
 
     vec3 wN = normalize(vec3(-wSlope.x, 1.0, -wSlope.y));
     float wNdv = max(dot(wN, wV), 0.0);
-    float wDepthBlend = 1.0 - exp(-0.35 / max(wNdv, 0.12));
+    float wShoreBlend = 0.0;
     ${bankLightsBlock}
-    ${config.bankLights ? 'wDepthBlend *= 1.0 - 0.18 * wShoreBlend;' : ''}
+    ${config.bankLights ? '' : `for (int i = 0; i < ${LOW_SHORE_ANCHOR_COUNT}; i++) {
+      vec2 delta = wPxz - uBankAnchors[i];
+      wShoreBlend = max(wShoreBlend, uBankWeights[i] * (1.0 - smoothstep(400.0, 9025.0, dot(delta, delta))));
+    }`}
+    float wDepthBlend = mix(0.92, 0.18, wShoreBlend);
+    wDepthBlend = mix(wDepthBlend, 1.0, 0.45 * pow(1.0 - clamp(wNdv, 0.0, 1.0), 2.0));
     vec3 wBase = mix(uWaterShallow, uWaterDeep, wDepthBlend);
 
     vec3 wLambertLight = outgoingLight / max(diffuse, vec3(1e-4));
@@ -319,13 +324,18 @@ function buildWaterFragmentBody(config) {
     vec3 wHalfVec = wV + uSunDir;
     vec3 wHalf = wHalfVec / max(length(wHalfVec), 1e-4);
     float wNdl = max(dot(wN, uSunDir), 0.0);
-    float wSpec = pow(max(dot(wN, wHalf), 0.0), uGlintPower) * wNdl;
+    float wAlignment = max(dot(wN, wHalf), 0.0);
+    vec2 wSunAcross = vec2(-uSunDir.z, uSunDir.x) / max(length(uSunDir.xz), 0.01);
+    float wAcrossError = dot(wHalf.xz - wN.xz, wSunAcross);
+    float wStreak = 1.0 - smoothstep(0.024, 0.135, abs(wAcrossError));
+    float wSpec = (0.76 * pow(wAlignment, uGlintPower)
+      + 0.24 * wStreak * pow(wAlignment, uGlintPower * 0.32)) * wNdl;
     float wGlintFade = 1.0;
     #if defined( USE_FOG ) && !defined( FOG_EXP2 )
     wGlintFade = 1.0 - smoothstep(fogNear * 0.75, fogFar * 0.92, vFogDepth);
     #endif
     float wGlintShadow = ${glintShadowExpr};
-    float wSparkle = 1.0 + 0.22 * wMicroFade * sin(wMicroPhase);
+    float wSparkle = 1.0 + 0.42 * wMicroFade * sin(wMicroPhase);
     wColor += uKeyColor * (wSpec * wSparkle * uGlintStrength * wGlintShadow * wGlintFade);
 
     ${config.bankLights ? /* glsl */`
@@ -578,10 +588,16 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
     uniforms.uNight.value = light.nightWeight;
 
     const {a,b,weight} = sample.pmrem;
-    const x = WATER_PALETTE[a], y = WATER_PALETTE[b];
+    // PMREM intentionally folds morning into day. The river has its own
+    // morning anchor and follows the same smooth time interpolation.
+    const hour=sample.hour;
+    const morning=Number.isFinite(hour)&&hour>=5.5&&hour<12;
+    const x = morning ? WATER_PALETTE[hour<8.5?'sunset':'morning'] : WATER_PALETTE[a];
+    const y = morning ? WATER_PALETTE[hour<8.5?'morning':'day'] : WATER_PALETTE[b];
     uniforms.uWaterShallow.value.setHex(x.shallow).lerp(waterBlendColor.setHex(y.shallow),weight);
     uniforms.uWaterDeep.value.setHex(x.deep).lerp(waterBlendColor.setHex(y.deep),weight);
-    uniforms.uGlintStrength.value = THREE.MathUtils.lerp(x.glintStrength,y.glintStrength,weight) * sample.keyScale;
+    uniforms.uGlintStrength.value = THREE.MathUtils.lerp(x.glintStrength,y.glintStrength,weight)
+      * sample.keyScale * (weather==='rain'?.42:weather==='mist'?.72:1);
     uniforms.uGlintPower.value = THREE.MathUtils.lerp(x.glintPower,y.glintPower,weight);
     uniforms.uBankStrength.value = THREE.MathUtils.lerp(x.bankStrength,y.bankStrength,weight);
   }

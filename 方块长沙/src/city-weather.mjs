@@ -94,8 +94,10 @@ void main() {
   return mesh;
 }
 
-export function createCityWeather(scene, { quality = 'medium' } = {}) {
-  const roadWetness = createRoadWetness();
+export const ROAD_DRYING_SECONDS = 24;
+
+export function createCityWeather(scene, { quality = 'medium', mobile = false } = {}) {
+  const roadWetness = createRoadWetness({quality,mobile});
   let mode = 'clear';
   let count = Object.hasOwn(COUNTS, quality) ? COUNTS[quality] : COUNTS.medium;
   let mesh = null;
@@ -103,13 +105,17 @@ export function createCityWeather(scene, { quality = 'medium' } = {}) {
   let time = 0;
   let shelter = 'outdoor';
   let nearRain = 1;
+  let dryElapsed = ROAD_DRYING_SECONDS;
 
   return {
     roadWetness,
     setWeather(value) {
       if (disposed || !isWeatherMode(value) || mode === value) return;
       mode = value;
-      roadWetness.setWeather(mode);
+      if (mode === 'rain') {
+        dryElapsed = 0;
+        roadWetness.setWeather(mode);
+      }
       if (mode === 'rain' && !mesh) {
         mesh = createRainBatch();
         mesh.geometry.instanceCount = count;
@@ -122,10 +128,18 @@ export function createCityWeather(scene, { quality = 'medium' } = {}) {
     setQuality(value) {
       if (disposed || !Object.hasOwn(COUNTS, value)) return;
       count = COUNTS[value];
+      roadWetness.setQuality(value);
       if (mesh) mesh.geometry.instanceCount = count;
     },
     advance(dt) {
-      if (disposed || mode !== 'rain' || !Number.isFinite(dt) || dt <= 0) return;
+      if (disposed || !Number.isFinite(dt) || dt <= 0) return;
+      if (mode !== 'rain') {
+        if (dryElapsed < ROAD_DRYING_SECONDS) {
+          dryElapsed = Math.min(ROAD_DRYING_SECONDS, dryElapsed + dt);
+          roadWetness.setWetness(1 - THREE.MathUtils.smoothstep(dryElapsed, 0, ROAD_DRYING_SECONDS));
+        }
+        return;
+      }
       time = (time + dt) % PERIOD;
       const change = dt * 0.85 / 0.15;
       nearRain = shelter === 'bridge' ? Math.max(0.15, nearRain - change) : Math.min(1, nearRain + change);

@@ -311,6 +311,23 @@ function smoothstepAscending(edge0,edge1,x){
   return t*t*(3-2*t);
 }
 
+export const FACADE_CONTACT_AO = Object.freeze({
+  low:Object.freeze({depth:.35, strength:.10, trim:.55}),
+  medium:Object.freeze({depth:.55, strength:.14, trim:1}),
+  high:Object.freeze({depth:.70, strength:.17, trim:1.20}),
+});
+
+// A zero attribute disables contact shading. The bias preserves signed
+// distances on walls that cross the terrain before reaching the visible seam.
+export const FACADE_CONTACT_BIAS = 64;
+
+export function facadeContactDarkening(encodedHeight,quality) {
+  const {depth,strength}=FACADE_CONTACT_AO[quality];
+  return encodedHeight>0
+    ? strength*(1-smoothstepAscending(0,depth,encodedHeight-FACADE_CONTACT_BIAS))
+    : 0;
+}
+
 export function evaluateWindowLight(seed,bay,floor,{nightClass=0,isGround=false,cityNightGlow=1.0}={}){
   if(!(cityNightGlow>0))return {lit:false,intensity:0,colour:[0,0,0],tone:'off'};
   const occ=windowOccupancyFor(nightClass,isGround);

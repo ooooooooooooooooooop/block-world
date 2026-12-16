@@ -11,7 +11,7 @@ import {createCityMaterial,cityMicroReliefGLSL} from './city-materials.mjs';
 import {BUILDING_MATERIAL_VERSION,BUILDING_PALETTE_STYLES_PER_ROW,resolveBuildingMaterials,createBuildingMaterialPalette} from './building-materials.mjs';
 import {FACADE_NIGHT_CLASS,FACADE_NIGHT_OCCUPANCY,FACADE_SWATCHES,FACADE_WINDOW_SALTS,FACADE_HASH,FACADE_DETAIL,
   FACADE_SIGN_COLORS,FACADE_SIGN_EMISSION,FACADE_CROWN_BIT,FACADE_OFFICE_SEED_MASK,isOfficeFacade,encodeOfficeSeed,
-  facadeProfileFitsHistoricStreet,resolveFacadeLook,packFacadeVertexMetadata,wallRunSeed} from './building-facade-look.mjs';
+  FACADE_CONTACT_AO,FACADE_CONTACT_BIAS,facadeProfileFitsHistoricStreet,resolveFacadeLook,packFacadeVertexMetadata,wallRunSeed} from './building-facade-look.mjs';
 
 // Common presentation rules. Window positions are authored, never survey claims.
 export const FACADE_RULES=Object.freeze({version:4,bayWidth:4,floorHeight:3.5,roofShade:.79,cornerMarginMeters:.3,minBayFraction:.55,smoothAngleDegrees:35});
@@ -535,7 +535,7 @@ export function createFacadeHalos(){
   };
 }
 
-export function useFacadeAtlas(material,{layers,palette,rows=FACADE_ATLAS.rows,emissiveMap=null,nightGlow=0.0,enhancedFacades=false,colorStrength=1.0,nightStrength=1.0,commercialNightBoost=0,skyUniforms=null,facadeOrigin={value:new THREE.Vector2()}}){
+export function useFacadeAtlas(material,{layers,palette,rows=FACADE_ATLAS.rows,emissiveMap=null,nightGlow=0.0,enhancedFacades=false,colorStrength=1.0,nightStrength=1.0,commercialNightBoost=0,skyUniforms=null,facadeOrigin={value:new THREE.Vector2()},contactLook=null}){
   const {columns,tileSize,padding,innerSize}=FACADE_ATLAS,cityAtlasRows={value:rows};
   const cityEmissiveMap={value:emissiveMap??null};
   const cityNightGlow={value:Number.isFinite(nightGlow)?Math.max(0,Math.min(1,nightGlow)):0.0};
@@ -976,10 +976,41 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
         }
       }`);
     }
+    if(contactLook){
+      shader.uniforms.uFacadeContact=contactLook;
+      shader.vertexShader=shader.vertexShader
+        .replace('#include <common>',`#include <common>
+          attribute float facadeContactHeight;
+          varying float vFacadeContactHeight;`)
+        .replace('#include <project_vertex>',`#include <project_vertex>
+          vFacadeContactHeight = facadeContactHeight;`);
+      shader.fragmentShader=shader.fragmentShader
+        .replace('#include <common>',`#include <common>
+          uniform vec3 uFacadeContact;
+          varying float vFacadeContactHeight;`)
+        .replace('#include <aomap_fragment>',`#include <aomap_fragment>
+          if (vFacadeContactHeight > 0.0) {
+            float wallHeight = vFacadeContactHeight - ${FACADE_CONTACT_BIAS}.0;
+            float contactAO = uFacadeContact.y * (1.0 - smoothstep(0.0, uFacadeContact.x, wallHeight));
+            reflectedLight.indirectDiffuse *= 1.0 - contactAO;
+            reflectedLight.directDiffuse *= 1.0 - 0.65 * contactAO;
+          }`);
+      if(enhanced)shader.fragmentShader=shader.fragmentShader
+        .replace('if (citySwatch == 10u || citySwatch == 11u) {',`
+            float cityFrameRelief = cityDetailFade * uFacadeContact.z;
+            cityGlassMul *= 1.0 - 0.15 * cityFrameRelief * ${bandGlsl('lintel','cityRepeatUv.y + 0.045')};
+            cityFrameMul *= 1.0 + cityFrameRelief * (0.15 * citySill - 0.11 * cityLintel);
+            if (citySwatch == 10u || citySwatch == 11u) {`)
+        .replace('cityTrim *= mix(1.0, cityCornice, cityDetailFade);',`
+            cityTrim *= mix(1.0, cityCornice, cityDetailFade);
+            float cityCorniceLip = cityFacadeSeam(vMapUv.y - cityTopLimit + 0.13, 0.033);
+            cityTrim *= 1.0 + 0.085 * cityCorniceLip * cityDetailFade * uFacadeContact.z;`);
+    }
   };
   material.customProgramCacheKey=()=>enhanced
-    ?`city-facade-atlas-${BUILDING_ASSETS.version}-wall-plan-2-material-roles-${BUILDING_MATERIAL_VERSION}${glassSky?'-sky-relief-1':''}-enhanced-3-emissive-${hasEmissiveMap?1:0}`
-    :`city-facade-atlas-${BUILDING_ASSETS.version}-wall-plan-2-material-roles-${BUILDING_MATERIAL_VERSION}-emissive-${hasEmissiveMap?1:0}`;
+    ?`city-facade-atlas-${BUILDING_ASSETS.version}-wall-plan-2-material-roles-${BUILDING_MATERIAL_VERSION}${glassSky?'-sky-relief-1':''}-enhanced-3-emissive-${hasEmissiveMap?1:0}${contactLook?'-contact-1':''}`
+    :`city-facade-atlas-${BUILDING_ASSETS.version}-wall-plan-2-material-roles-${BUILDING_MATERIAL_VERSION}-emissive-${hasEmissiveMap?1:0}${contactLook?'-contact-1':''}`;
+  if(contactLook)material.defaultAttributeValues={facadeContactHeight:[0]};
   material.userData.bloomRole='facade';
   material.userData.cityFacadeAtlas=true;material.userData.cityAtlasRows=cityAtlasRows;
   material.userData.cityNightGlow=cityNightGlow;material.userData.cityEmissiveMap=cityEmissiveMap;
@@ -1019,10 +1050,39 @@ export function selectFacadeProfile(building,asset,facadeVariants,dimensions=nul
   for(let i=0;i<key.length;i++)hash=Math.imul(hash^key.charCodeAt(i),16777619);
   return pool[(hash>>>0)%pool.length].profileIndex;
 }
-export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_ASSETS,createMaterial=createCityMaterial,materialDefaults,facadeVariants=null,facadeRows=FACADE_ATLAS.rows,facadeReferences=null,facadeEmissive,enhancedFacades=false,facadeLookOptions=null,commercialNightBoost=0,skyUniforms=null}={}) {
+function writeFacadeContactHeight(geometry,{entry,baseElevation,sampleGround,grounded}) {
+  const {position,surfaceRole,normal}=geometry.attributes;
+  const heights=new Float32Array(position.count);
+  if(grounded&&typeof sampleGround==='function'){
+    const supportByX=new Map();
+    for(let i=0;i<heights.length;i+=3){
+      const role=surfaceRole?.getX(i)??(Math.abs(normal.getY(i))<.1?SURFACE.WALL:SURFACE.ROOF);
+      if(role!==SURFACE.WALL&&role!==SURFACE.FOUNDATION)continue;
+      for(let j=i;j<i+3;j++){
+        const x=position.getX(j)+entry.originX,z=position.getZ(j)+entry.originZ;
+        if(!supportByX.has(x))supportByX.set(x,new Map());
+        const supportByZ=supportByX.get(x);
+        if(!supportByZ.has(z))supportByZ.set(z,sampleGround(x,z));
+        const height=baseElevation+position.getY(j)-supportByZ.get(z)+FACADE_CONTACT_BIAS;
+        heights[j]=Number.isFinite(height)&&height>0?height:0;
+      }
+      if(!heights[i]||!heights[i+1]||!heights[i+2])heights.fill(0,i,i+3);
+    }
+  }
+  geometry.setAttribute('facadeContactHeight',new THREE.BufferAttribute(heights,1));
+}
+
+export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_ASSETS,createMaterial=createCityMaterial,materialDefaults,facadeVariants=null,facadeRows=FACADE_ATLAS.rows,facadeReferences=null,facadeEmissive,enhancedFacades=false,facadeLookOptions=null,commercialNightBoost=0,skyUniforms=null,contactQuality=null}={}) {
   const facadeScratch={array:new Float32Array(0)};
   const palette=createBuildingMaterialPalette();
   const facadeOrigin={value:new THREE.Vector2()};
+  const contactLook=contactQuality?{value:new THREE.Vector3()}:null;
+  function setQuality(quality){
+    if(!contactLook||!Object.hasOwn(FACADE_CONTACT_AO,quality))return;
+    const {depth,strength,trim}=FACADE_CONTACT_AO[quality];
+    contactLook.value.set(depth,strength,trim);
+  }
+  setQuality(contactQuality);
   if(facadeReferences)palette.recomputeReferences(facadeReferences);
   const emissiveMap=facadeEmissive!==undefined?facadeEmissive:(surfaces.getFacadeMeta?.()?.emissiveAtlas??null);
   const material=useFacadeAtlas(createMaterial(0xffffff,{map:surfaces.texture('buildingAtlas'),vertexColors:true}),{
@@ -1031,7 +1091,7 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
     rows:facadeRows,
     emissiveMap,
     enhancedFacades,
-    skyUniforms,facadeOrigin,commercialNightBoost,
+    skyUniforms,facadeOrigin,commercialNightBoost,contactLook,
     colorStrength:facadeLookOptions?.colorStrength??1.0,
     nightStrength:facadeLookOptions?.nightStrength??1.0,
   });
@@ -1079,6 +1139,8 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
       const paletteEntries=new Uint16Array(geometry.attributes.position.count).fill(paletteIndex);
       if(pieces.length)paletteEntries.fill(0,paletteEntries.length-pieces.length*trimBox.position.count);
       geometry.setAttribute('facadePalette',new THREE.Uint16BufferAttribute(paletteEntries,1));
+      if(contactLook)writeFacadeContactHeight(geometry,{entry,baseElevation:y,sampleGround,
+        grounded:!building.structure&&!exteriorComposition&&!(dimensions.minHeightMeters>0)});
       const mesh=new THREE.Mesh(geometry,material);mesh.position.y=y;mesh.castShadow=mesh.receiveShadow=true;
       mesh.userData.building={id:buildingIdentity(building),chunkKey:entry.key??null,sourceKey:asset.sourceKey,family:asset.family,sourceType:asset.sourceType,
         heightMeters:dimensions.heightMeters,bodyHeightMeters:dimensions.bodyHeightMeters??dimensions.heightMeters,
@@ -1111,6 +1173,7 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
       return mesh;
     },
     evidence:()=>palette.evidence(),
+    setQuality,
     refreshReferences(refs){palette.recomputeReferences(refs);},
     setAtlasRows(rows){if(!Number.isFinite(rows)||rows<=0)throw new RangeError('Facade atlas rows must be positive');cityAtlasRows.value=rows;},
     setNightGlow,

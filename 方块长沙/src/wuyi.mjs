@@ -155,7 +155,7 @@ function sign(group,text,x,y,z,w,h,rotation=0,bg='#243d46',fg='#fff1cb',illumina
 function footprintSurface(polygon,m,y,holes=[]){const s=new THREE.Shape();polygon.forEach(([x,z],i)=>i?s.lineTo(x,-z):s.moveTo(x,-z));s.closePath();for(const ring of holes){const h=new THREE.Path();ring.forEach(([x,z],i)=>i?h.lineTo(x,-z):h.moveTo(x,-z));h.closePath();s.holes.push(h);}const g=new THREE.ShapeGeometry(s);g.rotateX(-Math.PI/2);uvWorld(g,8,8);const o=new THREE.Mesh(g,m);o.position.y=y;o.receiveShadow=true;return o;}
 // Keep authored surfaces inside their owning tile before sampling its terrain.
 export function clipTilePolygon(poly,size=1024){for(const[axis,bound,greater]of[[0,0,true],[0,size,false],[1,0,true],[1,size,false]]){const out=[];for(let i=0;i<poly.length;i++){const a=poly[i],b=poly[(i+1)%poly.length],ai=greater?a[axis]>=bound:a[axis]<=bound,bi=greater?b[axis]>=bound:b[axis]<=bound;if(ai)out.push(a);if(ai!==bi){const t=(bound-a[axis])/(b[axis]-a[axis]);out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]);}}poly=out;if(poly.length<3)return[];}return poly;}
-export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LEVELS,createMaterial=createCityMaterial,environmentSource=null,plantingProfiles=PLANTING_PROFILES,outdoorPavement=null,outdoorGrass=null,streamingRenderDetails=false}={}){
+export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LEVELS,createMaterial=createCityMaterial,environmentSource=null,plantingProfiles=PLANTING_PROFILES,outdoorPavement=null,outdoorGrass=null,prepareOutdoorRoad=null,streamingRenderDetails=false}={}){
  const mat=(color,extra={})=>{const m=createMaterial(color,extra);m.userData.worldShared=true;return m;};
  const ownsSurfaces=!surfaces;surfaces??=createPixelPalette({anisotropy});
  const facadeHalos=createFacadeHalos();
@@ -180,6 +180,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  const showcase=mat(0xffffff,{map:showcaseAtlas,emissiveMap:showcaseAtlas,emissive:0xffdfb4,emissiveIntensity:0,transparent:true,opacity:.58,roughness:.24,side:THREE.DoubleSide});
  showcase.name='heiwado-l1-showcase';showcase.userData.estimated=true;
  glass.userData.bloomRole=stone.userData.bloomRole='window';
+ prepareOutdoorRoad?.(asphalt,'asphalt');
  const pooled=[facadeMetal,facadePale,facadeLight,podiumStone,podiumGlass,retailMarbleMaterial,gradientGlass,ribbonTrim,heiwadoWhite,glass,stone,pavement,asphalt,trim,dark,cream,wood,leaf,trunk,hedge,glow,red,white,aqua,goldLeaf,bronze,flower,sculpture,clearGlass,paneGlass,showcase,orange];
  if(!outdoorGrass)pooled.push(grass);
  for(const m of pooled)for(const t of[m.map,m.emissiveMap])if(t){t.anisotropy=anisotropy;t.needsUpdate=true;}
@@ -195,6 +196,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  function detailBuilding(building,geometry,y,entry,{sampleGround}={}){
   const id=String(building.id),known=WUYI.features[id];if(!known)return null;const tower=['527545451','527545453'].includes(id),podium=id==='527545435',hospital=id==='273260415';
   const halos=[];
+  const wetSigns=[];
   const ps=building.polygon,center=ps.reduce((a,p)=>[a[0]+p[0]/ps.length,a[1]+p[1]/ps.length],[0,0]);if(!inside(...center))return null;
   const adopted=resolveWuyiHeight(building),levels=levelSchedules[id],height=levels?.topMeters??adopted.heightMeters;
   // Keep the common terrain seam even when a place supplies its own cladding.
@@ -268,8 +270,10 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    const title=podium?'IFS  长沙国金中心':id==='52072595'?'平和堂 HEIWADO':id==='273260769'?'新世界百货':'王府井百货';
    const signY=y+Math.min(height-4,17),signWidth=Math.min(w*.82,88);
    box(group,dark,cx,signY-3.15,minZ-.84,signWidth+.6,6.3,.28);
-   const lightbox=sign(group,title,cx,signY,minZ-1,signWidth,6,Math.PI,'#172430',id==='273260769'?'#3ee4ff':'#f05ccf',true);
+   const cyan=id==='273260769',signColor=cyan?'#3ee4ff':'#f05ccf';
+   const lightbox=sign(group,title,cx,signY,minZ-1,signWidth,6,Math.PI,'#172430',signColor,true);
    lightbox.userData.referenceLabel=false;
+   if(!cyan)wetSigns.push({x:cx,y:signY,z:minZ-1,yaw:Math.PI,width:signWidth,tint:Number.parseInt(signColor.slice(1),16)});
    if(id==='273260769')halos.push({x:cx,y:signY,z:minZ-1.05,yaw:Math.PI,width:signWidth*1.09,height:9.4,tint:COMMERCIAL_LIGHT_COLORS.cyan});
   }
   if(podium){
@@ -422,6 +426,14 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    sign(group,'长沙口腔医院',cx,y+height*.6,minZ-.7,w*.7,2.4,Math.PI,'#e6e3d5','#395552');
   }
   facadeHalos.add(group,halos);
+  for(const source of [...wetSigns,...halos]){
+   const facingX=Math.sin(source.yaw),facingZ=Math.cos(source.yaw);
+   const x=source.x+entry.originX,z=source.z+entry.originZ;
+   const surfaceY=sampleGround?.(x+facingX,z+facingZ);
+   if(!Number.isFinite(surfaceY)||surfaceY>=source.y)continue;
+   (entry.wetSignEmitters??=[]).push({x,y:source.y,z,surfaceY,facingX,facingZ,
+    color:source.tint,width:Math.min(1.20,.28+source.width*.12),gain:1.35});
+  }
   const materialInputs=new Map();group.traverse(o=>{if(o.isMesh&&o.material?.userData?.cityMaterial){const m=o.material,c=m.userData.cityMaterial;materialInputs.set(m.uuid,{name:m.name,...c,roughness:m.roughness??null,metalness:m.metalness??null,environmentBound:Boolean(m.envMap)});}});group.userData.materialInputs=[...materialInputs.values()];
   if(!known){group.remove(mesh);return mesh;}return group;
  }

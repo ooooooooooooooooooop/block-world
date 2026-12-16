@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {createCityWeather} from '../src/city-weather.mjs';
+import {createCityWeather,ROAD_DRYING_SECONDS} from '../src/city-weather.mjs';
 import {coverMaterial} from '../src/ground-cover.mjs';
 import {disposeTree,mergeStaticMeshes} from '../src/world.mjs';
 
@@ -33,6 +33,7 @@ test('shared asphalt and paving shaders use the same weather and origin uniforms
   assert.match(pavingShader.fragmentShader,/reflectedSky = mix\(uFacadeSkyHorizon, uFacadeSkyTop,/);
   for (const [mode,wetness] of [['clear',0],['mist',0],['rain',1],['mist',0],['rain',1],['clear',0]]) {
     weather.setWeather(mode);
+    if(mode!=='rain')weather.advance(ROAD_DRYING_SECONDS);
     assert.strictEqual(uniforms.uRainWetness.value,wetness);
   }
   assert.match(vertexShader,/vWetRoadXZ = \(modelMatrix \* wetRoadPosition\)\.xz \+ uRenderOrigin;/);
@@ -74,6 +75,7 @@ test('wet ground preserves ground-cover sampling and shares the rain switch',t=>
   weather.setWeather('rain');
   assert.equal(uniforms.uRainWetness.value,1);
   weather.setWeather('clear');
+  weather.advance(ROAD_DRYING_SECONDS);
   assert.equal(uniforms.uRainWetness.value,0);
 });
 

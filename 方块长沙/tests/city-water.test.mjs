@@ -64,14 +64,15 @@ test('city-water Node契约：ShaderLib.lambert 注入、fog顺序、三档 prog
   assert.equal(water.material.customProgramCacheKey(), medKey);
   assert.equal(water.material, baseMat);
 
-  // Low quality: 1 layer, no bank anchors in GLSL, no shadow mask, but uniform data preserved
+  // Low quality uses a short shore sample for water color and skips bank lighting.
   water.setQuality('low');
   const lowKey = water.material.customProgramCacheKey();
   assert.notEqual(lowKey, medKey);
   const sharedUniforms = {};
   compileLambert(water.material, sharedUniforms);
   const lowShader = compileLambert(water.material, sharedUniforms);
-  assert.doesNotMatch(lowShader.fragmentShader, /uniform vec2 uBankAnchors/);
+  assert.match(lowShader.fragmentShader, /uniform vec2 uBankAnchors\[8\]/);
+  assert.doesNotMatch(lowShader.fragmentShader, /wBankGlow|uArchIntensity/);
   assert.doesNotMatch(lowShader.fragmentShader, /getShadowMask\(\)/);
   assert.doesNotMatch(lowShader.fragmentShader, /wDir2/);
   assertBankAnchorsIntact(lowShader.uniforms.uBankAnchors?.value);

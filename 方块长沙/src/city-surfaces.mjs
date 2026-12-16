@@ -223,14 +223,124 @@ export function useShoreWaterline(material){
   return material;
 }
 
-export function createRoadWetness(){
+const ROAD_REFLECTION_TIERS = {
+  low: {desktop:0,mobile:0,range:0},
+  medium: {desktop:4,mobile:2,range:35},
+  high: {desktop:8,mobile:4,range:55},
+};
+const REFLECTION_LAYER_FADE = [.55, 1.35];
+
+const roadReflectionGLSL = `
+  varying float vWetRoadY;
+  uniform int uRoadEmitterCount;
+  uniform vec4 uRoadEmitters[CITY_ROAD_EMITTER_LIMIT]; // xyz = light, w = support elevation
+  uniform vec4 uRoadEmitterColors[CITY_ROAD_EMITTER_LIMIT]; // rgb = radiance, w = half width
+  uniform vec2 uRoadEmitterFacing[CITY_ROAD_EMITTER_LIMIT];
+
+  vec3 wetRoadReflectedLights(vec3 viewNormal, float fresnel, float roughness, float ripple) {
+    vec3 result = vec3(0.0);
+    vec2 eye = cameraPosition.xz + uRenderOrigin;
+    float eyeHeight = max(cameraPosition.y - vWetRoadY, 0.15);
+    vec3 roadNormal = viewNormal * mat3(viewMatrix);
+    float level = smoothstep(0.78, 0.98, roadNormal.y);
+    for (int i = 0; i < CITY_ROAD_EMITTER_LIMIT; i++) {
+      if (i >= uRoadEmitterCount) break;
+      vec4 light = uRoadEmitters[i];
+      float layer = 1.0 - smoothstep(${REFLECTION_LAYER_FADE.join(', ')}, abs(vWetRoadY - light.w));
+      if (layer <= 0.0) continue;
+      vec2 ray = light.xz - eye;
+      float span = max(length(ray), 0.05);
+      vec2 forward = ray / span;
+      vec2 side = vec2(-forward.y, forward.x);
+      vec2 facing = uRoadEmitterFacing[i];
+      vec2 toRoad = vWetRoadXZ - light.xz;
+      float facingWeight = 1.0 - dot(facing, facing)
+        + dot(facing, facing) * smoothstep(0.0, 0.65, dot(facing, toRoad) / max(length(toRoad), 0.05));
+      float lightHeight = max(light.y - vWetRoadY, 0.15);
+      float along = span * eyeHeight / (eyeHeight + lightHeight);
+      vec2 offset = vWetRoadXZ - eye - forward * along;
+      offset += roadNormal.xz * min(along, 12.0) * 0.5;
+      float gloss = 1.0 - roughness;
+      float width = uRoadEmitterColors[i].w + 0.018 * along + 0.48 * roughness;
+      float extent = clamp(0.19 * span + 4.0 * roughness, 1.4, 11.0);
+      vec2 band = vec2(dot(offset, side) / width, dot(offset, forward) / extent);
+      float stripe = 1.0 - smoothstep(0.10, 1.0, dot(band, band));
+      float incidence = lightHeight / length(vec3(toRoad, lightHeight));
+      result += uRoadEmitterColors[i].rgb * stripe * layer * facingWeight
+        * level * mix(0.30, 1.0, gloss) * (0.35 + 0.65 * fresnel)
+        * (0.55 + 0.45 * incidence) * ripple;
+    }
+    return min(result, vec3(0.62));
+  }`;
+
+export function createRoadWetness({quality='low', mobile=false}={}){
   const uniforms={
     uRainWetness:{value:0},
     uRainRippleTime:{value:0},
     uRenderOrigin:{value:new THREE.Vector2()},
   };
+  const reflectionUniforms={
+    uRoadEmitterCount:{value:0},
+    uRoadEmitters:{value:Array.from({length:8},()=>new THREE.Vector4())},
+    uRoadEmitterColors:{value:Array.from({length:8},()=>new THREE.Vector4())},
+    uRoadEmitterFacing:{value:Array.from({length:8},()=>new THREE.Vector2())},
+  };
+  const reflectionMaterials=new Set();
+  const color=new THREE.Color();
+  const nearest=[];
+  let tier=ROAD_REFLECTION_TIERS[quality]??ROAD_REFLECTION_TIERS.low;
+  const emitterLimit=()=>tier[mobile?'mobile':'desktop'];
+  function configureReflection(material){
+    const limit=emitterLimit();
+    if(limit)material.defines.CITY_ROAD_EMITTER_LIMIT=limit;
+    else delete material.defines.CITY_ROAD_EMITTER_LIMIT;
+  }
   return {
     setWeather(mode){uniforms.uRainWetness.value=Number(mode==='rain');},
+    setWetness(value){uniforms.uRainWetness.value=value;},
+    get wetness(){return uniforms.uRainWetness.value;},
+    get emitterLimit(){return emitterLimit();},
+    get reflectionRange(){return tier.range;},
+    get reflectsVehicles(){return tier===ROAD_REFLECTION_TIERS.high;},
+    setQuality(value){
+      if(!Object.hasOwn(ROAD_REFLECTION_TIERS,value)||tier===ROAD_REFLECTION_TIERS[value])return;
+      tier=ROAD_REFLECTION_TIERS[value];
+      reflectionUniforms.uRoadEmitterCount.value=0;
+      for(const material of reflectionMaterials){
+        configureReflection(material);
+        material.needsUpdate=true;
+      }
+    },
+    syncEmitters(camera,supportY,night,emitters,visible=()=>true){
+      reflectionUniforms.uRoadEmitterCount.value=0;
+      const limit=emitterLimit();
+      if(!limit||!uniforms.uRainWetness.value||night<=.01)return;
+      nearest.length=0;
+      for(const emitter of emitters){
+        if(emitter.moving&&tier!==ROAD_REFLECTION_TIERS.high)continue;
+        const {x,y,z,surfaceY}=emitter;
+        if(![x,y,z,surfaceY,supportY].every(Number.isFinite)||y<=surfaceY||Math.abs(surfaceY-supportY)>2.5)continue;
+        const distance=(x-camera.x)**2+(z-camera.z)**2;
+        if(distance>=tier.range**2)continue;
+        let slot=nearest.length;
+        while(slot>0&&distance<nearest[slot-1].distance)slot--;
+        if(slot>=limit*2)continue;
+        nearest.splice(slot,0,{emitter,distance});
+        if(nearest.length>limit*2)nearest.pop();
+      }
+      let count=0;
+      for(const {emitter,distance} of nearest){
+        if(!visible(emitter))continue;
+        const {x,y,z,surfaceY,facingX=0,facingZ=0,width=.33,gain=.7}=emitter;
+        const fade=1-THREE.MathUtils.smoothstep(Math.sqrt(distance),tier.range*.7,tier.range);
+        color.setHex(emitter.color).multiplyScalar(fade*night*gain);
+        reflectionUniforms.uRoadEmitters.value[count].set(x,y,z,surfaceY);
+        reflectionUniforms.uRoadEmitterColors.value[count].set(color.r,color.g,color.b,width);
+        reflectionUniforms.uRoadEmitterFacing.value[count].set(facingX,facingZ);
+        if(++count===limit)break;
+      }
+      reflectionUniforms.uRoadEmitterCount.value=count;
+    },
     setTime(seconds){if(Number.isFinite(seconds))uniforms.uRainRippleTime.value=seconds%256;},
     setOrigin(x,z){uniforms.uRenderOrigin.value.set(x,z);},
     apply(material,surface=null){
@@ -244,6 +354,11 @@ export function createRoadWetness(){
       // public key stable for callers that use it to find weather uniforms.
       if(relief)material.defines={...material.defines,CITY_ROAD_RELIEF:paving?2:1};
       if(skyReflection)material.defines={...material.defines,CITY_ROAD_SKY_REFLECTION:1};
+      if(surface?.reflections&&!ground){
+        material.defines={...material.defines};
+        reflectionMaterials.add(material);
+        configureReflection(material);
+      }
       material.customProgramCacheKey=()=> ground?`ground-wetness-lambert:${baseKey}`:'road-wetness-lambert-v1';
       material.onBeforeCompile=(shader,renderer)=>{
         compileBase.call(material,shader,renderer);
@@ -256,10 +371,13 @@ export function createRoadWetness(){
           const {uFacadeSkyTop,uFacadeSkyHorizon}=surface;
           Object.assign(shader.uniforms,{uFacadeSkyTop,uFacadeSkyHorizon});
         }
+        const coloredReflection=Boolean(material.defines?.CITY_ROAD_EMITTER_LIMIT);
+        if(coloredReflection)Object.assign(shader.uniforms,reflectionUniforms);
         shader.vertexShader=shader.vertexShader
           .replace('#include <common>',`#include <common>
             uniform vec2 uRenderOrigin;
-            varying vec2 vWetRoadXZ;`)
+            varying vec2 vWetRoadXZ;
+            ${coloredReflection?'varying float vWetRoadY;':''}`)
           .replace('#include <project_vertex>',`#include <project_vertex>
             vec4 wetRoadPosition = vec4(transformed, 1.0);
             #ifdef USE_BATCHING
@@ -268,11 +386,13 @@ export function createRoadWetness(){
             #ifdef USE_INSTANCING
               wetRoadPosition = instanceMatrix * wetRoadPosition;
             #endif
-            vWetRoadXZ = (modelMatrix * wetRoadPosition).xz + uRenderOrigin;`);
+            vWetRoadXZ = (modelMatrix * wetRoadPosition).xz + uRenderOrigin;
+            ${coloredReflection?'vWetRoadY = (modelMatrix * wetRoadPosition).y;':''}`);
         shader.fragmentShader=shader.fragmentShader
           .replace('#include <common>',`#include <common>
             uniform float uRainWetness, uRainRippleTime;
             varying vec2 vWetRoadXZ;
+            ${coloredReflection?`uniform vec2 uRenderOrigin; ${roadReflectionGLSL}`:''}
             ${skyReflection?'uniform vec3 uFacadeSkyTop, uFacadeSkyHorizon;':''}
             ${relief?`uniform vec3 uCitySunDirection;
             uniform float uCityNight;
@@ -383,6 +503,8 @@ export function createRoadWetness(){
               vec3 puddleSky = reflectedSky * vec3(0.85, 0.95, 1.06);
               sheen += puddleSky * skyPuddle * wetDistFade * (0.27 + 0.48 * wetFresnel);
               outgoingLight += uRainWetness * min(sheen, vec3(${ground?'0.09':'0.38'}) + 0.24 * skyPuddle);`}
+              ${coloredReflection?`outgoingLight += uRainWetness * wetFilm * wetDistFade
+                * wetRoadReflectedLights(normal, wetFresnel, roughnessFactor, microGlint);`:''}
             }`);
       };
       return material;
