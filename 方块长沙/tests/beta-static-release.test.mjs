@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createReadStream, existsSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { extname, resolve, sep } from 'node:path';
@@ -9,10 +10,16 @@ import { fileURLToPath } from 'node:url';
 import { auditStatic } from '../scripts/audit-static.mjs';
 import { resolveChromiumPath, resolvePlaywrightPath } from '../scripts/run-browser-tests.mjs';
 
-const dist = fileURLToPath(new URL('../dist', import.meta.url));
-const buildInfo = await readFile(resolve(dist, 'build-info.json'), 'utf8')
-  .then(JSON.parse, error => { if (error.code !== 'ENOENT') throw error; });
-const candidate = buildInfo?.roomsEnabled === false;
+import { createOnlineClient, cityServerUrl } from '../src/online-client.mjs';
+import { createEconomyState } from '../src/economy-core.mjs';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const accountOrigin = 'https://accounts.beta.test';
+const cityEndpoint = 'wss://city.beta.test/connect';
+const sampleProfile = {
+  schemaVersion: 3, profileId: 'test-profile', avatarV2: {}, economy: createEconomyState(),
+  cityState: {}, catalogVersion: 'test', updatedAt: 1,
+};
 const types = {
   '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript', '.js': 'text/javascript',
   '.css': 'text/css', '.json': 'application/json', '.geojson': 'application/geo+json',
@@ -20,7 +27,7 @@ const types = {
   '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.glb': 'model/gltf-binary',
 };
 
-async function serveStatic(t) {
+async function serveStatic(t, dist) {
   const upgrades = [];
   const requests = [];
   const server = createServer(async (req, res) => {
@@ -56,10 +63,84 @@ async function serveStatic(t) {
   return { url: `http://127.0.0.1:${server.address().port}`, upgrades, requests };
 }
 
-test('static beta release', { skip: !candidate && 'Generate the candidate with npm run build:beta', timeout: 360_000 }, async t => {
-  const { url, upgrades, requests } = await serveStatic(t);
+test('account client handles registration limits, ETags, conflicts and logout cancellation', async () => {
+  const calls = [];
+  const sent = [];
+  const next = (status, data, headers) => new Response(JSON.stringify(data), { status, headers });
+  const client = createOnlineClient({ apiBaseUrl: accountOrigin, fetcher: async (url, options) => {
+    sent.push({ url, ...options });
+    const reply = calls.shift();
+    assert.ok(reply, 'Unexpected request ' + url);
+    return reply(options);
+  } });
+  calls.push(() => next(409, { code: 'REGISTRATION_FULL' }));
+  await assert.rejects(client.register({ username: 'beta-player', password: 'fixture', inviteCode: 'invite' }, 'fixture-key'),
+    { code: 'REGISTRATION_FULL' });
+  assert.equal(JSON.parse(sent[0].body).inviteCode, 'invite');
+  assert.equal(sent[0].headers['Idempotency-Key'], 'fixture-key');
+  calls.push(() => next(200, { ok: true }, { 'X-CSRF-Token': 'fixture-csrf' }));
+  await client.login({ username: 'beta-player', password: 'fixture' });
+  calls.push(() => next(200, { profile: null }, { 'X-CSRF-Token': 'fixture-csrf' }),
+    () => next(201, { status: 201, rev: 1, profile: sampleProfile }, { ETag: '"1"', 'X-CSRF-Token': 'fixture-csrf' }));
+  assert.equal((await client.syncCloudProfile(sampleProfile)).action, 'synced');
+  assert.equal(sent.at(-1).headers['If-None-Match'], '*');
+  const local = { ...sampleProfile, economy: { ...sampleProfile.economy, balance: 21 } };
+  const remote = { ...sampleProfile, economy: { ...sampleProfile.economy, balance: 22 } };
+  calls.push(() => next(200, { rev: 1, profile: sampleProfile }, { ETag: '"1"', 'X-CSRF-Token': 'fixture-csrf' }),
+    () => next(412, { status: 412, current: { rev: 2, etag: '"2"', profile: remote } }, { 'X-CSRF-Token': 'fixture-csrf' }));
+  const result = await client.syncCloudProfile(local);
+  assert.equal(sent.at(-1).headers['If-Match'], '"1"');
+  assert.equal(result.action, 'conflict');
+  assert.equal(result.local.economy.balance, 21);
+  assert.equal(result.cloud.profile.economy.balance, 22);
+  calls.push(options => new Promise((_resolve, reject) => {
+    options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+  }), () => new Response(null, { status: 204 }));
+  const pending = client.fetchCloudProfile();
+  const cancelled = assert.rejects(pending, { name: 'AbortError' });
+  await client.logout();
+  await cancelled;
+  assert.equal(client.linked, false);
+  assert.equal(client.signedIn, false);
+  assert.equal(sent.at(-1).method, 'DELETE');
+  await assert.rejects(client.fetchCloudProfile(), { code: 'UNAUTHENTICATED' });
+  assert.equal(calls.length, 0);
+});
+
+test('community addresses require a secure endpoint without credentials, queries or fragments', () => {
+  assert.equal(cityServerUrl('wss://CITY.beta.test/connect'), cityEndpoint);
+  assert.equal(cityServerUrl('ws://127.0.0.1:3030/connect'), 'ws://127.0.0.1:3030/connect');
+  for (const address of ['ws://city.beta.test/connect', 'https://city.beta.test/connect',
+    'wss://player:password@city.beta.test/connect', 'wss://city.beta.test/connect?',
+    'wss://city.beta.test/connect#', 'wss://city.beta.test/%5f_game_lan']) {
+    assert.throws(() => cityServerUrl(address), address);
+  }
+});
+
+test('public beta release', { timeout: 400_000 }, async t => {
+  const workspace = resolve(root, 'build');
+  await mkdir(workspace, { recursive: true });
+  const scratch = await mkdtemp(resolve(workspace, 'w4-test-'));
+  assert.ok(scratch.startsWith(workspace + sep + 'w4-test-'));
+  // Registered after the server so Windows closes all file handles first.
+  const dist = resolve(scratch, 'public');
+  let server;
+  try {
+    execFileSync(process.execPath, ['scripts/beta-pack.mjs', '--out', dist, '--cities', 'changsha',
+      '--api-base-url', accountOrigin, '--official-city-wss', cityEndpoint], { cwd: root, stdio: 'pipe' });
+    server = await serveStatic(t, dist);
+  } finally {
+    t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }));
+  }
+  const { url, upgrades, requests } = server;
+  const buildInfo = JSON.parse(await readFile(resolve(dist, 'build-info.json'), 'utf8'));
   await t.test('audited package serves root and /beta/, including every bound chunk', async () => {
-    const { info, chunks } = await auditStatic(dist);
+    const { info, chunks } = await auditStatic(dist, 'public');
+    assert.equal(info.onlineEnabled, true);
+    assert.equal(info.lanControlEnabled, false);
+    assert.deepEqual(info.enabledCities, ['changsha']);
+    assert.equal(info.apiBaseUrl, accountOrigin);
+    assert.equal(info.officialCityWss, cityEndpoint);
     assert.deepEqual(info, buildInfo);
     for (const base of [url, `${url}/beta`]) {
       const index = await fetch(`${base}/`);
@@ -88,16 +169,10 @@ test('static beta release', { skip: !candidate && 'Generate the candidate with n
   });
 
   const playwright = resolvePlaywrightPath();
-  if (!playwright) {
-    await t.test('Chromium desktop and mobile', { skip: 'Playwright unavailable; HTTP and package audit ran' }, () => {});
-    return;
-  }
+  assert.ok(playwright, 'Playwright is required for public beta acceptance');
   const { chromium } = createRequire(import.meta.url)(playwright);
   const executablePath = resolveChromiumPath() || chromium.executablePath();
-  if (!existsSync(executablePath)) {
-    await t.test('Chromium desktop and mobile', { skip: 'Chromium unavailable; HTTP and package audit ran' }, () => {});
-    return;
-  }
+  assert.ok(existsSync(executablePath), 'Chromium is required for public beta acceptance');
   const browser = await chromium.launch({ executablePath, args: ['--enable-unsafe-swiftshader'] });
   try {
     for (const [label, options] of [
@@ -111,6 +186,44 @@ test('static beta release', { skip: !candidate && 'Generate the candidate with n
         page.setDefaultTimeout(30_000);
         const errors = [], pageErrors = [], failures = [], sockets = [], workers = [];
         let reportBytes;
+        const accountCalls = [], handshakes = [];
+        await context.route(accountOrigin + '/v1/**', async route => {
+          const request = route.request();
+          const path = new URL(request.url()).pathname;
+          const headers = { 'Access-Control-Allow-Origin': url, 'Access-Control-Allow-Credentials': 'true',
+            'Access-Control-Allow-Headers': 'Content-Type, X-CSRF-Token, Idempotency-Key, If-Match, If-None-Match',
+            'Access-Control-Allow-Methods': 'GET, PUT, POST, DELETE, OPTIONS',
+            'Access-Control-Expose-Headers': 'X-CSRF-Token, ETag', 'X-CSRF-Token': 'test-csrf' };
+          if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+          accountCalls.push([request.method(), path]);
+          if (path === '/v1/register') {
+            assert.equal(request.postDataJSON().inviteCode, 'fixture-invite');
+            return route.fulfill({ status: 201, headers, json: { ok: true, recoveryCode: 'test-recovery' } });
+          }
+          if (path === '/v1/session') {
+            if (request.method() === 'DELETE') return route.fulfill({ status: 204, headers });
+            return route.fulfill({ headers, json: { ok: true, username: 'beta-player' } });
+          }
+          if (path === '/v1/city-ticket') {
+            assert.deepEqual(request.postDataJSON(), { cityEndpoint, cityId: 'changsha' });
+            return route.fulfill({ headers, json: { ticket: 'fixture-ticket' } });
+          }
+          if (request.method() === 'GET') return route.fulfill({ headers, json: { profile: null } });
+          assert.equal(request.headers()['if-none-match'], '*');
+          assert.equal(request.postDataJSON().economy.balance, 31);
+          return route.fulfill({ headers: { ...headers, ETag: '"1"' },
+            json: { ok: true, rev: 1, profile: request.postDataJSON() } });
+        });
+        await page.routeWebSocket(cityEndpoint, socket => {
+          socket.onMessage(raw => {
+            const hello = JSON.parse(raw);
+            if (hello.type !== 'hello') return;
+            handshakes.push(hello);
+            const { id, packVersion, networkHash } = buildInfo.cityDescriptors[0];
+            socket.send(JSON.stringify({ v: 2, type: 'welcome', cityId: id, packVersion, networkHash,
+              lineId: 1, lineEpoch: 'test' }));
+          });
+        });
         page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
         page.on('pageerror', error => pageErrors.push(error.message));
         page.on('response', response => { if (response.status() >= 400) failures.push(`${response.status()} ${response.url()}`); });
@@ -123,23 +236,66 @@ test('static beta release', { skip: !candidate && 'Generate the candidate with n
         };
         try {
           await page.goto(`${url}/beta/?room=BETA2026&roomServer=ws%3A%2F%2F127.0.0.1%3A1`);
-          await page.locator('#welcome[data-boot-state="ready"]').waitFor({ timeout: 120_000 });
+          await page.waitForFunction(() => document.getElementById('welcome').dataset.bootState === 'ready' ||
+            (!document.getElementById('loading').hidden && document.getElementById('welcome').hidden &&
+             document.querySelector('#loading strong')?.textContent === '城市暂未准备好'), undefined, { timeout: 120_000 });
+          assert.equal(await page.locator('#welcome').getAttribute('data-boot-state'), 'ready',
+            await page.locator('#loading').textContent());
           await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active);
           await noOverflow();
           assert.ok(workers.includes('/beta/src/chunk-worker.mjs'), JSON.stringify(workers));
-          await click('#welcome-lan');
-          assert.match(await page.locator('#lan-state').textContent(), /公网单机内测版/);
-          await click('[data-close="lan-panel"]');
-          await click('#character-edit');
-          await click('#character-confirm');
-          await click('#start-button');
+          assert.equal(await page.locator('#welcome-lan').isVisible(), false);
+          assert.equal(await page.locator('#lan-start').isVisible(), false);
+          assert.deepEqual(accountCalls, []);
+          assert.deepEqual(sockets, []);
+          await click('#welcome-account');
+          await click('#account-register-mode');
+          await page.locator('#account-form [name=username]').fill('beta-player');
+          await page.locator('#account-form [name=password]').fill('test-password-123');
+          await page.locator('#account-form [name=inviteCode]').fill('fixture-invite');
+          await click('#account-submit');
+          await page.locator('#account-recovery').waitFor();
+          assert.equal(await page.locator('#profile-recovery').inputValue(), 'test-recovery');
+          await page.locator('#account-form [name=password]').fill('test-password-123');
+          await click('#account-submit');
+          await page.locator('#account-sync').waitFor();
+          const downloadEvent = page.waitForEvent('download');
+          await click('#profile-export');
+          const download = await downloadEvent;
+          assert.match(download.suggestedFilename(), /profile\.json$/);
+          const json = JSON.parse(await readFile(await download.path(), 'utf8'));
+          assert.equal(json.format, 'block-world-portable-profile');
+          json.profile.economy.balance = 31;
+          await page.locator('#profile-file').setInputFiles({ name: 'edited.json', mimeType: 'application/json',
+            buffer: Buffer.from(JSON.stringify(json)) });
+          await page.locator('#profile-edited').waitFor();
+          assert.match(await page.locator('#profile-difference').textContent(), /31/);
+          await click('#profile-apply');
+          await page.waitForFunction(() => document.querySelector('#account-status').textContent.includes('确认使用'));
+          await page.locator('#profile-confirm-edited').check();
+          await click('#profile-apply');
+          await page.waitForFunction(() => document.querySelector('#account-status').textContent.includes('档案已导入'));
+          await click('#account-sync');
+          await page.waitForFunction(() => document.querySelector('#account-status').textContent.includes('云档已同步'));
+          await click('[data-close="account-panel"]');
+          await click('#welcome-online');
+          await page.locator('#online-source').selectOption('community');
+          await page.locator('#online-address').fill('wss://community.beta.test/line');
+          await click('#online-review');
+          assert.match(await page.locator('#online-host').textContent(), /community\.beta\.test/);
+          assert.deepEqual(sockets, []);
+          assert.deepEqual(handshakes, []);
+          await page.locator('#online-source').selectOption('official');
+          assert.equal(await page.locator('#online-confirm').isVisible(), false);
+          await click('#online-review');
+          assert.match(await page.locator('#online-host').textContent(), /city\.beta\.test/);
+          assert.deepEqual(sockets, []);
+          assert.ok(!accountCalls.some(([, path]) => path === '/v1/city-ticket'));
+          await click('#online-confirm');
           await page.locator('#topbar').waitFor();
+          assert.equal(handshakes.length, 1);
+          assert.equal(handshakes[0].ticket, 'fixture-ticket');
           await noOverflow();
-          await click('#phone-toggle');
-          await click('[data-phone-app="friends"]');
-          assert.match(await page.locator('#friends-status').textContent(), /公网单机内测版/);
-          assert.equal(await page.locator('#friends-form').isVisible(), false);
-          await click('[data-close="friends-panel"]');
           await click('#phone-toggle');
           await click('[data-phone-app="settings"]');
           await click('#phone-app-content >> text=游戏设置');
@@ -154,6 +310,13 @@ test('static beta release', { skip: !candidate && 'Generate the candidate with n
           assert.equal(JSON.parse(report).build.commit, buildInfo.commit);
           assert.equal(JSON.parse(report).build.version, buildInfo.version);
           await noOverflow();
+          await click('#settings-account');
+          await click('#account-logout');
+          await page.locator('#account-form').waitFor();
+          assert.ok(accountCalls.some(([method, path]) => method === 'DELETE' && path === '/v1/session'));
+          assert.equal(await page.locator('#profile-review').isVisible(), false);
+          assert.equal(await page.locator('#account-form [name=username]').inputValue(),'');
+          assert.equal(await page.locator('#account-form [name=inviteCode]').inputValue(),'');
         } finally {
           t.diagnostic(JSON.stringify({ errors, pageErrors, failures, sockets, upgrades, workers, reportBytes }));
           await context.close();
@@ -161,7 +324,7 @@ test('static beta release', { skip: !candidate && 'Generate the candidate with n
         assert.deepEqual(errors, []);
         assert.deepEqual(pageErrors, []);
         assert.deepEqual(failures, []);
-        assert.deepEqual(sockets, []);
+        assert.ok(sockets.every(socket => socket === cityEndpoint));
         assert.deepEqual(upgrades, []);
         assert.deepEqual(requests.slice(startRequest).filter(path => !path.startsWith('/beta/') || path.includes('/__game_')), []);
       });

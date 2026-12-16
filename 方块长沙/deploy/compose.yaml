@@ -1,0 +1,117 @@
+# Choose one profile per Compose project. Set PUBLIC_HOST to a DNS name for public TLS.
+# Local smoke defaults to localhost and Caddy's local CA.
+x-runtime: &runtime
+  build: &build
+    context: ..
+    dockerfile: deploy/Dockerfile
+  init: true
+  restart: unless-stopped
+  stop_grace_period: 10s
+  configs:
+    - source: street-life
+      target: /app/data/street-life.json
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+x-city-env: &city-env
+  CITY_HOST: 0.0.0.0
+  CITY_PORT: "4181"
+  CITY_AUDIENCE: ${CITY_AUDIENCE:-wss://${PUBLIC_HOST:-localhost}/city}
+  ENABLED_CITIES: ${ENABLED_CITIES:-changsha}
+  ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://${PUBLIC_HOST:-localhost}}
+  LINE_CAP: ${LINE_CAP:-30}
+  MAX_CONNECTIONS: ${MAX_CONNECTIONS:-120}
+  OUTBOX_PATH: /var/lib/block-world/city/outbox.json
+
+x-city: &city
+  <<: *runtime
+  command: [node, server/city/start-city.mjs]
+  healthcheck:
+    test: [CMD, node, -e, "fetch('http://127.0.0.1:4181/health').then(r => { if (!r.ok) process.exitCode = 1 })"]
+    interval: 5s
+    timeout: 3s
+    retries: 12
+
+services:
+  account:
+    <<: *runtime
+    profiles: [official]
+    build:
+      <<: *build
+      target: account-runtime
+    command: [node, server/account/start-account.mjs]
+    environment:
+      ACCOUNT_HOST: 0.0.0.0
+      ACCOUNT_PORT: "4180"
+      ACCOUNT_DB_PATH: /var/lib/block-world/account/account.sqlite
+      BETA_MODE: ${BETA_MODE:-invite}
+      BETA_CAP: ${BETA_CAP:-200}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-https://${PUBLIC_HOST:-localhost}}
+    volumes:
+      - account-data:/var/lib/block-world/account
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:4180/v1/health').then(r => { if (!r.ok) process.exitCode = 1 })"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  city-official:
+    <<: *city
+    profiles: [official]
+    depends_on:
+      account:
+        condition: service_healthy
+    environment:
+      <<: *city-env
+      ALLOW_GUESTS: "false"
+      ACCOUNT_PUBLIC_KEY_URL: http://account:4180/v1/public-key
+    networks:
+      default:
+        aliases: [city]
+    volumes:
+      - official-outbox:/var/lib/block-world/city
+
+  city:
+    <<: *city
+    profiles: [community]
+    environment:
+      <<: *city-env
+      ALLOW_GUESTS: ${ALLOW_GUESTS:-true}
+      ACCOUNT_PUBLIC_KEY_PEM: ${ACCOUNT_PUBLIC_KEY_PEM:-}
+      ACCOUNT_PUBLIC_KEY_URL: ${ACCOUNT_PUBLIC_KEY_URL:-}
+    volumes:
+      - community-outbox:/var/lib/block-world/city
+
+  caddy:
+    profiles: [official, community]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+configs:
+  # Both entry points use the small tracked gameplay catalog through shared modules.
+  street-life:
+    file: ../data/street-life.json
+
+volumes:
+  account-data:
+  official-outbox:
+  community-outbox:
+  caddy-data:
+  caddy-config:

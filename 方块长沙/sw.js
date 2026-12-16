@@ -1,7 +1,7 @@
 // Build injects a content fingerprint. Waiting workers let open
 // pages finish with their current cache before activating the new version.
 const VERSION = 'development';
-const STATIC_BETA = false;
+const SMALL_SHELL = false;
 const cacheVersion = VERSION === 'development' ? 'development-13' : VERSION;
 const scope = new URL(self.registration.scope);
 const prefix = scope.pathname === '/' ? 'bw-' : `bw-scope:${encodeURIComponent(scope.pathname)}:`;
@@ -23,7 +23,7 @@ const stampVisualIds = [
 const shellPaths = [
   './', './styles.css', './manifest.webmanifest',
   // Unbuilt development server fallback; build replaces the entire array.
-  .../* buildModules */ ['./src/app.mjs','./src/pwa.mjs',
+  .../* buildModules */ ['./src/app.mjs','./src/pwa.mjs','./src/city-context.mjs','./src/profile-portable.mjs','./src/online-client.mjs',
   './src/chunk-streaming.mjs',
   './src/chunk-worker.mjs', './src/chunk-pipeline.mjs',
   './src/frame-budget.mjs', './src/frame-metrics.mjs',
@@ -75,15 +75,19 @@ const lazyRoomModules = new Set([
 const shellUrls = new Set(shellPaths.filter(path => !lazyRoomModules.has(path)).map(path => new URL(path, scope).href));
 // Static visitors cache the rest of the app as it loads. No world data or
 // optional media should be downloaded just to install the worker.
-const installUrls = STATIC_BETA ? ['./','./styles.css','./manifest.webmanifest',
-  './src/app.mjs','./assets/ui/icon-192.png','./assets/ui/icon-512.png',
+const installUrls = SMALL_SHELL ? ['./','./styles.css','./manifest.webmanifest',
+  './src/app.mjs','./src/city-context.mjs','./src/profile-portable.mjs','./src/online-client.mjs',
+  './assets/ui/icon-192.png','./assets/ui/icon-512.png',
 ].map(path => new URL(path,scope).href) : shellUrls;
 const entry = scope.href;
 
 function classify(url, navigation = false) {
   if (url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
   const path = url.pathname.slice(scope.pathname.length);
-  if (path.startsWith('__stage7_')) return;
+  let decodedPath;
+  try { decodedPath = decodeURIComponent(path); } catch { return; }
+  if (/(?:^|\/)(?:v1|accounts?|[^/]*ticket[^/]*|__game_[^/]*|__stage7_[^/]*)(?:\/|$)/i.test(decodedPath)) return;
+  if ([...url.searchParams.keys()].some(key => /ticket|token|session|account/i.test(key))) return;
   if (path === '' || path === 'index.html') return {name: SHELL, key: entry};
   if (navigation) return;
   const key = url.href;

@@ -3,6 +3,9 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { parseEnabledCities } from '../src/city-context.mjs';
+import { accountApiUrl, cityServerUrl } from '../src/online-client.mjs';
+
 const MiB = 1024 ** 2;
 const rootPath = /(?:\b(?:src|href)\s*=\s*(?:["']\/(?!\/)|\/(?!\/))|["'`]\/(?:vendor|src|data|assets)\/)/i;
 const coreFiles = [
@@ -10,10 +13,10 @@ const coreFiles = [
   'src/app.mjs', 'src/chunk-worker.mjs', 'src/chunk-pipeline.mjs', 'src/frame-budget.mjs',
   'src/render-pages.mjs', 'src/resource-pool.mjs', 'src/activity-coordinator.mjs',
   'src/venue-runtime.mjs', 'src/driver-session.mjs', 'src/garage-runtime.mjs',
-  'src/beta-diagnostics.mjs',
+  'src/beta-diagnostics.mjs', 'src/city-context.mjs', 'src/profile-portable.mjs', 'src/online-client.mjs',
 ];
 
-export async function auditStatic(directory = 'dist') {
+export async function auditStatic(directory = 'dist', expectedTarget) {
   const files = new Map();
   async function scan(folder = '') {
     for (const entry of await readdir(join(directory, folder), { withFileTypes: true })) {
@@ -42,7 +45,30 @@ export async function auditStatic(directory = 'dist') {
   assert.ok(Number.isFinite(Date.parse(info.builtAt)), 'Invalid build time');
   assert.equal(typeof info.dirty, 'boolean');
   assert.equal(typeof info.rawSourceVerified, 'boolean');
-  assert.equal(info.roomsEnabled, false, 'Expected the static beta build');
+  assert.ok(['public', 'offline'].includes(info.target), 'Expected a public or offline build');
+  if (expectedTarget) assert.equal(info.target, expectedTarget);
+  assert.equal(info.onlineEnabled, info.target === 'public');
+  assert.equal(info.lanControlEnabled, false);
+  assert.deepEqual(parseEnabledCities(info.enabledCities.join(','), ['changsha', 'demo']), info.enabledCities);
+  assert.deepEqual(info.cityDescriptors.map(city => city.id), info.enabledCities);
+  for (const city of info.cityDescriptors) {
+    assert.match(city.networkHash, /^[a-f0-9]{64}$/);
+    assert.equal((await readJson('cities/' + city.id + '/manifest.json')).packVersion, city.packVersion);
+  }
+  for (const path of files.keys()) {
+    assert.ok(!/^(?:server\/|__game_)/.test(path), 'Server file in static package: ' + path);
+    if (path.startsWith('cities/')) assert.ok(info.enabledCities.includes(path.split('/')[1]), path);
+  }
+  if (info.apiBaseUrl !== null) {
+    assert.ok(info.onlineEnabled);
+    assert.match(info.apiBaseUrl, /^https:\/\//);
+    assert.equal(accountApiUrl(info.apiBaseUrl), info.apiBaseUrl);
+  }
+  if (info.officialCityWss !== null) {
+    assert.ok(info.onlineEnabled);
+    assert.match(info.officialCityWss, /^wss:\/\//);
+    assert.equal(cityServerUrl(info.officialCityWss), info.officialCityWss);
+  }
   const inline = html.match(/window\.__BLOCK_CHANGSHA_BUILD__ = (\{[^<]+\});<\/script>/);
   assert.ok(inline, 'Missing inline build info');
   assert.deepEqual(JSON.parse(inline[1]), info);
@@ -76,14 +102,14 @@ export async function auditStatic(directory = 'dist') {
     bytes += size;
     if (size > largest.bytes) largest = { path, bytes: size };
   }
+  if (info.target === 'public') assert.ok(largest.bytes <= 25 * MiB, 'Public static file exceeds upload limit: ' + largest.path);
   return { count: files.size, bytes, largest, chunks: entries.length, info };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const { count, bytes, largest, chunks, info } = await auditStatic(process.argv[2]);
+  const { count, bytes, largest, chunks, info } = await auditStatic(process.argv[2], process.argv[3]);
   const size = value => `${(value / MiB).toFixed(2)} MiB (${value} bytes)`;
   console.log(`[audit:static] PASS · ${count} files · ${size(bytes)} · ${chunks} geographical chunks`);
   console.log(`[audit:static] Largest: ${largest.path} · ${size(largest.bytes)} · Cloudflare Pages limit: 25 MiB per file`);
-  if (largest.bytes > 25 * MiB) console.warn('[audit:static] This build exceeds the Cloudflare Pages per-file limit.');
   console.log(`[audit:static] ${info.version} ${info.commit} · dirty=${info.dirty} · rawSourceVerified=${info.rawSourceVerified}`);
 }

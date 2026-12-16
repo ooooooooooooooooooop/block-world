@@ -2,8 +2,37 @@ import {cp,mkdir,mkdtemp,rename,lstat,readFile,writeFile,readdir,rm,stat} from '
 import {resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-const root=process.cwd(),live=resolve(root,'dist'),previous=resolve(root,'build/dist.prev');
-const roomsEnabled=!process.argv.includes('--beta-static');
+import {parseArgs} from 'node:util';
+import {createCityContext,loadCityPack,parseEnabledCities} from '../src/city-context.mjs';
+import {accountApiUrl,cityServerUrl} from '../src/online-client.mjs';
+const {values}=parseArgs({options:{
+ target:{type:'string',default:'local'},cities:{type:'string'},out:{type:'string'},
+ 'api-base-url':{type:'string'},'official-city-wss':{type:'string'},
+}});
+const {target}=values;
+if(!['local','public','offline'].includes(target))throw Error('Unknown build target: '+target);
+const root=process.cwd(),live=resolve(root,values.out??'dist'),previous=resolve(root,'build/dist.prev');
+const onlineEnabled=target!=='offline',lanControlEnabled=target==='local';
+const cityDirectories={changsha:'changsha',demo:'_template'};
+const enabledCities=parseEnabledCities(values.cities??process.env.ENABLED_CITIES,Object.keys(cityDirectories));
+const apiBase=values['api-base-url']??process.env.API_BASE_URL;
+const officialWss=values['official-city-wss']??process.env.OFFICIAL_CITY_WSS;
+const apiBaseUrl=onlineEnabled&&apiBase?accountApiUrl(apiBase):null;
+const officialCityWss=onlineEnabled&&officialWss?cityServerUrl(officialWss):null;
+if(target==='public'&&((apiBaseUrl&&!apiBaseUrl.startsWith('https:'))||
+ (officialCityWss&&!officialCityWss.startsWith('wss:'))))throw Error('Public endpoints must use HTTPS and WSS');
+const sharedCatalog=JSON.parse(await readFile(resolve(root,'shared-assets/catalog.json'),'utf8'));
+const cityPacks=[];
+for(const id of enabledCities){
+ const directory=resolve(root,'cities',cityDirectories[id]);
+ const pack=await loadCityPack(directory);
+ const context=createCityContext({...pack,sharedCatalog});
+ if(context.id!==id)throw Error('City manifest does not match '+id);
+ cityPacks.push({directory,context});
+}
+const cityDescriptors=cityPacks.map(({context})=>({
+ id:context.id,packVersion:context.manifest.packVersion,networkHash:context.networkHash,demo:context.manifest.demo,
+}));
 await mkdir(resolve(root,'build'),{recursive:true});
 const out=await mkdtemp(resolve(root,'build/dist.tmp-'));
 async function existingDirectory(path){
@@ -31,6 +60,10 @@ if(!boatAudit.ok)throw new Error('Xiangjiang boat route audit failed: '+JSON.str
 console.log('Xiangjiang boat route audit passed for '+boatAudit.routes.map(r=>r.id).join(', '));
 await mkdir(out,{recursive:true});
 for(const item of ['index.html','styles.css','manifest.webmanifest','sw.js','src','assets'])await cp(resolve(root,item),resolve(out,item),{recursive:true});
+for(const {directory,context} of cityPacks){
+ await cp(directory,resolve(out,'cities',context.id),{recursive:true,filter:path=>!path.endsWith('README.md')});
+}
+await cp(resolve(root,'shared-assets'),resolve(out,'shared-assets'),{recursive:true});
 await mkdir(resolve(out,'data'),{recursive:true});
 for(const item of ['pois.json','pois.csv','sources.json','world-manifest.json','graph.json','map.json','data-report.json','building-assets.json','building-height-evidence.json','building-exteriors.json','urban-boundary.geojson','district-boundaries.geojson','urban-scope-source.json','road-profiles.json','road-dimensions.json','water-bodies.json','public-areas.json','street-life.json'])await cp(resolve(root,'data',item),resolve(out,'data',item));
 const narrativesSource=resolve(root,'data/poi-narratives.json'),narrativesOut=resolve(out,'data/poi-narratives.json');
@@ -282,7 +315,8 @@ for(const family of ['city-kit','landmarks']){
 const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
 const {version:releaseVersion}=JSON.parse(await readFile(resolve(root,'package.json'),'utf8'));
 const buildIdentity={version:releaseVersion,commit:git('rev-parse','HEAD'),
- dirty:Boolean(git('status','--porcelain')),roomsEnabled,rawSourceVerified:sourceSha256!==null};
+ dirty:Boolean(git('status','--porcelain')),target,onlineEnabled,lanControlEnabled,
+ enabledCities,apiBaseUrl,officialCityWss,cityDescriptors,rawSourceVerified:sourceSha256!==null};
 const buildInfo={...buildIdentity,builtAt:new Date().toISOString(),schemaVersion:1,sourceSha256,
  chunks:Object.keys(manifest.chunks).length};
 // Include only deployed content; timestamps and previous worker output are excluded.
@@ -320,7 +354,7 @@ for(const module of [
 }
 const worker=template.replace("const VERSION = 'development'", "const VERSION = '"+version+"'")
  .replace(/\/\* buildModules \*\/ \[[^\]]*\]/,()=>JSON.stringify(modules))
- .replace('const STATIC_BETA = false',`const STATIC_BETA = ${!roomsEnabled}`);
+ .replace('const SMALL_SHELL = false',`const SMALL_SHELL = ${target==='public'}`);
 if(worker===template||worker.includes('/* buildModules */'))throw Error('Missing service worker injection');
 await writeFile(resolve(out,'sw.js'),worker);
 await writeFile(resolve(out,'build-info.json'),JSON.stringify(buildInfo,null,2));
@@ -331,7 +365,9 @@ await writeFile(indexFile,html.replace('</head>',()=>
  `  <script>window.__BLOCK_CHANGSHA_BUILD__ = ${JSON.stringify(buildInfo).replaceAll('<','\\u003c')};</script>\n</head>`));
 // Windows cannot replace a populated directory in one rename. Publish only
 // after validation and restore the old tree if the second rename fails.
-if(await existingDirectory(live)){
+if(values.out){
+ await rename(out,live);
+}else if(await existingDirectory(live)){
  if(await existingDirectory(previous)){
   const archive=await mkdtemp(resolve(root,'build/dist.archive-'));
   await rename(previous,resolve(archive,'dist'));

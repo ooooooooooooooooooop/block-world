@@ -4,7 +4,10 @@ import {createAlbumController} from './app-album.mjs';
 import {bindCharacterCreator,readPlayerAppearance} from './app-character-creator.mjs';
 import {encodePlayerAppearance} from './player-appearance.mjs';
 import {normalizeCharacterIdentityV2} from './character-creator-v2.mjs';
-import {bindCarpoolControls,bindLanPanel,staticRoomsNotice} from './lan-panel.mjs';
+import {bindCarpoolControls,bindLanPanel,bindOnlinePanels} from './lan-panel.mjs';
+import {cityServerUrl,connectCity,createOnlineClient} from './online-client.mjs';
+import {createCityContext} from './city-context.mjs';
+import {normalizePortableProfile} from './profile-portable.mjs';
 import {resolveUniversalVehicleEntitlement,vehicleSpec} from './vehicle-contract.mjs';
 import {commitDriverOrderSettlement,commitNightMarketPickup,openEconomyStore} from './economy-store.mjs';
 import {createDriverSession,getDriverVehicleEligibility} from './driver-session.mjs';
@@ -18,7 +21,7 @@ import {commitCityLifeDebit,commitFoodOrder,commitNoodleShiftPay,createEconomyUi
 import {isNearMilkTeaShop,MILK_TEA_BRANDS} from './changsha-milktea.mjs';
 import {createNoodleShopShift,isNearNoodleShop,NOODLE_SHOPS} from './noodle-shop.mjs';
 import {MOVE_SPEED,RUN_SPEED} from './motion.mjs';
-import {ECONOMY_CODES as economyCodes,economyResult} from './economy-core.mjs';
+import {ECONOMY_CODES as economyCodes,economyResult,readEconomyState} from './economy-core.mjs';
 import {DEFAULT_FISHING_LOADOUT,PRODUCTS} from './economy-catalog.mjs';
 import {createScooterSession} from './scooter-session.mjs';
 import {PHONE_CATALOG,STARTER_PHONE_ID,getPhoneModel} from './phone-catalog.mjs';
@@ -136,13 +139,14 @@ let mapMarkers=[],selectedMetro=null;
 const undergroundMapFocus=createUndergroundMapFocusState();
 const visible=id=>!$(id).hidden;
 const economyPanels={'shop-panel':'shop','inventory-panel':'inventory'};
-const panelIds=['map-panel','album-panel','settings-panel','photo-preview','npc-dialog','journey-panel','guide-panel','tasks-panel','help-panel','album-viewer','lan-panel','place-panel','friends-panel',...Object.keys(economyPanels)];
-let friendsPanel;
+const panelIds=['map-panel','album-panel','settings-panel','photo-preview','npc-dialog','journey-panel','guide-panel','tasks-panel','help-panel','album-viewer','lan-panel','account-panel','online-panel','place-panel','friends-panel',...Object.keys(economyPanels)];
+let friendsPanel,onlinePanels,cityConnection,profileMetadata;
+let portableId,welcomePanel;
 const hudIds=['topbar','compass','minimap-button','toolbar'];
 const modalBackgroundIds=['world','touch-controls','loading','topbar','target-bearing','compass','arrival-banner','minimap-button','welcome','walk-hint','route-card','toolbar','photo-panel','npc-hint','guide-player','street-life-bar','delivery-board','ride-challenge','completion-card','attribution'];
 function syncModalOverlay(){
   const lightboxOpen=visible('postcard-lightbox');
-  const activePanel=session.panel||null;
+  const activePanel=session.panel??welcomePanel;
   const hasModal=Boolean(activePanel)||lightboxOpen;
   const backdrop=$('modal-backdrop');
   if(backdrop)backdrop.hidden=!hasModal;
@@ -150,7 +154,7 @@ function syncModalOverlay(){
     if(managedPanel)overlays?.close(managedPanel);
     managedPanel=activePanel;
     if(activePanel)overlays?.open(activePanel,{layer:'modal',onClose:()=>{
-      if(session.panel===activePanel)dismissPanel();
+      if((session.panel??welcomePanel)===activePanel)dismissPanel();
     },restoreFocusEl:panelReturnFocus});
   }
   if(lightboxOpen)overlays?.open('postcard-lightbox',{layer:'confirm',onClose:()=>{
@@ -170,11 +174,12 @@ function syncModalOverlay(){
 }
 const panelOpen=()=>!session.started||Boolean(session.panel)||Boolean(overlays?.isWorldInputBlocked());
 const activeModal=()=>$('smartphone-shell')?.open?$('smartphone-shell'):
-  visible('postcard-lightbox')?$('postcard-lightbox'):session.panel?$(session.panel):null;
+  visible('postcard-lightbox')?$('postcard-lightbox'):(session.panel??welcomePanel)?$(session.panel??welcomePanel):null;
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const loadJson=async path=>{const r=await fetch(path);if(!r.ok)throw new Error(`${path} 读取失败 (${r.status})`);return r.json();};
 const buildInfo=globalThis.window?.__BLOCK_CHANGSHA_BUILD__;
-const roomsEnabled=buildInfo?.roomsEnabled!==false;
+const onlineEnabled=buildInfo?.onlineEnabled!==false;
+const lanControlEnabled=buildInfo?.lanControlEnabled!==false;
 const loadOptionalJson=async(path,validator)=>{try{const r=await fetch(path);if(!r.ok)throw new Error(`${path} 读取失败 (${r.status})`);const data=await r.json();if(!validator(data))throw new Error(`${path} 结构不符合可选内容约定`);return data;}catch(e){console.warn(`可选内容未加载：${e.message}`);return null;}};
 const validNarratives=data=>data?.schemaVersion===1&&data?.contentScope==='expressive-narrative-only'&&data?.byId&&typeof data.byId==='object'&&!Array.isArray(data.byId);
 const validNpcDialogues=data=>data?.schemaVersion===1&&data?.contentScope==='expressive-dialogue-only'&&data?.byBucket&&typeof data.byBucket==='object'&&!Array.isArray(data.byBucket);
@@ -373,6 +378,7 @@ function bindEconomy(){
     onCommit(result,{initial}){
       if(result.ok){
         phoneEconomy=result.snapshot;
+        if(!initial)onlinePanels?.scheduleSync();
         const phoneId=result.snapshot.equipment.phone;
         const previousPhone=phoneOS?.getState().phoneId;
         if(phoneOS)phoneOS.switchPhone(getPhoneModel(phoneId)?phoneId:STARTER_PHONE_ID);
@@ -1379,7 +1385,8 @@ function closeToolsMenu(trigger=document.activeElement){
 }
 function closePanels(nextPanel=null){
   quickTravelRequest?.abort();quickTravelRequest=null;
-  const wasOpen=Boolean(session.panel);
+  const wasOpen=Boolean(session.panel??welcomePanel);
+  welcomePanel=null;
   panelRevision++;
   if(session.panel==='photo-preview')clearPreview();
   if(session.panel==='album-panel'||session.panel==='album-viewer'||parentModal?.id==='album-panel')clearAlbum();
@@ -1397,13 +1404,13 @@ function closePanels(nextPanel=null){
 }
 function showPanel(id,trigger=document.activeElement){
   clearToast();
-  const previous=session.panel;
+  const previous=session.panel??welcomePanel;
   trigger=closeToolsMenu(trigger);
   if(!previous)panelReturnFocus=trigger;
   release({keepStreet:Boolean(economyPanels[id])||id==='friends-panel'||
     id==='map-panel'&&activities?.getSnapshot().mode==='fishing'});
   if((['album-panel','journey-panel','guide-panel'].includes(previous)&&id==='album-viewer')||
-      (previous==='settings-panel'&&id==='lan-panel')){
+      (previous==='settings-panel'&&['lan-panel','account-panel','online-panel'].includes(id))){
     parentModal={id:previous,trigger};
     panelRevision++;
     if(previous==='album-panel')releaseAlbumCardUrls();
@@ -1413,7 +1420,8 @@ function showPanel(id,trigger=document.activeElement){
   }else{
     panelRevision++;
   }
-  session.open(id);$(id).hidden=false;syncPhotoFilter();
+  if(!session.open(id)){welcomePanel=id;syncModalOverlay();}
+  $(id).hidden=false;syncPhotoFilter();
   if(id==='journey-panel')updatePassport();
   if(id==='map-panel')drawMap();
   if(economyPanels[id])economyUi.open(economyPanels[id],panelReturnFocus);
@@ -1518,7 +1526,7 @@ function syncWeatherControls(value){
 }
 function worldVersion(){return manifest.buildingExteriors?.chunksSha256??manifest.version??1;}
 function progress(){const {clock,...state}=world.getState();const {time,weather,kind,hour,playing}=world.getClockState({roaming:true});journey.observeDistance(state.distanceWalked,state.mobility?.distanceRidden);return {...state,...(playerAppearance&&{playerAppearance:encodePlayerAppearance(playerAppearance)}),manualTimeOrWeatherSwitch,locale:getLocale(),cameraFov:world.getPhotoResumeFov(),journey:journey.snapshot(),visited:[...visited],time,weather,clockV1:{kind,hour,playing},viewMode,routePoiId:planningPoi?.id??route?.poiId??pendingRoute?.poi.id??null,routeItineraryStopKey:planningPoi?.itineraryStopKey??route?.itineraryStopKey??pendingRoute?.poi.itineraryStopKey??null,helpOpen:session.panel==='help-panel',savedAt:new Date().toISOString(),worldVersion:worldVersion(),photoPreferences:{fov:Number($('photo-zoom').value),ratio:$('photo-ratio').value,npcs:$('photo-npcs').checked,filter:normalizePhotoFilter($('photo-filter').value),phoneFilter:selectedPhoneCameraFilter}};}
-function saveProgress(announce=false){if(!world||!session.started||friendsPanel?.isPassenger())return;try{localStorage.setItem(PROGRESS_KEY,JSON.stringify({...progress(),characterIdentity:playerAppearance}));if(announce)toast(localizedText({zh:'生活进度已保存，下次可以从这里继续。',en:'Progress saved. You can continue from here next time.'}));}catch{toast(t('浏览器未能保存进度，请检查存储空间或隐私设置。'));}}
+function saveProgress(announce=false){if(!world||!session.started||friendsPanel?.isPassenger())return;try{localStorage.setItem(PROGRESS_KEY,JSON.stringify({...progress(),characterIdentity:playerAppearance,portableImport:profileMetadata?.importId}));onlinePanels?.scheduleSync();if(announce)toast(localizedText({zh:'生活进度已保存，下次可以从这里继续。',en:'Progress saved. You can continue from here next time.'}));}catch{toast(t('浏览器未能保存进度，请检查存储空间或隐私设置。'));}}
 function readProgress(){try{return JSON.parse(localStorage.getItem(PROGRESS_KEY)||'null');}catch{return null;}}
 function setWelcomeBootStatus(messageText){
   const welcome=$('welcome');
@@ -2585,13 +2593,179 @@ function syncRouteLocale(){
     if($('route-distance').textContent!==detail)$('route-distance').textContent=detail;
   }
 }
-function bindFriendsPanel(){
-  if(!roomsEnabled){
-    $('friends-form').hidden=true;
-    $('friends-button').onclick=e=>{
-      $('friends-status').textContent=staticRoomsNotice();
-      showPanel('friends-panel',e.currentTarget);
+// The ledger and import recovery record use the economy store's existing
+// database so a profile replacement and its backup commit in one transaction.
+function portableLedger(mode, readOrWrite){
+  return new Promise((resolve,reject)=>{
+    const request=indexedDB.open('block-changsha-economy-offline',1);
+    request.onupgradeneeded=()=>request.result.createObjectStore('ledger');
+    request.onerror=()=>reject(request.error);
+    request.onsuccess=()=>{
+      const db=request.result;
+      let transaction;
+      try{transaction=db.transaction('ledger',mode);}
+      catch(error){db.close();reject(error);return;}
+      let value;
+      transaction.oncomplete=()=>{db.close();resolve(value);};
+      transaction.onabort=()=>{db.close();reject(transaction.error??new Error('Profile transaction aborted'));};
+      try{
+        const store=transaction.objectStore('ledger');
+        const read=store.get('portable-profile');
+        read.onsuccess=()=>{
+          try{value=readOrWrite(store,read.result);}catch{transaction.abort();}
+        };
+      }catch{transaction.abort();}
     };
+  });
+}
+function portableProgress(){
+  const saved=session.started?world.getState():readProgress();
+  const point=saved&&Object.fromEntries(['x','y','z','yaw','pitch'].filter(key=>Number.isFinite(saved[key]))
+    .map(key=>[key,saved[key]]));
+  return point?.x!==undefined&&point?.z!==undefined?
+    {...point,worldVersion:session.started?worldVersion():saved.worldVersion??'portable'}:null;
+}
+async function readLocalPortableProfile(){
+  const store=openEconomyStore();
+  try{
+    const saved=await store.snapshot();
+    if(!saved.ok)throw Error('Profile unavailable');
+    portableId??=profileMetadata?.profileId??localStorage.getItem('block-world-profile-id')??newEconomyOperationId();
+    localStorage.setItem('block-world-profile-id',portableId);
+    const cityState={...profileMetadata?.cityState};
+    const position=portableProgress();
+    if(position||saved.snapshot.homeSpawnId){
+      cityState.changsha={...cityState.changsha,...(position&&{position}),
+        homeSpawnId:saved.snapshot.homeSpawnId??null};
+    }
+    return normalizePortableProfile({schemaVersion:3,profileId:portableId,avatarV2:playerAppearance,
+      economy:saved.snapshot,cityState,catalogVersion:profileMetadata?.catalogVersion??'changsha-1',updatedAt:Date.now()});
+  }finally{store.close();}
+}
+function portableProfileReady(){
+  return Boolean(world&&scooterSession)&&!friendsPanel?.joined()&&!cityConnection&&
+    !taxiReceipt&&!taxiPlanning&&!phoneEconomy?.vehicleRide&&!phoneEconomy?.sharedRide&&
+    (!session.started||activities?.getSnapshot().mode==='walk')&&world.getTravelState().mobility.mode==='walk';
+}
+function importedProgress(profile,previous){
+  const position=profile.cityState.changsha?.position;
+  const safe=position&&Number.isFinite(position.x)&&Number.isFinite(position.z)&&
+    [position.x,position.z].every(value=>Math.abs(value)<=1e7);
+  const point=safe?Object.fromEntries(['x','y','z','yaw','pitch'].filter(key=>Number.isFinite(position[key]))
+    .map(key=>[key,position[key]])):{};
+  return {...previous,...point,worldVersion:safe?position.worldVersion??'portable':previous?.worldVersion,
+    mobility:{mode:'walk'},characterIdentity:profile.avatarV2,portableImport:profile.importId};
+}
+async function applyLocalPortableProfile(profile,backup){
+  if(!portableProfileReady())throw Error('Profile is in use');
+  const homeSpawnId=profile.cityState.changsha?.homeSpawnId;
+  const economy={...profile.economy,vehicleRide:null,sharedRide:null,
+    homeSpawnId:Object.hasOwn(profile.economy.homes,homeSpawnId)?homeSpawnId:null};
+  if(!readEconomyState(economy).ok)throw Error('Invalid economy');
+  const record={importId:newEconomyOperationId(),profileId:profile.profileId,avatarV2:profile.avatarV2,
+    catalogVersion:profile.catalogVersion,cityState:profile.cityState};
+  const result=await scooterSession.commit(async store=>{
+    await portableLedger('readwrite',ledger=>{
+      const current=ledger.get('offline');
+      current.onsuccess=()=>{
+        try{
+          const latest=normalizePortableProfile({...backup,economy:current.result??backup.economy});
+          ledger.put(economy,'offline');
+          ledger.put({...record,backup:latest},'portable-profile');
+        }catch{ledger.transaction.abort();}
+      };
+    });
+    return store.snapshot();
+  });
+  if(!result.ok)throw Error('Profile refresh failed');
+  profileMetadata=record;portableId=record.profileId;
+  playerAppearance=record.avatarV2;
+  world.setPlayerAppearance(playerAppearance);
+  world.restoreStreetToyEquipment(result.snapshot.equipment);
+  const progressState=importedProgress(record,readProgress());
+  if(session.started&&progressState.worldVersion===worldVersion()&&Number.isFinite(progressState.x)){
+    await world.restore(progressState);
+  }
+  localStorage.setItem(PROGRESS_KEY,JSON.stringify(progressState));
+  syncWelcomeSave(progressState);
+}
+async function joinPublicCity({endpoint,host,city,ticket,active,onStatus}){
+  const {createMultiplayerPeers}=await import('./multiplayer-peers.mjs');
+  if(!city.networkHash){
+    const [cityManifest,sharedCatalog]=await Promise.all([
+      loadJson('./cities/changsha/manifest.json'),loadJson('./shared-assets/catalog.json'),
+    ]);
+    const context=createCityContext({cityManifest,sharedCatalog});
+    city={id:context.id,packVersion:context.manifest.packVersion,networkHash:context.networkHash};
+  }
+  if(!active())return;
+  friendsPanel?.leave();
+  const demo=city.demo?await loadJson('./cities/'+city.id+'/demo-world.json'):null;
+  if(!active())return;
+  let lineEpoch,buffer,admitted=false,failed=false;
+  const peers=demo?null:world.attachFriends(({scene,surfaces})=>{
+    const view=createMultiplayerPeers({scene,surfaces,getLocale});
+    return {...view,frame(at,{renderOriginX,renderOriginZ,x,z},readState){
+      if(!admitted||!session.started)return;
+      cityConnection?.position(at,{...readState(),x,z});
+      view.render(at,renderOriginX,renderOriginZ,x,z);
+    },dispose(){view.clear();}};
+  });
+  let connection;
+  connection=connectCity({endpoint,confirmedHost:host,city,ticket,appearance:{
+    hair:String(playerAppearance.hair??0),outfit:String(playerAppearance.outfit??0),palette:String(playerAppearance.top??0),
+  },onMessage(message){
+    if(!active())return;
+    if(message.type==='welcome'){
+      admitted=true;lineEpoch=message.lineEpoch;
+      onStatus('joined',message.lineId);
+      if(demo){
+        const [x,y,z]=demo.spawn;
+        connection.position(performance.now(),{x,y,z});
+      }else if(!session.started){
+        const enter=readProgress()?continueJourney:start;
+        closePanels();
+        void enter().catch(()=>onStatus('failed'));
+      }
+    }else if(message.type==='error'&&!admitted){
+      failed=true;onStatus(message.code);connection.close();
+    }else if(message.type==='aoi_reset'){
+      buffer=null;peers?.clear();
+    }else if(peers&&message.type==='aoi'&&message.lineEpoch===lineEpoch){
+      const {seq,part,parts}=message;
+      if(!Number.isSafeInteger(seq)||!Number.isInteger(part)||!Number.isInteger(parts)||
+         part<1||part>parts||parts>64||![message.enter,message.delta,message.leave].every(Array.isArray))return;
+      if(part===1)buffer={seq,parts,next:1,frames:[]};
+      if(buffer?.seq!==seq||buffer.parts!==parts||buffer.next!==part){
+        buffer=null;connection.resync();return;
+      }
+      buffer.frames.push(message);buffer.next++;
+      if(part!==parts)return;
+      for(const frame of buffer.frames){
+        for(const id of frame.leave)if(typeof id==='string')peers.remove(id);
+        for(const {actorId,state} of [...frame.enter,...frame.delta].filter(item=>item&&typeof item==='object')){
+          if(typeof actorId!=='string'||!state||![state.x,state.y,state.z].every(Number.isFinite))continue;
+          const ride=vehicleSpec(state.vehicleId)?{kind:state.vehicleId,stunt:'none',phase:0,lean:0,pitch:0}:null;
+          const avatar=normalizeCharacterIdentityV2(Object.fromEntries(['hair','outfit'].map(key=>
+            [key,Number(state.appearance?.[key])])));
+          peers.receive({peerId:actorId,name:t('联机玩家'),avatar:encodePlayerAppearance(avatar),
+            state:{x:state.x,y:state.y,z:state.z,yaw:0,mode:ride?'bike':'walk',ride}},'state',performance.now());
+        }
+      }
+      buffer=null;
+    }
+  },onClose(){
+    peers?.clear();
+    if(cityConnection===connection)cityConnection=null;
+    if(!failed)onStatus(admitted?'closed':'failed');
+    admitted=false;
+  }});
+  cityConnection=connection;
+}
+function bindFriendsPanel(){
+  if(!lanControlEnabled){
+    $('friends-button').hidden=!onlineEnabled;
+    $('friends-button').onclick=e=>showPanel('online-panel',e.currentTarget);
     return null;
   }
   const form=$('friends-form'), room=$('friends-room'), server=$('friends-server'), name=$('friends-name');
@@ -2873,6 +3047,13 @@ function bindFriendsPanel(){
     if(!activityAllowed('switch_network'))return;
     if(loading||status==='connecting'||status==='joined')return;
     const request={server:server.value,roomCode:room.value.trim(),name:name.value.trim()};
+    if(request.server.trim()!==localRoomUrl){
+      try{
+        request.server=cityServerUrl(request.server);
+        if(!window.confirm(t('即将连接到')+' '+new URL(request.server).host))return;
+      }catch{toast(t('请输入有效的 WSS 地址。'));return;}
+    }
+    onlinePanels?.disconnect();
     const attempt=++generation;
     copyNotice='';invite.hidden=true;loading=true;status='connecting';render();
     try{
@@ -3010,6 +3191,7 @@ function syncLocale() {
   driverPhoneRefresh?.();
   characterCreator?.locale();
   friendsPanel?.locale();
+  onlinePanels?.locale();
   $('start-button').textContent=localizedText({zh:'进入长沙',en:'Enter Changsha'});
   $('continue-button').textContent=localizedText({zh:'继续生活',en:'Continue life'});
   economyUi?.render();
@@ -3120,7 +3302,14 @@ function bind(){
     };
   }
   bindPhotoControls();
-  bindLanPanel({document,openPanel:showPanel,roomsEnabled});
+  bindLanPanel({document,openPanel:showPanel,lanControlEnabled});
+  onlinePanels=bindOnlinePanels({
+    document,openPanel:showPanel,onlineEnabled,client:createOnlineClient({apiBaseUrl:buildInfo?.apiBaseUrl}),
+    cities:buildInfo?.cityDescriptors??[{id:'changsha'}],officialCityWss:buildInfo?.officialCityWss,
+    readProfile:readLocalPortableProfile,applyProfile:applyLocalPortableProfile,
+    joinCity:joinPublicCity,leaveCity:()=>cityConnection?.close(),
+    networkReady:()=>Boolean(world)&&activityAllowed('switch_network'),profileReady:portableProfileReady,
+  });
   friendsPanel=bindFriendsPanel();
   for(const [button,panel] of [['wallet-button','shop-panel'],['shop-button','shop-panel'],['inventory-button','inventory-panel']]){
     $(button).onclick=e=>showPanel(panel,e.currentTarget);
@@ -3238,6 +3427,10 @@ function bind(){
   const listen=(target,type,fn,options)=>target.addEventListener(type,fn,{...options,signal:appListeners.signal});
   bindSmartphone(listen);
   const detachDiagnostics=diagnostics?.attachWindowListeners(window);
+  listen(window,'online',onlinePanels.scheduleSync);
+  listen(window,'offline',onlinePanels.disconnect);
+  listen(window,'pagehide',onlinePanels.disconnect);
+  listen(document,'visibilitychange',()=>{if(!document.hidden)onlinePanels.scheduleSync();});
   bindBetaDiagnostics(listen);
   bindSafeTouchLayout(listen);
   for(const id of Object.keys(economyPanels)){
@@ -4178,6 +4371,13 @@ async function boot(){try{
  narrowMap.addEventListener('change',syncMapLegend);
  try { setLocale(readLocale(window.localStorage)); } catch { setLocale(); }
  syncStaticLocale=bindStaticLocale(document);
+ try{
+   profileMetadata=await portableLedger('readonly',(_store,record)=>record);
+   const local=readProgress();
+   if(profileMetadata&&local?.portableImport!==profileMetadata.importId){
+     localStorage.setItem(PROGRESS_KEY,JSON.stringify(importedProgress(profileMetadata,local)));
+   }
+ }catch{}
  const saved=readProgress();
  syncWelcomeSave(saved);
  playerAppearance=normalizeCharacterIdentityV2(saved?.characterIdentity??readPlayerAppearance(saved?.playerAppearance));

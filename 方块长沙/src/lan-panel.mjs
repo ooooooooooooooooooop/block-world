@@ -1,3 +1,4 @@
+import { cityServerUrl } from './online-client.mjs';
 import { localizedText, t } from './i18n.mjs';
 import { vehicleSpec } from './vehicle-contract.mjs';
 
@@ -43,24 +44,10 @@ export function bindCarpoolControls({document, panel, onBoard, onAlight}) {
  };
 }
 // LAN is a menu action. No network polling or DOM work runs during exploration.
-export const staticRoomsNotice=()=>localizedText({
- zh:'当前为公网单机内测版，局域网联机请使用本地模式',
- en:'This public beta is single-player. Use the local build to play on a LAN.',
-});
-
-export function bindLanPanel({document,openPanel,roomsEnabled=true}){
+export function bindLanPanel({document,openPanel,lanControlEnabled=true}){
  const $=id=>document.getElementById(id);let state=null,busy=false;
- if(!roomsEnabled){
-  const open=()=>{
-   $('lan-state').textContent=staticRoomsNotice();
-   openPanel('lan-panel');
-  };
-  for(const child of $('lan-panel').children){
-   if(!child.matches('.close, #lan-title, #lan-state'))child.hidden=true;
-  }
-  $('welcome-lan').onclick=$('settings-lan').onclick=open;
-  return {open};
- }
+ for(const id of ['welcome-lan','settings-lan'])$(id).hidden=!lanControlEnabled;
+ if(!lanControlEnabled)return;
  const notice=text=>{$('lan-message').textContent=t(text);};
  const pending=on=>{busy=on;for(const id of['lan-start','lan-stop','lan-firewall','lan-refresh'])$(id).disabled=on;};
  function render(next){
@@ -89,4 +76,289 @@ export function bindLanPanel({document,openPanel,roomsEnabled=true}){
  $('welcome-lan').onclick=$('settings-lan').onclick=open;$('lan-refresh').onclick=refresh;
  for(const action of['start','stop','firewall'])$('lan-'+action).onclick=()=>act(action);
  return{open};
+}
+
+const accountErrors = {
+  API_UNCONFIGURED: '此版本尚未配置账号服务。',
+  REGISTRATION_FULL: '内测注册名额已满，已有账号仍可登录。',
+  REGISTRATION_CLOSED: '内测注册暂未开放。',
+  INVALID_INVITE: '邀请码无效或已用完。',
+  INVALID_CREDENTIALS: '账号或密码有误。',
+  UNAUTHENTICATED: '请先登录账号。',
+  USERNAME_TAKEN: '这个账号名已被使用。',
+  INVALID_REGISTRATION: '请检查账号名和密码格式。',
+};
+
+export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, cities, officialCityWss,
+  readProfile, applyProfile, joinCity, leaveCity, networkReady, profileReady }) {
+  const $ = id => document.getElementById(id);
+  const form = $('account-form');
+  const cityForm = $('online-form');
+  const choice = $('online-source');
+  const address = $('online-address');
+  let registering = false, working = false, review, selected, cityAttempt = 0;
+  let connected = false, connecting = false, cityStatus = '', accountStatus = '', syncTimer;
+  let registration, sessionGeneration = 0;
+  const accountNotice = label => { accountStatus = label; $('account-status').textContent = t(label); };
+  const cityNotice = label => { cityStatus = label; $('online-status').textContent = t(label); };
+  const errorNotice = error => {
+    if (error.code === 'UNAUTHENTICATED' && !client.signedIn) clearSignedInView();
+    if (error.name !== 'AbortError') accountNotice(accountErrors[error.code] ?? '账号或档案操作失败，请重试。');
+  };
+
+  function renderAccount() {
+    $('account-controls').hidden = !onlineEnabled;
+    $('account-unconfigured').hidden = client.apiConfigured;
+    form.hidden = !client.apiConfigured || client.signedIn;
+    $('account-session').hidden = !client.signedIn;
+    $('account-invite').hidden = !registering;
+    form.elements.password.autocomplete = registering ? 'new-password' : 'current-password';
+    $('account-submit').textContent = t(registering ? '注册账号' : '登录');
+    $('account-register-mode').textContent = t(registering ? '返回登录' : '限额注册');
+    for (const id of ['account-submit', 'account-register-mode', 'account-sync', 'account-logout', 'profile-export',
+      'profile-import', 'profile-apply', 'profile-keep-local', 'profile-use-cloud', 'profile-save-copy']) $(id).disabled = working;
+  }
+  function clearReview() {
+    review = null;
+    $('profile-review').hidden = true;
+    $('profile-confirm-edited').checked = false;
+    $('profile-file').value = '';
+  }
+  function download(blob, name) {
+    const url = URL.createObjectURL(new Blob([blob], { type: 'application/json;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  const exportFile = profile => download(client.exportProfile(profile), 'block-world-profile.json');
+  async function run(work) {
+    if (working) return;
+    working = true;
+    renderAccount();
+    try { await work(); } catch (error) { errorNotice(error); }
+    finally { working = false; renderAccount(); }
+  }
+  function renderReview() {
+    if (!review) return;
+    const labels = { balance: '余额', vehicleCount: '车辆数量', homeCount: '房产数量' };
+    const preview = Object.entries(review.preview ?? {}).map(([key, change]) =>
+      t(labels[key]) + '  ' + change.before + ' → ' + change.after);
+    if (review.kind === 'cloud') {
+      const timestamp = value => value ? new Date(value).toLocaleString(document.documentElement.lang) : '—';
+      preview.push(t('本机更新时间') + '  ' + timestamp(review.local.updatedAt),
+        t('云端更新时间') + '  ' + timestamp(review.cloud?.updatedAt));
+    }
+    $('profile-difference').textContent = preview.join('\n');
+    $('profile-review').hidden = false;
+    $('profile-edited').hidden = !review.edited;
+    $('profile-apply').hidden = review.kind !== 'import';
+    $('profile-keep-local').hidden = review.kind !== 'cloud';
+    $('profile-use-cloud').hidden = !review.cloud?.profile;
+  }
+  function syncResult(result) {
+    if (result.action === 'synced') {
+      clearReview();
+      accountNotice('云档已同步。');
+    } else if (result.action === 'conflict') {
+      const { local, cloud } = result;
+      review = { kind: 'cloud', local, cloud, preview: cloud?.profile &&
+        client.importProfile(client.exportProfile(cloud.profile), local).preview };
+      renderReview();
+      accountNotice('云端档案有不同版本，请选择保留方式。');
+    }
+  }
+
+  const openAccount = event => { renderAccount(); openPanel('account-panel', event.currentTarget); };
+  const openOnline = event => openPanel('online-panel', event.currentTarget);
+  for (const id of ['welcome-account', 'settings-account', 'online-account']) {
+    $(id).hidden = !onlineEnabled;
+    $(id).onclick = openAccount;
+  }
+  for (const id of ['welcome-online', 'settings-online']) {
+    $(id).hidden = !onlineEnabled;
+    $(id).onclick = openOnline;
+  }
+  $('welcome-profile').hidden = onlineEnabled;
+  for (const id of ['welcome-profile', 'settings-profile']) $(id).onclick = openAccount;
+
+  $('account-register-mode').onclick = () => { registering = !registering; accountNotice(''); renderAccount(); };
+  form.onsubmit = event => {
+    event.preventDefault();
+    void run(async () => {
+      const username = form.elements.username.value.trim();
+      const password = form.elements.password.value;
+      const inviteCode = form.elements.inviteCode.value.trim();
+      form.elements.password.value = '';
+      $('account-recovery').hidden = true;
+      $('profile-recovery').value = '';
+      if (registering) {
+        if (!registration || registration.username !== username || registration.inviteCode !== inviteCode) {
+          registration = { username, inviteCode, key: crypto.randomUUID() };
+        }
+        const result = await client.register({ username, password, inviteCode }, registration.key);
+        registration = null;
+        form.elements.inviteCode.value = '';
+        $('profile-recovery').value = result.recoveryCode ?? '';
+        $('account-recovery').hidden = !result.recoveryCode;
+        registering = false;
+        accountNotice('注册成功，请登录。');
+      } else {
+        await client.login({ username, password });
+        sessionGeneration++;
+        clearReview();
+        accountNotice('已登录。可先核对并同步当前档案。');
+      }
+    });
+  };
+  function clearSignedInView() {
+    sessionGeneration++;
+    clearTimeout(syncTimer);
+    clearReview();
+    disconnect();
+    registering = false;
+    registration = null;
+    form.reset();
+    $('account-recovery').hidden = true;
+    $('profile-recovery').value = '';
+    renderAccount();
+  }
+  $('account-logout').onclick = () => {
+    clearSignedInView();
+    void run(async () => { await client.logout(); accountNotice('已退出登录。'); });
+  };
+  $('account-sync').onclick = () => run(async () => syncResult(await client.syncCloudProfile(await readProfile())));
+  $('profile-export').onclick = () => run(async () => exportFile(await readProfile()));
+  $('profile-import').onclick = () => $('profile-file').click();
+  $('profile-file').onchange = () => {
+    const file = $('profile-file').files[0];
+    if (!file) return;
+    void run(async () => {
+      clearReview();
+      if (file.size > 8 * 1024 * 1024) throw new TypeError('Profile file too large');
+      const raw = await file.text(), local = await readProfile();
+      const result = client.importProfile(raw, local);
+      review = { kind: 'import', raw, local, edited: result.requiresConfirmation, preview: result.preview };
+      renderReview();
+      accountNotice('请核对档案差异后确认。');
+    });
+  };
+  $('profile-apply').onclick = () => run(async () => {
+    if (!review || review.kind !== 'import') return;
+    if (!profileReady()) return accountNotice('请停下正在进行的活动，再应用档案。');
+    const local = await readProfile();
+    const imported = client.importProfile(review.raw, local, { confirmEdited: $('profile-confirm-edited').checked });
+    if (!imported.profile) return accountNotice('请确认使用修改过的档案。');
+    await applyProfile(imported.profile, local);
+    clearReview();
+    accountNotice('档案已导入。');
+  });
+  $('profile-keep-local').onclick = () => run(async () => {
+    if (review?.kind !== 'cloud') return;
+    syncResult(await client.syncCloudProfile(await readProfile(), { replace: review.cloud }));
+  });
+  $('profile-use-cloud').onclick = () => run(async () => {
+    if (!review?.cloud?.profile || !client.signedIn) return;
+    if (!profileReady()) return accountNotice('请停下正在进行的活动，再应用档案。');
+    await applyProfile(review.cloud.profile, await readProfile());
+    client.useCloudSnapshot(review.cloud);
+    clearReview();
+    accountNotice('已采用云端档案。');
+  });
+  $('profile-save-copy').onclick = () => run(async () => {
+    if (!review) return;
+    if (review.kind === 'import') return exportFile(review.local);
+    exportFile(review.cloud?.profile ?? review.local);
+  });
+
+  function scheduleSync() {
+    clearTimeout(syncTimer);
+    if (!client.linked || review) return;
+    const generation = sessionGeneration;
+    syncTimer = setTimeout(() => {
+      if (working || review || !client.linked) return;
+      // A logout can proceed while this read is pending. The session owns its request.
+      void readProfile().then(profile => {
+        if (generation !== sessionGeneration || !client.linked || working || review) return;
+        return client.syncCloudProfile(profile, { snapshotOnly: true }).then(result => {
+          if (generation === sessionGeneration) syncResult(result);
+        });
+      }).catch(error => { if (generation === sessionGeneration) errorNotice(error); });
+    }, 2000);
+  }
+
+  function cityControls() {
+    $('online-host').hidden = !selected;
+    $('online-confirm').hidden = !selected || connecting || connected;
+    $('online-disconnect').hidden = !connecting && !connected;
+    $('online-address-label').hidden = choice.value !== 'community';
+    for (const id of ['online-city', 'online-source', 'online-address', 'online-review']) $(id).disabled = connecting || connected;
+  }
+  function clearCitySelection() { selected = null; cityControls(); }
+  function disconnect() {
+    cityAttempt++;
+    connecting = connected = false;
+    leaveCity();
+    clearCitySelection();
+    cityNotice('');
+  }
+  for (const city of cities) $('online-city').add(new Option('', city.id));
+  cityForm.oninput = clearCitySelection;
+  choice.onchange = clearCitySelection;
+  cityForm.onsubmit = event => {
+    event.preventDefault();
+    clearCitySelection();
+    const official = choice.value === 'official';
+    const raw = official ? officialCityWss : address.value;
+    if (!raw && official) return cityNotice('此版本尚未配置官方线路。');
+    try {
+      const url = new URL(cityServerUrl(raw));
+      selected = { endpoint: url.href, host: url.host, official, city: cities.find(item => item.id === $('online-city').value) };
+      $('online-host').textContent = t('即将连接到') + ' ' + url.host +
+        (official ? '' : '\n' + t('社区服可以看到你的角色和位置。请确认你信任此服务器。'));
+      cityNotice('');
+      cityControls();
+    } catch { cityNotice('请输入有效的 WSS 地址。'); }
+  };
+  $('online-confirm').onclick = async () => {
+    if (!selected?.city || !networkReady()) return;
+    const target = selected, attempt = ++cityAttempt;
+    if (target.official && !client.signedIn) return cityNotice('请先登录账号。');
+    connecting = true;
+    cityNotice('正在连接城市…');
+    cityControls();
+    try {
+      const ticket = client.signedIn ? await client.requestCityTicket(target.endpoint, target.city.id) : undefined;
+      if (attempt !== cityAttempt) return;
+      await joinCity({ ...target, ticket, active: () => attempt === cityAttempt,
+        onStatus(next, lineId) {
+          if (attempt !== cityAttempt) return;
+          connecting = false;
+          connected = next === 'joined';
+          const labels = { joined: '已连接线路', closed: '公网连接已断开。', failed: '公网连接失败，请核对地址和城市版本。',
+            TICKET_REQUIRED: '此线路需要登录。', PACK_MISMATCH: '服务器城市版本与本机不兼容。',
+            SERVER_FULL: '线路已满，请稍后再试。', CITY_DISABLED: '此服务器未开放所选城市。' };
+          cityNotice(labels[next] ?? labels.failed);
+          if (connected) $('online-status').textContent += ' ' + lineId;
+          else clearCitySelection();
+          cityControls();
+        } });
+    } catch (error) {
+      if (attempt !== cityAttempt) return;
+      connecting = false;
+      cityNotice(accountErrors[error.code] ?? '公网连接失败，请核对地址和城市版本。');
+      cityControls();
+    }
+  };
+  $('online-disconnect').onclick = disconnect;
+  function locale() {
+    for (const option of $('online-city').options) option.textContent = t(option.value === 'demo' ? '合成演示城' : '长沙');
+    accountNotice(accountStatus);
+    cityNotice(cityStatus);
+    renderAccount();
+    renderReview();
+  }
+  locale();
+  return { locale, scheduleSync, disconnect };
 }

@@ -18,6 +18,7 @@ const offlineEntries = [
   'src/changsha-milktea.mjs', 'src/noodle-shop.mjs',
   'src/activity-coordinator.mjs', 'src/overlay-manager.mjs',
   'src/driver-session.mjs', 'src/housing-catalog.mjs', 'src/garage-runtime.mjs', 'src/beta-diagnostics.mjs',
+  'src/city-context.mjs', 'src/profile-portable.mjs', 'src/online-client.mjs',
   'src/venue-registry.mjs', 'src/venue-runtime.mjs', 'src/night-market.mjs',
 ];
 const roomModules = [
@@ -117,7 +118,10 @@ test('development and built shells can load vehicle and rendering modules on fir
       assert.ok(!sw.cacheRequests.includes(new URL(path, scope).href), `${variant}: precached ${path}`);
     }
     assert.equal(await sw.fetch('server/room-server.mjs'), undefined);
-    assert.equal(await sw.fetch('__game_lan'), undefined);
+    for (const path of ['__game_lan', 'v1/me/profile', 'v1/city-ticket', 'account/session',
+      'data/city-ticket.json', 'index.html?ticket=private', 'assets/accounts/avatar.png']) {
+      assert.equal(await sw.fetch(path), undefined, path);
+    }
   }
 });
 

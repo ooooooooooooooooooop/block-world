@@ -54,6 +54,9 @@ const offlineEconomyModules = [
   '/src/delivery-contract.mjs',
   '/src/delivery-routes.mjs',
   '/src/delivery.mjs',
+  '/src/city-context.mjs',
+  '/src/profile-portable.mjs',
+  '/src/online-client.mjs',
 ];
 const lazyRoomModules = [
   '/src/room-protocol.mjs',
@@ -130,13 +133,14 @@ function worker(script = source, scope = origin) {
 test('static beta installs only core files and upgrades caches within its scope', async () => {
   const scope = new URL('beta/', origin).href;
   const prefix = 'bw-scope:%2Fbeta%2F:';
-  const sw = worker(source.replace('const STATIC_BETA = false', 'const STATIC_BETA = true'), scope);
+  const sw = worker(source.replace('const SMALL_SHELL = false', 'const SMALL_SHELL = true'), scope);
   const requested = [];
   sw.setNetwork(url => { requested.push(url); return new Response('online'); });
   await sw.caches.open(shell);
   await sw.caches.open(prefix + 'shell-previous');
   await sw.event('install');
   assert.deepEqual(requested.sort(), ['', 'styles.css', 'manifest.webmanifest', 'src/app.mjs',
+    'src/city-context.mjs', 'src/profile-portable.mjs', 'src/online-client.mjs',
     'assets/ui/icon-192.png', 'assets/ui/icon-512.png'].map(path => new URL(path, scope).href).sort());
   assert.equal(sw.claimed, false);
   await sw.event('activate');
@@ -280,11 +284,11 @@ test('worker version is deterministic and tracks source bytes',async t=>{
   const fingerprint=runInNewContext('('+build.slice(build.indexOf('async function workerFingerprint'),build.indexOf('const template=await readFile'))+')',{createHash,resolve,readdir,readFile});
   const path=resolve(base,'src/feature.mjs');
   await writeFile(path,'one');
-  const identity={roomsEnabled:true};
+  const identity={target:'local',onlineEnabled:true,lanControlEnabled:true};
   const original=await fingerprint(base,source,identity);
   assert.deepEqual([...original.modules],['./src/feature.mjs']);
   assert.equal((await fingerprint(base,source,identity)).version,original.version);
-  assert.notEqual((await fingerprint(base,source,{roomsEnabled:false})).version,original.version);
+  assert.notEqual((await fingerprint(base,source,{target:'public',onlineEnabled:true,lanControlEnabled:false})).version,original.version);
   await writeFile(path,'two');
   assert.notEqual((await fingerprint(base,source,identity)).version,original.version);
 });
