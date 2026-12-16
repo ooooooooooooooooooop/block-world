@@ -3,7 +3,7 @@ import {t} from './i18n.mjs';
 export function bindHomeMenu({document,buildInfo,showPanel}) {
   const $ = id => document.getElementById(id);
   const cities = (buildInfo?.cityDescriptors ?? [{id:'changsha'}]).filter(city => !city.demo);
-  const cityLabel = city => t(city.name || (city.id === 'changsha' ? '长沙' : city.id));
+  const cityLabel = city => t(city.shortName || (city.id === 'changsha' ? '长沙' : (city.name || city.id)));
   const badge = $('home-city');
   const current = cities.find(city => city.id === $('online-city').value) ?? cities[0];
   let picker;
