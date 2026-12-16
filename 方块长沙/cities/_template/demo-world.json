@@ -1,0 +1,127 @@
+{
+  "demo": true,
+  "coordinateSystem": "synthetic-local-meters",
+  "sourceId": "synthetic-block",
+  "estimated": false,
+  "bounds": {
+    "min": [
+      -40,
+      -2,
+      -28
+    ],
+    "max": [
+      40,
+      12,
+      28
+    ]
+  },
+  "spawn": [
+    -20,
+    0,
+    4
+  ],
+  "junctions": [
+    {
+      "id": "west-end",
+      "position": [
+        -32,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "crossing",
+      "position": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "east-end",
+      "position": [
+        32,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "north-end",
+      "position": [
+        0,
+        0,
+        -20
+      ]
+    }
+  ],
+  "streets": [
+    {
+      "id": "west-lane",
+      "from": "west-end",
+      "to": "crossing",
+      "width": 6,
+      "assetId": "street/lane-marking"
+    },
+    {
+      "id": "east-lane",
+      "from": "crossing",
+      "to": "east-end",
+      "width": 6,
+      "assetId": "street/lane-marking"
+    },
+    {
+      "id": "market-lane",
+      "from": "crossing",
+      "to": "north-end",
+      "width": 5,
+      "assetId": "street/lane-marking"
+    }
+  ],
+  "shops": [
+    {
+      "id": "corner-shop",
+      "position": [
+        -10,
+        0,
+        -6
+      ],
+      "assetId": "street/shop-sign"
+    }
+  ],
+  "vehicles": [
+    {
+      "id": "sample-taxi",
+      "position": [
+        12,
+        0,
+        2
+      ],
+      "assetId": "vehicle/sedan-chassis"
+    }
+  ],
+  "interactions": [
+    {
+      "id": "share-a-ride",
+      "targetId": "sample-taxi",
+      "kind": "ride-together",
+      "participants": 2,
+      "requiresConsent": true
+    },
+    {
+      "id": "work-the-counter",
+      "targetId": "corner-shop",
+      "kind": "shop-coop",
+      "participants": 2,
+      "requiresConsent": true
+    }
+  ],
+  "locale": {
+    "zh-CN": {
+      "corner-shop": "积木街角铺",
+      "crossing": "方砖路口",
+      "sample-taxi": "演示出租车",
+      "share-a-ride": "邀请朋友同乘",
+      "work-the-counter": "邀请朋友搭把手"
+    }
+  }
+}

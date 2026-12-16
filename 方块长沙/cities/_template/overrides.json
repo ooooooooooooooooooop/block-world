@@ -1,0 +1,11 @@
+{
+  "assets": {
+    "street/shop-sign": {
+      "signText": "积木街角铺",
+      "palette": [
+        "#734960",
+        "#fff1cc"
+      ]
+    }
+  }
+}

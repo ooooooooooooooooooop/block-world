@@ -1,0 +1,276 @@
+{
+  "catalogVersion": 1,
+  "licenses": [
+    {
+      "id": "CC0-1.0",
+      "scope": "Original inline procedural asset definitions in this catalog",
+      "notice": "Block World original sample definitions, dedicated under CC0 1.0."
+    }
+  ],
+  "assets": [
+    {
+      "id": "vehicle/wheel-standard",
+      "type": "model",
+      "sha256": "a70f4e7714ec8073e141df982080eadfe39d42e4d5efec8ee4e647c939003fef",
+      "bytes": 137,
+      "lod": [
+        "procedural"
+      ],
+      "license": "CC0-1.0",
+      "dependencies": [],
+      "overridableFields": [],
+      "content": {
+        "shape": "stepped-cylinder",
+        "radiusMm": 305,
+        "treadWidthMm": 190,
+        "radialSegments": [
+          16,
+          8
+        ],
+        "hub": {
+          "radiusMm": 154,
+          "spokes": 6
+        },
+        "treadGrooves": 3
+      }
+    },
+    {
+      "id": "vehicle/sedan-chassis",
+      "type": "model",
+      "sha256": "081f305e141ea5dd8218174cc1291d3639abd1e054ad08e05383f1b84743341f",
+      "bytes": 174,
+      "lod": [
+        "procedural"
+      ],
+      "license": "CC0-1.0",
+      "dependencies": [
+        "vehicle/wheel-standard",
+        "sfx/taxi-meter"
+      ],
+      "overridableFields": [
+        "livery",
+        "decals"
+      ],
+      "content": {
+        "shape": "voxel-sedan",
+        "bodyMm": [
+          1720,
+          1320,
+          4420
+        ],
+        "wheelbaseMm": 2630,
+        "roof": {
+          "widthMm": 1370,
+          "frontInsetMm": 880,
+          "rearInsetMm": 760
+        },
+        "lamps": {
+          "front": "#fff2bf",
+          "rear": "#b31e30"
+        }
+      },
+      "livery": [
+        "#f4c542",
+        "#36363b"
+      ],
+      "decals": [
+        "TAXI"
+      ]
+    },
+    {
+      "id": "avatar/hair/short-crop",
+      "type": "model",
+      "sha256": "1a42a6e71afd9312ace1a3aecbfc2f1d5c6974a07ea61dabc0bcb27a63282560",
+      "bytes": 88,
+      "lod": [
+        "procedural"
+      ],
+      "license": "CC0-1.0",
+      "dependencies": [],
+      "overridableFields": [
+        "palette"
+      ],
+      "content": {
+        "shape": "voxel-crop",
+        "crownVoxels": [
+          8,
+          2,
+          8
+        ],
+        "sideVoxels": [
+          1,
+          3,
+          7
+        ],
+        "fringeVoxels": [
+          6,
+          1,
+          2
+        ]
+      },
+      "palette": [
+        "#29232a"
+      ]
+    },
+    {
+      "id": "avatar/outfit/street-jacket",
+      "type": "model",
+      "sha256": "2aee30b3d959a6fd29f740bc0e711f46f5d5fe186247a8f72ba23f6b797fb12c",
+      "bytes": 91,
+      "lod": [
+        "procedural"
+      ],
+      "license": "CC0-1.0",
+      "dependencies": [],
+      "overridableFields": [
+        "palette"
+      ],
+      "content": {
+        "shape": "voxel-jacket",
+        "torsoVoxels": [
+          9,
+          10,
+          5
+        ],
+        "sleeveVoxels": [
+          3,
+          8,
+          4
+        ],
+        "cuffVoxels": [
+          3,
+          1,
+          4
+        ]
+      },
+      "palette": [
+        "#415c65",
+        "#d6d6c5"
+      ]
+    },
+    {
+      "id": "material/asphalt",
+      "type": "material",
+      "sha256": "b742cce6ec3dee594810a4b6ec5b8072cf3b5ca5bdf1bbe047c9830a36118e88",
+      "bytes": 103,
+      "lod": [
+        "procedural"
+      ],
+      "license": "CC0-1.0",
+      "dependencies": [],
+      "overridableFields": [],
+      "content": {
+        "pattern": "aggregate-speckle",
+        "color": "#474649",
+        "aggregate": "#67676a",
+        "roughnessPercent": 94,
+        "seed": 27
+      }
+    },
+    {
+      "id": "sfx/taxi-meter",
+      "type": "audio",
+      "sha256": "235cda27b6d914cc4ebfa04e779e0f29589fa3115efe2dfd1441f3560c18704f",
+      "bytes": 126,
+      "lod": [
+        "procedural"
+      ],
+      "license": "CC0-1.0",
+      "dependencies": [],
+      "overridableFields": [],
+      "content": {
+        "generator": "tone-envelope",
+        "oscillator": "sine",
+        "notesHz": [
+          660,
+          880
+        ],
+        "noteMs": 48,
+        "attackMs": 8,
+        "releaseMs": 30,
+        "gainPercent": 18
+      }
+    },
+    {
+      "id": "street/shop-sign",
+      "type": "model",
+      "sha256": "9c877828c353197e2ccf949843bec2abc6d956d553b759aafc8ba3fcaf945d53",
+      "bytes": 63,
+      "lod": [
+        "procedural"
+      ],
+      "license": "CC0-1.0",
+      "dependencies": [],
+      "overridableFields": [
+        "palette",
+        "signText"
+      ],
+      "content": {
+        "shape": "voxel-signboard",
+        "sizeMm": [
+          1800,
+          420,
+          85
+        ],
+        "frameMm": 22
+      },
+      "palette": [
+        "#304c55",
+        "#f9ebcb"
+      ],
+      "signText": "街角小店"
+    },
+    {
+      "id": "street/lane-marking",
+      "type": "model",
+      "sha256": "ff2db98ffdf0fb3570a6f6dd9d2f1b319c8bce3a31899d8bfef93b4c3f18a9d7",
+      "bytes": 75,
+      "lod": [
+        "procedural"
+      ],
+      "license": "CC0-1.0",
+      "dependencies": [
+        "material/asphalt"
+      ],
+      "overridableFields": [
+        "palette"
+      ],
+      "content": {
+        "shape": "segmented-strip",
+        "widthMm": 110,
+        "segmentMm": 1000,
+        "spacingMm": 1100
+      },
+      "palette": [
+        "#ece6d7"
+      ]
+    },
+    {
+      "id": "street/seat",
+      "type": "model",
+      "sha256": "d6b0c4f4b7c87575e6f9bd706de3a81a14016fdc5c4e83eb4f85e2baf79851bb",
+      "bytes": 59,
+      "lod": [
+        "procedural"
+      ],
+      "license": "CC0-1.0",
+      "dependencies": [],
+      "overridableFields": [
+        "palette"
+      ],
+      "content": {
+        "shape": "slatted-bench",
+        "sizeMm": [
+          1450,
+          780,
+          490
+        ],
+        "slats": 5
+      },
+      "palette": [
+        "#6d4630",
+        "#393e41"
+      ]
+    }
+  ]
+}

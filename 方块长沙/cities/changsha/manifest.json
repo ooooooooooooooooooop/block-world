@@ -1,0 +1,22 @@
+{
+  "id": "changsha",
+  "name": "方块长沙",
+  "packVersion": "1.0.0",
+  "engineApi": 1,
+  "sources": "sources.json",
+  "licenses": "LICENSES.json",
+  "overrides": "overrides.json",
+  "demo": false,
+  "network": {
+    "protocolVersion": 1,
+    "interactionIds": [
+      "pozi-noodles"
+    ]
+  },
+  "assets": [
+    "vehicle/sedan-chassis",
+    "vehicle/wheel-standard",
+    "sfx/taxi-meter",
+    "street/shop-sign"
+  ]
+}
