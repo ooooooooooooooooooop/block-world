@@ -102,13 +102,13 @@ function renderWalkRadioSection(){
   const goBtn=document.createElement('button');goBtn.type='button';goBtn.className='primary';goBtn.textContent=t('沿本线出发 ↗');
   const firstPoi=routeItem.poiIds.map(id=>poiById.get(id)).find(p=>p?.world)||null;
   if(!firstPoi)goBtn.disabled=true;
-  goBtn.onclick=()=>{if(firstPoi)void ui.planRoute(firstPoi,{walk:true});else ui.toast(t('该漫游线首个地标暂未定位。'));};
+  goBtn.onclick=()=>{if(firstPoi)void ui.planRoute(firstPoi,{walk:true});else ui.toast(t('该路线首个地标暂未定位。'));};
   const firstEpBtn=document.createElement('button');firstEpBtn.type='button';firstEpBtn.className='secondary';firstEpBtn.textContent=t('播放第 1 集');
   firstEpBtn.onclick=()=>{if(routeItem.episodes[0])void toggleRadioEpisode(routeItem,routeItem.episodes[0]);};
   actions.append(goBtn,firstEpBtn);
   const details=document.createElement('details');details.className='walk-radio-episodes';
   if(routeIndex===0)details.open=true;
-  const summary=document.createElement('summary');summary.textContent=message`展开全部 ${routeItem.episodes.length} 集漫游电台`;
+  const summary=document.createElement('summary');summary.textContent=message`展开全部 ${routeItem.episodes.length} 集街区电台`;
   const epList=document.createElement('ul');epList.className='walk-episode-list';
   for(const ep of routeItem.episodes){
    const row=document.createElement('li');row.className='walk-episode-row';row.dataset.episodeKey=ep.key;

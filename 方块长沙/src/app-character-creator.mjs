@@ -23,7 +23,7 @@ export function readPlayerAppearance(value) {
 }
 
 export function bindCharacterCreator({document, getAppearance, onConfirm,
-  isNewSave = () => !document.getElementById('continue-button')?.matches?.(':not([hidden])'),
+  isNewSave = () => true,
   previewFactory = createCharacterIdentityPreview, observeSize = callback => new ResizeObserver(callback)}) {
   const $ = id => document.getElementById(id);
   const welcome = $('welcome'), actions = $('welcome-actions'), editor = $('character-editor');
@@ -32,6 +32,7 @@ export function bindCharacterCreator({document, getAppearance, onConfirm,
   const optionsPanel = $('character-options');
   const controls = [];
   const localized = [];
+  let enterOnConfirm = false;
   let session, preview, observer, worldWasInert;
 
   function makeElement(tag, parent, text) {
@@ -180,6 +181,8 @@ export function bindCharacterCreator({document, getAppearance, onConfirm,
   }
 
   function locale() {
+    $('character-title').textContent = t((typeof isNewSave === 'function' ? isNewSave() : isNewSave) ? '创建角色' : '编辑角色');
+    $('character-confirm').textContent = t(enterOnConfirm ? '以此造型进城' : '用这个造型');
     for (const [element, caption] of localized) element.textContent = t(caption);
   }
 
@@ -209,11 +212,13 @@ export function bindCharacterCreator({document, getAppearance, onConfirm,
     updatePreview(() => preview?.setView(view));
   }
 
-  function open() {
+  function open({enter = false} = {}) {
     if (session || trigger.disabled || welcome.hidden) return;
+    enterOnConfirm = enter;
     session = createCharacterCreationSession({
       initial: getAppearance(), isNewSave: typeof isNewSave === 'function' ? isNewSave() : isNewSave,
     });
+    locale();
     syncControls();
     details.open = false;
     action.value = 'idle';
@@ -243,7 +248,7 @@ export function bindCharacterCreator({document, getAppearance, onConfirm,
     actions.hidden = false;
     trigger.setAttribute('aria-expanded', 'false');
     world.inert = worldWasInert;
-    if (restoreFocus) trigger.focus();
+    if (restoreFocus) (enterOnConfirm ? $('start-button') : trigger).focus();
   }
 
   trigger.onclick = open;
@@ -255,8 +260,9 @@ export function bindCharacterCreator({document, getAppearance, onConfirm,
       if (session) nickname.focus();
       return;
     }
-    onConfirm(session.identity);
+    const identity = session.identity;
     close();
+    onConfirm(identity, {enter: enterOnConfirm});
   };
   canvas.addEventListener('webglcontextlost', () => { if (session) previewUnavailable(); });
   welcome.addEventListener('keydown', event => {
@@ -270,5 +276,5 @@ export function bindCharacterCreator({document, getAppearance, onConfirm,
   });
   welcome.addEventListener('keyup', event => { if (session) event.stopPropagation(); });
   locale();
-  return {locale, close};
+  return {locale, open, close};
 }

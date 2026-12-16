@@ -31,7 +31,7 @@ export function getPostcardText(meta={}) {
 
 export function postcardFilename(meta={}) {
   const safe = value=>value.replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').replace(/^[.\s-]+|[.\s-]+$/g,'');
-  const location = safe(getPostcardText(meta).location).slice(0,64) || t('长沙漫游');
+  const location = safe(getPostcardText(meta).location).slice(0,64) || t('长沙街头');
   const id = safe(cleanText(meta.id)).slice(0,8) || 'photo';
   return getLocale()==='en'?`Block-Changsha-postcard-${location}-${id}.png`:`方块长沙-明信片-${location}-${id}.png`;
 }
@@ -90,7 +90,7 @@ function drawSeal(context) {
 
 export function prepareBatchPostcard(photo) {
   const text = getPostcardText(photo);
-  const location = text.location || t(cleanText(photo.place)) || t('长沙漫游');
+  const location = text.location || t(cleanText(photo.place)) || t('长沙街头');
   const stamps = new Set(stampReceipts(photo).map(receipt=>receipt.id));
   return {
     photo, name:postcardFilename(photo),

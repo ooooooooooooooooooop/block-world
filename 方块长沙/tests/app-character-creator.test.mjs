@@ -4,7 +4,7 @@ import {bindCharacterCreator,readPlayerAppearance} from '../src/app-character-cr
 import {DEFAULT_PLAYER_APPEARANCE,encodePlayerAppearance,PLAYER_APPEARANCE_OPTIONS} from '../src/player-appearance.mjs';
 import {setLocale} from '../src/i18n.mjs';
 
-function fixture({failPreview=false}={}) {
+function fixture({failPreview=false,isNewSave=true}={}) {
   const elements=new Map(), calls=[], documentEvents=new Map();
   let focus, confirmed={...DEFAULT_PLAYER_APPEARANCE}, observerCallback;
   const makeElement=()=>({hidden:false,inert:false,children:[],attrs:new Map(),events:new Map(),
@@ -21,6 +21,7 @@ function fixture({failPreview=false}={}) {
   };
   const controller=bindCharacterCreator({document:{getElementById:$,createElement:makeElement,
     addEventListener:(type,fn)=>documentEvents.set(type,fn)},
+    isNewSave:()=>isNewSave,
     getAppearance:()=>confirmed,onConfirm:value=>{confirmed=value;calls.push('confirm');},
     previewFactory:({appearance,view})=>{
       calls.push(['open',encodePlayerAppearance(appearance),view]);
@@ -86,4 +87,15 @@ test('appearance decoding leaves old or unsupported save data safe',()=>{
   for(const bad of [undefined,null,42,'unrecognized','p1-0000990','p2-0000405',{...appearance,version:2},{...appearance,schemaVersion:3}]){
     assert.deepEqual(readPlayerAppearance(bad),DEFAULT_PLAYER_APPEARANCE);
   }
+});
+
+test('single-player confirmation enters once and saved facial features stay locked',()=>{
+  const ui=fixture({isNewSave:false});
+  ui.controller.open({enter:true});
+  assert.equal(ui.$('character-eyeShape').disabled,true);
+  assert.equal(ui.$('character-hairStyle').disabled,false);
+  assert.equal(ui.$('character-confirm').textContent,'以此造型进城');
+  ui.$('character-confirm').onclick();
+  ui.$('character-confirm').onclick();
+  assert.equal(ui.calls.filter(item=>item==='confirm').length,1);
 });

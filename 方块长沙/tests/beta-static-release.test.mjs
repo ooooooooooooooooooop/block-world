@@ -134,6 +134,7 @@ test('public beta release', { timeout: 400_000 }, async t => {
   }
   const { url, upgrades, requests } = server;
   const buildInfo = JSON.parse(await readFile(resolve(dist, 'build-info.json'), 'utf8'));
+  const bundles = JSON.parse(await readFile(resolve(dist, 'bundle-manifest.json'), 'utf8'));
   await t.test('audited package serves root and /beta/, including every bound chunk', async () => {
     const { info, chunks } = await auditStatic(dist, 'public');
     assert.equal(info.onlineEnabled, true);
@@ -146,7 +147,7 @@ test('public beta release', { timeout: 400_000 }, async t => {
       const index = await fetch(`${base}/`);
       assert.equal(index.status, 200);
       assert.match(await index.text(), /__BLOCK_CHANGSHA_BUILD__/);
-      const worker = await fetch(`${base}/src/chunk-worker.mjs`, { method: 'HEAD' });
+      const worker = await fetch(`${base}/${bundles.worker}`, { method: 'HEAD' });
       assert.equal(worker.status, 200);
       assert.match(worker.headers.get('content-type'), /javascript/);
     }
@@ -175,6 +176,30 @@ test('public beta release', { timeout: 400_000 }, async t => {
   assert.ok(existsSync(executablePath), 'Chromium is required for public beta acceptance');
   const browser = await chromium.launch({ executablePath, args: ['--enable-unsafe-swiftshader'] });
   try {
+    await t.test('root mount boots the English menu with bundled modules', async t => {
+      const page = await browser.newPage();
+      const errors = [], scripts = new Set();
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('response', response => {
+        if (response.status() >= 400) errors.push(response.status() + ' ' + response.url());
+        const path = new URL(response.url()).pathname;
+        if (/\.m?js$/.test(path) && path !== '/sw.js') scripts.add(path);
+      });
+      try {
+        await page.addInitScript(() => localStorage.setItem('block-changsha-locale', 'en'));
+        await page.goto(url + '/');
+        await page.waitForFunction(() => document.querySelector('#welcome')?.dataset.bootState === 'ready',
+          undefined, { timeout: 120_000 });
+        assert.equal(await page.locator('html').getAttribute('lang'), 'en');
+        assert.match(await page.locator('#start-button').innerText(), /[A-Za-z]/);
+        assert.deepEqual(errors, []);
+        assert.ok(scripts.size > 0 && scripts.size <= 25, [...scripts].join('\n'));
+        for (const path of scripts) assert.ok(Object.hasOwn(bundles.files, path.slice(1)), path);
+        t.diagnostic('unique JS files requested before ready: ' + scripts.size);
+      } finally {
+        await page.close();
+      }
+    });
     for (const [label, options] of [
       ['desktop 1280×800', { viewport: { width: 1280, height: 800 } }],
       ['touch 390×844', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }],
@@ -243,7 +268,7 @@ test('public beta release', { timeout: 400_000 }, async t => {
             await page.locator('#loading').textContent());
           await page.waitForFunction(async () => (await navigator.serviceWorker.getRegistration())?.active);
           await noOverflow();
-          assert.ok(workers.includes('/beta/src/chunk-worker.mjs'), JSON.stringify(workers));
+          assert.ok(workers.includes('/beta/' + bundles.worker), JSON.stringify(workers));
           assert.equal(await page.locator('#welcome-lan').isVisible(), false);
           assert.equal(await page.locator('#lan-start').isVisible(), false);
           assert.deepEqual(accountCalls, []);
@@ -278,6 +303,8 @@ test('public beta release', { timeout: 400_000 }, async t => {
           await click('#account-sync');
           await page.waitForFunction(() => document.querySelector('#account-status').textContent.includes('云档已同步'));
           await click('[data-close="account-panel"]');
+          await click('#home-multiplayer');
+          assert.equal(await page.locator('#welcome-lan').isDisabled(), true);
           await click('#welcome-online');
           await page.locator('#online-source').selectOption('community');
           await page.locator('#online-address').fill('wss://community.beta.test/line');

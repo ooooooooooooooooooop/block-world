@@ -2,10 +2,10 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#425f3e">
+  <meta name="theme-color" content="#121214">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23425f3e' d='M4 8 16 2 28 8v16l-12 6L4 24z'/%3E%3C/svg%3E">
-<title>方块长沙 · 长沙城市生活</title>
+<title>方块世界</title>
   <meta name="description" content="在真实地理街区过长沙日子：逛街、骑车、做配送、到江边钓鱼，和街坊朋友打交道。">
   <link rel="stylesheet" href="./assets/fonts/city-sans.css">
   <link rel="stylesheet" href="./styles.css">
@@ -52,7 +52,7 @@
     </div>
     <div id="street-life-actions"></div>
   </section>
-  <div id="loading" role="status"><span class="loader"></span><strong>正在准备你的长沙</strong><p id="loading-text">读取街区资料…</p></div>
+  <div id="loading" hidden role="status"><span class="loader"></span><strong>正在准备你的长沙</strong><p id="loading-text">读取街区资料…</p></div>
   <header id="topbar" hidden>
     <small id="district-name">长沙市</small><strong id="place-name">五一广场附近</strong>
     <button id="minimap-button" type="button" hidden aria-label="打开城市地图" aria-describedby="mini-next-stop">
@@ -98,17 +98,32 @@
   </div>
   <div id="compass" hidden aria-label="当前朝向"><span>朝向</span><strong id="compass-direction">北</strong><i></i></div>
   <div id="arrival-banner" role="status" aria-live="polite" hidden></div>
-  <section id="welcome" class="welcome-card" hidden>
+  <section id="welcome" class="home" aria-labelledby="home-title">
+    <div class="home-atmosphere" aria-hidden="true">
+      <img src="./assets/ui/welcome-cover.webp" alt="">
+      <img src="./assets/ui/postcards/photo-ifs-pair.webp" alt="">
+      <img src="./assets/ui/postcards/osm-way-466202947.webp" alt="">
+      <img src="./assets/ui/postcards/photo-heiwado.webp" alt="">
+    </div>
     <div id="welcome-actions">
-      <figure id="welcome-cover" class="welcome-cover" hidden><img fetchpriority="low" id="welcome-cover-image" alt="星城长沙全景封面" decoding="async"></figure>
-      <h1>方块长沙</h1>
-      <button id="start-button" class="primary big">免登录本地玩</button>
-      <button id="continue-button" class="primary big" hidden>免登录继续生活</button>
-      <button id="character-edit" class="secondary" type="button" aria-controls="character-editor" aria-expanded="false">创建角色</button>
-      <button id="welcome-account" class="secondary" hidden>登录同步云档</button>
-      <button id="welcome-online" class="secondary" hidden>公网选服</button>
-      <button id="welcome-profile" class="secondary" hidden>便携档案</button>
-      <button id="welcome-lan" class="secondary" hidden>本机局域网分享</button>
+      <header class="home-header">
+        <div class="home-brand"><i aria-hidden="true">◆</i><b>方块世界</b><span id="home-city">长沙</span></div>
+        <nav class="home-tools" aria-label="首页工具">
+          <button disabled id="character-edit" aria-controls="character-editor" aria-expanded="false">角色</button>
+          <label class="home-language"><span>语言</span><select aria-label="语言" id="welcome-language"><option value="zh-CN" lang="zh-CN">简体中文</option><option value="en" lang="en">English</option></select></label>
+          <button id="home-settings" aria-controls="settings-panel" disabled>设置</button>
+          <button id="welcome-account" aria-controls="account-panel" disabled>登录 / 注册</button>
+        </nav>
+      </header>
+      <div class="home-hero">
+        <h1 id="home-title">方块世界</h1>
+        <p class="home-subtitle">真实比例开放城市生活沙盒</p>
+        <div class="home-buttons">
+          <button id="start-button" disabled>单人游戏</button>
+          <button id="home-multiplayer" aria-controls="home-network" disabled>多人游戏</button>
+        </div>
+        <p id="welcome-boot-status" role="status" aria-live="polite">正在准备街区…</p>
+      </div>
     </div>
     <section id="character-editor" aria-labelledby="character-title" hidden>
       <h2 id="character-title">创建角色</h2>
@@ -126,7 +141,15 @@
         <button id="character-confirm" class="primary" type="button">用这个造型</button>
       </div>
     </section>
-    <label class="language-setting">界面语言<select id="welcome-language"><option value="zh-CN" lang="zh-CN">简体中文</option><option value="en" lang="en">English</option></select></label>
+
+  </section>
+  <section id="home-network" class="dialog home-network" aria-labelledby="home-network-title" hidden>
+    <button class="close" data-close="home-network" aria-label="关闭">×</button>
+    <h2 id="home-network-title">多人游戏</h2>
+    <button id="home-official"><strong>官方在线</strong><small>加入长沙 · 自动分线</small></button>
+    <button id="welcome-online">社区服务器</button>
+    <button id="welcome-lan">同一 Wi-Fi 好友</button>
+    <button id="home-signin">登录 / 注册</button>
   </section>
   <div id="walk-hint" hidden><kbd>WASD</kbd> <span>沿街行走</span> · <span>按住鼠标拖动视角 ·</span> <kbd>Shift / 空格</kbd> <span>快走 / 跳跃</span> · <kbd>E</kbd> <span>互动</span> · <kbd>R</kbd> <span>骑行</span> · <kbd>M</kbd> <span>地图</span></div>
   <div id="route-card" hidden><div><span class="route-icon">↗</span><p><small id="route-phase">沿道路前往</small><strong id="route-name"></strong></p><button id="cancel-route" class="icon-button" aria-label="取消路线">×</button></div><p id="route-distance"></p><button id="auto-walk" class="secondary">沿路线前行</button></div>
@@ -275,13 +298,12 @@
     </div>
     <img id="album-postcard-image" class="postcard-custom-image" alt="定制明信片预览" hidden>
   </details></div><footer class="panel-footer"><div class="album-viewer-meta"><p id="album-photo-caption" class="album-caption" hidden></p><span id="album-photo-info"></span><div id="album-photo-badges" class="photo-badges"></div></div><button id="export-album-postcard" class="secondary">导出明信片</button><button id="album-photo-download" class="primary">下载原图</button></footer></section>
-  <section id="settings-panel" class="dialog settings-panel" hidden aria-labelledby="settings-title"><button class="close" data-close="settings-panel" aria-label="关闭设置">×</button><p class="eyebrow">按自己的节奏</p><h2 id="settings-title">生活设置</h2><label class="language-setting">界面语言<select id="language-setting"><option value="zh-CN" lang="zh-CN">简体中文</option><option value="en" lang="en">English</option></select></label><label>画质档位<select id="quality-setting"><option value="low">流畅（高帧率）</option><option value="medium" selected>标准（推荐）</option><option value="high">精致（全阴影）</option></select></label><label>天气<select id="weather-setting"><option value="clear">晴</option><option value="mist">薄雾</option><option value="rain">烟雨</option></select></label><label>观察视角<select id="view-setting"><option value="third">第三人称</option><option value="first">第一人称</option></select></label><p class="quiet">进度每 30 秒自动保存。<br>可退出游戏，之后从存档继续。</p><button id="settings-account" class="secondary" hidden>登录同步云档</button><button id="settings-online" class="secondary" hidden>公网选服</button><button id="settings-profile" class="secondary">便携档案</button><button id="settings-lan" class="secondary" hidden>本机局域网分享</button><button id="save-progress" class="secondary">保存当前进度</button><button id="view-button" class="secondary">切换第一 / 第三人称 <kbd>V</kbd></button><button id="sound-button" class="secondary" role="switch" aria-checked="false">环境声与音乐：关闭</button><label>环境声音量 <output id="sound-volume-value" for="sound-volume">35%</output><input id="sound-volume" type="range" min="0" max="100" step="1" value="35"></label><label>背景音乐音量 <output id="music-volume-value" for="music-volume">40%</output><input id="music-volume" type="range" min="0" max="100" step="1" value="40"></label><p id="sound-status" class="quiet" aria-live="polite">开启后随所在环境自然变化</p><button id="guide-sound-button" class="secondary" role="switch" aria-checked="true">语音导览：开启</button><button id="guide-autoplay-button" class="secondary" role="switch" aria-checked="false">自动播报：关闭</button><label>导览音量 <output id="guide-volume-value" for="guide-volume">85%</output><input id="guide-volume" type="range" min="0" max="100" step="1" value="85"></label><p class="quiet">环境声与音乐共用开关，语音导览与自动播报均可按需开启。</p><div class="beta-diagnostics">
+  <section id="settings-panel" class="dialog settings-panel" hidden aria-labelledby="settings-title"><button class="close" data-close="settings-panel" aria-label="关闭设置">×</button><p class="eyebrow">按自己的节奏</p><h2 id="settings-title">生活设置</h2><label class="language-setting">界面语言<select id="language-setting"><option value="zh-CN" lang="zh-CN">简体中文</option><option value="en" lang="en">English</option></select></label><label>画质档位<select id="quality-setting"><option value="low">流畅（高帧率）</option><option value="medium" selected>标准（推荐）</option><option value="high">精致（全阴影）</option></select></label><label>天气<select id="weather-setting"><option value="clear">晴</option><option value="mist">薄雾</option><option value="rain">烟雨</option></select></label><label>观察视角<select id="view-setting"><option value="third">第三人称</option><option value="first">第一人称</option></select></label><p class="quiet">进度每 30 秒自动保存。<br>可退出游戏，之后从存档继续。</p><button id="settings-account" class="secondary" hidden>账号与云档</button><button id="settings-online" class="secondary" hidden>在线服务器</button><button id="settings-profile" class="secondary">便携档案</button><button id="settings-lan" class="secondary" hidden>同一 Wi-Fi 好友</button><button id="save-progress" class="secondary">保存当前进度</button><button id="view-button" class="secondary">切换第一 / 第三人称 <kbd>V</kbd></button><button id="sound-button" class="secondary" role="switch" aria-checked="false">环境声与音乐：关闭</button><label>环境声音量 <output id="sound-volume-value" for="sound-volume">35%</output><input id="sound-volume" type="range" min="0" max="100" step="1" value="35"></label><label>背景音乐音量 <output id="music-volume-value" for="music-volume">40%</output><input id="music-volume" type="range" min="0" max="100" step="1" value="40"></label><p id="sound-status" class="quiet" aria-live="polite">开启后随所在环境自然变化</p><button id="guide-sound-button" class="secondary" role="switch" aria-checked="true">语音导览：开启</button><button id="guide-autoplay-button" class="secondary" role="switch" aria-checked="false">自动播报：关闭</button><label>导览音量 <output id="guide-volume-value" for="guide-volume">85%</output><input id="guide-volume" type="range" min="0" max="100" step="1" value="85"></label><p class="quiet">环境声与音乐共用开关，语音导览与自动播报均可按需开启。</p><div class="beta-diagnostics">
     <button id="copy-beta-diagnostics" type="button" class="secondary">复制内测诊断信息</button>
     <p id="beta-diagnostics-status" class="quiet" role="status"></p>
     <textarea id="beta-diagnostics-fallback" readonly hidden aria-label="内测诊断信息" rows="5"></textarea>
   </div><p id="data-status" class="data-note"></p></section>
   <style>
-    #welcome-actions > :is(#welcome-account,#welcome-online,#welcome-profile) { width:100%; margin-top:8px }
     .online-fields { display:grid; gap:10px; margin:14px 0 }
     .online-fields label { display:grid; gap:4px; min-width:0 }
     .online-fields input:not([type=checkbox]), .online-fields select, #profile-recovery {
@@ -292,8 +314,8 @@
     #online-host, #profile-difference { overflow-wrap:anywhere; white-space:pre-line }
   </style>
   <section id="account-panel" class="dialog" hidden aria-labelledby="account-title">
-    <button class="close" data-close="account-panel" aria-label="关闭便携档案">×</button>
-    <h2 id="account-title">便携档案</h2>
+    <button class="close" data-close="account-panel" aria-label="关闭账号与档案">×</button>
+    <h2 id="account-title">账号与档案</h2>
     <div id="account-controls" hidden>
       <p id="account-unconfigured" class="quiet" hidden>此版本尚未配置账号服务。</p>
       <form id="account-form" class="online-fields">
@@ -327,8 +349,8 @@
     <p id="account-status" class="quiet" role="status"></p>
   </section>
   <section id="online-panel" class="dialog" hidden aria-labelledby="online-title">
-    <button class="close" data-close="online-panel" aria-label="关闭公网选服">×</button>
-    <h2 id="online-title">公网选服</h2>
+    <button class="close" data-close="online-panel" aria-label="关闭在线服务器">×</button>
+    <h2 id="online-title">在线服务器</h2>
     <form id="online-form" class="online-fields">
       <label>城市<select id="online-city"></select></label>
       <label>线路<select id="online-source"><option value="official">官方线</option><option value="community">社区服</option></select></label>
@@ -338,12 +360,12 @@
     <p id="online-host" hidden></p>
     <div class="online-actions">
       <button id="online-confirm" type="button" class="primary" hidden>确认域名并连接</button>
-      <button id="online-disconnect" type="button" class="secondary" hidden>断开公网连接</button>
-      <button id="online-account" type="button" class="secondary">登录同步云档</button>
+      <button id="online-disconnect" type="button" class="secondary" hidden>断开在线连接</button>
+      <button id="online-account" type="button" class="secondary">账号与云档</button>
     </div>
     <p id="online-status" class="quiet" role="status"></p>
   </section>
-  <section id="lan-panel" class="dialog lan-panel" hidden aria-labelledby="lan-title"><button class="close" data-close="lan-panel" aria-label="关闭局域网共享">×</button><p class="eyebrow">邀请朋友一起上线</p><h2 id="lan-title">局域网共享</h2><strong id="lan-state" class="lan-state">正在读取状态…</strong><p>同一局域网内的朋友可在浏览器打开下方地址进入长沙。</p><div id="lan-addresses"></div><p id="lan-empty" class="quiet">开启后显示连接地址。</p><div id="lan-host-actions" class="lan-actions" hidden><button id="lan-start" class="primary">开启共享</button><button id="lan-stop" class="secondary" hidden>关闭共享</button><button id="lan-firewall" class="secondary">允许设备连接</button></div><p id="lan-guest-note" class="quiet" hidden>主机可以在本机游戏中管理共享。</p><button id="lan-refresh" class="text-button">刷新状态与地址</button><input id="lan-copy" class="lan-copy" readonly hidden aria-label="待复制的局域网地址"><p id="lan-message" class="lan-message" role="status" aria-live="polite"></p><details class="lan-help"><summary>连接说明</summary><p>其他电脑需连接同一局域网，使用键盘和鼠标游玩。存档和相册分别保存在各自浏览器。</p><p>首次允许设备连接时，Windows 可能弹出管理员确认，仅放行专用网络内的游戏连接。</p></details></section>
+  <section id="lan-panel" class="dialog lan-panel" hidden aria-labelledby="lan-title"><button class="close" data-close="lan-panel" aria-label="关闭同一 Wi-Fi 好友">×</button><p class="eyebrow">邀请朋友一起上线</p><h2 id="lan-title">同一 Wi-Fi 好友</h2><strong id="lan-state" class="lan-state">正在读取状态…</strong><p>同一 Wi-Fi 下的朋友可在浏览器打开下方地址进入长沙。</p><div id="lan-addresses"></div><p id="lan-empty" class="quiet">开启后显示连接地址。</p><div id="lan-host-actions" class="lan-actions" hidden><button id="lan-start" class="primary">开启共享</button><button id="lan-stop" class="secondary" hidden>关闭共享</button><button id="lan-firewall" class="secondary">允许设备连接</button></div><p id="lan-guest-note" class="quiet" hidden>主机可以在本机游戏中管理共享。</p><button id="lan-refresh" class="text-button">刷新状态与地址</button><input id="lan-copy" class="lan-copy" readonly hidden aria-label="待复制的局域网地址"><p id="lan-message" class="lan-message" role="status" aria-live="polite"></p><details class="lan-help"><summary>连接说明</summary><p>角色可通过便携档案带到其他设备。相册保存在拍摄时使用的浏览器。</p><p>首次允许设备连接时，Windows 可能弹出管理员确认，仅放行专用网络内的游戏连接。</p></details></section>
   <section id="journey-panel" role="dialog" aria-modal="true" class="panel collection-panel" hidden aria-labelledby="journey-title"><header class="panel-header"><h2 id="journey-title">星城手账</h2><button class="close" data-close="journey-panel" aria-label="关闭手账">×</button></header><div class="collection-body"><div id="journey-stats"></div><section id="passport-completions" class="passport-section" hidden><h3>完成凭证</h3><ul id="passport-receipts"></ul></section><section class="passport-section"><h3>区县足迹</h3><p id="passport-summary"></p><ul id="passport-districts"></ul><h4>沿途发现</h4><p id="passport-discoveries"></p></section><section class="passport-section"><h3>主题路线</h3><div id="passport-itineraries"></div></section><section class="passport-section"><h3>生活里程碑</h3><ul id="passport-milestones"></ul></section><h3>日常留存</h3><div id="travel-stamps"></div><h3>街角的相遇</h3><div id="encounter-list"></div></div></section>
   <section id="guide-panel" class="panel collection-panel" hidden aria-labelledby="guide-title"><header class="panel-header"><div><h2 id="guide-title">长沙图鉴</h2><p id="guide-summary"></p></div><button class="close" data-close="guide-panel" aria-label="关闭图鉴">×</button></header><div class="collection-body"><h3>镜头里的建筑</h3><div id="guide-subjects"></div><h3>星城明信片</h3><div id="guide-postcards"></div><h3>走过的地方</h3><div id="guide-places"></div></div></section>
   <section id="tasks-panel" class="panel collection-panel" hidden aria-labelledby="tasks-title"><header class="panel-header"><div><h2 id="tasks-title">城市日程</h2><p id="task-summary"></p></div><button class="close" data-close="tasks-panel" aria-label="关闭城市日程">×</button></header><div class="collection-body"><p class="empty-note">选择想去的地点。黄色标记指示方向，步行路线可在地图上规划。</p><ul id="task-list" class="goal-list"></ul><section id="scenic-routes-section" class="scenic-routes-section" hidden><h3>街区路线图</h3><div id="scenic-routes-grid" class="scenic-routes-grid"></div></section><section id="walk-radio-section" class="walk-radio-section" hidden><h3>星城电台</h3><p class="empty-note">林溪与周南双主播随行闲谈，点击可连播单集或沿真实地理路线出发。</p><div id="walk-radio-list" class="walk-radio-list"></div></section></div></section>

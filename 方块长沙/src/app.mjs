@@ -1,3 +1,4 @@
+import {bindHomeMenu} from './home-menu.mjs';
 import {createMapController} from './app-map.mjs';
 import {createGuideController} from './app-guide.mjs';
 import {createAlbumController} from './app-album.mjs';
@@ -93,7 +94,7 @@ let graphicsPaused=false;
 let mapFrame=0,tickFrame=0,mapObserver,appSuspended=false;
 let pendingStart=null,startup;
 let characterCreator,playerAppearance,resumingJourney=false;
-let savedCharacter=false;
+let savedCharacter=false, newCharacterConfirmed=false;
 let restingBenchId=null,panelRevision=0,districtBoundaries=[],announcedDiscoveries=new Set();
 let streetButtonsKey='',lastStreetHud=-Infinity;
 let economyUi,economyReady,economyDisposed=false;
@@ -140,8 +141,8 @@ let mapMarkers=[],selectedMetro=null;
 const undergroundMapFocus=createUndergroundMapFocusState();
 const visible=id=>!$(id).hidden;
 const economyPanels={'shop-panel':'shop','inventory-panel':'inventory'};
-const panelIds=['map-panel','album-panel','settings-panel','photo-preview','npc-dialog','journey-panel','guide-panel','tasks-panel','help-panel','album-viewer','lan-panel','account-panel','online-panel','place-panel','friends-panel',...Object.keys(economyPanels)];
-let friendsPanel,onlinePanels,cityConnection,profileMetadata;
+const panelIds=['home-network','map-panel','album-panel','settings-panel','photo-preview','npc-dialog','journey-panel','guide-panel','tasks-panel','help-panel','album-viewer','lan-panel','account-panel','online-panel','place-panel','friends-panel',...Object.keys(economyPanels)];
+let homeMenu,friendsPanel,onlinePanels,cityConnection,profileMetadata;
 let portableId,welcomePanel;
 const hudIds=['topbar','compass','minimap-button','toolbar'];
 const modalBackgroundIds=['world','touch-controls','loading','topbar','target-bearing','compass','arrival-banner','minimap-button','welcome','walk-hint','route-card','toolbar','photo-panel','npc-hint','guide-player','street-life-bar','delivery-board','ride-challenge','completion-card','attribution'];
@@ -1412,7 +1413,7 @@ function showPanel(id,trigger=document.activeElement){
   release({keepStreet:Boolean(economyPanels[id])||id==='friends-panel'||
     id==='map-panel'&&activities?.getSnapshot().mode==='fishing'});
   if((['album-panel','journey-panel','guide-panel'].includes(previous)&&id==='album-viewer')||
-      (previous==='settings-panel'&&['lan-panel','account-panel','online-panel'].includes(id))){
+      (['settings-panel','home-network'].includes(previous)&&['lan-panel','account-panel','online-panel'].includes(id))){
     parentModal={id:previous,trigger};
     panelRevision++;
     if(previous==='album-panel')releaseAlbumCardUrls();
@@ -1439,8 +1440,10 @@ function dismissPanel(){
   panelRevision++;
   input?.clear();
   if(session.panel==='album-viewer')clearAlbumViewer();
-  $(session.panel).hidden=true;
-  session.open(id);$(id).hidden=false;syncPhotoFilter();
+  $(session.panel??welcomePanel).hidden=true;
+  welcomePanel=null;session.close();
+  if(!session.open(id)){welcomePanel=id;syncModalOverlay();}
+  $(id).hidden=false;syncPhotoFilter();
   if(id==='album-panel'){
     if(albumItems)restoreAlbumCardUrls();
     else void loadAlbum();
@@ -1531,37 +1534,24 @@ function progress(){const {clock,...state}=world.getState();const {time,weather,
 function saveProgress(announce=false){if(!world||!session.started||friendsPanel?.isPassenger())return;try{localStorage.setItem(PROGRESS_KEY,JSON.stringify({...progress(),characterIdentity:playerAppearance,portableImport:profileMetadata?.importId}));onlinePanels?.scheduleSync();if(announce)toast(localizedText({zh:'生活进度已保存，下次可以从这里继续。',en:'Progress saved. You can continue from here next time.'}));}catch{toast(t('浏览器未能保存进度，请检查存储空间或隐私设置。'));}}
 function readProgress(){try{return JSON.parse(localStorage.getItem(PROGRESS_KEY)||'null');}catch{return null;}}
 function setWelcomeBootStatus(messageText){
-  const welcome=$('welcome');
-  if(!welcome)return;
-  let status=$('welcome-boot-status');
-  if(!messageText){
-    if(status)status.hidden=true;
-    return;
-  }
-  if(!status&&typeof welcome.append==='function'){
-    status=document.createElement('p');
-    status.id='welcome-boot-status';
-    status.className='quiet';
-    status.setAttribute?.('role','status');
-    status.setAttribute?.('aria-live','polite');
-    welcome.append(status);
-  }
-  if(status){status.textContent=messageText;status.hidden=false;}
+  const status=$('welcome-boot-status');
+  if(messageText)status.textContent=messageText;
+  status.style.opacity=messageText?'1':'0';
 }
 function bindWelcomeStarts(){
-  const enter=action=>{startup?.mark('entry-click');return action();};
-  $('start-button').onclick=()=>enter(savedCharacter?continueJourney:start);
-  $('continue-button').onclick=()=>enter(continueJourney);
+  $('start-button').onclick=()=>{
+    startup?.mark('entry-click');
+    if(savedCharacter)return continueJourney();
+    if(newCharacterConfirmed)return start();
+    characterCreator.open({enter:true});
+  };
 }
 function setWelcomeEntryDisabled(disabled){
-  for(const id of ['start-button','continue-button'])$(id).disabled=disabled;
-  $('character-edit').disabled=disabled||savedCharacter;
+  $('start-button').disabled=disabled;
+  $('character-edit').disabled=disabled;
 }
 function syncWelcomeSave(saved){
   savedCharacter=Boolean(saved);
-  $('start-button').hidden=savedCharacter;
-  $('continue-button').hidden=!savedCharacter;
-  $('character-edit').hidden=savedCharacter;
   setWelcomeEntryDisabled(Boolean(pendingStart||resumingJourney));
 }
 function queueWelcomeEntry(action){
@@ -2103,15 +2093,6 @@ const {audioGuideFor,guideDuration,playAudioGuide,toggleAudioGuide,syncGuidePlay
 
 
 
-function renderWelcomeCover(){
- const cover=pack6Art?.welcomeCover;
- if(!cover?.path){$('welcome-cover').hidden=true;return;}
- const img=$('welcome-cover-image');
- img.src='./'+cover.path;img.alt=t(cover.name||'星城长沙全景');
- if(cover.width)img.width=cover.width;
- if(cover.height)img.height=cover.height;
- $('welcome-cover').hidden=false;
-}
 function renderScenicRoutesSection(){
  const section=$('scenic-routes-section'),grid=$('scenic-routes-grid');
  if(!section||!grid)return;
@@ -3197,8 +3178,7 @@ function syncLocale() {
   characterCreator?.locale();
   friendsPanel?.locale();
   onlinePanels?.locale();
-  $('start-button').textContent=localizedText({zh:'进入长沙',en:'Enter Changsha'});
-  $('continue-button').textContent=localizedText({zh:'继续生活',en:'Continue life'});
+  homeMenu?.locale();
   economyUi?.render();
   for(const id of ['language-setting','welcome-language'])$(id).value=getLocale();
   if(!world||!audio||!hud)return;
@@ -3206,7 +3186,7 @@ function syncLocale() {
   syncPhoneCameraControl();
   for(const option of $('district-filter').options)if(option.value)option.textContent=t(playerDistrict(option.value));
   walkRadioLang=getLocale()==='en'?'en':'zh';
-  renderWelcomeCover();renderScenicRoutesSection();renderWalkRadioSection();
+  renderScenicRoutesSection();renderWalkRadioSection();
   syncAudioSettings();syncClockControls();syncRouteLocale();syncGuidePlayer();
   const state=world.getState();
   hud.resetLocale();hud.update(state);syncPhoneStatus();syncBikeControls(state.mobility);
@@ -3316,6 +3296,7 @@ function bind(){
     joinCity:joinPublicCity,leaveCity:()=>cityConnection?.close(),
     networkReady:()=>Boolean(world)&&activityAllowed('switch_network'),profileReady:portableProfileReady,
   });
+  homeMenu=bindHomeMenu({document,buildInfo,showPanel});
   friendsPanel=bindFriendsPanel();
   for(const [button,panel] of [['wallet-button','shop-panel'],['shop-button','shop-panel'],['inventory-button','inventory-panel']]){
     $(button).onclick=e=>showPanel(panel,e.currentTarget);
@@ -3338,7 +3319,7 @@ function bind(){
     $(id).tabIndex=-1;
   }
   $('postcard-lightbox-close').onclick=closePostcardLightbox;$('postcard-lightbox').onclick=e=>{if(e.target===$('postcard-lightbox'))closePostcardLightbox();};
-  if($('modal-backdrop'))$('modal-backdrop').onclick=()=>{if(session.panel)dismissPanel();};
+  if($('modal-backdrop'))$('modal-backdrop').onclick=()=>{if(session.panel??welcomePanel)dismissPanel();};
   for(const id of ['weather-setting','photo-weather']){
     const select=$(id);
     select.onchange=e=>setWeather(e.target.value);
@@ -4275,7 +4256,9 @@ function tick(rafTimestamp){
   frameScheduler.runStage('render',()=>{
     if(!document.hidden && !routePanel &&
        (welcomeNeighborhoodReady || (!waitingForWelcomeNeighborhood && (!menuBackground || lastRender===0 || now-lastRender>=1000/30)))){
-      world.render(now);lastRender=now;
+      world.render(now);
+      if(!lastRender)$('welcome').dataset.sceneReady='true';
+      lastRender=now;
     }
   });
   frameScheduler.runStage('ui',()=>{
@@ -4398,9 +4381,15 @@ async function boot(){try{
  const saved=readProgress();
  syncWelcomeSave(saved);
  playerAppearance=normalizeCharacterIdentityV2(saved?.characterIdentity??readPlayerAppearance(saved?.playerAppearance));
- characterCreator=bindCharacterCreator({document,getAppearance:()=>playerAppearance,isNewSave:()=>!savedCharacter,onConfirm:value=>{
-   if(savedCharacter||session.started)return;
+ characterCreator=bindCharacterCreator({document,getAppearance:()=>playerAppearance,isNewSave:()=>!savedCharacter,onConfirm:(value,{enter})=>{
+   if(session.started)return;
+   if(savedCharacter){
+     const saved=readProgress();
+     if(saved)localStorage.setItem(PROGRESS_KEY,JSON.stringify({...saved,characterIdentity:value,playerAppearance:encodePlayerAppearance(value)}));
+   }
+   newCharacterConfirmed=!savedCharacter;
    playerAppearance=value;
+   if(enter)void start();
  }});
  window.addEventListener('pagehide',event=>{
    if(!event.persisted)characterCreator.close({restoreFocus:false});
@@ -4426,7 +4415,7 @@ async function boot(){try{
  void fontsPromise.catch(()=>{});
  const dbPromise=initDb().then(opened=>{db=opened;return opened;}).catch(()=>null);
  void loadOptionalJson('./data/pack6-art.json',validPack6Art).then(data=>{
-  if(data){pack6Art=data;renderWelcomeCover();hud?.setPack6Art(data);}
+  if(data){pack6Art=data;hud?.setPack6Art(data);}
   return data;
  });
  const facadeData=Promise.all([

@@ -105,8 +105,9 @@ test('welcome opens free roaming on the realtime clock with no story note or tut
     world.getClockState=()=>({kind:'realtime',hour:6});
     world.setClockHour=()=>{throw Error('unexpected override');};
     syncAudioActivity=()=>{};bindWelcomeStarts()`);
+  evaluate('characterCreator={open:({enter})=>{if(enter)start();},close(){}}');
   byId('start-button').onclick();
-  assert.match(markup,/id="start-button"[^>]*>进入长沙/);
+  assert.match(markup,/id="start-button"[^>]*>单人游戏/);
   assert.doesNotMatch(markup,/id="welcome-(photo|egg)"/);
   assert.doesNotMatch(markup,/id="(?:objectives|story-objective|story-note|story-show|story-guide)"/);
   assert.equal(evaluate('world.getClockState().hour'),6);
@@ -385,10 +386,10 @@ test('all city stop reflections translate and the culmination downloads a standa
   assert.match(byId('completion-stats').innerHTML,/1.6 公里.*3\/3.*★★★★.*1\/3/);
   await evaluate('saveRoutePostcard()');
   assert.equal(downloads[0].blob.type,'image/png');
-  assert.match(downloads[0].name,/湘江文博漫游线.*路线纪念明信片\.png/);
+  assert.match(downloads[0].name,/湘江文博路线.*路线纪念明信片\.png/);
   assert.deepEqual(covers,['/assets/ui/postcards/cs-a-2025-0023.webp']);
   assert.equal(cards[0].options.frameStyle,'story-commemorative');
-  assert.match(cards[0].options.chapterStamp,/湘江文博漫游线/);
+  assert.match(cards[0].options.chapterStamp,/湘江文博路线/);
   const best=new Blob(['my best shot']);
   gallery.push({id:'lower',blob:new Blob(['lower'])},{id:'higher',blob:best});
   evaluate("photoScores.set('lower',{score:12,stars:1});photoScores.set('higher',{score:89,stars:5});currentCompletion.at=null;");

@@ -212,6 +212,6 @@ test('photo previewMeta.place prefers visibleSubjects[0].name over nearestPoi wh
       [],
       {nearestPoi:{id:'far',name:'远郊',distance:800}},
     ),
-    '长沙漫游',
+    '长沙街头',
   );
 });

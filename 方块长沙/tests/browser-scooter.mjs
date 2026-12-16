@@ -53,7 +53,7 @@ async function openLegacyPlayer(browser, baseUrl, errors, {mobile = false} = {})
   await page.unroute(fixtureUrl);
   await page.goto(new URL('?debug=1', baseUrl).href);
   await page.locator('#welcome[data-boot-state="ready"]').waitFor({timeout: 120_000});
-  await page.locator('#continue-button').click();
+  await page.locator('#start-button').click();
   await page.locator('#topbar').waitFor();
   await page.waitForFunction(() => !window.__game.world.getState().loading);
   return page;

@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const SUITES = [
+  'tests/browser-home-menu.mjs',
   'tests/browser.mjs',
   'tests/browser-i18n.mjs',
   'tests/browser-pwa.mjs',
@@ -106,7 +107,7 @@ function runSuite(scriptPath, env) {
 }
 
 async function main() {
-  if (!existsSync(resolve(process.cwd(), 'dist', 'index.html'))) {
+  if (!existsSync(resolve(process.cwd(), process.env.BROWSER_QA_ROOT || 'dist', 'index.html'))) {
     console.error('dist/index.html is missing. Run "npm run build" before "npm run test:browser".');
     process.exit(1);
   }

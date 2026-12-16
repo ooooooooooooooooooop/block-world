@@ -24,7 +24,7 @@ test('明信片地点只来自有来源的地点归属或采样最高的可见�
   assert.deepEqual(getPostcardText({place:photo.place,placeBinding:{name:'附近',objectId:'p'},createdAt:'bad'}),{
     location:'',locationLabel:'',caption:'',timeLabel:'',weatherLabel:'',dateLabel:'',
   });
-  assert.match(postcardFilename({id:'123',place:photo.place}),/长沙漫游-123\.png$/);
+  assert.match(postcardFilename({id:'123',place:photo.place}),/长沙街头-123\.png$/);
 });
 
 function fixture(width,height,{fallback=false,failEncode=false,failDecode=false}={}){

@@ -73,6 +73,7 @@ async function verifyAlbum(context,local,locale,touch){
   await page.goto(new URL('?debug=1',local).href);
   await page.locator('#start-button').waitFor();
   await activate('#start-button');
+  await page.locator('#character-confirm').click();
   await page.waitForFunction(()=>window.__game&&!window.__game.world.getState().loading);
   await page.evaluate(()=>window.__game.setManualSimulation(true));
   assert.equal(await page.locator('#objectives,#first-photo-hint').count(),0);

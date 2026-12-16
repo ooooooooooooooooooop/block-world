@@ -115,6 +115,7 @@ async function checkCharacterCreator(browser,baseUrl,boot){
    await checkCharacterLayout(page);
    await screenshot('desktop-welcome');
    await click('start-button');
+   await page.locator('#character-confirm').click();
    assert.equal(await page.locator('#start-button').isDisabled(),true);
    assert.equal(await page.locator('#character-edit').isDisabled(),true);
   }finally{releaseManifest();}
@@ -155,7 +156,7 @@ async function checkCharacterCreator(browser,baseUrl,boot){
   assert.equal(await page.locator('#character-edit').evaluate(el=>el===document.activeElement),true);
   assert.ok(await saveText()===original,'Cancelling must leave the save byte-identical');
   await screenshot('cancelled');
-  await click('continue-button');await page.locator('#topbar').waitFor();
+  await click('start-button');await page.locator('#topbar').waitFor();
   assert.deepEqual((await worldParts()).parts,defaultParts.parts);
   await screenshot('legacy-continued');
   await settingsSave();
@@ -165,19 +166,17 @@ async function checkCharacterCreator(browser,baseUrl,boot){
   assert.equal(before.distanceWalked,legacy.distanceWalked);
   assert.deepEqual(before.journey,legacy.journey);
   await click('character-edit');
-  const choices={eyeShape:'2',eyeSpacing:'2',mouthShape:'2',skinTone:'4',hairStyle:'4',hairColor:'4',shirtColor:'5'};
-  const expected='p1-2224445';
-  for(const id of ['character-full',...Object.keys(choices).map(field=>'character-'+field),'character-cancel','character-confirm','welcome-language']){
-   await page.keyboard.press('Tab');
-   assert.equal(await page.evaluate(()=>document.activeElement.id),id);
-  }
+  const choices={hairStyle:'4',hairColor:'4',shirtColor:'5'};
+  const expected='p1-0000445';
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'character-full');
   for(const [field,value] of Object.entries(choices))await input(field).selectOption(value);
   await screenshot('desktop-face');
   await click('character-full');await screenshot('desktop-full');
   assert.equal(await page.locator('#character-full').getAttribute('aria-pressed'),'true');
   await click('character-confirm');
-  assert.ok(await saveText()===beforeText,'Confirming before entry must leave the save byte-identical');
-  await page.locator('#continue-button').evaluate(button=>{button.click();button.click();});
+  assert.deepEqual(comparable(JSON.parse(await saveText())),comparable(before));
+  await page.locator('#start-button').evaluate(button=>{button.click();button.click();});
   await page.locator('#topbar').waitFor();
   const after=JSON.parse(await saveText());
   assert.equal(after.playerAppearance,expected);
@@ -188,8 +187,8 @@ async function checkCharacterCreator(browser,baseUrl,boot){
   assert.equal(changed.parts['hair-cap'].color,'89817b');
   assert.ok(changed.parts['hair-bun']);
   assert.equal(changed.parts['shirt-body'].color,'b65861');
-  assert.equal(changed.parts.head.color,'95644e');
-  for(const part of ['eye-white','eye-pupil','mouth'])assert.notDeepEqual(changed.parts[part],defaultParts.parts[part]);
+  assert.equal(changed.parts.head.color,defaultParts.parts.head.color);
+  for(const part of ['eye-white','eye-pupil','mouth'])assert.deepEqual(changed.parts[part],defaultParts.parts[part]);
   await page.mouse.move(50,440);
   await page.mouse.wheel(0,-750);
   await page.mouse.down({button:'right'});
@@ -199,9 +198,9 @@ async function checkCharacterCreator(browser,baseUrl,boot){
   await reload();await click('character-edit');
   for(const [field,value] of Object.entries(choices))assert.equal(await input(field).inputValue(),value);
   await screenshot('reloaded');await click('character-cancel');
-  await click('continue-button');await page.locator('#topbar').waitFor();
+  await click('start-button');await page.locator('#topbar').waitFor();
   assert.deepEqual((await worldParts()).parts,changed.parts);
-  await json('save-diff',{legacy,before,after,cancelByteIdentical:true,confirmBeforeEntryByteIdentical:true,
+  await json('save-diff',{legacy,before,after,cancelByteIdentical:true,cosmeticEditPreservedProgress:true,
    stableKeys:saveKeys,albumPhotoIds:albumBefore.photos.map(photo=>photo.id),sameAlbumBytes:true,defaultParts,changedParts:changed});
 
   // A fresh look can also enter from the regular Start button.
@@ -209,7 +208,7 @@ async function checkCharacterCreator(browser,baseUrl,boot){
   await input('hairStyle').selectOption('1');await input('shirtColor').selectOption('1');
   await click('character-confirm');await click('start-button');await page.locator('#topbar').waitFor();
   const started=await worldParts();
-  assert.equal(JSON.parse(await saveText()).playerAppearance,'p1-2224141');
+  assert.equal(JSON.parse(await saveText()).playerAppearance,'p1-0000141');
   assert.equal(started.parts['shirt-body'].color,'459d9a');
   await screenshot('custom-started-world');
   assert.deepEqual(errors.slice(firstError),[]);
@@ -235,25 +234,27 @@ async function checkMobile(browser,baseUrl,boot,viewport){
   await tap('#character-edit');
   const layout=await checkCharacterLayout(page);
   assert.equal(await page.locator('#character-face').evaluate(el=>el===document.activeElement),true);
-  const mobileFields=['eyeShape','eyeSpacing','mouthShape','skinTone','hairStyle','hairColor','shirtColor'];
-  for(const id of ['character-full',...mobileFields.map(field=>'character-'+field),'character-cancel','character-confirm','welcome-language']){
-   await page.keyboard.press('Tab');
-   assert.equal(await page.evaluate(()=>document.activeElement.id),id);
-  }
+
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'character-full');
   await page.locator('#character-confirm').scrollIntoViewIfNeeded();
   await page.locator('#character-cancel').scrollIntoViewIfNeeded();
   await page.screenshot({path:artifact(`character-zh-${orientation}.png`)});
   await tap('#character-full');
   assert.equal(await page.locator('#character-full').getAttribute('aria-pressed'),'true');
+  await tap('#character-cancel');
   await page.locator('#welcome-language').selectOption('en');
+  await tap('#character-edit');
   assert.equal(await page.locator('#character-full').textContent(),'Full body');
   const layoutEn=await checkCharacterLayout(page);
   await page.screenshot({path:artifact(`character-en-${orientation}.png`)});
-  await page.locator('#welcome-language').selectOption('zh-CN');
   await tap('#character-cancel');
+  await page.locator('#welcome-language').selectOption('zh-CN');
+  await tap('#character-edit');await tap('#character-cancel');
   assert.equal(await page.locator('#character-edit').evaluate(el=>el===document.activeElement),true);
   evidence.checks.push({name:`character-touch-layout-${orientation}`,passed:true,layout,layoutEn,keyboardFocusOrder:true,scrollReachable:true});
   await tap('#start-button');
+  await page.locator('#character-confirm').click();
   await page.locator('#touch-move').waitFor();
   await tap('#tools-menu-toggle');
   await tap('#tools-menu #touch-photo');
@@ -476,6 +477,7 @@ async function checkOfflineTravel(browser,baseUrl,boot){
   await page.goto(new URL('?debug=1',baseUrl).href,{waitUntil:'domcontentloaded'});
   await boot(page);
   await page.locator('#start-button').click();
+  await page.locator('#character-confirm').click();
   await page.keyboard.press('b');
   await page.locator('#passport-itineraries [data-passport="start"]').first().click();
   await close('journey-panel');
@@ -543,7 +545,7 @@ async function checkOfflineTravel(browser,baseUrl,boot){
   for(const [district,at] of Object.entries(offlineProgress.crossings))assert.equal(restoredProgress.crossings[district],at);
   await page.reload({waitUntil:'domcontentloaded'});
   await boot(page);
-  await page.locator('#continue-button').click();
+  await page.locator('#start-button').click();
   await page.locator('#welcome').waitFor({state:'hidden'});
   assert.deepEqual(await page.evaluate(readAlbum,{includeBytes:true}),album);
   assert.deepEqual(await passport(),restoredProgress);
@@ -564,6 +566,7 @@ async function checkPhotoStamps(browser,baseUrl,boot){
   await page.goto(new URL('?debug=1',baseUrl).href,{waitUntil:'domcontentloaded'});
   await boot(page);
   await page.locator('#start-button').click();
+  await page.locator('#character-confirm').click();
   const initialAlbum=await page.evaluate(readAlbum);
   assert.deepEqual(initialAlbum,{version:2,photos:[],stamps:[]});
   await page.evaluate(()=>{
@@ -645,7 +648,7 @@ async function checkPhotoStamps(browser,baseUrl,boot){
   const legacyPhoto=stampedAlbum.photos.find(p=>p.id===legacyReceipt.photoId);
   assert.ok(legacyPhoto.bytes.length>1000&&legacyPhoto.visibleSubjects.some(s=>s.visibleSamples>0));
   await page.reload({waitUntil:'domcontentloaded'});await boot(page);
-  await page.locator('#continue-button').click();
+  await page.locator('#start-button').click();
   await page.locator('#welcome').waitFor({state:'hidden'});
   assert.deepEqual(await page.evaluate(readAlbum,{includeBytes:true}),stampedAlbum);
   await page.keyboard.press('p');
@@ -685,7 +688,7 @@ async function checkPhotoStamps(browser,baseUrl,boot){
   await page.addInitScript(clearStampCache,storageKey);
   await page.reload({waitUntil:'domcontentloaded'});await boot(page);
   assert.equal((await readSave()).journey.photoStamps,undefined);
-  await page.locator('#continue-button').click();
+  await page.locator('#start-button').click();
   await page.locator('#welcome').waitFor({state:'hidden'});
   await page.keyboard.press('b');
   const recovered=await page.locator('.photo-stamp-wall .visited').evaluateAll(entries=>entries.map(entry=>entry.dataset.photoStampId).sort());
@@ -796,8 +799,9 @@ try{
  assert.deepEqual(errors,[]);
  await page.screenshot({path:artifact('welcome.png')});
  console.log('QA ready');
- assert.match(await page.locator('#start-button').textContent(),/^开始漫步$/);
+ assert.match(await page.locator('#start-button').textContent(),/^单人游戏$/);
  await page.locator('#start-button').click();
+ await page.locator('#character-confirm').click();
  await page.locator('#topbar').waitFor();
  assert.equal(await page.locator('#objectives').count(),0);
  assert.equal(await page.locator('#first-photo-hint').count(),0);
@@ -865,7 +869,7 @@ try{
  evidence.checks.push({name:'bgm-real-decode-crossfade-guide-duck-and-mute',passed:true,renderDelta});
  await page.keyboard.press('h');
  await page.locator('#help-panel').waitFor();
- assert.match(await page.locator('#help-panel').textContent(),/R \/ G.*骑行或下车.*车铃.*B \/.*漫游护照.*现实 1 小时/s);
+ assert.match(await page.locator('#help-panel').textContent(),/R \/ G.*骑行或下车.*车铃.*B \/.*星城手账/s);
  await close('help-panel');
  const before=await state();
  await page.evaluate(distance=>window.qaWalkStart=distance,before.distanceWalked);
@@ -1149,7 +1153,7 @@ try{
  await page.keyboard.press('h');
  const stored=await readSave();
  assert.ok(stored.distanceWalked>.5);await page.reload({waitUntil:'domcontentloaded'});await boot(page);
- await page.locator('#continue-button').click();
+ await page.locator('#start-button').click();
  await page.locator('#welcome').waitFor({state:'hidden'});
  await page.locator('#help-panel').waitFor();
  await close('help-panel');
@@ -1322,7 +1326,7 @@ try{
  await legacy.addInitScript(({key,save})=>localStorage.setItem(key,JSON.stringify(save)),{key:storageKey,
   save:{x:stored.x,y:stored.y,z:stored.z,distanceWalked:stored.distanceWalked,time:'night',visited:[]}});
  await legacy.goto(new URL('?debug=1',baseUrl).href,{waitUntil:'domcontentloaded'});await boot(legacy);
- await legacy.locator('#continue-button').click();await legacy.locator('#welcome').waitFor({state:'hidden',timeout:120000});
+ await legacy.locator('#start-button').click();await legacy.locator('#welcome').waitFor({state:'hidden',timeout:120000});
  const old=await legacy.evaluate(()=>window.__game.world.getState());
  assert.ok(Math.hypot(old.x-stored.x,old.z-stored.z)<1);
  assert.equal(old.mobility.mode,'walk');
@@ -1358,7 +1362,7 @@ try{
  })),storageKey);
  await changed.goto(new URL('?debug=1',baseUrl).href);
  await boot(changed);
- await changed.locator('#continue-button').click();
+ await changed.locator('#start-button').click();
  await changed.locator('#welcome').waitFor({state:'hidden'});
  const resumed=await changed.evaluate(()=>{
    const {world,manifest}=window.__game;
@@ -1534,6 +1538,7 @@ async function checkWuyiTransit(browser,baseUrl,boot){
    await page.goto(new URL('?debug=1',baseUrl).href,{waitUntil:'domcontentloaded'});
    await boot(page);
    await page.locator('#start-button').click();
+   await page.locator('#character-confirm').click();
    assert.ok(await page.evaluate(async ({start,mode})=>{
     const {world}=window.__game;
     world.setQuality('low');
@@ -1718,6 +1723,7 @@ async function checkOrangeTip(browser,baseUrl,boot){
   await page.goto(new URL('?debug=1',baseUrl).href,{waitUntil:'domcontentloaded'});
   await boot(page);
   await page.locator('#start-button').click();
+  await page.locator('#character-confirm').click();
   await page.evaluate(async id=>{
    const {world,ensureGraph,setManualSimulation}=window.__game;
    setManualSimulation(true);

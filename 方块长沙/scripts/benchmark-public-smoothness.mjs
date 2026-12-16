@@ -17,11 +17,12 @@ if(!(url ? !base&&!candidate : base&&candidate) || !Object.hasOwn(devices,device
 function collect(){
   const nav=performance.getEntriesByType('navigation')[0];
   const stages=Object.fromEntries(performance.getEntriesByType('mark').filter(m=>m.name.startsWith('city-')).map(m=>[m.name,m.startTime]));
-  const resources=Object.fromEntries(['src','fonts','data','chunks','other'].map(k=>[k,{count:0,bytes:0}]));
+  const resources=Object.fromEntries(['src','bundles','fonts','data','chunks','other'].map(k=>[k,{count:0,bytes:0}]));
   let woff2Count=0;
   for(const entry of performance.getEntriesByType('resource')){
     const path=new URL(entry.name).pathname;
-    const kind=['chunks','fonts','src','data'].find(k=>path.includes('/'+k+'/'))??'other';
+    const kind=path.includes('/assets/bundles/')?'bundles':
+      ['chunks','fonts','src','data'].find(k=>path.includes('/'+k+'/'))??'other';
     resources[kind].count++;resources[kind].bytes+=entry.transferSize;
     if(/\.woff2$/i.test(path))woff2Count++;
   }
@@ -62,6 +63,9 @@ async function measure(browser,target){
     });
     const beforeClick=await page.evaluate(collect);
     await page.locator('#start-button').click();
+    if (await page.locator('#character-editor:not([hidden])').count()) {
+      await page.locator('#character-confirm').click();
+    }
     await page.waitForFunction(()=>document.querySelector('#welcome').hidden && window.__game?.world);
     await page.waitForFunction(()=>window.__game.world.hasBuiltNeighborhood());
     let roamDistanceMeters;

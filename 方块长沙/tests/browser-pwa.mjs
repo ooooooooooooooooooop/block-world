@@ -126,8 +126,8 @@ try {
     await page.locator('#exit-photo').click();
     assert.equal(await page.locator('canvas#world').evaluate(canvas => canvas.getContext('webgl2').getError()), 0);
   };
-  const choices = {eyeShape: '2', eyeSpacing: '2', mouthShape: '2', skinTone: '4', hairStyle: '4', hairColor: '4', shirtColor: '5'};
-  const expectedAppearance = 'p1-2224445';
+  const choices = {hairStyle: '4', hairColor: '4', shirtColor: '5'};
+  const expectedAppearance = 'p1-0000445';
   const playerParts = async () => {
     const handle = await page.evaluateHandle(async () => {
       const {Scene} = await import('three');
@@ -257,6 +257,7 @@ try {
   await world();
   await offlineReady(version);
   await page.locator('#start-button').click();
+  await page.locator('#character-confirm').click();
   await page.keyboard.press('b');
   await page.locator('#passport-itineraries [data-passport="start"]').first().click();
   await close('journey-panel');
@@ -268,6 +269,7 @@ try {
   await page.locator('#save-progress').click();
   await close('settings-panel');
   await capture();
+  const originalHead = (await playerParts()).head;
   const photoPose = await page.evaluate(() => {
     const {x, z, yaw, pitch} = window.__game.world.getState();
     return {x, z, yaw, pitch};
@@ -290,7 +292,7 @@ try {
   }
   await page.screenshot({path: artifact('pwa-offline-character-editor.png')});
   await page.locator('#character-confirm').click();
-  await page.locator('#continue-button').click();
+  await page.locator('#start-button').click();
   await page.locator('#welcome').waitFor({state: 'hidden'});
   const restored = await page.evaluate(() => window.__game.world.getState());
   assert.ok(Math.hypot(restored.x - before.position.x, restored.z - before.position.z) < .5);
@@ -314,7 +316,7 @@ try {
   assert.deepEqual(offline.stamps.filter(stamp => stamp.photoId === before.photos[0].id), before.stamps);
   assert.equal(offline.economy.balance, Number(await page.locator('#wallet-balance').textContent()));
   assert.equal(Object.keys(offline.economy.settlements).length, 1);
-  console.log('PASS: first visit, offline seven-field character edit, city entry, real PNG capture, offline earn/buy/use and saved passport/settings');
+  console.log('PASS: first visit, offline cosmetic character edit, city entry, real PNG capture, offline earn/buy/use and saved passport/settings');
 
   await reloadOffline();
   assert.deepEqual(await saved(), offline);
@@ -325,14 +327,14 @@ try {
   await page.screenshot({path: artifact('pwa-offline-restored-editor.png')});
   await page.locator('#character-cancel').click();
   assert.equal(await page.locator('#character-edit').evaluate(element => element === document.activeElement), true);
-  await page.locator('#continue-button').click();
+  await page.locator('#start-button').click();
   await page.locator('#welcome').waitFor({state: 'hidden'});
   assert.equal(Number(await page.locator('#wallet-balance').textContent()), offline.economy.balance);
   const restoredAgain = await page.evaluate(() => window.__game.world.getState());
   assert.ok(Math.hypot(restoredAgain.x - offline.position.x, restoredAgain.z - offline.position.z) < .5);
   const restoredParts = await playerParts();
   assert.equal(restoredParts.visible, true);
-  assert.equal(restoredParts.head.color, '95644e');
+  assert.deepEqual(restoredParts.head, originalHead);
   assert.equal(restoredParts.hairCap.color, '89817b');
   assert.ok(restoredParts.hairBun);
   assert.equal(restoredParts.shirt.color, 'b65861');
@@ -451,7 +453,7 @@ try {
   assert.equal(await page.evaluate(pose => window.__game.world.restore(pose), photoPose), true);
   await reloadOffline();
   assert.deepEqual(await ledger(page), afterFishing);
-  await page.locator('#continue-button').click();
+  await page.locator('#start-button').click();
   await page.locator('#welcome').waitFor({state: 'hidden'});
   console.log('PASS: actual dist offline cast, land, sell, buy rod and reload with identical IndexedDB ledger');
 

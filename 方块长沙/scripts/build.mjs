@@ -32,6 +32,7 @@ for(const id of enabledCities){
 }
 const cityDescriptors=cityPacks.map(({context})=>({
  id:context.id,packVersion:context.manifest.packVersion,networkHash:context.networkHash,demo:context.manifest.demo,
+ ...(target==='public'?{name:context.manifest.name}:{}),
 }));
 await mkdir(resolve(root,'build'),{recursive:true});
 const out=await mkdtemp(resolve(root,'build/dist.tmp-'));
@@ -289,11 +290,13 @@ for(const [key,path] of Object.entries(manifest.chunks)){
 // Remove only obsolete, strictly named generated JSON files in this exact build directory.
 for(const name of await readdir(chunksOut))if(/^-?\d+_-?\d+\.json$/.test(name)&&!manifest.chunks[name.slice(0,-5)])await rm(resolve(chunksOut,name));
 await mkdir(resolve(out,'vendor/three'),{recursive:true});
-for(const name of ['three.module.js','three.core.js'])await cp(resolve(root,'node_modules/three/build',name),resolve(out,'vendor/three',name));
 await cp(resolve(root,'node_modules/three/LICENSE'),resolve(out,'vendor/three/LICENSE'));
-for(const path of ['loaders/GLTFLoader.js','utils/BufferGeometryUtils.js','utils/SkeletonUtils.js']){
+if(target!=='public'){
+ for(const name of ['three.module.js','three.core.js'])await cp(resolve(root,'node_modules/three/build',name),resolve(out,'vendor/three',name));
+ for(const path of ['loaders/GLTFLoader.js','utils/BufferGeometryUtils.js','utils/SkeletonUtils.js']){
   await mkdir(resolve(out,'vendor/three/addons',path,'..'),{recursive:true});
   await cp(resolve(root,'node_modules/three/examples/jsm',path),resolve(out,'vendor/three/addons',path));
+ }
 }
 // These browser URLs live in source files outside the release write scope.
 // Rewrite only their deployed copies, after validating the source catalogs.
@@ -313,10 +316,12 @@ for(const family of ['city-kit','landmarks']){
  await writeFile(file,catalog.replace(/"\/(?=assets\/)/g,'"./'));
 }
 const git=(...args)=>execFileSync('git',args,{cwd:root,encoding:'utf8'}).trim();
+const bundles=target==='public'?await (await import('./lib/public-esm.mjs')).bundlePublic(out):null;
 const {version:releaseVersion}=JSON.parse(await readFile(resolve(root,'package.json'),'utf8'));
 const buildIdentity={version:releaseVersion,commit:git('rev-parse','HEAD'),
  dirty:Boolean(git('status','--porcelain')),target,onlineEnabled,lanControlEnabled,
- enabledCities,apiBaseUrl,officialCityWss,cityDescriptors,rawSourceVerified:sourceSha256!==null};
+ enabledCities,apiBaseUrl,officialCityWss,cityDescriptors,rawSourceVerified:sourceSha256!==null,
+ ...(bundles?{bundled:true,bundleFingerprint:bundles.fingerprint}:{})};
 const buildInfo={...buildIdentity,builtAt:new Date().toISOString(),schemaVersion:1,sourceSha256,
  chunks:Object.keys(manifest.chunks).length};
 // Include only deployed content; timestamps and previous worker output are excluded.
@@ -338,7 +343,7 @@ async function workerFingerprint(base,template,identity){
 }
 const template=await readFile(resolve(root,'sw.js'),'utf8');
 const {version,modules}=await workerFingerprint(out,template,buildIdentity);
-for(const module of [
+if(!bundles)for(const module of [
  './src/chunk-worker.mjs','./src/chunk-pipeline.mjs','./src/frame-budget.mjs','./src/frame-metrics.mjs',
  './src/spatial-grid.mjs','./src/frame-context.mjs',
  './src/render-pages.mjs','./src/render-batches.mjs','./src/resource-pool.mjs','./src/shadow-pass.mjs',
@@ -353,10 +358,12 @@ for(const module of [
  if(!modules.includes(module))throw Error(`Missing required module from offline build: ${module}`);
 }
 const worker=template.replace("const VERSION = 'development'", "const VERSION = '"+version+"'")
- .replace(/\/\* buildModules \*\/ \[[^\]]*\]/,()=>JSON.stringify(modules))
+ .replace(/\/\* buildModules \*\/ \[[^\]]*\]/,()=>JSON.stringify(bundles?Object.keys(bundles.manifest.files).map(path=>'./'+path):modules))
+ .replace('/* publicEntries */ []',()=>JSON.stringify(bundles?.manifest.pageEntries.map(path=>'./'+path)??[]))
  .replace('const SMALL_SHELL = false',`const SMALL_SHELL = ${target==='public'}`);
 if(worker===template||worker.includes('/* buildModules */'))throw Error('Missing service worker injection');
 await writeFile(resolve(out,'sw.js'),worker);
+if(bundles)buildInfo.cacheVersion=version;
 await writeFile(resolve(out,'build-info.json'),JSON.stringify(buildInfo,null,2));
 const indexFile=resolve(out,'index.html');
 const html=await readFile(indexFile,'utf8');

@@ -46,7 +46,8 @@ export function bindCarpoolControls({document, panel, onBoard, onAlight}) {
 // LAN is a menu action. No network polling or DOM work runs during exploration.
 export function bindLanPanel({document,openPanel,lanControlEnabled=true}){
  const $=id=>document.getElementById(id);let state=null,busy=false;
- for(const id of ['welcome-lan','settings-lan'])$(id).hidden=!lanControlEnabled;
+ $('welcome-lan').disabled=!lanControlEnabled;
+ $('settings-lan').hidden=!lanControlEnabled;
  if(!lanControlEnabled)return;
  const notice=text=>{$('lan-message').textContent=t(text);};
  const pending=on=>{busy=on;for(const id of['lan-start','lan-stop','lan-firewall','lan-refresh'])$(id).disabled=on;};
@@ -72,7 +73,7 @@ export function bindLanPanel({document,openPanel,lanControlEnabled=true}){
  async function act(action){if(busy)return;pending(true);notice(action==='start'?t('正在开启共享…'):action==='stop'?t('正在关闭共享…'):t('请在 Windows 管理员确认中允许连接…'));
   try{render(await request(action));notice(action==='start'?t('共享已开启，复制地址即可邀请其他电脑。'):action==='stop'?t('共享已关闭，本机游览可以继续。'):t('已允许专用网络内的其他设备连接。'));}catch(e){notice(e.message);}finally{pending(false);if(state)$('lan-firewall').disabled=!state.enabled;}
  }
- const open=()=>{openPanel('lan-panel');$('lan-copy').hidden=true;refresh();};
+ const open=event=>{openPanel('lan-panel',event?.currentTarget);$('lan-copy').hidden=true;refresh();};
  $('welcome-lan').onclick=$('settings-lan').onclick=open;$('lan-refresh').onclick=refresh;
  for(const action of['start','stop','firewall'])$('lan-'+action).onclick=()=>act(action);
  return{open};
@@ -106,7 +107,10 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, c
     if (error.name !== 'AbortError') accountNotice(accountErrors[error.code] ?? '账号或档案操作失败，请重试。');
   };
 
+  let accountName = '', resumeOfficial = false;
   function renderAccount() {
+    $('welcome-account').textContent = client.signedIn ? accountName : t('登录 / 注册');
+    $('home-signin').hidden = client.signedIn || !onlineEnabled;
     $('account-controls').hidden = !onlineEnabled;
     $('account-unconfigured').hidden = client.apiConfigured;
     form.hidden = !client.apiConfigured || client.signedIn;
@@ -172,16 +176,31 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, c
 
   const openAccount = event => { renderAccount(); openPanel('account-panel', event.currentTarget); };
   const openOnline = event => openPanel('online-panel', event.currentTarget);
-  for (const id of ['welcome-account', 'settings-account', 'online-account']) {
-    $(id).hidden = !onlineEnabled;
-    $(id).onclick = openAccount;
+  let resumeOfficialTrigger = null;
+  for (const id of ['welcome-account', 'home-signin', 'settings-account', 'online-account','settings-profile']) {
+    $(id).onclick = event => { resumeOfficial = false; resumeOfficialTrigger = null; openAccount(event); };
   }
-  for (const id of ['welcome-online', 'settings-online']) {
-    $(id).hidden = !onlineEnabled;
-    $(id).onclick = openOnline;
+  $('settings-account').hidden = $('online-account').hidden = !onlineEnabled;
+  $('settings-online').hidden = !onlineEnabled;
+  $('settings-online').onclick = openOnline;
+  $('welcome-online').disabled = $('home-official').disabled = !onlineEnabled;
+  function openServer(source,event){
+    if(!connected && !connecting){choice.value=source;clearCitySelection();}
+    openOnline(event);
   }
-  $('welcome-profile').hidden = onlineEnabled;
-  for (const id of ['welcome-profile', 'settings-profile']) $(id).onclick = openAccount;
+  $('welcome-online').onclick = event => openServer('community',event);
+  function enterOfficial(event){
+    openServer('official',event);
+    if(connected || connecting)return;
+    cityForm.requestSubmit();
+    if(selected)void $('online-confirm').onclick();
+  }
+  $('home-official').onclick = event => {
+    if(client.signedIn)return enterOfficial(event);
+    resumeOfficial=true;
+    resumeOfficialTrigger=event.currentTarget;
+    openAccount(event);
+  };
 
   $('account-register-mode').onclick = () => { registering = !registering; accountNotice(''); renderAccount(); };
   form.onsubmit = event => {
@@ -205,10 +224,17 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, c
         registering = false;
         accountNotice('注册成功，请登录。');
       } else {
-        await client.login({ username, password });
+        const account = await client.login({ username, password });
+        accountName = account?.nickname || username;
         sessionGeneration++;
         clearReview();
         accountNotice('已登录。可先核对并同步当前档案。');
+        if (resumeOfficial) {
+          const trigger = resumeOfficialTrigger ?? $('home-official');
+          resumeOfficial = false;
+          resumeOfficialTrigger = null;
+          enterOfficial({ currentTarget: trigger });
+        }
       }
     });
   };
@@ -336,7 +362,7 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, c
           if (attempt !== cityAttempt) return;
           connecting = false;
           connected = next === 'joined';
-          const labels = { joined: '已连接线路', closed: '公网连接已断开。', failed: '公网连接失败，请核对地址和城市版本。',
+          const labels = { joined: '已连接线路', closed: '在线连接已断开。', failed: '在线连接失败，请核对地址和城市版本。',
             TICKET_REQUIRED: '此线路需要登录。', PACK_MISMATCH: '服务器城市版本与本机不兼容。',
             SERVER_FULL: '线路已满，请稍后再试。', CITY_DISABLED: '此服务器未开放所选城市。' };
           cityNotice(labels[next] ?? labels.failed);
@@ -347,7 +373,7 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, c
     } catch (error) {
       if (attempt !== cityAttempt) return;
       connecting = false;
-      cityNotice(accountErrors[error.code] ?? '公网连接失败，请核对地址和城市版本。');
+      cityNotice(accountErrors[error.code] ?? '在线连接失败，请核对地址和城市版本。');
       cityControls();
     }
   };

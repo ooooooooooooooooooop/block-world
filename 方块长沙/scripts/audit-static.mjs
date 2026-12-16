@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -73,7 +74,42 @@ export async function auditStatic(directory = 'dist', expectedTarget) {
   assert.ok(inline, 'Missing inline build info');
   assert.deepEqual(JSON.parse(inline[1]), info);
 
-  for (const path of coreFiles) requireFile(path);
+  if (info.target === 'public') {
+    for (const path of ['styles.css', 'manifest.webmanifest', 'sw.js', 'vendor/three/LICENSE']) requireFile(path);
+    assert.equal(info.bundled, true);
+    const manifestText = await read('bundle-manifest.json');
+    const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+    assert.equal(digest(manifestText), info.bundleFingerprint);
+    const bundles = JSON.parse(manifestText);
+    assert.equal(bundles.schemaVersion, 1);
+    const paths = Object.keys(bundles.files);
+    assert.deepEqual(paths.sort(), [...files.keys()].filter(path => path.startsWith('assets/bundles/')).sort());
+    assert.ok(![...files.keys()].some(path => /^src\/.*\.mjs$/.test(path)), 'Obsolete public source modules');
+    for (const [path, file] of Object.entries(bundles.files)) {
+      assert.match(path, /^assets\/bundles\/[\w-]+-[A-Z0-9]{8}\.js$/);
+      requireFile(path);
+      assert.equal(files.get(path), file.bytes, path);
+      const bytes = await readFile(join(directory, path));
+      assert.equal(digest(bytes), file.sha256, path);
+      checkPaths(bytes.toString('utf8'), path);
+      for (const edge of file.imports) assert.ok(paths.includes(edge.path), edge.path);
+    }
+    assert.ok(paths.includes(bundles.worker));
+    assert.equal(bundles.worker, bundles.entries['src/chunk-worker.mjs']);
+    const pageRefs = [...html.matchAll(/<script\b(?=[^>]*\btype=["']module["'])[^>]*\bsrc=["']([^"']+)["']/g)].map(m => m[1]);
+    const preloadRefs = [...html.matchAll(/<link\b(?=[^>]*\brel=["']modulepreload["'])[^>]*\bhref=["']([^"']+)["']/g)].map(m => m[1]);
+    for (const [refs, declared] of [[pageRefs, bundles.pageEntries], [preloadRefs, bundles.preloads]]) {
+      assert.ok(refs.length > 0);
+      assert.deepEqual(refs, declared.map(path => './' + path));
+      for (const path of declared) assert.ok(paths.includes(path), path);
+    }
+    const sw = await read('sw.js');
+    assert.match(info.cacheVersion, /^[a-f0-9]{20}$/);
+    assert.ok(sw.includes(`const VERSION = '${info.cacheVersion}'`));
+    assert.ok(sw.includes('const SMALL_SHELL = true') && sw.includes(JSON.stringify(pageRefs)));
+  } else {
+    for (const path of coreFiles) requireFile(path);
+  }
   const manifest = await readJson('manifest.webmanifest');
   assert.equal(manifest.start_url, './');
   assert.equal(manifest.scope, './');

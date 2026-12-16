@@ -86,6 +86,9 @@ async function checkCrossDistrictTrip(baseUrl){
   await page.evaluate(()=>window.__game.setManualSimulation(true));
   await beforeStart?.();
   await page.locator(button).click();
+  if(await page.locator('#character-editor:not([hidden])').count()){
+   await page.locator('#character-confirm').click();
+  }
   await page.locator('#welcome').waitFor({state:'hidden'});
  };
  const state=()=>page.evaluate(()=>window.__game.world.getState());
@@ -410,7 +413,7 @@ async function checkCrossDistrictTrip(baseUrl){
     console.log('QA cross-district profile restart');
     await tripContext.close();
     tripContext=null;
-    await open('#continue-button');
+    await open('#start-button');
     await page.waitForFunction(()=>!document.querySelector('#auto-walk').disabled,null,{timeout:150000});
     assert.equal(await page.evaluate(()=>window.__game.route?.itineraryStopKey),keys[3],await page.locator('#toast').textContent());
     assert.equal((await state()).autoWalk,false);
@@ -446,7 +449,7 @@ async function checkCrossDistrictTrip(baseUrl){
   }
   await tripContext.close();
   tripContext=null;
-  await open('#continue-button');
+  await open('#start-button');
   await page.keyboard.press('b');
   assert.match(await receipt(id).textContent(),/湘江夜景线.*4\/4/s);
   assert.equal(await card().isHidden(),true);
@@ -477,7 +480,7 @@ async function checkCrossDistrictTrip(baseUrl){
   assert.equal(album.photos.length,6);
   await tripContext.close();
   tripContext=null;
-  await open('#continue-button',photoProfile);
+  await open('#start-button',photoProfile);
   await page.keyboard.press('b');
   assert.match(await receipt('photo').textContent(),/地标留影集齐了.*5\/5/s);
   assert.equal(await card().isHidden(),true);

@@ -133,14 +133,16 @@ function worker(script = source, scope = origin) {
 test('static beta installs only core files and upgrades caches within its scope', async () => {
   const scope = new URL('beta/', origin).href;
   const prefix = 'bw-scope:%2Fbeta%2F:';
-  const sw = worker(source.replace('const SMALL_SHELL = false', 'const SMALL_SHELL = true'), scope);
+  const entry = './assets/bundles/app-ABCDE234.js';
+  const sw = worker(source.replace('const SMALL_SHELL = false', 'const SMALL_SHELL = true')
+    .replace('/* publicEntries */ []', JSON.stringify([entry]))
+    .replace(/\/\* buildModules \*\/ \[[^\]]*\]/, JSON.stringify([entry])), scope);
   const requested = [];
   sw.setNetwork(url => { requested.push(url); return new Response('online'); });
   await sw.caches.open(shell);
   await sw.caches.open(prefix + 'shell-previous');
   await sw.event('install');
-  assert.deepEqual(requested.sort(), ['', 'styles.css', 'manifest.webmanifest', 'src/app.mjs',
-    'src/city-context.mjs', 'src/profile-portable.mjs', 'src/online-client.mjs',
+  assert.deepEqual(requested.sort(), ['', 'styles.css', 'manifest.webmanifest', entry,
     'assets/ui/icon-192.png', 'assets/ui/icon-512.png'].map(path => new URL(path, scope).href).sort());
   assert.equal(sw.claimed, false);
   await sw.event('activate');
@@ -150,11 +152,16 @@ test('static beta installs only core files and upgrades caches within its scope'
   assert.ok(!sw.stores.has(prefix + 'shell-previous'));
   assert.equal(await sw.fetch('/data/chunks/0_0.json'), undefined);
   assert.equal((await sw.fetch('data/chunks/0_0.json')).status, 200);
+  for (const path of ['v1/session', 'city', 'health', 'assets/bundles/app-PREVIOUS.js']) {
+    assert.equal(await sw.fetch(path), undefined);
+  }
+  sw.setNetwork(() => assert.fail('Installed shell should stay on its own generation'));
+  assert.equal(await (await sw.fetch(entry)).text(), 'online');
 });
 
 test('manifest fields, PNG dimensions and HTML wiring', async () => {
   const manifest = JSON.parse(await readFile(new URL('manifest.webmanifest', root), 'utf8'));
-  assert.equal(manifest.name, '方块长沙');
+  assert.equal(manifest.name, '方块世界');
   assert.equal(manifest.short_name, manifest.name);
   assert.equal(manifest.start_url, './');
   assert.equal(manifest.scope, './');

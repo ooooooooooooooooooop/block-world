@@ -53,29 +53,33 @@ try {
   }
 
   await page.goto(new URL('?debug=1',local).href);
-  await page.locator('#welcome').waitFor();
+  await page.locator('#welcome[data-boot-state]').waitFor();
   assert.equal(await page.locator('html').getAttribute('lang'), 'zh-CN');
   await page.locator('#welcome-language').selectOption('en');
   assert.equal(await page.locator('html').getAttribute('lang'), 'en');
-  assert.match(await page.title(), /Block Changsha/);
-  await expectText('#welcome h1', /^Block Changsha$/);
+  assert.match(await page.title(), /Block World/);
+  await expectText('#welcome h1', /^Block World$/);
   await fits(['#welcome']);
   await page.setViewportSize({width:844,height:390});
   await fits(['#welcome']);
   await page.setViewportSize({width:390,height:844});
-  await expectText('#character-edit', /^Customize character$/);
+  await expectText('#character-edit', /^Character$/);
   await tap('#character-edit');
-  await expectText('#character-title', /^Customize character$/);
+  await expectText('#character-title', /^Create character$/);
   await page.locator('#character-hairStyle').selectOption('5');
+  await tap('#character-confirm');
   await page.locator('#welcome-language').selectOption('zh-CN');
-  await expectText('#character-title', /^捏脸$/);
+  await tap('#character-edit');
+  await expectText('#character-title', /^创建角色$/);
   assert.equal(await page.locator('#character-hairStyle').inputValue(), '5');
+  await tap('#character-cancel');
   await page.locator('#welcome-language').selectOption('en');
+  await tap('#character-edit');
   await expectText('#character-hairStyle option:checked', /^Ear-length bob$/);
   await expectText('#character-cancel', /^Cancel$/);
   await tap('#character-cancel');
   assert.equal(await page.evaluate(key => localStorage.getItem(key), PROGRESS_KEY), null);
-  await expectText('#start-button', /^Start roaming$/);
+  await expectText('#start-button', /^Single player$/);
   await tap('#start-button');
   await page.locator('#topbar').waitFor();
   assert.equal(await page.locator('#objectives').count(), 0);
@@ -189,11 +193,11 @@ try {
 
   await page.waitForFunction(() => navigator.serviceWorker.controller);
   await page.reload({waitUntil:'domcontentloaded'});
-  await page.locator('#welcome').waitFor();
+  await page.locator('#welcome[data-boot-state]').waitFor();
   assert.equal(await page.locator('#welcome-language').inputValue(), 'en');
   assert.equal(await page.locator('html').getAttribute('lang'), 'en');
   assert.equal(await page.evaluate(key => localStorage.getItem(key), LOCALE_KEY), 'en');
-  await expectText('#welcome h1', /^Block Changsha$/);
+  await expectText('#welcome h1', /^Block World$/);
   await verifyReloadedSave();
   await page.waitForFunction(async () => {
     const files = ['src/i18n.mjs','src/i18n-en.mjs','data/poi-narratives-en.json','data/audio-guides-en.json','data/walk-stories-en.json'];
@@ -201,12 +205,12 @@ try {
   });
   await context.setOffline(true);
   await page.reload({waitUntil:'domcontentloaded'});
-  await page.locator('#welcome').waitFor();
-  await expectText('#welcome h1', /^Block Changsha$/);
+  await page.locator('#welcome[data-boot-state]').waitFor();
+  await expectText('#welcome h1', /^Block World$/);
   assert.equal(await page.locator('html').getAttribute('lang'), 'en');
   await verifyReloadedSave();
   await context.setOffline(false);
-  await tap('#continue-button');
+  await tap('#start-button');
   await tool('#album-button');
   await expectText('#album-title', /My Changsha Album/);
   await page.locator('.album-item').waitFor();
@@ -245,7 +249,7 @@ try {
   });
   assert.deepEqual(budget.english, budget.chinese);
   assert.equal(await page.locator('html').getAttribute('lang'), 'zh-CN');
-  await expectText('#settings-title', /^漫游设置$/);
+  await expectText('#settings-title', /^生活设置$/);
   await expectText('#guide-sound-button', /^语音导览：/);
   assert.equal((await readSave()).locale, 'zh-CN');
   assert.deepEqual(Object.keys((await readSave()).journey.photos), Object.keys(before.journey.photos));

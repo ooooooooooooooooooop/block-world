@@ -45,6 +45,7 @@ export async function openFishingPage(browser, baseUrl, errors, viewport = {widt
   await page.goto(new URL('?debug=1', baseUrl).href);
   await page.locator('#welcome[data-boot-state="ready"]').waitFor({timeout: 120_000});
   await page.locator('#start-button').click();
+  await page.locator('#character-confirm').click();
   return page;
 }
 
@@ -232,7 +233,7 @@ async function runFishingSuite(browser, baseUrl) {
   assert.equal(beforeReload.fishReceipts[kept.id].rodSku, 'basic-rod');
   assert.equal(beforeReload.fishReceipts[kept.id].baitSku, 'plain-bait');
   await page.reload();
-  await page.locator('#continue-button').click({timeout: 120_000});
+  await page.locator('#start-button').click({timeout: 120_000});
   assert.deepEqual(await ledger(page), beforeReload);
   await reachFishingBank(page);
   await page.evaluate(() => window.__game.setManualSimulation(true));

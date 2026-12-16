@@ -76,7 +76,7 @@ const shellUrls = new Set(shellPaths.filter(path => !lazyRoomModules.has(path)).
 // Static visitors cache the rest of the app as it loads. No world data or
 // optional media should be downloaded just to install the worker.
 const installUrls = SMALL_SHELL ? ['./','./styles.css','./manifest.webmanifest',
-  './src/app.mjs','./src/city-context.mjs','./src/profile-portable.mjs','./src/online-client.mjs',
+  .../* publicEntries */ [],
   './assets/ui/icon-192.png','./assets/ui/icon-512.png',
 ].map(path => new URL(path,scope).href) : shellUrls;
 const entry = scope.href;
@@ -86,12 +86,14 @@ function classify(url, navigation = false) {
   const path = url.pathname.slice(scope.pathname.length);
   let decodedPath;
   try { decodedPath = decodeURIComponent(path); } catch { return; }
+  if (/^(?:city|health)(?:\/|$)/i.test(decodedPath)) return;
   if (/(?:^|\/)(?:v1|accounts?|[^/]*ticket[^/]*|__game_[^/]*|__stage7_[^/]*)(?:\/|$)/i.test(decodedPath)) return;
   if ([...url.searchParams.keys()].some(key => /ticket|token|session|account/i.test(key))) return;
   if (path === '' || path === 'index.html') return {name: SHELL, key: entry};
   if (navigation) return;
   const key = url.href;
   if (shellUrls.has(key)) return {name: SHELL, key};
+  if (SMALL_SHELL && path.startsWith('assets/bundles/')) return;
   if (/^(?:src\/.*\.mjs|data\/(?!raw\/).*\.(?:json|geojson)|(?:assets|vendor)\/.+)$/.test(path)) {
     if(path.startsWith('src/') || path.startsWith('vendor/'))return {name:SHELL,key};
     return {name:path.startsWith('data/') ? DATA : MEDIA, key};
@@ -188,6 +190,12 @@ self.addEventListener('fetch', event => {
       return hit;
     };
     try {
+      // Open tabs keep their installed HTML, stylesheet and hashed modules
+      // together until this worker yields to the next release.
+      if (SMALL_SHELL && target.name === SHELL) {
+        const hit = await cached();
+        if (hit) return hit;
+      }
       // Read deployed modules and their bound catalogs together, even while
       // a newly installed worker is waiting for another tab to close.
       const fresh = await fetch(request);
