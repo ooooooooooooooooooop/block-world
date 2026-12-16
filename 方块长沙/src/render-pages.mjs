@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RENDER_CELL_METRES } from './render-batches.mjs';
+import { SCENIC_QUERY_LAYER } from './scenic-static-batches.mjs';
 
 export const RENDER_DOMAINS = Object.freeze(['static-shell', 'mutable-slot', 'dynamic-entity']);
 export const DEFAULT_LOD_BANDS = Object.freeze({ near: 35, mid: 100, hysteresis: 0.1 });
@@ -51,7 +52,7 @@ function prepareItem(item, index, enabled) {
     pageKey, materialSignature, material.uuid, lodTier, castShadow, receiveShadow, layerMask, visibilityKey,
   ]) : null;
   return { key, pageKey, pageX, pageZ, position, transform, slotId, domain, geometry, material,
-    renderMatrix: matrix, castShadow, receiveShadow, layerMask, visibilityKey, object };
+    renderMatrix: matrix, castShadow, receiveShadow, layerMask, visibilityKey, object, sourceMesh: item.sourceMesh };
 }
 
 function drawCalls(object) {
@@ -90,72 +91,150 @@ function supportsInstancedNormals({ elements: e }) {
   return perpendicular(0, 4) && perpendicular(0, 8) && perpendicular(4, 8);
 }
 
-function buildPage(page) {
+function* mergeBatches(items) {
+  let batch = [], vertices = 0;
+  for (const item of items) {
+    const geometry = item.geometry;
+    const count = Math.max(geometry.index?.count ?? 0, geometry.attributes.position?.count ?? 0);
+    if (batch.length && (vertices + count > 8192 || batch.length === 128)) {
+      yield batch;
+      batch = [];
+      vertices = 0;
+    }
+    batch.push(item);
+    vertices += count;
+  }
+  if (batch.length) yield batch;
+}
+
+function pageMatrix(item, x, z) {
+  return item.transform.clone().setPosition(
+    item.transform.elements[12] - x, item.transform.elements[13], item.transform.elements[14] - z);
+}
+
+function* groupByGeometryFormat(items) {
+  const byFormat = new Map();
+  for (const item of items) {
+    const geometry = item.geometry;
+    const attrs = Object.entries(geometry.attributes).sort(([a], [b]) => a.localeCompare(b));
+    // Already uploaded draws, GPU-only, interleaved and packed attributes
+    // keep their original buffer. Identical geometry can still be instanced.
+    const format = item.keepGeometry || attrs.some(([name, attr]) => !attr.isBufferAttribute || attr.isFloat16BufferAttribute ||
+      (['position', 'normal', 'tangent'].includes(name) && !(attr.array instanceof Float32Array)))
+      ? item : JSON.stringify([Boolean(geometry.index), attrs.map(([name, attr]) =>
+        [name, attr.itemSize, attr.normalized, attr.array.constructor.name, attr.gpuType])]);
+    if (!byFormat.has(format)) byFormat.set(format, []);
+    byFormat.get(format).push(item);
+    yield;
+  }
+  return byFormat;
+}
+
+function* mergePageBatch(items, x, z) {
+  const copies = [];
+  try {
+    for (const item of items) {
+      const copy = item.geometry.clone();
+      copies.push(copy);
+      copy.applyMatrix4(pageMatrix(item, x, z));
+      yield;
+    }
+    return mergeGeometries(copies);
+  } finally {
+    copies.forEach(copy => copy.dispose());
+  }
+}
+
+// Prepare the geometry the owner will draw while the shared page is pending.
+// Keep those same buffers through swaps, including pages spanning two owners.
+function* prepareStreamingPage(slots, mountMerged) {
+  const items = [...slots.values()], first = items[0];
+  if (items.length > 1 && !items.every(item =>
+    item.geometry === first.geometry && supportsInstancedNormals(item.transform))) {
+    const formats = yield* groupByGeometryFormat(items);
+    for (const bucket of formats.values()) for (const batch of mergeBatches(bucket)) {
+      if (batch.length < 2) continue;
+      const { pageX, pageZ } = first;
+      const geometry = yield* mergePageBatch(batch, pageX, pageZ);
+      if (!geometry) continue; // Incompatible attributes retain independent draws.
+      const draw = configureMesh(new THREE.Mesh(geometry, first.material), first);
+      mountMerged(draw, pageX, pageZ);
+      for (const item of batch) {
+        item.sourceMesh.userData.scenicStaticSource = true;
+        item.sourceMesh.layers.set(SCENIC_QUERY_LAYER);
+        slots.delete(item.slotId);
+      }
+      const source = batch[0];
+      slots.set(source.slotId, { ...source, geometry, sourceMesh: draw, sourceCount: batch.length,
+        transform: new THREE.Matrix4().makeTranslation(pageX, 0, pageZ) });
+      yield;
+    }
+  }
+  for (const item of slots.values()) item.keepGeometry = true;
+}
+
+function* buildPage(page) {
   const group = new THREE.Group();
   const owned = [];
-  const items = [...page.owners.values()].flatMap(slots => [...slots.values()]);
+  const items = [];
+  let canInstance = true, unbatched = 0;
+  for (const slots of page.owners.values()) for (const item of slots.values()) {
+    if (items.length && item.geometry !== items[0].geometry) canInstance = false;
+    canInstance &&= supportsInstancedNormals(item.transform);
+    if (item.material.visible) unbatched += item.sourceCount ?? 1;
+    items.push(item);
+    yield;
+  }
   const first = items[0];
-  const local = item => item.transform.clone().setPosition(
-    item.transform.elements[12] - page.x, item.transform.elements[13], item.transform.elements[14] - page.z,
-  );
+  const local = item => pageMatrix(item, page.x, page.z);
+  let complete = false;
   try {
-    if (items.length > 1 && items.every(item =>
-      item.geometry === first.geometry && supportsInstancedNormals(item.transform))) {
+    if (items.length > 1 && canInstance) {
       const mesh = configureMesh(new THREE.InstancedMesh(first.geometry, first.material, items.length), first);
       owned.push(mesh);
-      items.forEach((item, index) => mesh.setMatrixAt(index, local(item)));
+      mesh.boundingSphere = new THREE.Sphere();
+      if (!first.geometry.boundingSphere) first.geometry.computeBoundingSphere();
+      const bound = new THREE.Sphere();
+      for (const [index, item] of items.entries()) {
+        const matrix = local(item);
+        mesh.setMatrixAt(index, matrix);
+        mesh.boundingSphere.union(bound.copy(first.geometry.boundingSphere).applyMatrix4(matrix));
+        yield;
+      }
       mesh.instanceMatrix.needsUpdate = true;
-      mesh.computeBoundingSphere();
       group.add(mesh);
     } else {
-      const byFormat = new Map();
-      for (const item of items) {
-        const geometry = item.geometry;
-        const attrs = Object.entries(geometry.attributes).sort(([a], [b]) => a.localeCompare(b));
-        // Preserve GPU-only, interleaved and packed data on source geometries.
-        const format = attrs.some(([name, attr]) => !attr.isBufferAttribute || attr.isFloat16BufferAttribute ||
-          (['position', 'normal', 'tangent'].includes(name) && !(attr.array instanceof Float32Array)))
-          ? item : JSON.stringify([Boolean(geometry.index), attrs.map(([name, attr]) =>
-            [name, attr.itemSize, attr.normalized, attr.array.constructor.name, attr.gpuType])]);
-        if (!byFormat.has(format)) byFormat.set(format, []);
-        byFormat.get(format).push(item);
-      }
-      for (const compatible of byFormat.values()) {
+      const byFormat = yield* groupByGeometryFormat(items);
+      // Bound the non-interruptible Three.js merge. Large individual meshes
+      // keep their original buffer rather than copying it into a giant page.
+      for (const bucket of byFormat.values()) for (const compatible of mergeBatches(bucket)) {
         if (compatible.length === 1) {
           const item = compatible[0];
           const mesh = makeMesh(item);
           mesh.matrix.copy(local(item));
           group.add(mesh);
+          yield;
           continue;
         }
-        const copies = [];
-        try {
-          for (const item of compatible) {
-            const copy = item.geometry.clone();
-            copies.push(copy);
-            copy.applyMatrix4(local(item));
-          }
-          const geometry = mergeGeometries(copies);
-          if (!geometry) throw new Error('Incompatible render page geometry');
-          owned.push(geometry);
-          geometry.computeBoundingSphere();
-          group.add(configureMesh(new THREE.Mesh(geometry, first.material), first));
-        } finally {
-          copies.forEach(copy => copy.dispose());
-        }
+        const geometry = yield* mergePageBatch(compatible, page.x, page.z);
+        if (!geometry) throw new Error('Incompatible render page geometry');
+        owned.push(geometry);
+        geometry.computeBoundingSphere();
+        group.add(configureMesh(new THREE.Mesh(geometry, first.material), first));
       }
     }
-    return { group, owned, unbatched: items.filter(item => item.material.visible).length };
-  } catch (error) {
-    owned.forEach(resource => resource.dispose());
-    throw error;
+    complete = true;
+    return { group, owned, items, owners: new Set(page.owners.keys()), unbatched };
+  } finally {
+    if (!complete) owned.forEach(resource => resource.dispose());
   }
 }
 
 /** Supply visible instances only. Source geometry/material stay caller-owned and
  * immutable while referenced by a static page. Independent object transforms
  * remain live relative to their world anchor. */
-export function createRenderPages({ enabled = true } = {}) {
+export function createRenderPages({ enabled = true, scheduler, maxPagesPerFrame = 2, prepareUpload, onSwap } = {}) {
+  if (!Number.isSafeInteger(maxPagesPerFrame) || maxPagesPerFrame < 1) throw new RangeError('Invalid frame page limit');
   const root = new THREE.Group();
   const independent = new THREE.Group();
   root.add(independent);
@@ -166,11 +245,48 @@ export function createRenderPages({ enabled = true } = {}) {
   let ox = 0;
   let oz = 0;
   let version = 0;
+  const pageTask = Symbol('render page rebuild');
+  let scheduled = false, frameId, frameCount = 0;
+  const retiringOwners = new Map();
 
-  function replaceOwner(ownerId, items) {
+  function schedule() {
+    if (!scheduler || scheduled || !dirty.size) return;
+    scheduled = true;
+    scheduler.enqueueTask({
+      id: pageTask, kind: 'chunk-pageRebuild', priority: 'visible', estimatedMs: 0.2,
+      onCancel(error) {
+        scheduled = false;
+        if (!error) return;
+        const key = dirty.values().next().value, page = pages.get(key);
+        if (!page) return;
+        abandonCandidate(page);
+        // Allocation can fail while replacing a page. Its original source
+        // meshes are still drawable and owners awaiting retirement can release.
+        if (!page.owners.size || page.rendered?.items.every(item => item.sourceMesh)) {
+          swapPage(key, page);
+        }
+        dirty.delete(key);
+        console.warn('Render page preparation failed', key, error);
+        schedule();
+      },
+      step(ctx) {
+        if (frameId !== ctx.frameId) { frameId = ctx.frameId; frameCount = 0; }
+        if (frameCount >= maxPagesPerFrame || ctx.now() >= ctx.deadline) {
+          ctx.defer();
+          return 'continue';
+        }
+        frameCount += commitDirtyPages({ maxPagesPerFrame: 1, deadline: Math.min(ctx.deadline, ctx.now() + .5), now: ctx.now, ctx });
+        if (dirty.size) return 'continue';
+        scheduled = false;
+        return 'done';
+      },
+    });
+  }
+
+  function replaceOwner(ownerId, items, prepared) {
     const previous = owners.get(ownerId);
-    const next = { pages: new Map(), handles: new Map(), mutable: false };
-    for (const item of items) {
+    const next = prepared ?? { pages: new Map(), handles: new Map(), mutable: false };
+    for (const item of prepared ? [] : items) {
       next.mutable ||= item.domain === 'mutable-slot';
       if (item.key !== null) {
         if (!next.pages.has(item.key)) next.pages.set(item.key, new Map());
@@ -201,6 +317,7 @@ export function createRenderPages({ enabled = true } = {}) {
         pages.set(key, { x: item.pageX, z: item.pageZ, pageKey: item.pageKey, owners: new Map() });
       }
       const page = pages.get(key);
+      abandonCandidate(page);
       if (after) page.owners.set(ownerId, after);
       else page.owners.delete(ownerId);
       dirty.add(key);
@@ -217,7 +334,15 @@ export function createRenderPages({ enabled = true } = {}) {
     }
     if (items.length) owners.set(ownerId, next);
     else owners.delete(ownerId);
+    schedule();
     return new Map([...next.handles].map(([id, { anchor, object }]) => [id, { anchor, object }]));
+  }
+
+  function abandonCandidate(page) {
+    page.build?.return();
+    page.build = null;
+    page.candidate?.owned.forEach(resource => resource.dispose());
+    page.candidate = page.uploads = null;
   }
 
   function upsertOwner(ownerId, items) {
@@ -245,7 +370,7 @@ export function createRenderPages({ enabled = true } = {}) {
     return replaceOwner(ownerId, visible);
   }
 
-  function commitDirtyPages({ maxPagesPerFrame = Infinity } = {}) {
+  function commitDirtyPages({ maxPagesPerFrame = Infinity, deadline = Infinity, now = () => 0, ctx } = {}) {
     if (maxPagesPerFrame !== Infinity && (!Number.isInteger(maxPagesPerFrame) || maxPagesPerFrame < 0)) {
       throw new RangeError('Invalid page commit budget');
     }
@@ -253,24 +378,80 @@ export function createRenderPages({ enabled = true } = {}) {
     for (const key of dirty) {
       if (committed >= maxPagesPerFrame) break;
       const page = pages.get(key);
-      const previous = page.rendered;
-      const next = page.owners.size ? buildPage(page) : undefined;
-      if (next) {
-        next.group.position.set(page.x - ox, 0, page.z - oz);
-        root.add(next.group);
-      } else pages.delete(key);
-      previous?.group.removeFromParent();
-      page.rendered = next;
-      page.version = ++version;
+      let next = page.candidate;
+      if (page.owners.size && !next) {
+        page.build ??= buildPage(page);
+        let result;
+        do { result = page.build.next(); } while (!result.done && now() < deadline);
+        if (!result.done) break;
+        next = page.candidate = result.value;
+        page.build = null;
+        if (ctx) {
+          page.uploads = prepareUpload?.(next);
+          if (page.uploads?.pending) {
+            ctx.setKind('chunk-upload');
+            break;
+          }
+        }
+      }
+      if (ctx && page.uploads?.pending) {
+        page.uploads.step(ctx);
+        if (!page.uploads.pending) ctx.setKind('chunk-pageRebuild');
+        break;
+      }
+      page.candidate = page.uploads = null;
+      swapPage(key, page, next);
       dirty.delete(key);
       committed++;
-      previous?.owned.forEach(resource => resource.dispose());
     }
     return committed;
   }
 
+  function swapPage(key, page, next) {
+    const previous = page.rendered;
+    if (next) {
+      next.group.position.set(page.x - ox, 0, page.z - oz);
+      root.add(next.group);
+    } else if (!page.owners.size) pages.delete(key);
+    previous?.group.removeFromParent();
+    for (const item of previous?.items ?? []) if (item.sourceMesh) item.sourceMesh.layers.mask = item.layerMask;
+    for (const item of next?.items ?? []) if (item.sourceMesh) {
+      item.sourceMesh.userData.scenicStaticSource = true;
+      item.sourceMesh.layers.set(SCENIC_QUERY_LAYER);
+    }
+    page.rendered = next;
+    page.version = ++version;
+    previous?.owned.forEach(resource => resource.dispose());
+    for (const owner of previous?.owners ?? []) {
+      const retiring = retiringOwners.get(owner);
+      if (retiring && --retiring.remaining === 0) {
+        retiringOwners.delete(owner);
+        retiring.release();
+      }
+    }
+    onSwap?.();
+  }
+
   return {
     root, upsertOwner, commitDirtyPages,
+    prepareStaticOwner(items, onIndependent, mountMerged) {
+      const next = { pages: new Map(), handles: new Map(), mutable: false };
+      return (function* () {
+        for (const [index, source] of items.entries()) {
+          const item = prepareItem(source, index, enabled);
+          if (item.key === null) {
+            // These sources retain the original scene mesh and its draw state.
+            onIndependent?.(item);
+            continue;
+          }
+          if (!next.pages.has(item.key)) next.pages.set(item.key, new Map());
+          next.pages.get(item.key).set(item.slotId, item);
+          yield;
+        }
+        if (mountMerged) for (const slots of next.pages.values()) yield* prepareStreamingPage(slots, mountMerged);
+        return owner => replaceOwner(owner, items, next);
+      })();
+    },
     // Use the aggregate signature as identity and only intersecting caster
     // records when computing a static shadow cache key.
     getCommittedPages() {
@@ -280,6 +461,12 @@ export function createRenderPages({ enabled = true } = {}) {
       }] : []);
     },
     removeOwner: ownerId => replaceOwner(ownerId, []),
+    afterLastPage(owner, release) {
+      let remaining = 0;
+      for (const page of pages.values()) if (page.rendered?.owners.has(owner)) remaining++;
+      if (remaining) retiringOwners.set(owner, { remaining, release });
+      else release();
+    },
     setOriginOffset(x, z) {
       if (![x, z].every(Number.isFinite)) throw new TypeError('Invalid render origin');
       ox = x;
@@ -303,6 +490,7 @@ export function createRenderPages({ enabled = true } = {}) {
     },
     dispose() {
       for (const ownerId of owners.keys()) replaceOwner(ownerId, []);
+      scheduler?.cancelTask(pageTask);
       commitDirtyPages();
     },
   };

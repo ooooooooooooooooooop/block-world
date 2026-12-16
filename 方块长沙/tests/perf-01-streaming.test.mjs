@@ -7,6 +7,49 @@ import {createEnvironmentKit,environmentColliders,environmentParts,resolveEnviro
 import {voxelTreeCrown,voxelTreeLook} from '../src/environment-variants.mjs';
 import {coverTrees,readGroundCover} from '../src/ground-cover.mjs';
 import {partitionRenderItems} from '../src/render-batches.mjs';
+import {createBudgetedChunkStreaming,neighborPriority} from '../src/chunk-streaming.mjs';
+import {createFrameBudgetScheduler} from '../src/frame-budget.mjs';
+
+test('budgeted streaming reserves critical capacity, reprioritizes turns and aborts stale fetches',async()=>{
+ const scheduler=createFrameBudgetScheduler({enabled:false});
+ const sources=Object.fromEntries(['0_0','1_0','-1_0','0_1','0_-1','9_9'].map(key=>[key,key]));
+ const fetches=[],keep=new Set(Object.keys(sources)),published=[];
+ let fx=1;
+ const stream=createBudgetedChunkStreaming({scheduler,useWorker:false,sources,maxBackgroundChunks:1,
+  keep:key=>keep.has(key),priority:key=>neighborPriority(key,{cx:0,cz:0,fx,fz:0,nearby:keep.has(key)}),
+  fetchChunk(key,signal){
+   const {promise,resolve}=Promise.withResolvers();
+   fetches.push({key,signal,resolve});
+   return promise;
+  },onPublish:key=>{published.push(key);return key;}});
+ const pump=()=>{scheduler.beginFrame();stream.pump();};
+ const left=stream.request('-1_0'),side=stream.request('0_1'),ahead=stream.request('1_0');
+ pump();
+ assert.deepEqual(fetches.map(f=>f.key),['1_0']);
+ const pin=stream.request('9_9',true),foot=stream.request('0_0');
+ pump();
+ assert.deepEqual(fetches.map(f=>f.key),['1_0','0_0','9_9']);
+ fx=-1;
+ keep.delete('9_9');
+ stream.cancelStale();
+ assert.equal(fetches[0].signal.aborted,true);
+ assert.equal(fetches[2].signal.aborted,false);
+ assert.equal(await ahead,null);
+ for(const f of fetches)f.resolve({key:f.key,terrain:{resolution:2,size:16,heights:[0,0,0,0]}});
+ await new Promise(setImmediate);
+ pump();
+ assert.equal(await foot,'0_0');
+ assert.equal(await pin,'9_9');
+ pump();
+ assert.equal(fetches.at(-1).key,'-1_0');
+ keep.delete('-1_0');keep.delete('0_1');
+ stream.cancelStale();
+ assert.equal(await left,null);assert.equal(await side,null);
+ assert.equal(fetches.at(-1).signal.aborted,true);
+ assert.deepEqual(published,['0_0','9_9']);
+ stream.dispose();
+ assert.equal(scheduler.pendingTasks,0);
+});
 
 test('streaming commits one build per pump in priority and lexical order',async()=>{
  const keys=['e','d','c','b','a','f','g','h','i'],built=[];

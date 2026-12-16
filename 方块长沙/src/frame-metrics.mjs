@@ -65,6 +65,10 @@ export function createFrameMetrics({ windowSize = 120, crossChunkSpikeMs = 34 } 
         stage, summarize(frames.map(f => f.overflowMs[stage] ?? 0)),
       ])),
       chunkSliceMs: summarize(frames.flatMap(f => [...f.chunkSlices.values()].flat())),
+      chunkPhaseMs: Object.fromEntries(['publish', 'pageRebuild', 'upload', 'preparePublish'].map(phase => {
+        const samples = frames.flatMap(frame => frame.chunkSlices.get('chunk-' + phase) ?? []);
+        return [phase, { ...summarize(samples), over8ms: samples.filter(ms => ms > 8).length }];
+      })),
       chunkFrameTotalMs: summarize(frames.map(f => f.chunkFrameTotalMs)),
       maxTaskAgeMs: frames.reduce((max, frame) => Math.max(max, frame.maxTaskAgeMs), 0),
       longTaskCount: frames.reduce((count, frame) => count + frame.longTaskCount, 0),

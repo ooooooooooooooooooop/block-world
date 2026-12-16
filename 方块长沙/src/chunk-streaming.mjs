@@ -12,35 +12,68 @@ export function shouldShortCircuitOfflineChunkLoad(nav = globalThis.navigator) {
 
 export { createStartupScheduler as createChunkStreamingScheduler } from './startup-scheduler.mjs';
 
-const priorities = ['explicit', 'underfoot', 'near', 'visible', 'prefetch'];
+export function neighborPriority(key, { cx, cz, fx, fz, pinned, ahead, nearby }) {
+  const [ix, iz] = key.split('_').map(Number);
+  if (ix === cx && iz === cz) return 'underfoot';
+  if (pinned) return 'explicit';
+  if (ahead || (nearby && (ix - cx) * fx + (iz - cz) * fz > 0)) return 'near';
+  return nearby ? 'visible' : 'prefetch';
+}
 
 // Adapt the pipeline's rejecting request API to the world's nullable load result.
 export function createBudgetedChunkStreaming({
   scheduler, resourceRegistry, useWorker, createWorker, sources, keep, priority, prepare,
   fetchChunk, onChange, onError, stageSteps, onPublish, onDetach, onRollback,
+  maxBackgroundChunks = 2, maxUploadBytesPerFrame, maxMaterialVariantsPerFrame,
 }) {
   const tasks = new Map();
+  const active = new Set();
+  if (!Number.isSafeInteger(maxBackgroundChunks) || maxBackgroundChunks < 1) throw new RangeError('Invalid background chunk limit');
+  const critical = rank => rank === 'explicit' || rank === 'underfoot';
+  function canStart(key, rank) {
+    if (rank === 'underfoot') return true;
+    let background = 0, destinations = 0;
+    for (const task of active) {
+      if (!critical(task.priority)) background++;
+      else if (task.priority === 'explicit') destinations++;
+    }
+    if (background + destinations >= maxBackgroundChunks + 1) return false;
+    return critical(rank) || background < maxBackgroundChunks;
+  }
   const pipeline = createChunkPipeline({
     scheduler, resourceRegistry, useWorker, createWorker, stageSteps, onPublish, onDetach, onRollback,
+    canStart, maxUploadBytesPerFrame, maxMaterialVariantsPerFrame,
     onError: (error, key) => onError?.(key, error, 'building'),
   });
-  function promote(key, task, next) {
-    if (priorities.indexOf(next) >= priorities.indexOf(task.priority)) return;
+  function rankFor(key, explicit) {
+    const next = priority(key);
+    return explicit && next !== 'underfoot' ? 'explicit' : next;
+  }
+  function refresh(key, task) {
+    const next = rankFor(key, task.explicit);
+    if (task.priority === next) return;
     task.priority = next;
-    pipeline.requestChunk(key, undefined, { priority: next });
+    pipeline.reprioritize(key, next);
+  }
+  function cancel(key, task) {
+    if (!pipeline.cancelChunk(key, undefined, { interruptDecode: true })) return;
+    tasks.delete(key);
+    active.delete(task);
   }
   return {
     request(key, explicit = false) {
       const source = sources[key];
       if (!source) return Promise.resolve(null);
-      const rank = explicit ? 'explicit' : priority(key);
+      const rank = rankFor(key, explicit);
       const existing = tasks.get(key);
       if (existing) {
-        promote(key, existing, rank);
+        existing.explicit ||= explicit;
+        refresh(key, existing);
         return existing.promise;
       }
-      const task = { priority: rank, phase: 'fetching' };
+      const task = { explicit, priority: rank, phase: 'fetching' };
       task.promise = pipeline.requestChunk(key, async signal => {
+        active.add(task);
         let dependency;
         try { dependency = prepare?.(key); }
         catch (error) { task.phase = 'building'; throw error; }
@@ -53,6 +86,7 @@ export function createBudgetedChunkStreaming({
         if (error.name !== 'AbortError') onError?.(key, error, task.phase);
         return null;
       }).finally(() => {
+        active.delete(task);
         if (tasks.get(key) === task) tasks.delete(key);
         onChange?.();
       });
@@ -62,12 +96,23 @@ export function createBudgetedChunkStreaming({
     },
     cancelStale() {
       for (const [key, task] of tasks) {
-        if (task.priority === 'explicit') continue;
-        if (keep(key)) promote(key, task, priority(key));
-        else if (pipeline.cancelChunk(key)) tasks.delete(key);
+        if (task.explicit || keep(key)) refresh(key, task);
+        else cancel(key, task);
+      }
+      // A turn can leave every speculative slot occupied by former front
+      // neighbors. Reclaim one outstanding fetch for the new forward edge.
+      const waitingAhead = [...tasks.values()].some(task => task.priority === 'near' && !active.has(task));
+      if (waitingAhead && !canStart(undefined, 'near')) {
+        for (const [key, task] of tasks) {
+          if (active.has(task) && task.phase === 'fetching' && ['visible', 'prefetch'].includes(task.priority)) {
+            cancel(key, task);
+            break;
+          }
+        }
       }
     },
     pump() { return scheduler.drainBudget('chunks'); },
+    createUploadBatch: pipeline.createUploadBatch,
     has: key => tasks.has(key),
     get size() { return tasks.size; },
     retire: key => pipeline.retireChunk(key),

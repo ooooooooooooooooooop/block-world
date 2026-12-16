@@ -10,8 +10,99 @@ export const DEFAULT_PIPELINE_LIMITS = Object.freeze({
   sliceTargetMs: 0.5,
 });
 
-const priorityOrder = ['explicit', 'underfoot', 'near', 'visible', 'prefetch'];
+export const chunkPriorities = Object.freeze(['underfoot', 'explicit', 'near', 'visible', 'prefetch']);
 const abortError = message => new DOMException(message, 'AbortError');
+
+// Prepare Three's external-buffer representation without losing CPU attributes
+// used by picking, collision and geometry merging. Only chunk-owned static
+// buffers enter here. Context loss or a subsequent edit restores native upload.
+export function createChunkBufferUploads(gl) {
+  const live = new Set();
+  const enrolled = new WeakSet();
+  const types = new Map([[Float32Array, gl?.FLOAT], [Uint32Array, gl?.UNSIGNED_INT],
+    [Int32Array, gl?.INT], [Uint16Array, gl?.UNSIGNED_SHORT], [Int16Array, gl?.SHORT],
+    [Uint8Array, gl?.UNSIGNED_BYTE], [Uint8ClampedArray, gl?.UNSIGNED_BYTE], [Int8Array, gl?.BYTE]]);
+
+  function queueBuffers(owner, attributes, queueUpload, geometry) {
+    if (!gl?.bufferSubData || !owner || enrolled.has(owner)) return;
+    enrolled.add(owner);
+    const restores = [];
+    let released = false;
+    function release() {
+      if (released) return;
+      released = true;
+      owner.removeEventListener('dispose', release);
+      for (const restore of restores) restore();
+      live.delete(release);
+      enrolled.delete(owner);
+    }
+    live.add(release);
+    owner.addEventListener('dispose', release);
+    for (const [name, source] of attributes) {
+      if (!source?.isBufferAttribute || source.isGLBufferAttribute || source.usage !== gl.STATIC_DRAW) continue;
+      const { array } = source;
+      const type = source.isFloat16BufferAttribute ? gl.HALF_FLOAT : types.get(array.constructor);
+      if (type === undefined || !array.byteLength) continue;
+      const dest = name === null ? gl.ELEMENT_ARRAY_BUFFER : gl.ARRAY_BUFFER;
+      const binding = name === null ? gl.ELEMENT_ARRAY_BUFFER_BINDING : gl.ARRAY_BUFFER_BINDING;
+      const assign = value => {
+        if (!geometry) owner[name] = value;
+        else if (name === null) geometry.index = value;
+        else geometry.attributes[name] = value;
+      };
+      let buffer, view;
+      restores.push(() => {
+        if (view) assign(source);
+        if (buffer && !gl.isContextLost()) gl.deleteBuffer(buffer);
+      });
+      queueUpload({ bytes: array.byteLength, upload({ offset, bytes }) {
+        if (released || gl.isContextLost()) return;
+        const previous = gl.getParameter(binding);
+        try {
+          if (!buffer) {
+            buffer = gl.createBuffer();
+            if (!buffer) throw new Error('Cannot allocate chunk buffer');
+            gl.bindBuffer(dest, buffer);
+            gl.bufferData(dest, array.byteLength, gl.STATIC_DRAW);
+          } else gl.bindBuffer(dest, buffer);
+          gl.bufferSubData(dest, offset, new Uint8Array(array.buffer, array.byteOffset + offset, bytes));
+        } finally { gl.bindBuffer(dest, previous); }
+        if (offset + bytes !== array.byteLength) return;
+        // WebGLAttributes consumes the same public fields as GLBufferAttribute.
+        // The prototype retains Three's typed CPU getters and clone semantics.
+        view = Object.assign(Object.create(source), { isGLBufferAttribute: true, buffer, type,
+          elementSize: array.BYTES_PER_ELEMENT });
+        Object.defineProperty(view, 'needsUpdate', { set(value) {
+          if (value) { release(); source.needsUpdate = true; }
+        } });
+        assign(view);
+        source.onUploadCallback();
+      } });
+    }
+    // Three normally assumes external position buffers are GPU-only. Bounds
+    // still use the authoritative CPU position data, including explicit refits.
+    if (!geometry) return;
+    const position = geometry.attributes.position;
+    for (const method of ['computeBoundingBox', 'computeBoundingSphere']) {
+      const original = geometry[method];
+      geometry[method] = function () {
+        const current = this.attributes.position;
+        if (current?.isGLBufferAttribute) this.attributes.position = position;
+        try { return original.call(this); } finally { if (current) this.attributes.position = current; }
+      };
+      restores.push(() => { geometry[method] = original; });
+    }
+  }
+  return {
+    queueGeometry(geometry, queue) {
+      queueBuffers(geometry, [...Object.entries(geometry.attributes), [null, geometry.index]], queue, geometry);
+    },
+    queueInstances(mesh, queue) {
+      queueBuffers(mesh, [['instanceMatrix', mesh.instanceMatrix], ['instanceColor', mesh.instanceColor]], queue);
+    },
+    reset() { for (const restore of live) restore(); },
+  };
+}
 
 export function createChunkPipeline({
   scheduler = createFrameBudgetScheduler(),
@@ -24,6 +115,7 @@ export function createChunkPipeline({
   createWorker = () => new Worker(new URL('./chunk-worker.mjs', import.meta.url), { type: 'module' }),
   workerTimeoutMs = 10000,
   stageSteps = [],
+  canStart = () => true,
   onStage,
   onPublish = (key, staged) => staged,
   onDetach = () => {},
@@ -51,8 +143,8 @@ export function createChunkPipeline({
   let workerJob;
   let workerTimer;
   let uploadFrame;
-  let uploadedBytes = 0;
-  let uploadedVariants = 0;
+  const backgroundUpload = { bytes: 0, variants: 0 };
+  const urgentUpload = { bytes: 0, variants: 0 };
   let workerFallbacks = 0;
   let degradedMainThreadDecodes = 0;
 
@@ -133,6 +225,7 @@ export function createChunkPipeline({
   function enqueue(entry) {
     scheduler.enqueueTask({
       id: entry, kind: 'chunk-fetch', priority: entry.priority, estimatedMs: sliceTargetMs,
+      strictPriority: true, runnable: () => entry.source === undefined || canStart(entry.key, entry.priority),
       step: ctx => advance(entry, ctx),
       onCancel: reason => fail(entry, reason ?? abortError('Chunk task cancelled')),
     });
@@ -253,36 +346,48 @@ export function createChunkPipeline({
   }
 
   function uploadStep(entry, ctx) {
-    const part = entry.uploads[entry.uploadIndex];
-    if (!part) return publish(entry);
+    if (!entry.uploads[entry.uploadIndex]) return publish(entry);
+    const urgent = entry.priority === 'underfoot' || entry.priority === 'explicit';
+    const deadline = Math.min(ctx.deadline, ctx.now() + sliceTargetMs);
+    do {
+      if (!advanceUpload(entry.uploads[entry.uploadIndex], ctx, entry.identity, urgent)) break;
+      if (++entry.uploadIndex === entry.uploads.length) {
+        ctx.setKind('chunk-publish');
+        break;
+      }
+    } while (urgent && ctx.now() < deadline && current(entry));
+    return 'continue';
+  }
+
+  function advanceUpload(part, ctx, identity, urgent = false) {
     if (uploadFrame !== ctx.frameId) {
       uploadFrame = ctx.frameId;
-      uploadedBytes = uploadedVariants = 0;
+      backgroundUpload.bytes = backgroundUpload.variants = urgentUpload.bytes = urgentUpload.variants = 0;
     }
     const remainingBytes = part.bytes - part.offset;
     const remainingVariants = part.materialVariants - part.materialOffset;
-    const bytes = useSlicedPipeline ? Math.min(remainingBytes, maxUploadBytesPerFrame - uploadedBytes) : remainingBytes;
+    // Waiting destinations share a larger allowance. Page rebuilds and all
+    // speculative chunks continue to share the ordinary roaming allowance.
+    const ledger = urgent ? urgentUpload : backgroundUpload;
+    const multiplier = urgent ? 32 : 1;
     const materialVariants = useSlicedPipeline ?
-      Math.min(remainingVariants, maxMaterialVariantsPerFrame - uploadedVariants) : remainingVariants;
-    // An upload with new variants must introduce them before sending its geometry.
-    const geometryBytes = remainingVariants > materialVariants ? 0 : bytes;
-    if (!geometryBytes && !materialVariants) {
+      Math.min(remainingVariants, maxMaterialVariantsPerFrame * multiplier - ledger.variants) : remainingVariants;
+    const availableBytes = !urgent && remainingVariants > materialVariants ? 0 : maxUploadBytesPerFrame * multiplier - ledger.bytes;
+    const bytes = useSlicedPipeline ? Math.min(remainingBytes, availableBytes) : remainingBytes;
+    if (!bytes && !materialVariants) {
       ctx.defer();
-      return 'continue';
+      return false;
     }
-    uploadedBytes += geometryBytes;
-    uploadedVariants += materialVariants;
+    ledger.bytes += bytes;
+    ledger.variants += materialVariants;
     const result = part.upload({
-      offset: part.offset, bytes: geometryBytes, materialOffset: part.materialOffset, materialVariants,
-      ...entry.identity, deadline: Math.min(ctx.deadline, ctx.now() + sliceTargetMs),
+      offset: part.offset, bytes, materialOffset: part.materialOffset, materialVariants,
+      ...identity, deadline: Math.min(ctx.deadline, ctx.now() + sliceTargetMs),
     });
     if (result && typeof result.then === 'function') throw new TypeError('Chunk upload must be synchronous');
-    part.offset += geometryBytes;
+    part.offset += bytes;
     part.materialOffset += materialVariants;
-    if (part.offset === part.bytes && part.materialOffset === part.materialVariants) {
-      if (++entry.uploadIndex === entry.uploads.length) ctx.setKind('chunk-publish');
-    }
-    return 'continue';
+    return part.offset === part.bytes && part.materialOffset === part.materialVariants;
   }
 
   function publish(entry) {
@@ -368,6 +473,7 @@ export function createChunkPipeline({
     if (useSlicedPipeline && !closed) {
       scheduler.enqueueTask({
         id: job, kind: 'chunk-release', priority: 'dispose', estimatedMs: sliceTargetMs,
+        runnable: entry.releaseReady,
         step() {
           releaseOne(job);
           if (job.index < resources.length) return 'continue';
@@ -403,11 +509,11 @@ export function createChunkPipeline({
   // source is a payload, a promise, or a loader accepting (AbortSignal, identity).
   function requestChunk(key, source, { priority = 'visible', explicit = false, replace = false } = {}) {
     if (closed || resetting) return Promise.reject(abortError('Chunk pipeline is closing or resetting'));
-    if (explicit) priority = 'explicit';
-    if (!priorityOrder.includes(priority)) throw new TypeError('Invalid chunk priority');
+    if (explicit && priority !== 'underfoot') priority = 'explicit';
+    if (!chunkPriorities.includes(priority)) throw new TypeError('Invalid chunk priority');
     const existing = pending.get(key);
     if (existing) {
-      if (priorityOrder.indexOf(priority) < priorityOrder.indexOf(existing.priority)) {
+      if (chunkPriorities.indexOf(priority) < chunkPriorities.indexOf(existing.priority)) {
         existing.priority = priority;
         scheduler.setTaskPriority(existing, priority);
       }
@@ -435,9 +541,10 @@ export function createChunkPipeline({
     return entry.promise;
   }
 
-  function cancelChunk(key, reason = abortError('Chunk request cancelled')) {
+  function cancelChunk(key, reason = abortError('Chunk request cancelled'), { interruptDecode = false } = {}) {
     const entry = pending.get(key);
     if (!entry) return false;
+    if (interruptDecode && workerJob === entry) closeWorker();
     fail(entry, reason);
     return true;
   }
@@ -469,6 +576,7 @@ export function createChunkPipeline({
       cancelChunk(key, abortError('Chunk retired'));
       const result = onDetach(key, entry.value, entry.meta);
       if (result && typeof result.then === 'function') throw new TypeError('Chunk detach must be synchronous');
+      if (typeof result === 'function') entry.releaseReady = result;
     } catch (error) {
       entry.state = 'ready';
       throw error;
@@ -507,6 +615,21 @@ export function createChunkPipeline({
 
   return {
     scheduler, resourceRegistry, requestChunk, cancelChunk, retireChunk, resetWorld, dispose,
+    createUploadBatch() {
+      const batch = { uploads: [] };
+      let index = 0;
+      return {
+        queueUpload: descriptor => queueUpload(batch, descriptor),
+        get pending() { return index < batch.uploads.length; },
+        step(ctx) { if (advanceUpload(batch.uploads[index], ctx)) index++; },
+      };
+    },
+    reprioritize(key, priority) {
+      const entry = pending.get(key);
+      if (!entry || !chunkPriorities.includes(priority)) return false;
+      entry.priority = priority;
+      return scheduler.setTaskPriority(entry, priority);
+    },
     getState: key => pending.get(key)?.state ?? ready.get(key)?.state ??
       ([...retiring].some(job => job.entry.key === key) ? 'retiring' : 'disposed'),
     get worldGeneration() { return worldGeneration; },

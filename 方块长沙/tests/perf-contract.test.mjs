@@ -3,13 +3,15 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { Worker } from 'node:worker_threads';
+import * as THREE from 'three';
 import { createFrameBudgetScheduler } from '../src/frame-budget.mjs';
 import { computePercentile, createFrameMetrics, createResourceRegistry } from '../src/frame-metrics.mjs';
 import { createChunkDecodeStepper, decodeChunkPayload } from '../src/chunk-worker.mjs';
 import { createChunkPipeline } from '../src/chunk-pipeline.mjs';
 import { driveStartupFrames } from '../src/startup-scheduler.mjs';
 import { createWorld } from '../src/world.mjs';
-import { rendererFactory } from './helpers/city-route-world.mjs';
+import { createRenderPages } from '../src/render-pages.mjs';
+import { fixture as cityFixture, rendererFactory } from './helpers/city-route-world.mjs';
 import { createSourceModelKit } from '../src/source-model-sites.mjs';
 
 const payload = key => ({
@@ -490,6 +492,46 @@ test('upload quotas are shared per frame across chunks and publication waits for
   assert.equal([...ledger.values()].reduce((n, l) => n + l.materialVariants, 0), 4);
 });
 
+test('waiting chunks share a fast allowance while roaming chunks and pages share 512 KiB and one variant', async () => {
+  const frames = virtualFrames();
+  const writes = [];
+  const background = ['near', 'visible', 'prefetch', 'page'];
+  const urgent = ['underfoot', 'explicit'];
+  const bytes = 1024 ** 2;
+  const descriptor = key => ({
+    bytes, materialVariants: urgent.includes(key) ? 40 : 2,
+    upload: part => writes.push({ ...part, key, frame: frames.scheduler.frameId }),
+  });
+  const pipeline = createChunkPipeline({ scheduler: frames.scheduler, useWorker: false,
+    stageSteps: [({ key, queueUpload }) => queueUpload(descriptor(key))],
+  });
+  const page = pipeline.createUploadBatch();
+  page.queueUpload(descriptor('page'));
+  frames.scheduler.enqueueTask({ id: 'page', kind: 'chunk-upload', priority: 'visible', step(ctx) {
+    page.step(ctx);
+    return page.pending ? 'continue' : 'done';
+  } });
+  const requests = [...urgent, ...background.slice(0, 3)].map(priority =>
+    pipeline.requestChunk(priority, payload(priority), { priority }));
+  frames.drain();
+  await Promise.all(requests);
+  for (const key of [...urgent, ...background]) {
+    const rows = writes.filter(row => row.key === key);
+    assert.equal(rows.reduce((sum, row) => sum + row.bytes, 0), bytes);
+    assert.equal(rows.reduce((sum, row) => sum + row.materialVariants, 0), descriptor(key).materialVariants);
+    if (urgent.includes(key)) assert.ok(rows.some(row => row.bytes && row.materialVariants < 40));
+  }
+  for (const frame of new Set(writes.map(row => row.frame))) {
+    const rows = writes.filter(row => row.frame === frame);
+    const roaming = rows.filter(row => background.includes(row.key));
+    const waiting = rows.filter(row => urgent.includes(row.key));
+    assert.ok(roaming.reduce((sum, row) => sum + row.bytes, 0) <= 512 * 1024);
+    assert.ok(roaming.reduce((sum, row) => sum + row.materialVariants, 0) <= 1);
+    assert.ok(waiting.reduce((sum, row) => sum + row.materialVariants, 0) <= 32);
+  }
+  await pipeline.dispose();
+});
+
 test('failed publication rolls back new resources and leaves the resident chunk usable', async () => {
   const frames = virtualFrames();
   const registry = createResourceRegistry();
@@ -727,6 +769,274 @@ for (const useWorker of [true, false]) {
     assert.ok(workers.every(worker => worker.terminated));
   });
 }
+
+test('a dirty page keeps its old draw through interrupted preparation and releases superseded work once', () => {
+  const frames = virtualFrames(), releases = new Map();
+  const candidates = [];
+  const pages = createRenderPages({ scheduler: frames.scheduler, maxPagesPerFrame: 1,
+    prepareUpload(candidate) {
+      candidates.push(candidate);
+      for (const resource of candidate.owned) resource.addEventListener('dispose', () => {
+        releases.set(resource, (releases.get(resource) ?? 0) + 1);
+      });
+      let steps = 3;
+      return { get pending() { return steps > 0; }, step(ctx) { steps--; ctx.defer(); } };
+    } });
+  const geometry = new THREE.BoxGeometry(), material = new THREE.MeshBasicMaterial();
+  const items = x => [0, x].map((x, slotId) => ({ domain: 'static-shell', slotId, x,
+    materialSignature: 'fixture', geometry, material }));
+  pages.upsertOwner('building', items(1));
+  frames.drain();
+  const old = pages.getCommittedPages()[0].root;
+  pages.upsertOwner('building', items(2));
+  frames.begin();
+  frames.scheduler.runStage('sim', () => frames.add(4));
+  assert.equal(frames.scheduler.drainBudget(), 0);
+  assert.equal(candidates.length, 1, 'no replacement preparation after simulation exhausts the budget');
+  frames.begin();
+  frames.scheduler.drainBudget();
+  assert.equal(pages.getCommittedPages()[0].root, old);
+  const interrupted = candidates.at(-1).owned[0];
+  pages.upsertOwner('building', items(3));
+  assert.equal(releases.get(interrupted), 1);
+  for (let i = 0; i < 3; i++) {
+    frames.begin();
+    frames.scheduler.drainBudget();
+    assert.equal(pages.getCommittedPages()[0].root, old);
+  }
+  frames.drain();
+  assert.notEqual(pages.getCommittedPages()[0].root, old);
+  let retired = 0;
+  pages.removeOwner('building');
+  pages.afterLastPage('building', () => retired++);
+  assert.equal(retired, 0);
+  frames.drain();
+  assert.equal(retired, 1);
+  pages.dispose();
+  assert.ok([...releases.values()].every(count => count === 1));
+  geometry.dispose();
+  material.dispose();
+});
+
+function recordingGL(scheduler, { copyBytes = true } = {}) {
+  const ledger = new Map(), buffers = new Set(), bindings = new Map();
+  const writtenBytes = new WeakMap();
+  function frame() {
+    const id = scheduler.frameId;
+    if (!ledger.has(id)) ledger.set(id, { bytes: 0, programs: 0, calls: 0 });
+    return ledger.get(id);
+  }
+  const gl = {
+    STATIC_DRAW: THREE.StaticDrawUsage, ARRAY_BUFFER: 1, ELEMENT_ARRAY_BUFFER: 2,
+    ARRAY_BUFFER_BINDING: 3, ELEMENT_ARRAY_BUFFER_BINDING: 4,
+    FLOAT: 5, UNSIGNED_SHORT: 6, UNSIGNED_INT: 7, UNSIGNED_BYTE: 8,
+    BYTE: 9, SHORT: 10, INT: 11, HALF_FLOAT: 12,
+    getParameter: key => bindings.get(key - 2) ?? null, isContextLost: () => false,
+    createBuffer() { const b = {}; buffers.add(b); return b; },
+    bindBuffer: (target, b) => bindings.set(target, b),
+    deleteBuffer(b) { assert.ok(buffers.delete(b), 'each acquired buffer has one release'); },
+    bufferData(target, size) { if (copyBytes) bindings.get(target).data = new Uint8Array(size); },
+    bufferSubData(target, offset, data) {
+      if (copyBytes) bindings.get(target).data.set(data, offset);
+      writtenBytes.set(data.buffer, (writtenBytes.get(data.buffer) ?? 0) + data.byteLength);
+      frame().bytes += data.byteLength;
+      frame().calls++;
+    },
+  };
+  return { gl, ledger, buffers, frame, writtenBytes };
+}
+
+test('production spawn -3_0 retains sliced construction and needs at most 30 upload frames', async t => {
+  const { options, records } = cityFixture(t);
+  const registry = createResourceRegistry();
+  // The review probe uses the real clock and one drain per tick. Ignore
+  // historical tails so machine-dependent warm-up cannot starve the probe.
+  const scheduler = createFrameBudgetScheduler({ metrics: {
+    beginFrame() {}, recordStage() {}, recordTaskAge() {}, recordChunkSlice() {},
+    recentP95: () => 0, renderP95: () => 0,
+  } });
+  const { gl, ledger, buffers, frame, writtenBytes } = recordingGL(scheduler, { copyBytes: false });
+  let spawn, world;
+  const manifest = JSON.parse(readFileSync(new URL('../data/world-manifest.json', import.meta.url)));
+  const canvas = { style: {}, width: 1280, height: 800,
+    ownerDocument: { defaultView: { innerWidth: 1280, innerHeight: 800 } } };
+  // Asset modules can provide file: URLs as well as site-root paths.
+  globalThis.fetch = async path => {
+    const url = new URL(String(path).replace(/^\//, ''), new URL('../', import.meta.url));
+    return new Response(readFileSync(url));
+  };
+  const ready = createWorld({ ...options, manifest, canvas, pois: records, frameScheduler: scheduler, resourceRegistry: registry,
+    visualDetails: { streamingRenderDetails: true }, useWorker: false,
+    rendererFactory: () => ({ ...rendererFactory(), getContext: () => gl, compile() { frame().programs++; } }),
+    async sourceModelFactory(settings) {
+      const kit = await options.sourceModelFactory(settings);
+      return { ...kit, decorate(entry, heightAt) {
+        kit.decorate(entry, heightAt);
+        if (entry.key === '-3_0') spawn = entry;
+      } };
+    },
+  }).then(result => { world = result; });
+  let count = 0;
+  await new Promise(setImmediate);
+  while (!world && count < 1000) {
+    scheduler.beginFrame(performance.now());
+    scheduler.drainBudget();
+    count++;
+    await new Promise(setImmediate);
+  }
+  assert.ok(world);
+  await ready;
+  t.after(world.dispose);
+  const rows = [...ledger.values()];
+  const bytes = rows.reduce((sum, row) => sum + row.bytes, 0);
+  const pageSources = spawn.renderPageItems.map(item => item.sourceMesh);
+  const replaced = pageSources.filter(mesh => !spawn.pageSourceGeometries.has(mesh.geometry));
+  const uploadFrames = rows.filter(row => row.bytes || row.programs).length;
+  t.diagnostic(JSON.stringify({ key: spawn.key, frames: count, uploadFrames,
+    framesWithBytes: rows.filter(row => row.bytes).length, bytes,
+    calls: rows.reduce((n, row) => n + row.calls, 0), compiles: rows.reduce((n, row) => n + row.programs, 0),
+    pageSources: pageSources.length, replacedSourceGeometries: replaced.length }));
+  assert.ok(uploadFrames <= 30, `spawn uploads took ${uploadFrames} frames`);
+  assert.ok(count < 731, `spawn publication took ${count} frames`);
+  assert.ok(pageSources.length > 0);
+  for (const mesh of replaced) {
+    assert.ok(!mesh.layers.isEnabled(0));
+    assert.ok(!writtenBytes.has(mesh.geometry.attributes.position.array.buffer));
+  }
+  assert.ok(bytes > 0 && world.getStandingSupport(world.getState()));
+  world.dispose();
+  assert.equal(buffers.size, 0);
+  assert.ok(registry.auditLeaks().ok);
+});
+
+test('world publication budgets actual buffer writes, keeps fallback draws and releases repeated visits', async t => {
+  const frames = virtualFrames(), registry = createResourceRegistry();
+  const bytesLimit = 128;
+  const { gl, ledger, buffers, frame, writtenBytes } = recordingGL(frames.scheduler);
+  const document = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  globalThis.document = { createElement: () => ({ getContext: () => new Proxy({}, {
+    get: () => () => ({ addColorStop() {} }),
+  }) }) };
+  t.after(() => {
+    if (document) Object.defineProperty(globalThis, 'document', document);
+    else delete globalThis.document;
+  });
+  let world;
+  const fixtures = [];
+  const sourceModelFactory = async options => {
+    const kit = await createSourceModelKit({ ...options,
+      loadModels: async () => ({ catalog: { models: [], sites: [] }, dispose() {} }) });
+    return { ...kit, decorate(entry, heightAt) {
+      kit.decorate(entry, heightAt);
+      const meshes = [];
+      for (let i = 0; i < 4; i++) {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(3, 4, 3, 6, 6, 6), new THREE.MeshBasicMaterial({ fog: false }));
+        mesh.userData.renderDomain = 'static-shell';
+        mesh.position.set(10 + i * 30, 12, 20);
+        entry.group.add(mesh);
+        meshes.push(mesh);
+      }
+      // Distinct source geometries on one page must merge. They are queried
+      // independently throughout the replacement and may never reach the GPU.
+      const merged = [0, 1].map(i => {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), meshes[0].material);
+        mesh.userData.renderDomain = 'static-shell';
+        mesh.position.set(80 + i * 4, 12, 90);
+        const facade = new THREE.Group();
+        facade.add(mesh);
+        entry.group.add(facade);
+        return mesh;
+      });
+      fixtures.push({ entry, meshes, merged });
+    } };
+  };
+  const tile = key => ({ key, terrain: { resolution: 17, size: 128, heights: Array(289).fill(10) } });
+  const manifest = { schemaVersion: 1, chunkSize: 128, start: { x: 64, z: 64 },
+    chunks: { '0_0': tile('0_0'), '40_0': tile('40_0') } };
+  const renderer = { ...rendererFactory(), getContext: () => gl, compile() { frame().programs++; } };
+  const ready = createWorld({ canvas: { style: {}, ownerDocument: { defaultView: {} } }, manifest,
+    rendererFactory: () => renderer, sourceModelFactory, frameScheduler: frames.scheduler,
+    resourceRegistry: registry, scenicStaticBatching: false, useWorker: false,
+    visualDetails: { streamingRenderDetails: true, maxPagesPerFrame: 1, maxUploadBytesPerFrame: bytesLimit } });
+  const livePages = new Set();
+  let intermediate = 0;
+  async function settle(promise) {
+    let done = false;
+    const result = promise.then(value => { done = true; return value; });
+    for (let count = 0; count < 600; count++) {
+      await new Promise(setImmediate);
+      if (done && !frames.scheduler.pendingTasks) break;
+      frames.begin();
+      frames.scheduler.drainBudget();
+      frames.scheduler.drainBudget(); // Multiple pumps share one page and upload allowance.
+      const group = fixtures.find(f => f.entry.group.parent)?.entry.group.parent.parent.getObjectByName('static-render-pages');
+      if (!group) continue;
+      const pages = group.children.slice(1);
+      assert.ok(pages.filter(p => !livePages.has(p)).length <= 1);
+      livePages.clear();
+      for (const p of pages) livePages.add(p);
+      for (const { entry, meshes, merged } of fixtures) {
+        if (!entry.group.parent) continue;
+        for (const mesh of merged) {
+          assert.equal(mesh.layers.isEnabled(0), false);
+          for (const attr of [mesh.geometry.index, ...Object.values(mesh.geometry.attributes)]) {
+            assert.equal(writtenBytes.has(attr.array.buffer), false, 'no original buffer was uploaded');
+          }
+        }
+        const mergedCount = merged.reduce((n, mesh) => n + mesh.geometry.index.count, 0);
+        const replacements = [...entry.group.children, ...pages.flatMap(p => p.children)].filter(mesh =>
+          mesh.layers.isEnabled(0) && mesh.material === merged[0].material && mesh.geometry.index.count === mergedCount);
+        assert.equal(replacements.length, 1, 'one merged draw before and after each page swap');
+        assert.ok(replacements[0].geometry.attributes.position.isGLBufferAttribute);
+        for (const attr of [replacements[0].geometry.index, ...Object.values(replacements[0].geometry.attributes)]) {
+          assert.equal(writtenBytes.get(attr.array.buffer), attr.array.byteLength, 'one upload for each final buffer');
+        }
+        for (const mesh of meshes) {
+          const draws = pages.flatMap(p => p.children).filter(other => other.geometry === mesh.geometry).length;
+          assert.equal(Number(mesh.layers.isEnabled(0)) + draws, 1, 'source or ready replacement draws exactly once');
+        }
+        if (meshes.some(m => m.layers.isEnabled(0)) && meshes.some(m => !m.layers.isEnabled(0))) intermediate++;
+      }
+    }
+    assert.ok(done, 'publication must settle');
+    assert.equal(frames.scheduler.pendingTasks, 0);
+    return result;
+  }
+  world = await settle(ready);
+  t.after(world.dispose);
+  for (const x of [5184, 64]) {
+    assert.equal(await settle(world.restore({ x, z: 64, y: 10 })), true);
+    assert.ok(world.getStandingSupport({ x, z: 64, y: 10 }));
+  }
+  assert.ok(intermediate > 0, 'observed partially rebuilt streets');
+  const counts = [...ledger.values()];
+  assert.ok(counts.some(row => row.bytes > bytesLimit), 'explicit and underfoot use their fast allowance');
+  assert.ok(counts.some(row => row.programs));
+  assert.ok(counts.every(row => row.bytes <= bytesLimit * 33 && row.programs <= 33));
+  const geometry = fixtures.at(-1).meshes[0].geometry;
+  const pos = geometry.attributes.position;
+  assert.deepEqual(pos.buffer.data, new Uint8Array(pos.array.buffer, pos.array.byteOffset, pos.array.byteLength));
+  geometry.computeBoundingBox();
+  assert.equal(geometry.boundingBox.min.x, -1.5);
+  const phases = frames.scheduler.metrics.snapshot().chunkPhaseMs;
+  assert.ok(phases.publish.count && phases.pageRebuild.count && phases.upload.count);
+  const priorBuffers = buffers.size, target = { x: 5184, z: 64, y: 10 };
+  const cancelled = world.restore(target);
+  for (let i = 0; i < 120 && buffers.size === priorBuffers; i++) {
+    await new Promise(setImmediate);
+    frames.begin();
+    frames.scheduler.drainBudget();
+  }
+  assert.ok(buffers.size > priorBuffers, 'new chunk owns partially uploaded GPU buffers');
+  assert.equal(world.getStandingSupport(target), null);
+  assert.ok(world.getStandingSupport({ x: 64, z: 64, y: 10 }));
+  world.dispose();
+  assert.equal(await cancelled, false);
+  world.dispose();
+  assert.equal(buffers.size, 0);
+  assert.equal(frames.scheduler.pendingTasks, 0);
+  assert.ok(registry.auditLeaks().ok);
+});
 
 test('sustained simulation overflow still guarantees urgent forward progress while blocking prefetch', () => {
   const { scheduler, begin, add } = virtualFrames();

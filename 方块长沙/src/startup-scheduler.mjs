@@ -62,3 +62,35 @@ export async function driveStartupFrames(ready, { scheduler, requestFrame, cance
     cancelFrame(frame);
   }
 }
+
+// All stages use the navigation performance time origin. Record each one once.
+export function createStartupStages({clock=performance, idle=callback=>
+  globalThis.requestIdleCallback ? globalThis.requestIdleCallback(callback,{timeout:1200}) : setTimeout(callback,40)}={}) {
+  const stages=new Set(), queue=new Map();
+  let stable=false, scheduled=false, running=false;
+  function mark(stage) {
+    if(stages.has(stage))return;
+    stages.add(stage);
+    clock.mark('city-'+stage);
+  }
+  function pump(){
+    if(!stable || scheduled || running || !queue.size)return;
+    scheduled=true;
+    idle(async ()=>{
+      scheduled=false;
+      const [key,load]=queue.entries().next().value;
+      queue.delete(key);running=true;
+      try{await load();}catch(error){console.warn('Optional catalog unavailable',key,error);}
+      finally{running=false;pump();}
+    });
+  }
+  return {mark,has:stage=>stages.has(stage),
+    enqueue(key,load){queue.set(key,load);pump();},
+    prioritize(keys){
+      const first=keys.filter(key=>queue.has(key)).map(key=>[key,queue.get(key)]);
+      const rest=[...queue];queue.clear();
+      for(const [key,load] of [...first,...rest])queue.set(key,load);
+    },
+    allowWarmup(){stable=true;pump();}
+  };
+}

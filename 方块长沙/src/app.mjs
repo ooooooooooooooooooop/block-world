@@ -36,12 +36,13 @@ import {DELIVERY_ROUTES,getDeliveryRoute} from './delivery-routes.mjs';
 import {qualifyDeliveryPickup} from './delivery.mjs';
 import {FOOD_RECIPES,NOODLE_STYLES} from './food-play.mjs';
 import {prefetchSpawnChunk} from './chunk-streaming.mjs';
-import {driveStartupFrames} from './startup-scheduler.mjs';
+import {createStartupStages,driveStartupFrames} from './startup-scheduler.mjs';
 import {createFrameBudgetScheduler,DEFAULT_FRAME_BUDGET_MS,DEFAULT_STAGE_QUOTAS_MS} from './frame-budget.mjs';
 import {createFrameMetrics} from './frame-metrics.mjs';
 import {bindStaticLocale,getLocale,html,localizedText,LOCALE_KEY,message,PROGRESS_KEY,TIME_EASTER_EGG_NOTICE,readLocale,registerPlaceNames,setLocale,t} from './i18n.mjs';
 import { formatClockHour, PRESET_HOURS } from './time-of-day.mjs';
-import {loadCityFonts} from './typography.mjs';
+import {WebGLRenderer} from 'three';
+import {allowSignFonts,loadCityFonts,refreshSignTextures} from './typography.mjs';
 import {withCompoundPlaces} from './scenic-compounds.mjs';
 import {createCityAudio} from './city-audio.mjs';
 import {buildTaxiRoadGraph,createWorld,planTaxiRoadTrip} from './world.mjs';
@@ -90,7 +91,7 @@ let photoReturnFocus=null;
 let parentModal=null;
 let graphicsPaused=false;
 let mapFrame=0,tickFrame=0,mapObserver,appSuspended=false;
-let pendingStart=null;
+let pendingStart=null,startup;
 let characterCreator,playerAppearance,resumingJourney=false;
 let savedCharacter=false;
 let restingBenchId=null,panelRevision=0,districtBoundaries=[],announcedDiscoveries=new Set();
@@ -1403,6 +1404,7 @@ function closePanels(nextPanel=null){
   }
 }
 function showPanel(id,trigger=document.activeElement){
+  if(startup)prioritizeCatalogs(id);
   clearToast();
   const previous=session.panel??welcomePanel;
   trigger=closeToolsMenu(trigger);
@@ -1547,8 +1549,9 @@ function setWelcomeBootStatus(messageText){
   if(status){status.textContent=messageText;status.hidden=false;}
 }
 function bindWelcomeStarts(){
-  $('start-button').onclick=()=>savedCharacter?continueJourney():start();
-  $('continue-button').onclick=continueJourney;
+  const enter=action=>{startup?.mark('entry-click');return action();};
+  $('start-button').onclick=()=>enter(savedCharacter?continueJourney:start);
+  $('continue-button').onclick=()=>enter(continueJourney);
 }
 function setWelcomeEntryDisabled(disabled){
   for(const id of ['start-button','continue-button'])$(id).disabled=disabled;
@@ -2772,7 +2775,9 @@ function bindFriendsPanel(){
   const bubble=$('friends-bubble'), pose=$('friends-pose'), invite=$('friends-invite');
   const params=new URLSearchParams(location.search);
   room.value=(params.get('room')??'').slice(0,12);
-  const localRoomUrl=location.protocol==='http:'?`ws://${location.host}/__game_room`:'';
+  // Embedded hosts can supply a loopback transport without an HTTP location.
+  const localRoomUrl=location.protocol==='http:'?`ws://${location.host}/__game_room`:
+    location.protocol?'':'ws://localhost';
   server.value=(params.get('roomServer')??localRoomUrl).slice(0,512);
   let client, presets, loading=false, generation=0, status='idle', copyNotice='';
   let coopProtocol, carpoolPose, carpoolSeat, carpoolRide, lastLandingAt=0;
@@ -3213,6 +3218,7 @@ function syncLocale() {
 function chooseLocale(value) {
   if(value===getLocale())return;
   setLocale(value);
+  if(startup)prioritizeCatalogs(session.panel);
   audio?.stopGuide();audio?.stopRadio();
   clearToast();
   syncLocale();
@@ -4205,6 +4211,7 @@ function tick(rafTimestamp){
           movement={...controls,run:true,analog:true,forward:controls.forward*pace,right:controls.right*pace};
         }
         world.update(step,taxiPassenger||inCarpool?{}:movement,advanceClock,now,present);
+        if(startup && !startup.has('input-ready') && advanceClock && !world.getTravelState().blocked)startup.mark('input-ready');
         if(advanceClock&&!taxiPassenger&&!inCarpool){
           if(activities?.getSnapshot().mode==='driver_job'){
             const sample=world.getDeliveryEvidence?.();
@@ -4255,6 +4262,12 @@ function tick(rafTimestamp){
   // Render the finished neighborhood together, or resume immediately on entry.
   const waitingForWelcomeNeighborhood=preparingWelcome && lastRender>0;
   const builtWelcomeNeighborhood=waitingForWelcomeNeighborhood && world.hasBuiltNeighborhood();
+  if(startup && !startup.has('neighborhood-ready') && (builtWelcomeNeighborhood || session.started && world.hasBuiltNeighborhood())){
+    startup.mark('neighborhood-ready');
+  }
+  if(startup && session.started && startup.has('neighborhood-ready') && !startup.has('catalog-warmup') && world.hasBuiltNeighborhood()){
+    startup.mark('catalog-warmup');startup.allowWarmup();allowSignFonts();
+  }
   if(builtWelcomeNeighborhood)performance.mark('city-welcome-neighborhood-ready');
   const welcomeNeighborhoodReady=waitingForWelcomeNeighborhood &&
     (builtWelcomeNeighborhood || !world.getTravelState().loading);
@@ -4331,38 +4344,42 @@ async function loadEnvironmentObjects(manifest){
  const hash=await sha256(bytes);
  if(hash!==binding.catalogSha256)throw new Error(t('环境资料与当前地图版本不一致'));return JSON.parse(new TextDecoder().decode(bytes));
 }
-async function loadBackgroundCatalogs(){
- const [
-  sourceData,reportData,narratives,dialogues,guidesV2,visuals,
-  dialoguesV2,stories,chronicles,guidesEn,storiesEn,narrativesEn,
- ]=await Promise.all([
-  loadOptionalJson('./data/sources.json',data=>data && typeof data==='object'),
-  loadOptionalJson('./data/data-report.json',data=>data && typeof data==='object'),
-  loadOptionalJson('./data/poi-narratives.json',validNarratives),
-  loadOptionalJson('./data/npc-dialogues.json',validNpcDialogues),
-  loadOptionalJson('./data/audio-guides-v2.json',validAudioGuidesV2),
-  loadPoiVisuals(),
-  loadOptionalJson('./data/npc-dialogues-v2.json',validNpcDialoguesV2),
-  loadOptionalJson('./data/walk-stories.json',validWalkStories),
-  loadOptionalJson('./data/poi-chronicles.json',validPoiChronicles),
-  loadOptionalJson('./data/audio-guides-en.json',validAudioGuidesEn),
-  loadOptionalJson('./data/walk-stories-en.json',validWalkStoriesEn),
-  loadOptionalJson('./data/poi-narratives-en.json',validPoiNarrativesEn),
- ]);
- sources=sourceData?.sources??sourceData??{};
- report=reportData??{};
- poiNarratives=narratives;poiNarrativesEn=narrativesEn;
- npcDialogues=dialogues;npcDialoguesV2=dialoguesV2;
- audioGuidesV2=guidesV2;audioGuidesEn=guidesEn;
- poiVisuals=visuals;walkStories=stories;walkStoriesEn=storiesEn;poiChronicles=chronicles;
- dialoguePicker=createDialoguePicker(npcDialoguesV2,npcDialogues);
- registerPlaceNames(pois,poiNarrativesEn);
- experience.setNarratives(poiNarratives);
- hud.setGuideContent({narratives,narrativesEn,audioGuidesV2,audioGuidesEn,poiVisuals});
- syncLocale();
+function queueBackgroundCatalogs(){
+ const object=data=>data && typeof data==='object';
+ const catalog=(id,validate,apply)=>startup.enqueue(id,async()=>{
+   const data=await loadOptionalJson('./data/'+id+'.json',validate);
+   if(data){apply(data);refreshGuideContent();}
+ });
+ const dialogue=()=>{dialoguePicker=createDialoguePicker(npcDialoguesV2,npcDialogues);};
+ function refreshGuideContent(){
+   hud.setGuideContent({narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuidesV2,audioGuidesEn,poiVisuals});
+   if(session.panel)syncLocale();
+ }
+ catalog('poi-narratives',validNarratives,data=>{poiNarratives=data;experience.setNarratives(data);});
+ catalog('npc-dialogues',validNpcDialogues,data=>{npcDialogues=data;dialogue();});
+ catalog('npc-dialogues-v2',validNpcDialoguesV2,data=>{npcDialoguesV2=data;dialogue();});
+ catalog('audio-guides-v2',validAudioGuidesV2,data=>{audioGuidesV2=data;});
+ catalog('walk-stories',validWalkStories,data=>{walkStories=data;});
+ catalog('poi-chronicles',validPoiChronicles,data=>{poiChronicles=data;});
+ startup.enqueue('poi-visuals',async()=>{poiVisuals=await loadPoiVisuals();refreshGuideContent();});
+ catalog('sources',object,data=>{sources=data.sources??data;});
+ catalog('data-report',object,data=>{report=data;});
+ catalog('poi-narratives-en',validPoiNarrativesEn,data=>{poiNarrativesEn=data;registerPlaceNames(pois,data);});
+ catalog('audio-guides-en',validAudioGuidesEn,data=>{audioGuidesEn=data;});
+ catalog('walk-stories-en',validWalkStoriesEn,data=>{walkStoriesEn=data;});
+ prioritizeCatalogs(session.panel);
+}
+function prioritizeCatalogs(panel){
+ const english=getLocale()==='en';
+ const keys=panel==='settings-panel'?['sources','data-report']:
+   panel==='npc-dialog'?['npc-dialogues-v2','npc-dialogues']:
+   ['guide-panel','place-panel','journey-panel','map-panel'].includes(panel)?
+     ['poi-narratives','audio-guides-v2','poi-visuals','poi-chronicles','walk-stories']:[];
+ startup?.prioritize(english?['poi-narratives-en','audio-guides-en','walk-stories-en',...keys]:keys);
 }
 
 async function boot(){try{
+ startup=createStartupStages();
  diagnostics=createBetaDiagnostics({buildInfo});
  phoneOS=createSmartphoneOS();
  const narrowMap=window.matchMedia('(max-width: 700px)');
@@ -4398,6 +4415,7 @@ async function boot(){try{
  $('welcome').dataset.bootState='loading';
  setWelcomeBootStatus(t('读取城市与景点资料…'));
  $('loading').hidden=true;$('welcome').hidden=false;
+ startup.mark('start-button-ready');
  // The first visit can exceed the browser's default 250 timing entries
  // before the worker takes control, including the spawn chunk and textures.
  if(isSecureContext&&'serviceWorker' in navigator)performance.setResourceTimingBufferSize?.(1024);
@@ -4405,9 +4423,10 @@ async function boot(){try{
  const environmentObjectsPromise=manifestPromise.then(loadEnvironmentObjects);
  const spawnPrefetch=manifestPromise.then(prefetchSpawnChunk).catch(()=>null);
  const fontsPromise=loadCityFonts();
+ void fontsPromise.catch(()=>{});
  const dbPromise=initDb().then(opened=>{db=opened;return opened;}).catch(()=>null);
- const pack6ArtPromise=loadOptionalJson('./data/pack6-art.json',validPack6Art).then(data=>{
-  if(data){pack6Art=data;renderWelcomeCover();}
+ void loadOptionalJson('./data/pack6-art.json',validPack6Art).then(data=>{
+  if(data){pack6Art=data;renderWelcomeCover();hud?.setPack6Art(data);}
   return data;
  });
  const facadeData=Promise.all([
@@ -4421,8 +4440,6 @@ async function boot(){try{
   ]),
   environmentObjectsPromise,
   facadeData,
-  fontsPromise,
-  pack6ArtPromise,
  ]);
  manifest=worldManifest;
  publicAreaCatalog=publicAreas;
@@ -4442,7 +4459,12 @@ async function boot(){try{
    // Preserve a chunks allowance after a slow render. Metrics retain the full sample.
    renderP95:()=>Math.min(frameMetrics.renderP95(),maxRenderReservation),
  }});
- const worldReady=createWorld({canvas:$('world'),manifest,pois,playerAppearance,environmentObjects,waterBodies,spawnPrefetch,publicAreas:publicAreaCatalog,buildingHeightEvidence:heightEvidence,buildingSourceSha256:buildingAssets.sourceSha256,buildingExteriorCatalog:exteriorCatalog,facadeLookOptions:{districtContext},visualDetails:{streamingRenderDetails:true},budgetNpcCorridorWidths:perfOptions.get('npcCorridorBudget')!=='0',onStreetFind:(kind,id)=>{if(journey?.recordStreetFind(kind,id))saveProgress();},onFootstep:step=>audio?.footstep(step),
+ const worldReady=createWorld({canvas:$('world'),manifest,pois,playerAppearance,environmentObjects,waterBodies,streetLifeCatalog,spawnPrefetch,publicAreas:publicAreaCatalog,buildingHeightEvidence:heightEvidence,buildingSourceSha256:buildingAssets.sourceSha256,buildingExteriorCatalog:exteriorCatalog,facadeLookOptions:{districtContext},visualDetails:{streamingRenderDetails:true},budgetNpcCorridorWidths:perfOptions.get('npcCorridorBudget')!=='0',onStreetFind:(kind,id)=>{if(journey?.recordStreetFind(kind,id))saveProgress();},onFootstep:step=>audio?.footstep(step),
+  rendererFactory:options=>{
+    const renderer=new WebGLRenderer(options),render=renderer.render.bind(renderer);
+    renderer.render=(scene,camera)=>{refreshSignTextures(scene);render(scene,camera);startup.mark('first-3d-frame');};
+    return renderer;
+  },
   frameScheduler,useWorker:perfOptions.get('useWorker')!=='0',useSlicedPipeline:perfOptions.get('useSlicedPipeline')!=='0',
   onStreetActivityComplete:activity=>void settleStreetActivity(activity),
    onFishingAction:commitFishingAction,fishingRuleVersion:2,
@@ -4467,9 +4489,9 @@ async function boot(){try{
  });bind();syncLocale();syncWelcomeSave(readProgress());$('start-button').removeAttribute('aria-busy');$('welcome').dataset.bootState='ready';setWelcomeBootStatus('');$('loading').hidden=true;$('welcome').hidden=false;world.setWelcomePreview?.(true);tickFrame=requestAnimationFrame(tick);
  let debug=new URLSearchParams(location.search).get('debug')==='1';
  try{debug ||= ['1','true'].includes(localStorage.getItem('debug'));}catch{}
- if(debug)window.__game={world,audio,manifest,pois,get frameMetrics(){return frameMetrics.snapshot();},setTestTime,resetRealtimeClock,get narratives(){return poiNarratives;},get narrativesEn(){return poiNarrativesEn;},get dialogues(){return npcDialogues;},get dialoguesV2(){return npcDialoguesV2;},audioGuides,get audioGuidesV2(){return audioGuidesV2;},get audioGuidesEn(){return audioGuidesEn;},get poiVisuals(){return poiVisuals;},pack6Art,get walkStories(){return walkStories;},get walkStoriesEn(){return walkStoriesEn;},get poiChronicles(){return poiChronicles;},setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};
+ if(debug)window.__game={world,audio,manifest,pois,get frameMetrics(){return frameMetrics.snapshot();},setTestTime,resetRealtimeClock,get narratives(){return poiNarratives;},get narrativesEn(){return poiNarrativesEn;},get dialogues(){return npcDialogues;},get dialoguesV2(){return npcDialoguesV2;},audioGuides,get audioGuidesV2(){return audioGuidesV2;},get audioGuidesEn(){return audioGuidesEn;},get poiVisuals(){return poiVisuals;},get pack6Art(){return pack6Art;},get walkStories(){return walkStories;},get walkStoriesEn(){return walkStoriesEn;},get poiChronicles(){return poiChronicles;},setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};
  requestAnimationFrame(()=>setTimeout(()=>{
-  void loadBackgroundCatalogs();
+  queueBackgroundCatalogs();
   void dbPromise.then(()=>restoreAlbumProgress());
   const entry=pendingStart;
   pendingStart=null;

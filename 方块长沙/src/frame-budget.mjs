@@ -108,14 +108,14 @@ export function createFrameBudgetScheduler({
 
   function enqueueTask({
     id, kind, priority = 'visible', step, onCancel,
-    createdAt = now(), estimatedMs = 0.5, stage = 'chunks',
+    createdAt = now(), estimatedMs = 0.5, stage = 'chunks', runnable, strictPriority = false,
   }) {
     if (id == null || typeof kind !== 'string' || tasks.has(id) || typeof step !== 'function' ||
         !ranks.has(priority) || !stageOrder.includes(stage) ||
         !Number.isFinite(createdAt) || !Number.isFinite(estimatedMs) || estimatedMs <= 0) {
       throw new TypeError('Invalid or duplicate frame budget task');
     }
-    tasks.set(id, { id, kind, priority, step, onCancel, createdAt, estimatedMs, stage, order: ++sequence });
+    tasks.set(id, { id, kind, priority, step, onCancel, createdAt, estimatedMs, stage, runnable, strictPriority, order: ++sequence });
     return id;
   }
 
@@ -136,18 +136,21 @@ export function createFrameBudgetScheduler({
   }
 
   function rank(task, time) {
-    if (memoryPressure && task.priority === 'dispose') return 0;
+    if (memoryPressure && task.priority === 'dispose') return -2;
+    if (task.priority === 'underfoot') return -1;
+    if (task.strictPriority) return ranks.get(task.priority);
     const age = Math.max(0, time - task.createdAt);
     return Math.max(0, ranks.get(task.priority) - Math.floor(age / agingMs));
   }
 
   function isUrgent(task, time) {
-    return rank(task, time) === 0 || time - task.createdAt >= agingMs;
+    return rank(task, time) <= 0 || time - task.createdAt >= agingMs;
   }
 
   function hasPendingUrgent(stage, time) {
     for (const task of tasks.values()) {
       if (task.stage !== stage || task.deferredFrame === frame.id) continue;
+      if (task.runnable && !task.runnable()) continue;
       if (isUrgent(task, time)) return true;
     }
     return false;
@@ -158,6 +161,7 @@ export function createFrameBudgetScheduler({
     let bestRank;
     for (const task of tasks.values()) {
       if (task.stage !== stage || task.deferredFrame === frame.id) continue;
+      if (task.runnable && !task.runnable()) continue;
       if (enabled && frame.optionalCancelled && !isUrgent(task, time)) continue;
       if (enabled && ((degradation === 2 && task.priority === 'prefetch') ||
           (degradation > 0 && task.kind === 'decoration'))) continue;

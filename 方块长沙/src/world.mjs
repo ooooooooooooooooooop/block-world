@@ -58,6 +58,7 @@ import {waterHeightAt,applyWaterSurface,waterShoreGeometry} from './water-bodies
 import {createPeopleBatch} from './people-batch.mjs';
 import {partitionRenderGeometry,partitionTriangleCentres,partitionFacadeTrim,renderCellKey,RENDER_BATCH_TRIANGLES} from './render-batches.mjs';
 import {createRenderPages} from './render-pages.mjs';
+import {createChunkBufferUploads} from './chunk-pipeline.mjs';
 import {createResourcePool} from './resource-pool.mjs';
 import {createResourceRegistry} from './frame-metrics.mjs';
 import {batchScenicStaticMeshes,SCENIC_QUERY_LAYER} from './scenic-static-batches.mjs';
@@ -92,7 +93,7 @@ import {inPolygon} from './wuyi-site.mjs';
 import {clampCameraPitch,createThirdPersonRig,createPassageCameraClearance,snapshotCameraOccluders,compactDetachedCameraOccluders,nearCameraOccluders,portraitFraming,createWalkingStride,STREET_ORBIT_METRES,PHOTO_ORBIT_METRES} from './camera-rig.mjs';
 import {MOVE_SPEED,RUN_SPEED,dampAngle,dampVelocity,arriveVelocity,bodyHeading} from './motion.mjs';
 import { chunkKey } from './geo.mjs';
-import { createBudgetedChunkStreaming, createChunkStreamingScheduler, fetchChunkBytes, shouldShortCircuitOfflineChunkLoad } from './chunk-streaming.mjs';
+import { createBudgetedChunkStreaming, createChunkStreamingScheduler, fetchChunkBytes, neighborPriority, shouldShortCircuitOfflineChunkLoad } from './chunk-streaming.mjs';
 import { createChunkDecodeStepper } from './chunk-worker.mjs';
 import { advanceHour, blendPreset, presetClock, readClock, realtimeClock, realtimeHourFromDate, PRESET_HOURS, wrapHour } from './time-of-day.mjs';
 import {createLandmark,setLandmarkTime,createMuseumExterior,MUSEUM_POI_IDS} from './landmarks.mjs';
@@ -483,9 +484,9 @@ export function rebaseCameraPosition(camera,oldX,oldZ,newX,newZ){
   camera.position.z+=oldZ-newZ;
 }
 
-export function disposeTree(root, visitResource = (_kind, _id, release) => release()) {
+function resourceVisitor(visitResource) {
   const disposedMaterials = new Set(), disposedTextures = new Set(), disposedGeometries = new Set();
-  root?.traverse?.((obj) => {
+  return obj => {
     if(obj.isInstancedMesh && typeof obj.dispose === 'function') visitResource('geometry',obj,()=>obj.dispose());
     if(obj.geometry&&!obj.userData?.sharedGeometry&&!disposedGeometries.has(obj.geometry)){
       disposedGeometries.add(obj.geometry);
@@ -503,7 +504,17 @@ export function disposeTree(root, visitResource = (_kind, _id, release) => relea
       }
       visitResource('material',material,()=>material.dispose());
     }
-  });
+  };
+}
+
+export function disposeTree(root, visitResource = (_kind, _id, release) => release()) {
+  root?.traverse?.(resourceVisitor(visitResource));
+}
+
+function* sceneNodes(root, visibleOnly=false) {
+  if(visibleOnly&&!root.visible)return;
+  yield root;
+  for(const child of root.children)yield* sceneNodes(child,visibleOnly);
 }
 
 function canWriteStaticBatch(mesh){
@@ -778,7 +789,7 @@ export function mergeStaticMeshes(group, material, {volumeTriangles,fastStaticBa
   }
 }
 
-function mergeChunkStaticMeshes(root,options){
+function* mergeChunkStaticMeshes(root,options){
   const groups=[];
   root.traverse(o=>{if(o.isGroup)groups.push(o);});
   for(const group of groups){
@@ -799,7 +810,21 @@ function mergeChunkStaticMeshes(root,options){
     // material's source list or its original geometry reference count.
     for(const [material,meshes] of byMaterial){
       if(!reusable)mergeStaticMeshes(group,material,options);
-      else if(meshes.length>1)mergeStaticMeshes(group,material,options,{references,meshes});
+      else if(meshes.length>1){
+        if(options.sliced){
+          let start=0;
+          while(start<meshes.length){
+            let end=start+1,vertices=meshes[start].geometry.attributes.position?.count??0;
+            while(end<meshes.length&&vertices+(meshes[end].geometry.attributes.position?.count??0)<=8192){
+              vertices+=meshes[end++].geometry.attributes.position?.count??0;
+            }
+            if(end-start>1)mergeStaticMeshes(group,material,options,{references,meshes:meshes.slice(start,end)});
+            start=end;
+            yield;
+          }
+        }else mergeStaticMeshes(group,material,options,{references,meshes});
+      }
+      if(options.sliced)yield;
     }
   }
 }
@@ -1028,6 +1053,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       .then(response=>response.ok?response.json():null).catch(()=>null);
   }
   const streetLife=createStreetLife(streetLifeCatalog);
+  // Decorations can be built off-scene. Their seats and interactions become
+  // queryable at the same publication boundary as the terrain and collision.
+  for(const name of ['getStreetLifeSpots','findNearbyStreetLife','findNearbyStools']){
+    const query=streetLife[name];
+    streetLife[name]=(...args)=>Object.freeze(query(...args).filter(p=>entries.has(p.chunkKey??keyAt(p.x,p.z))));
+  }
   const environmentSource=validateEnvironmentCatalog(environmentObjects,manifest);
   if(manifest.buildingExteriors&&(!exteriorCatalog||exteriorCatalog.chunksSha256!==manifest.buildingExteriors.chunksSha256))throw new TypeError('建筑表面资料与当前地图版本不一致，请重新生成表面计划。');
   const size = Number(manifest.chunkSize) || 1024;
@@ -1098,7 +1129,22 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const dealerDeliveries = new Map();
   let taxiSession, taxiCabin, passengerView, passengerLanding;
   scene.add(worldRoot);
-  const renderPages=createRenderPages();
+  const bufferUploads=createChunkBufferUploads(frameScheduler && renderer.getContext?.());
+  let compiledMaterials=new WeakMap();
+  const renderPages=createRenderPages({
+    scheduler:frameScheduler, maxPagesPerFrame:visualDetails.maxPagesPerFrame??2,
+    onSwap:()=>{shadowDirty=true;},
+    prepareUpload(page){
+      const batch=inflight.createUploadBatch();
+      const seen=new Map();
+      for(const resource of page.owned){
+        if(resource.isBufferGeometry)bufferUploads.queueGeometry(resource,batch.queueUpload);
+        if(resource.isInstancedMesh)bufferUploads.queueInstances(resource,batch.queueUpload);
+      }
+      for(const mesh of page.group.children)queueMeshPrograms(mesh,batch.queueUpload,seen);
+      return batch;
+    },
+  });
   renderPages.root.name='static-render-pages';
   scene.add(renderPages.root);
   resourceRegistry??=createResourceRegistry();
@@ -1195,11 +1241,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const nearbyOwners = new Set();
   let visibilityRevision, visibilityNeighborhood, visibilityLimit, visibilityCull;
   const bikeAhead=new Map();
+  let forwardX=0,forwardZ=0;
   const sceneryShadow=cacheSceneryShadow(renderer,sun,function*(){
     yield* renderPages.getCommittedPages();
     for(const casters of independentShells.values())yield* casters;
   },{fallbackNativePCF:visualDetails.fallbackNativePCF===true||!renderPagesEnabled});
   function onContextRestored(){
+    bufferUploads.reset();
+    compiledMaterials=new WeakMap();
     releaseShadowTargets(true);
     shadowDirty=true;
   }
@@ -1242,8 +1291,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     ...queueOptions,scheduler:frameScheduler,resourceRegistry,
     useWorker:useWorker&&typeof globalThis.Worker==='function',
     createWorker:()=>new Worker(new URL('./chunk-worker.mjs',import.meta.url),{type:'module'}),
-    priority:key=>key===keyAt(player.x,player.z)?'underfoot':bikeAhead.has(key)?'near':neighborhood.has(key)?'visible':'prefetch',
-    stageSteps:[startChunkBuild,advanceChunkBuild],
+    priority:key=>neighborPriority(key,{cx:Math.floor(player.x/size),cz:Math.floor(player.z/size),
+      fx:forwardX,fz:forwardZ,pinned:pinned(key),ahead:bikeAhead.has(key),nearby:neighborhood.has(key)}),
+    maxUploadBytesPerFrame:visualDetails.maxUploadBytesPerFrame,
+    maxMaterialVariantsPerFrame:visualDetails.maxMaterialVariantsPerFrame,
+    stageSteps:[startChunkBuild,advanceChunkBuild,prepareChunkPublication],
     onPublish(key,staged){
       const {entry,trackResource}=staged;
       if(!canCommitChunk(key))throw new DOMException('Chunk no longer fits working set','AbortError');
@@ -1254,8 +1306,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       return entry;
     },
     onDetach:(_key,entry)=>detachChunk(entry),
-    onRollback(_key,{entry}){
+    onRollback(_key,{entry,build,preparation}){
       if(!entry)return;
+      build?.return();
+      preparation?.return();
       if(entries.get(entry.key)===entry)detachChunk(entry);
       else discardChunkBuild(entry);
     },
@@ -1784,7 +1838,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     for(const _ of buildTerrain(entry,data)){} // Standalone callers drive the same assembly synchronously.
   }
   function* buildTerrain(entry, data, preparedTerrain) {
-    const commit=action=>entry.pendingMounts?entry.pendingMounts.push(action):action();
+    const commit=action=>entry.pendingMounts?entry.pendingMounts.push(action):action(placeBindings);
     const sliced=entry.pendingMounts&&useSlicedPipeline;
     const heightAt=sampleTerrain.bind(null,entry);
     const sourceModelGrading=sourceModelKit.prepare(entry,sampleBaseTerrain);
@@ -2075,7 +2129,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         refinedLandmarkRoots.push(root);
         entry.refinedLandmarks.push(built.pavilion??root);
         refinedPoiIds.add(poiId);
-        commit(()=>placeBindings.register({objectId:'osm:'+evidence.sourceKey,name:building.name,poiIds:[poiId],
+        commit(bindings=>bindings.register({objectId:'osm:'+evidence.sourceKey,name:building.name,poiIds:[poiId],
           sourceKeys:[evidence.sourceKey],source:evidence.source},root,{owner:entry.key}));
         entry.landmarkGuides??=[];
         entry.landmarkGuides.push({id:poiId,kind:'landmark-guide',
@@ -2110,7 +2164,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         shopfrontClearance:envelope=>shopfrontClearance(building,y,envelope),
       }),named=placeBindings.get(building.assetSource?.key);let physicalRoot=producedRoot;
       if(named&&producedRoot.isMesh){physicalRoot=new THREE.Group();physicalRoot.add(producedRoot);}entry.group.add(physicalRoot);
-      if(named)commit(()=>placeBindings.register({objectId:named.objectId,name:named.name,sourceKeys:[building.assetSource.key],source:{url:'https://www.openstreetmap.org/'+building.assetSource.key,snapshot:'data/chunks/'+entry.key+'.json'}},physicalRoot,{owner:entry.key}));
+      if(named)commit(bindings=>bindings.register({objectId:named.objectId,name:named.name,sourceKeys:[building.assetSource.key],source:{url:'https://www.openstreetmap.org/'+building.assetSource.key,snapshot:'data/chunks/'+entry.key+'.json'}},physicalRoot,{owner:entry.key}));
       if(!detailed?.userData.noSolidFootprint){const footprints=detailed?.userData.collisionFootprints??[{...buildingSolidFootprint(geometry,{building,dimensions,baseElevation:y}),polygon:detailed?.userData.collisionPolygon??polygon}];for(const footprint of footprints)entry.buildings.push({id:String(building.id),chunkKey:entry.key,volumeId:building.structure?.id??null,height,sourceKey:building.assetSource?.key??null,...footprint});}
     }
     for (const poi of pois) {
@@ -2125,7 +2179,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       if (landmark.userData.tianxinRefined) entry.refinedLandmarks.push(landmark);
       landmark.position.set(x - entry.originX, y, z - entry.originZ);
       entry.group.add(landmark);
-      commit(()=>placeBindings.register({objectId:poiObjectId(poi),name:poi.name,poiIds:[poi.id],source:{url:poi.position?.source??null,representation:'unverified-graybox'}},landmark,{owner:entry.key}));
+      commit(bindings=>bindings.register({objectId:poiObjectId(poi),name:poi.name,poiIds:[poi.id],source:{url:poi.position?.source??null,representation:'unverified-graybox'}},landmark,{owner:entry.key}));
     }
     for(const landmark of entry.refinedLandmarks)setLandmarkTime(landmark,clockSample??timeMode);
     if(sliced)yield;
@@ -2138,7 +2192,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       return Math.max(terrain,dufuLandingY);
     });
     wuyiKit.decorate(entry,data,sampleTerrain);
+    if(sliced)yield;
     sourceModelKit.decorate(entry,heightAt);
+    if(sliced)yield;
     prepareScenicRoutes(entry,streetSurface);
      const accessMaterials={floor:surfaceMaterial({texture:'paving'}),metal:surfaceMaterial({texture:'paving'}),glass:bridgeStructureMaterials.rail,light:bridgeStructureMaterials.rail,hedge:surfaceMaterial({texture:'grass',color:0x8da578})};
      assemblePublicBridgeAccesses(entry,PUBLIC_BRIDGE_ACCESSES,{
@@ -2203,7 +2259,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     // replaces individual floor meshes and their per-component metadata.
     entry.group.traverse(root=>{if(root.userData.walkSurface){
       const surface=root.userData.walkSurface;
-      commit(()=>placeBindings.registerSpace(surface,entry.key));
+      commit(bindings=>bindings.registerSpace(surface,entry.key));
     }});
     const outdoorDecks=new Map(entry.elevatedPublicAreas.map(area=>[area.sourceKey,area]));
     entry.group.traverse(mesh=>{
@@ -2302,14 +2358,17 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(sliced)yield;
     const decorationRoot=entry.streetscape.group,hasDecorations=decorationRoot.parent===entry.group;
     if(hasDecorations)entry.group.remove(decorationRoot);
-    entry.visibleSurfaceOwnership=resolveVisibleSurfaces(entry.group);
-    entry.cameraOccluders=snapshotCameraOccluders(entry.group);
-    environment.attachWoodPasses();
-    if(entry.instanceWuyiRelief)instanceFacadeRelief(entry.group,()=>reliefUnitBox??=new THREE.BoxGeometry(1,1,1));
-    mergeChunkStaticMeshes(entry.group,{volumeTriangles:8192,fastStaticBatching:visualDetails.fastStaticBatching,
-      linearBatchRemoval:visualDetails.linearBatchRemoval,renderPageDomains:renderPagesEnabled});
-    compactDetachedCameraOccluders(entry.cameraOccluders);
-    if(hasDecorations)entry.group.add(decorationRoot);
+    try{
+      if(sliced)yield;
+      entry.visibleSurfaceOwnership=resolveVisibleSurfaces(entry.group);
+      if(sliced)yield;
+      entry.cameraOccluders=snapshotCameraOccluders(entry.group);
+      environment.attachWoodPasses();
+      if(entry.instanceWuyiRelief)instanceFacadeRelief(entry.group,()=>reliefUnitBox??=new THREE.BoxGeometry(1,1,1));
+      yield* mergeChunkStaticMeshes(entry.group,{volumeTriangles:8192,sliced,fastStaticBatching:visualDetails.fastStaticBatching,
+        linearBatchRemoval:visualDetails.linearBatchRemoval,renderPageDomains:renderPagesEnabled});
+      compactDetachedCameraOccluders(entry.cameraOccluders);
+    }finally{if(hasDecorations)entry.group.add(decorationRoot);}
     const stoolSurface={
       roads:entry.roads,areas:entry.publicAreas,water:entry.water,heightAt,paths:entry.walkConnections,
       blocked:(x,z,y)=>buildingAt(entry,x,z,y,ACTOR_BODY)||hitsFurniture(entry,x,z,y),
@@ -2331,10 +2390,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       });
       return {spot,y,stools};
     });
-    commit(()=>{
-      const streetRoot=streetLife.mountChunk(entry,furnishedSpots);
-      if(streetRoot)entry.worldBounds?.expandByObject(streetRoot);
-    });
+    if(sliced)yield;
+    streetLife.mountChunk(entry,furnishedSpots);
   }
 
   function registerSceneSources(entry){
@@ -2343,7 +2400,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       const {root,observation,sourceVersion,...record}=definition;placeBindings.register(record,root,{owner:entry.key});
       if(observation){const x=observation.x,z=observation.z,y=sampleTerrain(findEntry(x,z),x,z);if(Number.isFinite(y))placeBindings.addAnchor(record.objectId,{id:root.name+':observation',role:'observation',world:{x,y,z},owner:entry.key,public:Boolean(standingSupport({x,y,z})),connectionId:observation.connectionId??null,source:{basis:observation.source,estimated:true},sourceVersion,positionContext:'outdoor-ground'});}
     }
-    entry.group.traverse(root=>{const h=root.userData.heritage;if(!h)return;
+    const registerHeritage=root=>{const h=root.userData.heritage;if(!h)return;
       placeBindings.register({objectId:h.objectId,name:h.name,poiIds:h.poiId?[h.poiId]:[],sourceKeys:h.sourceKeys,kind:h.kind??'heritage',source:{url:h.source,photo:h.photo,snapshot:h.provenance??'src/heritage-sites.mjs',assemblyVersion:HERITAGE_ASSEMBLY_VERSION,...(h.estimated?{estimated:true}:{})}},root,{owner:entry.key});
       if(h.observation){const world={x:h.frame.centre[0]+h.observation.offset.x,z:h.frame.centre[1]+h.observation.offset.z},y=sampleTerrain(findEntry(world.x,world.z),world.x,world.z);
         if(h.observation.approach){
@@ -2361,8 +2418,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         }
         if(Number.isFinite(y))placeBindings.addAnchor(h.objectId,{id:h.id+':observation',role:'observation',world:{...world,y},owner:entry.key,public:Boolean(standingSupport({...world,y})),connectionId:null,source:{basis:h.observation.source,estimated:true},sourceVersion:HERITAGE_ASSEMBLY_VERSION,positionContext:'outdoor-ground'});
       }
-    });
-    registerSourceComponents(entry,placeBindings);
+    };
+    if(entry.heritageRoots)entry.heritageRoots.forEach(registerHeritage);
+    else entry.group.traverse(registerHeritage);
+    if(!entry.preparedBindings)registerSourceComponents(entry,placeBindings);
     for(const goal of PHOTO_LOOKOUTS){if(!goal.observationWorld||goal.objectIds.length!==1)continue;const object=placeBindings.get(goal.objectIds[0]);if(!object||![...object.roots.values()].some(b=>b.owner===entry.key))continue;
       const world=goal.observationWorld,y=sampleTerrain(findEntry(world.x,world.z),world.x,world.z);if(!Number.isFinite(y))continue;
       const record=entry.walkConnections?.find(c=>c.objectId===object.objectId&&c.anchorRole==='entrance'&&Math.hypot(c.points[0].x-world.x,c.points[0].z-world.z)<.25);
@@ -2397,12 +2456,17 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   function finishChunkBuild(entry,data){
     entry.ambienceRegions=createAmbienceRegions(entry,data);
-    entry.worldBounds = new THREE.Box3().setFromObject(entry.group);
+    entry.worldBounds = new THREE.Box3();
+    if(!entry.pendingMounts)entry.worldBounds.setFromObject(entry.group);
   }
   function discardChunkBuild(entry){
     entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);
     wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);streetLife.releaseChunk(entry.key);
-    disposeTree(entry.group);
+    disposeTree(entry.group,(_kind,id,release)=>{
+      if(!entry.pipelineResources?.has(id)&&!entry.pooledGeometries?.has(id))release();
+    });
+    for(const id of entry.pooledGeometries??[])resourcePool.release('geometry',id.uuid,{owner:entry});
+    if(entry.pooledGeometries?.size)queuePoolEvictions();
   }
   function startChunkBuild({key,staged,decoded,trackResource,setKind}){
     if(!canCommitChunk(key))return 'cancel';
@@ -2414,7 +2478,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     staged.build=buildTerrain(entry,decoded.parsed,decoded.stats.terrain);
     setKind('chunk-build');
   }
-  function advanceChunkBuild({staged,decoded,now,sliceDeadline}){
+  function advanceChunkBuild({staged,decoded,now,sliceDeadline,setKind}){
     const {entry,build}=staged;
     // The destination has to make progress even when a mobile frame arrives late.
     const deadline=mobile&&restorePins.has(entry.key)?Math.max(sliceDeadline,now()+4):sliceDeadline;
@@ -2424,6 +2488,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         if(build.next().done){
           finishChunkBuild(entry,decoded.parsed);
           staged.build=null;
+          setKind('chunk-preparePublish');
           return 'done';
         }
       }while(!useSlicedPipeline||now()<deadline);
@@ -2536,13 +2601,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return neighborhood.size<maxCache||neighborhood.has(key)||pinned(key)||bikeAhead.has(key)||key===keyAt(player.x,player.z);
   }
 
-  function registerStaticShell(entry){
+  function* prepareStaticShell(entry,detached=false){
     const items=[], sources=[], separateCasters=[];
     const retailLevels=new Set(entry.retailRenderLevels?.map(level=>level.group));
-    const inverseWorldOrigin=new THREE.Matrix4().makeTranslation(renderOriginX,0,renderOriginZ);
-    worldRoot.updateWorldMatrix(true,false);
-    entry.group.updateWorldMatrix(false,true);
-    entry.group.traverseVisible(mesh=>{
+    const inverseWorldOrigin=entry.group.parent?new THREE.Matrix4().makeTranslation(renderOriginX,0,renderOriginZ):new THREE.Matrix4();
+    function collect(mesh){
       if(!mesh.isMesh||!isStaticShell(mesh)||mesh.children.length) return;
       for(let parent=mesh.parent;parent!==entry.group;parent=parent.parent){
         if(retailLevels.has(parent))return;
@@ -2571,28 +2634,31 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       matrix.elements[12]-=x;
       matrix.elements[14]-=z;
       items.push({domain:'static-shell',x,z,matrix,geometry,material,materialSignature:material.uuid,
-        castShadow:mesh.castShadow,receiveShadow:mesh.receiveShadow});
+        castShadow:mesh.castShadow,receiveShadow:mesh.receiveShadow,sourceMesh:mesh});
       sources.push(mesh);
-    });
+    }
+    for(const mesh of sceneNodes(entry.group,true)){
+      collect(mesh);
+      yield;
+    }
     entry.renderPageItems=items;
     entry.separateCasters=separateCasters;
-    entry.pageSourceGeometries=new Map(sources.map(mesh=>[mesh.geometry,mesh]));
-    showStaticShell(entry);
-    renderPages.commitDirtyPages();
-    // CPU ray and subject queries keep the original mesh and its metadata.
-    for(const mesh of sources){
-      mesh.userData.scenicStaticSource=true;
-      mesh.layers.set(SCENIC_QUERY_LAYER);
-    }
+    entry.showPages=yield* renderPages.prepareStaticOwner(items,item=>{
+      if(item.sourceMesh.castShadow)separateCasters.push({root:item.sourceMesh,version:`mesh-${item.sourceMesh.id}`,castShadow:true});
+    },detached?(draw,x,z)=>{
+      draw.position.set(x-entry.originX,0,z-entry.originZ);
+      entry.group.add(draw);
+      draw.updateWorldMatrix(false,false);
+      draw.matrixAutoUpdate=false;
+      sources.push(draw);
+    }:undefined);
+    entry.pageSourceGeometries=new Map(sources.filter(mesh=>mesh.layers.isEnabled(0)).map(mesh=>[mesh.geometry,mesh]));
   }
 
-  function showStaticShell({key,renderPageItems,separateCasters}){
-    const handles=renderPages.upsertOwner(key,renderPageItems);
-    const casters=[...separateCasters];
-    for(const {object:root} of handles.values()){
-      if(root.castShadow)casters.push({root,version:`mesh-${root.id}`,castShadow:true});
-    }
-    independentShells.set(key,casters);
+  function showStaticShell(entry){
+    entry.showPages(entry);
+    independentShells.set(entry.key,entry.separateCasters);
+    if(!frameScheduler)renderPages.commitDirtyPages();
   }
 
   function queuePoolEvictions(){
@@ -2611,46 +2677,185 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     poolEvictionQueued=true;
   }
 
+  function chunkResourceVisitor(entry,trackResource){
+    entry.pipelineResources=new Set();
+    entry.pooledGeometries=new Set();
+    if(mobile)entry.ownedTextures=new Set();
+    return resourceVisitor((kind,id,release)=>{
+      if(mobile&&kind==='texture')entry.ownedTextures.add(id);
+      const source=kind==='geometry'&&entry.pageSourceGeometries?.get(id);
+      if(source){
+        resourcePool.acquire(kind,id.uuid,()=>id,{owner:entry,bytes:chunkGeometryBytes(source,[])});
+        entry.pooledGeometries.add(id);
+      }else if(trackResource){
+        trackResource({kind,id,release});
+        entry.pipelineResources.add(id);
+      }
+    });
+  }
+
+  function queueMeshUpload(mesh,queueUpload,seen){
+    if(!mesh.geometry||!mesh.layers.isEnabled(0))return;
+    if(!mesh.userData.sharedGeometry)bufferUploads.queueGeometry(mesh.geometry,queueUpload);
+    if(mesh.isInstancedMesh)bufferUploads.queueInstances(mesh,queueUpload);
+    queueMeshPrograms(mesh,queueUpload,seen);
+  }
+
+  function queueMeshPrograms(mesh,queueUpload,seen){
+    if(!renderer.compile)return;
+    for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material]){
+      if(!material||material.visible===false)continue;
+      const shape=[material.version,mesh.type,Boolean(mesh.isInstancedMesh),Boolean(mesh.instanceColor),
+        Object.keys(mesh.geometry.attributes).join(','),Object.keys(mesh.geometry.morphAttributes).join(','),
+        mesh.receiveShadow,mesh.geometry.attributes.color?.itemSize].join('/');
+      const sides=material.transparent&&material.side===THREE.DoubleSide&&!material.forceSinglePass
+        ?[THREE.BackSide,THREE.FrontSide]:[material.side];
+      for(const side of sides){
+        const variant=shape+'/'+side;
+        if(seen.get(material)?.has(variant)||compiledMaterials.get(material)?.has(variant))continue;
+        if(!seen.has(material))seen.set(material,new Set());
+        seen.get(material).add(variant);
+        queueUpload({materialVariants:1,upload(){
+          if(compiledMaterials.get(material)?.has(variant))return;
+          const sample=Object.assign(Object.create(mesh),{material,children:[]});
+          const previousSide=material.side;
+          try{
+            material.side=side;
+            renderer.compile(sample,camera,scene);
+          }finally{material.side=previousSide;}
+          if(!compiledMaterials.has(material))compiledMaterials.set(material,new Set());
+          compiledMaterials.get(material).add(variant);
+        }});
+      }
+    }
+  }
+
+  function* prepareDetachedChunk(entry,trackResource,queueUpload){
+    const local=createPlaceBindings(),records=entry.preparedBindings=new Set();
+    const bindings={
+      register(...args){records.add(local.register(...args));},
+      registerSpace(surface,owner){
+        const binding=surfacePlaceBinding(surface);
+        if(!binding?.objectId)return;
+        local.registerSpace(surface,owner);
+        records.add(local.get(binding.objectId));
+      },
+    };
+    for(const mount of entry.pendingMounts){mount(bindings);yield;}
+    entry.pendingMounts=null;
+    entry.heritageRoots=[];
+    const bounds=new THREE.Box3();
+    for(const node of sceneNodes(entry.group)){
+      node.updateWorldMatrix(false,false);
+      node.matrixAutoUpdate=false;
+      if(node.geometry){
+        const target=node.boundingBox!==undefined?node:node.geometry;
+        if(!target.boundingBox)target.computeBoundingBox();
+        entry.worldBounds.union(bounds.copy(target.boundingBox).applyMatrix4(node.matrixWorld));
+      }
+      if(node.userData.heritage)entry.heritageRoots.push(node);
+      if(node.userData.sourceComponent)bindings.register(node.userData.sourceComponent,node,{owner:entry.key});
+      if(scenicStaticBatching&&node.isGroup)yield* batchDetachedGroup(node);
+      yield;
+    }
+    if(renderPagesEnabled)yield* prepareStaticShell(entry,true);
+    const visit=chunkResourceVisitor(entry,trackResource);
+    const seenMaterials=new Map();
+    for(const node of sceneNodes(entry.group)){
+      visit(node);
+      if(node.geometry){
+        if(canopyFoliage&&node.geometry.hasAttribute('instanceCrown'))canopyFoliage.apply(node.material);
+        heightRiverFog.attach({traverse:fn=>fn(node)});
+      }
+      yield;
+    }
+    for(const node of sceneNodes(entry.group,true)){
+      queueMeshUpload(node,queueUpload,seenMaterials);
+      yield;
+    }
+    if(trimFoggedHistory||mobile)entry.geometryBytes=chunkGeometryBytes(entry.group,entry.cameraOccluders);
+  }
+
+  function* batchDetachedGroup(group){
+    const children=group.children, count=children.length;
+    const drawSize=node=>node.geometry?.index?.count??node.geometry?.attributes.position?.count??0;
+    let batch=[],vertices=0;
+    function flush(){
+      if(!vertices)return;
+      // Only the detached group's original siblings participate. The batching
+      // utility keeps their parent identity, local transforms and query meshes.
+      const length=batch.length;
+      group.children=batch;
+      try{
+        batchScenicStaticMeshes({traverse:visit=>visit(group)},{includeRetailDetails:streamingRenderDetails});
+      }finally{
+        group.children=children;
+        for(let i=length;i<batch.length;i++)children.push(batch[i]);
+      }
+    }
+    for(let i=0;i<count;i++){
+      const child=children[i];
+      const flatten=streamingRenderDetails&&child.isGroup&&
+        (child.userData.plantingBed||group.userData.retailFrontage&&child.userData.floorAnchor);
+      const cost=flatten?child.children.reduce((sum,node)=>sum+drawSize(node),0):drawSize(child);
+      if(vertices+cost>8192||batch.length>=128){
+        flush();batch=[];vertices=0;
+        yield;
+      }
+      if(cost<=8192){batch.push(child);vertices+=cost;}
+    }
+    flush();
+  }
+
+  function prepareChunkPublication({staged,trackResource,queueUpload,now,sliceDeadline}){
+    staged.preparation??=prepareDetachedChunk(staged.entry,trackResource,queueUpload);
+    do{
+      if(staged.preparation.next().done){
+        staged.preparation=null;
+        return 'done';
+      }
+    }while(now()<sliceDeadline);
+    return 'continue';
+  }
+
   function publishChunk(key,entry,trackResource){
     const previousGrading=gradingModels.get(key);
     try{
-      if(entry.pendingMounts){
+      if(entry.preparedBindings){
         if(entry.siteGrading.fields.length){gradingModels.set(key,entry.siteGrading);gradingRevision++;}
-        for(const mount of entry.pendingMounts)mount();
-        entry.pendingMounts=null;
-      }
-      freezeStaticGroup(entry.group);
+        for(const record of entry.preparedBindings){
+          const shared=placeBindings.ensure(record);
+          for(const source of record.sources)placeBindings.ensure({objectId:record.objectId,source});
+          for(const [id,value] of record.roots)shared.roots.set(id,value);
+          for(const [id,value] of record.spaces)shared.spaces.set(id,value);
+        }
+      }else freezeStaticGroup(entry.group);
       entries.set(key,entry);
       spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;
       worldRoot.add(entry.group);
       registerSceneSources(entry);
-      if(scenicStaticBatching){
+      if(!entry.preparedBindings&&scenicStaticBatching){
         if(streamingRenderDetails)batchScenicStaticMeshes(entry.group,{includeRetailDetails:true});
         else batchScenicStaticMeshes(entry.group);
       }
-      if(renderPagesEnabled)registerStaticShell(entry);
+      if(renderPagesEnabled){
+        if(!entry.showPages){
+          entry.group.updateWorldMatrix(true,true);
+          for(const _ of prepareStaticShell(entry)){}
+        }
+        showStaticShell(entry);
+      }
       heightRiverFog.observeWater(entry.water);
-      if (canopyFoliage) entry.group.traverse(({ geometry, material }) => {
+      if (!entry.preparedBindings&&canopyFoliage) entry.group.traverse(({ geometry, material }) => {
         if (geometry?.hasAttribute('instanceCrown')) canopyFoliage.apply(material);
       });
-      heightRiverFog.attach(entry.group);
+      if(!entry.preparedBindings)heightRiverFog.attach(entry.group);
       spawnNpcs(entry);
       contactShadows.register(key,entry.group,[...entry.staticContacts,...entry.streetscape.treeContacts]);
       if(trafficEnabled)traffic.register(key,entry.trafficRoads,streetPresence?entry.streetscape.eyeLevel.signals:[]);
-      const owned=entry.pipelineResources=new Set();
-      const pooled=entry.pooledGeometries=new Set();
-      if(mobile)entry.ownedTextures=new Set();
-      if(mobile||trackResource||entry.pageSourceGeometries?.size)disposeTree(entry.group,(kind,id,release)=>{
-        if(mobile&&kind==='texture')entry.ownedTextures.add(id);
-        const source=kind==='geometry'&&entry.pageSourceGeometries?.get(id);
-        if(source){
-          resourcePool.acquire(kind,id.uuid,()=>id,{owner:key,bytes:chunkGeometryBytes(source,[])});
-          pooled.add(id);
-        }else if(trackResource){
-          trackResource({kind,id,release});
-          owned.add(id);
-        }
-      });
+      if(!entry.preparedBindings&&(mobile||entry.pageSourceGeometries?.size))entry.group.traverse(chunkResourceVisitor(entry));
+      entry.preparedBindings=null;
+      entry.heritageRoots=null;
     }catch(error){
       if(gradingModels.get(key)!==previousGrading){
         if(previousGrading)gradingModels.set(key,previousGrading);else gradingModels.delete(key);
@@ -2662,7 +2867,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       throw error;
     }
     if(trimFoggedHistory||mobile){
-      entry.geometryBytes=chunkGeometryBytes(entry.group,entry.cameraOccluders);
+      entry.geometryBytes??=chunkGeometryBytes(entry.group,entry.cameraOccluders);
       residentGeometryBytes+=entry.geometryBytes;
     }
     for(const owner of new Set((entry.heritageSites??[]).map(s=>s.owner))){
@@ -2672,9 +2877,30 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function spawnNpcs(entry) {
+    if(!Number.isFinite(player.y)||entry.npcBuild)return;
+    const build=buildNpcs(entry);
+    if(!frameScheduler){
+      for(const _ of build){}
+      return;
+    }
+    entry.npcBuild=build;
+    frameScheduler.enqueueTask({id:entry,kind:'decoration',priority:'visible',estimatedMs:.25,
+      onCancel(){build.return();entry.npcBuild=null;},
+      step({now,deadline}){
+        const end=Math.min(deadline,now()+.5);
+        do{
+          if(build.next().done){entry.npcBuild=null;return 'done';}
+        }while(now()<end);
+        return 'continue';
+      },
+    });
+  }
+
+  function* buildNpcs(entry) {
     if(!Number.isFinite(player.y))return;
     const anchor=player;
     for(const npc of storyCast){
+      yield;
       const {x,y,z,spaceId,bind,source}=npc.anchor;
       const id=namedNpcStoryKey(npc.id);
       if(keyAt(x,z)!==entry.key||Math.hypot(x-anchor.x,z-anchor.z)>250)continue;
@@ -2695,7 +2921,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const namedCount=npcs.filter(npc=>npc.namedNpc).length;
     const forwardX=Math.sin(anchor.yaw),forwardZ=-Math.cos(anchor.yaw);
     const roads=[...(entry.pedestrianPaths||[]),...entry.roads];
-    const nearby=roads.map(road=>({road,near:Math.min(...road.points.map(p=>Math.hypot(p.x-anchor.x,p.z-anchor.z)))})).filter(o=>!o.road.areaSpine&&o.near<250&&!/motorway|trunk|construction|proposed/.test(o.road.kind||'')&&o.road.walkable!==false).sort((a,b)=>Number(Boolean(b.road.authored))-Number(Boolean(a.road.authored))||a.near-b.near);
+    const nearby=[];
+    for(const road of roads){
+      if(!road.areaSpine&&road.walkable!==false&&!/motorway|trunk|construction|proposed/.test(road.kind||'')){
+        let near=Infinity;
+        for(const p of road.points)near=Math.min(near,Math.hypot(p.x-anchor.x,p.z-anchor.z));
+        if(near<250)nearby.push({road,near});
+      }
+      yield;
+    }
+    nearby.sort((a,b)=>Number(Boolean(b.road.authored))-Number(Boolean(a.road.authored))||a.near-b.near);
     for(const {road:sourceRoad}of nearby){
       const spaceId=wuyiTransitRoomForPath(sourceRoad)?.id??sourceRoad.spaceId;
       if(!hasNpcSpawnSlot(npcs.length,namedCount))break;
@@ -2705,6 +2940,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       const copies=road.authored?3:Math.max(1,road.crossSection?.bands.filter(b=>b.role==='sidewalk').length??0);
       const routeSignature=JSON.stringify({kind:road.kind,width:road.width,points:road.points,frames:road.frames,bands:road.crossSection?.bands});
       for(let copy=0;copy<copies;copy++){
+        yield;
         const id=`${entry.key}:${road.id}:${copy}`;
         if(!hasNpcSpawnSlot(npcs.length,namedCount))break;
         if(npcs.some(n=>npcId(n)===id))continue;
@@ -2781,6 +3017,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function detachChunk(entry){
+    frameScheduler?.cancelTask(entry);
     if(streetSeat?.chunkKey===entry.key||streetSpot&&keyAt(streetSpot.x,streetSpot.z)===entry.key)exitStreetPlay();
     else if(fishingCast&&keyAt(fishingCast.water.x,fishingCast.water.z)===entry.key)cancelFishing();
     seats.releaseChunk(entry.key);
@@ -2788,24 +3025,29 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     streetLife.releaseChunk(entry.key);
     traffic.unregister(entry.key);
     contactShadows.unregister(entry.key);
-    renderPages.removeOwner(entry.key);
-    renderPages.commitDirtyPages();
+    renderPages.removeOwner(entry);
+    if(!frameScheduler)renderPages.commitDirtyPages();
     independentShells.delete(entry.key);
-    for(const geometry of entry.pooledGeometries??[])resourcePool.release('geometry',geometry.uuid,{owner:entry.key});
-    if(entry.pooledGeometries?.size)queuePoolEvictions();
+    let pagesReleased=false;
+    renderPages.afterLastPage(entry,()=>{
+      for(const geometry of entry.pooledGeometries??[])resourcePool.release('geometry',geometry.uuid,{owner:entry});
+      if(entry.pooledGeometries?.size)queuePoolEvictions();
+      pagesReleased=true;
+    });
     residentGeometryBytes-=entry.geometryBytes??0;
     ownedTextureBytes.delete(entry.key);
     entries.delete(entry.key);spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;
     entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);worldRoot.remove(entry.group);
-    disposeTree(entry.group,(_kind,id,release)=>{
+    if(!frameScheduler||!entry.pipelineResources)disposeTree(entry.group,(_kind,id,release)=>{
       if(!entry.pipelineResources?.has(id)&&!entry.pooledGeometries?.has(id))release();
     });
     entry.furnitureIndex=null;entry.furniture.length=0;entry.streetscape=null;
     entry.retailRenderLevels?.splice(0);
     entry.cameraOccluders?.splice(0);
-    entry.group.clear();
+    if(!frameScheduler)entry.group.clear();
     entry.siteGrading?.clearSamples();
     for(let i=npcs.length-1;i>=0;i--)if(npcs[i].entryKey===entry.key)parkNpc(i);
+    return ()=>pagesReleased;
   }
 
   function syncChunkVisibility() {
@@ -2840,14 +3082,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         if(renderPageItems?.length){
           if(visible)showStaticShell(entry);
           else{
-            renderPages.removeOwner(key);
+            renderPages.removeOwner(entry);
             independentShells.delete(key);
           }
           pagesChanged=true;
         }
       }
     }
-    if(pagesChanged)renderPages.commitDirtyPages();
+    if(pagesChanged&&!frameScheduler)renderPages.commitDirtyPages();
   }
 
   function evictChunks(protectedKey,pruneFogged=true,reserved=0) {
@@ -2928,12 +3170,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function requestNeighborhood(fx = 0, fz = 0) {
     if (!Number.isFinite(player.x)) return;
     const [cx, cz] = toIndex(player.x, player.z);
-    const signature = `${cx}_${cz}_${Math.sign(fx)}_${Math.sign(fz)}`;
+    const octant=Math.round(Math.atan2(fz,fx)/(Math.PI/4))*(Math.PI/4);
+    const dx=fx||fz?Math.round(Math.cos(octant)):0;
+    const dz=fx||fz?Math.round(Math.sin(octant)):0;
+    const signature = `${cx}_${cz}_${dx}_${dz}`;
     if(signature===lastNeighborhood){
       for(const key of neighborhood)if(!entries.has(key)&&!inflight.has(key))void loadChunkKey(key);
       return;
     }
     lastNeighborhood=signature;
+    forwardX=dx;forwardZ=dz;
     neighborhood.clear();
     for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++){
       const key=`${cx+dx}_${cz+dz}`;
@@ -5063,7 +5309,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     playerMade.pose({mode:photoMode?photoPose():seated?'seated':player.jumpOffset>0?'jump':moving?'walk':'idle',phase:photoMode?performance.now()/1000:walkPhase,
       speed:Math.hypot(moveVelocity.x,moveVelocity.z),run:command.run,polish:!photoMode&&cameraMode==='third',idlePhase,dt});
 
-    const fx = vx || Math.sin(player.yaw), fz = vz || -Math.cos(player.yaw);
+    const hasDirection=vx!==0||vz!==0;
+    const fx = hasDirection?vx:Math.sin(player.yaw), fz = hasDirection?vz:-Math.cos(player.yaw);
     requestNeighborhood(fx, fz);
     }
     if(wasRiding)updateStreetPlay(dt,command);
@@ -5792,9 +6039,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     riverBoats.dispose();
     archLighting?.dispose();
     streaming.dispose();
+    renderPages.dispose();
     inflight.dispose();
     for (const entry of entries.values()) releaseChunk(entry);
-    renderPages.dispose();
+    bufferUploads.reset();
     renderPages.root.removeFromParent();
     independentShells.clear();
     frameScheduler?.cancelTask(poolEvictionTask);
