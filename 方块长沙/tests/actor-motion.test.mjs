@@ -2,13 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {makeBlockPerson} from '../src/character.mjs';
+import {MOVE_SPEED,JOG_SPEED,RUN_SPEED,analogMoveSpeed,dampVelocity} from '../src/motion.mjs';
 import {sweepActors,pedestrianLane,actorPathBlocked,planActorDetour,sampleActorVelocity,canPassOccupiedKnot,ACTOR_BODY} from '../src/actor-motion.mjs';
 const person={id:'citizen',x:3,y:0,z:0};
 
 test('the walking collision cylinder clears the rendered body through a metre-wide passage',()=>{
  const actor=makeBlockPerson({isNpc:true,appearance:{style:2,bag:3,outerwear:2}}), point=new THREE.Vector3();
  for(let step=0;step<24;step++){
-  actor.pose({mode:'walk',phase:step*Math.PI/12,run:true,polish:true});
+  actor.pose({mode:'walk',phase:step*Math.PI/12,speed:RUN_SPEED,run:true,polish:true});
   actor.root.updateMatrixWorld(true);
   actor.root.traverseVisible(mesh=>{
    if(!mesh.isMesh||mesh.name.startsWith('tote-'))return;
@@ -104,4 +105,25 @@ test('velocity selection preserves clear movement, real boundaries and floor sep
  assert.equal(sampleActorVelocity(origin,goal,[{id:'upstairs',x:1,y:6.6,z:0}],{speed:8,trace:flatTrace}).speed,8);
  assert.equal(sampleActorVelocity(origin,goal,[],{speed:8,trace:()=>({allowed:false})}),null);
  const lead={id:'slow',x:1.3,y:0,z:0,vx:.8,vz:0},c=sampleActorVelocity(origin,goal,[lead],{speed:8,trace:(a,b)=>({allowed:Math.abs(b.z)<.3,last:{...b,y:0}})}),maximum=lead.vx+(lead.x-ACTOR_BODY.radius*2-ACTOR_BODY.gap)/.65;assert.ok(c?.speed>0&&c.speed<=maximum);
+});
+
+test('keyboard pace and the touch stick preserve smooth acceleration and fast release',()=>{
+ assert.equal(MOVE_SPEED,3.4);
+ assert.equal(RUN_SPEED,6.4);
+ assert.equal(analogMoveSpeed(0),0);
+ assert.equal(analogMoveSpeed(.2),1.8);
+ assert.equal(analogMoveSpeed(.6),3.4);
+ assert.equal(analogMoveSpeed(.85),JOG_SPEED);
+ assert.equal(analogMoveSpeed(1),5.4);
+ for(let i=1;i<=100;i++)assert.ok(analogMoveSpeed(i/100)>=analogMoveSpeed((i-1)/100));
+ for(const hz of [30,60,120]){
+  let vel={x:0,z:0};
+  const step=1/hz;
+  vel=dampVelocity(vel,{x:0,z:-RUN_SPEED},step);
+  assert.ok(vel.z<0&&vel.z>-RUN_SPEED);
+  for(let i=1;i<hz;i++)vel=dampVelocity(vel,{x:0,z:-RUN_SPEED},step);
+  assert.ok(Math.abs(vel.z+RUN_SPEED)<.001);
+  for(let i=0;i<hz/3;i++)vel=dampVelocity(vel,{x:0,z:0},step);
+  assert.deepEqual(vel,{x:0,z:0});
+ }
 });

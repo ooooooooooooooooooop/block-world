@@ -1,3 +1,4 @@
+import {normalizeCharacterExtensions, sameCharacterExtensions} from './character-freedom.mjs';
 import { validateCityId } from './city-context.mjs';
 import { exportPortableProfile, importPortableProfile, normalizePortableProfile, resolveProfileSyncDecision } from './profile-portable.mjs';
 
@@ -101,7 +102,18 @@ export function createOnlineClient({ apiBaseUrl = '', fetcher = globalThis.fetch
         signal: active.signal,
       });
       if (data.status === 412) return { action: 'conflict', local, cloud: data.current };
-      baseline = { ...data, etag: etag ?? data.etag };
+      const committed={...data,etag:etag??data.etag};
+      if(Object.keys(normalizeCharacterExtensions(local.avatarV2)).length||
+        Object.keys(normalizeCharacterExtensions(cloud?.profile?.avatarV2)).length){
+        const current=await fetchCloudProfile();
+        if(current?.rev!==committed.rev||current?.etag!==committed.etag){
+          return {action:'conflict',local,cloud:current};
+        }
+        if(!sameCharacterExtensions(local.avatarV2,current.profile?.avatarV2)){
+          return {action:'conflict',code:'AVATAR_EXTENSIONS_NOT_PRESERVED',local,cloud:current};
+        }
+        baseline=current;
+      }else baseline=committed;
       return { action: 'synced', cloud: baseline };
     };
     pending = work().finally(() => { if (active === session) pending = undefined; });

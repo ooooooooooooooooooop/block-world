@@ -183,3 +183,73 @@ test('welcome editor applies a v2 preset, keeps the existing face disabled and c
   assert.equal(confirmed.skinTone, 4);
   assert.equal(confirmed.eyeShape, 2);
 });
+
+test('workshop transactions coalesce changes, preserve a locked custom face and reset individual axes',()=>{
+  const original={skinTone:1,customColors:{skin:'#FFAABB',iris:'#000000',shirt:'#FF8800'},bodyMorph:{height:181}};
+  const session=createCharacterCreationSession({initial:original,isNewSave:false,view:'full',angle:32});
+  assert.deepEqual(session.preview,{view:'full',angle:32,action:'idle'});
+  assert.ok(session.setView('chest'));
+  assert.equal(session.isLocked('customColors.iris'),true);
+  assert.ok(session.beginEdit());
+  for(let i=0;i<45;i++)assert.equal(session.updateEdit({bodyMorph:{height:150+i}}).ok,true);
+  assert.equal(session.canUndo,false);
+  assert.equal(session.endEdit().changed,true);
+  assert.equal(session.identity.bodyMorph.height,194);
+  const copy=session.identity;
+  copy.bodyMorph.height=146;
+  assert.equal(session.identity.bodyMorph.height,194);
+  assert.equal(session.updateEdit({customColors:{...original.customColors,skin:'#00BBAA'}}).code,'FACE_LOCKED_AFTER_CREATION');
+  assert.ok(session.undo());
+  assert.equal(session.identity.bodyMorph.height,181);
+  assert.ok(session.redo());
+  assert.ok(session.beginEdit());
+  session.updateEdit({bodyMorph:{height:150,head:44}});
+  session.endEdit({cancel:true});
+  assert.deepEqual(session.identity.bodyMorph,{height:194});
+  assert.ok(session.updateEdit({bodyMorph:{head:44}}).ok);
+  assert.deepEqual(session.identity.bodyMorph,{height:194,head:44});
+  assert.ok(session.resetOption('bodyMorph.height').ok);
+  assert.deepEqual(session.identity.bodyMorph,{height:181,head:44});
+  assert.ok(session.setOption('shirtColor',0).ok);
+  assert.deepEqual(session.identity.customColors,{skin:'#FFAABB',iris:'#000000'});
+  assert.ok(session.resetOption('shirtColor').ok);
+  assert.deepEqual(session.identity.customColors,original.customColors);
+});
+
+test('preview updates chest artwork in its current rig and handles context loss once',()=>{
+  let rendered, frame=0, renders=0, cleanups=0, canvasCount=0;
+  const listeners=new Map();
+  const canvas={clientWidth:300,clientHeight:420,ownerDocument:{defaultView:{
+    devicePixelRatio:3,requestAnimationFrame:()=>++frame,cancelAnimationFrame:()=>{},
+  }},addEventListener:(key,listener)=>listeners.set(key,listener),
+    removeEventListener:key=>listeners.delete(key)};
+  const preview=createCharacterIdentityPreview({canvas,view:'full',angle:32,appearance:{backpack:0},
+    rendererFactory:()=>({setPixelRatio:ratio=>assert.equal(ratio,2),setSize(){},
+      render:scene=>{rendered=scene;renders++;},dispose:()=>cleanups++}),
+    canvasFactory:()=>{canvasCount++;return {getContext:()=>({
+      createImageData:()=>({data:new Uint8ClampedArray(1024)}),putImageData(){},
+    })};},
+  });
+  const root=rendered.getObjectByName('block-person-player');
+  assert.equal(rendered.children.filter(o=>o.isDirectionalLight).length,3);
+  const bytes=new Uint8ClampedArray(1024);
+  bytes.set([255,0,0,255]);
+  preview.updateDecal(bytes);
+  const decal=root.getObjectByName('character-chest-decal');
+  assert.ok(decal);
+  for(let i=0;i<100;i++){
+    bytes[1]=i;
+    preview.updateDecal(bytes);
+  }
+  assert.equal(root.getObjectByName('character-chest-decal'),decal);
+  assert.equal(canvasCount,1);
+  preview.setView('chest');
+  preview.setAngle(0);
+  preview.updateDecal(null);
+  assert.equal(root.getObjectByName('character-chest-decal'),undefined);
+  assert.ok(renders>=100);
+  listeners.get('webglcontextlost')();
+  preview.dispose();
+  assert.equal(cleanups,1);
+  assert.equal(listeners.size,0);
+});

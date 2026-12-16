@@ -1,3 +1,4 @@
+import {normalizeCharacterExtensions} from './character-freedom.mjs';
 import { photoId, sha256Bytes } from './browser-crypto.mjs';
 import { normalizeCharacterIdentityV2 } from './character-creator-v2.mjs';
 import { createEconomyState } from './economy-core.mjs';
@@ -92,10 +93,11 @@ export function normalizePortableProfile(raw, { profileId } = {}) {
   requireProfile(nonnegative(updatedAt), 'Invalid updatedAt');
   requireProfile(isRecord(cityState), 'Invalid cityState');
   requireProfile(isRecord(avatar) || (legacy && typeof avatar === 'string'), 'Invalid avatarV2');
+  const extensions=normalizeCharacterExtensions(avatar);
   return {
     schemaVersion: PORTABLE_PROFILE_SCHEMA_VERSION,
     profileId: id,
-    avatarV2: normalizeCharacterIdentityV2(copyData(avatar)),
+    avatarV2: {...normalizeCharacterIdentityV2(copyData(avatar)),...extensions},
     economy: normalizeEconomy(economy),
     cityState: copyData(cityState),
     catalogVersion,
@@ -131,6 +133,9 @@ export function exportPortableProfile(profile) {
 }
 
 export function importPortableProfile(rawJson, currentProfile, { confirmEdited = false } = {}) {
+  const maxBytes=8*1024*1024;
+  requireProfile(typeof rawJson==='string'&&rawJson.length<=maxBytes&&encoder.encode(rawJson).length<=maxBytes,
+    'Portable profile exceeds 8 MiB');
   const exported = JSON.parse(rawJson);
   requireProfile(isRecord(exported), 'Invalid profile document');
   const backup = currentProfile == null ? null : normalizePortableProfile(currentProfile);

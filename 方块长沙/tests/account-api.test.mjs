@@ -240,3 +240,21 @@ test('exact Origin, CSRF, request rate and logout protect the HTTP routes', asyn
   assert.equal((await api.request('session', { method: 'DELETE', auth })).status, 204);
   assert.equal((await api.request('me/profile', { auth })).status, 401);
 });
+
+test('account cloud round-trips avatar extensions and a rejected edit leaves the current revision untouched',async t=>{
+  const api=await fixture(t,{mode:'open',cap:1});
+  assert.equal((await api.register('avatar-owner')).status,201);
+  const owner=await api.login('avatar-owner');
+  const reader=await api.login('avatar-owner');
+  const first=profile('avatar-profile',78);
+  first.avatarV2={...first.avatarV2,bodyMorph:{height:202,legs:83},
+    customColors:{shirt:'#000000'},pixelDecal:{v:1,slot:'chest',rgba:'FF0000FF'+'00000000'.repeat(255)}};
+  const saved=await api.request('me/profile',{method:'PUT',auth:owner,body:first,headers:{'If-None-Match':'*'}});
+  assert.equal(saved.status,201);
+  const invalid={...first,avatarV2:{...first.avatarV2,customColors:{skin:'#ff'}}};
+  const proposed=await api.request('me/profile',{method:'PUT',auth:owner,body:invalid,headers:{'If-Match':'"1"'}});
+  assert.equal(proposed.status,400);
+  const current=await api.request('me/profile',{auth:reader});
+  assert.equal(current.headers.get('etag'),'"1"');
+  assert.deepEqual(current.body.profile,first);
+});

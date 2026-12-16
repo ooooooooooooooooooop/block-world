@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createPixelPalette} from '../src/pixel-surfaces.mjs';
 import {createPeopleBatch} from '../src/people-batch.mjs';
-import { makeBlockPerson, CHARACTER_BODY, CHARACTER_PART_BUDGET, CHARACTER_SURFACE_PART_LIMITS } from '../src/character.mjs';
+import { makeBlockPerson, CHARACTER_BODY, CHARACTER_PART_BUDGET, CHARACTER_SURFACE_PART_LIMITS, CHARACTER_SCOOTER_CONTACTS } from '../src/character.mjs';
+import {resolveBodyMetrics} from '../src/character-freedom.mjs';
+import {MOVE_SPEED,JOG_SPEED,RUN_SPEED} from '../src/motion.mjs';
+import {createBikeModel} from '../src/bike-model.mjs';
+import {createScooterModel} from '../src/scooter-model.mjs';
 import { DEFAULT_PLAYER_APPEARANCE, PLAYER_APPEARANCE_OPTIONS } from '../src/player-appearance.mjs';
 
 function collect(root) {
@@ -53,9 +57,9 @@ test('player and NPC retain the required root and paired limb groups', () => {
   }
 });
 
-test('adult proportions and shoe contact match the same mesh on the player and NPC', () => {
+test('legacy reference proportions and shoe contact match the same mesh on the player and NPC', () => {
   for (const variant of [0,1,2,4]) for (const isNpc of [false,true]) {
-    const {root,legs,getBodyAnchors,getContactPoints}=makeBlockPerson(isNpc,0x4d88b2,variant);
+    const {root,legs,getBodyAnchors,getContactPoints}=makeBlockPerson({isNpc,shirt:0x4d88b2,variant,legacyBody:true});
     const meshes = collect(root);
     // The crowd renderer enforces both this total limit and per-surface capacities.
     assert.ok(meshes.length <= CHARACTER_PART_BUDGET, `NPC batch budget (${CHARACTER_PART_BUDGET}): ${meshes.length}`);
@@ -95,8 +99,8 @@ test('face details and fore-aft footwear preserve the local -Z forward conventio
 
 test('arm and leg pivots remain at joints and respond to the existing swing API', () => {
   const { root, arms, legs } = makeBlockPerson(true, 0x8b5c9e, 2);
-  assert.deepEqual(arms.map((arm) => arm.position.y), [CHARACTER_BODY.shoulderY,CHARACTER_BODY.shoulderY]);
-  assert.deepEqual(legs.map((leg) => leg.position.y), [CHARACTER_BODY.hipY,CHARACTER_BODY.hipY]);
+  assert.deepEqual(arms.map((arm) => arm.position.y), Array(2).fill(resolveBodyMetrics().shoulderY));
+  assert.deepEqual(legs.map((leg) => leg.position.y), Array(2).fill(resolveBodyMetrics().hipY));
   arms[0].rotation.x = 0.28;
   legs[1].rotation.x = -0.32;
   assert.equal(arms[0].rotation.x, 0.28);
@@ -141,8 +145,8 @@ test('every legal citizen silhouette preserves folded bounds and surface capacit
     const resting=()=>{
       const box=new THREE.Box3().setFromObject(root),width=box.getSize(new THREE.Vector3()).x;
       assert.ok(box.min.y>=-.011&&box.min.y<=.011);
-      assert.ok(box.max.y>=1.74&&box.max.y<=1.80);
-      assert.ok(width>=.44&&width<=.53);
+      assert.ok(box.max.y>=1.74&&box.max.y<=1.84);
+      assert.ok(width>=.628-1e-7&&width<=.67);
       assert.equal(umbrella.visible,false);
       assert.ok([...collect(umbrella),...collect(glow)].every(m=>m.userData.renderEnabled===false));
     };
@@ -171,9 +175,10 @@ test('player polish follows idle and running gait with photo pose priority',()=>
   assert.equal(player.root.getObjectByName('umbrella'),undefined);
   player.pose({polish:true,idlePhase:Math.PI/2});
   assert.deepEqual(player.arms.map(arm=>arm.rotation.x),[.025,-.025]);
-  player.pose({mode:'walk',phase:Math.PI/2,run:true,polish:true});
-  assert.ok(Math.abs(player.arms[0].rotation.x-.59)<1e-9);
-  assert.ok(Math.abs(player.legs[0].rotation.x+.3025)<1e-9);
+  player.pose({mode:'walk',phase:0,run:true,speed:RUN_SPEED,polish:true});
+  assert.ok(player.arms[0].rotation.x<-.35);
+  assert.ok(player.legs[0].rotation.x>.35);
+  assert.ok(player.arms[0].children.find(n=>n.isGroup).rotation.x>=.55);
   player.pose({mode:'stand',phase:Math.PI/2,polish:true});
   assert.ok(player.arms.every(arm=>arm.rotation.x===0));
 });
@@ -289,4 +294,129 @@ test('appearance changes preserve the active rig, camera and held item without d
   assert.equal(player.root.getObjectByName('shirt-body').material.color.getHex(),PLAYER_APPEARANCE_OPTIONS.shirtColor[3]);
   assert.equal(player.root.getObjectByName('head').material.color.getHex(),PLAYER_APPEARANCE_OPTIONS.skinTone[4]);
   assert.equal(player.root.getObjectByName('hair-cap').material.color.getHex(),PLAYER_APPEARANCE_OPTIONS.hairColor[5]);
+});
+
+test('middle body is a 5.4-head adult with level soles and a .628 m shoulder silhouette',()=>{
+  for(const isNpc of [false,true]){
+    const {root,getBodyAnchors}=makeBlockPerson({isNpc,appearance:{bag:0}});
+    const bounds=new THREE.Box3().setFromObject(root),head=new THREE.Box3().setFromObject(root.getObjectByName('head'));
+    assert.ok(Math.abs(head.max.y-1.74)<1e-7);
+    assert.ok(Math.abs(head.max.y-head.min.y-.322)<1e-7);
+    assert.ok(Math.abs(bounds.min.y)<1e-7);
+    assert.ok(Math.abs(bounds.max.x-bounds.min.x-.628)<1e-7);
+    assert.ok(Math.abs(getBodyAnchors().topY-bounds.max.y)<1e-7);
+  }
+});
+
+const corners = Array.from({length:32},(_,bits)=>({
+  height:bits&1?145:205,build:bits&2?-100:100,shoulders:bits&4?-100:100,
+  head:bits&8?-100:100,legs:bits&16?-100:100,
+}));
+const samples=[
+  [170,65,20,-5,-35],[158,35,-20,10,-20],[188,55,95,-20,5],
+  [148,-35,-45,40,-15],[202,-80,-25,-55,90],[155,85,75,100,-95],
+].map(([height,build,shoulders,head,legs])=>({height,build,shoulders,head,legs}));
+
+test('extreme bodies and six samples retain symmetric FK hips and planted support at all three speeds',()=>{
+  const surfaces=createPixelPalette();
+  for(const morph of [...corners,{},...samples]){
+    const person=makeBlockPerson({surfaces,playerAppearance:{bodyMorph:morph},appearance:{bag:0}});
+    const {root,legs,arms}=person;
+    const stand=()=>assert.ok(person.getContactPoints().feet.every(foot=>Math.abs(foot.y)<1e-7));
+    stand();
+    assert.ok(Math.abs(person.getBodyAnchors().crownY-(morph.height??174)/100)<1e-7);
+    for(const speed of [MOVE_SPEED,JOG_SPEED,RUN_SPEED]){
+      const run=speed===RUN_SPEED, gaitRate=person.advanceGait(1,speed,run);
+      for(let i=0;i<8;i++){
+        const phase=i*Math.PI/4;
+        root.position.z=-phase/gaitRate;
+        person.pose({mode:'walk',speed,run,phase});
+        const feet=person.getContactPoints().feet;
+        const support=feet[i>=4?1:0], swing=feet[i>=4?0:1];
+        assert.ok(Math.abs(support.y)<1e-7);
+        assert.ok(Math.abs(support.z+(i>=4?3:1)*Math.PI/(2*gaitRate)+.058)<1e-7);
+        assert.ok(swing.y>=-1e-7&&swing.y<.23);
+        assert.equal(legs[0].position.y,legs[1].position.y);
+        for(const leg of legs){
+          const knee=leg.children.find(node=>node.isGroup);
+          assert.ok(knee.rotation.x<=0&&knee.rotation.x>=-1.25);
+        }
+        for(const arm of arms){
+          const bend=arm.children.find(node=>node.isGroup).rotation.x;
+          assert.ok(speed===MOVE_SPEED?bend>=.26-1e-7&&bend<=.44+1e-7:bend>=.55-1e-7&&bend<=.92+1e-7);
+        }
+      }
+    }
+    root.position.z=0;
+    person.pose();
+    stand();
+    person.presentWeather({open:true,quality:'high'});
+    const canopy=root.getObjectByName('player-umbrella');
+    const rim=canopy.localToWorld(new THREE.Vector3(0,.959,0));
+    assert.ok(rim.y>=person.getBodyAnchors().topY+.035-1e-7);
+    person.presentWeather({open:false});
+    const parts=collect(root);
+    for(const part of parts)part.geometry.dispose();
+    for(const mat of new Set(parts.map(part=>part.material)))mat.dispose();
+  }
+  surfaces.dispose();
+});
+
+test('extreme bodies preserve vehicle contact points and restore unscaled legs on dismount',t=>{
+  const surfaces=createPixelPalette(), bike=createBikeModel(), scooter=createScooterModel();
+  t.after(()=>{surfaces.dispose();bike.dispose();scooter.dispose();});
+  const observed=[];
+  for(const bodyMorph of [...corners,{},...samples]){
+    const rider=makeBlockPerson({surfaces,playerAppearance:{bodyMorph}});
+    const shirt=rider.root.getObjectByName('shirt-body');
+    const shin=rider.root.getObjectByName('trouser-cuff');
+    const restScale=shin.scale.y;
+    for(const [mode,model] of [['bike',bike],['scooter',scooter]])for(const steer of [-.45,.45]){
+      const pitch=.069,lean=steer*.28,phase=0;
+      model.update({steer,pitch,lean});
+      model.root.updateMatrixWorld(true);
+      rider.pose({mode,steer,phase,pitch,lean,bikePitch:pitch,bikeLean:lean});
+      const {hands,feet,seat}=rider.getContactPoints();
+      const {grip,footboard,saddle}=CHARACTER_SCOOTER_CONTACTS;
+      const position=(node,index,x=0,y=0,z=0)=>{
+        const matrix=new THREE.Matrix4();
+        node.getMatrixAt(index,matrix);
+        return node.localToWorld(new THREE.Vector3(x,y,z).applyMatrix4(matrix));
+      };
+      if(mode==='scooter'){
+        const body=model.root.getObjectByName('scooter-body'), front=model.root.getObjectByName('scooter-front');
+        assert.ok(seat.distanceTo(position(body,3,0,.5,(saddle[2]-.136)/.194))<.001);
+        for(const i of [0,1]){
+          assert.ok(hands[i].distanceTo(position(front,10+4*i))<.001,grip.join(','));
+          assert.ok(feet[i].distanceTo(position(body,0,(i?1:-1)*footboard[0]/.406,.5,(footboard[2]+.135)/.50))<.001);
+        }
+      }else{
+        const parts=model.root.children[0];
+        assert.ok(seat.distanceTo(position(parts,4,0,.5,0))<.001);
+        for(const i of [0,1]){
+          const bar=new THREE.Matrix4();
+          parts.getMatrixAt(8,bar);
+          const point=parts.worldToLocal(hands[i].clone()).applyMatrix4(bar.invert());
+          assert.ok(Math.abs(point.y)<1e-5&&Math.abs(point.z)<1e-5&&Math.abs(point.x)<.5);
+          const pedal=new THREE.Matrix4();
+          parts.getMatrixAt(5,pedal);
+          const foot=parts.worldToLocal(feet[i].clone()).applyMatrix4(pedal.invert());
+          assert.ok(Math.abs(foot.y-.5)<1e-5&&Math.abs(foot.x)<.5&&Math.abs(foot.z)<.5);
+        }
+      }
+      for(const limb of [...rider.arms,...rider.legs]){
+        const joint=limb.children.find(child=>child.isGroup);
+        observed.push(joint.userData.rideCompensation);
+      }
+    }
+    rider.pose();
+    assert.equal(shin.scale.y,restScale);
+    assert.ok(rider.getContactPoints().feet.every(foot=>Math.abs(foot.y)<1e-7));
+    assert.equal(rider.root.getObjectByName('shirt-body'),shirt);
+    const parts=collect(rider.root);
+    for(const part of parts)part.geometry.dispose();
+    for(const mat of new Set(parts.map(part=>part.material)))mat.dispose();
+  }
+  assert.ok(observed.every(value=>Number.isFinite(value)&&value>=.85&&value<=1.15));
+  t.diagnostic('ride segment scale '+Math.min(...observed).toFixed(3)+' to '+Math.max(...observed).toFixed(3));
 });

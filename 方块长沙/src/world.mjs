@@ -88,13 +88,15 @@ import {streetFurnitureSite} from './street-furniture-sites.mjs';
 import {createEnvironmentLighting} from './environment-lighting.mjs';
 import {createAmbienceRegions,nearbyNpcDensity,regionalAmbience,citizenScenery,footstepSurface,acousticEnclosure,passingTrafficSound} from './regional-ambience.mjs';
 import {createPlanarIndex,furnitureBounds} from './planar-index.mjs';
+import {decodeDecalPixels} from './character-freedom.mjs';
+import {citizenAppearance} from './shared-people-visuals.mjs';
 import {CHARACTER_BODY,makeBlockPerson,setStreetProp} from './character.mjs';
-import {applyCharacterV2Decorations, CHARACTER_V2_OPTIONS, normalizeCharacterIdentityV2} from './character-creator-v2.mjs';
+import {applyCharacterV2Decorations, sameCharacterVisual, normalizeCharacterIdentityV2} from './character-creator-v2.mjs';
 import {NAMED_NPCS,isStoryPassage,namedNpcStoryKey} from './story-quests.mjs';
 import {COURT_TRANSIT} from './wuyi-transit.mjs';
 import {inPolygon} from './wuyi-site.mjs';
 import {clampCameraPitch,createThirdPersonRig,createPassageCameraClearance,snapshotCameraOccluders,compactDetachedCameraOccluders,nearCameraOccluders,portraitFraming,createWalkingStride,STREET_ORBIT_METRES,PHOTO_ORBIT_METRES} from './camera-rig.mjs';
-import {MOVE_SPEED,RUN_SPEED,dampAngle,dampVelocity,arriveVelocity,bodyHeading} from './motion.mjs';
+import {MOVE_SPEED,RUN_SPEED,analogMoveSpeed,dampAngle,dampVelocity,arriveVelocity,bodyHeading} from './motion.mjs';
 import { chunkKey } from './geo.mjs';
 import { createBudgetedChunkStreaming, createChunkStreamingScheduler, fetchChunkBytes, neighborPriority, shouldShortCircuitOfflineChunkLoad } from './chunk-streaming.mjs';
 import { createChunkDecodeStepper } from './chunk-worker.mjs';
@@ -1448,16 +1450,22 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   const playerMade = makeBlockPerson({surfaces,playerAppearance:playerLook,appearance:{bag:0}});
   let playerDecorations=applyCharacterV2Decorations(playerMade.root,playerLook);
+  let playerAnchors=playerMade.getBodyAnchors();
   const playerEyes=[];
   playerMade.root.traverse(node=>{if(node.name==='eye-white')playerEyes.push(node);});
   const riderEye=new THREE.Vector3(), otherEye=new THREE.Vector3();
   function setPlayerAppearance(value) {
     if (disposed) return false;
     const look=normalizeCharacterIdentityV2(value);
-    if (Object.keys(CHARACTER_V2_OPTIONS).every(field=>look[field]===playerLook[field])) return false;
-    playerDecorations.dispose();
-    playerMade.setPlayerAppearance(look);
-    playerDecorations=applyCharacterV2Decorations(playerMade.root,look);
+    if(sameCharacterVisual(look,playerLook)){playerLook=look;return false;}
+    if(sameCharacterVisual(look,playerLook,{ignoreDecal:true})&&Boolean(look.pixelDecal)===Boolean(playerLook.pixelDecal)){
+      playerMade.root.userData.characterBody.decal.update(look.pixelDecal?decodeDecalPixels(look.pixelDecal.rgba):null);
+    }else{
+      playerDecorations.dispose({keepDecal:true});
+      playerMade.setPlayerAppearance(look);
+      playerDecorations=applyCharacterV2Decorations(playerMade.root,look);
+      playerAnchors=playerMade.getBodyAnchors();
+    }
     playerLook=look;
     shadowDirty=true;
     return true;
@@ -1690,7 +1698,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const support=authoredSurface(position.x,position.z,position.y);
     const road=nearestRoadSurface(findEntry(position.x,position.z),position.x,position.z,position.y);
     const surface=road&&Math.abs(road.y-position.y)<.15?road:null;
-    const shelter=rainShelter({...position,y:position.y+WALKING_EYE_HEIGHT},support,entries.values());
+    const shelter=rainShelter({...position,y:position.y+playerAnchors.eyeY},support,entries.values());
     return {support,shelter,material:footstepSurface(support,surface),enclosure:acousticEnclosure(shelter,surface?.historicAlley)};
   }
   function ambienceAtPlayer(){
@@ -3029,7 +3037,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         if(spawnDistance===null)continue;
         const {laneOffset,pathWidth,minLane,maxLane,initialLane}=spawnLayout;
         const {seed,shirt,name,speed,appearance}=citizen.profile;
-        const person=makeBlockPerson(true,shirt,seed,{surfaces,appearance});
+        const person=makeBlockPerson(true,shirt,seed,{surfaces,appearance:citizenAppearance(seed,{bag:appearance.bag,outerwear:appearance.outerwear,
+          umbrellaColor:appearance.umbrellaColor,nightGlow:appearance.nightGlow})});
         const parts=[];person.root.traverse(o=>{if(o.isMesh){parts.push(o);o.visible=false;}});
         person.root.position.set(spawnPoint.x,spawnPoint.y,spawnPoint.z);
         person.root.rotation.y=cached?.heading??0;
@@ -3643,14 +3652,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if (!force && now - lastShelterAt < 100) return;
     lastShelterAt = now;
     const eye = { x: camera.position.x + renderOriginX, y: camera.position.y, z: camera.position.z + renderOriginZ };
-    const cameraSupport = authoredSurface(eye.x, eye.z, eye.y - WALKING_EYE_HEIGHT);
+    const cameraSupport = authoredSurface(eye.x, eye.z, eye.y - playerAnchors.eyeY);
     if (weather !== 'rain') {
       cameraShelter = cameraSupport?.acoustics?.enclosure === 'interior' ? 'interior' : 'outdoor';
       return;
     }
     cameraShelter = rainShelter(eye, cameraSupport, entries.values());
     const playerSupport = authoredSurface(player.x, player.z, player.groundY);
-    playerUnderBridge = rainShelter({ x: player.x, y: player.y + WALKING_EYE_HEIGHT, z: player.z }, playerSupport, entries.values()) === 'bridge';
+    playerUnderBridge = rainShelter({ x: player.x, y: player.y + playerAnchors.eyeY, z: player.z }, playerSupport, entries.values()) === 'bridge';
   }
 
   function cameraOccludersAt({x,y,z},radius) {
@@ -4856,6 +4865,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function updateCamera(dt=0,forceShelter=true) {
+    const anchorMetrics=playerMade.getBodyAnchors?.()??CHARACTER_BODY;
     cameraFeetY=dt>0&&Number.isFinite(cameraFeetY)?cameraFeetY+(player.y-cameraFeetY)*(1-Math.exp(-18*dt)):player.y;
     const bench=streetKind(streetSpot)==='river-bench'?riverPlay.getState().bench:null;
     if(bench){
@@ -4896,7 +4906,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     activeVehicle().root.visible=riding()&&!photoMode&&mode!=='first';
     const riderEyeOffset=riding()
       ?playerEyes[0].getWorldPosition(riderEye).lerp(playerEyes[1].getWorldPosition(otherEye),.5).y-player.y
-      :WALKING_EYE_HEIGHT;
+      :anchorMetrics.eyeY;
     handlebars.visible=riding()&&!universalVehicle&&!photoMode&&mode==='first';
     if(handlebars.visible){
       const scooterView=mobility.vehicleKind==='scooter';
@@ -4918,12 +4928,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(mode==='first') {
       cameraRig.reset();
       const bob=stride.offset(!photoMode&&!riding()&&!visualDetails.reducedMotion&&!motionPreference?.matches);
-      const eyeDepth=-playerEyes[0].position.z;
+      const eyeDepth=anchorMetrics.eyeDepth??.092;
       camera.position.set(focusX-renderOriginX+fx*eyeDepth+Math.cos(aim.yaw)*bob.lateral,
-        cameraFeetY+WALKING_EYE_HEIGHT+bob.vertical-seatOffset,
+        cameraFeetY+anchorMetrics.eyeY+bob.vertical-seatOffset,
         focusZ-renderOriginZ+fz*eyeDepth+Math.sin(aim.yaw)*bob.lateral);
       if(riding())camera.position.copy(riderEye);
-      const occluders=passage?cameraOccludersAt({x:player.x,y:support.y+WALKING_EYE_HEIGHT,z:player.z},4):null;
+      const occluders=passage?cameraOccludersAt({x:player.x,y:support.y+anchorMetrics.eyeY,z:player.z},4):null;
       if(occluders)camera.position.y=passageCamera.eyeY({x:camera.position.x,z:camera.position.z,
         supportY:support.y,feetY:riding()?player.y:cameraFeetY,
         eyeOffset:riderEyeOffset-WALKING_EYE_HEIGHT+bob.vertical-seatOffset,occluders});
@@ -4957,7 +4967,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         pitch,photo:photoMode,dt,occluders,passageEyeY,
         groundAt:(cameraX,cameraZ)=>sampleAt(cameraX+renderOriginX,cameraZ+renderOriginZ),
         ...(!photoMode?{orbitMeters,anchorHeight,eyeHeight:cruise?roof+.65:riderEyeOffset+.18*bikeView,
-          targetHeight:cruise?roof+.12:THREE.MathUtils.lerp(CHARACTER_BODY.shoulderY,riderEyeOffset-.20,bikeView),
+          targetHeight:cruise?roof+.12:THREE.MathUtils.lerp(anchorMetrics.shoulderY,riderEyeOffset-.20,bikeView),
           ...(cruise?{lookAhead:vehicle.dimensions.length/2+5}:{})}:{}),...portrait});
       syncPlayerVisibility(mode,rigState);
       if(photoMode&&mode==='selfie') {
@@ -5177,6 +5187,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return localNpcBodies;
   }
   const {refreshActorBodies,npcEnvironment,photoPose,syncNpcPose,syncNpcVisibility,syncNpcPoses,updateNpcs,presentNpcPoses}=createWorldNpc({
+    playerEyeHeight:()=>playerAnchors.eyeY,
     bodySlots,bodies,npcs,player,npcId,riding,
     BIKE_BODY:{get radius(){return universalVehicle?rideBodyPoints(player,mobility.heading,mobility.vehicleKind)[1].radius:
       vehicleProfile(mobility.vehicleKind).collision.radius;},
@@ -5309,9 +5320,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     let vx = forwardX * command.forward + rightX * command.right;
     let vz = forwardZ * command.forward + rightZ * command.right;
     const length = Math.hypot(vx, vz);
-    const divisor = !auto && command.analog ? Math.max(1, length) : length;
-    if (divisor > 0) { vx /= divisor; vz /= divisor; }
-    const speed = auto?command.speed??MOVE_SPEED:command.run ? RUN_SPEED : MOVE_SPEED;
+    if(length>0){vx/=length;vz/=length;}
+    const speed=auto?command.speed??MOVE_SPEED:command.run?
+      RUN_SPEED*(command.analog?Math.min(1,length):1):command.analog?analogMoveSpeed(length):MOVE_SPEED;
     moveVelocity=auto&&command.target?arriveVelocity(moveVelocity,{x:command.target.x-player.x,z:command.target.z-player.z},moveDt,speed):dampVelocity(moveVelocity,{x:vx*speed,z:vz*speed},moveDt);
     let nx=player.x+moveVelocity.x*moveDt,nz=player.z+moveVelocity.z*moveDt;
     let moving=Math.hypot(moveVelocity.x,moveVelocity.z)>.01;
@@ -5396,13 +5407,15 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     player.y = player.groundY + player.jumpOffset;
     playerMade.root.position.set(player.x, player.y, player.z);
     if(moving)playerMade.root.rotation.y=dampAngle(playerMade.root.rotation.y,bodyHeading(moveVelocity.x,moveVelocity.z),dt,14);
-    walkPhase+=Math.hypot(moveVelocity.x,moveVelocity.z)*dt*2.2;
+    const distanceMoved=Math.hypot(player.x-before.x,player.z-before.z);
+    const gaitSpeed=moveDt>0?distanceMoved/moveDt:0;
+    walkPhase=(walkPhase+playerMade.advanceGait(distanceMoved,gaitSpeed,command.run))%(2*Math.PI);
     idlePhase+=dt*2;
     updateStreetPlay(dt,command);
     const seated=streetSeated();
     if(seated)poseStreetSeat();
-    playerMade.pose({mode:photoMode?photoPose():seated?'seated':player.jumpOffset>0?'jump':moving?'walk':'idle',phase:photoMode?performance.now()/1000:walkPhase,
-      speed:Math.hypot(moveVelocity.x,moveVelocity.z),run:command.run,polish:!photoMode&&cameraMode==='third',idlePhase,dt});
+    playerMade.pose({mode:photoMode?photoPose():seated?'seated':player.jumpOffset>0?'jump':gaitSpeed>.01?'walk':'idle',phase:photoMode?performance.now()/1000:walkPhase,
+      speed:gaitSpeed,run:command.run,polish:!photoMode&&cameraMode==='third',idlePhase,dt});
 
     const hasDirection=vx!==0||vz!==0;
     const fx = hasDirection?vx:Math.sin(player.yaw), fz = hasDirection?vz:-Math.cos(player.yaw);

@@ -1,9 +1,12 @@
 import {decodePlayerAppearance, PLAYER_APPEARANCE_OPTIONS} from './player-appearance.mjs';
 import * as THREE from 'three';
-import {CHARACTER_BODY, makeBlockPerson} from './character.mjs';
+import {CHARACTER_BODY, CHARACTER_REFERENCE_EYE_Y, makeBlockPerson} from './character.mjs';
 import {boxSurfaceUV, createPixelPalette} from './pixel-surfaces.mjs';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {peopleVisual} from './shared-people-visuals.mjs';
+import {BODY_MORPH_DEFAULTS, CHARACTER_COLOR_SLOTS, CHARACTER_EXTENSION_KEYS, normalizeCharacterExtensions,
+  decodeDecalPixels, encodeDecalPixels} from './character-freedom.mjs';
+import {MOVE_SPEED, RUN_SPEED} from './motion.mjs';
 
 // The v1 choices occupy the same indices in v2, including the separate shirt dye.
 const choices = {
@@ -67,6 +70,7 @@ const FACE_FIELDS = new Set([
   'faceShape', 'skinTone', 'eyeShape', 'eyeSpacing', 'irisColor', 'browShape',
   'mouthShape', 'blush', 'freckles', 'mustache',
 ]);
+const ENUM_COLOR_SLOTS = {skinTone:'skin',hairColor:'hair',irisColor:'iris',shirtColor:'shirt'};
 
 export function validateCharacterNickname(raw) {
   if (typeof raw !== 'string' || /[\p{Cc}\p{Cf}]/u.test(raw)) {
@@ -85,7 +89,7 @@ function validChoice(options, value) {
   return Number.isInteger(value) && value >= 0 && value < options.length;
 }
 
-export function normalizeCharacterIdentityV2(raw) {
+export function normalizeCharacterIdentityV2(raw, {onInvalidExtension = error=>console.warn(error.message)} = {}) {
   if (typeof raw === 'string') raw = decodePlayerAppearance(raw);
   if (!raw || typeof raw !== 'object') return {...DEFAULT_IDENTITY};
   const version = raw.schemaVersion ?? raw.version;
@@ -96,83 +100,158 @@ export function normalizeCharacterIdentityV2(raw) {
     if (Object.hasOwn(raw, field) && validChoice(values, raw[field])) identity[field] = raw[field] || 0;
   }
   if (Object.hasOwn(raw, 'nickname')) identity.nickname = validateCharacterNickname(raw.nickname).value ?? '';
-  return identity;
+  const eyeStyle = Object.getOwnPropertyDescriptor(raw,'eyeStyle')?.value;
+  if(validChoice(CHARACTER_V2_OPTIONS.eyeShape,eyeStyle)){
+    identity.eyeStyle=eyeStyle;
+    if(!Object.hasOwn(raw,'eyeShape'))identity.eyeShape=eyeStyle;
+  }
+  return {...identity,...normalizeCharacterExtensions(raw,{strict:false,onInvalid:onInvalidExtension})};
 }
 
-export function createCharacterCreationSession({initial, isNewSave = true} = {}) {
+export function sameCharacterVisual(a,b,{ignoreDecal=false}={}){
+  return [...Object.keys(CHARACTER_V2_OPTIONS),...CHARACTER_EXTENSION_KEYS]
+    .every(field=>ignoreDecal&&field==='pixelDecal'||JSON.stringify(a[field])===JSON.stringify(b[field]));
+}
+
+export function createCharacterCreationSession({initial, isNewSave = true, view = 'face', angle = 0} = {}) {
   const original = normalizeCharacterIdentityV2(initial);
-  let identity = original;
+  let identity = original, transaction, action = 'idle';
   const past = [], future = [];
-  let angle = 0, view = 'face', action = 'idle';
   const faceLocked = isNewSave === false;
+  const isLocked = field => faceLocked && (FACE_FIELDS.has(field) ||
+    ['skin','iris','customColors.skin','customColors.iris'].includes(field));
+  const equal = (a,b) => JSON.stringify(a)===JSON.stringify(b);
 
-  function commit(patch) {
-    if (!Object.entries(patch).some(([field, value]) => identity[field] !== value)) {
-      return {ok: true, changed: false};
-    }
-    past.push(identity);
-    identity = {...identity, ...patch};
-    future.length = 0;
-    return {ok: true, changed: true};
+  function remember(previous) {
+    if(equal(previous,identity))return false;
+    past.push(previous);
+    if(past.length>64)past.shift();
+    future.length=0;
+    return true;
   }
 
-  function setOption(field, value) {
-    if (!Object.hasOwn(CHARACTER_V2_OPTIONS, field)) return {ok: false, code: 'UNKNOWN_OPTION'};
-    if (faceLocked && FACE_FIELDS.has(field) && identity[field] !== value) {
-      return {ok: false, code: 'FACE_LOCKED_AFTER_CREATION'};
+  function updateEdit(patch) {
+    if(!patch||typeof patch!=='object'||Array.isArray(patch))return {ok:false,code:'INVALID_OPTION'};
+    const next={...identity};
+    for(const [field,value] of Object.entries(patch)){
+      if(Object.hasOwn(CHARACTER_V2_OPTIONS,field)){
+        if(!validChoice(CHARACTER_V2_OPTIONS[field],value))return {ok:false,code:'INVALID_OPTION'};
+        if(isLocked(field)&&value!==identity[field])return {ok:false,code:'FACE_LOCKED_AFTER_CREATION'};
+        next[field]=value||0;
+      }else if(CHARACTER_EXTENSION_KEYS.includes(field)||field==='nickname'){
+        if(value===null)delete next[field];
+        else if(field==='bodyMorph'||field==='customColors'){
+          if(!value||typeof value!=='object'||
+            ![Object.prototype,null].includes(Object.getPrototypeOf(value)))return {ok:false,code:'INVALID_OPTION'};
+          const merged={...next[field]};
+          for(const slot of Reflect.ownKeys(value)){
+            const descriptor=Object.getOwnPropertyDescriptor(value,slot);
+            const known=field==='bodyMorph'?Object.hasOwn(BODY_MORPH_DEFAULTS,slot):CHARACTER_COLOR_SLOTS.includes(slot);
+            if(!Object.hasOwn(descriptor,'value')||!known){
+              return {ok:false,code:'INVALID_OPTION'};
+            }
+            if(descriptor.value===null)delete merged[slot];
+            else merged[slot]=descriptor.value;
+          }
+          next[field]=merged;
+        }else next[field]=value;
+      }else return {ok:false,code:'UNKNOWN_OPTION'};
     }
-    if (!validChoice(CHARACTER_V2_OPTIONS[field], value)) return {ok: false, code: 'INVALID_OPTION'};
-    return commit({[field]: value || 0});
+    try{
+      Object.assign(next,normalizeCharacterExtensions(next));
+      if(faceLocked&&['skin','iris'].some(slot=>next.customColors?.[slot]!==identity.customColors?.[slot])){
+        return {ok:false,code:'FACE_LOCKED_AFTER_CREATION'};
+      }
+      const previous=identity;
+      identity=normalizeCharacterIdentityV2(next);
+      const changed=transaction?!equal(previous,identity):remember(previous);
+      return {ok:true,changed};
+    }catch{
+      return {ok:false,code:'INVALID_OPTION'};
+    }
   }
 
-  return {
-    get identity() { return {...identity}; },
-    get preview() { return {angle, view, action}; },
-    get canUndo() { return past.length > 0; },
-    get canRedo() { return future.length > 0; },
-    isLocked: field => faceLocked && FACE_FIELDS.has(field),
+  function setOption(field,value){
+    const slot=ENUM_COLOR_SLOTS[field];
+    if(slot&&Object.hasOwn(identity.customColors??{},slot)){
+      if(isLocked(slot))return {ok:false,code:'FACE_LOCKED_AFTER_CREATION'};
+      return updateEdit({[field]:value,customColors:{[slot]:null}});
+    }
+    return updateEdit({[field]:value});
+  }
+
+  const session={
+    get identity() { return structuredClone(identity); },
+    get preview() { return {angle,view,action}; },
+    get canUndo() { return past.length>0; },
+    get canRedo() { return future.length>0; },
+    isLocked,
+    beginEdit() {
+      if(transaction)return false;
+      transaction=identity;
+      return true;
+    },
+    updateEdit,
+    endEdit({cancel = false} = {}) {
+      if(!transaction)return {ok:true,changed:false};
+      const previous=transaction;
+      transaction=undefined;
+      if(cancel){identity=previous;return {ok:true,changed:false};}
+      return {ok:true,changed:remember(previous)};
+    },
     setOption,
     setNickname(value) {
-      const result = validateCharacterNickname(value);
-      return result.ok ? commit({nickname: result.value}) : result;
+      const result=validateCharacterNickname(value);
+      return result.ok?updateEdit({nickname:result.value}):result;
     },
-    clearNickname: () => commit({nickname: ''}),
+    clearNickname: () => updateEdit({nickname:''}),
     applyPreset(id) {
-      const style = CHARACTER_STYLE_PRESETS.find(entry => entry.id === id);
-      return style ? commit(style.appearance) : {ok: false, code: 'UNKNOWN_PRESET'};
+      const preset=CHARACTER_STYLE_PRESETS.find(entry=>entry.id===id);
+      return preset?updateEdit(preset.appearance):{ok:false,code:'UNKNOWN_PRESET'};
     },
     resetOption(field) {
-      if (field === 'nickname') return commit({nickname: original.nickname});
-      return setOption(field, original[field]);
+      const [group,slot]=field.split('.');
+      if(slot&&['bodyMorph','customColors'].includes(group)){
+        return updateEdit({[group]:{[slot]:original[group]?.[slot]??null}});
+      }
+      if(!Object.hasOwn(original,field)&&!CHARACTER_EXTENSION_KEYS.includes(field))return {ok:false,code:'UNKNOWN_OPTION'};
+      const colorSlot=ENUM_COLOR_SLOTS[field];
+      if(colorSlot){
+        return updateEdit({[field]:original[field],customColors:{[colorSlot]:original.customColors?.[colorSlot]??null}});
+      }
+      return updateEdit({[field]:original[field]??null});
     },
     undo() {
-      if (!past.length) return false;
+      if(transaction||!past.length)return false;
       future.push(identity);
-      identity = past.pop();
+      identity=past.pop();
       return true;
     },
     redo() {
-      if (!future.length) return false;
+      if(transaction||!future.length)return false;
       past.push(identity);
-      identity = future.pop();
+      identity=future.pop();
       return true;
     },
     setAngle(value) {
-      if (!Number.isFinite(value)) return false;
-      angle = ((value % 360) + 360) % 360;
+      if(!Number.isFinite(value))return false;
+      angle=((value%360)+360)%360;
       return true;
     },
     setView(value) {
-      if (value !== 'face' && value !== 'full') return false;
-      view = value;
+      if(!['face','full','chest'].includes(value))return false;
+      view=value;
       return true;
     },
     setAction(value) {
-      if (!CHARACTER_PREVIEW_ACTIONS.includes(value)) return false;
-      action = value;
+      if(!CHARACTER_PREVIEW_ACTIONS.includes(value))return false;
+      action=value;
       return true;
     },
   };
+  session.setAngle(angle);
+  if(!session.setView(view))view='face';
+  return session;
 }
 
 const EXTRA_SKINS = [0xf1b294, 0xa06946];
@@ -199,13 +278,15 @@ const HAIR_CUTS = [
 ];
 
 export function applyCharacterV2Decorations(root, look) {
+  const body=root.userData.characterBody;
+  body?.restore();
   const parts = new Map();
   root.traverse(mesh => {
     if (!mesh.isMesh) return;
     if (!parts.has(mesh.name)) parts.set(mesh.name, []);
     parts.get(mesh.name).push(mesh);
   });
-  const first = name => parts.get(name)[0];
+  const first = name => parts.get(name)?.[0];
   const head = first('head');
   const frame = head.parent;
   const shirt = first('shirt-body');
@@ -231,7 +312,7 @@ export function applyCharacterV2Decorations(root, look) {
   function setColor(target, color) {
     const previous = target.color.clone();
     restore.push(() => target.color.copy(previous));
-    target.color.setHex(color);
+    target.color.set(color);
   }
   let accent;
   const accentMaterial = () => accent ??= material(0xeadeb8);
@@ -255,7 +336,10 @@ export function applyCharacterV2Decorations(root, look) {
   });
   root.userData.peopleVisual=recipe;
   const [headWidth, headHeight] = FACE_SCALES[look.faceShape];
-  if (look.faceShape) setVector(head.scale,headWidth,headHeight,1);
+  if (look.faceShape) {
+    setVector(head.scale,headWidth,headHeight,1);
+    set(head.position,'y',head.position.y+(1-headHeight)*CHARACTER_BODY.headHeight/2);
+  }
   if (look.skinTone >= 6) setColor(head.material,EXTRA_SKINS[look.skinTone-6]);
   const hair = first('hair-cap').material;
   if (look.hairColor >= 6) setColor(hair,EXTRA_HAIR_COLORS[look.hairColor-6]);
@@ -265,11 +349,43 @@ export function applyCharacterV2Decorations(root, look) {
     }
     if (look.hairStyle === 14) set(first('hair-cap').scale,'x',.84);
     for (const [w,h,d,x,y,z] of HAIR_CUTS[look.hairStyle-6]) {
-      piece(frame,hair,w,h,d,x,head.position.y+y,z,`hair-${look.hairStyle}`);
+      piece(frame,hair,w,h,d,x,1.61+y,z,`hair-${look.hairStyle}`);
     }
   }
-  const faceInk = look.irisColor ? material(IRIS_COLORS[look.irisColor]) : null;
-  const eyeY = CHARACTER_BODY.eyeY;
+  const dye=look.customColors??{};
+  for(const [slot,mat] of Object.entries({skin:head.material,hair,shirt:cloth,trim})){
+    if(dye[slot])setColor(mat,dye[slot]);
+  }
+  if(look.hairStyle===10){
+    for(const [w,h,d,x,y,z] of [
+      [.066,.052,.076,-.073,.118,-.064],[.075,.057,.087,.044,.152,-.056],
+      [.073,.075,.086,.078,.108,-.007],[.074,.058,.074,-.089,.074,.028],
+      [.076,.066,.08,.065,.132,.061],[.074,.062,.091,-.035,.158,.055],
+    ]){
+      piece(frame,hair,w,h,d,x,1.61+y,z,'curl');
+    }
+  }
+  if(look.hairStyle===11){
+    const crest=material(hair.color.clone().lerp(new THREE.Color(0xa5d69a),.40));
+    for(const [x,h,z] of [[-.061,.042,-.043],[-.013,.056,-.029],[.039,.041,-.019]]){
+      piece(frame,crest,.028,h,.040,x,1.795,z,'crest');
+    }
+  }
+  const hatCloth=dye.hat?material(dye.hat):cloth;
+  const hatTrim=dye.hat?hatCloth:trim;
+  const bagCloth=dye.bag?material(dye.bag):cloth;
+  const bagTrim=dye.bag?bagCloth:trim;
+  const cheek = material(head.material.color.clone().lerp(new THREE.Color(0xe5977b),.14));
+  for(const side of [-1,1]){
+    piece(frame,cheek,.033,.046,.014,side*.069,1.565,-.086,'cheek');
+    piece(frame,head.material,.023,.050,.037,side*.083,1.583,.009,'ear');
+  }
+  if(look.hairColor===10){
+    const grey=material(hair.color.clone().lerp(new THREE.Color(0xb6aaa0),.55));
+    for(const side of [-1,1])piece(frame,grey,.017,.045,.086,side*.081,1.665,-.011,'grey-temple');
+  }
+  const faceInk = dye.iris||look.irisColor ? material(dye.iris??IRIS_COLORS[look.irisColor]) : null;
+  const eyeY = CHARACTER_REFERENCE_EYE_Y;
   for (const [i, white] of parts.get('eye-white').entries()) {
     const side = i === 0 ? -1 : 1;
     const pupil = parts.get('eye-pupil')[i];
@@ -296,7 +412,7 @@ export function applyCharacterV2Decorations(root, look) {
       if (lens) piece(frame,lens,.033,.023,.004,white.position.x,eyeY,-.102,'glasses');
     }
     if (look.earrings) {
-      piece(frame,metal,.011,look.earrings === 2 ? .024 : .009,.01,side*headWidth*.085,eyeY-.054,-.027,'earrings');
+      piece(frame,metal,.011,look.earrings === 2 ? .024 : .009,.01,side*Math.max(.081,headWidth*.085),eyeY-.054,-.027,'earrings');
     }
   }
   if (look.glasses) piece(frame,hair,.033,.004,.006,0,eyeY+.002,-.104);
@@ -322,9 +438,9 @@ export function applyCharacterV2Decorations(root, look) {
   }
   if (look.hat) {
     const width = look.hat === 2 ? .242 : .194;
-    piece(frame,trim,.181,.057,.180,0,1.784,.002,'hat');
-    if (look.hat === 2 || look.hat === 4) piece(frame,cloth,width,.022,width,0,1.756,.003);
-    else piece(frame,cloth,width,.017,.103,0,1.761,-.102);
+    piece(frame,hatTrim,.181,.057,.180,0,1.784,.002,'hat');
+    if (look.hat === 2 || look.hat === 4) piece(frame,hatCloth,width,.022,width,0,1.756,.003);
+    else piece(frame,hatCloth,width,.017,.103,0,1.761,-.102);
     if (look.hat === 3) piece(frame,accentMaterial(),.025,.046,.016,0,1.788,-.091);
   }
   if (!look.hat && look.hairStyle < 6) {
@@ -339,7 +455,13 @@ export function applyCharacterV2Decorations(root, look) {
   }
   piece(torso,trim,.377,recipe.hem,.236,0,.883+recipe.hem/2,0,'hem');
   const front = (mat,w,h,x,y) => piece(torso,mat,w,h,.018,x,y,-.126,'top');
-  if (look.top === 1 || look.top === 4 || look.top === 9) front(accentMaterial(),.012,.435,0,1.16);
+  if (look.top === 1 || look.top === 4 || look.top === 9){
+    front(accentMaterial(),.012,.435,0,1.16);
+    for(const side of [-1,1]){
+      front(trim,.077,.12,side*.114,1.057);
+      front(accentMaterial(),.050,.009,side*.114,1.095);
+    }
+  }
   if (look.top === 1 || look.top === 9) {
     for (const sleeve of parts.get('sleeve')) set(sleeve,'material',trim);
   }
@@ -362,7 +484,7 @@ export function applyCharacterV2Decorations(root, look) {
     front(accentMaterial(),.105,.058,0,1.016);
   }
   const pants = first('pelvis').material;
-  if (look.bottoms) setColor(pants,PANTS_COLORS[look.bottoms]);
+  if (dye.bottoms||look.bottoms) setColor(pants,dye.bottoms??PANTS_COLORS[look.bottoms]);
   for (const [index, leg] of parts.get('trouser-leg').entries()) {
     const outer = index ? 1 : -1;
     if (look.bottoms === 2) piece(leg,trim,.032,.119,.079,outer*.067,-.035,-.012,'bottoms');
@@ -375,8 +497,8 @@ export function applyCharacterV2Decorations(root, look) {
   for (const shoe of parts.get('shoe')) {
     piece(shoe,material(recipe.sole),.128,.014,.255,0,-.034,0,'sole');
   }
+  if(dye.shoes||look.shoes)setColor(first('shoe').material,dye.shoes??SHOE_COLORS[look.shoes]);
   if (look.shoes) {
-    setColor(first('shoe').material,SHOE_COLORS[look.shoes]);
     for (const shoe of parts.get('shoe')) {
       if (look.shoes === 2 || look.shoes === 6) piece(shoe,shoe.material,.116,.104,.114,0,.058,.044,'shoes');
       else piece(shoe,look.shoes === 5 ? shoe.material : trim,.117,.018,.213,0,-.026,-.004,'shoes');
@@ -387,24 +509,38 @@ export function applyCharacterV2Decorations(root, look) {
     }
   }
   if (look.backpack === 1) {
-    piece(torso,trim,.264,.371,.118,0,1.19,.167,'backpack');
-    piece(torso,cloth,.232,.088,.032,0,1.309,.230,'backpack-flap');
+    piece(torso,bagTrim,.264,.371,.118,0,1.19,.167,'backpack');
+    piece(torso,bagCloth,.232,.088,.032,0,1.309,.230,'backpack-flap');
   }
   if (look.backpack === 2) {
-    piece(torso,trim,.164,.174,.064,.145,1.013,-.141,'backpack');
-    piece(torso,cloth,.022,.385,.013,.033,1.212,-.133,'backpack').rotation.z=.57;
+    piece(torso,bagTrim,.164,.174,.064,.145,1.013,-.141,'backpack');
+    piece(torso,bagCloth,.022,.385,.013,.033,1.212,-.133,'backpack').rotation.z=.57;
   }
   if (look.backpack === 3) {
-    piece(torso,trim,.228,.360,.147,0,1.19,.174,'backpack');
+    piece(torso,bagTrim,.228,.360,.147,0,1.19,.174,'backpack');
     piece(torso,accentMaterial(),.224,.063,.151,0,1.372,.178,'backpack');
-    piece(torso,cloth,.025,.287,.018,0,1.213,.251,'backpack');
+    piece(torso,bagCloth,.025,.287,.018,0,1.213,.251,'backpack');
   }
   if (look.backpack === 1 || look.backpack === 3) for (const side of [-1,1]) {
-    piece(torso,trim,.027,.302,.018,side*.116,1.245,-.123,'backpack-strap').rotation.z=side*.09;
-    piece(torso,trim,.028,.030,.265,side*.116,1.418,.008,'backpack-strap');
+    piece(torso,bagTrim,.027,.302,.018,side*.116,1.245,-.123,'backpack-strap').rotation.z=side*.09;
+    piece(torso,bagTrim,.028,.030,.265,side*.116,1.418,.008,'backpack-strap');
   }
   // Keep each named base mesh in its original rig. Its own geometry and the
   // added pieces share one draw and shadow submission on that rigid joint.
+  // Keep the shirt detail below the print when it occupies the printable area.
+  // This keeps the print near the fabric even for the shortest torso.
+  if(look.pixelDecal){
+    for(const part of [first('shirt-button'),first('shirt-pocket')])if(part)set(part,'visible',false);
+    for(const mesh of [...meshes]){
+      if(mesh.name!=='appearance-v2-top')continue;
+      const {width,height}=mesh.geometry.parameters;
+      if(Math.abs(mesh.position.x)<width/2+.105 && Math.abs(mesh.position.y-1.219)<height/2+.14){
+        mesh.removeFromParent();
+        mesh.geometry.dispose();
+        meshes.splice(meshes.indexOf(mesh),1);
+      }
+    }
+  }
   const groups = new Map();
   const baseHair = first('hair-cap');
   for (const mesh of meshes) {
@@ -417,7 +553,6 @@ export function applyCharacterV2Decorations(root, look) {
     target.updateMatrix();
     baseInverse.copy(target.matrix).invert();
     const geometryParts=[];
-    const baseColor=target.material.color;
     for(const part of [target,...extras]){
       part.updateMatrix();
       const geometry=part.geometry.clone();
@@ -429,9 +564,9 @@ export function applyCharacterV2Decorations(root, look) {
       const color=new Float32Array(geometry.attributes.position.count*3);
       const tint=part.material.color;
       for(let i=0;i<color.length;i+=3){
-        color[i]=tint.r/baseColor.r;
-        color[i+1]=tint.g/baseColor.g;
-        color[i+2]=tint.b/baseColor.b;
+        color[i]=tint.r;
+        color[i+1]=tint.g;
+        color[i+2]=tint.b;
       }
       geometry.setAttribute('color',new THREE.BufferAttribute(color,3));
       geometryParts.push(geometry);
@@ -441,6 +576,14 @@ export function applyCharacterV2Decorations(root, look) {
     merged.parameters=target.geometry.parameters;
     const painted=target.material.clone();
     painted.vertexColors=true;
+    if(target===shirt&&!dye.shirt){
+      // Older callers inspect the named shirt's material color. The vertex
+      // colors already include it, so use a white diffuse multiplier.
+      painted.onBeforeCompile=shader=>{
+        shader.fragmentShader=shader.fragmentShader.replace(
+          'vec4 diffuseColor = vec4( diffuse, opacity );','vec4 diffuseColor = vec4( vec3( 1.0 ), opacity );');
+      };
+    }else painted.color.setRGB(1,1,1);
     materials.push(painted);
     set(target,'geometry',merged);
     set(target,'material',painted);
@@ -451,128 +594,244 @@ export function applyCharacterV2Decorations(root, look) {
     mesh.geometry.dispose();
   }
   meshes.length=0;
+  body?.apply();
+  if(body?.decal){
+    const metrics=body.metrics();
+    body.decal.position({...metrics,strapGap:look.backpack===1||look.backpack===3?.184*metrics.chestWidth/.374:Infinity});
+    body.decal.update(look.pixelDecal?decodeDecalPixels(look.pixelDecal.rgba):null);
+  }
+  let disposed=false;
   return {
     head:frame,
-    dispose() {
+    dispose({keepDecal=false}={}) {
+      if(disposed)return;
+      disposed=true;
+      if(!keepDecal)body?.decal?.dispose();
+      body?.restore();
       for (const undo of restore.reverse()) undo();
       for (const material of materials) material.dispose();
       meshes.length = restore.length = materials.length = 0;
+      body?.apply();
     },
   };
 }
 
-export function createCharacterIdentityPreview({canvas, appearance, view = 'face',
-  rendererFactory = options => new THREE.WebGLRenderer(options),
+function previewGroundShadow() {
+  const size=64, alpha=new Uint8Array(size*size*4);
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+    const i=(y*size+x)*4;
+    const radius=Math.hypot((x+.5)/size*2-1,(y+.5)/size*2-1);
+    alpha[i+3]=Math.round(255*Math.max(0,1-radius)**1.65);
+  }
+  const map=new THREE.DataTexture(alpha,size,size);
+  map.magFilter=map.minFilter=THREE.LinearFilter;
+  map.needsUpdate=true;
+  const material=new THREE.MeshBasicMaterial({map,transparent:true,opacity:.30,depthWrite:false});
+  const mesh=new THREE.Mesh(new THREE.PlaneGeometry(1,.48),material);
+  mesh.name='turntable-contact-shadow';
+  mesh.rotation.x=-Math.PI/2;
+  mesh.position.y=.002;
+  return mesh;
+}
+
+export function createCharacterIdentityPreview({canvas, appearance, view = 'face', angle = 0,
+  rendererFactory = options => new THREE.WebGLRenderer(options), canvasFactory,
 }) {
   const renderer = rendererFactory({canvas, alpha: true, antialias: true});
   const surfaces = createPixelPalette();
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(-1,1,1,-1,.1,10);
-  const fill = new THREE.HemisphereLight(0xfff5e5,0x889aaf,1.5);
-  const key = new THREE.DirectionalLight(0xffffff,1.55);
-  key.position.set(-2,3,-4);
-  scene.add(fill,key);
+  scene.add(new THREE.HemisphereLight(0xfff4e6,0x64708b,.72));
+  for(const [color,intensity,x,y,z] of [
+    [0xffe2c1,2.05,-2.6,3.8,-3.2],[0xbed8ff,.58,2.8,1.8,-1.6],[0xdbedff,1.55,1.6,3,2.5],
+  ]){
+    const light=new THREE.DirectionalLight(color,intensity);
+    light.position.set(x,y,z);
+    light.target.position.y=1.1;
+    scene.add(light,light.target);
+  }
+  const shadow=previewGroundShadow();
+  scene.add(shadow);
   const previewWindow = canvas.ownerDocument.defaultView;
-  const bounds = new THREE.Box3(), partBounds = new THREE.Box3(), center = new THREE.Vector3();
-  let person, head, decorations, angle = 0, action = 'idle', frame, pixelRatio, width, height;
+  const reducedMotion=()=>Boolean(previewWindow.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  const bounds=new THREE.Box3(), local=new THREE.Box3(), point=new THREE.Vector3(), center=new THREE.Vector3();
+  const cameraSpace=new THREE.Matrix4();
+  camera.position.set(0,.32,-3.2);
+  camera.lookAt(0,0,0);
+  camera.updateMatrixWorld();
+  cameraSpace.copy(camera.matrixWorldInverse);
+  let person, look, decorations, action='idle', frame, pixelRatio, width, height, observer;
+  let elapsed=0, lastTime, needsFrame=true, disposed=false;
 
-  function removePerson() {
-    if (!person) return;
-    decorations?.dispose();
-    decorations = null;
-    const materials = new Set();
-    person.root.traverse(mesh => {
-      if (!mesh.isMesh) return;
-      mesh.geometry.dispose();
-      materials.add(mesh.material);
-    });
-    for (const material of materials) material.dispose();
-    scene.remove(person.root);
+  function trialPose(phase) {
+    const run=action==='run';
+    const mode=run?'walk':action==='ride'?'bike':action;
+    person.pose({mode,run,phase,polish:true,turntable:true,
+      speed:run?RUN_SPEED:mode==='walk'?MOVE_SPEED:0,reducedMotion:reducedMotion()});
+  }
+
+  function measure() {
+    const selection=view==='face'?decorations.head:view==='chest'?person.root.getObjectByName('shirt-body'):person.root;
+    bounds.makeEmpty();
+    const sampleCount=action==='idle'?1:16;
+    for(let index=0;index<sampleCount;index++){
+      trialPose(index*2*Math.PI/sampleCount);
+      person.root.updateMatrixWorld(true);
+      selection.traverseVisible(part=>{
+        if(!part.isMesh)return;
+        if(!part.geometry.boundingBox)part.geometry.computeBoundingBox();
+        local.copy(part.geometry.boundingBox);
+        if(view==='chest'){
+          const {width,height,depth}=part.geometry.parameters;
+          local.min.set(-width/2,-height/2,-depth/2);
+          local.max.set(width/2,height/2,depth/2);
+        }
+        for(const x of [local.min.x,local.max.x])for(const y of [local.min.y,local.max.y])for(const z of [local.min.z,local.max.z]){
+          bounds.expandByPoint(point.set(x,y,z).applyMatrix4(part.matrixWorld).applyMatrix4(cameraSpace));
+        }
+      });
+    }
+    bounds.getCenter(center);
+    center.z=0;
+    center.applyQuaternion(camera.quaternion);
+    trialPose(elapsed);
+    needsFrame=false;
   }
 
   function resize() {
-    if (!(canvas.clientWidth > 0 && canvas.clientHeight > 0)) return;
-    const ratio = Math.min(2, previewWindow.devicePixelRatio || 1);
-    if (canvas.clientWidth !== width || canvas.clientHeight !== height || ratio !== pixelRatio) {
-      width = canvas.clientWidth;
-      height = canvas.clientHeight;
-      pixelRatio = ratio;
+    if(disposed||!person||!(canvas.clientWidth>0&&canvas.clientHeight>0))return;
+    const ratio=Math.min(2,previewWindow.devicePixelRatio||1);
+    if(canvas.clientWidth!==width||canvas.clientHeight!==height||ratio!==pixelRatio){
+      width=canvas.clientWidth;
+      height=canvas.clientHeight;
+      pixelRatio=ratio;
       renderer.setPixelRatio(pixelRatio);
       renderer.setSize(width,height,false);
     }
-    person.root.rotation.y = THREE.MathUtils.degToRad(angle);
-    person.root.updateMatrixWorld(true);
-    bounds.makeEmpty();
-    (view === 'face' ? head : person.root).traverseVisible(part => {
-      if (!part.isMesh) return;
-      if (!part.geometry.boundingBox) part.geometry.computeBoundingBox();
-      bounds.union(partBounds.copy(part.geometry.boundingBox).applyMatrix4(part.matrixWorld));
-    });
-    bounds.getCenter(center);
-    const aspect = width/height;
-    const halfHeight = view === 'face'
-      ? Math.max(.186,(bounds.max.y-bounds.min.y)/2+.025,.18/aspect)
-      : Math.max(1.02,.50/aspect);
-    camera.left = -halfHeight*aspect;
-    camera.right = halfHeight*aspect;
-    camera.bottom = -halfHeight;
-    camera.top = halfHeight;
-    camera.position.set(view === 'full' ? .43 : 0,center.y+.035,-3);
-    camera.lookAt(0,center.y,0);
+    person.root.rotation.y=THREE.MathUtils.degToRad(angle);
+    if(needsFrame)measure();
+    const aspect=width/height;
+    const halfHeight=Math.max((bounds.max.y-bounds.min.y)/2,(bounds.max.x-bounds.min.x)/(2*aspect))/.84;
+    camera.left=-halfHeight*aspect;
+    camera.right=halfHeight*aspect;
+    camera.bottom=-halfHeight;
+    camera.top=halfHeight;
+    camera.position.copy(center).add(point.set(0,.32,-3.2));
     camera.updateProjectionMatrix();
+    shadow.visible=view==='full';
+    shadow.scale.x=person.root.userData.characterBody.metrics().legX*4+.25;
     renderer.render(scene,camera);
   }
 
   function animate(time) {
-    frame = undefined;
-    if (action === 'idle') return;
-    const run = action === 'run';
-    const mode = run ? 'walk' : action === 'ride' ? 'bike' : action;
-    person.pose({mode, run, speed:run?4.2:mode==='walk'?1.7:0, polish: true, phase: time*(run ? .013 : .007),
-      reducedMotion:previewWindow.matchMedia?.('(prefers-reduced-motion: reduce)').matches});
+    frame=undefined;
+    if(action==='idle'||reducedMotion()||disposed)return;
+    const dt=lastTime===undefined?0:Math.min(.05,(time-lastTime)/1000);
+    lastTime=time;
+    elapsed+=action==='run'?person.advanceGait(dt*RUN_SPEED,RUN_SPEED,true):
+      action==='walk'?person.advanceGait(dt*MOVE_SPEED,MOVE_SPEED):dt*6;
+    trialPose(elapsed);
     resize();
     frame = previewWindow.requestAnimationFrame(animate);
   }
 
   function setAppearance(value) {
-    removePerson();
-    const look = normalizeCharacterIdentityV2(value);
-    person = makeBlockPerson({
-      surfaces,
-      playerAppearance: look,
-      appearance: {bag: 0},
-    });
-    decorations = applyCharacterV2Decorations(person.root,look);
-    head = decorations.head;
-    scene.add(person.root);
+    if(disposed)return;
+    const next=normalizeCharacterIdentityV2(value);
+    if(look&&sameCharacterVisual(look,next)){look=next;return;}
+    const decalOnly=look&&sameCharacterVisual(look,next,{ignoreDecal:true})&&Boolean(look.pixelDecal)===Boolean(next.pixelDecal);
+    if(decalOnly){
+      updateDecal(next.pixelDecal?decodeDecalPixels(next.pixelDecal.rgba):null);
+      look=next;
+      return;
+    }
+    if(!person){
+      person=makeBlockPerson({surfaces,playerAppearance:next,appearance:{bag:0},canvasFactory});
+      scene.add(person.root);
+    }else{
+      decorations?.dispose({keepDecal:true});
+      person.setPlayerAppearance(next);
+    }
+    decorations=applyCharacterV2Decorations(person.root,next);
+    look=next;
+    needsFrame=true;
     resize();
   }
 
+  function updateDecal(bytes) {
+    if(disposed)return;
+    const artwork=bytes?encodeDecalPixels(bytes):null;
+    if(Boolean(artwork)!==Boolean(look.pixelDecal)){
+      const next={...look};
+      if(artwork)next.pixelDecal=artwork;
+      else delete next.pixelDecal;
+      setAppearance(next);
+    }else{
+      person.root.userData.characterBody.decal.update(bytes);
+      if(artwork)look={...look,pixelDecal:artwork};
+      resize();
+    }
+  }
+
   function dispose() {
-    if (frame !== undefined) previewWindow.cancelAnimationFrame(frame);
-    removePerson();
-    person = null;
+    if(disposed)return;
+    disposed=true;
+    if(frame!==undefined)previewWindow.cancelAnimationFrame(frame);
+    observer?.disconnect();
+    canvas.removeEventListener?.('webglcontextlost',dispose);
+    decorations?.dispose();
+    if(person){
+      person.root.userData.characterBody.decal.dispose();
+      const materials=new Set();
+      person.root.traverse(mesh=>{
+        if(!mesh.isMesh)return;
+        mesh.geometry.dispose();
+        materials.add(mesh.material);
+      });
+      for(const material of materials)material.dispose();
+      person.root.removeFromParent();
+    }
+    shadow.geometry.dispose();
+    shadow.material.map.dispose();
+    shadow.material.dispose();
     surfaces.dispose();
     renderer.dispose();
   }
   try {
     setAppearance(appearance);
-  } catch (error) {
+    if(previewWindow.ResizeObserver){
+      observer=new previewWindow.ResizeObserver(resize);
+      observer.observe(canvas);
+    }
+    canvas.addEventListener?.('webglcontextlost',dispose);
+  }catch(error){
     dispose();
     throw error;
   }
   return {
-    setAppearance, resize, dispose,
-    setView(value) { view = value; resize(); },
-    setAngle(value) { angle = value; resize(); },
+    setAppearance, resize, dispose, updateDecal,
+    setView(value) {
+      if(!['face','full','chest'].includes(value))return;
+      view=value;
+      needsFrame=true;
+      resize();
+    },
+    setAngle(value) {
+      if(!Number.isFinite(value))return;
+      angle=value;
+      needsFrame=true;
+      resize();
+    },
     setAction(value) {
-      action = value;
+      if(disposed||!CHARACTER_PREVIEW_ACTIONS.includes(value))return;
+      action=value;
       if (frame !== undefined) previewWindow.cancelAnimationFrame(frame);
-      frame = undefined;
-      if (action === 'idle') {
-        person.pose();
-        resize();
-      } else {
+      frame=lastTime=undefined;
+      elapsed=0;
+      needsFrame=true;
+      trialPose(0);
+      resize();
+      if(action!=='idle'&&!reducedMotion()) {
         frame = previewWindow.requestAnimationFrame(animate);
       }
     },

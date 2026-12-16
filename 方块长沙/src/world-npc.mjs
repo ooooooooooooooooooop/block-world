@@ -15,7 +15,7 @@ export function createWorldNpc({
     npcGlowThreshold,camera,npcCameraDirection,nearViewCone,standingSupport,visualDetails,
     dampAngle,advanceCitizenActivity,corridorFor,companionPace,citizenSpeed,
     clamp,enqueueNpcWidth,pedestrianLane,walkStep,sweepActors,acceptedActorSupport,
-    bodyHeading,scenicHeading,npcWidthTasks,npcState,queryNpcBodies
+    bodyHeading,scenicHeading,npcWidthTasks,npcState,queryNpcBodies,playerEyeHeight=()=>CHARACTER_BODY.eyeY
 }){
   const visualPolicy=createVisualStaggerPolicy({nearDist:35,midDist:100,midHz:15,farHz:5,baseHz:60});
   let visualTime=0,visualTick=0,lastNpcFrame;
@@ -25,13 +25,13 @@ export function createWorldNpc({
   npcState.presentationReducedMotion=reducedMotion;
   registerActorShelter(camera, mode=>{
     if(mode!=='rain'){playerCover=undefined;return 'outdoor';}
-    const {x,y,z,groundY}=player, revision=npcState.spatialRevision;
+    const {x,y,z,groundY}=player, revision=npcState.spatialRevision,eyeY=playerEyeHeight();
     const now=performance.now();
     if(playerCover?.x===x&&playerCover.y===y&&playerCover.z===z&&playerCover.groundY===groundY&&
-      playerCover.revision===revision&&now<playerCover.expires)return playerCover.kind;
+      playerCover.revision===revision&&playerCover.eyeY===eyeY&&now<playerCover.expires)return playerCover.kind;
     const floor=authoredSurface(x,z,groundY);
-    const kind=rainShelter({x,y:y+CHARACTER_BODY.eyeY,z},floor,entries.values());
-    playerCover={x,y,z,groundY,revision,kind,expires:now+100};
+    const kind=rainShelter({x,y:y+eyeY,z},floor,entries.values());
+    playerCover={x,y,z,groundY,revision,eyeY,kind,expires:now+100};
     return kind;
   }, value=>{
     npcState.presentationQuality=value;
@@ -94,10 +94,11 @@ export function createWorldNpc({
     }
     if(npcState.weather==='rain'){
       const layerChanged=support!==undefined&&(support?.id??null)!==npc.shelter?.layer;
-      if(layerChanged||expired(npc.shelter,.25)){
+      const eyeY=npc.getBodyAnchors?.().eyeY??CHARACTER_BODY.eyeY;
+      if(layerChanged||npc.shelter?.eyeY!==eyeY||expired(npc.shelter,.25)){
         const floor=support===undefined?authoredSurface(p.x,p.z,p.y):support;
-        npc.shelter={kind:rainShelter({x:p.x,y:p.y+CHARACTER_BODY.eyeY,z:p.z},floor,entries.values()),
-          layer:floor?.id??null,...stamp(.25,npc.shelter)};
+        npc.shelter={kind:rainShelter({x:p.x,y:p.y+eyeY,z:p.z},floor,entries.values()),
+          layer:floor?.id??null,eyeY,...stamp(.25,npc.shelter)};
       }
     }else npc.shelter=null;
     return {time:npcState.timeMode,weather:npcState.weather,shelter:npc.shelter?.kind??'outdoor',region:npc.scenery.region};
@@ -252,7 +253,8 @@ export function createWorldNpc({
         if(selected){const dx=selected.x-old.x,dy=selected.y-old.y,dz=selected.z-old.z,moved=Math.hypot(dx,dz);
           npc.pathDistance=selected.distance;npc.currentLane=selected.lane;npc.surfaceInitialized=true;
           npc.velocity={x:dx/dt,z:dz/dt};npc.locomotion=moved>.002?'walk':'waiting';
-          npc.gaitPhase=(npc.gaitPhase||0)+moved*5;npc.root.position.set(selected.x,selected.y,selected.z);
+          npc.gaitPhase=((npc.gaitPhase||0)+(npc.advanceGait?.(moved,moved/dt)??0))%(2*Math.PI);
+          npc.root.position.set(selected.x,selected.y,selected.z);
           if(moved>0||dy!==0)npcState.peopleDirty=true;
           context=npcEnvironment(npc,selected.support);
           if(moved>.002){npc.citizen.activity.heading=null;if(!bell)npc.root.rotation.y=dampAngle(npc.root.rotation.y,bodyHeading(dx,dz),dt,12);}

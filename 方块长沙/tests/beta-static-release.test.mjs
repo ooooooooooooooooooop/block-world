@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createReadStream, existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { copyFile, link, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -117,17 +118,41 @@ test('community addresses require a secure endpoint without credentials, queries
   }
 });
 
+// Build scripts stage into ./build internally. Isolate their cwd so the
+// release test can exercise the real packaging pipeline during source edits.
+async function stageTree(from,to){
+  await mkdir(to,{recursive:true});
+  for(const entry of await readdir(from,{withFileTypes:true})){
+    const source=resolve(from,entry.name),destination=resolve(to,entry.name);
+    if(entry.isDirectory())await stageTree(source,destination);
+    else if(entry.isFile())await link(source,destination).catch(error=>{
+      if(!['EXDEV','EPERM','EACCES'].includes(error.code))throw error;
+      return copyFile(source,destination);
+    });
+  }
+}
+
 test('public beta release', { timeout: 400_000 }, async t => {
-  const workspace = resolve(root, 'build');
-  await mkdir(workspace, { recursive: true });
-  const scratch = await mkdtemp(resolve(workspace, 'w4-test-'));
-  assert.ok(scratch.startsWith(workspace + sep + 'w4-test-'));
-  // Registered after the server so Windows closes all file handles first.
-  const dist = resolve(scratch, 'public');
+  const workspace=await realpath(tmpdir());
+  const scratch=await mkdtemp(resolve(workspace,'block-changsha-beta-'));
+  assert.ok(scratch.startsWith(workspace+sep+'block-changsha-beta-'));
+  const dist=resolve(scratch,'public');
   let server;
   try {
+    for(const directory of ['scripts','src','assets','shared-assets']){
+      await stageTree(resolve(root,directory),resolve(scratch,directory));
+    }
+    for(const directory of ['data','cities','node_modules']){
+      await symlink(resolve(root,directory),resolve(scratch,directory),'junction');
+    }
+    for(const file of ['package.json','index.html','styles.css','manifest.webmanifest','sw.js']){
+      await copyFile(resolve(root,file),resolve(scratch,file));
+    }
+    const gitDir=execFileSync('git',['rev-parse','--absolute-git-dir'],{cwd:root,encoding:'utf8'}).trim();
+    const gitRoot=execFileSync('git',['rev-parse','--show-toplevel'],{cwd:root,encoding:'utf8'}).trim();
     execFileSync(process.execPath, ['scripts/beta-pack.mjs', '--out', dist, '--cities', 'changsha',
-      '--api-base-url', accountOrigin, '--official-city-wss', cityEndpoint], { cwd: root, stdio: 'pipe' });
+      '--api-base-url', accountOrigin, '--official-city-wss', cityEndpoint],
+    {cwd:scratch,env:{...process.env,GIT_DIR:gitDir,GIT_WORK_TREE:gitRoot},stdio:'pipe'});
     server = await serveStatic(t, dist);
   } finally {
     t.after(() => rm(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }));
@@ -177,6 +202,9 @@ test('public beta release', { timeout: 400_000 }, async t => {
   const browser = await chromium.launch({ executablePath, args: ['--enable-unsafe-swiftshader'] });
   try {
     await t.test('root mount boots the English menu with bundled modules', async t => {
+      // The root service worker can keep fetching while its page is closing.
+      // Give that smoke test its own origin and request log.
+      const rootOrigin = (await serveStatic(t, dist)).url;
       const page = await browser.newPage();
       const errors = [], scripts = new Set();
       page.on('pageerror', error => errors.push(error.message));
@@ -187,7 +215,7 @@ test('public beta release', { timeout: 400_000 }, async t => {
       });
       try {
         await page.addInitScript(() => localStorage.setItem('block-changsha-locale', 'en'));
-        await page.goto(url + '/');
+        await page.goto(rootOrigin + '/');
         await page.waitForFunction(() => document.querySelector('#welcome')?.dataset.bootState === 'ready',
           undefined, { timeout: 120_000 });
         assert.equal(await page.locator('html').getAttribute('lang'), 'en');
@@ -358,5 +386,39 @@ test('public beta release', { timeout: 400_000 }, async t => {
     }
   } finally {
     await browser.close();
+  }
+});
+
+test('extended cloud writes verify the same revision and preserve local artwork on a legacy server',async()=>{
+  const local={...sampleProfile,avatarV2:{
+    bodyMorph:{height:201},customColors:{shirt:'#000000'},
+    pixelDecal:{v:1,slot:'chest',rgba:'00000000'.repeat(255)+'11FF00FF'},
+  }};
+  for(const variant of ['preserved','filtered','raced']){
+    const calls=[];
+    let committed;
+    const client=createOnlineClient({apiBaseUrl:accountOrigin,fetcher:async(url,request)=>{
+      const headers={'X-CSRF-Token':'fixture-csrf'};
+      if(url.endsWith('/session'))return new Response('{"ok":true}',{headers});
+      calls.push(request.method);
+      if(request.method==='PUT')committed=JSON.parse(request.body);
+      const latest=variant==='raced'&&request.method==='GET';
+      const rev=latest?2:1;
+      const remote=committed&&((variant==='filtered'&&request.method==='GET')
+        ?{...committed,avatarV2:sampleProfile.avatarV2}:committed);
+      return new Response(JSON.stringify({rev,profile:remote??null}),{headers:{...headers,ETag:'"'+rev+'"'}});
+    }});
+    await client.login({username:'avatar-owner',password:'fixture'});
+    const result=await client.syncCloudProfile(local);
+    assert.deepEqual(calls,['GET','PUT','GET']);
+    assert.equal(result.action,variant==='preserved'?'synced':'conflict');
+    if(variant==='preserved'){
+      assert.deepEqual(result.cloud.profile.avatarV2.pixelDecal,local.avatarV2.pixelDecal);
+      assert.equal(client.linked,true);
+    }else{
+      assert.deepEqual(result.local.avatarV2.pixelDecal,local.avatarV2.pixelDecal);
+      assert.equal(result.code,variant==='filtered'?'AVATAR_EXTENSIONS_NOT_PRESERVED':undefined);
+      assert.equal(client.linked,false);
+    }
   }
 });

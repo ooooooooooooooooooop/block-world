@@ -1,3 +1,4 @@
+import {citizenAppearance} from '../src/shared-people-visuals.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
@@ -187,4 +188,39 @@ test('100 V2 edits restore named meshes and release all replacement buffers and 
       assert.equal(mesh.geometry,geometry);assert.equal(mesh.material,material);assert.equal(mesh.visible,visible);
     }
   }
+});
+
+test('40 stable citizen appearances cover all six existing batch types without dropping slots',t=>{
+  const surfaces=createPixelPalette(), actors=[];
+  const bodyTuples=new Set(), hair=new Set(), frames=new Set();
+  for(let i=0;i<40;i++){
+    const seed=0x9e37*(i+1);
+    const appearance=citizenAppearance(seed,{bag:i%4,outerwear:i%3,nightGlow:true});
+    assert.deepEqual(appearance,citizenAppearance(seed,{bag:i%4,outerwear:i%3,nightGlow:true}));
+    bodyTuples.add(JSON.stringify(appearance.bodyMorph));
+    hair.add(appearance.customColors.hair);
+    if(appearance.frames)frames.add(appearance.frames);
+    const person=makeBlockPerson({isNpc:true,variant:seed,appearance,surfaces});
+    const parts=meshes(person.root);
+    const counts=Object.groupBy(parts,part=>part.material.userData.pixelSurface);
+    for(const [kind,group] of Object.entries(counts)){
+      assert.ok(group.length<=CHARACTER_SURFACE_PART_LIMITS[kind],String(seed)+': '+kind);
+    }
+    assert.ok(parts.length<=48);
+    actors.push({...person,parts,id:i});
+  }
+  assert.ok(bodyTuples.size>=30&&hair.size>=5&&frames.size>=2);
+  const batch=createPeopleBatch({surfaces,maxPeople:40,idOf:actor=>actor.id});
+  for(const open of [false,true]){
+    let visible=0;
+    for(const actor of actors){
+      actor.pose({mode:'walk',speed:1.2,phase:.9,umbrellaOpen:open,handGlow:open});
+      actor.root.updateMatrixWorld(true);
+      visible+=actor.parts.filter(part=>part.userData.renderEnabled!==false).length;
+    }
+    batch.update(actors);
+    assert.equal(batch.root.children.length,6);
+    assert.equal(batch.evidence().count,visible);
+  }
+  t.after(()=>{batch.dispose();for(const actor of actors)release(actor.root);surfaces.dispose();});
 });

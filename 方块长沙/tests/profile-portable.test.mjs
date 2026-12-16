@@ -129,3 +129,36 @@ test('only one-sided changes sync automatically, while independent saves and 412
     ...local.profile, updatedAt: 200,
   } } }).action, 'none');
 });
+
+test('portable v3 preserves original avatar extensions across cities and repeated file exports',()=>{
+  const original=demoProfile();
+  const fresh={...original,avatarV2:{...original.avatarV2,bodyMorph:{height:198,legs:82},
+    customColors:{skin:'#000000',shirt:'#00ff00',shoes:'#ff0000'},
+    pixelDecal:{v:1,slot:'chest',rgba:'00FF00FF'+'00000000'.repeat(255)}},
+    cityState:{...original.cityState,demo:{explored:['market']}},
+  };
+  const document=exportPortableProfile(fresh);
+  const imported=importPortableProfile(document,original);
+  assert.equal(imported.checksumMismatch,false);
+  assert.equal(imported.profile.schemaVersion,3);
+  assert.equal(imported.profile.avatarV2.schemaVersion,2);
+  assert.equal(imported.profile.avatarV2.customColors.shirt,'#00FF00');
+  assert.equal(imported.profile.avatarV2.pixelDecal.rgba,fresh.avatarV2.pixelDecal.rgba);
+  assert.deepEqual(imported.profile.cityState,fresh.cityState);
+  assert.deepEqual(imported.backup,original);
+  assert.equal(exportPortableProfile(imported.profile),document);
+});
+
+test('portable import refuses invalid extensions before copying even after edited-file confirmation',()=>{
+  const original=demoProfile();
+  const edited=JSON.parse(exportPortableProfile(original));
+  edited.profile.avatarV2.pixelDecal={v:1,slot:'chest',rgba:'00000001'.repeat(256)};
+  assert.throws(()=>importPortableProfile(JSON.stringify(edited),original,{confirmEdited:true}),/character extension/);
+  assert.throws(()=>importPortableProfile('X'.repeat(8*1024*1024+1),original),/8 MiB/);
+  const deep={};
+  let child=deep;
+  for(let i=0;i<80;i++)child=child.child={};
+  edited.profile.avatarV2={bodyMorph:{height:deep}};
+  assert.throws(()=>normalizePortableProfile(edited.profile),/character extension: height/);
+  assert.deepEqual(original,demoProfile());
+});

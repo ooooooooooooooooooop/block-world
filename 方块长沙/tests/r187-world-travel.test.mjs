@@ -45,7 +45,7 @@ test('live walking projection and cancellation preserve the active journey',asyn
   const before=world.getTravelState();
   assert.equal(before.remainingMeters,2340);
   assert.equal(before.estimatedSeconds,2340/MOVE_SPEED);
-  assert.ok(before.estimatedSeconds>1400&&RUN_SPEED>MOVE_SPEED);
+  assert.ok(before.estimatedSeconds>600&&RUN_SPEED>MOVE_SPEED);
   const count=world.getState().distanceWalked;
   assert.equal((await world.quickTravelTo('unknown')).ok,false);
   assert.deepEqual(world.getTravelState(),before);

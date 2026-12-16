@@ -5,12 +5,17 @@ import {vehicleProfile} from './scooter-contract.mjs';
 import {applyScooterPose, scooterSteer} from './scooter-model.mjs';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {peopleVisual} from './shared-people-visuals.mjs';
+import {resolveBodyMetrics} from './character-freedom.mjs';
+import {createCharacterDecal} from './character-decal.mjs';
+import {groundGait, MOVE_SPEED, RUN_SPEED} from './motion.mjs';
 
 export const CHARACTER_PART_BUDGET = 48;
 export const CHARACTER_SURFACE_PART_LIMITS = Object.freeze({cloth:20,skin:5,flat:7,hair:7,leather:4,glow:1});
-// Metres from the standing shoe soles. Character and bicycle both face -Z.
+// Authored geometry uses the original metre coordinates. Camera consumers
+// that do not yet have a rig use the standing eye of the current default body.
+export const CHARACTER_REFERENCE_EYE_Y = 1.611;
 export const CHARACTER_BODY = Object.freeze({
-  crownY:1.74, headHeight:.26, eyeY:1.611, hipY:.84, shoulderY:1.42,
+  crownY:1.74, headHeight:.26, eyeY:resolveBodyMetrics().eyeY, hipY:.84, shoulderY:1.42,
   shoulderX:.189, sleeveWidth:.104, shoeLength:.255,
 });
 // Contact surfaces of the current bike model. The pedal is a fixed crossbar.
@@ -38,11 +43,18 @@ function limbSolver(firstLength,secondLength,bendZ) {
   const lowerRotation=new THREE.Quaternion();
   return (upper,lower,target)=>{
     direction.copy(target).sub(upper.position);
-    const distance=Math.max(1e-6,Math.min(direction.length(),firstLength+secondLength));
+    const requested=direction.length();
+    const minimum=Math.abs(firstLength-secondLength)+.00001;
+    const maximum=firstLength+secondLength-.00001;
+    const compensation=requested>maximum?requested/maximum:requested<minimum?Math.max(requested,1e-6)/minimum:1;
+    const a=firstLength*compensation, b=secondLength*compensation;
+    lower.position.y=-a;
+    lower.userData.rideCompensation=compensation;
+    const distance=Math.max(1e-6,requested);
     direction.normalize();
-    const along=(firstLength**2-secondLength**2+distance**2)/(2*distance);
+    const along=(a*a-b*b+distance*distance)/(2*distance);
     bend.set(0,0,bendZ).addScaledVector(direction,-direction.z*bendZ).normalize();
-    bend.multiplyScalar(Math.sqrt(Math.max(0,firstLength**2-along**2))).addScaledVector(direction,along);
+    bend.multiplyScalar(Math.sqrt(Math.max(0,a*a-along**2))).addScaledVector(direction,along);
     end.copy(direction).multiplyScalar(distance).sub(bend).normalize();
     upper.quaternion.setFromUnitVectors(DOWN,bend.normalize());
     lowerRotation.setFromUnitVectors(DOWN,end);
@@ -245,8 +257,8 @@ function addHair(root, style, mat, recipe, isNpc) {
       hairBox('hair-temple',.028,.086,.158,side*.077,.059,.01);
     }
   } else if (style === 3) {
-    hairBox('hair-crop',.163,.055,.169,0,.063,.019);
-    hairBox('hair-crop-fringe',.100,.025,.029,.025,.092,-.089);
+    hairBox('hair-crop',.170,.061,.147,0,.076,.026);
+    hairBox('hair-crop-fringe',.100,.025,.032,.025,.108,-.091);
   } else if (style === 4) {
     hairBox('hair-bun',.087,.087,.084,0,.117,.093);
     hairBox('hair-bun-fringe',.145,.037,.029,0,.086,-.091);
@@ -319,7 +331,15 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     options=isNpc;
     ({isNpc=false,shirt:color=0x4d88b2,variant=0}=options);
   }
-  const {surfaces=createPixelPalette(),appearance,playerAppearance}=options;
+  const {surfaces=createPixelPalette(),appearance,playerAppearance,legacyBody=false,canvasFactory}=options;
+  const legacyMetrics={
+    crownY:1.74,s:1,headWidth:.165,headHeight:.26,headDepth:.181,hipY:.84,ankleY:.09,thigh:THIGH,shin:SHIN,
+    chestWidth:.374,chestDepth:.231,hemY:.879,collarY:1.427,sleeveWidth:.104,sleeveDepth:.137,
+    shoulderX:.189,shoulderY:1.42,pelvisWidth:.289,pelvisDepth:.207,pelvisHeight:.12,
+    legWidth:.143,legDepth:.164,legX:.087,upperArm:UPPER_ARM,forearm:LOWER_ARM+HAND_REACH,palmWidth:.074,eyeY:CHARACTER_REFERENCE_EYE_Y,
+  };
+  let body = legacyBody ? legacyMetrics : resolveBodyMetrics(playerAppearance?.bodyMorph ?? appearance?.bodyMorph);
+  const colors=appearance?.customColors??{};
   const customPlayer = !isNpc && playerAppearance !== undefined
     ? normalizePlayerAppearance(playerAppearance)
     : null;
@@ -335,13 +355,21 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   const eyeWhite = material(EYE_WHITE,null,surfaces);
   const ink = material(EYE_INK,null,surfaces);
   const shoe = material(SHOE,'leather',surfaces);
+  const capTint=isNpc&&colors.hat&&appearance.outerwear===2?material(colors.hat,'cloth',surfaces):trim;
+  const bagTint=isNpc&&colors.bag&&(appearance.bag??(style===1?1:0))?material(colors.bag,'cloth',surfaces):trim;
+  if(isNpc)for(const [slot,mat] of Object.entries({skin,hair,iris:ink,shirt,trim,bottoms:trousers,shoes:shoe})){
+    if(colors[slot])mat.color.set(colors[slot]);
+  }
   const root = new THREE.Group();
   root.name = isNpc ? 'block-person-npc' : 'block-person-player';
-  const rig = new THREE.Group(), torso = new THREE.Group(), headFrame = new THREE.Group();
+  const rig = new THREE.Group(), torso = new THREE.Group(), headPivot = new THREE.Group(), headFrame = new THREE.Group();
   root.add(rig);
   rig.add(torso);
-  torso.add(headFrame);
-  const {hipY,shoulderY,shoulderX,sleeveWidth,headHeight,eyeY}=CHARACTER_BODY;
+  torso.add(headPivot);
+  headPivot.add(headFrame);
+  const decal=isNpc?null:createCharacterDecal(torso,canvasFactory);
+  const {hipY,shoulderY,shoulderX,sleeveWidth,headHeight}=CHARACTER_BODY;
+  const eyeY=CHARACTER_REFERENCE_EYE_Y;
   const shirtWidth=isNpc&&recipe.id==='relaxed-hoodie'?.392:.374;
   box(torso, 'shirt-body', shirtWidth,.548,.231,0,1.153,0,shirt);
   box(torso, 'neck', .103,.096,.104,0,1.452,0,skin);
@@ -363,6 +391,27 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   const mouth = box(headFrame, 'mouth', .039,.009,.006,0,MOUTH_SHAPES[0][2],-.092,ink);
   let hairStyle = customPlayer?.hairStyle??appearance?.style??style;
   addHair(headFrame, hairStyle, hair,recipe,isNpc);
+  if(isNpc&&appearance?.greyTemples){
+    const grey=material(hair.color.clone().lerp(new THREE.Color(0xaca09a),appearance.greyTemples),'hair',surfaces);
+    for(const mesh of headFrame.children.filter(mesh=>/temple|long-side|bob-side|bun-back|crop/.test(mesh.name)))mesh.material=grey;
+  }
+  if(isNpc&&appearance?.beard){
+    const hairParts=headFrame.children.filter(mesh=>mesh.material.userData.pixelSurface==='hair');
+    if(hairParts.length===CHARACTER_SURFACE_PART_LIMITS.hair){
+      const part=hairParts.find(mesh=>mesh.name==='hair-crown-lock')??
+        hairParts.find(mesh=>['hair-back','hair-bob-back'].includes(mesh.name));
+      part.removeFromParent();
+      part.geometry.dispose();
+    }
+    box(headFrame,'short-beard',.067,.033,.016,0,1.516,-.091,hair);
+  }
+  if(isNpc&&appearance?.frames){
+    const frames=material(appearance.frames,null,surfaces);
+    for(const {white} of eyes){
+      white.material=frames;
+      white.scale.set(1.6,1.6,1);
+    }
+  }
 
   function applyFace({eyeShape, eyeSpacing, mouthShape}) {
     const shape = EYE_SHAPES[eyeShape];
@@ -380,7 +429,15 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   let currentPlayer = customPlayer;
   function setPlayerAppearance(value) {
     const next = normalizePlayerAppearance(value);
-    if (currentPlayer && Object.keys(next).every(field => next[field] === currentPlayer[field])) return false;
+    restoreMorph();
+    const nextBody=legacyBody?legacyMetrics:resolveBodyMetrics(value?.bodyMorph);
+    const changed=JSON.stringify(nextBody)!==JSON.stringify(body) ||
+      !currentPlayer || !Object.keys(next).every(field=>next[field]===currentPlayer[field]);
+    body=nextBody;
+    if(!changed){
+      applyMorph();
+      return false;
+    }
     applyFace(next);
     skin.color.setHex(SKINS[next.skinTone]);
     hair.color.setHex(HAIR[next.hairColor]);
@@ -395,6 +452,7 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
       addHair(headFrame, hairStyle, hair,recipe,isNpc);
     }
     currentPlayer = next;
+    applyMorph();
     return true;
   }
 
@@ -405,7 +463,7 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   const palms = [];
   const soles = [];
   const soleMaterial=isNpc?material(recipe.sole,'leather',surfaces):null;
-  const shoeUpper=isNpc?material(SHOE,'cloth',surfaces):shoe;
+  const shoeUpper=isNpc?material(shoe.color,'cloth',surfaces):shoe;
   for (const side of [-1, 1]) {
     const arm = new THREE.Group();
     arm.name = side < 0 ? 'arm-left' : 'arm-right';
@@ -450,21 +508,21 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   if(outerwear===1){
     for(const side of [-1,1])box(torso,'jacket-panel',.097,.50,.025,side*.126,1.149,-.122,trim);
   }else if(outerwear===2){
-    capParts.push(box(headFrame,'cap-crown',.203,.056,.205,0,1.759,.003,trim),
-      box(headFrame,'cap-brim',.18,.023,.085,0,1.742,-.124,trim));
+    capParts.push(box(headFrame,'cap-crown',.203,.056,.205,0,1.759,.003,capTint),
+      box(headFrame,'cap-brim',.18,.023,.085,0,1.742,-.124,capTint));
   }
   if(outerwear&&!isNpc)box(torso,'scarf',.147,.061,.155,0,1.437,-.029,trim);
 
   const bag=appearance?.bag??(!isNpc||style===1?1:0);
   if (bag===1) {
-    box(torso,'travel-bag',.264,.371,.118,0,1.19,.167,trim);
+    box(torso,'travel-bag',.264,.371,.118,0,1.19,.167,bagTint);
     box(torso,'bag-pocket',.231,.085,.033,0,1.309,.231,shirt);
   }
   if(bag===2){
-    box(torso,'crossbody-bag',.164,.174,.064,.145,1.013,-.141,trim);
+    box(torso,'crossbody-bag',.164,.174,.064,.145,1.013,-.141,bagTint);
     box(torso,'crossbody-strap',.022,.385,.013,.033,1.212,-.133,shirt).rotation.z=.57;
   }else if(bag===3){
-    box(palms[0],'tote-bag',.129,.243,.187,0,-.204,.012,trim);
+    box(palms[0],'tote-bag',.129,.243,.187,0,-.204,.012,bagTint);
     box(palms[0],'tote-handle',.044,.106,.083,0,-.051,.002,shirt);
   }
   if(isNpc){
@@ -534,14 +592,98 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
       group.position.set(index?shoulderX:-shoulderX,.87,0);group.scale.setScalar(.04);
     }
   }
-  let wasCycling=false;
-  const solveArm=limbSolver(UPPER_ARM,LOWER_ARM+HAND_REACH,1);
-  const solveLeg=limbSolver(THIGH,SHIN,-1);
+  const limbVisuals=arms.map((arm,i)=>[
+    arm.getObjectByName('sleeve'), elbows[i].getObjectByName('sleeve-cuff'),
+    legs[i].getObjectByName('trouser-leg'), knees[i].knee.getObjectByName('trouser-cuff'),
+  ]);
+  function resetRideStretch(mesh){
+    const ratio=mesh.userData.rideStretch;
+    if(!ratio||ratio===1)return;
+    mesh.position.y/=ratio;
+    mesh.scale.y/=ratio;
+    mesh.userData.rideStretch=1;
+  }
+  function stretchRide(first,second,joint,end,length){
+    const ratio=joint.userData.rideCompensation;
+    end.position.y=-length*ratio;
+    first.position.y*=ratio;
+    first.scale.y*=ratio;
+    first.userData.rideStretch=ratio;
+    second.position.y*=ratio;
+    second.scale.y*=ratio;
+    second.userData.rideStretch=ratio;
+  }
+  let wasCycling=false, lastPose;
+  let solveArm, solveLeg, restoreBody = [], topY=body.crownY;
+  const save = (node) => {
+    const position=node.position.clone(), scale=node.scale.clone();
+    restoreBody.push(()=>{node.position.copy(position);node.scale.copy(scale);});
+  };
+  function stretch(node,x,y,z,positionY=0,anchorY=0){
+    save(node);
+    node.position.set(node.position.x*x,positionY+(node.position.y-anchorY)*y,node.position.z*z);
+    node.scale.multiply(new THREE.Vector3(x,y,z));
+  }
+  function restoreMorph(){
+    for(const parts of limbVisuals)for(const mesh of parts)resetRideStretch(mesh);
+    for(const restore of restoreBody.reverse())restore();
+    restoreBody=[];
+  }
+  function applyMorph(){
+    restoreMorph();
+    const {s,headWidth,headHeight,headDepth,crownY,chestWidth,chestDepth,hemY,collarY}=body;
+    const headX=headWidth/.165, headScaleY=headHeight/.26, headZ=headDepth/.181;
+    const chestX=chestWidth/.374, chestY=(collarY-hemY)/.548, chestZ=chestDepth/.231;
+    const centerY=crownY-headHeight/2;
+    const collar=torso.getObjectByName('shirt-collar');
+    const neck=torso.getObjectByName('neck');
+    for(const node of torso.children){
+      if(node===headFrame||!node.isMesh||node.name==='character-chest-decal')continue;
+      if(node===neck){
+        const bottom=collarY-.018*s, top=crownY-headHeight+.019*s;
+        stretch(node,headX,(top-bottom)/.096,headZ,(top+bottom)/2,1.452);
+      }else if(node===collar){
+        stretch(node,chestX,s,chestZ,collarY-.018*s,1.407);
+      }else{
+        stretch(node,chestX,chestY,chestZ,hemY,.879);
+      }
+    }
+    save(headFrame);
+    headFrame.scale.set(headX,headScaleY,headZ);
+    headFrame.position.y=centerY-HEAD_CENTER*headScaleY;
+    topY=crownY;
+    const bounds=new THREE.Box3();
+    for(const node of headFrame.children){
+      if(!node.isMesh||!node.visible)continue;
+      if(!node.geometry.boundingBox)node.geometry.computeBoundingBox();
+      node.updateMatrix();
+      bounds.copy(node.geometry.boundingBox).applyMatrix4(node.matrix);
+      topY=Math.max(topY,bounds.max.y*headScaleY+headFrame.position.y);
+    }
+    stretch(pelvis,body.pelvisWidth/.289,body.pelvisHeight/.12,body.pelvisDepth/.207);
+    for(let i=0;i<2;i++){
+      const sleeve=arms[i].getObjectByName('sleeve'), cuff=elbows[i].getObjectByName('sleeve-cuff');
+      stretch(sleeve,body.sleeveWidth/.104,s,body.sleeveDepth/.137);
+      stretch(cuff,legacyBody?1:body.sleeveWidth/.104,s,body.sleeveDepth/.137);
+      stretch(palms[i].getObjectByName('hand'),body.palmWidth/.074,s,headZ*.65);
+      stretch(legs[i].getObjectByName('trouser-leg'),body.legWidth/.143,body.thigh/THIGH,body.legDepth/.164);
+      stretch(knees[i].knee.getObjectByName('trouser-cuff'),body.legWidth/.143,body.shin/SHIN,body.legDepth/.164);
+      for(const part of knees[i].foot.children){
+        if(part.isMesh)stretch(part,body.legWidth/.143,1,1);
+      }
+    }
+    solveArm=limbSolver(body.upperArm,body.forearm,1);
+    solveLeg=limbSolver(body.thigh,body.shin,-1);
+    pose(lastPose,true);
+  }
+  root.userData.characterBody={
+    restore:restoreMorph, apply:applyMorph, metrics:()=>body, decal,
+  };
   const target=new THREE.Vector3();
-  const footPitch=new THREE.Quaternion();
+  const grips=[new THREE.Vector3(),new THREE.Vector3()];
   const umbrellaRotation=new THREE.Quaternion();
   const contact=root.userData.walkContact={spread:0,center:0};
-  let stride=0, rainOpen=false, rainCast=false, presentationReduced=false, presentationQuality;
+  let rainOpen=false, rainCast=false, presentationReduced=false, presentationQuality;
   let umbrellaAllowed=false, freeArmX=0, umbrellaShadowChanged=false;
   const syncUmbrella=()=>{
     if(isNpc)return;
@@ -556,6 +698,8 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     if(open){
       umbrellaRotation.copy(arms[1].quaternion).multiply(elbows[1].quaternion).multiply(palms[1].quaternion);
       rainGear.mesh.quaternion.copy(umbrellaRotation.invert());
+      placeProp(umbrella,1,true);
+      rainGear.mesh.scale.y=Math.max(1,(topY+.035-grip.y)/.959);
     }
     umbrellaShadowChanged ||= rainGear.mesh.castShadow!==Boolean(open&&rainCast);
     rainGear.setOpen(open,rainCast,appearance?.umbrellaColor??(root.userData.peopleVisual??recipe).umbrella);
@@ -566,7 +710,17 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   pelvis.add(seatContact);
   function pose({mode='idle',steer=0,phase=0,speed,run=false,dt=0,polish=false,idlePhase=phase,
     umbrellaOpen=false,handGlow=false,lantern=false,bikePitch=0,bikeLean=0,
-    pitch=bikePitch,lean=bikeLean,trick=null,quality=presentationQuality??'medium',reducedMotion=presentationReduced,photo=false}={}) {
+    pitch=bikePitch,lean=bikeLean,trick=null,quality=presentationQuality??'medium',reducedMotion=presentationReduced,photo=false,turntable=false} = {}, preservePose=false) {
+    lastPose=arguments[0];
+    const {hipY,shoulderY,shoulderX,legX,thigh,shin,upperArm,forearm,pelvisHeight}=body;
+    const walking=mode==='walk';
+    const gait=groundGait(walking?(speed??(run?RUN_SPEED:MOVE_SPEED)):0,thigh+shin,run,isNpc);
+    const gaitActive=walking&&gait.range>0;
+    const step=Math.PI;
+    const cycle=step*2;
+    const progress=((phase%cycle)+cycle)%cycle/step;
+    const supportZ=gait.range*(2*(progress%1)-1);
+    const hipBob=Math.sqrt((thigh+shin)**2-supportZ**2)-(thigh+shin);
     if(rainGear?.mesh.visible)arms[1].rotation.x=freeArmX;
     const scooter=mode==='scooter', cycling=mode==='bike'||scooter;
     const jumping=mode==='jump';
@@ -574,7 +728,8 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     const toy=cycling?null:root.userData.streetToyPose;
     const toyHand=!cycling&&root.userData.streetToyHand;
     if(streetHand)streetHand.visible=carrying&&!toyHand;
-    const blend=dt>0&&!(wasCycling&&!cycling)?1-Math.exp(-18*dt):1;
+    const leavingRide=wasCycling&&!cycling;
+    const blend=preservePose?0:dt>0&&!leavingRide?1-Math.exp(-18*dt):1;
     wasCycling=cycling;
     const trickLift=trick?Math.sin(trick.progress*Math.PI):0;
     if(scooter){
@@ -587,15 +742,54 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     }
     // The river bench caller sets the root .12 m below its ground reference.
     const seat=scooter?CHARACTER_SCOOTER_CONTACTS.saddle:saddle;
-    const pelvisY=cycling?seat[1]+PELVIS_HEIGHT/2:seated?.60:hipY;
+    const restAngle=turntable&&mode==='idle'?Math.asin(.02/(thigh+shin)):0;
+    const pelvisY=cycling?seat[1]+pelvisHeight/2:seated?.60:hipY+hipBob-(thigh+shin)*(1-Math.cos(restAngle));
     pelvis.position.set(0,pelvisY,cycling?seat[2]:0);
-    torso.rotation.x=cycling?-.65:0;
+    const reachYaw=cycling?steer*.5:0;
+    let leanForward=gaitActive?gait.lean:0, shoulderReach=0;
+    if(cycling){
+      const sin=Math.sin(steer),cos=Math.cos(steer);
+      const scooterGrip=CHARACTER_SCOOTER_CONTACTS.grip, pivot=scooter?CHARACTER_SCOOTER_CONTACTS.steeringPivotZ:steeringPivotZ;
+      const x=scooter?scooterGrip[0]:gripX, y=scooter?scooterGrip[1]:gripY;
+      const z=scooter?scooterGrip[2]-pivot:gripZ;
+      for(const [i,point] of grips.entries()){
+        const side=i?1:-1;
+        point.set(side*x*cos+z*sin,y,pivot+z*cos-side*x*sin);
+      }
+      const armLength=upperArm+forearm, rise=shoulderY-hipY;
+      const yawX=shoulderX*Math.cos(reachYaw), yawZ=shoulderX*Math.sin(reachYaw);
+      leanForward=scooter?.82:.65;
+      let best=Infinity;
+      for(let offset=-4;offset<=8;offset++){
+        const candidate=leanForward+offset*.075;
+        const cosPitch=Math.cos(candidate), sinPitch=Math.sin(candidate);
+        // Prefer a neutral comfortable bend but extend the torso toward
+        // the bars before asking either arm to exceed its resting reach.
+        let cost=offset*offset*.0003, maxReach=0;
+        for(const [i,point] of grips.entries()){
+          const side=i?1:-1;
+          const reach=point.distanceTo(target.set(side*yawX,
+            pelvisY+cosPitch*rise-side*yawZ*sinPitch,seat[2]-sinPitch*rise-side*yawZ*cosPitch));
+          cost+=Math.max(0,reach/armLength-.93)**2;
+          maxReach=Math.max(maxReach,reach);
+        }
+        if(cost<best){
+          best=cost;
+          torso.rotation.x=-candidate;
+          shoulderReach=Math.min(.035,Math.max(0,maxReach-armLength*1.13)*1.7);
+        }
+      }
+      leanForward=-torso.rotation.x;
+    }
+    torso.rotation.x=leanForward?-leanForward:0;
     torso.position.set(0,hipY,0).applyAxisAngle(X_AXIS,torso.rotation.x).negate().add(pelvis.position);
-    const neckPivotY=1.48;
+    torso.position.z-=shoulderReach;
+    const neckPivotY=body.crownY-body.headHeight;
     headFrame.rotation.x=cycling?.53:(toy?.kind==='nod'?Math.sin(toy.progress*Math.PI)*.52:0);
-    headFrame.position.set(0,neckPivotY,0).applyAxisAngle(X_AXIS,headFrame.rotation.x).negate();
-    headFrame.position.y+=neckPivotY;
-    const walking=mode==='walk', photographing=mode==='photo'||mode==='selfie'||mode==='camera'||mode==='group-photo';
+    const pivot=neckPivotY-headFrame.position.y;
+    headPivot.position.set(0,pivot,0).applyAxisAngle(X_AXIS,headFrame.rotation.x).negate();
+    headPivot.position.y+=pivot;
+    const photographing=mode==='photo'||mode==='selfie'||mode==='camera'||mode==='group-photo';
     const headToy=toyMounts.head?.children[0];
     const duck=headToy?.name==='street-toy-bouncing-duck-hat';
     if(duck)headToy.position.y=toy?.kind==='nod'?.15*Math.sin(toy.progress*Math.PI):walking?.062*Math.abs(Math.sin(phase)):0;
@@ -604,36 +798,27 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     const open=isNpc&&umbrellaOpen&&(mode==='walk'||mode==='idle')&&!trick;
     const lit=isNpc&&appearance?.nightGlow&&handGlow&&!photographing&&mode!=='stand'&&mode!=='wave';
     const recipeStride=(root.userData.peopleVisual??recipe).stride;
-    const grounded=!cycling&&!seated&&!jumping&&!photographing;
-    const goal=walking&&Number.isFinite(speed)?THREE.MathUtils.clamp(speed/(run?4.2:1.7),0,1):0;
-    stride=grounded?THREE.MathUtils.lerp(stride,goal,blend):0;
-    if(stride<.001)stride=0;
-    const realGait=Number.isFinite(speed)||stride>0;
-    const swing=realGait?Math.sin(phase)*stride*recipeStride*(run?.47:.33):walking?Math.sin(phase)*(run?.55:.36):0;
-    const stepTravel=realGait?Math.sin(phase)*stride*recipeStride*(run?.265:.21):0;
-    const sway=grounded&&!reducedMotion&&quality!=='low'?stride*Math.sin(phase)*.045:0;
-    const bob=grounded&&!reducedMotion&&quality!=='low'?stride*(1-Math.cos(phase*2))*.008:0;
-    torso.rotation.y=sway?-sway:0;
+    const swing=-Math.cos(phase)*gait.arm*recipeStride*(isNpc?.30:1);
+    const sway=gaitActive&&!reducedMotion&&quality!=='low'?Math.sin(phase)*(isNpc?.018:.036):0;
+    torso.rotation.y=cycling?reachYaw:sway?-sway:0;
     pelvis.rotation.y=sway;
-    torso.position.y+=bob;
-    contact.spread=Math.abs(stepTravel)*2;
-    contact.center=-.058+.33*stepTravel*Math.cos(phase);
+    contact.spread=gait.range*2;
+    contact.center=-.058;
     for(let i=0;i<2;i++) {
       const side=i?1:-1, arm=arms[i], leg=legs[i], elbow=elbows[i], palm=palms[i];
       const {knee,foot}=knees[i];
-      arm.position.set(side*shoulderX,shoulderY,0).applyAxisAngle(X_AXIS,torso.rotation.x).add(torso.position);
-      arm.position.z+=side*shoulderX*Math.sin(sway);
-      leg.position.set(side*(scooter?.146:cycling?.102:.087),pelvis.position.y,pelvis.position.z);
+      arm.position.set(side*shoulderX,shoulderY,0).applyEuler(torso.rotation).add(torso.position);
+      leg.position.set(side*(scooter?.146:cycling?.102:legX),pelvis.position.y,pelvis.position.z);
+      elbow.position.y=-upperArm;
+      palm.position.y=-forearm;
+      knee.position.y=-thigh;
+      foot.position.y=-shin;
+      const [sleeve,cuff,trouser,lower]=limbVisuals[i];
+      if(cycling||leavingRide)for(const mesh of limbVisuals[i])resetRideStretch(mesh);
       if(cycling){
-        const sin=Math.sin(steer),cos=Math.cos(steer);
-        if(scooter){
-          const {grip,steeringPivotZ:pivot}=CHARACTER_SCOOTER_CONTACTS;
-          const offset=grip[2]-pivot;
-          target.set(side*grip[0]*cos+offset*sin,grip[1],pivot+offset*cos-side*grip[0]*sin);
-        }else{
-          target.set(side*gripX*cos+gripZ*sin,gripY,steeringPivotZ+gripZ*cos-side*gripX*sin);
-        }
+        target.copy(grips[i]);
         palm.quaternion.copy(solveArm(arm,elbow,target)).invert();
+        stretchRide(sleeve,cuff,elbow,palm,forearm);
         palm.rotateY(steer);
         if(scooter){
           const [x,y,z]=CHARACTER_SCOOTER_CONTACTS.footboard;
@@ -642,46 +827,45 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
           target.set(side*pedalX,pedalY+ANKLE_Y,.058-side*pedalTravelZ*Math.cos(phase));
         }
         foot.quaternion.copy(solveLeg(leg,knee,target)).invert();
+        stretchRide(trouser,lower,knee,foot,shin);
         continue;
       }
       const gesture=i===1&&!photographing?toy?.kind:null;
       const wave=((mode==='selfie'||mode==='wave'||mode==='group-photo')&&!carrying||gesture==='wave')&&i===1;
-      const shoulder=!realGait&&!reducedMotion&&polish&&walking&&run?Math.sin(phase)*.04:0;
       const idleSway=!reducedMotion&&quality!=='low'&&polish&&mode==='idle'?Math.sin(idlePhase)*.025:0;
       const raise=gesture==='sip'||gesture==='blow'||gesture==='horn';
       const clap=trick?.action==='clap';
       const ax=clap?1.32:raise?1.48:gesture==='gift'?1.57:(carrying||toyHand)&&i===1?(photographing?1.08:.66):jumping?(i?.45:1.20):photographing&&i===0?.83:open&&i===1?.48:lit&&i===0?.31:
-        (i?-1:1)*(swing+shoulder+idleSway);
-      const az=clap?-side*.52*trickLift:jumping?(i?.20:-.20):wave?2.35+Math.sin(phase*2)*.10:0;
+        (i?-1:1)*(swing+idleSway);
+      const az=clap?-side*.52*trickLift:jumping?(i?.20:-.20):wave?2.35+Math.sin(phase*2)*.10:(restAngle?side*Math.PI/36:0);
       const gripBlend=(open&&i===1||lit&&i===0)?1:blend;
-      arm.rotation.x+=(ax-arm.rotation.x)*gripBlend;
-      arm.rotation.z+=(az-arm.rotation.z)*gripBlend;
+      if(gripBlend===1){arm.rotation.x=ax;arm.rotation.z=az;}
+      else{arm.rotation.x+=(ax-arm.rotation.x)*gripBlend;arm.rotation.z+=(az-arm.rotation.z)*gripBlend;}
       arm.rotation.y=0;
       const bentArm=(carrying||toyHand)&&i===1||photographing&&i===0;
-      elbow.rotation.set(raise?1.2:gesture==='gift'?0:bentArm?.65:0,0,0);
+      elbow.rotation.set(raise?1.2:gesture==='gift'?0:bentArm?.65:gaitActive?
+        gait.elbow+gait.elbowSwing*Math.cos(phase+i*Math.PI):0,0,0);
       palm.rotation.set(0,0,0);
-      if(grounded&&realGait){
-        const lift=Math.max(0,-side*Math.cos(phase))*stride;
-        const pitch=lift*(quality==='low'?.075:.13);
-        const soleLift=lift*(quality==='low'?.021:.024);
-        // The lower edge of the heel remains above the support plane.
-        footPitch.setFromAxisAngle(X_AXIS,pitch);
-        target.copy(soles[i].position).applyQuaternion(footPitch).negate();
-        target.x=leg.position.x;
-        target.y+=soleLift+Math.sin(pitch)*CHARACTER_BODY.shoeLength*.5;
-        target.z+=side*stepTravel-.058;
-        // The support foot has a fixed world height. Lower the hip just enough
-        // for the prescribed ankle target to remain within the two-link reach.
-        const reach=Math.abs(target.z);
-        leg.position.y=Math.min(hipY,target.y+Math.sqrt((THIGH+SHIN)**2-reach**2));
-        foot.quaternion.copy(solveLeg(leg,knee,target)).invert().multiply(footPitch);
+      if(gaitActive){
+        const half=(progress+i)%2;
+        const stance=half<1;
+        const t=half%1;
+        // Stance travels backwards at the same rate as the ground travels
+        // forwards. The cubic return matches its velocity at both contacts.
+        const z=gait.range*(stance?2*t-1:1+2*t-12*t*t+8*t*t*t);
+        const flex=stance?0:gait.knee*Math.sin(Math.PI*t)**2;
+        const length=Math.hypot(thigh+shin*Math.cos(flex),shin*Math.sin(flex));
+        const offset=Math.atan2(shin*Math.sin(flex),thigh+shin*Math.cos(flex));
+        leg.rotation.set(-Math.asin(THREE.MathUtils.clamp(z/length,-1,1))+offset,0,0);
+        knee.rotation.set(-flex,0,0);
+        foot.rotation.set(-leg.rotation.x+flex,0,0);
         continue;
       }
-      leg.rotation.x+=((seated?Math.PI/2:jumping?(i?.46:.82):walking?swing*.55*(i?1:-1):0)-leg.rotation.x)*blend;
+      leg.rotation.x+=((seated?Math.PI/2:jumping?(i?.46:.82):walking?swing*.55*(i?1:-1):side*restAngle)-leg.rotation.x)*blend;
       leg.rotation.y=leg.rotation.z=0;
       knee.rotation.x=seated?-Math.PI/2:jumping?(i?-.99:-1.27):0;
       knee.rotation.y=knee.rotation.z=0;
-      foot.rotation.set(0,0,0);
+      foot.rotation.set(restAngle?-side*restAngle:0,0,0);
     }
     if(streetHand)streetHand.rotation.x=cycling?0:-arms[1].rotation.x-elbows[1].rotation.x;
     if(toyMounts.hand)toyMounts.hand.rotation.x=streetHand.rotation.x;
@@ -690,6 +874,7 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     for(const part of cameraParts)part.userData.renderEnabled=photographing;
     if(isNpc){
       placeProp(umbrella,1,open);
+      if(open)umbrella.scale.y=Math.max(1,(topY+.035-grip.y)/.9605);
       placeProp(glow,0,Boolean(lit));
       for(const part of umbrellaParts)part.userData.renderEnabled=open;
       glowPart.userData.renderEnabled=Boolean(lit);
@@ -711,18 +896,18 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   // Standing heights are stable across pose changes. Contact points follow the
   // active rig and are returned in world space, including the caller's transform.
   function getBodyAnchors() {
-    let topY=CHARACTER_BODY.crownY;
-    for(const mesh of headFrame.children){
-      if(mesh.name.startsWith('hair-'))topY=Math.max(topY,mesh.position.y+mesh.geometry.parameters.height/2);
-    }
-    return {eyeY,crownY:CHARACTER_BODY.crownY,topY};
+    return {eyeY:body.eyeY,crownY:body.crownY,topY,shoulderY:body.shoulderY,eyeDepth:.092*body.headDepth/.181};
+  }
+  function advanceGait(distance,speed,run=false){
+    const {range}=groundGait(speed,body.thigh+body.shin,run,isNpc);
+    return range>0?distance*Math.PI/(2*range):0;
   }
   function getContactPoints() {
     const worldPoint=node=>node.getWorldPosition(new THREE.Vector3());
     return {hands:palms.map(worldPoint),feet:soles.map(worldPoint),seat:worldPoint(seatContact)};
   }
-  pose();
-  return {root,arms,legs,pose,getBodyAnchors,getContactPoints,
+  applyMorph();
+  return {root,arms,legs,pose,getBodyAnchors,getContactPoints,advanceGait,
     setStreetProp:(visual,options)=>{if(streetHand){setStreetProp(streetHand,visual,options);syncUmbrella();}},
     ...(!isNpc && {setPlayerAppearance,presentWeather})};
 }
