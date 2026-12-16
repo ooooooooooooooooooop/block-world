@@ -17,6 +17,7 @@
     "city:new": "node scripts/city-new.mjs",
     "city:check": "node scripts/city-check.mjs",
     "assets:inheritance": "node scripts/assets-inheritance.mjs",
+    "export:public": "node scripts/export-public.mjs",
     "test": "node scripts/test-timing.mjs all",
     "test:fast": "node scripts/test-timing.mjs fast",
     "test:slow": "node scripts/test-timing.mjs slow",

@@ -1,0 +1,42 @@
+方块世界 / Block World
+
+自有引擎、客户端、账号与城市服务端、构建工具按 AGPL-3.0-only 发布，
+许可全文见 LICENSE。分发游戏或服务器时按许可提供相应声明及对应源码。
+根据 AGPL 第 13 条，经网络使用修改版的用户应能从服务的明显位置免费取得
+该运行版本的对应源码。服务器运营者可在服信息或登录页放置准确的版本链接。
+
+社区城市模板
+  方块长沙/cities/_template/LICENSES.json 指定的原创合成街区和样例采用 CC0-1.0。
+  长沙新建声明样例的范围见方块长沙/cities/changsha/LICENSES.json。
+  共享载具、构件与配色逐项见方块长沙/shared-assets/catalog.json 的 license 字段。
+  CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+
+地理数据
+  © OpenStreetMap contributors。OpenStreetMap 数据采用 ODbL 1.0。
+  https://www.openstreetmap.org/copyright
+  发布游戏地图、可见地图图层或衍生数据库时保留可见署名和许可链接，
+  并履行适用的衍生数据库同许可和提供义务。
+  GHSL 城市中心数据依 European Commission 的署名复用条件使用，生产边界的处理
+  方法和局限见 data/urban-scope-source.json。地表覆盖采用 ESA WorldCover 2021，
+  CC BY 4.0，含经 ESA WorldCover consortium 处理的修改版 Copernicus Sentinel
+  数据（2021 年）。地形与其他来源见方块长沙/data/sources.json。
+  GlobalBuildingAtlas 建筑高度证据按 CC BY-NC 4.0 使用，范围与来源见
+  方块长沙/data/building-height-evidence.json。代码许可不改变这些数据的非商业使用条件。
+  实景数据中的估算建筑高度、代表点、地形与游戏生产边界均保留其来源及精度标记。
+  合成城市和游戏重建坐标只能用于对应的演示或场景。原始地理数据由使用者依原来源
+  及许可自行取得。逐项核对实景的图层、服务来源和再分发条件后再公开发布。
+
+第三方代码和素材
+  Three.js 0.186.1，MIT，保留上游版权及许可文本。
+  https://github.com/mrdoob/three.js/blob/r186/LICENSE
+  Noto Sans SC，SIL Open Font License 1.1，声明见方块长沙/assets/fonts/OFL.txt。
+  Kenney Modular Buildings，CC0，声明见方块长沙/assets/models/city-kit/License.txt。
+  nbtlib 随附代码的许可文本见方块长沙/scripts/vendor/nbtlib-LICENSE.txt。
+  依赖版本见方块长沙/package-lock.json。ffmpeg-static 工具与其下载的 FFmpeg
+  二进制按各自发布物的许可使用，导出不包含安装缓存与二进制依赖。
+
+  各素材按原授权和版权声明使用。建筑、音频、图像、商标及其他第三方内容
+  不因随源码提供而取得 AGPL 或 CC0 授权。没有明确再分发依据的内容需在发布前排除，
+  或替换为已确权材料并重新校验资源索引。路径和 Git 对象检查无法确认素材授权。
+  当前导出排除未记录授权的背景配乐及再分发权未明确的橘子洲雕塑模型与衍生文件，
+  同时从地标目录移除对应模型、依赖和场景条目。
