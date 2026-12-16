@@ -4,6 +4,7 @@ import {compileDistrictBoundaries,districtAt} from './arrival-banner.mjs';
 import {SCENIC_COMPOUNDS} from './scenic-compounds-data.mjs';
 import {regionContains} from './surface-openings.mjs';
 import {CENTRAL_COURT} from './wuyi-place.mjs';
+import {sharedFacadeRecipe} from './shared-building-visuals.mjs';
 
 const HISTORIC_FACADE_SITES=new Map([
   [22,['chaozong-historic-street']],
@@ -807,8 +808,17 @@ export function resolveFacadeLook(building,asset,dimensions=null,{facadeRows=FAC
     nightClass=FACADE_NIGHT_CLASS.WUYI_SKYLINE;
   }
 
+  const sourceTags=building?.assetSource?.tags;
+  const conflictingUse=['building','building:part','height','building:levels','roof:shape'].some(key=>
+    building?.tags?.[key]!=null&&sourceTags?.[key]!=null&&String(building.tags[key])!==String(sourceTags[key]));
+  const authoredFacade=isProtected||roofProtected||HISTORIC_FACADE_SITES.has(profileIndex)||
+    building?.facadeOverride||building?.protected||building?.sourceConflict||building?.assetSource?.conflict||
+    (tags.historic&&tags.historic!=='no')||(tags.heritage&&tags.heritage!=='no')||
+    (tags['heritage:operator']&&tags['heritage:operator']!=='no')||tags.protection_title||
+    conflictingUse||dimensions?.verticalWarnings?.some(w=>/not-below|conflict/.test(w));
   return {
     version:FACADE_LOOK_VERSION,
+    visualRecipe:authoredFacade?null:sharedFacadeRecipe(family),
     profileIndex,
     ...(districtContext?{district}:{}),
     swatch,

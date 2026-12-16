@@ -12,6 +12,7 @@ import {BUILDING_MATERIAL_VERSION,BUILDING_PALETTE_STYLES_PER_ROW,resolveBuildin
 import {FACADE_NIGHT_CLASS,FACADE_NIGHT_OCCUPANCY,FACADE_SWATCHES,FACADE_WINDOW_SALTS,FACADE_HASH,FACADE_DETAIL,
   FACADE_SIGN_COLORS,FACADE_SIGN_EMISSION,FACADE_CROWN_BIT,FACADE_OFFICE_SEED_MASK,isOfficeFacade,encodeOfficeSeed,
   FACADE_CONTACT_AO,FACADE_CONTACT_BIAS,facadeProfileFitsHistoricStreet,resolveFacadeLook,packFacadeVertexMetadata,wallRunSeed} from './building-facade-look.mjs';
+import {FACADE_VISUAL_RECIPES,FACADE_VISUAL_TILE_SCALE,FACADE_VISUAL_TRIM,FACADE_VISUAL_QUALITY,ROOF_VISUAL_RECIPE} from './shared-building-visuals.mjs';
 
 // Common presentation rules. Window positions are authored, never survey claims.
 export const FACADE_RULES=Object.freeze({version:4,bayWidth:4,floorHeight:3.5,roofShade:.79,cornerMarginMeters:.3,minBayFraction:.55,smoothAngleDegrees:35});
@@ -314,7 +315,7 @@ export function partitionFacadeBands(geometry,bands,{cap={id:'roof',material:'pa
     return result;
   }finally{if(g!==geometry)g.dispose();}
 }
-function applyAssetFacade(geometry,{rings,dimensions,asset,rules,facadeLook=null,entry,scratch}){
+function applyAssetFacade(geometry,{rings,dimensions,asset,rules,facadeLook=null,visualCode=0,entry,scratch}){
   const layout=facadeLayout(dimensions,asset,rules),edges=planFacadeWalls(rings,layout,rules),p=geometry.attributes.position,n=geometry.attributes.normal;
   const topMeters=layout.baseTop+layout.upperFloors*layout.upperFloorHeight;
   const appearance=compileBuildingAppearance({id:asset.sourceKey??`family-${asset.family}`,source:asset.basis,bands:[
@@ -347,7 +348,8 @@ function applyAssetFacade(geometry,{rings,dimensions,asset,rules,facadeLook=null
       const tri=[vertices[0],vertices[k],vertices[k+1]],a=new THREE.Vector3(...tri[1]).sub(new THREE.Vector3(...tri[0])),b=new THREE.Vector3(...tri[2]).sub(new THREE.Vector3(...tri[0]));
       if(a.cross(b).lengthSq()<1e-12)continue;
       for(const v of tri){
-        positions.set(v,count*3);normals.set(normal,count*3);tiles[count]=asset.profile.index*3+zone;
+        positions.set(v,count*3);normals.set(normal,count*3);tiles[count]=asset.profile.index*3+zone+
+          (packedWall?visualCode/FACADE_VISUAL_TILE_SCALE:0);
         roles[count]=role;bayCounts[count]=foundation||zone===2?-1:edge.bays.count;
         colors[count*3]=packedWall?packedWall[0]:shade;colors[count*3+1]=packedWall?packedWall[1]:roofGreen;
         colors[count*3+2]=packedWall?packedWall[2]:districtRoof?-facadeLook.swatch:shade;
@@ -407,6 +409,30 @@ const trimBox=(()=>{
   box.dispose();
   return attributes;
 })();
+// Two triangular beds share a diagonal and stop at different heights. Their
+// 48 vertices fit the equipment allowance with the hidden crown undersides
+// removed (48 + 30 + 30 = 108). Both use the same trim material and normals.
+const planterTriangles=(()=>{
+  const vertices=[];
+  const bed=(corners,height,green)=>{
+    const base=corners.map(([x,z])=>[x,-.5,z]),top=corners.map(([x,z])=>[x,height,z]);
+    const add=(a,b,c,color)=>{
+      const normal=new THREE.Vector3(...b).sub(new THREE.Vector3(...a))
+        .cross(new THREE.Vector3(...c).sub(new THREE.Vector3(...a))).normalize().toArray();
+      for(const point of [a,b,c])vertices.push({point,normal,color});
+    };
+    add(...top,green);
+    add(base[2],base[1],base[0],null);
+    for(let i=0;i<3;i++){
+      const next=(i+1)%3;
+      add(base[i],base[next],top[next],null);
+      add(base[i],top[next],top[i],null);
+    }
+  };
+  bed([[-.5,-.5],[-.5,.5],[.5,-.5]],.21,ROOF_VISUAL_RECIPE.greenColors[0]);
+  bed([[.5,.5],[.5,-.5],[-.5,.5]],.50,ROOF_VISUAL_RECIPE.greenColors[1]);
+  return vertices;
+})();
 function appendArchitecturalTrim(geometry,pieces,tile){
   if(!pieces.length)return;
   geometry.computeBoundingSphere();
@@ -418,20 +444,30 @@ function appendArchitecturalTrim(geometry,pieces,tile){
     return [name,array];
   }));
   const color=new THREE.Color();
+  const direction=new THREE.Vector3();
+  const planted=pieces.some(piece=>piece.kind==='planter');
   let target=sourceCount;
   for(const {centre,u,v,width,depth,bottom,height,color:hex,kind} of pieces){
-    color.setHex(hex);
     const reverse=u[0]*v[1]-u[1]*v[0]<0;
-    for(let i=0;i<boxCount;i++,target++){
+    const planter=kind==='planter',openBottom=planted&&(kind==='bulkhead'||kind==='bulkhead-cap');
+    for(let i=0;i<(planter?planterTriangles.length:boxCount);i++){
       const j=reverse?(i%3===1?i+1:i%3===2?i-1:i):i;
-      const x=trimBox.position.getX(j)*width,z=trimBox.position.getZ(j)*depth;
-      const nx=trimBox.normal.getX(j),nz=trimBox.normal.getZ(j);
-      channels.position.set([centre[0]+x*u[0]+z*v[0],bottom+(trimBox.position.getY(j)+.5)*height,centre[1]+x*u[1]+z*v[1]],target*3);
-      channels.normal.set([nx*u[0]+nz*v[0],trimBox.normal.getY(j),nx*u[1]+nz*v[1]],target*3);
+      const vertex=planter?planterTriangles[j]:null;
+      const ny=vertex?.normal[1]??trimBox.normal.getY(j);
+      if(openBottom&&ny<-.5)continue;
+      const x=(vertex?.point[0]??trimBox.position.getX(j))*width,z=(vertex?.point[2]??trimBox.position.getZ(j))*depth;
+      const y=vertex?.point[1]??trimBox.position.getY(j);
+      const nx=vertex?.normal[0]??trimBox.normal.getX(j),nz=vertex?.normal[2]??trimBox.normal.getZ(j);
+      channels.position.set([centre[0]+x*u[0]+z*v[0],bottom+(y+.5)*height,centre[1]+x*u[1]+z*v[1]],target*3);
+      if(planter)direction.set(nx*u[0]/width+nz*v[0]/depth,ny/height,nx*u[1]/width+nz*v[1]/depth)
+        .normalize().toArray(channels.normal,target*3);
+      else channels.normal.set([nx*u[0]+nz*v[0],ny,nx*u[1]+nz*v[1]],target*3);
+      color.setHex(vertex?.color??hex);
       channels.color.set([color.r,color.g,color.b],target*3);
-      channels.facadeTile[target]=tile;
+      channels.facadeTile[target]=tile+(planter?FACADE_VISUAL_TRIM.planter/FACADE_VISUAL_TILE_SCALE:0);
       channels.surfaceRole[target]=SURFACE.ROOF;
       channels.facadeBays[target]=kind==='geometric-sign-band'?-4:-3;
+      target++;
     }
   }
 }
@@ -535,7 +571,7 @@ export function createFacadeHalos(){
   };
 }
 
-export function useFacadeAtlas(material,{layers,palette,rows=FACADE_ATLAS.rows,emissiveMap=null,nightGlow=0.0,enhancedFacades=false,colorStrength=1.0,nightStrength=1.0,commercialNightBoost=0,skyUniforms=null,facadeOrigin={value:new THREE.Vector2()},contactLook=null}){
+export function useFacadeAtlas(material,{layers,palette,rows=FACADE_ATLAS.rows,emissiveMap=null,nightGlow=0.0,enhancedFacades=false,colorStrength=1.0,nightStrength=1.0,commercialNightBoost=0,skyUniforms=null,facadeOrigin={value:new THREE.Vector2()},contactLook=null,visualQuality={value:FACADE_VISUAL_QUALITY.medium}}){
   const {columns,tileSize,padding,innerSize}=FACADE_ATLAS,cityAtlasRows={value:rows};
   const cityEmissiveMap={value:emissiveMap??null};
   const cityNightGlow={value:Number.isFinite(nightGlow)?Math.max(0,Math.min(1,nightGlow)):0.0};
@@ -549,6 +585,7 @@ export function useFacadeAtlas(material,{layers,palette,rows=FACADE_ATLAS.rows,e
     shader.uniforms??={};shader.uniforms.cityRoleLayers={value:layers};shader.uniforms.cityRolePalette=palette.uniform;shader.uniforms.cityAtlasRows=cityAtlasRows;
     shader.uniforms.cityEmissiveMap=cityEmissiveMap;shader.uniforms.cityNightGlow=cityNightGlow;
     if(enhanced){
+      shader.uniforms.uFacadeVisualQuality=visualQuality;
       shader.uniforms.cityFacadeColorStrength=cityFacadeColorStrength;
       shader.uniforms.cityFacadeNightStrength=cityFacadeNightStrength;
       shader.uniforms.cityCommercialNightBoost=cityCommercialNightBoost;
@@ -599,6 +636,7 @@ export function useFacadeAtlas(material,{layers,palette,rows=FACADE_ATLAS.rows,e
     }
     const emissiveHeader=hasEmissiveMap?'uniform sampler2D cityEmissiveMap; uniform float cityNightGlow;\n':'uniform float cityNightGlow;\n';
     const enhancedHeader=enhanced?`uniform float cityFacadeColorStrength; uniform float cityFacadeNightStrength; uniform float cityCommercialNightBoost;
+uniform float uFacadeVisualQuality;
 ${buildSwatchGlsl('wall')}
 ${buildSwatchGlsl('glass')}
 ${buildSwatchGlsl('frame')}
@@ -639,6 +677,9 @@ highp uint cityWindowHashBits(highp uint seed, highp int bay, highp int floorIdx
 }
 highp float cityWindowHash(highp uint seed, highp int bay, highp int floorIdx, highp uint salt) {
   return float(cityWindowHashBits(seed, bay, floorIdx, salt) >> 8u) * uintBitsToFloat(0x33800000u); // Exact float32 2^-24.
+}
+float cityVisualBand(float x, float from, float to, float fw) {
+  return smoothstep(-1.0, 1.0, (x - from) / fw) * (1.0 - smoothstep(-1.0, 1.0, (x - to) / fw));
 }
 vec3 citySignColor(highp uint wallSeed, bool emission) {
   const vec3 colors[${FACADE_SIGN_COLORS.length}] = vec3[](${signPaletteGlsl});
@@ -691,6 +732,7 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
       shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
       vec2 cityUvDx = dFdx(vMapUv);
       vec2 cityUvDy = dFdy(vMapUv);
+      // UV filter width, reusing the derivatives needed by textureGrad.
       vec2 cityFw = max(abs(cityUvDx) + abs(cityUvDy), vec2(1e-5));
       vec2 cityAtlasScale = vec2(${innerSize}.0 / ${columns*tileSize}.0, ${innerSize}.0 / (cityAtlasRows * ${tileSize}.0));
       vec2 cityFacadeDx = cityUvDx * cityAtlasScale;
@@ -709,6 +751,22 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
       vec4 cityFrameSample = textureGrad(cityRoleLayers, vec3(cityFacadeUv, 2.0), cityFacadeDx, cityFacadeDy);
       vec4 cityRoofSample = textureGrad(cityRoleLayers, vec3(cityFacadeUv, 3.0), cityFacadeDx, cityFacadeDy);
       float cityGlassCoverage = cityGlassSample.a;
+      uint cityVisual = uint(floor(fract(vFacadeTile) * ${FACADE_VISUAL_TILE_SCALE}.0 + 0.5));
+      ${glassSky?`vec3 cityRoomView = citySafeDirection(vViewPosition);
+      #ifdef FLAT_SHADED
+        vec3 cityRoomNormal = citySafeDirection(cross(dFdx(-vViewPosition), dFdy(-vViewPosition)));
+      #else
+        vec3 cityRoomNormal = citySafeDirection(vNormal);
+      #endif
+      vec2 cityRoomRay = vec2(0.0);
+      if (uFacadeVisualQuality > 1.5) {
+        vec3 cityPositionDx = dFdx(-vViewPosition);
+        vec3 cityPositionDy = dFdy(-vViewPosition);
+        vec3 cityTangent = citySafeDirection(cityPositionDx * cityUvDy.y - cityPositionDy * cityUvDx.y);
+        vec3 cityUp = citySafeDirection(cityPositionDy * cityUvDx.x - cityPositionDx * cityUvDy.x);
+        float cityOrientation = sign(cityUvDx.x * cityUvDy.y - cityUvDx.y * cityUvDy.x);
+        cityRoomRay = cityOrientation * vec2(dot(cityTangent, cityRoomView), dot(cityUp, cityRoomView));
+      }`:''}
       // Commercial-v2 pairs recessed ground arches with carved upper stonework.
       bool cityArcadeGround = abs(vFacadeTile - 42.0) < 0.5;
       bool cityArcadeUpper = abs(vFacadeTile - 43.0) < 0.5;
@@ -750,6 +808,12 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
           if (cityNearTop) {
             float cityCornice = mix(1.0, 0.90, smoothstep(cityTopLimit - 0.18, cityTopLimit, vMapUv.y));
             cityTrim *= mix(1.0, cityCornice, cityDetailFade);
+            if (cityVisual == ${FACADE_VISUAL_TRIM.sourceLedge}u) {
+              float cityLedge = cityTopLimit - vMapUv.y;
+              float cityBoard = cityVisualBand(cityLedge, 0.01, 0.085, cityFw.y);
+              float cityLipShadow = cityVisualBand(cityLedge, 0.09, 0.15, cityFw.y);
+              cityTrim *= 1.0 + cityDetailFade * (0.20 * cityBoard - 0.16 * cityLipShadow);
+            }
           }
           vec3 cityWallMul = (vCityPalette < 0.5 ? vec3(1.0) : vCityWall) * mix(vec3(1.0), citySwatch_wall(citySwatch), cityFacadeColorStrength) * cityTrim;
           vec3 cityGlassMul = (vCityPalette < 0.5 ? vec3(1.0) : vCityGlass) * mix(vec3(1.0), citySwatch_glass(citySwatch), cityFacadeColorStrength);
@@ -783,7 +847,51 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
               cityFrameMul *= 1.0 + cityDetailFade * (0.23 * citySill - 0.22 * cityLintel);
             }
             cityGlassMul *= mix(vec3(1.0), mix(${glslVec(detail.glassLow)}, ${glslVec(detail.glassHigh)}, ${rampGlsl('glassRamp','cityRepeatUv.y')}), cityDetailFade);
-            ${glassSky?`if (cityGlassCoverage > 0.01) {
+            if (cityVisual > 0u && cityVisual <= 4u) {
+              int cityBay = int(floor(vMapUv.x));
+              int cityFloor = int(floor(vMapUv.y)) + ((citySplitUpper && cityHasGround) ? 1 : 0);
+              float cityRelief = 0.0;
+              ${Object.values(FACADE_VISUAL_RECIPES).map(({id,axis,edge,width,inset,relief})=>`
+              if (cityVisual == ${id}u) {
+                float cityPanel = cityRepeatUv.${axis};
+                float cityPanelAA = cityFw.${axis};
+                float cityLip = cityVisualBand(cityPanel, ${glslFloat(edge)}, ${glslFloat(edge+width)}, cityPanelAA);
+                float cityRecess = cityVisualBand(cityPanel, ${glslFloat(inset)}, ${glslFloat(inset+width)}, cityPanelAA);
+                cityRelief = ${glslFloat(relief)} * (cityLip - 0.78 * cityRecess);
+                if (uFacadeVisualQuality > 1.5)
+                  cityRelief -= 0.065 * cityVisualBand(cityPanel, ${glslFloat(inset+width)}, ${glslFloat(inset+width+.022)}, cityPanelAA);
+              }`).join('')}
+              if (!cityIsGround || cityFy > 0.2) {
+                cityWallMul *= 1.0 + 0.60 * cityRelief * cityDetailFade;
+                cityFrameMul *= 1.0 + cityRelief * cityDetailFade;
+              }
+              if (cityGlassCoverage > 0.01 && cityDetailFade > 0.0) {
+                vec2 cityRoomUv = cityRepeatUv;
+                float cityFaceOn = 1.0;
+                ${glassSky?`cityFaceOn = abs(dot(cityRoomNormal, cityRoomView));
+                if (uFacadeVisualQuality > 1.5) {
+                  float cityPaneWidth = ${Object.values(FACADE_VISUAL_RECIPES).map(({id,roomWidth})=>`cityVisual == ${id}u ? ${glslFloat(roomWidth)} : `).join('')} 0.0;
+                  cityRoomUv = clamp(cityRoomUv + cityRoomRay * vec2(0.08 * cityPaneWidth, 0.024), 0.0, 1.0);
+                }`:''}
+                float cityLintelShadow = smoothstep(-1.0, 1.0, (cityRoomUv.y - 0.71) / (0.11 + cityFw.y));
+                float cityBack = mix(0.53, 0.88, smoothstep(0.18, 0.59, cityRoomUv.y)) - 0.24 * cityLintelShadow;
+                vec3 cityInterior = vec3(cityBack);
+                if (uFacadeVisualQuality > 0.5) {
+                  float cityLevel = cityWindowHash(vCityFacadeMeta.x, 0, cityFloor, 7873u);
+                  int cityGroupWidth = 2 + int(cityLevel * 3.0);
+                  int cityGroup = int(floor(float(cityBay) / float(cityGroupWidth)));
+                  float cityCurtainSeed = cityWindowHash(vCityFacadeMeta.x, cityGroup, cityFloor, 3911u);
+                  float cityVariation = cityWindowHash(vCityFacadeMeta.x, cityBay, cityFloor, 12511u);
+                  float cityCurtainEdge = mix(0.30, 0.60, cityCurtainSeed) + 0.045 * (cityVariation - 0.5);
+                  float cityCurtain = (1.0 - smoothstep(-1.0, 1.0, (cityRoomUv.x - cityCurtainEdge) / cityFw.x))
+                    * smoothstep(-1.0, 1.0, (cityRoomUv.y - 0.285) / (0.025 + cityFw.y));
+                  cityCurtain *= step(0.20, cityCurtainSeed) * (1.0 - 0.75 * cityLintelShadow);
+                  cityInterior = mix(cityInterior * mix(0.84, 1.08, cityLevel), vec3(1.11, 1.03, 0.93), cityCurtain * 0.86);
+                }
+                cityGlassMul *= mix(vec3(1.0), cityInterior,
+                  cityDetailFade * smoothstep(0.12, 0.72, cityFaceOn) * (1.0 - 0.72 * cityNightGlow));
+              }
+            } ${glassSky?`else if (cityGlassCoverage > 0.01) {
               highp uint citySeed = vCityFacadeMeta.x;
               int cityBay = int(floor(vMapUv.x));
               int cityFloor = int(floor(vMapUv.y)) + ((citySplitUpper && cityHasGround) ? 1 : 0);
@@ -840,6 +948,13 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
         float cityWallRelief = -0.045 * max(cityMortar.x, cityHeadJoint.x)
           + 0.085 * cityGrazing * (cityMortar.y * uCitySunDirection.y + cityHeadJoint.y * dot(cityWallTangent, uCitySunDirection));
         diffuseColor.rgb *= 1.0 + cityWallRelief * clamp(cityWallSample.a, 0.0, 1.0);
+        if (cityVisual > 0u && cityVisual <= 4u && cityWindowAllowed) {
+          float citySunSide = dot(cityWallTangent, uCitySunDirection);
+          float citySunEdge = mix(1.0 - cityRepeatUv.x, cityRepeatUv.x, step(0.0, citySunSide));
+          float cityFrameLight = 0.20 * abs(citySunSide) * smoothstep(0.34, 0.76, citySunEdge)
+            - 0.12 * (1.0 - smoothstep(0.16, 0.45, cityFy));
+          diffuseColor.rgb *= 1.0 + cityDetailFade * cityFrameLight * (1.0 - uCityNight) * cityFrameSample.a;
+        }
         if (cityWindowAllowed && cityGlassCoverage > 0.01) {
           vec3 cityView = citySafeDirection(vViewPosition * mat3(viewMatrix));
           vec3 cityReflection = reflect(-cityView, cityNormal);
@@ -860,6 +975,10 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
             * min(mix(cityDayGlass, cityNightGlass, uCityNight), vec3(0.40));
         }
       }`:''}
+      if (cityVisual == ${FACADE_VISUAL_TRIM.planter}u && vFacadeBays < -2.5 && uFacadeVisualQuality < 0.5) {
+        float cityPlantLuma = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(cityPlantLuma), 0.34);
+      }
       if (vFacadeBays < -3.5) totalEmissiveRadiance += vec3(0.36, 0.22, 0.09) * cityNightGlow;
       if (cityNightGlow > 0.0 && cityFacadeNightStrength > 0.0 && vCityFacadeWall > 0.5 && cityNightClass != ${nightClass.SHELTER}u) {
         bool cityOffice = ${officeClassGlsl('cityNightClass')} && vCityOfficeMarker != 0u;
@@ -968,7 +1087,31 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
           float cityCrown = citySkyline
             ? ${coefficient('skylineCrown',1)} * ${rampGlsl('skylineRamp','cityNightGlow')}
             : ${coefficient('crown',1)} * ${rampGlsl('crownRamp','cityNightGlow')};
-          cityEmission += ${glslVec(detail.crownRgb)} * cityCrown * cityNightGlow * cityRim * (citySkyline ? 1.0 + cityCommercialBoost : 1.0);
+          uint cityBuildingSeed = cityOfficeData & ${FACADE_OFFICE_SEED_MASK}u;
+          bool cityContour = uFacadeVisualQuality > 0.5 && (cityVisual == 1u || cityVisual == 2u)
+            && cityTotalFloors >= 8u && (cityBuildingSeed & 3u) != 0u;
+          if (cityContour) {
+            uint cityRhythm = (cityBuildingSeed >> 2u) % 3u;
+            float cityLine = cityVisualBand(cityTopDistance, 0.064, 0.145, cityFw.y);
+            float cityLowerLine = cityVisualBand(cityTopDistance, 0.255, 0.335, cityFw.y);
+            float cityRail = 0.0;
+            if (cityRhythm == 2u && cityWindowAllowed) {
+              float cityPitch = 3.0 + float((cityBuildingSeed >> 8u) & 1u);
+              float cityRailX = mod(vMapUv.x + float((cityBuildingSeed >> 10u) & 3u), cityPitch);
+              float cityRun = cityVisualBand(cityTopDistance, 0.20, 2.78, cityFw.y);
+              float cityGap = 1.0 - cityVisualBand(cityFy, 0.10, 0.32, cityFw.y);
+              cityRail = cityVisualBand(cityRailX, 0.10, 0.215, cityFw.x) * cityRun * cityGap;
+              cityLine *= 0.64;
+            }
+            vec3 cityMain = (cityBuildingSeed & 16u) == 0u ? vec3(0.18, 0.77, 0.92) : vec3(0.95, 0.58, 0.26);
+            vec3 citySecondary = mix(cityMain, vec3(0.55, 0.59, 0.94), uFacadeVisualQuality > 1.5 ? 0.52 : 0.0);
+            float cityPower = smoothstep(0.20, 0.89, cityNightGlow) * cityNightGlow;
+            float citySecondaryMask = cityRhythm == 1u ? cityLowerLine : 0.0;
+            cityEmission += cityPower * cityDetailFade *
+              (1.06 * cityMain * cityLine + citySecondary * (cityRail + 0.78 * citySecondaryMask));
+          } else {
+            cityEmission += ${glslVec(detail.crownRgb)} * cityCrown * cityNightGlow * cityRim * (citySkyline ? 1.0 + cityCommercialBoost : 1.0);
+          }
         }
         if (citySwatch > 0u) {
           if (citySwatch == 12u) cityEmission *= 0.85;
@@ -1008,7 +1151,7 @@ vec3 citySignColor(highp uint wallSeed, bool emission) {
     }
   };
   material.customProgramCacheKey=()=>enhanced
-    ?`city-facade-atlas-${BUILDING_ASSETS.version}-wall-plan-2-material-roles-${BUILDING_MATERIAL_VERSION}${glassSky?'-sky-relief-1':''}-enhanced-3-emissive-${hasEmissiveMap?1:0}${contactLook?'-contact-1':''}`
+    ?`city-facade-atlas-${BUILDING_ASSETS.version}-wall-plan-2-wave4-material-roles-${BUILDING_MATERIAL_VERSION}${glassSky?'-sky-relief-1':''}-enhanced-3-emissive-${hasEmissiveMap?1:0}${contactLook?'-contact-1':''}`
     :`city-facade-atlas-${BUILDING_ASSETS.version}-wall-plan-2-material-roles-${BUILDING_MATERIAL_VERSION}-emissive-${hasEmissiveMap?1:0}${contactLook?'-contact-1':''}`;
   if(contactLook)material.defaultAttributeValues={facadeContactHeight:[0]};
   material.userData.bloomRole='facade';
@@ -1077,8 +1220,11 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
   const palette=createBuildingMaterialPalette();
   const facadeOrigin={value:new THREE.Vector2()};
   const contactLook=contactQuality?{value:new THREE.Vector3()}:null;
+  const visualQuality={value:FACADE_VISUAL_QUALITY.medium};
   function setQuality(quality){
-    if(!contactLook||!Object.hasOwn(FACADE_CONTACT_AO,quality))return;
+    if(!Object.hasOwn(FACADE_VISUAL_QUALITY,quality))return;
+    visualQuality.value=FACADE_VISUAL_QUALITY[quality];
+    if(!contactLook)return;
     const {depth,strength,trim}=FACADE_CONTACT_AO[quality];
     contactLook.value.set(depth,strength,trim);
   }
@@ -1091,7 +1237,7 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
     rows:facadeRows,
     emissiveMap,
     enhancedFacades,
-    skyUniforms,facadeOrigin,commercialNightBoost,contactLook,
+    skyUniforms,facadeOrigin,commercialNightBoost,contactLook,visualQuality,
     colorStrength:facadeLookOptions?.colorStrength??1.0,
     nightStrength:facadeLookOptions?.nightStrength??1.0,
   });
@@ -1119,13 +1265,27 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
         :null;
       const profileIndex=facadeLook?facadeLook.profileIndex:baseProfileIndex;
       const asset=profileIndex===baseAsset.profile.index?baseAsset:{...baseAsset,profile:{...baseAsset.profile,index:profileIndex}};
-      const layout=asset.sourceType?applyAssetFacade(geometry,{rings,dimensions:wallDimensions,asset,rules,facadeLook,entry,scratch:facadeScratch}):applyFacadeUV(geometry,{rings,dimensions:wallDimensions,rules,facadeLook,entry});
+      const visualRecipe=architecturalTrim&&!building.structure?facadeLook?.visualRecipe:null;
+      // Use the existing shell's upper edge where the exterior resolver
+      // exposes a lower cap alongside a taller solid.
+      const sourceLedge=visualRecipe&&exteriorPlan&&roof?.status==='flat'&&exteriorPlan.peers.some(peer=>
+        peer.caps.length>0&&peer.low<=exteriorPlan.own.top&&peer.top>exteriorPlan.own.top+.05)&&
+        geometry.attributes.surfaceRole?.array.includes(SURFACE.ROOF);
+      const visualCode=sourceLedge?FACADE_VISUAL_TRIM.sourceLedge:!exteriorPlan?visualRecipe?.id:0;
+      const layout=asset.sourceType?applyAssetFacade(geometry,{rings,dimensions:wallDimensions,asset,rules,facadeLook,visualCode,entry,scratch:facadeScratch}):applyFacadeUV(geometry,{rings,dimensions:wallDimensions,rules,facadeLook,entry});
       if(!geometry.attributes.facadeTile){const tile=new Float32Array(geometry.attributes.position.count);for(let i=0;i<tile.length;i++)tile[i]=asset.profile.index*3+(Math.abs(geometry.attributes.normal.getY(i))>.5?2:1);geometry.setAttribute('facadeTile',new THREE.BufferAttribute(tile,1));}
       if(!geometry.attributes.facadeBays)geometry.setAttribute('facadeBays',new THREE.BufferAttribute(new Float32Array(geometry.attributes.position.count).fill(-1),1));
       const pieces=[];
+      const roofVisual=architecturalTrim&&facadeLook&&(asset.family==='office'||asset.family==='commercial')
+        ?{eligible:false,reason:facadeLook.protected||facadeLook.roofProtected?'protected':'clipped-or-composed'}:null;
       if(architecturalTrim&&facadeLook&&!facadeLook.protected&&!building.structure&&!exteriorPlan&&!geometry.userData.chunkCutWallTrianglesRemoved){
         const local=building.polygon.map(([x,z])=>[x-entry.originX,z-entry.originZ]);
-        if(!facadeLook.roofProtected)pieces.push(...flatRoofDetails(local,roof,{family:asset.family,seed:facadeLook.seed,holes:building.holes}));
+        // This generic solid has no authored walking cap. Known roof access
+        // and roof uses also take precedence over the default trim recipe.
+        const roofAccess=building.roofAccess??asset.tags?.['roof:access'];
+        const decorativeRoof=Boolean(visualRecipe&&facadeLook.grounded&&!building.walkableRoof&&!building.roofWalkable&&
+          !asset.tags?.['roof:use']&&(roofAccess==null||roofAccess==='no'));
+        if(!facadeLook.roofProtected)pieces.push(...flatRoofDetails(local,roof,{family:asset.family,seed:facadeLook.seed,holes:building.holes,decorativeRoof,visualEvidence:roofVisual}));
         const storefront=asset.family==='commercial'||asset.family==='office'||profileIndex===22||profileIndex===23;
         if(storefront&&!dimensions.minHeightMeters&&shopfrontClearance){
           for(const wall of sourceFacadeWalls([local])){
@@ -1153,6 +1313,8 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
         foundationBasis:'render-terrain seam closure; authored plinth; source top height retained; not surveyed',
         ...layout,minHeightMeters:dimensions.minHeightMeters??0,geometryTopMeters:dimensions.geometryTopMeters??dimensions.heightMeters,
         ...(pieces.length?{architecturalTrim:pieces.map(({kind,centre,bottom,width,depth,height,u,v})=>({kind,centre,bottom,width,depth,height,u,v}))}:{}),
+        ...(roofVisual?{roofVisual}:{}),
+        ...(pieces.some(piece=>piece.kind==='planter')?{roofVisualBasis:ROOF_VISUAL_RECIPE.basis}:{}),
         facadeMinHeightMeters:layout.minHeightMeters,structure:building.structure??null,
         ...(facadeLook?{facadeLook:{
           version:facadeLook.version,

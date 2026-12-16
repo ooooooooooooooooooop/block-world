@@ -1,5 +1,6 @@
 import {buildingTags} from './building-assets.mjs';
 import {positiveMetres} from './building-dimensions.mjs';
+import {ROOF_VISUAL_RECIPE} from './shared-building-visuals.mjs';
 
 // Roof shape/colour are source claims. Missing rise is an authored allocation
 // INSIDE the adopted total height, never an additional height or a survey claim.
@@ -23,7 +24,8 @@ export function rectangleFrame(ring){
  const longest=edges.reduce((a,b)=>Math.hypot(...a)>=Math.hypot(...b)?a:b),length=Math.hypot(...longest);
  if(length<.1)return null;
  let u=longest.map(v=>v/length);if(u[0]<0||Math.abs(u[0])<1e-9&&u[1]<0)u=u.map(v=>-v);
- const v=[-u[1],u[0]],us=points.map(p=>dot(p,u)),vs=points.map(p=>dot(p,v));
+ u=u.map(value=>value||0);
+ const v=[-u[1]||0,u[0]],us=points.map(p=>dot(p,u)),vs=points.map(p=>dot(p,v));
  const minU=Math.min(...us),maxU=Math.max(...us),minV=Math.min(...vs),maxV=Math.max(...vs),halfU=(maxU-minU)/2,halfV=(maxV-minV)/2;
  if(Math.min(halfU,halfV)<.05)return null;
  const centreU=(minU+maxU)/2,centreV=(minV+maxV)/2,centre=[u[0]*centreU+v[0]*centreV,u[1]*centreU+v[1]*centreV];
@@ -121,10 +123,23 @@ export function roofEdgeBreaks(a,b,roof){
 
 // Render-only kit on the actual roof slab. The fitted frame is inset by its
 // source deviation, and courtyard and unresolved roof shapes are excluded.
-export function flatRoofDetails(polygon,roof,{family,seed=0,holes=[]}={}){
- if(roof?.status!=='flat'||roof.sourceShape==='none'||holes.length||family==='shelter')return [];
- const frame=rectangleFrame(polygon);
- if(!frame||Math.min(frame.halfU,frame.halfV)<2.6)return [];
+export function flatRoofDetails(polygon,roof,{family,seed=0,holes=[],decorativeRoof=false,visualEvidence}={}){
+ if(roof?.status!=='flat'||roof.sourceShape==='none'||holes.length||family==='shelter'){
+  if(visualEvidence)visualEvidence.reason=holes.length?'courtyard':'unsupported-roof';
+  return [];
+ }
+ let frame=rectangleFrame(polygon);
+ if(!frame||Math.min(frame.halfU,frame.halfV)<2.6){
+  if(visualEvidence)visualEvidence.reason='unsupported-footprint';
+  return [];
+ }
+ // Either axis can win the longest-edge comparison on a square.
+ if(decorativeRoof&&Math.abs(frame.halfU-frame.halfV)<1e-6&&
+   (Math.abs(frame.u[0])<Math.abs(frame.v[0])||
+    Math.abs(Math.abs(frame.u[0])-Math.abs(frame.v[0]))<1e-9&&frame.u[0]*frame.u[1]<0)){
+  frame=swapFrame(frame);
+  if(frame.u[0]<0||frame.u[0]===0&&frame.u[1]<0)frame={...frame,u:frame.u.map(x=>-x||0),v:frame.v.map(x=>-x||0)};
+ }
  const {centre,u,v}=frame, inset=frame.sourceCornerDeviationMeters+.06;
  const a=frame.halfU-inset,b=frame.halfV-inset, area=4*a*b;
  const top=roof.topMeters, height=Math.min(.78,.39+Math.sqrt(area)*.012), thickness=.19;
@@ -141,11 +156,31 @@ export function flatRoofDetails(polygon,roof,{family,seed=0,holes=[]}={}){
  const commercial=family==='commercial'||family==='office';
  const width=Math.min(6,a*.66),depth=Math.min(4,b*.65), side=seed%2===0?1:-1;
  const bulkheadHeight=Math.min(commercial?2.35:1.85,.85+Math.sqrt(area)*.045);
- box('bulkhead',side*a*.32,-b*.19,width,depth,top,bulkheadHeight,commercial?0x868c87:0xa49986);
- box('bulkhead-cap',side*a*.32,-b*.19,width+.16,depth+.16,top+bulkheadHeight,.13,0x615d56);
+ const roomForPlanter=2*Math.min(frame.halfU,frame.halfV)>=ROOF_VISUAL_RECIPE.shortSide&&
+  4*frame.halfU*frame.halfV>=ROOF_VISUAL_RECIPE.area&&area>=105;
+ const crown=decorativeRoof&&commercial;
+ const lower=crown?bulkheadHeight*.61:bulkheadHeight;
+ box('bulkhead',side*a*.32,-b*.19,width,depth,top,lower,commercial?0x868c87:0xa49986);
+ box('bulkhead-cap',side*a*.32,-b*.19,crown?width*.62:width+.16,crown?depth*.66:depth+.16,
+  top+lower,bulkheadHeight+.13-lower,crown?0x687974:0x615d56);
+ const margin=thickness+.155+ROOF_VISUAL_RECIPE.clearance;
+ const planterWidth=Math.min(5.4,1.28*a-2*margin,1.36*a-width-2*ROOF_VISUAL_RECIPE.clearance);
+ const planterDepth=Math.min(2.8,1.46*b-2*margin);
+ const hasClearance=planterWidth>0&&planterDepth>0;
+ const eligible=crown&&roomForPlanter&&hasClearance;
+ const green=eligible&&seed%ROOF_VISUAL_RECIPE.greenFraction===0;
+ if(visualEvidence){
+  visualEvidence.eligible=eligible;
+  visualEvidence.reason=green?'adopted':eligible?'not-selected-by-seed':!crown?'protected-or-roof-access':
+   !roomForPlanter?'below-roof-size-threshold':'insufficient-clearance';
+ }
  if(area>=105){
   const kind=commercial?'hvac':family==='civic'?'skylight':'tank-housing';
-  box(kind,-side*a*.36,b*.27,Math.min(4.8,a*.52),Math.min(2.2,b*.51),top,kind==='skylight'?.30:.86,kind==='skylight'?0x607b84:0x656e6b);
+  if(green){
+   box('planter',-side*a*.36,b*.27,planterWidth,planterDepth,top,.68,ROOF_VISUAL_RECIPE.planterColor);
+  }else{
+   box(kind,-side*a*.36,b*.27,Math.min(4.8,a*.52),Math.min(2.2,b*.51),top,kind==='skylight'?.30:.86,kind==='skylight'?0x607b84:0x656e6b);
+  }
  }
  return pieces;
 }
