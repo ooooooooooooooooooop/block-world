@@ -74,8 +74,14 @@ export function encodeOfficeSeed(seed,crown){
 }
 
 const srgbToLinear=channel=>channel<=0.04045?channel/12.92:((channel+0.055)/1.055)**2.4;
-export const FACADE_SIGN_COLORS=Object.freeze([0x855343,0x927147,0x3d6969,0x783f49,0x53745d].map(rgb=>
+const linearSwatches=colors=>Object.freeze(colors.map(rgb=>
   Object.freeze([16,8,0].map(shift=>Math.fround(srgbToLinear(((rgb>>shift)&255)/255))))));
+export const FACADE_SIGN_COLORS=linearSwatches([0x855343,0x927147,0x3d6969,0x783f49,0x53745d]);
+export const COMMERCIAL_LIGHT_COLORS=Object.freeze({cyan:0x3ee4ff,violet:0x875cff,magenta:0xf05ccf,amber:0xffbe70});
+export const FACADE_SIGN_EMISSION=linearSwatches([
+  COMMERCIAL_LIGHT_COLORS.amber,COMMERCIAL_LIGHT_COLORS.violet,COMMERCIAL_LIGHT_COLORS.cyan,
+  COMMERCIAL_LIGHT_COLORS.magenta,COMMERCIAL_LIGHT_COLORS.amber,
+]);
 
 // Shared coefficients for the CPU reference and the generated GLSL.
 export const FACADE_DETAIL=Object.freeze(Object.fromEntries(Object.entries({
@@ -89,11 +95,11 @@ export const FACADE_DETAIL=Object.freeze(Object.fromEntries(Object.entries({
   warm:[1.0,0.76,0.48], domesticRamp:[0.18,0.78], domesticGain:[0.62,0.65],
   accent:[0.14,0.21,0.43,0.51], accentGain:[0.12,0.10],
   shopHeight:[0.20,0.85], shopGain:[1.04,0.68], shopVariation:[0.64,0.13], shopRamp:[0.08,0.34],
-  signWarm:[1.0,0.80,0.54], signGain:[0.20,0.25], signRamp:[0.10,0.33], signInset:[0.08,0.15,0.85,0.92],
+  signWarm:[1.0,0.80,0.54], signGain:[0.70,0.90], signRamp:[0.10,0.33], signInset:[0.08,0.15,0.85,0.92],
   office:[0.52,0.81,0.55], officeRgb:[0.84,0.93,1.0], officeOnset:[0.12,0.40,0.10],
   crownRim:[0.018,0.042,0.095,0.145], crownFade:[0.045,0.14], crownRamp:[0.42,0.83],
   crownRgb:[0.83,0.91,1.0], crown:[10,0.23],
-  skylineOffice:[0.57,0.74,0.52], skylineVariation:[0.24,0.70], skylineCyan:[0.65,0.78,0.86], skylineAmber:[1.0,0.69,0.37],
+  skylineOffice:[0.57,0.74,0.52], skylineVariation:[0.24,0.70], skylineCyan:[0.13,0.68,0.94], skylineAmber:[1.0,0.69,0.37],
   skylineRim:[0.018,0.036,0.105,0.158], skylineSecondary:[0.245,0.28,0.32,0.37],
   skylineFade:[0.075,0.21], skylineRamp:[0.26,0.72], skylineCrown:[8,0.72], skylineFascia:[1.95],
   civicRgb:[1.0,0.90,0.72], civicGain:[0.48,0.70], civicHeight:[0.20,0.30,0.69,0.80], civicRamp:[0.19,0.44],
@@ -453,7 +459,8 @@ export function evaluateFacadeDetail({
     add(d.warm,accent*glassAlpha*vis);
   }
   if(shop){
-    add(d.signWarm.map((c,i)=>mix(c,result.signRgb[i],d.signGain[1])),
+    const sign=FACADE_SIGN_EMISSION[FACADE_SIGN_COLORS.indexOf(result.signRgb)];
+    add(d.signWarm.map((c,i)=>mix(c,sign[i],d.signGain[1])),
       d.signGain[0]*g*ramp(d.signRamp,g)*D*fascia*band(d.signInset,x)*(skyline?d.skylineFascia[0]:1));
   }
   const nearTop=unsplitGround||splitUpper||(tileZone===0&&topFloorCount===1);

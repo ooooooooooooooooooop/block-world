@@ -66,7 +66,8 @@ import {cacheSceneryShadow,chunkCacheLimit,chunkGeometryBytes,createMobileMemory
 import {createGarageShowcase} from './garage-runtime.mjs';
 import {housingSpec} from './housing-catalog.mjs';
 export {shadowRefreshDue} from './world-render-policy.mjs';
-import {applyCityShadowPolicy,createCityLighting,SHADOW_TARGET_MOVE_METRES} from './city-lighting.mjs';
+import {createSelectiveBloom,bloomBatchLimit} from './selective-bloom.mjs';
+import {applyCityShadowPolicy,createCityLighting,resolveCityLighting,SHADOW_TARGET_MOVE_METRES} from './city-lighting.mjs';
 import {createCityClouds} from './city-clouds.mjs';
 import {createCityWeather,isWeatherMode,rainShelter} from './city-weather.mjs';
 import {createAmbientLife} from './ambient-life.mjs';
@@ -1105,7 +1106,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let lastMobileRender, lastTextureSample=-Infinity, fixedTextureBytes=0;
   const ownedTextureBytes=new Map();
   renderer.setPixelRatio(pixelRatio);
-  configureCityColourOutput(renderer);
+  let acesEnabled=visualDetails.acesEnabled!==false;
+  let selectiveBloomEnabled=visualDetails.selectiveBloomEnabled??!mobile;
+  const selectiveBloom=createSelectiveBloom(renderer);
+  configureCityColourOutput(renderer,{acesEnabled});
   renderer.shadowMap.enabled = QUALITY_PRESETS[qualityMode].shadows;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
@@ -1196,7 +1200,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const coverArray=coverArrayTexture(surfaces.getPixels,Math.min(4,renderer.capabilities.getMaxAnisotropy()));
   const environmentKit=createEnvironmentKit({woodShadowFrustum:sun.shadow.getFrustum(),materialFor:role=>{
     const texture={bark:'bark',leaf:'leaf',stone:'stone',metal:'iron',wood:'wood'}[role],color={wood:0x946d45,metal:0x31464e,light:0xffeed0,sign:0xe1e6dc}[role]??0xffffff;
-    return colorMaterial(color,{...(texture?{map:surfaces.texture(texture)}:{}),...(role==='light'?{emissive:0xffdf9d,emissiveIntensity:.15}:{})});
+    const material=colorMaterial(color,{...(texture?{map:surfaces.texture(texture)}:{}),...(role==='light'?{emissive:0xffdf9d,emissiveIntensity:.15}:{})});
+    if(role==='light')material.userData.bloomRole='lamp';
+    return material;
   }});
   const streetLighting=createEnvironmentLighting(worldRoot,{capacity:4});
   const streetscapeKit=createStreetscapeKit({surfaces,createMaterial:materials.create,streamingRenderDetails});
@@ -1246,12 +1252,15 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     yield* renderPages.getCommittedPages();
     for(const casters of independentShells.values())yield* casters;
   },{fallbackNativePCF:visualDetails.fallbackNativePCF===true||!renderPagesEnabled});
+  function onBloomContextLost(){selectiveBloom.contextLost();}
   function onContextRestored(){
+    selectiveBloom.contextRestored();
     bufferUploads.reset();
     compiledMaterials=new WeakMap();
     releaseShadowTargets(true);
     shadowDirty=true;
   }
+  canvas.addEventListener?.('webglcontextlost',onBloomContextLost);
   canvas.addEventListener?.('webglcontextrestored',onContextRestored);
   const pinned=key=>restorePins.has(key)||venueSupports.has(key)||destinationReadiness.isPinned(key);
   const venueSupports=new Set();
@@ -5388,7 +5397,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       pixelRatio=nextRatio;
       renderer.setPixelRatio(pixelRatio);
     }
-    renderer.setSize(width, height, false); camera.aspect = width / height; camera.updateProjectionMatrix();
+    renderer.setSize(width, height, false);selectiveBloom.resize(); camera.aspect = width / height; camera.updateProjectionMatrix();
     venueCamera.aspect=camera.aspect;
     venueCamera.updateProjectionMatrix();
   }
@@ -5439,9 +5448,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     syncWeatherShelter(true);
     cityWeather.syncFrame(camera, renderOriginX, renderOriginZ, cameraShelter);
   }
-  function setQuality(mode) {
+  function setQuality(mode,{acesEnabled:aces,selectiveBloomEnabled:bloom}={}) {
     if (disposed || !Object.hasOwn(QUALITY_PRESETS, mode)) return;
+    if (typeof aces==='boolean') acesEnabled=aces;
+    if (typeof bloom==='boolean') selectiveBloomEnabled=bloom;
+    if (qualityMode!==mode) selectiveBloom.release();
     qualityMode = mode;
+    syncColourOutput();
     traffic.setQuality(mode);
     riverBoats.setQuality(mode);
     const preset = QUALITY_PRESETS[mode];
@@ -5585,6 +5598,24 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if (!renderer.shadowMap.needsUpdate) sun.shadow.matrix.copy(lastShadowMatrix);
     syncContactShadows();
   }
+  function bloomOptions(){
+    const mobileBudget=memoryGovernor?.getSnapshot();
+    return {quality:qualityMode,hour:clock.hour,mobile,weak:mobileProfile.weak,
+      interior:Boolean(venues.instance)||cameraShelter==='interior',
+      enabled:selectiveBloomEnabled&&!mobileBudget?.tier&&!mobileBudget?.stopPrefetch,
+      glow:clockSample?.glow.facade??(timeMode==='night'?1:.35)};
+  }
+  function syncColourOutput(){
+    configureCityColourOutput(renderer,{acesEnabled,
+      exposure:clockSample?.palette.exposure??resolveCityLighting(timeMode).exposure});
+    if(!bloomBatchLimit(bloomOptions()))selectiveBloom.release();
+  }
+  function colourEvidence(){
+    return {...cityColourEvidence(renderer),selectiveBloom:selectiveBloom.evidence()};
+  }
+  function renderOutdoor(){
+    selectiveBloom.render(scene,camera,bloomOptions(),wuyiKit.setScreenBloom);
+  }
   function render(frame) {
     if (disposed || !Number.isFinite(player.x)) return;
     if(memoryGovernor&&restorePins.size){
@@ -5604,6 +5635,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
     }
     if(venues.instance){
+      selectiveBloom.release();
       renderer.render(venues.instance.scene,venueCamera);
       return;
     }
@@ -5612,7 +5644,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(!frameScheduler)resourcePool.drainEvictions(4);
     syncRealtimeClock(frame);
     if(routeLine)routeLine.visible=!photoMode;
-    prepareFrame();renderer.render(scene, camera);
+    prepareFrame();renderOutdoor();
     streaming.markFirstFrameRendered();
   }
 
@@ -5633,7 +5665,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     scene.traverse(visit);
     venues.instance?.scene.traverse(visit);
     ownedTextureBytes.clear();
-    fixedTextureBytes=0;
+    fixedTextureBytes=selectiveBloom.bytes;
     for(const texture of textures){
       const images=Array.isArray(texture.image)?texture.image:[texture.image];
       let bytes=0;
@@ -5677,8 +5709,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     portraitFraming,camera,riding,interactionReachability,emitNotice,setTimeOfDay,syncRealtimeClock,
     stride,footsteps,getClockState,releaseCitizenActivity,citizenActivity,restoreClock,holdCitizenActivity,
     photoPose,resize,updateCamera,notifyState,SCENIC_QUERY_LAYER,entries,nearCameraOccluders,
-    scene,isDecorativeVisual,peopleBatch,captureEvidenceByBlob,findEntry,renderer,prepareFrame,
-    cityColourEvidence,photoSubjects,currentPlace,placeBindings,canvas,render,applyPhotoFilter,
+    scene,isDecorativeVisual,peopleBatch,captureEvidenceByBlob,findEntry,
+    renderer:{setSize:(...args)=>renderer.setSize(...args),render:renderOutdoor},prepareFrame,
+    cityColourEvidence:colourEvidence,photoSubjects,currentPlace,placeBindings,canvas,render,applyPhotoFilter,
     friendActors:()=>friends?.actors()??[],
     normalizePhotoFilter,
   photoState:{
@@ -6025,6 +6058,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     dealerships.clear();dealerDeliveries.clear();
     canvas.ownerDocument?.defaultView?.removeEventListener?.('blur',cancelFishing);
     canvas.ownerDocument?.removeEventListener?.('visibilitychange',cancelHiddenFishing);
+    selectiveBloom.dispose();
+    canvas.removeEventListener?.('webglcontextlost',onBloomContextLost);
     canvas.removeEventListener?.('webglcontextrestored',onContextRestored);
     for(const id of streetPeers)removeStreetPeerPresentation(id);
     friends?.dispose();friends=undefined;
@@ -6116,7 +6151,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     get routePoints(){return routePoints;},size,sourceModelKit,heritageKit,citizenSnapshot,npcId,
     sampleTerrain,buildingsAt,furnitureAt,waterAt,syncNpcBatch,riverBoats,
     archRibEvidence,ecologyEnabled,get routeLine(){return routeLine;},ACTOR_BODY,wuyiKit,peopleBatch,
-    environmentKit,surfaces,cityBuildingKit,materials,cityColourEvidence,renderer,
+    environmentKit,surfaces,cityBuildingKit,materials,cityColourEvidence:colourEvidence,renderer,
     lighting,cityWeather,scene,get playerUnderBridge(){return playerUnderBridge;},streetLighting,get renderOriginX(){return renderOriginX;},
     get renderOriginZ(){return renderOriginZ;},get cameraFeetY(){return cameraFeetY;},cameraRig,worldRoot,THREE,SCENIC_QUERY_LAYER,
     isDecorativeVisual,vehicleRoots:[bike.root,scooter.root],nearestFootSurface,updateCamera,photoSubjects,get qualityMode(){return qualityMode;},

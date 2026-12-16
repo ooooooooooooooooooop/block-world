@@ -22,6 +22,8 @@ import {
   FACADE_LOOK_MAX_FLOORS,
   FACADE_LOOK_MAX_UINT24,
   FACADE_NIGHT_CLASS,
+  FACADE_SIGN_COLORS,
+  FACADE_SIGN_EMISSION,
   FACADE_NIGHT_OCCUPANCY,
   FACADE_SWATCHES,
   FACADE_WINDOW_SALTS,
@@ -661,7 +663,8 @@ test('增强立面参考值覆盖日照、标牌、屋顶细节及各夜景分�
   close(evaluateFacadeDetail({ ...ground, v: 0.73 }).storefront, 0.87);
   close(evaluateFacadeDetail({ ...ground, u: 0.01, v: 0.5 }).storefront, 0.92);
   const sign = evaluateFacadeDetail({ ...ground, cityNightGlow: 1 });
-  sign.emissive.forEach((channel, i) => close(channel, 0.2 * (0.75 * [1, 0.8, 0.54][i] + 0.25 * day.signRgb[i])));
+  const neon = FACADE_SIGN_EMISSION[FACADE_SIGN_COLORS.indexOf(day.signRgb)];
+  sign.emissive.forEach((channel, i) => close(channel, 0.7 * (0.10 * [1, 0.8, 0.54][i] + 0.90 * neon[i])));
   assert.deepEqual(evaluateFacadeDetail({ ...ground, cityNightGlow: 1, fw: [0.55, 0] }).emissive, [0, 0, 0]);
   assert.deepEqual(evaluateFacadeDetail({ ...ground, cityNightGlow: 1, bays: 0 }).emissive, [0, 0, 0]);
   for (const roofMarker of [-1, -2]) {

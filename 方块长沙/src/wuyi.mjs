@@ -1,6 +1,7 @@
 import {poleSiteClear} from './eye-level-streetscape.mjs';
 import {groundFurniture} from './street-furniture.mjs';
 import {allowsMotorMarkings} from './road-sections.mjs';
+import {COMMERCIAL_LIGHT_COLORS} from './building-facade-look.mjs';
 import { blendPreset } from './time-of-day.mjs';
 import {finishedGroundGeometry} from './city-surfaces.mjs';
 import {createEnvironmentKit,resolveEnvironmentObject,environmentCrownRadius} from './environment-objects.mjs';
@@ -142,9 +143,13 @@ function windowLights(){return texture((g,s)=>{
 });}
 function uvWorld(geometry,scaleX=12,scaleY=18){const p=geometry.attributes.position,n=geometry.attributes.normal,u=new Float32Array(p.count*2);for(let i=0;i<p.count;i++){u[i*2]=(Math.abs(n.getY(i))>.5?p.getX(i):Math.abs(n.getX(i))>.5?p.getZ(i):p.getX(i))/scaleX;u[i*2+1]=(Math.abs(n.getY(i))>.5?p.getZ(i):p.getY(i))/scaleY;}geometry.setAttribute('uv',new THREE.BufferAttribute(u,2));}
 function box(group,m,x,y,z,sx,sy,sz){const geometry=new THREE.BoxGeometry(sx,sy,sz);if(m.map?.userData.repeatMetres)boxSurfaceUV(geometry,m.map.userData.repeatMetres);const o=new THREE.Mesh(geometry,m);o.position.set(x,y+sy/2,z);o.castShadow=o.receiveShadow=true;group.add(o);return o;}
-function sign(group,text,x,y,z,w,h,rotation=0,bg='#243d46',fg='#fff1cb'){
+function sign(group,text,x,y,z,w,h,rotation=0,bg='#243d46',fg='#fff1cb',illuminated=false){
  const t=createSceneSignTexture(text,{width:w,height:h,background:bg,color:fg});
- const m=new THREE.MeshBasicMaterial({map:t,side:THREE.FrontSide,toneMapped:false,transparent:bg==null,depthWrite:bg!=null});m.userData.worldShared=false;m.userData.sign={...t.userData.sign};
+ const m=illuminated
+  ?new THREE.MeshLambertMaterial({map:t,emissive:0xffffff,emissiveMap:t,emissiveIntensity:.72})
+  :new THREE.MeshBasicMaterial({map:t,side:THREE.FrontSide,toneMapped:false,transparent:bg==null,depthWrite:bg!=null});
+ if(illuminated)m.userData.bloomRole='sign';
+ m.userData.worldShared=false;m.userData.sign={...t.userData.sign};
  const o=new THREE.Mesh(new THREE.PlaneGeometry(w,h),m);o.userData.referenceLabel=true;o.position.set(x,y,z);o.rotation.y=rotation;group.add(o);return o;
 }
 function footprintSurface(polygon,m,y,holes=[]){const s=new THREE.Shape();polygon.forEach(([x,z],i)=>i?s.lineTo(x,-z):s.moveTo(x,-z));s.closePath();for(const ring of holes){const h=new THREE.Path();ring.forEach(([x,z],i)=>i?h.lineTo(x,-z):h.moveTo(x,-z));h.closePath();s.holes.push(h);}const g=new THREE.ShapeGeometry(s);g.rotateX(-Math.PI/2);uvWorld(g,8,8);const o=new THREE.Mesh(g,m);o.position.y=y;o.receiveShadow=true;return o;}
@@ -168,11 +173,13 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  const facadeMetal=mat(0x3c4244),facadePale=mat(0xdce0d9),facadeLight=mat(0xfff0d2,{emissive:0xffe6b4,emissiveIntensity:.4});
  const crownTrim=ribbonTrim.clone();
  const crownLighting={day:0,sunset:.07,night:.32,estimated:true};
- crownTrim.emissive.setHex(0xadc9d8).multiplyScalar(2.03);crownTrim.emissiveIntensity=crownLighting.day;
+ crownTrim.emissive.setHex(COMMERCIAL_LIGHT_COLORS.violet).multiplyScalar(2.03);
+ crownTrim.userData.bloomRole='sign';crownTrim.emissiveIntensity=crownLighting.day;
  crownTrim.userData.crownLighting=crownLighting;
  const showcaseAtlas=heiwadoShowcase();
  const showcase=mat(0xffffff,{map:showcaseAtlas,emissiveMap:showcaseAtlas,emissive:0xffdfb4,emissiveIntensity:0,transparent:true,opacity:.58,roughness:.24,side:THREE.DoubleSide});
  showcase.name='heiwado-l1-showcase';showcase.userData.estimated=true;
+ glass.userData.bloomRole=stone.userData.bloomRole='window';
  const pooled=[facadeMetal,facadePale,facadeLight,podiumStone,podiumGlass,retailMarbleMaterial,gradientGlass,ribbonTrim,heiwadoWhite,glass,stone,pavement,asphalt,trim,dark,cream,wood,leaf,trunk,hedge,glow,red,white,aqua,goldLeaf,bronze,flower,sculpture,clearGlass,paneGlass,showcase,orange];
  if(!outdoorGrass)pooled.push(grass);
  for(const m of pooled)for(const t of[m.map,m.emissiveMap])if(t){t.anisotropy=anisotropy;t.needsUpdate=true;}
@@ -183,7 +190,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  const claddingMaterials={podiumStone,podiumGlass,heiwadoWhite,dark,pavement,facadeMetal,facadePale,facadeLight,interiorWall,interiorCeiling};
  const retailMaterials={pavement,cream,dark,trim,clearGlass:paneGlass,gradientGlass,wood,glow,red,orange,aqua,retailMarble:retailMarbleMaterial};
  const buildings=new Map(),objects=new Map(),siteRoots=[],lampPositions=[];let currentEnvironmentTime='day';
- const environmentKit=createEnvironmentKit({materialFor:role=>{const original={bark:trunk,leaf,wood,stone:cream,metal:dark,light:glow,sign:cream}[role];return mat(original.color.getHex(),{map:role==='metal'?surfaces.texture('iron'):role==='wood'?surfaces.texture('wood'):original.map,emissive:original.emissive,emissiveIntensity:original.emissiveIntensity});}});
+ const environmentKit=createEnvironmentKit({materialFor:role=>{const original={bark:trunk,leaf,wood,stone:cream,metal:dark,light:glow,sign:cream}[role];const material=mat(original.color.getHex(),{map:role==='metal'?surfaces.texture('iron'):role==='wood'?surfaces.texture('wood'):original.map,emissive:original.emissive,emissiveIntensity:original.emissiveIntensity});if(role==='light')material.userData.bloomRole='lamp';return material;}});
  function ground(entry,sample,x,z,offset=.03){return (sample(entry,x+entry.originX,z+entry.originZ)??0)+offset;}
  function detailBuilding(building,geometry,y,entry,{sampleGround}={}){
   const id=String(building.id),known=WUYI.features[id];if(!known)return null;const tower=['527545451','527545453'].includes(id),podium=id==='527545435',hospital=id==='273260415';
@@ -260,10 +267,10 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    for(let x=minX+3;x<maxX;x+=7.5)box(group,trim,x,y,minZ-.65,.55,9.2,.65);
    const title=podium?'IFS  长沙国金中心':id==='52072595'?'平和堂 HEIWADO':id==='273260769'?'新世界百货':'王府井百货';
    const signY=y+Math.min(height-4,17),signWidth=Math.min(w*.82,88);
-   box(group,glow,cx,signY-3.15,minZ-.84,signWidth+.6,6.3,.28);
-   const lightbox=sign(group,title,cx,signY,minZ-1,signWidth,6,Math.PI,'#fff0cf','#493a32');
+   box(group,dark,cx,signY-3.15,minZ-.84,signWidth+.6,6.3,.28);
+   const lightbox=sign(group,title,cx,signY,minZ-1,signWidth,6,Math.PI,'#172430',id==='273260769'?'#3ee4ff':'#f05ccf',true);
    lightbox.userData.referenceLabel=false;
-   if(id==='273260769')halos.push({x:cx,y:signY,z:minZ-1.05,yaw:Math.PI,width:signWidth*1.09,height:9.4,tint:0xffbb7a});
+   if(id==='273260769')halos.push({x:cx,y:signY,z:minZ-1.05,yaw:Math.PI,width:signWidth*1.09,height:9.4,tint:COMMERCIAL_LIGHT_COLORS.cyan});
   }
   if(podium){
    const edge=retailEdgeAt(ps,APPLE_RETAIL.anchor,APPLE_RETAIL.width,APPLE_RETAIL.outward);
@@ -586,5 +593,5 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
   glow.emissiveIntensity=THREE.MathUtils.lerp(.15,2.35,sample.glow.lamp);
  }
  function setLabelsVisible(visible){for(const root of [...[...objects.values()].flatMap(roots=>[...roots]),...siteRoots])root.traverse(o=>{if(o.userData.referenceLabel)o.visible=visible;});}
- return{surfaceOpenings:WUYI_SURFACE_OPENINGS,releaseEntry,environmentEvidence:()=>({...environmentKit.evidence(),sceneRoots:siteRoots.length,subjectRoots:[...objects.values()].reduce((n,roots)=>n+roots.size,0),sourceSubjects:objects.size,subjectOwners:[...objects].map(([sourceId,roots])=>({sourceId,instances:roots.size,owners:[...new Set([...roots].map(root=>root.userData.ownerKey))]})),lightSlots:lampPositions.length,pointLights:0,dynamicLighting:'world shared emitter pool'}),setLabelsVisible,detailBuilding,decorate,subjectObjects,photoSubjects,setTime,setLightingSample,dispose,pavement,asphalt,buildings,WUYI};
+ return{surfaceOpenings:WUYI_SURFACE_OPENINGS,releaseEntry,environmentEvidence:()=>({...environmentKit.evidence(),sceneRoots:siteRoots.length,subjectRoots:[...objects.values()].reduce((n,roots)=>n+roots.size,0),sourceSubjects:objects.size,subjectOwners:[...objects].map(([sourceId,roots])=>({sourceId,instances:roots.size,owners:[...new Set([...roots].map(root=>root.userData.ownerKey))]})),lightSlots:lampPositions.length,pointLights:0,dynamicLighting:'world shared emitter pool'}),setLabelsVisible,detailBuilding,decorate,subjectObjects,photoSubjects,setTime,setLightingSample,setScreenBloom:facadeHalos.setScreenBloom,dispose,pavement,asphalt,buildings,WUYI};
 }

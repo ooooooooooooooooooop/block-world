@@ -41,21 +41,24 @@ export function formatClockHour(hour) {
 // Authored sky and celestial path. During each zero-intensity interval the
 // directional light travels from the setting body to the next rising body.
 const points = [
-  // hour, phase, PMREM palette, azimuth, elevation, key scale, window glow
+  // hour, phase, light palette, azimuth, elevation, key scale, window glow
   [4.5, '夜晚', 'night', 278, 8, .55, 1],
   [5, '黎明', 'night', 285, 0, 0, .92],
   [5.5, '黎明', 'sunset', 102, 0, 0, .55],
-  [8, '早晨', 'day', 113, 32, .86, 0],
-  [12, '正午', 'day', 175, 70, 1, 0],
+  [8.5, '清晨', 'morning', 113, 32, 1, 0],
+  [12, '正午', 'day', 168, 68, 1, 0],
+  [12.5, '正午', 'day', 175, 70, 1, 0],
   [17.5, '黄昏', 'sunset', 255, 18, 1, .35],
   [18.5, '蓝调时分', 'sunset', 268, 0, 0, .72],
   [19, '蓝调时分', 'night', 420, 0, 0, .9],
   [21, '夜晚', 'night', 440, 31, 1, 1],
+  [22.5, '深夜', 'night', 462, 42, 1, 1],
   [24, '夜晚', 'night', 528, 53, 1, 1],
   [28.5, '夜晚', 'night', 638, 8, .55, 1],
 ];
 
 const blend = THREE.MathUtils.lerp;
+const pmremMode = palette => palette === 'morning' ? 'day' : palette;
 const color = (a, b, weight) => new THREE.Color(a).lerp(new THREE.Color(b), weight);
 
 export function sampleTimeOfDay(value, weather, resolveLighting) {
@@ -70,7 +73,7 @@ export function sampleTimeOfDay(value, weather, resolveLighting) {
   for (const name of ['top', 'horizon', 'bottom', 'skyLight', 'groundLight', 'keyColor', 'haloColor']) {
     palette[name] = color(x[name], y[name], s);
   }
-  for (const name of ['hemi', 'fill', 'sunsetBand', 'discRadiusDeg', 'nightWeight']) {
+  for (const name of ['hemi', 'fill', 'sunsetBand', 'discRadiusDeg', 'nightWeight', 'exposure']) {
     palette[name] = blend(x[name], y[name], s);
   }
   const keyScale = blend(keyA, keyB, s);
@@ -89,7 +92,7 @@ export function sampleTimeOfDay(value, weather, resolveLighting) {
   const lamp = smooth(facade);
   const time = hour >= 19 || hour < 5.5 ? 'night' : hour >= 17 || hour < 7 ? 'sunset' : 'day';
   return {
-    hour, phase, time, weather, palette, keyScale, pmrem: { a, b, weight: s },
+    hour, phase, time, weather, palette, keyScale, pmrem: { a: pmremMode(a), b: pmremMode(b), weight: s },
     glow: { facade, landmark: facade, lamp, boat: facade, traffic: lamp, npc: facade },
   };
 }

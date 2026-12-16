@@ -3,19 +3,30 @@ import { sampleTimeOfDay } from './time-of-day.mjs';
 
 // One authored light palette for exploring and photographs, in linear working space.
 // Values are art direction choices, not measured illumination of Changsha.
+const MORNING_LIGHTING = Object.freeze({
+    azimuthDeg: 113, elevationDeg: 32,
+    top: 0x438fd0, horizon: 0xd2edf6, bottom: 0xbacfd5,
+    skyLight: 0xc7e6ff, groundLight: 0x90bac4,
+    hemi: 1.15, fill: 0.12, key: 2.05, exposure: 1.0,
+    keyColor: 0xfff1dc, haloColor: 0xffecd0, haloStrength: 0.37,
+    sunsetBand: 0, discRadiusDeg: 0.45, nightWeight: 0,
+    cloud: Object.freeze({ color: 0xf4faff, emissive: 0xcce9ff, emissiveIntensity: 0.21, opacity: 0.85 }),
+});
+
 export const CITY_LIGHTING = Object.freeze({
   day: Object.freeze({
     azimuthDeg: 145,
     elevationDeg: 55,
-    top: 0x5d9ecc,
-    horizon: 0xd0e6ed,
+    top: 0x559edd,
+    horizon: 0xdeeff5,
     bottom: 0xc3d1cf,
-    skyLight: 0xcfe5ff,
+    skyLight: 0xd8ecff,
     groundLight: 0xa5b5c9,
-    hemi: 1.65,
-    fill: 0.24,
-    key: 2.1,
-    keyColor: 0xffefd5,
+    hemi: 1.20,
+    fill: 0.14,
+    key: 2.20,
+    exposure: 0.90,
+    keyColor: 0xfff3de,
     haloColor: 0xfff5df,
     haloStrength: 0.32,
     sunsetBand: 0.0,
@@ -26,15 +37,16 @@ export const CITY_LIGHTING = Object.freeze({
   sunset: Object.freeze({
     azimuthDeg: 255,
     elevationDeg: 18,
-    top: 0x4c74ad,
-    horizon: 0xf0be92,
+    top: 0x4f6fa9,
+    horizon: 0xf5bc85,
     bottom: 0x9e959c,
-    skyLight: 0xc2d5f5,
+    skyLight: 0xb7cbef,
     groundLight: 0x8f827c,
-    hemi: 1.25,
-    fill: 0.24,
+    hemi: 0.88,
+    fill: 0.10,
     key: 1.8,
-    keyColor: 0xffb86c,
+    exposure: 0.98,
+    keyColor: 0xffb16f,
     haloColor: 0xff9d4d,
     haloStrength: 0.64,
     sunsetBand: 0.56,
@@ -45,15 +57,16 @@ export const CITY_LIGHTING = Object.freeze({
   night: Object.freeze({
     azimuthDeg: 55,
     elevationDeg: 42,
-    top: 0x0b1428,
-    horizon: 0x2c4263,
+    top: 0x080c22,
+    horizon: 0x203254,
     bottom: 0x1e293d,
-    skyLight: 0x9bb2e5,
+    skyLight: 0x91a8df,
     groundLight: 0x646c91,
-    hemi: 0.40,
-    fill: 0.058,
-    key: 0.26,
-    keyColor: 0xacc8ff,
+    hemi: 0.32,
+    fill: 0.045,
+    key: 0.24,
+    exposure: 1.10,
+    keyColor: 0xbcd1ff,
     haloColor: 0x8eb4ff,
     haloStrength: 0.2,
     sunsetBand: 0.0,
@@ -63,7 +76,7 @@ export const CITY_LIGHTING = Object.freeze({
   }),
 });
 
-const WEATHER_PALETTES = Object.fromEntries(Object.entries(CITY_LIGHTING).map(([time, base]) => {
+const WEATHER_PALETTES = Object.fromEntries(Object.entries({morning:MORNING_LIGHTING,...CITY_LIGHTING}).map(([time, base]) => {
   const blend = (from, to, amount) => new THREE.Color(from).lerp(new THREE.Color(to), amount).getHex();
   const rainTint = time === 'night' ? 0x15243b : 0x667c91;
   return [time, {
@@ -83,8 +96,9 @@ const WEATHER_PALETTES = Object.fromEntries(Object.entries(CITY_LIGHTING).map(([
 }));
 
 export function resolveCityLighting(time, weather = 'clear') {
-  if (!Object.hasOwn(CITY_LIGHTING, time)) return undefined;
-  return weather === 'mist' || weather === 'rain' ? WEATHER_PALETTES[time][weather] : CITY_LIGHTING[time];
+  const base = time === 'morning' ? MORNING_LIGHTING : Object.hasOwn(CITY_LIGHTING,time) ? CITY_LIGHTING[time] : undefined;
+  if (!base) return undefined;
+  return weather === 'mist' || weather === 'rain' ? WEATHER_PALETTES[time][weather] : base;
 }
 
 export function applyCityShadowPolicy(sun, qualityShadows, weather) {
@@ -189,6 +203,7 @@ ${sampleCitySkyGLSL}
 void main() {
   vec3 c = sampleCitySky(vSkyDirection, uSunDir, top, horizon, bottom, uHaloColor, uHaloStrength, uSunsetBand);
   gl_FragColor = vec4(c, 1.0);
+  #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
 `;
@@ -294,6 +309,7 @@ void main() {
   }
 
   gl_FragColor = vec4(c, 1.0);
+  #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
 `;
@@ -333,7 +349,7 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
-    toneMapped: false,
+    toneMapped: true,
   });
 
   const environmentUniforms = THREE.UniformsUtils.clone(sharedSkyUniforms);
@@ -397,6 +413,7 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
   function applyPalette(p, basis, continuous = false, keyScale = 1, skyDirection = basis.direction) {
     const setColor = (target, value) => continuous ? target.copy(value) : target.setHex(value);
     palette = p;
+    renderer.toneMappingExposure = p.exposure;
     setColor(hemi.color, p.skyLight);
     setColor(hemi.groundColor, p.groundLight);
     hemi.intensity = p.hemi;
@@ -428,7 +445,7 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
 
   function setTime(value, weather = 'clear') {
     const p = resolveCityLighting(value, weather);
-    if (disposed || !p) return;
+    if (disposed || !Object.hasOwn(MODE_SHADOW_BASES,value)) return;
     mode = value;
     continuousBasis = undefined;
     applyPalette(p, MODE_SHADOW_BASES[mode], false, weather === 'rain' ? 0.04 : 1);

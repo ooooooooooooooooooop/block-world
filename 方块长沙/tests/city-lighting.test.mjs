@@ -43,8 +43,8 @@ test('雨夜天顶、雾色和云层保持暗蓝，地面填光低于黄昏', ()
     assert.ok(luma(color) < luma(ceiling));
   }
   assert.ok(luma(rain.horizon) < luma(rainDay.horizon) * .12);
-  assert.ok(night.hemi >= .62*.60 && night.hemi <= .62*.70);
-  assert.ok(night.fill >= .09*.60 && night.fill <= .09*.70);
+  assert.ok(night.hemi <= CITY_LIGHTING.sunset.hemi * .5);
+  assert.ok(night.fill <= CITY_LIGHTING.sunset.fill * .5);
 });
 
 test('三时段太阳/月亮方向为单位向量且符合方位/高度约定', () => {
@@ -198,7 +198,7 @@ test('共用天空着色、浮云色板同步与 createCityLighting 幂等单次
   assert.equal(createdTargets.length, 3);
   assert.equal(boundEnvs.length, 3);
 
-  assert.deepEqual(createdTargets.map(rt => rt.skyTop), Object.values(CITY_LIGHTING).map(p => p.top));
+  assert.deepEqual(createdTargets.map(rt => rt.skyTop), ['day','sunset','night'].map(mode => CITY_LIGHTING[mode].top));
   const version = skyMesh.material.version;
   for (const weather of ['rain', 'mist', 'clear']) {
     lighting.setTime('night', weather);

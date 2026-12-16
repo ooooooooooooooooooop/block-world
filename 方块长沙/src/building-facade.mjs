@@ -10,7 +10,7 @@ import {compileBuildingAppearance} from './building-appearance.mjs';
 import {createCityMaterial,cityMicroReliefGLSL} from './city-materials.mjs';
 import {BUILDING_MATERIAL_VERSION,BUILDING_PALETTE_STYLES_PER_ROW,resolveBuildingMaterials,createBuildingMaterialPalette} from './building-materials.mjs';
 import {FACADE_NIGHT_CLASS,FACADE_NIGHT_OCCUPANCY,FACADE_SWATCHES,FACADE_WINDOW_SALTS,FACADE_HASH,FACADE_DETAIL,
-  FACADE_SIGN_COLORS,FACADE_CROWN_BIT,FACADE_OFFICE_SEED_MASK,isOfficeFacade,encodeOfficeSeed,
+  FACADE_SIGN_COLORS,FACADE_SIGN_EMISSION,FACADE_CROWN_BIT,FACADE_OFFICE_SEED_MASK,isOfficeFacade,encodeOfficeSeed,
   facadeProfileFitsHistoricStreet,resolveFacadeLook,packFacadeVertexMetadata,wallRunSeed} from './building-facade-look.mjs';
 
 // Common presentation rules. Window positions are authored, never survey claims.
@@ -462,9 +462,15 @@ function bandGlsl(key,x){
 const nightClass=FACADE_NIGHT_CLASS;
 const officeClassGlsl=value=>`(${value} == ${nightClass.OFFICE}u || ${value} == ${nightClass.COMMERCIAL_OFFICE}u || ${value} == ${nightClass.WUYI_SKYLINE}u)`;
 const signPaletteGlsl=FACADE_SIGN_COLORS.map(glslVec).join(', ');
+const signEmissionGlsl=FACADE_SIGN_EMISSION.map(glslVec).join(', ');
 
 export function createFacadeHalos(){
   const strength={value:0};
+  let requestedStrength=0, bloomScale=1;
+  function syncStrength(){
+    strength.value=requestedStrength*bloomScale;
+    material.visible=strength.value>0;
+  }
   const material=new THREE.ShaderMaterial({
     transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,fog:true,toneMapped:false,
     uniforms:{...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),strength},
@@ -521,9 +527,10 @@ export function createFacadeHalos(){
       group.add(batch);
     },
     setStrength(value){
-      strength.value=value;
-      material.visible=value>0;
+      requestedStrength=value;
+      syncStrength();
     },
+    setScreenBloom(enabled){bloomScale=enabled?.36:1;syncStrength();},
     dispose(){material.dispose();},
   };
 }
@@ -633,9 +640,11 @@ highp uint cityWindowHashBits(highp uint seed, highp int bay, highp int floorIdx
 highp float cityWindowHash(highp uint seed, highp int bay, highp int floorIdx, highp uint salt) {
   return float(cityWindowHashBits(seed, bay, floorIdx, salt) >> 8u) * uintBitsToFloat(0x33800000u); // Exact float32 2^-24.
 }
-vec3 citySignColor(highp uint wallSeed) {
+vec3 citySignColor(highp uint wallSeed, bool emission) {
   const vec3 colors[${FACADE_SIGN_COLORS.length}] = vec3[](${signPaletteGlsl});
-  return colors[int(cityWindowHash(wallSeed, 0, 0, ${FACADE_WINDOW_SALTS.sign}u) * ${FACADE_SIGN_COLORS.length}.0)];
+  const vec3 neon[${FACADE_SIGN_EMISSION.length}] = vec3[](${signEmissionGlsl});
+  int slot = int(cityWindowHash(wallSeed, 0, 0, ${FACADE_WINDOW_SALTS.sign}u) * ${FACADE_SIGN_COLORS.length}.0);
+  return emission ? neon[slot] : colors[slot];
 }\n`:'';
     shader.fragmentShader='varying float vFacadeTile; varying float vFacadeBays; uniform highp sampler2DArray cityRoleLayers; uniform float cityAtlasRows;\n'+emissiveHeader+varyings+enhancedVaryings+enhancedHeader+shader.fragmentShader;
     if(glassSky){
@@ -723,7 +732,7 @@ vec3 citySignColor(highp uint wallSeed) {
       float cityFy = fract(vMapUv.y);
       float cityTopLimit = float(max(cityTopFloors, 1u));
       float cityFascia = cityShop ? ${bandGlsl('fascia','cityFy')} : 0.0;
-      vec3 citySignRgb = cityShop ? citySignColor(vCityFacadeMeta.x) : vec3(0.0);
+      vec3 citySignRgb = cityShop ? citySignColor(vCityFacadeMeta.x, false) : vec3(0.0);
       vec4 cityFacadeColour;
       if (vCityFacadeWall > 0.5) {
         if (citySwatch == 0u) {
@@ -945,7 +954,7 @@ vec3 citySignColor(highp uint wallSeed) {
         if (cityShop && !cityArcadeGround && !cityArcadeUpper) {
           float citySignIntensity = ${coefficient('signGain',0)} * cityNightGlow * ${rampGlsl('signRamp','cityNightGlow')}
             * cityDetailFade * cityFascia * ${bandGlsl('signInset','cityRepeatUv.x')} * (citySkyline ? ${coefficient('skylineFascia',0)} : 1.0);
-          cityEmission += mix(${glslVec(detail.signWarm)}, citySignRgb, ${coefficient('signGain',1)} + 0.48 * cityCommercialBoost)
+          cityEmission += mix(${glslVec(detail.signWarm)}, citySignColor(vCityFacadeMeta.x, true), ${coefficient('signGain',1)})
             * citySignIntensity * (1.0 + 1.6 * cityCommercialBoost);
         }
         uint cityTotalFloors = cityTopFloors + ((citySplitUpper && cityHasGround) ? 1u : 0u);
@@ -971,6 +980,7 @@ vec3 citySignColor(highp uint wallSeed) {
   material.customProgramCacheKey=()=>enhanced
     ?`city-facade-atlas-${BUILDING_ASSETS.version}-wall-plan-2-material-roles-${BUILDING_MATERIAL_VERSION}${glassSky?'-sky-relief-1':''}-enhanced-3-emissive-${hasEmissiveMap?1:0}`
     :`city-facade-atlas-${BUILDING_ASSETS.version}-wall-plan-2-material-roles-${BUILDING_MATERIAL_VERSION}-emissive-${hasEmissiveMap?1:0}`;
+  material.userData.bloomRole='facade';
   material.userData.cityFacadeAtlas=true;material.userData.cityAtlasRows=cityAtlasRows;
   material.userData.cityNightGlow=cityNightGlow;material.userData.cityEmissiveMap=cityEmissiveMap;
   material.userData.cityEnhancedFacades=enhanced;
@@ -1071,7 +1081,7 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
       geometry.setAttribute('facadePalette',new THREE.Uint16BufferAttribute(paletteEntries,1));
       const mesh=new THREE.Mesh(geometry,material);mesh.position.y=y;mesh.castShadow=mesh.receiveShadow=true;
       mesh.userData.building={id:buildingIdentity(building),chunkKey:entry.key??null,sourceKey:asset.sourceKey,family:asset.family,sourceType:asset.sourceType,
-        heightMeters:dimensions.heightMeters,minHeightMeters:dimensions.minHeightMeters??0,bodyHeightMeters:dimensions.bodyHeightMeters??dimensions.heightMeters,
+        heightMeters:dimensions.heightMeters,bodyHeightMeters:dimensions.bodyHeightMeters??dimensions.heightMeters,
         heightDecision:dimensions.decision,sourceHeightMeters:dimensions.sourceHeightMeters,sourceLevels:dimensions.levels,
         ...(dimensions.heightEvidence?{heightEvidence:dimensions.heightEvidence}:{}),
         verticalWarnings:roof?.status==='pitched'?(dimensions.verticalWarnings??[]).filter(w=>w!=='non-flat-roof-needs-complete-geometry-source').concat(roof.issues):dimensions.verticalWarnings??[],roof,

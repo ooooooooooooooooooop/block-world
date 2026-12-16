@@ -47,8 +47,8 @@ test('the realtime clock samples the local wall clock directly at 1:24', t => {
 });
 
 test('control points blend in linear-sRGB and hand over the directional key at zero energy', () => {
-  const halfway = sample(6.75);
-  const expected = new Color(resolveCityLighting('sunset').top).lerp(new Color(resolveCityLighting('day').top),.5);
+  const halfway = sample(7);
+  const expected = new Color(resolveCityLighting('sunset').top).lerp(new Color(resolveCityLighting('morning').top),.5);
   assert.ok(halfway.palette.top.equals(expected));
   for (const h of [5,5.25,5.5,18.5,18.75,19]) {
     assert.equal(sample(h).palette.key,0);
@@ -73,7 +73,7 @@ function pmremWeights({a,b,weight}) {
 }
 
 test('sky, glow, direction and effective PMREM weights are continuous at every knot', () => {
-  for (const hour of [0,4.5,5,5.5,8,12,17.5,18.5,19,21,24]) {
+  for (const hour of [0,4.5,5,5.5,8.5,12,12.5,17.5,18.5,19,21,22.5,24]) {
     const a=sample(hour-1e-5),b=sample(hour+1e-5);
     const dir=p=>setCelestialDirection(p.palette.azimuthDeg,p.palette.elevationDeg);
     assert.ok(dir(a).distanceTo(dir(b))<1e-7);
