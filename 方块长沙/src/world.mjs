@@ -69,6 +69,7 @@ export {shadowRefreshDue} from './world-render-policy.mjs';
 import {createSelectiveBloom,bloomBatchLimit} from './selective-bloom.mjs';
 import {applyCityShadowPolicy,createCityLighting,resolveCityLighting,SHADOW_TARGET_MOVE_METRES} from './city-lighting.mjs';
 import {createCityClouds} from './city-clouds.mjs';
+import {createStreetCornerBatches,demoStreetCorners,fittedStreetCorners,loadChangshaStreetCornerContext} from './street-furniture.mjs';
 import {createCityWeather,isWeatherMode,rainShelter} from './city-weather.mjs';
 import {createAmbientLife} from './ambient-life.mjs';
 import {createHeightRiverFog} from './height-river-fog.mjs';
@@ -1062,6 +1063,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       .then(response=>response.ok?response.json():null).catch(()=>null);
   }
   const streetLife=createStreetLife(streetLifeCatalog);
+  const cornerContext=visualDetails.streetCorners===false?null:visualDetails.streetCornerCityContext
+    ??(manifest.productionScope&&streetLifeCatalog
+      ?await loadChangshaStreetCornerContext().catch(error=>{console.warn('Shared street corners unavailable',error);return null;})
+      :null);
   // Decorations can be built off-scene. Their seats and interactions become
   // queryable at the same publication boundary as the terrain and collision.
   for(const name of ['getStreetLifeSpots','findNearbyStreetLife','findNearbyStools']){
@@ -1182,6 +1187,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const archLighting=archStructureMaterial?createArchBridgeLighting(archStructureMaterial):null;
   const lighting=createCityLighting(scene,sun,{renderer,materials});
   const cityClouds=createCityClouds(scene);
+  const streetCorners=cornerContext?createStreetCornerBatches(worldRoot,cornerContext):null;
+  streetCorners?.mount(cornerContext,demoStreetCorners(cornerContext));
   const cityWeather=createCityWeather(scene,{quality:qualityMode,mobile});
   const surfaces=createPixelPalette({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy())});
   const [sourceModelKit]=await Promise.all([
@@ -2425,6 +2432,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     });
     if(sliced)yield;
     streetLife.mountChunk(entry,furnishedSpots);
+    if(streetCorners)entry.streetCorners=fittedStreetCorners(cornerContext,furnishedSpots,
+      footprint=>streetLifePlacement(footprint,{...stoolSurface,
+        blocked:(x,z,y)=>buildingAt(entry,x,z,y,ACTOR_BODY)}));
   }
 
   function registerSceneSources(entry){
@@ -2493,6 +2503,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(!entry.pendingMounts)entry.worldBounds.setFromObject(entry.group);
   }
   function discardChunkBuild(entry){
+    streetCorners?.release(entry);
     entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);
     wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);streetLife.releaseChunk(entry.key);
     disposeTree(entry.group,(_kind,id,release)=>{
@@ -2889,6 +2900,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       if(!entry.preparedBindings&&(mobile||entry.pageSourceGeometries?.size))entry.group.traverse(chunkResourceVisitor(entry));
       entry.preparedBindings=null;
       entry.heritageRoots=null;
+      if(entry.streetCorners?.length)streetCorners.mount(entry,entry.streetCorners);
     }catch(error){
       if(gradingModels.get(key)!==previousGrading){
         if(previousGrading)gradingModels.set(key,previousGrading);else gradingModels.delete(key);
@@ -3056,6 +3068,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     seats.releaseChunk(entry.key);
     streetToys.releaseChunk(entry.key);
     streetLife.releaseChunk(entry.key);
+    streetCorners?.release(entry);
     traffic.unregister(entry.key);
     contactShadows.unregister(entry.key);
     renderPages.removeOwner(entry);
@@ -5623,6 +5636,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     syncNpcVisibility();
     syncPlayerVisibility(photoMode?(photoOptions.view||'first'):cameraMode,cameraRig.getEvidence());
     const cameraWorld = { x:camera.position.x + renderOriginX, y:camera.position.y, z:camera.position.z + renderOriginZ };
+    streetCorners?.setGlow(clockSample?.glow.facade??({day:0,sunset:.48,night:1}[timeMode]??0));
+    streetCorners?.sync({cameraWorld,quality:qualityMode});
     for(const entry of entries.values()){
       if(!entry.group.visible||!entry.retailRenderLevels)continue;
       let occluders;
@@ -6144,6 +6159,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     camera.remove(handlebars);handlebars.dispose();handlebars.geometry.dispose();handlebars.material.dispose();
     traffic.dispose();
     riverBoats.dispose();
+    streetCorners?.dispose();
     archLighting?.dispose();
     streaming.dispose();
     renderPages.dispose();

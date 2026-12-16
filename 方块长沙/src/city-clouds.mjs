@@ -30,26 +30,29 @@ export function createCityClouds(scene, {
     const depth = 43 + rand() * 38;
     const step = 7 + rand() * 8;
     const summit = 0.8 + rand() * 0.5;
-    const minCenterY = MIN_CLOUD_BOTTOM_ALTITUDE + 0.5 * step;
+    const minCenterY = MIN_CLOUD_BOTTOM_ALTITUDE + 0.69 * step;
     const cy = Math.max(minCenterY, baseAltitude + (rand() - 0.5) * 70);
     const addPuff = (x, y, z, w, h, d) => {
       const drift = (rand() - 0.5) * 0.055;
       parts.push({ cx, cy, cz,
         ox: (x + drift) * width, oy: y * step, oz: (z - drift) * depth,
-        sx: w * width, sy: h * step, sz: d * depth });
+        sx: w * width, sy: h * step, sz: d * depth,
+        tint: y < 0 ? 0xb2c4df : y < 0.48 ? 0xe0e9f4 : 0xffffff });
     };
     // Opaque lobes penetrate one another with offset faces. No coplanar
     // cell boundaries cross the lit underside.
-    addPuff(0, 0, 0, 1, 0.88, 0.74);
+    addPuff(0, 0, 0, 1, 0.93, 0.74);
     addPuff(-0.31, 0.12, 0.11, 0.63, 0.83, 0.66);
     addPuff(0.33, 0.18, -0.11, 0.60, 0.78, 0.67);
-    addPuff(-0.13, -0.15, 0.23, 0.53, 0.65, 0.55);
+    addPuff(-0.13, -0.28, 0.23, 0.53, 0.78, 0.55);
     addPuff(0.08, 0.07, -0.24, 0.68, 0.74, 0.55);
     addPuff(-0.18, 0.51, 0.06, 0.65, 0.81, 0.68);
     addPuff(0.24, 0.58, -0.10, 0.49, 0.88, 0.53);
     addPuff(-0.04, 0.46 + 0.32 * summit, -0.04, 0.44, 0.78, 0.43);
     addPuff(0.13, summit, -0.09, 0.29, 0.68, 0.31);
     addPuff(-0.34, 0.31, 0.15, 0.32, 0.58, 0.40);
+    addPuff(0.32, 0.72, -0.05, 0.30, 0.48, 0.36);
+    addPuff(-0.27, -0.27, -0.12, 0.52, 0.68, 0.58);
   }
 
   const geometry = new THREE.BoxGeometry(1, 1, 1);
@@ -70,6 +73,8 @@ export function createCityClouds(scene, {
   mesh.frustumCulled = false;
   mesh.renderOrder = -10;
   mesh.userData = { decorativeVisual: true, estimated: true, role: 'expressive-sky-clouds' };
+  const tint=new THREE.Color();
+  parts.forEach((part,i)=>mesh.setColorAt(i,tint.setHex(part.tint)));
 
   const dummy = new THREE.Object3D();
   let driftX = 0;

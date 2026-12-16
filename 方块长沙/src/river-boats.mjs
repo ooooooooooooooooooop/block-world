@@ -87,15 +87,15 @@ function model(large) {
     [[side,2.12,-.18],[side,2.12,.17],[3.75/2,2.9,-.04]]:
     [[side,1.05,-.20],[side,1.05,0],[side,1.05,.20]];
   return [
-    [0,0,.16,-.55,width,1,length-1.1,0x173b52],
-    [0,0,.22,length/2-.56,width*.65,.88,1.12,0x173b52],
-    [0,0,.75,-.24,width*.96,.22,length-.5,0xb09065],
-    [1,0,1.54,-.3,width*.79,1.5,length*.69,0xe0d5bd],
-    ...(large?[[1,0,2.86,-.55,3.75,1.15,8.4,0xe0d5bd]]:[]),
-    [1,0,large?3.55:2.4,width*.01,width*.83,.24,length*.61,0x2a4a5b],
+    [0,0,.16,-.55,width*.994,1,length-1.1,0x1b5064],
+    [0,0,.28,length/2-.56,width*.65,.76,1.12,0x2b7181],
+    [0,0,.64,-.55,width,.10,length-1.12,0xe4cca3],
+    [0,0,.76,-.24,width*.96,.18,length-.5,0xa97751],
+    [1,0,1.54,-.3,width*.79,1.5,length*.69,0xecdfbf],
+    ...(large?[[1,0,2.86,-.55,3.75,1.15,8.4,0xf1e6cd]]:[]),
+    [1,0,large?3.55:2.4,width*.01,width*.83,.24,length*.61,0x26576a],
     ...[-1,1].flatMap(sign=>windows.map(([x,y,z])=>
-      [2,sign*x,y,length*z,.075,.38,length*.135,0xffbf75])),
-    [2,0,.88,-length/2+.21,width*.76,.10,.13,0xffaa53],
+      [2,sign*(x+.062),y,length*z,.032,.33,length*.122,large?0xffce87:0xffb96c])),
     [3,side,.94,length*.24,.15,.17,.17,0xff3935],
     [3,-side,.94,length*.24,.15,.17,.17,0x45ff86],
     [3,0,large?4.15:2.83,-.55,.15,.27,.15,0xfff4df],
@@ -104,6 +104,27 @@ function model(large) {
 
 export const RIVER_BOAT_MODELS=[model(true),model(false)];
 export const RIVER_BOAT_MAX_MOTION=motion.rain;
+
+function shadeBoatSurface(material,cabin){
+  material.onBeforeCompile=shader=>{
+    shader.vertexShader=shader.vertexShader
+      .replace('#include <common>','#include <common>\nvarying vec3 vBoatBox;\nvarying float vBoatPartHeight;')
+      .replace('#include <begin_vertex>','#include <begin_vertex>\nvBoatBox = position;\nvBoatPartHeight = length(instanceMatrix[1].xyz);');
+    shader.fragmentShader=shader.fragmentShader
+      .replace('#include <common>','#include <common>\nvarying vec3 vBoatBox;\nvarying float vBoatPartHeight;')
+      .replace('#include <color_fragment>',`#include <color_fragment>
+        ${cabin?`
+          float side = step(0.49, abs(vBoatBox.x)) * step(0.9, vBoatPartHeight);
+          float band = step(0.06, vBoatBox.y) * (1.0 - step(0.45, vBoatBox.y));
+          float pane = step(0.13, fract((vBoatBox.z + 0.5) * 5.0)) * (1.0 - step(0.84, abs(vBoatBox.z) * 2.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.064, 0.13, 0.16), side * band * pane);
+        `:`
+          float waterline = smoothstep(-0.34, -0.17, vBoatBox.y);
+          diffuseColor.rgb *= mix(0.49, 1.0, mix(1.0, waterline, step(0.9, vBoatPartHeight)));
+        `}`);
+  };
+  material.customProgramCacheKey=()=>cabin?'river-cabin-panes':'river-hull-waterline';
+}
 
 export function createRiverBoatSystem({worldRoot,routePlan,quality='medium',enabled=true}) {
   let time='day', weather='clear', seconds=0, visible=0, disposed=false;
@@ -119,6 +140,7 @@ export function createRiverBoatSystem({worldRoot,routePlan,quality='medium',enab
     const maxPerBatch=[0,1,2,3].map(b=>Math.max(...RIVER_BOAT_MODELS.map(parts=>parts.filter(p=>p[0]===b).length)));
     for(let i=0;i<4;i++){
       const material=i<2?new THREE.MeshStandardMaterial({roughness:.78}):new THREE.MeshBasicMaterial({toneMapped:false});
+      if(i<2)shadeBoatSurface(material,i===1);
       const mesh=new THREE.InstancedMesh(geometry,material,presets.high[0]*maxPerBatch[i]);
       mesh.userData={...decorative};
       mesh.name=['hulls','cabins','deck lights','navigation lights'][i];

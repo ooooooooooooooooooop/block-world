@@ -9,7 +9,7 @@ import {roadBridgeSection} from './road-sections.mjs';
 const PRESETS = { low: [24, 140], medium: [56, 240], high: [96, 360] };
 const EPS = 1e-5;
 const SEAM_EPS = .001;
-const PAINTS = [0x9ba4aa, 0x263440, 0xe1dfd4, 0x456276, 0x803a32, 0x61645f];
+const PAINTS = [0xaec2ca, 0x25374c, 0xf1ece0, 0x408799, 0xb74637, 0x687f59];
 const DECORATION = { decorativeVisual: true, estimated: true };
 const POOL_OPACITY = { day: 0, sunset: .26, night: .46 };
 const POOL_LIFT = .027;
@@ -378,17 +378,23 @@ function supportedPoolLength(lane, piece, s, pose, start, length) {
 }
 
 function lightPair() {
-  const box = new THREE.BoxGeometry(.24, 1, 1);
+  const box = new THREE.BoxGeometry();
   const positions = box.toNonIndexed();
   box.dispose();
-  const vertices = [];
+  const vertices = [], colors = [];
   const source = positions.attributes.position;
-  for (const side of [-1, 1]) for (let i = 0; i < source.count; i++) {
-    vertices.push(source.getX(i) + side * .34, source.getY(i), source.getZ(i));
+  for (const side of [-1, 1]) for(const [x,y,w,h,d,tint] of [
+    [.34,.01,.24,.75,1,.46], [.331,.08,.184,.37,1.1,1], [.442,-.17,.042,.45,1.04,.67],
+  ]){
+    for (let i = 0; i < source.count; i++) {
+      vertices.push(side*x+source.getX(i)*w,y+source.getY(i)*h,source.getZ(i)*d);
+      colors.push(tint,tint,tint);
+    }
   }
   positions.dispose();
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
   return geometry;
 }
@@ -407,7 +413,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
   const meshes = enabled ? ['body', 'cabin', 'lights'].map((role, i) => {
     const mesh = i < 2 ? createVehicleModelBatch(i === 0, PRESETS.high[0], modelLighting) :
       new THREE.InstancedMesh(lightPair(), new THREE.MeshLambertMaterial({
-        color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 1.25,
+        color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 1.25, vertexColors: true,
       }), PRESETS.high[0] * 2);
     if (i === 2) {
       mesh.material.onBeforeCompile = shader => {
@@ -664,8 +670,8 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
       }
       place(meshes[2], lampY, length / 2-.0125, width, .18, .025, count * 2);
       place(meshes[2], lampY, -length / 2+.0125, width, .15, .025, count * 2 + 1);
-      meshes[2].setColorAt(count * 2, color.setHex(0xffdcaa));
-      meshes[2].setColorAt(count * 2 + 1, color.setHex(0xff3030));
+      meshes[2].setColorAt(count * 2, color.setHex(0xffe7bd));
+      meshes[2].setColorAt(count * 2 + 1, color.setHex(0xff4032));
       const poolStart = length / 2 + 1;
       const span = pools.visible && pools.count < pools.instanceMatrix.count
         ? supportedPoolLength(lane, piece, s, pose, poolStart, bus ? 12 : 10) : 0;
@@ -677,8 +683,8 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
         part.updateMatrix();
         pools.setMatrixAt(pools.count++, matrix.multiplyMatrices(body.matrix, part.matrix));
       }
-      meshes[0].setColorAt(count, color.setHex(type === 'taxi' ? (hash(id + ':paint') < .5 ? 0x25877b : 0x397a9c) :
-        type === 'bus' ? 0x528478 : PAINTS[Math.floor(hash(id + ':paint') * PAINTS.length)]));
+      meshes[0].setColorAt(count, color.setHex(type === 'taxi' ? (hash(id + ':paint') < .5 ? 0x35a486 : 0x418fba) :
+        type === 'bus' ? 0x519d87 : PAINTS[Math.floor(hash(id + ':paint') * PAINTS.length)]));
       counts[type] = (counts[type] ?? 0) + 1;
       coordinates[count * 3] = pose.x;
       coordinates[count * 3 + 1] = pose.y;

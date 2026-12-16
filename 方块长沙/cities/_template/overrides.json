@@ -6,6 +6,23 @@
         "#734960",
         "#fff1cc"
       ]
+    },
+    "street/striped-awning": {
+      "palette": [
+        "#5c80ba",
+        "#fff1d3",
+        "#3b466a"
+      ]
+    },
+    "street/parked-scooter-display": {
+      "palette": [
+        "#f0cc49",
+        "#a99cda",
+        "#313441",
+        "#d7d5e7",
+        "#fff6be",
+        "#dc4235"
+      ]
     }
   }
 }

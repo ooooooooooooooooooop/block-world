@@ -271,6 +271,149 @@
         "#6d4630",
         "#393e41"
       ]
+    },
+    {
+      "id": "street/striped-awning",
+      "type": "model",
+      "sha256": "4ea75249ce6c8384d66e39976a6b0c4bd6faf5e6e5d40319a65a180cf8851c47",
+      "bytes": 100,
+      "lod": [
+        "procedural"
+      ],
+      "license": "CC0-1.0",
+      "dependencies": [],
+      "overridableFields": [
+        "palette"
+      ],
+      "content": {
+        "shape": "striped-awning",
+        "sizeMm": [
+          2480,
+          270,
+          1180
+        ],
+        "defaultPalette": [
+          "#68b7a5",
+          "#fff2d5",
+          "#284c47"
+        ]
+      }
+    },
+    {
+      "id": "street/warm-storefront-window",
+      "type": "model",
+      "sha256": "6c3b277761878d29052fbd81c93a13aa4e3f3cc7198d8771b3e80caeffa5c155",
+      "bytes": 117,
+      "lod": [
+        "procedural"
+      ],
+      "license": "CC0-1.0",
+      "dependencies": [],
+      "overridableFields": [
+        "palette"
+      ],
+      "content": {
+        "shape": "warm-storefront-window",
+        "sizeMm": [
+          1470,
+          840,
+          140
+        ],
+        "defaultPalette": [
+          "#342a27",
+          "#e3a564",
+          "#8e542e",
+          "#ffe3a6"
+        ]
+      }
+    },
+    {
+      "id": "street/voxel-planter-box",
+      "type": "model",
+      "sha256": "d40a5fbba50747f3a4ef1c39d94c8550786037b35430c209e806b9fe023b9720",
+      "bytes": 121,
+      "lod": [
+        "procedural"
+      ],
+      "license": "CC0-1.0",
+      "dependencies": [],
+      "overridableFields": [
+        "palette"
+      ],
+      "content": {
+        "shape": "voxel-planter-box",
+        "sizeMm": [
+          620,
+          440,
+          410
+        ],
+        "defaultPalette": [
+          "#875337",
+          "#bc8254",
+          "#23473a",
+          "#477a43",
+          "#81b955"
+        ]
+      }
+    },
+    {
+      "id": "street/street-cafe-set",
+      "type": "model",
+      "sha256": "eebff244a72df2c3ed1a198e05cbe1c9c51f5795e9176f39c13fa5497529175c",
+      "bytes": 119,
+      "lod": [
+        "procedural"
+      ],
+      "license": "CC0-1.0",
+      "dependencies": [],
+      "overridableFields": [
+        "palette"
+      ],
+      "content": {
+        "shape": "street-cafe-set",
+        "sizeMm": [
+          720,
+          660,
+          710
+        ],
+        "defaultPalette": [
+          "#9a5538",
+          "#dfac73",
+          "#3f3937",
+          "#ad4e33",
+          "#fff0ca"
+        ]
+      }
+    },
+    {
+      "id": "street/parked-scooter-display",
+      "type": "model",
+      "sha256": "d0980dc9489a0b288eb55418b699a3bd22e6bffbb87117d56c14d84d820b55bb",
+      "bytes": 136,
+      "lod": [
+        "procedural"
+      ],
+      "license": "CC0-1.0",
+      "dependencies": [],
+      "overridableFields": [
+        "palette"
+      ],
+      "content": {
+        "shape": "parked-scooter-display",
+        "sizeMm": [
+          940,
+          870,
+          360
+        ],
+        "defaultPalette": [
+          "#f6cf31",
+          "#82d8bb",
+          "#2e363d",
+          "#cad9d9",
+          "#fff6ba",
+          "#dc4235"
+        ]
+      }
     }
   ]
 }

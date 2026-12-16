@@ -298,7 +298,12 @@ export function createEnvironmentKit({materialFor,woodShadowFrustum=null,profile
    const itemFor=(part,rotation)=>{
     const t=componentTransform(part,transform);t.position.applyQuaternion(rotation).add(origin);t.rotation.premultiply(rotation);
     tint.set(part.role==='leaf'?object.leafTint??0xffffff:0xffffff);
-    if(part.role==='leaf')tint.multiply(partTint.set(part.tint??0xffffff));
+    if(part.role==='leaf'){
+     tint.multiply(partTint.set(part.tint??0xffffff));
+     const tier=(object.y+part.position[1]-crown.base)/Math.max(.01,crown.top-crown.base);
+     // Preserve species hue and the existing instance/material partition.
+     tint.multiplyScalar(THREE.MathUtils.lerp(.74,1.14,THREE.MathUtils.smoothstep(tier,.13,.88)));
+    }
     const slot=partCount++,offset=offsetOf(slot);
     if(offset===0)blocks.push(new Float64Array(blockSize*stride));
     const block=blockOf(slot);

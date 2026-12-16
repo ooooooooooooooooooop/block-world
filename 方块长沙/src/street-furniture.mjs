@@ -1,3 +1,6 @@
+import * as THREE from 'three';
+import {createCityContext} from './city-context.mjs';
+
 // Finished dimensions in metres, +Y up, seat front / lamp throw towards -Z.
 // Forms describe construction; observations and site coordinates live on instances.
 export const FURNITURE_PROFILES=Object.freeze({
@@ -87,4 +90,226 @@ export function furnitureEmitters(object){
  if(object.kind!=='lamp')return[];const c=Math.cos(object.yaw),s=Math.sin(object.yaw),light={...FURNITURE_LIGHT_PROFILE,...object.photometry};
  if(!Number.isFinite(light.candela)||light.candela<0||!Number.isInteger(light.color)||light.color<0||light.color>0xffffff||![light.minRange,light.rangeFactor].every(v=>Number.isFinite(v)&&v>0))throw new RangeError('Invalid furniture photometry');
  return furnitureParts(object).filter(p=>p.role==='light').map((p,i)=>{const[x,y,z]=p.position;return{id:object.id+':head:'+i,environmentId:object.id,x:object.x+c*x+s*z,y:object.y+y-p.size[1]/2-.015,z:object.z-s*x+c*z,color:light.color,intensity:light.candela,units:'candela',range:Math.max(light.minRange,object.dimensions.height*(object.scale??1)*light.rangeFactor),basis:light.basis+'; position derived from finished emitting face'}});
+}
+
+const designs = {
+ 'striped-awning'(box, detail) {
+  box(2,0,.76,-.04,1,.18,.84);
+  const stripes=detail?9:5;
+  for(let i=0;i<stripes;i++){
+   const x=(i+.5)/stripes-.5, width=1/stripes;
+   box(i%2,x,.88,-.26,width,.24,.46);
+   box(i%2,x,.73,.11,width,.24,.32);
+   box(i%2,x,.55,.39,width,.24,.22);
+   box(i%2,x,.24,.465,width*.96,i%2?.46:.36,.07);
+   if(detail)box(1,x,.066,.48,width*.78,.044,.036);
+  }
+ },
+ 'warm-storefront-window'(box, detail) {
+  box(0,0,.5,0,1,1,.55);
+  box(2,0,.11,.3,.98,.12,.4);
+  for(const x of [-.32,0,.32]){
+   box(1,x,.55,.29,.284,.70,.08,true);
+   if(detail){
+    box(3,x,.36,.35,.23,.06,.06,true);
+    box(2,x-.055,.28,.38,.06,.11,.09);
+    box(2,x+.052,.30,.38,.085,.15,.09);
+   }
+  }
+  box(0,0,.665,.393,.93,.045,.05);
+ },
+ 'voxel-planter-box'(box, detail) {
+  box(0,0,.055,0,.96,.11,.94);
+  box(0,0,.26,0,1,.36,1);
+  box(1,0,.444,0,1,.075,1);
+  if(detail)for(const z of [-.495,.495])for(const y of [.17,.29,.39])
+   box(1,0,y,z,.94,.04,.01);
+  box(2,0,.61,0,.90,.29,.85);
+  box(3,-.19,.75,.08,.43,.23,.61);
+  box(3,.19,.78,-.09,.46,.29,.54);
+  box(4,.13,.92,-.11,.28,.16,.33);
+  if(detail)box(4,-.24,.86,.10,.22,.14,.27);
+ },
+ 'street-cafe-set'(box, detail) {
+  box(0,0,.81,-.15,.98,.10,.69);
+  box(1,0,.89,-.15,1,.08,.70);
+  box(2,0,.42,-.15,.15,.81,.19);
+  box(2,0,.055,-.15,.65,.11,.46);
+  box(3,0,.44,.32,.43,.11,.36);
+  for(const x of [-.15,.15])for(const z of [.22,.42])box(2,x,.205,z,.075,.41,.07);
+  if(detail){
+   box(4,.19,.97,-.19,.14,.06,.14);
+   box(3,.19,.98,-.19,.087,.04,.089);
+  }
+ },
+ 'parked-scooter-display'(box, detail, paint) {
+  for(const x of [-.382,.382]){
+   box(2,x,.167,0,.234,.33,.39);
+   box(3,x,.167,0,.114,.135,.43);
+  }
+  box(paint,0,.34,0,.96,.24,.60);
+  box(paint,-.31,.53,0,.30,.34,.70);
+  box(2,-.31,.735,0,.44,.12,.72);
+  box(3,.369,.60,0,.084,.63,.23);
+  box(2,.369,.947,0,.111,.105,1);
+  box(4,.433,.783,0,.13,.144,.41);
+  box(5,-.48,.46,0,.04,.088,.42);
+  if(detail){
+   box(3,.016,.30,0,.36,.035,.71);
+   box(paint,.37,.36,0,.23,.16,.58);
+  }
+ },
+};
+
+export const STREET_CORNER_ASSETS=Object.freeze(Object.keys(designs).map(shape=>'street/'+shape));
+
+export async function loadChangshaStreetCornerContext(){
+ const [{default:sharedCatalog},{default:cityManifest},{default:cityOverrides}]=await Promise.all([
+  import('../shared-assets/catalog.json',{with:{type:'json'}}),
+  import('../cities/changsha/manifest.json',{with:{type:'json'}}),
+  import('../cities/changsha/overrides.json',{with:{type:'json'}}),
+ ]);
+ return createCityContext({sharedCatalog,cityManifest,cityOverrides});
+}
+
+// Overlay existing fitted footprints. These offsets are authored scenery in
+// local metres. The parent spot already passed access, surface and path checks.
+const changshaDressing={
+ 'wuyi-tea':[['striped-awning',0,2.63,.23,1],['warm-storefront-window',.01,1.11,-.68,1,Math.PI]],
+ 'taiping-noodles':[['street-cafe-set',.77,0,-.003,1]],
+ 'dufu-bench':[['voxel-planter-box',-.45,0,.03,1],['voxel-planter-box',.45,0,.03,1]],
+ 'wuyi-dock':[['parked-scooter-display',0,0,0,1],['parked-scooter-display',1,0,0,1,0,1]],
+};
+
+export function fittedStreetCorners(context, furnishedSpots, fitGround){
+ if(context.id!=='changsha')return [];
+ return furnishedSpots.flatMap(({spot,y})=>(changshaDressing[spot.id]??[]).flatMap(
+  ([shape,u,h,v,scale,turn=0,paint=0])=>{
+   if(shape==='parked-scooter-display')u*=(spot.width-.09)/3;
+   const x=spot.x+u*Math.cos(spot.yaw)+v*Math.sin(spot.yaw);
+   const z=spot.z-u*Math.sin(spot.yaw)+v*Math.cos(spot.yaw);
+   let elevation=y+h;
+   if(shape==='voxel-planter-box'){
+    const [w,,d]=context.resolveAsset('street/'+shape).content.sizeMm;
+    elevation=fitGround({...spot,x,z,width:w/1000,depth:d/1000});
+    if(elevation==null||Math.abs(elevation-y)>.15)return [];
+   }
+   return [{shape,x,y:elevation,z,yaw:spot.yaw+turn,scale,paint,
+    estimated:true,anchorId:spot.id,surface:spot.surface}];
+  }));
+}
+
+export function demoStreetCorners(context){
+ if(!context.manifest.demo||context.world?.coordinateSystem!=='synthetic-local-meters')return [];
+ const shop=context.world.shops[0];
+ if(!shop)return [];
+ const [x,y,z]=shop.position;
+ return [
+  {shape:'striped-awning',x,y:y+2.25,z:z+.65},
+  {shape:'warm-storefront-window',x,y:y+.92,z:z+.16},
+  {shape:'voxel-planter-box',x:x-1.42,y,z:z+.67},
+  {shape:'street-cafe-set',x:x+1.57,y,z:z+.73},
+  {shape:'parked-scooter-display',x:x+2.73,y,z:z+.56,paint:1},
+ ];
+}
+
+const cornerCapacity=256;
+const cornerDecoration={decorativeVisual:true,estimated:true,role:'shared-street-corner'};
+
+export function createStreetCornerBatches(worldRoot,context){
+ const models=new Map();
+ for(const id of STREET_CORNER_ASSETS){
+  const asset=context.resolveAsset(id);
+  if(!asset)continue;
+  const {shape,sizeMm,defaultPalette}=asset.content;
+  const palette=asset.palette??defaultPalette;
+  const dimensions=sizeMm.map(mm=>mm/1000);
+  const make=(detail,paint)=>{
+   const parts=[];
+   designs[shape]((color,x,y,z,w,h,d,glow=false)=>{
+    parts.push({color:palette[color],position:[x,y,z],size:[w,h,d],glow});
+   },detail,paint);
+   return parts;
+  };
+  models.set(shape,{dimensions,levels:[0,1].map(paint=>[make(false,paint),make(true,paint)])});
+ }
+ const geometry=new THREE.BoxGeometry();
+ const structure=new THREE.MeshLambertMaterial();
+ const window=new THREE.MeshLambertMaterial({emissive:0xffffff,emissiveIntensity:.06});
+ window.onBeforeCompile=shader=>{
+  shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',
+   '#include <emissivemap_fragment>\n totalEmissiveRadiance *= vColor.rgb;');
+ };
+ const meshes=[structure,window].map((material,i)=>{
+  const mesh=new THREE.InstancedMesh(geometry,material,cornerCapacity);
+  mesh.name=i?'shared-corner-windows':'shared-corner-structure';
+  mesh.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(cornerCapacity*3),3).setUsage(THREE.DynamicDrawUsage);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.userData={...cornerDecoration};mesh.frustumCulled=false;mesh.visible=false;mesh.count=0;
+  mesh.raycast=()=>{};
+  worldRoot.add(mesh);
+  return mesh;
+ });
+ const owners=new Map(),matrix=new THREE.Matrix4(),transform=new THREE.Object3D(),tint=new THREE.Color();
+ const offset=new THREE.Vector3(),dimensions=new THREE.Vector3();
+ let dirty=true,disposed=false;
+ function mount(owner,placements){
+  if(disposed||!placements.length)return;
+  owners.set(owner,placements.flatMap(spec=>{
+   const model=models.get(spec.shape);
+   return model?[{spec,model,level:-1}]:[];
+  }));
+  dirty=true;
+ }
+ let lastFrame;
+ function sync(frame){
+  if(disposed)return;
+  lastFrame=frame;
+  const {cameraWorld,quality='medium'}=frame;
+  const visible=[];
+  for(const items of owners.values())for(const item of items){
+   const {spec}=item;
+   const distance=Math.hypot(spec.x-cameraWorld.x,spec.y-cameraWorld.y,spec.z-cameraWorld.z);
+   // Enter at 35/100 m and leave at 40/108 m to avoid flicker at the boundary.
+   const level=distance>(item.level<0?100:108)?-1
+    :quality!=='low'&&distance<=(item.level===1?40:35)?1:0;
+   if(level!==item.level){item.level=level;dirty=true;}
+   if(level>=0)visible.push(item);
+  }
+  if(!dirty)return;
+  dirty=false;
+  for(const mesh of meshes)mesh.count=0;
+  for(const {spec,model,level} of visible){
+   const {x,y,z,yaw=0,scale=1,paint=0}=spec;
+   const [w,h,d]=model.dimensions.map(size=>size*scale);
+   dimensions.set(w,h,d);
+   const parts=model.levels[paint][level];
+   if(meshes[0].count+parts.length>cornerCapacity)continue;
+   transform.rotation.y=yaw;
+   for(const part of parts){
+    const mesh=meshes[Number(part.glow)],index=mesh.count++;
+    offset.fromArray(part.position).multiply(dimensions).applyEuler(transform.rotation);
+    transform.position.set(x+offset.x,y+offset.y,z+offset.z);
+    transform.scale.set(part.size[0]*w,part.size[1]*h,part.size[2]*d);
+    mesh.setMatrixAt(index,matrix.compose(transform.position,transform.quaternion,transform.scale));
+    mesh.setColorAt(index,tint.set(part.color));
+   }
+  }
+  for(const mesh of meshes){
+   mesh.visible=mesh.count>0;
+   mesh.instanceMatrix.needsUpdate=true;mesh.instanceColor.needsUpdate=true;
+  }
+ }
+ return {
+  mount,
+  release(owner){if(owners.delete(owner)){dirty=true;if(lastFrame)sync(lastFrame);}},
+  sync,
+  setGlow(glow){window.emissiveIntensity=.06+Math.min(1,Math.max(0,glow))*.84;},
+  dispose(){
+   if(disposed)return;
+   disposed=true;owners.clear();lastFrame=null;
+   for(const mesh of meshes){mesh.removeFromParent();mesh.dispose();mesh.material.dispose();}
+   geometry.dispose();
+  },
+ };
 }
