@@ -2,6 +2,8 @@ import {decodePlayerAppearance, PLAYER_APPEARANCE_OPTIONS} from './player-appear
 import * as THREE from 'three';
 import {CHARACTER_BODY, makeBlockPerson} from './character.mjs';
 import {boxSurfaceUV, createPixelPalette} from './pixel-surfaces.mjs';
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+import {peopleVisual} from './shared-people-visuals.mjs';
 
 // The v1 choices occupy the same indices in v2, including the separate shirt dye.
 const choices = {
@@ -210,6 +212,7 @@ export function applyCharacterV2Decorations(root, look) {
   const cloth = shirt.material;
   const trim = first('shirt-collar').material;
   const meshes = [], materials = [], restore = [];
+  const recipe = peopleVisual({top:look.top});
   function material(color) {
     const result = new THREE.MeshLambertMaterial({color});
     materials.push(result);
@@ -245,6 +248,12 @@ export function applyCharacterV2Decorations(root, look) {
     meshes.push(mesh);
     return mesh;
   }
+  const previousRecipe=root.userData.peopleVisual;
+  restore.push(()=>{
+    if(previousRecipe)root.userData.peopleVisual=previousRecipe;
+    else delete root.userData.peopleVisual;
+  });
+  root.userData.peopleVisual=recipe;
   const [headWidth, headHeight] = FACE_SCALES[look.faceShape];
   if (look.faceShape) setVector(head.scale,headWidth,headHeight,1);
   if (look.skinTone >= 6) setColor(head.material,EXTRA_SKINS[look.skinTone-6]);
@@ -318,7 +327,17 @@ export function applyCharacterV2Decorations(root, look) {
     else piece(frame,cloth,width,.017,.103,0,1.761,-.102);
     if (look.hat === 3) piece(frame,accentMaterial(),.025,.046,.016,0,1.788,-.091);
   }
+  if (!look.hat && look.hairStyle < 6) {
+    piece(frame,hair,.079,recipe.crown,.108,.043,1.749,.016,'crown-lock');
+  }
   const torso = shirt.parent;
+  const collar = first('shirt-collar');
+  set(collar.scale,'x',recipe.collar/collar.geometry.parameters.width);
+  for (const cuff of parts.get('sleeve-cuff')) {
+    set(cuff.scale,'x',recipe.cuff/cuff.geometry.parameters.width);
+    piece(cuff,trim,recipe.cuff+.005,.035,.112,0,-.100,0,'sleeve-edge');
+  }
+  piece(torso,trim,.377,recipe.hem,.236,0,.883+recipe.hem/2,0,'hem');
   const front = (mat,w,h,x,y) => piece(torso,mat,w,h,.018,x,y,-.126,'top');
   if (look.top === 1 || look.top === 4 || look.top === 9) front(accentMaterial(),.012,.435,0,1.16);
   if (look.top === 1 || look.top === 9) {
@@ -353,6 +372,9 @@ export function applyCharacterV2Decorations(root, look) {
     set(cuff,'material',head.material);
     if (look.bottoms === 5) piece(cuff,pants,.114,.20,.124,0,.088,0);
   }
+  for (const shoe of parts.get('shoe')) {
+    piece(shoe,material(recipe.sole),.128,.014,.255,0,-.034,0,'sole');
+  }
   if (look.shoes) {
     setColor(first('shoe').material,SHOE_COLORS[look.shoes]);
     for (const shoe of parts.get('shoe')) {
@@ -366,7 +388,7 @@ export function applyCharacterV2Decorations(root, look) {
   }
   if (look.backpack === 1) {
     piece(torso,trim,.264,.371,.118,0,1.19,.167,'backpack');
-    piece(torso,cloth,.205,.142,.030,0,1.109,.231,'backpack');
+    piece(torso,cloth,.232,.088,.032,0,1.309,.230,'backpack-flap');
   }
   if (look.backpack === 2) {
     piece(torso,trim,.164,.174,.064,.145,1.013,-.141,'backpack');
@@ -377,13 +399,61 @@ export function applyCharacterV2Decorations(root, look) {
     piece(torso,accentMaterial(),.224,.063,.151,0,1.372,.178,'backpack');
     piece(torso,cloth,.025,.287,.018,0,1.213,.251,'backpack');
   }
+  if (look.backpack === 1 || look.backpack === 3) for (const side of [-1,1]) {
+    piece(torso,trim,.027,.302,.018,side*.116,1.245,-.123,'backpack-strap').rotation.z=side*.09;
+    piece(torso,trim,.028,.030,.265,side*.116,1.418,.008,'backpack-strap');
+  }
+  // Keep each named base mesh in its original rig. Its own geometry and the
+  // added pieces share one draw and shadow submission on that rigid joint.
+  const groups = new Map();
+  const baseHair = first('hair-cap');
+  for (const mesh of meshes) {
+    const target=mesh.parent===frame?baseHair:mesh.parent===torso?shirt:mesh.parent;
+    if(!groups.has(target))groups.set(target,[]);
+    groups.get(target).push(mesh);
+  }
+  const baseInverse=new THREE.Matrix4(), transform=new THREE.Matrix4();
+  for (const [target, extras] of groups) {
+    target.updateMatrix();
+    baseInverse.copy(target.matrix).invert();
+    const geometryParts=[];
+    const baseColor=target.material.color;
+    for(const part of [target,...extras]){
+      part.updateMatrix();
+      const geometry=part.geometry.clone();
+      if(part!==target){
+        transform.copy(part.matrix);
+        if(part.parent!==target)transform.premultiply(baseInverse);
+        geometry.applyMatrix4(transform);
+      }
+      const color=new Float32Array(geometry.attributes.position.count*3);
+      const tint=part.material.color;
+      for(let i=0;i<color.length;i+=3){
+        color[i]=tint.r/baseColor.r;
+        color[i+1]=tint.g/baseColor.g;
+        color[i+2]=tint.b/baseColor.b;
+      }
+      geometry.setAttribute('color',new THREE.BufferAttribute(color,3));
+      geometryParts.push(geometry);
+    }
+    const merged=mergeGeometries(geometryParts);
+    for(const part of geometryParts)part.dispose();
+    merged.parameters=target.geometry.parameters;
+    const painted=target.material.clone();
+    painted.vertexColors=true;
+    materials.push(painted);
+    set(target,'geometry',merged);
+    set(target,'material',painted);
+    restore.push(()=>merged.dispose());
+  }
+  for(const mesh of meshes){
+    mesh.removeFromParent();
+    mesh.geometry.dispose();
+  }
+  meshes.length=0;
   return {
     head:frame,
     dispose() {
-      for (const mesh of meshes) {
-        mesh.removeFromParent();
-        mesh.geometry.dispose();
-      }
       for (const undo of restore.reverse()) undo();
       for (const material of materials) material.dispose();
       meshes.length = restore.length = materials.length = 0;
@@ -458,7 +528,8 @@ export function createCharacterIdentityPreview({canvas, appearance, view = 'face
     if (action === 'idle') return;
     const run = action === 'run';
     const mode = run ? 'walk' : action === 'ride' ? 'bike' : action;
-    person.pose({mode, run, polish: true, phase: time*(run ? .013 : .007)});
+    person.pose({mode, run, speed:run?4.2:mode==='walk'?1.7:0, polish: true, phase: time*(run ? .013 : .007),
+      reducedMotion:previewWindow.matchMedia?.('(prefers-reduced-motion: reduce)').matches});
     resize();
     frame = previewWindow.requestAnimationFrame(animate);
   }

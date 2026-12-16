@@ -47,9 +47,12 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
       #include <fog_pars_vertex>
       varying vec2 ellipse;
       varying vec3 shadowPosition;
+      varying float contactWeight;
       uniform mat4 shadowMatrix;
       void main() {
         ellipse = uv * 2.0 - 1.0;
+        // The quad has no local Y extent, so its Y scale carries opacity.
+        contactWeight = instanceMatrix[1][1];
         vec4 worldPosition = modelMatrix * instanceMatrix * vec4(position, 1.0);
         shadowPosition = (shadowMatrix * worldPosition).xyz;
         vec4 mvPosition = viewMatrix * worldPosition;
@@ -60,6 +63,7 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
       #include <fog_pars_fragment>
       varying vec2 ellipse;
       varying vec3 shadowPosition;
+      varying float contactWeight;
       uniform float strength;
       uniform float shadowWeight;
       uniform vec3 transmission;
@@ -67,7 +71,7 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
         float radial = 1.0 - smoothstep(0.30, 1.0, length(ellipse));
         vec3 edge = min(shadowPosition, 1.0 - shadowPosition);
         float inside = smoothstep(0.0, 0.13, min(edge.x, min(edge.y, edge.z)));
-        float alpha = radial * radial * strength * (1.0 - inside * shadowWeight);
+        float alpha = radial * radial * strength * contactWeight * (1.0 - inside * shadowWeight);
         alpha *= 1.0 + 0.18 * (1.0 - smoothstep(0.0, 0.55, length(ellipse)));
         #ifdef USE_FOG
           #ifdef FOG_EXP2
@@ -93,7 +97,7 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
   const moverMatrices = movers.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   const dirtyRange = createDirtyRangeTracker();
   const uploadRange = { start: 0, count: 0 };
-  const moverValues = new Float64Array(dynamicCapacity * 8).fill(NaN);
+  const moverValues = new Float64Array(dynamicCapacity * 9).fill(NaN);
   moverMatrices.onUpload(() => {
     dirtyRange.reset();
     moverMatrices.clearUpdateRanges();
@@ -103,17 +107,17 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
   let npcSamples = new WeakMap();
   let lastSurfaceAt, lastSurfaceRevision;
   const matrix = new THREE.Matrix4();
-  const write = (mesh, x, y, z, yaw, width, length, gradeX, gradeZ) => {
+  const write = (mesh, x, y, z, yaw, width, length, gradeX, gradeZ, weight = 1) => {
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !Number.isFinite(yaw) ||
         !Number.isFinite(width) || !Number.isFinite(length) || !Number.isFinite(gradeX) || !Number.isFinite(gradeZ)) return;
     const slot = mesh.count;
     if (slot >= mesh.instanceMatrix.count) return;
     mesh.count++;
     if (mesh === movers) {
-      const i = slot * 8;
+      const i = slot * 9;
       if (moverValues[i] === x && moverValues[i + 1] === y && moverValues[i + 2] === z &&
           moverValues[i + 3] === yaw && moverValues[i + 4] === width && moverValues[i + 5] === length &&
-          moverValues[i + 6] === gradeX && moverValues[i + 7] === gradeZ) return;
+          moverValues[i + 6] === gradeX && moverValues[i + 7] === gradeZ && moverValues[i + 8] === weight) return;
       moverValues[i] = x;
       moverValues[i + 1] = y;
       moverValues[i + 2] = z;
@@ -122,6 +126,7 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
       moverValues[i + 5] = length;
       moverValues[i + 6] = gradeX;
       moverValues[i + 7] = gradeZ;
+      moverValues[i + 8] = weight;
       dirtyRange.mark(slot);
       moversChanged = true;
     }
@@ -129,7 +134,7 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
     // Shear the plane onto the support grade while keeping the footprint in XZ.
     matrix.set(
       c * width, 0, s * length, x,
-      (c * gradeX - s * gradeZ) * width, 1, (s * gradeX + c * gradeZ) * length, y + LIFT,
+      (c * gradeX - s * gradeZ) * width, weight, (s * gradeX + c * gradeZ) * length, y + LIFT,
       -s * width, 0, c * length, z,
       0, 0, 0, 1,
     );
@@ -148,14 +153,25 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
   const writeMover = (x, y, z, yaw, width, length, gradeX = 0, gradeZ = 0) =>
     write(movers, x, y, z, yaw, width, length, gradeX, gradeZ);
   let moversChanged = false;
+  function writeFootprint(root, x, y, z, width, length, gradeX, gradeZ, airborne = 0) {
+    const gait = root.userData.walkContact;
+    const yaw = root.rotation.y;
+    if(!gait){writeMover(x,y,z,yaw,width,length,gradeX,gradeZ);return;}
+    const dx = Math.sin(yaw)*gait.center, dz = Math.cos(yaw)*gait.center;
+    const slope = Math.min(.22,Math.hypot(gradeX,gradeZ));
+    const weight = THREE.MathUtils.clamp(1-airborne*1.65,.18,1);
+    write(movers,x+dx,y+dx*gradeX+dz*gradeZ,z+dz,yaw,.88+slope*.17,
+      .77+gait.spread*.71+slope*.2,gradeX,gradeZ,weight);
+  }
   function writeActor(root, y, width, length, surfaceAt) {
     if (!root.visible) return;
     const { x, z } = root.position;
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
     const floor = surfaceAt(x, z, y);
     if (Number.isFinite(floor) && Math.abs(floor - y) <= .08) y = floor;
-    writeMover(x, y, z, root.rotation.y, width, length,
-      gradeAxis(x, y, z, SAMPLE_STEP, 0, surfaceAt), gradeAxis(x, y, z, 0, SAMPLE_STEP, surfaceAt));
+    writeFootprint(root,x,y,z,width,length,
+      gradeAxis(x,y,z,SAMPLE_STEP,0,surfaceAt),gradeAxis(x,y,z,0,SAMPLE_STEP,surfaceAt),
+      root.userData.pose==='jump'?Math.max(0,root.position.y-y):0);
   }
   return {
     register(key, group, records) {
@@ -203,7 +219,7 @@ export function createContactShadows(worldRoot, dynamicCapacity) {
           sample.gradeZ = near ? gradeAxis(x, floor, z, 0, SAMPLE_STEP, surfaceAt) : 0;
         }
         const floor = sample.floor + (x - sample.x) * sample.gradeX + (z - sample.z) * sample.gradeZ;
-        writeMover(x, floor, z, root.rotation.y, 1.62, 1.22, sample.gradeX, sample.gradeZ);
+        writeFootprint(root,x,floor,z,1.62,1.22,sample.gradeX,sample.gradeZ);
       }
       if (bikeRoot.visible) writeActor(bikeRoot, player.groundY, 1.52, 2.75, surfaceAt);
       else writeActor(playerRoot, player.groundY, CHARACTER_BODY.crownY, 1.30, surfaceAt);

@@ -1,3 +1,5 @@
+import {registerPlayerPresentation} from './actor-presentation.mjs';
+
 export function createWorldPhoto({
     syncNpcPoses,worldRoot,npcs,npcId,playerMade,THREE,player,
     portraitFraming,camera,riding,interactionReachability,emitNotice,setTimeOfDay,syncRealtimeClock,
@@ -7,6 +9,10 @@ export function createWorldPhoto({
     cityColourEvidence,photoSubjects,currentPlace,placeBindings,canvas,render,applyPhotoFilter,
     normalizePhotoFilter,photoState,friendActors=()=>[]
 }){
+  registerPlayerPresentation(camera,weather=>{
+    if(!photoState.disposed&&playerMade.presentWeather?.(weather))photoState.shadowDirty=true;
+  },
+    ()=>!photoState.disposed&&!photoState.photoMode&&!photoState.capturingActors&&photoState.cameraMode==='third'&&playerMade.root.visible&&!riding());
   function fitPortrait(aspect=photoState.photoAspect){
     syncNpcPoses();
     if(!photoState.photoMode||photoState.photoOptions.view!=='selfie'){if(photoState.photoAim)delete photoState.photoAim.framing;return;}
@@ -52,7 +58,7 @@ export function createWorldPhoto({
         if(companion)photoState.photoAim.yaw=Math.atan2(companion.root.position.x-player.x,-(companion.root.position.z-player.z))+Math.PI/2;
       }
       photoState.moveVelocity={x:0,z:0};
-      playerMade.pose({mode:photoPose()});
+      playerMade.pose({mode:photoPose(),photo:true});
     }
     fitPortrait();resize();updateCamera();notifyState(true);
   }
@@ -83,8 +89,8 @@ export function createWorldPhoto({
         const obstacle=ray.intersectObjects(obstacles,false).find(h=>!isDecorativeVisual(h.object));
         const crowd=peopleBatch.rayHits(ray)[0];
         const avatar=playerMade.root.visible?ray.intersectObject(playerMade.root,true)
-          .find(h=>h.object.userData.renderEnabled!==false):null;
-        const hit=actor.remote?ray.intersectObject(actor.root,true).find(h=>h.object.userData.renderEnabled!==false):
+          .find(h=>h.object.visible&&h.object.userData.renderEnabled!==false):null;
+        const hit=actor.remote?ray.intersectObject(actor.root,true).find(h=>h.object.visible&&h.object.userData.renderEnabled!==false):
           actor.id==='player'?avatar:crowd?.ownerId===actor.id?crowd:null;
         const otherDistance=actor.remote?Math.min(crowd?.distance??Infinity,avatar?.distance??Infinity):
           (actor.id==='player'?crowd:avatar)?.distance??Infinity;
@@ -113,6 +119,7 @@ export function createWorldPhoto({
       renderer.setSize(targetWidth, targetHeight, false);
       camera.aspect = targetWidth / targetHeight; camera.updateProjectionMatrix(); updateCamera();
       photoState.captureHidesNpcs = previousCaptureVisibility || hideNpcs;
+      photoState.capturingActors=true;
       prepareFrame(true);renderer.render(scene, camera);
       const {kind,hour,phase} = getClockState();
       captureEvidence={weather:photoState.weather,time:photoState.timeMode,...(kind!=='preset'?{timeOfDay:{hour,phase}}:{}),routeGuide:{present:Boolean(photoState.routeLine),visible:Boolean(photoState.routeLine?.visible)},colourPipeline:cityColourEvidence(renderer),capturedAt:new Date().toISOString(),visibleSubjects:photoSubjects(camera),placeBinding:currentPlace()??placeBindings.observationAt({x:player.x,y:player.groundY,z:player.z}),visiblePeople:photoPeople(camera),companionId:photoState.photoOptions.companionId||null,photoView:photoState.photoOptions.view||photoState.cameraMode,yaw:photoState.photoAim?.yaw??player.yaw,pitch:photoState.photoAim?.pitch??player.pitch,fov:camera.fov};
@@ -123,6 +130,7 @@ export function createWorldPhoto({
       context.drawImage(canvas, 0, 0, targetWidth, targetHeight);
       sequence = ++photoState.captureSequence;
     } finally {
+      photoState.capturingActors=false;
       photoState.captureHidesNpcs = previousCaptureVisibility;
       syncNpcPoses();
       if (hideNpcs) photoState.shadowDirty = true;

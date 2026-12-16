@@ -22,6 +22,7 @@ export function createPeopleBatch({surfaces,maxPeople=40,idOf}={}) {
   }
   const inverse=new THREE.Matrix4(),matrix=new THREE.Matrix4(),scale=new THREE.Vector3(),worldScale=new THREE.Vector3();
   const previousCounts=new Map();
+  const actorCounts=Object.create(null);
   const casters=new Map(),pendingShadowBounds=new Map(),shadowBox=new THREE.Box3();
   let generation=0;
   function recordBounds(part,box){
@@ -70,16 +71,20 @@ export function createPeopleBatch({surfaces,maxPeople=40,idOf}={}) {
     for(const mesh of batches.values())mesh.count=0;
     for(const actor of actors) {
       if(!actor.root.visible)continue;
+      for(const kind of batches.keys())actorCounts[kind]=0;
+      const ownerId=idOf(actor);
       for(const part of actor.parts) {
         if(part.userData.renderEnabled===false)continue;
         if(++count>maxPeople*CHARACTER_PART_BUDGET)throw new Error('NPC visual budget exceeded');
         const kind=part.material.userData.pixelSurface,mesh=batches.get(kind);
-        if(!mesh||mesh.count>=mesh.instanceMatrix.count)throw new Error(`NPC ${kind} surface budget exceeded`);
+        if(!mesh||++actorCounts[kind]>CHARACTER_SURFACE_PART_LIMITS[kind]||mesh.count>=mesh.instanceMatrix.count){
+          throw new Error(`NPC ${kind} surface budget exceeded`);
+        }
         const i=mesh.count++,g=part.geometry.parameters;
         scale.set(g.width,g.height,g.depth);matrix.multiplyMatrices(inverse,part.matrixWorld).scale(scale);
         if(mesh.castShadow)shadowChanged=updateCaster(part,lightFrustum,shadowChanged);
         if(!changed)changed=matrix.elements.some((v,k)=>Math.fround(v)!==mesh.instanceMatrix.array[i*16+k]);
-        mesh.setMatrixAt(i,matrix);mesh.setColorAt(i,part.material.color);mesh.userData.instanceOwners[i]=idOf(actor);
+        mesh.setMatrixAt(i,matrix);mesh.setColorAt(i,part.material.color);mesh.userData.instanceOwners[i]=ownerId;
         const partSize=mesh.geometry.attributes.instancePartSize;
         if(partSize){
           worldScale.setFromMatrixScale(part.matrixWorld).multiply(scale);

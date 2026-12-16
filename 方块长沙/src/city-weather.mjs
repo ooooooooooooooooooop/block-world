@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {createRoadWetness} from './city-surfaces.mjs';
+import {clearActorPresentation, syncActorPresentation} from './actor-presentation.mjs';
 
 const COUNTS = Object.freeze({ low: 192, medium: 384, high: 768 });
 const VOLUME = Object.freeze([36, 24, 36]);
@@ -99,6 +100,9 @@ export const ROAD_DRYING_SECONDS = 24;
 export function createCityWeather(scene, { quality = 'medium', mobile = false } = {}) {
   const roadWetness = createRoadWetness({quality,mobile});
   let mode = 'clear';
+  let effectiveQuality = Object.hasOwn(COUNTS, quality) ? quality : 'medium';
+  const presentationOwner = {};
+  let lastCamera;
   let count = Object.hasOwn(COUNTS, quality) ? COUNTS[quality] : COUNTS.medium;
   let mesh = null;
   let disposed = false;
@@ -127,6 +131,7 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false } 
     },
     setQuality(value) {
       if (disposed || !Object.hasOwn(COUNTS, value)) return;
+      effectiveQuality = value;
       count = COUNTS[value];
       roadWetness.setQuality(value);
       if (mesh) mesh.geometry.instanceCount = count;
@@ -145,7 +150,11 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false } 
       nearRain = shelter === 'bridge' ? Math.max(0.15, nearRain - change) : Math.min(1, nearRain + change);
     },
     syncFrame(camera, originX = 0, originZ = 0, cover = 'outdoor') {
-      if (disposed || mode !== 'rain') return;
+      if (disposed) return;
+      if (lastCamera && lastCamera !== camera) clearActorPresentation(lastCamera, presentationOwner);
+      lastCamera = camera;
+      syncActorPresentation(camera, presentationOwner, mode, effectiveQuality, mobile);
+      if (mode !== 'rain') return;
       shelter = cover;
       mesh.visible = shelter !== 'interior';
       mesh.position.copy(camera.position);
@@ -161,6 +170,8 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false } 
     dispose() {
       if (disposed) return;
       disposed = true;
+      if (lastCamera) clearActorPresentation(lastCamera, presentationOwner);
+      lastCamera = undefined;
       if (!mesh) return;
       scene.remove(mesh);
       mesh.geometry.dispose();

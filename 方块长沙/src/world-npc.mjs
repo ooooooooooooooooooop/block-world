@@ -1,5 +1,6 @@
 import {CHARACTER_BODY} from './character.mjs';
 import {createVisualStaggerPolicy} from './frame-context.mjs';
+import {registerActorShelter} from './actor-presentation.mjs';
 
 // Both controllers receive the same per-world mobility object.
 const bellListeners=new WeakMap();
@@ -18,6 +19,24 @@ export function createWorldNpc({
 }){
   const visualPolicy=createVisualStaggerPolicy({nearDist:35,midDist:100,midHz:15,farHz:5,baseHz:60});
   let visualTime=0,visualTick=0,lastNpcFrame;
+  let playerCover;
+  const motionPreference=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const reducedMotion=()=>Boolean(visualDetails?.reducedMotion || motionPreference?.matches);
+  npcState.presentationReducedMotion=reducedMotion;
+  registerActorShelter(camera, mode=>{
+    if(mode!=='rain'){playerCover=undefined;return 'outdoor';}
+    const {x,y,z,groundY}=player, revision=npcState.spatialRevision;
+    const now=performance.now();
+    if(playerCover?.x===x&&playerCover.y===y&&playerCover.z===z&&playerCover.groundY===groundY&&
+      playerCover.revision===revision&&now<playerCover.expires)return playerCover.kind;
+    const floor=authoredSurface(x,z,groundY);
+    const kind=rainShelter({x,y:y+CHARACTER_BODY.eyeY,z},floor,entries.values());
+    playerCover={x,y,z,groundY,revision,kind,expires:now+100};
+    return kind;
+  }, value=>{
+    npcState.presentationQuality=value;
+    for(const npc of npcs)syncNpcPose(npc);
+  }, reducedMotion);
   function reactToBell(origin,radius){
     const fx=Math.sin(origin.heading),fz=-Math.cos(origin.heading);
     for(const npc of npcs){
@@ -94,15 +113,17 @@ export function createWorldNpc({
     const activity=citizenActivity(npc.citizen),behavior=citizenBehavior(activity,context);
     const mode=behavior==='selfie'?photoPose():behavior==='photo'?'photo':
       behavior==='walk'&&npc.locomotion==='walk'?'walk':'idle';
-    const umbrellaOpen=context.weather==='rain'&&context.shelter==='outdoor'&&!npc.citizen.interruptions.photo&&behavior!=='photo';
+    const umbrellaOpen=context.weather==='rain'&&context.shelter==='outdoor'&&!npc.citizen.interruptions.photo&&behavior!=='photo'&&behavior!=='selfie';
     const glowActive=npcState.clockSample ? npcState.clockSample.glow.npc>npcGlowThreshold : npcState.timeMode!=='day'&&npcState.facadeGlowCurrent>npcGlowThreshold;
     const handGlow=glowActive&&(behavior==='walk'||behavior==='look');
     const lantern=context.region!=='street';
     const previous=npc.poseState;
-    if(dt>0||!previous||previous.mode!==mode||previous.umbrellaOpen!==umbrellaOpen||previous.handGlow!==handGlow||previous.lantern!==lantern){
+    const quality=npcState.presentationQuality??'medium', reduced=npcState.presentationReducedMotion?.()??false;
+    if(dt>0||!previous||previous.mode!==mode||previous.umbrellaOpen!==umbrellaOpen||previous.handGlow!==handGlow||previous.lantern!==lantern||
+      previous.quality!==quality||previous.reduced!==reduced){
       npc.pose({mode,umbrellaOpen,handGlow,lantern,polish:streetPresence&&behavior==='look',phase:mode==='walk'?npc.gaitPhase:npc.citizen.phase,
-        speed:Math.hypot(npc.velocity?.x??0,npc.velocity?.z??0),dt});
-      npc.poseState={mode,umbrellaOpen,handGlow,lantern};
+        speed:Math.hypot(npc.velocity?.x??0,npc.velocity?.z??0),dt,quality,reducedMotion:reduced});
+      npc.poseState={mode,umbrellaOpen,handGlow,lantern,quality,reduced};
       npcState.peopleDirty=true;
     }
     npc.behavior=behavior;
@@ -274,7 +295,7 @@ export function createWorldNpc({
     npc.behavior=citizenBehavior(citizenActivity(npc.citizen),context);
     if(npc.root.rotation.y!==previousYaw)npcState.peopleDirty=true;
     npc.visualContext=context;
-    npc.visualDt=(npc.visualDt??0)+dt;
+    npc.visualDt=dt;
     if(dt===0)refreshNpcPose(npc,context);
   }
 

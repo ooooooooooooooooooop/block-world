@@ -3,9 +3,11 @@ import {createPixelPalette,boxSurfaceUV} from './pixel-surfaces.mjs';
 import {PLAYER_APPEARANCE_OPTIONS, normalizePlayerAppearance} from './player-appearance.mjs';
 import {vehicleProfile} from './scooter-contract.mjs';
 import {applyScooterPose, scooterSteer} from './scooter-model.mjs';
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+import {peopleVisual} from './shared-people-visuals.mjs';
 
 export const CHARACTER_PART_BUDGET = 48;
-export const CHARACTER_SURFACE_PART_LIMITS = {cloth:20,skin:5,flat:7,hair:7,leather:4,glow:1};
+export const CHARACTER_SURFACE_PART_LIMITS = Object.freeze({cloth:20,skin:5,flat:7,hair:7,leather:4,glow:1});
 // Metres from the standing shoe soles. Character and bicycle both face -Z.
 export const CHARACTER_BODY = Object.freeze({
   crownY:1.74, headHeight:.26, eyeY:1.611, hipY:.84, shoulderY:1.42,
@@ -218,7 +220,7 @@ export function setStreetProp(mount, visual, options) {
   }
 }
 
-function addHair(root, style, mat) {
+function addHair(root, style, mat, recipe, isNpc) {
   const hairBox = (name,w,h,d,x,y,z) => box(root,name,w,h,d,x,HEAD_CENTER+y,z,mat);
   hairBox('hair-cap',.173,.063,.19,0,.118,.004);
   if (style === 0) {
@@ -256,6 +258,59 @@ function addHair(root, style, mat) {
     }
     hairBox('hair-bob-back',.169,.14,.037,0,.022,.09);
   }
+  if(isNpc&&root.children.filter(mesh=>mesh.material===mat).length<CHARACTER_SURFACE_PART_LIMITS.hair){
+    hairBox('hair-crown-lock',.104,recipe.crown,.138,-.023,.145+recipe.crown*.26,.002);
+  }
+}
+
+function playerUmbrella() {
+  const pieces = [];
+  const ranges = [];
+  let offset=0;
+  function add(geometry, x, y, z) {
+    const count=geometry.attributes.position.count;
+    geometry.setAttribute('color',new THREE.BufferAttribute(new Float32Array(count*3),3));
+    pieces.push(geometry.translate(x,y,z));
+    ranges.push({offset,count});
+    offset+=count;
+  }
+  function rim(radius, height) {
+    return new THREE.CylinderGeometry(radius*.96,radius,height,8,1,false,Math.PI/8);
+  }
+  add(new THREE.BoxGeometry(.024,1.03,.024),0,.49,0);
+  add(rim(.57,.048),-.11,.983,.105);
+  add(rim(.48,.071),-.11,1.03,.105);
+  add(new THREE.BoxGeometry(.23,.028,.21),-.14,1.075,.106);
+  const geometry=mergeGeometries(pieces);
+  for(const part of pieces)part.dispose();
+  geometry.computeBoundingBox();
+  const openBounds=geometry.boundingBox, closedBounds=new THREE.Box3();
+  const mesh=new THREE.Mesh(geometry,new THREE.MeshLambertMaterial({vertexColors:true}));
+  mesh.name='player-umbrella';
+  mesh.receiveShadow=true;
+  mesh.userData.decorativeVisual=true;
+  mesh.raycast=(ray,hits)=>{if(mesh.visible)THREE.Mesh.prototype.raycast.call(mesh,ray,hits);};
+  let tint;
+  const setOpen=(open,cast,umbrellaColor)=>{
+    if(open&&tint!==umbrellaColor){
+      tint=umbrellaColor;
+      const canopy=new THREE.Color(tint);
+      const colors=[new THREE.Color(0x353941),canopy.clone().multiplyScalar(.67),canopy,
+        canopy.clone().lerp(new THREE.Color(0xf3eee2),.28)];
+      const buffer=geometry.attributes.color;
+      for(const [i,{offset,count}] of ranges.entries()){
+        const {r,g,b}=colors[i];
+        for(let j=offset;j<offset+count;j++)buffer.setXYZ(j,r,g,b);
+      }
+      buffer.needsUpdate=true;
+    }
+    mesh.visible=open;
+    mesh.castShadow=open&&cast;
+    mesh.userData.renderEnabled=open;
+    geometry.boundingBox=open?openBounds:closedBounds;
+  };
+  setOpen(false,false);
+  return {mesh,setOpen};
 }
 
 /** Create an original block-style person with feet on y=0 and face toward -Z. */
@@ -268,6 +323,7 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   const customPlayer = !isNpc && playerAppearance !== undefined
     ? normalizePlayerAppearance(playerAppearance)
     : null;
+  const recipe=peopleVisual({seed:variant});
   const style = ((Math.trunc(Number(variant) || 0) % 3) + 3) % 3;
   const shirtColor = new THREE.Color(customPlayer ? PLAYER_SHIRTS[customPlayer.shirtColor] : color);
   const shirt = material(shirtColor,'cloth',surfaces);
@@ -286,11 +342,14 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   rig.add(torso);
   torso.add(headFrame);
   const {hipY,shoulderY,shoulderX,sleeveWidth,headHeight,eyeY}=CHARACTER_BODY;
-  box(torso, 'shirt-body', .374,.548,.231,0,1.153,0,shirt);
+  const shirtWidth=isNpc&&recipe.id==='relaxed-hoodie'?.392:.374;
+  box(torso, 'shirt-body', shirtWidth,.548,.231,0,1.153,0,shirt);
   box(torso, 'neck', .103,.096,.104,0,1.452,0,skin);
-  box(torso, 'shirt-collar', .171,.05,.235,0,1.407,-.002,trim);
-  box(torso, 'shirt-button', .014,.014,.009,0,1.225,-.129,eyeWhite);
-  box(torso, 'shirt-pocket', .082,.086,.012,-.105,1.28,-.119,trim);
+  box(torso, 'shirt-collar', recipe.collar,.05,.235,0,1.407,-.002,trim);
+  if(!isNpc){
+    box(torso, 'shirt-button', .014,.014,.009,0,1.225,-.129,eyeWhite);
+    box(torso, 'shirt-pocket', .082,.086,.012,-.105,1.28,-.119,trim);
+  }
   const pelvis = box(rig,'pelvis',.289,PELVIS_HEIGHT,.207,0,hipY,0,trousers);
 
   box(headFrame, 'head', .165,headHeight,.181,0,HEAD_CENTER,0,skin);
@@ -303,7 +362,7 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   box(headFrame, 'nose', .028,.037,.033,0,1.575,-.099,skin);
   const mouth = box(headFrame, 'mouth', .039,.009,.006,0,MOUTH_SHAPES[0][2],-.092,ink);
   let hairStyle = customPlayer?.hairStyle??appearance?.style??style;
-  addHair(headFrame, hairStyle, hair);
+  addHair(headFrame, hairStyle, hair,recipe,isNpc);
 
   function applyFace({eyeShape, eyeSpacing, mouthShape}) {
     const shape = EYE_SHAPES[eyeShape];
@@ -333,7 +392,7 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
         mesh.geometry.dispose();
       }
       hairStyle = next.hairStyle;
-      addHair(headFrame, hairStyle, hair);
+      addHair(headFrame, hairStyle, hair,recipe,isNpc);
     }
     currentPlayer = next;
     return true;
@@ -345,6 +404,8 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   const elbows = [];
   const palms = [];
   const soles = [];
+  const soleMaterial=isNpc?material(recipe.sole,'leather',surfaces):null;
+  const shoeUpper=isNpc?material(SHOE,'cloth',surfaces):shoe;
   for (const side of [-1, 1]) {
     const arm = new THREE.Group();
     arm.name = side < 0 ? 'arm-left' : 'arm-right';
@@ -354,7 +415,7 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     const elbow=new THREE.Group(), palm=new THREE.Group();
     elbow.position.y=-UPPER_ARM;
     arm.add(elbow);
-    box(elbow,'sleeve-cuff',.085,.24,.105,0,-.105,0,shirt);
+    box(elbow,'sleeve-cuff',recipe.cuff,.24,.105,0,-.105,0,isNpc?trim:shirt);
     palm.position.y=-LOWER_ARM-HAND_REACH;
     elbow.add(palm);
     box(palm,'hand',.074,.099,.068,0,.026,0,skin);
@@ -373,7 +434,8 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     box(knee,'trouser-cuff',.113,.384,.122,0,-.171,0,trousers);
     foot.position.y=-SHIN;
     knee.add(foot);
-    box(foot,'shoe',.125,.084,CHARACTER_BODY.shoeLength,0,.042-ANKLE_Y,-.058,shoe);
+    box(foot,'shoe',.125,isNpc?.065:.084,CHARACTER_BODY.shoeLength,0,(isNpc?.0515:.042)-ANKLE_Y,-.058,shoeUpper);
+    if(isNpc)box(foot,'shoe-sole',.127,.019,CHARACTER_BODY.shoeLength,0,.0095-ANKLE_Y,-.058,soleMaterial);
     const sole = new THREE.Object3D();
     sole.position.set(0,-ANKLE_Y,-.058);
     foot.add(sole);
@@ -391,12 +453,12 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     capParts.push(box(headFrame,'cap-crown',.203,.056,.205,0,1.759,.003,trim),
       box(headFrame,'cap-brim',.18,.023,.085,0,1.742,-.124,trim));
   }
-  if(outerwear)box(torso,'scarf',.147,.061,.155,0,1.437,-.029,trim);
+  if(outerwear&&!isNpc)box(torso,'scarf',.147,.061,.155,0,1.437,-.029,trim);
 
   const bag=appearance?.bag??(!isNpc||style===1?1:0);
   if (bag===1) {
     box(torso,'travel-bag',.264,.371,.118,0,1.19,.167,trim);
-    box(torso,'bag-pocket',.205,.142,.030,0,1.109,.231,shirt);
+    box(torso,'bag-pocket',.231,.085,.033,0,1.309,.231,shirt);
   }
   if(bag===2){
     box(torso,'crossbody-bag',.164,.174,.064,.145,1.013,-.141,trim);
@@ -405,12 +467,20 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     box(palms[0],'tote-bag',.129,.243,.187,0,-.204,.012,trim);
     box(palms[0],'tote-handle',.044,.106,.083,0,-.051,.002,shirt);
   }
+  if(isNpc){
+    // The base kit plus two reserved canopy pieces, including when folded.
+    const clothUsed=16+(outerwear===1||outerwear===2?2:0)+(bag?2:0);
+    box(torso,'shirt-hem',shirtWidth+.004,recipe.hem,.238,0,.883+recipe.hem/2,0,trim);
+    if(bag===1&&clothUsed+2<=CHARACTER_SURFACE_PART_LIMITS.cloth)for(const side of [-1,1]){
+      box(torso,'backpack-strap',.027,.295,.015,side*.115,1.255,-.123,trim).rotation.z=side*.09;
+    }
+  }
   const cameraProp = new THREE.Group(); cameraProp.name = 'travel-camera';
   cameraProp.position.set(0,.042,-.042); palms[0].add(cameraProp);
   const cameraParts = [
     box(cameraProp,'camera-body',.127,.080,.047,0,0,0,shoe),
     box(cameraProp,'camera-lens',.048,.048,.040,0,0,-.036,ink),
-    box(cameraProp,'camera-glass',.031,.031,.007,0,0,-.059,trim),
+    box(cameraProp,'camera-glass',.031,.031,.007,0,0,-.059,isNpc?eyeWhite:trim),
   ];
   for (const part of cameraParts) part.userData.renderEnabled = false;
   cameraProp.visible = false;
@@ -420,16 +490,18 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   if(isNpc){
     umbrella.name='umbrella';glow.name='hand-glow';
     rig.add(umbrella,glow);
-    const canopy=material(appearance?.umbrellaColor??0x335873,'cloth',surfaces);
+    const canopy=material(appearance?.umbrellaColor??recipe.umbrella,'cloth',surfaces);
+    const canopyEdge=material(canopy.color.clone().multiplyScalar(.72),'cloth',surfaces);
     umbrellaParts.push(
       box(umbrella,'umbrella-handle',.022,1.01,.022,0,.48,0,shoe),
-      box(umbrella,'umbrella-canopy',1.06,.045,1.08,-.12,.983,.11,canopy),
+      box(umbrella,'umbrella-canopy',1.06,.045,1.08,-.12,.983,.11,canopyEdge),
       box(umbrella,'umbrella-crown',.82,.061,.85,-.12,1.03,.11,canopy),
     );
     const warm=new THREE.MeshBasicMaterial({color:0xffb86b});
     warm.userData.pixelSurface='glow';
     glowPart=box(glow,'warm-light',1,1,1,0,0,0,warm);
   }
+  let rainGear;
   const grip=new THREE.Vector3();
   const streetHand = isNpc?null:new THREE.Group();
   if (streetHand) {
@@ -466,13 +538,36 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   const solveArm=limbSolver(UPPER_ARM,LOWER_ARM+HAND_REACH,1);
   const solveLeg=limbSolver(THIGH,SHIN,-1);
   const target=new THREE.Vector3();
+  const footPitch=new THREE.Quaternion();
+  const umbrellaRotation=new THREE.Quaternion();
+  const contact=root.userData.walkContact={spread:0,center:0};
+  let stride=0, rainOpen=false, rainCast=false, presentationReduced=false, presentationQuality;
+  let umbrellaAllowed=false, freeArmX=0, umbrellaShadowChanged=false;
+  const syncUmbrella=()=>{
+    if(isNpc)return;
+    const open=rainOpen&&umbrellaAllowed&&root.visible&&!streetHand.userData.visual&&!root.userData.streetToyHand&&
+      !root.userData.streetToyPose;
+    if(open&&!rainGear){
+      rainGear=playerUmbrella();
+      palms[1].add(rainGear.mesh);
+    }
+    if(!rainGear)return;
+    arms[1].rotation.x=open?.48:freeArmX;
+    if(open){
+      umbrellaRotation.copy(arms[1].quaternion).multiply(elbows[1].quaternion).multiply(palms[1].quaternion);
+      rainGear.mesh.quaternion.copy(umbrellaRotation.invert());
+    }
+    umbrellaShadowChanged ||= rainGear.mesh.castShadow!==Boolean(open&&rainCast);
+    rainGear.setOpen(open,rainCast,appearance?.umbrellaColor??(root.userData.peopleVisual??recipe).umbrella);
+  };
   const {saddle,gripX,gripY,gripZ,steeringPivotZ,pedalX,pedalY,pedalTravelZ}=CHARACTER_BIKE_CONTACTS;
   const seatContact=new THREE.Object3D();
   seatContact.position.y=-PELVIS_HEIGHT/2;
   pelvis.add(seatContact);
-  function pose({mode='idle',steer=0,phase=0,speed=0,run=false,dt=0,polish=false,idlePhase=phase,
+  function pose({mode='idle',steer=0,phase=0,speed,run=false,dt=0,polish=false,idlePhase=phase,
     umbrellaOpen=false,handGlow=false,lantern=false,bikePitch=0,bikeLean=0,
-    pitch=bikePitch,lean=bikeLean,trick=null}={}) {
+    pitch=bikePitch,lean=bikeLean,trick=null,quality=presentationQuality??'medium',reducedMotion=presentationReduced,photo=false}={}) {
+    if(rainGear?.mesh.visible)arms[1].rotation.x=freeArmX;
     const scooter=mode==='scooter', cycling=mode==='bike'||scooter;
     const jumping=mode==='jump';
     const seated=mode==='seated', carrying=Boolean(streetHand?.userData.visual)&&!cycling;
@@ -505,13 +600,29 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     const duck=headToy?.name==='street-toy-bouncing-duck-hat';
     if(duck)headToy.position.y=toy?.kind==='nod'?.15*Math.sin(toy.progress*Math.PI):walking?.062*Math.abs(Math.sin(phase)):0;
     for(const cap of capParts)cap.visible=!duck;
-    const open=isNpc&&umbrellaOpen&&!photographing&&mode!=='stand'&&mode!=='wave';
+    umbrellaAllowed=!photo&&(mode==='walk'||mode==='idle'||mode==='stand');
+    const open=isNpc&&umbrellaOpen&&(mode==='walk'||mode==='idle')&&!trick;
     const lit=isNpc&&appearance?.nightGlow&&handGlow&&!photographing&&mode!=='stand'&&mode!=='wave';
-    const swing=walking?Math.sin(phase)*(run?.55:.36):0;
+    const recipeStride=(root.userData.peopleVisual??recipe).stride;
+    const grounded=!cycling&&!seated&&!jumping&&!photographing;
+    const goal=walking&&Number.isFinite(speed)?THREE.MathUtils.clamp(speed/(run?4.2:1.7),0,1):0;
+    stride=grounded?THREE.MathUtils.lerp(stride,goal,blend):0;
+    if(stride<.001)stride=0;
+    const realGait=Number.isFinite(speed)||stride>0;
+    const swing=realGait?Math.sin(phase)*stride*recipeStride*(run?.47:.33):walking?Math.sin(phase)*(run?.55:.36):0;
+    const stepTravel=realGait?Math.sin(phase)*stride*recipeStride*(run?.265:.21):0;
+    const sway=grounded&&!reducedMotion&&quality!=='low'?stride*Math.sin(phase)*.045:0;
+    const bob=grounded&&!reducedMotion&&quality!=='low'?stride*(1-Math.cos(phase*2))*.008:0;
+    torso.rotation.y=sway?-sway:0;
+    pelvis.rotation.y=sway;
+    torso.position.y+=bob;
+    contact.spread=Math.abs(stepTravel)*2;
+    contact.center=-.058+.33*stepTravel*Math.cos(phase);
     for(let i=0;i<2;i++) {
       const side=i?1:-1, arm=arms[i], leg=legs[i], elbow=elbows[i], palm=palms[i];
       const {knee,foot}=knees[i];
       arm.position.set(side*shoulderX,shoulderY,0).applyAxisAngle(X_AXIS,torso.rotation.x).add(torso.position);
+      arm.position.z+=side*shoulderX*Math.sin(sway);
       leg.position.set(side*(scooter?.146:cycling?.102:.087),pelvis.position.y,pelvis.position.z);
       if(cycling){
         const sin=Math.sin(steer),cos=Math.cos(steer);
@@ -535,8 +646,8 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
       }
       const gesture=i===1&&!photographing?toy?.kind:null;
       const wave=((mode==='selfie'||mode==='wave'||mode==='group-photo')&&!carrying||gesture==='wave')&&i===1;
-      const shoulder=polish&&walking&&run?Math.sin(phase)*.04:0;
-      const idleSway=polish&&mode==='idle'?Math.sin(idlePhase)*.025:0;
+      const shoulder=!realGait&&!reducedMotion&&polish&&walking&&run?Math.sin(phase)*.04:0;
+      const idleSway=!reducedMotion&&quality!=='low'&&polish&&mode==='idle'?Math.sin(idlePhase)*.025:0;
       const raise=gesture==='sip'||gesture==='blow'||gesture==='horn';
       const clap=trick?.action==='clap';
       const ax=clap?1.32:raise?1.48:gesture==='gift'?1.57:(carrying||toyHand)&&i===1?(photographing?1.08:.66):jumping?(i?.45:1.20):photographing&&i===0?.83:open&&i===1?.48:lit&&i===0?.31:
@@ -549,6 +660,23 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
       const bentArm=(carrying||toyHand)&&i===1||photographing&&i===0;
       elbow.rotation.set(raise?1.2:gesture==='gift'?0:bentArm?.65:0,0,0);
       palm.rotation.set(0,0,0);
+      if(grounded&&realGait){
+        const lift=Math.max(0,-side*Math.cos(phase))*stride;
+        const pitch=lift*(quality==='low'?.075:.13);
+        const soleLift=lift*(quality==='low'?.021:.024);
+        // The lower edge of the heel remains above the support plane.
+        footPitch.setFromAxisAngle(X_AXIS,pitch);
+        target.copy(soles[i].position).applyQuaternion(footPitch).negate();
+        target.x=leg.position.x;
+        target.y+=soleLift+Math.sin(pitch)*CHARACTER_BODY.shoeLength*.5;
+        target.z+=side*stepTravel-.058;
+        // The support foot has a fixed world height. Lower the hip just enough
+        // for the prescribed ankle target to remain within the two-link reach.
+        const reach=Math.abs(target.z);
+        leg.position.y=Math.min(hipY,target.y+Math.sqrt((THIGH+SHIN)**2-reach**2));
+        foot.quaternion.copy(solveLeg(leg,knee,target)).invert().multiply(footPitch);
+        continue;
+      }
       leg.rotation.x+=((seated?Math.PI/2:jumping?(i?.46:.82):walking?swing*.55*(i?1:-1):0)-leg.rotation.x)*blend;
       leg.rotation.y=leg.rotation.z=0;
       knee.rotation.x=seated?-Math.PI/2:jumping?(i?-.99:-1.27):0;
@@ -567,14 +695,25 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
       glowPart.userData.renderEnabled=Boolean(lit);
       glowPart.scale.set(lantern?.13:.12,lantern?.15:.17,lantern?.13:.02);
     }
-    root.userData.pose=mode;root.userData.speed=speed;
+    freeArmX=arms[1].rotation.x;
+    syncUmbrella();
+    root.userData.pose=mode;root.userData.speed=speed??0;
+  }
+  function presentWeather({open,quality,mobile,reducedMotion}){
+    rainOpen=open;
+    rainCast=quality==='high'&&!mobile;
+    if(quality){presentationQuality=quality;presentationReduced=reducedMotion;}
+    syncUmbrella();
+    const shadowChanged=umbrellaShadowChanged;
+    umbrellaShadowChanged=false;
+    return shadowChanged;
   }
   // Standing heights are stable across pose changes. Contact points follow the
   // active rig and are returned in world space, including the caller's transform.
   function getBodyAnchors() {
     let topY=CHARACTER_BODY.crownY;
     for(const mesh of headFrame.children){
-      if(mesh.material===hair)topY=Math.max(topY,mesh.position.y+mesh.geometry.parameters.height/2);
+      if(mesh.name.startsWith('hair-'))topY=Math.max(topY,mesh.position.y+mesh.geometry.parameters.height/2);
     }
     return {eyeY,crownY:CHARACTER_BODY.crownY,topY};
   }
@@ -584,5 +723,6 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   }
   pose();
   return {root,arms,legs,pose,getBodyAnchors,getContactPoints,
-    setStreetProp:(visual,options)=>{if(streetHand)setStreetProp(streetHand,visual,options);}, ...(!isNpc && {setPlayerAppearance})};
+    setStreetProp:(visual,options)=>{if(streetHand){setStreetProp(streetHand,visual,options);syncUmbrella();}},
+    ...(!isNpc && {setPlayerAppearance,presentWeather})};
 }
