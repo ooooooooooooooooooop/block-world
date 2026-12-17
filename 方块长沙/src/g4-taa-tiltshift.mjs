@@ -98,7 +98,7 @@ vec3 ycocgToRgb(vec3 ycocg) {
 }
 
 void main() {
-  vec2 unjitteredUv = clamp(screenUv - jitterUv, 0.0, 1.0);
+  vec2 unjitteredUv = clamp(screenUv + jitterUv, 0.0, 1.0);
   vec4 currentSample = texture2D(currentColor, unjitteredUv);
   float rawAlpha = texture2D(currentColor, screenUv).a;
 
@@ -175,7 +175,7 @@ void main() {
     return;
   }
 
-  vec2 depthUv = clamp(screenUv - uJitterUv, 0.0, 1.0);
+  vec2 depthUv = clamp(screenUv + uJitterUv, 0.0, 1.0);
   float depth = texture2D(depthTexture, depthUv).r;
   float viewZ = depth >= 1.0 ? clipPlanes.y : linearDepth(depth);
   float depthDelta = abs(viewZ - focusDistanceMeters);

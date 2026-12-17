@@ -162,7 +162,7 @@ test('Ping-Pong anti-feedback loop, no mainTarget writeback, and alpha preservat
   assert.match(frag, /invViewProjection/);
   assert.match(frag, /prevViewProjection/);
   assert.match(frag, /historyClampGamma/);
-  assert.match(frag, /vec2 unjitteredUv = clamp\(screenUv - jitterUv, 0\.0, 1\.0\);/);
+  assert.match(frag, /vec2 unjitteredUv = clamp\(screenUv \+ jitterUv, 0\.0, 1\.0\);/);
   assert.match(frag, /float depth = texture2D\(depthTexture, unjitteredUv\)\.r;/);
   assert.match(frag, /float rawAlpha = texture2D\(currentColor, screenUv\)\.a;/);
   assert.match(frag, /gl_FragColor = vec4\(resolved, rawAlpha\);/);
@@ -264,7 +264,7 @@ test('TAA samples depth with unjitteredUv and strictly preserves unjittered pixe
   const tsFrag = tsDraw.material.fragmentShader;
 
   // Depth sampling must use the same clamped unjittered UV as color sampling
-  assert.match(taaFrag, /vec2 unjitteredUv = clamp\(screenUv - jitterUv, 0\.0, 1\.0\);/);
+  assert.match(taaFrag, /vec2 unjitteredUv = clamp\(screenUv \+ jitterUv, 0\.0, 1\.0\);/);
   assert.match(taaFrag, /vec4 currentSample = texture2D\(currentColor, unjitteredUv\);/);
   assert.match(taaFrag, /float depth = texture2D\(depthTexture, unjitteredUv\)\.r;/);
   assert.doesNotMatch(taaFrag, /texture2D\(depthTexture,\s*screenUv\)/);
@@ -374,7 +374,7 @@ test('Tilt-Shift pass aligns depth sampling via uJitterUv when TAA is active and
   const tsDrawTaaOn = draws[1];
   const tsFrag = tsDrawTaaOn.material.fragmentShader;
   assert.match(tsFrag, /uniform vec2 uJitterUv;/);
-  assert.match(tsFrag, /clamp\(screenUv - uJitterUv, 0\.0, 1\.0\)/);
+  assert.match(tsFrag, /clamp\(screenUv \+ uJitterUv, 0\.0, 1\.0\)/);
   assert.doesNotMatch(tsFrag, /texture2D\(depthTexture,\s*screenUv\)/);
   assert.ok(tsDrawTaaOn.uniforms.uJitterUv);
   assert.ok(Math.abs(tsDrawTaaOn.uniforms.uJitterUv.x - jitter.uvOffsetX) < 1e-12);
@@ -388,6 +388,81 @@ test('Tilt-Shift pass aligns depth sampling via uJitterUv when TAA is active and
   assert.ok(tsDrawTaaOff.uniforms.uJitterUv);
   assert.equal(tsDrawTaaOff.uniforms.uJitterUv.x, 0);
   assert.equal(tsDrawTaaOff.uniforms.uJitterUv.y, 0);
+
+  module.dispose();
+});
+
+test('End-to-end projection jitter to shader sampling closure hits uv_jittered with residual < 1e-6', () => {
+  const { module, draws, context, runPass } = createFixture({
+    taaEnabled: true,
+    tiltShiftEnabled: true,
+    focusDistanceMeters: 35,
+    apertureFStop: 2.0,
+    tiltShiftBlurPx: 8.0,
+  });
+  const width = 120;
+  const height = 80;
+  const worldPoint = new THREE.Vector3(12.5, 8.25, -14.0);
+
+  const persp = new THREE.PerspectiveCamera(60, width / height, 0.5, 900);
+  persp.position.set(10, 20, 30);
+  persp.lookAt(0, 0, 0);
+  persp.updateMatrixWorld();
+
+  const ortho = new THREE.OrthographicCamera(-50, 50, 50, -50, 1.0, 500.0);
+  ortho.position.set(10, 20, 30);
+  ortho.lookAt(0, 0, 0);
+  ortho.updateMatrixWorld();
+
+  for (const cam of [persp, ortho]) {
+    const ndcUnjittered = worldPoint.clone().project(cam);
+    const p = new THREE.Vector2(
+      ndcUnjittered.x * 0.5 + 0.5,
+      ndcUnjittered.y * 0.5 + 0.5,
+    );
+
+    const jitter = module.applyJitter(cam, width, height);
+    const ndcJittered = worldPoint.clone().project(cam);
+    const uvJittered = new THREE.Vector2(
+      ndcJittered.x * 0.5 + 0.5,
+      ndcJittered.y * 0.5 + 0.5,
+    );
+
+    context.camera = cam;
+    const drawStart = draws.length;
+    runPass();
+    const taaDraw = draws[drawStart];
+    const tsDraw = draws[drawStart + 1];
+
+    const taaFrag = taaDraw.material.fragmentShader;
+    const tsFrag = tsDraw.material.fragmentShader;
+    assert.match(taaFrag, /vec2 unjitteredUv = clamp\(screenUv \+ jitterUv, 0\.0, 1\.0\);/);
+    assert.match(tsFrag, /vec2 depthUv = clamp\(screenUv \+ uJitterUv, 0\.0, 1\.0\);/);
+
+    const jTaa = taaDraw.material.uniforms.jitterUv.value;
+    const jTs = tsDraw.uniforms.uJitterUv;
+    assert.ok(Math.abs(jTaa.x - jitter.uvOffsetX) < 1e-12);
+    assert.ok(Math.abs(jTaa.y - jitter.uvOffsetY) < 1e-12);
+    assert.ok(Math.abs(jTs.x - jitter.uvOffsetX) < 1e-12);
+    assert.ok(Math.abs(jTs.y - jitter.uvOffsetY) < 1e-12);
+
+    // Output pixel at screenUv = p samples clamp(p + j, 0.0, 1.0)
+    const sampledTaaUv = new THREE.Vector2(
+      Math.min(1, Math.max(0, p.x + jTaa.x)),
+      Math.min(1, Math.max(0, p.y + jTaa.y)),
+    );
+    const sampledTsUv = new THREE.Vector2(
+      Math.min(1, Math.max(0, p.x + jTs.x)),
+      Math.min(1, Math.max(0, p.y + jTs.y)),
+    );
+
+    const taaResidual = sampledTaaUv.distanceTo(uvJittered);
+    const tsResidual = sampledTsUv.distanceTo(uvJittered);
+    assert.ok(taaResidual < 1e-6, `TAA residual ${taaResidual} >= 1e-6 for ${cam.type}`);
+    assert.ok(tsResidual < 1e-6, `Tilt-Shift residual ${tsResidual} >= 1e-6 for ${cam.type}`);
+
+    assert.equal(module.restoreJitter(cam), true);
+  }
 
   module.dispose();
 });
