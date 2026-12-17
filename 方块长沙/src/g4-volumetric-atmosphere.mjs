@@ -27,10 +27,14 @@ void main() {
 const SHARED_DEPTH_GLSL = /* glsl */`
 uniform sampler2D uSceneDepth;
 uniform vec2 uClipPlanes;
+uniform float uIsOrthographic;
 
 float linearizeDepth(float depth) {
   float nearPlane = uClipPlanes.x;
   float farPlane = uClipPlanes.y;
+  if (uIsOrthographic > 0.5) {
+    return mix(nearPlane, farPlane, depth);
+  }
   return nearPlane / max(1.0 - depth * (1.0 - nearPlane / max(farPlane, nearPlane + 1e-4)), 1e-6);
 }
 `;
@@ -94,8 +98,9 @@ void main() {
 
   float rawDepth = texture2D(uSceneDepth, vUv).r;
   bool isSky = rawDepth >= 0.99999;
+  vec3 rayOrigin = uIsOrthographic > 0.5 ? reconstructWorldPos(vUv, 0.0) : uCameraPosition;
   vec3 worldTarget = reconstructWorldPos(vUv, isSky ? 1.0 : rawDepth);
-  vec3 rayVec = worldTarget - uCameraPosition;
+  vec3 rayVec = worldTarget - rayOrigin;
   float sceneDist = length(rayVec);
   vec3 rayDir = rayVec / max(sceneDist, 1e-5);
   float marchDist = min(isSky ? uMaxDistance : sceneDist, uMaxDistance);
@@ -124,7 +129,7 @@ void main() {
     if (i >= uRaymarchSteps) break;
     float frac = (float(i) + jitter) / stepsF;
     float dist = frac * marchDist;
-    vec3 samplePos = uCameraPosition + rayDir * dist;
+    vec3 samplePos = rayOrigin + rayDir * dist;
 
     // Xiangjiang low-altitude morning/river mist exponential height falloff.
     float heightAboveRiver = max(samplePos.y - uRiverBaseHeight, 0.0);
@@ -363,6 +368,7 @@ function createResources(width, height) {
 
   const sceneDepth = { value: null };
   const clipPlanes = { value: new THREE.Vector2(0.1, 1000) };
+  const isOrthographic = { value: 0 };
   const quarterSize = { value: new THREE.Vector2(quarterWidth, quarterHeight) };
   const mistColor = { value: new THREE.Color(0.68, 0.79, 0.88) };
   const aerialPerspectiveStrength = { value: DEFAULT_VOLUMETRIC_CONFIG.aerialPerspectiveStrength };
@@ -371,6 +377,7 @@ function createResources(width, height) {
   const raymarchMaterial = makePassMaterial(VOLUMETRIC_RAYMARCH_SHADER, {
     uSceneDepth: sceneDepth,
     uClipPlanes: clipPlanes,
+    uIsOrthographic: isOrthographic,
     uInverseProjection: { value: new THREE.Matrix4() },
     uCameraWorldMatrix: { value: new THREE.Matrix4() },
     uCameraPosition: { value: new THREE.Vector3() },
@@ -394,6 +401,7 @@ function createResources(width, height) {
   const denoiseMaterial = makePassMaterial(VOLUMETRIC_DENOISE_SHADER, {
     uSceneDepth: sceneDepth,
     uClipPlanes: clipPlanes,
+    uIsOrthographic: isOrthographic,
     uQuarterVolumetric: { value: null },
     uQuarterTexel: { value: new THREE.Vector2(1 / quarterWidth, 1 / quarterHeight) },
   });
@@ -401,6 +409,7 @@ function createResources(width, height) {
   const upsampleMaterial = makePassMaterial(VOLUMETRIC_UPSAMPLE_SHADER, {
     uSceneDepth: sceneDepth,
     uClipPlanes: clipPlanes,
+    uIsOrthographic: isOrthographic,
     uSceneColor: { value: null },
     uVolumetric: { value: null },
     uQuarterSize: quarterSize,
@@ -430,6 +439,7 @@ function createResources(width, height) {
     quarterTarget,
     denoiseTarget,
     outputTarget,
+    outputTargetAlt: null,
   };
 }
 
@@ -486,6 +496,7 @@ export function createG4VolumetricAtmosphere(renderPipeline, options = {}) {
       quarterTarget,
       denoiseTarget,
       outputTarget,
+      outputTargetAlt,
     } = resources;
     raymarchMaterial.uniforms.uSceneDepth.value = null;
     denoiseMaterial.uniforms.uQuarterVolumetric.value = null;
@@ -499,8 +510,9 @@ export function createG4VolumetricAtmosphere(renderPipeline, options = {}) {
       quarterTarget,
       denoiseTarget,
       outputTarget,
+      outputTargetAlt,
     ]) {
-      resource.dispose();
+      resource?.dispose();
     }
     resources = undefined;
     lastFrameDrawCalls = 0;
@@ -524,13 +536,16 @@ export function createG4VolumetricAtmosphere(renderPipeline, options = {}) {
     if (!resources) return 0;
     return computeRenderTargetBytes(resources.quarterTarget)
       + computeRenderTargetBytes(resources.denoiseTarget)
-      + computeRenderTargetBytes(resources.outputTarget);
+      + computeRenderTargetBytes(resources.outputTarget)
+      + computeRenderTargetBytes(resources.outputTargetAlt);
   }
 
-  function volumetricPass({ renderer, camera, depthTexture, resolution, colorTexture }) {
+  function volumetricPass({ renderer, camera, depthTexture, resolution, colorTexture, colorTarget }) {
     lastFrameDrawCalls = 0;
     if (!isActive() || !renderer || !depthTexture || !colorTexture) return;
-    if (!camera?.isPerspectiveCamera || camera.reversedDepth) return;
+    const isPerspective = Boolean(camera?.isPerspectiveCamera);
+    const isOrthographic = Boolean(camera?.isOrthographicCamera);
+    if ((!isPerspective && !isOrthographic) || camera.reversedDepth) return;
     const width = Math.floor(resolution?.x ?? 0);
     const height = Math.floor(resolution?.y ?? 0);
     if (width <= 0 || height <= 0) return;
@@ -551,6 +566,14 @@ export function createG4VolumetricAtmosphere(renderPipeline, options = {}) {
       outputTarget,
     } = resources;
 
+    // Anti-feedback-loop alias double buffering: switch to lazy-allocated alt target when input aliases primary output.
+    const primaryAliasesInput = colorTexture === outputTarget.texture || colorTarget === outputTarget;
+    let activeOut = outputTarget;
+    if (primaryAliasesInput) {
+      resources.outputTargetAlt ??= createHdrTarget(width, height);
+      activeOut = resources.outputTargetAlt;
+    }
+
     const quarterWidth = Math.max(1, Math.ceil(width / 4));
     const quarterHeight = Math.max(1, Math.ceil(height / 4));
     if (quarterTarget.width !== quarterWidth || quarterTarget.height !== quarterHeight) {
@@ -559,6 +582,9 @@ export function createG4VolumetricAtmosphere(renderPipeline, options = {}) {
     }
     if (outputTarget.width !== width || outputTarget.height !== height) {
       outputTarget.setSize(width, height);
+    }
+    if (resources.outputTargetAlt && (resources.outputTargetAlt.width !== width || resources.outputTargetAlt.height !== height)) {
+      resources.outputTargetAlt.setSize(width, height);
     }
 
     // Project sun direction to screen UV for Tyndall shaft visibility probing.
@@ -571,6 +597,7 @@ export function createG4VolumetricAtmosphere(renderPipeline, options = {}) {
     const ru = raymarchMaterial.uniforms;
     ru.uSceneDepth.value = depthTexture;
     ru.uClipPlanes.value.set(camera.near, camera.far);
+    ru.uIsOrthographic.value = isOrthographic ? 1 : 0;
     ru.uInverseProjection.value.copy(camera.projectionMatrixInverse);
     ru.uCameraWorldMatrix.value.copy(camera.matrixWorld);
     ru.uCameraPosition.value.copy(camera.position);
@@ -615,13 +642,13 @@ export function createG4VolumetricAtmosphere(renderPipeline, options = {}) {
       renderer.setRenderTarget(denoiseTarget);
       renderer.render(scene, screenCamera);
 
-      // Pass 3: Full-res depth-aware bilateral upsample & HDR composite into isolated outputTarget.
+      // Pass 3: Full-res depth-aware bilateral upsample & HDR composite into isolated non-aliasing output target.
       mesh.material = upsampleMaterial;
-      renderer.setRenderTarget(outputTarget);
+      renderer.setRenderTarget(activeOut);
       renderer.render(scene, screenCamera);
 
       lastFrameDrawCalls = 3;
-      return outputTarget;
+      return activeOut;
     } finally {
       renderer.setRenderTarget(previousTarget, previousFace, previousMip);
       renderer.autoClear = previousAutoClear;
@@ -695,6 +722,8 @@ export function createG4VolumetricAtmosphere(renderPipeline, options = {}) {
     const quarterBytes = computeRenderTargetBytes(resources?.quarterTarget);
     const denoiseBytes = computeRenderTargetBytes(resources?.denoiseTarget);
     const outputBytes = computeRenderTargetBytes(resources?.outputTarget);
+    const outputAltBytes = computeRenderTargetBytes(resources?.outputTargetAlt);
+    const targetCount = resources ? (resources.outputTargetAlt ? 4 : 3) : 0;
     return {
       active,
       disposed,
@@ -718,7 +747,7 @@ export function createG4VolumetricAtmosphere(renderPipeline, options = {}) {
       allocatedBytes,
       bytes: allocatedBytes,
       targets: {
-        count: resources ? 3 : 0,
+        count: targetCount,
         quarter: resources
           ? { width: resources.quarterTarget.width, height: resources.quarterTarget.height, bytes: quarterBytes }
           : null,
@@ -727,6 +756,9 @@ export function createG4VolumetricAtmosphere(renderPipeline, options = {}) {
           : null,
         output: resources
           ? { width: resources.outputTarget.width, height: resources.outputTarget.height, bytes: outputBytes }
+          : null,
+        outputAlt: resources?.outputTargetAlt
+          ? { width: resources.outputTargetAlt.width, height: resources.outputTargetAlt.height, bytes: outputAltBytes }
           : null,
       },
     };

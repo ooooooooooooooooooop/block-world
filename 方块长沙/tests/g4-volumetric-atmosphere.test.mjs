@@ -345,3 +345,129 @@ test('guards missing depth/perspective camera and restores renderer state on dra
   assert.equal(fx.renderer.getRenderTarget(), fx.mainTarget);
   assert.equal(fx.renderer.autoClear, true);
 });
+
+test('prevents feedback loop via lazy-allocated alias output target and tracks its bytes until downgrade/dispose', (t) => {
+  const fx = createFixture();
+  t.after(fx.cleanup);
+
+  fx.volumetric.setQuality('high');
+
+  // Frame 1: normal mainTarget input -> allocates primary outputTarget only (3 targets).
+  const out1 = fx.run();
+  assert.ok(out1?.isWebGLRenderTarget);
+  const expectedBase = (2 * 320 * 180 + 1280 * 720) * 8;
+  assert.equal(fx.volumetric.evidence().targets.count, 3);
+  assert.equal(fx.volumetric.evidence().targets.outputAlt, null);
+  assert.equal(fx.volumetric.evidence().allocatedBytes, expectedBase);
+
+  // Frame 2: feed out1.texture / out1 back as colorTexture / colorTarget -> must switch to lazy outputTargetAlt.
+  fx.input.colorTexture = out1.texture;
+  fx.input.colorTarget = out1;
+  const out2 = fx.run();
+  assert.ok(out2?.isWebGLRenderTarget);
+  assert.notEqual(out2, out1, 'must switch away from aliased primary outputTarget');
+  assert.notEqual(out2.texture, out1.texture);
+  assert.equal(out2.depthBuffer, false);
+  assert.equal(out2.texture.type, THREE.HalfFloatType);
+  assert.equal(out2.texture.colorSpace, THREE.LinearSRGBColorSpace);
+
+  const upsampleDraw2 = fx.draws[5];
+  assert.equal(upsampleDraw2.target, out2);
+  assert.equal(upsampleDraw2.boundTextures.includes(out2.texture), false, 'never sample write target');
+  assert.equal(upsampleDraw2.boundTextures.includes(out1.texture), true, 'safely sample previous output');
+
+  const expectedWithAlt = (2 * 320 * 180 + 2 * 1280 * 720) * 8;
+  const evAlt = fx.volumetric.evidence();
+  assert.equal(evAlt.targets.count, 4);
+  assert.equal(evAlt.targets.outputAlt.bytes, 1280 * 720 * 8);
+  assert.equal(evAlt.allocatedBytes, expectedWithAlt);
+  assert.equal(fx.volumetric.allocatedBytes, expectedWithAlt);
+
+  // Frame 3: feed only colorTexture = out1.texture (without colorTarget) -> still detects texture alias.
+  fx.input.colorTarget = undefined;
+  fx.input.colorTexture = out1.texture;
+  const out3 = fx.run();
+  assert.equal(out3, out2);
+
+  // Frame 4: feed out2 back -> ping-pongs cleanly to out1 with no extra allocation.
+  fx.input.colorTexture = out2.texture;
+  fx.input.colorTarget = out2;
+  const out4 = fx.run();
+  assert.equal(out4, out1);
+  assert.equal(fx.volumetric.evidence().targets.count, 4);
+  assert.equal(fx.volumetric.evidence().allocatedBytes, expectedWithAlt);
+
+  // Downgrade to medium -> releases all 4 targets and zeroes allocatedBytes.
+  fx.volumetric.setQuality('medium');
+  assert.equal(fx.volumetric.evidence().allocatedBytes, 0);
+  assert.equal(fx.volumetric.evidence().targets.count, 0);
+
+  // Re-enable, trigger alt allocation, then dispose() -> all 4 targets disposed and bytes zeroed.
+  fx.volumetric.setQuality('ultra');
+  fx.input.colorTexture = fx.mainTarget.texture;
+  fx.input.colorTarget = fx.mainTarget;
+  const reOut1 = fx.run();
+  fx.input.colorTexture = reOut1.texture;
+  fx.input.colorTarget = reOut1;
+  const reOut2 = fx.run();
+  assert.notEqual(reOut2, reOut1);
+  assert.equal(fx.volumetric.evidence().targets.count, 4);
+
+  let disposedCount = 0;
+  const allTargets = new Set([
+    ...fx.draws.slice(-6).map((d) => d.target),
+  ]);
+  for (const rt of allTargets) {
+    rt.addEventListener('dispose', () => {
+      disposedCount += 1;
+    });
+  }
+  fx.volumetric.dispose();
+  assert.equal(disposedCount, 4);
+  assert.equal(fx.volumetric.evidence().allocatedBytes, 0);
+});
+
+test('supports orthographic camera linear depth and guards invalid or reversed-depth cameras', (t) => {
+  const fx = createFixture();
+  t.after(fx.cleanup);
+
+  assert.match(VOLUMETRIC_RAYMARCH_SHADER, /uniform float uIsOrthographic;/);
+  assert.match(VOLUMETRIC_RAYMARCH_SHADER, /mix\(nearPlane,\s*farPlane,\s*depth\)/);
+  assert.match(VOLUMETRIC_DENOISE_SHADER, /uIsOrthographic/);
+  assert.match(VOLUMETRIC_UPSAMPLE_SHADER, /uIsOrthographic/);
+
+  const orthoCamera = new THREE.OrthographicCamera(-60, 60, 35, -35, 0.5, 450);
+  orthoCamera.position.set(10, 40, 20);
+  orthoCamera.lookAt(0, 0, 0);
+  orthoCamera.updateMatrixWorld();
+  orthoCamera.updateProjectionMatrix();
+
+  fx.volumetric.setQuality('high');
+  const perspectiveCamera = fx.input.camera;
+  fx.input.camera = orthoCamera;
+
+  const outOrtho = fx.run();
+  assert.ok(outOrtho?.isWebGLRenderTarget);
+  assert.equal(fx.draws.length, 3);
+  for (const draw of fx.draws) {
+    assert.equal(draw.material.uniforms.uIsOrthographic.value, 1);
+  }
+  assert.equal(fx.volumetric.evidence().lastFrameDrawCalls, 3);
+
+  // Switch back to perspective -> uIsOrthographic resets to 0.
+  fx.input.camera = perspectiveCamera;
+  fx.run();
+  assert.equal(fx.draws.length, 6);
+  for (const draw of fx.draws.slice(3)) {
+    assert.equal(draw.material.uniforms.uIsOrthographic.value, 0);
+  }
+
+  // Unsupported / reversed-depth camera must still be skipped safely.
+  fx.input.camera = { isPerspectiveCamera: false, isOrthographicCamera: false };
+  assert.equal(fx.run(), undefined);
+  assert.equal(fx.draws.length, 6);
+
+  fx.input.camera = { isPerspectiveCamera: true, reversedDepth: true };
+  assert.equal(fx.run(), undefined);
+  assert.equal(fx.draws.length, 6);
+});
