@@ -53,6 +53,7 @@ function createFixture(options = {}) {
           sourceColor: material.uniforms.sourceColor?.value ?? null,
           hasHistory: material.uniforms.hasHistory?.value ?? null,
           historyClampGamma: material.uniforms.historyClampGamma?.value ?? null,
+          uIsOrthographic: material.uniforms.uIsOrthographic?.value ?? null,
         },
       });
     },
@@ -155,12 +156,15 @@ test('Ping-Pong anti-feedback loop, no mainTarget writeback, and alpha preservat
   assert.equal(draw2.uniforms.historyColor, out1.texture);
   assert.notEqual(draw2.uniforms.historyColor, out2.texture);
 
-  // Shader contracts: YCoCg 3x3 variance clipping + alpha passthrough (1 - reflectivity)
+  // Shader contracts: YCoCg 3x3 variance clipping + consistent unjittered depth + strict raw alpha passthrough
   const frag = draw1.material.fragmentShader;
   assert.match(frag, /invViewProjection/);
   assert.match(frag, /prevViewProjection/);
   assert.match(frag, /historyClampGamma/);
-  assert.match(frag, /gl_FragColor = vec4\(resolved, currentSample\.a\)/);
+  assert.match(frag, /vec2 unjitteredUv = clamp\(screenUv - jitterUv, 0\.0, 1\.0\);/);
+  assert.match(frag, /float depth = texture2D\(depthTexture, unjitteredUv\)\.r;/);
+  assert.match(frag, /float rawAlpha = texture2D\(currentColor, screenUv\)\.a;/);
+  assert.match(frag, /gl_FragColor = vec4\(resolved, rawAlpha\);/);
 
   // Renderer target and autoClear restored
   assert.equal(renderer.getRenderTarget(), mainTarget);
@@ -248,4 +252,68 @@ test('wantsMsaaDisabled() and allocatedBytes lifecycle across resize, setQuality
   assert.equal(module.evidence().allocatedBytes, 0);
   assert.equal(module.evidence().bytes, 0);
   assert.equal(module.evidence().disposed, true);
+});
+
+test('TAA samples depth with unjitteredUv and strictly preserves unjittered pixel alpha across all exits', () => {
+  const { module, draws, runPass } = createFixture({ tiltShiftEnabled: true });
+
+  runPass();
+  const [taaDraw, tsDraw] = draws;
+  const taaFrag = taaDraw.material.fragmentShader;
+  const tsFrag = tsDraw.material.fragmentShader;
+
+  // Depth sampling must use the same clamped unjittered UV as color sampling
+  assert.match(taaFrag, /vec2 unjitteredUv = clamp\(screenUv - jitterUv, 0\.0, 1\.0\);/);
+  assert.match(taaFrag, /vec4 currentSample = texture2D\(currentColor, unjitteredUv\);/);
+  assert.match(taaFrag, /float depth = texture2D\(depthTexture, unjitteredUv\)\.r;/);
+  assert.doesNotMatch(taaFrag, /texture2D\(depthTexture,\s*screenUv\)/);
+
+  // TAA alpha must strictly pass through unjittered pixel alpha at every return/output
+  assert.match(taaFrag, /float rawAlpha = texture2D\(currentColor, screenUv\)\.a;/);
+  assert.doesNotMatch(taaFrag, /currentSample\.a/);
+  const taaAlphaWrites = taaFrag.match(/gl_FragColor\s*=\s*vec4\([^;]+,\s*rawAlpha\);/g) ?? [];
+  assert.equal(taaAlphaWrites.length, 3);
+
+  // Tilt-shift pass must strictly pass through centerSample.a from unjittered screenUv
+  assert.match(tsFrag, /vec4 centerSample = texture2D\(sourceColor, screenUv\);/);
+  const tsAlphaWrites = tsFrag.match(/gl_FragColor\s*=\s*vec4\([^;]+,\s*centerSample\.a\);/g) ?? [];
+  assert.equal(tsAlphaWrites.length, 3);
+
+  module.dispose();
+});
+
+test('Tilt-Shift DoF distinguishes orthographic and perspective linear depth via uIsOrthographic', () => {
+  const { module, context, draws, runPass } = createFixture({
+    taaEnabled: false,
+    tiltShiftEnabled: true,
+    focusDistanceMeters: 40,
+    apertureFStop: 2.8,
+    tiltShiftBlurPx: 6.0,
+  });
+
+  // Perspective camera -> uIsOrthographic = 0.0
+  runPass();
+  assert.equal(draws.length, 1);
+  assert.equal(draws[0].uniforms.uIsOrthographic, 0.0);
+
+  const tsFrag = draws[0].material.fragmentShader;
+  assert.match(tsFrag, /uniform float uIsOrthographic;/);
+  assert.match(tsFrag, /uIsOrthographic > 0\.5/);
+  assert.match(tsFrag, /mix\(uNear, uFar, depth\)/);
+  assert.match(
+    tsFrag,
+    /\(2\.0 \* uNear \* uFar\) \/ max\(uFar \+ uNear - \(depth \* 2\.0 - 1\.0\) \* \(uFar - uNear\), 1e-4\)/,
+  );
+
+  // Orthographic camera -> uIsOrthographic = 1.0
+  const orthoCamera = new THREE.OrthographicCamera(-50, 50, 50, -50, 1.0, 500.0);
+  orthoCamera.position.set(0, 60, 80);
+  orthoCamera.updateMatrixWorld();
+  context.camera = orthoCamera;
+
+  runPass();
+  assert.equal(draws.length, 2);
+  assert.equal(draws[1].uniforms.uIsOrthographic, 1.0);
+
+  module.dispose();
 });

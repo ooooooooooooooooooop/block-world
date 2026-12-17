@@ -98,15 +98,16 @@ vec3 ycocgToRgb(vec3 ycocg) {
 }
 
 void main() {
-  vec2 unjitteredUv = clamp(screenUv - jitterUv, 0.5 * texel, 1.0 - 0.5 * texel);
+  vec2 unjitteredUv = clamp(screenUv - jitterUv, 0.0, 1.0);
   vec4 currentSample = texture2D(currentColor, unjitteredUv);
+  float rawAlpha = texture2D(currentColor, screenUv).a;
 
   if (hasHistory < 0.5) {
-    gl_FragColor = vec4(currentSample.rgb, currentSample.a);
+    gl_FragColor = vec4(currentSample.rgb, rawAlpha);
     return;
   }
 
-  float depth = texture2D(depthTexture, screenUv).r;
+  float depth = texture2D(depthTexture, unjitteredUv).r;
   vec4 clipPos = vec4(screenUv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
   vec4 worldPos = invViewProjection * clipPos;
   worldPos /= max(abs(worldPos.w), 1e-6) * (worldPos.w < 0.0 ? -1.0 : 1.0);
@@ -115,7 +116,7 @@ void main() {
   vec2 prevUv = (prevClip.xy / max(abs(prevClip.w), 1e-6)) * 0.5 + 0.5;
 
   if (prevClip.w <= 0.0 || prevUv.x < 0.0 || prevUv.x > 1.0 || prevUv.y < 0.0 || prevUv.y > 1.0) {
-    gl_FragColor = vec4(currentSample.rgb, currentSample.a);
+    gl_FragColor = vec4(currentSample.rgb, rawAlpha);
     return;
   }
 
@@ -143,8 +144,8 @@ void main() {
   float adaptiveBlend = mix(historyBlend, historyBlend * 0.5, clamp(velocityPx * 0.08, 0.0, 1.0));
   vec3 resolved = mix(currentSample.rgb, clampedHistoryRgb, adaptiveBlend);
 
-  // Preserve RGBA16F contract: alpha = 1 - reflectivity
-  gl_FragColor = vec4(resolved, currentSample.a);
+  // Preserve RGBA16F contract: alpha = 1 - reflectivity (strict unjittered passthrough)
+  gl_FragColor = vec4(resolved, rawAlpha);
 }`;
 
 const TILTSHIFT_FRAGMENT_SHADER = /* glsl */`
@@ -153,12 +154,17 @@ uniform sampler2D sourceColor;
 uniform sampler2D depthTexture;
 uniform vec2 texel;
 uniform vec2 clipPlanes;
+uniform float uIsOrthographic;
 uniform float focusDistanceMeters;
 uniform float apertureFStop;
 uniform float tiltShiftBlurPx;
 
 float linearDepth(float depth) {
-  return clipPlanes.x / (1.0 - depth * (1.0 - clipPlanes.x / clipPlanes.y));
+  float uNear = clipPlanes.x;
+  float uFar = clipPlanes.y;
+  return uIsOrthographic > 0.5
+    ? mix(uNear, uFar, depth)
+    : (2.0 * uNear * uFar) / max(uFar + uNear - (depth * 2.0 - 1.0) * (uFar - uNear), 1e-4);
 }
 
 void main() {
@@ -347,6 +353,7 @@ export function createG4TaaTiltShift(renderPipeline, options = {}) {
         depthTexture: { value: null },
         texel: { value: new THREE.Vector2() },
         clipPlanes: { value: new THREE.Vector2(0.1, 1000) },
+        uIsOrthographic: { value: 0.0 },
         focusDistanceMeters: { value: config.focusDistanceMeters },
         apertureFStop: { value: config.apertureFStop },
         tiltShiftBlurPx: { value: config.tiltShiftBlurPx },
@@ -529,6 +536,7 @@ export function createG4TaaTiltShift(renderPipeline, options = {}) {
         if (camera && Number.isFinite(camera.near) && Number.isFinite(camera.far)) {
           u.clipPlanes.value.set(camera.near, camera.far);
         }
+        u.uIsOrthographic.value = camera?.isOrthographicCamera ? 1.0 : 0.0;
         u.focusDistanceMeters.value = config.focusDistanceMeters;
         u.apertureFStop.value = config.apertureFStop;
         u.tiltShiftBlurPx.value = depthTexture ? config.tiltShiftBlurPx : 0;
