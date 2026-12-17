@@ -11,9 +11,11 @@ function shirtBodyWorldWidth(torso){return torso.geometry.parameters.width*torso
 
 test('surface palette shares correctly annotated textures without stretching pixels to object bounds',()=>{
  const palette=createPixelPalette();const a=palette.texture('grass');assert.equal(a,palette.texture('grass'));
- assert.equal(a.colorSpace,THREE.SRGBColorSpace);assert.equal(a.magFilter,THREE.NearestFilter);assert.equal(a.wrapS,THREE.RepeatWrapping);
- assert.equal(a.image.width/a.userData.repeatMetres,16);assert.equal(palette.texture('cloth').image.width/palette.texture('cloth').userData.repeatMetres,32);
- assert.deepEqual(surfacePixels('grass').data,a.image.data);assert.throws(()=>surfacePixels('missing'),RangeError);palette.dispose();
+ assert.equal(a.colorSpace,THREE.SRGBColorSpace);assert.equal(a.magFilter,THREE.LinearFilter);assert.equal(a.wrapS,THREE.RepeatWrapping);
+ assert.equal(a.userData.repeatMetres/a.repeat.x,32);assert.equal(a.anisotropy,16);
+ const cloth=palette.texture('cloth');assert.equal(cloth.image.width/cloth.userData.repeatMetres,32);
+ assert.equal(cloth.magFilter,THREE.NearestFilter);assert.deepEqual(surfacePixels('cloth').data,cloth.image.data);
+ assert.throws(()=>surfacePixels('missing'),RangeError);palette.dispose();
 });
 
 test('solid stone is a neutral metre surface and window-bearing stone facades have an explicit separate role',()=>{
@@ -123,12 +125,49 @@ test('paving retains metre-scale joints with bounded contrast and linear minific
  const paving=palette.texture('paving');
  assert.equal(paving.userData.repeatMetres,8);
  assert.equal(paving.minFilter,THREE.LinearMipmapLinearFilter);
- assert.equal(paving.magFilter,THREE.NearestFilter);
+ assert.equal(paving.magFilter,THREE.LinearFilter);
  const {size,data}=surfacePixels('paving');
  const red=(x,y)=>data[(y*size+x)*4];
- assert.ok(red(0,8)<red(8,8));
+ assert.ok(red(0,4)<red(8,4));
+ assert.ok(red(8,0)<red(8,4));
+ assert.ok(red(10,8)<red(10,12));
+ assert.ok(red(8,12)<red(0,12));
  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
   assert.ok(Math.abs(red(x,y)-red((x+1)%size,y))<=12);
   assert.ok(Math.abs(red(x,y)-red(x,(y+1)%size))<=12);
  }
+});
+
+test('natural ground has clean base colour and only broad world variation', t=>{
+ const palette=createPixelPalette({pixelArt:true});t.after(()=>palette.dispose());
+ for(const kind of ['sand','earth','asphalt','grass']){
+  const base=surfacePixels(kind).data,map=palette.texture(kind);
+  assert.ok(base.every((v,i)=>v===base[i%4]));
+  assert.equal(map.magFilter,THREE.NearestFilter);
+  assert.equal(map.minFilter,THREE.LinearMipmapLinearFilter);
+  const {data,width,height}=map.image,green=(x,y)=>data[(y*width+x)*4+1];
+  const values=data.filter((_,i)=>i%4===1);
+  assert.ok(Math.max(...values)-Math.min(...values)>=3);
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+   assert.ok(Math.abs(green(x,y)-green((x+1)%width,y))<=1);
+   assert.ok(Math.abs(green(x,y)-green(x,(y+1)%height))<=1);
+  }
+ }
+});
+
+test('manifest ground photos are optional and switching an existing texture keeps its UV scale', async t=>{
+ const palette=createPixelPalette(), grass=palette.texture('grass'), requests=[];
+ t.after(()=>palette.dispose());
+ const manifest={schemaVersion:1,atlas:{path:'/atlas',rolesMaskPath:'/roles',columns:1,rows:1,tileSize:1},facades:[],surfaces:[
+  {slotKey:'surfaces/grass',path:'/grass',repeatMetres:8,usage:'opt-in'},
+  {slotKey:'surfaces/leaf',path:'/leaf',repeatMetres:4,usage:'disabled'},
+ ]};
+ const options={fetcher:async path=>{requests.push(path);return {ok:true,json:async()=>manifest,blob:async()=>path};},
+  decodeImage:async path=>{const size=path==='/grass'?128:1;return {data:new Uint8Array(size*size*4),width:size,height:size};}};
+ assert.equal((await palette.loadExternalTextures(options)).loaded,1);
+ assert.deepEqual(requests,['/data/texture-manifest.json','/atlas','/roles']);
+ assert.equal((await palette.loadExternalTextures({...options,externalGround:true})).loaded,2);
+ assert.ok(requests.includes('/grass'));assert.ok(!requests.includes('/leaf'));
+ assert.equal(palette.texture('grass'),grass);
+ assert.equal(grass.image.width,128);assert.equal(grass.userData.repeatMetres,8);assert.equal(grass.repeat.x,1);
 });

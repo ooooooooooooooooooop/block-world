@@ -23,20 +23,6 @@ export const COVER_LOOKS={
 };
 export const TREE_SHADES=[0xffffff,0xd9e6c9,0xc2d6b6];
 
-const groundNoise=`
- float groundHash(vec2 p) {
-  vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973));
-  q+=dot(q,q.yzx+33.33);
-  return fract((q.x+q.y)*q.z);
- }
- float groundPatch(vec2 p) {
-  vec2 i=floor(p), f=fract(p);
-  f=f*f*(3.0-2.0*f);
-  return mix(mix(groundHash(i),groundHash(i+vec2(1,0)),f.x),
-   mix(groundHash(i+vec2(0,1)),groundHash(i+1.0),f.x),f.y);
- }
-`;
-
 // The two channels describe distance to mapped green edges and real shore
 // lines. Work in short spans so diagonal edges never scan their entire AABB.
 export function naturalGroundMargins(entry, greens, waters) {
@@ -78,21 +64,20 @@ export function naturalGroundMargins(entry, greens, waters) {
 }
 
 export function featherGreenSurface(material, entry, margins) {
- const repeat=material.map.userData.repeatMetres;
+ const repeat=material.map.userData.repeatMetres/material.map.repeat.x;
  material.onBeforeCompile=shader=>{
   Object.assign(shader.uniforms,{greenMargins:{value:margins},greenRepeat:{value:repeat},
    greenChunk:{value:entry.terrain.size},greenOrigin:{value:new THREE.Vector2(entry.originX,entry.originZ)}});
   shader.fragmentShader=`uniform sampler2D greenMargins;
    uniform float greenRepeat, greenChunk;
    uniform vec2 greenOrigin;
-   ${groundNoise}`+shader.fragmentShader.replace('#include <map_fragment>',`
+   `+shader.fragmentShader.replace('#include <map_fragment>',`
     #include <map_fragment>
     vec2 greenWorld=vMapUv*greenRepeat;
     float edge=texture2D(greenMargins,(greenWorld-greenOrigin)/greenChunk).r;
-    float patches=groundPatch(greenWorld*.65);
-    float speckle=groundHash(floor(greenWorld*12.0));
-    if (edge>0.0 && speckle<clamp((edge-.12)*1.7 + (patches-.5)*edge,0.0,1.0)) discard;
-    diffuseColor.rgb*=.86+.24*groundPatch(greenWorld*.24);
+    float scallop=sin(dot(greenWorld,vec2(.64,.85)))*cos(dot(greenWorld,vec2(.39,-.52)));
+    if (edge>.78+.12*scallop) discard;
+    diffuseColor.rgb*=mix(1.0,.94,smoothstep(.18,.83,edge));
    `);
  };
  material.customProgramCacheKey=()=>'green-edge-dither-v1';
@@ -138,7 +123,7 @@ export function coverIndexTexture(cover){
 // Stack the cover looks into one array texture at one texel density. A
 // smaller source tile is repeated to the common size when its metre repeat
 // scales by the same factor, so every layer keeps the same pixels per metre.
-export function coverArrayTexture(surfacePixels,anisotropy=1){
+export function coverArrayTexture(surfacePixels){
  const looks=COVER_LAYERS.map(name=>COVER_LOOKS[name]),sources=looks.map(l=>surfacePixels(l.texture));
  const size=Math.max(...sources.map(s=>s.size)),repeat=sources.find(s=>s.size===size).repeatMetres;
  const data=new Uint8Array(size*size*4*looks.length);
@@ -148,8 +133,8 @@ export function coverArrayTexture(surfacePixels,anisotropy=1){
   for(let y=0;y<size;y++)for(let x=0;x<size;x++){const o=((y%p.size)*p.size+(x%p.size))*4,d=((i*size+y)*size+x)*4;for(let c=0;c<3;c++)data[d+c]=table[c][p.data[o+c]];data[d+3]=255;}
  });
  const t=new THREE.DataArrayTexture(data,size,size,looks.length);
- t.colorSpace=THREE.SRGBColorSpace;t.magFilter=THREE.NearestFilter;t.minFilter=THREE.NearestMipmapLinearFilter;t.generateMipmaps=true;
- t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=anisotropy;t.userData={repeatMetres:repeat,sharedSurface:true,colourComposition:'linear-sRGB multiply, single sRGB encode',colourVersion:1};t.needsUpdate=true;
+ t.colorSpace=THREE.SRGBColorSpace;t.magFilter=THREE.LinearFilter;t.minFilter=THREE.LinearMipmapLinearFilter;t.generateMipmaps=true;
+ t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=16;t.userData={repeatMetres:repeat,sharedSurface:true,colourComposition:'linear-sRGB multiply, single sRGB encode',colourVersion:1};t.needsUpdate=true;
  return t;
 }
 
@@ -185,28 +170,16 @@ export function coverMaterial(arrayTexture,cover,entry,{createMaterial=createCit
    uniform float coverRepeat, coverChunk, coverCell;
    uniform vec2 coverOrigin;
    varying vec2 vCoverXZ;
-   ${groundNoise}`+
+   `+
    shader.fragmentShader.replace('#include <map_fragment>',`
     vec2 groundWorld=vCoverXZ+coverOrigin;
-    float mottling=groundPatch(groundWorld*.27);
-    vec2 wobble=vec2(mottling,groundPatch(groundWorld*.33+17.0))-.5;
-    vec2 dither=vec2(groundHash(floor(groundWorld*10.0)),groundHash(floor(groundWorld*10.0)+58.0))-.5;
-    vec2 lookup=vCoverXZ+wobble*coverCell*.48+dither*coverCell*.38;
+    float patch=sin(dot(groundWorld,vec2(.113,.086)));
+    float crossPatch=cos(dot(groundWorld,vec2(-.079,.211))+.7);
+    vec2 lookup=vCoverXZ+vec2(patch,crossPatch)*coverCell*.24;
     float coverLayer=floor(texture2D(coverIndex,clamp(lookup/coverChunk,0.0,0.99999)).r*255.0+.5);
     vec3 ground=texture(coverArray,vec3(groundWorld/coverRepeat,coverLayer)).rgb;
-    float grain=groundHash(floor(groundWorld*16.0));
-    float grit=smoothstep(.90,.995,grain);
-    vec3 stoneEarth=mix(vec3(.234,.218,.174),vec3(.301,.287,.218),mottling);
-    vec3 loam=mix(stoneEarth,vec3(.162,.198,.101),smoothstep(.38,.75,mottling)*.65);
-    if(coverLayer>4.5 && coverLayer<6.5){
-     ground=mix(ground,loam,.88)+grit*.036;
-    }else if(coverLayer>3.5 && coverLayer<4.5){
-     ground=mix(ground,stoneEarth,.47)+grit*.023;
-    }else{
-     ground=mix(ground,loam,.25+.17*mottling);
-    }
-    ${margins?'float shore=texture2D(coverMargins,vCoverXZ/coverChunk).g; ground=mix(ground,stoneEarth*.88+grit*.05,smoothstep(.06,.72,shore*(.76+mottling*.45))*.65);':''}
-    diffuseColor.rgb*=ground*(.89+.22*mottling);`);
+    ${margins?'float shore=texture2D(coverMargins,vCoverXZ/coverChunk).g; ground=mix(ground,vec3(.235,.206,.146),smoothstep(.06,.72,shore*(.96+.12*patch))*.65);':''}
+    diffuseColor.rgb*=ground*(1.0+.024*patch+.016*crossPatch);`);
  };
  material.customProgramCacheKey=()=>margins?'ground-cover-margins-v2':'ground-cover-v2';
  return material;

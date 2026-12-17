@@ -79,25 +79,67 @@ export function environmentParts(object){
   const h=d.height,w=d.crownDiameter;box('bark',0,0,0,d.trunkDiameter,h*.64,d.trunkDiameter,true);box('leaf',0,h*.4,0,w*.72,h*.6,w*.8);
   for(const sign of [-1,1])box('leaf',sign*w*.22,h*.43,0,w*.56,h*.42,w*.7);
  }else if(object.kind==='shrub'){
-  box('leaf',0,0,0,d.width*.78,d.height*.72,d.depth*.78);box('leaf',0,d.height*.43,0,d.width*.60,d.height*.57,d.depth*.64);
-  for(const side of[-1,1])box('leaf',side*d.width*.31,d.height*.12,side*d.depth*.13,d.width*.38,d.height*.54,d.depth*.58);
+  for(const side of [-1,0,1]){
+   box('leaf',side*d.width/3,0,0,d.width/3,side===0?d.height:d.height*.82,d.depth*(side===0?1:.87));
+   parts.at(-1).tint=side===0?0xa4c879:0x91b46d;
+  }
  }else if(object.kind==='rock'){
   box('stone',0,0,0,d.width,d.height*.42,d.depth,true);box('stone',-d.width*.13,d.height*.42,-d.depth*.06,d.width*.74,d.height*.37,d.depth*.77,true);box('stone',d.width*.09,d.height*.79,-d.depth*.1,d.width*.45,d.height*.21,d.depth*.57,true);
  }else if(object.profile==='guidepost'){const post=.12,depth=.08;box('metal',0,0,0,post,d.height,post,true);box('sign',0,d.height-.5,-(post+depth)/2,d.width,.34,depth,true);}
  return parts;
 }
 
+// The four mapped forms complement the four habitat templates from voxelTreeCrown.
+// Each row is [centre X, bottom Y, centre Z, width, height, depth] in crown units.
+const FORM_CROWNS={
+ branching:{colour:0x91b970,blocks:[
+  [0,0,0,.54,.53,.56],[-.24,.18,.04,.48,.56,.60],[.22,.14,-.05,.56,.53,.60],
+  [-.02,.18,-.25,.58,.48,.50],[.06,.09,.23,.57,.44,.54],
+  [-.13,.49,.04,.63,.37,.63],[.19,.47,-.10,.48,.41,.48],[.03,.69,-.02,.41,.31,.42]]},
+ spreading:{colour:0xa5c77e,blocks:[
+  [0,0,0,.62,.54,.64],[-.27,.14,.02,.46,.59,.61],[.25,.15,-.04,.50,.57,.59],
+  [-.03,.14,-.24,.63,.55,.52],[.04,.10,.23,.62,.54,.54],
+  [-.13,.47,.05,.64,.38,.64],[.15,.45,-.07,.59,.39,.56],[.03,.71,-.02,.56,.29,.51]]},
+ tiered:{colour:0xb5cc76},
+ clipped:{colour:0x83b46b,blocks:[
+  [0,0,0,.58,.35,.61],[0,.20,0,.71,.55,.72],[-.25,.29,.01,.50,.43,.62],
+  [.25,.30,-.01,.50,.43,.62],[0,.30,-.25,.65,.41,.50],[0,.28,.25,.65,.43,.50],
+  [0,.67,0,.59,.33,.62]]},
+};
+
+function mappedCrown(object,look,hosts){
+ const shape=object.form.shape,{colour,blocks}=FORM_CROWNS[shape.form];
+ const tiers=shape.form==='tiered'?Array.from({length:4},(_,i)=>{
+  const width=shape.tierWidths[Math.round(i*(shape.tierWidths.length-1)/3)];
+  return [[0,i/4,0,width,.25,width*.70],[0,i/4,0,width*.70,.25,width]];
+ }).flat():blocks;
+ const bottom=Math.min(...hosts.map(p=>p.position[1]-p.size[1]/2));
+ const top=Math.max(...hosts.map(p=>p.position[1]+p.size[1]/2));
+ const diameter=object.dimensions.crownDiameter*(object.scale??object.dimensions.scale??1);
+ const tint=new THREE.Color(colour).offsetHSL((look.tint-.5)*.045,(look.tint-.5)*.08,0);
+ return tiers.map(([x,y,z,w,h,d])=>({role:'leaf',position:[x*diameter,bottom+(y+h/2)*(top-bottom),z*diameter],
+  size:[w*diameter,h*(top-bottom),d*diameter],tint}));
+}
+
 function treePresentation(object,parts){
- if(object.form||!['tree','canopy-proxy'].includes(object.kind))return null;
+ if(!['tree','canopy-proxy'].includes(object.kind))return null;
  const proxy=object.profile==='canopy-proxy';
  const look=voxelTreeLook(object.x,object.z,object.treeHabitat);
  const stem=parts.find(p=>p.role==='bark'), hosts=parts.filter(p=>p.role==='leaf');
+ if(object.form){
+  const leaves=mappedCrown(object,look,hosts);
+  const replacements=new Map(hosts.map((host,i)=>[host,leaves.filter((_,j)=>j%hosts.length===i)]));
+  return {yaw:0,replacements};
+ }
  const scale=object.scale??object.dimensions.scale??1;
  const stemTop=stem.size[1], height=object.dimensions.height*scale;
  const width=object.dimensions.crownDiameter*scale, base=proxy?height*.40:stemTop*.75;
  // Proxy size already varies through WorldCover scale. Keep rendered crown
  // corners and tops in the envelope consumed by the aerial clearance check.
- const leaves=voxelTreeCrown(proxy?{...look,height:1}:look,width,base,height-base,{fitRadius:proxy});
+ const leaves=voxelTreeCrown({...look,height:1},width,base,height-base,{fitRadius:proxy});
+ for(const p of leaves){
+  p.tint=new THREE.Color(0x7eb152).multiply(new THREE.Color(p.tint)).offsetHSL((look.tint-.5)*.045,0,0);
+ }
  const forkTop=stemTop+Math.min(height-stemTop,.3)*.4;
  const branches=[-1,1].map(side=>({role:'bark',lodDetail:true,from:[0,proxy?base+stem.size[0]/2:stemTop*.62,0],
   to:[side*width*.125,forkTop,side*width*.046],width:stem.size[0]*.55}));
@@ -106,7 +148,7 @@ function treePresentation(object,parts){
  // Keep visual additions in the spatial partitions of the existing envelope.
  const replacements=new Map([[stem,[lower,upper,...branches]]]);
  hosts.forEach((host,i)=>replacements.set(host,leaves.filter((_,j)=>j%hosts.length===i)));
- return {look,replacements};
+ return {yaw:look.yaw,replacements};
 }
 export function environmentLabel(object){
  const board=environmentParts(object).find(p=>p.role==='sign'),text=object.tags?.name;if(!board||!text)return null;
@@ -149,6 +191,7 @@ function createWoodPass(unit, sources, shadowFrustum, shadow) {
  const capacity=sources.reduce((total,source)=>total+source.count,0);
  // Depth rendering uses the shared unit box and needs only the transforms.
  const geometry=shadow?unit:unit.clone();
+ if(!shadow&&sources[0].geometry.hasAttribute('color'))geometry.setAttribute('color',sources[0].geometry.attributes.color.clone());
  const sizes=shadow?null:new THREE.InstancedBufferAttribute(new Float32Array(capacity*3),3).setUsage(THREE.DynamicDrawUsage);
  if(sizes)geometry.setAttribute('instancePartSize',sizes);
  const crownAttributes=[];
@@ -267,7 +310,7 @@ export function createEnvironmentKit({materialFor,woodShadowFrustum=null,profile
  const materials=new Map(),labels=new Map(),unit=new THREE.BoxGeometry(1,1,1);let disposed=false,time='day';
  let clockGlow=null;
  const lampIntensity=()=>clockGlow===null?(time==='night'?2:.15):THREE.MathUtils.lerp(.15,2,clockGlow);
- const material=role=>{if(!materials.has(role)){const m=materialFor(role);m.userData.worldShared=true;if(m.map)useInstancedSurfaceUV(m,m.map.userData.repeatMetres);if(role==='light')m.emissiveIntensity=lampIntensity();materials.set(role,m);}return materials.get(role);};
+ const material=role=>{if(!materials.has(role)){const m=materialFor(role);m.userData.worldShared=true;if(role==='leaf'){m.map=null;m.vertexColors=true;}if(m.map)useInstancedSurfaceUV(m,m.map.userData.repeatMetres);if(role==='light')m.emissiveIntensity=lampIntensity();materials.set(role,m);}return materials.get(role);};
  function build(entry,records,{heightAt=null,castShadow=true,woodPassBatching=false}={}){
   if(disposed)throw new Error('Environment kit disposed');const root=new THREE.Group();root.name='shared-environment';const batches=new Map(),objects=[];
   // Large forest chunks can stage tens of thousands of transforms. Keep the
@@ -284,7 +327,7 @@ export function createEnvironmentKit({materialFor,woodShadowFrustum=null,profile
    const parts=environmentParts(object);
    const presentation=treePresentation(object,parts);
    const rendered=parts.flatMap(p=>presentation?.replacements.get(p)??[p]);
-   const treeRotation=presentation?new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),object.yaw+presentation.look.yaw):q;
+   const treeRotation=presentation?.yaw?new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),object.yaw+presentation.yaw):q;
    const leaves=rendered.filter(part=>part.role==='leaf');
    let crown;
    if(leaves.length){
@@ -301,8 +344,7 @@ export function createEnvironmentKit({materialFor,woodShadowFrustum=null,profile
     if(part.role==='leaf'){
      tint.multiply(partTint.set(part.tint??0xffffff));
      const tier=(object.y+part.position[1]-crown.base)/Math.max(.01,crown.top-crown.base);
-     // Preserve species hue and the existing instance/material partition.
-     tint.multiplyScalar(THREE.MathUtils.lerp(.74,1.14,THREE.MathUtils.smoothstep(tier,.13,.88)));
+     tint.multiplyScalar(tier<.33?.87:tier<.66?1:1.08);
     }
     const slot=partCount++,offset=offsetOf(slot);
     if(offset===0)blocks.push(new Float64Array(blockSize*stride));
@@ -345,6 +387,7 @@ export function createEnvironmentKit({materialFor,woodShadowFrustum=null,profile
    trianglesPerItem:12,maxTriangles:role==='leaf'||role==='bark'?12288:undefined
   })){
    const parts=partition.flatMap(item=>item.replacements??(item.details?[item,...item.details]:[item]));
+   if(!parts.length)continue;
    const geometry=unit.clone(),sizes=new Float32Array(parts.length*3),colors=new Float32Array(parts.length*3);
    geometry.setAttribute('instancePartSize',new THREE.InstancedBufferAttribute(sizes,3));
    if(role==='leaf')setCanopyAttributes(geometry,parts.map(p=>p.crown));

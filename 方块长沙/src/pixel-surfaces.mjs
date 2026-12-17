@@ -10,22 +10,44 @@ const SPECS = {
 };
 const hash = (x,y) => { let n = Math.imul(x+19,374761393)^Math.imul(y+43,668265263); n=Math.imul(n^(n>>>13),1274126177); return ((n^(n>>>16))>>>0)/4294967296; };
 const rgb = hex => [(hex>>16)&255,(hex>>8)&255,hex&255];
-const palettes = {
-  grass: [0x608d4d,0x629151,0x5e8b4b,0x649252],
-  leaf: [0x42783d,0x467e41,0x4e8645,0x3e7138,0x538b49],
-};
+const GROUND_COLOURS = {sand:0xf2efe7, earth:0x977f59, asphalt:0x5c696f, paving:0xacb6b1, grass:0x79aa4f};
+const isCleanGround = kind=>Object.hasOwn(GROUND_COLOURS,kind);
+const WORLD_GROUND_REPEAT = 32;
+
+function groundPixels(kind,size,repeatMetres,worldVariation=false) {
+  const data=new Uint8Array(size*size*4), colour=rgb(GROUND_COLOURS[kind]);
+  const linear=new THREE.Color().setRGB(...colour.map(v=>v/255),THREE.SRGBColorSpace);
+  const sample=new THREE.Color(),encoded={};
+  const step=repeatMetres/size;
+  // Integrate each half-metre course / one-metre slab joint over the texel footprint.
+  const joint=(p,spacing)=>{
+    const distance=Math.abs(p-Math.round(p/spacing)*spacing), halfWidth=.028;
+    return THREE.MathUtils.clamp((halfWidth+step/2-distance)/step,0,Math.min(1,2*halfWidth/step));
+  };
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++) {
+    const u=(x+.5)*step,v=(y+.5)*step;
+    const a=u*2*Math.PI/WORLD_GROUND_REPEAT,b=v*2*Math.PI/WORLD_GROUND_REPEAT;
+    const light=worldVariation ? 1+.024*Math.sin(a+b)+.016*Math.cos(b+.7) : 1;
+    // Only laid paving asserts a slab pattern. Soil, sand, grass and asphalt stay continuous.
+    const seam=kind==='paving'?Math.max(joint(v,.5),joint(u+(Math.floor(v*2)%2)*.5,1)):0;
+    const i=(y*size+x)*4;
+    sample.copy(linear).multiplyScalar(light*(1-.12*seam)).getRGB(encoded,THREE.SRGBColorSpace);
+    data[i]=Math.round(255*encoded.r);data[i+1]=Math.round(255*encoded.g);data[i+2]=Math.round(255*encoded.b);
+    data[i+3]=255;
+  }
+  return {data,size,repeatMetres};
+}
 export function surfacePixels(kind) {
   if(kind==='buildingAtlas')return facadeAtlasPixels();
   if(kind==='buildingRoles'){const pixels=facadeAtlasPixels({separateRoles:true});return {...pixels,data:pixels.roleData};}
   if (typeof kind!=='string'||!Object.hasOwn(SPECS,kind)) throw new RangeError(`Unknown pixel surface: ${kind}`);
-  const [size, repeatMetres] = SPECS[kind], data = new Uint8Array(size*size*4);
+  const [size, repeatMetres] = SPECS[kind];
+  if(isCleanGround(kind))return groundPixels(kind,size,repeatMetres);
+  const data = new Uint8Array(size*size*4);
   for(let y=0;y<size;y++)for(let x=0;x<size;x++) {
     let c;
-    if(kind==='grass'||kind==='leaf') {
-      const cluster=4, p=Object.hasOwn(palettes,kind)?palettes[kind]:null;
-      c=rgb(p[Math.floor(hash(Math.floor(x/cluster),Math.floor(y/cluster))*p.length)]);
-      const relief=kind==='leaf'?(x%cluster===0?-6:y%cluster===0?5:0):((x+3*y)%29===0?3:0);
-      c=c.map(v=>v+relief);
+    if(kind==='leaf') {
+      c=[126,174,84];
     } else if(kind==='crop') {
       // Planted rows: 1 m green ridges over earth furrows, field bands every 4 m.
       const row=x%16, band=Math.floor(y/64), v=Math.floor(hash(Math.floor(x/4),Math.floor(y/4))*10);
@@ -36,11 +58,6 @@ export function surfacePixels(kind) {
       // Quiet pixel grain is an authored neutral base; mapped finishes override it.
       const v=Math.floor(hash(Math.floor(x/4),Math.floor(y/4))*8);
       c=[151+v,149+v,142+v];
-    } else if(kind==='paving') {
-      const edge=Math.min(x%16,y%16,15-x%16,15-y%16);
-      const tone=Math.floor(hash(Math.floor(x/16),Math.floor(y/16))*4);
-      const relief=[-9,-3,2][edge]??0;
-      c=[172,182,177].map(channel=>channel+tone+relief);
     } else if(kind==='soffit') {
       // Original painted-coffer family, in half-metre bays. This is a
       // reference estimate, not a reproduction of a historic ceiling image.
@@ -67,8 +84,6 @@ export function surfacePixels(kind) {
       const pit = hash(x, y) < .13;
       const tone = pit ? 145 : 199 + Math.floor(hash(Math.floor(x / 2), Math.floor(y / 3)) * 43);
       c = [tone, tone, tone];
-    } else if(kind==='asphalt') {
-      const v=hash(Math.floor(x/2),Math.floor(y/2))>.78?3:0;c=[91+v,105+v,111+v];
     } else if(kind==='kerb'||kind==='stone') {
       const v=Math.floor(hash(Math.floor(x/2),Math.floor(y/2))*7);c=[181+v,180+v,172+v];
     } else if(kind==='revetment') {
@@ -76,11 +91,9 @@ export function surfacePixels(kind) {
       const course=Math.floor(y/16),joint=y%16===0||(x+(course%2)*16)%32===0;
       const v=Math.floor(hash(Math.floor((x+(course%2)*16)/32),course)*14);
       c=joint?[112,114,108]:[150+v,148+v,138+v];
-    } else if(kind==='sand') {
-      const v=Math.floor(hash(x,y)*10);c=[239+v,239+v,236+v];
-    } else if(kind==='earth'||kind==='gravel') {
+    } else if(kind==='gravel') {
       const v=Math.floor(hash(Math.floor(x/2),Math.floor(y/2))*12);
-      c=kind==='earth'?[143+v,121+v,88+v]:[156+v,153+v,140+v];
+      c=[156+v,153+v,140+v];
     } else if(kind==='facade') {
       const window=x>=14&&x<50&&y>=18&&y<49;
       const frame=x>=12&&x<52&&y>=16&&y<51;
@@ -161,7 +174,7 @@ export function extractFacadeReferences(manifestFacades,totalTiles) {
   return references;
 }
 
-export function createPixelPalette({anisotropy=1}={}) {
+export function createPixelPalette({anisotropy=1,pixelArt=false}={}) {
   const textures=new Map(),overrides=new Map();
   let externalTexturesLoaded=0,facadeAtlasRows=3,facadeMeta=null,facadeEmissiveAtlas=null;
   const getPixels=kind=>overrides.get(kind)??surfacePixels(kind);
@@ -171,17 +184,22 @@ export function createPixelPalette({anisotropy=1}={}) {
   };
   const texture=kind=>{
     if(!textures.has(kind)) {
-      const {data,size,width=size,height=size,depth,repeatMetres}=getPixels(kind);
+      const clean=isCleanGround(kind), broad=clean&&!overrides.has(kind);
+      const pixels=broad?groundPixels(kind,kind==='paving'?512:64,WORLD_GROUND_REPEAT,true):getPixels(kind);
+      const {data,size,width=size,height=size,depth,repeatMetres}=pixels;
       const t=depth?new THREE.DataArrayTexture(data,width,height,depth):new THREE.DataTexture(data,width,height,THREE.RGBAFormat);
-      t.colorSpace=THREE.SRGBColorSpace;t.magFilter=THREE.NearestFilter;
-      t.minFilter=kind==='paving'?THREE.LinearMipmapLinearFilter:THREE.NearestMipmapLinearFilter;t.generateMipmaps=true;t.flipY=false;
-      t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=anisotropy;
-      t.userData={pixelSurface:kind,repeatMetres,sharedSurface:true};t.needsUpdate=true;
+      t.colorSpace=THREE.SRGBColorSpace;t.magFilter=clean&&!pixelArt?THREE.LinearFilter:THREE.NearestFilter;
+      t.minFilter=clean?THREE.LinearMipmapLinearFilter:THREE.NearestMipmapLinearFilter;t.generateMipmaps=true;t.flipY=false;
+      // WebGLTextures clamps this request to the device's supported maximum.
+      t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=clean?16:anisotropy;
+      const uvRepeat=broad?SPECS[kind][1]:repeatMetres;
+      if(broad)t.repeat.setScalar(uvRepeat/repeatMetres);
+      t.userData={pixelSurface:kind,repeatMetres:uvRepeat,sharedSurface:true};t.needsUpdate=true;
       textures.set(kind,t);
     }
     return textures.get(kind);
   };
-  const loadExternalTextures=async({manifestUrl='/data/texture-manifest.json',fetcher,decodeImage}={})=>{
+  const loadExternalTextures=async({manifestUrl='/data/texture-manifest.json',fetcher,decodeImage,externalGround=false}={})=>{
     const hasBrowserDecoder=typeof document!=='undefined'&&typeof document.createElement==='function'&&typeof createImageBitmap==='function';
     if(!decodeImage&&!hasBrowserDecoder)return {loaded:0,fallback:true};
     const request=fetcher??(typeof fetch==='function'?fetch.bind(globalThis):null);
@@ -223,10 +241,11 @@ export function createPixelPalette({anisotropy=1}={}) {
     const captureImage=path=>loadImage(path).then(image=>({image}),error=>({error}));
     const atlasImages=Promise.all([captureImage(atlas.path),captureImage(atlas.rolesMaskPath)]);
     const emissiveImage=emissivePath ? captureImage(emissivePath) : null;
-    const surfaceImages=manifest.surfaces.map(surface=>{
+    const surfaceImages=manifest.surfaces.flatMap(surface=>{
       const kind=typeof surface?.slotKey==='string'?surface.slotKey.replace(/^surfaces\//,''):'';
+      if(kind==='leaf'||surface?.usage==='disabled'||surface?.usage==='opt-in'&&!externalGround)return [];
       const spec=Object.hasOwn(SPECS,kind)?SPECS[kind]:null;
-      return {surface,kind,spec,result:spec && captureImage(surface.path)};
+      return [{surface,kind,spec,result:spec && captureImage(surface.path)}];
     });
     try {
       const tileSize=atlas.tileSize??68;
@@ -299,7 +318,11 @@ export function createPixelPalette({anisotropy=1}={}) {
         overrides.set(kind,pixels);
         const existing=textures.get(kind);
         if(existing) {
-          existing.image.data.set(pixels.data);existing.userData.repeatMetres=repeatMetres;existing.needsUpdate=true;
+          if(existing.image.width===image.width&&existing.image.height===image.height)existing.image.data.set(pixels.data);
+          else {existing.dispose();existing.image={data:pixels.data,width:image.width,height:image.height};}
+          if(isCleanGround(kind))existing.repeat.setScalar(existing.userData.repeatMetres/repeatMetres);
+          else existing.userData.repeatMetres=repeatMetres;
+          existing.needsUpdate=true;
         }
         loaded++;
       } catch(error) {console.warn('外部表面材质已跳过：',error.message);}
@@ -311,7 +334,7 @@ export function createPixelPalette({anisotropy=1}={}) {
     texture,getPixels,getFacadeMeta,getFacadeEmissive:()=>facadeEmissiveAtlas,loadExternalTextures,
     dispose(){for(const t of textures.values())t.dispose();textures.clear();facadeEmissiveAtlas=null;if(facadeMeta)facadeMeta={...facadeMeta,emissiveAtlas:null};},
     evidence(){
-      const rows=[...textures].map(([kind,t])=>({kind,size:t.image.width,height:t.image.height,repeatMetres:t.userData.repeatMetres,texelsPerMetre:t.userData.repeatMetres?t.image.width/t.userData.repeatMetres:null}));
+      const rows=[...textures].map(([kind,t])=>({kind,size:t.image.width,height:t.image.height,repeatMetres:t.userData.repeatMetres,texelsPerMetre:t.userData.repeatMetres?t.image.width*t.repeat.x/t.userData.repeatMetres:null}));
       Object.defineProperties(rows,{externalTexturesLoaded:{value:externalTexturesLoaded},facadeAtlasRows:{value:facadeAtlasRows}});
       return rows;
     },
@@ -330,15 +353,17 @@ export function boxSurfaceUV(geometry,repeatMetres) {
 // BoxGeometry's unit face UVs, scaled with the actual dimensions of each instance.
 // This is the only shader adaptation: standard Lambert lighting/map/color output remain.
 export function useInstancedSurfaceUV(material,repeatMetres) {
+  const clean=isCleanGround(material.map?.userData.pixelSurface);
+  const uv=`facePosition*faceSize/${Number(repeatMetres).toFixed(6)}`;
   material.onBeforeCompile=shader=>{
     shader.vertexShader='attribute vec3 instancePartSize;\n'+shader.vertexShader;
     shader.vertexShader=shader.vertexShader.replace('#include <uv_vertex>',`#include <uv_vertex>
       #ifdef USE_MAP
         vec2 faceSize=abs(normal.x)>.5?instancePartSize.zy:(abs(normal.y)>.5?instancePartSize.xz:instancePartSize.xy);
         vec2 facePosition=abs(normal.x)>.5?position.zy:(abs(normal.y)>.5?position.xz:position.xy);
-        vMapUv=facePosition*faceSize/${Number(repeatMetres).toFixed(6)};
+        vMapUv=${clean?`(mapTransform*vec3(${uv},1.0)).xy`:uv};
       #endif`);
   };
-  material.customProgramCacheKey=()=>`city-part-uv-${repeatMetres}`;
+  material.customProgramCacheKey=()=>`city-part-uv-${repeatMetres}${clean?'-ground':''}`;
   return material;
 }

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {COVER_LAYERS,decodeCoverRuns,readGroundCover,coverTrees,coverArrayTexture,coverIndexTexture,coverMaterial} from '../src/ground-cover.mjs';
-import {surfacePixels} from '../src/pixel-surfaces.mjs';
+import {COVER_LAYERS,decodeCoverRuns,readGroundCover,coverTrees,coverArrayTexture,coverIndexTexture,coverMaterial,featherGreenSurface} from '../src/ground-cover.mjs';
+import {createPixelPalette,surfacePixels} from '../src/pixel-surfaces.mjs';
 
 const runs=pairs=>Buffer.from(pairs.flat()).toString('base64');
 const payload=(cells,extra={})=>({schemaVersion:1,cell:8,size:2,layers:COVER_LAYERS,runs:runs(cells),...extra});
@@ -28,12 +28,28 @@ test('cell lookup uses rows along +Z in chunk-local metres; trees decode from de
 test('every cover layer shares one texel density so pixels stay the same size across cover changes',()=>{
  const array=coverArrayTexture(surfacePixels);
  assert.equal(array.image.depth,COVER_LAYERS.length);assert.equal(array.image.width/array.userData.repeatMetres,16);
- assert.equal(array.colorSpace,THREE.SRGBColorSpace);assert.equal(array.magFilter,THREE.NearestFilter);
+ assert.equal(array.colorSpace,THREE.SRGBColorSpace);assert.equal(array.magFilter,THREE.LinearFilter);
+ assert.equal(array.minFilter,THREE.LinearMipmapLinearFilter);assert.equal(array.anisotropy,16);
  const layer=i=>array.image.data.subarray(i*array.image.width**2*4,(i+1)*array.image.width**2*4);
  const mean=i=>{const d=layer(i);let r=0,g=0,b=0;for(let k=0;k<d.length;k+=4){r+=d[k];g+=d[k+1];b+=d[k+2];}const n=d.length/4;return[r/n,g/n,b/n];};
  const built=mean(COVER_LAYERS.indexOf('built')),grass=mean(COVER_LAYERS.indexOf('grass')),bare=mean(COVER_LAYERS.indexOf('bare'));
  assert.ok(built[1]-built[0]<25,'built-up ground is not green lawn');assert.ok(grass[1]>grass[0]+25,'grass stays green');assert.ok(bare[0]>bare[2]+30,'bare ground reads as earth');
  array.dispose();
+});
+
+test('continuous ground patches preserve both shore and mapped green transitions in world metres',()=>{
+ const palette=createPixelPalette(),array=coverArrayTexture(surfacePixels);
+ const cover=readGroundCover(payload([[0,4]]),16),entry={originX:-1024,originZ:2048,terrain:{size:16}};
+ const green=new THREE.MeshLambertMaterial({map:palette.texture('grass')}),margins=new THREE.DataTexture();
+ const material=coverMaterial(array,cover,entry,{margins});
+ const compile=m=>{const shader={uniforms:{},vertexShader:'#include <begin_vertex>',fragmentShader:'#include <map_fragment>'};m.onBeforeCompile(shader);return shader;};
+ const ground=compile(material),edge=compile(featherGreenSurface(green,entry,margins));
+ assert.match(ground.fragmentShader,/texture2D\(coverMargins,.*\.g/);
+ assert.match(edge.fragmentShader,/texture2D\(greenMargins,.*\.r/);
+ assert.equal(edge.uniforms.greenRepeat.value,32);
+ assert.match(ground.fragmentShader,/1\.0\+\.024\*patch\+\.016\*crossPatch/);
+ assert.doesNotMatch(ground.fragmentShader+edge.fragmentShader,/groundHash|speckle|grit/);
+ material.dispose();green.dispose();array.dispose();palette.dispose();
 });
 
 test('cover material binds the chunk index and frees it with the material',()=>{

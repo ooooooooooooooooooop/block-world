@@ -96,6 +96,30 @@ test('bench backrest, facing and colliders derive from the same component metres
  const e={furniture:c};assert.ok(hitsFurniture(e,o.x,o.z,20,ACTOR_BODY));assert.equal(hitsFurniture(e,o.x+2,o.z,20,ACTOR_BODY),false);assert.equal(hitsFurniture(e,o.x,o.z,23,ACTOR_BODY),false);assert.ok(segmentHitsFurniture(e,{x:o.x-2,z:o.z,y:20},{x:o.x+2,z:o.z,y:20},null,ACTOR_BODY));
  const back=resolveEnvironmentObject(record('bench',{backrest:'yes'}));assert.ok(environmentParts(back).some(p=>p.role==='wood'&&p.position[1]>back.dimensions.seatHeight));assert.equal(environmentParts(back).filter(p=>p.grounded).length,4);
 });
+
+test('mapped crowns use the existing instanced draw with clean box faces and stable species tints',()=>{
+ const palette=createPixelPalette(),kit=createEnvironmentKit({materialFor:role=>new THREE.MeshLambertMaterial({map:palette.texture(role)})});
+ const signatures=[];
+ try{
+  for(const variant of ['mature-broadleaf','spreading-crown','ginkgo-upright','pruned-round']){
+   const {root}=kit.build(entry(),[{...record('tree'),variant}]);
+   try{
+    const leaves=root.children.filter(mesh=>mesh.name==='environment-leaf');
+    assert.equal(leaves.length,1);
+    const [leaf]=leaves;
+    assert.ok(leaf.isInstancedMesh&&leaf.count>=5&&leaf.count<=9);
+    assert.equal(leaf.material.map,null);assert.equal(leaf.material.vertexColors,true);
+    const {normal,color}=leaf.geometry.attributes;
+    for(let i=0;i<color.count;i++)near(color.getX(i),normal.getY(i)===1?1.12:normal.getY(i)===-1?.75:1);
+    const widths=new Set();
+    for(let i=0;i<leaf.count;i++)widths.add(leaf.geometry.attributes.instancePartSize.getX(i));
+    assert.ok(widths.size>=3);
+    signatures.push(leaf.instanceMatrix.array.join(','));
+   }finally{root.traverse(o=>o.geometry?.dispose());}
+  }
+  assert.equal(new Set(signatures).size,4);
+ }finally{kit.dispose();palette.dispose();}
+});
 test('actual source catalog binds the urban scope and rejects count, source, duplicate and chunk corruption',()=>{
  const source=validateEnvironmentCatalog(catalog,manifest);assert.deepEqual(catalog.counts,{tree:193,bench:1,lamp:0,guidepost:8});assert.equal(catalog.objects.length,202);assert.equal(catalog.unresolved.length,4);assert.equal(Object.keys(catalog.byChunk).length,23);
  assert.equal(catalog.objects.filter(r=>r.kind==='tree').every(r=>resolveEnvironmentObject(r).dimensionClaims.height==null),true);assert.equal(catalog.unresolved.some(r=>r.tags.information==='office'),true);

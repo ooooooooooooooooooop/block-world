@@ -6799,6 +6799,7 @@
     },
     {
       "slotKey": "surfaces/paving",
+      "usage": "opt-in",
       "name": "全彩铺装",
       "tier": 1,
       "model": "gpt-image-2.6-sunburst",
@@ -6817,6 +6818,7 @@
     },
     {
       "slotKey": "surfaces/asphalt",
+      "usage": "opt-in",
       "name": "无标线沥青",
       "tier": 1,
       "model": "gpt-image-2.6-sunburst",
@@ -6853,6 +6855,7 @@
     },
     {
       "slotKey": "surfaces/grass",
+      "usage": "opt-in",
       "name": "全彩草地",
       "tier": 1,
       "model": "gpt-image-2.6-sunburst",
@@ -6889,6 +6892,7 @@
     },
     {
       "slotKey": "surfaces/earth",
+      "usage": "opt-in",
       "name": "全彩泥土",
       "tier": 1,
       "model": "gpt-image-2.6-sunburst",
@@ -6907,6 +6911,7 @@
     },
     {
       "slotKey": "surfaces/sand",
+      "usage": "opt-in",
       "name": "顶配细沙",
       "tier": 3,
       "model": "gpt-image-2.6-sunburst",
@@ -6943,6 +6948,7 @@
     },
     {
       "slotKey": "surfaces/leaf",
+      "usage": "disabled",
       "name": "顶配树叶",
       "tier": 3,
       "model": "gpt-image-2.6-sunburst",

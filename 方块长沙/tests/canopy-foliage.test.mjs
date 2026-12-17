@@ -27,9 +27,9 @@ test('canopy composes with the original shader and height fog, with a stable cac
   assert.match(shader.vertexShader, /vCityFogEye = mvPosition.xyz/);
   assert.match(shader.fragmentShader, /vec3 crownColour/);
   assert.match(shader.fragmentShader, /float cityFogLayer/);
-  assert.equal(material.customProgramCacheKey(), 'existing-city-crown-v1');
+  assert.equal(material.customProgramCacheKey(), 'existing-city-crown-v2');
   canopy.sync({ time: 'night', weather: 'rain' });
-  assert.equal(material.customProgramCacheKey(), 'existing-city-crown-v1');
+  assert.equal(material.customProgramCacheKey(), 'existing-city-crown-v2');
   fog.dispose();
   canopy.dispose();
   assert.equal(material.onBeforeCompile, original);
@@ -42,7 +42,11 @@ test('crown gradient, fixed anchor, weather limits and reduced motion', () => {
   const canopy = createCanopyFoliage({ motionPreference: preference });
   const material = new THREE.MeshLambertMaterial();
   canopy.apply(material);
-  const { uCrownBreeze, uCrownTop, uCrownShade, uCrownClock, uCrownOrigin } = compile(material).uniforms;
+  const shader=compile(material);
+  const { uCrownBreeze, uCrownTop, uCrownMiddle, uCrownShade, uCrownClock, uCrownOrigin } = shader.uniforms;
+  assert.match(shader.vertexShader, /mvPosition\.xyz \+=/);
+  assert.doesNotMatch(shader.vertexShader, /transformed\.xz\s*\+=|worldPosition\.xz\s*\+=/);
+  assert.doesNotMatch(shader.fragmentShader, /leafCluster|canopyBreakup/);
   const geometry = new THREE.BoxGeometry();
   setCanopyAttributes(geometry, [{ x: 69, z: -15, base: 20, anchor: 22, top: 25 }]);
   const [x, z, base, invHeight] = geometry.getAttribute('instanceCrown').array;
@@ -56,7 +60,8 @@ test('crown gradient, fixed anchor, weather limits and reduced motion', () => {
     for (const [weather, amplitude] of [['clear', .10], ['mist', .08], ['rain', .18]]) {
       canopy.sync({ time, weather });
       assert.equal(uCrownBreeze.value, amplitude);
-      assert.ok(uCrownTop.value.toArray().every((value, i) => value > uCrownShade.value.getComponent(i)));
+      assert.ok(uCrownTop.value.toArray().every((value, i) => value > uCrownMiddle.value.getComponent(i)));
+      assert.ok(uCrownMiddle.value.toArray().every((value, i) => value > uCrownShade.value.getComponent(i)));
       if (time === 'night') assert.ok(uCrownTop.value.toArray().every(value => value <= 1));
       assert.equal(sway(20, 1, 1, amplitude), 0);
       assert.ok(sway(22.00001, 1, 1, amplitude) < 1e-10);
@@ -120,7 +125,7 @@ test('all five hotspots have identical day/night draw calls and PointLights', as
           world.render();
           scene.updateMatrixWorld();
           camera.updateMatrixWorld();
-          let calls = 0, pointLights = 0, visiblePointLights = 0;
+          let calls = 0, treeCalls = 0, pointLights = 0, visiblePointLights = 0;
           const frustum = new THREE.Frustum().setFromProjectionMatrix(
             new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
           scene.traverse(object => { if (object.isPointLight) pointLights++; });
@@ -135,10 +140,12 @@ test('all five hotspots have identical day/night draw calls and PointLights', as
               ? geometry.groups.filter(g => object.material[g.materialIndex]?.visible)
               : object.material.visible ? [{ start: 0, count: length }] : [];
             const range = geometry.drawRange;
-            calls += groups.filter(g => Math.min(g.start + g.count, range.start + range.count, length) >
+            const draws = groups.filter(g => Math.min(g.start + g.count, range.start + range.count, length) >
               Math.max(g.start, range.start)).length;
+            calls+=draws;
+            if(/^(environment-(leaf|bark)|streetscape-(canopy|trunk))$/.test(object.name))treeCalls+=draws;
           });
-          rows.push({ site, time, calls, pointLights, visiblePointLights });
+          rows.push({ site, time, calls, treeCalls, pointLights, visiblePointLights });
         }
       }
     } finally { world.dispose(); }
@@ -146,6 +153,9 @@ test('all five hotspots have identical day/night draw calls and PointLights', as
   };
   const baseline = await snapshot(false);
   assert.deepEqual(await snapshot(true), baseline);
+  for(let i=0;i<baseline.length;i+=2){
+    assert.equal(baseline[i].treeCalls,baseline[i+1].treeCalls,baseline[i].site);
+  }
 });
 
 test('ten world lifecycles release canopy buffers and restore shader hooks', async t => {
