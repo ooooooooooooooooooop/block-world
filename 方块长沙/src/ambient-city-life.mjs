@@ -1,0 +1,1252 @@
+import * as THREE from 'three';
+
+export const AMBIENT_DECORATION_USER_DATA = Object.freeze({
+  decorative: true,
+  decorativeVisual: true,
+  estimated: true,
+});
+
+export const LAMP_HDR_INTENSITY = Object.freeze({
+  headlightNight: 8.0,
+  taillightNight: 4.0,
+  signNight: 2.2,
+  headlightDay: 0.25,
+  taillightDay: 0.20,
+  signDay: 0.10,
+});
+
+export const AMBIENT_QUALITY_PRESETS = Object.freeze({
+  low: Object.freeze({
+    maxVehicles: 96,
+    maxPedestrians: 120,
+    roadSpacing: 95,
+    bridgeSpacing: 36,
+    crowdScale: 0.5,
+  }),
+  medium: Object.freeze({
+    maxVehicles: 180,
+    maxPedestrians: 240,
+    roadSpacing: 68,
+    bridgeSpacing: 26,
+    crowdScale: 0.75,
+  }),
+  high: Object.freeze({
+    maxVehicles: 320,
+    maxPedestrians: 420,
+    roadSpacing: 52,
+    bridgeSpacing: 20,
+    crowdScale: 1.0,
+  }),
+  ultra: Object.freeze({
+    maxVehicles: 480,
+    maxPedestrians: 640,
+    roadSpacing: 42,
+    bridgeSpacing: 16,
+    crowdScale: 1.25,
+  }),
+});
+
+export const VEHICLE_ARCHETYPES = Object.freeze({
+  bus: Object.freeze({ index: 0, width: 2.5, length: 10.8, height: 3.05, speedMin: 7.5, speedMax: 10.5 }),
+  taxi: Object.freeze({ index: 1, width: 1.82, length: 4.68, height: 1.50, speedMin: 10.5, speedMax: 14.5 }),
+  sedan: Object.freeze({ index: 2, width: 1.80, length: 4.55, height: 1.44, speedMin: 10.0, speedMax: 15.5 }),
+});
+
+const BUS_PAINTS = [0x2b6e9c, 0x2f8578, 0xd8dfd6, 0xc95d38, 0x3b6598];
+const TAXI_PAINTS = [0xf0b828, 0xe8ad20, 0x2b7cb3, 0x3489bd];
+const SEDAN_PAINTS = [0xe8e6de, 0x464e56, 0x263a52, 0x8ea0ad, 0x8c3035, 0x5b6b5c, 0xc5b8a0, 0x25282d];
+
+// Muted, realistic urban clothing palette (soft saturation, non-fluorescent).
+const SHIRT_PALETTE = [
+  0xc8bfb2, 0x5c7285, 0x8d5b52, 0x5a6e5d, 0x495057,
+  0x9a8c7a, 0x6f7d8c, 0xb59c84, 0x7a6068, 0xd6d0c4,
+  0x4f6478, 0x837c6b,
+];
+const PANTS_PALETTE = [0x2e3640, 0x3d4856, 0x4a453f, 0x333538, 0x565d63, 0x6b6052];
+const SKIN_PALETTE = [0xdcb89b, 0xd4ad8e, 0xe2c1a6, 0xc89f82];
+const HAIR_PALETTE = [0x23201e, 0x312a25, 0x1c1b1d, 0x473c33];
+
+const GLASS_COLOR = 0x2c4150;
+const RUBBER_COLOR = 0x1e2126;
+const TRIM_COLOR = 0x343d44;
+const HEADLIGHT_COLOR = 0xfff3d6;
+const TAILLIGHT_COLOR = 0xff2832;
+const SIGN_COLOR = 0xffcf60;
+
+const NOOP_RAYCAST = () => {};
+
+function mulberry32(seed) {
+  let state = (seed >>> 0) || 1;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hashString(str, seed = 2166136261) {
+  let h = seed >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+  }
+  return h >>> 0;
+}
+
+function positiveMod(value, mod) {
+  if (!(mod > 0)) return 0;
+  const r = value % mod;
+  return r < 0 ? r + mod : r;
+}
+
+function smoothstep(edge0, edge1, x) {
+  if (edge1 <= edge0) return x >= edge1 ? 1 : 0;
+  const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function resolveNightFactor(frameContext) {
+  if (!frameContext || typeof frameContext !== 'object') return 0;
+  if (Number.isFinite(frameContext.nightFactor)) {
+    return THREE.MathUtils.clamp(frameContext.nightFactor, 0, 1);
+  }
+  if (Number.isFinite(frameContext.hour)) {
+    const h = positiveMod(frameContext.hour, 24);
+    if (h >= 18.5 || h < 5.5) return 1;
+    if (h >= 17.0) return smoothstep(17.0, 18.5, h);
+    if (h < 7.0) return 1 - smoothstep(5.5, 7.0, h);
+    return 0;
+  }
+  const phase = frameContext.phase ?? frameContext.timeOfDay;
+  if (phase === 'night') return 1;
+  if (phase === 'sunset' || phase === 'dusk' || phase === 'dawn') return 0.65;
+  return 0;
+}
+
+function extractViewerXZ(frameContext) {
+  if (!frameContext || typeof frameContext !== 'object') return null;
+  const src = frameContext.cameraPosition
+    ?? frameContext.cameraPos
+    ?? frameContext.viewerPosition
+    ?? frameContext.focus
+    ?? frameContext.camera?.position
+    ?? null;
+  if (!src) return null;
+  if (Array.isArray(src)) {
+    if (src.length === 2) {
+      const [x, z] = src;
+      return Number.isFinite(x) && Number.isFinite(z) ? { x, z } : null;
+    }
+    if (src.length >= 3) {
+      const [x, y, z] = src;
+      return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) ? { x, z } : null;
+    }
+    return null;
+  }
+  if (typeof src === 'object') {
+    const { x, y, z } = src;
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+    if (y !== undefined && !Number.isFinite(y)) return null;
+    return { x, z };
+  }
+  return null;
+}
+
+function parsePoint3(pt, fallbackY = 0) {
+  if (!pt) return null;
+  if (Array.isArray(pt)) {
+    if (pt.length >= 3) {
+      const [x, y, z] = pt;
+      if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) return { x, y, z };
+    } else if (pt.length === 2) {
+      const [x, z] = pt;
+      if (Number.isFinite(x) && Number.isFinite(z)) return { x, y: fallbackY, z };
+    }
+    return null;
+  }
+  if (typeof pt === 'object') {
+    const x = Number(pt.x);
+    const z = Number(pt.z);
+    const y = Number.isFinite(pt.y) ? Number(pt.y) : fallbackY;
+    if (Number.isFinite(x) && Number.isFinite(z)) return { x, y, z };
+  }
+  return null;
+}
+
+function offsetPolyline(points, lateralOffset) {
+  if (Math.abs(lateralOffset) < 1e-4) return points.map(p => ({ ...p }));
+  const n = points.length;
+  const result = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const prev = points[Math.max(0, i - 1)];
+    const next = points[Math.min(n - 1, i + 1)];
+    const dx = next.x - prev.x;
+    const dz = next.z - prev.z;
+    const len = Math.hypot(dx, dz) || 1;
+    // Right-hand perpendicular in XZ plane when forward is (dx, dz): (-dz, dx)
+    const rx = -dz / len;
+    const rz = dx / len;
+    result[i] = {
+      x: points[i].x + rx * lateralOffset,
+      y: points[i].y,
+      z: points[i].z + rz * lateralOffset,
+    };
+  }
+  return result;
+}
+
+function buildLaneRecord(points, meta) {
+  const cumLengths = new Float32Array(points.length);
+  let total = 0;
+  for (let i = 1; i < points.length; i++) {
+    const dx = points[i].x - points[i - 1].x;
+    const dy = points[i].y - points[i - 1].y;
+    const dz = points[i].z - points[i - 1].z;
+    total += Math.hypot(dx, dy, dz);
+    cumLengths[i] = total;
+  }
+  if (total < 4) return null;
+  return {
+    id: meta.id,
+    points,
+    cumLengths,
+    totalLength: total,
+    isBridge: Boolean(meta.isBridge),
+    roadKind: meta.roadKind ?? (meta.isBridge ? 'bridge' : 'arterial'),
+    speedMultiplier: Number.isFinite(meta.speedMultiplier) ? meta.speedMultiplier : (meta.isBridge ? 1.1 : 1.0),
+    densityMultiplier: Number.isFinite(meta.densityMultiplier) ? meta.densityMultiplier : 1.0,
+  };
+}
+
+function expandPolylineToLanes(raw, index, isBridge) {
+  const isArray = Array.isArray(raw);
+  const rawPts = isArray ? raw : (raw?.points ?? raw?.path ?? raw?.vertices ?? []);
+  const fallbackY = !isArray && Number.isFinite(raw?.y) ? raw.y : 0;
+  const pts = [];
+  for (const p of rawPts) {
+    const parsed = parsePoint3(p, fallbackY);
+    if (parsed && (!pts.length || Math.hypot(parsed.x - pts[pts.length - 1].x, parsed.z - pts[pts.length - 1].z) > 0.05)) {
+      pts.push(parsed);
+    }
+  }
+  if (pts.length < 2) return [];
+
+  const baseId = (!isArray && raw?.id != null) ? String(raw.id) : `${isBridge ? 'bridge' : 'road'}-${index}`;
+  const oneway = !isArray && (raw?.oneway === true || raw?.direction === 1 || raw?.direction === -1);
+  const explicitLanes = !isArray && Number.isFinite(raw?.lanes) ? Math.max(1, Math.round(raw.lanes)) : null;
+  const laneWidth = !isArray && Number.isFinite(raw?.laneWidth) ? raw.laneWidth : 3.4;
+
+  // Single-lane input (e.g. pre-expanded bridge lane)
+  if (explicitLanes === 1 || (!isArray && raw?.singleLane === true) || (isBridge && explicitLanes == null && oneway)) {
+    const ordered = (!isArray && raw?.direction === -1) ? [...pts].reverse() : pts;
+    const lane = buildLaneRecord(ordered, {
+      id: baseId,
+      isBridge,
+      roadKind: raw?.roadKind,
+      speedMultiplier: raw?.speedMultiplier,
+      densityMultiplier: raw?.densityMultiplier,
+    });
+    return lane ? [lane] : [];
+  }
+
+  const totalLanes = explicitLanes ?? (isBridge ? 4 : 2);
+  const lanes = [];
+  if (oneway) {
+    const ordered = raw?.direction === -1 ? [...pts].reverse() : pts;
+    for (let i = 0; i < totalLanes; i++) {
+      const offset = (i - (totalLanes - 1) / 2) * laneWidth;
+      const lane = buildLaneRecord(offsetPolyline(ordered, offset), {
+        id: `${baseId}:L${i}`,
+        isBridge,
+        roadKind: raw?.roadKind,
+        speedMultiplier: raw?.speedMultiplier,
+        densityMultiplier: raw?.densityMultiplier,
+      });
+      if (lane) lanes.push(lane);
+    }
+  } else {
+    const perDir = Math.max(1, Math.floor(totalLanes / 2));
+    for (let i = 0; i < perDir; i++) {
+      const offset = (i + 0.5) * laneWidth;
+      const fwd = buildLaneRecord(offsetPolyline(pts, offset), {
+        id: `${baseId}:F${i}`,
+        isBridge,
+        roadKind: raw?.roadKind,
+        speedMultiplier: raw?.speedMultiplier,
+        densityMultiplier: raw?.densityMultiplier,
+      });
+      if (fwd) lanes.push(fwd);
+      const revPts = offsetPolyline(pts, -offset).reverse();
+      const bwd = buildLaneRecord(revPts, {
+        id: `${baseId}:B${i}`,
+        isBridge,
+        roadKind: raw?.roadKind,
+        speedMultiplier: raw?.speedMultiplier,
+        densityMultiplier: raw?.densityMultiplier,
+      });
+      if (bwd) lanes.push(bwd);
+    }
+  }
+  return lanes;
+}
+
+function sampleLaneAt(lane, dist, outPos, outDir) {
+  const s = positiveMod(dist, lane.totalLength);
+  const cum = lane.cumLengths;
+  let lo = 0;
+  let hi = cum.length - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (cum[mid] <= s) lo = mid;
+    else hi = mid;
+  }
+  const a = lane.points[lo];
+  const b = lane.points[hi];
+  const segLen = Math.max(1e-5, cum[hi] - cum[lo]);
+  const t = (s - cum[lo]) / segLen;
+  outPos.set(
+    a.x + (b.x - a.x) * t,
+    a.y + (b.y - a.y) * t,
+    a.z + (b.z - a.z) * t,
+  );
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const dz = b.z - a.z;
+  const invLen = 1 / (Math.hypot(dx, dy, dz) || 1);
+  outDir.set(dx * invLen, dy * invLen, dz * invLen);
+}
+
+// Build crisp low-poly voxelized part definitions for the 3 archetypes:
+// 0 = modern city bus, 1 = Changsha taxi, 2 = modern private sedan.
+// role: 'paint' (per-instance body paint), 'trim' (fixed color),
+//       'sign' (emissiveTag=1), 'headlight' (emissiveTag=2), 'taillight' (emissiveTag=3).
+function buildArchetypeParts(kind) {
+  const parts = [];
+  const add = (x, y, z, sx, sy, sz, role, color = 0xffffff) => {
+    parts.push({ x, y, z, sx, sy, sz, role, color });
+  };
+
+  if (kind === 'bus') {
+    const w = 2.5, l = 10.8, h = 3.05;
+    // Lower skirt & painted main hull
+    add(0, 0.92, 0, w, 1.24, l - 0.16, 'paint');
+    // Upper greenhouse frame
+    add(0, 2.22, 0, w * 0.98, 1.32, l - 0.24, 'paint');
+    // Roof cap & 2 HVAC pods
+    add(0, 2.94, 0, w * 0.96, 0.16, l - 0.36, 'trim', 0xd6dcd8);
+    add(0, 3.08, -2.1, w * 0.58, 0.20, 1.8, 'trim', 0xc9d0cc);
+    add(0, 3.08, 1.9, w * 0.58, 0.20, 1.8, 'trim', 0xc9d0cc);
+    // Panoramic side windows (left & right)
+    add(-w * 0.495, 2.18, 0, 0.06, 0.94, l - 1.1, 'trim', GLASS_COLOR);
+    add(w * 0.495, 2.18, 0, 0.06, 0.94, l - 1.1, 'trim', GLASS_COLOR);
+    // Front & rear windshields
+    add(0, 2.12, l / 2 - 0.08, w * 0.88, 1.05, 0.08, 'trim', GLASS_COLOR);
+    add(0, 2.24, -l / 2 + 0.08, w * 0.84, 0.78, 0.08, 'trim', GLASS_COLOR);
+    // Front & rear bumpers
+    add(0, 0.36, l / 2 - 0.04, w * 0.98, 0.24, 0.16, 'trim', TRIM_COLOR);
+    add(0, 0.36, -l / 2 + 0.04, w * 0.98, 0.24, 0.16, 'trim', TRIM_COLOR);
+    // 4 chunky voxel wheels
+    for (const wz of [-3.1, 3.1]) {
+      for (const wx of [-w * 0.47, w * 0.47]) {
+        add(wx, 0.46, wz, 0.32, 0.92, 0.92, 'trim', RUBBER_COLOR);
+      }
+    }
+    // Front destination LED sign
+    add(0, 2.74, l / 2 - 0.03, w * 0.70, 0.18, 0.06, 'sign', SIGN_COLOR);
+    // Dual HDR Headlights (+Z front)
+    add(-w * 0.34, 0.82, l / 2 - 0.01, 0.46, 0.24, 0.08, 'headlight', HEADLIGHT_COLOR);
+    add(w * 0.34, 0.82, l / 2 - 0.01, 0.46, 0.24, 0.08, 'headlight', HEADLIGHT_COLOR);
+    // Dual HDR Taillights (-Z rear)
+    add(-w * 0.36, 0.92, -l / 2 + 0.01, 0.42, 0.26, 0.08, 'taillight', TAILLIGHT_COLOR);
+    add(w * 0.36, 0.92, -l / 2 + 0.01, 0.42, 0.26, 0.08, 'taillight', TAILLIGHT_COLOR);
+    return parts;
+  }
+
+  const isTaxi = kind === 'taxi';
+  const w = isTaxi ? 1.82 : 1.80;
+  const l = isTaxi ? 4.68 : 4.55;
+  const cabinZ = isTaxi ? -0.16 : -0.18;
+  const cabinL = isTaxi ? 2.48 : 2.38;
+
+  // Lower body hull
+  add(0, 0.62, 0, w, 0.66, l - 0.14, 'paint');
+  // Upper cabin greenhouse (taxi gets bright cream roof contrast; sedan uses body paint)
+  add(0, 1.18, cabinZ, w * 0.86, 0.52, cabinL, isTaxi ? 'trim' : 'paint', isTaxi ? 0xf2f0e6 : 0xffffff);
+  // Roof cap
+  add(0, 1.46, cabinZ, w * 0.82, 0.09, cabinL - 0.26, isTaxi ? 'trim' : 'paint', isTaxi ? 0xf2f0e6 : 0xffffff);
+  // Side windows
+  add(-w * 0.435, 1.18, cabinZ, 0.05, 0.38, cabinL - 0.36, 'trim', GLASS_COLOR);
+  add(w * 0.435, 1.18, cabinZ, 0.05, 0.38, cabinL - 0.36, 'trim', GLASS_COLOR);
+  // Front & rear windshields
+  add(0, 1.18, cabinZ + cabinL * 0.50, w * 0.78, 0.40, 0.12, 'trim', GLASS_COLOR);
+  add(0, 1.18, cabinZ - cabinL * 0.50, w * 0.76, 0.38, 0.12, 'trim', GLASS_COLOR);
+  // Front grille & bumpers
+  add(0, 0.34, l / 2 - 0.04, w * 0.96, 0.18, 0.14, 'trim', TRIM_COLOR);
+  add(0, 0.34, -l / 2 + 0.04, w * 0.96, 0.18, 0.14, 'trim', TRIM_COLOR);
+  add(0, 0.58, l / 2 - 0.03, w * 0.42, 0.22, 0.06, 'trim', 0x222a30);
+  // 4 wheels
+  const axle = l * 0.30;
+  for (const wz of [-axle, axle]) {
+    for (const wx of [-w * 0.47, w * 0.47]) {
+      add(wx, 0.32, wz, 0.24, 0.64, 0.64, 'trim', RUBBER_COLOR);
+    }
+  }
+  // Taxi roof light sign (or sleek sedan roof rail trim placeholder)
+  if (isTaxi) {
+    add(0, 1.60, cabinZ + 0.08, 0.68, 0.20, 0.26, 'sign', SIGN_COLOR);
+  }
+  // Dual HDR Headlights (+Z front)
+  add(-w * 0.34, 0.60, l / 2 - 0.01, 0.38, 0.18, 0.08, 'headlight', HEADLIGHT_COLOR);
+  add(w * 0.34, 0.60, l / 2 - 0.01, 0.38, 0.18, 0.08, 'headlight', HEADLIGHT_COLOR);
+  // Dual HDR Taillights (-Z rear)
+  add(-w * 0.35, 0.64, -l / 2 + 0.01, 0.40, 0.16, 0.08, 'taillight', TAILLIGHT_COLOR);
+  add(w * 0.35, 0.64, -l / 2 + 0.01, 0.40, 0.16, 0.08, 'taillight', TAILLIGHT_COLOR);
+
+  return parts;
+}
+
+function roleToEmissiveTag(role) {
+  if (role === 'sign') return 1.0;
+  if (role === 'headlight') return 2.0;
+  if (role === 'taillight') return 3.0;
+  return 0.0;
+}
+
+function createVehicleInstancedMesh(capacity, uniforms) {
+  const archetypes = [
+    buildArchetypeParts('bus'),
+    buildArchetypeParts('taxi'),
+    buildArchetypeParts('sedan'),
+  ];
+  const slotCount = Math.max(...archetypes.map(a => a.length));
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const boxPos = unitBox.attributes.position;
+  const boxNorm = unitBox.attributes.normal;
+  const boxUv = unitBox.attributes.uv;
+  const boxIdx = unitBox.index.array;
+  const vertsPerBox = boxPos.count;
+
+  const totalVerts = slotCount * vertsPerBox;
+  const normals = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+  const indices = new Uint32Array(slotCount * boxIdx.length);
+
+  for (let s = 0; s < slotCount; s++) {
+    const vOff = s * vertsPerBox;
+    normals.set(boxNorm.array, vOff * 3);
+    uvs.set(boxUv.array, vOff * 2);
+    const iOff = s * boxIdx.length;
+    for (let k = 0; k < boxIdx.length; k++) {
+      indices[iOff + k] = boxIdx[k] + vOff;
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+
+  const tmpColor = new THREE.Color();
+  for (let m = 0; m < archetypes.length; m++) {
+    const parts = archetypes[m];
+    const pos4 = new Float32Array(totalVerts * 4);
+    const tint4 = new Float32Array(totalVerts * 4);
+    for (let s = 0; s < slotCount; s++) {
+      const part = parts[s];
+      const baseV = s * vertsPerBox;
+      if (!part) continue;
+      const emissiveTag = roleToEmissiveTag(part.role);
+      const paintMask = part.role === 'paint' ? 1.0 : 0.0;
+      tmpColor.setHex(part.color);
+      for (let i = 0; i < vertsPerBox; i++) {
+        const vi = (baseV + i) * 4;
+        pos4[vi] = part.x + boxPos.getX(i) * part.sx;
+        pos4[vi + 1] = part.y + boxPos.getY(i) * part.sy;
+        pos4[vi + 2] = part.z + boxPos.getZ(i) * part.sz;
+        pos4[vi + 3] = emissiveTag;
+        tint4[vi] = tmpColor.r;
+        tint4[vi + 1] = tmpColor.g;
+        tint4[vi + 2] = tmpColor.b;
+        tint4[vi + 3] = paintMask;
+      }
+    }
+    geometry.setAttribute(`variantPos${m}`, new THREE.BufferAttribute(pos4, 4));
+    geometry.setAttribute(`variantTint${m}`, new THREE.BufferAttribute(tint4, 4));
+  }
+
+  // Standard position attribute populated from sedan (archetype 2) for bounds & inspection.
+  const nominal = geometry.getAttribute('variantPos2');
+  const stdPos = new Float32Array(totalVerts * 3);
+  for (let i = 0; i < totalVerts; i++) {
+    stdPos[i * 3] = nominal.getX(i);
+    stdPos[i * 3 + 1] = nominal.getY(i);
+    stdPos[i * 3 + 2] = nominal.getZ(i);
+  }
+  geometry.setAttribute('position', new THREE.BufferAttribute(stdPos, 3));
+  geometry.computeBoundingSphere();
+
+  const safeCap = Math.max(1, capacity);
+  const modelAttr = new THREE.InstancedBufferAttribute(new Float32Array(safeCap), 1).setUsage(THREE.DynamicDrawUsage);
+  const paintAttr = new THREE.InstancedBufferAttribute(new Float32Array(safeCap * 3), 3).setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('instanceVehicleModel', modelAttr);
+  geometry.setAttribute('instancePaint', paintAttr);
+  unitBox.dispose();
+
+  const material = new THREE.MeshLambertMaterial({ color: 0xffffff, fog: true });
+  material.customProgramCacheKey = () => 'ambient-city-vehicles-v1';
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = /* glsl */`
+      attribute vec4 variantPos0, variantPos1, variantPos2;
+      attribute vec4 variantTint0, variantTint1, variantTint2;
+      attribute float instanceVehicleModel;
+      attribute vec3 instancePaint;
+      varying vec4 vTrimTint;
+      varying vec3 vInstancePaint;
+      varying float vEmissiveTag;
+    ` + shader.vertexShader.replace('#include <begin_vertex>', /* glsl */`
+      vec4 vPartPos = instanceVehicleModel < 0.5 ? variantPos0 : (instanceVehicleModel < 1.5 ? variantPos1 : variantPos2);
+      vec4 vPartTint = instanceVehicleModel < 0.5 ? variantTint0 : (instanceVehicleModel < 1.5 ? variantTint1 : variantTint2);
+      vec3 transformed = vPartPos.xyz;
+      vTrimTint = vPartTint;
+      vInstancePaint = instancePaint;
+      vEmissiveTag = vPartPos.w;
+    `);
+    shader.fragmentShader = /* glsl */`
+      uniform float uHeadlightIntensity;
+      uniform float uTaillightIntensity;
+      uniform float uSignIntensity;
+      varying vec4 vTrimTint;
+      varying vec3 vInstancePaint;
+      varying float vEmissiveTag;
+    ` + shader.fragmentShader
+      .replace('#include <color_fragment>', /* glsl */`
+        #include <color_fragment>
+        diffuseColor.rgb *= mix(vTrimTint.rgb, vInstancePaint, vTrimTint.a);
+      `)
+      .replace('#include <emissivemap_fragment>', /* glsl */`
+        #include <emissivemap_fragment>
+        float hdrGlow = 0.0;
+        if (vEmissiveTag > 2.5) {
+          hdrGlow = uTaillightIntensity;
+        } else if (vEmissiveTag > 1.5) {
+          hdrGlow = uHeadlightIntensity;
+        } else if (vEmissiveTag > 0.5) {
+          hdrGlow = uSignIntensity;
+        }
+        totalEmissiveRadiance += vTrimTint.rgb * hdrGlow;
+      `);
+  };
+
+  const mesh = new THREE.InstancedMesh(geometry, material, safeCap);
+  mesh.name = 'ambient-far-vehicles';
+  mesh.userData = { ...AMBIENT_DECORATION_USER_DATA, role: 'ambient-traffic', archetypes: ['bus', 'taxi', 'sedan'] };
+  mesh.raycast = NOOP_RAYCAST;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.frustumCulled = false;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.count = 0;
+  mesh.visible = false;
+  return { mesh, modelAttr, paintAttr };
+}
+
+function createCrowdInstancedMesh(capacity, uniforms) {
+  // 7-box voxelized miniature pedestrian (~1.72 m tall).
+  // partTag: 1=left leg, 2=right leg, 3=torso, 4=left arm, 5=right arm, 6=head, 7=hair
+  // colorRole: 0=shirt, 1=pants, 2=skin, 3=hair
+  const boxes = [
+    { x: -0.10, y: 0.37, z: 0, sx: 0.15, sy: 0.74, sz: 0.17, partTag: 1, colorRole: 1 },
+    { x:  0.10, y: 0.37, z: 0, sx: 0.15, sy: 0.74, sz: 0.17, partTag: 2, colorRole: 1 },
+    { x:  0.00, y: 1.04, z: 0, sx: 0.40, sy: 0.58, sz: 0.22, partTag: 3, colorRole: 0 },
+    { x: -0.27, y: 1.02, z: 0, sx: 0.12, sy: 0.50, sz: 0.14, partTag: 4, colorRole: 0 },
+    { x:  0.27, y: 1.02, z: 0, sx: 0.12, sy: 0.50, sz: 0.14, partTag: 5, colorRole: 0 },
+    { x:  0.00, y: 1.49, z: 0, sx: 0.27, sy: 0.27, sz: 0.27, partTag: 6, colorRole: 2 },
+    { x:  0.00, y: 1.62, z: -0.01, sx: 0.29, sy: 0.09, sz: 0.29, partTag: 7, colorRole: 3 },
+  ];
+
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const boxPos = unitBox.attributes.position;
+  const boxNorm = unitBox.attributes.normal;
+  const boxUv = unitBox.attributes.uv;
+  const boxIdx = unitBox.index.array;
+  const vertsPerBox = boxPos.count;
+
+  const totalVerts = boxes.length * vertsPerBox;
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+  const partMeta = new Float32Array(totalVerts * 2); // x=partTag, y=colorRole
+  const indices = new Uint32Array(boxes.length * boxIdx.length);
+
+  for (let b = 0; b < boxes.length; b++) {
+    const part = boxes[b];
+    const vOff = b * vertsPerBox;
+    normals.set(boxNorm.array, vOff * 3);
+    uvs.set(boxUv.array, vOff * 2);
+    for (let i = 0; i < vertsPerBox; i++) {
+      const vi3 = (vOff + i) * 3;
+      positions[vi3] = part.x + boxPos.getX(i) * part.sx;
+      positions[vi3 + 1] = part.y + boxPos.getY(i) * part.sy;
+      positions[vi3 + 2] = part.z + boxPos.getZ(i) * part.sz;
+      const vi2 = (vOff + i) * 2;
+      partMeta[vi2] = part.partTag;
+      partMeta[vi2 + 1] = part.colorRole;
+    }
+    const iOff = b * boxIdx.length;
+    for (let k = 0; k < boxIdx.length; k++) {
+      indices[iOff + k] = boxIdx[k] + vOff;
+    }
+  }
+  unitBox.dispose();
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geometry.setAttribute('crowdPartMeta', new THREE.BufferAttribute(partMeta, 2));
+  geometry.computeBoundingSphere();
+
+  const safeCap = Math.max(1, capacity);
+  const shirtAttr = new THREE.InstancedBufferAttribute(new Float32Array(safeCap * 3), 3).setUsage(THREE.DynamicDrawUsage);
+  const pantsAttr = new THREE.InstancedBufferAttribute(new Float32Array(safeCap * 3), 3).setUsage(THREE.DynamicDrawUsage);
+  const accentAttr = new THREE.InstancedBufferAttribute(new Float32Array(safeCap * 4), 4).setUsage(THREE.DynamicDrawUsage); // rgb=skin, w=hairShade
+  const phaseAttr = new THREE.InstancedBufferAttribute(new Float32Array(safeCap * 2), 2).setUsage(THREE.DynamicDrawUsage); // x=phase, y=walkAmp
+  geometry.setAttribute('instanceShirt', shirtAttr);
+  geometry.setAttribute('instancePants', pantsAttr);
+  geometry.setAttribute('instanceAccent', accentAttr);
+  geometry.setAttribute('instanceWalkPhase', phaseAttr);
+
+  const material = new THREE.MeshLambertMaterial({ color: 0xffffff, fog: true });
+  material.customProgramCacheKey = () => 'ambient-city-crowd-v1';
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = /* glsl */`
+      uniform float uCrowdTime;
+      attribute vec2 crowdPartMeta;
+      attribute vec3 instanceShirt;
+      attribute vec3 instancePants;
+      attribute vec4 instanceAccent;
+      attribute vec2 instanceWalkPhase;
+      varying vec3 vCrowdColor;
+    ` + shader.vertexShader.replace('#include <begin_vertex>', /* glsl */`
+      vec3 transformed = vec3(position);
+      float partTag = crowdPartMeta.x;
+      float colorRole = crowdPartMeta.y;
+      float stride = sin(uCrowdTime * 4.4 + instanceWalkPhase.x) * instanceWalkPhase.y;
+      float bob = abs(stride) * 0.025;
+      if (partTag < 1.5) {
+        // Left leg swing around hip y=0.72
+        float dy = transformed.y - 0.72;
+        float dz = transformed.z;
+        float a = stride * 0.30;
+        float ca = cos(a), sa = sin(a);
+        transformed.y = 0.72 + dy * ca - dz * sa;
+        transformed.z = dy * sa + dz * ca;
+      } else if (partTag < 2.5) {
+        // Right leg opposite swing
+        float dy = transformed.y - 0.72;
+        float dz = transformed.z;
+        float a = -stride * 0.30;
+        float ca = cos(a), sa = sin(a);
+        transformed.y = 0.72 + dy * ca - dz * sa;
+        transformed.z = dy * sa + dz * ca;
+      } else if (partTag > 3.5 && partTag < 5.5) {
+        // Arms swing opposite to legs around shoulder y=1.24
+        float signArm = partTag < 4.5 ? -1.0 : 1.0;
+        float dy = transformed.y - 1.24;
+        float dz = transformed.z;
+        float a = signArm * stride * 0.22;
+        float ca = cos(a), sa = sin(a);
+        transformed.y = 1.24 + dy * ca - dz * sa + bob;
+        transformed.z = dy * sa + dz * ca;
+      } else {
+        transformed.y += bob;
+      }
+      if (colorRole < 0.5) vCrowdColor = instanceShirt;
+      else if (colorRole < 1.5) vCrowdColor = instancePants;
+      else if (colorRole < 2.5) vCrowdColor = instanceAccent.rgb;
+      else vCrowdColor = vec3(instanceAccent.w);
+    `);
+    shader.fragmentShader = /* glsl */`
+      varying vec3 vCrowdColor;
+    ` + shader.fragmentShader.replace('#include <color_fragment>', /* glsl */`
+      #include <color_fragment>
+      diffuseColor.rgb *= vCrowdColor;
+    `);
+  };
+
+  const mesh = new THREE.InstancedMesh(geometry, material, safeCap);
+  mesh.name = 'ambient-plaza-crowd';
+  mesh.userData = { ...AMBIENT_DECORATION_USER_DATA, role: 'ambient-crowd' };
+  mesh.raycast = NOOP_RAYCAST;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.frustumCulled = false;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.count = 0;
+  mesh.visible = false;
+  return { mesh, shirtAttr, pantsAttr, accentAttr, phaseAttr };
+}
+
+function pointInPolygonXZ(x, z, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i].x, zi = poly[i].z;
+    const xj = poly[j].x, zj = poly[j].z;
+    const intersect = ((zi > z) !== (zj > z)) && (x < ((xj - xi) * (z - zi)) / ((zj - zi) || 1e-9) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function generateCrowdAgents(plazaZones, preset, seed) {
+  const agents = [];
+  const rand = mulberry32(seed ^ 0x9e3779b9);
+  const color = new THREE.Color();
+
+  for (let zi = 0; zi < plazaZones.length; zi++) {
+    const zone = plazaZones[zi];
+    if (!zone || typeof zone !== 'object') continue;
+    const kind = zone.kind ?? 'plaza';
+    const fallbackY = Number.isFinite(zone.y) ? zone.y : 0;
+
+    let baseCount = Number.isFinite(zone.count) ? Math.round(zone.count) : null;
+    const density = Number.isFinite(zone.density) ? zone.density : 1.0;
+
+    // Mode 1: Crosswalk / promenade / sidewalk polyline strip
+    if (Array.isArray(zone.points) && zone.points.length >= 2) {
+      const pts = zone.points.map(p => parsePoint3(p, fallbackY)).filter(Boolean);
+      if (pts.length < 2) continue;
+      const lane = buildLaneRecord(pts, { id: zone.id ?? `zone-${zi}`, isBridge: false });
+      if (!lane) continue;
+      const stripWidth = Number.isFinite(zone.width) ? zone.width : (kind === 'crosswalk' ? 4.5 : 5.0);
+      const target = Math.max(2, Math.round((baseCount ?? Math.ceil((lane.totalLength / 6.5) * density)) * preset.crowdScale));
+      const pos = new THREE.Vector3();
+      const dir = new THREE.Vector3();
+      for (let i = 0; i < target && agents.length < preset.maxPedestrians; i++) {
+        const along = ((i + rand() * 0.85) / target) * lane.totalLength;
+        sampleLaneAt(lane, along, pos, dir);
+        const lateral = (rand() - 0.5) * stripWidth;
+        const rx = -dir.z;
+        const rz = dir.x;
+        const isStroller = kind === 'crosswalk' ? true : rand() < 0.72;
+        const speed = isStroller ? (0.95 + rand() * 0.55) * (rand() < 0.5 ? 1 : -1) : 0;
+        const shirtHex = SHIRT_PALETTE[Math.floor(rand() * SHIRT_PALETTE.length)];
+        const pantsHex = PANTS_PALETTE[Math.floor(rand() * PANTS_PALETTE.length)];
+        const skinHex = SKIN_PALETTE[Math.floor(rand() * SKIN_PALETTE.length)];
+        const hairHex = HAIR_PALETTE[Math.floor(rand() * HAIR_PALETTE.length)];
+        color.setHex(shirtHex); const shirt = [color.r, color.g, color.b];
+        color.setHex(pantsHex); const pants = [color.r, color.g, color.b];
+        color.setHex(skinHex); const skin = [color.r, color.g, color.b];
+        color.setHex(hairHex); const hairShade = (color.r + color.g + color.b) / 3;
+        agents.push({
+          mode: 'lane',
+          lane,
+          baseDist: along,
+          lateral,
+          speed,
+          x: pos.x + rx * lateral,
+          y: pos.y,
+          z: pos.z + rz * lateral,
+          heading: Math.atan2(dir.x, dir.z) + (speed < 0 ? Math.PI : 0),
+          scale: 0.92 + rand() * 0.16,
+          phase: rand() * Math.PI * 2,
+          walkAmp: isStroller ? 1.0 : 0.0,
+          shirt, pants, skin, hairShade,
+        });
+      }
+      continue;
+    }
+
+    // Mode 2: Polygon plaza zone
+    if (Array.isArray(zone.polygon) && zone.polygon.length >= 3) {
+      const poly = zone.polygon.map(p => parsePoint3(p, fallbackY)).filter(Boolean);
+      if (poly.length < 3) continue;
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, sumY = 0;
+      for (const p of poly) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.z < minZ) minZ = p.z;
+        if (p.z > maxZ) maxZ = p.z;
+        sumY += p.y;
+      }
+      const avgY = sumY / poly.length;
+      const areaApprox = Math.max(25, (maxX - minX) * (maxZ - minZ) * 0.6);
+      const target = Math.max(4, Math.round((baseCount ?? Math.min(80, Math.ceil(areaApprox / 42 * density))) * preset.crowdScale));
+      let placed = 0;
+      let attempts = 0;
+      while (placed < target && attempts < target * 8 && agents.length < preset.maxPedestrians) {
+        attempts++;
+        const x = minX + rand() * (maxX - minX);
+        const z = minZ + rand() * (maxZ - minZ);
+        if (!pointInPolygonXZ(x, z, poly)) continue;
+        const heading = rand() * Math.PI * 2;
+        const isStroller = rand() < 0.55;
+        const shirtHex = SHIRT_PALETTE[Math.floor(rand() * SHIRT_PALETTE.length)];
+        const pantsHex = PANTS_PALETTE[Math.floor(rand() * PANTS_PALETTE.length)];
+        const skinHex = SKIN_PALETTE[Math.floor(rand() * SKIN_PALETTE.length)];
+        const hairHex = HAIR_PALETTE[Math.floor(rand() * HAIR_PALETTE.length)];
+        color.setHex(shirtHex); const shirt = [color.r, color.g, color.b];
+        color.setHex(pantsHex); const pants = [color.r, color.g, color.b];
+        color.setHex(skinHex); const skin = [color.r, color.g, color.b];
+        color.setHex(hairHex); const hairShade = (color.r + color.g + color.b) / 3;
+        agents.push({
+          mode: 'orbit',
+          cx: x, cy: avgY, cz: z,
+          orbitRadius: isStroller ? 1.4 + rand() * 2.2 : 0,
+          orbitSpeed: isStroller ? (0.28 + rand() * 0.25) * (rand() < 0.5 ? 1 : -1) : 0,
+          orbitAngle0: heading,
+          x, y: avgY, z,
+          heading,
+          scale: 0.92 + rand() * 0.16,
+          phase: rand() * Math.PI * 2,
+          walkAmp: isStroller ? 0.85 : 0.0,
+          shirt, pants, skin, hairShade,
+        });
+        placed++;
+      }
+      continue;
+    }
+
+    // Mode 3: Center + radius / width+depth plaza zone (grouped into natural micro-clusters)
+    const center = parsePoint3(zone.center ?? zone, fallbackY);
+    if (!center) continue;
+    const radius = Number.isFinite(zone.radius) ? Math.max(2, zone.radius) : 18;
+    const rxSpan = Number.isFinite(zone.width) ? zone.width * 0.5 : radius;
+    const rzSpan = Number.isFinite(zone.depth) ? zone.depth * 0.5 : radius;
+    const areaApprox = Math.max(25, Math.PI * rxSpan * rzSpan);
+    const target = Math.max(4, Math.round((baseCount ?? Math.min(72, Math.ceil(areaApprox / 38 * density))) * preset.crowdScale));
+
+    // Create small social cluster anchors inside the plaza so crowds look organic, not uniform noise.
+    const clusterCount = Math.max(2, Math.ceil(target / 4));
+    const clusters = [];
+    for (let c = 0; c < clusterCount; c++) {
+      const angle = rand() * Math.PI * 2;
+      const r = Math.sqrt(rand()) * 0.85;
+      clusters.push({
+        x: center.x + Math.cos(angle) * rxSpan * r,
+        y: center.y,
+        z: center.z + Math.sin(angle) * rzSpan * r,
+      });
+    }
+
+    for (let i = 0; i < target && agents.length < preset.maxPedestrians; i++) {
+      const anchor = clusters[i % clusters.length];
+      const jitterAngle = rand() * Math.PI * 2;
+      const jitterR = 0.55 + rand() * 2.1;
+      const x = anchor.x + Math.cos(jitterAngle) * jitterR;
+      const z = anchor.z + Math.sin(jitterAngle) * jitterR;
+      const isStroller = kind === 'riverside' ? rand() < 0.68 : rand() < 0.50;
+      const heading = isStroller ? rand() * Math.PI * 2 : Math.atan2(anchor.x - x, anchor.z - z);
+      const shirtHex = SHIRT_PALETTE[Math.floor(rand() * SHIRT_PALETTE.length)];
+      const pantsHex = PANTS_PALETTE[Math.floor(rand() * PANTS_PALETTE.length)];
+      const skinHex = SKIN_PALETTE[Math.floor(rand() * SKIN_PALETTE.length)];
+      const hairHex = HAIR_PALETTE[Math.floor(rand() * HAIR_PALETTE.length)];
+      color.setHex(shirtHex); const shirt = [color.r, color.g, color.b];
+      color.setHex(pantsHex); const pants = [color.r, color.g, color.b];
+      color.setHex(skinHex); const skin = [color.r, color.g, color.b];
+      color.setHex(hairHex); const hairShade = (color.r + color.g + color.b) / 3;
+      agents.push({
+        mode: 'orbit',
+        cx: x, cy: center.y, cz: z,
+        orbitRadius: isStroller ? 1.2 + rand() * 2.6 : 0,
+        orbitSpeed: isStroller ? (0.26 + rand() * 0.24) * (rand() < 0.5 ? 1 : -1) : 0,
+        orbitAngle0: heading,
+        x, y: center.y, z,
+        heading,
+        scale: 0.92 + rand() * 0.16,
+        phase: rand() * Math.PI * 2,
+        walkAmp: isStroller ? 0.9 : 0.0,
+        shirt, pants, skin, hairShade,
+      });
+    }
+  }
+
+  return agents;
+}
+
+function generateVehicleAgents(lanes, preset, seed) {
+  const vehicles = [];
+  const color = new THREE.Color();
+
+  // Prioritize bridge lanes first so bridge traffic is always richly populated within budget.
+  const orderedLanes = [...lanes].sort((a, b) => Number(b.isBridge) - Number(a.isBridge));
+
+  for (const lane of orderedLanes) {
+    if (vehicles.length >= preset.maxVehicles) break;
+    const laneRand = mulberry32(hashString(lane.id, seed));
+    const baseSpacing = lane.isBridge ? preset.bridgeSpacing : preset.roadSpacing;
+    const effectiveSpacing = Math.max(12, baseSpacing / Math.max(0.25, lane.densityMultiplier));
+    const count = Math.max(1, Math.floor(lane.totalLength / effectiveSpacing));
+    const step = lane.totalLength / count;
+
+    for (let i = 0; i < count && vehicles.length < preset.maxVehicles; i++) {
+      const roll = laneRand();
+      // Realistic Changsha urban mix: ~14% city bus, ~22% taxi, ~64% modern private sedan.
+      let type = 'sedan';
+      if (roll < 0.14) type = 'bus';
+      else if (roll < 0.36) type = 'taxi';
+
+      const spec = VEHICLE_ARCHETYPES[type];
+      const palette = type === 'bus' ? BUS_PAINTS : type === 'taxi' ? TAXI_PAINTS : SEDAN_PAINTS;
+      const hex = palette[Math.floor(laneRand() * palette.length)];
+      color.setHex(hex);
+
+      const jitter = (laneRand() - 0.5) * Math.min(step * 0.35, 8);
+      const initialOffset = positiveMod((i + 0.5) * step + jitter, lane.totalLength);
+      const speed = (spec.speedMin + laneRand() * (spec.speedMax - spec.speedMin)) * lane.speedMultiplier;
+
+      vehicles.push({
+        lane,
+        type,
+        modelIndex: spec.index,
+        initialOffset,
+        speed,
+        paint: [color.r, color.g, color.b],
+      });
+    }
+  }
+
+  return vehicles;
+}
+
+export function createAmbientCityLifeLayer({
+  roadPolylines = [],
+  plazaZones = [],
+  bridgeLanes = [],
+  qualityTier = 'high',
+  deterministicSeed = 20261214,
+  nearCutoff = 360,
+  nearFadeWidth = 40,
+  farCutoff = 1500,
+  farFadeWidth = 120,
+  crowdNearCutoff = null,
+  crowdFarCutoff = null,
+} = {}) {
+  const tier = Object.hasOwn(AMBIENT_QUALITY_PRESETS, qualityTier) ? qualityTier : 'high';
+  const preset = AMBIENT_QUALITY_PRESETS[tier];
+  const seed = Number.isFinite(deterministicSeed) ? (deterministicSeed >>> 0) : 20261214;
+
+  const effectiveNear = Math.max(0, Number.isFinite(nearCutoff) ? nearCutoff : 360);
+  const effectiveNearFade = Math.max(0, Number.isFinite(nearFadeWidth) ? nearFadeWidth : 40);
+  const effectiveFar = Math.max(effectiveNear + 1, Number.isFinite(farCutoff) ? farCutoff : 1500);
+  const effectiveFarFade = Math.max(0, Number.isFinite(farFadeWidth) ? farFadeWidth : 120);
+  const effectiveCrowdNear = Math.max(0, Number.isFinite(crowdNearCutoff) ? crowdNearCutoff : effectiveNear);
+  const effectiveCrowdFar = Math.max(effectiveCrowdNear + 1, Number.isFinite(crowdFarCutoff) ? crowdFarCutoff : effectiveFar);
+
+  const lanes = [];
+  for (let i = 0; i < bridgeLanes.length; i++) {
+    lanes.push(...expandPolylineToLanes(bridgeLanes[i], i, true));
+  }
+  for (let i = 0; i < roadPolylines.length; i++) {
+    lanes.push(...expandPolylineToLanes(roadPolylines[i], i, false));
+  }
+
+  const vehicles = generateVehicleAgents(lanes, preset, seed);
+  const pedestrians = generateCrowdAgents(plazaZones, preset, seed);
+
+  const vehicleUniforms = {
+    uNightFactor: { value: 0 },
+    uHeadlightIntensity: { value: LAMP_HDR_INTENSITY.headlightDay },
+    uTaillightIntensity: { value: LAMP_HDR_INTENSITY.taillightDay },
+    uSignIntensity: { value: LAMP_HDR_INTENSITY.signDay },
+  };
+  const crowdUniforms = {
+    uCrowdTime: { value: 0 },
+  };
+
+  const root = new THREE.Group();
+  root.name = 'ambient-city-life';
+  root.userData = { ...AMBIENT_DECORATION_USER_DATA, qualityTier: tier, deterministicSeed: seed };
+  root.raycast = NOOP_RAYCAST;
+
+  const vehicleBatch = createVehicleInstancedMesh(Math.max(1, vehicles.length), vehicleUniforms);
+  const crowdBatch = createCrowdInstancedMesh(Math.max(1, pedestrians.length), crowdUniforms);
+  root.add(vehicleBatch.mesh, crowdBatch.mesh);
+
+  const breakdown = { bus: 0, taxi: 0, sedan: 0 };
+  for (const v of vehicles) breakdown[v.type]++;
+
+  // Scratch math objects (zero per-frame heap allocations).
+  const tmpPos = new THREE.Vector3();
+  const tmpDir = new THREE.Vector3();
+  const tmpQuat = new THREE.Quaternion();
+  const tmpScale = new THREE.Vector3();
+  const tmpMatrix = new THREE.Matrix4();
+  const upAxis = new THREE.Vector3(0, 1, 0);
+  const lookMatrix = new THREE.Matrix4();
+  const origin = new THREE.Vector3(0, 0, 0);
+
+  let simTime = 0;
+  let frozenTime = null;
+  let nightFactor = 0;
+  let visibleVehicles = 0;
+  let visiblePedestrians = 0;
+  let disposed = false;
+
+  function distanceScale(dist, minD, nearFade, maxD, farFade) {
+    if (dist <= minD || dist >= maxD) return 0;
+    const inFade = nearFade > 0 ? smoothstep(minD, minD + nearFade, dist) : 1;
+    const outFade = farFade > 0 ? (1 - smoothstep(maxD - farFade, maxD, dist)) : 1;
+    return inFade * outFade;
+  }
+
+  function update(dt = 0, frameContext = {}) {
+    if (disposed) {
+      return {
+        visibleVehicles: 0,
+        visiblePedestrians: 0,
+        totalVehicles: 0,
+        totalPedestrians: 0,
+        drawCalls: 0,
+        vehicleDrawCalls: 0,
+        crowdDrawCalls: 0,
+        simTime,
+        nightFactor,
+      };
+    }
+
+    if (Number.isFinite(frameContext?.deterministicTime)) {
+      simTime = frameContext.deterministicTime;
+    } else if (frozenTime !== null) {
+      simTime = frozenTime;
+    } else if (Number.isFinite(dt) && dt > 0) {
+      simTime += dt;
+    }
+
+    nightFactor = resolveNightFactor(frameContext);
+    vehicleUniforms.uNightFactor.value = nightFactor;
+    vehicleUniforms.uHeadlightIntensity.value = THREE.MathUtils.lerp(
+      LAMP_HDR_INTENSITY.headlightDay,
+      LAMP_HDR_INTENSITY.headlightNight,
+      nightFactor,
+    );
+    vehicleUniforms.uTaillightIntensity.value = THREE.MathUtils.lerp(
+      LAMP_HDR_INTENSITY.taillightDay,
+      LAMP_HDR_INTENSITY.taillightNight,
+      nightFactor,
+    );
+    vehicleUniforms.uSignIntensity.value = THREE.MathUtils.lerp(
+      LAMP_HDR_INTENSITY.signDay,
+      LAMP_HDR_INTENSITY.signNight,
+      nightFactor,
+    );
+    crowdUniforms.uCrowdTime.value = simTime;
+
+    const viewer = extractViewerXZ(frameContext);
+    const vMesh = vehicleBatch.mesh;
+    const cMesh = crowdBatch.mesh;
+    if (!viewer) {
+      vMesh.count = 0;
+      vMesh.visible = false;
+      cMesh.count = 0;
+      cMesh.visible = false;
+      visibleVehicles = 0;
+      visiblePedestrians = 0;
+      return {
+        visibleVehicles: 0,
+        visiblePedestrians: 0,
+        totalVehicles: vehicles.length,
+        totalPedestrians: pedestrians.length,
+        drawCalls: 0,
+        vehicleDrawCalls: 0,
+        crowdDrawCalls: 0,
+        simTime,
+        nightFactor,
+      };
+    }
+
+    const modelArr = vehicleBatch.modelAttr.array;
+    const paintArr = vehicleBatch.paintAttr.array;
+
+    let vCount = 0;
+    for (let i = 0; i < vehicles.length; i++) {
+      const v = vehicles[i];
+      const distAlong = v.initialOffset + v.speed * simTime;
+      sampleLaneAt(v.lane, distAlong, tmpPos, tmpDir);
+
+      const d = Math.hypot(tmpPos.x - viewer.x, tmpPos.z - viewer.z);
+      const fade = distanceScale(d, effectiveNear, effectiveNearFade, effectiveFar, effectiveFarFade);
+      if (fade <= 0) continue;
+
+      // Align +Z forward of vehicle with tmpDir, keeping Y up.
+      lookMatrix.lookAt(tmpDir, origin, upAxis);
+      tmpQuat.setFromRotationMatrix(lookMatrix);
+      const s = 0.25 + 0.75 * fade;
+      tmpScale.set(s, s, s);
+      tmpMatrix.compose(tmpPos, tmpQuat, tmpScale);
+
+      vMesh.setMatrixAt(vCount, tmpMatrix);
+      modelArr[vCount] = v.modelIndex;
+      const p3 = vCount * 3;
+      paintArr[p3] = v.paint[0];
+      paintArr[p3 + 1] = v.paint[1];
+      paintArr[p3 + 2] = v.paint[2];
+      vCount++;
+    }
+
+    vMesh.count = vCount;
+    vMesh.visible = vCount > 0;
+    vMesh.instanceMatrix.needsUpdate = true;
+    vehicleBatch.modelAttr.needsUpdate = true;
+    vehicleBatch.paintAttr.needsUpdate = true;
+    visibleVehicles = vCount;
+
+    const shirtArr = crowdBatch.shirtAttr.array;
+    const pantsArr = crowdBatch.pantsAttr.array;
+    const accentArr = crowdBatch.accentAttr.array;
+    const phaseArr = crowdBatch.phaseAttr.array;
+
+    let cCount = 0;
+    for (let i = 0; i < pedestrians.length; i++) {
+      const p = pedestrians[i];
+      let px = p.x;
+      let py = p.y;
+      let pz = p.z;
+      let heading = p.heading;
+
+      if (p.mode === 'lane' && p.speed !== 0) {
+        const along = p.baseDist + p.speed * simTime;
+        sampleLaneAt(p.lane, along, tmpPos, tmpDir);
+        const rx = -tmpDir.z;
+        const rz = tmpDir.x;
+        px = tmpPos.x + rx * p.lateral;
+        py = tmpPos.y;
+        pz = tmpPos.z + rz * p.lateral;
+        heading = Math.atan2(tmpDir.x, tmpDir.z) + (p.speed < 0 ? Math.PI : 0);
+      } else if (p.mode === 'orbit' && p.orbitRadius > 0) {
+        const angle = p.orbitAngle0 + p.orbitSpeed * simTime;
+        px = p.cx + Math.cos(angle) * p.orbitRadius;
+        py = p.cy;
+        pz = p.cz + Math.sin(angle) * p.orbitRadius;
+        const tangentX = -Math.sin(angle) * Math.sign(p.orbitSpeed);
+        const tangentZ = Math.cos(angle) * Math.sign(p.orbitSpeed);
+        heading = Math.atan2(tangentX, tangentZ);
+      }
+
+      const d = Math.hypot(px - viewer.x, pz - viewer.z);
+      const fade = distanceScale(d, effectiveCrowdNear, effectiveNearFade, effectiveCrowdFar, effectiveFarFade);
+      if (fade <= 0) continue;
+
+      tmpPos.set(px, py, pz);
+      tmpQuat.setFromAxisAngle(upAxis, heading);
+      const s = p.scale * (0.25 + 0.75 * fade);
+      tmpScale.set(s, s, s);
+      tmpMatrix.compose(tmpPos, tmpQuat, tmpScale);
+
+      cMesh.setMatrixAt(cCount, tmpMatrix);
+      const i3 = cCount * 3;
+      shirtArr[i3] = p.shirt[0];
+      shirtArr[i3 + 1] = p.shirt[1];
+      shirtArr[i3 + 2] = p.shirt[2];
+      pantsArr[i3] = p.pants[0];
+      pantsArr[i3 + 1] = p.pants[1];
+      pantsArr[i3 + 2] = p.pants[2];
+      const i4 = cCount * 4;
+      accentArr[i4] = p.skin[0];
+      accentArr[i4 + 1] = p.skin[1];
+      accentArr[i4 + 2] = p.skin[2];
+      accentArr[i4 + 3] = p.hairShade;
+      const i2 = cCount * 2;
+      phaseArr[i2] = p.phase;
+      phaseArr[i2 + 1] = p.walkAmp;
+      cCount++;
+    }
+
+    cMesh.count = cCount;
+    cMesh.visible = cCount > 0;
+    cMesh.instanceMatrix.needsUpdate = true;
+    crowdBatch.shirtAttr.needsUpdate = true;
+    crowdBatch.pantsAttr.needsUpdate = true;
+    crowdBatch.accentAttr.needsUpdate = true;
+    crowdBatch.phaseAttr.needsUpdate = true;
+    visiblePedestrians = cCount;
+
+    const vehicleDrawCalls = vMesh.visible ? 1 : 0;
+    const crowdDrawCalls = cMesh.visible ? 1 : 0;
+    return {
+      visibleVehicles,
+      visiblePedestrians,
+      totalVehicles: vehicles.length,
+      totalPedestrians: pedestrians.length,
+      drawCalls: vehicleDrawCalls + crowdDrawCalls,
+      vehicleDrawCalls,
+      crowdDrawCalls,
+      simTime,
+      nightFactor,
+    };
+  }
+
+  function setDeterministicTime(t) {
+    if (t === null || t === undefined) {
+      frozenTime = null;
+      return;
+    }
+    if (!Number.isFinite(t)) {
+      throw new RangeError('setDeterministicTime expects a finite number or null');
+    }
+    frozenTime = t;
+    simTime = t;
+  }
+
+  function getStats() {
+    const vehicleDrawCalls = !disposed && vehicleBatch.mesh.visible && vehicleBatch.mesh.count > 0 ? 1 : 0;
+    const crowdDrawCalls = !disposed && crowdBatch.mesh.visible && crowdBatch.mesh.count > 0 ? 1 : 0;
+    return {
+      qualityTier: tier,
+      deterministicSeed: seed,
+      maxDrawCalls: 2,
+      drawCalls: vehicleDrawCalls + crowdDrawCalls,
+      vehicleDrawCalls,
+      crowdDrawCalls,
+      totalVehicles: vehicles.length,
+      visibleVehicles,
+      vehicleBreakdown: { ...breakdown },
+      totalPedestrians: pedestrians.length,
+      visiblePedestrians,
+      nearCutoff: effectiveNear,
+      farCutoff: effectiveFar,
+      crowdNearCutoff: effectiveCrowdNear,
+      crowdFarCutoff: effectiveCrowdFar,
+      simTime,
+      frozenTime,
+      nightFactor,
+      headlightIntensity: vehicleUniforms.uHeadlightIntensity.value,
+      taillightIntensity: vehicleUniforms.uTaillightIntensity.value,
+      signIntensity: vehicleUniforms.uSignIntensity.value,
+      disposed,
+    };
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    for (const mesh of [vehicleBatch.mesh, crowdBatch.mesh]) {
+      mesh.count = 0;
+      mesh.visible = false;
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+      mesh.dispose();
+    }
+    root.clear();
+    lanes.length = 0;
+    vehicles.length = 0;
+    pedestrians.length = 0;
+    visibleVehicles = 0;
+    visiblePedestrians = 0;
+  }
+
+  return {
+    root,
+    vehicleMesh: vehicleBatch.mesh,
+    crowdMesh: crowdBatch.mesh,
+    update,
+    setDeterministicTime,
+    getDeterministicTime: () => frozenTime,
+    getStats,
+    getEvidence: getStats,
+    dispose,
+  };
+}
