@@ -106,3 +106,27 @@ test('R3 地表降噪过滤高频杂点并在建成/裸土层生成抗锯齿石�
  assert.doesNotMatch(shader.fragmentShader,/groundHash|speckle|grit/);
  material.dispose();array.dispose();
 });
+
+test('R3 饱和度微调保持暖灰石板与植被温和饱和度且零毒绿溢出',()=>{
+ const array=coverArrayTexture(surfacePixels),n=array.image.width;
+ const stats=rgba=>{
+  let satSum=0,overGreen=0;const count=rgba.length/4;
+  for(let i=0;i<rgba.length;i+=4){
+   const r=rgba[i],g=rgba[i+1],b=rgba[i+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);
+   const s=mx?(mx-mn)/mx:0;
+   satSum+=s;
+   if(g>=166&&g-Math.max(r,b)>=51&&s>=.75)overGreen++;
+  }
+  return {meanSat:satSum/count,overGreenRatio:overGreen/count};
+ };
+ const layerRgba=name=>{const i=COVER_LAYERS.indexOf(name);return array.image.data.subarray(i*n*n*4,(i+1)*n*n*4);};
+ const built=stats(layerRgba('built')),grass=stats(layerRgba('grass')),shrub=stats(layerRgba('shrub')),paving=stats(surfacePixels('paving').data);
+ assert.ok(built.meanSat>=.20&&built.meanSat<=.35,`built meanSat ${built.meanSat}`);
+ assert.ok(paving.meanSat>=.18&&paving.meanSat<=.30,`paving meanSat ${paving.meanSat}`);
+ assert.ok(grass.meanSat>=.50&&grass.meanSat<=.68,`grass meanSat ${grass.meanSat}`);
+ assert.ok(shrub.meanSat>=.55&&shrub.meanSat<=.75,`shrub meanSat ${shrub.meanSat}`);
+ for(const [name,s] of [['built',built],['grass',grass],['shrub',shrub],['paving',paving]]){
+  assert.ok(s.overGreenRatio<=.005,`${name} overGreenRatio ${s.overGreenRatio}`);
+ }
+ array.dispose();
+});

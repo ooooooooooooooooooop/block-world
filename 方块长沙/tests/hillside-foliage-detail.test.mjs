@@ -325,3 +325,31 @@ test('skips out-of-bounds coordinates when sampleGroundY throws without crashing
     layer.dispose();
   }
 });
+
+test('shrubs enhance mid-far silhouette contrast (top/shaded side AO) while staying <= 0.44 sRGB saturation', () => {
+  const layer = createHillsideFoliageDetailLayer({
+    ...makeSampleSceneInputs(),
+    qualityTier: 'high',
+    seed: 'shrub-contrast-check',
+  });
+  try {
+    assert.ok(layer.stats.maxSrgbSaturation <= 0.44, `maxSrgbSaturation ${layer.stats.maxSrgbSaturation} > 0.44`);
+    const shrubs = layer.meshes.shrubs;
+    assert.ok(shrubs);
+    const colorAttr = shrubs.geometry.getAttribute('color');
+    const normAttr = shrubs.geometry.getAttribute('normal');
+    let topSum = 0, topN = 0, bottomSum = 0, bottomN = 0, litSideSum = 0, litN = 0, shadeSideSum = 0, shadeN = 0;
+    for (let v = 0; v < normAttr.count; v++) {
+      const nx = normAttr.getX(v), ny = normAttr.getY(v), nz = normAttr.getZ(v);
+      const c = colorAttr.getX(v);
+      if (ny > 0.5) { topSum += c; topN++; }
+      else if (ny < -0.5) { bottomSum += c; bottomN++; }
+      else if (nx > 0.5 || nz > 0.5) { litSideSum += c; litN++; }
+      else if (nx < -0.5 || nz < -0.5) { shadeSideSum += c; shadeN++; }
+    }
+    assert.ok((topSum / topN) / (bottomSum / bottomN) >= 1.8, 'shrub top-vs-bottom AO contrast >= 1.8');
+    assert.ok((litSideSum / litN) > (shadeSideSum / shadeN), 'shrub lit side must be brighter than shaded side');
+  } finally {
+    layer.dispose();
+  }
+});

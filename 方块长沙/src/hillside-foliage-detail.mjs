@@ -12,12 +12,12 @@ const NOOP_RAYCAST = () => {};
 // Soft, low-saturation subtropical hillside palettes (sRGB HSL & HSV saturation <= 0.44).
 // Strictly excludes neon/fluorescent greens.
 export const SHRUB_PALETTE = Object.freeze([
-  0x8fa372, // warm tender green (暖嫩绿)
-  0x7d8c63, // olive green (橄榄绿)
-  0x6c7d59, // shaded woodland olive (林下深橄榄)
-  0xa6a870, // autumn yellow-green (秋黄绿)
-  0x999e75, // muted sage-olive (柔灰黄绿)
-  0x9aad7b, // sunlit tender leaf (柔嫩青黄)
+  0x6f8256, // olive green (橄榄绿)
+  0x5b6e49, // shaded woodland olive (林下深橄榄)
+  0xb2b06c, // autumn yellow-green (秋黄绿)
+  0x9fa667, // sunlit sage-olive (柔灰黄绿)
+  0xa68c65, // warm ochre foliage (暖赭石)
+  0x8c7b59, // deep russet-olive (深赭橄榄)
 ]);
 
 export const GRASS_PALETTE = Object.freeze([
@@ -163,6 +163,7 @@ function createAoBoxGeometry({
   sideTopAo = 1.02,
   sideBottomAo = 0.76,
   bottomAo = 0.68,
+  shadedSideScale = 1.0,
 } = {}) {
   const geometry = new THREE.BoxGeometry(1, 1, 1);
   const pos = geometry.getAttribute('position');
@@ -170,7 +171,9 @@ function createAoBoxGeometry({
   const colors = new Float32Array(pos.count * 3);
 
   for (let i = 0; i < pos.count; i++) {
+    const nx = norm.getX(i);
     const ny = norm.getY(i);
+    const nz = norm.getZ(i);
     const py = pos.getY(i);
     let ao;
     if (ny > 0.5) {
@@ -179,6 +182,9 @@ function createAoBoxGeometry({
       ao = bottomAo;
     } else {
       ao = py > 0 ? sideTopAo : sideBottomAo;
+      if (shadedSideScale !== 1.0 && (nx < -0.5 || nz < -0.5)) {
+        ao *= shadedSideScale;
+      }
     }
     colors[i * 3] = ao;
     colors[i * 3 + 1] = ao;
@@ -463,9 +469,9 @@ export function createHillsideFoliageDetailLayer({
     if (blockCount < 2) return false;
 
     const paletteHex = SHRUB_PALETTE[Math.floor(rng() * SHRUB_PALETTE.length)];
-    const baseW = (0.58 + rng() * 0.44) * scaleHint;
-    const baseH = (0.42 + rng() * 0.40) * scaleHint;
-    const baseD = (0.56 + rng() * 0.44) * scaleHint;
+    const baseW = (0.72 + rng() * 0.48) * scaleHint;
+    const baseH = (0.52 + rng() * 0.42) * scaleHint;
+    const baseD = (0.70 + rng() * 0.48) * scaleHint;
     const baseYaw = rng() * Math.PI * 2;
 
     const clusterBlocks = [];
@@ -480,9 +486,9 @@ export function createHillsideFoliageDetailLayer({
         const dist = (0.28 + rng() * 0.34) * Math.max(baseW, baseD);
         ox = Math.cos(angle) * dist;
         oz = Math.sin(angle) * dist;
-        const subScale = 0.56 + rng() * 0.34;
+        const subScale = 0.66 + rng() * 0.30;
         w = baseW * subScale;
-        h = baseH * (0.62 + rng() * 0.46);
+        h = baseH * (0.70 + rng() * 0.42);
         d = baseD * subScale;
       }
 
@@ -498,7 +504,7 @@ export function createHillsideFoliageDetailLayer({
         position: new THREE.Vector3(px, py, pz),
         quaternion: yawQuat.clone(),
         scale: new THREE.Vector3(w, h, d),
-        color: trackColor(paletteHex, { lightJitter: 0.04, warmJitter: 0.018 }),
+        color: trackColor(paletteHex, { lightJitter: 0.055, warmJitter: 0.025 }),
       });
     }
 
@@ -618,7 +624,7 @@ export function createHillsideFoliageDetailLayer({
       const dist = minR + rng() * (maxR - minR);
       const sx = tree.x + Math.cos(angle) * dist;
       const sz = tree.z + Math.sin(angle) * dist;
-      const scaleHint = THREE.MathUtils.clamp(0.75 + rng() * 0.45, 0.7, 1.25);
+      const scaleHint = THREE.MathUtils.clamp(0.82 + rng() * 0.46, 0.78, 1.32);
       pushShrubCluster(sx, sz, scaleHint);
     }
 
@@ -648,7 +654,7 @@ export function createHillsideFoliageDetailLayer({
           pushGrassTuft(cand.x + (rng() - 0.5) * 0.7, cand.z + (rng() - 0.5) * 0.7);
         }
         if (effectiveSlope < 0.45 && rng() < 0.22) {
-          pushShrubCluster(cand.x + (rng() - 0.5) * 1.1, cand.z + (rng() - 0.5) * 1.1, 0.82);
+          pushShrubCluster(cand.x + (rng() - 0.5) * 1.1, cand.z + (rng() - 0.5) * 1.1, 0.90);
         }
       } else if (effectiveSlope >= STEEP_SLOPE_THRESHOLD) {
         // Steeper hillside: scree & retaining rocks + hardy slope grass
@@ -660,7 +666,7 @@ export function createHillsideFoliageDetailLayer({
           pushGrassTuft(cand.x + (rng() - 0.5) * 0.8, cand.z + (rng() - 0.5) * 0.8);
         }
         if (effectiveSlope < 0.52 && rng() < 0.24) {
-          pushShrubCluster(cand.x, cand.z, 0.78);
+          pushShrubCluster(cand.x, cand.z, 0.88);
         }
       } else {
         // Gentle hillside / forest edge: grass tufts + scattered understory shrubs
@@ -668,7 +674,7 @@ export function createHillsideFoliageDetailLayer({
           pushGrassTuft(cand.x, cand.z);
         }
         if (rng() < 0.34) {
-          pushShrubCluster(cand.x, cand.z, 0.92);
+          pushShrubCluster(cand.x, cand.z, 1.00);
         }
       }
     }
@@ -683,7 +689,7 @@ export function createHillsideFoliageDetailLayer({
     name: 'hillside-shrubs',
     subLayer: 'shrubs',
     instances: shrubInstances,
-    aoOptions: { topAo: 1.11, sideTopAo: 1.02, sideBottomAo: 0.74, bottomAo: 0.66 },
+    aoOptions: { topAo: 1.18, sideTopAo: 0.98, sideBottomAo: 0.64, bottomAo: 0.54, shadedSideScale: 0.86 },
   });
   const grassMesh = buildInstancedBatch({
     name: 'hillside-grass-tufts',

@@ -10,7 +10,7 @@ const SPECS = {
 };
 const hash = (x,y) => { let n = Math.imul(x+19,374761393)^Math.imul(y+43,668265263); n=Math.imul(n^(n>>>13),1274126177); return ((n^(n>>>16))>>>0)/4294967296; };
 const rgb = hex => [(hex>>16)&255,(hex>>8)&255,hex&255];
-const GROUND_COLOURS = {sand:0xf2efe7, earth:0x977f59, asphalt:0x5c696f, paving:0xacb6b1, grass:0x79aa4f};
+const GROUND_COLOURS = {sand:0xf2efe7, earth:0x977f59, asphalt:0x5c696f, paving:0xc4b79b, grass:0x79aa4f};
 const isCleanGround = kind=>Object.hasOwn(GROUND_COLOURS,kind);
 const WORLD_GROUND_REPEAT = 32;
 
@@ -31,7 +31,15 @@ function groundPixels(kind,size,repeatMetres,worldVariation=false) {
     // Only laid paving asserts a slab pattern. Soil, sand, grass and asphalt stay continuous.
     const seam=kind==='paving'?Math.max(joint(v,.5),joint(u+(Math.floor(v*2)%2)*.5,1)):0;
     const i=(y*size+x)*4;
-    sample.copy(linear).multiplyScalar(light*(1-.12*seam)).getRGB(encoded,THREE.SRGBColorSpace);
+    if (seam>0) {
+      sample.copy(linear);
+      sample.r*=light*(1-.13*seam);
+      sample.g*=light*(1-.11*seam);
+      sample.b*=light*(1-.16*seam);
+      sample.getRGB(encoded,THREE.SRGBColorSpace);
+    } else {
+      sample.copy(linear).multiplyScalar(light).getRGB(encoded,THREE.SRGBColorSpace);
+    }
     data[i]=Math.round(255*encoded.r);data[i+1]=Math.round(255*encoded.g);data[i+2]=Math.round(255*encoded.b);
     data[i+3]=255;
   }
@@ -55,10 +63,10 @@ export function surfacePixels(kind) {
       if(band%2)c=c.map(n=>n-8);
     } else if(kind==='yard') {
       // Coarse built cover supplies no lawn layout or paving-joint evidence.
-      // Smooth low-frequency neutral mineral tone avoids stretched hash noise.
+      // Smooth low-frequency warm mineral stone tone avoids stretched hash noise.
       const ax=x*2*Math.PI/size, ay=y*2*Math.PI/size;
       const v=Math.round(2.5*Math.sin(ax+ay)+1.5*Math.cos(ay-ax));
-      c=[155+v,154+v,150+v];
+      c=[166+v,158+v,141+v];
     } else if(kind==='soffit') {
       // Original painted-coffer family, in half-metre bays. This is a
       // reference estimate, not a reproduction of a historic ceiling image.
@@ -86,7 +94,7 @@ export function surfacePixels(kind) {
       const tone = pit ? 145 : 199 + Math.floor(hash(Math.floor(x / 2), Math.floor(y / 3)) * 43);
       c = [tone, tone, tone];
     } else if(kind==='kerb'||kind==='stone') {
-      const v=Math.floor(hash(Math.floor(x/2),Math.floor(y/2))*7);c=[181+v,180+v,172+v];
+      const v=Math.floor(hash(Math.floor(x/2),Math.floor(y/2))*7);c=[183+v,180+v,173+v];
     } else if(kind==='revetment') {
       // Laid stone bank: 0.5 m courses with staggered 1 m blocks (wall-plane UVs).
       const course=Math.floor(y/16),joint=y%16===0||(x+(course%2)*16)%32===0;
@@ -346,11 +354,12 @@ export function createPixelPalette({anisotropy=1,pixelArt=false}={}) {
   };
 }
 
-export function boxSurfaceUV(geometry,repeatMetres) {
+export function boxSurfaceUV(geometry,repeatMetres,scale) {
+  const sx=scale?.x??1,sy=scale?.y??1,sz=scale?.z??1;
   const p=geometry.attributes.position,n=geometry.attributes.normal,uv=new Float32Array(p.count*2);
   for(let i=0;i<p.count;i++) {
-    uv[i*2]=(Math.abs(n.getX(i))>.5?p.getZ(i):p.getX(i))/repeatMetres;
-    uv[i*2+1]=(Math.abs(n.getY(i))>.5?p.getZ(i):p.getY(i))/repeatMetres;
+    uv[i*2]=(Math.abs(n.getX(i))>.5?p.getZ(i)*sz:p.getX(i)*sx)/repeatMetres;
+    uv[i*2+1]=(Math.abs(n.getY(i))>.5?p.getZ(i)*sz:p.getY(i)*sy)/repeatMetres;
   }
   geometry.setAttribute('uv',new THREE.BufferAttribute(uv,2));return geometry;
 }
