@@ -248,7 +248,12 @@ async function capture(browser,url,id) {
       await document.fonts.ready;
       const original=Scene.prototype.onBeforeRender;
       Scene.prototype.onBeforeRender=function(r,s,c,...args){
-        if(c.isPerspectiveCamera && this.children.some(o=>o.name==='city-sky')){camera=c;renderer=r;scene=this;}
+        // Capture only the primary outdoor camera on the first scene render;
+        // afterScene planar reflection renders the same scene with a mirror PerspectiveCamera.
+        if(!camera && c.isPerspectiveCamera && this.children.some(o=>o.name==='city-sky')){
+          camera=c;renderer=r;scene=this;
+          Scene.prototype.onBeforeRender=original;
+        }
         return original.call(this,r,s,c,...args);
       };
       window.benchManual=true;

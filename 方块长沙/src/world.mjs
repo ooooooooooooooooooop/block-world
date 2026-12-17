@@ -93,6 +93,13 @@ import {createEnvironmentKit,validateEnvironmentCatalog,resolveEnvironmentObject
 import {streetFurnitureSite} from './street-furniture-sites.mjs';
 import {createEnvironmentLighting} from './environment-lighting.mjs';
 import {createNeonTrim} from './neon-trim.mjs';
+import {createArtLayerHost} from './art-layers.mjs';
+import {ROUTE_B_PROFILE_ID} from './art-profile.mjs';
+import {createVoxelEdgeShaderPatch} from './voxel-grammar.mjs';
+import {createBridgeVoxelDetailLayer} from './bridge-voxel-detail.mjs';
+import {createStreetSemanticsLayer} from './street-semantics.mjs';
+import {createBuildingCrownPodiumBatch} from './building-crown-podium.mjs';
+import {createAmbientCityLifeLayer} from './ambient-city-life.mjs';
 import {createAmbienceRegions,nearbyNpcDensity,regionalAmbience,citizenScenery,footstepSurface,acousticEnclosure,passingTrafficSound} from './regional-ambience.mjs';
 import {createPlanarIndex,furnitureBounds} from './planar-index.mjs';
 import {decodeDecalPixels} from './character-freedom.mjs';
@@ -1139,6 +1146,20 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const selectiveBloom=createSelectiveBloom(renderer);
   const gtao=createAmbientOcclusion(selectiveBloom);
   gtao.setQuality(qualityMode);
+  const initialArtProfileId = typeof visualDetails.artProfile === 'string' && visualDetails.artProfile.trim()
+    ? visualDetails.artProfile.trim()
+    : ROUTE_B_PROFILE_ID;
+  const artLayerHost = createArtLayerHost({
+    scene: null,
+    camera: null,
+    profile: initialArtProfileId,
+    qualityTier: qualityMode,
+  });
+  const activeArtProfileConfig = () => artLayerHost.getProfileConfig();
+  gtao.setAdaptiveProfile(activeArtProfileConfig().ao?.mode === 'multi-scale', qualityMode);
+  const voxelEdgePatch = activeArtProfileConfig().profileId === ROUTE_B_PROFILE_ID
+    ? createVoxelEdgeShaderPatch({ strengthMode: 'subtle' })
+    : null;
   const selectedToneMapping=()=>toneMapping??'agx';
   configureCityColourOutput(renderer,{toneMapping:selectedToneMapping()});
   renderer.shadowMap.enabled = QUALITY_PRESETS[qualityMode].shadows;
@@ -1163,6 +1184,301 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const dealerDeliveries = new Map();
   let taxiSession, taxiCabin, passengerView, passengerLanding;
   scene.add(worldRoot);
+  worldRoot.add(artLayerHost.root);
+
+  // Register Route-B Wave 1 decorative art layers (strictly non-pickable, zero PointLight).
+  {
+    const archHostRoadIds = new Set(ARCH_BRIDGES.map((b) => String(b.hostRoad)));
+    const bridgeChunkLayers = new Map();
+    artLayerHost.registerLayer({
+      id: 'rb-3b-bridge-voxel-detail',
+      order: 10,
+      onProfileChange(profileConfig, ctx) {
+        ctx.root.visible = profileConfig.profileId === ROUTE_B_PROFILE_ID;
+      },
+      mount(ctx) {
+        ctx.root.visible = ctx.getProfileConfig().profileId === ROUTE_B_PROFILE_ID;
+      },
+      onChunkLoaded({ key, entry }, ctx) {
+        const existing = bridgeChunkLayers.get(key);
+        if (existing) {
+          ctx.root.remove(existing.group);
+          existing.dispose();
+          bridgeChunkLayers.delete(key);
+        }
+        const bridgeSpans = [];
+        for (const road of entry?.roads ?? []) {
+          if (!road?.bridge || !Array.isArray(road.points) || road.points.length < 2) continue;
+          const rid = String(road.id ?? '').replace(/^way\//, '');
+          const skey = String(road.sourceKey ?? '').replace(/^way\//, '');
+          if (!archHostRoadIds.has(rid) && !archHostRoadIds.has(skey)) continue;
+          bridgeSpans.push({
+            id: `${key}:${rid}`,
+            points: road.points,
+            width: Number.isFinite(road.width) && road.width > 4 ? road.width : 22,
+            deckY: road.points[0]?.y,
+          });
+        }
+        if (!bridgeSpans.length) return;
+        const tier = ctx.getProfileConfig().qualityTier;
+        const layer = createBridgeVoxelDetailLayer({
+          bridgeSpans,
+          qualityTier: tier === 'ultra' ? 'high' : tier,
+          nightFactor: 0,
+        });
+        bridgeChunkLayers.set(key, layer);
+        ctx.root.add(layer.group);
+      },
+      onChunkDisposed(key, ctx) {
+        const layer = bridgeChunkLayers.get(key);
+        if (!layer) return;
+        ctx.root.remove(layer.group);
+        layer.dispose();
+        bridgeChunkLayers.delete(key);
+      },
+      update(frame) {
+        const tier = frame.qualityTier === 'ultra' ? 'high' : frame.qualityTier;
+        for (const layer of bridgeChunkLayers.values()) {
+          layer.update({ nightFactor: frame.nightFactor ?? 0, qualityTier: tier });
+        }
+      },
+      dispose(ctx) {
+        for (const layer of bridgeChunkLayers.values()) {
+          ctx.root.remove(layer.group);
+          layer.dispose();
+        }
+        bridgeChunkLayers.clear();
+      },
+    });
+
+    const streetChunkLayers = new Map();
+    artLayerHost.registerLayer({
+      id: 'rb-4a-street-semantics',
+      order: 20,
+      onProfileChange(profileConfig, ctx) {
+        ctx.root.visible = profileConfig.profileId === ROUTE_B_PROFILE_ID;
+      },
+      mount(ctx) {
+        ctx.root.visible = ctx.getProfileConfig().profileId === ROUTE_B_PROFILE_ID;
+      },
+      onChunkLoaded({ key, entry }, ctx) {
+        const existing = streetChunkLayers.get(key);
+        if (existing) {
+          ctx.root.remove(existing.layer.group);
+          existing.layer.dispose();
+          streetChunkLayers.delete(key);
+        }
+        const groundRoads = (entry?.roads ?? []).filter(
+          (r) => r && !r.bridge && !r.tunnel && Array.isArray(r.points) && r.points.length >= 2,
+        );
+        if (!groundRoads.length) return;
+        const tier = ctx.getProfileConfig().qualityTier;
+        const layer = createStreetSemanticsLayer({
+          roads: groundRoads,
+          sampleGroundY: (x, z) => {
+            const y = sampleTerrain(entry, x, z);
+            return Number.isFinite(y) ? y : undefined;
+          },
+          qualityTier: tier === 'ultra' ? 'high' : tier,
+          originX: entry.originX,
+          originZ: entry.originZ,
+        });
+        layer.group.position.set(entry.originX, 0, entry.originZ);
+        const centerX = entry.originX + size * 0.5;
+        const centerZ = entry.originZ + size * 0.5;
+        streetChunkLayers.set(key, { layer, centerX, centerZ });
+        ctx.root.add(layer.group);
+      },
+      onChunkDisposed(key, ctx) {
+        const item = streetChunkLayers.get(key);
+        if (!item) return;
+        ctx.root.remove(item.layer.group);
+        item.layer.dispose();
+        streetChunkLayers.delete(key);
+      },
+      update(frame) {
+        const tier = frame.qualityTier === 'ultra' ? 'high' : frame.qualityTier;
+        const cx = frame.cameraWorld?.x;
+        const cz = frame.cameraWorld?.z;
+        const maxDistSq = 340 * 340;
+        for (const item of streetChunkLayers.values()) {
+          if (Number.isFinite(cx) && Number.isFinite(cz)) {
+            const dx = item.centerX - cx;
+            const dz = item.centerZ - cz;
+            item.layer.group.visible = (dx * dx + dz * dz) <= maxDistSq;
+          }
+          if (item.layer.group.visible) {
+            item.layer.update({
+              glow: frame.glow ?? 0,
+              weather: frame.weather ?? 'clear',
+              qualityTier: tier,
+            });
+          }
+        }
+      },
+      dispose(ctx) {
+        for (const item of streetChunkLayers.values()) {
+          ctx.root.remove(item.layer.group);
+          item.layer.dispose();
+        }
+        streetChunkLayers.clear();
+      },
+    });
+
+    const crownChunkBatches = new Map();
+    artLayerHost.registerLayer({
+      id: 'rb-6a-building-crown-podium',
+      order: 30,
+      onProfileChange(profileConfig, ctx) {
+        ctx.root.visible = profileConfig.profileId === ROUTE_B_PROFILE_ID;
+      },
+      mount(ctx) {
+        ctx.root.visible = ctx.getProfileConfig().profileId === ROUTE_B_PROFILE_ID;
+      },
+      onChunkLoaded({ key, entry }, ctx) {
+        const existing = crownChunkBatches.get(key);
+        if (existing) {
+          ctx.root.remove(existing.root);
+          existing.dispose();
+          crownChunkBatches.delete(key);
+        }
+        if (!Array.isArray(entry?.buildings) || entry.buildings.length === 0) return;
+        const batch = createBuildingCrownPodiumBatch({
+          buildings: entry.buildings,
+          facadeReliefEdges: entry.facadeReliefEdges ?? [],
+          qualityTier: ctx.getProfileConfig().qualityTier,
+          originX: entry.originX,
+          originZ: entry.originZ,
+          nightFactor: 0,
+        });
+        batch.root.position.set(entry.originX, 0, entry.originZ);
+        crownChunkBatches.set(key, batch);
+        ctx.root.add(batch.root);
+      },
+      onChunkDisposed(key, ctx) {
+        const batch = crownChunkBatches.get(key);
+        if (!batch) return;
+        ctx.root.remove(batch.root);
+        batch.dispose();
+        crownChunkBatches.delete(key);
+      },
+      update(frame) {
+        const cx = frame.cameraWorld?.x;
+        const cz = frame.cameraWorld?.z;
+        const tier = frame.qualityTier;
+        const nf = frame.nightFactor ?? 0;
+        for (const batch of crownChunkBatches.values()) {
+          batch.setNightFactor(nf);
+          if (Number.isFinite(cx) && Number.isFinite(cz)) {
+            batch.updateLod(cx, cz, tier);
+          }
+        }
+      },
+      dispose(ctx) {
+        for (const batch of crownChunkBatches.values()) {
+          ctx.root.remove(batch.root);
+          batch.dispose();
+        }
+        crownChunkBatches.clear();
+      },
+    });
+
+    let ambientCityLife = null;
+    let ambientCityDirty = true;
+    const ambientChunkRoads = new Map();
+    const FALLBACK_AMBIENT_PLAZAS = [
+      { id: 'wuyi-square-far', center: [-2864, 48, 124], radius: 75, weight: 1.0 },
+      { id: 'xiangjiang-riverfront-far', center: [-3630, 38, 1330], radius: 90, weight: 0.85 },
+      { id: 'orange-isle-promenade-far', center: [-4268, 40, 105], radius: 85, weight: 0.8 },
+    ];
+    function rebuildAmbientCityLife(ctx) {
+      if (ambientCityLife) {
+        ctx.root.remove(ambientCityLife.root);
+        ambientCityLife.dispose();
+        ambientCityLife = null;
+      }
+      const roadPolylines = [];
+      const bridgeLanes = [];
+      for (const roads of ambientChunkRoads.values()) {
+        for (const road of roads) {
+          if (road.bridge) {
+            bridgeLanes.push(road);
+          } else {
+            roadPolylines.push(road);
+          }
+        }
+      }
+      if (!roadPolylines.length && !bridgeLanes.length) {
+        ambientCityDirty = false;
+        return;
+      }
+      const tier = ctx.getProfileConfig().qualityTier;
+      ambientCityLife = createAmbientCityLifeLayer({
+        roadPolylines,
+        bridgeLanes,
+        plazaZones: FALLBACK_AMBIENT_PLAZAS,
+        qualityTier: tier === 'ultra' ? 'high' : tier,
+        deterministicSeed: 20261214,
+        nearCutoff: 360,
+        farCutoff: 1500,
+      });
+      ctx.root.add(ambientCityLife.root);
+      ambientCityDirty = false;
+    }
+    artLayerHost.registerLayer({
+      id: 'rb-7a-ambient-city-life',
+      order: 40,
+      onProfileChange(profileConfig, ctx) {
+        ctx.root.visible = profileConfig.profileId === ROUTE_B_PROFILE_ID;
+      },
+      mount(ctx) {
+        ctx.root.visible = ctx.getProfileConfig().profileId === ROUTE_B_PROFILE_ID;
+      },
+      onChunkLoaded({ key, entry }) {
+        const selected = [];
+        for (const road of entry?.roads ?? []) {
+          if (!road || !Array.isArray(road.points) || road.points.length < 2) continue;
+          const kind = String(road.kind ?? '');
+          const isMajor = road.bridge || /^(motorway|trunk|primary|secondary|tertiary)/.test(kind);
+          if (!isMajor) continue;
+          selected.push({
+            id: `${key}:${road.id ?? selected.length}`,
+            points: road.points,
+            width: Number.isFinite(road.width) ? road.width : 12,
+            bridge: Boolean(road.bridge),
+          });
+        }
+        if (selected.length) {
+          ambientChunkRoads.set(key, selected);
+          ambientCityDirty = true;
+        }
+      },
+      onChunkDisposed(key) {
+        if (ambientChunkRoads.delete(key)) {
+          ambientCityDirty = true;
+        }
+      },
+      update(frame, ctx) {
+        if (!ctx.root.visible) return;
+        if (ambientCityDirty) rebuildAmbientCityLife(ctx);
+        if (!ambientCityLife) return;
+        ambientCityLife.update(frame.delta ?? 0, {
+          cameraPosition: frame.cameraWorld,
+          nightFactor: frame.nightFactor ?? 0,
+          deterministicTime: frame.deterministicTime,
+        });
+      },
+      dispose(ctx) {
+        if (ambientCityLife) {
+          ctx.root.remove(ambientCityLife.root);
+          ambientCityLife.dispose();
+          ambientCityLife = null;
+        }
+        ambientChunkRoads.clear();
+        ambientCityDirty = false;
+      },
+    });
+  }
   const bufferUploads=createChunkBufferUploads(frameScheduler && renderer.getContext?.());
   let compiledMaterials=new WeakMap();
   const renderPages=createRenderPages({
@@ -1204,7 +1520,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   for(const material of Object.values(bridgeStructureMaterials))material.userData.worldShared=true;
   const archStructureMaterial=ARCH_BRIDGES.length?colorMaterial(0xa2a398,{colourSource:{state:'reference-estimate',source:ARCH_BRIDGES[0].source}}):null;
   const archLighting=archStructureMaterial?createArchBridgeLighting(archStructureMaterial):null;
-  const lighting=createCityLighting(scene,sun,{renderer,materials,cascades});
+  const lighting=createCityLighting(scene,sun,{renderer,materials,cascades,artProfile:activeArtProfileConfig()});
   const heightRiverFog=createHeightRiverFog(waterBodies,lighting.atmosphereUniforms);
   const farAtmosphere=createFarAtmospherePass(scene,camera,lighting.sky);
   const cityClouds=createCityClouds(farAtmosphere.scene);
@@ -1231,7 +1547,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const groundMat = cityWeather.roadWetness.apply(colorMaterial(0xffffff,{map:surfaces.texture('grass')}),wetGround);
   const bridgeMat = colorMaterial(0x8b8170);
   const facadeMeta=surfaces.getFacadeMeta();
-  const cityBuildingKit=createBuildingKit({surfaces,createMaterial:materials.create,facadeReferences:facadeMeta.references,facadeRows:facadeMeta.rows,facadeVariants:facadeMeta.variantProfiles??facadeMeta.variants,facadeEmissive:facadeMeta.emissiveAtlas??null,enhancedFacades:true,facadeLookOptions,commercialNightBoost:.80,skyUniforms:lighting.facadeSkyUniforms,contactQuality:qualityMode,facadeV2:true});
+  const cityBuildingKit=createBuildingKit({surfaces,createMaterial:materials.create,facadeReferences:facadeMeta.references,facadeRows:facadeMeta.rows,facadeVariants:facadeMeta.variantProfiles??facadeMeta.variants,facadeEmissive:facadeMeta.emissiveAtlas??null,enhancedFacades:true,facadeLookOptions,commercialNightBoost:.80,skyUniforms:lighting.facadeSkyUniforms,contactQuality:qualityMode,facadeV2:true,voxelEdgePatch});
   const npcGlowThreshold=.02;
   let clock = realtimeClock(), clockSample = null, photoClock = null, clockSuspended = false;
   let clockTransition = null, lastRealtimeFrame;
@@ -2471,6 +2787,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       compactDetachedCameraOccluders(entry.cameraOccluders);
     }finally{if(hasDecorations)entry.group.add(decorationRoot);}
     if(entry.facadeReliefPlans?.length){
+      // Preserve lightweight relief edge metadata for Route-B RB-6A crown/podium clearance.
+      entry.facadeReliefEdges=entry.facadeReliefPlans.map(plan=>({
+        buildingId:String(plan.buildingId??plan.id??''),
+        family:plan.family??null,
+        roofY:plan.roofY,
+        hasCrownNeon:Boolean(plan.crownNeon||plan.hasCrownNeon),
+      }));
       // Mount after occluder capture and static batching. The normal chunk
       // resource visitor owns these meshes, including their instance buffers.
       entry.facadeRelief=createFacadeReliefChunk(entry.facadeReliefPlans,entry);
@@ -2973,6 +3296,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       entry.preparedBindings=null;
       entry.heritageRoots=null;
       if(entry.streetCorners?.length)streetCorners.mount(entry,entry.streetCorners);
+      artLayerHost.onChunkLoaded({ key, entry });
     }catch(error){
       if(gradingModels.get(key)!==previousGrading){
         if(previousGrading)gradingModels.set(key,previousGrading);else gradingModels.delete(key);
@@ -3142,6 +3466,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     streetToys.releaseChunk(entry.key);
     streetLife.releaseChunk(entry.key);
     streetCorners?.release(entry);
+    if (!disposed) artLayerHost.onChunkDisposed(entry.key);
     traffic.unregister(entry.key);
     contactShadows.unregister(entry.key);
     renderPages.removeOwner(entry);
@@ -5642,6 +5967,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       cascades.setQuality(mode);
     }
     gtao.setQuality(mode);
+    artLayerHost.setProfile(artLayerHost.getProfile().id, { qualityTier: mode });
+    gtao.setAdaptiveProfile(activeArtProfileConfig().ao?.mode === 'multi-scale', mode);
+    lighting.setArtProfile(activeArtProfileConfig());
     syncShadowPolicy();
     syncWeatherFog();
     cityWater.setQuality(mode);
@@ -5766,6 +6094,18 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     cityWater.syncArchReflections(archLighting?.archRibMaterial, entries.values(), cameraWorld.x, cameraWorld.z);
     cityWeather.syncFrame(camera, renderOriginX, renderOriginZ, cameraShelter);
     lighting.update(camera,player,renderOriginX,renderOriginZ);
+    artLayerHost.update({
+      time: timeMode,
+      weather,
+      qualityTier: qualityMode,
+      camera,
+      cameraWorld,
+      nightFactor: lighting.facadeSkyUniforms.uCityNight.value,
+      glow: clockSample?.glow.facade ?? ({ day: 0, sunset: 0.48, night: 1 }[timeMode] ?? 0),
+      delta: 0,
+      elapsed: stepClock,
+      deterministicTime: stepClock,
+    });
     streetLighting.update(player,getLightEmitters());
     syncWetReflections(cameraWorld);
     sun.updateWorldMatrix(true,false);
@@ -5817,7 +6157,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     cityWeather.roadWetness.setScreenReflections(ssr && wet);
     cityWater.uniforms.uWaterSSR.value=Number(ssr && river.coverage>0);
     const post=farAtmosphere.draw(()=>selectiveBloom.render(scene,camera,{...options,toneMapping:selectedToneMapping(),lutEnabled,
-      sample:clockSample??{hour:clock.hour,time:timeMode,weather}},wuyiKit.setScreenBloom));
+      sample:clockSample??{hour:clock.hour,time:timeMode,weather},artProfileConfig:activeArtProfileConfig()},wuyiKit.setScreenBloom));
     if (reflections && !post && selectiveBloom.evidence().reason==='unavailable') {
       hdrReflectionsUnavailable=true;
       screenReflections.release();
@@ -6289,6 +6629,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     renderPages.dispose();
     inflight.dispose();
     for (const entry of entries.values()) releaseChunk(entry);
+    artLayerHost.dispose();
     bufferUploads.reset();
     renderPages.root.removeFromParent();
     independentShells.clear();

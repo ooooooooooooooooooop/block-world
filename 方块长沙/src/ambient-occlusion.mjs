@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { computeAdaptiveAoParams } from './voxel-grammar.mjs';
 
 const vertex = /* glsl */`
 varying vec2 uvScreen;
@@ -19,8 +20,12 @@ ${viewDepth}
 uniform vec2 depthTexel;
 uniform vec2 viewScale;
 uniform vec2 viewOffset;
+uniform float uAoRadius;
+uniform float uAoStrength;
+uniform float uAoFadeStart;
+uniform float uAoFadeEnd;
+uniform float uAoMaxUvTexels;
 varying vec2 uvScreen;
-const float radius = 2.4;
 
 vec3 reconstruct(vec2 uv, float depth) {
   float z = linearDepth(depth);
@@ -35,7 +40,7 @@ vec3 positionAt(vec2 uv) {
 
 float raiseHorizon(float cosine, vec3 delta, vec3 toEye) {
   float distanceSq = dot(delta, delta);
-  float falloff = clamp(1.0 - distanceSq / (radius * radius), 0.0, 1.0);
+  float falloff = clamp(1.0 - distanceSq / max(uAoRadius * uAoRadius, 1e-4), 0.0, 1.0);
   float direction = dot(delta, toEye) * inversesqrt(max(distanceSq, 1e-7));
   return cosine + max(direction - cosine, 0.0) * falloff * step(1e-7, distanceSq);
 }
@@ -52,7 +57,7 @@ void main() {
   vec2 uv = (floor(uvScreen / depthTexel) + .5) * depthTexel;
   float depth = texture2D(sceneDepth, uv).r;
   vec3 p = reconstruct(uv, depth);
-  if (depth >= 1.0 || -p.z >= 150.0) {
+  if (depth >= 1.0 || -p.z >= uAoFadeEnd) {
     gl_FragColor = vec4(1.0, depth >= 1.0 ? 0.0 : -p.z, 0.0, 1.0);
     return;
   }
@@ -72,7 +77,7 @@ void main() {
   float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
   float angle = noise * 1.57079633;
   vec2 axis = vec2(cos(angle), sin(angle));
-  vec2 uvRadius = clamp(radius / (-2.0 * p.z * viewScale), 2.0 * depthTexel, 48.0 * depthTexel);
+  vec2 uvRadius = clamp(uAoRadius / (-2.0 * p.z * viewScale), 2.0 * depthTexel, uAoMaxUvTexels * depthTexel);
   float visibility = 0.0;
   for (int slice = 0; slice < 2; slice++) {
     vec3 bitangent = normalize(cross(vec3(axis, 0.0), toEye));
@@ -95,7 +100,7 @@ void main() {
     visibility += mix(1.0, clamp(visibleArc / max(openArc, .01), 0.0, 1.0), lengthN);
     axis = vec2(-axis.y, axis.x);
   }
-  float strength = .64 * (1.0 - smoothstep(95.0, 150.0, -p.z));
+  float strength = uAoStrength * (1.0 - smoothstep(uAoFadeStart, uAoFadeEnd, -p.z));
   gl_FragColor = vec4(mix(1.0, visibility * .5, strength), -p.z, 0.0, 1.0);
 }`;
 
@@ -143,6 +148,11 @@ function createResources() {
   const half = material(horizon, {
     sceneDepth, clipPlanes, depthTexel: {value: new THREE.Vector2()},
     viewScale: {value: new THREE.Vector2()}, viewOffset: {value: new THREE.Vector2()},
+    uAoRadius: {value: 2.4},
+    uAoStrength: {value: 0.64},
+    uAoFadeStart: {value: 95.0},
+    uAoFadeEnd: {value: 150.0},
+    uAoMaxUvTexels: {value: 48.0},
   });
   const composite = material(upsample, {
     sceneDepth, clipPlanes, sceneColor: {value: null}, halfAO: {value: null}, halfSize: {value: new THREE.Vector2()},
@@ -161,6 +171,8 @@ function createResources() {
 
 export function createAmbientOcclusion(renderPipeline) {
   let resources, removePass, disposed = false;
+  let adaptiveEnabled = false;
+  let currentQuality = 'high';
 
   function release() {
     if (!resources) return;
@@ -183,6 +195,21 @@ export function createAmbientOcclusion(renderPipeline) {
     u.depthTexel.value.set(1 / width, 1 / height);
     u.viewScale.value.set(1 / projection[0], 1 / projection[5]);
     u.viewOffset.value.set(projection[8], projection[9]);
+    if (adaptiveEnabled) {
+      const altitude = Number.isFinite(camera.position?.y) ? Math.max(0, camera.position.y) : 1.7;
+      const adaptive = computeAdaptiveAoParams(altitude, currentQuality);
+      u.uAoRadius.value = adaptive.effectiveRadius;
+      u.uAoStrength.value = adaptive.strength;
+      u.uAoFadeStart.value = adaptive.fadeStart;
+      u.uAoFadeEnd.value = adaptive.fadeEnd;
+      u.uAoMaxUvTexels.value = adaptive.maxUvTexels;
+    } else {
+      u.uAoRadius.value = 2.4;
+      u.uAoStrength.value = 0.64;
+      u.uAoFadeStart.value = 95.0;
+      u.uAoFadeEnd.value = 150.0;
+      u.uAoMaxUvTexels.value = 48.0;
+    }
     composite.uniforms.sceneColor.value = colorTexture;
     composite.uniforms.halfAO.value = halfTarget.texture;
     composite.uniforms.halfSize.value.set(halfTarget.width, halfTarget.height);
@@ -209,12 +236,19 @@ export function createAmbientOcclusion(renderPipeline) {
   return {
     setQuality(quality) {
       if (disposed) return;
+      currentQuality = quality === 'ultra' || quality === 'high' || quality === 'medium' || quality === 'low' ? quality : 'high';
       if (quality === 'high' || quality === 'ultra') {
         removePass ??= renderPipeline.addPass('afterScene', aoPass, 'gtao');
       } else if (removePass) {
         removePass();
         removePass = undefined;
         release();
+      }
+    },
+    setAdaptiveProfile(enabled, quality) {
+      adaptiveEnabled = Boolean(enabled);
+      if (quality) {
+        currentQuality = quality === 'ultra' || quality === 'high' || quality === 'medium' || quality === 'low' ? quality : currentQuality;
       }
     },
     release,

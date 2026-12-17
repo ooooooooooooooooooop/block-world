@@ -17,8 +17,8 @@ const presets = {
 const {clamp, smoothstep, lerp} = THREE.MathUtils;
 const luma = [.2126,.7152,.0722];
 
-export function makeColorLut(name) {
-  const recipe = Object.hasOwn(presets,name) && presets[name];
+export function makeColorLut(name, overrideRecipe = null) {
+  const recipe = overrideRecipe ?? (Object.hasOwn(presets,name) && presets[name]);
   if (!recipe) throw new RangeError(`Unknown colour grade: ${name}`);
   const data = new Uint16Array(LUT_SIZE ** 3 * 4);
   const angle = THREE.MathUtils.degToRad(recipe.hue);
@@ -114,7 +114,35 @@ export function createColorGrading(renderer) {
   let bound=boundMaterials.get(renderer);
   if (!bound) boundMaterials.set(renderer,bound=new WeakSet());
   let textures;
+  let activeProfileKey = 'legacy-gen1';
   let blend;
+
+  function resolveLutRecipes(artProfileConfig) {
+    if (!artProfileConfig || artProfileConfig.profileId !== 'route-b-2024') {
+      return presets;
+    }
+    const dayLut = artProfileConfig.daylight?.lut ?? presets.day;
+    const rainNightLut = artProfileConfig.rainNight?.lut ?? presets['rain-night'];
+    return {
+      morning: { ...dayLut, saturation: Math.min(dayLut.saturation ?? 0.84, 0.88), warm: Math.max(dayLut.warm ?? 0.008, 0.012) },
+      day: dayLut,
+      sunset: { ...presets.sunset, saturation: Math.min(presets.sunset.saturation, 0.94), lift: dayLut.lift ?? presets.sunset.lift },
+      night: {
+        lift: [
+          (rainNightLut.lift?.[0] ?? 0.012) * 0.78,
+          (rainNightLut.lift?.[1] ?? 0.015) * 0.78,
+          (rainNightLut.lift?.[2] ?? 0.024) * 0.82,
+        ],
+        gamma: Math.max(1.02, (rainNightLut.gamma ?? 1.04) - 0.01),
+        gain: rainNightLut.gain ?? presets.night.gain,
+        saturation: rainNightLut.saturation ?? 0.96,
+        hue: rainNightLut.hue ?? -2,
+        cool: rainNightLut.cool ?? 0.024,
+        warm: rainNightLut.warm ?? 0.012,
+      },
+      'rain-night': rainNightLut,
+    };
+  }
 
   function bind(material) {
     if (!material?.toneMapped || bound.has(material)) return;
@@ -145,13 +173,20 @@ export function createColorGrading(renderer) {
 
   return {
     uniforms,
-    sync({toneMapping='aces',lutEnabled=false,sample}) {
+    sync({toneMapping='aces',lutEnabled=false,sample,artProfileConfig=null}) {
       uniforms.cityToneCurve.value=toneMapping==='aces' ? 1 : toneMapping==='neutral' ? 2 : 0;
       uniforms.cityLutEnabled.value=lutEnabled;
       blend=undefined;
       if (!lutEnabled) return;
+      const nextProfileKey = artProfileConfig?.profileId === 'route-b-2024' ? 'route-b-2024' : 'legacy-gen1';
+      if (textures && nextProfileKey !== activeProfileKey) {
+        Object.values(textures).forEach(texture=>texture.dispose());
+        textures = undefined;
+      }
       if (!textures) {
-        textures=Object.fromEntries(Object.keys(presets).map(name=>[name,makeColorLut(name)]));
+        activeProfileKey = nextProfileKey;
+        const activeRecipes = resolveLutRecipes(artProfileConfig);
+        textures=Object.fromEntries(Object.keys(presets).map(name=>[name,makeColorLut(name, activeRecipes[name])]));
         // Allocate the whole resident set once, so time transitions require no
         // uploads and the byte count includes every resident cube.
         for (const texture of Object.values(textures)) renderer.initTexture?.(texture);

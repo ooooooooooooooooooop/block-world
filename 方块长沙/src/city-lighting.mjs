@@ -2,6 +2,8 @@ import { SKY_VERTEX_SHADER, VISIBLE_SKY_VERTEX_SHADER, ENV_SKY_FRAGMENT_SHADER, 
 export { sampleCitySkyGLSL, YUELU_SKYLINE } from './sky-dome.mjs';
 import * as THREE from 'three';
 import { cityShadowMode, sampleTimeOfDay } from './time-of-day.mjs';
+import { ROUTE_B_PROFILE_ID } from './art-profile.mjs';
+import { computeNightSkyAmbient } from './night-city-atmosphere.mjs';
 
 const PMREM_RADIANCE = .6;
 
@@ -156,13 +158,21 @@ export function snapShadowTarget(position, shadow, out = new THREE.Vector3(), ba
   return out;
 }
 
-export function createCityLighting(scene, sun, { renderer, materials, cascades }) {
+export function createCityLighting(scene, sun, { renderer, materials, cascades, artProfile = null }) {
   const hemi = new THREE.HemisphereLight();
   const fill = new THREE.AmbientLight(0xffffff);
   scene.add(hemi, fill, sun.target);
   const target = new THREE.Vector3();
   const shadowAnchor = new THREE.Vector3(Infinity, 0, 0);
   let shadowBasis;
+  let activeArtProfile = artProfile;
+  let lastWeather = 'clear';
+  let lastContinuous = false;
+  let lastKeyScale = 1;
+  let lastSkyDirection;
+  const routeBScratchColorA = new THREE.Color();
+  const routeBScratchColorB = new THREE.Color();
+  const routeBScratchColorC = new THREE.Color();
 
   const sharedSkyUniforms = {
     top: { value: new THREE.Color() },
@@ -260,13 +270,18 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades }
     return environments.get(mode).texture;
   }
 
-  function applyPalette(p, basis, continuous = false, keyScale = 1, skyDirection = basis.direction, weather) {
+  function applyPalette(p, basis, continuous = false, keyScale = 1, skyDirection = basis.direction, weather = 'clear') {
     const setColor = (target, value) => continuous ? target.copy(value) : target.setHex(value);
     palette = p;
+    lastWeather = weather;
+    lastContinuous = continuous;
+    lastKeyScale = keyScale;
+    lastSkyDirection = skyDirection;
     renderer.toneMappingExposure = p.exposure;
     setColor(hemi.color, p.skyLight);
     setColor(hemi.groundColor, p.groundLight);
     hemi.intensity = p.hemi;
+    fill.color.setHex(0xffffff);
     fill.intensity = p.fill;
     setColor(sun.color, p.keyColor);
     sun.intensity = p.key;
@@ -290,8 +305,46 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades }
     skyMaterial.uniforms.uSkyRain.value = Number(weather === 'rain');
     skyMaterial.uniforms.uCityRainNight.value = skyMaterial.uniforms.uSkyRain.value * p.nightWeight;
 
-    setColor(scene.background, p.horizon);
-    if (scene.fog) setColor(scene.fog.color, p.horizon);
+    if (activeArtProfile && activeArtProfile.profileId === ROUTE_B_PROFILE_ID) {
+      const nightW = THREE.MathUtils.clamp(Number(p.nightWeight) || 0, 0, 1);
+      const dayW = 1 - nightW;
+      const dayCfg = activeArtProfile.daylight?.lighting;
+      const nightCfg = activeArtProfile.rainNight?.lighting;
+      if (dayW > 0.001 && dayCfg) {
+        const rainScale = weather === 'rain' ? 0.88 : weather === 'mist' ? 0.96 : 1.0;
+        hemi.color.lerp(routeBScratchColorA.setHex(dayCfg.skyLight), dayW * 0.55);
+        hemi.groundColor.lerp(routeBScratchColorB.setHex(dayCfg.groundLight), dayW * 0.65);
+        hemi.intensity = THREE.MathUtils.lerp(hemi.intensity, dayCfg.hemi * rainScale, dayW);
+        fill.color.lerp(routeBScratchColorC.setHex(0xd6e8ff), dayW * 0.7);
+        fill.intensity = THREE.MathUtils.lerp(fill.intensity, dayCfg.fill * rainScale, dayW);
+        sun.intensity = THREE.MathUtils.lerp(sun.intensity, weather === 'rain' ? p.key : dayCfg.key * (weather === 'mist' ? 0.82 : 1.0), dayW * 0.65);
+        renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, dayCfg.exposure, dayW);
+      }
+      if (nightW > 0.001) {
+        const tier = activeArtProfile.qualityTier === 'ultra' ? 'high' : (activeArtProfile.qualityTier || 'high');
+        const nightAtmos = computeNightSkyAmbient('night', weather || 'clear', tier);
+        const skyBounce = nightAtmos.skyColor;
+        const groundBounce = nightAtmos.groundColor;
+        hemi.color.lerp(routeBScratchColorA.setHex(skyBounce), nightW);
+        hemi.groundColor.lerp(routeBScratchColorB.setHex(groundBounce), nightW);
+        hemi.intensity = THREE.MathUtils.lerp(hemi.intensity, nightAtmos.hemiIntensity, nightW);
+        // Cool-blue urban scatter floor lifts deep building shadows and street silhouettes out of crushed black.
+        const scatterFloor = (nightCfg?.streetScatterFloor ?? 0.14) + (nightAtmos.shadowFillLinear ?? 0.05) * 1.8;
+        fill.color.lerp(routeBScratchColorC.setHex(0x4a6696), nightW);
+        fill.intensity = THREE.MathUtils.lerp(fill.intensity, scatterFloor, nightW);
+        const nightKey = nightCfg
+          ? nightCfg.key * (weather === 'rain' ? nightCfg.rainKeyMultiplier : 1.0)
+          : p.key;
+        sun.intensity = THREE.MathUtils.lerp(sun.intensity, nightKey, nightW);
+        renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, nightAtmos.exposure, nightW);
+        sharedSkyUniforms.top.value.lerp(routeBScratchColorA.setHex(nightAtmos.zenithColor), nightW * 0.85);
+        sharedSkyUniforms.horizon.value.lerp(routeBScratchColorB.setHex(nightAtmos.horizonColor), nightW * 0.85);
+        sharedSkyUniforms.bottom.value.lerp(routeBScratchColorC.setHex(nightAtmos.nadirColor), nightW * 0.85);
+      }
+    }
+
+    scene.background.copy(sharedSkyUniforms.horizon.value);
+    if (scene.fog) scene.fog.color.copy(sharedSkyUniforms.horizon.value);
 
   }
 
@@ -323,11 +376,21 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades }
     return sample;
   }
 
+  function setArtProfile(profileConfig) {
+    activeArtProfile = profileConfig || null;
+    if (disposed) return;
+    const basis = continuousBasis ?? MODE_SHADOW_BASES[mode];
+    if (palette && basis) {
+      applyPalette(palette, basis, lastContinuous, lastKeyScale, lastSkyDirection ?? basis.direction, lastWeather);
+    }
+  }
+
   setTime(mode);
 
   return {
     setTime,
     setTimeOfDay,
+    setArtProfile,
     sky,
     atmosphereUniforms: { ...sharedSkyUniforms, uCityRainNight: skyMaterial.uniforms.uCityRainNight },
     facadeSkyUniforms: {

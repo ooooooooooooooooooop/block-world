@@ -304,9 +304,9 @@ export function createRenderPipeline(renderer) {
   function render(scene,camera,options={},setGeometryHalo=()=>{}) {
     if (disposed || lost) return false;
     toneMapping=Object.hasOwn(TONE_MAPPINGS,options.toneMapping) ? options.toneMapping : 'aces';
-    const {lutEnabled=false,sample}=options;
+    const {lutEnabled=false,sample,artProfileConfig=null}=options;
     if (!lutEnabled && grading.bytes) grading.release();
-    grading.sync({toneMapping,lutEnabled,sample});
+    grading.sync({toneMapping,lutEnabled,sample,artProfileConfig});
     const gl=renderer.getContext?.();
     timers.beginFrame(gl);
     const previous=renderer.getRenderTarget?.() ?? null;

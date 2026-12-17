@@ -1410,7 +1410,7 @@ function writeFacadeContactHeight(geometry,{entry,baseElevation,sampleGround,gro
   geometry.setAttribute('facadeContactHeight',new THREE.BufferAttribute(heights,1));
 }
 
-export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_ASSETS,createMaterial=createCityMaterial,materialDefaults,facadeVariants=null,facadeRows=FACADE_ATLAS.rows,facadeReferences=null,facadeEmissive,enhancedFacades=false,facadeLookOptions=null,commercialNightBoost=0,skyUniforms=null,contactQuality=null,facadeV2=false}={}) {
+export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_ASSETS,createMaterial=createCityMaterial,materialDefaults,facadeVariants=null,facadeRows=FACADE_ATLAS.rows,facadeReferences=null,facadeEmissive,enhancedFacades=false,facadeLookOptions=null,commercialNightBoost=0,skyUniforms=null,contactQuality=null,facadeV2=false,voxelEdgePatch=null}={}) {
   const facadeScratch={array:new Float32Array(0)};
   const palette=createBuildingMaterialPalette();
   const facadeOrigin={value:new THREE.Vector2()};
@@ -1443,6 +1443,9 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
   });
   const cityAtlasRows=material.userData.cityAtlasRows,cityNightGlow=material.userData.cityNightGlow;
   material.userData.worldShared=true;
+  if (voxelEdgePatch && typeof voxelEdgePatch.applyToMaterial === 'function') {
+    voxelEdgePatch.applyToMaterial(material);
+  }
   const setNightGlow=intensity=>{
     if(!Number.isFinite(intensity))throw new RangeError('Facade night glow must be finite');
     cityNightGlow.value=Math.max(0,Math.min(1,intensity));
@@ -1452,6 +1455,7 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
     cityNightGlow.value=FACADE_NIGHT_GLOW_BY_TIME[mode];
   };
   return {
+    material,
     create(building,geometry,y,entry,dimensions=resolveBuildingDimensions(building),{sampleGround,exteriorPlan=null,architecturalTrim=false,shopfrontClearance}={}) {
       addBuildingFoundation(geometry,{building,entry,dimensions,baseElevation:y,sampleGround});
       const exteriorComposition=clipBuildingExterior(geometry,{plan:exteriorPlan,entry,baseElevation:y});
