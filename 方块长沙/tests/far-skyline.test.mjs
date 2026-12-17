@@ -122,3 +122,20 @@ test('the far pass keeps the current target and tone mapping and clears depth be
   assert.equal(farCount, 2);
   pass.dispose();
 });
+
+test('day contrast defaults to HEAD, accepts setDayContrast, and declares authored-default evidence', () => {
+  const scene = new THREE.Scene();
+  const data = {chunkSize:100,buildings:[['way/1',30,30,0,20,20,40,0]]};
+  const skyline = createFarSkyline(scene, data);
+  assert.equal(skyline.getDayContrast(), 0);
+  assert.equal(skyline.setDayContrast(2), 1);
+  assert.equal(skyline.setDayContrast(0.4), 0.4);
+  assert.equal(skyline.getDayContrast(), 0.4);
+  const evidence = skyline.mesh.userData.evidence;
+  assert.equal(evidence.colourSource, 'authored-default');
+  assert.equal(evidence.addedBytes, 0);
+  assert.equal(skyline.mesh.geometry.getAttribute('position').count, 24);
+  assert.equal(skyline.mesh.geometry.index.count, 36);
+  assert.equal(skyline.mesh.userData.derivedFrom, undefined);
+  skyline.dispose();
+});

@@ -8,25 +8,84 @@ const WEATHER_DENSITY = { clear: 1, mist: 2.25, rain: 3 };
 const TIME_DENSITY = { day: .72, morning: 1, sunset: 1.09, night: .70 };
 const HOOK = 'CITY_HEIGHT_RIVER_FOG_V1';
 
-export function cityFogDensity({time, weather, blend, hour, interior}) {
-  if (interior) return 0;
+// Wave 7A A1: morning inversion mist hugs the water. The morning excess term is only
+// integrated over the lowest RIVER_MIST_HEIGHT_METERS above the river surface
+// (exponential height falloff), matching the volumetric river-mist scale height.
+export const RIVER_MIST_HEIGHT_METERS = 28;
+
+// Mirrors world.mjs QUALITY_PRESETS fogNear/fogFar (read-only for this WP; WP-Z wires
+// resolveSceneFogRange into syncWeatherFog).
+export const SCENE_FOG_TIER_PRESETS = Object.freeze({
+  low: Object.freeze({ fogNear: 450, fogFar: 1600 }),
+  medium: Object.freeze({ fogNear: 600, fogFar: 2100 }),
+  high: Object.freeze({ fogNear: 700, fogFar: 2600 }),
+  ultra: Object.freeze({ fogNear: 820, fogFar: 3200 }),
+});
+export const CLEAR_DAY_FOG_TRANSPARENCY = 1.15;
+
+export function resolveSceneFogRange({ tier, weather, hour } = {}) {
+  const preset = SCENE_FOG_TIER_PRESETS[tier] ?? SCENE_FOG_TIER_PRESETS.high;
+  if (weather === 'rain') {
+    return { near: Math.max(205, preset.fogNear * 0.38), far: preset.fogFar * 0.40 };
+  }
+  if (weather === 'mist') {
+    return { near: preset.fogNear * 0.48, far: preset.fogFar * 0.72 };
+  }
+  // Clear: daytime only pushes the linear fog start further out (never closer), so the
+  // result is always at least as transparent as the previous preset values.
+  const daytime = Number.isFinite(hour) && hour >= 6 && hour < 18;
+  if (daytime) {
+    return {
+      near: Math.round(preset.fogNear * CLEAR_DAY_FOG_TRANSPARENCY),
+      far: Math.round(preset.fogFar * CLEAR_DAY_FOG_TRANSPARENCY),
+    };
+  }
+  return { near: preset.fogNear, far: preset.fogFar };
+}
+
+function blendTimeDensity(time, blend) {
   const a = TIME_DENSITY[blend?.a] ?? TIME_DENSITY[time] ?? TIME_DENSITY.day;
   const b = TIME_DENSITY[blend?.b] ?? a;
   const t = Number.isFinite(blend?.weight) ? clamp(blend.weight, 0, 1) : 0;
-  const morning = smoothstep(hour ?? 0, 6.5, 8.5) * (1 - smoothstep(hour ?? 0, 8.5, 12));
-  const density = lerp(lerp(a, b, t), TIME_DENSITY.morning, morning);
-  return MORNING_DENSITY * density * (WEATHER_DENSITY[weather] ?? 1);
+  return { a, b, t, blended: lerp(a, b, t) };
+}
+
+export function cityFogComponents({ time, weather, blend, hour, interior, profileId = null } = {}) {
+  if (interior) {
+    return { baseDensity: 0, morningExcessDensity: 0, totalDensity: 0, morningWeight: 0, weatherScale: 0 };
+  }
+  const { blended } = blendTimeDensity(time, blend);
+  const hourValue = hour ?? 0;
+  const morning = smoothstep(hourValue, 6.5, 8.5) * (1 - smoothstep(hourValue, 8.5, 12));
+  const weatherScale = WEATHER_DENSITY[weather] ?? 1;
+  let riverMistScale = 1;
+  if (profileId === 'next-gen5-dusk-preview' && Number.isFinite(hour)) {
+    const safeHour = ((hour % 24) + 24) % 24;
+    const riverMist = smoothstep(safeHour, 5.25, 6.75) * (1 - smoothstep(safeHour, 8.25, 10.0));
+    riverMistScale = 1 + 0.28 * riverMist;
+  }
+  const totalDensity = MORNING_DENSITY * lerp(blended, TIME_DENSITY.morning, morning) * weatherScale * riverMistScale;
+  // next-gen5-dusk-preview keeps its full-height morning river mist untouched; every
+  // other profile splits the morning excess out so the shader can confine it to low air.
+  const morningExcessDensity = profileId === 'next-gen5-dusk-preview'
+    ? 0
+    : Math.max(0, morning * (TIME_DENSITY.morning - blended)) * MORNING_DENSITY * weatherScale;
+  return {
+    baseDensity: totalDensity - morningExcessDensity,
+    morningExcessDensity,
+    totalDensity,
+    morningWeight: morning,
+    weatherScale,
+  };
+}
+
+export function cityFogDensity({time, weather, blend, hour, interior}) {
+  return cityFogComponents({ time, weather, blend, hour, interior }).totalDensity;
 }
 
 export function gen5FogDensity(options = {}) {
   const { time, weather, blend, hour, interior, profileId = null } = options ?? {};
-  const baseDensity = cityFogDensity({ time, weather, blend, hour, interior });
-  if (profileId === 'next-gen5-dusk-preview' && Number.isFinite(hour)) {
-    const safeHour = ((hour % 24) + 24) % 24;
-    const riverMist = smoothstep(safeHour, 5.25, 6.75) * (1 - smoothstep(safeHour, 8.25, 10.0));
-    return baseDensity * (1 + 0.28 * riverMist);
-  }
-  return baseDensity;
+  return cityFogComponents({ time, weather, blend, hour, interior, profileId }).totalDensity;
 }
 
 const originalHooks = new WeakMap();
@@ -55,7 +114,15 @@ const fragment = `
   float cityFogDelta = abs(cityFogEnd - cityFogStart);
   float cityFogHeight = exp(-min(cityFogStart, cityFogEnd))
     * (cityFogDelta < 0.001 ? 1.0 - 0.5 * cityFogDelta : (1.0 - exp(-cityFogDelta)) / cityFogDelta);
-  float cityFogT = exp(-uCityFogStrength * cityFogDistance * cityFogHeight);
+  // Morning inversion mist hugs the water: same ray average, but with the low
+  // uCityFogMistHeight scale height so high-altitude views are no longer veiled.
+  float cityFogLowStart = max(0.0, cameraPosition.y - uCityFogLevel) / uCityFogMistHeight;
+  float cityFogLowEnd = max(0.0, vCityFogAltitude - uCityFogLevel) / uCityFogMistHeight;
+  float cityFogLowDelta = abs(cityFogLowEnd - cityFogLowStart);
+  float cityFogLowHeight = exp(-min(cityFogLowStart, cityFogLowEnd))
+    * (cityFogLowDelta < 0.001 ? 1.0 - 0.5 * cityFogLowDelta : (1.0 - exp(-cityFogLowDelta)) / cityFogLowDelta);
+  float cityFogT = exp(-uCityFogStrength * cityFogDistance * cityFogHeight
+    - uCityFogMorning * cityFogDistance * cityFogLowHeight);
   vec3 cityFogDirection = (vCityFogEye * mat3(viewMatrix)) / max(cityFogDistance, 0.0001);
   vec3 cityFogColour = sampleCitySky(cityFogDirection, uCityFogSun, uCityFogSkyTop,
     uCityFogSkyHorizon, uCityFogSkyBottom, uCityFogHaloColor, uCityFogHaloStrength,
@@ -74,6 +141,8 @@ export function createHeightRiverFog(waterBodies, sky = {}) {
   const uniforms = {
     uCityFogLevel: { value: 32 },
     uCityFogStrength: { value: 0 },
+    uCityFogMorning: { value: 0 },
+    uCityFogMistHeight: { value: RIVER_MIST_HEIGHT_METERS },
     uCityFogSun: sky.uSunDir ?? { value: new THREE.Vector3(0, 1, 0) },
     uCityFogSolar: { value: 0 },
     uCityFogSkyTop: sky.top ?? { value: new THREE.Color(0x88badb) },
@@ -110,7 +179,7 @@ export function createHeightRiverFog(waterBodies, sky = {}) {
         .replace('#include <fog_pars_fragment>', `#include <fog_pars_fragment>
           ${varyings}
           uniform vec3 uCityFogSun, uCityFogSkyTop, uCityFogSkyHorizon, uCityFogSkyBottom, uCityFogHaloColor;
-          uniform float uCityFogLevel, uCityFogStrength, uCityFogSolar, uCityFogHaloStrength, uCityFogSunsetBand, uCityFogRainNight;
+          uniform float uCityFogLevel, uCityFogStrength, uCityFogMorning, uCityFogMistHeight, uCityFogSolar, uCityFogHaloStrength, uCityFogSunsetBand, uCityFogRainNight;
           ${sampleCitySkyGLSL}`);
       shader.fragmentShader = output.test(shader.fragmentShader)
         ? shader.fragmentShader.replace(fogInclude, stockExpFog).replace(output, match => fragment + '\n' + match)
@@ -175,6 +244,17 @@ export function createHeightRiverFog(waterBodies, sky = {}) {
       uniforms.uCityFogStrength.value = profileId === 'next-gen5-dusk-preview'
         ? gen5FogDensity({time, weather, blend, hour, interior, profileId})
         : cityFogDensity({time, weather, blend, hour, interior});
+      // Clear-day clarity: the morning inversion excess only acts in the lowest 28 m
+      // above the river; mist/rain and next-gen5-dusk-preview keep the previous uniform
+      // morning boost untouched.
+      const components = cityFogComponents({ time, weather, blend, hour, interior, profileId });
+      const lowLayerMorning = weather === 'clear' && profileId !== 'next-gen5-dusk-preview';
+      if (lowLayerMorning) {
+        uniforms.uCityFogStrength.value = components.baseDensity;
+        uniforms.uCityFogMorning.value = components.morningExcessDensity;
+      } else {
+        uniforms.uCityFogMorning.value = 0;
+      }
       const solar = sunDirection && [sunDirection.x, sunDirection.y, sunDirection.z].every(Number.isFinite);
       uniforms.uCityFogSolar.value = solar && !interior
         ? .62 * smoothstep(sunDirection.y, -.12, .05) * (1 - smoothstep(sunDirection.y, .25, .52))

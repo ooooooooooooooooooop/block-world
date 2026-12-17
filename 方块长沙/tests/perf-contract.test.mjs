@@ -1314,6 +1314,7 @@ test('WP-G4-INT unlocks ultra tier, wires G4 passes in order, keeps route-b/lega
       + g4Evidence.g4AllocatedBytes.volumetric
       + g4Evidence.g4AllocatedBytes.taa
       + g4Evidence.g4AllocatedBytes.cloudShadows
+      + g4Evidence.g4AllocatedBytes.contactShadows
       + g4Evidence.g4AllocatedBytes.waterMicro
       + g4Evidence.g4AllocatedBytes.cityLife,
   );
@@ -1345,7 +1346,7 @@ test('WP-G4-INT unlocks ultra tier, wires G4 passes in order, keeps route-b/lega
   assert.ok(world.getSceneEvidence().colourPipeline.pipeline.g4AllocatedBytes.total > 0);
   world.dispose();
   assert.deepEqual(world.getSceneEvidence().colourPipeline.pipeline.g4AllocatedBytes, {
-    gi: 0, volumetric: 0, taa: 0, cloudShadows: 0, waterMicro: 0, cityLife: 0, total: 0,
+    gi: 0, volumetric: 0, taa: 0, cloudShadows: 0, contactShadows: 0, waterMicro: 0, cityLife: 0, total: 0,
   });
 
   // 5. Explicit startup override to route-b-2024 / legacy-gen1 stays at 0 G4 bytes & TAA disabled

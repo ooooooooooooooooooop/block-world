@@ -1,6 +1,102 @@
 import * as THREE from 'three';
+import { BUILDING_ASSETS } from './building-assets.mjs';
 
 export const NOOP_RAYCAST = () => {};
+
+// Daytime floor-rhythm grammar for distant HLOD proxies and the far skyline.
+// This is authored presentation, NOT measured facade openings: floor heights
+// reuse the existing building-assets floorHeight profiles read-only
+// (residential 3.0 m .. office/civic 3.6 m; facade rule 3.5 m sits inside).
+export const HLOD_DAY_FLOOR_HEIGHT = Object.freeze({
+  minMeters: BUILDING_ASSETS.profiles.residential.floorHeight, // 3.0 m
+  maxMeters: BUILDING_ASSETS.profiles.office.floorHeight, // 3.6 m
+  defaultMeters: 3.3,
+  source: 'building-assets.mjs floorHeight profiles (read-only)',
+});
+
+// Three-level daylight shading (neutral luminance only, no hue tint):
+// window band (dark glass), pier / spandrel wall (light), floor slab line.
+// Chosen so the area-weighted average equals ~1.0024 (near-neutral against HEAD).
+const DAY_DETAIL = {
+  floorLineTop: 0.06,
+  windowBottom: 0.26,
+  windowTop: 0.80,
+  bayWidthMeters: 3.2,
+  windowLeft: 0.20,
+  windowRight: 0.82,
+  floorLineShade: 0.92,
+  windowBandShade: 0.66,
+  pierShade: 1.20,
+};
+function computeDayAverageShade() {
+  const lineFrac = DAY_DETAIL.floorLineTop;
+  const winRowFrac = DAY_DETAIL.windowTop - DAY_DETAIL.windowBottom;
+  const restFrac = 1 - lineFrac - winRowFrac;
+  const winColFrac = DAY_DETAIL.windowRight - DAY_DETAIL.windowLeft;
+  return lineFrac * DAY_DETAIL.floorLineShade +
+    winRowFrac * (winColFrac * DAY_DETAIL.windowBandShade + (1 - winColFrac) * DAY_DETAIL.pierShade) +
+    restFrac * DAY_DETAIL.pierShade;
+}
+export const HLOD_DAY_PATTERN = Object.freeze({
+  ...DAY_DETAIL,
+  averageShade: computeDayAverageShade(),
+});
+
+// Screen-derivative floor-line LOD: below 2.5 px per floor the detail fades
+// completely to the average colour (anti-moiré); full detail at >= 4.5 px.
+export const HLOD_FLOOR_LOD_MIN_PX = 2.5;
+export const HLOD_FLOOR_LOD_FULL_PX = 4.5;
+
+export function clampDayContrast(value) {
+  return THREE.MathUtils.clamp(Number(value) || 0, 0, 1);
+}
+
+export function clampDayFloorHeight(value) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return HLOD_DAY_FLOOR_HEIGHT.defaultMeters;
+  return THREE.MathUtils.clamp(numeric, HLOD_DAY_FLOOR_HEIGHT.minMeters, HLOD_DAY_FLOOR_HEIGHT.maxMeters);
+}
+
+export function computeHlodFloorLodFade(floorPixels) {
+  const t = THREE.MathUtils.clamp(
+    (Number(floorPixels) - HLOD_FLOOR_LOD_MIN_PX) / (HLOD_FLOOR_LOD_FULL_PX - HLOD_FLOOR_LOD_MIN_PX),
+    0,
+    1,
+  );
+  return t * t * (3 - 2 * t);
+}
+
+// Pure-JS mirror of the GLSL day-detail branch, kept for tests and tooling.
+export function evaluateHlodDayFactor({
+  localYMeters = 0,
+  horizontalMeters = 0,
+  floorPixels = Infinity,
+  dayContrast = 1,
+  floorHeight = HLOD_DAY_FLOOR_HEIGHT.defaultMeters,
+  roofMask = 0,
+} = {}) {
+  const contrast = clampDayContrast(dayContrast);
+  if (contrast <= 0 || roofMask > 0.5) return 1;
+  const p = HLOD_DAY_PATTERN;
+  const h = clampDayFloorHeight(floorHeight);
+  const floorCoord = Number(localYMeters) / h;
+  const fY = floorCoord - Math.floor(floorCoord);
+  const bayCoord = Number(horizontalMeters) / p.bayWidthMeters;
+  const fX = bayCoord - Math.floor(bayCoord);
+  const onLine = fY <= p.floorLineTop;
+  const inWinRow = fY >= p.windowBottom && fY <= p.windowTop;
+  const inWinCol = fX >= p.windowLeft && fX <= p.windowRight;
+  let detail = inWinRow && inWinCol ? p.windowBandShade : p.pierShade;
+  if (onLine) detail = p.floorLineShade;
+  const lodFade = computeHlodFloorLodFade(floorPixels);
+  const faded = p.averageShade + (detail - p.averageShade) * lodFade;
+  return 1 + contrast * (faded - 1);
+}
+
+function glslFloat(value) {
+  const fixed = Number(value).toFixed(5).replace(/0+$/, '');
+  return fixed.endsWith('.') ? `${fixed}0` : fixed;
+}
 
 export const WINDOW_BAND_STYLES = Object.freeze([
   Object.freeze({ id: 0, name: 'residential-warm', litRatio: 0.42, color: 0xffd28a }),
@@ -141,10 +237,14 @@ export function createWindowBandAtlas({
   bandCount = DEFAULT_HLOD_CONFIG.windowBandCount,
   width = DEFAULT_HLOD_CONFIG.atlasWidth,
   height = DEFAULT_HLOD_CONFIG.atlasHeight,
+  dayContrast = 0,
+  dayFloorHeight = HLOD_DAY_FLOOR_HEIGHT.defaultMeters,
 } = {}) {
   const safeBands = Math.max(1, Math.floor(bandCount));
   const safeW = Math.max(8, Math.floor(width));
   const safeH = Math.max(safeBands * 4, Math.floor(height));
+  const dayContrastClamped = clampDayContrast(dayContrast);
+  const dayFloorHeightClamped = clampDayFloorHeight(dayFloorHeight);
   const data = new Uint8Array(safeW * safeH * 4);
   const rowsPerBand = Math.max(1, Math.floor(safeH / safeBands));
 
@@ -191,14 +291,55 @@ export function createWindowBandAtlas({
   texture.minFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
   texture.userData.bandCount = safeBands;
+  texture.userData.dayContrast = dayContrastClamped;
+  texture.userData.dayFloorHeight = dayFloorHeightClamped;
+  texture.userData.evidence = {
+    kind: 'hlod-window-band-atlas',
+    colourSource: 'authored-default',
+    interpretation: 'authored presentation window bands, not measured facade openings',
+    dayContrast: dayContrastClamped,
+    dayFloorHeight: dayFloorHeightClamped,
+    floorHeightRangeMeters: [HLOD_DAY_FLOOR_HEIGHT.minMeters, HLOD_DAY_FLOOR_HEIGHT.maxMeters],
+    lodMinPx: HLOD_FLOOR_LOD_MIN_PX,
+    lodFullPx: HLOD_FLOOR_LOD_FULL_PX,
+    textureBytes: safeW * safeH * 4,
+    addedBytes: 0,
+  };
   return texture;
 }
 
-function createSharedHlodMaterial(windowAtlas, { nightFactor = 0 } = {}) {
+function buildDayDetailGlsl() {
+  const p = HLOD_DAY_PATTERN;
+  return `if (uDayContrast > 0.0 && vRoofMask < 0.5) {
+  float hlodFloorCoord = vHlodLocalYMeters / uDayFloorHeight;
+  float hlodFloorPx = 1.0 / max(fwidth(hlodFloorCoord), 1e-5);
+  float hlodLod = smoothstep(${glslFloat(HLOD_FLOOR_LOD_MIN_PX)}, ${glslFloat(HLOD_FLOOR_LOD_FULL_PX)}, hlodFloorPx);
+  float hlodFy = fract(hlodFloorCoord);
+  float hlodFx = fract(vHlodHorizontalMeters / ${glslFloat(p.bayWidthMeters)});
+  float hlodLine = step(hlodFy, ${glslFloat(p.floorLineTop)});
+  float hlodWinRow = step(${glslFloat(p.windowBottom)}, hlodFy) * step(hlodFy, ${glslFloat(p.windowTop)});
+  float hlodWinCol = step(${glslFloat(p.windowLeft)}, hlodFx) * step(hlodFx, ${glslFloat(p.windowRight)});
+  float hlodWin = hlodWinRow * hlodWinCol;
+  float hlodDetail = mix(${glslFloat(p.pierShade)}, ${glslFloat(p.windowBandShade)}, hlodWin);
+  hlodDetail = mix(hlodDetail, ${glslFloat(p.floorLineShade)}, hlodLine);
+  float hlodShade = mix(${glslFloat(p.averageShade)}, mix(${glslFloat(p.averageShade)}, hlodDetail, hlodLod), uDayContrast);
+  diffuseColor.rgb *= hlodShade;
+}`;
+}
+
+function createSharedHlodMaterial(windowAtlas, {
+  nightFactor = 0,
+  dayContrast = 0,
+  dayFloorHeight = HLOD_DAY_FLOOR_HEIGHT.defaultMeters,
+} = {}) {
+  const dayContrastClamped = clampDayContrast(dayContrast);
+  const dayFloorHeightClamped = clampDayFloorHeight(dayFloorHeight);
   const uniforms = {
     uNightFactor: { value: THREE.MathUtils.clamp(nightFactor, 0, 1) },
     uWindowAtlas: { value: windowAtlas },
     uWindowBandCount: { value: windowAtlas.userData.bandCount || DEFAULT_HLOD_CONFIG.windowBandCount },
+    uDayContrast: { value: dayContrastClamped },
+    uDayFloorHeight: { value: dayFloorHeightClamped },
   };
 
   const material = new THREE.MeshLambertMaterial({
@@ -209,11 +350,30 @@ function createSharedHlodMaterial(windowAtlas, { nightFactor = 0 } = {}) {
     emissiveIntensity: THREE.MathUtils.clamp(nightFactor, 0, 1),
   });
 
+  const evidence = {
+    kind: 'hlod-window-day-detail',
+    colourSource: 'authored-default',
+    interpretation: 'authored floor rhythm, not measured facade openings',
+    dayContrast: dayContrastClamped,
+    dayFloorHeight: dayFloorHeightClamped,
+    floorHeightRangeMeters: [HLOD_DAY_FLOOR_HEIGHT.minMeters, HLOD_DAY_FLOOR_HEIGHT.maxMeters],
+    pattern: HLOD_DAY_PATTERN,
+    lodMinPx: HLOD_FLOOR_LOD_MIN_PX,
+    lodFullPx: HLOD_FLOOR_LOD_FULL_PX,
+    addedBytes: 0,
+    addedDrawCalls: 0,
+    addedTriangles: 0,
+  };
+
   material.userData.hlodProxy = true;
   material.userData.uniforms = uniforms;
+  material.userData.colourSource = 'authored-default';
+  material.userData.evidence = evidence;
   material.onBeforeCompile = shader => {
     shader.uniforms.uNightFactor = uniforms.uNightFactor;
     shader.uniforms.uWindowBandCount = uniforms.uWindowBandCount;
+    shader.uniforms.uDayContrast = uniforms.uDayContrast;
+    shader.uniforms.uDayFloorHeight = uniforms.uDayFloorHeight;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -223,14 +383,27 @@ attribute vec2 aWindowBand;
 attribute float aRoofShade;
 varying float vRoofMask;
 varying vec2 vWindowBand;
-varying float vRoofShade;`
+varying float vRoofShade;
+varying float vHlodLocalYMeters;
+varying float vHlodHorizontalMeters;`
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
 vRoofMask = aRoofMask;
 vWindowBand = aWindowBand;
-vRoofShade = aRoofShade;`
+vRoofShade = aRoofShade;
+#ifdef USE_INSTANCING
+  float hlodInstH = length(instanceMatrix[1].xyz);
+  vec3 hlodInstScale = vec3(length(instanceMatrix[0].xyz), hlodInstH, length(instanceMatrix[2].xyz));
+  vHlodLocalYMeters = position.y * hlodInstH;
+  vec3 hlodAbsNormal = abs(normal);
+  vHlodHorizontalMeters = hlodAbsNormal.z >= hlodAbsNormal.x ? (position.x + 0.5) * hlodInstScale.x : (position.z + 0.5) * hlodInstScale.z;
+#else
+  vHlodLocalYMeters = position.y;
+  vec3 hlodAbsNormal = abs(normal);
+  vHlodHorizontalMeters = hlodAbsNormal.z >= hlodAbsNormal.x ? position.x + 0.5 : position.z + 0.5;
+#endif`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -239,16 +412,21 @@ vRoofShade = aRoofShade;`
         `#include <common>
 uniform float uNightFactor;
 uniform float uWindowBandCount;
+uniform float uDayContrast;
+uniform float uDayFloorHeight;
 varying float vRoofMask;
 varying vec2 vWindowBand;
-varying float vRoofShade;`
+varying float vRoofShade;
+varying float vHlodLocalYMeters;
+varying float vHlodHorizontalMeters;`
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
 if (vRoofMask > 0.5) {
   diffuseColor.rgb *= vRoofShade;
-}`
+}
+${buildDayDetailGlsl()}`
       )
       .replace(
         '#include <emissivemap_fragment>',
@@ -463,6 +641,8 @@ export function createHlodProxyManager(options = {}) {
       ? options.rawTrianglesPerBuilding : DEFAULT_HLOD_CONFIG.rawTrianglesPerBuilding,
     windowBandCount: Number.isInteger(options.windowBandCount) && options.windowBandCount >= 1
       ? options.windowBandCount : DEFAULT_HLOD_CONFIG.windowBandCount,
+    dayContrast: clampDayContrast(options.dayContrast),
+    dayFloorHeight: clampDayFloorHeight(options.dayFloorHeight),
   };
 
   const root = new THREE.Group();
@@ -472,11 +652,22 @@ export function createHlodProxyManager(options = {}) {
   root.userData.decorativeVisual = true;
   root.userData.estimated = true;
   root.userData.hlodProxy = true;
+  root.userData.colourSource = 'authored-default';
 
   const sharedGeometry = createUnitPrismGeometry();
   const trianglesPerProxy = (sharedGeometry.index?.count ?? 0) / 3;
-  const windowAtlas = createWindowBandAtlas({ bandCount: config.windowBandCount });
-  const sharedMaterial = createSharedHlodMaterial(windowAtlas, { nightFactor: options.nightFactor ?? 0 });
+  const windowAtlas = createWindowBandAtlas({
+    bandCount: config.windowBandCount,
+    dayContrast: config.dayContrast,
+    dayFloorHeight: config.dayFloorHeight,
+  });
+  const sharedMaterial = createSharedHlodMaterial(windowAtlas, {
+    nightFactor: options.nightFactor ?? 0,
+    dayContrast: config.dayContrast,
+    dayFloorHeight: config.dayFloorHeight,
+  });
+  const windowDetailEvidence = sharedMaterial.userData.evidence;
+  root.userData.evidence = windowDetailEvidence;
 
   // chunkKey -> { superKey, proxies: [...] }
   const chunkStore = new Map();
@@ -546,6 +737,8 @@ export function createHlodProxyManager(options = {}) {
     mesh.userData.decorativeVisual = true;
     mesh.userData.estimated = true;
     mesh.userData.hlodProxy = true;
+    mesh.userData.colourSource = 'authored-default';
+    mesh.userData.evidence = windowDetailEvidence;
     mesh.userData.superChunkKey = superKey;
     mesh.userData.buildingCount = proxies.length;
 
@@ -687,6 +880,18 @@ export function createHlodProxyManager(options = {}) {
     sharedMaterial.userData.uniforms.uNightFactor.value = clamped;
     sharedMaterial.emissiveIntensity = clamped;
     return clamped;
+  }
+
+  function setDayContrast(value) {
+    if (disposed) return 0;
+    const clamped = clampDayContrast(value);
+    sharedMaterial.userData.uniforms.uDayContrast.value = clamped;
+    windowDetailEvidence.dayContrast = clamped;
+    return clamped;
+  }
+
+  function getWindowDetailEvidence() {
+    return { ...windowDetailEvidence };
   }
 
   /**
@@ -842,6 +1047,8 @@ export function createHlodProxyManager(options = {}) {
     buildFromChunks,
     removeChunk,
     setNightFactor,
+    setDayContrast,
+    getWindowDetailEvidence,
     updateVisibility,
     getStats,
     getSuperChunks,

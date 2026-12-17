@@ -14,17 +14,56 @@ function seededRand(seed) {
 export const DEFAULT_CLOUD_ALTITUDE = 620;
 export const MIN_CLOUD_BOTTOM_ALTITUDE = 350;
 
+export const DEFAULT_CLOUD_LAYOUT = Object.freeze({
+  seed: 20261126,
+  cloudCount: 72,
+  minRadius: 1800,
+  maxRadius: 4500,
+  altitude: DEFAULT_CLOUD_ALTITUDE,
+  minBottomAltitude: MIN_CLOUD_BOTTOM_ALTITUDE,
+  driftSpeed: 3.2,
+  angularRadiusScale: 3150,
+  coverage: 0.44,
+  softness: 0.26,
+  scalePrimary: 0.0042,
+  scaleSecondary: 0.0085,
+  loopPeriodSec: 5.5,
+});
+
+export function cloudLayoutUniforms(overrides = {}) {
+  const cfg = { ...DEFAULT_CLOUD_LAYOUT, ...overrides };
+  return {
+    uCloudSeed: { value: cfg.seed },
+    uCloudCount: { value: cfg.cloudCount },
+    uCloudMinRadius: { value: cfg.minRadius },
+    uCloudMaxRadius: { value: cfg.maxRadius },
+    uCloudAltitude: { value: cfg.altitude },
+    uCloudDriftSpeed: { value: cfg.driftSpeed },
+    uCloudAngularScale: { value: cfg.angularRadiusScale },
+    uCloudCoverage: { value: cfg.coverage },
+    uCloudSoftness: { value: cfg.softness },
+    uCloudScalePrimary: { value: cfg.scalePrimary },
+    uCloudScaleSecondary: { value: cfg.scaleSecondary },
+    uCloudLoopPeriodSec: { value: cfg.loopPeriodSec },
+    uCloudRingCenter: { value: new THREE.Vector2(0, 0) },
+    uCloudDriftAngle: { value: 0 },
+  };
+}
+
 export function createCityClouds(scene, {
-  cloudCount = 72,
+  cloudCount = DEFAULT_CLOUD_LAYOUT.cloudCount,
   altitude = DEFAULT_CLOUD_ALTITUDE,
-  driftSpeed = 3.2,
+  driftSpeed = DEFAULT_CLOUD_LAYOUT.driftSpeed,
+  cloudShadeContrast = 0,
+  sunDir = null,
 } = {}) {
-  const rand = seededRand(20261126);
+  const layoutUniforms = cloudLayoutUniforms({ cloudCount, altitude, driftSpeed });
+  const rand = seededRand(layoutUniforms.uCloudSeed.value);
   const parts = [];
   const centres = [];
   for (let i = 0; i < cloudCount; i += 1) {
     const angle = (i + rand()) * Math.PI * 2 / cloudCount;
-    const radius = 1800 + rand() * 2700;
+    const radius = layoutUniforms.uCloudMinRadius.value + rand() * (layoutUniforms.uCloudMaxRadius.value - layoutUniforms.uCloudMinRadius.value);
     const cx = Math.cos(angle) * radius;
     const cz = Math.sin(angle) * radius;
     const width = 122 + rand() * 179;
@@ -80,12 +119,107 @@ export function createCityClouds(scene, {
     vertexColors: true,
     fog: false,
   });
+  const cloudUniforms = {
+    ...layoutUniforms,
+    uCloudShadeContrast: { value: Number.isFinite(cloudShadeContrast) ? Math.max(0, cloudShadeContrast) : 0 },
+    uCloudDayFactor: { value: 1.0 },
+    uCloudSunDir: {
+      value: sunDir?.isVector3
+        ? sunDir.clone().normalize()
+        : new THREE.Vector3(0.33, 0.82, -0.47).normalize(),
+    },
+  };
+
   // Faces carry solid, authored shading because the far scene owns no local lights.
+  material.userData.cloudUniforms = cloudUniforms;
+  material.customProgramCacheKey = () => 'city-voxel-clouds-v2';
   material.onBeforeCompile = shader => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      'reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance',
-      'diffuseColor.rgb + totalEmissiveRadiance'
-    );
+    Object.assign(shader.uniforms, cloudUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        'void main() {',
+        [
+          'uniform float uCloudShadeContrast;',
+          'varying vec3 vCloudWorldNormal;',
+          'varying vec3 vCloudLocalPos;',
+          'varying vec3 vCloudWorldPos;',
+          'void main() {',
+        ].join('\n')
+      )
+      .replace(
+        '#include <project_vertex>',
+        [
+          '#include <project_vertex>',
+          'if (uCloudShadeContrast > 0.0001) {',
+          '  vCloudLocalPos = position;',
+          '  vec3 cloudNormal = objectNormal;',
+          '  #ifdef USE_INSTANCING',
+          '    cloudNormal = mat3(instanceMatrix) * cloudNormal;',
+          '    vec4 cloudWorldPos4 = modelMatrix * instanceMatrix * vec4(transformed, 1.0);',
+          '  #else',
+          '    vec4 cloudWorldPos4 = modelMatrix * vec4(transformed, 1.0);',
+          '  #endif',
+          '  vCloudWorldNormal = normalize(mat3(modelMatrix) * cloudNormal);',
+          '  vCloudWorldPos = cloudWorldPos4.xyz;',
+          '} else {',
+          '  vCloudLocalPos = vec3(0.0);',
+          '  vCloudWorldNormal = vec3(0.0, 1.0, 0.0);',
+          '  vCloudWorldPos = vec3(0.0);',
+          '}',
+        ].join('\n')
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        'void main() {',
+        [
+          'uniform float uCloudShadeContrast;',
+          'uniform float uCloudDayFactor;',
+          'uniform vec3 uCloudSunDir;',
+          'varying vec3 vCloudWorldNormal;',
+          'varying vec3 vCloudLocalPos;',
+          'varying vec3 vCloudWorldPos;',
+          'vec3 computeVoxelCloudRadiance(vec3 baseRadiance) {',
+          '  float shadeAmount = clamp(uCloudShadeContrast, 0.0, 2.0) * clamp(uCloudDayFactor, 0.0, 1.0);',
+          '  if (shadeAmount <= 0.0001) {',
+          '    return baseRadiance;',
+          '  }',
+          '  vec3 n = normalize(vCloudWorldNormal);',
+          '  vec3 sunDir = normalize(uCloudSunDir);',
+          '  vec3 viewDir = normalize(cameraPosition - vCloudWorldPos);',
+          '  float sunNdotL = dot(n, sunDir);',
+          '  float sunElev = clamp(sunDir.y * 0.5 + 0.5, 0.0, 1.0);',
+          '  float topMask = step(0.5, n.y);',
+          '  float bottomMask = step(0.5, -n.y);',
+          '  float sideMask = 1.0 - max(topMask, bottomMask);',
+          '  float steppedHeight = floor((vCloudLocalPos.y + 0.5) * 4.0) / 3.0;',
+          '  float sideVertical = mix(0.84, 1.03, clamp(steppedHeight, 0.0, 1.0));',
+          '  float sideSunLit = mix(0.76, 1.10, smoothstep(-0.45, 0.65, sunNdotL));',
+          '  float topGain = mix(1.04, 1.16, sunElev);',
+          '  float bottomShadow = mix(0.62, 0.74, sunElev);',
+          '  vec3 shadowTint = vec3(0.76, 0.84, 0.96);',
+          '  vec3 shaded = baseRadiance * topGain * topMask',
+          '    + baseRadiance * (sideSunLit * sideVertical) * sideMask',
+          '    + (baseRadiance * shadowTint * bottomShadow) * bottomMask;',
+          '  float lowerSelfShadow = smoothstep(-0.5, 0.1, vCloudLocalPos.y);',
+          '  shaded *= mix(0.86, 1.0, mix(1.0, lowerSelfShadow, sideMask));',
+          '  float backLit = pow(max(0.0, dot(-viewDir, sunDir)), 3.0);',
+          '  float rim = pow(1.0 - abs(dot(n, viewDir)), 2.0);',
+          '  float silverMask = backLit * rim * smoothstep(-0.35, 0.45, vCloudLocalPos.y);',
+          '  shaded += vec3(0.28, 0.30, 0.33) * silverMask;',
+          '  float blend = clamp(shadeAmount, 0.0, 1.0);',
+          '  vec3 result = mix(baseRadiance, shaded, blend);',
+          '  if (shadeAmount > 1.0) {',
+          '    result = mix(result, shaded * 1.08, shadeAmount - 1.0);',
+          '  }',
+          '  return result;',
+          '}',
+          'void main() {',
+        ].join('\n')
+      )
+      .replace(
+        'reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance',
+        'computeVoxelCloudRadiance(diffuseColor.rgb + totalEmissiveRadiance)'
+      );
   };
   const mesh = new THREE.InstancedMesh(geometry, material, parts.length);
   mesh.name = 'city-voxel-clouds';
@@ -111,6 +245,8 @@ export function createCityClouds(scene, {
     const palette = resolveCityLighting(value, weather);
     if (!palette) return;
     mode = value;
+    const isNightOrRain = value === 'night' || weather === 'rain' || weather === 'storm';
+    cloudUniforms.uCloudDayFactor.value = isNightOrRain ? 0 : value === 'sunset' ? 0.85 : 1.0;
     material.color.setHex(palette.cloud.color);
     // Three forces opaque output alpha to one. Retain the palette's opacity
     // field for callers and use it for the sky tint rather than blending draws.
@@ -122,6 +258,12 @@ export function createCityClouds(scene, {
   function setLightingSample(sample) {
     if (!sample?.palette?.cloud) return;
     mode = sample.time;
+    const weather = sample.weather ?? 'clear';
+    const isNightOrRain = sample.time === 'night' || weather === 'rain' || weather === 'storm';
+    cloudUniforms.uCloudDayFactor.value = isNightOrRain ? 0 : sample.time === 'sunset' ? 0.85 : 1.0;
+    if (sample.sunDir?.isVector3 && sample.sunDir.lengthSq() > 1e-6) {
+      cloudUniforms.uCloudSunDir.value.copy(sample.sunDir).normalize();
+    }
     const palette = sample.palette.cloud;
     material.color.copy(palette.color);
     material.opacity = palette.opacity;
@@ -137,16 +279,32 @@ export function createCityClouds(scene, {
     }
   }
 
+  function setCloudShadeContrast(value) {
+    cloudUniforms.uCloudShadeContrast.value = Number.isFinite(value) ? Math.max(0, value) : 0;
+  }
+
+  function setSunDir(dir) {
+    if (dir?.isVector3 && dir.lengthSq() > 1e-6) {
+      cloudUniforms.uCloudSunDir.value.copy(dir).normalize();
+    } else if (Array.isArray(dir) && dir.length >= 3) {
+      cloudUniforms.uCloudSunDir.value.set(dir[0], dir[1], dir[2]).normalize();
+    }
+  }
+
   function update(dt = 0, playerX = 0, playerZ = 0, originX = 0, originZ = 0, groundY = 0) {
-    angle = (angle + Math.max(0, Math.min(Number(dt) || 0, .25)) * driftSpeed / 3150) % (2 * Math.PI);
+    angle = (angle + Math.max(0, Math.min(Number(dt) || 0, .25)) * driftSpeed / layoutUniforms.uCloudAngularScale.value) % (2 * Math.PI);
     mesh.rotation.y = angle;
     mesh.position.set(playerX - originX, groundY, playerZ - originZ);
+    cloudUniforms.uCloudDriftAngle.value = angle;
+    cloudUniforms.uCloudRingCenter.value.set(playerX - originX, playerZ - originZ);
   }
 
   return {
     mesh,
     setTime,
     setLightingSample,
+    setCloudShadeContrast,
+    setSunDir,
     update,
     setVisible(visible) { mesh.visible = Boolean(visible); },
     dispose() {
@@ -157,6 +315,10 @@ export function createCityClouds(scene, {
     },
     evidence: () => ({
       mode, cloudCount, instanceCount: parts.length, visible: mesh.visible,
+      cloudShadeContrast: cloudUniforms.uCloudShadeContrast.value,
+      dayFactor: cloudUniforms.uCloudDayFactor.value,
+      sunDir: cloudUniforms.uCloudSunDir.value.toArray(),
+      allocatedBytes: 0,
       centres: centres.map(centre => ({...centre})),
     }),
   };

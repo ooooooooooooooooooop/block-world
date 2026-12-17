@@ -7,6 +7,10 @@ import {
   VOXEL_SHADER_VARIANT_BUDGET,
   VOXEL_SHADER_VARIANTS,
   VOXEL_EDGE_PRESETS,
+  VOXEL_STRENGTH_MODES,
+  VOXEL_FADE_END_MAX_METERS,
+  VOXEL_EDGE_MIN_PROJECTION_PX,
+  computeVoxelEdgeProjectionFade,
   createVoxelEdgeShaderPatch,
   computeAdaptiveAoParams,
   blendDualScaleAo,
@@ -374,6 +378,70 @@ test('applyToMaterial prevents key collision when customProgramCacheKey delegate
   matB.dispose();
   matSameBaseA.dispose();
   matSameBaseB.dispose();
+});
+
+test('crisp-far preset reaches fadeEnd 600 on the shared program key and exposes runtime setFadeEnd', () => {
+  assert.ok(VOXEL_STRENGTH_MODES.includes('crisp-far'));
+  const preset = VOXEL_EDGE_PRESETS['crisp-far'];
+  assert.ok(preset, 'crisp-far preset must exist');
+  assert.equal(preset.fadeEndMeters, 600);
+  assert.equal(VOXEL_FADE_END_MAX_METERS, 600);
+  assert.ok(preset.bevelStrength > VOXEL_EDGE_PRESETS.crisp.bevelStrength);
+  assert.ok(preset.fadeEndMeters > VOXEL_EDGE_PRESETS.crisp.fadeEndMeters);
+
+  const subtle = createVoxelEdgeShaderPatch({ strengthMode: 'subtle' });
+  const crisp = createVoxelEdgeShaderPatch({ strengthMode: 'crisp' });
+  const crispFar = createVoxelEdgeShaderPatch({ strengthMode: 'crisp-far' });
+  assert.equal(crispFar.programCacheKey, subtle.programCacheKey, 'crisp-far must share the subtle/crisp program key');
+  assert.equal(crispFar.programCacheKey, crisp.programCacheKey);
+  assert.equal(crispFar.fragmentPars, subtle.fragmentPars, 'mode is uniform-driven, not shader-variant driven');
+  assert.equal(crispFar.uniforms.uVoxelFadeEnd.value, 600);
+
+  // Runtime handle API: setStrengthMode accepts crisp-far and updates mode/fade.
+  subtle.setStrengthMode('crisp-far');
+  assert.equal(subtle.strengthMode, 'crisp-far');
+  assert.equal(subtle.uniforms.uVoxelFadeEnd.value, 600);
+  assert.equal(subtle.uniforms.uVoxelBevelStrength.value, preset.bevelStrength);
+
+  // setFadeEnd clamps to [40, 600] and ignores non-finite input.
+  subtle.setFadeEnd(512);
+  assert.equal(subtle.uniforms.uVoxelFadeEnd.value, 512);
+  subtle.setFadeEnd(900);
+  assert.equal(subtle.uniforms.uVoxelFadeEnd.value, 600);
+  subtle.setFadeEnd(5);
+  assert.equal(subtle.uniforms.uVoxelFadeEnd.value, 40);
+  subtle.setFadeEnd(Number.NaN);
+  assert.equal(subtle.uniforms.uVoxelFadeEnd.value, 40);
+
+  // Runtime overrides propagate through applyToMaterial to the compiled uniforms.
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff });
+  subtle.applyToMaterial(mat);
+  mat.userData.voxelEdgeUniforms.uVoxelFadeEnd.value = 600;
+  const handle = createVoxelEdgeShaderPatch({ strengthMode: 'crisp-far' });
+  handle.applyToMaterial(mat);
+  assert.equal(mat.userData.voxelEdgeUniforms.uVoxelFadeEnd.value, 600);
+  assert.equal(mat.customProgramCacheKey(), handle.programCacheKey);
+  mat.dispose();
+
+  // The shared program key must not change with mode.
+  const keys = new Set(['subtle', 'crisp', 'crisp-far'].map(mode => createVoxelEdgeShaderPatch({ strengthMode: mode }).programCacheKey));
+  assert.equal(keys.size, 1);
+});
+
+test('screen-derivative adaptive edge fade linearly decays to 0 below a 3 px projected grid step', () => {
+  assert.equal(VOXEL_EDGE_MIN_PROJECTION_PX, 3);
+  assert.equal(computeVoxelEdgeProjectionFade(0), 0);
+  assert.equal(computeVoxelEdgeProjectionFade(1.5), 0.5);
+  assert.ok(Math.abs(computeVoxelEdgeProjectionFade(2.4) - 0.8) < 1e-9);
+  assert.equal(computeVoxelEdgeProjectionFade(3), 1);
+  assert.equal(computeVoxelEdgeProjectionFade(60), 1);
+  assert.equal(computeVoxelEdgeProjectionFade(-4), 0);
+  assert.equal(computeVoxelEdgeProjectionFade(Number.NaN), 1);
+
+  const edge = createVoxelEdgeShaderPatch({ strengthMode: 'crisp-far' });
+  assert.match(edge.fragmentPars, /float voxelGridPx = 1\.0 \/ max\(max\(fw\.x, fw\.y\), fw\.z\);/);
+  assert.match(edge.fragmentPars, /clamp\(voxelGridPx \/ 3\.0, 0\.0, 1\.0\)/);
+  assert.match(edge.fragmentPars, /gridBevel \*= voxelGridPxFade;/);
 });
 
 test('computeAdaptiveAoParams scales smoothly and monotonically from street level to 260m+ H1 aerial', () => {

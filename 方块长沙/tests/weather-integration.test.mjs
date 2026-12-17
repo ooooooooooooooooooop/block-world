@@ -18,6 +18,7 @@ import {WUYI} from '../src/wuyi-data.mjs';
 import {isHistoricAlley} from '../src/eye-level-streetscape.mjs';
 import {createWalkSurfaceIndex,walkSurface,walkSurfaceAt} from '../src/walk-spaces.mjs';
 import {applyPhotoFilter,normalizePhotoFilter} from '../src/photo-filters.mjs';
+import {resolveSceneFogRange} from '../src/height-river-fog.mjs';
 
 test('all nine combinations restore identical values in either change order',t=>{
  t.mock.method(THREE.PMREMGenerator.prototype,'fromScene',()=>({texture:new THREE.Texture(),dispose(){}}));
@@ -215,7 +216,7 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
  const factory=new Function('st',`
   const {THREE,CHARACTER_BODY,makeBlockPerson,createPeopleBatch,createPixelPalette,createCitizenState,citizenActivity,citizenBehavior,
    holdCitizenActivity,releaseCitizenActivity,rainShelter,createWalkingStride,isHistoricAlley,
-    applyPhotoFilter,normalizePhotoFilter,presetClock,presetFacadeGlow,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour,cityShadowMode,createCascadedShadows}=st;
+    applyPhotoFilter,normalizePhotoFilter,presetClock,presetFacadeGlow,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour,cityShadowMode,createCascadedShadows,resolveSceneFogRange}=st;
   const worldRoot=new THREE.Group(),surfaces=createPixelPalette(),entries=new Map(),renders=[];
   const playerMade=makeBlockPerson(false,undefined,0,{surfaces}),player={x:1,y:0,z:1,groundY:0,yaw:0,pitch:0};
   worldRoot.add(playerMade.root);
@@ -301,7 +302,7 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
  `);
  const world=factory({THREE,CHARACTER_BODY,makeBlockPerson,createPeopleBatch,createPixelPalette,createCitizenState,citizenActivity,citizenBehavior,
   holdCitizenActivity,releaseCitizenActivity,rainShelter,createWalkingStride,isHistoricAlley,
-   applyPhotoFilter,normalizePhotoFilter,presetClock,presetFacadeGlow,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour,cityShadowMode,createCascadedShadows});
+   applyPhotoFilter,normalizePhotoFilter,presetClock,presetFacadeGlow,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour,cityShadowMode,createCascadedShadows,resolveSceneFogRange});
  const {npc}=world,activity=structuredClone(npc.citizen.activity),phase=npc.citizen.phase;
  world.setWeather('rain');world.setTime('night');
  assert.equal(world.shadowMap.enabled,false);
@@ -345,7 +346,7 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
  npc.root.position.x=10;world.refresh();assert.deepEqual(world.reads(),[6,4]);
  world.setWeather('clear');
  assert.equal(world.shadowMap.enabled,true);
- assert.deepEqual([world.fog.near,world.fog.far],[600,2100]);
+ assert.deepEqual([world.fog.near,world.fog.far],[690,2415]);
  world.setWeather('rain');assert.deepEqual(world.reads(),[7,4]);
  await world.capture();assert.equal(world.renders.at(-2).umbrella,false);
 

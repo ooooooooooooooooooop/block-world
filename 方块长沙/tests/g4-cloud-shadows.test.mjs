@@ -6,6 +6,7 @@ import {
   createG4CloudShadows,
   G4_CLOUD_SHADOW_SHADER,
 } from '../src/g4-cloud-shadows.mjs';
+import { createCityClouds, cloudLayoutUniforms } from '../src/city-clouds.mjs';
 
 function createMockRenderer(width = 800, height = 600) {
   let bound = null;
@@ -466,4 +467,111 @@ test('G4 Cloud Shadows integrates cleanly with createRenderPipeline afterScene s
   assert.equal(clouds.evidence().allocatedBytes, 0);
   assert.equal(pipeline.bytes, 0);
   assert.equal(targets.size, 0);
+});
+
+test('G4 Cloud Shadows shares cloudLayoutUniforms with city-clouds without increasing allocatedBytes', (t) => {
+  const { renderer, draws } = createMockRenderer(800, 600);
+  const fakePipeline = { addPass: () => () => {} };
+  const clouds = createG4CloudShadows(fakePipeline, { quality: 'high' });
+  t.after(() => clouds.dispose());
+
+  const shared = cloudLayoutUniforms();
+  assert.match(G4_CLOUD_SHADOW_SHADER, /uCloudAltitude/);
+  assert.match(G4_CLOUD_SHADOW_SHADER, /uCloudDriftSpeed/);
+  assert.match(G4_CLOUD_SHADOW_SHADER, /uCloudMinRadius/);
+  assert.match(G4_CLOUD_SHADOW_SHADER, /uCloudMaxRadius/);
+  assert.match(G4_CLOUD_SHADOW_SHADER, /uCloudCount/);
+
+  const mainTarget = new THREE.WebGLRenderTarget(800, 600, { type: THREE.HalfFloatType });
+  const depthTexture = new THREE.DepthTexture(800, 600);
+  const camera = new THREE.PerspectiveCamera(60, 800 / 600, 0.1, 1000);
+  camera.updateMatrixWorld();
+  t.after(() => {
+    mainTarget.dispose();
+    depthTexture.dispose();
+  });
+
+  clouds.pass({
+    renderer,
+    camera,
+    resolution: new THREE.Vector2(800, 600),
+    colorTexture: mainTarget.texture,
+    colorTarget: mainTarget,
+    mainTarget,
+    depthTexture,
+    timeSec: 1.5,
+  });
+
+  assert.equal(draws.length, 1);
+  assert.equal(draws[0].uniforms.uCloudAltitude, shared.uCloudAltitude.value);
+  assert.equal(draws[0].uniforms.uCloudDriftSpeed, shared.uCloudDriftSpeed.value);
+  assert.equal(draws[0].uniforms.uCloudMinRadius, shared.uCloudMinRadius.value);
+  assert.equal(draws[0].uniforms.uCloudMaxRadius, shared.uCloudMaxRadius.value);
+  assert.equal(draws[0].uniforms.uCloudCount, shared.uCloudCount.value);
+  assert.equal(clouds.evidence().allocatedBytes, 800 * 600 * 8);
+});
+
+test('G4 Cloud Shadows uses single drift source and stays in exact phase sync with city-clouds', (t) => {
+  assert.match(G4_CLOUD_SHADOW_SHADER, /float driftAngle = uCloudDriftAngle;/);
+  assert.doesNotMatch(G4_CLOUD_SHADOW_SHADER, /uCloudDriftAngle\s*\+\s*uTime/);
+
+  const { renderer, draws } = createMockRenderer(800, 600);
+  const fakePipeline = { addPass: () => () => {} };
+  const cloudShadows = createG4CloudShadows(fakePipeline, { quality: 'high' });
+  const scene = new THREE.Scene();
+  const skyClouds = createCityClouds(scene, { cloudCount: 4 });
+  const mainTarget = new THREE.WebGLRenderTarget(800, 600, { type: THREE.HalfFloatType });
+  const depthTexture = new THREE.DepthTexture(800, 600);
+  const camera = new THREE.PerspectiveCamera(60, 800 / 600, 0.1, 1000);
+  camera.updateMatrixWorld();
+
+  t.after(() => {
+    cloudShadows.dispose();
+    skyClouds.dispose();
+    mainTarget.dispose();
+    depthTexture.dispose();
+  });
+
+  // Advance sky clouds across multiple frames and share their accumulated uCloudDriftAngle
+  skyClouds.update(0.25, 100, 200, 0, 0, 0);
+  skyClouds.update(0.25, 100, 200, 0, 0, 0);
+  const skyUniforms = skyClouds.mesh.material.userData.cloudUniforms;
+  const expectedAngle = skyUniforms.uCloudDriftAngle.value;
+  assert.equal(expectedAngle, skyClouds.mesh.rotation.y);
+  assert.ok(expectedAngle > 0);
+
+  // Even with a large timeSec, passing cloudDriftAngle must not double-drift
+  cloudShadows.pass({
+    renderer,
+    camera,
+    resolution: new THREE.Vector2(800, 600),
+    colorTexture: mainTarget.texture,
+    colorTarget: mainTarget,
+    mainTarget,
+    depthTexture,
+    timeSec: 12.5,
+    cloudDriftAngle: expectedAngle,
+    cloudRingCenter: skyUniforms.uCloudRingCenter.value,
+  });
+
+  assert.equal(draws.length, 1);
+  assert.equal(draws[0].uniforms.uCloudDriftAngle, expectedAngle);
+  assert.deepEqual(draws[0].uniforms.uCloudRingCenter.toArray(), [100, 200]);
+
+  // Fallback when cloudDriftAngle is omitted: compute single drift angle from timeSec
+  cloudShadows.pass({
+    renderer,
+    camera,
+    resolution: new THREE.Vector2(800, 600),
+    colorTexture: mainTarget.texture,
+    colorTarget: mainTarget,
+    mainTarget,
+    depthTexture,
+    timeSec: 10.0,
+  });
+
+  const shared = cloudLayoutUniforms();
+  const fallbackExpected = 10.0 * (shared.uCloudDriftSpeed.value / shared.uCloudAngularScale.value);
+  assert.equal(draws.length, 2);
+  assert.equal(draws[1].uniforms.uCloudDriftAngle, fallbackExpected);
 });

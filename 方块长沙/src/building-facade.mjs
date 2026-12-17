@@ -3,6 +3,7 @@ import {resolveBuildingDimensions,buildingIdentity,positiveMetres} from './build
 import {sourceFacadeWalls,planFacadeWalls,wallRunAlong,wallAlong} from './facade-wall-plan.mjs';
 import {BUILDING_ASSETS,FACADE_ATLAS,resolveBuildingAsset,facadeLayout,facadeAtlasPixels,facadeReferenceColour} from './building-assets.mjs';
 import {planFacadeRelief} from './facade-relief.mjs';
+import {planShopfrontKit} from './shopfront-kit.mjs';
 import {resolveBuildingRoof,roofHeightAt,partitionRoofTriangle,roofEdgeBreaks,flatRoofDetails,BUILDING_SURFACE as SURFACE} from './building-roofs.mjs';
 import {genericShopfrontDetails} from './retail-frontage.mjs';
 import {terrainEdgeCuts} from './city-surfaces.mjs';
@@ -1493,10 +1494,15 @@ export function createBuildingKit({surfaces,rules=FACADE_RULES,catalog=BUILDING_
       const roofAccess=building.roofAccess??asset.tags?.['roof:access'];
       const roofDetails=facadeLook?.grounded&&!facadeLook.roofProtected&&!building.walkableRoof&&!building.roofWalkable&&
         !asset.tags?.['roof:use']&&(roofAccess==null||roofAccess==='no');
+      const hasCrownPodiumAwning=!building.structure&&
+        (asset.family==='commercial'||asset.family==='office'||asset.family==='mixed'||asset.family==='hotel')&&
+        (dimensions.minHeightMeters??0)<=0.05&&dimensions.heightMeters>=5.5;
       const relief=surfaceMode===1&&architecturalTrim&&facadeLook&&!building.structure&&!exteriorPlan&&
         !building.facadeOverride&&!building.sourceConflict&&!building.assetSource?.conflict
         ?planFacadeRelief(building,{baseElevation:y,dimensions,roof,layout,rules,roofDetails,
           office:asset.family==='office',seed:facadeLook.seed,
+          family:asset.family,storefront,
+          attachmentPlanners:storefront?[ctx=>planShopfrontKit(hasCrownPodiumAwning?{...ctx,skipAwning:true}:ctx)]:[],
           clearanceY:dimensions.minHeightMeters>0?dimensions.minHeightMeters:storefront?Math.max(4.6,layout.baseTop??0):3.05})
         :null;
       if(relief&&(relief.bands.length||relief.details.length)){

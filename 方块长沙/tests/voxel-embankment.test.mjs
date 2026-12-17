@@ -414,3 +414,38 @@ test('adjacent chunk bounds use half-open [min, max) intervals with zero duplica
     northCrossZ.dispose();
   }
 });
+
+test('baseline neutrality: omitting enableRhythmProps matches explicit false output identically', () => {
+  const bankSegments = [[[0, 0], [160, 0]]];
+  const sampleGround = (_x, z) => (z >= 0 ? WATER_LEVEL + 2.4 : WATER_LEVEL - 2.4);
+
+  const defaultSkin = createVoxelEmbankmentSkin({
+    bankSegments,
+    sampleGroundY: sampleGround,
+    waterLevel: WATER_LEVEL,
+    qualityTier: 'high',
+  });
+  const explicitFalseSkin = createVoxelEmbankmentSkin({
+    bankSegments,
+    sampleGroundY: sampleGround,
+    waterLevel: WATER_LEVEL,
+    qualityTier: 'high',
+    enableRhythmProps: false,
+  });
+
+  try {
+    assert.equal(defaultSkin.rhythm, undefined);
+    assert.equal(explicitFalseSkin.rhythm, undefined);
+    assert.deepEqual(defaultSkin.stats, explicitFalseSkin.stats);
+    assert.equal(defaultSkin.drawCalls, explicitFalseSkin.drawCalls);
+    for (const key of ['stoneSteps', 'hedgeBands', 'timberDecks', 'lampHeads']) {
+      assert.deepEqual(
+        Array.from(defaultSkin.meshes[key].instanceMatrix.array),
+        Array.from(explicitFalseSkin.meshes[key].instanceMatrix.array),
+      );
+    }
+  } finally {
+    defaultSkin.dispose();
+    explicitFalseSkin.dispose();
+  }
+});

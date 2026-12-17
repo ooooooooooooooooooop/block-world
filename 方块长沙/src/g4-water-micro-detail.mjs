@@ -173,6 +173,65 @@ export const G4_WATER_MICRO_QUALITY_TIERS = Object.freeze({
   }),
 });
 
+// WP-A7: day-time wind ripple layer + water glint linkage parameters.
+// The night neon reflection path (ripple/wake + neon streak shaders below) is intentionally untouched;
+// these parameters only describe the daylight wind-ripple normal layer consumed by water-glint.mjs.
+const DAY_WIND_WAVELENGTHS = Object.freeze([2.6, 1.1, 0.42]);
+
+export const G4_WATER_DAY_PARAMS = Object.freeze({
+  version: 1,
+  windLayersMax: 3,
+  windWavelengths: DAY_WIND_WAVELENGTHS,
+  windWavelengthMin: 0.4,
+  windWavelengthMax: 3.0,
+  windAmplitudeBase: 0.35,
+  windAmplitudePerSpeed: 0.32,
+  windAmplitudeMin: 0.35,
+  windAmplitudeMax: 1.45,
+  windSpeedMin: 0.15,
+  windSpeedMax: 3.5,
+  glintRoughness: 0.085,
+  glintSunElevationMinDeg: 3.0,
+  glintSunElevationFullDeg: 7.0,
+  sparkleCellMeters: 0.14,
+  sparklePixelRange: Object.freeze([1.0, 2.0]),
+  byTier: Object.freeze({
+    ultra: Object.freeze({ windLayers: 3, windDetail: 1.0, glintEnabled: true }),
+    high: Object.freeze({ windLayers: 3, windDetail: 0.85, glintEnabled: true }),
+    medium: Object.freeze({ windLayers: 2, windDetail: 0.65, glintEnabled: true }),
+    low: Object.freeze({ windLayers: 0, windDetail: 0, glintEnabled: false }),
+  }),
+});
+
+// Deterministic daylight wind-ripple amplitude derived from wind speed and quality tier.
+// Low tier resolves to exact zeros (zero-cost off).
+export function computeDayWindLayer(input = {}) {
+  const opts = input ?? {};
+  const rawTier = typeof opts.qualityTier === 'string' ? opts.qualityTier.trim().toLowerCase() : 'high';
+  const tierName = Object.hasOwn(G4_WATER_DAY_PARAMS.byTier, rawTier) ? rawTier : 'high';
+  const tier = G4_WATER_DAY_PARAMS.byTier[tierName];
+  const windSpeed = clampFinite(opts.windSpeed, 0, G4_WATER_DAY_PARAMS.windSpeedMax, 1.0);
+  const active = Boolean(tier.glintEnabled && tier.windLayers > 0);
+  const windAmplitude = active
+    ? clampFinite(
+        G4_WATER_DAY_PARAMS.windAmplitudeBase + G4_WATER_DAY_PARAMS.windAmplitudePerSpeed * windSpeed,
+        G4_WATER_DAY_PARAMS.windAmplitudeMin,
+        G4_WATER_DAY_PARAMS.windAmplitudeMax,
+        G4_WATER_DAY_PARAMS.windAmplitudeMin
+      )
+    : 0;
+  return {
+    active,
+    tier: tierName,
+    windLayers: active ? tier.windLayers : 0,
+    windDetail: active ? tier.windDetail : 0,
+    windSpeed,
+    windAmplitude,
+    wavelengths: active ? DAY_WIND_WAVELENGTHS.slice(0, tier.windLayers) : [],
+    glintEnabled: active,
+  };
+}
+
 export const G4_WATER_RIPPLE_WAKE_VERTEX_SHADER = /* glsl */`
 attribute vec4 aState;
 attribute vec3 aColor;
@@ -847,6 +906,10 @@ export function createG4WaterMicroDetail(options = {}) {
         shimmerOctaves: qualityConfig.shimmerOctaves,
       })
     : ZERO_SHORE_WASH;
+  let lastDayWind = computeDayWindLayer({
+    qualityTier: qualityConfig.name,
+    windSpeed: baseWindSpeed,
+  });
 
   const scratchDummy = new THREE.Object3D();
 
@@ -1318,6 +1381,7 @@ export function createG4WaterMicroDetail(options = {}) {
       lastAtmosphere = ZERO_ATMOSPHERE;
       lastShoreWash = ZERO_SHORE_WASH;
       lastNightOpacity = 0;
+      lastDayWind = computeDayWindLayer({ qualityTier: 'low', windSpeed: 0 });
       return qualityConfig.name;
     }
 
@@ -1361,6 +1425,7 @@ export function createG4WaterMicroDetail(options = {}) {
       lastAtmosphere = ZERO_ATMOSPHERE;
       lastShoreWash = ZERO_SHORE_WASH;
       lastNightOpacity = 0;
+      lastDayWind = computeDayWindLayer({ qualityTier: 'low', windSpeed: 0 });
       activeRipplesCount = 0;
       activeWakesCount = 0;
       activeNeonStreaksCount = 0;
@@ -1375,6 +1440,7 @@ export function createG4WaterMicroDetail(options = {}) {
     lastIsRainNight = Boolean(s.isRainNight);
     const isNight = Boolean(s.isNight || s.isRainNight);
     lastWindSpeed = clampFinite(s.windSpeed, 0.1, 3.5, baseWindSpeed);
+    lastDayWind = computeDayWindLayer({ qualityTier: qualityConfig.name, windSpeed: lastWindSpeed });
     currentBounds = normalizeRiverBounds(s.riverBounds, s.cameraPos);
 
     // Deterministic wind-direction & time-of-day modulation (tiered by waveDetail / shimmerOctaves)
@@ -1484,6 +1550,7 @@ export function createG4WaterMicroDetail(options = {}) {
     lastIsRainNight = false;
     lastNightOpacity = 0;
     lastWindSpeed = baseWindSpeed;
+    lastDayWind = computeDayWindLayer({ qualityTier: 'low', windSpeed: 0 });
     if (attachedScene && typeof attachedScene.remove === 'function') {
       attachedScene.remove(root);
     }
@@ -1533,8 +1600,20 @@ export function createG4WaterMicroDetail(options = {}) {
       shoreWashGain: Number(lastShoreWash.gain.toFixed(4)),
       shoreWashPhase: Number(lastShoreWash.phase.toFixed(4)),
       shoreAnchorZ: Number(lastShoreWash.anchorZ.toFixed(2)),
+      dayWindLayers: lastDayWind.windLayers,
+      dayWindDetail: Number(lastDayWind.windDetail.toFixed(4)),
+      dayWindSpeed: Number(lastDayWind.windSpeed.toFixed(4)),
+      dayWindAmplitude: Number(lastDayWind.windAmplitude.toFixed(4)),
+      dayWindWavelengths: lastDayWind.wavelengths,
+      dayGlintLinked: lastDayWind.glintEnabled,
+      dayGlintRoughness: G4_WATER_DAY_PARAMS.glintRoughness,
+      daySparkleCellMeters: G4_WATER_DAY_PARAMS.sparkleCellMeters,
       uniformsValid: areUniformsFinite(),
     };
+  }
+
+  function dayParams() {
+    return { ...lastDayWind, wavelengths: lastDayWind.wavelengths.slice() };
   }
 
   // Initial GPU allocation if starting above 'low'
@@ -1553,5 +1632,6 @@ export function createG4WaterMicroDetail(options = {}) {
     setQuality,
     dispose,
     evidence,
+    dayParams,
   };
 }

@@ -2,7 +2,12 @@ import * as THREE from 'three';
 
 export const VOXEL_GRAMMAR_VERSION = 1;
 export const VOXEL_SHADER_VARIANT_BUDGET = 6;
-export const VOXEL_STRENGTH_MODES = Object.freeze(['subtle', 'crisp']);
+export const VOXEL_STRENGTH_MODES = Object.freeze(['subtle', 'crisp', 'crisp-far']);
+export const VOXEL_FADE_END_MIN_METERS = 40.0;
+export const VOXEL_FADE_END_MAX_METERS = 600.0;
+// Below this projected grid step (pixels per voxel cell) the grid edge weight
+// decays linearly to 0 to prevent distant moire patterns.
+export const VOXEL_EDGE_MIN_PROJECTION_PX = 3.0;
 export const VOXEL_QUALITY_TIERS = Object.freeze(['low', 'medium', 'high', 'ultra']);
 export const VOXEL_PALETTE_PROFILES = Object.freeze(['day-c1', 'night-c2', 'dusk']);
 
@@ -31,6 +36,15 @@ export const VOXEL_EDGE_PRESETS = Object.freeze({
     bevelTint: '#ffffff',
     gridStepMeters: 1.0,
     fadeEndMeters: 460.0,
+  }),
+  // Long-range crisp edges: still uniform-driven on the same program cache key.
+  'crisp-far': Object.freeze({
+    edgeWidthMeters: 0.20,
+    bevelStrength: 0.34,
+    creaseDarken: 0.36,
+    bevelTint: '#ffffff',
+    gridStepMeters: 1.0,
+    fadeEndMeters: 600.0,
   }),
 });
 
@@ -99,6 +113,17 @@ function clamp(value, min, max) {
 function smoothstep(edge0, edge1, x) {
   const t = clamp((x - edge0) / Math.max(edge1 - edge0, 1e-6), 0, 1);
   return t * t * (3 - 2 * t);
+}
+
+// Pure CPU mirror of the GLSL voxelGridPxFade term: linear ramp 0 -> 1 as the
+// projected grid step grows from 0 px to minProjectionPx (3 px), then 1.
+export function computeVoxelEdgeProjectionFade(gridStepPx, minProjectionPx = VOXEL_EDGE_MIN_PROJECTION_PX) {
+  const limit = Number.isFinite(Number(minProjectionPx)) && Number(minProjectionPx) > 1e-6
+    ? Number(minProjectionPx)
+    : VOXEL_EDGE_MIN_PROJECTION_PX;
+  const px = Number(gridStepPx);
+  if (!Number.isFinite(px)) return 1.0;
+  return clamp(px / limit, 0.0, 1.0);
 }
 
 function toColor(input, fallbackHex) {
@@ -189,9 +214,14 @@ vec2 evalVoxelEdgeCrease(vec3 worldPos, vec3 worldNormal, float edgeWidth, float
   vec3 axisEdge = 1.0 - smoothstep(halfWidth - fw * 0.75, halfWidth + fw * 1.25, gridFrac);
   vec3 aaAtten = 1.0 - smoothstep(0.18, 0.58, fw);
   axisEdge *= aaAtten;
+  // Screen-derivative adaptive fade: when the projected voxel grid step drops
+  // below 3 px, linearly attenuate the grid edge weight to 0 (anti-moire).
+  float voxelGridPx = 1.0 / max(max(fw.x, fw.y), fw.z);
+  float voxelGridPxFade = clamp(voxelGridPx / 3.0, 0.0, 1.0);
 
   vec3 planeMask = 1.0 - smoothstep(0.55, 0.85, absN);
   float gridBevel = max(max(axisEdge.x * planeMask.x, axisEdge.y * planeMask.y), axisEdge.z * planeMask.z);
+  gridBevel *= voxelGridPxFade;
 
   vec3 dPdx = dFdx(worldPos);
   vec3 dPdy = dFdy(worldPos);
@@ -245,7 +275,12 @@ export function createVoxelEdgeShaderPatch({
   const resolvedBevelStrength = finiteNumber(bevelStrength, preset.bevelStrength, 0.0, 0.85);
   const resolvedCreaseDarken = finiteNumber(creaseDarken, preset.creaseDarken, 0.0, 0.75);
   const resolvedGridStep = finiteNumber(gridStepMeters, preset.gridStepMeters, 0.25, 8.0);
-  const resolvedFadeEnd = finiteNumber(fadeEndMeters, preset.fadeEndMeters, 40.0, 1200.0);
+  const resolvedFadeEnd = finiteNumber(
+    fadeEndMeters,
+    preset.fadeEndMeters,
+    VOXEL_FADE_END_MIN_METERS,
+    VOXEL_FADE_END_MAX_METERS,
+  );
   const resolvedTint = toColor(bevelTint, preset.bevelTint);
 
   const uniforms = {
@@ -355,6 +390,8 @@ export function createVoxelEdgeShaderPatch({
     return material;
   }
 
+  let activeMode = strengthMode;
+
   function setStrengthMode(nextMode) {
     if (!VOXEL_STRENGTH_MODES.includes(nextMode)) {
       throw new RangeError(`Unsupported voxel edge strengthMode: ${nextMode}`);
@@ -365,12 +402,26 @@ export function createVoxelEdgeShaderPatch({
     uniforms.uVoxelCreaseDarken.value = next.creaseDarken;
     uniforms.uVoxelBevelTint.value.copy(toColor(next.bevelTint, next.bevelTint));
     uniforms.uVoxelFadeEnd.value = next.fadeEndMeters;
+    activeMode = nextMode;
+    return uniforms;
+  }
+
+  // Runtime fade-range override (handle level), clamped to [40, 600] m.
+  function setFadeEnd(meters) {
+    uniforms.uVoxelFadeEnd.value = finiteNumber(
+      meters,
+      uniforms.uVoxelFadeEnd.value,
+      VOXEL_FADE_END_MIN_METERS,
+      VOXEL_FADE_END_MAX_METERS,
+    );
     return uniforms;
   }
 
   return {
     version: VOXEL_GRAMMAR_VERSION,
-    strengthMode,
+    get strengthMode() {
+      return activeMode;
+    },
     programCacheKey,
     uniforms,
     vertexPars: VOXEL_EDGE_VERTEX_PARS,
@@ -380,6 +431,7 @@ export function createVoxelEdgeShaderPatch({
     applyToShader,
     applyToMaterial,
     setStrengthMode,
+    setFadeEnd,
   };
 }
 

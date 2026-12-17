@@ -11,6 +11,7 @@ import {
   QUALITY_PROFILES,
   localize,
   evaluateOperatingIntensity,
+  getHeatSourceOffset,
   createOldStreetVignettes,
 } from '../src/old-street-vignettes.mjs';
 
@@ -514,4 +515,32 @@ test('distinct smoke tints, rain opacity boost, setReducedMotion, empty/null ini
 
   fallback.dispose();
   rainy.dispose();
+});
+
+test('getHeatSourceOffset aligns particle and glow spawn origin to stall heat source top surface', () => {
+  for (const kind of VIGNETTE_KINDS) {
+    const off = getHeatSourceOffset(kind);
+    assert.equal(Array.isArray(off), true);
+    assert.equal(off.length, 3);
+    assert.ok(off.every(Number.isFinite));
+  }
+  assert.deepEqual(getHeatSourceOffset('unknown-kind'), [0, 0, 0]);
+
+  const v = createOldStreetVignettes({
+    sites: [{ id: 'baba-rot', kind: 'sugar-oil-baba', position: { x: 0, y: 10, z: 0 }, facing: Math.PI * 0.5, seed: 7 }],
+    quality: 'high',
+  });
+  const cam = { x: 0, y: 11.7, z: 6 };
+  v.update(0.1, { hour: 16.0, weather: 'clear', wind: { x: 0, z: 0 }, cameraPosition: cam });
+  const glowMesh = v.root.getObjectByName('vignette-emissive-glow-pool');
+  assert.equal(glowMesh.count, 1);
+  const mat = new THREE.Matrix4();
+  glowMesh.getMatrixAt(0, mat);
+  const [dx, dy, dz] = getHeatSourceOffset('sugar-oil-baba');
+  const expectedX = dx * Math.cos(Math.PI * 0.5) + dz * Math.sin(Math.PI * 0.5);
+  const expectedZ = -dx * Math.sin(Math.PI * 0.5) + dz * Math.cos(Math.PI * 0.5);
+  assert.ok(Math.abs(mat.elements[12] - expectedX) < 0.02);
+  assert.ok(Math.abs(mat.elements[13] - (10 + dy + 0.03)) < 0.02);
+  assert.ok(Math.abs(mat.elements[14] - expectedZ) < 0.02);
+  v.dispose();
 });

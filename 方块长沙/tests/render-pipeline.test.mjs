@@ -278,14 +278,15 @@ test('taaActive forces samples=0, disables FXAA, and exposes taa/fxaa evidence a
   assert.equal(f.targets.size,0);
 });
 
-test('g4AllocatedBytes aggregates all six G4 providers, sets includesG4Bytes=false, and zeroes on dispose',()=>{
+test('g4AllocatedBytes aggregates all seven G4 providers, sets includesG4Bytes=false, and zeroes on dispose',()=>{
   const f=fixture();
-  let state={gi:1024,volumetric:2048,taa:4096,cloudShadows:512,waterMicro:256,cityLife:128};
+  let state={gi:1024,volumetric:2048,taa:4096,cloudShadows:512,contactShadows:64,waterMicro:256,cityLife:128};
   f.pipeline.setG4MemoryProviders({
     gi:()=>state.gi,
     volumetric:()=>({allocatedBytes:state.volumetric}),
     taa:{evidence:()=>({allocatedBytes:state.taa})},
     cloudShadows:()=>state.cloudShadows,
+    contactShadows:()=>state.contactShadows,
     waterMicro:()=>state.waterMicro,
     cityLife:()=>state.cityLife,
   });
@@ -297,9 +298,10 @@ test('g4AllocatedBytes aggregates all six G4 providers, sets includesG4Bytes=fal
     volumetric:2048,
     taa:4096,
     cloudShadows:512,
+    contactShadows:64,
     waterMicro:256,
     cityLife:128,
-    total:1024+2048+4096+512+256+128,
+    total:1024+2048+4096+512+64+256+128,
   });
   for (const val of Object.values(ev.g4AllocatedBytes)) {
     assert.ok(Number.isInteger(val) && val>=0);
@@ -307,7 +309,7 @@ test('g4AllocatedBytes aggregates all six G4 providers, sets includesG4Bytes=fal
 
   f.pipeline.dispose();
   assert.deepEqual(f.pipeline.evidence().g4AllocatedBytes,{
-    gi:0,volumetric:0,taa:0,cloudShadows:0,waterMicro:0,cityLife:0,total:0,
+    gi:0,volumetric:0,taa:0,cloudShadows:0,contactShadows:0,waterMicro:0,cityLife:0,total:0,
   });
   assert.equal(f.pipeline.evidence().includesG4Bytes,false);
 });

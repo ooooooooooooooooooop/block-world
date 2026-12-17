@@ -164,6 +164,97 @@ test('resolveArtProfileConfig resolves quality tiers, multi-scale AO, voxel edge
   assert.equal(gen4Low.nextGenSlots.g4c_taaTiltShift.active, false);
 });
 
+test('Wave 7A K1 slots (g4d..g4h) resolve on all four next-gen4 tiers', () => {
+  const nextGen4Profile = getArtProfile('next-gen4-preview');
+  const expected = {
+    ultra: { g4cSharpen: 0.35, g4dTierEnabled: true, g4dAmplitude: 0.55, g4eTierEnabled: true, g4gTierEnabled: true, g4gSteps: 12 },
+    high: { g4cSharpen: 0.35, g4dTierEnabled: true, g4dAmplitude: 0.55, g4eTierEnabled: true, g4gTierEnabled: true, g4gSteps: 8 },
+    medium: { g4cSharpen: 0.2, g4dTierEnabled: true, g4dAmplitude: 0.35, g4eTierEnabled: false, g4gTierEnabled: false, g4gSteps: 0 },
+    low: { g4cSharpen: 0.0, g4dTierEnabled: false, g4dAmplitude: 0, g4eTierEnabled: false, g4gTierEnabled: false, g4gSteps: 0 },
+  };
+  for (const tier of QUALITY_TIERS) {
+    const { nextGenSlots: slots, daylight } = resolveArtProfileConfig('next-gen4-preview', tier);
+    const exp = expected[tier];
+
+    // g4c: photo-only tilt-shift plus sharpen handle tuned per tier
+    assert.equal(slots.g4c_taaTiltShift.tiltShiftMode, 'photo-only');
+    assert.deepEqual(slots.g4c_taaTiltShift.sharpen, { enabled: true, strength: 0.35 });
+    assert.equal(slots.g4c_taaTiltShift.sharpenStrength, exp.g4cSharpen);
+
+    // g4b: aerial perspective starts 250 m out
+    assert.equal(slots.g4b_volumetricAtmosphere.aerialStartMeters, 250);
+
+    // g4d material grain: enabled on next-gen4-preview, gated by tier
+    assert.equal(nextGen4Profile.nextGenSlots.g4d_materialGrain.enabled, true);
+    assert.equal(slots.g4d_materialGrain.active, exp.g4dTierEnabled);
+    assert.equal(slots.g4d_materialGrain.byTier[tier].enabled, exp.g4dTierEnabled);
+    assert.equal(slots.g4d_materialGrain.amplitude, exp.g4dAmplitude);
+
+    // g4e water glint: enabled on next-gen4-preview, active on ultra/high
+    assert.equal(nextGen4Profile.nextGenSlots.g4e_waterGlint.enabled, true);
+    assert.equal(slots.g4e_waterGlint.active, exp.g4eTierEnabled);
+    assert.equal(slots.g4e_waterGlint.byTier[tier].enabled, exp.g4eTierEnabled);
+
+    // g4f cinematic day grade: enabled on next-gen4-preview
+    assert.equal(slots.g4f_cinematicDayGrade.enabled, true);
+    assert.equal(slots.g4f_cinematicDayGrade.active, true);
+
+    // g4g contact shadows: enabled on ultra/high, inactive steps forced to 0, scale stays 0.5
+    assert.equal(nextGen4Profile.nextGenSlots.g4g_contactShadows.enabled, true);
+    assert.equal(slots.g4g_contactShadows.active, exp.g4gTierEnabled);
+    assert.equal(slots.g4g_contactShadows.byTier[tier].enabled, exp.g4gTierEnabled);
+    assert.equal(slots.g4g_contactShadows.byTier[tier].steps, exp.g4gSteps);
+    assert.equal(slots.g4g_contactShadows.steps, exp.g4gSteps);
+    assert.equal(slots.g4g_contactShadows.scale, 0.5);
+
+    // g4h voxel edge range: crisp-far mode with 600 m fade end on next-gen4-preview
+    assert.deepEqual(slots.g4h_voxelEdgeRange, { mode: 'crisp-far', fadeEndMeters: 600, active: true });
+
+    // A1 light ratio handles: default picture unchanged, documented key:hemi target
+    assert.equal(daylight.lighting.hemi, 0.72);
+    assert.equal(daylight.lighting.hemiClear, 0.72);
+    assert.equal(daylight.lighting.sunToSkyRatioTarget, 4.5);
+    assert.ok(Number.isFinite(daylight.lighting.sunToSkyRatioTarget) && daylight.lighting.sunToSkyRatioTarget > 0);
+    assert.ok(Object.isFrozen(daylight.lighting));
+  }
+});
+
+test('Wave 7A K1 changes leave legacy-gen1 and route-b-2024 profiles untouched', () => {
+  const legacy = getArtProfile('legacy-gen1');
+  const routeB = getArtProfile('route-b-2024');
+  assert.equal(legacy.daylight.lighting.hemi, 0.66);
+  assert.equal(routeB.daylight.lighting.hemi, 0.74);
+  for (const profile of [legacy, routeB]) {
+    assert.equal(profile.daylight.lighting.hemiClear, undefined);
+    assert.equal(profile.daylight.lighting.sunToSkyRatioTarget, undefined);
+    assert.equal(profile.nextGenSlots.g4b_volumetricAtmosphere.aerialStartMeters, undefined);
+    assert.equal(profile.nextGenSlots.g4c_taaTiltShift.tiltShiftMode, 'photo-only');
+    assert.deepEqual(profile.nextGenSlots.g4c_taaTiltShift.sharpen, { enabled: true, strength: 0.0 });
+    assert.equal(profile.nextGenSlots.g4g_contactShadows.scale, undefined);
+    assert.equal(profile.nextGenSlots.g4h_voxelEdgeRange.mode, 'subtle');
+  }
+  // Reserved slots stay deepEqual between legacy and route-b
+  assert.deepEqual(legacy.nextGenSlots, routeB.nextGenSlots);
+  // All reserved K1 slots resolve inactive for route-b-2024 at every tier
+  for (const tier of QUALITY_TIERS) {
+    const slots = resolveArtProfileConfig('route-b-2024', tier).nextGenSlots;
+    for (const name of ['g4d_materialGrain', 'g4e_waterGlint', 'g4f_cinematicDayGrade', 'g4g_contactShadows']) {
+      assert.equal(slots[name].active, false, `route-b ${tier} ${name} must stay inactive`);
+      assert.equal(routeB.nextGenSlots[name].enabled, false);
+    }
+    assert.equal(slots.g4g_contactShadows.steps, 0);
+    assert.equal(slots.g4d_materialGrain.amplitude, 0);
+    assert.equal(slots.g4h_voxelEdgeRange.active, true);
+    assert.deepEqual(slots.g4h_voxelEdgeRange, { mode: 'subtle', fadeEndMeters: null, active: true });
+    assert.equal(slots.g4c_taaTiltShift.sharpenStrength, 0.0);
+  }
+  // Unknown profiles fall back to the legacy reserved slots without throwing
+  assert.deepEqual(
+    resolveArtProfileConfig('unknown-profile', 'potato').nextGenSlots.g4h_voxelEdgeRange,
+    { mode: 'subtle', fadeEndMeters: null, active: true },
+  );
+});
+
 test('diffArtProfiles produces deterministic structural diffs across generations', () => {
   const same = diffArtProfiles('route-b-2024', 'route-b-2024');
   assert.equal(same.equal, true);

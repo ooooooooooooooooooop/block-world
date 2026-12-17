@@ -8,6 +8,9 @@ import {
   computeApparentSolarLongitude,
   computeSolarTerm,
   samplePhenology,
+  sampleCanopySeason,
+  groundRetentionSeconds,
+  groundLeafFade,
   sampleDistantStorm,
   createSeasonalEcology,
   localize,
@@ -515,4 +518,24 @@ test('localize supports zh/en and source has 0 PointLight, 0 rAF/timers, and no 
   for (const forbiddenApi of ['PointLight', 'requestAnimationFrame', 'setInterval', 'setTimeout']) {
     assert.equal(src.includes(forbiddenApi), false, `forbidden API found: ${forbiddenApi}`);
   }
+});
+
+test('sampleCanopySeason and grounded-leaf retention stay aligned with phenology records', () => {
+  const spring = new Date(Date.UTC(2026, 3, 5, 8, 0, 0)); // 清明
+  const autumn = new Date(Date.UTC(2026, 9, 8, 8, 0, 0)); // 寒露
+  const canopySpring = sampleCanopySeason(spring);
+  const canopyAutumn = sampleCanopySeason(autumn);
+  assert.equal(canopySpring.termIndex, 4);
+  assert.equal(canopyAutumn.termIndex, 16);
+  assert.ok(canopySpring.flush > 0 && canopySpring.oldLeaf > 0);
+  assert.ok(canopyAutumn.bloomAmount > 0);
+  assert.equal(canopySpring.provenance, 'authored-estimate');
+  assert.equal(canopyAutumn.provenance, 'authored-estimate');
+
+  const springFall = samplePhenology(spring).fallRate;
+  const autumnFall = samplePhenology(autumn).fallRate;
+  assert.ok(groundRetentionSeconds(springFall) >= groundRetentionSeconds(autumnFall));
+  const life = groundRetentionSeconds(springFall);
+  assert.equal(groundLeafFade(0, life), 1);
+  assert.equal(groundLeafFade(life, life), 0);
 });

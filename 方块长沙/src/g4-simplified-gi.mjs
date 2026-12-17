@@ -147,6 +147,51 @@ void main() {
 }
 `;
 
+export const G4_GI_COMPOSITE_MODES = Object.freeze({
+  ADDITIVE: 0,
+  CONTRAST_PRESERVING: 1,
+});
+
+// Shared by the GLSL composite shader (interpolated below) and the JS reference
+// evaluator so both always apply identical energy-conserving contrast math.
+export const G4_GI_COMPOSITE_PARAMS = Object.freeze({
+  albedoRefLuminance: 0.5,
+  shoulderStartLuminance: 0.35,
+  shoulderEndLuminance: 1.0,
+  shoulderStrength: 0.6,
+  aoDepthGain: 6.0,
+  aoMaxTerm: 0.85,
+});
+
+const glslFloat = (value) => Number(value).toFixed(4);
+
+const GI_COMPOSITE_GLSL_COMMON = /* glsl */`
+uniform vec2 uSize;
+uniform float uNear;
+uniform float uFar;
+
+float giLinearDepth(float d) {
+  float z = d * 2.0 - 1.0;
+  return (2.0 * uNear * uFar) / max(uFar + uNear - z * (uFar - uNear), 1e-4);
+}
+
+float giOcclusionTap(vec2 uv, float linearZ) {
+  float d = texture2D(uDepth, clamp(uv, vec2(0.0), vec2(1.0))).r;
+  if (d >= 0.999999) return 0.0;
+  float z = giLinearDepth(d);
+  return clamp((linearZ - z) / max(linearZ, 1e-3), 0.0, 1.0) * 0.25;
+}
+
+float giAoTerm(vec2 uv, float linearZ) {
+  vec2 texel = 1.0 / max(uSize, vec2(1.0));
+  float occ = giOcclusionTap(uv - vec2(texel.x, 0.0), linearZ)
+    + giOcclusionTap(uv + vec2(texel.x, 0.0), linearZ)
+    + giOcclusionTap(uv - vec2(0.0, texel.y), linearZ)
+    + giOcclusionTap(uv + vec2(0.0, texel.y), linearZ);
+  return clamp(occ * ${glslFloat(G4_GI_COMPOSITE_PARAMS.aoDepthGain)}, 0.0, ${glslFloat(G4_GI_COMPOSITE_PARAMS.aoMaxTerm)});
+}
+`;
+
 export const G4_GI_COMPOSITE_SHADER = /* glsl */`
 varying vec2 vUv;
 uniform sampler2D uColor;
@@ -154,6 +199,8 @@ uniform sampler2D uDepth;
 uniform sampler2D uGiDenoised;
 uniform vec2 uGiSize;
 uniform float uGiStrength;
+uniform float uGiCompositeMode;
+${GI_COMPOSITE_GLSL_COMMON}
 
 void main() {
   vec4 base = texture2D(uColor, vUv);
@@ -179,9 +226,69 @@ void main() {
     }
   }
   vec3 gi = weightSum > 0.001 ? giSum / weightSum : vec3(0.0);
-  gl_FragColor = vec4(base.rgb + gi * uGiStrength, base.a);
+  if (uGiCompositeMode < 0.5) {
+    gl_FragColor = vec4(base.rgb + gi * uGiStrength, base.a);
+    return;
+  }
+  float baseLum = dot(base.rgb, vec3(0.2126, 0.7152, 0.0722));
+  float albedoProxy = clamp(baseLum / ${glslFloat(G4_GI_COMPOSITE_PARAMS.albedoRefLuminance)}, 0.0, 1.0);
+  float aoTerm = giAoTerm(vUv, giLinearDepth(depth));
+  float shoulder = 1.0 - ${glslFloat(G4_GI_COMPOSITE_PARAMS.shoulderStrength)} * smoothstep(
+    ${glslFloat(G4_GI_COMPOSITE_PARAMS.shoulderStartLuminance)},
+    ${glslFloat(G4_GI_COMPOSITE_PARAMS.shoulderEndLuminance)},
+    baseLum);
+  vec3 giContribution = gi * albedoProxy * (1.0 - aoTerm) * uGiStrength * shoulder;
+  gl_FragColor = vec4(base.rgb + giContribution, base.a);
 }
 `;
+
+const LUMINANCE_WEIGHTS = Object.freeze([0.2126, 0.7152, 0.0722]);
+
+function clamp01(value) {
+  return Math.min(1, Math.max(0, value));
+}
+
+function smoothstep(edge0, edge1, x) {
+  const span = edge1 - edge0;
+  if (span <= 0) return x >= edge1 ? 1 : 0;
+  const t = clamp01((x - edge0) / span);
+  return t * t * (3 - 2 * t);
+}
+
+function toRgb(value) {
+  if (typeof value === 'number') return [value, value, value];
+  if (Array.isArray(value)) return [Number(value[0]) || 0, Number(value[1]) || 0, Number(value[2]) || 0];
+  if (value && typeof value === 'object') {
+    if (typeof value.r === 'number') return [value.r, value.g ?? 0, value.b ?? 0];
+    if (typeof value.x === 'number') return [value.x, value.y ?? 0, value.z ?? 0];
+  }
+  return [0, 0, 0];
+}
+
+export function normalizeGiCompositeMode(value) {
+  return Number(value) >= 0.5 ? G4_GI_COMPOSITE_MODES.CONTRAST_PRESERVING : G4_GI_COMPOSITE_MODES.ADDITIVE;
+}
+
+// Pure JS mirror of G4_GI_COMPOSITE_SHADER for deterministic contract tests.
+export function evaluateGiComposite(base, gi, options = {}) {
+  const params = G4_GI_COMPOSITE_PARAMS;
+  const mode = normalizeGiCompositeMode(options.compositeMode ?? G4_GI_COMPOSITE_MODES.ADDITIVE);
+  const strength = Number.isFinite(options.giStrength) ? options.giStrength : DEFAULT_CONFIG.giStrength;
+  const baseRgb = toRgb(base);
+  const giRgb = toRgb(gi);
+  const baseLum = baseRgb[0] * LUMINANCE_WEIGHTS[0] + baseRgb[1] * LUMINANCE_WEIGHTS[1] + baseRgb[2] * LUMINANCE_WEIGHTS[2];
+  const aoTerm = clamp01(Number.isFinite(options.aoTerm) ? options.aoTerm : 0);
+  if (mode === G4_GI_COMPOSITE_MODES.ADDITIVE) {
+    const rgb = [0, 1, 2].map((i) => baseRgb[i] + giRgb[i] * strength);
+    return { mode, rgb, luminance: baseLum, albedoProxy: 1, aoTerm: 0, shoulder: 1 };
+  }
+  const albedoProxy = clamp01(baseLum / params.albedoRefLuminance);
+  const shoulder = 1 - params.shoulderStrength * smoothstep(params.shoulderStartLuminance, params.shoulderEndLuminance, baseLum);
+  const gain = albedoProxy * (1 - aoTerm) * strength * shoulder;
+  const rgb = [0, 1, 2].map((i) => baseRgb[i] + giRgb[i] * gain);
+  const luminance = rgb[0] * LUMINANCE_WEIGHTS[0] + rgb[1] * LUMINANCE_WEIGHTS[1] + rgb[2] * LUMINANCE_WEIGHTS[2];
+  return { mode, rgb, luminance, albedoProxy, aoTerm, shoulder };
+}
 
 const QUALITY_PRESETS = Object.freeze({
   ultra: Object.freeze({ scale: 0.5, steps: 6, enabled: true }),
@@ -202,6 +309,7 @@ const DEFAULT_CONFIG = Object.freeze({
   rayRangeMeters: 14.0,
   skyColor: 0xd5edff,
   groundColor: 0xabc8e0,
+  compositeMode: G4_GI_COMPOSITE_MODES.ADDITIVE,
 });
 
 function normalizeQuality(tier) {
@@ -283,6 +391,10 @@ function createResources() {
     ...sharedUniforms,
     uGiDenoised: { value: null },
     uGiStrength: { value: DEFAULT_CONFIG.giStrength },
+    uGiCompositeMode: { value: DEFAULT_CONFIG.compositeMode },
+    uSize: { value: new THREE.Vector2(1, 1) },
+    uNear: { value: 0.1 },
+    uFar: { value: 2000 },
   }, 'g4-simplified-gi-composite-v1');
 
   const screenScene = new THREE.Scene();
@@ -324,6 +436,7 @@ export function createG4SimplifiedGI(renderPipeline, options = {}) {
   if (options.enabled !== undefined) {
     config.enabled = Boolean(options.enabled);
   }
+  config.compositeMode = normalizeGiCompositeMode(config.compositeMode);
 
   function isActive() {
     if (disposed) return false;
@@ -446,6 +559,10 @@ export function createG4SimplifiedGI(renderPipeline, options = {}) {
     cu.uDepth.value = depthTexture;
     cu.uGiDenoised.value = denoiseTarget.texture;
     cu.uGiStrength.value = Number.isFinite(config.giStrength) ? config.giStrength : DEFAULT_CONFIG.giStrength;
+    cu.uGiCompositeMode.value = normalizeGiCompositeMode(config.compositeMode);
+    cu.uSize.value.set(width, height);
+    cu.uNear.value = Number.isFinite(camera.near) ? camera.near : 0.1;
+    cu.uFar.value = Number.isFinite(camera.far) ? camera.far : 2000;
 
     const previous = renderer.getRenderTarget?.() ?? null;
     const face = renderer.getActiveCubeFace?.() ?? 0;
@@ -499,6 +616,9 @@ export function createG4SimplifiedGI(renderPipeline, options = {}) {
       } else if (slot.enabled !== undefined) {
         config.enabled = Boolean(slot.enabled);
       }
+      if (slot.compositeMode !== undefined) {
+        config.compositeMode = normalizeGiCompositeMode(slot.compositeMode);
+      }
       syncPipelineRegistration();
     },
     release,
@@ -520,6 +640,7 @@ export function createG4SimplifiedGI(renderPipeline, options = {}) {
         drawCalls: isActive() ? lastDrawCalls : 0,
         resolutionScale: isActive() ? preset.scale : 0,
         steps: isActive() ? preset.steps : 0,
+        compositeMode: normalizeGiCompositeMode(config.compositeMode),
         allocatedBytes,
         bytes: allocatedBytes,
         targets: resources

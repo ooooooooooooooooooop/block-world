@@ -6,6 +6,276 @@ import {poiObjectId} from './place-bindings.mjs';
 const TIANXIN_LIGHTING = {color:0xffc477, day:0, sunset:.07, night:.23, estimated:true};
 const MUSEUM_LIGHTING = {day:0,sunset:.16,night:.32};
 const tianxinFinishes = new WeakMap();
+const noRaycast = () => {};
+
+function paintVertexColor(geometry, hex) {
+  const count = geometry.attributes.position.count;
+  const c = new THREE.Color(hex);
+  const colors = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    colors[i * 3] = c.r;
+    colors[i * 3 + 1] = c.g;
+    colors[i * 3 + 2] = c.b;
+  }
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  return geometry;
+}
+
+function cleanLocalRing(ring, entry) {
+  const pts = ring.map(([x, z]) => [x - entry.originX, z - entry.originZ]);
+  if (pts.length > 1) {
+    const first = pts[0], last = pts[pts.length - 1];
+    if (Math.hypot(first[0] - last[0], first[1] - last[1]) < 1e-6) pts.pop();
+  }
+  return pts;
+}
+
+function ringOutwardSign(pts) {
+  let area2 = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    area2 += a[0] * b[1] - a[1] * b[0];
+  }
+  return area2 >= 0 ? 1 : -1;
+}
+
+// Authored-estimate museum facade detailing (mullions, transoms, stone joints, entrance canopy & steps).
+// All geometry is merged into the existing stone material batch (0 extra DrawCalls, 0 Lights).
+function createMuseumDetailBuilder() {
+  const positions = [];
+  const normals = [];
+  const uvs = [];
+  const colors = [];
+  const scratchColor = new THREE.Color();
+
+  const pushQuad = (a, b, c, d, nx, ny, nz, r, g, bl) => {
+    positions.push(...a, ...b, ...c, ...a, ...c, ...d);
+    for (let i = 0; i < 6; i++) {
+      normals.push(nx, ny, nz);
+      colors.push(r, g, bl);
+    }
+    uvs.push(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1);
+  };
+
+  const addOrientedBox = (cx, cy, cz, alongLen, height, thick, tx, tz, nx, nz, hex) => {
+    if (!(alongLen > 0 && height > 0 && thick > 0)) return;
+    scratchColor.setHex(hex);
+    const { r, g, b } = scratchColor;
+    const hu = alongLen * 0.5, hv = height * 0.5, hw = thick * 0.5;
+    const pt = (su, sv, sw) => [
+      cx + su * hu * tx + sw * hw * nx,
+      cy + sv * hv,
+      cz + su * hu * tz + sw * hw * nz,
+    ];
+    const p000 = pt(-1, -1, -1), p100 = pt(1, -1, -1), p110 = pt(1, 1, -1), p010 = pt(-1, 1, -1);
+    const p001 = pt(-1, -1, 1),  p101 = pt(1, -1, 1),  p111 = pt(1, 1, 1),  p011 = pt(-1, 1, 1);
+    // +w (outward), -w (inward), +u, -u, +v (top), -v (bottom)
+    pushQuad(p001, p101, p111, p011, nx, 0, nz, r, g, b);
+    pushQuad(p100, p000, p010, p110, -nx, 0, -nz, r, g, b);
+    pushQuad(p101, p100, p110, p111, tx, 0, tz, r, g, b);
+    pushQuad(p000, p001, p011, p010, -tx, 0, -tz, r, g, b);
+    pushQuad(p011, p111, p110, p010, 0, 1, 0, r, g, b);
+    pushQuad(p000, p100, p101, p001, 0, -1, 0, r, g, b);
+  };
+
+  const addFaceQuad = (cx, cy, cz, alongLen, height, tx, tz, nx, nz, hex) => {
+    if (!(alongLen > 0 && height > 0)) return;
+    scratchColor.setHex(hex);
+    const { r, g, b } = scratchColor;
+    const hu = alongLen * 0.5, hv = height * 0.5;
+    const a = [cx - hu * tx, cy - hv, cz - hu * tz];
+    const p1 = [cx + hu * tx, cy - hv, cz + hu * tz];
+    const c = [cx + hu * tx, cy + hv, cz + hu * tz];
+    const d = [cx - hu * tx, cy + hv, cz - hu * tz];
+    pushQuad(a, p1, c, d, nx, 0, nz, r, g, b);
+  };
+
+  const toGeometry = () => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    return geometry;
+  };
+
+  return { addOrientedBox, addFaceQuad, toGeometry, hasGeometry: () => positions.length > 0 };
+}
+
+function addMuseumCurtainWall(builder, ring, entry, bottom, top, { floorHeight = 2.8, mullionSpacing = 1.5, color = 0x3f4448 } = {}) {
+  const pts = cleanLocalRing(ring, entry);
+  if (pts.length < 3 || !(top > bottom)) return { mullions: 0, transoms: 0 };
+  const sign = ringOutwardSign(pts);
+  const bandHeight = top - bottom;
+  const midY = (bottom + top) * 0.5;
+  const floors = Math.max(1, Math.round(bandHeight / floorHeight));
+  // 1 transom per floor band
+  const transomYs = [];
+  for (let f = 0; f < floors; f++) {
+    transomYs.push(bottom + ((f + 0.5) * bandHeight) / floors);
+  }
+
+  let mullions = 0;
+  let transoms = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz);
+    if (len < 0.25) continue;
+    const tx = dx / len, tz = dz / len;
+    const nx = sign * tz, nz = -sign * tx;
+    const count = Math.max(1, Math.floor(len / mullionSpacing));
+    for (let k = 0; k < count; k++) {
+      const s = (k * len) / count;
+      // 0.08m wide x floorHeight x 0.12m offset curtain wall mullion face
+      const mx = a[0] + tx * s + nx * 0.06;
+      const mz = a[1] + tz * s + nz * 0.06;
+      builder.addFaceQuad(mx, midY, mz, 0.08, bandHeight, tx, tz, nx, nz, color);
+      mullions++;
+    }
+    const cx = (a[0] + b[0]) * 0.5 + nx * 0.055;
+    const cz = (a[1] + b[1]) * 0.5 + nz * 0.055;
+    for (const ty of transomYs) {
+      builder.addFaceQuad(cx, ty, cz, len, 0.08, tx, tz, nx, nz, color);
+      transoms++;
+    }
+  }
+  return { mullions, transoms };
+}
+
+function addMuseumStoneJoints(builder, ring, entry, bottom, top, { moduleW = 1.2, moduleH = 0.6, jointWidth = 0.02, color = 0x7e7c75, maxJoints = Infinity } = {}) {
+  const pts = cleanLocalRing(ring, entry);
+  if (pts.length < 3 || !(top > bottom) || maxJoints <= 0) return 0;
+  const sign = ringOutwardSign(pts);
+  const bandHeight = top - bottom;
+  const midY = (bottom + top) * 0.5;
+  let count = 0;
+  // Pass 1: horizontal 0.6m stone module reveal lines
+  for (let i = 0; i < pts.length && count < maxJoints; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz);
+    if (len < 0.4) continue;
+    const tx = dx / len, tz = dz / len;
+    const nx = sign * tz, nz = -sign * tx;
+    const cx = (a[0] + b[0]) * 0.5 + nx * 0.015;
+    const cz = (a[1] + b[1]) * 0.5 + nz * 0.015;
+    for (let y = bottom + moduleH; y < top - 0.15 && count < maxJoints; y += moduleH) {
+      builder.addFaceQuad(cx, y, cz, len, jointWidth, tx, tz, nx, nz, color);
+      count++;
+    }
+  }
+  // Pass 2: vertical 1.2m stone module reveal lines (scale pitch cleanly if constrained by batch budget)
+  const remaining = maxJoints - count;
+  if (remaining <= 0) return count;
+  let rawVerticals = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len >= 0.4) rawVerticals += Math.max(0, Math.floor((len - 0.2) / moduleW));
+  }
+  const stride = rawVerticals > remaining ? Math.ceil(rawVerticals / remaining) : 1;
+  const pitch = moduleW * stride;
+  for (let i = 0; i < pts.length && count < maxJoints; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz);
+    if (len < 0.4) continue;
+    const tx = dx / len, tz = dz / len;
+    const nx = sign * tz, nz = -sign * tx;
+    for (let s = pitch; s < len - 0.2 && count < maxJoints; s += pitch) {
+      const vx = a[0] + tx * s + nx * 0.015;
+      const vz = a[1] + tz * s + nz * 0.015;
+      builder.addFaceQuad(vx, midY, vz, jointWidth, bandHeight, tx, tz, nx, nz, color);
+      count++;
+    }
+  }
+  return count;
+}
+
+// Estimated entrance canopy + 2 slender columns + 3 welcome steps (decorative only, no collider change).
+function addMuseumEntrance(builder, ring, entry, spot, ground, base, { canopyColor = 0x464a4e, columnColor = 0x52575c, stepColor = 0xb8b5ac } = {}) {
+  const pts = cleanLocalRing(ring, entry);
+  if (pts.length < 3 || !spot) return { canopyParts: 0, steps: 0 };
+  const sign = ringOutwardSign(pts);
+  const sx = spot.x - entry.originX;
+  const sz = spot.z - entry.originZ;
+  let best = null;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz);
+    if (len < 4.0) continue;
+    const tx = dx / len, tz = dz / len;
+    const nx = sign * tz, nz = -sign * tx;
+    const rawS = (sx - a[0]) * tx + (sz - a[1]) * tz;
+    const margin = Math.min(3.4, len * 0.45);
+    const s = Math.max(margin, Math.min(len - margin, rawS));
+    const px = a[0] + tx * s, pz = a[1] + tz * s;
+    const dist = Math.hypot(sx - px, sz - pz);
+    if (!best || dist < best.dist) {
+      best = { px, pz, tx, tz, nx, nz, len, dist };
+    }
+  }
+  if (!best) return { canopyParts: 0, steps: 0 };
+  const { px, pz, tx, tz, nx, nz, len } = best;
+  const canopyW = Math.min(6.4, len - 0.6);
+  const canopyD = 2.6;
+  const canopyH = 0.24;
+  const canopyBottom = base + 3.6;
+  // Entrance canopy slab
+  builder.addOrientedBox(
+    px + nx * (canopyD * 0.5),
+    canopyBottom + canopyH * 0.5,
+    pz + nz * (canopyD * 0.5),
+    canopyW,
+    canopyH,
+    canopyD,
+    tx,
+    tz,
+    nx,
+    nz,
+    canopyColor,
+  );
+  // 2 slender support columns
+  const colH = Math.max(0.5, canopyBottom - ground);
+  const colY = ground + colH * 0.5;
+  const colOffset = canopyW * 0.42;
+  for (const side of [-1, 1]) {
+    builder.addOrientedBox(
+      px + tx * (side * colOffset) + nx * (canopyD - 0.35),
+      colY,
+      pz + tz * (side * colOffset) + nz * (canopyD - 0.35),
+      0.18,
+      colH,
+      0.18,
+      tx,
+      tz,
+      nx,
+      nz,
+      columnColor,
+    );
+  }
+  // 3-tier entrance steps
+  const stepW = Math.min(5.8, canopyW - 0.4);
+  const treadD = 0.42;
+  const riserH = 0.16;
+  const stepBase = base - 0.02;
+  for (let tier = 0; tier < 3; tier++) {
+    const h = (3 - tier) * riserH;
+    const distOut = (tier + 0.5) * treadD;
+    builder.addOrientedBox(
+      px + nx * distOut,
+      stepBase + h * 0.5,
+      pz + nz * distOut,
+      stepW,
+      h,
+      treadD,
+      tx,
+      tz,
+      nx,
+      nz,
+      stepColor,
+    );
+  }
+  return { canopyParts: 3, steps: 3 };
+}
 
 function refineTianxinExterior(root, fitted = false) {
   const position = [], normal = [], color = [], lightWeight = [];
@@ -117,7 +387,8 @@ export function createMuseumExterior(building, entry, heightAt) {
   root.name = 'museum-'+id;
   const source = {url:'https://www.openstreetmap.org/way/'+id, snapshot:'data/chunks/-6_8.json'};
   const evidence = {source,sourceKey:'way/'+id,role:'museum-exterior',estimated:true,curated:true};
-  const stone = new THREE.MeshStandardMaterial({color:xie?0xc9c7bf:0xd5c4ab,roughness:.91});
+  const stoneHex = xie ? 0xc9c7bf : 0xd5c4ab;
+  const stone = new THREE.MeshStandardMaterial({color:0xffffff,vertexColors:true,roughness:.91});
   const glass = new THREE.MeshStandardMaterial({color:xie?0x796455:0x52646b,roughness:xie ? .36 : .39,
     emissive:xie?0xffcf98:0xffdfb4,emissiveIntensity:0});
   root.userData = {...evidence,museumFinish:glass};
@@ -125,12 +396,18 @@ export function createMuseumExterior(building, entry, heightAt) {
   const ground=Math.min(...polygon.map(([u,v])=>heightAt(u,v)),heightAt(x,z))-.25;
   const base=heightAt(x,z);
   const prism=(ring,bottom,top,material)=>{
-    const mesh=new THREE.Mesh(landmarkPrism(ring,entry,bottom,top),material);
+    const geometry=landmarkPrism(ring,entry,bottom,top);
+    if(material===stone)paintVertexColor(geometry,stoneHex);
+    const mesh=new THREE.Mesh(geometry,material);
     mesh.receiveShadow=true;
     root.add(mesh);
     entry.buildings.push({id,chunkKey:entry.key,sourceKey:evidence.sourceKey,polygon:ring,minY:bottom,maxY:top,noStreetscape:true});
   };
-  let spot;
+  const details=createMuseumDetailBuilder();
+  const mullionColor=xie?0x3f4347:0x3b454c;
+  const jointColor=xie?0x7e7c75:0x8d806f;
+  const stepColor=xie?0xb8b5ac:0xc5b49b;
+  let spot, curtainStats={mullions:0,transoms:0}, stoneJointCount=0, entranceStats={canopyParts:0,steps:0};
   if(xie){
     const inset=polygon.map(([u,v])=>[x+(u-x)*.96,z+(v-z)*.96]);
     const recess=inset.map(([u,v])=>[x+(u-x)*.978,z+(v-z)*.978]);
@@ -138,6 +415,10 @@ export function createMuseumExterior(building, entry, heightAt) {
     prism(recess,base+4.4,base+5.5,glass);
     prism(polygon,base+5.5,base+11,stone);
     spot={x:-5789,z:8748};
+    curtainStats=addMuseumCurtainWall(details,recess,entry,base+4.4,base+5.5,{floorHeight:1.1,mullionSpacing:1.5,color:mullionColor});
+    stoneJointCount+=addMuseumStoneJoints(details,inset,entry,base,base+4.4,{color:jointColor,maxJoints:280});
+    stoneJointCount+=addMuseumStoneJoints(details,polygon,entry,base+5.5,base+11,{color:jointColor,maxJoints:320});
+    entranceStats=addMuseumEntrance(details,inset,entry,spot,ground,base,{stepColor});
   }else{
     // The mapped footway runs between the square south wing and the round
     // north gallery. Keep an open passage beneath the overhanging gallery.
@@ -153,7 +434,29 @@ export function createMuseumExterior(building, entry, heightAt) {
       prism(column,heightAt(u,v)-.2,44.5,stone);
     }
     spot={x:-5563.53,z:8613.13};
+    curtainStats=addMuseumCurtainWall(details,ring,entry,45.2,50.8,{floorHeight:2.8,mullionSpacing:1.5,color:mullionColor});
+    stoneJointCount+=addMuseumStoneJoints(details,south,entry,base,base+7.6,{color:jointColor,maxJoints:220});
+    stoneJointCount+=addMuseumStoneJoints(details,ring,entry,44.5,45.2,{color:jointColor,maxJoints:96});
+    stoneJointCount+=addMuseumStoneJoints(details,ring,entry,50.8,51.5,{color:jointColor,maxJoints:96});
+    entranceStats=addMuseumEntrance(details,south,entry,spot,ground,base,{stepColor});
   }
+  if(details.hasGeometry()){
+    const detailMesh=new THREE.Mesh(details.toGeometry(),stone);
+    detailMesh.name='museum-curtain-wall-details';
+    detailMesh.receiveShadow=true;
+    detailMesh.raycast=noRaycast;
+    detailMesh.userData={decorativeVisual:true,estimated:true,provenance:'authored-estimate'};
+    root.add(detailMesh);
+  }
+  root.userData.curtainWall={
+    estimated:true,
+    provenance:'authored-estimate',
+    mullionCount:curtainStats.mullions,
+    transomCount:curtainStats.transoms,
+    stoneJointCount,
+    canopyParts:entranceStats.canopyParts,
+    stepCount:entranceStats.steps,
+  };
   entry.surfaceEvidence.push({...evidence,footprint:polygon});
   return {root,spot,evidence};
 }

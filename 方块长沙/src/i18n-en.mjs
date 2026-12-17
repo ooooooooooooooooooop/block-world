@@ -2038,4 +2038,5 @@ export const EN = Object.freeze({
   "照片编码失败": "The photo could not be encoded",
   "紧凑直屏 · 单手操作 · 复古像素滤镜": "Compact display · One-handed controls · Retro Pixel filter",
   "购车、租车和试驾均在对应门店办理。": "Visit the dealership to buy, rent, or test-drive.",
+  "表情轮盘（按住展开，松开选择，Esc 取消）": "Emote wheel (hold to open, release to select, Esc to cancel)",
 });

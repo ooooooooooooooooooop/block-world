@@ -8,11 +8,15 @@ import {
   createG4VolumetricAtmosphere,
   computeRenderTargetBytes,
   computeEffectiveAerialScale,
+  DAYTIME_CLARITY,
   DEFAULT_VOLUMETRIC_CONFIG,
+  resolveDaytimeVeil,
+  resolveSceneFogRange,
   VOLUMETRIC_RAYMARCH_SHADER,
   VOLUMETRIC_DENOISE_SHADER,
   VOLUMETRIC_UPSAMPLE_SHADER,
 } from '../src/g4-volumetric-atmosphere.mjs';
+import { resolveSceneFogRange as resolveSceneFogRangeFromFog } from '../src/height-river-fog.mjs';
 import { resolveArtProfileConfig } from '../src/art-profile.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -545,4 +549,276 @@ test('effective aerial perspective scale stays within [0.50, 0.60] across 0m/160
     const nightScale = computeEffectiveAerialScale(heightMeters, scale, true);
     assert.equal(nightScale, 1.0, `rain-night effective aerial scale at ${heightMeters}m must stay 1.0`);
   }
+});
+
+// Independent reference copy of the HEAD (2ba5c828) pre-A1 formulas: used to lock mist/rain
+// weather to the pre-clarity values. Analytic drift mean is 0.9 (matches DAYTIME_CLARITY).
+function headVeilReference({ distanceM, cameraY, targetY, hour, weather, tier = 'high' }) {
+  const { clamp, lerp, smoothstep } = THREE.MathUtils;
+  const MORNING = -Math.log(0.65) / 1500;
+  const WEATHER = { clear: 1, mist: 2.25, rain: 3 };
+  const TIME = { day: 0.72, night: 0.70 };
+  const LEVEL = 24;
+  const avg = (scale, cam, tgt) => {
+    const s = Math.max(0, cam - LEVEL) / scale;
+    const e = Math.max(0, tgt - LEVEL) / scale;
+    const d = Math.abs(e - s);
+    return Math.exp(-Math.min(s, e)) * (d < 1e-3 ? 1 - 0.5 * d : (1 - Math.exp(-d)) / d);
+  };
+  const time = hour >= 6 && hour < 18 ? 'day' : 'night';
+  const isNight = hour >= 18.5 || hour < 5.5;
+  const morning = smoothstep(hour, 6.5, 8.5) * (1 - smoothstep(hour, 8.5, 12));
+  const density = MORNING * lerp(TIME[time], 1, morning) * WEATHER[weather];
+  const surfaceT = Math.exp(-density * distanceM * avg(180, cameraY, targetY));
+  const rainNight = weather === 'rain' && isNight;
+  const mistDensity = weather === 'mist' ? 0.95 : weather === 'rain' ? 0.72 : (isNight ? 0.42 : 0.38);
+  const mistScale = rainNight ? 1 : 0.55;
+  const aerialScale = rainNight ? 1 : 0.52;
+  const steps = 256;
+  const ds = distanceM / steps;
+  let tau = 0;
+  for (let i = 0; i < steps; i++) {
+    const s = (i + 0.5) * ds;
+    const h = Math.max(cameraY + (targetY - cameraY) * (s / distanceM), 0);
+    const dayAerial = lerp(0.52 * 0.965, 0.52 * 1.12, Math.exp(-h / 160));
+    const highAlt = lerp(dayAerial, 1, rainNight ? 1 : 0);
+    tau += (mistDensity * mistScale * 0.012 * Math.exp(-h / 28) * 0.9 + 0.38 * 0.0022 * highAlt) * ds;
+  }
+  const start = lerp(65, 35, rainNight ? 1 : 0);
+  const rate = lerp(0.0022, 0.0032, rainNight ? 1 : 0);
+  const far = (1 - Math.exp(-Math.max(distanceM - start, 0) * rate))
+    * clamp(0.38 * aerialScale, 0, 1)
+    * lerp(0.55, 0.35, rainNight ? 1 : 0);
+  const volT = Math.exp(-tau) * (1 - 0.5 * far);
+  const presets = { low: [450, 1600], medium: [600, 2100], high: [700, 2600], ultra: [820, 3200] };
+  const [fogNear, fogFar] = presets[tier];
+  const near = weather === 'rain' ? Math.max(205, fogNear * 0.38) : fogNear * (weather === 'mist' ? 0.48 : 1);
+  const farPlane = fogFar * (weather === 'mist' ? 0.72 : weather === 'rain' ? 0.40 : 1);
+  const t = clamp((distanceM - near) / (farPlane - near), 0, 1);
+  const sceneVeil = t * t * (3 - 2 * t);
+  return 1 - surfaceT * volT * (1 - sceneVeil);
+}
+
+test('DAYTIME_CLARITY is frozen and resolveDaytimeVeil satisfies the clear-day veil budget at 250/400/800 m', () => {
+  assert.ok(Object.isFrozen(DAYTIME_CLARITY));
+  assert.ok(Object.isFrozen(DAYTIME_CLARITY.clearDayVeilLimits));
+  assert.equal(DAYTIME_CLARITY.riverMistHeightMeters, 28);
+  assert.equal(DAYTIME_CLARITY.aerialStartMeters, 250);
+  assert.deepEqual({ ...DAYTIME_CLARITY.clearDayVeilLimits }, { 250: 0.04, 400: 0.10, 800: 0.22 });
+
+  const view = { cameraY: 261, targetY: 40 };
+  // Table: distance x clear/mist/rain x 8.5h/13h (H1 aerial overlook geometry)
+  const snapshot = {
+    clear: { 8.5: { 250: 0.0373, 400: 0.0861, 800: 0.2073 }, 13: { 250: 0.0359, 400: 0.0840, 800: 0.2037 } },
+    mist: { 8.5: { 250: 0.2276, 400: 0.3414, 800: 0.6532 }, 13: { 250: 0.2090, 400: 0.3158, 800: 0.6257 } },
+    rain: { 8.5: { 250: 0.2414, 400: 0.4080, 800: 0.9041 }, 13: { 250: 0.2169, 400: 0.3772, 800: 0.8939 } },
+  };
+  for (const hour of [8.5, 13]) {
+    for (const weather of ['clear', 'mist', 'rain']) {
+      let previous = -1;
+      for (const distanceM of [250, 400, 800]) {
+        const v = resolveDaytimeVeil({ distanceM, ...view, hour, weather });
+        assert.equal(v.weather, weather);
+        assert.equal(v.clarity, weather === 'clear');
+        assert.equal(v.rainNight, false);
+        // Rounded table snapshot (documentation + regression lock)
+        assert.ok(
+          Math.abs(v.veil - snapshot[weather][hour][distanceM]) < 6e-4,
+          `${weather} ${hour}h ${distanceM}m veil ${v.veil} != table ${snapshot[weather][hour][distanceM]}`,
+        );
+        // Layers compose multiplicatively: T = T_surface * T_volumetric * T_sceneFog
+        const t = v.layers.surfaceFog.transmittance * v.layers.volumetric.transmittance * v.layers.sceneFog.transmittance;
+        assert.ok(Math.abs(t - v.transmittance) < 1e-12);
+        assert.ok(Math.abs(v.veil - (1 - t)) < 1e-12);
+        assert.ok(Math.abs(v.hookedMaterialsVeil - (1 - v.layers.surfaceFog.transmittance * v.layers.volumetric.transmittance)) < 1e-12);
+        // Hooked lit materials bypass stock linear scene.fog; the analytic layer is stock-only
+        assert.equal(v.layers.sceneFog.appliesToHookedMaterials, false);
+        assert.ok(v.veil >= v.hookedMaterialsVeil - 1e-12);
+        if (weather === 'clear') {
+          assert.ok(v.veil <= DAYTIME_CLARITY.clearDayVeilLimits[distanceM] + 1e-12,
+            `clear ${hour}h ${distanceM}m veil ${v.veil} exceeds ${DAYTIME_CLARITY.clearDayVeilLimits[distanceM]}`);
+          assert.equal(v.sceneFogVeil, 0, 'clear daytime scene fog starts beyond 800 m (near >= 805)');
+        } else {
+          // Regression lock: mist/rain keep the pre-A1 HEAD values
+          assert.ok(Math.abs(v.veil - headVeilReference({ distanceM, ...view, hour, weather })) < 1e-9,
+            `${weather} ${hour}h ${distanceM}m drift from HEAD reference`);
+        }
+        // Veil grows monotonically with distance
+        assert.ok(v.veil > previous + 1e-4);
+        previous = v.veil;
+      }
+    }
+  }
+
+  // Clear-day morning excess is confined to the 28 m low layer: the aerial overlook
+  // (261 m -> 40 m) gains less than 1% veil at 800 m from the 8.5h inversion
+  const morning = resolveDaytimeVeil({ distanceM: 800, ...view, hour: 8.5, weather: 'clear' });
+  const noon = resolveDaytimeVeil({ distanceM: 800, ...view, hour: 13, weather: 'clear' });
+  assert.ok(morning.layers.surfaceFog.morningOpticalDepth > 0);
+  assert.equal(noon.layers.surfaceFog.morningOpticalDepth, 0);
+  assert.ok(morning.layers.surfaceFog.morningOpticalDepth < 0.01);
+  assert.ok(morning.veil - noon.veil < 0.01);
+  assert.ok(morning.layers.surfaceFog.baseOpticalDepth > 0);
+  assert.ok(Math.abs(
+    morning.layers.surfaceFog.opticalDepth
+      - morning.layers.surfaceFog.baseOpticalDepth
+      - morning.layers.surfaceFog.morningOpticalDepth,
+  ) < 1e-12);
+  // Low riverside view (R1) keeps the morning low mist: morning optical depth is several times larger
+  const low = resolveDaytimeVeil({ distanceM: 800, cameraY: 43.6, targetY: 40.6, hour: 8.5, weather: 'clear' });
+  assert.ok(low.layers.surfaceFog.morningOpticalDepth > morning.layers.surfaceFog.morningOpticalDepth * 2);
+  assert.ok(low.surfaceFogVeil > noon.surfaceFogVeil);
+
+  // Clear daytime pushes the stock linear scene.fog start beyond 800 m so it contributes 0
+  assert.ok(morning.layers.sceneFog.near >= 805);
+  assert.equal(morning.layers.sceneFog.near, resolveSceneFogRange({ tier: 'high', weather: 'clear', hour: 8.5 }).near);
+
+  // Rain-night: volumetric scales locked to 1.0 (G4-P1 convention)
+  const rainNight = resolveDaytimeVeil({ distanceM: 800, ...view, hour: 22, weather: 'rain' });
+  assert.equal(rainNight.rainNight, true);
+  assert.equal(rainNight.clarity, false);
+  assert.equal(rainNight.layers.volumetric.rainNight, true);
+  assert.equal(rainNight.layers.volumetric.aerialScaleEffective, 1);
+  assert.equal(rainNight.layers.volumetric.mistScaleEffective, 1);
+  assert.ok(Math.abs(rainNight.veil - headVeilReference({ distanceM: 800, ...view, hour: 22, weather: 'rain' })) < 1e-9);
+  // Mist and rain daytime keep the previous daytime scales (0.55 / 0.52), not the clear scales
+  const mist = resolveDaytimeVeil({ distanceM: 400, ...view, hour: 13, weather: 'mist' });
+  assert.equal(mist.layers.volumetric.aerialScaleEffective, 0.52);
+  assert.equal(mist.layers.volumetric.mistScaleEffective, 0.55);
+  const clear = resolveDaytimeVeil({ distanceM: 400, ...view, hour: 13, weather: 'clear' });
+  assert.equal(clear.layers.volumetric.aerialScaleEffective, 0.40);
+  assert.equal(clear.layers.volumetric.mistScaleEffective, 0.30);
+});
+
+test('resolveSceneFogRange is exported from both modules and keeps clear-day near >= preset', () => {
+  assert.equal(resolveSceneFogRange, resolveSceneFogRangeFromFog);
+  for (const tier of ['ultra', 'high', 'medium', 'low']) {
+    const r = resolveSceneFogRange({ tier, weather: 'clear', hour: 10 });
+    const r0 = resolveSceneFogRange({ tier, weather: 'clear', hour: 22 });
+    assert.ok(r.near >= r0.near && r.far >= r0.far);
+    assert.deepEqual(resolveSceneFogRange({ tier, weather: 'rain', hour: 10 }), {
+      near: Math.max(205, r0.near * 0.38), far: r0.far * 0.40,
+    });
+    assert.deepEqual(resolveSceneFogRange({ tier, weather: 'mist', hour: 10 }), {
+      near: r0.near * 0.48, far: r0.far * 0.72,
+    });
+  }
+});
+
+test('A1 uniforms: unknown/mist/rain weather keeps uClearClarity 0; clear daytime enables it; setConfig/evidence expose new fields', (t) => {
+  const fx = createFixture();
+  t.after(fx.cleanup);
+  fx.volumetric.setQuality('ultra');
+
+  // Default state: weather unknown -> clarity path strictly neutral, all HEAD-era uniforms identical
+  let ev = fx.volumetric.evidence();
+  assert.equal(ev.weather, null);
+  assert.equal(ev.clearClarityActive, false);
+  assert.equal(ev.aerialStartMeters, 250);
+  assert.equal(ev.clearAerialScale, 0.40);
+  assert.equal(ev.clearMistScale, 0.30);
+  fx.run();
+  const [ray0, , up0] = fx.draws;
+  const ru0 = ray0.material.uniforms;
+  const uu0 = up0.material.uniforms;
+  const headRaymarch = {
+    uScatterAnisotropy: 0.62, uRiverMistHeight: 28, uRiverBaseHeight: 0, uMistDensity: 0.45,
+    uAerialPerspectiveStrength: 0.38, uDaytimeMistScale: 0.55, uDaytimeAerialScale: 0.52,
+    uIsRainNight: 0, uMaxDistance: 360, uRaymarchSteps: 24,
+  };
+  for (const [name, expected] of Object.entries(headRaymarch)) {
+    assert.equal(ru0[name].value, expected, `raymarch ${name} must equal HEAD default`);
+  }
+  const headUpsample = { uAerialPerspectiveStrength: 0.38, uDaytimeAerialScale: 0.52, uIsRainNight: 0 };
+  for (const [name, expected] of Object.entries(headUpsample)) {
+    assert.equal(uu0[name].value, expected, `upsample ${name} must equal HEAD default`);
+  }
+  // Exactly four new raymarch uniforms and three new upsample uniforms are added
+  const headRaymarchNames = new Set([...Object.keys(headRaymarch), ...['uSceneDepth', 'uClipPlanes', 'uIsOrthographic', 'uInverseProjection', 'uCameraWorldMatrix', 'uCameraPosition', 'uQuarterSize', 'uSunDir', 'uSunColor', 'uMistColor', 'uSunScreenPos', 'uSunVisible', 'uFrameIndex']]);
+  const addedRaymarch = Object.keys(ru0).filter((name) => !headRaymarchNames.has(name)).sort();
+  assert.deepEqual(addedRaymarch, ['uAerialStart', 'uClearAerialScale', 'uClearClarity', 'uClearMistScale']);
+  const headUpsampleNames = new Set([...Object.keys(headUpsample), ...['uSceneDepth', 'uClipPlanes', 'uIsOrthographic', 'uSceneColor', 'uVolumetric', 'uQuarterSize', 'uMistColor']]);
+  const addedUpsample = Object.keys(uu0).filter((name) => !headUpsampleNames.has(name)).sort();
+  assert.deepEqual(addedUpsample, ['uAerialStart', 'uClearAerialScale', 'uClearClarity']);
+  // New uniforms default to their documented values; clarity off
+  assert.equal(ru0.uAerialStart.value, 250);
+  assert.equal(ru0.uClearClarity.value, 0);
+  assert.equal(ru0.uClearAerialScale.value, 0.40);
+  assert.equal(ru0.uClearMistScale.value, 0.30);
+  assert.equal(uu0.uAerialStart.value, 250);
+  assert.equal(uu0.uClearClarity.value, 0);
+  assert.equal(uu0.uClearAerialScale.value, 0.40);
+
+  // Mist / rain keep clarity neutral
+  for (const mode of ['mist', 'rain']) {
+    fx.volumetric.setWeather(mode);
+    fx.run();
+    const rd = fx.draws[fx.draws.length - 3];
+    const ud = fx.draws[fx.draws.length - 1];
+    assert.equal(rd.material.uniforms.uClearClarity.value, 0, `${mode} raymarch clarity must be 0`);
+    assert.equal(ud.material.uniforms.uClearClarity.value, 0, `${mode} upsample clarity must be 0`);
+    ev = fx.volumetric.evidence();
+    assert.equal(ev.weather, mode);
+    assert.equal(ev.clearClarityActive, false);
+  }
+  // Invalid weather modes are ignored
+  fx.volumetric.setWeather('snow');
+  fx.volumetric.setSunAndWeather({ weather: 'fog', isRainNight: false });
+  assert.equal(fx.volumetric.evidence().weather, 'rain');
+
+  // Clear weather enables clarity on both passes; HEAD-era uniforms stay untouched
+  fx.volumetric.setSunAndWeather({ sunDir: [0.4, 0.8, 0.45], color: 0xfff5e6, mistDensity: 0.38, isRainNight: false, weather: 'clear' });
+  fx.run();
+  const rayC = fx.draws[fx.draws.length - 3].material.uniforms;
+  const upC = fx.draws[fx.draws.length - 1].material.uniforms;
+  assert.equal(rayC.uClearClarity.value, 1);
+  assert.equal(upC.uClearClarity.value, 1);
+  assert.equal(upC.uAerialStart.value, 250);
+  assert.equal(rayC.uDaytimeMistScale.value, 0.55);
+  assert.equal(rayC.uDaytimeAerialScale.value, 0.52);
+  ev = fx.volumetric.evidence();
+  assert.equal(ev.weather, 'clear');
+  assert.equal(ev.clearClarityActive, true);
+  // Evidence legacy formulas unchanged
+  assert.equal(ev.effectiveMistDensity, 0.38 * 0.55);
+  assert.ok(Math.abs(ev.effectiveAerialPerspectiveStrength - 0.38 * 0.52) < 1e-12);
+
+  // Clear weather at rain-night locks clarity back to 0 and volumetric scale to 1.0
+  fx.volumetric.setSunAndWeather({ weather: 'clear', isRainNight: true, mistDensity: 0.72 });
+  fx.run();
+  assert.equal(fx.draws[fx.draws.length - 3].material.uniforms.uClearClarity.value, 0);
+  assert.equal(fx.draws[fx.draws.length - 1].material.uniforms.uClearClarity.value, 0);
+  ev = fx.volumetric.evidence();
+  assert.equal(ev.clearClarityActive, false);
+  assert.equal(ev.isRainNight, true);
+  assert.equal(ev.effectiveMistDensity, 0.72);
+  assert.equal(ev.effectiveAerialPerspectiveStrength, 0.38);
+  assert.equal(computeEffectiveAerialScale(261, 0.52, true), 1.0);
+
+  // Rain-night rain weather stays locked at 1.0 with clarity 0
+  fx.volumetric.setSunAndWeather({ weather: 'rain', isRainNight: true, mistDensity: 0.72 });
+  fx.run();
+  assert.equal(fx.draws[fx.draws.length - 3].material.uniforms.uClearClarity.value, 0);
+  assert.equal(fx.volumetric.evidence().weather, 'rain');
+
+  // setConfig accepts the new tuning fields (clamped/validated) and null resets to defaults
+  fx.volumetric.setConfig({ aerialStartMeters: 300, clearAerialScale: 0.75, clearMistScale: 5, daytimeMistDensityScale: 0.55 });
+  ev = fx.volumetric.evidence();
+  assert.equal(ev.aerialStartMeters, 300);
+  assert.equal(ev.clearAerialScale, 0.75);
+  assert.equal(ev.clearMistScale, 2, 'clearMistScale must clamp to [0, 2]');
+  fx.volumetric.setConfig({ aerialStartMeters: -5, clearAerialScale: 0.6 });
+  assert.equal(fx.volumetric.evidence().aerialStartMeters, 300, 'negative aerialStartMeters must be ignored');
+  assert.equal(fx.volumetric.evidence().clearAerialScale, 0.6);
+  fx.run();
+  assert.equal(fx.draws[fx.draws.length - 3].material.uniforms.uAerialStart.value, 300);
+  assert.equal(fx.draws[fx.draws.length - 1].material.uniforms.uClearAerialScale.value, 0.6);
+  fx.volumetric.setConfig(null);
+  ev = fx.volumetric.evidence();
+  assert.equal(ev.aerialStartMeters, 250);
+  assert.equal(ev.clearAerialScale, 0.40);
+  assert.equal(ev.clearMistScale, 0.30);
+  assert.equal(DEFAULT_VOLUMETRIC_CONFIG.aerialStartMeters, 250);
+  assert.equal(DEFAULT_VOLUMETRIC_CONFIG.clearAerialScale, 0.40);
+  assert.equal(DEFAULT_VOLUMETRIC_CONFIG.clearMistScale, 0.30);
 });

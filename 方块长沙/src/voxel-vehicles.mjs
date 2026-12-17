@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createWedgeGeometry, createChamferBoxGeometry } from './voxel-wedge.mjs';
 
 export const VEHICLE_MODELS = {
   // Nominal body dimensions in metres, excluding mirrors and roof fittings.
@@ -49,13 +50,38 @@ export function vehicleParts(type) {
   for(let row=-1;row<=1;row++){
     box('grille-slat',0,lampY+row*(bus?.1:.06),l/2-.0085,w*.34,.018,.017,0x8a9699);
   }
-  const cabinW = bus ? w : w*.87, pillar = taxi ? 0xeff0e4 : null;
-  const stepInset = bus ? .035 : suv ? .074 : .13;
-  for(let step=0;step<3;step++){
-    box('cabin-frame',0,belt+windowH*(step+.5)/3,rear,cabinW-.04,windowH/3,
-      cabin-2*(stepInset*step+.04),pillar);
+  // Shared slot prefix: every model emits these roles in the same order so the
+  // packed shader can map one slot index to one geometry type (box/chamfer/wedge/wheel).
+  const cabinW = bus ? w : w*.87, stepInset = bus ? .035 : suv ? .074 : .13;
+  const roofLen = cabin-(bus?.05:suv?.24:.53);
+  // One chamfered greenhouse replaces the three stepped cabin boxes.
+  box('cabin-frame',0,belt+windowH/2,rear,cabinW-.04,windowH,cabin,null);
+  // Taxi hides a small painted roof under its white trim cap so painted slots stay aligned.
+  if(taxi) box('roof-under',0,top+roofThickness/2-.02,rear,cabinW-.08,roofThickness-.02,roofLen-.08,null);
+  else box('roof',0,top+roofThickness/2,rear,cabinW,roofThickness,roofLen,null);
+  // Sloped hood leading edge (painted wedge); the flat-nosed bus omits it.
+  if(!bus) box('hood-slope',0,belt-.01,l/2-.17,w*.88,.09,.22,null);
+
+  // Glasshouse: one wedge per windshield / rear window with a sky reflection strip
+  // along the upper edge, framed by thin wedge A/C pillars (taxi pillars are white).
+  const wsW = cabinW*.87, wsDepth = 2*stepInset, wsY = belt+windowH/2;
+  const wsFront = rear+cabin/2, rbRear = rear-cabin/2;
+  const wsZ = wsFront-stepInset, rbZ = rbRear+stepInset;
+  const slopeLen = Math.hypot(wsDepth,windowH);
+  const offY = .006*wsDepth/slopeLen, offZ = .006*windowH/slopeLen;
+  const stripH = windowH*.12, stripD = wsDepth*.12;
+  box('windshield',0,wsY,wsZ,wsW,windowH,wsDepth,glass);
+  box('windshield-reflection',0,belt+windowH*.92+offY,wsFront-wsDepth*.92+offZ,wsW*.94,stripH,stripD,sky);
+  box('rear-window',0,wsY,rbZ,wsW,windowH,wsDepth,glass);
+  box('rear-window-reflection',0,belt+windowH*.92+offY,rbRear+wsDepth*.92-offZ,wsW*.94,stripH,stripD,sky);
+  const pillarColor = taxi ? 0xeff0e4 : 0x2b353c;
+  for(const side of [-1,1]){
+    const x = side*(wsW/2-.02);
+    box('a-pillar',x,wsY+offY,wsZ+offZ,.085,windowH,wsDepth,pillarColor);
+    box('c-pillar',x,wsY+offY,rbZ-offZ,.085,windowH,wsDepth,pillarColor);
   }
-  box('roof',0,top+roofThickness/2,rear,cabinW,roofThickness,cabin-(bus?.05:suv?.24:.53),pillar);
+
+  // All model-specific or count-varying parts below are box slots.
   for(const side of [-1,1]){
     const x = side*(cabinW/2-.01), bays = bus ? 5 : 2;
     const bay = (cabin-4*stepInset-.25)/bays;
@@ -68,11 +94,16 @@ export function vehicleParts(type) {
     if(suv)box('roof-rail',side*w*.30,top+.135,rear,.085,.10,cabin*.74,trim);
     if(taxi)box('two-tone-stripe',side*w*.498,belt-.09,0,.022,.16,l-.28,0xeff0e4);
   }
+  // Wipers, door seams/handles, side skirts and wheel-arch lips (all box trim slots).
+  const seamBottom = radius+.12, seamTop = belt-.03, seamH = Math.max(.1,seamTop-seamBottom);
+  const seamY = (seamBottom+seamTop)/2;
+  const skirtZ = Math.max(.3,(axle-radius)*1.5), archZ = radius*1.5, archY = 2*radius+.035;
   for(const side of [-1,1]){
-    for(let step=0;step<3;step++){
-      box(side>0?'windshield':'rear-window',0,belt+windowH*(step+.5)/3,
-        rear+side*(cabin/2-stepInset*step),cabinW*.87,windowH/3+.016,.16,step===2?sky:glass);
-    }
+    box('wiper',side*wsW*.20,belt+.03,wsFront-.03,wsW*.34,.016,.026,0x1d2025);
+    for(const z of [-axle*.30,axle*.34]) box('door-seam',side*(w/2+.002),seamY,z,.012,seamH,.016,trim);
+    box('door-handle',side*(w/2+.014),belt-.075,axle*.16,.028,.026,.135,0x8b979b);
+    box('side-skirt',side*w*.488,.195,0,.036,.07,skirtZ,trim);
+    for(const z of [-axle,axle]) box('wheel-arch',side*(w/2+.003),archY,z,.03,.034,archZ,trim);
   }
   if(bus){
     box('destination-housing',0,top+.022,l/2-.14,w*.83,.24,.22,trim);
@@ -80,6 +111,8 @@ export function vehicleParts(type) {
     for(const z of [-2.65,.1,2.5])box('ac-pod',0,top+.14,z,w*.55,.19,1.18,0xd3dad4);
   }
   if(taxi){
+    // White roof cap in the trim batch; sits slightly over the hidden roof-under.
+    box('roof',0,h-roofThickness/2,rear,cabinW,roofThickness,roofLen,0xeff0e4);
     box('taxi-sign',0,top+.18,rear,.74,.22,.30,0xffd970,.65);
   }
   return parts;
@@ -90,11 +123,29 @@ export function vehicleParts(type) {
 export function createVehicleModelBatch(painted, capacity, lighting) {
   const box = new THREE.BoxGeometry();
   const wheel = new THREE.CylinderGeometry(.5,.5,1,12).rotateZ(Math.PI/2);
+  // Vehicles here drive toward +Z, so front-facing slopes (windshield, hood,
+  // A-pillars) use the unit wedge turned half a turn around Y, while
+  // rear-facing slopes (rear window, C-pillars) use the base wedge.
+  const rearSlope = createWedgeGeometry();
+  const frontSlope = createWedgeGeometry().rotateY(Math.PI);
+  const cabinChamfer = createChamferBoxGeometry(.10);
+  const roofChamfer = createChamferBoxGeometry(.18);
+  const FRONT_SLOPE = new Set(['windshield','windshield-reflection','hood-slope','a-pillar']);
+  const REAR_SLOPE = new Set(['rear-window','rear-window-reflection','c-pillar']);
+  const geometryFor = role => {
+    if (['tire','rim','hub'].includes(role)) return wheel;
+    if (FRONT_SLOPE.has(role)) return frontSlope;
+    if (REAR_SLOPE.has(role)) return rearSlope;
+    if (role === 'cabin-frame') return cabinChamfer;
+    if (role === 'roof') return roofChamfer;
+    return box;
+  };
   const models=Object.keys(VEHICLE_MODELS).map(type=>vehicleParts(type).filter(p=>(p.color===null)===painted));
   const partCount=Math.max(...models.map(parts=>parts.length));
   const normals = [], uvs = [], indices = [];
-  const slots=Array.from({length:partCount},(_,i)=>models[0][i]&&
-    ['tire','rim','hub'].includes(models[0][i].role)?wheel:box);
+  // Slot geometry is chosen from the shared model-zero role, so every model's
+  // part at a given slot is rendered with the same primitive.
+  const slots=Array.from({length:partCount},(_,i)=>geometryFor(models[0][i]?.role));
   const geometry = new THREE.BufferGeometry();
   const color = new THREE.Color();
   Object.values(VEHICLE_MODELS).forEach(({width,height,length}, model)=>{
@@ -124,6 +175,7 @@ export function createVehicleModelBatch(painted, capacity, lighting) {
     offset+=slot.attributes.position.count;
   }
   box.dispose();wheel.dispose();
+  rearSlope.dispose();frontSlope.dispose();cabinChamfer.dispose();roofChamfer.dispose();
   geometry.setIndex(indices);
   for(const [name,values,size] of [['normal',normals,3],['uv',uvs,2]]){
     geometry.setAttribute(name,new THREE.Float32BufferAttribute(values,size));

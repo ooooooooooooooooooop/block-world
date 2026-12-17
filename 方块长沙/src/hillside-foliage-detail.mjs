@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createCityMaterial } from './city-materials.mjs';
+import { applyCanopyVoxelShade } from './canopy-foliage.mjs';
 
 export const HILLSIDE_DETAIL_VERSION = 1;
 export const MAX_SRGB_SATURATION = 0.48;
@@ -385,6 +386,8 @@ function buildInstancedBatch({
   aoOptions,
   castShadow = false,
   receiveShadow = true,
+  canopyShadeContrast = 0,
+  sunDirection,
 }) {
   if (!instances.length) return null;
 
@@ -393,6 +396,11 @@ function buildInstancedBatch({
     vertexColors: true,
   });
   material.name = `${name}-material`;
+  // Default contrast 0 keeps the HEAD material/shader untouched; only positive
+  // contrast installs the sun-direction voxel shade + crevice AO seam patch.
+  if (canopyShadeContrast > 0) {
+    applyCanopyVoxelShade(material, { contrast: canopyShadeContrast, sunDirection });
+  }
 
   const mesh = new THREE.InstancedMesh(geometry, material, instances.length);
   mesh.name = name;
@@ -434,8 +442,15 @@ export function createHillsideFoliageDetailLayer({
   seed = DEFAULT_SEED,
   originX = 0,
   originZ = 0,
+  canopyShadeContrast = 0,
+  sunDirection,
 } = {}) {
   const tier = resolveQualityTier(qualityTier);
+  const shadeContrast = THREE.MathUtils.clamp(
+    Number.isFinite(Number(canopyShadeContrast)) ? Number(canopyShadeContrast) : 0,
+    0,
+    1,
+  );
   const rng = createRng(seed);
   const up = new THREE.Vector3(0, 1, 0);
   const euler = new THREE.Euler();
@@ -690,18 +705,24 @@ export function createHillsideFoliageDetailLayer({
     subLayer: 'shrubs',
     instances: shrubInstances,
     aoOptions: { topAo: 1.18, sideTopAo: 0.98, sideBottomAo: 0.64, bottomAo: 0.54, shadedSideScale: 0.86 },
+    canopyShadeContrast: shadeContrast,
+    sunDirection,
   });
   const grassMesh = buildInstancedBatch({
     name: 'hillside-grass-tufts',
     subLayer: 'grass-tufts',
     instances: grassInstances,
     aoOptions: { topAo: 1.12, sideTopAo: 1.03, sideBottomAo: 0.72, bottomAo: 0.64 },
+    canopyShadeContrast: shadeContrast,
+    sunDirection,
   });
   const screeMesh = buildInstancedBatch({
     name: 'hillside-scree-rocks',
     subLayer: 'scree-rocks',
     instances: screeInstances,
     aoOptions: { topAo: 1.08, sideTopAo: 1.00, sideBottomAo: 0.76, bottomAo: 0.68 },
+    canopyShadeContrast: shadeContrast,
+    sunDirection,
   });
 
   const activeMeshes = [shrubsMesh, grassMesh, screeMesh].filter(Boolean);

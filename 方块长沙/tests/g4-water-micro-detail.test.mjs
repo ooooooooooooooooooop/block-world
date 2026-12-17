@@ -14,6 +14,8 @@ import {
   G4_WATER_NEON_STREAK_FRAGMENT_SHADER,
   computeSrgbSaturation,
   clampSrgbSaturation,
+  G4_WATER_DAY_PARAMS,
+  computeDayWindLayer,
 } from '../src/g4-water-micro-detail.mjs';
 
 const SAMPLE_BOUNDS = Object.freeze({
@@ -336,4 +338,98 @@ test('dispose() detaches from scene, zeroes all telemetry, and stays idempotent'
   waterDetail.dispose();
   assert.equal(waterDetail.evidence().drawCalls, 0);
   assert.equal(waterDetail.evidence().allocatedBytes, 0);
+});
+
+test('WP-A7 day wind ripple layer + glint linkage params are frozen, bounded, tier-gated, and leave night neon path intact', () => {
+  assert.ok(Object.isFrozen(G4_WATER_DAY_PARAMS));
+  assert.ok(Object.isFrozen(G4_WATER_DAY_PARAMS.byTier));
+  assert.ok(Object.isFrozen(G4_WATER_DAY_PARAMS.windWavelengths));
+  assert.deepEqual([...G4_WATER_DAY_PARAMS.windWavelengths], [2.6, 1.1, 0.42]);
+  for (const wl of G4_WATER_DAY_PARAMS.windWavelengths) {
+    assert.ok(wl >= G4_WATER_DAY_PARAMS.windWavelengthMin && wl <= G4_WATER_DAY_PARAMS.windWavelengthMax);
+    assert.ok(wl >= 0.4 && wl <= 3.0);
+  }
+  assert.equal(G4_WATER_DAY_PARAMS.glintSunElevationMinDeg, 3.0);
+  assert.ok(G4_WATER_DAY_PARAMS.glintSunElevationFullDeg > G4_WATER_DAY_PARAMS.glintSunElevationMinDeg);
+  assert.ok(G4_WATER_DAY_PARAMS.sparkleCellMeters > 0);
+  assert.ok(G4_WATER_DAY_PARAMS.sparklePixelRange[0] >= 1 && G4_WATER_DAY_PARAMS.sparklePixelRange[1] <= 2);
+  assert.ok(G4_WATER_DAY_PARAMS.glintRoughness > 0 && G4_WATER_DAY_PARAMS.glintRoughness < 0.5);
+
+  // Tier ordering: ultra/high 3 layers, medium 2, low hard-off.
+  assert.equal(G4_WATER_DAY_PARAMS.byTier.ultra.windLayers, 3);
+  assert.equal(G4_WATER_DAY_PARAMS.byTier.high.windLayers, 3);
+  assert.equal(G4_WATER_DAY_PARAMS.byTier.medium.windLayers, 2);
+  assert.equal(G4_WATER_DAY_PARAMS.byTier.low.windLayers, 0);
+  assert.equal(G4_WATER_DAY_PARAMS.byTier.low.glintEnabled, false);
+  assert.equal(G4_WATER_DAY_PARAMS.byTier.high.glintEnabled, true);
+
+  // Amplitude scales monotonically with wind speed, independent of garbage input.
+  const calm = computeDayWindLayer({ qualityTier: 'high', windSpeed: 0.2 });
+  const breeze = computeDayWindLayer({ qualityTier: 'high', windSpeed: 1.5 });
+  const gale = computeDayWindLayer({ qualityTier: 'high', windSpeed: 3.5 });
+  assert.ok(calm.windAmplitude < breeze.windAmplitude && breeze.windAmplitude < gale.windAmplitude);
+  assert.ok(gale.windAmplitude <= G4_WATER_DAY_PARAMS.windAmplitudeMax);
+  assert.equal(calm.windLayers, 3);
+  assert.equal(calm.wavelengths.length, 3);
+  const mediumDay = computeDayWindLayer({ qualityTier: 'medium', windSpeed: 1.5 });
+  assert.equal(mediumDay.windLayers, 2);
+  assert.equal(mediumDay.wavelengths.length, 2);
+  const lowDay = computeDayWindLayer({ qualityTier: 'low', windSpeed: 2.0 });
+  assert.equal(lowDay.active, false);
+  assert.equal(lowDay.windLayers, 0);
+  assert.equal(lowDay.windAmplitude, 0);
+  assert.equal(lowDay.glintEnabled, false);
+  assert.deepEqual(lowDay.wavelengths, []);
+  const garbage = computeDayWindLayer({ qualityTier: 'bogus', windSpeed: NaN });
+  assert.equal(garbage.tier, 'high');
+  for (const [key, value] of Object.entries(garbage)) {
+    if (typeof value === 'number') assert.ok(Number.isFinite(value), `${key} must be finite`);
+  }
+
+  // Runtime evidence exposes the linkage and low tier stays zero-cost.
+  const detail = createG4WaterMicroDetail({ qualityTier: 'high', riverBounds: SAMPLE_BOUNDS, enableDefaultBoatWakes: false });
+  detail.update(0.05, {
+    time: 1.0,
+    isRainNight: false,
+    windSpeed: 2.0,
+    cameraPos: { x: -3950, y: 24, z: 0 },
+    riverBounds: SAMPLE_BOUNDS,
+  });
+  let ev = detail.evidence();
+  assert.equal(ev.dayWindLayers, 3);
+  assert.equal(ev.dayGlintLinked, true);
+  assert.equal(ev.dayGlintRoughness, G4_WATER_DAY_PARAMS.glintRoughness);
+  assert.equal(ev.daySparkleCellMeters, G4_WATER_DAY_PARAMS.sparkleCellMeters);
+  assert.ok(ev.dayWindAmplitude > calm.windAmplitude && ev.dayWindAmplitude <= G4_WATER_DAY_PARAMS.windAmplitudeMax);
+  assert.deepEqual(detail.dayParams().wavelengths, [2.6, 1.1, 0.42]);
+  assert.equal(ev.drawCalls, 0, 'day wind linkage must not add draw calls to the night neon path');
+
+  detail.setQuality('medium');
+  detail.update(0.05, { time: 1.2, isRainNight: false, windSpeed: 1.0, riverBounds: SAMPLE_BOUNDS });
+  ev = detail.evidence();
+  assert.equal(ev.dayWindLayers, 2);
+  assert.equal(detail.dayParams().wavelengths.length, 2);
+
+  detail.setQuality('low');
+  ev = detail.evidence();
+  assert.equal(ev.dayWindLayers, 0);
+  assert.equal(ev.dayWindAmplitude, 0);
+  assert.equal(ev.dayGlintLinked, false);
+  assert.equal(ev.drawCalls, 0);
+
+  // Night rain path (ripples + neon streaks) still behaves exactly as before.
+  detail.setQuality('high');
+  detail.update(0.05, {
+    time: 2.4,
+    isRainNight: true,
+    qualityTier: 'high',
+    windSpeed: 1.6,
+    cameraPos: { x: -3700, y: 18, z: 20 },
+    riverBounds: SAMPLE_BOUNDS,
+  });
+  ev = detail.evidence();
+  assert.ok(ev.activeRipples > 0);
+  assert.ok(ev.activeNeonStreaks > 0);
+  assert.equal(ev.maxDrawCalls, 2);
+  detail.dispose();
 });

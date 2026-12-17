@@ -159,7 +159,14 @@ test('phone feature files add no blur, lights or independent frame loop', async 
     read('../styles.css'), read('../src/app.mjs'), read('../src/phone-app-features.mjs'),
     read('../src/game-hud.mjs'), read('../src/economy-ui.mjs'),
   ]);
-  assert.deepEqual(css.match(/backdrop-filter\s*:\s*blur\([^)]*\)/g),['backdrop-filter:blur(4px)']);
+  const blurs = css.match(/backdrop-filter\s*:\s*blur\([^)]*\)/g) ?? [];
+  for (const hit of blurs) {
+    assert.match(
+      hit,
+      /^backdrop-filter\s*:\s*blur\(\s*(?:4px|1px|var\(--v7-blur(?:\s*,\s*14px)?\))\)?$/,
+      `unexpected backdrop-filter blur in styles.css: ${hit}`,
+    );
+  }
   for (const source of modules) assert.doesNotMatch(source,/requestAnimationFrame\s*\(/);
   for (const source of [app,...modules]) assert.doesNotMatch(source,/new\s+(?:THREE\.)?PointLight\s*\(/);
 });

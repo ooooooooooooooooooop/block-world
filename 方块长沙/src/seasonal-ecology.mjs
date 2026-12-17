@@ -325,6 +325,139 @@ export function samplePhenology(date) {
   };
 }
 
+// ---- 24-solar-term crown palette (WP-F) -------------------------------------
+// All keys below are stylised estimates (provenance: 'authored-estimate'):
+// the summer camphor reference green is a palette anchor, not a measured
+// reflectance, and deciduous-tree shares / species splits are illustrative
+// fractions rather than any street-tree inventory.
+const SEASON_CANOPY_PROVENANCE = 'authored-estimate';
+const CAMPHOR_SUMMER_REF = Object.freeze([0x41 / 255, 0x67 / 255, 0x38 / 255]); // 0x416738
+const LUMA_WEIGHTS = Object.freeze([0.2126, 0.7152, 0.0722]); // Rec.709 relative luminance
+const SEASON_COEFF_MIN = 0.75;
+const SEASON_COEFF_MAX = 1.9;
+const SEASON_LUMA_MIN = 0.85;
+const SEASON_LUMA_MAX = 1.35;
+const SEASON_SHARE_MIN = 0.18;
+const SEASON_SHARE_MAX = 0.28;
+const SEASON_BLOOM_HEX = 0xe7b53c; // osmanthus gold (authored-estimate)
+const SEASON_BLOOM_RGB = Object.freeze([
+  ((SEASON_BLOOM_HEX >> 16) & 0xff) / 255,
+  ((SEASON_BLOOM_HEX >> 8) & 0xff) / 255,
+  (SEASON_BLOOM_HEX & 0xff) / 255,
+]);
+// Deciduous colour expression gate per solar term 0..23: 0 through spring and
+// summer (deciduous multipliers stay at 1), peaking around 霜降–小雪 (17–19).
+const TERM_DECIDUOUS_GATE = Object.freeze([
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0.12, 0.32, 0.55, 0.75, 0.9, 1, 1, 1, 0.82, 0.52, 0.3, 0.1,
+]);
+// Young-leaf flush peak: 春分 -> 谷雨 (indices 3–5), authored-estimate.
+const TERM_FLUSH = Object.freeze([
+  0, 0, 0.3, 0.75, 1, 0.65, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]);
+// Camphor spring old-leaf shedding within camphor-spring-shedding [3,5].
+const TERM_OLD_LEAF = Object.freeze([
+  0, 0, 0.25, 0.7, 1, 0.65, 0.1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]);
+// Osmanthus bloom within osmanthus-autumn-bloom (秋分 15 -> 寒露 16).
+const TERM_BLOOM = Object.freeze([
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.2, 0.78, 1, 0.32, 0, 0, 0, 0, 0, 0,
+]);
+
+function unitRgbFromHex(hex) {
+  return [((hex >> 16) & 0xff) / 255, ((hex >> 8) & 0xff) / 255, (hex & 0xff) / 255];
+}
+
+function relativeLuma(rgb) {
+  return LUMA_WEIGHTS[0] * rgb[0] + LUMA_WEIGHTS[1] * rgb[1] + LUMA_WEIGHTS[2] * rgb[2];
+}
+
+function normaliseCrownCoeff(rgbUnit) {
+  const ref = CAMPHOR_SUMMER_REF;
+  let c = [0, 1, 2].map((i) => clamp(rgbUnit[i] / ref[i], SEASON_COEFF_MIN, SEASON_COEFF_MAX));
+  // First pull luminance back into range by uniform scaling, then nudge the
+  // dominant green channel (falling back to red/blue) so both constraints hold.
+  for (let iter = 0; iter < 3; iter++) {
+    const luma = relativeLuma(c);
+    if (luma >= SEASON_LUMA_MIN && luma <= SEASON_LUMA_MAX) break;
+    const target = clamp(luma, SEASON_LUMA_MIN, SEASON_LUMA_MAX);
+    const scale = target / luma;
+    c = c.map((v) => clamp(v * scale, SEASON_COEFF_MIN, SEASON_COEFF_MAX));
+  }
+  let luma = relativeLuma(c);
+  if (luma < SEASON_LUMA_MIN || luma > SEASON_LUMA_MAX) {
+    let remaining = clamp(luma, SEASON_LUMA_MIN, SEASON_LUMA_MAX) - luma;
+    for (const idx of [1, 0, 2]) {
+      if (Math.abs(remaining) < 1e-12) break;
+      const weight = LUMA_WEIGHTS[idx];
+      if (remaining > 0) {
+        const add = Math.min(remaining / weight, SEASON_COEFF_MAX - c[idx]);
+        c[idx] += add;
+        remaining -= add * weight;
+      } else {
+        const sub = Math.min(-remaining / weight, c[idx] - SEASON_COEFF_MIN);
+        c[idx] -= sub;
+        remaining += sub * weight;
+      }
+    }
+    luma = relativeLuma(c);
+  }
+  return c;
+}
+
+/**
+ * Samples the multiplicative crown-season payload for 24 solar terms.
+ * Returns per-channel multipliers and mask strengths for canopy-foliage setSeason.
+ */
+export function sampleCanopySeason(date) {
+  const solarTerm = computeSolarTerm(date);
+  const pheno = samplePhenology(date);
+  const currIdx = solarTerm.index;
+  const nextIdx = (currIdx + 1) % 24;
+  const t = smoothstep01(solarTerm.progress);
+
+  const evergreen = normaliseCrownCoeff(unitRgbFromHex(pheno.foliageTint.camphor));
+  const sycamore = unitRgbFromHex(pheno.foliageTint.sycamore);
+  const ginkgo = unitRgbFromHex(pheno.foliageTint.ginkgo);
+  // Deciduous crowns are a stylised sycamore/ginkgo blend; the shader then
+  // picks per-crown between ginkgo-leaning and sycamore-leaning tints.
+  const deciduousRaw = normaliseCrownCoeff([
+    (sycamore[0] + ginkgo[0]) * 0.5,
+    (sycamore[1] + ginkgo[1]) * 0.5,
+    (sycamore[2] + ginkgo[2]) * 0.5,
+  ]);
+  const gate = lerp(TERM_DECIDUOUS_GATE[currIdx], TERM_DECIDUOUS_GATE[nextIdx], t);
+  const deciduous = deciduousRaw.map((v) => lerp(1, v, gate));
+  const deciduousShare = lerp(SEASON_SHARE_MIN, SEASON_SHARE_MAX, gate);
+  const flush = clamp01(lerp(TERM_FLUSH[currIdx], TERM_FLUSH[nextIdx], t));
+  const oldLeaf = clamp01(lerp(TERM_OLD_LEAF[currIdx], TERM_OLD_LEAF[nextIdx], t));
+  const bloomAmount = clamp01(lerp(TERM_BLOOM[currIdx], TERM_BLOOM[nextIdx], t));
+
+  return {
+    evergreen,
+    deciduous,
+    deciduousShare,
+    flush,
+    oldLeaf,
+    bloom: [SEASON_BLOOM_RGB[0], SEASON_BLOOM_RGB[1], SEASON_BLOOM_RGB[2]],
+    bloomAmount,
+    termIndex: currIdx,
+    provenance: SEASON_CANOPY_PROVENANCE,
+  };
+}
+
+// Grounded-leaf retention and fade curve: retention grows with fallRate,
+// and the final 30% of the grounded lifetime fades the leaf out.
+export function groundRetentionSeconds(fallRate) {
+  return lerp(3.5, 22, clamp01(finiteOr(fallRate, 0)));
+}
+
+export function groundLeafFade(ageSeconds, retentionSeconds) {
+  const life = Math.max(1e-6, finiteOr(retentionSeconds, 3.5));
+  const age = clamp(finiteOr(ageSeconds, 0), 0, life);
+  return clamp01((life - age) / (0.3 * life));
+}
+
 function hashUint32(x) {
   let h = x >>> 0;
   h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
@@ -670,6 +803,7 @@ export function createSeasonalEcology({
       srz: new Float32Array(MAX_POOL_PER_SPECIES),
       phase: new Float32Array(MAX_POOL_PER_SPECIES),
       groundAge: new Float32Array(MAX_POOL_PER_SPECIES),
+      groundLife: new Float32Array(MAX_POOL_PER_SPECIES),
       alive: new Uint8Array(MAX_POOL_PER_SPECIES),
       grounded: new Uint8Array(MAX_POOL_PER_SPECIES),
       scale: new Float32Array(MAX_POOL_PER_SPECIES),
@@ -761,6 +895,7 @@ export function createSeasonalEcology({
   let lastPhenology = null;
   let lastStorm = null;
   let lastActiveParticles = 0;
+  let lastGroundedParticles = 0;
   const pendingEvents = [];
 
   function nextRand() {
@@ -862,6 +997,7 @@ export function createSeasonalEcology({
     pool.srz[idx] = (nextRand() - 0.5) * 3.4;
     pool.phase[idx] = nextRand() * Math.PI * 2;
     pool.groundAge[idx] = 0;
+    pool.groundLife[idx] = 0;
     pool.alive[idx] = 1;
     pool.grounded[idx] = 0;
     pool.scale[idx] = SPECIES_PARAMS[species].baseScale * lerp(0.85, 1.2, nextRand());
@@ -876,6 +1012,14 @@ export function createSeasonalEcology({
     if (pheno.petalKind === 'ginkgo-leaf') return r < 0.6 ? 'ginkgo' : 'maple';
     if (pheno.petalKind === 'camphor-leaf') return r < 0.8 ? 'camphor' : 'ginkgo';
     return r < 0.6 ? 'camphor' : 'ginkgo';
+  }
+
+  function resolveGroundY(x, z, groundAtFn, fallback) {
+    if (groundAtFn) {
+      const sampled = groundAtFn(x, z);
+      if (Number.isFinite(sampled)) return sampled;
+    }
+    return fallback;
   }
 
   function update(dt, ctx = {}) {
@@ -917,8 +1061,15 @@ export function createSeasonalEcology({
       if (spawnParticle(sp, camPos, tint)) totalAlive++;
     }
 
-    const groundY = 0.03;
+    // Landing height: ctx.groundAt(x,z) (preferred) -> ctx.groundY ->
+    // camera eye height minus 1.65 m (roughly chest/ground offset). Never an
+    // absolute 0.03, which sank leaves through elevated old-town terrain.
+    const groundAtFn = typeof safeCtx.groundAt === 'function' ? safeCtx.groundAt : null;
+    const groundYFallback = Number.isFinite(safeCtx.groundY) ? safeCtx.groundY : camY - 1.65;
+    const rainWet = safeCtx.weather === 'rain';
+    const retentionNow = groundRetentionSeconds(pheno.fallRate);
     let renderedTotal = 0;
+    let groundedTotal = 0;
     for (const species of SPECIES_LIST) {
       const pool = pools[species];
       const mesh = leafMeshes[species];
@@ -937,15 +1088,20 @@ export function createSeasonalEcology({
           pool.ry[i] += pool.sry[i] * motionScale * stepDt;
           pool.rz[i] += pool.srz[i] * motionScale * stepDt;
 
-          if (pool.y[i] <= groundY) {
-            pool.y[i] = groundY;
+          const groundHere = resolveGroundY(pool.x[i], pool.z[i], groundAtFn, groundYFallback);
+          if (pool.y[i] <= groundHere) {
+            pool.y[i] = groundHere;
             pool.grounded[i] = 1;
             pool.rx[i] = 0;
             pool.rz[i] = 0;
+            // Lying flat: keep only a deterministic y-axis yaw per landing.
+            pool.ry[i] = (pool.phase[i] * 1.6180339887 + i * 0.7548776662) % (Math.PI * 2);
+            pool.groundLife[i] = retentionNow;
           }
         } else {
           pool.groundAge[i] += stepDt;
-          if (pool.groundAge[i] >= 3.5) {
+          const life = pool.groundLife[i] > 0 ? pool.groundLife[i] : retentionNow;
+          if (pool.groundAge[i] >= life) {
             pool.alive[i] = 0;
             continue;
           }
@@ -956,7 +1112,8 @@ export function createSeasonalEcology({
           continue;
         }
 
-        const fade = pool.grounded[i] ? clamp01(1 - pool.groundAge[i] / 3.5) : 1.0;
+        const life = pool.groundLife[i] > 0 ? pool.groundLife[i] : retentionNow;
+        const fade = pool.grounded[i] ? groundLeafFade(pool.groundAge[i], life) : 1.0;
         const sc = pool.scale[i] * fade;
         _pos.set(pool.x[i], pool.y[i], pool.z[i]);
         _euler.set(pool.rx[i], pool.ry[i], pool.rz[i]);
@@ -965,7 +1122,9 @@ export function createSeasonalEcology({
         _mat4.compose(_pos, _quat, _scale);
         mesh.setMatrixAt(visibleCount, _mat4);
         _color.setHex(pool.colorHex[i]);
+        if (rainWet && pool.grounded[i]) _color.multiplyScalar(0.78);
         mesh.setColorAt(visibleCount, _color);
+        if (pool.grounded[i]) groundedTotal++;
         visibleCount++;
         renderedTotal++;
       }
@@ -976,6 +1135,7 @@ export function createSeasonalEcology({
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
     lastActiveParticles = renderedTotal;
+    lastGroundedParticles = groundedTotal;
     lastPhenology = pheno;
 
     // 2. Distant horizon thunderstorm cell
@@ -1084,6 +1244,7 @@ export function createSeasonalEcology({
       reducedMotion: isReducedMotion,
       disposed,
       activeParticles: lastActiveParticles,
+      groundedParticles: lastGroundedParticles,
       maxParticles: cfg.maxParticles,
       lightningPoints: boltGeo.drawRange.count,
       maxLightningPoints: cfg.maxLightningPoints,
@@ -1103,6 +1264,7 @@ export function createSeasonalEcology({
     disposed = true;
     skyFlash = 0;
     lastActiveParticles = 0;
+    lastGroundedParticles = 0;
     lastPhenology = null;
     lastStorm = null;
     boltGeo.setDrawRange(0, 0);

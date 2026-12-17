@@ -78,7 +78,7 @@ import {createFarAtmospherePass,createFarSkyline,loadFarSkyline} from './far-sky
 import {createStreetCornerBatches,demoStreetCorners,fittedStreetCorners,loadChangshaStreetCornerContext} from './street-furniture.mjs';
 import {createCityWeather,isWeatherMode,rainShelter} from './city-weather.mjs';
 import {createAmbientLife} from './ambient-life.mjs';
-import {createHeightRiverFog} from './height-river-fog.mjs';
+import {createHeightRiverFog,resolveSceneFogRange} from './height-river-fog.mjs';
 import {createCanopyFoliage} from './canopy-foliage.mjs';
 import {createCityWater} from './city-water.mjs';
 import {VEHICLE_MODELS} from './voxel-vehicles.mjs';
@@ -119,7 +119,7 @@ import {CHARACTER_BODY,makeBlockPerson,setStreetProp} from './character.mjs';
 import {applyCharacterV2Decorations, sameCharacterVisual, normalizeCharacterIdentityV2} from './character-creator-v2.mjs';
 import {NAMED_NPCS,isStoryPassage,namedNpcStoryKey} from './story-quests.mjs';
 import {createJuzizhouFireworks,JUZIZHOU_LAUNCH_ESTIMATE,resolveFireworksWindow} from './juzizhou-fireworks.mjs';
-import {createSeasonalEcology} from './seasonal-ecology.mjs';
+import {createSeasonalEcology,sampleCanopySeason} from './seasonal-ecology.mjs';
 import {createOldStreetVignettes,QUALITY_PROFILES as VIGNETTE_QUALITY_PROFILES} from './old-street-vignettes.mjs';
 import {applyEmotePose,createPairConsent,getEmote,sampleEmotePose,sampleFaceFrame} from './social-emotes.mjs';
 import {buildAnnouncement,computeNextArrivals,describeForScreenReader,layoutPisBoard} from './transit-pis.mjs';
@@ -159,6 +159,10 @@ import {createDestinationReadiness} from './destination-readiness.mjs';
 import {heritageBindingForPoi,memorialFacadesForEntry,fitTaipingNorthGate,createTianxinTerrace,TIANXIN_POI_ID} from './heritage-sites.mjs';
 import {visibleObjectSubjects,isDecorativeVisual} from './scene-subjects.mjs';
 import {contactGrade,createContactShadows} from './contact-shadows.mjs';
+import {createG4ContactShadows} from './g4-contact-shadows.mjs';
+import {createMaterialGrain,grainKindForSurface} from './material-grain.mjs';
+import {applyWaterGlint} from './water-glint.mjs';
+import {createOldStreetStalls} from './old-street-stalls.mjs';
 import {PHOTO_LOOKOUTS,registeredPlacesForMap} from './city-experience.mjs';
 import {resolveVisibleSurfaces} from './surface-ownership.mjs';
 
@@ -1190,6 +1194,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const g4SimplifiedGI = createG4SimplifiedGI(selectiveBloom, { quality: qualityMode, enabled: false });
   const g4VolumetricAtmosphere = createG4VolumetricAtmosphere(selectiveBloom, { quality: qualityMode, config: { enabled: false } });
   const g4CloudShadows = createG4CloudShadows(selectiveBloom, { quality: qualityMode, enabled: false });
+  const g4ContactShadows = createG4ContactShadows(selectiveBloom, { quality: qualityMode, enabled: false });
   const g4TaaTiltShift = createG4TaaTiltShift(selectiveBloom, { quality: qualityMode, taaEnabled: false, tiltShiftEnabled: false });
   let g4WaterMicroDetail = null;
   let g4CityLifeMicro = null;
@@ -1209,11 +1214,15 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let g4ElapsedSec = 0;
   let syncingG4Hud = false;
   const g4SunDir = new THREE.Vector3();
+  const g4SunView = new THREE.Vector3();
+  const cloudRingScratch = new THREE.Vector2();
+  let lastFacadeReliefNightWeight = null;
   const g4DrawSize = new THREE.Vector2();
   selectiveBloom.setG4MemoryProviders({
     gi: () => g4SimplifiedGI.evidence().allocatedBytes,
     volumetric: () => g4VolumetricAtmosphere.evidence().allocatedBytes,
     taa: () => g4TaaTiltShift.evidence().allocatedBytes,
+    contactShadows: () => g4ContactShadows.evidence().allocatedBytes,
     cloudShadows: () => g4CloudShadows.evidence().allocatedBytes,
     waterMicro: () => (g4WaterMicroDetail ? g4WaterMicroDetail.evidence().allocatedBytes : 0),
     cityLife: () => (g4CityLifeMicro ? g4CityLifeMicro.evidence().allocatedBytes : 0),
@@ -1381,6 +1390,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
             maxZ: entry.originZ + size,
           },
           maxVisibleDistance: tier === 'ultra' ? 1200 : tier === 'high' ? 650 : 420,
+          enableRhythmProps: true,
         });
         if (!layer.drawCalls) {
           layer.dispose();
@@ -1510,6 +1520,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           },
           qualityTier: tier === 'ultra' ? 'high' : tier,
           seed: `${key}:rb5c`,
+          canopyShadeContrast: ctx.getProfileConfig().profileId === NEXT_GEN4_PROFILE_ID ? 0.55 : 0,
+          sunDirection: (() => {
+            const dir = new THREE.Vector3().subVectors(sun.position, sun.target.position);
+            return dir.lengthSq() > 1e-6 ? dir.normalize() : new THREE.Vector3(-180, 280, 120).normalize();
+          })(),
           originX: entry.originX,
           originZ: entry.originZ,
         });
@@ -1840,6 +1855,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       update(frame, ctx) {
         if (!ctx.root.visible) return;
         hlodProxy.setNightFactor(frame.nightFactor ?? 0);
+        hlodProxy.setDayContrast(ctx.getProfileConfig().profileId === NEXT_GEN4_PROFILE_ID ? 0.75 * (1 - (frame.nightFactor ?? 0)) : 0);
         const cam = frame.cameraWorld;
         if (cam && Number.isFinite(cam.x) && Number.isFinite(cam.z)) {
           const visibleLoadedChunks = new Set();
@@ -1943,6 +1959,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const screenReflections=createScreenSpaceReflections();
   let removePlanarPass,removeSSRPass,hdrReflectionsUnavailable=false;
   const waterMat = cityWater.material;
+  const waterGlintHandle = applyWaterGlint(waterMat, { quality: qualityMode, enabled: false });
   const shoreMat=useShoreWaterline(colorMaterial(0xffffff,{map:surfaces.texture('revetment'),side:THREE.DoubleSide}));shoreMat.userData.worldShared=true;
   const waterCutMat=colorMaterial(0xffffff,{map:surfaces.texture('earth'),side:THREE.DoubleSide});waterCutMat.userData.worldShared=true;
   for (const material of [groundMat, bridgeMat, waterMat]) material.userData.worldShared = true;
@@ -1967,15 +1984,27 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const riverBoats=createRiverBoatSystem({worldRoot,routePlan:RIVER_BOAT_ROUTE_PLAN,quality:qualityMode,enabled:visualDetails.riverBoats!==false});
   const riverBoatHulls=worldRoot.getObjectByName('Xiangjiang estimated river boats')?.getObjectByName('hulls');
   const surfaceMaterials=new Map();
+  const materialGrain = createMaterialGrain({ quality: qualityMode });
+  function grainKindForProfile(profile) {
+    if (!profile) return null;
+    const sourceTagged = profile.basis === 'osm-surface-tag' || Boolean(profile.source) || Boolean(profile.rawSourceValue);
+    if (!sourceTagged) return null;
+    return grainKindForSurface({
+      roadSurface: profile.rawSourceValue ?? profile.sourceValue,
+      landSurface: profile.sourceValue == null && profile.basis === 'osm-surface-tag' ? profile.texture : undefined,
+      sourceTagged,
+    });
+  }
   const prepareOutdoorRoad=(material,texture)=>cityWeather.roadWetness.apply(material,{
     texture,reflections:true,...lighting.facadeSkyUniforms,
   });
   function surfaceMaterial(profile) {
-    const color=profile.color??0xffffff, key=profile.texture+':'+color;
+    const color=profile.color??0xffffff, grainKind=grainKindForProfile(profile), key=profile.texture+':'+color+(grainKind?':'+grainKind:'');
     if (!surfaceMaterials.has(key)) {
       const material=colorMaterial(color,{map:surfaces.texture(profile.texture)});
       if (profile.texture==='asphalt'||profile.texture==='paving') prepareOutdoorRoad(material,profile.texture);
       else if (['grass','earth','gravel'].includes(profile.texture)) cityWeather.roadWetness.apply(material,wetGround);
+      if (grainKind) materialGrain.apply(material, grainKind);
       material.userData.worldShared=true;
       surfaceMaterials.set(key,material);
     }
@@ -1998,6 +2027,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     baseRevision:()=>buildingEntry?.siteGrading?.fields.length?`${gradingRevision}:${buildingEntry.key}`:gradingRevision,
     excludedSourceKeys:new Set([...Object.keys(wuyiKit.WUYI.features).map(id=>'way/'+id),...heritageKit.evidence().sourceBindings])});
   const entries = new Map(), failed = createChunkFailures(message=>emitNotice(message)), neighborhood = new Set(), restorePins=new Map();
+  const fxGroundAt=(x,z)=>{const entry=entries.get(chunkKey(x,z,size))??null;const y=entry?sampleTerrain(entry,x,z):NaN;return Number.isFinite(y)?y:NaN;};
   const startupWindow=canvas.ownerDocument?.defaultView;
   const frameContext = createFrameContext({vectorCapacity:0,boxCapacity:0,matrixCapacity:0});
   const fogCameraWorld = new THREE.Vector3();
@@ -2412,6 +2442,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let lastWave6ReducedMotion=isWave6ReducedMotion();
   let wave6TransitPisLive=null;
   let wave6TransitPisLastRefreshS=-Infinity;
+  let wave6CanopySeasonLastS=-Infinity;
+  let lastNpcFaceUpdateS=-Infinity;
   const juzizhouFireworks=createJuzizhouFireworks({
     launchSite:JUZIZHOU_LAUNCH_ESTIMATE.position,
     waterLevelY:JUZIZHOU_LAUNCH_ESTIMATE.waterLevelY,
@@ -2437,6 +2469,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const vignetteGlowMesh=oldStreetVignettes.root.getObjectByName('vignette-emissive-glow-pool');
   const vignetteSparkMesh=oldStreetVignettes.root.getObjectByName('vignette-spark-pool');
   worldRoot.add(oldStreetVignettes.root);
+  const oldStreetStalls=createOldStreetStalls({
+    sites:OLD_STREET_VIGNETTE_SITES,
+    quality:qualityMode,
+    reducedMotion:lastWave6ReducedMotion,
+    groundAt:fxGroundAt,
+  });
+  worldRoot.add(oldStreetStalls.root);
   let activeSocialEmote=null;
   function readPlayerEmoteBasePose(){
     const copyRot=node=>node?.rotation
@@ -2586,6 +2625,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       juzizhouFireworks.setReducedMotion(rm);
       seasonalEcology.setReducedMotion(rm);
       oldStreetVignettes.setReducedMotion(rm);
+      oldStreetStalls.setReducedMotion(rm);
     }
     if(!wave6TransitPisLive||rmChanged||Math.abs(stepClock-wave6TransitPisLastRefreshS)>=1.0){
       const pisSummary=getTransitPisSummary({nowS:stepClock,reducedMotion:rm});
@@ -2601,6 +2641,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const cameraWorld={x:camX,y:camY,z:camZ};
     const hour=Number.isFinite(clockSample?.hour)?clockSample.hour:clock.hour;
     const date=resolveWave6Date();
+    if(Math.abs(stepClock-wave6CanopySeasonLastS)>=1.0){
+      wave6CanopySeasonLastS=stepClock;
+      canopyFoliage?.setSeason?.(sampleCanopySeason(date));
+    }
     const wind=weather==='rain'?{x:2.6,y:0,z:1.1}:weather==='mist'?{x:0.9,y:0,z:0.4}:{x:1.4,y:0,z:0.5};
     const fwWin=resolveFireworksWindow(date,{weather});
     if(fwWin.active){
@@ -2612,7 +2656,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const ecoEnabled=isSeasonalEcologyEnabled();
     seasonalEcology.root.visible=ecoEnabled;
     if(ecoEnabled){
-      seasonalEcology.update(dt,{date,hour,weather,wind,cameraPosition:cameraWorld});
+      seasonalEcology.update(dt,{date,hour,weather,wind,cameraPosition:cameraWorld,groundAt:fxGroundAt});
     }
     const vigProfile=VIGNETTE_QUALITY_PROFILES[qualityMode]??VIGNETTE_QUALITY_PROFILES.high;
     const wakeRadiusSq=(vigProfile.activationRadius+20)**2;
@@ -2627,6 +2671,20 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       oldStreetVignettes.root.visible=(vignetteSmokeMesh?.count??0)>0||(vignetteGlowMesh?.count??0)>0||(vignetteSparkMesh?.count??0)>0;
     }else{
       oldStreetVignettes.root.visible=false;
+    }
+    oldStreetStalls.update(dt,{hour,weather,cameraPosition:cameraWorld});
+    if(Math.abs(stepClock-lastNpcFaceUpdateS)>=0.1){
+      lastNpcFaceUpdateS=stepClock;
+      const faceRadiusSq=25*25, nearFaces=[];
+      for(let i=0;i<npcs.length;i++){
+        const npc=npcs[i], pos=npc.root?.position;
+        if(!pos) continue;
+        const dx=pos.x-camX, dy=pos.y-camY, dz=pos.z-camZ, d2=dx*dx+dy*dy+dz*dz;
+        if(d2<=faceRadiusSq) nearFaces.push({npc,d2});
+      }
+      if(nearFaces.length>8) nearFaces.sort((a,b)=>a.d2-b.d2);
+      const faceLimit=Math.min(8,nearFaces.length);
+      for(let i=0;i<faceLimit;i++) nearFaces[i].npc.updateFace?.(stepClock);
     }
   }
   let spatialRevision=0,walkingGraphCache=null,pendingWalkingNetwork=null;
@@ -3421,6 +3479,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       // Mount after occluder capture and static batching. The normal chunk
       // resource visitor owns these meshes, including their instance buffers.
       entry.facadeRelief=createFacadeReliefChunk(entry.facadeReliefPlans,entry);
+      entry.facadeRelief.setNightWeight?.(clockSample?.glow.facade??({day:0,sunset:.48,night:1}[timeMode]??0));
       entry.facadeReliefPlans=null;
       cityBuildingKit.syncRelief(entry.facadeRelief,camera.position.x+renderOriginX,camera.position.z+renderOriginZ);
       entry.group.add(entry.facadeRelief.root);
@@ -4137,6 +4196,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const farShadowCutoff = (isModernArtProfile(activeArtProfileConfig().profileId) && hlodBudget?.hlodEnabled)
       ? (shadowCullRadiusByTier[hlodBudget.tier] ?? 540)
       : Infinity;
+    const reliefNightWeight=clockSample?.glow.facade??({day:0,sunset:.48,night:1}[timeMode]??0);
+    if(reliefNightWeight!==lastFacadeReliefNightWeight){
+      lastFacadeReliefNightWeight=reliefNightWeight;
+      for(const entry of entries.values()) entry.facadeRelief?.setNightWeight?.(reliefNightWeight);
+    }
     for(const entry of entries.values()){
       if(cityBuildingKit.syncRelief(entry.facadeRelief,x,z))shadowDirty=true;
       entry.neonTrim?.sync(x,z,qualityMode,facadeGlowCurrent,{hour:clockSample?.hour??clock.hour});
@@ -6483,6 +6547,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         activeSocialEmote.face=sampleFaceFrame(activeSocialEmote.id,activeSocialEmote.elapsedS,activeSocialEmote.seed);
       }
     }
+    playerMade.setFaceExpression?.(activeSocialEmote?.face??null);
+    playerMade.updateFace?.(stepClock);
 
     const hasDirection=vx!==0||vz!==0;
     const fx = hasDirection?vx:Math.sin(player.yaw), fz = hasDirection?vz:-Math.cos(player.yaw);
@@ -6570,6 +6636,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       renderer.setPixelRatio(pixelRatio);
     }
     renderer.setSize(width, height, false);selectiveBloom.resize();
+    g4ContactShadows.resize(Math.max(1, Math.round(width * pixelRatio)), Math.max(1, Math.round(height * pixelRatio)));
     if (g4TaaTiltShift.wantsMsaaDisabled() || g4TaaTiltShift.evidence().tiltShiftEnabled) {
       if (typeof renderer.getDrawingBufferSize === 'function') {
         if (typeof renderer.getDrawingBufferSize === 'function') {
@@ -6607,9 +6674,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   function syncWeatherFog() {
     if (scene.fog?.isFog) {
-      const preset = QUALITY_PRESETS[qualityMode];
-      scene.fog.near = weather === 'rain' ? Math.max(205, preset.fogNear * 0.38) : preset.fogNear * (weather === 'mist' ? 0.48 : 1);
-      scene.fog.far = preset.fogFar * (weather === 'mist' ? 0.72 : weather === 'rain' ? 0.40 : 1);
+      const range=resolveSceneFogRange({tier:qualityMode,weather,hour:clockSample?.hour??clock.hour});
+      scene.fog.near=range.near;
+      scene.fog.far=range.far;
     }
     syncChunkVisibility();
   }
@@ -6651,6 +6718,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const isGen4 = cfg.profileId === NEXT_GEN4_PROFILE_ID;
     const slots = cfg.nextGenSlots ?? {};
     const tier = qualityMode;
+    gtao.setConfig({ profileId: cfg.profileId, contactBoost: 0.25 });
 
     // 1) G4-a Simplified GI (afterScene)
     const giSlot = slots.g4a_simplifiedGI ?? {};
@@ -6662,6 +6730,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       probeSpacingMeters: giSlot.probeSpacingMeters ?? 12,
       skyBounceWeight: giSlot.skyBounceWeight ?? 0.34,
       temporalBlend: giSlot.temporalBlend ?? 0.88,
+      compositeMode: 1,
     });
 
     // 2) G4-b Volumetric Atmosphere (afterScene)
@@ -6674,12 +6743,23 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       scatterAnisotropy: volSlot.scatterAnisotropy ?? 0.62,
       riverMistHeightMeters: volSlot.riverMistHeightMeters ?? 28,
       aerialPerspectiveStrength: volSlot.aerialPerspectiveStrength ?? 0.38,
+      aerialStartMeters: volSlot.aerialStartMeters ?? 250,
     });
 
     // 3) D3 Cloud Shadows (afterScene)
     const cloudEnabled = Boolean(isGen4 && (tier === 'ultra' || tier === 'high') && g4Toggles.volumetricCloudShadows);
     g4CloudShadows.setQuality(tier);
     g4CloudShadows.setConfig({ enabled: cloudEnabled });
+
+    // 3b) G4-g Contact Shadows (afterScene; allocated only when active)
+    const csSlot = slots.g4g_contactShadows ?? {};
+    const contactShadowsEnabled = Boolean(isGen4 && csSlot.active);
+    g4ContactShadows.setQuality(tier);
+    g4ContactShadows.setConfig({
+      enabled: contactShadowsEnabled,
+      ...(contactShadowsEnabled && csSlot.steps != null ? { steps: csSlot.steps } : {}),
+      ...(contactShadowsEnabled && csSlot.scale != null ? { scale: csSlot.scale } : {}),
+    });
 
     // 4) G4-c TAA & Tilt-Shift (beforeComposite)
     const taaSlot = slots.g4c_taaTiltShift ?? {};
@@ -6693,6 +6773,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       focusDistanceMeters: g4TiltShift.focusDistanceMeters,
       apertureFStop: g4TiltShift.apertureFStop,
       tiltShiftBlurPx: g4TiltShift.tiltShiftBlurPx,
+      sharpenStrength: taaSlot.sharpenStrength ?? 0,
+      tiltShiftMode: taaSlot.tiltShiftMode ?? 'photo-only',
+      photoMode: Boolean(photoMode),
     });
     selectiveBloom.setTaaActive(g4TaaTiltShift.wantsMsaaDisabled());
 
@@ -6723,6 +6806,23 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       g4CityLifeMicro.dispose();
       g4CityLifeMicro = null;
     }
+
+    // 7) Wave 7A aesthetic levers: grain / water glint / voxel edge / canopy / clouds
+    const grainSlot = slots.g4d_materialGrain ?? {};
+    const grainActive = Boolean(isGen4 && grainSlot.active);
+    materialGrain.setAmplitude(grainActive ? (grainSlot.amplitude ?? 0) : 0);
+    const glintSlot = slots.g4e_waterGlint ?? {};
+    const glintActive = Boolean(isGen4 && glintSlot.active);
+    waterGlintHandle.configure({ quality: tier });
+    waterGlintHandle.setEnabled(glintActive);
+    if (voxelEdgePatch) {
+      const edgeSlot = slots.g4h_voxelEdgeRange ?? {};
+      const edgeMode = isGen4 && edgeSlot.active && ['subtle','crisp','crisp-far'].includes(edgeSlot.mode) ? edgeSlot.mode : 'subtle';
+      voxelEdgePatch.setStrengthMode(edgeMode);
+      if (isGen4 && edgeSlot.active && Number.isFinite(edgeSlot.fadeEndMeters)) voxelEdgePatch.setFadeEnd(edgeSlot.fadeEndMeters);
+    }
+    canopyFoliage?.setShadeContrast?.(isGen4 ? 0.55 : 0);
+    cityClouds.setCloudShadeContrast(isGen4 ? 0.85 : 0);
   }
   function syncG4Environment(dt = 0) {
     if (disposed || activeArtProfileConfig().profileId !== NEXT_GEN4_PROFILE_ID) return;
@@ -6737,12 +6837,22 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     g4SunDir.normalize();
     const sunElevationDeg = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(g4SunDir.y, -1, 1)));
     const sunAzimuthDeg = THREE.MathUtils.radToDeg(Math.atan2(g4SunDir.x, g4SunDir.z));
+    g4SunView.copy(g4SunDir).transformDirection(camera.matrixWorldInverse);
+    g4ContactShadows.setConfig({ sunDirView: g4SunView, sunElevationDeg, hour, isNight });
+    materialGrain.setSun(g4SunDir);
+    waterGlintHandle.setSun(g4SunDir, sun.color, sun.intensity);
+    waterGlintHandle.setWeather(weather);
+    waterGlintHandle.setTime(g4ElapsedSec);
+    canopyFoliage?.setSunDirection?.(g4SunDir);
+    cityClouds.setSunDir(g4SunDir);
 
     g4VolumetricAtmosphere.setSunAndWeather({
       sunDir: g4SunDir,
       color: sun.color,
       mistDensity,
       isRainNight,
+      weather,
+      aerialStartMeters: 250,
     });
     g4CloudShadows.setEnvironment({
       time: timeMode,
@@ -6752,6 +6862,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       nightWeight: isNight ? 1 : 0,
       sunElevationDeg,
       sunAzimuthDeg,
+      cloudRingCenter: cloudRingScratch.set(player.x - renderOriginX, player.z - renderOriginZ),
+      cloudDriftAngle: cityClouds.mesh.rotation.y,
     });
     g4CloudShadows.setTime(g4ElapsedSec);
 
@@ -6910,6 +7022,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     seasonalEcology.setQuality(mode);
     seasonalEcology.root.visible=isSeasonalEcologyEnabled();
     oldStreetVignettes.setQuality(mode);
+    oldStreetStalls.setQuality(mode);
     shadowDirty = true;
     resize();
     notifyState(true);
@@ -7011,6 +7124,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     cityClouds.update(0,player.x,player.z,renderOriginX,renderOriginZ,player.groundY);
     farSkyline?.sync(renderOriginX,renderOriginZ,entries.values(),
       lighting.atmosphereUniforms.horizon.value,lighting.facadeSkyUniforms.uCityNight.value);
+    farSkyline?.setDayContrast(activeArtProfileConfig().profileId === NEXT_GEN4_PROFILE_ID ? 0.75 * (1 - lighting.facadeSkyUniforms.uCityNight.value) : 0);
     ambientLife.sync({...cameraWorld,originX:renderOriginX,originZ:renderOriginZ,seconds:stepClock,
       revision:spatialRevision,time:timeMode,weather,quality:qualityMode,interior:cameraShelter==='interior',
       reducedMotion:visualDetails.reducedMotion});
@@ -7250,6 +7364,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(enabled&&venues.instance)return;
     if(enabled&&!photoMode&&!riding())exitStreetPlay({preserveToyHold:true});
     const result=changePhotoMode(enabled,options);
+    g4TaaTiltShift.setConfig({ photoMode: Boolean(photoMode) });
     streetToyContext();
     syncStreetEffects(!photoMode&&cameraMode==='first');
     return result;
@@ -7583,6 +7698,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if (g4CityLifeMicro) { g4CityLifeMicro.dispose(); g4CityLifeMicro = null; }
     g4TaaTiltShift.dispose();
     g4CloudShadows.dispose();
+    g4ContactShadows.dispose();
     g4VolumetricAtmosphere.dispose();
     g4SimplifiedGI.dispose();
     gtao.dispose();selectiveBloom.dispose();
@@ -7620,6 +7736,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     worldRoot.remove(juzizhouFireworks.root);juzizhouFireworks.dispose();
     worldRoot.remove(seasonalEcology.root);seasonalEcology.dispose();
     worldRoot.remove(oldStreetVignettes.root);oldStreetVignettes.dispose();
+    worldRoot.remove(oldStreetStalls.root);oldStreetStalls.dispose();
     wave6TransitPisLive=null;wave6TransitPisLastRefreshS=-Infinity;
     gradingModels.clear();
     contactShadows.dispose();
@@ -7634,6 +7751,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     cityWeather.dispose();cityWater.dispose();environmentKit.dispose();streetLighting.dispose();streetscapeKit.dispose();cityClouds.dispose();coverArray.dispose();
     farSkyline?.dispose();farAtmosphere.dispose();
     for (const material of surfaceMaterials.values())material.dispose();
+    materialGrain.dispose();
     reliefUnitBox?.dispose();reliefUnitBox=null;
     worldRoot.remove(peopleBatch.root);peopleBatch.dispose();cityBuildingKit.dispose();heritageKit.dispose();sourceModelKit.dispose();wuyiKit.dispose();surfaces.dispose();materials.dispose();lighting.dispose();heightRiverFog.dispose();
     garageDisplay?.dispose();canopyFoliage?.dispose();sceneryShadow.dispose();cascades.release();renderer.dispose();
@@ -7706,6 +7824,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       volumetricAtmosphere:g4VolumetricAtmosphere,
       cloudShadows:g4CloudShadows,
       taaTiltShift:g4TaaTiltShift,
+      contactShadows:g4ContactShadows,
+      materialGrain,
+      waterGlint:waterGlintHandle,
       waterMicroDetail:g4WaterMicroDetail,
       cityLifeMicro:g4CityLifeMicro,
       cinemaHud:g4CinemaHud,
@@ -7714,6 +7835,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       fireworks:juzizhouFireworks,
       seasonalEcology,
       oldStreetVignettes,
+      oldStreetStalls,
       vignetteSites:OLD_STREET_VIGNETTE_SITES,
       getTransitPisLive:()=>wave6TransitPisLive,
       setDate:date=>{wave6DateOverride=date instanceof Date&&Number.isFinite(date.getTime())?new Date(date.getTime()):null;},
@@ -7725,6 +7847,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         juzizhouFireworks.setReducedMotion(rm);
         seasonalEcology.setReducedMotion(rm);
         oldStreetVignettes.setReducedMotion(rm);
+        oldStreetStalls.setReducedMotion(rm);
         wave6TransitPisLastRefreshS=-Infinity;
       },
     })},

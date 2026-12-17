@@ -22,6 +22,7 @@ import {
   NOODLE_EXTRAS, NOODLE_HEAT, NOODLE_MAINS, NOODLE_SHOPS, NOODLE_SIDES,
   NOODLE_STYLES, quoteNoodleBowl,
 } from './noodle-shop.mjs';
+import { renderChoiceChips, renderOrderCardShell, renderOrderReceipt } from './order-sheet-ui.mjs';
 
 const C = ECONOMY_CODES;
 
@@ -413,22 +414,43 @@ export function createEconomyUi({
     const item = NIGHT_MARKET_MENU[nightOrder.itemId];
     // The actual debit always quotes again with the player's live position.
     const quote = quoteNightMarketOrder({ ...nightOrder, playerPos: NIGHT_MARKET_STALL });
-    const select = (field, label, choices) => choices.length ? `<label>${escape(t(label))}
-      <select data-food-field="${field}">${choices.map(([id, option]) => `<option value="${id}"${id === nightOrder[field] ? ' selected' : ''}>${escape(t(option.name))}</option>`).join('')}</select></label>` : '';
+    const chips = (field, legend, options, { selected = nightOrder[field], multi = false } = {}) => renderChoiceChips({
+      field,
+      legend,
+      options,
+      selected,
+      multi,
+      t,
+      escape,
+      formatCoins,
+    });
+    const menuItems = Object.entries(NIGHT_MARKET_MENU).map(([id, entry]) => ({ id, name: entry.name }));
+    const portionOptions = Object.values(item.portions);
+    const spiceOptions = Object.values(item.spices);
+    const flavorOptions = Object.values(item.flavors);
+    const extraOptions = Object.values(item.extras);
     const tickets = Object.values(snapshot?.nightMarketTickets ?? {}).filter(ticket => ticket.status !== 'eaten');
-    return `<article class="economy-card"><h3>${escape(t('坡子街夜市小吃'))}</h3>
-      ${rush?.active ? `<p class="economy-note">${escape(t(`🌙 夜市爆单时段（约剩 ${Math.ceil(rush.remainingSec)} 秒）：双拼/三拼小单享 2%–3% 现做加奖，不强推不锁单。`))}</p>` : ''}
-      ${select('itemId', '小吃', Object.entries(NIGHT_MARKET_MENU))}
-      ${select('portionId', '份量', Object.entries(item.portions))}
-      ${select('spiceId', '辣度', Object.entries(item.spices))}
-      ${select('flavorId', '口味', Object.entries(item.flavors))}
-      ${Object.values(item.extras).map(choice => `<label><input type="checkbox" data-food-field="extras" value="${choice.id}"${nightOrder.extras.includes(choice.id) ? ' checked' : ''}> ${escape(t(choice.name))}</label>`).join('')}
-      ${quote.ok ? `<p aria-live="polite">${escape(nightMarketLabel(quote))} · <strong>${escape(formatCoins(quote.amount))}</strong></p>` : ''}
-      <div class="economy-actions">${action('buy-food', 'night-market', '下单取票', !quote.ok || !atNightMarket || !usable || pending)}</div>
-      ${tickets.map(({order, operationId, status}) => `<div class="economy-actions"><span>${escape(nightMarketLabel(order))}</span>
-        ${action(status === 'pending' ? 'night-pickup' : 'night-eat', escape(operationId),
-          status === 'pending' ? '取餐' : '趁热吃', !usable || pending || status === 'pending' && !atNightMarket)}</div>`).join('')}
-      </article>`;
+    const rushHtml = rush?.active
+      ? `<p class="economy-note">${escape(t(`🌙 夜市爆单时段（约剩 ${Math.ceil(rush.remainingSec)} 秒）：双拼/三拼小单享 2%–3% 现做加奖，不强推不锁单。`))}</p>`
+      : '';
+    const fieldsHtml = chips('itemId', '小吃', menuItems, { selected: nightOrder.itemId })
+      + chips('portionId', '份量', portionOptions, { selected: nightOrder.portionId ?? quote.portion?.id ?? portionOptions[0]?.id })
+      + chips('spiceId', '辣度', spiceOptions, { selected: nightOrder.spiceId ?? quote.spice?.id ?? spiceOptions[0]?.id })
+      + chips('flavorId', '口味', flavorOptions, { selected: nightOrder.flavorId ?? quote.flavor?.id ?? flavorOptions[0]?.id })
+      + chips('extras', '加料', extraOptions, { selected: nightOrder.extras, multi: true });
+    const receiptHtml = quote.ok
+      ? renderOrderReceipt({ label: nightMarketLabel(quote), amount: quote.amount, t: value => value, escape, formatCoins })
+      : '';
+    const ticketsHtml = tickets.map(({ order, operationId, status }) => `<div class="economy-actions"><span>${escape(nightMarketLabel(order))}</span>
+      ${action(status === 'pending' ? 'night-pickup' : 'night-eat', escape(operationId),
+        status === 'pending' ? '取餐' : '趁热吃', !usable || pending || status === 'pending' && !atNightMarket)}</div>`).join('');
+    return renderOrderCardShell({
+      title: '坡子街夜市小吃',
+      bodyHtml: rushHtml + fieldsHtml + receiptHtml + ticketsHtml,
+      actionsHtml: action('buy-food', 'night-market', '下单取票', !quote.ok || !atNightMarket || !usable || pending),
+      t,
+      escape,
+    });
   }
 
   function renderFoodCounter(usable) {
@@ -443,27 +465,34 @@ export function createEconomyUi({
     const order = tea ? teaOrder : noodleOrder;
     const brand = MILK_TEA_BRANDS.find(({ id }) => id === teaOrder.shopId);
     const shop = tea ? brand : NOODLE_SHOPS.find(({ id }) => id === order.shopId);
-    const priceLabel = (name, price) => price ? `${t(name)} · ${formatCoins(price)}` : t(name);
-    function select(field, label, options) {
-      return `<label>${escape(t(label))} <select data-food-field="${field}">${options.map(({ id, name, price }) =>
-        `<option value="${id}"${order[field] === id ? ' selected' : ''}>${escape(priceLabel(name, price))}</option>`).join('')}</select></label>`;
-    }
-    function checks(field, legend, catalog, limit) {
-      const picked = order[field];
-      return `<fieldset><legend>${escape(t(legend))}</legend>${Object.values(catalog).map(({ id, name, price }) =>
-        `<label><input type="checkbox" data-food-field="${field}" value="${id}"${picked.includes(id) ? ' checked'
-          : picked.length >= limit ? ' disabled' : ''}> ${escape(priceLabel(name, price))}</label>`).join('')}</fieldset>`;
-    }
+    const chips = (field, legend, options, { multi = false, limit = Infinity } = {}) => renderChoiceChips({
+      field,
+      legend,
+      options,
+      selected: order[field],
+      multi,
+      limit,
+      t,
+      escape,
+      formatCoins,
+    });
     const fields = tea
-      ? select('shopId', '品牌', MILK_TEA_BRANDS) + `<p>${escape(t(brand.category))}</p>`
-        + select('drinkId', '饮品', Object.values(brand.drinks)) + select('size', '杯型', Object.values(MILK_TEA_SIZES))
-        + select('sweetness', '甜度', Object.values(MILK_TEA_SWEETNESS))
-        + select('ice', '冰度', milkTeaIceChoices(order.drinkId).map(id => MILK_TEA_ICE[id]))
-        + checks('toppings', '小料（最多三种）', MILK_TEA_TOPPINGS, 3)
-      : select('shopId', '门店', NOODLE_SHOPS) + select('main', '招牌码子', Object.values(NOODLE_MAINS))
-        + select('noodle', '粉型', Object.values(NOODLE_STYLES)) + select('heat', '辣度', Object.values(NOODLE_HEAT))
-        + checks('sides', '免费小菜', NOODLE_SIDES) + checks('extras', '付费加码', NOODLE_EXTRAS);
+      ? chips('shopId', '品牌', MILK_TEA_BRANDS)
+        + chips('drinkId', '饮品', Object.values(brand.drinks))
+        + chips('size', '杯型', Object.values(MILK_TEA_SIZES))
+        + chips('sweetness', '甜度', Object.values(MILK_TEA_SWEETNESS))
+        + chips('ice', '冰度', milkTeaIceChoices(order.drinkId).map(id => MILK_TEA_ICE[id]))
+        + chips('toppings', '小料（最多三种）', Object.values(MILK_TEA_TOPPINGS), { multi: true, limit: 3 })
+      : chips('shopId', '门店', NOODLE_SHOPS)
+        + chips('main', '招牌码子', Object.values(NOODLE_MAINS))
+        + chips('noodle', '粉型', Object.values(NOODLE_STYLES))
+        + chips('heat', '辣度', Object.values(NOODLE_HEAT))
+        + chips('sides', '免费小菜', Object.values(NOODLE_SIDES), { multi: true })
+        + chips('extras', '付费加码', Object.values(NOODLE_EXTRAS), { multi: true });
     const quote = tea ? quoteMilkTeaOrder(order) : quoteNoodleBowl(order);
+    const receiptHtml = quote.ok
+      ? renderOrderReceipt({ label: quote.label(t), amount: quote.amount, t: value => value, escape, formatCoins })
+      : '';
     const shift = !tea && getNoodleShift();
     const stations = { order: '接单', boil: '烫粉', top: '盖码', serve: '出餐' };
     const station = shift?.order?.nextStation;
@@ -494,15 +523,18 @@ export function createEconomyUi({
           `<option value="${id}">${escape(t(name))}</option>`).join('')}</select></label>` : ''}
       ${action('noodle-shift', 'lan-step-'+lanStation, stations[lanStation], pending || lan.locks[lanStation]!==lan.selfId)}
       </div>` : ''}` : '';
+    const cardHtml = renderOrderCardShell({
+      title: `${t(shop.name)} · ${t(shop.district)}`,
+      subtitle: tea ? t(brand.category) : '',
+      bodyHtml: fields + receiptHtml + shiftActions + lanActions,
+      actionsHtml: action('buy-food', foodTab, tea ? '点单并饮用' : '下单堂食', !quote.ok || !usable || pending)
+        + action('locate-shop', shop.id, '定位门店'),
+      cupSize: tea ? order.size : undefined,
+      t: value => value,
+      escape,
+    });
     return `<section id="city-food-counter" class="economy-section">
-      <div class="economy-actions">${tabs}</div><article class="economy-card">
-        <h3>${escape(t(shop.name))} · ${escape(t(shop.district))}</h3>
-        ${fields}
-        ${quote.ok ? `<p aria-live="polite">${escape(quote.label(t))} · <strong>${escape(formatCoins(quote.amount))}</strong></p>` : ''}
-        <div class="economy-actions">${action('buy-food', foodTab, tea ? '点单并饮用' : '下单堂食', !quote.ok || !usable || pending)}
-          ${action('locate-shop', shop.id, '定位门店')}</div>
-        ${shiftActions}${lanActions}
-      </article></section>`;
+      <div class="economy-actions">${tabs}</div>${cardHtml}</section>`;
   }
 
   function handleFoodChange(event) {

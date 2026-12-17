@@ -359,6 +359,7 @@ if(!bundles)for(const module of [
  './src/activity-coordinator.mjs','./src/overlay-manager.mjs',
  './src/driver-session.mjs','./src/housing-catalog.mjs','./src/garage-runtime.mjs','./src/beta-diagnostics.mjs',
  './src/venue-registry.mjs','./src/venue-runtime.mjs','./src/night-market.mjs',
+ './src/order-sheet-ui.mjs','./src/voxel-wedge.mjs',
  './vendor/three/addons/utils/BufferGeometryUtils.js',
 ]){
  if(!modules.includes(module))throw Error(`Missing required module from offline build: ${module}`);

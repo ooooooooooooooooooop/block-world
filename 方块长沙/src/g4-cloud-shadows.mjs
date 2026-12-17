@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { cloudLayoutUniforms } from './city-clouds.mjs';
+
+const SHARED_CLOUD_LAYOUT = cloudLayoutUniforms();
 
 const FULLSCREEN_VERTEX_SHADER = /* glsl */`
 varying vec2 vUv;
@@ -26,6 +29,14 @@ uniform float uFadeStart;
 uniform float uFadeEnd;
 uniform vec3 uSunDir;
 uniform vec3 uShadowTint;
+uniform float uCloudCount;
+uniform float uCloudMinRadius;
+uniform float uCloudMaxRadius;
+uniform float uCloudAltitude;
+uniform float uCloudDriftSpeed;
+uniform float uCloudAngularScale;
+uniform float uCloudDriftAngle;
+uniform vec2 uCloudRingCenter;
 
 float hash21(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -88,16 +99,33 @@ void main() {
   vec3 viewPos = reconstructViewPos(vUv, depth);
   vec3 worldPos = (uInverseView * vec4(viewPos, 1.0)).xyz;
 
-  // Project along sun direction so hillside slopes receive natural slanted cloud shadows.
+  // Project along sun direction to the shared voxel cloud altitude so ground shadows align with visible clouds.
   vec2 sunHoriz = uSunDir.xz / max(uSunDir.y, 0.25);
-  vec2 cloudCoord = worldPos.xz - sunHoriz * (worldPos.y * 0.35);
+  vec2 skyHitXZ = worldPos.xz + sunHoriz * max(0.0, uCloudAltitude - worldPos.y);
+
+  vec2 ringDelta = skyHitXZ - uCloudRingCenter;
+  float driftAngle = uCloudDriftAngle;
+  float cosD = cos(driftAngle);
+  float sinD = sin(driftAngle);
+  vec2 rotatedSky = vec2(ringDelta.x * cosD - ringDelta.y * sinD, ringDelta.x * sinD + ringDelta.y * cosD);
 
   float period = max(uLoopPeriodSec, 0.001);
-  float phase = fract(uTime / period);
+  float phase = fract(driftAngle / 6.28318530718);
 
-  float layerPrimary = periodicFbm(cloudCoord, uScalePrimary, vec2(1.0, 0.0), phase);
-  float layerSecondary = periodicFbm(cloudCoord + vec2(3.7, 9.2), uScaleSecondary, vec2(1.0, 1.0), phase);
-  float combined = layerPrimary * 0.65 + layerSecondary * 0.35;
+  float layerPrimary = periodicFbm(rotatedSky, uScalePrimary, vec2(1.0, 0.0), phase);
+  float layerSecondary = periodicFbm(rotatedSky + vec2(3.7, 9.2), uScaleSecondary, vec2(1.0, 1.0), phase);
+  float fbmCombined = layerPrimary * 0.65 + layerSecondary * 0.35;
+
+  float skyR = length(rotatedSky);
+  float ringInner = smoothstep(uCloudMinRadius * 0.55, uCloudMinRadius * 1.15, skyR);
+  float ringOuter = 1.0 - smoothstep(uCloudMaxRadius * 0.9, uCloudMaxRadius * 1.15, skyR);
+  float sectorAngle = atan(rotatedSky.y, rotatedSky.x);
+  float sectorCoord = ((sectorAngle + 3.14159265) / 6.2831853) * max(uCloudCount, 1.0);
+  float sectorIndex = floor(sectorCoord);
+  float sectorPhase = fract(sectorCoord);
+  float sectorJitter = hash21(vec2(sectorIndex, 17.0));
+  float sectorMask = smoothstep(0.08, 0.38, 1.0 - abs(sectorPhase - (0.35 + 0.3 * sectorJitter)) * 2.0);
+  float combined = mix(fbmCombined, fbmCombined * 0.55 + sectorMask * 0.45, ringInner * ringOuter);
 
   float edgeLow = clamp(1.0 - uCoverage - uSoftness * 0.5, 0.0, 0.98);
   float edgeHigh = clamp(1.0 - uCoverage + uSoftness * 0.5, edgeLow + 0.02, 1.0);
@@ -121,12 +149,12 @@ const QUALITY_PRESETS = Object.freeze({
 
 const DEFAULT_CONFIG = Object.freeze({
   enabled: true,
-  loopPeriodSec: 5.5,
+  loopPeriodSec: SHARED_CLOUD_LAYOUT.uCloudLoopPeriodSec.value,
   strength: 0.28,
-  coverage: 0.44,
-  softness: 0.26,
-  scalePrimary: 0.0042,
-  scaleSecondary: 0.0085,
+  coverage: SHARED_CLOUD_LAYOUT.uCloudCoverage.value,
+  softness: SHARED_CLOUD_LAYOUT.uCloudSoftness.value,
+  scalePrimary: SHARED_CLOUD_LAYOUT.uCloudScalePrimary.value,
+  scaleSecondary: SHARED_CLOUD_LAYOUT.uCloudScaleSecondary.value,
   fadeStartMeters: 420,
   fadeEndMeters: 1600,
   shadowTint: 0xb9cbe0,
@@ -183,10 +211,12 @@ function createResources() {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
 
+  const layout = cloudLayoutUniforms();
   const material = new THREE.ShaderMaterial({
     vertexShader: FULLSCREEN_VERTEX_SHADER,
     fragmentShader: G4_CLOUD_SHADOW_SHADER,
     uniforms: {
+      ...layout,
       uColor: { value: null },
       uDepth: { value: null },
       uInverseProjection: { value: new THREE.Matrix4() },
@@ -386,6 +416,16 @@ export function createG4CloudShadows(renderPipeline, options = {}) {
     u.uFadeStart.value = Number.isFinite(config.fadeStartMeters) ? config.fadeStartMeters : DEFAULT_CONFIG.fadeStartMeters;
     u.uFadeEnd.value = Number.isFinite(config.fadeEndMeters) ? config.fadeEndMeters : DEFAULT_CONFIG.fadeEndMeters;
     u.uShadowTint.value.set(config.shadowTint ?? DEFAULT_CONFIG.shadowTint);
+    if (context.cloudRingCenter?.isVector2) {
+      u.uCloudRingCenter.value.copy(context.cloudRingCenter);
+    } else if (context.cloudRingCenter && Number.isFinite(context.cloudRingCenter.x) && Number.isFinite(context.cloudRingCenter.y)) {
+      u.uCloudRingCenter.value.set(context.cloudRingCenter.x, context.cloudRingCenter.y);
+    }
+    if (Number.isFinite(context.cloudDriftAngle)) {
+      u.uCloudDriftAngle.value = context.cloudDriftAngle;
+    } else {
+      u.uCloudDriftAngle.value = u.uTime.value * (u.uCloudDriftSpeed.value / Math.max(u.uCloudAngularScale.value, 1.0));
+    }
 
     if (context.sunDir?.isVector3) {
       u.uSunDir.value.copy(context.sunDir).normalize();

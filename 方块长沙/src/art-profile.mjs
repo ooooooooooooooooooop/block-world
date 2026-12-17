@@ -16,6 +16,51 @@ function deepFreeze(value) {
   return Object.freeze(value);
 }
 
+// Wave 7A K1 slots (g4d..g4h). Defaults are strictly no-op strengths / disabled so
+// merging them changes the rendered frame by zero before WP-Z tunes them.
+function createK1Wave7Slots() {
+  return {
+    g4d_materialGrain: {
+      enabled: false,
+      status: 'preview',
+      byTier: {
+        ultra: { enabled: true, amplitude: 0 },
+        high: { enabled: true, amplitude: 0 },
+        medium: { enabled: true, amplitude: 0 },
+        low: { enabled: false, amplitude: 0 },
+      },
+    },
+    g4e_waterGlint: {
+      enabled: false,
+      status: 'preview',
+      byTier: {
+        ultra: { enabled: true },
+        high: { enabled: true },
+        medium: { enabled: false },
+        low: { enabled: false },
+      },
+    },
+    g4f_cinematicDayGrade: {
+      enabled: false,
+      status: 'preview',
+    },
+    g4g_contactShadows: {
+      enabled: false,
+      status: 'preview',
+      byTier: {
+        ultra: { enabled: true, steps: 12, scale: 0.5 },
+        high: { enabled: true, steps: 8, scale: 0.5 },
+        medium: { enabled: false, steps: 0, scale: 0.5 },
+        low: { enabled: false, steps: 0, scale: 0.5 },
+      },
+    },
+    g4h_voxelEdgeRange: {
+      mode: 'subtle',
+      fadeEndMeters: null,
+    },
+  };
+}
+
 function createReservedGen4Slots() {
   return {
     g4a_simplifiedGI: {
@@ -42,7 +87,17 @@ function createReservedGen4Slots() {
       tiltShiftBlurPx: 0,
       focusDistanceMeters: 0,
       apertureFStop: 0,
+      tiltShiftMode: 'photo-only',
+      sharpen: { enabled: true, strength: 0.0 },
+      sharpenStrength: 0.0,
+      byTier: {
+        ultra: { sharpenStrength: 0.0 },
+        high: { sharpenStrength: 0.0 },
+        medium: { sharpenStrength: 0.0 },
+        low: { sharpenStrength: 0.0 },
+      },
     },
+    ...createK1Wave7Slots(),
   };
 }
 
@@ -498,6 +553,10 @@ const NEXT_GEN4_PREVIEW_PROFILE = deepFreeze({
     lighting: {
       ...ROUTE_B_2024_PROFILE.daylight.lighting,
       hemi: 0.72,
+      // Wave 7A A1: clear-day sun:sky contrast tuning handle (default 0.72 = unchanged
+      // picture; WP-Z lowers it) plus the documented dimensionless key:hemi ratio target.
+      hemiClear: 0.72,
+      sunToSkyRatioTarget: 4.5,
       fill: 0.1,
     },
     albedo: {
@@ -638,6 +697,7 @@ const NEXT_GEN4_PREVIEW_PROFILE = deepFreeze({
       scatterAnisotropy: 0.62,
       riverMistHeightMeters: 28,
       aerialPerspectiveStrength: 0.38,
+      aerialStartMeters: 250,
       daytimeMistDensityScale: 0.55,
       daytimeAerialPerspectiveScale: 0.52,
       byTier: {
@@ -657,12 +717,53 @@ const NEXT_GEN4_PREVIEW_PROFILE = deepFreeze({
       tiltShiftBlurPx: 2.2,
       focusDistanceMeters: 85,
       apertureFStop: 4.0,
+      tiltShiftMode: 'photo-only',
+      sharpen: { enabled: true, strength: 0.35 },
+      sharpenStrength: 0.35,
       byTier: {
-        ultra: { enabled: true, scale: 1.0, taaReplacesMsaa: true, jitterSamples: 8, tiltShiftBlurPx: 2.2 },
-        high: { enabled: true, scale: 1.0, taaReplacesMsaa: true, jitterSamples: 8, tiltShiftBlurPx: 1.8 },
-        medium: { enabled: true, scale: 1.0, taaReplacesMsaa: true, jitterSamples: 4, tiltShiftBlurPx: 1.2 },
-        low: { enabled: false, scale: 1.0, taaReplacesMsaa: false, jitterSamples: 0, tiltShiftBlurPx: 0 },
+        ultra: { enabled: true, scale: 1.0, taaReplacesMsaa: true, jitterSamples: 8, tiltShiftBlurPx: 2.2, sharpenStrength: 0.35 },
+        high: { enabled: true, scale: 1.0, taaReplacesMsaa: true, jitterSamples: 8, tiltShiftBlurPx: 1.8, sharpenStrength: 0.35 },
+        medium: { enabled: true, scale: 1.0, taaReplacesMsaa: true, jitterSamples: 4, tiltShiftBlurPx: 1.2, sharpenStrength: 0.2 },
+        low: { enabled: false, scale: 1.0, taaReplacesMsaa: false, jitterSamples: 0, tiltShiftBlurPx: 0, sharpenStrength: 0.0 },
       },
+    },
+    g4d_materialGrain: {
+      enabled: true,
+      status: 'preview',
+      byTier: {
+        ultra: { enabled: true, amplitude: 0.55 },
+        high: { enabled: true, amplitude: 0.55 },
+        medium: { enabled: true, amplitude: 0.35 },
+        low: { enabled: false, amplitude: 0 },
+      },
+    },
+    g4e_waterGlint: {
+      enabled: true,
+      status: 'preview',
+      byTier: {
+        ultra: { enabled: true },
+        high: { enabled: true },
+        medium: { enabled: false },
+        low: { enabled: false },
+      },
+    },
+    g4f_cinematicDayGrade: {
+      enabled: true,
+      status: 'preview',
+    },
+    g4g_contactShadows: {
+      enabled: true,
+      status: 'preview',
+      byTier: {
+        ultra: { enabled: true, steps: 12, scale: 0.5 },
+        high: { enabled: true, steps: 8, scale: 0.5 },
+        medium: { enabled: false, steps: 0, scale: 0.5 },
+        low: { enabled: false, steps: 0, scale: 0.5 },
+      },
+    },
+    g4h_voxelEdgeRange: {
+      mode: 'crisp-far',
+      fadeEndMeters: 600,
     },
   },
 });
@@ -673,6 +774,65 @@ export const ART_PROFILES = Object.freeze({
   [NEXT_GEN4_PREVIEW_PROFILE.id]: NEXT_GEN4_PREVIEW_PROFILE,
 });
 
+// Retains the pre-Wave-7A-tuned next-gen4 slot values so next-gen5-dusk-preview
+// stays byte-for-byte identical when next-gen4-preview enables the Wave 7A levers.
+const NEXT_GEN5_LEGACY_NEXTGEN_SLOTS = {
+  g4a_simplifiedGI: {
+    enabled: true,
+    status: 'preview',
+    scale: 0.5,
+    bounces: 1,
+    probeSpacingMeters: 12,
+    skyBounceWeight: 0.34,
+    temporalBlend: 0.88,
+    byTier: {
+      ultra: { enabled: true, scale: 1.0, bounces: 1, probeSpacingMeters: 10 },
+      high: { enabled: true, scale: 0.5, bounces: 1, probeSpacingMeters: 12 },
+      medium: { enabled: true, scale: 0.25, bounces: 1, probeSpacingMeters: 16 },
+      low: { enabled: false, scale: 0.25, bounces: 0, probeSpacingMeters: 0 },
+    },
+  },
+  g4b_volumetricAtmosphere: {
+    enabled: true,
+    status: 'preview',
+    scale: 0.5,
+    raymarchSteps: 24,
+    scatterAnisotropy: 0.62,
+    riverMistHeightMeters: 28,
+    aerialPerspectiveStrength: 0.38,
+    aerialStartMeters: 250,
+    daytimeMistDensityScale: 0.55,
+    daytimeAerialPerspectiveScale: 0.52,
+    byTier: {
+      ultra: { enabled: true, scale: 0.5, raymarchSteps: 24 },
+      high: { enabled: true, scale: 0.25, raymarchSteps: 16 },
+      medium: { enabled: false, scale: 0.25, raymarchSteps: 0 },
+      low: { enabled: false, scale: 0.25, raymarchSteps: 0 },
+    },
+  },
+  g4c_taaTiltShift: {
+    enabled: true,
+    status: 'preview',
+    scale: 1.0,
+    taaReplacesMsaa: true,
+    jitterSamples: 8,
+    historyClampGamma: 1.25,
+    tiltShiftBlurPx: 2.2,
+    focusDistanceMeters: 85,
+    apertureFStop: 4.0,
+    tiltShiftMode: 'photo-only',
+    sharpen: { enabled: true, strength: 0.0 },
+    sharpenStrength: 0.0,
+    byTier: {
+      ultra: { enabled: true, scale: 1.0, taaReplacesMsaa: true, jitterSamples: 8, tiltShiftBlurPx: 2.2, sharpenStrength: 0.0 },
+      high: { enabled: true, scale: 1.0, taaReplacesMsaa: true, jitterSamples: 8, tiltShiftBlurPx: 1.8, sharpenStrength: 0.0 },
+      medium: { enabled: true, scale: 1.0, taaReplacesMsaa: true, jitterSamples: 4, tiltShiftBlurPx: 1.2, sharpenStrength: 0.0 },
+      low: { enabled: false, scale: 1.0, taaReplacesMsaa: false, jitterSamples: 0, tiltShiftBlurPx: 0, sharpenStrength: 0.0 },
+    },
+  },
+  ...createK1Wave7Slots(),
+};
+
 const NEXT_GEN5_DUSK_PREVIEW_PROFILE = deepFreeze({
   ...NEXT_GEN4_PREVIEW_PROFILE,
   id: NEXT_GEN5_DUSK_PROFILE_ID,
@@ -681,6 +841,7 @@ const NEXT_GEN5_DUSK_PREVIEW_PROFILE = deepFreeze({
   label: 'Next-Gen5 Dusk & Cinematic Grade Preview',
   description:
     'Optional preview profile activating golden/blue-hour sky atmosphere, fire-cloud under-tint, starfield/moon, warm city light dome, morning Xiangjiang mist, and continuous hourly cinematic split-tone LUT.',
+  nextGenSlots: NEXT_GEN5_LEGACY_NEXTGEN_SLOTS,
   skyAtmosphere: {
     enabled: true,
     goldenHourEnabled: true,
@@ -729,35 +890,42 @@ function normalizeQualityTier(qualityTier) {
 function resolveNextGenSlots(slots, tier) {
   const allowHeavy = tier === 'ultra' || tier === 'high';
   const allowLight = tier !== 'low';
-  const g4aTier = slots.g4a_simplifiedGI.byTier?.[tier];
-  const g4bTier = slots.g4b_volumetricAtmosphere.byTier?.[tier];
-  const g4cTier = slots.g4c_taaTiltShift.byTier?.[tier];
+  const resolveGatedSlot = (name, fallbackEnabled) => {
+    const slot = slots?.[name];
+    if (!slot || typeof slot !== 'object') return { active: false };
+    const tierCfg = slot.byTier?.[tier];
+    const active = Boolean(slot.enabled && (tierCfg ? tierCfg.enabled : fallbackEnabled));
+    return { ...slot, ...(tierCfg ?? {}), active };
+  };
 
-  const g4aActive = Boolean(slots.g4a_simplifiedGI.enabled && (g4aTier ? g4aTier.enabled : allowLight));
-  const g4bActive = Boolean(slots.g4b_volumetricAtmosphere.enabled && (g4bTier ? g4bTier.enabled : allowHeavy));
-  const g4cActive = Boolean(slots.g4c_taaTiltShift.enabled && (g4cTier ? g4cTier.enabled : allowLight));
+  const g4a = resolveGatedSlot('g4a_simplifiedGI', allowLight);
+  const g4b = resolveGatedSlot('g4b_volumetricAtmosphere', allowHeavy);
+  const g4bTier = slots.g4b_volumetricAtmosphere.byTier?.[tier];
+  g4b.raymarchSteps = g4b.active
+    ? (g4bTier?.raymarchSteps ?? (tier === 'ultra'
+      ? slots.g4b_volumetricAtmosphere.raymarchSteps
+      : Math.max(12, Math.round(slots.g4b_volumetricAtmosphere.raymarchSteps * 0.67))))
+    : 0;
+  const g4c = resolveGatedSlot('g4c_taaTiltShift', allowLight);
+  const g4d = resolveGatedSlot('g4d_materialGrain', allowLight);
+  const g4e = resolveGatedSlot('g4e_waterGlint', allowHeavy);
+  const g4f = resolveGatedSlot('g4f_cinematicDayGrade', true);
+  const g4g = resolveGatedSlot('g4g_contactShadows', allowHeavy);
+  if (!g4g.active) g4g.steps = 0;
+  const edgeRange = slots.g4h_voxelEdgeRange;
+  const g4h = edgeRange && typeof edgeRange === 'object'
+    ? { ...edgeRange, active: typeof edgeRange.mode === 'string' && edgeRange.mode !== 'off' }
+    : { mode: 'subtle', fadeEndMeters: null, active: false };
 
   return {
-    g4a_simplifiedGI: {
-      ...slots.g4a_simplifiedGI,
-      ...(g4aTier ?? {}),
-      active: g4aActive,
-    },
-    g4b_volumetricAtmosphere: {
-      ...slots.g4b_volumetricAtmosphere,
-      ...(g4bTier ?? {}),
-      active: g4bActive,
-      raymarchSteps: g4bActive
-        ? (g4bTier?.raymarchSteps ?? (tier === 'ultra'
-          ? slots.g4b_volumetricAtmosphere.raymarchSteps
-          : Math.max(12, Math.round(slots.g4b_volumetricAtmosphere.raymarchSteps * 0.67))))
-        : 0,
-    },
-    g4c_taaTiltShift: {
-      ...slots.g4c_taaTiltShift,
-      ...(g4cTier ?? {}),
-      active: g4cActive,
-    },
+    g4a_simplifiedGI: g4a,
+    g4b_volumetricAtmosphere: g4b,
+    g4c_taaTiltShift: g4c,
+    g4d_materialGrain: g4d,
+    g4e_waterGlint: g4e,
+    g4f_cinematicDayGrade: g4f,
+    g4g_contactShadows: g4g,
+    g4h_voxelEdgeRange: g4h,
   };
 }
 

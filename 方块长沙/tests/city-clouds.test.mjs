@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createCityClouds } from '../src/city-clouds.mjs';
+import { createCityClouds, cloudLayoutUniforms } from '../src/city-clouds.mjs';
 import { createCityLighting } from '../src/city-lighting.mjs';
 
 test('the voxel clouds form a deterministic opaque ring with shaded faces and no ray hits', () => {
@@ -66,4 +66,55 @@ test('rain night switches off stars and shares the low-cloud glow with the sky s
   assert.equal(uniforms.uSkyRain.value,0);
   assert.equal(uniforms.uCityRainNight.value,0);
   light.dispose();
+});
+
+test('city-clouds defaults to HEAD equivalence (cloudShadeContrast=0), supports sun-driven 3-tier shading, and preserves night/rain path', () => {
+  const scene = new THREE.Scene();
+  const clouds = createCityClouds(scene, { cloudCount: 4 });
+  const layout = cloudLayoutUniforms();
+  assert.equal(layout.uCloudCount.value, 72);
+  assert.equal(layout.uCloudAltitude.value, 620);
+  assert.equal(layout.uCloudMinRadius.value, 1800);
+  assert.equal(layout.uCloudMaxRadius.value, 4500);
+
+  const evDefault = clouds.evidence();
+  assert.equal(evDefault.cloudShadeContrast, 0);
+  assert.equal(evDefault.dayFactor, 1);
+  assert.equal(evDefault.allocatedBytes, 0);
+  assert.equal(clouds.mesh.material.userData.cloudUniforms.uCloudShadeContrast.value, 0);
+
+  const mockShader = {
+    uniforms: {},
+    vertexShader: 'void main() {\n#include <project_vertex>\n}',
+    fragmentShader: 'void main() {\n  vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;\n}',
+  };
+  clouds.mesh.material.onBeforeCompile(mockShader);
+  assert.equal(mockShader.uniforms.uCloudShadeContrast.value, 0);
+  assert.match(mockShader.vertexShader, /uniform float uCloudShadeContrast;/);
+  assert.match(mockShader.vertexShader, /if \(uCloudShadeContrast > 0\.0001\) \{[\s\S]*cloudWorldPos4[\s\S]*\} else \{/);
+  assert.match(mockShader.vertexShader, /vCloudWorldNormal/);
+  assert.match(mockShader.fragmentShader, /computeVoxelCloudRadiance/);
+  assert.match(mockShader.fragmentShader, /if \(shadeAmount <= 0\.0001\)\s*\{\s*return baseRadiance;/);
+  assert.match(mockShader.fragmentShader, /floor\(\(vCloudLocalPos\.y \+ 0\.5\) \* 4\.0\)/);
+  assert.match(mockShader.fragmentShader, /backLit/);
+
+  // Sun overhead makes top brighter than bottom when cloudShadeContrast > 0
+  clouds.setCloudShadeContrast(1.0);
+  clouds.setSunDir(new THREE.Vector3(0, 1, 0));
+  assert.equal(clouds.evidence().cloudShadeContrast, 1.0);
+  assert.deepEqual(clouds.evidence().sunDir, [0, 1, 0]);
+  const sunElev = 1.0;
+  const topGain = 1.04 + (1.16 - 1.04) * sunElev;
+  const bottomGain = (0.62 + (0.74 - 0.62) * sunElev) * 0.76;
+  assert.ok(topGain > bottomGain, 'Overhead sun must light top brighter than bottom');
+
+  // Night and rain keep uCloudDayFactor at 0 (HEAD path)
+  clouds.setTime('night', 'clear');
+  assert.equal(clouds.evidence().dayFactor, 0);
+  clouds.setTime('day', 'rain');
+  assert.equal(clouds.evidence().dayFactor, 0);
+  clouds.setTime('day', 'clear');
+  assert.equal(clouds.evidence().dayFactor, 1);
+
+  clouds.dispose();
 });

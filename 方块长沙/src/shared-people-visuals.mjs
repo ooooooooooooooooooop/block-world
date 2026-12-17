@@ -15,6 +15,23 @@ export function peopleVisual({ top, seed = 0 } = {}) {
   return PEOPLE_VISUALS[TOP_RECIPES[top] ?? ((Math.trunc(seed) >>> 0) % PEOPLE_VISUALS.length)];
 }
 
+export const NPC_STREET_ACCESSORIES = Object.freeze([
+  'milk-tea-bag',
+  'folded-umbrella',
+  'delivery-helmet',
+  'sun-hat',
+]);
+
+export function npcStreetAccessory(seed = 0) {
+  let h = (Math.trunc(Number(seed) || 0) + 0x9e3779b9) >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 0x21f0aaad) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 0x735a2d97) >>> 0;
+  h = (h ^ (h >>> 15)) >>> 0;
+  const bucket = h % 100;
+  if (bucket >= 20) return null;
+  return NPC_STREET_ACCESSORIES[bucket % NPC_STREET_ACCESSORIES.length];
+}
+
 const HAIR = ['#372822','#342F31','#644131','#342B2B','#5E5350','#805644','#B4A49B'];
 const TOP = ['#488587','#B66855','#758156','#3C5779','#B78E60','#816D93','#4A6976','#B66E82'];
 const PANTS = ['#343C4E','#53483D','#4E5744','#514C64','#786A5D','#334C58'];
@@ -36,6 +53,7 @@ export function citizenAppearance(seed, appearance = {}) {
     style:roll(0,5), skin:roll(0,5), greyTemples:roll(0,4)===0 ? roll(42,92)/100 : 0,
     frames:roll(0,3)===0 ? choose(FRAMES) : null,
     beard:roll(0,3)===0,
+    streetAccessory:npcStreetAccessory(seed),
   };
   const customColors={hair:choose(HAIR),shirt:choose(TOP),bottoms:choose(PANTS)};
   return {...generated,...appearance,bodyMorph:{...bodyMorph,...appearance.bodyMorph},

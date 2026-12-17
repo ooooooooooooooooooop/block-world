@@ -258,7 +258,7 @@ test('all offered hair styles fit the existing part budgets', () => {
     assert.equal(root.getObjectsByProperty('isPointLight',true).length,0);
     return [surfaces.hair,meshes.length];
   });
-  assert.deepEqual(counts,[[4,34],[7,37],[7,37],[3,33],[4,34],[6,36]]);
+  assert.deepEqual(counts,[[4,36],[7,39],[7,39],[3,35],[4,36],[6,38]]);
 });
 
 test('appearance changes preserve the active rig, camera and held item without disposing shared textures', () => {

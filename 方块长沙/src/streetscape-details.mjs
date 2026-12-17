@@ -12,6 +12,7 @@ import {addEyeLevelStreetscape, intersectionSignalPhase, limitStreetInstances} f
 import {createPlanarIndex} from './planar-index.mjs';
 import {landSurfaceProfile} from './city-surfaces.mjs';
 import {waterHeightAt} from './water-bodies.mjs';
+import { GATE_KIT_SPECS, gateDetailItems, gateEaveGeometry } from './historic-gate-kit.mjs';
 
 // Expressive streetscape & architectural visual details (crosswalks, street trees,
 // planters, benches, storefront awnings, glowing Changsha signs, rooftop boxes).
@@ -24,7 +25,10 @@ const gates = [
   { name:'都正街', key:'-3_1', sourceKey:'node/1955293032', road:'185008691', anchor:[-2332.41,1023.81] },
 ];
 const lanternLevel = {day:0,sunset:.32,night:.78};
-const memorialLabels = Object.values(MEMORIAL_FACADES).map(site=>site.name);
+const memorialLabels = [
+  ...Object.values(MEMORIAL_FACADES).map(site=>site.name),
+  ...gates.map(gate=>gate.name),
+];
 
 function memorialLabelTexture() {
   const canvas=globalThis.document?.createElement('canvas');
@@ -79,7 +83,7 @@ function insideGateChunk(entry,{x,z,radius}) {
 
 function historicDetails(entry, options) {
   const {heightAt,memorials=[],surfaceAt=heightAt,taipingGate} = options;
-  const items=[], colliders=[], evidence=[];
+  const items=[], colliders=[], evidence=[], eaveFrames=[];
   const box=(x,y,z,ry,sx,sy,sz,color,glow=0,label=0,shade=0)=>items.push({
     x:x-entry.originX,y,z:z-entry.originZ,ry,sx,sy,sz,color,glow,label,shade,
   });
@@ -93,32 +97,19 @@ function historicDetails(entry, options) {
     const beamBottom=floor+4.08, lanternBottom=floor+3.48;
     if(!reused){
       for(const foot of feet){
-        box(foot.x,foot.y+.14,foot.z,yaw,.56,.32,.56,0x85776a);
-        box(foot.x,(foot.y+beamBottom)/2,foot.z,yaw,.36,beamBottom-foot.y,.36,0x6d3025);
         colliders.push({kind:'historic-gate-foot',sourceKey:gate.sourceKey,...foot,
           alongX:ux,alongZ:uz,halfAlong:.28,halfAcross:.28,minY:foot.y-.02,maxY:beamBottom});
       }
-      box(x,beamBottom+.18,z,yaw,2*half+.55,.36,.55,0x64342a);
-      box(x,beamBottom+.48,z,yaw,2*half+1.15,.24,.96,0x3d4545);
-      box(x,beamBottom+.65,z,yaw,2*half+.65,.14,.54,0x505854);
-      box(x,beamBottom+.10,z,yaw,Math.min(half,2.4),.52,.60,0x572e25);
+      eaveFrames.push({x,z,ux,uz,half,floor,beamBottom});
     }
-    for(const u of [-.71,-.355,0,.355,.71].map(fraction=>fraction*half)){
-      const lx=x+ux*u,lz=z+uz*u;
-      for(const side of reused?[-1,1]:[0]){
-        const px=lx-uz*side*.78,pz=lz+ux*side*.78;
-        box(px,floor+(reused?4.48:3.98),pz,yaw,.035,reused?1.36:.30,.035,0x754739);
-        box(px,lanternBottom+.29,pz,yaw,.34,.42,.34,0xc93c26,1,0,shade);
-        box(px,lanternBottom+.29,pz,yaw,.42,.30,.42,0xde4e2b,1,0,shade);
-        box(px,lanternBottom+.075,pz,yaw,.12,.15,.12,0x9e281d,.45);
-      }
-    }
-    if(reused){
-      for(const side of [-1,1])box(x-uz*side*.78,floor+5.16,z+ux*side*.78,yaw,2*half,.045,.045,0x754739);
+    const labelIndex = reused ? 0 : memorialLabels.indexOf(gate.name) + 1;
+    const gateItems = gateDetailItems(frame, {floor, beamBottom, lanternBottom, yaw, shade, reused, labelIndex});
+    for(const item of gateItems){
+      box(item.x,item.y,item.z,item.ry,item.sx,item.sy,item.sz,item.color,item.glow,item.label,item.shade);
     }
     const lowest=Math.min(lanternBottom,reused?(taipingGate?.beamBottom??taiping.baseY+taiping.claims.gate.centreClearHeightEstimated):beamBottom-.16);
     evidence.push({...gate,estimated:true,curated:true,reused,floor,lowest,clearance:lowest-floor,
-      span:{x,z,ux,uz,half},feet});
+      span:{x,z,ux,uz,half},feet,eave:!reused,itemCount:gateItems.length});
   }
   if (heightAt && entry.key === taiping.owner) {
     const {key,frame,centreClearWidthEstimated}=taiping.claims.gate;
@@ -138,7 +129,7 @@ function historicDetails(entry, options) {
     box(x,y+2.14,z,yaw,2.40,.08,.19,trim);
     box(x,y+.56,z,yaw,2.30,.13,.125,trim);
   }
-  return {items,colliders,evidence,memorials};
+  return {items,colliders,evidence,memorials,eaveFrames};
 }
 
 const LEAF_COLORS = Object.freeze([0x4c8c4a, 0x5d9e4d, 0x3f7d45, 0x6ba654, 0x7cb05b]);
@@ -780,8 +771,9 @@ if (vMemorialLabel.z > 0.5) {
 vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, vLanternShade));`);
   };
   matHistoric.customProgramCacheKey = () => 'historic-lantern-glow';
+  const matGateEave = new THREE.MeshLambertMaterial({ color: GATE_KIT_SPECS.eave.color });
 
-  const sharedMaterials = [matMarking, matPlanter, matTrunk, matLeaf, matGroundcover, matAccent, matRoof, matSign, matHistoric];
+  const sharedMaterials = [matMarking, matPlanter, matTrunk, matLeaf, matGroundcover, matAccent, matRoof, matSign, matHistoric, matGateEave];
   for (const m of sharedMaterials) m.userData.worldShared = true;
 
   let timeMode = 'day';
@@ -1256,6 +1248,16 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
         Float32Array.from(historic.items,item=>item.label),1));
       Object.assign(historicMesh.userData,{curated:true,gates:historic.evidence,memorials:historic.memorials});
     }
+    const eaveGeometry = gateEaveGeometry(historic.eaveFrames, { x: ox, z: oz });
+    let eaveMesh = null;
+    if (eaveGeometry) {
+      eaveMesh = new THREE.Mesh(eaveGeometry, matGateEave);
+      eaveMesh.name = 'historic-gate-eave';
+      eaveMesh.castShadow = false;
+      eaveMesh.receiveShadow = true;
+      eaveMesh.raycast = () => {};
+      eaveMesh.userData = { decorativeVisual: true, estimated: true, curated: true, role: 'historic-gate-eave' };
+    }
     markings.push(...laneMarks.slice(0,Math.max(0,420-markings.length)));
     const meshes = [
       buildInstancedBoxes(markings, matMarking, 'streetscape-crosswalk'),
@@ -1265,6 +1267,7 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
       buildInstancedBoxes(roofs, matRoof, 'streetscape-roof'),
       buildInstancedBoxes(signs, matSign, 'streetscape-sign'),
       historicMesh,
+      eaveMesh,
     ].filter(Boolean);
 
     const distanceLimits=new Map([
@@ -1320,8 +1323,8 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
       treeContacts: trunks.map(({ x, y, z, ry, sy }) => ({
         x: x + ox, y: y - sy / 2, z: z + oz, yaw: ry, width: 1.3, gradeX: 0, gradeZ: 0,
       })),
-      historic:{mesh:historicMesh,gates:historic.evidence,memorials:historic.memorials,colliders:historic.colliders,
-        drawCalls:Number(Boolean(historicMesh))},
+      historic:{mesh:historicMesh,eaveMesh,gates:historic.evidence,memorials:historic.memorials,colliders:historic.colliders,
+        drawCalls:Number(Boolean(historicMesh))+Number(Boolean(eaveMesh))},
       occupancy: [markings, planters, trunks, leaves, accents, roofs, signs, medium, highGroundcover, highVerges,historic.items]
         .flatMap(items => items.map(item => {
           const x=ox+item.x,z=oz+item.z;

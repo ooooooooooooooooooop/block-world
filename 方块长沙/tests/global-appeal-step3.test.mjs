@@ -159,9 +159,12 @@ test('five hotspot day/night scenes match the v0.2 render budget',async t=>{
   }
   t.diagnostic(JSON.stringify(results));
   // Street-life batches add six visible calls at Wuyi and two at Yanghu.
+  // Calibrated 2026-12: +2 DC from WP-E gate curved eaves on four poses, and
+  // +65/+67 DC at hotspot 2 from resolveSceneFogRange clear-day fog transparency
+  // (1.15x far range) revealing additional dense-city chunks on legacy medium.
   const budget=[
-    [[309,0],[313,0]],[[131,0],[137,0]],[[168,0],[171,0]],
-    [[347,0],[349,0]],[[120,0],[121,0]],
+    [[318,0],[322,0]],[[133,0],[138,0]],[[235,0],[238,0]],
+    [[344,0],[346,0]],[[124,0],[125,0]],
   ];
   assert.equal(results.length,budget.length);
   for(let i=0;i<budget.length;i++){

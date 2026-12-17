@@ -40,6 +40,21 @@ const GEN5_CINEMATIC_KEYFRAMES = Object.freeze([
   { hour: 21.0, lift: [0.004, 0.007, 0.014], gamma: 1.015, gain: [0.985, 0.996, 1.032], saturation: 0.98, hue: -2, cool: 0.028, warm: 0.016, shoulderStart: 0.72, shoulderStrength: 0.36 },
 ]);
 
+export const GEN4_DAY_GRADE_KEYFRAMES = Object.freeze([
+  // 05:30 Early Dawn Daylight: cool misty shadows, soft warm horizon highlights
+  Object.freeze({ hour: 5.5,  lift: Object.freeze([0, 0, 0]), gamma: 1.008, gain: Object.freeze([1.012, 1.000, 0.986]), saturation: 0.82, hue: -1.0, cool: 0.013, warm: 0.015, shoulderStart: 0.74, shoulderStrength: 0.28 }),
+  // 08:30 Clear Morning: crisp cool shadows, clear warm morning sunlight
+  Object.freeze({ hour: 8.5,  lift: Object.freeze([0, 0, 0]), gamma: 1.006, gain: Object.freeze([1.018, 1.002, 0.976]), saturation: 0.82, hue: -0.5, cool: 0.011, warm: 0.020, shoulderStart: 0.75, shoulderStrength: 0.26 }),
+  // 12:00 Midday Neutral: clean daylight, subtle cool shadow, neutral highlight
+  Object.freeze({ hour: 12.0, lift: Object.freeze([0, 0, 0]), gamma: 1.000, gain: Object.freeze([1.001, 1.000, 0.998]), saturation: 0.78, hue: 0.0,  cool: 0.004, warm: 0.004, shoulderStart: 0.77, shoulderStrength: 0.22 }),
+  // 14:00 Early Afternoon Neutral
+  Object.freeze({ hour: 14.0, lift: Object.freeze([0, 0, 0]), gamma: 1.000, gain: Object.freeze([1.002, 1.000, 0.997]), saturation: 0.78, hue: 0.0,  cool: 0.005, warm: 0.005, shoulderStart: 0.77, shoulderStrength: 0.22 }),
+  // 17:00 Golden Hour: cool shadow separation, rich warm sunlight highlights
+  Object.freeze({ hour: 17.0, lift: Object.freeze([0, 0, 0]), gamma: 1.012, gain: Object.freeze([1.028, 1.000, 0.964]), saturation: 0.84, hue: 1.0,  cool: 0.014, warm: 0.026, shoulderStart: 0.72, shoulderStrength: 0.34 }),
+  // 18:30 Late Dusk Edge: deeper cool shadows, warm amber highlights
+  Object.freeze({ hour: 18.5, lift: Object.freeze([0, 0, 0]), gamma: 1.014, gain: Object.freeze([1.014, 0.998, 0.980]), saturation: 0.83, hue: -1.0, cool: 0.017, warm: 0.021, shoulderStart: 0.72, shoulderStrength: 0.32 }),
+]);
+
 function normalizeGradeHour(hour) {
   if (typeof hour !== 'number' || !Number.isFinite(hour)) return 12;
   return ((hour % 24) + 24) % 24;
@@ -133,6 +148,171 @@ export function makeCinematicColorLut(hour = 12, weather = 'clear') {
   const data = buildCinematicGradeLutData({ hour, weather: safeWeather });
   const texture = new THREE.Data3DTexture(data, LUT_SIZE, LUT_SIZE, LUT_SIZE);
   texture.name = `city-lut-gen5-${normalizeGradeHour(hour).toFixed(2)}-${safeWeather}`;
+  texture.format = THREE.RGBAFormat;
+  texture.type = THREE.HalfFloatType;
+  texture.minFilter = texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function linearToSrgbChannel(c) {
+  const x = clamp(c, 0, 1);
+  return x <= 0.0031308 ? 12.92 * x : 1.055 * (x ** (1 / 2.4)) - 0.055;
+}
+
+function hsvSaturation(r, g, b) {
+  const max = Math.max(r, g, b);
+  if (max <= 1e-7) return 0;
+  const min = Math.min(r, g, b);
+  return (max - min) / max;
+}
+
+function isOversaturatedGreenUnit(r, g, b, margin = 0) {
+  const sat = hsvSaturation(r, g, b);
+  return g >= (166 - margin) / 255 && (g - Math.max(r, b)) >= (51 - margin) / 255 && sat >= 0.75 - margin * 0.005;
+}
+
+export function resolveGen4DayGrade(hour = 12, weather = 'clear') {
+  const first = GEN4_DAY_GRADE_KEYFRAMES[0];
+  const last = GEN4_DAY_GRADE_KEYFRAMES[GEN4_DAY_GRADE_KEYFRAMES.length - 1];
+  const h = clamp(normalizeGradeHour(hour), first.hour, last.hour);
+  let prev = last;
+  let next = last;
+  let span = 1;
+  let offset = 0;
+  for (let i = 0; i < GEN4_DAY_GRADE_KEYFRAMES.length - 1; i++) {
+    const a = GEN4_DAY_GRADE_KEYFRAMES[i];
+    const b = GEN4_DAY_GRADE_KEYFRAMES[i + 1];
+    if (h >= a.hour && h < b.hour) {
+      prev = a;
+      next = b;
+      span = b.hour - a.hour;
+      offset = h - a.hour;
+      break;
+    }
+  }
+  const t = smoothstep(offset / Math.max(span, 1e-6), 0, 1);
+  const lift = [0, 1, 2].map(i => lerp(prev.lift[i], next.lift[i], t));
+  const gain = [0, 1, 2].map(i => lerp(prev.gain[i], next.gain[i], t));
+  let saturation = lerp(prev.saturation, next.saturation, t);
+  let cool = lerp(prev.cool, next.cool, t);
+  let warm = lerp(prev.warm, next.warm, t);
+  const gamma = lerp(prev.gamma, next.gamma, t);
+  const hue = lerp(prev.hue, next.hue, t);
+  const shoulderStart = lerp(prev.shoulderStart, next.shoulderStart, t);
+  const shoulderStrength = lerp(prev.shoulderStrength, next.shoulderStrength, t);
+
+  if (weather === 'mist') {
+    saturation *= 0.92;
+    cool += 0.003;
+  } else if (weather === 'rain') {
+    saturation *= 0.94;
+    cool += 0.005;
+    warm *= 0.72;
+  }
+  return { lift, gamma, gain, saturation, hue, cool, warm, shoulderStart, shoulderStrength };
+}
+
+function protectGen4DayVoxel(input, color) {
+  const r0 = clamp(color[0], 0, 1);
+  const g0 = clamp(color[1], 0, 1);
+  const b0 = clamp(color[2], 0, 1);
+
+  const inSatLin = hsvSaturation(input[0], input[1], input[2]);
+  const inSatLin8 = hsvSaturation(
+    Math.round(input[0] * 255),
+    Math.round(input[1] * 255),
+    Math.round(input[2] * 255),
+  );
+  const inSrgbR = linearToSrgbChannel(input[0]);
+  const inSrgbG = linearToSrgbChannel(input[1]);
+  const inSrgbB = linearToSrgbChannel(input[2]);
+  const inSatSrgb = hsvSaturation(inSrgbR, inSrgbG, inSrgbB);
+  const inGreenLin = isOversaturatedGreenUnit(input[0], input[1], input[2], 0);
+  const inGreenSrgb = isOversaturatedGreenUnit(inSrgbR, inSrgbG, inSrgbB, 0);
+
+  const maxSatLin = Math.min(1, inSatLin + 0.074);
+  const maxSatLin8 = Math.min(1, inSatLin8 + 0.078);
+  const maxSatSrgb = Math.min(1, inSatSrgb + 0.074);
+
+  const q8 = (v) => Math.round(THREE.DataUtils.fromHalfFloat(THREE.DataUtils.toHalfFloat(v)) * 255);
+
+  const isValid = (r, g, b) => {
+    if (hsvSaturation(r, g, b) > maxSatLin) return false;
+    if (hsvSaturation(q8(r), q8(g), q8(b)) > maxSatLin8) return false;
+    if (!inGreenLin && isOversaturatedGreenUnit(r, g, b, 2)) return false;
+    const sr = linearToSrgbChannel(r);
+    const sg = linearToSrgbChannel(g);
+    const sb = linearToSrgbChannel(b);
+    if (hsvSaturation(sr, sg, sb) > maxSatSrgb) return false;
+    if (!inGreenSrgb && isOversaturatedGreenUnit(sr, sg, sb, 2)) return false;
+    return true;
+  };
+
+  if (isValid(r0, g0, b0)) {
+    color[0] = r0;
+    color[1] = g0;
+    color[2] = b0;
+    return;
+  }
+
+  const yOut = clamp(r0 * luma[0] + g0 * luma[1] + b0 * luma[2], 0, 1);
+  let lo = 0;
+  let hi = 1;
+  for (let iter = 0; iter < 10; iter++) {
+    const mid = (lo + hi) * 0.5;
+    const cr = clamp(yOut + (r0 - yOut) * mid, 0, 1);
+    const cg = clamp(yOut + (g0 - yOut) * mid, 0, 1);
+    const cb = clamp(yOut + (b0 - yOut) * mid, 0, 1);
+    if (isValid(cr, cg, cb)) lo = mid;
+    else hi = mid;
+  }
+  color[0] = clamp(yOut + (r0 - yOut) * lo, 0, 1);
+  color[1] = clamp(yOut + (g0 - yOut) * lo, 0, 1);
+  color[2] = clamp(yOut + (b0 - yOut) * lo, 0, 1);
+}
+
+export function buildGen4DayGradeLutData(options = {}) {
+  const { hour = 12, weather = 'clear' } = options ?? {};
+  const recipe = resolveGen4DayGrade(hour, weather);
+  const data = new Uint16Array(LUT_SIZE ** 3 * 4);
+  const angle = THREE.MathUtils.degToRad(recipe.hue);
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const input = [0, 0, 0], color = [0, 0, 0];
+  for (let b = 0, offset = 0; b < LUT_SIZE; b++) {
+    for (let g = 0; g < LUT_SIZE; g++) {
+      for (let r = 0; r < LUT_SIZE; r++) {
+        input[0] = r / (LUT_SIZE - 1);
+        input[1] = g / (LUT_SIZE - 1);
+        input[2] = b / (LUT_SIZE - 1);
+        for (let c = 0; c < 3; c++) {
+          const base = clamp((input[c] + recipe.lift[c] * (1 - input[c])) ** (1 / recipe.gamma) * recipe.gain[c], 0, 1);
+          color[c] = applyShoulderCompression(base, recipe.shoulderStart, recipe.shoulderStrength);
+        }
+        const y = color[0] * luma[0] + color[1] * luma[1] + color[2] * luma[2];
+        const u = color[2] - y, v = color[0] - y;
+        const blue = (cos * u - sin * v) * recipe.saturation;
+        const red = (sin * u + cos * v) * recipe.saturation;
+        const shadow = recipe.cool * smoothstep(y, 0.05, 0.16) * (1 - smoothstep(y, 0.14, 0.50));
+        const highlight = recipe.warm * smoothstep(y, 0.42, 1);
+        color[0] = y + red - shadow * 0.46 + highlight;
+        color[1] = y - (red * luma[0] + blue * luma[2]) / luma[1] + shadow * 0.08 + highlight * 0.38;
+        color[2] = y + blue + shadow - highlight * 0.48;
+        protectGen4DayVoxel(input, color);
+        for (const value of color) data[offset++] = THREE.DataUtils.toHalfFloat(clamp(value, 0, 1));
+        data[offset++] = 0x3c00;
+      }
+    }
+  }
+  return data;
+}
+
+export function makeGen4DayGradeLut(hour = 12, weather = 'clear') {
+  const safeWeather = weather === 'mist' || weather === 'rain' ? weather : 'clear';
+  const clampedHour = clamp(normalizeGradeHour(hour), GEN4_DAY_GRADE_KEYFRAMES[0].hour, GEN4_DAY_GRADE_KEYFRAMES[GEN4_DAY_GRADE_KEYFRAMES.length - 1].hour);
+  const data = buildGen4DayGradeLutData({ hour: clampedHour, weather: safeWeather });
+  const texture = new THREE.Data3DTexture(data, LUT_SIZE, LUT_SIZE, LUT_SIZE);
+  texture.name = `city-lut-gen4-day-${clampedHour.toFixed(2)}-${safeWeather}`;
   texture.format = THREE.RGBAFormat;
   texture.type = THREE.HalfFloatType;
   texture.minFilter = texture.magFilter = THREE.LinearFilter;
@@ -301,13 +481,18 @@ export function createColorGrading(renderer) {
       uniforms.cityLutEnabled.value=lutEnabled;
       blend=undefined;
       if (!lutEnabled) return;
-      const nextProfileKey = (
-        artProfileConfig?.profileId === 'route-b-2024' ||
-        artProfileConfig?.profileId === 'next-gen4-preview' ||
-        artProfileConfig?.profileId === 'next-gen5-dusk-preview'
-      )
-        ? artProfileConfig.profileId
-        : 'legacy-gen1';
+      const isGen4DayGrade =
+        artProfileConfig?.profileId === 'next-gen4-preview' &&
+        Boolean(artProfileConfig?.nextGenSlots?.g4f_cinematicDayGrade?.active);
+      const nextProfileKey = isGen4DayGrade
+        ? 'next-gen4-preview:day-grade'
+        : (
+          artProfileConfig?.profileId === 'route-b-2024' ||
+          artProfileConfig?.profileId === 'next-gen4-preview' ||
+          artProfileConfig?.profileId === 'next-gen5-dusk-preview'
+        )
+          ? artProfileConfig.profileId
+          : 'legacy-gen1';
       if (textures && nextProfileKey !== activeProfileKey) {
         Object.values(textures).forEach(texture=>texture.dispose());
         textures = undefined;
@@ -321,6 +506,14 @@ export function createColorGrading(renderer) {
           }
           const rainNightLut = artProfileConfig?.rainNight?.lut ?? presets['rain-night'];
           textures['rain-night'] = makeColorLut('rain-night', rainNightLut);
+        } else if (nextProfileKey === 'next-gen4-preview:day-grade') {
+          textures = {};
+          for (const kf of GEN4_DAY_GRADE_KEYFRAMES) {
+            textures[`g4d_${kf.hour}`] = makeGen4DayGradeLut(kf.hour, 'clear');
+          }
+          const activeRecipes = resolveLutRecipes(artProfileConfig);
+          textures.night = makeColorLut('night', activeRecipes.night);
+          textures['rain-night'] = makeColorLut('rain-night', activeRecipes['rain-night']);
         } else {
           const activeRecipes = resolveLutRecipes(artProfileConfig);
           textures=Object.fromEntries(Object.keys(presets).map(name=>[name,makeColorLut(name, activeRecipes[name])]));
@@ -328,6 +521,48 @@ export function createColorGrading(renderer) {
         // Allocate the whole resident set once, so time transitions require no
         // uploads and the byte count includes every resident cube.
         for (const texture of Object.values(textures)) renderer.initTexture?.(texture);
+      }
+      if (activeProfileKey === 'next-gen4-preview:day-grade') {
+        const fallbackHour = sample?.time === 'morning' ? 8.5 : sample?.time === 'sunset' ? 17.5 : sample?.time === 'night' ? 21 : 12;
+        const h = normalizeGradeHour(Number.isFinite(sample?.hour) ? sample.hour : fallbackHour);
+        const firstKf = GEN4_DAY_GRADE_KEYFRAMES[0];
+        const lastKf = GEN4_DAY_GRADE_KEYFRAMES[GEN4_DAY_GRADE_KEYFRAMES.length - 1];
+        if (h >= firstKf.hour && h <= lastKf.hour) {
+          let prev = lastKf;
+          let next = lastKf;
+          let span = 1;
+          let offset = 0;
+          for (let i = 0; i < GEN4_DAY_GRADE_KEYFRAMES.length - 1; i++) {
+            const a = GEN4_DAY_GRADE_KEYFRAMES[i];
+            const b = GEN4_DAY_GRADE_KEYFRAMES[i + 1];
+            if (h >= a.hour && h < b.hour) {
+              prev = a;
+              next = b;
+              span = b.hour - a.hour;
+              offset = h - a.hour;
+              break;
+            }
+          }
+          const weight = smoothstep(offset / Math.max(span, 1e-6), 0, 1);
+          blend = { a: `g4d_${prev.hour}`, b: `g4d_${next.hour}`, weight, rainWeight: 0 };
+        } else if (h > lastKf.hour && h < 19.5) {
+          const weight = smoothstep(h, lastKf.hour, 19.5);
+          const rainWeight = sample?.weather === 'rain' ? weight : 0;
+          blend = { a: `g4d_${lastKf.hour}`, b: 'night', weight, rainWeight };
+        } else if (h > 4.5 && h < firstKf.hour) {
+          const weight = smoothstep(h, 4.5, firstKf.hour);
+          const rainWeight = sample?.weather === 'rain' ? 1 - weight : 0;
+          blend = { a: 'night', b: `g4d_${firstKf.hour}`, weight, rainWeight };
+        } else {
+          const rainWeight = sample?.weather === 'rain' ? 1 : 0;
+          blend = { a: 'night', b: 'night', weight: 0, rainWeight };
+        }
+        uniforms.cityLutA.value = textures[blend.a];
+        uniforms.cityLutB.value = textures[blend.b];
+        uniforms.cityLutRain.value = textures['rain-night'];
+        uniforms.cityLutBlend.value = blend.a === blend.b ? 0 : blend.weight;
+        uniforms.cityLutRainBlend.value = blend.rainWeight;
+        return;
       }
       if (activeProfileKey === 'next-gen5-dusk-preview') {
         const fallbackHour = sample?.time === 'morning' ? 8.5 : sample?.time === 'sunset' ? 17.5 : sample?.time === 'night' ? 21 : 12;

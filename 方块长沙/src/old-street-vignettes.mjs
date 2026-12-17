@@ -445,6 +445,25 @@ function createInstancedQuadMaterial(texture, blending) {
   });
 }
 
+const HEAT_SOURCE_OFFSETS = Object.freeze({
+  'noodle-steam': Object.freeze([0.0, 0.92, 0.0]),
+  'stinky-tofu-smoke': Object.freeze([0.22, 0.94, 0.0]),
+  'sugar-oil-baba': Object.freeze([0.18, 0.90, 0.0]),
+  'bbq-charcoal': Object.freeze([0.0, 0.84, 0.0]),
+  'street-performer': Object.freeze([0.0, 0.0, 0.0]),
+  'teahouse-zipai': Object.freeze([0.0, 0.78, 0.0]),
+});
+
+/**
+ * Local [dx, dy, dz] offset (before facing rotation) from stall origin to
+ * the top surface center of its heat/steam source (pot, charcoal grill, kettle).
+ * All offsets are authored estimates aligned with old-street-stalls.mjs.
+ */
+export function getHeatSourceOffset(kind) {
+  const off = HEAT_SOURCE_OFFSETS[kind];
+  return off ? [off[0], off[1], off[2]] : [0, 0, 0];
+}
+
 const EMITTER_CONFIGS = Object.freeze({
   'noodle-steam': Object.freeze({
     color: [0.95, 0.96, 0.98],
@@ -597,12 +616,21 @@ export function createOldStreetVignettes(options = {}) {
     const position = parsePosition(raw.position);
     const facing = Number.isFinite(raw.facing) ? raw.facing : 0;
     const cfg = EMITTER_CONFIGS[raw.kind];
+    const [hdx, hdy, hdz] = getHeatSourceOffset(raw.kind);
+    const cosF = Math.cos(facing);
+    const sinF = Math.sin(facing);
+    const heatWorldOffset = {
+      x: hdx * cosF + hdz * sinF,
+      y: hdy,
+      z: -hdx * sinF + hdz * cosF,
+    };
 
     const site = {
       id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `${raw.kind}-${i}`,
       kind: raw.kind,
       position,
       facing,
+      heatWorldOffset,
       seed,
       rand,
       cfg,
@@ -873,9 +901,9 @@ export function createOldStreetVignettes(options = {}) {
     smokeAlive[slotIndex] = 1;
     smokeAge[slotIndex] = 0;
     smokeLife[slotIndex] = (cfg.lifeMin + r() * (cfg.lifeMax - cfg.lifeMin)) * lifeMul;
-    smokePx[slotIndex] = site.position.x + Math.cos(angle) * radius;
-    smokePy[slotIndex] = site.position.y + 0.12 + r() * 0.12;
-    smokePz[slotIndex] = site.position.z + Math.sin(angle) * radius;
+    smokePx[slotIndex] = site.position.x + site.heatWorldOffset.x + Math.cos(angle) * radius;
+    smokePy[slotIndex] = site.position.y + site.heatWorldOffset.y + 0.04 + r() * 0.08;
+    smokePz[slotIndex] = site.position.z + site.heatWorldOffset.z + Math.sin(angle) * radius;
     smokeVx[slotIndex] = (r() - 0.5) * 0.18;
     smokeVy[slotIndex] = cfg.vyMin + r() * (cfg.vyMax - cfg.vyMin);
     smokeVz[slotIndex] = (r() - 0.5) * 0.18;
@@ -897,9 +925,9 @@ export function createOldStreetVignettes(options = {}) {
       sparkAlive[idx] = 1;
       sparkAge[idx] = 0;
       sparkLife[idx] = 0.45 + r() * 0.65;
-      sparkPx[idx] = site.position.x + (r() - 0.5) * 0.45;
-      sparkPy[idx] = site.position.y + 0.16;
-      sparkPz[idx] = site.position.z + (r() - 0.5) * 0.45;
+      sparkPx[idx] = site.position.x + site.heatWorldOffset.x + (r() - 0.5) * 0.45;
+      sparkPy[idx] = site.position.y + site.heatWorldOffset.y + 0.06;
+      sparkPz[idx] = site.position.z + site.heatWorldOffset.z + (r() - 0.5) * 0.45;
       sparkVx[idx] = Math.cos(angle) * speedH;
       sparkVy[idx] = 1.6 + r() * 2.0;
       sparkVz[idx] = Math.sin(angle) * speedH;
@@ -1139,9 +1167,9 @@ export function createOldStreetVignettes(options = {}) {
         writeBillboardMatrix(
           glowMesh,
           glowDrawCount,
-          site.position.x,
-          site.position.y + 0.08,
-          site.position.z,
+          site.position.x + site.heatWorldOffset.x,
+          site.position.y + site.heatWorldOffset.y + 0.03,
+          site.position.z + site.heatWorldOffset.z,
           scale,
           scale,
           0,

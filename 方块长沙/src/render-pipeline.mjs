@@ -228,7 +228,7 @@ export function createRenderPipeline(renderer) {
   let externalTaaActive=false, lastTaaActive=false, hasPrevViewProjection=false, lastJitter=null;
   let g4MemoryProviders={}, lastG4AllocatedSnapshot=null;
 
-  const G4_MEMORY_KEYS=['gi','volumetric','taa','cloudShadows','waterMicro','cityLife'];
+  const G4_MEMORY_KEYS=['gi','volumetric','taa','cloudShadows','contactShadows','waterMicro','cityLife'];
 
   function normalizeNonNegativeInt(value) {
     return Number.isFinite(value) && value > 0 ? Math.round(value) : 0;

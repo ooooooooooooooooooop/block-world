@@ -3,6 +3,7 @@ import {LOCAL_PLACES,rainSurfaceProfile,waterfrontWaveProfile} from './place-sou
 import {createCityMusic,musicTrack} from './city-music.mjs';
 import {SCOOTER_PART_IDS} from './scooter-model.mjs';
 import {vehicleSpec} from './vehicle-contract.mjs';
+import {EVENT_CUES,renderEventCue} from './city-audio-event-cues.mjs';
 
 // A few continuous, non-positional background beds. Region owners hold geometry,
 // not audio devices. These restrained synthetic beds are replaceable at S7.
@@ -133,6 +134,10 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
  const stallEventIds=new Set();
  const stallEventOrder=[];
  let stallPlayed=0,lastStallCue=null;
+ const eventVoices=new Set();
+ const eventLastAt=new Map();
+ const eventCueCounts=new Map();
+ let eventPlayed=0,lastEventCue=null;
  let passing=null,lastStep=0,enclosure=-1;
  function streetVoice(frequency,q,pan,loop=false){
   const nodes=[];
@@ -209,7 +214,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
  function between([a,b]){return a+(b-a)*random();}
  function countNodes(){
   return disposed?0:baseNodes+(crowd?3:0)+(lfo?1:0)+modulations.reduce((n,m)=>n+m.depths.length+1,0)+(event?2:0)+(rain?4:0)+(bikeNoise?3:0)+(bell?3:0)+(motor?2:0)+(reverseCue?2:0)+
-   (passing?.nodes.length??0)+[...stepVoices].reduce((sum,voice)=>sum+voice.nodes.length,0)+[...fishingVoices].reduce((sum,voice)=>sum+voice.nodes.length,0)+[...stallVoices].reduce((sum,voice)=>sum+voice.nodes.length,0);
+   (passing?.nodes.length??0)+[...stepVoices].reduce((sum,voice)=>sum+voice.nodes.length,0)+[...fishingVoices].reduce((sum,voice)=>sum+voice.nodes.length,0)+[...stallVoices].reduce((sum,voice)=>sum+voice.nodes.length,0)+[...eventVoices].reduce((sum,voice)=>sum+voice.nodes.length,0);
  }
  function recordPeak(){peakNodes=Math.max(peakNodes,countNodes());}
  if(enabled.activity){
@@ -713,6 +718,51 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
    return false;
   }
  }
+ function releaseEventVoice(voice){
+  if(!voice)return;
+  for(const src of voice.sources){src.onended=null;stop(src);}
+  for(const node of voice.nodes)disconnect(node);
+  const remaining=Math.max(0,(eventCueCounts.get(voice.cue)??1)-1);
+  if(remaining>0)eventCueCounts.set(voice.cue,remaining);else eventCueCounts.delete(voice.cue);
+  eventVoices.delete(voice);
+ }
+ function releaseAllEventVoices(){
+  for(const voice of [...eventVoices])releaseEventVoice(voice);
+  eventCueCounts.clear();
+ }
+ function pruneEventVoices(now=Number.isFinite(context.currentTime)?context.currentTime:0){
+  for(const voice of [...eventVoices])if(voice.end<=now)releaseEventVoice(voice);
+ }
+ function playEventCue(id,options={},whenSec){
+  if(typeof id!=='string'||!Object.hasOwn(EVENT_CUES,id))return false;
+  if(disposed||!running)return false;
+  const spec=EVENT_CUES[id];
+  const now=Number.isFinite(context.currentTime)?context.currentTime:0;
+  pruneEventVoices(now);
+  if(eventVoices.size>=12)return false;
+  if((eventCueCounts.get(id)??0)>=spec.maxVoices)return false;
+  const previousAt=eventLastAt.get(id);
+  if(previousAt!==undefined&&now-previousAt<spec.cooldown)return false;
+  const delaySec=Number.isFinite(options?.delaySec)?Math.max(0,options.delaySec):0;
+  let startAt=now+delaySec;
+  if(Number.isFinite(options?.when))startAt=Math.max(now,options.when);
+  if(Number.isFinite(whenSec))startAt=Math.max(now,whenSec);
+  let rendered=null;
+  try{rendered=renderEventCue(context,output,buffer,id,{...options,when:startAt});}catch{rendered=null;}
+  if(!rendered)return false;
+  const sources=Array.isArray(rendered.sources)?rendered.sources:[];
+  const nodes=Array.isArray(rendered.nodes)?rendered.nodes:[];
+  const end=Number.isFinite(rendered.end)?rendered.end:startAt+spec.duration;
+  const voice={cue:id,sources,nodes,end};
+  eventVoices.add(voice);
+  eventLastAt.set(id,now);
+  eventCueCounts.set(id,(eventCueCounts.get(id)??0)+1);
+  eventPlayed++;lastEventCue=id;
+  const lastSource=sources.at(-1);
+  if(lastSource)lastSource.onended=()=>releaseEventVoice(voice);
+  recordPeak();
+  return true;
+ }
  function ringBikeBell(loadout){
   const now=context.currentTime;
   if(disposed||!running||bell||now-bellAt<.45||typeof context.createOscillator!=='function')return false;
@@ -815,7 +865,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   if(next===running)return;
   running=next;
   if(running){startModulation();return;}
-  resetEcology();stopModulation();releaseRain();releaseVehicleAudio();releaseAllFishingVoices();releaseAllStallVoices();raining=false;
+  resetEcology();stopModulation();releaseRain();releaseVehicleAudio();releaseAllFishingVoices();releaseAllStallVoices();releaseAllEventVoices();raining=false;
   for(const voice of stepVoices)releaseStreetVoice(voice);
   if(passing){releaseStreetVoice(passing);passing=null;}
   for(const voice of voices){resetParam(voice.gain.gain,0);voice.target=0;voice.appliedGain=0;}
@@ -836,9 +886,10 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   voice.appliedGain=effective;voice.gain.gain.setTargetAtTime(effective,context.currentTime,customFade);
  }
  return{
-  setRunning,ringBikeBell,playFishingCue,playStallCue,footstep,
+  setRunning,ringBikeBell,playFishingCue,playStallCue,playEventCue,footstep,
   update(mix,scene){
    if(disposed||running===false)return;
+   if(eventVoices.size)pruneEventVoices(Number.isFinite(context.currentTime)?context.currentTime:0);
    const placeId=scene?.place?.placeId;
    const beds=placeBeds(placeId),weight=unit(scene?.place?.weight);
    const placeMix=(kind,base)=>{
@@ -883,7 +934,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
    if(running===false)resetParam(duckGain.gain,unit(value));
    else duckGain.gain.setTargetAtTime(unit(value),context.currentTime,fadeTime);
   },
-  silence(){if(!disposed){releaseVehicleAudio();releaseAllFishingVoices();releaseAllStallVoices();output.gain.cancelScheduledValues(0);output.gain.value=0;}},
+  silence(){if(!disposed){releaseVehicleAudio();releaseAllFishingVoices();releaseAllStallVoices();releaseAllEventVoices();output.gain.cancelScheduledValues(0);output.gain.value=0;}},
   evidence:()=>({voices:disposed?0:voices.length,bufferBytes:disposed?0:buffer.length*buffer.numberOfChannels*4,fadeTimeConstant:fade,targets:Object.fromEntries(voices.map(v=>[v.kind,v.target])),gains:Object.fromEntries(voices.map(v=>[v.kind,v.gain.gain.value])),master:output.gain.value,duck:duckGain.gain.value,disposed,
    soundscape:{supported,enabled:{...enabled},running:Boolean(running),nodes:countNodes(),peakNodes,lfo:Boolean(lfo),crowdTarget:crowd?.target??0,
     rain:{active:Boolean(rain),target:rain?.target??0,cutoff:rain?.cutoff??0,failures:rainFailures},
@@ -891,12 +942,14 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
    street:{lastStep,activeSteps:stepVoices.size,passing:Boolean(passing),enclosure},
    fishing:{active:fishingVoices.size,played:fishingPlayed,lastCue:lastFishingCue},
    stall:{active:stallVoices.size,played:stallPlayed,lastCue:lastStallCue},
+   events:{active:eventVoices.size,played:eventPlayed,lastCue:lastEventCue},
    acoustics:{rainSurface:rainSurfaceState,waterfront:waterfrontState,underground:{...undergroundState}}}}),
   dispose(){
    if(disposed)return;
    setRunning(false);disposed=true;
    fishingLastAt.clear();fishingEventIds.clear();fishingEventOrder.length=0;
    stallLastAt.clear();stallEventIds.clear();stallEventOrder.length=0;
+   eventLastAt.clear();eventCueCounts.clear();
    for(const v of voices){stop(v.source);disconnect(v.filter);disconnect(v.highpass);disconnect(v.gain);}
    if(crowd){stop(crowd.source);disconnect(crowd.filter);disconnect(crowd.gain);crowd=null;}
    voices.length=0;water=foliage=room=null;disconnect(output);disconnect(duckGain);buffer=null;
@@ -1172,6 +1225,7 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
   ringBikeBell:loadout=>Boolean(!pending&&wantsAmbience()&&context?.state==='running'&&graph?.ringBikeBell(loadout)),
   playFishingCue:(cue,options)=>Boolean(!pending&&wantsAmbience()&&context?.state==='running'&&graph?.playFishingCue(cue,options)),
   playStallCue:(cue,options)=>Boolean(!pending&&wantsAmbience()&&context?.state==='running'&&graph?.playStallCue(cue,options)),
+  playEventCue:(id,options,whenSec)=>Boolean(!pending&&wantsAmbience()&&context?.state==='running'&&graph?.playEventCue(id,options,whenSec)),
   preferences:()=>({...pref}),
   needsUnlock:()=>Boolean(wantsContext()&&context&&['suspended','interrupted'].includes(context.state)),
   async unlock(){await reconcile({gesture:true});},

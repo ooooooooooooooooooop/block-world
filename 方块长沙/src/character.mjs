@@ -4,13 +4,13 @@ import {PLAYER_APPEARANCE_OPTIONS, normalizePlayerAppearance} from './player-app
 import {vehicleProfile} from './scooter-contract.mjs';
 import {applyScooterPose, scooterSteer} from './scooter-model.mjs';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
-import {peopleVisual} from './shared-people-visuals.mjs';
+import {peopleVisual, npcStreetAccessory} from './shared-people-visuals.mjs';
 import {resolveBodyMetrics} from './character-freedom.mjs';
 import {createCharacterDecal} from './character-decal.mjs';
 import {groundGait, MOVE_SPEED, RUN_SPEED} from './motion.mjs';
 
 export const CHARACTER_PART_BUDGET = 48;
-export const CHARACTER_SURFACE_PART_LIMITS = Object.freeze({cloth:20,skin:5,flat:7,hair:7,leather:4,glow:1});
+export const CHARACTER_SURFACE_PART_LIMITS = Object.freeze({cloth:20,skin:7,flat:7,hair:7,leather:4,glow:1});
 // Authored geometry uses the original metre coordinates. Camera consumers
 // that do not yet have a rig use the standing eye of the current default body.
 export const CHARACTER_REFERENCE_EYE_Y = 1.611;
@@ -77,6 +77,29 @@ const EYE_SHAPES = [
 const EYE_SPACING = [.046,.038,.055];
 const MOUTH_SHAPES = [[1,1,1.534],[1.54,.75,1.539],[.66,2.3,1.53]];
 
+export const EXPRESSION_TRANSFORMS = Object.freeze({
+  eyes: Object.freeze({
+    neutral: Object.freeze({ whiteScale: [1, 1, 1], pupilScale: [1, 1, 1], whiteOffset: [0, 0, 0], pupilOffset: [0, 0, 0], rotZ: 0, swapInk: false, pupilHidden: false, winkSide: 0, pupilColor: null }),
+    blink: Object.freeze({ whiteScale: [1, 0.18, 1], pupilScale: [1, 1, 1], whiteOffset: [0, 0, 0], pupilOffset: [0, 0, 0], rotZ: 0, swapInk: false, pupilHidden: true, winkSide: 0, pupilColor: null }),
+    happy: Object.freeze({ whiteScale: [1, 0.3, 1], pupilScale: [1, 1, 1], whiteOffset: [0, 0.004, 0], pupilOffset: [0, 0, 0], rotZ: 0.25, swapInk: true, pupilHidden: true, winkSide: 0, pupilColor: null }),
+    wide: Object.freeze({ whiteScale: [1.35, 1.35, 1], pupilScale: [0.8, 0.8, 1], whiteOffset: [0, 0, 0], pupilOffset: [0, 0, 0], rotZ: 0, swapInk: false, pupilHidden: false, winkSide: 0, pupilColor: null }),
+    wink: Object.freeze({ whiteScale: [1, 0.18, 1], pupilScale: [1, 1, 1], whiteOffset: [0, 0, 0], pupilOffset: [0, 0, 0], rotZ: 0, swapInk: false, pupilHidden: true, winkSide: 1, pupilColor: null }),
+    squint: Object.freeze({ whiteScale: [1, 0.28, 1], pupilScale: [1, 1, 1], whiteOffset: [0, 0, 0], pupilOffset: [0, 0, 0], rotZ: -0.35, swapInk: true, pupilHidden: true, winkSide: 0, pupilColor: null }),
+    heart: Object.freeze({ whiteScale: [1, 1, 1], pupilScale: [1.5, 1.5, 1], whiteOffset: [0, 0, 0], pupilOffset: [0, 0, 0], rotZ: 0, swapInk: false, pupilHidden: false, winkSide: 0, pupilColor: 0xe0475b }),
+    determined: Object.freeze({ whiteScale: [1, 0.7, 1], pupilScale: [1, 0.85, 1], whiteOffset: [0, -0.002, 0], pupilOffset: [0, -0.001, 0], rotZ: -0.18, swapInk: false, pupilHidden: false, winkSide: 0, pupilColor: null }),
+  }),
+  mouth: Object.freeze({
+    neutral: Object.freeze({ scale: [1, 1, 1], offset: [0, 0, 0], rotZ: 0, color: null }),
+    smile: Object.freeze({ scale: [1.3, 1, 1], offset: [0, 0.003, 0], rotZ: 0, color: null }),
+    grin: Object.freeze({ scale: [1.5, 2.2, 1], offset: [0, 0, 0], rotZ: 0, color: 0x8c2d38 }),
+    open: Object.freeze({ scale: [1.0, 3.0, 1], offset: [0, 0, 0], rotZ: 0, color: null }),
+    o: Object.freeze({ scale: [0.7, 2.4, 1], offset: [0, 0, 0], rotZ: 0, color: null }),
+    smirk: Object.freeze({ scale: [1.1, 1, 1], offset: [0.008, 0, 0], rotZ: 0.18, color: null }),
+    slurp: Object.freeze({ scale: [0.6, 1.6, 1.25], offset: [0, -0.004, -0.002], rotZ: 0, color: null }),
+    flat: Object.freeze({ scale: [1, 0.6, 1], offset: [0, 0, 0], rotZ: 0, color: null }),
+  }),
+});
+
 function setShirtTrim(trimColor, shirtColor) {
   const darkShirt = shirtColor.getHSL({}).l < 0.42;
   trimColor.copy(shirtColor).lerp(new THREE.Color(darkShirt ? 0xffffff : 0x20242a), darkShirt ? 0.52 : 0.34);
@@ -113,9 +136,12 @@ const STREET_PROPS = {
   'torn-ferry-ticket': [[.24,.025,.14,0,0,0,0xe3cd9e],[.18,.027,.025,0,0,.034,0x8d4843]],
   'glowing-breeze-bottle': [[.14,.22,.14,0,0,0,0x66c9b5],[.08,.06,.08,0,.13,0,0xd6b369]],
   'tea-cup': [[.18,.24,.18,0,0,0,0x4d9d87],[.20,.04,.20,0,.11,0,0xe0c78b]],
+  'milk-tea-bag': [[.16,.18,.11,0,0,0,0xd7b98e],[.11,.15,.11,0,.04,0,0xe8efe8],[.02,.10,.02,.015,.13,0,0x4c7c6b]],
+  'folded-umbrella': [[.05,.24,.05,0,-.12,0,0x4d738a],[.026,.06,.026,0,.02,0,0x2f343a]],
 };
 const PROP_SCALE = {'tofu-cup':.48,'noodle-bowl':.57,'tea-cup':.42,
-  'fish-trophy':.68,'red-crayfish':.58,'sandy-slipper':.71,'torn-ferry-ticket':.53,'glowing-breeze-bottle':.52};
+  'fish-trophy':.68,'red-crayfish':.58,'sandy-slipper':.71,'torn-ferry-ticket':.53,'glowing-breeze-bottle':.52,
+  'milk-tea-bag':.55,'folded-umbrella':.65};
 
 const DEFAULT_FISH_TROPHY_COLORS = Object.freeze({
   body: 0x8eb8b2,
@@ -354,10 +380,12 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   setShirtTrim(trim.color, shirtColor);
   const eyeWhite = material(EYE_WHITE,null,surfaces);
   const ink = material(EYE_INK,null,surfaces);
+  const pupilMat = material(EYE_INK,null,surfaces);
+  const mouthMat = material(EYE_INK,null,surfaces);
   const shoe = material(SHOE,'leather',surfaces);
   const capTint=isNpc&&colors.hat&&appearance.outerwear===2?material(colors.hat,'cloth',surfaces):trim;
   const bagTint=isNpc&&colors.bag&&(appearance.bag??(style===1?1:0))?material(colors.bag,'cloth',surfaces):trim;
-  if(isNpc)for(const [slot,mat] of Object.entries({skin,hair,iris:ink,shirt,trim,bottoms:trousers,shoes:shoe})){
+  if(isNpc)for(const [slot,mat] of Object.entries({skin,hair,iris:pupilMat,shirt,trim,bottoms:trousers,shoes:shoe})){
     if(colors[slot])mat.color.set(colors[slot]);
   }
   const root = new THREE.Group();
@@ -384,11 +412,11 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   const eyes = [];
   for (const side of [-1, 1]) {
     const white = box(headFrame, 'eye-white', .024,.017,.006,side*EYE_SPACING[0],eyeY,-.092,eyeWhite);
-    const pupil = box(headFrame, 'eye-pupil', .011,.013,.004,side*EYE_SPACING[0],eyeY,-.096,ink);
+    const pupil = box(headFrame, 'eye-pupil', .011,.013,.004,side*EYE_SPACING[0],eyeY,-.096,pupilMat);
     eyes.push({side, white, pupil});
   }
   box(headFrame, 'nose', .028,.037,.033,0,1.575,-.099,skin);
-  const mouth = box(headFrame, 'mouth', .039,.009,.006,0,MOUTH_SHAPES[0][2],-.092,ink);
+  const mouth = box(headFrame, 'mouth', .039,.009,.006,0,MOUTH_SHAPES[0][2],-.092,mouthMat);
   let hairStyle = customPlayer?.hairStyle??appearance?.style??style;
   addHair(headFrame, hairStyle, hair,recipe,isNpc);
   if(isNpc&&appearance?.greyTemples){
@@ -426,6 +454,135 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   }
   if (customPlayer) applyFace(customPlayer);
 
+  const faceSeed = ((Math.trunc(Number(variant) || 0) * 2654435761) ^ (isNpc ? 0x9e3779b9 : 0x517cc1b7)) >>> 0;
+  const blinkHash = Math.imul(faceSeed ^ (faceSeed >>> 16), 0x45d9f3b) >>> 0;
+  const blinkPeriod = 2.8 + (blinkHash % 181) / 100;
+  const blinkPhase = ((blinkHash >>> 8) % 1000) / 1000 * blinkPeriod;
+  const capturePart = (mesh) => ({
+    mesh,
+    position: mesh.position.clone(),
+    scale: mesh.scale.clone(),
+    rotation: mesh.rotation.clone(),
+    material: mesh.material,
+    visible: mesh.visible,
+    renderEnabled: mesh.userData.renderEnabled,
+  });
+  let faceBaseline = null;
+  function captureFaceBaseline() {
+    faceBaseline = {
+      eyes: eyes.map(({side, white, pupil}) => ({side, white: capturePart(white), pupil: capturePart(pupil)})),
+      mouth: capturePart(mouth),
+      pupilColor: pupilMat.color.getHex(),
+      mouthColor: mouthMat.color.getHex(),
+    };
+  }
+  function restorePart(base) {
+    const {mesh} = base;
+    mesh.position.copy(base.position);
+    mesh.scale.copy(base.scale);
+    mesh.rotation.copy(base.rotation);
+    mesh.material = base.material;
+    mesh.visible = base.visible;
+    if (base.renderEnabled === undefined) delete mesh.userData.renderEnabled;
+    else mesh.userData.renderEnabled = base.renderEnabled;
+  }
+  function restoreFaceBaseline() {
+    if (!faceBaseline) return;
+    for (const entry of faceBaseline.eyes) {
+      restorePart(entry.white);
+      restorePart(entry.pupil);
+    }
+    restorePart(faceBaseline.mouth);
+    pupilMat.color.setHex(faceBaseline.pupilColor);
+    mouthMat.color.setHex(faceBaseline.mouthColor);
+  }
+  function applyEyeTransform(eyeKey) {
+    const spec = EXPRESSION_TRANSFORMS.eyes[eyeKey] ?? EXPRESSION_TRANSFORMS.eyes.neutral;
+    for (const entry of faceBaseline.eyes) {
+      const {side, white, pupil} = entry;
+      restorePart(white);
+      restorePart(pupil);
+      if (spec.winkSide && side !== spec.winkSide) continue;
+      white.mesh.scale.set(
+        white.scale.x * spec.whiteScale[0],
+        white.scale.y * spec.whiteScale[1],
+        white.scale.z * spec.whiteScale[2],
+      );
+      white.mesh.position.set(
+        white.position.x + side * spec.whiteOffset[0],
+        white.position.y + spec.whiteOffset[1],
+        white.position.z + spec.whiteOffset[2],
+      );
+      white.mesh.rotation.z = white.rotation.z + side * spec.rotZ;
+      if (spec.swapInk) white.mesh.material = ink;
+      pupil.mesh.scale.set(
+        pupil.scale.x * spec.pupilScale[0],
+        pupil.scale.y * spec.pupilScale[1],
+        pupil.scale.z * spec.pupilScale[2],
+      );
+      pupil.mesh.position.set(
+        pupil.position.x + side * spec.pupilOffset[0],
+        pupil.position.y + spec.pupilOffset[1],
+        pupil.position.z + spec.pupilOffset[2],
+      );
+      if (spec.pupilHidden) {
+        pupil.mesh.visible = false;
+        pupil.mesh.userData.renderEnabled = false;
+      }
+    }
+    pupilMat.color.setHex(spec.pupilColor ?? faceBaseline.pupilColor);
+  }
+  function applyMouthTransform(mouthKey) {
+    const spec = EXPRESSION_TRANSFORMS.mouth[mouthKey] ?? EXPRESSION_TRANSFORMS.mouth.neutral;
+    const base = faceBaseline.mouth;
+    restorePart(base);
+    base.mesh.scale.set(
+      base.scale.x * spec.scale[0],
+      base.scale.y * spec.scale[1],
+      base.scale.z * spec.scale[2],
+    );
+    base.mesh.position.set(
+      base.position.x + spec.offset[0],
+      base.position.y + spec.offset[1],
+      base.position.z + spec.offset[2],
+    );
+    base.mesh.rotation.z = base.rotation.z + spec.rotZ;
+    mouthMat.color.setHex(spec.color ?? faceBaseline.mouthColor);
+  }
+  captureFaceBaseline();
+
+  let activeExpression = null;
+  let autoBlinkActive = false;
+  function setFaceExpression(frame) {
+    if (frame == null) {
+      if (activeExpression !== null || autoBlinkActive) {
+        activeExpression = null;
+        autoBlinkActive = false;
+        restoreFaceBaseline();
+      } else {
+        restoreFaceBaseline();
+      }
+      return;
+    }
+    const nextEyes = frame.blink ? 'blink' : (frame.eyes ?? 'neutral');
+    const nextMouth = frame.mouth ?? 'neutral';
+    if (activeExpression && activeExpression.eyes === nextEyes && activeExpression.mouth === nextMouth) {
+      return;
+    }
+    activeExpression = {eyes: nextEyes, mouth: nextMouth};
+    autoBlinkActive = false;
+    applyEyeTransform(nextEyes);
+    applyMouthTransform(nextMouth);
+  }
+  function updateFace(timeS) {
+    if (activeExpression !== null) return;
+    const t = Number.isFinite(timeS) && timeS >= 0 ? timeS : 0;
+    const isBlinking = ((t + blinkPhase) % blinkPeriod) < 0.12;
+    if (isBlinking === autoBlinkActive) return;
+    autoBlinkActive = isBlinking;
+    applyEyeTransform(isBlinking ? 'blink' : 'neutral');
+  }
+
   let currentPlayer = customPlayer;
   function setPlayerAppearance(value) {
     const next = normalizePlayerAppearance(value);
@@ -438,7 +595,15 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
       applyMorph();
       return false;
     }
+    restoreFaceBaseline();
     applyFace(next);
+    captureFaceBaseline();
+    if (activeExpression) {
+      applyEyeTransform(activeExpression.eyes);
+      applyMouthTransform(activeExpression.mouth);
+    } else if (autoBlinkActive) {
+      applyEyeTransform('blink');
+    }
     skin.color.setHex(SKINS[next.skinTone]);
     hair.color.setHex(HAIR[next.hairColor]);
     shirt.color.setHex(PLAYER_SHIRTS[next.shirtColor]);
@@ -473,10 +638,11 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     const elbow=new THREE.Group(), palm=new THREE.Group();
     elbow.position.y=-UPPER_ARM;
     arm.add(elbow);
-    box(elbow,'sleeve-cuff',recipe.cuff,.24,.105,0,-.105,0,isNpc?trim:shirt);
+    box(elbow,'sleeve-cuff',recipe.cuff,.265,.105,0,-.0925,0,isNpc?trim:shirt);
     palm.position.y=-LOWER_ARM-HAND_REACH;
     elbow.add(palm);
     box(palm,'hand',.074,.099,.068,0,.026,0,skin);
+    box(palm,'thumb',.026,.05,.03,-side*.036,.032,-.026,skin);
     elbows.push(elbow);
     palms.push(palm);
     arms.push(arm);
@@ -489,7 +655,7 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     const knee=new THREE.Group(), foot=new THREE.Group();
     knee.position.y=-THIGH;
     leg.add(knee);
-    box(knee,'trouser-cuff',.113,.384,.122,0,-.171,0,trousers);
+    box(knee,'trouser-cuff',.113,.409,.122,0,-.1585,0,trousers);
     foot.position.y=-SHIN;
     knee.add(foot);
     box(foot,'shoe',.125,isNpc?.065:.084,CHARACTER_BODY.shoeLength,0,(isNpc?.0515:.042)-ANKLE_Y,-.058,shoeUpper);
@@ -527,10 +693,46 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   }
   if(isNpc){
     // The base kit plus two reserved canopy pieces, including when folded.
-    const clothUsed=16+(outerwear===1||outerwear===2?2:0)+(bag?2:0);
+    let clothUsed=16+(outerwear===1||outerwear===2?2:0)+(bag?2:0);
     box(torso,'shirt-hem',shirtWidth+.004,recipe.hem,.238,0,.883+recipe.hem/2,0,trim);
-    if(bag===1&&clothUsed+2<=CHARACTER_SURFACE_PART_LIMITS.cloth)for(const side of [-1,1]){
-      box(torso,'backpack-strap',.027,.295,.015,side*.115,1.255,-.123,trim).rotation.z=side*.09;
+    if(bag===1&&clothUsed+2<=CHARACTER_SURFACE_PART_LIMITS.cloth){
+      for(const side of [-1,1]){
+        box(torso,'backpack-strap',.027,.295,.015,side*.115,1.255,-.123,trim).rotation.z=side*.09;
+      }
+      clothUsed+=2;
+    }
+    const streetAccessory=!legacyBody?(appearance?.streetAccessory!==undefined?appearance.streetAccessory:npcStreetAccessory(variant)):null;
+    const clothLimit=CHARACTER_SURFACE_PART_LIMITS.cloth;
+    if(streetAccessory==='milk-tea-bag'&&bag!==3&&clothUsed+3<=clothLimit){
+      const bagMat=material(0xd7b98e,'cloth',surfaces);
+      const cupMat=material(0xe8efe8,'cloth',surfaces);
+      const strawMat=material(0x4c7c6b,'cloth',surfaces);
+      box(palms[1],'accessory-milk-tea-bag',.088,.099,.061,0,-.065,-.012,bagMat);
+      box(palms[1],'accessory-milk-tea-cup',.061,.083,.061,0,-.043,-.012,cupMat);
+      box(palms[1],'accessory-milk-tea-straw',.011,.055,.011,.008,.006,-.012,strawMat);
+      clothUsed+=3;
+    }else if(streetAccessory==='folded-umbrella'&&clothUsed+2<=clothLimit){
+      const foldMat=material(recipe.umbrella,'cloth',surfaces);
+      const gripMat=material(0x30343a,'cloth',surfaces);
+      box(palms[0],'accessory-folded-umbrella',.033,.156,.033,0,-.098,-.01,foldMat);
+      box(palms[0],'accessory-folded-umbrella-handle',.018,.042,.018,0,-.012,-.01,gripMat);
+      clothUsed+=2;
+    }else if(streetAccessory==='delivery-helmet'&&outerwear!==2&&clothUsed+2<=clothLimit){
+      const helmetColor=((Math.trunc(Number(variant)||0)&1)===0)?0xf2b738:0x2f7ec4;
+      const helmetMat=material(helmetColor,'cloth',surfaces);
+      const visorMat=material(0x282d33,'cloth',surfaces);
+      capParts.push(
+        box(headFrame,'accessory-delivery-helmet',.204,.058,.212,0,1.755,.003,helmetMat),
+        box(headFrame,'accessory-delivery-visor',.176,.022,.056,0,1.734,-.112,visorMat),
+      );
+      clothUsed+=2;
+    }else if(streetAccessory==='sun-hat'&&outerwear!==2&&clothUsed+2<=clothLimit){
+      const hatMat=material(((Math.trunc(Number(variant)||0)&1)===0)?0xc8b48e:0x4d5d6b,'cloth',surfaces);
+      capParts.push(
+        box(headFrame,'accessory-sun-hat-crown',.196,.052,.198,0,1.756,.002,hatMat),
+        box(headFrame,'accessory-sun-hat-brim',.248,.016,.248,0,1.732,-.008,hatMat),
+      );
+      clothUsed+=2;
     }
   }
   const cameraProp = new THREE.Group(); cameraProp.name = 'travel-camera';
@@ -676,6 +878,8 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
       stretch(sleeve,body.sleeveWidth/.104,s,body.sleeveDepth/.137);
       stretch(cuff,legacyBody?1:body.sleeveWidth/.104,s,body.sleeveDepth/.137);
       stretch(palms[i].getObjectByName('hand'),body.palmWidth/.074,s,headZ*.65);
+      const thumb=palms[i].getObjectByName('thumb');
+      if(thumb)stretch(thumb,body.palmWidth/.074,s,headZ*.65);
       stretch(legs[i].getObjectByName('trouser-leg'),body.legWidth/.143,body.thigh/THIGH,body.legDepth/.164);
       stretch(knees[i].knee.getObjectByName('trouser-cuff'),body.legWidth/.143,body.shin/SHIN,body.legDepth/.164);
       for(const part of knees[i].foot.children){
@@ -918,6 +1122,7 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   }
   applyMorph();
   return {root,arms,legs,pose,getBodyAnchors,getContactPoints,advanceGait,
+    setFaceExpression,updateFace,
     setStreetProp:(visual,options)=>{if(streetHand){setStreetProp(streetHand,visual,options);syncUmbrella();}},
     ...(!isNpc && {setPlayerAppearance,presentWeather})};
 }

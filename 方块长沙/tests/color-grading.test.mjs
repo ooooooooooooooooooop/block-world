@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {createColorGrading,gradingBlend,makeColorLut} from '../src/color-grading.mjs';
+import {createColorGrading,gradingBlend,makeColorLut,makeGen4DayGradeLut,resolveGen4DayGrade} from '../src/color-grading.mjs';
+import {NEXT_GEN4_PROFILE_ID,resolveArtProfileConfig} from '../src/art-profile.mjs';
 import {resolveCityLighting} from '../src/city-lighting.mjs';
 import {createCityMaterialLibrary} from '../src/city-materials.mjs';
 import {sampleTimeOfDay} from '../src/time-of-day.mjs';
@@ -84,4 +85,54 @@ test('AgX selects Punchy before the optional LUT',()=>{
   assert.match(shader,/else mapped = cityAgXPunchy\(color\);\s+if \(!cityLutEnabled\) return mapped;/);
   grade.sync({});
   assert.equal(grade.uniforms.cityToneCurve.value,1);
+});
+
+test('next-gen4-preview switches cleanly when g4f_cinematicDayGrade toggles and disposes old cubes',()=>{
+  const renderer={};
+  const grading=createColorGrading(renderer);
+  const baseCfg=resolveArtProfileConfig(NEXT_GEN4_PROFILE_ID,'high');
+  const offCfg={
+    ...baseCfg,
+    nextGenSlots:{
+      ...baseCfg.nextGenSlots,
+      g4f_cinematicDayGrade:{enabled:false,active:false},
+    },
+  };
+  const enabledCfg={
+    ...baseCfg,
+    nextGenSlots:{
+      ...baseCfg.nextGenSlots,
+      g4f_cinematicDayGrade:{enabled:true,active:true},
+    },
+  };
+
+  // Flag off: standard 5-cube resident set
+  grading.sync({toneMapping:'agx',lutEnabled:true,sample:{hour:8.5,time:'morning',weather:'clear'},artProfileConfig:offCfg});
+  assert.equal(grading.bytes,5*(32**3*8));
+  const offTex=grading.uniforms.cityLutA.value;
+  let offDisposed=false;
+  offTex.addEventListener('dispose',()=>{offDisposed=true;});
+
+  // Flag on: 6 day-grade keyframes + night + rain-night = 8 cubes
+  grading.sync({toneMapping:'agx',lutEnabled:true,sample:{hour:8.5,time:'morning',weather:'clear'},artProfileConfig:enabledCfg});
+  assert.equal(offDisposed,true);
+  assert.equal(grading.bytes,8*(32**3*8));
+  assert.equal(grading.evidence().a,'g4d_8.5');
+  const onTex=grading.uniforms.cityLutA.value;
+  let onDisposed=false;
+  onTex.addEventListener('dispose',()=>{onDisposed=true;});
+
+  // Toggle back off: disposes day-grade cubes and restores 5-cube set
+  grading.sync({toneMapping:'agx',lutEnabled:true,sample:{hour:8.5,time:'morning',weather:'clear'},artProfileConfig:offCfg});
+  assert.equal(onDisposed,true);
+  assert.equal(grading.bytes,5*(32**3*8));
+
+  // Direct API sanity
+  const recipe=resolveGen4DayGrade(8.5,'clear');
+  assert.ok(recipe.warm>0 && recipe.cool>0);
+  const lut=makeGen4DayGradeLut(8.5,'clear');
+  assert.ok(lut.isData3DTexture);
+  lut.dispose();
+  grading.release();
+  assert.equal(grading.bytes,0);
 });

@@ -162,8 +162,8 @@ test('five hotspot day and night draw and point-light budgets match the v0.2 bas
     results.push(frames);
   }
   const budget=[
-    [[309,0],[313,0]],[[131,0],[137,0]],[[168,0],[171,0]],
-    [[347,0],[349,0]],[[120,0],[121,0]],
+    [[318,0],[322,0]],[[133,0],[138,0]],[[235,0],[238,0]],
+    [[347,0],[349,0]],[[124,0],[125,0]],
   ];
   assert.equal(results.length,budget.length);
   for(let i=0;i<budget.length;i++){

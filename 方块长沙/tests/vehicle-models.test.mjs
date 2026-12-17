@@ -80,12 +80,16 @@ for (const [id, count] of Object.entries(wheelCounts)) {
       if (node.isMesh) {
         assert.ok(node.isInstancedMesh);
         assert.ok(node.geometry.isBufferGeometry);
-        assert.equal(node.geometry.type, 'BoxGeometry');
+        assert.ok(node.geometry.type === 'BoxGeometry' || node.geometry.name === 'voxel-wedge',
+          `${id}: unexpected geometry ${node.geometry.type}/${node.geometry.name}`);
         geometries.add(node.geometry);
         for (const resource of [node, node.geometry, node.material]) resources.add(resource);
       }
     });
-    assert.equal(geometries.size, 1);
+    const boxes = [...geometries].filter(g => g.type === 'BoxGeometry');
+    const wedges = [...geometries].filter(g => g.name === 'voxel-wedge');
+    assert.equal(boxes.length, 1, `${id}: one shared box geometry`);
+    assert.ok(wedges.length <= 1, `${id}: at most one shared wedge geometry`);
     assert.ok(resources.size > 2);
     const disposals = new Map();
     for (const resource of resources) {

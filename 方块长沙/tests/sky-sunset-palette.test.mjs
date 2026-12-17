@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { resolveSkyPalette } from '../src/sky-sunset-palette.mjs';
-import { NEXT_GEN5_DUSK_PROFILE_ID, DEFAULT_ART_PROFILE_ID, resolveArtProfileConfig } from '../src/art-profile.mjs';
+import { NEXT_GEN5_DUSK_PROFILE_ID, DEFAULT_ART_PROFILE_ID, getArtProfile, resolveArtProfileConfig } from '../src/art-profile.mjs';
 import { createCityLighting } from '../src/city-lighting.mjs';
 import { cityFogDensity, gen5FogDensity } from '../src/height-river-fog.mjs';
 
@@ -152,4 +152,42 @@ test('createCityLighting keeps Gen5 uniforms disabled on default profile and act
   });
   assert.equal(pointLights, 0);
   lighting.dispose();
+});
+
+test('Wave 7A A1 leaves next-gen5-dusk-preview profile, sky palette flags, and fog density untouched', () => {
+  const profile = getArtProfile(NEXT_GEN5_DUSK_PROFILE_ID);
+  assert.equal(profile.skyAtmosphere.morningRiverMist, true);
+  assert.equal(profile.cinematicGrade.enabled, true);
+  // K1 defaults are inherited from next-gen4-preview without changing gen5's look
+  assert.equal(profile.daylight.lighting.hemi, 0.72);
+  assert.equal(profile.daylight.lighting.hemiClear, 0.72);
+  assert.equal(profile.daylight.lighting.sunToSkyRatioTarget, 4.5);
+  for (const tier of ['ultra', 'high', 'medium', 'low']) {
+    const cfg = resolveArtProfileConfig(NEXT_GEN5_DUSK_PROFILE_ID, tier);
+    const slots = cfg.nextGenSlots;
+    assert.equal(slots.g4d_materialGrain.active, false);
+    assert.equal(slots.g4e_waterGlint.active, false);
+    assert.equal(slots.g4f_cinematicDayGrade.active, false);
+    assert.equal(slots.g4g_contactShadows.active, false);
+    assert.equal(slots.g4g_contactShadows.steps, 0);
+    assert.equal(slots.g4c_taaTiltShift.sharpenStrength, 0.0);
+  }
+  // gen5 fog density keeps the pre-A1 formula (full-height morning boost + 0.28 river-mist factor)
+  const { lerp, smoothstep } = THREE.MathUtils;
+  const MORNING = -Math.log(0.65) / 1500;
+  for (const hour of [6.5, 8.5, 13, 22]) {
+    for (const weather of ['clear', 'mist', 'rain']) {
+      const s = ((hour % 24) + 24) % 24;
+      const morning = smoothstep(s, 6.5, 8.5) * (1 - smoothstep(s, 8.5, 12));
+      const daytime = hour >= 6 && hour < 18;
+      const timeDensity = daytime ? lerp(0.72, 1, morning) : 0.70;
+      const riverMist = smoothstep(s, 5.25, 6.75) * (1 - smoothstep(s, 8.25, 10.0));
+      const expected = MORNING * timeDensity * { clear: 1, mist: 2.25, rain: 3 }[weather] * (1 + 0.28 * riverMist);
+      const actual = gen5FogDensity({ time: hour >= 6 && hour < 18 ? 'day' : 'night', weather, hour, profileId: NEXT_GEN5_DUSK_PROFILE_ID });
+      assert.ok(Math.abs(actual - expected) < 1e-12, `gen5 fog ${weather} ${hour}h drifted: ${actual} vs ${expected}`);
+    }
+  }
+  // The shared base cityFogDensity keeps its legacy full-height morning behaviour (profileId-less)
+  assert.equal(cityFogDensity({ time: 'day', weather: 'clear', hour: 8.5 }), MORNING * lerp(0.72, 1, 1));
+  assert.equal(cityFogDensity({ time: 'day', weather: 'clear', hour: 13 }), MORNING * lerp(0.72, 1, 0));
 });

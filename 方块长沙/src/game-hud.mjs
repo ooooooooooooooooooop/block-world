@@ -21,6 +21,7 @@ import {quoteCatch,quoteFishMarketV2} from './fish-market.mjs';
 import {CURRENCY} from './economy-catalog.mjs';
 import {getDeliveryRoute} from './delivery-routes.mjs';
 import {formatEconomyError} from './economy-ui.mjs';
+import {applyFishingFx,fishingFxState} from './fishing-meter-fx.mjs';
 import {bearingTo as driverBearingTo} from './city-experience.mjs';
 const $ = id => document.getElementById(id);
 
@@ -68,6 +69,7 @@ export function fishingMeterState(river) {
   const showCharge = phase === 'charging';
   const showTension = phase === 'fighting';
   const showStamina = phase === 'fighting';
+  const showBite = phase === 'biting' || phase === 'hooked';
   const charge = clamp01(rod?.charge ?? 0);
   const tension = clamp01(rod?.tension ?? 0.5);
   const safeMin = clamp01(rod?.safeMin ?? 0.28);
@@ -75,9 +77,10 @@ export function fishingMeterState(river) {
   const stamina = clamp01(rod?.stamina ?? 1);
   const tensionZone = tension < safeMin ? 'slack' : tension > safeMax ? 'danger' : 'safe';
   return {
-    visible: showCharge || showTension || showStamina,
+    visible: showCharge || showTension || showStamina || showBite,
     phase,
     showCharge,
+    showBite,
     charge,
     showTension,
     tension,
@@ -100,8 +103,17 @@ export function updateFishingMeter(doc, river) {
   const meter = doc?.getElementById?.('fishing-meter');
   if (!meter) return null;
   const state = fishingMeterState(river);
-  meter.hidden = !state.visible;
+  const reducedMotion = Boolean(
+    doc?.documentElement?.dataset?.reducedMotion === 'true'
+    || globalThis?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+  );
+  const fx = fishingFxState(state, {
+    reducedMotion,
+    catchWeightG: state.phase === 'caught' ? river?.catch?.weightG : undefined,
+  });
+  meter.hidden = !(state.visible || fx.biteFlash);
   if (meter.dataset) meter.dataset.phase = state.phase;
+  applyFishingFx(meter, fx, { reducedMotion, haptics: Boolean(river?.haptics) });
 
   const chargeRow = doc.getElementById?.('fishing-charge');
   if (chargeRow) {

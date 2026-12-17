@@ -1,0 +1,232 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import {
+  buildSharedRideSheet,
+  buildTaxiSheet,
+  describeBilling,
+} from '../src/mobility-sheet-ui.mjs';
+import { quoteTaxiFare } from '../src/taxi-service.mjs';
+
+function createMockDocument() {
+  function makeNode(tag) {
+    let innerHtmlWriteCount = 0;
+    const node = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      children: [],
+      attributes: new Map(),
+      dataset: {},
+      disabled: false,
+      type: '',
+      onclick: null,
+      _textContent: '',
+      get textContent() {
+        return this._textContent;
+      },
+      set textContent(val) {
+        this._textContent = String(val);
+      },
+      get innerHTML() {
+        return '';
+      },
+      set innerHTML(_val) {
+        innerHtmlWriteCount += 1;
+        throw new Error('innerHTML must not be used');
+      },
+      get innerHtmlWrites() {
+        return innerHtmlWriteCount;
+      },
+      setAttribute(name, value) {
+        this.attributes.set(name, String(value));
+      },
+      getAttribute(name) {
+        return this.attributes.get(name) ?? null;
+      },
+      append(...items) {
+        for (const item of items) this.children.push(item);
+      },
+      appendChild(item) {
+        this.children.push(item);
+        return item;
+      },
+      queryAll(predicate) {
+        const out = [];
+        const walk = cur => {
+          if (predicate(cur)) out.push(cur);
+          for (const child of cur.children ?? []) walk(child);
+        };
+        walk(this);
+        return out;
+      },
+    };
+    return node;
+  }
+
+  return {
+    createElement(tag) {
+      return makeNode(tag);
+    },
+    createElementNS(_ns, tag) {
+      return makeNode(tag);
+    },
+  };
+}
+
+const readLayer = name => {
+  const css = readFileSync('styles.css', 'utf8');
+  const m = css.match(new RegExp(`/\\* V7:BEGIN ${name} \\*/([\\s\\S]*?)/\\* V7:END ${name} \\*/`));
+  return m ? m[1] : readFileSync(`styles-v7/${name}.css`, 'utf8');
+};
+
+test('buildSharedRideSheet: empty candidate disables primary button with in-world prompt', () => {
+  const doc = createMockDocument();
+  const root = buildSharedRideSheet(doc, {
+    candidate: null,
+    nearShop: false,
+    t: s => s,
+  });
+
+  const buttons = root.queryAll(n => n.tagName === 'BUTTON');
+  assert.equal(buttons.length, 1);
+  assert.equal(buttons[0].disabled, true);
+  assert.equal(buttons[0].textContent, '走近停放点或已停放的车辆再扫码。');
+
+  const pill = root.queryAll(n => n.className.includes('v7-mobility-pill'))[0];
+  assert.equal(pill.dataset.status, 'empty');
+  assert.equal(pill.textContent, '无车');
+});
+
+test('buildSharedRideSheet: nearShop controls dealership pickup button and callbacks work', () => {
+  const doc = createMockDocument();
+  let rode = 0;
+  let pickedUp = 0;
+  const candidate = {
+    vehicleKind: 'scooter',
+    label: '野路·打工电驴',
+    batteryPercent: 86,
+    distance: 2.2,
+    shared: true,
+    quote: { hourlyRate: 4 },
+  };
+
+  const withDealer = buildSharedRideSheet(doc, {
+    candidate,
+    nearShop: true,
+    selected: 'scooter',
+    t: s => s,
+    onRide: () => { rode += 1; },
+    onDealerPickup: () => { pickedUp += 1; },
+  });
+
+  const buttons = withDealer.queryAll(n => n.tagName === 'BUTTON');
+  assert.equal(buttons.length, 2);
+  assert.equal(buttons[0].disabled, false);
+  assert.equal(buttons[0].textContent, '扫码骑走');
+  assert.equal(buttons[1].textContent, '车行提车');
+  buttons[0].onclick();
+  buttons[1].onclick();
+  assert.equal(rode, 1);
+  assert.equal(pickedUp, 1);
+
+  const withoutDealer = buildSharedRideSheet(doc, {
+    candidate,
+    nearShop: false,
+    selected: 'scooter',
+    t: s => s,
+  });
+  assert.equal(withoutDealer.queryAll(n => n.tagName === 'BUTTON').length, 1);
+
+  const bikeSelected = buildSharedRideSheet(doc, {
+    candidate,
+    nearShop: true,
+    selected: 'bike',
+    t: s => s,
+  });
+  assert.equal(bikeSelected.queryAll(n => n.tagName === 'BUTTON').length, 1);
+});
+
+test('buildTaxiSheet: renders quote billing, disables request when active, and toggles cancel', () => {
+  const doc = createMockDocument();
+  let requested = 0;
+  let cancelled = 0;
+
+  const idleSheet = buildTaxiSheet(doc, {
+    quote: { startFare: 8, baseKm: 2, perKm: 2 },
+    state: { status: 'idle', tierLabel: '巡游出租车' },
+    t: s => s,
+    onRequest: () => { requested += 1; },
+    onCancel: () => { cancelled += 1; },
+  });
+
+  const idleButtons = idleSheet.queryAll(n => n.tagName === 'BUTTON');
+  assert.equal(idleButtons.length, 1);
+  assert.equal(idleButtons[0].disabled, false);
+  idleButtons[0].onclick();
+  assert.equal(requested, 1);
+  const idleBilling = idleSheet.queryAll(n => n.className.includes('v7-mobility-billing'))[0];
+  assert.match(idleBilling.textContent, /8/);
+
+  const boardingSheet = buildTaxiSheet(doc, {
+    quote: { startFare: 10 },
+    state: { status: 'boarding', line: '车辆已到达' },
+    t: s => s,
+    onRequest: () => { requested += 1; },
+    onCancel: () => { cancelled += 1; },
+  });
+  const boardingButtons = boardingSheet.queryAll(n => n.tagName === 'BUTTON');
+  assert.equal(boardingButtons.length, 2);
+  assert.equal(boardingButtons[0].disabled, true);
+  boardingButtons[1].onclick();
+  assert.equal(cancelled, 1);
+
+  const ridingSheet = buildTaxiSheet(doc, {
+    quote: { fareYuan: 16, distanceKm: 3.5 },
+    state: { status: 'riding', line: '计价器 · 3.50 km · 16 长沙币' },
+    t: s => s,
+  });
+  const ridingButtons = ridingSheet.queryAll(n => n.tagName === 'BUTTON');
+  assert.equal(ridingButtons.length, 1);
+  assert.equal(ridingButtons[0].disabled, true);
+});
+
+test('describeBilling: formats existing quotes stably without inventing unprovided amounts', () => {
+  const realFare = quoteTaxiFare({ distanceMeters: 3500, hour: 12, tier: 'taxi' });
+  assert.equal(describeBilling(realFare, s => s), `${realFare} 长沙币`);
+
+  const startOnly = describeBilling({ startFare: 8 }, s => s);
+  assert.equal(startOnly, '起步价 8 长沙币');
+  assert.doesNotMatch(startOnly, /\b(10|12|14|20)\b/);
+
+  const tiered = describeBilling({ baseFare: 10, baseKm: 2, perKm: 2 }, s => s);
+  assert.equal(tiered, '起步价 10 长沙币 · 含 2 km · 超出 2 长沙币/km');
+
+  const rental = describeBilling({ singleRentalPrice: 12, dayRentalPrice: 35 }, s => s);
+  assert.equal(rental, '单次 12 长沙币 · 日租 35 长沙币');
+
+  const empty = describeBilling({}, s => s);
+  assert.doesNotMatch(empty, /\d/);
+  assert.equal(describeBilling(null, s => s), '');
+});
+
+test('textContent-only DOM construction & CSS dual-source & redline checks', () => {
+  const doc = createMockDocument();
+  const xss = '<img src=x onerror=alert(1)>';
+  const sheet = buildSharedRideSheet(doc, {
+    candidate: { vehicleKind: 'bike', label: xss, shared: false },
+    t: s => s,
+  });
+  const title = sheet.queryAll(n => n.tagName === 'H3')[0];
+  assert.equal(title.textContent, xss);
+
+  const src = readFileSync('src/mobility-sheet-ui.mjs', 'utf8');
+  assert.equal(src.includes('innerHTML'), false);
+  assert.equal(src.includes('requestAnimationFrame'), false);
+  assert.equal(src.includes('PointLight'), false);
+
+  const css = readLayer('mobility-sheet');
+  assert.match(css, /--v7-gold/);
+  assert.match(css, /--v7-font-num/);
+  assert.match(css, /min-height:\s*44px/);
+  assert.match(css, /prefers-reduced-motion/);
+});

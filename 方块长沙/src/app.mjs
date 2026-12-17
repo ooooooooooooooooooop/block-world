@@ -52,6 +52,14 @@ import {WebGLRenderer} from 'three';
 import {allowSignFonts,loadCityFonts,refreshSignTextures} from './typography.mjs';
 import {withCompoundPlaces} from './scenic-compounds.mjs';
 import {createCityAudio} from './city-audio.mjs';
+import {createAudioEventBridge} from './audio-event-bridge.mjs';
+import {createWalletTicker} from './wallet-ticker.mjs';
+import {buildSharedRideSheet,buildTaxiSheet} from './mobility-sheet-ui.mjs';
+import {applyHudEntryMap} from './hud-entry-map.mjs';
+import {placeBasisCopy,renderBasisDisclosure} from './place-basis-copy.mjs';
+import {buildEmoteWheel} from './emote-wheel-ui.mjs';
+import {buildPisTicker} from './transit-pis-hud.mjs';
+import {EMOTES} from './social-emotes.mjs';
 import {buildTaxiRoadGraph,createWorld,planTaxiRoadTrip} from './world.mjs';
 import {runActorFrame} from './actor-motion.mjs';
 import {buildGraphAsync,routeProjections} from './routes.mjs';
@@ -201,6 +209,10 @@ const validNarratives=data=>data?.schemaVersion===1&&data?.contentScope==='expre
 const validNpcDialogues=data=>data?.schemaVersion===1&&data?.contentScope==='expressive-dialogue-only'&&data?.byBucket&&typeof data.byBucket==='object'&&!Array.isArray(data.byBucket);
 const validAudioGuides=data=>data?.schemaVersion===1&&data?.contentScope==='expressive-audio-guide-only'&&data?.byId&&typeof data.byId==='object'&&!Array.isArray(data.byId);
 let hudMotion=null,liveAnnouncer=null,activeHudToastId=null,lastWalletBalance=null,hudMotionLocale='zh-CN',hudMotionReduced=false,hudLayoutMetrics=null,hudMotionMediaQuery=null,hudMotionMediaListener=null;
+let walletTicker=null,walletTickerLast=0;
+let audioEventBridge=null,audioBridgeLast=0,lastVignetteFeed=0,lastPisFeed=0,lastStallFeed=0,stallFeedSignature='',foodFeedSignature='',foodFeedSeq=0;
+let emoteWheel=null,emoteConsent=null,emotePointer=null;
+let pisTicker=null,pisLastRefresh=0;
 function silenceToastAria(el){
   if(!el)return;
   if(typeof el.removeAttribute==='function')el.removeAttribute('role');
@@ -303,22 +315,50 @@ function disposeHudMotionAndA11y(){
   hudMotion=null;
   liveAnnouncer?.dispose?.();
   liveAnnouncer=null;
+  disposeWalletTicker();
+}
+function disposeWalletTicker(){
+  try{walletTicker?.dispose?.();}catch{}
+  walletTicker=null;
+  walletTickerLast=0;
+}
+function ensureWalletTicker(){
+  if(walletTicker)return walletTicker;
+  const el=$('wallet-balance'),badgeEl=$('wallet-delta');
+  if(!el||typeof createWalletTicker!=='function')return null;
+  try{walletTicker=createWalletTicker({el,badgeEl:badgeEl??null,reducedMotion:()=>hudMotionReduced});}
+  catch{walletTicker=null;}
+  return walletTicker;
 }
 function syncWalletMotion(nextBalance,{initial=false}={}){
   if(!Number.isFinite(nextBalance))return;
+  ensureHudMotionAndA11y();
+  const ticker=ensureWalletTicker();
+  const walletEl=$('wallet-balance');
   const previous=lastWalletBalance;
   lastWalletBalance=nextBalance;
-  if(initial||!Number.isFinite(previous)||previous===nextBalance)return;
-  ensureHudMotionAndA11y();
+  if(initial||!Number.isFinite(previous)){
+    if(hudMotion?.animateCounter&&walletEl){
+      try{hudMotion.animateCounter(walletEl,{from:nextBalance,to:nextBalance,initial:true,ticker,formatter:n=>String(Math.round(n))});}
+      catch{try{ticker?.set(nextBalance,{initial:true});}catch{}}
+    }else{
+      try{ticker?.set(nextBalance,{initial:true});}catch{}
+    }
+    return;
+  }
+  if(previous===nextBalance)return;
   const delta=nextBalance-previous;
-  const walletEl=$('wallet-balance');
-  if(walletEl&&hudMotion?.animateCounter){
-    hudMotion.animateCounter(walletEl,{from:previous,to:nextBalance,formatter:()=>String(nextBalance)});
+  if(hudMotion?.animateCounter&&walletEl){
+    try{hudMotion.animateCounter(walletEl,{from:previous,to:nextBalance,ticker,formatter:n=>String(Math.round(n))});}
+    catch{try{ticker?.set(nextBalance);}catch{}}
+  }else{
+    try{ticker?.set(nextBalance);}catch{}
   }
   const hudBalanceEl=$('hud-balance');
   if(hudBalanceEl&&typeof hudBalanceEl.setAttribute==='function'){
     hudBalanceEl.setAttribute('data-delta-sign',delta>0?'positive':'negative');
   }
+  if(audioEventBridge?.ingestUi){try{audioEventBridge.ingestUi(delta>0?'coin-in':'coin-out');}catch{}}
   if(typeof haptic==='function'&&isHapticEnabled()){
     haptic(delta>0?'success':'tap',{enabled:true,navigator:hudGlobal('navigator')});
   }
@@ -1238,19 +1278,15 @@ function bindSmartphone(listen){
 
     if(appId==='shared-ride'){
       const candidate=world.getStreetPlayState?.().candidate;
-      content.innerHTML=`<p>${escapeHtml(t(candidate?.vehicleKind?candidate.label:'走近停放点或已停放的车辆再扫码。'))}</p>`;
-      const button=document.createElement('button');
-      button.type='button';
-      button.textContent=t('扫码骑走');
-      button.disabled=!candidate?.vehicleKind;
-      button.onclick=()=>{closePhone();void toggleRide();};
-      content.append(button);
-      if(nearVehicleShop()&&scooterSession?.view().selected!=='bike'){
-        const pickup=document.createElement('button');
-        pickup.type='button';pickup.textContent=t('车行提车');
-        pickup.onclick=()=>{closePhone();void dealerPickup();};
-        content.append(pickup);
-      }
+      const sheet=buildSharedRideSheet(document,{
+        candidate,
+        nearShop:nearVehicleShop(),
+        selected:scooterSession?.view().selected,
+        t,
+        onRide:()=>{closePhone();void toggleRide();},
+        onDealerPickup:()=>{closePhone();void dealerPickup();},
+      });
+      content.replaceChildren(sheet);
       return;
     }
 
@@ -1268,8 +1304,7 @@ function bindSmartphone(listen){
         <label>${escapeHtml(t('车型'))}<select data-taxi-tier>
           ${Object.entries(TAXI_PHONE_TIERS).map(([tier,label])=>`<option value="${tier}">${escapeHtml(t(label))}</option>`).join('')}
         </select></label>
-        <p data-taxi-price></p><button type="button" data-taxi-call>${escapeHtml(t('立即呼叫'))}</button>
-        <p data-taxi-status role="status"></p><div data-taxi-actions></div>
+        <div data-taxi-sheet></div><div data-taxi-extra></div>
         <button type="button" data-taxi-map>${escapeHtml(t('在地图上查看目的地'))}</button>`;
       const passenger=document.createElement('section'),driver=document.createElement('section');
       passenger.append(...content.childNodes);
@@ -1330,21 +1365,39 @@ function bindSmartphone(listen){
       };
       selectTaxiTab(initialTab==='driver'?'driver':'passenger');
       const find=attr=>passenger.querySelector(`[data-taxi-${attr}]`);
-      const tier=find('tier'),destination=find('destination'),call=find('call'),actions=find('actions');
+      const tier=find('tier'),destination=find('destination'),sheetHost=find('sheet'),extraHost=find('extra');
       taxiPhoneRefresh=()=>{
         const state=taxiDisplay();
         const {line,buttons}=taxiRideControls(state);
-        const status=find('status'),price=find('price');
-        if(status.textContent!==line)status.textContent=line;
-        const estimate=message`起步价 ${formatCoins(quoteTaxiFare({tier:tier.value,hour,distanceMeters:0}))}`;
-        if(price.textContent!==estimate)price.textContent=estimate;
-        call.disabled=!destinations.length||taxiPlanning||Boolean(taxiReceipt)||
-          ['dispatching','arriving','boarding','riding'].includes(state?.status);
-        tier.disabled=destination.disabled=call.disabled;
-        const signature=JSON.stringify(buttons);
-        if(actions.dataset.signature!==signature){
-          actions.dataset.signature=signature;
-          actions.replaceChildren(...buttons.map(({action,label})=>{
+        const estimate=quoteTaxiFare({tier:tier.value,hour,distanceMeters:0});
+        const active=['dispatching','arriving','boarding','riding'].includes(state?.status);
+        const disabled=!destinations.length||taxiPlanning||Boolean(taxiReceipt)||active;
+        const quote=Number.isFinite(state?.fareYuan)&&state?.status==='riding'
+          ?{startFare:estimate,fareYuan:state.fareYuan,distanceMeters:Number.isFinite(state.distanceKm)?Math.round(state.distanceKm*1000):undefined}
+          :{startFare:estimate};
+        const sheetState={
+          status:state?.status??'idle',
+          line,
+          tierLabel:t(TAXI_PHONE_TIERS[tier.value]??'经济快车'),
+          fareYuan:Number.isFinite(state?.fareYuan)?state.fareYuan:undefined,
+          disabled,
+          cancellable:buttons.some(button=>button.action==='taxi-cancel'),
+        };
+        const sheetSignature=JSON.stringify([sheetState,quote,getLocale()]);
+        if(sheetHost.dataset.signature!==sheetSignature){
+          sheetHost.dataset.signature=sheetSignature;
+          sheetHost.replaceChildren(buildTaxiSheet(document,{
+            quote,state:sheetState,t,formatCoins,
+            onRequest:()=>{if(destinations.length)void callTaxi(tier.value,destinations[Number(destination.value)].world);},
+            onCancel:()=>{taxiAction('taxi-cancel');taxiPhoneRefresh?.();},
+          }));
+        }
+        tier.disabled=destination.disabled=disabled;
+        const extra=buttons.filter(button=>button.action!=='taxi-cancel');
+        const extraSignature=JSON.stringify(extra);
+        if(extraHost.dataset.signature!==extraSignature){
+          extraHost.dataset.signature=extraSignature;
+          extraHost.replaceChildren(...extra.map(({action,label})=>{
             const button=document.createElement('button');
             button.type='button';button.textContent=label;
             button.onclick=()=>{
@@ -1356,8 +1409,7 @@ function bindSmartphone(listen){
           }));
         }
       };
-      tier.onchange=taxiPhoneRefresh;
-      call.onclick=()=>void callTaxi(tier.value,destinations[Number(destination.value)].world);
+      tier.onchange=destination.onchange=()=>taxiPhoneRefresh?.();
       find('map').onclick=()=>{closePhone();void openMap();};
       taxiPhoneRefresh();
       return;
@@ -1575,6 +1627,7 @@ function closePanels(nextPanel=null){
   if((session.panel??welcomePanel)==='server-panel'&&nextPanel!=='server-panel')cancelPendingServerEntry?.();
   quickTravelRequest?.abort();quickTravelRequest=null;
   const wasOpen=Boolean(session.panel??welcomePanel);
+  if(wasOpen&&!nextPanel&&audioEventBridge?.ingestUi){try{audioEventBridge.ingestUi('panel-close');}catch{}}
   const wasWelcomePanel=Boolean(welcomePanel);
   welcomePanel=null;
   panelRevision++;
@@ -1614,6 +1667,7 @@ function showPanel(id,trigger=document.activeElement){
     panelRevision++;
   }
   if(!session.open(id))welcomePanel=id;
+  if(previous!==id&&audioEventBridge?.ingestUi){try{audioEventBridge.ingestUi('panel-open');}catch{}}
   syncModalOverlay();
   $(id).hidden=false;syncPhotoFilter();
   if(id==='journey-panel')updatePassport();
@@ -2546,9 +2600,13 @@ function selectMetroExit(marker){
  d.hidden=false;
  if(underground){
   const title=exit?message`${exit.id} 出口 · 通往${t(exit.destination)}`:t('五一广场站公共连接');
-  d.innerHTML=html`<h3>${escapeHtml(title)}</h3><p>五一广场地下 6C–6D 公共连接（估算重建，乘车区域与站台未建）。6C 通往下沉庭院，6D 通往商业 G2。</p>`;
+  const copy=placeBasisCopy({kind:'foyer',estimated:true,source:exit?.source??marker?.source??''},{localizedText});
+  d.innerHTML=html`<h3>${escapeHtml(title)}</h3><p>${escapeHtml(t('6C 通往下沉庭院，6D 通往商业 G2。'))}</p>`;
+  d.append(renderBasisDisclosure(document,copy,{localizedText}));
  }else{
-  d.innerHTML=html`<h3>${escapeHtml(message`${exit.stationName} ${exit.id} 号口`)}</h3><p>${exit.wgs84?t('地图来源点，未经实测'):t('位置约略 · 根据现场照片与周边街景估算。')}</p><p>资料来源 <a href="${escapeHtml(exit.source)}" target="_blank" rel="noreferrer">查看原始来源</a></p>`;
+  const copy=placeBasisCopy({kind:'metro-exit',wgs84:Boolean(exit?.wgs84),estimated:!exit?.wgs84,source:exit?.source??''},{localizedText});
+  d.innerHTML=html`<h3>${escapeHtml(message`${exit.stationName} ${exit.id} 号口`)}</h3>`;
+  d.append(renderBasisDisclosure(document,copy,{localizedText}));
  }
  drawMap();
 }
@@ -3636,6 +3694,38 @@ function bind(){
     for(const button of $('toolbar').querySelectorAll('button')){if(button.id==='bike-button'||button.id==='bell-button')continue;button.setAttribute('aria-pressed',String(state.panel===(button.getAttribute('aria-controls')??button.id.replace('-button','-panel'))));}});
   const appListeners=new AbortController();
   const listen=(target,type,fn,options)=>target.addEventListener(type,fn,{...options,signal:appListeners.signal});
+  listen(document,'click',event=>{
+    const target=event.target?.closest?.('button, summary, [role="button"]');
+    if(target&&!target.disabled&&audioEventBridge?.ingestUi){try{audioEventBridge.ingestUi('chip');}catch{}}
+  });
+  listen(window,'keydown',event=>{
+    if(emoteWheel?.isOpen()){
+      const code=event.code||event.key||'';
+      if(code==='Escape'){event.preventDefault();event.stopImmediatePropagation();emoteWheel.close({cancelled:true});return;}
+      if(code!=='KeyT'&&emoteWheel.handleKeyDown(event)){event.stopImmediatePropagation();return;}
+      if(code==='KeyT')return;
+    }
+    if(event.code!=='KeyT'||event.repeat||event.ctrlKey||event.metaKey||event.altKey)return;
+    if(event.target?.closest?.('input, select, textarea, [contenteditable]'))return;
+    if(appSuspended||document.hidden||!explorationVisible())return;
+    if(!emoteWheel)mountV7Overlays();
+    if(!emoteWheel)return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const x=Number.isFinite(emotePointer?.x)?emotePointer.x:(window.innerWidth||1280)/2;
+    const y=Number.isFinite(emotePointer?.y)?emotePointer.y:(window.innerHeight||720)/2;
+    emoteWheel.open(x,y);
+    if(audioEventBridge?.ingestUi){try{audioEventBridge.ingestUi('chip');}catch{}}
+  },{capture:true});
+  listen(window,'keyup',event=>{
+    if(event.code!=='KeyT'||!emoteWheel?.isOpen())return;
+    event.preventDefault();
+    emoteWheel.confirm();
+  },{capture:true});
+  listen(window,'pointermove',event=>{
+    emotePointer={x:event.clientX,y:event.clientY};
+    if(emoteWheel?.isOpen())emoteWheel.pointerMove(event.clientX,event.clientY);
+  });
   bindSmartphone(listen);
   const detachDiagnostics=diagnostics?.attachWindowListeners(window);
   listen(window,'online',onlinePanels.scheduleSync);
@@ -3706,6 +3796,11 @@ function bind(){
       audio.setActive(false).catch(console.error);return;
     }
     economyDisposed=true;activities?.dispose();overlays.dispose();detachDiagnostics?.();economyUi.dispose();scooterSession.dispose();
+    try{audioEventBridge?.dispose?.();}catch{}
+    audioEventBridge=null;
+    try{emoteWheel?.dispose?.();}catch{}
+    emoteWheel=null;
+    pisTicker=null;
     disposeHudMotionAndA11y();
     routePlanRequest++;appListeners.abort();unsubscribeSession();unsubscribeGuide();unsubscribeRadio();input.dispose();hud.dispose();
     $('journey-panel').onclick=null;
@@ -3741,13 +3836,32 @@ function openPlace({place}){
   }
   const metro=place.kind==='metro',foyer=place.kind==='foyer',memorial=place.kind==='memorial';
   $('place-title').textContent=metro?message`${place.exit.stationName} ${place.exit.id} 号口`:t(place.name);
-  $('place-basis').textContent=metro?message`1 / 2 号线 · ${place.exit.wgs84?t('地图来源点，未经实测'):t('位置约略 · 根据现场照片与周边街景估算。')}`:foyer?(place.estimated?t('五一广场地下公共连接 · 估算重建，非实测站厅'):''):place.estimated?t('景点设施位置按地图道路边缘估算 · 路牌指向未核实'):t('路牌指向未核实');
-  $('place-basis').hidden=!$('place-basis').textContent;
+  const basisEl=$('place-basis'),basisHost=$('place-basis-disclosure');
+  let basisCopy=null;
+  if(metro){
+    basisCopy=placeBasisCopy({kind:'metro-exit',wgs84:Boolean(place.exit?.wgs84),estimated:!place.exit?.wgs84,source:place.exit?.source??''},{localizedText});
+    basisEl.textContent=message`1 / 2 号线 · ${basisCopy.summary}`;
+  }else if(foyer){
+    basisCopy=placeBasisCopy({kind:'foyer',estimated:Boolean(place.estimated),source:place.source??''},{localizedText});
+    basisEl.textContent=basisCopy.summary;
+  }else if(memorial||place.kind==='landmark-guide'){
+    basisEl.textContent=place.basis??'';
+  }else{
+    basisCopy=placeBasisCopy({kind:'scenic',wgs84:false,estimated:Boolean(place.estimated),source:place.source??''},{localizedText});
+    basisEl.textContent=basisCopy.summary;
+  }
+  basisEl.hidden=!basisEl.textContent;
+  if(basisHost){
+    try{
+      if(basisCopy)basisHost.replaceChildren(renderBasisDisclosure(document,basisCopy,{localizedText}));
+      else basisHost.replaceChildren();
+    }catch{basisHost.textContent='';}
+  }
   $('place-description').textContent=metro?t('本出口仅建模至楼梯端墙。地下站厅暂未开放，请沿地面步行。'):foyer?t(place.description||'当前可在已建公共连接内步行。其余站厅及乘车区域暂未开放，请沿现有通道返回地面。'):'';
   $('place-description').hidden=!$('place-description').textContent;
   if(memorial||place.kind==='landmark-guide'){
-    $('place-basis').hidden=false;
-    $('place-basis').textContent=place.basis;
+    basisEl.hidden=false;
+    basisEl.textContent=place.basis;
     $('place-description').hidden=false;
     $('place-description').textContent=place.description;
   }
@@ -4393,6 +4507,151 @@ function bindBetaDiagnostics(listen){
     if(!result.ok){fallback.focus();fallback.select();}
   });
 }
+function audioBridgeListenerPose(){
+  try{
+    const pose=world?.getTravelState?.();
+    if(pose&&Number.isFinite(pose.x)&&Number.isFinite(pose.z))return {x:pose.x,y:Number.isFinite(pose.y)?pose.y:0,z:pose.z,yaw:Number.isFinite(pose.yaw)?pose.yaw:undefined};
+  }catch{}
+  return null;
+}
+function feedStallAudioBridge(bridge){
+  let state=null;
+  try{state=world?.getStreetPlayState?.();}catch{}
+  if(!state)return;
+  const order=state.order??null;
+  const food=state.food??null;
+  if(order){
+    const orderId=order.order?.id??order.order?.settlementId??null;
+    const phase=order.phase??'idle';
+    const completedId=order.lastCompleted?.settlementId??order.lastCompleted?.orderId??null;
+    const sig=`${orderId??''}|${order.interactionKind??''}|${phase}|${completedId??''}`;
+    if(sig!==stallFeedSignature){
+      const prev=stallFeedSignature;
+      stallFeedSignature=sig;
+      const kind=order.interactionKind??order.order?.interactionKind??'';
+      if(phase==='cooking'&&!prev.includes('|cooking|')){
+        bridge.ingestStall({cue:kind==='food-noodles'?'noodles-simmer':'tofu-sizzle',eventId:`order|${orderId??'x'}|cooking`,intensity:1});
+      }else if(phase==='ready'&&!prev.includes('|ready|')){
+        bridge.ingestStall({cue:'ladle-clink',eventId:`order|${orderId??'x'}|ready`,intensity:1});
+      }
+      if(completedId&&!prev.includes(String(completedId))){
+        bridge.ingestStall({cue:'plate-serve',eventId:`order|${completedId}|serve`,intensity:1});
+      }
+    }
+  }
+  if(!food||!food.phase||food.phase==='idle'){foodFeedSignature='';return;}
+  const key=`${food.stallId??''}|${food.interactionKind??''}|${food.phase}`;
+  if(key===foodFeedSignature)return;
+  foodFeedSignature=key;
+  foodFeedSeq++;
+  let cue=null;
+  if(food.phase==='frying')cue='tofu-sizzle';
+  else if(food.phase==='boiling')cue='noodles-simmer';
+  else if(food.phase==='serving'||food.phase==='served')cue='plate-serve';
+  else if(food.phase==='seasoning'||food.phase==='topping')cue='ladle-clink';
+  if(cue)bridge.ingestStall({cue,eventId:`food|${food.stallId??'stall'}|${food.phase}|${foodFeedSeq}`,intensity:1});
+}
+function transitPisSummary(){
+  let travel=null;
+  try{travel=world?.getTravelState?.();}catch{}
+  const mode=travel?.mobility?.mode;
+  if(!mode||mode==='walk')return null;
+  let summary=null;
+  try{summary=world?.debug?.wave6?.getTransitPisLive?.()??null;}catch{}
+  if(!summary&&typeof world?.getTransitPisSummary==='function'){
+    try{summary=world.getTransitPisSummary({locale:getLocale(),reducedMotion:hudMotionReduced,style:'lcd-platform'});}catch{}
+  }
+  if(!summary||typeof summary!=='object')return null;
+  return {...summary,riding:true,locale:typeof summary.locale==='string'?summary.locale:getLocale(),reducedMotion:hudMotionReduced,style:summary.style??'lcd-platform'};
+}
+function feedAudioEventBridge(now){
+  const bridge=audioEventBridge;
+  if(!bridge)return;
+  const w6=world?.debug?.wave6;
+  const listener=audioBridgeListenerPose();
+  try{
+    const fireworksEvents=w6?.fireworks?.drainEvents?.();
+    if(Array.isArray(fireworksEvents)&&fireworksEvents.length)bridge.ingestFireworks(fireworksEvents,listener);
+  }catch{}
+  try{
+    const ecologyEvents=w6?.seasonalEcology?.drainEvents?.();
+    if(Array.isArray(ecologyEvents)&&ecologyEvents.length)bridge.ingestEcology(ecologyEvents);
+  }catch{}
+  const dtSec=audioBridgeLast?Math.min(.25,Math.max(0,(now-audioBridgeLast)/1000)):0;
+  audioBridgeLast=now;
+  try{bridge.tick(dtSec);}catch{}
+  if(now-lastVignetteFeed>=250){
+    lastVignetteFeed=now;
+    try{
+      const sites=w6?.vignetteSites;
+      const hour=world?.getClockState?.({roaming:true})?.hour;
+      if(Array.isArray(sites)&&sites.length)bridge.ingestVignettes(sites,listener,Number.isFinite(hour)?hour:undefined);
+    }catch{}
+  }
+  if(now-lastStallFeed>=250){
+    lastStallFeed=now;
+    try{feedStallAudioBridge(bridge);}catch{}
+  }
+  if(now-lastPisFeed>=250){
+    lastPisFeed=now;
+    const summary=transitPisSummary();
+    if(summary){try{bridge.ingestPis(summary);}catch{}}
+  }
+}
+function syncTransitPisTicker(now){
+  if(!pisTicker)return;
+  if(now>=pisLastRefresh&&now-pisLastRefresh<250)return;
+  pisLastRefresh=now;
+  const summary=transitPisSummary();
+  if(!summary){try{pisTicker.hide();}catch{}return;}
+  let shown=false;
+  try{shown=pisTicker.update(summary);}catch{shown=false;}
+  if(!shown){try{pisTicker.hide();}catch{}}
+}
+function handleEmotePick(pick){
+  const emoteId=pick?.emoteId??pick?.id;
+  if(typeof emoteId!=='string'||!emoteId||typeof world?.triggerSocialEmote!=='function')return;
+  if(pick?.requiresConsent||pick?.consent){
+    if(typeof world?.createPairEmoteConsent!=='function')return;
+    try{
+      emoteConsent=emoteConsent??world.createPairEmoteConsent();
+      const proposed=emoteConsent.propose({
+        from:'local-player',
+        to:'nearby-peer',
+        emoteId,
+        nonce:`emote-${Date.now()}-${Math.floor(Math.random()*1e6)}`,
+        now:performance.now()/1000,
+      });
+      if(proposed?.ok)toast(t('双人互动需要对方同意，已发出邀请。'));
+    }catch{}
+    return;
+  }
+  try{world.triggerSocialEmote(emoteId);}catch{}
+}
+function mountV7Overlays(){
+  try{applyHudEntryMap(document);}catch{}
+  const host=document.body;
+  if(!host)return;
+  if(!pisTicker&&typeof buildPisTicker==='function'){
+    try{
+      pisTicker=buildPisTicker(document,{t});
+      host.appendChild(pisTicker.el);
+      pisTicker.el.hidden=true;
+    }catch{pisTicker=null;}
+  }
+  if(!emoteWheel&&typeof buildEmoteWheel==='function'){
+    try{
+      emoteWheel=buildEmoteWheel(document,{
+        emotes:EMOTES,
+        t,
+        requiresConsent:(id,emote)=>Boolean(emote?.pair),
+        onPick:handleEmotePick,
+        onCancel:()=>{},
+      });
+      host.appendChild(emoteWheel.el);
+    }catch{emoteWheel=null;}
+  }
+}
 let frameMetrics,frameScheduler,lastFrameChunk;
 
 function tick(rafTimestamp){
@@ -4487,6 +4746,19 @@ function tick(rafTimestamp){
     }
   });
   frameScheduler.runStage('ui',()=>{
+    const walletDt=walletTickerLast?Math.min(120,Math.max(0,now-walletTickerLast)):0;
+    walletTickerLast=now;
+    if(walletTicker){
+      let displayValue=NaN;
+      try{displayValue=walletTicker.tick(walletDt);}catch{}
+      const walletEl=$('wallet-balance');
+      if(walletEl&&Number.isFinite(displayValue)){
+        const expected=Math.round(displayValue).toLocaleString('zh-CN');
+        if(walletEl.textContent!==expected)walletEl.textContent=expected;
+      }
+    }
+    feedAudioEventBridge(now);
+    syncTransitPisTicker(now);
     if(session.started && !session.photography)syncClockControls();
     if(now-lastStreetHud>=(activities?.getSnapshot().mode==='fishing'?33:100)){
       lastStreetHud=now;syncStreetPlay();
@@ -4841,7 +5113,7 @@ async function boot(){try{
   frameScheduler,useWorker:perfOptions.get('useWorker')!=='0',useSlicedPipeline:perfOptions.get('useSlicedPipeline')!=='0',
   onStreetActivityComplete:activity=>void settleStreetActivity(activity),
    onFishingAction:commitFishingAction,fishingRuleVersion:2,
-  cityAudio:{playFishingCue:(...args)=>audio?.playFishingCue(...args)},
+  cityAudio:{playFishingCue:(...args)=>audio?.playFishingCue(...args),playStallCue:(...args)=>audio?.playStallCue(...args),playEventCue:(...args)=>audio?.playEventCue(...args)},
   onStreetToyEvent:event=>friendsPanel?.presentStreetEvent(event),
   onWalkStep:(from,to)=>{
     if(!session.snapshot().movement||appSuspended||document.hidden||!document.hasFocus())return;
@@ -4859,7 +5131,18 @@ async function boot(){try{
  audio=createCityAudio({foreground:false,preferences:readAudioPreferences(),guidePreferences:readGuideAudioPreferences(),onGuideUnsupported:message=>toast(message)});audio.update(world.getAmbience());const stored=readProgress();journey=createJourney({pois,saved:stored?.journey,legacyVisited:stored?.visited||[],distance:stored?.distanceWalked,distanceRidden:stored?.mobility?.distanceRidden});visited=new Set(stored?.visited||[]);experience=createCityExperience(pois,poiNarratives);
  hud=createGameHud({world,pois,getRoute:()=>route,getTrail:()=>trail,getJourney:()=>journey,experience,onTrack:trackLookout,onPhoto:openPhotoById,onPostcard:openPostcardLightbox,narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuides,audioGuidesV2,audioGuidesEn,pack6Art,onGuide:toggleAudioGuide,onVoiceClip:playNpcVoice,getGuideState:()=>audio.guideState(),
   getDeliveryState:deliveryHudState,onDeliveryAction:deliveryAction,getRideChallenge:rideChallengeHudState,onRideChallengeAction:()=>handleAction('ride-leave'),
- });bind();syncLocale();syncWelcomeSave(readProgress());$('start-button').removeAttribute('aria-busy');$('welcome').dataset.bootState='ready';setWelcomeBootStatus('');$('loading').hidden=true;$('welcome').hidden=false;world.setWelcomePreview?.(true);tickFrame=requestAnimationFrame(tick);
+ });
+ audioEventBridge=createAudioEventBridge({
+  now:()=>performance.now()/1000,
+  play:(cueId,opts,whenSec)=>{
+   if(!audio?.playEventCue)return false;
+   const nowSec=performance.now()/1000;
+   const delaySec=Number.isFinite(whenSec)?Math.max(0,whenSec-nowSec):(Number.isFinite(opts?.delaySec)?Math.max(0,opts.delaySec):0);
+   try{return Boolean(audio.playEventCue(cueId,{...opts,delaySec}));}catch{return false;}
+  },
+  playStall:(cue,opts)=>Boolean(audio?.playStallCue?.(cue,opts)),
+ });
+ bind();mountV7Overlays();syncLocale();syncWelcomeSave(readProgress());$('start-button').removeAttribute('aria-busy');$('welcome').dataset.bootState='ready';setWelcomeBootStatus('');$('loading').hidden=true;$('welcome').hidden=false;world.setWelcomePreview?.(true);tickFrame=requestAnimationFrame(tick);
  syncEntryButton();
  let debug=new URLSearchParams(location.search).get('debug')==='1';
  try{debug ||= ['1','true'].includes(localStorage.getItem('debug'));}catch{}

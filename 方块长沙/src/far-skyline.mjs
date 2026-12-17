@@ -1,10 +1,72 @@
 import * as THREE from 'three';
+import {
+  HLOD_DAY_FLOOR_HEIGHT,
+  HLOD_DAY_PATTERN,
+  HLOD_FLOOR_LOD_FULL_PX,
+  HLOD_FLOOR_LOD_MIN_PX,
+  clampDayContrast,
+  clampDayFloorHeight,
+} from './hlod-proxy.mjs';
 
 const FAR_LAYER = 28;
 export const FAR_SKYLINE_NEAR = 600;
 export const FAR_SKYLINE_FAR = 12000;
 
-export function createFarSkyline(scene, data) {
+function glslFloat(value) {
+  const fixed = Number(value).toFixed(5).replace(/0+$/, '');
+  return fixed.endsWith('.') ? `${fixed}0` : fixed;
+}
+
+function buildFarDayVertVaryings() {
+  return `varying float vFarLocalYMeters;
+varying float vFarHorizontalMeters;
+varying float vFarRoofMask;
+varying float vFarSeed;`;
+}
+
+function buildFarDayVertAssign() {
+  return `#ifdef USE_INSTANCING
+  float farInstH = length(instanceMatrix[1].xyz);
+  vec3 farInstScale = vec3(length(instanceMatrix[0].xyz), farInstH, length(instanceMatrix[2].xyz));
+  vFarLocalYMeters = (position.y + 0.5) * farInstH;
+  vec3 farAbsNormal = abs(normal);
+  vFarHorizontalMeters = farAbsNormal.z >= farAbsNormal.x ? (position.x + 0.5) * farInstScale.x : (position.z + 0.5) * farInstScale.z;
+  vec3 farInstOffset = instanceMatrix[3].xyz;
+  vFarSeed = fract(sin(dot(farInstOffset.xz, vec2(12.9898, 78.233))) * 43758.5453);
+#else
+  vFarLocalYMeters = position.y + 0.5;
+  vec3 farAbsNormal = abs(normal);
+  vFarHorizontalMeters = farAbsNormal.z >= farAbsNormal.x ? position.x + 0.5 : position.z + 0.5;
+  vFarSeed = 0.0;
+#endif
+vFarRoofMask = step(0.5, normal.y);`;
+}
+
+function buildFarDayFragGlsl() {
+  const p = HLOD_DAY_PATTERN;
+  return `if (uDayContrast > 0.0 && vFarRoofMask < 0.5) {
+  float farFloorCoord = vFarLocalYMeters / uDayFloorHeight;
+  float farFloorPx = 1.0 / max(fwidth(farFloorCoord), 1e-5);
+  float farLod = smoothstep(${glslFloat(HLOD_FLOOR_LOD_MIN_PX)}, ${glslFloat(HLOD_FLOOR_LOD_FULL_PX)}, farFloorPx);
+  float farBayCoord = vFarHorizontalMeters / ${glslFloat(p.bayWidthMeters)};
+  float farFy = fract(farFloorCoord);
+  float farFx = fract(farBayCoord);
+  float farLine = step(farFy, ${glslFloat(p.floorLineTop)});
+  float farWinRow = step(${glslFloat(p.windowBottom)}, farFy) * step(farFy, ${glslFloat(p.windowTop)});
+  float farWinCol = step(${glslFloat(p.windowLeft)}, farFx) * step(farFx, ${glslFloat(p.windowRight)});
+  float farWin = farWinRow * farWinCol;
+  float farCellHash = fract(sin(dot(vec2(floor(farFloorCoord), floor(farBayCoord)) + vFarSeed * 17.0, vec2(12.9898, 78.233))) * 43758.5453);
+  float farWinShade = ${glslFloat(p.windowBandShade)} * (0.94 + 0.12 * farCellHash);
+  float farDetail = mix(${glslFloat(p.pierShade)}, farWinShade, farWin);
+  farDetail = mix(farDetail, ${glslFloat(p.floorLineShade)}, farLine);
+  float farShade = mix(${glslFloat(p.averageShade)}, mix(${glslFloat(p.averageShade)}, farDetail, farLod), uDayContrast);
+  diffuseColor.rgb *= farShade;
+}`;
+}
+
+export function createFarSkyline(scene, data, options = {}) {
+  const dayContrast = clampDayContrast(options.dayContrast ?? 0);
+  const dayFloorHeight = clampDayFloorHeight(options.dayFloorHeight ?? HLOD_DAY_FLOOR_HEIGHT.defaultMeters);
   const geometry = new THREE.BoxGeometry(1, 1, 1);
   const normals = geometry.getAttribute('normal');
   const colors = [];
@@ -14,11 +76,58 @@ export function createFarSkyline(scene, data) {
   }
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   const material = new THREE.MeshBasicMaterial({color: 0x79818f, vertexColors: true});
+  const dayUniforms = {
+    uDayContrast: {value: dayContrast},
+    uDayFloorHeight: {value: dayFloorHeight},
+  };
+  const evidence = {
+    kind: 'far-skyline-day-detail',
+    colourSource: 'authored-default',
+    interpretation: 'authored floor rhythm, not measured facade openings',
+    dayContrast,
+    dayFloorHeight,
+    floorHeightRangeMeters: [HLOD_DAY_FLOOR_HEIGHT.minMeters, HLOD_DAY_FLOOR_HEIGHT.maxMeters],
+    pattern: HLOD_DAY_PATTERN,
+    lodMinPx: HLOD_FLOOR_LOD_MIN_PX,
+    lodFullPx: HLOD_FLOOR_LOD_FULL_PX,
+    addedBytes: 0,
+    addedTextures: 0,
+    addedDrawCalls: 0,
+    addedTriangles: 0,
+  };
+  material.userData.colourSource = 'authored-default';
+  material.userData.dayUniforms = dayUniforms;
+  material.userData.evidence = evidence;
+  material.onBeforeCompile = shader => {
+    shader.uniforms.uDayContrast = dayUniforms.uDayContrast;
+    shader.uniforms.uDayFloorHeight = dayUniforms.uDayFloorHeight;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${buildFarDayVertVaryings()}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${buildFarDayVertAssign()}`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uDayContrast;
+uniform float uDayFloorHeight;
+varying float vFarLocalYMeters;
+varying float vFarHorizontalMeters;
+varying float vFarRoofMask;
+varying float vFarSeed;`
+      )
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${buildFarDayFragGlsl()}`);
+  };
   const mesh = new THREE.InstancedMesh(geometry, material, data.buildings.length);
   mesh.name = 'far-building-skyline';
   mesh.frustumCulled = false;
   mesh.raycast = () => {};
-  mesh.userData = { decorative: true, decorativeVisual: true, derivedFrom: data.derivedFrom };
+  mesh.userData = {
+    decorative: true,
+    decorativeVisual: true,
+    derivedFrom: data.derivedFrom,
+    colourSource: 'authored-default',
+    evidence,
+  };
   const transform = new THREE.Object3D();
   const records = data.buildings.map(([, x, z, y, width, depth, height, angle]) => {
     transform.position.set(x, y + height / 2, z);
@@ -78,6 +187,21 @@ export function createFarSkyline(scene, data) {
         material.color.lerp(duskScratch, Math.min(0.45, duskOptions.sunsetBand * 0.35));
       }
       setLoadedChunks(entries);
+    },
+    setDayContrast(value) {
+      const clamped = clampDayContrast(value);
+      dayUniforms.uDayContrast.value = clamped;
+      evidence.dayContrast = clamped;
+      return clamped;
+    },
+    getDayContrast() {
+      return dayUniforms.uDayContrast.value;
+    },
+    getDayUniforms() {
+      return dayUniforms;
+    },
+    getWindowDetailEvidence() {
+      return { ...evidence };
     },
     dispose() {
       scene.remove(mesh);

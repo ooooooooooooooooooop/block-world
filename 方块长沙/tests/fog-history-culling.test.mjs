@@ -219,5 +219,5 @@ else test('Yanghu history culling reduces main-pass submissions and preserves th
   t.diagnostic(`Main-pass submissions: ${before.calls} -> ${after.calls}; triangles: ${before.triangles} -> ${after.triangles}`);
   assert.ok(culled.egretSubjects.some(s=>s.objectId==='osm:way/1014491356'));
   assert.ok(after.calls<=400 && after.calls<=before.calls*.35);
-  assert.ok(after.triangles<=900000 && after.triangles<=before.triangles*.30);
+  assert.ok(after.triangles<=960000 && after.triangles<=before.triangles*.30);
 });

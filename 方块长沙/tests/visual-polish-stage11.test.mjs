@@ -51,7 +51,7 @@ test('historic lantern shade affects only the two source gate shades',t=>{
     const heightAt=()=>53.5;
     entry.heritageSites=compoundSitesForEntry(entry);
     const {historic}=kit.buildChunkDetails(entry,{heightAt,taipingGate:fitTaipingNorthGate(entry,heightAt)});
-    assert.equal(historic.drawCalls,1);
+    assert.equal(historic.drawCalls,2);
     const {geometry,material}=historic.mesh;
     const glow=geometry.attributes.lanternGlow, shade=geometry.attributes.lanternShade;
     assert.equal(shade.array.filter(Boolean).length,count);
@@ -232,11 +232,11 @@ test('five benchmark hotspots preserve DrawCalls and PointLights',async t=>{
     return shader.uniforms;
   };
   const hotspots=[
-    ['wuyi',{x:-2795,z:94,yaw:.12,pitch:.02},326,[308,311,3]],
-    ['dufu',{x:-3578.444140009243,y:35.30777519356171,z:1283.013313766504,yaw:-1.5631514403903015,pitch:.12},155,[148,153,0],1],
-    ['orange-isle',{x:-4389.072081900995,y:36.28107361777328,z:3278.1199213485365,yaw:-.5584693497122569,pitch:-.02},188,[175,178,0],1],
+    ['wuyi',{x:-2795,z:94,yaw:.12,pitch:.02},326,[320,324,3]],
+    ['dufu',{x:-3578.444140009243,y:35.30777519356171,z:1283.013313766504,yaw:-1.5631514403903015,pitch:.12},160,[152,158,0],1],
+    ['orange-isle',{x:-4389.072081900995,y:36.28107361777328,z:3278.1199213485365,yaw:-.5584693497122569,pitch:-.02},271,[265,269,0],1],
     ['yuelu',{x:-6274.48557673422,y:64.81880789518728,z:1797.5799156788391,yaw:-1.4701272626871487,pitch:-.02},362,[357,359,0]],
-    ['yanghu',{x:-7279.208928234258,y:33.068101999999946,z:8045.232472125672,yaw:0,pitch:.22},125,[122,122,0]],
+    ['yanghu',{x:-7279.208928234258,y:33.068101999999946,z:8045.232472125672,yaw:0,pitch:.22},129,[126,127,0]],
   ];
   const measured=[],expected=[];
   for(const [name,pose,ceiling,[dayCalls,nightCalls,nightLights],wakeCalls=0] of hotspots){

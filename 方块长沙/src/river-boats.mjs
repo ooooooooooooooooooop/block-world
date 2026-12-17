@@ -79,7 +79,77 @@ function wakeShoreFade(water,x,z,radius) {
   return THREE.MathUtils.smoothstep(clearance-radius,.02,2);
 }
 
+// Custom lofted hull BufferGeometry in [-0.5, 0.5] local box semantics (waterline shader reads vBoatBox.y).
+// Features tapered bow, flared sides (outward flare from keel to sheer), and sheer rise (0.22m bow, 0.10m stern).
+function createLoftedHullGeometry() {
+  const stations = [
+    // [t (0=stern..1=bow), zBase, beam, sheerRise]
+    [0.00, -0.50, 0.78, 0.10],
+    [0.18, -0.32, 0.94, 0.03],
+    [0.45, -0.05, 1.00, 0.00],
+    [0.68,  0.18, 0.94, 0.04],
+    [0.85,  0.35, 0.62, 0.12],
+    [0.95,  0.45, 0.26, 0.18],
+    [1.00,  0.50, 0.04, 0.22],
+  ];
+  // Cross-section profile from port sheer -> port bilge -> keel -> stbd bilge -> stbd sheer
+  // [xFactor, yBase, zRake]
+  const ring = (beam, sheer, isBowTip) => {
+    const hw = 0.5 * beam;
+    const zTop = isBowTip ? 0.04 : 0;
+    const zKeel = isBowTip ? -0.04 : 0;
+    return [
+      [-hw * 1.00,  0.50 + sheer, zTop],  // 0: port sheer (flared)
+      [-hw * 0.84, -0.16,         0],     // 1: port bilge
+      [-hw * 0.52, -0.50,         zKeel], // 2: port keel
+      [ hw * 0.52, -0.50,         zKeel], // 3: stbd keel
+      [ hw * 0.84, -0.16,         0],     // 4: stbd bilge
+      [ hw * 1.00,  0.50 + sheer, zTop],  // 5: stbd sheer (flared)
+    ];
+  };
+
+  const positions = [];
+  const pushTri = (a, b, c) => {
+    positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+  };
+  const pushQuad = (a, b, c, d) => {
+    pushTri(a, b, c);
+    pushTri(a, c, d);
+  };
+
+  const rings = stations.map(([, z, beam, sheer], idx) =>
+    ring(beam, sheer, idx === stations.length - 1).map(([x, y, dz]) => [x, y, z + dz])
+  );
+
+  // Side & bottom hull planking between consecutive stations
+  for (let s = 0; s < rings.length - 1; s++) {
+    const r0 = rings[s], r1 = rings[s + 1];
+    for (let k = 0; k < 5; k++) {
+      // Outward winding when viewed from outside (+Z bow, +Y up, +X starboard)
+      pushQuad(r0[k], r0[k + 1], r1[k + 1], r1[k]);
+    }
+    // Top deck cap closing port sheer (0) to starboard sheer (5)
+    pushQuad(r0[5], r0[0], r1[0], r1[5]);
+  }
+
+  // Transom stern cap (station 0, facing -Z)
+  const stern = rings[0];
+  pushQuad(stern[0], stern[5], stern[4], stern[1]);
+  pushQuad(stern[1], stern[4], stern[3], stern[2]);
+
+  // Bow stem cap (last station, facing +Z)
+  const bow = rings[rings.length - 1];
+  pushQuad(bow[0], bow[1], bow[4], bow[5]);
+  pushQuad(bow[1], bow[2], bow[3], bow[4]);
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geom.computeVertexNormals();
+  return geom;
+}
+
 // Each entry is [batch, x, y, z, width, height, length, color]. Local +Z is forward.
+// Keep RIVER_BOAT_MODELS <= 16 parts (route-audit envelope) and batch 0 to 1 hull entry (city-water.mjs).
 function model(large) {
   const width=large?5.4:3.2, length=large?16:9;
   const side=width*.395;
@@ -87,10 +157,9 @@ function model(large) {
     [[side,2.12,-.18],[side,2.12,.17],[3.75/2,2.9,-.04]]:
     [[side,1.05,-.20],[side,1.05,0],[side,1.05,.20]];
   return [
-    [0,0,.16,-.55,width*.994,1,length-1.1,0x1b5064],
-    [0,0,.28,length/2-.56,width*.65,.76,1.12,0x2b7181],
-    [0,0,.64,-.55,width,.10,length-1.12,0xe4cca3],
-    [0,0,.76,-.24,width*.96,.18,length-.5,0xa97751],
+    [0,0,.16,0,width,1,length,0x1b5064],
+    [1,0,.64,-.35,width*.90,.09,length-.9,0xe4cca3],
+    [1,0,.74,-.20,width*.94,.12,length-.6,0xa97751],
     [1,0,1.54,-.3,width*.79,1.5,length*.69,0xecdfbf],
     ...(large?[[1,0,2.86,-.55,3.75,1.15,8.4,0xf1e6cd]]:[]),
     [1,0,large?3.55:2.4,width*.01,width*.83,.24,length*.61,0x26576a],
@@ -102,7 +171,49 @@ function model(large) {
   ];
 }
 
+// Superstructure detail parts (batch 1, all h < 0.9 so cabin window shader skips them)
+function detailModel(large) {
+  const width=large?5.4:3.2, length=large?16:9;
+  const side=width*.395;
+  const hw=width*0.47, deckY=0.68, railY=1.10;
+
+  const stanchionZs=large?[-6.6,-4.4,-2.2,0,2.2,4.4]:[-3.6,-1.8,0,1.8,3.0];
+  const railings=[
+    ...[-1,1].flatMap(s=>[
+      ...stanchionZs.map(z=>[1,s*hw,deckY+0.21,z,.05,.42,.05,0xd8dde0]),
+      [1,s*hw,railY,-0.8,.05,.045,length*0.76,0xe8ecef],
+    ]),
+    [1,0,railY,-length*0.46,width*0.76,.045,.05,0xe8ecef],
+  ];
+
+  const buoyZs=large?[-2.8,2.2]:[-1.2];
+  const lifebuoys=[-1,1].flatMap(s=>buoyZs.flatMap(z=>[
+    [1,s*(side+0.14),1.48,z,.06,.34,.34,0xd93829],
+    [1,s*(side+0.16),1.48,z,.065,.18,.18,0xf5f5f5],
+  ]));
+
+  const bowZ=length*0.44;
+  const flagParts=[
+    [1,0,1.12,bowZ,.04,.64,.04,0xcfd6dc],
+    [1,0,1.52,bowZ,.04,.36,.04,0xcfd6dc],
+    [1,0,1.56,bowZ-0.18,.025,.22,.34,0xd63228],
+  ];
+
+  const wheelhouseFront=large?[
+    [1,0,2.54,3.62,3.52,.36,.28,0x162a33],
+    [1,0,2.92,3.44,3.48,.42,.26,0x162a33],
+    [1,0,3.26,3.28,3.64,.14,.32,0x26576a],
+  ]:[
+    [1,0,1.38,2.78,width*.74,.34,.24,0x162a33],
+    [1,0,1.74,2.62,width*.72,.38,.22,0x162a33],
+    [1,0,2.06,2.46,width*.78,.12,.26,0x26576a],
+  ];
+
+  return [...wheelhouseFront,...railings,...lifebuoys,...flagParts];
+}
+
 export const RIVER_BOAT_MODELS=[model(true),model(false)];
+const BOAT_DETAIL_MODELS=[detailModel(true),detailModel(false)];
 export const RIVER_BOAT_MAX_MOTION=motion.rain;
 
 function shadeBoatSurface(material,cabin){
@@ -131,17 +242,19 @@ export function createRiverBoatSystem({worldRoot,routePlan,quality='medium',enab
   let continuous=false, glow=0;
   let preset=presets[quality]??presets.medium;
   const batches=[], boats=[];
-  let root, geometry, wake;
+  let root, geometry, hullGeometry, wake;
   if(enabled){
     root=new THREE.Group();
     root.name='Xiangjiang estimated river boats';
     root.userData={...decorative};
     geometry=new THREE.BoxGeometry(1,1,1);
-    const maxPerBatch=[0,1,2,3].map(b=>Math.max(...RIVER_BOAT_MODELS.map(parts=>parts.filter(p=>p[0]===b).length)));
+    hullGeometry=createLoftedHullGeometry();
+    const maxPerBatch=[0,1,2,3].map(b=>Math.max(...[0,1].map(idx=>
+      RIVER_BOAT_MODELS[idx].filter(p=>p[0]===b).length+BOAT_DETAIL_MODELS[idx].filter(p=>p[0]===b).length)));
     for(let i=0;i<4;i++){
       const material=i<2?new THREE.MeshStandardMaterial({roughness:.78}):new THREE.MeshBasicMaterial({toneMapped:false});
       if(i<2)shadeBoatSurface(material,i===1);
-      const mesh=new THREE.InstancedMesh(geometry,material,presets.high[0]*maxPerBatch[i]);
+      const mesh=new THREE.InstancedMesh(i===0?hullGeometry:geometry,material,presets.high[0]*maxPerBatch[i]);
       mesh.userData={...decorative};
       mesh.name=['hulls','cabins','deck lights','navigation lights'][i];
       mesh.count=0;
@@ -159,7 +272,7 @@ export function createRiverBoatSystem({worldRoot,routePlan,quality='medium',enab
     worldRoot.add(root);
     for(const route of routePlan.routes)for(let i=0;i<route.boats;i++){
       boats.push({route,offset:i*route.length/route.boats,phase:boats.length*2.399963,
-        parts:RIVER_BOAT_MODELS[i%2]});
+        parts:RIVER_BOAT_MODELS[i%2],details:BOAT_DETAIL_MODELS[i%2]});
     }
   }
   const carrier=new THREE.Object3D(), item=new THREE.Object3D(), matrix=new THREE.Matrix4(), tint=new THREE.Color();
@@ -216,7 +329,7 @@ export function createRiverBoatSystem({worldRoot,routePlan,quality='medium',enab
       carrier.position.set(pose.x-renderOriginX,waterHeightAt(water,pose.x,pose.z)+heave*Math.sin(wave),pose.z-renderOriginZ);
       carrier.rotation.set(0,pose.yaw,roll*Math.cos(wave),'YXZ');
       carrier.updateMatrix();
-      for(const [batch,x,y,z,w,h,l,color] of boat.parts){
+      for(const list of [boat.parts,boat.details])for(const [batch,x,y,z,w,h,l,color] of list){
         if(batch>=2&&!lightsActive)continue;
         const mesh=batches[batch], index=mesh.count++;
         item.position.set(x,y,z);
@@ -270,6 +383,7 @@ export function createRiverBoatSystem({worldRoot,routePlan,quality='medium',enab
       root?.removeFromParent();
       for(const mesh of batches){mesh.dispose();mesh.material.dispose();}
       geometry?.dispose();
+      hullGeometry?.dispose();
       if(wake){
         wake.dispose();wake.geometry.dispose();wake.material.dispose();wake=undefined;
       }

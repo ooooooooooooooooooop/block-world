@@ -353,3 +353,59 @@ test('shrubs enhance mid-far silhouette contrast (top/shaded side AO) while stay
     layer.dispose();
   }
 });
+
+test('canopyShadeContrast defaults to 0 (HEAD material untouched) and enables 3-tier sun shade + AO seam when positive', () => {
+  const inputs = makeSampleSceneInputs();
+
+  // Default: no extra shader patch, no uniforms, default cache key.
+  const baseLayer = createHillsideFoliageDetailLayer({ ...inputs, qualityTier: 'medium', seed: 31415 });
+  try {
+    for (const mesh of Object.values(baseLayer.meshes)) {
+      if (!mesh) continue;
+      assert.equal(mesh.material.customProgramCacheKey(), THREE.Material.prototype.customProgramCacheKey.call(mesh.material));
+      const shader = { ...THREE.ShaderLib.lambert, uniforms: {} };
+      mesh.material.onBeforeCompile(shader);
+      assert.equal(shader.uniforms.uCanopyShadeContrast, undefined);
+      assert.doesNotMatch(shader.fragmentShader, /uCanopyShadeContrast/);
+      assert.doesNotMatch(shader.vertexShader, /vCanopyVoxelNormal/);
+    }
+  } finally {
+    baseLayer.dispose();
+  }
+
+  // Positive contrast: same patches, identical geometry/instances, uniform-driven shade.
+  const tunedA = createHillsideFoliageDetailLayer({
+    ...inputs, qualityTier: 'medium', seed: 31415, canopyShadeContrast: 0.8, sunDirection: [0.4, 0.85, 0.3],
+  });
+  const tunedB = createHillsideFoliageDetailLayer({
+    ...inputs, qualityTier: 'medium', seed: 31415, canopyShadeContrast: 0.3, sunDirection: [0.4, 0.85, 0.3],
+  });
+  try {
+    assert.deepEqual(tunedA.stats, tunedB.stats);
+    for (const key of ['shrubs', 'grassTufts', 'screeRocks']) {
+      const mesh = tunedA.meshes[key];
+      if (!mesh) continue;
+      const shader = { ...THREE.ShaderLib.lambert, uniforms: {} };
+      mesh.material.onBeforeCompile(shader);
+      assert.equal(shader.uniforms.uCanopyShadeContrast.value, 0.8);
+      const sunLen = Math.hypot(
+        shader.uniforms.uCanopySunDir.value.x,
+        shader.uniforms.uCanopySunDir.value.y,
+        shader.uniforms.uCanopySunDir.value.z,
+      );
+      assert.ok(Math.abs(sunLen - 1) < 1e-6, `${key} sun direction must be unit length`);
+      assert.match(shader.vertexShader, /vCanopyVoxelNormal/);
+      assert.match(shader.vertexShader, /vCanopyVoxelLocal = transformed;/);
+      assert.match(shader.fragmentShader, /canopySunNL/);
+      assert.match(shader.fragmentShader, /floor\(clamp\(canopySunNL \* 0\.5 \+ 0\.5, 0\.0, 0\.9999\) \* 3\.0\) - 1\.0/);
+      assert.match(shader.fragmentShader, /canopySeamXZ/);
+      assert.match(shader.fragmentShader, /clamp\(1\.0 \+ uCanopyShadeContrast \* \(canopySunTier \* 0\.14 - canopySeam \* 0\.12\), 0\.6, 1\.25\)/);
+      const tunedMeshB = tunedB.meshes[key];
+      assert.equal(mesh.material.customProgramCacheKey(), tunedMeshB.material.customProgramCacheKey(),
+        'contrast value must not change the program cache key');
+    }
+  } finally {
+    tunedA.dispose();
+    tunedB.dispose();
+  }
+});

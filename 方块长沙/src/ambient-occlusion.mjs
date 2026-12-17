@@ -1,5 +1,44 @@
 import * as THREE from 'three';
 import { computeAdaptiveAoParams } from './voxel-grammar.mjs';
+import { DEFAULT_ART_PROFILE_ID, resolveArtProfileConfig } from './art-profile.mjs';
+
+export const GTAO_MAX_SLICES = 6;
+export const GTAO_MAX_TAPS = 6;
+export const GTAO_FALLBACK_SAMPLES = Object.freeze({ slices: 2, taps: 3 });
+const GTAO_CONTACT_BOOST_MAX = 4;
+const GTAO_TIERS = Object.freeze(['ultra', 'high', 'medium', 'low']);
+
+function normalizeGtaoTier(tier) {
+  return GTAO_TIERS.includes(tier) ? tier : 'high';
+}
+
+function clampSampleCount(value, fallback, max) {
+  const n = Math.round(Number(value));
+  return Number.isFinite(n) && n >= 1 ? Math.min(max, n) : fallback;
+}
+
+function normalizeContactBoost(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.min(GTAO_CONTACT_BOOST_MAX, Math.max(0, n)) : 0;
+}
+
+// Reads the existing art-profile `ao.byTier[tier].slices/taps` fields (no new
+// art-profile fields) and clamps to the constant GLSL ES 1.00 loop bounds.
+export function resolveGtaoConfig(options = {}) {
+  const profileId = typeof options.profileId === 'string' ? options.profileId : DEFAULT_ART_PROFILE_ID;
+  const tier = normalizeGtaoTier(options.tier);
+  const aoTier = resolveArtProfileConfig(profileId, tier).ao ?? {};
+  const slices = clampSampleCount(options.slices ?? aoTier.slices, GTAO_FALLBACK_SAMPLES.slices, GTAO_MAX_SLICES);
+  const taps = clampSampleCount(options.taps ?? aoTier.taps, GTAO_FALLBACK_SAMPLES.taps, GTAO_MAX_TAPS);
+  return Object.freeze({
+    profileId,
+    tier,
+    slices,
+    taps,
+    contactBoost: normalizeContactBoost(options.contactBoost),
+    samples: slices * taps * 2,
+  });
+}
 
 const vertex = /* glsl */`
 varying vec2 uvScreen;
@@ -25,6 +64,9 @@ uniform float uAoStrength;
 uniform float uAoFadeStart;
 uniform float uAoFadeEnd;
 uniform float uAoMaxUvTexels;
+uniform int uAoSlices;
+uniform int uAoTaps;
+uniform float uAoContactBoost;
 varying vec2 uvScreen;
 
 vec3 reconstruct(vec2 uv, float depth) {
@@ -42,7 +84,12 @@ float raiseHorizon(float cosine, vec3 delta, vec3 toEye) {
   float distanceSq = dot(delta, delta);
   float falloff = clamp(1.0 - distanceSq / max(uAoRadius * uAoRadius, 1e-4), 0.0, 1.0);
   float direction = dot(delta, toEye) * inversesqrt(max(distanceSq, 1e-7));
-  return cosine + max(direction - cosine, 0.0) * falloff * step(1e-7, distanceSq);
+  float raiseAmount = max(direction - cosine, 0.0) * falloff * step(1e-7, distanceSq);
+  if (uAoContactBoost > 0.0) {
+    float nearWeight = 1.0 - smoothstep(0.0, uAoRadius * 0.5, sqrt(max(distanceSq, 0.0)));
+    raiseAmount *= 1.0 + uAoContactBoost * nearWeight;
+  }
+  return cosine + raiseAmount;
 }
 
 float integrateArc(vec2 cosine, vec2 normal) {
@@ -72,14 +119,21 @@ void main() {
   n = dot(n, n) > 1e-12 ? normalize(n) : toEye;
   n *= dot(n, toEye) < 0.0 ? -1.0 : 1.0;
 
-  // Two rotated slices, each with three depth taps in both directions.
-  // The fixed screen-space pattern avoids temporal noise during still shots.
+  // Rotated slices, each with depth taps in both directions; slice/tap counts
+  // come from art-profile ao.byTier (uAoSlices/uAoTaps). The screen-space
+  // pattern has no temporal component so still shots stay noise-free.
   float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
   float angle = noise * 1.57079633;
   vec2 axis = vec2(cos(angle), sin(angle));
   vec2 uvRadius = clamp(uAoRadius / (-2.0 * p.z * viewScale), 2.0 * depthTexel, uAoMaxUvTexels * depthTexel);
+  float slices = max(float(uAoSlices), 1.0);
+  float taps = max(float(uAoTaps), 1.0);
+  float stepAngle = 3.14159265 / slices;
+  // Two slices keep the exact 90-degree rotation of the original 2x3 pattern.
+  vec2 axisStep = uAoSlices == 2 ? vec2(0.0, 1.0) : vec2(cos(stepAngle), sin(stepAngle));
   float visibility = 0.0;
-  for (int slice = 0; slice < 2; slice++) {
+  for (int slice = 0; slice < 6; slice++) {
+    if (slice >= uAoSlices) break;
     vec3 bitangent = normalize(cross(vec3(axis, 0.0), toEye));
     vec3 tangent = cross(bitangent, toEye);
     vec3 sliceNormal = n - bitangent * dot(n, bitangent);
@@ -88,8 +142,9 @@ void main() {
     float tangentCos = dot(toEye, cross(sliceNormal, bitangent));
     vec2 openHorizon = vec2(tangentCos, -tangentCos);
     vec2 cosine = openHorizon;
-    for (int tap = 1; tap <= 3; tap++) {
-      float t = (float(tap) - .35 + .35 * noise) / 3.0;
+    for (int tap = 1; tap <= 6; tap++) {
+      if (tap > uAoTaps) break;
+      float t = (float(tap) - .35 + .35 * noise) / taps;
       vec2 offset = axis * uvRadius * (.1 + .9 * t * t);
       cosine.x = raiseHorizon(cosine.x, positionAt(uv + offset) - p, toEye);
       cosine.y = raiseHorizon(cosine.y, positionAt(uv - offset) - p, toEye);
@@ -98,10 +153,10 @@ void main() {
     float openArc = integrateArc(openHorizon, normal);
     float visibleArc = integrateArc(cosine, normal);
     visibility += mix(1.0, clamp(visibleArc / max(openArc, .01), 0.0, 1.0), lengthN);
-    axis = vec2(-axis.y, axis.x);
+    axis = vec2(axis.x * axisStep.x - axis.y * axisStep.y, axis.x * axisStep.y + axis.y * axisStep.x);
   }
   float strength = uAoStrength * (1.0 - smoothstep(uAoFadeStart, uAoFadeEnd, -p.z));
-  gl_FragColor = vec4(mix(1.0, visibility * .5, strength), -p.z, 0.0, 1.0);
+  gl_FragColor = vec4(mix(1.0, visibility / slices, strength), -p.z, 0.0, 1.0);
 }`;
 
 const upsample = /* glsl */`
@@ -153,6 +208,9 @@ function createResources() {
     uAoFadeStart: {value: 95.0},
     uAoFadeEnd: {value: 150.0},
     uAoMaxUvTexels: {value: 48.0},
+    uAoSlices: {value: GTAO_FALLBACK_SAMPLES.slices},
+    uAoTaps: {value: GTAO_FALLBACK_SAMPLES.taps},
+    uAoContactBoost: {value: 0.0},
   });
   const composite = material(upsample, {
     sceneDepth, clipPlanes, sceneColor: {value: null}, halfAO: {value: null}, halfSize: {value: new THREE.Vector2()},
@@ -169,10 +227,19 @@ function createResources() {
   return {geometry, scene, camera, mesh, half, composite, halfTarget, output};
 }
 
-export function createAmbientOcclusion(renderPipeline) {
+export function createAmbientOcclusion(renderPipeline, options = {}) {
   let resources, removePass, disposed = false;
   let adaptiveEnabled = false;
-  let currentQuality = 'high';
+  let currentQuality = normalizeGtaoTier(options.quality ?? 'high');
+  let profileId = typeof options.profileId === 'string' ? options.profileId : DEFAULT_ART_PROFILE_ID;
+  let overrideSlices = Number.isFinite(Number(options.slices)) && options.slices !== null && options.slices !== undefined ? options.slices : undefined;
+  let overrideTaps = Number.isFinite(Number(options.taps)) && options.taps !== null && options.taps !== undefined ? options.taps : undefined;
+  let contactBoost = normalizeContactBoost(options.contactBoost);
+  let samples = resolveGtaoConfig({ profileId, tier: currentQuality, slices: overrideSlices, taps: overrideTaps, contactBoost });
+
+  function refreshSamples() {
+    samples = resolveGtaoConfig({ profileId, tier: currentQuality, slices: overrideSlices, taps: overrideTaps, contactBoost });
+  }
 
   function release() {
     if (!resources) return;
@@ -195,6 +262,9 @@ export function createAmbientOcclusion(renderPipeline) {
     u.depthTexel.value.set(1 / width, 1 / height);
     u.viewScale.value.set(1 / projection[0], 1 / projection[5]);
     u.viewOffset.value.set(projection[8], projection[9]);
+    u.uAoSlices.value = samples.slices;
+    u.uAoTaps.value = samples.taps;
+    u.uAoContactBoost.value = samples.contactBoost;
     if (adaptiveEnabled) {
       const altitude = Number.isFinite(camera.position?.y) ? Math.max(0, camera.position.y) : 1.7;
       const adaptive = computeAdaptiveAoParams(altitude, currentQuality);
@@ -237,6 +307,7 @@ export function createAmbientOcclusion(renderPipeline) {
     setQuality(quality) {
       if (disposed) return;
       currentQuality = quality === 'ultra' || quality === 'high' || quality === 'medium' || quality === 'low' ? quality : 'high';
+      refreshSamples();
       if (quality === 'high' || quality === 'ultra') {
         removePass ??= renderPipeline.addPass('afterScene', aoPass, 'gtao');
       } else if (removePass) {
@@ -250,6 +321,35 @@ export function createAmbientOcclusion(renderPipeline) {
       if (quality) {
         currentQuality = quality === 'ultra' || quality === 'high' || quality === 'medium' || quality === 'low' ? quality : currentQuality;
       }
+      refreshSamples();
+    },
+    setConfig(slot) {
+      if (disposed || !slot || typeof slot !== 'object') return;
+      if (slot.profileId !== undefined) {
+        profileId = typeof slot.profileId === 'string' ? slot.profileId : DEFAULT_ART_PROFILE_ID;
+      }
+      if (slot.slices !== undefined) {
+        overrideSlices = slot.slices === null ? undefined : slot.slices;
+      }
+      if (slot.taps !== undefined) {
+        overrideTaps = slot.taps === null ? undefined : slot.taps;
+      }
+      if (slot.contactBoost !== undefined) {
+        contactBoost = normalizeContactBoost(slot.contactBoost);
+      }
+      refreshSamples();
+    },
+    evidence() {
+      return {
+        active: !disposed && (currentQuality === 'high' || currentQuality === 'ultra'),
+        tier: currentQuality,
+        profileId,
+        slices: samples.slices,
+        taps: samples.taps,
+        contactBoost: samples.contactBoost,
+        samples: samples.samples,
+        adaptive: adaptiveEnabled,
+      };
     },
     release,
     dispose() {

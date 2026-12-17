@@ -512,6 +512,42 @@ test('createHudMotion keeps toast and letterbox visible during exit animation an
   assert.equal(doc.body.children.length, 0);
 });
 
+test('animateCounter delegates to optional ticker while preserving default behavior and MOTION_TOKENS', () => {
+  const doc = createMockDocument({ withAdoptedStyleSheets: true });
+  const hud = createHudMotion({ document: doc, CSSStyleSheet: MockCSSStyleSheet });
+  const el = createMockElement('span');
+
+  const calls = [];
+  const fakeTicker = {
+    set(next, opts) {
+      calls.push({ next, opts });
+      el.textContent = `rolling:${next}`;
+    },
+  };
+
+  const res = hud.animateCounter(el, { from: 100, to: 150, ticker: fakeTicker });
+  assert.deepEqual(calls, [{ next: 150, opts: { initial: false } }]);
+  assert.equal(res.from, 100);
+  assert.equal(res.to, 150);
+  assert.equal(res.delta, 50);
+  assert.equal(el.textContent, 'rolling:150');
+  assert.equal(el.classList.contains('hm-tabular'), true);
+  assert.equal(el.classList.contains('hm-delta-positive'), true);
+  assert.equal(el.getAttribute('data-delta-sign'), 'positive');
+  assert.equal(el.animations.length, 0, 'delegated ticker should not trigger legacy jump animation');
+
+  // Default path without ticker remains unchanged
+  const legacyEl = createMockElement('span');
+  const legacyRes = hud.animateCounter(legacyEl, { from: 50, to: 40, showDelta: true });
+  assert.equal(legacyRes.text, '−¥10.00');
+  assert.equal(legacyEl.textContent, '−¥10.00');
+  assert.equal(legacyEl.getAttribute('data-delta-sign'), 'negative');
+  assert.equal(legacyEl.animations.length, 1);
+
+  assert.equal(MOTION_TOKENS.ticker.durationMs, 360);
+  hud.dispose();
+});
+
 test('source redlines: no forbidden globals/timers/CSS or legacy tourism terms', () => {
   const src = readFileSync(new URL('../src/hud-motion-a11y.mjs', import.meta.url), 'utf8');
   const forbidden = [

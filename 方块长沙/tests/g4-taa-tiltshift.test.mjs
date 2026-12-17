@@ -55,6 +55,10 @@ function createFixture(options = {}) {
           historyClampGamma: material.uniforms.historyClampGamma?.value ?? null,
           uIsOrthographic: material.uniforms.uIsOrthographic?.value ?? null,
           uJitterUv: material.uniforms.uJitterUv?.value ? material.uniforms.uJitterUv.value.clone() : null,
+          sharpenStrength: material.uniforms.sharpenStrength?.value ?? null,
+          uAutoFocus: material.uniforms.uAutoFocus?.value ?? null,
+          focusDistanceMeters: material.uniforms.focusDistanceMeters?.value ?? null,
+          tiltShiftBlurPx: material.uniforms.tiltShiftBlurPx?.value ?? null,
         },
       });
     },
@@ -177,6 +181,7 @@ test('Ping-Pong anti-feedback loop, no mainTarget writeback, and alpha preservat
 test('Tilt-Shift DoF uses independent output target, preserves alpha, and leaves TAA history clean', () => {
   const { module, mainTarget, draws, runPass } = createFixture({
     tiltShiftEnabled: true,
+    tiltShiftMode: 'always',
     focusDistanceMeters: 35,
     apertureFStop: 2.0,
     tiltShiftBlurPx: 8.0,
@@ -204,7 +209,7 @@ test('Tilt-Shift DoF uses independent output target, preserves alpha, and leaves
 });
 
 test('wantsMsaaDisabled() and allocatedBytes lifecycle across resize, setQuality, setConfig, resetHistory, and dispose', () => {
-  const { module, context, runPass, counts } = createFixture();
+  const { module, context, runPass, counts } = createFixture({ tiltShiftMode: 'always' });
 
   // Before first render: no targets allocated yet
   assert.equal(module.wantsMsaaDisabled(), true);
@@ -256,7 +261,7 @@ test('wantsMsaaDisabled() and allocatedBytes lifecycle across resize, setQuality
 });
 
 test('TAA samples depth with unjitteredUv and strictly preserves unjittered pixel alpha across all exits', () => {
-  const { module, draws, runPass } = createFixture({ tiltShiftEnabled: true });
+  const { module, draws, runPass } = createFixture({ tiltShiftEnabled: true, tiltShiftMode: 'always' });
 
   runPass();
   const [taaDraw, tsDraw] = draws;
@@ -287,6 +292,7 @@ test('Tilt-Shift DoF distinguishes orthographic and perspective linear depth via
   const { module, context, draws, runPass } = createFixture({
     taaEnabled: false,
     tiltShiftEnabled: true,
+    tiltShiftMode: 'always',
     focusDistanceMeters: 40,
     apertureFStop: 2.8,
     tiltShiftBlurPx: 6.0,
@@ -361,6 +367,7 @@ test('Tilt-Shift pass aligns depth sampling via uJitterUv when TAA is active and
   const { module, camera, draws, runPass } = createFixture({
     taaEnabled: true,
     tiltShiftEnabled: true,
+    tiltShiftMode: 'always',
     focusDistanceMeters: 35,
     apertureFStop: 2.0,
     tiltShiftBlurPx: 8.0,
@@ -396,6 +403,7 @@ test('End-to-end projection jitter to shader sampling closure hits uv_jittered w
   const { module, draws, context, runPass } = createFixture({
     taaEnabled: true,
     tiltShiftEnabled: true,
+    tiltShiftMode: 'always',
     focusDistanceMeters: 35,
     apertureFStop: 2.0,
     tiltShiftBlurPx: 8.0,
@@ -464,5 +472,161 @@ test('End-to-end projection jitter to shader sampling closure hits uv_jittered w
     assert.equal(module.restoreJitter(cam), true);
   }
 
+  module.dispose();
+});
+
+test('Photo-only tilt-shift default stays inactive in free roam and activates only in photo mode or always', () => {
+  const free = createFixture({ tiltShiftEnabled: true, tiltShiftBlurPx: 8.0 });
+  // Default mode is photo-only, photoMode defaults to false
+  assert.equal(free.module.evidence().tiltShiftMode, 'photo-only');
+  assert.equal(free.module.evidence().photoMode, false);
+  assert.equal(free.module.evidence().tiltShiftActive, false);
+  assert.equal(free.module.evidence().tiltShiftEnabled, false);
+  assert.equal(free.runPass(), free.draws[0].target);
+  assert.equal(free.draws.length, 1);
+  assert.equal(free.module.evidence().targets, 2);
+  assert.equal(free.module.evidence().allocatedBytes, 2 * 8 * 120 * 80);
+
+  // Entering photo mode turns tilt-shift on and allocates the independent output target
+  free.module.setConfig({ photoMode: true });
+  assert.equal(free.module.evidence().tiltShiftActive, true);
+  const outPhoto = free.runPass();
+  assert.equal(free.draws.length, 3);
+  assert.equal(outPhoto, free.draws[2].target);
+  assert.equal(free.module.evidence().targets, 3);
+  assert.equal(free.module.evidence().allocatedBytes, 3 * 8 * 120 * 80);
+
+  // Leaving photo mode releases the output target again
+  free.module.setConfig({ photoMode: false });
+  assert.equal(free.module.evidence().tiltShiftActive, false);
+  assert.equal(free.module.evidence().targets, 2);
+  assert.equal(free.module.evidence().allocatedBytes, 2 * 8 * 120 * 80);
+  free.module.dispose();
+
+  // mode 'always' is active without photoMode
+  const always = createFixture({ tiltShiftEnabled: true, tiltShiftMode: 'always', tiltShiftBlurPx: 8.0 });
+  assert.equal(always.module.evidence().tiltShiftActive, true);
+  always.runPass();
+  assert.equal(always.draws.length, 2);
+  assert.equal(always.module.evidence().targets, 3);
+  always.module.dispose();
+
+  // mode 'off' is never active, even in photo mode
+  const off = createFixture({ tiltShiftEnabled: true, tiltShiftMode: 'off', photoMode: true, tiltShiftBlurPx: 8.0 });
+  assert.equal(off.module.evidence().tiltShiftActive, false);
+  off.runPass();
+  assert.equal(off.draws.length, 1);
+  assert.equal(off.module.evidence().targets, 2);
+  off.module.dispose();
+});
+
+test('RCAS sharpening lives inside the TAA shader with zero-strength short-circuit and no extra target', () => {
+  const { module, draws, runPass } = createFixture({ sharpenStrength: 0.6 });
+
+  runPass();
+  const taaDraw = draws[0];
+  const frag = taaDraw.material.fragmentShader;
+  // Zero-strength short-circuit preserves HEAD output exactly
+  assert.match(frag, /if \(sharpenStrength <= 0\.0\) \{\s*return centerRgb;\s*\}/);
+  // 5-tap cross neighborhood with clamped taps
+  assert.match(frag, /vec3 nTap = .*clamp\(uv \+ vec2\(0\.0, texel\.y\)/);
+  assert.match(frag, /vec3 sTap = .*clamp\(uv - vec2\(0\.0, texel\.y\)/);
+  assert.match(frag, /vec3 eTap = .*clamp\(uv \+ vec2\(texel\.x, 0\.0\)/);
+  assert.match(frag, /vec3 wTap = .*clamp\(uv - vec2\(texel\.x, 0\.0\)/);
+  // Local min/max adaptive weight, luminance-domain delta, proportional RGB reapply
+  assert.match(frag, /float lMin = min\(lC, min\(min\(lN, lS\), min\(lE, lW\)\)\);/);
+  assert.match(frag, /float lMax = max\(lC, max\(max\(lN, lS\), max\(lE, lW\)\)\);/);
+  assert.match(frag, /float adaptiveWeight = /);
+  assert.match(frag, /float lobe = .* \* 0\.25;/);
+  assert.match(frag, /float ratio = clamp\(targetLuma \/ lC, 0\.0, 1\.0 \+ lobe\);/);
+  assert.match(frag, /return max\(c \* ratio, vec3\(0\.0\)\);/);
+  // Applied at all three TAA output exits, preserving alpha contract
+  assert.equal((frag.match(/robustSharpen\(/g) ?? []).length, 4);
+  // Only the two existing screen materials, no extra target or render pass
+  assert.equal(draws.length, 1);
+  assert.equal(module.evidence().targets, 2);
+  assert.equal(module.evidence().allocatedBytes, 2 * 8 * 120 * 80);
+  assert.equal(taaDraw.uniforms.sharpenStrength, 0.6);
+
+  // TAA-off keeps sharpen inactive and allocates no sharpen resource
+  module.setConfig({ taaEnabled: false });
+  assert.equal(module.evidence().sharpenActive, false);
+  assert.equal(module.evidence().allocatedBytes, 0);
+  module.dispose();
+});
+
+test('evidence reports sharpen and tilt-shift mode fields, clamps sharpenStrength, and keeps wantsMsaaDisabled semantics', () => {
+  const { module, draws, runPass } = createFixture({
+    tiltShiftEnabled: true,
+    tiltShiftMode: 'always',
+    sharpenStrength: 0.35,
+    photoMode: false,
+  });
+
+  module.setConfig({ sharpenStrength: 5 });
+  assert.equal(module.evidence().sharpenStrength, 1);
+  module.setConfig({ sharpenStrength: -2 });
+  assert.equal(module.evidence().sharpenStrength, 0);
+  module.setConfig({ sharpenStrength: Number.NaN });
+  assert.equal(module.evidence().sharpenStrength, 0);
+  module.setConfig({ sharpenStrength: 0.42, tiltShiftMode: 'invalid-mode' });
+  assert.equal(module.evidence().sharpenStrength, 0.42);
+  assert.equal(module.evidence().tiltShiftMode, 'always');
+
+  runPass();
+  const ev = module.evidence();
+  for (const key of ['sharpenStrength', 'tiltShiftMode', 'photoMode', 'tiltShiftActive']) {
+    assert.ok(Object.hasOwn(ev, key), `evidence missing ${key}`);
+  }
+  assert.equal(ev.sharpenStrength, 0.42);
+  assert.equal(ev.tiltShiftMode, 'always');
+  assert.equal(ev.photoMode, false);
+  assert.equal(ev.tiltShiftActive, true);
+  assert.equal(draws[0].uniforms.sharpenStrength, 0.42);
+  assert.equal(ev.wantsMsaaDisabled, true);
+  assert.equal(module.wantsMsaaDisabled(), true);
+
+  // allocatedBytes with same parameters matches HEAD formula (3 targets: 2 history + 1 output)
+  assert.equal(ev.allocatedBytes, 3 * 8 * 120 * 80);
+  assert.equal(ev.targets, 3);
+
+  // taaEnabled:false -> sharpen never applies even with nonzero sharpenStrength
+  module.setConfig({ taaEnabled: false });
+  assert.equal(module.evidence().sharpenActive, false);
+  assert.equal(module.wantsMsaaDisabled(), false);
+  assert.equal(module.evidence().allocatedBytes, 8 * 120 * 80);
+  module.dispose();
+});
+
+test('Photo-mode auto-focus follows smoothed screen-center depth and falls back to configured focus without depth', () => {
+  const { module, context, draws, runPass } = createFixture({
+    tiltShiftEnabled: true,
+    photoMode: true,
+    tiltShiftBlurPx: 6.0,
+    focusDistanceMeters: 60,
+  });
+  runPass();
+  const tsDraw = draws[1];
+  const tsFrag = tsDraw.material.fragmentShader;
+  assert.match(tsFrag, /uniform float uAutoFocus;/);
+  assert.match(tsFrag, /float resolveFocusDistance\(\)/);
+  assert.match(tsFrag, /texture2D\(depthTexture, centerUv\)/);
+  assert.match(tsFrag, /return mix\(focusDistanceMeters, smoothFocus, 0\.85\);/);
+  assert.match(tsFrag, /if \(centerRaw >= 1\.0\) \{\s*return focusDistanceMeters;\s*\}/);
+  assert.match(tsFrag, /float bandCoc = clamp\(abs\(screenUv\.y - 0\.5\) \* 2\.0 - 0\.18, 0\.0, 1\.0\);/);
+  assert.equal(tsDraw.uniforms.uAutoFocus, 1.0);
+  assert.equal(tsDraw.uniforms.focusDistanceMeters, 60);
+
+  // Without photoMode, auto-focus is off and configured focus is used
+  module.setConfig({ photoMode: false, tiltShiftMode: 'always' });
+  runPass();
+  assert.equal(draws.at(-1).uniforms.uAutoFocus, 0.0);
+
+  // In photo mode without depth texture, auto-focus stays off (configured fallback)
+  module.setConfig({ photoMode: true });
+  context.depthTexture = null;
+  runPass();
+  assert.equal(draws.at(-1).uniforms.uAutoFocus, 0.0);
+  assert.equal(draws.at(-1).uniforms.tiltShiftBlurPx, 0);
   module.dispose();
 });

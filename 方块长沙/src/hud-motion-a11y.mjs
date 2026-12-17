@@ -720,6 +720,13 @@ export function createHudMotion(options = {}) {
     if (delta > 0) el.classList?.add?.(`${ns}delta-positive`);
     else if (delta < 0) el.classList?.add?.(`${ns}delta-negative`);
 
+    if (cOpts.ticker && typeof cOpts.ticker.set === 'function') {
+      cOpts.ticker.set(to, { initial: Boolean(cOpts.initial) });
+      el.setAttribute?.('data-delta-sign', delta > 0 ? 'positive' : delta < 0 ? 'negative' : 'neutral');
+      const text = typeof el.textContent === 'string' ? el.textContent : String(to);
+      return { from, to, delta, text };
+    }
+
     const formatted = typeof cOpts.formatter === 'function'
       ? String(cOpts.formatter(to, delta))
       : formatSignedDelta(cOpts.showDelta ? delta : to, {

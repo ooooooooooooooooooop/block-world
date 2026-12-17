@@ -7,6 +7,9 @@ import {
   G4_GI_TRACE_SHADER,
   G4_GI_DENOISE_SHADER,
   G4_GI_COMPOSITE_SHADER,
+  G4_GI_COMPOSITE_MODES,
+  G4_GI_COMPOSITE_PARAMS,
+  evaluateGiComposite,
 } from '../src/g4-simplified-gi.mjs';
 
 function createMockRenderer(width = 800, height = 600) {
@@ -352,4 +355,115 @@ test('G4 Simplified GI avoids feedback loop when previous output texture or targ
 
   gi.dispose();
   assert.equal(gi.evidence().allocatedBytes, 0);
+});
+
+test('GI compositeMode=0 keeps the HEAD additive shader path and default uniforms', (t) => {
+  const { renderer, draws } = createMockRenderer(800, 600);
+  const fakePipeline = { addPass() { return () => {}; } };
+  const gi = createG4SimplifiedGI(fakePipeline, { quality: 'high' });
+  const mainTarget = new THREE.WebGLRenderTarget(800, 600, { type: THREE.HalfFloatType });
+  const depthTexture = new THREE.DepthTexture(800, 600);
+  t.after(() => {
+    gi.dispose();
+    mainTarget.dispose();
+    depthTexture.dispose();
+  });
+  const camera = new THREE.PerspectiveCamera(60, 800 / 600, 0.1, 1000);
+  camera.updateMatrixWorld();
+  gi.pass({
+    renderer, camera, resolution: new THREE.Vector2(800, 600),
+    colorTexture: mainTarget.texture, colorTarget: mainTarget, depthTexture,
+  });
+  const composite = draws[2].uniforms;
+  assert.equal(composite.uGiCompositeMode, 0);
+  assert.equal(gi.evidence().compositeMode, G4_GI_COMPOSITE_MODES.ADDITIVE);
+  assert.equal(composite.uSize.x, 800);
+  assert.equal(composite.uSize.y, 600);
+  assert.equal(composite.uNear, 0.1);
+  assert.equal(composite.uFar, 1000);
+  // Shader additive branch is byte-identical to HEAD formula and early-returns before contrast math.
+  assert.match(G4_GI_COMPOSITE_SHADER, /if \(uGiCompositeMode < 0\.5\) \{\s*gl_FragColor = vec4\(base\.rgb \+ gi \* uGiStrength, base\.a\);\s*return;\s*\}/);
+  // JS reference at mode 0 reproduces the HEAD additive result exactly.
+  const ref = evaluateGiComposite([0.8, 0.8, 0.8], [0.1, 0.1, 0.1], { compositeMode: 0, giStrength: 1 });
+  for (const channel of ref.rgb) assert.ok(Math.abs(channel - 0.9) < 1e-12);
+  assert.equal(ref.mode, 0);
+  assert.equal(ref.albedoProxy, 1);
+  assert.equal(ref.shoulder, 1);
+});
+
+test('GI compositeMode=1 preserves contrast on bright 0.8 / shadow 0.2 with GI 0.1 and never crushes shadows', () => {
+  // Shader encodes albedo proxy, AO term, shoulder, and contact-preserving contribution.
+  assert.match(G4_GI_COMPOSITE_SHADER, /uniform float uGiCompositeMode;/);
+  assert.match(G4_GI_COMPOSITE_SHADER, /float albedoProxy = clamp\(baseLum \/ 0\.5000, 0\.0, 1\.0\);/);
+  assert.match(G4_GI_COMPOSITE_SHADER, /float aoTerm = giAoTerm\(vUv, giLinearDepth\(depth\)\);/);
+  assert.match(G4_GI_COMPOSITE_SHADER, /float shoulder = 1\.0 - 0\.6000 \* smoothstep\(/);
+  assert.match(G4_GI_COMPOSITE_SHADER, /vec3 giContribution = gi \* albedoProxy \* \(1\.0 - aoTerm\) \* uGiStrength \* shoulder;/);
+  assert.match(G4_GI_COMPOSITE_SHADER, /gl_FragColor = vec4\(base\.rgb \+ giContribution, base\.a\);/);
+
+  const opts = { giStrength: 1 };
+  const brightBase = 0.8;
+  const shadowBase = 0.2;
+  const gi = 0.1;
+  const head = {
+    bright: evaluateGiComposite(brightBase, gi, { ...opts, compositeMode: 0 }).rgb[0],
+    shadow: evaluateGiComposite(shadowBase, gi, { ...opts, compositeMode: 0 }).rgb[0],
+  };
+  const next = {
+    bright: evaluateGiComposite(brightBase, gi, { ...opts, compositeMode: 1 }),
+    shadow: evaluateGiComposite(shadowBase, gi, { ...opts, compositeMode: 1 }),
+  };
+  const headContrast = head.bright / head.shadow;
+  const nextContrast = next.bright.rgb[0] / next.shadow.rgb[0];
+  // Contrast expands (never compresses) relative to HEAD additive composite.
+  assert.ok(nextContrast >= headContrast, `contrast ${nextContrast} < HEAD ${headContrast}`);
+  // Shadow stays lifted above base and is never crushed toward black.
+  assert.ok(next.shadow.rgb[0] > shadowBase);
+  const shadowNonCrushRatio = (base) => evaluateGiComposite(base, gi, { ...opts, compositeMode: 1 }).rgb[0] / base;
+  const headShadowNonCrushRatio = (base) => evaluateGiComposite(base, gi, { ...opts, compositeMode: 0 }).rgb[0] / base;
+  for (const base of [0.02, 0.05, 0.1, 0.2, 0.4]) {
+    assert.ok(shadowNonCrushRatio(base) >= 1, `shadow at ${base} was crushed`);
+    // Relative lift is reduced (contrast preserved) but never below base, and non-crush never regresses to black.
+    assert.ok(shadowNonCrushRatio(base) <= headShadowNonCrushRatio(base));
+    assert.ok(evaluateGiComposite(base, gi, { ...opts, compositeMode: 1 }).rgb[0] >= base * 0.999);
+  }
+  // Albedo proxy is normalized by reference luminance and capped at 1.
+  assert.equal(next.bright.albedoProxy, 1);
+  assert.equal(next.shadow.albedoProxy, shadowBase / G4_GI_COMPOSITE_PARAMS.albedoRefLuminance);
+  // Shoulder attenuates bright contributions but never removes them.
+  assert.ok(next.bright.shoulder < 1 && next.bright.shoulder > 0);
+  assert.equal(next.shadow.shoulder, 1);
+  // AO term reduces the contribution in occluded pixels.
+  const occluded = evaluateGiComposite(brightBase, gi, { ...opts, compositeMode: 1, aoTerm: 0.5 });
+  assert.ok(occluded.rgb[0] < next.bright.rgb[0] && occluded.rgb[0] > brightBase);
+});
+
+test('GI setConfig({compositeMode}) syncs uniform + evidence and keeps allocatedBytes unchanged', (t) => {
+  const { renderer, draws } = createMockRenderer(800, 600);
+  const fakePipeline = { addPass() { return () => {}; } };
+  const gi = createG4SimplifiedGI(fakePipeline, { quality: 'high' });
+  const mainTarget = new THREE.WebGLRenderTarget(800, 600, { type: THREE.HalfFloatType });
+  const depthTexture = new THREE.DepthTexture(800, 600);
+  t.after(() => {
+    gi.dispose();
+    mainTarget.dispose();
+    depthTexture.dispose();
+  });
+  const camera = new THREE.PerspectiveCamera(60, 800 / 600, 0.1, 1000);
+  camera.updateMatrixWorld();
+  const ctx = {
+    renderer, camera, resolution: new THREE.Vector2(800, 600),
+    colorTexture: mainTarget.texture, colorTarget: mainTarget, depthTexture,
+  };
+  gi.pass(ctx);
+  assert.equal(gi.evidence().allocatedBytes, 5_760_000);
+  gi.setConfig({ compositeMode: 1 });
+  assert.equal(gi.evidence().compositeMode, 1);
+  assert.equal(gi.evidence().config.compositeMode, 1);
+  gi.pass(ctx);
+  assert.equal(draws[draws.length - 1].uniforms.uGiCompositeMode, 1);
+  assert.equal(gi.evidence().allocatedBytes, 5_760_000);
+  assert.equal(gi.evidence().config.compositeMode, 1);
+  gi.setConfig({ compositeMode: 0 });
+  assert.equal(gi.evidence().compositeMode, 0);
+  assert.equal(gi.evidence().allocatedBytes, 5_760_000);
 });

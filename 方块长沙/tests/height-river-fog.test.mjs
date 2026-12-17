@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
-import {cityFogDensity,createHeightRiverFog,originalFogCompileHook} from '../src/height-river-fog.mjs';
+import {cityFogComponents,cityFogDensity,createHeightRiverFog,gen5FogDensity,originalFogCompileHook,resolveSceneFogRange,RIVER_MIST_HEIGHT_METERS} from '../src/height-river-fog.mjs';
 import {createCityMaterialLibrary} from '../src/city-materials.mjs';
 import {createCityWater} from '../src/city-water.mjs';
 import {createRoadWetness} from '../src/city-surfaces.mjs';
@@ -93,9 +93,74 @@ test('morning extinction is calibrated at 1.5 km with a 180 m scale height',()=>
   fog.attach(new THREE.Mesh(undefined,material));
   const shader=compile(material);
   assert.match(shader.fragmentShader,/vCityFogAltitude - uCityFogLevel\) \/ 180\.0/);
-  assert.match(shader.fragmentShader,/exp\(-uCityFogStrength \* cityFogDistance \* cityFogHeight\)/);
+  assert.match(shader.fragmentShader,/float cityFogT = exp\(-uCityFogStrength \* cityFogDistance \* cityFogHeight\s*\n\s*- uCityFogMorning \* cityFogDistance \* cityFogLowHeight\)/);
+  assert.match(shader.fragmentShader,/vCityFogAltitude - uCityFogLevel\) \/ uCityFogMistHeight/);
   assert.match(shader.fragmentShader,/pow\(cityFogForward, 12\.0\) \* uCityFogSolar/);
+  assert.equal(shader.uniforms.uCityFogMorning.value,0);
+  assert.equal(shader.uniforms.uCityFogMistHeight.value,RIVER_MIST_HEIGHT_METERS);
+  assert.equal(RIVER_MIST_HEIGHT_METERS,28);
   fog.dispose();material.dispose();
+});
+
+test('morning inversion mist is confined to the lowest 28 m above the river in clear weather; mist/rain and next-gen5 stay untouched',()=>{
+  const fog=createHeightRiverFog(catalog);
+  const material=new THREE.MeshLambertMaterial();
+  fog.attach(new THREE.Mesh(undefined,material));
+  const shader=compile(material);
+  const {uCityFogStrength:strength,uCityFogMorning:morning}=shader.uniforms;
+  // Next-gen4 clears: 8.5h splits into 180 m base + 28 m morning excess summing to the original density
+  fog.sync({...pose,hour:8.5,profileId:'next-gen4-preview'});
+  const total=cityFogDensity({time:'day',weather:'clear',hour:8.5});
+  const parts=cityFogComponents({time:'day',weather:'clear',hour:8.5});
+  assert.ok(parts.morningExcessDensity>0);
+  assert.equal(strength.value,parts.baseDensity);
+  assert.equal(morning.value,parts.morningExcessDensity);
+  assert.ok(Math.abs(strength.value+morning.value-total)<1e-12);
+  assert.ok(Math.abs(strength.value-0.72*total)<1e-12);
+  // 13h clear: no morning excess
+  fog.sync({...pose,hour:13,profileId:'next-gen4-preview'});
+  assert.equal(morning.value,0);
+  assert.ok(Math.abs(strength.value-cityFogDensity({time:'day',weather:'clear',hour:13}))<1e-12);
+  // Mist/rain keep the previous full-height morning boost (regression lock)
+  for(const weather of ['mist','rain']){
+    fog.sync({...pose,hour:8.5,weather,profileId:'next-gen4-preview'});
+    assert.equal(morning.value,0);
+    assert.ok(Math.abs(strength.value-cityFogDensity({time:'day',weather,hour:8.5}))<1e-12);
+  }
+  // next-gen5-dusk-preview keeps its full-height morning mist and extra river-mist factor
+  fog.sync({...pose,hour:8.5,profileId:'next-gen5-dusk-preview'});
+  assert.equal(morning.value,0);
+  const gen5=gen5FogDensity({time:'day',weather:'clear',hour:8.5,profileId:'next-gen5-dusk-preview'});
+  assert.equal(strength.value,gen5);
+  assert.ok(gen5>total);
+  // Low-layer average factor: aerial H1 (261 m) sees almost none of the morning excess, riverside R1 (43.6 m) keeps it
+  const avg=(scale,cam,tgt,level=24)=>{const s=Math.max(0,cam-level)/scale,e=Math.max(0,tgt-level)/scale,d=Math.abs(e-s);return Math.exp(-Math.min(s,e))*(d<.001?1-.5*d:(1-Math.exp(-d))/d);};
+  const h1=avg(28,261,40), r1=avg(28,43.6,40.6);
+  assert.ok(h1*800*parts.morningExcessDensity<.01,'H1 morning excess veil at 800 m must stay under 1%');
+  assert.ok(r1>3*h1);
+  fog.dispose();material.dispose();
+});
+
+test('resolveSceneFogRange matches previous weather fog formulas and pushes clear-day near/far outward',()=>{
+  const presets={low:{fogNear:450,fogFar:1600},medium:{fogNear:600,fogFar:2100},high:{fogNear:700,fogFar:2600},ultra:{fogNear:820,fogFar:3200}};
+  for(const [tier,{fogNear,fogFar}] of Object.entries(presets)){
+    // Regression lock: mist and rain equal the previous world.mjs syncWeatherFog formulas
+    assert.deepEqual(resolveSceneFogRange({tier,weather:'rain',hour:13}),{near:Math.max(205,fogNear*.38),far:fogFar*.40});
+    assert.deepEqual(resolveSceneFogRange({tier,weather:'mist',hour:13}),{near:fogNear*.48,far:fogFar*.72});
+    // Clear outside daytime, or unknown hour, stays at the preset values
+    assert.deepEqual(resolveSceneFogRange({tier,weather:'clear',hour:22}),{near:fogNear,far:fogFar});
+    assert.deepEqual(resolveSceneFogRange({tier,weather:'clear'}),{near:fogNear,far:fogFar});
+    // Clear daytime only moves the fog start/end outward (>= previous, i.e. more transparent)
+    for(const hour of [8.5,13]){
+      const range=resolveSceneFogRange({tier,weather:'clear',hour});
+      assert.ok(range.near>=fogNear,`${tier} clear day near ${range.near} < ${fogNear}`);
+      assert.ok(range.far>=fogFar,`${tier} clear day far ${range.far} < ${fogFar}`);
+    }
+    assert.deepEqual(resolveSceneFogRange({tier,weather:'clear',hour:13}),{near:Math.round(fogNear*1.15),far:Math.round(fogFar*1.15)});
+  }
+  // Unknown tier falls back to high; unknown weather behaves like clear
+  assert.deepEqual(resolveSceneFogRange({tier:'potato',weather:'clear',hour:22}),{near:700,far:2600});
+  assert.deepEqual(resolveSceneFogRange({tier:'high',weather:'storm',hour:22}),{near:700,far:2600});
 });
 
 test('linear custom materials can apply city fog at their own fog include',()=>{

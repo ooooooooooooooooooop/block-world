@@ -2,11 +2,30 @@ import * as THREE from 'three';
 import { createBikeModel } from './bike-model.mjs';
 import { createScooterModel } from './scooter-model.mjs';
 import { vehicleSpec } from './vehicle-contract.mjs';
+import { createWedgeGeometry } from './voxel-wedge.mjs';
 
 const dark = 0x283039, rubber = 0x23262b, metal = 0xaab8bd;
 const cream = 0xf4e7cf, glass = 0x395866, reflection = 0x648993;
 const headlight = 0xffedbe, taillight = 0xff493b;
 const sides = [-1, 1];
+
+// Finishing details for sloped four-wheeled designs: upper sky reflection strips,
+// two thin wipers at the windshield base, wheel-arch lips and door handles.
+// Proportions are authored estimates (provenance: 'authored-estimate').
+function slopeTrim(parts, { front, rear, handleY, handleZ }) {
+  const { box, glassSlope, axle, wheelY, wheelZ } = parts;
+  glassSlope(0, front.y + front.h * .40 + front.h * .03, front.z + front.d * .40 - front.d * .03,
+    front.w * .84, front.h * .12, front.d * .12, reflection, { dir: 'front' });
+  glassSlope(0, rear.y + rear.h * .40 + rear.h * .03, rear.z - rear.d * .40 + rear.d * .03,
+    rear.w * .84, rear.h * .12, rear.d * .12, reflection, { dir: 'rear' });
+  const archZ = Math.max(.07, wheelZ * 1.6), archY = 2 * wheelY + .012;
+  for (const side of sides) {
+    box(side * .145, front.y - front.h * .47, front.z - front.d * .47 - .014, .25, .012, .010, dark);
+    box(side * .487, archY, -axle, .022, .026, archZ, dark);
+    box(side * .487, archY, axle, .022, .026, archZ, dark);
+    box(side * .481, handleY, handleZ, .014, .022, .07, dark);
+  }
+}
 
 // Coordinates passed to these builders are fractions of width, height and length.
 // Axles, tire radius and track width are specified separately in metres.
@@ -277,16 +296,20 @@ const designs = {
   'hybrid-sedan': {
     paint: 0xbfcbd0, radius: .32, frontPair: true, steer: .57,
     build(parts) {
-      const { box, paint, lamp } = parts;
+      const { box, paint, lamp, slope, glassSlope } = parts;
       carSills(parts, .24, .46);
       paint(0, .405, 0, .96, .27, .93);
       // A separate hood and trunk deck leave the three-box profile visible from the side.
       paint(0, .551, -.321, .91, .079, .307);
       paint(0, .568, .359, .92, .086, .225);
-      box(0, .656, .01, .856, .142, .534, glass);
-      box(0, .78, .013, .816, .11, .434, glass);
-      box(0, .888, .004, .778, .11, .332, glass);
+      // Sloped windshield and rear window replace the three stepped glass boxes.
+      const front = { y: .765, z: -.21, w: .84, h: .36, d: .20 };
+      const rear = { y: .78, z: .20, w: .82, h: .33, d: .20 };
+      glassSlope(0, front.y, front.z, front.w, front.h, front.d, glass, { dir: 'front' });
+      glassSlope(0, rear.y, rear.z, rear.w, rear.h, rear.d, glass, { dir: 'rear' });
+      box(0, .77, .0, .80, .28, .34, glass);
       paint(0, .971, -.008, .792, .058, .346);
+      slope(0, .55, -.44, .86, .07, .10, 0xffffff);
       for (const side of sides) {
         box(side * .411, .77, .037, .018, .127, .026, dark);
         paint(side * .438, .635, -.174, .082, .055, .067);
@@ -297,20 +320,23 @@ const designs = {
       box(0, .406, -.49, .52, .072, .016, dark);
       box(0, .525, -.491, .61, .018, .013, metal);
       plate(box, .431, 0x9acc76);
+      slopeTrim(parts, { front, rear, handleY: .50, handleZ: .09 });
     },
   },
   'city-hatchback': {
     paint: 0xe0a32d, radius: .30, frontPair: true, steer: .59,
     build(parts) {
-      const { box, paint, lamp } = parts;
+      const { box, paint, lamp, glassSlope } = parts;
       carSills(parts, .24, .415);
       paint(0, .435, .013, .951, .287, .923);
       paint(0, .591, -.355, .865, .088, .23);
-      box(0, .704, .109, .839, .172, .674, glass);
-      box(0, .839, .143, .812, .117, .595, glass);
+      const front = { y: .753, z: -.20, w: .82, h: .30, d: .20 };
+      const rear = { y: .755, z: .34, w: .80, h: .30, d: .20 };
+      glassSlope(0, front.y, front.z, front.w, front.h, front.d, glass, { dir: 'front' });
+      glassSlope(0, rear.y, rear.z, rear.w, rear.h, rear.d, glass, { dir: 'rear' });
+      box(0, .75, .09, .82, .26, .44, glass);
       paint(0, .952, .148, .852, .096, .586);
       // The near-vertical hatch is mostly glass, capped by a short roof spoiler.
-      box(0, .761, .449, .711, .205, .038, glass);
       box(0, .902, .442, .86, .055, .101, dark);
       box(.13, .693, .472, .25, .017, .01, dark);
       paint(0, .531, .461, .921, .18, .055);
@@ -324,21 +350,24 @@ const designs = {
       }
       box(0, .434, -.49, .394, .106, .018, dark);
       plate(box, .44, 0x425b85);
+      slopeTrim(parts, { front, rear, handleY: .50, handleZ: .07 });
     },
   },
   'star-hatch': {
     paint: 0xa6c7a0, radius: .30, frontPair: true, steer: .56,
     build(parts) {
-      const { box, paint, lamp } = parts;
+      const { box, paint, lamp, glassSlope } = parts;
       carSills(parts, .20, .40);
       paint(0, .401, .032, .96, .25, .83);
       paint(0, .478, .016, .92, .24, .907);
       paint(0, .588, -.284, .86, .092, .31);
       paint(0, .579, .335, .89, .121, .265);
-      // Receding roof steps and curved end caps define the short, tall hatchback.
-      box(0, .693, .081, .857, .14, .609, glass);
-      box(0, .808, .096, .807, .13, .517, glass);
-      box(0, .899, .108, .767, .096, .411, glass);
+      // Sloped front and rear glass define the short, tall hatchback greenhouse.
+      const front = { y: .76, z: -.17, w: .82, h: .33, d: .20 };
+      const rear = { y: .76, z: .27, w: .80, h: .33, d: .20 };
+      glassSlope(0, front.y, front.z, front.w, front.h, front.d, glass, { dir: 'front' });
+      glassSlope(0, rear.y, rear.z, rear.w, rear.h, rear.d, glass, { dir: 'rear' });
+      box(0, .76, .05, .82, .28, .38, glass);
       box(0, .963, .106, .779, .074, .371, cream);
       box(0, .932, .106, .815, .034, .431, cream);
       box(0, .359, -.481, .62, .092, .038, dark);
@@ -356,6 +385,7 @@ const designs = {
         lamp(side * .405, .578, .47, .078, .092, .024, taillight);
       }
       plate(box, .479, 0x9acc76);
+      slopeTrim(parts, { front, rear, handleY: .53, handleZ: .06 });
     },
   },
   'urban-suv': {
@@ -386,15 +416,17 @@ const designs = {
   'sport-coupe': {
     paint: 0xb94234, radius: .33, frontPair: true, steer: .55,
     build(parts) {
-      const { box, paint, lamp } = parts;
+      const { box, paint, lamp, glassSlope } = parts;
       carSills(parts, .171, .532);
       paint(0, .401, 0, .979, .324, .95);
       paint(0, .582, -.302, .931, .101, .338);
       paint(0, .57, .328, .946, .094, .275);
-      // Three glass steps taper toward the rear deck under the raised wing.
-      box(0, .667, .118, .858, .103, .61, glass);
-      box(0, .766, .069, .803, .103, .447, glass);
-      box(0, .878, .012, .744, .131, .303, glass);
+      // Sloped glass tapers toward the rear deck under the raised wing.
+      const front = { y: .78, z: -.17, w: .84, h: .35, d: .22 };
+      const rear = { y: .785, z: .20, w: .76, h: .34, d: .26 };
+      glassSlope(0, front.y, front.z, front.w, front.h, front.d, glass, { dir: 'front' });
+      glassSlope(0, rear.y, rear.z, rear.w, rear.h, rear.d, glass, { dir: 'rear' });
+      box(0, .78, .02, .82, .30, .32, glass);
       paint(0, .976, -.014, .765, .048, .243);
       box(0, .789, .42, .887, .049, .098, dark);
       box(0, .816, .419, .861, .012, .074, metal);
@@ -409,18 +441,22 @@ const designs = {
       }
       lamp(0, .551, .489, .889, .044, .022, taillight);
       plate(box, .419, 0x425b85);
+      slopeTrim(parts, { front, rear, handleY: .53, handleZ: .08 });
     },
   },
   'luxury-suv': {
     paint: 0x536c70, radius: .39, frontPair: true, steer: .51,
     build(parts) {
-      const { box, paint, lamp } = parts;
+      const { box, paint, lamp, glassSlope } = parts;
       carSills(parts, .24, .425);
       paint(0, .438, .004, .965, .275, .942);
       paint(0, .574, -.315, .932, .075, .332);
       paint(0, .567, .451, .942, .121, .079);
-      box(0, .714, .105, .868, .221, .693, glass);
-      box(0, .853, .133, .819, .107, .624, glass);
+      const front = { y: .745, z: -.13, w: .84, h: .31, d: .20 };
+      const rear = { y: .745, z: .32, w: .82, h: .31, d: .18 };
+      glassSlope(0, front.y, front.z, front.w, front.h, front.d, glass, { dir: 'front' });
+      glassSlope(0, rear.y, rear.z, rear.w, rear.h, rear.d, glass, { dir: 'rear' });
+      box(0, .74, .11, .82, .29, .48, glass);
       paint(0, .926, .139, .863, .06, .633);
       box(0, .976, .13, .736, .048, .532, 0x2a414b);
       // The thin light bars span the entire fascia and tailgate.
@@ -436,20 +472,24 @@ const designs = {
         lamp(side * .393, .484, -.487, .144, .044, .026, headlight);
       }
       plate(box, .439, 0x9acc76);
+      slopeTrim(parts, { front, rear, handleY: .53, handleZ: .11 });
     },
   },
   'luxury-sedan': {
     paint: 0x232934, radius: .365, frontPair: true, steer: .54,
     build(parts) {
-      const { box, paint, lamp } = parts;
+      const { box, paint, lamp, slope, glassSlope } = parts;
       carSills(parts, .218, .477);
       paint(0, .414, .005, .968, .271, .942);
       paint(0, .577, -.337, .923, .075, .292);
       paint(0, .573, .379, .923, .086, .215);
-      box(0, .671, .054, .868, .146, .565, glass);
-      box(0, .796, .075, .813, .115, .468, glass);
-      box(0, .894, .093, .768, .081, .387, glass);
+      const front = { y: .765, z: -.19, w: .84, h: .34, d: .22 };
+      const rear = { y: .765, z: .28, w: .82, h: .34, d: .22 };
+      glassSlope(0, front.y, front.z, front.w, front.h, front.d, glass, { dir: 'front' });
+      glassSlope(0, rear.y, rear.z, rear.w, rear.h, rear.d, glass, { dir: 'rear' });
+      box(0, .765, .05, .82, .29, .42, glass);
       paint(0, .966, .099, .791, .068, .376);
+      slope(0, .577, .46, .90, .06, .06, 0xffffff, { dir: 'rear' });
       box(0, .515, -.492, .449, .153, .016, metal);
       box(0, .515, -.498, .409, .123, .004, dark);
       for (const y of [.47, .50, .53, .56]) box(0, y, -.499, .392, .009, .002, metal);
@@ -462,6 +502,7 @@ const designs = {
         lamp(side * .363, .561, .489, .202, .058, .022, taillight);
       }
       plate(box, .431, 0x425b85);
+      slopeTrim(parts, { front, rear, handleY: .505, handleZ: .10 });
     },
   },
   'hardcore-g': {
@@ -499,15 +540,17 @@ const designs = {
   supercar: {
     paint: 0xe79824, radius: .353, frontPair: true, steer: .46,
     build(parts) {
-      const { box, paint, lamp } = parts;
+      const { box, paint, lamp, glassSlope } = parts;
       carSills(parts, .182, .55);
       // Low nose, short cockpit, wide fenders and a slatted mid-engine deck.
       paint(0, .381, .015, .967, .284, .931);
       paint(0, .51, -.345, .938, .07, .271);
       paint(0, .566, .269, .983, .097, .408);
-      box(0, .633, -.025, .81, .137, .448, glass);
-      box(0, .762, -.006, .733, .134, .337, glass);
-      box(0, .864, .013, .67, .076, .259, glass);
+      const front = { y: .73, z: -.16, w: .80, h: .35, d: .22 };
+      const rear = { y: .755, z: .17, w: .66, h: .29, d: .26 };
+      glassSlope(0, front.y, front.z, front.w, front.h, front.d, glass, { dir: 'front' });
+      glassSlope(0, rear.y, rear.z, rear.w, rear.h, rear.d, glass, { dir: 'rear' });
+      box(0, .74, -.01, .72, .28, .30, glass);
       paint(0, .948, .023, .702, .104, .237);
       box(0, .607, .283, .562, .034, .262, dark);
       for (const z of [.195, .253, .311, .369]) box(0, .629, z, .549, .021, .018, metal);
@@ -528,6 +571,7 @@ const designs = {
         lamp(side * .398, .548, .488, .144, .035, .024, taillight);
         box(side * .12, .32, .499, .098, .06, .002, metal);
       }
+      slopeTrim(parts, { front, rear, handleY: .47, handleZ: .10 });
     },
   },
   'heavy-adv': {
@@ -641,8 +685,13 @@ function carSills({ box, axle }, y, clearance) {
   }
 }
 
-function cabin({ box }, z, length, bottom, top, roof) {
-  box(0, (bottom + top) / 2, z, .82, top - bottom, length, glass);
+function cabin(parts, z, length, bottom, top, roof) {
+  const { box, glassSlope } = parts;
+  const frontZ = z - length / 2, rearZ = z + length / 2;
+  const depth = length * .28, height = top - bottom, y = (bottom + top) / 2;
+  glassSlope(0, y, frontZ + depth / 2, .82, height, depth, glass, { dir: 'front' });
+  glassSlope(0, y, rearZ - depth / 2, .82, height, depth, glass, { dir: 'rear' });
+  box(0, y, z, .82, height, length * .58, glass);
   box(0, (top + roof) / 2, z, .845, roof - top, length + .032, cream);
   for (const side of sides) {
     for (const offset of [-.48, 0, .48]) {
@@ -651,7 +700,7 @@ function cabin({ box }, z, length, bottom, top, roof) {
     box(side * .412, top - .025, z - length * .23, .014, .019, length * .36, reflection);
     box(side * .473, bottom + .048, z - length * .35, .054, .048, .061, dark);
   }
-  box(-.13, top - .049, z - length / 2, .37, .019, .009, reflection);
+  box(-.13, bottom + height * .87, frontZ + depth * .85 - .01, .37, .016, .010, reflection);
 }
 
 const clamp = (value, min, max) => Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : 0;
@@ -664,27 +713,33 @@ function createVoxelModel(spec) {
   const geometry = new THREE.BoxGeometry();
   const surface = new THREE.MeshStandardMaterial({ roughness: .76 });
   const paintSurface = new THREE.MeshStandardMaterial({ roughness: .39, metalness: .15 });
-  const batches = [], rigid = [], painted = [], lamps = [];
+  const batches = [], rigid = [], painted = [], lamps = [], paintSlopes = [], glassSlopes = [];
   const local = new THREE.Object3D(), color = new THREE.Color();
 
   function part(list, x, y, z, w, h, d, hex) {
     list.push([x * width, y * height, z * length, w * width, h * height, d * length, hex]);
   }
+  function slopePart(list, x, y, z, w, h, d, hex = 0xffffff, { dir = 'front' } = {}) {
+    list.push([x * width, y * height, z * length, w * width, h * height, d * length,
+      hex ?? 0xffffff, dir === 'rear' ? 'rear' : 'front']);
+  }
 
   design.build({
     box: part.bind(null, rigid), paint: part.bind(null, painted), lamp: part.bind(null, lamps),
-    axle: wheelbase / (2 * length),
+    slope: slopePart.bind(null, paintSlopes), glassSlope: slopePart.bind(null, glassSlopes),
+    axle: wheelbase / (2 * length), wheelY: design.radius / height, wheelZ: design.radius / length,
   });
   const glow = lamps.length ? new THREE.MeshBasicMaterial() : null;
 
-  function batch(parent, name, parts, material) {
+  function batch(parent, name, parts, material, primitive = geometry) {
     if (!parts.length) return;
-    const mesh = new THREE.InstancedMesh(geometry, material, parts.length);
+    const mesh = new THREE.InstancedMesh(primitive, material, parts.length);
     mesh.name = name;
     mesh.raycast = () => {};
-    parts.forEach(([x, y, z, w, h, d, hex = 0xffffff], index) => {
+    parts.forEach(([x, y, z, w, h, d, hex = 0xffffff, dir], index) => {
       local.position.set(x, y, z);
       local.scale.set(w, h, d);
+      local.rotation.set(0, dir === 'rear' ? Math.PI : 0, 0);
       local.updateMatrix();
       mesh.setMatrixAt(index, local.matrix);
       mesh.setColorAt(index, color.setHex(hex));
@@ -698,6 +753,11 @@ function createVoxelModel(spec) {
   batch(frame, 'body', rigid, surface);
   batch(frame, 'paint', painted, paintSurface);
   batch(frame, 'lamps', lamps, glow);
+  const wedgeGeometry = paintSlopes.length || glassSlopes.length ? createWedgeGeometry() : null;
+  if (wedgeGeometry) {
+    batch(frame, 'paint-slope', paintSlopes, paintSurface, wedgeGeometry);
+    batch(frame, 'glass-slope', glassSlopes, surface, wedgeGeometry);
+  }
   const radius = design.radius;
   const tireWidth = design.tireWidth ?? (trackWidth ? width - trackWidth : Math.min(.12, width * .22));
   const diameter = radius * 2;
@@ -759,6 +819,7 @@ function createVoxelModel(spec) {
     root.clear();
     batches.forEach(mesh => mesh.dispose());
     geometry.dispose();
+    wedgeGeometry?.dispose();
     surface.dispose();
     paintSurface.dispose();
     glow?.dispose();

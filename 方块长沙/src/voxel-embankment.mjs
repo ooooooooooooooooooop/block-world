@@ -69,6 +69,17 @@ const TIMBER_AND_POST_PALETTE = Object.freeze({
 const LAMP_HEAD_COLOR = 0xfff3d4;
 const LAMP_HEAD_EMISSIVE = 0xffd782;
 
+// Authored-estimate palette for WP-G waterfront rhythm props (provenance: 'authored-estimate', estimated: true).
+const RHYTHM_PROP_PALETTE = Object.freeze({
+  castIron: [0x2f353b, 0x394047],
+  benchWood: [0xa97646, 0x9c6b3d, 0xb58150],
+  lifebuoyRed: 0xd94338,
+  lifebuoyWhite: 0xf2f4f0,
+  azaleaPink: [0xd96b8f, 0xe07a9c],
+  roseRed: [0xc93b4b, 0xd44858],
+  infoGreen: [0x244235, 0x2d5342],
+});
+
 function resolveQualityTier(qualityTier) {
   const key = typeof qualityTier === 'string' ? qualityTier.toLowerCase() : 'high';
   if (Object.hasOwn(VOXEL_EMBANKMENT_QUALITY_PRESETS, key)) {
@@ -246,6 +257,202 @@ function inBounds(x, z, bounds) {
   return true;
 }
 
+// WP-G: Verify promenade has >= 3.2m usable inland width and does not fall into water.
+function hasWidePromenade(mx, mz, nx, nz, segLength, railingOffset, wl, isWaterFn, sampleGroundFn) {
+  if (segLength < 3.2) return false;
+  for (const delta of [1.6, 3.2]) {
+    const px = mx + nx * (railingOffset + delta);
+    const pz = mz + nz * (railingOffset + delta);
+    if (typeof isWaterFn === 'function' && isWaterFn(px, pz)) return false;
+    const py = sampleGroundFn(px, pz);
+    if (!Number.isFinite(py) || py < wl - 0.05) return false;
+  }
+  return true;
+}
+
+// WP-G: Verify all 4 footprint corners of a prop sit on dry ground and on the inland side of the railing.
+function canPlacePropFootprint({
+  mx,
+  mz,
+  nx,
+  nz,
+  tx,
+  tz,
+  centerTangent = 0,
+  minNormalOffset,
+  maxNormalOffset,
+  halfTangentWidth,
+  railingOffset,
+  requireStrictlyInland = true,
+  wl,
+  isWaterFn,
+  sampleGroundFn,
+}) {
+  if (requireStrictlyInland && minNormalOffset < railingOffset) return false;
+  if (!requireStrictlyInland && (minNormalOffset + maxNormalOffset) * 0.5 < railingOffset) return false;
+
+  for (const nOff of [minNormalOffset, maxNormalOffset]) {
+    for (const tSign of [-1, 1]) {
+      const tOff = centerTangent + tSign * halfTangentWidth;
+      const px = mx + nx * nOff + tx * tOff;
+      const pz = mz + nz * nOff + tz * tOff;
+      if (typeof isWaterFn === 'function' && isWaterFn(px, pz)) return false;
+      const py = sampleGroundFn(px, pz);
+      if (!Number.isFinite(py) || py < wl - 0.05) return false;
+    }
+  }
+  return true;
+}
+
+// WP-G 2: Railing newel post (3m) & taller nodal post (30m), estimated dimensions.
+function emitRailPost(pushBox, stoneRecords, mx, mz, nx, nz, railingOffset, topY, yaw, isNodal, h) {
+  const px = mx + nx * railingOffset;
+  const pz = mz + nz * railingOffset;
+  const postW = isNodal ? 0.30 : 0.24;
+  const postH = isNodal ? 1.24 : 0.90;
+  const postColor = pickPalette(STONE_PALETTE.railing, h);
+  pushBox(stoneRecords, px, topY + postH * 0.5 + 0.04, pz, postW, postH, postW, yaw, postColor, 0.99);
+  // 2-tier stone cap
+  const cap1H = isNodal ? 0.10 : 0.08;
+  const cap1W = isNodal ? 0.38 : 0.30;
+  pushBox(stoneRecords, px, topY + postH + cap1H * 0.5 + 0.04, pz, cap1W, cap1H, cap1W, yaw, postColor, 1.0);
+  const cap2H = isNodal ? 0.12 : 0.09;
+  const cap2W = isNodal ? 0.26 : 0.20;
+  pushBox(stoneRecords, px, topY + postH + cap1H + cap2H * 0.5 + 0.04, pz, cap2W, cap2H, cap2W, yaw, postColor, 0.96);
+}
+
+// WP-G 1: River-facing bench set back >= 0.9m from railing (estimated dimensions).
+function emitRiverBench(pushBox, stoneRecords, timberRecords, mx, mz, nx, nz, tx, tz, benchOffset, topY, yaw, h) {
+  const bx = mx + nx * benchOffset;
+  const bz = mz + nz * benchOffset;
+  const stoneColor = pickPalette(STONE_PALETTE.topStep, h);
+  const woodColor = pickPalette(RHYTHM_PROP_PALETTE.benchWood, h);
+  const ironColor = pickPalette(RHYTHM_PROP_PALETTE.castIron, h);
+
+  // 2 stone legs
+  for (const side of [-1, 1]) {
+    pushBox(
+      stoneRecords,
+      bx + tx * (side * 0.62),
+      topY + 0.18 + 0.06,
+      bz + tz * (side * 0.62),
+      0.18,
+      0.36,
+      0.44,
+      yaw,
+      stoneColor,
+      0.97,
+    );
+  }
+  // 3 seat timber slats + 1 backrest timber slat (4 slats total), facing water (-n)
+  for (const slatZ of [-0.14, 0.0, 0.14]) {
+    pushBox(
+      timberRecords,
+      bx + nx * slatZ,
+      topY + 0.43,
+      bz + nz * slatZ,
+      1.56,
+      0.06,
+      0.11,
+      yaw,
+      woodColor,
+      0.98,
+    );
+  }
+  pushBox(
+    timberRecords,
+    bx + nx * 0.20,
+    topY + 0.68,
+    bz + nz * 0.20,
+    1.56,
+    0.16,
+    0.06,
+    yaw,
+    woodColor,
+    0.95,
+  );
+  // 2 cast-iron armrests
+  for (const side of [-1, 1]) {
+    pushBox(
+      timberRecords,
+      bx + tx * (side * 0.76),
+      topY + 0.56,
+      bz + tz * (side * 0.76),
+      0.06,
+      0.20,
+      0.42,
+      yaw,
+      ironColor,
+      0.96,
+    );
+  }
+}
+
+// WP-G 5: Planter box flanking bench (50% chance per side, estimated azalea pink / rose red).
+function emitRiverPlanter(pushBox, stoneRecords, hedgeRecords, mx, mz, nx, nz, tx, tz, benchOffset, side, topY, yaw, h) {
+  const px = mx + nx * benchOffset + tx * (side * 1.25);
+  const pz = mz + nz * benchOffset + tz * (side * 1.25);
+  pushBox(stoneRecords, px, topY + 0.23 + 0.06, pz, 0.62, 0.46, 0.46, yaw, pickPalette(STONE_PALETTE.promenade, h), 0.96);
+  pushBox(hedgeRecords, px, topY + 0.56, pz, 0.52, 0.22, 0.36, yaw, pickPalette(HEDGE_PALETTE.frontWarm, h), 0.96);
+  const flowerPalette = h < 0.25 ? RHYTHM_PROP_PALETTE.azaleaPink : RHYTHM_PROP_PALETTE.roseRed;
+  const flowerColor = pickPalette(flowerPalette, (h * 4) % 1);
+  for (const [ox, oz] of [[-0.14, -0.06], [0.12, 0.06]]) {
+    pushBox(
+      hedgeRecords,
+      px + tx * ox + nx * oz,
+      topY + 0.70,
+      pz + tz * ox + nz * oz,
+      0.16,
+      0.12,
+      0.16,
+      yaw,
+      flowerColor,
+      1.0,
+    );
+  }
+}
+
+// WP-G 3: Lifebuoy post (90-120m): post + red/white square ring + small canopy.
+function emitLifebuoyPost(pushBox, timberRecords, mx, mz, nx, nz, tx, tz, offset, topY, yaw, h) {
+  const lx = mx + nx * offset;
+  const lz = mz + nz * offset;
+  const ironColor = pickPalette(RHYTHM_PROP_PALETTE.castIron, h);
+  // Post
+  pushBox(timberRecords, lx, topY + 0.60, lz, 0.12, 1.16, 0.12, yaw, ironColor, 0.98);
+  // Red/white square ring approximation (4 bars facing river/promenade)
+  const ringY = topY + 0.78;
+  pushBox(timberRecords, lx - nx * 0.08, ringY + 0.18, lz - nz * 0.08, 0.40, 0.10, 0.08, yaw, RHYTHM_PROP_PALETTE.lifebuoyRed, 1.0);
+  pushBox(timberRecords, lx - nx * 0.08, ringY - 0.18, lz - nz * 0.08, 0.40, 0.10, 0.08, yaw, RHYTHM_PROP_PALETTE.lifebuoyRed, 1.0);
+  pushBox(timberRecords, lx - nx * 0.08 - tx * 0.16, ringY, lz - nz * 0.08 - tz * 0.16, 0.10, 0.26, 0.08, yaw, RHYTHM_PROP_PALETTE.lifebuoyWhite, 1.0);
+  pushBox(timberRecords, lx - nx * 0.08 + tx * 0.16, ringY, lz - nz * 0.08 + tz * 0.16, 0.10, 0.26, 0.08, yaw, RHYTHM_PROP_PALETTE.lifebuoyWhite, 1.0);
+  // Small canopy
+  pushBox(timberRecords, lx - nx * 0.04, topY + 1.22, lz - nz * 0.04, 0.54, 0.08, 0.30, yaw, ironColor, 0.94);
+}
+
+// WP-G 4: Mooring bollard near boardwalk/dock (4-6m): cast iron, 2-tier mushroom head.
+function emitMooringBollard(pushBox, timberRecords, mx, mz, nx, nz, offset, topY, yaw, h) {
+  const bx = mx + nx * offset;
+  const bz = mz + nz * offset;
+  const ironColor = pickPalette(RHYTHM_PROP_PALETTE.castIron, h);
+  pushBox(timberRecords, bx, topY + 0.22, bz, 0.16, 0.34, 0.16, yaw, ironColor, 0.96);
+  pushBox(timberRecords, bx, topY + 0.43, bz, 0.24, 0.08, 0.24, yaw, ironColor, 1.0);
+  pushBox(timberRecords, bx, topY + 0.50, bz, 0.18, 0.06, 0.18, yaw, ironColor, 0.94);
+}
+
+// WP-G 6: Unlabeled info post (200m): 2 posts + stepped slanted dark-green board, no text.
+function emitInfoPost(pushBox, timberRecords, mx, mz, nx, nz, tx, tz, offset, topY, yaw) {
+  const ix = mx + nx * offset;
+  const iz = mz + nz * offset;
+  const legColor = RHYTHM_PROP_PALETTE.infoGreen[0];
+  const boardColor = RHYTHM_PROP_PALETTE.infoGreen[1];
+  for (const side of [-1, 1]) {
+    pushBox(timberRecords, ix + tx * (side * 0.28), topY + 0.48, iz + tz * (side * 0.28), 0.08, 0.92, 0.08, yaw, legColor, 0.96);
+  }
+  // 2-tier stepped voxel approximation of slanted panel
+  pushBox(timberRecords, ix - nx * 0.06, topY + 0.92, iz - nz * 0.06, 0.84, 0.08, 0.26, yaw, boardColor, 1.0);
+  pushBox(timberRecords, ix + nx * 0.08, topY + 1.00, iz + nz * 0.08, 0.84, 0.08, 0.24, yaw, boardColor, 0.98);
+}
+
 function buildInstancedLayer({
   name,
   records,
@@ -334,6 +541,7 @@ export function createVoxelEmbankmentSkin({
   isWater = null,
   bounds = null,
   maxVisibleDistance = Infinity,
+  enableRhythmProps = false,
 } = {}) {
   const { tier, config } = resolveQualityTier(qualityTier);
   const sampleGroundFn = typeof sampleGroundY === 'function' ? sampleGroundY : () => 0;
@@ -353,6 +561,25 @@ export function createVoxelEmbankmentSkin({
   let runningDistance = 0;
   let nextDockDist = config.dockSpacing * 0.45;
   let nextLampDist = config.lampSpacing * 0.5;
+
+  // WP-G rhythm state (active only when enableRhythmProps === true).
+  let nextRailPostDist = 1.5;
+  let railPostCount = 0;
+  let nextBenchDist = 12.0;
+  let lastBenchDist = null;
+  let nextLifebuoyDist = 45.0;
+  let nextBollardDist = 2.0;
+  let nextInfoPostDist = 80.0;
+  const rhythmCounts = {
+    railPost: 0,
+    nodalPost: 0,
+    riverBench: 0,
+    riverPlanter: 0,
+    lifebuoyPost: 0,
+    mooringBollard: 0,
+    infoPost: 0,
+  };
+  const rhythmPlacements = [];
 
   const pushBox = (bucket, wx, wy, wz, sx, sy, sz, yaw, color, shade = 1) => {
     bucket.push({
@@ -672,6 +899,201 @@ export function createVoxelEmbankmentSkin({
         );
       }
 
+      if (
+        enableRhythmProps &&
+        hasWidePromenade(mx, mz, nx, nz, segLength, railingOffset, wl, isWater, sampleGroundFn)
+      ) {
+        const recordPlacement = (type, offset, dist) => {
+          rhythmPlacements.push({
+            type,
+            globalDist: dist,
+            offset,
+            railingOffset,
+            x: mx + nx * offset - originX,
+            z: mz + nz * offset - originZ,
+          });
+        };
+
+        // 2. Rail post (every 3m) & taller nodal post (every 30m) — all tiers including low.
+        if (globalDist >= nextRailPostDist) {
+          const isNodal = (railPostCount + 1) % 10 === 0;
+          const postHalf = isNodal ? 0.19 : 0.15;
+          if (canPlacePropFootprint({
+            mx,
+            mz,
+            nx,
+            nz,
+            tx,
+            tz,
+            minNormalOffset: railingOffset - postHalf,
+            maxNormalOffset: railingOffset + postHalf,
+            halfTangentWidth: postHalf,
+            railingOffset,
+            requireStrictlyInland: false,
+            wl,
+            isWaterFn: isWater,
+            sampleGroundFn,
+          })) {
+            nextRailPostDist = globalDist + 3.0;
+            railPostCount += 1;
+            emitRailPost(pushBox, stoneRecords, mx, mz, nx, nz, railingOffset, topY, yaw, isNodal, h2);
+            rhythmCounts.railPost += 1;
+            if (isNodal) rhythmCounts.nodalPost += 1;
+            recordPlacement('rail-post', railingOffset, globalDist);
+          }
+        }
+
+        if (tier !== 'low') {
+          // 1. River-facing bench (24-40m, >= 0.9m from railing) & 5. flanking planter boxes (50% each side).
+          const sinceLastBench = lastBenchDist !== null ? globalDist - lastBenchDist : Infinity;
+          const benchDue = globalDist >= nextBenchDist
+            || (lastBenchDist !== null && sinceLastBench >= 24.0 && sinceLastBench + stride > 40.0);
+          if (benchDue) {
+            const benchOffset = railingOffset + 1.15;
+            if (canPlacePropFootprint({
+              mx,
+              mz,
+              nx,
+              nz,
+              tx,
+              tz,
+              minNormalOffset: benchOffset - 0.22,
+              maxNormalOffset: benchOffset + 0.23,
+              halfTangentWidth: 0.79,
+              railingOffset,
+              wl,
+              isWaterFn: isWater,
+              sampleGroundFn,
+            })) {
+              const jitterSpan = Math.max(0, 14.0 - stride);
+              nextBenchDist = globalDist + 24.0 + h0 * jitterSpan;
+              lastBenchDist = globalDist;
+              emitRiverBench(pushBox, stoneRecords, timberRecords, mx, mz, nx, nz, tx, tz, benchOffset, topY, yaw, h1);
+              rhythmCounts.riverBench += 1;
+              recordPlacement('river-bench', benchOffset, globalDist);
+
+              for (const side of [-1, 1]) {
+                const planterHash = hash2D(mx + tx * side * 1.25, mz + tz * side * 1.25, 401);
+                if (
+                  planterHash < 0.5 &&
+                  canPlacePropFootprint({
+                    mx,
+                    mz,
+                    nx,
+                    nz,
+                    tx,
+                    tz,
+                    centerTangent: side * 1.25,
+                    minNormalOffset: benchOffset - 0.23,
+                    maxNormalOffset: benchOffset + 0.23,
+                    halfTangentWidth: 0.31,
+                    railingOffset,
+                    wl,
+                    isWaterFn: isWater,
+                    sampleGroundFn,
+                  })
+                ) {
+                  emitRiverPlanter(
+                    pushBox,
+                    stoneRecords,
+                    hedgeRecords,
+                    mx,
+                    mz,
+                    nx,
+                    nz,
+                    tx,
+                    tz,
+                    benchOffset,
+                    side,
+                    topY,
+                    yaw,
+                    planterHash,
+                  );
+                  rhythmCounts.riverPlanter += 1;
+                  recordPlacement('river-planter', benchOffset, globalDist);
+                }
+              }
+            }
+          }
+
+          // 3. Lifebuoy post (90-120m).
+          if (globalDist >= nextLifebuoyDist) {
+            const lifebuoyOffset = railingOffset + 0.32;
+            if (canPlacePropFootprint({
+              mx,
+              mz,
+              nx,
+              nz,
+              tx,
+              tz,
+              minNormalOffset: lifebuoyOffset - 0.19,
+              maxNormalOffset: lifebuoyOffset + 0.11,
+              halfTangentWidth: 0.27,
+              railingOffset,
+              wl,
+              isWaterFn: isWater,
+              sampleGroundFn,
+            })) {
+              nextLifebuoyDist = globalDist + 90.0 + h2 * 30.0;
+              emitLifebuoyPost(pushBox, timberRecords, mx, mz, nx, nz, tx, tz, lifebuoyOffset, topY, yaw, h3);
+              rhythmCounts.lifebuoyPost += 1;
+              recordPlacement('lifebuoy-post', lifebuoyOffset, globalDist);
+            }
+          }
+
+          // 4. Mooring bollard near docks/boardwalks (4-6m spacing).
+          const nearDock = canPlaceDock || Math.abs(globalDist - (nextDockDist - config.dockSpacing)) <= 6.0;
+          if (nearDock && globalDist >= nextBollardDist) {
+            const bollardOffset = railingOffset + 0.18;
+            if (canPlacePropFootprint({
+              mx,
+              mz,
+              nx,
+              nz,
+              tx,
+              tz,
+              minNormalOffset: bollardOffset - 0.12,
+              maxNormalOffset: bollardOffset + 0.12,
+              halfTangentWidth: 0.12,
+              railingOffset,
+              wl,
+              isWaterFn: isWater,
+              sampleGroundFn,
+            })) {
+              nextBollardDist = globalDist + 4.0 + h1 * 2.0;
+              emitMooringBollard(pushBox, timberRecords, mx, mz, nx, nz, bollardOffset, topY, yaw, h1);
+              rhythmCounts.mooringBollard += 1;
+              recordPlacement('mooring-bollard', bollardOffset, globalDist);
+            }
+          }
+
+          // 6. Unlabeled info post (every 200m).
+          if (globalDist >= nextInfoPostDist) {
+            const infoOffset = railingOffset + 0.85;
+            if (canPlacePropFootprint({
+              mx,
+              mz,
+              nx,
+              nz,
+              tx,
+              tz,
+              minNormalOffset: infoOffset - 0.19,
+              maxNormalOffset: infoOffset + 0.20,
+              halfTangentWidth: 0.42,
+              railingOffset,
+              wl,
+              isWaterFn: isWater,
+              sampleGroundFn,
+            })) {
+              nextInfoPostDist = globalDist + 200.0;
+              emitInfoPost(pushBox, timberRecords, mx, mz, nx, nz, tx, tz, infoOffset, topY, yaw);
+              rhythmCounts.infoPost += 1;
+              recordPlacement('info-post', infoOffset, globalDist);
+            }
+          }
+        }
+      }
+
       stationsGenerated += 1;
     }
 
@@ -800,5 +1222,13 @@ export function createVoxelEmbankmentSkin({
     setVisibleDistance,
     isDisposed: () => disposed,
     dispose,
+    ...(enableRhythmProps
+      ? {
+          rhythm: Object.freeze({
+            counts: Object.freeze({ ...rhythmCounts }),
+            placements: Object.freeze(rhythmPlacements),
+          }),
+        }
+      : {}),
   };
 }

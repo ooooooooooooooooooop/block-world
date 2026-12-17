@@ -1,8 +1,13 @@
 import * as THREE from 'three';
 
 const VALID_QUALITIES = new Set(['low', 'medium', 'high', 'ultra']);
+const TILT_SHIFT_MODES = new Set(['photo-only', 'always', 'off']);
 const HALTON_PERIOD = 16;
 const BYTES_PER_RGBA16F_PIXEL = 8;
+
+function normalizeTiltShiftMode(value, fallback = 'photo-only') {
+  return TILT_SHIFT_MODES.has(value) ? value : fallback;
+}
 
 /**
  * Compute the 1-based Halton sequence value in [0, 1) for the given base.
@@ -82,6 +87,7 @@ uniform mat4 prevViewProjection;
 uniform float historyClampGamma;
 uniform float historyBlend;
 uniform float hasHistory;
+uniform float sharpenStrength;
 
 vec3 rgbToYcocg(vec3 rgb) {
   float y = dot(rgb, vec3(0.25, 0.5, 0.25));
@@ -97,13 +103,54 @@ vec3 ycocgToRgb(vec3 ycocg) {
   return vec3(y + co - cg, y + cg, y - co - cg);
 }
 
+float sharpenLuma(vec3 rgb) {
+  return dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+}
+
+// RCAS-style robust contrast-adaptive sharpening: 5-tap cross neighborhood,
+// local min/max adaptive gain, luminance-domain delta reapplied uniformly to RGB
+// so hue does not shift. Sharpen lobe is capped at 0.25. Zero strength
+// short-circuits to the untouched TAA resolve result.
+vec3 robustSharpen(vec3 centerRgb, vec2 uv) {
+  if (sharpenStrength <= 0.0) {
+    return centerRgb;
+  }
+  vec2 lo = 0.5 * texel;
+  vec2 hi = 1.0 - 0.5 * texel;
+  vec3 c = max(centerRgb, vec3(0.0));
+  vec3 nTap = max(texture2D(currentColor, clamp(uv + vec2(0.0, texel.y), lo, hi)).rgb, vec3(0.0));
+  vec3 sTap = max(texture2D(currentColor, clamp(uv - vec2(0.0, texel.y), lo, hi)).rgb, vec3(0.0));
+  vec3 eTap = max(texture2D(currentColor, clamp(uv + vec2(texel.x, 0.0), lo, hi)).rgb, vec3(0.0));
+  vec3 wTap = max(texture2D(currentColor, clamp(uv - vec2(texel.x, 0.0), lo, hi)).rgb, vec3(0.0));
+  float lC = sharpenLuma(c);
+  float lN = sharpenLuma(nTap);
+  float lS = sharpenLuma(sTap);
+  float lE = sharpenLuma(eTap);
+  float lW = sharpenLuma(wTap);
+  float lMin = min(lC, min(min(lN, lS), min(lE, lW)));
+  float lMax = max(lC, max(max(lN, lS), max(lE, lW)));
+  float range = max(lMax - lMin, 1e-5);
+  // Local min/max adaptive weight: flat patches and already-hard edges get little/no boost.
+  float adaptiveWeight = clamp(1.0 - range, 0.0, 1.0) * clamp(range * 8.0, 0.0, 1.0);
+  // Lobe cap <= 0.25.
+  float lobe = min(max(sharpenStrength, 0.0), 1.0) * 0.25;
+  float highPass = (lN + lS + lE + lW) * 0.25 - lC;
+  float delta = clamp(highPass, -range * 0.5, range * 0.5) * adaptiveWeight * lobe;
+  float targetLuma = clamp(lC + delta, lMin, lMax);
+  if (lC <= 1e-4) {
+    return centerRgb;
+  }
+  float ratio = clamp(targetLuma / lC, 0.0, 1.0 + lobe);
+  return max(c * ratio, vec3(0.0));
+}
+
 void main() {
   vec2 unjitteredUv = clamp(screenUv + jitterUv, 0.0, 1.0);
   vec4 currentSample = texture2D(currentColor, unjitteredUv);
   float rawAlpha = texture2D(currentColor, screenUv).a;
 
   if (hasHistory < 0.5) {
-    gl_FragColor = vec4(currentSample.rgb, rawAlpha);
+    gl_FragColor = vec4(robustSharpen(currentSample.rgb, unjitteredUv), rawAlpha);
     return;
   }
 
@@ -116,7 +163,7 @@ void main() {
   vec2 prevUv = (prevClip.xy / max(abs(prevClip.w), 1e-6)) * 0.5 + 0.5;
 
   if (prevClip.w <= 0.0 || prevUv.x < 0.0 || prevUv.x > 1.0 || prevUv.y < 0.0 || prevUv.y > 1.0) {
-    gl_FragColor = vec4(currentSample.rgb, rawAlpha);
+    gl_FragColor = vec4(robustSharpen(currentSample.rgb, unjitteredUv), rawAlpha);
     return;
   }
 
@@ -143,6 +190,7 @@ void main() {
   float velocityPx = length((prevUv - screenUv) / texel);
   float adaptiveBlend = mix(historyBlend, historyBlend * 0.5, clamp(velocityPx * 0.08, 0.0, 1.0));
   vec3 resolved = mix(currentSample.rgb, clampedHistoryRgb, adaptiveBlend);
+  resolved = robustSharpen(resolved, unjitteredUv);
 
   // Preserve RGBA16F contract: alpha = 1 - reflectivity (strict unjittered passthrough)
   gl_FragColor = vec4(resolved, rawAlpha);
@@ -159,6 +207,7 @@ uniform float uIsOrthographic;
 uniform float focusDistanceMeters;
 uniform float apertureFStop;
 uniform float tiltShiftBlurPx;
+uniform float uAutoFocus;
 
 float linearDepth(float depth) {
   float uNear = clipPlanes.x;
@@ -166,6 +215,38 @@ float linearDepth(float depth) {
   return uIsOrthographic > 0.5
     ? mix(uNear, uFar, depth)
     : (2.0 * uNear * uFar) / max(uFar + uNear - (depth * 2.0 - 1.0) * (uFar - uNear), 1e-4);
+}
+
+// Photo mode auto-focus: follow a spatially smoothed screen-center depth.
+// Falls back to the configured focusDistanceMeters when depth is unavailable.
+float resolveFocusDistance() {
+  if (uAutoFocus <= 0.5) {
+    return focusDistanceMeters;
+  }
+  vec2 centerUv = vec2(0.5);
+  float centerRaw = texture2D(depthTexture, centerUv).r;
+  if (centerRaw >= 1.0) {
+    return focusDistanceMeters;
+  }
+  float centerDepth = linearDepth(centerRaw);
+  vec2 stepUv = texel * 4.0;
+  vec2 taps[4];
+  taps[0] = vec2(stepUv.x, 0.0);
+  taps[1] = vec2(-stepUv.x, 0.0);
+  taps[2] = vec2(0.0, stepUv.y);
+  taps[3] = vec2(-stepUv.y);
+  float sum = centerDepth * 0.6;
+  float weight = 0.6;
+  for (int i = 0; i < 4; i++) {
+    float raw = texture2D(depthTexture, clamp(centerUv + taps[i], 0.0, 1.0)).r;
+    if (raw < 1.0) {
+      float d = clamp(linearDepth(raw), centerDepth * 0.5, centerDepth * 2.0);
+      sum += d * 0.1;
+      weight += 0.1;
+    }
+  }
+  float smoothFocus = clamp(sum / weight, 0.5, clipPlanes.y);
+  return mix(focusDistanceMeters, smoothFocus, 0.85);
 }
 
 void main() {
@@ -178,8 +259,9 @@ void main() {
   vec2 depthUv = clamp(screenUv + uJitterUv, 0.0, 1.0);
   float depth = texture2D(depthTexture, depthUv).r;
   float viewZ = depth >= 1.0 ? clipPlanes.y : linearDepth(depth);
-  float depthDelta = abs(viewZ - focusDistanceMeters);
-  float depthRange = max(focusDistanceMeters * apertureFStop * 0.25, 0.5);
+  float focusDist = resolveFocusDistance();
+  float depthDelta = abs(viewZ - focusDist);
+  float depthRange = max(focusDist * apertureFStop * 0.25, 0.5);
   float depthCoc = clamp(depthDelta / depthRange, 0.0, 1.0);
   float bandCoc = clamp(abs(screenUv.y - 0.5) * 2.0 - 0.18, 0.0, 1.0);
   float coc = clamp(max(depthCoc * 0.75, bandCoc * 0.85), 0.0, 1.0);
@@ -246,6 +328,11 @@ export function createG4TaaTiltShift(renderPipeline, options = {}) {
     focusDistanceMeters: Number.isFinite(options.focusDistanceMeters) ? options.focusDistanceMeters : 45.0,
     apertureFStop: Number.isFinite(options.apertureFStop) ? options.apertureFStop : 2.8,
     tiltShiftBlurPx: Number.isFinite(options.tiltShiftBlurPx) ? options.tiltShiftBlurPx : 6.0,
+    sharpenStrength: Number.isFinite(options.sharpenStrength)
+      ? Math.min(1.0, Math.max(0.0, options.sharpenStrength))
+      : 0.0,
+    tiltShiftMode: normalizeTiltShiftMode(options.tiltShiftMode),
+    photoMode: Boolean(options.photoMode),
   };
 
   let quality = VALID_QUALITIES.has(options.quality) ? options.quality : 'high';
@@ -285,7 +372,10 @@ export function createG4TaaTiltShift(renderPipeline, options = {}) {
   }
 
   function isTiltShiftActive() {
-    return !disposed && quality !== 'low' && Boolean(config.tiltShiftEnabled);
+    if (disposed || quality === 'low' || !config.tiltShiftEnabled) return false;
+    if (config.tiltShiftMode === 'always') return true;
+    if (config.tiltShiftMode === 'photo-only') return Boolean(config.photoMode);
+    return false;
   }
 
   function isAnyPassActive() {
@@ -341,6 +431,7 @@ export function createG4TaaTiltShift(renderPipeline, options = {}) {
         historyClampGamma: { value: config.historyClampGamma },
         historyBlend: { value: config.historyBlend },
         hasHistory: { value: 0 },
+        sharpenStrength: { value: config.sharpenStrength },
       },
       toneMapped: false,
       depthTest: false,
@@ -360,6 +451,7 @@ export function createG4TaaTiltShift(renderPipeline, options = {}) {
         focusDistanceMeters: { value: config.focusDistanceMeters },
         apertureFStop: { value: config.apertureFStop },
         tiltShiftBlurPx: { value: config.tiltShiftBlurPx },
+        uAutoFocus: { value: 0.0 },
       },
       toneMapped: false,
       depthTest: false,
@@ -516,6 +608,7 @@ export function createG4TaaTiltShift(renderPipeline, options = {}) {
         u.historyClampGamma.value = config.historyClampGamma;
         u.historyBlend.value = config.historyBlend;
         u.hasHistory.value = hasHistory && depthTexture ? 1 : 0;
+        u.sharpenStrength.value = config.sharpenStrength;
 
         res.mesh.material = res.taaMaterial;
         renderer.setRenderTarget(writeTarget);
@@ -548,6 +641,7 @@ export function createG4TaaTiltShift(renderPipeline, options = {}) {
         u.focusDistanceMeters.value = config.focusDistanceMeters;
         u.apertureFStop.value = config.apertureFStop;
         u.tiltShiftBlurPx.value = depthTexture ? config.tiltShiftBlurPx : 0;
+        u.uAutoFocus.value = config.photoMode && depthTexture ? 1.0 : 0.0;
 
         res.mesh.material = res.tiltShiftMaterial;
         renderer.setRenderTarget(outputTarget);
@@ -592,6 +686,7 @@ export function createG4TaaTiltShift(renderPipeline, options = {}) {
 
   function setConfig(slot) {
     if (disposed || !slot || typeof slot !== 'object') return;
+    const wasTiltActive = isTiltShiftActive();
     if (Object.hasOwn(slot, 'taaEnabled')) {
       const nextTaa = Boolean(slot.taaEnabled);
       if (!nextTaa && config.taaEnabled) {
@@ -607,11 +702,7 @@ export function createG4TaaTiltShift(renderPipeline, options = {}) {
       config.historyBlend = Math.min(0.96, Math.max(0.1, slot.historyBlend));
     }
     if (Object.hasOwn(slot, 'tiltShiftEnabled')) {
-      const nextTs = Boolean(slot.tiltShiftEnabled);
-      if (!nextTs && config.tiltShiftEnabled) {
-        releaseOutputTarget();
-      }
-      config.tiltShiftEnabled = nextTs;
+      config.tiltShiftEnabled = Boolean(slot.tiltShiftEnabled);
     }
     if (Object.hasOwn(slot, 'focusDistanceMeters') && Number.isFinite(slot.focusDistanceMeters)) {
       config.focusDistanceMeters = Math.max(0.5, slot.focusDistanceMeters);
@@ -621,6 +712,18 @@ export function createG4TaaTiltShift(renderPipeline, options = {}) {
     }
     if (Object.hasOwn(slot, 'tiltShiftBlurPx') && Number.isFinite(slot.tiltShiftBlurPx)) {
       config.tiltShiftBlurPx = Math.min(24.0, Math.max(0.0, slot.tiltShiftBlurPx));
+    }
+    if (Object.hasOwn(slot, 'sharpenStrength') && Number.isFinite(slot.sharpenStrength)) {
+      config.sharpenStrength = Math.min(1.0, Math.max(0.0, slot.sharpenStrength));
+    }
+    if (Object.hasOwn(slot, 'tiltShiftMode') && TILT_SHIFT_MODES.has(slot.tiltShiftMode)) {
+      config.tiltShiftMode = slot.tiltShiftMode;
+    }
+    if (Object.hasOwn(slot, 'photoMode')) {
+      config.photoMode = Boolean(slot.photoMode);
+    }
+    if (wasTiltActive && !isTiltShiftActive()) {
+      releaseOutputTarget();
     }
     syncPassRegistration();
   }
@@ -641,6 +744,11 @@ export function createG4TaaTiltShift(renderPipeline, options = {}) {
       quality,
       taaEnabled: isTaaActive(),
       tiltShiftEnabled: isTiltShiftActive(),
+      tiltShiftActive: isTiltShiftActive(),
+      tiltShiftMode: config.tiltShiftMode,
+      photoMode: Boolean(config.photoMode),
+      sharpenStrength: config.sharpenStrength,
+      sharpenActive: isTaaActive() && config.sharpenStrength > 0,
       wantsMsaaDisabled: wantsMsaaDisabled(),
       hasHistory,
       frameIndex,

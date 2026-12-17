@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {createAmbientOcclusion} from '../src/ambient-occlusion.mjs';
+import {createAmbientOcclusion, resolveGtaoConfig} from '../src/ambient-occlusion.mjs';
 
 function fixture() {
   let pass, adds=0, removes=0, target={name:'main'}, fail=false;
@@ -73,4 +73,76 @@ test('GTAO releases both targets and materials on context loss and quality chang
   ao.dispose();
   ao.setQuality('high');
   assert.deepEqual(counts(),[1,1]);
+});
+
+test('GTAO slice/tap sampling is art-profile driven per tier and defaults to the 2x3 HEAD pattern', () => {
+  const {ao,draws,run,input,renderer,initial}=fixture();
+  // Default profile (legacy-gen1) keeps the historical 2x3 loop counts per pixel.
+  ao.setQuality('high');
+  run();
+  let u=draws[draws.length-2].material.uniforms;
+  assert.equal(u.uAoSlices.value,2);
+  assert.equal(u.uAoTaps.value,3);
+  assert.equal(u.uAoContactBoost.value,0);
+  assert.equal(ao.evidence().samples,2*3*2);
+  ao.setQuality('ultra');
+  run();
+  u=draws[draws.length-2].material.uniforms;
+  assert.equal(u.uAoSlices.value,2);
+  assert.equal(u.uAoTaps.value,3);
+  // next-gen4-preview tier table: ultra 4x4, high 3x3, medium 2x2.
+  ao.setConfig({profileId:'next-gen4-preview'});
+  ao.setQuality('high');
+  assert.deepEqual([ao.evidence().slices,ao.evidence().taps,ao.evidence().samples],[3,3,18]);
+  run();
+  u=draws[draws.length-2].material.uniforms;
+  assert.equal(u.uAoSlices.value,3);
+  assert.equal(u.uAoTaps.value,3);
+  ao.setQuality('ultra');
+  assert.deepEqual([ao.evidence().slices,ao.evidence().taps,ao.evidence().samples],[4,4,32]);
+  run();
+  u=draws[draws.length-2].material.uniforms;
+  assert.equal(u.uAoSlices.value,4);
+  assert.equal(u.uAoTaps.value,4);
+  const medium=resolveGtaoConfig({profileId:'next-gen4-preview',tier:'medium'});
+  assert.deepEqual([medium.slices,medium.taps,medium.samples],[2,2,8]);
+  const legacy=resolveGtaoConfig({tier:'high'});
+  assert.deepEqual([legacy.slices,legacy.taps,legacy.samples],[2,3,12]);
+  // Shader loops use constant GLSL ES 1.00 bounds with dynamic break, no hardcoded 2x3 counts.
+  const shader=draws[draws.length-2].material.fragmentShader;
+  assert.match(shader,/for \(int slice = 0; slice < 6; slice\+\+\)/);
+  assert.match(shader,/if \(slice >= uAoSlices\) break;/);
+  assert.match(shader,/for \(int tap = 1; tap <= 6; tap\+\+\)/);
+  assert.match(shader,/if \(tap > uAoTaps\) break;/);
+  assert.match(shader,/visibility \/ slices/);
+  assert.doesNotMatch(shader,/for \(int slice = 0; slice < 2;/);
+  assert.doesNotMatch(shader,/for \(int tap = 1; tap <= 3;/);
+  assert.equal(renderer.getRenderTarget(),initial);
+  ao.dispose();
+});
+
+test('GTAO contactBoost defaults to 0 (no shader change) and is wired through setConfig/evidence', () => {
+  const {ao,draws,run,input}=fixture();
+  ao.setQuality('high');
+  run();
+  const shader=draws[draws.length-2].material.fragmentShader;
+  // Default boost 0 skips the attenuation branch entirely, so output stays byte-identical to HEAD.
+  assert.match(shader,/if \(uAoContactBoost > 0\.0\) \{/);
+  assert.match(shader,/raiseAmount \*= 1\.0 \+ uAoContactBoost \* nearWeight;/);
+  assert.match(shader,/float raiseAmount = max\(direction - cosine, 0\.0\) \* falloff \* step\(1e-7, distanceSq\);/);
+  assert.equal(draws[draws.length-2].material.uniforms.uAoContactBoost.value,0);
+  assert.equal(ao.evidence().contactBoost,0);
+  ao.setConfig({contactBoost:0.5});
+  run();
+  assert.equal(draws[draws.length-2].material.uniforms.uAoContactBoost.value,0.5);
+  assert.equal(ao.evidence().contactBoost,0.5);
+  // Targets are reused across tier/config changes: no new GPU allocations.
+  const firstHalf=draws[0].target, firstOut=draws[1].target;
+  ao.setConfig({profileId:'next-gen4-preview',contactBoost:0});
+  ao.setQuality('ultra');
+  assert.equal(run(),firstOut);
+  assert.equal(draws[draws.length-2].target,firstHalf);
+  assert.equal(draws[draws.length-1].target,firstOut);
+  assert.equal(draws.length,6);
+  ao.dispose();
 });

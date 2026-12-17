@@ -13,6 +13,7 @@ import {hasMapPosition} from '../src/city-experience.mjs';
 import {planCurrentRoute} from '../src/route-resume.mjs';
 import {SURFACE_METRO_EXITS} from '../src/wuyi-metro-exits.mjs';
 import {RENTAL_SHOPS} from '../src/rental-shop.mjs';
+import {placeBasisCopy,renderBasisDisclosure} from '../src/place-basis-copy.mjs';
 import {MAP_MAX_SCALE,MAP_MIN_SCALE,computeUndergroundMapView,createUndergroundMapFocusState,drawUndergroundMapBadge,drawUndergroundMapLayer,formatMapScaleText,isUndergroundMapActive,measureUndergroundMapBadge,routeProgressText} from '../src/game-hud.mjs';
 import * as i18n from '../src/i18n.mjs';
 
@@ -27,7 +28,7 @@ function fixture(){
     ownerDocument:document,tabIndex:0,querySelector:()=>null,querySelectorAll:()=>[],
     contains(child){return this.querySelectorAll().includes(child);},
     closest(){return this.hidden?this:null;},matches(selector){return selector===':disabled'&&this.disabled;},
-    focus(){},replaceChildren(...children){this.children=children;}});
+    focus(){},appendChild(child){(this.children??=[]).push(child);return child;},replaceChildren(...children){this.children=children;}});
   for(const [,id] of html.matchAll(/\bid="([^"]+)"/g))elements.set(id,element());
   const get=id=>{assert.ok(elements.has(id),id);return elements.get(id);};
   win.performance={now:()=>clock};
@@ -56,7 +57,7 @@ function fixture(){
     ({start,showPanel,closePanels,handleAction,updateInteractionHint,get resting(){return restingBenchId;},get announced(){return announcedDiscoveries;},input});
   `,{...i18n,document,performance:win.performance,createPlaySession:()=>session,createDialoguePicker:()=>null,
     createArrivalBannerTracker,createJourney,planCurrentRoute,nearbyPlaceDestinations,hasMapPosition,routeProgressText,bindGameInput,focusModal,restoreModalFocus,
-    createExportLock,RENTAL_SHOPS,testWorld:world,testCalls:calls,
+    createExportLock,RENTAL_SHOPS,placeBasisCopy,renderBasisDisclosure,testWorld:world,testCalls:calls,
     testJourney:createJourney({pois:[destination],legacyVisited:[destination.id]}),setTimeout:()=>0,clearTimeout(){},
     localStorage:{setItem(){}},manifest:{},requestAnimationFrame(){},
     MAP_MAX_SCALE,MAP_MIN_SCALE,computeUndergroundMapView,createUndergroundMapFocusState,drawUndergroundMapBadge,drawUndergroundMapLayer,formatMapScaleText,isUndergroundMapActive,measureUndergroundMapBadge});
@@ -78,7 +79,10 @@ test('estimated benches and signs show the placement basis and keep straight-lin
   assert.ok(f.get('npc-hint').children.join('').includes(note));
   f.world.place={id:'guide',kind:'guidepost',name:'景点导览',estimated:true};
   f.key('KeyE');
-  assert.equal(f.get('place-basis').textContent,note+' · 路牌指向未核实');
+  assert.equal(f.get('place-basis').textContent,'街区导览牌');
+  const collectText=node=>[node?.textContent??'',...(node?.children??[]).map(collectText)].join('\n');
+  const disclosureText=collectText(f.get('place-basis-disclosure'));
+  assert.ok(disclosureText.includes('设施位置参考地图道路边缘推算，路牌指向尚未逐一现场核对。'));
   assert.ok([...f.get('place-nearby').children].some(li=>li.textContent.includes('4 米（直线）')));
 });
 

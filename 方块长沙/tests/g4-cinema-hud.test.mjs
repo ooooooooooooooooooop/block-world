@@ -5,8 +5,11 @@ import {
   G4_ART_PROFILES,
   G4_QUALITY_TIERS,
   G4_TILT_SHIFT_BOUNDS,
+  G4_TILT_SHIFT_MODES,
+  G4_TILT_SHIFT_MODE_LABELS,
   G4_TOGGLE_SPECS,
   clampTiltShift,
+  clampTiltShiftMode,
   clampTiltShiftParam,
   createG4CinemaHud,
   formatBytesAsMiB,
@@ -223,6 +226,8 @@ test('Tilt-shift slider values are clamped to bounds and emit callbacks', () => 
     focusDistanceMeters: 5,
     apertureFStop: 16,
     tiltShiftBlurPx: 0,
+    sharpenStrength: 0,
+    tiltShiftMode: 'photo-only',
   });
 
   const updated = hud.setTiltShift({
@@ -234,6 +239,8 @@ test('Tilt-shift slider values are clamped to bounds and emit callbacks', () => 
     focusDistanceMeters: 500,
     apertureFStop: 1.2,
     tiltShiftBlurPx: 12,
+    sharpenStrength: 0,
+    tiltShiftMode: 'photo-only',
   });
   assert.equal(tiltChanges.length, 1);
   assert.deepEqual(hud.getState().tiltShift, updated);
@@ -320,4 +327,74 @@ test('Mock DOM mount, F8 hotkey toggle, telemetry display, and dispose listener 
   // Post-dispose F8 does nothing
   keyTarget.dispatchEvent({ type: 'keydown', key: 'F8' });
   assert.equal(hud.isVisible(), false);
+});
+
+test('F8 panel exposes sharpen slider and three-way tilt-shift mode without changing hidden default', () => {
+  const { document, body, keyTarget, findAll } = createMockDom();
+  const tiltChanges = [];
+  const changeTypes = [];
+
+  const hud = createG4CinemaHud({
+    document,
+    keyTarget,
+    initialTiltShift: { focusDistanceMeters: 90, sharpenStrength: 0.25, tiltShiftMode: 'always' },
+    onTiltShiftChange: (t) => tiltChanges.push(t),
+    onChange: (_state, change) => changeTypes.push(change.type),
+  });
+
+  assert.deepEqual(G4_TILT_SHIFT_MODES, ['photo-only', 'always', 'off']);
+  assert.ok(G4_TILT_SHIFT_MODE_LABELS['photo-only']);
+  assert.ok(G4_TILT_SHIFT_MODE_LABELS.always);
+  assert.ok(G4_TILT_SHIFT_MODE_LABELS.off);
+  assert.equal(G4_TILT_SHIFT_BOUNDS.sharpenStrength.defaultValue, 0);
+  assert.equal(clampTiltShiftParam('sharpenStrength', -1), 0);
+  assert.equal(clampTiltShiftParam('sharpenStrength', 9), 1);
+  assert.equal(clampTiltShiftParam('sharpenStrength', Number.NaN), 0);
+  assert.equal(clampTiltShift({ sharpenStrength: 0.426 }).sharpenStrength, 0.43);
+  assert.equal(clampTiltShiftMode('always'), 'always');
+  assert.equal(clampTiltShiftMode('bogus'), 'photo-only');
+
+  const root = hud.mount(body);
+  assert.ok(root);
+  // Panel remains hidden by default
+  assert.equal(hud.isVisible(), false);
+  assert.equal(root.hidden, true);
+  assert.equal(hud.getState().tiltShift.sharpenStrength, 0.25);
+  assert.equal(hud.getState().tiltShift.tiltShiftMode, 'always');
+
+  // Sharpen slider exists, is clamped, and fires callbacks
+  const sharpenSlider = findAll(root, (n) => n.getAttribute('data-tilt-shift') === 'sharpenStrength')[0];
+  assert.ok(sharpenSlider);
+  assert.equal(sharpenSlider.type, 'range');
+  sharpenSlider.value = '5';
+  sharpenSlider.dispatchEvent({ type: 'input' });
+  assert.equal(tiltChanges.at(-1).sharpenStrength, 1);
+  assert.equal(hud.getState().tiltShift.sharpenStrength, 1);
+  assert.deepEqual(hud.setTiltShift({ sharpenStrength: -0.5 }), {
+    focusDistanceMeters: 90,
+    apertureFStop: 4,
+    tiltShiftBlurPx: 2.2,
+    sharpenStrength: 0,
+    tiltShiftMode: 'always',
+  });
+
+  // Three mode buttons exist with localized labels and switch mode
+  const modeButtons = findAll(root, (n) => n.getAttribute('data-tilt-shift-mode'));
+  assert.equal(modeButtons.length, 3);
+  assert.deepEqual(modeButtons.map((b) => b.getAttribute('data-tilt-shift-mode')), G4_TILT_SHIFT_MODES);
+  const offBtn = modeButtons.find((b) => b.getAttribute('data-tilt-shift-mode') === 'off');
+  offBtn.dispatchEvent({ type: 'click' });
+  assert.equal(tiltChanges.at(-1).tiltShiftMode, 'off');
+  assert.equal(hud.getState().tiltShift.tiltShiftMode, 'off');
+  assert.equal(offBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(hud.setTiltShift({ tiltShiftMode: 'never' }).tiltShiftMode, 'photo-only');
+  assert.ok(changeTypes.includes('tiltShift'));
+
+  // F8 still toggles the panel on (tilt-shift controls remain usable in the F8 panel)
+  keyTarget.dispatchEvent({ type: 'keydown', key: 'F8', preventDefault() {} });
+  assert.equal(hud.isVisible(), true);
+  assert.equal(root.hidden, false);
+
+  hud.dispose();
+  assert.equal(body.children.length, 0);
 });

@@ -51,7 +51,22 @@ test('four historic gates and two labelled façades share three batches with war
  });
  const gates=results.flatMap(r=>r.gates),memorials=results.flatMap(r=>r.memorials);
  assert.equal(gates.length,4);
- assert.equal(results.reduce((n,r)=>n+r.drawCalls,0),3);
+ assert.equal(results.reduce((n,r)=>n+r.drawCalls,0),6);
+ for(const r of results){
+  assert.ok(r.eaveMesh,'each chunk with a non-reused gate should emit one historic-gate-eave mesh');
+  assert.equal(r.eaveMesh.name,'historic-gate-eave');
+  assert.equal(r.eaveMesh.material.userData.worldShared,true);
+  assert.deepEqual(r.eaveMesh.raycast(),undefined);
+ }
+ for(const gate of gates){
+  if(gate.reused){
+   assert.equal(gate.eave,false);
+  }else{
+   assert.equal(gate.eave,true);
+   assert.ok(gate.itemCount>=40,`expected >= 40 items for ${gate.name}, got ${gate.itemCount}`);
+  }
+  assert.ok(gate.lowest>=gate.floor+3.48,`expected lowest >= floor+3.48 for ${gate.name}`);
+ }
  assert.deepEqual(memorials.map(m=>m.sourceKey).sort(),['way/1527129546','way/1561869870']);
  assert.ok(memorials.every(m=>m.estimated&&m.curated&&m.description&&m.spots.length));
  const material=results[0].mesh.material;
@@ -79,22 +94,36 @@ test('four historic gates and two labelled façades share three batches with war
    }
   }
  }
- assert.deepEqual([...new Set(results[0].mesh.geometry.getAttribute('memorialLabel').array)].sort(),[0,1,2]);
+ assert.deepEqual([...new Set(results[0].mesh.geometry.getAttribute('memorialLabel').array)].sort(),[0,1,2,3]);
+ assert.deepEqual([...new Set(results[1].mesh.geometry.getAttribute('memorialLabel').array)].sort(),[0,4]);
+ assert.deepEqual([...new Set(results[2].mesh.geometry.getAttribute('memorialLabel').array)].sort(),[0,5]);
+ const glowCounts=results.map(r=>{
+  const g=r.mesh.geometry.getAttribute('lanternGlow');
+  return Array.from(g.array).filter(v=>v>0).length;
+ });
+ assert.deepEqual(glowCounts,[30,10,10]);
+ const colliderCounts=results.map(r=>r.colliders.length);
+ assert.deepEqual(colliderCounts,[2,2,2]);
  const sample=(a,b,weight)=>kit.setLightingSample({time:a,pmrem:{a,b,weight}});
  sample('day','sunset',0);assert.equal(material.emissiveIntensity,0);
  sample('day','sunset',.5);assert.equal(material.emissiveIntensity,.16);
  sample('sunset','night',.5);assert.equal(material.emissiveIntensity,.55);
  sample('night','day',0);assert.equal(material.emissiveIntensity,.78);
- let materialDisposals=0,meshDisposals=0;
+ let materialDisposals=0,eaveMaterialDisposals=0,meshDisposals=0,eaveGeoDisposals=0;
  material.addEventListener('dispose',()=>materialDisposals++);
- for(const {mesh} of results){
+ results[0].eaveMesh.material.addEventListener('dispose',()=>eaveMaterialDisposals++);
+ for(const {mesh,eaveMesh} of results){
   mesh.addEventListener('dispose',()=>meshDisposals++);
+  eaveMesh.geometry.addEventListener('dispose',()=>eaveGeoDisposals++);
   const group=mesh.parent;
   group.removeFromParent();
   disposeTree(group);
  }
  assert.equal(meshDisposals,3);
+ assert.equal(eaveGeoDisposals,3);
  assert.equal(materialDisposals,0);
+ assert.equal(eaveMaterialDisposals,0);
  kit.dispose();
  assert.equal(materialDisposals,1);
+ assert.equal(eaveMaterialDisposals,1);
 });

@@ -1,17 +1,70 @@
 import * as THREE from 'three';
+import {
+  cityFogComponents,
+  resolveSceneFogRange,
+  RIVER_MIST_HEIGHT_METERS,
+} from './height-river-fog.mjs';
+
+export { resolveSceneFogRange };
 
 const VALID_QUALITIES = new Set(['low', 'medium', 'high', 'ultra']);
+const VALID_WEATHERS = new Set(['clear', 'mist', 'rain']);
 const PASS_STAGE = 'afterScene';
 const DEFAULT_PASS_NAME = 'g4-volumetric-atmosphere';
 const MAX_RAYMARCH_STEPS = 24;
 const HIGH_RAYMARCH_STEPS = 16;
 
+// Wave 7A A1 daylight clarity budget (single source of truth for runtime shaders,
+// WP-Z tuning and the analytic veil table).
+//   * Clear daytime is split into optical layers, each attenuating contrast by
+//     exp(-tau); layers multiply, so total transmittance T = prod(T_i), veil = 1 - T.
+//   * Surface river fog (height-river-fog): exponential density, scale height 180 m
+//     above river level; the morning inversion excess is confined to the lowest
+//     RIVER_MIST_HEIGHT_METERS (28 m) so an aerial overlook is not veiled.
+//   * Volumetric atmosphere: raymarched low river mist + far-field aerial perspective
+//     starting at aerialStartMeters (250 m), plus a closed-form far-field blend in
+//     the upsample pass. Rain-night keeps its 1.0 scale (G4-P1 convention).
+//   * scene.fog: linear three.js fog for stock fog materials; lit materials patched by
+//     CITY_HEIGHT_RIVER_FOG_V1 replace the linear fog_fragment, so scene.fog near/far
+//     only gate the solar cityFogHorizon there.
+export const DAYTIME_CLARITY = Object.freeze({
+  riverLevelMeters: 24,
+  riverMistHeightMeters: RIVER_MIST_HEIGHT_METERS,
+  riverFogScaleHeightMeters: 180,
+  volumetricRiverBaseHeightMeters: 0,
+  aerialStartMeters: 250,
+  aerialRampMeters: 50,
+  clearAerialScale: 0.40,
+  clearMistScale: 0.30,
+  volumetricAerialStrength: 0.38,
+  volumetricAerialDensityCoefficient: 0.0022,
+  volumetricAerialRate: 0.0022,
+  volumetricAerialRateRainNight: 0.0032,
+  volumetricAerialLegacyStartMeters: 65,
+  volumetricAerialRainNightStartMeters: 35,
+  volumetricDaytimeMistScale: 0.55,
+  volumetricDaytimeAerialScale: 0.52,
+  volumetricMistDensityCoefficient: 0.012,
+  volumetricMistDriftMean: 0.9,
+  farFieldInscatterWeight: 0.55,
+  farFieldInscatterWeightRainNight: 0.35,
+  sceneFogTier: 'high',
+  clearDayVeilLimits: Object.freeze({
+    250: 0.04,
+    400: 0.10,
+    800: 0.22,
+  }),
+});
+
 export const DEFAULT_VOLUMETRIC_CONFIG = Object.freeze({
   enabled: true,
   raymarchSteps: MAX_RAYMARCH_STEPS,
   scatterAnisotropy: 0.62,
-  riverMistHeightMeters: 28,
+  riverMistHeightMeters: RIVER_MIST_HEIGHT_METERS,
   aerialPerspectiveStrength: 0.38,
+  aerialStartMeters: DAYTIME_CLARITY.aerialStartMeters,
+  clearAerialScale: DAYTIME_CLARITY.clearAerialScale,
+  clearMistScale: DAYTIME_CLARITY.clearMistScale,
   daytimeMistDensityScale: 0.55,
   daytimeAerialPerspectiveScale: 0.52,
   riverBaseHeight: 0,
@@ -63,6 +116,10 @@ uniform float uDaytimeAerialScale;
 uniform float uIsRainNight;
 uniform float uMaxDistance;
 uniform float uFrameIndex;
+uniform float uAerialStart;
+uniform float uClearClarity;
+uniform float uClearAerialScale;
+uniform float uClearMistScale;
 varying vec2 vUv;
 
 float interleavedGradientNoise(vec2 pixel) {
@@ -125,9 +182,16 @@ void main() {
   float nightAtten = 1.0 - 0.85 * rainNight;
   float mistScale = mix(clamp(uDaytimeMistScale, 0.0, 2.0), 1.0, rainNight);
   float aerialScale = clamp(uDaytimeAerialScale, 0.0, 2.0);
+  // Clear-day clarity path: exactly neutral (clarity == 0) outside clear weather and
+  // always locked off in rain-night.
+  float clarity = clamp(uClearClarity, 0.0, 1.0) * (1.0 - rainNight);
+  float clearAerialScale = mix(1.0, clamp(uClearAerialScale, 0.0, 2.0), clarity);
+  float mistScaleEffective = mix(mistScale, clamp(uClearMistScale, 0.0, 2.0), clarity);
+  float aerialStart = max(uAerialStart, 0.0);
   float mistScaleHeight = max(uRiverMistHeight, 1.0);
-  float baseMistDensity = max(uMistDensity, 0.0) * mistScale * 0.012;
+  float baseMistDensity = max(uMistDensity, 0.0) * mistScaleEffective * 0.012;
   float aerialDensity = max(uAerialPerspectiveStrength, 0.0) * 0.0022;
+  float clearAerialDensity = aerialDensity * clearAerialScale;
 
   vec3 inscatter = vec3(0.0);
   float transmittance = 1.0;
@@ -144,7 +208,8 @@ void main() {
     float dayAerialFactor = mix(aerialScale * 0.965, aerialScale * 1.12, exp(-heightAboveRiver / 160.0));
     float highAltAtten = mix(dayAerialFactor, 1.0, rainNight);
     float drift = 0.85 + 0.15 * sin(samplePos.x * 0.023 + samplePos.z * 0.019);
-    float localDensity = baseMistDensity * riverMist * drift + aerialDensity * highAltAtten;
+    float aerialGate = mix(1.0, smoothstep(aerialStart, aerialStart + 50.0, dist), clarity);
+    float localDensity = baseMistDensity * riverMist * drift + clearAerialDensity * highAltAtten * aerialGate;
 
     float shaftVis = mix(0.35, sampleSunShaftVisibility(vUv, frac), uSunVisible) * nightAtten;
     vec3 sunScatter = uSunColor * (phase * mix(5.2, 4.5, rainNight) * shaftVis);
@@ -201,6 +266,9 @@ uniform vec3 uMistColor;
 uniform float uAerialPerspectiveStrength;
 uniform float uDaytimeAerialScale;
 uniform float uIsRainNight;
+uniform float uAerialStart;
+uniform float uClearClarity;
+uniform float uClearAerialScale;
 varying vec2 vUv;
 
 void main() {
@@ -245,10 +313,13 @@ void main() {
   if (rawDepth < 0.99999 && uAerialPerspectiveStrength > 0.0) {
     float rainNight = clamp(uIsRainNight, 0.0, 1.0);
     float aerialScale = mix(clamp(uDaytimeAerialScale, 0.0, 2.0), 1.0, rainNight);
-    float aerialStart = mix(65.0, 35.0, rainNight);
+    float clarity = clamp(uClearClarity, 0.0, 1.0) * (1.0 - rainNight);
+    float aerialStart = mix(mix(65.0, max(uAerialStart, 0.0), clarity), 35.0, rainNight);
     float aerialRate = mix(0.0022, 0.0032, rainNight);
+    float clearAerialScale = mix(1.0, clamp(uClearAerialScale, 0.0, 2.0), clarity);
     float aerialFactor = (1.0 - exp(-max(centerDepth - aerialStart, 0.0) * aerialRate))
       * clamp(uAerialPerspectiveStrength * aerialScale, 0.0, 1.0)
+      * clearAerialScale
       * mix(0.55, 0.35, rainNight);
     inscatter += uMistColor * aerialFactor * transmittance;
     transmittance *= (1.0 - aerialFactor * 0.5);
@@ -294,6 +365,165 @@ export function computeEffectiveAerialScale(
   const base = THREE.MathUtils.clamp(Number(daytimeAerialPerspectiveScale) || 0, 0, 2);
   const expFactor = Math.exp(-h / 160.0);
   return base * 0.965 + (base * 1.12 - base * 0.965) * expFactor;
+}
+
+function veilClamp(value, lo, hi) {
+  return Math.min(Math.max(value, lo), hi);
+}
+
+function veilSmoothstep(edge0, edge1, x) {
+  const span = edge1 - edge0;
+  const t = span > 0 ? veilClamp((x - edge0) / span, 0, 1) : (x >= edge1 ? 1 : 0);
+  return t * t * (3 - 2 * t);
+}
+
+// Ray-averaged exp(-altitudeAboveLevel / scale), equal to the GLSL city fog factor.
+function meanHeightFactor(cameraY, targetY, level, scale) {
+  const start = Math.max(0, cameraY - level) / scale;
+  const end = Math.max(0, targetY - level) / scale;
+  const delta = Math.abs(end - start);
+  const lowest = Math.min(start, end);
+  const average = delta < 0.001 ? 1 - 0.5 * delta : (1 - Math.exp(-delta)) / delta;
+  return Math.exp(-lowest) * average;
+}
+
+function integrateVolumetricRay({ distanceM, cameraY, targetY, clarity, rainNight, mistDensity }) {
+  const C = DAYTIME_CLARITY;
+  const aerialScaleEffective = rainNight ? 1 : (clarity ? C.clearAerialScale : C.volumetricDaytimeAerialScale);
+  const mistScaleEffective = rainNight ? 1 : (clarity ? C.clearMistScale : C.volumetricDaytimeMistScale);
+  if (distanceM <= 0) {
+    return { mistOpticalDepth: 0, aerialOpticalDepth: 0, farFieldFactor: 0, aerialScaleEffective, mistScaleEffective };
+  }
+  const aerialBaseDensity = Math.max(C.volumetricAerialStrength, 0) * C.volumetricAerialDensityCoefficient;
+  const aerialMultiplier = clarity ? C.clearAerialScale : 1;
+  const mistDensityBase = Math.max(mistDensity, 0) * mistScaleEffective * C.volumetricMistDensityCoefficient;
+  const aerialStart = C.aerialStartMeters;
+  const ramp = Math.max(C.aerialRampMeters, 1e-3);
+  const steps = 256;
+  const ds = distanceM / steps;
+  let mistOpticalDepth = 0;
+  let aerialOpticalDepth = 0;
+  for (let i = 0; i < steps; i++) {
+    const s = (i + 0.5) * ds;
+    const h = cameraY + (targetY - cameraY) * (s / distanceM) - C.volumetricRiverBaseHeightMeters;
+    const hAbove = Math.max(h, 0);
+    const dayAerialFactor =
+      C.volumetricDaytimeAerialScale * 0.965
+      + (C.volumetricDaytimeAerialScale * 1.12 - C.volumetricDaytimeAerialScale * 0.965) * Math.exp(-hAbove / 160);
+    const highAltAtten = rainNight ? 1 : dayAerialFactor;
+    const aerialGate = clarity ? veilSmoothstep(aerialStart, aerialStart + ramp, s) : 1;
+    aerialOpticalDepth += aerialBaseDensity * aerialMultiplier * highAltAtten * aerialGate * ds;
+    mistOpticalDepth += mistDensityBase * Math.exp(-hAbove / RIVER_MIST_HEIGHT_METERS) * C.volumetricMistDriftMean * ds;
+  }
+  const farStart = rainNight
+    ? C.volumetricAerialRainNightStartMeters
+    : (clarity ? C.aerialStartMeters : C.volumetricAerialLegacyStartMeters);
+  const farRate = rainNight ? C.volumetricAerialRateRainNight : C.volumetricAerialRate;
+  const farScale = rainNight ? 1 : C.volumetricDaytimeAerialScale;
+  const farStrength = veilClamp(C.volumetricAerialStrength * farScale, 0, 1) * (clarity ? C.clearAerialScale : 1);
+  const farWeight = rainNight ? C.farFieldInscatterWeightRainNight : C.farFieldInscatterWeight;
+  const farFieldFactor = (1 - Math.exp(-Math.max(distanceM - farStart, 0) * farRate)) * farStrength * farWeight;
+  return { mistOpticalDepth, aerialOpticalDepth, farFieldFactor, aerialScaleEffective, mistScaleEffective };
+}
+
+// Analytic three-layer daytime veil table for tuning and regression locks.
+// Inputs: distanceM (ray distance along the line of sight), cameraY / targetY (world Y of
+// the eye and the surface point), hour (0..24), weather ('clear'|'mist'|'rain').
+export function resolveDaytimeVeil(params = {}) {
+  const {
+    distanceM = 0,
+    cameraY = DAYTIME_CLARITY.riverLevelMeters,
+    targetY = DAYTIME_CLARITY.riverLevelMeters,
+    hour = 12,
+    weather = 'clear',
+  } = params ?? {};
+  const C = DAYTIME_CLARITY;
+  const safeDistance = Number.isFinite(distanceM) ? Math.max(0, distanceM) : 0;
+  const safeCameraY = Number.isFinite(cameraY) ? cameraY : C.riverLevelMeters;
+  const safeTargetY = Number.isFinite(targetY) ? targetY : C.riverLevelMeters;
+  const safeHour = Number.isFinite(hour) ? ((hour % 24) + 24) % 24 : 12;
+  const safeWeather = weather === 'mist' ? 'mist' : weather === 'rain' ? 'rain' : 'clear';
+  const isNight = safeHour >= 18.5 || safeHour < 5.5;
+  const rainNight = safeWeather === 'rain' && isNight;
+  // Clear weather uses the clarity budget; mist and rain keep their previous values.
+  const clarity = safeWeather === 'clear';
+  const time = safeHour >= 6 && safeHour < 18 ? 'day' : 'night';
+  const mistDensity = safeWeather === 'mist' ? 0.95 : safeWeather === 'rain' ? 0.72 : (isNight ? 0.42 : 0.38);
+
+  // Layer 1: height-river-fog surface layer (180 m scale height, 28 m morning low layer).
+  const fogComponents = cityFogComponents({ time, weather: safeWeather, hour: safeHour, interior: false, profileId: null });
+  const level = C.riverLevelMeters;
+  const heightFactor = meanHeightFactor(safeCameraY, safeTargetY, level, C.riverFogScaleHeightMeters);
+  const lowHeightFactor = meanHeightFactor(safeCameraY, safeTargetY, level, RIVER_MIST_HEIGHT_METERS);
+  const baseOpticalDepth = (clarity ? fogComponents.baseDensity : fogComponents.totalDensity) * safeDistance * heightFactor;
+  const morningOpticalDepth = clarity
+    ? fogComponents.morningExcessDensity * safeDistance * lowHeightFactor
+    : 0;
+  const surfaceTransmittance = Math.exp(-(baseOpticalDepth + morningOpticalDepth));
+
+  // Layer 2: volumetric atmosphere (raymarched mist + aerial perspective + far-field blend).
+  const volumetric = integrateVolumetricRay({
+    distanceM: safeDistance,
+    cameraY: safeCameraY,
+    targetY: safeTargetY,
+    clarity,
+    rainNight,
+    mistDensity,
+  });
+  const volumetricTransmittance = Math.exp(-(volumetric.mistOpticalDepth + volumetric.aerialOpticalDepth))
+    * (1 - 0.5 * volumetric.farFieldFactor);
+
+  // Layer 3: stock three.js linear fog (only applied to materials NOT patched by
+  // CITY_HEIGHT_RIVER_FOG_V1; patched lit materials use the surface layer above).
+  const range = resolveSceneFogRange({ tier: C.sceneFogTier, weather: safeWeather, hour: safeHour });
+  const sceneFogVeil = veilSmoothstep(range.near, range.far, safeDistance);
+  const sceneFogTransmittance = 1 - sceneFogVeil;
+
+  const transmittance = surfaceTransmittance * volumetricTransmittance * sceneFogTransmittance;
+  const hookedTransmittance = surfaceTransmittance * volumetricTransmittance;
+  return {
+    distanceM: safeDistance,
+    cameraY: safeCameraY,
+    targetY: safeTargetY,
+    hour: safeHour,
+    weather: safeWeather,
+    clarity,
+    rainNight,
+    veil: 1 - transmittance,
+    transmittance,
+    surfaceFogVeil: 1 - surfaceTransmittance,
+    volumetricVeil: 1 - volumetricTransmittance,
+    sceneFogVeil,
+    hookedMaterialsVeil: 1 - hookedTransmittance,
+    layers: {
+      surfaceFog: {
+        veil: 1 - surfaceTransmittance,
+        transmittance: surfaceTransmittance,
+        opticalDepth: baseOpticalDepth + morningOpticalDepth,
+        baseOpticalDepth,
+        morningOpticalDepth,
+        heightFactor,
+        lowHeightFactor,
+      },
+      volumetric: {
+        veil: 1 - volumetricTransmittance,
+        transmittance: volumetricTransmittance,
+        mistOpticalDepth: volumetric.mistOpticalDepth,
+        aerialOpticalDepth: volumetric.aerialOpticalDepth,
+        farFieldFactor: volumetric.farFieldFactor,
+        aerialScaleEffective: volumetric.aerialScaleEffective,
+        mistScaleEffective: volumetric.mistScaleEffective,
+        rainNight,
+      },
+      sceneFog: {
+        veil: sceneFogVeil,
+        transmittance: sceneFogTransmittance,
+        near: range.near,
+        far: range.far,
+        appliesToHookedMaterials: false,
+      },
+    },
+  };
 }
 
 function createHdrTarget(width, height) {
@@ -401,6 +631,10 @@ function createResources(width, height) {
   const daytimeMistScale = { value: DEFAULT_VOLUMETRIC_CONFIG.daytimeMistDensityScale };
   const daytimeAerialScale = { value: DEFAULT_VOLUMETRIC_CONFIG.daytimeAerialPerspectiveScale };
   const isRainNight = { value: 0 };
+  const aerialStart = { value: DEFAULT_VOLUMETRIC_CONFIG.aerialStartMeters };
+  const clearClarity = { value: 0 };
+  const clearAerialScale = { value: DEFAULT_VOLUMETRIC_CONFIG.clearAerialScale };
+  const clearMistScale = { value: DEFAULT_VOLUMETRIC_CONFIG.clearMistScale };
 
   const raymarchMaterial = makePassMaterial(VOLUMETRIC_RAYMARCH_SHADER, {
     uSceneDepth: sceneDepth,
@@ -424,6 +658,10 @@ function createResources(width, height) {
     uDaytimeMistScale: daytimeMistScale,
     uDaytimeAerialScale: daytimeAerialScale,
     uIsRainNight: isRainNight,
+    uAerialStart: aerialStart,
+    uClearClarity: clearClarity,
+    uClearAerialScale: clearAerialScale,
+    uClearMistScale: clearMistScale,
     uMaxDistance: { value: DEFAULT_VOLUMETRIC_CONFIG.maxDistance },
     uFrameIndex: { value: 0 },
   });
@@ -447,6 +685,9 @@ function createResources(width, height) {
     uAerialPerspectiveStrength: aerialPerspectiveStrength,
     uDaytimeAerialScale: daytimeAerialScale,
     uIsRainNight: isRainNight,
+    uAerialStart: aerialStart,
+    uClearClarity: clearClarity,
+    uClearAerialScale: clearAerialScale,
   });
 
   const scene = new THREE.Scene();
@@ -503,6 +744,9 @@ export function createG4VolumetricAtmosphere(renderPipeline, options = {}) {
     customMistColor: false,
     mistDensity: 0.45,
     isRainNight: false,
+    // Unknown until the caller reports a weather mode: the clear-day clarity path stays
+    // strictly neutral (uClearClarity = 0) so existing callers keep HEAD-identical output.
+    weather: null,
   };
   deriveMistColor(weather.color, weather.isRainNight, weather.mistColor);
 
@@ -647,6 +891,12 @@ export function createG4VolumetricAtmosphere(renderPipeline, options = {}) {
     ru.uDaytimeMistScale.value = config.daytimeMistDensityScale;
     ru.uDaytimeAerialScale.value = config.daytimeAerialPerspectiveScale;
     ru.uIsRainNight.value = weather.isRainNight ? 1 : 0;
+    // Clear-day clarity: neutral (0) for unknown/mist/rain weather and rain-night; the
+    // uniform objects below are shared with the upsample material.
+    ru.uAerialStart.value = config.aerialStartMeters;
+    ru.uClearClarity.value = weather.weather === 'clear' && !weather.isRainNight ? 1 : 0;
+    ru.uClearAerialScale.value = config.clearAerialScale;
+    ru.uClearMistScale.value = config.clearMistScale;
     ru.uMaxDistance.value = Math.min(config.maxDistance, Math.max(camera.far, 1));
     ru.uFrameIndex.value = frameIndex;
     frameIndex = (frameIndex + 1) % 64;
@@ -721,6 +971,15 @@ export function createG4VolumetricAtmosphere(renderPipeline, options = {}) {
     if (Number.isFinite(slot.aerialPerspectiveStrength)) {
       config.aerialPerspectiveStrength = THREE.MathUtils.clamp(slot.aerialPerspectiveStrength, 0, 1);
     }
+    if (Number.isFinite(slot.aerialStartMeters) && slot.aerialStartMeters >= 0) {
+      config.aerialStartMeters = slot.aerialStartMeters;
+    }
+    if (Number.isFinite(slot.clearAerialScale)) {
+      config.clearAerialScale = THREE.MathUtils.clamp(slot.clearAerialScale, 0, 2);
+    }
+    if (Number.isFinite(slot.clearMistScale)) {
+      config.clearMistScale = THREE.MathUtils.clamp(slot.clearMistScale, 0, 2);
+    }
     if (Number.isFinite(slot.daytimeMistDensityScale)) {
       config.daytimeMistDensityScale = THREE.MathUtils.clamp(slot.daytimeMistDensityScale, 0, 2);
     }
@@ -736,10 +995,18 @@ export function createG4VolumetricAtmosphere(renderPipeline, options = {}) {
     syncPassRegistration();
   }
 
-  function setSunAndWeather({ sunDir, color, mistColor, mistDensity, isRainNight } = {}) {
+  function setWeather(mode) {
+    if (disposed) return;
+    if (VALID_WEATHERS.has(mode)) weather.weather = mode;
+  }
+
+  function setSunAndWeather({ sunDir, color, mistColor, mistDensity, isRainNight, weather: weatherMode } = {}) {
     if (disposed) return;
     parseDirection(sunDir, weather.sunDir);
     parseColor(color, weather.color);
+    if (typeof weatherMode === 'string' && VALID_WEATHERS.has(weatherMode)) {
+      weather.weather = weatherMode;
+    }
     if (typeof isRainNight === 'boolean') {
       weather.isRainNight = isRainNight;
     }
@@ -774,6 +1041,11 @@ export function createG4VolumetricAtmosphere(renderPipeline, options = {}) {
       scatterAnisotropy: config.scatterAnisotropy,
       riverMistHeightMeters: config.riverMistHeightMeters,
       aerialPerspectiveStrength: config.aerialPerspectiveStrength,
+      aerialStartMeters: config.aerialStartMeters,
+      clearAerialScale: config.clearAerialScale,
+      clearMistScale: config.clearMistScale,
+      weather: weather.weather,
+      clearClarityActive: weather.weather === 'clear' && !weather.isRainNight,
       daytimeMistDensityScale: config.daytimeMistDensityScale,
       daytimeAerialPerspectiveScale: config.daytimeAerialPerspectiveScale,
       mistDensity: weather.mistDensity,
@@ -832,6 +1104,7 @@ export function createG4VolumetricAtmosphere(renderPipeline, options = {}) {
   return {
     setQuality,
     setConfig,
+    setWeather,
     setSunAndWeather,
     release,
     dispose,

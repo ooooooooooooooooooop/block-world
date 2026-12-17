@@ -2,7 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { createCanopyFoliage, setCanopyAttributes } from '../src/canopy-foliage.mjs';
+import {
+  createCanopyFoliage,
+  setCanopyAttributes,
+  CANOPY_SHADE_SUN_TIERS,
+  CANOPY_DEFAULT_SUN_DIR,
+  quantizeCanopySunTier,
+  computeCanopySeam,
+  evaluateCanopyShade,
+  applyCanopyVoxelShade,
+} from '../src/canopy-foliage.mjs';
 import { createCityClouds, MIN_CLOUD_BOTTOM_ALTITUDE } from '../src/city-clouds.mjs';
 import { createHeightRiverFog } from '../src/height-river-fog.mjs';
 import { createWorld } from '../src/world.mjs';
@@ -28,9 +37,9 @@ test('canopy composes with the original shader and height fog, with a stable cac
   assert.match(shader.fragmentShader, /vec3 crownColour/);
   assert.match(shader.fragmentShader, /float cityFogHeight/);
   assert.match(shader.fragmentShader, /float cityFogT/);
-  assert.equal(material.customProgramCacheKey(), 'existing-city-crown-v2');
+  assert.equal(material.customProgramCacheKey(), 'existing-city-crown-v3');
   canopy.sync({ time: 'night', weather: 'rain' });
-  assert.equal(material.customProgramCacheKey(), 'existing-city-crown-v2');
+  assert.equal(material.customProgramCacheKey(), 'existing-city-crown-v3');
   fog.dispose();
   canopy.dispose();
   assert.equal(material.onBeforeCompile, original);
@@ -229,4 +238,185 @@ test('city clouds form an opaque 72-cloud ring above minimum altitude and darken
   } finally {
     clouds.dispose();
   }
+});
+
+test('canopy season uniforms default to neutral and setSeason writes only on change', () => {
+  const canopy = createCanopyFoliage();
+  const material = new THREE.MeshLambertMaterial();
+  canopy.apply(material);
+  const shader = compile(material);
+  const u = shader.uniforms;
+  for (const name of [
+    'uSeasonEvergreen', 'uSeasonDeciduous', 'uSeasonDeciduousShare',
+    'uSeasonFlush', 'uSeasonOldLeaf', 'uSeasonBloom', 'uSeasonBloomAmount',
+  ]) {
+    assert.ok(u[name], `${name} uniform must exist`);
+  }
+  assert.deepEqual(u.uSeasonEvergreen.value.toArray(), [1, 1, 1]);
+  assert.deepEqual(u.uSeasonDeciduous.value.toArray(), [1, 1, 1]);
+  assert.equal(u.uSeasonDeciduousShare.value, 0);
+  assert.equal(u.uSeasonFlush.value, 0);
+  assert.equal(u.uSeasonOldLeaf.value, 0);
+  assert.equal(u.uSeasonBloomAmount.value, 0);
+  assert.match(shader.vertexShader, /vCrownAnchor/);
+  assert.match(shader.fragmentShader, /uniform vec3 uSeasonEvergreen, uSeasonDeciduous, uSeasonBloom/);
+  assert.match(shader.fragmentShader, /uniform float uSeasonDeciduousShare, uSeasonFlush, uSeasonOldLeaf, uSeasonBloomAmount/);
+  assert.match(shader.fragmentShader, /vCrownAnchor/);
+  assert.equal(material.customProgramCacheKey().endsWith('-city-crown-v3'), true);
+
+  const neutralBloom = u.uSeasonBloom.value.toArray();
+  // Neutral payload keeps every uniform at its baseline value.
+  canopy.setSeason({
+    evergreen: [1, 1, 1], deciduous: [1, 1, 1], deciduousShare: 0,
+    flush: 0, oldLeaf: 0, bloom: neutralBloom, bloomAmount: 0,
+  });
+  assert.deepEqual(u.uSeasonEvergreen.value.toArray(), [1, 1, 1]);
+  assert.deepEqual(u.uSeasonDeciduous.value.toArray(), [1, 1, 1]);
+  assert.equal(u.uSeasonDeciduousShare.value, 0);
+  assert.equal(u.uSeasonFlush.value, 0);
+  assert.equal(u.uSeasonOldLeaf.value, 0);
+  assert.equal(u.uSeasonBloomAmount.value, 0);
+
+  // Spy on writes: repeating the same payload must not touch any uniform.
+  const flushUniform = u.uSeasonFlush;
+  let flushWrites = 0;
+  let flushStored = flushUniform.value;
+  Object.defineProperty(flushUniform, 'value', {
+    configurable: true,
+    get: () => flushStored,
+    set: (value) => { flushWrites++; flushStored = value; },
+  });
+  const evergreenVec = u.uSeasonEvergreen.value;
+  const originalSet = evergreenVec.set.bind(evergreenVec);
+  let vecWrites = 0;
+  evergreenVec.set = (...args) => { vecWrites++; originalSet(...args); };
+  const springPayload = {
+    evergreen: [1.8, 1.2, 1.25], deciduous: [1, 1, 1], deciduousShare: 0.2,
+    flush: 0.9, oldLeaf: 0.7, bloom: [0.9, 0.7, 0.23], bloomAmount: 0,
+  };
+  canopy.setSeason(springPayload);
+  assert.equal(flushWrites, 1);
+  assert.equal(vecWrites, 1);
+  assert.equal(u.uSeasonFlush.value, 0.9);
+  assert.deepEqual(u.uSeasonEvergreen.value.toArray(), [1.8, 1.2, 1.25]);
+  canopy.setSeason({ ...springPayload, evergreen: [...springPayload.evergreen], bloom: [...springPayload.bloom] });
+  assert.equal(flushWrites, 1, 'unchanged scalar must not be rewritten');
+  assert.equal(vecWrites, 1, 'unchanged vec3 must not be rewritten');
+  canopy.setSeason({ ...springPayload, flush: 0.4 });
+  assert.equal(flushWrites, 2);
+  assert.equal(vecWrites, 1);
+
+  // Invalid payloads sanitise back to neutral defaults instead of NaN.
+  canopy.setSeason({ evergreen: [NaN, Infinity, NaN], deciduousShare: 'bad', flush: NaN, oldLeaf: -5, bloom: [NaN, null, undefined], bloomAmount: 9 });
+  assert.deepEqual(u.uSeasonEvergreen.value.toArray(), [1, 1, 1]);
+  assert.deepEqual(u.uSeasonDeciduous.value.toArray(), [1, 1, 1]);
+  assert.equal(u.uSeasonDeciduousShare.value, 0);
+  assert.equal(u.uSeasonFlush.value, 0);
+  assert.equal(u.uSeasonOldLeaf.value, 0);
+  assert.equal(u.uSeasonBloomAmount.value, 1);
+  assert.ok(u.uSeasonBloom.value.toArray().every(Number.isFinite));
+  canopy.setSeason(null);
+  assert.equal(u.uSeasonFlush.value, 0);
+  assert.deepEqual(u.uSeasonEvergreen.value.toArray(), [1, 1, 1]);
+
+  canopy.dispose();
+  material.dispose();
+});
+
+test('voxel crown shade defaults to identity, quantises sun N·L into 3 tiers, and adds crevice AO seams', () => {
+  // Default parameters: contrast 0, unit sun direction, stable cache key.
+  const canopy = createCanopyFoliage();
+  const material = new THREE.MeshLambertMaterial();
+  canopy.apply(material);
+  const shader = compile(material);
+  const u = shader.uniforms;
+  assert.equal(u.uCrownShadeContrast.value, 0);
+  const sunLen = Math.hypot(u.uCrownSunDir.value.x, u.uCrownSunDir.value.y, u.uCrownSunDir.value.z);
+  assert.ok(Math.abs(sunLen - 1) < 1e-6, `default sun direction must be unit length, got ${sunLen}`);
+  assert.equal(material.customProgramCacheKey().endsWith('-city-crown-v3'), true);
+  assert.match(shader.vertexShader, /vCrownWorldNormal/);
+  assert.match(shader.vertexShader, /vCrownLocalPos = transformed;/);
+  assert.match(shader.fragmentShader, /uniform float uCrownShadeContrast;/);
+  assert.match(shader.fragmentShader, /uniform vec3 uCrownSunDir;/);
+  assert.match(shader.fragmentShader, /float crownSunTier = floor\(clamp\(crownSunNL \* 0\.5 \+ 0\.5, 0\.0, 0\.9999\) \* 3\.0\) - 1\.0;/);
+  assert.match(shader.fragmentShader, /1\.0 \+ uCrownShadeContrast \* \(crownSunTier \* 0\.14 - crownSeam \* 0\.12\)/);
+  assert.equal(u.uCrownShadeContrast.value, 0, 'default contrast must be 0');
+  assert.deepEqual(CANOPY_DEFAULT_SUN_DIR.length, 3);
+  assert.equal(CANOPY_SHADE_SUN_TIERS, 3);
+
+  // Runtime setters clamp/normalise and reject non-finite inputs.
+  assert.equal(canopy.setShadeContrast(0.75), 0.75);
+  assert.equal(u.uCrownShadeContrast.value, 0.75);
+  assert.equal(canopy.setShadeContrast(9), 1);
+  assert.equal(canopy.setShadeContrast(Number.NaN), 0);
+  const dir = canopy.setSunDirection(0, 2, 0);
+  assert.ok(Math.abs(dir.y - 1) < 1e-9);
+  canopy.setSunDirection(0, 0, 0);
+  assert.ok(Math.abs(u.uCrownSunDir.value.length() - 1) < 1e-9, 'zero vector falls back to unit sun direction');
+
+  // 3-level quantisation: exactly three distinct tiers {-1, 0, +1}.
+  const tiers = new Set();
+  for (let nl = -1; nl <= 1.0001; nl += 0.02) {
+    const tier = quantizeCanopySunTier(nl);
+    tiers.add(tier);
+    assert.ok(tier === -1 || tier === 0 || tier === 1, `unexpected tier ${tier} for nl=${nl}`);
+  }
+  assert.deepEqual([...tiers].sort((a, b) => a - b), [-1, 0, 1]);
+  assert.equal(quantizeCanopySunTier(1), 1, 'sun-facing normal is the lit tier');
+  assert.equal(quantizeCanopySunTier(0), 0, 'perpendicular normal is the mid tier');
+  assert.equal(quantizeCanopySunTier(-1), -1, 'back-facing normal is the shade tier');
+  assert.equal(quantizeCanopySunTier(Number.NaN), 0);
+
+  // Crevice AO seam from instance-local box coordinates (unit box -0.5..0.5).
+  assert.equal(computeCanopySeam(0, 0.2, 0), 0);
+  assert.equal(computeCanopySeam(0.5, 0.2, 0), 1);
+  assert.equal(computeCanopySeam(0, -0.5, 0), 1);
+  assert.ok(computeCanopySeam(0.42, 0.2, 0) > 0 && computeCanopySeam(0.42, 0.2, 0) < 1);
+
+  // Contrast 0 is strict identity; positive contrast follows sun N·L and seams.
+  const sun = [0, 1, 0];
+  assert.equal(evaluateCanopyShade({ normal: [0, 1, 0], sunDirection: sun, localPosition: [0, 0, 0], contrast: 0 }), 1);
+  assert.equal(evaluateCanopyShade({ normal: [0, -1, 0], sunDirection: sun, localPosition: [0.5, -0.5, 0], contrast: 0 }), 1);
+  const lit = evaluateCanopyShade({ normal: [0, 1, 0], sunDirection: sun, localPosition: [0, 0, 0], contrast: 0.8 });
+  const mid = evaluateCanopyShade({ normal: [1, 0, 0], sunDirection: sun, localPosition: [0, 0, 0], contrast: 0.8 });
+  const shaded = evaluateCanopyShade({ normal: [0, -1, 0], sunDirection: sun, localPosition: [0, 0, 0], contrast: 0.8 });
+  const seam = evaluateCanopyShade({ normal: [0, 1, 0], sunDirection: sun, localPosition: [0.5, 0.2, 0], contrast: 0.8 });
+  assert.ok(lit > mid && mid > shaded, 'three sun tiers must be strictly ordered');
+  assert.ok(seam < lit, 'crevice seam must darken a lit face');
+  assert.ok(Math.abs(shaded - (1 - 0.8 * 0.14)) < 1e-9, `shaded tier gain ${shaded}`);
+  assert.ok(Math.abs(seam - (1 + 0.8 * (0.14 - 0.12))) < 1e-9, `seam gain ${seam}`);
+
+  canopy.dispose();
+  material.dispose();
+});
+
+test('applyCanopyVoxelShade patches instanced foliage materials idempotently with a stable cache key', () => {
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const handle = applyCanopyVoxelShade(material, { contrast: 0.6, sunDirection: [0.6, 0.7, 0.2] });
+  const keyBefore = material.customProgramCacheKey();
+  assert.match(keyBefore, /canopy-voxel-shade-v1/);
+  const compileKey = () => {
+    const shader = { ...THREE.ShaderLib.lambert, uniforms: {} };
+    material.onBeforeCompile(shader);
+    return shader;
+  };
+  const shader = compileKey();
+  assert.equal(shader.uniforms.uCanopyShadeContrast.value, 0.6);
+  assert.ok(Math.abs(shader.uniforms.uCanopySunDir.value.length() - 1) < 1e-9);
+  assert.match(shader.vertexShader, /vCanopyVoxelNormal/);
+  assert.match(shader.vertexShader, /vCanopyVoxelLocal = transformed;/);
+  assert.match(shader.fragmentShader, /\* 3\.0\) - 1\.0;/);
+
+  // Contrast changes stay uniform-driven: same program key, no re-wrap.
+  const compileFn = material.onBeforeCompile;
+  applyCanopyVoxelShade(material, { contrast: 0.2 });
+  assert.equal(material.customProgramCacheKey(), keyBefore);
+  assert.equal(material.onBeforeCompile, compileFn);
+  assert.equal(shader.uniforms.uCanopyShadeContrast.value, 0.2);
+  handle.setSunDirection(0.1, 0.9, 0.3);
+  assert.ok(Math.abs(shader.uniforms.uCanopySunDir.value.length() - 1) < 1e-9);
+
+  handle.restore();
+  assert.equal(material.userData.canopyVoxelShadeHandle, undefined);
+  material.dispose();
 });

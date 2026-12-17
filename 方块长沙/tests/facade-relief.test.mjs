@@ -90,7 +90,8 @@ test('city kit opts into palette windows, filtered special profiles, and visual-
   const {geometry}=createBuildingGeometry(building,entry,options.dimensions);
   const mesh=kit.create(building,geometry,40,entry,options.dimensions,{architecturalTrim:true});
   assert.ok(entry.facadeReliefPlans.length===1);
-  assert.ok(entry.facadeReliefPlans[0].details.every(box=>box.kind==='rib'));
+  assert.ok(entry.facadeReliefPlans[0].details.some(box=>box.kind==='rib'));
+  assert.ok(entry.facadeReliefPlans[0].details.every(box=>!['equipment','tank','planting'].includes(box.kind) && box.centre[1]+box.size[1]/2<=40+17.5+1e-3));
   assert.equal(mesh.userData.building.heightMeters,17.5);
   const shader={uniforms:{},vertexShader:THREE.ShaderLib.standard.vertexShader,fragmentShader:THREE.ShaderLib.standard.fragmentShader};
   mesh.material.onBeforeCompile(shader);
@@ -104,4 +105,62 @@ test('city kit opts into palette windows, filtered special profiles, and visual-
   geometry.dispose();
   kit.dispose();
   surfaces.dispose();
+});
+
+test('default family keeps planFacadeRelief output identical to baseline',()=>{
+  const baseline=planFacadeRelief({polygon},options);
+  const withUndefined=planFacadeRelief({polygon},{...options,family:undefined,storefront:false,attachmentPlanners:[]});
+  assert.deepEqual(withUndefined.bands,baseline.bands);
+  assert.deepEqual(withUndefined.details,baseline.details);
+  assert.deepEqual(withUndefined.edges,baseline.edges);
+  assert.deepEqual(withUndefined.bounds.min,baseline.bounds.min);
+  assert.deepEqual(withUndefined.bounds.max,baseline.bounds.max);
+  const chunk=createFacadeReliefChunk([baseline],{originX:1000,originZ:2000});
+  assert.equal(chunk.root.getObjectByName('city-facade-relief-glow'),undefined);
+  chunk.setNightWeight(0.8);
+  disposeTree(chunk.root);
+});
+
+test('attachmentPlanners receive frozen ctx and glow boxes route to city-facade-relief-glow',()=>{
+  const seenCtx=[];
+  const glowPlan=planFacadeRelief({polygon},{
+    ...options,
+    storefront:true,
+    attachmentPlanners:[
+      ctx=>{
+        seenCtx.push(ctx);
+        assert.ok(Object.isFrozen(ctx));
+        assert.ok(Object.isFrozen(ctx.bayStations));
+        assert.throws(()=>{ctx.seed=999;},TypeError);
+        const requiredKeys=['wall','from','to','wallBase','wallTop','bottom','firstBand','floorHeight',
+          'clearanceY','baseElevation','family','seed','storefront','bayStations','point','yaw','hash'];
+        for(const k of requiredKeys) assert.ok(k in ctx,`missing ctx.${k}`);
+        assert.equal(typeof ctx.point,'function');
+        assert.equal(typeof ctx.hash,'function');
+        const h=ctx.hash(ctx.seed,ctx.wall.runId,1,0);
+        assert.ok(h>=0 && h<1);
+        return [{centre:ctx.point((ctx.from+ctx.to)*0.5,2.5,0.6),size:[1.2,0.4,0.2],yaw:ctx.yaw,kind:'shop-sign',glow:true,colour:0xffcc66}];
+      },
+    ],
+  });
+  assert.equal(seenCtx.length,4);
+  const glowBoxes=glowPlan.details.filter(b=>b.glow);
+  assert.equal(glowBoxes.length,4);
+  const chunk=createFacadeReliefChunk([glowPlan],{originX:1000,originZ:2000});
+  const glowMesh=chunk.root.getObjectByName('city-facade-relief-glow');
+  assert.ok(glowMesh);
+  assert.equal(glowMesh.material.emissiveIntensity,0.15);
+  chunk.sync(1001,2000,'medium');
+  assert.equal(glowMesh.count,4);
+  assert.equal(glowMesh.visible,true);
+  chunk.setNightWeight(1);
+  assert.ok(Math.abs(glowMesh.material.emissiveIntensity-1.0)<1e-6);
+  chunk.setNightWeight(1);
+  chunk.setNightWeight(0);
+  assert.ok(Math.abs(glowMesh.material.emissiveIntensity-0.15)<1e-6);
+  let lights=0;
+  chunk.root.traverse(obj=>{if(obj.isLight)lights++;});
+  assert.equal(lights,0);
+  disposeTree(chunk.root);
+  disposeTree(chunk.root);
 });

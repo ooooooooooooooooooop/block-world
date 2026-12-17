@@ -1,4 +1,14 @@
+import { localizedText } from './i18n.mjs';
+
 const MIB = 1024 * 1024;
+
+export const G4_TILT_SHIFT_MODES = Object.freeze(['photo-only', 'always', 'off']);
+
+export const G4_TILT_SHIFT_MODE_LABELS = Object.freeze({
+  'photo-only': localizedText({ zh: '仅摄影', en: 'Photo only' }),
+  always: localizedText({ zh: '始终', en: 'Always' }),
+  off: localizedText({ zh: '关闭', en: 'Off' }),
+});
 
 export const G4_ART_PROFILES = Object.freeze([
   'route-b-2024',
@@ -66,7 +76,21 @@ export const G4_TILT_SHIFT_BOUNDS = Object.freeze({
     decimals: 1,
     unit: 'px',
   }),
+  sharpenStrength: Object.freeze({
+    key: 'sharpenStrength',
+    label: localizedText({ zh: '锐化', en: 'Sharpen' }),
+    min: 0,
+    max: 1,
+    step: 0.01,
+    defaultValue: 0,
+    decimals: 2,
+    unit: '',
+  }),
 });
+
+export function clampTiltShiftMode(value) {
+  return G4_TILT_SHIFT_MODES.includes(value) ? value : G4_TILT_SHIFT_MODES[0];
+}
 
 export function clampTiltShiftParam(key, value) {
   const spec = G4_TILT_SHIFT_BOUNDS[key];
@@ -96,6 +120,11 @@ export function clampTiltShift(values = {}) {
       'tiltShiftBlurPx',
       values.tiltShiftBlurPx ?? G4_TILT_SHIFT_BOUNDS.tiltShiftBlurPx.defaultValue,
     ),
+    sharpenStrength: clampTiltShiftParam(
+      'sharpenStrength',
+      values.sharpenStrength ?? G4_TILT_SHIFT_BOUNDS.sharpenStrength.defaultValue,
+    ),
+    tiltShiftMode: clampTiltShiftMode(values.tiltShiftMode ?? G4_TILT_SHIFT_MODES[0]),
   };
 }
 
@@ -314,6 +343,16 @@ export function createG4CinemaHud(options = {}) {
       sliderRef.input.value = String(val);
       sliderRef.valueEl.textContent = `${val.toFixed(spec.decimals)}${spec.unit ? ` ${spec.unit}` : ''}`;
     }
+
+    for (const [mode, btn] of Object.entries(domRefs.modeButtons ?? {})) {
+      const active = mode === tiltShift.tiltShiftMode;
+      btn.setAttribute?.('aria-pressed', active ? 'true' : 'false');
+      applyStyles(btn, {
+        background: active ? 'rgba(96, 165, 250, 0.28)' : 'rgba(255, 255, 255, 0.06)',
+        borderColor: active ? 'rgba(147, 197, 253, 0.65)' : 'rgba(255, 255, 255, 0.1)',
+        color: active ? '#f8fafc' : '#cbd5e1',
+      });
+    }
   }
 
   function syncDomTelemetry() {
@@ -438,6 +477,13 @@ export function createG4CinemaHud(options = {}) {
           next[key] = clamped;
           changed = true;
         }
+      }
+    }
+    if (Object.hasOwn(partial, 'tiltShiftMode') && partial.tiltShiftMode !== undefined) {
+      const clampedMode = clampTiltShiftMode(partial.tiltShiftMode);
+      if (clampedMode !== next.tiltShiftMode) {
+        next.tiltShiftMode = clampedMode;
+        changed = true;
       }
     }
     if (changed) {
@@ -665,6 +711,20 @@ export function createG4CinemaHud(options = {}) {
     }
     root.appendChild(sliderBox);
 
+    // Tilt-Shift Mode (photo-only / always / off)
+    root.appendChild(el('div', sectionLabelStyle, localizedText({ zh: '移轴模式', en: 'Tilt-shift mode' })));
+    const modeRow = el('div', pillRowStyle);
+    const modeButtons = {};
+    for (const mode of G4_TILT_SHIFT_MODES) {
+      const btn = el('button', pillBtnStyle, G4_TILT_SHIFT_MODE_LABELS[mode]);
+      btn.type = 'button';
+      btn.setAttribute?.('data-tilt-shift-mode', mode);
+      bindListener(btn, 'click', () => setTiltShift({ tiltShiftMode: mode }));
+      modeButtons[mode] = btn;
+      modeRow.appendChild(btn);
+    }
+    root.appendChild(modeRow);
+
     // Read-only Telemetry Bar
     root.appendChild(el('div', sectionLabelStyle, '实时遥测（只读）'));
     const telemetryBox = el('div', {
@@ -718,6 +778,7 @@ export function createG4CinemaHud(options = {}) {
       tierButtons,
       toggleInputs,
       sliders,
+      modeButtons,
       gpuFrameEl,
       drawCallsEl,
       vramEl,

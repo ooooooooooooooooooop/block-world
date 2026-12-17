@@ -335,3 +335,39 @@ test('g4-city-life-micro deepens lantern color breathing, gull banking, and traf
     assert.ok(Math.abs(m0Gull.elements[j] - mEndGull.elements[j]) < 1e-4);
   }
 });
+
+test('street canopy voxel shade is uniform-driven: default 0 matches HEAD and key stays -city-crown-v3', () => {
+  const baseline = createCanopyFoliage();
+  const tuned = createCanopyFoliage({
+    canopyShadeContrast: 0.7,
+    sunDirection: [0.3, 0.9, 0.2],
+  });
+  const matA = new THREE.MeshLambertMaterial();
+  const matB = new THREE.MeshLambertMaterial();
+  baseline.apply(matA);
+  tuned.apply(matB);
+  const shaderA = compileMaterial(matA);
+  const shaderB = compileMaterial(matB);
+
+  // Default shaders are identical; only uniforms differ before compile.
+  assert.equal(shaderA.fragmentShader, shaderB.fragmentShader);
+  assert.equal(shaderA.vertexShader, shaderB.vertexShader);
+  assert.equal(shaderA.uniforms.uCrownShadeContrast.value, 0);
+  assert.equal(shaderB.uniforms.uCrownShadeContrast.value, 0.7);
+  assert.ok(matA.customProgramCacheKey().endsWith('-city-crown-v3'));
+  assert.ok(matB.customProgramCacheKey().endsWith('-city-crown-v3'));
+  assert.equal(matA.customProgramCacheKey(), matB.customProgramCacheKey(), 'contrast must not change program cache key');
+
+  // Runtime contrast/sun updates keep the key stable and leave sun-fleck path intact.
+  tuned.setShadeContrast(0.25);
+  tuned.setSunDirection(0.0, 1.0, 0.0);
+  assert.equal(shaderB.uniforms.uCrownShadeContrast.value, 0.25);
+  assert.equal(matB.customProgramCacheKey(), matA.customProgramCacheKey());
+  assert.match(shaderB.fragmentShader, /sunFleckDelta/);
+  assert.match(shaderB.fragmentShader, /clamp\(1\.0 \+ sunFleckDelta - wetDarken,\s*0\.78,\s*1\.18\)/);
+
+  baseline.dispose();
+  tuned.dispose();
+  matA.dispose();
+  matB.dispose();
+});

@@ -1,6 +1,7 @@
 import {buildingTags} from './building-assets.mjs';
 import {positiveMetres} from './building-dimensions.mjs';
 import {ROOF_VISUAL_RECIPE} from './shared-building-visuals.mjs';
+import {planRoofEquipment} from './roof-equipment-kit.mjs';
 
 // Roof shape/colour are source claims. Missing rise is an authored allocation
 // INSIDE the adopted total height, never an additional height or a survey claim.
@@ -176,10 +177,21 @@ export function flatRoofDetails(polygon,roof,{family,seed=0,holes=[],decorativeR
  }
  if(area>=105){
   const kind=commercial?'hvac':family==='civic'?'skylight':'tank-housing';
+  const legacyW=Math.min(4.8,a*.52),legacyD=Math.min(2.2,b*.51);
   if(green){
    box('planter',-side*a*.36,b*.27,planterWidth,planterDepth,top,.68,ROOF_VISUAL_RECIPE.planterColor);
   }else{
-   box(kind,-side*a*.36,b*.27,Math.min(4.8,a*.52),Math.min(2.2,b*.51),top,kind==='skylight'?.30:.86,kind==='skylight'?0x607b84:0x656e6b);
+   box(kind,-side*a*.36,b*.27,legacyW,legacyD,top,kind==='skylight'?.30:.86,kind==='skylight'?0x607b84:0x656e6b);
+  }
+  const slotAvoidW=Math.max(legacyW,planterWidth>0?planterWidth:0);
+  const slotAvoidD=Math.max(legacyD,planterDepth>0?planterDepth:0);
+  const avoid=[
+   {x:side*a*.32,z:-b*.19,w:width+.16,d:depth+.16},
+   {x:-side*a*.36,z:b*.27,w:slotAvoidW,d:slotAvoidD},
+  ];
+  const kitPieces=planRoofEquipment({halfA:a-thickness*1.5,halfB:b-thickness*1.5,top,family,seed,area,avoid});
+  for(const item of kitPieces){
+   box(item.kind,item.x,item.z,item.width,item.depth,item.bottom,item.height,item.color);
   }
  }
  return pieces;

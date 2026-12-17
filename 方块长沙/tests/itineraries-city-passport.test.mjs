@@ -17,7 +17,7 @@ test('real Changsha chunks support navigation and single passport receipts on al
   const streetEvidence=world.getHistoricStreetsEvidence();
   const gates=streetEvidence.flatMap(e=>e.gates);
   assert.equal(gates.length,4,JSON.stringify(streetEvidence));
-  assert.equal(streetEvidence.reduce((n,e)=>n+e.drawCalls,0),3);
+  assert.equal(streetEvidence.reduce((n,e)=>n+e.drawCalls,0),6);
   for(const gate of gates){
     const {x,z,ux,uz,half}=gate.span;
     const ground=Array.from({length:9},(_,i)=>world.getWalkingSurfaceAt({
@@ -25,7 +25,7 @@ test('real Changsha chunks support navigation and single passport receipts on al
     })).filter(Number.isFinite);
     assert.ok(ground.length>0&&gate.lowest-Math.max(...ground)>=3.2,JSON.stringify({gate,ground}));
   }
-  t.diagnostic(JSON.stringify({drawCalls:3,pointLights:0,clearanceMeters:Object.fromEntries(
+  t.diagnostic(JSON.stringify({drawCalls:6,pointLights:0,clearanceMeters:Object.fromEntries(
     gates.map(g=>[g.name,Number(g.clearance.toFixed(3))]))}));
   for(const memorial of streetEvidence.flatMap(e=>e.memorials)){
     assert.ok(memorial.estimated&&memorial.curated);
