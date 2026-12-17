@@ -27,6 +27,7 @@ import {applyPhotoFilter,normalizePhotoFilter} from './photo-filters.mjs';
 import {compoundRoadProfile,compoundSupportOwners} from './scenic-compounds.mjs';
 import {SCENIC_DATA,scenicAreaFor,scenicOwnsPoi,scenicForestAppearance,scenicDestination,prepareScenicRoutes,registerScenicPlaces,registerCityScenicPlaces,cityScenicDeparture,isScenicArrival,scenicSourceFootways,scenicFootwayElevations} from './scenic-routes.mjs';
 import {createBuildingKit,createBuildingGeometry,buildingSolidFootprint} from './building-facade.mjs';
+import {createFacadeReliefChunk} from './facade-relief.mjs';
 import {roofHeightAt} from './building-roofs.mjs';
 import {actorReachability,ACTOR_INTERACTION_RULES} from './actor-interaction.mjs';
 import {createSeatOccupancy,findPlaceInteraction,loadedInteractionPlaces,wuyiTransitRoomForPath,WUYI_TRANSIT_EXITS} from './place-interactions.mjs';
@@ -1215,7 +1216,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const groundMat = cityWeather.roadWetness.apply(colorMaterial(0xffffff,{map:surfaces.texture('grass')}),wetGround);
   const bridgeMat = colorMaterial(0x8b8170);
   const facadeMeta=surfaces.getFacadeMeta();
-  const cityBuildingKit=createBuildingKit({surfaces,createMaterial:materials.create,facadeReferences:facadeMeta.references,facadeRows:facadeMeta.rows,facadeVariants:facadeMeta.variantProfiles??facadeMeta.variants,facadeEmissive:facadeMeta.emissiveAtlas??null,enhancedFacades:true,facadeLookOptions,commercialNightBoost:.80,skyUniforms:lighting.facadeSkyUniforms,contactQuality:qualityMode});
+  const cityBuildingKit=createBuildingKit({surfaces,createMaterial:materials.create,facadeReferences:facadeMeta.references,facadeRows:facadeMeta.rows,facadeVariants:facadeMeta.variantProfiles??facadeMeta.variants,facadeEmissive:facadeMeta.emissiveAtlas??null,enhancedFacades:true,facadeLookOptions,commercialNightBoost:.80,skyUniforms:lighting.facadeSkyUniforms,contactQuality:qualityMode,facadeV2:true});
   const npcGlowThreshold=.02;
   let clock = realtimeClock(), clockSample = null, photoClock = null, clockSuspended = false;
   let clockTransition = null, lastRealtimeFrame;
@@ -2433,6 +2434,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         linearBatchRemoval:visualDetails.linearBatchRemoval,renderPageDomains:renderPagesEnabled});
       compactDetachedCameraOccluders(entry.cameraOccluders);
     }finally{if(hasDecorations)entry.group.add(decorationRoot);}
+    if(entry.facadeReliefPlans?.length){
+      // Mount after occluder capture and static batching. The normal chunk
+      // resource visitor owns these meshes, including their instance buffers.
+      entry.facadeRelief=createFacadeReliefChunk(entry.facadeReliefPlans,entry);
+      entry.facadeReliefPlans=null;
+      cityBuildingKit.syncRelief(entry.facadeRelief,camera.position.x+renderOriginX,camera.position.z+renderOriginZ);
+      entry.group.add(entry.facadeRelief.root);
+    }
     const stoolSurface={
       roads:entry.roads,areas:entry.publicAreas,water:entry.water,heightAt,paths:entry.walkConnections,
       blocked:(x,z,y)=>buildingAt(entry,x,z,y,ACTOR_BODY)||hitsFurniture(entry,x,z,y),
@@ -2533,6 +2542,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     disposeTree(entry.group,(_kind,id,release)=>{
       if(!entry.pipelineResources?.has(id)&&!entry.pooledGeometries?.has(id))release();
     });
+    entry.facadeRelief=entry.facadeReliefPlans=null;
     for(const id of entry.pooledGeometries??[])resourcePool.release('geometry',id.uuid,{owner:entry});
     if(entry.pooledGeometries?.size)queuePoolEvictions();
   }
@@ -3112,6 +3122,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(!frameScheduler||!entry.pipelineResources)disposeTree(entry.group,(_kind,id,release)=>{
       if(!entry.pipelineResources?.has(id)&&!entry.pooledGeometries?.has(id))release();
     });
+    entry.facadeRelief=null;
     entry.furnitureIndex=null;entry.furniture.length=0;entry.streetscape=null;
     entry.retailRenderLevels?.splice(0);
     entry.cameraOccluders?.splice(0);
@@ -3133,6 +3144,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       camera.updateProjectionMatrix();
     }
     const x=camera.position.x+renderOriginX,y=camera.position.y,z=camera.position.z+renderOriginZ;
+    for(const entry of entries.values()){
+      if(cityBuildingKit.syncRelief(entry.facadeRelief,x,z))shadowDirty=true;
+    }
     if (visibilityRevision===spatialRevision && visibilityNeighborhood===lastNeighborhood &&
         visibilityLimit===limit && visibilityCull===cull &&
         (!cull || (fogCameraWorld.x===x && fogCameraWorld.y===y && fogCameraWorld.z===z))) return;

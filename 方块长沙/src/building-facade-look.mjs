@@ -14,6 +14,13 @@ const HISTORIC_FACADE_SITES=new Map([
   return {sourceKeys:new Set(sourceKeys),sourceRegion};
 })]));
 
+export function facadeSurfaceMode(building,family,profileIndex){
+  const tags=buildingTags(building);
+  if(profileIndex===14||HISTORIC_FACADE_SITES.has(profileIndex)||building.facadeOverride||
+    building.protected||['historic','heritage','protection_title'].some(key=>tags[key]&&tags[key]!=='no'))return 2;
+  return ['unknown','residential','house','office','commercial'].includes(family)?1:0;
+}
+
 export function facadeProfileFitsHistoricStreet(profileIndex,building,asset){
   const sites=HISTORIC_FACADE_SITES.get(profileIndex);
   if(!sites)return true;

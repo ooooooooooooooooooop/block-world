@@ -57,6 +57,15 @@ export function sourceColour(value){
 
 export const FACADE_ATLAS=freeze({columns:8,rows:3,tileSize:68,padding:2,innerSize:64});
 export const FACADE_MATERIAL_ROLES=freeze(['wall','glass','frame','roof']);
+
+// Accept the normalized RGB rows used by the pixel palette and manifest role records.
+export function facadeReferenceColour(references,tile,role){
+  const value=references?.[tile]?.[role];
+  for(const rgb of Array.isArray(value)?[value]:[value?.mode,value?.median]){
+    if(Array.isArray(rgb)&&rgb.length>=3&&rgb.slice(0,3).every(v=>Number.isFinite(v)&&v>=0&&v<=255))return rgb.slice(0,3);
+  }
+  return null;
+}
 // Shared painted openings are consumed by the production atlas and role layers.
 // Rectangles use the atlas' 64-texel tile, not surveyed facade measurements.
 // Explicit zone overrides preserve intentional first-floor differences.
