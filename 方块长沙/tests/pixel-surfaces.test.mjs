@@ -199,3 +199,21 @@ test('R3 yard 与 gravel 去除高频哈希颗粒并在默认模式拦截外部�
  await palette.loadExternalTextures({...options,externalGround:true});
  assert.notDeepEqual(palette.getPixels('yard').data,surfacePixels('yard').data);
 });
+
+test('WP-G4-P2 R3 街区主导地表饱和度温和抬升且零毒绿溢出',()=>{
+ const stats=rgba=>{
+  let satSum=0,overGreen=0;const count=rgba.length/4;
+  for(let i=0;i<rgba.length;i+=4){
+   const r=rgba[i],g=rgba[i+1],b=rgba[i+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);
+   const s=mx?(mx-mn)/mx:0;
+   satSum+=s;
+   if(g>=166&&g-Math.max(r,b)>=51&&s>=.75)overGreen++;
+  }
+  return {meanSat:satSum/count,overGreenRatio:overGreen/count};
+ };
+ const paving=stats(surfacePixels('paving').data),yard=stats(surfacePixels('yard').data),asphalt=stats(surfacePixels('asphalt').data);
+ assert.ok(paving.meanSat>=.26&&paving.meanSat<=.30,`paving meanSat ${paving.meanSat}`);
+ assert.ok(yard.meanSat>=.20&&yard.meanSat<=.32,`yard meanSat ${yard.meanSat}`);
+ assert.ok(asphalt.meanSat>=.22&&asphalt.meanSat<=.32,`asphalt meanSat ${asphalt.meanSat}`);
+ for(const s of [paving,yard,asphalt])assert.equal(s.overGreenRatio,0);
+});

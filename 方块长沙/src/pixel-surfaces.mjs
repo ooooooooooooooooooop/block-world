@@ -10,7 +10,7 @@ const SPECS = {
 };
 const hash = (x,y) => { let n = Math.imul(x+19,374761393)^Math.imul(y+43,668265263); n=Math.imul(n^(n>>>13),1274126177); return ((n^(n>>>16))>>>0)/4294967296; };
 const rgb = hex => [(hex>>16)&255,(hex>>8)&255,hex&255];
-const GROUND_COLOURS = {sand:0xf2efe7, earth:0x977f59, asphalt:0x5c696f, paving:0xc4b79b, grass:0x79aa4f};
+const GROUND_COLOURS = {sand:0xf2efe7, earth:0x977f59, asphalt:0x556872, paving:0xc6b28e, grass:0x79aa4f};
 const isCleanGround = kind=>Object.hasOwn(GROUND_COLOURS,kind);
 const WORLD_GROUND_REPEAT = 32;
 
@@ -66,7 +66,7 @@ export function surfacePixels(kind) {
       // Smooth low-frequency warm mineral stone tone avoids stretched hash noise.
       const ax=x*2*Math.PI/size, ay=y*2*Math.PI/size;
       const v=Math.round(2.5*Math.sin(ax+ay)+1.5*Math.cos(ay-ax));
-      c=[166+v,158+v,141+v];
+      c=[171+v,158+v,132+v];
     } else if(kind==='soffit') {
       // Original painted-coffer family, in half-metre bays. This is a
       // reference estimate, not a reproduction of a historic ceiling image.
@@ -99,11 +99,11 @@ export function surfacePixels(kind) {
       // Laid stone bank: 0.5 m courses with staggered 1 m blocks (wall-plane UVs).
       const course=Math.floor(y/16),joint=y%16===0||(x+(course%2)*16)%32===0;
       const v=Math.floor(hash(Math.floor((x+(course%2)*16)/32),course)*14);
-      c=joint?[112,114,108]:[150+v,148+v,138+v];
+      c=joint?[108,106,97]:[156+v,149+v,131+v];
     } else if(kind==='gravel') {
       const ax=x*2*Math.PI/size, ay=y*2*Math.PI/size;
       const v=Math.round(3.0*Math.sin(ax*2+ay)+2.0*Math.cos(ay*2-ax));
-      c=[159+v,157+v,149+v];
+      c=[163+v,156+v,141+v];
     } else if(kind==='facade') {
       const window=x>=14&&x<50&&y>=18&&y<49;
       const frame=x>=12&&x<52&&y>=16&&y<51;

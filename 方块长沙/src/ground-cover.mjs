@@ -16,7 +16,7 @@ export const COVER_LOOKS={
  // Keep the source crop index and a quiet herbaceous default; observed field
  // layouts can still explicitly use the authored `crop` surface texture.
  crop:{texture:'grass',tint:0xead7ff},
- built:{texture:'yard',tint:0xf5ead6}, // warm neutral mineral estimate, no inferred vegetation or slab layout
+ built:{texture:'yard',tint:0xf3dec0}, // warm neutral mineral estimate, no inferred vegetation or slab layout
  bare:{texture:'earth',tint:0xffffff},
  wet:{texture:'earth',tint:0x969594},
  wetland:{texture:'grass',tint:0x9cb0d8},
@@ -219,7 +219,7 @@ export function coverMaterial(arrayTexture,cover,entry,{createMaterial=createCit
       float slabSeam=max(1.0-smoothstep(.018,.018+slabFw.x*1.4,slabDist.x),1.0-smoothstep(.036,.036+slabFw.y*1.4,slabDist.y))*coverDetailFade;
       vec2 slabId=floor(slabGrid);
       float slabTone=sin(dot(slabId,vec2(1.73,2.41)))*cos(dot(slabId,vec2(.89,-1.37)));
-      vec3 seamTint=vec3(1.0-.09*slabSeam,1.0-.075*slabSeam,1.0-.115*slabSeam)+.022*slabTone*coverDetailFade;
+      vec3 seamTint=vec3(1.0-.095*slabSeam,1.0-.08*slabSeam,1.0-.135*slabSeam)+vec3(.026,.020,.010)*slabTone*coverDetailFade;
       ground*=mix(vec3(1.0),seamTint,builtMask);
     }
     float earthMask=smoothstep(4.5,4.7,coverLayer)*(1.0-smoothstep(6.3,6.5,coverLayer));
