@@ -140,6 +140,85 @@ export function summarizeMemoryEvidence({ pipelineEvidence, g4Evidence, renderer
   };
 }
 
+export const TAA_FROZEN_FRAME_CONVERGENCE_FRAMES = 8;
+export const TAA_FROZEN_FRAME_MAX_RGB_RMSE = 3.5;
+export const TAA_FROZEN_FRAME_MAX_CHANNEL_DELTA = 40;
+
+/**
+ * Determine whether G4-c TAA (Halton sub-pixel jitter) was active for the captured frozen frame.
+ * Avoids misclassifying route-b or low/medium quality runs unless runtime pipeline/TAA evidence confirms TAA.
+ */
+export function isTaaActiveForFrozenFrame({
+  renderOptions = null,
+  meta = null,
+  pipeline = meta?.pipeline ?? null,
+  taaEvidence = meta?.taaTiltShift ?? null,
+} = {}) {
+  const quality = meta?.quality ?? null;
+  if (quality === 'low') return false;
+
+  const opt = renderOptions?.g4c_taaTiltShift;
+  if (typeof opt === 'boolean') return opt;
+  if (opt && typeof opt === 'object') {
+    if (typeof opt.active === 'boolean') return opt.active;
+    if (typeof opt.enabled === 'boolean') return opt.enabled;
+  }
+
+  if (typeof taaEvidence?.taaEnabled === 'boolean') {
+    return taaEvidence.taaEnabled;
+  }
+  if (typeof pipeline?.taa === 'boolean') {
+    return pipeline.taa;
+  }
+  if (typeof meta?.taaActive === 'boolean') {
+    return meta.taaActive;
+  }
+
+  return false;
+}
+
+/**
+ * Evaluate frozen-frame repeat consistency.
+ * Non-TAA mode preserves the strict pixel-diff gate unchanged; TAA mode uses converged rgbRmse & maxChannelDelta.
+ */
+export function evaluateFrozenFrameTolerance(repeatDifference, { width, height, taaActive = false } = {}) {
+  const changedPixels = Number(repeatDifference?.changedPixels);
+  const maxChannelDelta = Number(repeatDifference?.maxChannelDelta);
+  const rgbRmse = Number(repeatDifference?.rgbRmse);
+
+  if (taaActive === true) {
+    const maxRgbRmse = TAA_FROZEN_FRAME_MAX_RGB_RMSE;
+    const maxChannelDeltaLimit = TAA_FROZEN_FRAME_MAX_CHANNEL_DELTA;
+    const passed = Number.isFinite(rgbRmse)
+      && Number.isFinite(maxChannelDelta)
+      && rgbRmse <= maxRgbRmse
+      && maxChannelDelta <= maxChannelDeltaLimit;
+    return {
+      passed,
+      mode: 'taa-converged',
+      taaActive: true,
+      thresholds: { maxRgbRmse, maxChannelDelta: maxChannelDeltaLimit },
+      measured: { changedPixels, maxChannelDelta, rgbRmse },
+    };
+  }
+
+  const hasDimensions = Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0;
+  const maxChangedPixels = hasDimensions ? Math.ceil(width * height * 0.0001) : NaN;
+  const maxChannelDeltaLimit = 8;
+  const passed = hasDimensions
+    && Number.isFinite(changedPixels)
+    && Number.isFinite(maxChannelDelta)
+    && changedPixels <= maxChangedPixels
+    && maxChannelDelta <= maxChannelDeltaLimit;
+  return {
+    passed,
+    mode: 'strict',
+    taaActive: false,
+    thresholds: { maxChangedPixels, maxChannelDelta: maxChannelDeltaLimit },
+    measured: { changedPixels, maxChannelDelta, rgbRmse },
+  };
+}
+
 const isEntrypoint = Boolean(process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href);
 const parsedCli = isEntrypoint ? parseArtBenchArgs(process.argv.slice(2)) : {
   positionals: [], flags: {}, renderOptions: {}, quality: 'high', artProfile: null, extended: false,
@@ -427,6 +506,12 @@ async function capture(browser,url,id) {
       // quality refreshes its texture every other draw.
       w.render();
       w.render();
+      const taaBeforeCapture=w.debug?.taaTiltShift?.evidence?.()??null;
+      if (taaBeforeCapture?.taaEnabled) {
+        // Converge TAA history across a full Halton-8 jitter cycle on the frozen
+        // camera pose before capturing the reference and repeat frames.
+        for (let i=0;i<8;i++) w.render();
+      }
       let pointLights=0;
       scene.traverse(o=>{if(o.isPointLight)pointLights++;});
       if(pointLights>4)throw Error('PointLight budget exceeded');
@@ -629,6 +714,7 @@ async function capture(browser,url,id) {
       const sorted=[...gpuSamples].sort((a,b)=>a-b);
       return {gpu,png,repeat,noBloom,haloProfiles,tonePathParity,calls,triangles,gpuMs,gpuSamples,pairedGpuSamples,
         quality:qualityTier,artProfile:artProfileStatus,g4Evidence,rendererMemory,
+        taaTiltShift:w.debug?.taaTiltShift?.evidence?.()??null,
         timingMode:config.pairedTiming?'paired-gen0-outdoor':config.extended?'outdoor-render-burst':gpuSamples.length?'g4-outdoor-burst':undefined,
         warmGpuMs:sorted.length ? sorted[Math.floor(sorted.length/2)] : null,pipeline,passFrames,webglError,pointLights,neighborhoodReady:w.hasBuiltNeighborhood(),activeChunks:state.activeChunks,visibleChunkKeys:[...new Set(w.getEyeLevelStreetscape().map(o=>o.chunkKey))].sort(),player:[state.x,state.y,state.z],width:canvas.width,height:canvas.height,
         worldApi:Object.fromEntries(Object.getOwnPropertyNames(w).sort().map(k=>[k,typeof w[k]==='function'?w[k].length:typeof w[k]]))};
@@ -645,7 +731,7 @@ async function capture(browser,url,id) {
       const lit=hour>=17.5 || hour<5.5;
       assert.equal(result.pipeline?.bloomMips,renderOptions.selectiveBloomEnabled&&lit ? 6 : 0);
     }
-    const {png,repeat,noBloom,haloProfiles,worldApi,passFrames,g4Evidence,rendererMemory,...meta}=result;
+    const {png,repeat,noBloom,haloProfiles,worldApi,passFrames,g4Evidence,rendererMemory,taaTiltShift,...meta}=result;
     const gpuSummary=summarizeGpuSamples(meta.gpuSamples?.length ? meta.gpuSamples : (meta.gpuMs!==null ? [meta.gpuMs] : []));
     const memory=summarizeMemoryEvidence({pipelineEvidence:meta.pipeline,g4Evidence,rendererMemory});
     const bytes=Buffer.from(png,'base64');
@@ -691,12 +777,23 @@ async function capture(browser,url,id) {
         baselineDifference:baseline?differences(await decode(baseline)):null};
     },{png,alternate:png===repeat?null:repeat,regions:masks[id],noBloom,baseline,segments:haloSegments[id],
       profile:metricProfile(id),resolution:metricResolution,keys:metricKeys});
-    const {changedPixels,maxChannelDelta}=analysis.repeatDifference;
-    assert.ok(changedPixels<=Math.ceil(meta.width*meta.height*.0001) && maxChannelDelta<=8,
-      id+' exceeds frozen-frame tolerance: '+JSON.stringify(analysis.repeatDifference));
+    const taaActive=isTaaActiveForFrozenFrame({
+      renderOptions,
+      meta:{...meta,taaTiltShift},
+      pipeline:meta.pipeline,
+      taaEvidence:taaTiltShift,
+    });
+    const frozenFrameCheck=evaluateFrozenFrameTolerance(analysis.repeatDifference,{
+      width:meta.width,
+      height:meta.height,
+      taaActive,
+    });
+    assert.ok(frozenFrameCheck.passed,
+      `${id} exceeds frozen-frame tolerance (${frozenFrameCheck.mode}): `+JSON.stringify(analysis.repeatDifference));
     const {bloomDifference,...comparison}=analysis;
     const profiles=bloomDifference?.map(measureVisibleHalo);
     return {bytes,noBloom:noBloom&&Buffer.from(noBloom,'base64'),worldApi,meta:{id,...shots[id],...meta,
+      frozenFrameMode:frozenFrameCheck.mode,frozenFrameCheck,taaTiltShift,
       gpuP50Ms:gpuSummary.gpuP50Ms,gpuP95Ms:gpuSummary.gpuP95Ms,
       pipelineBytes:memory.pipelineBytes,g4AllocatedBytes:memory.g4AllocatedBytes,
       totalPipelineBytes:memory.totalPipelineBytes,rendererMemory:memory.rendererMemory,memory,
