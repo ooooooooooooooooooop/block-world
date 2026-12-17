@@ -1,0 +1,766 @@
+import * as THREE from 'three';
+
+const VALID_QUALITIES = new Set(['low', 'medium', 'high', 'ultra']);
+const PASS_STAGE = 'afterScene';
+const DEFAULT_PASS_NAME = 'g4-volumetric-atmosphere';
+const MAX_RAYMARCH_STEPS = 24;
+const HIGH_RAYMARCH_STEPS = 16;
+
+export const DEFAULT_VOLUMETRIC_CONFIG = Object.freeze({
+  enabled: true,
+  raymarchSteps: MAX_RAYMARCH_STEPS,
+  scatterAnisotropy: 0.62,
+  riverMistHeightMeters: 28,
+  aerialPerspectiveStrength: 0.38,
+  riverBaseHeight: 0,
+  maxDistance: 360,
+});
+
+export const VOLUMETRIC_VERTEX_SHADER = /* glsl */`
+varying vec2 vUv;
+void main() {
+  vUv = position.xy * 0.5 + 0.5;
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`;
+
+const SHARED_DEPTH_GLSL = /* glsl */`
+uniform sampler2D uSceneDepth;
+uniform vec2 uClipPlanes;
+
+float linearizeDepth(float depth) {
+  float nearPlane = uClipPlanes.x;
+  float farPlane = uClipPlanes.y;
+  return nearPlane / max(1.0 - depth * (1.0 - nearPlane / max(farPlane, nearPlane + 1e-4)), 1e-6);
+}
+`;
+
+export const VOLUMETRIC_RAYMARCH_SHADER = /* glsl */`
+${SHARED_DEPTH_GLSL}
+uniform mat4 uInverseProjection;
+uniform mat4 uCameraWorldMatrix;
+uniform vec3 uCameraPosition;
+uniform vec2 uQuarterSize;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uMistColor;
+uniform vec2 uSunScreenPos;
+uniform float uSunVisible;
+uniform int uRaymarchSteps;
+uniform float uScatterAnisotropy;
+uniform float uRiverMistHeight;
+uniform float uRiverBaseHeight;
+uniform float uMistDensity;
+uniform float uAerialPerspectiveStrength;
+uniform float uIsRainNight;
+uniform float uMaxDistance;
+uniform float uFrameIndex;
+varying vec2 vUv;
+
+float interleavedGradientNoise(vec2 pixel) {
+  vec2 shifted = pixel + vec2(uFrameIndex * 5.588238, uFrameIndex * 3.141592);
+  return fract(52.9829189 * fract(dot(shifted, vec2(0.06711056, 0.00583715))));
+}
+
+float henyeyGreenstein(float cosTheta, float g) {
+  float g2 = g * g;
+  float denom = max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4);
+  return (1.0 - g2) / (12.56637061 * pow(denom, 1.5));
+}
+
+vec3 reconstructWorldPos(vec2 uv, float depth) {
+  vec4 clip = vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+  vec4 view = uInverseProjection * clip;
+  vec3 viewPos = view.xyz / max(abs(view.w), 1e-6);
+  return (uCameraWorldMatrix * vec4(viewPos, 1.0)).xyz;
+}
+
+float sampleSunShaftVisibility(vec2 uv, float frac) {
+  if (uSunVisible <= 0.001) return 0.35;
+  vec2 probeUv = mix(uv, uSunScreenPos, clamp(frac * 0.65, 0.0, 0.85));
+  if (probeUv.x < 0.0 || probeUv.x > 1.0 || probeUv.y < 0.0 || probeUv.y > 1.0) {
+    return 0.45;
+  }
+  float probeDepth = texture2D(uSceneDepth, probeUv).r;
+  // Sky or distant horizon along the sun vector lets Tyndall shafts pass through.
+  return smoothstep(0.965, 0.9995, probeDepth);
+}
+
+void main() {
+  if (uRaymarchSteps <= 0) {
+    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    return;
+  }
+
+  float rawDepth = texture2D(uSceneDepth, vUv).r;
+  bool isSky = rawDepth >= 0.99999;
+  vec3 worldTarget = reconstructWorldPos(vUv, isSky ? 1.0 : rawDepth);
+  vec3 rayVec = worldTarget - uCameraPosition;
+  float sceneDist = length(rayVec);
+  vec3 rayDir = rayVec / max(sceneDist, 1e-5);
+  float marchDist = min(isSky ? uMaxDistance : sceneDist, uMaxDistance);
+
+  if (marchDist <= 0.05) {
+    gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    return;
+  }
+
+  float stepsF = float(uRaymarchSteps);
+  float stepLen = marchDist / stepsF;
+  float jitter = interleavedGradientNoise(gl_FragCoord.xy);
+  float cosTheta = dot(rayDir, normalize(uSunDir));
+  float forwardPhase = henyeyGreenstein(cosTheta, clamp(uScatterAnisotropy, -0.92, 0.92));
+  float isoPhase = 0.07957747; // 1 / (4 * PI)
+  float phase = mix(isoPhase, forwardPhase, 0.78);
+  float nightAtten = 1.0 - 0.85 * clamp(uIsRainNight, 0.0, 1.0);
+  float mistScaleHeight = max(uRiverMistHeight, 1.0);
+  float baseMistDensity = max(uMistDensity, 0.0) * 0.012;
+  float aerialDensity = max(uAerialPerspectiveStrength, 0.0) * 0.0022;
+
+  vec3 inscatter = vec3(0.0);
+  float transmittance = 1.0;
+
+  for (int i = 0; i < ${MAX_RAYMARCH_STEPS}; i++) {
+    if (i >= uRaymarchSteps) break;
+    float frac = (float(i) + jitter) / stepsF;
+    float dist = frac * marchDist;
+    vec3 samplePos = uCameraPosition + rayDir * dist;
+
+    // Xiangjiang low-altitude morning/river mist exponential height falloff.
+    float heightAboveRiver = max(samplePos.y - uRiverBaseHeight, 0.0);
+    float riverMist = exp(-heightAboveRiver / mistScaleHeight);
+    float drift = 0.85 + 0.15 * sin(samplePos.x * 0.023 + samplePos.z * 0.019);
+    float localDensity = baseMistDensity * riverMist * drift + aerialDensity;
+
+    float shaftVis = mix(0.35, sampleSunShaftVisibility(vUv, frac), uSunVisible) * nightAtten;
+    vec3 sunScatter = uSunColor * (phase * 4.5 * shaftVis);
+    vec3 ambientScatter = uMistColor * mix(0.42, 0.68, clamp(uIsRainNight, 0.0, 1.0));
+    vec3 scatterRadiance = sunScatter + ambientScatter;
+
+    float stepExtinction = localDensity * stepLen;
+    float stepTrans = exp(-stepExtinction);
+    inscatter += transmittance * scatterRadiance * (1.0 - stepTrans);
+    transmittance *= stepTrans;
+    if (transmittance < 0.02) break;
+  }
+
+  gl_FragColor = vec4(inscatter, clamp(transmittance, 0.0, 1.0));
+}
+`;
+
+export const VOLUMETRIC_DENOISE_SHADER = /* glsl */`
+${SHARED_DEPTH_GLSL}
+uniform sampler2D uQuarterVolumetric;
+uniform vec2 uQuarterTexel;
+varying vec2 vUv;
+
+void main() {
+  float centerDepth = linearizeDepth(texture2D(uSceneDepth, vUv).r);
+  vec4 accum = vec4(0.0);
+  float weightSum = 0.0;
+
+  for (int dy = -1; dy <= 1; dy++) {
+    for (int dx = -1; dx <= 1; dx++) {
+      vec2 offset = vec2(float(dx), float(dy));
+      vec2 tapUv = clamp(vUv + offset * uQuarterTexel, uQuarterTexel * 0.5, 1.0 - uQuarterTexel * 0.5);
+      vec4 tapVol = texture2D(uQuarterVolumetric, tapUv);
+      float tapDepth = linearizeDepth(texture2D(uSceneDepth, tapUv).r);
+      float spatialWeight = exp(-0.5 * dot(offset, offset));
+      float depthDiff = abs(centerDepth - tapDepth) / (0.25 + 0.04 * centerDepth);
+      float depthWeight = exp(-depthDiff * depthDiff);
+      float w = spatialWeight * depthWeight;
+      accum += tapVol * w;
+      weightSum += w;
+    }
+  }
+
+  gl_FragColor = weightSum > 1e-5 ? (accum / weightSum) : texture2D(uQuarterVolumetric, vUv);
+}
+`;
+
+export const VOLUMETRIC_UPSAMPLE_SHADER = /* glsl */`
+${SHARED_DEPTH_GLSL}
+uniform sampler2D uSceneColor;
+uniform sampler2D uVolumetric;
+uniform vec2 uQuarterSize;
+uniform vec3 uMistColor;
+uniform float uAerialPerspectiveStrength;
+uniform float uIsRainNight;
+varying vec2 vUv;
+
+void main() {
+  vec4 sceneSample = texture2D(uSceneColor, vUv);
+  float rawDepth = texture2D(uSceneDepth, vUv).r;
+  float centerDepth = linearizeDepth(rawDepth);
+
+  // Depth-aware 2x2 bilateral upsample from 1/4 resolution volumetric buffer.
+  vec2 p = vUv * uQuarterSize - 0.5;
+  vec2 base = floor(p) + 0.5;
+  vec2 f = fract(p);
+
+  vec4 weightedSum = vec4(0.0);
+  float weightTotal = 0.0;
+  vec4 nearestVol = vec4(0.0, 0.0, 0.0, 1.0);
+  float minDepthDelta = 1e20;
+
+  for (int y = 0; y < 2; y++) {
+    for (int x = 0; x < 2; x++) {
+      vec2 tap = vec2(float(x), float(y));
+      vec2 tapUv = clamp((base + tap) / uQuarterSize, vec2(0.0), vec2(1.0));
+      vec4 vol = texture2D(uVolumetric, tapUv);
+      float tapDepth = linearizeDepth(texture2D(uSceneDepth, tapUv).r);
+      float depthDelta = abs(centerDepth - tapDepth);
+      if (depthDelta < minDepthDelta) {
+        minDepthDelta = depthDelta;
+        nearestVol = vol;
+      }
+      vec2 bilinear = mix(1.0 - f, f, tap);
+      float normDelta = depthDelta / (0.20 + 0.03 * centerDepth);
+      float weight = bilinear.x * bilinear.y * exp(-normDelta * normDelta);
+      weightedSum += vol * weight;
+      weightTotal += weight;
+    }
+  }
+
+  vec4 volumetric = weightTotal > 1e-4 ? (weightedSum / weightTotal) : nearestVol;
+  vec3 inscatter = volumetric.rgb;
+  float transmittance = clamp(volumetric.a, 0.0, 1.0);
+
+  // Far-field aerial perspective blending for non-sky geometry.
+  if (rawDepth < 0.99999 && uAerialPerspectiveStrength > 0.0) {
+    float aerialFactor = (1.0 - exp(-max(centerDepth - 35.0, 0.0) * 0.0032))
+      * clamp(uAerialPerspectiveStrength, 0.0, 1.0)
+      * mix(0.55, 0.35, clamp(uIsRainNight, 0.0, 1.0));
+    inscatter += uMistColor * aerialFactor * transmittance;
+    transmittance *= (1.0 - aerialFactor * 0.5);
+  }
+
+  vec3 composedRgb = sceneSample.rgb * transmittance + inscatter;
+  // Strictly preserve input RGBA16F alpha (1 - reflectivity) for downstream SSR.
+  gl_FragColor = vec4(composedRgb, sceneSample.a);
+}
+`;
+
+function bytesPerPixelForTarget(rt) {
+  if (!rt) return 0;
+  const format = rt.texture?.format ?? THREE.RGBAFormat;
+  const type = rt.texture?.type ?? THREE.HalfFloatType;
+  let channels = 4;
+  if (format === THREE.RedFormat) channels = 1;
+  else if (format === THREE.RGFormat) channels = 2;
+  else if (format === THREE.RGBFormat) channels = 3;
+
+  let bytesPerChannel = 2;
+  if (type === THREE.UnsignedByteType || type === THREE.ByteType) bytesPerChannel = 1;
+  else if (type === THREE.FloatType || type === THREE.UnsignedIntType || type === THREE.IntType) bytesPerChannel = 4;
+
+  const colorBpp = channels * bytesPerChannel;
+  const depthBpp = rt.depthBuffer ? 4 : 0;
+  const sampleFactor = 1 + Math.max(0, rt.samples ?? 0);
+  return (colorBpp + depthBpp) * sampleFactor;
+}
+
+export function computeRenderTargetBytes(rt) {
+  if (!rt || rt.width <= 0 || rt.height <= 0) return 0;
+  return rt.width * rt.height * bytesPerPixelForTarget(rt);
+}
+
+function createHdrTarget(width, height) {
+  return new THREE.WebGLRenderTarget(Math.max(1, width), Math.max(1, height), {
+    type: THREE.HalfFloatType,
+    format: THREE.RGBAFormat,
+    colorSpace: THREE.LinearSRGBColorSpace,
+    depthBuffer: false,
+    stencilBuffer: false,
+    samples: 0,
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+  });
+}
+
+function makePassMaterial(fragmentShader, uniforms) {
+  return new THREE.ShaderMaterial({
+    vertexShader: VOLUMETRIC_VERTEX_SHADER,
+    fragmentShader,
+    uniforms,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+    blending: THREE.NoBlending,
+  });
+}
+
+function normalizeQuality(tier) {
+  return VALID_QUALITIES.has(tier) ? tier : 'low';
+}
+
+function resolveRaymarchSteps(tier, config) {
+  if (!config.enabled || (tier !== 'high' && tier !== 'ultra')) return 0;
+  const tierCap = tier === 'ultra' ? MAX_RAYMARCH_STEPS : HIGH_RAYMARCH_STEPS;
+  if (Number.isFinite(config.raymarchSteps) && config.raymarchSteps > 0) {
+    return Math.min(tierCap, Math.max(1, Math.round(config.raymarchSteps)));
+  }
+  return tierCap;
+}
+
+function parseColor(input, target) {
+  if (input == null) return;
+  if (input.isColor) {
+    target.copy(input);
+    return;
+  }
+  if (typeof input === 'number' || typeof input === 'string') {
+    target.set(input);
+    return;
+  }
+  if (Array.isArray(input) && input.length >= 3) {
+    target.setRGB(Number(input[0]) || 0, Number(input[1]) || 0, Number(input[2]) || 0);
+    return;
+  }
+  if (typeof input === 'object' && Number.isFinite(input.r) && Number.isFinite(input.g) && Number.isFinite(input.b)) {
+    target.setRGB(input.r, input.g, input.b);
+  }
+}
+
+function parseDirection(input, target) {
+  if (input == null) return;
+  let x;
+  let y;
+  let z;
+  if (input.isVector3 || (typeof input === 'object' && !Array.isArray(input))) {
+    x = Number(input.x);
+    y = Number(input.y);
+    z = Number(input.z);
+  } else if (Array.isArray(input) && input.length >= 3) {
+    x = Number(input[0]);
+    y = Number(input[1]);
+    z = Number(input[2]);
+  }
+  if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+    const lenSq = x * x + y * y + z * z;
+    if (lenSq > 1e-8) {
+      target.set(x, y, z).normalize();
+    }
+  }
+}
+
+function deriveMistColor(sunColor, isRainNight, target) {
+  if (isRainNight) {
+    target.setRGB(0.10, 0.16, 0.27);
+    target.lerp(sunColor, 0.18);
+  } else {
+    target.setRGB(0.56, 0.72, 0.86);
+    target.lerp(sunColor, 0.35);
+  }
+}
+
+function createResources(width, height) {
+  const quarterWidth = Math.max(1, Math.ceil(width / 4));
+  const quarterHeight = Math.max(1, Math.ceil(height / 4));
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
+
+  const sceneDepth = { value: null };
+  const clipPlanes = { value: new THREE.Vector2(0.1, 1000) };
+  const quarterSize = { value: new THREE.Vector2(quarterWidth, quarterHeight) };
+  const mistColor = { value: new THREE.Color(0.68, 0.79, 0.88) };
+  const aerialPerspectiveStrength = { value: DEFAULT_VOLUMETRIC_CONFIG.aerialPerspectiveStrength };
+  const isRainNight = { value: 0 };
+
+  const raymarchMaterial = makePassMaterial(VOLUMETRIC_RAYMARCH_SHADER, {
+    uSceneDepth: sceneDepth,
+    uClipPlanes: clipPlanes,
+    uInverseProjection: { value: new THREE.Matrix4() },
+    uCameraWorldMatrix: { value: new THREE.Matrix4() },
+    uCameraPosition: { value: new THREE.Vector3() },
+    uQuarterSize: quarterSize,
+    uSunDir: { value: new THREE.Vector3(0.45, 0.65, 0.61).normalize() },
+    uSunColor: { value: new THREE.Color(0xfff5e6) },
+    uMistColor: mistColor,
+    uSunScreenPos: { value: new THREE.Vector2(0.5, 0.5) },
+    uSunVisible: { value: 1 },
+    uRaymarchSteps: { value: HIGH_RAYMARCH_STEPS },
+    uScatterAnisotropy: { value: DEFAULT_VOLUMETRIC_CONFIG.scatterAnisotropy },
+    uRiverMistHeight: { value: DEFAULT_VOLUMETRIC_CONFIG.riverMistHeightMeters },
+    uRiverBaseHeight: { value: DEFAULT_VOLUMETRIC_CONFIG.riverBaseHeight },
+    uMistDensity: { value: 0.45 },
+    uAerialPerspectiveStrength: aerialPerspectiveStrength,
+    uIsRainNight: isRainNight,
+    uMaxDistance: { value: DEFAULT_VOLUMETRIC_CONFIG.maxDistance },
+    uFrameIndex: { value: 0 },
+  });
+
+  const denoiseMaterial = makePassMaterial(VOLUMETRIC_DENOISE_SHADER, {
+    uSceneDepth: sceneDepth,
+    uClipPlanes: clipPlanes,
+    uQuarterVolumetric: { value: null },
+    uQuarterTexel: { value: new THREE.Vector2(1 / quarterWidth, 1 / quarterHeight) },
+  });
+
+  const upsampleMaterial = makePassMaterial(VOLUMETRIC_UPSAMPLE_SHADER, {
+    uSceneDepth: sceneDepth,
+    uClipPlanes: clipPlanes,
+    uSceneColor: { value: null },
+    uVolumetric: { value: null },
+    uQuarterSize: quarterSize,
+    uMistColor: mistColor,
+    uAerialPerspectiveStrength: aerialPerspectiveStrength,
+    uIsRainNight: isRainNight,
+  });
+
+  const scene = new THREE.Scene();
+  const screenCamera = new THREE.Camera();
+  const mesh = new THREE.Mesh(geometry, raymarchMaterial);
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+
+  const quarterTarget = createHdrTarget(quarterWidth, quarterHeight);
+  const denoiseTarget = createHdrTarget(quarterWidth, quarterHeight);
+  const outputTarget = createHdrTarget(width, height);
+
+  return {
+    geometry,
+    scene,
+    screenCamera,
+    mesh,
+    raymarchMaterial,
+    denoiseMaterial,
+    upsampleMaterial,
+    quarterTarget,
+    denoiseTarget,
+    outputTarget,
+  };
+}
+
+export function createG4VolumetricAtmosphere(renderPipeline, options = {}) {
+  const passName = typeof options.passName === 'string' && options.passName.trim()
+    ? options.passName.trim()
+    : DEFAULT_PASS_NAME;
+
+  let quality = 'low';
+  let disposed = false;
+  let removePass;
+  let resources;
+  let frameIndex = 0;
+  let lastFrameDrawCalls = 0;
+
+  const config = {
+    ...DEFAULT_VOLUMETRIC_CONFIG,
+    riverBaseHeight: Number.isFinite(options.riverBaseHeight)
+      ? options.riverBaseHeight
+      : DEFAULT_VOLUMETRIC_CONFIG.riverBaseHeight,
+    maxDistance: Number.isFinite(options.maxDistance) && options.maxDistance > 0
+      ? options.maxDistance
+      : DEFAULT_VOLUMETRIC_CONFIG.maxDistance,
+  };
+
+  const weather = {
+    sunDir: new THREE.Vector3(0.45, 0.65, 0.61).normalize(),
+    color: new THREE.Color(0xfff5e6),
+    mistColor: new THREE.Color(),
+    customMistColor: false,
+    mistDensity: 0.45,
+    isRainNight: false,
+  };
+  deriveMistColor(weather.color, weather.isRainNight, weather.mistColor);
+
+  const sunWorldPoint = new THREE.Vector3();
+  const sunNdc = new THREE.Vector3();
+  const viewForward = new THREE.Vector3();
+
+  function isActive() {
+    return !disposed && config.enabled && (quality === 'high' || quality === 'ultra');
+  }
+
+  function release() {
+    if (!resources) {
+      lastFrameDrawCalls = 0;
+      return;
+    }
+    const {
+      geometry,
+      raymarchMaterial,
+      denoiseMaterial,
+      upsampleMaterial,
+      quarterTarget,
+      denoiseTarget,
+      outputTarget,
+    } = resources;
+    raymarchMaterial.uniforms.uSceneDepth.value = null;
+    denoiseMaterial.uniforms.uQuarterVolumetric.value = null;
+    upsampleMaterial.uniforms.uSceneColor.value = null;
+    upsampleMaterial.uniforms.uVolumetric.value = null;
+    for (const resource of [
+      geometry,
+      raymarchMaterial,
+      denoiseMaterial,
+      upsampleMaterial,
+      quarterTarget,
+      denoiseTarget,
+      outputTarget,
+    ]) {
+      resource.dispose();
+    }
+    resources = undefined;
+    lastFrameDrawCalls = 0;
+  }
+
+  function syncPassRegistration() {
+    if (isActive()) {
+      if (!removePass && renderPipeline && typeof renderPipeline.addPass === 'function') {
+        removePass = renderPipeline.addPass(PASS_STAGE, volumetricPass, passName);
+      }
+    } else {
+      if (removePass) {
+        removePass();
+        removePass = undefined;
+      }
+      release();
+    }
+  }
+
+  function computeAllocatedBytes() {
+    if (!resources) return 0;
+    return computeRenderTargetBytes(resources.quarterTarget)
+      + computeRenderTargetBytes(resources.denoiseTarget)
+      + computeRenderTargetBytes(resources.outputTarget);
+  }
+
+  function volumetricPass({ renderer, camera, depthTexture, resolution, colorTexture }) {
+    lastFrameDrawCalls = 0;
+    if (!isActive() || !renderer || !depthTexture || !colorTexture) return;
+    if (!camera?.isPerspectiveCamera || camera.reversedDepth) return;
+    const width = Math.floor(resolution?.x ?? 0);
+    const height = Math.floor(resolution?.y ?? 0);
+    if (width <= 0 || height <= 0) return;
+
+    const steps = resolveRaymarchSteps(quality, config);
+    if (steps <= 0) return;
+
+    resources ??= createResources(width, height);
+    const {
+      scene,
+      screenCamera,
+      mesh,
+      raymarchMaterial,
+      denoiseMaterial,
+      upsampleMaterial,
+      quarterTarget,
+      denoiseTarget,
+      outputTarget,
+    } = resources;
+
+    const quarterWidth = Math.max(1, Math.ceil(width / 4));
+    const quarterHeight = Math.max(1, Math.ceil(height / 4));
+    if (quarterTarget.width !== quarterWidth || quarterTarget.height !== quarterHeight) {
+      quarterTarget.setSize(quarterWidth, quarterHeight);
+      denoiseTarget.setSize(quarterWidth, quarterHeight);
+    }
+    if (outputTarget.width !== width || outputTarget.height !== height) {
+      outputTarget.setSize(width, height);
+    }
+
+    // Project sun direction to screen UV for Tyndall shaft visibility probing.
+    camera.getWorldDirection(viewForward);
+    const sunAlign = viewForward.dot(weather.sunDir);
+    const sunVisible = THREE.MathUtils.clamp((sunAlign + 0.15) / 0.55, 0, 1);
+    sunWorldPoint.copy(camera.position).addScaledVector(weather.sunDir, Math.max(camera.far * 0.5, 100));
+    sunNdc.copy(sunWorldPoint).project(camera);
+
+    const ru = raymarchMaterial.uniforms;
+    ru.uSceneDepth.value = depthTexture;
+    ru.uClipPlanes.value.set(camera.near, camera.far);
+    ru.uInverseProjection.value.copy(camera.projectionMatrixInverse);
+    ru.uCameraWorldMatrix.value.copy(camera.matrixWorld);
+    ru.uCameraPosition.value.copy(camera.position);
+    ru.uQuarterSize.value.set(quarterWidth, quarterHeight);
+    ru.uSunDir.value.copy(weather.sunDir);
+    ru.uSunColor.value.copy(weather.color);
+    ru.uMistColor.value.copy(weather.mistColor);
+    ru.uSunScreenPos.value.set(sunNdc.x * 0.5 + 0.5, sunNdc.y * 0.5 + 0.5);
+    ru.uSunVisible.value = sunVisible;
+    ru.uRaymarchSteps.value = steps;
+    ru.uScatterAnisotropy.value = config.scatterAnisotropy;
+    ru.uRiverMistHeight.value = config.riverMistHeightMeters;
+    ru.uRiverBaseHeight.value = config.riverBaseHeight;
+    ru.uMistDensity.value = weather.mistDensity;
+    ru.uAerialPerspectiveStrength.value = config.aerialPerspectiveStrength;
+    ru.uIsRainNight.value = weather.isRainNight ? 1 : 0;
+    ru.uMaxDistance.value = Math.min(config.maxDistance, Math.max(camera.far, 1));
+    ru.uFrameIndex.value = frameIndex;
+    frameIndex = (frameIndex + 1) % 64;
+
+    const du = denoiseMaterial.uniforms;
+    du.uQuarterVolumetric.value = quarterTarget.texture;
+    du.uQuarterTexel.value.set(1 / quarterWidth, 1 / quarterHeight);
+
+    const uu = upsampleMaterial.uniforms;
+    uu.uSceneColor.value = colorTexture;
+    uu.uVolumetric.value = denoiseTarget.texture;
+
+    const previousTarget = renderer.getRenderTarget?.() ?? null;
+    const previousFace = renderer.getActiveCubeFace?.() ?? 0;
+    const previousMip = renderer.getActiveMipmapLevel?.() ?? 0;
+    const previousAutoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    try {
+      // Pass 1: 1/4-res volumetric raymarch (strictly into internal quarterTarget).
+      mesh.material = raymarchMaterial;
+      renderer.setRenderTarget(quarterTarget);
+      renderer.render(scene, screenCamera);
+
+      // Pass 2: 1/4-res depth-aware bilateral denoise (strictly into internal denoiseTarget).
+      mesh.material = denoiseMaterial;
+      renderer.setRenderTarget(denoiseTarget);
+      renderer.render(scene, screenCamera);
+
+      // Pass 3: Full-res depth-aware bilateral upsample & HDR composite into isolated outputTarget.
+      mesh.material = upsampleMaterial;
+      renderer.setRenderTarget(outputTarget);
+      renderer.render(scene, screenCamera);
+
+      lastFrameDrawCalls = 3;
+      return outputTarget;
+    } finally {
+      renderer.setRenderTarget(previousTarget, previousFace, previousMip);
+      renderer.autoClear = previousAutoClear;
+      ru.uSceneDepth.value = null;
+      uu.uSceneColor.value = null;
+    }
+  }
+
+  function setQuality(tier) {
+    if (disposed) return;
+    quality = normalizeQuality(tier);
+    syncPassRegistration();
+  }
+
+  function setConfig(slot) {
+    if (disposed) return;
+    if (slot == null) {
+      Object.assign(config, DEFAULT_VOLUMETRIC_CONFIG);
+      syncPassRegistration();
+      return;
+    }
+    if (typeof slot !== 'object') {
+      throw new TypeError('setConfig expects an object or null');
+    }
+    if (typeof slot.enabled === 'boolean') {
+      config.enabled = slot.enabled;
+    }
+    if (Number.isFinite(slot.raymarchSteps) && slot.raymarchSteps >= 0) {
+      config.raymarchSteps = Math.round(slot.raymarchSteps);
+    }
+    if (Number.isFinite(slot.scatterAnisotropy)) {
+      config.scatterAnisotropy = THREE.MathUtils.clamp(slot.scatterAnisotropy, -0.92, 0.92);
+    }
+    if (Number.isFinite(slot.riverMistHeightMeters) && slot.riverMistHeightMeters > 0) {
+      config.riverMistHeightMeters = slot.riverMistHeightMeters;
+    }
+    if (Number.isFinite(slot.aerialPerspectiveStrength)) {
+      config.aerialPerspectiveStrength = THREE.MathUtils.clamp(slot.aerialPerspectiveStrength, 0, 1);
+    }
+    if (Number.isFinite(slot.riverBaseHeight)) {
+      config.riverBaseHeight = slot.riverBaseHeight;
+    }
+    if (Number.isFinite(slot.maxDistance) && slot.maxDistance > 0) {
+      config.maxDistance = slot.maxDistance;
+    }
+    syncPassRegistration();
+  }
+
+  function setSunAndWeather({ sunDir, color, mistColor, mistDensity, isRainNight } = {}) {
+    if (disposed) return;
+    parseDirection(sunDir, weather.sunDir);
+    parseColor(color, weather.color);
+    if (typeof isRainNight === 'boolean') {
+      weather.isRainNight = isRainNight;
+    }
+    if (mistColor != null) {
+      parseColor(mistColor, weather.mistColor);
+      weather.customMistColor = true;
+    } else if (!weather.customMistColor || color != null || typeof isRainNight === 'boolean') {
+      weather.customMistColor = false;
+      deriveMistColor(weather.color, weather.isRainNight, weather.mistColor);
+    }
+    if (Number.isFinite(mistDensity)) {
+      weather.mistDensity = THREE.MathUtils.clamp(mistDensity, 0, 4);
+    }
+  }
+
+  function evidence() {
+    const active = isActive();
+    const allocatedBytes = computeAllocatedBytes();
+    const quarterBytes = computeRenderTargetBytes(resources?.quarterTarget);
+    const denoiseBytes = computeRenderTargetBytes(resources?.denoiseTarget);
+    const outputBytes = computeRenderTargetBytes(resources?.outputTarget);
+    return {
+      active,
+      disposed,
+      stage: PASS_STAGE,
+      passName,
+      quality,
+      enabled: config.enabled,
+      raymarchSteps: resolveRaymarchSteps(quality, config),
+      scatterAnisotropy: config.scatterAnisotropy,
+      riverMistHeightMeters: config.riverMistHeightMeters,
+      aerialPerspectiveStrength: config.aerialPerspectiveStrength,
+      mistDensity: weather.mistDensity,
+      isRainNight: weather.isRainNight,
+      sunDir: [weather.sunDir.x, weather.sunDir.y, weather.sunDir.z],
+      colorHex: `#${weather.color.getHexString()}`,
+      pointLights: 0,
+      outputIsolated: true,
+      preservesAlpha: true,
+      drawCallsPerFrame: active ? 3 : 0,
+      lastFrameDrawCalls,
+      allocatedBytes,
+      bytes: allocatedBytes,
+      targets: {
+        count: resources ? 3 : 0,
+        quarter: resources
+          ? { width: resources.quarterTarget.width, height: resources.quarterTarget.height, bytes: quarterBytes }
+          : null,
+        denoise: resources
+          ? { width: resources.denoiseTarget.width, height: resources.denoiseTarget.height, bytes: denoiseBytes }
+          : null,
+        output: resources
+          ? { width: resources.outputTarget.width, height: resources.outputTarget.height, bytes: outputBytes }
+          : null,
+      },
+    };
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    if (removePass) {
+      removePass();
+      removePass = undefined;
+    }
+    release();
+  }
+
+  if (options.config != null) {
+    setConfig(options.config);
+  }
+  if (options.quality != null) {
+    setQuality(options.quality);
+  }
+
+  return {
+    setQuality,
+    setConfig,
+    setSunAndWeather,
+    release,
+    dispose,
+    evidence,
+    get allocatedBytes() {
+      return computeAllocatedBytes();
+    },
+    get bytes() {
+      return computeAllocatedBytes();
+    },
+  };
+}
