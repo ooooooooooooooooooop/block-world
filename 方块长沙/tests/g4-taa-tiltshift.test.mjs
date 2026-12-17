@@ -1,0 +1,251 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import {
+  createG4TaaTiltShift,
+  halton,
+  applyProjectionJitter,
+  restoreProjectionJitter,
+} from '../src/g4-taa-tiltshift.mjs';
+
+function createFixture(options = {}) {
+  let pass = null;
+  let adds = 0;
+  let removes = 0;
+  const mainTarget = new THREE.WebGLRenderTarget(120, 80, {
+    type: THREE.HalfFloatType,
+    colorSpace: THREE.LinearSRGBColorSpace,
+    depthBuffer: true,
+    depthTexture: new THREE.DepthTexture(120, 80),
+  });
+  let currentTarget = mainTarget;
+  const draws = [];
+
+  const pipeline = {
+    addPass(stage, fn, name) {
+      assert.equal(stage, 'beforeComposite');
+      assert.equal(name, 'g4TaaTiltShift');
+      pass = fn;
+      adds += 1;
+      return () => {
+        pass = null;
+        removes += 1;
+      };
+    },
+  };
+
+  const renderer = {
+    autoClear: true,
+    getRenderTarget: () => currentTarget,
+    getActiveCubeFace: () => 0,
+    getActiveMipmapLevel: () => 0,
+    setRenderTarget(target) {
+      currentTarget = target;
+    },
+    render(scene) {
+      const material = scene.children[0].material;
+      draws.push({
+        target: currentTarget,
+        material,
+        uniforms: {
+          currentColor: material.uniforms.currentColor?.value ?? null,
+          historyColor: material.uniforms.historyColor?.value ?? null,
+          sourceColor: material.uniforms.sourceColor?.value ?? null,
+          hasHistory: material.uniforms.hasHistory?.value ?? null,
+          historyClampGamma: material.uniforms.historyClampGamma?.value ?? null,
+        },
+      });
+    },
+  };
+
+  const camera = new THREE.PerspectiveCamera(60, 120 / 80, 0.5, 900);
+  camera.position.set(10, 20, 30);
+  camera.updateMatrixWorld();
+
+  const context = {
+    renderer,
+    scene: new THREE.Scene(),
+    camera,
+    mainTarget,
+    mainColorTexture: mainTarget.texture,
+    depthTexture: mainTarget.depthTexture,
+    resolution: new THREE.Vector2(120, 80),
+    colorTexture: mainTarget.texture,
+    colorTarget: mainTarget,
+  };
+
+  const module = createG4TaaTiltShift(pipeline, options);
+  return {
+    module,
+    pipeline,
+    renderer,
+    camera,
+    mainTarget,
+    context,
+    draws,
+    runPass: () => pass?.(context),
+    counts: () => ({ adds, removes }),
+  };
+}
+
+test('Halton(2,3) jitter sequence and camera projection offset/restore', () => {
+  assert.equal(halton(1, 2), 0.5);
+  assert.equal(halton(2, 2), 0.25);
+  assert.ok(Math.abs(halton(1, 3) - 1 / 3) < 1e-12);
+
+  const { module, camera } = createFixture();
+  const originalElements = [...camera.projectionMatrix.elements];
+  const originalInvElements = [...camera.projectionMatrixInverse.elements];
+
+  const j1 = module.applyJitter(camera, 200, 100);
+  assert.equal(j1.index, 1);
+  assert.ok(j1.pixelOffsetX >= -0.5 && j1.pixelOffsetX < 0.5);
+  assert.ok(j1.pixelOffsetY >= -0.5 && j1.pixelOffsetY < 0.5);
+  assert.ok(Math.abs(j1.ndcOffsetX - (2 * j1.pixelOffsetX) / 200) < 1e-12);
+  assert.ok(Math.abs(j1.ndcOffsetY - (2 * j1.pixelOffsetY) / 100) < 1e-12);
+
+  assert.equal(module.restoreJitter(camera), true);
+  for (let i = 0; i < 16; i++) {
+    assert.ok(Math.abs(camera.projectionMatrix.elements[i] - originalElements[i]) < 1e-12);
+    assert.ok(Math.abs(camera.projectionMatrixInverse.elements[i] - originalInvElements[i]) < 1e-12);
+  }
+  assert.equal(module.restoreJitter(camera), false);
+
+  // Orthographic camera helper check
+  const ortho = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 100);
+  const orthoSaved = new WeakMap();
+  const orthoOrig = [...ortho.projectionMatrix.elements];
+  applyProjectionJitter(ortho, 0.01, -0.02, orthoSaved);
+  assert.notEqual(ortho.projectionMatrix.elements[12], orthoOrig[12]);
+  assert.notEqual(ortho.projectionMatrix.elements[13], orthoOrig[13]);
+  restoreProjectionJitter(ortho, orthoSaved);
+  for (let i = 0; i < 16; i++) {
+    assert.ok(Math.abs(ortho.projectionMatrix.elements[i] - orthoOrig[i]) < 1e-12);
+  }
+
+  module.dispose();
+});
+
+test('Ping-Pong anti-feedback loop, no mainTarget writeback, and alpha preservation contract', () => {
+  const { module, mainTarget, renderer, draws, runPass } = createFixture();
+
+  // Frame 1
+  const out1 = runPass();
+  assert.ok(out1?.isWebGLRenderTarget);
+  assert.notEqual(out1, mainTarget);
+  assert.equal(out1.depthBuffer, false);
+  assert.equal(out1.texture.type, THREE.HalfFloatType);
+  assert.equal(out1.texture.colorSpace, THREE.LinearSRGBColorSpace);
+
+  const draw1 = draws[0];
+  assert.equal(draw1.target, out1);
+  assert.equal(draw1.uniforms.hasHistory, 0);
+  assert.notEqual(draw1.uniforms.historyColor, out1.texture);
+  assert.notEqual(draw1.uniforms.currentColor, out1.texture);
+
+  // Frame 2: Ping-Pong swaps targets, reads Frame 1 output as history, writes to the other target
+  const out2 = runPass();
+  assert.ok(out2?.isWebGLRenderTarget);
+  assert.notEqual(out2, out1);
+  assert.notEqual(out2, mainTarget);
+
+  const draw2 = draws[1];
+  assert.equal(draw2.target, out2);
+  assert.equal(draw2.uniforms.hasHistory, 1);
+  assert.equal(draw2.uniforms.historyColor, out1.texture);
+  assert.notEqual(draw2.uniforms.historyColor, out2.texture);
+
+  // Shader contracts: YCoCg 3x3 variance clipping + alpha passthrough (1 - reflectivity)
+  const frag = draw1.material.fragmentShader;
+  assert.match(frag, /invViewProjection/);
+  assert.match(frag, /prevViewProjection/);
+  assert.match(frag, /historyClampGamma/);
+  assert.match(frag, /gl_FragColor = vec4\(resolved, currentSample\.a\)/);
+
+  // Renderer target and autoClear restored
+  assert.equal(renderer.getRenderTarget(), mainTarget);
+  assert.equal(renderer.autoClear, true);
+
+  module.dispose();
+});
+
+test('Tilt-Shift DoF uses independent output target, preserves alpha, and leaves TAA history clean', () => {
+  const { module, mainTarget, draws, runPass } = createFixture({
+    tiltShiftEnabled: true,
+    focusDistanceMeters: 35,
+    apertureFStop: 2.0,
+    tiltShiftBlurPx: 8.0,
+  });
+
+  const out = runPass();
+  assert.equal(draws.length, 2);
+  const [taaDraw, tsDraw] = draws;
+  assert.notEqual(taaDraw.target, tsDraw.target);
+  assert.notEqual(tsDraw.target, mainTarget);
+  assert.equal(out, tsDraw.target);
+  assert.equal(tsDraw.uniforms.sourceColor, taaDraw.target.texture);
+  assert.match(tsDraw.material.fragmentShader, /focusDistanceMeters/);
+  assert.match(tsDraw.material.fragmentShader, /apertureFStop/);
+  assert.match(tsDraw.material.fragmentShader, /gl_FragColor = vec4\(accum \/ totalWeight, centerSample\.a\)/);
+
+  // 2 Ping-Pong + 1 independent output = 3 targets * 8 bytes * 120 * 80
+  const expectedBytes = 3 * 8 * 120 * 80;
+  const ev = module.evidence();
+  assert.equal(ev.allocatedBytes, expectedBytes);
+  assert.equal(ev.bytes, expectedBytes);
+  assert.equal(ev.targets, 3);
+
+  module.dispose();
+});
+
+test('wantsMsaaDisabled() and allocatedBytes lifecycle across resize, setQuality, setConfig, resetHistory, and dispose', () => {
+  const { module, context, runPass, counts } = createFixture();
+
+  // Before first render: no targets allocated yet
+  assert.equal(module.wantsMsaaDisabled(), true);
+  assert.equal(module.evidence().allocatedBytes, 0);
+  assert.equal(module.evidence().bytes, 0);
+
+  // After render at 120x80 with TAA only: 2 Ping-Pong targets * 8 bytes/px
+  runPass();
+  assert.equal(module.evidence().allocatedBytes, 2 * 8 * 120 * 80);
+  assert.equal(module.evidence().hasHistory, true);
+
+  // resetHistory clears hasHistory
+  module.resetHistory();
+  assert.equal(module.evidence().hasHistory, false);
+
+  // resize updates target dimensions and allocatedBytes
+  module.resize(160, 100);
+  assert.equal(module.evidence().allocatedBytes, 2 * 8 * 160 * 100);
+  context.resolution.set(160, 100);
+
+  // setQuality('low') disables TAA, sets wantsMsaaDisabled() = false, and zeros allocatedBytes
+  module.setQuality('low');
+  assert.equal(module.wantsMsaaDisabled(), false);
+  assert.equal(module.evidence().allocatedBytes, 0);
+  assert.equal(module.evidence().bytes, 0);
+  assert.deepEqual(counts(), { adds: 1, removes: 1 });
+
+  // Restore to high and render again
+  module.setQuality('high');
+  assert.equal(module.wantsMsaaDisabled(), true);
+  runPass();
+  assert.equal(module.evidence().allocatedBytes, 2 * 8 * 160 * 100);
+
+  // Disable TAA via setConfig
+  module.setConfig({ taaEnabled: false, tiltShiftEnabled: false });
+  assert.equal(module.wantsMsaaDisabled(), false);
+  assert.equal(module.evidence().allocatedBytes, 0);
+
+  // Re-enable and dispose -> allocatedBytes strictly 0
+  module.setConfig({ taaEnabled: true, tiltShiftEnabled: true });
+  runPass();
+  assert.equal(module.evidence().allocatedBytes, 3 * 8 * 160 * 100);
+
+  module.dispose();
+  assert.equal(module.wantsMsaaDisabled(), false);
+  assert.equal(module.evidence().allocatedBytes, 0);
+  assert.equal(module.evidence().bytes, 0);
+  assert.equal(module.evidence().disposed, true);
+});
