@@ -7,6 +7,8 @@ import * as THREE from 'three';
 import {
   createG4VolumetricAtmosphere,
   computeRenderTargetBytes,
+  computeEffectiveAerialScale,
+  DEFAULT_VOLUMETRIC_CONFIG,
   VOLUMETRIC_RAYMARCH_SHADER,
   VOLUMETRIC_DENOISE_SHADER,
   VOLUMETRIC_UPSAMPLE_SHADER,
@@ -526,6 +528,21 @@ test('daytime clear atmosphere reduces mist and aerial perspective by 40%-50% wh
 
   assert.match(VOLUMETRIC_RAYMARCH_SHADER, /uDaytimeMistScale/);
   assert.match(VOLUMETRIC_RAYMARCH_SHADER, /uDaytimeAerialScale/);
+  assert.match(VOLUMETRIC_RAYMARCH_SHADER, /dayAerialFactor/);
   assert.match(VOLUMETRIC_RAYMARCH_SHADER, /highAltAtten/);
+  assert.match(VOLUMETRIC_RAYMARCH_SHADER, /aerialDensity\s*=\s*max\(uAerialPerspectiveStrength,\s*0\.0\)\s*\*\s*0\.0022;/);
   assert.match(VOLUMETRIC_UPSAMPLE_SHADER, /uDaytimeAerialScale/);
+});
+
+test('effective aerial perspective scale stays within [0.50, 0.60] across 0m/160m/261m in daytime and 1.0 in rain-night', () => {
+  const scale = DEFAULT_VOLUMETRIC_CONFIG.daytimeAerialPerspectiveScale;
+  for (const heightMeters of [0, 160, 261]) {
+    const dayScale = computeEffectiveAerialScale(heightMeters, scale, false);
+    assert.ok(
+      dayScale >= 0.50 && dayScale <= 0.60,
+      `expected daytime effective aerial scale at ${heightMeters}m in [0.50, 0.60], got ${dayScale}`,
+    );
+    const nightScale = computeEffectiveAerialScale(heightMeters, scale, true);
+    assert.equal(nightScale, 1.0, `rain-night effective aerial scale at ${heightMeters}m must stay 1.0`);
+  }
 });

@@ -124,10 +124,10 @@ void main() {
   float rainNight = clamp(uIsRainNight, 0.0, 1.0);
   float nightAtten = 1.0 - 0.85 * rainNight;
   float mistScale = mix(clamp(uDaytimeMistScale, 0.0, 2.0), 1.0, rainNight);
-  float aerialScale = mix(clamp(uDaytimeAerialScale, 0.0, 2.0), 1.0, rainNight);
+  float aerialScale = clamp(uDaytimeAerialScale, 0.0, 2.0);
   float mistScaleHeight = max(uRiverMistHeight, 1.0);
   float baseMistDensity = max(uMistDensity, 0.0) * mistScale * 0.012;
-  float aerialDensity = max(uAerialPerspectiveStrength, 0.0) * aerialScale * 0.0022;
+  float aerialDensity = max(uAerialPerspectiveStrength, 0.0) * 0.0022;
 
   vec3 inscatter = vec3(0.0);
   float transmittance = 1.0;
@@ -141,7 +141,8 @@ void main() {
     // Xiangjiang low-altitude morning/river mist exponential height falloff.
     float heightAboveRiver = max(samplePos.y - uRiverBaseHeight, 0.0);
     float riverMist = exp(-heightAboveRiver / mistScaleHeight);
-    float highAltAtten = mix(0.45 + 0.55 * exp(-heightAboveRiver / 160.0), 1.0, rainNight);
+    float dayAerialFactor = mix(aerialScale * 0.965, aerialScale * 1.12, exp(-heightAboveRiver / 160.0));
+    float highAltAtten = mix(dayAerialFactor, 1.0, rainNight);
     float drift = 0.85 + 0.15 * sin(samplePos.x * 0.023 + samplePos.z * 0.019);
     float localDensity = baseMistDensity * riverMist * drift + aerialDensity * highAltAtten;
 
@@ -281,6 +282,18 @@ function bytesPerPixelForTarget(rt) {
 export function computeRenderTargetBytes(rt) {
   if (!rt || rt.width <= 0 || rt.height <= 0) return 0;
   return rt.width * rt.height * bytesPerPixelForTarget(rt);
+}
+
+export function computeEffectiveAerialScale(
+  heightAboveRiver,
+  daytimeAerialPerspectiveScale = DEFAULT_VOLUMETRIC_CONFIG.daytimeAerialPerspectiveScale,
+  isRainNight = false,
+) {
+  if (isRainNight) return 1.0;
+  const h = Math.max(Number(heightAboveRiver) || 0, 0);
+  const base = THREE.MathUtils.clamp(Number(daytimeAerialPerspectiveScale) || 0, 0, 2);
+  const expFactor = Math.exp(-h / 160.0);
+  return base * 0.965 + (base * 1.12 - base * 0.965) * expFactor;
 }
 
 function createHdrTarget(width, height) {
