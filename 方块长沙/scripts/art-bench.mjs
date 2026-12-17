@@ -140,7 +140,7 @@ export function summarizeMemoryEvidence({ pipelineEvidence, g4Evidence, renderer
   };
 }
 
-export const TAA_FROZEN_FRAME_CONVERGENCE_FRAMES = 8;
+export const TAA_FROZEN_FRAME_CONVERGENCE_FRAMES = 16;
 export const TAA_FROZEN_FRAME_MAX_RGB_RMSE = 3.5;
 export const TAA_FROZEN_FRAME_MAX_CHANNEL_DELTA = 40;
 
@@ -157,13 +157,6 @@ export function isTaaActiveForFrozenFrame({
   const quality = meta?.quality ?? null;
   if (quality === 'low') return false;
 
-  const opt = renderOptions?.g4c_taaTiltShift;
-  if (typeof opt === 'boolean') return opt;
-  if (opt && typeof opt === 'object') {
-    if (typeof opt.active === 'boolean') return opt.active;
-    if (typeof opt.enabled === 'boolean') return opt.enabled;
-  }
-
   if (typeof taaEvidence?.taaEnabled === 'boolean') {
     return taaEvidence.taaEnabled;
   }
@@ -172,6 +165,13 @@ export function isTaaActiveForFrozenFrame({
   }
   if (typeof meta?.taaActive === 'boolean') {
     return meta.taaActive;
+  }
+
+  const opt = renderOptions?.g4c_taaTiltShift;
+  if (typeof opt === 'boolean') return opt;
+  if (opt && typeof opt === 'object') {
+    if (typeof opt.active === 'boolean') return opt.active;
+    if (typeof opt.enabled === 'boolean') return opt.enabled;
   }
 
   return false;
@@ -508,9 +508,9 @@ async function capture(browser,url,id) {
       w.render();
       const taaBeforeCapture=w.debug?.taaTiltShift?.evidence?.()??null;
       if (taaBeforeCapture?.taaEnabled) {
-        // Converge TAA history across a full Halton-8 jitter cycle on the frozen
+        // Converge TAA history across a full Halton-16 jitter cycle on the frozen
         // camera pose before capturing the reference and repeat frames.
-        for (let i=0;i<8;i++) w.render();
+        for (let i=0;i<16;i++) w.render();
       }
       let pointLights=0;
       scene.traverse(o=>{if(o.isPointLight)pointLights++;});

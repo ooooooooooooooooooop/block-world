@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  TAA_FROZEN_FRAME_CONVERGENCE_FRAMES,
   TAA_FROZEN_FRAME_MAX_CHANNEL_DELTA,
   TAA_FROZEN_FRAME_MAX_RGB_RMSE,
   evaluateFrozenFrameTolerance,
@@ -116,9 +117,27 @@ test('isTaaActiveForFrozenFrame accurately detects g4c_taaTiltShift without misc
     taaEvidence: { taaEnabled: true },
   }), true);
 
+  assert.equal(TAA_FROZEN_FRAME_CONVERGENCE_FRAMES, 16);
+
+  assert.equal(isTaaActiveForFrozenFrame({
+    renderOptions: { g4c_taaTiltShift: true },
+    meta: { quality: 'medium', artProfile: { active: 'next-gen4-preview' } },
+    taaEvidence: { taaEnabled: false },
+  }), false);
+
+  assert.equal(isTaaActiveForFrozenFrame({
+    renderOptions: { g4c_taaTiltShift: true },
+    meta: { quality: 'high', artProfile: { active: 'next-gen4-preview' }, pipeline: { taa: false } },
+  }), false);
+
   assert.equal(isTaaActiveForFrozenFrame({
     renderOptions: { g4c_taaTiltShift: false },
     meta: { quality: 'high', artProfile: { active: 'next-gen4-preview' }, pipeline: { taa: true } },
+  }), true);
+
+  assert.equal(isTaaActiveForFrozenFrame({
+    renderOptions: { g4c_taaTiltShift: false },
+    meta: { quality: 'high', artProfile: { active: 'next-gen4-preview' } },
   }), false);
 
   assert.equal(isTaaActiveForFrozenFrame({
@@ -128,6 +147,6 @@ test('isTaaActiveForFrozenFrame accurately detects g4c_taaTiltShift without misc
 
   assert.equal(isTaaActiveForFrozenFrame({
     renderOptions: { g4c_taaTiltShift: { active: false } },
-    meta: { quality: 'high', pipeline: { taa: true } },
+    meta: { quality: 'high' },
   }), false);
 });
