@@ -12,6 +12,8 @@ export const DEFAULT_VOLUMETRIC_CONFIG = Object.freeze({
   scatterAnisotropy: 0.62,
   riverMistHeightMeters: 28,
   aerialPerspectiveStrength: 0.38,
+  daytimeMistDensityScale: 0.55,
+  daytimeAerialPerspectiveScale: 0.52,
   riverBaseHeight: 0,
   maxDistance: 360,
 });
@@ -56,6 +58,8 @@ uniform float uRiverMistHeight;
 uniform float uRiverBaseHeight;
 uniform float uMistDensity;
 uniform float uAerialPerspectiveStrength;
+uniform float uDaytimeMistScale;
+uniform float uDaytimeAerialScale;
 uniform float uIsRainNight;
 uniform float uMaxDistance;
 uniform float uFrameIndex;
@@ -117,10 +121,13 @@ void main() {
   float forwardPhase = henyeyGreenstein(cosTheta, clamp(uScatterAnisotropy, -0.92, 0.92));
   float isoPhase = 0.07957747; // 1 / (4 * PI)
   float phase = mix(isoPhase, forwardPhase, 0.78);
-  float nightAtten = 1.0 - 0.85 * clamp(uIsRainNight, 0.0, 1.0);
+  float rainNight = clamp(uIsRainNight, 0.0, 1.0);
+  float nightAtten = 1.0 - 0.85 * rainNight;
+  float mistScale = mix(clamp(uDaytimeMistScale, 0.0, 2.0), 1.0, rainNight);
+  float aerialScale = mix(clamp(uDaytimeAerialScale, 0.0, 2.0), 1.0, rainNight);
   float mistScaleHeight = max(uRiverMistHeight, 1.0);
-  float baseMistDensity = max(uMistDensity, 0.0) * 0.012;
-  float aerialDensity = max(uAerialPerspectiveStrength, 0.0) * 0.0022;
+  float baseMistDensity = max(uMistDensity, 0.0) * mistScale * 0.012;
+  float aerialDensity = max(uAerialPerspectiveStrength, 0.0) * aerialScale * 0.0022;
 
   vec3 inscatter = vec3(0.0);
   float transmittance = 1.0;
@@ -134,12 +141,13 @@ void main() {
     // Xiangjiang low-altitude morning/river mist exponential height falloff.
     float heightAboveRiver = max(samplePos.y - uRiverBaseHeight, 0.0);
     float riverMist = exp(-heightAboveRiver / mistScaleHeight);
+    float highAltAtten = mix(0.45 + 0.55 * exp(-heightAboveRiver / 160.0), 1.0, rainNight);
     float drift = 0.85 + 0.15 * sin(samplePos.x * 0.023 + samplePos.z * 0.019);
-    float localDensity = baseMistDensity * riverMist * drift + aerialDensity;
+    float localDensity = baseMistDensity * riverMist * drift + aerialDensity * highAltAtten;
 
     float shaftVis = mix(0.35, sampleSunShaftVisibility(vUv, frac), uSunVisible) * nightAtten;
-    vec3 sunScatter = uSunColor * (phase * 4.5 * shaftVis);
-    vec3 ambientScatter = uMistColor * mix(0.42, 0.68, clamp(uIsRainNight, 0.0, 1.0));
+    vec3 sunScatter = uSunColor * (phase * mix(5.2, 4.5, rainNight) * shaftVis);
+    vec3 ambientScatter = uMistColor * mix(0.26, 0.68, rainNight);
     vec3 scatterRadiance = sunScatter + ambientScatter;
 
     float stepExtinction = localDensity * stepLen;
@@ -190,6 +198,7 @@ uniform sampler2D uVolumetric;
 uniform vec2 uQuarterSize;
 uniform vec3 uMistColor;
 uniform float uAerialPerspectiveStrength;
+uniform float uDaytimeAerialScale;
 uniform float uIsRainNight;
 varying vec2 vUv;
 
@@ -233,9 +242,13 @@ void main() {
 
   // Far-field aerial perspective blending for non-sky geometry.
   if (rawDepth < 0.99999 && uAerialPerspectiveStrength > 0.0) {
-    float aerialFactor = (1.0 - exp(-max(centerDepth - 35.0, 0.0) * 0.0032))
-      * clamp(uAerialPerspectiveStrength, 0.0, 1.0)
-      * mix(0.55, 0.35, clamp(uIsRainNight, 0.0, 1.0));
+    float rainNight = clamp(uIsRainNight, 0.0, 1.0);
+    float aerialScale = mix(clamp(uDaytimeAerialScale, 0.0, 2.0), 1.0, rainNight);
+    float aerialStart = mix(65.0, 35.0, rainNight);
+    float aerialRate = mix(0.0022, 0.0032, rainNight);
+    float aerialFactor = (1.0 - exp(-max(centerDepth - aerialStart, 0.0) * aerialRate))
+      * clamp(uAerialPerspectiveStrength * aerialScale, 0.0, 1.0)
+      * mix(0.55, 0.35, rainNight);
     inscatter += uMistColor * aerialFactor * transmittance;
     transmittance *= (1.0 - aerialFactor * 0.5);
   }
@@ -354,8 +367,8 @@ function deriveMistColor(sunColor, isRainNight, target) {
     target.setRGB(0.10, 0.16, 0.27);
     target.lerp(sunColor, 0.18);
   } else {
-    target.setRGB(0.56, 0.72, 0.86);
-    target.lerp(sunColor, 0.35);
+    target.setRGB(0.46, 0.66, 0.84);
+    target.lerp(sunColor, 0.28);
   }
 }
 
@@ -372,6 +385,8 @@ function createResources(width, height) {
   const quarterSize = { value: new THREE.Vector2(quarterWidth, quarterHeight) };
   const mistColor = { value: new THREE.Color(0.68, 0.79, 0.88) };
   const aerialPerspectiveStrength = { value: DEFAULT_VOLUMETRIC_CONFIG.aerialPerspectiveStrength };
+  const daytimeMistScale = { value: DEFAULT_VOLUMETRIC_CONFIG.daytimeMistDensityScale };
+  const daytimeAerialScale = { value: DEFAULT_VOLUMETRIC_CONFIG.daytimeAerialPerspectiveScale };
   const isRainNight = { value: 0 };
 
   const raymarchMaterial = makePassMaterial(VOLUMETRIC_RAYMARCH_SHADER, {
@@ -393,6 +408,8 @@ function createResources(width, height) {
     uRiverBaseHeight: { value: DEFAULT_VOLUMETRIC_CONFIG.riverBaseHeight },
     uMistDensity: { value: 0.45 },
     uAerialPerspectiveStrength: aerialPerspectiveStrength,
+    uDaytimeMistScale: daytimeMistScale,
+    uDaytimeAerialScale: daytimeAerialScale,
     uIsRainNight: isRainNight,
     uMaxDistance: { value: DEFAULT_VOLUMETRIC_CONFIG.maxDistance },
     uFrameIndex: { value: 0 },
@@ -415,6 +432,7 @@ function createResources(width, height) {
     uQuarterSize: quarterSize,
     uMistColor: mistColor,
     uAerialPerspectiveStrength: aerialPerspectiveStrength,
+    uDaytimeAerialScale: daytimeAerialScale,
     uIsRainNight: isRainNight,
   });
 
@@ -613,6 +631,8 @@ export function createG4VolumetricAtmosphere(renderPipeline, options = {}) {
     ru.uRiverBaseHeight.value = config.riverBaseHeight;
     ru.uMistDensity.value = weather.mistDensity;
     ru.uAerialPerspectiveStrength.value = config.aerialPerspectiveStrength;
+    ru.uDaytimeMistScale.value = config.daytimeMistDensityScale;
+    ru.uDaytimeAerialScale.value = config.daytimeAerialPerspectiveScale;
     ru.uIsRainNight.value = weather.isRainNight ? 1 : 0;
     ru.uMaxDistance.value = Math.min(config.maxDistance, Math.max(camera.far, 1));
     ru.uFrameIndex.value = frameIndex;
@@ -688,6 +708,12 @@ export function createG4VolumetricAtmosphere(renderPipeline, options = {}) {
     if (Number.isFinite(slot.aerialPerspectiveStrength)) {
       config.aerialPerspectiveStrength = THREE.MathUtils.clamp(slot.aerialPerspectiveStrength, 0, 1);
     }
+    if (Number.isFinite(slot.daytimeMistDensityScale)) {
+      config.daytimeMistDensityScale = THREE.MathUtils.clamp(slot.daytimeMistDensityScale, 0, 2);
+    }
+    if (Number.isFinite(slot.daytimeAerialPerspectiveScale)) {
+      config.daytimeAerialPerspectiveScale = THREE.MathUtils.clamp(slot.daytimeAerialPerspectiveScale, 0, 2);
+    }
     if (Number.isFinite(slot.riverBaseHeight)) {
       config.riverBaseHeight = slot.riverBaseHeight;
     }
@@ -735,10 +761,19 @@ export function createG4VolumetricAtmosphere(renderPipeline, options = {}) {
       scatterAnisotropy: config.scatterAnisotropy,
       riverMistHeightMeters: config.riverMistHeightMeters,
       aerialPerspectiveStrength: config.aerialPerspectiveStrength,
+      daytimeMistDensityScale: config.daytimeMistDensityScale,
+      daytimeAerialPerspectiveScale: config.daytimeAerialPerspectiveScale,
       mistDensity: weather.mistDensity,
+      effectiveMistDensity: weather.isRainNight
+        ? weather.mistDensity
+        : weather.mistDensity * config.daytimeMistDensityScale,
+      effectiveAerialPerspectiveStrength: weather.isRainNight
+        ? config.aerialPerspectiveStrength
+        : config.aerialPerspectiveStrength * config.daytimeAerialPerspectiveScale,
       isRainNight: weather.isRainNight,
       sunDir: [weather.sunDir.x, weather.sunDir.y, weather.sunDir.z],
       colorHex: `#${weather.color.getHexString()}`,
+      mistColorHex: `#${weather.mistColor.getHexString()}`,
       pointLights: 0,
       outputIsolated: true,
       preservesAlpha: true,

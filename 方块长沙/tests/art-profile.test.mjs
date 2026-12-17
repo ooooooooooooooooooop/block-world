@@ -719,6 +719,17 @@ test('next-gen4-preview calibrates ultra/high/medium/low nextGenSlots scales and
     assert.equal(cfg.nextGenSlots.g4b_volumetricAtmosphere.active, exp.g4bActive);
     assert.equal(cfg.nextGenSlots.g4b_volumetricAtmosphere.scale, exp.g4bScale);
     assert.equal(cfg.nextGenSlots.g4b_volumetricAtmosphere.raymarchSteps, exp.g4bSteps);
+    assert.equal(cfg.nextGenSlots.g4b_volumetricAtmosphere.aerialPerspectiveStrength, 0.38);
+    assert.ok(
+      cfg.nextGenSlots.g4b_volumetricAtmosphere.daytimeMistDensityScale >= 0.5
+        && cfg.nextGenSlots.g4b_volumetricAtmosphere.daytimeMistDensityScale <= 0.6,
+      'daytime mist density scale should reduce clear-day mist by 40%-50%',
+    );
+    assert.ok(
+      cfg.nextGenSlots.g4b_volumetricAtmosphere.daytimeAerialPerspectiveScale >= 0.5
+        && cfg.nextGenSlots.g4b_volumetricAtmosphere.daytimeAerialPerspectiveScale <= 0.6,
+      'daytime aerial perspective scale should reduce clear-day haze by 40%-50%',
+    );
     assert.ok(validScales.has(cfg.nextGenSlots.g4b_volumetricAtmosphere.scale));
 
     assert.equal(cfg.nextGenSlots.g4c_taaTiltShift.active, exp.g4cActive);

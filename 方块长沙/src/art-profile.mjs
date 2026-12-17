@@ -637,6 +637,8 @@ const NEXT_GEN4_PREVIEW_PROFILE = deepFreeze({
       scatterAnisotropy: 0.62,
       riverMistHeightMeters: 28,
       aerialPerspectiveStrength: 0.38,
+      daytimeMistDensityScale: 0.55,
+      daytimeAerialPerspectiveScale: 0.52,
       byTier: {
         ultra: { enabled: true, scale: 0.5, raymarchSteps: 24 },
         high: { enabled: true, scale: 0.25, raymarchSteps: 16 },

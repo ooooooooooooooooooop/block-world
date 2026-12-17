@@ -471,3 +471,61 @@ test('supports orthographic camera linear depth and guards invalid or reversed-d
   assert.equal(fx.run(), undefined);
   assert.equal(fx.draws.length, 6);
 });
+
+test('daytime clear atmosphere reduces mist and aerial perspective by 40%-50% while keeping rain-night untouched', (t) => {
+  const fx = createFixture();
+  t.after(fx.cleanup);
+
+  const gen4Ultra = resolveArtProfileConfig('next-gen4-preview', 'ultra').nextGenSlots.g4b_volumetricAtmosphere;
+  fx.volumetric.setConfig(gen4Ultra);
+  fx.volumetric.setQuality('ultra');
+
+  // Clear daytime (e.g. 08:30 overlook)
+  fx.volumetric.setSunAndWeather({
+    sunDir: [0.45, 0.52, 0.72],
+    color: 0xfff5e6,
+    mistDensity: 0.38,
+    isRainNight: false,
+  });
+  fx.run();
+
+  const dayEv = fx.volumetric.evidence();
+  assert.equal(dayEv.isRainNight, false);
+  assert.equal(dayEv.pointLights, 0);
+  assert.ok(
+    dayEv.effectiveMistDensity <= 0.38 * 0.6 && dayEv.effectiveMistDensity >= 0.38 * 0.5,
+    `expected daytime effectiveMistDensity in [0.19, 0.228], got ${dayEv.effectiveMistDensity}`,
+  );
+  assert.ok(
+    dayEv.effectiveAerialPerspectiveStrength <= 0.38 * 0.6 && dayEv.effectiveAerialPerspectiveStrength >= 0.38 * 0.5,
+    `expected daytime effectiveAerialPerspectiveStrength in [0.19, 0.228], got ${dayEv.effectiveAerialPerspectiveStrength}`,
+  );
+
+  const [dayRaymarch, , dayUpsample] = fx.draws;
+  assert.equal(dayRaymarch.material.uniforms.uDaytimeMistScale.value, gen4Ultra.daytimeMistDensityScale);
+  assert.equal(dayRaymarch.material.uniforms.uDaytimeAerialScale.value, gen4Ultra.daytimeAerialPerspectiveScale);
+  assert.equal(dayUpsample.material.uniforms.uDaytimeAerialScale.value, gen4Ultra.daytimeAerialPerspectiveScale);
+
+  // Rain-night (e.g. Wuyi Square / Pozi Street rain-night) must remain completely unchanged
+  fx.volumetric.setSunAndWeather({
+    sunDir: [0.3, 0.6, 0.7],
+    color: 0xbcd1ff,
+    mistDensity: 0.72,
+    isRainNight: true,
+  });
+  fx.run();
+
+  const nightEv = fx.volumetric.evidence();
+  assert.equal(nightEv.isRainNight, true);
+  assert.equal(nightEv.effectiveMistDensity, 0.72);
+  assert.equal(nightEv.effectiveAerialPerspectiveStrength, 0.38);
+  assert.equal(nightEv.pointLights, 0);
+
+  const expectedNightMist = new THREE.Color(0.10, 0.16, 0.27).lerp(new THREE.Color(0xbcd1ff), 0.18);
+  assert.equal(nightEv.mistColorHex, `#${expectedNightMist.getHexString()}`);
+
+  assert.match(VOLUMETRIC_RAYMARCH_SHADER, /uDaytimeMistScale/);
+  assert.match(VOLUMETRIC_RAYMARCH_SHADER, /uDaytimeAerialScale/);
+  assert.match(VOLUMETRIC_RAYMARCH_SHADER, /highAltAtten/);
+  assert.match(VOLUMETRIC_UPSAMPLE_SHADER, /uDaytimeAerialScale/);
+});
