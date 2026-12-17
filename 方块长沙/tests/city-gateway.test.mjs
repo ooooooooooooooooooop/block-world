@@ -85,6 +85,51 @@ test('friend rooms isolate players by code, city and pack, and reject overflow i
   assert.ok(outsiders.every(player => player.welcome.lineEpoch !== first.welcome.lineEpoch));
 });
 
+test('managed admission is room/session-bound, consumes once, and preserves official and legacy isolation', t => {
+  const {gateway, advance} = harness(t, {allowGuests: false, managedRooms: {capacity: 2}});
+  const post = (path, body, subject, peer = '127.0.0.1') =>
+    gateway.handleRoomRequest({method: 'POST', path, body: {requestId: randomUUID(), ...body}, subject, peer});
+  const created = post('/api/rooms', pack('changsha'));
+  assert.equal(created.status, 201);
+  const {inviteId, passcode, roomId, ownerToken} = created.body;
+  const grant = (body, subject) => post('/api/rooms/redeem', body, subject);
+  function enter(response, fields = {}, subject = response.subject) {
+    const messages = [];
+    const conn = gateway.open({send: text => messages.push(JSON.parse(text)), close() {}}, {roomSubject: subject});
+    const hello = conn.receive(json({type: 'hello', ...pack('changsha'), admission: response.body.admission, ...fields}));
+    return {conn, hello, messages};
+  }
+  const a = grant({inviteId}, created.subject), b = grant({passcode}), overflow = grant({inviteId});
+  assert.equal(enter(a, {}, b.subject).hello.code, 'ROOM_EXPIRED');
+  assert.equal(enter(a, pack('demo')).hello.code, 'PACK_MISMATCH');
+  assert.equal(enter(a, {roomCode: passcode}).hello.code, 'INVALID_HELLO');
+  const host = enter(a);
+  assert.equal(host.messages[0].roomId, roomId);
+  assert.equal(host.messages[0].guest, true);
+  assert.equal(enter(a).hello.code, 'ADMISSION_USED');
+  const guest = enter(b);
+  assert.equal(guest.hello.lineEpoch, host.hello.lineEpoch);
+  assert.equal(enter(overflow).hello.code, 'ROOM_FULL');
+  assert.equal(grant({inviteId}).body.code, 'ROOM_FULL');
+  assert.equal(client(gateway).hello.code, 'TICKET_REQUIRED');
+  assert.equal(client(gateway, {roomCode: passcode}).hello.code, 'TICKET_REQUIRED');
+  const legacy = client(gateway, {roomCode: passcode, ticket: ticket()});
+  assert.notEqual(legacy.welcome.lineEpoch, host.hello.lineEpoch);
+  guest.conn.disconnect();
+  const resumed = enter(grant({passcode}, b.subject));
+  assert.equal(resumed.messages[0].actorId, guest.hello.actorId);
+  assert.equal(resumed.messages[0].resumed, true);
+  resumed.conn.leaveRoom();
+  assert.equal(enter(overflow).hello.ok, true);
+  advance(60_000);
+  const path = '/api/rooms/' + roomId;
+  const closed = gateway.handleRoomRequest({method: 'DELETE', path, authorization: 'Bearer ' + ownerToken,
+    subject: created.subject, peer: '127.0.0.1'});
+  assert.equal(closed.status, 200);
+  assert.equal(host.messages.at(-1).code, 'ROOM_EXPIRED');
+  assert.equal(gateway.stats().admitted, 1);
+});
+
 test('browser city client probes a real WebSocket and joins a ticket-protected friend room', async t => {
   const server = await listenCity({port: 0, directory, enabledCities: 'changsha,demo', expectedAudience, publicKeyPem,
     now: () => epoch});

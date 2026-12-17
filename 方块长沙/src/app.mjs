@@ -7,6 +7,11 @@ import {encodePlayerAppearance} from './player-appearance.mjs';
 import {normalizeCharacterIdentityV2} from './character-creator-v2.mjs';
 import {bindCarpoolControls,bindLanPanel,bindOnlinePanels} from './lan-panel.mjs';
 import {cityServerUrl,connectCity,createOnlineClient} from './online-client.mjs';
+import {resolveSpawnPresets, pickSpawnPreset} from './spawn-presets.mjs';
+import {parseEntryIntent, createEntryAttempts, isCommunityConfirmation} from './entry-intent.mjs';
+import {createInvitationSession} from './room-invitation.mjs';
+import {mountServerPanel} from './server-panel.mjs';
+import {prepareEntryConnection} from './online-client.mjs';
 import {createCityContext} from './city-context.mjs';
 import {normalizePortableProfile} from './profile-portable.mjs';
 import {resolveUniversalVehicleEntitlement,vehicleSpec} from './vehicle-contract.mjs';
@@ -92,7 +97,7 @@ let photoReturnFocus=null;
 let parentModal=null;
 let graphicsPaused=false;
 let mapFrame=0,tickFrame=0,mapObserver,appSuspended=false;
-let pendingStart=null,startup;
+let pendingStart=null,startup,firstSpawn,cancelPendingServerEntry;
 let characterCreator,playerAppearance,resumingJourney=false;
 let savedCharacter=false, newCharacterConfirmed=false;
 let restingBenchId=null,panelRevision=0,districtBoundaries=[],announcedDiscoveries=new Set();
@@ -141,7 +146,7 @@ let mapMarkers=[],selectedMetro=null;
 const undergroundMapFocus=createUndergroundMapFocusState();
 const visible=id=>!$(id).hidden;
 const economyPanels={'shop-panel':'shop','inventory-panel':'inventory'};
-const panelIds=['home-network','map-panel','album-panel','settings-panel','photo-preview','npc-dialog','journey-panel','guide-panel','tasks-panel','help-panel','album-viewer','lan-panel','account-panel','online-panel','place-panel','friends-panel',...Object.keys(economyPanels)];
+const panelIds=['home-network','server-panel','map-panel','album-panel','settings-panel','photo-preview','npc-dialog','journey-panel','guide-panel','tasks-panel','help-panel','album-viewer','lan-panel','account-panel','online-panel','place-panel','friends-panel',...Object.keys(economyPanels)];
 let homeMenu,friendsPanel,onlinePanels,cityConnection,profileMetadata;
 let portableId,welcomePanel;
 const hudIds=['topbar','compass','minimap-button','toolbar'];
@@ -1390,6 +1395,7 @@ function closeToolsMenu(trigger=document.activeElement){
   return menu.contains(trigger)?$('tools-menu-toggle'):trigger;
 }
 function closePanels(nextPanel=null){
+  if((session.panel??welcomePanel)==='server-panel'&&nextPanel!=='server-panel')cancelPendingServerEntry?.();
   quickTravelRequest?.abort();quickTravelRequest=null;
   const wasOpen=Boolean(session.panel??welcomePanel);
   const wasWelcomePanel=Boolean(welcomePanel);
@@ -1419,7 +1425,8 @@ function showPanel(id,trigger=document.activeElement){
   release({keepStreet:Boolean(economyPanels[id])||id==='friends-panel'||
     id==='map-panel'&&activities?.getSnapshot().mode==='fishing'});
   if((['album-panel','journey-panel','guide-panel'].includes(previous)&&id==='album-viewer')||
-      (['settings-panel','home-network'].includes(previous)&&['lan-panel','account-panel','online-panel'].includes(id))){
+      (id==='server-panel'&&['friends-panel','lan-panel'].includes(previous))||
+      (['settings-panel','home-network'].includes(previous)&&['lan-panel','account-panel','online-panel','server-panel'].includes(id))){
     parentModal={id:previous,trigger};
     panelRevision++;
     if(previous==='album-panel')releaseAlbumCardUrls();
@@ -1438,6 +1445,7 @@ function showPanel(id,trigger=document.activeElement){
   else focusModal($(id));
 }
 function dismissPanel(){
+  if((session.panel??welcomePanel)==='server-panel')cancelPendingServerEntry?.();
   if(!parentModal){
     closePanels();
     return;
@@ -1588,7 +1596,18 @@ async function start(){
   if(session.started||resumingJourney||pendingStart)return;
   if(!world||!hud||!journey){queueWelcomeEntry('start');return;}
   const home=phoneEconomy?.homeSpawnId&&housingSpec(phoneEconomy.homeSpawnId);
-  if(home){
+  if(firstSpawn?.target.kind==='anchor'&&!readProgress()){
+    resumingJourney=true;
+    setWelcomeEntryDisabled(true);
+    try{
+      const {poiId,anchorId}=firstSpawn.target;
+      const result=await world.quickTravelTo({id:poiId,destinationAnchorId:anchorId});
+      if(!result.ok)toast(t('所选落点暂不可用，将从城市起点进入。'));
+    }finally{
+      resumingJourney=false;
+      setWelcomeEntryDisabled(false);
+    }
+  }else if(home){
     resumingJourney=true;
     setWelcomeEntryDisabled(true);
     try{
@@ -2688,7 +2707,7 @@ async function applyLocalPortableProfile(profile,backup){
   localStorage.setItem(PROGRESS_KEY,JSON.stringify(progressState));
   syncWelcomeSave(progressState);
 }
-async function joinPublicCity({endpoint,host,city,ticket,roomCode,active,onStatus}){
+async function joinPublicCity({endpoint,host,city,ticket,roomCode,roomId,admission,confirmation,entryKind,signal,active,onStatus}){
   const {createMultiplayerPeers}=await import('./multiplayer-peers.mjs');
   if(!city.networkHash){
     const [cityManifest,{assets:sharedCatalog}]=await Promise.all([
@@ -2711,7 +2730,8 @@ async function joinPublicCity({endpoint,host,city,ticket,roomCode,active,onStatu
     },dispose(){view.clear();}};
   });
   let connection;
-  connection=connectCity({endpoint,confirmedHost:host,city,ticket,roomCode,appearance:{
+  cityConnection?.close();
+  connection=connectCity({endpoint,confirmedHost:host,city,ticket,roomCode,roomId,admission,confirmation,entryKind,signal,appearance:{
     hair:String(playerAppearance.hair??0),outfit:String(playerAppearance.outfit??0),palette:String(playerAppearance.top??0),
   },onMessage(message){
     if(!active())return;
@@ -4363,7 +4383,38 @@ function prioritizeCatalogs(panel){
  startup?.prioritize(english?['poi-narratives-en','audio-guides-en','walk-stories-en',...keys]:keys);
 }
 
+async function readEntryCity(currentCityId){
+ let city=buildInfo?.cityDescriptors?.find(item=>item.id===currentCityId);
+ if(!city?.spawnPresets || !city.networkHash){
+   const [cityManifest,shared]=await Promise.all([loadJson('./cities/changsha/manifest.json'),loadJson('./shared-assets/catalog.json')]);
+   const context=createCityContext({cityManifest,sharedCatalog:shared.assets});
+   city={...cityManifest,networkHash:context.networkHash,...city};
+ }
+ return city;
+}
+
 async function boot(){try{
+ const currentCityId=buildInfo?.cityDescriptors?.find(item=>!item.demo)?.id??'changsha';
+ const launchUrl=new URL(location.href);
+ const legacyLanInvite=location.protocol==='http:' && launchUrl.searchParams.getAll('room').length===1 &&
+   /^[a-z0-9]{4,12}$/i.test(launchUrl.searchParams.get('room')) &&
+   !launchUrl.searchParams.has('server') && !launchUrl.searchParams.has('offline');
+ const offline=new URLSearchParams(location.search).get('offline')==='1';
+ let invitationStorage;
+ try{invitationStorage=window.sessionStorage;}catch{}
+ const invitationSession=createInvitationSession({storage:invitationStorage,origin:location.origin});
+ let entryIntent,invalidLink=false;
+ try{
+   if(legacyLanInvite){
+     invitationSession.clear();
+     launchUrl.searchParams.delete('room');
+   }
+   entryIntent=parseEntryIntent(launchUrl.href,{cityId:currentCityId,session:invitationSession,replaceUrl:path=>{
+     const clean=new URL(path,location.origin);
+     if(offline)clean.searchParams.set('offline','1');
+     history.replaceState(history.state,'',clean);
+   }});
+ }catch{invalidLink=true;}
  startup=createStartupStages();
  diagnostics=createBetaDiagnostics({buildInfo});
  phoneOS=createSmartphoneOS();
@@ -4383,12 +4434,15 @@ async function boot(){try{
  const saved=readProgress();
  syncWelcomeSave(saved);
  playerAppearance=normalizeCharacterIdentityV2(saved?.characterIdentity??readPlayerAppearance(saved?.playerAppearance));
- characterCreator=bindCharacterCreator({document,getAppearance:()=>playerAppearance,isNewSave:()=>!savedCharacter,onConfirm:(value,{enter})=>{
+ const city=await readEntryCity(currentCityId);
+ const spawnPresets=resolveSpawnPresets(city);
+ characterCreator=bindCharacterCreator({document,spawnPresets,initialSpawnId:city.defaultSpawnPresetId,getAppearance:()=>playerAppearance,isNewSave:()=>!savedCharacter,onConfirm:(value,{enter,spawnId})=>{
    if(session.started)return;
    if(savedCharacter){
      const saved=readProgress();
      if(saved)localStorage.setItem(PROGRESS_KEY,JSON.stringify({...saved,characterIdentity:value,playerAppearance:encodePlayerAppearance(value)}));
    }
+   if(!savedCharacter)firstSpawn=pickSpawnPreset(spawnPresets,spawnId);
    newCharacterConfirmed=!savedCharacter;
    playerAppearance=value;
    if(enter)void start();
@@ -4403,7 +4457,7 @@ async function boot(){try{
  };
  const localHost=/^(localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i.test(location.hostname);
  const requireBetaSession=Boolean(onlineEnabled&&buildInfo?.apiBaseUrl&&buildInfo.target!=='local'&&!localHost&&
-   new URLSearchParams(location.search).get('offline')!=='1');
+   !offline);
  overlays=createOverlayManager({window,document,worldEl:$('world')});
  document.querySelectorAll('[data-close]').forEach(button=>{
    if(!economyPanels[button.dataset.close])button.onclick=dismissPanel;
@@ -4414,9 +4468,12 @@ async function boot(){try{
    $(id).tabIndex=-1;
  }
  if($('modal-backdrop'))$('modal-backdrop').onclick=()=>{if(session.panel??welcomePanel)dismissPanel();};
+ const client=createOnlineClient({apiBaseUrl:buildInfo?.apiBaseUrl});
+ const entryAttempts=createEntryAttempts();
+ let joiningServer=false;
  onlinePanels=bindOnlinePanels({
    document,openPanel:showPanel,onlineEnabled,requireBetaSession,authReturn,
-   offline:new URLSearchParams(location.search).get('offline')==='1',client:createOnlineClient({apiBaseUrl:buildInfo?.apiBaseUrl}),
+   offline,client,
    cities:buildInfo?.cityDescriptors??[{id:'changsha'}],officialCityWss:buildInfo?.officialCityWss,
    friendCityWss,prepareCharacter(onCreated){
      if(savedCharacter||newCharacterConfirmed||session.started)return false;
@@ -4425,9 +4482,75 @@ async function boot(){try{
      return true;
    },
    readProfile:readLocalPortableProfile,applyProfile:applyLocalPortableProfile,
-   joinCity:joinPublicCity,leaveCity:()=>cityConnection?.close(),
+   joinCity:joinPublicCity,leaveCity:()=>{cancelPendingServerEntry?.();entryAttempts.cancel();cityConnection?.close();},
    networkReady:()=>Boolean(world)&&activityAllowed('switch_network'),profileReady:portableProfileReady,
  });
+ const serverButton=$('settings-rooms'), serverEnter=$('server-enter'), serverStatus=$('server-status');
+ const syncEntryButton=()=>{
+   const target=entryIntent?.target;
+   serverEnter.disabled=!hud || joiningServer || !target || target.type==='community'&&!isCommunityConfirmation(target.confirmation,target.endpoint);
+ };
+ cancelPendingServerEntry=()=>{
+   if(!joiningServer)return;
+   entryAttempts.cancel();
+   joiningServer=false;
+   syncEntryButton();
+ };
+ mountServerPanel({container:$('server-controls'),getCity:()=>city,getDraft:()=>({spawnChoice:firstSpawn?.id??city.defaultSpawnPresetId}),
+   initialIntent:entryIntent,invitationSession,officialAvailable:Boolean(buildInfo?.officialCityWss),
+   onSelect(intent){
+     cancelPendingServerEntry();
+     entryIntent=intent;serverStatus.textContent='';syncEntryButton();}});
+ syncEntryButton();
+ for(const trigger of document.querySelectorAll('[data-server-panel]')){
+   trigger.hidden=!onlineEnabled||offline;
+   trigger.onclick=()=>showPanel('server-panel',trigger);
+ }
+ const enterSelected=async()=>{
+   const intent=entryIntent;
+   if(!intent || !world || !activityAllowed('switch_network'))return;
+   if(intent.target.type==='official'&&!client.signedIn){
+     onlinePanels.requestSignIn(serverEnter,()=>{showPanel('server-panel');void enterSelected();});
+     return;
+   }
+   if(!savedCharacter&&!newCharacterConfirmed&&!session.started){
+     closePanels();
+     characterCreator.open({onCreated:()=>{showPanel('server-panel');void enterSelected();}});
+     return;
+   }
+   onlinePanels.disconnect();
+   const attempt=entryAttempts.start(intent);
+   joiningServer=true;
+   syncEntryButton();
+   try{
+     const options=await prepareEntryConnection({attempt,city,officialEndpoint:buildInfo?.officialCityWss,
+       requestOfficialTicket:(...args)=>client.requestCityTicket(...args)});
+     if(!attempt.active())return;
+     if(!options){
+       joiningServer=false;
+       closePanels();
+       if(!session.started)await (savedCharacter?continueJourney():start());
+       syncEntryButton();
+       return;
+     }
+     serverStatus.textContent=t('正在连接城市…');
+     await joinPublicCity({...options,host:options.confirmedHost,active:attempt.active,onStatus(next,line){
+       if(!attempt.active())return;
+       joiningServer=false;
+       syncEntryButton();
+       serverStatus.textContent=next==='joined'?t('已连接线路')+' '+line:t('在线连接失败，请核对地址和城市版本。');
+       if(next==='joined')invitationSession.clear();
+     }});
+   }catch(error){
+     if(!attempt.active())return;
+     joiningServer=false;
+     syncEntryButton();
+     const errors={PACK_MISMATCH:'服务器城市版本与本机不兼容。',ROOM_FULL:'房间已满。',
+       ROOM_EXPIRED:'邀请已失效。',ROOM_UNAVAILABLE:'本站暂未开放私密房。'};
+     serverStatus.textContent=t(errors[error.code]??'在线连接失败，请核对地址和城市版本。');
+   }
+ };
+ serverEnter.onclick=enterSelected;
  bindLanPanel({document,openPanel:showPanel,lanControlEnabled,friendRoomsEnabled:Boolean(friendCityWss)});
  homeMenu=bindHomeMenu({document,buildInfo,showPanel});
  bindWelcomeStarts(onlinePanels.requireAccount);
@@ -4435,6 +4558,10 @@ async function boot(){try{
  $('welcome').dataset.bootState='loading';
  setWelcomeBootStatus(t('读取城市与景点资料…'));
  $('loading').hidden=true;$('welcome').hidden=false;
+ if(!serverButton.hidden && (invalidLink || ['community','invitation'].includes(entryIntent?.target.type))){
+   showPanel('server-panel',serverButton);
+   serverStatus.textContent=t(invalidLink?'邀请链接无效。':entryIntent.target.type==='invitation'?'已选择邀请中的好友房间。':'请核对社区服域名。');
+ }
  startup.mark('start-button-ready');
  // The first visit can exceed the browser's default 250 timing entries
  // before the worker takes control, including the spawn chunk and textures.
@@ -4507,6 +4634,7 @@ async function boot(){try{
  hud=createGameHud({world,pois,getRoute:()=>route,getTrail:()=>trail,getJourney:()=>journey,experience,onTrack:trackLookout,onPhoto:openPhotoById,onPostcard:openPostcardLightbox,narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuides,audioGuidesV2,audioGuidesEn,pack6Art,onGuide:toggleAudioGuide,onVoiceClip:playNpcVoice,getGuideState:()=>audio.guideState(),
   getDeliveryState:deliveryHudState,onDeliveryAction:deliveryAction,getRideChallenge:rideChallengeHudState,onRideChallengeAction:()=>handleAction('ride-leave'),
  });bind();syncLocale();syncWelcomeSave(readProgress());$('start-button').removeAttribute('aria-busy');$('welcome').dataset.bootState='ready';setWelcomeBootStatus('');$('loading').hidden=true;$('welcome').hidden=false;world.setWelcomePreview?.(true);tickFrame=requestAnimationFrame(tick);
+ syncEntryButton();
  let debug=new URLSearchParams(location.search).get('debug')==='1';
  try{debug ||= ['1','true'].includes(localStorage.getItem('debug'));}catch{}
  if(debug)window.__game={world,audio,manifest,pois,get frameMetrics(){return frameMetrics.snapshot();},setTestTime,resetRealtimeClock,get narratives(){return poiNarratives;},get narrativesEn(){return poiNarrativesEn;},get dialogues(){return npcDialogues;},get dialoguesV2(){return npcDialoguesV2;},audioGuides,get audioGuidesV2(){return audioGuidesV2;},get audioGuidesEn(){return audioGuidesEn;},get poiVisuals(){return poiVisuals;},get pack6Art(){return pack6Art;},get walkStories(){return walkStories;},get walkStoriesEn(){return walkStoriesEn;},get poiChronicles(){return poiChronicles;},setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};

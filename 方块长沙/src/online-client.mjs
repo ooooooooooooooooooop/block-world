@@ -1,5 +1,7 @@
 import {normalizeCharacterExtensions, sameCharacterExtensions} from './character-freedom.mjs';
 import { validateCityId } from './city-context.mjs';
+import {entryInvitation, isCommunityConfirmation} from './entry-intent.mjs';
+import {createRoomClient, isInviteId} from './room-invitation.mjs';
 import { exportPortableProfile, importPortableProfile, normalizePortableProfile, resolveProfileSyncDecision } from './profile-portable.mjs';
 
 const loopback = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -28,18 +30,30 @@ export function createFriendRoomCode() {
   return Array.from(crypto.getRandomValues(new Uint8Array(6)), byte => alphabet[byte % alphabet.length]).join('');
 }
 
-export function probeCityServer(address) {
+export function probeCityServer(address, {confirmation, signal} = {}) {
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket(cityServerUrl(address));
+    signal?.throwIfAborted();
+    const endpoint = new URL(cityServerUrl(address));
+    if (!loopback.has(endpoint.hostname) && !isCommunityConfirmation(confirmation, endpoint.href)) {
+      throw failure('CONFIRM_CITY_HOST');
+    }
+    const socket = new WebSocket(endpoint);
     let opened = false;
-    const finish = cities => {
+    let done = false;
+    const finish = (cities, error) => {
+      if (done) return;
+      done = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
       socket.onclose = null;
-      if (opened) resolve(cities);
+      if (error) reject(error);
+      else if (opened) resolve(cities);
       else reject(failure('CITY_UNREACHABLE'));
       socket.close();
     };
+    const abort = () => finish(null, signal.reason);
     const timer = setTimeout(() => finish(null), 5000);
+    signal?.addEventListener('abort', abort, {once: true});
     socket.onopen = () => {
       opened = true;
       socket.send(JSON.stringify({v: 2, type: 'probe'}));
@@ -79,6 +93,7 @@ export function createOnlineClient({ apiBaseUrl = '', fetcher = globalThis.fetch
 
   async function request(path, { method = 'GET', body, headers, token = csrf, endpointBase = base + '/v1/', signal = session.signal } = {}) {
     if (!base) throw failure('API_UNCONFIGURED');
+    const currentSession = session;
     const response = await fetcher(endpointBase + path, {
       method, signal, credentials: 'include', cache: 'no-store', redirect: 'error',
       headers: {
@@ -94,7 +109,8 @@ export function createOnlineClient({ apiBaseUrl = '', fetcher = globalThis.fetch
     });
     signal?.throwIfAborted();
     if (!response.ok && !(response.status === 412 && method === 'PUT' && path === 'me/profile')) {
-      if (response.status === 401 && token && token !== '1' && signal === session.signal) reset();
+      if (response.status === 401 && token && token !== '1' && currentSession === session &&
+          (signal === session.signal || token === csrf)) reset();
       throw Object.assign(failure(data?.code ?? 'REQUEST_FAILED'), { status: response.status,
         retryAfterSeconds: Number(response.headers.get('Retry-After') || data?.retryAfterSeconds) });
     }
@@ -251,10 +267,12 @@ export function createOnlineClient({ apiBaseUrl = '', fetcher = globalThis.fetch
     fetchCloudProfile,
     syncCloudProfile,
     useCloudSnapshot(snapshot) { requireSession(); baseline = snapshot; },
-    async requestCityTicket(cityEndpoint, cityId) {
+    async requestCityTicket(cityEndpoint, cityId, {signal} = {}) {
       requireSession();
+      const accountSignal = session.signal;
+      const requestSignal = signal ? AbortSignal.any([signal, accountSignal]) : accountSignal;
       return (await request('city-ticket', {
-        method: 'POST', body: { cityEndpoint: cityServerUrl(cityEndpoint), cityId: validateCityId(cityId) },
+        method: 'POST', signal: requestSignal, body: {cityEndpoint: cityServerUrl(cityEndpoint), cityId: validateCityId(cityId)},
       })).data.ticket;
     },
     exportProfile: exportPortableProfile,
@@ -262,17 +280,67 @@ export function createOnlineClient({ apiBaseUrl = '', fetcher = globalThis.fetch
   };
 }
 
-// Validate again at the dialing boundary. The UI must pass the normalized
-// hostname and port it displayed after the player's explicit confirmation.
-export function connectCity({ endpoint: address, confirmedHost, city, ticket, roomCode, appearance, onMessage, onClose }) {
-  const url = new URL(cityServerUrl(address));
+function sameOriginCityEndpoint() {
+  const page = new URL(globalThis.location?.origin);
+  if (!['http:', 'https:'].includes(page.protocol)) throw failure('INVALID_ENDPOINT');
+  return (page.protocol === 'https:' ? 'wss://' : 'ws://') + page.host + '/city';
+}
+
+export async function prepareEntryConnection({attempt, city, officialEndpoint, requestOfficialTicket, rooms = createRoomClient()}) {
+  const {intent, signal} = attempt;
+  signal.throwIfAborted();
+  const {target} = intent;
+  if (target.type === 'local') return null;
+  if (city?.id !== intent.cityId) throw failure('PACK_MISMATCH');
+  let options = {city, signal, entryKind: target.type};
+  if (target.type === 'invitation') {
+    const address = sameOriginCityEndpoint();
+    const grant = await rooms.redeem({...entryInvitation(intent), signal});
+    if (grant.cityId !== city.id || grant.packVersion !== city.packVersion || grant.networkHash !== city.networkHash) {
+      throw failure('PACK_MISMATCH');
+    }
+    options = {...options, endpoint: address, admission: grant.admission, roomId: grant.roomId, roomSpawnChoice: grant.spawnChoice};
+  } else if (target.type === 'community') {
+    if (!isCommunityConfirmation(target.confirmation, target.endpoint)) throw failure('CONFIRM_CITY_HOST');
+    options = {...options, endpoint: target.endpoint, confirmation: target.confirmation};
+  } else if (target.type === 'official') {
+    if (!officialEndpoint || !requestOfficialTicket) throw failure('TICKET_REQUIRED');
+    const address = cityServerUrl(officialEndpoint);
+    const ticket = await requestOfficialTicket(address, city.id, {signal});
+    if (!ticket) throw failure('TICKET_REQUIRED');
+    options = {...options, endpoint: address, ticket};
+  } else if (target.type === 'lan') {
+    const address = sameOriginCityEndpoint();
+    if (target.endpoint && target.endpoint !== address) throw failure('INVALID_ENDPOINT');
+    options.endpoint = address;
+  }
+  signal.throwIfAborted();
+  return {...options, confirmedHost: new URL(options.endpoint).host};
+}
+
+export function connectCity({endpoint: address, confirmedHost, confirmation, entryKind, city, ticket, roomCode, roomId,
+  admission, signal, appearance, onMessage, onClose}) {
+  signal?.throwIfAborted();
+  if (entryKind === 'community' && (!isCommunityConfirmation(confirmation, address) || ticket || admission)) {
+    throw failure('CONFIRM_CITY_HOST');
+  }
+  const sameOrigin = entryKind === 'lan' || entryKind === 'invitation' || admission !== undefined || roomId !== undefined;
+  if (sameOrigin && (address !== sameOriginCityEndpoint() || ticket || roomCode)) throw failure('INVALID_ENDPOINT');
+  if ((admission !== undefined || roomId !== undefined || entryKind === 'invitation') &&
+      (!isInviteId(roomId) || typeof admission !== 'string' || !/^[\w-]{43}$/.test(admission))) {
+    throw failure('INVALID_ROOM_ADMISSION');
+  }
+  const url = new URL(sameOrigin ? address : cityServerUrl(address));
   if (confirmedHost !== url.host) throw failure('CONFIRM_CITY_HOST');
   const socket = new WebSocket(url);
   let admitted = false, lastPosition = -Infinity;
-  const timer = setTimeout(() => socket.close(), 8000);
+  const timer = setTimeout(() => {
+    onMessage({v: 2, type: 'error', code: 'CONNECT_TIMEOUT'});
+    close();
+  }, 8000);
   socket.onopen = () => socket.send(JSON.stringify({
     v: 2, type: 'hello', cityId: city.id, packVersion: city.packVersion, networkHash: city.networkHash,
-    ...(ticket && { ticket }), ...(roomCode && { roomCode }), ...(appearance && { appearance }),
+    ...(ticket && { ticket }), ...(roomCode && { roomCode }), ...(admission && {admission}), ...(appearance && { appearance }),
   }));
   socket.onmessage = ({ data }) => {
     if (typeof data !== 'string' || data.length > 8192) return;
@@ -281,7 +349,7 @@ export function connectCity({ endpoint: address, confirmedHost, city, ticket, ro
     if (message?.v !== 2) return;
     if (message.type === 'welcome' && message.cityId === city.id && message.networkHash === city.networkHash &&
         message.packVersion === city.packVersion) {
-      if (message.roomCode !== roomCode) {
+      if (message.roomCode !== roomCode || message.roomId !== roomId) {
         onMessage({v: 2, type: 'error', code: 'ROOM_UNSUPPORTED'});
         socket.close();
         return;
@@ -291,9 +359,19 @@ export function connectCity({ endpoint: address, confirmedHost, city, ticket, ro
     }
     if (admitted || message.type === 'error') onMessage(message);
   };
-  socket.onclose = () => { clearTimeout(timer); onClose(); };
+  function close() {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', close);
+    socket.close(1000);
+  }
+  signal?.addEventListener('abort', close, {once: true});
+  socket.onclose = () => {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', close);
+    onClose();
+  };
   return {
-    close: () => { clearTimeout(timer); socket.close(); },
+    close,
     resync() {
       if (admitted && socket.readyState === 1) socket.send(JSON.stringify({ v: 2, type: 'aoi_resync' }));
     },

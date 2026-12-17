@@ -243,13 +243,13 @@ async function checkMobile(browser,baseUrl,boot,viewport){
   await tap('#character-full');
   assert.equal(await page.locator('#character-full').getAttribute('aria-pressed'),'true');
   await tap('#character-cancel');
-  await page.locator('#welcome-language').selectOption('en');
+  await page.locator('#welcome-language').selectOption('en',{force:true});
   await tap('#character-edit');
   assert.equal(await page.locator('#character-full').textContent(),'Full body');
   const layoutEn=await checkCharacterLayout(page);
   await page.screenshot({path:artifact(`character-en-${orientation}.png`)});
   await tap('#character-cancel');
-  await page.locator('#welcome-language').selectOption('zh-CN');
+  await page.locator('#welcome-language').selectOption('zh-CN',{force:true});
   await tap('#character-edit');await tap('#character-cancel');
   assert.equal(await page.locator('#character-edit').evaluate(el=>el===document.activeElement),true);
   evidence.checks.push({name:`character-touch-layout-${orientation}`,passed:true,layout,layoutEn,keyboardFocusOrder:true,scrollReachable:true});
@@ -799,7 +799,7 @@ try{
  assert.deepEqual(errors,[]);
  await page.screenshot({path:artifact('welcome.png')});
  console.log('QA ready');
- assert.match(await page.locator('#start-button').textContent(),/^单人游戏$/);
+ assert.match(await page.locator('#start-button').textContent(),/^进入世界$/);
  await page.locator('#start-button').click();
  await page.locator('#character-confirm').click();
  await page.locator('#topbar').waitFor();

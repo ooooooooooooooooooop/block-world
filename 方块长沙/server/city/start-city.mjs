@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, readFile, readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { isIP } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCityContext, loadCityPack, parseEnabledCities } from '../../src/city-context.mjs';
@@ -9,7 +10,7 @@ import { createCityGateway, HANDSHAKE_BYTES } from './city-gateway.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const guid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const closeCodes = { PROBE_COMPLETE: 1000, SERVER_FULL: 1013, GATEWAY_CLOSED: 1001, MESSAGE_TOO_LARGE: 1009 };
+const closeCodes = {PROBE_COMPLETE: 1000, ROOM_LEFT: 1000, SERVER_FULL: 1013, GATEWAY_CLOSED: 1001, MESSAGE_TOO_LARGE: 1009};
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 export async function readCityDirectory(enabledCities) {
@@ -38,7 +39,7 @@ function frame(opcode, payload) {
   return Buffer.concat([header, payload]);
 }
 
-function acceptSocket(socket, head, gateway) {
+function acceptSocket(socket, head, gateway, roomSubject) {
   let closing = false;
   let pending = Buffer.alloc(0);
   let fragments = [];
@@ -64,7 +65,7 @@ function acceptSocket(socket, head, gateway) {
       if (code === 'SLOW_CONSUMER' || code === 'TRANSPORT_ERROR') return socket.destroy();
       close(closeCodes[code] ?? 1008);
     },
-  });
+  }, {roomSubject});
   socket.once('close', () => client.disconnect?.());
   socket.on('drain', () => client.drain?.());
   if (!client.ok) return;
@@ -107,6 +108,7 @@ function acceptSocket(socket, head, gateway) {
             (code >= 3000 && code <= 4999))) return close(1002);
           try { utf8.decode(payload.subarray(2)); } catch { return close(1007); }
         }
+        if (payload.length >= 2 && payload.readUInt16BE() === 1000) client.leaveRoom?.();
         return end(payload);
       }
       if (opcode === 9) {
@@ -132,8 +134,35 @@ function acceptSocket(socket, head, gateway) {
   if (head.length) consume(head);
 }
 
-export async function listenCity({ host = '127.0.0.1', port = 4181, allowedOrigins = [], ...options }) {
+function roomCookieName(origin) {
+  if (origin?.startsWith('https:')) return '__Host-city-room';
+  if (origin && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname)) return 'city-room-dev';
+  return null;
+}
+
+async function readRoomBody(request) {
+  if (!/^application\/json(?:\s*;|$)/i.test(request.headers['content-type'] ?? '')) {
+    return {status: 415, code: 'ROOM_JSON_REQUIRED'};
+  }
+  if (Number(request.headers['content-length']) > 2048) return {status: 413, code: 'ROOM_REQUEST_TOO_LARGE'};
+  const chunks = [];
+  let size = 0;
+  try {
+    for await (const chunk of request.iterator({destroyOnReturn: false})) {
+      size += chunk.length;
+      if (size > 2048) return {status: 413, code: 'ROOM_REQUEST_TOO_LARGE'};
+      chunks.push(chunk);
+    }
+    return {body: JSON.parse(utf8.decode(Buffer.concat(chunks)))};
+  } catch {
+    return {status: 400, code: 'INVALID_ROOM_REQUEST'};
+  }
+}
+
+export async function listenCity({ host = '127.0.0.1', port = 4181, allowedOrigins = [], trustedRoomProxies = [], ...options }) {
   const origins = new Set(allowedOrigins);
+  const proxies = new Set(trustedRoomProxies);
+  if ([...proxies].some(value => !isIP(value))) throw new TypeError('Invalid trusted room proxy address');
   for (const origin of origins) {
     const url = new URL(origin);
     if (url.origin !== origin || !['http:', 'https:'].includes(url.protocol)) throw new TypeError('Invalid origin');
@@ -141,7 +170,41 @@ export async function listenCity({ host = '127.0.0.1', port = 4181, allowedOrigi
   const gateway = createCityGateway(options);
   const maxConnections = options.maxConnections ?? 180;
   const httpOptions = { headersTimeout: 5000, requestTimeout: 10000, maxHeaderSize: 8192, connectionsCheckingInterval: 1000 };
+  async function roomRequest(request, response) {
+    const respond = (status, body, headers) => {
+      response.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer', ...headers});
+      response.end(JSON.stringify(body));
+    };
+    if (!gateway.rooms) return respond(404, {code: 'ROOM_UNAVAILABLE'});
+    const {origin, host: requestHost, 'sec-fetch-site': fetchSite, authorization, cookie} = request.headers;
+    const requestOrigin = origin ?? (request.method === 'GET' ? [...origins].find(value => new URL(value).host === requestHost) : null);
+    const cookieName = origins.has(requestOrigin) && roomCookieName(requestOrigin);
+    if (!cookieName || (fetchSite && fetchSite !== 'same-origin')) {
+      return respond(403, {code: 'ROOM_ORIGIN_REQUIRED'});
+    }
+    const data = request.method === 'POST' ? await readRoomBody(request) : {};
+    if (data.status) return respond(data.status, {code: data.code}, {Connection: 'close'});
+    const subject = gateway.rooms.cookieSubject(cookie, cookieName);
+    const remote = request.socket.remoteAddress?.replace(/^::ffff:(?=[\d.]+$)/, '');
+    const forwarded = request.headers['x-block-client-ip'];
+    const peer = proxies.has(remote) && typeof forwarded === 'string' && isIP(forwarded) ? forwarded : remote;
+    const {status, body, subject: issued} = gateway.handleRoomRequest({method: request.method, path: request.url,
+      body: data.body, subject, authorization, peer});
+    const secure = cookieName.startsWith('__Host-') ? '; Secure' : '';
+    const headers = issued ? {'Set-Cookie': cookieName + '=' + gateway.rooms.issueSession(issued) +
+      '; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400' + secure} : undefined;
+    respond(status, body, headers);
+  }
   const server = createServer(httpOptions, (request, response) => {
+    if (/^\/api\/rooms(?:[/?]|$)/.test(request.url)) {
+      void roomRequest(request, response).catch(() => {
+        if (response.headersSent) return response.destroy();
+        response.writeHead(500, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'});
+        response.end(JSON.stringify({code: 'ROOM_UNAVAILABLE'}));
+      });
+      return;
+    }
     const healthy = request.method === 'GET' && request.url === '/health';
     const needsUpgrade = request.method === 'GET' && request.url === '/city';
     response.writeHead(healthy ? 200 : needsUpgrade ? 426 : 404, {
@@ -171,7 +234,9 @@ export async function listenCity({ host = '127.0.0.1', port = 4181, allowedOrigi
     const accept = createHash('sha1').update(key + guid).digest('base64');
     socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
       `Sec-WebSocket-Accept: ${accept}\r\n\r\n`);
-    acceptSocket(socket, head, gateway);
+    const cookieName = roomCookieName(origin);
+    const roomSubject = cookieName && gateway.rooms?.cookieSubject(request.headers.cookie, cookieName);
+    acceptSocket(socket, head, gateway, roomSubject);
   });
   try {
     await once(server.listen(port, host), 'listening');
@@ -223,7 +288,8 @@ async function main(env) {
   const enabledCities = env.ENABLED_CITIES ?? 'changsha';
   const host = env.CITY_HOST ?? '127.0.0.1';
   const port = Number(env.CITY_PORT ?? '4181');
-  if (!Number.isInteger(port) || port < 0 || port > 65535 || !['true', 'false'].includes(env.ALLOW_GUESTS ?? 'false')) {
+  const flags = [env.ALLOW_GUESTS, env.ENABLE_MANAGED_ROOMS, env.MANAGED_ROOMS_CREATE];
+  if (!Number.isInteger(port) || port < 0 || port > 65535 || flags.some(value => value !== undefined && !['true', 'false'].includes(value))) {
     throw new TypeError('Invalid city configuration');
   }
   const expectedAudience = env.CITY_AUDIENCE || 'wss://localhost/city';
@@ -234,6 +300,8 @@ async function main(env) {
   const entry = await listenCity({ host, port, directory, enabledCities, expectedAudience, publicKeyPem, outboxPath,
     allowGuests: env.ALLOW_GUESTS === 'true', lineCap: Number(env.LINE_CAP ?? '30'),
     maxConnections: Number(env.MAX_CONNECTIONS ?? '120'),
+    managedRooms: env.ENABLE_MANAGED_ROOMS === 'true' ? {createEnabled: env.MANAGED_ROOMS_CREATE !== 'false'} : false,
+    trustedRoomProxies: (env.ROOM_TRUSTED_PROXIES ?? '').split(',').map(value => value.trim()).filter(Boolean),
     allowedOrigins: (env.ALLOWED_ORIGINS ?? '').split(',').map(value => value.trim()).filter(Boolean),
   });
   let stopping = false;

@@ -1,6 +1,7 @@
 
 import {decodePlayerAppearance, normalizePlayerAppearance, PLAYER_APPEARANCE_OPTIONS} from './player-appearance.mjs';
 import {getLocale, t} from './i18n.mjs';
+import {formatSpawnLabel, pickSpawnPreset, resolveSpawnPresets} from './spawn-presets.mjs';
 import {CHARACTER_V2_OPTIONS, validateCharacterNickname,
   createCharacterCreationSession, createCharacterIdentityPreview} from './character-creator-v2.mjs';
 import {BODY_MORPH_DEFAULTS, decodeDecalPixels, encodeDecalPixels} from './character-freedom.mjs';
@@ -67,6 +68,7 @@ function baseColor(identity, slot) {
 }
 
 export function bindCharacterCreator({document, getAppearance, onConfirm, isNewSave = () => true,
+  spawnPresets, initialSpawnId = 'random', cityName,
   previewFactory = createCharacterIdentityPreview, observeSize = callback => new ResizeObserver(callback)}) {
   const $ = id => document.getElementById(id);
   const welcome = $('welcome'), actions = $('welcome-actions'), editor = $('character-editor');
@@ -437,8 +439,34 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
   label($('character-cancel'), '返回');
   localized.push([status, '预览暂不可用，仍可选择外观。'], [$('character-title'), '方块世界'],
     [next, '下一步'], [adjust, '← 返回微调'],
-    [$('character-confirm'), '确认落户 · 进入长沙'], [$('character-resident-title'), '市民名片'],
-    [$('character-resident-place'), '长沙 · 五一广场']);
+    [$('character-confirm'), '确认落户 · 进入长沙'], [$('character-resident-title'), '市民名片']);
+
+  const place = $('character-resident-place');
+  place.textContent = '';
+  const placeLabel = element('label', place);
+  const placeSelect = element('select', place);
+  placeLabel.htmlFor = placeSelect.id = 'character-spawn-preset';
+  let choices = [], cityLabel, includeSpawn;
+  function setupPlaces(list, initial, city) {
+    includeSpawn = list !== undefined;
+    choices = resolveSpawnPresets({spawnPresets: list});
+    cityLabel = city;
+    placeSelect.textContent = '';
+    for (const id of ['random', ...choices.map(preset => preset.id)]) {
+      element('option', placeSelect).value = id;
+    }
+    placeSelect.value = initial === 'random' ? initial : pickSpawnPreset(choices, initial).id;
+  }
+
+  function localizePlaces() {
+    const lang = getLocale();
+    const english = lang.startsWith('en');
+    placeLabel.textContent = [cityLabel, english ? 'Starting location' : '落户地点'].filter(Boolean).join(' · ');
+    for (const option of placeSelect.children) {
+      option.textContent = option.value === 'random' ? (english ? 'Random district' : '随机片区') :
+        formatSpawnLabel(pickSpawnPreset(choices, option.value), lang);
+    }
+  }
 
   function showAngle(angle) {
     session.setAngle(angle);
@@ -608,6 +636,7 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
   function newSave() { return typeof isNewSave === 'function' ? isNewSave() : isNewSave; }
 
   function locale() {
+    localizePlaces();
     for (const [node, caption] of localized) node.textContent = t(caption);
     for (const [node, caption, attribute] of ariaLabels) node.setAttribute(attribute, t(caption));
     zoom.textContent = t(boardScroll.classList.contains('is-zoomed') ? '缩小' : '放大');
@@ -641,8 +670,10 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     try { update(); } catch { previewUnavailable(); }
   }
 
-  function open({enter = false, onCreated} = {}) {
+  function open({enter = false, onCreated, spawnPresets: list = spawnPresets,
+    initialSpawnId: initial = initialSpawnId, cityName: city = cityName} = {}) {
     if (session || creationConfirmed || !newSave() || welcome.hidden) return;
+    setupPlaces(list, initial, city);
     enterOnConfirm = enter;
     afterConfirm = onCreated;
     landingDate = new Date();
@@ -735,8 +766,9 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
     const identity = session.identity;
     const resume = afterConfirm;
     creationConfirmed = true;
+    const spawnId = pickSpawnPreset(choices, placeSelect.value).id;
     close();
-    onConfirm(identity, {enter: enterOnConfirm});
+    onConfirm(identity, includeSpawn ? {enter: enterOnConfirm, spawnId} : {enter: enterOnConfirm});
     resume?.();
   }
 
@@ -757,7 +789,7 @@ export function bindCharacterCreator({document, getAppearance, onConfirm, isNewS
   editor.addEventListener('keydown', event => {
     if (!session || event.key === 'Escape') return;
     if (event.key === 'Tab') {
-      const focusable = [...editor.querySelectorAll('button:not(:disabled), input:not(:disabled), [tabindex]')]
+      const focusable = [...editor.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex]')]
         .filter(node => node.tabIndex >= 0 && node.getClientRects().length && !node.closest('[inert]') &&
           document.defaultView.getComputedStyle(node).visibility === 'visible');
       const first = focusable[0], last = focusable.at(-1);

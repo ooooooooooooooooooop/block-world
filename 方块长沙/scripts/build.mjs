@@ -32,6 +32,7 @@ for(const id of enabledCities){
 }
 const cityDescriptors=cityPacks.map(({context})=>({
  id:context.id,packVersion:context.manifest.packVersion,networkHash:context.networkHash,demo:context.manifest.demo,
+ defaultSpawnPresetId:context.defaultSpawnPresetId,spawnPresets:context.spawnPresets,
  ...(target==='public'?{name:context.manifest.name}:{}),
 }));
 await mkdir(resolve(root,'build'),{recursive:true});

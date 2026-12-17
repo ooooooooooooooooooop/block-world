@@ -1,0 +1,32 @@
+# Inside a dedicated HTTPS server block. Define city_backend in http {}
+# pointing at the gateway on a trusted network (port 4181).
+# For private service set auth_basic and auth_basic_user_file at server scope.
+# Define in http {} to forward only gateway-issued bearer credentials:
+# map $http_authorization $community_bearer { default ""; "~^Bearer " $http_authorization; }
+location ~ ^/(?:__game_|__lan(?:/|$)) {
+    return 404;
+}
+location = /health {
+    auth_basic off;
+    proxy_pass http://city_backend;
+}
+location = /city {
+    proxy_pass http://city_backend;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header Authorization "";
+    proxy_read_timeout 1h;
+    access_log off;
+}
+location ~ ^/api/rooms(?:/|$) {
+    proxy_pass http://city_backend;
+    proxy_set_header Host $host;
+    proxy_set_header Authorization $community_bearer;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    access_log off;
+}
+location / {
+    return 404;
+}

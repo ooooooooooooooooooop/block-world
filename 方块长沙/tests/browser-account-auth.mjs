@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {mkdir} from 'node:fs/promises';
+import {join} from 'node:path';
 import http from 'node:http';
 import {once} from 'node:events';
 import {withFishingBrowser} from './browser-fishing.mjs';
@@ -155,9 +157,10 @@ await withFishingBrowser(async (browser, staticOrigin) => {
     await page.waitForURL(origin+'/');
   };
   try {
-    await page.addInitScript(origin=>Object.defineProperty(window,'__BLOCK_CHANGSHA_BUILD__',{
+    const enableFixture=target=>target.addInitScript(origin=>Object.defineProperty(window,'__BLOCK_CHANGSHA_BUILD__',{
       get:()=>({onlineEnabled:true,apiBaseUrl:origin,target:'local'}),set(){}
     }),origin);
+    await enableFixture(page);
     for(const [provider,pattern] of [['google','https://accounts.google.com/**'],['github','https://github.com/**']]) {
       await page.route(pattern,route=>{
         const state=new URL(route.request().url()).searchParams.get('state');
@@ -170,13 +173,34 @@ await withFishingBrowser(async (browser, staticOrigin) => {
     await page.evaluate(()=>navigator.serviceWorker.register('/sw.js'));
     await page.waitForFunction(()=>navigator.serviceWorker.controller!==null,undefined,{timeout:90000});
     await el('auth-google').waitFor();
+    if(process.env.AUTH_SCREENSHOT_DIR){
+      await mkdir(process.env.AUTH_SCREENSHOT_DIR,{recursive:true});
+      await page.setViewportSize({width:1280,height:800});
+      await page.screenshot({path:join(process.env.AUTH_SCREENSHOT_DIR,'auth-clean-desktop.png')});
+      const phone=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
+      try{
+        await enableFixture(phone);
+        await phone.goto(origin,{waitUntil:'domcontentloaded'});
+        await phone.locator('#welcome-account').tap();
+        await phone.locator('#auth-github').waitFor();
+        await phone.screenshot({path:join(process.env.AUTH_SCREENSHOT_DIR,'auth-clean-mobile.png')});
+      }finally{await phone.close();}
+    }
     for(const [width,height] of [[320,568],[375,667],[390,844],[1280,800]]) {
       await page.setViewportSize({width,height});
       for(const locale of ['en','zh-CN']) {
         await page.keyboard.press('Escape');
-        await page.locator('#welcome-language').selectOption(locale);
+        await page.locator('#welcome-language').selectOption(locale,{force:true});
         await open();
         assert.equal(await el('auth-google').textContent(),locale==='en'?'Continue with Google':'使用 Google 继续');
+        assert.equal(await el('auth-google').locator('svg').count(),1);
+        assert.equal(await el('auth-github').locator('svg').count(),1);
+        assert.equal(await el('account-title').innerText(),locale==='en'?'Sign in':'登录');
+        assert.equal(await field('identifier').isVisible(),true);
+        assert.equal(await field('password').isVisible(),true);
+        assert.equal(await field('code').isVisible(),false);
+        assert.equal(await page.locator('#auth-email,#auth-password').count(),0);
+        assert.equal(await el('profile-export').isVisible(),false);
         const layout=await el('account-panel').evaluate(panel=>{
           const r=panel.getBoundingClientRect();
           return {fits:r.left>=0 && r.right<=innerWidth && panel.scrollWidth<=panel.clientWidth && document.documentElement.scrollWidth<=innerWidth,
@@ -185,15 +209,15 @@ await withFishingBrowser(async (browser, staticOrigin) => {
         });
         assert.ok(layout.fits && layout.touch && layout.font>=16,JSON.stringify(layout));
       }
+      await click('account-register-mode');
       await field('email').fill('invalid');
       await click('auth-send'); await expectField('email','请输入有效的邮箱地址。');
       await page.evaluate(()=>navigator.clipboard.writeText('000042'));
       await field('code').focus(); await page.keyboard.press('Control+a'); await page.keyboard.press('Control+v');
       assert.equal(await field('code').inputValue(),'000042');
+      await click('auth-back');
       console.log('PASS '+width+'x'+height+' · Chinese/English, no horizontal overflow, 44px targets, 16px input');
     }
-    await el('auth-email').focus(); await page.keyboard.press('ArrowRight');
-    assert.equal(await el('auth-password').getAttribute('aria-pressed'),'true');
     await field('identifier').fill('old-player'); await field('password').fill('incorrect');
     await click('account-submit'); await expectField('password','邮箱、账号或密码有误');
     await field('password').fill('example-password'); await complete();
@@ -207,6 +231,7 @@ await withFishingBrowser(async (browser, staticOrigin) => {
     await expectField('email','此邮箱已被其他账号使用。');
     await enterCode('old@example.test'); await complete(); assert.equal(await el('auth-bind').isVisible(),false);
     await logout();
+    await click('account-register-mode');
     state.cooldown=true;
     await field('email').fill('retry@example.test'); await click('auth-send');
     await page.waitForFunction(()=>/请在 [12] 秒后重试/.test(document.querySelector('#auth-send').textContent));
@@ -214,7 +239,7 @@ await withFishingBrowser(async (browser, staticOrigin) => {
     await page.waitForTimeout(2100);
     await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
     assert.equal(await el('auth-send').isEnabled(),true);
-    await click('account-register-mode'); await field('email').fill('oops'); await click('auth-send');
+    await field('email').fill('oops'); await click('auth-send');
     await expectField('email','请输入有效的邮箱地址。');
     await enterCode('new@example.test');
     await field('code').fill('42'); await click('account-submit'); await expectField('code','请输入 6 位数字验证码');
@@ -227,13 +252,14 @@ await withFishingBrowser(async (browser, staticOrigin) => {
     await field('inviteCode').fill('invite'); await complete();
     await click('auth-copy'); assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'once-register');
     await click('auth-saved'); await logout();
-    await enterCode('new@example.test'); await field('code').fill('111111');
+    await click('auth-reset'); await click('auth-back'); await click('auth-reset');
+    await enterCode('new@example.test'); await field('password').fill('example-password');
+    await field('code').fill('111111');
     await click('account-submit'); await expectField('code','验证码错误，请重新输入。');
     await field('code').fill('999999'); await click('account-submit'); await expectField('code','验证码已过期或次数已用尽，请重新发送。');
-    await field('code').fill('000042'); await complete(); await logout();
-    await click('auth-reset'); await enterCode('new@example.test'); await field('password').fill('example-password'); await complete();
+    await field('code').fill('000042'); await complete();
     assert.equal(await el('profile-recovery').inputValue(),'once-reset'); await click('auth-saved'); await logout();
-    console.log('PASS password, legacy email binding, code paste, invite registration, recovery copy, email login, reset and field focus');
+    console.log('PASS password, legacy email binding, code paste, invite registration, recovery copy, reset and field focus');
     for(const [provider,flow] of [['google','ok'],['github','invite'],['google','email_confirmation'],['github','error']]) {
       await oauth(provider,flow);
       if(flow==='error') {
@@ -250,14 +276,15 @@ await withFishingBrowser(async (browser, staticOrigin) => {
     await el('auth-error').getByText('该第三方账号或邮箱存在绑定冲突，请使用原方式登录。',{exact:true}).waitFor();
     state.identityConflict=false; state.pending.clear(); await click('account-submit');
     await el('auth-error').getByText('登录确认已过期，请重新登录。',{exact:true}).waitFor();
-    await visit(); await oauth('github','invite'); await click('auth-cancel'); await el('auth-email').waitFor();
+    await visit(); await oauth('github','invite'); await click('auth-cancel'); await field('identifier').waitFor();
     assert.ok(state.calls.includes('DELETE /v1/oauth/pending'));
     console.log('PASS provider navigation, cookie-bound 303 callbacks, clean fragment, invite and email pending, cancel, refresh and CSRF logout');
+    await click('auth-reset');
     state.enabled=false;
     await field('email').fill('disabled@example.test'); await click('auth-send');await el('auth-disabled').waitFor();
     state.google=false; state.alias=false; await visit();
     await el('auth-disabled').waitFor();assert.equal(await el('auth-google').isVisible(),false);
-    assert.equal(await el('auth-password').getAttribute('aria-pressed'),'true');
+    assert.equal(await field('identifier').isVisible(),true);
     assert.ok(state.calls.includes('GET /v1/capabilities'));
     state.capabilityFailure=true;
     await visit();await el('auth-retry').waitFor();
@@ -274,7 +301,7 @@ await withFishingBrowser(async (browser, staticOrigin) => {
     assert.deepEqual(authCacheKeys,[]);
     console.log('PASS controlled service worker leaves both account routes out of Cache Storage; retry and registration modes');
     const count=state.calls.length;
-    await visit('?offline=1');await el('profile-export').waitFor();await page.keyboard.press('Escape');
+    await visit('?offline=1');await page.locator('.account-archive-details summary').click();await el('profile-export').waitFor();await page.keyboard.press('Escape');
     await click('start-button');await el('character-editor').waitFor();assert.equal(state.calls.length,count);
     assert.deepEqual(errors,[]);
     console.log('PASS email 503, hidden provider, direct API fallback and offline play without authentication traffic');

@@ -1,4 +1,5 @@
 import { sha256Bytes } from './browser-crypto.mjs';
+import { resolveSpawnPresets } from './spawn-presets.mjs';
 
 const CITY_ID = /^[a-z][a-z0-9-]{1,31}$/;
 const LOCAL_ID = /^[^:\s\u0000-\u001f\u007f]+$/u;
@@ -116,9 +117,39 @@ function packPath(value, label, json = false) {
   return value;
 }
 
+function validateSpawnPresets({spawnPresets, defaultSpawnPresetId}) {
+  if (spawnPresets === undefined || (Array.isArray(spawnPresets) && !spawnPresets.length)) {
+    check(defaultSpawnPresetId === undefined, 'defaultSpawnPresetId requires a preset');
+    return;
+  }
+  check(Array.isArray(spawnPresets), 'spawnPresets must be a list');
+  for (const preset of spawnPresets) {
+    fields(preset, ['id', 'name', 'vibe', 'target', 'expectedChunk', 'sourceRef'], 'spawn preset');
+    check(matches(/^[a-z][a-z0-9-]*$/, preset.id) && preset.id !== 'random', 'Invalid spawn preset ID');
+    for (const key of ['name', 'vibe']) {
+      fields(preset[key], ['zh', 'en'], 'spawn preset ' + key);
+      check(text(preset[key].zh) && text(preset[key].en), 'Missing localized spawn preset ' + key);
+    }
+    check(matches(/^-?\d+_-?\d+$/, preset.expectedChunk) && text(preset.sourceRef),
+      'Invalid spawn preset expectedChunk or sourceRef');
+    const target = preset.target;
+    if (target?.kind === 'world-start') {
+      fields(target, ['kind'], 'world-start target');
+    } else {
+      fields(target, ['kind', 'poiId', 'anchorId'], 'anchor target');
+      check(target.kind === 'anchor' && matches(LOCAL_ID, target.poiId) &&
+        matches(/^[^\s:]+(?::[^\s:]+)*$/u, target.anchorId), 'Invalid spawn preset anchor target');
+    }
+  }
+  const ids = spawnPresets.map(preset => preset.id);
+  unique(ids, text, 'spawn preset IDs');
+  check(ids.includes(defaultSpawnPresetId), 'Unknown defaultSpawnPresetId');
+}
+
 function validateManifest(manifest) {
   fields(manifest, ['id', 'name', 'packVersion', 'engineApi', 'sources', 'licenses', 'overrides',
-    'world', 'demo', 'network', 'assets', 'localAssets'], 'manifest');
+    'world', 'demo', 'network', 'assets', 'localAssets', 'spawnPresets', 'defaultSpawnPresetId'], 'manifest');
+  validateSpawnPresets(manifest);
   validateCityId(manifest.id);
   check(text(manifest.name), 'manifest.name is required');
   check(matches(/^\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?$/i, manifest.packVersion), 'Invalid manifest.packVersion');
@@ -322,6 +353,8 @@ export class CityContext {
     }
     this.id = manifest.id;
     this.manifest = manifest;
+    this.spawnPresets = Object.freeze(resolveSpawnPresets(manifest));
+    this.defaultSpawnPresetId = this.spawnPresets[0].id;
     this.world = data.world ?? null;
     this.packHash = hash({ manifest, overrides, data });
     this.networkHash = hash({

@@ -308,6 +308,8 @@ test('English covers economy products, activities, fishing species, currency and
 test('account errors and the resend countdown switch language with the form', () => {
   try {
     setLocale('en');
+    assert.equal(t('忘记密码？'), 'Forgot password?');
+    assert.equal(t('输入您的邮箱或用户名'), 'Enter your email or username');
     assert.equal(t('邮箱、账号或密码有误'), 'Incorrect email, username or password.');
     assert.equal(t('登录确认已过期，请重新登录。'), 'Your sign-in confirmation expired. Sign in again.');
     assert.equal(t('此账号已绑定邮箱，无需重复绑定。'), 'This account already has a linked email address.');

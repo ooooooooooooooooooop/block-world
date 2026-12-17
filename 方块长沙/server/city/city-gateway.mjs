@@ -5,6 +5,7 @@ import {CARPOOL_BOARD_RANGE, peerIdOK} from '../../src/room-protocol.mjs';
 import {createNoodleShopShift, isNearNoodleShop, NOODLE_SHOPS, NOODLE_STATIONS} from '../../src/noodle-shop.mjs';
 import {vehicleSpec} from '../../src/vehicle-contract.mjs';
 import {createAoiGrid} from './aoi-grid.mjs';
+import {createManagedRooms} from './managed-rooms.mjs';
 
 export const CITY_PROTOCOL_VERSION = 2;
 export const HANDSHAKE_BYTES = 4096;
@@ -185,7 +186,7 @@ function openOutbox(path, audience) {
 export function createCityGateway({
   directory, enabledCities, expectedAudience, expectedIssuer, publicKeyPem, allowGuests = false,
   lineCap = 30, maxConnections = 180, now = Date.now, outboxPath, guestResumeKey = randomBytes(32),
-  audit = () => {}, sweepIntervalMs = 250,
+  audit = () => {}, sweepIntervalMs = 250, managedRooms: roomOptions,
 } = {}) {
   if (!endpointOK(expectedAudience) || !Number.isSafeInteger(lineCap) || lineCap < 1 ||
       !Number.isSafeInteger(maxConnections) || maxConnections < 1 ||
@@ -199,6 +200,21 @@ export function createCityGateway({
   const partitions = new Map(), bans = new Set(), mutes = new Set();
   const auditEvents = [];
   let closed = false, admitted = 0, pendingOrder = null;
+  const managedKey = id => JSON.stringify(['managed', id]);
+  const rooms = roomOptions ? createManagedRooms({
+    capacity: Math.min(8, lineCap, maxConnections), ...(roomOptions === true ? {} : roomOptions),
+    audience: expectedAudience, catalog, now,
+    occupancy(id) {
+      const line = partitions.get(managedKey(id))?.lines.values().next().value;
+      const subjects = new Set();
+      let active = 0;
+      for (const member of line?.members.values() ?? []) {
+        if (member.client) active++;
+        if (member.client || member.reservedUntil > now()) subjects.add(member.roomSubject);
+      }
+      return {active, total: subjects.size, subjects};
+    },
+  }) : null;
 
   function guestIdentity(token) {
     if (token === undefined) {
@@ -349,6 +365,7 @@ export function createCityGateway({
     const member = client.member;
     if (member) {
       admitted--;
+      if (member.line.partition.roomId) rooms.touch(member.line.partition.roomId);
       member.client = null;
       member.line.grid.forgetSubscriber(member.id);
       member.line.grid.removeActor(member.id);
@@ -361,9 +378,10 @@ export function createCityGateway({
   }
 
   function chooseLine(partition, message) {
-    if (partition.roomCode && partition.lines.size) {
+    if ((partition.roomCode || partition.roomId) && partition.lines.size) {
       const [line] = partition.lines.values();
-      return line.members.size < lineCap ? {ok: true, line} : fail('LINE_FULL');
+      return line.members.size < (partition.capacity ?? lineCap) ? {ok: true, line} :
+        fail(partition.roomId ? 'ROOM_FULL' : 'LINE_FULL');
     }
     if (message.lineId !== undefined) {
       const line = partition.lines.get(message.lineId);
@@ -385,6 +403,7 @@ export function createCityGateway({
 
   function admit(client, message) {
     if (message.type !== 'hello' || Object.hasOwn(message, 'actorId') ||
+        (Object.hasOwn(message, 'admission') && ['roomCode', 'lineId', 'ticket', 'resumeToken'].some(key => Object.hasOwn(message, key))) ||
         (message.roomCode !== undefined && (typeof message.roomCode !== 'string' ||
           !/^[A-Z0-9]{4,8}$/.test(message.roomCode) || message.lineId !== undefined)) ||
         (message.lineId !== undefined && (!Number.isSafeInteger(message.lineId) || message.lineId < 1)) ||
@@ -401,7 +420,13 @@ export function createCityGateway({
     if (!hashOK(networkHash) || versions.get(packVersion) !== networkHash) return fail('PACK_MISMATCH');
     const at = now();
     let owner, guestToken;
-    if (Object.hasOwn(message, 'ticket')) {
+    let managed;
+    if (Object.hasOwn(message, 'admission')) {
+      if (!rooms) return fail('ROOM_UNSUPPORTED');
+      managed = rooms.inspect(message, client.roomSubject);
+      if (managed.code) return fail(managed.code);
+      owner = 'room:' + managed.roomId + ':' + managed.owner;
+    } else if (Object.hasOwn(message, 'ticket')) {
       if (!key) return fail('INVALID_TICKET');
       const result = verifyCityTicket(message.ticket, {publicKeyPem: key, expectedAudience, expectedIssuer,
         expectedCity: cityId, nowMs: at, consumedJtis: tickets});
@@ -415,7 +440,8 @@ export function createCityGateway({
       owner = 'guest:' + guest.id;
     }
     if (bans.has(owner)) return fail('BANNED');
-    const partitionKey = JSON.stringify(roomCode ? [cityId, networkHash, roomCode] : [cityId, networkHash]);
+    const partitionKey = managed ? managedKey(managed.roomId) :
+      JSON.stringify(roomCode ? [cityId, networkHash, roomCode] : [cityId, networkHash]);
     let member = members.get(owner);
     if (member?.client) return fail('ALREADY_CONNECTED');
     if (member?.reservedUntil <= at) {
@@ -426,18 +452,27 @@ export function createCityGateway({
       (message.lineId === undefined || message.lineId === member.line.id);
     if (!member && members.size >= maxConnections) return fail('SERVER_FULL');
     if (!resumable) {
-      const partition = partitions.get(partitionKey) ?? {key: partitionKey, cityId, networkHash, roomCode, lines: new Map(), nextLine: 1};
+      const partition = partitions.get(partitionKey) ?? {key: partitionKey, cityId, networkHash, roomCode,
+        roomId: managed?.roomId, capacity: managed?.capacity, lines: new Map(), nextLine: 1};
+      if (managed) {
+        for (const line of partition.lines.values()) {
+          for (const candidate of line.members.values()) {
+            if (!candidate.client && candidate.reservedUntil <= at) release(candidate);
+          }
+        }
+      }
       const selection = chooseLine(partition, message);
       if (!selection.ok) return selection;
       const {line} = selection;
       const oldMember = member;
       const id = createHash('sha256').update(JSON.stringify([expectedAudience, partitionKey, owner])).digest('hex').slice(0, 40);
-      member = {id, owner, line, position: null, shop: null,
+      member = {id, owner, line, position: null, shop: null, roomSubject: managed?.owner,
         appearance: message.appearance ?? {}, client};
       line.members.set(member.id, member);
       if (oldMember) release(oldMember);
       members.set(owner, member);
     }
+    managed?.consume();
     member.client = client;
     member.reservedUntil = null;
     client.member = member;
@@ -445,8 +480,8 @@ export function createCityGateway({
     const {line, id} = member;
     if (member.position) setPosition(member, member.position);
     send(client, {type: 'welcome', actorId: id, cityId, packVersion, networkHash, lineId: line.id,
-      ...(roomCode && {roomCode}),
-      lineEpoch: line.lineEpoch, resumed: resumable, guest: Boolean(guestToken), resumeToken: guestToken,
+      ...(roomCode && {roomCode}), ...(managed && {roomId: managed.roomId}),
+      lineEpoch: line.lineEpoch, resumed: Boolean(resumable), guest: Boolean(guestToken || managed), resumeToken: guestToken,
       capabilities: (message.capabilities ?? []).filter(value => ['carpool', 'noodles'].includes(value))});
     if (!client.closed) {
       if (member.shop) publishShop(member.shop, line);
@@ -680,6 +715,8 @@ export function createCityGateway({
 
   function sweep() {
     const at = now();
+    rooms?.sweep(at);
+    closeExpiredRooms();
     for (const client of connections) {
       if (!client.member && at >= client.deadline) disconnect(client, 'AUTH_TIMEOUT');
       else if (client.blockedAt !== null && at - client.blockedAt >= STALL_MS) disconnect(client, 'SLOW_CONSUMER');
@@ -696,10 +733,29 @@ export function createCityGateway({
     }
   }
 
+  function closeExpiredRooms() {
+    if (!rooms) return;
+    for (const member of members.values()) {
+      const {roomId} = member.line.partition;
+      if (roomId && !rooms.isOpen(roomId)) {
+        if (member.client) {
+          send(member.client, {type: 'error', code: 'ROOM_EXPIRED'});
+          disconnect(member.client, 'ROOM_EXPIRED', false);
+        } else release(member);
+      }
+    }
+  }
+
   const timer = sweepIntervalMs && setInterval(sweep, sweepIntervalMs);
   timer?.unref?.();
   return Object.freeze({
-    open(transport) {
+    rooms,
+    handleRoomRequest(request) {
+      const response = rooms?.handle(request);
+      closeExpiredRooms();
+      return response;
+    },
+    open(transport, {roomSubject} = {}) {
       if (typeof transport?.send !== 'function' || typeof transport?.close !== 'function') throw new TypeError('Invalid transport');
       if (closed || connections.size >= maxConnections) {
         const code = closed ? 'GATEWAY_CLOSED' : 'SERVER_FULL';
@@ -707,7 +763,7 @@ export function createCityGateway({
         try { transport.close(code); } catch { /* Peer gone. */ }
         return fail(code);
       }
-      const client = {transport, member: null, deadline: now() + HANDSHAKE_MS, blockedAt: null, closed: false,
+      const client = {transport, roomSubject, member: null, deadline: now() + HANDSHAKE_MS, blockedAt: null, closed: false,
         messages: [], positions: [], chats: [], frames: [], reliable: [], receipts: new Set(), queuedBytes: 0, dirty: false};
       connections.add(client);
       return Object.freeze({ok: true, receive: raw => receive(client, raw),
@@ -715,6 +771,9 @@ export function createCityGateway({
           if (client.closed) return;
           client.blockedAt = null;
           flush(client);
+        },
+        leaveRoom() {
+          if (client.member?.line.partition.roomId) disconnect(client, 'ROOM_LEFT', false);
         },
         disconnect: () => disconnect(client, 'DISCONNECTED')});
     },

@@ -44,9 +44,9 @@ async function openPlayer(locale,name) {
   });
   await page.goto(new URL('?debug=1',baseUrl).href);
   await page.locator('#welcome[data-boot-state="ready"]').waitFor({timeout:120_000});
-  await page.locator('#welcome-language').selectOption(locale);
+  await page.locator('#welcome-language').selectOption(locale,{force:true});
   assert.equal(await page.locator('html').getAttribute('lang'),locale);
-  assert.equal(await page.locator('#start-button').textContent(),locale==='en'?'Single player':'单人游戏');
+  assert.equal(await page.locator('#start-button').textContent(),locale==='en'?'Enter world':'进入世界');
   await click(page,'start-button');
   await page.locator('#character-confirm').click();
   await page.locator('#topbar').waitFor();

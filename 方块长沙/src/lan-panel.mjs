@@ -1,6 +1,9 @@
 import { cityServerUrl, createFriendRoomCode, normalizeFriendRoomCode, probeCityServer } from './online-client.mjs';
+import {confirmCommunityEndpoint, parseCommunityEndpoint} from './entry-intent.mjs';
 import { getLocale, localizedText, message, t } from './i18n.mjs';
 import { vehicleSpec } from './vehicle-contract.mjs';
+
+export {mountServerPanel} from './server-panel.mjs';
 
 export function bindCarpoolControls({document, panel, onBoard, onAlight}) {
  const details=document.createElement('div');
@@ -128,13 +131,12 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
   const address = $('online-address');
   let working = false, review, selected, cityAttempt = 0;
   let connected = false, connecting = false, cityStatus = '', accountStatus = '', syncTimer;
-  let roomStatus = '', roomSuffix = '', probeAttempt = 0, probing = false;
+  let roomStatus = '', roomSuffix = '', probeAttempt = 0, probing = false, probeController;
   let sessionGeneration = 0;
-  let mode = 'password', capabilities = null, capabilityFailed = false, methodChosen = false;
+  let mode = 'password', capabilities = null, capabilityFailed = false;
   let challengeId = '', accountEmail = '', fieldError = '', cooldownTimer;
   const deadlines = new Map();
   const fields = form.elements;
-  const defaultMode = () => capabilities?.emailCodeEnabled ? 'login' : 'password';
   const isPending = () => mode === 'invite' || mode === 'email_confirmation';
   const cooldownKey = () => isPending() ? 'oauth-pending' : fields.email.value.trim().toLowerCase();
   const disabledMessage = '邮箱验证码服务暂不可用，可使用密码登录';
@@ -191,12 +193,19 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     const pending = isPending(), password = mode === 'password', binding = mode === 'bind';
     const available = onlineEnabled && !offline && client.apiConfigured;
     const choosing = available && !client.signedIn && !pending;
-    $('account-methods').hidden = !choosing;
+    const headings = {invite:'输入内测邀请码完成建号', email_confirmation:'输入邮箱验证码确认归属',
+      bind:'绑定邮箱', register:'注册', reset_password:'重置密码'};
+    $('account-title').textContent = t(headings[mode] || (client.signedIn || offline || !onlineEnabled ? '账号与档案' : '登录'));
+    $('auth-navigation').hidden = !choosing;
+    $('auth-prompt').textContent = t(password ? '没有账号？' : mode === 'register' ? '已有账号？' : '');
+    $('account-register-mode').hidden = !password;
+    $('auth-back').hidden = password;
+    $('auth-back').textContent = t(mode === 'register' ? '登录' : '返回登录');
+    $('account-methods').hidden = !choosing || !password;
     for (const provider of ['google','github']) $('auth-' + provider).hidden = capabilities?.oauth?.[provider] !== true;
+    document.querySelector('.auth-divider').hidden = $('auth-google').hidden && $('auth-github').hidden;
     $('auth-retry').hidden = !available || !capabilityFailed;
     $('auth-disabled').hidden = !available || (!capabilityFailed && capabilities?.emailCodeEnabled !== false);
-    $('auth-email').setAttribute('aria-pressed', String(!password));
-    $('auth-password').setAttribute('aria-pressed', String(password));
     form.hidden = !available || (client.signedIn && !binding);
     $('account-session').hidden = !client.signedIn || binding;
     $('auth-bind').hidden = Boolean(accountEmail) || !capabilities?.emailCodeEnabled;
@@ -204,21 +213,18 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
       password:password || binding || mode === 'register' || mode === 'reset_password',
       inviteCode:mode === 'invite' || (mode === 'register' && capabilities?.registrationMode === 'invite')};
     for (const [name, show] of Object.entries(visible)) {
-      fields[name].closest('label').hidden = !show;
+      (name === 'password' ? $('auth-password-field') : fields[name].closest('label')).hidden = !show;
       fields[name].readOnly = working;
     }
     $('auth-send').hidden = !visible.code;
+    $('auth-send').parentElement.hidden = !visible.code;
     fields.password.autocomplete = password || binding ? 'current-password' : 'new-password';
-    $('auth-password-label').textContent = t(password ? '密码' : binding ? '当前密码' : '设置新密码');
-    const headings = {invite:'输入内测邀请码完成建号', email_confirmation:'输入邮箱验证码确认归属', bind:'绑定邮箱',
-      register:'注册账号', reset_password:'重置密码'};
-    $('auth-heading').hidden = !headings[mode];
-    $('auth-heading').textContent = t(headings[mode] || '');
+    $('auth-password-label').textContent = t(password ? '密码' : binding ? '当前密码' : mode === 'register' ? '设置密码' : '新密码');
     $('account-submit').textContent = t(pending ? '完成登录' : headings[mode] || '登录');
-    for (const id of ['account-register-mode','auth-reset']) $(id).hidden = !choosing || Boolean(headings[mode]);
-    $('auth-cancel').hidden = !headings[mode];
+    $('auth-reset').hidden = !choosing || !password;
+    $('auth-cancel').hidden = !pending && !binding;
     $('auth-error').textContent = t(fieldError);
-    for (const id of ['auth-google','auth-github','auth-password','auth-email','auth-bind','auth-cancel','auth-reset',
+    for (const id of ['auth-google','auth-github','auth-back','auth-bind','auth-cancel','auth-reset',
       'account-submit', 'account-register-mode', 'account-sync', 'account-logout', 'profile-export',
       'profile-import', 'profile-apply', 'profile-keep-local', 'profile-use-cloud', 'profile-save-copy']) $(id).disabled = working;
     renderCooldown();
@@ -312,23 +318,14 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
   };
 
   function choose(next) {
-    methodChosen = true;
     if (next !== 'password' && !capabilities?.emailCodeEnabled) return accountNotice(disabledMessage);
     if (next === 'register' && capabilities.registrationMode === 'closed') return accountNotice(accountErrors.REGISTRATION_CLOSED);
     switchMode(next);
   }
-  $('auth-email').onclick = () => choose('login');
-  $('auth-password').onclick = () => choose('password');
+  $('auth-back').onclick = () => choose('password');
   $('account-register-mode').onclick = () => choose('register');
   $('auth-reset').onclick = () => choose('reset_password');
   $('auth-bind').onclick = () => choose('bind');
-  for (const id of ['auth-email','auth-password']) $(id).onkeydown = event => {
-    if (!['ArrowLeft','ArrowRight'].includes(event.key)) return;
-    event.preventDefault();
-    const other = $(id === 'auth-email' ? 'auth-password' : 'auth-email');
-    other.focus();
-    other.click();
-  };
   function resumeEntry() {
     const entry = pendingEntry;
     pendingEntry = null;
@@ -341,7 +338,7 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     sessionGeneration++;
     clearReview();
     form.reset();
-    switchMode(defaultMode());
+    switchMode('password');
     accountNotice('已登录。可先核对并同步当前档案。');
     if (result.recoveryCode) {
       $('profile-recovery').value = result.recoveryCode;
@@ -368,7 +365,7 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
   }
   $('auth-cancel').onclick = () => run(async () => {
     if (isPending()) await client.cancelOAuth();
-    switchMode(defaultMode());
+    switchMode('password');
   });
   function authFailure(error) {
     if (error.code === 'UNAUTHENTICATED') clearSignedInView();
@@ -445,13 +442,12 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
       if (mode === 'bind') {
         const bound = await client.bindEmail(proof);
         accountEmail = bound.email;
-        switchMode(defaultMode());
+        switchMode('password');
         return accountNotice('邮箱已绑定。');
       }
       if (mode === 'register') return signedIn(await client.emailRegister({...proof,password,
         ...(!$('account-invite').hidden && {inviteCode})}));
       if (mode === 'reset_password') return signedIn(await client.resetPassword({...proof,newPassword:password}));
-      signedIn(await client.emailLogin(proof));
     });
   };
   async function loadCapabilities() {
@@ -459,7 +455,6 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
       capabilities = await client.capabilities();
       if (!capabilities) throw new Error('Missing capabilities');
       capabilityFailed = false;
-      if (!methodChosen && !isPending()) mode = defaultMode();
     } catch { capabilityFailed = true; }
     renderAccount();
   }
@@ -485,7 +480,7 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     clearTimeout(syncTimer);
     clearReview();
     disconnect();
-    mode = defaultMode();
+    mode = 'password';
     accountEmail = challengeId = '';
     clearFieldError();
     form.reset();
@@ -562,7 +557,8 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     $('online-confirm').hidden = !selected || connecting || connected;
     $('online-disconnect').hidden = !connecting && !connected;
     $('online-address-label').hidden = choice.value !== 'community';
-    $('online-test').hidden = $('online-community-help').hidden = choice.value !== 'community';
+    $('online-test').hidden = !selected || selected.official;
+    $('online-community-help').hidden = choice.value !== 'community';
     $('online-test').disabled = probing || connecting || connected;
     for (const id of ['online-city', 'online-source', 'online-address', 'online-review']) $(id).disabled = connecting || connected;
     for (const id of ['friend-room-code', 'friend-room-create', 'friend-room-join']) $(id).disabled = connecting || connected;
@@ -571,6 +567,7 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
   function clearCitySelection() { selected = null; cityControls(); }
   function disconnect() {
     cityAttempt++;
+    probeController?.abort();
     connecting = connected = false;
     leaveCity();
     clearCitySelection();
@@ -580,6 +577,7 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
   }
   for (const city of cities) $('online-city').add(new Option('', city.id));
   function resetProbe() {
+    probeController?.abort();
     probeAttempt++;
     probing = false;
     $('online-test-status').textContent = '';
@@ -588,15 +586,19 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
   cityForm.oninput = resetProbe;
   choice.onchange = resetProbe;
   const cityName = id => t(id === 'changsha' ? '长沙' : id === 'demo' ? '合成演示城' : id);
-  $('online-test').onclick = async () => {
+  $('online-test').onclick = async event => {
+    if (!selected || selected.official) return;
+    const target = selected;
     const attempt = ++probeAttempt;
     const status = $('online-test-status');
     probing = true;
     cityControls();
     try {
-      const endpoint = cityServerUrl(address.value);
+      const {endpoint} = target;
+      const confirmation = confirmCommunityEndpoint(endpoint, event);
+      probeController = new AbortController();
       status.textContent = t('正在测试连接…');
-      const available = await probeCityServer(endpoint);
+      const available = await probeCityServer(endpoint, {confirmation, signal: probeController.signal});
       if (attempt !== probeAttempt) return;
       status.textContent = available?.length ? t('服务器可连接，可用城市：') + available.map(cityName).join('、')
         : t('WebSocket 已连通，服务器未提供城市列表。');
@@ -617,7 +619,7 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     const raw = official ? officialCityWss : address.value;
     if (!raw && official) return cityNotice('此版本尚未配置官方线路。');
     try {
-      const url = new URL(cityServerUrl(raw));
+      const url = official ? new URL(cityServerUrl(raw)) : new URL(parseCommunityEndpoint(raw.trim()).endpoint);
       selected = { endpoint: url.href, host: url.host, official, city: cities.find(item => item.id === $('online-city').value) };
       $('online-host').textContent = t('即将连接到') + ' ' + url.host +
         (official ? '' : '\n' + t('社区服可以看到你的角色和位置。请确认你信任此服务器。'));
@@ -626,7 +628,7 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     } catch { cityNotice('请输入有效的 WSS 地址。'); }
   };
   async function connect(target, trigger) {
-    if (!target?.city || connecting || connected || !networkReady()) return;
+    if (!target?.city || (!target.official && selected !== target) || connecting || connected || !networkReady()) return;
     const {roomCode} = target;
     const panel = roomCode ? 'lan-panel' : 'online-panel';
     const resume = () => {
@@ -634,7 +636,7 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
       void connect(target, trigger);
     };
     const notice = roomCode ? roomNotice : cityNotice;
-    if (requireAccount(trigger, resume)) return;
+    if (target.official && requireAccount(trigger, resume)) return;
     if (target.official && !roomCode && !client.signedIn) return notice('请先登录账号。');
     if (!target.city.demo && prepareCharacter?.(resume)) return;
     const attempt = ++cityAttempt;
@@ -642,7 +644,7 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     notice('正在连接城市…');
     cityControls();
     try {
-      const usesOfficialAccount = target.official || target.endpoint === officialCityWss;
+      const usesOfficialAccount = target.official;
       const ticket = usesOfficialAccount && client.signedIn && client.apiConfigured
         ? await client.requestCityTicket(target.endpoint, target.city.id) : undefined;
       if (attempt !== cityAttempt) return;
@@ -671,7 +673,14 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
       cityControls();
     }
   }
-  $('online-confirm').onclick = event => connect(selected, event?.currentTarget ?? $('online-confirm'));
+  $('online-confirm').onclick = event => {
+    if (!selected) return;
+    if (!selected.official) {
+      try { confirmCommunityEndpoint(selected.endpoint, event); }
+      catch { return; }
+    }
+    return connect(selected, event?.currentTarget ?? $('online-confirm'));
+  };
   $('online-disconnect').onclick = disconnect;
   function joinFriendRoom(roomCode, trigger) {
     if (!roomCode) {
@@ -717,5 +726,5 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
   }
   locale();
   cityControls();
-  return { locale, scheduleSync, disconnect, requireAccount };
+  return { locale, scheduleSync, disconnect, requireAccount, requestSignIn };
 }

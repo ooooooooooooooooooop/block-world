@@ -14,7 +14,7 @@ if(lan&&!existsSync(resolve(root,'build-info.json')))throw Error('局域网仅�
 const local=req=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
 const gameRoot=resolve(fileURLToPath(new URL('../',import.meta.url))),isGame=root===gameRoot||root===resolve(gameRoot,'dist');
 const lanControl=isGame?createLanControl({gameRoot}):null,compressionCache=createCompressionCache();
-const types={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.geojson':'application/geo+json; charset=utf-8','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml','.woff2':'font/woff2','.woff':'font/woff','.csv':'text/csv; charset=utf-8','.wav':'audio/wav','.mp3':'audio/mpeg','.ogg':'audio/ogg','.glb':'model/gltf-binary'};
+const types={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.geojson':'application/geo+json; charset=utf-8','.png':'image/png','.webm':'video/webm','.mp4':'video/mp4','.webp':'image/webp','.svg':'image/svg+xml','.woff2':'font/woff2','.woff':'font/woff','.csv':'text/csv; charset=utf-8','.wav':'audio/wav','.mp3':'audio/mpeg','.ogg':'audio/ogg','.glb':'model/gltf-binary'};
 types['.webmanifest']='application/manifest+json';
 const compressible=new Set(['.html','.mjs','.js','.css','.json','.geojson','.svg','.csv','.webmanifest']);
 const controls=new Set(['/__game_lan','/__game_health','/__game_shutdown']);
@@ -59,7 +59,7 @@ const server=http.createServer(async(req,res)=>{
   res.setHeader('ETag',etag);
   if(compressible.has(ext)&&stat.size>256)res.setHeader('Vary','Accept-Encoding');
   if(req.headers['if-none-match']===etag){res.writeHead(304).end();return;}
-  if(['.mp3','.ogg','.wav'].includes(ext)){
+  if(['.mp3','.ogg','.wav','.mp4','.webm'].includes(ext)){
     res.setHeader('Accept-Ranges','bytes');
     const range=req.headers.range;
     if(range){
