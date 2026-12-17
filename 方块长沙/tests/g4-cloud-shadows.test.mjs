@@ -162,6 +162,101 @@ test('G4 Cloud Shadows prevents WebGL2 feedback loops with alias double-bufferin
   assert.equal(clouds.evidence().allocatedBytes, 800 * 600 * 8 * 2);
 });
 
+test('G4 Cloud Shadows preserves aliased input target across resolution changes (32x32 -> 64x64) without disposing it and accounts exact per-target bytes', (t) => {
+  const { renderer, draws } = createMockRenderer(64, 64);
+  const fakePipeline = { addPass: () => () => {} };
+  const clouds = createG4CloudShadows(fakePipeline, { quality: 'high' });
+  t.after(() => clouds.dispose());
+
+  const mainTarget = new THREE.WebGLRenderTarget(32, 32, { type: THREE.HalfFloatType });
+  const depthTexture32 = new THREE.DepthTexture(32, 32);
+  const depthTexture64 = new THREE.DepthTexture(64, 64);
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1000);
+  camera.updateMatrixWorld();
+  t.after(() => {
+    mainTarget.dispose();
+    depthTexture32.dispose();
+    depthTexture64.dispose();
+  });
+
+  // Pass 1: 32x32 -> writes into outputTarget (32x32)
+  const firstOut = clouds.pass({
+    renderer,
+    camera,
+    resolution: new THREE.Vector2(32, 32),
+    colorTexture: mainTarget.texture,
+    colorTarget: mainTarget,
+    mainTarget,
+    depthTexture: depthTexture32,
+    timeSec: 1.0,
+  });
+  assert.equal(firstOut.width, 32);
+  assert.equal(firstOut.height, 32);
+  assert.equal(clouds.evidence().allocatedBytes, 32 * 32 * 8);
+
+  // Attach dispose spy and content marker on firstOut (which will be sampled as aliased input at 64x64)
+  let firstOutDisposed = 0;
+  firstOut.addEventListener('dispose', () => {
+    firstOutDisposed++;
+  });
+  firstOut.texture.userData = { sentinel: '32x32-content' };
+
+  // Pass 2: aliased input firstOut (32x32) -> new resolution 64x64
+  const secondOut = clouds.pass({
+    renderer,
+    camera,
+    resolution: new THREE.Vector2(64, 64),
+    colorTexture: firstOut.texture,
+    colorTarget: firstOut,
+    mainTarget,
+    depthTexture: depthTexture64,
+    timeSec: 2.0,
+  });
+
+  assert.notEqual(secondOut, firstOut);
+  assert.notEqual(secondOut.texture, firstOut.texture);
+  assert.equal(firstOutDisposed, 0, 'Aliased input target must not be disposed before sampling');
+  assert.equal(firstOut.width, 32, 'Aliased input target width must remain 32');
+  assert.equal(firstOut.height, 32, 'Aliased input target height must remain 32');
+  assert.equal(firstOut.texture.userData.sentinel, '32x32-content');
+  assert.equal(secondOut.width, 64);
+  assert.equal(secondOut.height, 64);
+  assert.equal(draws.length, 2);
+  assert.equal(draws[1].target, secondOut);
+  assert.equal(draws[1].uniforms.uColor, firstOut.texture);
+
+  const ev = clouds.evidence();
+  assert.equal(ev.allocatedBytes, 32 * 32 * 8 + 64 * 64 * 8);
+  assert.equal(ev.bytes, 32 * 32 * 8 + 64 * 64 * 8);
+  assert.deepEqual(ev.targets, { output: [32, 32], outputAlt: [64, 64] });
+
+  // Pass 3 (reverse alias): aliased input secondOut (64x64) -> 48x48 resizes only outputTarget, preserving secondOut
+  let secondOutDisposed = 0;
+  secondOut.addEventListener('dispose', () => {
+    secondOutDisposed++;
+  });
+  const thirdOut = clouds.pass({
+    renderer,
+    camera,
+    resolution: new THREE.Vector2(48, 48),
+    colorTexture: secondOut.texture,
+    colorTarget: secondOut,
+    mainTarget,
+    depthTexture: depthTexture64,
+    timeSec: 3.0,
+  });
+
+  assert.equal(thirdOut, firstOut);
+  assert.equal(secondOutDisposed, 0, 'Aliased alt input target must not be disposed before sampling');
+  assert.equal(secondOut.width, 64);
+  assert.equal(secondOut.height, 64);
+  assert.equal(thirdOut.width, 48);
+  assert.equal(thirdOut.height, 48);
+  const ev3 = clouds.evidence();
+  assert.equal(ev3.allocatedBytes, 48 * 48 * 8 + 64 * 64 * 8);
+  assert.deepEqual(ev3.targets, { output: [48, 48], outputAlt: [64, 64] });
+});
+
 test('G4 Cloud Shadows supports both PerspectiveCamera and OrthographicCamera via uIsOrthographic', (t) => {
   const { renderer, draws } = createMockRenderer(640, 360);
   const fakePipeline = { addPass: () => () => {} };

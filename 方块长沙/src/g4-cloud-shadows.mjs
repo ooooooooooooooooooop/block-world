@@ -364,9 +364,8 @@ export function createG4CloudShadows(renderPipeline, options = {}) {
       activeOut = resources.outputTargetAlt;
     }
 
-    outputTarget.setSize(width, height);
-    if (resources.outputTargetAlt) {
-      resources.outputTargetAlt.setSize(width, height);
+    if (activeOut.width !== width || activeOut.height !== height) {
+      activeOut.setSize(width, height);
     }
 
     const u = material.uniforms;
