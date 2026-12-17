@@ -105,12 +105,10 @@ export function summarizeMemoryEvidence({ pipelineEvidence, g4Evidence, renderer
   }
   const { gi, volumetric, taa, cloudShadows, waterMicro, cityLife } = breakdown;
   const hasAllSix = [gi, volumetric, taa, cloudShadows, waterMicro, cityLife].every((v) => v !== null);
-  const hasLegacyThreeOnly = gi !== null && volumetric !== null && taa !== null
-    && cloudShadows === null && waterMicro === null && cityLife === null;
-  const g4BytesMeasured = hasAllSix || hasLegacyThreeOnly;
+  const g4BytesMeasured = hasAllSix;
   const g4Total = hasAllSix
     ? gi + volumetric + taa + cloudShadows + waterMicro + cityLife
-    : (hasLegacyThreeOnly ? (parseOptionalBytes(g4Raw?.total) ?? (gi + volumetric + taa)) : null);
+    : null;
   const g4AllocatedBytes = {
     gi,
     volumetric,
