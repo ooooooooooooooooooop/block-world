@@ -179,7 +179,7 @@ async function capture(browser,url,id) {
     const exposeOutdoorRender=source=>{
       const marker='function renderOutdoor(){';
       assert.equal(source.split(marker).length,2,'Missing or ambiguous render timing hook');
-      return source.replace(marker,marker+'globalThis.__benchRenderOutdoor=renderOutdoor;'+(pairedTiming ? `
+      return source.replace(marker,marker+'globalThis.__benchRefs={camera,scene,renderer};globalThis.__benchRenderOutdoor=renderOutdoor;'+(pairedTiming ? `
         globalThis.__benchRenderLegacyOutdoor=legacy=>{
           const previous=renderer.toneMapping;
           renderer.toneMapping=THREE.ACESFilmicToneMapping;
@@ -196,7 +196,7 @@ async function capture(browser,url,id) {
         contentType:'text/javascript',body:name==='world'?exposeOutdoorRender(body):body,
       }));
     }
-    if (extended && !replayFiles) await page.route('**/src/world.mjs',async route=>{
+    if (!replayFiles) await page.route('**/src/world.mjs',async route=>{
       const response=await route.fetch();
       await route.fulfill({response,body:exposeOutdoorRender(await response.text())});
     });
@@ -273,6 +273,9 @@ async function capture(browser,url,id) {
       if(!w.hasBuiltNeighborhood())throw Error('Incomplete neighborhood '+config.name);
       for(let i=0;i<config.ticks;i++)w.update(1/30,{},false);
       w.render();
+      if (globalThis.__benchRefs) {
+        ({ camera, scene, renderer } = globalThis.__benchRefs);
+      }
       const pose=w.getSceneEvidence().cameraPose;
       const ox=pose.x-camera.position.x,oz=pose.z-camera.position.z;
       const [ex,ey,ez]=config.eye,[tx,ty,tz]=config.target;

@@ -323,23 +323,36 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
       if (nightW > 0.001) {
         const tier = activeArtProfile.qualityTier === 'ultra' ? 'high' : (activeArtProfile.qualityTier || 'high');
         const nightAtmos = computeNightSkyAmbient('night', weather || 'clear', tier);
-        const skyBounce = nightAtmos.skyColor;
-        const groundBounce = nightAtmos.groundColor;
+        const skyBounce = nightAtmos?.hemisphere?.skyColorHex ?? nightCfg?.skyLight ?? 0x3c588c;
+        const groundBounce = nightAtmos?.hemisphere?.groundColorHex ?? nightCfg?.groundLight ?? 0x324568;
+        const targetHemi = Number.isFinite(nightAtmos?.hemisphere?.intensity)
+          ? nightAtmos.hemisphere.intensity
+          : (nightCfg?.hemi ?? 0.64);
+        const shadowFillLinear = Number.isFinite(nightAtmos?.ambientLift?.shadowFillLinear)
+          ? nightAtmos.ambientLift.shadowFillLinear
+          : 0.05;
+        const targetExposure = Number.isFinite(nightAtmos?.toneMappingPreLinear?.exposure)
+          ? nightAtmos.toneMappingPreLinear.exposure
+          : (nightCfg?.exposure ?? p.exposure);
+        const zenithHex = nightAtmos?.skyDome?.zenithHex ?? nightCfg?.top ?? 0x162444;
+        const horizonHex = nightAtmos?.skyDome?.horizonHex ?? nightCfg?.horizon ?? 0x3b5582;
+        const nadirHex = nightAtmos?.skyDome?.nadirHex ?? nightCfg?.bottom ?? 0x2c4066;
+
         hemi.color.lerp(routeBScratchColorA.setHex(skyBounce), nightW);
         hemi.groundColor.lerp(routeBScratchColorB.setHex(groundBounce), nightW);
-        hemi.intensity = THREE.MathUtils.lerp(hemi.intensity, nightAtmos.hemiIntensity, nightW);
+        hemi.intensity = THREE.MathUtils.lerp(hemi.intensity, targetHemi, nightW);
         // Cool-blue urban scatter floor lifts deep building shadows and street silhouettes out of crushed black.
-        const scatterFloor = (nightCfg?.streetScatterFloor ?? 0.14) + (nightAtmos.shadowFillLinear ?? 0.05) * 1.8;
+        const scatterFloor = (nightCfg?.streetScatterFloor ?? 0.14) + shadowFillLinear * 2.2;
         fill.color.lerp(routeBScratchColorC.setHex(0x4a6696), nightW);
         fill.intensity = THREE.MathUtils.lerp(fill.intensity, scatterFloor, nightW);
         const nightKey = nightCfg
           ? nightCfg.key * (weather === 'rain' ? nightCfg.rainKeyMultiplier : 1.0)
           : p.key;
         sun.intensity = THREE.MathUtils.lerp(sun.intensity, nightKey, nightW);
-        renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, nightAtmos.exposure, nightW);
-        sharedSkyUniforms.top.value.lerp(routeBScratchColorA.setHex(nightAtmos.zenithColor), nightW * 0.85);
-        sharedSkyUniforms.horizon.value.lerp(routeBScratchColorB.setHex(nightAtmos.horizonColor), nightW * 0.85);
-        sharedSkyUniforms.bottom.value.lerp(routeBScratchColorC.setHex(nightAtmos.nadirColor), nightW * 0.85);
+        renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, targetExposure, nightW);
+        sharedSkyUniforms.top.value.lerp(routeBScratchColorA.setHex(zenithHex), nightW * 0.85);
+        sharedSkyUniforms.horizon.value.lerp(routeBScratchColorB.setHex(horizonHex), nightW * 0.85);
+        sharedSkyUniforms.bottom.value.lerp(routeBScratchColorC.setHex(nadirHex), nightW * 0.85);
       }
     }
 
