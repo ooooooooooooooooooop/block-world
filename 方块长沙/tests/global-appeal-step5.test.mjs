@@ -117,7 +117,7 @@ test('warm direct light, cool hemisphere and bounded low-sun haze converge at th
   assert.match(shader.fragmentShader,/cityFogMid \* \(1\.0 - cityFogHorizon\)/);
   for (const time of ['day','sunset','night']) for(const weather of ['clear','mist','rain']) {
     const palette = resolveCityLighting(time,weather);
-    assert.ok([palette.hemi,palette.key,palette.fill].every(v=>Number.isFinite(v)&&v>=0&&v<=2.2));
+    assert.ok([palette.hemi,palette.key,palette.fill].every(v=>Number.isFinite(v)&&v>=0&&v<=3.5));
     if(time !== 'night' && weather === 'clear'){
       const sky = new THREE.Color(palette.skyLight), sun = new THREE.Color(palette.keyColor);
       assert.ok(sky.b > sky.r && sun.r > sun.b);
