@@ -356,12 +356,17 @@ export function createPixelPalette({anisotropy=1,pixelArt=false}={}) {
 
 export function boxSurfaceUV(geometry,repeatMetres,scale) {
   const sx=scale?.x??1,sy=scale?.y??1,sz=scale?.z??1;
-  const p=geometry.attributes.position,n=geometry.attributes.normal,uv=new Float32Array(p.count*2);
+  const p=geometry.attributes.position,n=geometry.attributes.normal;
+  const existing=geometry.getAttribute('uv');
+  const reuse=existing?.isBufferAttribute&&!existing.isInterleavedBufferAttribute&&existing.itemSize===2&&existing.array?.length===p.count*2;
+  const uv=reuse?existing.array:new Float32Array(p.count*2);
   for(let i=0;i<p.count;i++) {
     uv[i*2]=(Math.abs(n.getX(i))>.5?p.getZ(i)*sz:p.getX(i)*sx)/repeatMetres;
     uv[i*2+1]=(Math.abs(n.getY(i))>.5?p.getZ(i)*sz:p.getY(i)*sy)/repeatMetres;
   }
-  geometry.setAttribute('uv',new THREE.BufferAttribute(uv,2));return geometry;
+  if(reuse)existing.needsUpdate=true;
+  else geometry.setAttribute('uv',new THREE.BufferAttribute(uv,2));
+  return geometry;
 }
 
 // BoxGeometry's unit face UVs, scaled with the actual dimensions of each instance.

@@ -9,9 +9,9 @@ import {createCityMaterial,srgbTintLUT} from './city-materials.mjs';
 export const COVER_LAYERS=['grass','tree','shrub','crop','built','bare','wet','wetland'];
 // Pixel surface + tint for each cover layer (tint multiplies the texture).
 export const COVER_LOOKS={
- grass:{texture:'grass',tint:0xf2f7db},
+ grass:{texture:'grass',tint:0xe2d6ff},
  tree:{texture:'grass',tint:0x8fa77e},
- shrub:{texture:'grass',tint:0xc7cb96},
+ shrub:{texture:'grass',tint:0xcbbde5},
  // A 10m class supplies no row direction/spacing or bare-soil furrows.
  // Keep the source crop index and a quiet herbaceous default; observed field
  // layouts can still explicitly use the authored `crop` surface texture.

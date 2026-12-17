@@ -25,8 +25,13 @@ test('solid stone is a neutral metre surface and window-bearing stone facades ha
 });
 
 test('one and four metre surfaces retain the same pixel density on every box axis',()=>{
- const small=boxSurfaceUV(new THREE.BoxGeometry(1,2,3),4),large=boxSurfaceUV(new THREE.BoxGeometry(4,8,12),4);
+ const smallGeom=new THREE.BoxGeometry(1,2,3),beforeUv=smallGeom.getAttribute('uv');
+ const small=boxSurfaceUV(smallGeom,4),large=boxSurfaceUV(new THREE.BoxGeometry(4,8,12),4);
+ assert.strictEqual(small.getAttribute('uv'),beforeUv,'boxSurfaceUV reuses existing matching uv BufferAttribute in place');
  for(const axis of [0,1,2])for(const uv of [0,1])assert.ok(Math.abs(span(large,uv,axis)-4*span(small,uv,axis))<1e-6);
+ const scaled=boxSurfaceUV(small,4,{x:2,y:2,z:2});
+ assert.strictEqual(scaled.getAttribute('uv'),beforeUv,'repeated boxSurfaceUV updates existing uv attribute in place');
+ for(const axis of [0,1,2])for(const uv of [0,1])assert.ok(Math.abs(span(large,uv,axis)-2*span(scaled,uv,axis))<1e-6);
  small.dispose();large.dispose();
 });
 

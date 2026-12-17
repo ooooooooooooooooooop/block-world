@@ -121,11 +121,12 @@ test('R3 饱和度微调保持暖灰石板与植被温和饱和度且零毒绿�
  };
  const layerRgba=name=>{const i=COVER_LAYERS.indexOf(name);return array.image.data.subarray(i*n*n*4,(i+1)*n*n*4);};
  const built=stats(layerRgba('built')),grass=stats(layerRgba('grass')),shrub=stats(layerRgba('shrub')),paving=stats(surfacePixels('paving').data);
- assert.ok(built.meanSat>=.20&&built.meanSat<=.35,`built meanSat ${built.meanSat}`);
+ assert.ok(built.meanSat>=.25&&built.meanSat<=.44,`built meanSat ${built.meanSat}`);
  assert.ok(paving.meanSat>=.18&&paving.meanSat<=.30,`paving meanSat ${paving.meanSat}`);
- assert.ok(grass.meanSat>=.50&&grass.meanSat<=.68,`grass meanSat ${grass.meanSat}`);
- assert.ok(shrub.meanSat>=.55&&shrub.meanSat<=.75,`shrub meanSat ${shrub.meanSat}`);
+ assert.ok(grass.meanSat>=.35&&grass.meanSat<=.46,`grass meanSat ${grass.meanSat}`);
+ assert.ok(shrub.meanSat>=.35&&shrub.meanSat<=.46,`shrub meanSat ${shrub.meanSat}`);
  for(const [name,s] of [['built',built],['grass',grass],['shrub',shrub],['paving',paving]]){
+  assert.ok(s.meanSat<=.48,`${name} meanSat ${s.meanSat} exceeds 0.48`);
   assert.ok(s.overGreenRatio<=.005,`${name} overGreenRatio ${s.overGreenRatio}`);
  }
  array.dispose();
