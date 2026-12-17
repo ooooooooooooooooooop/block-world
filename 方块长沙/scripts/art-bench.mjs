@@ -72,31 +72,55 @@ function parseOptionalBytes(value) {
   return Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
 }
 
+const G4_MEMORY_FIELD_ALIASES = Object.freeze([
+  ['gi', ['gi', 'g4a_simplifiedGI']],
+  ['volumetric', ['volumetric', 'g4b_volumetricAtmosphere']],
+  ['taa', ['taa', 'g4c_taaTiltShift']],
+  ['cloudShadows', ['cloudShadows', 'g4d_cloudShadows']],
+  ['waterMicro', ['waterMicro', 'waterMicroDetail', 'g4WaterMicroDetail']],
+  ['cityLife', ['cityLife', 'cityLifeMicro', 'g4CityLifeMicro']],
+]);
+
+function readG4MemoryField(sources, keys) {
+  for (const source of sources) {
+    if (!source || typeof source !== 'object') continue;
+    for (const key of keys) {
+      const entry = source[key];
+      const parsed = parseOptionalBytes(entry?.allocatedBytes ?? entry?.bytes ?? entry);
+      if (parsed !== null) return parsed;
+    }
+  }
+  return null;
+}
+
 export function summarizeMemoryEvidence({ pipelineEvidence, g4Evidence, rendererMemory } = {}) {
   const pipelineBytes = parseOptionalBytes(pipelineEvidence?.bytes);
   const pipelineBytesMeasured = pipelineBytes !== null;
   const g4Raw = g4Evidence ?? pipelineEvidence?.g4AllocatedBytes ?? pipelineEvidence?.g4 ?? null;
-  const gi = parseOptionalBytes(
-    g4Raw?.gi?.allocatedBytes ?? g4Raw?.gi?.bytes ?? g4Raw?.gi
-    ?? g4Raw?.g4a_simplifiedGI?.allocatedBytes ?? g4Raw?.g4a_simplifiedGI?.bytes
-    ?? pipelineEvidence?.g4AllocatedBytes?.gi?.allocatedBytes ?? pipelineEvidence?.g4AllocatedBytes?.gi?.bytes ?? pipelineEvidence?.g4AllocatedBytes?.gi
-    ?? pipelineEvidence?.g4?.gi?.allocatedBytes ?? pipelineEvidence?.g4?.gi?.bytes ?? pipelineEvidence?.g4?.gi,
-  );
-  const volumetric = parseOptionalBytes(
-    g4Raw?.volumetric?.allocatedBytes ?? g4Raw?.volumetric?.bytes ?? g4Raw?.volumetric
-    ?? g4Raw?.g4b_volumetricAtmosphere?.allocatedBytes ?? g4Raw?.g4b_volumetricAtmosphere?.bytes
-    ?? pipelineEvidence?.g4AllocatedBytes?.volumetric?.allocatedBytes ?? pipelineEvidence?.g4AllocatedBytes?.volumetric?.bytes ?? pipelineEvidence?.g4AllocatedBytes?.volumetric
-    ?? pipelineEvidence?.g4?.volumetric?.allocatedBytes ?? pipelineEvidence?.g4?.volumetric?.bytes ?? pipelineEvidence?.g4?.volumetric,
-  );
-  const taa = parseOptionalBytes(
-    g4Raw?.taa?.allocatedBytes ?? g4Raw?.taa?.bytes ?? g4Raw?.taa
-    ?? g4Raw?.g4c_taaTiltShift?.allocatedBytes ?? g4Raw?.g4c_taaTiltShift?.bytes
-    ?? pipelineEvidence?.g4AllocatedBytes?.taa?.allocatedBytes ?? pipelineEvidence?.g4AllocatedBytes?.taa?.bytes ?? pipelineEvidence?.g4AllocatedBytes?.taa
-    ?? pipelineEvidence?.g4?.taa?.allocatedBytes ?? pipelineEvidence?.g4?.taa?.bytes ?? pipelineEvidence?.g4?.taa,
-  );
-  const g4BytesMeasured = gi !== null && volumetric !== null && taa !== null;
-  const g4Total = g4BytesMeasured ? gi + volumetric + taa : null;
-  const g4AllocatedBytes = { gi, volumetric, taa, total: g4Total, measured: g4BytesMeasured };
+  const sources = [g4Raw, pipelineEvidence?.g4AllocatedBytes, pipelineEvidence?.g4];
+
+  const breakdown = {};
+  for (const [field, aliases] of G4_MEMORY_FIELD_ALIASES) {
+    breakdown[field] = readG4MemoryField(sources, aliases);
+  }
+  const { gi, volumetric, taa, cloudShadows, waterMicro, cityLife } = breakdown;
+  const hasAllSix = [gi, volumetric, taa, cloudShadows, waterMicro, cityLife].every((v) => v !== null);
+  const hasLegacyThreeOnly = gi !== null && volumetric !== null && taa !== null
+    && cloudShadows === null && waterMicro === null && cityLife === null;
+  const g4BytesMeasured = hasAllSix || hasLegacyThreeOnly;
+  const g4Total = hasAllSix
+    ? gi + volumetric + taa + cloudShadows + waterMicro + cityLife
+    : (hasLegacyThreeOnly ? (parseOptionalBytes(g4Raw?.total) ?? (gi + volumetric + taa)) : null);
+  const g4AllocatedBytes = {
+    gi,
+    volumetric,
+    taa,
+    cloudShadows,
+    waterMicro,
+    cityLife,
+    total: g4Total,
+    measured: g4BytesMeasured,
+  };
   const measured = pipelineBytesMeasured && g4BytesMeasured;
   const totalPipelineBytes = measured
     ? (pipelineEvidence?.includesG4Bytes === true ? pipelineBytes : pipelineBytes + g4Total)
