@@ -47,10 +47,19 @@ export function bindCarpoolControls({document, panel, onBoard, onAlight}) {
 export function bindLanPanel({document,openPanel,lanControlEnabled=true,friendRoomsEnabled=false}){
  const $=id=>document.getElementById(id);let state=null,busy=false;
  const available=lanControlEnabled||friendRoomsEnabled;
+ const friendOnly=!lanControlEnabled&&friendRoomsEnabled;
  $('welcome-lan').disabled=!available;
  $('settings-lan').hidden=!available;
  $('lan-local').hidden=!lanControlEnabled;
  $('lan-friend-room').hidden=!friendRoomsEnabled;
+ const syncLanLabels=()=>{
+  if(!friendOnly)return;
+  const label=t('好友房间');
+  $('welcome-lan').textContent=label;
+  if($('settings-lan'))$('settings-lan').textContent=label;
+  if($('lan-title'))$('lan-title').textContent=label;
+ };
+ syncLanLabels();
  if(!available)return;
  const notice=text=>{$('lan-message').textContent=t(text);};
  const pending=on=>{busy=on;for(const id of['lan-start','lan-stop','lan-firewall','lan-refresh'])$(id).disabled=on;};
@@ -77,6 +86,7 @@ export function bindLanPanel({document,openPanel,lanControlEnabled=true,friendRo
   try{render(await request(action));notice(action==='start'?t('共享已开启，复制地址即可邀请其他电脑。'):action==='stop'?t('共享已关闭，本机游览可以继续。'):t('已允许专用网络内的其他设备连接。'));}catch(e){notice(e.message);}finally{pending(false);if(state)$('lan-firewall').disabled=!state.enabled;}
  }
  const open=event=>{
+  syncLanLabels();
   openPanel('lan-panel',event?.currentTarget);
   if(lanControlEnabled){$('lan-copy').hidden=true;void refresh();}
  };

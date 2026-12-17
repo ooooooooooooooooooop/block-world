@@ -61,6 +61,7 @@ export const EN = Object.freeze({
   "连接测试失败，请检查 WSS 地址和服务器状态。": "Connection test failed. Check the WSS address and server status.",
   "创建好友房间后，把口令发给朋友。输入同一口令即可在长沙相见。": "Share your room code with friends so they can meet you in Changsha.",
   "创建好友房间": "Create a friend room",
+ "好友房间": "Friend rooms",
   "房间口令": "Room code",
   "4–8 位字母或数字": "4–8 letters or digits",
   "加入口令房间": "Join with a room code",

@@ -1429,7 +1429,8 @@ function showPanel(id,trigger=document.activeElement){
   }else{
     panelRevision++;
   }
-  if(!session.open(id)){welcomePanel=id;syncModalOverlay();}
+  if(!session.open(id))welcomePanel=id;
+  syncModalOverlay();
   $(id).hidden=false;syncPhotoFilter();
   if(id==='journey-panel')updatePassport();
   if(id==='map-panel')drawMap();
@@ -1448,7 +1449,8 @@ function dismissPanel(){
   if(session.panel==='album-viewer')clearAlbumViewer();
   $(session.panel??welcomePanel).hidden=true;
   welcomePanel=null;session.close();
-  if(!session.open(id)){welcomePanel=id;syncModalOverlay();}
+  if(!session.open(id))welcomePanel=id;
+  syncModalOverlay();
   $(id).hidden=false;syncPhotoFilter();
   if(id==='album-panel'){
     if(albumItems)restoreAlbumCardUrls();
