@@ -2,14 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
-import {CITY_LIGHTING,applyCityShadowPolicy,createCityLighting,resolveCityLighting} from '../src/city-lighting.mjs';
+import {CITY_LIGHTING,createCityLighting,resolveCityLighting} from '../src/city-lighting.mjs';
+import {createCascadedShadows} from '../src/cascaded-shadows.mjs';
 import {createCityClouds} from '../src/city-clouds.mjs';
 import {createCityWater} from '../src/city-water.mjs';
 import {CHARACTER_BODY,makeBlockPerson} from '../src/character.mjs';
 import {createPeopleBatch} from '../src/people-batch.mjs';
 import {createPixelPalette} from '../src/pixel-surfaces.mjs';
 import {createCitizenState,citizenActivity,citizenBehavior,holdCitizenActivity,releaseCitizenActivity} from '../src/citizen-state.mjs';
-import {presetClock,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour} from '../src/time-of-day.mjs';
+import {presetClock,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour,cityShadowMode} from '../src/time-of-day.mjs';
 import {rainShelter} from '../src/city-weather.mjs';
 import {clampCameraPitch,createThirdPersonRig,createWalkingStride,STREET_ORBIT_METRES,PHOTO_ORBIT_METRES} from '../src/camera-rig.mjs';
 import {wuyiStart} from '../src/wuyi.mjs';
@@ -214,7 +215,7 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
  const factory=new Function('st',`
   const {THREE,CHARACTER_BODY,makeBlockPerson,createPeopleBatch,createPixelPalette,createCitizenState,citizenActivity,citizenBehavior,
    holdCitizenActivity,releaseCitizenActivity,rainShelter,createWalkingStride,isHistoricAlley,
-   applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour,applyCityShadowPolicy}=st;
+   applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour,cityShadowMode,createCascadedShadows}=st;
   const worldRoot=new THREE.Group(),surfaces=createPixelPalette(),entries=new Map(),renders=[];
   const playerMade=makeBlockPerson(false,undefined,0,{surfaces}),player={x:1,y:0,z:1,groundY:0,yaw:0,pitch:0};
   worldRoot.add(playerMade.root);
@@ -227,14 +228,14 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
   worldRoot.add(peopleBatch.root);
   let disposed=false,spatialRevision=0,photoMode=false,photoOptions={},photoAim=null,photoAspect=1,cameraMode='third',activeConversation=null;
   let weather='clear',timeMode='day',cameraShelter='outdoor',playerUnderBridge=false,renderOriginX=0,renderOriginZ=0;
-  let shadowDirty=false,casterChanged=false,moveVelocity={},framing=null,support=null,shelterReads=0,sceneryReads=0;
+  let shadowDirty=false,shadowMode,casterChanged=false,moveVelocity={},framing=null,support=null,shelterReads=0,sceneryReads=0;
   let facadeGlowCurrent=0,facadeGlowFrom=0,facadeGlowTarget=0,facadeGlowElapsed=0,facadeGlowDuration=0;
   const npcGlowThreshold=.02,keyAt=(x,z)=>Math.floor(x/10),findEntry=()=>true;
   const authoredSurface=()=>{shelterReads++;return support;};
   const citizenScenery=()=>{sceneryReads++;return {region:'park',target:null};};
   let clock=presetClock('day'),clockSample=null,photoClock=null,lastRealtimeFrame;
   const service={setTime(){},setWeather(){},syncFrame(){},setLightingSample(){},
-   setTimeOfDay(hour,weather){return {hour,weather,time:'night',phase:'夜晚',glow:{facade:1,npc:1}};}};
+   setTimeOfDay(hour,weather){return {hour,weather,time:'night',shadowMode:cityShadowMode('night',weather),phase:'夜晚',glow:{facade:1,npc:1}};}};
   const observations=[];
   const traffic=service,archLighting=null,riverBoats=service,heritageKit=service,sourceModelKit=service,
    lighting=service,cityWater=service,cityClouds=service,streetscapeKit=service,wuyiKit=service,environmentKit=service,
@@ -244,6 +245,8 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
   const portraitFraming=value=>(framing=value),interactionReachability=()=>({allowed:true});
   const scene={fog:new THREE.Fog(0,600,2100)},routeLine=null,camera=new THREE.PerspectiveCamera(65);
   const npcCameraDirection=new THREE.Vector3(),sun=new THREE.DirectionalLight();
+  const cascades=createCascadedShadows(new THREE.Scene(),sun);
+  cascades.setQuality('medium');
   const qualityMode='medium',QUALITY_PRESETS={medium:{shadows:true,fogNear:600,fogFar:2100}};
   const riding=()=>false,baseFov=65;
   let bikeFov=0,bikeView=0;
@@ -298,7 +301,7 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
  `);
  const world=factory({THREE,CHARACTER_BODY,makeBlockPerson,createPeopleBatch,createPixelPalette,createCitizenState,citizenActivity,citizenBehavior,
   holdCitizenActivity,releaseCitizenActivity,rainShelter,createWalkingStride,isHistoricAlley,
-  applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour,applyCityShadowPolicy});
+  applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour,cityShadowMode,createCascadedShadows});
  const {npc}=world,activity=structuredClone(npc.citizen.activity),phase=npc.citizen.phase;
  world.setWeather('rain');world.setTime('night');
  assert.equal(world.shadowMap.enabled,false);

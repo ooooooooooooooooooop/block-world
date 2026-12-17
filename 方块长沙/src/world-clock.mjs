@@ -32,6 +32,7 @@ export function createWorldClock({
     const sample = lighting.setTimeOfDay(clockState.clock.hour, clockState.weather);
     clockState.clockSample = sample;
     clockState.timeMode = sample.time;
+    syncShadowPolicy();
     for (const kit of [cityWater, cityClouds, traffic, archLighting, riverBoats, heritageKit,
       sourceModelKit, streetscapeKit, wuyiKit, environmentKit, streetLighting, cityBuildingKit]) {
       kit?.setLightingSample?.(sample);
@@ -85,7 +86,6 @@ export function createWorldClock({
     clockState.clockTransition = null;
     const previousWeather = clockState.weather;
     if (isWeatherMode(state.weather)) clockState.weather = state.weather;
-    if (previousWeather !== clockState.weather) syncShadowPolicy();
     clockState.clock = readClock({clockV1:state,time:state.time ??
       Object.keys(PRESET_HOURS).find(mode=>PRESET_HOURS[mode]===state.hour)});
     if (clockState.clock.kind !== 'preset') applyClockLighting();
@@ -108,6 +108,7 @@ export function createWorldClock({
     clockState.clock = presetClock(mode);
     clockState.clockSample = null;
     clockState.timeMode = mode;
+    syncShadowPolicy();
     traffic.setTime(mode);
     archLighting?.setTime(mode);
     riverBoats.setTime(mode);

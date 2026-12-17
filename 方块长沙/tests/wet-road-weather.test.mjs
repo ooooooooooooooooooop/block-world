@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createCityWeather,ROAD_DRYING_SECONDS} from '../src/city-weather.mjs';
+import {createCityLighting} from '../src/city-lighting.mjs';
 import {coverMaterial} from '../src/ground-cover.mjs';
 import {disposeTree,mergeStaticMeshes} from '../src/world.mjs';
+import {rendererFactory} from './helpers/city-route-world.mjs';
 
 function compile(material) {
   const {vertexShader,fragmentShader}=THREE.ShaderLib.lambert;
@@ -55,6 +57,34 @@ test('shared asphalt and paving shaders use the same weather and origin uniforms
     weather.roadWetness.setOrigin(x,z);
     assert.deepEqual(rebased.add(uniforms.uRenderOrigin.value),point);
   }
+});
+
+test('rain updates the actual visible sky disc and star uniform and wet roads encode the puddle mask',t=>{
+  const scene=new THREE.Scene();
+  scene.background=new THREE.Color();
+  const light=createCityLighting(scene,new THREE.DirectionalLight(),{
+    renderer:rendererFactory(),materials:{setEnvironment(){}},
+  });
+  const weather=createCityWeather(scene,{quality:'high'});
+  const road=weather.roadWetness.apply(new THREE.MeshLambertMaterial(),{reflections:true,texture:'asphalt'});
+  t.after(()=>{weather.dispose();light.dispose();road.dispose();});
+  const camera=new THREE.PerspectiveCamera();
+  weather.setWeather('rain');
+  weather.syncFrame(camera);
+  const sky=scene.getObjectByName('city-sky').material;
+  const celestial=sky.uniforms.uWeatherCelestialVisibility;
+  assert.equal(celestial.value,0);
+  assert.match(sky.fragmentShader,/disc \* mix\(2\.2, 1\.1, uNight\) \* uWeatherCelestialVisibility/);
+  assert.match(sky.fragmentShader,/if \(uWeatherCelestialVisibility > 0\.5 && uNight/);
+  weather.setWeather('clear');
+  assert.equal(celestial.value,1);
+  const {fragmentShader,uniforms}=compile(road);
+  assert.match(fragmentShader,/gl_FragColor\.a = 1\.0-uRoadSSR\*uRainWetness\*puddleMask/);
+  assert.match(fragmentShader,/if \(uRoadSSR < 0\.5\) outgoingLight/);
+  weather.roadWetness.setScreenReflections(true);
+  assert.equal(uniforms.uRoadSSR.value,1);
+  weather.roadWetness.setScreenReflections(false);
+  assert.equal(uniforms.uRoadSSR.value,0);
 });
 
 test('wet ground preserves ground-cover sampling and shares the rain switch',t=>{

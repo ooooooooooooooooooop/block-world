@@ -97,8 +97,24 @@ void main() {
 
 export const ROAD_DRYING_SECONDS = 24;
 
+function bindSkyWeather(sky, visibility) {
+  const material = sky?.material;
+  if (!material?.isShaderMaterial) return;
+  const source = material.fragmentShader;
+  const disc = 'c += uKeyColor * disc * mix(2.2, 1.1, uNight);';
+  const stars = 'if (uNight > 0.001 && d.y > 0.18)';
+  if (!source.includes(disc) || !source.includes(stars)) return;
+  material.uniforms.uWeatherCelestialVisibility = visibility;
+  material.fragmentShader = 'uniform float uWeatherCelestialVisibility;\n' + source
+    .replace(disc,'c += uKeyColor * disc * mix(2.2, 1.1, uNight) * uWeatherCelestialVisibility;')
+    .replace(stars,'if (uWeatherCelestialVisibility > 0.5 && uNight > 0.001 && d.y > 0.18)');
+  material.needsUpdate = true;
+}
+
 export function createCityWeather(scene, { quality = 'medium', mobile = false } = {}) {
   const roadWetness = createRoadWetness({quality,mobile});
+  const uWeatherCelestialVisibility = {value:1};
+  let sky;
   let mode = 'clear';
   let effectiveQuality = Object.hasOwn(COUNTS, quality) ? quality : 'medium';
   const presentationOwner = {};
@@ -116,6 +132,7 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false } 
     setWeather(value) {
       if (disposed || !isWeatherMode(value) || mode === value) return;
       mode = value;
+      uWeatherCelestialVisibility.value = Number(mode !== 'rain');
       if (mode === 'rain') {
         dryElapsed = 0;
         roadWetness.setWeather(mode);
@@ -151,6 +168,10 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false } 
     },
     syncFrame(camera, originX = 0, originZ = 0, cover = 'outdoor') {
       if (disposed) return;
+      if (!sky) {
+        sky = scene.getObjectByName('city-sky');
+        if (sky) bindSkyWeather(sky,uWeatherCelestialVisibility);
+      }
       if (lastCamera && lastCamera !== camera) clearActorPresentation(lastCamera, presentationOwner);
       lastCamera = camera;
       syncActorPresentation(camera, presentationOwner, mode, effectiveQuality, mobile);

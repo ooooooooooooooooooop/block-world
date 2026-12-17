@@ -278,6 +278,7 @@ export function createRoadWetness({quality='low', mobile=false}={}){
     uRainWetness:{value:0},
     uRainRippleTime:{value:0},
     uRenderOrigin:{value:new THREE.Vector2()},
+    uRoadSSR:{value:0},
   };
   const reflectionUniforms={
     uRoadEmitterCount:{value:0},
@@ -300,6 +301,7 @@ export function createRoadWetness({quality='low', mobile=false}={}){
   return {
     setWeather(mode){uniforms.uRainWetness.value=Number(mode==='rain');},
     setWetness(value){uniforms.uRainWetness.value=value;},
+    setScreenReflections(enabled){uniforms.uRoadSSR.value=Number(enabled);},
     get wetness(){return uniforms.uRainWetness.value;},
     get emitterLimit(){return emitterLimit();},
     get reflectionRange(){return signRange();},
@@ -370,12 +372,14 @@ export function createRoadWetness({quality='low', mobile=false}={}){
       const grass=ground&&(finish==='grass'||terrainCover);
       const earth=ground&&(finish==='earth'||finish==='gravel');
       const skyReflection=Boolean(surface?.uFacadeSkyTop && surface?.uFacadeSkyHorizon);
+      const screenReflection=Boolean(surface?.reflections && !ground && !material.transparent && material.depthWrite);
       const compileBase=material.onBeforeCompile;
       const baseKey=material.customProgramCacheKey();
       // Three includes defines in its program key. Keep the wet-road hook's
       // public key stable for callers that use it to find weather uniforms.
       if(relief)material.defines={...material.defines,CITY_ROAD_RELIEF:paving?2:1};
       if(skyReflection)material.defines={...material.defines,CITY_ROAD_SKY_REFLECTION:1};
+      if(screenReflection)material.defines={...material.defines,CITY_ROAD_SSR:1};
       if(surface?.reflections&&!ground){
         material.defines={...material.defines};
         reflectionMaterials.add(material);
@@ -412,7 +416,7 @@ export function createRoadWetness({quality='low', mobile=false}={}){
             ${coloredReflection?'vWetRoadY = (modelMatrix * wetRoadPosition).y;':''}`);
         shader.fragmentShader=shader.fragmentShader
           .replace('#include <common>',`#include <common>
-            uniform float uRainWetness, uRainRippleTime;
+            uniform float uRainWetness, uRainRippleTime, uRoadSSR;
             varying vec2 vWetRoadXZ;
             ${coloredReflection?`uniform vec2 uRenderOrigin; ${roadReflectionGLSL}`:''}
             ${skyReflection?'uniform vec3 uFacadeSkyTop, uFacadeSkyHorizon;':''}
@@ -534,10 +538,16 @@ export function createRoadWetness({quality='low', mobile=false}={}){
               ${coloredReflection?`
               float reflectionFilm = smoothstep(0.06, 0.62, wetFilm);
               float brokenReflection = mix(0.53, 1.23, wetRoadNoise(vWetRoadXZ * vec2(1.9, 2.2)) * 0.75 + 0.25);
-              outgoingLight += uRainWetness * reflectionFilm * (0.44 + 0.56 * wetDistFade)
+              if (uRoadSSR < 0.5) outgoingLight += uRainWetness * reflectionFilm * (0.44 + 0.56 * wetDistFade)
                 * wetRoadReflectedLights(normal, wetFresnel, roughnessFactor, microGlint * brokenReflection);
               outgoingLight += uRainWetness * reflectionFilm * wetDistFade * reflectedSky * 0.21;`:''}
             }`);
+        if(screenReflection)shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+            #include <opaque_fragment>
+            float puddleMask = ${paving?'wetFilm':'max(skyPuddle,0.22*wetFilm)'};
+            float puddleView = 0.12+0.62*pow(1.0-saturate(dot(normal,geometryViewDir)),2.5);
+            gl_FragColor.a = 1.0-uRoadSSR*uRainWetness*puddleMask*puddleView
+              *(1.0-smoothstep(70.0,185.0,length(vViewPosition)));`);
       };
       return material;
     },

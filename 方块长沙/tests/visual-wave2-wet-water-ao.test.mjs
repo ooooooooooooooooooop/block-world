@@ -161,7 +161,8 @@ test('Xiangjiang keeps separate morning and midday colors and moving solar glint
     assert.match(fragmentShader,/cameraPosition - vWaterPosition/);
     assert.match(fragmentShader,/wHalfVec = wV \+ uSunDir/);
     assert.match(fragmentShader,/wStreak \* pow\(wAlignment/);
-    assert.match(fragmentShader,/mix\(0\.92, 0\.18, wShoreBlend\)/);
+    assert.match(fragmentShader,/wDepthBlend = 1\.0 - exp\(.*wShoreBlend/);
+    assert.match(fragmentShader,/wDepthBlend,1\.0-exp\(-shore\*0\.12\)/);
   }
   assert.deepEqual(scene.children,[water.rippleMesh]);
   assert.equal(water.rippleMesh.visible,false);

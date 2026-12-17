@@ -6,12 +6,44 @@ import { createCityMaterialLibrary } from '../src/city-materials.mjs';
 import {
   createCityWater,
   shoreCrossingsAtZ,
+  sourceBankSegments,
+  WATER_WAKE_LIMIT,
   BANK_ANCHOR_COUNT,
   LOCAL_RIPPLE_LIMIT,
   XIANGJIANG_BANK_ANCHORS,
   WATER_PALETTE,
 } from '../src/city-water.mjs';
 import { mergeStaticMeshes, disposeTree } from '../src/world.mjs';
+
+test('sourced bank segments keep corners and omit synthetic connecting edges',()=>{
+  const lines=[[[0,0],[1,.03],[2,0],[2,2]],[[10,1],[11,1],[12,1]]];
+  assert.deepEqual(sourceBankSegments(lines),[
+    [[0,0],[2,0]],[[2,0],[2,2]],[[10,1],[12,1]],
+  ]);
+});
+
+test('water samples at most eight boat sterns from rendered hulls through an origin shift',t=>{
+  const water=createCityWater({material:new THREE.MeshLambertMaterial(),quality:'ultra'});
+  const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshBasicMaterial(),36);
+  t.after(()=>{water.dispose();mesh.geometry.dispose();mesh.material.dispose();mesh.dispose();});
+  mesh.position.x=-3;
+  for (let i=0;i<9;i++) {
+    const hull=new THREE.Matrix4().makeScale(2,1,10).setPosition(i*2,0,6);
+    mesh.setMatrixAt(i*4,hull);
+  }
+  water.syncOrigin(1024,2048,1024,2048);
+  water.syncSurfaceDetails([],1024,2048,mesh,'river');
+  assert.equal(water.uniforms.uWakeCount.value,WATER_WAKE_LIMIT);
+  assert.deepEqual(water.uniforms.uBoatWakes.value[0].toArray(),[1021,2049,0,1]);
+  assert.equal(WATER_PALETTE.day.shallow,0x49c3c9);
+  assert.equal(WATER_PALETTE.day.deep,0x1d7f93);
+  const shader=compileLambert(water.material).fragmentShader;
+  assert.match(shader,/texture2D\(uPlanarTexture,mirrorUv\)/);
+  assert.match(shader,/1\.0 - uWaterSSR \* wFresnel \* \(1\.0-planarWeight\)/);
+  mesh.visible=false;
+  water.syncSurfaceDetails([],1024,2048,mesh,'river');
+  assert.equal(water.uniforms.uWakeCount.value,0);
+});
 
 function compileLambert(material, sharedUniforms = {}) {
   const shader = {

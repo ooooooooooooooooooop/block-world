@@ -1,9 +1,40 @@
 import * as THREE from 'three';
 import { CITY_LIGHTING, resolveCityLighting, setCelestialDirection, sampleCitySkyGLSL } from './city-lighting.mjs';
+import {RIVER_BOAT_MODELS} from './river-boats.mjs';
 
 const TWO_PI = Math.PI * 2;
-const WATER_SHADER_VERSION = 5;
+const WATER_SHADER_VERSION = 6;
 const ARCH_RIBBON_LIMIT = 32;
+const BANK_SEGMENT_LIMIT = 40;
+export const WATER_WAKE_LIMIT = 8;
+const HULL_PARTS = RIVER_BOAT_MODELS[0].filter(part => part[0] === 0);
+
+function segmentDistanceSq(x,z,[a,b]) {
+  const dx=b[0]-a[0], dz=b[1]-a[1];
+  const t=THREE.MathUtils.clamp(((x-a[0])*dx+(z-a[1])*dz)/(dx*dx+dz*dz || 1),0,1);
+  return (x-a[0]-t*dx)**2+(z-a[1]-t*dz)**2;
+}
+
+// Simplify only the source bank lines. Clipped water polygon edges would
+// create bright seams at chunk joins and across the mouths of tributaries.
+export function sourceBankSegments(lines, tolerance=0.35) {
+  const segments=[];
+  for (const line of lines ?? []) {
+    if (line.length < 2) continue;
+    const pending=[[0,line.length-1]];
+    while (pending.length) {
+      const [start,end]=pending.pop(), segment=[line[start],line[end]];
+      let split=-1, max=tolerance*tolerance;
+      for (let i=start+1;i<end;i++) {
+        const distance=segmentDistanceSq(...line[i],segment);
+        if (distance>max) { max=distance; split=i; }
+      }
+      if (split>=0) pending.push([split,end],[start,split]);
+      else if (segment[0][0]!==segment[1][0] || segment[0][1]!==segment[1][1]) segments.push(segment);
+    }
+  }
+  return segments;
+}
 
 // Pure shoreline intersection helper: half-open Z interval crossing, sorted ascending by X.
 export function shoreCrossingsAtZ(lines, z) {
@@ -162,7 +193,7 @@ const LOW_SHORE_ANCHOR_COUNT = 8;
 
 export const WATER_PALETTE = Object.freeze({
   morning: Object.freeze({ shallow: 0x68beb4, deep: 0x205b6d, glintStrength: 0.92, glintPower: 112.0, bankStrength: 0.0 }),
-  day: Object.freeze({ shallow: 0x58b7a9, deep: 0x205d67, glintStrength: 0.65, glintPower: 96.0, bankStrength: 0.0 }),
+  day: Object.freeze({ shallow: 0x49c3c9, deep: 0x1d7f93, glintStrength: 0.65, glintPower: 96.0, bankStrength: 0.0 }),
   sunset: Object.freeze({ shallow: 0x477f8c, deep: 0x304858, glintStrength: 0.40, glintPower: 40.0, bankStrength: 0.0 }),
   night: Object.freeze({ shallow: 0x233d5b, deep: 0x12283f, glintStrength: 0.10, glintPower: 60.0, bankStrength: 0.18 }),
 });
@@ -171,6 +202,7 @@ export const WATER_QUALITY_CONFIG = Object.freeze({
   low: Object.freeze({ waveLayers: 1, bankLights: false, pixelLayer3: false, shadowMaskGlint: false }),
   medium: Object.freeze({ waveLayers: 2, bankLights: true, pixelLayer3: false, shadowMaskGlint: true }),
   high: Object.freeze({ waveLayers: 3, bankLights: true, pixelLayer3: true, shadowMaskGlint: true }),
+  ultra: Object.freeze({ waveLayers: 3, bankLights: true, pixelLayer3: true, shadowMaskGlint: true }),
 });
 
 function replaceExact(source, anchor, replacement, label) {
@@ -199,6 +231,13 @@ uniform vec3 uWaterDeep;
 uniform float uGlintStrength;
 uniform float uGlintPower;
 uniform float uBankStrength;
+uniform int uSourceBankCount;
+uniform vec4 uSourceBanks[${BANK_SEGMENT_LIMIT}];
+uniform int uWakeCount;
+uniform vec4 uBoatWakes[${WATER_WAKE_LIMIT}];
+${config.waveLayers >= 3 ? `uniform sampler2D uPlanarTexture;
+uniform mat4 uPlanarMatrix;
+uniform float uPlanarEnabled, uPlanarHeight, uWaterSSR;` : ''}
 uniform vec2 uBankAnchors[${config.bankLights ? BANK_ANCHOR_COUNT : LOW_SHORE_ANCHOR_COUNT}];
 uniform float uBankWeights[${config.bankLights ? BANK_ANCHOR_COUNT : LOW_SHORE_ANCHOR_COUNT}];
 ${config.bankLights ? `uniform int uArchRibbonCount;
@@ -213,20 +252,20 @@ ${sampleCitySkyGLSL}
 function buildWaterFragmentBody(config) {
   const layer2 = config.waveLayers >= 2 ? /* glsl */`
   vec2 wDir2 = normalize(vec2(-0.52, 0.85));
-  float wPhi2 = dot(wWarped, wDir2) * 0.87 - 2.0 * uPhase;
+  float wPhi2 = dot(wWarped, wDir2) * 2.27 - 2.0 * uPhase;
   float wWeight2 = 1.0 - smoothstep(0.25, 0.65, fwidth(wPhi2));
-  wSlope += wDir2 * (wWeight2 * 0.029 * cos(wPhi2));
+  wSlope += wDir2 * (wWeight2 * 0.017 * cos(wPhi2));
 ` : '';
 
   const layer3 = config.waveLayers >= 3 ? /* glsl */`
   vec2 wDir3 = normalize(vec2(0.63, 0.78));
-  float wPhi3Cont = dot(wWarped, wDir3) * 1.75 + 3.0 * uPhase;
+  float wPhi3Cont = dot(wWarped, wDir3) * 3.85 + 3.0 * uPhase;
   float wWeight3 = 1.0 - smoothstep(0.25, 0.65, fwidth(wPhi3Cont));
   ${config.pixelLayer3
     ? `vec2 wPxz3 = mix(wPxz, floor(wPxz / 0.65) * 0.65 + 0.325, 0.20);
   float wPhi3 = wPhi3Cont + dot(wPxz3 - wPxz, wDir3) * 1.75;`
     : 'float wPhi3 = wPhi3Cont;'}
-  wSlope += wDir3 * (wWeight3 * 0.016 * cos(wPhi3));
+  wSlope += wDir3 * (wWeight3 * 0.011 * cos(wPhi3));
 ` : '';
 
   const glintShadowExpr = config.shadowMaskGlint ? 'getShadowMask()' : '1.0';
@@ -285,13 +324,13 @@ function buildWaterFragmentBody(config) {
     vec3 wV = wViewVec / max(length(wViewVec), 1e-4);
 
     // Cross-current phase modulation bends crests and breaks up long bands.
-    vec2 wWarped = wPxz + 4.0 * sin(vec2(
+    vec2 wWarped = wPxz + 0.65 * sin(vec2(
       dot(wPxz, vec2(0.12, 0.22)) - uPhase,
       dot(wPxz, vec2(-0.19, 0.09)) + 2.0 * uPhase));
     vec2 wDir1 = normalize(vec2(0.94, -0.34));
-    float wPhi1 = dot(wWarped, wDir1) * 0.47 + uPhase;
+    float wPhi1 = dot(wWarped, wDir1) * 1.13 + uPhase;
     float wWeight1 = 1.0 - smoothstep(0.25, 0.65, fwidth(wPhi1));
-    vec2 wSlope = wDir1 * (wWeight1 * 0.028 * cos(wPhi1));
+    vec2 wSlope = wDir1 * (wWeight1 * 0.018 * cos(wPhi1));
     ${layer2}
     ${layer3}
     vec2 wMicroDir = normalize(vec2(0.81, 0.59));
@@ -308,8 +347,17 @@ function buildWaterFragmentBody(config) {
       vec2 delta = wPxz - uBankAnchors[i];
       wShoreBlend = max(wShoreBlend, uBankWeights[i] * (1.0 - smoothstep(400.0, 9025.0, dot(delta, delta))));
     }`}
-    float wDepthBlend = mix(0.92, 0.18, wShoreBlend);
-    wDepthBlend = mix(wDepthBlend, 1.0, 0.45 * pow(1.0 - clamp(wNdv, 0.0, 1.0), 2.0));
+    float shoreSq = 10000.0;
+    for (int i=0; i<uSourceBankCount; i++) {
+      vec4 bank = uSourceBanks[i];
+      vec2 segment = bank.zw-bank.xy;
+      vec2 offset = wPxz-bank.xy;
+      vec2 nearest = offset-segment*clamp(dot(offset,segment)/max(dot(segment,segment),0.0001),0.0,1.0);
+      shoreSq = min(shoreSq,dot(nearest,nearest));
+    }
+    float shore = sqrt(shoreSq);
+    float wDepthBlend = 1.0 - exp(-mix(0.25,3.7,1.0-wShoreBlend));
+    if (shore < 55.0) wDepthBlend = mix(wDepthBlend,1.0-exp(-shore*0.12),1.0-smoothstep(38.0,55.0,shore));
     vec3 wBase = mix(uWaterShallow, uWaterDeep, wDepthBlend);
 
     vec3 wLambertLight = outgoingLight / max(diffuse, vec3(1e-4));
@@ -319,7 +367,19 @@ function buildWaterFragmentBody(config) {
     vec3 wReflDir = reflect(-wV, wN);
     wReflDir.y = max(wReflDir.y, 0.01);
     vec3 wSkyRefl = sampleCitySky(wReflDir, uSunDir, uSkyTop, uHorizon, uSkyBottom, uHaloColor, uHaloStrength, uSunsetBand);
+    float planarWeight = 0.0;
+    ${config.waveLayers >= 3 ? `
+    if (uPlanarEnabled > 0.0 && abs(vWaterPosition.y-uPlanarHeight) < 0.12) {
+      vec4 projected = uPlanarMatrix * vec4(vWaterPosition,1.0);
+      if (projected.w > 0.0) {
+        vec2 mirrorUv = projected.xy/projected.w*0.5+0.5 + wSlope*0.16;
+        vec2 edge = min(mirrorUv,1.0-mirrorUv);
+        planarWeight = smoothstep(0.0,0.045,min(edge.x,edge.y));
+        if (planarWeight > 0.0) wSkyRefl = mix(wSkyRefl,texture2D(uPlanarTexture,mirrorUv).rgb,planarWeight);
+      }
+    }` : ''}
     vec3 wColor = mix(wLitBase, wSkyRefl, wFresnel);
+    ${config.waveLayers >= 3 ? 'diffuseColor.a = 1.0 - uWaterSSR * wFresnel * (1.0-planarWeight);' : ''}
 
     vec3 wHalfVec = wV + uSunDir;
     vec3 wHalf = wHalfVec / max(length(wHalfVec), 1e-4);
@@ -339,7 +399,7 @@ function buildWaterFragmentBody(config) {
     wColor += uKeyColor * (wSpec * wSparkle * uGlintStrength * wGlintShadow * wGlintFade);
 
     ${config.bankLights ? /* glsl */`
-    wColor += wBankGlow;
+    wColor += wBankGlow * (1.0-planarWeight);
     if (uArchIntensity > 0.0) {
       float ribbon = 0.0;
       for (int i = 0; i < uArchRibbonCount; i++) {
@@ -363,9 +423,25 @@ function buildWaterFragmentBody(config) {
         ribbon = max(ribbon, band * arch * shimmer);
       }
       // Blend towards a bounded warm highlight even when bank lights overlap.
-      wColor = mix(wColor, uArchColor, ribbon * uArchIntensity);
+      wColor = mix(wColor, uArchColor, ribbon * uArchIntensity * (1.0-planarWeight));
     }` : ''}
 
+    float shoreWave = 0.23 + 0.10*sin(wMicroPhase + shore*8.0);
+    float foam = (1.0-smoothstep(shoreWave,shoreWave+0.72,shore))
+               * (0.45+0.42*sin(wPhi1*3.0+uPhase*2.0))
+               * (1.0-smoothstep(55.0,245.0,length(wViewVec)));
+    float wakeFoam=0.0;
+    for (int i=0; i<uWakeCount; i++) {
+      vec4 boat=uBoatWakes[i];
+      vec2 offset=wPxz-boat.xy;
+      float tail=-dot(offset,boat.zw);
+      if (tail<0.0 || tail>26.0) continue;
+      float side=abs(dot(offset,vec2(-boat.w,boat.z)));
+      float arm=1.0-smoothstep(0.13,0.58+tail*0.028,abs(side-(0.55+tail*0.32)));
+      float broken=0.62+0.38*cos(tail*2.7-side*3.1+uPhase*6.0);
+      wakeFoam=max(wakeFoam,arm*broken*smoothstep(0.0,1.2,tail)*(1.0-smoothstep(7.0,26.0,tail)));
+    }
+    wColor=mix(wColor,vec3(0.71,0.86,0.88)*mix(1.0,0.24,uNight),max(foam,wakeFoam*0.58));
     outgoingLight = wColor;
   }
 `;
@@ -401,7 +477,7 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
   let mode = 'day';
   let weather = 'clear';
   let continuous = false;
-  const rainLayers = () => (!continuous && weather !== 'rain') || currentQuality === 'low' ? 0 : currentQuality === 'high' ? 2 : 1;
+  const rainLayers = () => (!continuous && weather !== 'rain') || currentQuality === 'low' ? 0 : config.waveLayers >= 3 ? 2 : 1;
   let disposed = false;
 
   const uniforms = {
@@ -424,6 +500,15 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
     uGlintStrength: { value: 0 },
     uGlintPower: { value: 72.0 },
     uBankStrength: { value: 0 },
+    uSourceBankCount: { value: 0 },
+    uSourceBanks: { value: Array.from({length:BANK_SEGMENT_LIMIT},()=>new THREE.Vector4()) },
+    uWakeCount: { value: 0 },
+    uBoatWakes: { value: Array.from({length:WATER_WAKE_LIMIT},()=>new THREE.Vector4()) },
+    uPlanarTexture: { value: null },
+    uPlanarMatrix: { value: new THREE.Matrix4() },
+    uPlanarEnabled: { value: 0 },
+    uPlanarHeight: { value: 0 },
+    uWaterSSR: { value: 0 },
     uBankAnchors: { value: Array.from({ length: BANK_ANCHOR_COUNT }, () => new THREE.Vector2()) },
     uBankWeights: { value: new Float32Array(BANK_ANCHOR_COUNT) },
     uArchRibbonCount: { value: 0 },
@@ -437,6 +522,44 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
   const nearestIndices = new Uint16Array(BANK_ANCHOR_COUNT + 1);
   let lastCameraX;
   let lastCameraZ;
+  const bankCache=new WeakMap();
+  const hullMatrix=new THREE.Matrix4(), forward=new THREE.Vector3();
+
+  function syncSurfaceDetails(entries, cameraX, cameraZ, hulls, sourceKey) {
+    const candidates=[];
+    for (const entry of entries) {
+      if (!entry.group?.visible) continue;
+      for (const water of entry.water ?? []) {
+        if (water.sourceKey!==sourceKey || !water.shoreLines?.length) continue;
+        if (!bankCache.has(water)) bankCache.set(water,sourceBankSegments(water.shoreLines));
+        for (const segment of bankCache.get(water)) {
+          const distance=segmentDistanceSq(cameraX,cameraZ,segment);
+          if (distance<520**2) candidates.push({segment,distance});
+        }
+      }
+    }
+    candidates.sort((a,b)=>a.distance-b.distance);
+    const count=Math.min(BANK_SEGMENT_LIMIT,candidates.length);
+    uniforms.uSourceBankCount.value=count;
+    for (let i=0;i<count;i++) {
+      const [a,b]=candidates[i].segment;
+      uniforms.uSourceBanks.value[i].set(...a,...b);
+    }
+    const wakeCount=hulls?.visible && currentQuality!=='low'
+      ? Math.min(WATER_WAKE_LIMIT,Math.floor(hulls.count/HULL_PARTS.length)) : 0;
+    uniforms.uWakeCount.value=wakeCount;
+    // Read the first rendered hull part of each boat. Its local +Z is the
+    // forward axis and its back edge gives the stern without resampling routes.
+    if (wakeCount) hulls.updateWorldMatrix(true,false);
+    for (let i=0;i<wakeCount;i++) {
+      hulls.getMatrixAt(i*HULL_PARTS.length,hullMatrix);
+      hullMatrix.premultiply(hulls.matrixWorld);
+      const e=hullMatrix.elements;
+      forward.set(e[8],0,e[10]).normalize();
+      uniforms.uBoatWakes.value[i].set(e[12]-0.5*e[8]+uniforms.uWorldOrigin.value.x,
+        e[14]-0.5*e[10]+uniforms.uWorldOrigin.value.y,forward.x,forward.z);
+    }
+  }
 
   // Bounded local ripple pool using one shared ring geometry and one instanced mesh.
   // Idle draw call count is strictly 0 (count = 0, visible = false).
@@ -735,7 +858,7 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
     shader.fragmentShader = replaceExact(
       shader.fragmentShader,
       '#include <opaque_fragment>',
-      `${body}\n#include <opaque_fragment>`,
+      `${body}\n#include <opaque_fragment>${config.waveLayers >= 3 ? '\ngl_FragColor.a = diffuseColor.a;' : ''}`,
       'fragment opaque_fragment',
     );
   };
@@ -765,6 +888,7 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
     setQuality,
     advance,
     syncOrigin,
+    syncSurfaceDetails,
     syncArchReflections,
     emitRipple,
     clearRipples,

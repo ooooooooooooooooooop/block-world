@@ -68,6 +68,8 @@ import {createGarageShowcase} from './garage-runtime.mjs';
 import {housingSpec} from './housing-catalog.mjs';
 export {shadowRefreshDue} from './world-render-policy.mjs';
 import {createSelectiveBloom} from './selective-bloom.mjs';
+import {createPlanarReflection,createRiverVisibility,reflectionTier} from './planar-reflection.mjs';
+import {createScreenSpaceReflections} from './screen-space-reflections.mjs';
 import {createCityLighting,resolveCityLighting,SHADOW_TARGET_MOVE_METRES} from './city-lighting.mjs';
 import {createCascadedShadows} from './cascaded-shadows.mjs';
 import {createAmbientOcclusion} from './ambient-occlusion.mjs';
@@ -1223,6 +1225,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let facadeGlowCurrent=0,facadeGlowFrom=0,facadeGlowTarget=0,facadeGlowElapsed=0,facadeGlowDuration=0;
   const heritageKit=createHeritageKit({surfaces,createMaterial:materials.create});
   const cityWater = createCityWater({ material: colorMaterial(0x437f92), quality: qualityMode, rippleParent:scene });
+  const riverReflectionSource=RIVER_BOAT_ROUTE_PLAN.waterSource;
+  const riverVisibility=createRiverVisibility(riverReflectionSource);
+  const riverReflection=createPlanarReflection({uniforms:cityWater.uniforms,staticMaterials:new Set([
+    groundMat,bridgeMat,archStructureMaterial,archLighting?.archRibMaterial,...Object.values(bridgeStructureMaterials),
+  ].filter(Boolean))});
+  const screenReflections=createScreenSpaceReflections();
+  let removePlanarPass,removeSSRPass,hdrReflectionsUnavailable=false;
   const waterMat = cityWater.material;
   const shoreMat=useShoreWaterline(colorMaterial(0xffffff,{map:surfaces.texture('revetment'),side:THREE.DoubleSide}));shoreMat.userData.worldShared=true;
   const waterCutMat=colorMaterial(0xffffff,{map:surfaces.texture('earth'),side:THREE.DoubleSide});waterCutMat.userData.worldShared=true;
@@ -1241,6 +1250,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const ecologyEnabled = visualDetails.streetEcology !== false;
   const traffic = createTrafficSystem({worldRoot, quality:qualityMode, enabled:trafficEnabled});
   const riverBoats=createRiverBoatSystem({worldRoot,routePlan:RIVER_BOAT_ROUTE_PLAN,quality:qualityMode,enabled:visualDetails.riverBoats!==false});
+  const riverBoatHulls=worldRoot.getObjectByName('Xiangjiang estimated river boats')?.getObjectByName('hulls');
   const surfaceMaterials=new Map();
   const prepareOutdoorRoad=(material,texture)=>cityWeather.roadWetness.apply(material,{
     texture,reflections:true,...lighting.facadeSkyUniforms,
@@ -1285,10 +1295,17 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     for(const casters of independentShells.values())yield* casters;
   },{fallbackNativePCF:visualDetails.fallbackNativePCF===true||!renderPagesEnabled,
     farLights:cascades.farLights,staticPages:()=>renderPages.getCommittedPages()});
-  function onBloomContextLost(){selectiveBloom.contextLost();gtao.release();releaseShadowTargets();}
+  function onBloomContextLost(){
+    selectiveBloom.contextLost();
+    gtao.release();
+    releaseShadowTargets();
+    riverReflection.release();
+    screenReflections.release();
+  }
   function onContextRestored(){
     selectiveBloom.contextRestored();
     gtao.release();
+    hdrReflectionsUnavailable=false;
     bufferUploads.reset();
     compiledMaterials=new WeakMap();
     releaseShadowTargets(true);
@@ -5719,6 +5736,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       for(const sync of entry.streetscape?.viewLimits??[])sync(cameraWorld.x-entry.originX,cameraWorld.z-entry.originZ,qualityMode);
     }
     cityWater.syncOrigin(renderOriginX, renderOriginZ, cameraWorld.x, cameraWorld.z);
+    cityWater.syncSurfaceDetails(entries.values(),cameraWorld.x,cameraWorld.z,riverBoatHulls,riverReflectionSource);
     cityWater.syncArchReflections(archLighting?.archRibMaterial, entries.values(), cameraWorld.x, cameraWorld.z);
     cityWeather.syncFrame(camera, renderOriginX, renderOriginZ, cameraShelter);
     lighting.update(camera,player,renderOriginX,renderOriginZ);
@@ -5754,8 +5772,33 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return {...cityColourEvidence(renderer),selectiveBloom:pipeline,pipeline};
   }
   function renderOutdoor(){
-    selectiveBloom.render(scene,camera,{...bloomOptions(),toneMapping:selectedToneMapping(),lutEnabled,
+    const options=bloomOptions();
+    const reflections=!hdrReflectionsUnavailable&&reflectionTier(options.quality)&&!options.weak&&!options.interior&&
+      Boolean(renderer.extensions?.has?.('EXT_color_buffer_float'));
+    const river=reflections?riverVisibility(camera,entries.values(),renderOriginX,renderOriginZ):{coverage:0,waterY:0};
+    riverReflection.prepare({...river,quality:reflections?options.quality:'low',originX:renderOriginX,originZ:renderOriginZ});
+    // The hook is installed only while a river surface is in the frustum.
+    if (reflections && river.coverage>0) removePlanarPass??=selectiveBloom.addPass('afterScene',riverReflection.pass,'planarReflection');
+    else if (removePlanarPass) {removePlanarPass();removePlanarPass=undefined;riverReflection.release();}
+    const wet=cityWeather.roadWetness.wetness>0.05;
+    const ssr=screenReflections.prepare(options.quality,reflections&&(wet||river.coverage>0));
+    if (ssr && !removeSSRPass) {
+      const removeTrace=selectiveBloom.addPass('beforeBloom',screenReflections.pass,'ssr');
+      const removeComposite=selectiveBloom.addPass('afterBloom',screenReflections.compositePass,'ssrComposite');
+      removeSSRPass=()=>{removeTrace();removeComposite();};
+    }
+    else if (!ssr && removeSSRPass) {removeSSRPass();removeSSRPass=undefined;}
+    cityWeather.roadWetness.setScreenReflections(ssr && wet);
+    cityWater.uniforms.uWaterSSR.value=Number(ssr && river.coverage>0);
+    const post=selectiveBloom.render(scene,camera,{...options,toneMapping:selectedToneMapping(),lutEnabled,
       sample:clockSample??{hour:clock.hour,time:timeMode,weather}},wuyiKit.setScreenBloom);
+    if (reflections && !post && selectiveBloom.evidence().reason==='unavailable') {
+      hdrReflectionsUnavailable=true;
+      screenReflections.release();
+      riverReflection.release();
+      cityWeather.roadWetness.setScreenReflections(false);
+      cityWater.uniforms.uWaterSSR.value=0;
+    }
   }
   function render(frame) {
     if (disposed || !Number.isFinite(player.x)) return;
@@ -6199,6 +6242,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     canvas.ownerDocument?.defaultView?.removeEventListener?.('blur',cancelFishing);
     canvas.ownerDocument?.removeEventListener?.('visibilitychange',cancelHiddenFishing);
     gtao.dispose();selectiveBloom.dispose();
+    riverReflection.release();
+    screenReflections.dispose();
     canvas.removeEventListener?.('webglcontextlost',onBloomContextLost);
     canvas.removeEventListener?.('webglcontextrestored',onContextRestored);
     for(const id of streetPeers)removeStreetPeerPresentation(id);
