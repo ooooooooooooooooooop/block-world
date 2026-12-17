@@ -408,3 +408,31 @@ test('extractBuildingProxy and createWindowBandAtlas handle edge inputs cleanly'
   assert.equal(atlas.image.data.length, 32 * 32 * 4);
   atlas.dispose();
 });
+
+test('QUALITY_TIER_BUDGETS exposes G4 budget fields while preserving vramBudgetMiB, maxDrawCalls, and targetFrameMs contracts', () => {
+  const expectedG4 = {
+    ultra: { taaReplacesMsaa: true, g4GiScale: 1.0, g4VolumetricScale: 0.5, vramBudgetMiB: 1700, maxDrawCalls: 1400, targetFrameMs: 11.0 },
+    high: { taaReplacesMsaa: true, g4GiScale: 0.5, g4VolumetricScale: 0.25, vramBudgetMiB: 1300, maxDrawCalls: 1100, targetFrameMs: 11.0 },
+    medium: { taaReplacesMsaa: true, g4GiScale: 0.25, g4VolumetricScale: 0, vramBudgetMiB: 560, maxDrawCalls: 650, targetFrameMs: 14.0 },
+    low: { taaReplacesMsaa: false, g4GiScale: 0, g4VolumetricScale: 0, vramBudgetMiB: 160, maxDrawCalls: 380, targetFrameMs: 16.6 },
+  };
+
+  for (const tier of QUALITY_TIERS) {
+    const budget = getQualityTierBudget(tier);
+    const exp = expectedG4[tier];
+    assert.equal(budget.taaReplacesMsaa, exp.taaReplacesMsaa);
+    assert.equal(budget.g4GiScale, exp.g4GiScale);
+    assert.equal(budget.g4VolumetricScale, exp.g4VolumetricScale);
+    assert.equal(budget.vramBudgetMiB, exp.vramBudgetMiB);
+    assert.equal(budget.maxDrawCalls, exp.maxDrawCalls);
+    assert.equal(budget.targetFrameMs, exp.targetFrameMs);
+    assert.ok(Object.isFrozen(budget));
+  }
+
+  for (let i = 1; i < QUALITY_TIERS.length; i++) {
+    const prev = getQualityTierBudget(QUALITY_TIERS[i - 1]);
+    const curr = getQualityTierBudget(QUALITY_TIERS[i]);
+    assert.ok(curr.g4GiScale <= prev.g4GiScale, 'g4GiScale must be non-increasing across tiers');
+    assert.ok(curr.g4VolumetricScale <= prev.g4VolumetricScale, 'g4VolumetricScale must be non-increasing across tiers');
+  }
+});
