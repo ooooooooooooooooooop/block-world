@@ -9,17 +9,17 @@ import {createCityMaterial,srgbTintLUT} from './city-materials.mjs';
 export const COVER_LAYERS=['grass','tree','shrub','crop','built','bare','wet','wetland'];
 // Pixel surface + tint for each cover layer (tint multiplies the texture).
 export const COVER_LOOKS={
- grass:{texture:'grass',tint:0xffffff},
- tree:{texture:'grass',tint:0x8fa77e},
- shrub:{texture:'grass',tint:0xb4b98f},
+ grass:{texture:'grass',tint:0xe2d6ff},
+ tree:{texture:'grass',tint:0xb5aed4},
+ shrub:{texture:'grass',tint:0xcbbde5},
  // A 10m class supplies no row direction/spacing or bare-soil furrows.
  // Keep the source crop index and a quiet herbaceous default; observed field
  // layouts can still explicitly use the authored `crop` surface texture.
- crop:{texture:'grass',tint:0xf2efd9},
- built:{texture:'yard',tint:0xffffff}, // neutral estimate, no inferred vegetation or slab layout
+ crop:{texture:'grass',tint:0xead7ff},
+ built:{texture:'yard',tint:0xf5ead6}, // warm neutral mineral estimate, no inferred vegetation or slab layout
  bare:{texture:'earth',tint:0xffffff},
- wet:{texture:'earth',tint:0x9b9a86},
- wetland:{texture:'grass',tint:0x8fa69a},
+ wet:{texture:'earth',tint:0x969594},
+ wetland:{texture:'grass',tint:0x9cb0d8},
 };
 export const TREE_SHADES=[0xffffff,0xd9e6c9,0xc2d6b6];
 
@@ -219,7 +219,8 @@ export function coverMaterial(arrayTexture,cover,entry,{createMaterial=createCit
       float slabSeam=max(1.0-smoothstep(.018,.018+slabFw.x*1.4,slabDist.x),1.0-smoothstep(.036,.036+slabFw.y*1.4,slabDist.y))*coverDetailFade;
       vec2 slabId=floor(slabGrid);
       float slabTone=sin(dot(slabId,vec2(1.73,2.41)))*cos(dot(slabId,vec2(.89,-1.37)));
-      ground*=mix(1.0,1.0-.085*slabSeam+.022*slabTone*coverDetailFade,builtMask);
+      vec3 seamTint=vec3(1.0-.09*slabSeam,1.0-.075*slabSeam,1.0-.115*slabSeam)+.022*slabTone*coverDetailFade;
+      ground*=mix(vec3(1.0),seamTint,builtMask);
     }
     float earthMask=smoothstep(4.5,4.7,coverLayer)*(1.0-smoothstep(6.3,6.5,coverLayer));
     if(earthMask>.001 && coverDetailFade>.001){

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {COVER_LAYERS,decodeCoverRuns,readGroundCover,coverTrees,coverArrayTexture,coverIndexTexture,coverMaterial,featherGreenSurface} from '../src/ground-cover.mjs';
+import {COVER_LAYERS,COVER_LOOKS,decodeCoverRuns,readGroundCover,coverTrees,coverArrayTexture,coverIndexTexture,coverMaterial,featherGreenSurface} from '../src/ground-cover.mjs';
 import {createPixelPalette,surfacePixels} from '../src/pixel-surfaces.mjs';
 
 const runs=pairs=>Buffer.from(pairs.flat()).toString('base64');
@@ -105,4 +105,32 @@ test('R3 地表降噪过滤高频杂点并在建成/裸土层生成抗锯齿石�
  assert.match(shader.fragmentShader,/earthUndulate/);
  assert.doesNotMatch(shader.fragmentShader,/groundHash|speckle|grit/);
  material.dispose();array.dispose();
+});
+
+test('R3 饱和度微调保持暖灰石板与植被温和饱和度且零毒绿溢出',()=>{
+ const array=coverArrayTexture(surfacePixels),n=array.image.width;
+ const stats=rgba=>{
+  let satSum=0,overGreen=0;const count=rgba.length/4;
+  for(let i=0;i<rgba.length;i+=4){
+   const r=rgba[i],g=rgba[i+1],b=rgba[i+2],mx=Math.max(r,g,b),mn=Math.min(r,g,b);
+   const s=mx?(mx-mn)/mx:0;
+   satSum+=s;
+   if(g>=166&&g-Math.max(r,b)>=51&&s>=.75)overGreen++;
+  }
+  return {meanSat:satSum/count,overGreenRatio:overGreen/count};
+ };
+ const layerRgba=name=>{const i=COVER_LAYERS.indexOf(name);return array.image.data.subarray(i*n*n*4,(i+1)*n*n*4);};
+ const built=stats(layerRgba('built')),grass=stats(layerRgba('grass')),shrub=stats(layerRgba('shrub')),paving=stats(surfacePixels('paving').data);
+ assert.ok(built.meanSat>=.25&&built.meanSat<=.44,`built meanSat ${built.meanSat}`);
+ assert.ok(paving.meanSat>=.18&&paving.meanSat<=.30,`paving meanSat ${paving.meanSat}`);
+ assert.ok(grass.meanSat>=.35&&grass.meanSat<=.46,`grass meanSat ${grass.meanSat}`);
+ assert.ok(shrub.meanSat>=.35&&shrub.meanSat<=.46,`shrub meanSat ${shrub.meanSat}`);
+ for(const name of Object.keys(COVER_LOOKS)){
+  const s=stats(layerRgba(name));
+  assert.ok(s.meanSat<=.48,`${name} meanSat ${s.meanSat} exceeds 0.48`);
+  assert.ok(s.overGreenRatio<=.005,`${name} overGreenRatio ${s.overGreenRatio}`);
+ }
+ assert.ok(paving.meanSat<=.48,`paving meanSat ${paving.meanSat} exceeds 0.48`);
+ assert.ok(paving.overGreenRatio<=.005,`paving overGreenRatio ${paving.overGreenRatio}`);
+ array.dispose();
 });

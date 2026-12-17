@@ -617,12 +617,16 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   let solveArm, solveLeg, restoreBody = [], topY=body.crownY;
   const save = (node) => {
     const position=node.position.clone(), scale=node.scale.clone();
-    restoreBody.push(()=>{node.position.copy(position);node.scale.copy(scale);});
+    restoreBody.push(()=>{
+      node.position.copy(position);node.scale.copy(scale);
+      if(node.isMesh&&node.material?.map?.userData?.repeatMetres)boxSurfaceUV(node.geometry,node.material.map.userData.repeatMetres,scale);
+    });
   };
   function stretch(node,x,y,z,positionY=0,anchorY=0){
     save(node);
     node.position.set(node.position.x*x,positionY+(node.position.y-anchorY)*y,node.position.z*z);
     node.scale.multiply(new THREE.Vector3(x,y,z));
+    if(node.isMesh&&node.material?.map?.userData?.repeatMetres)boxSurfaceUV(node.geometry,node.material.map.userData.repeatMetres,node.scale);
   }
   function restoreMorph(){
     for(const parts of limbVisuals)for(const mesh of parts)resetRideStretch(mesh);
@@ -651,6 +655,12 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     save(headFrame);
     headFrame.scale.set(headX,headScaleY,headZ);
     headFrame.position.y=centerY-HEAD_CENTER*headScaleY;
+    for(const node of headFrame.children){
+      if(node.isMesh&&node.material?.map?.userData?.repeatMetres){
+        save(node);
+        boxSurfaceUV(node.geometry,node.material.map.userData.repeatMetres,new THREE.Vector3().multiplyVectors(node.scale,headFrame.scale));
+      }
+    }
     topY=crownY;
     const bounds=new THREE.Box3();
     for(const node of headFrame.children){
