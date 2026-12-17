@@ -617,27 +617,49 @@ const NEXT_GEN4_PREVIEW_PROFILE = deepFreeze({
     g4a_simplifiedGI: {
       enabled: true,
       status: 'preview',
+      scale: 0.5,
       bounces: 1,
       probeSpacingMeters: 12,
       skyBounceWeight: 0.34,
       temporalBlend: 0.88,
+      byTier: {
+        ultra: { enabled: true, scale: 1.0, bounces: 1, probeSpacingMeters: 10 },
+        high: { enabled: true, scale: 0.5, bounces: 1, probeSpacingMeters: 12 },
+        medium: { enabled: true, scale: 0.25, bounces: 1, probeSpacingMeters: 16 },
+        low: { enabled: false, scale: 0.25, bounces: 0, probeSpacingMeters: 0 },
+      },
     },
     g4b_volumetricAtmosphere: {
       enabled: true,
       status: 'preview',
+      scale: 0.5,
       raymarchSteps: 24,
       scatterAnisotropy: 0.62,
       riverMistHeightMeters: 28,
       aerialPerspectiveStrength: 0.38,
+      byTier: {
+        ultra: { enabled: true, scale: 0.5, raymarchSteps: 24 },
+        high: { enabled: true, scale: 0.25, raymarchSteps: 16 },
+        medium: { enabled: false, scale: 0.25, raymarchSteps: 0 },
+        low: { enabled: false, scale: 0.25, raymarchSteps: 0 },
+      },
     },
     g4c_taaTiltShift: {
       enabled: true,
       status: 'preview',
+      scale: 1.0,
+      taaReplacesMsaa: true,
       jitterSamples: 8,
       historyClampGamma: 1.25,
       tiltShiftBlurPx: 2.2,
       focusDistanceMeters: 85,
       apertureFStop: 4.0,
+      byTier: {
+        ultra: { enabled: true, scale: 1.0, taaReplacesMsaa: true, jitterSamples: 8, tiltShiftBlurPx: 2.2 },
+        high: { enabled: true, scale: 1.0, taaReplacesMsaa: true, jitterSamples: 8, tiltShiftBlurPx: 1.8 },
+        medium: { enabled: true, scale: 1.0, taaReplacesMsaa: true, jitterSamples: 4, tiltShiftBlurPx: 1.2 },
+        low: { enabled: false, scale: 1.0, taaReplacesMsaa: false, jitterSamples: 0, tiltShiftBlurPx: 0 },
+      },
     },
   },
 });
@@ -674,21 +696,34 @@ function normalizeQualityTier(qualityTier) {
 function resolveNextGenSlots(slots, tier) {
   const allowHeavy = tier === 'ultra' || tier === 'high';
   const allowLight = tier !== 'low';
+  const g4aTier = slots.g4a_simplifiedGI.byTier?.[tier];
+  const g4bTier = slots.g4b_volumetricAtmosphere.byTier?.[tier];
+  const g4cTier = slots.g4c_taaTiltShift.byTier?.[tier];
+
+  const g4aActive = Boolean(slots.g4a_simplifiedGI.enabled && (g4aTier ? g4aTier.enabled : allowLight));
+  const g4bActive = Boolean(slots.g4b_volumetricAtmosphere.enabled && (g4bTier ? g4bTier.enabled : allowHeavy));
+  const g4cActive = Boolean(slots.g4c_taaTiltShift.enabled && (g4cTier ? g4cTier.enabled : allowLight));
+
   return {
     g4a_simplifiedGI: {
       ...slots.g4a_simplifiedGI,
-      active: Boolean(slots.g4a_simplifiedGI.enabled && allowLight),
+      ...(g4aTier ?? {}),
+      active: g4aActive,
     },
     g4b_volumetricAtmosphere: {
       ...slots.g4b_volumetricAtmosphere,
-      active: Boolean(slots.g4b_volumetricAtmosphere.enabled && allowHeavy),
-      raymarchSteps: allowHeavy
-        ? (tier === 'ultra' ? slots.g4b_volumetricAtmosphere.raymarchSteps : Math.max(12, Math.round(slots.g4b_volumetricAtmosphere.raymarchSteps * 0.67)))
+      ...(g4bTier ?? {}),
+      active: g4bActive,
+      raymarchSteps: g4bActive
+        ? (g4bTier?.raymarchSteps ?? (tier === 'ultra'
+          ? slots.g4b_volumetricAtmosphere.raymarchSteps
+          : Math.max(12, Math.round(slots.g4b_volumetricAtmosphere.raymarchSteps * 0.67))))
         : 0,
     },
     g4c_taaTiltShift: {
       ...slots.g4c_taaTiltShift,
-      active: Boolean(slots.g4c_taaTiltShift.enabled && allowLight),
+      ...(g4cTier ?? {}),
+      active: g4cActive,
     },
   };
 }

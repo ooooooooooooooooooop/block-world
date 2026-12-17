@@ -22,6 +22,7 @@ import {
 } from '../src/art-layers.mjs';
 import { CITY_LIGHTING } from '../src/city-lighting.mjs';
 import { BLOOM_KNEE, BLOOM_MIPS, BLOOM_THRESHOLD } from '../src/render-pipeline.mjs';
+import { getQualityTierBudget } from '../src/quality-governor.mjs';
 
 function hexToHsl(hex) {
   const c = new THREE.Color().setHex(hex, THREE.NoColorSpace);
@@ -692,4 +693,42 @@ test('createArtLayerHost enforces NOOP_RAYCAST and decorative contract on remain
 
   host.dispose();
   assert.equal(scene.children.length, 0);
+});
+
+test('next-gen4-preview calibrates ultra/high/medium/low nextGenSlots scales and taaReplacesMsaa while keeping legacy/route-b compatible', () => {
+  const validScales = new Set([0.25, 0.5, 1.0]);
+  const legacy = getArtProfile('legacy-gen1');
+  const routeB = getArtProfile('route-b-2024');
+  assert.deepEqual(legacy.nextGenSlots, routeB.nextGenSlots);
+
+  const expected = {
+    ultra: { g4aActive: true, g4aScale: 1.0, g4bActive: true, g4bScale: 0.5, g4bSteps: 24, g4cActive: true, g4cScale: 1.0, taaReplacesMsaa: true },
+    high: { g4aActive: true, g4aScale: 0.5, g4bActive: true, g4bScale: 0.25, g4bSteps: 16, g4cActive: true, g4cScale: 1.0, taaReplacesMsaa: true },
+    medium: { g4aActive: true, g4aScale: 0.25, g4bActive: false, g4bScale: 0.25, g4bSteps: 0, g4cActive: true, g4cScale: 1.0, taaReplacesMsaa: true },
+    low: { g4aActive: false, g4aScale: 0.25, g4bActive: false, g4bScale: 0.25, g4bSteps: 0, g4cActive: false, g4cScale: 1.0, taaReplacesMsaa: false },
+  };
+
+  for (const tier of QUALITY_TIERS) {
+    const cfg = resolveArtProfileConfig('next-gen4-preview', tier);
+    const budget = getQualityTierBudget(tier);
+    const exp = expected[tier];
+    assert.equal(cfg.nextGenSlots.g4a_simplifiedGI.active, exp.g4aActive);
+    assert.equal(cfg.nextGenSlots.g4a_simplifiedGI.scale, exp.g4aScale);
+    assert.ok(validScales.has(cfg.nextGenSlots.g4a_simplifiedGI.scale));
+
+    assert.equal(cfg.nextGenSlots.g4b_volumetricAtmosphere.active, exp.g4bActive);
+    assert.equal(cfg.nextGenSlots.g4b_volumetricAtmosphere.scale, exp.g4bScale);
+    assert.equal(cfg.nextGenSlots.g4b_volumetricAtmosphere.raymarchSteps, exp.g4bSteps);
+    assert.ok(validScales.has(cfg.nextGenSlots.g4b_volumetricAtmosphere.scale));
+
+    assert.equal(cfg.nextGenSlots.g4c_taaTiltShift.active, exp.g4cActive);
+    assert.equal(cfg.nextGenSlots.g4c_taaTiltShift.scale, exp.g4cScale);
+    assert.equal(cfg.nextGenSlots.g4c_taaTiltShift.taaReplacesMsaa, exp.taaReplacesMsaa);
+    assert.equal(
+      cfg.nextGenSlots.g4c_taaTiltShift.taaReplacesMsaa,
+      budget.taaReplacesMsaa,
+      `tier ${tier} taaReplacesMsaa must match quality-governor budget`,
+    );
+    assert.ok(validScales.has(cfg.nextGenSlots.g4c_taaTiltShift.scale));
+  }
 });

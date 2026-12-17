@@ -118,3 +118,241 @@ export function imageMetrics({data,width,height}, masks={}) {
     highlightFwhmPx:fwhm,highlightHalfWidthPx:fwhm===null?null:fwhm/2,highlightProfiles:widths.length,
     facadeLitShadeRatio:litN&&darkN&&dark>0?(lit/litN)/(dark/darkN):null,masks};
 }
+
+function validateRgbaFrame(frame, label = 'frame') {
+  if (!frame || !frame.data || !Number.isInteger(frame.width) || !Number.isInteger(frame.height)
+    || frame.width < 3 || frame.height < 3 || frame.data.length !== 4 * frame.width * frame.height) {
+    throw new Error(`Expected RGBA ${label}, at least 3x3`);
+  }
+}
+
+function computeRec709Luma({ data, width, height }) {
+  const n = width * height;
+  const luma = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = data[4 * i];
+    const g = data[4 * i + 1];
+    const b = data[4 * i + 2];
+    luma[i] = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  }
+  return luma;
+}
+
+function quantileSorted(sorted, q) {
+  if (sorted.length === 0) return 0;
+  const idx = (sorted.length - 1) * q;
+  const lo = Math.floor(idx);
+  const hi = Math.ceil(idx);
+  const frac = idx - lo;
+  return sorted[lo] * (1 - frac) + sorted[hi] * frac;
+}
+
+function insideNormalizedBox(x, y, width, height, box) {
+  return Boolean(box && x / width >= box[0] && y / height >= box[1] && x / width < box[2] && y / height < box[3]);
+}
+
+/**
+ * Gen-4 three-axis visual quality metrics:
+ * (a) gi: indirect light lift and shadow detail retention ratio
+ * (b) volumetric: volumetric atmosphere / Tyndall scattering layering contrast
+ * (c) temporal: consecutive-frame temporal stability (high-frequency flicker delta & PSNR)
+ */
+export function gen4Metrics(frameA, frameBOrRef = null, options = {}) {
+  validateRgbaFrame(frameA, 'frameA');
+  const { width, height } = frameA;
+  const lumaA = computeRec709Luma(frameA);
+
+  let frameB = null;
+  let lumaB = null;
+  if (frameBOrRef != null) {
+    validateRgbaFrame(frameBOrRef, 'frameBOrRef');
+    frameB = (frameBOrRef.width === width && frameBOrRef.height === height)
+      ? frameBOrRef
+      : resizeMetricImage(frameBOrRef, { width, height });
+    lumaB = computeRec709Luma(frameB);
+  }
+
+  const masks = options.masks ?? {};
+  const shadowThreshold = Number.isFinite(options.shadowThreshold) ? options.shadowThreshold : 0.20;
+  const shadowFloor = Number.isFinite(options.shadowFloor) ? options.shadowFloor : 0.01;
+  const shadowMask = masks.shadow ?? masks.shade ?? null;
+  const atmosphereMask = masks.atmosphere ?? masks.sky ?? null;
+
+  // (a) GI indirect lift & shadow detail retention
+  let shadowCount = 0;
+  let shadowSumA = 0;
+  let shadowSumB = 0;
+  let shadowNonCrushCount = 0;
+  let shadowDetailSqA = 0;
+  let shadowDetailSqB = 0;
+  let shadowDetailSamples = 0;
+
+  // (b) Volumetric atmosphere / Tyndall scatter layering
+  const atmoLumaA = [];
+  const atmoLumaB = [];
+  let atmoGradEnergyA = 0;
+  let atmoNoiseEnergyA = 0;
+  let atmoSamples = 0;
+
+  // (c) Temporal stability (MSE, PSNR, high-frequency flicker)
+  const n = width * height;
+  let mseSum = 0;
+  let madSum = 0;
+  let hfFlickerSum = 0;
+  let interiorCount = 0;
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      const vA = lumaA[i];
+      const vB = lumaB ? lumaB[i] : null;
+
+      if (lumaB) {
+        const diff = vA - vB;
+        mseSum += diff * diff;
+        madSum += Math.abs(diff);
+      }
+
+      const inShadow = shadowMask
+        ? insideNormalizedBox(x, y, width, height, shadowMask)
+        : (vB !== null ? vB <= shadowThreshold : vA <= shadowThreshold);
+
+      if (inShadow) {
+        shadowCount++;
+        shadowSumA += vA;
+        if (vB !== null) shadowSumB += vB;
+        if (vA > shadowFloor) shadowNonCrushCount++;
+      }
+
+      const inAtmo = atmosphereMask
+        ? insideNormalizedBox(x, y, width, height, atmosphereMask)
+        : true;
+      if (inAtmo) {
+        atmoLumaA.push(vA);
+        if (vB !== null) atmoLumaB.push(vB);
+      }
+
+      if (x >= 1 && x < width - 1 && y >= 1 && y < height - 1) {
+        interiorCount++;
+        const gxA = Math.abs(lumaA[i + 1] - lumaA[i - 1]) * 0.5;
+        const gyA = Math.abs(lumaA[i + width] - lumaA[i - width]) * 0.5;
+        const lapA = lumaA[i - 1] + lumaA[i + 1] + lumaA[i - width] + lumaA[i + width] - 4 * vA;
+
+        if (inShadow) {
+          shadowDetailSamples++;
+          shadowDetailSqA += gxA * gxA + gyA * gyA;
+          if (lumaB) {
+            const gxB = Math.abs(lumaB[i + 1] - lumaB[i - 1]) * 0.5;
+            const gyB = Math.abs(lumaB[i + width] - lumaB[i - width]) * 0.5;
+            shadowDetailSqB += gxB * gxB + gyB * gyB;
+          }
+        }
+
+        if (inAtmo) {
+          atmoSamples++;
+          atmoGradEnergyA += gxA + gyA;
+          atmoNoiseEnergyA += Math.abs(lapA);
+        }
+
+        if (lumaB) {
+          const lapB = lumaB[i - 1] + lumaB[i + 1] + lumaB[i - width] + lumaB[i + width] - 4 * vB;
+          hfFlickerSum += Math.abs(lapA - lapB);
+        }
+      }
+    }
+  }
+
+  const shadowMeanLuma = shadowCount > 0 ? shadowSumA / shadowCount : null;
+  const refShadowMeanLuma = (lumaB && shadowCount > 0) ? shadowSumB / shadowCount : null;
+  const indirectLift = (shadowMeanLuma !== null && refShadowMeanLuma !== null)
+    ? shadowMeanLuma - refShadowMeanLuma
+    : null;
+  const indirectLiftRatio = (shadowMeanLuma !== null && refShadowMeanLuma !== null && refShadowMeanLuma > 0)
+    ? shadowMeanLuma / refShadowMeanLuma
+    : null;
+  const shadowNonCrushRatio = shadowCount > 0 ? shadowNonCrushCount / shadowCount : null;
+  const shadowDetailEnergy = shadowDetailSamples > 0 ? Math.sqrt(shadowDetailSqA / shadowDetailSamples) : 0;
+  const refShadowDetailEnergy = (lumaB && shadowDetailSamples > 0)
+    ? Math.sqrt(shadowDetailSqB / shadowDetailSamples)
+    : null;
+  const shadowDetailRetentionRatio = (refShadowDetailEnergy !== null)
+    ? (refShadowDetailEnergy > 1e-6 ? shadowDetailEnergy / refShadowDetailEnergy : (shadowDetailEnergy > 1e-6 ? 1 : 1))
+    : shadowNonCrushRatio;
+
+  atmoLumaA.sort((a, b) => a - b);
+  const p05A = quantileSorted(atmoLumaA, 0.05);
+  const p95A = quantileSorted(atmoLumaA, 0.95);
+  const scatterDynamicRange = p95A - p05A;
+  const scatterLayerContrast = (p95A + p05A) > 0 ? scatterDynamicRange / (p95A + p05A) : 0;
+  const atmoMeanA = atmoLumaA.length ? atmoLumaA.reduce((s, v) => s + v, 0) / atmoLumaA.length : 0;
+  const atmoVarA = atmoLumaA.length
+    ? Math.max(0, atmoLumaA.reduce((s, v) => s + (v - atmoMeanA) * (v - atmoMeanA), 0) / atmoLumaA.length)
+    : 0;
+  const scatterRmsContrast = Math.sqrt(atmoVarA);
+
+  let tyndallShaftContrastDelta = null;
+  if (lumaB && atmoLumaB.length > 0) {
+    const atmoMeanB = atmoLumaB.reduce((s, v) => s + v, 0) / atmoLumaB.length;
+    const atmoVarB = Math.max(0, atmoLumaB.reduce((s, v) => s + (v - atmoMeanB) * (v - atmoMeanB), 0) / atmoLumaB.length);
+    tyndallShaftContrastDelta = scatterRmsContrast - Math.sqrt(atmoVarB);
+  }
+  const avgAtmoNoise = atmoSamples > 0 ? atmoNoiseEnergyA / atmoSamples : 0;
+  const avgAtmoGrad = atmoSamples > 0 ? atmoGradEnergyA / atmoSamples : 0;
+  const smoothnessRatio = (avgAtmoGrad + avgAtmoNoise) > 0
+    ? Math.max(0, Math.min(1, 1 - avgAtmoNoise / (avgAtmoGrad + avgAtmoNoise + 1e-6)))
+    : 1;
+
+  let temporal;
+  if (lumaB) {
+    const mse = mseSum / n;
+    const meanAbsDiff = madSum / n;
+    const PSNR_MAX_DB = 99.0;
+    const psnrDb = mse <= 0 ? PSNR_MAX_DB : Math.min(PSNR_MAX_DB, 10 * Math.log10(1 / mse));
+    const highFreqFlicker = interiorCount > 0 ? hfFlickerSum / interiorCount : 0;
+    const stabilityScore = 1 / (1 + highFreqFlicker * 20 + Math.sqrt(mse) * 10);
+    temporal = {
+      available: true,
+      mse,
+      meanAbsDiff,
+      psnrDb,
+      highFreqFlicker,
+      stabilityScore,
+    };
+  } else {
+    temporal = {
+      available: false,
+      mse: null,
+      meanAbsDiff: null,
+      psnrDb: null,
+      highFreqFlicker: null,
+      stabilityScore: null,
+    };
+  }
+
+  return {
+    version: 1,
+    width,
+    height,
+    hasComparison: Boolean(lumaB),
+    gi: {
+      shadowSamples: shadowCount,
+      shadowMeanLuma,
+      refShadowMeanLuma,
+      indirectLift,
+      indirectLiftRatio,
+      shadowNonCrushRatio,
+      shadowDetailEnergy,
+      refShadowDetailEnergy,
+      shadowDetailRetentionRatio,
+    },
+    volumetric: {
+      samples: atmoLumaA.length,
+      scatterDynamicRange,
+      scatterLayerContrast,
+      scatterRmsContrast,
+      tyndallShaftContrastDelta,
+      smoothnessRatio,
+    },
+    temporal,
+  };
+}

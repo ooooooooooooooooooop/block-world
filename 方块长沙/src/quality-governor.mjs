@@ -26,6 +26,9 @@ export const QUALITY_TIER_BUDGETS = Object.freeze({
     hlodEnabled: true,
     hlodDistance: 1100,
     hlodHysteresis: 48,
+    taaReplacesMsaa: true,
+    g4GiScale: 1.0,
+    g4VolumetricScale: 0.5,
   }),
   high: Object.freeze({
     tier: 'high',
@@ -42,6 +45,9 @@ export const QUALITY_TIER_BUDGETS = Object.freeze({
     hlodEnabled: true,
     hlodDistance: 850,
     hlodHysteresis: 40,
+    taaReplacesMsaa: true,
+    g4GiScale: 0.5,
+    g4VolumetricScale: 0.25,
   }),
   medium: Object.freeze({
     tier: 'medium',
@@ -58,6 +64,9 @@ export const QUALITY_TIER_BUDGETS = Object.freeze({
     hlodEnabled: true,
     hlodDistance: 600,
     hlodHysteresis: 32,
+    taaReplacesMsaa: true,
+    g4GiScale: 0.25,
+    g4VolumetricScale: 0,
   }),
   low: Object.freeze({
     tier: 'low',
@@ -74,6 +83,9 @@ export const QUALITY_TIER_BUDGETS = Object.freeze({
     hlodEnabled: true,
     hlodDistance: 400,
     hlodHysteresis: 24,
+    taaReplacesMsaa: false,
+    g4GiScale: 0,
+    g4VolumetricScale: 0,
   }),
 });
 
