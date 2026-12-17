@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {COVER_LAYERS,decodeCoverRuns,readGroundCover,coverTrees,coverArrayTexture,coverIndexTexture,coverMaterial,featherGreenSurface} from '../src/ground-cover.mjs';
+import {COVER_LAYERS,COVER_LOOKS,decodeCoverRuns,readGroundCover,coverTrees,coverArrayTexture,coverIndexTexture,coverMaterial,featherGreenSurface} from '../src/ground-cover.mjs';
 import {createPixelPalette,surfacePixels} from '../src/pixel-surfaces.mjs';
 
 const runs=pairs=>Buffer.from(pairs.flat()).toString('base64');
@@ -125,9 +125,12 @@ test('R3 饱和度微调保持暖灰石板与植被温和饱和度且零毒绿�
  assert.ok(paving.meanSat>=.18&&paving.meanSat<=.30,`paving meanSat ${paving.meanSat}`);
  assert.ok(grass.meanSat>=.35&&grass.meanSat<=.46,`grass meanSat ${grass.meanSat}`);
  assert.ok(shrub.meanSat>=.35&&shrub.meanSat<=.46,`shrub meanSat ${shrub.meanSat}`);
- for(const [name,s] of [['built',built],['grass',grass],['shrub',shrub],['paving',paving]]){
+ for(const name of Object.keys(COVER_LOOKS)){
+  const s=stats(layerRgba(name));
   assert.ok(s.meanSat<=.48,`${name} meanSat ${s.meanSat} exceeds 0.48`);
   assert.ok(s.overGreenRatio<=.005,`${name} overGreenRatio ${s.overGreenRatio}`);
  }
+ assert.ok(paving.meanSat<=.48,`paving meanSat ${paving.meanSat} exceeds 0.48`);
+ assert.ok(paving.overGreenRatio<=.005,`paving overGreenRatio ${paving.overGreenRatio}`);
  array.dispose();
 });

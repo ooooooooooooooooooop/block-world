@@ -10,16 +10,16 @@ export const COVER_LAYERS=['grass','tree','shrub','crop','built','bare','wet','w
 // Pixel surface + tint for each cover layer (tint multiplies the texture).
 export const COVER_LOOKS={
  grass:{texture:'grass',tint:0xe2d6ff},
- tree:{texture:'grass',tint:0x8fa77e},
+ tree:{texture:'grass',tint:0xb5aed4},
  shrub:{texture:'grass',tint:0xcbbde5},
  // A 10m class supplies no row direction/spacing or bare-soil furrows.
  // Keep the source crop index and a quiet herbaceous default; observed field
  // layouts can still explicitly use the authored `crop` surface texture.
- crop:{texture:'grass',tint:0xf2efd9},
+ crop:{texture:'grass',tint:0xead7ff},
  built:{texture:'yard',tint:0xf5ead6}, // warm neutral mineral estimate, no inferred vegetation or slab layout
  bare:{texture:'earth',tint:0xffffff},
- wet:{texture:'earth',tint:0x9b9a86},
- wetland:{texture:'grass',tint:0x8fa69a},
+ wet:{texture:'earth',tint:0x969594},
+ wetland:{texture:'grass',tint:0x9cb0d8},
 };
 export const TREE_SHADES=[0xffffff,0xd9e6c9,0xc2d6b6];
 
