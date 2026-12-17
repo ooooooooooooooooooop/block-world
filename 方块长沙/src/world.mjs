@@ -1160,7 +1160,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   gtao.setQuality(qualityMode);
   const initialArtProfileId = typeof visualDetails.artProfile === 'string' && visualDetails.artProfile.trim()
     ? visualDetails.artProfile.trim()
-    : ROUTE_B_PROFILE_ID;
+    : NEXT_GEN4_PROFILE_ID;
   const artLayerHost = createArtLayerHost({
     scene: null,
     camera: null,
@@ -1181,7 +1181,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const isModernArtProfile = (id) => id === ROUTE_B_PROFILE_ID || id === NEXT_GEN4_PROFILE_ID;
   gtao.setAdaptiveProfile(activeArtProfileConfig().ao?.mode === 'multi-scale', qualityMode);
   // G4 passes mounted in strict order: G4-a GI -> G4-b Volumetric -> D3 Cloud Shadows -> G4-c TAA/Tilt-Shift.
-  // Default disabled under route-b-2024 / legacy-gen1 (0 DC, 0 allocatedBytes).
+  // Constructed disabled; syncG4ProfileAndQuality() at startup enables them for next-gen4-preview and keeps 0 DC / 0 bytes under route-b-2024 / legacy-gen1.
   const g4SimplifiedGI = createG4SimplifiedGI(selectiveBloom, { quality: qualityMode, enabled: false });
   const g4VolumetricAtmosphere = createG4VolumetricAtmosphere(selectiveBloom, { quality: qualityMode, config: { enabled: false } });
   const g4CloudShadows = createG4CloudShadows(selectiveBloom, { quality: qualityMode, enabled: false });
@@ -6270,7 +6270,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     renderer.setSize(width, height, false);selectiveBloom.resize();
     if (g4TaaTiltShift.wantsMsaaDisabled() || g4TaaTiltShift.evidence().tiltShiftEnabled) {
-      renderer.getDrawingBufferSize(g4DrawSize);
+      if (typeof renderer.getDrawingBufferSize === 'function') {
+        renderer.getDrawingBufferSize(g4DrawSize);
+      } else {
+        g4DrawSize.set(Math.max(1, Math.round(width * pixelRatio)), Math.max(1, Math.round(height * pixelRatio)));
+      }
       g4TaaTiltShift.resize(g4DrawSize.x, g4DrawSize.y);
     }
     camera.aspect = width / height; camera.updateProjectionMatrix();
@@ -7304,6 +7308,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
   }
   syncRealtimeClock(undefined, false);
+  syncG4Environment(0);
   notifyState(true);
   function setCameraFov(value){
     camera.fov=clamp(Number(value)||65,32,85);

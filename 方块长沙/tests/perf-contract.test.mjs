@@ -1259,29 +1259,38 @@ test('WP-G4-INT unlocks ultra tier, wires G4 passes in order, keeps route-b/lega
     return count;
   };
 
-  // 1. Default route-b-2024: zero G4 draw calls, zero G4 allocatedBytes, zero PointLights
-  assert.equal(world.debug.artLayerHost.getProfile().id, 'route-b-2024');
+  // 1. Default next-gen4-preview (default medium tier): G4 immediately active on startup without manual setArtProfile,
+  //    TAA replaces MSAA, GI/TAA/WaterMicro/CityLife allocated, projection matrix restored, PointLight === 0
+  assert.equal(world.debug.artLayerHost.getProfile().id, 'next-gen4-preview');
   assert.equal(world.debug.g4CinemaHud.isVisible(), false);
   world.setTime('day');
   world.setClockHour(11);
   world.setClockSuspended(true);
   world.setWeather('clear');
+  const projBeforeStartup = capturedCamera.projectionMatrix.clone();
+  world.update(0.05, {}, false);
   world.render();
-  const rbEvidence = world.getSceneEvidence().colourPipeline.pipeline;
-  assert.equal(rbEvidence.includesG4Bytes, false);
-  assert.equal(rbEvidence.g4AllocatedBytes.total, 0);
-  assert.equal(rbEvidence.taa, false);
+  assert.deepEqual(capturedCamera.projectionMatrix.elements, projBeforeStartup.elements);
+
+  const startupG4Evidence = world.getSceneEvidence().colourPipeline.pipeline;
+  assert.equal(startupG4Evidence.msaa, 0);
+  assert.equal(startupG4Evidence.fxaa, false);
+  assert.equal(startupG4Evidence.taa, true);
+  assert.equal(startupG4Evidence.includesG4Bytes, false);
+  assert.ok(startupG4Evidence.g4AllocatedBytes.total > 0);
+  assert.ok(startupG4Evidence.g4AllocatedBytes.gi > 0);
+  assert.ok(startupG4Evidence.g4AllocatedBytes.taa > 0);
+  assert.ok(startupG4Evidence.g4AllocatedBytes.waterMicro > 0);
+  assert.ok(startupG4Evidence.g4AllocatedBytes.cityLife > 0);
   assert.equal(countPointLights(), 0);
 
-  // 2. Unlock ultra tier (no longer downgraded to high)
+  // 2. Unlock ultra tier (no longer downgraded to high), staying on next-gen4-preview:
+  //    all 6 G4 modules active in G4-a -> G4-b -> D3 -> G4-c order, projection matrix restored, PointLight === 0
   world.setQuality('ultra');
   assert.equal(world.getBetaRenderState().activeQuality, 'ultra');
   assert.equal(world.getBetaRenderState().dpr, 2);
   assert.equal(world.debug.qualityGovernor.getTierConfig().tier, 'ultra');
-
-  // 3. Switch to next-gen4-preview: G4 passes run in G4-a -> G4-b -> D3 -> G4-c order,
-  //    TAA replaces MSAA (samples=0, fxaa=false, taa=true), projection matrix restored, PointLight === 0
-  assert.equal(world.setArtProfile('next-gen4-preview'), 'next-gen4-preview');
+  assert.equal(world.debug.artLayerHost.getProfile().id, 'next-gen4-preview');
   const projBefore = capturedCamera.projectionMatrix.clone();
   world.update(0.05, {}, false);
   world.render();
@@ -1316,18 +1325,21 @@ test('WP-G4-INT unlocks ultra tier, wires G4 passes in order, keeps route-b/lega
     `Expected G4 pass order GI -> Volumetric -> CloudShadows -> TAA, got: ${JSON.stringify(g4Evidence.passes)}`);
   assert.equal(countPointLights(), 0);
 
-  // 4. Rollback to route-b-2024 and legacy-gen1 restores 0 G4 bytes & disables TAA
+  // 3. Rollback to route-b-2024 and legacy-gen1 restores 0 G4 bytes & disables TAA
   assert.equal(world.setArtProfile('route-b-2024'), 'route-b-2024');
   world.render();
+  assert.equal(world.getSceneEvidence().colourPipeline.pipeline.includesG4Bytes, false);
   assert.equal(world.getSceneEvidence().colourPipeline.pipeline.g4AllocatedBytes.total, 0);
   assert.equal(world.getSceneEvidence().colourPipeline.pipeline.taa, false);
+  assert.equal(countPointLights(), 0);
 
   assert.equal(world.setArtProfile('legacy-gen1'), 'legacy-gen1');
   world.render();
   assert.equal(world.getSceneEvidence().colourPipeline.pipeline.g4AllocatedBytes.total, 0);
   assert.equal(world.getSceneEvidence().colourPipeline.pipeline.taa, false);
+  assert.equal(countPointLights(), 0);
 
-  // 5. Re-enable next-gen4-preview, allocate G4 resources, then dispose() -> strictly 0 bytes
+  // 4. Re-enable next-gen4-preview, allocate G4 resources, then dispose() -> strictly 0 bytes
   world.setArtProfile('next-gen4-preview');
   world.render();
   assert.ok(world.getSceneEvidence().colourPipeline.pipeline.g4AllocatedBytes.total > 0);
@@ -1335,4 +1347,22 @@ test('WP-G4-INT unlocks ultra tier, wires G4 passes in order, keeps route-b/lega
   assert.deepEqual(world.getSceneEvidence().colourPipeline.pipeline.g4AllocatedBytes, {
     gi: 0, volumetric: 0, taa: 0, cloudShadows: 0, waterMicro: 0, cityLife: 0, total: 0,
   });
+
+  // 5. Explicit startup override to route-b-2024 / legacy-gen1 stays at 0 G4 bytes & TAA disabled
+  for (const fallbackProfile of ['route-b-2024', 'legacy-gen1']) {
+    const fallbackWorld = await createWorld({
+      canvas,
+      manifest: { schemaVersion: 1, start: { x: 64, z: 64 }, chunkSize: 128, chunks: { '0_0': 'spawn.json' } },
+      pois: [],
+      rendererFactory: hdrRendererFactory,
+      sourceModelFactory,
+      visualDetails: { canopyFoliage: false, streetPresence: false, artProfile: fallbackProfile },
+    });
+    assert.equal(fallbackWorld.debug.artLayerHost.getProfile().id, fallbackProfile);
+    fallbackWorld.render();
+    const fbEvidence = fallbackWorld.getSceneEvidence().colourPipeline.pipeline;
+    assert.equal(fbEvidence.g4AllocatedBytes.total, 0);
+    assert.equal(fbEvidence.taa, false);
+    fallbackWorld.dispose();
+  }
 });

@@ -2,7 +2,7 @@ import { SKY_VERTEX_SHADER, VISIBLE_SKY_VERTEX_SHADER, ENV_SKY_FRAGMENT_SHADER, 
 export { sampleCitySkyGLSL, YUELU_SKYLINE } from './sky-dome.mjs';
 import * as THREE from 'three';
 import { cityShadowMode, sampleTimeOfDay } from './time-of-day.mjs';
-import { ROUTE_B_PROFILE_ID } from './art-profile.mjs';
+import { ROUTE_B_PROFILE_ID, NEXT_GEN4_PROFILE_ID } from './art-profile.mjs';
 import { computeNightSkyAmbient } from './night-city-atmosphere.mjs';
 
 const PMREM_RADIANCE = .6;
@@ -305,7 +305,7 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
     skyMaterial.uniforms.uSkyRain.value = Number(weather === 'rain');
     skyMaterial.uniforms.uCityRainNight.value = skyMaterial.uniforms.uSkyRain.value * p.nightWeight;
 
-    if (activeArtProfile && activeArtProfile.profileId === ROUTE_B_PROFILE_ID) {
+    if (activeArtProfile && (activeArtProfile.profileId === ROUTE_B_PROFILE_ID || activeArtProfile.profileId === NEXT_GEN4_PROFILE_ID)) {
       const nightW = THREE.MathUtils.clamp(Number(p.nightWeight) || 0, 0, 1);
       const dayW = 1 - nightW;
       const dayCfg = activeArtProfile.daylight?.lighting;

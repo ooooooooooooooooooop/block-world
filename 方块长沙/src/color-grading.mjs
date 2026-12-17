@@ -118,7 +118,7 @@ export function createColorGrading(renderer) {
   let blend;
 
   function resolveLutRecipes(artProfileConfig) {
-    if (!artProfileConfig || artProfileConfig.profileId !== 'route-b-2024') {
+    if (!artProfileConfig || (artProfileConfig.profileId !== 'route-b-2024' && artProfileConfig.profileId !== 'next-gen4-preview')) {
       return presets;
     }
     const dayLut = artProfileConfig.daylight?.lut ?? presets.day;
@@ -178,7 +178,9 @@ export function createColorGrading(renderer) {
       uniforms.cityLutEnabled.value=lutEnabled;
       blend=undefined;
       if (!lutEnabled) return;
-      const nextProfileKey = artProfileConfig?.profileId === 'route-b-2024' ? 'route-b-2024' : 'legacy-gen1';
+      const nextProfileKey = (artProfileConfig?.profileId === 'route-b-2024' || artProfileConfig?.profileId === 'next-gen4-preview')
+        ? artProfileConfig.profileId
+        : 'legacy-gen1';
       if (textures && nextProfileKey !== activeProfileKey) {
         Object.values(textures).forEach(texture=>texture.dispose());
         textures = undefined;
