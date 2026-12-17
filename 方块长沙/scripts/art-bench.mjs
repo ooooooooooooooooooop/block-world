@@ -3,33 +3,127 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile, realpath } from 'node:fs/promises';
 import { join, relative, resolve, isAbsolute, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { withFishingBrowser } from '../tests/browser-fishing.mjs';
 import { eraScorecard, imageMetrics, metricResolution, resizeMetricImage } from './lib/image-metrics.mjs';
 
 const brain = process.env.ART_BENCH_BRAIN || 'C:/Users/yexue/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/brain/3f279de9-5cc4-425a-baaa-944e516fc706';
 const scratch = join(brain, 'scratch');
-const args=process.argv.slice(2), positionals=[], flags={};
-for (let i=0;i<args.length;i++) {
-  const arg=args[i];
-  if (!arg.startsWith('--')) {positionals.push(arg);continue;}
-  const [key,inline]=arg.split('=');
-  if (key==='--head-replay') {flags[key]=true;continue;}
-  assert.ok(['--tone-mapping','--lut','--bloom','--baseline-dir','--regression-dir'].includes(key),'Unknown option '+key);
-  flags[key]=inline ?? args[++i];
-  assert.ok(flags[key] && !flags[key].startsWith('--'),'Missing value for '+key);
+
+export const ART_BENCH_QUALITY_TIERS = Object.freeze(['ultra', 'high', 'medium', 'low']);
+export const ART_BENCH_OPTIONS = Object.freeze([
+  '--tone-mapping', '--lut', '--bloom', '--baseline-dir', '--regression-dir',
+  '--art-profile', '--quality',
+]);
+
+export function parseArtBenchArgs(args = process.argv.slice(2)) {
+  const positionals = [], flags = {};
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (!arg.startsWith('--')) { positionals.push(arg); continue; }
+    const eqIndex = arg.indexOf('=');
+    const key = eqIndex === -1 ? arg : arg.slice(0, eqIndex);
+    const inline = eqIndex === -1 ? undefined : arg.slice(eqIndex + 1);
+    if (key === '--head-replay') { flags[key] = true; continue; }
+    assert.ok(ART_BENCH_OPTIONS.includes(key), 'Unknown option ' + key);
+    flags[key] = inline ?? args[++i];
+    assert.ok(flags[key] && !flags[key].startsWith('--'), 'Missing value for ' + key);
+  }
+  const renderOptions = {};
+  if (flags['--tone-mapping']) {
+    assert.ok(['agx', 'aces', 'neutral'].includes(flags['--tone-mapping']), 'Invalid tone mapping');
+    renderOptions.toneMapping = flags['--tone-mapping'];
+  }
+  for (const [key, field] of [['--lut', 'lutEnabled'], ['--bloom', 'selectiveBloomEnabled']]) {
+    if (!flags[key]) continue;
+    assert.ok(['on', 'off'].includes(flags[key]), 'Use on/off for ' + key);
+    renderOptions[field] = flags[key] === 'on';
+  }
+  const quality = flags['--quality'] ?? 'high';
+  assert.ok(ART_BENCH_QUALITY_TIERS.includes(quality), 'Invalid quality tier: ' + quality);
+  const artProfile = flags['--art-profile'] ?? null;
+  if (artProfile !== null) {
+    assert.ok(typeof artProfile === 'string' && artProfile.trim().length > 0, 'Invalid art profile');
+  }
+  const extended = Object.keys(renderOptions).length > 0 || Boolean(flags['--head-replay']);
+  return { positionals, flags, renderOptions, quality, artProfile, extended };
 }
+
+export function percentile(values, p) {
+  const sorted = (values ?? []).filter(Number.isFinite).sort((a, b) => a - b);
+  if (!sorted.length) return null;
+  const idx = (sorted.length - 1) * p;
+  const lo = Math.floor(idx), hi = Math.ceil(idx);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
+}
+
+export function summarizeGpuSamples(samples) {
+  const sorted = (samples ?? []).filter(Number.isFinite).sort((a, b) => a - b);
+  return {
+    count: sorted.length,
+    gpuP50Ms: percentile(sorted, 0.5),
+    gpuP95Ms: percentile(sorted, 0.95),
+    minMs: sorted[0] ?? null,
+    maxMs: sorted.at(-1) ?? null,
+  };
+}
+
+function parseOptionalBytes(value) {
+  return Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
+}
+
+export function summarizeMemoryEvidence({ pipelineEvidence, g4Evidence, rendererMemory } = {}) {
+  const pipelineBytes = parseOptionalBytes(pipelineEvidence?.bytes);
+  const pipelineBytesMeasured = pipelineBytes !== null;
+  const g4Raw = g4Evidence ?? pipelineEvidence?.g4AllocatedBytes ?? pipelineEvidence?.g4 ?? null;
+  const gi = parseOptionalBytes(
+    g4Raw?.gi?.allocatedBytes ?? g4Raw?.gi?.bytes ?? g4Raw?.gi
+    ?? g4Raw?.g4a_simplifiedGI?.allocatedBytes ?? g4Raw?.g4a_simplifiedGI?.bytes
+    ?? pipelineEvidence?.g4AllocatedBytes?.gi?.allocatedBytes ?? pipelineEvidence?.g4AllocatedBytes?.gi?.bytes ?? pipelineEvidence?.g4AllocatedBytes?.gi
+    ?? pipelineEvidence?.g4?.gi?.allocatedBytes ?? pipelineEvidence?.g4?.gi?.bytes ?? pipelineEvidence?.g4?.gi,
+  );
+  const volumetric = parseOptionalBytes(
+    g4Raw?.volumetric?.allocatedBytes ?? g4Raw?.volumetric?.bytes ?? g4Raw?.volumetric
+    ?? g4Raw?.g4b_volumetricAtmosphere?.allocatedBytes ?? g4Raw?.g4b_volumetricAtmosphere?.bytes
+    ?? pipelineEvidence?.g4AllocatedBytes?.volumetric?.allocatedBytes ?? pipelineEvidence?.g4AllocatedBytes?.volumetric?.bytes ?? pipelineEvidence?.g4AllocatedBytes?.volumetric
+    ?? pipelineEvidence?.g4?.volumetric?.allocatedBytes ?? pipelineEvidence?.g4?.volumetric?.bytes ?? pipelineEvidence?.g4?.volumetric,
+  );
+  const taa = parseOptionalBytes(
+    g4Raw?.taa?.allocatedBytes ?? g4Raw?.taa?.bytes ?? g4Raw?.taa
+    ?? g4Raw?.g4c_taaTiltShift?.allocatedBytes ?? g4Raw?.g4c_taaTiltShift?.bytes
+    ?? pipelineEvidence?.g4AllocatedBytes?.taa?.allocatedBytes ?? pipelineEvidence?.g4AllocatedBytes?.taa?.bytes ?? pipelineEvidence?.g4AllocatedBytes?.taa
+    ?? pipelineEvidence?.g4?.taa?.allocatedBytes ?? pipelineEvidence?.g4?.taa?.bytes ?? pipelineEvidence?.g4?.taa,
+  );
+  const g4BytesMeasured = gi !== null && volumetric !== null && taa !== null;
+  const g4Total = g4BytesMeasured ? gi + volumetric + taa : null;
+  const g4AllocatedBytes = { gi, volumetric, taa, total: g4Total, measured: g4BytesMeasured };
+  const measured = pipelineBytesMeasured && g4BytesMeasured;
+  const totalPipelineBytes = measured
+    ? (pipelineEvidence?.includesG4Bytes === true ? pipelineBytes : pipelineBytes + g4Total)
+    : null;
+  const totalPipelineBytesStatus = measured ? 'measured' : 'incomplete';
+  const normalizedRendererMemory = {
+    geometries: parseOptionalBytes(rendererMemory?.geometries),
+    textures: parseOptionalBytes(rendererMemory?.textures),
+  };
+  return {
+    pipelineBytes,
+    pipelineBytesMeasured,
+    g4AllocatedBytes,
+    g4BytesMeasured,
+    measured,
+    totalPipelineBytes,
+    totalPipelineBytesStatus,
+    rendererMemory: normalizedRendererMemory,
+  };
+}
+
+const isEntrypoint = Boolean(process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href);
+const parsedCli = isEntrypoint ? parseArtBenchArgs(process.argv.slice(2)) : {
+  positionals: [], flags: {}, renderOptions: {}, quality: 'high', artProfile: null, extended: false,
+};
+const { positionals, flags, renderOptions, quality: cliQuality, artProfile: cliArtProfile, extended } = parsedCli;
 const [phase, selection, afterDir, output, comparisonOutput] = positionals;
-const renderOptions={};
-if (flags['--tone-mapping']) {
-  assert.ok(['agx','aces','neutral'].includes(flags['--tone-mapping']),'Invalid tone mapping');
-  renderOptions.toneMapping=flags['--tone-mapping'];
-}
-for (const [key,field] of [['--lut','lutEnabled'],['--bloom','selectiveBloomEnabled']]) {
-  if (!flags[key]) continue;
-  assert.ok(['on','off'].includes(flags[key]),'Use on/off for '+key);
-  renderOptions[field]=flags[key]==='on';
-}
-const extended=Object.keys(renderOptions).length>0 || Boolean(flags['--head-replay']);
 const frozenRevision='6af2b170';
 const readFrozen=name=>execFileSync('git',['show',`${frozenRevision}:./src/${name}.mjs`],{encoding:'utf8'});
 const replayFiles=flags['--head-replay'] ? Object.fromEntries(['world','city-materials','selective-bloom'].map(name=>[
@@ -258,8 +352,31 @@ async function capture(browser,url,id) {
       };
       window.benchManual=true;
       app.setManualSimulation(true);
+      const qualityTier=config.quality||'high';
       const qualityOptions={...(!config.extended&&{acesEnabled:true}),selectiveBloomEnabled:true,...config.renderOptions};
-      w.setQuality('high',qualityOptions);
+      let artProfileStatus={requested:config.artProfile??null,applied:false,method:null,active:null};
+      if (config.artProfile) {
+        if (typeof w.setArtProfile==='function') {
+          w.setQuality(qualityTier,qualityOptions);
+          w.setArtProfile(config.artProfile,{qualityTier});
+          artProfileStatus={requested:config.artProfile,applied:true,method:'world.setArtProfile',active:config.artProfile};
+        } else if (typeof w.debug?.artLayerHost?.setProfile==='function') {
+          w.debug.artLayerHost.setProfile(config.artProfile,{qualityTier});
+          w.setQuality(qualityTier,qualityOptions);
+          artProfileStatus={
+            requested:config.artProfile,
+            applied:true,
+            method:'debug.artLayerHost.setProfile',
+            active:w.debug.artLayerHost.getProfile?.()?.id??config.artProfile,
+          };
+        } else {
+          w.setQuality(qualityTier,qualityOptions);
+          artProfileStatus={requested:config.artProfile,applied:false,method:'unavailable',active:null};
+        }
+      } else {
+        w.setQuality(qualityTier,qualityOptions);
+        artProfileStatus.active=w.debug?.artLayerHost?.getProfile?.()?.id??null;
+      }
       const [x,z]=config.landing;
       if(!await w.restore({x,z}))throw Error('Unsafe landing '+config.name);
       w.setCameraMode('first');
@@ -410,6 +527,27 @@ async function capture(browser,url,id) {
           noBloom=canvas.toDataURL('image/png').split(',')[1];
         }
       }
+      if (!config.extended && timer && globalThis.__benchRenderOutdoor) {
+        // Collect continuous multi-frame GPU timing for G4 p50/p95 reporting.
+        const drawOutdoor=globalThis.__benchRenderOutdoor;
+        const samples=[];
+        for (let i=0;i<32;i++){
+          const sample=gl.createQuery();
+          gl.beginQuery(timer.TIME_ELAPSED_EXT,sample);
+          drawOutdoor();
+          gl.endQuery(timer.TIME_ELAPSED_EXT);
+          samples.push(sample);
+        }
+        gl.flush();
+        const last=samples.at(-1);
+        for(let wait=0;wait<120&&!gl.getQueryParameter(last,gl.QUERY_RESULT_AVAILABLE);wait++)await new Promise(requestAnimationFrame);
+        if(!gl.getParameter(timer.GPU_DISJOINT_EXT)){
+          for(const sample of samples.slice(12)){
+            if(gl.getQueryParameter(sample,gl.QUERY_RESULT_AVAILABLE))gpuSamples.push(gl.getQueryParameter(sample,gl.QUERY_RESULT)/1e6);
+          }
+        }
+        for(const sample of samples)gl.deleteQuery(sample);
+      }
       if (config.checkTonePath) {
         // Known half-float inputs isolate the output transform from world
         // lighting, MSAA coverage at geometry edges and the bloom convolution.
@@ -458,16 +596,21 @@ async function capture(browser,url,id) {
           probe.dispose();
         }
       }
+      const sceneEvidence=w.getSceneEvidence();
+      pipeline=sceneEvidence.colourPipeline?.pipeline??pipeline;
+      const g4Evidence=pipeline?.g4AllocatedBytes??pipeline?.g4??sceneEvidence.g4AllocatedBytes??sceneEvidence.g4??w.debug?.artLayerHost?.getEvidence?.()?.g4AllocatedBytes??w.debug?.artLayerHost?.getEvidence?.()?.g4??null;
+      const rendererMemory={geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures};
       const state=w.getState();
       if(gl.isContextLost())throw Error('WebGL context lost');
       const webglError=gl.getError();
       if(webglError!==gl.NO_ERROR)throw Error('WebGL error '+webglError);
       const sorted=[...gpuSamples].sort((a,b)=>a-b);
       return {gpu,png,repeat,noBloom,haloProfiles,tonePathParity,calls,triangles,gpuMs,gpuSamples,pairedGpuSamples,
-        timingMode:config.pairedTiming?'paired-gen0-outdoor':config.extended?'outdoor-render-burst':undefined,
+        quality:qualityTier,artProfile:artProfileStatus,g4Evidence,rendererMemory,
+        timingMode:config.pairedTiming?'paired-gen0-outdoor':config.extended?'outdoor-render-burst':gpuSamples.length?'g4-outdoor-burst':undefined,
         warmGpuMs:sorted.length ? sorted[Math.floor(sorted.length/2)] : null,pipeline,passFrames,webglError,pointLights,neighborhoodReady:w.hasBuiltNeighborhood(),activeChunks:state.activeChunks,visibleChunkKeys:[...new Set(w.getEyeLevelStreetscape().map(o=>o.chunkKey))].sort(),player:[state.x,state.y,state.z],width:canvas.width,height:canvas.height,
         worldApi:Object.fromEntries(Object.getOwnPropertyNames(w).sort().map(k=>[k,typeof w[k]==='function'?w[k].length:typeof w[k]]))};
-    },{...shots[id],renderOptions,extended,pairedTiming,haloSegments:haloSegments[id],
+    },{...shots[id],renderOptions,quality:cliQuality,artProfile:cliArtProfile,extended,pairedTiming,haloSegments:haloSegments[id],
       checkTonePath:id==='R1'&&renderOptions.toneMapping==='agx'});
     assert.deepEqual(errors,[]);
     assert.equal(result.width,viewport.width);
@@ -480,7 +623,9 @@ async function capture(browser,url,id) {
       const lit=hour>=17.5 || hour<5.5;
       assert.equal(result.pipeline?.bloomMips,renderOptions.selectiveBloomEnabled&&lit ? 6 : 0);
     }
-    const {png,repeat,noBloom,haloProfiles,worldApi,passFrames,...meta}=result;
+    const {png,repeat,noBloom,haloProfiles,worldApi,passFrames,g4Evidence,rendererMemory,...meta}=result;
+    const gpuSummary=summarizeGpuSamples(meta.gpuSamples?.length ? meta.gpuSamples : (meta.gpuMs!==null ? [meta.gpuMs] : []));
+    const memory=summarizeMemoryEvidence({pipelineEvidence:meta.pipeline,g4Evidence,rendererMemory});
     const bytes=Buffer.from(png,'base64');
     const baselineDir=flags['--baseline-dir'];
     const baseline=baselineDir ? (await readFile(join(baselineDir,id+'.png'))).toString('base64') : null;
@@ -530,6 +675,9 @@ async function capture(browser,url,id) {
     const {bloomDifference,...comparison}=analysis;
     const profiles=bloomDifference?.map(measureVisibleHalo);
     return {bytes,noBloom:noBloom&&Buffer.from(noBloom,'base64'),worldApi,meta:{id,...shots[id],...meta,
+      gpuP50Ms:gpuSummary.gpuP50Ms,gpuP95Ms:gpuSummary.gpuP95Ms,
+      pipelineBytes:memory.pipelineBytes,g4AllocatedBytes:memory.g4AllocatedBytes,
+      totalPipelineBytes:memory.totalPipelineBytes,rendererMemory:memory.rendererMemory,memory,
       haloProfiles:haloProfiles?.map(measureHalo),passTiming:summarizePassTiming(passFrames),renderOptions,sha256:digest(bytes),
       repeatSha256:digest(Buffer.from(repeat,'base64')),...comparison,bloomDifference:profiles ? {
         profiles,radiusPx:profiles.every(p=>p.radiusPx!==null)?Math.min(...profiles.map(p=>p.radiusPx)):null,
@@ -648,51 +796,54 @@ async function toneTriptych(browser,dirs,out) {
     assert.deepEqual(failed,[],'RTX 5080 acceptance gates');
   }finally{await page.close();}
 }
-process.env.BROWSER_QA_ROOT='.';
-if(phase==='references'){
-  await withFishingBrowser(async browser=>{
-    const page=await browser.newPage();
-    try {
-      await page.addScriptTag({content:metricScript});
-      const report={};
-      for (const [id,concept] of Object.entries(concepts)) {
-        const bytes=await readFile(join(brain,concept));
-        const [metrics]=await measureImages(page,['data:image/jpeg;base64,'+bytes.toString('base64')],metricProfile(id));
-        report[metrics.eraScorecard.reference]={concept,sha256:digest(bytes),metricResolution,
-          ...Object.fromEntries(metricKeys.map(key=>[key,metrics[key]])),eraScorecard:metrics.eraScorecard};
+if (isEntrypoint) {
+  process.env.BROWSER_QA_ROOT='.';
+  if(phase==='references'){
+    await withFishingBrowser(async browser=>{
+      const page=await browser.newPage();
+      try {
+        await page.addScriptTag({content:metricScript});
+        const report={};
+        for (const [id,concept] of Object.entries(concepts)) {
+          const bytes=await readFile(join(brain,concept));
+          const [metrics]=await measureImages(page,['data:image/jpeg;base64,'+bytes.toString('base64')],metricProfile(id));
+          report[metrics.eraScorecard.reference]={concept,sha256:digest(bytes),metricResolution,
+            ...Object.fromEntries(metricKeys.map(key=>[key,metrics[key]])),eraScorecard:metrics.eraScorecard};
+        }
+        console.log(JSON.stringify(report,null,2));
+        assert.ok(Object.values(report).every(entry=>entry.eraScorecard.eraGrade==='target-era'),
+          'A reference image missed its applicable target bands');
+      } finally {await page.close();}
+    });
+  }else if(phase==='tone-triptych'){
+    assert.ok(selection&&afterDir&&output&&comparisonOutput,'tone-triptych <beforeDir> <agxDir> <acesDir> <outDir>');
+    const dir=await externalDir(comparisonOutput);
+    const dirs=await Promise.all([selection,afterDir,output].map(path=>realpath(path)));
+    assert.ok(!dirs.includes(await realpath(dir)),'Choose a separate comparison directory');
+    await withFishingBrowser(b=>toneTriptych(b,dirs,dir),{native:true});
+  }else if(phase==='triptych'){
+    assert.ok(selection&&afterDir&&output,'triptych <beforeDir> <afterDir> <outDir>');
+    const dir=await externalDir(output);
+    assert.ok(![await realpath(selection),await realpath(afterDir)].includes(await realpath(dir)),'Choose a separate comparison directory');
+    await withFishingBrowser(b=>triptych(b,selection,afterDir,dir),{native:true});
+  }else{
+    assert.ok(['baseline','before','after'].includes(phase),'Expected baseline, before, after or triptych');
+    const ids=(selection||'H1,H2,R1-R5').split(',').flatMap(s=>s==='R1-R5'?['R1','R2','R3','R4','R5']:[s]);
+    assert.ok(ids.every(id=>Object.hasOwn(shots,id))&&new Set(ids).size===ids.length,'Unknown or duplicate shot');
+    const out=await externalDir(process.env.ART_BENCH_OUT||join(scratch,'gen0-'+phase));
+    await withFishingBrowser(async(browser,url)=>{
+      const manifest={head:execFileSync('git',['rev-parse',replayFiles?frozenRevision:'HEAD'],{encoding:'utf8'}).trim(),
+        replay:Boolean(replayFiles),browser:browser.version(),seed:6251,viewport,
+        quality:cliQuality,artProfile:cliArtProfile,renderOptions,shots:[]};
+      for(const id of ids){
+        const {bytes,noBloom,worldApi,meta}=await capture(browser,url,id);
+        manifest.worldApi=worldApi;
+        await writeFile(join(out,id+'.png'),bytes);
+        if(noBloom)await writeFile(join(out,id+'-no-bloom.png'),noBloom);
+        manifest.shots.push(meta);
+        await writeFile(join(out,'shots.json'),JSON.stringify(manifest,null,2));
+        console.log(id,meta.gpu,meta.sha256,meta.repeatSha256,meta.calls,meta.triangles,'p50=',meta.gpuP50Ms,'p95=',meta.gpuP95Ms,'vram=',meta.totalPipelineBytes===null?'incomplete':meta.totalPipelineBytes);
       }
-      console.log(JSON.stringify(report,null,2));
-      assert.ok(Object.values(report).every(entry=>entry.eraScorecard.eraGrade==='target-era'),
-        'A reference image missed its applicable target bands');
-    } finally {await page.close();}
-  });
-}else if(phase==='tone-triptych'){
-  assert.ok(selection&&afterDir&&output&&comparisonOutput,'tone-triptych <beforeDir> <agxDir> <acesDir> <outDir>');
-  const dir=await externalDir(comparisonOutput);
-  const dirs=await Promise.all([selection,afterDir,output].map(path=>realpath(path)));
-  assert.ok(!dirs.includes(await realpath(dir)),'Choose a separate comparison directory');
-  await withFishingBrowser(b=>toneTriptych(b,dirs,dir),{native:true});
-}else if(phase==='triptych'){
-  assert.ok(selection&&afterDir&&output,'triptych <beforeDir> <afterDir> <outDir>');
-  const dir=await externalDir(output);
-  assert.ok(![await realpath(selection),await realpath(afterDir)].includes(await realpath(dir)),'Choose a separate comparison directory');
-  await withFishingBrowser(b=>triptych(b,selection,afterDir,dir),{native:true});
-}else{
-  assert.ok(['baseline','before','after'].includes(phase),'Expected baseline, before, after or triptych');
-  const ids=(selection||'H1,H2,R1-R5').split(',').flatMap(s=>s==='R1-R5'?['R1','R2','R3','R4','R5']:[s]);
-  assert.ok(ids.every(id=>Object.hasOwn(shots,id))&&new Set(ids).size===ids.length,'Unknown or duplicate shot');
-  const out=await externalDir(process.env.ART_BENCH_OUT||join(scratch,'gen0-'+phase));
-  await withFishingBrowser(async(browser,url)=>{
-    const manifest={head:execFileSync('git',['rev-parse',replayFiles?frozenRevision:'HEAD'],{encoding:'utf8'}).trim(),
-      replay:Boolean(replayFiles),browser:browser.version(),seed:6251,viewport,shots:[]};
-    for(const id of ids){
-      const {bytes,noBloom,worldApi,meta}=await capture(browser,url,id);
-      manifest.worldApi=worldApi;
-      await writeFile(join(out,id+'.png'),bytes);
-      if(noBloom)await writeFile(join(out,id+'-no-bloom.png'),noBloom);
-      manifest.shots.push(meta);
-      await writeFile(join(out,'shots.json'),JSON.stringify(manifest,null,2));
-      console.log(id,meta.gpu,meta.sha256,meta.repeatSha256,meta.calls,meta.triangles);
-    }
-  },{native:true});
+    },{native:true});
+  }
 }
