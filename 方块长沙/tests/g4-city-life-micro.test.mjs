@@ -181,8 +181,16 @@ test('G4 City Life Micro enforces low-tier 0 draw calls, 0 PointLight, Instanced
   assert.equal(ev.drawCalls, 2);
   assert.ok(ev.instanceCount > 0);
 
-  // dispose() detaches from scene and zeroes all accounting
+  // dispose() detaches from scene, disposes all 3/3 InstancedMesh instances, and zeroes all accounting
+  const disposedMeshNames = new Set();
+  for (const [name, mesh] of Object.entries(micro.meshes)) {
+    mesh.addEventListener('dispose', () => {
+      disposedMeshNames.add(name);
+    });
+  }
   micro.dispose();
+  assert.equal(disposedMeshNames.size, 3, 'dispose() must trigger dispose event on all 3/3 InstancedMesh instances');
+  assert.deepEqual([...disposedMeshNames].sort(), ['gulls', 'lanterns', 'traffic']);
   assert.equal(scene.children.includes(micro.root), false);
   ev = micro.evidence();
   assert.equal(ev.disposed, true);

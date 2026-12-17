@@ -647,10 +647,13 @@ export function createG4CityLifeMicro(options = {}) {
     }
     attachedScene = null;
     clearAllMeshes();
+    gullMesh.dispose();
     gullGeo.dispose();
     gullMat.dispose();
+    lanternMesh.dispose();
     lanternGeo.dispose();
     lanternMat.dispose();
+    trafficMesh.dispose();
     trafficGeo.dispose();
     trafficMat.dispose();
     root.clear();
