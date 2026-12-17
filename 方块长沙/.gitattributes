@@ -1,0 +1,22 @@
+# 强制 Windows 脚本使用 CRLF，防止 cmd.exe 因 LF 换行符产生偏移语法解析崩溃
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Shell 脚本保持 LF
+*.sh text eol=lf
+
+# 其他文本文件默认自动检测
+* text=auto
+data/road-profiles.json text eol=lf
+
+# Preserve the byte sequences signed by the data catalogs.
+scripts/source_registration.py text eol=lf
+scripts/compile_scenic_architecture.py text eol=crlf
+data/ifs-source-registration.json text eol=crlf
+
+assets/models/city-kit/License.txt text eol=crlf
+assets/models/landmarks/hunan-museum.collision.json text eol=crlf
+assets/models/landmarks/hunan-museum.provenance.json text eol=crlf
+assets/models/landmarks/changsha-museum.collision.json text eol=crlf
+assets/models/landmarks/changsha-museum.provenance.json text eol=crlf

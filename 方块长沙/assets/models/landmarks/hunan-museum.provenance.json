@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "authoring": "Self-authored from primary published photos and the existing source footprint; not an acquired exact model",
+  "sourceKey": "way/269856520",
+  "sourceChunk": "data/chunks/-2_-2.json",
+  "sourceFootprintSha256": "0b840157b34935ccd38446cbabcbd997a2bc8d39ffb99b528fb1aaebf5f7c218",
+  "references": [
+    "https://whhlyt.hunan.gov.cn/whhlyt/news/mtjj/201711/t20171130_5421790.html",
+    "https://www.hunantoday.cn/news/xhn/201802/14553101.html"
+  ],
+  "voxelMetres": 0.5,
+  "height": {
+    "metres": 38.5,
+    "basis": "Photographic form/proportion estimate; 38.5m published height claim, not independent measurement",
+    "rawSourceHeightRetained": 6.0
+  },
+  "publicApproach": "Primary photograph form; precise public finish, pool extent and ground datum are authored estimates",
+  "colour": "Primary colour photo stone/glass/roof relationship, palette values estimated; no photographic texture",
+  "knownRemaining": [
+    "Full interior and precise surveyed frontage/ground levels",
+    "All-direction proportion and material refinement against more recent imagery"
+  ],
+  "metres": [
+    124.0,
+    38.5,
+    268.0
+  ],
+  "triangles": 9472,
+  "colliderCount": 330,
+  "occupiedCells": 3325688,
+  "anchor": [
+    0.0,
+    0.0,
+    46.0
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "sources": [
+    {
+      "id": "changsha-w1-declarations",
+      "kind": "original",
+      "estimated": false,
+      "license": "CC0-1.0",
+      "description": "本包新增的长沙本地涂装配色、示例贴字及城市声明。长沙实景数据沿用原工程；本包未收录或重新许可既有地图、照片、商标及原始测绘数据。"
+    }
+  ]
+}

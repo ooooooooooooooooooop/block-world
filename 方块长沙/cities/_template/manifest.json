@@ -1,0 +1,25 @@
+{
+  "id": "demo",
+  "name": "方块世界合成演示街区",
+  "packVersion": "1.0.0",
+  "engineApi": 1,
+  "sources": "sources.json",
+  "licenses": "LICENSES.json",
+  "overrides": "overrides.json",
+  "demo": true,
+  "world": "demo-world.json",
+  "network": {
+    "protocolVersion": 1,
+    "interactionIds": [
+      "share-a-ride",
+      "work-the-counter"
+    ]
+  },
+  "assets": [
+    "vehicle/sedan-chassis",
+    "vehicle/wheel-standard",
+    "sfx/taxi-meter",
+    "street/shop-sign",
+    "street/lane-marking"
+  ]
+}

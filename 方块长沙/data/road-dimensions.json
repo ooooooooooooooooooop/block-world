@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "units": "metres",
+  "purpose": "Source-bound authoring dimensions applied after immutable raw map defaults",
+  "sidewalkSections": [
+    {
+      "id": "orange-isle-main-bridge-2025",
+      "ways": ["way/52072501", "way/52072535"],
+      "side": "right",
+      "widthMetres": 3,
+      "widthSource": "https://www.icswb.com/h/152/20171101/493800.html",
+      "surface": "asphalt",
+      "surfaceSource": "https://hunan.voc.com.cn/news/202505/29324677.html",
+      "guideStrip": {"widthMetres": 0.25, "outerInsetMetres": 0.24},
+      "basis": "The two opposing one-way centre lines each have a right-side sidewalk. The original designer gives 3 m per sidewalk. The 2025 renovation confirms asphalt and tactile paving. Strip width and inset are approximate from the published photograph."
+    }
+  ],
+  "sourceDimensions": {
+    "way/785866822": {
+      "id": "meixi-southwest-pedestrian-bridge-r141",
+      "widthMetres": 3,
+      "source": "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/19/219337/426541",
+      "basis": "Source-registered z19 imagery of the mapped29.476m bridge. Approx12–18px paved strip at0.263m/px; adopt conservative3m clear band allowing parapets. Reference estimate, not surveyed.",
+      "uncertainty": {
+        "kind": "image-reference-estimate",
+        "pavedWidthRangeMetres": [
+          3.2,
+          4.7
+        ],
+        "imageMetresPerPixel": 0.263183901848941,
+        "acquisitionDate": null,
+        "centrelineRegistration": "Original native line retained; imagery/vector offset unresolved",
+        "adoption": "Conservative clear width; revisable with current close views or measured source"
+      },
+      "credit": "Esri World Imagery and imagery providers; research reference only, no raster in runtime"
+    },
+    "way/1350612777": {
+      "id": "meixi-festival-island-east-bridge-r141",
+      "widthMetres": 3,
+      "source": "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/19/219312/426571",
+      "basis": "Native 121.821m diagonal east bridge aligned to z19 imagery. Approx12-16px paved strip at0.263m/px; adopt conservative3m clear band allowing edge structures. Reference estimate, not surveyed. The2019 No2 floating-bridge dimensions were not used because identity is unconfirmed.",
+      "uncertainty": {
+        "kind": "image-reference-estimate",
+        "pavedWidthRangeMetres": [3.2, 4.2],
+        "imageMetresPerPixel": 0.2631465823599513,
+        "acquisitionDate": null,
+        "centrelineRegistration": "Original native line and elevations retained; no image-based centreline shift",
+        "adoption": "Conservative clear width; revisable with current close views or measured source"
+      },
+      "credit": "Esri World Imagery and imagery providers; research reference only, no raster in runtime"
+    }
+  }
+}

@@ -1,0 +1,57 @@
+name: block-world-community
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  city-runtime:
+    image: ${CITY_IMAGE:?run init-community.sh}
+    pull_policy: never
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 10s
+    expose: ["4181"]
+    environment:
+      CITY_HOST: 0.0.0.0
+      CITY_PORT: "4181"
+      CITY_AUDIENCE: wss://${PUBLIC_HOST}/city
+      ALLOWED_ORIGINS: ${GAME_ORIGINS}
+      ENABLED_CITIES: ${ENABLED_CITIES}
+      LINE_CAP: ${PLAYER_CAP}
+      MAX_CONNECTIONS: ${PLAYER_CAP}
+      ALLOW_GUESTS: "true"
+      ENABLE_MANAGED_ROOMS: "true"
+      OUTBOX_PATH: /var/lib/block-world/city/outbox.json
+    labels:
+      org.block-world.community.name: ${COMMUNITY_NAME}
+    volumes:
+      - city-data:/var/lib/block-world/city
+      - ../../data/street-life.json:/app/data/street-life.json:ro
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:4181/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    logging: *logging
+  caddy:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    depends_on:
+      city-runtime:
+        condition: service_healthy
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${COMMUNITY_STATE:?}/access.caddy:/etc/caddy/access.caddy:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging: *logging
+
+volumes:
+  city-data:
+  caddy-data:
+  caddy-config:

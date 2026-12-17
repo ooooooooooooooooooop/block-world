@@ -1,0 +1,559 @@
+import {sourceFacadeWalls} from './facade-wall-plan.mjs';
+import {regionContains} from './surface-openings.mjs';
+import {waterHeightAt} from './water-bodies.mjs';
+import {allowsMotorMarkings} from './road-sections.mjs';
+import clearance from './streetscape-clearance.mjs';
+
+const arterial = /^(trunk|primary|secondary|tertiary)$/;
+const local = /^(residential|unclassified|living_street)$/;
+const pedestrian = /^(pedestrian|footway|path)$/;
+const usableGreen = /^(park|recreation_ground|garden|village_green)$/;
+const oldStreet = /^(太平街|坡子街|潮宗街|都正街)$/;
+const groundRoad = road => !road.bridge && !road.tunnel && !road.areaSpine &&
+  !['elevated', 'tunnel', 'underground'].includes(road.elevationMode);
+export const isHistoricAlley = road => road.width <= 9 && oldStreet.test(road.name??'');
+
+// Keep query instances intact while compacting the submitted prefix by cell.
+export function limitStreetInstances(mesh,cellKey,maxDistance) {
+ const total=mesh.count,sourceBox=mesh.boundingBox,sourceSphere=mesh.boundingSphere;
+ const channels=[mesh.instanceMatrix,mesh.instanceColor,
+  ...Object.values(mesh.geometry.attributes).filter(a=>a.isInstancedBufferAttribute)]
+  .filter(Boolean).map(attribute=>({attribute,source:attribute.array.slice()}));
+ const cells=new Map(),cellSize=64,baseRaycast=mesh.raycast;
+ for(let i=0;i<total;i++){
+  const [x,z]=cellKey(i),col=Math.floor(x/cellSize),row=Math.floor(z/cellSize),key=col+','+row;
+  if(!cells.has(key))cells.set(key,{x:col*cellSize,z:row*cellSize,indices:[]});
+  cells.get(key).indices.push(i);
+ }
+ mesh.raycast=function(ray,hits){
+  const count=this.count,attribute=this.instanceMatrix,array=attribute.array;
+  this.count=total;attribute.array=channels[0].source;
+  try{baseRaycast.call(this,ray,hits);}
+  finally{this.count=count;attribute.array=array;}
+ };
+ let previous='';
+ return (x,z,quality)=>{
+  const full=quality==='high',step=16;
+  const cx=Math.floor(x/step)*step+step/2,cz=Math.floor(z/step)*step+step/2;
+  const key=full?'full':cx+','+cz;
+  if(key===previous)return;
+  previous=key;
+  const selected=full?[...cells.values()]:[...cells.values()].filter(cell=>{
+   const dx=Math.max(cell.x-cx,cx-cell.x-cellSize,0),dz=Math.max(cell.z-cz,cz-cell.z-cellSize,0);
+   return dx*dx+dz*dz<=maxDistance**2;
+  });
+  const indices=selected.flatMap(cell=>cell.indices).sort((a,b)=>a-b);
+  mesh.count=indices.length;
+  for(const {attribute,source} of channels){
+   const {array,itemSize}=attribute;
+   for(const [dest,from] of indices.entries())for(let k=0;k<itemSize;k++)array[dest*itemSize+k]=source[from*itemSize+k];
+   attribute.needsUpdate=true;
+  }
+  mesh.boundingBox=sourceBox;mesh.boundingSphere=sourceSphere;
+ };
+}
+const roadKey = road => road.sourceKey ?? 'way/' + road.id;
+
+// Simulation seconds, not daylight hours. One second of all-red separates
+// movements. Consumers classify the same heading using its major world axis.
+export function intersectionSignalAxis(dx, dz) {
+  return Math.abs(dx) >= Math.abs(dz) ? 'x' : 'z';
+}
+
+export function intersectionSignalPhase(seconds, axis) {
+  if (!Number.isFinite(seconds) || !['x', 'z'].includes(axis)) {
+    throw new RangeError('Expected simulation seconds and signal axis x or z');
+  }
+  const phase = ((seconds % 40 + 40) % 40 + (axis === 'z' ? 20 : 0)) % 40;
+  return phase < 16 ? 'green' : phase < 19 ? 'amber' : 'red';
+}
+
+function segments(road) {
+  let station = 0;
+  return road.points.slice(1).flatMap((b, index) => {
+    const a = road.points[index], dx = b.x - a.x, dz = b.z - a.z;
+    const length = Math.hypot(dx, dz);
+    if (length < .01) return [];
+    const segment = {a, b, length, station, i: index, tx: dx / length, tz: dz / length};
+    station += length;
+    return [segment];
+  });
+}
+
+function project(segment, x, z) {
+  const {a, tx, tz, length} = segment;
+  const t = Math.max(0, Math.min(length, (x - a.x) * tx + (z - a.z) * tz));
+  return Math.hypot(x - a.x - t * tx,z - a.z - t * tz);
+}
+
+function discTouchesRing(ring,x,z,radius){
+  if(regionContains({polygon:ring},x,z))return true;
+  return ring.some(([ax,az],i)=>{
+    const [bx,bz]=ring[(i+1)%ring.length],vx=bx-ax,vz=bz-az;
+    const t=Math.max(0,Math.min(1,((x-ax)*vx+(z-az)*vz)/(vx*vx+vz*vz||1)));
+    return Math.hypot(x-ax-t*vx,z-az-t*vz)<=radius;
+  });
+}
+
+// Test a vertical cylinder against the actual swept section quadrilaterals.
+export function poleSiteClear(entry,x,z,y,radius,height,overheadOnly=false) {
+  // sectionBounds includes the full miter extent, including the part outside
+  // the ordinary centreline-based nearby-road index.
+  for(const area of entry.elevatedPublicAreas??[]){
+    if(discTouchesRing(area.polygon,x,z,radius))return false;
+  }
+  for(const road of entry.roads??[]){
+    const bounds=road.sectionBounds;
+    if(bounds && (x+radius<bounds.minX || x-radius>bounds.maxX || z+radius<bounds.minZ || z-radius>bounds.maxZ))continue;
+    if(road.tunnel)continue;
+    const elevated=road.bridge||road.elevationMode==='elevated';
+    if(!elevated&&(overheadOnly||!allowsMotorMarkings(road)))continue;
+    const bands=road.crossSection?.bands??[{min:-road.width/2,max:road.width/2}];
+    for(let i=1;i<road.points.length;i++){
+      const a=road.points[i-1],b=road.points[i];
+      if(elevated && (Math.min(a.y,b.y)-.5>y+height || Math.max(a.y,b.y)+1<y))continue;
+      const dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
+      if(!len)continue;
+      const offset=(p,j,d)=>{
+        const [nx,nz]=road.frames?.[j]??[-dz/len,dx/len];
+        return [p.x+nx*d,p.z+nz*d];
+      };
+      for(const band of bands){
+        if(!elevated && band.role && band.role!=='carriageway')continue;
+        const ring=[offset(a,i-1,band.min),offset(a,i-1,band.max),offset(b,i,band.max),offset(b,i,band.min)];
+        if(discTouchesRing(ring,x,z,radius))return false;
+      }
+    }
+  }
+  return true;
+}
+
+const palettes = {
+  timber: 0x855e41, iron: 0x354446, stone: 0x96958b, tile: 0x47756c,
+  leaf: 0x577747, tip: 0x789350, teal: 0x25796f, glass: 0x72999a,
+};
+const signalLift = 1.1;
+const shelterSize = {width:3.24,depth:1.58,height:2.65};
+const lampHeight = kind => kind === 'streetlamp-primary' ? 10 : kind === 'streetlamp-secondary' ? 8 : 3.26;
+const isLamp = kind => kind.startsWith('streetlamp');
+
+function furniture(kind, box) {
+  const {timber, iron, stone, tile, leaf, tip, teal, glass} = palettes;
+  if (kind === 'planter' || kind === 'ceramic-planter' || kind === 'shrub-edge') {
+    const width = kind === 'planter' ? 1.4 : kind === 'shrub-edge' ? 1.8 : .56;
+    box(0,.17,0,width,.34,.49,kind === 'ceramic-planter' ? tile : stone);
+    box(0,.33,0,width + .06,.10,.55,kind === 'ceramic-planter' ? 0x61968b : 0xb0a79a);
+    for (const u of [-.31,0,.31]) {
+      box(u*width,.47,0,width*.38,.29,.39,leaf);
+      box(u*width,.62,.03,width*.22,.14,.27,tip);
+    }
+  } else if (kind === 'bench' || kind === 'stoop') {
+    for (const u of [-.50,.50]) box(u,.20,0,.13,.4,.40,iron);
+    for (const v of [-.16,0,.16]) box(0,.43,v,1.35,.08,.15,timber);
+    box(0,.66,-.19,1.35,.24,.07,timber);
+  } else if (kind === 'bins') {
+    for (const u of [-.24,.24]) {
+      box(u,.38,0,.43,.76,.47,u < 0 ? teal : iron);
+      box(u,.79,0,.45,.10,.49,stone);
+      box(u,.65,.239,.27,.105,.012,0x232d2d);
+    }
+  } else if (kind === 'shelter') {
+    const {width,depth,height}=shelterSize;
+    for (const u of [-1.42,1.42]) box(u,1.275,-.65,.095,2.55,.095,iron);
+    box(0,1.55,-.65,2.84,1.52,.055,glass);
+    box(0,height-.05,0,width-.04,.10,depth-.04,teal);
+    box(0,2.57,.72,width-.04,.14,.06,iron);
+    furniture('bench',(u,h,v,...rest)=>box(u,h,v-.34,...rest));
+    box(-1.42,1.91,-.35,.17,.39,.42,teal);
+    box(-1.42,1.94,-.12,.12,.06,.012,0xe4e2c8);
+  } else if (kind === 'bike-rack') {
+    box(0,.13,0,1.95,.12,.1,iron);
+    for (const u of [-.68,0,.68]) {
+      for (const v of [-.48,.48]) {
+        box(u,.34,v,.065,.54,.15,iron);
+        box(u,.34,v,.065,.28,.49,iron);
+        for (const dv of [-.12,.12]) box(u,.34,v+dv,.055,.42,.035,stone);
+      }
+      box(u,.43,0,.075,.07,.95,0x3ba47b);
+      box(u,.60,0,.075,.07,.62,teal);
+      box(u,.57,-.22,.065,.33,.07,teal);
+      box(u,.70,-.22,.17,.05,.19,iron);
+      box(u,.64,.37,.075,.46,.065,teal);
+      box(u,.85,.37,.30,.05,.055,iron);
+    }
+  } else if (kind === 'railing') {
+    box(0,.055,0,2.15,.16,.30,0xb3a799);
+    for (const u of [-.93,.93]) box(u,.53,0,.24,1.06,.26,stone);
+    for (const y of [.25,.91]) box(0,y,0,1.9,.07,.065,iron);
+    for (const u of [-.64,-.42,-.21,0,.21,.42,.64]) box(u,.59,0,.045,.69,.045,iron);
+  } else if (kind === 'riprap') {
+    box(-.37,.09,.03,.61,.26,.48,0x8f8879);
+    box(.06,.13,-.07,.51,.33,.41,stone);
+    box(.42,.06,.06,.36,.20,.35,0xb2a48d);
+  } else if (isLamp(kind)) {
+    box(0,.13,0,.28,.26,.28,stone);
+    const height=lampHeight(kind), municipal=kind!=='streetlamp';
+    const reach=municipal?1.65:.23, shaft=municipal?.14:.09;
+    box(0,height/2,0,shaft,height,shaft,iron);
+    box(0,height-.04,reach/2,.08,.08,reach+.08,iron);
+    box(0,height-.12,reach,municipal?.31:.20,.10,municipal?.48:.22,0xffcf90,.75);
+  } else {
+    box(0,.07,0,.35,.14,.35,stone);
+    box(0,.33,0,.26,.48,.26,kind === 'bollard' ? iron : stone);
+    box(0,.56,0,.28,.13,.28,kind === 'bollard-light' ? 0xffc076 : stone,
+      kind === 'bollard-light' ? .55 : 0);
+    box(0,.65,0,.31,.07,.31,stone);
+  }
+}
+
+export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, reserved, clear, openings, greenAreas=[]}) {
+  const props = [], signals = [];
+  if (!heightAt || !entry.terrain) return {props, signals};
+  const roads = (entry.roads ?? []).filter(r => r.points.length >= 2);
+  const historic = roads.filter(r => groundRoad(r) && r.kind === 'pedestrian' && oldStreet.test(r.name));
+  const major = roads.filter(r => groundRoad(r) && arterial.test(r.kind) && allowsMotorMarkings(r));
+  const neighborhood = roads.filter(r => groundRoad(r) && (local.test(r.kind) && allowsMotorMarkings(r) ||
+    pedestrian.test(r.kind) && r.walkable!==false && !historic.includes(r)));
+  const publicAreas = entry.publicAreas ?? [];
+  const byRoad = new Map();
+  const partsOf = road => {
+    if (!byRoad.has(road)) byRoad.set(road, segments(road));
+    return byRoad.get(road);
+  };
+  const pathDistance = (road, x, z) => {
+    let distance = Infinity;
+    for (const segment of partsOf(road)) distance = Math.min(distance,project(segment,x,z));
+    return distance;
+  };
+  const roadExtent = new Map(roads.map(r=>[r,Math.max(r.width/2,
+    ...(r.crossSection?.bands ?? []).flatMap(b=>[Math.abs(b.min),Math.abs(b.max)]))]));
+  const nearby = (x,z,r) => entry.roadIndex?.query(x-r,z-r,x+r,z+r) ?? roads;
+  const footprint = (x,z,r) => ({minX:x-r,maxX:x+r,minZ:z-r,maxZ:z+r});
+  const ox = entry.originX, oz = entry.originZ, size = entry.terrain.size;
+  const protectedPoints=size===clearance.chunkSize ? clearance.chunks[entry.key] ?? [] : [];
+  const inside = (x,z,r) => x-r>ox && x+r<ox+size && z-r>oz && z+r<oz+size;
+  const groundAt = (x,z,y) => surfaceAt?.(x,z,y) ?? heightAt(x,z);
+  const batches = [];
+  function boxFrame(x, y, z, tx, tz, nx, nz) {
+    return (u, h, v, sx, sy, sz, color, glow = 0, signal = 0) => {
+      // Box rotation has local +Z = (-tz,tx). Flipping local depth only
+      // changes the offset because the boxes are symmetric on that axis.
+      batches.push({x:x+tx*u+nx*v-ox,y:y+h,z:z+tz*u+nz*v-oz,
+        ry:Math.atan2(-tz,tx),sx,sy,sz,color,glow,signal});
+    };
+  }
+
+  function ground(kind, road, x, z, tx, tz, width, depth, margin, support, publicEdge, water, facing) {
+    const nx = -tz, nz = tx;
+    if(road && facing){
+      // At a bend, another part of the same source road can be nearer than
+      // the candidate's sampling segment. Keep the frontage facing inward.
+      let nearest=Infinity, heading=0;
+      for(const {a,tx,tz,length} of partsOf(road)){
+        const t=Math.max(0,Math.min(length,(x-a.x)*tx+(z-a.z)*tz));
+        const dx=x-a.x-t*tx,dz=z-a.z-t*tz,distance=dx*dx+dz*dz;
+        if(distance<nearest){
+          nearest=distance;
+          heading=-dx*facing[0]-dz*facing[1];
+        }
+      }
+      if(heading<=0)return null;
+    }
+    // The .01 m source quantization fits inside the extra centimetre here.
+    const halfAlong=width/2+.46,halfAcross=depth/2+.46;
+    const localX=x-ox,localZ=z-oz,reach=Math.hypot(halfAlong,halfAcross);
+    for(let i=0;i<protectedPoints.length;i+=2){
+      const dx=protectedPoints[i]*clearance.unitMetres-localX;
+      if(Math.abs(dx)>reach)continue;
+      const dz=protectedPoints[i+1]*clearance.unitMetres-localZ;
+      if(Math.abs(dx*tx+dz*tz)<=halfAlong && Math.abs(dx*nx+dz*nz)<=halfAcross)return null;
+    }
+    const height = isLamp(kind)?lampHeight(kind):kind==='signal'?5.4+signalLift:
+      kind==='shelter'?shelterSize.height:1.2;
+    const sample = water ? heightAt : (px,pz) => groundAt(px,pz,support);
+    const floor = sample(x,z);
+    if ((isLamp(kind) || kind==='signal') && !poleSiteClear(entry,x,z,floor,Math.hypot(width,depth)/2,height))return null;
+    if (isLamp(kind) && kind!=='streetlamp' &&
+        !poleSiteClear(entry,x+facing[0]*.91,z+facing[1]*.91,floor+height-.18,1.04,.18,true))return null;
+    const count = Math.max(1, Math.ceil(width/.25));
+    const radius = Math.hypot(width/count/2,depth/2) + .06;
+    const points = Array.from({length:count}, (_,i) => {
+      const u = width*((i+.5)/count-.5);
+      return [x+tx*u,z+tz*u];
+    });
+    // Each padded disc covers its entire rectangle slice, including corners.
+    const valid = Number.isFinite(floor) && points.every(([px,pz]) => {
+      const y = sample(px,pz);
+      const area = footprint(px,pz,radius);
+      return inside(px,pz,radius) && Number.isFinite(y) && Math.abs(y-floor)<.17 &&
+        [-depth/2,depth/2].every(v=>{
+          const cornerY=sample(px+nx*v,pz+nz*v);
+          return Number.isFinite(cornerY) && Math.abs(cornerY-floor)<.17;
+        }) &&
+        !reserved?.(px,pz,y,radius,height,water||publicEdge?'promenade':kind==='signal'?'signal':'verge') &&
+        !openings?.overlaps(area) &&
+        clear(px,pz,radius,road,publicEdge) &&
+        nearby(px,pz,radius+1).every(other => other === road ||
+          pathDistance(other,px,pz) > radius+.60+roadExtent.get(other)) &&
+        (!road || pathDistance(road,px,pz) >= margin + radius) &&
+        (!publicEdge || [[-radius,0],[radius,0],[0,-radius],[0,radius]].every(([dx,dz])=>
+          regionContains(publicEdge,px+dx,pz+dz))) &&
+        !props.some(p => p.ground && Math.hypot(p.x-px,p.z-pz)<radius+Math.hypot(p.width,p.depth)/2+.18);
+    });
+    if (!valid) return null;
+    const record = {kind,road:road?roadKey(road):publicEdge?.sourceKey??water?.sourceKey,
+      x,y:floor,z,tx,tz,width,depth,height,ground:true,margin,estimated:true,
+      ...(water && {water:water.sourceKey}),...(facing && {facing})};
+    props.push(record);
+    return record;
+  }
+
+  const heritageBuildings = (entry.heritageSites ?? [])
+    .filter(site=>site.owner===entry.key && site.id==='taiping-historic-street')
+    .flatMap(site=>site.floors.flatMap(f=>f.regions.map(r=>({id:f.id,polygon:r.polygon,height:6,baseY:f.y}))));
+  for (const building of historic.length ? [...heritageBuildings,...entry.buildings ?? []] : []) {
+    if (building.height < 4.3 || building.polygon.length < 3) continue;
+    for (const wall of sourceFacadeWalls([building.polygon])) {
+      const {a,b,tx,tz,nx,nz,length} = wall;
+      if (length < 2.8) continue;
+      const x=(a[0]+b[0])/2,z=(a[1]+b[1])/2;
+      const road=historic.find(r=>nearby(x,z,7).includes(r) &&
+        pathDistance(r,x+nx*.75,z+nz*.75)+.35<pathDistance(r,x,z) &&
+        pathDistance(r,x,z)<7);
+      if (!road || !inside(x,z,1.7)) continue;
+      const floorSamples = [-1.1,0,1.1].flatMap(u=>[.06,.6,1.12].map(v=>groundAt(x+tx*u+nx*v,z+tz*u+nz*v)));
+      if (!floorSamples.every(Number.isFinite)) continue;
+      const floor = Math.max(building.baseY??-Infinity,...floorSamples);
+      if (reserved?.(x+nx*.55,z+nz*.55,floor+2.95,1.35,1.35,'overhead')) continue;
+      const box = boxFrame(x,floor,z,tx,tz,nx,nz);
+      const first=batches.length;
+      box(0,3.96,.54,2.28,.065,.065,palettes.timber);
+      for (const u of [-1.06,1.06]) box(u,3.96,.27,.09,.095,.57,palettes.timber);
+      for (const u of [-.86,0,.86]) {
+        box(u,3.80,.54,.035,.32,.035,0x674536);
+        box(u,3.51,.54,.30,.38,.30,0xb53220,1);
+        box(u,3.51,.54,.39,.26,.39,0xdc4f28,1);
+        for(const du of [-.16,.16]) box(u+du,3.51,.54,.026,.27,.402,0xf47138,.75);
+        box(u,3.28,.54,.085,.12,.085,0xdb973b,.6);
+      }
+      const evidence=(kind,from)=>({kind,x,y:floor,z,
+        clearance:Math.min(...batches.slice(from).map(part=>part.y-part.sy/2-floor)),
+        road:roadKey(road),building:building.id,estimated:true});
+      props.push(evidence('lantern-string',first));
+      const signStart=batches.length;
+      box(0,3.94,.71,.10,.09,1.43,palettes.timber);
+      box(0,3.40,.99,.103,.89,.36,0x6b402b);
+      box(0,3.41,.99,.114,.74,.28,0x9b6438);
+      for (const h of [3.16,3.37,3.58]) box(0,h,.99,.12,.045,.18,0xdfb16d);
+      props.push(evidence('bracket-sign',signStart));
+      // Wall ends leave the main frontage bay free. Any separate circulation,
+      // street branch or authored site reservation can still veto this spot.
+      if (length < 3.5 || road.width < 5) continue;
+      const u = length/2-1.05, px=x+tx*u+nx*.43, pz=z+tz*u+nz*.43;
+      const kind=length>8?'stoop':length>6.5?'stone-drum':'ceramic-planter';
+      const prop=ground(kind,road,px,pz,tx,tz,kind==='stoop'?1.39:.66,.56,2.2);
+      if (prop) furniture(kind,boxFrame(px,prop.y,pz,tx,tz,nx,nz));
+    }
+  }
+
+  // Use native junction nodes, with a buffer for crossings and curb ramps.
+  const junctions = new Map();
+  for (const road of roads.filter(r=>groundRoad(r)&&allowsMotorMarkings(r))) {
+    road.nativeNodeIds?.forEach((id,i) => {
+      if (!id || !road.points[i]) return;
+      if (!junctions.has(id)) junctions.set(id,new Map());
+      junctions.get(id).set(roadKey(road),road);
+    });
+  }
+  const seenJunctions = [];
+  for (const road of major) {
+    road.nativeNodeIds?.forEach((id,i) => {
+      const junction = junctions.get(id), p=road.points[i];
+      if (signals.length>=24 || !junction || !p || !inside(p.x,p.z,.05) ||
+        ![...junction.values()].some(other=>other!==road && other.width>=4 &&
+          partsOf(other).some(b=>project(b,p.x,p.z)<.1 &&
+            partsOf(road).some(a=>project(a,p.x,p.z)<.1 && Math.abs(a.tx*b.tz-a.tz*b.tx)>.45 &&
+              intersectionSignalAxis(a.tx,a.tz)!==intersectionSignalAxis(b.tx,b.tz)))) ||
+        seenJunctions.some(q=>Math.hypot(p.x-q.x,p.z-q.z)<24)) return;
+      for (const s of partsOf(road).filter(s=>project(s,p.x,p.z)<26)) {
+        for (const side of [1,-1]) {
+          const band=road.crossSection?.bands.find(b=>b.role==='sidewalk' && b.side===(side===1?'right':'left'));
+          const edge=band?(side>0?band.min:band.max):side*road.width/2;
+          const outer=band?(side>0?band.max:band.min):edge;
+          const along=(p.x-s.a.x)*s.tx+(p.z-s.a.z)*s.tz;
+          const usableSidewalk=band && band.max-band.min>=1.8;
+          const offsets=usableSidewalk
+            ? [edge+side*.32,outer-side*.28,outer+side*.4]
+            : [outer+side*1.55,outer+side*2.05];
+          for (const [offset,t] of offsets
+            .flatMap(offset=>[10,14,19,7,-10,-14,-19,-7].map(d=>[offset,along+d]))) {
+            if(t<.5 || t>s.length-.5)continue;
+            if (band?.guideStrip && offset+.3>=band.guideStrip.min && offset-.3<=band.guideStrip.max) continue;
+            const nx=-s.tz*side,nz=s.tx*side;
+            const x=s.a.x+s.tx*t-s.tz*offset,z=s.a.z+s.tz*t+s.tx*offset;
+            const setback=Math.hypot(x-p.x,z-p.z);
+            if (setback<9 || setback>24) continue;
+            const approachY=s.a.y+(s.b.y-s.a.y)*t/s.length;
+            const support=usableSidewalk?approachY+band.y:undefined;
+            const floor=groundAt(x,z,support);
+            if(!usableSidewalk && ![.6,1,1.3].every(d=>
+              Math.abs(groundAt(x-nx*d,z-nz*d)-floor)<.25 &&
+              clear(x-nx*d,z-nz*d,.3,road)))continue;
+            const armRoadY=Math.max(...[0,1.4,2.82].flatMap(d=>[-.18,.18].map(u=>
+              groundAt(x-nx*d+s.tx*u,z-nz*d+s.tz*u,approachY))));
+            if (floor+4.605+signalLift-armRoadY<5.5 ||
+                !poleSiteClear(entry,x-nx*1.4,z-nz*1.4,floor+4.55+signalLift,1.5,.85,true))continue;
+            const prop=ground('signal',road,x,z,s.tx,s.tz,.34,.34,road.width/2,support,null,null,[-nx,-nz]);
+            if (!prop) continue;
+            const axis=intersectionSignalAxis(s.tx,s.tz);
+            const box=boxFrame(x,prop.y,z,s.tx,s.tz,nx,nz);
+            box(0,.08,0,.34,.16,.34,palettes.iron);
+            box(0,(5.32+signalLift)/2,0,.14,5.32+signalLift,.14,0x656e6b);
+            box(0,5.29+signalLift,-1.34,.105,.13,2.76,0x656e6b);
+            box(0,4.98+signalLift,-2.63,.29,.70,.32,0x262e2e);
+            for(const [j,color] of [0xda2923,0xf6b029,0x49d682].entries()){
+              const y=5.21-j*.22+signalLift;
+              box(0,y,-2.63,.33,.08,.36,0x242b2b);
+              for (const face of [-1,1]) box(face*.151,y-.055,-2.63,.026,.125,.14,color,0,1+j+(axis==='z'?3:0));
+            }
+            const approaches=[...junction.values()].map(approach=>({
+              sourceKey:roadKey(approach),
+              setback:Math.max(...[...junction.values()].filter(other=>other!==approach).map(other=>other.width/2),3)+2,
+            }));
+            signals.push({...prop,axis,clearance:prop.y+4.605+signalLift-armRoadY,
+              junctionId:id,junction:{x:p.x,y:p.y,z:p.z,approaches}});
+            seenJunctions.push(p);
+            return;
+          }
+        }
+      }
+    });
+  }
+
+  const streetKinds=[['shelter',shelterSize.width,shelterSize.depth],['planter',1.52,.57],['bins',.94,.51],
+    ['bike-rack',2.02,1.53],['bollard',.37,.37],['bench',1.4,.51]];
+  const walkKinds=[streetKinds[1],streetKinds[5],['bollard-light',.37,.37],['streetlamp',.32,.78]];
+  const localKinds=[streetKinds[1],streetKinds[5],streetKinds[2],streetKinds[4],['streetlamp',.32,.78]];
+  const cellCounts=new Map();
+  for (const road of [...major,...neighborhood]) {
+    const isMajor=arterial.test(road.kind), isWalk=pedestrian.test(road.kind);
+    const bands=(road.crossSection?.bands ?? []).filter(b=>b.role==='sidewalk');
+    const municipalLamp=road.kind==='trunk'||road.kind==='primary'?'streetlamp-primary':'streetlamp-secondary';
+    const kinds=isMajor?streetKinds:isWalk?walkKinds:localKinds;
+    const spacing=isMajor?17:28;
+    let roadCount=0;
+    for (const s of partsOf(road)) {
+      if(roadCount>=18)break;
+      const first=6+Math.max(0,Math.ceil((s.station-6)/spacing))*spacing-s.station;
+      const start=s.length>=5 && s.length<spacing && first>=s.length-2?s.length/2:Math.max(2.5,first);
+      for (let t=start;t<s.length-2&&roadCount<18;t+=spacing) {
+        const px=s.a.x+s.tx*t,pz=s.a.z+s.tz*t;
+        if(!inside(px,pz,0))continue;
+        const cell=Math.floor((px-ox)/128)+','+Math.floor((pz-oz)/128);
+        const count=cellCounts.get(cell)??0;
+        if(count>=3)continue;
+        if ([s.i,s.i+1].some(i=>junctions.get(road.nativeNodeIds?.[i])?.size>1 &&
+          Math.hypot(road.points[i].x-px,road.points[i].z-pz)<9)) continue;
+        for (const side of [1,-1]) {
+          if((cellCounts.get(cell)??0)>=3 || roadCount>=18)break;
+          const band=bands.find(b=>b.side===(side===1?'right':'left'));
+          const edge=band?(side>0?band.max:band.min):side*roadExtent.get(road);
+          const nx=-s.tz*side,nz=s.tx*side;
+          const n=Math.floor((s.station+t)/spacing)+(side===1?0:2);
+          const rotated=kinds.map((_,j)=>kinds[(n+j)%kinds.length]);
+          const lamp=[municipalLamp,.34,.34];
+          const candidates=isMajor
+            ? rotated[0][0]==='shelter'?[rotated[0],lamp,...rotated.slice(1)]:[lamp,...rotated]
+            : rotated;
+          for (const [kind,width,depth] of candidates) {
+            if (kind==='shelter' && (road.width<10 || !band || band.max-band.min<1.5 ||
+              props.some(p=>p.kind===kind && Math.hypot(px-p.x,pz-p.z)<95))) continue;
+            if (isLamp(kind) && ((!isMajor && road.sourceTags?.lit==='yes') ||
+              props.some(p=>p.kind===kind && Math.hypot(px-p.x,pz-p.z)<70))) continue;
+            // Footpath verges reserve the full horizontal prop radius around
+            // the walk band, including construction overhangs and bends.
+            const vergeInset=isWalk?Math.max(depth/2+.42,Math.hypot(width,depth)/2+.10):depth/2+.42;
+            const offset=edge+side*vergeInset;
+            const x=px-s.tz*offset,z=pz+s.tx*offset;
+            if(isWalk&&pathDistance(road,x,z)<Math.abs(edge)+Math.hypot(width,depth)/2+.06)continue;
+            const prop=ground(kind,road,x,z,s.tx,s.tz,width,depth,Math.abs(edge),
+              undefined,null,null,[-nx,-nz]);
+            if (!prop) continue;
+            furniture(kind,boxFrame(x,prop.y,z,s.tx,s.tz,...prop.facing));
+            ++roadCount;
+            cellCounts.set(cell,(cellCounts.get(cell)??0)+1);
+            break;
+          }
+        }
+      }
+    }
+  }
+  const green=greenAreas.filter(a=>usableGreen.test(a.kind));
+  let plazaCount=0;
+  for(const area of publicAreas){
+    if(!area.polygon || plazaCount>=12)continue;
+    for(const {a,tx,tz,nx,nz,length} of sourceFacadeWalls([area.polygon])){
+      for(let t=3;t<length-2&&plazaCount<12;t+=23){
+        const [kind,width,depth]=walkKinds[plazaCount%walkKinds.length];
+        const x=a[0]+tx*t-nx*.72,z=a[1]+tz*t-nz*.72;
+        if(![1.2,2.6,3.9].every(v=>regionContains(area,x-nx*v,z-nz*v)))continue;
+        const prop=ground(kind,null,x,z,tx,tz,width,depth,0,undefined,area,null,[-nx,-nz]);
+        if(prop){
+          furniture(kind,boxFrame(x,prop.y,z,tx,tz,...prop.facing));
+          ++plazaCount;
+        }
+      }
+    }
+  }
+
+  // Source shoreLines exclude tile cuts. Probe both sides to handle outer
+  // banks and islands without assuming a particular ring winding.
+  const shoreKinds=[['railing',2.15,.30],['riprap',1.42,.57],['railing',2.15,.30],
+    ['bollard-light',.37,.37],['railing',2.15,.30],['bench',1.4,.51],['shrub-edge',2.02,.56]];
+  const shoreCells=new Map();
+  const shores=(entry.water ?? []).flatMap(water=>water.surface?
+    (water.shoreLines ?? []).map(line=>({water,line,length:line.slice(1)
+      .reduce((sum,b,i)=>sum+Math.hypot(b[0]-line[i][0],b[1]-line[i][1]),0)})) : []);
+  const shoreSpacing=Math.max(3.4,shores.reduce((sum,s)=>sum+s.length,0)/190);
+  for(const {water,line} of shores){
+      let station=0, next=1.6;
+      const spacing=shoreSpacing;
+      for(let i=1;i<line.length;i++){
+        const a=line[i-1], b=line[i], length=Math.hypot(b[0]-a[0],b[1]-a[1]);
+        if(length<.01)continue;
+        const tx=(b[0]-a[0])/length,tz=(b[1]-a[1])/length;
+        for(;next<station+length;next+=spacing){
+          const t=next-station,sx=a[0]+tx*t,sz=a[1]+tz*t;
+          const leftWet=regionContains(water,sx-tz*.45,sz+tx*.45);
+          if(leftWet===regionContains(water,sx+tz*.45,sz-tx*.45))continue;
+          const nx=leftWet?tz:-tz,nz=leftWet?-tx:tx;
+          const [kind,width,depth]=shoreKinds[Math.round((next-1.6)/spacing)%shoreKinds.length];
+          const inset=kind==='riprap'?.57:kind==='railing'?.95:1.45;
+          const x=sx+nx*inset,z=sz+nz*inset;
+          if(!inside(x,z,1))continue;
+          const cell=Math.floor((x-ox)/32)+','+Math.floor((z-oz)/32);
+          if((shoreCells.get(cell)??0)>=6)continue;
+          const floor=heightAt(x,z), level=waterHeightAt(water,sx,sz);
+          if(!Number.isFinite(floor)||floor<level-.10||floor>level+6)continue;
+          const area=publicAreas.find(a=>regionContains(a,x,z));
+          const access=area || green.some(a=>regionContains(a,x+nx*2,z+nz*2)) ||
+            nearby(x,z,55).some(r=>groundRoad(r)&&r.walkable!==false&&
+              pathDistance(r,x,z)<(pedestrian.test(r.kind)?32:45));
+          if(!access)continue;
+          if(kind!=='riprap'&&[2,3.6].some(d=>{
+            const y=heightAt(x+nx*d,z+nz*d);
+            return !Number.isFinite(y)||Math.abs(y-floor)>d*.40||
+              regionContains(water,x+nx*d,z+nz*d);
+          }))continue;
+          const facing=kind==='bench'?[-nx,-nz]:[nx,nz];
+          const prop=ground(kind,null,x,z,tx,tz,width,depth,0,undefined,area,water,facing);
+          if(!prop)continue;
+          furniture(kind,boxFrame(x,prop.y,z,tx,tz,...facing));
+          shoreCells.set(cell,(shoreCells.get(cell)??0)+1);
+        }
+        station+=length;
+      }
+  }
+  accents.push(...batches);
+  return {props, signals};
+}

@@ -1,0 +1,246 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-10-18",
+  "deliveryScope": {
+    "id": "changsha-urban-v1",
+    "decisionSource": "用户2026-10-18：优先做城区，区县放弃",
+    "definition": "长沙主城连续建成区及岳麓山、橘子洲等直接相连的核心公共游览空间；不以六市辖区行政全域替代城区",
+    "excludedAdministrativeAreas": ["长沙县", "浏阳市", "宁乡市"],
+    "excludeRemoteAreas": true,
+    "includeXingsha": false,
+    "urbanFootprintStatus": "versioned-source-backed-production-envelope",
+    "urbanBoundaryFile": "data/urban-boundary.geojson",
+    "urbanBoundarySource": "data/urban-scope-source.json",
+    "corePlaces": ["五一广场", "橘子洲", "岳麓山", "杜甫江阁"],
+    "qualityUnchanged": "逐景85/100，前三维各80%，关键事实错误零；真实尺度、连续步行、摄影和基础路人保留",
+    "boundaryRule": "已明确县域的条目退出生产与正常目录；其余条目按城区轮廓逐项纳入，不将存量全市数据直接计入城区制作分母"
+  },
+  "sources": [
+    {
+      "id": "hunan-admin-20261018",
+      "title": "湖南省统计局：行政区划（长沙市九区县）",
+      "publisher": "湖南省统计局",
+      "url": "https://tjj.hunan.gov.cn/hntj/tjsj/hnsq/xzqh/index.html",
+      "retrievedAt": "2026-10-18",
+      "supports": "九区县名称；边界几何来自独立标明的OSM快照"
+    },
+    {
+      "id": "mct-yuelu-juzizhou-20261018",
+      "title": "5A级旅游景区：岳麓山·橘子洲旅游区",
+      "publisher": "文化和旅游部",
+      "url": "https://sjfw.mct.gov.cn/site/dataservice/culdetails?curId=10&id=34993",
+      "retrievedAt": "2026-10-18",
+      "supports": "旅游区包含麓山和橘子洲两部分；列明麓山寺、云麓道宫等节点"
+    },
+    {
+      "id": "hunan-juzizhou-guide-20210827",
+      "title": "橘子洲风景区（含青年毛泽东艺术雕像）",
+      "publisher": "湖南省人民政府",
+      "url": "https://hunan.gov.cn/hnszf/c101474/202108/t20210827_20403826.html",
+      "retrievedAt": "2026-10-18",
+      "supports": "岳麓区地址及洲头雕塑、展馆等节点；此文不提供精确入口坐标"
+    },
+    {
+      "id": "hunan-baiguoyuan-20251202",
+      "title": "长沙市白果园旅游休闲街区焕新记",
+      "publisher": "湖南省人民政府",
+      "url": "https://www.hunan.gov.cn/hnszf/hnyw/szdt/202512/t20251202_33859990.html",
+      "publishedAt": "2025-12-02",
+      "retrievedAt": "2026-10-18",
+      "supports": "白果园在芙蓉区；白果园与西文庙坪是不同历史街巷"
+    },
+    {
+      "id": "hunan-historic-streets-20041123",
+      "title": "热爱长沙，保护名城：历史街巷保护",
+      "publisher": "湖南省文化和旅游厅",
+      "url": "https://whhlyt.hunan.gov.cn/news/wlyw/201909/t20190910_5480309.html",
+      "retrievedAt": "2026-10-18",
+      "supports": "白果园、西文庙坪分别列为历史街巷；不将PRD并列条目作为实体包含关系",
+      "publishedAt": "2004-11-23"
+    },
+    {
+      "id": "hunan-tongguan-visit-20191125",
+      "title": "湖南文艺家采风创作行，他们看到了什么？",
+      "publisher": "湖南省文化和旅游厅",
+      "url": "https://whhlyt.hunan.gov.cn/whhlyt/news/mtjj/201911/t20191125_10661737.html",
+      "publishedAt": "2019-11-25",
+      "retrievedAt": "2026-10-18",
+      "supports": "铜官古街、长沙铜官窑博物馆、新华联铜官窑古镇分别列举，不以相近名称推定包含关系"
+    },
+    {
+      "id": "hunan-rural-museums-20260225",
+      "title": "湖南省2025年乡村（类）博物馆名单",
+      "publisher": "湖南省文物局",
+      "url": "https://wwj.hunan.gov.cn/wwj/c100322/c100325/202602/t20260225_33921063.html",
+      "publishedAt": "2026-02-25",
+      "documentDate": "2026-02-13",
+      "retrievedAt": "2026-10-18",
+      "attachmentUrl": "https://wwj.hunan.gov.cn/wwj/c100322/c100325/202602/33921063/files/63236761fa994a34ae017ad11310a10c.pdf",
+      "supports": "附件40项中的长沙市第3、8、26项；只核定名称与行政地址，不推定开放状态和精确入口"
+    },
+    {
+      "id": "hunan-duzheng-segment-20151229",
+      "title": "长沙都正街芙蓉区段历史文化街区提质改造",
+      "publisher": "湖南省文化和旅游厅",
+      "url": "https://whhlyt.hunan.gov.cn/whhlyt/news/sxxw/201909/t20190910_5470024.html",
+      "retrievedAt": "2026-10-18",
+      "supports": "官方标题限定芙蓉区段，结合完整道路/范围几何保留跨区关系，不用单个代表点替代整街归属",
+      "publishedAt": "2015-12-29"
+    }
+  ],
+  "overrides": [
+    {
+      "id": "cs-a-2025-0006",
+      "role": "site-group",
+      "district": "岳麓区",
+      "sourceIds": [
+        "mct-yuelu-juzizhou-20261018",
+        "hunan-juzizhou-guide-20210827"
+      ],
+      "reason": "正式旅游区由麓山与橘子洲两部分构成；保留组团，不把岳麓山点位当成整个5A旅游区的入口。"
+    },
+    {
+      "id": "cs-prd-7e7dbeef49",
+      "parentId": "cs-a-2025-0006",
+      "sourceIds": [
+        "mct-yuelu-juzizhou-20261018"
+      ],
+      "reason": "麓山景区是正式旅游区的组成部分。"
+    },
+    {
+      "id": "cs-prd-04272c9c79",
+      "parentId": "cs-a-2025-0006",
+      "sourceIds": [
+        "mct-yuelu-juzizhou-20261018"
+      ],
+      "reason": "橘子洲景区是正式旅游区的组成部分。"
+    },
+    {
+      "id": "cs-prd-7b295601e3",
+      "aliases": [
+        "古麓山寺",
+        "岳麓山寺"
+      ],
+      "sourceIds": [
+        "mct-yuelu-juzizhou-20261018"
+      ],
+      "reason": "同一节点的麓山寺、古麓山寺称谓。"
+    },
+    {
+      "id": "cs-prd-d54d76d804",
+      "aliases": [
+        "云麓道宫"
+      ],
+      "sourceIds": [
+        "mct-yuelu-juzizhou-20261018"
+      ],
+      "reason": "云麓宫节点在文旅部介绍中的称谓。"
+    },
+    {
+      "id": "cs-prd-65a73941e5",
+      "aliases": [
+        "毛泽东青年艺术雕塑",
+        "青年毛泽东艺术雕像"
+      ],
+      "sourceIds": [
+        "mct-yuelu-juzizhou-20261018",
+        "hunan-juzizhou-guide-20210827"
+      ],
+      "reason": "正式介绍中的洲头雕塑名称；仍需排除其他地方的同主题塑像。"
+    },
+    {
+      "id": "cs-prd-edd95303a5",
+      "role": "editorial-group",
+      "district": null,
+      "districts": [
+        "芙蓉区",
+        "天心区"
+      ],
+      "relatedPoiIds": [
+        "cs-a-2025-0241",
+        "cs-prd-884c9c0cc8"
+      ],
+      "sourceIds": [
+        "hunan-baiguoyuan-20251202",
+        "hunan-historic-streets-20041123"
+      ],
+      "reason": "原PRD将两条街并列；这是策划分组，不能作为同一个天心区实体景点或地理父级。"
+    },
+    {
+      "id": "cs-a-2025-0241",
+      "parentId": null,
+      "district": "芙蓉区",
+      "sourceIds": [
+        "hunan-baiguoyuan-20251202"
+      ],
+      "reason": "白果园是独立的芙蓉区历史街区。"
+    },
+    {
+      "id": "cs-prd-884c9c0cc8",
+      "parentId": null,
+      "sourceIds": [
+        "hunan-historic-streets-20041123"
+      ],
+      "reason": "西文庙坪是独立历史街巷；并列策划条目不作为它的地理父级。"
+    },
+    {
+      "id": "cs-prd-bd85c0a140",
+      "parentId": null,
+      "sourceIds": [
+        "hunan-tongguan-visit-20191125"
+      ],
+      "reason": "撤回将铜官古街归入新华联铜官窑古镇的无依据包含关系；两个地点分别保留。"
+    },
+    {
+      "id": "cs-prd-738ac9ea06",
+      "sourceIds": [
+        "hunan-duzheng-segment-20151229"
+      ],
+      "reason": "官方资料明确介绍芙蓉区段；完整道路跨芙蓉/天心，按几何分别纳入筛选，撤回按一个点将整街改成单区的判断。"
+    }
+  ],
+  "additionalPois": [
+    {
+      "id": "cs-museum-2025-0003",
+      "name": "龙伏村外婆菜制作技艺展示馆",
+      "district": "浏阳市",
+      "category": "博物馆",
+      "sourceIds": [
+        "hunan-rural-museums-20260225"
+      ],
+      "sourceEvidence": {
+        "attachmentRow": 3,
+        "attachmentPage": 1,
+        "administrativeAddress": "浏阳市龙伏镇龙伏村"
+      }
+    },
+    {
+      "id": "cs-museum-2025-0008",
+      "name": "张坊镇影像博物馆",
+      "district": "浏阳市",
+      "category": "博物馆",
+      "sourceIds": [
+        "hunan-rural-museums-20260225"
+      ],
+      "sourceEvidence": {
+        "attachmentRow": 8,
+        "attachmentPage": 1,
+        "administrativeAddress": "浏阳市张坊镇上洪村"
+      }
+    },
+    {
+      "id": "cs-museum-2025-0026",
+      "name": "维梓村乌山贡茶博物馆",
+      "district": "望城区",
+      "category": "博物馆",
+      "sourceIds": [
+        "hunan-rural-museums-20260225"
+      ],
+      "sourceEvidence": {
+        "attachmentRow": 26,
+        "attachmentPage": 2,
+        "administrativeAddress": "望城区乌山街道维梓村"
+      }
+    }
+  ]
+}

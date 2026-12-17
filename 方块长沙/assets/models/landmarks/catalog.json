@@ -1,0 +1,534 @@
+{
+  "schemaVersion": 1,
+  "version": "major-attractions-r115",
+  "models": [
+    {
+      "id": "hunan-museum-exterior",
+      "url": "/assets/models/landmarks/hunan-museum.glb",
+      "sha256": "4446264d4fc5a432793f2cabf2dede996d1ebeb62a5d3e5ae4d1b083067fde3b",
+      "unitsPerMetre": 1,
+      "metres": [
+        124,
+        38.5,
+        268
+      ],
+      "license": "Project-authored geometry and palette; primary photographs used only as visual references",
+      "source": {
+        "url": "https://whhlyt.hunan.gov.cn/whhlyt/news/mtjj/201711/t20171130_5421790.html",
+        "photos": "https://www.hunantoday.cn/news/xhn/201802/14553101.html",
+        "representation": "self-authored source-footprint exterior",
+        "dimensionsEstimated": true,
+        "provenance": "/assets/models/landmarks/hunan-museum.provenance.json"
+      },
+      "collisionUrl": "/assets/models/landmarks/hunan-museum.collision.json"
+    },
+    {
+      "id": "changsha-museum-exterior",
+      "url": "/assets/models/landmarks/changsha-museum.glb",
+      "sha256": "1e7a0be994c5b5fc87beb8c0acd0f772a75bfc5ff100ed49180ee5105ec493ae",
+      "unitsPerMetre": 1,
+      "metres": [
+        105,
+        20,
+        210
+      ],
+      "license": "Project-authored geometry and palette; primary photographs used only as visual references",
+      "source": {
+        "url": "https://whhlyt.hunan.gov.cn/whhlyt/Museum/202205/t20220527_24655309.html",
+        "photos": "https://whhlyt.hunan.gov.cn/whhlyt/Museum/202205/t20220527_24655309.html",
+        "representation": "self-authored source-footprint exterior",
+        "dimensionsEstimated": false,
+        "provenance": "/assets/models/landmarks/changsha-museum.provenance.json"
+      },
+      "collisionUrl": "/assets/models/landmarks/changsha-museum.collision.json"
+    }
+  ],
+  "dependencies": [
+    {
+      "path": "hunan-museum.collision.json",
+      "sha256": "2599f65d8c711a6b1c8e937384daa3952d37757c2dde369af96ebc631431b073"
+    },
+    {
+      "path": "hunan-museum.provenance.json",
+      "sha256": "c6d038990a81d053abc72bdf8a70713b3f17abfc9c53e049152b106c2b0a8fbd"
+    },
+    {
+      "path": "changsha-museum.collision.json",
+      "sha256": "f12804ccba1fa4812b2218365333ce275a730d7065446fa06661eab6f64b998a"
+    },
+    {
+      "path": "changsha-museum.provenance.json",
+      "sha256": "05c7012601a4e8577c1e9213cd77297eeac16b85a8dc59f44839f80e0fdf313b"
+    }
+  ],
+  "sites": [
+    {
+      "id": "hunan-museum",
+      "modelId": "hunan-museum-exterior",
+      "objectId": "osm:way/269856520",
+      "sourceKey": "way/269856520",
+      "name": "湖南省博物馆",
+      "poiIds": [
+        "cs-a-2025-0023"
+      ],
+      "x": -1198.3,
+      "z": -1702.76,
+      "yaw": -1.5707963267948966,
+      "sourceFootprint": [
+        [
+          -1232.38,
+          -1641.37
+        ],
+        [
+          -1111.08,
+          -1648.62
+        ],
+        [
+          -1113.18,
+          -1684.01
+        ],
+        [
+          -1104.46,
+          -1684.53
+        ],
+        [
+          -1103.98,
+          -1676.49
+        ],
+        [
+          -1083.04,
+          -1677.74
+        ],
+        [
+          -1075.21,
+          -1686.87
+        ],
+        [
+          -1075.88,
+          -1698.16
+        ],
+        [
+          -1064.4,
+          -1698.84
+        ],
+        [
+          -1066.7,
+          -1737.89
+        ],
+        [
+          -1073.98,
+          -1737.46
+        ],
+        [
+          -1074.35,
+          -1743.54
+        ],
+        [
+          -1110.47,
+          -1741.4
+        ],
+        [
+          -1109.47,
+          -1724.4
+        ],
+        [
+          -1116.94,
+          -1723.96
+        ],
+        [
+          -1119.31,
+          -1764.15
+        ],
+        [
+          -1240.21,
+          -1756.99
+        ],
+        [
+          -1238.89,
+          -1734.95
+        ],
+        [
+          -1221.81,
+          -1735.97
+        ],
+        [
+          -1217.55,
+          -1664.25
+        ],
+        [
+          -1233.68,
+          -1663.28
+        ],
+        [
+          -1232.38,
+          -1641.37
+        ]
+      ],
+      "supportPolygon": [
+        [
+          -62,
+          -134
+        ],
+        [
+          62,
+          -134
+        ],
+        [
+          62,
+          134
+        ],
+        [
+          -62,
+          134
+        ]
+      ],
+      "ground": {
+        "blend": 16
+      },
+      "observation": {
+        "x": -1320.3,
+        "z": -1702.76,
+        "source": "https://www.hunantoday.cn/news/xhn/201802/14553101.html",
+        "basis": "Authored public forecourt observation; exact photo station unmeasured",
+        "connectionId": "hunan-museum:street-observation"
+      },
+      "source": {
+        "url": "https://whhlyt.hunan.gov.cn/whhlyt/news/mtjj/201711/t20171130_5421790.html",
+        "photos": "https://www.hunantoday.cn/news/xhn/201802/14553101.html",
+        "representation": "self-authored source-footprint exterior",
+        "dimensionsEstimated": true,
+        "provenance": "/assets/models/landmarks/hunan-museum.provenance.json"
+      },
+      "poseBasis": "Native OSM footprint in the existing world projection; Hunan west-facing entrance; authored component geometry, no axis stretch",
+      "replaces": {
+        "buildings": [
+          "way/269856520"
+        ],
+        "pois": [
+          "cs-a-2025-0023"
+        ]
+      },
+      "inspection": {
+        "origin": [
+          -1152.3,
+          -1702.76
+        ],
+        "yaw": -1.5707963267948966,
+        "frameAnchor": [
+          0,
+          46
+        ],
+        "entryLocal": [
+          0,
+          80
+        ],
+        "walkLocal": [
+          [
+            -42,
+            165
+          ],
+          [
+            -42,
+            95
+          ],
+          [
+            -20,
+            90
+          ],
+          [
+            0,
+            90
+          ],
+          [
+            0,
+            70
+          ]
+        ],
+        "geometryBasis": "Footprint/source-bound exterior and approximate public approach; no claim of full place fidelity"
+      },
+      "approaches": [
+        {
+          "id": "street-observation",
+          "role": "observation",
+          "street": true,
+          "width": 4,
+          "points": [
+            [
+              0,
+              159
+            ],
+            [
+              0,
+              122
+            ]
+          ]
+        },
+        {
+          "id": "forecourt",
+          "role": null,
+          "street": false,
+          "width": 4,
+          "points": [
+            [
+              0,
+              122
+            ],
+            [
+              -42,
+              122
+            ],
+            [
+              -42,
+              49
+            ],
+            [
+              0,
+              44
+            ]
+          ]
+        },
+        {
+          "id": "entry",
+          "role": "entrance",
+          "street": false,
+          "width": 4,
+          "points": [
+            [
+              0,
+              44
+            ],
+            [
+              0,
+              24
+            ]
+          ]
+        }
+      ],
+      "assemblyVersion": "major-attractions-r115"
+    },
+    {
+      "id": "changsha-museum",
+      "modelId": "changsha-museum-exterior",
+      "objectId": "osm:way/466202947",
+      "sourceKey": "way/466202947",
+      "name": "长沙博物馆",
+      "poiIds": [
+        "osm-way-466202947"
+      ],
+      "x": -2443.94,
+      "z": -5010.52,
+      "yaw": 0,
+      "sourceFootprint": [
+        [
+          -2456.88,
+          -5115.36
+        ],
+        [
+          -2496.4,
+          -5054.05
+        ],
+        [
+          -2488.17,
+          -5026
+        ],
+        [
+          -2493.98,
+          -5019.79
+        ],
+        [
+          -2482.37,
+          -5006.36
+        ],
+        [
+          -2474.96,
+          -4980.35
+        ],
+        [
+          -2465.41,
+          -4983.12
+        ],
+        [
+          -2464.03,
+          -4965.92
+        ],
+        [
+          -2441.48,
+          -4947.68
+        ],
+        [
+          -2421.84,
+          -4958.82
+        ],
+        [
+          -2432.56,
+          -4988.71
+        ],
+        [
+          -2400.5,
+          -5036.74
+        ],
+        [
+          -2391.47,
+          -5050.26
+        ],
+        [
+          -2392.37,
+          -5051.25
+        ],
+        [
+          -2396.3,
+          -5055.57
+        ],
+        [
+          -2401.06,
+          -5060.81
+        ],
+        [
+          -2428.09,
+          -5090.54
+        ],
+        [
+          -2421.39,
+          -5099.15
+        ],
+        [
+          -2426.7,
+          -5101.57
+        ],
+        [
+          -2456.88,
+          -5115.36
+        ]
+      ],
+      "supportPolygon": [
+        [
+          -52.5,
+          -105
+        ],
+        [
+          52.5,
+          -105
+        ],
+        [
+          52.5,
+          105
+        ],
+        [
+          -52.5,
+          105
+        ]
+      ],
+      "ground": {
+        "blend": 3
+      },
+      "observation": {
+        "x": -2431.94,
+        "z": -4914.52,
+        "source": "https://whhlyt.hunan.gov.cn/whhlyt/Museum/202205/t20220527_24655309.html",
+        "basis": "Authored public forecourt observation; exact photo station unmeasured",
+        "connectionId": "changsha-museum:street-observation"
+      },
+      "source": {
+        "url": "https://whhlyt.hunan.gov.cn/whhlyt/Museum/202205/t20220527_24655309.html",
+        "photos": "https://whhlyt.hunan.gov.cn/whhlyt/Museum/202205/t20220527_24655309.html",
+        "representation": "self-authored source-footprint exterior",
+        "dimensionsEstimated": false,
+        "provenance": "/assets/models/landmarks/changsha-museum.provenance.json"
+      },
+      "poseBasis": "Native OSM footprint in the existing world projection; Hunan west-facing entrance; authored component geometry, no axis stretch",
+      "replaces": {
+        "buildings": [
+          "way/466202947"
+        ],
+        "pois": [
+          "osm-way-466202947"
+        ]
+      },
+      "inspection": {
+        "origin": [
+          -2443.94,
+          -5031.52
+        ],
+        "yaw": 0,
+        "frameAnchor": [
+          0,
+          21
+        ],
+        "entryLocal": [
+          0,
+          68
+        ],
+        "walkLocal": [
+          [
+            -30,
+            117
+          ],
+          [
+            -18,
+            96
+          ],
+          [
+            0,
+            94
+          ],
+          [
+            0,
+            68
+          ]
+        ],
+        "geometryBasis": "Footprint/source-bound exterior and approximate public approach; no claim of full place fidelity"
+      },
+      "approaches": [
+        {
+          "id": "street-observation",
+          "role": "observation",
+          "street": true,
+          "width": 4,
+          "points": [
+            [
+              95,
+              96
+            ],
+            [
+              12,
+              96
+            ]
+          ]
+        },
+        {
+          "id": "forecourt",
+          "role": null,
+          "street": false,
+          "width": 4,
+          "points": [
+            [
+              12,
+              96
+            ],
+            [
+              0,
+              73
+            ]
+          ]
+        },
+        {
+          "id": "entry",
+          "role": "entrance",
+          "street": false,
+          "width": 4,
+          "points": [
+            [
+              0,
+              73
+            ],
+            [
+              0,
+              47
+            ]
+          ]
+        }
+      ],
+      "assemblyVersion": "major-attractions-r115"
+    }
+  ]
+}

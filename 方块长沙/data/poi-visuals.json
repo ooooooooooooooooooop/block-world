@@ -1,0 +1,1438 @@
+{
+  "schemaVersion": 1,
+  "contentScope": "expressive-visual-only",
+  "factualSource": "pois.json+PHOTO_LOOKOUTS",
+  "aliases": {
+    "scene:osm:way/52072595": "photo:heiwado",
+    "scene:osm:way/527545453": "photo:ifs-pair",
+    "scene:osm:way/527545451": "photo:ifs-pair"
+  },
+  "postcards": [
+    {
+      "id": "cs-a-2025-0014",
+      "name": "长沙世界之窗",
+      "path": "assets/ui/postcards/cs-a-2025-0014.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 96916,
+      "sha256": "62013e8a9cfb7c8f8f9658725afe661e725de8051dd860fba72daf429af96089"
+    },
+    {
+      "id": "cs-a-2025-0017",
+      "name": "长沙海底世界",
+      "path": "assets/ui/postcards/cs-a-2025-0017.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 93296,
+      "sha256": "4d0029af3a1f65a3f7c3fb6b7e8b7d6cad76fc890673de09be9bcbf239ac78f1"
+    },
+    {
+      "id": "cs-a-2025-0022",
+      "name": "长沙天心阁",
+      "path": "assets/ui/postcards/cs-a-2025-0022.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 102758,
+      "sha256": "02fe4f1a7fa6ebe385428e216fecd33a8d71cfed67993d2c9c54af1a350dd016"
+    },
+    {
+      "id": "cs-a-2025-0023",
+      "name": "湖南省博物馆",
+      "path": "assets/ui/postcards/cs-a-2025-0023.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 89302,
+      "sha256": "df039c8d51cf8702d5ca4d90c98f0ee540f08d3d5ae98edcfc32a563771f0447"
+    },
+    {
+      "id": "cs-a-2025-0051",
+      "name": "长沙生态动物园",
+      "path": "assets/ui/postcards/cs-a-2025-0051.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 85048,
+      "sha256": "e6681367ae7c43267fe187e22fa58fcbce8afd8b43ee8c6e65cf9b5f5950fab0"
+    },
+    {
+      "id": "cs-a-2025-0052",
+      "name": "湖南省森林植物园",
+      "path": "assets/ui/postcards/cs-a-2025-0052.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 106540,
+      "sha256": "d07872dc7062b92db83123128471b1950324b49856b4f44f998488b72febcd06"
+    },
+    {
+      "id": "cs-a-2025-0068",
+      "name": "长沙市洋湖湿地景区",
+      "path": "assets/ui/postcards/cs-a-2025-0068.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 100314,
+      "sha256": "b2a9fd654c957fdf7d9e049cbf5dce0d3e11a434ef141f65a3fbd0819f0a3053"
+    },
+    {
+      "id": "cs-a-2025-0120",
+      "name": "长沙滨江文化园景区",
+      "path": "assets/ui/postcards/cs-a-2025-0120.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 95248,
+      "sha256": "7a2cff249b1dab9c99921defeb29fbea3c680fdf2add2fc8060fd65eba983e3b"
+    },
+    {
+      "id": "cs-a-2025-0219",
+      "name": "浏阳河婚庆文化园",
+      "path": "assets/ui/postcards/cs-a-2025-0219.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 92308,
+      "sha256": "87d85ae63910e04b68b923f827f1080ea055ce0194589d9fce30bbac55dd9acf"
+    },
+    {
+      "id": "cs-a-2025-0231",
+      "name": "湖南省科学技术馆",
+      "path": "assets/ui/postcards/cs-a-2025-0231.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 88570,
+      "sha256": "bcccc22e91f29bdf0854f8a1f5d5290175db5997c15b1945c7aba402c3996cfa"
+    },
+    {
+      "id": "cs-a-2025-0232",
+      "name": "长沙渔人码头旅游景区",
+      "path": "assets/ui/postcards/cs-a-2025-0232.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 108900,
+      "sha256": "5272a6796b47c5c7e6a254b2d68ac9e896004ef2b3dc329d2704e5d27f080b7d"
+    },
+    {
+      "id": "cs-a-2025-0233",
+      "name": "湖南雨花非遗馆",
+      "path": "assets/ui/postcards/cs-a-2025-0233.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 92520,
+      "sha256": "c44f3a0aa535fd4bd3a099d542957d5704cd5180b84ac81fa50d13566c9e28a8"
+    },
+    {
+      "id": "cs-a-2025-0251",
+      "name": "潮宗街文化旅游区",
+      "path": "assets/ui/postcards/cs-a-2025-0251.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 95122,
+      "sha256": "fe0e0a529e9642de6f7e7fd10412dc8c4c642f5e89a512588f79cfacc781812a"
+    },
+    {
+      "id": "cs-prd-04272c9c79",
+      "name": "橘子洲",
+      "path": "assets/ui/postcards/cs-prd-04272c9c79.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 97108,
+      "sha256": "e7cc69b93bcca57c40559e530061e1497b58d23a86d2e8f1351c919e829e4436"
+    },
+    {
+      "id": "cs-prd-2771a121b4",
+      "name": "梅溪湖",
+      "path": "assets/ui/postcards/cs-prd-2771a121b4.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 100442,
+      "sha256": "5ca59e78a55045ea000a3e1bc556f34676061533cac00001a2d5835f697acf5f"
+    },
+    {
+      "id": "cs-prd-3377ea4fb8",
+      "name": "后湖",
+      "path": "assets/ui/postcards/cs-prd-3377ea4fb8.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 100776,
+      "sha256": "a82a3ddf50462e141cc448f6ec22dd3fac48c84f0c9e19221413ca4c5de7cf92"
+    },
+    {
+      "id": "cs-prd-4612f9c845",
+      "name": "岳麓书院",
+      "path": "assets/ui/postcards/cs-prd-4612f9c845.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 98920,
+      "sha256": "6c12d1bd5becf13763b9d425f59a926d6bde53b39bf317c1cef20488243fdcce"
+    },
+    {
+      "id": "cs-prd-4bedd46839",
+      "name": "爱晚亭",
+      "path": "assets/ui/postcards/cs-prd-4bedd46839.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 103536,
+      "sha256": "5b738e7296b0703e969b02c9fd68ceed759429db4d28ac5e7699435395174f0a"
+    },
+    {
+      "id": "cs-prd-5e5f29b166",
+      "name": "烈士公园",
+      "path": "assets/ui/postcards/cs-prd-5e5f29b166.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 92960,
+      "sha256": "61f21e74e127d626a393b22397b519bb2b405c1affb3ed3c903f37da94681249"
+    },
+    {
+      "id": "cs-prd-65a73941e5",
+      "name": "橘子洲青年毛泽东艺术雕塑",
+      "path": "assets/ui/postcards/cs-prd-65a73941e5.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 90582,
+      "sha256": "a9f9848de5b23c2bcc084eccd5151b4d1153068ad7de8cd78d495e8fec9cbbcf"
+    },
+    {
+      "id": "cs-prd-70eee17876",
+      "name": "太平街",
+      "path": "assets/ui/postcards/cs-prd-70eee17876.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 106890,
+      "sha256": "baddbca208cc5da22fe00fd0a63f0720f22906ebb431ba78ac9a65e5dbb85275"
+    },
+    {
+      "id": "cs-prd-70f6972909",
+      "name": "谢子龙影像艺术馆",
+      "path": "assets/ui/postcards/cs-prd-70f6972909.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 79628,
+      "sha256": "d3cd06340ac7dcabae88218a08cc601a4a18c0ca2a3196a9345981a32acdce5a"
+    },
+    {
+      "id": "cs-prd-713a4d0628",
+      "name": "坡子街",
+      "path": "assets/ui/postcards/cs-prd-713a4d0628.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 105500,
+      "sha256": "01014522fbe92bdfafd404f8cfa6c797ac5b62a2bec07e99d13c632ce46d9393"
+    },
+    {
+      "id": "cs-prd-738ac9ea06",
+      "name": "都正街",
+      "path": "assets/ui/postcards/cs-prd-738ac9ea06.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 109152,
+      "sha256": "152cf7d68e9481782a915ee919cabd7fea9266c3744d32c8f5a75924159903ce"
+    },
+    {
+      "id": "cs-prd-7b295601e3",
+      "name": "麓山寺",
+      "path": "assets/ui/postcards/cs-prd-7b295601e3.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 106604,
+      "sha256": "e76f2fc09596ff469f2d59c0eafd26eb960d400d3004913440a9bd1e856cf58b"
+    },
+    {
+      "id": "cs-prd-7e7dbeef49",
+      "name": "岳麓山",
+      "path": "assets/ui/postcards/cs-prd-7e7dbeef49.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 101250,
+      "sha256": "b4bed1a648b14a5712194f43068ecda453f3bdf7bdc02ba46d107487c76b78ce"
+    },
+    {
+      "id": "cs-prd-884c9c0cc8",
+      "name": "西文庙坪",
+      "path": "assets/ui/postcards/cs-prd-884c9c0cc8.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 85814,
+      "sha256": "0d17a5924469149cccea09ce2640c49c08890346c8d5d1506d54e5f99d68d63c"
+    },
+    {
+      "id": "cs-prd-8fd28c3acb",
+      "name": "杜甫江阁",
+      "path": "assets/ui/postcards/cs-prd-8fd28c3acb.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 96802,
+      "sha256": "2278e5dc5ad8a02f18c8f8cb1148d8272f3f8c593872df368b38213137f4a2f9"
+    },
+    {
+      "id": "cs-prd-94383b3f5e",
+      "name": "贾谊故居",
+      "path": "assets/ui/postcards/cs-prd-94383b3f5e.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 100960,
+      "sha256": "ac66d7f4f124916bb2f6d70b63d8d427e0adeaec5d56ea0a0f3d5ba66b8382f4"
+    },
+    {
+      "id": "cs-prd-bfcf83fa87",
+      "name": "长沙简牍博物馆",
+      "path": "assets/ui/postcards/cs-prd-bfcf83fa87.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 101198,
+      "sha256": "d46b2425d747207c8691768d0cd8d47e7186009b6b32181c15c5290019829f4f"
+    },
+    {
+      "id": "cs-prd-c0042e3c70",
+      "name": "梅溪湖国际文化艺术中心",
+      "path": "assets/ui/postcards/cs-prd-c0042e3c70.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 91294,
+      "sha256": "251197d4de769e0999b966811a5021d1888852d994943f449f9eefe7218ab741"
+    },
+    {
+      "id": "cs-prd-c348ba0aff",
+      "name": "李自健美术馆",
+      "path": "assets/ui/postcards/cs-prd-c348ba0aff.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 98682,
+      "sha256": "274514fb0703d62612f3abe3563e5aba8fed103d756f659e4a78c0f974e89017"
+    },
+    {
+      "id": "cs-prd-d54d76d804",
+      "name": "云麓宫",
+      "path": "assets/ui/postcards/cs-prd-d54d76d804.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 99246,
+      "sha256": "f9cfe627bdf166150011c79a15ab7c58d50c6524cd605a438d9da52caf3ee9c8"
+    },
+    {
+      "id": "cs-prd-e4f8ac08be",
+      "name": "天心阁古城墙",
+      "path": "assets/ui/postcards/cs-prd-e4f8ac08be.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 108578,
+      "sha256": "7ef4b0754544440efb31a2a797deabef28341603ad1d45668c586202af5791ee"
+    },
+    {
+      "id": "cs-prd-ea5ea0dc05",
+      "name": "开福寺",
+      "path": "assets/ui/postcards/cs-prd-ea5ea0dc05.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 104490,
+      "sha256": "ca18a0adf720ad44d9944ae8341dfc83996b6b246609c2d4aa657ced8eed880f"
+    },
+    {
+      "id": "cs-prd-fccc3ef517",
+      "name": "五一广场",
+      "path": "assets/ui/postcards/cs-prd-fccc3ef517.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 109798,
+      "sha256": "d6617bb5b0ef079b6bdf8c8f12390f24c0fb56f7e1856b78b8d2addd3595dc80"
+    },
+    {
+      "id": "cs-prd-fdf01f852b",
+      "name": "隆平水稻博物馆",
+      "path": "assets/ui/postcards/cs-prd-fdf01f852b.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 99440,
+      "sha256": "ee91fc8da03419b46b58a62c2883a607932733bf9b86765ec86e17ec461dfb07"
+    },
+    {
+      "id": "photo:heiwado",
+      "name": "平和堂街角",
+      "path": "assets/ui/postcards/photo-heiwado.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 109682,
+      "sha256": "cf434e2ead190677351139b287cb06d58dd20f0ff6edf21ec407477e65b4aa51"
+    },
+    {
+      "id": "photo:ifs-pair",
+      "name": "国金双塔同框",
+      "path": "assets/ui/postcards/photo-ifs-pair.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 110936,
+      "sha256": "b964b305f3b3c8ce752737de757172cd68c9e1e8b427a1402292ca7c640f02ee"
+    },
+    {
+      "id": "osm-node-12096798377",
+      "name": "新民学会成立会旧址",
+      "path": "assets/ui/postcards/osm-node-12096798377.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 103356,
+      "sha256": "93b127a97ec0c77962be532e08cfcfec32c67fd04c9b16e34c160bc5206d4f0f"
+    },
+    {
+      "id": "osm-node-12096798378",
+      "name": "蔡和森故居",
+      "path": "assets/ui/postcards/osm-node-12096798378.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 103786,
+      "sha256": "c31903982a39b98d404ea601fefda535eb73eca3b3514a27e3cebbc5c3a7926a"
+    },
+    {
+      "id": "osm-node-12179472261",
+      "name": "毛泽东与第一师范纪念馆",
+      "path": "assets/ui/postcards/osm-node-12179472261.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 104842,
+      "sha256": "3283110ab5934fd78cf1ae772663024b2a5702cb50de8247e9bc326db1596b61"
+    },
+    {
+      "id": "osm-node-12324825884",
+      "name": "辣条博物馆",
+      "path": "assets/ui/postcards/osm-node-12324825884.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 100320,
+      "sha256": "a447a61211ca02105d9998af482f79a02678ccfb2c0f7cc6b3204b4230f09ed1"
+    },
+    {
+      "id": "osm-node-13233866756",
+      "name": "潇湘馆",
+      "path": "assets/ui/postcards/osm-node-13233866756.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 99928,
+      "sha256": "05b427e532fc13750ed5206d274768159e0d30a3e0ee0397f09f831e14393095"
+    },
+    {
+      "id": "osm-node-4619022539",
+      "name": "长郡中学校史馆",
+      "path": "assets/ui/postcards/osm-node-4619022539.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 111690,
+      "sha256": "13f1ef61c3cc81fe4d0b6c20f9d4d3303f86b78a6a23e9c3661fc70ca12f13fe"
+    },
+    {
+      "id": "osm-node-4794443122",
+      "name": "长沙市规划展示馆",
+      "path": "assets/ui/postcards/osm-node-4794443122.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 109126,
+      "sha256": "8b171bb864c2756af66f2347edf1de069a5633e5b2538b056bb02462cfd3d133"
+    },
+    {
+      "id": "osm-node-5175691027",
+      "name": "开元博物館",
+      "path": "assets/ui/postcards/osm-node-5175691027.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 103312,
+      "sha256": "e9ee9a478d1ff1814646d0385d2653727cbbb0d79f6794ca2670b2ea5539bcd9"
+    },
+    {
+      "id": "osm-node-6172168680",
+      "name": "校史馆",
+      "path": "assets/ui/postcards/osm-node-6172168680.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 102598,
+      "sha256": "b5617391db58255118233e44b7a53cc7f7dc94959d5ac882da82257a1793b260"
+    },
+    {
+      "id": "osm-node-7072188959",
+      "name": "中联重科工程机械馆",
+      "path": "assets/ui/postcards/osm-node-7072188959.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 94908,
+      "sha256": "bced6323819d71f2d8aebe279a739e08ae0ac6775f36ed87f7e4eaf5a555259b"
+    },
+    {
+      "id": "osm-node-7074507253",
+      "name": "向日葵美术馆",
+      "path": "assets/ui/postcards/osm-node-7074507253.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 107984,
+      "sha256": "4c22c424a8633632559d17052e7e8549ed3b6741dd2c0492afb9d84c3da8163d"
+    },
+    {
+      "id": "osm-node-7076662921",
+      "name": "长沙不多堂美术馆",
+      "path": "assets/ui/postcards/osm-node-7076662921.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 112630,
+      "sha256": "fe568ca536a5d57532182e76944abb30582c27f47938ab24c731a16a71642f1a"
+    },
+    {
+      "id": "osm-node-9954452455",
+      "name": "校史陈列馆",
+      "path": "assets/ui/postcards/osm-node-9954452455.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 105628,
+      "sha256": "b4a0982e193cf3dbb24b83c3af7780bd050edd77f6dc912fdab1dc9572070a17"
+    },
+    {
+      "id": "osm-relation-21100330",
+      "name": "近现代海军装备主题展馆",
+      "path": "assets/ui/postcards/osm-relation-21100330.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 104436,
+      "sha256": "102ba49920254d522b358d3051fcab7c16196f32bc0cccf3d633a81d5c22d6b0"
+    },
+    {
+      "id": "osm-way-1182862282",
+      "name": "湘江新区规划展示馆",
+      "path": "assets/ui/postcards/osm-way-1182862282.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 87508,
+      "sha256": "414f1b0d7866149f2aa86ae71b7afe6b3d65eb48a6ebd45efce5ec51dd4930e9"
+    },
+    {
+      "id": "osm-way-321958795",
+      "name": "中国书院博物馆",
+      "path": "assets/ui/postcards/osm-way-321958795.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 111108,
+      "sha256": "5ba552292d9214ad402f90fd4a3f62279df1469d4e3b6db02195938b2bad7d71"
+    },
+    {
+      "id": "osm-way-394994091",
+      "name": "长沙市群众艺术馆",
+      "path": "assets/ui/postcards/osm-way-394994091.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 112314,
+      "sha256": "e56879c261a77276727276a1e9f3630101a6493d78237802211cb93e203426bc"
+    },
+    {
+      "id": "osm-way-447781370",
+      "name": "长沙非物质文化遗产馆",
+      "path": "assets/ui/postcards/osm-way-447781370.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 100554,
+      "sha256": "8c871da9cc8628a685546741465a6d0725fa3a6d4645805393163fe8fa99f299"
+    },
+    {
+      "id": "osm-way-447781371",
+      "name": "长株潭都市圈展示馆",
+      "path": "assets/ui/postcards/osm-way-447781371.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 107896,
+      "sha256": "2b4e09aba53405acd08f8d13eb4d8855f54a4fb12568753691ebf90b945d762c"
+    },
+    {
+      "id": "osm-way-466202947",
+      "name": "长沙博物馆",
+      "path": "assets/ui/postcards/osm-way-466202947.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 110470,
+      "sha256": "d05819439b258b4d041d7b34c8fa12174cdc3db9dc4d9d9e2bd22067c2ed75d7"
+    },
+    {
+      "id": "osm-way-492256966",
+      "name": "湖南省地质博物馆",
+      "path": "assets/ui/postcards/osm-way-492256966.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 103270,
+      "sha256": "44c13c7f78f6d4596d11e11b4defa275ba5043ac4fb1d921e839925cd257ad78"
+    },
+    {
+      "id": "osm-way-650624246",
+      "name": "湖南省国际展览中心",
+      "path": "assets/ui/postcards/osm-way-650624246.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 107550,
+      "sha256": "79d3dbc1972787406241a1444da9b6b199f742f6b9931f03129f59c72bfdc5a1"
+    },
+    {
+      "id": "osm-way-916074015",
+      "name": "艺术博物馆",
+      "path": "assets/ui/postcards/osm-way-916074015.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 101852,
+      "sha256": "55933641b3f240e9e7bdc871a824e9f9d2807cb6c8b896599e5e846b298eab8d"
+    },
+    {
+      "id": "osm-node-11253053348",
+      "name": "岳麓山国家重点风景名胜区",
+      "path": "assets/ui/postcards/osm-node-11253053348.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 103088,
+      "sha256": "8fe8280e6d3b62837ab2d4538040f4fb70e281e808b77b5d6c537105ca1b95a1"
+    },
+    {
+      "id": "osm-node-11697706490",
+      "name": "刘崑涛墓",
+      "path": "assets/ui/postcards/osm-node-11697706490.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 99860,
+      "sha256": "5c09cd9adaea401ce1879d90d6d88ca2b5f2900906b93d1661eb6878aa74e4ba"
+    },
+    {
+      "id": "osm-node-12082074791",
+      "name": "湖南师范大学老校门",
+      "path": "assets/ui/postcards/osm-node-12082074791.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 104126,
+      "sha256": "8ef224455651c953125dd2adb5073fa6f87b3b1aa86e13450abda0d5e44227a0"
+    },
+    {
+      "id": "osm-node-12669416201",
+      "name": "《沁园春·长沙》诗词碑",
+      "path": "assets/ui/postcards/osm-node-12669416201.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 109460,
+      "sha256": "ef8eedb40186c6981bf49e132b61c37e048c1992188df336205e973c7beac1b5"
+    },
+    {
+      "id": "osm-node-13391572691",
+      "name": "长沙鼓风机厂旧址",
+      "path": "assets/ui/postcards/osm-node-13391572691.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 111060,
+      "sha256": "2501187bab43c1276a1ca5309949de70d6f1592a89fdf7db4cf5011072c7a53e"
+    },
+    {
+      "id": "osm-node-13420366501",
+      "name": "中山纪念林碑",
+      "path": "assets/ui/postcards/osm-node-13420366501.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 110350,
+      "sha256": "c99d0a968c0006aaeba503d4086d2f78fc21ebbdf4a332cb9f57e9f87bb456e5"
+    },
+    {
+      "id": "osm-node-3933408807",
+      "name": "湖南师范大学黉门",
+      "path": "assets/ui/postcards/osm-node-3933408807.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 102588,
+      "sha256": "ab7ee79f86050d87fd55782daad4a6bcbf85b0d75ee6abd9ed6360ba5a818370"
+    },
+    {
+      "id": "osm-node-4393295094",
+      "name": "指点江山",
+      "path": "assets/ui/postcards/osm-node-4393295094.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 103050,
+      "sha256": "c8d1f576c0791ab7569a4cc028f47a0fa8c26d4d5e394f85a1f487cb3a5621f8"
+    },
+    {
+      "id": "osm-node-4619022546",
+      "name": "基石",
+      "path": "assets/ui/postcards/osm-node-4619022546.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 100832,
+      "sha256": "cf9443bda32a674097f5e5504ede42481fcd1cbc8e971d0a8abd886307d5d17c"
+    },
+    {
+      "id": "osm-node-4810794224",
+      "name": "黄兴墓",
+      "path": "assets/ui/postcards/osm-node-4810794224.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 104152,
+      "sha256": "63e82e249c2b4704f8f91221a11eaf6566028119ca96bb2c6ddb75757afeb1ad"
+    },
+    {
+      "id": "osm-node-5168550739",
+      "name": "丁文江墓",
+      "path": "assets/ui/postcards/osm-node-5168550739.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 106504,
+      "sha256": "7a1dcfa788357aed2e8e4ef542fea3eb36d5b4a89fd7b1f0dbb55597e6f31bd8"
+    },
+    {
+      "id": "osm-node-5168550748",
+      "name": "蔡锷墓庐",
+      "path": "assets/ui/postcards/osm-node-5168550748.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 100970,
+      "sha256": "8798474ebf9263b7406ab4a902182dcaaa6aae7031d6c93e6b0dfb97f4961a35"
+    },
+    {
+      "id": "osm-node-5168550762",
+      "name": "长沙会战碑",
+      "path": "assets/ui/postcards/osm-node-5168550762.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 97240,
+      "sha256": "e340da7b255cb20f0f652117d39f8bd5adb30a365af61ae5b6837aa474c9881a"
+    },
+    {
+      "id": "osm-node-5344997561",
+      "name": "中南大学校碑",
+      "path": "assets/ui/postcards/osm-node-5344997561.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 112002,
+      "sha256": "beb50b554a5103035f08d168c062d6a8b7cb8e0c900b89ab5839e70c22b4840a"
+    },
+    {
+      "id": "osm-node-6235907886",
+      "name": "校训碑",
+      "path": "assets/ui/postcards/osm-node-6235907886.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 108332,
+      "sha256": "b28252832128604932cf284dd3eb484eae2184ea3c13c2c0a768322b3edabacb"
+    },
+    {
+      "id": "osm-node-7579104893",
+      "name": "马王堆汉墓",
+      "path": "assets/ui/postcards/osm-node-7579104893.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 97854,
+      "sha256": "a37d823facafb02c8490d3c95d66c8f528b8eaeb16dcf7ceede8931fd0d39c99"
+    },
+    {
+      "id": "osm-node-8066937188",
+      "name": "谁主沉浮雕像群",
+      "path": "assets/ui/postcards/osm-node-8066937188.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 109836,
+      "sha256": "99ce817a8c6cf1434a011bd3b3590c2b6e564b99a1acade3ec4d496eb3ca4fe4"
+    },
+    {
+      "id": "osm-node-9022783800",
+      "name": "攀登碑",
+      "path": "assets/ui/postcards/osm-node-9022783800.webp",
+      "width": 640,
+      "height": 426,
+      "bytes": 112334,
+      "sha256": "85ce86eabbe1e6ca9a64d290a554bb58093477286c5e9aae0dded144521b43f1"
+    }
+  ],
+  "stamps": [
+    {
+      "id": "cs-a-2025-0014",
+      "name": "长沙世界之窗",
+      "path": "assets/ui/stamps/cs-a-2025-0014.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 8234,
+      "sha256": "6874acc63ce17f28362ea80eed60a7167f14f173936073dd932f0441d0c13fac"
+    },
+    {
+      "id": "cs-a-2025-0017",
+      "name": "长沙海底世界",
+      "path": "assets/ui/stamps/cs-a-2025-0017.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 9300,
+      "sha256": "99d1bed55884551d1e5c63ef08607637303028a8b9b1f9d2566b06b4038a4fd2"
+    },
+    {
+      "id": "cs-a-2025-0022",
+      "name": "长沙天心阁",
+      "path": "assets/ui/stamps/cs-a-2025-0022.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 9516,
+      "sha256": "906d005d9f439d0d6d3b21c7369ca6235b032fb72776737c6b6f0e382fdcfb21"
+    },
+    {
+      "id": "cs-a-2025-0023",
+      "name": "湖南省博物馆",
+      "path": "assets/ui/stamps/cs-a-2025-0023.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 6730,
+      "sha256": "55a9dd91ca04f5b4b88c9df2ed3bff435a2fe09a7a2ec6d2839ab01178b831ff"
+    },
+    {
+      "id": "cs-a-2025-0051",
+      "name": "长沙生态动物园",
+      "path": "assets/ui/stamps/cs-a-2025-0051.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 10080,
+      "sha256": "0dc557e841e3138909d8eedfe19e47c64bf6b4f3faab57433895f5acac0d8f84"
+    },
+    {
+      "id": "cs-a-2025-0052",
+      "name": "湖南省森林植物园",
+      "path": "assets/ui/stamps/cs-a-2025-0052.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 10582,
+      "sha256": "75c7ebfe97e70159961812a727c194f9c520ed629a1bd23f4e02a7633ec1fb0b"
+    },
+    {
+      "id": "cs-a-2025-0068",
+      "name": "长沙市洋湖湿地景区",
+      "path": "assets/ui/stamps/cs-a-2025-0068.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 11100,
+      "sha256": "84107a5f8fb1be57067eb38384494b05037f6c7b3b3fc57dd62755ef70c3ba2e"
+    },
+    {
+      "id": "cs-a-2025-0120",
+      "name": "长沙滨江文化园景区",
+      "path": "assets/ui/stamps/cs-a-2025-0120.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 9340,
+      "sha256": "7cca866c2e5adc095c3beb997300b9098c5a8d9c505a5dc94c1b1716c3e75efe"
+    },
+    {
+      "id": "cs-a-2025-0219",
+      "name": "浏阳河婚庆文化园",
+      "path": "assets/ui/stamps/cs-a-2025-0219.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 10156,
+      "sha256": "9499b3c0c1bba13f64bcafb1d62a61efe5511334a0e6503ac25abaab369569e7"
+    },
+    {
+      "id": "cs-a-2025-0231",
+      "name": "湖南省科学技术馆",
+      "path": "assets/ui/stamps/cs-a-2025-0231.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 9004,
+      "sha256": "200feca8db319fb2356c1ec1717fe703e779c0a234f1956d131324029553ceee"
+    },
+    {
+      "id": "cs-a-2025-0232",
+      "name": "长沙渔人码头旅游景区",
+      "path": "assets/ui/stamps/cs-a-2025-0232.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 9052,
+      "sha256": "abd622754a8ffa89acf602b079f2ced440300f62141c60a015c6399d77f31ec9"
+    },
+    {
+      "id": "cs-a-2025-0233",
+      "name": "湖南雨花非遗馆",
+      "path": "assets/ui/stamps/cs-a-2025-0233.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 6104,
+      "sha256": "8cefd280d67d4c7669eec39ddd0cc7cb3da4ec55dbffb300be8f4dbf9183b130"
+    },
+    {
+      "id": "cs-a-2025-0251",
+      "name": "潮宗街文化旅游区",
+      "path": "assets/ui/stamps/cs-a-2025-0251.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 8250,
+      "sha256": "671b518466787f3fcf69fe2bc7fdea4d7be1c99a99e72d2297ecabc212451bd6"
+    },
+    {
+      "id": "cs-prd-04272c9c79",
+      "name": "橘子洲",
+      "path": "assets/ui/stamps/cs-prd-04272c9c79.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 6328,
+      "sha256": "761df86e934de016cd6d6359925744d2fe428907fae5bbbb97dd6b07b0540803"
+    },
+    {
+      "id": "cs-prd-2771a121b4",
+      "name": "梅溪湖",
+      "path": "assets/ui/stamps/cs-prd-2771a121b4.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 5876,
+      "sha256": "7e28e94852514d3adc843ba723f8544ea611b4ce466385a2de886b19859e98c1"
+    },
+    {
+      "id": "cs-prd-3377ea4fb8",
+      "name": "后湖",
+      "path": "assets/ui/stamps/cs-prd-3377ea4fb8.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 4456,
+      "sha256": "f03bbc67fb6fde3054d7848d3316c1d55805e70ed0ed86f93be7ac42f51cc7e4"
+    },
+    {
+      "id": "cs-prd-4612f9c845",
+      "name": "岳麓书院",
+      "path": "assets/ui/stamps/cs-prd-4612f9c845.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 8228,
+      "sha256": "8a5d1fd02f907677741fa369e478c08f98a601abb3286bd68c92c7907632f396"
+    },
+    {
+      "id": "cs-prd-4bedd46839",
+      "name": "爱晚亭",
+      "path": "assets/ui/stamps/cs-prd-4bedd46839.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 10508,
+      "sha256": "86a83eb2f0ad6360bf9c9fd91d8522646d0f9ce389739a2f563b552b4f227f00"
+    },
+    {
+      "id": "cs-prd-5e5f29b166",
+      "name": "烈士公园",
+      "path": "assets/ui/stamps/cs-prd-5e5f29b166.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 5524,
+      "sha256": "61cf49711ed452c21a40955e54e198aa6dbc4467391e92539e2c328870f3c926"
+    },
+    {
+      "id": "cs-prd-65a73941e5",
+      "name": "橘子洲青年毛泽东艺术雕塑",
+      "path": "assets/ui/stamps/cs-prd-65a73941e5.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 5374,
+      "sha256": "d1307d64b751d6d4ea4cc7fb226fac346b1a703d028b94c085074ee34d4a75ff"
+    },
+    {
+      "id": "cs-prd-70eee17876",
+      "name": "太平街",
+      "path": "assets/ui/stamps/cs-prd-70eee17876.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 8622,
+      "sha256": "21538d86962b1dff7f4517e632fd5f94d536c5ae307962a4df2ac1994a739fd4"
+    },
+    {
+      "id": "cs-prd-70f6972909",
+      "name": "谢子龙影像艺术馆",
+      "path": "assets/ui/stamps/cs-prd-70f6972909.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 4412,
+      "sha256": "26ceb8f7365a84f91587624f57a6262259fb5f0f8f8f16790f3b6bfc26865af1"
+    },
+    {
+      "id": "cs-prd-713a4d0628",
+      "name": "坡子街",
+      "path": "assets/ui/stamps/cs-prd-713a4d0628.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 7656,
+      "sha256": "b881b2616a1596bfd5f8c974a22bf276d17445f683dcb5732c4e18b0d97b3a99"
+    },
+    {
+      "id": "cs-prd-738ac9ea06",
+      "name": "都正街",
+      "path": "assets/ui/stamps/cs-prd-738ac9ea06.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 8876,
+      "sha256": "e05e8bc552db3bc687f4b3c7ad931e978f082407727de1aba6dffdbfd8931c4b"
+    },
+    {
+      "id": "cs-prd-7b295601e3",
+      "name": "麓山寺",
+      "path": "assets/ui/stamps/cs-prd-7b295601e3.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 9126,
+      "sha256": "5dd5f9a49d6ca50d2f9c8dceb979d5636bb625cea9a131e8b4f85a685f450f88"
+    },
+    {
+      "id": "cs-prd-7e7dbeef49",
+      "name": "岳麓山",
+      "path": "assets/ui/stamps/cs-prd-7e7dbeef49.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 10186,
+      "sha256": "99e36f9ed6ebe4d6f5b7618f1fef838448518cfcfb1ca3daf7e6b70f9ebab563"
+    },
+    {
+      "id": "cs-prd-884c9c0cc8",
+      "name": "西文庙坪",
+      "path": "assets/ui/stamps/cs-prd-884c9c0cc8.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 7326,
+      "sha256": "a4dc38bd9e1437f9abcf178abef941be726ebe6a6931040147c526f693794b3f"
+    },
+    {
+      "id": "cs-prd-8fd28c3acb",
+      "name": "杜甫江阁",
+      "path": "assets/ui/stamps/cs-prd-8fd28c3acb.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 9894,
+      "sha256": "42308937e9c83d8b2dd145fccc12d1d542b886a983b8ee567cee22dd5659bf90"
+    },
+    {
+      "id": "cs-prd-94383b3f5e",
+      "name": "贾谊故居",
+      "path": "assets/ui/stamps/cs-prd-94383b3f5e.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 9400,
+      "sha256": "a26f7ced81b99cc0117b76808ac691b72547afed16dde85478946a842ed63734"
+    },
+    {
+      "id": "cs-prd-bfcf83fa87",
+      "name": "长沙简牍博物馆",
+      "path": "assets/ui/stamps/cs-prd-bfcf83fa87.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 7000,
+      "sha256": "a5c625282a59f65da4bd1527e61df01f58d5a5b73a837f40dfe2709e0f044a61"
+    },
+    {
+      "id": "cs-prd-c0042e3c70",
+      "name": "梅溪湖国际文化艺术中心",
+      "path": "assets/ui/stamps/cs-prd-c0042e3c70.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 4856,
+      "sha256": "28ab6593b93e2b5a621a3c100b939b973de6ea8ffe9e61a5bd2058a642e75678"
+    },
+    {
+      "id": "cs-prd-c348ba0aff",
+      "name": "李自健美术馆",
+      "path": "assets/ui/stamps/cs-prd-c348ba0aff.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 9364,
+      "sha256": "201595f48d0e4a8ccde6fe9c9d2bb4bd7a4e6afa6577fe236d55268714edc720"
+    },
+    {
+      "id": "cs-prd-d54d76d804",
+      "name": "云麓宫",
+      "path": "assets/ui/stamps/cs-prd-d54d76d804.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 9520,
+      "sha256": "87674bbc7e62b02a8cf5a1d1684db33b523658023c39c7eeb9a3a672c113ff7e"
+    },
+    {
+      "id": "cs-prd-e4f8ac08be",
+      "name": "天心阁古城墙",
+      "path": "assets/ui/stamps/cs-prd-e4f8ac08be.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 7234,
+      "sha256": "7214c5a0bb753c8e31dda72a6eae0efb15f54edff16c9c613e9844f4e7af4548"
+    },
+    {
+      "id": "cs-prd-ea5ea0dc05",
+      "name": "开福寺",
+      "path": "assets/ui/stamps/cs-prd-ea5ea0dc05.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 7112,
+      "sha256": "920d573aaaeaf299930e823257275e595854035d05aa693143f28159d3782b03"
+    },
+    {
+      "id": "cs-prd-fccc3ef517",
+      "name": "五一广场",
+      "path": "assets/ui/stamps/cs-prd-fccc3ef517.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 5796,
+      "sha256": "c2a78427b032be7908fa6493f96ebe272c90cc19b5f763fa944e5517e2e5b5fb"
+    },
+    {
+      "id": "cs-prd-fdf01f852b",
+      "name": "隆平水稻博物馆",
+      "path": "assets/ui/stamps/cs-prd-fdf01f852b.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 7230,
+      "sha256": "a08241b435f6591cbf1d81ef86d5f409f6f1f317fe9276d375e9982870817dc8"
+    },
+    {
+      "id": "photo:heiwado",
+      "name": "平和堂街角",
+      "path": "assets/ui/stamps/photo-heiwado.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 9784,
+      "sha256": "4dafd84e46197698fc998be8968680d14504cbd4258f325cb7243c6cf9bdc29b"
+    },
+    {
+      "id": "photo:ifs-pair",
+      "name": "国金双塔同框",
+      "path": "assets/ui/stamps/photo-ifs-pair.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 6508,
+      "sha256": "4c6a0c355231e61094d13c526a3d7ac0b719a76bdbff401e2b778cfd0b893a3b"
+    }
+  ],
+  "silhouettes": [
+    {
+      "id": "cs-prd-4bedd46839",
+      "name": "爱晚亭",
+      "path": "assets/ui/silhouettes/cs-prd-4bedd46839.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 392,
+      "sha256": "eed1237308299d9642e2d4cd4d2a76f6663869d63b23679f5a7d7316072dcb2f"
+    },
+    {
+      "id": "cs-prd-8fd28c3acb",
+      "name": "杜甫江阁",
+      "path": "assets/ui/silhouettes/cs-prd-8fd28c3acb.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 382,
+      "sha256": "55b181cf7d6a5b545d24db97e2394c80793f016ea494492f1c68124b05f58d78"
+    },
+    {
+      "id": "photo:ifs-pair",
+      "name": "国金双塔同框",
+      "path": "assets/ui/silhouettes/photo-ifs-pair.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 306,
+      "sha256": "a4aeb8b256b55727ad237ab671e66faa4d065d17956146ad05547318a3cd3dd5"
+    },
+    {
+      "id": "cs-a-2025-0022",
+      "name": "长沙天心阁",
+      "path": "assets/ui/silhouettes/cs-a-2025-0022.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 378,
+      "sha256": "03ad779c87334a4e656b7b4006170e1ba58cf059036b562f4fdd3ddf095d020c"
+    },
+    {
+      "id": "cs-prd-04272c9c79",
+      "name": "橘子洲",
+      "path": "assets/ui/silhouettes/cs-prd-04272c9c79.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 322,
+      "sha256": "d7214b4f9c5c0d4feb6c78a62f9b0b979a459ea0b1c2d9fd314395ed64fa5075"
+    },
+    {
+      "id": "cs-prd-65a73941e5",
+      "name": "橘子洲青年毛泽东艺术雕塑",
+      "path": "assets/ui/silhouettes/cs-prd-65a73941e5.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 320,
+      "sha256": "ff8ef8306324570bd34e8b173640d951ed544393553517d2e570829a39856ed8"
+    },
+    {
+      "id": "cs-prd-4612f9c845",
+      "name": "岳麓书院",
+      "path": "assets/ui/silhouettes/cs-prd-4612f9c845.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 342,
+      "sha256": "9ef0eb044c29cabe1036ee733f3690af509f686a861fe65ac9acd03954e72d46"
+    },
+    {
+      "id": "cs-prd-7e7dbeef49",
+      "name": "岳麓山",
+      "path": "assets/ui/silhouettes/cs-prd-7e7dbeef49.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 340,
+      "sha256": "8500fe8514a0b22f61ce0a4126d87ae1ca919e8b7b5195e9926b98da9a49d803"
+    },
+    {
+      "id": "cs-a-2025-0023",
+      "name": "湖南省博物馆",
+      "path": "assets/ui/silhouettes/cs-a-2025-0023.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 368,
+      "sha256": "02c580b5558d3c49a2bd353235c2ff2fc59ed5b57a5d6dbca5cddfe42ded212b"
+    },
+    {
+      "id": "cs-prd-c0042e3c70",
+      "name": "梅溪湖国际文化艺术中心",
+      "path": "assets/ui/silhouettes/cs-prd-c0042e3c70.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 346,
+      "sha256": "caa2ae5f093c1947ee6ac0c23bbe66bbc8cf85d53a524e77bd4b0c86caaf1bb5"
+    },
+    {
+      "id": "cs-prd-70f6972909",
+      "name": "谢子龙影像艺术馆",
+      "path": "assets/ui/silhouettes/cs-prd-70f6972909.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 322,
+      "sha256": "3a0a8feb2476412868cdf6b1e5f9109037ca279fef0be915bb7bdf6870ccb24f"
+    },
+    {
+      "id": "cs-prd-c348ba0aff",
+      "name": "李自健美术馆",
+      "path": "assets/ui/silhouettes/cs-prd-c348ba0aff.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 364,
+      "sha256": "c50f525454d0ead0da9c2fec447e4ad9d5f39de3066a30e0b9dcd885aaf272e5"
+    },
+    {
+      "id": "cs-prd-5e5f29b166",
+      "name": "烈士公园",
+      "path": "assets/ui/silhouettes/cs-prd-5e5f29b166.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 334,
+      "sha256": "09abc91d38f4f8a76dd4de7a05100a5a1b13613e8d9af9efe4d309c73fb40dd0"
+    },
+    {
+      "id": "cs-prd-fccc3ef517",
+      "name": "五一广场",
+      "path": "assets/ui/silhouettes/cs-prd-fccc3ef517.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 332,
+      "sha256": "5fdd1d7cdbee28e01b19be60a9d580d2858fbfab8207d628d33e08cfca34939e"
+    },
+    {
+      "id": "photo:heiwado",
+      "name": "平和堂街角",
+      "path": "assets/ui/silhouettes/photo-heiwado.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 344,
+      "sha256": "4c71db7020c021eeb8828c2b5754ad544418ef23241327ee3d19422c59bf940a"
+    },
+    {
+      "id": "cs-prd-70eee17876",
+      "name": "太平街",
+      "path": "assets/ui/silhouettes/cs-prd-70eee17876.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 340,
+      "sha256": "4310f6daa2b51d6308ee3d3cfc9aa7a4cf1a040c415ac58c5a424c4dc5346bc5"
+    },
+    {
+      "id": "cs-prd-713a4d0628",
+      "name": "坡子街",
+      "path": "assets/ui/silhouettes/cs-prd-713a4d0628.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 352,
+      "sha256": "cdf75f22a12bfa110ebc09d372fd27a3e5c88c8e23ef01aea387300b95214734"
+    },
+    {
+      "id": "cs-a-2025-0251",
+      "name": "潮宗街文化旅游区",
+      "path": "assets/ui/silhouettes/cs-a-2025-0251.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 344,
+      "sha256": "6e539d0d6b906c54f98c896641cf7d4712ef14a6e78c5387ee661476e44fd08b"
+    },
+    {
+      "id": "cs-a-2025-0014",
+      "name": "长沙世界之窗",
+      "path": "assets/ui/silhouettes/cs-a-2025-0014.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 362,
+      "sha256": "dd5a76a71ae5fa9b3f3629c64f31be82c069a266d3b20b1dc1148e05d5256be7"
+    },
+    {
+      "id": "cs-a-2025-0017",
+      "name": "长沙海底世界",
+      "path": "assets/ui/silhouettes/cs-a-2025-0017.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 318,
+      "sha256": "bd060708b96017ec1faa6b23347a3841d053ac9fbf65b8bfe29f522dae7089b8"
+    },
+    {
+      "id": "cs-a-2025-0051",
+      "name": "长沙生态动物园",
+      "path": "assets/ui/silhouettes/cs-a-2025-0051.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 342,
+      "sha256": "cb9f45feed46d6b8922bd25a6f92734d130f7ac31e751729cc04b2edc14c11c1"
+    },
+    {
+      "id": "cs-a-2025-0052",
+      "name": "湖南省森林植物园",
+      "path": "assets/ui/silhouettes/cs-a-2025-0052.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 328,
+      "sha256": "8e78fcb7975055779f68e0a5cb52b299648fffb1ba8f8e20aa7c4cec2e1d159f"
+    },
+    {
+      "id": "cs-a-2025-0068",
+      "name": "长沙市洋湖湿地景区",
+      "path": "assets/ui/silhouettes/cs-a-2025-0068.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 354,
+      "sha256": "36be71e34efa16387aefa6f4415488cc5a3cd3405a76451376fec6962fd470ff"
+    },
+    {
+      "id": "cs-a-2025-0120",
+      "name": "长沙滨江文化园景区",
+      "path": "assets/ui/silhouettes/cs-a-2025-0120.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 320,
+      "sha256": "ded509a64529ba57c761b8e17d1b090fcb20d336937580393a80dca0897e2a4b"
+    },
+    {
+      "id": "cs-a-2025-0219",
+      "name": "浏阳河婚庆文化园",
+      "path": "assets/ui/silhouettes/cs-a-2025-0219.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 354,
+      "sha256": "8abf823284c4b47f55dafeab4387573ec6cb65bec18363f711d712f9fd629c77"
+    },
+    {
+      "id": "cs-a-2025-0231",
+      "name": "湖南省科学技术馆",
+      "path": "assets/ui/silhouettes/cs-a-2025-0231.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 328,
+      "sha256": "0b057e7cbf44bfe8311861a53c54f56fe2d9e4dce636019b7bba361a32d28148"
+    },
+    {
+      "id": "cs-a-2025-0232",
+      "name": "长沙渔人码头旅游景区",
+      "path": "assets/ui/silhouettes/cs-a-2025-0232.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 348,
+      "sha256": "66b06f88a62999f30a8da59c5ef949e93bd9b3ff802784ad25c512fa69506c9a"
+    },
+    {
+      "id": "cs-a-2025-0233",
+      "name": "湖南雨花非遗馆",
+      "path": "assets/ui/silhouettes/cs-a-2025-0233.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 336,
+      "sha256": "4898d8d7989c1b992ffdd51ae4dd82c147f39430d36ba094337cc520b2447483"
+    },
+    {
+      "id": "cs-prd-2771a121b4",
+      "name": "梅溪湖",
+      "path": "assets/ui/silhouettes/cs-prd-2771a121b4.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 324,
+      "sha256": "9b452881c88b48bd0b7386d19cbca8aed19ed89313c8bd87ab39c3a53bed81a6"
+    },
+    {
+      "id": "cs-prd-3377ea4fb8",
+      "name": "后湖",
+      "path": "assets/ui/silhouettes/cs-prd-3377ea4fb8.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 358,
+      "sha256": "72ce884206cb80d7b0049b9409fd64dfdf2cea0b2486ded99a72070da219f812"
+    },
+    {
+      "id": "cs-prd-738ac9ea06",
+      "name": "都正街",
+      "path": "assets/ui/silhouettes/cs-prd-738ac9ea06.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 328,
+      "sha256": "5fa620db3962b8fe5cc9dbd5f2d58e2b9464cbb1c64cfb41c473863afcd70264"
+    },
+    {
+      "id": "cs-prd-7b295601e3",
+      "name": "麓山寺",
+      "path": "assets/ui/silhouettes/cs-prd-7b295601e3.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 364,
+      "sha256": "0130634f16c899e483dda268b57d614ae7d673b09af5d63d9fc1943ff182fdba"
+    },
+    {
+      "id": "cs-prd-884c9c0cc8",
+      "name": "西文庙坪",
+      "path": "assets/ui/silhouettes/cs-prd-884c9c0cc8.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 346,
+      "sha256": "56ee90dff196c1639573ca4aa7eea2ea47c3241cfc0896baa4ee7e090b93048a"
+    },
+    {
+      "id": "cs-prd-94383b3f5e",
+      "name": "贾谊故居",
+      "path": "assets/ui/silhouettes/cs-prd-94383b3f5e.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 320,
+      "sha256": "520b4ba32eea8388e1d750ba2f9e0b5eb1a997641a9c256cd46c2920a268f711"
+    },
+    {
+      "id": "cs-prd-bfcf83fa87",
+      "name": "长沙简牍博物馆",
+      "path": "assets/ui/silhouettes/cs-prd-bfcf83fa87.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 374,
+      "sha256": "cf7895a3efb012c368b894619ec9d3782dea08e60aa11def4f2cf0adf2fc419d"
+    },
+    {
+      "id": "cs-prd-d54d76d804",
+      "name": "云麓宫",
+      "path": "assets/ui/silhouettes/cs-prd-d54d76d804.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 356,
+      "sha256": "cd89553d30d4f68861b4de43886627e4bc3028cbca5a6479aa378bc9f0e03107"
+    },
+    {
+      "id": "cs-prd-e4f8ac08be",
+      "name": "天心阁古城墙",
+      "path": "assets/ui/silhouettes/cs-prd-e4f8ac08be.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 366,
+      "sha256": "8ef67738bae39969fab53e3aba128ae386a9a874564e3502f43aeacb355393ff"
+    },
+    {
+      "id": "cs-prd-ea5ea0dc05",
+      "name": "开福寺",
+      "path": "assets/ui/silhouettes/cs-prd-ea5ea0dc05.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 368,
+      "sha256": "8825e26d9552aebcbaf774430fd486b96134e7753eac50044b813198e77369bd"
+    },
+    {
+      "id": "cs-prd-fdf01f852b",
+      "name": "隆平水稻博物馆",
+      "path": "assets/ui/silhouettes/cs-prd-fdf01f852b.webp",
+      "width": 128,
+      "height": 128,
+      "bytes": 326,
+      "sha256": "8a081e34dd3f566fb85dae3d0a6d109f337baaccb04cff3130959c3f537f5375"
+    }
+  ]
+}

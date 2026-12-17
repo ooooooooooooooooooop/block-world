@@ -1,0 +1,796 @@
+import * as THREE from 'three';
+import {createVehicleModelBatch, VEHICLE_MODELS, vehicleParts} from './voxel-vehicles.mjs';
+import {ACTOR_BODY} from './actor-motion.mjs';
+import { createPlanarIndex } from './planar-index.mjs';
+import { activityFalloff } from './regional-ambience.mjs';
+import {intersectionSignalAxis,intersectionSignalPhase} from './eye-level-streetscape.mjs';
+import {roadBridgeSection} from './road-sections.mjs';
+
+const PRESETS = { low: [24, 140], medium: [56, 240], high: [96, 360] };
+const EPS = 1e-5;
+const SEAM_EPS = .001;
+const PAINTS = [0xaec2ca, 0x25374c, 0xf1ece0, 0x408799, 0xb74637, 0x687f59];
+const DECORATION = { decorativeVisual: true, estimated: true };
+const POOL_OPACITY = { day: 0, sunset: .26, night: .46 };
+const POOL_LIFT = .027;
+const SAME_LEVEL_TOLERANCE = .8;
+const LANE_EDGE_CLEARANCE = .07;
+const CRUISE_SPEED = 9, YIELD_LOOKAHEAD = 22, YIELD_CLEARANCE = .65;
+const BODY_LIFT = .018;
+const VEHICLE_BOUNDS = Object.fromEntries(Object.keys(VEHICLE_MODELS).map(type=>{
+  const parts=vehicleParts(type);
+  return [type,{
+    halfWidth:Math.max(...parts.map(p=>Math.abs(p.x)+p.sx/2)),
+    halfLength:Math.max(...parts.map(p=>Math.abs(p.z)+p.sz/2)),
+    height:Math.max(...parts.map(p=>p.y+p.sy/2)),
+  }];
+}));
+
+function vehicleType(id, lane) {
+  const pick=hash(id+':type');
+  const busLane = /^(trunk|primary|secondary)$/.test(lane.roadKind) &&
+    lane.width >= 2 * (VEHICLE_BOUNDS.bus.halfWidth + LANE_EDGE_CLEARANCE);
+  if(busLane && pick>=.91)return 'bus';
+  return pick>= (busLane ? .81 : .86) && pick< (busLane ? .91 : .96)?'taxi':pick>=.61?'suv':'sedan';
+}
+
+function createHeadlightPools(capacity) {
+  const geometry = new THREE.PlaneGeometry().rotateX(-Math.PI / 2);
+  const material = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, polygonOffset: true,
+    polygonOffsetFactor: -1, polygonOffsetUnits: -2, toneMapped: false,
+    uniforms: { strength: { value: 0 }, fadeRange: { value: new THREE.Vector2() },
+      amber: { value: new THREE.Color(0xffb367) } },
+    vertexShader: `
+      varying vec2 poolUv;
+      varying vec3 viewPosition;
+      void main() {
+        poolUv = vec2(uv.x, 1.0 - uv.y);
+        vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        viewPosition = mvPosition.xyz;
+        gl_Position = projectionMatrix * mvPosition;
+      }`,
+    fragmentShader: `
+      uniform float strength;
+      uniform vec2 fadeRange;
+      uniform vec3 amber;
+      varying vec2 poolUv;
+      varying vec3 viewPosition;
+      void main() {
+        float t = poolUv.y;
+        float x = abs(poolUv.x * 2.0 - 1.0);
+        float beamCenter = mix(0.40, 0.32, t);
+        float beamWidth = mix(0.20, 0.64, t);
+        float beam = 1.0 - smoothstep(0.05, beamWidth, abs(x - beamCenter));
+        float shape = beam * smoothstep(0.0, 0.19, t) * (1.0 - smoothstep(0.21, 1.0, t));
+        float distanceFade = 1.0 - smoothstep(fadeRange.x, fadeRange.y, length(viewPosition));
+        gl_FragColor = vec4(amber, strength * shape * distanceFade);
+        #include <colorspace_fragment>
+      }`,
+  });
+  const mesh = new THREE.InstancedMesh(geometry, material, capacity);
+  mesh.name = 'traffic-headlight-pools';
+  mesh.userData = { ...DECORATION };
+  mesh.renderOrder = 1;
+  mesh.raycast = () => {};
+  mesh.frustumCulled = false;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.count = 0;
+  mesh.visible = false;
+  return mesh;
+}
+
+export function resolveTrafficLanes(road) {
+  const reject = reason => ({ lanes: [], reason });
+  const tags = road.sourceTags ?? {};
+  const kind = road.kind ?? tags.highway;
+  if (!/^(trunk|primary|secondary|tertiary)(_link)?$/.test(kind) || road.areaSpine ||
+      (road.tunnel && road.tunnel !== 'no') || (tags.tunnel != null && tags.tunnel !== 'no') ||
+      tags.highway === 'construction' || tags.construction != null) return reject('road-kind');
+  const values = name => tags[name] ?? road[name];
+  const access = values('motor_vehicle') ?? values('access');
+  if (access != null && !['yes', 'designated', 'permissive'].includes(access)) return reject('motor-access');
+  const band = road.crossSection?.bands.find(b => b.role === 'carriageway');
+  if (!band || ![band.min, band.max].every(Number.isFinite) || band.max <= band.min) return reject('carriageway');
+  const directionTag = values('oneway');
+  const direction = directionTag == null ? 0 : ({
+    yes: 1, 1: 1, true: 1, '-1': -1, no: 0, 0: 0, false: 0,
+  })[String(directionTag)];
+  if (!Number.isInteger(direction) || (directionTag == null &&
+      (kind.endsWith('_link') || ['roundabout', 'circular'].includes(tags.junction) ||
+       tags['oneway:conditional'] != null))) return reject('direction');
+
+  const laneTags = ['lanes', 'lanes:forward', 'lanes:backward', 'lanes:both_ways'].map(values);
+  if (laneTags.some(n => n != null && !/^\d+$/.test(String(n)))) return reject('lane-count');
+  let [total, forward, backward, centre] = laneTags.map(n => n == null ? null : Number(n));
+  if (total === 0 || [total, forward, backward, centre].some(n => n != null && !Number.isSafeInteger(n))) return reject('lane-count');
+  if (direction) {
+    if (centre || (direction === 1 ? backward : forward)) return reject('lane-direction-conflict');
+    const count = (direction === 1 ? forward : backward) ?? total ?? 1;
+    forward = direction === 1 ? count : 0;
+    backward = direction === -1 ? count : 0;
+    centre = 0;
+  } else {
+    centre ??= forward == null && backward == null && total != null ? total % 2 : 0;
+    const open = total == null ? null : total - centre;
+    if (forward == null && backward == null) forward = backward = open == null ? 1 : open / 2;
+    else {
+      forward ??= open == null ? 1 : open - backward;
+      backward ??= open == null ? 1 : open - forward;
+    }
+    if (!Number.isInteger(forward) || !Number.isInteger(backward) || forward < 1 || backward < 1) return reject('lane-direction-conflict');
+  }
+  const count = forward + backward + centre;
+  if (count < 1 || (total != null && total !== count)) return reject('lane-count-conflict');
+  const width = (band.max - band.min - .3) / count;
+  if (width < 2.75 - EPS) return reject('lane-width');
+  const lanes = [];
+  for (let i = 0; i < backward; i++) lanes.push({ direction: -1, index: i, width, offset: band.min + .15 + (i + .5) * width });
+  for (let i = 0; i < forward; i++) lanes.push({ direction: 1, index: i, width, offset: band.max - .15 - (i + .5) * width });
+  return { lanes, basis: directionTag == null || laneTags.every(n => n == null) ? 'visual-estimate' : 'source-tags' };
+}
+
+function bounds(a,b,c=b) {
+  return {minX:Math.min(a.x,b.x,c.x),maxX:Math.max(a.x,b.x,c.x),
+    minZ:Math.min(a.z,b.z,c.z),maxZ:Math.max(a.z,b.z,c.z)};
+}
+const lerp = (a, b, t) => a + (b - a) * t;
+
+// Clip an affine coordinate against a half-space.
+function clip(span, a, b) {
+  if (a < 0 && b < 0) return false;
+  if (a < 0) span[0] = Math.max(span[0], a / (a - b));
+  if (b < 0) span[1] = Math.min(span[1], a / (a - b));
+  return span[0] < span[1];
+}
+
+// Index face offsets. The Three.js buffer already owns the vertices, so only
+// the candidate currently being clipped needs transformed lane weights.
+function topTriangles(geometry) {
+  const {index,attributes:{position}}=geometry;
+  const a={},b={},c={};
+  function vertex(out,offset){
+    const i=index?index.getX(offset):offset;
+    out.x=position.getX(i);out.y=position.getY(i);out.z=position.getZ(i);
+  }
+  function read(offset){
+    vertex(a,offset);vertex(b,offset+1);vertex(c,offset+2);
+    return (b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x);
+  }
+  const offsets=[];
+  for(let i=0;i<(index?.count??position.count);i+=3){
+    if(Math.abs(read(i))>=1e-10)offsets.push(i);
+  }
+  const spatial=createPlanarIndex(offsets,offset=>{
+    read(offset);
+    return bounds(a,b,c);
+  });
+  function weights(out,p,det){
+    const u=((p.x-a.x)*(c.z-a.z)-(p.z-a.z)*(c.x-a.x))/det;
+    const v=((b.x-a.x)*(p.z-a.z)-(b.z-a.z)*(p.x-a.x))/det;
+    out[0]=1-u-v;out[1]=u;out[2]=v;
+  }
+  return {query:spatial.query,read,weights,offsets,vertices:[a,b,c]};
+}
+
+export function compileTrafficRoad(entry, road, topGeometry) {
+  const resolved = resolveTrafficLanes(road);
+  const sourceKey = road.sourceKey ?? (!road.authored && road.id != null && String(road.id).trim() ? 'way/' + road.id : null);
+  const { stations, frames, points, sourceLength } = road;
+  const { originX: ox = 0, originZ: oz = 0, terrain } = entry;
+  const band = road.crossSection?.bands.find(b=>b.role==='carriageway');
+  const bridge = band && roadBridgeSection(road,band);
+  const overhead = bridge || road.elevationMode==='elevated' ? [] : null;
+  const surface = overhead || !resolved.reason ? topTriangles(topGeometry) : null;
+  if (overhead) {
+    for (const tri of surface.offsets) {
+      surface.read(tri);
+      const vertices=surface.vertices.map(({x,y,z})=>({x:x+ox,y,z:z+oz}));
+      overhead.push({vertices,depth:bridge?.depth??0});
+    }
+  }
+  if (resolved.reason) return {...resolved,overhead};
+  if (typeof sourceKey !== 'string' || !sourceKey.trim() || !Number.isFinite(sourceLength) || sourceLength <= 0 ||
+      points?.length < 2 || !points || stations?.length !== points.length || frames?.length !== points.length ||
+      stations.some((s, i) => !Number.isFinite(s) || s < 0 || s > sourceLength + SEAM_EPS || (i > 0 && s <= stations[i - 1])) ||
+      points.some(p => ![p.x, p.z].every(Number.isFinite)) ||
+      frames.some(f => !Array.isArray(f) || ![f[0], f[1]].every(Number.isFinite))) {
+    return { lanes: [], reason: 'source-stations', overhead };
+  }
+  const wa=new Float64Array(3),wb=new Float64Array(3);
+  const size = terrain?.size ?? Infinity;
+  const lanes = resolved.lanes.map(lane => {
+    const path = points.map((p, i) => ({
+      x: p.x - ox + frames[i][0] * lane.offset, z: p.z - oz + frames[i][1] * lane.offset,
+    }));
+    const pieces = [];
+    for (let i = 1; i < path.length; i++) {
+      const a = path[i - 1], b = path[i], box = bounds(a,b);
+      const owned = [0, 1];
+      if (!clip(owned, a.x, b.x) || !clip(owned, a.z, b.z) ||
+          Math.min(a.x, b.x) >= size || Math.min(a.z, b.z) >= size ||
+          !clip(owned, size - a.x, size - b.x) || !clip(owned, size - a.z, size - b.z)) continue;
+      for (const tri of surface.query(box.minX, box.minZ, box.maxX, box.maxZ)) {
+        const det=surface.read(tri);
+        surface.weights(wa,a,det);surface.weights(wb,b,det);
+        const span = [...owned];
+        if (!wa.every((w, j) => clip(span, w + 1e-8, wb[j] + 1e-8))) continue;
+        const point = t => ({
+          x: ox + lerp(a.x, b.x, t), z: oz + lerp(a.z, b.z, t),
+          y: surface.vertices.reduce((sum, p, j) => sum + p.y * lerp(wa[j], wb[j], t), 0),
+          s: lerp(stations[i - 1], stations[i], t),
+        });
+        if (lerp(stations[i-1],stations[i],span[1])-lerp(stations[i-1],stations[i],span[0])>EPS)
+          pieces.push({start:point(span[0]),end:point(span[1])});
+      }
+    }
+    return { ...lane, roadKind: road.kind ?? road.sourceTags?.highway, pieces,
+      key: JSON.stringify([sourceKey, lane.direction, lane.index]) };
+  }).filter(lane => lane.pieces.length);
+  return { sourceKey, lanes, overhead, basis: resolved.basis, reason: lanes.length ? null : 'no-supported-surface' };
+}
+
+import {trafficHash as hash} from './util/geom.mjs';
+
+function pointAt(piece, s) {
+  const { start: a, end: b } = piece;
+  const t = (s - a.s) / (b.s - a.s);
+  return { x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), z: lerp(a.z, b.z, t) };
+}
+
+function lanePiecesBetween(lane, lo, hi) {
+  const { pieces, maxEnd } = lane;
+  let left = 0, right = pieces.length;
+  while (left < right) {
+    const mid = (left + right) >>> 1;
+    if (maxEnd[mid] <= lo) left = mid + 1;
+    else right = mid;
+  }
+  const covering = [];
+  for (let i = left; i < pieces.length && pieces[i].start.s < hi; i++) {
+    if (pieces[i].end.s > lo) covering.push(pieces[i]);
+  }
+  return covering;
+}
+
+function pedestrianRoom(lane, s, {halfLength,halfWidth}, actors) {
+  if (!actors.length) return Infinity;
+  const { direction } = lane;
+  const rear = s - direction * (halfLength + 2);
+  const ahead = s + direction * YIELD_LOOKAHEAD;
+  let room = Infinity;
+  for (const piece of lanePiecesBetween(lane, Math.min(rear,ahead), Math.max(rear,ahead))) {
+    const { start:a, end:b } = piece, dx=b.x-a.x, dz=b.z-a.z;
+    const lengthSquared=dx*dx+dz*dz;
+    if (!lengthSquared) continue;
+    for (const actor of actors) {
+      const t=THREE.MathUtils.clamp(((actor.x-a.x)*dx+(actor.z-a.z)*dz)/lengthSquared,0,1);
+      const progress=(lerp(a.s,b.s,t)-s)*direction;
+      if (progress < -halfLength-actor.radius || progress > YIELD_LOOKAHEAD) continue;
+      if (Math.abs(actor.y-lerp(a.y,b.y,t)) > SAME_LEVEL_TOLERANCE) continue;
+      const range=halfWidth+actor.radius+.25;
+      if ((actor.x-lerp(a.x,b.x,t))**2+(actor.z-lerp(a.z,b.z,t))**2 > range**2) continue;
+      room=Math.min(room,Math.max(0,progress-halfLength-actor.radius-YIELD_CLEARANCE));
+    }
+  }
+  return room;
+}
+
+function vehiclePose(lane, piece, s, type) {
+  const {halfAxle}=VEHICLE_MODELS[type];
+  const {halfWidth,halfLength:overhang,height}=VEHICLE_BOUNDS[type];
+  const lateralRoom=Math.min(.3,lane.width/2-halfWidth-LANE_EDGE_CLEARANCE);
+  const { direction } = lane;
+  const lo = s - overhang, hi = s + overhang;
+  const covering = lanePiecesBetween(lane, lo, hi);
+  let end = lo;
+  let previous = null;
+  for (const p of covering) {
+    if (p.start.s > end + SEAM_EPS) return null;
+    if (p.end.s <= end) continue;
+    if (previous && Math.abs(p.start.s - end) <= SEAM_EPS &&
+        Math.abs(pointAt(previous, end).y - pointAt(p, end).y) > .05) return null;
+    end = p.end.s;
+    previous = p;
+  }
+  if (end < hi - EPS) return null;
+  const at = station => {
+    const p = covering.find(p => station >= p.start.s - EPS && station <= p.end.s + EPS);
+    return p ? pointAt(p, station) : null;
+  };
+  const front = at(s + halfAxle * direction), rear = at(s - halfAxle * direction);
+  if (!front || !rear) return null;
+  const dx = front.x - rear.x, dy = front.y - rear.y, dz = front.z - rear.z;
+  const horizontal = Math.hypot(dx, dz);
+  if (horizontal < halfAxle) return null;
+  const position = pointAt(piece, s);
+  const y = (front.y + rear.y) / 2;
+  for (const p of covering) {
+    for (const station of [Math.max(lo, p.start.s), Math.min(hi, p.end.s)]) {
+      const q = pointAt(p, station), x = q.x - position.x, z = q.z - position.z;
+      if (Math.abs(q.y - y - dy * (x * dx + z * dz) / (horizontal * horizontal)) > .08 ||
+          Math.abs(x * dz - z * dx) / horizontal > lateralRoom) return null;
+    }
+  }
+  const pitch=Math.atan2(dy,horizontal);
+  return { ...position, roadY: position.y, y, yaw: Math.atan2(dx, dz), pitch,
+    halfWidth,halfLength:overhang+height*Math.abs(Math.sin(pitch)),
+    minY:y+BODY_LIFT-overhang*Math.abs(Math.sin(pitch)),
+    maxY:y+BODY_LIFT+height+overhang*Math.abs(Math.sin(pitch)),
+  };
+}
+
+// Clip each candidate deck triangle to the vehicle's horizontal footprint.
+// The clipped vertices bound the affine deck height above the entire vehicle.
+function hasOverheadRoom(index, pose) {
+  const {x,y,z,yaw,halfWidth,halfLength,minY,maxY}=pose;
+  const reach=Math.hypot(halfLength,halfWidth);
+  const sin=Math.sin(yaw),cos=Math.cos(yaw);
+  for(const {vertices,depth} of index.query(x-reach,z-reach,x+reach,z+reach)){
+    if(vertices.every(p=>p.y-depth>maxY+.05)||vertices.every(p=>p.y<minY+.05))continue;
+    let polygon=vertices.map(p=>({x:(p.x-x)*cos-(p.z-z)*sin,y:p.y,
+      z:(p.x-x)*sin+(p.z-z)*cos}));
+    for(const [axis,edge] of [['x',halfWidth],['x',-halfWidth],['z',halfLength],['z',-halfLength]]){
+      polygon=polygon.flatMap((a,i)=>{
+        const b=polygon[(i+1)%polygon.length],sign=Math.sign(edge);
+        const insideA=(edge-a[axis])*sign>=0,insideB=(edge-b[axis])*sign>=0;
+        if(insideA===insideB)return insideA?[a]:[];
+        const t=(edge-a[axis])/(b[axis]-a[axis]);
+        const crossing={x:lerp(a.x,b.x,t),y:lerp(a.y,b.y,t),z:lerp(a.z,b.z,t)};
+        return insideA?[a,crossing]:[crossing];
+      });
+    }
+    // The vehicle's own road cap touches its wheels and is valid support.
+    const surfaceY=p=>y+p.z*Math.tan(pose.pitch);
+    if(polygon.some(p=>p.y>surfaceY(p)+.08) && polygon.some(p=>p.y-depth<maxY+.05))return false;
+  }
+  return true;
+}
+
+function supportedPoolLength(lane, piece, s, pose, start, length) {
+  const { direction } = lane;
+  const forwardX = Math.sin(pose.yaw), forwardZ = Math.cos(pose.yaw);
+  const grade = Math.tan(pose.pitch);
+  const { start: a, end: b } = piece;
+  const metresPerStation = Math.hypot(b.x - a.x, b.z - a.z) / (b.s - a.s);
+  if (!(metresPerStation > EPS)) return 0;
+  const reach = (start + length) * Math.cos(pose.pitch);
+  const end = s + direction * reach / metresPerStation;
+  const pieces = lanePiecesBetween(lane, Math.min(s, end), Math.max(s, end));
+  if (direction < 0) pieces.sort((p, q) => q.end.s - p.end.s);
+
+  let cursor = s, distance = 0;
+  for (const support of pieces) {
+    const enter = direction > 0 ? support.start.s : support.end.s;
+    const exit = direction > 0 ? Math.min(end, support.end.s) : Math.max(end, support.start.s);
+    if ((exit - cursor) * direction <= EPS) continue;
+    if ((enter - cursor) * direction > SEAM_EPS) break;
+    const sample = pointAt(support, exit);
+    const dx = sample.x - pose.x, dz = sample.z - pose.z;
+    const forward = dx * forwardX + dz * forwardZ;
+    // Stop at a seam, turn or grade break instead of extending the tangent off the road.
+    if (Math.abs(sample.y - pose.roadY - forward * grade) > .02 ||
+        Math.abs(dx * forwardZ - dz * forwardX) > .24) break;
+    cursor = exit;
+    distance = forward;
+  }
+  return Math.min(length, distance / Math.cos(pose.pitch) - start);
+}
+
+function lightPair() {
+  const box = new THREE.BoxGeometry();
+  const positions = box.toNonIndexed();
+  box.dispose();
+  const vertices = [], colors = [];
+  const source = positions.attributes.position;
+  for (const side of [-1, 1]) for(const [x,y,w,h,d,tint] of [
+    [.34,.01,.24,.75,1,.46], [.331,.08,.184,.37,1.1,1], [.442,-.17,.042,.45,1.04,.67],
+  ]){
+    for (let i = 0; i < source.count; i++) {
+      vertices.push(side*x+source.getX(i)*w,y+source.getY(i)*h,source.getZ(i)*d);
+      colors.push(tint,tint,tint);
+    }
+  }
+  positions.dispose();
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = true }) {
+  const owners = new Map();
+  const signalOwners = new Map(), tracked = new Map();
+  const audible = [];
+  let yieldActors = null;
+  const root = new THREE.Group();
+  root.name = 'traffic';
+  root.userData = { ...DECORATION };
+  const modelLighting = { value: 0 };
+  const modelNames = Object.keys(VEHICLE_MODELS);
+  if (enabled) worldRoot.add(root);
+  const meshes = enabled ? ['body', 'cabin', 'lights'].map((role, i) => {
+    const mesh = i < 2 ? createVehicleModelBatch(i === 0, PRESETS.high[0], modelLighting) :
+      new THREE.InstancedMesh(lightPair(), new THREE.MeshLambertMaterial({
+        color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0, vertexColors: true,
+      }), PRESETS.high[0] * 2);
+    if (i === 2) {
+      const lampGain = Float32Array.from({length:mesh.instanceMatrix.count},(_,slot) => slot%2===0 ? 8 : 4);
+      mesh.geometry.setAttribute('lampGain',new THREE.InstancedBufferAttribute(lampGain,1));
+      mesh.material.onBeforeCompile = shader => {
+        shader.vertexShader = 'attribute float lampGain; varying float vLampGain;\n' + shader.vertexShader
+          .replace('#include <begin_vertex>','#include <begin_vertex>\n vLampGain = lampGain;');
+        shader.fragmentShader = 'varying float vLampGain;\n' + shader.fragmentShader.replace('#include <emissivemap_fragment>',
+          '#include <emissivemap_fragment>\n totalEmissiveRadiance *= diffuseColor.rgb * vLampGain;');
+      };
+    }
+    mesh.name = 'traffic-' + role;
+    mesh.userData = { ...DECORATION };
+    mesh.raycast = () => {};
+    mesh.castShadow = false;
+    mesh.frustumCulled = false;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    if (i !== 1) {
+      mesh.setColorAt(0, new THREE.Color(0xffffff));
+      mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    }
+    mesh.count = 0;
+    mesh.visible = i < 2;
+    root.add(mesh);
+    return mesh;
+  }) : [];
+  let pools = enabled ? createHeadlightPools(PRESETS.high[0]) : null;
+  if (pools) root.add(pools);
+  const batches = pools ? [...meshes, pools] : meshes;
+  const body = new THREE.Object3D(), part = new THREE.Object3D(), matrix = new THREE.Matrix4();
+  const color = new THREE.Color();
+  const coordinates = new Float64Array(PRESETS.high[0] * 3);
+  const contacts = new Float64Array(PRESETS.high[0] * 7);
+  let vehicleCount = 0;
+  let disposed = false, time = 0, simulatedAt = 0, mode = 'day', dirty = true;
+  let poolOpacity = 0;
+  let spatialIndex = null, overheadIndex = null, rejections = {}, counts = {};
+  function clear() {
+    vehicleCount = 0;
+    audible.length = 0;
+    for (const mesh of batches) mesh.count = 0;
+    counts = {};
+  }
+  function register(key, roads, signals = []) {
+    if (disposed || !enabled) return;
+    owners.set(key, roads);
+    signalOwners.set(key, signals);
+    dirty = true;
+    clear();
+  }
+  function unregister(key) {
+    if (!owners.delete(key)) return;
+    signalOwners.delete(key);
+    spatialIndex = null;
+    dirty = true;
+    clear();
+  }
+  function rebuild() {
+    const lanes = new Map();
+    const overhead=[];
+    rejections = {};
+    for (const key of [...owners.keys()].sort()) for (const road of owners.get(key)) {
+      if(road.overhead)for(const triangle of road.overhead)overhead.push(triangle);
+      if (road.reason) rejections[road.reason] = (rejections[road.reason] ?? 0) + 1;
+      for (const lane of road.lanes) {
+        if (!lanes.has(lane.key)) lanes.set(lane.key, { ...lane, sourceKey:road.sourceKey, pieces: [] });
+        for (const piece of lane.pieces) lanes.get(lane.key).pieces.push(piece);
+      }
+    }
+    const junctions = new Map();
+    for (const signals of signalOwners.values()) for (const signal of signals) {
+      if(signal.junction) junctions.set(signal.junctionId,signal.junction);
+    }
+    const byRoad = new Map();
+    for (const [id,junction] of junctions) for (const approach of junction.approaches) {
+      if (!byRoad.has(approach.sourceKey)) byRoad.set(approach.sourceKey,[]);
+      byRoad.get(approach.sourceKey).push({id,junction,setback:approach.setback});
+    }
+    const indexed = [];
+    for (const lane of lanes.values()) {
+      lane.pieces.sort((a, b) => a.start.s - b.start.s || a.end.s - b.end.s);
+      lane.spacing = 28 + hash(lane.key) * 14;
+      lane.phase = lane.spacing * hash(lane.key + ':phase');
+      let end = -Infinity;
+      lane.maxEnd = lane.pieces.map(piece => end = Math.max(end, piece.end.s));
+      lane.stops = [];
+      for (const {id,junction,setback} of byRoad.get(lane.sourceKey) ?? []) {
+        const nearest = lane.pieces.reduce((best,piece)=>{
+          const {start:a,end:b}=piece,dx=b.x-a.x,dz=b.z-a.z;
+          const t=THREE.MathUtils.clamp(((junction.x-a.x)*dx+(junction.z-a.z)*dz)/(dx*dx+dz*dz||1),0,1);
+          const s=lerp(a.s,b.s,t),p=pointAt(piece,s);
+          const distance=Math.hypot(p.x-junction.x,p.z-junction.z);
+          if(Math.abs(p.y-junction.y)>1.5||distance>14||distance>=(best?.distance??Infinity))return best;
+          return {s,distance,axis:intersectionSignalAxis(dx,dz)};
+        },null);
+        if(nearest)lane.stops.push({id,axis:nearest.axis,line:nearest.s-lane.direction*setback});
+      }
+      const cars=tracked.get(lane.key);
+      if(cars&&!lane.stops.length&&!yieldActors)tracked.delete(lane.key);
+      else if(cars)for(const car of cars.values())car.lane=lane;
+      // Consecutive pieces in the exact same broad-phase cells have the same
+      // query order. Index their combined box and keep exact per-piece tests.
+      let group;
+      for(let i=0;i<lane.pieces.length;i++){
+        const {start,end}=lane.pieces[i];
+        const box=bounds(start,end);
+        const left=Math.floor(box.minX/64),right=Math.floor(box.maxX/64);
+        const top=Math.floor(box.minZ/64),bottom=Math.floor(box.maxZ/64);
+        if(group && group.left===left && group.right===right && group.top===top && group.bottom===bottom){
+          group.end=i+1;
+          group.minX=Math.min(group.minX,box.minX);group.maxX=Math.max(group.maxX,box.maxX);
+          group.minZ=Math.min(group.minZ,box.minZ);group.maxZ=Math.max(group.maxZ,box.maxZ);
+        }else{
+          group={lane,first:i,end:i+1,left,right,top,bottom,minX:box.minX,maxX:box.maxX,minZ:box.minZ,maxZ:box.maxZ};
+          indexed.push(group);
+        }
+      }
+    }
+    for(const key of tracked.keys())if(!lanes.has(key))tracked.delete(key);
+    spatialIndex = createPlanarIndex(indexed, group=>group, { cellSize: 64 });
+    overheadIndex = createPlanarIndex(overhead, ({vertices})=>bounds(...vertices));
+    dirty = false;
+  }
+  function setTime(value) {
+    if (!['day', 'sunset', 'night'].includes(value)) return;
+    mode = value;
+    modelLighting.value = mode === 'day' ? 0 : 1.25;
+    setPoolOpacity(POOL_OPACITY[mode]);
+    for (const mesh of meshes.slice(2)) {
+      mesh.visible = mode !== 'day';
+      mesh.material.emissiveIntensity = mode === 'day' ? 0 : 1;
+    }
+  }
+  function setLightingSample(sample) {
+    mode = sample.time;
+    const glow = sample.glow.traffic;
+    modelLighting.value = mode !== 'day' && Number.isFinite(glow) ? 1.25 * THREE.MathUtils.clamp(glow, 0, 1) : 0;
+    setPoolOpacity(mode === 'day' || !Number.isFinite(glow) ? 0 : POOL_OPACITY.night * THREE.MathUtils.clamp(glow, 0, 1));
+    for (let i=2;i<meshes.length;i++) {
+      meshes[i].visible = modelLighting.value > 0;
+      meshes[i].material.emissiveIntensity = modelLighting.value / 1.25;
+    }
+  }
+  function setPoolOpacity(value) {
+    poolOpacity = value;
+    if (pools && value === 0) {
+      pools.visible = false;
+      pools.count = 0;
+    }
+  }
+  function syncTraffic(candidates, x, z, range, signalSeconds) {
+    const dt=Math.min(.25,time-simulatedAt);
+    simulatedAt=time;
+    const newlyActive=new Set(), nearbyLanes=new Set();
+    for(const candidate of candidates){
+      const {lane,id,s,piece}=candidate;
+      if(!lane.stops.length&&!yieldActors)continue;
+      nearbyLanes.add(lane.key);
+      let cars=tracked.get(lane.key);
+      if(!cars){tracked.set(lane.key,cars=new Map());newlyActive.add(lane.key);}
+      if(cars.has(id))continue;
+      const type=vehicleType(id,lane), envelope=VEHICLE_BOUNDS[type];
+      const {halfLength}=envelope;
+      const pose=vehiclePose(lane,piece,s,type);
+      if(!pose || !hasOverheadRoom(overheadIndex,pose))continue;
+      if(yieldActors&&pedestrianRoom(lane,s,envelope,yieldActors)===0)continue;
+      const wasActive=!newlyActive.has(lane.key);
+      if(lane.stops.some(stop=>{
+        const progress=(s-stop.line)*lane.direction;
+        return wasActive?progress>=-halfLength&&progress<65:
+          progress>=-halfLength&&progress<halfLength;
+      }))continue;
+      if([...cars.values()].some(car=>Math.abs(car.s-s)<car.halfLength+halfLength+2))continue;
+      cars.set(id,{id,lane,s,speed:9,halfLength,type,enteredAt:time});
+    }
+    const output=yieldActors?[]:candidates.filter(candidate=>!candidate.lane.stops.length);
+    for(const [key,cars] of tracked){
+      const ordered=[...cars.values()].sort((a,b)=>(b.s-a.s)*a.lane.direction);
+      let leader=null;
+      for(const car of ordered){
+        const {lane,halfLength}=car,direction=lane.direction;
+        const elapsed=car.enteredAt===time?0:dt;
+        const progress=car.s*direction;
+        let room=leader?Math.max(0,leader.s*direction-progress-leader.halfLength-halfLength-2):Infinity;
+        for(const stop of lane.stops){
+          const gap=stop.line*direction-progress-halfLength;
+          if(gap>=-EPS&&intersectionSignalPhase(signalSeconds,stop.axis)!=='green')room=Math.min(room,Math.max(0,gap));
+        }
+        const actorRoom=yieldActors?pedestrianRoom(lane,car.s,VEHICLE_BOUNDS[car.type],yieldActors):Infinity;
+        const yielding=Number.isFinite(actorRoom)&&actorRoom<=room&&actorRoom<CRUISE_SPEED**2/6;
+        room=Math.min(room,actorRoom);
+        const target=Math.min(CRUISE_SPEED,Math.sqrt(2*3*room));
+        const speed=THREE.MathUtils.clamp(target,car.speed-4*elapsed,car.speed+2*elapsed);
+        const travel=Math.min(room,(car.speed+speed)*.5*elapsed);
+        car.speed=travel>=room?0:speed;
+        car.s+=direction*travel;
+        const piece=lanePiecesBetween(lane,car.s-EPS,car.s+EPS).find(p=>p.start.s<=car.s&&p.end.s>=car.s);
+        if(!piece){cars.delete(car.id);continue;}
+        const p=pointAt(piece,car.s),distance=(p.x-x)**2+(p.z-z)**2;
+        if(distance>(range+35)**2){cars.delete(car.id);continue;}
+        leader=car;
+        if(distance<=range**2)output.push({...car,piece,distance,yielding});
+      }
+      if(!cars.size&&!nearbyLanes.has(key))tracked.delete(key);
+    }
+    return output;
+  }
+  function sync({ cameraWorld, renderOriginX = 0, renderOriginZ = 0, weather = 'clear', signalSeconds = time }) {
+    if (!enabled || disposed) return;
+    if (dirty) rebuild();
+    const [limit, range] = PRESETS[quality] ?? PRESETS.medium;
+    pools.visible = poolOpacity > 0;
+    const rainy = weather === 'rain';
+    pools.material.uniforms.strength.value = poolOpacity * (rainy ? .57 : 1);
+    const fadeEnd = range * (weather === 'clear' ? .86 : .68);
+    pools.material.uniforms.fadeRange.value.set(fadeEnd * .44, fadeEnd);
+    let candidates = [];
+    const seen = new Set();
+    const { x, z } = cameraWorld;
+    for (const {lane,first,end} of spatialIndex.query(x-range,z-range,x+range,z+range)) for(let j=first;j<end;j++){
+      const piece=lane.pieces[j];
+      const { start: a, end: b } = piece, { spacing } = lane;
+      const phase = lane.phase + time * lane.direction * 9;
+      for (let i = Math.ceil((a.s - phase) / spacing); phase + i * spacing < b.s; i++) {
+        const id = lane.key + ':' + i;
+        if (seen.has(id)) continue;
+        const s = phase + i * spacing, p = pointAt(piece, s);
+        const distance = (p.x - x) ** 2 + (p.z - z) ** 2;
+        if (distance > range ** 2) continue;
+        seen.add(id);
+        candidates.push({ id, s, lane, piece, distance });
+      }
+    }
+    candidates=syncTraffic(candidates,x,z,range,signalSeconds);
+    candidates.sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id));
+    root.position.set(renderOriginX, 0, renderOriginZ);
+    clear();
+    let count = 0;
+    for (const { id, s, lane, piece, speed = CRUISE_SPEED, yielding = false } of candidates) {
+      if (count >= limit) break;
+      const type = vehicleType(id,lane);
+      const pose = vehiclePose(lane, piece, s, type);
+      if (!pose || !hasOverheadRoom(overheadIndex,pose)) continue;
+      const bus = type === 'bus', {width, length, height, lampY} = VEHICLE_MODELS[type];
+      body.position.set(pose.x - renderOriginX, pose.y + BODY_LIFT, pose.z - renderOriginZ);
+      body.rotation.set(-pose.pitch, pose.yaw, 0, 'YXZ');
+      body.updateMatrix();
+      const place = (mesh, y, z, sx, sy, sz, index = count) => {
+        part.position.set(0, y, z);
+        part.scale.set(sx, sy, sz);
+        part.updateMatrix();
+        mesh.setMatrixAt(index, matrix.multiplyMatrices(body.matrix, part.matrix));
+      };
+      place(meshes[0], height / 2, 0, width, height, length);
+      meshes[1].setMatrixAt(count, matrix);
+      for (const mesh of [meshes[0], meshes[1]]) {
+        mesh.geometry.attributes.vehicleModel.setX(count, modelNames.indexOf(type));
+      }
+      place(meshes[2], lampY, length / 2-.0125, width, .18, .025, count * 2);
+      place(meshes[2], lampY, -length / 2+.0125, width, .15, .025, count * 2 + 1);
+      meshes[2].setColorAt(count * 2, color.setHex(0xffe7bd));
+      meshes[2].setColorAt(count * 2 + 1, color.setHex(0xff4032));
+      const poolStart = length / 2 + 1;
+      const span = pools.visible && pools.count < pools.instanceMatrix.count
+        ? supportedPoolLength(lane, piece, s, pose, poolStart, bus ? 12 : 10) : 0;
+      if (span >= 2) {
+        body.position.y = pose.roadY + POOL_LIFT;
+        body.updateMatrix();
+        part.position.set(0, 0, poolStart + span / 2);
+        part.scale.set(Math.min(lane.width - .5, width * 1.75), 1, span);
+        part.updateMatrix();
+        pools.setMatrixAt(pools.count++, matrix.multiplyMatrices(body.matrix, part.matrix));
+      }
+      meshes[0].setColorAt(count, color.setHex(type === 'taxi' ? (hash(id + ':paint') < .5 ? 0x35a486 : 0x418fba) :
+        type === 'bus' ? 0x519d87 : PAINTS[Math.floor(hash(id + ':paint') * PAINTS.length)]));
+      counts[type] = (counts[type] ?? 0) + 1;
+      coordinates[count * 3] = pose.x;
+      coordinates[count * 3 + 1] = pose.y;
+      coordinates[count * 3 + 2] = pose.z;
+      audible.push({id,type,x:pose.x,y:pose.y,z:pose.z,yaw:pose.yaw,speed,yielding,
+        state:speed===0?'stopped':yielding?'yielding':'moving',
+        halfWidth:pose.halfWidth,halfLength:pose.halfLength,minY:pose.minY,maxY:pose.maxY,
+        roadY:pose.roadY,grade:Math.tan(pose.pitch),
+      });
+      const grade = Math.tan(pose.pitch);
+      const offset = count * 7;
+      contacts[offset] = pose.x;
+      contacts[offset + 1] = pose.y;
+      contacts[offset + 2] = pose.z;
+      contacts[offset + 3] = pose.yaw;
+      contacts[offset + 4] = width + 1.45;
+      contacts[offset + 5] = length + 1.85;
+      contacts[offset + 6] = grade;
+      count++;
+    }
+    vehicleCount = count;
+    for (const mesh of meshes) {
+      mesh.count = mesh === meshes[2] ? count * 2 : count;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.geometry.attributes.vehicleModel) mesh.geometry.attributes.vehicleModel.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+    if (pools.count) pools.instanceMatrix.needsUpdate = true;
+  }
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    clear();
+    root.removeFromParent();
+    root.clear();
+    for (const mesh of batches) {
+      mesh.dispose();
+      mesh.geometry.dispose();
+      mesh.material.dispose();
+    }
+    pools = null;
+    batches.length = 0;
+    meshes.length = 0;
+    owners.clear();
+    signalOwners.clear();
+    tracked.clear();
+    spatialIndex = null;
+    overheadIndex = null;
+    rejections = {};
+  }
+  return {
+    register, unregister, sync, setTime, setLightingSample, dispose,
+    // World coordinates, with y at the querying actor's feet.
+    queryVehicleObstacles(x,z,y,radius) {
+      if (![x,z,y,radius].every(Number.isFinite)||radius<0) return [];
+      return audible.filter(vehicle=>{
+        const dx=x-vehicle.x,dz=z-vehicle.z,sin=Math.sin(vehicle.yaw),cos=Math.cos(vehicle.yaw);
+        const forward=dx*sin+dz*cos,side=dx*cos-dz*sin;
+        const deckY=vehicle.roadY+vehicle.grade*THREE.MathUtils.clamp(forward,-vehicle.halfLength,vehicle.halfLength);
+        return Math.abs(y-deckY)<=SAME_LEVEL_TOLERANCE&&
+          Math.hypot(Math.max(0,Math.abs(forward)-vehicle.halfLength),Math.max(0,Math.abs(side)-vehicle.halfWidth))<=radius;
+      }).map(vehicle=>({...vehicle}));
+    },
+    nearestMoving(x,y,z) {
+      let nearest=null,minimum=14**2;
+      for(const vehicle of audible){
+        if(vehicle.speed<=2||Math.abs(y-vehicle.y)>=4)continue;
+        const distance=(x-vehicle.x)**2+(z-vehicle.z)**2;
+        if(distance<minimum){nearest=vehicle;minimum=distance;}
+      }
+      return nearest;
+    },
+    signalVehicles:()=>[...tracked.values()].flatMap(cars=>[...cars.values()].filter(car=>car.lane.stops.length).map(({id,s,speed,halfLength,lane})=>({
+      id,s,speed,halfLength,direction:lane.direction,stops:lane.stops,
+    }))),
+    forEachContact(visit) {
+      for (let i = 0; i < vehicleCount * 7; i += 7) {
+        const yaw = contacts[i + 3], grade = contacts[i + 6];
+        visit(contacts[i], contacts[i + 1], contacts[i + 2], yaw, contacts[i + 4],
+          contacts[i + 5], grade * Math.sin(yaw), grade * Math.cos(yaw));
+      }
+    },
+    activityAt(x, y, z) {
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return 0;
+      let activity = 0;
+      for (let i = 0; i < vehicleCount * 3; i += 3) {
+        activity += activityFalloff(coordinates[i] - x, coordinates[i + 1] - y, coordinates[i + 2] - z, 65, 8);
+      }
+      return Math.min(1, activity / 5);
+    },
+    setQuality(value) { if (value !== quality && Object.hasOwn(PRESETS, value)) { quality = value; clear(); } },
+    update(dt,options) {
+      if (disposed||!enabled) return;
+      if (options?.yieldActors||yieldActors) {
+        yieldActors=(options?.yieldActors??[]).filter(actor=>[actor.x,actor.y,actor.z].every(Number.isFinite))
+          .map(({x,y,z,radius})=>({x,y,z,radius:Number.isFinite(radius)&&radius>0?radius:ACTOR_BODY.radius}));
+      }
+      if (Number.isFinite(dt)&&dt>0) time+=dt;
+    },
+    evidence: () => ({
+      enabled, quality, mode, estimated: true, chunkCount: owners.size, vehicles: vehicleCount,
+      drawCalls: batches.filter(m => m.count && m.visible).length, counts: { ...counts }, rejections: { ...rejections },
+    }),
+  };
+}

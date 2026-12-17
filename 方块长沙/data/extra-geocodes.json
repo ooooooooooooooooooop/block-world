@@ -1,0 +1,2646 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "file": "data/raw/hunan-latest.osm.pbf",
+    "provider": "Geofabrik Hunan OSM snapshot",
+    "url": "https://download.geofabrik.de/asia/china/hunan.html",
+    "license": "ODbL-1.0",
+    "attribution": "© OpenStreetMap contributors",
+    "coordinateSystem": "WGS84",
+    "warning": "Named-object coordinates are location candidates, not verified entrances."
+  },
+  "matching": "normalized exact target name or explicitly sourced alias; no fuzzy matches",
+  "boundaryCheck": {
+    "source": "data/map.json#boundary",
+    "method": "point-in-polygon after converting WGS84 with origin 113,28.2 and radius 6371008.8 m"
+  },
+  "counts": {
+    "namedNodesScanned": 27036,
+    "namedWaysScanned": 81020,
+    "invalidNodeCoordinates": 0,
+    "waysWithoutCompleteGeometry": 0,
+    "namedObjectsMatched": 162,
+    "matchedRelationCandidates": 15,
+    "unresolvedRelationGeometry": 0,
+    "targetUnlocatedPois": 153,
+    "officialTargets": 84,
+    "prdTargets": 66,
+    "matchRecords": 135,
+    "uniqueMatchedPois": 61,
+    "exactMatches": 128,
+    "verifiedAliases": 3,
+    "catalogAliases": 4,
+    "unmatchedTargetPois": 92,
+    "legacyAliasMappingsReviewed": 7,
+    "provinceBounds": {
+      "minLon": 108.0,
+      "maxLon": 115.0,
+      "minLat": 24.0,
+      "maxLat": 31.0
+    },
+    "insideChangshaBoundary": 123,
+    "outsideChangshaBoundary": 12
+  },
+  "records": [
+    {
+      "name": "五一广场",
+      "lon": 112.970682,
+      "lat": 28.1987381,
+      "osmType": "node",
+      "osmId": 2803078692,
+      "tags": {
+        "name": "五一广场",
+        "name:en": "Wuyi Square",
+        "name:zh": "五一广场",
+        "public_transport": "stop_position",
+        "railway": "stop",
+        "subway": "yes"
+      },
+      "matchedPoiId": "cs-prd-fccc3ef517",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "橘子洲",
+      "lon": 112.9568244,
+      "lat": 28.1986865,
+      "osmType": "node",
+      "osmId": 2803078698,
+      "tags": {
+        "name": "橘子洲",
+        "name:en": "Juzizhou",
+        "name:zh": "橘子洲",
+        "public_transport": "stop_position",
+        "railway": "stop",
+        "subway": "yes"
+      },
+      "matchedPoiId": "cs-prd-04272c9c79",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "石牛寨",
+      "lon": 112.2647705,
+      "lat": 27.2828771,
+      "osmType": "node",
+      "osmId": 3096609465,
+      "tags": {
+        "name": "石牛寨",
+        "natural": "peak"
+      },
+      "matchedPoiId": "cs-a-2025-0238",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": false
+    },
+    {
+      "name": "贾谊故居",
+      "lon": 112.9664017,
+      "lat": 28.1953636,
+      "osmType": "node",
+      "osmId": 3287267931,
+      "tags": {
+        "bench": "yes",
+        "bus": "yes",
+        "highway": "bus_stop",
+        "name": "贾谊故居",
+        "public_transport": "platform",
+        "shelter": "yes"
+      },
+      "matchedPoiId": "cs-prd-94383b3f5e",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "五一广场",
+      "lon": 112.9687526,
+      "lat": 28.1985837,
+      "osmType": "node",
+      "osmId": 3287267934,
+      "tags": {
+        "bus": "yes",
+        "highway": "bus_stop",
+        "name": "五一广场",
+        "public_transport": "platform"
+      },
+      "matchedPoiId": "cs-prd-fccc3ef517",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "开福寺",
+      "lon": 112.9750719,
+      "lat": 28.2267862,
+      "osmType": "node",
+      "osmId": 3410058503,
+      "tags": {
+        "name": "开福寺",
+        "name:en": "Kaifusi",
+        "network": "中国铁路",
+        "operator": "中国铁路广州局集团有限公司",
+        "public_transport": "station",
+        "railway": "station",
+        "train": "yes",
+        "wikidata": "Q47001579",
+        "wikipedia": "zh:开福寺站 (城铁)"
+      },
+      "matchedPoiId": "cs-prd-ea5ea0dc05",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "松雅湖",
+      "lon": 113.1191935,
+      "lat": 28.3071624,
+      "osmType": "node",
+      "osmId": 3463536444,
+      "tags": {
+        "highway": "motorway_junction",
+        "name": "松雅湖",
+        "ref": "3"
+      },
+      "matchedPoiId": "cs-prd-932b9375d4",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "五一广场",
+      "lon": 112.970821,
+      "lat": 28.1987465,
+      "osmType": "node",
+      "osmId": 3755298845,
+      "tags": {
+        "name": "五一广场",
+        "name:en": "Wuyi Square",
+        "public_transport": "stop_position",
+        "railway": "stop",
+        "subway": "yes"
+      },
+      "matchedPoiId": "cs-prd-fccc3ef517",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "开福寺",
+      "lon": 112.9737706,
+      "lat": 28.2260859,
+      "osmType": "node",
+      "osmId": 3755298849,
+      "tags": {
+        "name": "开福寺",
+        "name:en": "Kaifu Temple",
+        "public_transport": "stop_position",
+        "railway": "stop",
+        "subway": "yes"
+      },
+      "matchedPoiId": "cs-prd-ea5ea0dc05",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "千佛洞",
+      "lon": 112.1335759,
+      "lat": 28.2179091,
+      "osmType": "node",
+      "osmId": 3789072488,
+      "tags": {
+        "name": "千佛洞",
+        "tourism": "attraction"
+      },
+      "matchedPoiId": "cs-a-2025-0214",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "莲花山",
+      "lon": 109.3703129,
+      "lat": 28.274207,
+      "osmType": "node",
+      "osmId": 3881964486,
+      "tags": {
+        "name": "莲花山",
+        "name:en": "Lianhua Shan",
+        "name:zh": "莲花山",
+        "natural": "peak",
+        "source": "cyclemap",
+        "source:name": "GNS",
+        "wikidata": "Q28832273"
+      },
+      "matchedPoiId": "cs-a-2025-0258",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": false
+    },
+    {
+      "name": "关山",
+      "lon": 112.6898994,
+      "lat": 28.2745438,
+      "osmType": "node",
+      "osmId": 4077638121,
+      "tags": {
+        "highway": "motorway_junction",
+        "name": "关山",
+        "ref": "24"
+      },
+      "matchedPoiId": "cs-a-2025-0069",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "清水塘",
+      "lon": 112.723473,
+      "lat": 25.582393,
+      "osmType": "node",
+      "osmId": 4263083223,
+      "tags": {
+        "name": "清水塘",
+        "name:en": "Qingshuitang",
+        "name:zh": "清水塘",
+        "place": "village",
+        "source:name": "GNS"
+      },
+      "matchedPoiId": "cs-a-2026-qingshuitang",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": false
+    },
+    {
+      "name": "爱晚亭",
+      "lon": 112.9334768,
+      "lat": 28.1840743,
+      "osmType": "node",
+      "osmId": 4394576192,
+      "tags": {
+        "highway": "bus_stop",
+        "name": "爱晚亭",
+        "name:de": "Aiwanting Pavilion",
+        "name:zh": "爱晚亭"
+      },
+      "matchedPoiId": "cs-prd-4bedd46839",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "爱晚亭",
+      "lon": 112.9321703,
+      "lat": 28.1840081,
+      "osmType": "node",
+      "osmId": 4394591392,
+      "tags": {
+        "alt_name": "Autumn-Admiring Pavilion",
+        "heritage": "2",
+        "heritage:operator": "ncha",
+        "heritage:operator:wikidata": "Q7603002",
+        "heritage:operator:wikipedia": "zh:国家文物局",
+        "heritage:since": "1983",
+        "historic": "building",
+        "historic:civilization": "modern_chinese",
+        "historic:period": "modern;1913–1918",
+        "name": "爱晚亭",
+        "name:en": "Aiwan Ting Pavilion",
+        "name:zh": "爱晚亭",
+        "ncha:inscription_date": "2013-03-05",
+        "ncha:type": "近现代重要史迹及代表性建筑",
+        "protection_title": "全国重点文物保护单位",
+        "ref:heritage:CN": "7-1828-5-221",
+        "tourism": "attraction",
+        "wikidata": "Q15950635",
+        "wikipedia": "zh:爱晚亭"
+      },
+      "matchedPoiId": "cs-prd-4bedd46839",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "开福寺",
+      "lon": 112.9705573,
+      "lat": 28.2270525,
+      "osmType": "node",
+      "osmId": 4395634395,
+      "tags": {
+        "bench": "yes",
+        "bin": "yes",
+        "bus": "yes",
+        "highway": "bus_stop",
+        "name": "开福寺",
+        "name:zh": "开福寺",
+        "public_transport": "platform",
+        "shelter": "yes"
+      },
+      "matchedPoiId": "cs-prd-ea5ea0dc05",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "长沙滨江文化园",
+      "lon": 112.9746726,
+      "lat": 28.2432379,
+      "osmType": "node",
+      "osmId": 4744121181,
+      "tags": {
+        "amenity": "arts_centre",
+        "check_date": "2026-09-23",
+        "name": "长沙滨江文化园",
+        "name:en": "Changsha Riverside Culture Center"
+      },
+      "matchedPoiId": "cs-a-2025-0120",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "关山",
+      "lon": 112.6846712,
+      "lat": 28.2763686,
+      "osmType": "node",
+      "osmId": 5343661350,
+      "tags": {
+        "highway": "motorway_junction",
+        "name": "关山",
+        "ref": "24"
+      },
+      "matchedPoiId": "cs-a-2025-0069",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "烈士公园",
+      "lon": 110.4860419,
+      "lat": 29.1260256,
+      "osmType": "node",
+      "osmId": 5485726598,
+      "tags": {
+        "bus": "yes",
+        "highway": "bus_stop",
+        "name": "烈士公园",
+        "public_transport": "platform"
+      },
+      "matchedPoiId": "cs-prd-5e5f29b166",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": false
+    },
+    {
+      "name": "烈士公园",
+      "lon": 110.486353,
+      "lat": 29.1256507,
+      "osmType": "node",
+      "osmId": 5485726599,
+      "tags": {
+        "bus": "yes",
+        "highway": "bus_stop",
+        "name": "烈士公园",
+        "public_transport": "platform"
+      },
+      "matchedPoiId": "cs-prd-5e5f29b166",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": false
+    },
+    {
+      "name": "清水塘",
+      "lon": 110.359387,
+      "lat": 27.754393,
+      "osmType": "node",
+      "osmId": 5694369627,
+      "tags": {
+        "name": "清水塘",
+        "name:en": "Qingshuitang",
+        "name:zh": "清水塘",
+        "place": "village",
+        "source:name": "GNS"
+      },
+      "matchedPoiId": "cs-a-2026-qingshuitang",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": false
+    },
+    {
+      "name": "关山",
+      "lon": 113.619868,
+      "lat": 28.4804154,
+      "osmType": "node",
+      "osmId": 5778622507,
+      "tags": {
+        "name": "关山",
+        "name:en": "Guanshan",
+        "name:zh": "关山",
+        "place": "village",
+        "source:name": "GNS"
+      },
+      "matchedPoiId": "cs-a-2025-0069",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "影珠山",
+      "lon": 113.1854406,
+      "lat": 28.5327953,
+      "osmType": "node",
+      "osmId": 5779799283,
+      "tags": {
+        "name": "影珠山",
+        "natural": "peak",
+        "source": "cyclemap"
+      },
+      "matchedPoiId": "cs-a-2025-0151",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "五一广场",
+      "lon": 112.9709227,
+      "lat": 28.1985991,
+      "osmType": "node",
+      "osmId": 6508614263,
+      "tags": {
+        "name": "五一广场",
+        "name:en": "Wuyi Square",
+        "name:zh": "五一广场",
+        "network": "长沙地铁",
+        "network:en": "Changsha Metro",
+        "network:wikidata": "Q1054256",
+        "network:zh": "长沙地铁",
+        "public_transport": "station",
+        "railway": "station",
+        "station": "subway",
+        "subway": "yes",
+        "wheelchair": "yes",
+        "wikidata": "Q18208359",
+        "wikipedia": "en:Wuyi Square station"
+      },
+      "matchedPoiId": "cs-prd-fccc3ef517",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "岳麓山",
+      "lon": 112.930898,
+      "lat": 28.190982,
+      "osmType": "node",
+      "osmId": 7543658404,
+      "tags": {
+        "ele": "300.8",
+        "name": "岳麓山",
+        "name:en": "Yuelu Mountain",
+        "name:zh": "岳麓山",
+        "natural": "peak"
+      },
+      "matchedPoiId": "cs-prd-7e7dbeef49",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "清水塘",
+      "lon": 112.2085726,
+      "lat": 26.3002345,
+      "osmType": "node",
+      "osmId": 7573959204,
+      "tags": {
+        "name": "清水塘",
+        "name:en": "Qingshuitang",
+        "name:zh": "清水塘",
+        "place": "hamlet"
+      },
+      "matchedPoiId": "cs-a-2026-qingshuitang",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": false
+    },
+    {
+      "name": "洋湖湿地",
+      "lon": 112.9334044,
+      "lat": 28.1182731,
+      "osmType": "node",
+      "osmId": 7666490740,
+      "tags": {
+        "name": "洋湖湿地",
+        "name:en": "Yanghu Wetland",
+        "public_transport": "station",
+        "railway": "station",
+        "station": "subway",
+        "subway": "yes",
+        "wikidata": "Q106687557",
+        "wikipedia": "zh:洋湖湿地站"
+      },
+      "matchedPoiId": "cs-a-2025-0068",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "贾谊故居",
+      "lon": 112.9663243,
+      "lat": 28.1960871,
+      "osmType": "node",
+      "osmId": 8263101817,
+      "tags": {
+        "name": "贾谊故居",
+        "name:zh": "贾谊故居",
+        "name:zh-Hans": "贾谊故居",
+        "name:zh-Hant": "賈誼故居",
+        "tourism": "attraction"
+      },
+      "matchedPoiId": "cs-prd-94383b3f5e",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "洋湖湿地",
+      "lon": 112.9334473,
+      "lat": 28.1182626,
+      "osmType": "node",
+      "osmId": 8378840564,
+      "tags": {
+        "name": "洋湖湿地",
+        "public_transport": "stop_position",
+        "railway": "stop",
+        "subway": "yes"
+      },
+      "matchedPoiId": "cs-a-2025-0068",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "清水塘",
+      "lon": 109.537675,
+      "lat": 28.061507,
+      "osmType": "node",
+      "osmId": 8467140404,
+      "tags": {
+        "name": "清水塘",
+        "name:en": "Qingshuitang",
+        "name:zh": "清水塘",
+        "place": "village",
+        "source:name": "GNS"
+      },
+      "matchedPoiId": "cs-a-2026-qingshuitang",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": false
+    },
+    {
+      "name": "后湖",
+      "lon": 112.9475635,
+      "lat": 28.159742,
+      "osmType": "node",
+      "osmId": 9501052876,
+      "tags": {
+        "bus": "yes",
+        "highway": "bus_stop",
+        "name": "后湖",
+        "public_transport": "platform"
+      },
+      "matchedPoiId": "cs-prd-3377ea4fb8",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "后湖",
+      "lon": 112.9474643,
+      "lat": 28.1598359,
+      "osmType": "node",
+      "osmId": 9501052877,
+      "tags": {
+        "bus": "yes",
+        "highway": "bus_stop",
+        "name": "后湖",
+        "public_transport": "platform"
+      },
+      "matchedPoiId": "cs-prd-3377ea4fb8",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "新民学会旧址",
+      "lon": 112.9479128,
+      "lat": 28.1958543,
+      "osmType": "node",
+      "osmId": 9509908861,
+      "tags": {
+        "bus": "yes",
+        "highway": "bus_stop",
+        "name": "新民学会旧址",
+        "public_transport": "platform"
+      },
+      "matchedPoiId": "cs-prd-261bb69064",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "新民学会旧址",
+      "lon": 112.9461764,
+      "lat": 28.1963593,
+      "osmType": "node",
+      "osmId": 9509908862,
+      "tags": {
+        "bus": "yes",
+        "highway": "bus_stop",
+        "name": "新民学会旧址",
+        "public_transport": "platform"
+      },
+      "matchedPoiId": "cs-prd-261bb69064",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "长沙园林生态园",
+      "lon": 113.0349713,
+      "lat": 28.2969051,
+      "osmType": "node",
+      "osmId": 9526708335,
+      "tags": {
+        "leisure": "park",
+        "name": "长沙园林生态园",
+        "opening_hours:covid19": "Mo-Su 09:00-17:00",
+        "phone": "+86 731 8667 8012"
+      },
+      "matchedPoiId": "cs-a-2025-0175",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "洋湖湿地",
+      "lon": 112.9333738,
+      "lat": 28.1182927,
+      "osmType": "node",
+      "osmId": 9759323017,
+      "tags": {
+        "name": "洋湖湿地",
+        "public_transport": "stop_position",
+        "railway": "stop",
+        "subway": "yes"
+      },
+      "matchedPoiId": "cs-a-2025-0068",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "隆平水稻博物馆",
+      "lon": 113.053504,
+      "lat": 28.1937418,
+      "osmType": "node",
+      "osmId": 9853592444,
+      "tags": {
+        "name": "隆平水稻博物馆",
+        "name:en": "Longping Rice Museum",
+        "public_transport": "station",
+        "railway": "station",
+        "station": "subway",
+        "subway": "yes"
+      },
+      "matchedPoiId": "cs-prd-fdf01f852b",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "隆平水稻博物馆",
+      "lon": 113.0534982,
+      "lat": 28.1938109,
+      "osmType": "node",
+      "osmId": 9861512366,
+      "tags": {
+        "name": "隆平水稻博物馆",
+        "name:en": "Longping Rice Museum",
+        "public_transport": "stop_position",
+        "railway": "stop",
+        "subway": "yes"
+      },
+      "matchedPoiId": "cs-prd-fdf01f852b",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "隆平水稻博物馆",
+      "lon": 113.053504,
+      "lat": 28.1937032,
+      "osmType": "node",
+      "osmId": 9861512367,
+      "tags": {
+        "name": "隆平水稻博物馆",
+        "name:en": "Longping Rice Museum",
+        "public_transport": "stop_position",
+        "railway": "stop",
+        "subway": "yes"
+      },
+      "matchedPoiId": "cs-prd-fdf01f852b",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "铜官窑古镇",
+      "lon": 112.8293998,
+      "lat": 28.4105192,
+      "osmType": "node",
+      "osmId": 10287147719,
+      "tags": {
+        "name": "铜官窑古镇",
+        "tourism": "attraction",
+        "wikipedia": "zh:铜官窑古镇"
+      },
+      "matchedPoiId": "cs-a-2025-0118",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "五一广场",
+      "lon": 112.9708483,
+      "lat": 28.1987444,
+      "osmType": "node",
+      "osmId": 10302066897,
+      "tags": {
+        "name": "五一广场",
+        "name:en": "Wuyi Square",
+        "public_transport": "stop_position",
+        "railway": "stop",
+        "subway": "yes"
+      },
+      "matchedPoiId": "cs-prd-fccc3ef517",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "开福寺",
+      "lon": 112.9739542,
+      "lat": 28.226096,
+      "osmType": "node",
+      "osmId": 10302066945,
+      "tags": {
+        "name": "开福寺",
+        "name:en": "Kaifu Temple",
+        "public_transport": "stop_position",
+        "railway": "stop",
+        "subway": "yes"
+      },
+      "matchedPoiId": "cs-prd-ea5ea0dc05",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "开福寺",
+      "lon": 112.9738773,
+      "lat": 28.2260743,
+      "osmType": "node",
+      "osmId": 11091236768,
+      "tags": {
+        "name": "开福寺",
+        "name:en": "Kaifu Temple",
+        "public_transport": "station",
+        "railway": "station",
+        "station": "subway",
+        "subway": "yes",
+        "wheelchair": "yes",
+        "wikidata": "Q27182220",
+        "wikipedia": "zh:开福寺站 (地铁)"
+      },
+      "matchedPoiId": "cs-prd-ea5ea0dc05",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "橘子洲",
+      "lon": 112.9568746,
+      "lat": 28.1985632,
+      "osmType": "node",
+      "osmId": 11230506699,
+      "tags": {
+        "name": "橘子洲",
+        "name:en": "Juzizhou",
+        "name:zh": "橘子洲",
+        "public_transport": "stop_position",
+        "railway": "stop",
+        "subway": "yes"
+      },
+      "matchedPoiId": "cs-prd-04272c9c79",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "五一广场",
+      "lon": 112.9706578,
+      "lat": 28.1986126,
+      "osmType": "node",
+      "osmId": 11230506711,
+      "tags": {
+        "name": "五一广场",
+        "name:en": "Wuyi Square",
+        "name:zh": "五一广场",
+        "public_transport": "stop_position",
+        "railway": "stop",
+        "subway": "yes"
+      },
+      "matchedPoiId": "cs-prd-fccc3ef517",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "橘子洲",
+      "lon": 112.9568306,
+      "lat": 28.1986246,
+      "osmType": "node",
+      "osmId": 11328726964,
+      "tags": {
+        "name": "橘子洲",
+        "name:en": "Juzizhou",
+        "name:zh": "橘子洲",
+        "public_transport": "station",
+        "railway": "station",
+        "station": "subway",
+        "subway": "yes",
+        "wikidata": "Q18126415"
+      },
+      "matchedPoiId": "cs-prd-04272c9c79",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "清水塘",
+      "lon": 113.0475953,
+      "lat": 28.3842648,
+      "osmType": "node",
+      "osmId": 11377164880,
+      "tags": {
+        "bus": "yes",
+        "highway": "bus_stop",
+        "name": "清水塘",
+        "public_transport": "platform"
+      },
+      "matchedPoiId": "cs-a-2026-qingshuitang",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "隆平水稻博物馆",
+      "lon": 113.0523556,
+      "lat": 28.1936507,
+      "osmType": "node",
+      "osmId": 13233758631,
+      "tags": {
+        "bus": "yes",
+        "highway": "bus_stop",
+        "name": "隆平水稻博物馆",
+        "public_transport": "platform",
+        "shelter": "yes"
+      },
+      "matchedPoiId": "cs-prd-fdf01f852b",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "花明楼",
+      "lon": 112.6292839,
+      "lat": 28.0447863,
+      "osmType": "node",
+      "osmId": 13373208890,
+      "tags": {
+        "historic": "memorial",
+        "name": "花明楼"
+      },
+      "matchedPoiId": "cs-a-2025-0007",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "清水塘",
+      "lon": 112.9837163,
+      "lat": 28.2013187,
+      "osmType": "node",
+      "osmId": 13867027819,
+      "tags": {
+        "bus": "yes",
+        "highway": "bus_stop",
+        "name": "清水塘",
+        "public_transport": "platform"
+      },
+      "matchedPoiId": "cs-a-2026-qingshuitang",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "坡子街",
+      "lon": 112.9635715,
+      "lat": 28.1936857,
+      "osmType": "node",
+      "osmId": 13867027824,
+      "tags": {
+        "bench": "yes",
+        "bin": "yes",
+        "bus": "yes",
+        "covered": "yes",
+        "highway": "bus_stop",
+        "lit": "no",
+        "name": "坡子街",
+        "public_transport": "platform"
+      },
+      "matchedPoiId": "cs-prd-713a4d0628",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "坡子街",
+      "lon": 112.9631639,
+      "lat": 28.1942306,
+      "osmType": "node",
+      "osmId": 13867027849,
+      "tags": {
+        "bench": "yes",
+        "bin": "yes",
+        "bus": "yes",
+        "highway": "bus_stop",
+        "lit": "no",
+        "name": "坡子街",
+        "public_transport": "platform",
+        "shelter": "yes"
+      },
+      "matchedPoiId": "cs-prd-713a4d0628",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "清水塘",
+      "lon": 112.9842219,
+      "lat": 28.2015161,
+      "osmType": "node",
+      "osmId": 13867027855,
+      "tags": {
+        "bus": "yes",
+        "highway": "bus_stop",
+        "name": "清水塘",
+        "public_transport": "platform"
+      },
+      "matchedPoiId": "cs-a-2026-qingshuitang",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "湖南省博物馆",
+      "lon": 112.9859814,
+      "lat": 28.2141735,
+      "osmType": "node",
+      "osmId": 13898135719,
+      "tags": {
+        "bench": "no",
+        "bin": "no",
+        "bus": "yes",
+        "covered": "no",
+        "highway": "bus_stop",
+        "name": "湖南省博物馆",
+        "public_transport": "platform",
+        "shelter": "no"
+      },
+      "matchedPoiId": "cs-a-2025-0023",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "湖南省博物馆",
+      "lon": 112.9860994,
+      "lat": 28.2135897,
+      "osmType": "node",
+      "osmId": 13898135744,
+      "tags": {
+        "bench": "no",
+        "bin": "no",
+        "bus": "yes",
+        "covered": "no",
+        "highway": "bus_stop",
+        "name": "湖南省博物馆",
+        "public_transport": "platform",
+        "shelter": "no"
+      },
+      "matchedPoiId": "cs-a-2025-0023",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "潮宗街",
+      "lon": 112.9650924,
+      "lat": 28.2069066,
+      "osmType": "node",
+      "osmId": 13950433249,
+      "tags": {
+        "bench": "no",
+        "bin": "no",
+        "bus": "yes",
+        "covered": "no",
+        "highway": "bus_stop",
+        "name": "潮宗街",
+        "public_transport": "platform",
+        "shelter": "no"
+      },
+      "matchedPoiId": "cs-a-2025-0251",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "潮宗街",
+      "lon": 112.9656851,
+      "lat": 28.2073675,
+      "osmType": "node",
+      "osmId": 13950433269,
+      "tags": {
+        "bench": "no",
+        "bin": "no",
+        "bus": "yes",
+        "covered": "no",
+        "highway": "bus_stop",
+        "name": "潮宗街",
+        "public_transport": "platform",
+        "shelter": "no"
+      },
+      "matchedPoiId": "cs-a-2025-0251",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "莲花山",
+      "lon": 112.9813626,
+      "lat": 28.1417376,
+      "osmType": "node",
+      "osmId": 13970706043,
+      "tags": {
+        "bench": "no",
+        "bin": "no",
+        "bus": "yes",
+        "covered": "yes",
+        "highway": "bus_stop",
+        "name": "莲花山",
+        "public_transport": "platform",
+        "shelter": "no"
+      },
+      "matchedPoiId": "cs-a-2025-0258",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "莲花山",
+      "lon": 112.9816872,
+      "lat": 28.1417577,
+      "osmType": "node",
+      "osmId": 13970706071,
+      "tags": {
+        "bench": "no",
+        "bin": "no",
+        "bus": "yes",
+        "covered": "yes",
+        "highway": "bus_stop",
+        "name": "莲花山",
+        "public_transport": "platform",
+        "shelter": "no"
+      },
+      "matchedPoiId": "cs-a-2025-0258",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "洋湖湿地公园",
+      "lon": 112.943109,
+      "lat": 28.1242851,
+      "osmType": "node",
+      "osmId": 13971708433,
+      "tags": {
+        "bench": "no",
+        "bin": "no",
+        "bus": "yes",
+        "covered": "no",
+        "highway": "bus_stop",
+        "name": "洋湖湿地公园",
+        "public_transport": "platform",
+        "shelter": "no"
+      },
+      "matchedPoiId": "cs-a-2025-0068",
+      "matchMethod": "verified-alias",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true,
+      "aliasEvidence": {
+        "sourceTitle": "探寻洋湖国家湿地公园的前世今生",
+        "url": "https://lyj.hunan.gov.cn/lyj/xxgk_71167/gzdt/mtkl/202602/t20260206_33911784.html",
+        "reason": "湖南省林业局以“洋湖国家湿地公园”为正式名称；用于 PRD/台账“洋湖湿地”目标的名称匹配。"
+      }
+    },
+    {
+      "name": "洋湖湿地公园",
+      "lon": 112.9413816,
+      "lat": 28.1228658,
+      "osmType": "node",
+      "osmId": 13971708489,
+      "tags": {
+        "bench": "no",
+        "bin": "no",
+        "bus": "yes",
+        "covered": "no",
+        "highway": "bus_stop",
+        "name": "洋湖湿地公园",
+        "name:en": "Yanghu Wetland Park",
+        "public_transport": "platform",
+        "shelter": "no"
+      },
+      "matchedPoiId": "cs-a-2025-0068",
+      "matchMethod": "verified-alias",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true,
+      "aliasEvidence": {
+        "sourceTitle": "探寻洋湖国家湿地公园的前世今生",
+        "url": "https://lyj.hunan.gov.cn/lyj/xxgk_71167/gzdt/mtkl/202602/t20260206_33911784.html",
+        "reason": "湖南省林业局以“洋湖国家湿地公园”为正式名称；用于 PRD/台账“洋湖湿地”目标的名称匹配。"
+      }
+    },
+    {
+      "name": "长沙生态动物园",
+      "lon": 112.9906954,
+      "lat": 28.0392396,
+      "osmType": "node",
+      "osmId": 13989454634,
+      "tags": {
+        "bench": "no",
+        "bin": "no",
+        "bus": "yes",
+        "covered": "no",
+        "highway": "bus_stop",
+        "name": "长沙生态动物园",
+        "public_transport": "platform",
+        "shelter": "no"
+      },
+      "matchedPoiId": "cs-a-2025-0051",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "长沙生态动物园",
+      "lon": 112.9899484,
+      "lat": 28.0378925,
+      "osmType": "node",
+      "osmId": 13989454672,
+      "tags": {
+        "bench": "no",
+        "bin": "no",
+        "bus": "yes",
+        "covered": "no",
+        "highway": "bus_stop",
+        "name": "长沙生态动物园",
+        "public_transport": "platform",
+        "shelter": "no"
+      },
+      "matchedPoiId": "cs-a-2025-0051",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "华谊兄弟电影小镇",
+      "lon": 112.9145086,
+      "lat": 28.0792256,
+      "osmType": "node",
+      "osmId": 14019188132,
+      "tags": {
+        "bench": "no",
+        "bin": "no",
+        "bus": "yes",
+        "covered": "no",
+        "highway": "bus_stop",
+        "name": "华谊兄弟电影小镇",
+        "public_transport": "platform",
+        "shelter": "no"
+      },
+      "matchedPoiId": "cs-a-2025-0152",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "华谊兄弟电影小镇",
+      "lon": 112.9142967,
+      "lat": 28.0790114,
+      "osmType": "node",
+      "osmId": 14019188168,
+      "tags": {
+        "bench": "no",
+        "bin": "no",
+        "bus": "yes",
+        "covered": "no",
+        "highway": "bus_stop",
+        "name": "华谊兄弟电影小镇",
+        "public_transport": "platform",
+        "shelter": "no"
+      },
+      "matchedPoiId": "cs-a-2025-0152",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "长沙园林生态园",
+      "lon": 113.0307797,
+      "lat": 28.2899213,
+      "osmType": "node",
+      "osmId": 14019274136,
+      "tags": {
+        "bench": "no",
+        "bin": "no",
+        "bus": "yes",
+        "covered": "no",
+        "highway": "bus_stop",
+        "name": "长沙园林生态园",
+        "public_transport": "platform",
+        "shelter": "no"
+      },
+      "matchedPoiId": "cs-a-2025-0175",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "雷锋纪念馆",
+      "lon": 112.8376606,
+      "lat": 28.2067399,
+      "osmType": "node",
+      "osmId": 14156608816,
+      "tags": {
+        "bench": "no",
+        "bin": "no",
+        "bus": "yes",
+        "covered": "no",
+        "highway": "bus_stop",
+        "name": "雷锋纪念馆",
+        "public_transport": "platform",
+        "shelter": "no"
+      },
+      "matchedPoiId": "cs-a-2025-0024",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "雷锋纪念馆",
+      "lon": 112.8385122,
+      "lat": 28.2060568,
+      "osmType": "node",
+      "osmId": 14156608844,
+      "tags": {
+        "bench": "no",
+        "bin": "no",
+        "bus": "yes",
+        "covered": "no",
+        "highway": "bus_stop",
+        "name": "雷锋纪念馆",
+        "public_transport": "platform",
+        "shelter": "no"
+      },
+      "matchedPoiId": "cs-a-2025-0024",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "开福寺",
+      "lon": 112.9710335,
+      "lat": 28.2268448,
+      "osmType": "node",
+      "osmId": 14213365747,
+      "tags": {
+        "bench": "no",
+        "bin": "no",
+        "bus": "yes",
+        "covered": "no",
+        "highway": "bus_stop",
+        "name": "开福寺",
+        "public_transport": "platform",
+        "shelter": "no"
+      },
+      "matchedPoiId": "cs-prd-ea5ea0dc05",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "隆平水稻博物馆",
+      "lon": 113.0537731,
+      "lat": 28.1928865,
+      "osmType": "node",
+      "osmId": 14244800901,
+      "tags": {
+        "addr:housenumber": "391",
+        "addr:street": "人民东路",
+        "check_date": "2026-10-02",
+        "check_date:opening_hours": "2026-10-02",
+        "museum": "science",
+        "name": "隆平水稻博物馆",
+        "name:en": "Longping Rice Museum",
+        "opening_hours": "Tu-Su 09:00-17:00",
+        "tourism": "museum"
+      },
+      "matchedPoiId": "cs-prd-fdf01f852b",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "node-location-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "岳麓山",
+      "lon": 112.9283215875,
+      "lat": 28.1869583,
+      "osmType": "way",
+      "osmId": 57009806,
+      "tags": {
+        "name": "岳麓山",
+        "name:en": "Yuelu Mountain",
+        "name:ja": "岳麓山",
+        "name:zh": "岳麓山",
+        "name:zh-Hans": "岳麓山",
+        "name:zh-Hant": "嶽麓山",
+        "natural": "wood",
+        "source": "Yahoo hires",
+        "wikidata": "Q1537283"
+      },
+      "matchedPoiId": "cs-prd-7e7dbeef49",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "坡子街",
+      "lon": 112.96842193970619,
+      "lat": 28.193490359701823,
+      "osmType": "way",
+      "osmId": 184960645,
+      "tags": {
+        "bicycle": "yes",
+        "foot": "yes",
+        "highway": "pedestrian",
+        "horse": "no",
+        "motor_vehicle": "no",
+        "name": "坡子街",
+        "name:en": "Pozi street",
+        "name:ru": "Пози стрит",
+        "name:zh": "坡子街",
+        "source": "Bing",
+        "surface": "sett"
+      },
+      "matchedPoiId": "cs-prd-713a4d0628",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "都正街",
+      "lon": 112.97590370089259,
+      "lat": 28.189950039321563,
+      "osmType": "way",
+      "osmId": 185008691,
+      "tags": {
+        "foot": "yes",
+        "highway": "pedestrian",
+        "name": "都正街"
+      },
+      "matchedPoiId": "cs-prd-738ac9ea06",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "潮宗街",
+      "lon": 112.968082873332,
+      "lat": 28.20654467172402,
+      "osmType": "way",
+      "osmId": 185145060,
+      "tags": {
+        "highway": "pedestrian",
+        "name": "潮宗街",
+        "source": "Bing"
+      },
+      "matchedPoiId": "cs-a-2025-0251",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "五一广场",
+      "lon": 112.9717776579887,
+      "lat": 28.19993695,
+      "osmType": "way",
+      "osmId": 268748336,
+      "tags": {
+        "leisure": "park",
+        "name": "五一广场",
+        "name:en": "Wuyi Square",
+        "name:ru": "Площадь первого мая"
+      },
+      "matchedPoiId": "cs-prd-fccc3ef517",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "湖南省博物馆",
+      "lon": 112.98833892170303,
+      "lat": 28.21539095,
+      "osmType": "way",
+      "osmId": 269856520,
+      "tags": {
+        "building": "yes",
+        "fee": "no",
+        "museum": "local",
+        "name": "湖南省博物馆",
+        "name:en": "Hunan Museum",
+        "tourism": "museum",
+        "website": "https://www.hnmuseum.com/",
+        "wikidata": "Q5942029",
+        "wikipedia": "en:Hunan Provincial Museum"
+      },
+      "matchedPoiId": "cs-a-2025-0023",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "岳麓书院",
+      "lon": 112.93512545322034,
+      "lat": 28.1839094,
+      "osmType": "way",
+      "osmId": 272516791,
+      "tags": {
+        "area": "yes",
+        "heritage": "2",
+        "heritage:operator": "ncha",
+        "heritage:operator:wikidata": "Q7603002",
+        "heritage:operator:wikipedia": "zh:国家文物局",
+        "heritage:since": "1988",
+        "historic": "building",
+        "historic:civilization": "imperial_chinese",
+        "historic:period": "qing",
+        "name": "岳麓书院",
+        "name:en": "Yuelu Academy",
+        "name:zh": "岳麓书院",
+        "name:zh-Hans": "岳麓书院",
+        "name:zh-Hant": "嶽麓書院",
+        "ncha:inscription_date": "1988-01-13",
+        "ncha:type": "古建筑",
+        "opening_hours": "Mo-Su 08:00-17:30",
+        "protection_title": "全国重点文物保护单位",
+        "ref:heritage:CN": "3-0075-2-023",
+        "start_date": "976",
+        "tourism": "attraction",
+        "wikidata": "Q2037593",
+        "wikipedia": "zh:岳麓书院"
+      },
+      "matchedPoiId": "cs-prd-4612f9c845",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "烈士公园",
+      "lon": 112.99371707821379,
+      "lat": 28.21393465,
+      "osmType": "way",
+      "osmId": 273676907,
+      "tags": {
+        "check_date": "2026-09-02",
+        "leisure": "park",
+        "name": "烈士公园",
+        "name:en": "Martyrs Park"
+      },
+      "matchedPoiId": "cs-prd-5e5f29b166",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "长沙海底世界",
+      "lon": 113.05016375402847,
+      "lat": 28.2352433,
+      "osmType": "way",
+      "osmId": 273714591,
+      "tags": {
+        "check_date": "2026-09-23",
+        "leisure": "water_park",
+        "name": "长沙海底世界",
+        "name:en": "Changsha Sea World",
+        "wikidata": "Q126002097",
+        "wikipedia": "zh:长沙海底世界"
+      },
+      "matchedPoiId": "cs-a-2025-0017",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "浏阳河风光带",
+      "lon": 113.04102979614652,
+      "lat": 28.201273,
+      "osmType": "way",
+      "osmId": 389257501,
+      "tags": {
+        "leisure": "park",
+        "name": "浏阳河风光带"
+      },
+      "matchedPoiId": "cs-prd-e32515b9c6",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "巴溪洲",
+      "lon": 112.91917222118553,
+      "lat": 28.07096,
+      "osmType": "way",
+      "osmId": 390252201,
+      "tags": {
+        "leisure": "park",
+        "name": "巴溪洲",
+        "place": "island"
+      },
+      "matchedPoiId": "cs-a-2025-0228",
+      "matchMethod": "catalog-alias",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true,
+      "aliasEvidence": {
+        "sourceTitle": "已保留来源的景点名称/别名",
+        "url": "data/pois.json#cs-a-2025-0228",
+        "reason": "{\"sourceRowOrdinal\": 228, \"sourceCellIndex\": 1143, \"rawName\": \"巴溪洲生态旅游景区\", \"rawAffiliation\": \"湖南湘江新区\", \"rowLayout\": \"name-location-grade\", \"sourceCutoff\": \"2025-01-31\"}"
+      }
+    },
+    {
+      "name": "太平街",
+      "lon": 112.96626445657951,
+      "lat": 28.197064586085297,
+      "osmType": "way",
+      "osmId": 445814171,
+      "tags": {
+        "bicycle": "dismount",
+        "foot": "yes",
+        "highway": "pedestrian",
+        "motor_vehicle": "no",
+        "name": "太平街",
+        "name:en": "Taiping Street",
+        "name:zh": "太平街",
+        "oneway": "no",
+        "surface": "cobblestone"
+      },
+      "matchedPoiId": "cs-prd-70eee17876",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "开福寺",
+      "lon": 112.97260723665559,
+      "lat": 28.22787315,
+      "osmType": "way",
+      "osmId": 448727040,
+      "tags": {
+        "addr:country": "CN",
+        "addr:street": "开福寺路",
+        "alt_name": "古开福寺",
+        "amenity": "place_of_worship",
+        "check_date": "2026-10-02",
+        "contact:phone": "0731-4485300",
+        "name": "开福寺",
+        "name:de": "Kaifusi Tempel",
+        "name:en": "Kaifu Temple",
+        "name:zh": "开福寺",
+        "ref:zh": "湖南省文物保护单位",
+        "religion": "buddhist",
+        "wheelchair": "limited",
+        "wikipedia": "en:Kaifu Temple"
+      },
+      "matchedPoiId": "cs-prd-ea5ea0dc05",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "天心阁",
+      "lon": 112.97586657293505,
+      "lat": 28.187162299999997,
+      "osmType": "way",
+      "osmId": 481120086,
+      "tags": {
+        "area": "yes",
+        "building": "castle",
+        "name": "天心阁",
+        "name:en": "Tianxin Pavilion",
+        "name:zh": "天心阁",
+        "ref:zh": "全国重点文物保护单位",
+        "tourism": "attraction",
+        "wikidata": "Q10939614",
+        "wikipedia": "en:Tianxin Pavilion"
+      },
+      "matchedPoiId": "cs-a-2025-0022",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "靖港古镇",
+      "lon": 112.77555393892392,
+      "lat": 28.459968949999997,
+      "osmType": "way",
+      "osmId": 481451654,
+      "tags": {
+        "leisure": "nature_reserve",
+        "name": "靖港古镇",
+        "name:en": "Jinggang Old Town",
+        "tourism": "attraction"
+      },
+      "matchedPoiId": "cs-a-2025-0046",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "长沙世界之窗",
+      "lon": 113.04940727221805,
+      "lat": 28.240219850000003,
+      "osmType": "way",
+      "osmId": 486708169,
+      "tags": {
+        "check_date": "2026-09-23",
+        "name": "长沙世界之窗",
+        "name:en": "Window of the World",
+        "name:zh-Hant": "長沙世界之窗",
+        "tourism": "theme_park",
+        "wikidata": "Q15925112",
+        "wikipedia": "zh:世界之窗 (长沙)"
+      },
+      "matchedPoiId": "cs-a-2025-0014",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "湖南省科学技术馆",
+      "lon": 112.98021417457088,
+      "lat": 28.110828050000002,
+      "osmType": "way",
+      "osmId": 492256968,
+      "tags": {
+        "name": "湖南省科学技术馆",
+        "tourism": "museum"
+      },
+      "matchedPoiId": "cs-a-2025-0231",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "古麓山寺",
+      "lon": 112.92887322136829,
+      "lat": 28.18365645,
+      "osmType": "way",
+      "osmId": 532664601,
+      "tags": {
+        "amenity": "place_of_worship",
+        "name": "古麓山寺",
+        "religion": "buddhist"
+      },
+      "matchedPoiId": "cs-prd-7b295601e3",
+      "matchMethod": "catalog-alias",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true,
+      "aliasEvidence": {
+        "sourceTitle": "已保留来源的景点名称/别名",
+        "url": "data/pois.json#cs-prd-7b295601e3",
+        "reason": "{\"sourceIds\": [\"mct-yuelu-juzizhou-20261018\"], \"reason\": \"同一节点的麓山寺、古麓山寺称谓。\"}"
+      }
+    },
+    {
+      "name": "云麓道宫",
+      "lon": 112.92808436109009,
+      "lat": 28.180968149999998,
+      "osmType": "way",
+      "osmId": 532664606,
+      "tags": {
+        "amenity": "place_of_worship",
+        "name": "云麓道宫",
+        "religion": "taoist"
+      },
+      "matchedPoiId": "cs-prd-d54d76d804",
+      "matchMethod": "catalog-alias",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true,
+      "aliasEvidence": {
+        "sourceTitle": "已保留来源的景点名称/别名",
+        "url": "data/pois.json#cs-prd-d54d76d804",
+        "reason": "{\"sourceIds\": [\"mct-yuelu-juzizhou-20261018\"], \"reason\": \"云麓宫节点在文旅部介绍中的称谓。\"}"
+      }
+    },
+    {
+      "name": "坡子街",
+      "lon": 112.96481085570778,
+      "lat": 28.194242416135573,
+      "osmType": "way",
+      "osmId": 544924642,
+      "tags": {
+        "highway": "tertiary",
+        "lane_markings": "yes",
+        "lanes": "1",
+        "name": "坡子街",
+        "oneway": "yes",
+        "source": "Bing",
+        "surface": "asphalt"
+      },
+      "matchedPoiId": "cs-prd-713a4d0628",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "长沙生态动物园",
+      "lon": 112.99923956860793,
+      "lat": 28.03578585,
+      "osmType": "way",
+      "osmId": 568516861,
+      "tags": {
+        "check_date": "2026-09-23",
+        "leisure": "park",
+        "name": "长沙生态动物园",
+        "name:en": "Changsha Ecological Zoo",
+        "tourism": "zoo"
+      },
+      "matchedPoiId": "cs-a-2025-0051",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "月亮湾",
+      "lon": 110.44923947526476,
+      "lat": 29.13272415,
+      "osmType": "way",
+      "osmId": 572292989,
+      "tags": {
+        "landuse": "residential",
+        "name": "月亮湾",
+        "residential": "apartments"
+      },
+      "matchedPoiId": "cs-a-2025-0254",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": false
+    },
+    {
+      "name": "赤马湖",
+      "lon": 113.42982276061684,
+      "lat": 28.3998377,
+      "osmType": "way",
+      "osmId": 609747248,
+      "tags": {
+        "alt_name": "赤马湖;Chima Lake",
+        "code": "BFF10G01433",
+        "name": "横山头水库",
+        "name:en": "Hengshantou Reservoir",
+        "name:zh": "横山头水库",
+        "name:zh-Latn-pinyin": "héngshāntóu shuǐkù",
+        "natural": "water",
+        "source": "digitalGlobe Premium",
+        "water": "reservoir"
+      },
+      "matchedPoiId": "cs-a-2025-0225",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "月亮岛",
+      "lon": 112.92843406639344,
+      "lat": 28.306019550000002,
+      "osmType": "way",
+      "osmId": 627429064,
+      "tags": {
+        "name": "月亮岛",
+        "place": "island"
+      },
+      "matchedPoiId": "cs-prd-4ab1838c5d",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "浏阳河婚庆文化园",
+      "lon": 113.04013211873821,
+      "lat": 28.1926998,
+      "osmType": "way",
+      "osmId": 643106013,
+      "tags": {
+        "leisure": "park",
+        "name": "浏阳河婚庆文化园"
+      },
+      "matchedPoiId": "cs-a-2025-0219",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "渔人码头",
+      "lon": 112.95857423928226,
+      "lat": 28.23434575,
+      "osmType": "way",
+      "osmId": 645634581,
+      "tags": {
+        "landuse": "retail",
+        "name": "渔人码头"
+      },
+      "matchedPoiId": "cs-a-2025-0232",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "雨花非遗馆",
+      "lon": 113.00502912593892,
+      "lat": 28.11014865,
+      "osmType": "way",
+      "osmId": 649927567,
+      "tags": {
+        "building": "yes",
+        "name": "雨花非遗馆"
+      },
+      "matchedPoiId": "cs-a-2025-0233",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "雷锋纪念馆",
+      "lon": 112.83975045736365,
+      "lat": 28.20743835,
+      "osmType": "way",
+      "osmId": 656179368,
+      "tags": {
+        "name": "雷锋纪念馆",
+        "tourism": "museum"
+      },
+      "matchedPoiId": "cs-a-2025-0024",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "浏阳文庙",
+      "lon": 113.62843749999999,
+      "lat": 28.1470472,
+      "osmType": "way",
+      "osmId": 918103847,
+      "tags": {
+        "alt_name": "浏阳文庙",
+        "amenity": "place_of_worship",
+        "boundary": "protected_area",
+        "heritage": "2",
+        "heritage:operator": "ncha",
+        "heritage:operator:wikidata": "Q7603002",
+        "heritage:operator:wikipedia": "zh:国家文物局",
+        "heritage:since": "1983",
+        "historic": "heritage",
+        "historic:civilization": "imperial_chinese",
+        "historic:period": "qing",
+        "name": "文庙",
+        "name:de": "Konfuzius-Tempel",
+        "name:en": "Confucian Temple",
+        "name:es": "Templo de Confucio",
+        "name:zh": "文庙",
+        "ncha:inscription_date": "2013-03-05",
+        "ncha:name": "浏阳文庙",
+        "ncha:type": "古建筑",
+        "protected_area": "historic_district",
+        "protection_title": "全国重点文物保护单位",
+        "ref:heritage:CN": "7-1254-3-552",
+        "religion": "confucian",
+        "source": "maxar Premium",
+        "start_date": "1843",
+        "wikidata": "Q11148323",
+        "wikipedia": "zh:浏阳文庙"
+      },
+      "matchedPoiId": "cs-prd-35fecd9eac",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "华谊兄弟（长沙）电影小镇",
+      "lon": 112.91125786810048,
+      "lat": 28.08137595,
+      "osmType": "way",
+      "osmId": 955172780,
+      "tags": {
+        "name": "华谊兄弟（长沙）电影小镇",
+        "name:en": "HBtown Changsha",
+        "name:zh": "华谊兄弟（长沙）电影小镇",
+        "tourism": "theme_park",
+        "wikipedia": "zh:华谊兄弟（长沙）电影小镇"
+      },
+      "matchedPoiId": "cs-a-2025-0152",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "开福寺",
+      "lon": 112.9750727916392,
+      "lat": 28.22679275,
+      "osmType": "way",
+      "osmId": 1041581686,
+      "tags": {
+        "building": "transportation",
+        "layer": "-1",
+        "location": "underground",
+        "name": "开福寺"
+      },
+      "matchedPoiId": "cs-prd-ea5ea0dc05",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "湖南省植物园",
+      "lon": 113.02670632641137,
+      "lat": 28.106959,
+      "osmType": "way",
+      "osmId": 1076849410,
+      "tags": {
+        "access": "yes",
+        "charge": "0",
+        "garden:type": "botanical",
+        "leisure": "garden",
+        "name": "湖南省植物园",
+        "payment:app": "yes"
+      },
+      "matchedPoiId": "cs-a-2025-0052",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "毛泽东青年艺术雕塑",
+      "lon": 112.95481834594764,
+      "lat": 28.17107445,
+      "osmType": "way",
+      "osmId": 1165042478,
+      "tags": {
+        "alt_name": "毛泽东青年雕塑;毛泽东像",
+        "area": "yes",
+        "artwork_type": "statue",
+        "height": "32",
+        "material": "granite",
+        "memorial": "statue",
+        "name": "毛泽东青年艺术雕塑",
+        "name:en": "Young Mao Zedong Statue",
+        "name:zh": "毛泽东青年艺术雕塑",
+        "start_date": "2009-12",
+        "tourism": "artwork",
+        "wikidata": "Q11127667",
+        "wikimedia_commons": "File:Mao_Zedong_youth_art_sculpture_4.jpg",
+        "wikipedia": "zh:毛泽东青年艺术雕塑"
+      },
+      "matchedPoiId": "cs-prd-65a73941e5",
+      "matchMethod": "catalog-alias",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true,
+      "aliasEvidence": {
+        "sourceTitle": "已保留来源的景点名称/别名",
+        "url": "data/pois.json#cs-prd-65a73941e5",
+        "reason": "{\"sourceIds\": [\"mct-yuelu-juzizhou-20261018\", \"hunan-juzizhou-guide-20210827\"], \"reason\": \"正式介绍中的洲头雕塑名称；仍需排除其他地方的同主题塑像。\"}"
+      }
+    },
+    {
+      "name": "开福寺",
+      "lon": 112.61913835292289,
+      "lat": 26.835524200000002,
+      "osmType": "way",
+      "osmId": 1207989635,
+      "tags": {
+        "amenity": "place_of_worship",
+        "building": "yes",
+        "name": "开福寺",
+        "religion": "buddhist"
+      },
+      "matchedPoiId": "cs-prd-ea5ea0dc05",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": false
+    },
+    {
+      "name": "天心阁古城墙",
+      "lon": 112.97596797316724,
+      "lat": 28.18700698373775,
+      "osmType": "way",
+      "osmId": 1220125977,
+      "tags": {
+        "alt_name": "天心阁古城墙",
+        "barrier": "city_wall",
+        "name": "长沙城墙",
+        "ref:zh": "全国重点文物保护单位"
+      },
+      "matchedPoiId": "cs-prd-e4f8ac08be",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "天心阁古城墙",
+      "lon": 112.97516610130445,
+      "lat": 28.187012725594283,
+      "osmType": "way",
+      "osmId": 1220125978,
+      "tags": {
+        "alt_name": "天心阁古城墙",
+        "barrier": "city_wall",
+        "name": "长沙城墙",
+        "ref:zh": "全国重点文物保护单位"
+      },
+      "matchedPoiId": "cs-prd-e4f8ac08be",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "长沙方特东方神画",
+      "lon": 112.58693333681109,
+      "lat": 28.205270849999998,
+      "osmType": "way",
+      "osmId": 1236305593,
+      "tags": {
+        "name": "长沙方特东方神画",
+        "tourism": "theme_park"
+      },
+      "matchedPoiId": "cs-prd-5076fe7ef8",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "李自健美术馆",
+      "lon": 112.94391627240299,
+      "lat": 28.1225145,
+      "osmType": "way",
+      "osmId": 1272447369,
+      "tags": {
+        "building": "yes",
+        "building:levels": "4",
+        "check_date": "2026-09-25",
+        "fee": "yes",
+        "museum": "art",
+        "name": "李自健美术馆",
+        "name:en": "Li Zijian Art Museum",
+        "operator:type": "private",
+        "start_date": "2016-10-1",
+        "toilets": "yes",
+        "tourism": "museum",
+        "website": "http://www.lizijianmsg.com/",
+        "wikidata": "Q28855041"
+      },
+      "matchedPoiId": "cs-prd-c348ba0aff",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "谢子龙影像艺术馆",
+      "lon": 112.94158637920309,
+      "lat": 28.1213233,
+      "osmType": "way",
+      "osmId": 1272447370,
+      "tags": {
+        "building": "yes",
+        "check_date": "2026-09-25",
+        "check_date:opening_hours": "2026-09-25",
+        "museum": "local",
+        "name": "谢子龙影像艺术馆",
+        "name:en": "Xie Zilong Photography Museum",
+        "opening_hours": "Tu-Su 12:00-18:00",
+        "operator:type": "private",
+        "tourism": "museum",
+        "website": "http://www.x-museum.com/",
+        "wikidata": "Q125253422"
+      },
+      "matchedPoiId": "cs-prd-70f6972909",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "梅溪湖国际文化艺术中心",
+      "lon": 112.9015164388899,
+      "lat": 28.1999476,
+      "osmType": "way",
+      "osmId": 1277896414,
+      "tags": {
+        "amenity": "arts_centre",
+        "layer": "1",
+        "name": "梅溪湖国际文化艺术中心"
+      },
+      "matchedPoiId": "cs-prd-c0042e3c70",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "铜官窑国家考古遗址公园",
+      "lon": 112.82800845635752,
+      "lat": 28.4237758,
+      "osmType": "way",
+      "osmId": 1284675656,
+      "tags": {
+        "boundary": "protected_area",
+        "historic": "archaeological_site",
+        "leisure": "nature_reserve",
+        "name": "铜官窑国家考古遗址公园",
+        "protect_class": "22",
+        "protection_title": "国家考古遗址公园",
+        "tourism": "attraction"
+      },
+      "matchedPoiId": "cs-a-2025-0129",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "长沙园林生态园",
+      "lon": 113.03416205117254,
+      "lat": 28.29975,
+      "osmType": "way",
+      "osmId": 1286863358,
+      "tags": {
+        "leisure": "nature_reserve",
+        "name": "长沙园林生态园"
+      },
+      "matchedPoiId": "cs-a-2025-0175",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "杜甫江阁",
+      "lon": 112.96306045471471,
+      "lat": 28.188464449999998,
+      "osmType": "way",
+      "osmId": 1304229071,
+      "tags": {
+        "building": "yes",
+        "check_date": "2026-09-07",
+        "name": "杜甫江阁",
+        "name:en": "Du Fu River Pavilion",
+        "name:zh-Hans": "杜甫江阁",
+        "name:zh-Hant": "杜甫江閣",
+        "tourism": "attraction",
+        "wikidata": "Q11099316",
+        "wikimedia_commons": "Category:Dufu Jiangge",
+        "wikipedia": "en:Du Fu River Pavilion"
+      },
+      "matchedPoiId": "cs-prd-8fd28c3acb",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "天心阁古城墙",
+      "lon": 112.97616756146286,
+      "lat": 28.18776160315775,
+      "osmType": "way",
+      "osmId": 1306636071,
+      "tags": {
+        "alt_name": "天心阁古城墙",
+        "barrier": "city_wall",
+        "name": "长沙城墙",
+        "ref:zh": "全国重点文物保护单位"
+      },
+      "matchedPoiId": "cs-prd-e4f8ac08be",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "田汉文化园",
+      "lon": 113.20193903374887,
+      "lat": 28.324179100000002,
+      "osmType": "way",
+      "osmId": 1357662276,
+      "tags": {
+        "leisure": "park",
+        "name": "田汉文化园"
+      },
+      "matchedPoiId": "cs-a-2025-0119",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "花明楼景区",
+      "lon": 112.6413325300143,
+      "lat": 28.038649550000002,
+      "osmType": "way",
+      "osmId": 1460062713,
+      "tags": {
+        "leisure": "park",
+        "name": "花明楼景区",
+        "name:en": "Huaminglou Scenic Area",
+        "name:zh": "花明楼景区",
+        "tourism": "attraction"
+      },
+      "matchedPoiId": "cs-a-2025-0007",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "坡子街",
+      "lon": 112.96481261899,
+      "lat": 28.194280300955178,
+      "osmType": "way",
+      "osmId": 1505325624,
+      "tags": {
+        "highway": "tertiary",
+        "lane_markings": "yes",
+        "lanes": "1",
+        "name": "坡子街",
+        "oneway": "yes",
+        "source": "Bing",
+        "surface": "asphalt"
+      },
+      "matchedPoiId": "cs-prd-713a4d0628",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "西文庙坪",
+      "lon": 112.9664691002818,
+      "lat": 28.18817942358194,
+      "osmType": "way",
+      "osmId": 1505325640,
+      "tags": {
+        "highway": "living_street",
+        "name": "西文庙坪",
+        "source": "Bing"
+      },
+      "matchedPoiId": "cs-prd-884c9c0cc8",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "潮宗街",
+      "lon": 112.96584555375276,
+      "lat": 28.206825127836968,
+      "osmType": "way",
+      "osmId": 1523744469,
+      "tags": {
+        "highway": "residential",
+        "lane_markings": "no",
+        "name": "潮宗街",
+        "sidewalk:both": "yes",
+        "source": "Bing",
+        "surface": "sett"
+      },
+      "matchedPoiId": "cs-a-2025-0251",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "靖港古镇",
+      "lon": 112.78568594146174,
+      "lat": 28.46075295,
+      "osmType": "way",
+      "osmId": 1559846511,
+      "tags": {
+        "name": "靖港古镇",
+        "name:en": "Jinggang Old Town",
+        "tourism": "theme_park"
+      },
+      "matchedPoiId": "cs-a-2025-0046",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "way-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "长沙简牍博物馆",
+      "lon": 112.97761215803749,
+      "lat": 28.1883211,
+      "osmType": "relation",
+      "osmId": 7082008,
+      "tags": {
+        "alt_name": "Changsha Jiandu Museum",
+        "building": "museum",
+        "name": "长沙简牍博物馆",
+        "name:en": "Changsha Bamboo Slips Museum",
+        "name:zh": "长沙简牍博物馆",
+        "tourism": "museum",
+        "type": "multipolygon",
+        "wikidata": "Q28824296",
+        "wikipedia": "zh:长沙简牍博物馆"
+      },
+      "matchedPoiId": "cs-prd-bfcf83fa87",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "relation-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "长沙滨江文化园",
+      "lon": 112.97283844274492,
+      "lat": 28.24509685,
+      "osmType": "relation",
+      "osmId": 7092603,
+      "tags": {
+        "highway": "pedestrian",
+        "layer": "1",
+        "name": "长沙滨江文化园",
+        "type": "multipolygon"
+      },
+      "matchedPoiId": "cs-a-2025-0120",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "relation-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "清水塘",
+      "lon": 113.07795560030104,
+      "lat": 27.915922899999998,
+      "osmType": "relation",
+      "osmId": 7400367,
+      "tags": {
+        "admin_level": "8",
+        "alt_name": "Qingshuitang;清水塘",
+        "boundary": "administrative",
+        "name": "清水塘街道",
+        "name:en": "Qingshuitang Subdistrict",
+        "name:zh": "清水塘街道",
+        "official_name": "清水塘街道",
+        "type": "boundary",
+        "wikidata": "Q14188127",
+        "wikipedia": "zh:清水塘街道 (株洲市)"
+      },
+      "matchedPoiId": "cs-a-2026-qingshuitang",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "relation-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": false
+    },
+    {
+      "name": "梅溪湖",
+      "lon": 112.88783131891009,
+      "lat": 28.191019750000002,
+      "osmType": "relation",
+      "osmId": 9600800,
+      "tags": {
+        "intermittent": "no",
+        "name": "梅溪湖",
+        "natural": "water",
+        "type": "multipolygon",
+        "water": "lake"
+      },
+      "matchedPoiId": "cs-prd-2771a121b4",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "relation-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "清水塘",
+      "lon": 112.98473227402901,
+      "lat": 28.2090667,
+      "osmType": "relation",
+      "osmId": 12461666,
+      "tags": {
+        "admin_level": "8",
+        "alt_name": "Qingshuitang;清水塘",
+        "boundary": "administrative",
+        "name": "清水塘街道",
+        "name:en": "Qingshuitang Subdistrict",
+        "name:zh": "清水塘街道",
+        "official_name": "清水塘街道",
+        "source:name": "GNS",
+        "type": "boundary",
+        "wikidata": "Q14182332",
+        "wikipedia": "zh:清水塘街道 (长沙市)"
+      },
+      "matchedPoiId": "cs-a-2026-qingshuitang",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "relation-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "洋湖湿地公园",
+      "lon": 112.91889684000245,
+      "lat": 28.129663200000003,
+      "osmType": "relation",
+      "osmId": 15867482,
+      "tags": {
+        "leisure": "park",
+        "name": "洋湖湿地公园",
+        "type": "multipolygon",
+        "wikidata": "Q28973127",
+        "wikipedia": "en:Yanghu Wetland Park"
+      },
+      "matchedPoiId": "cs-a-2025-0068",
+      "matchMethod": "verified-alias",
+      "coordinateMethod": "relation-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true,
+      "aliasEvidence": {
+        "sourceTitle": "探寻洋湖国家湿地公园的前世今生",
+        "url": "https://lyj.hunan.gov.cn/lyj/xxgk_71167/gzdt/mtkl/202602/t20260206_33911784.html",
+        "reason": "湖南省林业局以“洋湖国家湿地公园”为正式名称；用于 PRD/台账“洋湖湿地”目标的名称匹配。"
+      }
+    },
+    {
+      "name": "大围山",
+      "lon": 113.70460908885119,
+      "lat": 28.41266525,
+      "osmType": "relation",
+      "osmId": 16413505,
+      "tags": {
+        "leaf_type": "broadleaved",
+        "name": "大围山",
+        "natural": "wood",
+        "type": "multipolygon"
+      },
+      "matchedPoiId": "cs-a-2025-0029",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "relation-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "长沙滨江文化园",
+      "lon": 112.97406230289786,
+      "lat": 28.2453743,
+      "osmType": "relation",
+      "osmId": 16731302,
+      "tags": {
+        "amenity": "arts_centre",
+        "name": "长沙滨江文化园",
+        "type": "multipolygon",
+        "wikidata": "Q24834663"
+      },
+      "matchedPoiId": "cs-a-2025-0120",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "relation-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "橘子洲",
+      "lon": 112.9561263874396,
+      "lat": 28.1896845,
+      "osmType": "relation",
+      "osmId": 16734076,
+      "tags": {
+        "name": "橘子洲",
+        "name:en": "Orange Isle",
+        "place": "island",
+        "type": "multipolygon",
+        "wikidata": "Q11121926",
+        "wikipedia": "zh:橘子洲"
+      },
+      "matchedPoiId": "cs-prd-04272c9c79",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "relation-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "橘子洲风景名胜区",
+      "lon": 112.9561263874396,
+      "lat": 28.1896845,
+      "osmType": "relation",
+      "osmId": 16734077,
+      "tags": {
+        "leisure": "park",
+        "name": "橘子洲风景名胜区",
+        "type": "multipolygon"
+      },
+      "matchedPoiId": "cs-prd-04272c9c79",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "relation-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "浏阳河风光带",
+      "lon": 113.02614765077453,
+      "lat": 28.221711149999997,
+      "osmType": "relation",
+      "osmId": 16760220,
+      "tags": {
+        "leisure": "park",
+        "name": "浏阳河风光带",
+        "type": "multipolygon"
+      },
+      "matchedPoiId": "cs-prd-e32515b9c6",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "relation-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "五一广场",
+      "lon": 112.8556948261378,
+      "lat": 26.4122545,
+      "osmType": "relation",
+      "osmId": 17138396,
+      "tags": {
+        "name": "五一广场",
+        "place": "square",
+        "type": "multipolygon"
+      },
+      "matchedPoiId": "cs-prd-fccc3ef517",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "relation-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": false
+    },
+    {
+      "name": "后湖",
+      "lon": 112.93976361099452,
+      "lat": 28.16393175,
+      "osmType": "relation",
+      "osmId": 17880216,
+      "tags": {
+        "name": "后湖",
+        "name:en": "Houhu Lake",
+        "natural": "water",
+        "tidal": "yes",
+        "type": "multipolygon",
+        "water": "lake",
+        "wikidata": "Q29620641"
+      },
+      "matchedPoiId": "cs-prd-3377ea4fb8",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "relation-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "浏阳河风光带",
+      "lon": 113.06644199031624,
+      "lat": 28.1535212,
+      "osmType": "relation",
+      "osmId": 19874055,
+      "tags": {
+        "leisure": "park",
+        "name": "浏阳河风光带",
+        "type": "multipolygon"
+      },
+      "matchedPoiId": "cs-prd-e32515b9c6",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "relation-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    },
+    {
+      "name": "岳麓山风景名胜区",
+      "lon": 112.9283215875,
+      "lat": 28.1869583,
+      "osmType": "relation",
+      "osmId": 21127459,
+      "tags": {
+        "leisure": "nature_reserve",
+        "name": "岳麓山风景名胜区",
+        "type": "multipolygon"
+      },
+      "matchedPoiId": "cs-prd-7e7dbeef49",
+      "matchMethod": "exact-match",
+      "coordinateMethod": "relation-on-geometry-representative-point-wgs84",
+      "inChangshaBoundary": true
+    }
+  ]
+}

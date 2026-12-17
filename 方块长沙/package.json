@@ -1,0 +1,43 @@
+{
+  "name": "block-changsha",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/serve.mjs",
+    "room-server": "node server/room-server.mjs",
+    "preview": "node scripts/serve.mjs dist",
+    "lan": "npm run build && node scripts/start.mjs --lan",
+    "lan:stop": "node scripts/start.mjs --lan --stop",
+    "build": "node scripts/check-building-assets.mjs && node scripts/build.mjs",
+    "build:beta": "node scripts/beta-pack.mjs",
+    "build:offline": "node scripts/check-building-assets.mjs && node scripts/build.mjs --target offline",
+    "audit:static": "node scripts/audit-static.mjs",
+    "check:assets": "node scripts/check-building-assets.mjs",
+    "city:new": "node scripts/city-new.mjs",
+    "city:check": "node scripts/city-check.mjs",
+    "assets:inheritance": "node scripts/assets-inheritance.mjs",
+    "export:public": "node scripts/export-public.mjs",
+    "test": "node scripts/test-timing.mjs all",
+    "test:fast": "node scripts/test-timing.mjs fast",
+    "test:slow": "node scripts/test-timing.mjs slow",
+    "test:timing": "node scripts/test-timing.mjs timing",
+    "test:browser": "node scripts/run-browser-tests.mjs",
+    "verify": "npm test && npm run build && node scripts/guard/repo-guard.mjs --all && npm run perf:contract",
+    "perf:contract": "node --test tests/perf-contract.test.mjs",
+    "verify:release": "npm run verify && node -e \"if (require('./dist/build-info.json').rawSourceVerified !== true) throw Error('Release requires verified raw OSM')\" && npm run test:browser",
+    "data": "python scripts/prepare_project.py",
+    "prepare": "git config core.hooksPath .githooks || true",
+    "test:py": "python -m unittest discover -s tests -p \"*_test.py\""
+  },
+  "dependencies": {
+    "three": "0.186.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "ffmpeg-static": "^5.3.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

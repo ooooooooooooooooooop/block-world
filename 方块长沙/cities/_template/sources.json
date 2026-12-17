@@ -1,0 +1,11 @@
+{
+  "sources": [
+    {
+      "id": "synthetic-block",
+      "kind": "synthetic",
+      "estimated": false,
+      "license": "CC0-1.0",
+      "description": "为共创模板独立原创的虚构街区。所有位置为无地理投影的局部米坐标，未使用长沙或其他真实地点的坐标。"
+    }
+  ]
+}

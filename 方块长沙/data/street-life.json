@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 1,
+  "spots": [
+    {
+      "id": "wuyi-tea", "kind": "tea", "district": "五一广场", "label": "湘韵茶铺",
+      "x": -2778.5, "z": -30, "yaw": 1.57, "width": 2.8, "depth": 1.7,
+      "surface": "wuyi-central-court", "brandSlot": "xiangyun-tea",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "以项目五一地面中央铺装的航拍估算轮廓为底图，摆在西侧边缘。原创茶亭，店位与尺寸为布景估算。"
+    },
+    {
+      "id": "wuyi-dock", "kind": "scooter-dock", "district": "五一广场", "label": "共享电单车",
+      "x": -2758, "z": -41, "yaw": 0, "width": 4.6, "depth": 0.95,
+      "surface": "wuyi-central-court", "interactionKind": "scooter-dock", "glbSlot": "wuyi-scooters",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "以项目五一地面中央铺装北侧边缘为底图。车框与车位为布景估算。"
+    },
+    {
+      "id": "jiefang-neon", "kind": "neon", "district": "解放西", "label": "解放西",
+      "x": -2909.97, "z": 586.86, "yaw": 1.49, "width": 2.35, "depth": 0.86,
+      "surface": "way/184960666",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "解放西南侧 OSM 步行硬铺装支路西缘，灯牌组合与位置为布景估算。"
+    },
+    {
+      "id": "jiefang-dock", "kind": "scooter-dock", "district": "解放西", "label": "共享电单车",
+      "x": -2909.15, "z": 576.83, "yaw": 1.49, "width": 3.65, "depth": 0.95,
+      "surface": "way/184960666", "interactionKind": "scooter-dock", "glbSlot": "jiefang-scooters",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "解放西南侧 OSM 步行硬铺装支路西缘，沿街排布，车位为布景估算。"
+    },
+    {
+      "id": "taiping-tofu", "kind": "tofu", "district": "太平街", "label": "老街臭豆腐",
+      "x": -3306.75, "z": 252.73, "yaw": 1.57, "width": 2.28, "depth": 0.96,
+      "surface": "way/445814171", "interactionKind": "food-stinky-tofu",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "OSM 太平街鹅卵石步行面西缘。摊棚位置和尺寸为布景估算。"
+    },
+    {
+      "id": "taiping-noodles", "kind": "noodles", "district": "太平街", "label": "长沙米粉",
+      "x": -3306.78, "z": 288.11, "yaw": 1.57, "width": 2.4, "depth": 0.96,
+      "surface": "way/445814171", "interactionKind": "food-noodles",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "OSM 太平街鹅卵石步行面西缘，靠近巷口但避开连接段。铺面与桌凳为布景估算。"
+    },
+    {
+      "id": "taiping-dock", "kind": "scooter-dock", "district": "太平街", "label": "共享电单车",
+      "x": -3301.85, "z": 232, "yaw": -1.57, "width": 3.65, "depth": 0.95,
+      "surface": "way/445814171", "interactionKind": "scooter-dock", "glbSlot": "taiping-scooters",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "OSM 太平街北口入街后的东缘，沿鹅卵石铺装排布。为游戏中的静态停放点。"
+    },
+    {
+      "id": "dufu-bench", "kind": "river", "district": "杜甫江阁", "label": "江风长椅",
+      "x": -3628, "z": 1348, "yaw": -1.57, "width": 2.35, "depth": 0.8,
+      "surface": "way/1555181677", "interactionKind": "river-bench",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "杜甫江阁南段 OSM 公共步行面临江侧，长椅为布景估算。"
+    },
+    {
+      "id": "dufu-fishing", "kind": "river", "district": "杜甫江阁", "label": "湘江垂钓",
+      "x": -3632.25, "z": 1330, "yaw": -1.57, "width": 1.1, "depth": 0.8,
+      "surface": "way/1555181677", "interactionKind": "river-fishing",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "杜甫江阁南段 OSM 公共步行面西缘，钓具朝江布置，岸上位置为布景估算。"
+    },
+    {
+      "id": "dufu-dock", "kind": "scooter-dock", "district": "杜甫江阁", "label": "共享电单车",
+      "x": -3597.5, "z": 1347, "yaw": -1.57, "width": 4.6, "depth": 0.95,
+      "surface": "way/1555181677", "interactionKind": "scooter-dock", "glbSlot": "dufu-scooters",
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "杜甫江阁南段 OSM 公共步行面东缘，与临江停留点分开，车位为布景估算。"
+    },
+    {
+      "id": "pozi-tofu", "kind": "tofu", "district": "坡子街", "label": "坡子街炸豆腐",
+      "x": -3084.729, "z": 727.908, "yaw": 2.96721, "width": 2.28, "depth": 0.96,
+      "surface": "way/184960645", "interactionKind": "food-stinky-tofu",
+      "sourceEdge": {"nodeIds":[13922610490,1955253561],"along":2,"offset":2.3},
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "按 OSM 坡子街步行面路段内插后偏置到铺装外沿，豆腐摊为游戏布景。"
+    },
+    {
+      "id": "kaifu-noodles", "kind": "noodles", "district": "开福金街", "label": "金街汤粉",
+      "x": -3323.514, "z": -347.529, "yaw": -0.35590, "width": 2.4, "depth": 0.96,
+      "surface": "way/1505242319", "interactionKind": "food-noodles",
+      "sourceEdge": {"nodeIds":[13771849663,13771849662],"along":2,"offset":2.3},
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "按 OSM 开福金街步行面路段内插后偏置到铺装外沿，米粉铺为游戏布景。"
+    },
+    {
+      "id": "fujia-dock", "kind": "scooter-dock", "district": "孚嘉巷", "label": "孚嘉巷停放点",
+      "x": -3386.946, "z": 368.698, "yaw": 2.68344, "width": 3.65, "depth": 0.95,
+      "surface": "way/1505325611", "interactionKind": "scooter-dock", "glbSlot": "fujia-scooters",
+      "sourceEdge": {"nodeIds":[5249468855,13916902292],"along":8,"offset":-2.1},
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "按 OSM 孚嘉巷步行面路段内插后偏置到铺装外沿，停放架为游戏布景。"
+    },
+    {
+      "id": "xiangjiang-promenade-dock", "kind": "scooter-dock", "district": "湘江风光带", "label": "湘江步道停放点",
+      "x": -3509.965, "z": 1294.855, "yaw": 2.81912, "width": 3.65, "depth": 0.95,
+      "surface": "way/1554824428", "interactionKind": "scooter-dock", "glbSlot": "xiangjiang-promenade-scooters",
+      "sourceEdge": {"nodeIds":[14144940803,14144940804],"along":2,"offset":-6},
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "按湘江风光带东侧 OSM 公共铺装边段内插，停放架置于内侧，属于游戏布景。"
+    },
+    {
+      "id": "xiangjiang-promenade-tea", "kind": "tea", "district": "湘江风光带", "label": "江风鲜奶茶",
+      "x": -3512.255, "z": 1279.136, "yaw": 2.23266, "width": 2.8, "depth": 1.7,
+      "surface": "way/1554824428", "brandSlot": "xiangjiang-promenade-tea",
+      "sourceEdge": {"nodeIds":[14144940805,14144940806],"along":8,"offset":-16},
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "按湘江风光带东侧 OSM 公共铺装边段内插，奶茶亭置于内侧，属于游戏布景。"
+    },
+    {
+      "id": "xiangjiang-stage-fishing", "kind": "river", "district": "湘江风光带", "label": "江边平台钓点",
+      "x": -3626.576, "z": 1264.125, "yaw": -1.5708, "width": 1.1, "depth": 0.8,
+      "surface": "way/1555181677", "interactionKind": "river-fishing",
+      "sourceEdge": {"nodeIds":[14144940713,14144940752],"along":3,"offset":-2},
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "按 OSM 江岸公共铺装边段内插后向陆侧退让，朝西对准项目湘江水面，钓位为游戏布景。"
+    },
+    {
+      "id": "xiangjiang-north-fishing", "kind": "river", "district": "湘江风光带", "label": "北段岸边钓点",
+      "x": -3630.697, "z": 1241.502, "yaw": -1.5708, "width": 1.1, "depth": 0.8,
+      "surface": "way/1555181677", "interactionKind": "river-fishing",
+      "sourceEdge": {"nodeIds":[14144940753,1841102446],"along":1,"offset":-2},
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "按 OSM 江岸北段公共铺装边段内插后向陆侧退让，朝西对准项目湘江水面，钓位为游戏布景。"
+    },
+    {
+      "id": "xiangjiang-mid-bench", "kind": "river", "district": "湘江风光带", "label": "沿江步道长椅",
+      "x": -3618.622, "z": 1216.944, "yaw": -1.5708, "width": 2.35, "depth": 0.8,
+      "surface": "way/1555181677", "interactionKind": "river-bench",
+      "sourceEdge": {"nodeIds":[14144940770,14144940773],"along":11,"offset":-2.3},
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "按 OSM 江岸公共铺装边段内插后向内侧退让，观江长椅为游戏布景。"
+    },
+    {
+      "id": "dufu-south-bench", "kind": "river", "district": "杜甫江阁", "label": "江阁南侧长椅",
+      "x": -3615.499, "z": 1360.637, "yaw": -1.5708, "width": 2.35, "depth": 0.8,
+      "surface": "way/1555181677", "interactionKind": "river-bench",
+      "sourceEdge": {"nodeIds":[14082732707,14144940697],"along":2,"offset":-2.3},
+      "estimated": true, "source": "curated-street-life-estimate",
+      "evidenceNote": "按 OSM 江阁南段公共铺装边段内插后退入步行面，观江长椅为游戏布景。"
+    }
+  ]
+}

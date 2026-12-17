@@ -1,0 +1,1280 @@
+import { blendPreset } from './time-of-day.mjs';
+import * as THREE from 'three';
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
+import {allowsMotorMarkings,roadBridgeSection} from './road-sections.mjs';
+import { regionContains } from './surface-openings.mjs';
+import { SCENIC_COMPOUNDS, compoundAirClearances } from './scenic-compounds.mjs';
+import { conflictsWithLandscapeAir } from './landscape-assembly.mjs';
+import { MEMORIAL_FACADES } from './heritage-sites.mjs';
+import { canopyCellPoint, setCanopyAttributes } from './canopy-foliage.mjs';
+import {voxelTreeLook,voxelTreeCrown} from './environment-variants.mjs';
+import {addEyeLevelStreetscape, intersectionSignalPhase, limitStreetInstances} from './eye-level-streetscape.mjs';
+import {createPlanarIndex} from './planar-index.mjs';
+import {landSurfaceProfile} from './city-surfaces.mjs';
+import {waterHeightAt} from './water-bodies.mjs';
+
+// Expressive streetscape & architectural visual details (crosswalks, street trees,
+// planters, benches, storefront awnings, glowing Changsha signs, rooftop boxes).
+// Visual assemblies leave GIS geometry intact. Historic gate feet are separate solids.
+
+const taiping = SCENIC_COMPOUNDS.sites.find(site => site.id === 'taiping-historic-street');
+const gates = [
+  { name:'坡子街', key:'-4_0', sourceKey:'node/12078195425', road:'184960645', anchor:[-3316.30,670.26] },
+  { name:'潮宗街', key:'-4_-1', sourceKey:'node/5286899857', road:'1523744469', anchor:[-3374.89,-763.18] },
+  { name:'都正街', key:'-3_1', sourceKey:'node/1955293032', road:'185008691', anchor:[-2332.41,1023.81] },
+];
+const lanternLevel = {day:0,sunset:.32,night:.78};
+const memorialLabels = Object.values(MEMORIAL_FACADES).map(site=>site.name);
+
+function memorialLabelTexture() {
+  const canvas=globalThis.document?.createElement('canvas');
+  const context=canvas?.getContext('2d');
+  if (!context) return new THREE.DataTexture(new Uint8Array(4),1,1);
+  canvas.width=256;
+  canvas.height=64*memorialLabels.length;
+  context.font='bold 30px sans-serif';
+  context.fillStyle='#e4c995';
+  context.textAlign='center';
+  context.textBaseline='middle';
+  memorialLabels.forEach((label,i)=>context.fillText(label,128,64*(i+.5)));
+  const texture=new THREE.CanvasTexture(canvas);
+  texture.colorSpace=THREE.SRGBColorSpace;
+  return texture;
+}
+
+function gateFrame(entry, gate, heightAt) {
+  const road = entry.roads?.find(r => String(r.id) === gate.road);
+  if (!road) return null;
+  const points = [...road.points];
+  const distance = p => Math.hypot(p.x-gate.anchor[0],p.z-gate.anchor[1]);
+  if (distance(points.at(-1)) < distance(points[0])) points.reverse();
+  if (distance(points[0]) > .2) return null;
+  let travelled = 0;
+  for (let i = 1; i < points.length && travelled < 30; i++) {
+    const a = points[i-1], b = points[i], length = Math.hypot(b.x-a.x,b.z-a.z);
+    if (length < .01) continue;
+    const ux = (b.z-a.z)/length, uz = -(b.x-a.x)/length;
+    const edge = Math.max(road.width/2, ...(road.crossSection?.bands ?? []).flatMap(band =>
+      [Math.abs(band.min),Math.abs(band.max)]));
+    for (let offset = Math.max(1,7-travelled); offset <= length-1 && travelled+offset <= 30; offset+=1) {
+      const x = a.x+(b.x-a.x)*offset/length, z = a.z+(b.z-a.z)*offset/length;
+      for (const extra of [.65,1.15,1.65]) {
+        const half = edge+extra;
+        const feet = [-half,half].map(u => {
+          const px=x+ux*u,pz=z+uz*u;
+          return {x:px,z:pz,y:heightAt(px,pz),radius:.4};
+        });
+        if (feet.every(p => Number.isFinite(p.y) && insideGateChunk(entry,p) && vergeClear(entry,p))) return {x,z,ux,uz,half,feet};
+      }
+    }
+    travelled += length;
+  }
+  return null;
+}
+
+function insideGateChunk(entry,{x,z,radius}) {
+  const {originX,originZ,terrain:{size}}=entry;
+  return x-radius>=originX&&x+radius<originX+size&&z-radius>=originZ&&z+radius<originZ+size;
+}
+
+function historicDetails(entry, options) {
+  const {heightAt,memorials=[],surfaceAt=heightAt,taipingGate} = options;
+  const items=[], colliders=[], evidence=[];
+  const box=(x,y,z,ry,sx,sy,sz,color,glow=0,label=0,shade=0)=>items.push({
+    x:x-entry.originX,y,z:z-entry.originZ,ry,sx,sy,sz,color,glow,label,shade,
+  });
+  function addGate(gate, frame, reused=false) {
+    const shade = reused || gate.sourceKey === 'node/5286899857' ? 1 : 0;
+    const {x,z,ux,uz,half,feet=[]}=frame, yaw=Math.atan2(-uz,ux);
+    const floor=(reused?taipingGate?.floor:undefined) ?? Math.max(...Array.from({length:25},(_,i)=>{
+      const u=half*(i/12-1),px=x+ux*u,pz=z+uz*u;
+      return surfaceAt(px,pz,reused?taiping.baseY:undefined)??heightAt(px,pz)??0;
+    }),...feet.map(p=>p.y));
+    const beamBottom=floor+4.08, lanternBottom=floor+3.48;
+    if(!reused){
+      for(const foot of feet){
+        box(foot.x,foot.y+.14,foot.z,yaw,.56,.32,.56,0x85776a);
+        box(foot.x,(foot.y+beamBottom)/2,foot.z,yaw,.36,beamBottom-foot.y,.36,0x6d3025);
+        colliders.push({kind:'historic-gate-foot',sourceKey:gate.sourceKey,...foot,
+          alongX:ux,alongZ:uz,halfAlong:.28,halfAcross:.28,minY:foot.y-.02,maxY:beamBottom});
+      }
+      box(x,beamBottom+.18,z,yaw,2*half+.55,.36,.55,0x64342a);
+      box(x,beamBottom+.48,z,yaw,2*half+1.15,.24,.96,0x3d4545);
+      box(x,beamBottom+.65,z,yaw,2*half+.65,.14,.54,0x505854);
+      box(x,beamBottom+.10,z,yaw,Math.min(half,2.4),.52,.60,0x572e25);
+    }
+    for(const u of [-.71,-.355,0,.355,.71].map(fraction=>fraction*half)){
+      const lx=x+ux*u,lz=z+uz*u;
+      for(const side of reused?[-1,1]:[0]){
+        const px=lx-uz*side*.78,pz=lz+ux*side*.78;
+        box(px,floor+(reused?4.48:3.98),pz,yaw,.035,reused?1.36:.30,.035,0x754739);
+        box(px,lanternBottom+.29,pz,yaw,.34,.42,.34,0xc93c26,1,0,shade);
+        box(px,lanternBottom+.29,pz,yaw,.42,.30,.42,0xde4e2b,1,0,shade);
+        box(px,lanternBottom+.075,pz,yaw,.12,.15,.12,0x9e281d,.45);
+      }
+    }
+    if(reused){
+      for(const side of [-1,1])box(x-uz*side*.78,floor+5.16,z+ux*side*.78,yaw,2*half,.045,.045,0x754739);
+    }
+    const lowest=Math.min(lanternBottom,reused?(taipingGate?.beamBottom??taiping.baseY+taiping.claims.gate.centreClearHeightEstimated):beamBottom-.16);
+    evidence.push({...gate,estimated:true,curated:true,reused,floor,lowest,clearance:lowest-floor,
+      span:{x,z,ux,uz,half},feet});
+  }
+  if (heightAt && entry.key === taiping.owner) {
+    const {key,frame,centreClearWidthEstimated}=taiping.claims.gate;
+    addGate({name:'太平街',sourceKey:key},{
+      x:frame.centre[0],z:frame.centre[1],ux:frame.u[0],uz:frame.u[1],half:centreClearWidthEstimated/2,
+    },true);
+  }
+  for (const gate of gates.filter(g => g.key===entry.key && heightAt)) {
+    const frame=gateFrame(entry,gate,heightAt);
+    if (frame) addGate(gate,frame);
+  }
+  for (const facade of memorials) {
+    const {x,y,z,yaw,trim,plaque}=facade;
+    box(x,y+1.63,z,yaw,1.32,.7,.11,trim);
+    box(x,y+1.63,z,yaw,1.20,.58,.135,plaque,0,memorialLabels.indexOf(facade.name)+1);
+    for (const dy of [-.16,.16]) box(x,y+1.63+dy,z,yaw,.91,.028,.15,0xbca371);
+    box(x,y+2.14,z,yaw,2.40,.08,.19,trim);
+    box(x,y+.56,z,yaw,2.30,.13,.125,trim);
+  }
+  return {items,colliders,evidence,memorials};
+}
+
+const LEAF_COLORS = Object.freeze([0x4c8c4a, 0x5d9e4d, 0x3f7d45, 0x6ba654, 0x7cb05b]);
+const AWNING_COLORS = Object.freeze([0xc44b3d, 0x2f6d5d, 0xd48b3b, 0x3b5f85, 0xb85c42, 0x8a4b3e]);
+const SIGN_COLORS = Object.freeze([0xffc864, 0xff6f59, 0x6be0d6, 0xffe28a, 0xff9b54, 0x82b8ff]);
+const BENCH_COLORS = Object.freeze([0x8c5b34, 0x7a4e2d, 0x9b683e]);
+const ROOF_COLORS = Object.freeze([0x8c9298, 0x747b82, 0xa2a7ac, 0x697078]);
+const MAJOR_ROAD_KINDS = new Set(['primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street']);
+const VERGE_KINDS = new Set(['grass', 'grassland', 'meadow', 'scrub', 'flowerbed', 'greenery', 'planting']);
+// Estimated, pruned subtropical broadleaf forms. Crown diameter here is the
+// diameter of the enclosing circle, including voxel corners at every yaw.
+const STREET_TREE_FORMS = {
+  arterial:{height:12,crown:9.5,dbh:.43,spacing:18,minSpacing:10},
+  collector:{height:9.8,crown:7.0,dbh:.32,spacing:17,minSpacing:9},
+  local:{height:7.5,crown:4.4,dbh:.22,spacing:16,minSpacing:8},
+};
+
+function streetTreeForm(road) {
+  if(road.kind==='primary' && road.width>=12)return 'arterial';
+  if(['primary','secondary','tertiary'].includes(road.kind) && road.width>=8)return 'collector';
+  return 'local';
+}
+
+function segmentDistance(x, z, ax, az, bx, bz) {
+  const dx = bx - ax, dz = bz - az;
+  const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+  return Math.hypot(x - ax - t * dx, z - az - t * dz);
+}
+
+function boundaryDistance(ring, x, z) {
+  return ring.reduce((d, a, i) => {
+    const b = ring[(i + 1) % ring.length];
+    return Math.min(d, segmentDistance(x, z, ...a, ...b));
+  }, Infinity);
+}
+
+function regionOverlaps(region, x, z, r) {
+  return region.polygon?.length >= 3 && (regionContains(region, x, z) ||
+    [region.polygon, ...(region.holes ?? [])].some(ring => boundaryDistance(ring, x, z) < r));
+}
+
+function pathOverlaps(points, x, z, r) {
+  return points.some((b, i) => {
+    const a = points[Math.max(0, i - 1)];
+    return segmentDistance(x, z, a.x, a.z, b.x, b.z) < r;
+  });
+}
+
+function streetCrownBase(entry,x,z,ground,top,radius) {
+  // CJJ/T 75-2023 §4.3.3. The buffers cover the road deck and canopy sway.
+  let base=ground+2.8;
+  const roads=entry.roadIndex?.query(x-radius,z-radius,x+radius,z+radius)??entry.roads??[];
+  for(const road of roads){
+    if(road.tunnel)continue;
+    const bands=road.crossSection?.bands??[];
+    const motor=allowsMotorMarkings(road);
+    const occupiedBands=bands.length?bands.filter(b=>['carriageway','sidewalk','walkway','cycleway'].includes(b.role)):
+      [{role:motor?'carriageway':'walkway',min:-(road.width??6)/2,max:(road.width??6)/2,y:0}];
+    for(let i=1;i<road.points.length;i++){
+      const a=road.points[i-1],b=road.points[i],dx=b.x-a.x,dz=b.z-a.z,length=Math.hypot(dx,dz);
+      if(!length)continue;
+      const station=((x-a.x)*dx+(z-a.z)*dz)/length;
+      const distance=segmentDistance(x,z,a.x,a.z,b.x,b.z);
+      const highStation=Math.max(0,Math.min(length,station+Math.sign(b.y-a.y)*radius));
+      const lowStation=Math.max(0,Math.min(length,station-Math.sign(b.y-a.y)*radius));
+      for(const band of occupiedBands){
+        if(distance>=Math.max(Math.abs(band.min),Math.abs(band.max))+radius)continue;
+        const surface=a.y+(b.y-a.y)*highStation/length+(band.y??0);
+        if(road.bridge&&top<=a.y+(b.y-a.y)*lowStation/length+(band.y??0)-(roadBridgeSection(road,band)?.depth??.75))continue;
+        base=Math.max(base,surface+(motor&&band.role==='carriageway'?4.65:2.65));
+      }
+    }
+  }
+  return base;
+}
+
+function streetCrownRoom(entry,x,z,base,top,radius){
+  const buildings=entry.buildingIndex?.query(x-radius,z-radius,x+radius,z+radius)??entry.buildings??[];
+  const protectedRegions=[...(entry.heritageFootprints??[]),...(entry.sourceModelFootprints??[])];
+  let room=radius;
+  for(const b of [...buildings,...protectedRegions]){
+    if(!b.polygon||b.polygon.length<3||(b.maxY??Infinity)<=base||(b.minY??-Infinity)>=top)continue;
+    if(regionContains(b,x,z))return 0;
+    room=Math.min(room,...[b.polygon,...(b.holes??[])].map(ring=>boundaryDistance(ring,x,z)));
+  }
+  return room;
+}
+
+function vergeClear(entry, candidate, supportingRoad, supportingArea, supportingSolidId) {
+  const { x, z, radius: r } = candidate;
+  const box = { minX: x - r, minZ: z - r, maxX: x + r, maxZ: z + r };
+  const query = index => index?.query(box.minX, box.minZ, box.maxX, box.maxZ);
+  if (entry.groundOpenings?.overlaps(box) || query(entry.furnitureIndex)?.some(item=>!supportingSolidId || item.spaceId!==supportingSolidId) ||
+      (query(entry.buildingIndex) ?? entry.buildings ?? []).some(b => regionOverlaps(b, x, z, r)) ||
+      [...entry.water ?? [], ...entry.publicAreas ?? [], ...entry.elevatedPublicAreas ?? []].some(a => a!==supportingArea && regionOverlaps(a, x, z, r))) return false;
+  if ((entry.walkConnections ?? []).some(c =>
+    pathOverlaps(c.points, x, z, r + Math.max(.9, (c.width ?? 0) / 2)))) return false;
+  return !(query(entry.roadIndex) ?? entry.roads ?? []).some(road => {
+    if (road === supportingRoad) return false;
+    const footprint = road.crossSection?.bands.filter(b => !VERGE_KINDS.has(b.role)) ?? [];
+    return footprint.some(b => {
+      if (!road.frames) return pathOverlaps(road.points, x, z, r + Math.max(Math.abs(b.min), Math.abs(b.max)));
+      return road.points.some((p, i) => {
+        if (i === 0) return false;
+        const edge = (j, offset) => [road.points[j].x + road.frames[j][0] * offset, road.points[j].z + road.frames[j][1] * offset];
+        return regionOverlaps({ polygon: [edge(i - 1, b.min), edge(i - 1, b.max), edge(i, b.max), edge(i, b.min)] }, x, z, r);
+      });
+    });
+  });
+}
+
+const naturalColours=[0x779c47,0x608842,0x858e46,0x53783b,0x9cab59];
+const groundPlantRadius=.55; // Includes the largest cluster and full wind excursion.
+const boundsOfRegion=({polygon})=>{
+  let minX=Infinity,minZ=Infinity,maxX=-Infinity,maxZ=-Infinity;
+  for(const [x,z] of polygon){minX=Math.min(minX,x);minZ=Math.min(minZ,z);maxX=Math.max(maxX,x);maxZ=Math.max(maxZ,z);}
+  return {minX,minZ,maxX,maxZ};
+};
+
+export function naturalGroundPlants(entry, areas, heightAt, streetTrees=[], view=null) {
+  const {originX:ox,originZ:oz}=entry,size=entry.terrain.size, plants=new Map();
+  const inView=(x,z)=>!view||(x-view.x)**2+(z-view.z)**2<=view.distance**2;
+  const green=/^(park|garden|grass|grassland|meadow|forest|wood|scrub|greenfield|recreation_ground|construction|brownfield|flowerbed)$/;
+  const mapped=areas.filter(a=>a.polygon?.length>=3).map(a=>{
+    const texture=landSurfaceProfile(a)?.texture;
+    return {polygon:a.polygon,holes:a.holes,eligible:texture?['grass','earth'].includes(texture):green.test(a.kind),hard:!!texture&&!['grass','earth'].includes(texture)};
+  });
+  const regions=createPlanarIndex(mapped,boundsOfRegion,{cellSize:64});
+  const footprints=createPlanarIndex([...(entry.heritageFootprints??[]),...(entry.sourceModelFootprints??[])].filter(a=>a.polygon?.length>=3),boundsOfRegion,{cellSize:32});
+  const add=(x,z,kind,shore)=>{
+    const r=groundPlantRadius;
+    if(x-r<ox||z-r<oz||x+r>=ox+size||z+r>=oz+size||!inView(x,z))return;
+    const key=Math.floor(x*1.4)+':'+Math.floor(z*1.4);
+    if(plants.has(key))return;
+    const nearby=regions.query(x-r,z-r,x+r,z+r);
+    if(nearby.some(a=>a.hard&&regionOverlaps(a,x,z,r)))return;
+    const layer=entry.groundCover?.layerAt(x-ox,z-oz);
+    if(!kind){
+      const mappedGreen=nearby.some(a=>a.eligible&&regionContains(a,x,z));
+      if(!mappedGreen&&layer==='built')return;
+      if(!mappedGreen&&hash2D(x,z,312)>(layer==='wet'?.27:.62))return;
+      kind=hash2D(x,z,297)<.09?'wildflower':'grass';
+    }
+    const y=heightAt(x,z);
+    if(!Number.isFinite(y)||!vergeClear(entry,{x,z,radius:r})||
+       shore&&y<waterHeightAt(shore,x,z)+.06||
+       entry.walkSurfaceIndex?.footprintPatches(x,z,r,y,.6,s=>!s.footprintOnly).length||
+       footprints.query(x-r,z-r,x+r,z+r).some(a=>regionOverlaps(a,x,z,r)))return;
+    if(Math.max(...[[x+r,z],[x-r,z],[x,z+r],[x,z-r]].map(([a,b])=>Math.abs(heightAt(a,b)-y)))>.32)return;
+    plants.set(key,{x,z,y,kind,decorativeVisual:true});
+  };
+  // Sample both sides of source shore lines. Excluding water polygons with
+  // a footprint margin resolves the inland side, including lake islands.
+  let shoreSamples=0;
+  for(const water of entry.water??[])for(const line of water.shoreLines??[]) {
+    let remaining=1.4;
+    for(let i=1;i<line.length&&shoreSamples<1800;i++){
+      const [ax,az]=line[i-1],[bx,bz]=line[i],dx=bx-ax,dz=bz-az,len=Math.hypot(dx,dz);
+      for(;remaining<len&&shoreSamples<1800;remaining+=2.8,shoreSamples++){
+        const x=ax+dx*remaining/len,z=az+dz*remaining/len;
+        for(const side of [-1,1]){
+          const r=hash2D(x,z,251+side),offset=side*(.85+r*3.05);
+          add(x-dz/len*offset,z+dx/len*offset,r<.31?'pebbles':'reeds',water);
+          const stone=side*(1.1+r*2.4);
+          add(x+dx/len*.9-dz/len*stone,z+dz/len*.9+dx/len*stone,'pebbles',water);
+        }
+      }
+      remaining-=len;
+    }
+  }
+  for(const {x,z} of [...entry.trees??[],...streetTrees].slice(0,1500)){
+    const angle=hash2D(x,z,292)*Math.PI*2;
+    for(let i=0;i<3;i++){
+      const a=angle+i*2.094,r=1.4+i*.5;
+      add(x+r*Math.cos(a),z+r*Math.sin(a),i===0?'shrub':null);
+    }
+  }
+  const step=Math.max(7.5,size/136),last=Math.floor(size/step)-1;
+  const first=(world,origin)=>view?Math.max(0,Math.floor((world-view.distance-2-origin)/step)):0;
+  const end=(world,origin)=>view?Math.min(last,Math.floor((world+view.distance+2-origin)/step)):last;
+  for(let j=first(view?.z,oz);j<=end(view?.z,oz);j++)for(let i=first(view?.x,ox);i<=end(view?.x,ox);i++){
+    const x=ox+(i+.12+.76*hash2D(ox+i,oz+j,281))*step;
+    const z=oz+(j+.12+.76*hash2D(ox+i,oz+j,283))*step;
+    add(x,z,null);
+    const kind=plants.get(Math.floor(x*1.4)+':'+Math.floor(z*1.4))?.kind;
+    if(kind==='grass'&&hash2D(x,z,284)<.62){
+      add(x+1.1,z+.7,'grass');
+      add(x-.8,z+1.2,'grass');
+    }
+  }
+  return [...plants.values()];
+}
+
+function plantBoxes(plant, ox, oz) {
+  const {x,z,y,kind}=plant, r=hash2D(x,z,144),s=.74+r*.53;
+  const color=naturalColours[Math.floor(r*naturalColours.length)];
+  const boxes=[];
+  const angle=r*Math.PI*2,cos=Math.cos(angle),sin=Math.sin(angle);
+  const box=(dx,bottom,dz,sx,sy,sz,tint,lean=0,sway=1)=>{
+    boxes.push({x:x-ox+(dx*cos-dz*sin)*s,z:z-oz+(dx*sin+dz*cos)*s,y:y+(bottom+sy/2)*s,
+      sx:sx*s,sy:sy*s,sz:sz*s,ry:angle,rz:lean,color:tint,wind:[x,z,y,sway+1]});
+  };
+  if(kind==='pebbles'){
+    box(-.12,-.03,0,.22,.13,.16,0xa4a69c,0,0);
+    box(-.12,.075,0,.15,.047,.12,0xb2b1a4,0,0);
+    box(.11,-.025,.10,.13,.10,.11,0x888c83,0,0);
+  }else if(kind==='shrub'){
+    box(0,-.02,0,.48,.22,.34,0x566e41,0,.55);
+    box(.03,.15,-.025,.35,.21,.28,color,0,.55);
+    box(.06,.31,-.025,.19,.09,.16,0x809951,0,.55);
+  }else{
+    // Estimated young/short bank reeds, with slightly exaggerated stems for
+    // voxel readability. A tall stand can reach 3 m in the regional flora.
+    const reed=kind==='reeds',h=reed?1.28:.25,w=reed?.016:.059;
+    box(-.11,0,0,w,h*.70,w,color,reed?.10:.26);
+    box(.02,-.01,0,w,h,w,0x758b4b,-.10);
+    box(.15,0,.08,w,h*.61,w,0x9aa05b,reed?-.12:-.35);
+    if(reed)box(.071,h*.94,0,.094,.17,.076,0x887653,-.10);
+    if(kind==='wildflower'){
+      box(.08,0,-.10,.025,.30,.025,0x647a3f);
+      box(.08,.28,-.10,.102,.038,.085,r<.5?0xf1edcf:0xe7d68c);
+    }
+  }
+  return boxes;
+}
+
+function fitVerge(heightAt, x, z, yaw, sx, sz) {
+  if (!heightAt) return null;
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const corners = [];
+  const heights = [];
+  for (const u of [-sx / 2, sx / 2]) for (const v of [-sz / 2, sz / 2]) {
+    const px = x + c * u + s * v, pz = z - s * u + c * v;
+    corners.push([px, pz]);
+    heights.push(heightAt(px, pz));
+  }
+  const [a, b, d, e] = heights, centre = heightAt(x, z);
+  if (![...heights, centre].every(Number.isFinite)) return null;
+  const y = (a + b + d + e) / 4;
+  const riseX = (d + e - a - b) / 2, riseZ = (b + e - a - d) / 2;
+  if (Math.max(Math.abs(centre - y), Math.abs(a + e - b - d) / 4) > .03 ||
+      Math.hypot(riseX / sx, riseZ / sz) > Math.tan(Math.PI / 15)) return null;
+  return { y, riseX, riseZ, corners };
+}
+
+import {hash2D,pointInPolygon as pointInPolygon2D} from './util/geom.mjs';
+
+
+function polygonSignedArea(ring) {
+  let area = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    area += (ring[j][0] * ring[i][1]) - (ring[i][0] * ring[j][1]);
+  }
+  return area * 0.5;
+}
+
+function buildInstancedBoxes(items, material, name, capacity=items.length) {
+  if (!capacity) return null;
+  let geometry = new THREE.BoxGeometry(1, 1, 1);
+  if (name === 'streetscape-trunk') {
+    const parts = [geometry];
+    for(const side of [-1,1]){
+      parts.push(new THREE.BoxGeometry(.60,.32,.58).rotateZ(-side*1.12).translate(side*.73,.37,0));
+    }
+    geometry = mergeGeometries(parts);
+    parts.forEach(part=>part.dispose());
+  }
+  if (name === 'streetscape-canopy') setCanopyAttributes(geometry, items.map(item => item.crown));
+  const mesh = new THREE.InstancedMesh(geometry, material, capacity);
+  mesh.name = name;
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+  mesh.userData = { decorativeVisual: true, estimated: true, role: name };
+  writeBoxInstances(mesh,items);
+  mesh.count=items.length;
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  mesh.computeBoundingBox();
+  mesh.computeBoundingSphere();
+  if (name === 'streetscape-roof' || name === 'streetscape-sign' || name === 'streetscape-crosswalk') {
+    // Scattered fixtures can share a sphere that covers streets with no
+    // instances. Confirm one box intersects before submitting the batch.
+    geometry.computeBoundingBox();
+    const matrix = new THREE.Matrix4(), worldBox = new THREE.Box3();
+    const bounds = items.map((_, i) => {
+      mesh.getMatrixAt(i, matrix);
+      return geometry.boundingBox.clone().applyMatrix4(matrix);
+    });
+    mesh.intersectsFrustum = frustum => frustum.intersectsObject(mesh) &&
+      bounds.some(bound => frustum.intersectsBox(worldBox.copy(bound).applyMatrix4(mesh.matrixWorld)));
+  }
+  return mesh;
+}
+
+function buildStoneDetails(planters, bridgeParts, material) {
+  const mesh=buildInstancedBoxes([...planters,...bridgeParts],material,'streetscape-planter');
+  if(!bridgeParts.length)return mesh;
+
+  // Distant bridge pieces can shift the shared sphere off the original
+  // planter cluster or make it intersect empty space between the two.
+  mesh.count=planters.length;
+  mesh.computeBoundingSphere();
+  const planterSphere=mesh.boundingSphere.clone();
+  mesh.count=planters.length+bridgeParts.length;
+  mesh.computeBoundingSphere();
+  const matrix=new THREE.Matrix4(),sphere=new THREE.Sphere(),box=new THREE.Box3();
+  const bridgeBounds=bridgeParts.map((_,i)=>{
+    mesh.getMatrixAt(planters.length+i,matrix);
+    return mesh.geometry.boundingBox.clone().applyMatrix4(matrix);
+  });
+  mesh.intersectsFrustum=frustum=>{
+    if(planters.length&&frustum.intersectsSphere(sphere.copy(planterSphere).applyMatrix4(mesh.matrixWorld)))return true;
+    return frustum.intersectsObject(mesh)&&bridgeBounds.some(bound=>
+      frustum.intersectsBox(box.copy(bound).applyMatrix4(mesh.matrixWorld)));
+  };
+  mesh.userData.bridgeInstanceStart=planters.length;
+  return mesh;
+}
+
+const boxTransform=new THREE.Object3D(), boxTint=new THREE.Color();
+function writeBoxInstances(mesh,items,offset=0) {
+  for(const [i,it] of items.entries()){
+    boxTransform.position.set(it.x,it.y,it.z);
+    boxTransform.rotation.set(it.rx||0,it.ry||0,it.rz||0);
+    boxTransform.scale.set(it.sx,it.sy,it.sz);
+    boxTransform.updateMatrix();
+    if(it.riseX!==undefined){boxTransform.matrix.elements[1]=it.riseX;boxTransform.matrix.elements[9]=it.riseZ;}
+    mesh.setMatrixAt(offset+i,boxTransform.matrix);
+    if(it.color!==undefined)mesh.setColorAt(offset+i,boxTint.setHex(it.color));
+  }
+}
+
+export function createStreetscapeKit({ surfaces, createMaterial, streamingRenderDetails = false }) {
+  const matMarking = createMaterial(0xf3f1e8);
+  const matPlanter = createMaterial(0xb4b8bc, { map: surfaces.texture('stone') });
+  const matTrunk = createMaterial(0x7c5a3c, { map: surfaces.texture('bark') });
+  const matLeaf = createMaterial(0xffffff, { map: surfaces.texture('leaf') });
+  const matGroundcover = createMaterial(0xffffff, { map: matLeaf.map });
+  const groundWind={value:0},groundClock={value:0};
+  function applyGroundWind(shader, preserveLeafMap){
+    Object.assign(shader.uniforms,{groundWind,groundClock});
+    shader.vertexShader='attribute vec4 groundPlant; uniform float groundWind, groundClock; varying float vGroundPlant;\n'+
+      shader.vertexShader.replace('#include <project_vertex>',`#include <project_vertex>
+        vGroundPlant=groundPlant.w;
+        if(groundWind>0.0 && groundPlant.w>1.0){
+          float y=(instanceMatrix*vec4(transformed,1.0)).y;
+          float bend=clamp((y-groundPlant.z)*1.65,0.0,1.0);
+          float phase=dot(groundPlant.xy,vec2(.18,.124))+groundClock;
+          vec3 wind=vec3(sin(phase),0.0,.58*cos(phase*2.0))*(groundWind*(groundPlant.w-1.0)*bend*bend);
+          mvPosition.xyz+=mat3(viewMatrix)*wind;
+          gl_Position=projectionMatrix*mvPosition;
+        }`);
+    if(preserveLeafMap)shader.fragmentShader='varying float vGroundPlant;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
+      vec4 untexturedGround=diffuseColor;
+      #include <map_fragment>
+      if(vGroundPlant>0.0)diffuseColor=untexturedGround;
+    `);
+  };
+  matGroundcover.onBeforeCompile=shader=>applyGroundWind(shader,true);
+  matGroundcover.customProgramCacheKey=()=>'ground-plant-wind-v1';
+  const matAccent = createMaterial(0xffffff);
+  const signalColours = {red:1,amber:2,green:3};
+  const signalAspect = {value:new THREE.Vector2(3,4)};
+  const accentGlow = {value:0};
+  matAccent.onBeforeCompile = shader => {
+    applyGroundWind(shader,false);
+    shader.uniforms.signalAspect = signalAspect;
+    shader.uniforms.accentGlow = accentGlow;
+    const varyings = 'varying vec2 vStreetLight;\n';
+    shader.vertexShader = 'attribute vec2 streetLight;\n'+varyings+shader.vertexShader
+      .replace('#include <begin_vertex>','#include <begin_vertex>\nvStreetLight = streetLight;');
+    shader.fragmentShader = 'uniform vec2 signalAspect; uniform float accentGlow;\n'+varyings+shader.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+float activeSignal = vStreetLight.y > 0.5 && (abs(vStreetLight.y - signalAspect.x) < 0.1 ||
+    abs(vStreetLight.y - signalAspect.y) < 0.1) ? 1.0 : 0.0;
+diffuseColor.rgb *= vStreetLight.y > 0.5 && activeSignal < 0.5 ? 0.12 : 1.0;
+totalEmissiveRadiance += diffuseColor.rgb * (accentGlow * vStreetLight.x + activeSignal * 1.15);`);
+  };
+  matAccent.customProgramCacheKey = () => 'street-accent-signal-and-lantern-glow-ground-wind';
+  let signalSeconds = 0;
+  function updateSignals(dt) {
+    signalSeconds += dt;
+    if(Number.isFinite(dt))groundClock.value=(groundClock.value+Math.max(0,Math.min(.1,dt))*1.65)%(Math.PI*2);
+    signalAspect.value.set(signalColours[intersectionSignalPhase(signalSeconds,'x')],
+      3+signalColours[intersectionSignalPhase(signalSeconds,'z')]);
+  }
+  const matRoof = createMaterial(0xffffff, { map: surfaces.texture('stone') });
+  const matSign = new THREE.MeshLambertMaterial({
+    color: 0xffffff,
+    emissive: 0xffd28a,
+    emissiveIntensity: 0.18,
+  });
+  const matHistoric = new THREE.MeshLambertMaterial({color:0xffffff,emissive:0xe94c27,emissiveIntensity:0});
+  const labelTexture=memorialLabelTexture();
+  matHistoric.onBeforeCompile = shader => {
+    shader.uniforms.memorialLabelMap={value:labelTexture};
+    const varyings='varying float vLanternGlow; varying float vLanternShade; varying vec3 vMemorialLabel;\n';
+    shader.vertexShader = 'attribute float lanternGlow; attribute float lanternShade; attribute float memorialLabel;\n'+varyings+shader.vertexShader
+      .replace('#include <begin_vertex>',`#include <begin_vertex>
+vLanternGlow = lanternGlow;
+vLanternShade = lanternShade;
+vMemorialLabel = vec3(uv, abs(normal.z) > 0.5 ? memorialLabel : 0.0);`);
+    shader.fragmentShader = 'uniform sampler2D memorialLabelMap;\n'+varyings+shader.fragmentShader
+      .replace('#include <color_fragment>',`#include <color_fragment>
+if (vMemorialLabel.z > 0.5) {
+  vec2 labelUV = vec2(vMemorialLabel.x, (vMemorialLabel.y + ${memorialLabels.length}.0 - vMemorialLabel.z) / ${memorialLabels.length}.0);
+  vec4 ink = texture2D(memorialLabelMap, labelUV);
+  diffuseColor.rgb = mix(diffuseColor.rgb, ink.rgb, ink.a);
+}`)
+      .replace('vec3 totalEmissiveRadiance = emissive;', `float lanternShade = mix(0.85, 1.0, 1.0 - abs(2.0 * vMemorialLabel.y - 1.0));
+vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, vLanternShade));`);
+  };
+  matHistoric.customProgramCacheKey = () => 'historic-lantern-glow';
+
+  const sharedMaterials = [matMarking, matPlanter, matTrunk, matLeaf, matGroundcover, matAccent, matRoof, matSign, matHistoric];
+  for (const m of sharedMaterials) m.userData.worldShared = true;
+
+  let timeMode = 'day';
+  let ecologyEvidence = { chunks: 0, instances: 0, drawCalls: 0 };
+  function setTime(mode) {
+    if (!['day', 'sunset', 'night'].includes(mode)) return;
+    timeMode = mode;
+    matHistoric.emissiveIntensity = lanternLevel[mode];
+    accentGlow.value = lanternLevel[mode];
+    if (mode === 'night') {
+      matSign.emissive.setHex(0xffe0a8);
+      matSign.emissiveIntensity = 0.95;
+    } else if (mode === 'sunset') {
+      matSign.emissive.setHex(0xffc97a);
+      matSign.emissiveIntensity = 0.52;
+    } else {
+      matSign.emissive.setHex(0xffd28a);
+      matSign.emissiveIntensity = 0.16;
+    }
+  }
+
+  const signColors = {day:0xffd28a,sunset:0xffc97a,night:0xffe0a8};
+  const signLevel = {day:.16,sunset:.52,night:.95};
+  const signBlend = new THREE.Color();
+  function setLightingSample(sample) {
+    timeMode = sample.time;
+    const {a,b,weight} = sample.pmrem;
+    matSign.emissive.setHex(signColors[a]).lerp(signBlend.setHex(signColors[b]),weight);
+    matSign.emissiveIntensity = blendPreset(signLevel,sample);
+    matHistoric.emissiveIntensity = blendPreset(lanternLevel,sample);
+    accentGlow.value = matHistoric.emissiveIntensity;
+  }
+
+  function buildChunkDetails(entry, { heightAt, buildingsAt, waterAt, roadHeight, reserved, ecologyAllowed, ecologyEnabled = true, naturalEcology=false, eyeLevelStreetscape = true, eyeLevelReserved = reserved, greenAreas = entry.landuse ?? [], surfaceAt, memorials, taipingGate, deferAccents = false } = {}) {
+    const group = new THREE.Group();
+    group.name = `streetscape-${entry.key}`;
+    group.userData = { decorativeVisual: true, estimated: true, role: 'expressive-streetscape-visual' };
+
+    const markings = [];
+    const planters = [];
+    const trunks = [];
+    const leaves = [];
+    const accents = [];
+    const roofs = [];
+    const signs = [];
+    const groundcover = [], extraGroundcover = [], vergeCandidates = [], verges = [];
+
+    const ox = entry.originX;
+    const oz = entry.originZ;
+    const size=entry.terrain?.size;
+    const inside=(x,z,r)=>size==null||(x-r>ox&&z-r>oz&&x+r<ox+size&&z+r<oz+size);
+    const blockedSpot = (wx, wz, y) => {
+      if (buildingsAt?.(wx, wz, y)) return true;
+      if (waterAt?.(entry, wx, wz, y)) return true;
+      return false;
+    };
+
+    const bridgeParts=[],laneMarks=[];
+    const airClearances=Number.isFinite(size)?compoundAirClearances(entry):[];
+    // 1) Crosswalks, street trees, planters & street furniture along major roads
+    const treeOccupied = [];
+    const roadTreeEvidence = [], streetTreeRows=[], treeRoads=[];
+    const tooCloseToTree = (wx, wz, minD = 9) => {
+      const m2 = minD * minD;
+      for (const t of treeOccupied) {
+        const dx = t[0] - wx;
+        const dz = t[1] - wz;
+        if (dx * dx + dz * dz < m2) return true;
+      }
+      return false;
+    };
+
+    const nodeOwners=new Map(),junctions=new Set(), junctionPoints = [];
+    for(const road of entry.roads??[]){
+      for(const node of road.nativeNodeIds??[]){
+        if(node==null)continue;
+        if(nodeOwners.has(node)&&nodeOwners.get(node)!==road.id)junctions.add(node);
+        else nodeOwners.set(node,road.id);
+      }
+    }
+    for(const road of entry.roads??[]){
+      const bands=road.crossSection?.bands??[];
+      const carriageway=bands.find(b=>b.role==='carriageway');
+      const section=carriageway && roadBridgeSection(road,carriageway);
+      if(road.areaSpine || !section || !road.frames || !road.stations)continue;
+      const edges=[bands.reduce((a,b)=>a.min<b.min?a:b),bands.reduce((a,b)=>a.max>b.max?a:b)];
+      for(let i=1;i<road.points.length;i++){
+        const a=road.points[i-1],b=road.points[i],s0=road.stations[i-1],s1=road.stations[i];
+        if(!(s1>s0))continue;
+        for(const [side,band] of edges.entries()){
+          const offset=side?band.max-.12:band.min+.12;
+          const edge=(p,j)=>({x:p.x+road.frames[j][0]*offset,z:p.z+road.frames[j][1]*offset});
+          const start=edge(a,i-1),end=edge(b,i);
+          const dx=end.x-start.x,dz=end.z-start.z;
+          // Leave the source approaches and shared road junctions open.
+          const first=junctions.has(road.nativeNodeIds?.[i-1])?s0+4:4;
+          const last=junctions.has(road.nativeNodeIds?.[i])?s1-4:road.sourceLength-4;
+          let lo=Math.max(0,(first-s0)/(s1-s0)),hi=Math.min(1,(last-s0)/(s1-s0));
+          for(const [v,delta,min] of [[start.x,dx,ox],[start.z,dz,oz]]){
+            if(!delta){if(v<min || v>=min+size)hi=-1;continue;}
+            const u=(min-v)/delta,w=(min+size-v)/delta;
+            lo=Math.max(lo,Math.min(u,w));hi=Math.min(hi,Math.max(u,w));
+          }
+          if(!(hi>lo))continue;
+          const mid=(hi+lo)/2,x=start.x+dx*mid,z=start.z+dz*mid;
+          const top=a.y+(b.y-a.y)*mid+band.y;
+          bridgeParts.push({x:x-ox,z:z-oz,y:top+(.75-section.depth)/2,ry:Math.atan2(dx,dz),
+            sx:.24,sy:.75+section.depth,sz:Math.hypot(dx,dz)*(hi-lo),riseX:0,riseZ:(b.y-a.y)*(hi-lo)});
+        }
+        if(entry.surfaceEvidence?.some(e=>e.role==='source-arch-bridge' && e.sourceKey==='way/'+road.id))continue;
+        for(let station=Math.ceil(Math.max(12,s0)/32)*32;station<s1 && station<road.sourceLength-12;station+=32){
+          const t=(station-s0)/(s1-s0),x=a.x+(b.x-a.x)*t,z=a.z+(b.z-a.z)*t;
+          const top=a.y+(b.y-a.y)*t+carriageway.y-section.depth,base=heightAt?.(x,z);
+          if(!Number.isFinite(base)||top-base<3||!inside(x,z,1.6)||blockedSpot(x,z,base)||
+             !vergeClear(entry,{x,z,radius:1.6},road,null,entry.key+'-bridge-'+road.id))continue;
+          bridgeParts.push({x:x-ox,z:z-oz,y:(top+base)/2,ry:Math.atan2(b.x-a.x,b.z-a.z),sx:2.2,sy:top-base,sz:1.4});
+        }
+      }
+    }
+    if (ecologyEnabled) for (const road of entry.roads ?? []) {
+      for (let i = 0; i < (road.points?.length ?? 0); i++) {
+        const s = road.stations?.[i];
+        const endpoint = i === 0 || i === road.points.length - 1;
+        if (junctions.has(road.nativeNodeIds?.[i]) || (endpoint &&
+          (s == null || s <= .05 || s >= road.sourceLength - .05))) junctionPoints.push(road.points[i]);
+      }
+    }
+    for (const road of entry.roads ?? []) {
+      if (road.bridge || road.tunnel || road.areaSpine) continue;
+      if (!MAJOR_ROAD_KINDS.has(road.kind)) continue;
+      const pts = road.points;
+      if (!Array.isArray(pts) || pts.length < 2) continue;
+
+      const bands = road.crossSection?.bands ?? [];
+      let halfExtent = Math.max((road.width || 6) * 0.5, 3);
+      for (const b of bands) {
+        halfExtent = Math.max(halfExtent, Math.abs(b.min || 0), Math.abs(b.max || 0));
+      }
+      const roadHalf = Math.min(Math.max((road.width || 6) * 0.5, 2.6), halfExtent);
+
+      // Compute total road length inside chunk
+      let totalLen = 0;
+      for (let i = 1; i < pts.length; i += 1) {
+        totalLen += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+      }
+      if (totalLen < 16) continue;
+
+      // 1a) Crosswalk stripes near road ends (for roads >= 24m)
+      if (totalLen >= 24 && markings.length < 420 && allowsMotorMarkings(road)) {
+        for (const endIdx of [0, pts.length - 1]) {
+          const p0 = pts[endIdx];
+          const node=road.nativeNodeIds?.[endIdx],station=road.stations?.[endIdx];
+          if(!inside(p0.x,p0.z,.05)||(road.nativeNodeIds && node==null))continue;
+          if(station>.05 && station<road.sourceLength-.05 && !junctions.has(node))continue;
+          const p1 = endIdx === 0 ? pts[1] : pts[pts.length - 2];
+          const dx = p1.x - p0.x;
+          const dz = p1.z - p0.z;
+          const segLen = Math.hypot(dx, dz);
+          if (segLen < 6) continue;
+          const tx = dx / segLen;
+          const tz = dz / segLen;
+          const nx = -tz;
+          const nz = tx;
+          const yaw = Math.atan2(tx, tz);
+          const slope=(p1.y-p0.y)/segLen;
+          const stripeSpan = Math.max(2.6, Math.min(roadHalf * 1.65, 11));
+          const stripeCount = Math.max(4, Math.min(8, Math.floor(stripeSpan / 1.15)));
+          function addMark(distance,offset,width,length){
+            const x=p0.x+tx*distance+nx*offset,z=p0.z+tz*distance+nz*offset;
+            if(!inside(x,z,Math.hypot(width,length)/2))return;
+            const heights=[];
+            for(const along of [-length/2,length/2])for(const across of [-width/2,width/2]){
+              const wx=x+tx*along+tz*across,wz=z+tz*along-tx*across;
+              const y=roadHeight?roadHeight(road,wx,wz):p0.y+slope*(distance+along)+(bands[0]?.y??0);
+              if(!Number.isFinite(y))return;
+              heights.push(y);
+            }
+            const [a,b,c,d]=heights;
+            if(Math.abs(a+d-b-c)>.03)return;
+            markings.push({x:x-ox,z:z-oz,y:(a+b+c+d)/4+.025,ry:yaw,sx:width,sy:.015,sz:length,
+              riseX:(b-a+d-c)/2,riseZ:(c-a+d-b)/2});
+          }
+          for(let s=0;s<stripeCount;s++)addMark(3.6,((s+.5)/stripeCount-.5)*stripeSpan,.45,2.4);
+          addMark(5.8,0,stripeSpan,.28);
+        }
+      }
+
+      const tags=road.sourceTags??{};
+      const lanes=Number(tags.lanes??(tags.lane_markings==='yes' && roadHalf>=3?2:0));
+      if(tags.lane_markings!=='no' && roadHeight && Number.isInteger(lanes) && lanes>=2 && lanes<=8 && allowsMotorMarkings(road)){
+        for(let i=1;i<pts.length;i++){
+          const a=pts[i-1],b=pts[i],dx=b.x-a.x,dz=b.z-a.z,len=Math.hypot(dx,dz);
+          const tx=dx/len,tz=dz/len;
+          for(let d=8;d<len-8 && laneMarks.length<160;d+=12){
+            for(let lane=1;lane<lanes && laneMarks.length<160;lane++){
+              const offset=roadHalf*(2*lane/lanes-1);
+              const x=a.x+tx*d-tz*offset,z=a.z+tz*d+tx*offset;
+              if(!inside(x,z,1.6))continue;
+              const h=[-1.5,0,1.5].map(u=>roadHeight(road,x+tx*u,z+tz*u));
+              if(!h.every(Number.isFinite)||Math.abs(h[0]+h[2]-2*h[1])>.025)continue;
+              laneMarks.push({x:x-ox,z:z-oz,y:h[1]+.025,ry:Math.atan2(tx,tz),sx:.14,sy:.012,sz:3,riseX:0,riseZ:h[2]-h[0],
+                color:road.sourceTags?.oneway!=='yes' && !(road.sourceTags?.oneway==='-1') && lane*2===lanes?0xf2ca68:0xffffff});
+            }
+          }
+        }
+      }
+
+      treeRoads.push({road,pts,totalLen,halfExtent,form:streetTreeForm(road)});
+    }
+
+    function* plantStreetRow({road,pts,totalLen,halfExtent,form}){
+      const profile=STREET_TREE_FORMS[form],{spacing}=profile;
+      const treeEvidence={roadId:road.id,name:road.name??null,kind:road.kind,form,spacing,candidates:0,trees:0,benches:0,
+        rejected:{owner:0,grade:0,reserved:0,blocked:0,spacing:0,junction:0,canopyRoom:0,air:0,budget:0}};
+      const rejected=treeEvidence.rejected;
+      roadTreeEvidence.push(treeEvidence);
+      let previousEnd=0;
+      for (let i = 1; i < pts.length; i += 1) {
+        const a = pts[i - 1];
+        const b = pts[i];
+        const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+        const s0=road.stations?.[i-1]??previousEnd,s1=road.stations?.[i]??s0+segLen;
+        previousEnd=s1;
+        if (!(s1>s0&&segLen>0)) continue;
+        const tx = (b.x - a.x) / segLen;
+        const tz = (b.z - a.z) / segLen;
+        const nx = -tz;
+        const nz = tx;
+        const yaw = Math.atan2(tx, tz);
+        // Source stations keep the rhythm across clipped parts and chunks.
+        // The stem owns one tile; the crown may extend over its boundary.
+        for(let station=9+Math.max(0,Math.ceil((s0-9)/spacing))*spacing;
+          station<s1&&station<(road.sourceLength??totalLen)-4;station+=spacing){
+          const t = (station-s0)/(s1-s0);
+          const px = a.x + (b.x - a.x) * t;
+          const pz = a.z + (b.z - a.z) * t;
+          const py = a.y + (b.y - a.y) * t;
+          for (const side of [-1, 1]) {
+            const offset = halfExtent + 2.4;
+            const wx = px + nx * offset * side;
+            const wz = pz + nz * offset * side;
+            treeEvidence.candidates++;
+            if(size!=null&&(wx<ox||wz<oz||wx>=ox+size||wz>=oz+size)){rejected.owner++;continue;}
+            const wy = heightAt ? heightAt(wx, wz) : py;
+            if (!Number.isFinite(wy) || Math.abs(wy - py) > 1.2){rejected.grade++;continue;}
+            const r = hash2D(wx, wz, side + 7);
+            const isTree=r<.72;
+            const scale=.91+hash2D(wx,wz,19)*.18;
+            const height=profile.height*scale,diameter=profile.crown*scale,dbh=profile.dbh*scale;
+            if(reserved?.(wx,wz,wy,2.35,isTree?height:6.5)){rejected.reserved++;continue;}
+            if(blockedSpot(wx,wz,wy)){rejected.blocked++;continue;}
+            if(tooCloseToTree(wx,wz,profile.minSpacing)){rejected.spacing++;continue;}
+            if(junctions.has(road.nativeNodeIds?.[i-1])&&station-s0<7||
+               junctions.has(road.nativeNodeIds?.[i])&&s1-station<7){rejected.junction++;continue;}
+
+            if (isTree) {
+              if(trunks.length>=220){rejected.budget++;continue;}
+              const base=streetCrownBase(entry,wx,wz,wy,wy+height,diameter/2+.18);
+              if(base>wy+height-1.2){rejected.grade++;continue;}
+              const fitted=2*(streetCrownRoom(entry,wx,wz,base,wy+height,diameter/2+.18)-.18);
+              if(fitted<diameter*.7){rejected.canopyRoom++;continue;}
+              const swayingDiameter=fitted+.36;
+              if(conflictsWithLandscapeAir({x:wx,z:wz,y:wy,dimensions:{height,crownDiameter:swayingDiameter}},airClearances)){
+                rejected.air++;continue;
+              }
+              // Voxel street tree + granite planter box
+              const look = {...voxelTreeLook(wx,wz,'street'),height:1};
+              const anchor=base+(wy+height-base)*.26,trunkH=anchor-wy-.32;
+              treeOccupied.push([wx,wz]);
+              treeEvidence.trees++;
+              streetTreeRows.push({x:wx,y:wy,z:wz,roadId:road.id,name:road.name??null,form,station,side,estimated:true});
+              planters.push({ x: wx - ox, y: wy + 0.16, z: wz - oz, ry: yaw, sx: 1.35, sy: 0.32, sz: 1.35 });
+              if (ecologyEnabled) {
+                const count = 2 + Math.floor(hash2D(wx, wz, 67) * 3);
+                const turn = Math.floor(hash2D(wx, wz, 73) * 4);
+                for (let j = 0; j < count; j++) {
+                  const [u, v] = [[-.38, -.38], [.38, .38], [-.38, .38], [.38, -.38]][(turn + j) % 4];
+                  const x = wx + tz * u + tx * v, z = wz - tx * u + tz * v;
+                  const h = .1 + hash2D(x, z, 79) * .17, y = wy + .32;
+                  if (ecologyAllowed?.({ kind: 'groundcover', entry, road, x, y, z, radius: .19 }) === false) continue;
+                  (j < 2 ? groundcover : extraGroundcover).push({
+                    x: x - ox, y: y + h / 2, z: z - oz, ry: yaw, sx: .26, sy: h, sz: .26,
+                    color: LEAF_COLORS[Math.floor(hash2D(x, z, 83) * LEAF_COLORS.length)],
+                  });
+                }
+                vergeCandidates.push({ road, yaw, side, x: wx + nx * side * 1.15, z: wz + nz * side * 1.15 });
+              }
+              trunks.push({ x: wx - ox, y: wy + 0.32 + trunkH * 0.5, z: wz - oz, ry: look.yaw, sx: dbh, sy: trunkH, sz: dbh });
+              const crown = {x:wx-ox,z:wz-oz,base,anchor,top:wy+height};
+              const cos = Math.cos(look.yaw), sin = Math.sin(look.yaw);
+              for(const {position:[x,y,z],size:[sx,sy,sz],tint} of voxelTreeCrown(look,fitted,base,crown.top-base,{fitRadius:true})){
+                leaves.push({x:crown.x+x*cos+z*sin,y,z:crown.z-x*sin+z*cos,ry:look.yaw,sx,sy,sz,color:tint,crown});
+              }
+              yield;
+            } else if (accents.length < 260) {
+              treeOccupied.push([wx,wz]);
+              treeEvidence.benches++;
+              // Wooden street bench + small green planter box
+              const benchColor = BENCH_COLORS[Math.floor(hash2D(wx, wz, 43) * BENCH_COLORS.length)];
+              accents.push({ x: wx - ox, y: wy + 0.42, z: wz - oz, ry: yaw, sx: 0.52, sy: 0.12, sz: 1.75, color: benchColor });
+              accents.push({ x: wx + nx * side * 0.22 - ox, y: wy + 0.72, z: wz + nz * side * 0.22 - oz, ry: yaw, sx: 0.1, sy: 0.5, sz: 1.75, color: benchColor });
+              planters.push({ x: wx - ox, y: wy + 0.18, z: wz - oz, ry: yaw, sx: 0.48, sy: 0.36, sz: 1.5 });
+            } else rejected.budget++;
+          }
+        }
+      }
+    }
+    // Give each eligible road a turn before the first long road can fill the
+    // tile budget. Continue scanning after the cap to account for rejections.
+    let rows=treeRoads.sort((a,b)=>STREET_TREE_FORMS[b.form].height-STREET_TREE_FORMS[a.form].height).map(plantStreetRow);
+    while(rows.length)rows=rows.filter(row=>!row.next().done);
+    group.userData.streetTrees={roads:roadTreeEvidence,rows:streetTreeRows};
+
+    const green = greenAreas.filter(a => VERGE_KINDS.has(a.kind) && a.polygon?.length >= 3);
+    for (const candidate of vergeCandidates) {
+      const { x, z, yaw, side, road } = candidate;
+      const sx = .52, sy = .12, sz = 1.6, radius = Math.hypot(sx, sz) / 2;
+      if (!Number.isFinite(size) || !inside(x, z, radius) ||
+        !green.some(a => regionContains(a, x, z) &&
+          [a.polygon, ...(a.holes ?? [])].every(ring => boundaryDistance(ring, x, z) > radius)) ||
+        junctionPoints.some(p => Math.hypot(x - p.x, z - p.z) < 8 + radius) ||
+        markings.some(m => Math.hypot(x - ox - m.x, z - oz - m.z) < 3 + radius + Math.hypot(m.sx, m.sz) / 2)) continue;
+      const fit = fitVerge(heightAt, x, z, yaw, sx, sz);
+      if (!fit || !vergeClear(entry, { x, z, radius }) || reserved?.(x, z, fit.y, radius, sy) ||
+          [[x, z], ...fit.corners].some(([px, pz]) => blockedSpot(px, pz, heightAt(px, pz))) ||
+          ecologyAllowed?.({ kind: 'verge', entry, road, x, y: fit.y, z, radius, side, footprint: fit.corners }) === false) continue;
+      verges.push({ x: x - ox, y: fit.y + sy / 2 - .015, z: z - oz, ry: yaw, sx, sy, sz,
+        riseX: fit.riseX, riseZ: fit.riseZ, color: 0x4d7139 });
+    }
+
+    // 2) Building storefront awnings, glowing Changsha signs & rooftop silhouette boxes
+    for (const b of entry.buildings ?? []) {
+      if (b.noStreetscape) continue;
+      const ring = b.polygon;
+      if (!Array.isArray(ring) || ring.length < 3) continue;
+      if(!ring.every(([x,z])=>inside(x,z,0)))continue;
+      const baseY = Number(b.minY);
+      const topY = Number(b.maxY);
+      const height = topY - baseY;
+      if (!Number.isFinite(baseY) || !Number.isFinite(topY) || height < 4.8) continue;
+
+      const ccw = polygonSignedArea(ring) > 0;
+      let cx = 0;
+      let cz = 0;
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const p of ring) {
+        cx += p[0];
+        cz += p[1];
+        if (p[0] < minX) minX = p[0];
+        if (p[0] > maxX) maxX = p[0];
+        if (p[1] < minZ) minZ = p[1];
+        if (p[1] > maxZ) maxZ = p[1];
+      }
+      cx /= ring.length;
+      cz /= ring.length;
+
+      // 2a) Rooftop mechanical / water-tank blocks for buildings >= 9m tall
+      if (height >= 9 && roofs.length < 320 && (maxX - minX) >= 7 && (maxZ - minZ) >= 7) {
+        const rRoof = hash2D(cx, cz, 101);
+        if (rRoof < 0.72 && pointInPolygon2D(cx, cz, ring)) {
+          const rw = Math.min((maxX - minX) * 0.26, 5.2);
+          const rd = Math.min((maxZ - minZ) * 0.26, 4.4);
+          const rh = 1.4 + hash2D(cx, cz, 107) * 1.8;
+          const roofColor = ROOF_COLORS[Math.floor(hash2D(cx, cz, 113) * ROOF_COLORS.length)];
+          if(!reserved?.(cx,cz,topY,Math.hypot(Math.max(1.8,rw),Math.max(1.8,rd))/2,rh))roofs.push({ x: cx - ox, y: topY + rh * 0.5, z: cz - oz, sx: Math.max(1.8, rw), sy: rh, sz: Math.max(1.8, rd), color: roofColor });
+          if (rRoof < 0.35 && !reserved?.(cx+rw*.45,cz-rd*.35,topY,.82,1.1)) {
+            // Secondary smaller rooftop AC/vent unit
+            roofs.push({ x: cx + rw * 0.45 - ox, y: topY + 0.55, z: cz - rd * 0.35 - oz, sx: 1.2, sy: 1.1, sz: 1.2, color: 0xadb3b8 });
+          }
+        }
+      }
+
+      // 2b) Ground-floor awnings & glowing street signs along long outer walls
+      if (accents.length < 520 || signs.length < 280) {
+        for (let i = 0; i < ring.length; i += 1) {
+          const p0 = ring[i];
+          const p1 = ring[(i + 1) % ring.length];
+          const dx = p1[0] - p0[0];
+          const dz = p1[1] - p0[1];
+          const edgeLen = Math.hypot(dx, dz);
+          if (edgeLen < 7) continue;
+
+          // Outward normal for polygon ring
+          let nx = ccw ? dz / edgeLen : -dz / edgeLen;
+          let nz = ccw ? -dx / edgeLen : dx / edgeLen;
+          const midX = (p0[0] + p1[0]) * 0.5;
+          const midZ = (p0[1] + p1[1]) * 0.5;
+          // Double check outward direction
+          if (pointInPolygon2D(midX + nx * 0.35, midZ + nz * 0.35, ring)) {
+            nx = -nx;
+            nz = -nz;
+          }
+          const yaw = Math.atan2(dx, dz);
+          const radius=Math.hypot(Math.min(edgeLen*.62,7.5)/2,1.25);
+          if(!inside(midX,midZ,radius)||reserved?.(midX,midZ,baseY+3,radius,4.3))continue;
+          const seed = hash2D(midX, midZ, 211);
+
+          // Storefront angled awning
+          if (seed < 0.52 && accents.length < 560) {
+            const awnLen = Math.min(edgeLen * 0.62, 7.5);
+            const awnColor = AWNING_COLORS[Math.floor(hash2D(midX, midZ, 223) * AWNING_COLORS.length)];
+            accents.push({
+              x: midX + nx * 0.62 - ox,
+              y: baseY + 3.25,
+              z: midZ + nz * 0.62 - oz,
+              ry: yaw,
+              sx: 1.15,
+              sy: 0.24,
+              sz: awnLen,
+              color: awnColor,
+            });
+          }
+
+          // Glowing horizontal or vertical Changsha street sign
+          if (seed > 0.25 && seed < 0.68 && signs.length < 300) {
+            const signColor = SIGN_COLORS[Math.floor(hash2D(midX, midZ, 239) * SIGN_COLORS.length)];
+            const vertical = height >= 10 && hash2D(midX, midZ, 251) > 0.58;
+            if (vertical) {
+              signs.push({
+                x: midX + nx * 0.55 - ox,
+                y: baseY + 5.8,
+                z: midZ + nz * 0.55 - oz,
+                ry: yaw,
+                sx: 0.82,
+                sy: 2.8,
+                sz: 0.26,
+                color: signColor,
+              });
+            } else {
+              signs.push({
+                x: midX + nx * 0.24 - ox,
+                y: baseY + 3.95,
+                z: midZ + nz * 0.24 - oz,
+                ry: yaw,
+                sx: 0.22,
+                sy: 0.72,
+                sz: Math.min(edgeLen * 0.45, 4.4),
+                color: signColor,
+              });
+            }
+          }
+        }
+      }
+    }
+
+    const historic = historicDetails(entry,{heightAt,surfaceAt,memorials,taipingGate});
+    const priorGroundProps = [...trunks,...planters,...historic.colliders.map(p=>({x:p.x-ox,z:p.z-oz,sx:p.radius*2,sz:p.radius*2}))];
+    const historicMesh = buildInstancedBoxes(historic.items,matHistoric,'historic-street-details');
+    if (historicMesh) {
+      historicMesh.geometry.setAttribute('lanternGlow',new THREE.InstancedBufferAttribute(
+        Float32Array.from(historic.items,item=>item.glow),1));
+      historicMesh.geometry.setAttribute('lanternShade',new THREE.InstancedBufferAttribute(
+        Float32Array.from(historic.items,item=>item.shade),1));
+      historicMesh.geometry.setAttribute('memorialLabel',new THREE.InstancedBufferAttribute(
+        Float32Array.from(historic.items,item=>item.label),1));
+      Object.assign(historicMesh.userData,{curated:true,gates:historic.evidence,memorials:historic.memorials});
+    }
+    markings.push(...laneMarks.slice(0,Math.max(0,420-markings.length)));
+    const meshes = [
+      buildInstancedBoxes(markings, matMarking, 'streetscape-crosswalk'),
+      buildStoneDetails(planters,bridgeParts,matPlanter),
+      buildInstancedBoxes(trunks, matTrunk, 'streetscape-trunk'),
+      buildInstancedBoxes(leaves, matLeaf, 'streetscape-canopy'),
+      buildInstancedBoxes(roofs, matRoof, 'streetscape-roof'),
+      buildInstancedBoxes(signs, matSign, 'streetscape-sign'),
+      historicMesh,
+    ].filter(Boolean);
+
+    const distanceLimits=new Map([
+      ['streetscape-crosswalk',220],['streetscape-planter',255],['streetscape-trunk',310],
+      ['streetscape-canopy',310],['streetscape-roof',255],['streetscape-sign',220],
+    ]);
+    const viewLimits=[];
+    for (const mesh of meshes) {
+      group.add(mesh);
+      const distance=distanceLimits.get(mesh.name);
+      if(streamingRenderDetails&&distance && !(mesh.name==='streetscape-planter'&&bridgeParts.length)){
+        const matrices=mesh.instanceMatrix.array;
+        const point=mesh.name==='streetscape-canopy'?i=>canopyCellPoint(mesh,i):i=>[matrices[i*16+12],matrices[i*16+14]];
+        viewLimits.push(limitStreetInstances(mesh,point,distance));
+      }
+    }
+    const medium = groundcover.slice(0, 48);
+    const highGroundcover = [...groundcover.slice(48), ...extraGroundcover].slice(0, 96 - medium.length);
+    const highVerges = verges.slice(0, 144 - medium.length - highGroundcover.length);
+    const legacy=[...medium,...highGroundcover,...highVerges];
+    const streetTrees=treeOccupied.map(([x,z])=>({x,z}));
+    const plantsAt=naturalEcology&&ecologyEnabled
+      ? naturalGroundPlants.bind(null,entry,greenAreas,heightAt,streetTrees):null;
+    const capacity=legacy.length+(plantsAt?1600:0);
+    const ecology = {
+      mesh: buildInstancedBoxes(legacy, matGroundcover, 'streetscape-ecology',capacity),
+      mediumCount: medium.length,
+      highCount: medium.length + highGroundcover.length + highVerges.length,
+      counts: { groundcover: medium.length + highGroundcover.length, verges: highVerges.length },
+      plantsAt,legacy,
+    };
+    if (ecology.mesh) {
+      const {mesh}=ecology;
+      ecology.baseBox=mesh.boundingBox.clone();
+      ecology.baseSphere=mesh.boundingSphere.clone();
+      mesh.geometry.setAttribute('groundPlant',new THREE.InstancedBufferAttribute(new Float32Array(capacity*4),4));
+      if(plantsAt){
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        mesh.geometry.getAttribute('groundPlant').setUsage(THREE.DynamicDrawUsage);
+      }
+      ecology.mesh.raycast = () => {};
+      ecology.mesh.count = 0;
+      ecology.mesh.visible = false;
+      group.add(ecology.mesh);
+    }
+    if (group.children.length) entry.group.add(group);
+
+    const details = {
+      group,
+      ecology,
+      eyeLevel:{props:[],signals:[]},
+      treeContacts: trunks.map(({ x, y, z, ry, sy }) => ({
+        x: x + ox, y: y - sy / 2, z: z + oz, yaw: ry, width: 1.3, gradeX: 0, gradeZ: 0,
+      })),
+      historic:{mesh:historicMesh,gates:historic.evidence,memorials:historic.memorials,colliders:historic.colliders,
+        drawCalls:Number(Boolean(historicMesh))},
+      occupancy: [markings, planters, trunks, leaves, accents, roofs, signs, medium, highGroundcover, highVerges,historic.items]
+        .flatMap(items => items.map(item => {
+          const x=ox+item.x,z=oz+item.z;
+          if(item.rx||item.rz){
+            const radius=Math.hypot(item.sx,item.sy,item.sz)/2;
+            return {x,z,radius,minY:item.y-radius,maxY:item.y+radius};
+          }
+          return {x,z,alongX:Math.cos(item.ry??0),alongZ:-Math.sin(item.ry??0),
+            halfAlong:item.sx/2,halfAcross:item.sz/2,minY:item.y-item.sy/2,maxY:item.y+item.sy/2};
+        })),
+      counts: {
+        markings: markings.length,
+        trees: trunks.length,
+        accents: accents.length,
+        roofs: roofs.length,
+        signs: signs.length,
+        drawCalls: meshes.length,
+      },
+    };
+    // Let physical public furniture claim its existing positions before
+    // fitting cosmetic accents. Only one accent buffer is ever allocated.
+    details.viewLimits=viewLimits;
+    function finalizeAccents(){
+      const baseCount=accents.length;
+      if(eyeLevelStreetscape)details.eyeLevel=addEyeLevelStreetscape(entry,{
+        accents,heightAt,surfaceAt,reserved:eyeLevelReserved,openings:entry.groundOpenings,greenAreas,
+        clear:(x,z,r,road,area)=>vergeClear(entry,{x,z,radius:r},road,area) &&
+          !priorGroundProps.some(p=>Math.hypot(p.x+ox-x,p.z+oz-z)<r+Math.hypot(p.sx,p.sz)/2+.16),
+      });
+      const mesh=accents.length?buildInstancedBoxes(accents,matAccent,'streetscape-accent',accents.length+(plantsAt?1600:0)):null;
+      if(mesh){
+        const lightValues=new Float32Array(mesh.instanceMatrix.count*2);
+        for(const [i,item] of accents.entries())lightValues.set([item.glow??0,item.signal??0],i*2);
+        const lights=new THREE.InstancedBufferAttribute(lightValues,2);
+        lights.count=mesh.count;
+        mesh.geometry.setAttribute('streetLight',lights);
+        mesh.geometry.setAttribute('groundPlant',new THREE.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count*4),4));
+        if(baseCount<mesh.count||plantsAt){
+          const full={count:mesh.count,box:mesh.boundingBox,sphere:mesh.boundingSphere};
+          mesh.count=baseCount;
+          mesh.boundingBox=null;
+          mesh.boundingSphere=null;
+          mesh.computeBoundingBox();
+          mesh.computeBoundingSphere();
+          details.accents={mesh,lights,full,base:{count:baseCount,box:mesh.boundingBox,sphere:mesh.boundingSphere}};
+          mesh.count=full.count;
+          mesh.boundingBox=full.box;
+          mesh.boundingSphere=full.sphere;
+        }
+        group.add(mesh);
+        if(!group.parent)entry.group.add(group);
+        ++details.counts.drawCalls;
+      }
+      details.counts.accents=accents.length;
+      delete details.finalizeAccents;
+    }
+    if(deferAccents)details.finalizeAccents=finalizeAccents;
+    else finalizeAccents();
+    return details;
+  }
+
+  function syncAccents(entries,cameraWorld){
+    for(const entry of entries){
+      const accents=entry.streetscape?.accents;
+      if(!accents)continue;
+      const {mesh,lights,base,full}=accents;
+      const size=entry.terrain.size;
+      const dx=Math.max(entry.originX-cameraWorld.x,cameraWorld.x-entry.originX-size,0);
+      const dz=Math.max(entry.originZ-cameraWorld.z,cameraWorld.z-entry.originZ-size,0);
+      const active=Math.hypot(dx,dz)<=128?full:base;
+      if(mesh.count===active.count)continue;
+      // Both ranges share the same GPU buffers and material. Instance
+      // attributes expose the active prefix while retaining their capacity.
+      mesh.count=active.count;
+      lights.count=active.count;
+      mesh.visible=active.count>0;
+      mesh.boundingBox=active.box;
+      mesh.boundingSphere=active.sphere;
+    }
+  }
+
+  const ecologyFrustum=new THREE.Frustum(),viewProjection=new THREE.Matrix4(),worldSphere=new THREE.Sphere();
+  function syncEcology(entries, { quality, cameraWorld, enabled = true, reducedMotion=false,
+    camera,originX=0,originZ=0 }) {
+    groundWind.value=reducedMotion?0:.068;
+    if(camera){
+      camera.updateMatrixWorld();
+      ecologyFrustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+    }
+    const intersects=(entry,sphere)=>{
+      if(!camera||sphere.isEmpty())return false;
+      worldSphere.copy(sphere);
+      worldSphere.center.x+=entry.originX-originX;
+      worldSphere.center.z+=entry.originZ-originZ;
+      return ecologyFrustum.intersectsSphere(worldSphere);
+    };
+    const [countKey, radius, limit] = quality === 'high' ? ['highCount', 160, 3] : ['mediumCount', 100, 2];
+    const candidates = [],fallback=[];
+    for (const entry of entries) {
+      const ecology = (entry.streetscape ?? entry).ecology;
+      if (!ecology?.mesh) continue;
+      const size = entry.terrain?.size ?? 0;
+      const dx = Math.max(entry.originX - cameraWorld.x, cameraWorld.x - entry.originX - size, 0);
+      const dz = Math.max(entry.originZ - cameraWorld.z, cameraWorld.z - entry.originZ - size, 0);
+      const distance = Math.hypot(dx, dz), active = ecology.mesh.visible;
+      if (enabled && quality !== 'low' && distance <= radius + (active ? 15 : 0)) {
+        const candidate={ecology,entry,key:entry.key,score:distance-(active?15:0)};
+        if(ecology[countKey])candidates.push(candidate);
+        else if(ecology.plantsAt)fallback.push(candidate);
+      }
+      ecology.mesh.count = 0;
+      ecology.mesh.visible = false;
+    }
+    const order=(a,b)=>a.score-b.score||String(a.key).localeCompare(String(b.key));
+    const selected=candidates.sort(order).slice(0,limit);
+    const nearestFallback=fallback.sort(order)[0];
+    if(nearestFallback&&(!selected.length||nearestFallback.score<selected[0].score))selected.push(nearestFallback);
+    ecologyEvidence = { chunks: 0, instances: 0, drawCalls: 0 };
+    for (const { ecology,entry } of selected) {
+      const {mesh,plantsAt}=ecology;
+      mesh.count=ecology[countKey];
+      if(plantsAt){
+        const cell=8,x=Math.floor(cameraWorld.x/cell)*cell+cell/2,z=Math.floor(cameraWorld.z/cell)*cell+cell/2;
+        const distance=quality==='high'?68:51;
+        const accent=entry.streetscape?.accents;
+        const shareAccent=Boolean(accent&&accent.mesh.count===accent.full.count&&
+          !intersects(entry,ecology.baseSphere)&&intersects(entry,accent.full.sphere));
+        const target=shareAccent?accent.mesh:mesh;
+        const targetBase=target.count;
+        const key=x+':'+z+':'+quality+':'+shareAccent;
+        if(ecology.viewKey!==key){
+          const near=plantsAt({x,z,distance})
+            .map(p=>({p,d:(p.x-x)**2+(p.z-z)**2})).sort((a,b)=>a.d-b.d);
+          const boxes=[];
+          for(const {p} of near.slice(0,320))boxes.push(...plantBoxes(p,entry.originX,entry.originZ));
+          if(quality==='high'){
+            writeBoxInstances(mesh,ecology.legacy);
+            mesh.geometry.getAttribute('groundPlant').array.fill(0,0,mesh.count*4);
+            mesh.geometry.getAttribute('groundPlant').needsUpdate=true;
+            mesh.instanceMatrix.needsUpdate=true;
+            if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
+          }
+          writeBoxInstances(target,boxes,targetBase);
+          const wind=target.geometry.getAttribute('groundPlant');
+          // High-quality legacy instances can occupy slots used by medium flora.
+          wind.array.fill(0,0,targetBase*4);
+          for(const [i,b] of boxes.entries())wind.array.set(b.wind,(targetBase+i)*4);
+          wind.needsUpdate=true;
+          target.instanceMatrix.needsUpdate=true;
+          if(target.instanceColor)target.instanceColor.needsUpdate=true;
+          ecology.plantCount=boxes.length;
+          ecology.viewKey=key;
+          target.count+=boxes.length;
+          target.boundingBox=null;
+          target.boundingSphere=null;
+          target.computeBoundingBox();
+          target.computeBoundingSphere();
+          const baseBox=shareAccent?accent.full.box:ecology.baseBox;
+          const baseSphere=shareAccent?accent.full.sphere:ecology.baseSphere;
+          target.boundingBox.union(baseBox).expandByScalar(.075);
+          target.boundingSphere.union(baseSphere);
+          if(boxes.length)target.boundingSphere.radius+=.075;
+          ecology.plantBounds={box:target.boundingBox,sphere:target.boundingSphere};
+        }else{
+          target.count+=ecology.plantCount;
+          target.boundingBox=ecology.plantBounds.box;
+          target.boundingSphere=ecology.plantBounds.sphere;
+        }
+        if(shareAccent){
+          accent.lights.count=target.count;
+          mesh.boundingBox=ecology.baseBox;
+          mesh.boundingSphere=ecology.baseSphere;
+        }
+      }
+      mesh.visible=mesh.count>0;
+      if(!mesh.visible)continue;
+      ecologyEvidence.instances += ecology.mesh.count;
+      ecologyEvidence.chunks++;
+      ecologyEvidence.drawCalls++;
+    }
+  }
+
+  function dispose() {
+    labelTexture.dispose();
+    for (const m of sharedMaterials) m.dispose();
+  }
+
+  return {
+    buildChunkDetails,
+    updateSignals,
+    getSignalTime:()=>signalSeconds,
+    syncEcology,
+    syncAccents,
+    setTime,
+    setLightingSample,
+    dispose,
+    evidence: () => ({ timeMode, role: 'expressive-streetscape-visual', ecology: { ...ecologyEvidence } }),
+  };
+}

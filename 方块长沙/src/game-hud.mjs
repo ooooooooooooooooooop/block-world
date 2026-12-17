@@ -1,0 +1,1680 @@
+import { getLocale, html, localizedPack, message, localizedText, preferredGuide, t } from './i18n.mjs';
+import {drawMapNavigation,mapProjection,visibleMapSegments} from './map-navigation.mjs';
+import {ITINERARIES} from './itineraries.mjs';
+import * as storyContent from './story-quests.mjs';
+import {getActiveQuestSummary,NAMED_NPCS} from './story-quests.mjs';
+import {COURT_PORTALS} from './wuyi-place.mjs';
+import {COURT_TRANSIT} from './wuyi-transit.mjs';
+import {canvasFont} from './typography.mjs';
+import {COMPOUND_DRY_GROUND} from './scenic-compounds.mjs';
+import {bearingTo,PHOTO_LOOKOUTS,playerDistrict} from './city-experience.mjs';
+import {buildStampWallEntries,resolvePoiPostcard,resolvePoiSilhouette,resolvePoiStamp,stampDisplayName} from './poi-visuals.mjs';
+import {guideSubjects} from './journey.mjs';
+import {guideDurationSeconds,pickDefaultGuideChapter,resolvePoiGuideChapters} from './audio-guide-v2.mjs';
+import {resolveNpcPortrait} from './city-stories.mjs';
+import {centeredMapRect,drawMetroMarkers,layoutMetroMarkers} from './metro-map-layer.mjs';
+import {SURFACE_METRO_EXITS} from './wuyi-metro-exits.mjs';
+import { formatClockHour } from './time-of-day.mjs';
+import {NOODLE_STYLES} from './food-play.mjs';
+import {RIVER_CATCH_POOL} from './river-play.mjs';
+import {quoteCatch,quoteFishMarketV2} from './fish-market.mjs';
+import {CURRENCY} from './economy-catalog.mjs';
+import {getDeliveryRoute} from './delivery-routes.mjs';
+import {formatEconomyError} from './economy-ui.mjs';
+import {bearingTo as driverBearingTo} from './city-experience.mjs';
+const $ = id => document.getElementById(id);
+
+const FISHING_RARITY_LABELS = Object.freeze({
+  common: '常见',
+  uncommon: '少见',
+  rare: '稀有',
+});
+
+const FISHING_ESCAPE_LINES = Object.freeze({
+  'line-break': '鱼线绷得太紧断了，松手泄力再试一竿。',
+  'hook-slip': '鱼线松了脱钩了，保持张力在安全区再试。',
+  'missed-bite': '慢了一拍，鱼跑了，再甩一竿吧。',
+});
+
+const clamp01 = value => (Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0);
+
+export function formatCatchWeight(weightG) {
+  if (!Number.isFinite(weightG) || weightG <= 0) return '';
+  const grams = Math.round(weightG);
+  const jin = (grams / 500).toFixed(2);
+  return message`${grams}g（${jin}斤）`;
+}
+
+export function formatCaughtSummary(caught, quip = null) {
+  if (!caught) return '';
+  const parts = [localizedPack(caught.name, caught.nameEn)];
+  const weightText = formatCatchWeight(caught.weightG);
+  if (weightText) parts.push(weightText);
+  if (caught.rarity && Object.hasOwn(FISHING_RARITY_LABELS, caught.rarity)) {
+    parts.push(t(FISHING_RARITY_LABELS[caught.rarity]));
+  }
+  const speciesId = caught.speciesId ?? caught.id;
+  const fish = { speciesId, weightG: caught.weightG, lengthCm: caught.lengthCm };
+  const price = caught.ruleVersion === 2 ? quoteFishMarketV2(fish) : quoteCatch(fish);
+  if (price !== null) parts.push(message`参考价 ${price} ${CURRENCY.name}`);
+  const note = quip ?? caught.quip ?? '';
+  if (note) parts.push(t(note));
+  return parts.filter(Boolean).join(' · ');
+}
+
+export function fishingMeterState(river) {
+  const phase = river?.phase ?? 'idle';
+  const rod = river?.rod ?? null;
+  const showCharge = phase === 'charging';
+  const showTension = phase === 'fighting';
+  const showStamina = phase === 'fighting';
+  const charge = clamp01(rod?.charge ?? 0);
+  const tension = clamp01(rod?.tension ?? 0.5);
+  const safeMin = clamp01(rod?.safeMin ?? 0.28);
+  const safeMax = clamp01(rod?.safeMax ?? 0.72);
+  const stamina = clamp01(rod?.stamina ?? 1);
+  const tensionZone = tension < safeMin ? 'slack' : tension > safeMax ? 'danger' : 'safe';
+  return {
+    visible: showCharge || showTension || showStamina,
+    phase,
+    showCharge,
+    charge,
+    showTension,
+    tension,
+    safeMin,
+    safeMax,
+    tensionZone,
+    showStamina,
+    stamina,
+    ...(river?.ruleVersion === 2 && { surgeWarning: showTension && river.hudCue?.telegraph === 'surge-incoming' }),
+  };
+}
+
+function setMeterPercent(el, prop, fraction) {
+  if (!el) return;
+  const pct = `${(clamp01(fraction) * 100).toFixed(1)}%`;
+  if (el.style) el.style[prop] = pct;
+}
+
+export function updateFishingMeter(doc, river) {
+  const meter = doc?.getElementById?.('fishing-meter');
+  if (!meter) return null;
+  const state = fishingMeterState(river);
+  meter.hidden = !state.visible;
+  if (meter.dataset) meter.dataset.phase = state.phase;
+
+  const chargeRow = doc.getElementById?.('fishing-charge');
+  if (chargeRow) {
+    chargeRow.hidden = !state.showCharge;
+    if (chargeRow.dataset) chargeRow.dataset.value = state.charge.toFixed(3);
+    if (chargeRow.style?.setProperty) chargeRow.style.setProperty('--meter-value', `${(state.charge * 100).toFixed(1)}%`);
+    const track = chargeRow.querySelector?.('[role="progressbar"]');
+    track?.setAttribute?.('aria-valuenow', String(Math.round(state.charge * 100)));
+    setMeterPercent(chargeRow.querySelector?.('[data-meter-fill="charge"]'), 'width', state.charge);
+  }
+
+  const tensionRow = doc.getElementById?.('fishing-tension');
+  if (tensionRow) {
+    tensionRow.hidden = !state.showTension;
+    if (tensionRow.dataset) {
+      tensionRow.dataset.value = state.tension.toFixed(3);
+      tensionRow.dataset.zone = state.tensionZone;
+      tensionRow.dataset.safeMin = state.safeMin.toFixed(3);
+      tensionRow.dataset.safeMax = state.safeMax.toFixed(3);
+    }
+    if (tensionRow.style?.setProperty) {
+      tensionRow.style.setProperty('--meter-value', `${(state.tension * 100).toFixed(1)}%`);
+      tensionRow.style.setProperty('--safe-min', `${(state.safeMin * 100).toFixed(1)}%`);
+      tensionRow.style.setProperty('--safe-max', `${(state.safeMax * 100).toFixed(1)}%`);
+    }
+    const track = tensionRow.querySelector?.('[role="progressbar"]');
+    track?.setAttribute?.('aria-valuenow', String(Math.round(state.tension * 100)));
+    const safeZone = tensionRow.querySelector?.('[data-safe-zone]');
+    if (safeZone?.style) {
+      safeZone.style.left = `${(state.safeMin * 100).toFixed(1)}%`;
+      safeZone.style.width = `${(Math.max(0, state.safeMax - state.safeMin) * 100).toFixed(1)}%`;
+    }
+    setMeterPercent(tensionRow.querySelector?.('[data-meter-fill="tension"]'), 'width', state.tension);
+    setMeterPercent(tensionRow.querySelector?.('[data-meter-needle="tension"]'), 'left', state.tension);
+  }
+
+  const staminaRow = doc.getElementById?.('fishing-stamina');
+  if (staminaRow) {
+    staminaRow.hidden = !state.showStamina;
+    if (staminaRow.dataset) staminaRow.dataset.value = state.stamina.toFixed(3);
+    if (staminaRow.style?.setProperty) staminaRow.style.setProperty('--meter-value', `${(state.stamina * 100).toFixed(1)}%`);
+    const track = staminaRow.querySelector?.('[role="progressbar"]');
+    track?.setAttribute?.('aria-valuenow', String(Math.round(state.stamina * 100)));
+    setMeterPercent(staminaRow.querySelector?.('[data-meter-fill="stamina"]'), 'width', state.stamina);
+  }
+
+  return state;
+}
+
+function applyButtonProps(doc, button, item) {
+  if (button.dataset) {
+    button.dataset.streetAction = item.action;
+    if (item.value) button.dataset.value = item.value;
+    else delete button.dataset.value;
+    if (item.holdAction) button.dataset.holdAction = item.holdAction;
+    else delete button.dataset.holdAction;
+    if (item.releaseAction) button.dataset.releaseAction = item.releaseAction;
+    else delete button.dataset.releaseAction;
+  }
+  if (item.pressed !== undefined) button.setAttribute?.('aria-pressed', item.pressed ? 'true' : 'false');
+  else button.removeAttribute?.('aria-pressed');
+  if (item.key) button.setAttribute?.('aria-keyshortcuts', 'E');
+  else button.removeAttribute?.('aria-keyshortcuts');
+
+  const labelEl = button.querySelector?.('[data-button-label]');
+  if (labelEl) {
+    if (labelEl.textContent !== item.label) labelEl.textContent = item.label;
+  } else if (typeof doc?.createElement === 'function' && typeof button.replaceChildren === 'function') {
+    const nodes = [];
+    if (item.key) {
+      const hint = doc.createElement('kbd');
+      hint.textContent = 'E';
+      nodes.push(hint);
+    }
+    const span = doc.createElement('span');
+    if (span.dataset) span.dataset.buttonLabel = '';
+    span.textContent = item.label;
+    nodes.push(span);
+    button.replaceChildren(...nodes);
+  } else {
+    button.textContent = item.label;
+  }
+}
+
+export function syncFishingHud(doc, state) {
+  const bar = doc?.getElementById?.('street-life-bar');
+  if (!bar) return null;
+  const controls = streetPlayControls(state ?? {});
+  const meter = updateFishingMeter(doc, state?.spot?.interactionKind === 'river-fishing' ? state.river : null);
+  const hasVisible = Boolean(controls.buttons.length || controls.line || meter?.visible);
+  bar.hidden = !hasVisible;
+
+  const lineEl = doc.getElementById?.('street-life-line');
+  if (lineEl) {
+    lineEl.hidden = !controls.line;
+    if (lineEl.textContent !== controls.line) lineEl.textContent = controls.line;
+  }
+
+  const actionsEl = doc.getElementById?.('street-life-actions');
+  if (actionsEl) {
+    const existing = Array.from(actionsEl.children ?? []);
+    const sameShape = existing.length === controls.buttons.length
+      && controls.buttons.every((item, index) => (
+        existing[index]?.dataset?.streetAction === item.action
+        && (existing[index]?.dataset?.value ?? '') === (item.value ?? '')
+      ));
+    if (sameShape) {
+      controls.buttons.forEach((item, index) => applyButtonProps(doc, existing[index], item));
+    } else if (typeof doc.createElement === 'function' && typeof actionsEl.replaceChildren === 'function') {
+      const nextButtons = controls.buttons.map(item => {
+        const button = doc.createElement('button');
+        button.type = 'button';
+        applyButtonProps(doc, button, item);
+        return button;
+      });
+      actionsEl.replaceChildren(...nextButtons);
+    }
+  }
+  return { ...controls, meter };
+}
+
+export function taxiRideControls(ride){
+  const empty={line:'',buttons:[]};
+  if(!ride)return empty;
+  const button=(action,label,key=false)=>({action,label:t(label),key});
+  const errors={
+    INSUFFICIENT_FUNDS:'余额不足，无法支付车费。',
+    insufficient_funds:'余额不足，无法支付车费。',
+    TAXI_HAIL_ROAD_REQUIRED:'请在可接驾的主路或街道旁呼叫巡游出租车。',
+    INVALID_TAXI_ROUTE:'未找到可通车的路线，请换一个上下车地点。',
+    TAXI_WALK_REQUIRED:'请先下车，再呼叫出租车。',
+  };
+  if(ride.error)return {line:errors[ride.error]?t(errors[ride.error]):formatEconomyError(ride.error),
+    buttons:ride.settlement?[button('taxi-retry','重试支付')]:[]};
+  if(ride.status==='planning')return {...empty,line:t('正在规划接驾路线')};
+  if(ride.status==='dispatching'||ride.status==='arriving'){
+    return {line:t(ride.status==='dispatching'?'正在派车':'司机正在前往接驾点'),
+      buttons:[button('taxi-cancel','取消叫车')]};
+  }
+  if(ride.status==='boarding'){
+    return {line:t('车辆已到达'),buttons:[button('taxi-board','上车',true),button('taxi-cancel','取消叫车')]};
+  }
+  if(ride.status==='settled')return {...empty,line:message`已支付车费 ${ride.fareYuan} 长沙币`};
+  if(ride.status==='unpaid')return {line:t('有一笔车费待支付'),buttons:[button('taxi-retry','重试支付')]};
+  if(ride.settlement)return {...empty,line:t('正在结算车费')};
+  if(ride.status!=='riding')return empty;
+  const fare=message`计价器 · ${ride.distanceKm.toFixed(2)} km · ${ride.fareYuan} 长沙币`;
+  return {line:ride.pullingOver?`${fare} · ${t('正在靠边停车')}`:fare,
+    buttons:ride.pullingOver?[]:[button('taxi-exit','路边下车',true)]};
+}
+
+export function streetPlayControls(state){
+  const buttons=[];
+  const add=(action,label,options={})=>buttons.push({action,label,...options});
+  const stop=label=>add('exit',t(label));
+  let line=localizedText(state.line);
+  const {spot,candidate,food,river,held,order,toy}=state;
+  if(state.venue){
+    const {venue,inside,station,atExit}=state.venue;
+    line=t(venue.name);
+    if(!inside)add('venue-enter',t('进店'),{key:true,value:venue.portalId});
+    else{
+      if(station)add('venue-service',t(station.id==='pickup'?'取餐':'柜台服务'),{key:true,value:station.id});
+      if(atExit)add('venue-exit',t('出门'),{key:!station});
+      if(!station&&!atExit)line='';
+    }
+    return {line,buttons};
+  }
+  if(spot){
+    if(spot.interactionKind==='river-bench'){
+      line=t(river?.bench?.line??'');
+      add('interact',t('起身'),{key:true});
+    }else if(spot.interactionKind==='river-fishing'){
+      const phase=river?.phase??'idle';
+      if(phase==='caught'){
+        line=formatCaughtSummary(river.catch,river.quip);
+        if(river?.catch?.kind!=='souvenir')add('keep',t('收入鱼篓'),{key:true});
+        add('hold',t('举起来'));
+        add('release',t('放回湘江'));
+      }else if(phase==='charging'){
+        line=t('蓄力中，松开甩竿。');
+        add('cast',t('松开抛竿'),{key:true,pressed:true,holdAction:'charge-start',releaseAction:'cast'});
+      }else if(phase==='casting'){
+        line=t('甩竿中…');
+      }else if(phase==='waiting'){
+        line=t('浮漂随江水晃悠，耐心等鱼咬钩。');
+      }else if(phase==='biting'){
+        line=t('浮漂沉了，快提竿！');
+        add('hook',t('提竿！'),{key:true});
+      }else if(phase==='fighting'){
+        line=fishingMeterState(river).surgeWarning
+          ? `⚠ ${t('鱼要急冲，松手泄力！')}`
+          : t('溜鱼中：按住收线，松开泄力，把张力稳在安全区。');
+        add('reel',t('按住收线'),{key:true,holdAction:'reel-start',releaseAction:'reel-stop'});
+      }else if(phase==='escaped'){
+        line=t(FISHING_ESCAPE_LINES[river?.escapeReason]??'这条鱼溜走了，再甩一竿吧。');
+        add('cast',t('再甩一竿'),{key:true,holdAction:'charge-start',releaseAction:'cast'});
+      }else{
+        line=river?.quip?t(river.quip):t('按住蓄力抛竿，松开即可甩入湘江。');
+        add('cast',t('蓄力抛竿'),{key:true,holdAction:'charge-start',releaseAction:'cast'});
+      }
+      stop('收竿');
+    }else if(spot.kind==='tea'){
+      add('interact',t('端杯热茶'),{key:true});
+      stop('离开');
+    }else if(order?.phase==='cooking'){
+      if(order.interactionKind==='food-noodles'){
+        for(const option of NOODLE_STYLES)add('noodles',localizedPack(option.labelZh,option.labelEn),{value:option.id,pressed:order.noodleStyle===option.id});
+      }
+      for(const choice of food?.choices??[])add('select',localizedPack(choice.labelZh,choice.labelEn),
+        {value:choice.id,pressed:(order.selections??[]).includes(choice.id)});
+      add('plate',t('端碗'),{key:true});
+      stop('取消接单');
+    }else if(order?.phase==='ready'){
+      add('deliver',t('交付'),{key:true});
+      stop('取消接单');
+    }else{
+      if(food?.phase==='idle'){
+        for(const option of NOODLE_STYLES)add('noodles',localizedPack(option.labelZh,option.labelEn),{value:option.id});
+        add('accept-order',t('接单'));
+      }else if(food?.phase==='frying'||food?.phase==='boiling'){
+        line=t(food.phase==='frying'?'油锅滋滋响…':'米粉在汤里翻滚…');
+      }else{
+        for(const choice of food?.choices??[])add('select',localizedPack(choice.labelZh,choice.labelEn),
+          {value:choice.id,pressed:(food?.selections??[]).includes(choice.id)});
+        add('interact',t('端碗'),{key:true});
+      }
+      stop('收摊');
+    }
+  }else{
+    if(candidate){
+      const label={'food-stinky-tofu':'炸臭豆腐','food-noodles':'嗦碗粉',
+        'river-fishing':'湘江垂钓','river-bench':'坐下'}[candidate.interactionKind]??'湘韵茶铺';
+      add('interact',t(label),{key:true});
+      if(candidate.interactionKind?.startsWith('food-')&&(!order||order.phase==='idle')){
+        add('accept-order',t('接单'));
+      }
+    }
+    if(order?.phase==='ready'){
+      add('deliver',t('交付'),{key:!candidate});
+    }
+    if(held){
+      if(held.kind==='food')add('bite',t('恰一口'));
+      if(held.kind==='food'||held.kind==='tea'||held.kind==='drink'||held.giftable)add('share',t('递给旁人'));
+      if(held.kind==='toy'||held.usable)add('use-toy',t('使用玩具'));
+      add('stow',t('收起手持物'));
+    }
+    if(toy&&!buttons.some(button=>button.action==='use-toy')){
+      add('use-toy',t('使用玩具'));
+    }
+  }
+  return {buttons,line};
+}
+const escape = text => String(text??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const subjectName = s => ({'527545451':t('长沙国金中心 T2'),'527545453':t('长沙国金中心 T1')}[s.key?.replace(/^osm:(?:way\/)?/,'')] || s.name);
+const formatDistance = m => m<1000?message`${Math.round(m)} 米`:message`${(m/1000).toFixed(1)} 公里`;
+const passageEntry=COURT_PORTALS.find(portal=>portal.id==='6C');
+const hall=COURT_TRANSIT.paths.find(path=>path.spaceId==='wuyi-station-ne');
+const foyer=COURT_TRANSIT.paths.find(path=>path.spaceId==='wuyi-portal-6D');
+const passagePath=[
+  [passageEntry.connectorEndX+.4,passageEntry.joinZ],[hall.points[0][0],passageEntry.joinZ],
+  ...hall.points,...foyer.points.slice(1,-1),
+];
+const reversePassagePath=[...passagePath].reverse();
+const streetLookout=PHOTO_LOOKOUTS.find(goal=>goal.id==='photo:heiwado').observationWorld;
+
+function nextPassagePoint(state,points){
+  let next=1,nearest=Infinity;
+  for(let i=1;i<points.length;i++){
+    const [x,z]=points[i-1], [endX,endZ]=points[i], dx=endX-x,dz=endZ-z;
+    const projection=Math.max(0,Math.min(1,((state.x-x)*dx+(state.z-z)*dz)/(dx*dx+dz*dz)));
+    const distance=Math.hypot(state.x-x-projection*dx,state.z-z-projection*dz);
+    if(distance<=nearest){nearest=distance;next=i;}
+  }
+  if(next<points.length-1&&Math.hypot(state.x-points[next][0],state.z-points[next][1])<.6)next++;
+  const [x,z]=points[next];
+  return {x,z};
+}
+
+export function storyObjective(journey,state) {
+  if(!journey?.getQuest)return null;
+  const summary=getActiveQuestSummary(journey,getLocale());
+  if(!summary)return null;
+  const quest=journey.getQuest(summary.id);
+  let world=summary.anchor, target=summary.npcName;
+  if(summary.phase==='awaiting-photo'){
+    world=streetLookout;target=t('平和堂取景点');
+  }else if(summary.npcId==='chen'&&!quest.crossedPassage){
+    if(!quest.passageStart){
+      world=passageEntry;target=t('下沉广场 6C 门厅');
+    }else{
+      const reverse=quest.passageStart.space==='wuyi-portal-6D';
+      world=nextPassagePoint(state,reverse?reversePassagePath:passagePath);
+      target=quest.visitedHall
+        ? reverse?t('下沉广场 6C 门厅'):localizedText({zh:'6D 门厅',en:'6D foyer'})
+        : t('五一广场站公共连接');
+    }
+  }
+  const bearing=bearingTo(state,world);
+  return {...summary,...bearing,world,target,waypoint:`${target} · ${t(bearing.label)} · ${formatDistance(bearing.distance)}`};
+}
+
+const cityChapters={
+  'orange-isle':["沿洲头的步道，看看江水如何把楼、树和人的倒影连在一起。","到了望江亭，回头才看清这一程一直有江水作伴。",["从拱极楼前出发，让楼影给这一卷开头。","在江神庙外停步，听水声绕过树梢。","沿海关公廨外的游道，找一扇朝江的窗。","走到正门，再回望刚刚走过的洲岸。","美孚洋行外，老墙的颜色在江光里浅了一层。","走到洲中段，换一边听风。","在唐生智公馆外，把树荫留进画面。","经过都市圈展示馆，隔江辨认城市的轮廓。","走到非遗馆前，想一想哪门手艺值得带回家讲。","站在青年雕塑前，留一点天空给仰望的人。","望江亭外，把最后一阵江风也记下来。"]],
+  'yuelu-mountain':["从书院门口入山，让桥影和亭檐带路。","到麓山寺外，山脚的书声仿佛还在树间。",["从书院门前起步，收一笔门楣的线条。","风雩亭前停一停，看看石桥下的光。","连桥把博物馆和园路接在一幅画里。","爱晚亭的檐角，从枝叶间露出一小截。","沿麓山寺东侧慢行，把最后一段留给山风。"]],
+  'yanghu-wetland':["从园路走向湖岸，沿着水鸟眼里的天际线散步。","绕到湖的另一边，白鹭塔成了给来路定位的记号。",["在南侧园路放慢脚步，等水面从草叶间露出来。","西南湖岸的波纹，把天光分成细细的亮线。","在前场回望白鹭塔，塔影和湖岸各占半幅。","走上东岸步桥，看桥栏的影子落进水里。","东北侧桥上再看一眼，记住今天的水色。"]],
+  'houhu-art-park':["从东岸进来，把后湖当作一册打开的写生簿。","过了云裳桥，翻到写生簿最后一页，湖面还在换颜色。",["东岸小路走近水边，先给湖面留出空白。","艺术中心外，试着用几根直线勾出墙面。","贴着东侧湖岸走，把倒影当成第二幅画。","在云裳桥东北端，看岸线怎样折进桥影。","到了西南岛岸，转身给来时的桥留个侧影。"]],
+  'old-town':[
+    '从潮宗街的巷口出发，沿老街追一盏收摊后还亮着的灯。',
+    '走到天心阁回望，来时那几条小巷已经连成了一幅老城夜图。',
+    ['顺着潮宗街的石板路，听老城开场。','太平街拐角，铺面和门楣把街景收进窄窄一框。','走到贾谊故居，热闹的街里多了一处可以停步的院落。','到了坡子街，脚步慢下来，闻闻食摊飘来的香。','都正街的屋檐把视线引向下一段窄巷。','站到天心阁下，回想路上那盏没熄的灯。'],
+  ],
+  'xiangjiang-night':[
+    '沿江往南走，看看灯是怎样一盏一盏交给湘江的。',
+    '回头看，江阁与岸线的灯影已经在水上连成一条光带。',
+    ['从航务局旧址起步，把江岸当作取景框的一边。','走到杜甫江阁，抬头看看屋檐外那一段江面。','在风光带贴着江走，让两岸灯影进入同一个画面。','橘子洲到了，江水从两边绕过脚下。'],
+  ],
+  'yanghu-houhu-ride':[
+    '从湿地的风里出发，沿途把水、建筑和画室收进一趟骑行。',
+    '从洋湖的水生植物到后湖的画室，这一路有四种看长沙的方式。',
+    ['先在洋湖水边骑一段，记下路边的风声。','到影像艺术馆停一停，换一个角度看建筑的边线。','美术馆临水的一面，把天空和湖色一起借进来。','抵达后湖，把脚步留给巷里的画室。'],
+  ],
+  'xiangjiang-culture':[
+    '从博物馆出发，隔江接上橘子洲和岳麓书院。三站各留一段自己的见闻。',
+    '从博物馆、江心到书院，长沙的几段故事在这条路上接了起来。',
+    ['先在博物馆门前停步，想一件最想看的藏品。','到橘子洲望向两岸，听江声接过上一站的故事。','走到岳麓书院，把最后一页留给院门里的书声。'],
+  ],
+};
+const chapterByStop=new Map(ITINERARIES.flatMap(trip=>
+  trip.stops.map((stop,index)=>[stop.key,cityChapters[trip.id][2][index]])));
+
+export function itineraryChapter(id,stopKey) {
+  const chapter=Object.hasOwn(cityChapters,id)?cityChapters[id]:null;
+  return {intro:t(chapter?.[0]??'按顺序前往这条路线上的各站。'),
+    ending:t(chapter?.[1]??'已到达最后一站，路线已记入星城手账。'),
+    reflection:t(chapterByStop.get(stopKey)??'')};
+}
+
+export function itineraryFinale(receipt,data,scores) {
+  if(receipt.kind!=='itinerary')return null;
+  const trip=ITINERARIES.find(item=>item.id===receipt.id);
+  if(!trip)return null;
+  const stars=Math.max(0,...[...scores].map(shot=>shot.stars));
+  const distance=formatDistance((data.distance??0)+(data.distanceRidden??0));
+  const named=Object.keys(NAMED_NPCS).filter(id=>data.npcMemory?.[id]?.met).length;
+  const cityCover={'old-town':'cs-a-2025-0251','xiangjiang-night':'cs-prd-8fd28c3acb',
+    'yanghu-houhu-ride':'cs-a-2025-0068','xiangjiang-culture':'cs-a-2025-0023'}[trip.id];
+  const cover=cityCover?`/assets/ui/postcards/${cityCover}.webp`:`/assets/ui/banners/${trip.id}.webp`;
+  return {title:t(trip.title),cover,ending:itineraryChapter(trip.id).ending,stats:[
+    message`累计出行里程 ${distance}`,
+    message`路线到达 ${trip.stops.length}/${trip.stops.length} 站`,
+    stars?message`最高照片评分 ${'★'.repeat(stars)}`:t('尚无摄影评分'),
+    message`已遇具名街坊 ${named}/${Object.keys(NAMED_NPCS).length} 位`,
+  ]};
+}
+
+const weatherName = weather => t({clear:'晴天',mist:'薄雾',rain:'小雨'}[weather] ?? '晴天');
+
+export function formatWorldTimeText(stateOrClock) {
+  const clock = stateOrClock?.clock ?? stateOrClock;
+  const timeText = Number.isFinite(clock?.hour) && clock.phase
+    ? `${formatClockHour(clock.hour)} · ${t(clock.phase)}`
+    : ({ day: t('白天'), sunset: t('黄昏'), night: t('夜晚') }[stateOrClock?.time ?? clock?.time] || t('白天'));
+  if (clock?.kind === 'realtime') return timeText;
+  return `${timeText} · ${weatherName(stateOrClock?.weather ?? clock?.weather)}`;
+}
+
+const phonePanelButtons = {
+  'car-dealer':'shop-button', wallet:'wallet-button', garage:'inventory-button',
+  map:'map-button', friends:'friends-button', bag:'inventory-button',
+  album:'album-button', settings:'settings-button',
+};
+
+export function driverJobLine(job,position){
+  if(!job)return '';
+  if(job.status==='paid'){
+    const {fareYuan,rating,ratingReasons}=job.settlement;
+    const reasons=ratingReasons.map(reason=>{
+      const brakes=/^急刹 (\d+) 次$/.exec(reason);
+      return brakes?message`急刹 ${Number(brakes[1])} 次`:t(reason);
+    }).join(' · ');
+    return `${t('车费毛收入')} +${fareYuan} ${t(CURRENCY.name)} · ${t('乘客评价')} ${rating}/5 · ${reasons}`;
+  }
+  if(['arrived','settling'].includes(job.status))return t('乘客已下车，正在结算车费。');
+  if(!['pickup','onboard','driving'].includes(job.status)||!position)return '';
+  const target=job.status==='pickup'?job.order.pickup:job.order.destination;
+  const {distance,label}=driverBearingTo(position,target);
+  const instruction=t(job.status==='pickup'?'前往上车点':'送乘客到目的地');
+  return `${instruction} · ${t(label)} ${Math.round(distance)} m`;
+}
+
+function bindPhone(listeners, refreshDelivery) {
+  const shell = $('smartphone-shell');
+  if (typeof shell?.showModal !== 'function') return;
+  const toggle = $('phone-toggle'), home = $('phone-home'), view = $('phone-app-view');
+  const title = $('phone-app-title'), content = $('phone-app-content'), board = $('delivery-board');
+  const deliveryParent = board.parentElement, deliveryNext = board.nextElementSibling;
+  const options = {signal:listeners.signal};
+
+  function placePhoneDelivery(target) {
+    if (target) target.replaceChildren(board);
+    else if (shell.contains(board)) {
+      deliveryParent.insertBefore(board, deliveryNext);
+    } else return;
+    refreshDelivery();
+  }
+  function showHome() {
+    placePhoneDelivery(null);
+    content.replaceChildren();
+    view.hidden = true;
+    home.hidden = false;
+  }
+  function resetPhone() {
+    toggle.setAttribute('aria-expanded', 'false');
+    if (!view.hidden) showHome();
+  }
+  function closePhone() {
+    if (shell.open) shell.close();
+    resetPhone();
+  }
+  toggle.addEventListener('click', () => {
+    if (shell.open) return;
+    if (document.pointerLockElement) document.exitPointerLock();
+    shell.showModal();
+    toggle.setAttribute('aria-expanded', 'true');
+  }, options);
+  shell.addEventListener('close', () => {
+    if (!shell.open) resetPhone();
+  }, options);
+  shell.addEventListener('click', event => {
+    if (event.target === shell) closePhone();
+    const button = event.target.closest('[data-phone-app]');
+    if (!button) return;
+    const appId = button.dataset.phoneApp;
+    if (!shell.dispatchEvent(new CustomEvent('phone-app-open', {
+      bubbles:true, cancelable:true, detail:{appId, closePhone, content},
+    }))) return;
+    const panelButton = phonePanelButtons[appId] && $(phonePanelButtons[appId]);
+    if (panelButton) {
+      closePhone();
+      panelButton.click();
+    } else if (appId === 'delivery') {
+      home.hidden = true;
+      view.hidden = false;
+      title.textContent = button.lastElementChild.textContent;
+      placePhoneDelivery(content);
+      title.focus();
+    }
+  }, options);
+  $('phone-home-button').addEventListener('click', () => {
+    if (view.hidden) closePhone();
+    else {
+      showHome();
+      home.querySelector('button').focus();
+    }
+  }, options);
+  shell.addEventListener('keydown', event => event.stopPropagation(), options);
+  return { closePhone, placePhoneDelivery };
+}
+
+// The phone map mirrors the existing live map, including the route and floor layer.
+export function paintPhoneMap(target, source = $('mini-map')) {
+  if (!target || !source?.width || !source.height) return;
+  if (target.width !== source.width) target.width = source.width;
+  if (target.height !== source.height) target.height = source.height;
+  target.getContext('2d')?.drawImage(source, 0, 0);
+}
+
+export function classifyPostcardSeries(visuals, postcardOrId) {
+  const id = typeof postcardOrId === 'string' ? postcardOrId : postcardOrId?.id;
+  if (!id) return 'watercolor';
+  if (resolvePoiStamp(visuals, id)) return 'pixel';
+  return /^(?:cs-|photo:)/.test(id) ? 'pixel' : 'watercolor';
+}
+
+export function postcardSeriesLabel(series) {
+  return series === 'pixel' ? t('像素手账') : t('风貌手绘');
+}
+
+export function stampNameMarkup(name, { breakLines = false } = {}) {
+  const parts=stampDisplayName(t(name));
+  return parts.length<=1?escape(parts[0]??''):
+    parts.map(part=>`<span class="stamp-name-part">${escape(part)}</span>`).join(breakLines?'<br>':'<wbr>');
+}
+
+export function routeProgressText({remainingMeters,estimatedSeconds,phase,stopReason}) {
+  const remaining=phase==='arrived'?t('已走完路线'):message`剩余 ${formatDistance(remainingMeters)} · 约 ${Math.max(1,Math.ceil(estimatedSeconds/60))} 分钟步行`;
+  if(!stopReason)return remaining;
+  const next={
+    'chunk-loading':'等前方地图加载后继续。',
+    'chunk-unavailable':'等地图恢复后再试。',
+    'vehicle-collision':'等车辆通过后继续。',
+    'route-level-mismatch':'沿楼梯或通道到达对应楼层，再重新规划。',
+    'route-start-off-road':'走到附近道路后，取消当前路线并重新规划。',
+  }[stopReason.code];
+  return next
+    ? `${remaining}\n${t(stopReason.message || '路线暂时受阻。')} ${t(next)}`
+    : `${remaining}\n${t('路线暂时受阻。')}`;
+}
+
+export function layoutNextStop(route, stop, active, project, size, protectedRects) {
+  const key=stop?.key??stop?.id, destination=route?.destination?.world;
+  if(!key||!active||active.paused||active.receipts?.[key]||
+     active.order[active.index]!==key||route?.reachable!==true||
+     (route.itineraryStopKey??route.stopKey??route.stopId)!==key||
+     ![destination?.x,destination?.z].every(Number.isFinite))return null;
+  const [x,y]=project(destination.x,destination.z);
+  if(x<0||y<0||x>size||y>size){
+    const center=size/2,dx=x-center,dy=y-center;
+    // Allow clearance for the arrow outline, north mark and scale at corners.
+    const t=(center-30)/Math.max(Math.abs(dx),Math.abs(dy));
+    return {x:center+dx*t,y:center+dy*t,angle:Math.atan2(dy,dx),label:message`下一站 · ${stop.name}`};
+  }
+  const clearance=11, clamp=value=>Math.max(clearance,Math.min(size-clearance,value));
+  const xs=[clamp(x)],ys=[clamp(y)];
+  for(const rect of protectedRects){
+    xs.push(clamp(rect.x-clearance),clamp(rect.x+rect.width+clearance));
+    ys.push(clamp(rect.y-clearance),clamp(rect.y+rect.height+clearance));
+  }
+  let marker=null,distance=Infinity;
+  for(const cx of xs)for(const cy of ys){
+    const offset=Math.hypot(cx-x,cy-y);
+    if(offset>=distance||protectedRects.some(r=>cx>r.x-clearance&&cx<r.x+r.width+clearance&&
+       cy>r.y-clearance&&cy<r.y+r.height+clearance))continue;
+    marker={x:cx,y:cy,angle:null,label:''};distance=offset;
+  }
+  return marker;
+}
+
+export function updateNextStopLabel(element, marker) {
+  const label=marker?.label??'';
+  element.hidden=!label;
+  if(element.textContent!==label)element.textContent=label;
+}
+
+function drawNextStop(c, marker) {
+  c.save();c.translate(marker.x,marker.y);c.beginPath();
+  if(marker.angle===null)c.arc(0,0,7,0,Math.PI*2);
+  else {
+    c.rotate(marker.angle);
+    c.moveTo(9,0);c.lineTo(-6,-6);c.lineTo(-3,0);c.lineTo(-6,6);c.closePath();
+    c.fillStyle='#741996';c.fill();
+  }
+  c.lineJoin='round';c.lineWidth=5;c.strokeStyle='#fff5fd';c.stroke();
+  c.lineWidth=2.5;c.strokeStyle='#741996';c.stroke();c.restore();
+}
+
+export const MAP_MIN_SCALE = 0.0002;
+export const MAP_MAX_SCALE = 3;
+export const MAP_PLACE_CLUSTER_SCALE = .04;
+
+export function formatMapScaleText(scale, barPx = 80, { underground = false } = {}) {
+  const safeScale = Number.isFinite(scale) && scale > 0 ? scale : MAP_MIN_SCALE;
+  const meters = barPx / safeScale;
+  const roundedMeters = Math.max(1, Math.round(meters));
+  if (underground) return `${roundedMeters} m`;
+  return `${(meters / 1000).toFixed(1)} km`;
+}
+
+function collectUndergroundBounds(underground) {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  const include = (p) => {
+    const x = Array.isArray(p) ? p[0] : p?.x;
+    const z = Array.isArray(p) ? p[1] : p?.z;
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  };
+  for (const passage of underground?.passages ?? []) {
+    for (const p of passage.polygon ?? []) include(p);
+    for (const p of passage.points ?? []) include(p);
+  }
+  const exitPoints = [];
+  for (const exit of underground?.exits ?? []) {
+    const pt = exit?.point;
+    if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.z)) continue;
+    include(pt);
+    exitPoints.push(pt);
+  }
+  if (!Number.isFinite(minX)) return null;
+  return { minX, maxX, minZ, maxZ, exitPoints };
+}
+
+export function undergroundBadgeText(underground) {
+  if(!underground?.level)return '';
+  if(underground.level==='sunken')return t('下沉层');
+  if(underground.level==='stairs')return t('地下通道');
+  const active=underground.passages?.find(p=>p.id===underground.spaceId);
+  if(active?.sourceFloor==='B1')return t('地下 · B1');
+  if(active?.sourceFloor==='G2')return t('地下 · G2');
+  return t('地下 · B1/G2');
+}
+
+function undergroundBadgeCandidates(underground) {
+  const full=undergroundBadgeText(underground);
+  if(!full)return [];
+  const list=[full];
+  const push=text=>{if(text&&!list.includes(text))list.push(text);};
+  if(underground.level==='sunken'){
+    push(getLocale()==='en'?'Sunk':'下沉');
+  }else if(underground.level==='stairs'){
+    push(getLocale()==='en'?'Stairs':'通道');
+    push('UG');
+  }else{
+    const active=underground.passages?.find(p=>p.id===underground.spaceId);
+    const levelStr=String(underground.level??'');
+    const floor=active?.sourceFloor==='B1'||active?.sourceFloor==='G2'
+      ? active.sourceFloor
+      : (/\b(B1|G2)\b/i.test(levelStr)?levelStr.match(/\b(B1|G2)\b/i)[1].toUpperCase():'');
+    if(floor){
+      push(floor);
+    }else{
+      push('B1/G2');
+      push('G2');
+    }
+  }
+  return list;
+}
+
+export function computeUndergroundMapView(underground, width = 800, height = 500, { minScale = MAP_MIN_SCALE, maxScale = MAP_MAX_SCALE, padding = 72 } = {}) {
+  if(!underground?.level||!underground.passages?.length)return null;
+  const bounds=collectUndergroundBounds(underground);
+  if(!bounds)return null;
+  const {minX,maxX,minZ,maxZ}=bounds;
+  const w=Number.isFinite(width)&&width>0?width:800;
+  const h=Number.isFinite(height)&&height>0?height:500;
+  const spanX=Math.max(12,maxX-minX);
+  const spanZ=Math.max(12,maxZ-minZ);
+  const usableW=Math.max(80,w-padding*2);
+  const usableH=Math.max(80,h-padding*2);
+  const fitScale=Math.min(usableW/spanX,usableH/spanZ)*0.85;
+  const scale=Math.max(minScale,Math.min(maxScale,fitScale));
+  return {cx:(minX+maxX)/2,cz:(minZ+maxZ)/2,scale};
+}
+
+export function isUndergroundMapActive(underground) {
+  return Boolean(underground?.level && underground.passages?.length);
+}
+
+export function computeMinimapScale(size, underground = null) {
+  const s = Number.isFinite(size) && size > 0 ? size : 196;
+  const surfaceScale = s / 440;
+  if (!isUndergroundMapActive(underground)) return surfaceScale;
+  const bounds = collectUndergroundBounds(underground);
+  const span = bounds ? Math.max(12, bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ) : 34;
+  const fitScale = (s * 0.48) / span;
+  const exitPoints = bounds?.exitPoints ?? [];
+  let minExitDist = Infinity;
+  for (let i = 0; i < exitPoints.length; i += 1) {
+    for (let j = i + 1; j < exitPoints.length; j += 1) {
+      const d = Math.hypot(exitPoints[j].x - exitPoints[i].x, exitPoints[j].z - exitPoints[i].z);
+      if (d > 1e-3 && d < minExitDist) minExitDist = d;
+    }
+  }
+  const exitScale = Number.isFinite(minExitDist) ? 9 / minExitDist : 0;
+  const maxScale = s <= 100 ? 2.4 : 3.2;
+  return Math.max(surfaceScale, Math.min(maxScale, Math.max(fitScale, exitScale)));
+}
+
+export function computeMinimapView(size, state, underground = null) {
+  const s = Number.isFinite(size) && size > 0 ? size : 196;
+  const active = isUndergroundMapActive(underground);
+  const scale = computeMinimapScale(s, active ? underground : null);
+  const fallbackX = Number.isFinite(state?.x) ? state.x : 0;
+  const fallbackZ = Number.isFinite(state?.z) ? state.z : 0;
+  if (!active) return { cx: fallbackX, cz: fallbackZ, scale };
+  const bounds = collectUndergroundBounds(underground);
+  if (!bounds) return { cx: fallbackX, cz: fallbackZ, scale };
+  return { cx: (bounds.minX + bounds.maxX) / 2, cz: (bounds.minZ + bounds.maxZ) / 2, scale };
+}
+
+function computeMinimapScaleBar(size, scale, undergroundActive) {
+  if (!undergroundActive) {
+    return {
+      label: t('100米'),
+      x: size - 57,
+      y: size - 17,
+      width: 50,
+      height: 11,
+      centered: false,
+    };
+  }
+  const targetW = size <= 100 ? 36 : 50;
+  const minW = 28;
+  const maxW = Math.max(minW, size - 16);
+  const candidates = [5, 10, 15, 20, 25, 30, 40, 50, 100];
+  let bestMeters = null;
+  let bestDiff = Infinity;
+  for (const m of candidates) {
+    const w = Math.round(m * scale);
+    if (w < minW || w > maxW) continue;
+    const diff = Math.abs(w - targetW);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestMeters = m;
+    }
+  }
+  const meters = bestMeters ?? Math.max(1, Math.round(targetW / scale));
+  const width = Math.max(minW, Math.min(maxW, Math.round(meters * scale)));
+  const padRight = size <= 100 ? 4 : 6;
+  const x = Math.max(4, size - width - padRight);
+  return {
+    label: formatDistance(meters),
+    x,
+    y: size - 17,
+    width: Math.min(width, size - x - 2),
+    height: 11,
+    centered: true,
+  };
+}
+
+export function createUndergroundMapFocusState() {
+  let autoFocused = false;
+  let savedSurfaceView = null;
+  const cloneView = (view) => (
+    view && Number.isFinite(view.cx) && Number.isFinite(view.cz) && Number.isFinite(view.scale)
+      ? { cx: view.cx, cz: view.cz, scale: view.scale }
+      : null
+  );
+  const consumeSurfaceView = () => {
+    const restored = savedSurfaceView;
+    savedSurfaceView = null;
+    return restored ? { ...restored } : null;
+  };
+  return {
+    sync(underground, targetView = null) {
+      if (!isUndergroundMapActive(underground)) {
+        autoFocused = false;
+        const restored = consumeSurfaceView();
+        if (restored && targetView) {
+          targetView.cx = restored.cx;
+          targetView.cz = restored.cz;
+          targetView.scale = restored.scale;
+        }
+        return restored;
+      }
+      return null;
+    },
+    shouldAutoFocus(underground) {
+      if (!isUndergroundMapActive(underground)) {
+        autoFocused = false;
+        return false;
+      }
+      return !autoFocused;
+    },
+    markFocused(surfaceView = null) {
+      if (!savedSurfaceView) savedSurfaceView = cloneView(surfaceView);
+      autoFocused = true;
+    },
+    hasSavedSurfaceView() {
+      return Boolean(savedSurfaceView);
+    },
+    isAutoFocused() {
+      return autoFocused;
+    },
+    reset() {
+      autoFocused = false;
+      savedSurfaceView = null;
+    },
+  };
+}
+
+function rectsOverlap(a, b, pad = 0) {
+  return a.x-pad<b.x+b.width&&b.x-pad<a.x+a.width&&a.y-pad<b.y+b.height&&b.y-pad<a.y+a.height;
+}
+
+export function layoutMapPlaces(places,{project,width,height,scale,selectedId,protectedRects=[]}) {
+  const markers=[];
+  for(const place of places){
+    if(place.id===selectedId||!place.world)continue;
+    const [x,y]=project(place.world.x,place.world.z);
+    if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||y<0||x>width||y>height)continue;
+    const group=scale<MAP_PLACE_CLUSTER_SCALE&&markers.find(marker=>Math.hypot(x-marker.x,y-marker.y)<20);
+    if(group)group.places.push(place);
+    else markers.push({x,y,places:[place]});
+  }
+  const occupied=[...protectedRects];
+  return markers.flatMap(marker=>{
+    const radius=marker.places.length>1?12:7;
+    for(const [dx,dy] of [[0,0],[0,-24],[24,0],[0,24],[-24,0],[24,-24],[24,24],[-24,24],[-24,-24],[0,-48],[48,0],[0,48],[-48,0]]){
+      const rect=centeredMapRect(marker.x+dx,marker.y+dy,radius*2,radius*2);
+      if(occupied.some(other=>rectsOverlap(rect,other,1)))continue;
+      if((dx||dy)&&(rect.x<0||rect.y<0||rect.x+rect.width>width||rect.y+rect.height>height))continue;
+      occupied.push(rect);
+      return [{...marker,rect,radius}];
+    }
+    return [];
+  });
+}
+
+export function pickMapMarker(markers,x,y) {
+  return markers.find(({rect})=>x>=rect.x&&y>=rect.y&&x<=rect.x+rect.width&&y<=rect.y+rect.height);
+}
+
+function rectEdgePoint(rect, tx, ty) {
+  const cx=rect.x+rect.width/2,cy=rect.y+rect.height/2,dx=tx-cx,dy=ty-cy;
+  if(Math.hypot(dx,dy)<1e-6)return [cx,cy];
+  const scale=1/Math.max(Math.abs(dx)/(rect.width/2),Math.abs(dy)/(rect.height/2));
+  return scale>=1?[tx,ty]:[cx+dx*scale,cy+dy*scale];
+}
+
+function undergroundBadgeAvoidRects(underground, width) {
+  if(!Number.isFinite(width))return [];
+  const badge=measureUndergroundMapBadge(null,underground,{width,y:5});
+  if(!badge)return [];
+  const rects=[{x:badge.x,y:Math.max(0,badge.y-1),width:badge.width,height:badge.height+2}];
+  if(width>=320)rects.push({x:10,y:10,width:badge.width+6,height:20});
+  return rects;
+}
+
+export function layoutUndergroundExitLabels(exits, {project,width,height,protectedRects=[],margin=2,gap=3}={}) {
+  const items=[];
+  for(const exit of exits??[]){
+    if(!exit?.point||!Number.isFinite(exit.point.x)||!Number.isFinite(exit.point.z))continue;
+    const [ex,ey]=project(exit.point.x,exit.point.z);
+    if(ex<-16||ey<-16||ex>width+16||ey>height+16)continue;
+    const label=String(exit.label??exit.id??'');
+    items.push({id:exit.id,label,ex,ey,bw:Math.min(width-2*margin,Math.max(22,label.length*7+8)),bh:14});
+  }
+  if(!items.length)return [];
+  const mx=items.reduce((sum,p)=>sum+p.ex,0)/items.length;
+  const my=items.reduce((sum,p)=>sum+p.ey,0)/items.length;
+  const clampRect=(cx,cy,bw,bh)=>({
+    x:Math.max(margin,Math.min(width-bw-margin,cx-bw/2)),
+    y:Math.max(margin,Math.min(height-bh-margin,cy-bh/2)),
+    width:bw,height:bh,
+  });
+  const inBounds=r=>r.x>=margin-1e-6&&r.y>=margin-1e-6&&r.x+r.width<=width-margin+1e-6&&r.y+r.height<=height-margin+1e-6;
+  const coversDot=(r,pad=3)=>items.some(p=>p.ex>=r.x-pad&&p.ex<=r.x+r.width+pad&&p.ey>=r.y-pad&&p.ey<=r.y+r.height+pad);
+  const placed=[];
+  for(let i=0;i<items.length;i++){
+    const item=items[i];
+    const crowded=items.some((o,j)=>j!==i&&Math.abs(o.ex-item.ex)<(item.bw+o.bw)/2+gap+2&&Math.abs(o.ey-item.ey)<(item.bh+o.bh)/2+gap+2);
+    const vx=item.ex-mx,vy=item.ey-my,len=Math.hypot(vx,vy);
+    let ux,uy;
+    if(len>1e-3){ux=vx/len;uy=vy/len;}
+    else if(items.length>1){const a=Math.PI+(i*Math.PI*2)/items.length;ux=Math.cos(a);uy=Math.sin(a);}
+    else{ux=0;uy=-1;}
+    const candidates=[];
+    if(!crowded)candidates.push([0,0]);
+    const radii=[Math.max(item.bw/2+8,item.bh/2+8),24,30,38,48];
+    const angles=[0,.55,-.55,1.15,-1.15,Math.PI/2,-Math.PI/2,2.2,-2.2,Math.PI];
+    for(const r of radii){
+      for(const a of angles){
+        const ca=Math.cos(a),sa=Math.sin(a);
+        candidates.push([(ux*ca-uy*sa)*r,(ux*sa+uy*ca)*r]);
+      }
+    }
+    candidates.push([0,-20],[0,20],[-24,0],[24,0],[-24,-18],[24,-18],[-24,18],[24,18],[0,-34],[0,34],[-38,0],[38,0]);
+    const pick=(checkDots,checkProtected,pad)=>{
+      for(const [dx,dy] of candidates){
+        const rect=clampRect(item.ex+dx,item.ey+dy,item.bw,item.bh);
+        if(!inBounds(rect))continue;
+        if(placed.some(p=>rectsOverlap(rect,p.rect,pad)))continue;
+        if(checkProtected&&protectedRects.some(r=>rectsOverlap(rect,r,1)))continue;
+        if(checkDots&&coversDot(rect,3))continue;
+        return rect;
+      }
+      return null;
+    };
+    let rect=pick(true,true,gap)||pick(false,true,1);
+    if(!rect){
+      let best=null,bestDist=Infinity;
+      for(let gy=margin;gy<=height-item.bh-margin;gy+=6){
+        for(let gx=margin;gx<=width-item.bw-margin;gx+=6){
+          const r={x:gx,y:gy,width:item.bw,height:item.bh};
+          if(placed.some(p=>rectsOverlap(r,p.rect,1))||protectedRects.some(pr=>rectsOverlap(r,pr,0)))continue;
+          const d=Math.hypot(gx+item.bw/2-item.ex,gy+item.bh/2-item.ey);
+          if(d<bestDist){bestDist=d;best=r;}
+        }
+      }
+      rect=best||pick(false,false,1)||clampRect(item.ex,item.ey,item.bw,item.bh);
+    }
+    placed.push({id:item.id,label:item.label,anchor:[item.ex,item.ey],rect,leaderFrom:rectEdgePoint(rect,item.ex,item.ey)});
+  }
+  return placed;
+}
+
+export function drawUndergroundMapLayer(c, underground, {project,width,height,font=canvasFont(10,700),protectedRects,avoidRects,passages=true,exits=true,onExitLayout}={}) {
+  if(!underground?.level||!underground.passages?.length||(!passages&&!exits))return false;
+  c.save();
+  if(typeof c.rect==='function'&&typeof c.clip==='function'){c.beginPath();c.rect(0,0,width,height);c.clip();}
+  if(passages){
+    for(const passage of underground.passages){
+      if(passage.polygon?.length>=3){
+        c.beginPath();
+        passage.polygon.forEach((p,i)=>{const q=Array.isArray(p)?project(p[0],p[1]):project(p.x,p.z);i?c.lineTo(...q):c.moveTo(...q);});
+        c.closePath();
+        const active=passage.id===underground.spaceId;
+        c.fillStyle=active?'rgba(20, 62, 74, 0.86)':'rgba(26, 46, 56, 0.72)';
+        c.fill();
+        c.lineWidth=active?2:1.5;
+        c.strokeStyle=active?'#88e3ec':'#58b4c0';
+        c.stroke();
+      }
+      if(passage.points?.length>=2){
+        c.beginPath();
+        passage.points.forEach((p,i)=>{const q=Array.isArray(p)?project(p[0],p[1]):project(p.x,p.z);i?c.lineTo(...q):c.moveTo(...q);});
+        c.setLineDash([4,3]);c.lineWidth=1.5;c.strokeStyle='#c8f6fa';c.stroke();c.setLineDash([]);
+      }
+    }
+  }
+  if(exits){
+    const avoid=[...(protectedRects??[]),...(avoidRects??[]),...undergroundBadgeAvoidRects(underground,width)];
+    const exitLayouts=layoutUndergroundExitLabels(underground.exits,{project,width,height,protectedRects:avoid});
+    onExitLayout?.(exitLayouts);
+    for(const item of exitLayouts){
+      const [ex,ey]=item.anchor,[lx,ly]=item.leaderFrom;
+      if(Math.hypot(ex-lx,ey-ly)>.5){
+        c.beginPath();c.moveTo(lx,ly);c.lineTo(ex,ey);
+        c.lineWidth=1;c.strokeStyle='#a8f0f6';c.stroke();
+      }
+      if(typeof c.arc==='function'){
+        c.beginPath();c.arc(ex,ey,2.5,0,Math.PI*2);
+        c.fillStyle='#a8f0f6';c.fill();
+        c.lineWidth=1;c.strokeStyle='#103440';c.stroke();
+      }else{
+        c.fillStyle='#a8f0f6';c.fillRect(ex-2,ey-2,4,4);
+      }
+    }
+    c.font=font;c.textAlign='center';c.textBaseline='middle';
+    for(const item of exitLayouts){
+      const {x:rx,y:ry,width:bw,height:bh}=item.rect;
+      c.fillStyle='#184e5e';c.fillRect(rx,ry,bw,bh);
+      c.strokeStyle='#a8f0f6';c.lineWidth=1;c.strokeRect(rx+.5,ry+.5,bw-1,bh-1);
+      c.fillStyle='#f4feff';c.fillText(item.label,rx+bw/2,ry+bh/2);
+    }
+  }
+  c.restore();
+  return true;
+}
+
+export function measureUndergroundMapBadge(c, underground, {width,x,y=5,font=canvasFont(10,700)}={}) {
+  const candidates=undergroundBadgeCandidates(underground);
+  if(!candidates.length)return null;
+  const hasWidth=Number.isFinite(width)&&width>0;
+  const fixedX=Number.isFinite(x);
+  const minX=hasWidth&&width<=100?22:28;
+  const padRight=hasWidth&&width<=100?3:6;
+  const maxW=hasWidth?Math.max(0,width-(fixedX?x:minX)-padRight):Infinity;
+  const measure=text=>(c&&typeof c.measureText==='function'?c.measureText(text).width:text.length*7);
+  let saved=false;
+  if(c&&typeof c.measureText==='function'){
+    if(typeof c.save==='function'){c.save();saved=true;}
+    c.font=font;
+  }
+  let chosen=null;
+  try{
+    for(const cand of candidates){
+      const textW=measure(cand);
+      for(const padX of [12,6,4]){
+        const bw=Math.ceil(textW+padX);
+        if(bw<=maxW){
+          chosen={label:cand,bw};
+          break;
+        }
+      }
+      if(chosen)break;
+    }
+    if(!chosen){
+      const fallback=candidates[candidates.length-1];
+      const rawBw=Math.ceil(measure(fallback)+4);
+      chosen={label:fallback,bw:hasWidth?Math.min(rawBw,Math.max(0,maxW)):rawBw};
+    }
+  }finally{
+    if(saved&&typeof c.restore==='function')c.restore();
+  }
+  const bh=16;
+  let bw=chosen.bw;
+  let bx=fixedX?x:Math.max(minX,(width||0)-bw-padRight);
+  if(hasWidth){
+    if(bx<0)bx=0;
+    if(bx+bw>width){
+      if(!fixedX)bx=Math.max(0,width-bw-padRight);
+      if(bx+bw>width)bw=Math.max(0,width-bx);
+    }
+  }
+  return {x:bx,y,width:bw,height:bh,label:chosen.label};
+}
+
+export function drawUndergroundMapBadge(c, underground, {width,x,y=5,font=canvasFont(10,700)}={}) {
+  const rect=measureUndergroundMapBadge(c,underground,{width,x,y,font});
+  if(!rect)return null;
+  const {x:bx,width:bw,height:bh,label}=rect;
+  c.save();
+  c.font=font;
+  c.fillStyle='#163d4a';c.fillRect(bx,y,bw,bh);
+  c.strokeStyle='#7ad8e3';c.lineWidth=1;c.strokeRect(bx+.5,y+.5,bw-1,bh-1);
+  c.fillStyle='#f2fdff';c.textAlign='center';c.textBaseline='middle';
+  c.fillText(label,bx+bw/2,y+bh/2);
+  c.restore();
+  return rect;
+}
+
+const CHALLENGE_STATUS = Object.freeze({
+  invited: '骑行比拼邀请已发出',
+  staging: '骑到起点准备出发',
+  racing: '骑行比拼进行中',
+  finished: '骑行比拼已结束',
+  declined: '骑行比拼邀请已谢绝',
+  cancelled: '骑行比拼已取消',
+  left: '对方已离开骑行比拼',
+  expired: '骑行比拼已超时',
+});
+
+export function deliveryHudTarget(state, run, route) {
+  if (run?.status !== 'active' || route?.routeId !== run.routeId) return null;
+  const point = route.checkpoints[run.nextCheckpoint] ?? route.checkpoints.at(-1);
+  if (!point || !Number.isFinite(state?.x) || !Number.isFinite(state?.z)) return null;
+  const {label, distance} = bearingTo(state, point);
+  const destination = route.checkpoints.at(-1);
+  const routeName = t(route.name);
+  const name = point === destination ? message`${routeName}交货点` : message`${routeName}途经点`;
+  return {point, destination, line: `${name} · ${t(label)} · ${formatDistance(distance)}`};
+}
+
+export function deliveryMapMarker(project, point, size, origin = [size / 2, size / 2]) {
+  const [x, y] = project(point.x, point.z);
+  const [originX, originY] = origin;
+  const dx = x - originX, dy = y - originY;
+  const margin = 10;
+  const limit = (delta, start) => delta === 0 ? Infinity : (delta > 0 ? size - margin - start : margin - start) / delta;
+  const ratio = Math.min(1, limit(dx, originX), limit(dy, originY));
+  return {x: originX + ratio * dx, y: originY + ratio * dy, angle: Math.atan2(dy, dx), offMap: ratio < 1};
+}
+
+function paintDeliveryMarker(c, marker, waypoint) {
+  c.save();
+  c.translate(marker.x, marker.y);
+  c.fillStyle = waypoint ? '#eaf9ff' : '#56d9ee';
+  c.strokeStyle = '#163845';
+  c.lineWidth = 2;
+  if (marker.offMap) {
+    c.rotate(marker.angle);
+    c.beginPath(); c.moveTo(6, 0); c.lineTo(-4, -4); c.lineTo(-4, 4); c.closePath();
+    c.fill(); c.stroke();
+  } else {
+    c.fillRect(-4, -4, 8, 8);
+    c.strokeRect(-4, -4, 8, 8);
+  }
+  c.restore();
+}
+
+export function createRideHud({
+  doc = globalThis.document, getDeliveryState = () => null, onDeliveryAction = () => {},
+  getRideChallenge = () => null, onRideChallengeAction = () => {},
+} = {}) {
+  const listeners = new AbortController();
+  const el = id => doc?.getElementById(id);
+  const board = el('delivery-board'), toggle = el('delivery-toggle'), action = el('delivery-action');
+  const offers = el('delivery-offers'), cancel = el('delivery-cancel'), direction = el('delivery-direction');
+  const challengeAction = el('ride-challenge-action');
+  let expanded = false, directionHidden = false, runId = null, lastState = null;
+  let challenge = null, acceptedChallenge = null, dismissedChallenge = null, lastOffers = null, deliveryAction = null;
+  const listen = (node, fn) => node?.addEventListener('click', fn, {signal: listeners.signal});
+  const visible = (node, show) => { if (node && node.hidden === show) node.hidden = !show; };
+  const write = (node, text) => { if (node && node.textContent !== text) node.textContent = text; };
+  const attribute = (node, name, value) => {
+    if (typeof node?.setAttribute !== 'function') return;
+    if (typeof node.getAttribute !== 'function' || node.getAttribute(name) !== value) node.setAttribute(name, value);
+  };
+  listen(toggle, () => { expanded = !expanded; update(lastState); });
+  listen(direction, () => { directionHidden = !directionHidden; update(lastState); });
+  listen(cancel, () => { if (runId) void onDeliveryAction('cancel', runId); });
+  listen(action, () => { if (deliveryAction && runId) void onDeliveryAction(deliveryAction, runId); });
+  listen(offers, event => {
+    const button = event.target.closest('[data-delivery-route]');
+    if (button && !button.disabled) void onDeliveryAction('begin', button.dataset.deliveryRoute);
+  });
+  listen(challengeAction, () => {
+    if (!challenge) return;
+    if (['invited','staging','racing'].includes(challenge.status)) {
+      void onRideChallengeAction('cancel', challenge.challengeId);
+    } else {
+      dismissedChallenge = challenge.challengeId;
+      update(lastState);
+    }
+  });
+  function update(state) {
+    lastState = state;
+    const riding = state?.mobility?.mode === 'ride' && !state.photoMode && !state.inTransit;
+    visible(el('touch-brake'), Boolean(riding));
+    visible(el('touch-wheelie'), Boolean(riding && state.mobility.vehicleKind === 'scooter'));
+    const delivery = getDeliveryState();
+    const {run, route = getDeliveryRoute(run?.routeId)} = delivery ?? {};
+    const active = run?.status === 'active';
+    const insidePhone = Boolean(board?.closest?.('#smartphone-shell') || board?.parentElement?.id === 'phone-app-content');
+    const nextRunId = active ? run.runId : null;
+    if (runId !== nextRunId) {
+      if (el('delivery-details')?.contains?.(doc.activeElement)) toggle?.focus();
+      expanded = false;
+      directionHidden = false;
+      runId = nextRunId;
+    }
+    const availableOffers = delivery?.offers ?? [];
+    board?.toggleAttribute?.('data-delivery-idle', !active && !delivery?.completed && !delivery?.errorCode);
+    visible(board, Boolean(insidePhone || active || availableOffers.length || delivery?.errorCode || delivery?.completed));
+    visible(el('delivery-details'), insidePhone || expanded);
+    attribute(toggle, 'aria-expanded', String(insidePhone || expanded));
+    const target = active && !directionHidden ? deliveryHudTarget(state, run, route) : null;
+    const status = el('delivery-status');
+    const completed = delivery?.completed;
+    const line = target?.line ?? (active && !directionHidden ? t('配送进行中') : completed
+      ? message`配送完成，获得 ${completed.reward} ${t(CURRENCY.name)}。` : '');
+    visible(status, Boolean(line));
+    write(status, line);
+    attribute(status, 'title', line);
+    visible(cancel, active);
+    visible(direction, active);
+    attribute(direction, 'aria-pressed', String(directionHidden));
+    write(direction, t(directionHidden ? '显示配送方向' : '隐藏配送方向'));
+    deliveryAction = active && (delivery?.canComplete ? 'complete' : delivery?.advancePending ? 'retry' : null);
+    visible(action, Boolean(deliveryAction));
+    write(action, t(deliveryAction === 'retry' ? '重试检查点' : '交货'));
+    const feedback = el('delivery-feedback');
+    const error = delivery?.errorCode ? formatEconomyError(delivery.errorCode) : '';
+    visible(feedback, Boolean(error));
+    write(feedback, error);
+    const offerMarkup = !active ? availableOffers.map(offer => {
+      const label = `${t(offer.name)} · ${formatDistance(offer.length)} · ${offer.reward} ${t(CURRENCY.name)}`;
+      return `<button type="button" data-delivery-route="${escape(offer.routeId)}"${offer.canPickup === false ? ' disabled' : ''}>${escape(message`接单：${label}`)}</button>`;
+    }).join('') || (insidePhone ? html`<p>附近暂无可接配送单</p>` : '') : '';
+    if (offers && offerMarkup !== lastOffers) {
+      offers.innerHTML = offerMarkup;
+      lastOffers = offerMarkup;
+    }
+    challenge = getRideChallenge();
+    const statusLabel = CHALLENGE_STATUS[challenge?.status];
+    const involved = Boolean(challenge?.selfId && challenge.participantIds?.includes(challenge.selfId));
+    if (!challenge) acceptedChallenge = null;
+    else if (involved && ['staging','racing','finished'].includes(challenge.status)) acceptedChallenge = challenge.challengeId;
+    const show = Boolean(statusLabel && involved &&
+      (challenge.participantIds[0] === challenge.selfId || acceptedChallenge === challenge.challengeId) &&
+      challenge.challengeId !== dismissedChallenge);
+    const inviting = challenge?.inviting === true;
+    visible(el('ride-challenge'), show || inviting);
+    visible(challengeAction, show);
+    if (show) {
+      const raceRoute = getDeliveryRoute(challenge.route?.id);
+      const timeMs = challenge.riders?.find(rider => rider.peerId === challenge.selfId)?.timeMs;
+      const result = challenge.status === 'finished' && Number.isFinite(timeMs)
+        ? message`${(timeMs / 1000).toFixed(2)} 秒` : '';
+      const won = challenge.status === 'finished' && challenge.winnerId === challenge.selfId ? t('你赢了') : '';
+      const vehicle = challenge.ride?.kind === 'scooter' ? t('电驴') : challenge.ride?.kind === 'bike' ? t('单车') : '';
+      write(el('ride-challenge-status'), [raceRoute && t(raceRoute.name), t(statusLabel), vehicle, result, won].filter(Boolean).join(' · '));
+      write(challengeAction, t(['invited','staging','racing'].includes(challenge.status) ? '退出比拼' : '关闭'));
+    } else if (inviting) {
+      write(el('ride-challenge-status'), t(CHALLENGE_STATUS.invited));
+    }
+    return target;
+  }
+  return {update, dispose: () => listeners.abort()};
+}
+
+export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,onPostcard=()=>{},narratives=null,narrativesEn=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null,getTrail=()=>null,getDeliveryState,onDeliveryAction,getRideChallenge,onRideChallengeAction}) {
+  let signature='',statsSignature='',poiVisuals=null,pack6Art=initialPack6Art,lastTime='day';
+  const selectedChapters=new Map();
+  const listeners=new AbortController();
+  const rideHud=createRideHud({getDeliveryState,onDeliveryAction,getRideChallenge,onRideChallengeAction});
+  let lastHudState;
+  const phone=bindPhone(listeners,()=>rideHud.update(lastHudState));
+  let miniBase, miniBaseKey='', miniFrameKey='', miniSegmentsKey=[], miniRoute=[], miniTrail=[];
+  const listen=(id,fn)=>{const el=$(id);if(el)el.addEventListener('click',fn,{signal:listeners.signal});};
+  function resolveHudGuide(poiId,timeMode=lastTime,guideState=getGuideState(),{preferPlaying=true}={}){
+    const chapters=resolvePoiGuideChapters(audioGuidesV2,audioGuides,poiId,audioGuidesEn);
+    if(!chapters.length)return {chapters:[],active:null};
+    if(preferPlaying&&['loading','playing'].includes(guideState?.status)){
+      const playing=chapters.find(c=>c.entry.id===guideState.id);
+      if(playing)return {chapters,active:playing};
+    }
+    const chosen=selectedChapters.get(poiId);
+    const active=(chosen&&chapters.find(c=>c.chapter===chosen))||preferredGuide(chapters)||pickDefaultGuideChapter(chapters,timeMode);
+    return {chapters,active};
+  }
+  listen('task-list',e=>{
+    const button=e.target.closest('[data-track]');if(button)onTrack(button.dataset.track||null);
+  });
+  listen('encounter-list',e=>{
+    const button=e.target.closest('[data-voice-path]');
+    if(button?.dataset.voicePath)void onVoiceClip(button.dataset.voicePath);
+  });
+  listen('guide-subjects',e=>{const button=e.target.closest('[data-photo-id]');if(button)onPhoto(button.dataset.photoId);});
+  listen('guide-postcards',e=>{
+    const button=e.target.closest('[data-postcard-id]');
+    if(!button)return;
+    const postcard=resolvePoiPostcard(poiVisuals,button.dataset.postcardId);
+    if(postcard)onPostcard(postcard,button);
+  });
+  listen('guide-places',e=>{
+    const postcardButton=e.target.closest('[data-postcard-id]');
+    if(postcardButton){
+      const postcard=resolvePoiPostcard(poiVisuals,postcardButton.dataset.postcardId);
+      if(postcard)onPostcard(postcard,postcardButton);
+      return;
+    }
+    const tab=e.target.closest('[data-guide-chapter]');
+    if(tab){
+      const poiId=tab.dataset.guidePoi,chapter=tab.dataset.guideChapter;
+      if(!poiId||!chapter)return;
+      selectedChapters.set(poiId,chapter);
+      const {active}=resolveHudGuide(poiId,lastTime,getGuideState(),{preferPlaying:false});
+      if(active?.entry){
+        const cur=getGuideState();
+        if(!(cur?.id===active.entry.id&&['loading','playing'].includes(cur?.status)))void onGuide(active.entry);
+      }
+      signature='';if(world&&getJourney())update(world.getState());
+      return;
+    }
+    const button=e.target.closest('[data-guide-poi],[data-guide-id]');
+    if(!button)return;
+    const poiId=button.dataset.guidePoi||button.dataset.guideId;
+    const {active}=resolveHudGuide(poiId,lastTime);
+    if(active?.entry)void onGuide(active.entry);
+  });
+  function goalTitle(goal){
+    return goal.type==='visit'&&getLocale()==='en'?message`走近${goal.short}`:t(goal.title);
+  }
+  function row(g,selected=false){
+    const detail=getLocale()==='en'&&g.type==='visit'
+      ? narrativesEn?.byId?.[g.poiId]?.detail||t('沿可通行的道路走近并停留，留下到访记录；入口以现场通行条件为准。')
+      : t(g.detail);
+    return `<li class="${g.done?'done':''}${selected?' selected':''}"><span class="goal-check">${g.done?'✓':g.type==='photo'?'▣':'◇'}</span><div><strong>${escape(goalTitle(g))}</strong><small>${g.done?t('已留下记录'):escape(detail)}</small><span class="lookout-bearing">${escape(t(g.label||''))} · ${formatDistance(g.distance||0)}${g.type==='photo'?t(' · 摄影'):t(' · 到访')}</span></div><button class="track-lookout" data-track="${selected?'':escape(g.id)}" aria-label="${selected?t('取消关注'):(t('关注')+escape(goalTitle(g)))}">${selected?t('取消'):t('关注')}</button></li>`;}
+  function update(state){
+    lastHudState=state;
+    const drinkLine=$('drink-status');
+    if(drinkLine){
+      const {status,statusRemainingMs}=world?.getStreetToyState?.()??{};
+      let label='';
+      if(Number.isFinite(statusRemainingMs)&&statusRemainingMs>0){
+        const seconds=Math.ceil(statusRemainingMs/1000);
+        if(status==='warm')label=message`鲜奶茶余韵 · 剩 ${seconds}s`;
+        if(status==='cool')label=message`冰饮清爽 · 剩 ${seconds}s`;
+      }
+      drinkLine.hidden=!label;
+      if(drinkLine.textContent!==label)drinkLine.textContent=label;
+    }
+    const deliveryTarget=rideHud.update(state);
+    const journey=getJourney();
+    if(!journey)return;
+    journey.observeDistance(state.distanceWalked);const data=journey.snapshot();
+    const narrativeById=localizedPack(narratives,narrativesEn)?.byId??narratives;
+    const nearest=pois.find(p=>p.id===state.nearestPoi?.id);
+    $('place-name').textContent=state.place?`${t(state.place.name)}${state.place.level?' · '+t(state.place.level):''}`:state.arrivals?.length?t(state.arrivals[0].name):nearest&&state.nearestPoi.distance<350?message`${nearest.name}附近`:t('长沙街头');
+    $('district-name').textContent=!state.place&&nearest?.district?message`长沙 · ${t(playerDistrict(nearest.district))}`:t('长沙市');
+    const worldTimeEl=$('world-time');
+    const mapTime = Number.isFinite(state.clock?.hour)
+      ? `${formatClockHour(state.clock.hour)} · ${weatherName(state.weather ?? state.clock.weather)}`
+      : formatWorldTimeText(state);
+    if (worldTimeEl.textContent !== mapTime) worldTimeEl.textContent = mapTime;
+    if(worldTimeEl.dataset)worldTimeEl.dataset.weather=state.weather||state.clock?.weather||'clear';
+    $('compass-direction').textContent=[t('北'),t('东北'),t('东'),t('东南'),t('南'),t('西南'),t('西'),t('西北')][((Math.round(state.yaw/(Math.PI/4))%8)+8)%8];
+    const nearby=experience.nearby(state,data),tracked=experience.tracked(data,state);
+    const trackedRow=tracked&&tracked.type!=='photo'?{...tracked,...bearingTo(state,tracked.world)}:null;
+    const timeMode=state.time||'day';
+    if(timeMode!==lastTime){lastTime=timeMode;selectedChapters.clear();}
+    const guideState=getGuideState();
+    const next=JSON.stringify([nearby.map(g=>[g.id,g.done,Math.round(g.distance/10),g.label]),data.trackedTarget,trackedRow?.id??null,Object.keys(data.photos),data.photoStamps,Object.keys(data.discoveries),Object.keys(data.encounters),timeMode,guideState?.id,guideState?.status,[...selectedChapters.entries()],poiVisuals?.postcards?.length??0]);
+    const stats=html`<div><strong>${formatDistance(data.distance)}</strong><span>步行里程</span></div><div><strong>${formatDistance(data.distanceRidden??0)}</strong><span>骑行里程</span></div><div><strong>${message`${Object.keys(data.photos).length} 张`}</strong><span>留下的照片</span></div><div><strong>${message`${Object.keys(data.discoveries).length} 处`}</strong><span>到访地点</span></div><div><strong>${message`${Object.keys(data.encounters).length} 位`}</strong><span>街角相遇</span></div>`;
+    if(stats!==statsSignature){statsSignature=stats;$('journey-stats').innerHTML=stats;}
+    if(next!==signature){signature=next;
+      $('task-list').innerHTML=nearby.map(g=>row(g,g.id===trackedRow?.id)).join('')||html`<li>附近暂无可选地点，可在城市地图上选择目的地。</li>`;
+      $('task-summary').textContent=trackedRow?message`正在关注：${goalTitle(trackedRow)} · 随时可以更换`:t('可选择目的地，也可以沿街随意走走。');
+      const achieved=Object.values(data.discoveries).map(p=>{const n=narrativeById?.[p.id];return {stamp:n?.stamp||message`${p.name}足迹`,stampNote:n?.stampNote??''};});
+      const stampWall=buildStampWallEntries(poiVisuals,Object.keys(data.discoveries)).filter(stamp=>!PHOTO_LOOKOUTS.some(goal=>goal.id===stamp.id));
+      if(stampWall.length){
+        $('travel-stamps').className='stamp-wall';
+        $('travel-stamps').innerHTML=html`<p class="stamp-wall-heading">街区印章</p>`+stampWall.map((stamp,index)=>{
+          const silhouette=!stamp.visited?resolvePoiSilhouette(poiVisuals,stamp.id):null;
+          const imgSrc=silhouette?silhouette.path:stamp.path;
+          const imgAttrs=silhouette?` class="is-silhouette" data-fallback-src="/${escape(stamp.path)}"`:'';
+          return html`<article class="stamp-wall-entry ${stamp.visited?'visited':'unvisited'} tilt-${index%3}"><span class="stamp-paper"><img${imgAttrs} src="/${escape(imgSrc)}" alt="${escape(message`${stamp.name}印章`)}" loading="lazy" decoding="async" width="128" height="128"></span><strong>${stampNameMarkup(stamp.name)}</strong><small>${stamp.visited?t('已盖章'):t('待盖章')}</small></article>`;
+        }).join('');
+      }else{
+        $('travel-stamps').className='';
+        $('travel-stamps').innerHTML=achieved.map(g=>`<span class="travel-stamp"${g.stampNote?` title="${escape(t(g.stampNote))}"`:''}>${escape(t(g.stamp))}${g.stampNote?`<small class="stamp-note">${escape(t(g.stampNote))}</small>`:''}</span>`).join('')||html`<p class="empty-note">手账会记录去过的地方和拍下的照片。</p>`;
+      }
+      $('travel-stamps').innerHTML+=html`<section class="photo-stamp-wall" aria-label="照片印章"><h4 class="stamp-wall-heading">照片印章</h4>${PHOTO_LOOKOUTS.map(goal=>{
+        const stamped=data.photoStamps?.includes(goal.id),visual=resolvePoiStamp(poiVisuals,goal.id);
+        const silhouette=!stamped&&visual?resolvePoiSilhouette(poiVisuals,goal.id):null;
+        const imgSrc=silhouette?silhouette.path:visual?.path;
+        const imgAttrs=silhouette?` class="is-silhouette" data-fallback-src="/${escape(visual.path)}"`:'';
+        return `<article class="stamp-wall-entry ${stamped?'visited':'unvisited'}" data-photo-stamp-id="${escape(goal.id)}"><span class="stamp-paper">${visual?`<img${imgAttrs} src="/${escape(imgSrc)}" alt="" loading="lazy" decoding="async" width="128" height="128">`:`<span class="photo-stamp-seal">${stampNameMarkup(goal.stamp,{breakLines:true})}</span>`}</span><strong>${stampNameMarkup(goal.short)}</strong><small title="${escape(t(goal.detail))}">${stamped?t('已盖章'):t('待盖章')}</small></article>`;
+      }).join('')}</section>`;
+      if(typeof $('travel-stamps').querySelectorAll==='function'){
+        for(const img of $('travel-stamps').querySelectorAll('img.is-silhouette[data-fallback-src]')){
+          img.addEventListener('error',()=>{
+            const fallback=img.dataset.fallbackSrc;
+            img.classList.remove('is-silhouette');
+            delete img.dataset.fallbackSrc;
+            if(fallback)img.src=fallback;
+          },{once:true});
+        }
+      }
+      $('encounter-list').innerHTML=Object.values(data.encounters).map(e=>{
+        const portrait=e.portraitPath?{path:e.portraitPath,name:e.name}:resolveNpcPortrait(pack6Art,e.roleKey||e.role||e.name,e.npcSeed??e.id);
+        return `<article class="field-card encounter-card">${portrait?html`<div class="npc-portrait-frame"><img src="/${escape(portrait.path)}" alt="${escape(message`${portrait.name||e.name}立绘`)}" width="58" height="58" loading="lazy" decoding="async"></div>`:''}<div class="encounter-body"><small>${escape(t(e.place))}</small><h3>${escape(t(e.name))}</h3><p>${escape(e.message)}</p>${e.greetingAudioPath?html`<button type="button" class="secondary encounter-voice-button" data-voice-path="${escape(e.greetingAudioPath)}">重听市民语音</button>`:''}</div></article>`;
+      }).join('')||html`<p class="empty-note">路上遇见人时，可以聊聊、问方向，或邀请合影。</p>`;
+      const subjects=guideSubjects(data),discoveries=Object.values(data.discoveries);
+      $('guide-summary').textContent=message`${subjects.length} 个入镜建筑 · ${discoveries.length} 处足迹`;
+      $('guide-subjects').innerHTML=subjects.map(s=>html`<article class="field-card"><small>镜头里的长沙</small><h3>${escape(t(subjectName(s)))}</h3><button class="secondary" data-photo-id="${escape(s.firstPhotoId)}">回看这张照片</button></article>`).join('')||html`<p class="empty-note">画面中清晰可见的建筑，会随保存的照片记在这里。人物与沿途风景也可以自由拍摄。</p>`;
+      const postcardWall=$('guide-postcards');
+      if(postcardWall){
+        const allPostcards=Array.isArray(poiVisuals?.postcards)?poiVisuals.postcards:[];
+        if(!allPostcards.length){
+          postcardWall.innerHTML=html`<p class="empty-note">正在整理星城明信片…</p>`;
+        }else{
+          const discoveredIds=new Set(Object.keys(data.discoveries));
+          for(const [aliasId,canonicalId] of Object.entries(poiVisuals?.aliases??{})){
+            if(discoveredIds.has(aliasId))discoveredIds.add(canonicalId);
+          }
+          const pixelCards=[],watercolorCards=[];
+          for(const card of allPostcards){
+            if(classifyPostcardSeries(poiVisuals,card)==='pixel')pixelCards.push(card);
+            else watercolorCards.push(card);
+          }
+          const renderSeries=(series,titleText,descText,cards)=>{
+            if(!cards.length)return '';
+            const badge=postcardSeriesLabel(series);
+            const items=cards.map(card=>{
+              const visitedCard=discoveredIds.has(card.id)||data.photoStamps?.includes(card.id);
+              return `<button type="button" class="postcard-frame postcard-gallery-card${visitedCard?' is-visited':''}" data-postcard-id="${escape(card.id)}" data-postcard-series="${series}" aria-label="${escape(message`查看${card.name}明信片大图`)}"><span class="postcard-media"><img src="/${escape(card.path)}" alt="${escape(message`${card.name}艺术明信片`)}" loading="lazy" decoding="async" width="${Number(card.width)||640}" height="${Number(card.height)||426}"><span class="postcard-series-badge" data-postcard-series="${series}">${escape(badge)}</span></span><span class="postcard-meta"><strong>${escape(t(card.name))}</strong><small>${visitedCard?t('已到访'):t('未到访')}</small></span></button>`;
+            }).join('');
+            return `<section class="postcard-series-group" data-postcard-series="${series}"><header class="postcard-series-header"><h4>${escape(t(titleText))} <span class="postcard-series-count">${cards.length}</span></h4><p>${escape(t(descText))}</p></header><div class="postcard-gallery-grid">${items}</div></section>`;
+          };
+          postcardWall.innerHTML=renderSeries('pixel','像素手账邮票','以街区印章为原型的等轴像素插画',pixelCards)+renderSeries('watercolor','长沙风貌手绘','水彩笔触收录的城景与街巷风物',watercolorCards);
+        }
+      }
+      $('guide-places').innerHTML=discoveries.map(p=>{
+        const n=narrativeById?.[p.id],photo=n?.photoGuide,timeLabel={day:t('晴日'),sunset:t('黄昏'),night:t('夜色')}[photo?.suggestedTime];
+        const {chapters,active}=resolveHudGuide(p.id,timeMode,guideState),guide=active?.entry??null;
+        const guideActive=guide&&guideState?.id===guide.id&&['loading','playing'].includes(guideState?.status);
+        const guideExpanded=Boolean(guide&&((guideState?.id===guide.id&&guideState?.status==='unsupported')||selectedChapters.has(p.id)));
+        const chapterTabs=chapters.length>1?html`<div class="guide-chapter-tabs" role="group" aria-label="导览章节">${chapters.map(c=>`<button type="button" class="guide-chapter-tab${c.chapter===active.chapter?' active':''}" data-guide-poi="${escape(p.id)}" data-guide-chapter="${escape(c.chapter)}" aria-pressed="${c.chapter===active.chapter?'true':'false'}">${escape(t(c.label))}</button>`).join('')}</div>`:'';
+        const transcriptSummary=active?.entry?.language==='en'?t('查看英文导览词'):t('查看导览词');
+        const transcriptLang=active?.entry?.language==='en'?' lang="en"':'';
+        const postcard=resolvePoiPostcard(poiVisuals,p.id);
+        const postcardSeries=postcard?classifyPostcardSeries(poiVisuals,postcard):null;
+        const guideButtonLabel=guide?(chapters.length>1?message`${guideActive?'停止':'收听'}${active.label}语音导览（约 ${guideDurationSeconds(guide)} 秒）`:message`${guideActive?'停止':'收听'}语音导览（约 ${guideDurationSeconds(guide)} 秒）`):'';
+        const postcardMarkup=postcard?`<button type="button" class="postcard-frame guide-place-postcard-button" data-postcard-id="${escape(postcard.id)}" data-postcard-series="${postcardSeries}" aria-label="${escape(message`查看${postcard.name}明信片大图`)}"><span class="postcard-media"><img class="guide-place-postcard" src="/${escape(postcard.path)}" alt="${escape(t(postcard.name))}${escape(t('明信片缩略图'))}" loading="lazy" decoding="async" width="${Number(postcard.width)||640}" height="${Number(postcard.height)||426}"><span class="postcard-series-badge" data-postcard-series="${postcardSeries}">${escape(postcardSeriesLabel(postcardSeries))}</span></span></button>`:'';
+        return html`<article class="field-card guide-place-card">${postcardMarkup}<small>已到访</small><h3>${escape(t(p.name))}</h3>${n?.culturalIntro?`<p class="guide-narrative">${escape(n.culturalIntro)}</p>`:''}${photo?.framing?html`<p class="guide-narrative">拍摄建议 · ${escape(photo.framing)}${timeLabel?message` · 建议${timeLabel}`:''}</p>`:''}${guide?html`${chapterTabs}<button class="secondary guide-audio-button" data-guide-poi="${escape(p.id)}" data-guide-id="${escape(guide.id)}">${escape(guideButtonLabel)}</button><details class="guide-transcript"${guideExpanded?' open':''}><summary>${transcriptSummary}</summary><p${transcriptLang}>${escape(guide.transcript)}</p></details>`:''}${n?.stampNote?`<small class="stamp-note">${escape(n.stampNote)}</small>`:''}</article>`;
+      }).join('')||html`<p class="empty-note">这里会显示你去过的地点。</p>`;
+    }
+    const bearing=trackedRow?
+      `${trackedRow.done?t('✓ 已记录'):t(trackedRow.label)} · ${t(trackedRow.short)} · ${formatDistance(trackedRow.distance)}`:'';
+    $('target-bearing').hidden=!bearing;
+    if($('target-bearing').textContent!==bearing)$('target-bearing').textContent=bearing;
+    if (!document.hidden && !$("minimap-button").hidden) drawMinimap(state,data,deliveryTarget);
+  }
+  function drawMinimap(state, data, deliveryTarget) {
+    const canvas = $('mini-map'), size = canvas.clientWidth||196, dpr = Math.min(devicePixelRatio || 1, 2);
+    const underground=typeof world.getWuyiUndergroundMap==='function'?world.getWuyiUndergroundMap():null;
+    const undergroundActive=isUndergroundMapActive(underground);
+    const {cx:viewCx,cz:viewCz,scale}=computeMinimapView(size,state,undergroundActive?underground:null);
+    const scaleKey=Number(scale.toFixed(4));
+    const scaleBar=computeMinimapScaleBar(size,scale,undergroundActive);
+    const pixels=Math.round(size*dpr), padding=16, extent=size+2*padding;
+    const grid=padding/scale, cx=Math.round(viewCx/grid)*grid, cz=Math.round(viewCz/grid)*grid;
+    const baseKey=[size,dpr,scaleKey,cx,cz,world.getLocalMapRevision()].join('/');
+    const route=getRoute(),trail=getTrail(),routePoints=route?.reachable?route.points:null;
+    const xy=mapProjection(viewCx,viewCz,scale,size,size);
+    const [rawPlayerX,rawPlayerY]=undergroundActive?xy(state.x,state.z):[size/2,size/2];
+    const arrowMargin=12;
+    const playerX=undergroundActive?Math.max(arrowMargin,Math.min(size-arrowMargin,rawPlayerX)):size/2;
+    const playerY=undergroundActive?Math.max(arrowMargin,Math.min(size-arrowMargin,rawPlayerY)):size/2;
+    const trackedGoal=experience.tracked(data);
+    const goal=trackedGoal&&trackedGoal.type!=='photo'?trackedGoal:null;
+    let goalPoint=null;
+    if(goal){const [gx,gy]=xy(goal.world.x,goal.world.z);const dx=gx-size/2,dy=gy-size/2;
+      const ratio=Math.min(1,(size/2-12)/Math.max(Math.abs(dx),Math.abs(dy),1));
+      goalPoint=[size/2+dx*ratio,size/2+dy*ratio];}
+    const protectedRects=[
+      centeredMapRect(playerX,playerY,24,24),
+      undergroundActive
+        ? {x:Math.max(0,scaleBar.x-2),y:Math.max(0,scaleBar.y-2),width:scaleBar.width+4,height:scaleBar.height+4}
+        : {x:size-60,y:size-20,width:56,height:16},
+      {x:4,y:3,width:20,height:18},
+    ];
+    if(goalPoint)protectedRects.push(centeredMapRect(...goalPoint,18,18));
+    const deliveryMarker=deliveryTarget && !undergroundActive
+      ? deliveryMapMarker(xy,deliveryTarget.destination,size) : null;
+    const deliveryCheckpoint=deliveryMarker && deliveryTarget.point !== deliveryTarget.destination
+      ? deliveryMapMarker(xy,deliveryTarget.point,size) : null;
+    for(const point of [deliveryMarker,deliveryCheckpoint]){
+      if(point)protectedRects.push(centeredMapRect(point.x,point.y,16,16));
+    }
+    const undergroundBadge=undergroundActive?undergroundBadgeText(underground):'';
+    if(undergroundActive){
+      const est=measureUndergroundMapBadge(null,underground,{width:size,y:5,font:canvasFont(10,700)});
+      if(est)protectedRects.push({x:est.x,y:Math.max(0,est.y-1),width:est.width,height:est.height+2});
+    }
+    const marker=layoutNextStop(route,getJourney().exploration?.current(),data.explorationV1?.active,xy,size,protectedRects);
+    updateNextStopLabel($('mini-next-stop'),marker);
+    const npcs=world.getNpcMapPositions().filter(n=>Math.abs(n.x-viewCx)<220&&Math.abs(n.z-viewCz)<220);
+    const frameKey=JSON.stringify([baseKey,viewCx,viewCz,state.x,state.z,state.yaw,trail?.revision,goalPoint,
+      Object.keys(data.discoveries),npcs,marker,deliveryMarker,deliveryCheckpoint,
+      undergroundActive?[underground.level,underground.spaceId,undergroundBadge,underground.passages.length,underground.exits?.length??0]:null]);
+    if(frameKey===miniFrameKey && miniSegmentsKey[0]===routePoints)return;
+    miniFrameKey=frameKey;
+    if(!miniBase||miniBaseKey!==baseKey){
+      miniBaseKey=baseKey;
+      miniBase??=document.createElement('canvas');
+      miniBase.width=Math.ceil(extent*dpr);miniBase.height=Math.ceil(extent*dpr);
+      const c=miniBase.getContext('2d'),xy=mapProjection(cx,cz,scale,extent,extent);
+      c.setTransform(dpr,0,0,dpr,0,0);c.fillStyle='#a8b58b';c.fillRect(0,0,extent,extent);
+      function path(points, close = false) { c.beginPath();points.forEach((p, i) => { const q = Array.isArray(p) ? xy(p[0], p[1]) : xy(p.x, p.z);i ? c.lineTo(...q) : c.moveTo(...q); });if (close) c.closePath(); }
+      const local = world.getLocalMap();
+      for (const water of local.water) { path(water.polygon, true);for (const hole of water.holes || []) { const q = xy(...hole[0]);c.moveTo(...q);hole.slice(1).forEach((p) => c.lineTo(...xy(...p)));c.closePath(); }c.fillStyle = '#73aeb6';c.fill('evenodd'); }
+      for(const ground of COMPOUND_DRY_GROUND){path(ground.polygon,true);for(const hole of ground.holes??[]){c.moveTo(...xy(...hole[0]));hole.slice(1).forEach(p=>c.lineTo(...xy(...p)));c.closePath();}c.fillStyle='#a8b58b';c.fill('evenodd');}
+      for(const area of local.areas??[]){path(area.polygon,true);for(const hole of area.holes??[]){c.moveTo(...xy(...hole[0]));hole.slice(1).forEach(p=>c.lineTo(...xy(...p)));c.closePath();}c.fillStyle='#ded6bc';c.fill('evenodd');}
+      for (const road of local.roads) { path(road.points);c.lineWidth = Math.max(1.3, Math.min(14, road.width * scale));c.lineCap = 'round';c.strokeStyle = road.tunnel ? '#adb1a0' : '#ded6bc';c.stroke(); }
+      for (const b of local.buildings) { path(b.polygon, true);for (const hole of b.holes || []) { c.moveTo(...xy(...hole[0]));hole.slice(1).forEach((p) => c.lineTo(...xy(...p)));c.closePath(); }c.fillStyle = '#8c9691';c.fill('evenodd');c.strokeStyle = '#6d7d77';c.lineWidth = .7;c.stroke(); }
+    }
+    if(canvas.width!==pixels||canvas.height!==pixels){canvas.width=pixels;canvas.height=pixels;}
+    const c=canvas.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);
+    const miniBadgeRect=undergroundActive?measureUndergroundMapBadge(c,underground,{width:size,y:5,font:canvasFont(10,700)}):null;
+    if(miniBadgeRect)protectedRects.push(miniBadgeRect);
+    c.drawImage(miniBase,-padding+(cx-viewCx)*scale,-padding+(cz-viewCz)*scale,miniBase.width/dpr,miniBase.height/dpr);
+    if(undergroundActive)drawUndergroundMapLayer(c,underground,{project:xy,width:size,height:size,font:canvasFont(9,700),protectedRects,exits:false});
+    const segmentKey=[routePoints,trail?.revision,viewCx,viewCz,size,scaleKey];
+    if(segmentKey.some((value,i)=>value!==miniSegmentsKey[i])){
+      miniSegmentsKey=segmentKey;
+      miniRoute=visibleMapSegments(routePoints??[],xy,size,size);
+      miniTrail=visibleMapSegments(trail?.points()??[],xy,size,size);
+    }
+    drawMapNavigation(c,miniRoute,miniTrail);
+    for (const poi of pois) {
+      if (!poi.world) continue;const [x, y] = xy(poi.world.x, poi.world.z);if (x < 8 || y < 8 || x > size - 8 || y > size - 8) continue;
+      c.fillStyle = data.discoveries[poi.id] ? '#f3cb68' : '#f5edda';c.fillRect(x - 3, y - 3, 6, 6);c.strokeStyle = '#384947';c.strokeRect(x - 3, y - 3, 6, 6);
+    }
+    if(marker)protectedRects.push(centeredMapRect(marker.x,marker.y,24,24));
+    const protectedSegments=miniRoute;
+    drawMetroMarkers(c,layoutMetroMarkers(SURFACE_METRO_EXITS,{project:xy,width:size,height:size,protectedRects,protectedSegments}),{width:size,height:size,font:canvasFont(10,700)});
+    if(goalPoint){c.save();c.translate(...goalPoint);c.rotate(Math.PI/4);
+      c.fillStyle='#ffd56c';c.fillRect(-4,-4,8,8);c.strokeStyle='#242a31';c.strokeRect(-4,-4,8,8);c.restore();}
+    if(deliveryMarker)paintDeliveryMarker(c,deliveryMarker,false);
+    if(deliveryCheckpoint && (!deliveryMarker.offMap || Math.hypot(deliveryCheckpoint.x-deliveryMarker.x,deliveryCheckpoint.y-deliveryMarker.y)>10)){
+      paintDeliveryMarker(c,deliveryCheckpoint,true);
+    }
+    for (const n of npcs) { const [x, y] = xy(n.x, n.z);if (x > 2 && y > 2 && x < size - 2 && y < size - 2) { c.fillStyle = '#765348';c.fillRect(x - 1, y - 1, 3, 3); } }
+    c.save();c.translate(playerX, playerY);c.rotate(state.yaw);c.beginPath();c.moveTo(0, -9);c.lineTo(6, 7);c.lineTo(0, 3);c.lineTo(-6, 7);c.closePath();c.fillStyle = '#fff9e6';c.fill();c.strokeStyle = '#283a38';c.lineJoin = 'round';c.lineWidth = 2;c.stroke();c.restore();
+    if(undergroundActive)drawUndergroundMapLayer(c,underground,{project:xy,width:size,height:size,font:canvasFont(9,700),protectedRects,passages:false});
+    c.fillStyle = '#253b37';c.font = canvasFont(12,700);c.fillText(t('北'), 9, 17);
+    c.fillStyle = '#f5eccc';c.fillRect(scaleBar.x, scaleBar.y, scaleBar.width, scaleBar.height);
+    c.fillStyle = '#354740';c.font = canvasFont(10);
+    if(scaleBar.centered){
+      c.save();c.textAlign='center';c.textBaseline='middle';
+      c.fillText(scaleBar.label, scaleBar.x + scaleBar.width / 2, scaleBar.y + scaleBar.height / 2);
+      c.restore();
+    }else{
+      c.fillText(scaleBar.label, size - 52, size - 8);
+    }
+    if(undergroundActive)drawUndergroundMapBadge(c,underground,{width:size,y:5,font:canvasFont(10,700)});
+    if(marker)drawNextStop(c,marker);
+    paintPhoneMap($('phone-live-map'), canvas);
+  }
+  function setPoiVisuals(value){poiVisuals=value;signature='';if(world&&getJourney())update(world.getState());}
+  function setPack6Art(value){pack6Art=value;signature='';if(world&&getJourney())update(world.getState());}
+  function setArrivalBanner(event){
+    const banner=$('arrival-banner');
+    const message=event?`${event.kind==='discovery'?t('到访'):t('进入')} · ${t(event.name)}`:'';
+    banner.hidden=!event;
+    if(banner.textContent!==message)banner.textContent=message;
+  }
+  function setGuideContent(content){
+    ({narratives,narrativesEn,audioGuidesV2,audioGuidesEn,poiVisuals}=content);
+    signature='';
+  }
+  return {update,syncRideHud:rideHud.update,setPoiVisuals,setPack6Art,setArrivalBanner,setGuideContent,
+    placePhoneDelivery:phone?.placePhoneDelivery,
+    resetLocale(){signature=statsSignature=miniFrameKey='';selectedChapters.clear();},
+    dispose(){
+      phone?.closePhone();
+      rideHud.dispose();
+      listeners.abort();miniBase=null;miniRoute=[];miniTrail=[];
+      const canvas=$('mini-map');canvas.width=canvas.height=0;
+      updateNextStopLabel($('mini-next-stop'),null);
+    },
+  };
+}
+
+export function completionReceiptText(receipt) {
+  if (receipt.kind==='photo') return {
+    title:t('照片印章已齐全'),
+    detail:message`已收录 ${PHOTO_LOOKOUTS.length}/${PHOTO_LOOKOUTS.length} 枚照片印章`,
+  };
+  const itinerary=ITINERARIES.find(item=>item.id===receipt.id);
+  return {
+    title:message`已完成：${itinerary.title}`,
+    detail:message`已到达 ${itinerary.stops.length}/${itinerary.stops.length} 站`,
+  };
+}
+
+export function storyArchiveMarkup(data){
+  const local=value=>escape(localizedText(value));
+  const neighbours=Object.entries(NAMED_NPCS).map(([id,npc])=>{
+    const memory=data.npcMemory?.[id]??{};
+    const notes=[memory.met?'记得初次见面':'尚未相识'];
+    if(memory.firstChoice)notes.push(memory.firstChoice==='egg-first'?'记得先送蒸蛋':'记得先拍暮色');
+    if(memory.eggDelivered)notes.push('记得送达的蒸蛋');
+    if(memory.photoTier)notes.push('记得收到的照片');
+    if(memory.completed)notes.push('已收进画册');
+    return `<li><strong>${local(npc.name)}</strong> · ${notes.map(note=>escape(t(note))).join(' · ')}</li>`;
+  }).join('');
+  const archives=(storyContent.STORY_ARCHIVES??[]).filter(entry=>data.unlocks?.[entry.id]).map(entry=>
+    `<article><h4>${local(entry.title)}</h4><small>${local(entry.era)}</small><svg viewBox="0 0 240 68" role="img" aria-label="${escape(t('档案插画：地下茶摊的收摊灯'))}"><rect width="240" height="68" fill="#3c4446"/><path d="M0 58h145v-7h16v-7h16v-7h16v-7h16v-7h31v45H0z" fill="#87877b"/><path d="M22 30h87v6H22zm8 15h67v8H30zm4 8h5v12h-5zm54 0h5v12h-5z" fill="#b78a66"/><path d="M65 0v17" stroke="#e2bc7c"/><path d="m57 23 5-7h7l5 7z" fill="#ffd997"/><path d="M51 28h29l12 16H39z" fill="#eab766" opacity=".35"/></svg><p>${local(entry.body)}</p><small>${local(entry.note)}</small></article>`).join('');
+  const act=storyContent.ACT2_QUEST,quest=data.quests?.[act?.id];
+  const savedGoals=act&&quest?act.goals.filter(goal=>quest.photos?.[goal.id]):[];
+  const goals=savedGoals.map(goal=>`<li>✓ ${local(goal.detail)}</li>`).join('');
+  const portfolio=goals?`<h4>${local(act.title)} · ${savedGoals.length}/${act.goals.length}</h4><ul>${goals}</ul>`:'';
+  const earned=Boolean(data.unlocks?.['changsha-light-collector-badge']);
+  const badge=earned?`<article id="changsha-light-collector-badge" class="collector-badge earned"><strong>${escape(t('长沙光影收藏家徽章'))}</strong><p>${escape(t('已获得'))}</p></article>`:'';
+  return `<h3>${escape(t('街坊记忆与老城档案'))}</h3><ul>${neighbours}</ul>${archives}${portfolio}${badge}`;
+}
+
+export function renderPassport({ledger,progress,milestones,photoCollection,storyData}) {
+  const button=(action,label,{value='',disabled=false}={}) =>
+    `<button type="button" class="secondary" data-passport="${action}" data-value="${escape(value)}" ${disabled?'disabled':''}>${escape(label)}</button>`;
+  const {active,completed}=progress;
+  const receipts=ITINERARIES.filter(item=>completed[item.id]).map(({id})=>({kind:'itinerary',id,...completed[id]}));
+  if(photoCollection)receipts.push({kind:'photo',...photoCollection});
+  $('passport-completions').hidden=!receipts.length;
+  $('passport-receipts').innerHTML=receipts.map(receipt=>{
+    const {title,detail}=completionReceiptText(receipt);
+    const date=receipt.at?new Intl.DateTimeFormat(getLocale(),{dateStyle:'medium'}).format(new Date(receipt.at)):null;
+    return `<li data-completion="${receipt.id??'photo'}"><strong>${escape(title)}</strong><small>${escape(detail)}${date?` · <time datetime="${escape(receipt.at)}">${escape(date)}</time>`:''}</small>${receipt.kind==='itinerary'?button('finale',t('查看路线记录'),{value:receipt.id}):''}</li>`;
+  }).join('');
+  $('passport-summary').textContent=message`出行地图收录 ${ledger.total} 处地点`;
+  $('passport-districts').innerHTML=ledger.rows.map(row=>{
+    const details=message`到访 ${row.visited}/${row.total}${row.children?message` · ${row.children} 个子地点`:''}${row.walked?t(' · 已留足迹'):''}`;
+    return `<li>${row.open?button('district',t(playerDistrict(row.name)),{value:row.name}):escape(t(playerDistrict(row.name)))} <small>${row.open?details:t('当前版本未开放')}</small></li>`;
+  }).join('');
+  $('passport-discoveries').textContent=ledger.alongWay.map(place=>t(place.name)).join(getLocale()==='en'?', ':'、')||t('暂无记录');
+  if(storyData?.streetFinds){
+    let streetFinds=$('passport-street-finds');
+    if(!streetFinds){
+      streetFinds=document.createElement('section');
+      streetFinds.id='passport-street-finds';
+      streetFinds.className='passport-section';
+      $('passport-discoveries').parentElement.after(streetFinds);
+    }
+    const finds=storyData?.streetFinds;
+    const food=[['stinky-tofu',t('臭豆腐')],['rice-noodles',t('长沙米粉')]]
+      .map(([id,name])=>[name,finds?.food?.[id]]);
+    const catches=RIVER_CATCH_POOL.map(item=>[localizedPack(item.name,item.nameEn),finds?.catch?.[item.id]]);
+    const rows=[...food,...catches].filter(([,count])=>count>0);
+    streetFinds.hidden=!rows.length;
+    if(rows.length)streetFinds.innerHTML=`<h3>${escape(t('小吃与渔获'))}</h3><ul>${rows.map(([name,count])=>
+      `<li>${escape(name)} × ${count}</li>`).join('')}</ul>`;
+  }
+  const theme=ITINERARIES.find(item=>item.id===active?.id);
+  const controls=theme?[
+    button('go',t('前往本站'),{disabled:!active.order[active.index]||Boolean(active.receipts[active.order[active.index]])}),
+    button('next',t('下一站'),{disabled:!active.order[active.index]}),
+    button('pause',t('暂停'),{disabled:active.paused}),
+    button('end',t('结束')),
+    ...(!active.order[active.index]&&active.order.some(key=>!active.receipts[key])?[button('retry',t('重访跳过站点'))]:[]),
+  ].join(''):'';
+  $('passport-itineraries').innerHTML=theme?`<h4>${escape(t(theme.title))}${active.paused&&active.order[active.index]?t(' · 已暂停'):''}</h4><p>${escape(itineraryChapter(theme.id).intro)}</p><div class="passport-actions">${controls}</div><ol>${active.order.map((key,i)=>{
+    const stop=theme.stops.find(item=>item.key===key);
+    const status=active.receipts[key]?t('已到达'):i<active.index?t('已跳过'):i===active.index?t('本站'):t('待到达');
+    const reflection=i===active.index||active.receipts[key]?itineraryChapter(theme.id,key).reflection:'';
+    return `<li>${escape(t(stop.name))} <small>${status}</small>${reflection?`<p class="chapter-reflection">${escape(reflection)}</p>`:''}${i>active.index?` ${button('up',t('上移'),{value:key,disabled:i===active.index+1})} ${button('down',t('下移'),{value:key,disabled:i===active.order.length-1})}`:''}</li>`;
+  }).join('')}</ol>`:ITINERARIES.map(item=>button('start',message`${item.title} · ${item.stops.length} 站${completed[item.id]?t(' · 已完成'):''}`,{value:item.id})).join(' ');
+  if(storyData){
+    let section=$('passport-story-archive');
+    if(!section){
+      section=document.createElement('section');section.id='passport-story-archive';
+      $('passport-milestones').after(section);
+    }
+    section.innerHTML=storyArchiveMarkup(storyData);
+  }
+  $('passport-milestones').innerHTML=milestones.map(goal=>
+    `<li><strong>${escape(t(goal.title))}</strong> <span>${goal.done?'✓ ':''}${goal.progress}/${goal.target}</span><small>${escape(t(goal.detail))}</small></li>`).join('');
+}

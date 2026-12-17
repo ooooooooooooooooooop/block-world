@@ -1,0 +1,13 @@
+{
+  "name": "方块世界",
+  "short_name": "方块世界",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#121214",
+  "background_color": "#121214",
+  "icons": [
+    {"src": "./assets/ui/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "./assets/ui/icon-512.png", "sizes": "512x512", "type": "image/png"}
+  ]
+}

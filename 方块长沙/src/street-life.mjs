@@ -1,0 +1,432 @@
+import * as THREE from 'three';
+import {regionContains} from './surface-openings.mjs';
+import {roadCrossSection, roadSectionSurfaceAt, ROAD_SECTION_DEFAULTS} from './road-sections.mjs';
+import {inCentralCourt} from './wuyi-place.mjs';
+import {WUYI_PATHS} from './wuyi-site.mjs';
+import {WUYI_SURFACE_OPENINGS} from './wuyi-underground.mjs';
+import {COURT_TRANSIT} from './wuyi-transit.mjs';
+
+const PALETTE = {
+  wood: '#774533', dark: '#35272b', lacquer: '#8d313a', jade: '#315950',
+  cream: '#f4ddab', brass: '#dda859', iron: '#282832', silver: '#8c9299',
+  white: '#faf4db', mint: '#51c9a2', red: '#eb583a', violet: '#bf55e0',
+};
+const KINDS = new Set(['tea','tofu','noodles','neon','river','scooter-dock']);
+const SIGN_ROWS = {tea:1,tofu:1,noodles:1,neon:3};
+const NEON_LABELS = ['解放西','夜长沙','街巷有光'];
+const signColors = {
+  tea:['#722d37','#fff0ba'], tofu:['#af2927','#ffe47e'],
+  noodles:['#805838','#fff0bf'], neon:['#52287f','#ffc7f6'],
+};
+const CELL_WIDTH = 256, CELL_HEIGHT = 64, ATLAS_COLUMNS = 4;
+const STOOL_KINDS = new Set(['tea','tofu','noodles']);
+const STOOL_SIZE = .38;
+const STOOL_MAX_COUNT = 2;
+const STOOL_MAX_HEIGHT_DELTA = .25;
+
+function worldPoint(spot,u,v) {
+  const sin=Math.sin(spot.yaw),cos=Math.cos(spot.yaw);
+  return [spot.x+u*cos+v*sin,spot.z-u*sin+v*cos];
+}
+
+export function streetLifeFootprint(spot) {
+  const a=spot.width/2,b=spot.depth/2;
+  return [[-a,-b],[a,-b],[a,b],[-a,b]].map(([u,v])=>worldPoint(spot,u,v));
+}
+
+function footprintSamples(spot) {
+  const rowCount=Math.ceil(spot.width/.35),columnCount=Math.ceil(spot.depth/.35);
+  const points=[[spot.x,spot.z]];
+  for(let row=0;row<=rowCount;row++)for(let col=0;col<=columnCount;col++)
+    points.push(worldPoint(spot,(row/rowCount-.5)*spot.width,(col/columnCount-.5)*spot.depth));
+  return points;
+}
+
+// Intersect a segment with the oriented footprint, conservatively expanded by
+// the protected half-width. Clip its parameter interval in each local axis.
+function crosses(spot,a,b,margin) {
+  const sin=Math.sin(spot.yaw),cos=Math.cos(spot.yaw);
+  const local=([x,z])=>[(x-spot.x)*cos-(z-spot.z)*sin,(x-spot.x)*sin+(z-spot.z)*cos];
+  const start=local(a),end=local(b);
+  let near=0,far=1;
+  for(const [axis,size] of [spot.width,spot.depth].entries()){
+    const extent=size/2+margin,d=end[axis]-start[axis];
+    if(Math.abs(d)<1e-8){if(Math.abs(start[axis])>extent)return false;continue;}
+    const t1=(-extent-start[axis])/d,t2=(extent-start[axis])/d;
+    near=Math.max(near,Math.min(t1,t2));far=Math.min(far,Math.max(t1,t2));
+    if(near>far)return false;
+  }
+  return true;
+}
+
+const lineHits=(spot,points,margin)=>points.some((p,i)=>i>0&&crosses(spot,points[i-1],p,margin));
+const polygonHits=(spot,polygon)=>regionContains({polygon},spot.x,spot.z)
+  ||lineHits(spot,[...polygon,polygon[0]],.45)
+  ||polygon.some(([x,z])=>crosses(spot,[x,z],[x,z],.45));
+const sourceKey=road=>road.sourceKey??'way/'+road.id;
+
+export function streetLifePlacement(spot,{roads,areas,water,paths=[],heightAt,blocked=()=>false}) {
+  const samples=footprintSamples(spot);
+  const reach=Math.hypot(spot.width,spot.depth)/2+1.3;
+  if(WUYI_SURFACE_OPENINGS.overlaps({
+    minX:Math.min(...samples.map(p=>p[0]))-.45,maxX:Math.max(...samples.map(p=>p[0]))+.45,
+    minZ:Math.min(...samples.map(p=>p[1]))-.45,maxZ:Math.max(...samples.map(p=>p[1]))+.45,
+  },'ground')||COURT_TRANSIT.rooms.some(room=>polygonHits(spot,room.polygon))
+    ||COURT_TRANSIT.paths.some(path=>lineHits(spot,path.points,path.width/2+.45))
+    ||WUYI_PATHS.some(path=>lineHits(spot,path.points,path.width/2+.25)))return null;
+
+  const area=areas.find(item=>item.sourceKey===spot.surface);
+  const road=roads.find(item=>sourceKey(item)===spot.surface);
+  for(const other of roads){
+    if(other.tunnel||other.areaSpine)continue;
+    const bounds=other.sectionBounds;
+    if(bounds&&(spot.x<bounds.minX-reach||spot.x>bounds.maxX+reach
+      ||spot.z<bounds.minZ-reach||spot.z>bounds.maxZ+reach))continue;
+    const section=other.crossSection??roadCrossSection(other);
+    const lane=section.bands.find(band=>band.role==='carriageway');
+    const width=other.kind==='steps'?section.width/2+1.2:lane?section.width/2+.35
+      :other===road?Math.min(1.45,section.width/2):section.width/2+.25;
+    if(lineHits(spot,other.points.map(({x,z})=>[x,z]),width))return null;
+  }
+  if(paths.some(path=>lineHits(spot,path.points.map(({x,z})=>[x,z]),(path.width??1.6)/2+.3)))return null;
+
+  const heights=[];
+  for(const [x,z] of samples){
+    if(water.some(region=>regionContains(region,x,z)))return null;
+    const ground=heightAt(x,z);
+    if(!Number.isFinite(ground))return null;
+    let height;
+    if(spot.surface==='wuyi-central-court'&&inCentralCourt(x,z,-.3))height=ground+.027;
+    else if(area&&regionContains(area,x,z))height=ground+ROAD_SECTION_DEFAULTS.surfaceY;
+    else if(road&&!road.tunnel&&!road.bridge&&road.kind!=='steps'){
+      const pavement=roadSectionSurfaceAt(road,x,z,ground);
+      if(['walkway','sidewalk'].includes(pavement?.role))height=pavement.y-ROAD_SECTION_DEFAULTS.feetClearance;
+    }
+    if(!Number.isFinite(height)||blocked(x,z,height))return null;
+    heights.push(height);
+  }
+  if(Math.max(...heights)-Math.min(...heights)>.35)return null;
+  return heights[0];
+}
+
+function stoolCandidateOffsets(spot) {
+  const frontV=spot.depth/2+STOOL_SIZE/2+.16;
+  const sideU=spot.width/2+STOOL_SIZE/2+.16;
+  const frontSpread=Math.min(.55,Math.max(.32,spot.width/4));
+  return [
+    [-frontSpread,frontV],
+    [frontSpread,frontV],
+    [-sideU,.08],
+    [sideU,.08],
+    [-frontSpread,-frontV],
+    [frontSpread,-frontV],
+  ];
+}
+
+/**
+ * Derive plastic-stool seating anchors strictly from valid local offsets around
+ * an existing stall footprint, reusing streetLifePlacement() pavement/corridor checks.
+ * Never fabricates new GPS coordinates or intrudes on carriageways / walkways.
+ */
+export function streetLifeStoolAnchors(spot,surface,baseY=null) {
+  if(!spot||!STOOL_KINDS.has(spot.kind)||!surface)return Object.freeze([]);
+  const anchors=[];
+  for(const [u,v] of stoolCandidateOffsets(spot)){
+    if(anchors.length>=STOOL_MAX_COUNT)break;
+    const [x,z]=worldPoint(spot,u,v);
+    const stoolSpot={...spot,x,z,width:STOOL_SIZE,depth:STOOL_SIZE};
+    const y=streetLifePlacement(stoolSpot,surface);
+    if(!Number.isFinite(y))continue;
+    if(Number.isFinite(baseY)&&Math.abs(y-baseY)>STOOL_MAX_HEIGHT_DELTA)continue;
+    const index=anchors.length;
+    const seatId=`${spot.id}:stool:${index}`;
+    anchors.push(Object.freeze({
+      id:seatId,
+      seatId,
+      spotId:spot.id,
+      kind:'plastic-stool',
+      u,v,x,y,z,
+      yaw:spot.yaw+Math.PI,
+      estimated:true,
+      basis:spot.evidenceNote,
+    }));
+  }
+  return Object.freeze(anchors);
+}
+
+function paintSign(ctx,index,label,colors,image) {
+  const x=index%ATLAS_COLUMNS*CELL_WIDTH,y=Math.floor(index/ATLAS_COLUMNS)*CELL_HEIGHT;
+  ctx.fillStyle=colors[0];ctx.fillRect(x,y,CELL_WIDTH,CELL_HEIGHT);
+  if(image)ctx.drawImage(image,x+4,y+4,CELL_WIDTH-8,CELL_HEIGHT-8);
+  if(label){
+    if(image){ctx.fillStyle='#171219cc';ctx.fillRect(x+4,y+23,CELL_WIDTH-8,38);}
+    ctx.fillStyle=colors[1];ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.font='bold 44px "Microsoft YaHei", "PingFang SC", sans-serif';
+    ctx.fillText(label,x+CELL_WIDTH/2,y+(image?42:33),CELL_WIDTH-20);
+  }
+  ctx.strokeStyle=colors[1];ctx.lineWidth=2;ctx.strokeRect(x+3,y+3,CELL_WIDTH-6,CELL_HEIGHT-6);
+}
+
+function emitSpot(spot,box,wheel,sign,placeAnchor,stools=[],baseY=0) {
+  if(spot.kind==='scooter-dock'){
+    const outlineY=.018,edge=spot.width/2-.045,spacing=(spot.width-.09)/3;
+    for(const z of [-.44,.44])box('white',0,outlineY,z,spot.width-.045,.018,.045);
+    for(const x of [-edge,-edge/3,edge/3,edge])box('white',x,outlineY,0,.045,.018,.88);
+    for(const x of [-spacing,0,spacing]){
+      for(const dx of [-.39,.39])wheel(x+dx,.15,0);
+      box('mint',x,.29,0,.91,.19,.18);
+      box('mint',x-.32,.47,0,.24,.28,.23);
+      box('dark',x-.31,.64,0,.39,.09,.24);
+      box('silver',x+.37,.53,0,.07,.58,.075);
+      box('dark',x+.37,.83,0,.1,.06,.37);
+      box('cream',x+.43,.68,0,.06,.10,.12);
+    }
+    if(spot.glbSlot)placeAnchor(spot.glbSlot,0,0,0,{glbSlot:spot.glbSlot});
+    return;
+  }
+  if(spot.kind==='river'){
+    if(spot.interactionKind==='river-fishing'){
+      box('jade',-.24,.18,-.13,.42,.34,.35);
+      box('cream',-.24,.36,-.13,.44,.05,.36);
+      box('wood',.25,.59,0,.04,1.18,.04,{tilt:.45});
+      box('silver',.25,.78,.26,.014,.68,.014);
+      box('red',.25,.44,.26,.07,.08,.07);
+    }else{
+      for(const x of [-.89,.89])box('iron',x,.25,0,.1,.5,.63);
+      for(const z of [-.20,0,.20])box('wood',0,.51,z,2.24,.09,.17);
+      for(const h of [.69,.87])box('wood',0,h,-.3,2.24,.14,.11);
+      for(const x of [-.89,.89])box('iron',x,.67,-.29,.08,.46,.08);
+    }
+    return;
+  }
+  if(spot.kind==='neon'){
+    box('iron',0,.12,0,2.25,.24,.66);
+    box('iron',0,1.47,-.25,.2,2.9,.20);
+    for(const [i,x,h,w,color] of [[0,0,2.64,2.22,'violet'],[1,-.32,1.96,1.60,'red'],[2,.32,1.37,1.48,'mint']]){
+      box('dark',x,h,0,w,.53,.37);
+      box(color,x,h+.28,.11,w,.046,.17,{glow:true});
+      sign(i,x,h,.195,w-.10,.44);
+    }
+    return;
+  }
+
+  const tea=spot.kind==='tea',tofu=spot.kind==='tofu';
+  const w=spot.width,d=spot.depth;
+  const frame=tea?'lacquer':'wood';
+  const counterWidth=tea?2.56:tofu?2.05:1.55;
+  const counterX=tea||tofu?0:-.34;
+  const counterTop=.92, canopyBottom=2.30;
+  const canopyThickness=d*.13, canopyTop=canopyBottom+canopyThickness;
+  for(const x of [-w/2+.14,w/2-.14])for(const z of [-d/2+.12,d/2-.12])
+    box(frame,x,canopyBottom/2,z,.1,canopyBottom,.10);
+  box(tea?'jade':'wood',counterX,(counterTop-.07)/2,-.08,counterWidth,counterTop-.07,d-.23);
+  box(tea?'cream':'wood',counterX,counterTop-.035,0,counterWidth,.07,d-.13);
+  box(frame,0,canopyBottom+canopyThickness/2,0,w,canopyThickness,d);
+  box(tea?'jade':tofu?'lacquer':'wood',0,canopyTop+.07,-.08,w-.16,.14,d-.22);
+  if(tea)box('jade',0,canopyTop+.19,-.14,w-.46,.10,d-.46);
+  else for(let i=0;i<11;i++)box(i%2?'wood':'brass',(i-5)*w/12,2.255,-d/2+.055,.13,.09,.05);
+  const signWidth=tea?1.86:1.61;
+  box(frame,0,2.345,d/2-.005,signWidth+.04,.31,.035);
+  sign(0,0,2.345,d/2+.013,signWidth,.29);
+  if(tea){
+    for(const x of [-1.12,1.12]){
+      box('lacquer',x,2.30,d/2-.13,.20,.30,.21);
+      box('brass',x,2.30,d/2-.015,.12,.17,.027,{glow:true});
+    }
+    for(const [x,h] of [[-.74,.13],[-.55,.11],[-.36,.15],[.67,.22]])
+      box('cream',x,counterTop+h/2,0,.12,h,.12);
+  }else{
+    box('iron',-.52,counterTop+.07,0,.62,.14,.46);
+    box(tofu?'iron':'silver',-.52,counterTop+.24,0,.49,.20,.42);
+    box(tofu?'brass':'cream',-.52,counterTop+.349,0,.37,.018,.31);
+    placeAnchor(spot.id+':steam',-.52,counterTop+.36,0,{effectAnchor:'steam'});
+    for(const [x,h,z,w] of [[-.55,.49,0,.09],[-.48,.60,.01,.07],[-.53,.74,-.03,.055]])
+      box('white',x,counterTop+h,z,w,.10,w);
+    if(tofu){
+      for(const x of [.42,.64,.86])box('dark',x,counterTop+.045,.18,.14,.09,.14);
+      box('red',0,.69,d/2-.065,1.1,.27,.11,{glow:true});
+    }else{
+      box('wood',.77,.51,0,.63,.09,.46);
+      box('wood',.77,.23,0,.12,.46,.12);
+      box('wood',.77,.29,.34,.29,.08,.21);
+      box('wood',.77,.12,.34,.1,.25,.1);
+      box('cream',.76,.59,0,.16,.07,.14);
+    }
+  }
+  for(const stool of stools){
+    const hOffset=Number.isFinite(stool.y)?stool.y-baseY:0;
+    box('red',stool.u,hOffset+.41,stool.v,.34,.06,.34);
+    for(const du of [-.12,.12])for(const dv of [-.12,.12])
+      box('red',stool.u+du,hOffset+.19,stool.v+dv,.055,.38,.055);
+    placeAnchor(stool.id,stool.u,hOffset,stool.v,{
+      seatAnchor:true,seatId:stool.seatId??stool.id,spotId:spot.id,kind:'plastic-stool',
+    });
+  }
+}
+
+export function createStreetLife(catalog,{createCanvas=()=>document.createElement('canvas')}={}) {
+  const spots=Object.freeze((catalog?.schemaVersion===1?catalog.spots:[]).map(spot=>Object.freeze({...spot})));
+  if(spots.some(s=>!KINDS.has(s.kind)||![s.x,s.z,s.yaw,s.width,s.depth].every(Number.isFinite)
+    ||s.width<=0||s.depth<=0||!s.estimated||s.source!=='curated-street-life-estimate'||!s.evidenceNote))
+    throw new TypeError('Invalid street life spot');
+  const signs=new Map(),brands=new Map(),active=new Map(),activeStools=new Map();
+  for(const spot of spots){
+    if(!SIGN_ROWS[spot.kind])continue;
+    signs.set(spot.id,Array.from({length:SIGN_ROWS[spot.kind]},(_,i)=>({
+      index:0,label:i===0?spot.label:NEON_LABELS[i],colors:signColors[spot.kind],
+    })));
+  }
+  const tiles=[...signs.values()].flat();
+  tiles.forEach((tile,index)=>{tile.index=index;});
+  for(const spot of spots)if(spot.brandSlot)brands.set(spot.brandSlot,signs.get(spot.id)[0]);
+  let atlas,ctx,material,geometry,disposed=false;
+  const signGlow={value:0};
+  function createResources() {
+    if(material)return;
+    const canvas=createCanvas();
+    canvas.width=CELL_WIDTH*ATLAS_COLUMNS;
+    canvas.height=CELL_HEIGHT*Math.max(1,Math.ceil((tiles.length+1)/ATLAS_COLUMNS));
+    ctx=canvas.getContext('2d');
+    atlas=new THREE.CanvasTexture(canvas);
+    atlas.colorSpace=THREE.SRGBColorSpace;
+    atlas.generateMipmaps=false;
+    atlas.minFilter=atlas.magFilter=THREE.LinearFilter;
+    for(const tile of tiles)paintSign(ctx,tile.index,tile.overrideLabel??tile.label,tile.colors,tile.image);
+    // The last tile supplies a white sample for the untextured parts.
+    ctx.fillStyle='#fff';
+    ctx.fillRect(tiles.length%ATLAS_COLUMNS*CELL_WIDTH,Math.floor(tiles.length/ATLAS_COLUMNS)*CELL_HEIGHT,CELL_WIDTH,CELL_HEIGHT);
+    material=new THREE.MeshStandardMaterial({map:atlas,emissiveMap:atlas,emissive:0xffffff,vertexColors:true});
+    material.userData.worldShared=true;
+    material.onBeforeCompile=shader=>{
+      shader.uniforms.streetSignGlow=signGlow;
+      shader.vertexShader='attribute vec4 surfaceFinish; varying vec4 vFinish;\n'+shader.vertexShader
+        .replace('#include <begin_vertex>','#include <begin_vertex>\nvFinish=surfaceFinish;');
+      shader.fragmentShader='uniform float streetSignGlow; varying vec4 vFinish;\n'+shader.fragmentShader
+        .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=vFinish.a;')
+        .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\ntotalEmissiveRadiance*=vFinish.rgb * mix(1.0, 4.0 / .55, streetSignGlow);');
+    };
+    geometry={
+      box:new THREE.BoxGeometry(1,1,1),
+      wheel:new THREE.CylinderGeometry(.15,.15,.09,8),
+    };
+
+  }
+  function applyBrandSlot(slotId,{label,texture}={}) {
+    const tile=brands.get(slotId);
+    if(disposed||!tile)return false;
+    if(texture!==undefined){
+      const image=texture?.isTexture?texture.image:texture;
+      if(texture!==null&&!(image?.width>0&&image?.height>0&&!image.data))return false;
+      tile.image=image;
+    }
+    if(label!==undefined)tile.overrideLabel=label===null?undefined:String(label);
+    if(ctx){paintSign(ctx,tile.index,tile.overrideLabel??tile.label,tile.colors,tile.image);atlas.needsUpdate=true;}
+    return true;
+  }
+
+  function mountChunk(entry,placements) {
+    if(disposed||!placements.length)return null;
+    createResources();
+    const root=new THREE.Group();
+    root.name='street-life';
+    const positions=[],normals=[],colors=[],finishes=[],uvs=[],indices=[];
+    const whiteU=(tiles.length%ATLAS_COLUMNS+.5)/ATLAS_COLUMNS;
+    const whiteV=1-(Math.floor(tiles.length/ATLAS_COLUMNS)+.5)*CELL_HEIGHT/atlas.image.height;
+    const glowColor=new THREE.Color(0x936333).multiplyScalar(.28);
+    const vector=new THREE.Vector3(),normalMatrix=new THREE.Matrix3();
+    function appendPart(shape,matrix,paint,glow=false){
+      const base=positions.length/3;
+      const {position,normal}=shape.attributes;
+      normalMatrix.getNormalMatrix(matrix);
+      color.set(paint);
+      for(let i=0;i<position.count;i++){
+        positions.push(...vector.fromBufferAttribute(position,i).applyMatrix4(matrix));
+        normals.push(...vector.fromBufferAttribute(normal,i).applyNormalMatrix(normalMatrix));
+        colors.push(color.r,color.g,color.b);
+        if(glow)finishes.push(glowColor.r,glowColor.g,glowColor.b,.5);
+        else finishes.push(0,0,0,.85);
+        uvs.push(whiteU,whiteV);
+      }
+      for(const index of shape.index.array)indices.push(base+index);
+    }
+    const dummy=new THREE.Object3D(),color=new THREE.Color();
+    const chunkStools=[];
+    for(const placement of placements){
+      const {spot,y}=placement;
+      const stools=Array.isArray(placement.stools)
+        ? placement.stools
+        : placement.surface?streetLifeStoolAnchors(spot,placement.surface,y):[];
+      function local(u,h,v){
+        const [x,z]=worldPoint(spot,u,v);
+        return [x-entry.originX,y+h,z-entry.originZ];
+      }
+      function box(paint,u,h,v,w,t,d,{glow=false,tilt=0}={}){
+        dummy.position.set(...local(u,h,v));dummy.rotation.set(tilt,spot.yaw,0,'YXZ');
+        dummy.scale.set(w,t,d);dummy.updateMatrix();
+        appendPart(geometry.box,dummy.matrix,PALETTE[paint],glow);
+      }
+      function wheel(u,h,v){
+        dummy.position.set(...local(u,h,v));dummy.rotation.set(Math.PI/2,spot.yaw,0,'YXZ');
+        dummy.scale.setScalar(1);dummy.updateMatrix();
+        appendPart(geometry.wheel,dummy.matrix,PALETTE.iron);
+      }
+      function sign(row,u,h,v,w,t){
+        const index=signs.get(spot.id)[row].index,base=positions.length/3;
+        const col=index%ATLAS_COLUMNS,line=Math.floor(index/ATLAS_COLUMNS),a=atlas.image;
+        for(const [du,dh] of [[0,0],[1,0],[1,1],[0,1]]){
+          positions.push(...local(u+w*(du-.5),h+t*(dh-.5),v));
+          normals.push(Math.sin(spot.yaw),0,Math.cos(spot.yaw));
+          colors.push(1,1,1);finishes.push(.55,.55,.55,.85);
+          uvs.push((col*CELL_WIDTH+2+du*(CELL_WIDTH-4))/a.width,1-(line*CELL_HEIGHT+2+(1-dh)*(CELL_HEIGHT-4))/a.height);
+        }
+        indices.push(base,base+1,base+2,base,base+2,base+3);
+      }
+      function placeAnchor(name,u,h,v,metadata){
+        const anchor=new THREE.Group();
+        anchor.name=name;anchor.userData=metadata;
+        anchor.position.set(...local(u,h,v));anchor.rotation.y=spot.yaw;
+        root.add(anchor);
+      }
+      emitSpot(spot,box,wheel,sign,placeAnchor,stools,y);
+      for(const stool of stools){
+        chunkStools.push(Object.freeze({...stool,chunkKey:entry.key}));
+      }
+    }
+    const merged=new THREE.BufferGeometry();
+    for(const [name,data,size] of [['position',positions,3],['normal',normals,3],['color',colors,3],
+      ['surfaceFinish',finishes,4],['uv',uvs,2]])
+      merged.setAttribute(name,new THREE.Float32BufferAttribute(data,size));
+    merged.setIndex(indices);
+    root.add(new THREE.Mesh(merged,material));
+    entry.group.add(root);
+    active.set(entry.key,placements.map(({spot,y})=>Object.freeze({...spot,y})));
+    activeStools.set(entry.key,Object.freeze(chunkStools));
+    entry.streetLifeStools=activeStools.get(entry.key);
+    return root;
+  }
+  const getStreetLifeSpots=()=>Object.freeze([...active.values()].flat());
+  const getStoolAnchors=()=>Object.freeze([...activeStools.values()].flat());
+  function findNearbyStreetLife(x,z,radius=8) {
+    if(![x,z,radius].every(Number.isFinite)||radius<0)return Object.freeze([]);
+    return Object.freeze(getStreetLifeSpots().map(spot=>Object.freeze({...spot,distance:Math.hypot(spot.x-x,spot.z-z)}))
+      .filter(spot=>spot.distance<=radius).sort((a,b)=>a.distance-b.distance||a.id.localeCompare(b.id)));
+  }
+  function findNearbyStools(x,z,radius=8) {
+    if(![x,z,radius].every(Number.isFinite)||radius<0)return Object.freeze([]);
+    return Object.freeze(getStoolAnchors().map(stool=>Object.freeze({...stool,distance:Math.hypot(stool.x-x,stool.z-z)}))
+      .filter(stool=>stool.distance<=radius).sort((a,b)=>a.distance-b.distance||a.id.localeCompare(b.id)));
+  }
+  return {
+    setGlow(value){signGlow.value=value;},
+    forChunk:(entry,size)=>spots.filter(spot=>Math.floor(spot.x/size)===entry.ix&&Math.floor(spot.z/size)===entry.iz),
+    mountChunk,
+    releaseChunk:key=>{activeStools.delete(key);return active.delete(key);},
+    getStreetLifeSpots,getStoolAnchors,findNearbyStreetLife,findNearbyStools,applyBrandSlot,
+    dispose(){
+      if(disposed)return;
+      disposed=true;active.clear();activeStools.clear();atlas?.dispose();
+      material?.dispose();
+      for(const value of Object.values(geometry??{}))value.dispose();
+    },
+  };
+}

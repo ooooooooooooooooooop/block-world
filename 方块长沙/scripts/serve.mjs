@@ -1,0 +1,108 @@
+import http from 'node:http';
+import {createReadStream,existsSync,statSync} from 'node:fs';
+import {resolve,extname,sep} from 'node:path';
+import zlib from 'node:zlib';
+import {lanAddresses,lanPage} from './lan-info.mjs';
+import {fileURLToPath} from 'node:url';
+import {createCompressionCache} from './static-compression.mjs';
+import {createLanControl} from './lan-control.mjs';
+import {attachRoomServer} from '../server/room-server.mjs';
+const root=resolve(process.argv[2]||process.cwd());
+const port=Number(process.env.PORT||4173);
+const lan=process.argv.includes('--lan'),host=lan?'0.0.0.0':'127.0.0.1';
+if(lan&&!existsSync(resolve(root,'build-info.json')))throw Error('局域网仅提供构建后的游戏，请先 npm run build。');
+const local=req=>['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+const gameRoot=resolve(fileURLToPath(new URL('../',import.meta.url))),isGame=root===gameRoot||root===resolve(gameRoot,'dist');
+const lanControl=isGame?createLanControl({gameRoot}):null,compressionCache=createCompressionCache();
+const types={'.html':'text/html; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.geojson':'application/geo+json; charset=utf-8','.png':'image/png','.webm':'video/webm','.mp4':'video/mp4','.webp':'image/webp','.svg':'image/svg+xml','.woff2':'font/woff2','.woff':'font/woff','.csv':'text/csv; charset=utf-8','.wav':'audio/wav','.mp3':'audio/mpeg','.ogg':'audio/ogg','.glb':'model/gltf-binary'};
+types['.webmanifest']='application/manifest+json';
+const compressible=new Set(['.html','.mjs','.js','.css','.json','.geojson','.svg','.csv','.webmanifest']);
+const controls=new Set(['/__game_lan','/__game_health','/__game_shutdown']);
+function acceptsControlHost(req){
+  const authority=req.headers.host?.toLowerCase();
+  const activePort=req.socket.localPort;
+  if(!authority||!activePort)return false;
+  if(['127.0.0.1','localhost','[::1]'].some(name=>authority===name+':'+activePort))return true;
+  return lan&&lanAddresses(activePort).some(({address})=>authority===address+':'+activePort);
+}
+const server=http.createServer(async(req,res)=>{
+  let requested;try{requested=decodeURIComponent(new URL(req.url,'http://localhost').pathname);}catch{res.writeHead(400).end();return;}
+  if(requested.includes('\\')){res.writeHead(400).end();return;}
+  if(controls.has(requested)&&!acceptsControlHost(req)){
+    req.resume();
+    res.writeHead(403,{'Cache-Control':'no-store'}).end('Forbidden');
+    return;
+  }
+  if(requested==='/') requested='/index.html';
+  if(requested==='/__game_lan'&&lanControl){await lanControl.handle(req,res,{canManage:local(req)&&root===gameRoot&&!lan});return;}
+  if(requested==='/__game_health'){
+    res.setHeader('Content-Type','application/json; charset=utf-8');
+    res.setHeader('Cache-Control','no-store');
+    res.end(JSON.stringify({application:'block-changsha-server',...(local(req)?{root,pid:process.pid,compressionCache:compressionCache.info()}:{}),port,mode:lan?'lan':'local',host,...(lan?{addresses:lanAddresses(port)}:{})}));return;
+  }
+  if(requested==='/__game_shutdown'){
+    if(!lan||!local(req)||req.method!=='POST'||req.headers['x-block-changsha']!=='launcher'){res.writeHead(403).end('Forbidden');return;}
+    res.end('Stopped');rooms?.disconnect();server.close(()=>process.exit(0));server.closeIdleConnections();return;
+  }
+  if(lan&&requested==='/__lan'){res.setHeader('Content-Type','text/html; charset=utf-8');res.setHeader('Cache-Control','no-store');res.end(lanPage(port));return;}
+  if(!['GET','HEAD'].includes(req.method)){res.writeHead(405).end();return;}
+  if(lan&&!(/^\/(index\.html|styles\.css|build-info\.json|manifest\.webmanifest|sw\.js)$/.test(requested)||/^\/(src|assets|data|vendor)\//.test(requested))){res.writeHead(403).end('Forbidden');return;}
+  if(lan&&/^\/data\/(raw|authoring)(\/|$)/.test(requested)){res.writeHead(403).end('Forbidden');return;}
+  if(requested.startsWith('/vendor/three/addons/')&&existsSync(resolve(root,'node_modules/three/examples/jsm'))) requested=requested.replace('/vendor/three/addons/','/node_modules/three/examples/jsm/');
+  else if(requested.startsWith('/vendor/three/')&&existsSync(resolve(root,'node_modules/three/build'))) requested=requested.replace('/vendor/three/','/node_modules/three/build/');
+  const path=resolve(root,'.'+requested);
+  if(!path.startsWith(root+sep)||requested.includes('/raw/')||requested.includes('/.')){res.writeHead(403).end('Forbidden');return;}
+  if(!existsSync(path)||!statSync(path).isFile()){res.writeHead(404).end('Not found');return;}
+  const stat=statSync(path),ext=extname(path),etag=`W/"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
+  res.setHeader('Content-Type',types[ext]||'application/octet-stream');
+  res.setHeader('Cache-Control','no-cache');
+  res.setHeader('ETag',etag);
+  if(compressible.has(ext)&&stat.size>256)res.setHeader('Vary','Accept-Encoding');
+  if(req.headers['if-none-match']===etag){res.writeHead(304).end();return;}
+  if(['.mp3','.ogg','.wav','.mp4','.webm'].includes(ext)){
+    res.setHeader('Accept-Ranges','bytes');
+    const range=req.headers.range;
+    if(range){
+      const match=/^bytes=(\d*)-(\d*)$/.exec(range);let start=0,end=stat.size-1,valid=Boolean(match)&&stat.size>0;
+      if(valid&&match[1]===''){
+        const suffix=Number(match[2]);valid=Number.isSafeInteger(suffix)&&suffix>0;
+        if(valid)start=Math.max(0,stat.size-suffix);
+      }else if(valid){
+        start=Number(match[1]);end=match[2]===''?stat.size-1:Number(match[2]);
+        valid=Number.isSafeInteger(start)&&Number.isSafeInteger(end)&&start>=0&&end>=start&&start<stat.size;
+        if(valid)end=Math.min(end,stat.size-1);
+      }
+      if(!valid){res.writeHead(416,{'Content-Range':`bytes */${stat.size}`}).end();return;}
+      res.setHeader('Content-Range',`bytes ${start}-${end}/${stat.size}`);res.setHeader('Content-Length',end-start+1);res.writeHead(206);
+      if(req.method==='HEAD'){res.end();return;}
+      const stream=createReadStream(path,{start,end});stream.on('error',()=>res.end());res.on('close',()=>stream.destroy());stream.pipe(res);return;
+    }
+  }
+  const accept=req.headers['accept-encoding']||'';
+  let encoding=null;
+  if(compressible.has(ext)&&stat.size>256){
+    if(accept.includes('gzip'))encoding='gzip';else if(accept.includes('deflate'))encoding='deflate';
+  }
+  if(encoding)res.setHeader('Content-Encoding',encoding);else res.setHeader('Content-Length',stat.size);
+  if(req.method==='HEAD'){res.end();return;}
+  if(encoding){try{const buffer=await compressionCache.get(path,stat,encoding);if(buffer){res.setHeader('Content-Length',buffer.length);res.end(buffer);return;}}catch{res.writeHead(500).end('Resource unavailable');return;}}
+  const compressor=encoding==='gzip'?zlib.createGzip({level:6}):encoding==='deflate'?zlib.createDeflate({level:6}):null;
+  const stream=createReadStream(path);
+  res.on('close',()=>stream.destroy());
+  if(compressor){
+    compressor.on('error',()=>res.end());
+    stream.on('error',()=>res.end());
+    stream.pipe(compressor).pipe(res);
+  }else{
+    stream.pipe(res);
+  }
+});
+const rooms=isGame?attachRoomServer(server,{acceptsUpgrade(req){
+  return req.url==='/__game_room'&&acceptsControlHost(req)&&
+    (req.headers.origin===undefined||req.headers.origin==='http://'+req.headers.host);
+}}):null;
+server.on('error',e=>{console.error(e.code==='EADDRINUSE'?`端口 ${port} 已被占用。`:e.message);process.exitCode=1;});
+server.listen(port,host,()=>console.log(JSON.stringify({local:`http://127.0.0.1:${server.address().port}`,host,...(lan?{lan:lanAddresses(port)}:{})})));
+for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{
+  rooms?.disconnect();server.close(()=>process.exit(0));
+});

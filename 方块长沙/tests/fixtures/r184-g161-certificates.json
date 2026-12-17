@@ -1,0 +1,480 @@
+[
+  {
+    "id": "G161",
+    "ways": [
+      1485469671,
+      1485469673,
+      1485469674
+    ],
+    "targetIndices": [
+      17924,
+      17925,
+      17926,
+      17927,
+      17928,
+      17929
+    ],
+    "status": "infeasible",
+    "obstruction": {
+      "minimumCommonClearanceShortfallMetres": 4.373673633566984,
+      "weightedContradiction": 4.373673633566984,
+      "residual": {
+        "maximumColumnResidual": 0.0,
+        "minimumRowWeight": 0.0,
+        "weightedRhs": -4.373673633566984
+      },
+      "baselineColumns": [
+        [
+          1485469674,
+          7.4987794,
+          60.94466134805051
+        ],
+        [
+          1485469674,
+          10.0538192,
+          60.93448870139466
+        ],
+        [
+          1485469674,
+          12.6088589,
+          60.84728239365484
+        ],
+        [
+          1485469674,
+          15.1638987,
+          60.68304241800486
+        ],
+        [
+          1485469674,
+          17.7189385,
+          60.441768776350344
+        ],
+        [
+          1485469674,
+          20.2739783,
+          60.12346146869128
+        ],
+        [
+          1485469674,
+          31.889522,
+          57.70525350548628
+        ]
+      ],
+      "rows": [
+        {
+          "rowId": 38,
+          "kind": "historical-frozen-anchor",
+          "node": 13618575506,
+          "way": 1485469674,
+          "station": 31.889522,
+          "elevation": 57.70525350548628,
+          "weight": 1.0,
+          "rhs": 0.0,
+          "terms": [
+            [
+              1485469674,
+              31.889522,
+              1
+            ]
+          ]
+        },
+        {
+          "rowId": 401,
+          "kind": "finished-ribbon-grade",
+          "direction": "reverse",
+          "way": 1485469674,
+          "stations": [
+            7.499,
+            10.054
+          ],
+          "actualRun": 2.5550000000000006,
+          "minimumRise": -0.21286058325494092,
+          "maximumRise": 0.29660000000000003,
+          "elevationEndpoints": [
+            7.4987794,
+            10.0538192
+          ],
+          "baselineElevations": [
+            60.94466134805051,
+            60.93448870139466
+          ],
+          "weight": 1.0,
+          "rhs": 0.20268793659909487,
+          "terms": [
+            [
+              1485469674,
+              10.0538192,
+              -1
+            ],
+            [
+              1485469674,
+              7.4987794,
+              1
+            ]
+          ]
+        },
+        {
+          "rowId": 403,
+          "kind": "finished-ribbon-grade",
+          "direction": "reverse",
+          "way": 1485469674,
+          "stations": [
+            10.054,
+            10.63
+          ],
+          "actualRun": 0.5760000000000005,
+          "minimumRise": -0.047987356538096146,
+          "maximumRise": 0.059120000000000054,
+          "elevationEndpoints": [
+            10.0538192,
+            10.6298407
+          ],
+          "baselineElevations": [
+            60.93448870139466,
+            60.914828455726564
+          ],
+          "weight": 4.435667245059419,
+          "rhs": 0.028327110869996938,
+          "terms": [
+            [
+              1485469674,
+              10.0538192,
+              0.2254452249802621
+            ],
+            [
+              1485469674,
+              12.6088589,
+              -0.22544522498026207
+            ]
+          ]
+        },
+        {
+          "rowId": 407,
+          "kind": "finished-ribbon-grade",
+          "direction": "reverse",
+          "way": 1485469674,
+          "stations": [
+            12.609,
+            15.164
+          ],
+          "actualRun": 2.5549999999999997,
+          "minimumRise": -0.2965999999999999,
+          "maximumRise": 0.0806639698965168,
+          "elevationEndpoints": [
+            12.6088589,
+            15.1638987
+          ],
+          "baselineElevations": [
+            60.84728239365484,
+            60.68304241800486
+          ],
+          "weight": 0.9999999999999999,
+          "rhs": 0.13236002435002286,
+          "terms": [
+            [
+              1485469674,
+              15.1638987,
+              -1
+            ],
+            [
+              1485469674,
+              12.6088589,
+              1
+            ]
+          ]
+        },
+        {
+          "rowId": 409,
+          "kind": "finished-ribbon-grade",
+          "direction": "reverse",
+          "way": 1485469674,
+          "stations": [
+            15.164,
+            17.719
+          ],
+          "actualRun": 2.5550000000000015,
+          "minimumRise": -0.29660000000000014,
+          "maximumRise": 0.08066396989652408,
+          "elevationEndpoints": [
+            15.1638987,
+            17.7189385
+          ],
+          "baselineElevations": [
+            60.68304241800486,
+            60.441768776350344
+          ],
+          "weight": 0.9999999999999999,
+          "rhs": 0.05532635834548433,
+          "terms": [
+            [
+              1485469674,
+              17.7189385,
+              -1
+            ],
+            [
+              1485469674,
+              15.1638987,
+              1
+            ]
+          ]
+        },
+        {
+          "rowId": 411,
+          "kind": "finished-ribbon-grade",
+          "direction": "reverse",
+          "way": 1485469674,
+          "stations": [
+            17.719,
+            20.274
+          ],
+          "actualRun": 2.5549999999999997,
+          "minimumRise": -0.2965999999999999,
+          "maximumRise": 0.08066396989650966,
+          "elevationEndpoints": [
+            17.7189385,
+            20.2739783
+          ],
+          "baselineElevations": [
+            60.441768776350344,
+            60.12346146869128
+          ],
+          "weight": 0.9999999999999999,
+          "rhs": -0.02170730765906176,
+          "terms": [
+            [
+              1485469674,
+              20.2739783,
+              -1
+            ],
+            [
+              1485469674,
+              17.7189385,
+              1
+            ]
+          ]
+        },
+        {
+          "rowId": 413,
+          "kind": "finished-ribbon-grade",
+          "direction": "reverse",
+          "way": 1485469674,
+          "stations": [
+            20.274,
+            21.26
+          ],
+          "actualRun": 0.9860000000000007,
+          "minimumRise": -0.10832000000000008,
+          "maximumRise": 0.031129031044219022,
+          "elevationEndpoints": [
+            20.2739783,
+            21.2596813
+          ],
+          "baselineElevations": [
+            60.12346146869128,
+            59.91825068342644
+          ],
+          "weight": 11.784019831531394,
+          "rhs": -0.09689078526483896,
+          "terms": [
+            [
+              1485469674,
+              20.2739783,
+              0.08486068542792369
+            ],
+            [
+              1485469674,
+              31.889522,
+              -0.0848606854279237
+            ]
+          ]
+        },
+        {
+          "rowId": 416,
+          "kind": "clearance",
+          "upperWay": 1485469674,
+          "upperStation": 7.4987794,
+          "lowerWay": 1485516822,
+          "lowerStation": 286.2593335,
+          "requiredDeckY": 64.67088869603273,
+          "lowerBaselineY": 59.730888696032736,
+          "upperBaselineY": 60.94466134805051,
+          "sampleIndex": 17924,
+          "duplicateOrdinal": 0,
+          "protected": false,
+          "weight": 1.0,
+          "rhs": -3.726227347982224,
+          "terms": [
+            [
+              1485469674,
+              7.4987794,
+              -1
+            ]
+          ]
+        }
+      ],
+      "conflictSpans": [
+        {
+          "wayId": 1485469674,
+          "startStation": 7.4987794,
+          "endStation": 31.889522,
+          "direction": "reverse",
+          "requiredRiseLowerBound": 6.96563519054645,
+          "allowedRiseUpperBound": 2.5919615569794665,
+          "requiredAverageGradeLowerBound": 0.2855852035659812,
+          "allowedAverageGradeUpperBound": 0.106268251011737,
+          "historicalFrozenAnchorIds": [
+            13618575506
+          ],
+          "sampleIndices": [
+            17924
+          ],
+          "witnessRowIds": [
+            38,
+            401,
+            403,
+            407,
+            409,
+            411,
+            413,
+            416
+          ]
+        }
+      ],
+      "conflictSpanReason": null
+    }
+  },
+  {
+    "id": "G161-17929",
+    "ways": [
+      1485469671,
+      1485469673,
+      1485469674
+    ],
+    "targetIndices": [
+      17929
+    ],
+    "status": "infeasible",
+    "obstruction": {
+      "minimumCommonClearanceShortfallMetres": 4.328297695232797,
+      "weightedContradiction": 4.328297695232797,
+      "residual": {
+        "maximumColumnResidual": 0.0,
+        "minimumRowWeight": 0.0,
+        "weightedRhs": -4.328297695232797
+      },
+      "baselineColumns": [
+        [
+          1485469674,
+          20.2739783,
+          60.12346146869128
+        ],
+        [
+          1485469674,
+          31.889522,
+          57.70525350548628
+        ]
+      ],
+      "rows": [
+        {
+          "rowId": 38,
+          "kind": "historical-frozen-anchor",
+          "node": 13618575506,
+          "way": 1485469674,
+          "station": 31.889522,
+          "elevation": 57.70525350548628,
+          "weight": 1.0000000000000002,
+          "rhs": 0.0,
+          "terms": [
+            [
+              1485469674,
+              31.889522,
+              1
+            ]
+          ]
+        },
+        {
+          "rowId": 413,
+          "kind": "finished-ribbon-grade",
+          "direction": "reverse",
+          "way": 1485469674,
+          "stations": [
+            20.274,
+            21.26
+          ],
+          "actualRun": 0.9860000000000007,
+          "minimumRise": -0.10832000000000008,
+          "maximumRise": 0.031129031044219022,
+          "elevationEndpoints": [
+            20.2739783,
+            21.2596813
+          ],
+          "baselineElevations": [
+            60.12346146869128,
+            59.91825068342644
+          ],
+          "weight": 11.784019831531396,
+          "rhs": -0.09689078526483896,
+          "terms": [
+            [
+              1485469674,
+              20.2739783,
+              0.08486068542792369
+            ],
+            [
+              1485469674,
+              31.889522,
+              -0.0848606854279237
+            ]
+          ]
+        },
+        {
+          "rowId": 416,
+          "kind": "clearance",
+          "upperWay": 1485469674,
+          "upperStation": 20.2739783,
+          "lowerWay": 1485516822,
+          "lowerStation": 292.9223438,
+          "requiredDeckY": 63.30999622887057,
+          "lowerBaselineY": 58.36999622887057,
+          "upperBaselineY": 60.12346146869128,
+          "sampleIndex": 17929,
+          "duplicateOrdinal": 0,
+          "protected": false,
+          "weight": 1.0,
+          "rhs": -3.186534760179285,
+          "terms": [
+            [
+              1485469674,
+              20.2739783,
+              -1
+            ]
+          ]
+        }
+      ],
+      "conflictSpans": [
+        {
+          "wayId": 1485469674,
+          "startStation": 20.2739783,
+          "endStation": 31.889522,
+          "direction": "reverse",
+          "requiredRiseLowerBound": 5.604742723384283,
+          "allowedRiseUpperBound": 1.276445028151487,
+          "requiredAverageGradeLowerBound": 0.48252091061258573,
+          "allowedAverageGradeUpperBound": 0.10989111324607964,
+          "historicalFrozenAnchorIds": [
+            13618575506
+          ],
+          "sampleIndices": [
+            17929
+          ],
+          "witnessRowIds": [
+            38,
+            413,
+            416
+          ]
+        }
+      ],
+      "conflictSpanReason": null
+    }
+  }
+]

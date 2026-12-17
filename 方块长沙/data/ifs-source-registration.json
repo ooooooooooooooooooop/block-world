@@ -1,0 +1,206 @@
+{
+  "schemaVersion": 1,
+  "id": "changsha-ifs-58-115-outline-r92",
+  "source": {
+    "projectId": 58,
+    "buildingId": 115,
+    "versions": [
+      "V20261017010238",
+      "V20261018010238"
+    ],
+    "axis": "drawing XY, east/right and south/down; geographic CRS undeclared",
+    "reportedRatio": 9.5,
+    "ratioUnitsDeclared": false
+  },
+  "affine": [
+    [
+      0.10425900496844472,
+      -0.002846696161579004
+    ],
+    [
+      0.0011083772190827457,
+      0.1080205860732262
+    ],
+    [
+      -2914.76742674891,
+      177.61632272229508
+    ]
+  ],
+  "maxSourceSegmentUnits": 16,
+  "correction": {
+    "kernel": "wendland-c2",
+    "radiusSourceUnits": 2000,
+    "controls": [
+      {
+        "map": [
+          852,
+          2071
+        ],
+        "targetWorld": [
+          -2823.6433052950747,
+          398.90157135028124
+        ],
+        "role": "preserve-baseline-boundary"
+      },
+      {
+        "map": [
+          897,
+          3263
+        ],
+        "targetWorld": [
+          -2817.630464426348,
+          527.5340086222959
+        ],
+        "role": "preserve-baseline-boundary"
+      },
+      {
+        "map": [
+          4463,
+          2262
+        ],
+        "targetWorld": [
+          -2446.952338305176,
+          409.25408345080564
+        ],
+        "role": "preserve-baseline-boundary"
+      },
+      {
+        "map": [
+          4430,
+          3443
+        ],
+        "targetWorld": [
+          -2449.0838919733983,
+          536.920336576618
+        ],
+        "role": "preserve-baseline-boundary"
+      },
+      {
+        "map": [
+          3010,
+          1668
+        ],
+        "targetWorld": [
+          -2594.51,
+          356.72
+        ],
+        "role": "outline-correspondence"
+      },
+      {
+        "map": [
+          1593,
+          1927
+        ],
+        "targetWorld": [
+          -2733.79,
+          381.31
+        ],
+        "role": "outline-correspondence"
+      }
+    ]
+  },
+  "anchors": [
+    {
+      "map": [
+        852,
+        2071
+      ],
+      "world": [
+        -2822.91,
+        403.22
+      ],
+      "label": "west-north corner"
+    },
+    {
+      "map": [
+        897,
+        3263
+      ],
+      "world": [
+        -2818.38,
+        523.12
+      ],
+      "label": "west-south corner"
+    },
+    {
+      "map": [
+        4463,
+        2262
+      ],
+      "world": [
+        -2447.69,
+        404.91
+      ],
+      "label": "east-north corner"
+    },
+    {
+      "map": [
+        4430,
+        3443
+      ],
+      "world": [
+        -2448.33,
+        541.36
+      ],
+      "label": "east-south corner"
+    },
+    {
+      "map": [
+        3010,
+        1668
+      ],
+      "world": [
+        -2594.51,
+        356.72
+      ],
+      "label": "north curved hall crown"
+    },
+    {
+      "map": [
+        1593,
+        1927
+      ],
+      "world": [
+        -2733.79,
+        381.31
+      ],
+      "label": "north-west projecting neck"
+    }
+  ],
+  "holdouts": [
+    {
+      "map": [
+        2691,
+        3413
+      ],
+      "world": [
+        -2630.28,
+        539.5
+      ],
+      "label": "southern east notch"
+    },
+    {
+      "map": [
+        1531,
+        3026
+      ],
+      "world": [
+        -2749.77,
+        499.04
+      ],
+      "label": "southern west notch"
+    }
+  ],
+  "basis": {
+    "drawing": "Official IFS public floor maps; source XY retained unchanged",
+    "geographicTarget": "Existing OSM way/527545435 outline, source claim and not independent survey",
+    "correspondence": "Wong Tung 2019 company brochure PDF page 12 independently confirms the curved northern hall and projecting west neck, distinct from the two tower footprints. The metric target coordinates still come from the existing OSM outline.",
+    "references": [
+      "https://www.csifs.cn/cn/directory",
+      "https://www.wongtung.com/wp-content/uploads/2019/06/WT-Company-Brochure-2019.pdf#page=12",
+      "https://www.benoy.com/projects/changsha-ifs"
+    ],
+    "selection": "Unbounded TPS rejected: held-out south notches worsen to 5.19/4.06m. Compact radius 2000 selected against independent held-out notch residuals and positive Jacobian, not the L4 route. Four coarse corner placements retained; no wall opening or collision bypass.",
+    "limitations": "Coarse corners retain 4.44m baseline RMS; source map and OSM outline differ locally, including north-east steps. Scene remains estimated."
+  }
+}

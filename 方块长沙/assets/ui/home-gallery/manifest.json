@@ -1,0 +1,34 @@
+{
+  "cards": [
+    {
+      "slot": "night",
+      "src": "night.webm",
+      "poster": "night.webp"
+    },
+    {
+      "slot": "river",
+      "src": "river.webm",
+      "poster": "river.webp"
+    },
+    {
+      "slot": "light",
+      "src": "light.webm",
+      "poster": "light.webp"
+    },
+    {
+      "slot": "ink",
+      "src": "ink.webm",
+      "poster": "ink.webp"
+    },
+    {
+      "slot": "isle",
+      "src": "isle.webm",
+      "poster": "isle.webp"
+    },
+    {
+      "slot": "street",
+      "src": "street.webm",
+      "poster": "street.webp"
+    }
+  ]
+}

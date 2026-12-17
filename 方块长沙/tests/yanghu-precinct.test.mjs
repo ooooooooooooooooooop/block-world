@@ -1,0 +1,34 @@
+import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import * as T from 'three';
+import {SCENIC_COMPOUNDS,compoundSitesForEntry} from '../src/scenic-compounds.mjs';import {SCENIC_DATA} from '../src/scenic-routes.mjs';
+import {radialRoofCap} from '../src/source-architecture.mjs';import {roofSlabFromCap} from '../src/heritage-roofs.mjs';import {createHeritageKit} from '../src/heritage-kit.mjs';
+import {sampleBaseTerrain,hitsUnbridgedWater} from '../src/world.mjs';import {createSiteGrading,heritageGradingFields} from '../src/site-grading.mjs';import {createWalkSurfaceIndex,walkSurfaceAt,walkFootprintFits} from '../src/walk-spaces.mjs';
+import {hitsFurniture,segmentHitsFurniture} from '../src/world.mjs';import {ACTOR_BODY} from '../src/actor-motion.mjs';import {createPlanarIndex,furnitureBounds} from '../src/planar-index.mjs';import {traceWalk} from '../src/walk-trace.mjs';
+const s=SCENIC_COMPOUNDS.sites.find(s=>s.id==='yanghu-egret-tower');
+test('Yanghu tower separates reported height and seven body storeys from source8-level/24m estimates',()=>{
+ assert.equal(s.claims.selected.heightMeters,55.99);assert.equal(s.claims.selected.storeys,7);assert.equal(s.claims.rawSourceHeight,24);assert.equal(s.claims.heightProvenance.rawBuildingLevelsTag,'8');assert.equal(s.roofs.filter(r=>r.radialProfile).length,8);assert.equal(s.claims.towerRecipe.crownEaves,1);
+ assert.notEqual(s.poiId,SCENIC_DATA.areas.find(a=>a.id==='yanghu-wetland').poiId,'Physical tower and parent park must not steal each other identity');
+ const raw=JSON.parse(fs.readFileSync('data/chunks/-8_7.json'));for(const key of s.sourceKeys){const b=raw.buildings.find(b=>b.assetSource.key===key);assert.ok(b);assert.ok(s.buildingRegions.some(r=>JSON.stringify(r.polygon)===JSON.stringify(b.polygon)));}
+ assert.ok(Math.abs(s.topY-s.baseY-55.99)<1e-6);assert.equal(s.floors.length,3,'Upper storeys are exterior structure, not public floor allocation');
+});
+test('shared radial profile works for six/eight facets and rotated metre frames with real roof thickness',()=>{
+ for(const sides of [6,8])for(const rotation of [0,.73]){
+  const ring=Array.from({length:sides+1},(_,i)=>[10+Math.cos(rotation+i*2*Math.PI/sides)*8,20+Math.sin(rotation+i*2*Math.PI/sides)*8]);
+  const r={radialCentre:[10,20],region:{polygon:ring,holes:[]},from:12,to:16,radialProfile:{segments:8,edgeSegments:4,cornerLift:.5,curvePower:1.45}},g=radialRoofCap(r,{originX:0,originZ:0}),slab=roofSlabFromCap(g,{thickness:.18});
+  try{assert.ok([...g.attributes.normal.array].every(Number.isFinite));for(let i=0;i<g.attributes.normal.count;i++)assert.ok(g.attributes.normal.getY(i)>0);slab.computeBoundingBox();assert.ok(Math.abs(slab.boundingBox.max.y-16)<1e-6);assert.ok(slab.boundingBox.min.y<12);assert.ok(g.attributes.position.count>sides*3,'Curved shared profile, not one flat facet per side');}finally{g.dispose();slab.dispose();}
+ }
+});
+test('tower exterior and finished forecourt use the common physical section and named lower public support',()=>{
+ const data=JSON.parse(fs.readFileSync('data/chunks/-8_7.json')),e={...data,key:'-8_7',originX:-8192,originZ:7168,pedestrianPaths:[],navigationPaths:[],group:new T.Group()};e.group.position.set(e.originX,0,e.originZ);
+ const site=compoundSitesForEntry(e).find(s=>s.id==='yanghu-egret-tower');e.dryGroundRegions=site.dryGroundRegions;e.siteGrading=createSiteGrading(heritageGradingFields([site],data),e,(x,z)=>sampleBaseTerrain(e,x,z));const kit=createHeritageKit({signs:false});
+  try{const a=kit.assemble(site,e,(x,z)=>e.siteGrading.sample(x,z));e.group.add(a.group);e.group.updateMatrixWorld(true);e.walkSurfaceIndex=createWalkSurfaceIndex(e.group);const f=s.floors.find(f=>f.id==='forecourt'),hit=walkSurfaceAt([e],-7278.21,8060.5,f.y);assert.ok(hit);assert.ok(Math.abs(hit.y-f.y)<.001);assert.equal(a.evidence.floorSections.length,3);assert.ok(e.navigationPaths.some(p=>p.id.endsWith(':native-park-link')));assert.ok(a.evidence.roofs.length>=10);assert.equal(new Set(e.walkConnections.map(c=>c.id)).size,e.walkConnections.length,'Independent entrances have independent stair IDs');e.roads=[];for(const[x,z]of[[-7278.21,8085],[-7278.21,8075],[-7206.95,8095.42]]){const p=walkSurfaceAt([e],x,z,e.siteGrading.sample(x,z));assert.ok(p,'Evidence-backed precinct has physical ground');assert.ok(walkFootprintFits([e],x,z,p.y,.4));assert.equal(hitsUnbridgedWater(e,x,z,p.y),false,'Above-water whole-body support qualifies actual dry island');}e.walkSurfaceIndex.dispose();}finally{kit.dispose();}
+});
+test('Yanghu native area uses a connected public component while the tower link retains mapped garden points',()=>{
+ const a=SCENIC_DATA.areas.find(a=>a.id==='yanghu-wetland');assert.equal(a.stops.length,5);assert.ok(a.metres>1700);assert.equal(a.objectId,'osm:relation/15867482');assert.ok(a.stops.every(s=>s.snapMetres<30));const r=JSON.parse(fs.readFileSync('data/chunks/-8_7.json')).roads.find(r=>r.id==='1113311328');const p=s.paths.find(p=>p.id==='native-park-link');assert.deepEqual(p.points.slice(1,-1).map(p=>p.point),r.points.map(p=>[p[0],p[2]]));assert.equal(s.claims.nativeLink.sourcePointsRetained,true);assert.ok(s.claims.nativeLink.sourceGraphGapMetres>14);
+});
+test('complete Yanghu entrance, stair and forecourt paths clear real solids and retain dry-island classification in both directions',()=>{
+ const data=JSON.parse(fs.readFileSync('data/chunks/-8_7.json')),e={...data,key:'-8_7',originX:-8192,originZ:7168,roads:[],furniture:[],pedestrianPaths:[],navigationPaths:[],group:new T.Group()};e.group.position.set(e.originX,0,e.originZ);const site=compoundSitesForEntry(e).find(s=>s.id==='yanghu-egret-tower');e.dryGroundRegions=site.dryGroundRegions;e.siteGrading=createSiteGrading(heritageGradingFields([site],data),e,(x,z)=>sampleBaseTerrain(e,x,z));const kit=createHeritageKit({signs:false});
+ try{e.group.add(kit.assemble(site,e,(x,z)=>e.siteGrading.sample(x,z)).group);e.walkSurfaceIndex=createWalkSurfaceIndex(e.group);e.furniture.push(...e.walkSurfaceIndex.obstacles);e.furnitureIndex=createPlanarIndex(e.furniture,furnitureBounds);const surface=(x,z,y)=>walkSurfaceAt([e],x,z,y)?.y??e.siteGrading.sample(x,z);
+  assert.equal(e.walkConnections.filter(p=>p.id.endsWith(':outer-steps')).length,0,'Flush forecourts use their graded ground contact, without fabricated stair rails');
+  for(const path of e.navigationPaths)for(const reverse of [false,true]){const ps=reverse?[...path.points].reverse():path.points;for(let i=1;i<ps.length;i++){const result=traceWalk(ps[i-1],ps[i],{probeStep:(a,b)=>{const y=surface(b.x,b.z,a.y);return{y,blocked:hitsUnbridgedWater(e,b.x,b.z,y)||hitsFurniture(e,b.x,b.z,y,ACTOR_BODY)||segmentHitsFurniture(e,a,{...b,y},(x,z)=>surface(x,z,a.y),ACTOR_BODY)};}});assert.equal(result.allowed,true,path.id+' '+reverse+' '+JSON.stringify(result));}}
+ }finally{e.walkSurfaceIndex?.dispose();kit.dispose();}
+});

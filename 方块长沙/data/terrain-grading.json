@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "datum": "terrain-grade-r155",
+  "units": "metres",
+  "fields": [
+    {
+      "id": "wuyi-source-ground-estimate",
+      "type": "rectangular-plane",
+      "bounds": {
+        "minX": -3320,
+        "maxX": -1930,
+        "minZ": -230,
+        "maxZ": 650
+      },
+      "blend": 100,
+      "origin": [
+        -2864,
+        124
+      ],
+      "targetY": 62.5,
+      "gradient": [
+        0.0013,
+        0.0035
+      ],
+      "estimated": true,
+      "basis": "Existing photo-informed Wuyi ground estimate; source DEM and independent elevated structures remain distinct. Not surveyed."
+    },
+    {
+      "id": "bayi-furong-ground-estimate",
+      "type": "rectangular-plane",
+      "bounds": {
+        "minX": -2200,
+        "maxX": -1630,
+        "minZ": -400,
+        "maxZ": 30
+      },
+      "blend": 125,
+      "origin": [
+        -1950,
+        -185
+      ],
+      "targetY": 50,
+      "gradient": [
+        0,
+        0
+      ],
+      "estimated": true,
+      "basis": "Estimated coherent lower-road ground plane, not surveyed. Bayi crosses Furong Middle Road; 50m reconstruction is informed by local 44–53m Copernicus GLO-90 samples, whose 90m digital surface pixels may include buildings or vegetation and have not been transformed to the source DEM vertical datum. Original DEM remains unchanged. https://open-meteo.com/en/docs/elevation-api ; https://registry.opendata.aws/copernicus-dem/ ; https://www.icswb.com/h/160/20240828/886533.html"
+    }
+  ]
+}

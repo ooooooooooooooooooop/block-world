@@ -1,0 +1,29 @@
+(block-controls) {
+	@control path /__game_* /__lan /__lan/*
+	respond @control 404
+}
+
+http://{$PUBLIC_HOST:localhost} {
+	route {
+		import block-controls
+		redir https://{$PUBLIC_HOST:localhost}{uri} 308
+	}
+}
+
+{$PUBLIC_HOST:localhost} {
+	route {
+		import block-controls
+		handle_path /api/account/* {
+			rewrite * /v1{uri}
+			reverse_proxy account:4180 {
+				header_up X-Block-Client-IP {remote_host}
+			}
+		}
+		reverse_proxy /v1/* account:4180 {
+			header_up X-Block-Client-IP {remote_host}
+		}
+		@city path /city /health
+		reverse_proxy @city city:4181
+		respond 404
+	}
+}

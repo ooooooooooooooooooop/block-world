@@ -1,0 +1,24 @@
+(controls) {
+    @control path /__game_* /__lan /__lan/*
+    respond @control 404
+}
+
+http://{$PUBLIC_HOST} {
+    route {
+        import controls
+        redir https://{$PUBLIC_HOST}{uri} 308
+    }
+}
+
+{$PUBLIC_HOST} {
+    route {
+        import controls
+        reverse_proxy /health city-runtime:4181
+        @game path /city /api/rooms /api/rooms/*
+        handle @game {
+            import /etc/caddy/access.caddy
+            reverse_proxy city-runtime:4181
+        }
+        respond 404
+    }
+}

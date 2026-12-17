@@ -1,0 +1,650 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { ACTIVITIES, PRODUCTS, quoteProduct, quoteVehicleRental, SCOOTER_RENTAL_SKU, VEHICLE_PRODUCTS } from '../src/economy-catalog.mjs';
+import {
+  beginFishingCast, createEconomyState, ECONOMY_CODES, equip, equipVehiclePart, gift, keepCatch,
+  purchase, releaseCatch, rentVehicle, selectFishingGear, sellCatch, settle, startTestDrive, tradeInVehicle, use,
+} from '../src/economy-core.mjs';
+import { createEconomyUi, formatEconomyError, VEHICLE_CATEGORY_LABELS } from '../src/economy-ui.mjs';
+import { quoteCatch } from '../src/fish-market.mjs';
+import { streetPlayControls } from '../src/game-hud.mjs';
+import { DEFAULT_LOCALE, setLocale } from '../src/i18n.mjs';
+import { SCOOTER_PERFORMANCE_PARTS } from '../src/scooter-contract.mjs';
+import { requiresRentalShop } from '../src/rental-shop.mjs';
+import { quoteVehicleTradeIn, VEHICLE_CATALOG, VEHICLE_CATEGORIES } from '../src/vehicle-contract.mjs';
+
+const atStorefront = () => ({ atDealer: true, atShop: true, atFishMarket: true });
+
+function makeMockElement(id) {
+  const listeners = new Map();
+  const attributes = new Map();
+  const el = {
+    id,
+    hidden: true,
+    innerHTML: '',
+    textContent: '',
+    focused: false,
+    focus() {
+      this.focused = true;
+      if (this._doc) this._doc.activeElement = this;
+    },
+    setAttribute(name, value) {
+      attributes.set(name, String(value));
+    },
+    getAttribute(name) {
+      return attributes.get(name) ?? null;
+    },
+    addEventListener(type, fn, options) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+      options?.signal?.addEventListener?.('abort', () => listeners.get(type)?.delete(fn));
+    },
+    dispatch(type, event = {}) {
+      for (const fn of listeners.get(type) ?? []) fn(event);
+    },
+    querySelectorAll() {
+      return [];
+    },
+  };
+  return el;
+}
+
+function makeMockDoc() {
+  const listeners = new Map();
+  const elements = new Map();
+  const doc = {
+    activeElement: null,
+    getElementById(id) {
+      if (!elements.has(id)) {
+        const el = makeMockElement(id);
+        el._doc = doc;
+        elements.set(id, el);
+      }
+      return elements.get(id);
+    },
+    addEventListener(type, fn, options) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+      options?.signal?.addEventListener?.('abort', () => listeners.get(type)?.delete(fn));
+    },
+    dispatch(type, event = {}) {
+      for (const fn of listeners.get(type) ?? []) fn(event);
+    },
+  };
+  return doc;
+}
+
+test('economy-ui renders catalog products, activities, live wallet balance and empty inventory', () => {
+  const doc = makeMockDoc();
+  const ui = createEconomyUi({ doc });
+  const initial = createEconomyState();
+  ui.render(initial);
+
+  assert.equal(doc.getElementById('wallet-balance').textContent, '0');
+  assert.match(doc.getElementById('wallet-button').getAttribute('aria-label'), /0 长沙币/);
+
+  const shopHtml = doc.getElementById('shop-panel').innerHTML;
+  for (const [sku, item] of Object.entries(PRODUCTS)) {
+    if (sku === 'basic-rod' || sku === 'plain-bait') continue;
+    assert.match(shopHtml, new RegExp(`data-sku="${sku}"`), `missing sku ${sku}`);
+    assert.ok(shopHtml.includes(item.name), `missing product name ${item.name}`);
+  }
+  assert.ok(shopHtml.includes(ACTIVITIES['street-stall-order'].name));
+  assert.ok(!shopHtml.includes(ACTIVITIES['street-skill-challenge'].name));
+
+  const invHtml = doc.getElementById('inventory-panel').innerHTML;
+  assert.match(invHtml, /背包还是空的/);
+  ui.dispose();
+});
+
+test('vehicle cards separate catalog groups and use confirmed purchase, selection, swap and reset receipts', async () => {
+  const doc = makeMockDoc();
+  const paint = 'scooter-paint-xiangjiang-blue';
+  const upgrade = 'scooter-paint-chili-red';
+  const balance = quoteProduct('scooter') + quoteProduct(paint) + quoteProduct(upgrade) + 10;
+  let state = { ...createEconomyState(), balance };
+  let operation = 0;
+  let allowSelection = false;
+  const commit = (fn, request) => {
+    const result = fn(state, { ...request, operationId: `vehicle-${++operation}` });
+    if (result.ok) state = result.snapshot;
+    return result;
+  };
+  const ui = createEconomyUi({
+    doc, getLocationContext: atStorefront, onPurchase: request => commit(purchase, request),
+    onEquipVehiclePart: request => commit(equipVehiclePart, request),
+    onSelectVehicle: async () => ({ ok: allowSelection, code: allowSelection ? ECONOMY_CODES.OK : ECONOMY_CODES.VEHICLE_REQUIRED }),
+  });
+  ui.render(state);
+  const shop = doc.getElementById('shop-panel');
+  const bag = doc.getElementById('inventory-panel');
+  const street = shop.innerHTML.split('aria-label="街头玩具与装扮"')[1].split('</section>')[0];
+  for (const sku of Object.keys(VEHICLE_PRODUCTS)) assert.ok(!street.includes(sku), sku);
+  assert.match(shop.innerHTML, /需要电驴/);
+  assert.ok(!bag.innerHTML.includes(paint));
+  assert.equal((await ui.handleAction('purchase', 'scooter')).ok, true);
+  assert.equal((await ui.handleAction('select-vehicle', 'scooter')).ok, false);
+  assert.equal(ui.getPreferredVehicle(), 'bike');
+  allowSelection = true;
+  assert.equal((await ui.handleAction('select-vehicle', 'scooter')).ok, true);
+  assert.equal(ui.getPreferredVehicle(), 'scooter');
+  assert.equal((await ui.handleAction('purchase', paint)).ok, true);
+  assert.equal((await ui.handleAction('purchase', upgrade)).ok, true);
+  assert.equal(doc.getElementById('wallet-balance').textContent, '10');
+  assert.match(shop.innerHTML, /余额不足/);
+  assert.equal((await ui.handleAction('equip-vehicle-part', paint)).ok, true);
+  assert.match(bag.innerHTML, /原厂车漆/);
+  assert.match(bag.innerHTML, /<dt>当前装备<\/dt><dd>湘江蓝车漆/);
+  assert.match(bag.innerHTML, /替换同槽配件/);
+  assert.equal((await ui.handleAction('equip-vehicle-part', upgrade)).ok, true);
+  assert.match(bag.innerHTML, /已将湘江蓝车漆换为辣椒红车漆/);
+  assert.equal((await ui.handleAction('equip-vehicle-part', 'scooter-stock-paint')).ok, true);
+  assert.match(bag.innerHTML, /<dt>当前装备<\/dt><dd>原厂车漆/);
+  assert.match(bag.innerHTML, /data-sku="scooter-paint-xiangjiang-blue"/);
+  ui.dispose();
+});
+
+test('shop displays interval-based shared transport rates and lets owners restore both performance slots', async () => {
+  const doc = makeMockDoc();
+  let state = { ...createEconomyState(), inventory: {
+    scooter: 1, [SCOOTER_PERFORMANCE_PARTS.tire]: 1, [SCOOTER_PERFORMANCE_PARTS.suspension]: 1,
+  } };
+  let sequence = 0;
+  const ui = createEconomyUi({ doc, getLocationContext: atStorefront, onEquipVehiclePart({ sku }) {
+    const result = equipVehiclePart(state, { sku, operationId: `performance-${++sequence}` });
+    if (result.ok) state = result.snapshot;
+    return result;
+  } });
+  try {
+    ui.render(state);
+    const shop = doc.getElementById('shop-panel');
+    const bag = doc.getElementById('inventory-panel');
+    const sharedCard = shop.innerHTML.match(/<article[^>]+data-shared-mobility>[\s\S]*?<\/article>/)?.[0];
+    assert.match(sharedCard, /<h4>共享出行<\/h4>/);
+    assert.match(sharedCard, /<dt>丑团单车<\/dt>\s*<dd>2 长沙币\/30 分钟<\/dd>/);
+    assert.match(sharedCard, /<dt>拜拜电单车<\/dt>\s*<dd>3 长沙币\/15 分钟<\/dd>/);
+    assert.match(sharedCard, /<dt>来活分时汽车<\/dt>\s*<dd>5 长沙币\/15 分钟 \+ 1 长沙币\/公里（最低 15 长沙币）<\/dd>/);
+    assert.doesNotMatch(bag.innerHTML, /data-shared-mobility/);
+
+    for (const [slot, factory, upgrade] of [
+      ['tire', '原厂轮胎', '全天候雨胎'], ['suspension', '原厂后簧', '强化后簧'],
+    ]) {
+      const sku = SCOOTER_PERFORMANCE_PARTS[slot];
+      assert.match(bag.innerHTML, new RegExp(`<dt>原厂</dt><dd>${factory}</dd>`));
+      assert.match(bag.innerHTML, new RegExp(`<dt>候选件</dt><dd>${upgrade}</dd>`));
+      assert.equal((await ui.handleAction('equip-vehicle-part', sku)).ok, true);
+      assert.match(bag.innerHTML, new RegExp(`<dt>当前装备</dt><dd>${upgrade}</dd>`));
+      const resetSku = `scooter-stock-${slot}`;
+      assert.match(bag.innerHTML, new RegExp(`data-economy-action="equip-vehicle-part" data-sku="${resetSku}"`));
+      assert.equal((await ui.handleAction('equip-vehicle-part', resetSku)).ok, true);
+      assert.match(bag.innerHTML, new RegExp(`<dt>当前装备</dt><dd>${factory}</dd>`));
+    }
+  } finally {
+    ui.dispose();
+  }
+});
+
+test('vehicle dealer groups all 24 models, preserves the scooter pass and renders confirmed transactions', async () => {
+  const doc = makeMockDoc();
+  const shop = doc.getElementById('shop-panel');
+  const bag = doc.getElementById('inventory-panel');
+  const pricing = { shopId: 'vehicle-dealer', hour: 23 };
+  const startingBalance = 5000;
+  let state = { ...createEconomyState(), balance: startingBalance };
+  let operation = 0;
+  function commit(fn, request) {
+    const result = fn(state, { ...request, operationId: `dealer-${++operation}` }, pricing);
+    if (result.ok) state = result.snapshot;
+    return result;
+  }
+  const ui = createEconomyUi({
+    doc, getLocationContext: atStorefront, getPricingContext: () => pricing,
+    onPurchase: request => commit(purchase, request),
+    onStartTestDrive: request => commit(startTestDrive, request),
+    onRentVehicle: request => commit(rentVehicle, request),
+    onTradeInVehicle: request => commit(tradeInVehicle, request),
+  });
+  try {
+    ui.render(state);
+    assert.deepEqual([...shop.innerHTML.matchAll(/data-vehicle-category="([^"]+)"/g)].map(match => match[1]), ['shared', ...VEHICLE_CATEGORIES]);
+    const sections = [...shop.innerHTML.matchAll(/<section[^>]+data-vehicle-category="([^"]+)">([\s\S]*?)<\/section>/g)];
+    const models = sections.flatMap(([, category, section]) => {
+      assert.ok(section.includes(VEHICLE_CATEGORY_LABELS[category]));
+      const articles = [...section.matchAll(/<article class="economy-card" data-sku="([^"]+)">([\s\S]*?)<\/article>/g)];
+      const group = articles.filter(([, sku]) => Object.hasOwn(VEHICLE_CATALOG, sku));
+      assert.deepEqual(group.map(([, sku]) => sku), Object.values(VEHICLE_CATALOG).filter(model => model.category === category).map(model => model.id));
+      return group;
+    });
+    assert.equal(models.length, 24);
+    for (const [, sku, markup] of models) {
+      assert.ok(markup.includes(`<h3>${VEHICLE_CATALOG[sku].name}</h3>`), sku);
+      assert.match(markup, /<p class="economy-card-desc">[^<]+<\/p>/, sku);
+      assert.equal(markup.includes('租用此车请到专门租车门店提车和还车。'), requiresRentalShop(sku), sku);
+      const actions = [...markup.matchAll(/data-economy-action="([^"]+)"/g)].map(match => match[1]);
+      assert.deepEqual(actions, sku === 'bike' ? ['select-vehicle'] : ['test-drive', 'single-rent', 'day-rent', 'purchase', 'trade-in-vehicle']);
+      if (VEHICLE_CATALOG[sku].fixedPrice) {
+        const { dayRentalPrice, price } = VEHICLE_CATALOG[sku];
+        assert.ok(markup.includes(`日租 · ${dayRentalPrice} 长沙币`));
+        assert.ok(markup.includes(`${price} 长沙币`));
+      }
+    }
+    assert.ok(shop.innerHTML.includes(`data-economy-action="purchase" data-sku="${SCOOTER_RENTAL_SKU}"`));
+    assert.match(bag.innerHTML, /暂无收支记录/);
+
+    const sku = 'folding-bike';
+    const dayRate = quoteVehicleRental(sku, 'day-rent', pricing);
+    const buyPrice = quoteProduct(sku, pricing);
+    const tradeCredit = quoteVehicleTradeIn(sku, buyPrice);
+    assert.ok(shop.innerHTML.includes(`日租 · ${dayRate} 长沙币`));
+    assert.equal((await ui.handleAction('test-drive', sku)).ok, true);
+    assert.equal(ui.getPreferredVehicle(), sku);
+    assert.equal(state.ledger.length, 0);
+    assert.equal((await ui.handleAction('day-rent', sku)).ok, true);
+    assert.equal(state.vehicleRental.mode, 'day-rent');
+    assert.equal((await ui.handleAction('purchase', sku)).ok, true);
+    assert.match(bag.innerHTML, /data-sku="folding-bike" aria-pressed="true"/);
+    assert.equal((await ui.handleAction('trade-in-vehicle', sku)).ok, true);
+    assert.equal(ui.getPreferredVehicle(), 'bike');
+    assert.equal((await ui.handleAction('single-rent', 'skateboard')).ok, true);
+    const singleRate = quoteVehicleRental('skateboard', 'single-rent', pricing);
+    const finalBalance = startingBalance - dayRate - buyPrice + tradeCredit - singleRate;
+    assert.equal(state.balance, finalBalance);
+
+    setLocale('en');
+    ui.render(state);
+    const ledger = bag.innerHTML.slice(bag.innerHTML.indexOf('<h3 id="economy-ledger-title"'));
+    assert.match(ledger, /Transaction history/);
+    assert.match(ledger, /<time datetime="\d{4}-\d{2}-\d{2}T/);
+    const singleRide = ledger.indexOf('Single ride · Last Place Street Skateboard');
+    assert.ok(singleRide >= 0 && singleRide < ledger.indexOf('Trade in · Big Cloth Half-Fold Bike'));
+    assert.ok(ledger.includes(`<td>+${tradeCredit} Changsha Coins</td>`));
+    assert.ok(ledger.includes(`<td>-${buyPrice} Changsha Coins</td>`));
+    assert.ok(ledger.includes(`<td>${finalBalance} Changsha Coins</td>`));
+    assert.doesNotMatch(shop.innerHTML + bag.innerHTML, /\p{Script=Han}/u);
+  } finally {
+    setLocale(DEFAULT_LOCALE);
+    ui.dispose();
+  }
+});
+
+test('phone actions check the matching live location before calling any transaction', async () => {
+  const doc = makeMockDoc();
+  let location = {};
+  const calls = [];
+  const record = action => request => {
+    calls.push({ action, request });
+    return { ok: true };
+  };
+  const ui = createEconomyUi({
+    doc,
+    getLocationContext: () => location,
+    shopLocations: [{ id: 'dealer', name: '五一广场车行' }],
+    onLocateShop: record('locate'),
+    onPurchase: record('purchase'),
+    onSelectVehicle: record('select-vehicle'),
+    onEquipVehiclePart: record('equip-vehicle-part'),
+    onStartTestDrive: record('test-drive'),
+    onRentVehicle: record('rent'),
+    onTradeInVehicle: record('trade-in-vehicle'),
+    onSellCatch: record('sell-catch'),
+  });
+  ui.render({
+    ...createEconomyState(), balance: 5000,
+    fishBasket: { fish: { speciesId: 'topmouth-culter', weightG: 500, lengthCm: 36 } },
+  });
+  const dealerActions = [
+    ['purchase', 'scooter'], ['purchase', 'scooter-rental'], ['purchase', 'scooter-paint-chili-red'],
+    ['select-vehicle', 'bike'], ['equip-vehicle-part', 'scooter-stock-paint'],
+    ['test-drive', 'scooter'], ['single-rent', 'scooter'], ['day-rent', 'scooter'], ['trade-in-vehicle', 'scooter'],
+  ];
+  for (const args of dealerActions) {
+    assert.equal((await ui.handleAction(...args)).code, 'dealer_required', args.join(' '));
+  }
+  assert.equal((await ui.handleAction('purchase', 'bamboo-rod')).code, 'shop_required');
+  assert.equal((await ui.handleAction('sell-catch', 'fish')).code, 'fish_market_required');
+  assert.match(doc.getElementById('shop-panel').innerHTML, /请前往对应门店办理.*鱼获收购点/);
+  assert.equal(calls.length, 0);
+  assert.equal((await ui.handleAction('locate-shop', 'dealer')).ok, true);
+
+  location = { atDealer: true };
+  assert.equal((await ui.handleAction('sell-catch', 'fish')).code, 'fish_market_required');
+  for (const args of dealerActions) assert.equal((await ui.handleAction(...args)).ok, true, args.join(' '));
+  location = { atShop: true };
+  assert.equal((await ui.handleAction('purchase', 'bamboo-rod')).ok, true);
+  assert.equal((await ui.handleAction('purchase', 'scooter')).code, 'dealer_required');
+  location = { atFishMarket: true };
+  assert.equal((await ui.handleAction('sell-catch', 'fish')).ok, true);
+  assert.equal(calls.length, dealerActions.length + 3);
+  ui.dispose();
+});
+
+test('purchase and fish sale submit the same quotes shown in the panels', async () => {
+  const doc = makeMockDoc();
+  const sku = 'carbon-rod';
+  const catchId = 'market-fish';
+  const fish = { speciesId: 'mandarin-fish', weightG: 600, lengthCm: 30 };
+  const context = { hour: 7, weather: 'rain' };
+  const purchasePrice = quoteProduct(sku, context);
+  const fishPrice = quoteCatch(fish, context);
+  const calls = [];
+  const ok = request => {
+    calls.push(request);
+    return { ok: true };
+  };
+  const ui = createEconomyUi({ doc, getLocationContext: atStorefront, getPricingContext: () => context, onPurchase: ok, onSellCatch: ok });
+  ui.render({ ...createEconomyState(), balance: 500, fishBasket: { [catchId]: fish } });
+  const shop = doc.getElementById('shop-panel').innerHTML;
+  const bag = doc.getElementById('inventory-panel').innerHTML;
+  assert.match(shop, new RegExp(`data-sku="${sku}">[^]*?economy-price">${purchasePrice} 长沙币`));
+  assert.match(bag, new RegExp(`data-catch-id="${catchId}"[^]*?economy-price">${fishPrice} 长沙币`));
+  await ui.handleAction('purchase', sku);
+  await ui.handleAction('sell-catch', catchId);
+  assert.deepEqual(calls, [{ sku, quantity: 1, expectedUnitPrice: purchasePrice }, { catchId, expectedUnitPrice: fishPrice }]);
+  ui.dispose();
+});
+
+test('economy-ui handles purchase, use, equip and gift callbacks with live snapshot updates', async () => {
+  const doc = makeMockDoc();
+  let state = settle(createEconomyState(), {
+    activityId: 'street-skill-challenge',
+    settlementId: 'run-1',
+    outcome: 'excellent',
+  }).snapshot;
+  state = settle(state, {
+    activityId: 'street-skill-challenge',
+    settlementId: 'run-2',
+    outcome: 'excellent',
+  }).snapshot;
+  state = settle(state, {
+    activityId: 'street-stall-order',
+    settlementId: 'order-1',
+    outcome: 'excellent',
+  }).snapshot;
+  // Total balance: 35 + 35 + 25 = 95
+
+  let opSeq = 0;
+  const nextOp = () => `op-${++opSeq}`;
+  const events = [];
+  let nearbyTarget = { id: 'npc:zhou', name: '周姨' };
+
+  const ui = createEconomyUi({
+    doc,
+    getLocationContext: atStorefront,
+    getGiftTarget: () => nearbyTarget,
+    onPurchase: async ({ sku, quantity }) => {
+      events.push(['purchase', sku, quantity]);
+      const res = purchase(state, { operationId: nextOp(), sku, quantity });
+      if (res.ok) state = res.snapshot;
+      return res;
+    },
+    onUse: async ({ sku }) => {
+      events.push(['use', sku]);
+      const res = use(state, { operationId: nextOp(), sku, target: 'self' });
+      if (res.ok) state = res.snapshot;
+      return res;
+    },
+    onEquip: async ({ sku }) => {
+      events.push(['equip', sku]);
+      const res = equip(state, { operationId: nextOp(), sku });
+      if (res.ok) state = res.snapshot;
+      return res;
+    },
+    onGift: async ({ sku, target }) => {
+      events.push(['gift', sku, target]);
+      const res = gift(state, { operationId: nextOp(), sku, target });
+      if (res.ok) state = res.snapshot;
+      return res;
+    },
+  });
+
+  ui.render(state);
+  assert.equal(doc.getElementById('wallet-balance').textContent, '95');
+
+  // Buy hot milk tea (16) x2
+  const buyTea1 = await ui.handleAction('purchase', 'hot-milk-tea');
+  assert.equal(buyTea1.ok, true);
+  assert.equal(doc.getElementById('wallet-balance').textContent, '79');
+  await ui.handleAction('purchase', 'hot-milk-tea');
+  assert.equal(doc.getElementById('wallet-balance').textContent, '63');
+
+  // Buy glow bracelet (12) and equip it
+  const buyBracelet = await ui.handleAction('purchase', 'glow-bracelet');
+  assert.equal(buyBracelet.ok, true);
+  assert.equal(doc.getElementById('wallet-balance').textContent, '51');
+  const eqRes = await ui.handleAction('equip', 'glow-bracelet');
+  assert.equal(eqRes.ok, true);
+  assert.match(doc.getElementById('inventory-panel').innerHTML, /已装备/);
+
+  // Use one hot milk tea and gift the other
+  const useRes = await ui.handleAction('use', 'hot-milk-tea');
+  assert.equal(useRes.ok, true);
+  const giftRes = await ui.handleAction('gift', 'hot-milk-tea');
+  assert.equal(giftRes.ok, true);
+  assert.deepEqual(events.at(-1), ['gift', 'hot-milk-tea', 'npc:zhou']);
+
+  // Buy iced-drink (15) -> balance 36; trying to buy funny-mask (48) shows insufficient funds error
+  await ui.handleAction('purchase', 'iced-drink');
+  assert.equal(doc.getElementById('wallet-balance').textContent, '36');
+  const failBuy = await ui.handleAction('purchase', 'funny-mask');
+  assert.equal(failBuy.ok, false);
+  assert.equal(failBuy.code, ECONOMY_CODES.INSUFFICIENT_FUNDS);
+  assert.ok(doc.getElementById('shop-panel').innerHTML.includes(formatEconomyError(ECONOMY_CODES.INSUFFICIENT_FUNDS)));
+
+  // Gifting when no target nearby returns invalid_target
+  nearbyTarget = null;
+  const failGift = await ui.handleAction('gift', 'iced-drink');
+  assert.equal(failGift.ok, false);
+  assert.equal(failGift.code, ECONOMY_CODES.INVALID_TARGET);
+  assert.ok(doc.getElementById('inventory-panel').innerHTML.includes(formatEconomyError(ECONOMY_CODES.INVALID_TARGET)));
+
+  ui.dispose();
+});
+
+test('economy-ui surfaces unavailable state and supports Escape close with focus restoration', async () => {
+  const doc = makeMockDoc();
+  const closed = [];
+  const ui = createEconomyUi({
+    doc,
+    available: false,
+    getLocationContext: atStorefront,
+    onClose: id => closed.push(id),
+  });
+  ui.render(null, { available: false });
+
+  assert.equal(doc.getElementById('wallet-balance').textContent, '--');
+  assert.ok(doc.getElementById('shop-panel').innerHTML.includes(formatEconomyError(ECONOMY_CODES.DB_UNAVAILABLE)));
+  const res = await ui.handleAction('purchase', 'hot-milk-tea');
+  assert.equal(res.ok, false);
+  assert.equal(res.code, ECONOMY_CODES.DB_UNAVAILABLE);
+
+  const trigger = makeMockElement('shop-button');
+  trigger._doc = doc;
+  ui.open('shop', trigger);
+  assert.equal(doc.getElementById('shop-panel').hidden, false);
+  assert.equal(doc.getElementById('inventory-panel').hidden, true);
+  assert.equal(doc.getElementById('shop-panel').focused, true);
+
+  let prevented = false;
+  doc.dispatch('keydown', { key: 'Escape', preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(doc.getElementById('shop-panel').hidden, true);
+  assert.equal(trigger.focused, true);
+  assert.deepEqual(closed, ['shop-panel']);
+  ui.dispose();
+});
+
+test('economy-ui renders completely in English without leftover Han characters', () => {
+  const doc = makeMockDoc();
+  let state = settle(createEconomyState(), {
+    activityId: 'street-skill-challenge',
+    settlementId: 'en-run',
+    outcome: 'excellent',
+  }).snapshot;
+  state = purchase(state, { operationId: 'en-buy-1', sku: 'hot-milk-tea', quantity: 1 }).snapshot;
+  state = purchase(state, { operationId: 'en-buy-2', sku: 'bubble-wand', quantity: 1 }).snapshot;
+
+  const ui = createEconomyUi({ doc });
+  try {
+    setLocale('en');
+    ui.render(state);
+    const shopHtml = doc.getElementById('shop-panel').innerHTML;
+    const invHtml = doc.getElementById('inventory-panel').innerHTML;
+    const walletLabel = doc.getElementById('wallet-button').getAttribute('aria-label');
+    assert.doesNotMatch(shopHtml, /\p{Script=Han}/u);
+    assert.doesNotMatch(invHtml, /\p{Script=Han}/u);
+    assert.doesNotMatch(walletLabel, /\p{Script=Han}/u);
+    assert.match(shopHtml, /Street Shop/);
+    assert.match(shopHtml, /<dt>Ugly Crew Bikes<\/dt>\s*<dd>2 Changsha Coins\/30 min<\/dd>/);
+    assert.match(shopHtml, /<dt>Bye-Bye E-Bikes<\/dt>\s*<dd>3 Changsha Coins\/15 min<\/dd>/);
+    assert.match(shopHtml, /<dt>Here Comes a Job Car Share<\/dt>\s*<dd>5 Changsha Coins\/15 min \+ 1 Changsha Coins\/km \(minimum 15 Changsha Coins\)<\/dd>/);
+    assert.match(shopHtml, /Plain Bait \(20 Portions\)<\/h3>\s*<span class="economy-price">10 Changsha Coins<\/span>/);
+    assert.match(shopHtml, /20 portions per pack \(enough for 20 casts\)\. Each cast uses one portion\./);
+    assert.match(invHtml, /My Inventory/);
+  } finally {
+    setLocale(DEFAULT_LOCALE);
+    ui.dispose();
+  }
+});
+
+test('index.html downgrades legacy tourist tools into #tools-menu and removes main-screen story card', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(html, /id="(?:objectives|story-objective|story-note|story-show|story-guide)"/);
+  assert.doesNotMatch(html, /拍完照片后存入相册/);
+  assert.match(html, /id="wallet-button"[\s\S]*id="wallet-balance"/);
+  assert.match(html, /id="inventory-button"/);
+  assert.match(html, /id="shop-button"/);
+  assert.match(html, /id="shop-panel"/);
+  assert.match(html, /id="inventory-panel"/);
+  assert.match(html, /id="guide-autoplay-button"[^>]*aria-checked="false"[^>]*>自动播报：关闭/);
+  assert.match(html, /id="npc-photo"[^>]*class="secondary"/);
+
+  const toolsMenuMatch = html.match(/<details id="tools-menu"[\s\S]*?<\/details>/);
+  assert.ok(toolsMenuMatch, 'missing #tools-menu');
+  for (const id of ['tasks-button', 'journey-button', 'camera-button', 'album-button', 'guide-button', 'touch-photo']) {
+    assert.match(toolsMenuMatch[0], new RegExp(`id="${id}"`), `${id} must be inside #tools-menu`);
+  }
+  assert.equal(Array.from(html.matchAll(/id="tasks-button"/g)).length, 1);
+  assert.match(toolsMenuMatch[0], /id="tasks-button"[^>]*>[\s\S]*?<kbd>J<\/kbd><\/button>/);
+  assert.match(html, /id="tasks-panel"/);
+  const touchActionsMatch = html.match(/<div id="touch-actions">[\s\S]*?<\/div>/);
+  assert.ok(touchActionsMatch);
+  assert.doesNotMatch(touchActionsMatch[0], /id="touch-photo"/);
+});
+
+test('economy-ui offers only paid fishing gear and preserves the fish basket and market', async () => {
+  const doc = makeMockDoc();
+  let state = createEconomyState();
+  for (let i = 1; i <= 4; i++) {
+    state = settle(state, {
+      activityId: 'street-skill-challenge',
+      settlementId: `fish-seed-${i}`,
+      outcome: 'excellent',
+    }).snapshot;
+  }
+  // Balance: 140
+  state = beginFishingCast(state, { castId: 'cast-1' }).snapshot;
+  state = keepCatch(state, { catchId: 'cast-1', speciesId: 'topmouth-culter', weightG: 500, lengthCm: 36 }).snapshot;
+  state = beginFishingCast(state, { castId: 'cast-2' }).snapshot;
+  state = keepCatch(state, { catchId: 'cast-2', speciesId: 'crayfish', weightG: 52, lengthCm: 11 }).snapshot;
+
+  let opSeq = 0;
+  const nextOp = () => `fish-op-${++opSeq}`;
+  const ui = createEconomyUi({
+    doc,
+    getLocationContext: atStorefront,
+    onPurchase: async ({ sku, quantity }) => {
+      const res = purchase(state, { operationId: nextOp(), sku, quantity });
+      if (res.ok) state = res.snapshot;
+      return res;
+    },
+    onSelectFishingGear: async ({ rodSku, baitSku }) => {
+      const res = selectFishingGear(state, { operationId: nextOp(), rodSku, baitSku });
+      if (res.ok) state = res.snapshot;
+      return res;
+    },
+    onSellCatch: async ({ catchId }) => {
+      const res = sellCatch(state, { catchId });
+      if (res.ok) state = res.snapshot;
+      return res;
+    },
+    onReleaseCatch: async ({ catchId }) => {
+      const res = releaseCatch(state, { catchId });
+      if (res.ok) state = res.snapshot;
+      return res;
+    },
+  });
+
+  ui.render(state);
+  const shopHtml = doc.getElementById('shop-panel').innerHTML;
+  const invHtml = doc.getElementById('inventory-panel').innerHTML;
+  for (const sku of ['rod-rental', 'bamboo-rod', 'plain-bait-pack', 'elastic-rod', 'carbon-rod', 'quick-bait', 'large-fish-bait', 'surge-fish-bait']) {
+    assert.match(shopHtml, new RegExp(`data-sku="${sku}"`), `shop missing ${sku}`);
+  }
+  assert.match(shopHtml, /id="fish-market"/);
+  assert.match(invHtml, /id="fish-basket"/);
+  assert.match(shopHtml, /湘江翘嘴/);
+  assert.match(invHtml, /小龙虾/);
+  assert.doesNotMatch(shopHtml + invHtml, /data-sku="(?:basic-rod|plain-bait)"|切回免费|免费骑行|免费单车/);
+
+  for (const sku of ['bamboo-rod', 'rod-rental', 'plain-bait-pack']) {
+    assert.equal((await ui.handleAction('purchase', sku)).ok, true);
+  }
+  assert.equal(doc.getElementById('wallet-balance').textContent, '75');
+  assert.equal(state.inventory['plain-bait-pack'], 20);
+  assert.match(doc.getElementById('inventory-panel').innerHTML, /剩余 20/);
+
+  assert.equal((await ui.handleAction('select-rod', 'bamboo-rod')).ok, true);
+  assert.equal((await ui.handleAction('select-bait', 'plain-bait-pack')).ok, true);
+  assert.equal((await ui.handleAction('select-rod', 'basic-rod')).code, ECONOMY_CODES.UNKNOWN_SKU);
+  assert.equal((await ui.handleAction('select-bait', 'plain-bait')).code, ECONOMY_CODES.UNKNOWN_SKU);
+  assert.deepEqual(state.fishingLoadout, { rodSku: 'bamboo-rod', baitSku: 'plain-bait-pack' });
+
+  // Sell topmouth-culter (500g * 40 / 500 = 40 coins) and release crayfish
+  const sellRes = await ui.handleAction('sell-catch', 'cast-1');
+  assert.equal(sellRes.ok, true);
+  assert.equal(doc.getElementById('wallet-balance').textContent, '115');
+  assert.equal(Object.hasOwn(state.fishBasket, 'cast-1'), false);
+
+  const relRes = await ui.handleAction('release-catch', 'cast-2');
+  assert.equal(relRes.ok, true);
+  assert.equal(doc.getElementById('wallet-balance').textContent, '115');
+  assert.equal(Object.keys(state.fishBasket).length, 0);
+
+  // Verify full English rendering with fish in basket
+  state = beginFishingCast(state, { castId: 'cast-en' }).snapshot;
+  state = keepCatch(state, { catchId: 'cast-en', speciesId: 'mandarin-fish', weightG: 600, lengthCm: 30 }).snapshot;
+  try {
+    setLocale('en');
+    ui.render(state);
+    assert.doesNotMatch(doc.getElementById('shop-panel').innerHTML, /\p{Script=Han}/u);
+    assert.doesNotMatch(doc.getElementById('inventory-panel').innerHTML, /\p{Script=Han}/u);
+    assert.match(doc.getElementById('shop-panel').innerHTML, /Mandarin Fish/);
+    assert.match(doc.getElementById('inventory-panel').innerHTML, /Fish Basket/);
+  } finally {
+    setLocale(DEFAULT_LOCALE);
+  }
+  ui.dispose();
+});
+
+test('streetPlayControls removes catch-photo/photo and provides sandbox street actions', () => {
+  const fishingCaught = streetPlayControls({
+    spot: { interactionKind: 'river-fishing' },
+    river: { phase: 'caught', catch: { id: 'topmouth-culter', kind: 'fish', name: '湘江翘嘴', nameEn: 'Topmouth culter', weightG: 500, lengthCm: 36, rarity: 'common' }, quip: '好大一条！' },
+  });
+  assert.deepEqual(fishingCaught.buttons.map(b => b.action), ['keep', 'hold', 'release', 'exit']);
+
+  const heldFood = streetPlayControls({ held: { kind: 'food' }, toy: { sku: 'bubble-wand' } });
+  assert.deepEqual(heldFood.buttons.map(b => b.action), ['bite', 'share', 'stow', 'use-toy']);
+
+  const benchCandidate = streetPlayControls({ candidate: { interactionKind: 'river-bench' } });
+  assert.equal(benchCandidate.buttons[0].label, '坐下');
+  const benchSeated = streetPlayControls({ spot: { interactionKind: 'river-bench' }, river: { bench: { line: '吹风' } } });
+  assert.equal(benchSeated.buttons[0].label, '起身');
+
+  const stallCandidate = streetPlayControls({ candidate: { interactionKind: 'food-stinky-tofu' } });
+  assert.deepEqual(stallCandidate.buttons.map(b => b.action), ['interact', 'accept-order']);
+
+  const orderReady = streetPlayControls({ order: { phase: 'ready' } });
+  assert.deepEqual(orderReady.buttons.map(b => b.action), ['deliver']);
+});
