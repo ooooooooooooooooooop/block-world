@@ -34,6 +34,7 @@ function fixture({float=true,failMSAA=false,failAll=false,timer=false}={}) {
       const material=scene.children[0]?.material;
       draws.push({scene,camera,target:active,clear:this.autoClear,tone:this.toneMapping,
         source:material?.uniforms?.source?.value,weight:material?.uniforms?.coarseWeight?.value,
+        fxaa:material?.uniforms?.fxaa?.value,
         blend:[material?.blendSrc,material?.blendDst],fragment:material?.fragmentShader});
     },
   };
@@ -226,4 +227,87 @@ test('passes receive resolved textures, may replace colour and can unregister',(
   assert.equal(f.queries,0);
   assert.equal(f.targets.size,0);
   replacement.dispose();
+});
+
+test('taaActive forces samples=0, disables FXAA, and exposes taa/fxaa evidence across options, setter, and pass hook',()=>{
+  const f=fixture();
+  // 1. options.taaActive on ultra tier replaces MSAA 4x and keeps FXAA off
+  assert.equal(f.frame({quality:'ultra',taaActive:true,jitter:{pixelOffsetX:0.25,pixelOffsetY:-0.125}}),true);
+  const ev1=f.pipeline.evidence();
+  assert.equal(ev1.msaa,0);
+  assert.equal(ev1.msaaFallback,false);
+  assert.equal(ev1.fxaa,false);
+  assert.equal(ev1.taa,true);
+  assert.equal(f.draws.at(-1).fxaa,false);
+  assert.deepEqual(ev1.jitter,{pixelOffsetX:0.25,pixelOffsetY:-0.125});
+
+  // 2. Disabling TAA restores MSAA 4x on ultra
+  assert.equal(f.frame({quality:'ultra',taaActive:false}),true);
+  const ev2=f.pipeline.evidence();
+  assert.equal(ev2.msaa,4);
+  assert.equal(ev2.fxaa,false);
+  assert.equal(ev2.taa,false);
+
+  // 3. setTaaActive(true) also forces samples=0 && fxaa=false
+  f.pipeline.setTaaActive(true);
+  assert.equal(f.frame({quality:'high'}),true);
+  assert.equal(f.pipeline.evidence().msaa,0);
+  assert.equal(f.pipeline.evidence().fxaa,false);
+  assert.equal(f.pipeline.evidence().taa,true);
+  assert.equal(f.draws.at(-1).fxaa,false);
+  f.pipeline.setTaaActive(false);
+
+  // 4. Mounted pass with wantsMsaaDisabled() triggers TAA mode automatically
+  const passFn=()=>{};
+  passFn.wantsMsaaDisabled=()=>true;
+  const remove=f.pipeline.addPass('beforeComposite',passFn,'mock-taa');
+  assert.equal(f.frame({quality:'high'}),true);
+  assert.equal(f.pipeline.evidence().msaa,0);
+  assert.equal(f.pipeline.evidence().fxaa,false);
+  assert.equal(f.pipeline.evidence().taa,true);
+  remove();
+
+  // 5. Mobile without TAA keeps samples=0 && fxaa=true
+  assert.equal(f.frame({quality:'high',mobile:true}),true);
+  assert.equal(f.pipeline.evidence().msaa,0);
+  assert.equal(f.pipeline.evidence().fxaa,true);
+  assert.equal(f.pipeline.evidence().taa,false);
+  assert.equal(f.draws.at(-1).fxaa,true);
+
+  f.pipeline.dispose();
+  assert.equal(f.targets.size,0);
+});
+
+test('g4AllocatedBytes aggregates all six G4 providers, sets includesG4Bytes=false, and zeroes on dispose',()=>{
+  const f=fixture();
+  let state={gi:1024,volumetric:2048,taa:4096,cloudShadows:512,waterMicro:256,cityLife:128};
+  f.pipeline.setG4MemoryProviders({
+    gi:()=>state.gi,
+    volumetric:()=>({allocatedBytes:state.volumetric}),
+    taa:{evidence:()=>({allocatedBytes:state.taa})},
+    cloudShadows:()=>state.cloudShadows,
+    waterMicro:()=>state.waterMicro,
+    cityLife:()=>state.cityLife,
+  });
+  assert.equal(f.frame({quality:'ultra',taaActive:true}),true);
+  const ev=f.pipeline.evidence();
+  assert.equal(ev.includesG4Bytes,false);
+  assert.deepEqual(ev.g4AllocatedBytes,{
+    gi:1024,
+    volumetric:2048,
+    taa:4096,
+    cloudShadows:512,
+    waterMicro:256,
+    cityLife:128,
+    total:1024+2048+4096+512+256+128,
+  });
+  for (const val of Object.values(ev.g4AllocatedBytes)) {
+    assert.ok(Number.isInteger(val) && val>=0);
+  }
+
+  f.pipeline.dispose();
+  assert.deepEqual(f.pipeline.evidence().g4AllocatedBytes,{
+    gi:0,volumetric:0,taa:0,cloudShadows:0,waterMicro:0,cityLife:0,total:0,
+  });
+  assert.equal(f.pipeline.evidence().includesG4Bytes,false);
 });

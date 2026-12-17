@@ -1168,3 +1168,171 @@ test('source boundaries freeze existing rAF call sites and prohibit PointLight c
     assert.equal(lights, 0, `${filename} adds a PointLight constructor`);
   }
 });
+
+test('WP-G4-INT unlocks ultra tier, wires G4 passes in order, keeps route-b/legacy zero-regression, and zeroes memory on dispose', async t => {
+  const gradient = { addColorStop() {} };
+  const drawing = new Proxy({ measureText: text => ({ width: text.length * 10 }) }, {
+    get: (obj, key) => obj[key] ?? (() => gradient),
+  });
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    key: '0_0',
+    terrain: { resolution: 17, size: 128, heights: Array(289).fill(10) },
+  }));
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  globalThis.document = { createElement: () => ({ getContext: () => drawing }) };
+  t.after(() => {
+    if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
+    else delete globalThis.document;
+  });
+
+  let activeTarget = null;
+  let capturedScene = null;
+  let capturedCamera = null;
+  let drawWidth = 640;
+  let drawHeight = 360;
+  let dpr = 1;
+  const renderInfo = { calls: 0, triangles: 0 };
+  const info = { render: renderInfo, autoReset: true, reset() { renderInfo.calls = 0; renderInfo.triangles = 0; } };
+  const gl = {
+    FRAMEBUFFER: 1,
+    FRAMEBUFFER_COMPLETE: 2,
+    getExtension: () => null,
+    getParameter: () => false,
+    checkFramebufferStatus: () => 2,
+  };
+  const hdrRendererFactory = () => ({
+    shadowMap: {},
+    xr: { enabled: false },
+    autoClear: true,
+    toneMapping: THREE.AgXToneMapping,
+    toneMappingExposure: 1,
+    info,
+    capabilities: { getMaxAnisotropy: () => 1, maxSamples: 4 },
+    extensions: { has: name => name === 'EXT_color_buffer_float' },
+    state: { buffers: { depth: { getReversed: () => false } } },
+    getContext: () => gl,
+    getDrawingBufferSize: size => size.set(Math.round(drawWidth * dpr), Math.round(drawHeight * dpr)),
+    getRenderTarget: () => activeTarget,
+    setRenderTarget(target) { activeTarget = target; },
+    getActiveCubeFace: () => 0,
+    getActiveMipmapLevel: () => 0,
+    getClearColor: color => color.setHex(0),
+    render(scene, camera) {
+      if (info.autoReset) info.reset();
+      renderInfo.calls++;
+      if (!capturedScene && camera?.isPerspectiveCamera) {
+        capturedScene = scene;
+        capturedCamera = camera;
+      }
+    },
+    clearDepth() {},
+    setPixelRatio(ratio) { dpr = ratio; },
+    setSize(w, h) { drawWidth = w; drawHeight = h; },
+    dispose() {},
+  });
+
+  const canvas = {
+    style: {},
+    width: 640,
+    height: 360,
+    ownerDocument: { defaultView: { innerWidth: 640, innerHeight: 360, devicePixelRatio: 2 } },
+  };
+  const sourceModelFactory = options => createSourceModelKit({
+    ...options,
+    loadModels: async () => ({ catalog: { models: [], sites: [] }, dispose() {} }),
+  });
+  const world = await createWorld({
+    canvas,
+    manifest: { schemaVersion: 1, start: { x: 64, z: 64 }, chunkSize: 128, chunks: { '0_0': 'spawn.json' } },
+    pois: [],
+    rendererFactory: hdrRendererFactory,
+    sourceModelFactory,
+    visualDetails: { canopyFoliage: false, streetPresence: false },
+  });
+  t.after(() => world.dispose());
+
+  const countPointLights = () => {
+    let count = 0;
+    capturedScene?.traverse(obj => {
+      if (obj?.isPointLight || obj?.type === 'PointLight') count++;
+    });
+    return count;
+  };
+
+  // 1. Default route-b-2024: zero G4 draw calls, zero G4 allocatedBytes, zero PointLights
+  assert.equal(world.debug.artLayerHost.getProfile().id, 'route-b-2024');
+  assert.equal(world.debug.g4CinemaHud.isVisible(), false);
+  world.setTime('day');
+  world.setClockHour(11);
+  world.setClockSuspended(true);
+  world.setWeather('clear');
+  world.render();
+  const rbEvidence = world.getSceneEvidence().colourPipeline.pipeline;
+  assert.equal(rbEvidence.includesG4Bytes, false);
+  assert.equal(rbEvidence.g4AllocatedBytes.total, 0);
+  assert.equal(rbEvidence.taa, false);
+  assert.equal(countPointLights(), 0);
+
+  // 2. Unlock ultra tier (no longer downgraded to high)
+  world.setQuality('ultra');
+  assert.equal(world.getBetaRenderState().activeQuality, 'ultra');
+  assert.equal(world.getBetaRenderState().dpr, 2);
+  assert.equal(world.debug.qualityGovernor.getTierConfig().tier, 'ultra');
+
+  // 3. Switch to next-gen4-preview: G4 passes run in G4-a -> G4-b -> D3 -> G4-c order,
+  //    TAA replaces MSAA (samples=0, fxaa=false, taa=true), projection matrix restored, PointLight === 0
+  assert.equal(world.setArtProfile('next-gen4-preview'), 'next-gen4-preview');
+  const projBefore = capturedCamera.projectionMatrix.clone();
+  world.update(0.05, {}, false);
+  world.render();
+  assert.deepEqual(capturedCamera.projectionMatrix.elements, projBefore.elements);
+
+  const g4Evidence = world.getSceneEvidence().colourPipeline.pipeline;
+  assert.equal(g4Evidence.msaa, 0);
+  assert.equal(g4Evidence.fxaa, false);
+  assert.equal(g4Evidence.taa, true);
+  assert.equal(g4Evidence.includesG4Bytes, false);
+  assert.ok(g4Evidence.g4AllocatedBytes.total > 0);
+  assert.ok(g4Evidence.g4AllocatedBytes.gi > 0);
+  assert.ok(g4Evidence.g4AllocatedBytes.volumetric > 0);
+  assert.ok(g4Evidence.g4AllocatedBytes.taa > 0);
+  assert.ok(g4Evidence.g4AllocatedBytes.cloudShadows > 0);
+  assert.ok(g4Evidence.g4AllocatedBytes.waterMicro > 0);
+  assert.ok(g4Evidence.g4AllocatedBytes.cityLife > 0);
+  assert.equal(
+    g4Evidence.g4AllocatedBytes.total,
+    g4Evidence.g4AllocatedBytes.gi
+      + g4Evidence.g4AllocatedBytes.volumetric
+      + g4Evidence.g4AllocatedBytes.taa
+      + g4Evidence.g4AllocatedBytes.cloudShadows
+      + g4Evidence.g4AllocatedBytes.waterMicro
+      + g4Evidence.g4AllocatedBytes.cityLife,
+  );
+  const giIdx = g4Evidence.passes.indexOf('afterScene:g4-simplified-gi');
+  const volIdx = g4Evidence.passes.indexOf('afterScene:g4-volumetric-atmosphere');
+  const cloudIdx = g4Evidence.passes.indexOf('afterScene:g4-cloud-shadows');
+  const taaIdx = g4Evidence.passes.indexOf('beforeComposite:g4TaaTiltShift');
+  assert.ok(giIdx >= 0 && volIdx > giIdx && cloudIdx > volIdx && taaIdx > cloudIdx,
+    `Expected G4 pass order GI -> Volumetric -> CloudShadows -> TAA, got: ${JSON.stringify(g4Evidence.passes)}`);
+  assert.equal(countPointLights(), 0);
+
+  // 4. Rollback to route-b-2024 and legacy-gen1 restores 0 G4 bytes & disables TAA
+  assert.equal(world.setArtProfile('route-b-2024'), 'route-b-2024');
+  world.render();
+  assert.equal(world.getSceneEvidence().colourPipeline.pipeline.g4AllocatedBytes.total, 0);
+  assert.equal(world.getSceneEvidence().colourPipeline.pipeline.taa, false);
+
+  assert.equal(world.setArtProfile('legacy-gen1'), 'legacy-gen1');
+  world.render();
+  assert.equal(world.getSceneEvidence().colourPipeline.pipeline.g4AllocatedBytes.total, 0);
+  assert.equal(world.getSceneEvidence().colourPipeline.pipeline.taa, false);
+
+  // 5. Re-enable next-gen4-preview, allocate G4 resources, then dispose() -> strictly 0 bytes
+  world.setArtProfile('next-gen4-preview');
+  world.render();
+  assert.ok(world.getSceneEvidence().colourPipeline.pipeline.g4AllocatedBytes.total > 0);
+  world.dispose();
+  assert.deepEqual(world.getSceneEvidence().colourPipeline.pipeline.g4AllocatedBytes, {
+    gi: 0, volumetric: 0, taa: 0, cloudShadows: 0, waterMicro: 0, cityLife: 0, total: 0,
+  });
+});
