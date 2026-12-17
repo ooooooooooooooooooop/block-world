@@ -235,6 +235,10 @@ async function capture(browser,url,id) {
       camera.updateProjectionMatrix();
       camera.lookAt(tx-ox,ty,tz-oz);
       camera.updateMatrixWorld(true);
+      // Prime the planar reflection after moving to the frozen camera. High
+      // quality refreshes its texture every other draw.
+      w.render();
+      w.render();
       let pointLights=0;
       scene.traverse(o=>{if(o.isPointLight)pointLights++;});
       if(pointLights>4)throw Error('PointLight budget exceeded');

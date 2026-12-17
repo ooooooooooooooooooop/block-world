@@ -47,7 +47,7 @@ test('continuous ground patches preserve both shore and mapped green transitions
  assert.match(ground.fragmentShader,/texture2D\(coverMargins,.*\.g/);
  assert.match(edge.fragmentShader,/texture2D\(greenMargins,.*\.r/);
  assert.equal(edge.uniforms.greenRepeat.value,32);
- assert.match(ground.fragmentShader,/1\.0\+\.024\*patch\+\.016\*crossPatch/);
+ assert.match(ground.fragmentShader,/1\.0\+\.024\*coverPatch\+\.016\*crossPatch/);
  assert.doesNotMatch(ground.fragmentShader+edge.fragmentShader,/groundHash|speckle|grit/);
  material.dispose();green.dispose();array.dispose();palette.dispose();
 });

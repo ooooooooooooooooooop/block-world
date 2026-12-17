@@ -173,13 +173,13 @@ export function coverMaterial(arrayTexture,cover,entry,{createMaterial=createCit
    `+
    shader.fragmentShader.replace('#include <map_fragment>',`
     vec2 groundWorld=vCoverXZ+coverOrigin;
-    float patch=sin(dot(groundWorld,vec2(.113,.086)));
+    float coverPatch=sin(dot(groundWorld,vec2(.113,.086)));
     float crossPatch=cos(dot(groundWorld,vec2(-.079,.211))+.7);
-    vec2 lookup=vCoverXZ+vec2(patch,crossPatch)*coverCell*.24;
+    vec2 lookup=vCoverXZ+vec2(coverPatch,crossPatch)*coverCell*.24;
     float coverLayer=floor(texture2D(coverIndex,clamp(lookup/coverChunk,0.0,0.99999)).r*255.0+.5);
     vec3 ground=texture(coverArray,vec3(groundWorld/coverRepeat,coverLayer)).rgb;
-    ${margins?'float shore=texture2D(coverMargins,vCoverXZ/coverChunk).g; ground=mix(ground,vec3(.235,.206,.146),smoothstep(.06,.72,shore*(.96+.12*patch))*.65);':''}
-    diffuseColor.rgb*=ground*(1.0+.024*patch+.016*crossPatch);`);
+    ${margins?'float shore=texture2D(coverMargins,vCoverXZ/coverChunk).g; ground=mix(ground,vec3(.235,.206,.146),smoothstep(.06,.72,shore*(.96+.12*coverPatch))*.65);':''}
+    diffuseColor.rgb*=ground*(1.0+.024*coverPatch+.016*crossPatch);`);
  };
  material.customProgramCacheKey=()=>margins?'ground-cover-margins-v2':'ground-cover-v2';
  return material;
