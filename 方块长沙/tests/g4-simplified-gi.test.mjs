@@ -1,0 +1,272 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { createRenderPipeline } from '../src/render-pipeline.mjs';
+import {
+  createG4SimplifiedGI,
+  G4_GI_TRACE_SHADER,
+  G4_GI_DENOISE_SHADER,
+  G4_GI_COMPOSITE_SHADER,
+} from '../src/g4-simplified-gi.mjs';
+
+function createMockRenderer(width = 800, height = 600) {
+  let bound = null;
+  let activeFace = 0;
+  let activeMip = 0;
+  const targets = new Set();
+  const draws = [];
+  const renderInfo = { calls: 0 };
+  const info = {
+    render: renderInfo,
+    autoReset: true,
+    reset() {
+      renderInfo.calls = 0;
+    },
+  };
+  const gl = {
+    FRAMEBUFFER: 1,
+    FRAMEBUFFER_COMPLETE: 2,
+    getExtension: () => null,
+    getParameter: () => false,
+    checkFramebufferStatus: () => 2,
+  };
+  const renderer = {
+    info,
+    autoClear: true,
+    toneMapping: THREE.AgXToneMapping,
+    toneMappingExposure: 1.0,
+    capabilities: { maxSamples: 4 },
+    extensions: { has: () => true },
+    getContext: () => gl,
+    getDrawingBufferSize: (size) => size.set(width, height),
+    getRenderTarget: () => bound,
+    getActiveCubeFace: () => activeFace,
+    getActiveMipmapLevel: () => activeMip,
+    setRenderTarget(value, face = 0, mip = 0) {
+      bound = value;
+      activeFace = face;
+      activeMip = mip;
+      if (value && !targets.has(value)) {
+        targets.add(value);
+        value.addEventListener('dispose', () => targets.delete(value));
+      }
+    },
+    render(scene) {
+      if (info.autoReset) info.reset();
+      renderInfo.calls++;
+      const mesh = scene.children[0];
+      const material = mesh?.material;
+      const uniforms = material?.uniforms ?? {};
+      if (bound) {
+        for (const u of Object.values(uniforms)) {
+          if (u?.value && u.value.isTexture) {
+            assert.notEqual(u.value, bound.texture, 'WebGL2 feedback loop: reading currently bound render target texture');
+          }
+        }
+      }
+      draws.push({
+        target: bound,
+        material,
+        cacheKey: material?.customProgramCacheKey?.() ?? null,
+        uniforms: Object.fromEntries(
+          Object.entries(uniforms).map(([k, v]) => [k, v?.value])
+        ),
+      });
+    },
+  };
+  return { renderer, draws, targets, getBound: () => bound };
+}
+
+test('G4 Simplified GI shaders encode normal reconstruction, 4-6 step trace, chunk probe, 3x3 denoise, and alpha preservation', () => {
+  assert.match(G4_GI_TRACE_SHADER, /reconstructNormal/);
+  assert.match(G4_GI_TRACE_SHADER, /for \(int i = 1; i <= 6; i\+\+\)/);
+  assert.match(G4_GI_TRACE_SHADER, /uSkyBounceWeight/);
+  assert.match(G4_GI_TRACE_SHADER, /uProbeSpacing/);
+  assert.match(G4_GI_TRACE_SHADER, /uSkyProbeColor/);
+  assert.match(G4_GI_TRACE_SHADER, /uGroundProbeColor/);
+
+  assert.match(G4_GI_DENOISE_SHADER, /for \(int dy = -1; dy <= 1; dy\+\+\)/);
+  assert.match(G4_GI_DENOISE_SHADER, /for \(int dx = -1; dx <= 1; dx\+\+\)/);
+
+  assert.match(G4_GI_COMPOSITE_SHADER, /vec4 base = texture2D\(uColor, vUv\)/);
+  assert.match(G4_GI_COMPOSITE_SHADER, /gl_FragColor = vec4\(base\.rgb \+ gi \* uGiStrength, base\.a\)/);
+});
+
+test('G4 Simplified GI isolates HDR output without colorTarget/mainTarget writeback and preserves stable cache keys', (t) => {
+  const { renderer, draws } = createMockRenderer(800, 600);
+  const registered = [];
+  const fakePipeline = {
+    addPass(stage, pass, name) {
+      registered.push({ stage, pass, name });
+      return () => {};
+    },
+  };
+
+  const gi = createG4SimplifiedGI(fakePipeline, { quality: 'high' });
+  t.after(() => gi.dispose());
+
+  assert.equal(registered.length, 1);
+  assert.equal(registered[0].stage, 'afterScene');
+  assert.equal(registered[0].name, 'g4-simplified-gi');
+  assert.equal(gi.evidence().allocatedBytes, 0);
+
+  const mainTarget = new THREE.WebGLRenderTarget(800, 600, { type: THREE.HalfFloatType });
+  const depthTexture = new THREE.DepthTexture(800, 600);
+  t.after(() => {
+    mainTarget.dispose();
+    depthTexture.dispose();
+  });
+
+  renderer.setRenderTarget(mainTarget);
+  const camera = new THREE.PerspectiveCamera(60, 800 / 600, 0.1, 1000);
+  camera.updateMatrixWorld();
+
+  const replacement = gi.pass({
+    renderer,
+    camera,
+    resolution: new THREE.Vector2(800, 600),
+    colorTexture: mainTarget.texture,
+    colorTarget: mainTarget,
+    mainTarget,
+    depthTexture,
+  });
+
+  assert.ok(replacement?.isWebGLRenderTarget);
+  assert.notEqual(replacement, mainTarget);
+  assert.equal(draws.length, 3);
+  for (const draw of draws) {
+    assert.notEqual(draw.target, mainTarget, 'Must never write back to mainTarget/colorTarget');
+    assert.equal(draw.target.depthBuffer, false);
+    assert.equal(draw.target.texture.type, THREE.HalfFloatType);
+    assert.equal(draw.target.texture.colorSpace, THREE.LinearSRGBColorSpace);
+  }
+  assert.deepEqual(
+    draws.map((d) => [d.target.width, d.target.height]),
+    [[400, 300], [400, 300], [800, 600]]
+  );
+  assert.deepEqual(
+    draws.map((d) => d.cacheKey),
+    ['g4-simplified-gi-trace-v1', 'g4-simplified-gi-denoise-v1', 'g4-simplified-gi-composite-v1']
+  );
+  assert.equal(renderer.getRenderTarget(), mainTarget);
+  assert.equal(renderer.autoClear, true);
+});
+
+test('G4 Simplified GI enforces low-tier 0 draw calls, exact allocatedBytes accounting, and dispose() zeroing', () => {
+  const { renderer, draws } = createMockRenderer(800, 600);
+  let passActive = false;
+  const fakePipeline = {
+    addPass() {
+      passActive = true;
+      return () => {
+        passActive = false;
+      };
+    },
+  };
+
+  const gi = createG4SimplifiedGI(fakePipeline, { quality: 'high' });
+  const mainTarget = new THREE.WebGLRenderTarget(800, 600, { type: THREE.HalfFloatType });
+  const depthTexture = new THREE.DepthTexture(800, 600);
+  const camera = new THREE.PerspectiveCamera(60, 800 / 600, 0.1, 1000);
+  camera.updateMatrixWorld();
+
+  const ctx = {
+    renderer,
+    camera,
+    resolution: new THREE.Vector2(800, 600),
+    colorTexture: mainTarget.texture,
+    colorTarget: mainTarget,
+    mainTarget,
+    depthTexture,
+  };
+
+  // High: 1/2 res (400x300) * 2 targets * 8B + full res (800x600) * 8B = 1,920,000 + 3,840,000 = 5,760,000
+  gi.pass(ctx);
+  let ev = gi.evidence();
+  assert.equal(ev.allocatedBytes, 5_760_000);
+  assert.equal(ev.bytes, 5_760_000);
+  assert.equal(ev.drawCalls, 3);
+  assert.equal(ev.steps, 5);
+  assert.equal(ev.resolutionScale, 0.5);
+
+  // Medium: 1/4 res (200x150) * 2 targets * 8B + full res (800x600) * 8B = 480,000 + 3,840,000 = 4,320,000
+  gi.setQuality('medium');
+  gi.pass(ctx);
+  ev = gi.evidence();
+  assert.equal(ev.allocatedBytes, 4_320_000);
+  assert.equal(ev.bytes, 4_320_000);
+  assert.equal(ev.steps, 4);
+  assert.equal(ev.resolutionScale, 0.25);
+
+  // Low tier: 0 draw calls, 0 allocations, GPU resources released
+  const drawsBeforeLow = draws.length;
+  gi.setQuality('low');
+  assert.equal(passActive, false);
+  assert.equal(gi.pass(ctx), undefined);
+  assert.equal(draws.length, drawsBeforeLow);
+  ev = gi.evidence();
+  assert.equal(ev.allocatedBytes, 0);
+  assert.equal(ev.bytes, 0);
+  assert.equal(ev.drawCalls, 0);
+  assert.equal(ev.active, false);
+
+  // Re-enable at ultra, then disable via setConfig({ enabled: false })
+  gi.setQuality('ultra');
+  assert.equal(passActive, true);
+  gi.pass(ctx);
+  ev = gi.evidence();
+  assert.equal(ev.allocatedBytes, 5_760_000);
+  assert.equal(ev.steps, 6);
+
+  const drawsBeforeDisable = draws.length;
+  gi.setConfig({ enabled: false, skyBounceWeight: 0.2 });
+  assert.equal(passActive, false);
+  assert.equal(gi.pass(ctx), undefined);
+  assert.equal(draws.length, drawsBeforeDisable);
+  ev = gi.evidence();
+  assert.equal(ev.allocatedBytes, 0);
+  assert.equal(ev.bytes, 0);
+  assert.equal(ev.enabled, false);
+
+  // Re-enable, render, then dispose()
+  gi.setConfig({ enabled: true });
+  gi.pass(ctx);
+  assert.ok(gi.evidence().allocatedBytes > 0);
+  gi.dispose();
+  ev = gi.evidence();
+  assert.equal(ev.disposed, true);
+  assert.equal(ev.allocatedBytes, 0);
+  assert.equal(ev.bytes, 0);
+  assert.equal(ev.targets, null);
+
+  mainTarget.dispose();
+  depthTexture.dispose();
+});
+
+test('G4 Simplified GI integrates cleanly with createRenderPipeline afterScene stage', (t) => {
+  const { renderer, targets } = createMockRenderer(800, 600);
+  const pipeline = createRenderPipeline(renderer);
+  const gi = createG4SimplifiedGI(pipeline, {
+    quality: 'high',
+    config: { enabled: true, skyBounceWeight: 0.34, probeSpacingMeters: 12 },
+  });
+  t.after(() => {
+    gi.dispose();
+    pipeline.dispose();
+  });
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, 800 / 600, 0.1, 1000);
+  camera.updateMatrixWorld();
+
+  const ok = pipeline.render(scene, camera, { quality: 'high', hour: 14 });
+  assert.equal(ok, true);
+
+  const pipelineEvidence = pipeline.evidence();
+  assert.ok(pipelineEvidence.passes.includes('afterScene:g4-simplified-gi'));
+  assert.equal(gi.evidence().allocatedBytes, 5_760_000);
+  assert.ok(targets.size >= 4);
+
+  gi.dispose();
+  assert.equal(gi.evidence().allocatedBytes, 0);
+});
