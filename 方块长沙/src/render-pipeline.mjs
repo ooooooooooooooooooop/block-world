@@ -222,8 +222,54 @@ export function createRenderPipeline(renderer) {
   const size=new THREE.Vector2(), grading=createColorGrading(renderer), timers=gpuTimers();
   const passes=new Map(stages.map(stage=>[stage,new Map()]));
   const nextPassId=new Map(stages.map(stage=>[stage,0]));
+  const viewProjection=new THREE.Matrix4(), prevViewProjection=new THREE.Matrix4();
   let main, mips=[], screen, lost=false, disposed=false, unavailable=false, msaaFailed=false;
   let stats=emptyStats('idle'), names=[], toneMapping='aces';
+  let externalTaaActive=false, lastTaaActive=false, hasPrevViewProjection=false, lastJitter=null;
+  let g4MemoryProviders={}, lastG4AllocatedSnapshot=null;
+
+  const G4_MEMORY_KEYS=['gi','volumetric','taa','cloudShadows','waterMicro','cityLife'];
+
+  function normalizeNonNegativeInt(value) {
+    return Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
+  }
+
+  function readProviderBytes(provider, fallback) {
+    if (disposed) return 0;
+    let raw;
+    if (typeof provider==='function') {
+      const result=provider();
+      raw=typeof result==='number' ? result : (result?.allocatedBytes ?? result?.bytes);
+    } else if (provider && typeof provider==='object') {
+      const ev=typeof provider.evidence==='function' ? provider.evidence() : provider;
+      raw=ev?.allocatedBytes ?? ev?.bytes;
+    } else if (fallback!==undefined) {
+      raw=typeof fallback==='number' ? fallback : (fallback?.allocatedBytes ?? fallback?.bytes);
+    }
+    return normalizeNonNegativeInt(raw);
+  }
+
+  function computeG4AllocatedBytes() {
+    const breakdown={};
+    let total=0;
+    for (const key of G4_MEMORY_KEYS) {
+      const bytes=readProviderBytes(g4MemoryProviders[key],lastG4AllocatedSnapshot?.[key]);
+      breakdown[key]=bytes;
+      total+=bytes;
+    }
+    return {...breakdown,total};
+  }
+
+  function resolveTaaActive(options) {
+    if (typeof options?.taaActive==='boolean') return options.taaActive;
+    if (externalTaaActive) return true;
+    for (const stagePasses of passes.values()) {
+      for (const pass of stagePasses.keys()) {
+        if (typeof pass?.wantsMsaaDisabled==='function' && pass.wantsMsaaDisabled()) return true;
+      }
+    }
+    return false;
+  }
 
   function outputCurve(lutEnabled) {
     return lutEnabled || toneMapping==='agx' ? THREE.CustomToneMapping : TONE_MAPPINGS[toneMapping];
@@ -243,6 +289,9 @@ export function createRenderPipeline(renderer) {
     grading.release();
     stats=emptyStats('idle');
     names=[];
+    lastTaaActive=false;
+    hasPrevViewProjection=false;
+    lastJitter=null;
   }
 
   function releaseScreen() {
@@ -291,6 +340,7 @@ export function createRenderPipeline(renderer) {
     if (main) releaseTargets();
     stats=emptyStats(reason);
     names=['scene'];
+    lastTaaActive=false;
     setGeometryHalo(false);
     const previous=renderer.toneMapping;
     const curve=outputCurve(lut);
@@ -303,6 +353,9 @@ export function createRenderPipeline(renderer) {
 
   function render(scene,camera,options={},setGeometryHalo=()=>{}) {
     if (disposed || lost) return false;
+    if (options.g4AllocatedBytes && typeof options.g4AllocatedBytes==='object') {
+      lastG4AllocatedSnapshot=options.g4AllocatedBytes;
+    }
     toneMapping=Object.hasOwn(TONE_MAPPINGS,options.toneMapping) ? options.toneMapping : 'aces';
     const {lutEnabled=false,sample,artProfileConfig=null}=options;
     if (!lutEnabled && grading.bytes) grading.release();
@@ -317,7 +370,8 @@ export function createRenderPipeline(renderer) {
     if (unavailable || !renderer.extensions?.has?.('EXT_color_buffer_float')) {
       return direct(scene,camera,setGeometryHalo,'unavailable',lutEnabled);
     }
-    let samples=Math.min(hdrSamples(options),renderer.capabilities?.maxSamples??4);
+    const taaActive=resolveTaaActive(options);
+    let samples=taaActive ? 0 : Math.min(hdrSamples(options),renderer.capabilities?.maxSamples??4);
     if (msaaFailed) samples=0;
     try {
       ensureTargets(samples,bloom,gl);
@@ -350,9 +404,14 @@ export function createRenderPipeline(renderer) {
       measure('scene',()=>renderer.render(scene,camera));
       const calls=info.render.calls;
       let source=main;
+      lastJitter=options.jitter ?? options.cameraJitter ?? null;
+      const hasMatrices=Boolean(camera?.projectionMatrix && camera?.matrixWorldInverse);
+      if (hasMatrices) viewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
       const context={
         renderer,scene,camera,mainColorTexture:main.texture,depthTexture:main.depthTexture,
-        mainTarget:main,bloomTexture:null,
+        mainTarget:main,bloomTexture:null,taaActive,jitter:lastJitter,
+        viewProjection:hasMatrices ? viewProjection : null,
+        prevViewProjection:hasPrevViewProjection ? prevViewProjection : null,
       };
       const run=stage=>{
         for (const [pass,name] of [...passes.get(stage)]) {
@@ -390,8 +449,13 @@ export function createRenderPipeline(renderer) {
       renderer.toneMapping=outputCurve(lutEnabled);
       screen.output.uniforms.bloom.value=context.bloomTexture;
       screen.output.uniforms.strength.value=bloom ? BLOOM_STRENGTH : 0;
-      screen.output.uniforms.fxaa.value=samples===0;
+      screen.output.uniforms.fxaa.value=samples===0 && !taaActive;
       measure('composite',()=>draw(screen.output,source,null));
+      lastTaaActive=taaActive;
+      if (hasMatrices) {
+        prevViewProjection.copy(viewProjection);
+        hasPrevViewProjection=true;
+      }
       stats={...emptyStats('active'),extraDrawCalls:info.render.calls-calls};
       return true;
     } finally {
@@ -420,6 +484,10 @@ export function createRenderPipeline(renderer) {
 
   return {
     render,release,addPass,removePass,
+    setTaaActive(active) {externalTaaActive=Boolean(active);},
+    setG4MemoryProviders(providers={}) {
+      g4MemoryProviders=providers && typeof providers==='object' ? {...providers} : {};
+    },
     resize() {
       if (!main) return;
       renderer.getDrawingBufferSize(size);
@@ -432,13 +500,21 @@ export function createRenderPipeline(renderer) {
       return mainBytes+mips.reduce((sum,mip)=>sum+8*mip.width*mip.height,0)+grading.bytes;
     },
     evidence() {
+      const g4AllocatedBytes=computeG4AllocatedBytes();
       return {...stats,targets:Number(Boolean(main))+mips.length,bytes:this.bytes,
-        passes:[...names],msaa:main?.samples??0,msaaFallback:msaaFailed,fxaa:Boolean(main&&!main.samples),
+        g4AllocatedBytes,includesG4Bytes:false,
+        passes:[...names],msaa:main?.samples??0,msaaFallback:msaaFailed,
+        fxaa:Boolean(main&&!main.samples&&!lastTaaActive),taa:Boolean(main&&lastTaaActive),
+        jitter:lastJitter ? {...lastJitter} : null,
         bloomMips:mips.length,lut:grading.evidence(),toneMapping,gpuMs:timers.evidence(names),gpuTiming:timers.timing()};
     },
     dispose() {
       if (disposed) return;
       disposed=true;
+      externalTaaActive=false;
+      lastTaaActive=false;
+      g4MemoryProviders={};
+      lastG4AllocatedSnapshot=null;
       release();
       releaseScreen();
       for (const set of passes.values()) set.clear();

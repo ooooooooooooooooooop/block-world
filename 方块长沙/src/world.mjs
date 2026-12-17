@@ -94,7 +94,14 @@ import {streetFurnitureSite} from './street-furniture-sites.mjs';
 import {createEnvironmentLighting} from './environment-lighting.mjs';
 import {createNeonTrim} from './neon-trim.mjs';
 import {createArtLayerHost} from './art-layers.mjs';
-import {ROUTE_B_PROFILE_ID} from './art-profile.mjs';
+import {ROUTE_B_PROFILE_ID,NEXT_GEN4_PROFILE_ID,hasArtProfile} from './art-profile.mjs';
+import {createG4SimplifiedGI} from './g4-simplified-gi.mjs';
+import {createG4VolumetricAtmosphere} from './g4-volumetric-atmosphere.mjs';
+import {createG4CloudShadows} from './g4-cloud-shadows.mjs';
+import {createG4TaaTiltShift} from './g4-taa-tiltshift.mjs';
+import {createG4WaterMicroDetail} from './g4-water-micro-detail.mjs';
+import {createG4CityLifeMicro} from './g4-city-life-micro.mjs';
+import {createG4CinemaHud} from './g4-cinema-hud.mjs';
 import {createVoxelEdgeShaderPatch} from './voxel-grammar.mjs';
 import {createBridgeVoxelDetailLayer} from './bridge-voxel-detail.mjs';
 import {createStreetSemanticsLayer} from './street-semantics.mjs';
@@ -1129,6 +1136,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     low: { maxDpr: 0.85, shadows: false, shadowIntervalMs: Infinity, fogNear: 450, fogFar: 1600, cameraFar: 6000, waterWaves: 1, waterBankLights: false },
     medium: { maxDpr: 1.25, shadows: true, shadowIntervalMs: mobile?160:80, fogNear: 600, fogFar: 2100, cameraFar: 6000, waterWaves: 2, waterBankLights: true },
     high: { maxDpr: 1.5, shadows: true, shadowIntervalMs: mobile?120:40, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
+    ultra: { maxDpr: 2.0, shadows: true, shadowIntervalMs: 32, fogNear: 820, fogFar: 3200, cameraFar: 6000, waterWaves: 4, waterBankLights: true },
   };
   let qualityMode = mobileProfile.quality??'medium';
   let shadowDirty = true;
@@ -1170,8 +1178,42 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     qualityGovernor.setArtBenchLock(true, qualityMode);
   }
   const activeArtProfileConfig = () => artLayerHost.getProfileConfig();
+  const isModernArtProfile = (id) => id === ROUTE_B_PROFILE_ID || id === NEXT_GEN4_PROFILE_ID;
   gtao.setAdaptiveProfile(activeArtProfileConfig().ao?.mode === 'multi-scale', qualityMode);
-  const voxelEdgePatch = activeArtProfileConfig().profileId === ROUTE_B_PROFILE_ID
+  // G4 passes mounted in strict order: G4-a GI -> G4-b Volumetric -> D3 Cloud Shadows -> G4-c TAA/Tilt-Shift.
+  // Default disabled under route-b-2024 / legacy-gen1 (0 DC, 0 allocatedBytes).
+  const g4SimplifiedGI = createG4SimplifiedGI(selectiveBloom, { quality: qualityMode, enabled: false });
+  const g4VolumetricAtmosphere = createG4VolumetricAtmosphere(selectiveBloom, { quality: qualityMode, config: { enabled: false } });
+  const g4CloudShadows = createG4CloudShadows(selectiveBloom, { quality: qualityMode, enabled: false });
+  const g4TaaTiltShift = createG4TaaTiltShift(selectiveBloom, { quality: qualityMode, taaEnabled: false, tiltShiftEnabled: false });
+  let g4WaterMicroDetail = null;
+  let g4CityLifeMicro = null;
+  const g4Toggles = {
+    g4aSimplifiedGI: true,
+    g4bVolumetricAtmosphere: true,
+    g4cTaa: true,
+    tiltShiftDof: true,
+    volumetricCloudShadows: true,
+    xiangjiangMicroDetail: true,
+  };
+  const g4TiltShift = {
+    focusDistanceMeters: 85,
+    apertureFStop: 4.0,
+    tiltShiftBlurPx: 2.2,
+  };
+  let g4ElapsedSec = 0;
+  let syncingG4Hud = false;
+  const g4SunDir = new THREE.Vector3();
+  const g4DrawSize = new THREE.Vector2();
+  selectiveBloom.setG4MemoryProviders({
+    gi: () => g4SimplifiedGI.evidence().allocatedBytes,
+    volumetric: () => g4VolumetricAtmosphere.evidence().allocatedBytes,
+    taa: () => g4TaaTiltShift.evidence().allocatedBytes,
+    cloudShadows: () => g4CloudShadows.evidence().allocatedBytes,
+    waterMicro: () => (g4WaterMicroDetail ? g4WaterMicroDetail.evidence().allocatedBytes : 0),
+    cityLife: () => (g4CityLifeMicro ? g4CityLifeMicro.evidence().allocatedBytes : 0),
+  });
+  const voxelEdgePatch = isModernArtProfile(activeArtProfileConfig().profileId)
     ? createVoxelEdgeShaderPatch({ strengthMode: 'subtle' })
     : null;
   const selectedToneMapping=()=>toneMapping??'agx';
@@ -1209,10 +1251,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       id: 'rb-3b-bridge-voxel-detail',
       order: 10,
       onProfileChange(profileConfig, ctx) {
-        ctx.root.visible = profileConfig.profileId === ROUTE_B_PROFILE_ID;
+        ctx.root.visible = isModernArtProfile(profileConfig.profileId);
       },
       mount(ctx) {
-        ctx.root.visible = ctx.getProfileConfig().profileId === ROUTE_B_PROFILE_ID;
+        ctx.root.visible = isModernArtProfile(ctx.getProfileConfig().profileId);
       },
       onChunkLoaded({ key, entry }, ctx) {
         const existing = bridgeChunkLayers.get(key);
@@ -1272,10 +1314,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       id: 'rb-3a-voxel-embankment',
       order: 15,
       onProfileChange(profileConfig, ctx) {
-        ctx.root.visible = profileConfig.profileId === ROUTE_B_PROFILE_ID;
+        ctx.root.visible = isModernArtProfile(profileConfig.profileId);
       },
       mount(ctx) {
-        ctx.root.visible = ctx.getProfileConfig().profileId === ROUTE_B_PROFILE_ID;
+        ctx.root.visible = isModernArtProfile(ctx.getProfileConfig().profileId);
       },
       onChunkLoaded({ key, entry }, ctx) {
         const existing = embankmentChunkLayers.get(key);
@@ -1363,10 +1405,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       id: 'rb-5c-hillside-foliage',
       order: 25,
       onProfileChange(profileConfig, ctx) {
-        ctx.root.visible = profileConfig.profileId === ROUTE_B_PROFILE_ID;
+        ctx.root.visible = isModernArtProfile(profileConfig.profileId);
       },
       mount(ctx) {
-        ctx.root.visible = ctx.getProfileConfig().profileId === ROUTE_B_PROFILE_ID;
+        ctx.root.visible = isModernArtProfile(ctx.getProfileConfig().profileId);
       },
       onChunkLoaded({ key, entry }, ctx) {
         const existing = hillsideChunkLayers.get(key);
@@ -1499,10 +1541,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       id: 'rb-4a-street-semantics',
       order: 20,
       onProfileChange(profileConfig, ctx) {
-        ctx.root.visible = profileConfig.profileId === ROUTE_B_PROFILE_ID;
+        ctx.root.visible = isModernArtProfile(profileConfig.profileId);
       },
       mount(ctx) {
-        ctx.root.visible = ctx.getProfileConfig().profileId === ROUTE_B_PROFILE_ID;
+        ctx.root.visible = isModernArtProfile(ctx.getProfileConfig().profileId);
       },
       onChunkLoaded({ key, entry }, ctx) {
         const existing = streetChunkLayers.get(key);
@@ -1573,10 +1615,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       id: 'rb-6a-building-crown-podium',
       order: 30,
       onProfileChange(profileConfig, ctx) {
-        ctx.root.visible = profileConfig.profileId === ROUTE_B_PROFILE_ID;
+        ctx.root.visible = isModernArtProfile(profileConfig.profileId);
       },
       mount(ctx) {
-        ctx.root.visible = ctx.getProfileConfig().profileId === ROUTE_B_PROFILE_ID;
+        ctx.root.visible = isModernArtProfile(ctx.getProfileConfig().profileId);
       },
       onChunkLoaded({ key, entry }, ctx) {
         const existing = crownChunkBatches.get(key);
@@ -1672,10 +1714,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       id: 'rb-7a-ambient-city-life',
       order: 40,
       onProfileChange(profileConfig, ctx) {
-        ctx.root.visible = profileConfig.profileId === ROUTE_B_PROFILE_ID;
+        ctx.root.visible = isModernArtProfile(profileConfig.profileId);
       },
       mount(ctx) {
-        ctx.root.visible = ctx.getProfileConfig().profileId === ROUTE_B_PROFILE_ID;
+        ctx.root.visible = isModernArtProfile(ctx.getProfileConfig().profileId);
       },
       onChunkLoaded({ key, entry }) {
         const selected = [];
@@ -1745,10 +1787,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       id: 'rb-9a-hlod-proxy',
       order: 50,
       onProfileChange(profileConfig, ctx) {
-        ctx.root.visible = profileConfig.profileId === ROUTE_B_PROFILE_ID;
+        ctx.root.visible = isModernArtProfile(profileConfig.profileId);
       },
       mount(ctx) {
-        ctx.root.visible = ctx.getProfileConfig().profileId === ROUTE_B_PROFILE_ID;
+        ctx.root.visible = isModernArtProfile(ctx.getProfileConfig().profileId);
         ctx.root.add(hlodProxy.root);
       },
       onChunkLoaded({ key, entry }) {
@@ -1855,7 +1897,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     material: colorMaterial(0x437f92),
     quality: qualityMode,
     rippleParent: scene,
-    dayWaterSaturationScale: activeArtProfileConfig().profileId === ROUTE_B_PROFILE_ID ? 0.68 : 1.0,
+    dayWaterSaturationScale: isModernArtProfile(activeArtProfileConfig().profileId) ? 0.68 : 1.0,
   });
   const riverReflectionSource=RIVER_BOAT_ROUTE_PLAN.waterSource;
   const riverVisibility=createRiverVisibility(riverReflectionSource);
@@ -1935,6 +1977,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function onBloomContextLost(){
     selectiveBloom.contextLost();
     gtao.release();
+    g4SimplifiedGI.release();
+    g4VolumetricAtmosphere.release();
+    g4CloudShadows.release();
+    g4TaaTiltShift.resize(0,0);
     releaseShadowTargets();
     riverReflection.release();
     screenReflections.release();
@@ -1942,6 +1988,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function onContextRestored(){
     selectiveBloom.contextRestored();
     gtao.release();
+    g4TaaTiltShift.resetHistory();
     hdrReflectionsUnavailable=false;
     bufferUploads.reset();
     compiledMaterials=new WeakMap();
@@ -3813,7 +3860,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const x=camera.position.x+renderOriginX,y=camera.position.y,z=camera.position.z+renderOriginZ;
     const hlodBudget = qualityGovernor.getTierConfig();
     const shadowCullRadiusByTier = { ultra: 440, high: 360, medium: 280, low: 220 };
-    const farShadowCutoff = (activeArtProfileConfig().profileId === ROUTE_B_PROFILE_ID && hlodBudget?.hlodEnabled)
+    const farShadowCutoff = (isModernArtProfile(activeArtProfileConfig().profileId) && hlodBudget?.hlodEnabled)
       ? (shadowCullRadiusByTier[hlodBudget.tier] ?? 360)
       : Infinity;
     for(const entry of entries.values()){
@@ -6179,6 +6226,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     // Ripples can be spawned by a single simulation step, so age them per step.
     cityWater.advance(dt);
+    g4ElapsedSec += Math.max(0, Number.isFinite(dt) ? dt : 0);
+    syncG4Environment(dt);
     if(present){
       cityWeather.advance(presentationDt);
       cityClouds.update(presentationDt,player.x,player.z,renderOriginX,renderOriginZ,player.groundY);
@@ -6219,7 +6268,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       pixelRatio=nextRatio;
       renderer.setPixelRatio(pixelRatio);
     }
-    renderer.setSize(width, height, false);selectiveBloom.resize(); camera.aspect = width / height; camera.updateProjectionMatrix();
+    renderer.setSize(width, height, false);selectiveBloom.resize();
+    if (g4TaaTiltShift.wantsMsaaDisabled() || g4TaaTiltShift.evidence().tiltShiftEnabled) {
+      renderer.getDrawingBufferSize(g4DrawSize);
+      g4TaaTiltShift.resize(g4DrawSize.x, g4DrawSize.y);
+    }
+    camera.aspect = width / height; camera.updateProjectionMatrix();
     venueCamera.aspect=camera.aspect;
     venueCamera.updateProjectionMatrix();
   }
@@ -6277,8 +6331,196 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     syncWeatherShelter(true);
     cityWeather.syncFrame(camera, renderOriginX, renderOriginZ, cameraShelter);
   }
-  function setQuality(mode,{acesEnabled:aces,selectiveBloomEnabled:bloom,toneMapping:curve,lutEnabled:lut}={}) {
-    if (mode==='ultra') mode='high';
+  function syncG4ProfileAndQuality() {
+    if (disposed) return;
+    const cfg = activeArtProfileConfig();
+    const isGen4 = cfg.profileId === NEXT_GEN4_PROFILE_ID;
+    const slots = cfg.nextGenSlots ?? {};
+    const tier = qualityMode;
+
+    // 1) G4-a Simplified GI (afterScene)
+    const giSlot = slots.g4a_simplifiedGI ?? {};
+    const giEnabled = Boolean(isGen4 && giSlot.active && g4Toggles.g4aSimplifiedGI);
+    g4SimplifiedGI.setQuality(tier);
+    g4SimplifiedGI.setConfig({
+      enabled: giEnabled,
+      bounces: giSlot.bounces ?? 1,
+      probeSpacingMeters: giSlot.probeSpacingMeters ?? 12,
+      skyBounceWeight: giSlot.skyBounceWeight ?? 0.34,
+      temporalBlend: giSlot.temporalBlend ?? 0.88,
+    });
+
+    // 2) G4-b Volumetric Atmosphere (afterScene)
+    const volSlot = slots.g4b_volumetricAtmosphere ?? {};
+    const volEnabled = Boolean(isGen4 && volSlot.active && g4Toggles.g4bVolumetricAtmosphere);
+    g4VolumetricAtmosphere.setQuality(tier);
+    g4VolumetricAtmosphere.setConfig({
+      enabled: volEnabled,
+      raymarchSteps: volSlot.raymarchSteps ?? 24,
+      scatterAnisotropy: volSlot.scatterAnisotropy ?? 0.62,
+      riverMistHeightMeters: volSlot.riverMistHeightMeters ?? 28,
+      aerialPerspectiveStrength: volSlot.aerialPerspectiveStrength ?? 0.38,
+    });
+
+    // 3) D3 Cloud Shadows (afterScene)
+    const cloudEnabled = Boolean(isGen4 && (tier === 'ultra' || tier === 'high') && g4Toggles.volumetricCloudShadows);
+    g4CloudShadows.setQuality(tier);
+    g4CloudShadows.setConfig({ enabled: cloudEnabled });
+
+    // 4) G4-c TAA & Tilt-Shift (beforeComposite)
+    const taaSlot = slots.g4c_taaTiltShift ?? {};
+    const taaEnabled = Boolean(isGen4 && taaSlot.active && g4Toggles.g4cTaa);
+    const tiltShiftEnabled = Boolean(isGen4 && taaSlot.active && g4Toggles.tiltShiftDof);
+    g4TaaTiltShift.setQuality(tier);
+    g4TaaTiltShift.setConfig({
+      taaEnabled,
+      tiltShiftEnabled,
+      historyClampGamma: taaSlot.historyClampGamma ?? 1.25,
+      focusDistanceMeters: g4TiltShift.focusDistanceMeters,
+      apertureFStop: g4TiltShift.apertureFStop,
+      tiltShiftBlurPx: g4TiltShift.tiltShiftBlurPx,
+    });
+    selectiveBloom.setTaaActive(g4TaaTiltShift.wantsMsaaDisabled());
+
+    // 5) D1 Xiangjiang Water Micro-Detail (lazy mount/dispose so route-b/legacy = 0 DC, 0 bytes)
+    const waterActive = Boolean(isGen4 && tier !== 'low' && g4Toggles.xiangjiangMicroDetail);
+    if (waterActive) {
+      if (!g4WaterMicroDetail) {
+        g4WaterMicroDetail = createG4WaterMicroDetail({ quality: tier });
+        g4WaterMicroDetail.attach(worldRoot);
+      } else {
+        g4WaterMicroDetail.setQuality(tier);
+      }
+    } else if (g4WaterMicroDetail) {
+      g4WaterMicroDetail.dispose();
+      g4WaterMicroDetail = null;
+    }
+
+    // 6) D2 City Life Micro-Detail (lazy mount/dispose so route-b/legacy = 0 DC, 0 bytes)
+    const cityLifeActive = Boolean(isGen4 && tier !== 'low');
+    if (cityLifeActive) {
+      if (!g4CityLifeMicro) {
+        g4CityLifeMicro = createG4CityLifeMicro({ quality: tier });
+        g4CityLifeMicro.attach(worldRoot);
+      } else {
+        g4CityLifeMicro.setQuality(tier);
+      }
+    } else if (g4CityLifeMicro) {
+      g4CityLifeMicro.dispose();
+      g4CityLifeMicro = null;
+    }
+  }
+  function syncG4Environment(dt = 0) {
+    if (disposed || activeArtProfileConfig().profileId !== NEXT_GEN4_PROFILE_ID) return;
+    const hour = Number.isFinite(clockSample?.hour) ? clockSample.hour : clock.hour;
+    const isNight = timeMode === 'night' || (Number.isFinite(hour) && (hour >= 18.5 || hour < 5.5));
+    const isRain = weather === 'rain' || weather === 'storm';
+    const isRainNight = isNight && isRain;
+    const mistDensity = weather === 'mist' ? 0.95 : isRain ? 0.72 : (isNight ? 0.42 : 0.38);
+
+    g4SunDir.subVectors(sun.position, sun.target.position);
+    if (g4SunDir.lengthSq() < 1e-6) g4SunDir.set(-180, 280, 120);
+    g4SunDir.normalize();
+    const sunElevationDeg = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(g4SunDir.y, -1, 1)));
+    const sunAzimuthDeg = THREE.MathUtils.radToDeg(Math.atan2(g4SunDir.x, g4SunDir.z));
+
+    g4VolumetricAtmosphere.setSunAndWeather({
+      sunDir: g4SunDir,
+      color: sun.color,
+      mistDensity,
+      isRainNight,
+    });
+    g4CloudShadows.setEnvironment({
+      time: timeMode,
+      weather,
+      hour,
+      rainWeight: isRain ? 1 : 0,
+      nightWeight: isNight ? 1 : 0,
+      sunElevationDeg,
+      sunAzimuthDeg,
+    });
+    g4CloudShadows.setTime(g4ElapsedSec);
+
+    if (g4WaterMicroDetail) {
+      g4WaterMicroDetail.update(dt, {
+        time: g4ElapsedSec,
+        isRainNight,
+        isNight,
+        rainIntensity: isRain ? 1.0 : 0,
+        cameraPos: { x: camera.position.x + renderOriginX, y: camera.position.y, z: camera.position.z + renderOriginZ },
+        qualityTier: qualityMode,
+      });
+    }
+    if (g4CityLifeMicro) {
+      g4CityLifeMicro.update(g4ElapsedSec, {
+        timeOfDay: timeMode,
+        weather,
+        hour,
+        interior: Boolean(venues.instance) || cameraShelter === 'interior',
+        originX: renderOriginX,
+        originZ: renderOriginZ,
+        reducedMotion: Boolean(visualDetails.reducedMotion),
+      });
+    }
+  }
+  const g4CinemaHud = createG4CinemaHud({
+    hotkey: 'F8',
+    initialArtProfile: activeArtProfileConfig().profileId,
+    initialQualityTier: qualityMode,
+    initialToggles: g4Toggles,
+    initialTiltShift: g4TiltShift,
+    document: canvas.ownerDocument ?? null,
+    keyTarget: canvas.ownerDocument?.defaultView ?? win ?? null,
+    onArtProfileChange(profileId) {
+      if (syncingG4Hud || disposed) return;
+      setArtProfile(profileId);
+    },
+    onQualityTierChange(tier) {
+      if (syncingG4Hud || disposed) return;
+      setQuality(tier);
+    },
+    onToggleChange(key, enabled) {
+      if (syncingG4Hud || disposed) return;
+      if (Object.hasOwn(g4Toggles, key)) {
+        g4Toggles[key] = Boolean(enabled);
+        syncG4ProfileAndQuality();
+      }
+    },
+    onTiltShiftChange(nextTiltShift) {
+      if (syncingG4Hud || disposed) return;
+      Object.assign(g4TiltShift, nextTiltShift);
+      g4TaaTiltShift.setConfig({
+        focusDistanceMeters: g4TiltShift.focusDistanceMeters,
+        apertureFStop: g4TiltShift.apertureFStop,
+        tiltShiftBlurPx: g4TiltShift.tiltShiftBlurPx,
+      });
+    },
+  });
+  g4CinemaHud.mount(canvas.ownerDocument?.body ?? null);
+  function setArtProfile(id, opts = {}) {
+    if (disposed || !hasArtProfile(id)) return activeArtProfileConfig().profileId;
+    const requestedTier = opts?.qualityTier;
+    const nextTier = requestedTier && Object.hasOwn(QUALITY_PRESETS, requestedTier) ? requestedTier : qualityMode;
+    if (nextTier !== qualityMode) {
+      setQuality(nextTier, { artProfile: id });
+      return activeArtProfileConfig().profileId;
+    }
+    artLayerHost.setProfile(id, { qualityTier: qualityMode });
+    gtao.setAdaptiveProfile(activeArtProfileConfig().ao?.mode === 'multi-scale', qualityMode);
+    lighting.setArtProfile(activeArtProfileConfig());
+    syncG4ProfileAndQuality();
+    g4TaaTiltShift.resetHistory();
+    syncG4Environment(0);
+    syncingG4Hud = true;
+    try {
+      g4CinemaHud.setArtProfile(activeArtProfileConfig().profileId);
+    } finally {
+      syncingG4Hud = false;
+    }
+    notifyState(true);
+    return activeArtProfileConfig().profileId;
+  }
+  function setQuality(mode,{acesEnabled:aces,selectiveBloomEnabled:bloom,toneMapping:curve,lutEnabled:lut,artProfile}={}) {
     if (disposed || !Object.hasOwn(QUALITY_PRESETS, mode)) return;
     if (typeof aces==='boolean') toneMapping=aces?'aces':'neutral';
     if (toneCurves.includes(curve)) toneMapping=curve;
@@ -6287,15 +6529,19 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const shadowQuality=qualityMode;
     if (qualityMode!==mode) selectiveBloom.release();
     qualityMode = mode;
+    const threeTierMode = mode === 'ultra' ? 'high' : mode;
     syncColourOutput();
-    traffic.setQuality(mode);
-    riverBoats.setQuality(mode);
+    traffic.setQuality(threeTierMode);
+    riverBoats.setQuality(threeTierMode);
     if (shadowQuality!==mode) {
       sceneryShadow.release();
       cascades.setQuality(mode);
     }
     gtao.setQuality(mode);
-    artLayerHost.setProfile(artLayerHost.getProfile().id, { qualityTier: mode });
+    const nextProfileId = typeof artProfile === 'string' && hasArtProfile(artProfile)
+      ? artProfile
+      : artLayerHost.getProfile().id;
+    artLayerHost.setProfile(nextProfileId, { qualityTier: mode });
     if (isArtBenchContext) {
       qualityGovernor.setArtBenchLock(true, mode);
     } else {
@@ -6303,11 +6549,21 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     gtao.setAdaptiveProfile(activeArtProfileConfig().ao?.mode === 'multi-scale', mode);
     lighting.setArtProfile(activeArtProfileConfig());
+    syncG4ProfileAndQuality();
+    g4TaaTiltShift.resetHistory();
+    syncG4Environment(0);
+    syncingG4Hud = true;
+    try {
+      g4CinemaHud.setQualityTier(mode);
+      g4CinemaHud.setArtProfile(activeArtProfileConfig().profileId);
+    } finally {
+      syncingG4Hud = false;
+    }
     syncShadowPolicy();
     syncWeatherFog();
     cityWater.setQuality(mode);
-    cityWeather.setQuality(mode);
-    cityBuildingKit.setQuality(mode);
+    cityWeather.setQuality(threeTierMode);
+    cityBuildingKit.setQuality(threeTierMode);
     shadowDirty = true;
     resize();
     notifyState(true);
@@ -6489,8 +6745,31 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     else if (!ssr && removeSSRPass) {removeSSRPass();removeSSRPass=undefined;}
     cityWeather.roadWetness.setScreenReflections(ssr && wet);
     cityWater.uniforms.uWaterSSR.value=Number(ssr && river.coverage>0);
-    const post=farAtmosphere.draw(()=>selectiveBloom.render(scene,camera,{...options,toneMapping:selectedToneMapping(),lutEnabled,
-      sample:clockSample??{hour:clock.hour,time:timeMode,weather},artProfileConfig:activeArtProfileConfig()},wuyiKit.setScreenBloom));
+    syncG4Environment(0);
+    const taaActive=g4TaaTiltShift.wantsMsaaDisabled();
+    selectiveBloom.setTaaActive(taaActive);
+    renderer.getDrawingBufferSize(g4DrawSize);
+    const jitter=taaActive ? g4TaaTiltShift.applyJitter(camera,g4DrawSize.x,g4DrawSize.y) : null;
+    let post=false;
+    try {
+      post=farAtmosphere.draw(()=>selectiveBloom.render(scene,camera,{...options,toneMapping:selectedToneMapping(),lutEnabled,
+        taaActive,jitter,
+        sample:clockSample??{hour:clock.hour,time:timeMode,weather},artProfileConfig:activeArtProfileConfig()},wuyiKit.setScreenBloom));
+    } finally {
+      if (taaActive) g4TaaTiltShift.restoreJitter(camera);
+    }
+    if (g4CinemaHud.isVisible()) {
+      const pipeEv=selectiveBloom.evidence();
+      const gpuFrameMs=pipeEv.gpuMs
+        ? Object.values(pipeEv.gpuMs).reduce((sum,v)=>sum+(Number.isFinite(v)?v:0),0)
+        : 0;
+      g4CinemaHud.syncTelemetry({
+        gpuFrameMs,
+        drawCalls:renderer.info?.render?.calls??0,
+        allocatedBytes:pipeEv.g4AllocatedBytes,
+        pointLightCount:0,
+      });
+    }
     if (reflections && !post && selectiveBloom.evidence().reason==='unavailable') {
       hdrReflectionsUnavailable=true;
       screenReflections.release();
@@ -6940,6 +7219,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     dealerships.clear();dealerDeliveries.clear();
     canvas.ownerDocument?.defaultView?.removeEventListener?.('blur',cancelFishing);
     canvas.ownerDocument?.removeEventListener?.('visibilitychange',cancelHiddenFishing);
+    g4CinemaHud.dispose();
+    if (g4WaterMicroDetail) { g4WaterMicroDetail.dispose(); g4WaterMicroDetail = null; }
+    if (g4CityLifeMicro) { g4CityLifeMicro.dispose(); g4CityLifeMicro = null; }
+    g4TaaTiltShift.dispose();
+    g4CloudShadows.dispose();
+    g4VolumetricAtmosphere.dispose();
+    g4SimplifiedGI.dispose();
     gtao.dispose();selectiveBloom.dispose();
     riverReflection.release();
     screenReflections.dispose();
@@ -6990,6 +7276,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     garageDisplay?.dispose();canopyFoliage?.dispose();sceneryShadow.dispose();cascades.release();renderer.dispose();
   }
 
+  syncG4ProfileAndQuality();
   heightRiverFog.attach(scene);
   resize();
   if (!Object.keys(chunkSources).length) {
@@ -7024,7 +7311,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     camera.updateProjectionMatrix();
     if(photoMode){fitPortrait();updateCamera();}
   }
-  function controls(){return { update, render, resize, pumpStreaming:pumpStreaming, retryStreaming, setWelcomePreview, hasBuiltNeighborhood:()=>neighborhood.size>0 && [...neighborhood].every(key=>entries.has(key)), quickTravelTo, setClockHour, resetRealtimeClock, setClockPlaying:setTimeFlow, setTimeMode:setTime, planWuyiReturnToSurface, requestBikeToggle, ringBikeBell, requestBikeDismount, planWalkingRoute, planPlaceRoute, stopMovement, setCameraFov, setPhotoAspect, setTime, setTimeFlow, setTimeOfDay, restoreClock, setClockSuspended(value){clockSuspended=Boolean(value);}, setWeather, setQuality, setCameraMode, setPhotoMode, setPhotoView, setPlayerAppearance, endInteraction, capture, setRoute, setAutoWalk, restore, interact, dispose };}
+  function controls(){return { update, render, resize, pumpStreaming:pumpStreaming, retryStreaming, setWelcomePreview, hasBuiltNeighborhood:()=>neighborhood.size>0 && [...neighborhood].every(key=>entries.has(key)), quickTravelTo, setClockHour, resetRealtimeClock, setClockPlaying:setTimeFlow, setTimeMode:setTime, planWuyiReturnToSurface, requestBikeToggle, ringBikeBell, requestBikeDismount, planWalkingRoute, planPlaceRoute, stopMovement, setCameraFov, setPhotoAspect, setTime, setTimeFlow, setTimeOfDay, restoreClock, setClockSuspended(value){clockSuspended=Boolean(value);}, setWeather, setQuality, setArtProfile, setCameraMode, setPhotoMode, setPhotoView, setPlayerAppearance, endInteraction, capture, setRoute, setAutoWalk, restore, interact, dispose };}
   const world=exposeWorldDebug(controls(),{
     getScenicArrival,getTravelState,traffic,streetscapeKit,entries,player,
     getWuyiLocationAt,getWuyiUndergroundMap,get spatialRevision(){return spatialRevision;},npcs,bikeSite,riding,
@@ -7049,6 +7336,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     inspectActorSpatialGrid:{value:bounds=>actorSpatialGrid.queryInto(bounds,[]).map(entry=>entry.id)},
     qualityGovernor:{get:()=>qualityGovernor},
     artLayerHost:{get:()=>artLayerHost},
+    g4CinemaHud:{get:()=>g4CinemaHud},
+    g4:{get:()=>({
+      simplifiedGI:g4SimplifiedGI,
+      volumetricAtmosphere:g4VolumetricAtmosphere,
+      cloudShadows:g4CloudShadows,
+      taaTiltShift:g4TaaTiltShift,
+      waterMicroDetail:g4WaterMicroDetail,
+      cityLifeMicro:g4CityLifeMicro,
+      cinemaHud:g4CinemaHud,
+    })},
   });
   function cancelHiddenFishing(){
     if(canvas.ownerDocument?.hidden)cancelFishing();
