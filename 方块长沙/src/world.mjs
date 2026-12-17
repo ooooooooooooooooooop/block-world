@@ -66,7 +66,7 @@ import {cacheSceneryShadow,chunkCacheLimit,chunkGeometryBytes,createMobileMemory
 import {createGarageShowcase} from './garage-runtime.mjs';
 import {housingSpec} from './housing-catalog.mjs';
 export {shadowRefreshDue} from './world-render-policy.mjs';
-import {createSelectiveBloom,bloomBatchLimit} from './selective-bloom.mjs';
+import {createSelectiveBloom} from './selective-bloom.mjs';
 import {applyCityShadowPolicy,createCityLighting,resolveCityLighting,SHADOW_TARGET_MOVE_METRES} from './city-lighting.mjs';
 import {createCityClouds} from './city-clouds.mjs';
 import {createStreetCornerBatches,demoStreetCorners,fittedStreetCorners,loadChangshaStreetCornerContext} from './street-furniture.mjs';
@@ -1123,10 +1123,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let lastMobileRender, appliedMobileDprCap, lastTextureSample=-Infinity, fixedTextureBytes=0;
   const ownedTextureBytes=new Map();
   renderer.setPixelRatio(pixelRatio);
-  let acesEnabled=visualDetails.acesEnabled!==false;
+  const toneCurves=['agx','aces','neutral'];
+  let toneMapping=toneCurves.includes(visualDetails.toneMapping)?visualDetails.toneMapping:undefined;
+  if (!toneMapping && typeof visualDetails.acesEnabled==='boolean') toneMapping=visualDetails.acesEnabled?'aces':'neutral';
+  let lutEnabled=visualDetails.lutEnabled!==false;
   let selectiveBloomEnabled=visualDetails.selectiveBloomEnabled??!mobile;
   const selectiveBloom=createSelectiveBloom(renderer);
-  configureCityColourOutput(renderer,{acesEnabled});
+  const selectedToneMapping=()=>toneMapping??'agx';
+  configureCityColourOutput(renderer,{toneMapping:selectedToneMapping()});
   renderer.shadowMap.enabled = QUALITY_PRESETS[qualityMode].shadows;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
@@ -5550,9 +5554,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     syncWeatherShelter(true);
     cityWeather.syncFrame(camera, renderOriginX, renderOriginZ, cameraShelter);
   }
-  function setQuality(mode,{acesEnabled:aces,selectiveBloomEnabled:bloom}={}) {
+  function setQuality(mode,{acesEnabled:aces,selectiveBloomEnabled:bloom,toneMapping:curve,lutEnabled:lut}={}) {
     if (disposed || !Object.hasOwn(QUALITY_PRESETS, mode)) return;
-    if (typeof aces==='boolean') acesEnabled=aces;
+    if (typeof aces==='boolean') toneMapping=aces?'aces':'neutral';
+    if (toneCurves.includes(curve)) toneMapping=curve;
+    if (typeof lut==='boolean') lutEnabled=lut;
     if (typeof bloom==='boolean') selectiveBloomEnabled=bloom;
     if (qualityMode!==mode) selectiveBloom.release();
     qualityMode = mode;
@@ -5712,15 +5718,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       glow:clockSample?.glow.facade??(timeMode==='night'?1:.35)};
   }
   function syncColourOutput(){
-    configureCityColourOutput(renderer,{acesEnabled,
+    configureCityColourOutput(renderer,{toneMapping:selectedToneMapping(),
       exposure:clockSample?.palette.exposure??resolveCityLighting(timeMode).exposure});
-    if(!bloomBatchLimit(bloomOptions()))selectiveBloom.release();
   }
   function colourEvidence(){
-    return {...cityColourEvidence(renderer),selectiveBloom:selectiveBloom.evidence()};
+    const pipeline=selectiveBloom.evidence();
+    return {...cityColourEvidence(renderer),selectiveBloom:pipeline,pipeline};
   }
   function renderOutdoor(){
-    selectiveBloom.render(scene,camera,bloomOptions(),wuyiKit.setScreenBloom);
+    selectiveBloom.render(scene,camera,{...bloomOptions(),toneMapping:selectedToneMapping(),lutEnabled,
+      sample:clockSample??{hour:clock.hour,time:timeMode,weather}},wuyiKit.setScreenBloom);
   }
   function render(frame) {
     if (disposed || !Number.isFinite(player.x)) return;

@@ -8,7 +8,35 @@ import { imageMetrics } from './lib/image-metrics.mjs';
 
 const brain = process.env.ART_BENCH_BRAIN || 'C:/Users/yexue/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/brain/3f279de9-5cc4-425a-baaa-944e516fc706';
 const scratch = join(brain, 'scratch');
-const [phase, selection, afterDir, output] = process.argv.slice(2);
+const args=process.argv.slice(2), positionals=[], flags={};
+for (let i=0;i<args.length;i++) {
+  const arg=args[i];
+  if (!arg.startsWith('--')) {positionals.push(arg);continue;}
+  const [key,inline]=arg.split('=');
+  if (key==='--head-replay') {flags[key]=true;continue;}
+  assert.ok(['--tone-mapping','--lut','--bloom','--baseline-dir','--regression-dir'].includes(key),'Unknown option '+key);
+  flags[key]=inline ?? args[++i];
+  assert.ok(flags[key] && !flags[key].startsWith('--'),'Missing value for '+key);
+}
+const [phase, selection, afterDir, output, comparisonOutput] = positionals;
+const renderOptions={};
+if (flags['--tone-mapping']) {
+  assert.ok(['agx','aces','neutral'].includes(flags['--tone-mapping']),'Invalid tone mapping');
+  renderOptions.toneMapping=flags['--tone-mapping'];
+}
+for (const [key,field] of [['--lut','lutEnabled'],['--bloom','selectiveBloomEnabled']]) {
+  if (!flags[key]) continue;
+  assert.ok(['on','off'].includes(flags[key]),'Use on/off for '+key);
+  renderOptions[field]=flags[key]==='on';
+}
+const extended=Object.keys(renderOptions).length>0 || Boolean(flags['--head-replay']);
+const frozenRevision='6af2b170';
+const readFrozen=name=>execFileSync('git',['show',`${frozenRevision}:./src/${name}.mjs`],{encoding:'utf8'});
+const replayFiles=flags['--head-replay'] ? Object.fromEntries(['world','city-materials','selective-bloom'].map(name=>[
+  name,readFrozen(name),
+])) : null;
+const pairedTiming=!replayFiles && renderOptions.selectiveBloomEnabled===true;
+const legacyBloomSource=pairedTiming ? readFrozen('selective-bloom') : null;
 const viewport = {width:1344, height:756};
 const concepts = {H1:'voxel_river_city_morning_1797403532350.jpg', H2:'midnight_neon_voxel_city_1797403536247.jpg'};
 const shot = (name,landing,eye,target,fov,hour,weather='clear',ticks=12) => ({name,landing,eye,target,fov,hour,weather,ticks});
@@ -32,7 +60,62 @@ const masks = {
   R4:{lit:[.72,.24,.77,.29],shade:[.51,.25,.54,.30],flat:[.16,.70,.30,.76],neon:[.64,.34,.80,.40]},
   R5:{lit:[.415,.37,.451,.49],shade:[.51,.37,.552,.49],flat:[.05,.91,.13,.94],neon:[.406,.05,.690,.54]}
 };
+// Screen-space segments of near and distant facade light strips in the locked
+// 1344×756 photographs. Profile perpendicular to the strips for both readbacks.
+const haloSegments = {
+  H2:[['near',645,735,215],['far',62,181,186]],
+  R5:[['near',645,735,267],['far',103,139,313]],
+};
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const visibleHaloGate={radiusPx:10,peakLuma8Bit:5,shoulderLuma8Bit:2};
+function measureHalo({distance,segment,profile,sourceTexelScreenPx}) {
+  // Remove the background gradient between the two ends of the strip profile.
+  // Other lights can otherwise raise one shoulder above the half-height plane.
+  const backgroundTop=(profile[0]+profile[1])/2;
+  const backgroundBottom=(profile.at(-1)+profile.at(-2))/2;
+  const signal=profile.map((value,i)=>value-backgroundTop-(backgroundBottom-backgroundTop)*i/(profile.length-1));
+  const center=Math.floor(profile.length/2);
+  let peakIndex=center-3;
+  for(let i=center-2;i<=center+3;i++)if(signal[i]>signal[peakIndex])peakIndex=i;
+  const prominence=signal[peakIndex],half=prominence/2;
+  const width=direction=>{
+    let i=peakIndex;
+    while(i+direction>=0&&i+direction<signal.length&&signal[i+direction]>=half)i+=direction;
+    const outer=signal[i+direction];
+    if(outer===undefined||signal[i]===outer)return null;
+    return sourceTexelScreenPx*(Math.abs(i-peakIndex)+(signal[i]-half)/(signal[i]-outer));
+  };
+  const upperPx=prominence>0?width(-1):null,lowerPx=prominence>0?width(1):null;
+  return {distance,segment,profile,sourceTexelScreenPx,peak:profile[peakIndex],linearProminence:prominence,
+    backgroundTop,backgroundBottom,upperPx,lowerPx,radiusPx:upperPx===null||lowerPx===null?null:(upperPx+lowerPx)/2};
+}
+function measureVisibleHalo({distance,segment,profile}) {
+  const center=Math.floor(profile.length/2);
+  const top=(profile[0]+profile[1])/2, bottom=(profile.at(-2)+profile.at(-1))/2;
+  const signal=profile.map((value,i)=>value-top-(bottom-top)*i/(profile.length-1));
+  let peak=center-8;
+  for(let i=peak+1;i<=center+8;i++)if(signal[i]>signal[peak])peak=i;
+  // A saturated emitter can contribute little display delta over its core.
+  // Measure each shoulder from the fixed strip centre, outside that core.
+  // Average neighbouring rows to suppress quantisation and facade seams.
+  const shoulder=signal.map((value,i)=>{
+    if(i<2 || i>=signal.length-2)return value;
+    return (signal[i-2]+signal[i-1]+value+signal[i+1]+signal[i+2])/5;
+  });
+  const floor=visibleHaloGate.shoulderLuma8Bit;
+  const width=direction=>{
+    let offset=4;
+    while(offset<=8&&shoulder[center+offset*direction]<floor)offset++;
+    if(offset>8)return null;
+    let i=center+offset*direction;
+    while(shoulder[i+direction]>=floor)i+=direction;
+    if(shoulder[i+direction]===undefined)return null;
+    return Math.abs(i-center)+(shoulder[i]-floor)/(shoulder[i]-shoulder[i+direction]);
+  };
+  const upperPx=signal[peak]>=floor?width(-1):null,lowerPx=signal[peak]>=floor?width(1):null;
+  return {distance,segment,profile,peakLuma8Bit:signal[peak],upperPx,lowerPx,
+    radiusPx:upperPx===null||lowerPx===null?null:(upperPx+lowerPx)/2};
+}
 async function externalDir(dir) {
   const repo = await realpath('..');
   async function check(path) {
@@ -52,6 +135,44 @@ async function capture(browser,url,id) {
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     page.on('console',m=>{if (/Shader Error|VALIDATE_STATUS false|Chunk build failed|CONTEXT_LOST|GL_INVALID/.test(m.text())) errors.push(m.text());});
+    const exposeOutdoorRender=source=>{
+      const marker='function renderOutdoor(){';
+      assert.equal(source.split(marker).length,2,'Missing or ambiguous render timing hook');
+      return source.replace(marker,marker+'globalThis.__benchRenderOutdoor=renderOutdoor;'+(pairedTiming ? `
+        globalThis.__benchRenderLegacyOutdoor=legacy=>{
+          const previous=renderer.toneMapping;
+          renderer.toneMapping=THREE.ACESFilmicToneMapping;
+          try {return legacy.render(scene,camera,bloomOptions(),wuyiKit.setScreenBloom);}
+          finally {renderer.toneMapping=previous;}
+        };
+      ` : ''));
+    };
+    if (pairedTiming) await page.route('**/src/bench-gen0-bloom.mjs',route=>route.fulfill({
+      contentType:'text/javascript',body:legacyBloomSource,
+    }));
+    if (replayFiles) for (const [name,body] of Object.entries(replayFiles)) {
+      await page.route(`**/src/${name}.mjs`,route=>route.fulfill({
+        contentType:'text/javascript',body:name==='world'?exposeOutdoorRender(body):body,
+      }));
+    }
+    if (extended && !replayFiles) await page.route('**/src/world.mjs',async route=>{
+      const response=await route.fetch();
+      await route.fulfill({response,body:exposeOutdoorRender(await response.text())});
+    });
+    if (extended && !replayFiles) await page.route('**/src/render-pipeline.mjs',async route=>{
+      const response=await route.fetch();
+      const source=await response.text();
+      const hooks=[
+        ['bloom ? BLOOM_STRENGTH : 0','bloom && !globalThis.__benchBloomStrengthOff ? BLOOM_STRENGTH : 0'],
+        ['context.bloomTexture=mips[0].texture;','context.bloomTexture=mips[0].texture; globalThis.__benchBloomTarget=mips[0];'],
+      ];
+      let body=source;
+      for(const [from,to] of hooks){
+        assert.equal(body.split(from).length,2,'Missing or ambiguous bloom A/B hook: '+from);
+        body=body.replace(from,to);
+      }
+      await route.fulfill({response,body});
+    });
     await page.addInitScript(()=>{
       let seed=6251;
       Math.random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
@@ -74,7 +195,8 @@ async function capture(browser,url,id) {
     await page.locator('#character-confirm').click();
     await page.locator('#topbar').waitFor();
     const result=await page.evaluate(async config=>{
-      const {Scene}=await import('three');
+      const THREE=await import('three');
+      const {Scene,DataUtils}=THREE;
       const app=window.__game, w=app.world;
       const canvas=document.querySelector('#world'),gl=canvas.getContext('webgl2');
       const info=gl?.getExtension('WEBGL_debug_renderer_info');
@@ -90,7 +212,8 @@ async function capture(browser,url,id) {
       };
       window.benchManual=true;
       app.setManualSimulation(true);
-      w.setQuality('high',{acesEnabled:true,selectiveBloomEnabled:true});
+      const qualityOptions={...(!config.extended&&{acesEnabled:true}),selectiveBloomEnabled:true,...config.renderOptions};
+      w.setQuality('high',qualityOptions);
       const [x,z]=config.landing;
       if(!await w.restore({x,z}))throw Error('Unsafe landing '+config.name);
       w.setCameraMode('first');
@@ -133,18 +256,179 @@ async function capture(browser,url,id) {
         if(gl.getQueryParameter(query,gl.QUERY_RESULT_AVAILABLE)&&!gl.getParameter(timer.GPU_DISJOINT_EXT))gpuMs=gl.getQueryParameter(query,gl.QUERY_RESULT)/1e6;
         gl.deleteQuery(query);
       }
+      let pipeline, noBloom, haloProfiles, tonePathParity, gpuSamples=[], pairedGpuSamples=[];
+      if (config.extended) {
+        // Collect pass queries separately from elapsed queries for the whole frame.
+        for (let i=0;i<8;i++) {
+          await new Promise(requestAnimationFrame);
+          w.render();
+        }
+        pipeline=w.getSceneEvidence().colourPipeline.pipeline;
+        // Time submission of the frozen outdoor render on both revisions.
+        // Streaming, photo state and world updates precede the timed region.
+        const drawOutdoor=globalThis.__benchRenderOutdoor;
+        if (timer && config.pairedTiming) {
+          // Run the frozen GEN-0 bloom implementation on the same scene,
+          // canvas and renderer. Alternate order to balance GPU clock and
+          // submission drift without changing camera or simulation state.
+          const {createSelectiveBloom}=await import('/src/bench-gen0-bloom.mjs');
+          const legacy=createSelectiveBloom(renderer);
+          const drawLegacy=()=>globalThis.__benchRenderLegacyOutdoor(legacy);
+          const submit=draw=>{
+            const query=gl.createQuery();
+            gl.beginQuery(timer.TIME_ELAPSED_EXT,query);
+            draw();
+            gl.endQuery(timer.TIME_ELAPSED_EXT);
+            return query;
+          };
+          try {
+            for(let i=0;i<6;i++){drawLegacy();drawOutdoor();}
+            for(let batch=0;batch<5;batch++){
+              const pairs=[];
+              for(let i=0;i<6;i++){
+                const beforeFirst=(batch+i)%2===0;
+                const first=submit(beforeFirst?drawLegacy:drawOutdoor);
+                const last=submit(beforeFirst?drawOutdoor:drawLegacy);
+                pairs.push({legacy:beforeFirst?first:last,hdr:beforeFirst?last:first,last});
+              }
+              gl.flush();
+              const last=pairs.at(-1).last;
+              for(let wait=0;wait<120&&!gl.getQueryParameter(last,gl.QUERY_RESULT_AVAILABLE);wait++)await new Promise(requestAnimationFrame);
+              const disjoint=gl.getParameter(timer.GPU_DISJOINT_EXT);
+              for(const pair of pairs){
+                if(!disjoint&&gl.getQueryParameter(pair.last,gl.QUERY_RESULT_AVAILABLE)){
+                  const legacyMs=gl.getQueryParameter(pair.legacy,gl.QUERY_RESULT)/1e6;
+                  const hdrMs=gl.getQueryParameter(pair.hdr,gl.QUERY_RESULT)/1e6;
+                  pairedGpuSamples.push({legacyMs,hdrMs,deltaMs:hdrMs-legacyMs});
+                  gpuSamples.push(hdrMs);
+                }
+                gl.deleteQuery(pair.legacy);
+                gl.deleteQuery(pair.hdr);
+              }
+            }
+          } finally {legacy.dispose();}
+          drawOutdoor();
+        } else if (timer) {
+          // Queue a sustained burst on both revisions to avoid sampling a
+          // different GPU idle-to-boost transition around each 60 Hz frame.
+          const samples=[];
+          for (let i=0;i<41;i++){
+            const sample=gl.createQuery();
+            gl.beginQuery(timer.TIME_ELAPSED_EXT,sample);
+            drawOutdoor();
+            gl.endQuery(timer.TIME_ELAPSED_EXT);
+            samples.push(sample);
+          }
+          gl.flush();
+          const last=samples.at(-1);
+          for(let wait=0;wait<120&&!gl.getQueryParameter(last,gl.QUERY_RESULT_AVAILABLE);wait++)await new Promise(requestAnimationFrame);
+          if(!gl.getParameter(timer.GPU_DISJOINT_EXT)){
+            for(const sample of samples.slice(16)){
+              if(gl.getQueryParameter(sample,gl.QUERY_RESULT_AVAILABLE))gpuSamples.push(gl.getQueryParameter(sample,gl.QUERY_RESULT)/1e6);
+            }
+          }
+          for(const sample of samples)gl.deleteQuery(sample);
+        }
+        if (pipeline?.bloomMips) {
+          if (config.haloSegments) {
+            const target=globalThis.__benchBloomTarget;
+            const pixels=new Uint16Array(target.width*target.height*4);
+            renderer.readRenderTargetPixels(target,0,0,target.width,target.height,pixels);
+            const luma=(x,y)=>{
+              const index=4*((target.height-1-y)*target.width+x);
+              return .2126*DataUtils.fromHalfFloat(pixels[index])
+                +.7152*DataUtils.fromHalfFloat(pixels[index+1])+.0722*DataUtils.fromHalfFloat(pixels[index+2]);
+            };
+            haloProfiles=config.haloSegments.map(([distance,left,right,center])=>{
+              const first=Math.floor(left/2),end=Math.ceil(right/2),middle=Math.round(center/2);
+              const profile=Array.from({length:49},(_,i)=>{
+                let sum=0;
+                for(let x=first;x<end;x++)sum+=luma(x,middle+i-24);
+                return sum/(end-first);
+              });
+              return {distance,segment:[left,right,center],sourceTexelScreenPx:2,profile};
+            });
+          }
+          globalThis.__benchBloomStrengthOff=true;
+          w.render();
+          noBloom=canvas.toDataURL('image/png').split(',')[1];
+        }
+      }
+      if (config.checkTonePath) {
+        // Known half-float inputs isolate the output transform from world
+        // lighting, MSAA coverage at geometry edges and the bloom convolution.
+        const {createRenderPipeline}=await import('/src/render-pipeline.mjs');
+        const probe=new THREE.WebGLRenderer({antialias:false});
+        probe.setSize(64,16);
+        probe.toneMappingExposure=renderer.toneMappingExposure;
+        const chain=createRenderPipeline(probe), patches=new Scene();
+        const camera=new THREE.OrthographicCamera(-4,4,1,-1,.1,10);
+        camera.position.z=1;
+        const colors=[[0,0,0],[.0078125,.0078125,.0078125],[.01953125,.01953125,.01953125],
+          [.1796875,.1796875,.1796875],[.5,.5,.5],[1,1,1],[2,.5,.125],[.125,1,4]];
+        const geometry=new THREE.PlaneGeometry(1,2);
+        for (const [i,rgb] of colors.entries()) {
+          const patch=new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({color:new THREE.Color(...rgb)}));
+          patch.position.x=i-3.5;
+          patches.add(patch);
+        }
+        try {
+          tonePathParity=[false,true].map(lutEnabled=>{
+            const options={enabled:false,toneMapping:'agx',lutEnabled,sample:{time:'night'}};
+            const read=quality=>{
+              const hdr=chain.render(patches,camera,{...options,quality});
+              const pixels=new Uint8Array(64*16*4), context=probe.getContext();
+              context.readPixels(0,0,64,16,context.RGBA,context.UNSIGNED_BYTE,pixels);
+              return {hdr,pixels};
+            };
+            const remove=chain.addPass('beforeComposite',()=>{},'tone-parity');
+            const hdr=read('high');
+            remove();
+            const inline=read('low');
+            if (!hdr.hdr || inline.hdr) throw Error('Tone probe route mismatch');
+            let differentChannels=0,maxChannelDelta=0;
+            for(let i=0;i<hdr.pixels.length;i++){
+              const delta=Math.abs(hdr.pixels[i]-inline.pixels[i]);
+              differentChannels+=Number(delta>0);
+              maxChannelDelta=Math.max(maxChannelDelta,delta);
+            }
+            return {lutEnabled,differentChannels,maxChannelDelta,
+              gray02Rgb8Bit:Array.from(hdr.pixels.slice(4*20,4*20+3))};
+          });
+        } finally {
+          chain.dispose();
+          geometry.dispose();
+          for (const patch of patches.children) patch.material.dispose();
+          probe.dispose();
+        }
+      }
       const state=w.getState();
       if(gl.isContextLost())throw Error('WebGL context lost');
-      return {gpu,png,repeat,calls,triangles,gpuMs,pointLights,neighborhoodReady:w.hasBuiltNeighborhood(),activeChunks:state.activeChunks,visibleChunkKeys:[...new Set(w.getEyeLevelStreetscape().map(o=>o.chunkKey))].sort(),player:[state.x,state.y,state.z],width:canvas.width,height:canvas.height,
+      const webglError=gl.getError();
+      if(webglError!==gl.NO_ERROR)throw Error('WebGL error '+webglError);
+      const sorted=[...gpuSamples].sort((a,b)=>a-b);
+      return {gpu,png,repeat,noBloom,haloProfiles,tonePathParity,calls,triangles,gpuMs,gpuSamples,pairedGpuSamples,
+        timingMode:config.pairedTiming?'paired-gen0-outdoor':config.extended?'outdoor-render-burst':undefined,
+        warmGpuMs:sorted.length ? sorted[Math.floor(sorted.length/2)] : null,pipeline,webglError,pointLights,neighborhoodReady:w.hasBuiltNeighborhood(),activeChunks:state.activeChunks,visibleChunkKeys:[...new Set(w.getEyeLevelStreetscape().map(o=>o.chunkKey))].sort(),player:[state.x,state.y,state.z],width:canvas.width,height:canvas.height,
         worldApi:Object.fromEntries(Object.getOwnPropertyNames(w).sort().map(k=>[k,typeof w[k]==='function'?w[k].length:typeof w[k]]))};
-    },shots[id]);
+    },{...shots[id],renderOptions,extended,pairedTiming,haloSegments:haloSegments[id],
+      checkTonePath:id==='R1'&&renderOptions.toneMapping==='agx'});
     assert.deepEqual(errors,[]);
     assert.equal(result.width,viewport.width);
     assert.equal(result.height,viewport.height);
     assert.ok(result.neighborhoodReady && result.calls>0 && result.triangles>0);
-    const {png,repeat,worldApi,...meta}=result;
+    if (renderOptions.toneMapping) assert.equal(result.pipeline?.toneMapping,renderOptions.toneMapping);
+    if (Object.hasOwn(renderOptions,'lutEnabled')) assert.equal(result.pipeline?.lut.enabled,renderOptions.lutEnabled);
+    if (Object.hasOwn(renderOptions,'selectiveBloomEnabled')) {
+      const {hour}=shots[id];
+      const lit=hour>=17.5 || hour<5.5;
+      assert.equal(result.pipeline?.bloomMips,renderOptions.selectiveBloomEnabled&&lit ? 6 : 0);
+    }
+    const {png,repeat,noBloom,haloProfiles,worldApi,...meta}=result;
     const bytes=Buffer.from(png,'base64');
-    const analysis=await page.evaluate(async ({png,alternate,regions})=>{
+    const baselineDir=flags['--baseline-dir'];
+    const baseline=baselineDir ? (await readFile(join(baselineDir,id+'.png'))).toString('base64') : null;
+    const analysis=await page.evaluate(async ({png,alternate,regions,noBloom,baseline,segments})=>{
       async function decode(encoded){
         const img=new Image();
         img.src='data:image/png;base64,'+encoded;
@@ -157,23 +441,53 @@ async function capture(browser,url,id) {
         return ctx.getImageData(0,0,img.width,img.height);
       }
       const frame=await decode(png);
-      let changedPixels=0,maxChannelDelta=0;
-      if(alternate){
-        const other=await decode(alternate);
+      function differences(other) {
+        let changedPixels=0,maxChannelDelta=0,squares=0;
         for(let i=0;i<frame.data.length;i+=4){
           let delta=0;
-          for(let j=0;j<4;j++)delta=Math.max(delta,Math.abs(frame.data[i+j]-other.data[i+j]));
+          for(let j=0;j<4;j++){
+            const d=frame.data[i+j]-other.data[i+j];
+            delta=Math.max(delta,Math.abs(d));
+            if(j<3)squares+=d*d;
+          }
           if(delta)changedPixels++;
           maxChannelDelta=Math.max(maxChannelDelta,delta);
         }
+        return {changedPixels,maxChannelDelta,rgbRmse:Math.sqrt(squares/(frame.width*frame.height*3))};
       }
-      return {metrics:window.benchMetric(frame,regions),repeatDifference:{changedPixels,maxChannelDelta}};
-    },{png,alternate:png===repeat?null:repeat,regions:masks[id]});
+      let bloomDifference=null;
+      if(noBloom&&segments){
+        const off=await decode(noBloom);
+        // Signed Rec.709 luma delta in 8-bit display code values. Keep the
+        // absolute scale, including negative differences from the tone curve.
+        bloomDifference=segments.map(([distance,left,right,center])=>{
+          const profile=Array.from({length:97},(_,row)=>{
+            let sum=0;
+            for(let x=left;x<right;x++){
+              const i=4*((center+row-48)*frame.width+x);
+              sum+=.2126*(frame.data[i]-off.data[i])+.7152*(frame.data[i+1]-off.data[i+1])+
+                .0722*(frame.data[i+2]-off.data[i+2]);
+            }
+            return sum/(right-left);
+          });
+          return {distance,segment:[left,right,center],profile};
+        });
+      }
+      return {metrics:window.benchMetric(frame,regions),bloomDifference,
+        repeatDifference:alternate?differences(await decode(alternate)):{changedPixels:0,maxChannelDelta:0,rgbRmse:0},
+        baselineDifference:baseline?differences(await decode(baseline)):null};
+    },{png,alternate:png===repeat?null:repeat,regions:masks[id],noBloom,baseline,segments:haloSegments[id]});
     const {changedPixels,maxChannelDelta}=analysis.repeatDifference;
     assert.ok(changedPixels<=Math.ceil(meta.width*meta.height*.0001) && maxChannelDelta<=8,
       id+' exceeds frozen-frame tolerance: '+JSON.stringify(analysis.repeatDifference));
-    return {bytes,worldApi,meta:{id,...shots[id],...meta,sha256:digest(bytes),
-      repeatSha256:digest(Buffer.from(repeat,'base64')),...analysis}};
+    const {bloomDifference,...comparison}=analysis;
+    const profiles=bloomDifference?.map(measureVisibleHalo);
+    return {bytes,noBloom:noBloom&&Buffer.from(noBloom,'base64'),worldApi,meta:{id,...shots[id],...meta,
+      haloProfiles:haloProfiles?.map(measureHalo),renderOptions,sha256:digest(bytes),
+      repeatSha256:digest(Buffer.from(repeat,'base64')),...comparison,bloomDifference:profiles ? {
+        profiles,radiusPx:profiles.every(p=>p.radiusPx!==null)?Math.min(...profiles.map(p=>p.radiusPx)):null,
+        peakLuma8Bit:Math.min(...profiles.map(p=>p.peakLuma8Bit)),
+      } : null}};
   }finally{await page.close();}
 }
 async function triptych(browser,before,after,out) {
@@ -209,8 +523,80 @@ async function triptych(browser,before,after,out) {
     await writeFile(join(out,'comparison.json'),JSON.stringify(summary,null,2));
   }finally{await page.close();}
 }
+async function toneTriptych(browser,dirs,out) {
+  const records=await Promise.all(dirs.map(async dir=>JSON.parse(await readFile(join(dir,'shots.json'))).shots));
+  const replay=flags['--baseline-dir']
+    ? JSON.parse(await readFile(join(flags['--baseline-dir'],'shots.json'))).shots : [];
+  const regression=flags['--regression-dir']
+    ? JSON.parse(await readFile(join(flags['--regression-dir'],'shots.json'))).shots.find(frame=>frame.id==='R1') : null;
+  const labels=['Before (GEN-0)','After (AgX Punchy)','After (ACES)'];
+  const summary={};
+  const page=await browser.newPage();
+  try {
+    for (const id of ['H2','R5','R1']) {
+      const frames=records.map(list=>list.find(frame=>frame.id===id));
+      assert.ok(frames.every(Boolean),'Missing tone mapping shot '+id);
+      for(const key of ['eye','target','fov','width','height','weather','hour','ticks','gpu']){
+        for(const frame of frames.slice(1))assert.deepEqual(frame[key],frames[0][key],id+' changed '+key);
+      }
+      const buffers=await Promise.all(dirs.map(dir=>readFile(join(dir,id+'.png'))));
+      frames.forEach((frame,i)=>assert.equal(frame.sha256,digest(buffers[i]),id+' hash mismatch'));
+      const png=await page.evaluate(async ({id,labels,images})=>{
+        const canvas=document.createElement('canvas');
+        canvas.width=4032;canvas.height=804;
+        const ctx=canvas.getContext('2d');
+        ctx.fillStyle='#151922';ctx.fillRect(0,0,canvas.width,canvas.height);
+        ctx.fillStyle='#f4f6fc';ctx.font='600 24px sans-serif';ctx.textBaseline='middle';
+        for(const [index,src] of images.entries()){
+          const x=index*1344;
+          ctx.fillText(id+'  |  '+labels[index],x+20,24);
+          const img=new Image();img.src='data:image/png;base64,'+src;await img.decode();
+          ctx.drawImage(img,x,48);
+        }
+        return canvas.toDataURL().split(',')[1];
+      },{id,labels,images:buffers.map(buffer=>buffer.toString('base64'))});
+      await writeFile(join(out,id+'-tone-triptych.png'),Buffer.from(png,'base64'));
+      const [baseline,agx,aces]=frames;
+      const replayShot=replay.find(frame=>frame.id===id);
+      const annotate=frame=>{
+        const median=values=>values.length?values.sort((a,b)=>a-b)[Math.floor(values.length/2)]:null;
+        const pairs=frame.pairedGpuSamples??[];
+        const pairedBaselineGpuMs=median(pairs.map(pair=>pair.legacyMs));
+        const warmGpuDeltaMs=pairs.length>=20 ? median(pairs.map(pair=>pair.deltaMs)) : null;
+        const haloGatePassed=haloSegments[id] ? ['near','far'].every(distance=>{
+          const profile=frame.bloomDifference?.profiles?.find(profile=>profile.distance===distance);
+          return profile?.radiusPx>=visibleHaloGate.radiusPx && profile.peakLuma8Bit>=visibleHaloGate.peakLuma8Bit;
+        }) : null;
+        return {...frame,pairedBaselineGpuMs,warmGpuDeltaMs,warmGpuBudgetPassed:warmGpuDeltaMs===null?null:warmGpuDeltaMs<=1,haloGatePassed};
+      };
+      summary[id]={baseline,replayedBaseline:replayShot,agx:annotate(agx),aces:annotate(aces),
+        ...(id==='R1'&&regression?{regression}: {})};
+    }
+    await writeFile(join(out,'comparison.json'),JSON.stringify({visibleHaloGate,...summary},null,2));
+    const failed=[];
+    for(const [id,{agx,aces}] of Object.entries(summary)){
+      for(const [curve,frame] of Object.entries({agx,aces})){
+        if(frame.haloGatePassed===false)failed.push(`${id} ${curve} visible halo`);
+        if(frame.metrics.clipping.flag)failed.push(`${id} ${curve} histogram clipping`);
+        if(replay.length && frame.warmGpuBudgetPassed!==true)failed.push(`${id} ${curve} GPU budget`);
+      }
+    }
+    if(regression && regression.baselineDifference?.changedPixels!==0)failed.push('R1 GEN-0 rollback');
+    const parity=summary.R1.agx.tonePathParity;
+    if(![false,true].every(lutEnabled=>parity?.some(probe=>probe.lutEnabled===lutEnabled&&probe.differentChannels===0))){
+      failed.push('AgX output-path parity');
+    }
+    assert.deepEqual(failed,[],'RTX 5080 acceptance gates');
+  }finally{await page.close();}
+}
 process.env.BROWSER_QA_ROOT='.';
-if(phase==='triptych'){
+if(phase==='tone-triptych'){
+  assert.ok(selection&&afterDir&&output&&comparisonOutput,'tone-triptych <beforeDir> <agxDir> <acesDir> <outDir>');
+  const dir=await externalDir(comparisonOutput);
+  const dirs=await Promise.all([selection,afterDir,output].map(path=>realpath(path)));
+  assert.ok(!dirs.includes(await realpath(dir)),'Choose a separate comparison directory');
+  await withFishingBrowser(b=>toneTriptych(b,dirs,dir),{native:true});
+}else if(phase==='triptych'){
   assert.ok(selection&&afterDir&&output,'triptych <beforeDir> <afterDir> <outDir>');
   const dir=await externalDir(output);
   assert.ok(![await realpath(selection),await realpath(afterDir)].includes(await realpath(dir)),'Choose a separate comparison directory');
@@ -221,11 +607,13 @@ if(phase==='triptych'){
   assert.ok(ids.every(id=>Object.hasOwn(shots,id))&&new Set(ids).size===ids.length,'Unknown or duplicate shot');
   const out=await externalDir(process.env.ART_BENCH_OUT||join(scratch,'gen0-'+phase));
   await withFishingBrowser(async(browser,url)=>{
-    const manifest={head:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),browser:browser.version(),seed:6251,viewport,shots:[]};
+    const manifest={head:execFileSync('git',['rev-parse',replayFiles?frozenRevision:'HEAD'],{encoding:'utf8'}).trim(),
+      replay:Boolean(replayFiles),browser:browser.version(),seed:6251,viewport,shots:[]};
     for(const id of ids){
-      const {bytes,worldApi,meta}=await capture(browser,url,id);
+      const {bytes,noBloom,worldApi,meta}=await capture(browser,url,id);
       manifest.worldApi=worldApi;
       await writeFile(join(out,id+'.png'),bytes);
+      if(noBloom)await writeFile(join(out,id+'-no-bloom.png'),noBloom);
       manifest.shots.push(meta);
       await writeFile(join(out,'shots.json'),JSON.stringify(manifest,null,2));
       console.log(id,meta.gpu,meta.sha256,meta.repeatSha256,meta.calls,meta.triangles);

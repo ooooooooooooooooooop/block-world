@@ -20,12 +20,14 @@ float cityGrazingLight(vec3 normal, vec3 sun) {
 
 export const CITY_MATERIAL_VERSION=1;
 export const CITY_COLOUR_OUTPUT=Object.freeze({version:1,input:'sRGB',working:'Linear-sRGB',output:'sRGB',toneMapping:'NeutralToneMapping',exposure:1.02});
-export function configureCityColourOutput(renderer,{acesEnabled=false,exposure=CITY_COLOUR_OUTPUT.exposure}={}){
+export function configureCityColourOutput(renderer,{acesEnabled=false,toneMapping,exposure=CITY_COLOUR_OUTPUT.exposure}={}){
  if(!THREE.ColorManagement.enabled)throw new Error('City materials require enabled colour management');
- renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=acesEnabled?THREE.ACESFilmicToneMapping:THREE.NeutralToneMapping;renderer.toneMappingExposure=exposure;
+ const curves={agx:THREE.AgXToneMapping,aces:THREE.ACESFilmicToneMapping,neutral:THREE.NeutralToneMapping};
+ renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=Object.hasOwn(curves,toneMapping)?curves[toneMapping]:curves[acesEnabled?'aces':'neutral'];renderer.toneMappingExposure=exposure;
 }
 export function cityColourEvidence(renderer){
- return {...CITY_COLOUR_OUTPUT,output:renderer.outputColorSpace,toneMapping:renderer.toneMapping===THREE.NeutralToneMapping?'NeutralToneMapping':renderer.toneMapping===THREE.ACESFilmicToneMapping?'ACESFilmicToneMapping':renderer.toneMapping,exposure:renderer.toneMappingExposure};
+ const curves={[THREE.AgXToneMapping]:'AgXToneMapping',[THREE.ACESFilmicToneMapping]:'ACESFilmicToneMapping',[THREE.NeutralToneMapping]:'NeutralToneMapping',[THREE.CustomToneMapping]:'CustomToneMapping'};
+ return {...CITY_COLOUR_OUTPUT,output:renderer.outputColorSpace,toneMapping:curves[renderer.toneMapping]??renderer.toneMapping,exposure:renderer.toneMappingExposure};
 }
 
 // A colour map is sRGB/Linear-sRGB input; material colours are linear internally.

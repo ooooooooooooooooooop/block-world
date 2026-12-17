@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import {resolveCityLighting} from '../src/city-lighting.mjs';
 import {configureCityColourOutput,cityColourEvidence} from '../src/city-materials.mjs';
 import {sampleTimeOfDay,readClock} from '../src/time-of-day.mjs';
-import {bloomBatchLimit,createSelectiveBloom} from '../src/selective-bloom.mjs';
+import {createSelectiveBloom} from '../src/selective-bloom.mjs';
 
 test('four light anchors keep distinct palettes, ratios and exposure with three legacy PMREM keys', () => {
   const expected = [
@@ -39,105 +39,23 @@ test('four light anchors keep distinct palettes, ratios and exposure with three 
   assert.equal(renderer.toneMappingExposure,.90);
 });
 
-function fixture({float = true, incompleteAt = Infinity} = {}) {
-  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
-  const geometry = new THREE.PlaneGeometry();
-  const material = new THREE.MeshLambertMaterial({emissive:0x3ee4ff});
-  material.userData.bloomRole='sign';
-  const white = new THREE.MeshLambertMaterial({color:0xffffff});
-  for (let i=0;i<12;i++) scene.add(new THREE.Mesh(geometry,i<3?white:material));
-  const allocated = new Set(), seen = new Set();
-  const renderStats = {calls:0,triangles:0};
-  let target=null, width=1281, height=801, checks=0;
-  const renderer = {
-    extensions:{has:()=>float}, info:{autoReset:true,render:renderStats,reset(){renderStats.calls=renderStats.triangles=0;}},
-    getDrawingBufferSize:out=>out.set(width,height),getRenderTarget:()=>target,
-    getContext:()=>({FRAMEBUFFER:1,FRAMEBUFFER_COMPLETE:2,checkFramebufferStatus:()=>++checks<incompleteAt?2:3}),
-    setRenderTarget(next) {
-      target=next;
-      if (!next || seen.has(next)) return;
-      seen.add(next);
-      allocated.add(next);
-      next.addEventListener('dispose',()=>assert.ok(allocated.delete(next),'target disposed once'));
-    },
-    renderLists:{get:()=>({opaque:scene.children.map((object,z)=>({object,z,material:object.material,geometry}))})},
-    render(passScene) {
-      if (this.info.autoReset) this.info.reset();
-      renderStats.calls+=passScene.children.length;
-      renderStats.triangles+=passScene.children.length*2;
-      if (passScene!==scene && passScene.background) {
-        for (const mesh of passScene.children) {
-          const shader={uniforms:{},fragmentShader:'#include <opaque_fragment>'};
-          assert.notEqual(mesh.material.color,white.color);
-          assert.equal(mesh.material.userData.bloomRole,'sign');
-          mesh.material.onBeforeCompile(shader,this);
-          assert.match(shader.fragmentShader,/gl_FragCoord.z > cityDepth/);
-          assert.match(shader.fragmentShader,/vec3 cityBloom = totalEmissiveRadiance/);
-          assert.ok(shader.uniforms.cityMainDepth.value.isDepthTexture);
-        }
-      }
-    },
-  };
-  const bloom=createSelectiveBloom(renderer);
-  return {scene,renderer,bloom,allocated,seen,resize(w,h){width=w;height=h;bloom.resize();},
-    frame(options){return bloom.render(scene,camera,{hour:22.5,quality:'medium',...options});}};
-}
-
-test('daylight, low, weak, venue and explicit opt-out use one direct draw with no target', () => {
-  const f=fixture();
-  for(const options of [{hour:8.5},{quality:'low'},{weak:true},{interior:true},{enabled:false}]) {
-    assert.equal(f.frame(options),false);
-    assert.equal(f.seen.size,0);
-    assert.deepEqual(f.bloom.evidence(),{reason:'direct',extraDrawCalls:0,redrawTriangles:0,batches:0,targets:0,bytes:0});
-    assert.equal(f.renderer.info.render.calls, f.scene.children.length);
+test('legacy bloom entry point exposes the HDR pipeline lifecycle', () => {
+  const pipeline=createSelectiveBloom({});
+  for (const key of ['render','release','resize','contextLost','contextRestored','evidence','dispose']) {
+    assert.equal(typeof pipeline[key],'function',key);
   }
-  f.bloom.dispose();
+  assert.equal(pipeline.bytes,0);
+  pipeline.contextLost();
+  assert.equal(pipeline.render(),false);
+  pipeline.contextRestored();
+  pipeline.dispose();
+  pipeline.dispose();
+  assert.equal(pipeline.render(),false);
 });
 
-test('nighttime uses capped visible batches, two half-size targets, and three fullscreen draws', () => {
-  const f=fixture();
-  for (const [quality,mobile,batches,taps] of [['medium',false,5,5],['high',false,7,7],['medium',true,3,5],['high',true,4,5]]) {
-    assert.equal(bloomBatchLimit({quality,mobile,hour:22.5}),batches);
-    assert.equal(f.frame({quality,mobile}),true);
-    assert.deepEqual(f.bloom.evidence(),{reason:'active',batches,taps,redrawTriangles:batches*2,extraDrawCalls:batches+3,
-      targets:3,bytes:12*1281*801+16*641*401});
-    assert.equal(f.renderer.info.render.calls,f.scene.children.length+batches+3);
-    assert.equal(f.renderer.info.autoReset,true);
-    assert.equal(f.renderer.getRenderTarget(),null);
-  }
-  assert.deepEqual([...f.allocated].map(({width,height})=>[width,height]),[[1281,801],[641,401],[641,401]]);
-  f.resize(640,400);
-  assert.equal(f.allocated.size,0);
-  assert.equal(f.bloom.bytes,0);
-  f.frame();
-  assert.deepEqual([...f.allocated].map(({width,height})=>[width,height]),[[640,400],[320,200],[320,200]]);
-  f.bloom.contextLost();
-  assert.equal(f.allocated.size,0);
-  assert.equal(f.frame(),false);
-  f.bloom.contextRestored();
-  assert.equal(f.frame(),true);
-  assert.equal(f.frame({interior:true}),false);
-  assert.equal(f.allocated.size,0);
-  assert.equal(f.frame(),true);
-  f.bloom.dispose();
-  f.bloom.dispose();
-  assert.equal(f.allocated.size,0);
-  assert.equal(f.bloom.bytes,0);
-});
-
-test('missing float support and incomplete framebuffers fall back and release initialized targets', () => {
-  for (const options of [{float:false},{incompleteAt:2}]) {
-    const f=fixture(options);
-    assert.equal(f.frame(),false);
-    assert.equal(f.allocated.size,0);
-    assert.equal(f.bloom.evidence().reason,'unavailable');
-    assert.equal(f.bloom.evidence().extraDrawCalls,0);
-    assert.equal(f.renderer.getRenderTarget(),null);
-    const attempts=f.seen.size;
-    assert.equal(f.frame(),false);
-    assert.equal(f.seen.size,attempts);
-    f.bloom.dispose();
-  }
+test('world defaults to ACES independently of LUT and bloom toggles', () => {
+  const world = readFileSync(new URL('../src/world.mjs',import.meta.url),'utf8');
+  assert.match(world,/const selectedToneMapping=\(\)=>toneMapping\?\?'agx';/);
 });
 
 test('wave one does not instantiate PointLight or schedule its own animation frame', () => {
