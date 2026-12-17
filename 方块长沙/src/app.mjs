@@ -3309,8 +3309,6 @@ function bind(){
     };
   }
   bindPhotoControls();
-  bindLanPanel({document,openPanel:showPanel,lanControlEnabled,friendRoomsEnabled:Boolean(friendCityWss)});
-  homeMenu=bindHomeMenu({document,buildInfo,showPanel});
   friendsPanel=bindFriendsPanel();
   for(const [button,panel] of [['wallet-button','shop-panel'],['shop-button','shop-panel'],['inventory-button','inventory-panel']]){
     $(button).onclick=e=>showPanel(panel,e.currentTarget);
@@ -4428,6 +4426,8 @@ async function boot(){try{
    joinCity:joinPublicCity,leaveCity:()=>cityConnection?.close(),
    networkReady:()=>Boolean(world)&&activityAllowed('switch_network'),profileReady:portableProfileReady,
  });
+ bindLanPanel({document,openPanel:showPanel,lanControlEnabled,friendRoomsEnabled:Boolean(friendCityWss)});
+ homeMenu=bindHomeMenu({document,buildInfo,showPanel});
  bindWelcomeStarts(onlinePanels.requireAccount);
  $('start-button').setAttribute('aria-busy','true');
  $('welcome').dataset.bootState='loading';
