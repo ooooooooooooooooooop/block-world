@@ -11,7 +11,416 @@ const usableGreen = /^(park|recreation_ground|garden|village_green)$/;
 const oldStreet = /^(太平街|坡子街|潮宗街|都正街)$/;
 const groundRoad = road => !road.bridge && !road.tunnel && !road.areaSpine &&
   !['elevated', 'tunnel', 'underground'].includes(road.elevationMode);
-export const isHistoricAlley = road => road.width <= 9 && oldStreet.test(road.name??'');
+export const isHistoricAlley = road => Boolean(road) && Number.isFinite(road.width) && road.width <= 9 && oldStreet.test(road.name ?? '');
+
+// Estimated Changsha eye-level micro-streetscape dimensions & spacings:
+// - Historic stone bollards: ~0.32m base, 0.68m height, 6.5m rhythm along old alleys (2.2m entrance setback).
+// - Sidewalk wrought-iron bollards: ~0.22m base, 0.86m height, 12m rhythm on sidewalks >= 1.8m wide.
+// - Drainage grates (CJJ 37-2012 curb inlet spacing 15-30m): 0.68m x 0.38m every 18m (14m in historic alleys).
+// - Manhole covers (standard DN700 municipal inspection cover): 0.72m x 0.72m every 36m.
+// - Bus bay curb yellow no-parking marks (GB 5768.3 bus bay curb zone): 2.0m segments spaced 2.35m over +-12m.
+const MICRO_STREETSCAPE_DEFAULTS = Object.freeze({
+  historicBollardSpacing: 6.5,
+  sidewalkBollardSpacing: 12,
+  drainageGrateSpacing: 18,
+  historicDrainageSpacing: 14,
+  manholeSpacing: 36,
+  busBayHalfSpan: 12,
+  busBayMarkLength: 2.0,
+  busBayMarkPitch: 2.35,
+  estimated: true,
+});
+
+function finiteNum(value, fallback = null) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function normalizedRoads(entry) {
+  if (!entry || typeof entry !== 'object' || !Array.isArray(entry.roads)) return [];
+  return entry.roads.filter(r =>
+    r && typeof r === 'object' && Array.isArray(r.points) && r.points.length >= 2 &&
+    Number.isFinite(r.width) && r.width > 0 &&
+    r.points.every(p => p && Number.isFinite(p.x) && Number.isFinite(p.z))
+  );
+}
+
+function roadHalfExtent(road) {
+  const bands = Array.isArray(road.crossSection?.bands) ? road.crossSection.bands : [];
+  let extent = road.width / 2;
+  for (const b of bands) {
+    if (!b) continue;
+    if (Number.isFinite(b.min)) extent = Math.max(extent, Math.abs(b.min));
+    if (Number.isFinite(b.max)) extent = Math.max(extent, Math.abs(b.max));
+  }
+  return extent;
+}
+
+function insideChunkBounds(entry, x, z, r = 0) {
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(r)) return false;
+  const size = entry?.terrain?.size;
+  if (!Number.isFinite(size) || size <= 0) return true;
+  const ox = finiteNum(entry.originX, 0);
+  const oz = finiteNum(entry.originZ, 0);
+  return x - r > ox && x + r < ox + size && z - r > oz && z + r < oz + size;
+}
+
+function isProtectedPathClear(entry, x, z, tx, tz, width, depth) {
+  const size = entry?.terrain?.size;
+  if (size !== clearance.chunkSize) return true;
+  const protectedPoints = clearance.chunks[entry.key] ?? [];
+  if (!protectedPoints.length) return true;
+  const ox = finiteNum(entry.originX, 0);
+  const oz = finiteNum(entry.originZ, 0);
+  const nx = -tz, nz = tx;
+  const halfAlong = width / 2 + 0.46;
+  const halfAcross = depth / 2 + 0.46;
+  const localX = x - ox, localZ = z - oz;
+  const reach = Math.hypot(halfAlong, halfAcross);
+  for (let i = 0; i < protectedPoints.length; i += 2) {
+    const dx = protectedPoints[i] * clearance.unitMetres - localX;
+    if (Math.abs(dx) > reach) continue;
+    const dz = protectedPoints[i + 1] * clearance.unitMetres - localZ;
+    if (Math.abs(dx * tx + dz * tz) <= halfAlong && Math.abs(dx * nx + dz * nz) <= halfAcross) return false;
+  }
+  return true;
+}
+
+function isGuideStripBlocked(band, offset, halfAcross) {
+  if (!band?.guideStrip) return false;
+  const min = band.guideStrip.min, max = band.guideStrip.max;
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return false;
+  const lo = Math.min(min, max), hi = Math.max(min, max);
+  return offset + halfAcross + 0.12 >= lo && offset - halfAcross - 0.12 <= hi;
+}
+
+function createMicroClearanceChecker(entry, roads, options = {}) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const { heightAt, surfaceAt, reserved, clear, openings, existing = [] } = opts;
+  const byRoad = new Map();
+  const partsOf = road => {
+    if (!byRoad.has(road)) byRoad.set(road, segments(road));
+    return byRoad.get(road);
+  };
+  const pathDistance = (road, x, z) => {
+    let dist = Infinity;
+    for (const seg of partsOf(road)) dist = Math.min(dist, project(seg, x, z));
+    return dist;
+  };
+  const extents = new Map(roads.map(r => [r, roadHalfExtent(r)]));
+  const nearby = (x, z, r) => entry.roadIndex?.query(x - r, z - r, x + r, z + r) ?? roads;
+  const groundAt = (x, z, fallbackY) => {
+    const s = surfaceAt?.(x, z, fallbackY);
+    if (Number.isFinite(s)) return s;
+    const h = heightAt?.(x, z);
+    if (Number.isFinite(h)) return h;
+    return Number.isFinite(fallbackY) ? fallbackY : 0;
+  };
+
+  function check({ x, z, tx, tz, width, depth, height, road, supportY, minRoadMargin, placed, minSelfSpacing = 0.85, role = 'verge', acrossClearanceOnly = false }) {
+    if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(tx) || !Number.isFinite(tz)) return null;
+    if (!Number.isFinite(width) || !Number.isFinite(depth) || width <= 0 || depth <= 0) return null;
+    const radius = Math.hypot(width, depth) / 2 + 0.06;
+    const roadMarginRadius = acrossClearanceOnly ? depth / 2 + 0.06 : radius;
+    if (!insideChunkBounds(entry, x, z, radius)) return null;
+    if (!isProtectedPathClear(entry, x, z, tx, tz, width, depth)) return null;
+    const y = groundAt(x, z, supportY);
+    if (!Number.isFinite(y)) return null;
+    const area = { minX: x - radius, maxX: x + radius, minZ: z - radius, maxZ: z + radius };
+    if (openings?.overlaps?.(area)) return null;
+    if (reserved?.(x, z, y, radius, height, role)) return null;
+    if (clear && !clear(x, z, radius, road, null)) return null;
+    if (road && Number.isFinite(minRoadMargin) && pathDistance(road, x, z) < minRoadMargin + roadMarginRadius) return null;
+    for (const other of nearby(x, z, radius + 1)) {
+      if (other === road) continue;
+      if (pathDistance(other, x, z) <= radius + 0.55 + (extents.get(other) ?? roadHalfExtent(other))) return null;
+    }
+    for (const item of existing) {
+      if (!item || !Number.isFinite(item.x) || !Number.isFinite(item.z)) continue;
+      const otherR = Math.hypot(finiteNum(item.width, 0.4), finiteNum(item.depth, 0.4)) / 2;
+      if (Math.hypot(item.x - x, item.z - z) < radius + otherR + 0.16) return null;
+    }
+    for (const item of placed) {
+      if (Math.hypot(item.x - x, item.z - z) < Math.max(minSelfSpacing, radius * 2 + 0.12)) return null;
+    }
+    return { y, radius };
+  }
+
+  return { partsOf, pathDistance, extents, groundAt, check };
+}
+
+// Deterministic stone & wrought-iron bollards for historic alleys and wide sidewalks.
+export function computeHistoricBollardSites(entry, options = {}) {
+  if (!entry || typeof entry !== 'object') return [];
+  const opts = options && typeof options === 'object' ? options : {};
+  const roads = normalizedRoads(entry).filter(groundRoad);
+  if (!roads.length) return [];
+  const historicSpacing = Math.max(3, finiteNum(opts.historicSpacing, MICRO_STREETSCAPE_DEFAULTS.historicBollardSpacing));
+  const sidewalkSpacing = Math.max(6, finiteNum(opts.sidewalkSpacing, MICRO_STREETSCAPE_DEFAULTS.sidewalkBollardSpacing));
+  const maxCount = Math.max(0, Math.floor(finiteNum(opts.maxCount, 64)));
+  if (maxCount === 0) return [];
+
+  const checker = createMicroClearanceChecker(entry, roads, opts);
+  const sites = [];
+
+  for (const road of roads) {
+    if (sites.length >= maxCount) break;
+    const historic = isHistoricAlley(road);
+    const allSidewalkBands = (road.crossSection?.bands ?? []).filter(b =>
+      b && b.role === 'sidewalk' && Number.isFinite(b.min) && Number.isFinite(b.max)
+    );
+    const wideSidewalkBands = allSidewalkBands.filter(b => Math.abs(b.max - b.min) >= 1.8);
+    if (!historic && !wideSidewalkBands.length) continue;
+
+    const spacing = historic ? historicSpacing : sidewalkSpacing;
+    const width = historic ? 0.34 : 0.24;
+    const depth = historic ? 0.34 : 0.24;
+    const height = historic ? 0.68 : 0.86;
+    const kind = historic ? 'stone-bollard' : 'iron-bollard';
+
+    for (const seg of checker.partsOf(road)) {
+      if (sites.length >= maxCount || seg.length < 4.4) continue;
+      const start = Math.max(2.2, Math.ceil((seg.station + 2.2) / spacing) * spacing - seg.station);
+      for (let t = start; t <= seg.length - 2.2 && sites.length < maxCount; t += spacing) {
+        const px = seg.a.x + seg.tx * t;
+        const pz = seg.a.z + seg.tz * t;
+        const supportY = finiteNum(seg.a.y, 0) + (finiteNum(seg.b.y, finiteNum(seg.a.y, 0)) - finiteNum(seg.a.y, 0)) * (t / seg.length);
+        for (const side of [1, -1]) {
+          if (sites.length >= maxCount) break;
+          const sideName = side === 1 ? 'right' : 'left';
+          const band = allSidewalkBands.find(b => b.side === sideName)
+            ?? allSidewalkBands.find(b => (side > 0 ? b.max > 0 && b.min >= 0 : b.min < 0 && b.max <= 0));
+          const isWideSidewalk = Boolean(band && Math.abs(band.max - band.min) >= 1.8);
+          if (!historic && !isWideSidewalk) continue;
+          // Historic alleys keep >= 2.2m clear walking core; sidewalks place bollards near outer verge.
+          const edge = band ? (side > 0 ? band.max : band.min) : side * (road.width / 2);
+          const inset = historic ? Math.max(0.28, depth / 2 + 0.14) : depth / 2 + 0.28;
+          const offset = edge + side * inset;
+          if (allSidewalkBands.some(b => isGuideStripBlocked(b, offset, depth / 2))) continue;
+          const x = px - seg.tz * offset;
+          const z = pz + seg.tx * offset;
+          const nx = -seg.tz * side;
+          const nz = seg.tx * side;
+          const checked = checker.check({
+            x, z, tx: seg.tx, tz: seg.tz, width, depth, height, road,
+            supportY: supportY + finiteNum(band?.y, 0),
+            minRoadMargin: Math.abs(edge),
+            placed: sites,
+            minSelfSpacing: historic ? 2.2 : 4.0,
+          });
+          if (!checked) continue;
+          sites.push({
+            kind,
+            style: historic ? 'granite-chamfer' : 'wrought-iron-post',
+            road: roadKey(road),
+            x,
+            y: checked.y,
+            z,
+            tx: seg.tx,
+            tz: seg.tz,
+            nx,
+            nz,
+            side,
+            station: seg.station + t,
+            width,
+            depth,
+            height,
+            capHeight: historic ? 0.08 : 0.11,
+            estimated: true,
+            provenance: 'estimated-eye-level-streetscape',
+          });
+        }
+      }
+    }
+  }
+  return sites;
+}
+
+// Deterministic curb drainage grates & sidewalk inspection manhole covers (CJJ 37-2012).
+export function computeDrainageGrateSites(entry, options = {}) {
+  if (!entry || typeof entry !== 'object') return [];
+  const roads = normalizedRoads(entry).filter(r =>
+    groundRoad(r) && (isHistoricAlley(r) || arterial.test(r.kind) || local.test(r.kind))
+  );
+  if (!roads.length) return [];
+  const grateSpacing = Math.max(8, finiteNum(options.grateSpacing, MICRO_STREETSCAPE_DEFAULTS.drainageGrateSpacing));
+  const historicSpacing = Math.max(6, finiteNum(options.historicSpacing, MICRO_STREETSCAPE_DEFAULTS.historicDrainageSpacing));
+  const manholeSpacing = Math.max(16, finiteNum(options.manholeSpacing, MICRO_STREETSCAPE_DEFAULTS.manholeSpacing));
+  const maxCount = Math.max(0, Math.floor(finiteNum(options.maxCount, 72)));
+  if (maxCount === 0) return [];
+
+  const checker = createMicroClearanceChecker(entry, roads, options);
+  const sites = [];
+
+  for (const road of roads) {
+    if (sites.length >= maxCount) break;
+    const historic = isHistoricAlley(road);
+    const spacing = historic ? historicSpacing : grateSpacing;
+    const bands = (road.crossSection?.bands ?? []).filter(b => b && b.role === 'sidewalk');
+
+    for (const seg of checker.partsOf(road)) {
+      if (sites.length >= maxCount || seg.length < 6) continue;
+      const first = Math.max(3, Math.ceil((seg.station + 3) / spacing) * spacing - seg.station);
+      for (let t = first; t <= seg.length - 3 && sites.length < maxCount; t += spacing) {
+        const px = seg.a.x + seg.tx * t;
+        const pz = seg.a.z + seg.tz * t;
+        const supportY = finiteNum(seg.a.y, 0) + (finiteNum(seg.b.y, finiteNum(seg.a.y, 0)) - finiteNum(seg.a.y, 0)) * (t / seg.length);
+        const station = seg.station + t;
+        const stepIdx = Math.round(station / spacing);
+        const isManhole = !historic && stepIdx % Math.max(2, Math.round(manholeSpacing / spacing)) === 1;
+        const kind = isManhole ? 'manhole-cover' : 'drainage-grate';
+        const width = isManhole ? 0.72 : 0.68;
+        const depth = isManhole ? 0.72 : 0.38;
+        const height = isManhole ? 0.035 : 0.04;
+
+        for (const side of [1, -1]) {
+          if (sites.length >= maxCount) break;
+          // Alternate manholes to one side to avoid visual clutter
+          if (isManhole && side !== (stepIdx % 2 === 0 ? 1 : -1)) continue;
+          const band = bands.find(b => b.side === (side === 1 ? 'right' : 'left'));
+          const outerEdge = band ? (side > 0 ? band.max : band.min) : side * roadHalfExtent(road);
+          const inset = Math.hypot(width, depth) / 2 + (isManhole ? 0.14 : 0.10);
+          const offset = outerEdge + side * inset;
+          if (band && isGuideStripBlocked(band, offset, depth / 2)) continue;
+          const x = px - seg.tz * offset;
+          const z = pz + seg.tx * offset;
+          const nx = -seg.tz * side;
+          const nz = seg.tx * side;
+          const checked = checker.check({
+            x, z, tx: seg.tx, tz: seg.tz, width, depth, height, road,
+            supportY: supportY + finiteNum(band?.y, 0),
+            minRoadMargin: Math.abs(outerEdge),
+            placed: sites,
+            minSelfSpacing: 3.0,
+          });
+          if (!checked) continue;
+          sites.push({
+            kind,
+            road: roadKey(road),
+            x,
+            y: checked.y,
+            z,
+            tx: seg.tx,
+            tz: seg.tz,
+            nx,
+            nz,
+            side,
+            station,
+            width,
+            depth,
+            height,
+            barCount: isManhole ? 0 : 4,
+            estimated: true,
+            provenance: 'estimated-municipal-drainage',
+          });
+        }
+      }
+    }
+  }
+  return sites;
+}
+
+// Deterministic bus-bay curb yellow no-parking zone marks anchored to real shelters/busStops (GB 5768.3).
+export function computeBusBayCurbMarks(entry, options = {}) {
+  if (!entry || typeof entry !== 'object') return [];
+  const roads = normalizedRoads(entry).filter(r => groundRoad(r) && allowsMotorMarkings(r));
+  if (!roads.length) return [];
+
+  const shelters = [];
+  if (Array.isArray(options.shelters)) shelters.push(...options.shelters);
+  if (Array.isArray(entry.busStops)) shelters.push(...entry.busStops);
+  if (!shelters.length) return [];
+
+  const halfSpan = Math.max(3, finiteNum(options.halfSpan, MICRO_STREETSCAPE_DEFAULTS.busBayHalfSpan));
+  const markLength = Math.max(0.8, finiteNum(options.markLength, MICRO_STREETSCAPE_DEFAULTS.busBayMarkLength));
+  const markPitch = Math.max(markLength + 0.2, finiteNum(options.markPitch, MICRO_STREETSCAPE_DEFAULTS.busBayMarkPitch));
+  const maxCount = Math.max(0, Math.floor(finiteNum(options.maxCount, 80)));
+  if (maxCount === 0) return [];
+
+  const roadMap = new Map(roads.map(r => [roadKey(r), r]));
+  const checker = createMicroClearanceChecker(entry, roads, options);
+  const marks = [];
+
+  for (let sIdx = 0; sIdx < shelters.length && marks.length < maxCount; sIdx++) {
+    const shelter = shelters[sIdx];
+    if (!shelter || !Number.isFinite(shelter.x) || !Number.isFinite(shelter.z)) continue;
+    const road = (shelter.road && roadMap.get(shelter.road)) ||
+      roads.reduce((best, r) => {
+        const d = checker.pathDistance(r, shelter.x, shelter.z);
+        return (!best || d < best.dist) ? { road: r, dist: d } : best;
+      }, null)?.road;
+    if (!road) continue;
+
+    // Project shelter onto nearest segment of its road
+    let bestSeg = null, bestT = 0, bestDist = Infinity;
+    for (const seg of checker.partsOf(road)) {
+      const t = Math.max(0, Math.min(seg.length, (shelter.x - seg.a.x) * seg.tx + (shelter.z - seg.a.z) * seg.tz));
+      const d = Math.hypot(shelter.x - seg.a.x - t * seg.tx, shelter.z - seg.a.z - t * seg.tz);
+      if (d < bestDist) {
+        bestDist = d;
+        bestSeg = seg;
+        bestT = t;
+      }
+    }
+    if (!bestSeg || bestDist > roadHalfExtent(road) + 8) continue;
+
+    const projX = bestSeg.a.x + bestSeg.tx * bestT;
+    const projZ = bestSeg.a.z + bestSeg.tz * bestT;
+    const sideDot = (shelter.x - projX) * (-bestSeg.tz) + (shelter.z - projZ) * bestSeg.tx;
+    const side = sideDot >= 0 ? 1 : -1;
+    const bands = (road.crossSection?.bands ?? []).filter(b => b && b.role === 'sidewalk');
+    const band = bands.find(b => b.side === (side === 1 ? 'right' : 'left'));
+    const curbEdge = band ? (side > 0 ? band.max : band.min) : side * roadHalfExtent(road);
+    const markWidth = 0.18;
+    const markHeight = 0.06;
+    const offset = curbEdge + side * (markWidth / 2 + 0.08);
+    const nx = -bestSeg.tz * side;
+    const nz = bestSeg.tx * side;
+    const shelterId = shelter.id ?? `shelter-${sIdx}`;
+
+    let segIndex = 0;
+    for (let delta = -halfSpan; delta <= halfSpan + 1e-6 && marks.length < maxCount; delta += markPitch) {
+      const t = bestT + delta;
+      if (t < markLength / 2 + 0.4 || t > bestSeg.length - markLength / 2 - 0.4) continue;
+      if (band && isGuideStripBlocked(band, offset, markWidth / 2)) continue;
+      const x = bestSeg.a.x + bestSeg.tx * t - bestSeg.tz * offset;
+      const z = bestSeg.a.z + bestSeg.tz * t + bestSeg.tx * offset;
+      const supportY = finiteNum(bestSeg.a.y, 0) +
+        (finiteNum(bestSeg.b.y, finiteNum(bestSeg.a.y, 0)) - finiteNum(bestSeg.a.y, 0)) * (t / bestSeg.length);
+      const checked = checker.check({
+        x, z, tx: bestSeg.tx, tz: bestSeg.tz, width: markLength, depth: markWidth, height: markHeight, road,
+        supportY: supportY + finiteNum(band?.y, 0),
+        minRoadMargin: Math.abs(curbEdge),
+        placed: marks,
+        minSelfSpacing: markLength * 0.9,
+        acrossClearanceOnly: true,
+      });
+      if (!checked) continue;
+      marks.push({
+        kind: 'bus-bay-curb-mark',
+        road: roadKey(road),
+        shelterId,
+        x,
+        y: checked.y,
+        z,
+        tx: bestSeg.tx,
+        tz: bestSeg.tz,
+        nx,
+        nz,
+        side,
+        station: bestSeg.station + t,
+        length: markLength,
+        width: markWidth,
+        height: markHeight,
+        color: segIndex % 2 === 0 ? 0xf2be32 : 0x2c3236,
+        segmentIndex: segIndex,
+        estimated: true,
+        provenance: 'estimated-bus-bay-curb',
+      });
+      segIndex++;
+    }
+  }
+  return marks;
+}
 
 // Keep query instances intact while compacting the submitted prefix by cell.
 export function limitStreetInstances(mesh,cellKey,maxDistance) {
@@ -197,6 +606,30 @@ function furniture(kind, box) {
     box(0,height/2,0,shaft,height,shaft,iron);
     box(0,height-.04,reach/2,.08,.08,reach+.08,iron);
     box(0,height-.12,reach,municipal?.31:.20,.10,municipal?.48:.22,0xffcf90,.75);
+  } else if (kind === 'stone-bollard' || kind === 'iron-bollard') {
+    if (kind === 'stone-bollard') {
+      box(0, .06, 0, .34, .12, .34, 0x8a877d);
+      box(0, .34, 0, .26, .46, .26, stone);
+      box(0, .61, 0, .28, .08, .28, 0xb2aca0);
+      box(0, .66, 0, .20, .04, .20, 0xc3beb2);
+    } else {
+      box(0, .05, 0, .24, .10, .24, 0x2b3336);
+      box(0, .43, 0, .12, .68, .12, iron);
+      box(0, .69, 0, .135, .06, .135, 0xe8c048);
+      box(0, .81, 0, .16, .09, .16, 0x455457);
+    }
+  } else if (kind === 'drainage-grate') {
+    box(0, .016, 0, .68, .032, .38, 0x484d50);
+    for (const u of [-.22, -.075, .075, .22]) {
+      box(u, .026, 0, .045, .022, .32, 0x2c3033);
+    }
+  } else if (kind === 'manhole-cover') {
+    box(0, .015, 0, .72, .03, .72, 0x4b4f52);
+    box(0, .028, 0, .62, .014, .62, 0x5c6064);
+    box(0, .034, 0, .42, .008, .06, 0x3b3f42);
+    box(0, .034, 0, .06, .008, .42, 0x3b3f42);
+  } else if (kind === 'bus-bay-curb-mark') {
+    box(0, .03, 0, 2.0, .06, .18, 0xf2be32);
   } else {
     box(0,.07,0,.35,.14,.35,stone);
     box(0,.33,0,.26,.48,.26,kind === 'bollard' ? iron : stone);
@@ -554,6 +987,25 @@ export function addEyeLevelStreetscape(entry, {accents, heightAt, surfaceAt, res
         station+=length;
       }
   }
+  const microOptions = { heightAt, surfaceAt, reserved, clear, openings, existing: props };
+  const bollards = computeHistoricBollardSites(entry, { ...microOptions, maxCount: 24 });
+  for (const b of bollards) {
+    furniture(b.kind, boxFrame(b.x, b.y, b.z, b.tx, b.tz, b.nx, b.nz));
+    props.push({ ...b, ground: true });
+  }
+  const drainageGrates = computeDrainageGrateSites(entry, { ...microOptions, existing: props, maxCount: 28 });
+  for (const g of drainageGrates) {
+    furniture(g.kind, boxFrame(g.x, g.y, g.z, g.tx, g.tz, g.nx, g.nz));
+    props.push({ ...g, ground: true });
+  }
+  const shelters = props.filter(p => p.kind === 'shelter');
+  const busBayCurbMarks = computeBusBayCurbMarks(entry, { ...microOptions, shelters, existing: props, maxCount: 32 });
+  for (const m of busBayCurbMarks) {
+    const box = boxFrame(m.x, m.y, m.z, m.tx, m.tz, m.nx, m.nz);
+    box(0, m.height / 2, 0, m.length, m.height, m.width, m.color);
+    props.push({ ...m, ground: true });
+  }
+
   accents.push(...batches);
-  return {props, signals};
+  return { props, signals, details: { bollards, drainageGrates, busBayCurbMarks } };
 }

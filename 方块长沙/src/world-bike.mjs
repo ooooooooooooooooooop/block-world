@@ -1,5 +1,9 @@
 import {notifyBikeBell} from './world-npc.mjs';
-import {bikeBodyPoints,bikePrefetchKeys,rideSafetyBrake,stepBike,stepScooter,traceBike} from './bike-motion.mjs';
+import {
+  advanceRoadWetness,bikeBodyPoints,bikePrefetchKeys,clampRoadWetness,createRoadWetnessState,
+  rideSafetyBrake,resolveRoadWetness,stepBike,stepScooter,traceBike
+} from './bike-motion.mjs';
+import {ROAD_DRYING_SECONDS} from './city-weather.mjs';
 import {createDefaultVehicleMotion,FIXED_PHYSICS_STEP,MAX_FRAME_DT,vehicleProfile} from './scooter-contract.mjs';
 
 export function createWorldBike({
@@ -11,6 +15,33 @@ export function createWorldBike({
     onPositionReset,notifyState,riding,size,chunkSources,loadChunkKey,
     bodyHeading,bikeState
 }){
+  // Continuous road wetness in [0, 1]. An explicit bikeState.roadWetness wins;
+  // otherwise rain soaks the road gradually and it dries over ROAD_DRYING_SECONDS.
+  const explicitWetness=()=>Number.isFinite(bikeState.roadWetness)?clampRoadWetness(bikeState.roadWetness):null;
+  let wetnessState=createRoadWetnessState({
+    wetness:explicitWetness()??0,
+    raining:bikeState.weather==='rain',
+    dryingSeconds:ROAD_DRYING_SECONDS,
+  });
+  function currentRoadWetness(){
+    const explicit=explicitWetness();
+    return explicit??wetnessState.wetness;
+  }
+  function advanceSurfaceWetness(dt){
+    const explicit=explicitWetness();
+    if(explicit!==null){
+      wetnessState=createRoadWetnessState({
+        wetness:explicit,
+        raining:bikeState.weather==='rain',
+        dryingSeconds:ROAD_DRYING_SECONDS,
+      });
+      return explicit;
+    }
+    wetnessState=advanceRoadWetness(wetnessState,{rain:bikeState.weather==='rain',dt,
+      dryingSeconds:ROAD_DRYING_SECONDS});
+    return wetnessState.wetness;
+  }
+
   function ridePatch(x,z,reference){
     let result=null;
     for(const owner of supportOwners(x,z)){
@@ -269,8 +300,9 @@ export function createWorldBike({
   function updateBikeAhead(){
     const position={x:player.x,z:player.z};
     const heading=mobility.heading+(mobility.slip??0),speed=mobility.speed;
+    const roadWetness=currentRoadWetness();
     const keys=bikePrefetchKeys(position,{x:Math.sin(heading)*speed,z:-Math.cos(heading)*speed},
-      {size,kind:mobility.vehicleKind,wet:bikeState.weather==='rain',hasChunk:key=>Boolean(chunkSources[key])});
+      {size,kind:mobility.vehicleKind,roadWetness,hasChunk:key=>Boolean(chunkSources[key])});
     bikeAhead.clear();
     for(const [index,key] of keys.entries()){
       bikeAhead.set(key,index);if(!entries.has(key)&&!inflight.has(key))void loadChunkKey(key);
@@ -285,10 +317,14 @@ export function createWorldBike({
 
   function bikeBrakeZone(from,heading,travelHeading,speed,profile,wet,cached){
     const fx=Math.sin(travelHeading),fz=-Math.cos(travelHeading);
-    const safety=rideSafetyBrake(profile,wet);
+    const wetness=resolveRoadWetness(wet);
+    const safety=rideSafetyBrake(profile,wetness);
     const horizon=Math.max(2,speed*speed/(2*safety)+speed*MAX_FRAME_DT+1.5);
     const advance=cached&&(from.x-cached.x)*fx+(from.z-cached.z)*fz;
-    if(cached&&cached.kind===profile.kind&&cached.wet===wet&&cached.revision===bikeState.spatialRevision&&
+    const cachedWetness=cached?resolveRoadWetness(cached.wet):0;
+    if(cached&&cached.kind===profile.kind&&
+       cachedWetness>=wetness-1e-9&&Math.abs(cachedWetness-wetness)<=.01&&
+       cached.revision===bikeState.spatialRevision&&
        Math.abs(cached.heading-heading)<.015&&Math.abs(cached.travelHeading-travelHeading)<.015&&
        advance>=0&&advance<1&&Math.abs((from.x-cached.x)*fz-(from.z-cached.z)*fx)<.04&&
        cached.offline===(globalThis.navigator?.onLine===false)&&cached.horizon>=horizon+advance)return cached;
@@ -324,7 +360,7 @@ export function createWorldBike({
   function updateBike(dt,command){
     const profile=vehicleProfile(mobility.vehicleKind),{kind,speed:limits,wheelRadius}=profile;
     const scooter=kind==='scooter',stepVehicle=scooter?stepScooter:stepBike;
-    const wet=bikeState.weather==='rain',stopping=mobility.mode==='stopping';
+    const stopping=mobility.mode==='stopping';
     const frameDt=clamp(dt,0,MAX_FRAME_DT);
     const interval=scooter?FIXED_PHYSICS_STEP:MAX_FRAME_DT;
     const actors=refreshActorBodies();
@@ -333,8 +369,9 @@ export function createWorldBike({
     let lookahead=bikeState.rideLookahead,distance=0,reason=null;
     for(let elapsed=0;elapsed<frameDt-1e-9;elapsed+=interval){
       const duration=Math.min(frameDt-elapsed,interval),{heading,speed}=motion;
+      const wet=advanceSurfaceWetness(duration);
       const site=bikeSite(from,heading,{full:false,kind});
-      const options={wet,stopping,speedLimit:(command.run?site.sprint:site.cruise)??0};
+      const options={roadWetness:wet,wet:wet>=1,stopping,speedLimit:(command.run?site.sprint:site.cruise)??0};
       const predicted=stepVehicle(motion,command,duration,options);
       const travelHeading=predicted.heading+(scooter?predicted.slip:0);
       let stopDistance,approachDistance;
@@ -382,5 +419,5 @@ export function createWorldBike({
       if(mobility.speed<=.35)finishBikeDismount();
     }else if(reason||mobility.stopReason!=='no-dismount')bikeNotice(reason);
   }
-  return {bikeSite,resetBike,mountBike,requestBikeDismount,requestBikeToggle,stopMovement,ringBikeBell,updateBikeAhead,updateBike};
+  return {bikeSite,resetBike,mountBike,requestBikeDismount,requestBikeToggle,stopMovement,ringBikeBell,updateBikeAhead,updateBike,roadWetness:currentRoadWetness};
 }

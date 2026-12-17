@@ -8,6 +8,201 @@ export const WUYI_TRANSIT_EXITS=Object.freeze({
   '6D':'商业 G2',
 });
 
+export const PUBLIC_FACILITY_KINDS=Object.freeze({
+  'bus-shelter':Object.freeze({
+    kind:'bus-shelter',
+    action:'check-bus-lines',
+    defaultName:'公交候车亭',
+    prompt:'查看公交线路与到站信息',
+    freeToUse:true,
+    requiresPhoto:false,
+  }),
+  'recycling-bin':Object.freeze({
+    kind:'recycling-bin',
+    action:'sort-trash',
+    defaultName:'分类垃圾箱',
+    prompt:'分类投放垃圾（可回收/厨余/有害/其他）',
+    freeToUse:true,
+    requiresPhoto:false,
+  }),
+  'campus-court':Object.freeze({
+    kind:'campus-court',
+    action:'campus-workout',
+    defaultName:'校园操场球场/跑道',
+    prompt:'随时免费开练：投篮挑战 / 400m 跑圈',
+    freeToUse:true,
+    requiresPhoto:false,
+  }),
+  'hospital-pharmacy':Object.freeze({
+    kind:'hospital-pharmacy',
+    action:'hospital-supply',
+    defaultName:'医院便民药房',
+    prompt:'1:1 便民补给 / 免费量血压与轮椅体验',
+    freeToUse:true,
+    requiresPhoto:false,
+  }),
+  'hospital-aed':Object.freeze({
+    kind:'hospital-aed',
+    action:'inspect-aed',
+    defaultName:'AED 自动体外除颤仪',
+    prompt:'查看 AED 急救位置与操作指引',
+    freeToUse:true,
+    requiresPhoto:false,
+  }),
+});
+
+const DEFAULT_TRASH_CATEGORIES=Object.freeze(['可回收物','厨余垃圾','有害垃圾','其他垃圾']);
+const DEFAULT_AED_STEPS=Object.freeze([
+  '确认现场安全并轻拍双肩确认意识与呼吸',
+  '立即拨打 120 并请旁人取来 AED',
+  '打开电源按语音提示贴放电极片',
+  '听从语音分析心律，需要除颤时确保无人接触后按键',
+]);
+
+function isFinitePoint(point) {
+  return Boolean(point&&typeof point==='object'&&Number.isFinite(point.x)&&Number.isFinite(point.z));
+}
+
+function facilityAnchorsOf(facility) {
+  if (Array.isArray(facility.anchors)&&facility.anchors.length) {
+    return facility.anchors.filter(isFinitePoint).map(anchor=>Object.freeze({
+      x:anchor.x,
+      y:Number.isFinite(anchor.y)?anchor.y:0,
+      z:anchor.z,
+      ...(anchor.id!==undefined?{id:anchor.id}:{}),
+    }));
+  }
+  if (isFinitePoint(facility)) {
+    return [Object.freeze({
+      x:facility.x,
+      y:Number.isFinite(facility.y)?facility.y:0,
+      z:facility.z,
+      id:`${facility.id}:center`,
+    })];
+  }
+  return [];
+}
+
+function buildFacilityPayload(facility, spec) {
+  const name=typeof facility.name==='string'&&facility.name.trim()?facility.name.trim():spec.defaultName;
+  switch (spec.kind) {
+    case 'bus-shelter': {
+      const lines=Array.isArray(facility.lines)
+        ? facility.lines.filter(line=>typeof line==='string'&&line.trim()).map(line=>line.trim())
+        : ['旅1路','立珊专线','202路'];
+      return Object.freeze({
+        stationName:name,
+        lines:Object.freeze(lines),
+        nextArrivalMinutes:Number.isFinite(facility.nextArrivalMinutes)&&facility.nextArrivalMinutes>=0
+          ? Math.round(facility.nextArrivalMinutes)
+          : null,
+      });
+    }
+    case 'recycling-bin': {
+      const categories=Array.isArray(facility.categories)&&facility.categories.length
+        ? facility.categories.filter(c=>typeof c==='string'&&c.trim())
+        : DEFAULT_TRASH_CATEGORIES;
+      return Object.freeze({
+        categories:Object.freeze([...categories]),
+        civicNote:'分类投放举手之劳，保持街区清爽整洁',
+      });
+    }
+    case 'campus-court': {
+      const modes=Array.isArray(facility.modes)&&facility.modes.length
+        ? facility.modes.filter(m=>typeof m==='string'&&m.trim())
+        : ['basketball-shootout','track-400m'];
+      return Object.freeze({
+        modes:Object.freeze([...modes]),
+        freeToPlay:true,
+        requiresUnlock:false,
+      });
+    }
+    case 'hospital-pharmacy': {
+      const services=Array.isArray(facility.services)&&facility.services.length
+        ? facility.services.filter(s=>typeof s==='string'&&s.trim())
+        : ['便民常备补给','免费自助量血压','免费轮椅体验'];
+      return Object.freeze({
+        services:Object.freeze([...services]),
+        pricingRule:'1:1 现实长沙物价',
+      });
+    }
+    case 'hospital-aed': {
+      return Object.freeze({
+        aedStatus:typeof facility.aedStatus==='string'&&facility.aedStatus.trim()?facility.aedStatus.trim():'ready',
+        steps:DEFAULT_AED_STEPS,
+      });
+    }
+    default:
+      return Object.freeze({});
+  }
+}
+
+export function resolvePublicFacilityInteractions(from, facilities, options={}) {
+  if (!isFinitePoint(from)||!Array.isArray(facilities)) return Object.freeze([]);
+  const safeOptions=options&&typeof options==='object'?options:{};
+  const fromY=Number.isFinite(from.y)?from.y:0;
+  const defaultRadius=Number.isFinite(safeOptions.radius)&&safeOptions.radius>0?safeOptions.radius:4;
+  const maxLevelDifference=Number.isFinite(safeOptions.maxLevelDifference)&&safeOptions.maxLevelDifference>=0
+    ? safeOptions.maxLevelDifference
+    : 1.2;
+  const canReach=typeof safeOptions.canReach==='function'?safeOptions.canReach:()=>true;
+  const limit=Number.isInteger(safeOptions.limit)&&safeOptions.limit>=0?safeOptions.limit:Infinity;
+  const kindFilter=Array.isArray(safeOptions.kinds)
+    ? new Set(safeOptions.kinds.filter(kind=>typeof kind==='string'))
+    : null;
+
+  const candidates=[];
+  for (const facility of facilities) {
+    if (!facility||typeof facility!=='object') continue;
+    const spec=typeof facility.kind==='string'&&Object.hasOwn(PUBLIC_FACILITY_KINDS,facility.kind)
+      ? PUBLIC_FACILITY_KINDS[facility.kind]
+      : null;
+    if (!spec) continue;
+    if (kindFilter&&!kindFilter.has(spec.kind)) continue;
+    const id=typeof facility.id==='string'&&facility.id.trim()?facility.id.trim():null;
+    if (!id) continue;
+    const facilityRadius=Number.isFinite(facility.radius)&&facility.radius>0?facility.radius:defaultRadius;
+    const anchors=facilityAnchorsOf(facility);
+    let bestAnchor=null;
+    let bestDistance=Infinity;
+    for (const anchor of anchors) {
+      const dy=anchor.y-fromY;
+      if (Math.abs(dy)>maxLevelDifference) continue;
+      const horizontal=Math.hypot(anchor.x-from.x,anchor.z-from.z);
+      const distance=Math.hypot(horizontal,dy);
+      if (distance>facilityRadius) continue;
+      if (!canReach(from,anchor,facility)) continue;
+      if (distance<bestDistance) {
+        bestDistance=distance;
+        bestAnchor=anchor;
+      }
+    }
+    if (!bestAnchor) continue;
+    const name=typeof facility.name==='string'&&facility.name.trim()?facility.name.trim():spec.defaultName;
+    candidates.push(Object.freeze({
+      id,
+      kind:spec.kind,
+      name,
+      action:spec.action,
+      prompt:typeof facility.prompt==='string'&&facility.prompt.trim()?facility.prompt.trim():spec.prompt,
+      anchor:bestAnchor,
+      distance:Number(bestDistance.toFixed(3)),
+      freeToUse:spec.freeToUse,
+      requiresUnlock:false,
+      requiresPhoto:false,
+      payload:buildFacilityPayload(facility,spec),
+    }));
+  }
+
+  candidates.sort((a,b)=>a.distance-b.distance||a.id.localeCompare(b.id));
+  return Object.freeze(Number.isFinite(limit)?candidates.slice(0,limit):candidates);
+}
+
+export function findPublicFacilityInteraction(from, facilities, options={}) {
+  const matches=resolvePublicFacilityInteractions(from,facilities,{...(options&&typeof options==='object'?options:{}),limit:1});
+  return matches[0]??null;
+}
+
 export function wuyiTransitRoomForPath(record) {
   const room=courtRooms.get(record.spaceId);
   const id=room?.portalId?`wuyi-${room.portalId}-reconstructed-foyer`:COURT_TRANSIT.id;

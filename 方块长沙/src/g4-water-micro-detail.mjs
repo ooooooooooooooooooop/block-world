@@ -9,6 +9,109 @@ const DEFAULT_WATER_Y = 0.06;
 const MAX_DRAW_CALLS = 2;
 const NOOP_RAYCAST = () => {};
 
+// Boundary validation table for every quality-tier parameter (guards against NaN / out-of-range tiers).
+const TIER_PARAM_BOUNDS = Object.freeze({
+  maxRipples: Object.freeze({ min: 0, max: 512, integer: true }),
+  maxBoatWakes: Object.freeze({ min: 0, max: 64, integer: true }),
+  maxNeonStreaks: Object.freeze({ min: 0, max: 512, integer: true }),
+  rippleSpawnRate: Object.freeze({ min: 0, max: 200, integer: false }),
+  waveDetail: Object.freeze({ min: 0, max: 1, integer: false }),
+  shimmerOctaves: Object.freeze({ min: 0, max: 4, integer: true }),
+  puddleWeight: Object.freeze({ min: 0, max: 1, integer: false }),
+  voxelRes: Object.freeze({ min: 0, max: 64, integer: true }),
+});
+export const G4_WATER_TIER_PARAM_BOUNDS = TIER_PARAM_BOUNDS;
+
+const ZERO_ATMOSPHERE = Object.freeze({
+  hour: 0,
+  phase01: 0,
+  diurnal: 0,
+  active: false,
+  windDirX: 1,
+  windDirZ: 0,
+  windStrength: 0,
+  windNorm: 0,
+  windAlong: 0,
+  windShear: 0,
+  shimmerGain: 0,
+  shoreWashGain: 0,
+  shimmerPhaseOffset: 0,
+});
+
+const ZERO_SHORE_WASH = Object.freeze({
+  active: false,
+  gain: 0,
+  phase: 0,
+  anchorZ: 0,
+  westX: 0,
+  eastX: 0,
+  shoreProximity: 0,
+  windAlong: 0,
+});
+
+function clampFinite(value, min, max, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+// XIANGJIANG_BANK_ANCHORS exports frozen [x, z] shoreline crossing pairs.
+// Group them into per-Z rows so shoreline sampling and wash phase share one bank reference.
+const XIANGJIANG_BANK_ROWS = (() => {
+  const byZ = new Map();
+  for (let i = 0; i < XIANGJIANG_BANK_ANCHORS.length; i += 1) {
+    const anchor = XIANGJIANG_BANK_ANCHORS[i];
+    if (!Array.isArray(anchor) || anchor.length < 2) continue;
+    const x = anchor[0];
+    const z = anchor[1];
+    if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
+    let row = byZ.get(z);
+    if (!row) {
+      row = { z, minX: x, maxX: x };
+      byZ.set(z, row);
+    } else {
+      if (x < row.minX) row.minX = x;
+      if (x > row.maxX) row.maxX = x;
+    }
+  }
+  return Object.freeze(
+    [...byZ.values()]
+      .sort((a, b) => a.z - b.z)
+      .map((row) => Object.freeze(row))
+  );
+})();
+
+function findNearestBankRow(z) {
+  const target = Number.isFinite(z) ? z : 0;
+  if (XIANGJIANG_BANK_ROWS.length === 0) {
+    return { z: target, minX: -120, maxX: 120 };
+  }
+  let best = XIANGJIANG_BANK_ROWS[0];
+  let bestDist = Math.abs(best.z - target);
+  for (let i = 1; i < XIANGJIANG_BANK_ROWS.length; i += 1) {
+    const row = XIANGJIANG_BANK_ROWS[i];
+    const dist = Math.abs(row.z - target);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = row;
+    }
+  }
+  return best;
+}
+
+const SAFE_UNIFORM_ABS_MAX = 1e6;
+
+export function safeUniformNumber(value, fallback = 0) {
+  const safeFallback =
+    typeof fallback === 'number' && Number.isFinite(fallback) && Number.isFinite(Math.fround(fallback))
+      ? THREE.MathUtils.clamp(fallback, -SAFE_UNIFORM_ABS_MAX, SAFE_UNIFORM_ABS_MAX)
+      : 0;
+  if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isFinite(Math.fround(value))) {
+    return safeFallback;
+  }
+  return THREE.MathUtils.clamp(value, -SAFE_UNIFORM_ABS_MAX, SAFE_UNIFORM_ABS_MAX);
+}
+
 // Elegant, low-saturation Changsha Wuyi / Xiangjiang night reflection palette.
 // Every color is constrained strictly below MAX_SRGB_SATURATION (0.48) — no neon/fluorescent blow-out.
 export const NEON_REFLECTION_PALETTE = Object.freeze({
@@ -77,11 +180,15 @@ attribute vec3 aColor;
 varying vec2 vUv;
 varying vec4 vState;
 varying vec3 vColor;
+varying float vWakeAspect;
 
 void main() {
   vUv = uv;
   vState = aState;
   vColor = aColor;
+  float instWidth = length(vec3(instanceMatrix[0][0], instanceMatrix[0][1], instanceMatrix[0][2]));
+  float instLength = length(vec3(instanceMatrix[2][0], instanceMatrix[2][1], instanceMatrix[2][2]));
+  vWakeAspect = instWidth / max(instLength, 0.001);
   vec4 worldPos = modelMatrix * instanceMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * viewMatrix * worldPos;
 }
@@ -92,10 +199,15 @@ uniform float uTime;
 uniform float uNightFactor;
 uniform float uWaveDetail;
 uniform float uVoxelRes;
+uniform vec2 uWindDir;
+uniform float uWindStrength;
+uniform float uTimeOfDay;
+uniform float uShoreWash;
 
 varying vec2 vUv;
 varying vec4 vState;
 varying vec3 vColor;
+varying float vWakeAspect;
 
 void main() {
   float age = clamp(vState.x, 0.0, 1.0);
@@ -104,6 +216,14 @@ void main() {
   float intensity = clamp(vState.w, 0.0, 1.0);
 
   if (intensity <= 0.001) discard;
+
+  float seedPhase = seed * 6.2831853;
+  float detail = clamp(uWaveDetail, 0.0, 1.0);
+  vec2 windVec = length(uWindDir) > 0.0001 ? normalize(uWindDir) : vec2(0.55, 0.83);
+  float windAmt = clamp(uWindStrength, 0.0, 2.0);
+  // Diurnal factor: 1.0 at midnight -> 0.0 at noon (deterministic from uTimeOfDay phase)
+  float diurnal = 0.5 + 0.5 * cos(clamp(uTimeOfDay, 0.0, 1.0) * 6.2831853);
+  float todMod = mix(0.86, 1.0, diurnal);
 
   if (kind < 0.5) {
     // Raindrop multi-wave voxelized concentric ripple rings
@@ -114,59 +234,109 @@ void main() {
     float dist = length(p);
     if (dist > 0.98) discard;
 
+    // Finer voxel grid for blocky layered micro-ripple interference
+    vec2 quantFine = (floor(centered * res * 2.0) + 0.5) / (res * 2.0);
+    vec2 pFine = mix(centered, quantFine, 0.42);
+    float distFine = length(pFine);
+
     // Ease-out radial expansion for primary and trailing secondary wave
     float ease1 = 1.0 - (1.0 - age) * (1.0 - age);
     float r1 = mix(0.08, 0.88, ease1);
     float w1 = mix(0.065, 0.042, age);
-    float ring1 = exp(-pow((dist - r1) / max(w1, 0.015), 2.0));
+    float k1 = (dist - r1) / max(w1, 0.015);
+    float ring1 = exp(-k1 * k1);
 
     float age2 = clamp((age - 0.22) / 0.78, 0.0, 1.0);
     float ease2 = 1.0 - (1.0 - age2) * (1.0 - age2);
     float r2 = mix(0.06, 0.72, ease2);
-    float ring2 = step(0.22, age) * exp(-pow((dist - r2) / 0.048, 2.0)) * 0.62 * uWaveDetail;
+    float k2 = (dist - r2) / 0.048;
+    float ring2 = step(0.22, age) * exp(-k2 * k2) * 0.62 * detail;
+
+    // Seed-driven dual-frequency micro-ripple interference on the fine voxel grid
+    float microFreqA = 15.0 + seed * 7.0;
+    float microFreqB = microFreqA * 1.6180339;
+    float microA = sin((distFine - r1 * 0.82) * microFreqA - uTime * 6.2 + seedPhase);
+    float microB = sin((distFine - r2 * 0.55) * microFreqB + uTime * 4.15 - seedPhase * 1.7);
+    float microInterference = microA * microB;
+    float mk1 = (dist - r1) / 0.24;
+    float mk2 = (dist - r2) / 0.18;
+    float microMask = clamp(exp(-mk1 * mk1) + exp(-mk2 * mk2) * step(0.22, age) * 0.55, 0.0, 1.0);
+    float microDetail = microInterference * microMask * 0.24 * detail;
 
     // Subtle droplet impact crown sparkle at early lifetime
     float impact = (1.0 - smoothstep(0.0, 0.18, age)) * exp(-dist * dist * 42.0) * 0.75;
 
-    // Directional rain-night sky specular accent along upper-right crest
+    // Directional rain-night sky specular accent steered deterministically by wind direction
     vec2 dir = dist > 0.001 ? p / dist : vec2(0.0, 1.0);
-    float crestSpec = 0.72 + 0.28 * clamp(dot(dir, normalize(vec2(0.55, 0.83))), -1.0, 1.0);
+    vec2 skyDir = vec2(0.55, 0.83) + windVec * (0.35 * windAmt);
+    skyDir = length(skyDir) > 0.0001 ? normalize(skyDir) : vec2(0.55, 0.83);
+    float crestSpec = 0.72 + 0.28 * clamp(dot(dir, skyDir), -1.0, 1.0);
 
     float lifeFade = smoothstep(0.0, 0.12, age) * (1.0 - smoothstep(0.55, 1.0, age));
-    float alpha = clamp((ring1 + ring2) * lifeFade + impact, 0.0, 1.0) * intensity * 0.72;
+    float ringEnergy = clamp(ring1 + ring2 + microDetail * 0.6, 0.0, 1.0);
+    float washPulse = 1.0 + 0.06 * clamp(uShoreWash, 0.0, 1.0) * sin(uTime * 1.7 + seedPhase);
+    float alpha = clamp(ringEnergy * lifeFade * washPulse + impact * (0.85 + 0.15 * detail), 0.0, 1.0) * intensity * 0.72;
     if (alpha < 0.015) discard;
 
-    vec3 col = vColor * crestSpec * mix(0.92, 0.78, uNightFactor);
+    vec3 col = vColor * crestSpec * mix(0.92, 0.78, uNightFactor) * todMod;
     gl_FragColor = vec4(min(col, vec3(0.90)), alpha);
   } else {
     // Boat V-shaped Kelvin wake ripples (vUv.y: 0 at stern -> 1 trailing behind)
     float tail = clamp(vUv.y, 0.0, 1.0);
     float side = abs(vUv.x * 2.0 - 1.0);
 
+    // Physical metric aspect conversion: wake width / length so 19.47 deg (tan = 0.353553) is exact
+    float aspect = max(vWakeAspect, 0.05);
+    float halfAspect = 0.5 * aspect;
+    float kelvinTan = 0.353553;
+    float kelvinUvSlope = kelvinTan / max(halfAspect, 0.025);
+    float sternUv = 0.06;
+
     // Subtle voxel step along wake arms for miniature consistency
     float res = max(uVoxelRes, 8.0);
     float qTail = mix(tail, (floor(tail * res) + 0.5) / res, 0.35);
-    float armPos = 0.10 + qTail * 0.74;
+    // Lateral wind shear skims the trailing limbs of the wake
+    float sideW = clamp(side - windVec.x * 0.08 * windAmt * qTail, 0.0, 1.4);
+    float armPos = min(0.90, sternUv + qTail * kelvinUvSlope);
     float armWidth = 0.065 + qTail * 0.075;
-    float outerArm = exp(-pow((side - armPos) / armWidth, 2.0));
+    float ok1 = (sideW - armPos) / armWidth;
+    float outerArm = exp(-ok1 * ok1);
 
     // Inner secondary divergent wave arm
-    float innerPos = 0.05 + qTail * 0.44;
-    float innerArm = exp(-pow((side - innerPos) / (armWidth * 0.85), 2.0)) * 0.45 * uWaveDetail;
+    float innerPos = min(0.72, sternUv * 0.5 + qTail * (kelvinUvSlope * 0.60));
+    float ik1 = (sideW - innerPos) / (armWidth * 0.85);
+    float innerArm = exp(-ik1 * ik1) * 0.45 * detail;
 
-    // Animated foam cadence sliding down the wake
-    float phase = qTail * 18.0 - uTime * 3.8 + seed * 6.2831853;
-    float cadence = 0.62 + 0.38 * cos(phase - side * 5.0);
+    // Kelvin-angle foam edge decay (19.47 deg half-angle, tan = 0.353553) along the trailing foam rim
+    float lateralNorm = max(sideW - sternUv, 0.0) * halfAspect;
+    float kelvinSlope = clamp(lateralNorm / max(qTail, 0.045), 0.0, 2.0);
+    float kelvinK = (kelvinSlope - 0.353553) / 0.14;
+    float kelvinEdge = exp(-kelvinK * kelvinK);
+    float kelvinDecay = 1.0 / (1.0 + qTail * 2.2);
+    float foamK = (sideW - armPos) / max(armWidth * 0.52, 0.02);
+    float foamEdge = exp(-foamK * foamK);
+    float foamCadence = 0.55 + 0.45 * sin(seed * 17.0 + qTail * 27.0 - uTime * 2.9 + sideW * 9.0);
+    float foamEdgeLayer = foamEdge * kelvinDecay * (0.65 + 0.35 * kelvinEdge) * foamCadence * 0.52 * detail;
+
+    // Seed-driven dual-frequency micro interference inside the wake wash
+    float wakeMicroA = sin(qTail * 44.0 - uTime * 5.2 + seed * 12.0 + sideW * 7.0);
+    float wakeMicroB = sin(qTail * 27.0 + uTime * 3.4 - seed * 9.0 - sideW * 15.0);
+    float wakeMicro = wakeMicroA * wakeMicroB * 0.14 * detail * smoothstep(0.02, 0.18, qTail);
+
+    // Animated foam cadence sliding down the wake (wind-modulated flow speed)
+    float wakeFlow = uTime * 3.8 * (0.72 + 0.28 * windAmt);
+    float phase = qTail * 18.0 - wakeFlow + seedPhase;
+    float cadence = 0.62 + 0.38 * cos(phase - sideW * 5.0);
 
     // Center propeller wash turbulence near stern
-    float wash = exp(-side * side * 24.0) * (1.0 - smoothstep(0.0, 0.55, tail)) * 0.42;
+    float wash = exp(-sideW * sideW * 24.0) * (1.0 - smoothstep(0.0, 0.55, tail)) * 0.42;
 
     float envelope = smoothstep(0.0, 0.09, tail) * (1.0 - smoothstep(0.52, 1.0, tail));
-    float wakeMask = ((outerArm + innerArm) * cadence + wash) * envelope;
+    float wakeMask = ((outerArm + innerArm + foamEdgeLayer) * cadence + wash + wakeMicro) * envelope;
     float alpha = clamp(wakeMask * intensity * mix(0.66, 0.42, uNightFactor), 0.0, 0.78);
     if (alpha < 0.015) discard;
 
-    vec3 wakeCol = vColor * mix(1.0, 0.58, uNightFactor);
+    vec3 wakeCol = vColor * mix(1.0, 0.58, uNightFactor) * todMod;
     gl_FragColor = vec4(min(wakeCol, vec3(0.88)), alpha);
   }
 }
@@ -194,6 +364,11 @@ uniform float uTime;
 uniform float uWindSpeed;
 uniform float uNightOpacity;
 uniform float uShimmerOctaves;
+uniform vec2 uWindDir;
+uniform float uTimeOfDay;
+uniform float uShimmerGain;
+uniform float uShoreWash;
+uniform float uShorePhase;
 
 varying vec2 vUv;
 varying vec4 vParams;
@@ -201,6 +376,8 @@ varying vec3 vColor;
 
 void main() {
   if (uNightOpacity <= 0.005) discard;
+  // Low tier (shimmerOctaves = 0) is a zero-cost hard off in the shader itself
+  if (uShimmerOctaves < 0.5) discard;
 
   float phase = vParams.x;
   float lengthMeters = max(vParams.y, 4.0);
@@ -211,33 +388,53 @@ void main() {
   float along = clamp(vUv.y, 0.0, 1.0);
   float across = vUv.x * 2.0 - 1.0;
 
-  // Wind-driven horizontal water shear creating delicate horizontal shimmer ribbons
+  // Wind direction + speed drive horizontal water shear creating delicate shimmer ribbons
+  vec2 windVec = length(uWindDir) > 0.0001 ? normalize(uWindDir) : vec2(0.55, 0.83);
   float wind = clamp(uWindSpeed, 0.15, 3.5);
-  float t = uTime * shimmerSpeed * (0.65 + 0.35 * wind);
+  float octaves = clamp(uShimmerOctaves, 0.0, 4.0);
+  float detailGain = clamp(uShimmerGain, 0.0, 1.4);
+  float windAlong = windVec.x * 0.6 + windVec.y * 0.4;
+  float t = uTime * shimmerSpeed * (0.65 + 0.35 * wind) + windAlong * lengthMeters * 0.12;
   float wave1 = sin(along * lengthMeters * 0.72 + t + phase);
   float wave2 = sin(along * lengthMeters * 1.48 - t * 1.35 + phase * 2.13);
-  float wave3 = uShimmerOctaves > 2.5
+  float wave3 = octaves > 2.5
     ? sin(along * lengthMeters * 2.65 + t * 2.05 + phase * 3.7) * 0.45
     : 0.0;
+  float wave4 = octaves > 1.5
+    ? sin(along * lengthMeters * 3.91 - t * 2.7 + phase * 5.3 + windAlong * 1.7) * 0.22
+    : 0.0;
 
-  float shear = (wave1 * 0.24 + wave2 * 0.14 + wave3 * 0.08) * (0.35 + 0.65 * along) * clamp(wind * 0.6, 0.3, 1.3);
+  float shear = (wave1 * 0.24 + wave2 * 0.14 + wave3 * 0.08 + wave4 * 0.06) * (0.35 + 0.65 * along) * clamp(wind * 0.6, 0.3, 1.3);
   float qAlong = (floor(along * 28.0) + 0.5) / 28.0;
   float bandAcross = abs(across + shear);
 
   // Narrow tapered reflection filament
   float halfWidth = mix(0.28, 0.58, along);
-  float filament = exp(-pow(bandAcross / max(halfWidth, 0.1), 2.0));
+  float fk = bandAcross / max(halfWidth, 0.1);
+  float filament = exp(-fk * fk);
 
   // Fine broken horizontal reflection dashes (voxelized water facet sparkle)
   float facetWave = 0.54 + 0.46 * cos(qAlong * 42.0 - t * 1.9 + phase * 1.7);
   float shimmerPulse = 0.72 + 0.28 * sin(t * 0.85 + phase * 4.3);
 
+  // Shoreline lapping micro-waves anchored to the Xiangjiang bank profile via uShorePhase
+  float washBandK = along / 0.16;
+  float washBand = exp(-washBandK * washBandK);
+  float washBreaker = 0.5 + 0.5 * sin(uTime * (1.6 + 0.35 * wind) + uShorePhase + across * 2.2);
+  float washRipple = 0.5 + 0.5 * sin(along * 34.0 - uTime * 2.3 + uShorePhase * 1.7);
+  float shoreWash = washBand * (0.6 + 0.4 * washBreaker) * (0.55 + 0.45 * washRipple) * clamp(uShoreWash, 0.0, 1.0) * 0.42;
+
+  // Diurnal modulation: 1.0 at midnight -> 0.0 at noon
+  float diurnal = 0.5 + 0.5 * cos(clamp(uTimeOfDay, 0.0, 1.0) * 6.2831853);
+  float todMod = mix(0.86, 1.0, diurnal);
+
   float longitudinalFade = smoothstep(0.0, 0.08, along) * pow(1.0 - along, 1.35);
-  float alpha = filament * facetWave * shimmerPulse * longitudinalFade * baseOpacity * uNightOpacity;
+  float streakAlpha = filament * facetWave * shimmerPulse * longitudinalFade * baseOpacity * uNightOpacity * detailGain;
+  float alpha = streakAlpha + shoreWash * filament * baseOpacity * uNightOpacity;
   if (alpha < 0.012) discard;
 
   // Keep highlights tasteful and never fluorescent
-  vec3 tint = mix(vColor * 0.78, vColor * 1.06, facetWave * (1.0 - along * 0.5));
+  vec3 tint = mix(vColor * 0.78, vColor * 1.06, facetWave * (1.0 - along * 0.5)) * todMod;
   gl_FragColor = vec4(min(tint, vec3(0.88)), clamp(alpha, 0.0, 0.72));
 }
 `;
@@ -291,12 +488,184 @@ export function clampSrgbSaturation(hexOrColor, maxSaturation = SAFE_SRGB_SATURA
   return c;
 }
 
-function resolveQualityTier(tier) {
+export function sanitizeWaterQualityTier(tier) {
   const key = typeof tier === 'string' ? tier.trim().toLowerCase() : 'high';
-  if (Object.hasOwn(G4_WATER_MICRO_QUALITY_TIERS, key)) {
-    return { name: key, ...G4_WATER_MICRO_QUALITY_TIERS[key] };
+  const name = Object.hasOwn(G4_WATER_MICRO_QUALITY_TIERS, key) ? key : 'medium';
+  const base = G4_WATER_MICRO_QUALITY_TIERS[name];
+  const enabled = Boolean(base.enabled);
+  const result = { name, enabled };
+  for (const param of Object.keys(TIER_PARAM_BOUNDS)) {
+    const bounds = TIER_PARAM_BOUNDS[param];
+    let value = clampFinite(base[param], bounds.min, bounds.max, bounds.min);
+    if (bounds.integer) value = Math.round(value);
+    if (!enabled) value = bounds.min;
+    result[param] = value;
   }
-  return { name: 'medium', ...G4_WATER_MICRO_QUALITY_TIERS.medium };
+  return result;
+}
+
+function resolveQualityTier(tier) {
+  return sanitizeWaterQualityTier(tier);
+}
+
+function normalizeAtmosphereHour(hour, timeOfDay, isNight, isRainNight) {
+  if (Number.isFinite(hour)) return ((hour % 24) + 24) % 24;
+  if (typeof timeOfDay === 'number' && Number.isFinite(timeOfDay)) {
+    const t = timeOfDay;
+    if (t >= 0 && t <= 1) return t * 24;
+    return ((t % 24) + 24) % 24;
+  }
+  if (typeof timeOfDay === 'string') {
+    const key = timeOfDay.trim().toLowerCase();
+    if (key === 'day' || key === 'noon' || key === 'morning') return 12;
+    if (key === 'dusk' || key === 'evening' || key === 'sunset') return 19.2;
+    if (key === 'dawn' || key === 'sunrise') return 5.8;
+    if (key === 'night' || key === 'midnight') return 23;
+  }
+  if (isNight || isRainNight) return 23;
+  return 12;
+}
+
+function resolveWindDirectionVector(opts, phase01) {
+  let dx = NaN;
+  let dz = NaN;
+  const wd = opts.windDirection;
+  if (wd && typeof wd === 'object' && !Array.isArray(wd)) {
+    dx = Number.isFinite(wd.x) ? wd.x : NaN;
+    dz = Number.isFinite(wd.z) ? wd.z : NaN;
+  } else if (Array.isArray(wd) && wd.length >= 2) {
+    dx = Number.isFinite(wd[0]) ? wd[0] : NaN;
+    dz = Number.isFinite(wd[1]) ? wd[1] : NaN;
+  } else if (Number.isFinite(wd)) {
+    // Heading convention matches boats: dirX = sin(heading), dirZ = cos(heading)
+    dx = Math.sin(wd);
+    dz = Math.cos(wd);
+  }
+  if (!Number.isFinite(dx) && !Number.isFinite(dz)) {
+    if (Number.isFinite(opts.windDirX) || Number.isFinite(opts.windDirZ)) {
+      dx = Number.isFinite(opts.windDirX) ? opts.windDirX : 0;
+      dz = Number.isFinite(opts.windDirZ) ? opts.windDirZ : 0;
+    }
+  }
+  if (!Number.isFinite(dx)) dx = 0;
+  if (!Number.isFinite(dz)) dz = 0;
+  let len = Math.hypot(dx, dz);
+  if (!Number.isFinite(len) || len < 1e-4) {
+    // Deterministic prevailing Xiangjiang corridor wind (north-south channel, slight east drift)
+    const angle = 0.42 + 0.35 * Math.sin(phase01 * Math.PI * 2);
+    dx = Math.sin(angle);
+    dz = Math.cos(angle);
+    len = Math.hypot(dx, dz) || 1;
+  }
+  return { x: dx / len, z: dz / len };
+}
+
+// Deterministic wind-direction & time-of-day modulation for water shimmer / shore wash.
+// Low tier (waveDetail = 0 or shimmerOctaves = 0) resolves to exact zeros (zero overhead).
+export function computeWaterAtmosphereModulation(input = {}) {
+  const opts = input ?? {};
+  const hour = normalizeAtmosphereHour(
+    opts.hour,
+    opts.timeOfDay,
+    Boolean(opts.isNight),
+    Boolean(opts.isRainNight)
+  );
+  const phase01 = hour / 24;
+  const wind = resolveWindDirectionVector(opts, phase01);
+  const windStrength = clampFinite(opts.windSpeed, 0.15, 3.5, 1.0);
+  const windNorm = Math.min(windStrength, 2.0) / 2.0;
+  const waveDetail = clampFinite(opts.waveDetail, 0, 1, 0);
+  const shimmerOctaves = Math.round(clampFinite(opts.shimmerOctaves, 0, 4, 0));
+  const active = waveDetail > 0 && shimmerOctaves > 0;
+  // 1.0 at midnight -> 0.0 at noon
+  const diurnal = 0.5 + 0.5 * Math.cos(phase01 * Math.PI * 2);
+  const octaveFactor = 0.65 + 0.35 * Math.min(1, shimmerOctaves / 3);
+  const shimmerGain = active
+    ? clampFinite(
+        (0.78 + 0.22 * diurnal) *
+          (0.7 + 0.3 * windNorm) *
+          octaveFactor *
+          (0.75 + 0.25 * waveDetail),
+        0,
+        1.35,
+        0
+      )
+    : 0;
+  const shoreWashGain = active
+    ? clampFinite(
+        (0.45 + 0.55 * waveDetail) *
+          (0.55 + 0.45 * Math.min(1, shimmerOctaves / 3)) *
+          (0.6 + 0.4 * windNorm),
+        0,
+        1,
+        0
+      )
+    : 0;
+  const windShear = active
+    ? clampFinite((0.35 + 0.65 * windNorm) * (0.6 + 0.4 * waveDetail), 0, 1.5, 0)
+    : 0;
+  const windAlong = wind.x * 0.6 + wind.z * 0.4;
+  const shimmerPhaseOffset = active ? windAlong * 1.25 : 0;
+  return {
+    hour,
+    phase01,
+    diurnal,
+    active,
+    windDirX: wind.x,
+    windDirZ: wind.z,
+    windStrength,
+    windNorm,
+    windAlong,
+    windShear,
+    shimmerGain,
+    shoreWashGain,
+    shimmerPhaseOffset,
+  };
+}
+
+// Deterministic shoreline lapping micro-wave profile anchored to the sampled Xiangjiang bank rows.
+export function computeShorelineWashProfile(input = {}) {
+  const opts = input ?? {};
+  const waveDetail = clampFinite(opts.waveDetail, 0, 1, 0);
+  const shimmerOctaves = Math.round(clampFinite(opts.shimmerOctaves, 0, 4, 0));
+  const active = waveDetail > 0 && shimmerOctaves > 0;
+  const cameraPos = opts.cameraPos;
+  const camZ = Number.isFinite(cameraPos?.z) ? cameraPos.z : 0;
+  const bankRow = findNearestBankRow(camZ);
+  const westX = bankRow.minX;
+  const eastX = bankRow.maxX;
+  const rowZ = bankRow.z;
+  const riverWidth = Math.max(1, eastX - westX);
+  const camX = Number.isFinite(cameraPos?.x) ? cameraPos.x : (westX + eastX) * 0.5;
+  const nearestShoreDist = Math.min(Math.abs(camX - westX), Math.abs(camX - eastX));
+  const shoreProximity = clampFinite(1 - nearestShoreDist / Math.max(riverWidth * 0.5, 1), 0, 1, 0);
+  const windDirX = Number.isFinite(opts.windDirX) ? opts.windDirX : 0;
+  const windDirZ = Number.isFinite(opts.windDirZ) ? opts.windDirZ : 1;
+  const time = Number.isFinite(opts.time) ? opts.time : 0;
+  const windAlong = windDirX * 0.6 + windDirZ * 0.4;
+  const twoPi = Math.PI * 2;
+  const rawPhase = time * 0.85 + camZ * 0.017 + rowZ * 0.011 + windAlong * 1.1 + shoreProximity * 0.6;
+  const phase = active ? ((rawPhase % twoPi) + twoPi) % twoPi : 0;
+  const gain = active
+    ? clampFinite(
+        (0.4 + 0.6 * shoreProximity) *
+          (0.55 + 0.45 * waveDetail) *
+          (0.6 + 0.4 * Math.min(1, shimmerOctaves / 3)),
+        0,
+        1,
+        0
+      )
+    : 0;
+  return {
+    active,
+    gain,
+    phase,
+    anchorZ: rowZ,
+    westX,
+    eastX,
+    shoreProximity,
+    windAlong,
+  };
 }
 
 function createRng(seed) {
@@ -312,18 +681,9 @@ function createRng(seed) {
 
 function sampleXiangjiangBoundsNear(cameraPos) {
   const camZ = Number.isFinite(cameraPos?.z) ? cameraPos.z : 0;
-  let bestRow = XIANGJIANG_BANK_ANCHORS[0];
-  let bestDist = Infinity;
-  for (let i = 0; i < XIANGJIANG_BANK_ANCHORS.length; i += 1) {
-    const row = XIANGJIANG_BANK_ANCHORS[i];
-    const dist = Math.abs(row[0] - camZ);
-    if (dist < bestDist) {
-      bestDist = dist;
-      bestRow = row;
-    }
-  }
-  const westX = bestRow[1];
-  const eastX = bestRow[bestRow.length - 1];
+  const row = findNearestBankRow(camZ);
+  const westX = row.minX;
+  const eastX = row.maxX;
   const halfSpanZ = 180;
   return {
     minX: Math.min(westX, eastX),
@@ -405,8 +765,8 @@ function normalizeBoatInput(raw, index) {
 
 export function createG4WaterMicroDetail(options = {}) {
   const opts = options ?? {};
-  const waterY = Number.isFinite(opts.waterY) ? opts.waterY : DEFAULT_WATER_Y;
-  const baseWindSpeed = Number.isFinite(opts.windSpeed) ? opts.windSpeed : 1.0;
+  const waterY = clampFinite(opts.waterY, -1000, 1000, DEFAULT_WATER_Y);
+  const baseWindSpeed = clampFinite(opts.windSpeed, 0.1, 3.5, 1.0);
   const enableDefaultBoatWakes = opts.enableDefaultBoatWakes !== false;
   const customPuddleAreas = Array.isArray(opts.puddleAreas) ? opts.puddleAreas : null;
   const rng = createRng(opts.seed ?? DEFAULT_SEED);
@@ -469,7 +829,24 @@ export function createG4WaterMicroDetail(options = {}) {
   let lastIsRainNight = false;
   let lastNightOpacity = 0;
   let lastWindSpeed = baseWindSpeed;
-  let currentBounds = normalizeRiverBounds(opts.riverBounds, opts.cameraPos);
+  let currentBounds = qualityConfig.enabled ? normalizeRiverBounds(opts.riverBounds, opts.cameraPos) : null;
+  let lastAtmosphere = qualityConfig.enabled
+    ? computeWaterAtmosphereModulation({
+        windSpeed: baseWindSpeed,
+        waveDetail: qualityConfig.waveDetail,
+        shimmerOctaves: qualityConfig.shimmerOctaves,
+        isNight: true,
+      })
+    : ZERO_ATMOSPHERE;
+  let lastShoreWash = qualityConfig.enabled
+    ? computeShorelineWashProfile({
+        time: 0,
+        windDirX: lastAtmosphere.windDirX,
+        windDirZ: lastAtmosphere.windDirZ,
+        waveDetail: qualityConfig.waveDetail,
+        shimmerOctaves: qualityConfig.shimmerOctaves,
+      })
+    : ZERO_SHORE_WASH;
 
   const scratchDummy = new THREE.Object3D();
 
@@ -517,6 +894,63 @@ export function createG4WaterMicroDetail(options = {}) {
     root.visible = false;
   }
 
+  function applyMaterialUniforms() {
+    if (rippleWakeMaterial) {
+      const u = rippleWakeMaterial.uniforms;
+      u.uTime.value = safeUniformNumber(lastTime, 0);
+      u.uNightFactor.value = lastIsRainNight ? 1.0 : 0.0;
+      u.uWaveDetail.value = safeUniformNumber(qualityConfig.waveDetail, 0);
+      u.uVoxelRes.value = safeUniformNumber(qualityConfig.voxelRes, 8);
+      if (u.uWindDir) {
+        u.uWindDir.value.set(
+          safeUniformNumber(lastAtmosphere.windDirX, 0),
+          safeUniformNumber(lastAtmosphere.windDirZ, 1)
+        );
+      }
+      if (u.uWindStrength) u.uWindStrength.value = safeUniformNumber(lastAtmosphere.windStrength, baseWindSpeed);
+      if (u.uTimeOfDay) u.uTimeOfDay.value = safeUniformNumber(lastAtmosphere.phase01, 0);
+      if (u.uShoreWash) u.uShoreWash.value = safeUniformNumber(lastShoreWash.gain, 0);
+    }
+    if (neonStreakMaterial) {
+      const u = neonStreakMaterial.uniforms;
+      u.uTime.value = safeUniformNumber(lastTime, 0);
+      u.uWindSpeed.value = safeUniformNumber(lastWindSpeed, baseWindSpeed);
+      u.uNightOpacity.value = safeUniformNumber(lastNightOpacity, 0);
+      u.uShimmerOctaves.value = safeUniformNumber(qualityConfig.shimmerOctaves, 0);
+      if (u.uWindDir) {
+        u.uWindDir.value.set(
+          safeUniformNumber(lastAtmosphere.windDirX, 0),
+          safeUniformNumber(lastAtmosphere.windDirZ, 1)
+        );
+      }
+      if (u.uTimeOfDay) u.uTimeOfDay.value = safeUniformNumber(lastAtmosphere.phase01, 0);
+      if (u.uShimmerGain) u.uShimmerGain.value = safeUniformNumber(lastAtmosphere.shimmerGain, 0);
+      if (u.uShoreWash) u.uShoreWash.value = safeUniformNumber(lastShoreWash.gain, 0);
+      if (u.uShorePhase) u.uShorePhase.value = safeUniformNumber(lastShoreWash.phase, 0);
+    }
+  }
+
+  function areUniformsFinite() {
+    let ok = true;
+    for (const material of [rippleWakeMaterial, neonStreakMaterial]) {
+      if (!material?.uniforms) continue;
+      for (const key of Object.keys(material.uniforms)) {
+        const value = material.uniforms[key]?.value;
+        if (typeof value === 'number') {
+          if (!Number.isFinite(value) || !Number.isFinite(Math.fround(value))) ok = false;
+        } else if (value && typeof value === 'object' && 'x' in value && 'y' in value) {
+          if (
+            !Number.isFinite(value.x) || !Number.isFinite(Math.fround(value.x)) ||
+            !Number.isFinite(value.y) || !Number.isFinite(Math.fround(value.y))
+          ) {
+            ok = false;
+          }
+        }
+      }
+    }
+    return ok;
+  }
+
   function allocateGpuResources() {
     releaseGpuResources();
     if (disposed || !qualityConfig.enabled) {
@@ -551,6 +985,10 @@ export function createG4WaterMicroDetail(options = {}) {
           uNightFactor: { value: lastIsRainNight ? 1.0 : 0.0 },
           uWaveDetail: { value: qualityConfig.waveDetail },
           uVoxelRes: { value: qualityConfig.voxelRes },
+          uWindDir: { value: new THREE.Vector2(lastAtmosphere.windDirX, lastAtmosphere.windDirZ) },
+          uWindStrength: { value: lastAtmosphere.windStrength },
+          uTimeOfDay: { value: lastAtmosphere.phase01 },
+          uShoreWash: { value: lastShoreWash.gain },
         },
         transparent: true,
         depthWrite: false,
@@ -601,6 +1039,11 @@ export function createG4WaterMicroDetail(options = {}) {
           uWindSpeed: { value: lastWindSpeed },
           uNightOpacity: { value: lastNightOpacity },
           uShimmerOctaves: { value: qualityConfig.shimmerOctaves },
+          uWindDir: { value: new THREE.Vector2(lastAtmosphere.windDirX, lastAtmosphere.windDirZ) },
+          uTimeOfDay: { value: lastAtmosphere.phase01 },
+          uShimmerGain: { value: lastAtmosphere.shimmerGain },
+          uShoreWash: { value: lastShoreWash.gain },
+          uShorePhase: { value: lastShoreWash.phase },
         },
         transparent: true,
         depthWrite: false,
@@ -625,6 +1068,7 @@ export function createG4WaterMicroDetail(options = {}) {
     }
 
     allocatedBytes = computeInstancedMeshBytes(rippleWakeMesh) + computeInstancedMeshBytes(neonStreakMesh);
+    applyMaterialUniforms();
     root.visible = true;
   }
 
@@ -812,9 +1256,10 @@ export function createG4WaterMicroDetail(options = {}) {
       const cx = b.x - b.dirX * (b.length * 0.5);
       const cz = b.z - b.dirZ * (b.length * 0.5);
       const yaw = Math.atan2(-b.dirX, -b.dirZ);
+      const wakeQuadWidth = Math.max(b.width, b.length * 0.90);
       scratchDummy.position.set(cx, waterY + 0.025, cz);
       scratchDummy.rotation.set(0, yaw, 0);
-      scratchDummy.scale.set(b.width, 1, b.length);
+      scratchDummy.scale.set(wakeQuadWidth, 1, b.length);
       scratchDummy.updateMatrix();
       rippleWakeMesh.setMatrixAt(cursor, scratchDummy.matrix);
       const speedIntensity = THREE.MathUtils.clamp(b.speed / 6.0, 0.25, 1.0);
@@ -835,12 +1280,15 @@ export function createG4WaterMicroDetail(options = {}) {
   }
 
   function updateBoatWakes(boats, dt = 0) {
-    if (disposed) return 0;
+    if (disposed || !qualityConfig.enabled) {
+      activeWakesCount = 0;
+      return 0;
+    }
     externalBoatsMode = true;
     const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0;
     if (step > 0) {
       lastTime += step;
-      if (rippleWakeMaterial) rippleWakeMaterial.uniforms.uTime.value = lastTime;
+      if (rippleWakeMaterial) rippleWakeMaterial.uniforms.uTime.value = safeUniformNumber(lastTime, 0);
     }
 
     const list = Array.isArray(boats) ? boats : [];
@@ -867,11 +1315,18 @@ export function createG4WaterMicroDetail(options = {}) {
 
     if (!next.enabled) {
       releaseGpuResources();
+      lastAtmosphere = ZERO_ATMOSPHERE;
+      lastShoreWash = ZERO_SHORE_WASH;
+      lastNightOpacity = 0;
       return qualityConfig.name;
     }
 
     if (prevName !== next.name || !rippleWakeMesh || !neonStreakMesh) {
+      if (!currentBounds) {
+        currentBounds = normalizeRiverBounds(opts.riverBounds, opts.cameraPos);
+      }
       allocateGpuResources();
+      applyMaterialUniforms();
       rebuildNeonStreakSlots(currentBounds);
       syncRippleWakeMesh();
       if (neonStreakMesh) {
@@ -901,19 +1356,48 @@ export function createG4WaterMicroDetail(options = {}) {
       setQuality(s.qualityTier);
     }
 
-    const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0;
-    lastTime = Number.isFinite(s.time) ? s.time : lastTime + step;
-    lastIsRainNight = Boolean(s.isRainNight);
-    const isNight = Boolean(s.isNight || s.isRainNight);
-    lastWindSpeed = Number.isFinite(s.windSpeed) ? Math.max(0.1, s.windSpeed) : baseWindSpeed;
-    currentBounds = normalizeRiverBounds(s.riverBounds, s.cameraPos);
-
     if (!qualityConfig.enabled) {
+      // Low tier: zero-cost off, short-circuit immediately before any bounds normalization or modulation math
+      lastAtmosphere = ZERO_ATMOSPHERE;
+      lastShoreWash = ZERO_SHORE_WASH;
+      lastNightOpacity = 0;
       activeRipplesCount = 0;
       activeWakesCount = 0;
       activeNeonStreaksCount = 0;
+      root.visible = false;
       return;
     }
+
+    const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0;
+    lastTime = Number.isFinite(s.time) && Number.isFinite(Math.fround(s.time))
+      ? safeUniformNumber(s.time, lastTime)
+      : lastTime + step;
+    lastIsRainNight = Boolean(s.isRainNight);
+    const isNight = Boolean(s.isNight || s.isRainNight);
+    lastWindSpeed = clampFinite(s.windSpeed, 0.1, 3.5, baseWindSpeed);
+    currentBounds = normalizeRiverBounds(s.riverBounds, s.cameraPos);
+
+    // Deterministic wind-direction & time-of-day modulation (tiered by waveDetail / shimmerOctaves)
+    lastAtmosphere = computeWaterAtmosphereModulation({
+      windSpeed: lastWindSpeed,
+      windDirection: s.windDirection,
+      windDirX: s.windDirX,
+      windDirZ: s.windDirZ,
+      hour: s.hour,
+      timeOfDay: s.timeOfDay,
+      isNight,
+      isRainNight: lastIsRainNight,
+      waveDetail: qualityConfig.waveDetail,
+      shimmerOctaves: qualityConfig.shimmerOctaves,
+    });
+    lastShoreWash = computeShorelineWashProfile({
+      cameraPos: s.cameraPos,
+      time: lastTime,
+      windDirX: lastAtmosphere.windDirX,
+      windDirZ: lastAtmosphere.windDirZ,
+      waveDetail: qualityConfig.waveDetail,
+      shimmerOctaves: qualityConfig.shimmerOctaves,
+    });
 
     // 1. Raindrop ripple lifecycle (active only during rain night or explicit rainIntensity > 0)
     const rainActive = lastIsRainNight || (Number.isFinite(s.rainIntensity) && s.rainIntensity > 0.05);
@@ -963,24 +1447,14 @@ export function createG4WaterMicroDetail(options = {}) {
       boatWakes = buildDefaultBoatWakes(currentBounds, lastTime);
     }
 
-    if (rippleWakeMaterial) {
-      rippleWakeMaterial.uniforms.uTime.value = lastTime;
-      rippleWakeMaterial.uniforms.uNightFactor.value = isNight ? 1.0 : 0.0;
-      rippleWakeMaterial.uniforms.uWaveDetail.value = qualityConfig.waveDetail;
-      rippleWakeMaterial.uniforms.uVoxelRes.value = qualityConfig.voxelRes;
-    }
-    syncRippleWakeMesh();
-
     // 3. Shoreline neon reflection shimmer streaks (visible on rain-night / night)
     const targetNightOpacity = lastIsRainNight ? 1.0 : (isNight ? 0.78 : 0.0);
     lastNightOpacity = targetNightOpacity;
 
-    if (neonStreakMesh && neonStreakMaterial) {
-      neonStreakMaterial.uniforms.uTime.value = lastTime;
-      neonStreakMaterial.uniforms.uWindSpeed.value = lastWindSpeed;
-      neonStreakMaterial.uniforms.uNightOpacity.value = lastNightOpacity;
-      neonStreakMaterial.uniforms.uShimmerOctaves.value = qualityConfig.shimmerOctaves;
+    applyMaterialUniforms();
+    syncRippleWakeMesh();
 
+    if (neonStreakMesh) {
       if (lastNightOpacity > 0.005) {
         rebuildNeonStreakSlots(currentBounds);
         neonStreakMesh.count = neonSlots.length;
@@ -1000,10 +1474,24 @@ export function createG4WaterMicroDetail(options = {}) {
     if (disposed) return;
     releaseGpuResources();
     boatWakes = [];
+    ripples.length = 0;
+    neonSlots.length = 0;
+    neonLayoutKey = '';
+    externalBoatsMode = false;
+    lastAtmosphere = ZERO_ATMOSPHERE;
+    lastShoreWash = ZERO_SHORE_WASH;
+    lastTime = 0;
+    lastIsRainNight = false;
+    lastNightOpacity = 0;
+    lastWindSpeed = baseWindSpeed;
     if (attachedScene && typeof attachedScene.remove === 'function') {
       attachedScene.remove(root);
     }
+    if (root.parent && typeof root.parent.remove === 'function') {
+      root.parent.remove(root);
+    }
     attachedScene = null;
+    root.visible = false;
     disposed = true;
   }
 
@@ -1036,6 +1524,16 @@ export function createG4WaterMicroDetail(options = {}) {
       attached: Boolean(attachedScene && !disposed),
       disposed,
       maxSrgbSaturation: Number(maxSrgbSaturation.toFixed(4)),
+      windDirX: Number(lastAtmosphere.windDirX.toFixed(4)),
+      windDirZ: Number(lastAtmosphere.windDirZ.toFixed(4)),
+      windStrength: Number(lastAtmosphere.windStrength.toFixed(4)),
+      timeOfDayPhase: Number(lastAtmosphere.phase01.toFixed(4)),
+      diurnalFactor: Number(lastAtmosphere.diurnal.toFixed(4)),
+      shimmerGain: Number(lastAtmosphere.shimmerGain.toFixed(4)),
+      shoreWashGain: Number(lastShoreWash.gain.toFixed(4)),
+      shoreWashPhase: Number(lastShoreWash.phase.toFixed(4)),
+      shoreAnchorZ: Number(lastShoreWash.anchorZ.toFixed(2)),
+      uniformsValid: areUniformsFinite(),
     };
   }
 
@@ -1043,6 +1541,8 @@ export function createG4WaterMicroDetail(options = {}) {
   if (qualityConfig.enabled) {
     allocateGpuResources();
     rebuildNeonStreakSlots(currentBounds);
+  } else {
+    root.visible = false;
   }
 
   return {

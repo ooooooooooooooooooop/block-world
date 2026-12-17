@@ -22,7 +22,7 @@ const stampVisualIds = [
 const shellPaths = [
   './', './styles.css', './manifest.webmanifest',
   // Unbuilt development server fallback; build replaces the entire array.
-  .../* buildModules */ ['./src/app.mjs','./src/pwa.mjs','./src/city-context.mjs','./src/profile-portable.mjs','./src/online-client.mjs',
+  .../* buildModules */ ['./src/app.mjs','./src/pwa.mjs','./src/city-context.mjs','./src/spawn-presets.mjs','./src/entry-intent.mjs','./src/room-invitation.mjs','./src/profile-portable.mjs','./src/online-client.mjs',
   './src/chunk-streaming.mjs',
   './src/chunk-worker.mjs', './src/chunk-pipeline.mjs',
   './src/frame-budget.mjs', './src/frame-metrics.mjs',
@@ -47,7 +47,7 @@ const shellPaths = [
   './src/economy-core.mjs', './src/economy-store.mjs', './src/economy-catalog.mjs', './src/economy-ui.mjs',
   './src/changsha-milktea.mjs', './src/noodle-shop.mjs',
   './src/activity-coordinator.mjs', './src/overlay-manager.mjs',
-  './src/driver-session.mjs', './src/housing-catalog.mjs', './src/garage-runtime.mjs', './src/beta-diagnostics.mjs',
+  './src/driver-session.mjs', './src/housing-catalog.mjs', './src/home-furniture.mjs', './src/garage-runtime.mjs', './src/beta-diagnostics.mjs',
   './src/venue-registry.mjs', './src/venue-runtime.mjs', './src/night-market.mjs',
   './src/street-orders.mjs', './src/street-tricks.mjs', './src/street-toys.mjs', './src/street-toy-visuals.mjs',
   './src/scooter-contract.mjs', './src/scooter-model.mjs', './src/scooter-session.mjs',

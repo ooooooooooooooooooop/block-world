@@ -1,0 +1,2593 @@
+{
+  "schemaVersion": "changsha-transit/v1",
+  "source": {
+    "osmPbf": "data/raw/hunan-latest.osm.pbf",
+    "osmPbfSha256": "5ae1fd3bc001dccd65600c911d5aef7443463cba2434d1ff88926d9e65cd8d62",
+    "worldManifest": "data/world-manifest.json",
+    "origin": {
+      "lon": 113.0,
+      "lat": 28.2
+    },
+    "worldBounds": {
+      "minX": -19760.599744054267,
+      "maxX": 10337.45656388699,
+      "minZ": -13662.310476086353,
+      "maxZ": 23570.679048575465
+    }
+  },
+  "airport": {
+    "name": "长沙黄花国际机场",
+    "nameEn": "Changsha Huanghua International Airport",
+    "iata": "CSX",
+    "icao": "ZGHA",
+    "osmType": "relation",
+    "osmId": 16735999,
+    "sourceTag": "osm-mapped",
+    "terminals": [
+      {
+        "id": "t1",
+        "code": "T1",
+        "name": "长沙黄花国际机场T1航站楼",
+        "nameEn": "Terminal 1",
+        "osmType": "way",
+        "osmId": 412477354,
+        "lon": 113.214591,
+        "lat": 28.196274,
+        "world": {
+          "x": 21029.19,
+          "z": 414.313
+        },
+        "outOfBounds": true,
+        "sourceTag": "osm-mapped"
+      },
+      {
+        "id": "t2",
+        "code": "T2",
+        "name": "长沙黄花国际机场T2航站楼",
+        "nameEn": "Terminal 2",
+        "osmType": "way",
+        "osmId": 412477358,
+        "lon": 113.214721,
+        "lat": 28.189992,
+        "world": {
+          "x": 21041.93,
+          "z": 1112.84
+        },
+        "outOfBounds": true,
+        "sourceTag": "osm-mapped"
+      },
+      {
+        "id": "t3",
+        "code": "T3",
+        "name": "长沙黄花国际机场T3航站楼",
+        "nameEn": "Terminal 3",
+        "osmType": "way",
+        "osmId": 1292584043,
+        "lon": 113.234601,
+        "lat": 28.17984,
+        "world": {
+          "x": 22990.102,
+          "z": 2241.693
+        },
+        "outOfBounds": true,
+        "sourceTag": "osm-mapped"
+      }
+    ],
+    "runways": [
+      {
+        "id": "rwy-18R-36L",
+        "ref": "18R/36L",
+        "osmType": "way",
+        "osmId": 412477302,
+        "sourceTag": "osm-mapped",
+        "surface": "asphalt",
+        "lengthMeters": 3200.0,
+        "widthMeters": 45.0,
+        "construction": false,
+        "active": true,
+        "azimuthDeg": 176.87,
+        "reciprocalAzimuthDeg": 356.87,
+        "start": {
+          "lon": 113.218705,
+          "lat": 28.206203,
+          "world": {
+            "x": 21432.348,
+            "z": -689.743
+          },
+          "outOfBounds": true
+        },
+        "end": {
+          "lon": 113.220492,
+          "lat": 28.177373,
+          "world": {
+            "x": 21607.468,
+            "z": 2516.011
+          },
+          "outOfBounds": true
+        },
+        "center": {
+          "lon": 113.219598,
+          "lat": 28.191788,
+          "world": {
+            "x": 21519.859,
+            "z": 913.134
+          },
+          "outOfBounds": true
+        }
+      },
+      {
+        "id": "rwy-18L-36R",
+        "ref": "18L/36R",
+        "osmType": "way",
+        "osmId": 472230121,
+        "sourceTag": "osm-mapped",
+        "surface": "concrete",
+        "lengthMeters": 3800.0,
+        "widthMeters": 60.0,
+        "construction": false,
+        "active": true,
+        "azimuthDeg": 176.86,
+        "reciprocalAzimuthDeg": 356.86,
+        "start": {
+          "lon": 113.22241,
+          "lat": 28.209097,
+          "world": {
+            "x": 21795.426,
+            "z": -1011.542
+          },
+          "outOfBounds": true
+        },
+        "end": {
+          "lon": 113.224543,
+          "lat": 28.174873,
+          "world": {
+            "x": 22004.452,
+            "z": 2793.999
+          },
+          "outOfBounds": true
+        },
+        "center": {
+          "lon": 113.223477,
+          "lat": 28.191985,
+          "world": {
+            "x": 21899.988,
+            "z": 891.229
+          },
+          "outOfBounds": true
+        }
+      },
+      {
+        "id": "rwy-01-19",
+        "ref": "01/19",
+        "osmType": "way",
+        "osmId": 1292584044,
+        "sourceTag": "osm-mapped",
+        "surface": "unknown",
+        "lengthMeters": 3784.3,
+        "widthMeters": 45.0,
+        "construction": true,
+        "active": false,
+        "azimuthDeg": 176.93,
+        "reciprocalAzimuthDeg": 356.93,
+        "start": {
+          "lon": 113.24327,
+          "lat": 28.201359,
+          "world": {
+            "x": 23839.635,
+            "z": -151.114
+          },
+          "outOfBounds": true
+        },
+        "end": {
+          "lon": 113.245335,
+          "lat": 28.167375,
+          "world": {
+            "x": 24041.998,
+            "z": 3627.739
+          },
+          "outOfBounds": true
+        },
+        "center": {
+          "lon": 113.244303,
+          "lat": 28.184367,
+          "world": {
+            "x": 23940.865,
+            "z": 1738.313
+          },
+          "outOfBounds": true
+        }
+      }
+    ]
+  },
+  "maglev": {
+    "name": "长沙磁浮快线",
+    "nameEn": "Changsha Maglev Express",
+    "colour": "#F891A5",
+    "osmType": "relation",
+    "osmId": 16054767,
+    "routeMasterOsmId": 10084252,
+    "sourceTag": "osm-mapped",
+    "stations": [
+      {
+        "id": "maglev-south",
+        "name": "磁浮高铁站",
+        "nameEn": "Changshanan Maglev Station",
+        "osmType": "node",
+        "osmId": 9189809827,
+        "lon": 113.061514,
+        "lat": 28.15183,
+        "world": {
+          "x": 6028.163,
+          "z": 5356.267
+        },
+        "outOfBounds": false,
+        "sourceTag": "osm-mapped",
+        "distanceFromStartMeters": 85.17
+      },
+      {
+        "id": "maglev-langli",
+        "name": "磁浮㮾梨",
+        "nameEn": "Langli Maglev Station",
+        "osmType": "node",
+        "osmId": 4169334183,
+        "lon": 113.127444,
+        "lat": 28.163567,
+        "world": {
+          "x": 12489.08,
+          "z": 4051.17
+        },
+        "outOfBounds": true,
+        "sourceTag": "osm-mapped",
+        "distanceFromStartMeters": 7683.46
+      },
+      {
+        "id": "maglev-airport",
+        "name": "磁浮机场站",
+        "nameEn": "Huanghua Airport Maglev Station",
+        "osmType": "node",
+        "osmId": 9189809825,
+        "lon": 113.213089,
+        "lat": 28.19484,
+        "world": {
+          "x": 20881.999,
+          "z": 573.767
+        },
+        "outOfBounds": true,
+        "sourceTag": "osm-mapped",
+        "distanceFromStartMeters": 18606.62
+      }
+    ],
+    "track": {
+      "totalLengthMeters": 18619.08,
+      "inBoundsLengthMeters": 5461.02,
+      "outOfBoundsLengthMeters": 13158.06,
+      "worldEntryBoundary": {
+        "x": 10337.457,
+        "z": 4198.536,
+        "lon": 113.105488,
+        "lat": 28.162242,
+        "distanceMeters": 5461.02,
+        "sourceTag": "osm-mapped"
+      },
+      "pointCount": 208,
+      "points": [
+        {
+          "lon": 113.06149,
+          "lat": 28.152599,
+          "world": {
+            "x": 6025.811,
+            "z": 5270.758
+          },
+          "distanceMeters": 0.0,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.061566,
+          "lat": 28.151836,
+          "world": {
+            "x": 6033.259,
+            "z": 5355.6
+          },
+          "distanceMeters": 85.17,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.061617,
+          "lat": 28.151285,
+          "world": {
+            "x": 6038.257,
+            "z": 5416.868
+          },
+          "distanceMeters": 146.64,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.06149,
+          "lat": 28.152599,
+          "world": {
+            "x": 6025.811,
+            "z": 5270.758
+          },
+          "distanceMeters": 293.28,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.061512,
+          "lat": 28.152987,
+          "world": {
+            "x": 6027.967,
+            "z": 5227.614
+          },
+          "distanceMeters": 336.48,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.061526,
+          "lat": 28.153306,
+          "world": {
+            "x": 6029.339,
+            "z": 5192.143
+          },
+          "distanceMeters": 371.98,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.061536,
+          "lat": 28.153687,
+          "world": {
+            "x": 6030.319,
+            "z": 5149.778
+          },
+          "distanceMeters": 414.35,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.061533,
+          "lat": 28.153921,
+          "world": {
+            "x": 6030.025,
+            "z": 5123.758
+          },
+          "distanceMeters": 440.37,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.061485,
+          "lat": 28.154238,
+          "world": {
+            "x": 6025.321,
+            "z": 5088.509
+          },
+          "distanceMeters": 475.94,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.061418,
+          "lat": 28.154597,
+          "world": {
+            "x": 6018.756,
+            "z": 5048.59
+          },
+          "distanceMeters": 516.39,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.061373,
+          "lat": 28.1549,
+          "world": {
+            "x": 6014.346,
+            "z": 5014.898
+          },
+          "distanceMeters": 550.37,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.061284,
+          "lat": 28.155449,
+          "world": {
+            "x": 6005.624,
+            "z": 4953.852
+          },
+          "distanceMeters": 612.04,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.061169,
+          "lat": 28.156022,
+          "world": {
+            "x": 5994.355,
+            "z": 4890.137
+          },
+          "distanceMeters": 676.74,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.061096,
+          "lat": 28.156339,
+          "world": {
+            "x": 5987.201,
+            "z": 4854.888
+          },
+          "distanceMeters": 712.71,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.061035,
+          "lat": 28.156675,
+          "world": {
+            "x": 5981.223,
+            "z": 4817.527
+          },
+          "distanceMeters": 750.55,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.060994,
+          "lat": 28.156982,
+          "world": {
+            "x": 5977.205,
+            "z": 4783.39
+          },
+          "distanceMeters": 784.92,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.060957,
+          "lat": 28.157245,
+          "world": {
+            "x": 5973.579,
+            "z": 4754.146
+          },
+          "distanceMeters": 814.39,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.060909,
+          "lat": 28.157491,
+          "world": {
+            "x": 5968.875,
+            "z": 4726.792
+          },
+          "distanceMeters": 842.14,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.060831,
+          "lat": 28.15786,
+          "world": {
+            "x": 5961.232,
+            "z": 4685.761
+          },
+          "distanceMeters": 883.88,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.060777,
+          "lat": 28.158117,
+          "world": {
+            "x": 5955.94,
+            "z": 4657.184
+          },
+          "distanceMeters": 912.94,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.060769,
+          "lat": 28.158295,
+          "world": {
+            "x": 5955.156,
+            "z": 4637.391
+          },
+          "distanceMeters": 932.75,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.060774,
+          "lat": 28.158505,
+          "world": {
+            "x": 5955.646,
+            "z": 4614.04
+          },
+          "distanceMeters": 956.11,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.060799,
+          "lat": 28.158668,
+          "world": {
+            "x": 5958.096,
+            "z": 4595.915
+          },
+          "distanceMeters": 974.4,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.060844,
+          "lat": 28.158862,
+          "world": {
+            "x": 5962.506,
+            "z": 4574.343
+          },
+          "distanceMeters": 996.42,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.060911,
+          "lat": 28.159068,
+          "world": {
+            "x": 5969.071,
+            "z": 4551.437
+          },
+          "distanceMeters": 1020.25,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.061003,
+          "lat": 28.159245,
+          "world": {
+            "x": 5978.087,
+            "z": 4531.755
+          },
+          "distanceMeters": 1041.9,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.061107,
+          "lat": 28.159397,
+          "world": {
+            "x": 5988.279,
+            "z": 4514.854
+          },
+          "distanceMeters": 1061.63,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.061255,
+          "lat": 28.159574,
+          "world": {
+            "x": 6002.782,
+            "z": 4495.172
+          },
+          "distanceMeters": 1086.09,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.061408,
+          "lat": 28.159723,
+          "world": {
+            "x": 6017.776,
+            "z": 4478.604
+          },
+          "distanceMeters": 1108.44,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.061582,
+          "lat": 28.15986,
+          "world": {
+            "x": 6034.827,
+            "z": 4463.371
+          },
+          "distanceMeters": 1131.31,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.061778,
+          "lat": 28.159971,
+          "world": {
+            "x": 6054.034,
+            "z": 4451.028
+          },
+          "distanceMeters": 1154.14,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.061955,
+          "lat": 28.160052,
+          "world": {
+            "x": 6071.38,
+            "z": 4442.021
+          },
+          "distanceMeters": 1173.69,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.06214,
+          "lat": 28.16012,
+          "world": {
+            "x": 6089.509,
+            "z": 4434.46
+          },
+          "distanceMeters": 1193.34,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.062357,
+          "lat": 28.160177,
+          "world": {
+            "x": 6110.774,
+            "z": 4428.122
+          },
+          "distanceMeters": 1215.54,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.062636,
+          "lat": 28.160224,
+          "world": {
+            "x": 6138.116,
+            "z": 4422.896
+          },
+          "distanceMeters": 1243.39,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.062732,
+          "lat": 28.160225,
+          "world": {
+            "x": 6147.523,
+            "z": 4422.784
+          },
+          "distanceMeters": 1252.8,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.06285,
+          "lat": 28.160227,
+          "world": {
+            "x": 6159.087,
+            "z": 4422.562
+          },
+          "distanceMeters": 1264.37,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.063491,
+          "lat": 28.160239,
+          "world": {
+            "x": 6221.903,
+            "z": 4421.228
+          },
+          "distanceMeters": 1327.22,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.064798,
+          "lat": 28.16025,
+          "world": {
+            "x": 6349.984,
+            "z": 4420.004
+          },
+          "distanceMeters": 1455.36,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.066901,
+          "lat": 28.160227,
+          "world": {
+            "x": 6556.071,
+            "z": 4422.562
+          },
+          "distanceMeters": 1661.53,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.06803,
+          "lat": 28.160213,
+          "world": {
+            "x": 6666.709,
+            "z": 4424.119
+          },
+          "distanceMeters": 1772.23,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.068419,
+          "lat": 28.160206,
+          "world": {
+            "x": 6704.83,
+            "z": 4424.897
+          },
+          "distanceMeters": 1810.37,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.068762,
+          "lat": 28.160203,
+          "world": {
+            "x": 6738.443,
+            "z": 4425.231
+          },
+          "distanceMeters": 1844.0,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.070787,
+          "lat": 28.160215,
+          "world": {
+            "x": 6936.886,
+            "z": 4423.896
+          },
+          "distanceMeters": 2042.52,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.072836,
+          "lat": 28.160203,
+          "world": {
+            "x": 7137.681,
+            "z": 4425.231
+          },
+          "distanceMeters": 2243.39,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.073802,
+          "lat": 28.16021,
+          "world": {
+            "x": 7232.346,
+            "z": 4424.452
+          },
+          "distanceMeters": 2338.09,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.074118,
+          "lat": 28.160215,
+          "world": {
+            "x": 7263.313,
+            "z": 4423.896
+          },
+          "distanceMeters": 2369.08,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.074752,
+          "lat": 28.160243,
+          "world": {
+            "x": 7325.442,
+            "z": 4420.783
+          },
+          "distanceMeters": 2431.31,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.075234,
+          "lat": 28.160279,
+          "world": {
+            "x": 7372.677,
+            "z": 4416.78
+          },
+          "distanceMeters": 2478.73,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.075607,
+          "lat": 28.160319,
+          "world": {
+            "x": 7409.23,
+            "z": 4412.332
+          },
+          "distanceMeters": 2515.57,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.078386,
+          "lat": 28.160638,
+          "world": {
+            "x": 7681.562,
+            "z": 4376.861
+          },
+          "distanceMeters": 2790.3,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.07874,
+          "lat": 28.160683,
+          "world": {
+            "x": 7716.253,
+            "z": 4371.857
+          },
+          "distanceMeters": 2825.36,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.079014,
+          "lat": 28.160735,
+          "world": {
+            "x": 7743.104,
+            "z": 4366.075
+          },
+          "distanceMeters": 2852.84,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.079319,
+          "lat": 28.160811,
+          "world": {
+            "x": 7772.993,
+            "z": 4357.624
+          },
+          "distanceMeters": 2883.91,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.079748,
+          "lat": 28.160936,
+          "world": {
+            "x": 7815.033,
+            "z": 4343.725
+          },
+          "distanceMeters": 2928.2,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.080373,
+          "lat": 28.161142,
+          "world": {
+            "x": 7876.281,
+            "z": 4320.818
+          },
+          "distanceMeters": 2993.61,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.080507,
+          "lat": 28.161187,
+          "world": {
+            "x": 7889.413,
+            "z": 4315.815
+          },
+          "distanceMeters": 3007.67,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.0808,
+          "lat": 28.161251,
+          "world": {
+            "x": 7918.126,
+            "z": 4308.698
+          },
+          "distanceMeters": 3037.26,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.08113,
+          "lat": 28.161305,
+          "world": {
+            "x": 7950.465,
+            "z": 4302.694
+          },
+          "distanceMeters": 3070.17,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.081516,
+          "lat": 28.161352,
+          "world": {
+            "x": 7988.292,
+            "z": 4297.467
+          },
+          "distanceMeters": 3108.36,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.081779,
+          "lat": 28.161376,
+          "world": {
+            "x": 8014.065,
+            "z": 4294.799
+          },
+          "distanceMeters": 3134.28,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.08212,
+          "lat": 28.161395,
+          "world": {
+            "x": 8047.481,
+            "z": 4292.686
+          },
+          "distanceMeters": 3167.78,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.085448,
+          "lat": 28.1616,
+          "world": {
+            "x": 8373.614,
+            "z": 4269.891
+          },
+          "distanceMeters": 3494.83,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.086113,
+          "lat": 28.161643,
+          "world": {
+            "x": 8438.782,
+            "z": 4265.11
+          },
+          "distanceMeters": 3560.19,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.088165,
+          "lat": 28.161757,
+          "world": {
+            "x": 8639.871,
+            "z": 4252.433
+          },
+          "distanceMeters": 3761.75,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.090539,
+          "lat": 28.161898,
+          "world": {
+            "x": 8872.515,
+            "z": 4236.755
+          },
+          "distanceMeters": 3995.01,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.091837,
+          "lat": 28.161958,
+          "world": {
+            "x": 8999.714,
+            "z": 4230.083
+          },
+          "distanceMeters": 4122.43,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.098816,
+          "lat": 28.162092,
+          "world": {
+            "x": 9683.633,
+            "z": 4215.183
+          },
+          "distanceMeters": 4806.75,
+          "outOfBounds": false,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.105768,
+          "lat": 28.162248,
+          "world": {
+            "x": 10364.905,
+            "z": 4197.837
+          },
+          "distanceMeters": 5488.48,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.110983,
+          "lat": 28.162345,
+          "world": {
+            "x": 10875.958,
+            "z": 4187.051
+          },
+          "distanceMeters": 5999.83,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.112374,
+          "lat": 28.16237,
+          "world": {
+            "x": 11012.271,
+            "z": 4184.271
+          },
+          "distanceMeters": 6136.22,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.11598,
+          "lat": 28.162438,
+          "world": {
+            "x": 11365.647,
+            "z": 4176.71
+          },
+          "distanceMeters": 6489.8,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.120508,
+          "lat": 28.162506,
+          "world": {
+            "x": 11809.375,
+            "z": 4169.148
+          },
+          "distanceMeters": 6933.75,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.123737,
+          "lat": 28.162518,
+          "world": {
+            "x": 12125.806,
+            "z": 4167.814
+          },
+          "distanceMeters": 7250.29,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.125049,
+          "lat": 28.16247,
+          "world": {
+            "x": 12254.378,
+            "z": 4173.151
+          },
+          "distanceMeters": 7379.02,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.12557,
+          "lat": 28.162443,
+          "world": {
+            "x": 12305.434,
+            "z": 4176.154
+          },
+          "distanceMeters": 7430.18,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.126182,
+          "lat": 28.162422,
+          "world": {
+            "x": 12365.408,
+            "z": 4178.489
+          },
+          "distanceMeters": 7490.22,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.126387,
+          "lat": 28.162429,
+          "world": {
+            "x": 12385.497,
+            "z": 4177.71
+          },
+          "distanceMeters": 7510.34,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.126596,
+          "lat": 28.162466,
+          "world": {
+            "x": 12405.979,
+            "z": 4173.596
+          },
+          "distanceMeters": 7531.23,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.126732,
+          "lat": 28.162517,
+          "world": {
+            "x": 12419.306,
+            "z": 4167.925
+          },
+          "distanceMeters": 7545.72,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.126847,
+          "lat": 28.16257,
+          "world": {
+            "x": 12430.576,
+            "z": 4162.032
+          },
+          "distanceMeters": 7558.44,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.126918,
+          "lat": 28.162614,
+          "world": {
+            "x": 12437.534,
+            "z": 4157.139
+          },
+          "distanceMeters": 7566.95,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.127008,
+          "lat": 28.162688,
+          "world": {
+            "x": 12446.353,
+            "z": 4148.911
+          },
+          "distanceMeters": 7579.01,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.127129,
+          "lat": 28.1628,
+          "world": {
+            "x": 12458.211,
+            "z": 4136.457
+          },
+          "distanceMeters": 7596.21,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.127231,
+          "lat": 28.162933,
+          "world": {
+            "x": 12468.206,
+            "z": 4121.668
+          },
+          "distanceMeters": 7614.07,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.127293,
+          "lat": 28.163058,
+          "world": {
+            "x": 12474.282,
+            "z": 4107.769
+          },
+          "distanceMeters": 7629.24,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.127413,
+          "lat": 28.163534,
+          "world": {
+            "x": 12486.042,
+            "z": 4054.84
+          },
+          "distanceMeters": 7683.46,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.127558,
+          "lat": 28.164113,
+          "world": {
+            "x": 12500.251,
+            "z": 3990.458
+          },
+          "distanceMeters": 7749.39,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.127638,
+          "lat": 28.164518,
+          "world": {
+            "x": 12508.091,
+            "z": 3945.424
+          },
+          "distanceMeters": 7795.1,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.127944,
+          "lat": 28.165759,
+          "world": {
+            "x": 12538.078,
+            "z": 3807.431
+          },
+          "distanceMeters": 7936.32,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.128241,
+          "lat": 28.167068,
+          "world": {
+            "x": 12567.183,
+            "z": 3661.876
+          },
+          "distanceMeters": 8084.75,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.128594,
+          "lat": 28.168665,
+          "world": {
+            "x": 12601.776,
+            "z": 3484.298
+          },
+          "distanceMeters": 8265.67,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129268,
+          "lat": 28.171557,
+          "world": {
+            "x": 12667.826,
+            "z": 3162.722
+          },
+          "distanceMeters": 8593.97,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129429,
+          "lat": 28.172201,
+          "world": {
+            "x": 12683.603,
+            "z": 3091.112
+          },
+          "distanceMeters": 8667.29,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129579,
+          "lat": 28.172874,
+          "world": {
+            "x": 12698.302,
+            "z": 3016.278
+          },
+          "distanceMeters": 8743.56,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129723,
+          "lat": 28.173719,
+          "world": {
+            "x": 12712.414,
+            "z": 2922.318
+          },
+          "distanceMeters": 8838.57,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129802,
+          "lat": 28.174312,
+          "world": {
+            "x": 12720.156,
+            "z": 2856.379
+          },
+          "distanceMeters": 8904.96,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129878,
+          "lat": 28.175101,
+          "world": {
+            "x": 12727.603,
+            "z": 2768.646
+          },
+          "distanceMeters": 8993.01,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129878,
+          "lat": 28.175655,
+          "world": {
+            "x": 12727.603,
+            "z": 2707.044
+          },
+          "distanceMeters": 9054.61,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129871,
+          "lat": 28.176316,
+          "world": {
+            "x": 12726.917,
+            "z": 2633.544
+          },
+          "distanceMeters": 9128.12,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129847,
+          "lat": 28.17661,
+          "world": {
+            "x": 12724.566,
+            "z": 2600.853
+          },
+          "distanceMeters": 9160.89,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129761,
+          "lat": 28.177496,
+          "world": {
+            "x": 12716.138,
+            "z": 2502.334
+          },
+          "distanceMeters": 9259.77,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129642,
+          "lat": 28.17838,
+          "world": {
+            "x": 12704.476,
+            "z": 2404.038
+          },
+          "distanceMeters": 9358.76,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129502,
+          "lat": 28.179444,
+          "world": {
+            "x": 12690.757,
+            "z": 2285.726
+          },
+          "distanceMeters": 9477.86,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129451,
+          "lat": 28.180067,
+          "world": {
+            "x": 12685.759,
+            "z": 2216.452
+          },
+          "distanceMeters": 9547.32,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129396,
+          "lat": 28.180717,
+          "world": {
+            "x": 12680.369,
+            "z": 2144.175
+          },
+          "distanceMeters": 9619.8,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129352,
+          "lat": 28.181134,
+          "world": {
+            "x": 12676.057,
+            "z": 2097.806
+          },
+          "distanceMeters": 9666.36,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129322,
+          "lat": 28.181378,
+          "world": {
+            "x": 12673.117,
+            "z": 2070.675
+          },
+          "distanceMeters": 9693.65,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129321,
+          "lat": 28.181493,
+          "world": {
+            "x": 12673.019,
+            "z": 2057.887
+          },
+          "distanceMeters": 9706.44,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129335,
+          "lat": 28.181654,
+          "world": {
+            "x": 12674.391,
+            "z": 2039.985
+          },
+          "distanceMeters": 9724.4,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129364,
+          "lat": 28.181828,
+          "world": {
+            "x": 12677.233,
+            "z": 2020.637
+          },
+          "distanceMeters": 9743.95,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129421,
+          "lat": 28.181972,
+          "world": {
+            "x": 12682.819,
+            "z": 2004.625
+          },
+          "distanceMeters": 9760.91,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129517,
+          "lat": 28.182142,
+          "world": {
+            "x": 12692.227,
+            "z": 1985.722
+          },
+          "distanceMeters": 9782.03,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.12964,
+          "lat": 28.182309,
+          "world": {
+            "x": 12704.28,
+            "z": 1967.152
+          },
+          "distanceMeters": 9804.17,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129797,
+          "lat": 28.182463,
+          "world": {
+            "x": 12719.666,
+            "z": 1950.028
+          },
+          "distanceMeters": 9827.19,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.129938,
+          "lat": 28.182575,
+          "world": {
+            "x": 12733.483,
+            "z": 1937.574
+          },
+          "distanceMeters": 9845.79,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.130124,
+          "lat": 28.182679,
+          "world": {
+            "x": 12751.711,
+            "z": 1926.01
+          },
+          "distanceMeters": 9867.38,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.130297,
+          "lat": 28.182749,
+          "world": {
+            "x": 12768.664,
+            "z": 1918.226
+          },
+          "distanceMeters": 9886.04,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.13047,
+          "lat": 28.182803,
+          "world": {
+            "x": 12785.617,
+            "z": 1912.222
+          },
+          "distanceMeters": 9904.03,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.131914,
+          "lat": 28.183134,
+          "world": {
+            "x": 12927.125,
+            "z": 1875.416
+          },
+          "distanceMeters": 10050.26,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.132165,
+          "lat": 28.183203,
+          "world": {
+            "x": 12951.722,
+            "z": 1867.744
+          },
+          "distanceMeters": 10076.03,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.132768,
+          "lat": 28.18338,
+          "world": {
+            "x": 13010.814,
+            "z": 1848.062
+          },
+          "distanceMeters": 10138.33,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.133688,
+          "lat": 28.183675,
+          "world": {
+            "x": 13100.971,
+            "z": 1815.26
+          },
+          "distanceMeters": 10234.28,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.134858,
+          "lat": 28.184045,
+          "world": {
+            "x": 13215.627,
+            "z": 1774.118
+          },
+          "distanceMeters": 10356.11,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.136605,
+          "lat": 28.184581,
+          "world": {
+            "x": 13386.827,
+            "z": 1714.517
+          },
+          "distanceMeters": 10537.41,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.138108,
+          "lat": 28.185047,
+          "world": {
+            "x": 13534.116,
+            "z": 1662.7
+          },
+          "distanceMeters": 10693.57,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.139629,
+          "lat": 28.185453,
+          "world": {
+            "x": 13683.168,
+            "z": 1617.555
+          },
+          "distanceMeters": 10849.33,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.140619,
+          "lat": 28.185679,
+          "world": {
+            "x": 13780.185,
+            "z": 1592.425
+          },
+          "distanceMeters": 10949.56,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.141574,
+          "lat": 28.185894,
+          "world": {
+            "x": 13873.772,
+            "z": 1568.518
+          },
+          "distanceMeters": 11046.16,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.142291,
+          "lat": 28.185997,
+          "world": {
+            "x": 13944.035,
+            "z": 1557.065
+          },
+          "distanceMeters": 11117.36,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.143111,
+          "lat": 28.186073,
+          "world": {
+            "x": 14024.393,
+            "z": 1548.614
+          },
+          "distanceMeters": 11198.17,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.144063,
+          "lat": 28.186089,
+          "world": {
+            "x": 14117.685,
+            "z": 1546.835
+          },
+          "distanceMeters": 11291.49,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.145305,
+          "lat": 28.18611,
+          "world": {
+            "x": 14239.397,
+            "z": 1544.5
+          },
+          "distanceMeters": 11413.24,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.147759,
+          "lat": 28.186146,
+          "world": {
+            "x": 14479.881,
+            "z": 1540.497
+          },
+          "distanceMeters": 11653.79,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.149086,
+          "lat": 28.186166,
+          "world": {
+            "x": 14609.922,
+            "z": 1538.273
+          },
+          "distanceMeters": 11783.87,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.150371,
+          "lat": 28.186187,
+          "world": {
+            "x": 14735.848,
+            "z": 1535.938
+          },
+          "distanceMeters": 11909.83,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.151497,
+          "lat": 28.186239,
+          "world": {
+            "x": 14846.192,
+            "z": 1530.155
+          },
+          "distanceMeters": 12020.34,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.156143,
+          "lat": 28.186681,
+          "world": {
+            "x": 15301.484,
+            "z": 1481.007
+          },
+          "distanceMeters": 12478.34,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.156964,
+          "lat": 28.18679,
+          "world": {
+            "x": 15381.94,
+            "z": 1468.887
+          },
+          "distanceMeters": 12559.71,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.159074,
+          "lat": 28.187152,
+          "world": {
+            "x": 15588.712,
+            "z": 1428.634
+          },
+          "distanceMeters": 12770.39,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.16355,
+          "lat": 28.187945,
+          "world": {
+            "x": 16027.345,
+            "z": 1340.457
+          },
+          "distanceMeters": 13217.85,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.165669,
+          "lat": 28.188292,
+          "world": {
+            "x": 16235.0,
+            "z": 1301.872
+          },
+          "distanceMeters": 13429.08,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.167191,
+          "lat": 28.188483,
+          "world": {
+            "x": 16384.151,
+            "z": 1280.634
+          },
+          "distanceMeters": 13579.75,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.169854,
+          "lat": 28.188808,
+          "world": {
+            "x": 16645.116,
+            "z": 1244.495
+          },
+          "distanceMeters": 13843.23,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.170362,
+          "lat": 28.188863,
+          "world": {
+            "x": 16694.898,
+            "z": 1238.38
+          },
+          "distanceMeters": 13893.4,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.171384,
+          "lat": 28.188972,
+          "world": {
+            "x": 16795.051,
+            "z": 1226.259
+          },
+          "distanceMeters": 13994.29,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.172537,
+          "lat": 28.189036,
+          "world": {
+            "x": 16908.041,
+            "z": 1219.143
+          },
+          "distanceMeters": 14107.52,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.173741,
+          "lat": 28.189073,
+          "world": {
+            "x": 17026.029,
+            "z": 1215.029
+          },
+          "distanceMeters": 14225.59,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.175523,
+          "lat": 28.189142,
+          "world": {
+            "x": 17200.659,
+            "z": 1207.356
+          },
+          "distanceMeters": 14400.4,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.178368,
+          "lat": 28.189232,
+          "world": {
+            "x": 17479.459,
+            "z": 1197.349
+          },
+          "distanceMeters": 14679.41,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.180965,
+          "lat": 28.189315,
+          "world": {
+            "x": 17733.956,
+            "z": 1188.119
+          },
+          "distanceMeters": 14934.1,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.186322,
+          "lat": 28.189487,
+          "world": {
+            "x": 18258.924,
+            "z": 1168.994
+          },
+          "distanceMeters": 15459.47,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.187865,
+          "lat": 28.189533,
+          "world": {
+            "x": 18410.133,
+            "z": 1163.879
+          },
+          "distanceMeters": 15610.78,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.189784,
+          "lat": 28.189554,
+          "world": {
+            "x": 18598.188,
+            "z": 1161.544
+          },
+          "distanceMeters": 15798.87,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.192847,
+          "lat": 28.189442,
+          "world": {
+            "x": 18898.352,
+            "z": 1173.998
+          },
+          "distanceMeters": 16099.32,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.193904,
+          "lat": 28.189376,
+          "world": {
+            "x": 19001.934,
+            "z": 1181.337
+          },
+          "distanceMeters": 16203.17,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.194845,
+          "lat": 28.189253,
+          "world": {
+            "x": 19094.149,
+            "z": 1195.014
+          },
+          "distanceMeters": 16296.4,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.195902,
+          "lat": 28.189106,
+          "world": {
+            "x": 19197.732,
+            "z": 1211.359
+          },
+          "distanceMeters": 16401.28,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.196645,
+          "lat": 28.189,
+          "world": {
+            "x": 19270.543,
+            "z": 1223.146
+          },
+          "distanceMeters": 16475.05,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.197256,
+          "lat": 28.188941,
+          "world": {
+            "x": 19330.419,
+            "z": 1229.706
+          },
+          "distanceMeters": 16535.29,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.197838,
+          "lat": 28.188906,
+          "world": {
+            "x": 19387.453,
+            "z": 1233.598
+          },
+          "distanceMeters": 16592.46,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.200078,
+          "lat": 28.188771,
+          "world": {
+            "x": 19606.965,
+            "z": 1248.61
+          },
+          "distanceMeters": 16812.51,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.200868,
+          "lat": 28.188737,
+          "world": {
+            "x": 19684.383,
+            "z": 1252.39
+          },
+          "distanceMeters": 16890.02,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.201747,
+          "lat": 28.188743,
+          "world": {
+            "x": 19770.522,
+            "z": 1251.723
+          },
+          "distanceMeters": 16976.17,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.20261,
+          "lat": 28.188728,
+          "world": {
+            "x": 19855.093,
+            "z": 1253.391
+          },
+          "distanceMeters": 17060.77,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.20336,
+          "lat": 28.188692,
+          "world": {
+            "x": 19928.59,
+            "z": 1257.394
+          },
+          "distanceMeters": 17134.39,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.204085,
+          "lat": 28.188636,
+          "world": {
+            "x": 19999.638,
+            "z": 1263.621
+          },
+          "distanceMeters": 17205.71,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.20484,
+          "lat": 28.188552,
+          "world": {
+            "x": 20073.625,
+            "z": 1272.961
+          },
+          "distanceMeters": 17280.3,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.205807,
+          "lat": 28.188446,
+          "world": {
+            "x": 20168.388,
+            "z": 1284.748
+          },
+          "distanceMeters": 17375.8,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.206998,
+          "lat": 28.188312,
+          "world": {
+            "x": 20285.102,
+            "z": 1299.648
+          },
+          "distanceMeters": 17493.47,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.207261,
+          "lat": 28.188293,
+          "world": {
+            "x": 20310.875,
+            "z": 1301.761
+          },
+          "distanceMeters": 17519.33,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.207484,
+          "lat": 28.1883,
+          "world": {
+            "x": 20332.728,
+            "z": 1300.982
+          },
+          "distanceMeters": 17541.2,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.207649,
+          "lat": 28.188316,
+          "world": {
+            "x": 20348.898,
+            "z": 1299.203
+          },
+          "distanceMeters": 17557.47,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.207835,
+          "lat": 28.188344,
+          "world": {
+            "x": 20367.125,
+            "z": 1296.09
+          },
+          "distanceMeters": 17575.97,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.20801,
+          "lat": 28.18839,
+          "world": {
+            "x": 20384.274,
+            "z": 1290.975
+          },
+          "distanceMeters": 17593.86,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.208163,
+          "lat": 28.188437,
+          "world": {
+            "x": 20399.268,
+            "z": 1285.749
+          },
+          "distanceMeters": 17609.74,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.208326,
+          "lat": 28.188519,
+          "world": {
+            "x": 20415.241,
+            "z": 1276.631
+          },
+          "distanceMeters": 17628.14,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.208437,
+          "lat": 28.18857,
+          "world": {
+            "x": 20426.119,
+            "z": 1270.96
+          },
+          "distanceMeters": 17640.41,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.2086,
+          "lat": 28.188666,
+          "world": {
+            "x": 20442.092,
+            "z": 1260.285
+          },
+          "distanceMeters": 17659.62,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.208778,
+          "lat": 28.188817,
+          "world": {
+            "x": 20459.536,
+            "z": 1243.495
+          },
+          "distanceMeters": 17683.83,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.208919,
+          "lat": 28.188962,
+          "world": {
+            "x": 20473.353,
+            "z": 1227.371
+          },
+          "distanceMeters": 17705.07,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.209063,
+          "lat": 28.189166,
+          "world": {
+            "x": 20487.465,
+            "z": 1204.687
+          },
+          "distanceMeters": 17731.78,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.209118,
+          "lat": 28.189275,
+          "world": {
+            "x": 20492.855,
+            "z": 1192.567
+          },
+          "distanceMeters": 17745.05,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.209189,
+          "lat": 28.189423,
+          "world": {
+            "x": 20499.812,
+            "z": 1176.11
+          },
+          "distanceMeters": 17762.91,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.209823,
+          "lat": 28.190839,
+          "world": {
+            "x": 20561.942,
+            "z": 1018.658
+          },
+          "distanceMeters": 17932.18,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.20987,
+          "lat": 28.190986,
+          "world": {
+            "x": 20566.548,
+            "z": 1002.312
+          },
+          "distanceMeters": 17949.17,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.209913,
+          "lat": 28.191113,
+          "world": {
+            "x": 20570.762,
+            "z": 988.191
+          },
+          "distanceMeters": 17963.9,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.209947,
+          "lat": 28.191276,
+          "world": {
+            "x": 20574.094,
+            "z": 970.066
+          },
+          "distanceMeters": 17982.33,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.209974,
+          "lat": 28.191452,
+          "world": {
+            "x": 20576.74,
+            "z": 950.496
+          },
+          "distanceMeters": 18002.08,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.209991,
+          "lat": 28.191691,
+          "world": {
+            "x": 20578.406,
+            "z": 923.92
+          },
+          "distanceMeters": 18028.71,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.209972,
+          "lat": 28.193181,
+          "world": {
+            "x": 20576.544,
+            "z": 758.239
+          },
+          "distanceMeters": 18194.4,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.209981,
+          "lat": 28.193331,
+          "world": {
+            "x": 20577.426,
+            "z": 741.56
+          },
+          "distanceMeters": 18211.1,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.209995,
+          "lat": 28.193497,
+          "world": {
+            "x": 20578.798,
+            "z": 723.102
+          },
+          "distanceMeters": 18229.61,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.210013,
+          "lat": 28.193625,
+          "world": {
+            "x": 20580.562,
+            "z": 708.869
+          },
+          "distanceMeters": 18243.95,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.210063,
+          "lat": 28.193784,
+          "world": {
+            "x": 20585.461,
+            "z": 691.189
+          },
+          "distanceMeters": 18262.3,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.210101,
+          "lat": 28.193897,
+          "world": {
+            "x": 20589.185,
+            "z": 678.624
+          },
+          "distanceMeters": 18275.41,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.210207,
+          "lat": 28.194081,
+          "world": {
+            "x": 20599.573,
+            "z": 658.164
+          },
+          "distanceMeters": 18298.35,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.210416,
+          "lat": 28.194316,
+          "world": {
+            "x": 20620.054,
+            "z": 632.033
+          },
+          "distanceMeters": 18331.55,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.210518,
+          "lat": 28.194406,
+          "world": {
+            "x": 20630.05,
+            "z": 622.025
+          },
+          "distanceMeters": 18345.7,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.210669,
+          "lat": 28.194522,
+          "world": {
+            "x": 20644.847,
+            "z": 609.127
+          },
+          "distanceMeters": 18365.33,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.21085,
+          "lat": 28.194618,
+          "world": {
+            "x": 20662.585,
+            "z": 598.452
+          },
+          "distanceMeters": 18386.03,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.211047,
+          "lat": 28.194683,
+          "world": {
+            "x": 20681.89,
+            "z": 591.224
+          },
+          "distanceMeters": 18406.65,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.211243,
+          "lat": 28.194722,
+          "world": {
+            "x": 20701.097,
+            "z": 586.888
+          },
+          "distanceMeters": 18426.34,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.211542,
+          "lat": 28.194762,
+          "world": {
+            "x": 20730.398,
+            "z": 582.44
+          },
+          "distanceMeters": 18455.98,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.211756,
+          "lat": 28.194772,
+          "world": {
+            "x": 20751.37,
+            "z": 581.328
+          },
+          "distanceMeters": 18476.98,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.212584,
+          "lat": 28.194795,
+          "world": {
+            "x": 20832.511,
+            "z": 578.77
+          },
+          "distanceMeters": 18558.16,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.213078,
+          "lat": 28.194814,
+          "world": {
+            "x": 20880.921,
+            "z": 576.658
+          },
+          "distanceMeters": 18606.62,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        },
+        {
+          "lon": 113.213205,
+          "lat": 28.194819,
+          "world": {
+            "x": 20893.367,
+            "z": 576.102
+          },
+          "distanceMeters": 18619.08,
+          "outOfBounds": true,
+          "sourceTag": "osm-mapped"
+        }
+      ]
+    },
+    "fares": {
+      "currency": "CNY",
+      "unit": "yuan",
+      "fullFareYuan": 20,
+      "partialFareYuan": 10,
+      "matrix": {
+        "maglev-south": {
+          "maglev-south": 0,
+          "maglev-langli": 10,
+          "maglev-airport": 20
+        },
+        "maglev-langli": {
+          "maglev-south": 10,
+          "maglev-langli": 0,
+          "maglev-airport": 10
+        },
+        "maglev-airport": {
+          "maglev-south": 20,
+          "maglev-langli": 10,
+          "maglev-airport": 0
+        }
+      },
+      "fareSource": {
+        "authority": "长沙磁浮快线现行票价（湖南省发改委批复/长沙轨道交通官方票价表）",
+        "rule": "分段计价：磁浮高铁站—磁浮㮾梨 10元，磁浮㮾梨—磁浮机场站 10元，全程（磁浮高铁站—磁浮机场站）20元（整数元）",
+        "retrievalNote": "依据公开票价规则人工核定并锚定 1 长沙币 = 1 元人民币；OSM PBF 仅含 payment:* 标签不含具体票价数值。"
+      }
+    }
+  }
+}

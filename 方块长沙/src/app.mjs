@@ -22,7 +22,8 @@ import {createOverlayManager,resolvePhoneLayoutMode} from './overlay-manager.mjs
 import {computeSafeTouchLayout} from './touch-controls.mjs';
 import {copyDiagnosticsReport,createBetaDiagnostics} from './beta-diagnostics.mjs';
 import {createActivityCoordinator} from './activity-coordinator.mjs';
-import {isNearNightMarketStall,NIGHT_MARKET_STALL} from './night-market.mjs';
+import {getNightMarketRushWave,isNearNightMarketStall,NIGHT_MARKET_STALL} from './night-market.mjs';
+import {createEasterEggFeed} from './changsha-easter-eggs.mjs';
 import {commitCityLifeDebit,commitFoodOrder,commitNoodleShiftPay,createEconomyUi,formatCoins,formatEconomyError,mountVehicleComparison} from './economy-ui.mjs';
 import {isNearMilkTeaShop,MILK_TEA_BRANDS} from './changsha-milktea.mjs';
 import {createNoodleShopShift,isNearNoodleShop,NOODLE_SHOPS} from './noodle-shop.mjs';
@@ -85,7 +86,9 @@ const $=id=>document.getElementById(id);
 const districts=['芙蓉区','天心区','岳麓区','开福区','雨花区','望城区'];
 let journey,hud,input,experience,npcConversation,captureRequest=0,encodingRequest=null,audio,lastAudio=0,syncStaticLocale;
 const session=createPlaySession();
-let world,manifest,publicAreaCatalog,pois=[],poiNarratives=null,poiNarrativesEn=null,npcDialogues=null,npcDialoguesV2=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,poiVisuals=null,pack6Art=null,walkStories=null,walkStoriesEn=null,walkRadioLang=getLocale()==='en'?'en':'zh',poiChronicles=null,dialoguePicker=createDialoguePicker(null),sources={},report={},graph,mapData,selectedPoi,route,pendingRoute,auto=false,manualSimulation=false;
+let world,manifest,publicAreaCatalog,pois=[],poiNarratives=null,poiNarrativesEn=null,npcDialogues=null,npcDialoguesV2=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,poiVisuals=null,pack6Art=null,walkStories=null,walkStoriesEn=null,walkRadioLang=getLocale()==='en'?'en':'zh',poiChronicles=null,dialoguePicker=createDialoguePicker(null,null,{useLocalFallback:true}),sources={},report={},graph,mapData,selectedPoi,route,pendingRoute,auto=false,manualSimulation=false;
+const easterEggFeed=typeof createEasterEggFeed==='function'?createEasterEggFeed({cooldownSeconds:90}):null;
+let announcedRushWaveId=null;
 let currentWeather='clear';
 let previewBlob,previewMeta,previewUrl,currentTime='day',viewMode='third',toastTimer,db;
 const pendingPhotoSaves=new Set(),savedPhotoIds=new Set();
@@ -185,12 +188,13 @@ const activeModal=()=>$('smartphone-shell')?.open?$('smartphone-shell'):
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const loadJson=async path=>{const r=await fetch(path);if(!r.ok)throw new Error(`${path} 读取失败 (${r.status})`);return r.json();};
 const buildInfo=globalThis.window?.__BLOCK_CHANGSHA_BUILD__;
-const authReturn = /^#auth=(ok|pending|error)$/.exec(location.hash)?.[1];
-if (authReturn) history.replaceState(history.state, '', location.pathname + location.search);
+const pageLocation=globalThis.location??globalThis.window?.location;
+const authReturn = /^#auth=(ok|pending|error)$/.exec(pageLocation?.hash??'')?.[1];
+if (authReturn && typeof history!=='undefined') history.replaceState(history.state, '', (pageLocation?.pathname??'') + (pageLocation?.search??''));
 const onlineEnabled=buildInfo?.onlineEnabled!==false;
-const lanControlEnabled=buildInfo?.lanControlEnabled!==false&&location.protocol!=='https:';
+const lanControlEnabled=buildInfo?.lanControlEnabled!==false&&pageLocation?.protocol!=='https:';
 const friendCityWss=onlineEnabled&&(buildInfo?.officialCityWss||
-  (location.protocol==='https:'?'wss://play.wurank.top/city':null));
+  (pageLocation?.protocol==='https:'?'wss://play.wurank.top/city':null));
 const loadOptionalJson=async(path,validator)=>{try{const r=await fetch(path);if(!r.ok)throw new Error(`${path} 读取失败 (${r.status})`);const data=await r.json();if(!validator(data))throw new Error(`${path} 结构不符合可选内容约定`);return data;}catch(e){console.warn(`可选内容未加载：${e.message}`);return null;}};
 const validNarratives=data=>data?.schemaVersion===1&&data?.contentScope==='expressive-narrative-only'&&data?.byId&&typeof data.byId==='object'&&!Array.isArray(data.byId);
 const validNpcDialogues=data=>data?.schemaVersion===1&&data?.contentScope==='expressive-dialogue-only'&&data?.byBucket&&typeof data.byBucket==='object'&&!Array.isArray(data.byBucket);
@@ -247,6 +251,8 @@ function economyLocationContext(){
     atFishMarket:spots.some(spot=>spot.id===fishMarketSpotId),
     fishMarketPricing:world?.getFishMarketPricing?.(),
     atNightMarket:Boolean(nightMarketPosition()),
+    hour:world?.getClockState?.({roaming:true})?.hour,
+    weather:world?.getState?.()?.weather,
     foodShops:foodShopsAt(position),
     serviceShops:playerAppearance&&world?.findNearbyStreetLife?SERVICE_SHOPS.filter(shop=>isNearServiceShop(position,shop.id)&&
       world.findNearbyStreetLife(position.x,position.z,shop.radiusMeters)
@@ -1911,7 +1917,7 @@ function openNpc(result){
   const local=representativeDialogue(result.representativePlace,currentTime);
   const state=world.getState(),poiMap=new Map(pois.map(p=>[p.id,p])),zoneOpts={inWuyi:result.inWuyi,ambience:world.getAmbience()};
   const zoneId=npcDialoguesV2?resolveDialogueZoneV2(state,poiMap,zoneOpts):resolveDialogueZone(state,poiMap,zoneOpts);
-  const persona=resolveNpcPersona(result.npcSeed,result.role,zoneId),pickOptions={zoneId,role:persona,time:currentTime,npcSeed:result.npcSeed};
+  const persona=resolveNpcPersona(result.npcSeed,result.role,zoneId),pickOptions={zoneId,role:persona,time:currentTime,weather:state.weather,npcSeed:result.npcSeed};
   const dialogue=dialoguePicker.pick(pickOptions);
   const roleLabel=dialogue?.role||persona.role||result.name;
   const roleKey=dialogue?.roleKey||persona.roleKey;
@@ -3128,6 +3134,17 @@ function bindFriendsPanel(){
             },
             onSocial:social,
             onCoop:coopEvent,
+            onParty:event=>{
+              if(event?.type==='party_error'){
+                toast(localizedText({zh:`派对活动提示：${event.code}`,en:`Party notice: ${event.code}`}));
+                return;
+              }
+              if(event?.type==='party_state'&&event.status==='active'){
+                toast(localizedText({zh:'派对活动已开始，随时参与！',en:'Party event is now active!'}));
+              } else if(event?.type==='party_state'&&event.status==='settled'){
+                toast(localizedText({zh:'派对活动已结算。',en:'Party event settled.'}));
+              }
+            },
             onChallenge:event=>{
               scooterSession?.receiveChallenge(event);
               if(event.status==='invited'&&event.participantIds[1]===event.selfId)toast(localizedText({zh:'收到比拼邀请，打开好友面板回应。',en:'Open Friends to answer your ride challenge invitation.'}));
@@ -4332,6 +4349,26 @@ function tick(rafTimestamp){
       hud.setArrivalBanner(arrivalBanner.update({now,district:foreground?districtAt(state,districtBoundaries):null,newDiscoveries,visible:foreground}));
       updateInteractionHint();hud.update(state);syncPhoneStatus();syncRouteLocale();updatePassport();
       if(visible('map-panel'))drawMap();
+      if(foreground){
+        const clockHour=world.getClockState?.({roaming:true})?.hour;
+        const rushWave=Number.isFinite(clockHour)?getNightMarketRushWave({hour:clockHour,weather:state.weather}):null;
+        if(rushWave?.active&&rushWave.waveId&&rushWave.waveId!==announcedRushWaveId&&nightMarketPosition()){
+          announcedRushWaveId=rushWave.waveId;
+          toast(localizedText({zh:'🌙 坡子街夜市正在爆单：双拼/三拼小单享 2%–3% 现做加奖',en:'🌙 Pozi Street night market rush: small 2–3% bonus on combo orders'}));
+        }
+        if(state.distanceMeters>12&&easterEggFeed){
+          const eggResult=easterEggFeed.evaluateTrigger({
+            nowSeconds:now/1000,
+            district:districtAt(state,districtBoundaries)?.name??null,
+            hour:clockHour,
+            weather:state.weather,
+            activity:state.mobility?.mode,
+          });
+          if(eggResult?.triggered&&eggResult.egg?.text){
+            toast(`💬 ${eggResult.egg.text}`);
+          }
+        }
+      }
     }
     if(now-lastHousingRefresh>=1000){
       lastHousingRefresh=now;
@@ -4355,7 +4392,7 @@ function queueBackgroundCatalogs(){
    const data=await loadOptionalJson('./data/'+id+'.json',validate);
    if(data){apply(data);refreshGuideContent();}
  });
- const dialogue=()=>{dialoguePicker=createDialoguePicker(npcDialoguesV2,npcDialogues);};
+ const dialogue=()=>{dialoguePicker=createDialoguePicker(npcDialoguesV2,npcDialogues,{useLocalFallback:true});};
  function refreshGuideContent(){
    hud.setGuideContent({narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuidesV2,audioGuidesEn,poiVisuals});
    if(session.panel)syncLocale();
@@ -4370,7 +4407,10 @@ function queueBackgroundCatalogs(){
  catalog('sources',object,data=>{sources=data.sources??data;});
  catalog('data-report',object,data=>{report=data;});
  catalog('poi-narratives-en',validPoiNarrativesEn,data=>{poiNarrativesEn=data;registerPlaceNames(pois,data);});
- catalog('audio-guides-en',validAudioGuidesEn,data=>{audioGuidesEn=data;});
+ startup.enqueue('audio-guides-en',async()=>{
+   const data=await loadOptionalJson('./data/audio-guides-en.json',validAudioGuidesEn);
+   if(data){audioGuidesEn=data;refreshGuideContent();}
+ });
  catalog('walk-stories-en',validWalkStoriesEn,data=>{walkStoriesEn=data;});
  prioritizeCatalogs(session.panel);
 }

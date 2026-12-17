@@ -146,6 +146,231 @@ const AWNING_COLORS = Object.freeze([0xc44b3d, 0x2f6d5d, 0xd48b3b, 0x3b5f85, 0xb
 const SIGN_COLORS = Object.freeze([0xffc864, 0xff6f59, 0x6be0d6, 0xffe28a, 0xff9b54, 0x82b8ff]);
 const BENCH_COLORS = Object.freeze([0x8c5b34, 0x7a4e2d, 0x9b683e]);
 const ROOF_COLORS = Object.freeze([0x8c9298, 0x747b82, 0xa2a7ac, 0x697078]);
+
+// Estimated Changsha micro-detail batch specifications (1:1 human scale):
+// - treePitCurb: granite border strips framing 1.35m street-tree pits (CJJ/T 75-2023).
+// - treePitGrate: cast-iron slotted tree pit grate seated flush on the granite collar.
+// - streetDrainGrate: cast-iron curb inlet frame + 4 longitudinal drainage bars (0.68m x 0.38m).
+// - bollardCap: chamfered granite cap or wrought-iron top finial + reflective collar band.
+// - awningRibs: steel support ribs & brackets spaced ~1.2m under storefront awnings.
+export const MICRO_DETAIL_SPECS = Object.freeze({
+  treePitCurb: Object.freeze({ outerSize: 1.35, rimWidth: 0.13, rimHeight: 0.14, color: 0x9fa3a6, materialKey: 'planter', estimated: true }),
+  treePitGrate: Object.freeze({ span: 1.08, barWidth: 0.055, barHeight: 0.028, color: 0x3b4044, materialKey: 'accent', estimated: true }),
+  streetDrainGrate: Object.freeze({ length: 0.68, width: 0.38, height: 0.032, barCount: 4, color: 0x363b3e, materialKey: 'accent', estimated: true }),
+  bollardCap: Object.freeze({ stoneWidth: 0.28, ironWidth: 0.16, height: 0.085, color: 0xb5afa3, materialKey: 'accent', estimated: true }),
+  awningRibs: Object.freeze({ spacing: 1.25, ribWidth: 0.055, ribHeight: 0.075, color: 0x394247, materialKey: 'accent', estimated: true }),
+});
+
+function isFiniteCoord(v) {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+export function describeTreePitDetailBoxes(site, originX = 0, originZ = 0) {
+  if (!site || typeof site !== 'object' || !isFiniteCoord(site.x) || !isFiniteCoord(site.z) || !isFiniteCoord(site.y)) {
+    return { curbBoxes: [], grateBoxes: [], estimated: true };
+  }
+  const ox = isFiniteCoord(originX) ? originX : 0;
+  const oz = isFiniteCoord(originZ) ? originZ : 0;
+  const yaw = isFiniteCoord(site.yaw) ? site.yaw : (isFiniteCoord(site.ry) ? site.ry : 0);
+  const size = isFiniteCoord(site.size) && site.size >= 0.8 ? Math.min(site.size, 1.8) : MICRO_DETAIL_SPECS.treePitCurb.outerSize;
+  const rimW = MICRO_DETAIL_SPECS.treePitCurb.rimWidth;
+  const rimH = MICRO_DETAIL_SPECS.treePitCurb.rimHeight;
+  const half = (size - rimW) * 0.5;
+  const innerSpan = Math.max(0.4, size - rimW * 2);
+  const cos = Math.cos(yaw), sin = Math.sin(yaw);
+  const lx = site.x - ox, lz = site.z - oz;
+  const curbY = site.y + 0.32 + rimH * 0.5;
+  const place = (u, v) => ({ x: lx + u * cos + v * sin, z: lz - u * sin + v * cos });
+
+  const curbBoxes = [
+    { ...place(0, half), y: curbY, ry: yaw, sx: size, sy: rimH, sz: rimW, color: 0xa6aaa8, detailKind: 'tree-pit-curb', estimated: true },
+    { ...place(0, -half), y: curbY, ry: yaw, sx: size, sy: rimH, sz: rimW, color: 0xa6aaa8, detailKind: 'tree-pit-curb', estimated: true },
+    { ...place(half, 0), y: curbY, ry: yaw, sx: rimW, sy: rimH, sz: innerSpan, color: 0x959998, detailKind: 'tree-pit-curb', estimated: true },
+    { ...place(-half, 0), y: curbY, ry: yaw, sx: rimW, sy: rimH, sz: innerSpan, color: 0x959998, detailKind: 'tree-pit-curb', estimated: true },
+  ];
+
+  const grateY = site.y + 0.335;
+  const grateColor = MICRO_DETAIL_SPECS.treePitGrate.color;
+  const barW = MICRO_DETAIL_SPECS.treePitGrate.barWidth;
+  const barH = MICRO_DETAIL_SPECS.treePitGrate.barHeight;
+  const grateBoxes = [];
+  for (const offset of [-0.36, 0.36]) {
+    grateBoxes.push({ ...place(offset, 0), y: grateY, ry: yaw, sx: barW, sy: barH, sz: innerSpan, color: grateColor, detailKind: 'tree-pit-grate', estimated: true });
+    grateBoxes.push({ ...place(0, offset), y: grateY, ry: yaw, sx: innerSpan, sy: barH, sz: barW, color: grateColor, detailKind: 'tree-pit-grate', estimated: true });
+  }
+  return { curbBoxes, grateBoxes, estimated: true };
+}
+
+export function describeDrainGrateBoxes(site, originX = 0, originZ = 0) {
+  if (!site || typeof site !== 'object' || !isFiniteCoord(site.x) || !isFiniteCoord(site.z) || !isFiniteCoord(site.y)) {
+    return [];
+  }
+  const ox = isFiniteCoord(originX) ? originX : 0;
+  const oz = isFiniteCoord(originZ) ? originZ : 0;
+  const yaw = isFiniteCoord(site.yaw)
+    ? site.yaw
+    : (isFiniteCoord(site.tx) && isFiniteCoord(site.tz) ? Math.atan2(-site.tz, site.tx) : 0);
+  const length = isFiniteCoord(site.width) && site.width > 0.2 ? site.width : MICRO_DETAIL_SPECS.streetDrainGrate.length;
+  const depth = isFiniteCoord(site.depth) && site.depth > 0.2 ? site.depth : MICRO_DETAIL_SPECS.streetDrainGrate.width;
+  const h = MICRO_DETAIL_SPECS.streetDrainGrate.height;
+  const cos = Math.cos(yaw), sin = Math.sin(yaw);
+  const lx = site.x - ox, lz = site.z - oz;
+  const boxes = [
+    { x: lx, y: site.y + h * 0.5, z: lz, ry: yaw, sx: length, sy: h, sz: depth, color: 0x4b5054, detailKind: 'drain-grate-frame', estimated: true },
+  ];
+  const bars = Math.max(2, Math.min(6, Math.floor(isFiniteCoord(site.barCount) ? site.barCount : MICRO_DETAIL_SPECS.streetDrainGrate.barCount)));
+  for (let i = 0; i < bars; i++) {
+    const u = ((i + 0.5) / bars - 0.5) * (length * 0.78);
+    boxes.push({
+      x: lx + u * cos,
+      y: site.y + h * 0.85,
+      z: lz - u * sin,
+      ry: yaw,
+      sx: 0.042,
+      sy: 0.018,
+      sz: depth * 0.84,
+      color: MICRO_DETAIL_SPECS.streetDrainGrate.color,
+      detailKind: 'drain-grate-bar',
+      estimated: true,
+    });
+  }
+  return boxes;
+}
+
+export function describeBollardCapBoxes(site, originX = 0, originZ = 0) {
+  if (!site || typeof site !== 'object' || !isFiniteCoord(site.x) || !isFiniteCoord(site.z) || !isFiniteCoord(site.y)) {
+    return [];
+  }
+  const ox = isFiniteCoord(originX) ? originX : 0;
+  const oz = isFiniteCoord(originZ) ? originZ : 0;
+  const yaw = isFiniteCoord(site.yaw)
+    ? site.yaw
+    : (isFiniteCoord(site.tx) && isFiniteCoord(site.tz) ? Math.atan2(-site.tz, site.tx) : 0);
+  const lx = site.x - ox, lz = site.z - oz;
+  const isIron = site.kind === 'iron-bollard' || site.style === 'wrought-iron-post';
+  const baseH = isFiniteCoord(site.height) && site.height > 0.2 ? site.height : (isIron ? 0.86 : 0.68);
+  const capW = isIron ? MICRO_DETAIL_SPECS.bollardCap.ironWidth : MICRO_DETAIL_SPECS.bollardCap.stoneWidth;
+  const capH = isFiniteCoord(site.capHeight) && site.capHeight > 0.02 ? site.capHeight : MICRO_DETAIL_SPECS.bollardCap.height;
+  const boxes = [
+    {
+      x: lx,
+      y: site.y + baseH - capH * 0.5,
+      z: lz,
+      ry: yaw,
+      sx: capW,
+      sy: capH,
+      sz: capW,
+      color: isIron ? 0x455457 : MICRO_DETAIL_SPECS.bollardCap.color,
+      detailKind: 'bollard-cap',
+      estimated: true,
+    },
+  ];
+  if (isIron) {
+    boxes.push({
+      x: lx,
+      y: site.y + baseH - capH - 0.07,
+      z: lz,
+      ry: yaw,
+      sx: capW * 0.88,
+      sy: 0.055,
+      sz: capW * 0.88,
+      color: 0xe8c048,
+      detailKind: 'bollard-reflective-band',
+      estimated: true,
+    });
+  } else {
+    boxes.push({
+      x: lx,
+      y: site.y + baseH + 0.02,
+      z: lz,
+      ry: yaw,
+      sx: capW * 0.72,
+      sy: 0.04,
+      sz: capW * 0.72,
+      color: 0xc8c2b6,
+      detailKind: 'bollard-cap-crown',
+      estimated: true,
+    });
+  }
+  return boxes;
+}
+
+export function describeAwningRibBoxes(awning, originX = 0, originZ = 0) {
+  if (!awning || typeof awning !== 'object' || !isFiniteCoord(awning.x) || !isFiniteCoord(awning.z) || !isFiniteCoord(awning.y)) {
+    return [];
+  }
+  const ox = isFiniteCoord(originX) ? originX : 0;
+  const oz = isFiniteCoord(originZ) ? originZ : 0;
+  const yaw = isFiniteCoord(awning.ry) ? awning.ry : (isFiniteCoord(awning.yaw) ? awning.yaw : 0);
+  const length = isFiniteCoord(awning.sz) && awning.sz >= 1.0 ? awning.sz : 3.2;
+  const depth = isFiniteCoord(awning.sx) && awning.sx >= 0.4 ? awning.sx : 1.1;
+  const count = Math.max(2, Math.min(6, Math.floor(length / MICRO_DETAIL_SPECS.awningRibs.spacing) + 1));
+  const sin = Math.sin(yaw), cos = Math.cos(yaw);
+  const lx = awning.x - ox, lz = awning.z - oz;
+  const ribY = awning.y - 0.155;
+  const boxes = [];
+  for (let i = 0; i < count; i++) {
+    const along = ((i / (count - 1)) - 0.5) * (length - 0.24);
+    boxes.push({
+      x: lx + sin * along,
+      y: ribY,
+      z: lz + cos * along,
+      ry: yaw,
+      sx: depth * 0.92,
+      sy: MICRO_DETAIL_SPECS.awningRibs.ribHeight,
+      sz: MICRO_DETAIL_SPECS.awningRibs.ribWidth,
+      color: MICRO_DETAIL_SPECS.awningRibs.color,
+      detailKind: 'awning-rib',
+      estimated: true,
+    });
+  }
+  return boxes;
+}
+
+export function describeMicroDetailBatches(sources = {}, options = {}) {
+  if (!sources || typeof sources !== 'object') return [];
+  const opts = options && typeof options === 'object' ? options : {};
+  const ox = isFiniteCoord(opts.originX) ? opts.originX : 0;
+  const oz = isFiniteCoord(opts.originZ) ? opts.originZ : 0;
+  const stoneItems = [];
+  const metalItems = [];
+
+  for (const pit of Array.isArray(sources.treePits) ? sources.treePits : []) {
+    const { curbBoxes, grateBoxes } = describeTreePitDetailBoxes(pit, ox, oz);
+    stoneItems.push(...curbBoxes);
+    metalItems.push(...grateBoxes);
+  }
+  for (const grate of Array.isArray(sources.drainGrates) ? sources.drainGrates : []) {
+    metalItems.push(...describeDrainGrateBoxes(grate, ox, oz));
+  }
+  for (const bollard of Array.isArray(sources.bollards) ? sources.bollards : []) {
+    metalItems.push(...describeBollardCapBoxes(bollard, ox, oz));
+  }
+  for (const awning of Array.isArray(sources.awnings) ? sources.awnings : []) {
+    metalItems.push(...describeAwningRibBoxes(awning, ox, oz));
+  }
+
+  const batches = [];
+  if (stoneItems.length) {
+    batches.push({
+      name: 'streetscape-micro-stone',
+      materialKey: 'planter',
+      items: stoneItems,
+      estimated: true,
+      pointLightCount: 0,
+    });
+  }
+  if (metalItems.length) {
+    batches.push({
+      name: 'streetscape-micro-metal',
+      materialKey: 'accent',
+      items: metalItems,
+      estimated: true,
+      pointLightCount: 0,
+    });
+  }
+  return batches;
+}
 const MAJOR_ROAD_KINDS = new Set(['primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'living_street']);
 const VERGE_KINDS = new Set(['grass', 'grassland', 'meadow', 'scrub', 'flowerbed', 'greenery', 'planting']);
 // Estimated, pruned subtropical broadleaf forms. Crown diameter here is the
@@ -259,6 +484,7 @@ const boundsOfRegion=({polygon})=>{
 };
 
 export function naturalGroundPlants(entry, areas, heightAt, streetTrees=[], view=null) {
+  if (!entry || typeof entry !== 'object' || !entry.terrain || !Array.isArray(areas) || typeof heightAt !== 'function') return [];
   const {originX:ox,originZ:oz}=entry,size=entry.terrain.size, plants=new Map();
   const inView=(x,z)=>!view||(x-view.x)**2+(z-view.z)**2<=view.distance**2;
   const green=/^(park|garden|grass|grassland|meadow|forest|wood|scrub|greenfield|recreation_ground|construction|brownfield|flowerbed)$/;
@@ -471,7 +697,9 @@ function writeBoxInstances(mesh,items,offset=0) {
   }
 }
 
-export function createStreetscapeKit({ surfaces, createMaterial, streamingRenderDetails = false }) {
+export function createStreetscapeKit(options) {
+  const { surfaces, createMaterial, streamingRenderDetails = false } = options && typeof options === 'object' ? options : {};
+  if (!surfaces || typeof surfaces.texture !== 'function' || typeof createMaterial !== 'function') return null;
   const matMarking = createMaterial(0xf3f1e8);
   const matPlanter = createMaterial(0xb4b8bc, { map: surfaces.texture('stone') });
   const matTrunk = createMaterial(0x7c5a3c, { map: surfaces.texture('bark') });
@@ -614,6 +842,7 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     const bridgeParts=[],laneMarks=[];
     const airClearances=Number.isFinite(size)?compoundAirClearances(entry):[];
     // 1) Crosswalks, street trees, planters & street furniture along major roads
+    const microCounts = { treePitCurbs: 0, treePitGrates: 0, awningRibs: 0, drainGrates: 0, bollardCaps: 0, estimated: true, pointLightCount: 0 };
     const treeOccupied = [];
     const roadTreeEvidence = [], streetTreeRows=[], treeRoads=[];
     const tooCloseToTree = (wx, wz, minD = 9) => {
@@ -826,6 +1055,13 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
               treeEvidence.trees++;
               streetTreeRows.push({x:wx,y:wy,z:wz,roadId:road.id,name:road.name??null,form,station,side,estimated:true});
               planters.push({ x: wx - ox, y: wy + 0.16, z: wz - oz, ry: yaw, sx: 1.35, sy: 0.32, sz: 1.35 });
+              const pitDetail = describeTreePitDetailBoxes({ x: wx, y: wy, z: wz, yaw, size: 1.35 }, ox, oz);
+              planters.push(...pitDetail.curbBoxes);
+              microCounts.treePitCurbs += pitDetail.curbBoxes.length;
+              if (accents.length + pitDetail.grateBoxes.length <= 540) {
+                accents.push(...pitDetail.grateBoxes);
+                microCounts.treePitGrates += pitDetail.grateBoxes.length;
+              }
               if (ecologyEnabled) {
                 const count = 2 + Math.floor(hash2D(wx, wz, 67) * 3);
                 const turn = Math.floor(hash2D(wx, wz, 73) * 4);
@@ -958,7 +1194,7 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
           if (seed < 0.52 && accents.length < 560) {
             const awnLen = Math.min(edgeLen * 0.62, 7.5);
             const awnColor = AWNING_COLORS[Math.floor(hash2D(midX, midZ, 223) * AWNING_COLORS.length)];
-            accents.push({
+            const awningBox = {
               x: midX + nx * 0.62 - ox,
               y: baseY + 3.25,
               z: midZ + nz * 0.62 - oz,
@@ -967,7 +1203,13 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
               sy: 0.24,
               sz: awnLen,
               color: awnColor,
-            });
+            };
+            accents.push(awningBox);
+            const ribs = describeAwningRibBoxes(awningBox, 0, 0);
+            if (accents.length + ribs.length <= 620) {
+              accents.push(...ribs);
+              microCounts.awningRibs += ribs.length;
+            }
           }
 
           // Glowing horizontal or vertical Changsha street sign
@@ -1074,6 +1316,7 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
       group,
       ecology,
       eyeLevel:{props:[],signals:[]},
+      microDetails: microCounts,
       treeContacts: trunks.map(({ x, y, z, ry, sy }) => ({
         x: x + ox, y: y - sy / 2, z: z + oz, yaw: ry, width: 1.3, gradeX: 0, gradeZ: 0,
       })),
@@ -1108,6 +1351,10 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
         clear:(x,z,r,road,area)=>vergeClear(entry,{x,z,radius:r},road,area) &&
           !priorGroundProps.some(p=>Math.hypot(p.x+ox-x,p.z+oz-z)<r+Math.hypot(p.sx,p.sz)/2+.16),
       });
+      if (details.eyeLevel?.details) {
+        microCounts.drainGrates = details.eyeLevel.details.drainageGrates?.length ?? 0;
+        microCounts.bollardCaps = details.eyeLevel.details.bollards?.length ?? 0;
+      }
       const mesh=accents.length?buildInstancedBoxes(accents,matAccent,'streetscape-accent',accents.length+(plantsAt?1600:0)):null;
       if(mesh){
         const lightValues=new Float32Array(mesh.instanceMatrix.count*2);
@@ -1261,6 +1508,37 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     }
   }
 
+  const materialByKey = {
+    planter: matPlanter,
+    accent: matAccent,
+    marking: matMarking,
+    roof: matRoof,
+  };
+
+  function describeKitMicroDetailBatches(sources = {}, options = {}) {
+    return describeMicroDetailBatches(sources, options).map(batch => ({
+      ...batch,
+      material: materialByKey[batch.materialKey] ?? matAccent,
+    }));
+  }
+
+  function buildMicroDetailMeshes(sources = {}, options = {}) {
+    const batches = describeKitMicroDetailBatches(sources, options);
+    const meshes = [];
+    for (const batch of batches) {
+      const mesh = buildInstancedBoxes(batch.items, batch.material, batch.name);
+      if (!mesh) continue;
+      if (batch.material === matAccent) {
+        mesh.geometry.setAttribute('streetLight', new THREE.InstancedBufferAttribute(new Float32Array(mesh.count * 2), 2));
+        mesh.geometry.setAttribute('groundPlant', new THREE.InstancedBufferAttribute(new Float32Array(mesh.count * 4), 4));
+      }
+      mesh.userData.pointLightCount = 0;
+      mesh.userData.estimated = true;
+      meshes.push(mesh);
+    }
+    return meshes;
+  }
+
   function dispose() {
     labelTexture.dispose();
     for (const m of sharedMaterials) m.dispose();
@@ -1268,6 +1546,8 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
 
   return {
     buildChunkDetails,
+    describeMicroDetailBatches: describeKitMicroDetailBatches,
+    buildMicroDetailMeshes,
     updateSignals,
     getSignalTime:()=>signalSeconds,
     syncEcology,
@@ -1275,6 +1555,6 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     setTime,
     setLightingSample,
     dispose,
-    evidence: () => ({ timeMode, role: 'expressive-streetscape-visual', ecology: { ...ecologyEvidence } }),
+    evidence: () => ({ timeMode, role: 'expressive-streetscape-visual', ecology: { ...ecologyEvidence }, pointLightCount: 0 }),
   };
 }

@@ -23,7 +23,8 @@ const main={
  // One shared taper at the east joint, beginning on the main span so the
  // rising cycleway is outside both sections' reconstruction envelope.
  sectionTaper:{startFromEnd:104,length:4,scale:.65,shift:-1.1},
- pierLegOffsets:{7:[2.5,6]},sampleMetres:2
+ pierLegOffsets:{7:[2.5,6]},sampleMetres:2,
+ nightProgram:Object.freeze({era:'historic',kelvin:2900,rhythm:'warm-breath',lampHex:0xffd79a,archWashHex:0xffbf75,waterGlowHex:0xffa448,provenance:'authored-local'})
 };
 
 export const ARCH_BRIDGES=Object.freeze([main,{
@@ -35,5 +36,6 @@ export const ARCH_BRIDGES=Object.freeze([main,{
  // of the park polygon. The nominal span inventory does not set model piers.
  stationAdjustments:{1:-.2,2:-1,3:1.4},supportRiseLimits:{0:main.supportRiseLimits[17],1:.45,2:.55,3:.7,4:.45},
  pierDepth:1.1,pierLegOffsets:{1:[-.5,4],2:[-.5,4]},sampleMetres:1,
- clearanceBasis:'Labelled model envelope: R168-style exact solids checked against current road bands, public standing surfaces and the existing topology-clearance catalogue; no regulatory or surveyed clearance claim.'
+ clearanceBasis:'Labelled model envelope: R168-style exact solids checked against current road bands, public standing surfaces and the existing topology-clearance catalogue; no regulatory or surveyed clearance claim.',
+ nightProgram:Object.freeze({era:'historic',kelvin:2900,rhythm:'warm-breath',lampHex:0xffd79a,archWashHex:0xffbf75,waterGlowHex:0xffa448,provenance:'authored-local'})
 }]);

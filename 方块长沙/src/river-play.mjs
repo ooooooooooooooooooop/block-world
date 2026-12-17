@@ -1,5 +1,5 @@
 import streetLife from '../data/street-life.json' with {type: 'json'};
-import {FISHING_CATCH_POOL, FISHING_CATCH_POOL_V2, fishingPull} from './fishing-catalog.mjs';
+import {classifyFishCatch, FISHING_CATCH_POOL, FISHING_CATCH_POOL_V2, fishingPull} from './fishing-catalog.mjs';
 
 const riverKinds = new Map(streetLife.spots
   .filter(node => ['river-fishing', 'river-bench'].includes(node.interactionKind))
@@ -25,6 +25,68 @@ const RELEASE_LINES = Object.freeze({
   crustacean: '它把钳子一收，贴着水底溜了。',
   souvenir: '把这点故事放回湘江，水面慢慢合上了。',
 });
+
+const WEATHER_BENCH_LINES = Object.freeze({
+  clear: Object.freeze({
+    dawn: '对岸还带着薄雾，江面先亮了一小块。',
+    day: '日光落在湘江上，碎成一片一片的亮。',
+    sunset: '橘子洲的树影伸长了，水上还留着一点橙。',
+    night: '两岸的灯落进江里，跟着水纹慢慢晃。',
+  }),
+  rain: Object.freeze({
+    dawn: '细雨打在湘江晨雾里，远岸的楼影淡成一笔水墨。',
+    day: '雨点一圈圈落进江心，倒把浮漂衬得格外清静。',
+    sunset: '雨脚拖着暮色往岳麓山去，江面泛着微凉的青。',
+    night: '细雨敲着江岸栏杆，霓虹倒影在水里揉成了金丝。',
+  }),
+  fog: Object.freeze({
+    dawn: '乳白江雾漫过橘子洲头，只听见轮渡远远一声汽笛。',
+    day: '薄雾迟迟不肯散，近水清亮，对岸像悬在半空里。',
+    sunset: '晚雾把夕阳晕成橘红一团，连江风都慢了半拍。',
+    night: '雾气裹着两岸灯火，水面像铺了一层毛玻璃。',
+  }),
+  overcast: Object.freeze({
+    dawn: '云层压得低低的，江风带点凉意，正适合早口垂钓。',
+    day: '阴天江面不刺眼，水色沉稳，看着浮漂心里也跟着静。',
+    sunset: '云缝里漏出几缕橘光，湘江岸边收杆的人渐渐多了。',
+    night: '厚云遮住月亮，江岸路灯一盏盏亮成一条长链。',
+  }),
+  windy: Object.freeze({
+    dawn: '晨风掀着细碎浪花拍岸，水草边正是鱼群找食的好时候。',
+    day: '江风敞亮地吹过堤岸，水面亮晶晶地一路翻涌向北。',
+    sunset: '晚风把橘子洲的树叶吹得沙沙响，落日余晖在水波上乱跳。',
+    night: '夜风顺着湘江灌过来，带着微湿的水汽和远处夜市烟火气。',
+  }),
+});
+
+function normalizeWeatherKey(weather) {
+  if (typeof weather !== 'string' || !weather) return 'clear';
+  const key = weather.trim().toLowerCase();
+  if (key === 'sunny' || key === 'fair') return 'clear';
+  if (key === 'cloudy') return 'overcast';
+  return Object.hasOwn(WEATHER_BENCH_LINES, key) ? key : 'clear';
+}
+
+function formatCatchExclamation(candidate, grade) {
+  if (!candidate) return null;
+  if (!grade || candidate.kind !== 'fish') return candidate.quip ?? null;
+  const kgText = (candidate.weightG / 1000).toFixed(2);
+  if (grade.tier === 'king') {
+    return `湘江鱼王出水！${candidate.name}足有 ${kgText} 公斤（${candidate.lengthCm} cm），岸边看热闹的都掏出手机了！`;
+  }
+  if (grade.tier === 'trophy') {
+    const tail = candidate.quip ? ` ${candidate.quip}` : '手腕都被它拽得发酸！';
+    return `好大一条${candidate.name}大货（${kgText} 公斤）！抄网差点没兜住。${tail}`;
+  }
+  return candidate.quip ?? `稳稳提上一条标准${candidate.name}，江风正好。`;
+}
+
+function describeSurgeBeat(warningTicks) {
+  if (!warningTicks || warningTicks <= 0) return { surgeBeat: null, surgeCueText: null };
+  if (warningTicks > 20) return { surgeBeat: 'windup', surgeCueText: '鱼尾沉水蓄力…' };
+  if (warningTicks > 10) return { surgeBeat: 'brace', surgeCueText: '竿梢发紧，准备松线！' };
+  return { surgeBeat: 'slack-now', surgeCueText: '爆冲将至，立刻放线泄力！' };
+}
 
 const clamp = (value, min = 0, max = 1) => Math.max(min, Math.min(value, max));
 const mix = (min, max, fraction) => min + (max - min) * fraction;
@@ -87,20 +149,34 @@ function surgeWarningTicks(cast, tick) {
 
 function swimV2({candidate, profile}, tick) {
   const pattern = candidate.fightPattern;
-  const steadyPull = pattern === 'surge' ? 0.08 : fishingPull(pattern, tick * STEP_SECONDS);
+  const rhythmPull = fishingPull(pattern, tick * STEP_SECONDS, candidate.id);
+  const steadyPull = pattern === 'surge'
+    ? 0.08 + clamp(rhythmPull - 0.14, -0.04, 0.16) * 0.25
+    : rhythmPull;
   if (!profile.burstPeriod) return steadyPull;
   const offset = surgeTick(profile, tick);
   if (offset < 0 || offset >= profile.burstTicks) return steadyPull;
-  return steadyPull + mix(0.95, 1.3, profile.size) * Math.sin(Math.PI * offset / profile.burstTicks);
+  const rhythmBias = pattern === 'surge' ? clamp(0.88 + rhythmPull * 0.18, 0.85, 1.15) : 1;
+  return steadyPull + mix(0.95, 1.3, profile.size) * rhythmBias * Math.sin(Math.PI * offset / profile.burstTicks);
 }
 
 /** World clock hour in [0, 24). The clock can also wrap across midnight. */
-export function riverBenchView(clockHour) {
-  const hour = ((clockHour % 24) + 24) % 24;
-  if (hour >= 5 && hour < 8) return {phase: 'dawn', line: '对岸还带着薄雾，江面先亮了一小块。'};
-  if (hour >= 8 && hour < 17) return {phase: 'day', line: '日光落在湘江上，碎成一片一片的亮。'};
-  if (hour >= 17 && hour < 19) return {phase: 'sunset', line: '橘子洲的树影伸长了，水上还留着一点橙。'};
-  return {phase: 'night', line: '两岸的灯落进江里，跟着水纹慢慢晃。'};
+export function riverBenchView(clockHour, weather) {
+  const safeHour = typeof clockHour === 'number' && Number.isFinite(clockHour) ? clockHour : 12;
+  const hour = ((safeHour % 24) + 24) % 24;
+  let phase = 'night';
+  if (hour >= 5 && hour < 8) phase = 'dawn';
+  else if (hour >= 8 && hour < 17) phase = 'day';
+  else if (hour >= 17 && hour < 19) phase = 'sunset';
+  if (weather === undefined) {
+    return {phase, line: WEATHER_BENCH_LINES.clear[phase]};
+  }
+  const weatherKey = normalizeWeatherKey(weather);
+  return {phase, weather: weatherKey, line: WEATHER_BENCH_LINES[weatherKey][phase]};
+}
+
+export function describeRiversideMood(clockHour, weather = 'clear') {
+  return Object.freeze(riverBenchView(clockHour, weather));
 }
 
 /**
@@ -111,13 +187,18 @@ export function riverBenchView(clockHour) {
  * Hold preserves a display prop until stow.
  * Seeded IDs are for replays. Live play generates IDs independent of the simulation RNG.
  */
-export function createRiverPlay({seed, rng, clockHour = 12, ruleVersion = 1} = {}) {
+export function createRiverPlay(options = {}) {
+  const safeOptions = options && typeof options === 'object' ? options : {};
+  const {seed, rng, clockHour: rawClockHour = 12, ruleVersion = 1, weather} = safeOptions;
+  let clockHour = typeof rawClockHour === 'number' && Number.isFinite(rawClockHour) ? rawClockHour : 12;
   const seedKey = seed === undefined ? null : seedNumber(seed);
-  const source = rng ?? (seedKey === null ? Math.random : seededRandom(seedKey));
+  const customRng = typeof rng === 'function' ? rng : null;
+  const source = customRng ?? (seedKey === null ? Math.random : seededRandom(seedKey));
   const random = () => {
     const value = source();
     return Number.isFinite(value) ? clamp(value, 0, 1 - Number.EPSILON) : 0;
   };
+  let currentWeather = weather;
   let castNumber = 0;
   let spot = null;
   let phase = 'idle';
@@ -140,7 +221,8 @@ export function createRiverPlay({seed, rng, clockHour = 12, ruleVersion = 1} = {
     const warning = phase === 'fighting' ? surgeWarningTicks(cast, elapsedTicks) : 0;
     if (phase === 'seated') {
       bench = {
-        ...riverBenchView(clockHour), wind: WIND,
+        ...(currentWeather === undefined ? riverBenchView(clockHour) : riverBenchView(clockHour, currentWeather)),
+        wind: WIND,
         camera: {facing: {x: Math.sin(spot.yaw), z: Math.cos(spot.yaw)},
           yawOffset: 0.08, pitchOffset: -0.05, easeSeconds: 0.8},
       };
@@ -172,6 +254,7 @@ export function createRiverPlay({seed, rng, clockHour = 12, ruleVersion = 1} = {
     const state = {spot, phase, rod, bench, catch: caught, held, quip, castId: cast?.id ?? null, escapeReason};
     if (!cast?.profile) return state;
     const telegraph = warning ? 'surge-incoming' : null;
+    const {surgeBeat, surgeCueText} = describeSurgeBeat(warning);
     const {castContext} = cast;
     return {
       ...state, ruleVersion: castContext.ruleVersion, castContext, telegraph,
@@ -179,6 +262,7 @@ export function createRiverPlay({seed, rng, clockHour = 12, ruleVersion = 1} = {
         tension: rod.tension, safeMin: SAFE_MIN, safeMax: SAFE_MAX,
         tensionZone: rod.tension < SAFE_MIN ? 'slack' : rod.tension > SAFE_MAX ? 'tight' : 'safe',
         stamina: rod.stamina, distanceM: rod.lineLengthM, telegraph,
+        surgeWarningTicks: warning, surgeBeat, surgeCueText,
       },
     };
   }
@@ -210,7 +294,11 @@ export function createRiverPlay({seed, rng, clockHour = 12, ruleVersion = 1} = {
     return getState();
   }
 
-  function startCast({castId, ruleVersion: castRule = ruleVersion, waterBodyId, rodEffects = {}, baitEffects = {}}) {
+  function startCast(castOptions = {}) {
+    const safeCastOptions = castOptions && typeof castOptions === 'object' ? castOptions : {};
+    const {castId, ruleVersion: castRule = ruleVersion, waterBodyId, rodEffects = {}, baitEffects = {}} = safeCastOptions;
+    const safeRodEffects = rodEffects && typeof rodEffects === 'object' ? rodEffects : {};
+    const safeBaitEffects = baitEffects && typeof baitEffects === 'object' ? baitEffects : {};
     const charge = phase === 'charging' ? clamp(elapsedTicks / CHARGE_TICKS) : 0;
     reset();
     castNumber++;
@@ -228,8 +316,8 @@ export function createRiverPlay({seed, rng, clockHour = 12, ruleVersion = 1} = {
       waterBodyId: typeof waterBodyId === 'string' && waterBodyId ? waterBodyId : spot.surface ?? spot.id,
     }) : null;
     const castRandom = castContext ? seededRandom(castContext.seed) : random;
-    const waitSeconds = (3 + castRandom() * 7) * multiplier(baitEffects?.waitMultiplier);
-    const {candidate, sizeFraction} = sampleCatch(id, baitEffects ?? {}, castRandom, castContext);
+    const waitSeconds = (3 + castRandom() * 7) * multiplier(safeBaitEffects.waitMultiplier);
+    const {candidate, sizeFraction} = sampleCatch(id, safeBaitEffects, castRandom, castContext);
     let profile = null;
     if (castContext) {
       const {fightPattern, weightG} = candidate;
@@ -244,9 +332,9 @@ export function createRiverPlay({seed, rng, clockHour = 12, ruleVersion = 1} = {
     cast = {
       id, charge, waitTicks: Math.ceil(waitSeconds / STEP_SECONDS),
       candidate, castContext, profile,
-      surge: multiplier(rodEffects?.surgeMultiplier),
-      reelSpeed: multiplier(rodEffects?.reelSpeedMultiplier),
-      lineControl: multiplier(rodEffects?.lineControlMultiplier),
+      surge: multiplier(safeRodEffects.surgeMultiplier),
+      reelSpeed: multiplier(safeRodEffects.reelSpeedMultiplier),
+      lineControl: multiplier(safeRodEffects.lineControlMultiplier),
       tension: 0, stamina: 1, lineLengthM: mix(8, 16, charge),
       reeling: false, unsafeTicks: 0, tightTicks: 0, slackTicks: 0,
     };
@@ -285,7 +373,7 @@ export function createRiverPlay({seed, rng, clockHour = 12, ruleVersion = 1} = {
 
   function fightTick() {
     const {candidate, profile, reeling, stamina, surge, lineControl, reelSpeed} = cast;
-    const swim = profile ? swimV2(cast, elapsedTicks - 1) : fishingPull(candidate.fightPattern, elapsedTicks * STEP_SECONDS);
+    const swim = profile ? swimV2(cast, elapsedTicks - 1) : fishingPull(candidate.fightPattern, elapsedTicks * STEP_SECONDS, candidate.id);
     const pull = swim * stamina * surge;
     const tensionFromFish = pull * 0.26 / lineControl;
     // Bound the fish's contribution even with extreme rod multipliers. Holding gains
@@ -315,8 +403,11 @@ export function createRiverPlay({seed, rng, clockHour = 12, ruleVersion = 1} = {
       : reeling ? pull * 0.40 - 1.06 * reelSpeed : pull * 0.34;
     cast.lineLengthM = clamp(cast.lineLengthM + lineSpeed * STEP_SECONDS, LANDING_DISTANCE_M, 24);
     if (cast.stamina === 0 && cast.lineLengthM <= LANDING_DISTANCE_M) {
-      caught = candidate;
-      quip = candidate.quip ?? null;
+      const grade = classifyFishCatch(candidate.id, candidate.weightG, candidate.lengthCm);
+      caught = grade
+        ? Object.freeze({...candidate, sizeTier: grade.tier, sizeLabel: grade.label})
+        : candidate;
+      quip = formatCatchExclamation(candidate, grade);
       setPhase('caught');
     }
   }
@@ -339,13 +430,20 @@ export function createRiverPlay({seed, rng, clockHour = 12, ruleVersion = 1} = {
     }
   }
 
-  function update(dt, {position, forward = 0, right = 0, exit: wantsExit = false, clockHour: worldHour} = {}) {
-    const seconds = Number.isFinite(dt) && dt > 0 ? dt : 0;
-    clockHour = Number.isFinite(worldHour) ? worldHour : (clockHour + seconds % WORLD_DAY_SECONDS / 60) % 24;
+  function update(dt, updateOptions = {}) {
+    const safeUpdateOptions = updateOptions && typeof updateOptions === 'object' ? updateOptions : {};
+    const {position, forward = 0, right = 0, exit: wantsExit = false, clockHour: worldHour, weather: nextWeather} = safeUpdateOptions;
+    const seconds = typeof dt === 'number' && Number.isFinite(dt) && dt > 0 ? dt : 0;
+    clockHour = typeof worldHour === 'number' && Number.isFinite(worldHour)
+      ? worldHour
+      : (clockHour + seconds % WORLD_DAY_SECONDS / 60) % 24;
+    if (nextWeather !== undefined) currentWeather = nextWeather;
     if (!spot) return getState();
-    if (wantsExit || (phase === 'seated' && (forward || right))) return exit();
-    if (spot.interactionKind === 'river-fishing' && position
-      && Math.hypot(position.x - spot.x, position.z - spot.z) > RIVER_FISHING_RANGE_M) return exit();
+    const moved = (typeof forward === 'number' && Number.isFinite(forward) && forward !== 0)
+      || (typeof right === 'number' && Number.isFinite(right) && right !== 0);
+    if (wantsExit || (phase === 'seated' && moved)) return exit();
+    if (spot.interactionKind === 'river-fishing' && position && typeof position === 'object'
+      && (![position.x, position.z].every(Number.isFinite) || Math.hypot(position.x - spot.x, position.z - spot.z) > RIVER_FISHING_RANGE_M)) return exit();
 
     if (phase === 'charging' || ['casting', 'waiting', 'biting', 'fighting'].includes(phase)) {
       remainder += seconds;

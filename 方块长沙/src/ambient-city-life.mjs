@@ -123,6 +123,55 @@ function resolveNightFactor(frameContext) {
   return 0;
 }
 
+function resolveRainFactor(frameContext) {
+  if (!frameContext || typeof frameContext !== 'object') return 0;
+  if (Number.isFinite(frameContext.rainFactor)) {
+    return THREE.MathUtils.clamp(frameContext.rainFactor, 0, 1);
+  }
+  if (Number.isFinite(frameContext.rain)) {
+    return THREE.MathUtils.clamp(frameContext.rain, 0, 1);
+  }
+  if (frameContext.isRaining === true || frameContext.weather === 'rain' || frameContext.weather === 'rainy') {
+    return 1;
+  }
+  if (frameContext.weather === 'drizzle' || frameContext.weather === 'light-rain') {
+    return 0.55;
+  }
+  return 0;
+}
+
+function computeLampHdrIntensities(nightFactor, rainFactor = 0) {
+  const nf = THREE.MathUtils.clamp(nightFactor, 0, 1);
+  const rf = THREE.MathUtils.clamp(rainFactor, 0, 1);
+  // Perceptual curves: bus/taxi LED signs and taillights become legible earlier at dusk,
+  // while headlights ramp smoothly to full 8.0 HDR intensity at night.
+  const headlightT = Math.pow(nf, 1.35);
+  const taillightT = Math.pow(nf, 0.85);
+  const signT = Math.pow(nf, 0.70);
+
+  const headRainBoost = rf * (1 - nf) * 0.65;
+  const tailRainBoost = rf * (1 - nf) * 0.45;
+  const signRainBoost = rf * (1 - nf) * 0.55;
+
+  return {
+    headlight: THREE.MathUtils.clamp(
+      THREE.MathUtils.lerp(LAMP_HDR_INTENSITY.headlightDay, LAMP_HDR_INTENSITY.headlightNight, headlightT) + headRainBoost,
+      LAMP_HDR_INTENSITY.headlightDay,
+      LAMP_HDR_INTENSITY.headlightNight,
+    ),
+    taillight: THREE.MathUtils.clamp(
+      THREE.MathUtils.lerp(LAMP_HDR_INTENSITY.taillightDay, LAMP_HDR_INTENSITY.taillightNight, taillightT) + tailRainBoost,
+      LAMP_HDR_INTENSITY.taillightDay,
+      LAMP_HDR_INTENSITY.taillightNight,
+    ),
+    sign: THREE.MathUtils.clamp(
+      THREE.MathUtils.lerp(LAMP_HDR_INTENSITY.signDay, LAMP_HDR_INTENSITY.signNight, signT) + signRainBoost,
+      LAMP_HDR_INTENSITY.signDay,
+      LAMP_HDR_INTENSITY.signNight,
+    ),
+  };
+}
+
 function extractViewerXZ(frameContext) {
   if (!frameContext || typeof frameContext !== 'object') return null;
   const src = frameContext.cameraPosition
@@ -391,9 +440,17 @@ function buildArchetypeParts(kind) {
       add(wx, 0.32, wz, 0.24, 0.64, 0.64, 'trim', RUBBER_COLOR);
     }
   }
-  // Taxi roof light sign (or sleek sedan roof rail trim placeholder)
+  // Differentiated roof voxel details: taxi gets framed roof light-box; sedan gets sunroof, roof rails, and shark-fin antenna.
   if (isTaxi) {
-    add(0, 1.60, cabinZ + 0.08, 0.68, 0.20, 0.26, 'sign', SIGN_COLOR);
+    add(0, 1.52, cabinZ + 0.08, 0.78, 0.05, 0.28, 'trim', TRIM_COLOR);
+    add(0, 1.62, cabinZ + 0.08, 0.64, 0.16, 0.22, 'sign', SIGN_COLOR);
+    add(-0.35, 1.62, cabinZ + 0.08, 0.06, 0.16, 0.22, 'trim', TRIM_COLOR);
+    add(0.35, 1.62, cabinZ + 0.08, 0.06, 0.16, 0.22, 'trim', TRIM_COLOR);
+  } else {
+    add(0, 1.505, cabinZ + 0.12, w * 0.48, 0.03, cabinL * 0.42, 'trim', GLASS_COLOR);
+    add(-w * 0.34, 1.525, cabinZ - 0.04, 0.06, 0.04, cabinL * 0.74, 'trim', TRIM_COLOR);
+    add(w * 0.34, 1.525, cabinZ - 0.04, 0.06, 0.04, cabinL * 0.74, 'trim', TRIM_COLOR);
+    add(0, 1.555, cabinZ - cabinL * 0.34, 0.06, 0.11, 0.18, 'trim', TRIM_COLOR);
   }
   // Dual HDR Headlights (+Z front)
   add(-w * 0.34, 0.60, l / 2 - 0.01, 0.38, 0.18, 0.08, 'headlight', HEADLIGHT_COLOR);
@@ -552,9 +609,9 @@ function createVehicleInstancedMesh(capacity, uniforms) {
 }
 
 function createCrowdInstancedMesh(capacity, uniforms) {
-  // 7-box voxelized miniature pedestrian (~1.72 m tall).
-  // partTag: 1=left leg, 2=right leg, 3=torso, 4=left arm, 5=right arm, 6=head, 7=hair
-  // colorRole: 0=shirt, 1=pants, 2=skin, 3=hair
+  // 9-box voxelized miniature pedestrian (~1.72 m tall) + collapsible rain umbrella.
+  // partTag: 1=left leg, 2=right leg, 3=torso, 4=left arm, 5=right arm, 6=head, 7=hair, 8=umbrella canopy, 9=umbrella shaft
+  // colorRole: 0=shirt, 1=pants, 2=skin, 3=hair, 4=umbrella
   const boxes = [
     { x: -0.10, y: 0.37, z: 0, sx: 0.15, sy: 0.74, sz: 0.17, partTag: 1, colorRole: 1 },
     { x:  0.10, y: 0.37, z: 0, sx: 0.15, sy: 0.74, sz: 0.17, partTag: 2, colorRole: 1 },
@@ -563,6 +620,8 @@ function createCrowdInstancedMesh(capacity, uniforms) {
     { x:  0.27, y: 1.02, z: 0, sx: 0.12, sy: 0.50, sz: 0.14, partTag: 5, colorRole: 0 },
     { x:  0.00, y: 1.49, z: 0, sx: 0.27, sy: 0.27, sz: 0.27, partTag: 6, colorRole: 2 },
     { x:  0.00, y: 1.62, z: -0.01, sx: 0.29, sy: 0.09, sz: 0.29, partTag: 7, colorRole: 3 },
+    { x:  0.12, y: 1.98, z: 0.04, sx: 0.90, sy: 0.09, sz: 0.90, partTag: 8, colorRole: 4 },
+    { x:  0.24, y: 1.60, z: 0.04, sx: 0.04, sy: 0.68, sz: 0.04, partTag: 9, colorRole: 4 },
   ];
 
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
@@ -612,14 +671,14 @@ function createCrowdInstancedMesh(capacity, uniforms) {
   const shirtAttr = new THREE.InstancedBufferAttribute(new Float32Array(safeCap * 3), 3).setUsage(THREE.DynamicDrawUsage);
   const pantsAttr = new THREE.InstancedBufferAttribute(new Float32Array(safeCap * 3), 3).setUsage(THREE.DynamicDrawUsage);
   const accentAttr = new THREE.InstancedBufferAttribute(new Float32Array(safeCap * 4), 4).setUsage(THREE.DynamicDrawUsage); // rgb=skin, w=hairShade
-  const phaseAttr = new THREE.InstancedBufferAttribute(new Float32Array(safeCap * 2), 2).setUsage(THREE.DynamicDrawUsage); // x=phase, y=walkAmp
+  const phaseAttr = new THREE.InstancedBufferAttribute(new Float32Array(safeCap * 4), 4).setUsage(THREE.DynamicDrawUsage); // x=phase, y=walkAmp, z=strideFreq, w=umbrellaFlag
   geometry.setAttribute('instanceShirt', shirtAttr);
   geometry.setAttribute('instancePants', pantsAttr);
   geometry.setAttribute('instanceAccent', accentAttr);
   geometry.setAttribute('instanceWalkPhase', phaseAttr);
 
   const material = new THREE.MeshLambertMaterial({ color: 0xffffff, fog: true });
-  material.customProgramCacheKey = () => 'ambient-city-crowd-v1';
+  material.customProgramCacheKey = () => 'ambient-city-crowd-v2';
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = /* glsl */`
@@ -628,15 +687,22 @@ function createCrowdInstancedMesh(capacity, uniforms) {
       attribute vec3 instanceShirt;
       attribute vec3 instancePants;
       attribute vec4 instanceAccent;
-      attribute vec2 instanceWalkPhase;
+      attribute vec4 instanceWalkPhase;
       varying vec3 vCrowdColor;
     ` + shader.vertexShader.replace('#include <begin_vertex>', /* glsl */`
       vec3 transformed = vec3(position);
       float partTag = crowdPartMeta.x;
       float colorRole = crowdPartMeta.y;
-      float stride = sin(uCrowdTime * 4.4 + instanceWalkPhase.x) * instanceWalkPhase.y;
+      float stride = sin(uCrowdTime * instanceWalkPhase.z + instanceWalkPhase.x) * instanceWalkPhase.y;
       float bob = abs(stride) * 0.025;
-      if (partTag < 1.5) {
+      float hasUmbrella = instanceWalkPhase.w;
+      if (partTag > 7.5) {
+        if (hasUmbrella < 0.5) {
+          transformed = vec3(0.0);
+        } else {
+          transformed.y += bob * 0.6;
+        }
+      } else if (partTag < 1.5) {
         // Left leg swing around hip y=0.72
         float dy = transformed.y - 0.72;
         float dz = transformed.z;
@@ -653,11 +719,11 @@ function createCrowdInstancedMesh(capacity, uniforms) {
         transformed.y = 0.72 + dy * ca - dz * sa;
         transformed.z = dy * sa + dz * ca;
       } else if (partTag > 3.5 && partTag < 5.5) {
-        // Arms swing opposite to legs around shoulder y=1.24
+        // Arms swing opposite to legs around shoulder y=1.24; right arm holds umbrella in rain.
         float signArm = partTag < 4.5 ? -1.0 : 1.0;
         float dy = transformed.y - 1.24;
         float dz = transformed.z;
-        float a = signArm * stride * 0.22;
+        float a = (partTag > 4.5 && hasUmbrella >= 0.5) ? 0.52 : (signArm * stride * 0.22);
         float ca = cos(a), sa = sin(a);
         transformed.y = 1.24 + dy * ca - dz * sa + bob;
         transformed.z = dy * sa + dz * ca;
@@ -667,7 +733,8 @@ function createCrowdInstancedMesh(capacity, uniforms) {
       if (colorRole < 0.5) vCrowdColor = instanceShirt;
       else if (colorRole < 1.5) vCrowdColor = instancePants;
       else if (colorRole < 2.5) vCrowdColor = instanceAccent.rgb;
-      else vCrowdColor = vec3(instanceAccent.w);
+      else if (colorRole < 3.5) vCrowdColor = vec3(instanceAccent.w);
+      else vCrowdColor = clamp(vec3(0.38) + 0.22 * sin(instanceWalkPhase.x * vec3(1.7, 2.9, 4.1)), 0.16, 0.72);
     `);
     shader.fragmentShader = /* glsl */`
       varying vec3 vCrowdColor;
@@ -701,6 +768,66 @@ function pointInPolygonXZ(x, z, poly) {
   return inside;
 }
 
+function pickPedestrianRole(rand, zoneKind) {
+  const roll = rand();
+  if (zoneKind === 'crosswalk') {
+    if (roll < 0.35) return 'rush';
+    if (roll < 0.80) return 'commute';
+    return 'stroll';
+  }
+  if (zoneKind === 'sidewalk') {
+    if (roll < 0.20) return 'rush';
+    if (roll < 0.65) return 'commute';
+    return 'stroll';
+  }
+  if (roll < 0.08) return 'rush';
+  if (roll < 0.32) return 'commute';
+  return 'stroll';
+}
+
+function createPedestrianMotionAndLook(rand, color, zoneKind, isMoving) {
+  const role = pickPedestrianRole(rand, zoneKind);
+  let strideFreq = 4.4;
+  let walkAmp = 0;
+  let speedScale = 1.0;
+  if (role === 'stroll') {
+    strideFreq = 3.3 + rand() * 0.5;
+    walkAmp = isMoving ? 0.72 + rand() * 0.14 : 0;
+    speedScale = 0.82 + rand() * 0.16;
+  } else if (role === 'commute') {
+    strideFreq = 4.2 + rand() * 0.5;
+    walkAmp = isMoving ? 0.92 + rand() * 0.14 : 0;
+    speedScale = 1.05 + rand() * 0.18;
+  } else {
+    strideFreq = 5.2 + rand() * 0.7;
+    walkAmp = isMoving ? 1.08 + rand() * 0.14 : 0;
+    speedScale = 1.32 + rand() * 0.25;
+  }
+
+  const shirtHex = SHIRT_PALETTE[Math.floor(rand() * SHIRT_PALETTE.length)];
+  const pantsHex = PANTS_PALETTE[Math.floor(rand() * PANTS_PALETTE.length)];
+  const skinHex = SKIN_PALETTE[Math.floor(rand() * SKIN_PALETTE.length)];
+  const hairHex = HAIR_PALETTE[Math.floor(rand() * HAIR_PALETTE.length)];
+  color.setHex(shirtHex); const shirt = [color.r, color.g, color.b];
+  color.setHex(pantsHex); const pants = [color.r, color.g, color.b];
+  color.setHex(skinHex); const skin = [color.r, color.g, color.b];
+  color.setHex(hairHex); const hairShade = (color.r + color.g + color.b) / 3;
+
+  return {
+    role,
+    strideFreq,
+    walkAmp,
+    speedScale,
+    hasUmbrella: rand() < 0.82,
+    scale: 0.92 + rand() * 0.16,
+    phase: rand() * Math.PI * 2,
+    shirt,
+    pants,
+    skin,
+    hairShade,
+  };
+}
+
 function generateCrowdAgents(plazaZones, preset, seed) {
   const agents = [];
   const rand = mulberry32(seed ^ 0x9e3779b9);
@@ -731,16 +858,9 @@ function generateCrowdAgents(plazaZones, preset, seed) {
         const lateral = (rand() - 0.5) * stripWidth;
         const rx = -dir.z;
         const rz = dir.x;
-        const isStroller = kind === 'crosswalk' ? true : rand() < 0.72;
-        const speed = isStroller ? (0.95 + rand() * 0.55) * (rand() < 0.5 ? 1 : -1) : 0;
-        const shirtHex = SHIRT_PALETTE[Math.floor(rand() * SHIRT_PALETTE.length)];
-        const pantsHex = PANTS_PALETTE[Math.floor(rand() * PANTS_PALETTE.length)];
-        const skinHex = SKIN_PALETTE[Math.floor(rand() * SKIN_PALETTE.length)];
-        const hairHex = HAIR_PALETTE[Math.floor(rand() * HAIR_PALETTE.length)];
-        color.setHex(shirtHex); const shirt = [color.r, color.g, color.b];
-        color.setHex(pantsHex); const pants = [color.r, color.g, color.b];
-        color.setHex(skinHex); const skin = [color.r, color.g, color.b];
-        color.setHex(hairHex); const hairShade = (color.r + color.g + color.b) / 3;
+        const isMoving = kind === 'crosswalk' ? true : rand() < 0.72;
+        const look = createPedestrianMotionAndLook(rand, color, kind, isMoving);
+        const speed = isMoving ? (0.95 + rand() * 0.35) * look.speedScale * (rand() < 0.5 ? 1 : -1) : 0;
         agents.push({
           mode: 'lane',
           lane,
@@ -751,10 +871,7 @@ function generateCrowdAgents(plazaZones, preset, seed) {
           y: pos.y,
           z: pos.z + rz * lateral,
           heading: Math.atan2(dir.x, dir.z) + (speed < 0 ? Math.PI : 0),
-          scale: 0.92 + rand() * 0.16,
-          phase: rand() * Math.PI * 2,
-          walkAmp: isStroller ? 1.0 : 0.0,
-          shirt, pants, skin, hairShade,
+          ...look,
         });
       }
       continue;
@@ -783,27 +900,17 @@ function generateCrowdAgents(plazaZones, preset, seed) {
         const z = minZ + rand() * (maxZ - minZ);
         if (!pointInPolygonXZ(x, z, poly)) continue;
         const heading = rand() * Math.PI * 2;
-        const isStroller = rand() < 0.55;
-        const shirtHex = SHIRT_PALETTE[Math.floor(rand() * SHIRT_PALETTE.length)];
-        const pantsHex = PANTS_PALETTE[Math.floor(rand() * PANTS_PALETTE.length)];
-        const skinHex = SKIN_PALETTE[Math.floor(rand() * SKIN_PALETTE.length)];
-        const hairHex = HAIR_PALETTE[Math.floor(rand() * HAIR_PALETTE.length)];
-        color.setHex(shirtHex); const shirt = [color.r, color.g, color.b];
-        color.setHex(pantsHex); const pants = [color.r, color.g, color.b];
-        color.setHex(skinHex); const skin = [color.r, color.g, color.b];
-        color.setHex(hairHex); const hairShade = (color.r + color.g + color.b) / 3;
+        const isMoving = rand() < 0.55;
+        const look = createPedestrianMotionAndLook(rand, color, kind, isMoving);
         agents.push({
           mode: 'orbit',
           cx: x, cy: avgY, cz: z,
-          orbitRadius: isStroller ? 1.4 + rand() * 2.2 : 0,
-          orbitSpeed: isStroller ? (0.28 + rand() * 0.25) * (rand() < 0.5 ? 1 : -1) : 0,
+          orbitRadius: isMoving ? 1.4 + rand() * 2.2 : 0,
+          orbitSpeed: isMoving ? (0.28 + rand() * 0.22) * look.speedScale * (rand() < 0.5 ? 1 : -1) : 0,
           orbitAngle0: heading,
           x, y: avgY, z,
           heading,
-          scale: 0.92 + rand() * 0.16,
-          phase: rand() * Math.PI * 2,
-          walkAmp: isStroller ? 0.85 : 0.0,
-          shirt, pants, skin, hairShade,
+          ...look,
         });
         placed++;
       }
@@ -838,28 +945,18 @@ function generateCrowdAgents(plazaZones, preset, seed) {
       const jitterR = 0.55 + rand() * 2.1;
       const x = anchor.x + Math.cos(jitterAngle) * jitterR;
       const z = anchor.z + Math.sin(jitterAngle) * jitterR;
-      const isStroller = kind === 'riverside' ? rand() < 0.68 : rand() < 0.50;
-      const heading = isStroller ? rand() * Math.PI * 2 : Math.atan2(anchor.x - x, anchor.z - z);
-      const shirtHex = SHIRT_PALETTE[Math.floor(rand() * SHIRT_PALETTE.length)];
-      const pantsHex = PANTS_PALETTE[Math.floor(rand() * PANTS_PALETTE.length)];
-      const skinHex = SKIN_PALETTE[Math.floor(rand() * SKIN_PALETTE.length)];
-      const hairHex = HAIR_PALETTE[Math.floor(rand() * HAIR_PALETTE.length)];
-      color.setHex(shirtHex); const shirt = [color.r, color.g, color.b];
-      color.setHex(pantsHex); const pants = [color.r, color.g, color.b];
-      color.setHex(skinHex); const skin = [color.r, color.g, color.b];
-      color.setHex(hairHex); const hairShade = (color.r + color.g + color.b) / 3;
+      const isMoving = kind === 'riverside' ? rand() < 0.68 : rand() < 0.50;
+      const heading = isMoving ? rand() * Math.PI * 2 : Math.atan2(anchor.x - x, anchor.z - z);
+      const look = createPedestrianMotionAndLook(rand, color, kind, isMoving);
       agents.push({
         mode: 'orbit',
         cx: x, cy: center.y, cz: z,
-        orbitRadius: isStroller ? 1.2 + rand() * 2.6 : 0,
-        orbitSpeed: isStroller ? (0.26 + rand() * 0.24) * (rand() < 0.5 ? 1 : -1) : 0,
+        orbitRadius: isMoving ? 1.2 + rand() * 2.6 : 0,
+        orbitSpeed: isMoving ? (0.26 + rand() * 0.22) * look.speedScale * (rand() < 0.5 ? 1 : -1) : 0,
         orbitAngle0: heading,
         x, y: center.y, z,
         heading,
-        scale: 0.92 + rand() * 0.16,
-        phase: rand() * Math.PI * 2,
-        walkAmp: isStroller ? 0.9 : 0.0,
-        shirt, pants, skin, hairShade,
+        ...look,
       });
     }
   }
@@ -1006,10 +1103,13 @@ export function createAmbientCityLifeLayer({
   const origin = new THREE.Vector3(0, 0, 0);
 
   let simTime = 0;
+  let walkPhase = 0;
   let frozenTime = null;
   let nightFactor = 0;
+  let rainFactor = 0;
   let visibleVehicles = 0;
   let visiblePedestrians = 0;
+  let umbrellaPedestrians = 0;
   let disposed = false;
 
   function distanceScale(dist, minD, nearFade, maxD, farFade) {
@@ -1034,32 +1134,29 @@ export function createAmbientCityLifeLayer({
       };
     }
 
+    nightFactor = resolveNightFactor(frameContext);
+    rainFactor = resolveRainFactor(frameContext);
+    const isRaining = rainFactor > 0.15;
+    const rainSpeedBoost = isRaining ? 1.10 : 1.0;
+
     if (Number.isFinite(frameContext?.deterministicTime)) {
       simTime = frameContext.deterministicTime;
+      walkPhase = simTime;
     } else if (frozenTime !== null) {
       simTime = frozenTime;
-    } else if (Number.isFinite(dt) && dt > 0) {
-      simTime += dt;
+      walkPhase = frozenTime;
+    } else {
+      const stepDt = (Number.isFinite(dt) && dt > 0) ? dt : 0;
+      simTime += stepDt;
+      walkPhase += stepDt * rainSpeedBoost;
     }
 
-    nightFactor = resolveNightFactor(frameContext);
+    const lamps = computeLampHdrIntensities(nightFactor, rainFactor);
     vehicleUniforms.uNightFactor.value = nightFactor;
-    vehicleUniforms.uHeadlightIntensity.value = THREE.MathUtils.lerp(
-      LAMP_HDR_INTENSITY.headlightDay,
-      LAMP_HDR_INTENSITY.headlightNight,
-      nightFactor,
-    );
-    vehicleUniforms.uTaillightIntensity.value = THREE.MathUtils.lerp(
-      LAMP_HDR_INTENSITY.taillightDay,
-      LAMP_HDR_INTENSITY.taillightNight,
-      nightFactor,
-    );
-    vehicleUniforms.uSignIntensity.value = THREE.MathUtils.lerp(
-      LAMP_HDR_INTENSITY.signDay,
-      LAMP_HDR_INTENSITY.signNight,
-      nightFactor,
-    );
-    crowdUniforms.uCrowdTime.value = simTime;
+    vehicleUniforms.uHeadlightIntensity.value = lamps.headlight;
+    vehicleUniforms.uTaillightIntensity.value = lamps.taillight;
+    vehicleUniforms.uSignIntensity.value = lamps.sign;
+    crowdUniforms.uCrowdTime.value = walkPhase;
 
     const viewer = extractViewerXZ(frameContext);
     const vMesh = vehicleBatch.mesh;
@@ -1071,9 +1168,11 @@ export function createAmbientCityLifeLayer({
       cMesh.visible = false;
       visibleVehicles = 0;
       visiblePedestrians = 0;
+      umbrellaPedestrians = 0;
       return {
         visibleVehicles: 0,
         visiblePedestrians: 0,
+        umbrellaPedestrians: 0,
         totalVehicles: vehicles.length,
         totalPedestrians: pedestrians.length,
         drawCalls: 0,
@@ -1081,6 +1180,7 @@ export function createAmbientCityLifeLayer({
         crowdDrawCalls: 0,
         simTime,
         nightFactor,
+        rainFactor,
       };
     }
 
@@ -1126,6 +1226,7 @@ export function createAmbientCityLifeLayer({
     const phaseArr = crowdBatch.phaseAttr.array;
 
     let cCount = 0;
+    let uCount = 0;
     for (let i = 0; i < pedestrians.length; i++) {
       const p = pedestrians[i];
       let px = p.x;
@@ -1134,7 +1235,7 @@ export function createAmbientCityLifeLayer({
       let heading = p.heading;
 
       if (p.mode === 'lane' && p.speed !== 0) {
-        const along = p.baseDist + p.speed * simTime;
+        const along = p.baseDist + p.speed * walkPhase;
         sampleLaneAt(p.lane, along, tmpPos, tmpDir);
         const rx = -tmpDir.z;
         const rz = tmpDir.x;
@@ -1143,7 +1244,7 @@ export function createAmbientCityLifeLayer({
         pz = tmpPos.z + rz * p.lateral;
         heading = Math.atan2(tmpDir.x, tmpDir.z) + (p.speed < 0 ? Math.PI : 0);
       } else if (p.mode === 'orbit' && p.orbitRadius > 0) {
-        const angle = p.orbitAngle0 + p.orbitSpeed * simTime;
+        const angle = p.orbitAngle0 + p.orbitSpeed * walkPhase;
         px = p.cx + Math.cos(angle) * p.orbitRadius;
         py = p.cy;
         pz = p.cz + Math.sin(angle) * p.orbitRadius;
@@ -1175,9 +1276,12 @@ export function createAmbientCityLifeLayer({
       accentArr[i4 + 1] = p.skin[1];
       accentArr[i4 + 2] = p.skin[2];
       accentArr[i4 + 3] = p.hairShade;
-      const i2 = cCount * 2;
-      phaseArr[i2] = p.phase;
-      phaseArr[i2 + 1] = p.walkAmp;
+      const umbrellaActive = isRaining && p.hasUmbrella ? 1.0 : 0.0;
+      if (umbrellaActive > 0.5) uCount++;
+      phaseArr[i4] = p.phase;
+      phaseArr[i4 + 1] = p.walkAmp;
+      phaseArr[i4 + 2] = p.strideFreq;
+      phaseArr[i4 + 3] = umbrellaActive;
       cCount++;
     }
 
@@ -1189,12 +1293,14 @@ export function createAmbientCityLifeLayer({
     crowdBatch.accentAttr.needsUpdate = true;
     crowdBatch.phaseAttr.needsUpdate = true;
     visiblePedestrians = cCount;
+    umbrellaPedestrians = uCount;
 
     const vehicleDrawCalls = vMesh.visible ? 1 : 0;
     const crowdDrawCalls = cMesh.visible ? 1 : 0;
     return {
       visibleVehicles,
       visiblePedestrians,
+      umbrellaPedestrians,
       totalVehicles: vehicles.length,
       totalPedestrians: pedestrians.length,
       drawCalls: vehicleDrawCalls + crowdDrawCalls,
@@ -1202,6 +1308,7 @@ export function createAmbientCityLifeLayer({
       crowdDrawCalls,
       simTime,
       nightFactor,
+      rainFactor,
     };
   }
 
@@ -1215,6 +1322,7 @@ export function createAmbientCityLifeLayer({
     }
     frozenTime = t;
     simTime = t;
+    walkPhase = t;
   }
 
   function getStats() {
@@ -1232,6 +1340,7 @@ export function createAmbientCityLifeLayer({
       vehicleBreakdown: { ...breakdown },
       totalPedestrians: pedestrians.length,
       visiblePedestrians,
+      umbrellaPedestrians,
       nearCutoff: effectiveNear,
       farCutoff: effectiveFar,
       crowdNearCutoff: effectiveCrowdNear,
@@ -1239,6 +1348,7 @@ export function createAmbientCityLifeLayer({
       simTime,
       frozenTime,
       nightFactor,
+      rainFactor,
       headlightIntensity: vehicleUniforms.uHeadlightIntensity.value,
       taillightIntensity: vehicleUniforms.uTaillightIntensity.value,
       signIntensity: vehicleUniforms.uSignIntensity.value,

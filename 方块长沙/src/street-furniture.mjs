@@ -1,13 +1,18 @@
 import * as THREE from 'three';
 import {createCityContext} from './city-context.mjs';
+import {assemblePublicFacilityParts} from './public-facility-details.mjs';
 
 // Finished dimensions in metres, +Y up, seat front / lamp throw towards -Z.
 // Forms describe construction; observations and site coordinates live on instances.
 export const FURNITURE_PROFILES=Object.freeze({
  'stone-post-timber-railing':Object.freeze({length:4,depth:.24,height:1.08}),
  bench:Object.freeze({length:1.8,depth:.52,seatHeight:.45,seatThickness:.06,slatCount:5,backrest:true,backHeight:.40,backThickness:.055,backRake:.12,legWidth:.065,legInset:.25,armHeight:.22,armWidth:.055}),
+ 'park-pergola-bench':Object.freeze({length:2.2,depth:1.18,seatHeight:.45,seatThickness:.055,slatCount:5,backrest:true,backHeight:.40,backThickness:.055,backRake:.10,legWidth:.065,legInset:.28,armHeight:.22,armWidth:.055,pergolaHeight:2.48,postWidth:.10,rafterCount:6,rafterHeight:.08}),
+ 'sorting-bin-quad':Object.freeze({length:1.88,depth:.46,height:1.06,binCount:4,binWidth:.42,binGap:.04,baseHeight:.08,chuteHeight:.22,ashtrayHeight:.11,canopyHeight:.06}),
+ 'bus-shelter-standard':Object.freeze({length:3.6,depth:1.55,height:2.68,canopyThickness:.14,postWidth:.11,lightboxWidth:1.15,lightboxHeight:1.65,lightboxDepth:.18,routeSlotCount:3,benchLength:1.72,benchHeight:.45,benchDepth:.44,bollardHeight:.78,bollardRadius:.06}),
  lamp:Object.freeze({height:5.4,poleWidth:.16,armLength:1.05,headLength:.65,headWidth:.4,headThickness:.22}),
- 'path-light':Object.freeze({height:2.8,poleWidth:.14,armLength:.5,headLength:.55,headWidth:.55,headThickness:.2})
+ 'path-light':Object.freeze({height:2.8,poleWidth:.14,armLength:.5,headLength:.55,headWidth:.55,headThickness:.2}),
+ 'retro-cast-lamp':Object.freeze({height:4.6,poleWidth:.15,armLength:.55,headLength:.44,headWidth:.44,headThickness:.34,plinthHeight:.42,capTierRatio:.65})
 });
 const bafang='https://www.archina.com/index.php?a=show&g=works&id=5230&m=index';
 export const FURNITURE_LIGHT_PROFILE=Object.freeze({candela:130,color:0xffdfb0,minRange:14,rangeFactor:3,basis:'Controlled night-render estimate in candela; not converted from electrical watts or a measured luminaire distribution'});
@@ -15,31 +20,97 @@ export const FURNITURE_VARIANTS=Object.freeze({
  'slatted-bench':Object.freeze({id:'slatted-bench',kind:'bench',form:'slatted',armrests:false,basis:'Generic editable estimate; no observed frame or material claim'}),
  'park-armrest-bench':Object.freeze({id:'park-armrest-bench',kind:'bench',form:'slatted',armrests:true,source:bafang,basis:'Completed park photo: timber slats, metal frame and armrests; dimensions reconstructed'}),
  'stone-seat-wall':Object.freeze({id:'stone-seat-wall',kind:'bench',form:'seat-wall',dimensions:Object.freeze({depth:.46,seatHeight:.45,backrest:false}),source:bafang,basis:'Completed grass-slope photos: continuous light stone seating edges; dimensions reconstructed'}),
+ 'park-pergola-bench':Object.freeze({id:'park-pergola-bench',kind:'bench',form:'pergola',armrests:true,estimated:true,dimensions:Object.freeze({length:2.2,depth:1.18,seatHeight:.45,seatThickness:.055,slatCount:5,backrest:true,backHeight:.40,backThickness:.055,backRake:.10,legWidth:.065,legInset:.28,armHeight:.22,armWidth:.055,pergolaHeight:2.48,postWidth:.10,rafterCount:6,rafterHeight:.08}),basis:'Estimated Changsha park pergola-shaded bench with four timber posts and overhead shade rafters; not field-measured'}),
+ 'sorting-bin-quad':Object.freeze({id:'sorting-bin-quad',kind:'waste-bin',form:'quad-sorting',estimated:true,dimensions:Object.freeze({length:1.88,depth:.46,height:1.06,binCount:4,binWidth:.42,binGap:.04,baseHeight:.08,chuteHeight:.22,ashtrayHeight:.11,canopyHeight:.06}),basis:'Estimated Changsha four-compartment waste-sorting bin cluster with sloped chutes and ashtray top cap; not field-measured'}),
+ 'bus-shelter-standard':Object.freeze({id:'bus-shelter-standard',kind:'bus-shelter',form:'standard-shelter',estimated:true,dimensions:Object.freeze({length:3.6,depth:1.55,height:2.68,canopyThickness:.14,postWidth:.11,lightboxWidth:1.15,lightboxHeight:1.65,lightboxDepth:.18,routeSlotCount:3,benchLength:1.72,benchHeight:.45,benchDepth:.44,bollardHeight:.78,bollardRadius:.06}),basis:'Estimated Changsha standard municipal bus shelter with canopy, lightbox frame, route slots, bench and bollards; 0 PointLight'}),
  'double-head':Object.freeze({id:'double-head',kind:'lamp',form:'double',basis:'Existing generic authored streetscape estimate'}),
  'flat-cap':Object.freeze({id:'flat-cap',kind:'lamp',form:'cap',basis:'Existing generic path light estimate'}),
  'park-straight-arm':Object.freeze({id:'park-straight-arm',kind:'lamp',form:'straight',dimensions:Object.freeze({height:5.5,poleWidth:.12,armLength:1,headLength:.62,headWidth:.24,headThickness:.12}),source:bafang,basis:'Completed path photo: grey slim pole and straight single light arm; dimensions reconstructed'}),
- 'park-curved-arm':Object.freeze({id:'park-curved-arm',kind:'lamp',form:'curved',dimensions:Object.freeze({height:4.5,poleWidth:.12,armLength:1,headLength:.62,headWidth:.24,headThickness:.12}),source:bafang,basis:'Completed path photo: grey curved single light arm; dimensions reconstructed'})
+ 'park-curved-arm':Object.freeze({id:'park-curved-arm',kind:'lamp',form:'curved',dimensions:Object.freeze({height:4.5,poleWidth:.12,armLength:1,headLength:.62,headWidth:.24,headThickness:.12}),source:bafang,basis:'Completed path photo: grey curved single light arm; dimensions reconstructed'}),
+ 'retro-cast-lamp':Object.freeze({id:'retro-cast-lamp',kind:'lamp',form:'retro-cast',estimated:true,dimensions:Object.freeze({height:4.6,poleWidth:.15,armLength:.55,headLength:.44,headWidth:.44,headThickness:.34,plinthHeight:.42,capTierRatio:.65}),basis:'Estimated Changsha historic-district cast-iron streetlamp with stepped plinth and double-tier lantern cap; 0 PointLight'})
 });
+const VARIANT_FORMS={
+ bench:['slatted','seat-wall','pergola'],
+ lamp:['double','cap','straight','curved','retro-cast'],
+ 'waste-bin':['quad-sorting'],
+ 'bus-shelter':['standard-shelter'],
+};
 export function resolveFurnitureVariant(record,{variants=FURNITURE_VARIANTS}={}){
- if(!['bench','lamp'].includes(record.kind))return null;
- const id=record.variant??(record.kind==='bench'?'slatted-bench':record.profile==='path-light'?'flat-cap':'double-head'),shape=variants[id];
- if(!shape||shape.id!==id||shape.kind!==record.kind||!(record.kind==='bench'?['slatted','seat-wall']:['double','cap','straight','curved']).includes(shape.form))throw new RangeError('Invalid furniture variant');
+ if(!record||typeof record!=='object'||!['bench','lamp','waste-bin','bus-shelter'].includes(record.kind))return null;
+ const fallbackId=record.kind==='bench'
+  ?(record.profile==='park-pergola-bench'?'park-pergola-bench':'slatted-bench')
+  :record.kind==='lamp'
+   ?(record.profile==='retro-cast-lamp'?'retro-cast-lamp':record.profile==='path-light'?'flat-cap':'double-head')
+   :record.kind==='waste-bin'?'sorting-bin-quad':'bus-shelter-standard';
+ const id=record.variant??fallbackId,shape=variants?.[id];
+ if(!shape||shape.id!==id||shape.kind!==record.kind||!VARIANT_FORMS[record.kind].includes(shape.form))throw new RangeError('Invalid furniture variant');
  return{id,shape,selection:record.variant?'authored-form':'profile-default',basis:record.formSource??{state:'model-estimate',source:shape.source??null,explanation:shape.basis}};
 }
 export function validateFurnitureDimensions(object){
- const d=object.dimensions;if(object.kind==='bench'){
+ if(!object||typeof object!=='object'||!object.dimensions||typeof object.dimensions!=='object')return;
+ const d=object.dimensions;
+ if(object.kind==='bench'){
   if(!Number.isInteger(d.slatCount)||d.slatCount<2||d.slatCount>40||d.seatThickness>=d.seatHeight||d.legInset>=d.length/2||d.legWidth>=d.depth||d.backThickness>=d.depth)throw new RangeError('Invalid finished bench dimensions');
- }else if(object.kind==='lamp'&&d.headThickness>=d.height)throw new RangeError('Invalid finished lamp dimensions');
+  if(d.pergolaHeight!=null&&(!Number.isFinite(d.pergolaHeight)||d.pergolaHeight<=d.seatHeight+(d.backHeight??0)))throw new RangeError('Invalid finished pergola bench dimensions');
+  if(d.postWidth!=null&&(!Number.isFinite(d.postWidth)||d.postWidth<=0||d.postWidth>=d.depth))throw new RangeError('Invalid finished pergola post dimensions');
+ }else if(object.kind==='lamp'){
+  if(d.headThickness>=d.height)throw new RangeError('Invalid finished lamp dimensions');
+  if(d.plinthHeight!=null&&(!Number.isFinite(d.plinthHeight)||d.plinthHeight<=0||d.plinthHeight>=d.height-d.headThickness))throw new RangeError('Invalid finished retro lamp dimensions');
+ }else if(object.kind==='waste-bin'){
+  const bins=d.binCount??4;
+  if(!Number.isFinite(d.length)||d.length<=0||!Number.isFinite(d.depth)||d.depth<=0||!Number.isFinite(d.height)||d.height<=0||!Number.isInteger(bins)||bins<1||bins>6||(d.baseHeight??0)>=d.height)throw new RangeError('Invalid finished waste-bin dimensions');
+ }else if(object.kind==='bus-shelter'){
+  if(!Number.isFinite(d.length)||d.length<=0||!Number.isFinite(d.depth)||d.depth<=0||!Number.isFinite(d.height)||d.height<=0||(d.canopyThickness??.14)>=d.height||(d.benchHeight??.45)>=d.height)throw new RangeError('Invalid finished bus-shelter dimensions');
+ }
 }
 export function furnitureParts(object){
- if(!['bench','lamp','railing'].includes(object.kind))return null;
- const d=object.dimensions,s=object.scale??1,shape=object.form?.shape,out=[];
+ if(!object||typeof object!=='object'||!['bench','lamp','railing','waste-bin','bus-shelter'].includes(object.kind))return null;
+ const d=object.dimensions;
+ if(!d||typeof d!=='object')return null;
+ const s=Number.isFinite(object.scale)&&object.scale>0?object.scale:1,shape=object.form?.shape,out=[];
  const box=(role,x,y,z,w,h,depth,solid=false,grounded=false)=>out.push({role,position:[x*s,(y+h/2)*s,z*s],size:[w*s,h*s,depth*s],solid,grounded});
  const beam=(role,a,b,width,solid=false)=>out.push({role,from:a.map(v=>v*s),to:b.map(v=>v*s),width:width*s,solid});
+ if(object.kind==='waste-bin'){
+  return assemblePublicFacilityParts('waste-sorting-bin',{scale:s,dimensions:d,support:object.support});
+ }
+ if(object.kind==='bus-shelter'){
+  return assemblePublicFacilityParts('bus-shelter',{scale:s,dimensions:d,support:object.support});
+ }
  if(object.kind==='bench'){
-  if(shape.form==='seat-wall'){
+  if(shape?.form==='seat-wall'){
    const count=Math.ceil(d.length*s/.5),length=d.length/count;
    for(let i=0;i<count;i++){const x=-d.length/2+(i+.5)*length;box('stone',x,0,0,length,d.seatHeight-d.seatThickness,d.depth,true,true);out.at(-1).supportPanel=i;box('stone',x,d.seatHeight-d.seatThickness,0,length,d.seatThickness,d.depth,true);out.at(-1).supportPanel=i;}
+  }
+  else if(shape?.form==='pergola'||object.profile==='park-pergola-bench'){
+   const seatDepth=Math.min(d.depth*.48,.56);
+   const seatZ=d.depth*.10;
+   const postW=d.postWidth??.10;
+   const pergolaH=d.pergolaHeight??2.48;
+   const rafterH=d.rafterHeight??.08;
+   const purlinH=.06;
+   const rafterCount=d.rafterCount??6;
+   const benchL=Math.max(.8,d.length-postW*2.4);
+   // Four grounded pergola posts with stone plinths
+   const postX=d.length/2-postW*.75,postZ=d.depth/2-postW*.75;
+   for(const sx of[-1,1])for(const sz of[-1,1]){
+    box('stone',sx*postX,0,sz*postZ,postW*1.45,.14,postW*1.45,true,true);
+    box('wood',sx*postX,.14,sz*postZ,postW,pergolaH-rafterH-purlinH-.14,postW,true);
+   }
+   // Overhead purlins and transverse shade rafters
+   for(const sz of[-1,1])box('wood',0,pergolaH-rafterH-purlinH,sz*postZ,d.length+.16,purlinH,postW*.95,false);
+   for(let i=0;i<rafterCount;i++){
+    const rx=-d.length/2+.10+(rafterCount===1?d.length/2:i*((d.length-.20)/(rafterCount-1)));
+    box('wood',rx,pergolaH-rafterH,0,.065,rafterH,d.depth+.16,false);
+   }
+   // Bench seat slats, legs, armrests and backrest
+   for(let i=0;i<d.slatCount;i++)box('wood',0,d.seatHeight-d.seatThickness,seatZ+(i+.5)*seatDepth/d.slatCount-seatDepth/2,benchL,d.seatThickness,seatDepth/d.slatCount*.8,true);
+   for(const x of[-benchL/2+Math.min(d.legInset,benchL*.3),benchL/2-Math.min(d.legInset,benchL*.3)]){
+    for(const z of[seatZ-seatDepth*.32,seatZ+seatDepth*.32])box('metal',x,0,z,d.legWidth,d.seatHeight-d.seatThickness,d.legWidth,true,true);
+    box('metal',x,d.seatHeight-d.seatThickness-d.legWidth,seatZ,d.legWidth,d.legWidth,seatDepth*.86,true);
+    if(d.backrest)beam('metal',[x,d.seatHeight-d.seatThickness,seatZ+seatDepth*.40],[x,d.seatHeight+d.backHeight,seatZ+seatDepth*.40+d.backRake],d.legWidth,true);
+    if(shape?.armrests!==false){box('metal',x,d.seatHeight,seatZ,d.armWidth,d.armHeight,d.armWidth,true);box('metal',x,d.seatHeight+d.armHeight-d.armWidth,seatZ,d.armWidth,d.armWidth,seatDepth*.95,true);}
+   }
+   if(d.backrest)for(let i=0;i<3;i++){const f=(i+.5)/3;box('wood',0,d.seatHeight+f*d.backHeight-d.backThickness/2,seatZ+seatDepth*.40+d.backRake*f,benchL,d.backThickness,d.backThickness,true);}
   }
   else{
    for(let i=0;i<d.slatCount;i++)box('wood',0,d.seatHeight-d.seatThickness,(i+.5)*d.depth/d.slatCount-d.depth/2,d.length,d.seatThickness,d.depth/d.slatCount*.8,true);
@@ -47,7 +118,7 @@ export function furnitureParts(object){
     for(const z of[-d.depth*.34,d.depth*.34])box('metal',x,0,z,d.legWidth,d.seatHeight-d.seatThickness,d.legWidth,true,true);
     box('metal',x,d.seatHeight-d.seatThickness-d.legWidth,0,d.legWidth,d.legWidth,d.depth*.86,true);
     if(d.backrest)beam('metal',[x,d.seatHeight-d.seatThickness,d.depth*.40],[x,d.seatHeight+d.backHeight,d.depth*.40+d.backRake],d.legWidth,true);
-    if(shape.armrests){box('metal',x,d.seatHeight,0,d.armWidth,d.armHeight,d.armWidth,true);box('metal',x,d.seatHeight+d.armHeight-d.armWidth,0,d.armWidth,d.armWidth,d.depth*.95,true);}
+    if(shape?.armrests){box('metal',x,d.seatHeight,0,d.armWidth,d.armHeight,d.armWidth,true);box('metal',x,d.seatHeight+d.armHeight-d.armWidth,0,d.armWidth,d.armWidth,d.depth*.95,true);}
    }
    if(d.backrest)for(let i=0;i<3;i++){const f=(i+.5)/3;box('wood',0,d.seatHeight+f*d.backHeight-d.backThickness/2,d.depth*.40+d.backRake*f,d.length,d.backThickness,d.backThickness,true);}
   }
@@ -64,26 +135,61 @@ export function furnitureParts(object){
    for(const dx of [-1,1])for(const dz of [-1,1])
     frame(x+dx*(width-trim)/2,y,z+dz*(depth-trim)/2,trim,t-trim,trim);
   };
-  if(shape.form==='double'){box('metal',0,0,0,d.poleWidth,h,d.poleWidth,true,true);box('metal',0,h-t,0,2*d.armLength,d.poleWidth,d.poleWidth);for(const x of[-d.armLength,d.armLength])lantern(x,h-t*1.5,0,d.headLength,d.headWidth);}
-  else if(shape.form==='cap'){box('metal',0,0,0,d.poleWidth,h-t,d.poleWidth,true,true);lantern(0,h-t,0,d.headWidth,d.headLength);}
-  else{
-   const poleTop=shape.form==='curved'?h-d.armLength*.35-t:h-t;
+  if(shape?.form==='retro-cast'||object.profile==='retro-cast-lamp'){
+   const plinthH=d.plinthHeight??.42;
+   const lowerCapH=.07,upperCapH=.08,finialH=.10;
+   const capTotal=lowerCapH+upperCapH+finialH;
+   const lanternY=h-capTotal-t;
+   const shaftBottom=plinthH;
+   const shaftH=Math.max(.4,lanternY-shaftBottom);
+   const baseW=Math.max(d.poleWidth*2.1,.30);
+   // Grounded cast-iron stepped octagonal-style plinth (index 0)
+   box('metal',0,0,0,baseW,plinthH*.45,baseW,true,true);
+   box('metal',0,plinthH*.45,0,baseW*.78,plinthH*.55,baseW*.78,true);out.at(-1).detailOf=0;
+   // Tapered cast-iron lower & upper fluted column + decorative collar rings
+   box('metal',0,shaftBottom,0,d.poleWidth,shaftH*.52,d.poleWidth,true);
+   box('metal',0,shaftBottom+shaftH*.50,0,d.poleWidth*1.38,.07,d.poleWidth*1.38,false);out.at(-1).detailOf=0;
+   box('metal',0,shaftBottom+shaftH*.52,0,d.poleWidth*.76,shaftH*.48,d.poleWidth*.76,true);
+   box('metal',0,lanternY-.08,0,d.poleWidth*1.45,.08,d.poleWidth*1.45,false);out.at(-1).detailOf=0;
+   // Lantern core (0 PointLight) & mullions
+   lantern(0,lanternY,0,d.headWidth,d.headLength);
+   // Double-tier cast-iron lantern cap (双层灯帽) + finial tip
+   const tierRatio=d.capTierRatio??.65;
+   const lowerW=d.headWidth*1.32,lowerD=d.headLength*1.32;
+   box('metal',0,lanternY+t,0,lowerW,lowerCapH,lowerD,false);out.at(-1).detailOf=0;
+   box('metal',0,lanternY+t+lowerCapH,0,lowerW*tierRatio,upperCapH,lowerD*tierRatio,false);out.at(-1).detailOf=0;
+   box('metal',0,lanternY+t+lowerCapH+upperCapH,0,.06,finialH,.06,false);out.at(-1).detailOf=0;
+  }else if(shape?.form==='double'){
+   box('metal',0,0,0,d.poleWidth,h,d.poleWidth,true,true);box('metal',0,h-t,0,2*d.armLength,d.poleWidth,d.poleWidth);for(const x of[-d.armLength,d.armLength])lantern(x,h-t*1.5,0,d.headLength,d.headWidth);
+   const plinth=Math.min(d.poleWidth*1.9,.27);
+   box('metal',0,0,0,plinth,.10,plinth);out.at(-1).detailOf=0;
+   box('metal',0,.10,0,plinth*.8,.14,plinth*.8);out.at(-1).detailOf=0;
+  }else if(shape?.form==='cap'){
+   box('metal',0,0,0,d.poleWidth,h-t,d.poleWidth,true,true);lantern(0,h-t,0,d.headWidth,d.headLength);
+   const plinth=Math.min(d.poleWidth*1.9,.27);
+   box('metal',0,0,0,plinth,.10,plinth);out.at(-1).detailOf=0;
+   box('metal',0,.10,0,plinth*.8,.14,plinth*.8);out.at(-1).detailOf=0;
+  }else{
+   const poleTop=shape?.form==='curved'?h-d.armLength*.35-t:h-t;
    box('metal',0,0,0,d.poleWidth,poleTop,d.poleWidth,true,true);
-   const points=shape.form==='curved'?[[0,poleTop,0],[0,h-t*.8,-d.armLength*.30],[0,h-t*.5,-d.armLength*.65],[0,h-t*.5,-d.armLength]]:[[0,h-t*.5,0],[0,h-t*.5,-d.armLength]];
+   const points=shape?.form==='curved'?[[0,poleTop,0],[0,h-t*.8,-d.armLength*.30],[0,h-t*.5,-d.armLength*.65],[0,h-t*.5,-d.armLength]]:[[0,h-t*.5,0],[0,h-t*.5,-d.armLength]];
    for(let i=1;i<points.length;i++)beam('metal',points[i-1],points[i],d.poleWidth*.65);
    lantern(0,h-t,-d.armLength,d.headWidth,d.headLength);
+   const plinth=Math.min(d.poleWidth*1.9,.27);
+   box('metal',0,0,0,plinth,.10,plinth);out.at(-1).detailOf=0;
+   box('metal',0,.10,0,plinth*.8,.14,plinth*.8);out.at(-1).detailOf=0;
   }
-  const plinth=Math.min(d.poleWidth*1.9,.27);
-  box('metal',0,0,0,plinth,.10,plinth);out.at(-1).detailOf=0;
-  box('metal',0,.10,0,plinth*.8,.14,plinth*.8);out.at(-1).detailOf=0;
  }
  if(object.support)for(let i=0;i<out.length;i++){const p=out[i],offset=object.support.bottomOffsets[i],panel=object.support.panelOffsets?.[p.supportPanel];if(Number.isFinite(panel))p.position[1]+=panel;if(p.grounded&&Number.isFinite(offset)){const top=p.position[1]+p.size[1]/2;p.position[1]=(offset+top)/2;p.size[1]=top-offset;}}
  return out;
 }
 export function groundFurniture(object,heightAt){
- if(!heightAt||!['bench','lamp','railing'].includes(object.kind))return object;
- const parts=furnitureParts({...object,support:null}),c=Math.cos(object.yaw),s=Math.sin(object.yaw),bottoms={},panels={},samples=[];
+ if(!object||typeof object!=='object'||!heightAt||!['bench','lamp','railing','waste-bin','bus-shelter'].includes(object.kind))return object;
+ const parts=furnitureParts({...object,support:null});
+ if(!parts)return object;
+ const yaw=Number.isFinite(object.yaw)?object.yaw:0,c=Math.cos(yaw),s=Math.sin(yaw),bottoms={},panels={},samples=[];
  for(let i=0;i<parts.length;i++){const p=parts[i];if(!p.grounded)continue;const heights=[];for(const dx of[-p.size[0]/2,p.size[0]/2])for(const dz of[-p.size[2]/2,p.size[2]/2]){const x=p.position[0]+dx,z=p.position[2]+dz,h=heightAt(object.x+c*x+s*z,object.z-s*x+c*z);if(!Number.isFinite(h))throw new RangeError('Furniture support has no ground');heights.push(h);}samples.push(...heights);bottoms[i]=p.supportPanel==null&&object.kind!=='railing'?Math.max(...heights):Math.min(...heights);if(p.supportPanel!=null)panels[p.supportPanel]=Math.max(...heights);}
+ if(!samples.length)return object;
  const floor=Math.max(...samples);return{...object,y:floor,support:{basis:'current terrain / surface estimate; level framed seats, terrain-following continuous seat walls',bottomOffsets:Object.fromEntries(Object.entries(bottoms).map(([i,y])=>[i,y-floor])),panelOffsets:Object.fromEntries(Object.entries(panels).map(([i,y])=>[i,y-floor])),range:floor-Math.min(...samples)}};
 }
 export function furnitureEmitters(object){

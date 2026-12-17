@@ -1,0 +1,7983 @@
+{
+  "schema": "changsha-transit/v1",
+  "kind": "rail",
+  "source": {
+    "osmPbf": "data/raw/hunan-latest.osm.pbf",
+    "osmSha256": "5ae1fd3bc001dccd65600c911d5aef7443463cba2434d1ff88926d9e65cd8d62",
+    "retrievedAt": "2026-10-14T05:12:59Z",
+    "license": "ODbL-1.0",
+    "attribution": "© OpenStreetMap contributors / Geofabrik"
+  },
+  "origin": {
+    "lon": 113.0,
+    "lat": 28.2
+  },
+  "bounds": {
+    "minX": -19760.6,
+    "maxX": 10337.46,
+    "minZ": -13662.31,
+    "maxZ": 23570.68
+  },
+  "farePolicy": {
+    "currency": "CNY",
+    "intercity": {
+      "verified": false,
+      "reason": "fare-unverified",
+      "basis": "Changzhutan intercity point-to-point 12306 official fares not yet verified in local dataset; ticket purchase blocked with fare-unverified until official table is loaded."
+    },
+    "highSpeed": {
+      "sellable": false,
+      "ambientOnly": true,
+      "reason": "out-of-bounds-ambient-only",
+      "basis": "High-speed rail destinations lie outside the Changsha world bounds and run as deterministic ambient schedules only."
+    },
+    "conventional": {
+      "sellable": false,
+      "ambientOnly": true,
+      "reason": "out-of-bounds-ambient-only"
+    }
+  },
+  "stats": {
+    "stationCount": 23,
+    "lineCount": 19,
+    "intercityLineCount": 3,
+    "highSpeedLineCount": 8,
+    "conventionalLineCount": 8,
+    "viaductSegmentCount": 121,
+    "outOfBoundsExitCount": 23
+  },
+  "stations": [
+    {
+      "id": "rail-station-317113112",
+      "osmId": 317113112,
+      "name": "长沙",
+      "nameEn": "Changsha",
+      "railway": "station",
+      "services": [
+        "conventional",
+        "intercity"
+      ],
+      "lineIds": [
+        "rail-conventional-rel-193064",
+        "rail-conventional-rel-400413",
+        "rail-intercity-rel-19442891",
+        "rail-intercity-rel-6824013"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": 866.54,
+        "z": 316.56
+      },
+      "geo": {
+        "lon": 113.008843,
+        "lat": 28.197153
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-582370787",
+      "osmId": 582370787,
+      "name": "捞刀河",
+      "nameEn": "Laodaohe",
+      "railway": "station",
+      "services": [
+        "conventional"
+      ],
+      "lineIds": [
+        "rail-conventional-rel-193064",
+        "rail-conventional-rel-1999084",
+        "rail-conventional-rel-20321795"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": -2862.4,
+        "z": -12025.2
+      },
+      "geo": {
+        "lon": 112.970791,
+        "lat": 28.308145
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-2803078099",
+      "osmId": 2803078099,
+      "name": "长沙南",
+      "nameEn": "Changsha South",
+      "railway": "station",
+      "services": [
+        "conventional",
+        "high-speed"
+      ],
+      "lineIds": [
+        "rail-conventional-rel-18844573",
+        "rail-high-speed-rel-10627959",
+        "rail-high-speed-rel-12265072",
+        "rail-high-speed-rel-14068938",
+        "rail-high-speed-rel-14068950"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": 5868.14,
+        "z": 5551.06
+      },
+      "geo": {
+        "lon": 113.059881,
+        "lat": 28.150078
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-3363289706",
+      "osmId": 3363289706,
+      "name": "长沙东",
+      "nameEn": "Changshadong",
+      "railway": "station",
+      "services": [
+        "conventional"
+      ],
+      "lineIds": [
+        "rail-conventional-rel-193064",
+        "rail-conventional-rel-400413"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": 932.95,
+        "z": 2288.08
+      },
+      "geo": {
+        "lon": 113.00952,
+        "lat": 28.179423
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-3410043448",
+      "osmId": 3410043448,
+      "name": "芙蓉南",
+      "nameEn": "",
+      "railway": "station",
+      "services": [
+        "intercity"
+      ],
+      "lineIds": [
+        "rail-intercity-rel-6824013"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": -922.55,
+        "z": 18137.84
+      },
+      "geo": {
+        "lon": 112.990586,
+        "lat": 28.036883
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-3410043449",
+      "osmId": 3410043449,
+      "name": "暮云",
+      "nameEn": "Muyun",
+      "railway": "station",
+      "services": [
+        "intercity"
+      ],
+      "lineIds": [
+        "rail-intercity-rel-6824013",
+        "rail-intercity-rel-8397828"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": 60.18,
+        "z": 22960.71
+      },
+      "geo": {
+        "lon": 113.000614,
+        "lat": 27.99351
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-3410043450",
+      "osmId": 3410043450,
+      "name": "树木岭",
+      "nameEn": "Shumuling",
+      "railway": "station",
+      "services": [
+        "intercity"
+      ],
+      "lineIds": [
+        "rail-intercity-rel-6824013"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": 1368.54,
+        "z": 4629.86
+      },
+      "geo": {
+        "lon": 113.013965,
+        "lat": 28.158363
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-3410043451",
+      "osmId": 3410043451,
+      "name": "洞井",
+      "nameEn": "",
+      "railway": "station",
+      "services": [
+        "intercity"
+      ],
+      "lineIds": [
+        "rail-intercity-rel-6824013"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": 911.12,
+        "z": 11147.31
+      },
+      "geo": {
+        "lon": 113.009298,
+        "lat": 28.09975
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-3410043452",
+      "osmId": 3410043452,
+      "name": "湘府路",
+      "nameEn": "Xiangfu Road",
+      "railway": "station",
+      "services": [
+        "intercity"
+      ],
+      "lineIds": [
+        "rail-intercity-rel-6824013"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": 2234.73,
+        "z": 9559.32
+      },
+      "geo": {
+        "lon": 113.022804,
+        "lat": 28.114031
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-3410044783",
+      "osmId": 3410044783,
+      "name": "香樟路",
+      "nameEn": "Xiangzhang Road",
+      "railway": "station",
+      "services": [
+        "intercity"
+      ],
+      "lineIds": [
+        "rail-intercity-rel-6824013"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": 2327.1,
+        "z": 6575.31
+      },
+      "geo": {
+        "lon": 113.023747,
+        "lat": 28.140867
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-3410058501",
+      "osmId": 3410058501,
+      "name": "先锋",
+      "nameEn": "",
+      "railway": "station",
+      "services": [
+        "intercity"
+      ],
+      "lineIds": [
+        "rail-intercity-rel-6824013"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": -1397.18,
+        "z": 13689.65
+      },
+      "geo": {
+        "lon": 112.985743,
+        "lat": 28.076886
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-3410058503",
+      "osmId": 3410058503,
+      "name": "开福寺",
+      "nameEn": "Kaifusi",
+      "railway": "station",
+      "services": [
+        "intercity"
+      ],
+      "lineIds": [
+        "rail-intercity-rel-19442891"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": -2442.87,
+        "z": -2978.49
+      },
+      "geo": {
+        "lon": 112.975072,
+        "lat": 28.226786
+      },
+      "operator": "中国铁路广州局集团有限公司",
+      "network": "中国铁路"
+    },
+    {
+      "id": "rail-station-3410058504",
+      "osmId": 3410058504,
+      "name": "观沙岭",
+      "nameEn": "Guanshaling",
+      "railway": "station",
+      "services": [
+        "intercity"
+      ],
+      "lineIds": [
+        "rail-intercity-rel-19442891"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": -5349.15,
+        "z": -3792.69
+      },
+      "geo": {
+        "lon": 112.945415,
+        "lat": 28.234108
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-3410058622",
+      "osmId": 3410058622,
+      "name": "谷山",
+      "nameEn": "",
+      "railway": "station",
+      "services": [
+        "intercity"
+      ],
+      "lineIds": [
+        "rail-intercity-rel-19442891"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": -9638.67,
+        "z": -3780.53
+      },
+      "geo": {
+        "lon": 112.901643,
+        "lat": 28.233999
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-4574238461",
+      "osmId": 4574238461,
+      "name": "新开铺",
+      "nameEn": "Xinkaipu",
+      "railway": "station",
+      "services": [
+        "conventional"
+      ],
+      "lineIds": [
+        "rail-conventional-rel-193064"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": -2616.91,
+        "z": 6198.41
+      },
+      "geo": {
+        "lon": 112.973296,
+        "lat": 28.144256
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-4574238637",
+      "osmId": 4574238637,
+      "name": "大托铺",
+      "nameEn": "Datuopu",
+      "railway": "station",
+      "services": [
+        "conventional"
+      ],
+      "lineIds": [
+        "rail-conventional-rel-193064"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": -4382.0,
+        "z": 15854.97
+      },
+      "geo": {
+        "lon": 112.955284,
+        "lat": 28.057413
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-5433619339",
+      "osmId": 5433619339,
+      "name": "麓谷",
+      "nameEn": "Lugu",
+      "railway": "station",
+      "services": [
+        "intercity"
+      ],
+      "lineIds": [
+        "rail-intercity-rel-19442891"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": -13826.4,
+        "z": -5771.77
+      },
+      "geo": {
+        "lon": 112.858909,
+        "lat": 28.251907
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-5507702378",
+      "osmId": 5507702378,
+      "name": "望城西",
+      "nameEn": "",
+      "railway": "station",
+      "services": [
+        "conventional"
+      ],
+      "lineIds": [
+        "rail-conventional-rel-1999084"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": -19423.24,
+        "z": -13004.04
+      },
+      "geo": {
+        "lon": 112.801797,
+        "lat": 28.316948
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-5507702379",
+      "osmId": 5507702379,
+      "name": "望城",
+      "nameEn": "",
+      "railway": "station",
+      "services": [
+        "conventional"
+      ],
+      "lineIds": [
+        "rail-conventional-rel-1999084"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": -10109.52,
+        "z": -11597.44
+      },
+      "geo": {
+        "lon": 112.896838,
+        "lat": 28.304298
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-7072113720",
+      "osmId": 7072113720,
+      "name": "八方山",
+      "nameEn": "",
+      "railway": "station",
+      "services": [
+        "intercity"
+      ],
+      "lineIds": [
+        "rail-intercity-rel-19442891"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": -6981.6,
+        "z": -3797.12
+      },
+      "geo": {
+        "lon": 112.928757,
+        "lat": 28.234148
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-8311758357",
+      "osmId": 8311758357,
+      "name": "黑石铺",
+      "nameEn": "Heishipu",
+      "railway": "station",
+      "services": [
+        "conventional"
+      ],
+      "lineIds": [
+        "rail-conventional-rel-193064"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": -4482.24,
+        "z": 9570.22
+      },
+      "geo": {
+        "lon": 112.954261,
+        "lat": 28.113933
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-9204348259",
+      "osmId": 9204348259,
+      "name": "尖山",
+      "nameEn": "",
+      "railway": "station",
+      "services": [
+        "intercity"
+      ],
+      "lineIds": [
+        "rail-intercity-rel-19442891"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": -11523.63,
+        "z": -4475.01
+      },
+      "geo": {
+        "lon": 112.882408,
+        "lat": 28.240245
+      },
+      "operator": "",
+      "network": ""
+    },
+    {
+      "id": "rail-station-14162042752",
+      "osmId": 14162042752,
+      "name": "长沙西",
+      "nameEn": "",
+      "railway": "station",
+      "services": [
+        "conventional",
+        "high-speed",
+        "intercity"
+      ],
+      "lineIds": [
+        "rail-conventional-rel-14878584",
+        "rail-high-speed-rel-11935904",
+        "rail-high-speed-rel-15326434",
+        "rail-high-speed-rel-18951422",
+        "rail-intercity-rel-19442891"
+      ],
+      "inBounds": true,
+      "position": {
+        "x": -17595.22,
+        "z": -7356.54
+      },
+      "geo": {
+        "lon": 112.820451,
+        "lat": 28.266159
+      },
+      "operator": "",
+      "network": ""
+    }
+  ],
+  "lines": [
+    {
+      "id": "rail-conventional-rel-193064",
+      "osmRelationId": 193064,
+      "name": "京广线",
+      "nameEn": "Beijing–Guangzhou Railway",
+      "service": "conventional",
+      "from": "北京丰台",
+      "to": "广州",
+      "operator": "中国铁路",
+      "maxSpeedKmh": 135,
+      "lengthMeters": 43328.5,
+      "wayCount": 116,
+      "primaryWayCount": 58,
+      "structureCounts": {
+        "viaduct": 22,
+        "tunnel": 1,
+        "embankment": 0,
+        "surface": 35
+      },
+      "sellable": false,
+      "stops": [
+        {
+          "stationId": "rail-station-4574238637",
+          "osmId": 4574238637,
+          "name": "大托铺",
+          "distanceMeters": 8988.51,
+          "snapDistanceMeters": 1.58,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-8311758357",
+          "osmId": 8311758357,
+          "name": "黑石铺",
+          "distanceMeters": 15313.31,
+          "snapDistanceMeters": 7.17,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-4574238461",
+          "osmId": 4574238461,
+          "name": "新开铺",
+          "distanceMeters": 19567.87,
+          "snapDistanceMeters": 26.7,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-3363289706",
+          "osmId": 3363289706,
+          "name": "长沙东",
+          "distanceMeters": 25649.66,
+          "snapDistanceMeters": 34.54,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-317113112",
+          "osmId": 317113112,
+          "name": "长沙",
+          "distanceMeters": 27616.22,
+          "snapDistanceMeters": 97.78,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-582370787",
+          "osmId": 582370787,
+          "name": "捞刀河",
+          "distanceMeters": 41416.65,
+          "snapDistanceMeters": 38.45,
+          "inBounds": true
+        }
+      ],
+      "outOfBounds": [
+        {
+          "edge": "north",
+          "exitPoint": {
+            "x": -3841.12,
+            "z": -13662.31,
+            "lon": 112.960803,
+            "lat": 28.322868
+          },
+          "remoteTerminal": "北京丰台",
+          "direction": "inbound",
+          "sellable": false,
+          "ambientOnly": true
+        },
+        {
+          "edge": "south",
+          "exitPoint": {
+            "x": -230.84,
+            "z": 23570.68,
+            "lon": 112.997644,
+            "lat": 27.988024
+          },
+          "remoteTerminal": "广州",
+          "direction": "outbound",
+          "sellable": false,
+          "ambientOnly": true
+        }
+      ],
+      "polyline": [
+        [
+          -240.33,
+          23570.68
+        ],
+        [
+          -624.42,
+          23294.38
+        ],
+        [
+          -917.82,
+          23086.99
+        ],
+        [
+          -1062.08,
+          22970.35
+        ],
+        [
+          -1108.45,
+          22928.53
+        ],
+        [
+          -1172.43,
+          22865.71
+        ],
+        [
+          -1356.31,
+          22665.34
+        ],
+        [
+          -1708.83,
+          22242.61
+        ],
+        [
+          -2142.18,
+          21732.8
+        ],
+        [
+          -2189.69,
+          21672.17
+        ],
+        [
+          -2234.47,
+          21609.1
+        ],
+        [
+          -2276.33,
+          21543.95
+        ],
+        [
+          -2316.86,
+          21475.82
+        ],
+        [
+          -2372.41,
+          21369.38
+        ],
+        [
+          -3012.51,
+          20098.12
+        ],
+        [
+          -3090.98,
+          19924.3
+        ],
+        [
+          -3697.94,
+          18334.75
+        ],
+        [
+          -3771.01,
+          18133.75
+        ],
+        [
+          -4066.12,
+          17357.97
+        ],
+        [
+          -4093.27,
+          17272.48
+        ],
+        [
+          -4120.89,
+          17158.71
+        ],
+        [
+          -4409.74,
+          15725.32
+        ],
+        [
+          -4431.64,
+          15595.02
+        ],
+        [
+          -4721.36,
+          13728.07
+        ],
+        [
+          -4738.27,
+          13607.73
+        ],
+        [
+          -4744.53,
+          13528.07
+        ],
+        [
+          -4747.37,
+          13406.45
+        ],
+        [
+          -4697.88,
+          11913.89
+        ],
+        [
+          -4680.8,
+          11476.78
+        ],
+        [
+          -4641.26,
+          11046.1
+        ],
+        [
+          -4563.2,
+          10284.6
+        ],
+        [
+          -4428.56,
+          8980.55
+        ],
+        [
+          -4357.82,
+          8337.46
+        ],
+        [
+          -4308.34,
+          7835.41
+        ],
+        [
+          -4279.3,
+          7580.41
+        ],
+        [
+          -4264.38,
+          7515.05
+        ],
+        [
+          -4248.43,
+          7459.48
+        ],
+        [
+          -4231.56,
+          7409.73
+        ],
+        [
+          -4210.96,
+          7360.37
+        ],
+        [
+          -4190.29,
+          7312.74
+        ],
+        [
+          -4152.47,
+          7241.12
+        ],
+        [
+          -4096.08,
+          7157.74
+        ],
+        [
+          -4053.66,
+          7105.39
+        ],
+        [
+          -3964.28,
+          7013.36
+        ],
+        [
+          -3547.86,
+          6644.05
+        ],
+        [
+          -3488.12,
+          6594.86
+        ],
+        [
+          -3407.96,
+          6536.02
+        ],
+        [
+          -3309.71,
+          6477.91
+        ],
+        [
+          -3206.35,
+          6429.18
+        ],
+        [
+          -2030.11,
+          5910.44
+        ],
+        [
+          -1908.15,
+          5852.6
+        ],
+        [
+          -1538.58,
+          5692.04
+        ],
+        [
+          -1437.34,
+          5657.91
+        ],
+        [
+          -752.09,
+          5439.23
+        ],
+        [
+          -27.1,
+          5227.29
+        ],
+        [
+          50.13,
+          5203.7
+        ],
+        [
+          138.47,
+          5172.94
+        ],
+        [
+          211.12,
+          5137.25
+        ],
+        [
+          279.48,
+          5095.27
+        ],
+        [
+          333.68,
+          5057.09
+        ],
+        [
+          423.28,
+          4981.91
+        ],
+        [
+          465.56,
+          4940.18
+        ],
+        [
+          504.26,
+          4896.3
+        ],
+        [
+          539.13,
+          4850.94
+        ],
+        [
+          572.2,
+          4802.73
+        ],
+        [
+          601.16,
+          4756.16
+        ],
+        [
+          628.32,
+          4705.65
+        ],
+        [
+          657.29,
+          4643.45
+        ],
+        [
+          674.06,
+          4602.05
+        ],
+        [
+          697.72,
+          4528.16
+        ],
+        [
+          713.01,
+          4462.47
+        ],
+        [
+          733.73,
+          4317.03
+        ],
+        [
+          808.19,
+          2996.83
+        ],
+        [
+          816.4,
+          2919.56
+        ],
+        [
+          880.61,
+          2540.59
+        ],
+        [
+          886.79,
+          2488.69
+        ],
+        [
+          938.09,
+          1598.81
+        ],
+        [
+          938.47,
+          1548.9
+        ],
+        [
+          921.83,
+          1246.33
+        ],
+        [
+          919.37,
+          1123.74
+        ],
+        [
+          961.35,
+          369.13
+        ],
+        [
+          1037.08,
+          -894.96
+        ],
+        [
+          1038.64,
+          -926.38
+        ],
+        [
+          1035.78,
+          -1125.79
+        ],
+        [
+          1026.36,
+          -1212.34
+        ],
+        [
+          1009.07,
+          -1293.84
+        ],
+        [
+          995.45,
+          -1343.73
+        ],
+        [
+          964.64,
+          -1437.13
+        ],
+        [
+          927.67,
+          -1516.18
+        ],
+        [
+          886.92,
+          -1585.93
+        ],
+        [
+          845.76,
+          -1646.91
+        ],
+        [
+          794.95,
+          -1710.66
+        ],
+        [
+          689.68,
+          -1820.34
+        ],
+        [
+          203.26,
+          -2252.22
+        ],
+        [
+          10.73,
+          -2427.02
+        ],
+        [
+          -678.92,
+          -3045.13
+        ],
+        [
+          -908.95,
+          -3248.14
+        ],
+        [
+          -1245.65,
+          -3551.57
+        ],
+        [
+          -1289.17,
+          -3594.91
+        ],
+        [
+          -1343.9,
+          -3657.36
+        ],
+        [
+          -1370.18,
+          -3692.21
+        ],
+        [
+          -1405.45,
+          -3745.81
+        ],
+        [
+          -1440.15,
+          -3806.73
+        ],
+        [
+          -1496.37,
+          -3927.23
+        ],
+        [
+          -1515.22,
+          -3979.68
+        ],
+        [
+          -1535.12,
+          -4050.2
+        ],
+        [
+          -1550.89,
+          -4135.59
+        ],
+        [
+          -1559.66,
+          -4214.2
+        ],
+        [
+          -1561.21,
+          -4267.64
+        ],
+        [
+          -1559.61,
+          -4330.08
+        ],
+        [
+          -1552.26,
+          -4404.86
+        ],
+        [
+          -1529.09,
+          -4532.99
+        ],
+        [
+          -1423.84,
+          -4950.2
+        ],
+        [
+          -1407.94,
+          -5028.07
+        ],
+        [
+          -1397.95,
+          -5128.15
+        ],
+        [
+          -1396.47,
+          -5204.53
+        ],
+        [
+          -1401.46,
+          -5288.96
+        ],
+        [
+          -1412.68,
+          -5368.49
+        ],
+        [
+          -1430.37,
+          -5450.12
+        ],
+        [
+          -1478.25,
+          -5617.86
+        ],
+        [
+          -1593.49,
+          -6050.11
+        ],
+        [
+          -1756.75,
+          -6623.18
+        ],
+        [
+          -2050.08,
+          -7686.82
+        ],
+        [
+          -2074.0,
+          -7819.2
+        ],
+        [
+          -2098.44,
+          -8112.34
+        ],
+        [
+          -2127.62,
+          -8251.55
+        ],
+        [
+          -2170.47,
+          -8375.54
+        ],
+        [
+          -2221.14,
+          -8477.09
+        ],
+        [
+          -2340.0,
+          -8703.85
+        ],
+        [
+          -2376.54,
+          -8782.39
+        ],
+        [
+          -2418.33,
+          -8897.43
+        ],
+        [
+          -2448.56,
+          -9036.1
+        ],
+        [
+          -2456.71,
+          -9114.37
+        ],
+        [
+          -2458.02,
+          -9193.16
+        ],
+        [
+          -2454.6,
+          -9261.46
+        ],
+        [
+          -2439.88,
+          -9365.73
+        ],
+        [
+          -2402.3,
+          -9508.86
+        ],
+        [
+          -2341.84,
+          -9651.73
+        ],
+        [
+          -2193.86,
+          -9968.73
+        ],
+        [
+          -2154.44,
+          -10091.11
+        ],
+        [
+          -2132.36,
+          -10253.94
+        ],
+        [
+          -2138.66,
+          -10388.4
+        ],
+        [
+          -2154.44,
+          -10503.69
+        ],
+        [
+          -2177.3,
+          -10590.35
+        ],
+        [
+          -2211.73,
+          -10674.65
+        ],
+        [
+          -2433.84,
+          -11111.89
+        ],
+        [
+          -2689.85,
+          -11602.81
+        ],
+        [
+          -3110.8,
+          -12427.05
+        ],
+        [
+          -3428.32,
+          -13038.96
+        ],
+        [
+          -3492.06,
+          -13147.92
+        ],
+        [
+          -3583.14,
+          -13287.6
+        ],
+        [
+          -3847.58,
+          -13662.31
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-400413",
+      "osmRelationId": 400413,
+      "name": "长沙客车外绕线",
+      "nameEn": "",
+      "service": "conventional",
+      "from": "丝茅冲线路所",
+      "to": "长沙东",
+      "operator": "",
+      "maxSpeedKmh": 75,
+      "lengthMeters": 8883.22,
+      "wayCount": 22,
+      "primaryWayCount": 12,
+      "structureCounts": {
+        "viaduct": 6,
+        "tunnel": 0,
+        "embankment": 0,
+        "surface": 6
+      },
+      "sellable": false,
+      "stops": [
+        {
+          "stationId": "rail-station-317113112",
+          "osmId": 317113112,
+          "name": "长沙",
+          "distanceMeters": 3004.76,
+          "snapDistanceMeters": 9.7,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-3363289706",
+          "osmId": 3363289706,
+          "name": "长沙东",
+          "distanceMeters": 4969.1,
+          "snapDistanceMeters": 192.08,
+          "inBounds": true
+        }
+      ],
+      "outOfBounds": [],
+      "polyline": [
+        [
+          151.11,
+          -2308.08
+        ],
+        [
+          254.3,
+          -2221.94
+        ],
+        [
+          360.79,
+          -2127.65
+        ],
+        [
+          396.3,
+          -2098.95
+        ],
+        [
+          431.81,
+          -2074.61
+        ],
+        [
+          463.2,
+          -2058.74
+        ],
+        [
+          507.04,
+          -2042.84
+        ],
+        [
+          619.03,
+          -2010.2
+        ],
+        [
+          707.48,
+          -1965.84
+        ],
+        [
+          736.96,
+          -1944.66
+        ],
+        [
+          769.38,
+          -1915.35
+        ],
+        [
+          796.51,
+          -1883.71
+        ],
+        [
+          819.52,
+          -1850.39
+        ],
+        [
+          839.7,
+          -1811.61
+        ],
+        [
+          853.12,
+          -1772.18
+        ],
+        [
+          863.19,
+          -1727.5
+        ],
+        [
+          868.11,
+          -1688.1
+        ],
+        [
+          864.96,
+          -1405.14
+        ],
+        [
+          869.36,
+          -1301.25
+        ],
+        [
+          918.34,
+          -885.92
+        ],
+        [
+          920.02,
+          -762.33
+        ],
+        [
+          818.49,
+          970.94
+        ],
+        [
+          807.35,
+          1146.97
+        ],
+        [
+          791.43,
+          1338.2
+        ],
+        [
+          785.8,
+          1519.02
+        ],
+        [
+          683.15,
+          3263.25
+        ],
+        [
+          682.23,
+          3307.83
+        ],
+        [
+          683.41,
+          3344.39
+        ],
+        [
+          688.48,
+          3378.26
+        ],
+        [
+          698.67,
+          3411.54
+        ],
+        [
+          711.38,
+          3442.72
+        ],
+        [
+          729.95,
+          3479.92
+        ],
+        [
+          813.91,
+          3619.94
+        ],
+        [
+          835.84,
+          3675.09
+        ],
+        [
+          843.56,
+          3705.08
+        ],
+        [
+          845.99,
+          3725.82
+        ],
+        [
+          845.88,
+          3771.95
+        ],
+        [
+          842.21,
+          3804.53
+        ],
+        [
+          773.68,
+          4133.74
+        ],
+        [
+          739.83,
+          4393.11
+        ],
+        [
+          725.84,
+          4472.2
+        ],
+        [
+          700.41,
+          4572.83
+        ],
+        [
+          663.29,
+          4671.21
+        ],
+        [
+          634.64,
+          4731.94
+        ],
+        [
+          613.16,
+          4770.47
+        ],
+        [
+          552.37,
+          4863.42
+        ],
+        [
+          500.65,
+          4926.8
+        ],
+        [
+          457.44,
+          4973.6
+        ],
+        [
+          397.81,
+          5028.03
+        ],
+        [
+          336.83,
+          5077.47
+        ],
+        [
+          270.48,
+          5121.03
+        ],
+        [
+          205.55,
+          5158.44
+        ],
+        [
+          147.04,
+          5186.03
+        ],
+        [
+          97.54,
+          5203.42
+        ],
+        [
+          -345.77,
+          5336.62
+        ],
+        [
+          -539.29,
+          5381.26
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-1999084",
+      "osmRelationId": 1999084,
+      "name": "石长线",
+      "nameEn": "Shichang Railway",
+      "service": "conventional",
+      "from": "石门县北",
+      "to": "捞刀河",
+      "operator": "",
+      "maxSpeedKmh": 160,
+      "lengthMeters": 15821.73,
+      "wayCount": 35,
+      "primaryWayCount": 16,
+      "structureCounts": {
+        "viaduct": 7,
+        "tunnel": 1,
+        "embankment": 0,
+        "surface": 8
+      },
+      "sellable": false,
+      "stops": [
+        {
+          "stationId": "rail-station-5507702378",
+          "osmId": 5507702378,
+          "name": "望城西",
+          "distanceMeters": 339.47,
+          "snapDistanceMeters": 28.4,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-5507702379",
+          "osmId": 5507702379,
+          "name": "望城",
+          "distanceMeters": 10042.98,
+          "snapDistanceMeters": 24.25,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-582370787",
+          "osmId": 582370787,
+          "name": "捞刀河",
+          "distanceMeters": 15821.73,
+          "snapDistanceMeters": 2869.8,
+          "inBounds": true
+        }
+      ],
+      "outOfBounds": [
+        {
+          "edge": "north",
+          "exitPoint": {
+            "x": -5231.58,
+            "z": -13662.31,
+            "lon": 112.946615,
+            "lat": 28.322868
+          },
+          "remoteTerminal": "石门县北",
+          "direction": "outbound",
+          "sellable": false,
+          "ambientOnly": true
+        },
+        {
+          "edge": "north",
+          "exitPoint": {
+            "x": -3742.21,
+            "z": -13662.31,
+            "lon": 112.961813,
+            "lat": 28.322868
+          },
+          "remoteTerminal": "石门县北",
+          "direction": "outbound",
+          "sellable": false,
+          "ambientOnly": true
+        },
+        {
+          "edge": "west",
+          "exitPoint": {
+            "x": -19760.6,
+            "z": -12961.96,
+            "lon": 112.798354,
+            "lat": 28.31657
+          },
+          "remoteTerminal": "石门县北",
+          "direction": "inbound",
+          "sellable": false,
+          "ambientOnly": true
+        }
+      ],
+      "polyline": [
+        [
+          -19760.6,
+          -12956.74
+        ],
+        [
+          -18263.82,
+          -13040.4
+        ],
+        [
+          -18073.78,
+          -13048.15
+        ],
+        [
+          -17884.79,
+          -13052.09
+        ],
+        [
+          -17629.83,
+          -13027.94
+        ],
+        [
+          -17392.74,
+          -12992.22
+        ],
+        [
+          -16127.14,
+          -12886.68
+        ],
+        [
+          -15849.57,
+          -12859.63
+        ],
+        [
+          -15652.43,
+          -12844.93
+        ],
+        [
+          -15569.9,
+          -12836.53
+        ],
+        [
+          -15421.13,
+          -12809.22
+        ],
+        [
+          -15299.17,
+          -12770.89
+        ],
+        [
+          -15194.03,
+          -12727.3
+        ],
+        [
+          -15106.24,
+          -12684.25
+        ],
+        [
+          -14819.73,
+          -12520.92
+        ],
+        [
+          -14695.93,
+          -12456.07
+        ],
+        [
+          -14602.62,
+          -12419.57
+        ],
+        [
+          -14494.06,
+          -12390.69
+        ],
+        [
+          -14414.95,
+          -12378.08
+        ],
+        [
+          -14304.56,
+          -12371.52
+        ],
+        [
+          -14213.6,
+          -12371.25
+        ],
+        [
+          -13731.93,
+          -12385.96
+        ],
+        [
+          -13456.08,
+          -12411.95
+        ],
+        [
+          -12311.08,
+          -12548.77
+        ],
+        [
+          -12193.62,
+          -12557.16
+        ],
+        [
+          -12094.49,
+          -12548.77
+        ],
+        [
+          -12069.56,
+          -12549.02
+        ],
+        [
+          -11990.71,
+          -12533.79
+        ],
+        [
+          -11707.84,
+          -12463.69
+        ],
+        [
+          -11625.57,
+          -12434.28
+        ],
+        [
+          -11562.0,
+          -12405.12
+        ],
+        [
+          -11504.7,
+          -12367.84
+        ],
+        [
+          -11432.38,
+          -12312.19
+        ],
+        [
+          -11342.22,
+          -12222.12
+        ],
+        [
+          -11160.37,
+          -12026.23
+        ],
+        [
+          -11079.03,
+          -11953.23
+        ],
+        [
+          -11034.73,
+          -11919.76
+        ],
+        [
+          -10985.67,
+          -11887.32
+        ],
+        [
+          -10940.76,
+          -11862.51
+        ],
+        [
+          -10892.01,
+          -11840.84
+        ],
+        [
+          -10768.43,
+          -11799.89
+        ],
+        [
+          -10506.15,
+          -11724.25
+        ],
+        [
+          -9390.71,
+          -11438.04
+        ],
+        [
+          -9015.67,
+          -11338.38
+        ],
+        [
+          -8921.43,
+          -11315.92
+        ],
+        [
+          -8806.0,
+          -11299.39
+        ],
+        [
+          -8741.26,
+          -11296.63
+        ],
+        [
+          -8687.07,
+          -11297.55
+        ],
+        [
+          -8604.71,
+          -11305.16
+        ],
+        [
+          -8378.13,
+          -11333.78
+        ],
+        [
+          -8032.9,
+          -11370.81
+        ],
+        [
+          -7886.96,
+          -11399.7
+        ],
+        [
+          -7801.37,
+          -11428.8
+        ],
+        [
+          -7718.6,
+          -11464.82
+        ],
+        [
+          -7632.23,
+          -11509.66
+        ],
+        [
+          -7576.23,
+          -11546.83
+        ],
+        [
+          -7415.34,
+          -11678.83
+        ],
+        [
+          -7285.99,
+          -11794.46
+        ],
+        [
+          -6221.43,
+          -12714.18
+        ],
+        [
+          -5802.89,
+          -13072.97
+        ],
+        [
+          -5631.38,
+          -13224.84
+        ],
+        [
+          -5507.84,
+          -13353.24
+        ],
+        [
+          -5292.57,
+          -13594.79
+        ],
+        [
+          -5219.44,
+          -13662.31
+        ]
+      ]
+    },
+    {
+      "id": "rail-intercity-rel-6824013",
+      "osmRelationId": 6824013,
+      "name": "长株城际线",
+      "nameEn": "Changsha-Zhuzhou Intercity Line",
+      "service": "intercity",
+      "from": "长沙",
+      "to": "株洲南",
+      "operator": "中国铁路广州局集团",
+      "maxSpeedKmh": 200,
+      "lengthMeters": 26185.89,
+      "wayCount": 36,
+      "primaryWayCount": 18,
+      "structureCounts": {
+        "viaduct": 6,
+        "tunnel": 4,
+        "embankment": 0,
+        "surface": 8
+      },
+      "sellable": true,
+      "stops": [
+        {
+          "stationId": "rail-station-317113112",
+          "osmId": 317113112,
+          "name": "长沙",
+          "distanceMeters": 444.14,
+          "snapDistanceMeters": 48.24,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-3410043450",
+          "osmId": 3410043450,
+          "name": "树木岭",
+          "distanceMeters": 4923.73,
+          "snapDistanceMeters": 8.07,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-3410044783",
+          "osmId": 3410044783,
+          "name": "香樟路",
+          "distanceMeters": 7113.16,
+          "snapDistanceMeters": 15.26,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-3410043452",
+          "osmId": 3410043452,
+          "name": "湘府路",
+          "distanceMeters": 10236.06,
+          "snapDistanceMeters": 8.62,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-3410043451",
+          "osmId": 3410043451,
+          "name": "洞井",
+          "distanceMeters": 12345.35,
+          "snapDistanceMeters": 6.0,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-3410058501",
+          "osmId": 3410058501,
+          "name": "先锋",
+          "distanceMeters": 15825.57,
+          "snapDistanceMeters": 14.63,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-3410043448",
+          "osmId": 3410043448,
+          "name": "芙蓉南",
+          "distanceMeters": 20363.82,
+          "snapDistanceMeters": 10.89,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-3410043449",
+          "osmId": 3410043449,
+          "name": "暮云",
+          "distanceMeters": 25442.56,
+          "snapDistanceMeters": 50.7,
+          "inBounds": true
+        }
+      ],
+      "outOfBounds": [
+        {
+          "edge": "south",
+          "exitPoint": {
+            "x": 494.63,
+            "z": 23570.68,
+            "lon": 113.005047,
+            "lat": 27.988024
+          },
+          "remoteTerminal": "株洲南",
+          "direction": "outbound",
+          "sellable": false,
+          "ambientOnly": true
+        }
+      ],
+      "polyline": [
+        [
+          940.41,
+          -124.04
+        ],
+        [
+          855.05,
+          1347.9
+        ],
+        [
+          821.35,
+          1740.31
+        ],
+        [
+          794.98,
+          2100.63
+        ],
+        [
+          743.99,
+          3178.02
+        ],
+        [
+          757.65,
+          3381.0
+        ],
+        [
+          983.18,
+          4074.08
+        ],
+        [
+          1058.35,
+          4245.52
+        ],
+        [
+          1147.2,
+          4391.72
+        ],
+        [
+          1440.04,
+          4722.9
+        ],
+        [
+          1654.42,
+          4972.22
+        ],
+        [
+          1721.07,
+          5091.0
+        ],
+        [
+          1728.48,
+          5122.94
+        ],
+        [
+          1832.96,
+          5439.26
+        ],
+        [
+          1906.96,
+          5673.91
+        ],
+        [
+          1995.8,
+          5893.23
+        ],
+        [
+          2257.72,
+          6471.79
+        ],
+        [
+          2382.84,
+          6719.53
+        ],
+        [
+          2479.3,
+          6925.19
+        ],
+        [
+          2556.58,
+          7130.33
+        ],
+        [
+          2618.27,
+          7310.7
+        ],
+        [
+          2667.37,
+          7476.19
+        ],
+        [
+          2679.85,
+          7539.57
+        ],
+        [
+          2686.68,
+          7605.69
+        ],
+        [
+          2680.51,
+          8178.45
+        ],
+        [
+          2671.65,
+          8293.12
+        ],
+        [
+          2648.45,
+          8407.29
+        ],
+        [
+          2162.39,
+          9731.36
+        ],
+        [
+          2076.7,
+          9984.02
+        ],
+        [
+          2051.79,
+          10041.03
+        ],
+        [
+          2013.6,
+          10100.46
+        ],
+        [
+          1955.78,
+          10167.61
+        ],
+        [
+          1848.63,
+          10274.5
+        ],
+        [
+          1657.91,
+          10494.38
+        ],
+        [
+          1177.68,
+          10930.48
+        ],
+        [
+          1014.72,
+          11062.24
+        ],
+        [
+          781.57,
+          11236.81
+        ],
+        [
+          575.76,
+          11373.93
+        ],
+        [
+          213.16,
+          11650.93
+        ],
+        [
+          -114.22,
+          11909.04
+        ],
+        [
+          -247.47,
+          12029.28
+        ],
+        [
+          -338.69,
+          12125.31
+        ],
+        [
+          -574.19,
+          12432.77
+        ],
+        [
+          -901.99,
+          12893.19
+        ],
+        [
+          -988.33,
+          13030.34
+        ],
+        [
+          -1250.5,
+          13408.2
+        ],
+        [
+          -1295.67,
+          13486.42
+        ],
+        [
+          -1342.48,
+          13585.64
+        ],
+        [
+          -1378.64,
+          13679.97
+        ],
+        [
+          -1403.74,
+          13756.88
+        ],
+        [
+          -1423.87,
+          13838.64
+        ],
+        [
+          -1439.6,
+          13924.77
+        ],
+        [
+          -1450.54,
+          14014.51
+        ],
+        [
+          -1455.54,
+          14115.0
+        ],
+        [
+          -1455.18,
+          14211.97
+        ],
+        [
+          -1452.28,
+          14265.37
+        ],
+        [
+          -1439.98,
+          14367.13
+        ],
+        [
+          -1415.51,
+          14492.33
+        ],
+        [
+          -1366.14,
+          14679.04
+        ],
+        [
+          -1310.31,
+          14856.07
+        ],
+        [
+          -1161.75,
+          15304.95
+        ],
+        [
+          -1080.28,
+          15535.06
+        ],
+        [
+          -948.22,
+          15933.68
+        ],
+        [
+          -923.58,
+          16014.75
+        ],
+        [
+          -896.03,
+          16125.13
+        ],
+        [
+          -882.6,
+          16203.69
+        ],
+        [
+          -876.49,
+          16260.72
+        ],
+        [
+          -872.52,
+          16378.8
+        ],
+        [
+          -876.65,
+          16546.85
+        ],
+        [
+          -904.44,
+          17242.98
+        ],
+        [
+          -923.28,
+          17807.25
+        ],
+        [
+          -925.66,
+          17946.33
+        ],
+        [
+          -943.32,
+          18380.21
+        ],
+        [
+          -950.11,
+          18654.83
+        ],
+        [
+          -960.29,
+          18888.24
+        ],
+        [
+          -963.79,
+          19024.04
+        ],
+        [
+          -978.68,
+          19323.3
+        ],
+        [
+          -987.97,
+          19713.52
+        ],
+        [
+          -1010.99,
+          20352.54
+        ],
+        [
+          -1010.56,
+          20514.36
+        ],
+        [
+          -1002.52,
+          20702.9
+        ],
+        [
+          -966.59,
+          20918.36
+        ],
+        [
+          -955.1,
+          20972.57
+        ],
+        [
+          -925.98,
+          21079.17
+        ],
+        [
+          -859.62,
+          21278.79
+        ],
+        [
+          -815.44,
+          21381.52
+        ],
+        [
+          -780.93,
+          21452.06
+        ],
+        [
+          -710.79,
+          21581.21
+        ],
+        [
+          -596.74,
+          21776.91
+        ],
+        [
+          -196.46,
+          22435.06
+        ],
+        [
+          298.65,
+          23259.21
+        ],
+        [
+          488.26,
+          23570.68
+        ]
+      ]
+    },
+    {
+      "id": "rail-intercity-rel-8397828",
+      "osmRelationId": 8397828,
+      "name": "湘潭城际线",
+      "nameEn": "Xiangtan Intercity Line",
+      "service": "intercity",
+      "from": "暮云",
+      "to": "湘潭",
+      "operator": "",
+      "maxSpeedKmh": 200,
+      "lengthMeters": 1322.31,
+      "wayCount": 4,
+      "primaryWayCount": 2,
+      "structureCounts": {
+        "viaduct": 1,
+        "tunnel": 0,
+        "embankment": 0,
+        "surface": 1
+      },
+      "sellable": true,
+      "stops": [
+        {
+          "stationId": "rail-station-3410043449",
+          "osmId": 3410043449,
+          "name": "暮云",
+          "distanceMeters": 582.97,
+          "snapDistanceMeters": 45.36,
+          "inBounds": true
+        }
+      ],
+      "outOfBounds": [
+        {
+          "edge": "south",
+          "exitPoint": {
+            "x": 501.17,
+            "z": 23570.68,
+            "lon": 113.005114,
+            "lat": 27.988024
+          },
+          "remoteTerminal": "湘潭",
+          "direction": "inbound",
+          "sellable": false,
+          "ambientOnly": true
+        }
+      ],
+      "polyline": [
+        [
+          -196.46,
+          22435.06
+        ],
+        [
+          -118.99,
+          22571.32
+        ],
+        [
+          315.85,
+          23301.25
+        ],
+        [
+          480.84,
+          23570.68
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959",
+      "osmRelationId": 10627959,
+      "name": "沪昆高速线",
+      "nameEn": "Shanghai–Kunming high-speed railway",
+      "service": "high-speed",
+      "from": "上海虹桥",
+      "to": "昆明南",
+      "operator": "中国铁路",
+      "maxSpeedKmh": 300,
+      "lengthMeters": 28140.08,
+      "wayCount": 100,
+      "primaryWayCount": 50,
+      "structureCounts": {
+        "viaduct": 23,
+        "tunnel": 4,
+        "embankment": 4,
+        "surface": 19
+      },
+      "sellable": false,
+      "stops": [
+        {
+          "stationId": "rail-station-2803078099",
+          "osmId": 2803078099,
+          "name": "长沙南",
+          "distanceMeters": 21426.42,
+          "snapDistanceMeters": 61.9,
+          "inBounds": true
+        }
+      ],
+      "outOfBounds": [
+        {
+          "edge": "east",
+          "exitPoint": {
+            "x": 10337.46,
+            "z": 2946.48,
+            "lon": 113.105488,
+            "lat": 28.173502
+          },
+          "remoteTerminal": "上海虹桥",
+          "direction": "outbound",
+          "sellable": false,
+          "ambientOnly": true
+        },
+        {
+          "edge": "south",
+          "exitPoint": {
+            "x": -2581.42,
+            "z": 23570.68,
+            "lon": 112.973658,
+            "lat": 27.988024
+          },
+          "remoteTerminal": "昆明南",
+          "direction": "inbound",
+          "sellable": false,
+          "ambientOnly": true
+        }
+      ],
+      "polyline": [
+        [
+          -2581.42,
+          23570.68
+        ],
+        [
+          -2145.98,
+          23159.61
+        ],
+        [
+          -1006.18,
+          22068.82
+        ],
+        [
+          -741.66,
+          21823.88
+        ],
+        [
+          -520.58,
+          21624.72
+        ],
+        [
+          -397.12,
+          21516.28
+        ],
+        [
+          464.81,
+          20787.66
+        ],
+        [
+          2028.27,
+          19452.22
+        ],
+        [
+          2518.92,
+          19030.44
+        ],
+        [
+          3084.42,
+          18550.26
+        ],
+        [
+          3811.22,
+          17920.45
+        ],
+        [
+          3968.75,
+          17766.49
+        ],
+        [
+          4135.12,
+          17592.54
+        ],
+        [
+          4229.75,
+          17482.57
+        ],
+        [
+          4322.83,
+          17369.42
+        ],
+        [
+          4471.61,
+          17171.43
+        ],
+        [
+          4545.23,
+          17065.0
+        ],
+        [
+          4616.14,
+          16955.27
+        ],
+        [
+          4685.01,
+          16845.4
+        ],
+        [
+          4750.2,
+          16733.79
+        ],
+        [
+          4833.95,
+          16580.28
+        ],
+        [
+          4885.16,
+          16480.36
+        ],
+        [
+          4970.23,
+          16300.78
+        ],
+        [
+          5004.24,
+          16220.94
+        ],
+        [
+          5076.36,
+          16041.9
+        ],
+        [
+          5144.12,
+          15852.82
+        ],
+        [
+          5221.96,
+          15604.23
+        ],
+        [
+          5279.29,
+          15371.81
+        ],
+        [
+          5318.79,
+          15187.98
+        ],
+        [
+          5340.01,
+          15063.29
+        ],
+        [
+          5359.05,
+          14938.45
+        ],
+        [
+          5378.11,
+          14789.92
+        ],
+        [
+          5401.54,
+          14529.89
+        ],
+        [
+          5477.41,
+          13288.65
+        ],
+        [
+          5484.63,
+          13125.76
+        ],
+        [
+          5509.99,
+          12702.6
+        ],
+        [
+          5556.78,
+          12214.55
+        ],
+        [
+          5593.2,
+          11961.69
+        ],
+        [
+          5632.38,
+          11724.78
+        ],
+        [
+          6043.55,
+          9633.3
+        ],
+        [
+          6074.15,
+          9460.05
+        ],
+        [
+          6101.19,
+          9276.67
+        ],
+        [
+          6120.5,
+          9106.04
+        ],
+        [
+          6136.25,
+          8914.79
+        ],
+        [
+          6139.66,
+          8657.49
+        ],
+        [
+          6139.11,
+          8515.57
+        ],
+        [
+          6129.61,
+          8334.36
+        ],
+        [
+          6100.73,
+          8040.29
+        ],
+        [
+          6058.16,
+          7772.49
+        ],
+        [
+          6001.07,
+          7449.83
+        ],
+        [
+          5977.08,
+          7295.48
+        ],
+        [
+          5959.26,
+          7113.73
+        ],
+        [
+          5954.1,
+          7021.09
+        ],
+        [
+          5950.55,
+          6873.23
+        ],
+        [
+          5949.92,
+          5833.56
+        ],
+        [
+          5947.23,
+          5775.37
+        ],
+        [
+          5909.96,
+          5283.89
+        ],
+        [
+          5904.07,
+          5231.03
+        ],
+        [
+          5884.77,
+          5112.98
+        ],
+        [
+          5728.12,
+          4253.65
+        ],
+        [
+          5719.94,
+          4199.2
+        ],
+        [
+          5712.81,
+          4127.72
+        ],
+        [
+          5714.53,
+          3994.36
+        ],
+        [
+          5726.41,
+          3903.8
+        ],
+        [
+          5738.97,
+          3845.0
+        ],
+        [
+          5752.84,
+          3794.98
+        ],
+        [
+          5778.09,
+          3722.43
+        ],
+        [
+          5820.89,
+          3633.37
+        ],
+        [
+          5843.25,
+          3593.47
+        ],
+        [
+          5905.2,
+          3503.81
+        ],
+        [
+          5942.6,
+          3458.87
+        ],
+        [
+          5977.32,
+          3422.08
+        ],
+        [
+          6045.36,
+          3361.61
+        ],
+        [
+          6110.52,
+          3313.08
+        ],
+        [
+          6186.03,
+          3266.21
+        ],
+        [
+          6231.56,
+          3243.49
+        ],
+        [
+          6330.61,
+          3204.91
+        ],
+        [
+          6375.16,
+          3191.42
+        ],
+        [
+          6491.28,
+          3162.6
+        ],
+        [
+          7319.03,
+          2973.57
+        ],
+        [
+          8142.69,
+          2795.56
+        ],
+        [
+          8305.78,
+          2761.35
+        ],
+        [
+          8458.96,
+          2735.61
+        ],
+        [
+          8613.02,
+          2713.2
+        ],
+        [
+          8819.84,
+          2705.04
+        ],
+        [
+          8900.68,
+          2704.6
+        ],
+        [
+          8981.14,
+          2706.22
+        ],
+        [
+          9084.08,
+          2712.15
+        ],
+        [
+          9187.01,
+          2722.52
+        ],
+        [
+          9306.57,
+          2739.09
+        ],
+        [
+          9425.75,
+          2759.01
+        ],
+        [
+          10337.46,
+          2946.48
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-11935904",
+      "osmRelationId": 11935904,
+      "name": "常益长高速铁路",
+      "nameEn": "Changde–Yiyang–Changsha High-Speed Railway",
+      "service": "high-speed",
+      "from": "常德",
+      "to": "长沙西",
+      "operator": "",
+      "maxSpeedKmh": 350,
+      "lengthMeters": 3611.78,
+      "wayCount": 12,
+      "primaryWayCount": 6,
+      "structureCounts": {
+        "viaduct": 3,
+        "tunnel": 0,
+        "embankment": 0,
+        "surface": 3
+      },
+      "sellable": false,
+      "stops": [
+        {
+          "stationId": "rail-station-14162042752",
+          "osmId": 14162042752,
+          "name": "长沙西",
+          "distanceMeters": 1290.8,
+          "snapDistanceMeters": 41.88,
+          "inBounds": true
+        }
+      ],
+      "outOfBounds": [
+        {
+          "edge": "west",
+          "exitPoint": {
+            "x": -19760.6,
+            "z": -8193.56,
+            "lon": 112.798354,
+            "lat": 28.273686
+          },
+          "remoteTerminal": "常德",
+          "direction": "inbound",
+          "sellable": false,
+          "ambientOnly": true
+        }
+      ],
+      "polyline": [
+        [
+          -16417.9,
+          -6825.67
+        ],
+        [
+          -18575.85,
+          -7715.68
+        ],
+        [
+          -19760.6,
+          -8193.56
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072",
+      "osmRelationId": 12265072,
+      "name": "京广高速线",
+      "nameEn": "Beijing–Guangzhou High-Speed Line",
+      "service": "high-speed",
+      "from": "北京丰台",
+      "to": "广州南",
+      "operator": "",
+      "maxSpeedKmh": 350,
+      "lengthMeters": 37494.27,
+      "wayCount": 132,
+      "primaryWayCount": 66,
+      "structureCounts": {
+        "viaduct": 27,
+        "tunnel": 8,
+        "embankment": 11,
+        "surface": 20
+      },
+      "sellable": false,
+      "stops": [
+        {
+          "stationId": "rail-station-2803078099",
+          "osmId": 2803078099,
+          "name": "长沙南",
+          "distanceMeters": 19335.14,
+          "snapDistanceMeters": 78.55,
+          "inBounds": true
+        }
+      ],
+      "outOfBounds": [
+        {
+          "edge": "north",
+          "exitPoint": {
+            "x": 7171.2,
+            "z": -13662.31,
+            "lon": 113.073178,
+            "lat": 28.322868
+          },
+          "remoteTerminal": "北京丰台",
+          "direction": "inbound",
+          "sellable": false,
+          "ambientOnly": true
+        },
+        {
+          "edge": "south",
+          "exitPoint": {
+            "x": 4286.18,
+            "z": 23570.68,
+            "lon": 113.043738,
+            "lat": 27.988024
+          },
+          "remoteTerminal": "广州南",
+          "direction": "outbound",
+          "sellable": false,
+          "ambientOnly": true
+        }
+      ],
+      "polyline": [
+        [
+          7165.7,
+          -13662.31
+        ],
+        [
+          7159.58,
+          -13346.57
+        ],
+        [
+          7160.47,
+          -12998.93
+        ],
+        [
+          7151.99,
+          -12065.68
+        ],
+        [
+          7130.13,
+          -11409.52
+        ],
+        [
+          7068.07,
+          -10832.76
+        ],
+        [
+          6957.12,
+          -10183.61
+        ],
+        [
+          6876.87,
+          -9819.49
+        ],
+        [
+          6699.51,
+          -9064.8
+        ],
+        [
+          6586.4,
+          -8523.3
+        ],
+        [
+          6495.6,
+          -7962.22
+        ],
+        [
+          6465.39,
+          -7691.83
+        ],
+        [
+          6427.57,
+          -7132.25
+        ],
+        [
+          6417.03,
+          -6283.24
+        ],
+        [
+          6421.66,
+          -5716.53
+        ],
+        [
+          6358.05,
+          -4500.49
+        ],
+        [
+          6321.64,
+          -4078.18
+        ],
+        [
+          6215.54,
+          -3104.32
+        ],
+        [
+          6162.32,
+          -2234.32
+        ],
+        [
+          6117.95,
+          -1929.19
+        ],
+        [
+          5983.05,
+          -1110.92
+        ],
+        [
+          5855.19,
+          28.07
+        ],
+        [
+          5777.84,
+          912.41
+        ],
+        [
+          5647.05,
+          1868.74
+        ],
+        [
+          5612.73,
+          2540.65
+        ],
+        [
+          5610.19,
+          2844.93
+        ],
+        [
+          5630.28,
+          3366.06
+        ],
+        [
+          5710.56,
+          4495.37
+        ],
+        [
+          5885.02,
+          6832.33
+        ],
+        [
+          5989.8,
+          8276.56
+        ],
+        [
+          5999.84,
+          8557.34
+        ],
+        [
+          5991.72,
+          9189.92
+        ],
+        [
+          5982.34,
+          9357.84
+        ],
+        [
+          5953.19,
+          9689.71
+        ],
+        [
+          5914.75,
+          10009.98
+        ],
+        [
+          5902.47,
+          10097.08
+        ],
+        [
+          5835.21,
+          10482.99
+        ],
+        [
+          5744.37,
+          10949.21
+        ],
+        [
+          5598.6,
+          11641.95
+        ],
+        [
+          5541.56,
+          11950.62
+        ],
+        [
+          5404.44,
+          12663.92
+        ],
+        [
+          5292.58,
+          13227.58
+        ],
+        [
+          5277.88,
+          13286.69
+        ],
+        [
+          5258.48,
+          13383.34
+        ],
+        [
+          5246.19,
+          13461.07
+        ],
+        [
+          5169.14,
+          13850.46
+        ],
+        [
+          5058.28,
+          14434.86
+        ],
+        [
+          4921.49,
+          15122.23
+        ],
+        [
+          4784.85,
+          15828.9
+        ],
+        [
+          4720.67,
+          16144.3
+        ],
+        [
+          4683.85,
+          16350.94
+        ],
+        [
+          4611.36,
+          16797.96
+        ],
+        [
+          4591.95,
+          16958.62
+        ],
+        [
+          4561.62,
+          17222.33
+        ],
+        [
+          4532.17,
+          17718.69
+        ],
+        [
+          4441.86,
+          19916.52
+        ],
+        [
+          4400.08,
+          20704.61
+        ],
+        [
+          4358.83,
+          21685.1
+        ],
+        [
+          4349.46,
+          22035.84
+        ],
+        [
+          4334.16,
+          22376.94
+        ],
+        [
+          4319.0,
+          22651.57
+        ],
+        [
+          4303.6,
+          23120.47
+        ],
+        [
+          4282.18,
+          23570.68
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-14068938",
+      "osmRelationId": 14068938,
+      "name": "长沙南东南联络线",
+      "nameEn": "",
+      "service": "high-speed",
+      "from": "长沙南",
+      "to": "东南线路所",
+      "operator": "",
+      "maxSpeedKmh": 100,
+      "lengthMeters": 3673.39,
+      "wayCount": 16,
+      "primaryWayCount": 8,
+      "structureCounts": {
+        "viaduct": 4,
+        "tunnel": 0,
+        "embankment": 3,
+        "surface": 1
+      },
+      "sellable": false,
+      "stops": [
+        {
+          "stationId": "rail-station-2803078099",
+          "osmId": 2803078099,
+          "name": "长沙南",
+          "distanceMeters": 3662.81,
+          "snapDistanceMeters": 66.39,
+          "inBounds": true
+        }
+      ],
+      "outOfBounds": [],
+      "polyline": [
+        [
+          7320.2,
+          2979.11
+        ],
+        [
+          7062.13,
+          3044.14
+        ],
+        [
+          6657.34,
+          3152.73
+        ],
+        [
+          6239.29,
+          3267.1
+        ],
+        [
+          6140.32,
+          3300.75
+        ],
+        [
+          6093.14,
+          3321.65
+        ],
+        [
+          6046.53,
+          3347.22
+        ],
+        [
+          5959.56,
+          3407.25
+        ],
+        [
+          5922.82,
+          3439.44
+        ],
+        [
+          5890.61,
+          3472.91
+        ],
+        [
+          5837.91,
+          3536.98
+        ],
+        [
+          5790.86,
+          3610.6
+        ],
+        [
+          5772.58,
+          3646.21
+        ],
+        [
+          5739.22,
+          3728.93
+        ],
+        [
+          5717.53,
+          3809.38
+        ],
+        [
+          5710.31,
+          3849.74
+        ],
+        [
+          5705.57,
+          3896.41
+        ],
+        [
+          5701.89,
+          3989.09
+        ],
+        [
+          5705.72,
+          4239.23
+        ],
+        [
+          5802.69,
+          5566.45
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-14068950",
+      "osmRelationId": 14068950,
+      "name": "长沙南西北联络线",
+      "nameEn": "",
+      "service": "high-speed",
+      "from": "长沙南",
+      "to": "西北线路所",
+      "operator": "",
+      "maxSpeedKmh": 300,
+      "lengthMeters": 4975.25,
+      "wayCount": 32,
+      "primaryWayCount": 16,
+      "structureCounts": {
+        "viaduct": 7,
+        "tunnel": 1,
+        "embankment": 6,
+        "surface": 2
+      },
+      "sellable": false,
+      "stops": [
+        {
+          "stationId": "rail-station-2803078099",
+          "osmId": 2803078099,
+          "name": "长沙南",
+          "distanceMeters": 0.0,
+          "snapDistanceMeters": 67.23,
+          "inBounds": true
+        }
+      ],
+      "outOfBounds": [],
+      "polyline": [
+        [
+          5802.69,
+          5566.45
+        ],
+        [
+          5918.55,
+          7124.08
+        ],
+        [
+          5964.46,
+          7697.29
+        ],
+        [
+          6004.02,
+          8069.6
+        ],
+        [
+          6023.84,
+          8186.38
+        ],
+        [
+          6038.65,
+          8235.13
+        ],
+        [
+          6118.47,
+          8435.39
+        ],
+        [
+          6147.81,
+          8537.83
+        ],
+        [
+          6172.9,
+          8640.31
+        ],
+        [
+          6193.22,
+          8736.44
+        ],
+        [
+          6203.96,
+          8869.66
+        ],
+        [
+          6202.88,
+          8959.35
+        ],
+        [
+          6195.44,
+          9046.73
+        ],
+        [
+          6151.02,
+          9295.55
+        ],
+        [
+          6063.73,
+          9677.93
+        ],
+        [
+          5965.31,
+          10093.93
+        ],
+        [
+          5883.61,
+          10470.23
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-14878584",
+      "osmRelationId": 14878584,
+      "name": "乌山联络线",
+      "nameEn": "",
+      "service": "conventional",
+      "from": "乌山",
+      "to": "长沙西",
+      "operator": "",
+      "maxSpeedKmh": 200,
+      "lengthMeters": 1865.01,
+      "wayCount": 4,
+      "primaryWayCount": 2,
+      "structureCounts": {
+        "viaduct": 1,
+        "tunnel": 0,
+        "embankment": 0,
+        "surface": 1
+      },
+      "sellable": false,
+      "stops": [
+        {
+          "stationId": "rail-station-14162042752",
+          "osmId": 14162042752,
+          "name": "长沙西",
+          "distanceMeters": 0.0,
+          "snapDistanceMeters": 444.55,
+          "inBounds": true
+        }
+      ],
+      "outOfBounds": [
+        {
+          "edge": "west",
+          "exitPoint": {
+            "x": -19760.6,
+            "z": -8080.58,
+            "lon": 112.798354,
+            "lat": 28.27267
+          },
+          "remoteTerminal": "乌山",
+          "direction": "inbound",
+          "sellable": false,
+          "ambientOnly": true
+        }
+      ],
+      "polyline": [
+        [
+          -18039.73,
+          -7362.22
+        ],
+        [
+          -18325.79,
+          -7481.16
+        ],
+        [
+          -18601.0,
+          -7591.4
+        ],
+        [
+          -19543.88,
+          -7981.2
+        ],
+        [
+          -19698.18,
+          -8049.57
+        ],
+        [
+          -19760.6,
+          -8080.58
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-15326434",
+      "osmRelationId": 15326434,
+      "name": "渝厦高速线",
+      "nameEn": "",
+      "service": "high-speed",
+      "from": "重庆",
+      "to": "厦门北",
+      "operator": "中国铁路",
+      "maxSpeedKmh": 350,
+      "lengthMeters": 19976.21,
+      "wayCount": 14,
+      "primaryWayCount": 7,
+      "structureCounts": {
+        "viaduct": 3,
+        "tunnel": 0,
+        "embankment": 0,
+        "surface": 4
+      },
+      "sellable": false,
+      "stops": [
+        {
+          "stationId": "rail-station-14162042752",
+          "osmId": 14162042752,
+          "name": "长沙西",
+          "distanceMeters": 2318.39,
+          "snapDistanceMeters": 47.32,
+          "inBounds": true
+        }
+      ],
+      "outOfBounds": [
+        {
+          "edge": "east",
+          "exitPoint": {
+            "x": 10337.46,
+            "z": -11546.12,
+            "lon": 113.105488,
+            "lat": 28.303837
+          },
+          "remoteTerminal": "厦门北",
+          "direction": "outbound",
+          "sellable": false,
+          "ambientOnly": true
+        },
+        {
+          "edge": "north",
+          "exitPoint": {
+            "x": -5074.57,
+            "z": -13662.31,
+            "lon": 112.948217,
+            "lat": 28.322868
+          },
+          "remoteTerminal": "重庆",
+          "direction": "outbound",
+          "sellable": false,
+          "ambientOnly": true
+        },
+        {
+          "edge": "north",
+          "exitPoint": {
+            "x": -1033.45,
+            "z": -13662.31,
+            "lon": 112.989454,
+            "lat": 28.322868
+          },
+          "remoteTerminal": "重庆",
+          "direction": "inbound",
+          "sellable": false,
+          "ambientOnly": true
+        },
+        {
+          "edge": "north",
+          "exitPoint": {
+            "x": 1002.11,
+            "z": -13662.31,
+            "lon": 113.010226,
+            "lat": 28.322868
+          },
+          "remoteTerminal": "重庆",
+          "direction": "outbound",
+          "sellable": false,
+          "ambientOnly": true
+        },
+        {
+          "edge": "north",
+          "exitPoint": {
+            "x": 4064.89,
+            "z": -13662.31,
+            "lon": 113.04148,
+            "lat": 28.322868
+          },
+          "remoteTerminal": "重庆",
+          "direction": "inbound",
+          "sellable": false,
+          "ambientOnly": true
+        },
+        {
+          "edge": "west",
+          "exitPoint": {
+            "x": -19760.6,
+            "z": -8193.56,
+            "lon": 112.798354,
+            "lat": 28.273686
+          },
+          "remoteTerminal": "重庆",
+          "direction": "inbound",
+          "sellable": false,
+          "ambientOnly": true
+        }
+      ],
+      "polyline": [
+        [
+          -19760.6,
+          -8186.54
+        ],
+        [
+          -19510.72,
+          -8088.95
+        ],
+        [
+          -19149.17,
+          -7937.47
+        ],
+        [
+          -18578.01,
+          -7710.18
+        ],
+        [
+          -16420.41,
+          -6821.45
+        ],
+        [
+          -16260.43,
+          -6762.45
+        ],
+        [
+          -16173.03,
+          -6736.05
+        ],
+        [
+          -16074.39,
+          -6717.49
+        ],
+        [
+          -15981.72,
+          -6707.38
+        ],
+        [
+          -15871.07,
+          -6704.45
+        ],
+        [
+          -15763.72,
+          -6713.25
+        ],
+        [
+          -15657.1,
+          -6734.91
+        ],
+        [
+          -15555.96,
+          -6771.5
+        ],
+        [
+          -15458.19,
+          -6820.04
+        ],
+        [
+          -15374.41,
+          -6872.83
+        ],
+        [
+          -15297.81,
+          -6934.04
+        ],
+        [
+          -15232.56,
+          -6998.06
+        ],
+        [
+          -15167.16,
+          -7071.33
+        ],
+        [
+          -15115.7,
+          -7143.01
+        ],
+        [
+          -15068.81,
+          -7222.65
+        ],
+        [
+          -15028.97,
+          -7309.02
+        ],
+        [
+          -14995.31,
+          -7400.96
+        ],
+        [
+          -14968.95,
+          -7500.71
+        ],
+        [
+          -14949.92,
+          -7603.69
+        ],
+        [
+          -14780.26,
+          -8754.98
+        ],
+        [
+          -14748.4,
+          -8919.07
+        ],
+        [
+          -14708.91,
+          -9082.99
+        ],
+        [
+          -14662.32,
+          -9247.93
+        ],
+        [
+          -14619.63,
+          -9376.63
+        ],
+        [
+          -13862.14,
+          -11515.91
+        ],
+        [
+          -13819.78,
+          -11621.16
+        ],
+        [
+          -13771.11,
+          -11724.53
+        ],
+        [
+          -13718.03,
+          -11821.82
+        ],
+        [
+          -13653.56,
+          -11915.51
+        ],
+        [
+          -13573.72,
+          -12014.98
+        ],
+        [
+          -13483.2,
+          -12107.6
+        ],
+        [
+          -13387.92,
+          -12187.29
+        ],
+        [
+          -13278.71,
+          -12261.18
+        ],
+        [
+          -13168.73,
+          -12322.73
+        ],
+        [
+          -13063.04,
+          -12371.79
+        ],
+        [
+          -12954.28,
+          -12413.0
+        ],
+        [
+          -12831.2,
+          -12448.69
+        ],
+        [
+          -12723.39,
+          -12470.16
+        ],
+        [
+          -12464.03,
+          -12507.23
+        ],
+        [
+          -12378.4,
+          -12515.81
+        ],
+        [
+          -12287.86,
+          -12518.72
+        ],
+        [
+          -12202.34,
+          -12515.85
+        ],
+        [
+          -12116.09,
+          -12506.27
+        ],
+        [
+          -12030.94,
+          -12487.89
+        ],
+        [
+          -11946.59,
+          -12461.3
+        ],
+        [
+          -11864.07,
+          -12429.92
+        ],
+        [
+          -11783.52,
+          -12392.85
+        ],
+        [
+          -11711.14,
+          -12352.37
+        ],
+        [
+          -11633.24,
+          -12301.4
+        ],
+        [
+          -11147.34,
+          -11931.45
+        ],
+        [
+          -11065.23,
+          -11878.39
+        ],
+        [
+          -10991.2,
+          -11838.45
+        ],
+        [
+          -10900.01,
+          -11796.94
+        ],
+        [
+          -10808.24,
+          -11762.43
+        ],
+        [
+          -10708.48,
+          -11732.79
+        ],
+        [
+          -9012.9,
+          -11308.26
+        ],
+        [
+          -8926.24,
+          -11290.03
+        ],
+        [
+          -8842.68,
+          -11279.6
+        ],
+        [
+          -8755.92,
+          -11275.69
+        ],
+        [
+          -8664.64,
+          -11277.65
+        ],
+        [
+          -8568.96,
+          -11286.75
+        ],
+        [
+          -8075.57,
+          -11344.03
+        ],
+        [
+          -7987.86,
+          -11358.89
+        ],
+        [
+          -7896.98,
+          -11379.25
+        ],
+        [
+          -7806.84,
+          -11406.51
+        ],
+        [
+          -7727.51,
+          -11439.48
+        ],
+        [
+          -7654.62,
+          -11474.31
+        ],
+        [
+          -7576.59,
+          -11517.41
+        ],
+        [
+          -7498.57,
+          -11570.0
+        ],
+        [
+          -7423.8,
+          -11627.61
+        ],
+        [
+          -5103.19,
+          -13632.31
+        ],
+        [
+          -5064.84,
+          -13662.31
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-18844573",
+      "osmRelationId": 18844573,
+      "name": "云贵厦联络线",
+      "nameEn": "",
+      "service": "conventional",
+      "from": "长沙南",
+      "to": "龙峰大道线路所",
+      "operator": "中国铁路",
+      "maxSpeedKmh": 160,
+      "lengthMeters": 6200.13,
+      "wayCount": 4,
+      "primaryWayCount": 1,
+      "structureCounts": {
+        "viaduct": 0,
+        "tunnel": 0,
+        "embankment": 0,
+        "surface": 1
+      },
+      "sellable": false,
+      "stops": [
+        {
+          "stationId": "rail-station-2803078099",
+          "osmId": 2803078099,
+          "name": "长沙南",
+          "distanceMeters": 6200.13,
+          "snapDistanceMeters": 484.27,
+          "inBounds": true
+        }
+      ],
+      "outOfBounds": [
+        {
+          "edge": "east",
+          "exitPoint": {
+            "x": 10337.46,
+            "z": 2542.36,
+            "lon": 113.105488,
+            "lat": 28.177136
+          },
+          "remoteTerminal": "龙峰大道线路所",
+          "direction": "outbound",
+          "sellable": false,
+          "ambientOnly": true
+        }
+      ],
+      "polyline": [
+        [
+          10337.46,
+          2550.09
+        ],
+        [
+          10184.93,
+          2599.65
+        ],
+        [
+          10049.63,
+          2634.07
+        ],
+        [
+          9917.46,
+          2657.2
+        ],
+        [
+          9788.6,
+          2674.55
+        ],
+        [
+          9652.3,
+          2681.16
+        ],
+        [
+          9525.92,
+          2678.68
+        ],
+        [
+          9382.69,
+          2669.59
+        ],
+        [
+          8714.24,
+          2604.03
+        ],
+        [
+          8625.46,
+          2597.26
+        ],
+        [
+          8537.4,
+          2596.31
+        ],
+        [
+          8448.82,
+          2602.15
+        ],
+        [
+          8368.44,
+          2612.42
+        ],
+        [
+          8286.84,
+          2630.66
+        ],
+        [
+          8207.57,
+          2655.31
+        ],
+        [
+          7377.54,
+          2994.78
+        ],
+        [
+          7277.73,
+          3027.12
+        ],
+        [
+          6378.62,
+          3271.43
+        ],
+        [
+          6293.06,
+          3299.38
+        ],
+        [
+          6208.53,
+          3331.14
+        ],
+        [
+          6141.19,
+          3364.75
+        ],
+        [
+          6087.76,
+          3400.51
+        ],
+        [
+          6032.38,
+          3445.65
+        ],
+        [
+          5985.72,
+          3489.75
+        ],
+        [
+          5941.62,
+          3540.53
+        ],
+        [
+          5897.01,
+          3600.54
+        ],
+        [
+          5852.92,
+          3670.81
+        ],
+        [
+          5820.11,
+          3733.89
+        ],
+        [
+          5794.46,
+          3801.59
+        ],
+        [
+          5770.36,
+          3884.17
+        ],
+        [
+          5756.01,
+          3964.18
+        ],
+        [
+          5749.34,
+          4034.97
+        ],
+        [
+          5750.37,
+          4110.88
+        ],
+        [
+          5756.53,
+          4187.31
+        ],
+        [
+          5767.29,
+          4272.33
+        ],
+        [
+          5857.48,
+          4835.92
+        ],
+        [
+          5913.08,
+          5068.88
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-18951422",
+      "osmRelationId": 18951422,
+      "name": "长黄联络线",
+      "nameEn": "",
+      "service": "high-speed",
+      "from": "长沙西",
+      "to": "黄金园线路所",
+      "operator": "中国铁路",
+      "maxSpeedKmh": 300,
+      "lengthMeters": 1872.2,
+      "wayCount": 4,
+      "primaryWayCount": 2,
+      "structureCounts": {
+        "viaduct": 1,
+        "tunnel": 0,
+        "embankment": 0,
+        "surface": 1
+      },
+      "sellable": false,
+      "stops": [
+        {
+          "stationId": "rail-station-14162042752",
+          "osmId": 14162042752,
+          "name": "长沙西",
+          "distanceMeters": 0.0,
+          "snapDistanceMeters": 442.26,
+          "inBounds": true
+        }
+      ],
+      "outOfBounds": [
+        {
+          "edge": "west",
+          "exitPoint": {
+            "x": -19760.6,
+            "z": -8060.21,
+            "lon": 112.798354,
+            "lat": 28.272487
+          },
+          "remoteTerminal": "黄金园线路所",
+          "direction": "outbound",
+          "sellable": false,
+          "ambientOnly": true
+        }
+      ],
+      "polyline": [
+        [
+          -18037.36,
+          -7366.67
+        ],
+        [
+          -18675.78,
+          -7631.92
+        ],
+        [
+          -19481.71,
+          -7960.72
+        ],
+        [
+          -19672.84,
+          -8044.56
+        ],
+        [
+          -19760.6,
+          -8096.04
+        ]
+      ]
+    },
+    {
+      "id": "rail-intercity-rel-19442891",
+      "osmRelationId": 19442891,
+      "name": "长沙西城际线",
+      "nameEn": "",
+      "service": "intercity",
+      "from": "长沙",
+      "to": "长沙西",
+      "operator": "",
+      "maxSpeedKmh": 200,
+      "lengthMeters": 22034.74,
+      "wayCount": 24,
+      "primaryWayCount": 12,
+      "structureCounts": {
+        "viaduct": 6,
+        "tunnel": 2,
+        "embankment": 0,
+        "surface": 4
+      },
+      "sellable": true,
+      "stops": [
+        {
+          "stationId": "rail-station-317113112",
+          "osmId": 317113112,
+          "name": "长沙",
+          "distanceMeters": 0.0,
+          "snapDistanceMeters": 446.43,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-3410058503",
+          "osmId": 3410058503,
+          "name": "开福寺",
+          "distanceMeters": 5295.45,
+          "snapDistanceMeters": 5.99,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-3410058504",
+          "osmId": 3410058504,
+          "name": "观沙岭",
+          "distanceMeters": 8427.09,
+          "snapDistanceMeters": 6.9,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-7072113720",
+          "osmId": 7072113720,
+          "name": "八方山",
+          "distanceMeters": 10061.85,
+          "snapDistanceMeters": 4.87,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-3410058622",
+          "osmId": 3410058622,
+          "name": "谷山",
+          "distanceMeters": 12725.87,
+          "snapDistanceMeters": 7.14,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-9204348259",
+          "osmId": 9204348259,
+          "name": "尖山",
+          "distanceMeters": 14838.48,
+          "snapDistanceMeters": 2.98,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-5433619339",
+          "osmId": 5433619339,
+          "name": "麓谷",
+          "distanceMeters": 17523.76,
+          "snapDistanceMeters": 6.62,
+          "inBounds": true
+        },
+        {
+          "stationId": "rail-station-14162042752",
+          "osmId": 14162042752,
+          "name": "长沙西",
+          "distanceMeters": 21620.64,
+          "snapDistanceMeters": 161.68,
+          "inBounds": true
+        }
+      ],
+      "outOfBounds": [],
+      "polyline": [
+        [
+          946.19,
+          -122.7
+        ],
+        [
+          963.66,
+          -437.31
+        ],
+        [
+          984.42,
+          -680.98
+        ],
+        [
+          1000.45,
+          -838.31
+        ],
+        [
+          1010.01,
+          -976.36
+        ],
+        [
+          1008.25,
+          -1079.0
+        ],
+        [
+          983.24,
+          -1289.57
+        ],
+        [
+          948.48,
+          -1403.23
+        ],
+        [
+          900.78,
+          -1511.46
+        ],
+        [
+          842.29,
+          -1612.42
+        ],
+        [
+          734.26,
+          -1747.43
+        ],
+        [
+          -410.9,
+          -2777.64
+        ],
+        [
+          -472.33,
+          -2813.11
+        ],
+        [
+          -579.59,
+          -2856.59
+        ],
+        [
+          -700.45,
+          -2888.83
+        ],
+        [
+          -797.43,
+          -2904.54
+        ],
+        [
+          -1152.96,
+          -2928.3
+        ],
+        [
+          -1474.84,
+          -2943.93
+        ],
+        [
+          -1524.76,
+          -2942.44
+        ],
+        [
+          -1740.07,
+          -2949.38
+        ],
+        [
+          -2315.56,
+          -2980.81
+        ],
+        [
+          -2569.99,
+          -2988.16
+        ],
+        [
+          -2723.49,
+          -2995.26
+        ],
+        [
+          -2962.16,
+          -3009.45
+        ],
+        [
+          -3163.5,
+          -3026.53
+        ],
+        [
+          -3289.36,
+          -3045.84
+        ],
+        [
+          -3366.42,
+          -3075.93
+        ],
+        [
+          -3439.86,
+          -3115.64
+        ],
+        [
+          -3799.59,
+          -3439.88
+        ],
+        [
+          -4145.5,
+          -3657.45
+        ],
+        [
+          -4257.95,
+          -3711.84
+        ],
+        [
+          -4340.27,
+          -3735.75
+        ],
+        [
+          -4426.77,
+          -3754.41
+        ],
+        [
+          -4581.83,
+          -3773.59
+        ],
+        [
+          -4738.69,
+          -3776.67
+        ],
+        [
+          -5229.22,
+          -3796.71
+        ],
+        [
+          -5480.76,
+          -3802.76
+        ],
+        [
+          -6311.82,
+          -3835.69
+        ],
+        [
+          -6841.92,
+          -3814.97
+        ],
+        [
+          -7126.45,
+          -3788.57
+        ],
+        [
+          -7598.79,
+          -3750.99
+        ],
+        [
+          -7897.38,
+          -3734.7
+        ],
+        [
+          -8039.32,
+          -3741.0
+        ],
+        [
+          -8369.99,
+          -3782.0
+        ],
+        [
+          -8568.7,
+          -3793.56
+        ],
+        [
+          -9348.3,
+          -3807.22
+        ],
+        [
+          -9494.84,
+          -3803.67
+        ],
+        [
+          -9763.6,
+          -3773.85
+        ],
+        [
+          -9870.3,
+          -3767.39
+        ],
+        [
+          -10304.77,
+          -3782.52
+        ],
+        [
+          -10600.12,
+          -3802.27
+        ],
+        [
+          -10645.7,
+          -3815.86
+        ],
+        [
+          -10712.24,
+          -3842.46
+        ],
+        [
+          -10770.11,
+          -3869.06
+        ],
+        [
+          -11039.12,
+          -4074.18
+        ],
+        [
+          -11298.36,
+          -4293.98
+        ],
+        [
+          -11522.34,
+          -4477.81
+        ],
+        [
+          -11618.91,
+          -4565.54
+        ],
+        [
+          -12101.1,
+          -4990.39
+        ],
+        [
+          -12241.57,
+          -5096.75
+        ],
+        [
+          -12376.82,
+          -5188.75
+        ],
+        [
+          -12623.3,
+          -5337.78
+        ],
+        [
+          -12836.62,
+          -5453.57
+        ],
+        [
+          -12889.75,
+          -5479.7
+        ],
+        [
+          -12980.31,
+          -5518.16
+        ],
+        [
+          -13263.67,
+          -5609.25
+        ],
+        [
+          -13709.47,
+          -5734.0
+        ],
+        [
+          -13945.47,
+          -5796.42
+        ],
+        [
+          -14238.02,
+          -5864.8
+        ],
+        [
+          -14625.81,
+          -5973.17
+        ],
+        [
+          -14767.56,
+          -6017.51
+        ],
+        [
+          -14939.2,
+          -6083.45
+        ],
+        [
+          -15227.24,
+          -6200.86
+        ],
+        [
+          -15530.52,
+          -6327.03
+        ],
+        [
+          -15958.79,
+          -6512.72
+        ],
+        [
+          -16538.18,
+          -6750.32
+        ],
+        [
+          -16886.36,
+          -6897.31
+        ],
+        [
+          -17152.28,
+          -6999.96
+        ],
+        [
+          -17246.6,
+          -7040.82
+        ],
+        [
+          -18039.73,
+          -7362.22
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-20321794",
+      "osmRelationId": 20321794,
+      "name": "霞凝联络线",
+      "nameEn": "",
+      "service": "conventional",
+      "from": "长沙北",
+      "to": "秀峰线路所",
+      "operator": "中国铁路",
+      "maxSpeedKmh": 120,
+      "lengthMeters": 867.39,
+      "wayCount": 4,
+      "primaryWayCount": 2,
+      "structureCounts": {
+        "viaduct": 0,
+        "tunnel": 1,
+        "embankment": 0,
+        "surface": 1
+      },
+      "sellable": false,
+      "stops": [],
+      "outOfBounds": [
+        {
+          "edge": "north",
+          "exitPoint": {
+            "x": -5169.11,
+            "z": -13662.31,
+            "lon": 112.947252,
+            "lat": 28.322868
+          },
+          "remoteTerminal": "长沙北",
+          "direction": "inbound",
+          "sellable": false,
+          "ambientOnly": true
+        }
+      ],
+      "polyline": [
+        [
+          -5169.11,
+          -13662.31
+        ],
+        [
+          -5296.33,
+          -13527.04
+        ],
+        [
+          -5468.63,
+          -13350.09
+        ],
+        [
+          -5739.41,
+          -13115.1
+        ],
+        [
+          -5802.89,
+          -13072.97
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-20321795",
+      "osmRelationId": 20321795,
+      "name": "捞霞联络线",
+      "nameEn": "",
+      "service": "conventional",
+      "from": "捞刀河",
+      "to": "长沙北",
+      "operator": "中国铁路",
+      "maxSpeedKmh": 120,
+      "lengthMeters": 1155.89,
+      "wayCount": 1,
+      "primaryWayCount": 1,
+      "structureCounts": {
+        "viaduct": 0,
+        "tunnel": 0,
+        "embankment": 0,
+        "surface": 1
+      },
+      "sellable": false,
+      "stops": [
+        {
+          "stationId": "rail-station-582370787",
+          "osmId": 582370787,
+          "name": "捞刀河",
+          "distanceMeters": 0.0,
+          "snapDistanceMeters": 761.45,
+          "inBounds": true
+        }
+      ],
+      "outOfBounds": [
+        {
+          "edge": "north",
+          "exitPoint": {
+            "x": -3856.09,
+            "z": -13662.31,
+            "lon": 112.960651,
+            "lat": 28.322868
+          },
+          "remoteTerminal": "长沙北",
+          "direction": "outbound",
+          "sellable": false,
+          "ambientOnly": true
+        }
+      ],
+      "polyline": [
+        [
+          -3249.2,
+          -12681.09
+        ],
+        [
+          -3278.89,
+          -12741.74
+        ],
+        [
+          -3433.45,
+          -13036.6
+        ],
+        [
+          -3497.06,
+          -13145.04
+        ],
+        [
+          -3588.79,
+          -13284.19
+        ],
+        [
+          -3856.09,
+          -13662.31
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-20321953",
+      "osmRelationId": 20321953,
+      "name": "长沙南南西联络线",
+      "nameEn": "",
+      "service": "high-speed",
+      "from": "长沙南",
+      "to": "西北线路所",
+      "operator": "中国铁路",
+      "maxSpeedKmh": 300,
+      "lengthMeters": 3500.59,
+      "wayCount": 14,
+      "primaryWayCount": 14,
+      "structureCounts": {
+        "viaduct": 8,
+        "tunnel": 1,
+        "embankment": 3,
+        "surface": 2
+      },
+      "sellable": false,
+      "stops": [],
+      "outOfBounds": [],
+      "polyline": [
+        [
+          5849.8,
+          6521.7
+        ],
+        [
+          5870.17,
+          6794.92
+        ],
+        [
+          5876.37,
+          6963.31
+        ],
+        [
+          5874.98,
+          7021.96
+        ],
+        [
+          5866.86,
+          7135.27
+        ],
+        [
+          5827.45,
+          7416.62
+        ],
+        [
+          5812.35,
+          7567.39
+        ],
+        [
+          5813.84,
+          7657.47
+        ],
+        [
+          5816.88,
+          7703.87
+        ],
+        [
+          5823.22,
+          7752.08
+        ],
+        [
+          5832.45,
+          7813.01
+        ],
+        [
+          5844.34,
+          7863.79
+        ],
+        [
+          5877.0,
+          7964.56
+        ],
+        [
+          5914.89,
+          8057.26
+        ],
+        [
+          6059.95,
+          8362.98
+        ],
+        [
+          6089.27,
+          8432.86
+        ],
+        [
+          6111.41,
+          8498.11
+        ],
+        [
+          6134.28,
+          8575.36
+        ],
+        [
+          6160.54,
+          8705.97
+        ],
+        [
+          6168.36,
+          8760.78
+        ],
+        [
+          6176.42,
+          8855.5
+        ],
+        [
+          6177.38,
+          8918.31
+        ],
+        [
+          6170.29,
+          8994.86
+        ],
+        [
+          6156.62,
+          9118.75
+        ],
+        [
+          6120.14,
+          9366.03
+        ],
+        [
+          6108.12,
+          9434.19
+        ],
+        [
+          6002.99,
+          9937.68
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-21607651",
+      "osmRelationId": 21607651,
+      "name": "长沙货车外绕联络线",
+      "nameEn": "",
+      "service": "conventional",
+      "from": "",
+      "to": "",
+      "operator": "",
+      "maxSpeedKmh": 120,
+      "lengthMeters": 13400.53,
+      "wayCount": 3,
+      "primaryWayCount": 3,
+      "structureCounts": {
+        "viaduct": 0,
+        "tunnel": 0,
+        "embankment": 0,
+        "surface": 3
+      },
+      "sellable": false,
+      "stops": [],
+      "outOfBounds": [],
+      "polyline": [
+        [
+          -4304.87,
+          7835.77
+        ],
+        [
+          -4294.12,
+          7709.34
+        ],
+        [
+          -4293.48,
+          7569.08
+        ],
+        [
+          -4311.1,
+          7484.34
+        ],
+        [
+          -4379.44,
+          7274.98
+        ],
+        [
+          -4402.57,
+          7130.86
+        ],
+        [
+          -4417.29,
+          6984.63
+        ],
+        [
+          -4432.0,
+          6694.28
+        ],
+        [
+          -4488.78,
+          6576.46
+        ],
+        [
+          -4508.76,
+          6517.54
+        ],
+        [
+          -4501.4,
+          6374.48
+        ],
+        [
+          -4465.65,
+          6196.7
+        ],
+        [
+          -4438.32,
+          6045.22
+        ],
+        [
+          -4413.08,
+          5903.21
+        ],
+        [
+          -4376.28,
+          5670.75
+        ],
+        [
+          -4358.41,
+          5526.64
+        ],
+        [
+          -4351.05,
+          5406.73
+        ],
+        [
+          -4348.94,
+          5258.4
+        ],
+        [
+          -4337.38,
+          5133.24
+        ],
+        [
+          -4310.05,
+          5020.69
+        ],
+        [
+          -4245.91,
+          4838.73
+        ],
+        [
+          -4201.75,
+          4665.18
+        ],
+        [
+          -4151.28,
+          4507.4
+        ],
+        [
+          -4091.36,
+          4155.06
+        ],
+        [
+          -3991.47,
+          3719.64
+        ],
+        [
+          -3891.06,
+          3510.88
+        ],
+        [
+          -3824.31,
+          3338.93
+        ],
+        [
+          -3815.89,
+          3212.73
+        ],
+        [
+          -3767.53,
+          2909.85
+        ],
+        [
+          -3721.26,
+          2808.89
+        ],
+        [
+          -3618.23,
+          2691.11
+        ],
+        [
+          -3466.83,
+          2575.43
+        ],
+        [
+          -3309.12,
+          2512.33
+        ],
+        [
+          -3159.82,
+          2474.48
+        ],
+        [
+          -2978.99,
+          2335.66
+        ],
+        [
+          -2697.21,
+          2104.31
+        ],
+        [
+          -2470.11,
+          1908.72
+        ],
+        [
+          -2377.59,
+          1790.95
+        ],
+        [
+          -2293.48,
+          1643.73
+        ],
+        [
+          -2163.11,
+          1372.44
+        ],
+        [
+          -2072.69,
+          1216.82
+        ],
+        [
+          -1887.64,
+          1006.52
+        ],
+        [
+          -1807.73,
+          882.44
+        ],
+        [
+          -1771.99,
+          710.0
+        ],
+        [
+          -1784.61,
+          514.44
+        ],
+        [
+          -1908.67,
+          217.94
+        ],
+        [
+          -1954.93,
+          37.09
+        ],
+        [
+          -1975.96,
+          -72.24
+        ],
+        [
+          -1959.14,
+          -339.3
+        ],
+        [
+          -1898.16,
+          -829.22
+        ],
+        [
+          -1856.1,
+          -1092.05
+        ],
+        [
+          -1763.58,
+          -1844.75
+        ],
+        [
+          -1654.23,
+          -2559.56
+        ],
+        [
+          -1635.31,
+          -2895.93
+        ],
+        [
+          -1639.51,
+          -3234.39
+        ],
+        [
+          -1675.26,
+          -3667.44
+        ],
+        [
+          -1658.44,
+          -3860.83
+        ],
+        [
+          -1546.99,
+          -4489.86
+        ]
+      ]
+    }
+  ],
+  "viaductSegments": [
+    {
+      "id": "rail-conventional-rel-14878584-viaduct-way-1248126459",
+      "lineId": "rail-conventional-rel-14878584",
+      "lineName": "乌山联络线",
+      "service": "conventional",
+      "osmWayId": 1248126459,
+      "lengthMeters": 744.75,
+      "points": [
+        [
+          -19075.68,
+          -7788.56
+        ],
+        [
+          -19543.88,
+          -7981.2
+        ],
+        [
+          -19698.18,
+          -8049.57
+        ],
+        [
+          -19760.6,
+          -8080.58
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-193064-viaduct-way-185150631",
+      "lineId": "rail-conventional-rel-193064",
+      "lineName": "京广线",
+      "service": "conventional",
+      "osmWayId": 185150631,
+      "lengthMeters": 403.06,
+      "points": [
+        [
+          -1511.47,
+          -4605.51
+        ],
+        [
+          -1413.59,
+          -4996.51
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-193064-viaduct-way-185281386",
+      "lineId": "rail-conventional-rel-193064",
+      "lineName": "京广线",
+      "service": "conventional",
+      "osmWayId": 185281386,
+      "lengthMeters": 52.22,
+      "points": [
+        [
+          992.38,
+          -143.92
+        ],
+        [
+          996.51,
+          -195.98
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-193064-viaduct-way-461991137",
+      "lineId": "rail-conventional-rel-193064",
+      "lineName": "京广线",
+      "service": "conventional",
+      "osmWayId": 461991137,
+      "lengthMeters": 28.4,
+      "points": [
+        [
+          -4264.38,
+          7515.05
+        ],
+        [
+          -4256.77,
+          7487.69
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-193064-viaduct-way-461991161",
+      "lineId": "rail-conventional-rel-193064",
+      "lineName": "京广线",
+      "service": "conventional",
+      "osmWayId": 461991161,
+      "lengthMeters": 30.53,
+      "points": [
+        [
+          -2503.44,
+          21108.3
+        ],
+        [
+          -2517.49,
+          21081.2
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-193064-viaduct-way-461991162",
+      "lineId": "rail-conventional-rel-193064",
+      "lineName": "京广线",
+      "service": "conventional",
+      "osmWayId": 461991162,
+      "lengthMeters": 143.95,
+      "points": [
+        [
+          -4193.66,
+          16795.32
+        ],
+        [
+          -4221.86,
+          16654.15
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-193064-viaduct-way-461991164",
+      "lineId": "rail-conventional-rel-193064",
+      "lineName": "京广线",
+      "service": "conventional",
+      "osmWayId": 461991164,
+      "lengthMeters": 41.08,
+      "points": [
+        [
+          -4081.62,
+          17311.87
+        ],
+        [
+          -4093.27,
+          17272.48
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-193064-viaduct-way-461991171",
+      "lineId": "rail-conventional-rel-193064",
+      "lineName": "京广线",
+      "service": "conventional",
+      "osmWayId": 461991171,
+      "lengthMeters": 91.59,
+      "points": [
+        [
+          -3348.58,
+          6499.19
+        ],
+        [
+          -3267.19,
+          6457.19
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-193064-viaduct-way-544933557",
+      "lineId": "rail-conventional-rel-193064",
+      "lineName": "京广线",
+      "service": "conventional",
+      "osmWayId": 544933557,
+      "lengthMeters": 50.81,
+      "points": [
+        [
+          794.95,
+          -1710.66
+        ],
+        [
+          760.44,
+          -1747.95
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-193064-viaduct-way-545162535",
+      "lineId": "rail-conventional-rel-193064",
+      "lineName": "京广线",
+      "service": "conventional",
+      "osmWayId": 545162535,
+      "lengthMeters": 38.11,
+      "points": [
+        [
+          -1407.94,
+          -5028.07
+        ],
+        [
+          -1402.79,
+          -5065.84
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-193064-viaduct-way-607033904",
+      "lineId": "rail-conventional-rel-193064",
+      "lineName": "京广线",
+      "service": "conventional",
+      "osmWayId": 607033904,
+      "lengthMeters": 236.45,
+      "points": [
+        [
+          -2230.39,
+          -8494.34
+        ],
+        [
+          -2340.0,
+          -8703.85
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-193064-viaduct-way-607033906",
+      "lineId": "rail-conventional-rel-193064",
+      "lineName": "京广线",
+      "service": "conventional",
+      "osmWayId": 607033906,
+      "lengthMeters": 33.29,
+      "points": [
+        [
+          -2363.13,
+          -8751.92
+        ],
+        [
+          -2376.54,
+          -8782.39
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-193064-viaduct-way-617095542",
+      "lineId": "rail-conventional-rel-193064",
+      "lineName": "京广线",
+      "service": "conventional",
+      "osmWayId": 617095542,
+      "lengthMeters": 46.75,
+      "points": [
+        [
+          808.19,
+          2996.83
+        ],
+        [
+          812.28,
+          2950.26
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-193064-viaduct-way-617095599",
+      "lineId": "rail-conventional-rel-193064",
+      "lineName": "京广线",
+      "service": "conventional",
+      "osmWayId": 617095599,
+      "lengthMeters": 61.02,
+      "points": [
+        [
+          927.97,
+          1348.82
+        ],
+        [
+          923.94,
+          1287.93
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-193064-viaduct-way-859949997",
+      "lineId": "rail-conventional-rel-193064",
+      "lineName": "京广线",
+      "service": "conventional",
+      "osmWayId": 859949997,
+      "lengthMeters": 73.92,
+      "points": [
+        [
+          203.26,
+          -2252.22
+        ],
+        [
+          148.67,
+          -2302.06
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-193064-viaduct-way-988686214",
+      "lineId": "rail-conventional-rel-193064",
+      "lineName": "京广线",
+      "service": "conventional",
+      "osmWayId": 988686214,
+      "lengthMeters": 31.45,
+      "points": [
+        [
+          1037.08,
+          -894.96
+        ],
+        [
+          1038.64,
+          -926.38
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-193064-viaduct-way-988686220",
+      "lineId": "rail-conventional-rel-193064",
+      "lineName": "京广线",
+      "service": "conventional",
+      "osmWayId": 988686220,
+      "lengthMeters": 51.71,
+      "points": [
+        [
+          1009.07,
+          -1293.84
+        ],
+        [
+          995.45,
+          -1343.73
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-193064-viaduct-way-1011744619",
+      "lineId": "rail-conventional-rel-193064",
+      "lineName": "京广线",
+      "service": "conventional",
+      "osmWayId": 1011744619,
+      "lengthMeters": 60.06,
+      "points": [
+        [
+          -1593.49,
+          -6050.11
+        ],
+        [
+          -1610.02,
+          -6107.86
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-193064-viaduct-way-1011746991",
+      "lineId": "rail-conventional-rel-193064",
+      "lineName": "京广线",
+      "service": "conventional",
+      "osmWayId": 1011746991,
+      "lengthMeters": 42.06,
+      "points": [
+        [
+          -277.79,
+          -2684.25
+        ],
+        [
+          -308.51,
+          -2712.98
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-1999084-viaduct-way-391473596",
+      "lineId": "rail-conventional-rel-1999084",
+      "lineName": "石长线",
+      "service": "conventional",
+      "osmWayId": 391473596,
+      "lengthMeters": 2547.26,
+      "points": [
+        [
+          -7886.96,
+          -11399.7
+        ],
+        [
+          -7801.37,
+          -11428.8
+        ],
+        [
+          -7718.6,
+          -11464.82
+        ],
+        [
+          -7632.23,
+          -11509.66
+        ],
+        [
+          -7576.23,
+          -11546.83
+        ],
+        [
+          -7522.25,
+          -11589.65
+        ],
+        [
+          -7415.34,
+          -11678.83
+        ],
+        [
+          -7285.99,
+          -11794.46
+        ],
+        [
+          -5908.12,
+          -12984.19
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-1999084-viaduct-way-609426914",
+      "lineId": "rail-conventional-rel-1999084",
+      "lineName": "石长线",
+      "service": "conventional",
+      "osmWayId": 609426914,
+      "lengthMeters": 55.52,
+      "points": [
+        [
+          -11079.03,
+          -11953.23
+        ],
+        [
+          -11034.73,
+          -11919.76
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-1999084-viaduct-way-614050196",
+      "lineId": "rail-conventional-rel-1999084",
+      "lineName": "石长线",
+      "service": "conventional",
+      "osmWayId": 614050196,
+      "lengthMeters": 90.95,
+      "points": [
+        [
+          -14304.56,
+          -12371.52
+        ],
+        [
+          -14213.6,
+          -12371.25
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-1999084-viaduct-way-614050198",
+      "lineId": "rail-conventional-rel-1999084",
+      "lineName": "石长线",
+      "service": "conventional",
+      "osmWayId": 614050198,
+      "lengthMeters": 90.19,
+      "points": [
+        [
+          -17884.79,
+          -13052.09
+        ],
+        [
+          -17794.9,
+          -13044.74
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-1999084-viaduct-way-998584606",
+      "lineId": "rail-conventional-rel-1999084",
+      "lineName": "石长线",
+      "service": "conventional",
+      "osmWayId": 998584606,
+      "lengthMeters": 371.85,
+      "points": [
+        [
+          -14103.6,
+          -12374.41
+        ],
+        [
+          -13731.93,
+          -12385.96
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-1999084-viaduct-way-998584629",
+      "lineId": "rail-conventional-rel-1999084",
+      "lineName": "石长线",
+      "service": "conventional",
+      "osmWayId": 998584629,
+      "lengthMeters": 51.56,
+      "points": [
+        [
+          -15299.17,
+          -12770.89
+        ],
+        [
+          -15251.86,
+          -12750.41
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-1999084-viaduct-way-1318794485",
+      "lineId": "rail-conventional-rel-1999084",
+      "lineName": "石长线",
+      "service": "conventional",
+      "osmWayId": 1318794485,
+      "lengthMeters": 59.56,
+      "points": [
+        [
+          -10825.37,
+          -11817.35
+        ],
+        [
+          -10768.43,
+          -11799.89
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-400413-viaduct-way-52071497",
+      "lineId": "rail-conventional-rel-400413",
+      "lineName": "长沙客车外绕线",
+      "service": "conventional",
+      "osmWayId": 52071497,
+      "lengthMeters": 130.91,
+      "points": [
+        [
+          729.95,
+          3479.92
+        ],
+        [
+          798.32,
+          3591.56
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-400413-viaduct-way-122003210",
+      "lineId": "rail-conventional-rel-400413",
+      "lineName": "长沙客车外绕线",
+      "service": "conventional",
+      "osmWayId": 122003210,
+      "lengthMeters": 1896.48,
+      "points": [
+        [
+          431.81,
+          -2074.61
+        ],
+        [
+          463.2,
+          -2058.74
+        ],
+        [
+          507.04,
+          -2042.84
+        ],
+        [
+          619.03,
+          -2010.2
+        ],
+        [
+          707.48,
+          -1965.84
+        ],
+        [
+          736.96,
+          -1944.66
+        ],
+        [
+          769.38,
+          -1915.35
+        ],
+        [
+          796.51,
+          -1883.71
+        ],
+        [
+          819.52,
+          -1850.39
+        ],
+        [
+          839.7,
+          -1811.61
+        ],
+        [
+          853.12,
+          -1772.18
+        ],
+        [
+          863.19,
+          -1727.5
+        ],
+        [
+          868.11,
+          -1688.1
+        ],
+        [
+          864.96,
+          -1405.14
+        ],
+        [
+          869.36,
+          -1301.25
+        ],
+        [
+          918.34,
+          -885.92
+        ],
+        [
+          920.02,
+          -762.33
+        ],
+        [
+          899.3,
+          -425.71
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-400413-viaduct-way-607033919",
+      "lineId": "rail-conventional-rel-400413",
+      "lineName": "长沙客车外绕线",
+      "service": "conventional",
+      "osmWayId": 607033919,
+      "lengthMeters": 43.51,
+      "points": [
+        [
+          702.58,
+          2940.89
+        ],
+        [
+          699.63,
+          2984.3
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-400413-viaduct-way-607033921",
+      "lineId": "rail-conventional-rel-400413",
+      "lineName": "长沙客车外绕线",
+      "service": "conventional",
+      "osmWayId": 607033921,
+      "lengthMeters": 46.57,
+      "points": [
+        [
+          794.27,
+          1291.72
+        ],
+        [
+          791.43,
+          1338.2
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-400413-viaduct-way-1094699689",
+      "lineId": "rail-conventional-rel-400413",
+      "lineName": "长沙客车外绕线",
+      "service": "conventional",
+      "osmWayId": 1094699689,
+      "lengthMeters": 76.25,
+      "points": [
+        [
+          151.11,
+          -2308.08
+        ],
+        [
+          209.48,
+          -2259.02
+        ]
+      ]
+    },
+    {
+      "id": "rail-conventional-rel-400413-viaduct-way-1094699715",
+      "lineId": "rail-conventional-rel-400413",
+      "lineName": "长沙客车外绕线",
+      "service": "conventional",
+      "osmWayId": 1094699715,
+      "lengthMeters": 37.66,
+      "points": [
+        [
+          885.17,
+          -185.02
+        ],
+        [
+          883.23,
+          -147.41
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-468813369",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 468813369,
+      "lengthMeters": 69.48,
+      "points": [
+        [
+          5753.12,
+          4397.99
+        ],
+        [
+          5741.22,
+          4329.54
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-468813372",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 468813372,
+      "lengthMeters": 61.63,
+      "points": [
+        [
+          5950.04,
+          6361.84
+        ],
+        [
+          5950.96,
+          6300.21
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-468813374",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 468813374,
+      "lengthMeters": 63.82,
+      "points": [
+        [
+          5951.48,
+          6937.05
+        ],
+        [
+          5950.55,
+          6873.23
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-468813376",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 468813376,
+      "lengthMeters": 755.05,
+      "points": [
+        [
+          6100.73,
+          8040.29
+        ],
+        [
+          6058.16,
+          7772.49
+        ],
+        [
+          6001.07,
+          7449.83
+        ],
+        [
+          5977.08,
+          7295.48
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-468813379",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 468813379,
+      "lengthMeters": 415.49,
+      "points": [
+        [
+          5401.54,
+          14529.89
+        ],
+        [
+          5426.9,
+          14115.18
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-468813382",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 468813382,
+      "lengthMeters": 350.06,
+      "points": [
+        [
+          5451.37,
+          13714.85
+        ],
+        [
+          5471.8,
+          13365.38
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-468813384",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 468813384,
+      "lengthMeters": 423.91,
+      "points": [
+        [
+          5484.63,
+          13125.76
+        ],
+        [
+          5509.99,
+          12702.6
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-468813387",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 468813387,
+      "lengthMeters": 881.57,
+      "points": [
+        [
+          5593.2,
+          11961.69
+        ],
+        [
+          5632.38,
+          11724.78
+        ],
+        [
+          5756.12,
+          11095.39
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-468813394",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 468813394,
+      "lengthMeters": 339.41,
+      "points": [
+        [
+          5978.31,
+          9966.38
+        ],
+        [
+          6043.55,
+          9633.3
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-468837037",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 468837037,
+      "lengthMeters": 45.84,
+      "points": [
+        [
+          5856.55,
+          4963.34
+        ],
+        [
+          5848.29,
+          4918.25
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-468837102",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 468837102,
+      "lengthMeters": 29.04,
+      "points": [
+        [
+          5949.92,
+          5833.56
+        ],
+        [
+          5948.84,
+          5804.54
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-468837121",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 468837121,
+      "lengthMeters": 31.27,
+      "points": [
+        [
+          5909.96,
+          5283.89
+        ],
+        [
+          5906.74,
+          5252.79
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-912769970",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 912769970,
+      "lengthMeters": 746.99,
+      "points": [
+        [
+          -520.58,
+          21624.72
+        ],
+        [
+          -397.12,
+          21516.28
+        ],
+        [
+          47.69,
+          21139.92
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-912769974",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 912769974,
+      "lengthMeters": 1125.0,
+      "points": [
+        [
+          1172.35,
+          20182.31
+        ],
+        [
+          2028.27,
+          19452.22
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-912769989",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 912769989,
+      "lengthMeters": 244.98,
+      "points": [
+        [
+          -921.41,
+          21990.33
+        ],
+        [
+          -741.66,
+          21823.88
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-912769991",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 912769991,
+      "lengthMeters": 2176.47,
+      "points": [
+        [
+          -2581.42,
+          23570.68
+        ],
+        [
+          -2145.98,
+          23159.61
+        ],
+        [
+          -1006.18,
+          22068.82
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-912769994",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 912769994,
+      "lengthMeters": 53.64,
+      "points": [
+        [
+          2146.43,
+          19350.65
+        ],
+        [
+          2187.11,
+          19315.68
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-912769997",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 912769997,
+      "lengthMeters": 5279.72,
+      "points": [
+        [
+          2518.92,
+          19030.44
+        ],
+        [
+          3084.42,
+          18550.26
+        ],
+        [
+          3811.22,
+          17920.45
+        ],
+        [
+          3968.75,
+          17766.49
+        ],
+        [
+          4135.12,
+          17592.54
+        ],
+        [
+          4229.75,
+          17482.57
+        ],
+        [
+          4322.83,
+          17369.42
+        ],
+        [
+          4397.73,
+          17271.54
+        ],
+        [
+          4471.61,
+          17171.43
+        ],
+        [
+          4545.23,
+          17065.0
+        ],
+        [
+          4685.01,
+          16845.4
+        ],
+        [
+          4750.2,
+          16733.79
+        ],
+        [
+          4833.95,
+          16580.28
+        ],
+        [
+          4885.16,
+          16480.36
+        ],
+        [
+          4970.23,
+          16300.78
+        ],
+        [
+          5076.36,
+          16041.9
+        ],
+        [
+          5144.12,
+          15852.82
+        ],
+        [
+          5183.79,
+          15730.18
+        ],
+        [
+          5221.96,
+          15604.23
+        ],
+        [
+          5252.05,
+          15488.06
+        ],
+        [
+          5318.79,
+          15187.98
+        ],
+        [
+          5359.05,
+          14938.45
+        ],
+        [
+          5378.11,
+          14789.92
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-963201544",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 963201544,
+      "lengthMeters": 149.06,
+      "points": [
+        [
+          6114.89,
+          8188.68
+        ],
+        [
+          6100.73,
+          8040.29
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-1359796072",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 1359796072,
+      "lengthMeters": 27.94,
+      "points": [
+        [
+          5567.92,
+          12137.2
+        ],
+        [
+          5571.9,
+          12109.54
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-1378596008",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 1378596008,
+      "lengthMeters": 1651.65,
+      "points": [
+        [
+          5843.25,
+          3593.47
+        ],
+        [
+          5905.2,
+          3503.81
+        ],
+        [
+          5942.6,
+          3458.87
+        ],
+        [
+          5977.32,
+          3422.08
+        ],
+        [
+          6013.35,
+          3388.5
+        ],
+        [
+          6045.36,
+          3361.61
+        ],
+        [
+          6110.52,
+          3313.08
+        ],
+        [
+          6186.03,
+          3266.21
+        ],
+        [
+          6231.56,
+          3243.49
+        ],
+        [
+          6330.61,
+          3204.91
+        ],
+        [
+          6375.16,
+          3191.42
+        ],
+        [
+          6491.28,
+          3162.6
+        ],
+        [
+          7319.03,
+          2973.57
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-1378596012",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 1378596012,
+      "lengthMeters": 2015.87,
+      "points": [
+        [
+          7319.03,
+          2973.57
+        ],
+        [
+          8305.78,
+          2761.35
+        ],
+        [
+          8458.96,
+          2735.61
+        ],
+        [
+          8613.02,
+          2713.2
+        ],
+        [
+          8819.84,
+          2705.04
+        ],
+        [
+          8981.14,
+          2706.22
+        ],
+        [
+          9084.08,
+          2712.15
+        ],
+        [
+          9187.01,
+          2722.52
+        ],
+        [
+          9306.57,
+          2739.09
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-10627959-viaduct-way-1378596013",
+      "lineId": "rail-high-speed-rel-10627959",
+      "lineName": "沪昆高速线",
+      "service": "high-speed",
+      "osmWayId": 1378596013,
+      "lengthMeters": 1051.61,
+      "points": [
+        [
+          9306.57,
+          2739.09
+        ],
+        [
+          9425.75,
+          2759.01
+        ],
+        [
+          10337.46,
+          2946.48
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-11935904-viaduct-way-1092497133",
+      "lineId": "rail-high-speed-rel-11935904",
+      "lineName": "常益长高速铁路",
+      "service": "high-speed",
+      "osmWayId": 1092497133,
+      "lengthMeters": 509.53,
+      "points": [
+        [
+          -18575.85,
+          -7715.68
+        ],
+        [
+          -19048.92,
+          -7904.97
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-11935904-viaduct-way-1248126471",
+      "lineId": "rail-high-speed-rel-11935904",
+      "lineName": "常益长高速铁路",
+      "service": "high-speed",
+      "osmWayId": 1248126471,
+      "lengthMeters": 662.9,
+      "points": [
+        [
+          -19146.16,
+          -7944.8
+        ],
+        [
+          -19517.01,
+          -8096.81
+        ],
+        [
+          -19760.6,
+          -8193.56
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-11935904-viaduct-way-1391281188",
+      "lineId": "rail-high-speed-rel-11935904",
+      "lineName": "常益长高速铁路",
+      "service": "high-speed",
+      "osmWayId": 1391281188,
+      "lengthMeters": 57.75,
+      "points": [
+        [
+          -17116.52,
+          -7114.92
+        ],
+        [
+          -17169.92,
+          -7136.9
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-326531838",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 326531838,
+      "lengthMeters": 2199.68,
+      "points": [
+        [
+          4532.17,
+          17718.69
+        ],
+        [
+          4441.86,
+          19916.52
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-326531891",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 326531891,
+      "lengthMeters": 341.44,
+      "points": [
+        [
+          4349.46,
+          22035.84
+        ],
+        [
+          4334.16,
+          22376.94
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-326531911",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 326531911,
+      "lengthMeters": 469.15,
+      "points": [
+        [
+          4319.0,
+          22651.57
+        ],
+        [
+          4303.6,
+          23120.47
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-468813429",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 468813429,
+      "lengthMeters": 67.25,
+      "points": [
+        [
+          5699.08,
+          4331.47
+        ],
+        [
+          5704.29,
+          4398.52
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-468813438",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 468813438,
+      "lengthMeters": 29.69,
+      "points": [
+        [
+          5768.57,
+          5265.73
+        ],
+        [
+          5770.54,
+          5295.35
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-468813443",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 468813443,
+      "lengthMeters": 30.33,
+      "points": [
+        [
+          5809.15,
+          5816.01
+        ],
+        [
+          5811.48,
+          5846.26
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-468813445",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 468813445,
+      "lengthMeters": 68.98,
+      "points": [
+        [
+          5844.92,
+          6292.66
+        ],
+        [
+          5849.56,
+          6361.48
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-468813447",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 468813447,
+      "lengthMeters": 43.15,
+      "points": [
+        [
+          5888.17,
+          6887.15
+        ],
+        [
+          5891.48,
+          6930.17
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-468813449",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 468813449,
+      "lengthMeters": 401.56,
+      "points": [
+        [
+          5932.67,
+          7481.68
+        ],
+        [
+          5961.23,
+          7882.23
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-468813455",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 468813455,
+      "lengthMeters": 111.82,
+      "points": [
+        [
+          5963.88,
+          9578.4
+        ],
+        [
+          5953.19,
+          9689.71
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-468813457",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 468813457,
+      "lengthMeters": 182.69,
+      "points": [
+        [
+          5935.66,
+          9828.49
+        ],
+        [
+          5914.75,
+          10009.98
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-468813461",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 468813461,
+      "lengthMeters": 1216.35,
+      "points": [
+        [
+          5744.37,
+          10949.21
+        ],
+        [
+          5598.6,
+          11641.95
+        ],
+        [
+          5504.93,
+          12141.69
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-468813466",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 468813466,
+      "lengthMeters": 574.65,
+      "points": [
+        [
+          5404.44,
+          12663.92
+        ],
+        [
+          5292.58,
+          13227.58
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-468813469",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 468813469,
+      "lengthMeters": 269.18,
+      "points": [
+        [
+          5246.19,
+          13461.07
+        ],
+        [
+          5193.71,
+          13725.08
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-468813470",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 468813470,
+      "lengthMeters": 282.47,
+      "points": [
+        [
+          5111.34,
+          14157.41
+        ],
+        [
+          5058.28,
+          14434.86
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-468813472",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 468813472,
+      "lengthMeters": 156.12,
+      "points": [
+        [
+          5169.14,
+          13850.46
+        ],
+        [
+          5141.16,
+          14004.05
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-468813475",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 468813475,
+      "lengthMeters": 173.63,
+      "points": [
+        [
+          5021.44,
+          14615.83
+        ],
+        [
+          4988.85,
+          14786.37
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-468813477",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 468813477,
+      "lengthMeters": 1041.62,
+      "points": [
+        [
+          4921.49,
+          15122.23
+        ],
+        [
+          4784.85,
+          15828.9
+        ],
+        [
+          4720.67,
+          16144.3
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-468824457",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 468824457,
+      "lengthMeters": 42.27,
+      "points": [
+        [
+          5743.4,
+          4927.43
+        ],
+        [
+          5746.03,
+          4969.62
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-903893697",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 903893697,
+      "lengthMeters": 242.68,
+      "points": [
+        [
+          7165.7,
+          -13662.31
+        ],
+        [
+          7160.72,
+          -13419.68
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-903893699",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 903893699,
+      "lengthMeters": 347.64,
+      "points": [
+        [
+          7159.58,
+          -13346.57
+        ],
+        [
+          7160.47,
+          -12998.93
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-903893700",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 903893700,
+      "lengthMeters": 1880.03,
+      "points": [
+        [
+          7160.47,
+          -12998.93
+        ],
+        [
+          7151.99,
+          -12065.68
+        ],
+        [
+          7130.13,
+          -11409.52
+        ],
+        [
+          7099.33,
+          -11120.94
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-903893701",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 903893701,
+      "lengthMeters": 2096.54,
+      "points": [
+        [
+          7099.33,
+          -11120.94
+        ],
+        [
+          7068.07,
+          -10832.76
+        ],
+        [
+          6957.12,
+          -10183.61
+        ],
+        [
+          6876.87,
+          -9819.49
+        ],
+        [
+          6699.51,
+          -9064.8
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-903893702",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 903893702,
+      "lengthMeters": 693.15,
+      "points": [
+        [
+          6699.51,
+          -9064.8
+        ],
+        [
+          6586.4,
+          -8523.3
+        ],
+        [
+          6564.29,
+          -8385.1
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-903893704",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 903893704,
+      "lengthMeters": 272.08,
+      "points": [
+        [
+          6495.6,
+          -7962.22
+        ],
+        [
+          6465.39,
+          -7691.83
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-963201539",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 963201539,
+      "lengthMeters": 202.31,
+      "points": [
+        [
+          5961.23,
+          7882.23
+        ],
+        [
+          5975.18,
+          8084.06
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-12265072-viaduct-way-963201543",
+      "lineId": "rail-high-speed-rel-12265072",
+      "lineName": "京广高速线",
+      "service": "high-speed",
+      "osmWayId": 963201543,
+      "lengthMeters": 193.06,
+      "points": [
+        [
+          5975.18,
+          8084.06
+        ],
+        [
+          5989.8,
+          8276.56
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-14068938-viaduct-way-282691624",
+      "lineId": "rail-high-speed-rel-14068938",
+      "lineName": "长沙南东南联络线",
+      "service": "high-speed",
+      "osmWayId": 282691624,
+      "lengthMeters": 2247.8,
+      "points": [
+        [
+          7320.2,
+          2979.11
+        ],
+        [
+          6951.2,
+          3073.32
+        ],
+        [
+          6239.29,
+          3267.1
+        ],
+        [
+          6140.32,
+          3300.75
+        ],
+        [
+          6093.14,
+          3321.65
+        ],
+        [
+          6046.53,
+          3347.22
+        ],
+        [
+          6002.98,
+          3375.95
+        ],
+        [
+          5959.56,
+          3407.25
+        ],
+        [
+          5922.82,
+          3439.44
+        ],
+        [
+          5864.99,
+          3502.85
+        ],
+        [
+          5837.91,
+          3536.98
+        ],
+        [
+          5790.86,
+          3610.6
+        ],
+        [
+          5754.85,
+          3687.38
+        ],
+        [
+          5739.22,
+          3728.93
+        ],
+        [
+          5724.58,
+          3779.79
+        ],
+        [
+          5710.31,
+          3849.74
+        ],
+        [
+          5702.92,
+          3934.72
+        ],
+        [
+          5703.49,
+          4144.45
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-14068938-viaduct-way-395701565",
+      "lineId": "rail-high-speed-rel-14068938",
+      "lineName": "长沙南东南联络线",
+      "service": "high-speed",
+      "osmWayId": 395701565,
+      "lengthMeters": 67.74,
+      "points": [
+        [
+          5711.7,
+          4330.2
+        ],
+        [
+          5716.55,
+          4397.77
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-14068938-viaduct-way-468813516",
+      "lineId": "rail-high-speed-rel-14068938",
+      "lineName": "长沙南东南联络线",
+      "service": "high-speed",
+      "osmWayId": 468813516,
+      "lengthMeters": 29.77,
+      "points": [
+        [
+          5780.56,
+          5265.14
+        ],
+        [
+          5782.57,
+          5294.84
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-14068938-viaduct-way-468824450",
+      "lineId": "rail-high-speed-rel-14068938",
+      "lineName": "长沙南东南联络线",
+      "service": "high-speed",
+      "osmWayId": 468824450,
+      "lengthMeters": 42.75,
+      "points": [
+        [
+          5755.6,
+          4926.2
+        ],
+        [
+          5758.92,
+          4968.82
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-14068950-viaduct-way-291864988",
+      "lineId": "rail-high-speed-rel-14068950",
+      "lineName": "长沙南西北联络线",
+      "service": "high-speed",
+      "osmWayId": 291864988,
+      "lengthMeters": 389.94,
+      "points": [
+        [
+          5948.58,
+          7493.37
+        ],
+        [
+          5964.46,
+          7697.29
+        ],
+        [
+          5982.9,
+          7881.77
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-14068950-viaduct-way-468813407",
+      "lineId": "rail-high-speed-rel-14068950",
+      "lineName": "长沙南西北联络线",
+      "service": "high-speed",
+      "osmWayId": 468813407,
+      "lengthMeters": 43.71,
+      "points": [
+        [
+          5900.64,
+          6886.42
+        ],
+        [
+          5904.14,
+          6929.99
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-14068950-viaduct-way-468813420",
+      "lineId": "rail-high-speed-rel-14068950",
+      "lineName": "长沙南西北联络线",
+      "service": "high-speed",
+      "osmWayId": 468813420,
+      "lengthMeters": 69.39,
+      "points": [
+        [
+          5856.71,
+          6292.43
+        ],
+        [
+          5861.25,
+          6361.67
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-14068950-viaduct-way-468813519",
+      "lineId": "rail-high-speed-rel-14068950",
+      "lineName": "长沙南西北联络线",
+      "service": "high-speed",
+      "osmWayId": 468813519,
+      "lengthMeters": 31.51,
+      "points": [
+        [
+          5821.68,
+          5815.12
+        ],
+        [
+          5824.05,
+          5846.55
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-14068950-viaduct-way-468813564",
+      "lineId": "rail-high-speed-rel-14068950",
+      "lineName": "长沙南西北联络线",
+      "service": "high-speed",
+      "osmWayId": 468813564,
+      "lengthMeters": 63.85,
+      "points": [
+        [
+          6134.54,
+          9371.68
+        ],
+        [
+          6119.43,
+          9433.71
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-14068950-viaduct-way-468813567",
+      "lineId": "rail-high-speed-rel-14068950",
+      "lineName": "长沙南西北联络线",
+      "service": "high-speed",
+      "osmWayId": 468813567,
+      "lengthMeters": 389.34,
+      "points": [
+        [
+          6081.51,
+          9596.8
+        ],
+        [
+          5993.98,
+          9976.18
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-14068950-viaduct-way-963201538",
+      "lineId": "rail-high-speed-rel-14068950",
+      "lineName": "长沙南西北联络线",
+      "service": "high-speed",
+      "osmWayId": 963201538,
+      "lengthMeters": 258.51,
+      "points": [
+        [
+          5982.9,
+          7881.77
+        ],
+        [
+          6004.02,
+          8069.6
+        ],
+        [
+          6014.82,
+          8138.26
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-15326434-viaduct-way-1092497139",
+      "lineId": "rail-high-speed-rel-15326434",
+      "lineName": "渝厦高速线",
+      "service": "high-speed",
+      "osmWayId": 1092497139,
+      "lengthMeters": 509.85,
+      "points": [
+        [
+          -19051.5,
+          -7899.28
+        ],
+        [
+          -18578.01,
+          -7710.18
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-15326434-viaduct-way-1248126472",
+      "lineId": "rail-high-speed-rel-15326434",
+      "lineName": "渝厦高速线",
+      "service": "high-speed",
+      "osmWayId": 1248126472,
+      "lengthMeters": 660.26,
+      "points": [
+        [
+          -19760.6,
+          -8186.54
+        ],
+        [
+          -19510.72,
+          -8088.95
+        ],
+        [
+          -19149.17,
+          -7937.47
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-15326434-viaduct-way-1391281190",
+      "lineId": "rail-high-speed-rel-15326434",
+      "lineName": "渝厦高速线",
+      "service": "high-speed",
+      "osmWayId": 1391281190,
+      "lengthMeters": 58.96,
+      "points": [
+        [
+          -17173.31,
+          -7130.47
+        ],
+        [
+          -17118.81,
+          -7107.98
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-18951422-viaduct-way-1033520216",
+      "lineId": "rail-high-speed-rel-18951422",
+      "lineName": "长黄联络线",
+      "service": "high-speed",
+      "osmWayId": 1033520216,
+      "lengthMeters": 751.87,
+      "points": [
+        [
+          -19072.84,
+          -7794.36
+        ],
+        [
+          -19481.71,
+          -7960.72
+        ],
+        [
+          -19672.84,
+          -8044.56
+        ],
+        [
+          -19760.6,
+          -8096.04
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-20321953-viaduct-way-291864987",
+      "lineId": "rail-high-speed-rel-20321953",
+      "lineName": "长沙南南西联络线",
+      "service": "high-speed",
+      "osmWayId": 291864987,
+      "lengthMeters": 954.17,
+      "points": [
+        [
+          5874.98,
+          7021.96
+        ],
+        [
+          5866.86,
+          7135.27
+        ],
+        [
+          5820.46,
+          7476.71
+        ],
+        [
+          5812.35,
+          7567.39
+        ],
+        [
+          5811.97,
+          7613.57
+        ],
+        [
+          5816.88,
+          7703.87
+        ],
+        [
+          5832.45,
+          7813.01
+        ],
+        [
+          5844.34,
+          7863.79
+        ],
+        [
+          5877.0,
+          7964.56
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-20321953-viaduct-way-394994060",
+      "lineId": "rail-high-speed-rel-20321953",
+      "lineName": "长沙南南西联络线",
+      "service": "high-speed",
+      "osmWayId": 394994060,
+      "lengthMeters": 140.1,
+      "points": [
+        [
+          6130.96,
+          9295.96
+        ],
+        [
+          6108.12,
+          9434.19
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-20321953-viaduct-way-394994074",
+      "lineId": "rail-high-speed-rel-20321953",
+      "lineName": "长沙南南西联络线",
+      "service": "high-speed",
+      "osmWayId": 394994074,
+      "lengthMeters": 214.54,
+      "points": [
+        [
+          5967.22,
+          8169.52
+        ],
+        [
+          6059.95,
+          8362.98
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-20321953-viaduct-way-394994075",
+      "lineId": "rail-high-speed-rel-20321953",
+      "lineName": "长沙南南西联络线",
+      "service": "high-speed",
+      "osmWayId": 394994075,
+      "lengthMeters": 75.78,
+      "points": [
+        [
+          6059.95,
+          8362.98
+        ],
+        [
+          6089.27,
+          8432.86
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-20321953-viaduct-way-394994082",
+      "lineId": "rail-high-speed-rel-20321953",
+      "lineName": "长沙南南西联络线",
+      "service": "high-speed",
+      "osmWayId": 394994082,
+      "lengthMeters": 338.02,
+      "points": [
+        [
+          6089.27,
+          8432.86
+        ],
+        [
+          6134.28,
+          8575.36
+        ],
+        [
+          6151.56,
+          8656.89
+        ],
+        [
+          6168.36,
+          8760.78
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-20321953-viaduct-way-468813568",
+      "lineId": "rail-high-speed-rel-20321953",
+      "lineName": "长沙南南西联络线",
+      "service": "high-speed",
+      "osmWayId": 468813568,
+      "lengthMeters": 348.21,
+      "points": [
+        [
+          6073.81,
+          9596.75
+        ],
+        [
+          6002.99,
+          9937.68
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-20321953-viaduct-way-468813570",
+      "lineId": "rail-high-speed-rel-20321953",
+      "lineName": "长沙南南西联络线",
+      "service": "high-speed",
+      "osmWayId": 468813570,
+      "lengthMeters": 41.95,
+      "points": [
+        [
+          5874.7,
+          6888.39
+        ],
+        [
+          5875.83,
+          6930.32
+        ]
+      ]
+    },
+    {
+      "id": "rail-high-speed-rel-20321953-viaduct-way-963201535",
+      "lineId": "rail-high-speed-rel-20321953",
+      "lineName": "长沙南南西联络线",
+      "service": "high-speed",
+      "osmWayId": 963201535,
+      "lengthMeters": 224.01,
+      "points": [
+        [
+          5877.0,
+          7964.56
+        ],
+        [
+          5914.89,
+          8057.26
+        ],
+        [
+          5967.22,
+          8169.52
+        ]
+      ]
+    },
+    {
+      "id": "rail-intercity-rel-19442891-viaduct-way-832182363",
+      "lineId": "rail-intercity-rel-19442891",
+      "lineName": "长沙西城际线",
+      "service": "intercity",
+      "osmWayId": 832182363,
+      "lengthMeters": 67.57,
+      "points": [
+        [
+          -14703.29,
+          -5996.63
+        ],
+        [
+          -14767.56,
+          -6017.51
+        ]
+      ]
+    },
+    {
+      "id": "rail-intercity-rel-19442891-viaduct-way-832182365",
+      "lineId": "rail-intercity-rel-19442891",
+      "lineName": "长沙西城际线",
+      "service": "intercity",
+      "osmWayId": 832182365,
+      "lengthMeters": 1491.06,
+      "points": [
+        [
+          -13263.67,
+          -5609.25
+        ],
+        [
+          -13709.47,
+          -5734.0
+        ],
+        [
+          -13945.47,
+          -5796.42
+        ],
+        [
+          -14238.02,
+          -5864.8
+        ],
+        [
+          -14703.29,
+          -5996.63
+        ]
+      ]
+    },
+    {
+      "id": "rail-intercity-rel-19442891-viaduct-way-832182366",
+      "lineId": "rail-intercity-rel-19442891",
+      "lineName": "长沙西城际线",
+      "service": "intercity",
+      "osmWayId": 832182366,
+      "lengthMeters": 1916.41,
+      "points": [
+        [
+          -14767.56,
+          -6017.51
+        ],
+        [
+          -14939.2,
+          -6083.45
+        ],
+        [
+          -15227.24,
+          -6200.86
+        ],
+        [
+          -15530.52,
+          -6327.03
+        ],
+        [
+          -15958.79,
+          -6512.72
+        ],
+        [
+          -16538.18,
+          -6750.32
+        ]
+      ]
+    },
+    {
+      "id": "rail-intercity-rel-19442891-viaduct-way-832182368",
+      "lineId": "rail-intercity-rel-19442891",
+      "lineName": "长沙西城际线",
+      "service": "intercity",
+      "osmWayId": 832182368,
+      "lengthMeters": 34.37,
+      "points": [
+        [
+          -16657.19,
+          -6800.14
+        ],
+        [
+          -16688.69,
+          -6813.87
+        ]
+      ]
+    },
+    {
+      "id": "rail-intercity-rel-19442891-viaduct-way-832474840",
+      "lineId": "rail-intercity-rel-19442891",
+      "lineName": "长沙西城际线",
+      "service": "intercity",
+      "osmWayId": 832474840,
+      "lengthMeters": 62.96,
+      "points": [
+        [
+          -17161.69,
+          -7004.41
+        ],
+        [
+          -17219.4,
+          -7029.58
+        ]
+      ]
+    },
+    {
+      "id": "rail-intercity-rel-19442891-viaduct-way-897828992",
+      "lineId": "rail-intercity-rel-19442891",
+      "lineName": "长沙西城际线",
+      "service": "intercity",
+      "osmWayId": 897828992,
+      "lengthMeters": 88.68,
+      "points": [
+        [
+          946.19,
+          -122.7
+        ],
+        [
+          950.14,
+          -211.29
+        ]
+      ]
+    },
+    {
+      "id": "rail-intercity-rel-6824013-viaduct-way-378560832",
+      "lineId": "rail-intercity-rel-6824013",
+      "lineName": "长株城际线",
+      "service": "intercity",
+      "osmWayId": 378560832,
+      "lengthMeters": 319.05,
+      "points": [
+        [
+          322.27,
+          23298.22
+        ],
+        [
+          488.26,
+          23570.68
+        ]
+      ]
+    },
+    {
+      "id": "rail-intercity-rel-6824013-viaduct-way-378560848",
+      "lineId": "rail-intercity-rel-6824013",
+      "lineName": "长株城际线",
+      "service": "intercity",
+      "osmWayId": 378560848,
+      "lengthMeters": 3783.58,
+      "points": [
+        [
+          -901.99,
+          12893.19
+        ],
+        [
+          -988.33,
+          13030.34
+        ],
+        [
+          -1250.5,
+          13408.2
+        ],
+        [
+          -1295.67,
+          13486.42
+        ],
+        [
+          -1342.48,
+          13585.64
+        ],
+        [
+          -1378.64,
+          13679.97
+        ],
+        [
+          -1403.74,
+          13756.88
+        ],
+        [
+          -1423.87,
+          13838.64
+        ],
+        [
+          -1439.6,
+          13924.77
+        ],
+        [
+          -1450.54,
+          14014.51
+        ],
+        [
+          -1453.93,
+          14059.14
+        ],
+        [
+          -1456.24,
+          14159.48
+        ],
+        [
+          -1455.18,
+          14211.97
+        ],
+        [
+          -1449.12,
+          14302.67
+        ],
+        [
+          -1434.69,
+          14397.91
+        ],
+        [
+          -1415.51,
+          14492.33
+        ],
+        [
+          -1366.14,
+          14679.04
+        ],
+        [
+          -1310.31,
+          14856.07
+        ],
+        [
+          -1161.75,
+          15304.95
+        ],
+        [
+          -1080.28,
+          15535.06
+        ],
+        [
+          -948.22,
+          15933.68
+        ],
+        [
+          -909.92,
+          16066.2
+        ],
+        [
+          -896.03,
+          16125.13
+        ],
+        [
+          -882.6,
+          16203.69
+        ],
+        [
+          -876.49,
+          16260.72
+        ],
+        [
+          -872.52,
+          16378.8
+        ],
+        [
+          -873.66,
+          16445.79
+        ]
+      ]
+    },
+    {
+      "id": "rail-intercity-rel-6824013-viaduct-way-461994221",
+      "lineId": "rail-intercity-rel-6824013",
+      "lineName": "长株城际线",
+      "service": "intercity",
+      "osmWayId": 461994221,
+      "lengthMeters": 391.84,
+      "points": [
+        [
+          -596.74,
+          21776.91
+        ],
+        [
+          -394.32,
+          22112.42
+        ]
+      ]
+    },
+    {
+      "id": "rail-intercity-rel-6824013-viaduct-way-617095607",
+      "lineId": "rail-intercity-rel-6824013",
+      "lineName": "长株城际线",
+      "service": "intercity",
+      "osmWayId": 617095607,
+      "lengthMeters": 60.5,
+      "points": [
+        [
+          858.57,
+          1287.49
+        ],
+        [
+          855.05,
+          1347.9
+        ]
+      ]
+    },
+    {
+      "id": "rail-intercity-rel-6824013-viaduct-way-850454628",
+      "lineId": "rail-intercity-rel-6824013",
+      "lineName": "长株城际线",
+      "service": "intercity",
+      "osmWayId": 850454628,
+      "lengthMeters": 4259.85,
+      "points": [
+        [
+          -873.66,
+          16445.79
+        ],
+        [
+          -904.44,
+          17242.98
+        ],
+        [
+          -923.28,
+          17807.25
+        ],
+        [
+          -925.66,
+          17946.33
+        ],
+        [
+          -943.32,
+          18380.21
+        ],
+        [
+          -950.11,
+          18654.83
+        ],
+        [
+          -960.29,
+          18888.24
+        ],
+        [
+          -963.79,
+          19024.04
+        ],
+        [
+          -978.68,
+          19323.3
+        ],
+        [
+          -987.97,
+          19713.52
+        ],
+        [
+          -1009.0,
+          20258.84
+        ],
+        [
+          -1011.77,
+          20431.73
+        ],
+        [
+          -1008.71,
+          20582.2
+        ],
+        [
+          -1002.52,
+          20702.9
+        ]
+      ]
+    },
+    {
+      "id": "rail-intercity-rel-6824013-viaduct-way-912869821",
+      "lineId": "rail-intercity-rel-6824013",
+      "lineName": "长株城际线",
+      "service": "intercity",
+      "osmWayId": 912869821,
+      "lengthMeters": 35.98,
+      "points": [
+        [
+          -859.62,
+          21278.79
+        ],
+        [
+          -845.5,
+          21311.88
+        ]
+      ]
+    },
+    {
+      "id": "rail-intercity-rel-8397828-viaduct-way-785611074",
+      "lineId": "rail-intercity-rel-8397828",
+      "lineName": "湘潭城际线",
+      "service": "intercity",
+      "osmWayId": 785611074,
+      "lengthMeters": 315.93,
+      "points": [
+        [
+          315.85,
+          23301.25
+        ],
+        [
+          480.84,
+          23570.68
+        ]
+      ]
+    }
+  ]
+}

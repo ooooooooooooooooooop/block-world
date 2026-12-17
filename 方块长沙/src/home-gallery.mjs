@@ -1,23 +1,39 @@
 const manifestUrl = new URL('../assets/ui/home-gallery/manifest.json',import.meta.url);
 
 export function bindHomeGallery(welcome) {
+  if (!welcome || typeof welcome.querySelectorAll !== 'function') return;
   const cards = [...welcome.querySelectorAll('.media-card')];
-  for (const card of cards.filter(card => card.dataset.still)) {
-    const source = cards.find(el => el.dataset.slot === card.dataset.still);
-    card.querySelector('video').poster = source.querySelector('video').poster;
+  for (const card of cards.filter(card => card?.dataset?.still)) {
+    const source = cards.find(el => el?.dataset?.slot === card.dataset.still);
+    const targetVideo = card.querySelector('video');
+    const sourceVideo = source?.querySelector('video');
+    if (targetVideo && sourceVideo) targetVideo.poster = sourceVideo.poster;
   }
   const visible = new Set(), failed = new Set();
   const narrow = matchMedia('(max-width: 800px)'), reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let ready = false, away = false;
+  let featured = cards.find(card => card.dataset.featured === 'true') || cards.find(card => card.querySelector('video')?.dataset.src) || cards[0] || null;
+  function syncFeatured() {
+    for (const card of cards) {
+      if (card === featured) card.dataset.featured = 'true';
+      else delete card.dataset.featured;
+    }
+  }
+  syncFeatured();
   function refresh() {
     const active = ready && !away && !reduced.matches && !navigator.connection?.saveData && !document.hidden && !welcome.hidden && !welcome.inert &&
       !document.querySelector('.dialog:not([hidden]),#character-editor:not([hidden]),dialog[open]');
-    const candidates = cards.filter(card => visible.has(card) && !failed.has(card) && card.querySelector('video').dataset.src);
+    const candidates = cards.filter(card => visible.has(card) && !failed.has(card) && card.querySelector('video')?.dataset?.src);
+    if (featured && candidates.includes(featured)) {
+      candidates.sort((a, b) => (a === featured ? -1 : b === featured ? 1 : 0));
+    }
     const playing = active ? candidates.slice(0,narrow.matches ? 1 : 2) : [];
     for (const card of cards) {
       const video = card.querySelector('video');
+      if (!video) continue;
       const play = playing.includes(card);
       if (!play && video.hasAttribute('src')) {
+        delete video.dataset.playing;
         video.pause();
         video.removeAttribute('src');
         video.load();
@@ -25,9 +41,28 @@ export function bindHomeGallery(welcome) {
     }
     for(const card of playing){
       const video = card.querySelector('video');
-      if(video.getAttribute('src')===video.dataset.src)continue;
+      if(!video || video.getAttribute('src')===video.dataset.src)continue;
       video.src = video.dataset.src;
-      video.play().catch(error=>{if(error.name !== 'AbortError' && video.hasAttribute('src') && video.paused){failed.add(card);refresh();}});
+      video.play().then(()=>{
+        if(video.hasAttribute('src') && !video.paused) video.dataset.playing = 'true';
+      }).catch(error=>{if(error.name !== 'AbortError' && video.hasAttribute('src') && video.paused){delete video.dataset.playing;failed.add(card);refresh();}});
+    }
+  }
+  for (const card of cards) {
+    const video = card.querySelector('video');
+    if (typeof video?.addEventListener === 'function') {
+      video.addEventListener('playing', () => { video.dataset.playing = 'true'; });
+      video.addEventListener('emptied', () => { delete video.dataset.playing; });
+    }
+    if (typeof card.addEventListener === 'function') {
+      const focusCard = () => {
+        if (featured === card) return;
+        featured = card;
+        syncFeatured();
+        refresh();
+      };
+      card.addEventListener('pointerenter', focusCard);
+      card.addEventListener('click', focusCard);
     }
   }
   const observer = new IntersectionObserver(entries=>{
@@ -52,6 +87,7 @@ export function bindHomeGallery(welcome) {
         const card = cards.find(el=>el.dataset.slot===entry.slot);
         if(!card || !entry.src || !entry.poster)continue;
         const video = card.querySelector('video');
+        if (!video) continue;
         video.poster = new URL(entry.poster,manifestUrl);
         video.dataset.src = new URL(entry.src,manifestUrl);
       }

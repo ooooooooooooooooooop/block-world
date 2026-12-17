@@ -5,11 +5,112 @@ import {createStreetToyVisuals,STREET_TOY_RANGE} from './street-toy-visuals.mjs'
 export const STREET_HORN_COOLDOWN = 1.25;
 const DRINKS = new Set(['hot-milk-tea','iced-drink']);
 const SLOTS = ['head','wrist'];
+
+export const LOCAL_STREET_TOY_PROPS = Object.freeze({
+  'folding-stool': Object.freeze({
+    sku: 'folding-stool',
+    name: '折叠小马扎',
+    priceYuan: 25,
+    slot: 'hand',
+    gesture: 'sit-stool',
+    duration: 0.72,
+    emissive: false,
+    pointLightCount: 0,
+    particleKind: null,
+    statusEffect: null,
+    description: '随身一折就坐，湘江边吹晚风、巷口排队嗦粉神器',
+    parts: Object.freeze([
+      Object.freeze([0, 0.08, 0, 0.16, 0.022, 0.14, 0x2d6cb5]),
+      Object.freeze([-0.065, 0.038, 0.05, 0.018, 0.085, 0.018, 0xc8ced6]),
+      Object.freeze([0.065, 0.038, 0.05, 0.018, 0.085, 0.018, 0xc8ced6]),
+      Object.freeze([-0.065, 0.038, -0.05, 0.018, 0.085, 0.018, 0xc8ced6]),
+      Object.freeze([0.065, 0.038, -0.05, 0.018, 0.085, 0.018, 0xc8ced6]),
+    ]),
+  }),
+  'glow-wand': Object.freeze({
+    sku: 'glow-wand',
+    name: '荧光应援棒',
+    priceYuan: 18,
+    slot: 'hand',
+    gesture: 'cheer-wave',
+    duration: 0.78,
+    emissive: true,
+    pointLightCount: 0,
+    particleKind: 'glow',
+    statusEffect: null,
+    description: '橘子洲烟花夜与解放西街头打 call 必备，自发光材质零点光源',
+    parts: Object.freeze([
+      Object.freeze([0, 0.04, 0, 0.026, 0.08, 0.026, 0x272a36]),
+      Object.freeze([0, 0.15, 0, 0.028, 0.14, 0.028, 0x54fff0]),
+      Object.freeze([0, 0.235, 0, 0.056, 0.042, 0.024, 0xff6be6]),
+    ]),
+  }),
+  'mini-fan': Object.freeze({
+    sku: 'mini-fan',
+    name: '便携小风扇',
+    priceYuan: 35,
+    slot: 'hand',
+    gesture: 'cool-breeze',
+    duration: 0.85,
+    emissive: false,
+    pointLightCount: 0,
+    particleKind: 'frost',
+    statusEffect: Object.freeze({ kind: 'cool', durationMs: 25000 }),
+    description: '长沙火炉夏日续命小风扇，手持一按清风扑面',
+    parts: Object.freeze([
+      Object.freeze([0, 0.045, 0, 0.026, 0.09, 0.026, 0xf2f6fa]),
+      Object.freeze([0, 0.132, 0, 0.095, 0.095, 0.034, 0x72d7f0]),
+      Object.freeze([0, 0.132, 0.008, 0.066, 0.02, 0.012, 0xffffff]),
+      Object.freeze([0, 0.132, 0.008, 0.02, 0.066, 0.012, 0xffffff]),
+    ]),
+  }),
+  'badminton-racket': Object.freeze({
+    sku: 'badminton-racket',
+    name: '街头羽毛球拍',
+    priceYuan: 45,
+    slot: 'hand',
+    gesture: 'racket-swing',
+    duration: 0.56,
+    emissive: false,
+    pointLightCount: 0,
+    particleKind: null,
+    statusEffect: null,
+    description: '晚风微凉，小区楼下或操场边随时挥拍来一局',
+    parts: Object.freeze([
+      Object.freeze([0, 0.055, 0, 0.022, 0.11, 0.022, 0x222733]),
+      Object.freeze([0, 0.175, 0, 0.012, 0.14, 0.012, 0xdce3ec]),
+      Object.freeze([0, 0.295, 0, 0.125, 0.15, 0.016, 0xe84d5b]),
+      Object.freeze([0, 0.295, 0, 0.095, 0.12, 0.008, 0xf7f9fc]),
+    ]),
+  }),
+});
+
+export function getLocalStreetToy(sku) {
+  if (typeof sku !== 'string' || !Object.hasOwn(LOCAL_STREET_TOY_PROPS, sku)) return null;
+  return LOCAL_STREET_TOY_PROPS[sku];
+}
+
+export function listLocalStreetToys() {
+  return Object.freeze(Object.values(LOCAL_STREET_TOY_PROPS));
+}
+
+const LOCAL_PROP_BY_GESTURE = Object.freeze(Object.fromEntries(
+  Object.values(LOCAL_STREET_TOY_PROPS).map(prop => [prop.gesture, prop.sku]),
+));
+
 const GESTURES = {
   confetti:{kind:'gift',duration:.36}, bubble:{kind:'blow',duration:.65}, horn:{kind:'horn',duration:.58},
   wave:{kind:'wave',duration:.68}, nod:{kind:'nod',duration:.7}, sip:{kind:'sip',duration:.94},
   gift:{kind:'gift',duration:.63},
+  'sit-stool':{kind:'sit-stool',duration:.72},
+  'cheer-wave':{kind:'cheer-wave',duration:.78},
+  'cool-breeze':{kind:'cool-breeze',duration:.85},
+  'racket-swing':{kind:'racket-swing',duration:.56},
 };
+
+function isHoldable(sku) {
+  return DRINKS.has(sku) || Object.hasOwn(LOCAL_STREET_TOY_PROPS, sku);
+}
 
 function equipmentOf(value) {
   return Object.fromEntries(SLOTS.flatMap(slot=>{
@@ -18,13 +119,40 @@ function equipmentOf(value) {
   }));
 }
 
-export function createStreetToys({parent,playerRoot,firstPersonMount,keyAt,resolveRecipient,onSound,onEvent,random}={}) {
-  const visuals = createStreetToyVisuals(parent,{random});
+export function createStreetToys(config = {}) {
+  const safeConfig = config && typeof config === 'object' ? config : {};
+  const {parent,playerRoot,firstPersonMount,keyAt,resolveRecipient,onSound,onEvent,random} = safeConfig;
+  const visuals = createStreetToyVisuals(parent ?? new THREE.Group(),{random});
   const actors = new Map();
   const local = register('self',playerRoot);
   const point = new THREE.Vector3(), offset = new THREE.Vector3();
+  const localScratch = new THREE.Object3D(), localColor = new THREE.Color();
+  let localCube = null, localMatte = null, localEmissive = null;
   let viewer = {x:0,y:0,z:0}, elapsed=0, disposed=false, firstPerson=false;
   let windupEmitter=0;
+
+  function makeLocalPropModel(sku) {
+    const prop = getLocalStreetToy(sku);
+    if (!prop) return null;
+    localCube ??= new THREE.BoxGeometry(1,1,1);
+    localMatte ??= new THREE.MeshLambertMaterial({color:0xffffff});
+    localEmissive ??= new THREE.MeshStandardMaterial({color:0xffffff,emissive:0x54fff0,emissiveIntensity:0.85});
+    const group = new THREE.Group();
+    group.name = `street-toy-${sku}`;
+    group.userData.localStreetToy = true;
+    const mesh = new THREE.InstancedMesh(localCube, prop.emissive ? localEmissive : localMatte, prop.parts.length);
+    mesh.userData.sharedGeometry = true;
+    localScratch.rotation.set(0,0,0);
+    for (const [i,[x,y,z,w,h,d,tint]] of prop.parts.entries()) {
+      localScratch.position.set(x,y,z);
+      localScratch.scale.set(w,h,d);
+      localScratch.updateMatrix();
+      mesh.setMatrixAt(i,localScratch.matrix);
+      mesh.setColorAt(i,localColor.setHex(tint));
+    }
+    group.add(mesh);
+    return group;
+  }
 
   function register(id,root) {
     const actor={id,root,equipment:{},held:null,gesture:null,status:null,mounts:{},mounted:{},position:null,hornAt:-Infinity};
@@ -39,7 +167,7 @@ export function createStreetToys({parent,playerRoot,firstPersonMount,keyAt,resol
     if (actor.mounted[slot]) visuals.removeModel(actor.mounted[slot].mesh);
     delete actor.mounted[slot];
     if (!sku) return;
-    const mesh=visuals.makeModel(sku);
+    const mesh=visuals.makeModel(sku) ?? makeLocalPropModel(sku);
     if (!mesh) return;
     socket.add(mesh);
     actor.mounted[slot]={sku,mesh};
@@ -116,6 +244,22 @@ export function createStreetToys({parent,playerRoot,firstPersonMount,keyAt,resol
         }
         break;
       }
+      case 'sit-stool':
+      case 'cheer-wave':
+      case 'cool-breeze':
+      case 'racket-swing': {
+        const expectedSku=LOCAL_PROP_BY_GESTURE[action];
+        const resolvedSku=sku??expectedSku;
+        const prop=getLocalStreetToy(resolvedSku);
+        if (!prop||prop.gesture!==action) return false;
+        actor.held=resolvedSku;
+        gesture(actor,action,resolvedSku);
+        if (prop.particleKind) emitAt(prop.particleKind,prop.particleKind==='glow'?4:6,actor,{forward:prop.particleKind==='frost'});
+        if (prop.statusEffect) {
+          actor.status={kind:prop.statusEffect.kind,until:elapsed+prop.statusEffect.durationMs/1000};
+        }
+        break;
+      }
       default: return false;
     }
     return true;
@@ -185,13 +329,32 @@ export function createStreetToys({parent,playerRoot,firstPersonMount,keyAt,resol
       return true;
     }
     if (local.position?.blocked) return false;
-    if (action==='hold'&&DRINKS.has(sku)) {
+    if (action==='hold'&&isHoldable(sku)) {
       if (local.held===sku) return false;
       clearActor(local);
       local.held=sku;
       present(local);
       publish('presentation',{state:getState()});
       return true;
+    }
+    if (action==='use-prop') {
+      const resolvedSku=sku??local.held;
+      const prop=getLocalStreetToy(resolvedSku);
+      if (prop&&animate(local,prop.gesture,prop.sku)) {
+        visuals.update(0,viewer);
+        publish('action',{action:prop.gesture,sku:prop.sku});
+        return true;
+      }
+      return false;
+    }
+    if (Object.hasOwn(LOCAL_PROP_BY_GESTURE,action)) {
+      const resolvedSku=sku??LOCAL_PROP_BY_GESTURE[action];
+      if (animate(local,action,resolvedSku)) {
+        visuals.update(0,viewer);
+        publish('action',{action,sku:resolvedSku});
+        return true;
+      }
+      return false;
     }
     if ((action==='wave'||action==='nod')&&animate(local,action)) {
       publish('action',{action});
@@ -221,20 +384,24 @@ export function createStreetToys({parent,playerRoot,firstPersonMount,keyAt,resol
     actor.position=position;
     if (state) {
       setEquipment(actor,state.equipment);
-      actor.held=DRINKS.has(state.held)?state.held:null;
+      actor.held=isHoldable(state.held)?state.held:null;
     }
     if (position.blocked) clearActor(actor,{held:false});
     present(actor);
     return true;
   }
 
-  function applyPeerAction(id,{action,sku,target='self'}={}) {
+  function applyPeerAction(id,payload={}) {
+    if (!payload||typeof payload!=='object') return false;
+    const {action,sku,target='self'}=payload;
+    const isLocalPropAction=Object.hasOwn(LOCAL_PROP_BY_GESTURE,action);
     const product=Object.hasOwn(PRODUCTS,sku)?PRODUCTS[sku]:null;
     const expected={confetti:'burst-confetti',bubble:'blow-bubbles',horn:'play-street-sound',drink:'apply-drink-status'};
-    if (action!=='wave'&&action!=='nod'&&(!product||product.effect.type!==expected[action])) return false;
+    if (action!=='wave'&&action!=='nod'&&!isLocalPropAction&&(!product||product.effect.type!==expected[action])) return false;
     const actor=actors.get(id);
     if (!actor||actor===local) return false;
-    const changed=animate(actor,action,sku,target==='self'?actor:target==='local'?local:actors.get(target)??null);
+    const resolvedSku=isLocalPropAction?(sku??LOCAL_PROP_BY_GESTURE[action]):sku;
+    const changed=animate(actor,action,resolvedSku,target==='self'?actor:target==='local'?local:actors.get(target)??null);
     if (changed) visuals.update(0,viewer);
     return changed;
   }
@@ -250,8 +417,9 @@ export function createStreetToys({parent,playerRoot,firstPersonMount,keyAt,resol
     return true;
   }
 
-  function setView(position,{blocked=false,first=false}={}) {
-    if (disposed) return;
+  function setView(position,options={}) {
+    if (disposed||!position||!Number.isFinite(position.x)||!Number.isFinite(position.y)||!Number.isFinite(position.z)) return;
+    const {blocked=false,first=false}=options&&typeof options==='object'?options:{};
     const wasBlocked=local.position?.blocked;
     viewer=position;
     local.position={...position,blocked};
@@ -308,6 +476,9 @@ export function createStreetToys({parent,playerRoot,firstPersonMount,keyAt,resol
       clearActor(local);
       for (const id of actors.keys()) removePeer(id);
       actors.clear();
+      localCube?.dispose();
+      localMatte?.dispose();
+      localEmissive?.dispose();
       visuals.dispose();
     },
   };

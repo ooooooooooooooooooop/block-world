@@ -114,6 +114,14 @@ uniform vec3 uRidgeCamera;
 uniform float uRidgeStrength;
 uniform float uRidgeFar;
 uniform vec3 uRidgePoints[${YUELU_SKYLINE.length}];
+uniform float uGen5Enabled;
+uniform vec3 uCloudUnderTint;
+uniform float uStarVisibility;
+uniform vec3 uCityDomeColor;
+uniform float uCityDomeIntensity;
+uniform float uCityDomeElevation;
+uniform vec3 uMoonDir;
+uniform float uMoonGlow;
 ${sampleCitySkyGLSL}
 vec2 yueluRidge(vec3 d, float aa) {
   if (uRidgeStrength <= 0.0 || d.x >= -0.58 || d.y < 0.0 || d.y > 0.22) return vec2(0.0);
@@ -164,10 +172,49 @@ void main() {
   }
   float aboveHorizon = smoothstep(0.0, 0.035, d.y);
   float mu = dot(d, uSunDir);
+  if (uGen5Enabled > 0.5) {
+    // Fire-cloud underside glow in the sunset/dawn band.
+    if (uSunsetBand > 0.01 && d.y > 0.01 && d.y < 0.48) {
+      float az = atan(d.z, d.x);
+      float cloudWave = 0.5 + 0.3 * sin(az * 7.0 + d.y * 18.0) + 0.2 * cos(az * 15.0 - d.y * 27.0);
+      float cloudBand = smoothstep(0.02, 0.11, d.y) * (1.0 - smoothstep(0.18, 0.45, d.y));
+      float sunFocus = pow(max(mu, 0.0), 2.2) * 0.65 + 0.35;
+      c += uCloudUnderTint * (cloudWave * cloudBand * sunFocus * uSunsetBand * 0.42) * (1.0 - uSkyRain * 0.8);
+    }
+    // Warm urban horizon light dome during blue hour and night.
+    if (uCityDomeIntensity > 0.001) {
+      float domeSpan = max(uCityDomeElevation, 0.03);
+      float domeFalloff = exp(-max(d.y, 0.0) / domeSpan) * smoothstep(-0.04, 0.02, d.y);
+      c += uCityDomeColor * (domeFalloff * uCityDomeIntensity);
+    }
+  }
   float disc = smoothstep(uDiscCosOuter, uDiscCosInner, mu) * aboveHorizon;
   c += uKeyColor * disc * mix(2.2, 1.1, uNight);
 
-  if (uNight > 0.001 && d.y > 0.18) {
+  if (uGen5Enabled > 0.5) {
+    if (uMoonGlow > 0.001 && uSkyRain == 0.0 && d.y > 0.02) {
+      float moonMu = dot(d, normalize(uMoonDir));
+      float moonDisc = smoothstep(0.99945, 0.99972, moonMu) * aboveHorizon;
+      float moonHalo = pow(max(moonMu, 0.0), 48.0) * 0.22 * aboveHorizon;
+      c += vec3(0.88, 0.93, 1.0) * (moonDisc * 1.45 + moonHalo) * uMoonGlow;
+    }
+    if (uStarVisibility > 0.001 && uSkyRain == 0.0 && d.y > 0.12) {
+      float az = atan(d.z, d.x);
+      float el = asin(clamp(d.y, -1.0, 1.0));
+      vec2 grid = vec2(az * 72.0, el * 72.0);
+      vec2 cell = floor(grid);
+      vec2 local = fract(grid) - 0.5;
+      float rnd = cityStarHash(cell);
+      if (rnd > 0.980) {
+        float starCore = 1.0 - smoothstep(0.05, 0.23, length(local));
+        float elevFade = smoothstep(0.12, 0.28, d.y) * (1.0 - smoothstep(0.90, 0.985, abs(d.y)));
+        float aa = 1.0 - smoothstep(0.35, 0.95, starGridFw);
+        float bright = 0.45 + 0.55 * fract(rnd * 97.31);
+        vec3 starTint = mix(vec3(0.78, 0.87, 1.0), vec3(1.0, 0.92, 0.80), fract(rnd * 53.7));
+        c += starTint * (starCore * elevFade * aa * bright * 1.05 * uStarVisibility);
+      }
+    }
+  } else if (uNight > 0.001 && d.y > 0.18) {
     if (uSkyRain == 0.0) {
       float az = atan(d.z, d.x);
       float el = asin(clamp(d.y, -1.0, 1.0));

@@ -12,6 +12,77 @@ export const BIKE_MAX_STEP = MAX_FRAME_DT;
 export const BIKE_MAX_STEER = bicycle.pose.maxSteer;
 export const BIKE_MAX_LEAN = bicycle.pose.maxLean;
 const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
+// Wetness is continuous in [0, 1]: 0 is a fully dry road, 1 is soaked.
+// The drying constant mirrors ROAD_DRYING_SECONDS in city-weather.mjs.
+export const ROAD_WETTING_SECONDS = 6;
+export const ROAD_DRYING_SECONDS = 24;
+export const WET_STEERING_GRIP = 0.78;
+export const DRY_SLIP_ANGLE = 0.29;
+export const WET_SLIP_ANGLE = 0.38;
+
+export function clampRoadWetness(value){
+  return Number.isFinite(value)?clamp(value,0,1):0;
+}
+
+// Accepts either the legacy boolean `wet` flag or a numeric wetness/roadWetness.
+export function resolveRoadWetness(source){
+  if(source&&typeof source==='object'){
+    if(Number.isFinite(source.roadWetness))return clampRoadWetness(source.roadWetness);
+    if(Number.isFinite(source.wet))return clampRoadWetness(source.wet);
+    return source.wet?1:0;
+  }
+  if(Number.isFinite(source))return clampRoadWetness(source);
+  return source?1:0;
+}
+
+export function lerpWetness(dry,wet,source){
+  const wetness=resolveRoadWetness(source);
+  return dry+(wet-dry)*wetness;
+}
+
+const smoothstep01=value=>{
+  const t=clamp(value,0,1);
+  return t*t*(3-2*t);
+};
+// Inverse of the cubic smoothstep, so a partially wet road continues drying smoothly.
+const inverseSmoothstep01=value=>{
+  const s=clamp(value,0,1);
+  return .5-Math.sin(Math.asin(clamp(1-2*s,-1,1))/3);
+};
+
+export function createRoadWetnessState({wetness=0,raining=false,wettingSeconds=ROAD_WETTING_SECONDS,
+  dryingSeconds=ROAD_DRYING_SECONDS}={}){
+  const value=clampRoadWetness(typeof wetness==='boolean'?Number(wetness):wetness);
+  const wetting=Number.isFinite(wettingSeconds)&&wettingSeconds>0?wettingSeconds:ROAD_WETTING_SECONDS;
+  const drying=Number.isFinite(dryingSeconds)&&dryingSeconds>0?dryingSeconds:ROAD_DRYING_SECONDS;
+  return {
+    wetness:value,
+    raining:Boolean(raining),
+    soakElapsed:inverseSmoothstep01(value)*wetting,
+    dryElapsed:inverseSmoothstep01(1-value)*drying,
+  };
+}
+
+// Rain soaks the road over ROAD_WETTING_SECONDS; after it stops the road dries
+// over `dryingSeconds` along the same smoothstep curve city-weather renders.
+export function advanceRoadWetness(state,{rain=false,dt=0,wettingSeconds=ROAD_WETTING_SECONDS,
+  dryingSeconds=ROAD_DRYING_SECONDS}={}){
+  const step=Math.max(0,Number(dt)||0);
+  const wetness=clampRoadWetness(state?.wetness);
+  const wasRaining=Boolean(state?.raining);
+  const wetting=Number.isFinite(wettingSeconds)&&wettingSeconds>0?wettingSeconds:ROAD_WETTING_SECONDS;
+  const drying=Number.isFinite(dryingSeconds)&&dryingSeconds>0?dryingSeconds:ROAD_DRYING_SECONDS;
+  const raining=rain===true||rain==='rain'||(Number.isFinite(rain)&&rain>0);
+  if(raining){
+    const soak=Math.min(wetting,
+      (wasRaining&&Number.isFinite(state?.soakElapsed)?state.soakElapsed:inverseSmoothstep01(wetness)*wetting)+step);
+    return {wetness:smoothstep01(soak/wetting),raining:true,soakElapsed:soak,dryElapsed:0};
+  }
+  const dry=Math.min(drying,
+    (wasRaining||!Number.isFinite(state?.dryElapsed)?inverseSmoothstep01(1-wetness)*drying:state.dryElapsed)+step);
+  return {wetness:1-smoothstep01(dry/drying),raining:false,soakElapsed:0,dryElapsed:dry};
+}
+
 const urban=new Set(['residential','living_street','unclassified','tertiary','secondary','primary','service']);
 const shared=new Set(['pedestrian','footway','path','track']);
 const permits=value=>value==='yes'||value==='designated';
@@ -39,7 +110,7 @@ export function classifyRideBand(road,band={}){
 }
 
 export function rideSafetyBrake(profile,wet){
-  return profile.braking.safety*(wet?profile.braking.rainFactor:1);
+  return profile.braking.safety*lerpWetness(1,profile.braking.rainFactor,wet);
 }
 
 export function bikeStoppingSpeed(distance,speed,safety=BIKE_BRAKING.safety){
@@ -50,30 +121,43 @@ function stoppingCap(options,speed,safety){
   return Math.min(bikeStoppingSpeed(options.stopDistance??Infinity,speed,safety),
     Math.hypot(options.approachSpeed??0,bikeStoppingSpeed(options.approachDistance??Infinity,speed,safety)));
 }
+function wetSpeedCap(limits,source){
+  const wetness=resolveRoadWetness(source);
+  return wetness>0?lerpWetness(limits.sprint,limits.rain,wetness):Infinity;
+}
+// Legacy callers that only pass boolean `wet: true` without numeric `roadWetness`
+// keep the historical steering rate; continuous `roadWetness` applies grip curve.
+const hasContinuousWetness=options=>
+  Boolean(options&&typeof options==='object'&&Number.isFinite(options.roadWetness));
+
 export function stepBike(state,input,dt,options={}){
+  const opts=options&&typeof options==='object'?options:{};
   dt=clamp(Number(dt)||0,0,BIKE_MAX_STEP);
-  const speed=Math.min(options.wet?BIKE_SPEED.rain:Infinity,Math.max(0,state.speed||0)), heading=state.heading||0;
-  const cap=Math.min(options.speedLimit??(input.run?BIKE_SPEED.sprint:BIKE_SPEED.cruise),options.wet?BIKE_SPEED.rain:Infinity);
-  const safety=rideSafetyBrake(bicycle,options.wet);
-  const safeCap=stoppingCap(options,speed,safety);
+  const wetness=resolveRoadWetness(opts);
+  const speed=Math.min(wetSpeedCap(BIKE_SPEED,opts),Math.max(0,state.speed||0)), heading=state.heading||0;
+  const cap=Math.min(opts.speedLimit??(input.run?BIKE_SPEED.sprint:BIKE_SPEED.cruise),wetSpeedCap(BIKE_SPEED,opts));
+  const safety=rideSafetyBrake(bicycle,wetness);
+  const safeCap=stoppingCap(opts,speed,safety);
   const braking=input.jump||input.brake||input.forward<0;
-  const pedaling=input.forward>0&&!braking&&!options.stopping;
+  const pedaling=input.forward>0&&!braking&&!opts.stopping;
+  const steeringGrip=hasContinuousWetness(opts)?lerpWetness(1,WET_STEERING_GRIP,wetness):1;
+  const brakeForce=lerpWetness(BIKE_BRAKING.dry,BIKE_BRAKING.rain,wetness);
   let nextSpeed;
-  if(options.stopping||speed>safeCap)nextSpeed=Math.max(0,speed-safety*dt);
-  else if(braking)nextSpeed=Math.max(0,speed-(options.wet?BIKE_BRAKING.rain:BIKE_BRAKING.dry)*dt);
+  if(opts.stopping||speed>safeCap)nextSpeed=Math.max(0,speed-safety*dt);
+  else if(braking)nextSpeed=Math.max(0,speed-brakeForce*dt);
   else if(speed>cap)nextSpeed=Math.max(cap,speed-BIKE_BRAKING.cruise*dt);
   else if(pedaling)nextSpeed=Math.min(cap,safeCap,speed+BIKE_ACCELERATION*dt*(input.analog?clamp(input.forward,0,1):1));
   else nextSpeed=speed*Math.exp(-BIKE_COAST_DAMPING*dt);
   if(!pedaling&&nextSpeed<.15)nextSpeed=0;
   const steerInput=clamp(Number(input.right)||0,-1,1);
-  const angular=steerInput*Math.min(BIKE_TURN.maxRate,BIKE_TURN.lateralLimit/Math.max(speed,1));
-  const turn=options.stopping?0:angular*dt;
+  const angular=steerInput*Math.min(BIKE_TURN.maxRate,BIKE_TURN.lateralLimit*steeringGrip/Math.max(speed,1));
+  const turn=opts.stopping?0:angular*dt;
   const distance=(speed+nextSpeed)*dt/2;
   const middle=heading+turn/2;
-  const leanTarget=options.stopping?0:clamp(-Math.atan2(speed*angular,9.81),-BIKE_MAX_LEAN,BIKE_MAX_LEAN);
+  const leanTarget=opts.stopping?0:clamp(-Math.atan2(speed*angular,9.81),-BIKE_MAX_LEAN,BIKE_MAX_LEAN);
   // A damped pitch spring compresses under braking and rebounds when the wheels stop.
   const acceleration=dt?(nextSpeed-speed)/dt:0;
-  const targetPitch=acceleration<0&&(braking||options.stopping)?-.085:
+  const targetPitch=acceleration<0&&(braking||opts.stopping)?-.085:
     input.run&&pedaling&&acceleration>0?.07*Math.max(0,1-speed/6):0;
   const {pitch,pitchRate}=pitchSpring(state.pitch||0,state.pitchRate||0,targetPitch,dt);
   return {speed:nextSpeed,heading:heading+turn,steer:-steerInput*BIKE_MAX_STEER,
@@ -91,11 +175,13 @@ function pitchSpring(previousPitch,previousRate,targetPitch,dt){
 
 function scooterTick(state,input,dt,options){
   const profile=vehicleProfile('scooter');
-  const {speed:limits,acceleration,braking,coastDamping,pose,turn}=profile;
+  const {acceleration,braking,coastDamping,pose,turn}=profile;
+  const limits=profile.speed;
   const {speed,heading}=state;
-  const {wet,stopping}=options;
-  const cap=Math.min(options.speedLimit??(input.run?limits.sprint:limits.cruise),wet?limits.rain:Infinity);
-  const safety=rideSafetyBrake(profile,wet);
+  const {stopping}=options;
+  const wetness=resolveRoadWetness(options);
+  const cap=Math.min(options.speedLimit??(input.run?limits.sprint:limits.cruise),wetSpeedCap(limits,options));
+  const safety=rideSafetyBrake(profile,wetness);
   const safeCap=stoppingCap(options,speed,safety);
   const brakingForSafety=stopping||speed>safeCap;
   const brake=Boolean(input.brake||input.jump||input.forward<0);
@@ -109,13 +195,15 @@ function scooterTick(state,input,dt,options){
   const wheeliePhase=clamp((wheelieHold-.16)/.68,0,1);
   const overBalance=wheeliePhase===1;
   const skidding=brake&&!brakingForSafety&&speed>=limits.cruise*.37&&Math.abs(steer)>=.45&&recovery===0;
+  const surfaceGrip=hasContinuousWetness(options)?lerpWetness(1,WET_STEERING_GRIP,wetness):1;
   // Slip is the angle between the body and its travel direction.
-  const slipGoal=skidding?-steer*(wet?.38:.29):0;
+  const slipGoal=skidding?-steer*lerpWetness(DRY_SLIP_ANGLE,WET_SLIP_ANGLE,wetness):0;
+  const brakeForce=lerpWetness(braking.dry,braking.rain,wetness);
   const torque=acceleration*(1-.45*clamp(speed/limits.cruise,0,1));
   let nextSpeed;
-  if(brake)nextSpeed=Math.max(0,speed-(wet?braking.rain:braking.dry)*dt);
+  if(brake)nextSpeed=Math.max(0,speed-brakeForce*dt);
   else if(brakingForSafety)nextSpeed=Math.max(0,speed-safety*dt);
-  else if(speed>cap)nextSpeed=Math.max(cap,speed-braking.cruise*(wet?braking.rainFactor:1)*dt);
+  else if(speed>cap)nextSpeed=Math.max(cap,speed-braking.cruise*lerpWetness(1,braking.rainFactor,wetness)*dt);
   else if(throttle)nextSpeed=Math.min(cap,safeCap,speed+torque*throttle*(recovery>0?.36:1)*dt);
   else nextSpeed=speed*Math.exp(-coastDamping*dt);
   if(overBalance)nextSpeed*=.62;
@@ -124,7 +212,7 @@ function scooterTick(state,input,dt,options){
   const slip=nextSpeed===0?0:slipGoal+(state.slip-slipGoal)*Math.exp(-dt/(skidding?.09:.16));
   const averageSpeed=(speed+nextSpeed)/2;
   const steeringGrip=1-.78*wheeliePhase;
-  const angular=steer*steeringGrip*Math.min(turn.maxRate,turn.lateralLimit/Math.max(averageSpeed,1));
+  const angular=steer*steeringGrip*Math.min(turn.maxRate,turn.lateralLimit*surfaceGrip/Math.max(averageSpeed,1));
   const yaw=averageSpeed>.15?angular*dt:0;
   const distance=averageSpeed*dt;
   const travel=heading+yaw/2+(nextSpeed===0?0:(state.slip+slip)/2);
@@ -155,11 +243,12 @@ export function stepScooter(state,input,dt,options={}){
   return {...motion,pitch:motion.motionPitch,pedaling:false,distance,dx,dz};
 }
 
-export function bikePrefetchKeys(position,velocity,{size,hasChunk=()=>true,maxKeys=3,kind,wet}){
+export function bikePrefetchKeys(position,velocity,{size,hasChunk=()=>true,maxKeys=3,kind,wet,roadWetness}){
   const speed=Math.hypot(velocity.x,velocity.z);
   if(!(speed>0&&size>0&&maxKeys>0))return [];
   const profile=vehicleProfile(kind);
-  const length=Math.max(32,speed*1.5+speed*speed/(2*rideSafetyBrake(profile,wet))+4);
+  const wetness=resolveRoadWetness({wet,roadWetness});
+  const length=Math.max(32,speed*1.5+speed*speed/(2*rideSafetyBrake(profile,wetness))+4);
   const current=Math.floor(position.x/size)+'_'+Math.floor(position.z/size);
   const candidates=new Map(), offsets=[0,-profile.collision.radius,profile.collision.radius];
   const dx=velocity.x/speed,dz=velocity.z/speed;

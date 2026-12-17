@@ -5,6 +5,7 @@ import {SCENIC_COMPOUNDS} from './scenic-compounds-data.mjs';
 import {regionContains} from './surface-openings.mjs';
 import {CENTRAL_COURT} from './wuyi-place.mjs';
 import {sharedFacadeRecipe} from './shared-building-visuals.mjs';
+import {sampleRooftopLightProgram,sampleWindowLifeVignette} from './window-life-vignettes.mjs';
 
 const HISTORIC_FACADE_SITES=new Map([
   [22,['chaozong-historic-street']],
@@ -842,5 +843,38 @@ export function resolveFacadeLook(building,asset,dimensions=null,{facadeRows=FAC
     footprintArea:metrics.area,
     footprintAspectRatio:metrics.aspectRatio,
     grounded,
+  };
+}
+
+export function nightClassToLifeFamily(nightClass){
+  const c=FACADE_NIGHT_CLASS;
+  if(nightClass===c.COMMERCIAL)return 'commercial';
+  if(nightClass===c.OFFICE||nightClass===c.COMMERCIAL_OFFICE||nightClass===c.WUYI_SKYLINE)return 'office';
+  return 'residential';
+}
+
+export function evaluateFacadeWindowLife(options={}){
+  const opts=options&&typeof options==='object'?options:{};
+  const family=opts.family??nightClassToLifeFamily(opts.nightClass);
+  const id=opts.buildingId??opts.buildingKey??'anonymous-facade';
+  const vignette=sampleWindowLifeVignette(id,{
+    family,
+    hour:opts.hour,
+    floorIndex:opts.floorIndex,
+    bayIndex:opts.bayIndex,
+    totalFloors:opts.totalFloors,
+    heightMeters:opts.heightMeters,
+    isLandmark:opts.isLandmark,
+    rooftopShow:opts.rooftopShow,
+  });
+  return {
+    ...vignette,
+    rooftopProgram:sampleRooftopLightProgram(id,{
+      family,
+      hour:opts.hour,
+      heightMeters:opts.heightMeters,
+      isLandmark:opts.isLandmark,
+      enabled:opts.rooftopShow,
+    }),
   };
 }

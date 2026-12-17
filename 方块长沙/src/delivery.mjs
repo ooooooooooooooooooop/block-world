@@ -135,8 +135,29 @@ export function createDeliveryProgress(route, rawRun) {
     sample, reset, acknowledge,
     cargoWeightKg:run.cargoWeightKg ?? 0,
     getAdvanceInput: () => pending && structuredClone(pending),
-    getProgress: () => ({nextCheckpoint, activeRideMs:savedMs + Math.floor(rideMs),
-      riddenDistance:savedDistance + ridden, parked:parkedMs >= PARK_MS}),
+    getProgress() {
+      const targetCheckpoint = route.checkpoints[nextCheckpoint] ?? route.checkpoints.at(-1) ?? null;
+      const nextCheckpointId = route.checkpoints[nextCheckpoint]?.id ?? null;
+      const nextCheckpointDistance = previous && positionOK(targetCheckpoint)
+        ? Number(Math.hypot(previous.x - targetCheckpoint.x, previous.z - targetCheckpoint.z).toFixed(3))
+        : null;
+      const parkStability = Number(Math.min(1, Math.max(0, parkedMs / PARK_MS)).toFixed(4));
+      const inFinalZone = Boolean(previous && route.checkpoints.length > 0 && inZone(previous, route.checkpoints.at(-1)));
+      const snapshot = {
+        nextCheckpoint,
+        activeRideMs: savedMs + Math.floor(rideMs),
+        riddenDistance: savedDistance + ridden,
+        parked: parkedMs >= PARK_MS,
+      };
+      Object.defineProperties(snapshot, {
+        parkStability: {value: parkStability, enumerable: false, writable: false, configurable: false},
+        parkedMs: {value: parkedMs, enumerable: false, writable: false, configurable: false},
+        nextCheckpointDistance: {value: nextCheckpointDistance, enumerable: false, writable: false, configurable: false},
+        nextCheckpointId: {value: nextCheckpointId, enumerable: false, writable: false, configurable: false},
+        inFinalZone: {value: inFinalZone, enumerable: false, writable: false, configurable: false},
+      });
+      return Object.freeze(snapshot);
+    },
     getCompleteInput() {
       if (nextCheckpoint !== route.checkpoints.length || parkedMs < PARK_MS) return null;
       return validateCompleteDeliveryInput({runId:run.runId, settlementId:deriveDeliverySettlementId(run.runId)});

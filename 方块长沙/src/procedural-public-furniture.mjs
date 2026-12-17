@@ -7,6 +7,7 @@ import {regionContains} from './surface-openings.mjs';
 import {traceWalk} from './walk-trace.mjs';
 import {createWalkFootprintQuery} from './walk-spaces.mjs';
 import {ROAD_SECTION_DEFAULTS} from './road-sections.mjs';
+import {generatePublicPocketNodes} from './public-facility-details.mjs';
 
 const RULE='public-furniture-v1';
 const SPACING=44, SETBACK=18;
@@ -511,4 +512,88 @@ export function buildPublicFurniture(entry,kit,curated,options){
  const colliders=new Set(entry.furniture.map(c=>c.environmentId));
  const interactiveAuthored=built.objects.filter(o=>o.interactiveAuthored===true&&rendered.has(o.id)&&colliders.has(o.id));
  return {...built,interactiveAuthored,diagnostics};
+}
+
+function objectFootprintBox(object){
+ if(!object||typeof object!=='object'||!Number.isFinite(object.x)||!Number.isFinite(object.z))return null;
+ const yaw=Number.isFinite(object.yaw)?object.yaw:0;
+ const dims=object.dimensions&&typeof object.dimensions==='object'?object.dimensions:{};
+ const kind=object.kind;
+ const halfAlong=kind==='lamp'?.275:Number.isFinite(dims.length)?dims.length/2:.9;
+ const halfAcross=kind==='lamp'?.275:kind==='bench'?.36:Number.isFinite(dims.depth)?dims.depth/2:.36;
+ return {x:object.x,z:object.z,alongX:Math.cos(yaw),alongZ:-Math.sin(yaw),halfAlong,halfAcross};
+}
+
+export function generateExtendedPublicFacilities(entry,options={}){
+ const opts=options&&typeof options==='object'?options:{};
+ if(!entry||typeof entry!=='object'){
+  const pockets=generatePublicPocketNodes(null,opts);
+  return {
+   objects:[],
+   pocketNodes:pockets.nodes,
+   facilities:pockets.facilities,
+   diagnostics:{rule:RULE,base:null,pockets:pockets.diagnostics,pointLightCount:0},
+  };
+ }
+ const heightAt=typeof opts.heightAt==='function'?opts.heightAt:null;
+ const roadHeightAt=typeof opts.roadHeightAt==='function'?opts.roadHeightAt:heightAt;
+ const canRunBase=Boolean(
+  Array.isArray(entry.roads)&&entry.terrain&&heightAt&&roadHeightAt&&
+  entry.walkSurfaceIndex&&entry.furnitureIndex
+ );
+ const base=canRunBase
+  ?generatePublicFurniture(entry,{
+   landuse:Array.isArray(opts.landuse)?opts.landuse:(Array.isArray(entry.landuse)?entry.landuse:[]),
+   decorations:Array.isArray(opts.decorations)?opts.decorations:[],
+   curated:Array.isArray(opts.curated)?opts.curated:[],
+   heightAt,
+   roadHeightAt,
+   reserved:typeof opts.reserved==='function'?opts.reserved:()=>false,
+   buildingBlocked:typeof opts.buildingBlocked==='function'?opts.buildingBlocked:()=>false,
+   sweepBlocked:typeof opts.sweepBlocked==='function'?opts.sweepBlocked:()=>false,
+  })
+  :{objects:[],diagnostics:{rule:RULE,roads:0,stations:0,qualified:0,counts:{bench:0,railing:0,lamp:0},rejected:{},elapsedMs:0}};
+
+ const occupied=[
+  ...(Array.isArray(opts.occupied)?opts.occupied:[]),
+  ...(Array.isArray(opts.decorations)?opts.decorations:[]),
+  ...(Array.isArray(entry.furniture)?entry.furniture:[]),
+  ...base.objects.map(objectFootprintBox).filter(Boolean),
+  ...(Array.isArray(opts.curated)?opts.curated.map(objectFootprintBox).filter(Boolean):[]),
+ ];
+
+ const userReserved=typeof opts.reserved==='function'?opts.reserved:null;
+ const buildingBlocked=typeof opts.buildingBlocked==='function'?opts.buildingBlocked:null;
+ const combinedReserved=(x,z,y,r,h)=>{
+  if(userReserved&&userReserved(x,z,y,r,h))return true;
+  if(buildingBlocked&&buildingBlocked({x,z,y},{...PLAYER,radius:Math.max(CLEARANCE,r)}))return true;
+  return false;
+ };
+
+ const pocketEntry=Array.isArray(opts.landuse)&&!Array.isArray(entry.landuse)
+  ?{...entry,landuse:opts.landuse}
+  :entry;
+
+ const pockets=generatePublicPocketNodes(pocketEntry,{
+  occupied,
+  water:Array.isArray(opts.water)?opts.water:[],
+  buildings:Array.isArray(opts.buildings)?opts.buildings:[],
+  heightAt,
+  reserved:combinedReserved,
+  groundOpenings:opts.groundOpenings??entry.groundOpenings??null,
+  maxNodes:opts.maxNodes,
+  minNodeSpacing:opts.minNodeSpacing,
+ });
+
+ return {
+  objects:base.objects,
+  pocketNodes:pockets.nodes,
+  facilities:pockets.facilities,
+  diagnostics:{
+   rule:RULE,
+   base:base.diagnostics,
+   pockets:pockets.diagnostics,
+   pointLightCount:0,
+  },
+ };
 }

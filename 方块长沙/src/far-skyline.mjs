@@ -31,6 +31,7 @@ export function createFarSkyline(scene, data) {
     return { x, z, dx, dz, matrix: transform.matrix.clone() };
   });
   const baseColor = material.color.clone();
+  const duskScratch = new THREE.Color();
   let visibleChunks;
   function setLoadedChunks(entries) {
     const chunks = new Map();
@@ -68,9 +69,14 @@ export function createFarSkyline(scene, data) {
 
   return {
     mesh,
-    sync(originX, originZ, entries, horizon, night) {
+    sync(originX, originZ, entries, horizon, night, duskOptions = null) {
       mesh.position.set(-originX, 0, -originZ);
       material.color.copy(baseColor).multiplyScalar(1 - .88 * night).lerp(horizon, .34 + .12 * night);
+      if (duskOptions?.duskTint !== undefined && (duskOptions.sunsetBand ?? 0) > 0.001) {
+        if (typeof duskOptions.duskTint === 'number') duskScratch.setHex(duskOptions.duskTint);
+        else duskScratch.copy(duskOptions.duskTint);
+        material.color.lerp(duskScratch, Math.min(0.45, duskOptions.sunsetBand * 0.35));
+      }
       setLoadedChunks(entries);
     },
     dispose() {

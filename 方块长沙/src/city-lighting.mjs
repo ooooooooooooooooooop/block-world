@@ -2,8 +2,9 @@ import { SKY_VERTEX_SHADER, VISIBLE_SKY_VERTEX_SHADER, ENV_SKY_FRAGMENT_SHADER, 
 export { sampleCitySkyGLSL, YUELU_SKYLINE } from './sky-dome.mjs';
 import * as THREE from 'three';
 import { cityShadowMode, sampleTimeOfDay } from './time-of-day.mjs';
-import { ROUTE_B_PROFILE_ID, NEXT_GEN4_PROFILE_ID } from './art-profile.mjs';
+import { ROUTE_B_PROFILE_ID, NEXT_GEN4_PROFILE_ID, NEXT_GEN5_DUSK_PROFILE_ID } from './art-profile.mjs';
 import { computeNightSkyAmbient } from './night-city-atmosphere.mjs';
+import { resolveSkyPalette } from './sky-sunset-palette.mjs';
 
 const PMREM_RADIANCE = .6;
 
@@ -170,6 +171,7 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
   let lastContinuous = false;
   let lastKeyScale = 1;
   let lastSkyDirection;
+  let lastHour = 12;
   const routeBScratchColorA = new THREE.Color();
   const routeBScratchColorB = new THREE.Color();
   const routeBScratchColorC = new THREE.Color();
@@ -197,6 +199,14 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
       uRidgeStrength: { value: 0 },
       uRidgeFar: { value: 6000 },
       uRidgePoints: { value: YUELU_SKYLINE.map(point=>new THREE.Vector3(...point)) },
+      uGen5Enabled: { value: 0 },
+      uCloudUnderTint: { value: new THREE.Color(0xff9d5c) },
+      uStarVisibility: { value: 0 },
+      uCityDomeColor: { value: new THREE.Color(0xffa860) },
+      uCityDomeIntensity: { value: 0 },
+      uCityDomeElevation: { value: 0.12 },
+      uMoonDir: { value: setCelestialDirection(55, 42) },
+      uMoonGlow: { value: 0 },
     },
     vertexShader: VISIBLE_SKY_VERTEX_SHADER,
     fragmentShader: VISIBLE_SKY_FRAGMENT_SHADER,
@@ -304,8 +314,9 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
     skyMaterial.uniforms.uNight.value = p.nightWeight;
     skyMaterial.uniforms.uSkyRain.value = Number(weather === 'rain');
     skyMaterial.uniforms.uCityRainNight.value = skyMaterial.uniforms.uSkyRain.value * p.nightWeight;
+    skyMaterial.uniforms.uGen5Enabled.value = 0;
 
-    if (activeArtProfile && (activeArtProfile.profileId === ROUTE_B_PROFILE_ID || activeArtProfile.profileId === NEXT_GEN4_PROFILE_ID)) {
+    if (activeArtProfile && (activeArtProfile.profileId === ROUTE_B_PROFILE_ID || activeArtProfile.profileId === NEXT_GEN4_PROFILE_ID || activeArtProfile.profileId === NEXT_GEN5_DUSK_PROFILE_ID)) {
       const nightW = THREE.MathUtils.clamp(Number(p.nightWeight) || 0, 0, 1);
       const dayW = 1 - nightW;
       const dayCfg = activeArtProfile.daylight?.lighting;
@@ -354,6 +365,31 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
         sharedSkyUniforms.horizon.value.lerp(routeBScratchColorB.setHex(horizonHex), nightW * 0.85);
         sharedSkyUniforms.bottom.value.lerp(routeBScratchColorC.setHex(nadirHex), nightW * 0.85);
       }
+      if (activeArtProfile.profileId === NEXT_GEN5_DUSK_PROFILE_ID) {
+        const gen5Sky = resolveSkyPalette({
+          hour: lastHour,
+          weather,
+          profileId: NEXT_GEN5_DUSK_PROFILE_ID,
+        });
+        sharedSkyUniforms.top.value.copy(routeBScratchColorA.setHex(gen5Sky.top));
+        sharedSkyUniforms.horizon.value.copy(routeBScratchColorB.setHex(gen5Sky.horizon));
+        sharedSkyUniforms.bottom.value.copy(routeBScratchColorC.setHex(gen5Sky.bottom));
+        sharedSkyUniforms.uHaloColor.value.copy(routeBScratchColorA.setHex(gen5Sky.halo));
+        sharedSkyUniforms.uSunsetBand.value = gen5Sky.sunsetBand;
+        skyMaterial.uniforms.uGen5Enabled.value = 1;
+        skyMaterial.uniforms.uCloudUnderTint.value.setHex(gen5Sky.cloudUnderTint);
+        skyMaterial.uniforms.uStarVisibility.value = gen5Sky.starVisibility;
+        skyMaterial.uniforms.uCityDomeColor.value.setHex(gen5Sky.cityDome.color);
+        skyMaterial.uniforms.uCityDomeIntensity.value = gen5Sky.cityDome.intensity;
+        skyMaterial.uniforms.uCityDomeElevation.value = gen5Sky.cityDome.elevation;
+        skyMaterial.uniforms.uMoonGlow.value = gen5Sky.moonGlow ?? 0;
+        const moonPhase = (lastHour / 24) * Math.PI * 2;
+        setCelestialDirection(
+          55 + lastHour * 15,
+          28 + 14 * Math.cos(moonPhase),
+          skyMaterial.uniforms.uMoonDir.value,
+        );
+      }
     }
 
     scene.background.copy(sharedSkyUniforms.horizon.value);
@@ -365,6 +401,7 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
     const p = resolveCityLighting(value, weather);
     if (disposed || !Object.hasOwn(MODE_SHADOW_BASES,value)) return;
     mode = value;
+    lastHour = value === 'morning' ? 8.5 : value === 'sunset' ? 17.5 : value === 'night' ? 21 : 12;
     continuousBasis = undefined;
     applyPalette(p, MODE_SHADOW_BASES[mode], false, weather === 'rain' ? 0.04 : 1, undefined, weather);
     const environment = getEnvironment(mode);
@@ -376,6 +413,7 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades, 
 
   function setTimeOfDay(hour, weather = 'clear') {
     if (disposed || !Number.isFinite(hour)) return;
+    lastHour = ((hour % 24) + 24) % 24;
     if (!continuousBasis) for (const preset of Object.keys(CITY_LIGHTING)) getEnvironment(preset);
     const sample = sampleTimeOfDay(hour, weather, resolveCityLighting);
     const p = sample.palette;

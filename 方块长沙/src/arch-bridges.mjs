@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {closeRoadDeckGeometry,roadBridgeSection,ROAD_SECTION_DEFAULTS} from './road-sections.mjs';
 import {walkSolid} from './walk-spaces.mjs';
+import {resolveBridgeNightProgram} from './bridge-night-program.mjs';
 
 import {clamp} from './util/geom.mjs';
 export function catenaryOrdinate(t,m){
@@ -149,6 +150,10 @@ export function createArchBridgeParts(road,entry,c,{groundAt}){
 }
 export const ARCH_RIB_GLOW=Object.freeze({day:0,sunset:.18,night:.55});
 
+export function resolveArchBridgeNightProgram(c){
+ return resolveBridgeNightProgram(c);
+}
+
 export function assembleArchBridges(entry,configurations,{groundAt,material,archRibMaterial=material}){
  const evidence=[];
  for(const c of configurations){
@@ -159,7 +164,7 @@ export function assembleArchBridges(entry,configurations,{groundAt,material,arch
   const loadedSpans=[...new Set(ribs.map(p=>p.span))];
   const litRibs=archRibMaterial===material?[]:[...new Set(ribs.map(p=>p.span+':'+p.rib))];
   for(const p of parts){const mesh=new THREE.Mesh(p.geometry,p.kind==='arch-rib'?archRibMaterial:material);mesh.name=p.id;mesh.castShadow=mesh.receiveShadow=true;walkSolid(mesh,{id:p.id,kind:p.kind,mode:'profiled-solid'});entry.group.add(mesh);}
-  evidence.push({id:c.id,role:'source-arch-bridge',sourceKey:'way/'+c.hostRoad,source:c.source,estimated:true,independentMeasurement:false,basis:c.basis,scope:c.scope,spanCount:layout.spans.length,loadedSpans,litRibs,loadedSpanCount:loadedSpans.length,litRibCount:litRibs.length,spanScale:layout.scale,supportStations:layout.supports,springDrops:layout.springDrops,clearanceAdaptation:{stationAdjustments:c.stationAdjustments,supportRiseLimits:c.supportRiseLimits,pierLegOffsets:c.pierLegOffsets,sectionTaper:c.sectionTaper,basis:c.clearanceBasis},parts:parts.length,piers:parts.filter(p=>p.kind==='bridge-pier').map(({id,station,top,bottom})=>({id,station,top,bottom}))});
+  evidence.push({id:c.id,role:'source-arch-bridge',sourceKey:'way/'+c.hostRoad,source:c.source,estimated:true,independentMeasurement:false,basis:c.basis,scope:c.scope,spanCount:layout.spans.length,loadedSpans,litRibs,loadedSpanCount:loadedSpans.length,litRibCount:litRibs.length,spanScale:layout.scale,supportStations:layout.supports,springDrops:layout.springDrops,clearanceAdaptation:{stationAdjustments:c.stationAdjustments,supportRiseLimits:c.supportRiseLimits,pierLegOffsets:c.pierLegOffsets,sectionTaper:c.sectionTaper,basis:c.clearanceBasis},nightProgram:resolveBridgeNightProgram(c),parts:parts.length,piers:parts.filter(p=>p.kind==='bridge-pier').map(({id,station,top,bottom})=>({id,station,top,bottom}))});
  }
  entry.surfaceEvidence??=[];entry.surfaceEvidence.push(...evidence);return evidence;
 }

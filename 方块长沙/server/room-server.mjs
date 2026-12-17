@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { FISHING_SNAPSHOT_TTL_MS, GIFT_INVITE_MS, MAX_PAYLOAD_BYTES, MAX_ROOM_PEERS,
   CARPOOL_BOARD_RANGE, COOP_ACTIONS, COOP_CAPABILITY, NOODLE_ROOM_SHOP,
+  PARTY_ACTIONS, PARTY_CAPABILITY, PARTY_LOBBY_TTL_MS, PARTY_MAX_RUN_MS, PARTY_MAX_SUBMISSIONS,
   RIDE_CAPABILITY, RIDE_CHALLENGE_ACTIONS, RIDE_HORN_COOLDOWN_MS, RIDE_SNAPSHOT_TTL_MS,
   PROTOCOL_VERSION, SOCIAL_CAPABILITY, legacyRoomState, noodleReceiptProtocolOK, staticRideDisplay,
   validateClientMessage } from './room-protocol.mjs';
@@ -242,6 +243,242 @@ function createRoomCoop(members, now, receipts) {
   };
 }
 
+function scooterRunScore(durationMs, mode, elapsedMs, trickScore) {
+  if (mode === 'time') return Math.max(1, PARTY_MAX_RUN_MS - elapsedMs);
+  if (mode === 'trick') return trickScore;
+  return trickScore + Math.max(0, Math.round((durationMs - elapsedMs) / 100));
+}
+
+function compareScooterRun(mode, a, b) {
+  if (mode === 'time') return (a.elapsedMs - b.elapsedMs) || (b.trickScore - a.trickScore);
+  if (mode === 'trick') return (b.trickScore - a.trickScore) || (a.elapsedMs - b.elapsedMs);
+  return (b.score - a.score) || (a.elapsedMs - b.elapsedMs) || (b.trickScore - a.trickScore);
+}
+
+function comparePeerId(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function fitPartyMessage(message) {
+  if (Buffer.byteLength(JSON.stringify(message)) <= MAX_PAYLOAD_BYTES) return message;
+  const trimmed = {
+    ...message,
+    leaderboard: message.leaderboard.map(row => {
+      if (row.fishId === undefined) return row;
+      const {fishId: _omit, ...rest} = row;
+      return rest;
+    }),
+  };
+  while (trimmed.leaderboard.length && Buffer.byteLength(JSON.stringify(trimmed)) > MAX_PAYLOAD_BYTES) {
+    trimmed.leaderboard.pop();
+  }
+  return trimmed;
+}
+
+export function createRoomParty({members, now = () => performance.now(), newId = randomUUID}) {
+  let seq = 0;
+  let current = null;
+
+  function rankEntries(event) {
+    const rows = [...event.entries.values()];
+    if (event.kind === 'fishing_contest') {
+      rows.sort((a, b) => (b.bestG - a.bestG) || (b.totalG - a.totalG) || (b.catches - a.catches) ||
+        comparePeerId(a.peerId, b.peerId));
+      return rows.map(({peerId, bestG, totalG, catches, fishId}) => ({
+        peerId, bestG, totalG, catches, ...(fishId !== undefined && {fishId}),
+      }));
+    }
+    rows.sort((a, b) => {
+      if ((a.runs > 0) !== (b.runs > 0)) return a.runs > 0 ? -1 : 1;
+      if (a.runs === 0) return comparePeerId(a.peerId, b.peerId);
+      return compareScooterRun(event.mode,
+        {elapsedMs: a.bestMs, trickScore: a.trick, score: a.score},
+        {elapsedMs: b.bestMs, trickScore: b.trick, score: b.score}) ||
+        (b.runs - a.runs) || comparePeerId(a.peerId, b.peerId);
+    });
+    return rows.map(({peerId, bestMs, trick, score, runs}) => ({peerId, bestMs, trick, score, runs}));
+  }
+
+  function snapshot(event, at, {status = event.status, hostId = event.hostId, reason} = {}) {
+    const leaderboard = rankEntries(event);
+    const hasActivity = row => event.kind === 'fishing_contest' ? row.catches > 0 : row.runs > 0;
+    const winnerId = status === 'settled' && leaderboard.length && hasActivity(leaderboard[0])
+      ? leaderboard[0].peerId : null;
+    const remainingMs = status === 'active' || status === 'lobby' ? Math.max(0, Math.ceil(event.deadline - at)) : 0;
+    return fitPartyMessage({
+      v: PROTOCOL_VERSION,
+      type: 'party_state',
+      seq: seq++,
+      eventId: event.id,
+      kind: event.kind,
+      status,
+      hostId,
+      ante: event.ante,
+      durationMs: event.durationMs,
+      remainingMs,
+      winnerId,
+      ...(event.mode !== undefined && {mode: event.mode}),
+      ...(event.routeId !== undefined && {routeId: event.routeId}),
+      ...(reason !== undefined && {reason}),
+      leaderboard,
+    });
+  }
+
+  function publish(message) {
+    for (const peer of members.values()) if (peer.member?.party) peer.send(message);
+  }
+
+  function newEntry(kind, peerId) {
+    return kind === 'fishing_contest'
+      ? {peerId, bestG: 0, totalG: 0, catches: 0, fishId: undefined}
+      : {peerId, bestMs: null, trick: 0, score: 0, runs: 0};
+  }
+
+  function finish(event, status, reason, at, hostId = event.hostId) {
+    if (current === event) current = null;
+    const message = snapshot(event, at, {status, hostId, reason});
+    publish(message);
+    return message;
+  }
+
+  function sweep(at = now()) {
+    if (!current || at < current.deadline) return null;
+    return current.status === 'active'
+      ? finish(current, 'settled', 'timeout', at)
+      : finish(current, 'cancelled', 'lobby_expired', at);
+  }
+
+  function removeParticipant(peerId, at) {
+    if (!current || !current.entries.has(peerId)) return;
+    const wasHost = current.hostId === peerId;
+    current.entries.delete(peerId);
+    if (current.entries.size === 0) {
+      finish(current, 'cancelled', wasHost ? 'host_left' : 'empty', at, null);
+      return;
+    }
+    if (wasHost) current.hostId = current.entries.keys().next().value;
+    publish(snapshot(current, at));
+  }
+
+  function act(peerId, message) {
+    const at = now();
+    sweep(at);
+    const {type} = message;
+    if (type === 'party_create') {
+      if (current) return 'PARTY_ALREADY_ACTIVE';
+      const id = 'pe-' + String(newId()).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 12);
+      const status = message.autoStart ? 'active' : 'lobby';
+      const event = {
+        id,
+        kind: message.kind,
+        status,
+        hostId: peerId,
+        ante: message.ante,
+        durationMs: message.durationMs,
+        mode: message.mode,
+        routeId: message.routeId,
+        createdAt: at,
+        startedAt: message.autoStart ? at : null,
+        deadline: message.autoStart ? at + message.durationMs : at + PARTY_LOBBY_TTL_MS,
+        entries: new Map([[peerId, newEntry(message.kind, peerId)]]),
+        seenIds: new Set(),
+      };
+      current = event;
+      publish(snapshot(event, at));
+      return null;
+    }
+    if (!current || current.id !== message.eventId) return 'PARTY_NOT_FOUND';
+    if (type === 'party_join') {
+      if (current.entries.has(peerId)) return 'PARTY_ALREADY_JOINED';
+      if (current.entries.size >= MAX_ROOM_PEERS) return 'PARTY_FULL';
+      current.entries.set(peerId, newEntry(current.kind, peerId));
+      publish(snapshot(current, at));
+      return null;
+    }
+    if (type === 'party_leave') {
+      if (!current.entries.has(peerId)) return 'PARTY_NOT_JOINED';
+      removeParticipant(peerId, at);
+      return null;
+    }
+    if (type === 'party_start') {
+      if (current.hostId !== peerId) return 'PARTY_NOT_HOST';
+      if (current.status !== 'lobby') return 'PARTY_INVALID_STATE';
+      current.status = 'active';
+      current.startedAt = at;
+      current.deadline = at + current.durationMs;
+      publish(snapshot(current, at));
+      return null;
+    }
+    if (type === 'party_cancel') {
+      if (current.hostId !== peerId) return 'PARTY_NOT_HOST';
+      finish(current, 'cancelled', 'host_cancelled', at);
+      return null;
+    }
+    if (type === 'party_fish_catch') {
+      if (current.kind !== 'fishing_contest') return 'PARTY_WRONG_KIND';
+      if (current.status !== 'active') return 'PARTY_INVALID_STATE';
+      const entry = current.entries.get(peerId);
+      if (!entry) return 'PARTY_NOT_JOINED';
+      if (current.seenIds.has(message.catchId)) return 'PARTY_DUPLICATE_SUBMISSION';
+      if (current.seenIds.size >= PARTY_MAX_SUBMISSIONS) return 'PARTY_SUBMISSION_LIMIT';
+      current.seenIds.add(message.catchId);
+      entry.catches += 1;
+      entry.totalG += message.weightG;
+      if (message.weightG > entry.bestG ||
+          (message.weightG === entry.bestG && (!entry.fishId || message.fishId < entry.fishId))) {
+        entry.bestG = message.weightG;
+        entry.fishId = message.fishId;
+      }
+      publish(snapshot(current, at));
+      return null;
+    }
+    if (type === 'party_scooter_run') {
+      if (current.kind !== 'scooter_contest') return 'PARTY_WRONG_KIND';
+      if (current.status !== 'active') return 'PARTY_INVALID_STATE';
+      const entry = current.entries.get(peerId);
+      if (!entry) return 'PARTY_NOT_JOINED';
+      if (current.routeId && (typeof message.routeId !== 'string' || message.routeId !== current.routeId)) {
+        return 'PARTY_INVALID_SUBMISSION';
+      }
+      if (current.seenIds.has(message.runId)) return 'PARTY_DUPLICATE_SUBMISSION';
+      if (current.seenIds.size >= PARTY_MAX_SUBMISSIONS) return 'PARTY_SUBMISSION_LIMIT';
+      current.seenIds.add(message.runId);
+      const score = scooterRunScore(current.durationMs, current.mode, message.elapsedMs, message.trickScore);
+      entry.runs += 1;
+      if (entry.bestMs === null || compareScooterRun(current.mode,
+        {elapsedMs: message.elapsedMs, trickScore: message.trickScore, score},
+        {elapsedMs: entry.bestMs, trickScore: entry.trick, score: entry.score}) < 0) {
+        entry.bestMs = message.elapsedMs;
+        entry.trick = message.trickScore;
+        entry.score = score;
+      }
+      publish(snapshot(current, at));
+      return null;
+    }
+    return 'PARTY_INVALID_SUBMISSION';
+  }
+
+  return {
+    act,
+    sweep,
+    drop(peerId) {
+      const at = now();
+      sweep(at);
+      removeParticipant(peerId, at);
+    },
+    welcome(peer) {
+      const at = now();
+      sweep(at);
+      if (current) peer.send(snapshot(current, at));
+    },
+    getSnapshot() {
+      const at = now();
+      sweep(at);
+      return current ? snapshot(current, at) : null;
+    },
+  };
+}
+
 function createNoodleReceiptOutbox(now) {
   const pending = new Map();
   function sweep() {
@@ -296,7 +533,7 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
       accept + '\r\n' + protocolHeader + '\r\n');
     sockets.add(socket);
     const joinDeadline = setTimeout(() => socket.destroy(), 10000);
-    let peerId, room, roomCode, member, seats, challenges, coop;
+    let peerId, room, roomCode, member, seats, challenges, coop, party;
     function broadcast(message, {social = false, ride = false, includeSelf = false} = {}) {
       for (const [id, peer] of room) {
         if ((includeSelf || id !== peerId) && (!social || peer.member.social) && (!ride || peer.supported)) {
@@ -359,6 +596,7 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
         if (!entry) {
           const members = new Map();
           entry = {members, seats: createSeatOccupancy(), coop: createRoomCoop(members, now, receipts),
+            party: createRoomParty({members, now, newId: randomUUID}),
             challenges: createRideChallenges({
             routes, now, newId: randomUUID, members,
             publish(event, recipients) {
@@ -381,10 +619,11 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
         seats = entry.seats;
         challenges = entry.challenges;
         coop = entry.coop;
+        party = entry.party;
         clearTimeout(joinDeadline);
         member = {peerId, name: message.name, avatar: message.avatar, state: null,
           ...(message.social && {social: message.social}), ...(message.ride && {ride: message.ride}),
-          ...(message.coop && {coop: message.coop})};
+          ...(message.coop && {coop: message.coop}), ...(message.party && {party: message.party})};
         const at = now();
         const roster = Array.from(room.values(), peer => {
           const {member: latest, fishingAt} = peer;
@@ -400,7 +639,7 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
         });
         const welcome = {v: 1, type: 'welcome', peerId, roomCode, peers: [...roster],
           ...(member.social && {social: SOCIAL_CAPABILITY}), ...(member.ride && {ride: RIDE_CAPABILITY}),
-          ...(member.coop && {coop: COOP_CAPABILITY})};
+          ...(member.coop && {coop: COOP_CAPABILITY}), ...(member.party && {party: PARTY_CAPABILITY})};
         while (Buffer.byteLength(JSON.stringify(welcome)) > MAX_PAYLOAD_BYTES) welcome.peers.pop();
         transport.send(welcome);
         for (const peer of roster.slice(welcome.peers.length)) transport.send({v: 1, type: 'peer_join', ...peer});
@@ -415,6 +654,7 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
           get state() { return member.state; }};
         room.set(peerId, peer);
         if (member.coop) coop.welcome(peer);
+        if (member.party) party.welcome(peer);
         if (receivesNoodleReceipts) receipts.resend(peerId, peer);
         rooms.set(roomCode, entry);
         return broadcast({ v: 1, type: 'peer_join', ...member });
@@ -429,6 +669,15 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
         if (!member.coop) return error('invalid_message');
         const code = coop.act(peerId, message, Boolean(seats.getActorSeat(peerId)));
         if (code) transport.send({v, type: 'coop_error', action: type, code});
+        return;
+      }
+      if (PARTY_ACTIONS.includes(type)) {
+        if (!member.party) {
+          transport.send({v, type: 'party_error', action: type, code: 'PARTY_UNSUPPORTED'});
+          return;
+        }
+        const code = party.act(peerId, message);
+        if (code) transport.send({v, type: 'party_error', action: type, code});
         return;
       }
       if (RIDE_CHALLENGE_ACTIONS.includes(type)) {
@@ -472,6 +721,7 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
       seats.standUp(peerId);
       room.delete(peerId);
       coop.sync(peerId, null);
+      party.drop(peerId);
       challenges.drop(peerId);
       for (const peer of room.values()) if (peer.invite?.targetId === peerId) peer.invite = null;
       if (room.size) broadcast({ v: 1, type: 'peer_leave', peerId });
@@ -481,7 +731,10 @@ export function attachRoomServer(server, { allowedOrigins = null, acceptsUpgrade
   });
   const sweep = setInterval(() => {
     receipts.sweep();
-    for (const room of rooms.values()) room.challenges.sweep();
+    for (const room of rooms.values()) {
+      room.challenges.sweep();
+      room.party.sweep();
+    }
   }, 250);
   sweep.unref();
   server.once('close', () => clearInterval(sweep));

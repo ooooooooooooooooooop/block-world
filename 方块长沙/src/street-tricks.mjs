@@ -29,6 +29,58 @@ export const STREET_TRICK_REWARD_PROFILE = Object.freeze({
   ]),
 });
 
+export const STREET_TRICK_PRESETS = Object.freeze({
+  'changsha-square-dance': Object.freeze({
+    id: 'changsha-square-dance',
+    name: '星城广场舞节拍',
+    subtitle: '湘江晚风四拍子 · 左右踩点拍手',
+    bpm: 120,
+    stepInterval: 1.4,
+    windowHalf: 0.45,
+    graceMisses: 1,
+    easterEgg: false,
+    flavorTag: '广场舞',
+    sequence: Object.freeze([
+      'step-left', 'step-right', 'clap', 'step-left', 'step-right',
+      'hop', 'clap', 'spin', 'step-left', 'clap',
+    ]),
+  }),
+  'huagu-step': Object.freeze({
+    id: 'huagu-step',
+    name: '花鼓戏身段彩蛋',
+    subtitle: '刘海砍樵小锣鼓 · 亮相转身踏步',
+    bpm: 108,
+    stepInterval: 1.5,
+    windowHalf: 0.42,
+    graceMisses: 1,
+    easterEgg: true,
+    easterEggCaption: '一记漂亮的花鼓戏亮相！围观街坊连声喝彩',
+    flavorTag: '花鼓戏彩蛋',
+    sequence: Object.freeze([
+      'step-left', 'spin', 'step-right', 'hop', 'clap',
+      'spin', 'step-left', 'clap', 'hop', 'spin',
+    ]),
+  }),
+});
+
+export function getStreetTrickPreset(presetId) {
+  if (typeof presetId !== 'string' || !Object.hasOwn(STREET_TRICK_PRESETS, presetId)) {
+    return null;
+  }
+  return STREET_TRICK_PRESETS[presetId];
+}
+
+export function listStreetTrickPresets() {
+  return Object.freeze(Object.values(STREET_TRICK_PRESETS));
+}
+
+export function computeComboMultiplier(streak) {
+  if (!Number.isFinite(streak) || streak < 3) return 1;
+  if (streak < 6) return 1.15;
+  if (streak < 9) return 1.3;
+  return 1.5;
+}
+
 const VALID_ACTIONS = new Set(TRICK_ACTIONS);
 
 function validPosition(position) {
@@ -91,7 +143,13 @@ function evaluateTrickQuality(validHits, perfectHits, totalSteps) {
  * Requires distinct sequential inputs within timing windows and active completion.
  * Idle waiting, repeated single-key mashing, leaving range, or rapid start/cancel yield zero coins.
  */
-export function createStreetTricks({onChange, now = () => Date.now(), idPrefix = 'street-trick'} = {}) {
+export function createStreetTricks(config = {}) {
+  const safeConfig = config && typeof config === 'object' ? config : {};
+  const onChange = typeof safeConfig.onChange === 'function' ? safeConfig.onChange : undefined;
+  const now = typeof safeConfig.now === 'function' ? safeConfig.now : () => Date.now();
+  const idPrefix = typeof safeConfig.idPrefix === 'string' && safeConfig.idPrefix.trim()
+    ? safeConfig.idPrefix.trim()
+    : 'street-trick';
   let seq = 0;
   let phase = 'idle';
   let challenge = null;
@@ -103,6 +161,10 @@ export function createStreetTricks({onChange, now = () => Date.now(), idPrefix =
   let misses = 0;
   let streak = 0;
   let maxStreak = 0;
+  let comboScore = 0;
+  let graceRemaining = 0;
+  let graceUsed = 0;
+  let lastFeedback = null;
   let lastInputAction = null;
   let repeatedKeyRejects = 0;
   let distinctHitActions = new Set();
@@ -116,6 +178,8 @@ export function createStreetTricks({onChange, now = () => Date.now(), idPrefix =
       phase,
       challengeId: challenge?.id ?? null,
       settlementId: challenge?.settlementId ?? null,
+      presetId: challenge?.presetId ?? null,
+      presetName: challenge?.presetName ?? null,
       elapsedSeconds,
       stepIndex,
       totalSteps: challenge?.steps.length ?? 0,
@@ -125,6 +189,11 @@ export function createStreetTricks({onChange, now = () => Date.now(), idPrefix =
       misses,
       streak,
       maxStreak,
+      comboMultiplier: computeComboMultiplier(streak),
+      comboScore,
+      graceRemaining,
+      graceUsed,
+      lastFeedback,
       distinctHitCount: distinctHitActions.size,
       repeatedKeyRejects,
       lastCompleted,
@@ -147,17 +216,60 @@ export function createStreetTricks({onChange, now = () => Date.now(), idPrefix =
     misses = 0;
     streak = 0;
     maxStreak = 0;
+    comboScore = 0;
+    graceRemaining = 0;
+    graceUsed = 0;
+    lastFeedback = null;
     lastInputAction = null;
     repeatedKeyRejects = 0;
     distinctHitActions = new Set();
   }
 
+  function applyMistakeFeedback(reason, extra = {}) {
+    if (graceRemaining > 0 && streak > 0) {
+      graceRemaining -= 1;
+      graceUsed += 1;
+      streak = Math.max(1, Math.floor(streak / 2));
+      lastFeedback = Object.freeze({
+        kind: 'grace-saved',
+        reason,
+        usedGrace: true,
+        graceRemaining,
+        preservedStreak: streak,
+        message: '节奏微偏，已触发容错缓冲，稳住接上下一拍！',
+        ...extra,
+      });
+      return lastFeedback;
+    }
+    streak = 0;
+    const messages = {
+      'early-input': '稍微抢拍了，等节拍靠近中心再按',
+      'late-input': '晚了一拍，直接跟上下一个动作',
+      'wrong-action': '动作按错啦，看清下一步提示',
+      'repeated-key': '连续重复按键无效，切换不同动作继续',
+      'timeout-miss': '错过这一拍，稳住节奏跟上下一拍',
+    };
+    lastFeedback = Object.freeze({
+      kind: 'miss-recovery',
+      reason,
+      usedGrace: false,
+      graceRemaining,
+      preservedStreak: 0,
+      message: messages[reason] ?? '调整节奏，继续下一拍',
+      ...extra,
+    });
+    return lastFeedback;
+  }
+
   function start(startPosition, options = {}) {
     if (phase !== 'idle') return false;
     if (!validPosition(startPosition)) return false;
+    const safeOptions = options && typeof options === 'object' ? options : {};
+    const preset = safeOptions.presetId !== undefined ? getStreetTrickPreset(safeOptions.presetId) : null;
+    if (safeOptions.presetId !== undefined && !preset) return false;
 
-    const interval = options.stepInterval ?? DEFAULT_STEP_INTERVAL;
-    const windowHalf = options.windowHalf ?? DEFAULT_WINDOW_HALF;
+    const interval = safeOptions.stepInterval ?? preset?.stepInterval ?? DEFAULT_STEP_INTERVAL;
+    const windowHalf = safeOptions.windowHalf ?? preset?.windowHalf ?? DEFAULT_WINDOW_HALF;
     if (
       !Number.isFinite(interval)
       || interval <= 0.5
@@ -168,7 +280,12 @@ export function createStreetTricks({onChange, now = () => Date.now(), idPrefix =
       return false;
     }
 
-    const sequence = options.sequence ?? buildDefaultSequence(seq, options.steps ?? DEFAULT_TRICK_STEPS);
+    const rawSteps = safeOptions.steps ?? DEFAULT_TRICK_STEPS;
+    if (!safeOptions.sequence && !preset && (!Number.isInteger(rawSteps) || rawSteps < 4)) {
+      return false;
+    }
+    const sequence = safeOptions.sequence
+      ?? (preset ? [...preset.sequence] : buildDefaultSequence(seq, rawSteps));
     if (!isValidSequence(sequence)) return false;
     const minActualDuration = Number((sequence.length * interval - windowHalf).toFixed(4));
     if (minActualDuration < MIN_TRICK_DURATION_SECONDS || minActualDuration > MAX_TRICK_DURATION_SECONDS) {
@@ -179,10 +296,13 @@ export function createStreetTricks({onChange, now = () => Date.now(), idPrefix =
       return false;
     }
 
+    const rawGrace = safeOptions.graceMisses ?? preset?.graceMisses ?? 0;
+    const configuredGrace = Number.isInteger(rawGrace) && rawGrace >= 0 ? Math.min(rawGrace, 3) : 0;
+
     seq += 1;
     const challengeId = `${idPrefix}:${seq}`;
-    const settlementId = typeof options.settlementId === 'string' && options.settlementId.trim()
-      ? options.settlementId.trim()
+    const settlementId = typeof safeOptions.settlementId === 'string' && safeOptions.settlementId.trim()
+      ? safeOptions.settlementId.trim()
       : challengeId;
     if (settledIds.has(settlementId)) return false;
 
@@ -201,6 +321,10 @@ export function createStreetTricks({onChange, now = () => Date.now(), idPrefix =
     challenge = {
       id: challengeId,
       settlementId,
+      presetId: preset?.id ?? null,
+      presetName: preset?.name ?? null,
+      easterEgg: Boolean(preset?.easterEgg),
+      easterEggCaption: preset?.easterEggCaption ?? null,
       stepInterval: interval,
       steps,
       minRequiredHits: Math.ceil(steps.length * 0.65),
@@ -213,10 +337,14 @@ export function createStreetTricks({onChange, now = () => Date.now(), idPrefix =
     misses = 0;
     streak = 0;
     maxStreak = 0;
+    comboScore = 0;
+    graceRemaining = configuredGrace;
+    graceUsed = 0;
+    lastFeedback = null;
     lastInputAction = null;
     repeatedKeyRejects = 0;
     distinctHitActions = new Set();
-    publish('start', {challengeId, settlementId});
+    publish('start', {challengeId, settlementId, presetId: challenge.presetId});
     return true;
   }
 
@@ -262,10 +390,14 @@ export function createStreetTricks({onChange, now = () => Date.now(), idPrefix =
     const evaluation = evaluateTrickQuality(validHits, perfectHits, challenge.steps.length);
     const nominalDurationSeconds = Number((challenge.steps.length * challenge.stepInterval).toFixed(3));
     const rewardPerMinute = Math.round((evaluation.suggestedReward / elapsedSeconds) * 60);
+    const maxComboMultiplier = computeComboMultiplier(maxStreak);
+    const easterEggTriggered = Boolean(challenge.easterEgg && validHits / challenge.steps.length >= 0.8);
     const completedActivity = Object.freeze({
       activityId: STREET_TRICK_REWARD_PROFILE.activityId,
       settlementId: challenge.settlementId,
       challengeId: challenge.id,
+      presetId: challenge.presetId,
+      presetName: challenge.presetName,
       outcome: evaluation.outcome,
       quality: evaluation.quality,
       qualityScore: evaluation.qualityScore,
@@ -273,6 +405,11 @@ export function createStreetTricks({onChange, now = () => Date.now(), idPrefix =
       totalSteps: challenge.steps.length,
       distinctActions: distinctHitActions.size,
       maxStreak,
+      maxComboMultiplier,
+      comboScore,
+      graceUsed,
+      easterEggTriggered,
+      easterEggCaption: easterEggTriggered ? challenge.easterEggCaption : null,
       durationSeconds: Number(elapsedSeconds.toFixed(3)),
       nominalDurationSeconds,
       suggestedReward: evaluation.suggestedReward,
@@ -298,9 +435,10 @@ export function createStreetTricks({onChange, now = () => Date.now(), idPrefix =
 
     elapsedSeconds = Number((elapsedSeconds + dtSeconds).toFixed(4));
     let missedNow = 0;
+    let feedback = null;
     while (stepIndex < challenge.steps.length && elapsedSeconds > challenge.steps[stepIndex].windowEnd) {
       misses += 1;
-      streak = 0;
+      feedback = applyMistakeFeedback('timeout-miss');
       stepIndex += 1;
       missedNow += 1;
     }
@@ -309,7 +447,7 @@ export function createStreetTricks({onChange, now = () => Date.now(), idPrefix =
       return finalizeIfDone();
     }
 
-    publish(missedNow > 0 ? 'miss' : 'tick', missedNow > 0 ? {missedNow} : {});
+    publish(missedNow > 0 ? 'miss' : 'tick', missedNow > 0 ? {missedNow, feedback} : {});
     return null;
   }
 
@@ -336,28 +474,29 @@ export function createStreetTricks({onChange, now = () => Date.now(), idPrefix =
     lastInputAction = action;
 
     if (elapsedSeconds < step.windowStart) {
-      streak = 0;
+      const reason = isRepeatedSameKey ? 'repeated-key' : 'early-input';
       if (isRepeatedSameKey) repeatedKeyRejects += 1;
-      publish('reject', {reason: isRepeatedSameKey ? 'repeated-key' : 'early-input', action});
-      return {ok: false, reason: isRepeatedSameKey ? 'repeated-key' : 'early-input'};
+      const feedback = applyMistakeFeedback(reason, {action});
+      publish('reject', {reason, action, feedback});
+      return {ok: false, reason, feedback};
     }
 
     if (elapsedSeconds > step.windowEnd) {
       misses += 1;
-      streak = 0;
+      const feedback = applyMistakeFeedback('late-input', {action});
       stepIndex += 1;
       const done = finalizeIfDone();
       if (done) return done;
-      publish('miss', {reason: 'late-input', action});
-      return {ok: false, reason: 'late-input'};
+      publish('miss', {reason: 'late-input', action, feedback});
+      return {ok: false, reason: 'late-input', feedback};
     }
 
     if (action !== step.action) {
-      streak = 0;
       if (isRepeatedSameKey) repeatedKeyRejects += 1;
       const reason = isRepeatedSameKey ? 'repeated-key' : 'wrong-action';
-      publish('reject', {reason, action, expected: step.action});
-      return {ok: false, reason, expected: step.action};
+      const feedback = applyMistakeFeedback(reason, {action, expected: step.action});
+      publish('reject', {reason, action, expected: step.action, feedback});
+      return {ok: false, reason, expected: step.action, feedback};
     }
 
     const timingDelta = Math.abs(elapsedSeconds - step.idealTime);
@@ -366,14 +505,25 @@ export function createStreetTricks({onChange, now = () => Date.now(), idPrefix =
     if (hitGrade === 'perfect') perfectHits += 1;
     streak += 1;
     maxStreak = Math.max(maxStreak, streak);
+    const comboMultiplier = computeComboMultiplier(streak);
+    const stepPoints = Math.round((hitGrade === 'perfect' ? 100 : 75) * comboMultiplier);
+    comboScore += stepPoints;
+    lastFeedback = Object.freeze({
+      kind: 'hit',
+      hitGrade,
+      streak,
+      comboMultiplier,
+      stepPoints,
+      message: hitGrade === 'perfect' ? '精准卡点！' : '稳稳接住！',
+    });
     distinctHitActions.add(action);
     stepIndex += 1;
 
     const done = finalizeIfDone();
     if (done) return done;
 
-    publish('hit', {action, hitGrade, streak});
-    return {ok: true, hitGrade, streak};
+    publish('hit', {action, hitGrade, streak, comboMultiplier, stepPoints});
+    return {ok: true, hitGrade, streak, comboMultiplier, stepPoints};
   }
 
   return {

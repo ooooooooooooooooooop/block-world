@@ -38,10 +38,10 @@ test('stone-earth moderation, green feathering and shoreline distance compose wi
   const fog=createHeightRiverFog(read('data/water-bodies.json'));
   fog.attach(root);
   const a=compile(material),b=compile(grass);
-  assert.match(a.fragmentShader,/mix\(ground,loam,\.88\)/);
-  assert.match(a.fragmentShader,/vec3\(\.234,\.218,\.174\)/);
+  assert.match(a.fragmentShader,/float earthMask=smoothstep\(/);
+  assert.match(a.fragmentShader,/vec3\(\.235,\.206,\.146\)/);
   assert.match(a.fragmentShader,/coverMargins,vCoverXZ\/coverChunk/);
-  assert.match(b.fragmentShader,/edge>0\.0.*discard/);
+  assert.match(b.fragmentShader,/edge>\.78.*discard/);
   assert.match(a.fragmentShader,/uCityFogStrength/);
   assert.match(b.fragmentShader,/uCityFogStrength/);
   root.position.set(-2048,0,1024);

@@ -20,9 +20,56 @@ export const FISHING_ACTIVE_PHASES = Object.freeze([
 const ACTIVE_PHASE_SET = new Set(FISHING_ACTIVE_PHASES);
 
 export const FISHING_ROD_STYLES = Object.freeze({
-  'bamboo-rod': Object.freeze({ color: 0xa87a44, lengthM: 2.15 }),
-  'fiberglass-rod': Object.freeze({ color: 0x3e7d82, lengthM: 2.35 }),
-  'carbon-rod': Object.freeze({ color: 0x2d343b, lengthM: 2.55 }),
+  'bamboo-rod': Object.freeze({
+    color: 0xa87a44,
+    lengthM: 2.15,
+    action: 'soft',
+    actionLabel: '软调大弯弓',
+    bendDropFactor: 0.68,
+    controlDropRatio: 0.42,
+    controlForwardRatio: 0.48,
+    tipPullFactor: 0.22,
+    tremorScale: 1.18,
+  }),
+  'fiberglass-rod': Object.freeze({
+    color: 0x3e7d82,
+    lengthM: 2.35,
+    action: 'medium',
+    actionLabel: '弹性中调',
+    bendDropFactor: 0.56,
+    controlDropRatio: 0.26,
+    controlForwardRatio: 0.54,
+    tipPullFactor: 0.14,
+    tremorScale: 1.0,
+  }),
+  'carbon-rod': Object.freeze({
+    color: 0x2d343b,
+    lengthM: 2.55,
+    action: 'fast',
+    actionLabel: '敏锐先调',
+    bendDropFactor: 0.46,
+    controlDropRatio: 0.10,
+    controlForwardRatio: 0.64,
+    tipPullFactor: 0.08,
+    tremorScale: 0.84,
+  }),
+});
+
+export const FISHING_LINE_TONES = Object.freeze({
+  normal: Object.freeze({ color: 0xeae8cf, opacity: 0.85 }),
+  biting: Object.freeze({ color: 0xf7d98c, opacity: 0.90 }),
+  tight: Object.freeze({ color: 0xf39c4b, opacity: 0.94 }),
+  surge: Object.freeze({ color: 0xff4f38, opacity: 0.98 }),
+});
+
+const EXTRA_FISH_PALETTE = Object.freeze({
+  'yellow-catfish': 0xe2b63f,
+  'black-carp': 0x2e3a44,
+});
+
+const EXTRA_FISH_ALIASES = Object.freeze({
+  'golden-yellow-catfish': 'yellow-catfish',
+  'ink-black-carp': 'black-carp',
 });
 
 const ROD_STYLE_ALIASES = Object.freeze({
@@ -143,6 +190,8 @@ function normalizeFishingPayload(state) {
   const charge = clamp01(rod?.charge ?? state.charge ?? (phase === 'charging' ? 0.5 : 0));
   const tension = clamp01(remote?.tension ?? rod?.tension ?? state.tension ?? (phase === 'fighting' ? 0.5 : 0));
   const bend = clamp01(remote?.bend ?? rod?.bend ?? state.bend ?? (phase === 'fighting' ? Math.max(0.25, tension) : phase === 'biting' ? 0.22 : 0));
+  const telegraph = remote?.telegraph ?? state.telegraph ?? state.hudCue?.telegraph ?? null;
+  const tensionZone = state.hudCue?.tensionZone ?? state.tensionZone ?? null;
   const fishId = remote?.fishId ?? catchData?.id ?? catchData?.heldVisual ?? state.fishId ?? null;
   const weightG = remote?.weightG ?? catchData?.weightG ?? state.weightG ?? null;
   const lengthCm = catchData?.lengthCm ?? state.lengthCm ?? null;
@@ -165,6 +214,8 @@ function normalizeFishingPayload(state) {
     charge,
     tension,
     bend,
+    telegraph,
+    tensionZone,
     bobber: rod?.bobber ?? null,
     fishId,
     weightG,
@@ -197,9 +248,15 @@ export function createFishingVisuals(parentOrOptions = {}, maybeOptions = {}) {
     mat.userData.worldShared = true;
     rodMaterials.set(sku, mat);
   }
-  const lineMaterial = new THREE.LineBasicMaterial({ color: 0xeae8cf, transparent: true, opacity: 0.85 });
+  const lineMaterials = new Map();
+  for (const [toneKey, tone] of Object.entries(FISHING_LINE_TONES)) {
+    const mat = new THREE.LineBasicMaterial({ color: tone.color, transparent: true, opacity: tone.opacity });
+    mat.userData.worldShared = true;
+    lineMaterials.set(toneKey, mat);
+  }
+  const lineMaterial = lineMaterials.get('normal');
   const bobberMaterial = new THREE.MeshLambertMaterial({ color: 0xff5a3d });
-  lineMaterial.userData.worldShared = bobberMaterial.userData.worldShared = true;
+  bobberMaterial.userData.worldShared = true;
 
   const fishMaterials = new Map();
   const defaultFishMat = new THREE.MeshLambertMaterial({ color: 0x8eb8b2 });
@@ -207,6 +264,12 @@ export function createFishingVisuals(parentOrOptions = {}, maybeOptions = {}) {
   fishMaterials.set('default', defaultFishMat);
   for (const [speciesId, palette] of Object.entries(FISH_TROPHY_PALETTE)) {
     const mat = new THREE.MeshLambertMaterial({ color: palette.body });
+    mat.userData.worldShared = true;
+    fishMaterials.set(speciesId, mat);
+  }
+  for (const [speciesId, bodyHex] of Object.entries(EXTRA_FISH_PALETTE)) {
+    if (fishMaterials.has(speciesId)) continue;
+    const mat = new THREE.MeshLambertMaterial({ color: bodyHex });
     mat.userData.worldShared = true;
     fishMaterials.set(speciesId, mat);
   }
@@ -283,6 +346,10 @@ export function createFishingVisuals(parentOrOptions = {}, maybeOptions = {}) {
       elapsed: 0,
       lastPhase: 'idle',
       rippleCooldown: 0,
+      rodStyleKey: 'bamboo-rod',
+      lineTone: 'normal',
+      lineJitterAmp: 0,
+      rodMid: new THREE.Vector3(),
       rodTip: new THREE.Vector3(),
       bobberPos: new THREE.Vector3(),
     };
@@ -354,17 +421,26 @@ export function createFishingVisuals(parentOrOptions = {}, maybeOptions = {}) {
     }
     rig.rodAttr.needsUpdate = true;
     rig.rodGeometry.computeVertexNormals();
+    rig.rodMid.copy(spine[Math.floor(ROD_SEGMENTS / 2)]);
     rig.rodTip.copy(spine[ROD_SEGMENTS]);
   }
 
-  function writeLinePoints(rig, start, end, sag, castArc) {
+  function resolveLineTone(phase, tension, telegraph, tensionZone) {
+    if (telegraph === 'surge-incoming' || (phase === 'fighting' && tension >= 0.82)) return 'surge';
+    if (phase === 'fighting' && (tensionZone === 'tight' || tension > 0.68)) return 'tight';
+    if (phase === 'biting') return 'biting';
+    return 'normal';
+  }
+
+  function writeLinePoints(rig, start, end, sag, castArc, jitterAmp = 0, jitterPhase = 0, rightX = 1, rightZ = 0) {
     const attr = rig.lineAttr;
     for (let i = 0; i <= LINE_SEGMENTS; i += 1) {
       const t = i / LINE_SEGMENTS;
       const parabola = 4 * t * (1 - t);
-      const x = start.x + (end.x - start.x) * t;
-      const y = start.y + (end.y - start.y) * t - sag * parabola + castArc * parabola;
-      const z = start.z + (end.z - start.z) * t;
+      const vib = jitterAmp > 0 ? Math.sin(t * Math.PI * 3 + jitterPhase) * jitterAmp * parabola : 0;
+      const x = start.x + (end.x - start.x) * t + rightX * vib;
+      const y = start.y + (end.y - start.y) * t - sag * parabola + castArc * parabola + vib * 0.45;
+      const z = start.z + (end.z - start.z) * t + rightZ * vib;
       attr.setXYZ(i, x, y, z);
     }
     attr.needsUpdate = true;
@@ -422,6 +498,8 @@ export function createFishingVisuals(parentOrOptions = {}, maybeOptions = {}) {
       charge,
       tension,
       bend,
+      telegraph,
+      tensionZone,
       bobber: bobberData,
       fishId,
       weightG,
@@ -434,6 +512,7 @@ export function createFishingVisuals(parentOrOptions = {}, maybeOptions = {}) {
     const style = FISHING_ROD_STYLES[styleKey];
     const rodMat = rodMaterials.get(styleKey);
     if (rig.rodMesh.material !== rodMat) rig.rodMesh.material = rodMat;
+    rig.rodStyleKey = styleKey;
 
     // Right-hand basis from facing vector (right = (-faceZ, faceX))
     const rightX = -faceZ;
@@ -447,7 +526,10 @@ export function createFishingVisuals(parentOrOptions = {}, maybeOptions = {}) {
 
     const swing = phase === 'casting' ? Math.sin(castProgress * Math.PI) : 0;
     const chargeBack = phase === 'charging' ? charge : 0;
-    const fightTremor = phase === 'fighting' ? Math.sin(rig.elapsed * 28) * (0.03 + tension * 0.05) : 0;
+    const surgeWarning = telegraph === 'surge-incoming';
+    const fightTremor = phase === 'fighting'
+      ? Math.sin(rig.elapsed * (surgeWarning ? 42 : 28)) * (0.03 + tension * 0.05 + (surgeWarning ? 0.028 : 0)) * style.tremorScale
+      : (phase === 'biting' ? Math.sin(rig.elapsed * 32) * 0.018 * style.tremorScale : 0);
 
     const rodLength = style.lengthM;
     const forwardReach = phase === 'caught'
@@ -456,8 +538,9 @@ export function createFishingVisuals(parentOrOptions = {}, maybeOptions = {}) {
     const tipLift = phase === 'caught'
       ? rodLength * 0.62
       : rodLength * (0.42 + 0.45 * swing + 0.34 * chargeBack);
-    const bendDrop = bend * rodLength * 0.56;
-    const bendPullForward = bend * rodLength * 0.14;
+    const effectiveBend = clamp01(bend + (surgeWarning ? 0.08 : 0));
+    const bendDrop = effectiveBend * rodLength * style.bendDropFactor;
+    const bendPullForward = effectiveBend * rodLength * style.tipPullFactor;
 
     tip.set(
       grip.x + faceX * (forwardReach + bendPullForward) + rightX * fightTremor,
@@ -465,9 +548,9 @@ export function createFishingVisuals(parentOrOptions = {}, maybeOptions = {}) {
       grip.z + faceZ * (forwardReach + bendPullForward) + rightZ * fightTremor,
     );
     control.set(
-      grip.x + faceX * (forwardReach * 0.54),
-      grip.y + tipLift * 0.62 - bendDrop * 0.22,
-      grip.z + faceZ * (forwardReach * 0.54),
+      grip.x + faceX * (forwardReach * style.controlForwardRatio + bendPullForward * 0.35),
+      grip.y + tipLift * 0.62 - bendDrop * style.controlDropRatio,
+      grip.z + faceZ * (forwardReach * style.controlForwardRatio + bendPullForward * 0.35),
     );
 
     writeRodMesh(rig, grip, control, tip);
@@ -518,6 +601,11 @@ export function createFishingVisuals(parentOrOptions = {}, maybeOptions = {}) {
     // Fishing line
     const showLine = phase !== 'caught';
     rig.line.visible = showLine;
+    const lineTone = resolveLineTone(phase, tension, telegraph, tensionZone);
+    rig.lineTone = lineTone;
+    const nextLineMat = lineMaterials.get(lineTone) ?? lineMaterial;
+    if (rig.line.material !== nextLineMat) rig.line.material = nextLineMat;
+    rig.lineJitterAmp = 0;
     if (showLine) {
       if (phase === 'charging') {
         const lureEnd = upVec.set(rig.rodTip.x, rig.rodTip.y - 0.55, rig.rodTip.z);
@@ -530,14 +618,24 @@ export function createFishingVisuals(parentOrOptions = {}, maybeOptions = {}) {
         );
         writeLinePoints(rig, rig.rodTip, lureEnd, 0, swing * 0.75);
       } else {
-        const sag = (1 - tension) * 0.34;
-        writeLinePoints(rig, rig.rodTip, rig.bobberPos, sag, 0);
+        const sag = (1 - tension) * (surgeWarning ? 0.18 : 0.34);
+        const jitterAmp = phase === 'biting'
+          ? 0.014
+          : (phase === 'fighting' ? (0.008 + tension * 0.022 + (surgeWarning ? 0.018 : 0)) : 0);
+        const jitterFreq = surgeWarning ? 48 : phase === 'fighting' ? 34 : 26;
+        rig.lineJitterAmp = jitterAmp;
+        writeLinePoints(rig, rig.rodTip, rig.bobberPos, sag, 0, jitterAmp, rig.elapsed * jitterFreq, rightX, rightZ);
       }
     }
 
-    // Fish material & weight scaling (shared with character.mjs 8-species palette)
+    // Fish material & weight scaling (shared with character.mjs 8-species palette + V2 species accents)
     const fishInfo = resolveFishTrophyVisual(fishId || 'fish-trophy', { fishId, weightG, lengthCm });
-    const fishMat = fishMaterials.get(fishInfo?.speciesId ?? 'default') ?? defaultFishMat;
+    const extraFishKey = typeof fishId === 'string'
+      ? (Object.hasOwn(EXTRA_FISH_PALETTE, fishId) ? fishId : (EXTRA_FISH_ALIASES[fishId] ?? null))
+      : null;
+    const fishMat = (extraFishKey ? fishMaterials.get(extraFishKey) : null)
+      ?? fishMaterials.get(fishInfo?.speciesId ?? 'default')
+      ?? defaultFishMat;
     const fishScale = (fishInfo?.weightScale ?? 1) * 0.72;
 
     // Fish leap during fighting or landing arc during caught
@@ -680,8 +778,23 @@ export function createFishingVisuals(parentOrOptions = {}, maybeOptions = {}) {
       pointLights: countPointLights(),
       disposed,
       sharedGeometries: disposed ? 0 : 2,
-      sharedMaterials: disposed ? 0 : rodMaterials.size + fishMaterials.size + 2,
+      sharedMaterials: disposed ? 0 : rodMaterials.size + fishMaterials.size + lineMaterials.size + 1,
       meshCount: rigs.size * 5,
+    };
+  }
+
+  function getRigSnapshot(actorId = 'local') {
+    const rig = rigs.get(actorId);
+    if (!rig || !rig.group.visible) return null;
+    return {
+      actorId: rig.actorId,
+      rodStyleKey: rig.rodStyleKey,
+      rodAction: FISHING_ROD_STYLES[rig.rodStyleKey]?.action ?? 'soft',
+      lineTone: rig.lineTone,
+      lineColorHex: rig.line.material?.color?.getHex?.() ?? null,
+      lineJitterAmp: rig.lineJitterAmp,
+      rodMid: { x: rig.rodMid.x, y: rig.rodMid.y, z: rig.rodMid.z },
+      rodTip: { x: rig.rodTip.x, y: rig.rodTip.y, z: rig.rodTip.z },
     };
   }
 
@@ -703,7 +816,8 @@ export function createFishingVisuals(parentOrOptions = {}, maybeOptions = {}) {
     rodMaterials.clear();
     for (const mat of fishMaterials.values()) mat.dispose();
     fishMaterials.clear();
-    lineMaterial.dispose();
+    for (const mat of lineMaterials.values()) mat.dispose();
+    lineMaterials.clear();
     bobberMaterial.dispose();
   }
 
@@ -714,6 +828,7 @@ export function createFishingVisuals(parentOrOptions = {}, maybeOptions = {}) {
     hide,
     dispose,
     getState,
+    getRigSnapshot,
     evidence: getState,
   };
 }

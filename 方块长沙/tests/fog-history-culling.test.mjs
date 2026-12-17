@@ -71,7 +71,7 @@ async function fixtureRun(culling) {
   };
   try {
     let scene, camera;
-    const world = await createWorld({...config,fogCullHistoryChunks:culling,rendererFactory:()=>({
+    const world = await createWorld({...config,fogCullHistoryChunks:culling,visualDetails:{artProfile:'legacy-gen1'},rendererFactory:()=>({
       shadowMap:{},xr:{enabled:false},capabilities:{getMaxAnisotropy:()=>1},
       state:{buffers:{depth:{getReversed:()=>false}}},getRenderTarget:()=>null,
       getActiveCubeFace:()=>0,getActiveMipmapLevel:()=>0,getClearColor:color=>color.setHex(0),

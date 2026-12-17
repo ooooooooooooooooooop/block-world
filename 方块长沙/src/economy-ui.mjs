@@ -8,7 +8,8 @@ import { BARBER_SERVICES, BARBER_SHOP, FASHION_ITEMS, SERVICE_SHOPS } from './fa
 import { CHARACTER_V2_OPTIONS } from './character-creator-v2.mjs';
 import { getMarketSpecies, quoteCatch, quoteFishMarketV2 } from './fish-market.mjs';
 import { FISHING_CATCH_POOL_V2 } from './fishing-catalog.mjs';
-import { NIGHT_MARKET_MENU, NIGHT_MARKET_STALL, quoteNightMarketOrder } from './night-market.mjs';
+import { getNightMarketRushWave, NIGHT_MARKET_MENU, NIGHT_MARKET_STALL, quoteNightMarketOrder } from './night-market.mjs';
+import { FURNITURE_CATALOG } from './home-furniture.mjs';
 import { getLocale, localizedPack, localizedText, message, t } from './i18n.mjs';
 import { requiresRentalShop } from './rental-shop.mjs';
 import { compareVehicles } from './phone-app-features.mjs';
@@ -407,7 +408,8 @@ export function createEconomyUi({
   }
 
   function renderNightMarket(usable, action) {
-    const { atNightMarket } = getLocationContext();
+    const { atNightMarket, hour, weather } = getLocationContext();
+    const rush = Number.isFinite(hour) ? getNightMarketRushWave({ hour, weather }) : null;
     const item = NIGHT_MARKET_MENU[nightOrder.itemId];
     // The actual debit always quotes again with the player's live position.
     const quote = quoteNightMarketOrder({ ...nightOrder, playerPos: NIGHT_MARKET_STALL });
@@ -415,6 +417,7 @@ export function createEconomyUi({
       <select data-food-field="${field}">${choices.map(([id, option]) => `<option value="${id}"${id === nightOrder[field] ? ' selected' : ''}>${escape(t(option.name))}</option>`).join('')}</select></label>` : '';
     const tickets = Object.values(snapshot?.nightMarketTickets ?? {}).filter(ticket => ticket.status !== 'eaten');
     return `<article class="economy-card"><h3>${escape(t('坡子街夜市小吃'))}</h3>
+      ${rush?.active ? `<p class="economy-note">${escape(t(`🌙 夜市爆单时段（约剩 ${Math.ceil(rush.remainingSec)} 秒）：双拼/三拼小单享 2%–3% 现做加奖，不强推不锁单。`))}</p>` : ''}
       ${select('itemId', '小吃', Object.entries(NIGHT_MARKET_MENU))}
       ${select('portionId', '份量', Object.entries(item.portions))}
       ${select('spiceId', '辣度', Object.entries(item.spices))}
@@ -847,10 +850,21 @@ export function createEconomyUi({
         <span>${escape(t(HOUSING_CATALOG[location.homeId].name))}</span>
         ${control('home-locate', location.homeId, '查看位置')}
         ${control('garage-reclaim', purchaseId, '免费取回保管车', !usable)}</article>`).join('') : '';
+    const furnitureRows = inShop ? Object.values(FURNITURE_CATALOG).map(item => {
+      const owned = (snapshot?.inventory?.[item.id] ?? 0) > 0;
+      const canBuy = usable && getLocationContext().atShop === true && !owned && (snapshot?.balance ?? 0) >= item.price;
+      return `<article class="economy-card">
+        <h4>${escape(t(item.name))}</h4>
+        <p><strong>${escape(formatCoins(item.price))}</strong> · ${item.dimensions.width}×${item.dimensions.depth}×${item.dimensions.height}m</p>
+        <div class="economy-actions">${control('purchase', item.id, owned ? '已购置' : '购置家具', !canBuy)}</div>
+      </article>`;
+    }).join('') : '';
     return `<section id="${inShop ? 'housing-market' : 'private-garage'}" class="economy-section">
       <h3>${escape(t(inShop ? '长沙安家（租房/买房）' : '私家车库'))}</h3>
       ${!inShop && snapshot?.homeSpawnId ? control('home-spawn', 'default', '使用免费出生点', !usable) : ''}
-      <div class="economy-grid">${homeRows}${custody}</div></section>`;
+      <div class="economy-grid">${homeRows}${custody}</div>
+      ${inShop ? `<h4>${escape(t('小窝家具（26 件 · 1:1 长沙市价）'))}</h4><div class="economy-grid">${furnitureRows}</div>` : ''}
+      </section>`;
   }
 
   function renderLedger(titleId = 'economy-ledger-title') {

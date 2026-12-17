@@ -199,7 +199,7 @@ function applyStyles(element, styles) {
 }
 
 /**
- * G4 实时摄影与画质调校后台面板（默认隐藏、退居后台可选工具，零侵入漫游体验）。
+ * G4 实时摄影与画质调校后台面板（默认隐藏、退居后台可选工具，零侵入主玩法界面）。
  * 在无 DOM（Node 测试）环境下安全降级无报错。
  */
 export function createG4CinemaHud(options = {}) {

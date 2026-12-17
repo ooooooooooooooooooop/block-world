@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { catenaryOrdinate } from './arch-bridges.mjs';
+import { resolveBridgeNightProgram, sampleBridgeNightState } from './bridge-night-program.mjs';
 import { clamp } from './util/geom.mjs';
 
 export const BRIDGE_VOXEL_USER_DATA = Object.freeze({
@@ -666,10 +667,22 @@ export function createBridgeVoxelDetailLayer({
   piers = null,
   qualityTier = 'high',
   nightFactor = 0,
+  bridgeId = null,
+  era = null,
+  nightProgram = null,
 } = {}) {
   const group = new THREE.Group();
   group.name = 'bridge-voxel-detail-layer';
   markDecorative(group);
+
+  const resolvedProgram = resolveBridgeNightProgram({
+    id: bridgeId,
+    era,
+    nightProgram,
+  });
+  const lampDayColor = new THREE.Color(resolvedProgram.lampDayHex);
+  const lampNightColor = new THREE.Color(resolvedProgram.lampNightHex);
+  const lampEmissiveColor = new THREE.Color(resolvedProgram.lampHex);
 
   const normalizedSpans = Array.isArray(bridgeSpans)
     ? bridgeSpans.map(normalizeSpan).filter(Boolean)
@@ -693,8 +706,8 @@ export function createBridgeVoxelDetailLayer({
   });
 
   const lampHeadMaterial = new THREE.MeshStandardMaterial({
-    color: COLORS.lampDay.clone(),
-    emissive: COLORS.lampEmissive.clone(),
+    color: lampDayColor.clone(),
+    emissive: lampEmissiveColor.clone(),
     emissiveIntensity: 0,
     roughness: 0.25,
     metalness: 0.05,
@@ -703,6 +716,7 @@ export function createBridgeVoxelDetailLayer({
 
   let currentQuality = normalizeQualityTier(qualityTier);
   let currentNight = clamp(Number.isFinite(nightFactor) ? nightFactor : 0, 0, 1);
+  let currentTimeSec = 0;
   let disposed = false;
 
   const meshes = {
@@ -718,10 +732,15 @@ export function createBridgeVoxelDetailLayer({
     lamps: 0,
   };
 
-  function applyNightLighting(factor) {
+  function applyNightLighting(factor, timeSec = currentTimeSec) {
     currentNight = clamp(Number.isFinite(factor) ? factor : currentNight, 0, 1);
-    lampHeadMaterial.emissiveIntensity = currentNight * BRIDGE_LAMP_HDR_EMISSIVE;
-    lampHeadMaterial.color.copy(COLORS.lampDay).lerp(COLORS.lampNight, currentNight);
+    currentTimeSec = Number.isFinite(timeSec) ? timeSec : currentTimeSec;
+    const state = sampleBridgeNightState(resolvedProgram, {
+      nightFactor: currentNight,
+      timeSec: currentTimeSec,
+    });
+    lampHeadMaterial.emissiveIntensity = state.lampEmissiveIntensity;
+    lampHeadMaterial.color.copy(lampDayColor).lerp(lampNightColor, currentNight);
     lampHeadMaterial.needsUpdate = false;
   }
 
@@ -758,7 +777,9 @@ export function createBridgeVoxelDetailLayer({
   rebuild(currentQuality);
   applyNightLighting(currentNight);
 
-  function update({ nightFactor: nextNight, qualityTier: nextQuality } = {}) {
+  function update(options = {}) {
+    const { nightFactor: nextNight, qualityTier: nextQuality, timeSec } =
+      options && typeof options === 'object' ? options : {};
     if (disposed) return;
     if (nextQuality != null) {
       const normalized = normalizeQualityTier(nextQuality);
@@ -766,8 +787,8 @@ export function createBridgeVoxelDetailLayer({
         rebuild(normalized);
       }
     }
-    if (nextNight != null) {
-      applyNightLighting(nextNight);
+    if (nextNight != null || timeSec != null) {
+      applyNightLighting(nextNight, timeSec);
     }
   }
 
@@ -782,6 +803,7 @@ export function createBridgeVoxelDetailLayer({
       qualityTier: currentQuality,
       nightFactor: currentNight,
       lampEmissiveIntensity: lampHeadMaterial.emissiveIntensity,
+      nightProgram: resolvedProgram,
       counts: {
         masonry: masonryCount,
         lampPoles: lampPoleCount,

@@ -2,11 +2,96 @@ import {COURT_TRANSIT} from './wuyi-transit.mjs';
 
 const undergroundSpaces=new Set(COURT_TRANSIT.rooms.map(room=>room.id));
 const undergroundMix=Object.freeze({air:.22,room:.86,road:0,crowd:0,water:0,foliage:0,rain:0});
+const clamp=(value,min,max)=>Number.isFinite(value)?Math.max(min,Math.min(max,value)):min;
+const smoothstep=(edge0,edge1,x)=>{
+  const t=clamp((x-edge0)/Math.max(1e-6,edge1-edge0),0,1);
+  return t*t*(3-2*t);
+};
 
-export function wuyiUndergroundSoundscape(position,support) {
-  if(support?.acoustics?.enclosure!=='interior'||!undergroundSpaces.has(support.spaceId)||
-    !Number.isFinite(position.y-support.y)||Math.abs(position.y-support.y)>=2)return null;
-  return {profile:'wuyi-underground',weight:1,mix:undergroundMix};
+export function wuyiUndergroundSoundscape(position,support,options={}) {
+  if(!position||typeof position!=='object'||!support||typeof support!=='object')return null;
+  if(support.acoustics?.enclosure!=='interior'||typeof support.spaceId!=='string'||!undergroundSpaces.has(support.spaceId)||
+    typeof position.y!=='number'||typeof support.y!=='number'||!Number.isFinite(position.y)||!Number.isFinite(support.y)||
+    Math.abs(position.y-support.y)>=2)return null;
+  const verticalDelta=Math.abs(position.y-support.y);
+  const depthFactor=clamp(1-verticalDelta/2,0,1);
+  const isPortal=support.spaceId.includes('portal');
+  const opts=options&&typeof options==='object'?options:{};
+  const portalProximity=typeof opts.portalProximity==='number'&&Number.isFinite(opts.portalProximity)
+    ?clamp(opts.portalProximity,0,1)
+    :(isPortal?.35:0);
+  const enclosureStrength=clamp(depthFactor*(1-.42*portalProximity),0,1);
+  const reverb=Object.freeze({
+    decaySeconds:Number((.62+.83*enclosureStrength).toFixed(3)),
+    enterFadeSeconds:Number((.32+.18*enclosureStrength).toFixed(3)),
+    exitFadeSeconds:Number((.55+.42*enclosureStrength).toFixed(3)),
+    dampingHz:Math.round(240-75*enclosureStrength),
+    wetness:Number((.36+.52*enclosureStrength).toFixed(3)),
+    portalProximity:Number(portalProximity.toFixed(3)),
+  });
+  return {profile:'wuyi-underground',weight:1,mix:undergroundMix,reverb};
+}
+
+const RAIN_SURFACE_PRESETS=Object.freeze({
+  default:Object.freeze({bandpassHz:1100,bandpassQ:.55,lowpassHz:2200,foliageRustleHz:2100,foliageGainScale:1,highFreqCrispness:.5}),
+  stone:Object.freeze({bandpassHz:1850,bandpassQ:.72,lowpassHz:3400,foliageRustleHz:2150,foliageGainScale:1,highFreqCrispness:.92}),
+  asphalt:Object.freeze({bandpassHz:1580,bandpassQ:.65,lowpassHz:3050,foliageRustleHz:2150,foliageGainScale:1,highFreqCrispness:.78}),
+  pavement:Object.freeze({bandpassHz:1680,bandpassQ:.68,lowpassHz:3200,foliageRustleHz:2150,foliageGainScale:1,highFreqCrispness:.84}),
+  hard:Object.freeze({bandpassHz:1720,bandpassQ:.70,lowpassHz:3250,foliageRustleHz:2150,foliageGainScale:1,highFreqCrispness:.86}),
+  wood:Object.freeze({bandpassHz:1260,bandpassQ:.82,lowpassHz:2350,foliageRustleHz:2150,foliageGainScale:1.05,highFreqCrispness:.45}),
+  grass:Object.freeze({bandpassHz:1420,bandpassQ:.48,lowpassHz:2450,foliageRustleHz:2550,foliageGainScale:1.28,highFreqCrispness:.35}),
+  foliage:Object.freeze({bandpassHz:1480,bandpassQ:.46,lowpassHz:2520,foliageRustleHz:2650,foliageGainScale:1.34,highFreqCrispness:.32}),
+});
+
+export function rainSurfaceProfile(input) {
+  const opts=input&&typeof input==='object'?input:{};
+  const {surface=null,foliageWeight=0,enclosure='outdoor'}=opts;
+  const key=typeof surface==='string'&&Object.hasOwn(RAIN_SURFACE_PRESETS,surface)?surface:'default';
+  const preset=RAIN_SURFACE_PRESETS[key];
+  const foliage=typeof foliageWeight==='number'?clamp(foliageWeight,0,1):0;
+  const interior=enclosure==='interior';
+  const lowpassHz=interior?650:Math.round(preset.lowpassHz+foliage*180);
+  const bandpassHz=interior?Math.round(preset.bandpassHz*.68):Math.round(preset.bandpassHz+foliage*140);
+  const foliageRustleHz=interior?1600:Math.round(preset.foliageRustleHz+foliage*220);
+  return Object.freeze({
+    surface:key,
+    bandpassHz,
+    bandpassQ:preset.bandpassQ,
+    lowpassHz,
+    foliageRustleHz,
+    foliageGainScale:Number((interior?.55:preset.foliageGainScale+foliage*.18).toFixed(3)),
+    highFreqCrispness:Number((interior?.12:preset.highFreqCrispness*(1-.25*foliage)).toFixed(3)),
+  });
+}
+
+const WATERFRONT_PLACE_IDS=new Set([
+  'xiangjiang-waterfront','dufu-pavilion','orange-isle','gongji-tower','jiangshen-temple',
+  'isle-customs','isle-entry','isle-mobil','isle-tang','isle-tip','isle-wangjiang',
+]);
+
+export function waterfrontWaveProfile(input) {
+  const opts=input&&typeof input==='object'?input:{};
+  const {windSpeed=0,distance=0,maxDistance=120,placeId=null}=opts;
+  const safeWind=typeof windSpeed==='number'&&Number.isFinite(windSpeed)?windSpeed:0;
+  const windNorm=clamp(safeWind/14,0,1);
+  const safeMax=typeof maxDistance==='number'&&Number.isFinite(maxDistance)&&maxDistance>0?maxDistance:120;
+  const clampedDist=typeof distance==='number'&&Number.isFinite(distance)&&distance>0?distance:0;
+  const proximity=1-smoothstep(0,safeMax,clampedDist);
+  const lapDepth=clamp(proximity*(.35+.65*windNorm),0,1);
+  const centerHz=Math.round(760-440*lapDepth);
+  const filterQ=Number((.45+.33*windNorm*proximity).toFixed(3));
+  const lfoHz=Number((.18+.16*windNorm*proximity).toFixed(3));
+  const gainScale=Number((.85+.35*lapDepth).toFixed(3));
+  return Object.freeze({
+    windNorm:Number(windNorm.toFixed(3)),
+    proximity:Number(proximity.toFixed(3)),
+    lapDepth:Number(lapDepth.toFixed(3)),
+    centerHz,
+    filterQ,
+    lfoHz,
+    gainScale,
+    isWaterfront:typeof placeId==='string'&&WATERFRONT_PLACE_IDS.has(placeId),
+  });
 }
 
 // Radii and mix levels are artistic estimates around existing public anchors.

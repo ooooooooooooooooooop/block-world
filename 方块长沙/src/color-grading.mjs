@@ -17,6 +17,129 @@ const presets = {
 const {clamp, smoothstep, lerp} = THREE.MathUtils;
 const luma = [.2126,.7152,.0722];
 
+const GEN5_CINEMATIC_KEYFRAMES = Object.freeze([
+  // 00:00 Deep Night: cool shadow indigo, warm streetlight highlight
+  { hour: 0.0,  lift: [0.004, 0.007, 0.014], gamma: 1.015, gain: [0.985, 0.996, 1.032], saturation: 0.98, hue: -2, cool: 0.028, warm: 0.016, shoulderStart: 0.72, shoulderStrength: 0.36 },
+  // 05:25 Dawn: cool slate shadows, rose-amber horizon highlights
+  { hour: 5.25, lift: [0.006, 0.008, 0.014], gamma: 1.022, gain: [1.018, 0.998, 1.006], saturation: 0.96, hue: -1, cool: 0.024, warm: 0.024, shoulderStart: 0.72, shoulderStrength: 0.34 },
+  // 06:50 Morning Xiangjiang Mist: soft cyan shadows, warm morning sun
+  { hour: 6.5,  lift: [0.004, 0.006, 0.009], gamma: 1.018, gain: [1.022, 1.004, 0.984], saturation: 0.92, hue: -1, cool: 0.015, warm: 0.022, shoulderStart: 0.74, shoulderStrength: 0.30 },
+  // 08:30 Clear Morning
+  { hour: 8.5,  lift: [0.002, 0.004, 0.006], gamma: 1.012, gain: [1.012, 1.002, 0.988], saturation: 0.90, hue: -1, cool: 0.012, warm: 0.018, shoulderStart: 0.75, shoulderStrength: 0.28 },
+  // 12:00 Midday Daylight: clean neutral-cool shadow, gentle warm highlight
+  { hour: 12.0, lift: [0.000, 0.001, 0.002], gamma: 1.000, gain: [1.000, 1.000, 0.995], saturation: 0.88, hue: 0,  cool: 0.010, warm: 0.014, shoulderStart: 0.76, shoulderStrength: 0.26 },
+  // 17:00 Golden Hour: cool shadow separation, rich golden highlights
+  { hour: 17.0, lift: [0.003, 0.004, 0.008], gamma: 1.020, gain: [1.036, 1.002, 0.958], saturation: 0.95, hue: 1,  cool: 0.016, warm: 0.032, shoulderStart: 0.70, shoulderStrength: 0.38 },
+  // 17:75 Fire-Cloud Sunset Peak: deep cobalt shadows, fiery amber-coral highlights
+  { hour: 17.75,lift: [0.005, 0.005, 0.012], gamma: 1.028, gain: [1.048, 0.994, 0.936], saturation: 0.99, hue: 2,  cool: 0.022, warm: 0.040, shoulderStart: 0.68, shoulderStrength: 0.42 },
+  // 18:50 Blue Hour: velvety cobalt shadows, warm tungsten/amber city highlights
+  { hour: 18.5, lift: [0.006, 0.008, 0.016], gamma: 1.024, gain: [1.008, 0.992, 1.024], saturation: 0.97, hue: -2, cool: 0.030, warm: 0.028, shoulderStart: 0.70, shoulderStrength: 0.38 },
+  // 19:25 Early Night
+  { hour: 19.25,lift: [0.005, 0.008, 0.015], gamma: 1.018, gain: [1.008, 0.996, 1.004], saturation: 0.98, hue: -2, cool: 0.029, warm: 0.024, shoulderStart: 0.72, shoulderStrength: 0.36 },
+  // 21:00 Night
+  { hour: 21.0, lift: [0.004, 0.007, 0.014], gamma: 1.015, gain: [0.985, 0.996, 1.032], saturation: 0.98, hue: -2, cool: 0.028, warm: 0.016, shoulderStart: 0.72, shoulderStrength: 0.36 },
+]);
+
+function normalizeGradeHour(hour) {
+  if (typeof hour !== 'number' || !Number.isFinite(hour)) return 12;
+  return ((hour % 24) + 24) % 24;
+}
+
+export function resolveCinematicGradeRecipe(hour = 12, weather = 'clear') {
+  const h = normalizeGradeHour(hour);
+  const n = GEN5_CINEMATIC_KEYFRAMES.length;
+  let prev = GEN5_CINEMATIC_KEYFRAMES[n - 1];
+  let next = GEN5_CINEMATIC_KEYFRAMES[0];
+  let span = 24 - prev.hour + next.hour;
+  let offset = h >= prev.hour ? h - prev.hour : 24 - prev.hour + h;
+  for (let i = 0; i < n - 1; i++) {
+    const a = GEN5_CINEMATIC_KEYFRAMES[i];
+    const b = GEN5_CINEMATIC_KEYFRAMES[i + 1];
+    if (h >= a.hour && h < b.hour) {
+      prev = a;
+      next = b;
+      span = b.hour - a.hour;
+      offset = h - a.hour;
+      break;
+    }
+  }
+  const t = smoothstep(offset / Math.max(span, 1e-6), 0, 1);
+  const lift = [0, 1, 2].map(i => lerp(prev.lift[i], next.lift[i], t));
+  const gain = [0, 1, 2].map(i => lerp(prev.gain[i], next.gain[i], t));
+  let saturation = lerp(prev.saturation, next.saturation, t);
+  let cool = lerp(prev.cool, next.cool, t);
+  let warm = lerp(prev.warm, next.warm, t);
+  const gamma = lerp(prev.gamma, next.gamma, t);
+  const hue = lerp(prev.hue, next.hue, t);
+  const shoulderStart = lerp(prev.shoulderStart, next.shoulderStart, t);
+  const shoulderStrength = lerp(prev.shoulderStrength, next.shoulderStrength, t);
+
+  if (weather === 'mist') {
+    saturation *= 0.90;
+    cool += 0.004;
+  } else if (weather === 'rain') {
+    saturation *= 0.94;
+    cool += 0.008;
+    warm *= 0.72;
+  }
+  return { lift, gamma, gain, saturation, hue, cool, warm, shoulderStart, shoulderStrength };
+}
+
+function applyShoulderCompression(value, start, strength) {
+  if (value <= start || strength <= 0) return value;
+  const span = 1 - start;
+  if (span <= 1e-6) return value;
+  const u = (value - start) / span;
+  const compressed = (u * (1 + strength)) / (1 + strength * u);
+  return start + span * compressed;
+}
+
+export function buildCinematicGradeLutData(options = {}) {
+  const { hour = 12, weather = 'clear' } = options ?? {};
+  const recipe = resolveCinematicGradeRecipe(hour, weather);
+  const data = new Uint16Array(LUT_SIZE ** 3 * 4);
+  const angle = THREE.MathUtils.degToRad(recipe.hue);
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const input = [0, 0, 0], color = [0, 0, 0];
+  for (let b = 0, offset = 0; b < LUT_SIZE; b++) {
+    for (let g = 0; g < LUT_SIZE; g++) {
+      for (let r = 0; r < LUT_SIZE; r++) {
+        input[0] = r / (LUT_SIZE - 1);
+        input[1] = g / (LUT_SIZE - 1);
+        input[2] = b / (LUT_SIZE - 1);
+        for (let c = 0; c < 3; c++) {
+          const base = clamp((input[c] + recipe.lift[c] * (1 - input[c])) ** (1 / recipe.gamma) * recipe.gain[c], 0, 1);
+          color[c] = applyShoulderCompression(base, recipe.shoulderStart, recipe.shoulderStrength);
+        }
+        const y = color[0] * luma[0] + color[1] * luma[1] + color[2] * luma[2];
+        const u = color[2] - y, v = color[0] - y;
+        const blue = (cos * u - sin * v) * recipe.saturation;
+        const red = (sin * u + cos * v) * recipe.saturation;
+        const shadow = recipe.cool * smoothstep(y, 0, 0.08) * (1 - smoothstep(y, 0.07, 0.52));
+        const highlight = recipe.warm * smoothstep(y, 0.4, 1);
+        color[0] = y + red - shadow * 0.46 + highlight;
+        color[1] = y - (red * luma[0] + blue * luma[2]) / luma[1] + shadow * 0.08 + highlight * 0.38;
+        color[2] = y + blue + shadow - highlight * 0.48;
+        for (const value of color) data[offset++] = THREE.DataUtils.toHalfFloat(clamp(value, 0, 1));
+        data[offset++] = 0x3c00;
+      }
+    }
+  }
+  return data;
+}
+
+export function makeCinematicColorLut(hour = 12, weather = 'clear') {
+  const safeWeather = weather === 'mist' || weather === 'rain' ? weather : 'clear';
+  const data = buildCinematicGradeLutData({ hour, weather: safeWeather });
+  const texture = new THREE.Data3DTexture(data, LUT_SIZE, LUT_SIZE, LUT_SIZE);
+  texture.name = `city-lut-gen5-${normalizeGradeHour(hour).toFixed(2)}-${safeWeather}`;
+  texture.format = THREE.RGBAFormat;
+  texture.type = THREE.HalfFloatType;
+  texture.minFilter = texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 export function makeColorLut(name, overrideRecipe = null) {
   const recipe = overrideRecipe ?? (Object.hasOwn(presets,name) && presets[name]);
   if (!recipe) throw new RangeError(`Unknown colour grade: ${name}`);
@@ -178,7 +301,11 @@ export function createColorGrading(renderer) {
       uniforms.cityLutEnabled.value=lutEnabled;
       blend=undefined;
       if (!lutEnabled) return;
-      const nextProfileKey = (artProfileConfig?.profileId === 'route-b-2024' || artProfileConfig?.profileId === 'next-gen4-preview')
+      const nextProfileKey = (
+        artProfileConfig?.profileId === 'route-b-2024' ||
+        artProfileConfig?.profileId === 'next-gen4-preview' ||
+        artProfileConfig?.profileId === 'next-gen5-dusk-preview'
+      )
         ? artProfileConfig.profileId
         : 'legacy-gen1';
       if (textures && nextProfileKey !== activeProfileKey) {
@@ -187,11 +314,57 @@ export function createColorGrading(renderer) {
       }
       if (!textures) {
         activeProfileKey = nextProfileKey;
-        const activeRecipes = resolveLutRecipes(artProfileConfig);
-        textures=Object.fromEntries(Object.keys(presets).map(name=>[name,makeColorLut(name, activeRecipes[name])]));
+        if (nextProfileKey === 'next-gen5-dusk-preview') {
+          textures = {};
+          for (const kf of GEN5_CINEMATIC_KEYFRAMES) {
+            textures[`h_${kf.hour}`] = makeCinematicColorLut(kf.hour, 'clear');
+          }
+          const rainNightLut = artProfileConfig?.rainNight?.lut ?? presets['rain-night'];
+          textures['rain-night'] = makeColorLut('rain-night', rainNightLut);
+        } else {
+          const activeRecipes = resolveLutRecipes(artProfileConfig);
+          textures=Object.fromEntries(Object.keys(presets).map(name=>[name,makeColorLut(name, activeRecipes[name])]));
+        }
         // Allocate the whole resident set once, so time transitions require no
         // uploads and the byte count includes every resident cube.
         for (const texture of Object.values(textures)) renderer.initTexture?.(texture);
+      }
+      if (activeProfileKey === 'next-gen5-dusk-preview') {
+        const fallbackHour = sample?.time === 'morning' ? 8.5 : sample?.time === 'sunset' ? 17.5 : sample?.time === 'night' ? 21 : 12;
+        const h = normalizeGradeHour(Number.isFinite(sample?.hour) ? sample.hour : fallbackHour);
+        const n = GEN5_CINEMATIC_KEYFRAMES.length;
+        let prev = GEN5_CINEMATIC_KEYFRAMES[n - 1];
+        let next = GEN5_CINEMATIC_KEYFRAMES[0];
+        let span = 24 - prev.hour + next.hour;
+        let offset = h >= prev.hour ? h - prev.hour : 24 - prev.hour + h;
+        for (let i = 0; i < n - 1; i++) {
+          const a = GEN5_CINEMATIC_KEYFRAMES[i];
+          const b = GEN5_CINEMATIC_KEYFRAMES[i + 1];
+          if (h >= a.hour && h < b.hour) {
+            prev = a;
+            next = b;
+            span = b.hour - a.hour;
+            offset = h - a.hour;
+            break;
+          }
+        }
+        const weight = smoothstep(offset / Math.max(span, 1e-6), 0, 1);
+        const nightFactor =
+          h < 4.5 || h >= 19.5
+            ? 1
+            : h < 6.5
+              ? 1 - smoothstep(h, 4.5, 6.5)
+              : h >= 17.5
+                ? smoothstep(h, 17.5, 19.5)
+                : 0;
+        const rainWeight = sample?.weather === 'rain' ? nightFactor : 0;
+        blend = { a: `h_${prev.hour}`, b: `h_${next.hour}`, weight, rainWeight };
+        uniforms.cityLutA.value = textures[blend.a];
+        uniforms.cityLutB.value = textures[blend.b];
+        uniforms.cityLutRain.value = textures['rain-night'];
+        uniforms.cityLutBlend.value = blend.a === blend.b ? 0 : blend.weight;
+        uniforms.cityLutRainBlend.value = blend.rainWeight;
+        return;
       }
       blend=gradingBlend(sample);
       uniforms.cityLutA.value=textures[blend.a] ?? textures.day;

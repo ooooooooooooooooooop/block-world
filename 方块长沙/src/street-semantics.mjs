@@ -4,7 +4,28 @@ const DECORATIVE_USER_DATA = Object.freeze({
   decorative: true,
   decorativeVisual: true,
   derivedFrom: 'road-network',
+  estimated: true,
 });
+
+// Estimated GB 5768.3 / Changsha municipal ground marking dimensions:
+// - Pedestrian crossing warning diamond: 3.0m long x 1.5m wide, 0.18m stroke, placed ~11m upstream of stop line.
+// - Motor/non-motor bike-lane dashed divider: 2.0m dash / 4.0m pitch, 0.15m wide, inset 1.65m from carriageway edge.
+// - School/hospital slow-zone pavement band: 6.4m zone with amber/medical-blue frame, transverse rumble dashes & cross/bars.
+const SEMANTIC_MARKING_SPECS = Object.freeze({
+  diamondLength: 3.0,
+  diamondWidth: 1.5,
+  diamondStroke: 0.18,
+  diamondLeadFromStop: 9.5,
+  bikeLaneInset: 1.65,
+  bikeDashLength: 2.0,
+  bikeDashPitch: 4.0,
+  bikeDashWidth: 0.15,
+  slowZoneLength: 6.4,
+  estimated: true,
+});
+
+const SCHOOL_NAME_RE = /(学校|小学|中学|附小|附中|学院|大学|幼儿园|school|college)/i;
+const HOSPITAL_NAME_RE = /(医院|卫生院|诊所|急救|妇幼|湘雅|hospital|clinic)/i;
 
 const NOOP_RAYCAST = () => {};
 
@@ -209,8 +230,18 @@ function normalizeRoads(rawRoads) {
     }
     if (segments.length === 0 || totalLength < 1.5) continue;
 
+    const tags = road.sourceTags && typeof road.sourceTags === 'object' ? road.sourceTags : {};
+    const hasCycleway =
+      Boolean(tags.cycleway && tags.cycleway !== 'no') ||
+      Boolean(tags['cycleway:left'] && tags['cycleway:left'] !== 'no') ||
+      Boolean(tags['cycleway:right'] && tags['cycleway:right'] !== 'no') ||
+      Boolean(Array.isArray(road.crossSection?.bands) && road.crossSection.bands.some((b) => b && b.role === 'cycleway'));
+
     out.push({
       sourceId,
+      name: typeof road.name === 'string' ? road.name : '',
+      sourceTags: tags,
+      hasCycleway,
       kind,
       isMajor,
       width,
@@ -749,6 +780,7 @@ function pointNearOtherCarriageway(px, pz, selfRoad, roads, margin) {
 export function createStreetSemanticsLayer({
   roads: rawRoads = [],
   crossings: rawCrossings = [],
+  slowZones: rawSlowZones = [],
   sampleGroundY,
   qualityTier: initialTier = 'high',
   originX = 0,
@@ -758,6 +790,8 @@ export function createStreetSemanticsLayer({
   let currentGlow = 0;
   let currentWeather = 'clear';
   let disposed = false;
+  const safeOriginX = Number.isFinite(originX) ? originX : 0;
+  const safeOriginZ = Number.isFinite(originZ) ? originZ : 0;
 
   const groundAt = (x, z, fallbackY = 0) => {
     if (typeof sampleGroundY === 'function') {
@@ -777,13 +811,19 @@ export function createStreetSemanticsLayer({
   const signalHeadItems = [];
 
   const crosswalkRecords = [];
+  const slowZoneRecords = [];
   const markedRoadIds = new Set();
 
   let treePitCount = 0;
   let curbCount = 0;
   let signalPoleCount = 0;
+  let pedestrianDiamondCount = 0;
+  let bikeLaneDashCount = 0;
+  let slowZoneCount = 0;
 
   function addFlatMarking(wx, wz, fallbackY, tx, tz, width, length, color, tier = 0) {
+    if (!Number.isFinite(wx) || !Number.isFinite(wz) || !Number.isFinite(tx) || !Number.isFinite(tz)) return;
+    if (!Number.isFinite(width) || !Number.isFinite(length) || width <= 0 || length <= 0) return;
     const yaw = Math.atan2(tx, tz);
     const halfLen = length * 0.5;
     const yFront = groundAt(wx + tx * halfLen, wz + tz * halfLen, fallbackY);
@@ -793,9 +833,9 @@ export function createStreetSemanticsLayer({
     const pitch = length > 0.1 ? -Math.atan2(yFront - yBack, length) : 0;
 
     markingItems.push({
-      x: wx - originX,
+      x: wx - safeOriginX,
       y,
-      z: wz - originZ,
+      z: wz - safeOriginZ,
       rx: pitch,
       ry: yaw,
       rz: 0,
@@ -807,6 +847,99 @@ export function createStreetSemanticsLayer({
     });
   }
 
+  // GB 5768.3 white pedestrian-crossing advance warning diamond (4 oblique strokes).
+  function addPedestrianWarningDiamond(wx, wz, fallbackY, tx, tz, tier = 1) {
+    const nx = -tz;
+    const nz = tx;
+    const halfL = SEMANTIC_MARKING_SPECS.diamondLength * 0.5;
+    const halfW = SEMANTIC_MARKING_SPECS.diamondWidth * 0.5;
+    const stroke = SEMANTIC_MARKING_SPECS.diamondStroke;
+    const vertices = [
+      [wx + tx * halfL, wz + tz * halfL],
+      [wx + nx * halfW, wz + nz * halfW],
+      [wx - tx * halfL, wz - tz * halfL],
+      [wx - nx * halfW, wz - nz * halfW],
+    ];
+    for (let i = 0; i < 4; i++) {
+      const [ax, az] = vertices[i];
+      const [bx, bz] = vertices[(i + 1) % 4];
+      const dx = bx - ax;
+      const dz = bz - az;
+      const edgeLen = Math.hypot(dx, dz);
+      if (edgeLen < EPS) continue;
+      addFlatMarking(
+        (ax + bx) * 0.5,
+        (az + bz) * 0.5,
+        fallbackY,
+        dx / edgeLen,
+        dz / edgeLen,
+        stroke,
+        edgeLen + 0.04,
+        0xf5f8fc,
+        tier
+      );
+    }
+    pedestrianDiamondCount += 1;
+  }
+
+  // School / hospital slow-zone pavement warning markings (authored-local or estimated-road-tag).
+  function emitSlowZoneMarking({ id, kind, x, z, fallbackY, tx, tz, road, provenance }) {
+    const nx = -tz;
+    const nz = tx;
+    const zoneLen = SEMANTIC_MARKING_SPECS.slowZoneLength;
+    const frameW = clamp(road.width - 1.2, 2.4, 5.4);
+    const isHospital = kind === 'hospital';
+    const primaryColor = isHospital ? 0x4da6ff : 0xf5b82e;
+    const accentColor = 0xf7f9fb;
+
+    // Outer longitudinal warning frame lines
+    for (const side of [-1, 1]) {
+      addFlatMarking(x + nx * (frameW * 0.5) * side, z + nz * (frameW * 0.5) * side, fallbackY, tx, tz, 0.18, zoneLen, primaryColor, 1);
+    }
+    // Leading & trailing transverse bars
+    for (const dir of [-1, 1]) {
+      addFlatMarking(x + tx * (zoneLen * 0.5) * dir, z + tz * (zoneLen * 0.5) * dir, fallbackY, tx, tz, frameW, 0.24, primaryColor, 1);
+    }
+    // Longitudinal rumble warning ticks flanking the zone
+    for (const offset of [-2.2, -1.0, 1.0, 2.2]) {
+      for (const side of [-1, 1]) {
+        addFlatMarking(
+          x + tx * offset + nx * (frameW * 0.36) * side,
+          z + tz * offset + nz * (frameW * 0.36) * side,
+          fallbackY,
+          tx,
+          tz,
+          0.42,
+          0.22,
+          primaryColor,
+          1
+        );
+      }
+    }
+    // Center emblem: medical cross for hospital, triple slow bars for school
+    if (isHospital) {
+      addFlatMarking(x, z, fallbackY, tx, tz, 0.36, 1.5, accentColor, 1);
+      addFlatMarking(x, z, fallbackY, tx, tz, 1.5, 0.36, accentColor, 1);
+    } else {
+      for (const off of [-0.65, 0, 0.65]) {
+        addFlatMarking(x + tx * off, z + tz * off, fallbackY, tx, tz, frameW * 0.52, 0.22, accentColor, 1);
+      }
+    }
+
+    slowZoneCount += 1;
+    slowZoneRecords.push({
+      id,
+      kind: isHospital ? 'hospital' : 'school',
+      x,
+      y: groundAt(x, z, fallbackY) + MARKING_LIFT,
+      z,
+      roadId: road.sourceId,
+      estimated: true,
+      provenance,
+    });
+    markedRoadIds.add(road.sourceId);
+  }
+
   function addDirectionalArrow(wx, wz, fallbackY, fx, fz, tier = 1) {
     const yaw = Math.atan2(fx, fz);
     const yFront = groundAt(wx + fx * 1.4, wz + fz * 1.4, fallbackY);
@@ -816,9 +949,9 @@ export function createStreetSemanticsLayer({
     const pitch = -Math.atan2(yFront - yBack, 2.8);
 
     arrowItems.push({
-      x: wx - originX,
+      x: wx - safeOriginX,
       y,
-      z: wz - originZ,
+      z: wz - safeOriginZ,
       rx: pitch,
       ry: yaw,
       rz: 0,
@@ -832,9 +965,9 @@ export function createStreetSemanticsLayer({
 
   function addBox(wx, wy, wz, ry, sx, sy, sz, color, tier = 1) {
     furnitureItems.push({
-      x: wx - originX,
+      x: wx - safeOriginX,
       y: wy,
-      z: wz - originZ,
+      z: wz - safeOriginZ,
       rx: 0,
       ry,
       rz: 0,
@@ -848,9 +981,9 @@ export function createStreetSemanticsLayer({
 
   function addSignalLens(wx, wy, wz, ry, sx, sy, sz, rgb, tier = 0) {
     signalHeadItems.push({
-      x: wx - originX,
+      x: wx - safeOriginX,
       y: wy,
-      z: wz - originZ,
+      z: wz - safeOriginZ,
       rx: 0,
       ry,
       rz: 0,
@@ -988,6 +1121,23 @@ export function createStreetSemanticsLayer({
           }
           markedRoadIds.add(road.sourceId);
         }
+
+        // Pedestrian-crossing advance warning diamond upstream of stop line (GB 5768.3)
+        const diamondDist = stopDist + SEMANTIC_MARKING_SPECS.diamondLeadFromStop;
+        if (arm.availableLength >= diamondDist + 2.2) {
+          const dxBase = ix.x + tx * diamondDist;
+          const dzBase = ix.z + tz * diamondDist;
+          const diamondLateral = road.oneway === 0 ? Math.max(1.2, road.halfWidth * 0.5) : 0;
+          addPedestrianWarningDiamond(
+            dxBase + arX * diamondLateral,
+            dzBase + arZ * diamondLateral,
+            ix.y,
+            fx,
+            fz,
+            1
+          );
+          markedRoadIds.add(road.sourceId);
+        }
       }
     }
 
@@ -1067,12 +1217,25 @@ export function createStreetSemanticsLayer({
       source: 'crossing',
     });
 
-    // Stop lines on both sides of mid-block crosswalk
+    // Stop lines & advance warning diamonds on both sides of mid-block crosswalk
     const stopOffset = 2.4;
+    const diamondOffset = stopOffset + SEMANTIC_MARKING_SPECS.diamondLeadFromStop;
+    const arX = cx.tz;
+    const arZ = -cx.tx;
     for (const dir of [-1, 1]) {
       const sx = cx.x + cx.tx * dir * stopOffset;
       const sz = cx.z + cx.tz * dir * stopOffset;
       addFlatMarking(sx, sz, cx.y, cx.tx, cx.tz, Math.max(2.6, cx.width * 0.9), 0.36, 0xf7f9fb, 0);
+
+      const dx = cx.x + cx.tx * dir * diamondOffset;
+      const dz = cx.z + cx.tz * dir * diamondOffset;
+      const nearIx = intersections.some(
+        (ix) => Math.hypot(ix.x - dx, ix.z - dz) <= ix.clearRadius + 3.5
+      );
+      if (!nearIx && cx.road.totalLength >= diamondOffset * 2 + 4) {
+        const lat = cx.road.oneway === 0 ? Math.max(1.1, cx.road.halfWidth * 0.45) * dir : 0;
+        addPedestrianWarningDiamond(dx + arX * lat, dz + arZ * lat, cx.y, -cx.tx * dir, -cx.tz * dir, 1);
+      }
     }
   }
 
@@ -1188,7 +1351,7 @@ export function createStreetSemanticsLayer({
           markedRoadIds.add(road.sourceId);
         }
 
-        // 3c) White curbside edge lines on wide arterials
+        // 3c) White curbside edge lines on wide arterials + bike-lane dashed dividers
         if (road.width >= 9.0) {
           const pieceLen = Math.min(9.0, span);
           const count = Math.max(1, Math.ceil(span / pieceLen));
@@ -1212,6 +1375,37 @@ export function createStreetSemanticsLayer({
                 0xdce3ec,
                 1
               );
+            }
+          }
+          markedRoadIds.add(road.sourceId);
+        }
+
+        // Non-motorized / bike-lane dashed divider (estimated 1.65m from carriageway edge)
+        if ((road.width >= 9.0 || road.hasCycleway) && road.halfWidth >= 2.6) {
+          const bikeOff = Math.max(1.4, road.halfWidth - SEMANTIC_MARKING_SPECS.bikeLaneInset);
+          const dashLen = SEMANTIC_MARKING_SPECS.bikeDashLength;
+          const dashPitch = SEMANTIC_MARKING_SPECS.bikeDashPitch;
+          for (let d = s0 + 1.4; d <= s1 - 1.4; d += dashPitch) {
+            const actualLen = Math.min(dashLen, s1 - d);
+            if (actualLen < 0.8) continue;
+            const midD = d + actualLen * 0.5;
+            const frac = midD / length;
+            const baseX = a.x + tx * midD;
+            const baseZ = a.z + tz * midD;
+            const baseY = a.y + (b.y - a.y) * frac;
+            for (const side of [-1, 1]) {
+              addFlatMarking(
+                baseX + nx * bikeOff * side,
+                baseZ + nz * bikeOff * side,
+                baseY,
+                tx,
+                tz,
+                SEMANTIC_MARKING_SPECS.bikeDashWidth,
+                actualLen,
+                0xeaf1fa,
+                1
+              );
+              bikeLaneDashCount += 1;
             }
           }
           markedRoadIds.add(road.sourceId);
@@ -1280,6 +1474,79 @@ export function createStreetSemanticsLayer({
         }
       }
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3e) School / Hospital Slow-Zone Ground Markings (authored-local & road-tag)
+  // ---------------------------------------------------------------------------
+  if (Array.isArray(rawSlowZones) && roads.length > 0) {
+    for (let i = 0; i < rawSlowZones.length; i++) {
+      const zone = rawSlowZones[i];
+      if (!zone || typeof zone !== 'object') continue;
+      const pt = normalizePoint(zone.point ?? zone.position ?? zone);
+      if (!pt) continue;
+      const rawKind = String(zone.kind ?? zone.type ?? '').toLowerCase();
+      const kind = rawKind === 'hospital' || HOSPITAL_NAME_RE.test(String(zone.name ?? ''))
+        ? 'hospital'
+        : rawKind === 'school' || SCHOOL_NAME_RE.test(String(zone.name ?? ''))
+          ? 'school'
+          : null;
+      if (!kind) continue;
+
+      let bestMatch = null;
+      for (const road of roads) {
+        if (zone.roadId && road.sourceId !== String(zone.roadId).trim()) continue;
+        const match = findClosestOnRoad(pt, road);
+        if (match && (!bestMatch || match.info.dist < bestMatch.info.dist)) bestMatch = match;
+      }
+      if (!bestMatch) continue;
+      const nearIx = intersections.some(
+        (ix) => Math.hypot(ix.x - bestMatch.info.x, ix.z - bestMatch.info.z) <= ix.clearRadius + 3.0
+      );
+      if (nearIx) continue;
+      emitSlowZoneMarking({
+        id: zone.id != null ? String(zone.id) : `slow-zone-${i}`,
+        kind,
+        x: bestMatch.info.x,
+        z: bestMatch.info.z,
+        fallbackY: bestMatch.info.y,
+        tx: bestMatch.seg.tx,
+        tz: bestMatch.seg.tz,
+        road: bestMatch.road,
+        provenance: zone.provenance === 'estimated' ? 'estimated' : 'authored-local',
+      });
+    }
+  }
+
+  // Also infer slow zones from tagged/named school or hospital roads (estimated-road-tag)
+  for (const road of roads) {
+    const tags = road.sourceTags ?? {};
+    const inferredKind =
+      tags.hospital_zone === 'yes' || HOSPITAL_NAME_RE.test(road.name)
+        ? 'hospital'
+        : tags.school_zone === 'yes' || SCHOOL_NAME_RE.test(road.name)
+          ? 'school'
+          : null;
+    if (!inferredKind || road.totalLength < 14) continue;
+    if (slowZoneRecords.some((z) => z.roadId === road.sourceId)) continue;
+    const midSeg = road.segments[Math.floor(road.segments.length / 2)];
+    if (!midSeg || midSeg.length < 8) continue;
+    const mx = (midSeg.a.x + midSeg.b.x) * 0.5;
+    const mz = (midSeg.a.z + midSeg.b.z) * 0.5;
+    const my = (midSeg.a.y + midSeg.b.y) * 0.5;
+    const nearIx = intersections.some((ix) => Math.hypot(ix.x - mx, ix.z - mz) <= ix.clearRadius + 3.5);
+    if (nearIx) continue;
+    emitSlowZoneMarking({
+      id: `slow-zone-road-${road.sourceId}`,
+      kind: inferredKind,
+      x: mx,
+      z: mz,
+      fallbackY: my,
+      tx: midSeg.tx,
+      tz: midSeg.tz,
+      road,
+      provenance: 'estimated-road-tag',
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -1443,6 +1710,10 @@ export function createStreetSemanticsLayer({
     curbCount,
     signalPoleCount,
     signalHeadCount: signalHeadItems.length,
+    pedestrianDiamondCount,
+    bikeLaneDashCount,
+    slowZoneCount,
+    estimated: true,
     pointLightCount: 0,
     qualityRank: QUALITY_RANK[currentQuality],
   });
@@ -1453,6 +1724,7 @@ export function createStreetSemanticsLayer({
     dispose,
     stats,
     crosswalks: crosswalkRecords,
+    slowZones: slowZoneRecords,
     intersections,
     get disposed() {
       return disposed;

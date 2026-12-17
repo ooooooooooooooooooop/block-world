@@ -293,10 +293,12 @@ function generateGullSeeds(maxCount, center, rng) {
       // Integer harmonic cycles per loopDurationSec for exact 5.5s seamless closure
       orbitCycles: rng() > 0.72 ? 2 : 1,
       bobCycles: rng() > 0.5 ? 2 : 1,
-      flapCycles: 5 + Math.floor(rng() * 4), // 5..8 wingbeats per 5.5s
+      flapCycles: 4 + Math.floor(rng() * 6), // 4..9 wingbeats per 5.5s
+      glideCycles: 1,
       phase: rng() * TAU,
       bobPhase: rng() * TAU,
       flapPhase: rng() * TAU,
+      glidePhase: rng() * TAU,
       scale: 0.92 + rng() * 0.42,
       direction: rng() > 0.5 ? 1 : -1,
     };
@@ -330,8 +332,11 @@ function generateLanternSeeds(maxCount, corridors, rng) {
         swayAmpX: 0.05 + rng() * 0.06,
         swayCyclesZ: rng() > 0.45 ? 2 : 1,
         swayCyclesX: 1,
+        breathCycles: rng() > 0.4 ? 2 : 1,
         phaseZ: rng() * TAU,
         phaseX: rng() * TAU,
+        breathPhase: rng() * TAU,
+        corridorIndex: c,
         scale: 0.88 + rng() * 0.30,
         colorIndex: idx % LANTERN_PALETTE.length,
       };
@@ -467,6 +472,7 @@ export function createG4CityLifeMicro(options = {}) {
   root.add(gullMesh, lanternMesh, trafficMesh);
 
   const dummy = new THREE.Object3D();
+  const tmpColor = new THREE.Color();
   let attachedScene = null;
   let disposed = false;
   let lastTimeSec = 0;
@@ -528,14 +534,19 @@ export function createG4CityLifeMicro(options = {}) {
         const pz = g.cz + g.rz * sinP + g.harmonicZ * sin2P - oz;
         const py = g.cy + g.bobAmp * Math.sin(g.bobCycles * theta + g.bobPhase);
 
-        // Analytic tangent for smooth heading yaw and banking roll
+        // Analytic tangent & curvature for smooth heading yaw and aerodynamic banking roll
         const vx = g.direction * (-g.rx * sinP - 2 * g.harmonicX * sin2P);
         const vz = g.direction * (g.rz * cosP + 2 * g.harmonicZ * cos2P);
+        const ax = -g.rx * cosP - 4 * g.harmonicX * cos2P;
+        const az = -g.rz * sinP - 4 * g.harmonicZ * sin2P;
+        const speedSq = vx * vx + vz * vz + 1e-4;
+        const turnRate = (vz * ax - vx * az) / speedSq;
         const yaw = Math.atan2(vx, vz);
 
-        const flapWave = Math.sin(g.flapCycles * theta + g.flapPhase);
+        const glideEnvelope = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(g.glideCycles * theta + g.glidePhase));
+        const flapWave = Math.sin(g.flapCycles * theta + g.flapPhase) * glideEnvelope;
         const pitch = 0.08 * Math.cos(g.bobCycles * theta + g.bobPhase) - 0.06 * flapWave;
-        const bankRoll = g.direction * 0.24 + 0.14 * flapWave;
+        const bankRoll = THREE.MathUtils.clamp(g.direction * 0.22 + turnRate * 0.32, -0.62, 0.62) + 0.12 * flapWave;
 
         dummy.position.set(px, py, pz);
         dummy.rotation.set(pitch, yaw, bankRoll, 'YXZ');
@@ -563,11 +574,21 @@ export function createG4CityLifeMicro(options = {}) {
 
       for (let i = 0; i < lanternCount; i++) {
         const l = lanternSeeds[i];
+        const breezeLag = l.corridorIndex * 0.65 - (l.x + l.z) * 0.035;
+        const corridorWave = 0.24 * Math.sin(theta - breezeLag);
         const swayZ = (l.swayAmpZ * windFactor) * (
-          Math.sin(l.swayCyclesZ * theta + l.phaseZ)
+          Math.sin(l.swayCyclesZ * theta + l.phaseZ - breezeLag * 0.35)
           + 0.28 * Math.sin(2 * l.swayCyclesZ * theta + l.phaseZ * 0.7)
+          + corridorWave
         );
-        const swayX = (l.swayAmpX * windFactor) * Math.cos(l.swayCyclesX * theta + l.phaseX);
+        const swayX = (l.swayAmpX * windFactor) * (
+          Math.cos(l.swayCyclesX * theta + l.phaseX - breezeLag * 0.25)
+          + 0.18 * Math.cos(theta - breezeLag)
+        );
+
+        const breath = 0.88 + 0.14 * Math.sin(l.breathCycles * theta + l.breathPhase);
+        tmpColor.copy(LANTERN_PALETTE[l.colorIndex]).multiplyScalar(breath * (isRain ? 1.06 : 1.0));
+        lanternMesh.setColorAt(i, tmpColor);
 
         dummy.position.set(l.x - ox, l.y, l.z - oz);
         dummy.rotation.set(swayX, l.yaw, swayZ, 'YXZ');
@@ -579,6 +600,7 @@ export function createG4CityLifeMicro(options = {}) {
       lanternMesh.count = lanternCount;
       lanternMesh.visible = true;
       lanternMesh.instanceMatrix.needsUpdate = true;
+      if (lanternMesh.instanceColor) lanternMesh.instanceColor.needsUpdate = true;
     } else {
       lanternMesh.count = 0;
       lanternMesh.visible = false;
@@ -591,8 +613,29 @@ export function createG4CityLifeMicro(options = {}) {
       trafficMat.opacity = (isRain ? 0.96 : 0.84) * trafficWeight;
       for (let i = 0; i < trafficCount; i++) {
         const tr = trafficSeeds[i];
-        const progress = positiveMod(tr.baseU + tr.cycles * loopU, 1);
+        const rawU = positiveMod(tr.baseU + tr.cycles * loopU, 1);
+        // Smooth speed pulse near intersections (decelerate at junctions, stretch between)
+        const progress = positiveMod(rawU - 0.022 * Math.sin(rawU * TAU * 2.0), 1);
         const edgeFade = smoothstep(0.0, 0.08, progress) * (1 - smoothstep(0.92, 1.0, progress));
+        const junctionProximity = 0.5 + 0.5 * Math.cos(progress * TAU * 2.0);
+        const pulseStretch = 1.0 + 0.18 * Math.cos(progress * TAU * 2.0);
+
+        if (tr.kind === 'headlight') {
+          tmpColor.copy(HEADLIGHT_COLOR).lerp(
+            HEADLIGHT_WARM_COLOR,
+            tr.warmVariant ? 0.55 + 0.35 * junctionProximity : 0.35 * junctionProximity,
+          );
+        } else {
+          tmpColor.copy(TAILLIGHT_COLOR).lerp(
+            TAILLIGHT_WARM_COLOR,
+            tr.warmVariant ? 0.45 + 0.35 * junctionProximity : 0.25 * junctionProximity,
+          );
+          if (junctionProximity > 0.5) {
+            tmpColor.multiplyScalar(1.0 + 0.12 * (junctionProximity - 0.5));
+          }
+        }
+        if (isRain) tmpColor.multiplyScalar(1.08);
+        trafficMesh.setColorAt(i, tmpColor);
 
         const px = tr.sx + tr.dx * progress + tr.perpX * tr.lateralJitter - ox;
         const py = tr.sy + tr.dy * progress;
@@ -601,13 +644,14 @@ export function createG4CityLifeMicro(options = {}) {
         dummy.position.set(px, py, pz);
         dummy.rotation.set(0, tr.yaw, 0, 'YXZ');
         const s = Math.max(0.001, edgeFade * trafficWeight);
-        dummy.scale.set(s, s, s * tr.lengthScale);
+        dummy.scale.set(s, s, s * tr.lengthScale * pulseStretch);
         dummy.updateMatrix();
         trafficMesh.setMatrixAt(i, dummy.matrix);
       }
       trafficMesh.count = trafficCount;
       trafficMesh.visible = true;
       trafficMesh.instanceMatrix.needsUpdate = true;
+      if (trafficMesh.instanceColor) trafficMesh.instanceColor.needsUpdate = true;
     } else {
       trafficMesh.count = 0;
       trafficMesh.visible = false;

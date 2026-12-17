@@ -18,6 +18,17 @@ export function cityFogDensity({time, weather, blend, hour, interior}) {
   return MORNING_DENSITY * density * (WEATHER_DENSITY[weather] ?? 1);
 }
 
+export function gen5FogDensity(options = {}) {
+  const { time, weather, blend, hour, interior, profileId = null } = options ?? {};
+  const baseDensity = cityFogDensity({ time, weather, blend, hour, interior });
+  if (profileId === 'next-gen5-dusk-preview' && Number.isFinite(hour)) {
+    const safeHour = ((hour % 24) + 24) % 24;
+    const riverMist = smoothstep(safeHour, 5.25, 6.75) * (1 - smoothstep(safeHour, 8.25, 10.0));
+    return baseDensity * (1 + 0.28 * riverMist);
+  }
+  return baseDensity;
+}
+
 const originalHooks = new WeakMap();
 export const originalFogCompileHook = material =>
   originalHooks.get(material)?.() ?? material.onBeforeCompile;
@@ -50,7 +61,10 @@ const fragment = `
     uCityFogSkyHorizon, uCityFogSkyBottom, uCityFogHaloColor, uCityFogHaloStrength,
     uCityFogSunsetBand, uCityFogRainNight);
   float cityFogForward = max(dot(cityFogDirection, uCityFogSun), 0.0);
-  cityFogColour += vec3(1.0, 0.57, 0.29) * pow(cityFogForward, 12.0) * uCityFogSolar * cityFogT;
+  float cityFogFar = max(fogNear + 1.0, fogFar);
+  float cityFogHorizon = smoothstep(0.82 * cityFogFar, cityFogFar, cityFogDistance);
+  float cityFogMid = cityFogT;
+  cityFogColour += vec3(1.0, 0.57, 0.29) * pow(cityFogForward, 12.0) * uCityFogSolar * cityFogMid * (1.0 - cityFogHorizon);
   gl_FragColor.rgb = mix(cityFogColour, gl_FragColor.rgb, cityFogT);
 #endif`;
 
@@ -151,14 +165,16 @@ export function createHeightRiverFog(waterBodies, sky = {}) {
     observeWater(water) {
       river ??= water.find(body => body.sourceKey === sourceKey);
     },
-    sync({ x, z, time, weather, blend, hour, interior, sunDirection, night = 0 }) {
+    sync({ x, z, time, weather, blend, hour, interior, sunDirection, night = 0, profileId = null }) {
       const valid = river && Number.isFinite(x) && Number.isFinite(z);
       if (valid && (x !== lastX || z !== lastZ)) {
         uniforms.uCityFogLevel.value = waterHeightAt(river, x, z);
         lastX = x;
         lastZ = z;
       }
-      uniforms.uCityFogStrength.value = cityFogDensity({time, weather, blend, hour, interior});
+      uniforms.uCityFogStrength.value = profileId === 'next-gen5-dusk-preview'
+        ? gen5FogDensity({time, weather, blend, hour, interior, profileId})
+        : cityFogDensity({time, weather, blend, hour, interior});
       const solar = sunDirection && [sunDirection.x, sunDirection.y, sunDirection.z].every(Number.isFinite);
       uniforms.uCityFogSolar.value = solar && !interior
         ? .62 * smoothstep(sunDirection.y, -.12, .05) * (1 - smoothstep(sunDirection.y, .25, .52))

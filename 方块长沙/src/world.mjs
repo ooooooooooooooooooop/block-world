@@ -713,10 +713,10 @@ function writeStaticBatch(meshes,material,weightedHeritage,maxTriangles=RENDER_B
   }
   const channels=[['position',positions,3],['normal',normals,3],['uv',uvs,2],['color',colors,colorSize]];
   if(weights)channels.push(['heritageLightWeight',weights,1]);
-  if(contactHeights)channels.push(['facadeContactHeight',contactHeights,1]);
   if(tiles){
     channels.push(['facadeTile',tiles,1],['surfaceRole',roles,1],['facadeBays',bays,1],['facadePalette',palettes,1]);
   }
+  if(contactHeights)channels.push(['facadeContactHeight',contactHeights,1]);
   let first=0;
   const parts=partSizes.map((size,index)=>{
     const part=new THREE.BufferGeometry();
@@ -1245,7 +1245,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   // Register Route-B decorative art layers (strictly non-pickable, zero PointLight).
   // Skip registration entirely under legacy-gen1 to avoid building unused resources.
   if (activeArtProfileConfig().profileId !== 'legacy-gen1') {
-    const archHostRoadIds = new Set(ARCH_BRIDGES.map((b) => String(b.hostRoad)));
+    const archByHostRoad = new Map();
+    for (const bridge of ARCH_BRIDGES) {
+      archByHostRoad.set(String(bridge.hostRoad), bridge);
+      for (const deckRoad of bridge.deckRoads ?? []) archByHostRoad.set(String(deckRoad), bridge);
+    }
     const bridgeChunkLayers = new Map();
     artLayerHost.registerLayer({
       id: 'rb-3b-bridge-voxel-detail',
@@ -1264,11 +1268,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           bridgeChunkLayers.delete(key);
         }
         const bridgeSpans = [];
+        let matchedBridge = null;
         for (const road of entry?.roads ?? []) {
           if (!road?.bridge || !Array.isArray(road.points) || road.points.length < 2) continue;
           const rid = String(road.id ?? '').replace(/^way\//, '');
           const skey = String(road.sourceKey ?? '').replace(/^way\//, '');
-          if (!archHostRoadIds.has(rid) && !archHostRoadIds.has(skey)) continue;
+          const arch = archByHostRoad.get(rid) ?? archByHostRoad.get(skey) ?? null;
+          if (!arch) continue;
+          if (!matchedBridge) matchedBridge = arch;
           bridgeSpans.push({
             id: `${key}:${rid}`,
             points: road.points,
@@ -1282,6 +1289,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           bridgeSpans,
           qualityTier: tier === 'ultra' ? 'high' : tier,
           nightFactor: 0,
+          bridgeId: matchedBridge?.id ?? bridgeSpans[0]?.id ?? null,
+          era: matchedBridge?.nightProgram?.era ?? null,
+          nightProgram: matchedBridge?.nightProgram ?? null,
         });
         bridgeChunkLayers.set(key, layer);
         ctx.root.add(layer.group);
@@ -1296,7 +1306,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       update(frame) {
         const tier = frame.qualityTier === 'ultra' ? 'high' : frame.qualityTier;
         for (const layer of bridgeChunkLayers.values()) {
-          layer.update({ nightFactor: frame.nightFactor ?? 0, qualityTier: tier });
+          layer.update({ nightFactor: frame.nightFactor ?? 0, qualityTier: tier, timeSec: frame.deterministicTime });
         }
       },
       dispose(ctx) {
@@ -1365,7 +1375,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
             minZ: entry.originZ,
             maxZ: entry.originZ + size,
           },
-          maxVisibleDistance: 1200,
+          maxVisibleDistance: tier === 'ultra' ? 1200 : tier === 'high' ? 650 : 420,
         });
         if (!layer.drawCalls) {
           layer.dispose();
@@ -1384,9 +1394,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       },
       update(frame) {
         const cam = frame.cameraWorld;
+        const tier = frame.qualityTier;
+        const maxDist = tier === 'ultra' ? 1200 : tier === 'high' ? 650 : 420;
         for (const item of embankmentChunkLayers.values()) {
           if (cam && Number.isFinite(cam.x) && Number.isFinite(cam.z)) {
-            item.layer.setVisibleDistance(cam, 1200);
+            item.layer.setVisibleDistance(cam, maxDist);
           }
         }
       },
@@ -1518,7 +1530,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       update(frame) {
         const cx = frame.cameraWorld?.x;
         const cz = frame.cameraWorld?.z;
-        const maxDistSq = 480 * 480;
+        const maxDistSq = 360 * 360;
         for (const item of hillsideChunkLayers.values()) {
           if (Number.isFinite(cx) && Number.isFinite(cz)) {
             const dx = item.centerX - cx;
@@ -1637,14 +1649,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           nightFactor: 0,
         });
         batch.root.position.set(entry.originX, 0, entry.originZ);
-        crownChunkBatches.set(key, batch);
+        crownChunkBatches.set(key, { batch, originX: entry.originX, originZ: entry.originZ });
         ctx.root.add(batch.root);
       },
       onChunkDisposed(key, ctx) {
-        const batch = crownChunkBatches.get(key);
-        if (!batch) return;
-        ctx.root.remove(batch.root);
-        batch.dispose();
+        const item = crownChunkBatches.get(key);
+        if (!item) return;
+        ctx.root.remove(item.batch.root);
+        item.batch.dispose();
         crownChunkBatches.delete(key);
       },
       update(frame) {
@@ -1652,15 +1664,29 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         const cz = frame.cameraWorld?.z;
         const tier = frame.qualityTier;
         const nf = frame.nightFactor ?? 0;
-        for (const batch of crownChunkBatches.values()) {
+        const maxChunkEdgeDist = tier === 'ultra' ? 450 : tier === 'high' ? 450 : 320;
+        for (const { batch, originX, originZ } of crownChunkBatches.values()) {
+          if (Number.isFinite(cx) && Number.isFinite(cz) && Number.isFinite(maxChunkEdgeDist)) {
+            const dx = cx < originX ? originX - cx : cx > originX + size ? cx - (originX + size) : 0;
+            const dz = cz < originZ ? originZ - cz : cz > originZ + size ? cz - (originZ + size) : 0;
+            const visible = Math.hypot(dx, dz) <= maxChunkEdgeDist;
+            batch.root.visible = visible;
+            if (!visible) continue;
+          } else {
+            batch.root.visible = true;
+          }
           batch.setNightFactor(nf);
           if (Number.isFinite(cx) && Number.isFinite(cz)) {
             batch.updateLod(cx, cz, tier);
           }
+          const roofFoliage = batch.root.getObjectByName('crown-roof-garden-foliage');
+          if (roofFoliage) {
+            roofFoliage.visible = !Number.isFinite(frame.cameraClearanceY) || frame.cameraClearanceY >= 8;
+          }
         }
       },
       dispose(ctx) {
-        for (const batch of crownChunkBatches.values()) {
+        for (const { batch } of crownChunkBatches.values()) {
           ctx.root.remove(batch.root);
           batch.dispose();
         }
@@ -1756,6 +1782,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         }
       },
       update(frame, ctx) {
+        const denseOccluded = Boolean(frame.inDenseUrbanCore) && Number.isFinite(frame.cameraClearanceY) && frame.cameraClearanceY < 8;
+        ctx.root.visible = isModernArtProfile(ctx.getProfileConfig().profileId) && !denseOccluded;
         if (!ctx.root.visible) return;
         if (ambientCityDirty) rebuildAmbientCityLife(ctx);
         if (!ambientCityLife) return;
@@ -1763,6 +1791,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           cameraPosition: frame.cameraWorld,
           nightFactor: frame.nightFactor ?? 0,
           deterministicTime: frame.deterministicTime,
+          weather: frame.weather,
+          isRaining: frame.weather === 'rain',
+          hour: frame.hour,
         });
       },
       dispose(ctx) {
@@ -1887,7 +1918,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const groundMat = cityWeather.roadWetness.apply(colorMaterial(0xffffff,{map:surfaces.texture('grass')}),wetGround);
   const bridgeMat = colorMaterial(0x8b8170);
   const facadeMeta=surfaces.getFacadeMeta();
-  const cityBuildingKit=createBuildingKit({surfaces,createMaterial:materials.create,facadeReferences:facadeMeta.references,facadeRows:facadeMeta.rows,facadeVariants:facadeMeta.variantProfiles??facadeMeta.variants,facadeEmissive:facadeMeta.emissiveAtlas??null,enhancedFacades:true,facadeLookOptions,commercialNightBoost:.80,skyUniforms:lighting.facadeSkyUniforms,contactQuality:qualityMode,facadeV2:true,voxelEdgePatch});
+  const cityBuildingKit=createBuildingKit({surfaces,createMaterial:materials.create,facadeReferences:facadeMeta.references,facadeRows:facadeMeta.rows,facadeVariants:facadeMeta.variantProfiles??facadeMeta.variants,facadeEmissive:facadeMeta.emissiveAtlas??null,enhancedFacades:true,facadeLookOptions,commercialNightBoost:.80,skyUniforms:lighting.facadeSkyUniforms,contactQuality:qualityMode,facadeV2:visualDetails.facadeV2??(qualityMode==='high'||qualityMode==='ultra'),voxelEdgePatch});
   const npcGlowThreshold=.02;
   let clock = realtimeClock(), clockSample = null, photoClock = null, clockSuspended = false;
   let clockTransition = null, lastRealtimeFrame;
@@ -3859,23 +3890,22 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     const x=camera.position.x+renderOriginX,y=camera.position.y,z=camera.position.z+renderOriginZ;
     const hlodBudget = qualityGovernor.getTierConfig();
-    const shadowCullRadiusByTier = { ultra: 440, high: 360, medium: 280, low: 220 };
+    const shadowCullRadiusByTier = { ultra: 640, high: 580, medium: 540, low: 450 };
     const farShadowCutoff = (isModernArtProfile(activeArtProfileConfig().profileId) && hlodBudget?.hlodEnabled)
-      ? (shadowCullRadiusByTier[hlodBudget.tier] ?? 360)
+      ? (shadowCullRadiusByTier[hlodBudget.tier] ?? 540)
       : Infinity;
     for(const entry of entries.values()){
       if(cityBuildingKit.syncRelief(entry.facadeRelief,x,z))shadowDirty=true;
-      entry.neonTrim?.sync(x,z,qualityMode,facadeGlowCurrent);
+      entry.neonTrim?.sync(x,z,qualityMode,facadeGlowCurrent,{hour:clockSample?.hour??clock.hour});
       if (Number.isFinite(farShadowCutoff) && entry.group?.visible && entry.worldBounds && !entry.worldBounds.isEmpty()) {
-        const chunkDist = Math.hypot(
-          (entry.originX + size * 0.5) - x,
-          (entry.originZ + size * 0.5) - z,
-        );
+        const dx = x < entry.originX ? entry.originX - x : x > entry.originX + size ? x - (entry.originX + size) : 0;
+        const dz = z < entry.originZ ? entry.originZ - z : z > entry.originZ + size ? z - (entry.originZ + size) : 0;
+        const chunkDist = Math.hypot(dx, dz);
         const shouldCastFar = chunkDist <= farShadowCutoff;
         if (entry._farShadowAllowed !== shouldCastFar) {
           entry._farShadowAllowed = shouldCastFar;
           entry.group.traverse((obj) => {
-            if (!obj.isMesh) return;
+            if (!obj.isMesh || obj.userData.facadeRelief) return;
             if (obj.userData._origCastShadow === undefined) {
               obj.userData._origCastShadow = obj.castShadow;
             }
@@ -3885,6 +3915,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           });
           shadowDirty = true;
         }
+      } else if (!Number.isFinite(farShadowCutoff) && entry._farShadowAllowed === false && entry.group) {
+        entry._farShadowAllowed = true;
+        entry.group.traverse((obj) => {
+          if (!obj.isMesh || obj.userData._origCastShadow === undefined) return;
+          obj.castShadow = obj.userData._origCastShadow;
+        });
+        shadowDirty = true;
       }
     }
     if (visibilityRevision===spatialRevision && visibilityNeighborhood===lastNeighborhood &&
@@ -4035,7 +4072,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     get afterDismount(){return afterDismount;},set afterDismount(value){afterDismount=value;},get rideLookahead(){return rideLookahead;},set rideLookahead(value){rideLookahead=value;},get moveVelocity(){return moveVelocity;},set moveVelocity(value){moveVelocity=value;},
     get photoMode(){return photoMode;},get activeConversation(){return activeConversation;},get blocked(){return blocked;},set blocked(value){blocked=value;},
     get suppressJump(){return suppressJump;},set suppressJump(value){suppressJump=value;},get bellAt(){return bellAt;},set bellAt(value){bellAt=value;},get facadeGlowCurrent(){return facadeGlowCurrent;},
-    get spatialRevision(){return spatialRevision;},get weather(){return weather;}
+    get spatialRevision(){return spatialRevision;},get weather(){return weather;},
+    get roadWetness(){return cityWeather.roadWetness.wetness;}
   }
   });
   let rideLookahead=null;
@@ -6271,7 +6309,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     renderer.setSize(width, height, false);selectiveBloom.resize();
     if (g4TaaTiltShift.wantsMsaaDisabled() || g4TaaTiltShift.evidence().tiltShiftEnabled) {
       if (typeof renderer.getDrawingBufferSize === 'function') {
-        renderer.getDrawingBufferSize(g4DrawSize);
+        if (typeof renderer.getDrawingBufferSize === 'function') {
+      renderer.getDrawingBufferSize(g4DrawSize);
+    } else if (typeof renderer.getSize === 'function') {
+      renderer.getSize(g4DrawSize);
+    } else {
+      g4DrawSize.set(
+        Math.max(1, Number(renderer.domElement?.width) || 1280),
+        Math.max(1, Number(renderer.domElement?.height) || 720),
+      );
+    }
       } else {
         g4DrawSize.set(Math.max(1, Math.round(width * pixelRatio)), Math.max(1, Math.round(height * pixelRatio)));
       }
@@ -6446,12 +6493,40 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     g4CloudShadows.setTime(g4ElapsedSec);
 
     if (g4WaterMicroDetail) {
+      const camWX = camera.position.x + renderOriginX;
+      const camWZ = camera.position.z + renderOriginZ;
+      let nearWater = false;
+      for (const entry of entries.values()) {
+        if (!entry.water?.length) continue;
+        for (const wb of entry.water) {
+          const pts = wb?.polygon;
+          if (!Array.isArray(pts) || !pts.length) {
+            const dx = camWX < entry.originX ? entry.originX - camWX : camWX > entry.originX + size ? camWX - (entry.originX + size) : 0;
+            const dz = camWZ < entry.originZ ? entry.originZ - camWZ : camWZ > entry.originZ + size ? camWZ - (entry.originZ + size) : 0;
+            if (dx * dx + dz * dz <= 450 * 450) { nearWater = true; break; }
+            continue;
+          }
+          let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+          for (const pt of pts) {
+            const px = Array.isArray(pt) ? pt[0] : pt.x;
+            const pz = Array.isArray(pt) ? pt[1] : pt.z;
+            if (px < minX) minX = px; if (px > maxX) maxX = px;
+            if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz;
+          }
+          const dx = camWX < minX ? minX - camWX : camWX > maxX ? camWX - maxX : 0;
+          const dz = camWZ < minZ ? minZ - camWZ : camWZ > maxZ ? camWZ - maxZ : 0;
+          if (dx * dx + dz * dz <= 450 * 450) { nearWater = true; break; }
+        }
+        if (nearWater) break;
+      }
+      const waterMicroRoot = worldRoot.getObjectByName('g4-water-micro-detail');
+      if (waterMicroRoot) waterMicroRoot.visible = nearWater;
       g4WaterMicroDetail.update(dt, {
         time: g4ElapsedSec,
         isRainNight,
         isNight,
         rainIntensity: isRain ? 1.0 : 0,
-        cameraPos: { x: camera.position.x + renderOriginX, y: camera.position.y, z: camera.position.z + renderOriginZ },
+        cameraPos: { x: camWX, y: camera.position.y, z: camWZ },
         qualityTier: qualityMode,
       });
     }
@@ -6467,7 +6542,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       });
     }
   }
-  const g4CinemaHud = createG4CinemaHud({
+  const g4CinemaHud = typeof createG4CinemaHud === 'function' ? createG4CinemaHud({
     hotkey: 'F8',
     initialArtProfile: activeArtProfileConfig().profileId,
     initialQualityTier: qualityMode,
@@ -6499,8 +6574,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         tiltShiftBlurPx: g4TiltShift.tiltShiftBlurPx,
       });
     },
-  });
-  g4CinemaHud.mount(canvas.ownerDocument?.body ?? null);
+  }) : { mount() {}, setArtProfile() {}, setQualityTier() {}, setToggles() {}, dispose() {} };
+  g4CinemaHud.mount(canvas?.ownerDocument?.body ?? null);
   function setArtProfile(id, opts = {}) {
     if (disposed || !hasArtProfile(id)) return activeArtProfileConfig().profileId;
     const requestedTier = opts?.qualityTier;
@@ -6664,7 +6739,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     heightRiverFog.sync({...cameraWorld,time:timeMode,weather,blend:clockSample?.pmrem,hour:clockSample?.hour,interior:cameraShelter==='interior',
       sunDirection:lighting.facadeSkyUniforms.uCitySunDirection.value,
-      night:lighting.facadeSkyUniforms.uCityNight.value});
+      night:lighting.facadeSkyUniforms.uCityNight.value,
+      profileId:activeArtProfileConfig().profileId});
     cityClouds.update(0,player.x,player.z,renderOriginX,renderOriginZ,player.groundY);
     farSkyline?.sync(renderOriginX,renderOriginZ,entries.values(),
       lighting.atmosphereUniforms.horizon.value,lighting.facadeSkyUniforms.uCityNight.value);
@@ -6690,9 +6766,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     artLayerHost.update({
       time: timeMode,
       weather,
+      hour: clockSample?.hour ?? clock.hour,
       qualityTier: qualityMode,
       camera,
       cameraWorld,
+      cameraClearanceY: cameraWorld.y - (Number.isFinite(player.groundY) ? player.groundY : 0),
+      inDenseUrbanCore: (findEntry(cameraWorld.x, cameraWorld.z)?.buildings?.length ?? 0) >= 40,
       nightFactor: lighting.facadeSkyUniforms.uCityNight.value,
       glow: clockSample?.glow.facade ?? ({ day: 0, sunset: 0.48, night: 1 }[timeMode] ?? 0),
       delta: 0,
@@ -6752,7 +6831,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     syncG4Environment(0);
     const taaActive=g4TaaTiltShift.wantsMsaaDisabled();
     selectiveBloom.setTaaActive(taaActive);
-    renderer.getDrawingBufferSize(g4DrawSize);
+    if (typeof renderer.getDrawingBufferSize === 'function') {
+      renderer.getDrawingBufferSize(g4DrawSize);
+    } else if (typeof renderer.getSize === 'function') {
+      renderer.getSize(g4DrawSize);
+    } else {
+      g4DrawSize.set(
+        Math.max(1, Number(renderer.domElement?.width) || 1280),
+        Math.max(1, Number(renderer.domElement?.height) || 720),
+      );
+    }
     const jitter=taaActive ? g4TaaTiltShift.applyJitter(camera,g4DrawSize.x,g4DrawSize.y) : null;
     let post=false;
     try {
@@ -7316,7 +7404,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     camera.updateProjectionMatrix();
     if(photoMode){fitPortrait();updateCamera();}
   }
-  function controls(){return { update, render, resize, pumpStreaming:pumpStreaming, retryStreaming, setWelcomePreview, hasBuiltNeighborhood:()=>neighborhood.size>0 && [...neighborhood].every(key=>entries.has(key)), quickTravelTo, setClockHour, resetRealtimeClock, setClockPlaying:setTimeFlow, setTimeMode:setTime, planWuyiReturnToSurface, requestBikeToggle, ringBikeBell, requestBikeDismount, planWalkingRoute, planPlaceRoute, stopMovement, setCameraFov, setPhotoAspect, setTime, setTimeFlow, setTimeOfDay, restoreClock, setClockSuspended(value){clockSuspended=Boolean(value);}, setWeather, setQuality, setArtProfile, setCameraMode, setPhotoMode, setPhotoView, setPlayerAppearance, endInteraction, capture, setRoute, setAutoWalk, restore, interact, dispose };}
+  function controls(){return { update, render, resize, pumpStreaming:pumpStreaming, retryStreaming, setWelcomePreview, hasBuiltNeighborhood:()=>neighborhood.size>0 && [...neighborhood].every(key=>entries.has(key)), quickTravelTo, setClockHour, resetRealtimeClock, setClockPlaying:setTimeFlow, setTimeMode:setTime, planWuyiReturnToSurface, requestBikeToggle, ringBikeBell, requestBikeDismount, planWalkingRoute, planPlaceRoute, stopMovement, setCameraFov, setPhotoAspect, setTime, setTimeFlow, setTimeOfDay, restoreClock, setClockSuspended(value){clockSuspended=Boolean(value);}, setWeather, setQuality, setCameraMode, setPhotoMode, setPhotoView, setPlayerAppearance, endInteraction, capture, setRoute, setAutoWalk, restore, interact, dispose };}
   const world=exposeWorldDebug(controls(),{
     getScenicArrival,getTravelState,traffic,streetscapeKit,entries,player,
     getWuyiLocationAt,getWuyiUndergroundMap,get spatialRevision(){return spatialRevision;},npcs,bikeSite,riding,
@@ -7359,6 +7447,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   canvas.ownerDocument?.addEventListener?.('visibilitychange',cancelHiddenFishing);
   // Additional queries preserve the published enumerable control surface.
   return Object.defineProperties(world,{
+    setArtProfile:{value:setArtProfile},
     syncPrivateGarage:{value:syncPrivateGarage},
     garageDeparture:{value:garageDeparture},
     restoreHomeSpawn:{value:restoreHomeSpawn},

@@ -72,6 +72,10 @@ for(const item of ['pois.json','pois.csv','sources.json','world-manifest.json','
 const narrativesSource=resolve(root,'data/poi-narratives.json'),narrativesOut=resolve(out,'data/poi-narratives.json');
 await mkdir(resolve(out,'data/authoring'),{recursive:true});
 await cp(resolve(root,'data/authoring/orange-tip.json'),resolve(out,'data/authoring/orange-tip.json'));
+await mkdir(resolve(out,'data/transit'),{recursive:true});
+for(const item of ['metro-changsha.json','bus-changsha.json','rail-changsha.json','air-maglev-changsha.json']){
+ await cp(resolve(root,'data/transit',item),resolve(out,'data/transit',item));
+}
 let narrativesText=null;
 try{narrativesText=await readFile(narrativesSource,'utf8');}catch(e){if(e.code!=='ENOENT')throw e;}
 if(narrativesText!==null){

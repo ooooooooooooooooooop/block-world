@@ -120,12 +120,21 @@ export function createCityClouds(scene, {
   }
 
   function setLightingSample(sample) {
+    if (!sample?.palette?.cloud) return;
     mode = sample.time;
     const palette = sample.palette.cloud;
     material.color.copy(palette.color);
     material.opacity = palette.opacity;
     material.emissive.copy(palette.emissive).lerp(sample.palette.top, 1 - palette.opacity);
     material.emissiveIntensity = palette.emissiveIntensity;
+    if (sample.palette.cloudUnderTint !== undefined && (sample.palette.sunsetBand ?? 0) > 0.001) {
+      const underTint = sample.palette.cloudUnderTint;
+      if (typeof underTint === 'number') skyTint.setHex(underTint);
+      else skyTint.copy(underTint);
+      const bandWeight = Math.min(1, Math.max(0, sample.palette.sunsetBand));
+      material.emissive.lerp(skyTint, 0.55 * bandWeight);
+      material.emissiveIntensity = palette.emissiveIntensity + 0.22 * bandWeight;
+    }
   }
 
   function update(dt = 0, playerX = 0, playerZ = 0, originX = 0, originZ = 0, groundY = 0) {

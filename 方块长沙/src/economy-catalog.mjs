@@ -1,6 +1,7 @@
 import { VEHICLE_CATALOG, vehicleSpec } from './vehicle-contract.mjs';
 import { SCOOTER_PERFORMANCE_PARTS } from './scooter-contract.mjs';
 import { PHONE_CATALOG, STARTER_PHONE_ID } from './phone-catalog.mjs';
+import { FURNITURE_CATALOG } from './home-furniture.mjs';
 
 export const CURRENCY = Object.freeze({ id: 'changsha-coin', name: '长沙币' });
 
@@ -113,7 +114,17 @@ const phoneProduct = phone => product(phone.name, phone.price, 'phone',
 const phoneProducts = Object.fromEntries(Object.values(PHONE_CATALOG)
   .filter(phone => phone.price > 0).map(phone => [phone.id, phoneProduct(phone)]));
 
-export const PRODUCTS = Object.freeze(Object.defineProperty({
+export const FURNITURE_PRODUCTS = Object.freeze(Object.fromEntries(
+  Object.values(FURNITURE_CATALOG).map((item) => [
+    item.id,
+    product(item.name, item.price, 'home-furniture', { type: 'own-home-furniture', furnitureId: item.id }, {
+      category: item.category,
+      dimensions: item.dimensions,
+    }),
+  ]),
+));
+
+const baseProducts = Object.defineProperty({
   'confetti-cannon': product('彩纸炮', 15, 'consumable',
     { type: 'burst-confetti', particleCount: 48 }),
   'funny-mask': product('滑稽头套', 48, 'wearable',
@@ -137,7 +148,12 @@ export const PRODUCTS = Object.freeze(Object.defineProperty({
   ...VEHICLE_PRODUCTS,
   ...additionalVehicleProducts,
   ...phoneProducts,
-}, STARTER_PHONE_ID, { value: phoneProduct(PHONE_CATALOG[STARTER_PHONE_ID]) }));
+}, STARTER_PHONE_ID, { value: phoneProduct(PHONE_CATALOG[STARTER_PHONE_ID]) });
+
+export const PRODUCTS = Object.freeze(Object.defineProperties(
+  baseProducts,
+  Object.fromEntries(Object.entries(FURNITURE_PRODUCTS).map(([id, value]) => [id, { value }])),
+));
 
 const shopMarkup = new Map([
   ['wuyi-shop', 6],
@@ -162,7 +178,7 @@ export function resolvePricingTimeBand({ timeBand, hour } = {}) {
 export function quoteProduct(sku, context = {}) {
   if (typeof sku !== 'string' || !Object.hasOwn(PRODUCTS, sku)) return null;
   const { price, effect, kind } = PRODUCTS[sku];
-  if (kind === 'phone') return price;
+  if (kind === 'phone' || kind === 'home-furniture') return price;
   const vehicle = effect.type === 'own-vehicle' ? vehicleSpec(effect.modelId) : null;
   if (vehicle?.fixedPrice) return vehicle.price;
   return quotePrice(price, context, effect.status);

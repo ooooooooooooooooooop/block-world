@@ -1,6 +1,7 @@
 import {GIFT_INVITE_MS, MAX_PAYLOAD_BYTES, MAX_ROOM_PEERS, PROTOCOL_VERSION as v,
   RIDE_CAPABILITY, RIDE_CHALLENGE_ACTIONS, RIDE_HORN_COOLDOWN_MS, RIDE_SNAPSHOT_TTL_MS,
-  COOP_ACTIONS, COOP_CAPABILITY, SOCIAL_CAPABILITY, peerIdOK, readCoopEvent, staticRideDisplay,
+  COOP_ACTIONS, COOP_CAPABILITY, PARTY_ACTIONS, PARTY_CAPABILITY, SOCIAL_CAPABILITY,
+  peerIdOK, readCoopEvent, readPartyEvent, staticRideDisplay,
   validateClientMessage} from './room-protocol.mjs';
 import {readRideChallengeEvent} from './ride-challenge.mjs';
 
@@ -22,7 +23,7 @@ export function roomServerUrl(value) {
 export function createMultiplayerClient({
   WebSocketType = globalThis.WebSocket, now = () => performance.now(),
   onStatus = () => {}, onPeer = () => {}, onDrop = () => {}, onClear = () => {},
-  onSocial = () => {}, onChallenge = () => {}, onCoop, lifecycle = globalThis.window,
+  onSocial = () => {}, onChallenge = () => {}, onCoop, onParty, lifecycle = globalThis.window,
 } = {}) {
   let socket, timer, status = 'idle', seq = 0, lastSent = -Infinity, self, sendsFishing = false;
   let social = false, inviteSeq = 0, outgoing;
@@ -32,6 +33,7 @@ export function createMultiplayerClient({
   const incoming = new Map();
   const carpools = new Map();
   let coop = false, noodleState = null;
+  let party = false, partyState = null;
   const goOffline = () => leave('disconnected');
   const unload = () => leave();
   function setStatus(next) {
@@ -58,6 +60,8 @@ export function createMultiplayerClient({
     carpools.clear();
     coop = false;
     noodleState = null;
+    party = false;
+    partyState = null;
     onClear();
     old?.close();
     setStatus(next);
@@ -84,6 +88,7 @@ export function createMultiplayerClient({
     if (!join) return;
     const member = {peerId: raw.peerId, name: join.name, avatar: join.avatar, state: null};
     if (coop && raw.coop === COOP_CAPABILITY) member.coop = COOP_CAPABILITY;
+    if (party && raw.party === PARTY_CAPABILITY) member.party = PARTY_CAPABILITY;
     if (social && raw.social === SOCIAL_CAPABILITY) {
       member.social = SOCIAL_CAPABILITY;
       member.lastInviteSeq = -1;
@@ -141,7 +146,7 @@ export function createMultiplayerClient({
     if (socket) return false;
     const url = roomServerUrl(server);
     const request = validateClientMessage({v, type: 'join', roomCode, name, avatar, social: SOCIAL_CAPABILITY,
-      ride: RIDE_CAPABILITY, ...(onCoop && {coop: COOP_CAPABILITY})});
+      ride: RIDE_CAPABILITY, ...(onCoop && {coop: COOP_CAPABILITY}), ...(onParty && {party: PARTY_CAPABILITY})});
     if (!url || !request) { setStatus('invalid'); return false; }
     let current;
     try { current = new WebSocketType(url); }
@@ -172,6 +177,7 @@ export function createMultiplayerClient({
         social = raw.social === SOCIAL_CAPABILITY;
         ride = raw.ride === RIDE_CAPABILITY;
         coop = Boolean(onCoop) && raw.coop === COOP_CAPABILITY;
+        party = Boolean(onParty) && raw.party === PARTY_CAPABILITY;
         clearTimeout(timer);
         for (const peer of raw.peers.slice(0, MAX_ROOM_PEERS - 1)) addPeer(peer, at);
         setStatus('joined');
@@ -187,6 +193,12 @@ export function createMultiplayerClient({
           else carpools.delete(event.peerId);
         }
         return onCoop({...event, selfId: self});
+      }
+      if (party && ['party_state', 'party_error'].includes(raw.type)) {
+        const event = readPartyEvent(raw);
+        if (!event) return;
+        if (event.type === 'party_state') partyState = event;
+        return onParty({...event, selfId: self});
       }
       if (ride && raw.type === 'ride_challenge') {
         const challenge = readRideChallengeEvent(raw);
@@ -249,6 +261,7 @@ export function createMultiplayerClient({
       ...(type === 'ride_horn' && {seq: hornSeq})});
     if (!message) return false;
     if (COOP_ACTIONS.includes(type) && !coop) return false;
+    if (PARTY_ACTIONS.includes(type) && !party) return false;
     if (RIDE_CHALLENGE_ACTIONS.includes(type) &&
         (!ride || (type === 'ride_invite' && !supportsRide(message.targetId)))) return false;
     if (type === 'ride_horn') {
@@ -279,6 +292,8 @@ export function createMultiplayerClient({
   }
   return {join, leave: () => leave(), update, act, supportsSocial, supportsRide,
     supportsCoop: () => coop,
+    supportsParty: () => party,
+    getPartyState: () => partyState,
     getNoodleState: () => noodleState,
     getCarpool: (peerId = self) => carpools.get(peerId) ?? null,
     hasLocalPassengers: () => [...carpools.values()].some(seat => seat.driverId === self),

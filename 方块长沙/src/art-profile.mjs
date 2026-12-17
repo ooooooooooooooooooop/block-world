@@ -1,6 +1,7 @@
 export const DEFAULT_ART_PROFILE_ID = 'legacy-gen1';
 export const ROUTE_B_PROFILE_ID = 'route-b-2024';
 export const NEXT_GEN4_PROFILE_ID = 'next-gen4-preview';
+export const NEXT_GEN5_DUSK_PROFILE_ID = 'next-gen5-dusk-preview';
 
 export const QUALITY_TIERS = Object.freeze(['ultra', 'high', 'medium', 'low']);
 export const VOXEL_EDGE_MODES = Object.freeze(['subtle', 'crisp']);
@@ -672,17 +673,47 @@ export const ART_PROFILES = Object.freeze({
   [NEXT_GEN4_PREVIEW_PROFILE.id]: NEXT_GEN4_PREVIEW_PROFILE,
 });
 
+const NEXT_GEN5_DUSK_PREVIEW_PROFILE = deepFreeze({
+  ...NEXT_GEN4_PREVIEW_PROFILE,
+  id: NEXT_GEN5_DUSK_PROFILE_ID,
+  generation: 5,
+  version: '5.0.0-dusk-preview',
+  label: 'Next-Gen5 Dusk & Cinematic Grade Preview',
+  description:
+    'Optional preview profile activating golden/blue-hour sky atmosphere, fire-cloud under-tint, starfield/moon, warm city light dome, morning Xiangjiang mist, and continuous hourly cinematic split-tone LUT.',
+  skyAtmosphere: {
+    enabled: true,
+    goldenHourEnabled: true,
+    blueHourTransition: true,
+    fireCloudUnderTint: true,
+    starfieldAndMoon: true,
+    cityLightDome: true,
+    morningRiverMist: true,
+  },
+  cinematicGrade: {
+    enabled: true,
+    continuousHourlyLut: true,
+    splitTone: 'cool-shadows-warm-highlights',
+    shoulderCompression: true,
+  },
+});
+
+const OPTIONAL_ART_PROFILES = Object.freeze({
+  [NEXT_GEN5_DUSK_PREVIEW_PROFILE.id]: NEXT_GEN5_DUSK_PREVIEW_PROFILE,
+});
+
 const ORDERED_PROFILES = Object.freeze(
   Object.values(ART_PROFILES).sort((a, b) => a.generation - b.generation || a.id.localeCompare(b.id)),
 );
 
 export function hasArtProfile(id) {
-  return typeof id === 'string' && Object.hasOwn(ART_PROFILES, id);
+  return typeof id === 'string' && (Object.hasOwn(ART_PROFILES, id) || Object.hasOwn(OPTIONAL_ART_PROFILES, id));
 }
 
 export function getArtProfile(id = DEFAULT_ART_PROFILE_ID, { fallback = true } = {}) {
-  if (hasArtProfile(id)) {
-    return ART_PROFILES[id];
+  if (typeof id === 'string') {
+    if (Object.hasOwn(ART_PROFILES, id)) return ART_PROFILES[id];
+    if (Object.hasOwn(OPTIONAL_ART_PROFILES, id)) return OPTIONAL_ART_PROFILES[id];
   }
   return fallback ? ART_PROFILES[DEFAULT_ART_PROFILE_ID] : null;
 }

@@ -63,6 +63,108 @@ function defaultRequirements(interactionKind, sequenceNumber) {
 
 const HEAT_EPSILON = 1e-6;
 
+export const STREET_ORDER_HEAT_CUES = Object.freeze({
+  warming: Object.freeze({
+    stage: 'warming',
+    label: '刚下锅',
+    cue: '刚起锅温，再等等火候',
+    tone: 'cool',
+  }),
+  undercooked: Object.freeze({
+    stage: 'undercooked',
+    label: '火候偏生',
+    cue: '还差一口火候，暂不能出锅',
+    tone: 'cool',
+  }),
+  almost: Object.freeze({
+    stage: 'almost',
+    label: '渐入佳境',
+    cue: '已可出锅，再等片刻火候正旺',
+    tone: 'warm',
+  }),
+  prime: Object.freeze({
+    stage: 'prime',
+    label: '火候正旺',
+    cue: '色香正好，现在出锅最地道',
+    tone: 'prime',
+  }),
+  'well-done': Object.freeze({
+    stage: 'well-done',
+    label: '火候偏老',
+    cue: '略微过火，抓紧出锅保口感',
+    tone: 'warn',
+  }),
+  scorched: Object.freeze({
+    stage: 'scorched',
+    label: '微焦',
+    cue: '已经微焦，赶紧起锅止损',
+    tone: 'hot',
+  }),
+});
+
+const SENSORY_HINTS_BY_KIND = Object.freeze({
+  'food-stinky-tofu': Object.freeze({
+    warming: '油面刚起细泡，静待升温',
+    undercooked: '外皮微黄，还没炸透',
+    almost: '外酥泛金，油锅滋滋作响',
+    prime: '外焦里嫩，正好起锅浇汁',
+    'well-done': '焦边渐深，快捞出滤油',
+    scorched: '油温过头，边角微焦',
+  }),
+  'food-noodles': Object.freeze({
+    warming: '汤锅初沸，米粉刚散开',
+    undercooked: '粉心微硬，再滚两滚',
+    almost: '粉条软滑，米香四溢',
+    prime: '爽滑弹牙，正是捞粉好时机',
+    'well-done': '粉条渐软，抓紧捞碗盖码',
+    scorched: '煮得偏绵，快起锅别坨了',
+  }),
+});
+
+export function describeOrderHeat(heat, targetHeat = TARGET_HEAT, {
+  phase = 'cooking',
+  interactionKind = null,
+  cookSeconds = 0,
+  readySeconds = 0,
+} = {}) {
+  if (phase === 'idle' || !Number.isFinite(heat)) return null;
+  const min = targetHeat?.min ?? TARGET_HEAT.min;
+  const max = targetHeat?.max ?? TARGET_HEAT.max;
+  const ideal = targetHeat?.ideal ?? TARGET_HEAT.ideal;
+  const perfectTolerance = targetHeat?.perfectTolerance ?? TARGET_HEAT.perfectTolerance;
+  let stage;
+  if (heat > max + HEAT_EPSILON) {
+    stage = 'scorched';
+  } else if (Math.abs(heat - ideal) <= perfectTolerance + HEAT_EPSILON) {
+    stage = 'prime';
+  } else if (heat > ideal + perfectTolerance + HEAT_EPSILON) {
+    stage = 'well-done';
+  } else if (heat + HEAT_EPSILON >= min) {
+    stage = 'almost';
+  } else if (heat >= 0.35) {
+    stage = 'undercooked';
+  } else {
+    stage = 'warming';
+  }
+  const base = STREET_ORDER_HEAT_CUES[stage];
+  const sensoryHint = SENSORY_HINTS_BY_KIND[interactionKind]?.[stage] ?? base.cue;
+  const progress = Number(Math.max(0, Math.min(1, heat / Math.max(HEAT_EPSILON, ideal))).toFixed(4));
+  const remainingCookSeconds = phase === 'cooking'
+    ? Number(Math.max(0, STREET_ORDER_COOK_TIMEOUT_SECONDS - cookSeconds).toFixed(2))
+    : 0;
+  const remainingReadySeconds = phase === 'ready'
+    ? Number(Math.max(0, STREET_ORDER_READY_TIMEOUT_SECONDS - readySeconds).toFixed(2))
+    : 0;
+  return Object.freeze({
+    ...base,
+    sensoryHint,
+    canPlate: phase === 'cooking' && heat + HEAT_EPSILON >= min,
+    progress,
+    remainingCookSeconds,
+    remainingReadySeconds,
+  });
+}
+
 function evaluateHeatQuality(heat, targetHeat) {
   if (heat > targetHeat.max + HEAT_EPSILON) {
     return {
@@ -114,6 +216,15 @@ export function createStreetOrders({onChange, foodPlay = null, now = () => Date.
   let state = makeSnapshot();
 
   function makeSnapshot() {
+    const activeHeat = phase === 'ready' ? platedHeat : heat;
+    const heatFeedback = order
+      ? describeOrderHeat(activeHeat, order.targetHeat, {
+        phase,
+        interactionKind: stall?.interactionKind ?? order.interactionKind,
+        cookSeconds,
+        readySeconds,
+      })
+      : null;
     return Object.freeze({
       phase,
       order: order ? Object.freeze({
@@ -125,6 +236,9 @@ export function createStreetOrders({onChange, foodPlay = null, now = () => Date.
       interactionKind: stall?.interactionKind ?? null,
       heat,
       platedHeat,
+      heatStage: heatFeedback?.stage ?? null,
+      heatLabel: heatFeedback?.label ?? null,
+      heatFeedback,
       readySeconds,
       elapsedSeconds,
       noodleStyle,

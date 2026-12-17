@@ -538,6 +538,9 @@ export function evalWindowHash21(cellX, cellY, seedVal) {
  * Deterministic CPU reference for an individual window cell matching the GLSL logic.
  */
 export function sampleWindowCell(profile, floorIndex, bayIndex) {
+  if (!profile || typeof profile !== 'object') {
+    return sampleWindowCell(sampleBuildingWindowProfile('anonymous-building', 'residential'), floorIndex, bayIndex);
+  }
   const f = Math.max(0, Math.floor(Number(floorIndex) || 0));
   const b = Math.floor(Number(bayIndex) || 0);
   const buildingSeed = f32(
@@ -619,10 +622,12 @@ export function findReservedGLSLWords(source) {
  * low-altitude rain mist scattering, and zero-dynamic-light neon wall spill.
  */
 export function buildNightWindowLightingGLSL(options = {}) {
-  const prefix = typeof options.prefix === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(options.prefix)
-    ? options.prefix
+  const opts = options && typeof options === 'object' ? options : {};
+  const prefix = typeof opts.prefix === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(opts.prefix)
+    ? opts.prefix
     : 'nc';
-  const includeUniforms = options.includeUniforms !== false;
+  const includeUniforms = opts.includeUniforms !== false;
+  const includeWindowLife = opts.includeWindowLife === true;
 
   const uniformDeclarations = /* glsl */`
 uniform float uNightFactor;
@@ -794,9 +799,20 @@ vec3 ${prefix}ApplyNightLowFog(
 }
 `.trim();
 
+  const windowLifeGLSL = includeWindowLife ? /* glsl */`
+vec3 ${prefix}EvalWindowLifeTvFlicker(vec2 cellIndex, float buildingSeed, float timeSec, float tvMask) {
+  if (tvMask <= 0.001) {
+    return vec3(0.0);
+  }
+  float phase = fract((cellIndex.x * 0.37 + cellIndex.y * 0.73 + buildingSeed) * 1.618) * 6.28318;
+  float flicker = 0.82 + 0.18 * (0.65 * sin(timeSec * 3.1 + phase) + 0.35 * sin(timeSec * 7.3 + phase * 1.7));
+  return vec3(0.42, 0.72, 1.00) * (flicker * tvMask);
+}
+`.trim() : '';
+
   const sections = includeUniforms
-    ? [uniformDeclarations, windowLightingGLSL, neonSpillGLSL, ambientFogGLSL]
-    : [windowLightingGLSL, neonSpillGLSL, ambientFogGLSL];
+    ? [uniformDeclarations, windowLightingGLSL, neonSpillGLSL, ambientFogGLSL, ...(windowLifeGLSL ? [windowLifeGLSL] : [])]
+    : [windowLightingGLSL, neonSpillGLSL, ambientFogGLSL, ...(windowLifeGLSL ? [windowLifeGLSL] : [])];
   const code = sections.join('\n\n');
 
   return Object.freeze({
@@ -806,6 +822,7 @@ vec3 ${prefix}ApplyNightLowFog(
     windowLightingGLSL,
     neonSpillGLSL,
     ambientFogGLSL,
+    windowLifeGLSL,
     code,
     entryPoints: Object.freeze({
       hash: `${prefix}Hash21`,
@@ -815,6 +832,7 @@ vec3 ${prefix}ApplyNightLowFog(
       neonWallSpill: `${prefix}EvalNeonWallSpill`,
       hemisphereAmbient: `${prefix}EvalNightHemisphereAmbient`,
       lowFog: `${prefix}ApplyNightLowFog`,
+      ...(includeWindowLife ? { windowLifeTvFlicker: `${prefix}EvalWindowLifeTvFlicker` } : {}),
     }),
   });
 }
