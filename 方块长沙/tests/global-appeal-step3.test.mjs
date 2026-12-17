@@ -150,15 +150,17 @@ test('five hotspot day/night scenes match the v0.2 render budget',async t=>{
     await restore(world,pose);
     const frames=[];
     for(const time of ['day','night']){
-      world.setTime(time);world.render();frames.push(renderBudget(scene,camera));
+      // Sample the settled preset rather than the transition from the previous frame.
+      world.restoreClock({kind:'preset',time});
+      world.render();frames.push(renderBudget(scene,camera));
     }
     results.push(frames);
   }
   t.diagnostic(JSON.stringify(results));
   // Street-life batches add six visible calls at Wuyi and two at Yanghu.
   assert.deepEqual(results,[
-    [[306,4],[309,4]],[[130,4],[134,4]],[[167,4],[169,4]],
-    [[346,4],[348,4]],[[121,4],[122,4]],
+    [[309,0],[313,0]],[[131,0],[137,0]],[[168,0],[171,0]],
+    [[347,0],[349,0]],[[120,0],[121,0]],
   ]);
 });
 

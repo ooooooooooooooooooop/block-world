@@ -57,6 +57,11 @@ const points = [
   [28.5, '夜晚', 'night', 638, 8, .55, 1],
 ];
 
+// Preset hours coincide with the authored clock points.
+export function presetFacadeGlow(mode) {
+  return points.find(([hour]) => hour === PRESET_HOURS[mode]).at(-1);
+}
+
 const blend = THREE.MathUtils.lerp;
 const pmremMode = palette => palette === 'morning' ? 'day' : palette;
 const color = (a, b, weight) => new THREE.Color(a).lerp(new THREE.Color(b), weight);

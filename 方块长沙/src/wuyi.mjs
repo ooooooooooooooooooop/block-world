@@ -173,7 +173,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  const facadeMetal=mat(0x3c4244),facadePale=mat(0xdce0d9),facadeLight=mat(0xfff0d2,{emissive:0xffe6b4,emissiveIntensity:.4});
  const crownTrim=ribbonTrim.clone();
  const crownLighting={day:0,sunset:.07,night:.32,estimated:true};
- crownTrim.emissive.setHex(COMMERCIAL_LIGHT_COLORS.violet).multiplyScalar(2.03);
+ crownTrim.emissive.setHex(COMMERCIAL_LIGHT_COLORS.violet).multiplyScalar(8/crownLighting.night);
  crownTrim.userData.bloomRole='sign';crownTrim.emissiveIntensity=crownLighting.day;
  crownTrim.userData.crownLighting=crownLighting;
  const showcaseAtlas=heiwadoShowcase();
@@ -183,7 +183,10 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  prepareOutdoorRoad?.(asphalt,'asphalt');
  const pooled=[facadeMetal,facadePale,facadeLight,podiumStone,podiumGlass,retailMarbleMaterial,gradientGlass,ribbonTrim,heiwadoWhite,glass,stone,pavement,asphalt,trim,dark,cream,wood,leaf,trunk,hedge,glow,red,white,aqua,goldLeaf,bronze,flower,sculpture,clearGlass,paneGlass,showcase,orange];
  if(!outdoorGrass)pooled.push(grass);
- for(const m of pooled)for(const t of[m.map,m.emissiveMap])if(t){t.anisotropy=anisotropy;t.needsUpdate=true;}
+ for(const m of pooled)for(const t of[m.map,m.emissiveMap])if(t){
+  const next=Math.max(t.anisotropy||1,anisotropy);
+  if(t.anisotropy!==next){t.anisotropy=next;t.needsUpdate=true;}
+ }
  for(const [name,m]of Object.entries({glass,aqua,sculpture,clearGlass})){m.name=`city-${name}`;m.userData.cityMaterial.colourSource={state:'authored-default',source:null,observedAt:null,basis:'existing model inputs; colour and optical values remain estimates'};}
  const interiorWall=mat(0xd8d4c8),interiorCeiling=mat(0xefeee7);pooled.push(interiorWall,interiorCeiling);
  const indoorFloor=mat(0xe9dfc8,{map:surfaces.texture('paving')}),indoorDisplay=mat(0x343533),indoorMannequin=mat(0xe9e4d8);pooled.push(indoorFloor,indoorDisplay,indoorMannequin);
@@ -191,6 +194,12 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  const claddingMaterials={podiumStone,podiumGlass,heiwadoWhite,dark,pavement,facadeMetal,facadePale,facadeLight,interiorWall,interiorCeiling};
  const retailMaterials={pavement,cream,dark,trim,clearGlass:paneGlass,gradientGlass,wood,glow,red,orange,aqua,retailMarble:retailMarbleMaterial};
  const buildings=new Map(),objects=new Map(),siteRoots=[],lampPositions=[];let currentEnvironmentTime='day';
+ const signsByEntry=new Map();
+ let signGlow=0;
+ function setSignGlow(value){
+  signGlow=value;
+  for(const signs of signsByEntry.values())for(const sign of signs)sign.emissiveIntensity=THREE.MathUtils.lerp(.72,4,signGlow);
+ }
  const environmentKit=createEnvironmentKit({materialFor:role=>{const original={bark:trunk,leaf,wood,stone:cream,metal:dark,light:glow,sign:cream}[role];const material=mat(original.color.getHex(),{map:role==='metal'?surfaces.texture('iron'):role==='wood'?surfaces.texture('wood'):original.map,emissive:original.emissive,emissiveIntensity:original.emissiveIntensity});if(role==='light')material.userData.bloomRole='lamp';return material;}});
  function ground(entry,sample,x,z,offset=.03){return (sample(entry,x+entry.originX,z+entry.originZ)??0)+offset;}
  function detailBuilding(building,geometry,y,entry,{sampleGround}={}){
@@ -273,6 +282,9 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    const cyan=id==='273260769',signColor=cyan?'#3ee4ff':'#f05ccf';
    const lightbox=sign(group,title,cx,signY,minZ-1,signWidth,6,Math.PI,'#172430',signColor,true);
    lightbox.userData.referenceLabel=false;
+   if(!signsByEntry.has(entry))signsByEntry.set(entry,new Set());
+   signsByEntry.get(entry).add(lightbox.material);
+   lightbox.material.emissiveIntensity=THREE.MathUtils.lerp(.72,4,signGlow);
    if(!cyan)wetSigns.push({x:cx,y:signY,z:minZ-1,yaw:Math.PI,width:signWidth,tint:Number.parseInt(signColor.slice(1),16)});
    if(id==='273260769')halos.push({x:cx,y:signY,z:minZ-1.05,yaw:Math.PI,width:signWidth*1.09,height:9.4,tint:COMMERCIAL_LIGHT_COLORS.cyan});
   }
@@ -580,8 +592,9 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  function subjectObjects(){return [...objects].filter(([id,roots])=>[...roots][0]?.userData.subjectBinding||WUYI.features[id]&&id!=='268748336').map(([id,roots])=>{const binding=[...roots][0]?.userData.subjectBinding;if(binding)return{...binding,roots};const points=WUYI.features[id].polygon.slice(0,-1),world={x:points.reduce((s,p)=>s+p[0],0)/points.length,z:points.reduce((s,p)=>s+p[1],0)/points.length};return{objectId:'osm:way/'+id,name:({'527545453':'长沙国金中心 T1','527545451':'长沙国金中心 T2'}[id]??WUYI.features[id].name),sourceKeys:['way/'+id],legacySubjectKeys:['osm:'+id],poiIds:[],representatives:[{id:'way/'+id,role:'representative',world,entranceVerified:false,source:{snapshot:'src/wuyi-data.mjs',method:'source polygon representative'}}],sources:[{url:'https://www.openstreetmap.org/way/'+id,snapshot:'src/wuyi-data.mjs',referencePeriod:WUYI.referencePeriod}],roots};});}
  function photoSubjects(camera,root,options){return visibleObjectSubjects(subjectObjects(),camera,root,options);}
  let clockLighting=false;
- function setTime(mode){if(!['day','sunset','night'].includes(mode))return;clockLighting=false;crownTrim.emissiveIntensity=crownLighting[mode];currentEnvironmentTime=mode;environmentKit.setTime(mode);const night=mode==='night';facadeHalos.setStrength(night?.34:0);glass.emissiveIntensity=night?.48:0;showcase.emissiveIntensity=night?1.25:mode==='sunset'?.36:0;white.emissiveIntensity=night?.035:.12;trim.emissiveIntensity=ribbonTrim.emissiveIntensity=night?.32:0;stone.emissiveIntensity=night?.62:.025;glow.emissiveIntensity=night?2.35:.15;}
+ function setTime(mode){if(!['day','sunset','night'].includes(mode))return;clockLighting=false;crownTrim.emissiveIntensity=crownLighting[mode];currentEnvironmentTime=mode;environmentKit.setTime(mode);const night=mode==='night';setSignGlow(night?1:0);facadeHalos.setStrength(night?.34:0);glass.emissiveIntensity=night?.48:0;showcase.emissiveIntensity=night?1.25:mode==='sunset'?.36:0;white.emissiveIntensity=night?.035:.12;trim.emissiveIntensity=ribbonTrim.emissiveIntensity=night?.32:0;stone.emissiveIntensity=night?.62:.025;glow.emissiveIntensity=night?2.35:.15;}
  function releaseEntry(entry){
+  signsByEntry.delete(entry);
   const owned=root=>{for(let p=root;p;p=p.parent)if(p===entry.group)return true;return false;};
   for(let i=lampPositions.length-1;i>=0;i--)if(lampPositions[i][2]===entry.key)lampPositions.splice(i,1);
   for(let i=siteRoots.length-1;i>=0;i--)if(owned(siteRoots[i]))siteRoots.splice(i,1);
@@ -590,13 +603,14 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    if(roots.size){if(buildings.has(id))buildings.set(id,[...roots].at(-1).userData);}else{objects.delete(id);buildings.delete(id);}
   }
  }
- function dispose(){crownTrim.dispose();facadeHalos.dispose();environmentKit.dispose();siteRoots.length=lampPositions.length=0;objects.clear();buildings.clear();for(const m of pooled){if(!m.map?.userData.sharedSurface)m.map?.dispose();if(m.emissiveMap!==m.map)m.emissiveMap?.dispose();m.dispose();}if(ownsSurfaces)surfaces.dispose();}
+ function dispose(){crownTrim.dispose();facadeHalos.dispose();environmentKit.dispose();signsByEntry.clear();siteRoots.length=lampPositions.length=0;objects.clear();buildings.clear();for(const m of pooled){if(!m.map?.userData.sharedSurface)m.map?.dispose();if(m.emissiveMap!==m.map)m.emissiveMap?.dispose();m.dispose();}if(ownsSurfaces)surfaces.dispose();}
  function setLightingSample(sample){
   clockLighting=true;currentEnvironmentTime=sample.time;
   environmentKit.setLightingSample(sample);
   facadeHalos.setStrength(.34*sample.palette.nightWeight);
   crownTrim.emissiveIntensity=blendPreset(crownLighting,sample);
   const glowLevel=sample.glow.landmark;
+  setSignGlow(glowLevel);
   glass.emissiveIntensity=.48*glowLevel;
   showcase.emissiveIntensity=1.25*sample.glow.lamp;
   white.emissiveIntensity=THREE.MathUtils.lerp(.12,.035,glowLevel);

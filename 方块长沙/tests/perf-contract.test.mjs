@@ -1142,7 +1142,7 @@ test('driveStartupFrames completes even when every rAF arrives late on a busy ma
   assert.equal(handles.size, 0);
 });
 
-test('source boundaries freeze existing rAF call sites and the existing PointLight constructor', () => {
+test('source boundaries freeze existing rAF call sites and prohibit PointLight constructors', () => {
   const src = new URL('../src/', import.meta.url);
   // WP-1B owns startup wiring. Existing UI-local loops and the startup capability
   // probe are also frozen here so none of these modules can add another frame driver.
@@ -1165,6 +1165,6 @@ test('source boundaries freeze existing rAF call sites and the existing PointLig
       }
     }
     const lights = [...source.matchAll(/\bnew\s+(?:THREE\s*\.\s*)?PointLight\b/g)].length;
-    assert.ok(lights <= (filename === 'environment-lighting.mjs' ? 1 : 0), `${filename} adds a PointLight constructor`);
+    assert.equal(lights, 0, `${filename} adds a PointLight constructor`);
   }
 });

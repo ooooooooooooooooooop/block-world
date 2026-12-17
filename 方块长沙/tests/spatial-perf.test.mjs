@@ -575,8 +575,11 @@ test('contact shadows upload only changed slots and preserve pending ranges thro
   assert.deepEqual(matrices.updateRanges, [{ start: 16, count: 16 }]);
 });
 
-test('street lights skip daylight and reuse a four-slot ranking on movement and ties', t => {
-  const lighting = createEnvironmentLighting(new Group());
+test('street lights skip daylight and reuse one bounded decal batch on movement and ties', t => {
+  let surfaceReads = 0;
+  const lighting = createEnvironmentLighting(new Group(), {
+    sampleSurface(x, z, reference) { surfaceReads++; return reference; },
+  });
   t.after(lighting.dispose);
   const emitters = ['f', 'e', 'd', 'c', 'b', 'a'].map((id, index) => ({
     id, x: index < 2 ? 20 : 2, y: 3, z: 0, range: 30, color: 0xffffff, intensity: 4,
@@ -586,17 +589,27 @@ test('street lights skip daylight and reuse a four-slot ranking on movement and 
   const fastPath = new Proxy(emitters, { get(target, key) { reads++; return Reflect.get(target, key); } });
   lighting.update({ x: 0, z: 0 }, fastPath);
   assert.equal(reads, 0);
-  const lights = lighting.root.children.slice();
-  assert.equal(lights.length, 4);
+  const [mesh] = lighting.root.children;
+  assert.equal(lighting.root.children.length, 1);
+  lighting.root.traverse(object => assert.ok(!object.isPointLight));
+  assert.ok(mesh.isInstancedMesh);
+  assert.equal(mesh.instanceMatrix.count, 256);
   lighting.setTime('night');
   lighting.update({ x: 0, z: 0 }, fastPath);
-  assert.deepEqual(lighting.evidence().selected.map(e => e.id), ['a', 'b', 'c', 'd']);
+  assert.deepEqual(lighting.evidence().selected.map(e => e.id), ['a', 'b', 'c', 'd', 'e', 'f']);
+  assert.equal(lighting.evidence().visible, emitters.length);
+  assert.equal(lighting.evidence().drawCalls, 1);
+  const sampled = surfaceReads;
+  const matrixVersion = mesh.instanceMatrix.version;
+  assert.ok(sampled > 0);
   reads = 0;
   lighting.update({ x: 1, z: 0 }, fastPath);
   assert.equal(reads, 1, 'small motion should only check emitter count');
+  assert.equal(mesh.instanceMatrix.version, matrixVersion);
   lighting.update({ x: 20, z: 0 }, fastPath);
-  assert.deepEqual(lighting.evidence().selected.map(e => e.id), ['e', 'f', 'a', 'b']);
-  for (let slot = 0; slot < lights.length; slot++) assert.equal(lighting.root.children[slot], lights[slot]);
+  assert.deepEqual(lighting.evidence().selected.map(e => e.id), ['e', 'f', 'a', 'b', 'c', 'd']);
+  assert.equal(surfaceReads, sampled, 'ranking changes should reuse fitted receivers');
+  assert.deepEqual(lighting.root.children, [mesh]);
   lighting.setLightingSample({ time: 'day', glow: { lamp: 0 } });
   reads = 0;
   lighting.update({ x: 0, z: 0 }, fastPath);

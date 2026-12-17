@@ -304,7 +304,7 @@ export function createStreetCornerBatches(worldRoot,context){
   mount,
   release(owner){if(owners.delete(owner)){dirty=true;if(lastFrame)sync(lastFrame);}},
   sync,
-  setGlow(glow){window.emissiveIntensity=.06+Math.min(1,Math.max(0,glow))*.84;},
+  setGlow(glow){window.emissiveIntensity=THREE.MathUtils.lerp(.06,3,THREE.MathUtils.clamp(glow,0,1));},
   dispose(){
    if(disposed)return;
    disposed=true;owners.clear();lastFrame=null;

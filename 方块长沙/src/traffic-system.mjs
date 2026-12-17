@@ -413,12 +413,16 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
   const meshes = enabled ? ['body', 'cabin', 'lights'].map((role, i) => {
     const mesh = i < 2 ? createVehicleModelBatch(i === 0, PRESETS.high[0], modelLighting) :
       new THREE.InstancedMesh(lightPair(), new THREE.MeshLambertMaterial({
-        color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 1.25, vertexColors: true,
+        color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0, vertexColors: true,
       }), PRESETS.high[0] * 2);
     if (i === 2) {
+      const lampGain = Float32Array.from({length:mesh.instanceMatrix.count},(_,slot) => slot%2===0 ? 8 : 4);
+      mesh.geometry.setAttribute('lampGain',new THREE.InstancedBufferAttribute(lampGain,1));
       mesh.material.onBeforeCompile = shader => {
-        shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>',
-          '#include <emissivemap_fragment>\n totalEmissiveRadiance *= diffuseColor.rgb;');
+        shader.vertexShader = 'attribute float lampGain; varying float vLampGain;\n' + shader.vertexShader
+          .replace('#include <begin_vertex>','#include <begin_vertex>\n vLampGain = lampGain;');
+        shader.fragmentShader = 'varying float vLampGain;\n' + shader.fragmentShader.replace('#include <emissivemap_fragment>',
+          '#include <emissivemap_fragment>\n totalEmissiveRadiance *= diffuseColor.rgb * vLampGain;');
       };
     }
     mesh.name = 'traffic-' + role;
@@ -540,7 +544,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     setPoolOpacity(POOL_OPACITY[mode]);
     for (const mesh of meshes.slice(2)) {
       mesh.visible = mode !== 'day';
-      mesh.material.emissiveIntensity = 1.25;
+      mesh.material.emissiveIntensity = mode === 'day' ? 0 : 1;
     }
   }
   function setLightingSample(sample) {
@@ -550,7 +554,7 @@ export function createTrafficSystem({ worldRoot, quality = 'medium', enabled = t
     setPoolOpacity(mode === 'day' || !Number.isFinite(glow) ? 0 : POOL_OPACITY.night * THREE.MathUtils.clamp(glow, 0, 1));
     for (let i=2;i<meshes.length;i++) {
       meshes[i].visible = modelLighting.value > 0;
-      meshes[i].material.emissiveIntensity = 1.25 * sample.glow.traffic;
+      meshes[i].material.emissiveIntensity = modelLighting.value / 1.25;
     }
   }
   function setPoolOpacity(value) {

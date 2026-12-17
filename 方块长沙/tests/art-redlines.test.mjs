@@ -7,7 +7,6 @@ import { createWorld } from '../src/world.mjs';
 
 // Maximum number of each existing call expression. Deleting a site is allowed.
 const allowed = {
-  'environment-lighting.mjs':{'PointLight(0xffffff,0,14,2)':1},
   'character-creator-v2.mjs':{'requestAnimationFrame(animate)':2},
   'app-map.mjs':{'requestAnimationFrame(()=>{':1},
   'app.mjs':{'requestAnimationFrame(()=>document.querySelector(section)':1,

@@ -280,6 +280,7 @@ export function createStreetLife(catalog,{createCanvas=()=>document.createElemen
   tiles.forEach((tile,index)=>{tile.index=index;});
   for(const spot of spots)if(spot.brandSlot)brands.set(spot.brandSlot,signs.get(spot.id)[0]);
   let atlas,ctx,material,geometry,disposed=false;
+  const signGlow={value:0};
   function createResources() {
     if(material)return;
     const canvas=createCanvas();
@@ -297,11 +298,12 @@ export function createStreetLife(catalog,{createCanvas=()=>document.createElemen
     material=new THREE.MeshStandardMaterial({map:atlas,emissiveMap:atlas,emissive:0xffffff,vertexColors:true});
     material.userData.worldShared=true;
     material.onBeforeCompile=shader=>{
+      shader.uniforms.streetSignGlow=signGlow;
       shader.vertexShader='attribute vec4 surfaceFinish; varying vec4 vFinish;\n'+shader.vertexShader
         .replace('#include <begin_vertex>','#include <begin_vertex>\nvFinish=surfaceFinish;');
-      shader.fragmentShader='varying vec4 vFinish;\n'+shader.fragmentShader
+      shader.fragmentShader='uniform float streetSignGlow; varying vec4 vFinish;\n'+shader.fragmentShader
         .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=vFinish.a;')
-        .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\ntotalEmissiveRadiance*=vFinish.rgb;');
+        .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\ntotalEmissiveRadiance*=vFinish.rgb * mix(1.0, 4.0 / .55, streetSignGlow);');
     };
     geometry={
       box:new THREE.BoxGeometry(1,1,1),
@@ -415,6 +417,7 @@ export function createStreetLife(catalog,{createCanvas=()=>document.createElemen
       .filter(stool=>stool.distance<=radius).sort((a,b)=>a.distance-b.distance||a.id.localeCompare(b.id)));
   }
   return {
+    setGlow(value){signGlow.value=value;},
     forChunk:(entry,size)=>spots.filter(spot=>Math.floor(spot.x/size)===entry.ix&&Math.floor(spot.z/size)===entry.iz),
     mountChunk,
     releaseChunk:key=>{activeStools.delete(key);return active.delete(key);},

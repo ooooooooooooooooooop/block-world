@@ -1,3 +1,5 @@
+import {presetFacadeGlow} from './time-of-day.mjs';
+
 export function createWorldClock({
     realtimeHourFromDate,lighting,cityWater,cityClouds,traffic,archLighting,riverBoats,
     heritageKit,sourceModelKit,streetscapeKit,wuyiKit,environmentKit,streetLighting,cityBuildingKit,
@@ -91,7 +93,7 @@ export function createWorldClock({
     if (clockState.clock.kind !== 'preset') applyClockLighting();
     else {
       const time = Object.keys(PRESET_HOURS).find(mode=>PRESET_HOURS[mode]===clockState.clock.hour);
-      setTime(time, false);
+      setTime(time, false, false);
       if (facade) {
         [clockState.facadeGlowCurrent,clockState.facadeGlowFrom,clockState.facadeGlowTarget,clockState.facadeGlowElapsed,clockState.facadeGlowDuration] = facade;
         cityBuildingKit?.setNightGlow(clockState.facadeGlowCurrent);
@@ -102,7 +104,7 @@ export function createWorldClock({
     if (notify) {syncNpcPoses();notifyState(true);}
   }
 
-  function setTime(mode, notify = true) {
+  function setTime(mode, notify = true, animate = true) {
     if (!Object.hasOwn(PRESET_HOURS, mode)) return;
     clockState.clockTransition = null;
     clockState.clock = presetClock(mode);
@@ -116,20 +118,15 @@ export function createWorldClock({
     sourceModelKit.setTime(mode);
     for (const entry of entries.values()) for(const landmark of entry.refinedLandmarks)setLandmarkTime(landmark,mode);
     lighting.setTime(mode,clockState.weather);cityWater.setTime(mode,clockState.weather);cityClouds.setTime(mode,clockState.weather);streetscapeKit.setTime(mode);wuyiKit.setTime(mode);environmentKit.setTime(mode);streetLighting.setTime(mode);cityBuildingKit?.setTime?.(mode);
-    const nextGlow = mode === 'night' ? 1.0 : mode === 'sunset' ? 0.35 : 0.0;
-    if (mode === 'day') {
-      clockState.facadeGlowCurrent = clockState.facadeGlowFrom = clockState.facadeGlowTarget = 0.0;
-      clockState.facadeGlowElapsed = clockState.facadeGlowDuration = 0.0;
-      cityBuildingKit?.setNightGlow?.(0.0);
-    } else {
-      // Start the fade above the visibility threshold for a capture in this frame.
-      clockState.facadeGlowCurrent = Math.max(.03,clockState.facadeGlowCurrent);
-      clockState.facadeGlowFrom = clockState.facadeGlowCurrent;
-      clockState.facadeGlowTarget = nextGlow;
-      clockState.facadeGlowElapsed = 0.0;
-      clockState.facadeGlowDuration = 1.2;
-      cityBuildingKit?.setNightGlow?.(clockState.facadeGlowCurrent);
-    }
+    const nextGlow = presetFacadeGlow(mode);
+    // Start a lit preset above the visibility threshold for immediate capture.
+    if (!animate) clockState.facadeGlowCurrent = nextGlow;
+    else if (nextGlow > 0) clockState.facadeGlowCurrent = Math.max(.03,clockState.facadeGlowCurrent);
+    clockState.facadeGlowFrom = clockState.facadeGlowCurrent;
+    clockState.facadeGlowTarget = nextGlow;
+    clockState.facadeGlowElapsed = 0;
+    clockState.facadeGlowDuration = clockState.facadeGlowCurrent === nextGlow ? 0 : 1.2;
+    cityBuildingKit?.setNightGlow?.(clockState.facadeGlowCurrent);
     clockState.shadowDirty = true;
     if (notify) {syncNpcPoses();notifyState(true);}
   }

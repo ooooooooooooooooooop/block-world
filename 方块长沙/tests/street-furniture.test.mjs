@@ -41,7 +41,36 @@ test('source-aware no-pole rule removes seven known IFS estimates and respects f
  const before=JSON.parse(readFileSync('data/authoring/environment-variants-r68/before-and-after.json','utf8')).afterWuyiPlacements,excluded=before.filter(o=>!furniturePlacementAllowed(o));assert.equal(excluded.length,7);assert.ok(excluded.every(o=>o.kind==='lamp'));assert.ok(furniturePlacementAllowed({kind:'bench',x:-2840,z:400}));assert.ok(furniturePlacementAllowed({kind:'lamp',layer:'underground',x:-2840,z:400}));assert.ok(furniturePlacementAllowed({kind:'lamp',x:-2800,z:400}));
 });
 test('shared light pool selects nearby live emitters independent of load order, rebases once and releases',()=>{
- const parent=new T.Group(),pool=createEnvironmentLighting(parent),es=Array.from({length:10},(_,i)=>({id:'lamp:'+i,x:i*10,y:4,z:0,color:0xffdfb0,intensity:13,range:100}));pool.setTime('night');pool.update({x:72,z:0},es);const a=pool.evidence().selected.map(e=>e.id);pool.update({x:72,z:0},[...es].reverse());assert.deepEqual(a,pool.evidence().selected.map(e=>e.id));assert.equal(a[0],'lamp:7');assert.equal(pool.evidence().visible,4);parent.position.x=-70;parent.updateMatrixWorld(true);near(pool.root.children[0].getWorldPosition(new T.Vector3()).x,0);pool.update({x:72,z:0},[]);assert.equal(pool.evidence().visible,0);pool.update({x:72,z:0},es);pool.setTime('day');assert.equal(pool.evidence().visible,0);pool.dispose();assert.equal(parent.children.length,0);assert.ok(pool.evidence().disposed);
+ const parent=new T.Group(),pool=createEnvironmentLighting(parent);
+ const emitters=Array.from({length:10},(_,i)=>({id:'lamp:'+i,x:i*10,y:4,z:0,color:0xffdfb0,intensity:13,range:100}));
+ const [mesh]=pool.root.children;
+ assert.equal(pool.root.children.length,1);
+ pool.root.traverse(object=>assert.ok(!object.isPointLight));
+ assert.ok(mesh.isInstancedMesh);
+ assert.equal(mesh.instanceMatrix.count,256);
+
+ pool.setTime('night');
+ pool.update({x:72,z:0},emitters);
+ const selected=pool.evidence().selected.map(e=>e.id);
+ pool.update({x:72,z:0},[...emitters].reverse());
+ assert.deepEqual(pool.evidence().selected.map(e=>e.id),selected);
+ assert.equal(selected[0],'lamp:7');
+ assert.equal(pool.evidence().visible,emitters.length);
+
+ parent.position.x=-70;
+ parent.updateMatrixWorld(true);
+ const instance=new T.Matrix4();
+ mesh.getMatrixAt(0,instance);
+ near(new T.Vector3().setFromMatrixPosition(instance).applyMatrix4(mesh.matrixWorld).x,0);
+
+ pool.update({x:72,z:0},[]);
+ assert.equal(pool.evidence().visible,0);
+ pool.update({x:72,z:0},emitters);
+ pool.setTime('day');
+ assert.equal(pool.evidence().visible,0);
+ pool.dispose();
+ assert.equal(parent.children.length,0);
+ assert.ok(pool.evidence().disposed);
 });
 test('photometry uses candela independently of metric dimensions and can be explicitly replaced',()=>{
  const a=resolveEnvironmentObject(record('lamp',{variant:'park-curved-arm'})),b=resolveEnvironmentObject(record('lamp',{variant:'park-curved-arm',photometry:{candela:80,basis:'estimated replacement fixture'}}));assert.equal(furnitureEmitters(a)[0].intensity,130);assert.equal(furnitureEmitters(a)[0].units,'candela');assert.equal(furnitureEmitters(b)[0].intensity,80);assert.deepEqual(environmentParts(a),environmentParts(b));assert.throws(()=>furnitureEmitters(resolveEnvironmentObject(record('lamp',{photometry:{candela:-1}}))),RangeError);

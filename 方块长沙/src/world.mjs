@@ -92,6 +92,7 @@ import {createCityMaterialLibrary,configureCityColourOutput,cityColourEvidence} 
 import {createEnvironmentKit,validateEnvironmentCatalog,resolveEnvironmentObject,environmentParts,environmentColliders,ENVIRONMENT_PROFILES} from './environment-objects.mjs';
 import {streetFurnitureSite} from './street-furniture-sites.mjs';
 import {createEnvironmentLighting} from './environment-lighting.mjs';
+import {createNeonTrim} from './neon-trim.mjs';
 import {createAmbienceRegions,nearbyNpcDensity,regionalAmbience,citizenScenery,footstepSurface,acousticEnclosure,passingTrafficSound} from './regional-ambience.mjs';
 import {createPlanarIndex,furnitureBounds} from './planar-index.mjs';
 import {decodeDecalPixels} from './character-freedom.mjs';
@@ -1256,7 +1257,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(role==='light')material.userData.bloomRole='lamp';
     return material;
   }});
-  const streetLighting=createEnvironmentLighting(worldRoot,{capacity:4});
+  const streetLighting=createEnvironmentLighting(worldRoot,{setFacadeGlow:streetLife.setGlow,sampleSurface(x,z,referenceY){
+    const entry=findEntry(x,z);
+    if(!entry)return null;
+    const y=walkingSurface(entry,x,z,referenceY);
+    return Number.isFinite(y)&&!waterAt(entry,x,z,y)?y:null;
+  }});
   const streetscapeKit=createStreetscapeKit({surfaces,createMaterial:materials.create,streamingRenderDetails});
   const trafficEnabled = visualDetails.traffic !== false;
   const ecologyEnabled = visualDetails.streetEcology !== false;
@@ -1463,9 +1469,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           }
         }
         for(const lamp of entry.environmentLightEmitters){
-          lightEmittersCache.push(lamp);
           const surfaceY=lampBases.get(lamp.environmentId)??sampleTerrain(entry,lamp.x,lamp.z);
-          wetEmittersCache.push({...lamp,surfaceY,gain:Math.min(1,lamp.intensity/180)});
+          const emitter={...lamp,surfaceY};
+          lightEmittersCache.push(emitter);
+          wetEmittersCache.push({...emitter,gain:Math.min(1,lamp.intensity/180)});
         }
       }
       lightEmittersDirty = false;
@@ -2470,6 +2477,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       entry.facadeReliefPlans=null;
       cityBuildingKit.syncRelief(entry.facadeRelief,camera.position.x+renderOriginX,camera.position.z+renderOriginZ);
       entry.group.add(entry.facadeRelief.root);
+      entry.neonTrim=createNeonTrim(entry.facadeRelief.root,entry);
     }
     const stoolSurface={
       roads:entry.roads,areas:entry.publicAreas,water:entry.water,heightAt,paths:entry.walkConnections,
@@ -2572,6 +2580,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       if(!entry.pipelineResources?.has(id)&&!entry.pooledGeometries?.has(id))release();
     });
     entry.facadeRelief=entry.facadeReliefPlans=null;
+    entry.neonTrim=null;
     for(const id of entry.pooledGeometries??[])resourcePool.release('geometry',id.uuid,{owner:entry});
     if(entry.pooledGeometries?.size)queuePoolEvictions();
   }
@@ -3152,6 +3161,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       if(!entry.pipelineResources?.has(id)&&!entry.pooledGeometries?.has(id))release();
     });
     entry.facadeRelief=null;
+    entry.neonTrim=null;
     entry.furnitureIndex=null;entry.furniture.length=0;entry.streetscape=null;
     entry.retailRenderLevels?.splice(0);
     entry.cameraOccluders?.splice(0);
@@ -3175,6 +3185,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const x=camera.position.x+renderOriginX,y=camera.position.y,z=camera.position.z+renderOriginZ;
     for(const entry of entries.values()){
       if(cityBuildingKit.syncRelief(entry.facadeRelief,x,z))shadowDirty=true;
+      entry.neonTrim?.sync(x,z,qualityMode,facadeGlowCurrent);
     }
     if (visibilityRevision===spatialRevision && visibilityNeighborhood===lastNeighborhood &&
         visibilityLimit===limit && visibilityCull===cull &&
