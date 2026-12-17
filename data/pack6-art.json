@@ -1,0 +1,266 @@
+{
+  "schemaVersion": 1,
+  "contentScope": "expressive-visual-only",
+  "factualSource": "scenic-routes.mjs+PACKB_ROLES",
+  "welcomeCover": {
+    "id": "welcome-cover",
+    "name": "星城长沙全景",
+    "path": "assets/ui/welcome-cover.webp",
+    "width": 960,
+    "height": 540,
+    "bytes": 183504,
+    "sha256": "585c98d404d0b5625caf74a56df7d5fd729751716038e12d594b2ca2aaf223c8"
+  },
+  "banners": [
+    {
+      "id": "orange-isle",
+      "name": "橘子洲",
+      "path": "assets/ui/banners/orange-isle.webp",
+      "width": 768,
+      "height": 512,
+      "bytes": 132670,
+      "sha256": "8f1d73ddd079d418f78317ddc56627335634493536a6ef8462bf2576f2de668d",
+      "routeId": "orange-isle",
+      "poiId": "cs-prd-04272c9c79"
+    },
+    {
+      "id": "yuelu-mountain",
+      "name": "岳麓山",
+      "path": "assets/ui/banners/yuelu-mountain.webp",
+      "width": 768,
+      "height": 512,
+      "bytes": 143244,
+      "sha256": "3e7a978d0afd94646fa06d454d7f4e79e8ef719ce6ec5810c5b4b779fd1c78dc",
+      "routeId": "yuelu-mountain",
+      "poiId": "cs-prd-7e7dbeef49"
+    },
+    {
+      "id": "yanghu-wetland",
+      "name": "洋湖湿地公园",
+      "path": "assets/ui/banners/yanghu-wetland.webp",
+      "width": 768,
+      "height": 512,
+      "bytes": 143228,
+      "sha256": "a0fa7f47676b8066f4e1279e8489605ee402e6b4333e57da31fe6e49ed8efd50",
+      "routeId": "yanghu-wetland",
+      "poiId": "cs-a-2025-0068"
+    },
+    {
+      "id": "houhu-art-park",
+      "name": "后湖国际艺术区",
+      "path": "assets/ui/banners/houhu-art-park.webp",
+      "width": 768,
+      "height": 512,
+      "bytes": 135362,
+      "sha256": "d4f996b7eb0d8fc09f4c47fc44bce24ef01ec583b6c22b8d6a0175ba312faed1",
+      "routeId": "houhu-art-park",
+      "poiId": "osm-way-983563026"
+    },
+    {
+      "id": "hunan-botanical",
+      "name": "湖南省植物园",
+      "path": "assets/ui/banners/hunan-botanical.webp",
+      "width": 768,
+      "height": 512,
+      "bytes": 141768,
+      "sha256": "b189f496d013f54d214fe51220e0042fc81a327e174882719976cfbe3fec5aec",
+      "routeId": "hunan-botanical",
+      "poiId": "cs-a-2025-0052"
+    },
+    {
+      "id": "meixi-lake",
+      "name": "梅溪湖公园",
+      "path": "assets/ui/banners/meixi-lake.webp",
+      "width": 768,
+      "height": 512,
+      "bytes": 137616,
+      "sha256": "6c1be359488dd55c2e296b31edfe131014fbb937fded4cc1bba37cd5c4f80ff2",
+      "routeId": "meixi-lake",
+      "poiId": "osm-way-902352037"
+    }
+  ],
+  "portraitsByRole": {
+    "local-elder": [
+      {
+        "id": "local-elder-v1",
+        "role": "local-elder",
+        "roleLabel": "老口子",
+        "variant": "v1",
+        "name": "老口子 · 街坊老伯",
+        "path": "assets/ui/portraits/local-elder-v1.webp",
+        "width": 128,
+        "height": 128,
+        "bytes": 5996,
+        "sha256": "3beb30f2b5b1b8052dcd82d871a372f07cb8a2a1b920597c60fe18863191fb35"
+      },
+      {
+        "id": "local-elder-v2",
+        "role": "local-elder",
+        "roleLabel": "老口子",
+        "variant": "v2",
+        "name": "老口子 · 街坊阿姨",
+        "path": "assets/ui/portraits/local-elder-v2.webp",
+        "width": 128,
+        "height": 128,
+        "bytes": 5888,
+        "sha256": "c952a1581ae5024d200753204b10d40449ab3ea3df5f5e845529b20afb1a1571"
+      }
+    ],
+    "shop-assistant": [
+      {
+        "id": "shop-assistant-v1",
+        "role": "shop-assistant",
+        "roleLabel": "店员",
+        "variant": "v1",
+        "name": "店员 · 茶饮小哥",
+        "path": "assets/ui/portraits/shop-assistant-v1.webp",
+        "width": 128,
+        "height": 128,
+        "bytes": 5396,
+        "sha256": "7efff72c5b4ea70c3a4fb66b38ee0134cf8a05d3dcdcf1bbee202cbabba5d2bd"
+      },
+      {
+        "id": "shop-assistant-v2",
+        "role": "shop-assistant",
+        "roleLabel": "店员",
+        "variant": "v2",
+        "name": "店员 · 街角姑娘",
+        "path": "assets/ui/portraits/shop-assistant-v2.webp",
+        "width": 128,
+        "height": 128,
+        "bytes": 6450,
+        "sha256": "3ff2d93a3a7ca36dd97b7ba8269f61bb90a94c757aa3cc77de86702dd7f2f025"
+      }
+    ],
+    "student": [
+      {
+        "id": "student-v1",
+        "role": "student",
+        "roleLabel": "学生",
+        "variant": "v1",
+        "name": "学生 · 岳麓书生",
+        "path": "assets/ui/portraits/student-v1.webp",
+        "width": 128,
+        "height": 128,
+        "bytes": 6042,
+        "sha256": "00c8a30967edf802f895cf958ef5cc9949b25efd277b0f423be5f81bc47d06c0"
+      },
+      {
+        "id": "student-v2",
+        "role": "student",
+        "roleLabel": "学生",
+        "variant": "v2",
+        "name": "学生 · 校园女生",
+        "path": "assets/ui/portraits/student-v2.webp",
+        "width": 128,
+        "height": 128,
+        "bytes": 6640,
+        "sha256": "fa5b408a93bb9cf19e19e5d4680f1e042bf8edcddb3ccbf6f47f11682e363994"
+      }
+    ],
+    "traveler": [
+      {
+        "id": "traveler-v1",
+        "role": "traveler",
+        "roleLabel": "游客",
+        "variant": "v1",
+        "name": "游客 · 漫游旅人",
+        "path": "assets/ui/portraits/traveler-v1.webp",
+        "width": 128,
+        "height": 128,
+        "bytes": 6412,
+        "sha256": "6ea8fd1b0036ab7cd37dfb2bbdfad3caab5fce5b8dedddd7bc2d2b113da204af"
+      },
+      {
+        "id": "traveler-v2",
+        "role": "traveler",
+        "roleLabel": "游客",
+        "variant": "v2",
+        "name": "游客 · 背包客",
+        "path": "assets/ui/portraits/traveler-v2.webp",
+        "width": 128,
+        "height": 128,
+        "bytes": 6124,
+        "sha256": "8100c598fa4b9fa4a67e51b2839b0a1b54b8e161a0fa789b364931c1dec02704"
+      }
+    ],
+    "photographer": [
+      {
+        "id": "photographer-v1",
+        "role": "photographer",
+        "roleLabel": "摄影爱好者",
+        "variant": "v1",
+        "name": "摄影爱好者 · 街拍客",
+        "path": "assets/ui/portraits/photographer-v1.webp",
+        "width": 128,
+        "height": 128,
+        "bytes": 6870,
+        "sha256": "4b339166f90915430faee75068908aae3a0d2d05ced102034fa1d3e3fd95674c"
+      },
+      {
+        "id": "photographer-v2",
+        "role": "photographer",
+        "roleLabel": "摄影爱好者",
+        "variant": "v2",
+        "name": "摄影爱好者 · 采风女生",
+        "path": "assets/ui/portraits/photographer-v2.webp",
+        "width": 128,
+        "height": 128,
+        "bytes": 6438,
+        "sha256": "100519d883f8f1650258fbfeb8c0896ba536168d9a06c78d71fd183ae2d10f10"
+      }
+    ],
+    "morning-elder": [
+      {
+        "id": "morning-elder-v1",
+        "role": "morning-elder",
+        "roleLabel": "晨练老人",
+        "variant": "v1",
+        "name": "晨练老人 · 公园爷爷",
+        "path": "assets/ui/portraits/morning-elder-v1.webp",
+        "width": 128,
+        "height": 128,
+        "bytes": 5616,
+        "sha256": "a8569616545ae9f32ade6f3bc13044dbb4514badb127b955ba7ef4dc7ab10e75"
+      },
+      {
+        "id": "morning-elder-v2",
+        "role": "morning-elder",
+        "roleLabel": "晨练老人",
+        "variant": "v2",
+        "name": "晨练老人 · 湖畔奶奶",
+        "path": "assets/ui/portraits/morning-elder-v2.webp",
+        "width": 128,
+        "height": 128,
+        "bytes": 5812,
+        "sha256": "3cf79d3d112db6ff933ec83cbdfb327426c44f4f867e42124d295016283d2226"
+      }
+    ],
+    "night-runner": [
+      {
+        "id": "night-runner-v1",
+        "role": "night-runner",
+        "roleLabel": "夜跑青年",
+        "variant": "v1",
+        "name": "夜跑青年 · 江岸跑者",
+        "path": "assets/ui/portraits/night-runner-v1.webp",
+        "width": 128,
+        "height": 128,
+        "bytes": 5916,
+        "sha256": "bdc8f7036e4edd6f29680ab81801c49ad8b86b062345910f34f9a9fadb875051"
+      },
+      {
+        "id": "night-runner-v2",
+        "role": "night-runner",
+        "roleLabel": "夜跑青年",
+        "variant": "v2",
+        "name": "夜跑青年 · 晚风跑者",
+        "path": "assets/ui/portraits/night-runner-v2.webp",
+        "width": 128,
+        "height": 128,
+        "bytes": 7160,
+        "sha256": "583e3ad84af2335d41b1c277519821562f391e878e15a8023f80038c86d5ea2c"
+      }
+    ]
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "objectId": "osm:node/3741318540",
+  "owner": "-5_3",
+  "source": {
+    "node": "https://www.openstreetmap.org/node/3741318540",
+    "position": {"lon": 112.9548198, "lat": 28.1701708},
+    "graphNode": 3741318540,
+    "graph": "data/graph.json",
+    "footways": ["way/370432272", "way/1225622617"],
+    "plaza": "way/1522142590",
+    "surveyedBuildingFootprint": false
+  },
+  "design": {
+    "estimated": true,
+    "status": "reference-estimate",
+    "basis": "以原步道交点和广场为场景依据。石碑、底座、铭牌及暖色灯带为游戏内设计。",
+    "monumentOffsetMeters": {"x": -6, "z": 6},
+    "observationOffsetMeters": {"x": -2.25, "z": 2.25},
+    "dimensionsMeters": {
+      "plinth": [2.7, 1.45, 0.29],
+      "stele": [2.15, 0.56, 1.72],
+      "cap": [2.25, 0.65, 0.12]
+    },
+    "elevationBasis": "底座埋入 DEM 地面，顶部与各构件高程按游戏尺寸推导。",
+    "materials": ["灰色花岗岩效果", "深灰石材", "暖色自发光饰条"]
+  }
+}

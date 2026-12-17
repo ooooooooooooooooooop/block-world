@@ -1,0 +1,89 @@
+{
+  "sourceSha256": "e053573ddb1fed5b3f36bc84ad49eb193cbca2816057fc4fb91a5a3327df565b",
+  "sourceFilename": "橘子洲头（实心雕塑）（石头）.litematic",
+  "source": {
+    "name": "橘子洲头（实心雕塑）（石头）",
+    "declaredAuthor": "meow_kirisong",
+    "version": 7,
+    "dataVersion": 3953,
+    "sourceOriginXYZ": [
+      0,
+      0,
+      0
+    ],
+    "sourceSizeXYZ": [
+      350,
+      150,
+      178
+    ],
+    "includedBlocks": 1962817,
+    "allNonAirBlocks": 1962817,
+    "includeBlocks": [
+      "minecraft:stone"
+    ],
+    "regions": [
+      {
+        "name": "橘子洲头（实心雕塑）（石头）",
+        "signedSizeXYZ": [
+          350,
+          150,
+          178
+        ],
+        "minimumXYZ": [
+          0,
+          0,
+          0
+        ],
+        "palette": [
+          "minecraft:air",
+          "minecraft:stone"
+        ],
+        "nonAir": 1962817,
+        "includedBlocks": 1962817,
+        "entitiesIgnored": 1,
+        "tileEntitiesIgnored": 0
+      }
+    ]
+  },
+  "calibration": {
+    "method": "height-derived uniform source scale, conservative occupancy resampling",
+    "sourceSizeXYZ": [
+      350,
+      150,
+      178
+    ],
+    "requestedMetresXYZ": [
+      74.66666666666667,
+      32.0,
+      37.973333333333336
+    ],
+    "voxelMetres": 0.25,
+    "gridSizeXYZ": [
+      299,
+      128,
+      152
+    ],
+    "actualMetresXYZ": [
+      74.75,
+      32.0,
+      38.0
+    ],
+    "sourceAxisMetresPerBlock": [
+      0.21333333333333335,
+      0.21333333333333335,
+      0.21333333333333335
+    ],
+    "referenceHeightMetres": 32.0,
+    "uniformSourceMetresPerBlock": 0.21333333333333335,
+    "quantizationErrorMetres": [
+      0.0833333333333286,
+      0.0,
+      0.02666666666666373
+    ]
+  },
+  "solidBlocks": 1273284,
+  "exposedUnitFaces": 132766,
+  "quads": 29132,
+  "triangles": 58264,
+  "collisionBoxes": 7785
+}

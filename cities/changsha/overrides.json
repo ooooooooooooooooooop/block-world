@@ -1,0 +1,41 @@
+{
+  "assets": {
+    "vehicle/sedan-chassis": {
+      "livery": [
+        "#1b65a6",
+        "#f5f6f1"
+      ],
+      "decals": [
+        "长沙出租"
+      ],
+      "variants": {
+        "green-white": {
+          "livery": [
+            "#258657",
+            "#f5f6f1"
+          ]
+        }
+      }
+    },
+    "street/shop-sign": {
+      "signText": "坡子街米粉"
+    },
+    "street/striped-awning": {
+      "palette": [
+        "#d97846",
+        "#fff2d5",
+        "#664238"
+      ]
+    },
+    "street/parked-scooter-display": {
+      "palette": [
+        "#f9cf37",
+        "#74cfaf",
+        "#26373b",
+        "#e0e7e1",
+        "#fff6be",
+        "#d64235"
+      ]
+    }
+  }
+}

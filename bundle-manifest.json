@@ -1,0 +1,302 @@
+{
+  "schemaVersion": 1,
+  "cssHash": "99c2fde4",
+  "entries": {
+    "src/app.mjs": "assets/bundles/app-CHZCOA2O.js",
+    "src/multiplayer-client.mjs": "assets/bundles/chunk-multiplayer-client-GI53SERU.js",
+    "src/multiplayer-peers.mjs": "assets/bundles/chunk-multiplayer-peers-N4EPICF4.js",
+    "src/pwa.mjs": "assets/bundles/chunk-pwa-PPY45VWE.js",
+    "src/room-protocol.mjs": "assets/bundles/chunk-room-protocol-5WB4GZ55.js",
+    "src/chunk-worker.mjs": "assets/bundles/chunk-worker-34ZFF2TH.js",
+    "src/home-menu.mjs": "assets/bundles/home-menu-NUDSTXI3.js",
+    "src/home-shell.mjs": "assets/bundles/home-shell-3VIHF7EW.js"
+  },
+  "pageEntries": [
+    "assets/bundles/home-shell-3VIHF7EW.js",
+    "assets/bundles/app-CHZCOA2O.js"
+  ],
+  "preloads": [
+    "assets/bundles/chunk-chunk-GOL67HMX.js",
+    "assets/bundles/chunk-chunk-OVRRD2D2.js",
+    "assets/bundles/chunk-chunk-XY3XEPXB.js",
+    "assets/bundles/chunk-chunk-7X3V36CS.js",
+    "assets/bundles/chunk-chunk-HZQRIXZS.js"
+  ],
+  "worker": "assets/bundles/chunk-worker-34ZFF2TH.js",
+  "files": {
+    "assets/bundles/app-CHZCOA2O.js": {
+      "bytes": 8472554,
+      "sha256": "244684d04bb7bd9631a87c0d0ec9f6bddcb3e44ab210a6a6281283a42c4d8e7c",
+      "imports": [
+        {
+          "path": "assets/bundles/chunk-chunk-OVRRD2D2.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-HZQRIXZS.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-XY3XEPXB.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-7X3V36CS.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-GOL67HMX.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-catalog-7HEATL5V.js",
+          "kind": "dynamic-import"
+        },
+        {
+          "path": "assets/bundles/chunk-manifest-VAA4PJCO.js",
+          "kind": "dynamic-import"
+        },
+        {
+          "path": "assets/bundles/chunk-overrides-UEHZ6AE4.js",
+          "kind": "dynamic-import"
+        },
+        {
+          "path": "assets/bundles/chunk-GLTFLoader-AYGB6DEO.js",
+          "kind": "dynamic-import"
+        },
+        {
+          "path": "assets/bundles/chunk-multiplayer-peers-N4EPICF4.js",
+          "kind": "dynamic-import"
+        },
+        {
+          "path": "assets/bundles/chunk-multiplayer-client-GI53SERU.js",
+          "kind": "dynamic-import"
+        },
+        {
+          "path": "assets/bundles/chunk-multiplayer-peers-N4EPICF4.js",
+          "kind": "dynamic-import"
+        },
+        {
+          "path": "assets/bundles/chunk-room-protocol-5WB4GZ55.js",
+          "kind": "dynamic-import"
+        },
+        {
+          "path": "assets/bundles/chunk-pwa-PPY45VWE.js",
+          "kind": "dynamic-import"
+        }
+      ]
+    },
+    "assets/bundles/chunk-catalog-7HEATL5V.js": {
+      "bytes": 4941,
+      "sha256": "e2ae9b00b1f9cdbc14c5c0cef83d00cdab2b16146eac57cc84e5078ebd94cfc5",
+      "imports": [
+        {
+          "path": "assets/bundles/chunk-chunk-GOL67HMX.js",
+          "kind": "import-statement"
+        }
+      ]
+    },
+    "assets/bundles/chunk-chunk-7X3V36CS.js": {
+      "bytes": 45837,
+      "sha256": "c6a979970d7f8ed5a6c7c34d432717333dddcf723727a89980aaaa39fd40990e",
+      "imports": []
+    },
+    "assets/bundles/chunk-chunk-EP7RJGEM.js": {
+      "bytes": 7925,
+      "sha256": "9045a3f50a9b2d6f164a0bc54eccbc6176256e25a3d50d685d98e2285b485414",
+      "imports": [
+        {
+          "path": "assets/bundles/chunk-chunk-YYLLTETN.js",
+          "kind": "import-statement"
+        }
+      ]
+    },
+    "assets/bundles/chunk-chunk-GOL67HMX.js": {
+      "bytes": 106,
+      "sha256": "ff9e0dca4365b7b1581e7275f3c6dbcf1474ffb874d81a3375ecf7a835dbaa6f",
+      "imports": []
+    },
+    "assets/bundles/chunk-chunk-HZQRIXZS.js": {
+      "bytes": 114128,
+      "sha256": "8ed010a0fc02be860aaf1dea5e54978d4bcdeba902c7b5c60ae13bdd37a3eb99",
+      "imports": []
+    },
+    "assets/bundles/chunk-chunk-OVRRD2D2.js": {
+      "bytes": 99364,
+      "sha256": "43a3b577c8597e1188eabaf6a30126af9615d1943d8bc5a86f0fa2be889fe3af",
+      "imports": [
+        {
+          "path": "assets/bundles/chunk-chunk-XY3XEPXB.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-7X3V36CS.js",
+          "kind": "import-statement"
+        }
+      ]
+    },
+    "assets/bundles/chunk-chunk-XY3XEPXB.js": {
+      "bytes": 748680,
+      "sha256": "8e6148cdc1c25f7b0157aab096ff4d1454843a039afee95c5b45416c041850ec",
+      "imports": [
+        {
+          "path": "assets/bundles/chunk-chunk-GOL67HMX.js",
+          "kind": "import-statement"
+        }
+      ]
+    },
+    "assets/bundles/chunk-chunk-YYLLTETN.js": {
+      "bytes": 6678,
+      "sha256": "e9247aa302b5ab02f948c59127ab11917cb63d47d96fb5c0ceb9569337c824a9",
+      "imports": [
+        {
+          "path": "assets/bundles/chunk-chunk-7X3V36CS.js",
+          "kind": "import-statement"
+        }
+      ]
+    },
+    "assets/bundles/chunk-GLTFLoader-AYGB6DEO.js": {
+      "bytes": 44496,
+      "sha256": "04b00dd0b5f1b71e26f2ed3be2235b187f504a5db55b757ac91b6040fa849af0",
+      "imports": [
+        {
+          "path": "assets/bundles/chunk-chunk-XY3XEPXB.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-GOL67HMX.js",
+          "kind": "import-statement"
+        }
+      ]
+    },
+    "assets/bundles/chunk-manifest-VAA4PJCO.js": {
+      "bytes": 2017,
+      "sha256": "184b5e9e7323f7ba1fa5730292b771d3456584d62aa12cf8a6fcf37125d1b4dc",
+      "imports": [
+        {
+          "path": "assets/bundles/chunk-chunk-GOL67HMX.js",
+          "kind": "import-statement"
+        }
+      ]
+    },
+    "assets/bundles/chunk-multiplayer-client-GI53SERU.js": {
+      "bytes": 269,
+      "sha256": "39852f9b1c28bb3be28d4b09687158784259122b58886691b1ec522841fa9005",
+      "imports": [
+        {
+          "path": "assets/bundles/chunk-chunk-EP7RJGEM.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-YYLLTETN.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-7X3V36CS.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-GOL67HMX.js",
+          "kind": "import-statement"
+        }
+      ]
+    },
+    "assets/bundles/chunk-multiplayer-peers-N4EPICF4.js": {
+      "bytes": 9732,
+      "sha256": "45b8b0a3ea671b5de22ccc9885b4973fab7b6b1bd7cbb6af49662bf68be2cb5e",
+      "imports": [
+        {
+          "path": "assets/bundles/chunk-chunk-EP7RJGEM.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-OVRRD2D2.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-XY3XEPXB.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-YYLLTETN.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-7X3V36CS.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-GOL67HMX.js",
+          "kind": "import-statement"
+        }
+      ]
+    },
+    "assets/bundles/chunk-overrides-UEHZ6AE4.js": {
+      "bytes": 426,
+      "sha256": "bb779bde0ca0d6c5d29d2c24e110b217152c4411c7f0c23388aa9d68ce9b47a5",
+      "imports": [
+        {
+          "path": "assets/bundles/chunk-chunk-GOL67HMX.js",
+          "kind": "import-statement"
+        }
+      ]
+    },
+    "assets/bundles/chunk-pwa-PPY45VWE.js": {
+      "bytes": 688,
+      "sha256": "696f62442fdef6dd4ded31192de1871de6add8b5df335b588fca6c7c3fa1180f",
+      "imports": [
+        {
+          "path": "assets/bundles/chunk-chunk-GOL67HMX.js",
+          "kind": "import-statement"
+        }
+      ]
+    },
+    "assets/bundles/chunk-room-protocol-5WB4GZ55.js": {
+      "bytes": 733,
+      "sha256": "96ddea84431ea703178c0c94c1f261c1539d7c9bb285004219f10a1ecf46a8ca",
+      "imports": [
+        {
+          "path": "assets/bundles/chunk-chunk-YYLLTETN.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-7X3V36CS.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-GOL67HMX.js",
+          "kind": "import-statement"
+        }
+      ]
+    },
+    "assets/bundles/chunk-worker-34ZFF2TH.js": {
+      "bytes": 3756,
+      "sha256": "9ccbff63606b6dd72846e8776d634382738729d8c21d1852cbf8cc6e6ea2599d",
+      "imports": []
+    },
+    "assets/bundles/home-menu-NUDSTXI3.js": {
+      "bytes": 107,
+      "sha256": "59aa3a21189d6aa019d8aa68e3f2e1c5c54fca511bdfd952387e94a5faa50978",
+      "imports": [
+        {
+          "path": "assets/bundles/chunk-chunk-HZQRIXZS.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-GOL67HMX.js",
+          "kind": "import-statement"
+        }
+      ]
+    },
+    "assets/bundles/home-shell-3VIHF7EW.js": {
+      "bytes": 2448,
+      "sha256": "c0079f6462dfee1d9bdc0fad71bd646ec33036b7133d6e2911922e7d483bfa4c",
+      "imports": [
+        {
+          "path": "assets/bundles/chunk-chunk-GOL67HMX.js",
+          "kind": "import-statement"
+        }
+      ]
+    }
+  }
+}

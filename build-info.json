@@ -1,0 +1,139 @@
+{
+  "version": "0.1.0",
+  "commit": "717375cb80c3d8bbac70c3c236a0cf9d24855fc5",
+  "dirty": true,
+  "target": "public",
+  "onlineEnabled": true,
+  "lanControlEnabled": false,
+  "enabledCities": [
+    "changsha"
+  ],
+  "apiBaseUrl": null,
+  "officialCityWss": null,
+  "cityDescriptors": [
+    {
+      "id": "changsha",
+      "packVersion": "1.0.0",
+      "networkHash": "6ec345ba48c1d57871fe921b8cfce7d4fba0cad206184771497c72eacf12cd2d",
+      "demo": false,
+      "defaultSpawnPresetId": "wuyi",
+      "spawnPresets": [
+        {
+          "expectedChunk": "-3_0",
+          "id": "wuyi",
+          "name": {
+            "en": "Wuyi Square",
+            "zh": "五一广场"
+          },
+          "sourceRef": "world-manifest:start",
+          "target": {
+            "kind": "world-start"
+          },
+          "vibe": {
+            "en": "Downtown streets",
+            "zh": "商圈街口"
+          }
+        },
+        {
+          "expectedChunk": "-4_1",
+          "id": "dufu",
+          "name": {
+            "en": "Dufu Pavilion East Plaza",
+            "zh": "杜甫江阁东广场"
+          },
+          "sourceRef": "itineraries:city-itineraries-3c-v1",
+          "target": {
+            "anchorId": "xiangjiang-night:cs-prd-8fd28c3acb:arrival",
+            "kind": "anchor",
+            "poiId": "cs-prd-8fd28c3acb"
+          },
+          "vibe": {
+            "en": "Riverside morning",
+            "zh": "江风与晨光"
+          }
+        },
+        {
+          "expectedChunk": "-5_3",
+          "id": "orange-isle",
+          "name": {
+            "en": "Orange Isle South Tip",
+            "zh": "橘子洲南端"
+          },
+          "sourceRef": "scenic-routes:orange-isle:sculpture:arrival",
+          "target": {
+            "anchorId": "orange-isle:sculpture:arrival",
+            "kind": "anchor",
+            "poiId": "cs-prd-04272c9c79"
+          },
+          "vibe": {
+            "en": "Island stroll",
+            "zh": "沿洲慢走"
+          }
+        },
+        {
+          "expectedChunk": "-7_1",
+          "id": "yuelu",
+          "name": {
+            "en": "Near Yuelu Academy",
+            "zh": "岳麓书院附近"
+          },
+          "sourceRef": "itineraries:city-itineraries-3c-v1",
+          "target": {
+            "anchorId": "xiangjiang-culture:cs-prd-4612f9c845:arrival",
+            "kind": "anchor",
+            "poiId": "cs-prd-4612f9c845"
+          },
+          "vibe": {
+            "en": "Academy foothills",
+            "zh": "书院与山脚"
+          }
+        },
+        {
+          "expectedChunk": "-4_0",
+          "id": "pozi",
+          "name": {
+            "en": "Pozi Street",
+            "zh": "坡子街"
+          },
+          "sourceRef": "itineraries:city-itineraries-3c-v1",
+          "target": {
+            "anchorId": "old-town:cs-prd-713a4d0628:arrival",
+            "kind": "anchor",
+            "poiId": "cs-prd-713a4d0628"
+          },
+          "vibe": {
+            "en": "Old street food stalls",
+            "zh": "老街烟火"
+          }
+        },
+        {
+          "expectedChunk": "-6_4",
+          "id": "houhu",
+          "name": {
+            "en": "Houhu Art District",
+            "zh": "后湖艺术区"
+          },
+          "sourceRef": "itineraries:city-itineraries-3c-v1",
+          "target": {
+            "anchorId": "yanghu-houhu-ride:osm-way-983563026:arrival",
+            "kind": "anchor",
+            "poiId": "osm-way-983563026"
+          },
+          "vibe": {
+            "en": "Lakeside paths",
+            "zh": "湖边小路"
+          }
+        }
+      ],
+      "name": "方块长沙"
+    }
+  ],
+  "rawSourceVerified": true,
+  "bundled": true,
+  "bundleFingerprint": "956dcf6b341bb4f812d136ab6deb1e6619fb36ca710be446cf52c06a73dae4b6",
+  "builtAt": "2026-12-17T12:01:40.943Z",
+  "schemaVersion": 1,
+  "sourceSha256": "da208bd6d353b989000584442a5dd25741ab198354918957accf9a45c0a288a8",
+  "chunks": 515,
+  "cacheVersion": "0a4a7201326f9534377e"
+}

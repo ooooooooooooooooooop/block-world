@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "ghsl-changsha-ucdb2025-r43",
+  "provider": "European Commission Joint Research Centre / GHSL",
+  "release": "GHS-UCDB R2024A, official interactive geometry for Urban Centre Database 2025",
+  "epoch": 2025,
+  "sourceURL": "https://human-settlement.emergency.copernicus.eu/data/ucdb2024/HDC2024_wid.geojson",
+  "documentationURL": "https://human-settlement.emergency.copernicus.eu/ghs_ucdb_2024.php",
+  "rawFile": "data/raw/ghsl-ucdb-r2024a-2025.geojson",
+  "sha256": "3061e1cb06cb37a5991e9dd8fe1818b890038d9953188780d38e4b35015b76a9",
+  "bytes": 10886733,
+  "retrievedAt": "2026-10-18",
+  "inputCRS": "EPSG:3857",
+  "featureId": 10229,
+  "featureName": "Changsha",
+  "license": "European Commission reuse notice: reuse authorised with acknowledgement",
+  "attribution": "European Commission, Joint Research Centre, GHSL Urban Centre Database 2025 (GHS-UCDB R2024A)",
+  "urbanAugmentation": {
+    "osmSource": "data/raw/changsha-world.osm.json",
+    "osmSourceSha256": "da208bd6d353b989000584442a5dd25741ab198354918957accf9a45c0a288a8",
+    "maximumGapMetres": 100,
+    "landuses": ["residential", "commercial", "retail", "industrial", "institutional", "education"],
+    "publicSpaces": ["park", "university", "college", "school"],
+    "toleranceMeaning": "game production envelope closure across unmapped streets; creates no real-world road or routing connection"
+  },
+  "method": "Select named GHSL Changsha unit by gridcode/name; convert EPSG:3857 to WGS84; merge OSM urban land uses/parks/campuses connected through gaps no wider than 100 m; keep the component containing the original core; fill enclosed lakes/parks; intersect municipal districts excluding counties. No administrative full-area substitution.",
+  "limits": "Population/built-up statistical delineation from a 1 km settlement grid, served by the official interactive map. Versioned game production envelope, not a surveyed street-edge or statutory development boundary; newly built edges require sourced amendments."
+}
