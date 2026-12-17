@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -255,9 +255,12 @@ export function buildShotScorecard({
       clippingClean: !clippingFlag,
       gpuP50Ms: gpuP50Ms ?? null,
       gpuP95Ms: gpuP95Ms ?? null,
-      pipelineBytes: memory?.pipelineBytes ?? 0,
-      g4AllocatedBytes: memory?.g4AllocatedBytes ?? { gi: 0, volumetric: 0, taa: 0, total: 0 },
-      totalPipelineBytes: memory?.totalPipelineBytes ?? 0,
+      pipelineBytes: memory?.pipelineBytes ?? null,
+      g4AllocatedBytes: memory?.g4AllocatedBytes ?? { gi: null, volumetric: null, taa: null, total: null, measured: false },
+      g4BytesMeasured: memory?.g4BytesMeasured ?? Boolean(memory?.g4AllocatedBytes?.measured),
+      totalPipelineBytes: memory?.totalPipelineBytes ?? null,
+      totalPipelineBytesStatus: memory?.totalPipelineBytesStatus ?? (memory?.measured ? 'measured' : 'incomplete'),
+      memoryMeasured: Boolean(memory?.measured),
       passed: webglErrorZero && pointLightsWithinBudget,
     },
     eraGrade,
@@ -302,8 +305,10 @@ export function buildGen9Manifest({
       allWebglErrorZero,
       maxGpuP50Ms: p50Values.length ? Math.max(...p50Values) : null,
       maxGpuP95Ms: p95Values.length ? Math.max(...p95Values) : null,
-      maxTotalPipelineBytes: totalBytesValues.length ? Math.max(...totalBytesValues) : 0,
-      maxG4AllocatedBytes: g4TotalValues.length ? Math.max(...g4TotalValues) : 0,
+      maxTotalPipelineBytes: totalBytesValues.length ? Math.max(...totalBytesValues) : null,
+      maxG4AllocatedBytes: g4TotalValues.length ? Math.max(...g4TotalValues) : null,
+      allMemoryMeasured: shots.every((s) => s.memory?.measured === true),
+      allG4BytesMeasured: shots.every((s) => s.g4AllocatedBytes?.measured === true),
       eraGrades: Object.fromEntries(shots.map((s) => [s.id, s.scorecard?.eraGrade ?? null])),
     },
   };
@@ -527,7 +532,14 @@ async function captureStillShot(browser, url, shot, config) {
 
       const sceneEvidence = w.getSceneEvidence();
       const pipeline = sceneEvidence.colourPipeline?.pipeline ?? null;
-      const g4Evidence = pipeline?.g4AllocatedBytes ?? pipeline?.g4 ?? sceneEvidence.g4 ?? w.debug?.artLayerHost?.getEvidence?.()?.g4 ?? null;
+      const g4Evidence =
+        pipeline?.g4AllocatedBytes
+        ?? pipeline?.g4
+        ?? sceneEvidence.g4AllocatedBytes
+        ?? sceneEvidence.g4
+        ?? w.debug?.artLayerHost?.getEvidence?.()?.g4AllocatedBytes
+        ?? w.debug?.artLayerHost?.getEvidence?.()?.g4
+        ?? null;
       const rendererMemory = {
         geometries: renderer.info.memory.geometries,
         textures: renderer.info.memory.textures,
@@ -609,7 +621,9 @@ async function captureStillShot(browser, url, shot, config) {
         gpuSamples: result.gpuSamples,
         pipelineBytes: memory.pipelineBytes,
         g4AllocatedBytes: memory.g4AllocatedBytes,
+        g4BytesMeasured: memory.g4BytesMeasured,
         totalPipelineBytes: memory.totalPipelineBytes,
+        totalPipelineBytesStatus: memory.totalPipelineBytesStatus,
         rendererMemory: memory.rendererMemory,
         memory,
         metrics,
@@ -622,11 +636,21 @@ async function captureStillShot(browser, url, shot, config) {
   }
 }
 
-async function recordLoopVideo(browser, url, shot, config, outDir) {
-  const framesDir = join(outDir, '_gen9-loop-frames');
-  await mkdir(framesDir, { recursive: true });
-  const { page, errors } = await prepareCapturePage(browser, url, config.loopViewport);
+export async function withLoopFramesDir(outDir, { keepFrames = false } = {}, fn) {
+  const framesDir = await mkdtemp(join(outDir, '.gen9-frames-'));
   try {
+    return await fn(framesDir);
+  } finally {
+    if (!keepFrames) {
+      await rm(framesDir, { recursive: true, force: true });
+    }
+  }
+}
+
+async function recordLoopVideo(browser, url, shot, config, outDir) {
+  return withLoopFramesDir(outDir, { keepFrames: config.keepFrames }, async (framesDir) => {
+    const { page, errors } = await prepareCapturePage(browser, url, config.loopViewport);
+    try {
     const setup = await page.evaluate(async (cfg) => {
       const app = window.__game;
       const w = app.world;
@@ -754,12 +778,10 @@ async function recordLoopVideo(browser, url, shot, config, outDir) {
       sha256: digest(mp4Bytes),
       webglError,
     };
-  } finally {
-    await page.close();
-    if (!config.keepFrames) {
-      await rm(framesDir, { recursive: true, force: true });
+    } finally {
+      await page.close();
     }
-  }
+  });
 }
 
 export async function runGen9PhotoLoop(config) {
@@ -777,7 +799,7 @@ export async function runGen9PhotoLoop(config) {
       manifest = buildGen9Manifest({ head, browser: browser.version(), config, shots: shotRecords, loop: null });
       await writeFile(join(outDir, 'shots.json'), JSON.stringify(manifest, null, 2));
       console.log(
-        `[gen9-photo-loop] ${id} ${meta.width}x${meta.height} gpu=${meta.gpu} p50=${meta.gpuP50Ms}ms p95=${meta.gpuP95Ms}ms vram=${meta.totalPipelineBytes}B era=${meta.scorecard.eraGrade}`,
+        `[gen9-photo-loop] ${id} ${meta.width}x${meta.height} gpu=${meta.gpu} p50=${meta.gpuP50Ms}ms p95=${meta.gpuP95Ms}ms vram=${meta.totalPipelineBytes === null ? 'incomplete' : `${meta.totalPipelineBytes}B`} era=${meta.scorecard.eraGrade}`,
       );
     }
 

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
   ART_BENCH_QUALITY_TIERS,
   parseArtBenchArgs,
@@ -23,6 +24,7 @@ import {
   buildGen9Manifest,
   buildShotScorecard,
   parseGen9Args,
+  withLoopFramesDir,
 } from '../scripts/gen9-photo-loop.mjs';
 
 test('6-card camera table defines H1/H2/R1/R2/R3/R4 with valid rigs and 2560x1440 still viewport', () => {
@@ -186,27 +188,99 @@ test('GPU p50/p95 and itemized VRAM accounting produce complete shots.json field
     rendererMemory: { geometries: 420, textures: 95 },
   });
   assert.equal(mem.pipelineBytes, 48_000_000);
+  assert.equal(mem.pipelineBytesMeasured, true);
+  assert.equal(mem.g4BytesMeasured, true);
+  assert.equal(mem.measured, true);
   assert.deepEqual(mem.g4AllocatedBytes, {
     gi: 6_291_456,
     volumetric: 4_194_304,
     taa: 14_745_600,
     total: 25_231_360,
+    measured: true,
   });
   assert.equal(mem.totalPipelineBytes, 73_231_360);
+  assert.equal(mem.totalPipelineBytesStatus, 'measured');
   assert.deepEqual(mem.rendererMemory, { geometries: 420, textures: 95 });
 
-  // No double counting when pipelineEvidence.includesG4Bytes === true
-  const memIncluded = summarizeMemoryEvidence({
-    pipelineEvidence: { bytes: 73_231_360, includesG4Bytes: true },
-    g4Evidence: { gi: 6_291_456, volumetric: 4_194_304, taa: 14_745_600 },
+  // Compatible with future WP-G4-INT pipelineEvidence.g4AllocatedBytes + pipelineEvidence.bytes
+  const memWpG4Int = summarizeMemoryEvidence({
+    pipelineEvidence: {
+      bytes: 73_231_360,
+      includesG4Bytes: true,
+      g4AllocatedBytes: { gi: 6_291_456, volumetric: 4_194_304, taa: 14_745_600 },
+    },
     rendererMemory: { geometries: 10, textures: 5 },
   });
-  assert.equal(memIncluded.totalPipelineBytes, 73_231_360);
+  assert.equal(memWpG4Int.measured, true);
+  assert.equal(memWpG4Int.g4BytesMeasured, true);
+  assert.equal(memWpG4Int.totalPipelineBytes, 73_231_360);
+  assert.equal(memWpG4Int.totalPipelineBytesStatus, 'measured');
 
-  // Graceful zero fallback when G4 slots are inactive/unreported
-  const memEmpty = summarizeMemoryEvidence({ pipelineEvidence: { bytes: 12_000_000 } });
-  assert.deepEqual(memEmpty.g4AllocatedBytes, { gi: 0, volumetric: 0, taa: 0, total: 0 });
-  assert.equal(memEmpty.totalPipelineBytes, 12_000_000);
+  // Explicit 0 values are recorded as measured: true (not confused with missing)
+  const memMeasuredZero = summarizeMemoryEvidence({
+    pipelineEvidence: {
+      bytes: 12_000_000,
+      g4AllocatedBytes: { gi: 0, volumetric: 0, taa: 0 },
+    },
+  });
+  assert.equal(memMeasuredZero.pipelineBytes, 12_000_000);
+  assert.equal(memMeasuredZero.g4BytesMeasured, true);
+  assert.equal(memMeasuredZero.measured, true);
+  assert.deepEqual(memMeasuredZero.g4AllocatedBytes, {
+    gi: 0,
+    volumetric: 0,
+    taa: 0,
+    total: 0,
+    measured: true,
+  });
+  assert.equal(memMeasuredZero.totalPipelineBytes, 12_000_000);
+  assert.equal(memMeasuredZero.totalPipelineBytesStatus, 'measured');
+
+  const memAllZero = summarizeMemoryEvidence({
+    pipelineEvidence: { bytes: 0 },
+    g4Evidence: { gi: 0, volumetric: 0, taa: 0 },
+  });
+  assert.equal(memAllZero.pipelineBytes, 0);
+  assert.equal(memAllZero.pipelineBytesMeasured, true);
+  assert.equal(memAllZero.g4BytesMeasured, true);
+  assert.equal(memAllZero.measured, true);
+  assert.equal(memAllZero.totalPipelineBytes, 0);
+
+  // Missing G4 fields must stay null and measured: false (never silently coerced to 0)
+  const memMissingG4 = summarizeMemoryEvidence({ pipelineEvidence: { bytes: 12_000_000 } });
+  assert.equal(memMissingG4.pipelineBytes, 12_000_000);
+  assert.equal(memMissingG4.pipelineBytesMeasured, true);
+  assert.equal(memMissingG4.g4BytesMeasured, false);
+  assert.equal(memMissingG4.measured, false);
+  assert.deepEqual(memMissingG4.g4AllocatedBytes, {
+    gi: null,
+    volumetric: null,
+    taa: null,
+    total: null,
+    measured: false,
+  });
+  assert.equal(memMissingG4.totalPipelineBytes, null);
+  assert.equal(memMissingG4.totalPipelineBytesStatus, 'incomplete');
+
+  const memMissingAll = summarizeMemoryEvidence({});
+  assert.equal(memMissingAll.pipelineBytes, null);
+  assert.equal(memMissingAll.pipelineBytesMeasured, false);
+  assert.equal(memMissingAll.g4BytesMeasured, false);
+  assert.equal(memMissingAll.measured, false);
+  assert.equal(memMissingAll.totalPipelineBytes, null);
+  assert.equal(memMissingAll.totalPipelineBytesStatus, 'incomplete');
+
+  const memPartialG4 = summarizeMemoryEvidence({
+    pipelineEvidence: { bytes: 12_000_000 },
+    g4Evidence: { gi: 1024 },
+  });
+  assert.equal(memPartialG4.g4AllocatedBytes.gi, 1024);
+  assert.equal(memPartialG4.g4AllocatedBytes.volumetric, null);
+  assert.equal(memPartialG4.g4AllocatedBytes.taa, null);
+  assert.equal(memPartialG4.g4AllocatedBytes.total, null);
+  assert.equal(memPartialG4.g4BytesMeasured, false);
+  assert.equal(memPartialG4.totalPipelineBytes, null);
+  assert.equal(memPartialG4.totalPipelineBytesStatus, 'incomplete');
 
   const scorecard = buildShotScorecard({
     metrics: { eraScorecard: { version: 2, eraGrade: 'target-era' }, clipping: { flag: false } },
@@ -232,7 +306,10 @@ test('GPU p50/p95 and itemized VRAM accounting produce complete shots.json field
         gpuP95Ms: gpu.gpuP95Ms,
         pipelineBytes: mem.pipelineBytes,
         g4AllocatedBytes: mem.g4AllocatedBytes,
+        g4BytesMeasured: mem.g4BytesMeasured,
         totalPipelineBytes: mem.totalPipelineBytes,
+        totalPipelineBytesStatus: mem.totalPipelineBytesStatus,
+        memory: mem,
         scorecard,
       },
     ],
@@ -249,7 +326,44 @@ test('GPU p50/p95 and itemized VRAM accounting produce complete shots.json field
   assert.equal(manifest.summary.allWebglErrorZero, true);
   assert.equal(manifest.summary.maxTotalPipelineBytes, 73_231_360);
   assert.equal(manifest.summary.maxG4AllocatedBytes, 25_231_360);
+  assert.equal(manifest.summary.allMemoryMeasured, true);
+  assert.equal(manifest.summary.allG4BytesMeasured, true);
   assert.equal(manifest.summary.eraGrades.H1, 'target-era');
+
+  // Manifest preserves null when memory is unmeasured
+  const unmeasuredScorecard = buildShotScorecard({
+    metrics: { eraScorecard: { version: 2, eraGrade: 'target-era' }, clipping: { flag: false } },
+    webglError: 0,
+    pointLights: 1,
+    gpuP50Ms: 3.1,
+    gpuP95Ms: 4.0,
+    memory: memMissingG4,
+  });
+  assert.equal(unmeasuredScorecard.g4.g4BytesMeasured, false);
+  assert.equal(unmeasuredScorecard.g4.totalPipelineBytes, null);
+  assert.equal(unmeasuredScorecard.g4.totalPipelineBytesStatus, 'incomplete');
+  const unmeasuredManifest = buildGen9Manifest({
+    head: '9ce18452',
+    browser: '136.0.0.0',
+    config: parseGen9Args([], {}),
+    shots: [
+      {
+        id: 'H1',
+        webglError: 0,
+        gpuP50Ms: 3.1,
+        gpuP95Ms: 4.0,
+        pipelineBytes: memMissingG4.pipelineBytes,
+        g4AllocatedBytes: memMissingG4.g4AllocatedBytes,
+        totalPipelineBytes: memMissingG4.totalPipelineBytes,
+        memory: memMissingG4,
+        scorecard: unmeasuredScorecard,
+      },
+    ],
+  });
+  assert.equal(unmeasuredManifest.summary.maxTotalPipelineBytes, null);
+  assert.equal(unmeasuredManifest.summary.maxG4AllocatedBytes, null);
+  assert.equal(unmeasuredManifest.summary.allMemoryMeasured, false);
+  assert.equal(unmeasuredManifest.summary.allG4BytesMeasured, false);
 });
 
 test('ffmpeg command builder produces H.264 yuv420p 30fps x 5.5s = 165 frames arguments', () => {
@@ -268,4 +382,54 @@ test('ffmpeg command builder produces H.264 yuv420p 30fps x 5.5s = 165 frames ar
 
   assert.throws(() => buildFfmpegLoopArgs({ framesPattern: '', outputPath }), /framesPattern/);
   assert.throws(() => buildFfmpegLoopArgs({ framesPattern, outputPath: '' }), /outputPath/);
+});
+
+test('withLoopFramesDir isolates per-run mkdtemp directory and never deletes pre-existing directories or files', async () => {
+  const outDir = await mkdtemp(join(tmpdir(), 'gen9-frames-safety-'));
+  const preExistingFramesDir = join(outDir, '_gen9-loop-frames');
+  const preExistingFile = join(preExistingFramesDir, 'important.txt');
+  const userFile = join(outDir, 'user-keep.txt');
+  try {
+    await mkdir(preExistingFramesDir, { recursive: true });
+    await writeFile(preExistingFile, 'keep-me');
+    await writeFile(userFile, 'do-not-delete');
+
+    let capturedDir = null;
+    await withLoopFramesDir(outDir, { keepFrames: false }, async (framesDir) => {
+      capturedDir = framesDir;
+      assert.equal(dirname(framesDir), outDir);
+      assert.ok(basename(framesDir).startsWith('.gen9-frames-'));
+      assert.notEqual(framesDir, preExistingFramesDir);
+      await writeFile(join(framesDir, '0000.jpg'), 'frame-0');
+    });
+    assert.equal(existsSync(capturedDir), false);
+    assert.equal(await readFile(preExistingFile, 'utf8'), 'keep-me');
+    assert.equal(await readFile(userFile, 'utf8'), 'do-not-delete');
+
+    let failedDir = null;
+    await assert.rejects(
+      () => withLoopFramesDir(outDir, { keepFrames: false }, async (framesDir) => {
+        failedDir = framesDir;
+        await writeFile(join(framesDir, '0000.jpg'), 'frame-0');
+        throw new Error('simulated failure');
+      }),
+      /simulated failure/,
+    );
+    assert.equal(existsSync(failedDir), false);
+    assert.equal(await readFile(preExistingFile, 'utf8'), 'keep-me');
+
+    let keptDir = null;
+    await withLoopFramesDir(outDir, { keepFrames: true }, async (framesDir) => {
+      keptDir = framesDir;
+      await writeFile(join(framesDir, '0000.jpg'), 'kept-frame');
+    });
+    assert.equal(existsSync(keptDir), true);
+    assert.equal(await readFile(join(keptDir, '0000.jpg'), 'utf8'), 'kept-frame');
+
+    const scriptSource = await readFile(new URL('../scripts/gen9-photo-loop.mjs', import.meta.url), 'utf8');
+    assert.doesNotMatch(scriptSource, /_gen9-loop-frames/);
+    assert.match(scriptSource, /mkdtemp\(join\(outDir,\s*'\.gen9-frames-'\)\)/);
+  } finally {
+    await rm(outDir, { recursive: true, force: true });
+  }
 });

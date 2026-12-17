@@ -68,41 +68,52 @@ export function summarizeGpuSamples(samples) {
   };
 }
 
-function nonNegBytes(value) {
-  return Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
+function parseOptionalBytes(value) {
+  return Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
 }
 
 export function summarizeMemoryEvidence({ pipelineEvidence, g4Evidence, rendererMemory } = {}) {
-  const pipelineBytes = nonNegBytes(pipelineEvidence?.bytes);
-  const g4Raw = g4Evidence ?? pipelineEvidence?.g4AllocatedBytes ?? pipelineEvidence?.g4 ?? {};
-  const gi = nonNegBytes(
+  const pipelineBytes = parseOptionalBytes(pipelineEvidence?.bytes);
+  const pipelineBytesMeasured = pipelineBytes !== null;
+  const g4Raw = g4Evidence ?? pipelineEvidence?.g4AllocatedBytes ?? pipelineEvidence?.g4 ?? null;
+  const gi = parseOptionalBytes(
     g4Raw?.gi?.allocatedBytes ?? g4Raw?.gi?.bytes ?? g4Raw?.gi
     ?? g4Raw?.g4a_simplifiedGI?.allocatedBytes ?? g4Raw?.g4a_simplifiedGI?.bytes
-    ?? pipelineEvidence?.g4?.gi?.allocatedBytes ?? pipelineEvidence?.g4?.gi?.bytes ?? 0,
+    ?? pipelineEvidence?.g4AllocatedBytes?.gi?.allocatedBytes ?? pipelineEvidence?.g4AllocatedBytes?.gi?.bytes ?? pipelineEvidence?.g4AllocatedBytes?.gi
+    ?? pipelineEvidence?.g4?.gi?.allocatedBytes ?? pipelineEvidence?.g4?.gi?.bytes ?? pipelineEvidence?.g4?.gi,
   );
-  const volumetric = nonNegBytes(
+  const volumetric = parseOptionalBytes(
     g4Raw?.volumetric?.allocatedBytes ?? g4Raw?.volumetric?.bytes ?? g4Raw?.volumetric
     ?? g4Raw?.g4b_volumetricAtmosphere?.allocatedBytes ?? g4Raw?.g4b_volumetricAtmosphere?.bytes
-    ?? pipelineEvidence?.g4?.volumetric?.allocatedBytes ?? pipelineEvidence?.g4?.volumetric?.bytes ?? 0,
+    ?? pipelineEvidence?.g4AllocatedBytes?.volumetric?.allocatedBytes ?? pipelineEvidence?.g4AllocatedBytes?.volumetric?.bytes ?? pipelineEvidence?.g4AllocatedBytes?.volumetric
+    ?? pipelineEvidence?.g4?.volumetric?.allocatedBytes ?? pipelineEvidence?.g4?.volumetric?.bytes ?? pipelineEvidence?.g4?.volumetric,
   );
-  const taa = nonNegBytes(
+  const taa = parseOptionalBytes(
     g4Raw?.taa?.allocatedBytes ?? g4Raw?.taa?.bytes ?? g4Raw?.taa
     ?? g4Raw?.g4c_taaTiltShift?.allocatedBytes ?? g4Raw?.g4c_taaTiltShift?.bytes
-    ?? pipelineEvidence?.g4?.taa?.allocatedBytes ?? pipelineEvidence?.g4?.taa?.bytes ?? 0,
+    ?? pipelineEvidence?.g4AllocatedBytes?.taa?.allocatedBytes ?? pipelineEvidence?.g4AllocatedBytes?.taa?.bytes ?? pipelineEvidence?.g4AllocatedBytes?.taa
+    ?? pipelineEvidence?.g4?.taa?.allocatedBytes ?? pipelineEvidence?.g4?.taa?.bytes ?? pipelineEvidence?.g4?.taa,
   );
-  const g4Total = gi + volumetric + taa;
-  const g4AllocatedBytes = { gi, volumetric, taa, total: g4Total };
-  const totalPipelineBytes = pipelineEvidence?.includesG4Bytes === true
-    ? pipelineBytes
-    : pipelineBytes + g4Total;
+  const g4BytesMeasured = gi !== null && volumetric !== null && taa !== null;
+  const g4Total = g4BytesMeasured ? gi + volumetric + taa : null;
+  const g4AllocatedBytes = { gi, volumetric, taa, total: g4Total, measured: g4BytesMeasured };
+  const measured = pipelineBytesMeasured && g4BytesMeasured;
+  const totalPipelineBytes = measured
+    ? (pipelineEvidence?.includesG4Bytes === true ? pipelineBytes : pipelineBytes + g4Total)
+    : null;
+  const totalPipelineBytesStatus = measured ? 'measured' : 'incomplete';
   const normalizedRendererMemory = {
-    geometries: nonNegBytes(rendererMemory?.geometries),
-    textures: nonNegBytes(rendererMemory?.textures),
+    geometries: parseOptionalBytes(rendererMemory?.geometries),
+    textures: parseOptionalBytes(rendererMemory?.textures),
   };
   return {
     pipelineBytes,
+    pipelineBytesMeasured,
     g4AllocatedBytes,
+    g4BytesMeasured,
+    measured,
     totalPipelineBytes,
+    totalPipelineBytesStatus,
     rendererMemory: normalizedRendererMemory,
   };
 }
@@ -587,7 +598,7 @@ async function capture(browser,url,id) {
       }
       const sceneEvidence=w.getSceneEvidence();
       pipeline=sceneEvidence.colourPipeline?.pipeline??pipeline;
-      const g4Evidence=pipeline?.g4AllocatedBytes??pipeline?.g4??sceneEvidence.g4??w.debug?.artLayerHost?.getEvidence?.()?.g4??null;
+      const g4Evidence=pipeline?.g4AllocatedBytes??pipeline?.g4??sceneEvidence.g4AllocatedBytes??sceneEvidence.g4??w.debug?.artLayerHost?.getEvidence?.()?.g4AllocatedBytes??w.debug?.artLayerHost?.getEvidence?.()?.g4??null;
       const rendererMemory={geometries:renderer.info.memory.geometries,textures:renderer.info.memory.textures};
       const state=w.getState();
       if(gl.isContextLost())throw Error('WebGL context lost');
@@ -831,7 +842,7 @@ if (isEntrypoint) {
         if(noBloom)await writeFile(join(out,id+'-no-bloom.png'),noBloom);
         manifest.shots.push(meta);
         await writeFile(join(out,'shots.json'),JSON.stringify(manifest,null,2));
-        console.log(id,meta.gpu,meta.sha256,meta.repeatSha256,meta.calls,meta.triangles,'p50=',meta.gpuP50Ms,'p95=',meta.gpuP95Ms,'vram=',meta.totalPipelineBytes);
+        console.log(id,meta.gpu,meta.sha256,meta.repeatSha256,meta.calls,meta.triangles,'p50=',meta.gpuP50Ms,'p95=',meta.gpuP95Ms,'vram=',meta.totalPipelineBytes===null?'incomplete':meta.totalPipelineBytes);
       }
     },{native:true});
   }
