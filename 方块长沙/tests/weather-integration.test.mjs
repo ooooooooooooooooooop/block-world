@@ -10,7 +10,7 @@ import {CHARACTER_BODY,makeBlockPerson} from '../src/character.mjs';
 import {createPeopleBatch} from '../src/people-batch.mjs';
 import {createPixelPalette} from '../src/pixel-surfaces.mjs';
 import {createCitizenState,citizenActivity,citizenBehavior,holdCitizenActivity,releaseCitizenActivity} from '../src/citizen-state.mjs';
-import {presetClock,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour,cityShadowMode} from '../src/time-of-day.mjs';
+import {presetClock,presetFacadeGlow,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour,cityShadowMode} from '../src/time-of-day.mjs';
 import {rainShelter} from '../src/city-weather.mjs';
 import {clampCameraPitch,createThirdPersonRig,createWalkingStride,STREET_ORBIT_METRES,PHOTO_ORBIT_METRES} from '../src/camera-rig.mjs';
 import {wuyiStart} from '../src/wuyi.mjs';
@@ -215,7 +215,7 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
  const factory=new Function('st',`
   const {THREE,CHARACTER_BODY,makeBlockPerson,createPeopleBatch,createPixelPalette,createCitizenState,citizenActivity,citizenBehavior,
    holdCitizenActivity,releaseCitizenActivity,rainShelter,createWalkingStride,isHistoricAlley,
-   applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour,cityShadowMode,createCascadedShadows}=st;
+    applyPhotoFilter,normalizePhotoFilter,presetClock,presetFacadeGlow,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour,cityShadowMode,createCascadedShadows}=st;
   const worldRoot=new THREE.Group(),surfaces=createPixelPalette(),entries=new Map(),renders=[];
   const playerMade=makeBlockPerson(false,undefined,0,{surfaces}),player={x:1,y:0,z:1,groundY:0,yaw:0,pitch:0};
   worldRoot.add(playerMade.root);
@@ -301,7 +301,7 @@ test('world pose sync caches queries and captures rain, handheld glow and group 
  `);
  const world=factory({THREE,CHARACTER_BODY,makeBlockPerson,createPeopleBatch,createPixelPalette,createCitizenState,citizenActivity,citizenBehavior,
   holdCitizenActivity,releaseCitizenActivity,rainShelter,createWalkingStride,isHistoricAlley,
-  applyPhotoFilter,normalizePhotoFilter,presetClock,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour,cityShadowMode,createCascadedShadows});
+   applyPhotoFilter,normalizePhotoFilter,presetClock,presetFacadeGlow,readClock,realtimeHourFromDate,PRESET_HOURS,wrapHour,advanceHour,cityShadowMode,createCascadedShadows});
  const {npc}=world,activity=structuredClone(npc.citizen.activity),phase=npc.citizen.phase;
  world.setWeather('rain');world.setTime('night');
  assert.equal(world.shadowMap.enabled,false);

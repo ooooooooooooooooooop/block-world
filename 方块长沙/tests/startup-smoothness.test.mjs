@@ -65,5 +65,5 @@ test('entry keeps visual enhancements outside required promises and passes the i
   assert.match(app,/startup\.mark\('catalog-warmup'\);startup\.allowWarmup\(\)/);
   const catalogs=app.slice(app.indexOf('function queueBackgroundCatalogs'),app.indexOf('function prioritizeCatalogs'));
   assert.doesNotMatch(catalogs,/Promise\.all/);
-  assert.equal([...catalogs.matchAll(/^ catalog\('/gm)].length+1,12);
+  assert.equal([...catalogs.matchAll(/^ catalog\('/gm)].length+1,11);
 });

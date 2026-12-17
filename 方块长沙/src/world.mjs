@@ -118,6 +118,11 @@ import {citizenAppearance} from './shared-people-visuals.mjs';
 import {CHARACTER_BODY,makeBlockPerson,setStreetProp} from './character.mjs';
 import {applyCharacterV2Decorations, sameCharacterVisual, normalizeCharacterIdentityV2} from './character-creator-v2.mjs';
 import {NAMED_NPCS,isStoryPassage,namedNpcStoryKey} from './story-quests.mjs';
+import {createJuzizhouFireworks,JUZIZHOU_LAUNCH_ESTIMATE,resolveFireworksWindow} from './juzizhou-fireworks.mjs';
+import {createSeasonalEcology} from './seasonal-ecology.mjs';
+import {createOldStreetVignettes,QUALITY_PROFILES as VIGNETTE_QUALITY_PROFILES} from './old-street-vignettes.mjs';
+import {applyEmotePose,createPairConsent,getEmote,sampleEmotePose,sampleFaceFrame} from './social-emotes.mjs';
+import {buildAnnouncement,computeNextArrivals,describeForScreenReader,layoutPisBoard} from './transit-pis.mjs';
 import {COURT_TRANSIT} from './wuyi-transit.mjs';
 import {inPolygon} from './wuyi-site.mjs';
 import {clampCameraPitch,createThirdPersonRig,createPassageCameraClearance,snapshotCameraOccluders,compactDetachedCameraOccluders,nearCameraOccluders,portraitFraming,createWalkingStride,STREET_ORBIT_METRES,PHOTO_ORBIT_METRES} from './camera-rig.mjs';
@@ -2386,6 +2391,244 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   steam.visible=false;
   streetFx.add(steam);
   worldRoot.add(streetFx);
+  const OLD_STREET_VIGNETTE_SITES=Object.freeze([
+    Object.freeze({id:'pozi-noodle-steam',kind:'noodle-steam',district:'pozi-street',position:Object.freeze([-3096,52.0,718]),facing:0.4,seed:2801,estimated:true}),
+    Object.freeze({id:'pozi-stinky-tofu',kind:'stinky-tofu-smoke',district:'pozi-street',position:Object.freeze([-3090,52.0,725]),facing:-1.1,seed:2802,estimated:true}),
+    Object.freeze({id:'pozi-bbq-charcoal',kind:'bbq-charcoal',district:'pozi-street',position:Object.freeze([-3085,52.0,734]),facing:2.1,seed:2803,estimated:true}),
+    Object.freeze({id:'pozi-street-performer',kind:'street-performer',district:'pozi-street',style:'changsha-tanci',position:Object.freeze([-3101,52.0,728]),facing:1.2,seed:2804,estimated:true}),
+    Object.freeze({id:'taiping-sugar-oil-baba',kind:'sugar-oil-baba',district:'taiping-street',position:Object.freeze([-3303,48.65,316]),facing:-0.6,seed:2805,estimated:true}),
+    Object.freeze({id:'taiping-stinky-tofu',kind:'stinky-tofu-smoke',district:'taiping-street',position:Object.freeze([-3308,48.65,309]),facing:0.9,seed:2806,estimated:true}),
+    Object.freeze({id:'taiping-teahouse-zipai',kind:'teahouse-zipai',district:'taiping-street',activity:'zipai',position:Object.freeze([-3301,48.65,304]),facing:-1.5,seed:2807,estimated:true}),
+    Object.freeze({id:'taiping-street-performer',kind:'street-performer',district:'taiping-street',style:'erhu',position:Object.freeze([-3310,48.65,322]),facing:0.3,seed:2808,estimated:true}),
+  ]);
+  let wave6ReducedMotionOverride=null;
+  let wave6DateOverride=visualDetails.wave6Date instanceof Date&&Number.isFinite(visualDetails.wave6Date.getTime())
+    ?new Date(visualDetails.wave6Date.getTime())
+    :null;
+  let seasonalEcologyExplicit=typeof visualDetails.seasonalEcology==='boolean'?visualDetails.seasonalEcology:null;
+  const isWave6ReducedMotion=()=>wave6ReducedMotionOverride!==null
+    ?wave6ReducedMotionOverride
+    :Boolean(visualDetails.reducedMotion||motionPreference?.matches);
+  let lastWave6ReducedMotion=isWave6ReducedMotion();
+  let wave6TransitPisLive=null;
+  let wave6TransitPisLastRefreshS=-Infinity;
+  const juzizhouFireworks=createJuzizhouFireworks({
+    launchSite:JUZIZHOU_LAUNCH_ESTIMATE.position,
+    waterLevelY:JUZIZHOU_LAUNCH_ESTIMATE.waterLevelY,
+    quality:qualityMode,
+    reducedMotion:lastWave6ReducedMotion,
+  });
+  juzizhouFireworks.root.visible=false;
+  worldRoot.add(juzizhouFireworks.root);
+  const seasonalEcology=createSeasonalEcology({
+    quality:qualityMode,
+    reducedMotion:lastWave6ReducedMotion,
+  });
+  const isSeasonalEcologyEnabled=()=>seasonalEcologyExplicit===true||(seasonalEcologyExplicit!==false&&(qualityMode==='high'||qualityMode==='ultra'));
+  seasonalEcology.root.visible=isSeasonalEcologyEnabled();
+  worldRoot.add(seasonalEcology.root);
+  const oldStreetVignettes=createOldStreetVignettes({
+    sites:OLD_STREET_VIGNETTE_SITES,
+    quality:qualityMode,
+    reducedMotion:lastWave6ReducedMotion,
+  });
+  oldStreetVignettes.root.visible=false;
+  const vignetteSmokeMesh=oldStreetVignettes.root.getObjectByName('vignette-smoke-pool');
+  const vignetteGlowMesh=oldStreetVignettes.root.getObjectByName('vignette-emissive-glow-pool');
+  const vignetteSparkMesh=oldStreetVignettes.root.getObjectByName('vignette-spark-pool');
+  worldRoot.add(oldStreetVignettes.root);
+  let activeSocialEmote=null;
+  function readPlayerEmoteBasePose(){
+    const copyRot=node=>node?.rotation
+      ?{x:node.rotation.x||0,y:node.rotation.y||0,z:node.rotation.z||0}
+      :{x:0,y:0,z:0};
+    const arms=playerMade.arms??[];
+    const elbows=arms.map(arm=>arm?.children?.find(c=>c?.isGroup));
+    const palms=elbows.map(elbow=>elbow?.children?.find(c=>c?.isGroup));
+    const legs=playerMade.legs??[];
+    const knees=legs.map(leg=>leg?.children?.find(c=>c?.isGroup));
+    const rig=playerMade.root?.children?.find(c=>c?.isGroup);
+    const torso=rig?.children?.find(c=>c?.isGroup)??null;
+    const headPivot=torso?.children?.find(c=>c?.isGroup)??null;
+    const head=headPivot?.children?.find(c=>c?.isGroup)??headPivot??null;
+    return {
+      arms:[copyRot(arms[0]),copyRot(arms[1])],
+      elbows:[copyRot(elbows[0]),copyRot(elbows[1])],
+      palms:[copyRot(palms[0]),copyRot(palms[1])],
+      legs:[copyRot(legs[0]),copyRot(legs[1])],
+      knees:[copyRot(knees[0]),copyRot(knees[1])],
+      head:copyRot(head),
+      torsoLean:copyRot(torso),
+    };
+  }
+  function triggerSocialEmote(emoteId,opts={}){
+    if(!emoteId){
+      activeSocialEmote=null;
+      return {ok:true,active:false,emoteId:null};
+    }
+    const emote=getEmote(emoteId);
+    if(!emote){
+      return {ok:false,reason:'unknown-emote',active:Boolean(activeSocialEmote),emoteId:activeSocialEmote?.id??null};
+    }
+    const startAt=Number.isFinite(opts?.startAt)?Math.max(0,opts.startAt):0;
+    const seed=opts?.seed??0;
+    activeSocialEmote={
+      id:emote.id,
+      emote,
+      elapsedS:startAt,
+      lookTarget:opts?.lookTarget??null,
+      seed,
+      face:sampleFaceFrame(emote.id,startAt,seed),
+    };
+    return {
+      ok:true,
+      active:true,
+      emoteId:emote.id,
+      durationS:emote.durationS,
+      loop:emote.loop,
+      zh:emote.zh,
+      en:emote.en,
+    };
+  }
+  function getSocialEmoteState(){
+    return {
+      active:Boolean(activeSocialEmote),
+      emoteId:activeSocialEmote?.id??null,
+      elapsedS:activeSocialEmote?.elapsedS??0,
+      durationS:activeSocialEmote?.emote?.durationS??0,
+      loop:activeSocialEmote?.emote?.loop??false,
+      face:activeSocialEmote?.face??null,
+      reducedMotion:isWave6ReducedMotion(),
+    };
+  }
+  function getTransitPisSummary(opts={}){
+    const safeOpts=opts&&typeof opts==='object'?opts:{};
+    const locale=typeof safeOpts.locale==='string'&&safeOpts.locale.toLowerCase().startsWith('en')?'en':'zh';
+    const style=typeof safeOpts.style==='string'?safeOpts.style:'lcd-platform';
+    const nowS=Number.isFinite(safeOpts.nowS)?safeOpts.nowS:stepClock;
+    const reducedMotion=safeOpts.reducedMotion!==undefined?Boolean(safeOpts.reducedMotion):isWave6ReducedMotion();
+    const announcement=buildAnnouncement({
+      network:safeOpts.network,
+      lineId:safeOpts.lineId,
+      direction:safeOpts.direction,
+      currentStopId:safeOpts.currentStopId,
+      phase:safeOpts.phase,
+      locale,
+      changshaDialect:safeOpts.changshaDialect,
+    });
+    const headwayS=Number.isFinite(safeOpts.headwayS)&&safeOpts.headwayS>0?safeOpts.headwayS:240;
+    const offsetS=Number.isFinite(safeOpts.offsetS)?safeOpts.offsetS:0;
+    const count=Number.isFinite(safeOpts.count)?safeOpts.count:2;
+    const provenance=typeof safeOpts.provenance==='string'&&safeOpts.provenance.trim()?safeOpts.provenance.trim():'estimated';
+    const arrivals=Array.isArray(safeOpts.arrivals)
+      ?safeOpts.arrivals
+      :computeNextArrivals({headwayS,offsetS,nowS,count,provenance});
+    const boardLines=Array.isArray(safeOpts.lines)
+      ?safeOpts.lines
+      :(announcement.lineId
+        ?[{
+            id:announcement.lineId,
+            ref:announcement.lineName||announcement.lineId,
+            name:announcement.lineName,
+            nameEn:announcement.lineNameEn,
+            colour:announcement.lineColour,
+            terminus:announcement.terminusName,
+            terminusEn:announcement.terminusNameEn,
+            headwayS,
+            offsetS,
+            provenance,
+          }]
+        :[]);
+    const board=layoutPisBoard({
+      style,
+      locale,
+      nowS,
+      reducedMotion,
+      cyclePeriodS:safeOpts.cyclePeriodS,
+      approaching:safeOpts.approaching,
+      stationName:safeOpts.stationName??(announcement.currentStopName||undefined),
+      stationNameEn:safeOpts.stationNameEn??(announcement.currentStopNameEn||undefined),
+      lines:boardLines,
+      arrivals,
+    });
+    const screenReaderZh=describeForScreenReader(board,'zh');
+    const screenReaderEn=describeForScreenReader(board,'en');
+    return {
+      style:board.style??style,
+      locale,
+      nowS,
+      reducedMotion,
+      announcement,
+      arrivals,
+      board,
+      screenReader:locale==='en'?screenReaderEn:screenReaderZh,
+      screenReaderZh,
+      screenReaderEn,
+    };
+  }
+  function resolveWave6Date(){
+    if(wave6DateOverride instanceof Date&&Number.isFinite(wave6DateOverride.getTime()))return wave6DateOverride;
+    const now=new Date();
+    const hour=Number.isFinite(clockSample?.hour)?clockSample.hour:clock.hour;
+    if(clock?.mode==='realtime'||!Number.isFinite(hour))return now;
+    const cstMs=8*3600*1000;
+    const localMs=now.getTime()+cstMs;
+    const dayStartMs=Math.floor(localMs/86400000)*86400000;
+    const wrappedH=((hour%24)+24)%24;
+    return new Date(dayStartMs+Math.round(wrappedH*3600*1000)-cstMs);
+  }
+  function updateWave6Systems(dt){
+    if(disposed)return;
+    const rm=isWave6ReducedMotion();
+    const rmChanged=rm!==lastWave6ReducedMotion;
+    if(rmChanged){
+      lastWave6ReducedMotion=rm;
+      juzizhouFireworks.setReducedMotion(rm);
+      seasonalEcology.setReducedMotion(rm);
+      oldStreetVignettes.setReducedMotion(rm);
+    }
+    if(!wave6TransitPisLive||rmChanged||Math.abs(stepClock-wave6TransitPisLastRefreshS)>=1.0){
+      const pisSummary=getTransitPisSummary({nowS:stepClock,reducedMotion:rm});
+      wave6TransitPisLive={
+        ...pisSummary,
+        updatedAtS:stepClock,
+      };
+      wave6TransitPisLastRefreshS=stepClock;
+    }
+    const camX=Number.isFinite(camera.position.x)?camera.position.x+renderOriginX:(Number.isFinite(player.x)?player.x:0);
+    const camY=Number.isFinite(camera.position.y)?camera.position.y:(Number.isFinite(player.y)?player.y+1.6:2);
+    const camZ=Number.isFinite(camera.position.z)?camera.position.z+renderOriginZ:(Number.isFinite(player.z)?player.z:0);
+    const cameraWorld={x:camX,y:camY,z:camZ};
+    const hour=Number.isFinite(clockSample?.hour)?clockSample.hour:clock.hour;
+    const date=resolveWave6Date();
+    const wind=weather==='rain'?{x:2.6,y:0,z:1.1}:weather==='mist'?{x:0.9,y:0,z:0.4}:{x:1.4,y:0,z:0.5};
+    const fwWin=resolveFireworksWindow(date,{weather});
+    if(fwWin.active){
+      juzizhouFireworks.update(dt,{date,weather,cameraPosition:cameraWorld,wind});
+      juzizhouFireworks.root.visible=true;
+    }else{
+      juzizhouFireworks.root.visible=false;
+    }
+    const ecoEnabled=isSeasonalEcologyEnabled();
+    seasonalEcology.root.visible=ecoEnabled;
+    if(ecoEnabled){
+      seasonalEcology.update(dt,{date,hour,weather,wind,cameraPosition:cameraWorld});
+    }
+    const vigProfile=VIGNETTE_QUALITY_PROFILES[qualityMode]??VIGNETTE_QUALITY_PROFILES.high;
+    const wakeRadiusSq=(vigProfile.activationRadius+20)**2;
+    let nearOldStreet=false;
+    for(let i=0;i<OLD_STREET_VIGNETTE_SITES.length;i++){
+      const p=OLD_STREET_VIGNETTE_SITES[i].position;
+      const dx=p[0]-camX,dy=p[1]-camY,dz=p[2]-camZ;
+      if(dx*dx+dy*dy+dz*dz<=wakeRadiusSq){nearOldStreet=true;break;}
+    }
+    if(nearOldStreet){
+      oldStreetVignettes.update(dt,{hour,weather,wind,cameraPosition:cameraWorld});
+      oldStreetVignettes.root.visible=(vignetteSmokeMesh?.count??0)>0||(vignetteGlowMesh?.count??0)>0||(vignetteSparkMesh?.count??0)>0;
+    }else{
+      oldStreetVignettes.root.visible=false;
+    }
+  }
   let spatialRevision=0,walkingGraphCache=null,pendingWalkingNetwork=null;
   let visitConnectionRevision=-1,visitConnections=[];
   let autoBypass=null,autoRetry=0,autoSide=1,autoYieldWait=0;
@@ -6221,6 +6464,25 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(seated)poseStreetSeat();
     playerMade.pose({mode:photoMode?photoPose():seated?'seated':player.jumpOffset>0?'jump':gaitSpeed>.01?'walk':'idle',phase:photoMode?performance.now()/1000:walkPhase,
       speed:gaitSpeed,run:command.run,polish:!photoMode&&cameraMode==='third',idlePhase,dt});
+    if(activeSocialEmote){
+      activeSocialEmote.elapsedS+=Math.max(0,Number.isFinite(dt)?dt:0);
+      if(!activeSocialEmote.emote.loop&&activeSocialEmote.elapsedS>=activeSocialEmote.emote.durationS){
+        activeSocialEmote=null;
+      }else{
+        const emoteActivity=riding()?'driving':fishingCast?'fishing':seated?'seated':null;
+        const blendIn=Math.min(1,Math.max(0.25,activeSocialEmote.elapsedS/0.16));
+        const emotePose=sampleEmotePose(activeSocialEmote.id,activeSocialEmote.elapsedS,{
+          base:readPlayerEmoteBasePose(),
+          activity:emoteActivity,
+          moving:gaitSpeed>.01,
+          reducedMotion:isWave6ReducedMotion(),
+          blendIn,
+          lookTarget:activeSocialEmote.lookTarget,
+        });
+        applyEmotePose(playerMade,emotePose);
+        activeSocialEmote.face=sampleFaceFrame(activeSocialEmote.id,activeSocialEmote.elapsedS,activeSocialEmote.seed);
+      }
+    }
 
     const hasDirection=vx!==0||vz!==0;
     const fx = hasDirection?vx:Math.sin(player.yaw), fz = hasDirection?vz:-Math.cos(player.yaw);
@@ -6269,6 +6531,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(present){
       cityWeather.advance(presentationDt);
       cityClouds.update(presentationDt,player.x,player.z,renderOriginX,renderOriginZ,player.groundY);
+      updateWave6Systems(presentationDt);
       presentationDt=0;
     }
     evictChunks();
@@ -6643,6 +6906,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     cityWater.setQuality(mode);
     cityWeather.setQuality(threeTierMode);
     cityBuildingKit.setQuality(threeTierMode);
+    juzizhouFireworks.setQuality(mode);
+    seasonalEcology.setQuality(mode);
+    seasonalEcology.root.visible=isSeasonalEcologyEnabled();
+    oldStreetVignettes.setQuality(mode);
     shadowDirty = true;
     resize();
     notifyState(true);
@@ -7350,6 +7617,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     streetHorn.dispose();
     toyHandView.removeFromParent();
     streetLife.dispose();
+    worldRoot.remove(juzizhouFireworks.root);juzizhouFireworks.dispose();
+    worldRoot.remove(seasonalEcology.root);seasonalEcology.dispose();
+    worldRoot.remove(oldStreetVignettes.root);oldStreetVignettes.dispose();
+    wave6TransitPisLive=null;wave6TransitPisLastRefreshS=-Infinity;
     gradingModels.clear();
     contactShadows.dispose();
     ambientLife.dispose();
@@ -7439,6 +7710,24 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       cityLifeMicro:g4CityLifeMicro,
       cinemaHud:g4CinemaHud,
     })},
+    wave6:{get:()=>({
+      fireworks:juzizhouFireworks,
+      seasonalEcology,
+      oldStreetVignettes,
+      vignetteSites:OLD_STREET_VIGNETTE_SITES,
+      getTransitPisLive:()=>wave6TransitPisLive,
+      setDate:date=>{wave6DateOverride=date instanceof Date&&Number.isFinite(date.getTime())?new Date(date.getTime()):null;},
+      setSeasonalEcologyEnabled:flag=>{seasonalEcologyExplicit=typeof flag==='boolean'?flag:null;seasonalEcology.root.visible=isSeasonalEcologyEnabled();},
+      setReducedMotion:flag=>{
+        wave6ReducedMotionOverride=typeof flag==='boolean'?flag:null;
+        const rm=isWave6ReducedMotion();
+        lastWave6ReducedMotion=rm;
+        juzizhouFireworks.setReducedMotion(rm);
+        seasonalEcology.setReducedMotion(rm);
+        oldStreetVignettes.setReducedMotion(rm);
+        wave6TransitPisLastRefreshS=-Infinity;
+      },
+    })},
   });
   function cancelHiddenFishing(){
     if(canvas.ownerDocument?.hidden)cancelFishing();
@@ -7502,5 +7791,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       return friends;
     }},
     inspectFriends:{value:()=>friends?.inspect()??[]},
+    triggerSocialEmote:{value:triggerSocialEmote},
+    getSocialEmoteState:{value:getSocialEmoteState},
+    createPairEmoteConsent:{value:createPairConsent},
+    getTransitPisSummary:{value:getTransitPisSummary},
   });
 }

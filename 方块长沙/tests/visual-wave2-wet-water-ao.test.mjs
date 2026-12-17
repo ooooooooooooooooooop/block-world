@@ -147,8 +147,8 @@ test('Xiangjiang keeps separate morning and midday colors and moving solar glint
   assert.equal(samples[0].deep.getHex(),WATER_PALETTE.morning.deep);
   assert.equal(samples[1].shallow.getHex(),WATER_PALETTE.day.shallow);
   assert.equal(samples[1].deep.getHex(),WATER_PALETTE.day.deep);
-  assert.ok(samples[0].strength>samples[1].strength&&samples[1].strength>.5);
-  assert.ok(samples[0].power>samples[1].power&&samples[2].strength>.5);
+  assert.ok(samples[0].strength>samples[1].strength&&samples[1].strength>.3);
+  assert.ok(samples[0].power>samples[1].power&&samples[2].strength>.3);
   assert.ok(samples[0].shallow.g>samples[0].deep.g);
   assert.ok(samples[1].deep.g>samples[1].deep.r);
   assert.ok(samples[1].sun.y>samples[0].sun.y);

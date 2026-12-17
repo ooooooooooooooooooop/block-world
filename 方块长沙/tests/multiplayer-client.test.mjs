@@ -375,8 +375,11 @@ test('remote face meshes and props use the confirmed avatar and posed head ancho
     peers.render(200,2048,-2048,2048,-1024);
     assert.equal(hand.visible,false);
     const bike=actual.parent.getObjectByName('shared-bike');
+    const expectedHead=expected.root.getObjectByName('head').parent;
+    expected.root.updateMatrixWorld(true);
+    const localTopY=expectedHead.worldToLocal(expected.root.localToWorld(new THREE.Vector3(0,topY,0))).y;
     const head=actual.getObjectByName('head').parent;
-    const crown=head.localToWorld(new THREE.Vector3(0,topY,0));
+    const crown=head.localToWorld(new THREE.Vector3(0,localTopY,0));
     assert.ok(bike.visible);
     assert.ok(Math.abs(plate.getWorldPosition(new THREE.Vector3()).y-crown.y-.31)<1e-6);
     assert.ok(Math.abs(bubble.getWorldPosition(new THREE.Vector3()).y-crown.y-.74)<1e-6);

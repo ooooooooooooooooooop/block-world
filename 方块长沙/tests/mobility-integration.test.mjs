@@ -53,7 +53,7 @@ test('cycling pose pedals and resets all altered axes on exit',()=>{
   assert.notEqual(person.legs[0].rotation.x,person.legs[1].rotation.x);
   assert.ok(person.arms.every(arm=>arm.rotation.y!==0&&arm.rotation.x!==0));
   person.pose({mode:'idle',dt:.001});
-  for(const bone of [...person.arms,...person.legs])assert.deepEqual(bone.rotation.toArray().slice(0,3),[0,0,0]);
+  for(const bone of [...person.arms,...person.legs])assert.deepEqual(bone.rotation.toArray().slice(0,3).map(v=>v||0),[0,0,0]);
 });
 
 function audioFixture(){

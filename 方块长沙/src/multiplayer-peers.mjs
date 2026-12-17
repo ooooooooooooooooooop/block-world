@@ -177,8 +177,10 @@ export function createMultiplayerPeers({scene, surfaces, getLocale, onRideHorn =
       scene.add(root);
       const headFrame = person.root.getObjectByName('head').parent;
       const {topY} = person.getBodyAnchors();
+      person.root.updateMatrixWorld(true);
+      const localTop = headFrame.worldToLocal(person.root.localToWorld(new THREE.Vector3(0, topY, 0)));
       peer = {id: member.peerId, name: member.name, avatar: member.avatar, root, person, nameplate,
-        headFrame, topY, phase: 0, target: member.state, effects: new Map()};
+        headFrame, topY: localTop.y, phase: 0, target: member.state, effects: new Map()};
       peers.set(peer.id, peer);
     }
     if (event === 'state') {
