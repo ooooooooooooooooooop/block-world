@@ -67,7 +67,9 @@ import {createGarageShowcase} from './garage-runtime.mjs';
 import {housingSpec} from './housing-catalog.mjs';
 export {shadowRefreshDue} from './world-render-policy.mjs';
 import {createSelectiveBloom} from './selective-bloom.mjs';
-import {applyCityShadowPolicy,createCityLighting,resolveCityLighting,SHADOW_TARGET_MOVE_METRES} from './city-lighting.mjs';
+import {createCityLighting,resolveCityLighting,SHADOW_TARGET_MOVE_METRES} from './city-lighting.mjs';
+import {createCascadedShadows} from './cascaded-shadows.mjs';
+import {createAmbientOcclusion} from './ambient-occlusion.mjs';
 import {createCityClouds} from './city-clouds.mjs';
 import {createStreetCornerBatches,demoStreetCorners,fittedStreetCorners,loadChangshaStreetCornerContext} from './street-furniture.mjs';
 import {createCityWeather,isWeatherMode,rainShelter} from './city-weather.mjs';
@@ -100,7 +102,7 @@ import {MOVE_SPEED,RUN_SPEED,analogMoveSpeed,dampAngle,dampVelocity,arriveVeloci
 import { chunkKey } from './geo.mjs';
 import { createBudgetedChunkStreaming, createChunkStreamingScheduler, fetchChunkBytes, neighborPriority, shouldShortCircuitOfflineChunkLoad } from './chunk-streaming.mjs';
 import { createChunkDecodeStepper } from './chunk-worker.mjs';
-import { advanceHour, blendPreset, presetClock, readClock, realtimeClock, realtimeHourFromDate, PRESET_HOURS, wrapHour } from './time-of-day.mjs';
+import { advanceHour, blendPreset, cityShadowMode, presetClock, readClock, realtimeClock, realtimeHourFromDate, PRESET_HOURS, wrapHour } from './time-of-day.mjs';
 import {createLandmark,setLandmarkTime,createMuseumExterior,MUSEUM_POI_IDS} from './landmarks.mjs';
 import {createSourceModelKit} from './source-model-sites.mjs';
 import {createHeritageKit,HERITAGE_ASSEMBLY_VERSION} from './heritage-kit.mjs';
@@ -1108,12 +1110,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let residentGeometryBytes=0;
   const fogCullMargin = 32;
   const QUALITY_PRESETS = {
-    low: { maxDpr: 0.85, shadows: false, shadowMapSize: 1024, shadowIntervalMs: Infinity, fogNear: 450, fogFar: 1600, cameraFar: 6000, waterWaves: 1, waterBankLights: false },
-    medium: { maxDpr: 1.25, shadows: true, shadowMapSize: 1024, shadowIntervalMs: mobile?160:80, fogNear: 600, fogFar: 2100, cameraFar: 6000, waterWaves: 2, waterBankLights: true },
-    high: { maxDpr: 1.5, shadows: true, shadowMapSize: 2048, shadowIntervalMs: mobile?120:40, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
+    low: { maxDpr: 0.85, shadows: false, shadowIntervalMs: Infinity, fogNear: 450, fogFar: 1600, cameraFar: 6000, waterWaves: 1, waterBankLights: false },
+    medium: { maxDpr: 1.25, shadows: true, shadowIntervalMs: mobile?160:80, fogNear: 600, fogFar: 2100, cameraFar: 6000, waterWaves: 2, waterBankLights: true },
+    high: { maxDpr: 1.5, shadows: true, shadowIntervalMs: mobile?120:40, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
   };
   let qualityMode = mobileProfile.quality??'medium';
   let shadowDirty = true;
+  let shadowPageVersion = 0, shadowMode;
   const shouldRefreshShadow=createShadowRefreshPolicy(SHADOW_TARGET_MOVE_METRES,{throttleDirty:mobile}),lastShadowMatrix=new THREE.Matrix4();
   const retailPortalSight=createRetailPortalSight();
   let npcShadowDirty = false;
@@ -1129,6 +1132,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let lutEnabled=visualDetails.lutEnabled!==false;
   let selectiveBloomEnabled=visualDetails.selectiveBloomEnabled??!mobile;
   const selectiveBloom=createSelectiveBloom(renderer);
+  const gtao=createAmbientOcclusion(selectiveBloom);
+  gtao.setQuality(qualityMode);
   const selectedToneMapping=()=>toneMapping??'agx';
   configureCityColourOutput(renderer,{toneMapping:selectedToneMapping()});
   renderer.shadowMap.enabled = QUALITY_PRESETS[qualityMode].shadows;
@@ -1158,7 +1163,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let compiledMaterials=new WeakMap();
   const renderPages=createRenderPages({
     scheduler:frameScheduler, maxPagesPerFrame:visualDetails.maxPagesPerFrame??(mobile?1:2),
-    onSwap:()=>{shadowDirty=true;},
+    onSwap:()=>{shadowDirty=true;shadowPageVersion++;},
     prepareUpload(page){
       const batch=inflight.createUploadBatch();
       const seen=new Map();
@@ -1181,9 +1186,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const ambientLife = createAmbientLife(scene, sampleAmbientSite, motionPreference);
   
   const sun = new THREE.DirectionalLight(0xfff0d0, 2.0);
-  sun.position.set(-180, 280, 120); sun.castShadow = QUALITY_PRESETS[qualityMode].shadows;
-  sun.shadow.mapSize.set(QUALITY_PRESETS[qualityMode].shadowMapSize, QUALITY_PRESETS[qualityMode].shadowMapSize);sun.shadow.camera.left=-75;sun.shadow.camera.right=75;sun.shadow.camera.top=75;sun.shadow.camera.bottom=-75;sun.shadow.camera.far=1000;sun.shadow.bias=-.0001;sun.shadow.normalBias=.03;scene.add(sun);
-  sun.shadow.camera.updateProjectionMatrix();
+  sun.position.set(-180, 280, 120);
+  scene.add(sun);
+  const cascades=createCascadedShadows(scene,sun);
+  cascades.setQuality(qualityMode);
+  cascades.setMode(QUALITY_PRESETS[qualityMode].shadows?'full':'off');
 
   const materials=createCityMaterialLibrary(),colorMaterial=materials.create;
   // Explicit source and bank-node identities; upper entrances remain unverified.
@@ -1193,7 +1200,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   for(const material of Object.values(bridgeStructureMaterials))material.userData.worldShared=true;
   const archStructureMaterial=ARCH_BRIDGES.length?colorMaterial(0xa2a398,{colourSource:{state:'reference-estimate',source:ARCH_BRIDGES[0].source}}):null;
   const archLighting=archStructureMaterial?createArchBridgeLighting(archStructureMaterial):null;
-  const lighting=createCityLighting(scene,sun,{renderer,materials});
+  const lighting=createCityLighting(scene,sun,{renderer,materials,cascades});
   const cityClouds=createCityClouds(scene);
   const streetCorners=cornerContext?createStreetCornerBatches(worldRoot,cornerContext):null;
   streetCorners?.mount(cornerContext,demoStreetCorners(cornerContext));
@@ -1275,10 +1282,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const sceneryShadow=cacheSceneryShadow(renderer,sun,function*(){
     yield* renderPages.getCommittedPages();
     for(const casters of independentShells.values())yield* casters;
-  },{fallbackNativePCF:visualDetails.fallbackNativePCF===true||!renderPagesEnabled});
-  function onBloomContextLost(){selectiveBloom.contextLost();}
+  },{fallbackNativePCF:visualDetails.fallbackNativePCF===true||!renderPagesEnabled,
+    farLights:cascades.farLights,staticPages:()=>renderPages.getCommittedPages()});
+  function onBloomContextLost(){selectiveBloom.contextLost();gtao.release();releaseShadowTargets();}
   function onContextRestored(){
     selectiveBloom.contextRestored();
+    gtao.release();
     bufferUploads.reset();
     compiledMaterials=new WeakMap();
     releaseShadowTargets(true);
@@ -5509,10 +5518,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function syncShadowUpdate(force = false) {
+    syncShadowPolicy();
     if (!renderer.shadowMap.enabled) return;
     const preset = QUALITY_PRESETS[qualityMode];
-    if (shouldRefreshShadow({force,dirty:shadowDirty,interval:preset.shadowIntervalMs,
+    if (cascades.syncFar(shadowPageVersion)) renderer.shadowMap.needsUpdate=true;
+    if (shadowMode==='full'&&shouldRefreshShadow({force,dirty:shadowDirty,interval:preset.shadowIntervalMs,
       now:performance.now(),sun,eye:camera.position,castersChanged:npcShadowDirty})) {
+      sun.shadow.needsUpdate = true;
       renderer.shadowMap.needsUpdate = true;
       shadowDirty = false;
       npcShadowDirty = false;
@@ -5527,7 +5539,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     syncChunkVisibility();
   }
   function syncShadowPolicy() {
-    const enabled=applyCityShadowPolicy(sun,QUALITY_PRESETS[qualityMode].shadows,weather);
+    const next=!QUALITY_PRESETS[qualityMode].shadows?'off':
+      clockSample?.weather===weather?clockSample.shadowMode:cityShadowMode(timeMode,weather);
+    if (next===shadowMode) return;
+    shadowMode=next;
+    const enabled=cascades.setMode(next);
     renderer.shadowMap.enabled=enabled;
     if (!enabled) renderer.shadowMap.needsUpdate=false;
     shadowDirty=true;
@@ -5555,21 +5571,24 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     cityWeather.syncFrame(camera, renderOriginX, renderOriginZ, cameraShelter);
   }
   function setQuality(mode,{acesEnabled:aces,selectiveBloomEnabled:bloom,toneMapping:curve,lutEnabled:lut}={}) {
+    if (mode==='ultra') mode='high';
     if (disposed || !Object.hasOwn(QUALITY_PRESETS, mode)) return;
     if (typeof aces==='boolean') toneMapping=aces?'aces':'neutral';
     if (toneCurves.includes(curve)) toneMapping=curve;
     if (typeof lut==='boolean') lutEnabled=lut;
     if (typeof bloom==='boolean') selectiveBloomEnabled=bloom;
+    const shadowQuality=qualityMode;
     if (qualityMode!==mode) selectiveBloom.release();
     qualityMode = mode;
     syncColourOutput();
     traffic.setQuality(mode);
     riverBoats.setQuality(mode);
-    const preset = QUALITY_PRESETS[mode];
+    if (shadowQuality!==mode) {
+      sceneryShadow.release();
+      cascades.setQuality(mode);
+    }
+    gtao.setQuality(mode);
     syncShadowPolicy();
-    if (sun.shadow.mapSize.x !== preset.shadowMapSize) releaseShadowTargets();
-    else if(!preset.shadows)releaseCombinedShadowTarget();
-    sun.shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize);
     syncWeatherFog();
     cityWater.setQuality(mode);
     cityWeather.setQuality(mode);
@@ -5581,12 +5600,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function releaseShadowTargets(contextRestored=false) {
     if(contextRestored)sceneryShadow.contextRestored();
     else sceneryShadow.release();
-    releaseCombinedShadowTarget();
-  }
-  function releaseCombinedShadowTarget() {
-    sun.shadow.dispose();
-    sun.shadow.map = null;
-    sun.shadow.mapPass = null;
+    cascades.release();
   }
   function archRibEvidence(){
     const records=[...entries.values()].flatMap(entry=>entry.surfaceEvidence.filter(r=>r.role==='source-arch-bridge'));
@@ -5601,7 +5615,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function syncContactShadows(){
     contactShadows.sync({npcs,player,playerRoot:playerMade.root,bikeRoot:activeVehicle().root,traffic,
       surfaceAt:contactSurfaceAt,surfaceRevision:spatialRevision,time:timeMode,weather,sunIntensity:sun.intensity,lightBlend:clockSample?.pmrem,
-      directionalMatrix:renderer.shadowMap.enabled?sun.shadow.matrix:null});
+      directionalMatrix:shadowMode==='full'?sun.shadow.matrix:null});
   }
   function sampleAmbientSite(x, z, sky) {
     const entry = findEntry(x, z);
@@ -5707,7 +5721,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     trackShadowCaster(activeVehicle().root);
     if (parkedUniversal) trackShadowCaster(parkedUniversal.root);
     syncShadowUpdate(forceShadow);
-    if (!renderer.shadowMap.needsUpdate) sun.shadow.matrix.copy(lastShadowMatrix);
+    if (!sun.shadow.needsUpdate) sun.shadow.matrix.copy(lastShadowMatrix);
     syncContactShadows();
   }
   function bloomOptions(){
@@ -6170,7 +6184,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     dealerships.clear();dealerDeliveries.clear();
     canvas.ownerDocument?.defaultView?.removeEventListener?.('blur',cancelFishing);
     canvas.ownerDocument?.removeEventListener?.('visibilitychange',cancelHiddenFishing);
-    selectiveBloom.dispose();
+    gtao.dispose();selectiveBloom.dispose();
     canvas.removeEventListener?.('webglcontextlost',onBloomContextLost);
     canvas.removeEventListener?.('webglcontextrestored',onContextRestored);
     for(const id of streetPeers)removeStreetPeerPresentation(id);
@@ -6213,7 +6227,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     for (const material of surfaceMaterials.values())material.dispose();
     reliefUnitBox?.dispose();reliefUnitBox=null;
     worldRoot.remove(peopleBatch.root);peopleBatch.dispose();cityBuildingKit.dispose();heritageKit.dispose();sourceModelKit.dispose();wuyiKit.dispose();surfaces.dispose();materials.dispose();lighting.dispose();heightRiverFog.dispose();
-    garageDisplay?.dispose();canopyFoliage?.dispose();sceneryShadow.dispose();sun.shadow.dispose();renderer.dispose();
+    garageDisplay?.dispose();canopyFoliage?.dispose();sceneryShadow.dispose();cascades.release();renderer.dispose();
   }
 
   heightRiverFog.attach(scene);

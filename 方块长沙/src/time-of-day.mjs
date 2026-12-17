@@ -61,6 +61,11 @@ const blend = THREE.MathUtils.lerp;
 const pmremMode = palette => palette === 'morning' ? 'day' : palette;
 const color = (a, b, weight) => new THREE.Color(a).lerp(new THREE.Color(b), weight);
 
+export function cityShadowMode(time, weather) {
+  if (weather !== 'rain') return 'full';
+  return time === 'night' ? 'off' : 'rain';
+}
+
 export function sampleTimeOfDay(value, weather, resolveLighting) {
   const hour = wrapHour(value);
   const ringHour = hour < points[0][0] ? hour + 24 : hour;
@@ -92,7 +97,8 @@ export function sampleTimeOfDay(value, weather, resolveLighting) {
   const lamp = smooth(facade);
   const time = hour >= 19 || hour < 5.5 ? 'night' : hour >= 17 || hour < 7 ? 'sunset' : 'day';
   return {
-    hour, phase, time, weather, palette, keyScale, pmrem: { a: pmremMode(a), b: pmremMode(b), weight: s },
+    hour, phase, time, weather, palette, keyScale, shadowMode: cityShadowMode(time, weather),
+    pmrem: { a: pmremMode(a), b: pmremMode(b), weight: s },
     glow: { facade, landmark: facade, lamp, boat: facade, traffic: lamp, npc: facade },
   };
 }

@@ -111,10 +111,13 @@ test('NPC shadow refresh tracks rotation and part pose at a fixed position', t =
   const extract = (fn, next) => source.slice(source.indexOf('  function '+fn),source.indexOf('\n  '+next));
   const controller = new Function('worldRoot','npcs','peopleBatch','shouldRefreshShadow','performance',`
     let peopleDirty=true, shadowDirty=true, npcShadowDirty=false;
+    const shadowMode='full', shadowPageVersion=0;
+    const syncShadowPolicy=()=>{};
+    const cascades={syncFar:()=>false};
     const clockSample=null, facadeGlowCurrent=0, qualityMode='medium';
     const QUALITY_PRESETS={medium:{shadowIntervalMs:80}};
     const renderer={shadowMap:{enabled:true}};
-    const sun={position:worldRoot.position.clone().set(0,20,5),target:{position:worldRoot.position}};
+    const sun={position:worldRoot.position.clone().set(0,20,5),target:{position:worldRoot.position},shadow:{camera:{right:80}}};
     const camera={position:worldRoot.position};
     ${extract('syncNpcBatch(', 'const playerMade')}
     ${extract('syncShadowUpdate(', 'function syncWeatherFog')}

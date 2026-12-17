@@ -126,7 +126,7 @@ test('quality tiers preserve city photography, navigation and resource ownership
   world.render();
   const sun=sunIn(scene);
   const tiers={
-    low:[.85,1632,1600,false,1024],
+    low:[.85,1632,1600,false,2048],
     medium:[1.25,6000,2100,true,1024],
     high:[1.5,6000,2600,true,2048],
   };

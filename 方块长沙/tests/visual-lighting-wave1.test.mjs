@@ -2,17 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
-import {resolveCityLighting} from '../src/city-lighting.mjs';
+import {applyCityShadowPolicy,resolveCityLighting} from '../src/city-lighting.mjs';
 import {configureCityColourOutput,cityColourEvidence} from '../src/city-materials.mjs';
 import {sampleTimeOfDay,readClock} from '../src/time-of-day.mjs';
 import {createSelectiveBloom} from '../src/selective-bloom.mjs';
 
 test('four light anchors keep distinct palettes, ratios and exposure with three legacy PMREM keys', () => {
   const expected = [
-    [8.5, 0x2c9ddd, 0x95d4ed, 0xfff4e4, 2.61, 1.40, .15, 1.12],
-    [12.5, 0x3999df, 0xa8dcf1, 0xfff5e6, 2.20, 1.24, .14, 1.04],
-    [17.5, 0x4f6fa9, 0xf5bc85, 0xffb16f, 1.8, .88, .10, .98],
-    [22.5, 0x0c142b, 0x304266, 0xbcd1ff, .24, .44, .050, 1.10],
+    [8.5, 0x2c9ddd, 0x95d4ed, 0xfff0d8, 3.4, .62, 0, 1.12],
+    [12.5, 0x3999df, 0xa8dcf1, 0xfff5e6, 3.0, .66, 0, 1.04],
+    [17.5, 0x4f6fa9, 0xf5bc85, 0xffb16f, 2.2, .54, .03, .98],
+    [22.5, 0x0c142b, 0x304266, 0xbcd1ff, .15, .18, .012, 1.10],
   ];
   const sample = hour => sampleTimeOfDay(hour,'clear',resolveCityLighting);
   for (const [hour, ...values] of expected) {
@@ -24,8 +24,11 @@ test('four light anchors keep distinct palettes, ratios and exposure with three 
     const {key,hemi,fill} = sample(hour).palette;
     return key/(hemi+fill);
   });
-  assert.ok(ratios[2]>ratios[0] && ratios[0]>2*ratios[3]);
-  assert.ok(ratios[1]>ratios[3]*2);
+  assert.ok(ratios.slice(0,3).every(ratio=>ratio>=3.5));
+  assert.ok(ratios[3]<1);
+  const morning = sample(8.5).palette, night = sample(22.5).palette;
+  assert.deepEqual([morning.skyLight.getHex(),morning.groundLight.getHex(),night.skyLight.getHex()],
+    [0xa9cdf5,0x8a7a63,0x1a2340]);
   for (const [time,hour] of [['day',12],['sunset',17.5],['night',21]]) {
     assert.deepEqual(readClock({time}),{kind:'preset',hour,playing:false});
     assert.equal(sample(hour).time,time);
@@ -37,6 +40,18 @@ test('four light anchors keep distinct palettes, ratios and exposure with three 
   configureCityColourOutput(renderer,{acesEnabled:false,exposure:.90});
   assert.equal(renderer.toneMapping,THREE.NeutralToneMapping);
   assert.equal(renderer.toneMappingExposure,.90);
+});
+
+test('rain retains daytime static shadow strength and disables it at night', () => {
+  const sun = new THREE.DirectionalLight();
+  const day = sampleTimeOfDay(12,'rain',resolveCityLighting);
+  const night = sampleTimeOfDay(22.5,'rain',resolveCityLighting);
+  assert.equal(day.shadowMode,'rain');
+  assert.equal(night.shadowMode,'off');
+  assert.equal(applyCityShadowPolicy(sun,true,'rain',day.time),true);
+  assert.equal(sun.shadow.intensity,.35);
+  assert.equal(applyCityShadowPolicy(sun,true,'rain',night.time),false);
+  assert.equal(applyCityShadowPolicy(sun,false,'rain',day.time),false);
 });
 
 test('legacy bloom entry point exposes the HDR pipeline lifecycle', () => {

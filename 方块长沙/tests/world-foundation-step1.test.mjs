@@ -140,8 +140,8 @@ test('clouds have stepped tiers in one instance batch and night fill keeps a day
     clouds.setTime('night');
     assert.ok(sunset.r > sunset.b);
     assert.ok(clouds.mesh.material.emissive.b > clouds.mesh.material.emissive.r);
-    assert.ok(CITY_LIGHTING.night.hemi > .30 && CITY_LIGHTING.night.hemi < CITY_LIGHTING.day.hemi);
-    assert.ok(CITY_LIGHTING.night.fill > .04 && CITY_LIGHTING.night.key < CITY_LIGHTING.day.key / 4);
+    assert.ok(CITY_LIGHTING.night.hemi > 0 && CITY_LIGHTING.night.hemi < CITY_LIGHTING.day.hemi);
+    assert.ok(CITY_LIGHTING.night.fill > CITY_LIGHTING.day.fill && CITY_LIGHTING.night.key < CITY_LIGHTING.day.key / 4);
   } finally {clouds.dispose();}
   assert.equal(scene.children.length, 0);
 });

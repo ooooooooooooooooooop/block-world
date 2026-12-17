@@ -1,0 +1,206 @@
+import * as THREE from 'three';
+import {SHADOW_TARGET_MOVE_METRES, snapShadowTarget} from './city-lighting.mjs';
+
+// Authored practical splits (λ = 0.7), in view-space metres.
+const high = Object.freeze([.5, 28, 160, 900]);
+export const CASCADE_SPLITS = Object.freeze({
+  low: Object.freeze([]), medium: Object.freeze([.5, 60, 420]), high, ultra: high,
+});
+const FAR_MOVEMENT = 64;
+const FAR_DIRECTION_DOT = Math.cos(THREE.MathUtils.degToRad(.15));
+const CASTER_REACH = 600;
+
+function shadowShader(count, splits) {
+  const fadeStart = index => (splits[index + 1] - .10 * (splits[index + 1] - splits[index])).toFixed(3);
+  const sampling = (index, lower, blend) => `
+    if (cityShadowDepth >= ${lower} && cityShadowDepth < ${splits[index + 1]}.0) {
+      DirectionalLightShadow cityCascade = directionalLightShadows[${index}];
+      float citySample = getShadow(directionalShadowMap[${index}], cityCascade.shadowMapSize,
+        cityCascade.shadowIntensity, cityCascade.shadowBias, abs(cityCascade.shadowRadius),
+        vDirectionalShadowCoord[${index}]);
+      cityShadow = mix(cityShadow, citySample, ${blend});
+    }`;
+  // Sample back to front so the overlap can fade into the cascade behind it.
+  let source = '';
+  for (let index = count - 1; index >= 0; index--) {
+    const lower = index === 0 ? '0.0' : `${fadeStart(index - 1)}`;
+    const band = `1.0 - smoothstep(${fadeStart(index)}, ${splits[index + 1]}.0, cityShadowDepth)`;
+    const rain = index === 0 ? 'if (!cityRainShadow)' : '';
+    source += `${rain} {${sampling(index, index === 1 ? `(cityRainShadow ? 0.0 : ${lower})` : lower, band)}}`;
+  }
+  return source;
+}
+
+function installCascadeShader() {
+  const chunk = THREE.ShaderChunk.lights_fragment_begin;
+  if (chunk.includes('cityCascadeSun')) return;
+  const nativeShadow = 'directionalLightShadow = directionalLightShadows[ i ];';
+  const start = chunk.indexOf(nativeShadow);
+  const end = chunk.indexOf('#endif', start);
+  if (start < 0 || end < 0) throw new Error('Three directional shadow shader changed');
+  THREE.ShaderChunk.lights_fragment_begin = chunk.slice(0, start) + /* glsl */`
+    #if NUM_DIR_LIGHT_SHADOWS == 2 || NUM_DIR_LIGHT_SHADOWS == 3
+    // A negative filter radius marks our final shadow-only light. Ordinary
+    // Three scenes with multiple directional lights retain their native path.
+    {
+    bool cityCascadeSun = directionalLightShadows[NUM_DIR_LIGHT_SHADOWS - 1].shadowRadius < 0.0;
+    if (cityCascadeSun && UNROLLED_LOOP_INDEX == 0) {
+      if (directLight.visible && receiveShadow) {
+        float cityShadow = 1.0;
+        float cityShadowDepth = vViewPosition.z;
+        bool cityRainShadow = directionalLightShadows[0].shadowIntensity == 0.0;
+        #if NUM_DIR_LIGHT_SHADOWS == 2
+        ${shadowShader(2, CASCADE_SPLITS.medium)}
+        #else
+        ${shadowShader(3, high)}
+        #endif
+        directLight.color *= cityShadow;
+      }
+    } else if (!cityCascadeSun) {
+    #endif
+    ${chunk.slice(start, end)}
+    #if NUM_DIR_LIGHT_SHADOWS == 2 || NUM_DIR_LIGHT_SHADOWS == 3
+    }
+    }
+    #endif
+  ` + chunk.slice(end);
+}
+
+function releaseLight(light) {
+  light.shadow.dispose();
+  light.shadow.map = null;
+  light.shadow.mapPass = null;
+  light.shadow.needsUpdate = false;
+}
+
+export function createCascadedShadows(scene, sun) {
+  installCascadeShader();
+  const far = [1, 2].map(index => {
+    const light = new THREE.DirectionalLight(0xffffff, 0);
+    light.name = `city-sun-shadow-${index}`;
+    scene.add(light, light.target);
+    return {light, anchor: new THREE.Vector3(), basis: null, version: -1, extent: 0};
+  });
+  for (const light of [sun, ...far.map(cascade => cascade.light)]) {
+    light.shadow.autoUpdate = false;
+    light.shadow.bias = -.0001;
+    light.shadow.normalBias = .03;
+  }
+
+  const eye = new THREE.Vector3(), origin = new THREE.Vector3(), lastOrigin = new THREE.Vector3();
+  const center = new THREE.Vector3(), shift = new THREE.Matrix4();
+  const nearAnchor = new THREE.Vector3();
+  let splits = CASCADE_SPLITS.low, mode = 'off', nearBasis, basis, viewScale = 1;
+
+  function place(light, anchor, lightBasis, extent) {
+    const shadow = light.shadow, camera = shadow.camera;
+    if (camera.right !== extent) {
+      camera.left = camera.bottom = -extent;
+      camera.right = camera.top = extent;
+      camera.far = 2 * extent + CASTER_REACH + camera.near + 2;
+      camera.updateProjectionMatrix();
+    }
+    camera.up.copy(lightBasis.up);
+    snapShadowTarget(anchor, shadow, center, lightBasis);
+    light.target.position.copy(center).sub(origin);
+    light.position.copy(light.target.position).addScaledVector(lightBasis.direction, extent + CASTER_REACH);
+    light.updateWorldMatrix(true, false);
+    light.target.updateWorldMatrix(true, false);
+  }
+
+  function extentAt(depth, slack) {
+    // A sphere around the eye covers all yaw/pitch angles without invalidating
+    // cached maps on camera turns. Quantization gives the projection stable texels.
+    return Math.ceil((depth * viewScale + slack) / 8) * 8;
+  }
+
+  function release() {
+    releaseLight(sun);
+    for (const cascade of far) {
+      releaseLight(cascade.light);
+      cascade.basis = null;
+    }
+    nearBasis = null;
+  }
+
+  function setQuality(quality) {
+    const next = CASCADE_SPLITS[quality];
+    if (next === splits) return;
+    release();
+    splits = next;
+    const size = quality === 'medium' ? 1024 : 2048;
+    for (const light of [sun, ...far.map(cascade => cascade.light)]) light.shadow.mapSize.setScalar(size);
+    setMode(mode);
+  }
+
+  function setMode(next) {
+    mode = next;
+    const count = splits.length - 1;
+    const enabled = count > 0 && mode !== 'off';
+    const rain = mode === 'rain';
+    sun.castShadow = enabled;
+    // The near map keeps its slot in rain, but is neither drawn nor sampled.
+    sun.shadow.intensity = rain ? 0 : 1;
+    if (!enabled || rain) sun.shadow.needsUpdate = false;
+    for (const [index, cascade] of far.entries()) {
+      const {light} = cascade;
+      light.castShadow = enabled && index + 1 < count;
+      light.visible = light.castShadow;
+      light.shadow.intensity = rain ? .35 : 1;
+      light.shadow.radius = (index + 2 === count ? -1 : 1) * (rain ? 3 : 1.35);
+      if (!light.castShadow && light.shadow.needsUpdate) {
+        light.shadow.needsUpdate = false;
+        cascade.basis = null;
+      }
+    }
+    return enabled;
+  }
+
+  function stageNear(camera, directionBasis, originX, originZ) {
+    basis = directionBasis;
+    if (sun.shadow.map && (origin.x !== originX || origin.z !== originZ)) {
+      shift.makeTranslation(originX - origin.x, 0, originZ - origin.z);
+      sun.shadow.matrix.multiply(shift);
+    }
+    origin.set(originX, 0, originZ);
+    eye.copy(camera.position).add(origin);
+    const projection = camera.projectionMatrix.elements;
+    viewScale = Math.hypot(1, (1 + Math.abs(projection[8])) / projection[0], (1 + Math.abs(projection[9])) / projection[5]);
+    if (!nearBasis || nearBasis.direction.distanceToSquared(basis.direction) >= .002 ** 2 ||
+        eye.distanceToSquared(nearAnchor) >= SHADOW_TARGET_MOVE_METRES ** 2) {
+      nearBasis = basis;
+      nearAnchor.copy(eye);
+    }
+    place(sun, nearAnchor, nearBasis, Math.max(80, extentAt(splits[1] ?? 0, SHADOW_TARGET_MOVE_METRES + 4)));
+  }
+
+  function syncFar(pageVersion) {
+    const rebased = !lastOrigin.equals(origin);
+    if (rebased) shift.makeTranslation(origin.x - lastOrigin.x, 0, origin.z - lastOrigin.z);
+    let pending = false;
+    for (const [index, cascade] of far.entries()) {
+      const {light} = cascade;
+      if (!light.castShadow || !basis) continue;
+      const extent = extentAt(splits[index + 2], FAR_MOVEMENT + 12);
+      if (!light.shadow.map || !cascade.basis || cascade.version !== pageVersion || extent !== cascade.extent ||
+          cascade.basis.direction.dot(basis.direction) < FAR_DIRECTION_DOT ||
+          cascade.anchor.distanceToSquared(eye) > FAR_MOVEMENT ** 2) {
+        cascade.anchor.copy(eye);
+        cascade.basis = basis;
+        cascade.extent = extent;
+        cascade.version = pageVersion;
+        place(light, cascade.anchor, basis, extent);
+        light.shadow.needsUpdate = true;
+      } else if (rebased) {
+        place(light, cascade.anchor, cascade.basis, extent);
+        // Translate the cached map's sampling transform into the new origin.
+        light.shadow.matrix.multiply(shift);
+      }
+      pending ||= light.shadow.needsUpdate;
+    }
+    lastOrigin.copy(origin);
+    return pending;
+  }
+
+  return {farLights: far.map(cascade => cascade.light), setQuality, setMode, stageNear, syncFar, release};
+}

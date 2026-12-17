@@ -1,14 +1,16 @@
 import * as THREE from 'three';
-import { sampleTimeOfDay } from './time-of-day.mjs';
+import { cityShadowMode, sampleTimeOfDay } from './time-of-day.mjs';
+
+const PMREM_RADIANCE = .6;
 
 // One authored light palette for exploring and photographs, in linear working space.
 // Values are art direction choices, not measured illumination of Changsha.
 const MORNING_LIGHTING = Object.freeze({
     azimuthDeg: 113, elevationDeg: 32,
     top: 0x2c9ddd, horizon: 0x95d4ed, bottom: 0x8fc8d8,
-    skyLight: 0xd4eeff, groundLight: 0xa8c0d7,
-    hemi: 1.40, fill: 0.15, key: 2.61, exposure: 1.12,
-    keyColor: 0xfff4e4, haloColor: 0xffecd0, haloStrength: 0.31,
+    skyLight: 0xa9cdf5, groundLight: 0x8a7a63,
+    hemi: .62, fill: 0, key: 3.4, exposure: 1.12,
+    keyColor: 0xfff0d8, haloColor: 0xffecd0, haloStrength: 0.31,
     sunsetBand: 0, discRadiusDeg: 0.45, nightWeight: 0,
     cloud: Object.freeze({ color: 0xf4faff, emissive: 0xcce9ff, emissiveIntensity: 0.21, opacity: 0.85 }),
 });
@@ -22,9 +24,9 @@ export const CITY_LIGHTING = Object.freeze({
     bottom: 0x9cbfce,
     skyLight: 0xd5edff,
     groundLight: 0xabc8e0,
-    hemi: 1.24,
-    fill: 0.14,
-    key: 2.20,
+    hemi: .66,
+    fill: 0,
+    key: 3.0,
     exposure: 1.04,
     keyColor: 0xfff5e6,
     haloColor: 0xfff5df,
@@ -42,9 +44,9 @@ export const CITY_LIGHTING = Object.freeze({
     bottom: 0x9e959c,
     skyLight: 0xb7cbef,
     groundLight: 0x8f827c,
-    hemi: 0.88,
-    fill: 0.10,
-    key: 1.8,
+    hemi: .54,
+    fill: .03,
+    key: 2.2,
     exposure: 0.98,
     keyColor: 0xffb16f,
     haloColor: 0xff9d4d,
@@ -60,11 +62,11 @@ export const CITY_LIGHTING = Object.freeze({
     top: 0x0c142b,
     horizon: 0x304266,
     bottom: 0x293957,
-    skyLight: 0x9fb8ef,
-    groundLight: 0x8b9dbb,
-    hemi: 0.44,
-    fill: 0.050,
-    key: 0.24,
+    skyLight: 0x1a2340,
+    groundLight: 0x1a2340,
+    hemi: .18,
+    fill: .012,
+    key: .15,
     exposure: 1.10,
     keyColor: 0xbcd1ff,
     haloColor: 0x8eb4ff,
@@ -88,7 +90,7 @@ const WEATHER_PALETTES = Object.fromEntries(Object.entries({morning:MORNING_LIGH
     }),
     rain: Object.freeze({
       ...base, key: base.key * 0.22, hemi: base.hemi * (nightRain ? 1.55 : 0.86),
-      fill: nightRain ? 0.095 : base.fill,
+      fill: nightRain ? .02 : base.fill,
       keyColor: blend(base.keyColor, rainTint, 0.50),
       top: blend(base.top, rainTint, 0.62), horizon: blend(base.horizon, rainTint, 0.80),
       haloStrength: base.haloStrength * 0.06,
@@ -103,8 +105,10 @@ export function resolveCityLighting(time, weather = 'clear') {
   return weather === 'mist' || weather === 'rain' ? WEATHER_PALETTES[time][weather] : base;
 }
 
-export function applyCityShadowPolicy(sun, qualityShadows, weather) {
-  sun.castShadow = qualityShadows && weather !== 'rain';
+export function applyCityShadowPolicy(sun, qualityShadows, weather, time = 'night') {
+  const mode = cityShadowMode(time, weather);
+  sun.castShadow = qualityShadows && mode !== 'off';
+  sun.shadow.intensity = mode === 'rain' ? .35 : 1;
   return sun.castShadow;
 }
 
@@ -316,7 +320,7 @@ void main() {
 }
 `;
 
-export function createCityLighting(scene, sun, { renderer, materials }) {
+export function createCityLighting(scene, sun, { renderer, materials, cascades }) {
   const hemi = new THREE.HemisphereLight();
   const fill = new THREE.AmbientLight(0xffffff);
   scene.add(hemi, fill, sun.target);
@@ -405,6 +409,9 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
   function getEnvironment(mode) {
     if (!environments.has(mode)) {
       setSkyUniforms(environmentUniforms, CITY_LIGHTING[mode], MODE_SHADOW_BASES[mode]);
+      for (const name of ['top', 'horizon', 'bottom', 'uHaloColor']) {
+        environmentUniforms[name].value.multiplyScalar(PMREM_RADIANCE);
+      }
       const start = performance.now();
       environments.set(mode, generator.fromScene(environmentScene, 0, 0.1, 10, { size: 64 }));
       environmentBuildMs += performance.now() - start;
@@ -499,6 +506,10 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
       sky.scale.setScalar(Math.min(1, camera.far / skyGeometry.parameters.radius * 0.99));
       if (player) {
         const basis = continuousBasis ?? MODE_SHADOW_BASES[mode];
+        if (cascades) {
+          cascades.stageNear(camera, basis, originX, originZ);
+          return;
+        }
         target.set(player.x, player.groundY, player.z);
         // Hold the absolute-world grid between anchor moves so an actor-only
         // redraw can reuse the scenery depth. Follow slow sun movement in steps.
@@ -525,6 +536,7 @@ export function createCityLighting(scene, sun, { renderer, materials }) {
           buildMs: environmentBuildMs,
           target: 'managed-standard-materials-only',
           source: 'existing authored sky; not captured building reflections',
+          radianceScale: PMREM_RADIANCE,
         },
         shadowTexelMetres: (sun.shadow.camera.right - sun.shadow.camera.left) / sun.shadow.mapSize.x,
         castShadow: sun.castShadow,

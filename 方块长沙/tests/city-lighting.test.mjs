@@ -198,7 +198,8 @@ test('共用天空着色、浮云色板同步与 createCityLighting 幂等单次
   assert.equal(createdTargets.length, 3);
   assert.equal(boundEnvs.length, 3);
 
-  assert.deepEqual(createdTargets.map(rt => rt.skyTop), ['day','sunset','night'].map(mode => CITY_LIGHTING[mode].top));
+  assert.deepEqual(createdTargets.map(rt => rt.skyTop), ['day','sunset','night'].map(mode =>
+    new THREE.Color(CITY_LIGHTING[mode].top).multiplyScalar(.6).getHex()));
   const version = skyMesh.material.version;
   for (const weather of ['rain', 'mist', 'clear']) {
     lighting.setTime('night', weather);

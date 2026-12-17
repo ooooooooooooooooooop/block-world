@@ -161,17 +161,21 @@ export function createShadowRefreshPolicy(movementMetres = 1, {throttleDirty = f
   const camera = new THREE.Vector3(Infinity,0,0);
   const direction = new THREE.Vector3();
   const nextDirection = new THREE.Vector3();
+  let width;
   let last = -Infinity;
   return ({force,dirty,interval,now,sun,eye,castersChanged=false}) => {
     nextDirection.subVectors(sun.position,sun.target.position).normalize();
+    const projectionWidth = sun.shadow?.camera?.right;
     const changed = target.distanceToSquared(sun.target.position) >= movementSquared ||
-      camera.distanceToSquared(eye) >= movementSquared || nextDirection.distanceToSquared(direction) >= .002 ** 2;
+      camera.distanceToSquared(eye) >= movementSquared || nextDirection.distanceToSquared(direction) >= .002 ** 2 ||
+      projectionWidth !== width;
     const elapsed=now-last;
     if (throttleDirty && !force && elapsed < interval) return false;
     if (!shadowRefreshDue(force,dirty,interval,elapsed,target,target,changed||castersChanged)) return false;
     target.copy(sun.target.position);
     camera.copy(eye);
     direction.copy(nextDirection);
+    width = projectionWidth;
     last = now;
     return true;
   };
@@ -202,7 +206,9 @@ export function createRetailPortalSight() {
 }
 
 /** Retain the depth of streamed scenery between actor-only PCF updates. */
-export function cacheSceneryShadow(renderer,sun,staticCasters,{fallbackNativePCF=false}={}) {
+export function cacheSceneryShadow(renderer,sun,staticCasters,{
+  fallbackNativePCF=false, farLights=[], staticPages=staticCasters,
+}={}) {
   const shadowMap=renderer.shadowMap, draw=shadowMap.render;
   const scenery=new THREE.Scene(), bounds=new THREE.Box3(), localBounds=new WeakMap();
   const pass=createShadowPass({fallbackNativePCF});
@@ -212,22 +218,20 @@ export function cacheSceneryShadow(renderer,sun,staticCasters,{fallbackNativePCF
     depth=null;
     pass.invalidateStaticShadowCache();
   }
-  function render(lights,scene,camera){
-    if(!this.enabled||(!this.autoUpdate&&!this.needsUpdate)||lights.length!==1||lights[0]!==sun||
-       this.type!==THREE.PCFShadowMap||typeof renderer.copyTextureToTexture!=='function'){
+  const visibleRoot = root => {
+    for(let node=root;node;node=node.parent)if(!node.visible)return false;
+    return true;
+  };
+  function renderNear(lights,scene,camera){
+    const shadow=sun.shadow;
+    if(fallbackNativePCF||this.type!==THREE.PCFShadowMap||typeof renderer.copyTextureToTexture!=='function'){
       return draw.call(this,lights,scene,camera);
     }
-    const shadow=sun.shadow;
-    if(fallbackNativePCF)return pass.render(renderer,{},{
-      drawNativePCF:()=>draw.call(this,lights,scene,camera),
-    });
     shadow.updateMatrices(sun);
     const frustum=shadow.getFrustum(), groups=[], versions=[];
     for(const {root,version,castShadow} of staticCasters()){
       if(!castShadow||(root.isMesh&&!root.layers.test(camera.layers)))continue;
-      let visible=true;
-      for(let node=root;node;node=node.parent)if(!node.visible){visible=false;break;}
-      if(!visible)continue;
+      if(!visibleRoot(root))continue;
       let local=localBounds.get(root);
       if(!local){
         // Page meshes are direct children and immutable relative to the page.
@@ -288,6 +292,7 @@ export function cacheSceneryShadow(renderer,sun,staticCasters,{fallbackNativePCF
         try{
           for(const group of groups)group.visible=false;
           this.needsUpdate=true;
+          shadow.needsUpdate=true;
           return draw.call(this,lights,scene,camera);
         }finally{
           for(const group of groups)group.visible=true;
@@ -295,6 +300,29 @@ export function cacheSceneryShadow(renderer,sun,staticCasters,{fallbackNativePCF
         }
       }),
     });
+  }
+  function render(lights,scene,camera){
+    if(!this.enabled||(!this.autoUpdate&&!this.needsUpdate)||!lights.length){
+      return draw.call(this,lights,scene,camera);
+    }
+    const far=lights.filter(light=>farLights.includes(light));
+    const other=far.length ? lights.filter(light=>!farLights.includes(light)) : lights;
+    const due=light=>light.shadow?.autoUpdate||light.shadow?.needsUpdate;
+    const pendingFar=far.filter(due);
+    if(other.length===1&&other[0]===sun&&due(sun))renderNear.call(this,other,scene,camera);
+    else if(other.some(due))draw.call(this,other,scene,camera);
+    if(pendingFar.length){
+      const target=renderer.getRenderTarget(),face=renderer.getActiveCubeFace(),mip=renderer.getActiveMipmapLevel();
+      scenery.children=Array.from(staticPages()).filter(({root,castShadow})=>castShadow&&visibleRoot(root)).map(({root})=>root);
+      try{
+        this.needsUpdate=true;
+        draw.call(this,pendingFar,scenery,camera);
+      }finally{
+        scenery.children=[];
+        renderer.setRenderTarget(target,face,mip);
+      }
+    }
+    this.needsUpdate=false;
   }
   if(typeof draw==='function')shadowMap.render=render;
   return {
