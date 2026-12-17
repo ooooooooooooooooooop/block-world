@@ -54,6 +54,7 @@ function createFixture(options = {}) {
           hasHistory: material.uniforms.hasHistory?.value ?? null,
           historyClampGamma: material.uniforms.historyClampGamma?.value ?? null,
           uIsOrthographic: material.uniforms.uIsOrthographic?.value ?? null,
+          uJitterUv: material.uniforms.uJitterUv?.value ? material.uniforms.uJitterUv.value.clone() : null,
         },
       });
     },
@@ -314,6 +315,79 @@ test('Tilt-Shift DoF distinguishes orthographic and perspective linear depth via
   runPass();
   assert.equal(draws.length, 2);
   assert.equal(draws[1].uniforms.uIsOrthographic, 1.0);
+
+  module.dispose();
+});
+
+test('Perspective and Orthographic cameras share identical +uvOffset projection jitter sign', () => {
+  const { module } = createFixture();
+  const width = 120;
+  const height = 80;
+  const worldPoint = new THREE.Vector3(12.5, 8.25, -14.0);
+
+  const persp = new THREE.PerspectiveCamera(60, width / height, 0.5, 900);
+  persp.position.set(10, 20, 30);
+  persp.lookAt(0, 0, 0);
+  persp.updateMatrixWorld();
+
+  const ortho = new THREE.OrthographicCamera(-50, 50, 50, -50, 1.0, 500.0);
+  ortho.position.set(10, 20, 30);
+  ortho.lookAt(0, 0, 0);
+  ortho.updateMatrixWorld();
+
+  for (const cam of [persp, ortho]) {
+    const ndcUnjittered = worldPoint.clone().project(cam);
+    const jitter = module.applyJitter(cam, width, height);
+    const ndcJittered = worldPoint.clone().project(cam);
+
+    const deltaUvX = (ndcJittered.x - ndcUnjittered.x) * 0.5;
+    const deltaUvY = (ndcJittered.y - ndcUnjittered.y) * 0.5;
+
+    assert.ok(
+      Math.abs(deltaUvX - jitter.uvOffsetX) < 1e-6,
+      `X mismatch for ${cam.type}: deltaUvX=${deltaUvX}, uvOffsetX=${jitter.uvOffsetX}`,
+    );
+    assert.ok(
+      Math.abs(deltaUvY - jitter.uvOffsetY) < 1e-6,
+      `Y mismatch for ${cam.type}: deltaUvY=${deltaUvY}, uvOffsetY=${jitter.uvOffsetY}`,
+    );
+    assert.equal(module.restoreJitter(cam), true);
+  }
+
+  module.dispose();
+});
+
+test('Tilt-Shift pass aligns depth sampling via uJitterUv when TAA is active and zeros it when TAA is off', () => {
+  const { module, camera, draws, runPass } = createFixture({
+    taaEnabled: true,
+    tiltShiftEnabled: true,
+    focusDistanceMeters: 35,
+    apertureFStop: 2.0,
+    tiltShiftBlurPx: 8.0,
+  });
+
+  const jitter = module.applyJitter(camera, 120, 80);
+  runPass();
+  module.restoreJitter(camera);
+
+  assert.equal(draws.length, 2);
+  const tsDrawTaaOn = draws[1];
+  const tsFrag = tsDrawTaaOn.material.fragmentShader;
+  assert.match(tsFrag, /uniform vec2 uJitterUv;/);
+  assert.match(tsFrag, /clamp\(screenUv - uJitterUv, 0\.0, 1\.0\)/);
+  assert.doesNotMatch(tsFrag, /texture2D\(depthTexture,\s*screenUv\)/);
+  assert.ok(tsDrawTaaOn.uniforms.uJitterUv);
+  assert.ok(Math.abs(tsDrawTaaOn.uniforms.uJitterUv.x - jitter.uvOffsetX) < 1e-12);
+  assert.ok(Math.abs(tsDrawTaaOn.uniforms.uJitterUv.y - jitter.uvOffsetY) < 1e-12);
+
+  // Disable TAA -> uJitterUv must be (0, 0)
+  module.setConfig({ taaEnabled: false, tiltShiftEnabled: true });
+  runPass();
+  assert.equal(draws.length, 3);
+  const tsDrawTaaOff = draws[2];
+  assert.ok(tsDrawTaaOff.uniforms.uJitterUv);
+  assert.equal(tsDrawTaaOff.uniforms.uJitterUv.x, 0);
+  assert.equal(tsDrawTaaOff.uniforms.uJitterUv.y, 0);
 
   module.dispose();
 });

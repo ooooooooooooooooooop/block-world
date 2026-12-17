@@ -37,11 +37,11 @@ export function applyProjectionJitter(camera, ndcOffsetX, ndcOffsetY, savedMap) 
   }
   const elements = camera.projectionMatrix.elements;
   if (elements[15] === 0) {
-    // Perspective projection
-    elements[8] += ndcOffsetX;
-    elements[9] += ndcOffsetY;
+    // Perspective projection: w_clip = -z_view, so subtracting shifts NDC by +ndcOffset
+    elements[8] -= ndcOffsetX;
+    elements[9] -= ndcOffsetY;
   } else {
-    // Orthographic projection
+    // Orthographic projection: w_clip = 1, so adding shifts NDC by +ndcOffset
     elements[12] += ndcOffsetX;
     elements[13] += ndcOffsetY;
   }
@@ -153,6 +153,7 @@ varying vec2 screenUv;
 uniform sampler2D sourceColor;
 uniform sampler2D depthTexture;
 uniform vec2 texel;
+uniform vec2 uJitterUv;
 uniform vec2 clipPlanes;
 uniform float uIsOrthographic;
 uniform float focusDistanceMeters;
@@ -174,7 +175,8 @@ void main() {
     return;
   }
 
-  float depth = texture2D(depthTexture, screenUv).r;
+  vec2 depthUv = clamp(screenUv - uJitterUv, 0.0, 1.0);
+  float depth = texture2D(depthTexture, depthUv).r;
   float viewZ = depth >= 1.0 ? clipPlanes.y : linearDepth(depth);
   float depthDelta = abs(viewZ - focusDistanceMeters);
   float depthRange = max(focusDistanceMeters * apertureFStop * 0.25, 0.5);
@@ -352,6 +354,7 @@ export function createG4TaaTiltShift(renderPipeline, options = {}) {
         sourceColor: { value: null },
         depthTexture: { value: null },
         texel: { value: new THREE.Vector2() },
+        uJitterUv: { value: new THREE.Vector2() },
         clipPlanes: { value: new THREE.Vector2(0.1, 1000) },
         uIsOrthographic: { value: 0.0 },
         focusDistanceMeters: { value: config.focusDistanceMeters },
@@ -533,6 +536,11 @@ export function createG4TaaTiltShift(renderPipeline, options = {}) {
         u.sourceColor.value = activeSourceTexture;
         u.depthTexture.value = depthTexture ?? null;
         u.texel.value.set(1 / width, 1 / height);
+        if (isTaaActive()) {
+          u.uJitterUv.value.set(currentJitter.uvOffsetX, currentJitter.uvOffsetY);
+        } else {
+          u.uJitterUv.value.set(0, 0);
+        }
         if (camera && Number.isFinite(camera.near) && Number.isFinite(camera.far)) {
           u.clipPlanes.value.set(camera.near, camera.far);
         }
