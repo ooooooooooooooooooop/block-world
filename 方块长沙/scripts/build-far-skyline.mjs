@@ -59,7 +59,8 @@ export async function deriveFarSkyline(root) {
     files[path] = sha256(await readFile(resolve(root, path)));
   }
 
-  const buildings = new Map();
+  const rawRecords = [];
+  let minBaseY = Infinity;
   const chunkHashes = createHash('sha256');
   for (const [key, path] of Object.entries(manifest.chunks).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
     if (!/^-?\d+_-?\d+$/.test(key) || path !== `data/chunks/${key}.json`) {
@@ -81,12 +82,23 @@ export async function deriveFarSkyline(root) {
       if (datum.terrainGrading && datum.terrainGrading.datum !== manifest.terrain?.grading?.datum) {
         throw new Error('Skyline terrain datum mismatch for ' + sourceKey);
       }
-      const height = top - dimensions.minHeightMeters;
-      const record = [sourceKey, ...[
-        box.x, box.z, base + dimensions.minHeightMeters, box.width, box.depth, height, box.angle,
-      ].map(rounded)];
-      buildings.set(JSON.stringify(record), record);
+      const baseY = base + dimensions.minHeightMeters;
+      const roofY = base + top;
+      if (baseY < minBaseY) minBaseY = baseY;
+      rawRecords.push({ sourceKey, x: box.x, z: box.z, baseY, roofY, width: box.width, depth: box.depth, angle: box.angle });
     }
+  }
+  // Extend foundation skirts uniformly down to -250m (well below river/horizon
+  // sightlines from high aerial cameras) while preserving exact evidence roof elevation (roofY).
+  const skirtFloorY = Math.min(-250, Number.isFinite(minBaseY) ? minBaseY - 250 : -250);
+  const buildings = new Map();
+  for (const rec of rawRecords) {
+    const groundedBaseY = Math.min(rec.baseY, skirtFloorY);
+    const groundedHeight = rec.roofY - groundedBaseY;
+    const record = [rec.sourceKey, ...[
+      rec.x, rec.z, groundedBaseY, rec.width, rec.depth, groundedHeight, rec.angle,
+    ].map(rounded)];
+    buildings.set(JSON.stringify(record), record);
   }
   const chunksSha256 = chunkHashes.digest('hex');
   if (chunksSha256 !== manifest.buildingExteriors?.chunksSha256) throw new Error('Skyline chunks differ from the exterior evidence snapshot');

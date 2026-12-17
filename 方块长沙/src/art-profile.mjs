@@ -297,9 +297,9 @@ const ROUTE_B_2024_PROFILE = deepFreeze({
       lift: [0.002, 0.003, 0.006],
       gamma: 1.01,
       gain: [1.0, 1.0, 0.996],
-      saturation: 0.84,
+      saturation: 0.74,
       hue: 1,
-      cool: 0.016,
+      cool: 0.014,
       warm: 0.008,
     },
     albedo: {

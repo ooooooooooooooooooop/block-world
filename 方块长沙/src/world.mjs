@@ -100,6 +100,10 @@ import {createBridgeVoxelDetailLayer} from './bridge-voxel-detail.mjs';
 import {createStreetSemanticsLayer} from './street-semantics.mjs';
 import {createBuildingCrownPodiumBatch} from './building-crown-podium.mjs';
 import {createAmbientCityLifeLayer} from './ambient-city-life.mjs';
+import {createVoxelEmbankmentSkin} from './voxel-embankment.mjs';
+import {createHillsideFoliageDetailLayer} from './hillside-foliage-detail.mjs';
+import {createHlodProxyManager} from './hlod-proxy.mjs';
+import {createQualityGovernor} from './quality-governor.mjs';
 import {createAmbienceRegions,nearbyNpcDensity,regionalAmbience,citizenScenery,footstepSurface,acousticEnclosure,passingTrafficSound} from './regional-ambience.mjs';
 import {createPlanarIndex,furnitureBounds} from './planar-index.mjs';
 import {decodeDecalPixels} from './character-freedom.mjs';
@@ -1155,6 +1159,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     profile: initialArtProfileId,
     qualityTier: qualityMode,
   });
+  const qualityGovernor = createQualityGovernor({
+    initialTier: qualityMode,
+  });
+  const isArtBenchContext = Boolean(
+    visualDetails.artBench
+    || (typeof win?.location?.search === 'string' && /(?:^|[?&])(?:bench|art-bench|artBench)=/i.test(win.location.search)),
+  );
+  if (isArtBenchContext) {
+    qualityGovernor.setArtBenchLock(true, qualityMode);
+  }
   const activeArtProfileConfig = () => artLayerHost.getProfileConfig();
   gtao.setAdaptiveProfile(activeArtProfileConfig().ao?.mode === 'multi-scale', qualityMode);
   const voxelEdgePatch = activeArtProfileConfig().profileId === ROUTE_B_PROFILE_ID
@@ -1186,8 +1200,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   scene.add(worldRoot);
   worldRoot.add(artLayerHost.root);
 
-  // Register Route-B Wave 1 decorative art layers (strictly non-pickable, zero PointLight).
-  {
+  // Register Route-B decorative art layers (strictly non-pickable, zero PointLight).
+  // Skip registration entirely under legacy-gen1 to avoid building unused resources.
+  if (activeArtProfileConfig().profileId !== 'legacy-gen1') {
     const archHostRoadIds = new Set(ARCH_BRIDGES.map((b) => String(b.hostRoad)));
     const bridgeChunkLayers = new Map();
     artLayerHost.registerLayer({
@@ -1248,6 +1263,234 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           layer.dispose();
         }
         bridgeChunkLayers.clear();
+      },
+    });
+
+    // RB-3A: Xiangjiang & Orange Isle stepped voxel embankment skin
+    const embankmentChunkLayers = new Map();
+    artLayerHost.registerLayer({
+      id: 'rb-3a-voxel-embankment',
+      order: 15,
+      onProfileChange(profileConfig, ctx) {
+        ctx.root.visible = profileConfig.profileId === ROUTE_B_PROFILE_ID;
+      },
+      mount(ctx) {
+        ctx.root.visible = ctx.getProfileConfig().profileId === ROUTE_B_PROFILE_ID;
+      },
+      onChunkLoaded({ key, entry }, ctx) {
+        const existing = embankmentChunkLayers.get(key);
+        if (existing) {
+          ctx.root.remove(existing.layer.group);
+          existing.layer.dispose();
+          embankmentChunkLayers.delete(key);
+        }
+        const waters = entry?.water ?? [];
+        if (!waters.length) return;
+        const bankSegments = [];
+        for (const water of waters) {
+          for (const line of water?.shoreLines ?? []) {
+            if (!Array.isArray(line) || line.length < 2) continue;
+            for (let i = 1; i < line.length; i++) {
+              const a = line[i - 1];
+              const b = line[i];
+              if (!a || !b) continue;
+              const mx = (a[0] + b[0]) * 0.5;
+              const mz = (a[1] + b[1]) * 0.5;
+              let wl;
+              try { wl = waterHeightAt(water, mx, mz); } catch { continue; }
+              if (!Number.isFinite(wl)) continue;
+              bankSegments.push({ a, b, waterLevel: wl });
+            }
+          }
+        }
+        if (!bankSegments.length) return;
+        const tier = ctx.getProfileConfig().qualityTier;
+        const layer = createVoxelEmbankmentSkin({
+          bankSegments,
+          sampleGroundY: (x, z) => {
+            const y = sampleTerrain(entry, x, z);
+            return Number.isFinite(y) ? y : NaN;
+          },
+          isWater: (x, z) => waters.some(
+            (w) => pointInPolygon(x, z, w.polygon ?? []) && !(w.holes ?? []).some((h) => pointInPolygon(x, z, h)),
+          ),
+          qualityTier: tier === 'ultra' ? 'high' : tier,
+          originX: entry.originX,
+          originZ: entry.originZ,
+          bounds: {
+            minX: entry.originX,
+            maxX: entry.originX + size,
+            minZ: entry.originZ,
+            maxZ: entry.originZ + size,
+          },
+          maxVisibleDistance: 1200,
+        });
+        if (!layer.drawCalls) {
+          layer.dispose();
+          return;
+        }
+        layer.group.position.set(entry.originX, 0, entry.originZ);
+        embankmentChunkLayers.set(key, { layer });
+        ctx.root.add(layer.group);
+      },
+      onChunkDisposed(key, ctx) {
+        const item = embankmentChunkLayers.get(key);
+        if (!item) return;
+        ctx.root.remove(item.layer.group);
+        item.layer.dispose();
+        embankmentChunkLayers.delete(key);
+      },
+      update(frame) {
+        const cam = frame.cameraWorld;
+        for (const item of embankmentChunkLayers.values()) {
+          if (cam && Number.isFinite(cam.x) && Number.isFinite(cam.z)) {
+            item.layer.setVisibleDistance(cam, 1200);
+          }
+        }
+      },
+      dispose(ctx) {
+        for (const item of embankmentChunkLayers.values()) {
+          ctx.root.remove(item.layer.group);
+          item.layer.dispose();
+        }
+        embankmentChunkLayers.clear();
+      },
+    });
+
+    // RB-5C: Yuelu Mountain & riverside multi-layer voxel shrubs, grass tufts & scree
+    const hillsideChunkLayers = new Map();
+    artLayerHost.registerLayer({
+      id: 'rb-5c-hillside-foliage',
+      order: 25,
+      onProfileChange(profileConfig, ctx) {
+        ctx.root.visible = profileConfig.profileId === ROUTE_B_PROFILE_ID;
+      },
+      mount(ctx) {
+        ctx.root.visible = ctx.getProfileConfig().profileId === ROUTE_B_PROFILE_ID;
+      },
+      onChunkLoaded({ key, entry }, ctx) {
+        const existing = hillsideChunkLayers.get(key);
+        if (existing) {
+          ctx.root.remove(existing.layer.group);
+          existing.layer.dispose();
+          hillsideChunkLayers.delete(key);
+        }
+        const treePositions = [];
+        for (const t of entry?.trees ?? []) {
+          if (!Number.isFinite(t?.x) || !Number.isFinite(t?.z)) continue;
+          treePositions.push({
+            x: t.x - entry.originX,
+            z: t.z - entry.originZ,
+            radius: Math.max(0.85, (t.scale ?? 1) * 1.15),
+          });
+        }
+        const slopeZones = [];
+        const terrain = entry?.terrain;
+        let maxH = -Infinity;
+        let minH = Infinity;
+        if (terrain?.heights?.length) {
+          for (let i = 0; i < terrain.heights.length; i++) {
+            const h = terrain.heights[i];
+            if (h > maxH) maxH = h;
+            if (h < minH) minH = h;
+          }
+        }
+        const isHillsideChunk = Number.isFinite(maxH) && (maxH >= 62 || (maxH - minH) >= 12);
+        if (isHillsideChunk) {
+          const grid = 4;
+          const cell = size / grid;
+          const waters = entry?.water ?? [];
+          const buildings = entry?.buildings ?? [];
+          for (let gz = 0; gz < grid; gz++) {
+            for (let gx = 0; gx < grid; gx++) {
+              const lx0 = gx * cell;
+              const lz0 = gz * cell;
+              const cx = entry.originX + lx0 + cell * 0.5;
+              const cz = entry.originZ + lz0 + cell * 0.5;
+              const hC = sampleTerrain(entry, cx, cz);
+              if (!Number.isFinite(hC)) continue;
+              const hX = sampleTerrain(entry, cx + 4, cz);
+              const hZ = sampleTerrain(entry, cx, cz + 4);
+              const slope = Number.isFinite(hX) && Number.isFinite(hZ)
+                ? Math.hypot((hX - hC) / 4, (hZ - hC) / 4)
+                : 0;
+              if (hC < 56 && slope < 0.14) continue;
+              const inWater = waters.some((w) => pointInPolygon(cx, cz, w.polygon ?? []) && !(w.holes ?? []).some((h) => pointInPolygon(cx, cz, h)));
+              if (inWater) continue;
+              const inBldg = buildings.some((b) => Array.isArray(b.polygon) && pointInPolygon(cx, cz, b.polygon));
+              if (inBldg) continue;
+              slopeZones.push({
+                minX: lx0 + 2,
+                maxX: lx0 + cell - 2,
+                minZ: lz0 + 2,
+                maxZ: lz0 + cell - 2,
+                density: slope >= 0.22 ? 1.15 : 0.85,
+              });
+            }
+          }
+          for (const road of entry?.roads ?? []) {
+            if (!road || road.bridge || road.tunnel || !Array.isArray(road.points) || road.points.length < 2) continue;
+            if (!/^(footway|path|track|steps)$/.test(String(road.kind ?? ''))) continue;
+            const pts = road.points.map((p) => [p.x - entry.originX, p.z - entry.originZ]);
+            slopeZones.push({
+              points: pts,
+              width: Number.isFinite(road.width) ? road.width : 2.2,
+              trailEdge: true,
+              density: 0.9,
+            });
+          }
+        }
+        if (!treePositions.length && !slopeZones.length) return;
+        const tier = ctx.getProfileConfig().qualityTier;
+        const layer = createHillsideFoliageDetailLayer({
+          treePositions,
+          slopeZones,
+          sampleGroundY: (x, z) => {
+            const y = sampleTerrain(entry, x, z);
+            return Number.isFinite(y) ? y : NaN;
+          },
+          qualityTier: tier === 'ultra' ? 'high' : tier,
+          seed: `${key}:rb5c`,
+          originX: entry.originX,
+          originZ: entry.originZ,
+        });
+        if (!layer.drawCalls) {
+          layer.dispose();
+          return;
+        }
+        layer.group.position.set(entry.originX, 0, entry.originZ);
+        hillsideChunkLayers.set(key, {
+          layer,
+          centerX: entry.originX + size * 0.5,
+          centerZ: entry.originZ + size * 0.5,
+        });
+        ctx.root.add(layer.group);
+      },
+      onChunkDisposed(key, ctx) {
+        const item = hillsideChunkLayers.get(key);
+        if (!item) return;
+        ctx.root.remove(item.layer.group);
+        item.layer.dispose();
+        hillsideChunkLayers.delete(key);
+      },
+      update(frame) {
+        const cx = frame.cameraWorld?.x;
+        const cz = frame.cameraWorld?.z;
+        const maxDistSq = 480 * 480;
+        for (const item of hillsideChunkLayers.values()) {
+          if (Number.isFinite(cx) && Number.isFinite(cz)) {
+            const dx = item.centerX - cx;
+            const dz = item.centerZ - cz;
+            item.layer.group.visible = (dx * dx + dz * dz) <= maxDistSq;
+          }
+        }
+      },
+      dispose(ctx) {
+        for (const item of hillsideChunkLayers.values()) {
+          ctx.root.remove(item.layer.group);
+          item.layer.dispose();
+        }
+        hillsideChunkLayers.clear();
       },
     });
 
@@ -1441,10 +1684,22 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           const kind = String(road.kind ?? '');
           const isMajor = road.bridge || /^(motorway|trunk|primary|secondary|tertiary)/.test(kind);
           if (!isMajor) continue;
+          let polyLen = 0;
+          for (let i = 1; i < road.points.length; i++) {
+            const a = road.points[i - 1];
+            const b = road.points[i];
+            polyLen += Math.hypot(b.x - a.x, (b.y ?? 0) - (a.y ?? 0), b.z - a.z);
+          }
+          // Skip short chunk-clipped ramp stubs to prevent curved-ramp vehicle bunching.
+          if (polyLen < 20) continue;
+          const roadWidth = Number.isFinite(road.width) ? road.width : 12;
+          const lanes = roadWidth <= 7.5 ? 1 : (roadWidth <= 14 ? 2 : 4);
           selected.push({
             id: `${key}:${road.id ?? selected.length}`,
             points: road.points,
-            width: Number.isFinite(road.width) ? road.width : 12,
+            width: roadWidth,
+            lanes,
+            oneway: Boolean(road.oneway),
             bridge: Boolean(road.bridge),
           });
         }
@@ -1476,6 +1731,49 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         }
         ambientChunkRoads.clear();
         ambientCityDirty = false;
+      },
+    });
+
+    // RB-9A: Mid-to-far super-chunk HLOD proxy system coupled with QualityGovernor budget
+    const hlodProxy = createHlodProxyManager({
+      chunkSize: size,
+      superChunkSpan: 2,
+      hlodDistance: qualityGovernor.getTierConfig().hlodDistance,
+      hysteresis: qualityGovernor.getTierConfig().hlodHysteresis,
+    });
+    artLayerHost.registerLayer({
+      id: 'rb-9a-hlod-proxy',
+      order: 50,
+      onProfileChange(profileConfig, ctx) {
+        ctx.root.visible = profileConfig.profileId === ROUTE_B_PROFILE_ID;
+      },
+      mount(ctx) {
+        ctx.root.visible = ctx.getProfileConfig().profileId === ROUTE_B_PROFILE_ID;
+        ctx.root.add(hlodProxy.root);
+      },
+      onChunkLoaded({ key, entry }) {
+        if (Array.isArray(entry?.buildings) && entry.buildings.length > 0) {
+          hlodProxy.registerChunkBuildings(key, entry.buildings);
+        }
+      },
+      onChunkDisposed(key) {
+        hlodProxy.removeChunk(key);
+      },
+      update(frame, ctx) {
+        if (!ctx.root.visible) return;
+        hlodProxy.setNightFactor(frame.nightFactor ?? 0);
+        const cam = frame.cameraWorld;
+        if (cam && Number.isFinite(cam.x) && Number.isFinite(cam.z)) {
+          const visibleLoadedChunks = new Set();
+          for (const [k, e] of entries) {
+            if (e?.group?.visible !== false) visibleLoadedChunks.add(k);
+          }
+          hlodProxy.updateVisibility(cam, visibleLoadedChunks, qualityGovernor.getTierConfig());
+        }
+      },
+      dispose(ctx) {
+        ctx.root.remove(hlodProxy.root);
+        hlodProxy.dispose();
       },
     });
   }
@@ -1553,7 +1851,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   let clockTransition = null, lastRealtimeFrame;
   let facadeGlowCurrent=0,facadeGlowFrom=0,facadeGlowTarget=0,facadeGlowElapsed=0,facadeGlowDuration=0;
   const heritageKit=createHeritageKit({surfaces,createMaterial:materials.create});
-  const cityWater = createCityWater({ material: colorMaterial(0x437f92), quality: qualityMode, rippleParent:scene });
+  const cityWater = createCityWater({
+    material: colorMaterial(0x437f92),
+    quality: qualityMode,
+    rippleParent: scene,
+    dayWaterSaturationScale: activeArtProfileConfig().profileId === ROUTE_B_PROFILE_ID ? 0.68 : 1.0,
+  });
   const riverReflectionSource=RIVER_BOAT_ROUTE_PLAN.waterSource;
   const riverVisibility=createRiverVisibility(riverReflectionSource);
   const riverReflection=createPlanarReflection({uniforms:cityWater.uniforms,staticMaterials:new Set([
@@ -3508,9 +3811,34 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       camera.updateProjectionMatrix();
     }
     const x=camera.position.x+renderOriginX,y=camera.position.y,z=camera.position.z+renderOriginZ;
+    const hlodBudget = qualityGovernor.getTierConfig();
+    const shadowCullRadiusByTier = { ultra: 440, high: 360, medium: 280, low: 220 };
+    const farShadowCutoff = (activeArtProfileConfig().profileId === ROUTE_B_PROFILE_ID && hlodBudget?.hlodEnabled)
+      ? (shadowCullRadiusByTier[hlodBudget.tier] ?? 360)
+      : Infinity;
     for(const entry of entries.values()){
       if(cityBuildingKit.syncRelief(entry.facadeRelief,x,z))shadowDirty=true;
       entry.neonTrim?.sync(x,z,qualityMode,facadeGlowCurrent);
+      if (Number.isFinite(farShadowCutoff) && entry.group?.visible && entry.worldBounds && !entry.worldBounds.isEmpty()) {
+        const chunkDist = Math.hypot(
+          (entry.originX + size * 0.5) - x,
+          (entry.originZ + size * 0.5) - z,
+        );
+        const shouldCastFar = chunkDist <= farShadowCutoff;
+        if (entry._farShadowAllowed !== shouldCastFar) {
+          entry._farShadowAllowed = shouldCastFar;
+          entry.group.traverse((obj) => {
+            if (!obj.isMesh) return;
+            if (obj.userData._origCastShadow === undefined) {
+              obj.userData._origCastShadow = obj.castShadow;
+            }
+            if (obj.userData._origCastShadow) {
+              obj.castShadow = shouldCastFar;
+            }
+          });
+          shadowDirty = true;
+        }
+      }
     }
     if (visibilityRevision===spatialRevision && visibilityNeighborhood===lastNeighborhood &&
         visibilityLimit===limit && visibilityCull===cull &&
@@ -5968,6 +6296,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     gtao.setQuality(mode);
     artLayerHost.setProfile(artLayerHost.getProfile().id, { qualityTier: mode });
+    if (isArtBenchContext) {
+      qualityGovernor.setArtBenchLock(true, mode);
+    } else {
+      qualityGovernor.setManualTier(mode);
+    }
     gtao.setAdaptiveProfile(activeArtProfileConfig().ao?.mode === 'multi-scale', mode);
     lighting.setArtProfile(activeArtProfileConfig());
     syncShadowPolicy();
@@ -6714,6 +7047,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   Object.defineProperties(world.debug,{
     actorSpatialGridEnabled:{get:()=>actorSpatialGrid.enabled,set:enabled=>{actorSpatialGrid.enabled=enabled;}},
     inspectActorSpatialGrid:{value:bounds=>actorSpatialGrid.queryInto(bounds,[]).map(entry=>entry.id)},
+    qualityGovernor:{get:()=>qualityGovernor},
+    artLayerHost:{get:()=>artLayerHost},
   });
   function cancelHiddenFishing(){
     if(canvas.ownerDocument?.hidden)cancelFishing();

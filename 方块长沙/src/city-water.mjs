@@ -470,8 +470,16 @@ vec2 cityRainSlope(vec2 grid) {
 }
 `;
 
-export function createCityWater({ material, quality = 'medium', rippleParent = null } = {}) {
+export function createCityWater({ material, quality = 'medium', rippleParent = null, dayWaterSaturationScale = 1.0 } = {}) {
   if (!material) throw new TypeError('createCityWater requires a material');
+  const daySatScale = Number.isFinite(dayWaterSaturationScale) ? THREE.MathUtils.clamp(dayWaterSaturationScale, 0.25, 1.5) : 1.0;
+  const satHsl = { h: 0, s: 0, l: 0 };
+  function applyDayWaterSaturation(color, nightWeight = 0) {
+    if (Math.abs(daySatScale - 1.0) < 1e-4) return;
+    const scale = THREE.MathUtils.lerp(daySatScale, 1.0, THREE.MathUtils.clamp(nightWeight, 0, 1));
+    color.getHSL(satHsl);
+    color.setHSL(satHsl.h, THREE.MathUtils.clamp(satHsl.s * scale, 0, 1), satHsl.l);
+  }
   let currentQuality = Object.hasOwn(WATER_QUALITY_CONFIG, quality) ? quality : 'medium';
   let config = WATER_QUALITY_CONFIG[currentQuality];
   let mode = 'day';
@@ -689,6 +697,8 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
 
     uniforms.uWaterShallow.value.setHex(water.shallow);
     uniforms.uWaterDeep.value.setHex(water.deep);
+    applyDayWaterSaturation(uniforms.uWaterShallow.value, light.nightWeight);
+    applyDayWaterSaturation(uniforms.uWaterDeep.value, light.nightWeight);
     uniforms.uGlintStrength.value = water.glintStrength;
     uniforms.uGlintPower.value = water.glintPower;
     uniforms.uBankStrength.value = water.bankStrength;
@@ -719,6 +729,8 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
     const y = morning ? WATER_PALETTE[hour<8.5?'morning':'day'] : WATER_PALETTE[b];
     uniforms.uWaterShallow.value.setHex(x.shallow).lerp(waterBlendColor.setHex(y.shallow),weight);
     uniforms.uWaterDeep.value.setHex(x.deep).lerp(waterBlendColor.setHex(y.deep),weight);
+    applyDayWaterSaturation(uniforms.uWaterShallow.value, light.nightWeight);
+    applyDayWaterSaturation(uniforms.uWaterDeep.value, light.nightWeight);
     uniforms.uGlintStrength.value = THREE.MathUtils.lerp(x.glintStrength,y.glintStrength,weight)
       * sample.keyScale * (weather==='rain'?.42:weather==='mist'?.72:1);
     uniforms.uGlintPower.value = THREE.MathUtils.lerp(x.glintPower,y.glintPower,weight);

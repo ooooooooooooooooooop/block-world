@@ -16,8 +16,8 @@ export const WINDOW_BAND_STYLES = Object.freeze([
 export const DEFAULT_HLOD_CONFIG = Object.freeze({
   chunkSize: 128,
   superChunkSpan: 2,
-  hlodDistance: 280,
-  hysteresis: 32,
+  hlodDistance: 850,
+  hysteresis: 40,
   minBuildingHeight: 3,
   minFootprintSpan: 2,
   rawDrawCallsPerBuilding: 1.35,
@@ -412,6 +412,9 @@ function normalizeLoadedChunks(loadedChunks) {
   if (loadedChunks instanceof Set) return loadedChunks;
   if (loadedChunks instanceof Map) return new Set(loadedChunks.keys());
   if (Array.isArray(loadedChunks)) return new Set(loadedChunks);
+  if (typeof loadedChunks[Symbol.iterator] === 'function') {
+    return new Set(loadedChunks);
+  }
   if (typeof loadedChunks === 'object') {
     const keys = new Set();
     for (const [k, v] of Object.entries(loadedChunks)) {
@@ -465,6 +468,9 @@ export function createHlodProxyManager(options = {}) {
   const root = new THREE.Group();
   root.name = 'hlod-proxy-root';
   root.raycast = NOOP_RAYCAST;
+  root.userData.decorative = true;
+  root.userData.decorativeVisual = true;
+  root.userData.estimated = true;
   root.userData.hlodProxy = true;
 
   const sharedGeometry = createUnitPrismGeometry();
@@ -536,6 +542,9 @@ export function createHlodProxyManager(options = {}) {
     mesh.receiveShadow = false;
     mesh.frustumCulled = true;
     mesh.raycast = NOOP_RAYCAST;
+    mesh.userData.decorative = true;
+    mesh.userData.decorativeVisual = true;
+    mesh.userData.estimated = true;
     mesh.userData.hlodProxy = true;
     mesh.userData.superChunkKey = superKey;
     mesh.userData.buildingCount = proxies.length;
@@ -711,32 +720,32 @@ export function createHlodProxyManager(options = {}) {
       if (!enabled) {
         entry.visible = false;
       } else {
-        const dx = entry.centerX - camX;
-        const dz = entry.centerZ - camZ;
-        const dist = Math.hypot(dx, dz);
-
-        let allLoaded = false;
+        let hasLoadedChunk = false;
         if (loadedSet && entry.chunkKeys.size > 0) {
-          allLoaded = true;
           for (const key of entry.chunkKeys) {
-            if (!loadedSet.has(key)) {
-              allLoaded = false;
+            if (loadedSet.has(key)) {
+              hasLoadedChunk = true;
               break;
             }
           }
         }
 
-        if (entry.visible) {
-          // Stay visible across the deadband; hide only below hideThreshold
-          // (and when loadedChunks is provided, wait for near chunks to be loaded unless very close).
-          if (dist <= hideThreshold && (!loadedSet || allLoaded || dist <= hideThreshold * 0.5)) {
-            entry.visible = false;
-          }
+        if (hasLoadedChunk) {
+          // Never overlay HLOD boxes onto any loaded & visible high-detail chunk.
+          entry.visible = false;
         } else {
-          // Stay hidden across the deadband; show only at or beyond showThreshold
-          // (or when a mid-range chunk is unloaded beyond hideThreshold).
-          if (dist >= showThreshold || (loadedSet && !allLoaded && dist >= hlodDistance)) {
-            entry.visible = true;
+          const dx = entry.centerX - camX;
+          const dz = entry.centerZ - camZ;
+          const dist = Math.hypot(dx, dz);
+
+          if (entry.visible) {
+            if (dist <= hideThreshold) {
+              entry.visible = false;
+            }
+          } else {
+            if (dist >= showThreshold) {
+              entry.visible = true;
+            }
           }
         }
       }

@@ -18,7 +18,7 @@ export function createFarSkyline(scene, data) {
   mesh.name = 'far-building-skyline';
   mesh.frustumCulled = false;
   mesh.raycast = () => {};
-  mesh.userData = { decorativeVisual: true, derivedFrom: data.derivedFrom };
+  mesh.userData = { decorative: true, decorativeVisual: true, derivedFrom: data.derivedFrom };
   const transform = new THREE.Object3D();
   const records = data.buildings.map(([, x, z, y, width, depth, height, angle]) => {
     transform.position.set(x, y + height / 2, z);

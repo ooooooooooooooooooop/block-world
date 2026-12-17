@@ -337,39 +337,47 @@ test('HLOD proxy batches buildings into 1 DC per super-chunk with facade/roof/wi
 });
 
 test('HLOD visibility switching obeys hysteresis deadband and tierConfig without edge flicker', () => {
-  const manager = createHlodProxyManager({ chunkSize: 128, superChunkSpan: 2, hlodDistance: 280, hysteresis: 32 });
+  const manager = createHlodProxyManager({ chunkSize: 128, superChunkSpan: 2, hlodDistance: 850, hysteresis: 40 });
   // Super-chunk 0_0 spans [0..256, 0..256], center at (128, 128)
   manager.registerChunkBuildings('0_0', [{ id: 't1', x: 64, z: 64, width: 20, depth: 20, height: 30 }]);
-  const loaded = new Set(['0_0']);
-  const highTier = getQualityTierBudget('high'); // hlodDistance: 280, hysteresis: 32 -> [264, 296]
+  const unloaded = new Set();
+  const highTier = getQualityTierBudget('high'); // hlodDistance: 850, hysteresis: 40 -> [830, 870]
 
-  // Near (dist = 100m <= 264m): hidden
-  let res = manager.updateVisibility({ x: 128, z: 228 }, loaded, highTier);
+  // Near (dist = 400m <= 830m): hidden
+  let res = manager.updateVisibility({ x: 128, z: 128 + 400 }, unloaded, highTier);
   assert.equal(res.visibleSuperChunks, 0);
 
-  // Move into deadband (dist = 285m, inside [264, 296]): stays hidden
-  res = manager.updateVisibility({ x: 128, z: 128 + 285 }, loaded, highTier);
+  // Move into deadband (dist = 855m, inside [830, 870]): stays hidden
+  res = manager.updateVisibility({ x: 128, z: 128 + 855 }, unloaded, highTier);
   assert.equal(res.visibleSuperChunks, 0, 'must stay hidden inside deadband when approaching from near');
 
-  // Cross showThreshold (dist = 300m >= 296m): becomes visible
-  res = manager.updateVisibility({ x: 128, z: 128 + 300 }, loaded, highTier);
+  // Cross showThreshold (dist = 880m >= 870m): becomes visible for unloaded super-chunk
+  res = manager.updateVisibility({ x: 128, z: 128 + 880 }, unloaded, highTier);
   assert.equal(res.visibleSuperChunks, 1);
 
-  // Move back into deadband (dist = 270m, inside [264, 296]): stays visible (no flicker!)
-  res = manager.updateVisibility({ x: 128, z: 128 + 270 }, loaded, highTier);
+  // Move back into deadband (dist = 840m, inside [830, 870]): stays visible (no flicker!)
+  res = manager.updateVisibility({ x: 128, z: 128 + 840 }, unloaded, highTier);
   assert.equal(res.visibleSuperChunks, 1, 'must stay visible inside deadband when approaching from far');
 
-  // Cross hideThreshold (dist = 260m <= 264m): hides cleanly
-  res = manager.updateVisibility({ x: 128, z: 128 + 260 }, loaded, highTier);
+  // Cross hideThreshold (dist = 820m <= 830m): hides cleanly
+  res = manager.updateVisibility({ x: 128, z: 128 + 820 }, unloaded, highTier);
   assert.equal(res.visibleSuperChunks, 0);
 
-  // Switching to low tier (hlodDistance: 140, hysteresis: 24 -> show at 152m) activates HLOD much closer
+  // Switching to low tier (hlodDistance: 400, hysteresis: 24 -> show at 412m) activates HLOD closer
   const lowTier = getQualityTierBudget('low');
-  res = manager.updateVisibility({ x: 128, z: 128 + 160 }, loaded, lowTier);
+  res = manager.updateVisibility({ x: 128, z: 128 + 420 }, unloaded, lowTier);
   assert.equal(res.visibleSuperChunks, 1, 'low tier tightens HLOD activation distance');
 
+  // Loaded & visible high-detail chunks MUST NEVER be overlaid by HLOD boxes (even far away, including Map.keys())
+  const loadedSet = new Set(['0_0']);
+  res = manager.updateVisibility({ x: 128, z: 128 + 1500 }, loadedSet, highTier);
+  assert.equal(res.visibleSuperChunks, 0, 'loaded high-detail chunk must never be overlaid by HLOD');
+  const loadedMap = new Map([['0_0', true]]);
+  res = manager.updateVisibility({ x: 128, z: 128 + 1500 }, loadedMap.keys(), lowTier);
+  assert.equal(res.visibleSuperChunks, 0, 'Map.keys() iterable of loaded chunks must suppress HLOD');
+
   // Explicit hlodEnabled = false hides all proxies
-  res = manager.updateVisibility({ x: 128, z: 128 + 600 }, loaded, { hlodEnabled: false });
+  res = manager.updateVisibility({ x: 128, z: 128 + 1500 }, unloaded, { hlodEnabled: false });
   assert.equal(res.visibleSuperChunks, 0);
 
   manager.dispose();

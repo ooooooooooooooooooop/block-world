@@ -20,28 +20,28 @@ export const AMBIENT_QUALITY_PRESETS = Object.freeze({
     maxVehicles: 96,
     maxPedestrians: 120,
     roadSpacing: 95,
-    bridgeSpacing: 36,
+    bridgeSpacing: 38,
     crowdScale: 0.5,
   }),
   medium: Object.freeze({
     maxVehicles: 180,
     maxPedestrians: 240,
     roadSpacing: 68,
-    bridgeSpacing: 26,
+    bridgeSpacing: 30,
     crowdScale: 0.75,
   }),
   high: Object.freeze({
     maxVehicles: 320,
     maxPedestrians: 420,
     roadSpacing: 52,
-    bridgeSpacing: 20,
+    bridgeSpacing: 24,
     crowdScale: 1.0,
   }),
   ultra: Object.freeze({
     maxVehicles: 480,
     maxPedestrians: 640,
     roadSpacing: 42,
-    bridgeSpacing: 16,
+    bridgeSpacing: 20,
     crowdScale: 1.25,
   }),
 });
@@ -870,17 +870,28 @@ function generateCrowdAgents(plazaZones, preset, seed) {
 function generateVehicleAgents(lanes, preset, seed) {
   const vehicles = [];
   const color = new THREE.Color();
+  const minLaneSpacing = 18;
+  const placedOrigins = [];
+  const samplePos = new THREE.Vector3();
+  const sampleDir = new THREE.Vector3();
 
   // Prioritize bridge lanes first so bridge traffic is always richly populated within budget.
   const orderedLanes = [...lanes].sort((a, b) => Number(b.isBridge) - Number(a.isBridge));
 
   for (const lane of orderedLanes) {
     if (vehicles.length >= preset.maxVehicles) break;
+    if (lane.totalLength < 14) continue;
     const laneRand = mulberry32(hashString(lane.id, seed));
     const baseSpacing = lane.isBridge ? preset.bridgeSpacing : preset.roadSpacing;
-    const effectiveSpacing = Math.max(12, baseSpacing / Math.max(0.25, lane.densityMultiplier));
-    const count = Math.max(1, Math.floor(lane.totalLength / effectiveSpacing));
+    const effectiveSpacing = Math.max(minLaneSpacing, baseSpacing / Math.max(0.25, lane.densityMultiplier));
+    const rawCount = Math.floor(lane.totalLength / effectiveSpacing);
+    // Avoid forcing a vehicle onto every short ramp segment; sample probabilistically instead.
+    const count = rawCount > 0 ? rawCount : (laneRand() < (lane.totalLength / effectiveSpacing) ? 1 : 0);
+    if (count <= 0) continue;
     const step = lane.totalLength / count;
+    const maxJitter = Math.max(0, Math.min((step - minLaneSpacing) * 0.38, 4.5));
+    // Uniform per-lane cruise speed prevents faster vehicles from bunching/overlapping slower ones.
+    const laneCruiseSpeed = (10.2 + laneRand() * 3.4) * lane.speedMultiplier;
 
     for (let i = 0; i < count && vehicles.length < preset.maxVehicles; i++) {
       const roll = laneRand();
@@ -894,16 +905,31 @@ function generateVehicleAgents(lanes, preset, seed) {
       const hex = palette[Math.floor(laneRand() * palette.length)];
       color.setHex(hex);
 
-      const jitter = (laneRand() - 0.5) * Math.min(step * 0.35, 8);
+      const jitter = maxJitter > 0 ? (laneRand() - 0.5) * 2 * maxJitter : 0;
       const initialOffset = positiveMod((i + 0.5) * step + jitter, lane.totalLength);
-      const speed = (spec.speedMin + laneRand() * (spec.speedMax - spec.speedMin)) * lane.speedMultiplier;
+
+      // Spatial proximity check prevents overlapping vehicles across adjacent curved ramp stubs.
+      sampleLaneAt(lane, initialOffset, samplePos, sampleDir);
+      let tooClose = false;
+      for (let k = 0; k < placedOrigins.length; k++) {
+        const prev = placedOrigins[k];
+        const dx = samplePos.x - prev.x;
+        const dy = samplePos.y - prev.y;
+        const dz = samplePos.z - prev.z;
+        if (dx * dx + dz * dz < 100 && Math.abs(dy) < 3.5) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (tooClose) continue;
+      placedOrigins.push({ x: samplePos.x, y: samplePos.y, z: samplePos.z });
 
       vehicles.push({
         lane,
         type,
         modelIndex: spec.index,
         initialOffset,
-        speed,
+        speed: laneCruiseSpeed,
         paint: [color.r, color.g, color.b],
       });
     }
