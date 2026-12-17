@@ -1,3 +1,5 @@
+import { SKY_VERTEX_SHADER, VISIBLE_SKY_VERTEX_SHADER, ENV_SKY_FRAGMENT_SHADER, VISIBLE_SKY_FRAGMENT_SHADER, YUELU_SKYLINE } from './sky-dome.mjs';
+export { sampleCitySkyGLSL, YUELU_SKYLINE } from './sky-dome.mjs';
 import * as THREE from 'three';
 import { cityShadowMode, sampleTimeOfDay } from './time-of-day.mjs';
 
@@ -154,172 +156,6 @@ export function snapShadowTarget(position, shadow, out = new THREE.Vector3(), ba
   return out;
 }
 
-// Shared linear-space sky scattering function used by visible sky dome, PMREM sky, and water reflections.
-export const sampleCitySkyGLSL = /* glsl */`
-vec3 sampleCitySky(
-  vec3 dir,
-  vec3 sunDir,
-  vec3 skyTop,
-  vec3 horizon,
-  vec3 skyBottom,
-  vec3 haloColor,
-  float haloStrength,
-  float sunsetBand
-) {
-  vec3 d = normalize(dir);
-  float h = d.y;
-  vec3 c = h >= 0.0
-    ? mix(horizon, skyTop, pow(h, 0.39))
-    : mix(horizon, skyBottom, min(1.0, -h * 2.0));
-  float horizonBlend = 1.0 - smoothstep(0.0, 0.025, abs(h));
-  c = mix(c, horizon, horizonBlend);
-
-  float mu = dot(d, sunDir);
-  const float g = 0.80;
-  const float g2 = g * g;
-  const float oneMinusG = 1.0 - g;
-  float mieDenom = max(1.0 + g2 - 2.0 * g * mu, 1e-4);
-  float M = pow((oneMinusG * oneMinusG) / mieDenom, 1.5);
-  float band = exp(-abs(h - 0.08) / 0.09) * pow(max(mu, 0.0), 4.0) * sunsetBand;
-  float aboveHorizon = smoothstep(0.0, 0.035, h);
-  c += haloColor * (M * haloStrength + band) * aboveHorizon;
-  return c;
-}
-`;
-
-const SKY_VERTEX_SHADER = /* glsl */`
-varying vec3 vSkyDirection;
-void main() {
-  vec4 world = modelMatrix * vec4(position, 1.0);
-  vSkyDirection = world.xyz - cameraPosition;
-  gl_Position = projectionMatrix * viewMatrix * world;
-}
-`;
-
-const ENV_SKY_FRAGMENT_SHADER = /* glsl */`
-varying vec3 vSkyDirection;
-uniform vec3 top;
-uniform vec3 horizon;
-uniform vec3 bottom;
-uniform vec3 uSunDir;
-uniform vec3 uHaloColor;
-uniform float uHaloStrength;
-uniform float uSunsetBand;
-${sampleCitySkyGLSL}
-void main() {
-  vec3 c = sampleCitySky(vSkyDirection, uSunDir, top, horizon, bottom, uHaloColor, uHaloStrength, uSunsetBand);
-  gl_FragColor = vec4(c, 1.0);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
-}
-`;
-
-// Skyline stations selected by apparent elevation in westward bearing bins
-// from the Du Fu observation point. Heights are existing 16 m chunk DEM
-// samples (-8..-6, -1..3), not a second terrain surface or surveyed ridge.
-export const YUELU_SKYLINE = [
-  [-5824,159.79,-64],[-5872,159.2,-16],[-5952,170.18,160],[-6016,187.43,240],
-  [-6096,203.4,336],[-6144,215.36,384],[-6144,214.22,448],[-6384,230.07,624],
-  [-6496,244.52,752],[-6592,264.69,880],[-6656,285.58,960],[-6656,284.07,1024],
-  [-7040,295.71,1280],[-7088,295.86,1328],[-7168,285.01,1520],[-7296,274.41,1696],
-  [-7296,260.24,1888],[-7040,242.01,2112],[-7024,232.47,2176],[-6912,205.57,2384],
-  [-6784,202.53,2560],[-6592,199.63,2656],[-6592,199.89,2688],[-6640,172.23,2832],
-  [-5504,107.44,2368],[-5536,104.42,2464],[-5568,94.74,2592],[-5568,97.12,2768],
-  [-5568,105.34,2816],[-5568,92.53,2880],[-5392,67.4,2816],[-6528,46.59,4064],[-6528,50.26,4096],
-].map(point=>Object.freeze(point));
-
-const VISIBLE_SKY_FRAGMENT_SHADER = /* glsl */`
-varying vec3 vSkyDirection;
-uniform vec3 top;
-uniform vec3 horizon;
-uniform vec3 bottom;
-uniform vec3 uSunDir;
-uniform vec3 uKeyColor;
-uniform vec3 uHaloColor;
-uniform float uHaloStrength;
-uniform float uSunsetBand;
-uniform float uDiscCosInner;
-uniform float uDiscCosOuter;
-uniform float uNight;
-uniform vec3 uRidgeCamera;
-uniform float uRidgeStrength;
-uniform float uRidgeFar;
-uniform vec3 uRidgePoints[${YUELU_SKYLINE.length}];
-${sampleCitySkyGLSL}
-vec2 yueluRidge(vec3 d, float aa) {
-  if (uRidgeStrength <= 0.0 || d.x >= -0.58 || d.y < 0.0 || d.y > 0.22) return vec2(0.0);
-  float az = atan(d.z, d.x);
-  float crestDetail = 0.0020 * sin(az * 64.0 + 0.7) + 0.0010 * sin(az * 138.0 - 1.2);
-  float coverage = 0.0;
-  float ridgeRatio = 0.0;
-  for (int i = 1; i < ${YUELU_SKYLINE.length}; i++) {
-    vec3 a = uRidgePoints[i-1] - uRidgeCamera;
-    vec3 b = uRidgePoints[i] - uRidgeCamera;
-    vec3 edge = b - a;
-    float det = edge.x * d.z - edge.z * d.x;
-    if (abs(det) < 0.001) continue;
-    float t = (a.z * d.x - a.x * d.z) / det;
-    if (t < 0.0 || t > 1.0) continue;
-    vec3 hit = mix(a, b, t);
-    float range = length(hit.xz);
-    float slope = d.y / max(length(d.xz), 1e-4);
-    float ends = smoothstep(0.0, 2.0, float(i-1) + t) *
-      (1.0 - smoothstep(${YUELU_SKYLINE.length-4}.0, ${YUELU_SKYLINE.length-1}.0, float(i-1) + t));
-    float ridgeSlope = max(0.002, hit.y / range + crestDetail * ends);
-    float cap = 1.0 - smoothstep(ridgeSlope - aa, ridgeSlope + aa, slope);
-    float layer = cap * ends * (1.0 - smoothstep(uRidgeFar * 0.8, uRidgeFar, range));
-    if (layer > coverage) {
-      coverage = layer;
-      ridgeRatio = clamp(slope / ridgeSlope, 0.0, 1.0);
-    }
-  }
-  return vec2(coverage * uRidgeStrength, ridgeRatio);
-}
-float cityStarHash(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
-}
-void main() {
-  vec3 d = normalize(vSkyDirection);
-  vec3 dFw = fwidth(d);
-  float starGridFw = 72.0 * max(length(dFw.xz), dFw.y) / max(length(d.xz), 1e-4);
-  vec3 c = sampleCitySky(d, uSunDir, top, horizon, bottom, uHaloColor, uHaloStrength, uSunsetBand);
-  vec2 ridge = yueluRidge(d, max(dFw.y, 0.0006));
-  if (ridge.x > 0.001) {
-    vec3 ridgeBase = mix(horizon * vec3(0.66, 0.70, 0.80), top * vec3(0.42, 0.50, 0.68), 0.35);
-    vec3 ridgeCrest = mix(top * vec3(0.28, 0.34, 0.50), horizon * vec3(0.36, 0.40, 0.54), 0.45);
-    float sunRim = smoothstep(0.76, 1.0, ridge.y) * pow(max(dot(d, uSunDir), 0.0), 3.0) * uSunsetBand;
-    vec3 ridgeColor = mix(ridgeBase, ridgeCrest, smoothstep(0.08, 0.92, ridge.y)) + uHaloColor * (0.14 * sunRim);
-    c = mix(c, ridgeColor, ridge.x);
-  }
-  float aboveHorizon = smoothstep(0.0, 0.035, d.y);
-  float mu = dot(d, uSunDir);
-  float disc = smoothstep(uDiscCosOuter, uDiscCosInner, mu) * aboveHorizon;
-  c += uKeyColor * disc * mix(2.2, 1.1, uNight);
-
-  if (uNight > 0.001 && d.y > 0.18) {
-    float az = atan(d.z, d.x);
-    float el = asin(clamp(d.y, -1.0, 1.0));
-    vec2 grid = vec2(az * 72.0, el * 72.0);
-    vec2 cell = floor(grid);
-    vec2 local = fract(grid) - 0.5;
-    float rnd = cityStarHash(cell);
-    if (rnd > 0.985) {
-      float starCore = 1.0 - smoothstep(0.06, 0.24, length(local));
-      float elevFade = smoothstep(0.18, 0.32, d.y) * (1.0 - smoothstep(0.90, 0.985, abs(d.y)));
-      float aa = 1.0 - smoothstep(0.35, 0.95, starGridFw);
-      float bright = 0.55 + 0.45 * fract(rnd * 97.31);
-      c += vec3(0.82, 0.90, 1.0) * (starCore * elevFade * aa * bright * 0.95 * uNight * smoothstep(0.001, 0.01, uNight));
-    }
-  }
-
-  gl_FragColor = vec4(c, 1.0);
-  #include <tonemapping_fragment>
-  #include <colorspace_fragment>
-}
-`;
-
 export function createCityLighting(scene, sun, { renderer, materials, cascades }) {
   const hemi = new THREE.HemisphereLight();
   const fill = new THREE.AmbientLight(0xffffff);
@@ -345,14 +181,17 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades }
       uDiscCosInner: { value: Math.cos(0.45 * DEG2RAD * 0.85) },
       uDiscCosOuter: { value: Math.cos(0.45 * DEG2RAD * 1.15) },
       uNight: { value: 0 },
+      uSkyRain: { value: 0 },
+      uCityRainNight: { value: 0 },
       uRidgeCamera: { value: new THREE.Vector3() },
       uRidgeStrength: { value: 0 },
       uRidgeFar: { value: 6000 },
       uRidgePoints: { value: YUELU_SKYLINE.map(point=>new THREE.Vector3(...point)) },
     },
-    vertexShader: SKY_VERTEX_SHADER,
+    vertexShader: VISIBLE_SKY_VERTEX_SHADER,
     fragmentShader: VISIBLE_SKY_FRAGMENT_SHADER,
     side: THREE.BackSide,
+    depthTest: false,
     depthWrite: false,
     fog: false,
     toneMapped: true,
@@ -373,6 +212,8 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades }
 
   const skyGeometry = new THREE.SphereGeometry(5000, 24, 12);
   const sky = new THREE.Mesh(skyGeometry, skyMaterial);
+  sky.raycast = () => {};
+  sky.userData.decorativeVisual = true;
   sky.name = 'city-sky';
   sky.frustumCulled = false;
   sky.renderOrder = -100;
@@ -419,7 +260,7 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades }
     return environments.get(mode).texture;
   }
 
-  function applyPalette(p, basis, continuous = false, keyScale = 1, skyDirection = basis.direction) {
+  function applyPalette(p, basis, continuous = false, keyScale = 1, skyDirection = basis.direction, weather) {
     const setColor = (target, value) => continuous ? target.copy(value) : target.setHex(value);
     palette = p;
     renderer.toneMappingExposure = p.exposure;
@@ -446,6 +287,8 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades }
     skyMaterial.uniforms.uDiscCosInner.value = Math.cos(discRad * 0.85);
     skyMaterial.uniforms.uDiscCosOuter.value = Math.cos(discRad * 1.15);
     skyMaterial.uniforms.uNight.value = p.nightWeight;
+    skyMaterial.uniforms.uSkyRain.value = Number(weather === 'rain');
+    skyMaterial.uniforms.uCityRainNight.value = skyMaterial.uniforms.uSkyRain.value * p.nightWeight;
 
     setColor(scene.background, p.horizon);
     if (scene.fog) setColor(scene.fog.color, p.horizon);
@@ -457,7 +300,7 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades }
     if (disposed || !Object.hasOwn(MODE_SHADOW_BASES,value)) return;
     mode = value;
     continuousBasis = undefined;
-    applyPalette(p, MODE_SHADOW_BASES[mode], false, weather === 'rain' ? 0.04 : 1);
+    applyPalette(p, MODE_SHADOW_BASES[mode], false, weather === 'rain' ? 0.04 : 1, undefined, weather);
     const environment = getEnvironment(mode);
     if (environment !== boundEnvironment) {
       materials.setEnvironment(environment);
@@ -473,7 +316,7 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades }
     mode = sample.time;
     const skyDirection = setCelestialDirection(p.azimuthDeg, p.elevationDeg);
     continuousBasis = createShadowBasis(setCelestialDirection(p.azimuthDeg, Math.max(p.elevationDeg, 12)));
-    applyPalette(p, continuousBasis, true, sample.keyScale * (weather === 'rain' ? 0.04 : 1), skyDirection);
+    applyPalette(p, continuousBasis, true, sample.keyScale * (weather === 'rain' ? 0.04 : 1), skyDirection, weather);
     const { a, b, weight } = sample.pmrem;
     materials.setEnvironmentBlend(environments.get(a).texture, environments.get(b).texture, weight);
     boundEnvironment = undefined;
@@ -485,6 +328,8 @@ export function createCityLighting(scene, sun, { renderer, materials, cascades }
   return {
     setTime,
     setTimeOfDay,
+    sky,
+    atmosphereUniforms: { ...sharedSkyUniforms, uCityRainNight: skyMaterial.uniforms.uCityRainNight },
     facadeSkyUniforms: {
       uFacadeSkyTop: sharedSkyUniforms.top,
       uFacadeSkyHorizon: sharedSkyUniforms.horizon,

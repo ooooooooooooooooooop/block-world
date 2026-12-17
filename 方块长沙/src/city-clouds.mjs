@@ -12,32 +12,37 @@ function seededRand(seed) {
 }
 
 export const DEFAULT_CLOUD_ALTITUDE = 620;
-export const MIN_CLOUD_BOTTOM_ALTITUDE = 565;
+export const MIN_CLOUD_BOTTOM_ALTITUDE = 350;
 
 export function createCityClouds(scene, {
-  cloudCount = 46,
-  spread = 2200,
+  cloudCount = 72,
   altitude = DEFAULT_CLOUD_ALTITUDE,
   driftSpeed = 3.2,
 } = {}) {
   const rand = seededRand(20261126);
   const parts = [];
-  const baseAltitude = Math.max(altitude, MIN_CLOUD_BOTTOM_ALTITUDE + 45);
+  const centres = [];
   for (let i = 0; i < cloudCount; i += 1) {
-    const cx = (rand() - 0.5) * spread;
-    const cz = (rand() - 0.5) * spread;
-    const width = 74 + rand() * 64;
-    const depth = 43 + rand() * 38;
-    const step = 7 + rand() * 8;
-    const summit = 0.8 + rand() * 0.5;
-    const minCenterY = MIN_CLOUD_BOTTOM_ALTITUDE + 0.69 * step;
-    const cy = Math.max(minCenterY, baseAltitude + (rand() - 0.5) * 70);
+    const angle = (i + rand()) * Math.PI * 2 / cloudCount;
+    const radius = 1800 + rand() * 2700;
+    const cx = Math.cos(angle) * radius;
+    const cz = Math.sin(angle) * radius;
+    const width = 122 + rand() * 179;
+    const depth = width * (.48 + .26 * rand());
+    const step = 15 + rand() * 13;
+    const summit = .8 + rand() * .5;
+    const minY = Math.max(MIN_CLOUD_BOTTOM_ALTITUDE + 24, radius * Math.tan(5 * Math.PI / 180) + 28);
+    const maxY = Math.min(850, radius * Math.tan(25 * Math.PI / 180) - 48);
+    const nominalY = THREE.MathUtils.clamp(altitude, minY, maxY);
+    const cy = THREE.MathUtils.lerp(nominalY, minY + (maxY - minY) * rand(), .8);
+    centres.push({x:cx,y:cy,z:cz});
     const addPuff = (x, y, z, w, h, d) => {
-      const drift = (rand() - 0.5) * 0.055;
-      parts.push({ cx, cy, cz,
-        ox: (x + drift) * width, oy: y * step, oz: (z - drift) * depth,
-        sx: w * width, sy: h * step, sz: d * depth,
-        tint: y < 0 ? 0xb2c4df : y < 0.48 ? 0xe0e9f4 : 0xffffff });
+      const jitter = (rand() - .5) * .045;
+      parts.push({
+        x: cx + (x + jitter) * width, y: cy + y * step, z: cz + (z - jitter) * depth,
+        width: w * width, height: h * step, depth: d * depth,
+        tint: y < 0 ? 0xc4d3e9 : y < .48 ? 0xe7eef7 : 0xffffff,
+      });
     };
     // Opaque lobes penetrate one another with offset faces. No coplanar
     // cell boundaries cross the lit underside.
@@ -56,61 +61,61 @@ export function createCityClouds(scene, {
   }
 
   const geometry = new THREE.BoxGeometry(1, 1, 1);
+  const normals = geometry.getAttribute('normal');
+  const colors = [];
+  const face = new THREE.Color();
+  for (let i = 0; i < normals.count; i++) {
+    const y = normals.getY(i);
+    const x = normals.getX(i);
+    face.setHex(y > 0 ? 0xffffff : y < 0 ? 0x9eafc9 : x < 0 ? 0xc6d5e7 : 0xdbe5ef);
+    colors.push(face.r, face.g, face.b);
+  }
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   const dayCloud = resolveCityLighting('day').cloud;
   const material = new THREE.MeshLambertMaterial({
     color: dayCloud.color,
     emissive: dayCloud.emissive,
     emissiveIntensity: dayCloud.emissiveIntensity,
     opacity: dayCloud.opacity,
-    transparent: true,
-    depthWrite: false,
-    fog: true,
+    vertexColors: true,
+    fog: false,
   });
+  // Faces carry solid, authored shading because the far scene owns no local lights.
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      'reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance',
+      'diffuseColor.rgb + totalEmissiveRadiance'
+    );
+  };
   const mesh = new THREE.InstancedMesh(geometry, material, parts.length);
   mesh.name = 'city-voxel-clouds';
-  mesh.castShadow = false;
-  mesh.receiveShadow = false;
   mesh.frustumCulled = false;
-  mesh.renderOrder = -10;
   mesh.userData = { decorativeVisual: true, estimated: true, role: 'expressive-sky-clouds' };
-  const tint=new THREE.Color();
-  parts.forEach((part,i)=>mesh.setColorAt(i,tint.setHex(part.tint)));
-
+  mesh.raycast = () => {};
   const dummy = new THREE.Object3D();
-  let driftX = 0;
-  let lastAnchorX = NaN;
-  let lastAnchorZ = NaN;
-
-  function applyMatrices(anchorX = 0, anchorZ = 0, originX = 0, originZ = 0) {
-    const half = spread / 2;
-    for (let i = 0; i < parts.length; i += 1) {
-      const p = parts[i];
-      let wx = p.cx + driftX - anchorX;
-      let wz = p.cz - anchorZ;
-      wx = ((((wx + half) % spread) + spread) % spread) - half + anchorX;
-      wz = ((((wz + half) % spread) + spread) % spread) - half + anchorZ;
-      dummy.position.set(wx + p.ox - originX, p.cy + p.oy, wz + p.oz - originZ);
-      dummy.scale.set(p.sx, p.sy, p.sz);
-      dummy.rotation.set(0, 0, 0);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-  }
-
-  applyMatrices(0, 0, 0, 0);
+  const tint = new THREE.Color();
+  parts.forEach((part, i) => {
+    dummy.position.set(part.x, part.y, part.z);
+    dummy.scale.set(part.width, part.height, part.depth);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(i, dummy.matrix);
+    mesh.setColorAt(i, tint.setHex(part.tint));
+  });
+  mesh.instanceMatrix.needsUpdate = true;
   scene.add(mesh);
 
   let mode = 'day';
+  let angle = 0;
   const skyTint = new THREE.Color();
   function setTime(value, weather = 'clear') {
     const palette = resolveCityLighting(value, weather);
     if (!palette) return;
     mode = value;
     material.color.setHex(palette.cloud.color);
-    // Preserve weather attenuation without sorting individual opaque lobes.
+    // Three forces opaque output alpha to one. Retain the palette's opacity
+    // field for callers and use it for the sky tint rather than blending draws.
     material.opacity = palette.cloud.opacity;
-    material.emissive.setHex(palette.cloud.emissive).lerp(skyTint.setHex(palette.top), 1 - material.opacity);
+    material.emissive.setHex(palette.cloud.emissive).lerp(skyTint.setHex(palette.top), 1 - palette.cloud.opacity);
     material.emissiveIntensity = palette.cloud.emissiveIntensity;
   }
 
@@ -119,35 +124,14 @@ export function createCityClouds(scene, {
     const palette = sample.palette.cloud;
     material.color.copy(palette.color);
     material.opacity = palette.opacity;
-    material.emissive.copy(palette.emissive).lerp(sample.palette.top, 1 - material.opacity);
+    material.emissive.copy(palette.emissive).lerp(sample.palette.top, 1 - palette.opacity);
     material.emissiveIntensity = palette.emissiveIntensity;
   }
 
-  let accumDt = 0;
-  function update(dt = 0, playerX = 0, playerZ = 0, originX = 0, originZ = 0) {
-    if (!mesh.visible) return;
-    const step = Math.max(0, Math.min(Number(dt) || 0, 0.25));
-    driftX += step * driftSpeed;
-    accumDt += step;
-    const moved = !Number.isFinite(lastAnchorX) || Math.hypot(playerX - lastAnchorX, playerZ - lastAnchorZ) > 35;
-    // Update cloud instance matrices at ~12Hz or when player moves significantly
-    if (moved || accumDt >= 0.08) {
-      accumDt = 0;
-      lastAnchorX = playerX;
-      lastAnchorZ = playerZ;
-      applyMatrices(playerX, playerZ, originX, originZ);
-    }
-  }
-
-  function setVisible(visible) {
-    mesh.visible = Boolean(visible);
-  }
-
-  function dispose() {
-    scene.remove(mesh);
-    mesh.dispose();
-    geometry.dispose();
-    material.dispose();
+  function update(dt = 0, playerX = 0, playerZ = 0, originX = 0, originZ = 0, groundY = 0) {
+    angle = (angle + Math.max(0, Math.min(Number(dt) || 0, .25)) * driftSpeed / 3150) % (2 * Math.PI);
+    mesh.rotation.y = angle;
+    mesh.position.set(playerX - originX, groundY, playerZ - originZ);
   }
 
   return {
@@ -155,8 +139,16 @@ export function createCityClouds(scene, {
     setTime,
     setLightingSample,
     update,
-    setVisible,
-    dispose,
-    evidence: () => ({ mode, cloudCount, instanceCount: parts.length, visible: mesh.visible }),
+    setVisible(visible) { mesh.visible = Boolean(visible); },
+    dispose() {
+      scene.remove(mesh);
+      mesh.dispose();
+      geometry.dispose();
+      material.dispose();
+    },
+    evidence: () => ({
+      mode, cloudCount, instanceCount: parts.length, visible: mesh.visible,
+      centres: centres.map(centre => ({...centre})),
+    }),
   };
 }

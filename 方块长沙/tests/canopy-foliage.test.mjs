@@ -26,7 +26,8 @@ test('canopy composes with the original shader and height fog, with a stable cac
   assert.equal(shader.uniforms.previous.value, 1);
   assert.match(shader.vertexShader, /vCityFogEye = mvPosition.xyz/);
   assert.match(shader.fragmentShader, /vec3 crownColour/);
-  assert.match(shader.fragmentShader, /float cityFogLayer/);
+  assert.match(shader.fragmentShader, /float cityFogHeight/);
+  assert.match(shader.fragmentShader, /float cityFogT/);
   assert.equal(material.customProgramCacheKey(), 'existing-city-crown-v2');
   canopy.sync({ time: 'night', weather: 'rain' });
   assert.equal(material.customProgramCacheKey(), 'existing-city-crown-v2');
@@ -203,12 +204,14 @@ test('ten world lifecycles release canopy buffers and restore shader hooks', asy
   }
 });
 
-test('city clouds stay well above IFS tower top and enable translucent night blending', () => {
+test('city clouds form an opaque 72-cloud ring above minimum altitude and darken at night', () => {
   const scene = new THREE.Scene();
-  const clouds = createCityClouds(scene, { cloudCount: 46 });
+  const clouds = createCityClouds(scene);
   try {
-    assert.equal(clouds.mesh.material.transparent, true);
-    assert.equal(clouds.mesh.material.depthWrite, false);
+    assert.equal(clouds.evidence().cloudCount, 72);
+    assert.equal(clouds.mesh.material.transparent, false);
+    assert.equal(clouds.mesh.material.depthWrite, true);
+    assert.equal(clouds.mesh.material.fog, false);
     const matrix = new THREE.Matrix4();
     const pos = new THREE.Vector3();
     const scale = new THREE.Vector3();
@@ -219,8 +222,8 @@ test('city clouds stay well above IFS tower top and enable translucent night ble
       matrix.decompose(pos, quat, scale);
       lowestFace = Math.min(lowestFace, pos.y - scale.y * 0.5);
     }
-    assert.ok(lowestFace >= MIN_CLOUD_BOTTOM_ALTITUDE - 1, `lowest cloud face ${lowestFace} must clear IFS T1 roof (~514m)`);
-    assert.ok(lowestFace > 540, `lowest cloud face ${lowestFace} must exceed IFS roof + safety margin`);
+    assert.equal(MIN_CLOUD_BOTTOM_ALTITUDE, 350);
+    assert.ok(lowestFace >= MIN_CLOUD_BOTTOM_ALTITUDE - 1, `lowest cloud face ${lowestFace} must clear MIN_CLOUD_BOTTOM_ALTITUDE (${MIN_CLOUD_BOTTOM_ALTITUDE}m)`);
     clouds.setTime('night');
     assert.ok(clouds.mesh.material.opacity <= 0.5, 'night clouds should blend softly into the sky');
   } finally {

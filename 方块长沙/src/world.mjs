@@ -74,6 +74,7 @@ import {createCityLighting,resolveCityLighting,SHADOW_TARGET_MOVE_METRES} from '
 import {createCascadedShadows} from './cascaded-shadows.mjs';
 import {createAmbientOcclusion} from './ambient-occlusion.mjs';
 import {createCityClouds} from './city-clouds.mjs';
+import {createFarAtmospherePass,createFarSkyline,loadFarSkyline} from './far-skyline.mjs';
 import {createStreetCornerBatches,demoStreetCorners,fittedStreetCorners,loadChangshaStreetCornerContext} from './street-furniture.mjs';
 import {createCityWeather,isWeatherMode,rainShelter} from './city-weather.mjs';
 import {createAmbientLife} from './ambient-life.mjs';
@@ -1146,7 +1147,6 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x88badb);
   scene.fog = new THREE.Fog(0x88badb, QUALITY_PRESETS[qualityMode].fogNear, QUALITY_PRESETS[qualityMode].fogFar);
-  const heightRiverFog = createHeightRiverFog(waterBodies);
   const canopyFoliage = visualDetails.canopyFoliage === false ? null : createCanopyFoliage({
     motionPreference: canvas.ownerDocument?.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)'),
   });
@@ -1204,16 +1204,28 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const archStructureMaterial=ARCH_BRIDGES.length?colorMaterial(0xa2a398,{colourSource:{state:'reference-estimate',source:ARCH_BRIDGES[0].source}}):null;
   const archLighting=archStructureMaterial?createArchBridgeLighting(archStructureMaterial):null;
   const lighting=createCityLighting(scene,sun,{renderer,materials,cascades});
-  const cityClouds=createCityClouds(scene);
+  const heightRiverFog=createHeightRiverFog(waterBodies,lighting.atmosphereUniforms);
+  const farAtmosphere=createFarAtmospherePass(scene,camera,lighting.sky);
+  const cityClouds=createCityClouds(farAtmosphere.scene);
+  farAtmosphere.add(cityClouds.mesh);
+  const skylineData=manifest.productionScope?.id==='changsha-urban-v1'
+    ?loadFarSkyline(manifest,buildingSourceSha256).catch(error=>{
+      console.warn('Far skyline unavailable:',error.message);
+      return null;
+    })
+    :null;
   const streetCorners=cornerContext?createStreetCornerBatches(worldRoot,cornerContext):null;
   streetCorners?.mount(cornerContext,demoStreetCorners(cornerContext));
   const cityWeather=createCityWeather(scene,{quality:qualityMode,mobile});
   const surfaces=createPixelPalette({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy())});
-  const [sourceModelKit]=await Promise.all([
+  const [sourceModelKit,loadedSkyline]=await Promise.all([
     sourceModelFactory({anisotropy:Math.min(4,renderer.capabilities.getMaxAnisotropy()),
       deferModels:streamingRenderDetails && sourceModelFactory===createSourceModelKit}),
+    skylineData,
     surfaces.loadExternalTextures().catch(e=>{console.warn('外部材质未加载：',e.message);return {loaded:0,fallback:true};}),
   ]);
+  const farSkyline=loadedSkyline?createFarSkyline(farAtmosphere.scene,loadedSkyline):null;
+  if(farSkyline)farAtmosphere.add(farSkyline.mesh);
   const wetGround = {texture:'ground',...lighting.facadeSkyUniforms};
   const groundMat = cityWeather.roadWetness.apply(colorMaterial(0xffffff,{map:surfaces.texture('grass')}),wetGround);
   const bridgeMat = colorMaterial(0x8b8170);
@@ -5505,7 +5517,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     cityWater.advance(dt);
     if(present){
       cityWeather.advance(presentationDt);
-      cityClouds.update(presentationDt,player.x,player.z,renderOriginX,renderOriginZ);
+      cityClouds.update(presentationDt,player.x,player.z,renderOriginX,renderOriginZ,player.groundY);
       presentationDt=0;
     }
     evictChunks();
@@ -5718,9 +5730,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         if(level.group.visible!==visible){level.group.visible=visible;shadowDirty=true;}
       }
     }
-    heightRiverFog.sync({...cameraWorld,time:timeMode,weather,blend:clockSample?.pmrem,interior:cameraShelter==='interior',
+    heightRiverFog.sync({...cameraWorld,time:timeMode,weather,blend:clockSample?.pmrem,hour:clockSample?.hour,interior:cameraShelter==='interior',
       sunDirection:lighting.facadeSkyUniforms.uCitySunDirection.value,
       night:lighting.facadeSkyUniforms.uCityNight.value});
+    cityClouds.update(0,player.x,player.z,renderOriginX,renderOriginZ,player.groundY);
+    farSkyline?.sync(renderOriginX,renderOriginZ,entries.values(),
+      lighting.atmosphereUniforms.horizon.value,lighting.facadeSkyUniforms.uCityNight.value);
     ambientLife.sync({...cameraWorld,originX:renderOriginX,originZ:renderOriginZ,seconds:stepClock,
       revision:spatialRevision,time:timeMode,weather,quality:qualityMode,interior:cameraShelter==='interior',
       reducedMotion:visualDetails.reducedMotion});
@@ -5790,8 +5805,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     else if (!ssr && removeSSRPass) {removeSSRPass();removeSSRPass=undefined;}
     cityWeather.roadWetness.setScreenReflections(ssr && wet);
     cityWater.uniforms.uWaterSSR.value=Number(ssr && river.coverage>0);
-    const post=selectiveBloom.render(scene,camera,{...options,toneMapping:selectedToneMapping(),lutEnabled,
-      sample:clockSample??{hour:clock.hour,time:timeMode,weather}},wuyiKit.setScreenBloom);
+    const post=farAtmosphere.draw(()=>selectiveBloom.render(scene,camera,{...options,toneMapping:selectedToneMapping(),lutEnabled,
+      sample:clockSample??{hour:clock.hour,time:timeMode,weather}},wuyiKit.setScreenBloom));
     if (reflections && !post && selectiveBloom.evidence().reason==='unavailable') {
       hdrReflectionsUnavailable=true;
       screenReflections.release();
@@ -6283,6 +6298,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     worldRoot.remove(playerMade.root); disposeTree(playerMade.root);
     for (const material of [groundMat, bridgeMat, shoreMat, waterCutMat]) material.dispose();
     cityWeather.dispose();cityWater.dispose();environmentKit.dispose();streetLighting.dispose();streetscapeKit.dispose();cityClouds.dispose();coverArray.dispose();
+    farSkyline?.dispose();farAtmosphere.dispose();
     for (const material of surfaceMaterials.values())material.dispose();
     reliefUnitBox?.dispose();reliefUnitBox=null;
     worldRoot.remove(peopleBatch.root);peopleBatch.dispose();cityBuildingKit.dispose();heritageKit.dispose();sourceModelKit.dispose();wuyiKit.dispose();surfaces.dispose();materials.dispose();lighting.dispose();heightRiverFog.dispose();

@@ -67,6 +67,7 @@ for(const {directory,context} of cityPacks){
 }
 await cp(resolve(root,'shared-assets'),resolve(out,'shared-assets'),{recursive:true});
 await mkdir(resolve(out,'data'),{recursive:true});
+await (await import('./build-far-skyline.mjs')).buildFarSkyline(root,resolve(out,'data/far-skyline.json'));
 for(const item of ['pois.json','pois.csv','sources.json','world-manifest.json','graph.json','map.json','data-report.json','building-assets.json','building-height-evidence.json','building-exteriors.json','urban-boundary.geojson','district-boundaries.geojson','urban-scope-source.json','road-profiles.json','road-dimensions.json','water-bodies.json','public-areas.json','street-life.json'])await cp(resolve(root,'data',item),resolve(out,'data',item));
 const narrativesSource=resolve(root,'data/poi-narratives.json'),narrativesOut=resolve(out,'data/poi-narratives.json');
 await mkdir(resolve(out,'data/authoring'),{recursive:true});

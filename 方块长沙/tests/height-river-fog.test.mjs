@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as THREE from 'three';
-import {createHeightRiverFog,originalFogCompileHook} from '../src/height-river-fog.mjs';
+import {cityFogDensity,createHeightRiverFog,originalFogCompileHook} from '../src/height-river-fog.mjs';
 import {createCityMaterialLibrary} from '../src/city-materials.mjs';
 import {createCityWater} from '../src/city-water.mjs';
 import {createRoadWetness} from '../src/city-surfaces.mjs';
@@ -40,7 +40,11 @@ test('river fog composes with wet roads, reflection ribbons, facade hooks and PM
   for(const shader of shaders){
     assert.equal(shader.uniforms.uCityFogStrength,shaders[0].uniforms.uCityFogStrength);
     assert.match(shader.vertexShader,/cameraPosition.y \+ dot\(viewMatrix\[1\]/);
-    assert.match(shader.fragmentShader,/smoothstep\(0.82 \* cityFogFar, cityFogFar, length\(vCityFogEye\)\)/);
+    const fog = shader.fragmentShader.indexOf('gl_FragColor.rgb = mix(cityFogColour');
+    assert.ok(fog > shader.fragmentShader.indexOf('#include <opaque_fragment>'));
+    assert.ok(fog < shader.fragmentShader.indexOf('#include <tonemapping_fragment>'));
+    assert.ok(fog < shader.fragmentShader.indexOf('#include <colorspace_fragment>'));
+    assert.match(shader.fragmentShader,/sampleCitySky\(cityFogDirection/);
   }
   assert.equal(road.customProgramCacheKey(),'road-wetness-lambert-v1');
   assert.match(water.material.customProgramCacheKey(),/^city-water-/);
@@ -54,15 +58,14 @@ test('water-model height, weather, clock, rebasing and interior drive shared bou
   const fog=createHeightRiverFog(catalog);
   const material=new THREE.MeshLambertMaterial();
   fog.attach(new THREE.Mesh(undefined,material));
-  const {uCityFogLevel:level,uCityFogStrength:strength,uCityFogTint:tint}=compile(material).uniforms;
+  const {uCityFogLevel:level,uCityFogStrength:density}=compile(material).uniforms;
   const values=[];
   for(const time of ['day','sunset','night']){
     const series=[];
     for(const weather of ['clear','mist','rain']){
       fog.sync({...pose,time,weather});
-      assert.ok([strength.value,...tint.value].every(value=>Number.isFinite(value)&&value>=0&&value<=1.06));
-      assert.ok(strength.value<=1);
-      series.push(strength.value);
+      assert.ok(Number.isFinite(density.value)&&density.value>0);
+      series.push(density.value);
     }
     assert.ok(series[0]<series[1]&&series[1]<series[2]);
     values.push(series);
@@ -74,26 +77,39 @@ test('water-model height, weather, clock, rebasing and interior drive shared bou
     assert.equal(level.value,waterHeightAt(river,pose.x,pose.z));
   }
   fog.sync({...pose,interior:true});
-  assert.equal(strength.value,0);
+  assert.equal(density.value,0);
   fog.sync({...pose,blend:{a:'night',b:'day',weight:.5}});
-  assert.ok(Math.abs(strength.value-(values[2][0]+values[0][0])/2)<1e-12);
+  assert.ok(Math.abs(density.value-(values[2][0]+values[0][0])/2)<1e-12);
   fog.dispose();material.dispose();
 });
 
-test('height adjustment is stronger near water and tapers to full fog at the radial cull bound',()=>{
-  const {smoothstep,lerp}=THREE.MathUtils;
-  for(const [near,far] of [[450,1600],[600,2100],[700,2600]]){
-    const fog=(depth,horizontal,altitude)=>{
-      const base=smoothstep(depth,near,far);
-      const layer=1-smoothstep(altitude,8,88);
-      return lerp(base+.79*base*(1-base)*(2*layer-1),1,smoothstep(horizontal,.82*far,far));
-    };
-    const depth=(near+far)/2;
-    assert.ok(fog(depth,depth,0)>fog(depth,depth,120));
-    assert.equal(fog(depth,far,120),1);
-    assert.equal(fog(depth,far+32,0),1);
-    assert.ok(fog(depth,far-.5,120)>.99999);
-  }
+test('morning extinction is calibrated at 1.5 km with a 180 m scale height',()=>{
+  const density=cityFogDensity({hour:8.5,time:'day',weather:'clear',blend:{a:'day',b:'day',weight:.5}});
+  assert.equal(1-Math.exp(-density*1500),.35);
+  assert.equal(cityFogDensity({time:'morning',weather:'clear'}),density);
+  assert.ok(1-Math.exp(-density*1500*Math.exp(-1))<.15);
+  const fog=createHeightRiverFog(catalog);
+  const material=new THREE.MeshLambertMaterial();
+  fog.attach(new THREE.Mesh(undefined,material));
+  const shader=compile(material);
+  assert.match(shader.fragmentShader,/vCityFogAltitude - uCityFogLevel\) \/ 180\.0/);
+  assert.match(shader.fragmentShader,/exp\(-uCityFogStrength \* cityFogDistance \* cityFogHeight\)/);
+  assert.match(shader.fragmentShader,/pow\(cityFogForward, 12\.0\) \* uCityFogSolar/);
+  fog.dispose();material.dispose();
+});
+
+test('linear custom materials can apply city fog at their own fog include',()=>{
+  const fog=createHeightRiverFog();
+  const material=new THREE.ShaderMaterial({fog:true,fragmentShader:'#include <fog_fragment>'});
+  fog.attach(new THREE.Mesh(undefined,material));
+  const shader={
+    uniforms:{},
+    vertexShader:'#include <fog_pars_vertex>\n#include <fog_vertex>',
+    fragmentShader:'#include <fog_pars_fragment>\n#include <fog_fragment>',
+  };
+  material.onBeforeCompile(shader);
+  assert.match(shader.fragmentShader,/mix\(cityFogColour, gl_FragColor.rgb, cityFogT\);\s*#endif\s*#if defined\(FOG_EXP2\)/);
+  fog.dispose();material.dispose();
 });
 
 test('ten world creation/disposal rounds release fog hook bindings and renderer ownership',async t=>{
@@ -106,13 +122,17 @@ test('ten world creation/disposal rounds release fog hook bindings and renderer 
   const canvas={style:{},ownerDocument:{defaultView:{innerWidth:320,innerHeight:240}},width:320,height:240};
   const terrain={size:128,resolution:17,heights:Array(289).fill(32)};
   const manifest={schemaVersion:1,chunkSize:128,start:{x:64,z:64},chunks:{'0_0':{key:'0_0',ix:0,iz:0,terrain}}};
-  const sourceModelFactory=async()=>({definitions:()=>[],evidence:()=>[],mapBuildings:()=>[],dispose(){}});
+  const sourceModelFactory=async()=>({
+    definitions:()=>[],destinationPoints:()=>[],ownsBuilding:()=>false,ownsPoi:()=>false,
+    decorate(){},prepare:()=>[],releaseEntry(){},dispose(){},
+  });
   for(let i=0;i<10;i++){
     let scene,disposals=0;
     const world=await createWorld({canvas,manifest,sourceModelFactory,waterBodies:catalog,rendererFactory:()=>({
       ...rendererFactory(),render(value){scene=value;},dispose(){disposals++;},
     })});
     try{
+      assert.equal(world.getState().loading,false);
       world.render();
       const hooked=new Set();
       scene.traverse(({material})=>{

@@ -1,14 +1,23 @@
 import * as THREE from 'three';
+import { sampleCitySkyGLSL } from './sky-dome.mjs';
 import { waterHeightAt } from './water-bodies.mjs';
 
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
-const WEATHER_STRENGTH = { clear: .52, mist: .79, rain: .94 };
-const TIME_STYLE = {
-  day: { strength: 1, tint: [.93, .99, 1.02] },
-  sunset: { strength: 1.13, tint: [1.06, .93, 1.02] },
-  night: { strength: .42, tint: [.77, .83, .96] },
-};
+const MORNING_DENSITY = -Math.log(.65) / 1500;
+const WEATHER_DENSITY = { clear: 1, mist: 2.25, rain: 3 };
+const TIME_DENSITY = { day: .72, morning: 1, sunset: 1.09, night: .70 };
 const HOOK = 'CITY_HEIGHT_RIVER_FOG_V1';
+
+export function cityFogDensity({time, weather, blend, hour, interior}) {
+  if (interior) return 0;
+  const a = TIME_DENSITY[blend?.a] ?? TIME_DENSITY[time] ?? TIME_DENSITY.day;
+  const b = TIME_DENSITY[blend?.b] ?? a;
+  const t = Number.isFinite(blend?.weight) ? clamp(blend.weight, 0, 1) : 0;
+  const morning = smoothstep(hour ?? 0, 6.5, 8.5) * (1 - smoothstep(hour ?? 0, 8.5, 12));
+  const density = lerp(lerp(a, b, t), TIME_DENSITY.morning, morning);
+  return MORNING_DENSITY * density * (WEATHER_DENSITY[weather] ?? 1);
+}
+
 const originalHooks = new WeakMap();
 export const originalFogCompileHook = material =>
   originalHooks.get(material)?.() ?? material.onBeforeCompile;
@@ -28,35 +37,38 @@ const varyings = `
 #endif`;
 const fragment = `
 #if defined(USE_FOG) && !defined(FOG_EXP2)
-  float cityFogFar = max(fogNear + 1.0, fogFar);
-  float cityFogBase = smoothstep(fogNear, cityFogFar, vFogDepth);
-  float cityFogLayer = 1.0 - smoothstep(8.0, 88.0, vCityFogAltitude - uCityFogLevel);
-  float cityFogMid = cityFogBase * (1.0 - cityFogBase);
-  float cityFogWeight = clamp(cityFogBase + uCityFogStrength * cityFogMid * (2.0 * cityFogLayer - 1.0), 0.0, 1.0);
-  // Chunk bounds use radial distance, including when the camera looks obliquely.
-  float cityFogHorizon = smoothstep(0.82 * cityFogFar, cityFogFar, length(vCityFogEye));
-  cityFogWeight = mix(cityFogWeight, 1.0, cityFogHorizon);
-  float cityFogTintWeight = uCityFogStrength * cityFogLayer * (1.0 - cityFogHorizon);
-  vec3 cityFogColour = clamp(fogColor * mix(vec3(1.0), uCityFogTint, cityFogTintWeight), 0.0, 1.0);
-  vec3 cityFogDirection = vCityFogEye * inversesqrt(max(dot(vCityFogEye, vCityFogEye), 0.0001));
-  float cityFogForward = clamp(dot(cityFogDirection, mat3(viewMatrix) * uCityFogSun), 0.0, 1.0);
-  float cityFogSolar = pow(cityFogForward, 10.0) * uCityFogSolar
-    * cityFogMid * (1.0 - cityFogHorizon);
-  cityFogColour = mix(cityFogColour, vec3(1.0, 0.76, 0.49), cityFogSolar);
-  gl_FragColor.rgb = mix(gl_FragColor.rgb, cityFogColour, cityFogWeight);
-#else
-  #include <fog_fragment>
+  float cityFogDistance = length(vCityFogEye);
+  // Mean exponential density along the ray, with the equal-height limit.
+  float cityFogStart = max(0.0, cameraPosition.y - uCityFogLevel) / 180.0;
+  float cityFogEnd = max(0.0, vCityFogAltitude - uCityFogLevel) / 180.0;
+  float cityFogDelta = abs(cityFogEnd - cityFogStart);
+  float cityFogHeight = exp(-min(cityFogStart, cityFogEnd))
+    * (cityFogDelta < 0.001 ? 1.0 - 0.5 * cityFogDelta : (1.0 - exp(-cityFogDelta)) / cityFogDelta);
+  float cityFogT = exp(-uCityFogStrength * cityFogDistance * cityFogHeight);
+  vec3 cityFogDirection = (vCityFogEye * mat3(viewMatrix)) / max(cityFogDistance, 0.0001);
+  vec3 cityFogColour = sampleCitySky(cityFogDirection, uCityFogSun, uCityFogSkyTop,
+    uCityFogSkyHorizon, uCityFogSkyBottom, uCityFogHaloColor, uCityFogHaloStrength,
+    uCityFogSunsetBand, uCityFogRainNight);
+  float cityFogForward = max(dot(cityFogDirection, uCityFogSun), 0.0);
+  cityFogColour += vec3(1.0, 0.57, 0.29) * pow(cityFogForward, 12.0) * uCityFogSolar * cityFogT;
+  gl_FragColor.rgb = mix(cityFogColour, gl_FragColor.rgb, cityFogT);
 #endif`;
 
-export function createHeightRiverFog(waterBodies) {
+export function createHeightRiverFog(waterBodies, sky = {}) {
   const sourceKey = 'relation/8727387';
   let river = waterBodies?.bodies?.find(body => body.sourceKey === sourceKey);
   const uniforms = {
-    uCityFogLevel: { value: 0 },
+    uCityFogLevel: { value: 32 },
     uCityFogStrength: { value: 0 },
-    uCityFogSun: { value: new THREE.Vector3() },
+    uCityFogSun: sky.uSunDir ?? { value: new THREE.Vector3(0, 1, 0) },
     uCityFogSolar: { value: 0 },
-    uCityFogTint: { value: new THREE.Vector3(1, 1, 1) },
+    uCityFogSkyTop: sky.top ?? { value: new THREE.Color(0x88badb) },
+    uCityFogSkyHorizon: sky.horizon ?? { value: new THREE.Color(0x88badb) },
+    uCityFogSkyBottom: sky.bottom ?? { value: new THREE.Color(0x88badb) },
+    uCityFogHaloColor: sky.uHaloColor ?? { value: new THREE.Color() },
+    uCityFogHaloStrength: sky.uHaloStrength ?? { value: 0 },
+    uCityFogSunsetBand: sky.uSunsetBand ?? { value: 0 },
+    uCityFogRainNight: sky.uCityRainNight ?? { value: 0 },
   };
   const bindings = new Map();
   let lastX, lastZ;
@@ -77,13 +89,18 @@ export function createHeightRiverFog(waterBodies) {
       shader.vertexShader = shader.vertexShader
         .replace('#include <fog_pars_vertex>', '#include <fog_pars_vertex>\n' + varyings)
         .replace('#include <fog_vertex>', vertex);
+      const fogInclude = '#include <fog_fragment>';
+      const output = /#include <(?:tonemapping_fragment|colorspace_fragment)>/;
+      const stockExpFog = '#if defined(FOG_EXP2)\n' + fogInclude + '\n#endif';
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <fog_pars_fragment>', `#include <fog_pars_fragment>
           ${varyings}
-          uniform float uCityFogLevel, uCityFogStrength;
-          uniform vec3 uCityFogTint, uCityFogSun;
-          uniform float uCityFogSolar;`)
-        .replace('#include <fog_fragment>', fragment);
+          uniform vec3 uCityFogSun, uCityFogSkyTop, uCityFogSkyHorizon, uCityFogSkyBottom, uCityFogHaloColor;
+          uniform float uCityFogLevel, uCityFogStrength, uCityFogSolar, uCityFogHaloStrength, uCityFogSunsetBand, uCityFogRainNight;
+          ${sampleCitySkyGLSL}`);
+      shader.fragmentShader = output.test(shader.fragmentShader)
+        ? shader.fragmentShader.replace(fogInclude, stockExpFog).replace(output, match => fragment + '\n' + match)
+        : shader.fragmentShader.replace(fogInclude, fragment + '\n' + stockExpFog);
     }
     function cacheKey() {
       return key === THREE.Material.prototype.customProgramCacheKey ? compile.toString() : key.call(this);
@@ -134,25 +151,20 @@ export function createHeightRiverFog(waterBodies) {
     observeWater(water) {
       river ??= water.find(body => body.sourceKey === sourceKey);
     },
-    sync({ x, z, time, weather, blend, interior, sunDirection, night = 0 }) {
+    sync({ x, z, time, weather, blend, hour, interior, sunDirection, night = 0 }) {
       const valid = river && Number.isFinite(x) && Number.isFinite(z);
       if (valid && (x !== lastX || z !== lastZ)) {
         uniforms.uCityFogLevel.value = waterHeightAt(river, x, z);
         lastX = x;
         lastZ = z;
       }
-      const a = TIME_STYLE[blend?.a] ?? TIME_STYLE[time] ?? TIME_STYLE.day;
-      const b = TIME_STYLE[blend?.b] ?? a;
-      const t = Number.isFinite(blend?.weight) ? clamp(blend.weight, 0, 1) : 0;
-      const strength = WEATHER_STRENGTH[weather] ?? WEATHER_STRENGTH.clear;
-      uniforms.uCityFogStrength.value = valid && !interior ? clamp(strength * lerp(a.strength, b.strength, t), 0, 1) : 0;
+      uniforms.uCityFogStrength.value = cityFogDensity({time, weather, blend, hour, interior});
       const solar = sunDirection && [sunDirection.x, sunDirection.y, sunDirection.z].every(Number.isFinite);
       uniforms.uCityFogSolar.value = solar && !interior
         ? .62 * smoothstep(sunDirection.y, -.12, .05) * (1 - smoothstep(sunDirection.y, .25, .52))
           * (1 - clamp(night, 0, 1)) * (weather === 'rain' ? .22 : 1)
         : 0;
-      if (solar) uniforms.uCityFogSun.value.copy(sunDirection).normalize();
-      uniforms.uCityFogTint.value.fromArray(a.tint).lerp({ x: b.tint[0], y: b.tint[1], z: b.tint[2] }, t);
+      if (solar && !sky.uSunDir) uniforms.uCityFogSun.value.copy(sunDirection).normalize();
     },
     dispose() {
       for (const unbind of bindings.values()) unbind();
