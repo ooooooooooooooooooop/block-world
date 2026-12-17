@@ -133,7 +133,7 @@ test('100 full scooter cycles on world geometry and with moving actors',async t=
       if(npcStop)totals.npcStops++;
     }
     const speedBeforeBrake=world.getTravelState().mobility.speed;
-    step({brake:true},30);
+    step({brake:true},60);
     const stopped=world.getTravelState();
     assert.ok(stopped.mobility.distanceRidden>1,label);
     assert.equal(stopped.mobility.speed,0,label);

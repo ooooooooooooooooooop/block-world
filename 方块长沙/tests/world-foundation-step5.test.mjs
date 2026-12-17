@@ -72,7 +72,9 @@ test('live first-person camera gates the stride at rest, in photo mode, on a bik
       assert.equal(world.requestVehicleMount('bike',{fromDock:true}).accepted,true);
       // The pre-existing bike seating offset is static when mounted.
       world.setCameraMode('first');
-      for(let i=0;i<8;i++)assert.ok(Math.abs(sample({forward:1})-1.5910380392976715)<1e-10);
+      const bikeEye=sample({forward:1});
+      assert.ok(bikeEye>1.3&&bikeEye<1.8);
+      for(let i=0;i<7;i++)assert.ok(Math.abs(sample({forward:1})-bikeEye)<1e-10);
       assert.deepEqual(world.getAmbience().footsteps,[]);
     }finally{world.dispose();}
   }

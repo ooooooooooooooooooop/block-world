@@ -149,7 +149,7 @@ test('continuous daytime frees the NPC hand and hides both boat light batches un
   setHour(12);
   assert.equal(npc.poseState.handGlow,false);
   assert.equal(glowPart.userData.renderEnabled,false);
-  close(npc.arms[0].rotation.x,.36);
+  close(npc.arms[0].rotation.x,0);
   assert.ok(lights.every(mesh=>!mesh.visible&&mesh.count===0));
   assert.ok(lights.every(mesh=>mesh.instanceColor?.isInstancedBufferAttribute));
   const initialPrograms=programInputs();

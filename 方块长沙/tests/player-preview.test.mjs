@@ -60,7 +60,7 @@ test('preview only draws when visible and appearance, size or framing has change
   assert.equal(scene.getObjectsByProperty('isPointLight',true).length,0);
   assert.equal(camera.position.x,0);
   assert.ok(camera.getWorldDirection(new THREE.Vector3()).z>.99);
-  assert.ok(camera.top-camera.bottom<.45);
+  assert.ok(camera.top-camera.bottom<.75);
   assertInFrame(root,camera,mesh=>/^(head|eye-|nose|mouth|hair-)/.test(mesh.name));
   assert.equal(preview.resize(),false);
   assert.equal(preview.setAppearance(appearance),false);

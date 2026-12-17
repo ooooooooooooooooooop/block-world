@@ -32,7 +32,7 @@ export function createPlayerPreview({
     const {crownY,topY}=person.getBodyAnchors();
     if(currentView==='face'){
       const bottom=crownY-CHARACTER_BODY.headHeight-.036, top=topY+.026;
-      return {width:.224,height:top-bottom,targetY:(top+bottom)/2,cameraX:0};
+      return {width:.38,height:top-bottom,targetY:(top+bottom)/2,cameraX:0};
     }
     person.root.updateMatrixWorld(true);
     fullBounds.makeEmpty();

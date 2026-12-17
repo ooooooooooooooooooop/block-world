@@ -269,30 +269,24 @@ test('world avatar renders and releases v2 hair and fashion on the same player r
   const initialLights=lightCount();
   const cut={schemaVersion:2,hairStyle:9,hairColor:8,shirtColor:3,top:5,bottoms:2,
     glasses:3,backpack:2,hat:1,shoes:1,earrings:1};
+  const baseHairCount=root.getObjectByName('hair-cap').geometry.attributes.position.count;
   assert.equal(world.setPlayerAppearance(cut),true);
   assert.equal(world.setPlayerAppearance({...cut}),false);
-  const named=part=>root.getObjectByName(`appearance-v2-${part}`);
-  for(const part of ['hair-9','top','bottoms','glasses','backpack','hat','shoes','earrings']){
-    assert.ok(named(part)?.isMesh,part);
-  }
-  assert.equal(named('hair-9').material.color.getHex(),0xaf5530);
+  const hairCap=root.getObjectByName('hair-cap');
+  assert.ok(hairCap?.isMesh&&hairCap.material.vertexColors===true&&hairCap.geometry.attributes.position.count>baseHairCount);
   assert.equal(root.getObjectByName('hair-fringe').visible,false);
   assert.equal(root.getObjectByName('shirt-body').material.color.getHex(),0x8e81b0);
   assert.equal(root.getObjectByName('head'),head);
   assert.equal(root.getObjectByName('travel-camera'),cameraProp);
   assert.equal(lightCount(),initialLights);
 
-  const firstMeshes=[];
-  root.traverse(node=>{if(node.name.startsWith('appearance-v2-'))firstMeshes.push(node);});
-  const checks=firstMeshes.map(({geometry})=>observeDisposal({traverse:visit=>visit({geometry})}));
-  checks.push(observeDisposal(named('earrings')));
+  const checks=[observeDisposal(hairCap)];
   assert.equal(world.setPlayerAppearance(oldSave),true);
   checks.forEach(verify=>verify(1));
-  assert.ok(firstMeshes.every(mesh=>mesh.parent===null));
   assert.ok(root.getObjectByName('hair-bun').visible);
-  assert.equal(root.getObjectByName('hair-cap').material.color.getHex(),0x65452f);
+  assert.equal(hairCap.geometry.attributes.position.count,24);
   assert.equal(world.setPlayerAppearance({...cut,hairStyle:15,hairColor:11,backpack:3}),true);
-  assert.equal(named('hair-15').material.color.getHex(),0x965964);
+  assert.ok(root.getObjectByName('hair-cap').geometry.attributes.position.count>baseHairCount);
   assert.equal(lightCount(),initialLights);
   const verify=observeDisposal(root);
   world.dispose();

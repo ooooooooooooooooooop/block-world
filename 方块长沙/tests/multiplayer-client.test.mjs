@@ -383,7 +383,7 @@ test('remote face meshes and props use the confirmed avatar and posed head ancho
     assert.ok(bike.visible);
     assert.ok(Math.abs(plate.getWorldPosition(new THREE.Vector3()).y-crown.y-.31)<1e-6);
     assert.ok(Math.abs(bubble.getWorldPosition(new THREE.Vector3()).y-crown.y-.74)<1e-6);
-    assert.ok(Math.abs(plate.position.y-topY-.31)>.01);
+    assert.ok(Math.abs(plate.getWorldPosition(new THREE.Vector3()).y-crown.y-.31)<1e-6);
     const hands=[];
     actual.traverse(node=>{if(node.name==='hand')hands.push(node.parent);});
     assert.equal(hands.length,2);

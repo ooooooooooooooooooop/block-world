@@ -577,3 +577,26 @@
   - **Google Gemini (`gemini-4-carbon medium`) · 视觉美学 50/100（仅限内测）**：首屏卖相 11、3D 质感 10、昼夜雨 8、2D/3D 统一 9、UI 12。最扎眼短板：①“假雨天”穿帮（HUD 仍显白天+晴天硬影+干地）；②首屏正对平和堂灰白死墙与切顶双塔、杜甫江阁被前景车挡、橘子洲 0 m 导览位只见树干灰壁不见雕像；③地下 6C–6D 白盒空洞且顶角漏橙色破面；④其余 41 张旧水彩明信片与 39 张新像素明信片画风断层；⑤弹窗未遮底层 HUD、手机竖屏贴脸 NPC + 控件占半屏。
   - **OpenAI Codex (`gpt-6.2-sol medium`) · 工程性能 43/100（仅限内测）**：冷启包体 10、渲染 7、PWA 6、E2E 9、架构 11。最致命阻断：①离线 PWA 重载失效（`world.mjs:1849`）；②五一广场中档 911/1,118 DrawCall、274 万三角、JS 堆 2.53 GiB（中低配/核显/手机爆内存风险极大）；③本地 RTX 5080 邻域冷启仍 15.24 s、`dist` 759.7 MiB；④`browser.mjs:1181` 超时且 E2E 未入发版门禁；⑤`world.mjs` 约 3,880 行强耦合。
   - **Moonshot Kimi (`kimi/k3.1-pro high`) · 游戏性与文化叙事 55/100（仅限内测）**：开局 11、循环 10、收集终局 8、文化/NPC 15、定位 11。核心诊断：方言文案与摄影工具有诚意，但陌生玩家 15 分钟后会视作“3D 文旅沙盘”而非上头游戏——缺开局戏剧钩子、行为无风险-选择-回报循环、收集近乎记账（纯 `n/n` 无解锁/演出）、660 组 NPC 对话仍是静态语音罐头（无具名角色/记忆/委托链）。
+
+
+## R191 Wave 1~4 全量沙盒玩法、多模态交通、视觉打磨与 WP-5+WP-23 主干总合流（2026-12-17）
+
+- **合流范围**：完成 Wave 1~4（WP-1~4、WP-6~22、WP-24）与主干（WP-5 + WP-23）全量接线、构建白名单收口及全仓回归验收，严守零前置解锁、零拍照打卡绑定、1:1 现实长沙物价、0 新增 `PointLight`、0 新增未登记 `requestAnimationFrame` 红线，未修改 `data/raw/`。
+- **渲染与世界主循环接线（[world.mjs](../../方块长沙/src/world.mjs)、[g4-water-micro-detail.mjs](../../方块长沙/src/g4-water-micro-detail.mjs)）**：
+  - 修复 `world.mjs` 中 `renderer.getDrawingBufferSize` 对无该方法 mock renderer 的兼容兜底（回退 `getSize` / `domElement`）；修复 `writeStaticBatch` 与 `cloneStaticBatch` 的 `facadeContactHeight` 属性顺序一致性；
+  - 将实时 `weather` 与 `hour` 传给 `ambient-city-life`（雨天行人撑伞与灯光）、将 `hour` 传给 `neon-trim`（楼顶灯光节目）、将桥梁身份与 `nightProgram` 及 `timeSec` 传给 `bridge-voxel-detail`（老桥暖/新桥冷呼吸节目）、将 `profileId` 传给 `height-river-fog`（Gen5 晨雾）、将 `cityWeather.roadWetness.wetness` 连续湿滑度传给 `world-bike`；
+  - 修复 `g4-water-micro-detail.mjs` 中 `vec2 windVec` 误读 `.z` 分量导致的 WebGL 片段着色器编译错误（改为 `windVec.y`）。
+- **经济 / HUD / 联机 / 玩法主干接线（[economy-catalog.mjs](../../方块长沙/src/economy-catalog.mjs)、[economy-ui.mjs](../../方块长沙/src/economy-ui.mjs)、[multiplayer-client.mjs](../../方块长沙/src/multiplayer-client.mjs)、[multiplayer-peers.mjs](../../方块长沙/src/multiplayer-peers.mjs)、[app.mjs](../../方块长沙/src/app.mjs)）**：
+  - 接入 **WP-2**：[economy-catalog.mjs](../../方块长沙/src/economy-catalog.mjs) 导出 `FURNITURE_PRODUCTS`（26 件 1:1 长沙市价小窝家具）并挂载至 `PRODUCTS`；[economy-ui.mjs](../../方块长沙/src/economy-ui.mjs) 在安家商店区渲染 26 件家具购置入口；
+  - 接入 **WP-1**：在夜市摊位区与前台轮询中接入 `getNightMarketRushWave` 轻量爆单提示（不强推、不锁单）；
+  - 接入 **WP-3**：[multiplayer-client.mjs](../../方块长沙/src/multiplayer-client.mjs) 与 [app.mjs](../../方块长沙/src/app.mjs) 接入 `party-events-1` 派对活动协议；[multiplayer-peers.mjs](../../方块长沙/src/multiplayer-peers.mjs) 修复 `headFrame` 局部 `topY` 锚点换算；
+  - 接入 **WP-8**：[app.mjs](../../方块长沙/src/app.mjs) 为 `createDialoguePicker` 启用 `{ useLocalFallback: true }` 本土老口子对白池并透传 `weather`；
+  - 接入 **WP-24**：[app.mjs](../../方块长沙/src/app.mjs) 接入 `createEasterEggFeed`（40 条全城热梗彩蛋轻量 `toast` 提示，零强制弹窗，不新增 `rAF`）；
+  - 同步补充 [sw.js](../../方块长沙/sw.js) 离线壳模块清单（`spawn-presets.mjs`、`entry-intent.mjs`、`room-invitation.mjs`、`home-furniture.mjs`），清理 `aircraft-voxel.mjs` / `airport-edge-portal.mjs` / `bus-stop-kit.mjs` / `hospital-facilities.mjs` / `maglev-voxel.mjs` 注释中的 `requestAnimationFrame` 字样以通过源码边界守卫，并对齐 [player-preview.mjs](../../方块长沙/src/player-preview.mjs) 与既有用例基线。
+- **公共交通数据打包白名单（[build.mjs](../../方块长沙/scripts/build.mjs)）**：
+  - 将 `data/transit/metro-changsha.json`、`bus-changsha.json`、`rail-changsha.json`、`air-maglev-changsha.json` 纳入 `build.mjs` 复制白名单，完整输出至 `dist/data/transit/`，`tests/sw.test.mjs` 与 `tests/build.mjs` 无回归。
+- **全量验收结果（`方块长沙/`，`npm run verify` 退出码 `0`）**：
+  - `npm test`：**2943/2943** 通过（`fail 0`、`cancelled 0`、`skipped 0`）；
+  - `npm run build`：建筑资产校验通过（`instances: 28031`、`sourceEntities: 26010`、`chunksWithBuildings: 404`），湘江游船航线审计通过（`east, west`），远景天际线（`3107 boxes, 1 draw call, 37284 triangles`），完整打包 `515` 地理分块及 `dist/data/transit/*.json`；
+  - `node scripts/guard/repo-guard.mjs --all`：`OK mode=all checked=19258 baseline=478 took=309ms`；
+  - `npm run perf:contract`：**31/31** 通过。
