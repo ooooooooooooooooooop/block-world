@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile, realpath } from 'node:fs/promises';
 import { join, relative, resolve, isAbsolute, sep } from 'node:path';
 import { withFishingBrowser } from '../tests/browser-fishing.mjs';
-import { imageMetrics } from './lib/image-metrics.mjs';
+import { eraScorecard, imageMetrics, metricResolution, resizeMetricImage } from './lib/image-metrics.mjs';
 
 const brain = process.env.ART_BENCH_BRAIN || 'C:/Users/yexue/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32/antigravity-acp/brain/3f279de9-5cc4-425a-baaa-944e516fc706';
 const scratch = join(brain, 'scratch');
@@ -37,7 +37,7 @@ const replayFiles=flags['--head-replay'] ? Object.fromEntries(['world','city-mat
 ])) : null;
 const pairedTiming=!replayFiles && renderOptions.selectiveBloomEnabled===true;
 const legacyBloomSource=pairedTiming ? readFrozen('selective-bloom') : null;
-const viewport = {width:1344, height:756};
+const viewport = metricResolution;
 const concepts = {H1:'voxel_river_city_morning_1797403532350.jpg', H2:'midnight_neon_voxel_city_1797403536247.jpg'};
 const shot = (name,landing,eye,target,fov,hour,weather='clear',ticks=12) => ({name,landing,eye,target,fov,hour,weather,ticks});
 const shots = {
@@ -67,6 +67,47 @@ const haloSegments = {
   R5:[['near',645,735,267],['far',103,139,313]],
 };
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+const metricProfile = id => shots[id].hour>=17.5 || shots[id].hour<5.5 ? 'night' : 'day';
+const metricKeys=['edgeDensity','meanSaturation','oversaturatedGreenRatio','darkToneRatio','midToneRatio'];
+const metricScript=[
+  `window.benchMetric = ${imageMetrics};`,
+  `window.benchResize = ${resizeMetricImage};`,
+  `window.benchScorecard = ${eraScorecard};`,
+  `window.benchDecode = ${decodeImage};`,
+  `window.benchReport = ${benchmarkReport};`,
+].join('\n');
+async function decodeImage(src) {
+  const img=new Image();
+  img.src=src;
+  await img.decode();
+  const canvas=document.createElement('canvas');
+  canvas.width=img.naturalWidth;
+  canvas.height=img.naturalHeight;
+  const ctx=canvas.getContext('2d');
+  ctx.drawImage(img,0,0);
+  return ctx.getImageData(0,0,canvas.width,canvas.height);
+}
+function benchmarkReport(frame,regions,profile,resolution,keys) {
+  const native=window.benchMetric(frame,regions);
+  const normalized=frame.width===resolution.width && frame.height===resolution.height
+    ? native : window.benchMetric(window.benchResize(frame,resolution));
+  const metrics=Object.fromEntries(keys.map(key=>[key,normalized[key]]));
+  return {...native,...metrics,metricResolution:resolution,eraScorecard:window.benchScorecard(metrics,profile)};
+}
+function summarizePassTiming(frames) {
+  const byPass=new Map();
+  for (const {gpuMs} of frames) for (const [passName,ms] of Object.entries(gpuMs)) {
+    if (!byPass.has(passName)) byPass.set(passName,[]);
+    if (ms!==null) byPass.get(passName).push(ms);
+  }
+  const passes=Object.fromEntries([...byPass].map(([name,values])=>{
+    values.sort((a,b)=>a-b);
+    const middle=Math.floor(values.length/2);
+    const medianMs=values.length ? (values[middle]+values[Math.floor((values.length-1)/2)])/2 : null;
+    return [name,{count:values.length,medianMs,maxMs:values.at(-1)??null}];
+  }));
+  return {frames,passes};
+}
 const visibleHaloGate={radiusPx:10,peakLuma8Bit:5,shoulderLuma8Bit:2};
 function measureHalo({distance,segment,profile,sourceTexelScreenPx}) {
   // Remove the background gradient between the two ends of the strip profile.
@@ -131,7 +172,7 @@ async function externalDir(dir) {
 async function capture(browser,url,id) {
   const page = await browser.newPage({viewport,deviceScaleFactor:1,serviceWorkers:'block'});
   try {
-    await page.addInitScript({content:'window.benchMetric = '+imageMetrics.toString()});
+    await page.addInitScript({content:metricScript});
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     page.on('console',m=>{if (/Shader Error|VALIDATE_STATUS false|Chunk build failed|CONTEXT_LOST|GL_INVALID/.test(m.text())) errors.push(m.text());});
@@ -261,13 +302,16 @@ async function capture(browser,url,id) {
         gl.deleteQuery(query);
       }
       let pipeline, noBloom, haloProfiles, tonePathParity, gpuSamples=[], pairedGpuSamples=[];
+      const passFrames=[];
+      // Collect pass queries separately from elapsed queries for the whole frame.
+      for (let i=0;i<8;i++) {
+        await new Promise(requestAnimationFrame);
+        w.render();
+        pipeline=w.getSceneEvidence().colourPipeline?.pipeline;
+        const timing=pipeline?.gpuTiming;
+        if (timing && timing.frameId>(passFrames.at(-1)?.frameId??0)) passFrames.push(timing);
+      }
       if (config.extended) {
-        // Collect pass queries separately from elapsed queries for the whole frame.
-        for (let i=0;i<8;i++) {
-          await new Promise(requestAnimationFrame);
-          w.render();
-        }
-        pipeline=w.getSceneEvidence().colourPipeline.pipeline;
         // Time submission of the frozen outdoor render on both revisions.
         // Streaming, photo state and world updates precede the timed region.
         const drawOutdoor=globalThis.__benchRenderOutdoor;
@@ -300,7 +344,7 @@ async function capture(browser,url,id) {
               for(let wait=0;wait<120&&!gl.getQueryParameter(last,gl.QUERY_RESULT_AVAILABLE);wait++)await new Promise(requestAnimationFrame);
               const disjoint=gl.getParameter(timer.GPU_DISJOINT_EXT);
               for(const pair of pairs){
-                if(!disjoint&&gl.getQueryParameter(pair.last,gl.QUERY_RESULT_AVAILABLE)){
+                if(!disjoint && [pair.legacy,pair.hdr].every(query=>gl.getQueryParameter(query,gl.QUERY_RESULT_AVAILABLE))){
                   const legacyMs=gl.getQueryParameter(pair.legacy,gl.QUERY_RESULT)/1e6;
                   const hdrMs=gl.getQueryParameter(pair.hdr,gl.QUERY_RESULT)/1e6;
                   pairedGpuSamples.push({legacyMs,hdrMs,deltaMs:hdrMs-legacyMs});
@@ -413,7 +457,7 @@ async function capture(browser,url,id) {
       const sorted=[...gpuSamples].sort((a,b)=>a-b);
       return {gpu,png,repeat,noBloom,haloProfiles,tonePathParity,calls,triangles,gpuMs,gpuSamples,pairedGpuSamples,
         timingMode:config.pairedTiming?'paired-gen0-outdoor':config.extended?'outdoor-render-burst':undefined,
-        warmGpuMs:sorted.length ? sorted[Math.floor(sorted.length/2)] : null,pipeline,webglError,pointLights,neighborhoodReady:w.hasBuiltNeighborhood(),activeChunks:state.activeChunks,visibleChunkKeys:[...new Set(w.getEyeLevelStreetscape().map(o=>o.chunkKey))].sort(),player:[state.x,state.y,state.z],width:canvas.width,height:canvas.height,
+        warmGpuMs:sorted.length ? sorted[Math.floor(sorted.length/2)] : null,pipeline,passFrames,webglError,pointLights,neighborhoodReady:w.hasBuiltNeighborhood(),activeChunks:state.activeChunks,visibleChunkKeys:[...new Set(w.getEyeLevelStreetscape().map(o=>o.chunkKey))].sort(),player:[state.x,state.y,state.z],width:canvas.width,height:canvas.height,
         worldApi:Object.fromEntries(Object.getOwnPropertyNames(w).sort().map(k=>[k,typeof w[k]==='function'?w[k].length:typeof w[k]]))};
     },{...shots[id],renderOptions,extended,pairedTiming,haloSegments:haloSegments[id],
       checkTonePath:id==='R1'&&renderOptions.toneMapping==='agx'});
@@ -428,22 +472,12 @@ async function capture(browser,url,id) {
       const lit=hour>=17.5 || hour<5.5;
       assert.equal(result.pipeline?.bloomMips,renderOptions.selectiveBloomEnabled&&lit ? 6 : 0);
     }
-    const {png,repeat,noBloom,haloProfiles,worldApi,...meta}=result;
+    const {png,repeat,noBloom,haloProfiles,worldApi,passFrames,...meta}=result;
     const bytes=Buffer.from(png,'base64');
     const baselineDir=flags['--baseline-dir'];
     const baseline=baselineDir ? (await readFile(join(baselineDir,id+'.png'))).toString('base64') : null;
-    const analysis=await page.evaluate(async ({png,alternate,regions,noBloom,baseline,segments})=>{
-      async function decode(encoded){
-        const img=new Image();
-        img.src='data:image/png;base64,'+encoded;
-        await img.decode();
-        const canvas=document.createElement('canvas');
-        canvas.width=img.width;
-        canvas.height=img.height;
-        const ctx=canvas.getContext('2d');
-        ctx.drawImage(img,0,0);
-        return ctx.getImageData(0,0,img.width,img.height);
-      }
+    const analysis=await page.evaluate(async ({png,alternate,regions,noBloom,baseline,segments,profile,resolution,keys})=>{
+      const decode=encoded=>window.benchDecode('data:image/png;base64,'+encoded);
       const frame=await decode(png);
       function differences(other) {
         let changedPixels=0,maxChannelDelta=0,squares=0;
@@ -477,28 +511,36 @@ async function capture(browser,url,id) {
           return {distance,segment:[left,right,center],profile};
         });
       }
-      return {metrics:window.benchMetric(frame,regions),bloomDifference,
+      return {metrics:window.benchReport(frame,regions,profile,resolution,keys),bloomDifference,
         repeatDifference:alternate?differences(await decode(alternate)):{changedPixels:0,maxChannelDelta:0,rgbRmse:0},
         baselineDifference:baseline?differences(await decode(baseline)):null};
-    },{png,alternate:png===repeat?null:repeat,regions:masks[id],noBloom,baseline,segments:haloSegments[id]});
+    },{png,alternate:png===repeat?null:repeat,regions:masks[id],noBloom,baseline,segments:haloSegments[id],
+      profile:metricProfile(id),resolution:metricResolution,keys:metricKeys});
     const {changedPixels,maxChannelDelta}=analysis.repeatDifference;
     assert.ok(changedPixels<=Math.ceil(meta.width*meta.height*.0001) && maxChannelDelta<=8,
       id+' exceeds frozen-frame tolerance: '+JSON.stringify(analysis.repeatDifference));
     const {bloomDifference,...comparison}=analysis;
     const profiles=bloomDifference?.map(measureVisibleHalo);
     return {bytes,noBloom:noBloom&&Buffer.from(noBloom,'base64'),worldApi,meta:{id,...shots[id],...meta,
-      haloProfiles:haloProfiles?.map(measureHalo),renderOptions,sha256:digest(bytes),
+      haloProfiles:haloProfiles?.map(measureHalo),passTiming:summarizePassTiming(passFrames),renderOptions,sha256:digest(bytes),
       repeatSha256:digest(Buffer.from(repeat,'base64')),...comparison,bloomDifference:profiles ? {
         profiles,radiusPx:profiles.every(p=>p.radiusPx!==null)?Math.min(...profiles.map(p=>p.radiusPx)):null,
         peakLuma8Bit:Math.min(...profiles.map(p=>p.peakLuma8Bit)),
       } : null}};
   }finally{await page.close();}
 }
+async function measureImages(page,sources,profile,regions=[]) {
+  return page.evaluate(async ({sources,profile,resolution,keys,regions})=>{
+    return Promise.all(sources.map(async (src,i)=>window.benchReport(
+      await window.benchDecode(src),regions[i],profile,resolution,keys)));
+  },{sources,profile,resolution:metricResolution,keys:metricKeys,regions});
+}
 async function triptych(browser,before,after,out) {
   const summary={};
   const records=await Promise.all([before,after].map(async dir=>JSON.parse(await readFile(join(dir,'shots.json'))).shots));
   const page=await browser.newPage();
   try{
+    await page.addScriptTag({content:metricScript});
     for(const [id,concept] of Object.entries(concepts)){
       if(!records.every(list=>list.some(s=>s.id===id)))continue;
       const frames=records.map(list=>list.find(s=>s.id===id));
@@ -520,7 +562,9 @@ async function triptych(browser,before,after,out) {
         return canvas.toDataURL().split(',')[1];
       },imgs);
       await writeFile(join(out,id+'.png'),Buffer.from(png,'base64'));
-      summary[id]={concept,before:frames[0].metrics,after:frames[1].metrics,
+      const [beforeMetrics,afterMetrics,conceptMetrics]=await measureImages(page,imgs,metricProfile(id),
+        [frames[0].metrics.masks,frames[1].metrics.masks]);
+      summary[id]={concept,before:beforeMetrics,after:afterMetrics,conceptMetrics,
         beforeSha256:frames[0].sha256,afterSha256:frames[1].sha256,conceptSha256:digest(buffers[2])};
     }
     assert.ok(Object.keys(summary).length,'No common H1/H2 frames');
@@ -537,6 +581,7 @@ async function toneTriptych(browser,dirs,out) {
   const summary={};
   const page=await browser.newPage();
   try {
+    await page.addScriptTag({content:metricScript});
     for (const id of ['H2','R5','R1']) {
       const frames=records.map(list=>list.find(frame=>frame.id===id));
       assert.ok(frames.every(Boolean),'Missing tone mapping shot '+id);
@@ -560,7 +605,9 @@ async function toneTriptych(browser,dirs,out) {
         return canvas.toDataURL().split(',')[1];
       },{id,labels,images:buffers.map(buffer=>buffer.toString('base64'))});
       await writeFile(join(out,id+'-tone-triptych.png'),Buffer.from(png,'base64'));
-      const [baseline,agx,aces]=frames;
+      const metrics=await measureImages(page,buffers.map(buffer=>'data:image/png;base64,'+buffer.toString('base64')),
+        metricProfile(id),frames.map(frame=>frame.metrics.masks));
+      const [baseline,agx,aces]=frames.map((frame,i)=>({...frame,metrics:metrics[i]}));
       const replayShot=replay.find(frame=>frame.id===id);
       const annotate=frame=>{
         const median=values=>values.length?values.sort((a,b)=>a-b)[Math.floor(values.length/2)]:null;
@@ -594,7 +641,24 @@ async function toneTriptych(browser,dirs,out) {
   }finally{await page.close();}
 }
 process.env.BROWSER_QA_ROOT='.';
-if(phase==='tone-triptych'){
+if(phase==='references'){
+  await withFishingBrowser(async browser=>{
+    const page=await browser.newPage();
+    try {
+      await page.addScriptTag({content:metricScript});
+      const report={};
+      for (const [id,concept] of Object.entries(concepts)) {
+        const bytes=await readFile(join(brain,concept));
+        const [metrics]=await measureImages(page,['data:image/jpeg;base64,'+bytes.toString('base64')],metricProfile(id));
+        report[metrics.eraScorecard.reference]={concept,sha256:digest(bytes),metricResolution,
+          ...Object.fromEntries(metricKeys.map(key=>[key,metrics[key]])),eraScorecard:metrics.eraScorecard};
+      }
+      console.log(JSON.stringify(report,null,2));
+      assert.ok(Object.values(report).every(entry=>entry.eraScorecard.eraGrade==='target-era'),
+        'A reference image missed its applicable target bands');
+    } finally {await page.close();}
+  });
+}else if(phase==='tone-triptych'){
   assert.ok(selection&&afterDir&&output&&comparisonOutput,'tone-triptych <beforeDir> <agxDir> <acesDir> <outDir>');
   const dir=await externalDir(comparisonOutput);
   const dirs=await Promise.all([selection,afterDir,output].map(path=>realpath(path)));

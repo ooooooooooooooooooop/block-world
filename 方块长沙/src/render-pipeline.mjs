@@ -148,42 +148,70 @@ function screenPasses(grading) {
 }
 
 function gpuTimers() {
-  let gl, ext, pending=[], times={};
+  let gl, ext, frameId=0, frame, latest=null, pending=[], queryCount=0;
+  function discardPending(lost=false) {
+    if (!lost) for (const {queries} of pending) {
+      for (const {query} of queries) gl.deleteQuery(query);
+    }
+    pending=[];
+    queryCount=0;
+  }
   return {
-    poll(context) {
+    beginFrame(context) {
       if (context!==gl) {
+        this.release(gl?.isContextLost?.());
         gl=context;
         ext=gl?.getExtension?.('EXT_disjoint_timer_query_webgl2');
       }
+      frame={frameId:++frameId,queries:[],gpuMs:{}};
       if (!ext) return;
-      const disjoint=gl.getParameter(ext.GPU_DISJOINT_EXT);
-      if (disjoint) times={};
-      pending=pending.filter(({name,query})=>{
-        if (!disjoint && !gl.getQueryParameter(query,gl.QUERY_RESULT_AVAILABLE)) return true;
-        if (!disjoint) times[name]=gl.getQueryParameter(query,gl.QUERY_RESULT)/1e6;
-        gl.deleteQuery(query);
+      // An outer elapsed query owns the disjoint flag for its measurement.
+      // Discard overlapping pass queries before handing off that flag.
+      frame.external=Boolean(gl.getQuery(ext.TIME_ELAPSED_EXT,gl.CURRENT_QUERY));
+      if (frame.external || gl.getParameter(ext.GPU_DISJOINT_EXT)) {
+        discardPending();
+        latest=null;
+        return;
+      }
+      pending=pending.filter(sample=>{
+        if (!sample.queries.every(({query})=>gl.getQueryParameter(query,gl.QUERY_RESULT_AVAILABLE))) return true;
+        for (const {passName,query} of sample.queries) {
+          sample.gpuMs[passName]=gl.getQueryParameter(query,gl.QUERY_RESULT)/1e6;
+          gl.deleteQuery(query);
+          queryCount--;
+        }
+        if (!sample.failed && (!latest || sample.frameId>latest.frameId)) {
+          latest={frameId:sample.frameId,gpuMs:sample.gpuMs};
+        }
         return false;
       });
     },
-    measure(name,draw) {
-      // The benchmark may own the elapsed query for the entire frame.
-      if (!ext || pending.length>=64 || gl.getQuery(ext.TIME_ELAPSED_EXT,gl.CURRENT_QUERY)) return draw();
+    measure(passName,draw) {
+      if (!ext || frame.external) return draw();
+      frame.gpuMs[passName]=null;
+      if (queryCount>=64) return draw();
       const query=gl.createQuery();
       if (!query) return draw();
       gl.beginQuery(ext.TIME_ELAPSED_EXT,query);
       try {return draw();}
+      catch (error) {frame.failed=true;throw error;}
       finally {
         gl.endQuery(ext.TIME_ELAPSED_EXT);
-        pending.push({name,query});
+        if (!frame.queries.length) pending.push(frame);
+        frame.queries.push({passName,query});
+        queryCount++;
       }
     },
+    timing() {
+      return latest && {frameId:latest.frameId,gpuMs:{...latest.gpuMs}};
+    },
     evidence(names) {
-      if (!ext || !names.some(name=>Object.hasOwn(times,name))) return null;
-      return Object.fromEntries(names.map(name=>[name,times[name]??null]));
+      if (!latest || !names.some(name=>latest.gpuMs[name]!=null)) return null;
+      return Object.fromEntries(names.map(name=>[name,latest.gpuMs[name]??null]));
     },
     release(lost) {
-      if (!lost) for (const {query} of pending) gl.deleteQuery(query);
-      gl=ext=undefined; pending=[]; times={};
+      discardPending(lost);
+      gl=ext=undefined; frame=undefined; latest=null;
     },
   };
 }
@@ -280,7 +308,7 @@ export function createRenderPipeline(renderer) {
     if (!lutEnabled && grading.bytes) grading.release();
     grading.sync({toneMapping,lutEnabled,sample});
     const gl=renderer.getContext?.();
-    timers.poll(gl);
+    timers.beginFrame(gl);
     const previous=renderer.getRenderTarget?.() ?? null;
     const bloom=useBloom(options);
     const post=!options.interior && !options.weak && options.quality!=='low' &&
@@ -406,7 +434,7 @@ export function createRenderPipeline(renderer) {
     evidence() {
       return {...stats,targets:Number(Boolean(main))+mips.length,bytes:this.bytes,
         passes:[...names],msaa:main?.samples??0,msaaFallback:msaaFailed,fxaa:Boolean(main&&!main.samples),
-        bloomMips:mips.length,lut:grading.evidence(),toneMapping,gpuMs:timers.evidence(names)};
+        bloomMips:mips.length,lut:grading.evidence(),toneMapping,gpuMs:timers.evidence(names),gpuTiming:timers.timing()};
     },
     dispose() {
       if (disposed) return;

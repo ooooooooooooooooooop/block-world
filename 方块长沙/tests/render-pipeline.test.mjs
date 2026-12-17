@@ -14,6 +14,7 @@ function fixture({float=true,failMSAA=false,failAll=false,timer=false}={}) {
     getParameter:()=>false,getQuery:()=>activeQuery,getQueryParameter:(_,key)=>key===4 ? true : 250_000,
     createQuery:()=>{queries++;return {};},deleteQuery:()=>{queries--;},
     beginQuery:(_,q)=>{activeQuery=q;},endQuery:()=>{activeQuery=null;},
+    finish:()=>assert.fail('GPU timing must never block with finish'),
     checkFramebufferStatus:()=>failAll || (failMSAA && active?.samples) ? 0 : 2,
   };
   const renderer={
@@ -38,7 +39,7 @@ function fixture({float=true,failMSAA=false,failAll=false,timer=false}={}) {
   };
   const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera();
   const pipeline=createRenderPipeline(renderer);
-  return {renderer,scene,camera,pipeline,draws,targets,halo,get queries(){return queries;},
+  return {gl,renderer,scene,camera,pipeline,draws,targets,halo,get queries(){return queries;},
     frame:options=>pipeline.render(scene,camera,{quality:'high',hour:23,...options},value=>halo.push(value)),
     resize(w,h){width=w;height=h;pipeline.resize();},
   };
@@ -74,6 +75,70 @@ test('HDR draws scene once, resolves RGBA and depth, and runs six down and five 
   assert.equal(f.renderer.getRenderTarget(),null);
   f.pipeline.dispose();
   assert.equal(f.targets.size,0);
+});
+
+test('out-of-order pass queries publish a single frame and never replace a newer result',()=>{
+  const f=fixture({timer:true}),submitted=[];
+  const {gl}=f;
+  const create=gl.createQuery;
+  gl.createQuery=()=>{
+    const query=Object.assign(create(),{ready:false,ms:(submitted.length+1)/4});
+    submitted.push(query);
+    return query;
+  };
+  gl.getQueryParameter=(query,key)=>{
+    if (key===gl.QUERY_RESULT_AVAILABLE) return query.ready;
+    assert.ok(query.ready,'Read before query availability');
+    return query.ms*1e6;
+  };
+  f.pipeline.addPass('afterScene',()=>{},'gtao');
+  f.pipeline.addPass('afterScene',()=>{},'planarReflection');
+  f.frame();
+  f.frame();
+  const [first,second]=[submitted.slice(0,6),submitted.slice(6,12)];
+  assert.equal(second.length,6);
+  for (const query of [...first.slice(1),...second.slice(0,-1)].reverse()) query.ready=true;
+  f.frame();
+  assert.equal(f.pipeline.evidence().gpuTiming,null);
+  second.at(-1).ready=true;
+  f.frame();
+  const timing={frameId:2,gpuMs:{scene:1.75,'afterScene:gtao':2,'afterScene:planarReflection':2.25,
+    bloomDown:2.5,bloomUp:2.75,composite:3}};
+  assert.deepEqual(f.pipeline.evidence().gpuTiming,timing);
+  first[0].ready=true;
+  f.frame();
+  assert.deepEqual(f.pipeline.evidence().gpuTiming,timing);
+  assert.deepEqual(f.pipeline.evidence().gpuMs,timing.gpuMs);
+  f.pipeline.dispose();
+  assert.equal(f.queries,0);
+});
+
+test('disjoint and external elapsed queries discard pending pass data safely',()=>{
+  const f=fixture({timer:true});
+  f.frame();
+  f.frame();
+  assert.equal(f.pipeline.evidence().gpuTiming.frameId,1);
+  const {gl}=f;
+  const getResult=gl.getQueryParameter;
+  gl.getParameter=()=>true;
+  gl.getQueryParameter=()=>assert.fail('Disjoint query was inspected');
+  f.frame();
+  assert.equal(f.pipeline.evidence().gpuTiming,null);
+  assert.equal(f.queries,4);
+  const outer=gl.createQuery();
+  gl.beginQuery(5,outer);
+  gl.getParameter=()=>assert.fail('Pipeline consumed outer disjoint flag');
+  f.frame();
+  assert.equal(f.queries,1);
+  gl.endQuery(5);
+  gl.deleteQuery(outer);
+  gl.getParameter=()=>false;
+  gl.getQueryParameter=getResult;
+  f.frame();
+  f.frame();
+  assert.equal(f.pipeline.evidence().gpuTiming.frameId,5);
+  f.pipeline.dispose();
+  assert.equal(f.queries,0);
 });
 
 test('tier routing, mobile FXAA, inline LUT and compatibility fallback',()=>{
