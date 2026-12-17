@@ -306,6 +306,7 @@ function createResources() {
     giTarget,
     denoiseTarget,
     outputTarget,
+    outputTargetAlt: null,
   };
 }
 
@@ -341,6 +342,7 @@ export function createG4SimplifiedGI(renderPipeline, options = {}) {
       giTarget,
       denoiseTarget,
       outputTarget,
+      outputTargetAlt,
     } = resources;
     for (const res of [
       geometry,
@@ -350,8 +352,9 @@ export function createG4SimplifiedGI(renderPipeline, options = {}) {
       giTarget,
       denoiseTarget,
       outputTarget,
+      outputTargetAlt,
     ]) {
-      res.dispose();
+      res?.dispose();
     }
     resources = undefined;
   }
@@ -361,7 +364,8 @@ export function createG4SimplifiedGI(renderPipeline, options = {}) {
     return (
       targetByteSize(resources.giTarget) +
       targetByteSize(resources.denoiseTarget) +
-      targetByteSize(resources.outputTarget)
+      targetByteSize(resources.outputTarget) +
+      targetByteSize(resources.outputTargetAlt)
     );
   }
 
@@ -379,7 +383,7 @@ export function createG4SimplifiedGI(renderPipeline, options = {}) {
     }
   }
 
-  function giPass({ renderer, camera, depthTexture, resolution, colorTexture }) {
+  function giPass({ renderer, camera, depthTexture, resolution, colorTexture, colorTarget }) {
     lastDrawCalls = 0;
     if (!isActive() || !depthTexture || !colorTexture || !camera?.isPerspectiveCamera || camera.reversedDepth) {
       return undefined;
@@ -404,9 +408,18 @@ export function createG4SimplifiedGI(renderPipeline, options = {}) {
       outputTarget,
     } = resources;
 
+    let activeOut = outputTarget;
+    if (colorTexture === activeOut.texture || colorTarget === activeOut) {
+      resources.outputTargetAlt ??= makeHdrTarget(width, height, THREE.LinearFilter);
+      activeOut = resources.outputTargetAlt;
+    }
+
     giTarget.setSize(giWidth, giHeight);
     denoiseTarget.setSize(giWidth, giHeight);
     outputTarget.setSize(width, height);
+    if (resources.outputTargetAlt) {
+      resources.outputTargetAlt.setSize(width, height);
+    }
 
     const tu = traceMaterial.uniforms;
     tu.uColor.value = colorTexture;
@@ -449,11 +462,11 @@ export function createG4SimplifiedGI(renderPipeline, options = {}) {
       renderer.render(screenScene, screenCamera);
 
       quad.material = compositeMaterial;
-      renderer.setRenderTarget(outputTarget);
+      renderer.setRenderTarget(activeOut);
       renderer.render(screenScene, screenCamera);
 
       lastDrawCalls = 3;
-      return outputTarget;
+      return activeOut;
     } finally {
       if (renderer.setRenderTarget) {
         if (renderer.getActiveCubeFace) renderer.setRenderTarget(previous, face, mip);
@@ -514,6 +527,9 @@ export function createG4SimplifiedGI(renderPipeline, options = {}) {
               gi: [resources.giTarget.width, resources.giTarget.height],
               denoise: [resources.denoiseTarget.width, resources.denoiseTarget.height],
               output: [resources.outputTarget.width, resources.outputTarget.height],
+              ...(resources.outputTargetAlt
+                ? { outputAlt: [resources.outputTargetAlt.width, resources.outputTargetAlt.height] }
+                : {}),
             }
           : null,
         config: { ...config },

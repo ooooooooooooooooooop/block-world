@@ -270,3 +270,86 @@ test('G4 Simplified GI integrates cleanly with createRenderPipeline afterScene s
   gi.dispose();
   assert.equal(gi.evidence().allocatedBytes, 0);
 });
+
+test('G4 Simplified GI avoids feedback loop when previous output texture or target is fed back as input', (t) => {
+  const { renderer, draws } = createMockRenderer(800, 600);
+  const fakePipeline = {
+    addPass() {
+      return () => {};
+    },
+  };
+
+  const gi = createG4SimplifiedGI(fakePipeline, { quality: 'high' });
+  const mainTarget = new THREE.WebGLRenderTarget(800, 600, { type: THREE.HalfFloatType });
+  const depthTexture = new THREE.DepthTexture(800, 600);
+  t.after(() => {
+    gi.dispose();
+    mainTarget.dispose();
+    depthTexture.dispose();
+  });
+
+  const camera = new THREE.PerspectiveCamera(60, 800 / 600, 0.1, 1000);
+  camera.updateMatrixWorld();
+
+  // First pass: normal input, only outputTarget allocated (5,760,000 bytes)
+  const firstOut = gi.pass({
+    renderer,
+    camera,
+    resolution: new THREE.Vector2(800, 600),
+    colorTexture: mainTarget.texture,
+    colorTarget: mainTarget,
+    depthTexture,
+  });
+  assert.ok(firstOut?.isWebGLRenderTarget);
+  assert.equal(gi.evidence().allocatedBytes, 5_760_000);
+
+  // Second pass: feed previous outputTarget.texture back as colorTexture (without colorTarget)
+  const secondOut = gi.pass({
+    renderer,
+    camera,
+    resolution: new THREE.Vector2(800, 600),
+    colorTexture: firstOut.texture,
+    depthTexture,
+  });
+  assert.ok(secondOut?.isWebGLRenderTarget);
+  assert.notEqual(secondOut, firstOut);
+  assert.notEqual(secondOut.texture, firstOut.texture);
+  assert.equal(secondOut.depthBuffer, false);
+  assert.equal(secondOut.texture.type, THREE.HalfFloatType);
+  assert.equal(secondOut.texture.colorSpace, THREE.LinearSRGBColorSpace);
+  // Alt output target adds 800 * 600 * 8 = 3,840,000 bytes -> 9,600,000 bytes
+  assert.equal(gi.evidence().allocatedBytes, 9_600_000);
+  assert.deepEqual(gi.evidence().targets.outputAlt, [800, 600]);
+
+  // Third pass: feed secondOut back as both colorTexture and colorTarget -> ping-pong back to firstOut
+  const thirdOut = gi.pass({
+    renderer,
+    camera,
+    resolution: new THREE.Vector2(800, 600),
+    colorTexture: secondOut.texture,
+    colorTarget: secondOut,
+    depthTexture,
+  });
+  assert.equal(thirdOut, firstOut);
+  assert.equal(gi.evidence().allocatedBytes, 9_600_000);
+  assert.equal(draws.length, 9);
+
+  // Low tier / disable / dispose must still zero out allocatedBytes including outputTargetAlt
+  gi.setQuality('low');
+  assert.equal(gi.evidence().allocatedBytes, 0);
+  assert.equal(gi.evidence().targets, null);
+
+  gi.setQuality('high');
+  gi.pass({
+    renderer,
+    camera,
+    resolution: new THREE.Vector2(800, 600),
+    colorTexture: mainTarget.texture,
+    colorTarget: mainTarget,
+    depthTexture,
+  });
+  assert.equal(gi.evidence().allocatedBytes, 5_760_000);
+
+  gi.dispose();
+  assert.equal(gi.evidence().allocatedBytes, 0);
+});
