@@ -1,0 +1,170 @@
+{
+  "head": "54bb7d39200719234f53681013ce767117c3bc95",
+  "command": "npm test",
+  "exitCode": 1,
+  "log": "%TEMP%/gen0-head-test.log",
+  "logSha256": "d58f7bbe46138ef0218d53f31a5463076ff65af0f447ea1cd5756e0dcae47230",
+  "summary": {
+    "tests": 2475,
+    "suites": 0,
+    "pass": 2437,
+    "fail": 38,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0
+  },
+  "failures": [
+    {
+      "location": "tests/chunk-build-speedup.test.mjs:389:1",
+      "name": "cold chunks preserve exact geometry, ownership, collision, support and photo subjects"
+    },
+    {
+      "location": "tests/global-appeal-step3.test.mjs:27:1",
+      "name": "four deterministic vehicle models share the traffic slots, contacts and night pools"
+    },
+    {
+      "location": "tests/global-appeal-step4.test.mjs:31:1",
+      "name": "facade reflects the live sky before height fog and preserves the protected wall path"
+    },
+    {
+      "location": "tests/mobility-integration.test.mjs:50:1",
+      "name": "cycling pose pedals and resets all altered axes on exit"
+    },
+    {
+      "location": "tests/multiplayer-client.test.mjs:335:1",
+      "name": "remote face meshes and props use the confirmed avatar and posed head anchor"
+    },
+    {
+      "location": "tests/packDEF-ui-integration.test.mjs:380:1",
+      "name": "前端接线、build.mjs 条件校验与 compress-audio-opus.mjs 缺失目录容错"
+    },
+    {
+      "location": "tests/photo-ui-integration.test.mjs:66:1",
+      "name": "主动进入相机只读取仍存在的界面元素"
+    },
+    {
+      "location": "tests/photo-ui-integration.test.mjs:75:1",
+      "name": "摄影预览滤镜只作用于活动构图，聚焦筛选控件时屏蔽游戏快捷键"
+    },
+    {
+      "location": "tests/photo-ui-integration.test.mjs:95:1",
+      "name": "列表筛选、切图、页面挂起和恢复后卡片及大图 URL 逐一释放"
+    },
+    {
+      "location": "tests/photo-ui-integration.test.mjs:121:1",
+      "name": "陈旧读取不能覆盖当前面板，导出仅允许一个在途并丢弃切图后的结果"
+    },
+    {
+      "location": "tests/photo-ui-integration.test.mjs:153:1",
+      "name": "预览导出等候时关面板，撤销预览 URL 并拦住迟到下载"
+    },
+    {
+      "location": "tests/photo-ui-integration.test.mjs:164:1",
+      "name": "photo autosave uses the roaming hour, intent and weather"
+    },
+    {
+      "location": "tests/pixel-surfaces.test.mjs:31:1",
+      "name": "all original character variants and photo props fit the textured crowd capacity"
+    },
+    {
+      "location": "tests/place-ui-integration.test.mjs:73:1",
+      "name": "estimated benches and signs show the placement basis and keep straight-line directions"
+    },
+    {
+      "location": "tests/place-ui-integration.test.mjs:85:1",
+      "name": "key E gives NPC priority and is blocked in dialogue, photo, panel and lightbox contexts"
+    },
+    {
+      "location": "tests/place-ui-integration.test.mjs:94:1",
+      "name": "the place navigation button plans the nearby POI and an old request cannot close a reopened panel"
+    },
+    {
+      "location": "tests/place-ui-integration.test.mjs:105:1",
+      "name": "the guide selected by the world supplies both the hint and the E panel"
+    },
+    {
+      "location": "tests/place-ui-integration.test.mjs:122:1",
+      "name": "starting with a restored discovery seeds deduplication and the first movement ends bench rest"
+    },
+    {
+      "location": "tests/place-ui-integration.test.mjs:140:1",
+      "name": "passport captures keyboard focus and Escape restores walking without held input"
+    },
+    {
+      "location": "tests/player-preview.test.mjs:47:1",
+      "name": "preview only draws when visible and appearance, size or framing has changed"
+    },
+    {
+      "location": "tests/pwa-sw.test.mjs:193:1",
+      "name": "install precaches the shell and fails on an incomplete response"
+    },
+    {
+      "location": "tests/stage2-city-life.test.mjs:254:1",
+      "name": "world avatar renders and releases v2 hair and fashion on the same player rig"
+    },
+    {
+      "location": "tests/stage3-phone-apps.test.mjs:156:1",
+      "name": "phone feature files add no blur, lights or independent frame loop"
+    },
+    {
+      "location": "tests/story-gameplay-integration.test.mjs:97:1",
+      "name": "welcome opens free roaming on the realtime clock with no story note or tutorial"
+    },
+    {
+      "location": "tests/story-gameplay-integration.test.mjs:155:1",
+      "name": "five HUD clicks inside three seconds expose Wuyi clockwork and either exit restores realtime"
+    },
+    {
+      "location": "tests/story-gameplay-integration.test.mjs:199:1",
+      "name": "the real world clock, HUD and photo preview agree on the full dusk interval"
+    },
+    {
+      "location": "tests/story-gameplay-integration.test.mjs:232:1",
+      "name": "production pavement and public passage support a direct walk to Zhou and an uninterrupted egg handoff to Chen"
+    },
+    {
+      "location": "tests/story-gameplay-integration.test.mjs:282:1",
+      "name": "legacy portfolio saves remain readable in passport without forcing new photo homework"
+    },
+    {
+      "location": "tests/story-gameplay-integration.test.mjs:311:1",
+      "name": "street encounter keeps steamed-egg handoff optional without forced photography progression"
+    },
+    {
+      "location": "tests/story-gameplay-integration.test.mjs:343:1",
+      "name": "photo rewards use distinct shot conditions and surface unlock hints"
+    },
+    {
+      "location": "tests/story-gameplay-integration.test.mjs:356:1",
+      "name": "all city stop reflections translate and the culmination downloads a standalone postcard"
+    },
+    {
+      "location": "tests/story-gameplay-integration.test.mjs:403:1",
+      "name": "named neighbours show distinct portraits, replayable dialect and rotating story memories"
+    },
+    {
+      "location": "tests/story-gameplay-integration.test.mjs:438:1",
+      "name": "accepting the steamed-egg errand keeps realtime without triggering photo quest state"
+    },
+    {
+      "location": "tests/sw.test.mjs:94:1",
+      "name": "development and built shells can load vehicle and rendering modules on first offline use"
+    },
+    {
+      "location": "tests/time-of-day.test.mjs:89:1",
+      "name": "continuous daytime frees the NPC hand and hides both boat light batches until dusk"
+    },
+    {
+      "location": "tests/visual-polish-stage11.test.mjs:26:1",
+      "name": "shore water blends by local anchor weight and leaves low on one wave"
+    },
+    {
+      "location": "tests/visual-polish-stage11.test.mjs:151:1",
+      "name": "five benchmark hotspots preserve DrawCalls and PointLights"
+    },
+    {
+      "location": "tests/world-foundation-step5.test.mjs:29:1",
+      "name": "live first-person camera gates the stride at rest, in photo mode, on a bike and for reduced motion"
+    }
+  ]
+}
