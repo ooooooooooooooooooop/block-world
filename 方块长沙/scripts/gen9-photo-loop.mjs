@@ -14,6 +14,8 @@ import {
   summarizeMemoryEvidence,
 } from './art-bench.mjs';
 
+export { summarizeMemoryEvidence };
+
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_REPO_ROOT = resolve(SCRIPT_DIR, '../..');
 
@@ -256,7 +258,16 @@ export function buildShotScorecard({
       gpuP50Ms: gpuP50Ms ?? null,
       gpuP95Ms: gpuP95Ms ?? null,
       pipelineBytes: memory?.pipelineBytes ?? null,
-      g4AllocatedBytes: memory?.g4AllocatedBytes ?? { gi: null, volumetric: null, taa: null, total: null, measured: false },
+      g4AllocatedBytes: memory?.g4AllocatedBytes ?? {
+        gi: null,
+        volumetric: null,
+        taa: null,
+        cloudShadows: null,
+        waterMicro: null,
+        cityLife: null,
+        total: null,
+        measured: false,
+      },
       g4BytesMeasured: memory?.g4BytesMeasured ?? Boolean(memory?.g4AllocatedBytes?.measured),
       totalPipelineBytes: memory?.totalPipelineBytes ?? null,
       totalPipelineBytesStatus: memory?.totalPipelineBytesStatus ?? (memory?.measured ? 'measured' : 'incomplete'),

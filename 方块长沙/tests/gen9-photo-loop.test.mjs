@@ -24,6 +24,7 @@ import {
   buildGen9Manifest,
   buildShotScorecard,
   parseGen9Args,
+  summarizeMemoryEvidence as summarizeGen9MemoryEvidence,
   withLoopFramesDir,
 } from '../scripts/gen9-photo-loop.mjs';
 
@@ -184,6 +185,9 @@ test('GPU p50/p95 and itemized VRAM accounting produce complete shots.json field
       gi: { allocatedBytes: 6_291_456 },
       volumetric: { allocatedBytes: 4_194_304 },
       taa: { allocatedBytes: 14_745_600 },
+      cloudShadows: { allocatedBytes: 1_048_576 },
+      waterMicro: { allocatedBytes: 524_288 },
+      cityLife: { allocatedBytes: 262_144 },
     },
     rendererMemory: { geometries: 420, textures: 95 },
   });
@@ -195,32 +199,49 @@ test('GPU p50/p95 and itemized VRAM accounting produce complete shots.json field
     gi: 6_291_456,
     volumetric: 4_194_304,
     taa: 14_745_600,
-    total: 25_231_360,
+    cloudShadows: 1_048_576,
+    waterMicro: 524_288,
+    cityLife: 262_144,
+    total: 27_066_368,
     measured: true,
   });
-  assert.equal(mem.totalPipelineBytes, 73_231_360);
+  assert.equal(mem.totalPipelineBytes, 75_066_368);
   assert.equal(mem.totalPipelineBytesStatus, 'measured');
   assert.deepEqual(mem.rendererMemory, { geometries: 420, textures: 95 });
 
   // Compatible with future WP-G4-INT pipelineEvidence.g4AllocatedBytes + pipelineEvidence.bytes
   const memWpG4Int = summarizeMemoryEvidence({
     pipelineEvidence: {
-      bytes: 73_231_360,
+      bytes: 75_066_368,
       includesG4Bytes: true,
-      g4AllocatedBytes: { gi: 6_291_456, volumetric: 4_194_304, taa: 14_745_600 },
+      g4AllocatedBytes: {
+        gi: 6_291_456,
+        volumetric: 4_194_304,
+        taa: 14_745_600,
+        cloudShadows: 1_048_576,
+        waterMicro: 524_288,
+        cityLife: 262_144,
+      },
     },
     rendererMemory: { geometries: 10, textures: 5 },
   });
   assert.equal(memWpG4Int.measured, true);
   assert.equal(memWpG4Int.g4BytesMeasured, true);
-  assert.equal(memWpG4Int.totalPipelineBytes, 73_231_360);
+  assert.equal(memWpG4Int.totalPipelineBytes, 75_066_368);
   assert.equal(memWpG4Int.totalPipelineBytesStatus, 'measured');
 
   // Explicit 0 values are recorded as measured: true (not confused with missing)
   const memMeasuredZero = summarizeMemoryEvidence({
     pipelineEvidence: {
       bytes: 12_000_000,
-      g4AllocatedBytes: { gi: 0, volumetric: 0, taa: 0 },
+      g4AllocatedBytes: {
+        gi: 0,
+        volumetric: 0,
+        taa: 0,
+        cloudShadows: 0,
+        waterMicro: 0,
+        cityLife: 0,
+      },
     },
   });
   assert.equal(memMeasuredZero.pipelineBytes, 12_000_000);
@@ -230,6 +251,9 @@ test('GPU p50/p95 and itemized VRAM accounting produce complete shots.json field
     gi: 0,
     volumetric: 0,
     taa: 0,
+    cloudShadows: 0,
+    waterMicro: 0,
+    cityLife: 0,
     total: 0,
     measured: true,
   });
@@ -238,7 +262,7 @@ test('GPU p50/p95 and itemized VRAM accounting produce complete shots.json field
 
   const memAllZero = summarizeMemoryEvidence({
     pipelineEvidence: { bytes: 0 },
-    g4Evidence: { gi: 0, volumetric: 0, taa: 0 },
+    g4Evidence: { gi: 0, volumetric: 0, taa: 0, cloudShadows: 0, waterMicro: 0, cityLife: 0 },
   });
   assert.equal(memAllZero.pipelineBytes, 0);
   assert.equal(memAllZero.pipelineBytesMeasured, true);
@@ -256,6 +280,9 @@ test('GPU p50/p95 and itemized VRAM accounting produce complete shots.json field
     gi: null,
     volumetric: null,
     taa: null,
+    cloudShadows: null,
+    waterMicro: null,
+    cityLife: null,
     total: null,
     measured: false,
   });
@@ -281,6 +308,28 @@ test('GPU p50/p95 and itemized VRAM accounting produce complete shots.json field
   assert.equal(memPartialG4.g4BytesMeasured, false);
   assert.equal(memPartialG4.totalPipelineBytes, null);
   assert.equal(memPartialG4.totalPipelineBytesStatus, 'incomplete');
+
+  const memFirstThreeOnly = summarizeMemoryEvidence({
+    pipelineEvidence: { bytes: 48_000_000 },
+    g4Evidence: {
+      gi: 6_291_456,
+      volumetric: 4_194_304,
+      taa: 14_745_600,
+      total: 25_231_360,
+    },
+  });
+  assert.equal(memFirstThreeOnly.g4AllocatedBytes.gi, 6_291_456);
+  assert.equal(memFirstThreeOnly.g4AllocatedBytes.volumetric, 4_194_304);
+  assert.equal(memFirstThreeOnly.g4AllocatedBytes.taa, 14_745_600);
+  assert.equal(memFirstThreeOnly.g4AllocatedBytes.cloudShadows, null);
+  assert.equal(memFirstThreeOnly.g4AllocatedBytes.waterMicro, null);
+  assert.equal(memFirstThreeOnly.g4AllocatedBytes.cityLife, null);
+  assert.equal(memFirstThreeOnly.g4AllocatedBytes.total, null);
+  assert.equal(memFirstThreeOnly.g4AllocatedBytes.measured, false);
+  assert.equal(memFirstThreeOnly.g4BytesMeasured, false);
+  assert.equal(memFirstThreeOnly.measured, false);
+  assert.equal(memFirstThreeOnly.totalPipelineBytes, null);
+  assert.equal(memFirstThreeOnly.totalPipelineBytesStatus, 'incomplete');
 
   const scorecard = buildShotScorecard({
     metrics: { eraScorecard: { version: 2, eraGrade: 'target-era' }, clipping: { flag: false } },
@@ -324,8 +373,8 @@ test('GPU p50/p95 and itemized VRAM accounting produce complete shots.json field
   });
   assert.equal(manifest.nativeGpu, true);
   assert.equal(manifest.summary.allWebglErrorZero, true);
-  assert.equal(manifest.summary.maxTotalPipelineBytes, 73_231_360);
-  assert.equal(manifest.summary.maxG4AllocatedBytes, 25_231_360);
+  assert.equal(manifest.summary.maxTotalPipelineBytes, 75_066_368);
+  assert.equal(manifest.summary.maxG4AllocatedBytes, 27_066_368);
   assert.equal(manifest.summary.allMemoryMeasured, true);
   assert.equal(manifest.summary.allG4BytesMeasured, true);
   assert.equal(manifest.summary.eraGrades.H1, 'target-era');
@@ -364,6 +413,84 @@ test('GPU p50/p95 and itemized VRAM accounting produce complete shots.json field
   assert.equal(unmeasuredManifest.summary.maxG4AllocatedBytes, null);
   assert.equal(unmeasuredManifest.summary.allMemoryMeasured, false);
   assert.equal(unmeasuredManifest.summary.allG4BytesMeasured, false);
+});
+
+test('summarizeMemoryEvidence aggregates all 6 G4 providers consistently across art-bench.mjs and gen9-photo-loop.mjs', () => {
+  const sixProviders = {
+    gi: 6_291_456,
+    volumetric: 4_194_304,
+    taa: 14_745_600,
+    cloudShadows: 1_048_576,
+    waterMicro: 524_288,
+    cityLife: 262_144,
+  };
+  const expectedG4Total =
+    sixProviders.gi
+    + sixProviders.volumetric
+    + sixProviders.taa
+    + sixProviders.cloudShadows
+    + sixProviders.waterMicro
+    + sixProviders.cityLife;
+
+  const pipelineEvidence = {
+    bytes: 48_000_000,
+    includesG4Bytes: false,
+    g4AllocatedBytes: { ...sixProviders, total: expectedG4Total },
+  };
+  const rendererMemory = { geometries: 420, textures: 95 };
+
+  for (const summarize of [summarizeMemoryEvidence, summarizeGen9MemoryEvidence]) {
+    const res = summarize({ pipelineEvidence, rendererMemory });
+    assert.equal(res.pipelineBytes, 48_000_000);
+    assert.equal(res.pipelineBytesMeasured, true);
+    assert.equal(res.g4BytesMeasured, true);
+    assert.equal(res.measured, true);
+    assert.equal(res.totalPipelineBytes, 48_000_000 + expectedG4Total);
+    assert.equal(res.totalPipelineBytesStatus, 'measured');
+    assert.deepEqual(res.g4AllocatedBytes, {
+      ...sixProviders,
+      total: expectedG4Total,
+      measured: true,
+    });
+
+    const partial = summarize({
+      pipelineEvidence: {
+        bytes: 48_000_000,
+        includesG4Bytes: false,
+        g4AllocatedBytes: {
+          gi: sixProviders.gi,
+          volumetric: sixProviders.volumetric,
+          taa: sixProviders.taa,
+          cloudShadows: sixProviders.cloudShadows,
+        },
+      },
+    });
+    assert.equal(partial.g4BytesMeasured, false);
+    assert.equal(partial.measured, false);
+    assert.equal(partial.g4AllocatedBytes.total, null);
+    assert.equal(partial.totalPipelineBytes, null);
+    assert.equal(partial.totalPipelineBytesStatus, 'incomplete');
+
+    const allZeroSix = summarize({
+      pipelineEvidence: {
+        bytes: 0,
+        includesG4Bytes: false,
+        g4AllocatedBytes: {
+          gi: 0,
+          volumetric: 0,
+          taa: 0,
+          cloudShadows: 0,
+          waterMicro: 0,
+          cityLife: 0,
+          total: 0,
+        },
+      },
+    });
+    assert.equal(allZeroSix.g4BytesMeasured, true);
+    assert.equal(allZeroSix.measured, true);
+    assert.equal(allZeroSix.g4AllocatedBytes.total, 0);
+    assert.equal(allZeroSix.totalPipelineBytes, 0);
+  }
 });
 
 test('ffmpeg command builder produces H.264 yuv420p 30fps x 5.5s = 165 frames arguments', () => {
