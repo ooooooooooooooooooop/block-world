@@ -80,12 +80,33 @@ test('gen4Metrics (c) temporal stability measures high-frequency flicker and PSN
   const identical = gen4Metrics(base, base);
   assert.equal(identical.temporal.available, true);
   assert.equal(identical.temporal.mse, 0);
-  assert.equal(identical.temporal.psnrDb, Infinity);
+  assert.equal(identical.temporal.psnrDb, 99.0);
+  assert.ok(Number.isFinite(identical.temporal.psnrDb), 'identical frames psnrDb must be finite');
   assert.equal(identical.temporal.highFreqFlicker, 0);
   assert.equal(identical.temporal.stabilityScore, 1);
 
+  const assertAllNumbersFiniteAndJsonSafe = (metricsObj, label) => {
+    const visit = (value, path) => {
+      if (typeof value === 'number') {
+        assert.ok(Number.isFinite(value), `${label}.${path} must be finite, got ${value}`);
+      } else if (value && typeof value === 'object') {
+        for (const [k, v] of Object.entries(value)) {
+          visit(v, path ? `${path}.${k}` : k);
+        }
+      }
+    };
+    visit(metricsObj, '');
+    const roundTripped = JSON.parse(JSON.stringify(metricsObj));
+    assert.deepEqual(roundTripped, metricsObj, `${label} must survive JSON round-trip without nullifying numbers`);
+  };
+  assertAllNumbersFiniteAndJsonSafe(identical, 'identical');
+  assert.notEqual(JSON.parse(JSON.stringify(identical)).temporal.psnrDb, null);
+
   const stable = gen4Metrics(taaStable, base);
   const unstable = gen4Metrics(shimmering, base);
+  assertAllNumbersFiniteAndJsonSafe(stable, 'stable');
+  assertAllNumbersFiniteAndJsonSafe(unstable, 'unstable');
+  assert.ok(identical.temporal.psnrDb > stable.temporal.psnrDb, 'identical frames PSNR cap must exceed non-identical frame');
   assert.ok(stable.temporal.psnrDb > unstable.temporal.psnrDb, 'TAA-stabilized frame must have higher PSNR');
   assert.ok(stable.temporal.highFreqFlicker < unstable.temporal.highFreqFlicker, 'TAA must reduce high-frequency flicker');
   assert.ok(stable.temporal.stabilityScore > unstable.temporal.stabilityScore, 'TAA must score higher temporal stability');

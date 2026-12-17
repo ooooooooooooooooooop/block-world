@@ -306,7 +306,8 @@ export function gen4Metrics(frameA, frameBOrRef = null, options = {}) {
   if (lumaB) {
     const mse = mseSum / n;
     const meanAbsDiff = madSum / n;
-    const psnrDb = mse === 0 ? Infinity : 10 * Math.log10(1 / mse);
+    const PSNR_MAX_DB = 99.0;
+    const psnrDb = mse <= 0 ? PSNR_MAX_DB : Math.min(PSNR_MAX_DB, 10 * Math.log10(1 / mse));
     const highFreqFlicker = interiorCount > 0 ? hfFlickerSum / interiorCount : 0;
     const stabilityScore = 1 / (1 + highFreqFlicker * 20 + Math.sqrt(mse) * 10);
     temporal = {

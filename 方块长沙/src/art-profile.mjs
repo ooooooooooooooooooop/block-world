@@ -658,7 +658,7 @@ const NEXT_GEN4_PREVIEW_PROFILE = deepFreeze({
         ultra: { enabled: true, scale: 1.0, taaReplacesMsaa: true, jitterSamples: 8, tiltShiftBlurPx: 2.2 },
         high: { enabled: true, scale: 1.0, taaReplacesMsaa: true, jitterSamples: 8, tiltShiftBlurPx: 1.8 },
         medium: { enabled: true, scale: 1.0, taaReplacesMsaa: true, jitterSamples: 4, tiltShiftBlurPx: 1.2 },
-        low: { enabled: false, scale: 1.0, taaReplacesMsaa: true, jitterSamples: 0, tiltShiftBlurPx: 0 },
+        low: { enabled: false, scale: 1.0, taaReplacesMsaa: false, jitterSamples: 0, tiltShiftBlurPx: 0 },
       },
     },
   },
