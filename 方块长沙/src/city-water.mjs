@@ -192,10 +192,10 @@ const BANK_VIEW_FADE = 180;
 const LOW_SHORE_ANCHOR_COUNT = 8;
 
 export const WATER_PALETTE = Object.freeze({
-  morning: Object.freeze({ shallow: 0x68beb4, deep: 0x205b6d, glintStrength: 0.92, glintPower: 112.0, bankStrength: 0.0 }),
-  day: Object.freeze({ shallow: 0x49c3c9, deep: 0x1d7f93, glintStrength: 0.65, glintPower: 96.0, bankStrength: 0.0 }),
-  sunset: Object.freeze({ shallow: 0x477f8c, deep: 0x304858, glintStrength: 0.40, glintPower: 40.0, bankStrength: 0.0 }),
-  night: Object.freeze({ shallow: 0x233d5b, deep: 0x12283f, glintStrength: 0.10, glintPower: 60.0, bankStrength: 0.18 }),
+  morning: Object.freeze({ shallow: 0x68beb4, deep: 0x205b6d, glintStrength: 0.46, glintPower: 220.0, bankStrength: 0.0 }),
+  day: Object.freeze({ shallow: 0x49c3c9, deep: 0x1d7f93, glintStrength: 0.34, glintPower: 200.0, bankStrength: 0.0 }),
+  sunset: Object.freeze({ shallow: 0x477f8c, deep: 0x304858, glintStrength: 0.32, glintPower: 105.0, bankStrength: 0.0 }),
+  night: Object.freeze({ shallow: 0x233d5b, deep: 0x12283f, glintStrength: 0.08, glintPower: 120.0, bankStrength: 0.18 }),
 });
 
 export const WATER_QUALITY_CONFIG = Object.freeze({
@@ -366,7 +366,7 @@ function buildWaterFragmentBody(config) {
     float wFresnel = min(0.02 + 0.98 * pow(1.0 - clamp(wNdv, 0.0, 1.0), 5.0), 0.78);
     vec3 wReflDir = reflect(-wV, wN);
     wReflDir.y = max(wReflDir.y, 0.01);
-    vec3 wSkyRefl = sampleCitySky(wReflDir, uSunDir, uSkyTop, uHorizon, uSkyBottom, uHaloColor, uHaloStrength, uSunsetBand);
+    vec3 wSkyRefl = sampleCitySky(wReflDir, uSunDir, uSkyTop, uHorizon, uSkyBottom, uHaloColor, uHaloStrength * 0.42, uSunsetBand);
     float planarWeight = 0.0;
     ${config.waveLayers >= 3 ? `
     if (uPlanarEnabled > 0.0 && abs(vWaterPosition.y-uPlanarHeight) < 0.12) {
@@ -375,7 +375,15 @@ function buildWaterFragmentBody(config) {
         vec2 mirrorUv = projected.xy/projected.w*0.5+0.5 + wSlope*0.16;
         vec2 edge = min(mirrorUv,1.0-mirrorUv);
         planarWeight = smoothstep(0.0,0.045,min(edge.x,edge.y));
-        if (planarWeight > 0.0) wSkyRefl = mix(wSkyRefl,texture2D(uPlanarTexture,mirrorUv).rgb,planarWeight);
+        if (planarWeight > 0.0) {
+          vec3 planarColor = texture2D(uPlanarTexture,mirrorUv).rgb;
+          float planarLuma = dot(planarColor, vec3(0.2126, 0.7152, 0.0722));
+          if (planarLuma > 0.52) {
+            float compressed = 0.52 + (planarLuma - 0.52) / (1.0 + (planarLuma - 0.52) * 2.2);
+            planarColor *= compressed / planarLuma;
+          }
+          wSkyRefl = mix(wSkyRefl,planarColor,planarWeight);
+        }
       }
     }` : ''}
     vec3 wColor = mix(wLitBase, wSkyRefl, wFresnel);
@@ -387,16 +395,23 @@ function buildWaterFragmentBody(config) {
     float wAlignment = max(dot(wN, wHalf), 0.0);
     vec2 wSunAcross = vec2(-uSunDir.z, uSunDir.x) / max(length(uSunDir.xz), 0.01);
     float wAcrossError = dot(wHalf.xz - wN.xz, wSunAcross);
-    float wStreak = 1.0 - smoothstep(0.024, 0.135, abs(wAcrossError));
-    float wSpec = (0.76 * pow(wAlignment, uGlintPower)
-      + 0.24 * wStreak * pow(wAlignment, uGlintPower * 0.32)) * wNdl;
+    float wStreak = 1.0 - smoothstep(0.012, 0.056, abs(wAcrossError));
+    float wSpec = (0.84 * pow(wAlignment, uGlintPower)
+      + 0.16 * wStreak * pow(wAlignment, uGlintPower * 0.58)) * wNdl;
     float wGlintFade = 1.0;
     #if defined( USE_FOG ) && !defined( FOG_EXP2 )
     wGlintFade = 1.0 - smoothstep(fogNear * 0.75, fogFar * 0.92, vFogDepth);
     #endif
     float wGlintShadow = ${glintShadowExpr};
-    float wSparkle = 1.0 + 0.42 * wMicroFade * sin(wMicroPhase);
-    wColor += uKeyColor * (wSpec * wSparkle * uGlintStrength * wGlintShadow * wGlintFade);
+    float wChopA = dot(wWarped, vec2(0.16, 0.23)) + uPhase;
+    float wChopB = dot(wWarped, vec2(-0.21, 0.13)) - 2.0 * uPhase;
+    float wChopFade = 1.0 - smoothstep(0.65, 2.2, max(fwidth(wChopA), fwidth(wChopB)));
+    float wChop = mix(0.86, 0.68 + 0.32 * (0.5 + 0.5 * sin(wChopA) * cos(wChopB)), wChopFade);
+    float wSparkle = (1.0 + 0.34 * wMicroFade * sin(wMicroPhase)) * wChop;
+    float wGlintFresnel = mix(0.34, 1.0, smoothstep(0.04, 0.52, wFresnel));
+    float wGlintRaw = wSpec * wSparkle * uGlintStrength * wGlintFresnel * wGlintShadow * wGlintFade;
+    float wGlint = wGlintRaw / (1.0 + wGlintRaw * 2.0);
+    wColor += uKeyColor * wGlint;
 
     ${config.bankLights ? /* glsl */`
     wColor += wBankGlow * (1.0-planarWeight);

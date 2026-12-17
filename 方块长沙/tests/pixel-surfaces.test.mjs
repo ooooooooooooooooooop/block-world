@@ -171,3 +171,26 @@ test('manifest ground photos are optional and switching an existing texture keep
  assert.equal(palette.texture('grass'),grass);
  assert.equal(grass.image.width,128);assert.equal(grass.userData.repeatMetres,8);assert.equal(grass.repeat.x,1);
 });
+
+test('R3 yard 与 gravel 去除高频哈希颗粒并在默认模式拦截外部噪点覆盖', async t=>{
+ const palette=createPixelPalette();
+ t.after(()=>palette.dispose());
+ for(const kind of ['yard','gravel']){
+  const {size,data}=surfacePixels(kind),red=(x,y)=>data[(y*size+x)*4];
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+   assert.ok(Math.abs(red(x,y)-red((x+1)%size,y))<=2,`${kind} horizontal jump at ${x},${y}`);
+   assert.ok(Math.abs(red(x,y)-red(x,(y+1)%size))<=2,`${kind} vertical jump at ${x},${y}`);
+  }
+ }
+ const manifest={schemaVersion:1,atlas:{path:'/atlas',rolesMaskPath:'/roles',columns:1,rows:1,tileSize:1},facades:[],surfaces:[
+  {slotKey:'surfaces/yard',path:'/yard',repeatMetres:8},
+  {slotKey:'surfaces/gravel',path:'/gravel',repeatMetres:4},
+ ]};
+ const noisy=size=>{const data=new Uint8Array(size*size*4);for(let i=0;i<size*size;i++){const v=(i%2)?220:60;data[i*4]=v;data[i*4+1]=v;data[i*4+2]=v;data[i*4+3]=255;}return {data,width:size,height:size};};
+ const options={fetcher:async()=>({ok:true,json:async()=>manifest,blob:async()=>'ok'}),decodeImage:async(_,path)=>path==='/roles'?{data:new Uint8Array([0,0,0,255]),width:1,height:1}:noisy(path==='/yard'?128:path==='/gravel'?64:1)};
+ await palette.loadExternalTextures(options);
+ assert.deepEqual(palette.getPixels('yard').data,surfacePixels('yard').data);
+ assert.deepEqual(palette.getPixels('gravel').data,surfacePixels('gravel').data);
+ await palette.loadExternalTextures({...options,externalGround:true});
+ assert.notDeepEqual(palette.getPixels('yard').data,surfacePixels('yard').data);
+});

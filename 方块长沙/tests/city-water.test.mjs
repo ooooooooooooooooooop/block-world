@@ -399,3 +399,20 @@ test('city-water 有限局部涟漪：闲置 0 绘制、共享环形几何、204
   assert.equal(water.emitRipple({ x: worldX, y: worldY, z: worldZ }), false);
   assert.equal(water.getRippleState().drawCalls, 0);
 });
+
+test('city-water H1 反过曝门禁：收紧太阳高光瓣、压制平面高光尖峰并保留微澜碎金', () => {
+  assert.ok(WATER_PALETTE.morning.glintPower >= 180 && WATER_PALETTE.morning.glintStrength <= 0.5);
+  assert.ok(WATER_PALETTE.day.glintPower >= 180 && WATER_PALETTE.day.glintStrength <= 0.4);
+  const water = createCityWater({ material: new THREE.MeshLambertMaterial(), quality: 'high' });
+  try {
+    const shader = compileLambert(water.material).fragmentShader;
+    assert.match(shader, /uHaloStrength \* 0\.42/);
+    assert.match(shader, /float planarLuma = dot\(planarColor/);
+    assert.match(shader, /smoothstep\(0\.012, 0\.056, abs\(wAcrossError\)\)/);
+    assert.match(shader, /float wGlintFresnel = mix\(/);
+    assert.match(shader, /float wGlint = wGlintRaw \/ \(1\.0 \+ wGlintRaw \*/);
+    assert.match(shader, /float wChop = mix\(/);
+  } finally {
+    water.dispose();
+  }
+});

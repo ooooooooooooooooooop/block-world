@@ -487,15 +487,15 @@ export function createRoadWetness({quality='low', mobile=false}={}){
             float roughnessFactor = 1.0;
             if (uRainWetness > 0.0) {
               float levelness = saturate(dot(normal, viewMatrix[1].xyz));
-              ${paving?`float puddleNoise = 0.055 + 0.72 * wetRoadNoise(vWetRoadXZ * vec2(0.24, 0.21))
-                                           + 0.28 * wetRoadNoise(vWetRoadXZ * vec2(0.56, 0.49));
+              ${paving?`float puddleNoise = 0.055 + 0.84 * wetRoadNoise(vWetRoadXZ * vec2(0.24, 0.21))
+                                           + 0.16 * wetRoadNoise(vWetRoadXZ * vec2(0.38, 0.34));
               wetFilm = smoothstep(0.54, 0.68, puddleNoise) * smoothstep(0.87, 0.995, levelness);
               wetFilm = smoothstep(0.06, 0.94, wetFilm);
               diffuseColor.rgb *= 1.0 - uRainWetness * (mix(0.33, 0.44, wetFilm)
                                                       + stoneJoint * mix(0.13, 0.07, wetFilm));
               roughnessFactor = mix(1.0, 0.16, uRainWetness * wetFilm);`:
-              `float broadFilm = 0.68 * wetRoadNoise(vWetRoadXZ * vec2(0.14, 0.11))
-                              + 0.32 * wetRoadNoise(vWetRoadXZ * vec2(0.42, 0.37));
+              `float broadFilm = 0.82 * wetRoadNoise(vWetRoadXZ * vec2(0.14, 0.11))
+                              + 0.18 * wetRoadNoise(vWetRoadXZ * vec2(0.28, 0.25));
               wetFilm = smoothstep(0.38, 0.63, broadFilm) * smoothstep(0.55, 0.92, levelness);
               float puddleEdge = clamp(wetPixel * 0.07, 0.012, 0.09);
               skyPuddle = smoothstep(0.56 - puddleEdge, 0.56 + puddleEdge, broadFilm)
@@ -503,9 +503,9 @@ export function createRoadWetness({quality='low', mobile=false}={}){
               diffuseColor.rgb *= 1.0 - uRainWetness * ${ground?'mix(0.23, 0.38, broadFilm)':'mix(0.28, 0.36, wetFilm)'};
               roughnessFactor = mix(1.0, ${ground?'mix(0.78, 0.55, wetFilm)':'mix(0.34, 0.10, wetFilm)'}, uRainWetness);`}
               float shimmerFade = (1.0 - smoothstep(0.06, 0.32, wetPixel)) * wetFilm;
-              float microA = wetRoadNoise(vWetRoadXZ * 3.1 + vec2(uRainRippleTime * 0.55, -uRainRippleTime * 0.41));
-              float microB = wetRoadNoise(vWetRoadXZ * 5.7 - vec2(uRainRippleTime * 0.37, uRainRippleTime * 0.51));
-              wetMicroSheen = shimmerFade * (0.5 + 0.5 * (microA * 0.6 + microB * 0.4));
+              float microA = wetRoadNoise(vWetRoadXZ * 1.45 + vec2(uRainRippleTime * 0.42, -uRainRippleTime * 0.31));
+              float microB = wetRoadNoise(vWetRoadXZ * 2.35 - vec2(uRainRippleTime * 0.29, uRainRippleTime * 0.37));
+              wetMicroSheen = shimmerFade * (0.5 + 0.5 * (microA * 0.65 + microB * 0.35));
             }
             #include <lights_lambert_fragment>
             material.wetRoughness = roughnessFactor;`)
@@ -521,7 +521,7 @@ export function createRoadWetness({quality='low', mobile=false}={}){
               #if NUM_HEMI_LIGHTS > 0
                 reflectedSky = hemisphereLights[0].skyColor;
               #endif`}
-              float microGlint = 0.93 + 0.42 * wetMicroSheen;
+              float microGlint = 0.96 + 0.22 * wetMicroSheen;
               ${paving?`// Keep the reflected sky inside the puddle mask, including the direct glint.
               vec3 puddleSky = reflectedSky * vec3(0.62, 0.82, 1.04);
               vec3 sheen = puddleSky * (0.14 + 0.28 * wetFresnel) * microGlint
@@ -537,17 +537,21 @@ export function createRoadWetness({quality='low', mobile=false}={}){
               outgoingLight += uRainWetness * min(sheen, vec3(${ground?'0.09':'0.38'}) + 0.24 * skyPuddle);`}
               ${coloredReflection?`
               float reflectionFilm = smoothstep(0.06, 0.62, wetFilm);
-              float brokenReflection = mix(0.53, 1.23, wetRoadNoise(vWetRoadXZ * vec2(1.9, 2.2)) * 0.75 + 0.25);
+              float brokenReflection = mix(0.80, 1.10, wetRoadNoise(vWetRoadXZ * vec2(0.75, 0.85)) * 0.75 + 0.25);
+              float nearAnalyticWeight = 1.0 - smoothstep(24.0, 48.0, wetViewDist);
               if (uRoadSSR < 0.5) outgoingLight += uRainWetness * reflectionFilm * (0.44 + 0.56 * wetDistFade)
+                * wetRoadReflectedLights(normal, wetFresnel, roughnessFactor, microGlint * brokenReflection);
+              else if (nearAnalyticWeight > 0.001) outgoingLight += uRainWetness * reflectionFilm * nearAnalyticWeight * (0.44 + 0.56 * wetDistFade)
                 * wetRoadReflectedLights(normal, wetFresnel, roughnessFactor, microGlint * brokenReflection);
               outgoingLight += uRainWetness * reflectionFilm * wetDistFade * reflectedSky * 0.21;`:''}
             }`);
         if(screenReflection)shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
             #include <opaque_fragment>
-            float puddleMask = ${paving?'wetFilm':'max(skyPuddle,0.22*wetFilm)'};
+            float puddleDist = length(vViewPosition);
+            float puddleMask = ${paving?'wetFilm':'max(skyPuddle,0.22*wetFilm)'}*smoothstep(24.0,48.0,puddleDist);
             float puddleView = 0.12+0.62*pow(1.0-saturate(dot(normal,geometryViewDir)),2.5);
             gl_FragColor.a = 1.0-uRoadSSR*uRainWetness*puddleMask*puddleView
-              *(1.0-smoothstep(70.0,185.0,length(vViewPosition)));`);
+              *(1.0-smoothstep(70.0,185.0,puddleDist));`);
       };
       return material;
     },

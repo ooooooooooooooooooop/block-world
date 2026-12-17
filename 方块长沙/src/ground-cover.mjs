@@ -120,6 +120,35 @@ export function coverIndexTexture(cover){
  return t;
 }
 
+// Smooth out excessive pixel-to-pixel photo grain in cover tiles while leaving
+// clean procedural or solid-tone inputs untouched.
+function denoiseCoverPixels(rgba,size){
+ let lapSum=0;
+ const isPow2=(size&(size-1))===0;
+ const idx=(x,y)=>((isPow2?(y&size-1):(y+size)%size)*size+(isPow2?(x&size-1):(x+size)%size))*4;
+ const luma=(x,y)=>{const i=idx(x,y);return .2126*rgba[i]+.7152*rgba[i+1]+.0722*rgba[i+2];};
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const c=luma(x,y);
+  const l=luma(x-1,y)+luma(x+1,y)+luma(x,y-1)+luma(x,y+1)-4*c;
+  lapSum+=l*l;
+ }
+ if(lapSum/(size*size)<18)return rgba;
+ let cur=new Uint8Array(rgba), tmp=new Uint8Array(rgba.length);
+ for(let pass=0;pass<3;pass++){
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+   const o=idx(x,y), a=idx(x-1,y), b=idx(x+1,y);
+   for(let c=0;c<3;c++)tmp[o+c]=(cur[a+c]+2*cur[o+c]+cur[b+c]+2)>>2;
+   tmp[o+3]=255;
+  }
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+   const o=idx(x,y), a=idx(x,y-1), b=idx(x,y+1);
+   for(let c=0;c<3;c++)cur[o+c]=(tmp[a+c]+2*tmp[o+c]+tmp[b+c]+2)>>2;
+   cur[o+3]=255;
+  }
+ }
+ return cur;
+}
+
 // Stack the cover looks into one array texture at one texel density. A
 // smaller source tile is repeated to the common size when its metre repeat
 // scales by the same factor, so every layer keeps the same pixels per metre.
@@ -129,8 +158,9 @@ export function coverArrayTexture(surfacePixels){
  const data=new Uint8Array(size*size*4*looks.length);
  sources.forEach((p,i)=>{
   const k=size/p.size;if(!Number.isInteger(k)||Math.abs(p.repeatMetres*k-repeat)>1e-9)throw new RangeError('Cover textures must share texel density: '+looks[i].texture);
+  const src=denoiseCoverPixels(p.data,p.size);
   const table=srgbTintLUT(looks[i].tint);
-  for(let y=0;y<size;y++)for(let x=0;x<size;x++){const o=((y%p.size)*p.size+(x%p.size))*4,d=((i*size+y)*size+x)*4;for(let c=0;c<3;c++)data[d+c]=table[c][p.data[o+c]];data[d+3]=255;}
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){const o=((y%p.size)*p.size+(x%p.size))*4,d=((i*size+y)*size+x)*4;for(let c=0;c<3;c++)data[d+c]=table[c][src[o+c]];data[d+3]=255;}
  });
  const t=new THREE.DataArrayTexture(data,size,size,looks.length);
  t.colorSpace=THREE.SRGBColorSpace;t.magFilter=THREE.LinearFilter;t.minFilter=THREE.LinearMipmapLinearFilter;t.generateMipmaps=true;
@@ -146,8 +176,9 @@ export function refreshCoverArrayTexture(arrayTexture,getPixels){
  const data=arrayTexture.image.data;
  sources.forEach((p,i)=>{
   const k=size/p.size;if(!Number.isInteger(k)||Math.abs(p.repeatMetres*k-repeat)>1e-9)throw new RangeError('Cover textures must share texel density: '+looks[i].texture);
+  const src=denoiseCoverPixels(p.data,p.size);
   const table=srgbTintLUT(looks[i].tint);
-  for(let y=0;y<size;y++)for(let x=0;x<size;x++){const o=((y%p.size)*p.size+(x%p.size))*4,d=((i*size+y)*size+x)*4;for(let c=0;c<3;c++)data[d+c]=table[c][p.data[o+c]];data[d+3]=255;}
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){const o=((y%p.size)*p.size+(x%p.size))*4,d=((i*size+y)*size+x)*4;for(let c=0;c<3;c++)data[d+c]=table[c][src[o+c]];data[d+3]=255;}
  });
  arrayTexture.userData.repeatMetres=repeat;arrayTexture.needsUpdate=true;
  return arrayTexture;
@@ -178,6 +209,23 @@ export function coverMaterial(arrayTexture,cover,entry,{createMaterial=createCit
     vec2 lookup=vCoverXZ+vec2(coverPatch,crossPatch)*coverCell*.24;
     float coverLayer=floor(texture2D(coverIndex,clamp(lookup/coverChunk,0.0,0.99999)).r*255.0+.5);
     vec3 ground=texture(coverArray,vec3(groundWorld/coverRepeat,coverLayer)).rgb;
+    vec2 coverFw=fwidth(groundWorld);
+    float coverDetailFade=1.0-smoothstep(.05,.34,max(coverFw.x,coverFw.y));
+    float builtMask=smoothstep(3.5,3.7,coverLayer)*(1.0-smoothstep(4.3,4.5,coverLayer));
+    if(builtMask>.001 && coverDetailFade>.001){
+      vec2 slabGrid=vec2(groundWorld.x+.5*mod(floor(groundWorld.y*2.0),2.0),groundWorld.y*2.0);
+      vec2 slabDist=abs(fract(slabGrid+.5)-.5);
+      vec2 slabFw=max(vec2(coverFw.x,coverFw.y*2.0),vec2(.002));
+      float slabSeam=max(1.0-smoothstep(.018,.018+slabFw.x*1.4,slabDist.x),1.0-smoothstep(.036,.036+slabFw.y*1.4,slabDist.y))*coverDetailFade;
+      vec2 slabId=floor(slabGrid);
+      float slabTone=sin(dot(slabId,vec2(1.73,2.41)))*cos(dot(slabId,vec2(.89,-1.37)));
+      ground*=mix(1.0,1.0-.085*slabSeam+.022*slabTone*coverDetailFade,builtMask);
+    }
+    float earthMask=smoothstep(4.5,4.7,coverLayer)*(1.0-smoothstep(6.3,6.5,coverLayer));
+    if(earthMask>.001 && coverDetailFade>.001){
+      float earthUndulate=sin(dot(groundWorld,vec2(.42,-.31))+.8*coverPatch)*coverDetailFade;
+      ground*=mix(1.0,1.0+.024*earthUndulate,earthMask);
+    }
     ${margins?'float shore=texture2D(coverMargins,vCoverXZ/coverChunk).g; ground=mix(ground,vec3(.235,.206,.146),smoothstep(.06,.72,shore*(.96+.12*coverPatch))*.65);':''}
     diffuseColor.rgb*=ground*(1.0+.024*coverPatch+.016*crossPatch);`);
  };

@@ -55,9 +55,10 @@ export function surfacePixels(kind) {
       if(band%2)c=c.map(n=>n-8);
     } else if(kind==='yard') {
       // Coarse built cover supplies no lawn layout or paving-joint evidence.
-      // Quiet pixel grain is an authored neutral base; mapped finishes override it.
-      const v=Math.floor(hash(Math.floor(x/4),Math.floor(y/4))*8);
-      c=[151+v,149+v,142+v];
+      // Smooth low-frequency neutral mineral tone avoids stretched hash noise.
+      const ax=x*2*Math.PI/size, ay=y*2*Math.PI/size;
+      const v=Math.round(2.5*Math.sin(ax+ay)+1.5*Math.cos(ay-ax));
+      c=[155+v,154+v,150+v];
     } else if(kind==='soffit') {
       // Original painted-coffer family, in half-metre bays. This is a
       // reference estimate, not a reproduction of a historic ceiling image.
@@ -92,8 +93,9 @@ export function surfacePixels(kind) {
       const v=Math.floor(hash(Math.floor((x+(course%2)*16)/32),course)*14);
       c=joint?[112,114,108]:[150+v,148+v,138+v];
     } else if(kind==='gravel') {
-      const v=Math.floor(hash(Math.floor(x/2),Math.floor(y/2))*12);
-      c=[156+v,153+v,140+v];
+      const ax=x*2*Math.PI/size, ay=y*2*Math.PI/size;
+      const v=Math.round(3.0*Math.sin(ax*2+ay)+2.0*Math.cos(ay*2-ax));
+      c=[159+v,157+v,149+v];
     } else if(kind==='facade') {
       const window=x>=14&&x<50&&y>=18&&y<49;
       const frame=x>=12&&x<52&&y>=16&&y<51;
@@ -314,15 +316,18 @@ export function createPixelPalette({anisotropy=1,pixelArt=false}={}) {
         if(error)throw error;
         if(image.width!==spec[0]||image.height!==spec[0])throw new Error(`${kind}: expected ${spec[0]}×${spec[0]}`);
         const repeatMetres=Number.isFinite(surface.repeatMetres)&&surface.repeatMetres>0?surface.repeatMetres:spec[1];
-        const pixels={data:flipSurfacePixels(image.data,image.width,image.height),width:image.width,height:image.height,size:image.width,repeatMetres};
-        overrides.set(kind,pixels);
-        const existing=textures.get(kind);
-        if(existing) {
-          if(existing.image.width===image.width&&existing.image.height===image.height)existing.image.data.set(pixels.data);
-          else {existing.dispose();existing.image={data:pixels.data,width:image.width,height:image.height};}
-          if(isCleanGround(kind))existing.repeat.setScalar(existing.userData.repeatMetres/repeatMetres);
-          else existing.userData.repeatMetres=repeatMetres;
-          existing.needsUpdate=true;
+        const cleanProceduralGround=!externalGround&&(kind==='yard'||kind==='gravel');
+        if(!cleanProceduralGround) {
+          const pixels={data:flipSurfacePixels(image.data,image.width,image.height),width:image.width,height:image.height,size:image.width,repeatMetres};
+          overrides.set(kind,pixels);
+          const existing=textures.get(kind);
+          if(existing) {
+            if(existing.image.width===image.width&&existing.image.height===image.height)existing.image.data.set(pixels.data);
+            else {existing.dispose();existing.image={data:pixels.data,width:image.width,height:image.height};}
+            if(isCleanGround(kind))existing.repeat.setScalar(existing.userData.repeatMetres/repeatMetres);
+            else existing.userData.repeatMetres=repeatMetres;
+            existing.needsUpdate=true;
+          }
         }
         loaded++;
       } catch(error) {console.warn('外部表面材质已跳过：',error.message);}

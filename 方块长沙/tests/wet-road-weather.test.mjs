@@ -135,3 +135,23 @@ test('ten road batch unloads release geometry and retain shared material until s
   weather.dispose();
   assert.equal(materialDisposals,1);
 });
+
+test('R4 雨夜湿路水洼抑制近场 SSR 锯齿棋盘格并平滑低频扰动核', t => {
+  const weather = createCityWeather(new THREE.Scene(), { quality: 'high' });
+  const paving = weather.roadWetness.apply(new THREE.MeshLambertMaterial(), {
+    texture: 'paving',
+    reflections: true,
+    uCitySunDirection: { value: new THREE.Vector3(0, 1, 0) },
+    uCityNight: { value: 1 },
+    uFacadeSkyTop: { value: new THREE.Color(0x0c142b) },
+    uFacadeSkyHorizon: { value: new THREE.Color(0x304266) },
+  });
+  t.after(() => { paving.dispose(); weather.dispose(); });
+  const { fragmentShader } = compile(paving);
+  assert.match(fragmentShader, /wetRoadNoise\(vWetRoadXZ \* vec2\(0\.38, 0\.34\)\)/);
+  assert.match(fragmentShader, /wetRoadNoise\(vWetRoadXZ \* 1\.45/);
+  assert.match(fragmentShader, /wetRoadNoise\(vWetRoadXZ \* 2\.35/);
+  assert.match(fragmentShader, /float nearAnalyticWeight = 1\.0 - smoothstep\(24\.0, 48\.0, wetViewDist\)/);
+  assert.match(fragmentShader, /puddleMask = wetFilm\*smoothstep\(24\.0,48\.0,puddleDist\)/);
+  assert.doesNotMatch(fragmentShader, /vWetRoadXZ \* 5\.7/);
+});

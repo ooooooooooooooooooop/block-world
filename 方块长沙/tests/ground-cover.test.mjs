@@ -72,3 +72,37 @@ test('coarse crop cover preserves classification without inventing metre furrows
  const cover=readGroundCover(payload([[3,4]]),16),m=coverMaterial(a,cover,{originX:0,originZ:0});assert.equal(cover.layerAt(1,1),'crop');assert.equal(m.userData.groundCoverAppearance.crop.sourceClassRetained,true);assert.equal(m.userData.groundCoverAppearance.crop.fieldRowsInferred,false);
  const explicit=surfacePixels('crop');assert.ok(Array.from({length:explicit.data.length/4},(_,i)=>explicit.data[i*4]>explicit.data[i*4+1]).some(Boolean),'Explicit observed crop surface remains available');m.dispose();a.dispose();
 });
+
+test('R3 地表降噪过滤高频杂点并在建成/裸土层生成抗锯齿石板接缝与低频微起伏',()=>{
+ const lapEnergy=(rgba,size)=>{
+  let sum=0;
+  const lum=(x,y)=>{const i=(((y+size)%size)*size+((x+size)%size))*4;return .2126*rgba[i]+.7152*rgba[i+1]+.0722*rgba[i+2];};
+  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+   const l=lum(x-1,y)+lum(x+1,y)+lum(x,y-1)+lum(x,y+1)-4*lum(x,y);
+   sum+=l*l;
+  }
+  return sum/(size*size);
+ };
+ const noisyYard=()=>{
+  const base=surfacePixels('yard'),data=new Uint8Array(base.data.length);
+  for(let y=0;y<base.size;y++)for(let x=0;x<base.size;x++){
+   const i=(y*base.size+x)*4,v=((x+y)%2)?195:115;
+   data[i]=v;data[i+1]=v-6;data[i+2]=v-14;data[i+3]=255;
+  }
+  return {...base,data};
+ };
+ const noisy=noisyYard(),beforeEnergy=lapEnergy(noisy.data,noisy.size);
+ const array=coverArrayTexture(kind=>kind==='yard'?noisy:surfacePixels(kind));
+ const builtStart=COVER_LAYERS.indexOf('built')*array.image.width*array.image.height*4;
+ const builtLayer=array.image.data.subarray(builtStart,builtStart+array.image.width*array.image.height*4);
+ const afterEnergy=lapEnergy(builtLayer,array.image.width);
+ assert.ok(afterEnergy<beforeEnergy*0.15,`expected denoised cover energy ${afterEnergy} << ${beforeEnergy}`);
+ const cover=readGroundCover(payload([[4,4]]),16),material=coverMaterial(array,cover,{originX:0,originZ:0});
+ const shader={uniforms:{},vertexShader:'#include <begin_vertex>',fragmentShader:'#include <map_fragment>'};
+ material.onBeforeCompile(shader);
+ assert.match(shader.fragmentShader,/slabSeam/);
+ assert.match(shader.fragmentShader,/fwidth\(groundWorld\)/);
+ assert.match(shader.fragmentShader,/earthUndulate/);
+ assert.doesNotMatch(shader.fragmentShader,/groundHash|speckle|grit/);
+ material.dispose();array.dispose();
+});
