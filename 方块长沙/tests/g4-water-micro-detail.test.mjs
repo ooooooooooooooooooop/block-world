@@ -33,6 +33,31 @@ function countPointLights(object3d) {
   return count;
 }
 
+function trackInstancedMeshDisposals(root) {
+  const meshes = root.children.filter((child) => child && child.isInstancedMesh);
+  let methodCalls = 0;
+  let disposeEvents = 0;
+  for (const mesh of meshes) {
+    mesh.addEventListener('dispose', () => {
+      disposeEvents += 1;
+    });
+    const origDispose = mesh.dispose.bind(mesh);
+    mesh.dispose = () => {
+      methodCalls += 1;
+      return origDispose();
+    };
+  }
+  return {
+    meshCount: meshes.length,
+    get methodCalls() {
+      return methodCalls;
+    },
+    get disposeEvents() {
+      return disposeEvents;
+    },
+  };
+}
+
 test('G4 water micro detail shaders encode voxel rain ripples, Kelvin V-wakes, and wind-sheared neon streaks', () => {
   assert.equal(G4_WATER_MICRO_VERSION, 1);
   assert.match(G4_WATER_RIPPLE_WAKE_VERTEX_SHADER, /attribute vec4 aState/);
@@ -229,7 +254,11 @@ test('quality downgrade to low releases GPU buffers with 0 draw calls, and upgra
   assert.equal(mediumEv.activeNeonStreaks, G4_WATER_MICRO_QUALITY_TIERS.medium.maxNeonStreaks);
 
   // Downgrade to low -> 0 drawCalls, 0 allocatedBytes, hidden & released
+  const lowDisposeTracker = trackInstancedMeshDisposals(waterDetail.root);
+  assert.equal(lowDisposeTracker.meshCount, 2);
   waterDetail.setQuality('low');
+  assert.equal(lowDisposeTracker.methodCalls, 2);
+  assert.equal(lowDisposeTracker.disposeEvents, 2);
   waterDetail.update(0.05, {
     time: 1.2,
     isRainNight: true,
@@ -283,7 +312,12 @@ test('dispose() detaches from scene, zeroes all telemetry, and stays idempotent'
   assert.ok(waterDetail.evidence().allocatedBytes > 0);
   assert.equal(waterDetail.evidence().attached, true);
 
+  const disposeTracker = trackInstancedMeshDisposals(waterDetail.root);
+  assert.equal(disposeTracker.meshCount, 2);
+
   waterDetail.dispose();
+  assert.equal(disposeTracker.methodCalls, 2);
+  assert.equal(disposeTracker.disposeEvents, 2);
   assert.equal(scene.children.includes(waterDetail.root), false);
 
   const afterDispose = waterDetail.evidence();

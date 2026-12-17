@@ -476,6 +476,7 @@ export function createG4WaterMicroDetail(options = {}) {
   function releaseGpuResources() {
     if (rippleWakeMesh) {
       root.remove(rippleWakeMesh);
+      rippleWakeMesh.dispose();
       rippleWakeMesh = null;
     }
     if (rippleWakeGeometry) {
@@ -491,6 +492,7 @@ export function createG4WaterMicroDetail(options = {}) {
 
     if (neonStreakMesh) {
       root.remove(neonStreakMesh);
+      neonStreakMesh.dispose();
       neonStreakMesh = null;
     }
     if (neonStreakGeometry) {
