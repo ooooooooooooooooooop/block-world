@@ -120,12 +120,16 @@ test('standalone entries serve health, load official keys, guard control paths a
     seed.close();
     const account = await start(t, 'server/account/start-account.mjs', { ACCOUNT_HOST: '127.0.0.1', ACCOUNT_PORT: '0',
       ACCOUNT_DB_PATH: dbPath, BETA_MODE: 'invite', BETA_CAP: '200', ALLOWED_ORIGINS: origin });
-    assert.deepEqual(await (await fetch(`${account.base}/v1/health`)).json(), { ok: true });
+    const accountHealth = await (await fetch(`${account.base}/v1/health`)).json();
+    assert.equal(accountHealth.ok, true);
+    assert.equal(accountHealth.serviceName, 'account');
     const city = await start(t, 'server/city/start-city.mjs', { CITY_HOST: '127.0.0.1', CITY_PORT: '0',
       CITY_AUDIENCE: audience, ENABLED_CITIES: 'changsha,demo', ALLOW_GUESTS: 'false',
       ACCOUNT_PUBLIC_KEY_PEM: '', ACCOUNT_PUBLIC_KEY_URL: `${account.base}/v1/public-key`, ALLOWED_ORIGINS: origin,
       OUTBOX_PATH: join(temp, 'outbox.json'), LINE_CAP: '30', MAX_CONNECTIONS: '120' });
-    assert.deepEqual(await (await fetch(`${city.base}/health`)).json(), { ok: true });
+    const cityHealth = await (await fetch(`${city.base}/health`)).json();
+    assert.equal(cityHealth.ok, true);
+    assert.equal(cityHealth.serviceName, 'city');
     assert.equal((await fetch(`${city.base}/city`)).status, 426);
     for (const path of ['/__game_lan', '/__lan']) {
       assert.equal((await fetch(`${city.base}${path}`)).status, 404);

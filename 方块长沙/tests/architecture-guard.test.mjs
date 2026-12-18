@@ -9,6 +9,7 @@ import {
   DEFAULT_PROJECT_ROOT,
   POINT_LIGHT_BASELINE_MAX,
   runArchitectureGuard,
+  writeArchitectureBaseline,
 } from "../scripts/guard/architecture-guard.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -255,10 +256,150 @@ test("CLI exits 0 on clean project and exits 1 with rule ID, file, and line on v
   assert.match(badCli.stderr, /src\/render\/light\.mjs:1/);
 });
 
+test("A5 allows frozen baseline legacy cycles, tracks shrinkage, and blocks any new repo cycle", (t) => {
+  const root = createTempProject(t);
+  writeFile(root, "src/legacy-a.mjs", "import { b } from './legacy-b.mjs';\nexport const a = () => b;\n");
+  writeFile(root, "src/legacy-b.mjs", "import { a } from './legacy-a.mjs';\nexport const b = () => a;\n");
+
+  // Without baseline, legacy cycle is blocked by A5
+  const unbaselined = runArchitectureGuard({ rootDir: root });
+  assert.equal(unbaselined.ok, false);
+  const a5Initial = unbaselined.violations.filter((v) => v.rule === "A5-repo-cycle");
+  assert.equal(a5Initial.length, 1, JSON.stringify(a5Initial));
+  assert.equal(unbaselined.baselineCycles, 0);
+
+  // Freeze existing cycle via CLI --write-baseline
+  const writeCli = runCli(["--root", root, "--write-baseline"]);
+  assert.equal(writeCli.status, 0, writeCli.stderr);
+  assert.match(writeCli.stdout, /WROTE baseline=scripts\/guard\/architecture-baseline\.json cycles=1/);
+
+  // Frozen legacy cycle is now allowed and counted in baselineCycles
+  const frozenOk = runArchitectureGuard({ rootDir: root });
+  assert.equal(frozenOk.ok, true, JSON.stringify(frozenOk.violations));
+  assert.equal(frozenOk.baselineLoaded, true);
+  assert.equal(frozenOk.baselineCycles, 1);
+
+  // Adding a new cycle is strictly blocked
+  writeFile(root, "src/legacy-c.mjs", "import { d } from './legacy-d.mjs';\nexport const c = () => d;\n");
+  writeFile(root, "src/legacy-d.mjs", "import { c } from './legacy-c.mjs';\nexport const d = () => c;\n");
+  const withNewCycle = runArchitectureGuard({ rootDir: root });
+  assert.equal(withNewCycle.ok, false);
+  const a5New = withNewCycle.violations.filter((v) => v.rule === "A5-repo-cycle");
+  assert.equal(a5New.length, 1, JSON.stringify(a5New));
+  assert.match(a5New[0].message, /src\/legacy-c\.mjs/);
+  assert.equal(withNewCycle.baselineCycles, 1);
+
+  // Removing the new cycle and breaking the old cycle reduces baselineCycles to 0
+  writeFile(root, "src/legacy-d.mjs", "export const d = () => 1;\n");
+  writeFile(root, "src/legacy-b.mjs", "export const b = () => 2;\n");
+  const afterFix = runArchitectureGuard({ rootDir: root });
+  assert.equal(afterFix.ok, true, JSON.stringify(afterFix.violations));
+  assert.equal(afterFix.baselineCycles, 0);
+});
+
+test("A6 blocks direct/transitive Three.js imports in server closures and hard-locks account-service", (t) => {
+  const root = createTempProject(t);
+  writeFile(root, "src/shared-render-helper.mjs", "import * as THREE from 'three';\nexport const v = new THREE.Vector3();\n");
+  writeFile(root, "src/shared-addon.mjs", "export async function load() { return import('three/addons/loaders/GLTFLoader.js'); }\n");
+  writeFile(root, "server/city/city-gateway.mjs", "import { v } from '../../src/shared-render-helper.mjs';\nexport const gateway = () => v;\n");
+  writeFile(root, "server/account/account-service.mjs", "import { load } from '../../src/shared-addon.mjs';\nexport const acct = () => load;\n");
+  // Test file under server/ must be ignored
+  writeFile(root, "server/account/account-service.test.mjs", "import * as THREE from 'three';\nexport const t = THREE;\n");
+
+  const res = runArchitectureGuard({ rootDir: root });
+  assert.equal(res.ok, false);
+  const a6 = res.violations.filter((v) => v.rule === "A6-server-three-import");
+  assert.equal(a6.length, 2, JSON.stringify(a6));
+  assert.equal(res.serverThreeViolations, 2);
+  assert.equal(res.accountServiceThreeCount, 1);
+  assert.ok(a6.some((v) => v.message.includes("server/city/city-gateway.mjs") && v.file === "src/shared-render-helper.mjs"));
+  assert.ok(a6.some((v) => v.message.includes("server/account/account-service.mjs") && v.file === "src/shared-addon.mjs"));
+
+  // writeArchitectureBaseline refuses to baseline hard-locked account-service
+  assert.throws(
+    () =>
+      writeArchitectureBaseline({
+        rootDir: root,
+        serverThreeImports: ["server/account/account-service.mjs -> src/shared-addon.mjs (three/addons/loaders/GLTFLoader.js)"],
+      }),
+    /hard-locked/
+  );
+
+  // Even if manually injected into baseline JSON, account-service remains hard-locked and blocked
+  writeFile(
+    root,
+    "scripts/guard/architecture-baseline.json",
+    JSON.stringify(
+      {
+        version: 1,
+        cycles: [],
+        serverThreeImports: [
+          "server/city/city-gateway.mjs -> src/shared-render-helper.mjs (three)",
+          "server/account/account-service.mjs -> src/shared-addon.mjs (three/addons/loaders/GLTFLoader.js)",
+        ],
+      },
+      null,
+      2
+    ) + "\n"
+  );
+  const resWithManualBaseline = runArchitectureGuard({ rootDir: root });
+  assert.equal(resWithManualBaseline.ok, false);
+  const a6After = resWithManualBaseline.violations.filter((v) => v.rule === "A6-server-three-import");
+  assert.equal(a6After.length, 2, JSON.stringify(a6After));
+  assert.ok(a6After.some((v) => /server\/account\/account-service\.mjs/.test(v.message)));
+  assert.ok(a6After.some((v) => /server\/city\/city-gateway\.mjs/.test(v.message)));
+  assert.equal(resWithManualBaseline.serverThreeBaselineCount, 0);
+  assert.equal(resWithManualBaseline.serverThreeViolations, 2);
+});
+
+test("A5 and A6 catch whitespace-free import{Scene}from'three' and export{x}from'./b.mjs'", (t) => {
+  const root = createTempProject(t);
+  writeFile(root, "server/account/tight.mjs", "import{Scene}from'three';\nexport const s=Scene;\n");
+  writeFile(root, "src/tight-a.mjs", "import{b}from'./tight-b.mjs';\nexport const a=b;\n");
+  writeFile(root, "src/tight-b.mjs", "export{a as b}from'./tight-a.mjs';\n");
+  const res = runArchitectureGuard({ rootDir: root });
+  assert.equal(res.ok, false);
+  assert.ok(res.violations.some((v) => v.rule === "A6-server-three-import" && /tight\.mjs/.test(v.file)));
+  assert.ok(res.violations.some((v) => v.rule === "A5-repo-cycle" && /tight-/.test(v.message)));
+});
+
+test("CLI prints truthful coverage report metrics (layeredCoverage, rootLegacyFiles, baselineCycles, serverThreeViolations)", (t) => {
+  const root = createTempProject(t);
+  writeFile(root, "src/core/a.mjs", "export const a = 1;\n");
+  writeFile(root, "src/world/b.mjs", "export const b = 2;\n");
+  writeFile(root, "src/legacy-1.mjs", "export const l1 = 1;\n");
+  writeFile(root, "src/legacy-2.mjs", "export const l2 = 2;\n");
+  writeFile(root, "src/legacy-3.mjs", "export const l3 = 3;\n");
+  writeFile(root, "server/account/account-service.mjs", "export const ok = true;\n");
+
+  const result = runArchitectureGuard({ rootDir: root });
+  assert.equal(result.ok, true);
+  assert.equal(result.checkedFiles, 5);
+  assert.equal(result.layeredFiles, 2);
+  assert.equal(result.rootLegacyFiles, 3);
+  assert.equal(result.layeredCoverage, "2/5 (40.00%)");
+  assert.equal(result.serverFilesChecked, 1);
+  assert.equal(result.baselineCycles, 0);
+  assert.equal(result.serverThreeViolations, 0);
+
+  const cli = runCli(["--root", root]);
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.match(cli.stdout, /layeredCoverage=2\/5 \(40\.00%\)/);
+  assert.match(cli.stdout, /rootLegacyFiles=3/);
+  assert.match(cli.stdout, /baselineCycles=0/);
+  assert.match(cli.stdout, /serverThreeViolations=0/);
+});
+
 test("Real repository 方块长沙 passes full read-only architecture guard with zero false positives", () => {
   const result = runArchitectureGuard({ rootDir: DEFAULT_PROJECT_ROOT });
   assert.equal(result.ok, true, JSON.stringify(result.violations, null, 2));
   assert.equal(result.violations.length, 0);
-  assert.ok(result.checkedFiles >= 300, `expected >=300 src/*.mjs files, got ${result.checkedFiles}`);
+  assert.equal(result.baselineLoaded, true, "real repo should load scripts/guard/architecture-baseline.json");
+  assert.ok(result.checkedFiles >= 350, `expected >=350 src/*.mjs files, got ${result.checkedFiles}`);
+  assert.ok(result.serverFilesChecked >= 10, `expected >=10 server/**/*.mjs files, got ${result.serverFilesChecked}`);
+  assert.equal(result.rootLegacyFiles, result.checkedFiles - result.layeredFiles);
+  assert.equal(result.baselineCycles, 0);
+  assert.equal(result.serverThreeViolations, 0);
+  assert.equal(result.accountServiceThreeCount, 0, "server/account/account-service.mjs closure must stay strictly 0 Three.js");
   assert.equal(result.pointLightCount, 0, "real repo baseline should have 0 PointLight instantiations");
 });

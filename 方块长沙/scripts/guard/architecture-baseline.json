@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "frozenAt": "2026-12-18",
+  "note": "Frozen legacy baseline for full-repo circular dependencies (A5) and server Three.js closure exceptions (A6). New additions outside this baseline are blocked; server/account/account-service.mjs is hard-locked to 0 exceptions.",
+  "cycles": [],
+  "serverThreeImports": [
+    "server/room-server.mjs -> src/retail-frontage.mjs (three)",
+    "server/room-server.mjs -> src/surface-openings.mjs (three)",
+    "server/room-server.mjs -> src/walk-spaces.mjs (three)"
+  ]
+}

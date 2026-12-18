@@ -1,17 +1,71 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { mkdir, readFile, readdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { isIP } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCityContext, loadCityPack, parseEnabledCities } from '../../src/city-context.mjs';
-import { createCityGateway, HANDSHAKE_BYTES } from './city-gateway.mjs';
+import { formatServiceHealthPayload } from '../../src/core/release-contract.mjs';
+import { CITY_PROTOCOL_VERSION, createCityGateway, HANDSHAKE_BYTES } from './city-gateway.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const guid = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const closeCodes = {PROBE_COMPLETE: 1000, ROOM_LEFT: 1000, SERVER_FULL: 1013, GATEWAY_CLOSED: 1001, MESSAGE_TOO_LARGE: 1009};
 const utf8 = new TextDecoder('utf-8', { fatal: true });
+
+function readJsonFileSync(fileUrl) {
+  try {
+    return JSON.parse(readFileSync(fileUrl, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+const PACKAGE_VERSION = (() => {
+  const pkg = readJsonFileSync(new URL('../../package.json', import.meta.url));
+  return typeof pkg?.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0';
+})();
+
+const BUILD_INFO_COMMIT = (() => {
+  const info = readJsonFileSync(new URL('../../dist/build-info.json', import.meta.url));
+  return typeof info?.commit === 'string' && info.commit.trim() ? info.commit.trim() : null;
+})();
+
+function pickNonEmptyString(...candidates) {
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate.trim();
+    }
+  }
+  return null;
+}
+
+function resolveServiceVersion(explicitVersion) {
+  return (
+    pickNonEmptyString(
+      explicitVersion,
+      process.env.BLOCK_WORLD_VERSION,
+      process.env.RELEASE_VERSION,
+      process.env.APP_VERSION,
+      PACKAGE_VERSION,
+    ) ?? '0.0.0'
+  );
+}
+
+function resolveServiceCommit(explicitCommit) {
+  return (
+    pickNonEmptyString(
+      explicitCommit,
+      process.env.BLOCK_WORLD_COMMIT,
+      process.env.RELEASE_COMMIT,
+      process.env.GIT_COMMIT,
+      process.env.COMMIT_SHA,
+      BUILD_INFO_COMMIT,
+    ) ?? 'unknown'
+  );
+}
 
 export async function readCityDirectory(enabledCities) {
   const entries = await readdir(resolve(root, 'cities'), { withFileTypes: true });
@@ -159,7 +213,12 @@ async function readRoomBody(request) {
   }
 }
 
-export async function listenCity({ host = '127.0.0.1', port = 4181, allowedOrigins = [], trustedRoomProxies = [], ...options }) {
+export async function listenCity({
+  host = '127.0.0.1', port = 4181, allowedOrigins = [], trustedRoomProxies = [],
+  version, commit, protocolVersion = CITY_PROTOCOL_VERSION,
+  dbSchemaVersion = null, dbTarget = null, dbPathFingerprint = null,
+  ...options
+}) {
   const origins = new Set(allowedOrigins);
   const proxies = new Set(trustedRoomProxies);
   if ([...proxies].some(value => !isIP(value))) throw new TypeError('Invalid trusted room proxy address');
@@ -170,6 +229,29 @@ export async function listenCity({ host = '127.0.0.1', port = 4181, allowedOrigi
   const gateway = createCityGateway(options);
   const maxConnections = options.maxConnections ?? 180;
   const httpOptions = { headersTimeout: 5000, requestTimeout: 10000, maxHeaderSize: 8192, connectionsCheckingInterval: 1000 };
+  const enabledCityIds = options.directory ? Object.keys(options.directory).sort() : [];
+  function buildHealthPayload() {
+    const managedRoomsEnabled = Boolean(gateway.rooms);
+    const managedRoomsCreateEnabled = managedRoomsEnabled && (
+      options.managedRooms === true || options.managedRooms?.createEnabled !== false
+    );
+    return formatServiceHealthPayload({
+      serviceName: 'city',
+      version: resolveServiceVersion(version),
+      commit: resolveServiceCommit(commit),
+      protocolVersion,
+      dbSchemaVersion: dbSchemaVersion ?? null,
+      dbTarget: dbTarget ?? null,
+      dbPathFingerprint: dbPathFingerprint ?? null,
+      capabilities: {
+        managedRooms: managedRoomsEnabled,
+        managedRoomsCreate: managedRoomsCreateEnabled,
+        allowGuests: Boolean(options.allowGuests),
+        enabledCities: enabledCityIds,
+        outboxEnabled: Boolean(options.outboxPath),
+      },
+    });
+  }
   async function roomRequest(request, response) {
     const respond = (status, body, headers) => {
       response.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store',
@@ -210,7 +292,7 @@ export async function listenCity({ host = '127.0.0.1', port = 4181, allowedOrigi
     response.writeHead(healthy ? 200 : needsUpgrade ? 426 : 404, {
       'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(needsUpgrade && { Upgrade: 'websocket' }),
     });
-    response.end(JSON.stringify({ ok: healthy }));
+    response.end(JSON.stringify(healthy ? buildHealthPayload() : { ok: false }));
   });
   server.maxConnections = maxConnections + 64;
   const sockets = new Set();

@@ -91,9 +91,9 @@ function setupMockDom(t, { devicePixelRatio = 2 } = {}) {
   return { canvas, sourceModelFactory };
 }
 
-test('welcomePreview keeps and streams all 6 backdrop chunks once -4_1 is ready, and desktop defaults to high quality', async (t) => {
+test('welcomePreview keeps and streams desktop welcome backdrop chunks (-4_0, -5_1) once -4_1 is ready, and desktop defaults to high quality', async (t) => {
   const { canvas, sourceModelFactory } = setupMockDom(t, { devicePixelRatio: 2 });
-  const backdropKeys = ['-4_0', '-5_1', '-3_0', '-4_2', '-5_0', '-3_1'];
+  const backdropKeys = ['-4_0', '-5_1'];
   const chunks = {
     '-4_1': makeTile(-4, 1, 18),
     '-4_0': makeTile(-4, 0, 19),
@@ -123,14 +123,15 @@ test('welcomePreview keeps and streams all 6 backdrop chunks once -4_1 is ready,
   });
   t.after(() => world.dispose());
 
-  // Desktop default quality must be 'high' with DPR up to 1.75 (not degraded to low/medium).
+  // Desktop default quality must be 'high' with DPR capped at 1.5 (not degraded to low/medium).
   assert.equal(world.getQuality(), 'high');
   assert.equal(world.getBetaRenderState().activeQuality, 'high');
-  assert.equal(world.getBetaRenderState().dpr, 1.75);
+  assert.equal(world.getBetaRenderState().dpr, 1.5);
 
   // -4_1 is immediately ready for fast first-frame reveal while backdrop chunks queue in background.
   assert.equal(world.getBetaRenderState().welcomeChunksReady, true);
-  assert.ok(world.getBetaRenderState().inflightChunks >= backdropKeys.length, 'backdrop chunks should be queued for background streaming');
+  const betaState = world.getBetaRenderState();
+  assert.ok(betaState.loadedChunks + betaState.inflightChunks >= 1 + backdropKeys.length, 'backdrop chunks should be loaded or queued for background streaming');
 
   const loadedKeys = () => world.getSceneEvidence().walkSpaces.map((entry) => entry.key);
   for (let i = 0; i < 40; i += 1) {
@@ -278,15 +279,15 @@ test('OSM building name/tags are preserved in entry.buildings and exposed accura
   assert.equal(nearOffice[0].distanceMeters, 5);
 });
 
-test('namedBuildingGrid precomputation and getNearbyBuildingDirectory limit cap (default 8, hard cap 16)', async (t) => {
+test('buildingDirectory delegation and getNearbyBuildingDirectory limit cap (default 8, hard cap 16)', async (t) => {
   const source = await readFile(new URL('../src/world.mjs', import.meta.url), 'utf8');
-  assert.match(source, /entry\.namedBuildingGrid/, 'world.mjs must populate entry.namedBuildingGrid at chunk load');
-  assert.match(source, /cx,\s*cz,[\s\S]*?footprintWidthM,\s*footprintDepthM/, 'namedBuildingGrid must precompute cx, cz, footprintWidthM, footprintDepthM');
+  assert.match(source, /createBuildingDirectory\(/, 'world.mjs must instantiate L3 building-directory.mjs');
+  assert.match(source, /buildingDirectory\.indexChunk\(/, 'world.mjs must index chunks via buildingDirectory.indexChunk');
   const queryBody = source.slice(
     source.indexOf('function getNearbyBuildingDirectory('),
     source.indexOf('// Additional queries preserve the published enumerable control surface.'),
   );
-  assert.match(queryBody, /entry\?\.namedBuildingGrid/, 'getNearbyBuildingDirectory must query namedBuildingGrid buckets');
+  assert.match(queryBody, /buildingDirectory\.queryNearby\(/, 'getNearbyBuildingDirectory must delegate to buildingDirectory.queryNearby');
   assert.doesNotMatch(queryBody, /entry\.buildings/, 'getNearbyBuildingDirectory must not scan entry.buildings');
   assert.doesNotMatch(queryBody, /\.polygon\b/, 'getNearbyBuildingDirectory must not iterate polygon vertices at query time');
 

@@ -27,6 +27,25 @@ export const VALID_CHUNK_PRIORITIES = Object.freeze([
 
 export const POINT_LIGHT_BASELINE_MAX = 0;
 
+export const DEFAULT_BASELINE_REL_PATH = "scripts/guard/architecture-baseline.json";
+
+export const SERVER_HARD_LOCK_ENTRIES = Object.freeze([
+  "server/account/account-service.mjs",
+]);
+
+export const SERVER_HARD_LOCK_PREFIXES = Object.freeze([
+  "server/account/",
+  "server/city/",
+]);
+
+function isHardLockedServerEntry(relPath) {
+  const norm = normalizeRelPath(relPath);
+  return (
+    SERVER_HARD_LOCK_ENTRIES.includes(norm) ||
+    SERVER_HARD_LOCK_PREFIXES.some((prefix) => norm.startsWith(prefix))
+  );
+}
+
 const CORE_DOM_GLOBAL_REGEX =
   /(?<![.$\w])(window|document|navigator|localStorage|sessionStorage|HTMLElement|HTMLCanvasElement|CanvasRenderingContext2D|WebGLRenderingContext|WebGL2RenderingContext|requestAnimationFrame|cancelAnimationFrame|MutationObserver|ResizeObserver|IntersectionObserver|customElements|matchMedia|DOMParser|AudioContext|webkitAudioContext)\b(?!\s*:)/g;
 
@@ -353,9 +372,9 @@ export function extractModuleSpecifiers(source) {
     record(m[2], specOffset, "static-import");
   }
 
-  // 2. Static import with bindings: import a, { b as c } from './foo.mjs'
+  // 2. Static import with bindings: import a, { b as c } from './foo.mjs' (including whitespace-free import{Scene}from'three')
   const boundImportRe =
-    /(?:^|[;\n}])\s*import\s+(?:type\s+)?(?:[\w$*,\s{}]+?)\s+from\s*(['"])([^'"\n]+)\1/g;
+    /(?:^|[;\n}])\s*import(?:\s+|(?=[{*]))(?:type\s+)?(?:[\w$*,\s{}]+?)\s*from\s*(['"])([^'"\n]+)\1/g;
   for (const m of clean.matchAll(boundImportRe)) {
     const specOffset = m.index + m[0].lastIndexOf(m[2]);
     record(m[2], specOffset, "static-import");
@@ -363,7 +382,7 @@ export function extractModuleSpecifiers(source) {
 
   // 3. Static re-export: export { a } from './foo.mjs' / export * from './foo.mjs'
   const reExportRe =
-    /(?:^|[;\n}])\s*export\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\})\s+from\s*(['"])([^'"\n]+)\1/g;
+    /(?:^|[;\n}])\s*export(?:\s+|(?=[{*]))(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\})\s*from\s*(['"])([^'"\n]+)\1/g;
   for (const m of clean.matchAll(reExportRe)) {
     const specOffset = m.index + m[0].lastIndexOf(m[2]);
     record(m[2], specOffset, "static-export");
@@ -390,18 +409,28 @@ export function getLayerForRelPath(relPath) {
   return null;
 }
 
-function collectMjsFiles(dirAbs, rootDir, out = []) {
+function isTestRelPath(relPath) {
+  const norm = normalizeRelPath(relPath);
+  return (
+    /(?:^|\/)(?:__tests__|tests?)\//i.test(norm) ||
+    /\.(?:test|spec)\.(?:mjs|js|cjs)$/i.test(norm)
+  );
+}
+
+function collectMjsFiles(dirAbs, rootDir, out = [], { skipTests = false } = {}) {
   if (!fs.existsSync(dirAbs)) return out;
   const entries = fs.readdirSync(dirAbs, { withFileTypes: true });
   entries.sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
     const full = path.join(dirAbs, entry.name);
     if (entry.isDirectory()) {
-      collectMjsFiles(full, rootDir, out);
+      collectMjsFiles(full, rootDir, out, { skipTests });
     } else if (entry.isFile() && entry.name.endsWith(".mjs")) {
+      const relPath = normalizeRelPath(path.relative(rootDir, full));
+      if (skipTests && isTestRelPath(relPath)) continue;
       out.push({
         absPath: full,
-        relPath: normalizeRelPath(path.relative(rootDir, full)),
+        relPath,
       });
     }
   }
@@ -441,60 +470,250 @@ function isThreeSpecifier(specifier) {
   );
 }
 
-function detectLayerCycles(layeredNodes, adjacency) {
-  const color = new Map(); // 0 = unvisited, 1 = visiting, 2 = done
-  const stack = [];
-  const stackIndex = new Map();
-  const seenCycleKeys = new Set();
-  const cycles = [];
+function detectCycles(nodeSet, adjacency) {
+  const sortedNodes = [...nodeSet].sort();
+  if (sortedNodes.length === 0) return [];
 
-  const sortedNodes = [...layeredNodes].sort();
+  // 1. Find strongly connected components (Tarjan) so cycle discovery is isolated per SCC
+  let nextIndex = 0;
+  const indices = new Map();
+  const lowlink = new Map();
+  const onStack = new Set();
+  const tarjanStack = [];
+  const cyclicSccs = [];
 
-  function dfs(u) {
-    color.set(u, 1);
-    stackIndex.set(u, stack.length);
-    stack.push(u);
+  function strongConnect(v) {
+    indices.set(v, nextIndex);
+    lowlink.set(v, nextIndex);
+    nextIndex += 1;
+    tarjanStack.push(v);
+    onStack.add(v);
 
-    const edges = adjacency.get(u) ?? [];
+    const edges = adjacency.get(v) ?? [];
     for (const edge of edges) {
-      const v = edge.target;
-      if (!layeredNodes.has(v)) continue;
-      const vColor = color.get(v) ?? 0;
-      if (vColor === 0) {
-        dfs(v);
-      } else if (vColor === 1) {
-        const startIdx = stackIndex.get(v);
-        const loopNodes = stack.slice(startIdx);
-        // Canonicalize cycle rotation to avoid duplicate reports for the same cycle
-        let minIdx = 0;
-        for (let i = 1; i < loopNodes.length; i++) {
-          if (loopNodes[i] < loopNodes[minIdx]) minIdx = i;
-        }
-        const canonical = [...loopNodes.slice(minIdx), ...loopNodes.slice(0, minIdx)];
-        const cycleKey = canonical.join(" -> ");
-        if (!seenCycleKeys.has(cycleKey)) {
-          seenCycleKeys.add(cycleKey);
-          cycles.push({
-            file: u,
-            line: edge.line,
-            chain: [...loopNodes, v],
-          });
-        }
+      const w = edge.target;
+      if (!nodeSet.has(w)) continue;
+      if (!indices.has(w)) {
+        strongConnect(w);
+        lowlink.set(v, Math.min(lowlink.get(v), lowlink.get(w)));
+      } else if (onStack.has(w)) {
+        lowlink.set(v, Math.min(lowlink.get(v), indices.get(w)));
       }
     }
 
-    stack.pop();
-    stackIndex.delete(u);
-    color.set(u, 2);
-  }
-
-  for (const node of sortedNodes) {
-    if ((color.get(node) ?? 0) === 0) {
-      dfs(node);
+    if (lowlink.get(v) === indices.get(v)) {
+      const component = [];
+      while (true) {
+        const w = tarjanStack.pop();
+        onStack.delete(w);
+        component.push(w);
+        if (w === v) break;
+      }
+      if (component.length > 1) {
+        cyclicSccs.push(new Set(component));
+      } else {
+        const hasSelfLoop = (adjacency.get(v) ?? []).some((e) => e.target === v);
+        if (hasSelfLoop) {
+          cyclicSccs.push(new Set(component));
+        }
+      }
     }
   }
 
+  for (const node of sortedNodes) {
+    if (!indices.has(node)) {
+      strongConnect(node);
+    }
+  }
+
+  // 2. Deterministic back-edge DFS inside each cyclic SCC to extract canonical cycles
+  const seenCycleKeys = new Set();
+  const cycles = [];
+
+  for (const sccNodes of cyclicSccs) {
+    const color = new Map(); // 0 = unvisited, 1 = visiting, 2 = done
+    const stack = [];
+    const stackIndex = new Map();
+    const sccSorted = [...sccNodes].sort();
+
+    function dfs(u) {
+      color.set(u, 1);
+      stackIndex.set(u, stack.length);
+      stack.push(u);
+
+      const edges = [...(adjacency.get(u) ?? [])].sort(
+        (a, b) => a.target.localeCompare(b.target) || a.line - b.line
+      );
+      for (const edge of edges) {
+        const v = edge.target;
+        if (!sccNodes.has(v)) continue;
+        const vColor = color.get(v) ?? 0;
+        if (vColor === 0) {
+          dfs(v);
+        } else if (vColor === 1) {
+          const startIdx = stackIndex.get(v);
+          const loopNodes = stack.slice(startIdx);
+          let minIdx = 0;
+          for (let i = 1; i < loopNodes.length; i++) {
+            if (loopNodes[i] < loopNodes[minIdx]) minIdx = i;
+          }
+          const canonical = [...loopNodes.slice(minIdx), ...loopNodes.slice(0, minIdx)];
+          const cycleKey = canonical.join(" -> ");
+          if (!seenCycleKeys.has(cycleKey)) {
+            seenCycleKeys.add(cycleKey);
+            cycles.push({
+              key: cycleKey,
+              file: u,
+              line: edge.line,
+              chain: [...loopNodes, v],
+            });
+          }
+        }
+      }
+
+      stack.pop();
+      stackIndex.delete(u);
+      color.set(u, 2);
+    }
+
+    for (const node of sccSorted) {
+      if ((color.get(node) ?? 0) === 0) {
+        dfs(node);
+      }
+    }
+  }
+
+  cycles.sort((a, b) => a.key.localeCompare(b.key));
   return cycles;
+}
+
+export function loadArchitectureBaseline(rootDir = DEFAULT_PROJECT_ROOT, baselinePath = null) {
+  const resolvedRoot = path.resolve(rootDir);
+  const absPath = baselinePath
+    ? path.resolve(baselinePath)
+    : path.join(resolvedRoot, ...DEFAULT_BASELINE_REL_PATH.split("/"));
+
+  if (!fs.existsSync(absPath)) {
+    return {
+      loaded: false,
+      path: absPath,
+      cycles: new Set(),
+      serverThreeImports: new Set(),
+    };
+  }
+
+  const raw = fs.readFileSync(absPath, "utf8");
+  const parsed = JSON.parse(raw);
+  const cycles = new Set(Array.isArray(parsed?.cycles) ? parsed.cycles.map(String) : []);
+  const serverThreeImports = new Set(
+    Array.isArray(parsed?.serverThreeImports) ? parsed.serverThreeImports.map(String) : []
+  );
+
+  return {
+    loaded: true,
+    path: absPath,
+    cycles,
+    serverThreeImports,
+  };
+}
+
+export function writeArchitectureBaseline(
+  {
+    rootDir = DEFAULT_PROJECT_ROOT,
+    baselinePath = null,
+    cycles = [],
+    serverThreeImports = [],
+  } = {}
+) {
+  const resolvedRoot = path.resolve(rootDir);
+  const absPath = baselinePath
+    ? path.resolve(baselinePath)
+    : path.join(resolvedRoot, ...DEFAULT_BASELINE_REL_PATH.split("/"));
+
+  const hardLockedHits = serverThreeImports.filter((key) =>
+    isHardLockedServerEntry(String(key).split(" -> ")[0] || "")
+  );
+  if (hardLockedHits.length > 0) {
+    throw new Error(
+      `Refusing to baseline hard-locked server entry Three.js import(s): ${hardLockedHits.join(", ")}`
+    );
+  }
+
+  const payload = {
+    version: 1,
+    frozenAt: new Date().toISOString().slice(0, 10),
+    note: "Frozen legacy baseline for full-repo circular dependencies (A5) and server Three.js closure exceptions (A6). New additions outside this baseline are blocked; server/account/account-service.mjs is hard-locked to 0 exceptions.",
+    cycles: [...new Set(cycles)].sort(),
+    serverThreeImports: [...new Set(serverThreeImports)].sort(),
+  };
+
+  fs.mkdirSync(path.dirname(absPath), { recursive: true });
+  fs.writeFileSync(absPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
+  return { path: absPath, payload };
+}
+
+function scanServerThreeClosures(resolvedRoot, specifierCache) {
+  const serverDir = path.join(resolvedRoot, "server");
+  const serverFiles = collectMjsFiles(serverDir, resolvedRoot, [], { skipTests: true });
+  const hits = [];
+
+  const getSpecifiersForFile = (absPath, relPath) => {
+    if (specifierCache.has(relPath)) return specifierCache.get(relPath);
+    if (!fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) {
+      specifierCache.set(relPath, []);
+      return [];
+    }
+    const source = fs.readFileSync(absPath, "utf8");
+    const specs = extractModuleSpecifiers(source);
+    specifierCache.set(relPath, specs);
+    return specs;
+  };
+
+  for (const entry of serverFiles) {
+    const visited = new Set([entry.relPath]);
+    const queue = [{ absPath: entry.absPath, relPath: entry.relPath, trail: [entry.relPath] }];
+    const entrySeenKeys = new Set();
+
+    while (queue.length > 0) {
+      const current = queue.shift();
+      const specs = getSpecifiersForFile(current.absPath, current.relPath);
+
+      for (const spec of specs) {
+        if (isThreeSpecifier(spec.specifier)) {
+          const key = `${entry.relPath} -> ${current.relPath} (${spec.specifier})`;
+          if (!entrySeenKeys.has(key)) {
+            entrySeenKeys.add(key);
+            hits.push({
+              key,
+              entryFile: entry.relPath,
+              file: current.relPath,
+              line: spec.line,
+              specifier: spec.specifier,
+              trail: current.trail,
+              hardLocked: isHardLockedServerEntry(entry.relPath),
+            });
+          }
+          continue;
+        }
+
+        const targetRel = resolveRelativeSpecifier(current.absPath, spec.specifier, resolvedRoot);
+        if (!targetRel || visited.has(targetRel) || isTestRelPath(targetRel)) continue;
+
+        const targetAbs = path.join(resolvedRoot, ...targetRel.split("/"));
+        if (!fs.existsSync(targetAbs) || !fs.statSync(targetAbs).isFile()) continue;
+
+        visited.add(targetRel);
+        queue.push({
+          absPath: targetAbs,
+          relPath: targetRel,
+          trail: [...current.trail, targetRel],
+        });
+      }
+    }
+  }
+
+  hits.sort((a, b) => a.key.localeCompare(b.key));
+  return { serverFiles, hits };
 }
 
 function escapeRegExp(text) {
@@ -561,19 +780,21 @@ function checkBuildHardlinks(rootDir, buildHardlinkMode) {
 }
 
 /**
- * Runs all static architecture guard rules (A1-A4) against `rootDir`.
+ * Runs all static architecture guard rules (A1-A6) against `rootDir`.
  *
  * @param {object} [options]
- * @param {string} [options.rootDir] Project directory containing `src/` and `scripts/` (defaults to `方块长沙/`).
+ * @param {string} [options.rootDir] Project directory containing `src/`, `server/`, and `scripts/` (defaults to `方块长沙/`).
  * @param {number} [options.maxPointLights=0] Baseline maximum allowed `new PointLight` count across `src/`.
  * @param {'warn'|'error'|'off'} [options.buildHardlinkMode='warn'] Rule A4 severity mode.
  * @param {boolean} [options.strictBuildIsolation=false] Convenience switch; when true, forces A4 to 'error'.
+ * @param {string|null} [options.baselinePath=null] Optional explicit path to `architecture-baseline.json`.
  */
 export function runArchitectureGuard({
   rootDir = DEFAULT_PROJECT_ROOT,
   maxPointLights = POINT_LIGHT_BASELINE_MAX,
   buildHardlinkMode = "warn",
   strictBuildIsolation = false,
+  baselinePath = null,
 } = {}) {
   const startMs = Date.now();
   const resolvedRoot = path.resolve(rootDir);
@@ -586,13 +807,17 @@ export function runArchitectureGuard({
     throw new RangeError(`Invalid maxPointLights: ${maxPointLights}`);
   }
 
+  const baseline = loadArchitectureBaseline(resolvedRoot, baselinePath);
   const violations = [];
   const warnings = [];
   const srcDir = path.join(resolvedRoot, "src");
   const srcFiles = collectMjsFiles(srcDir, resolvedRoot);
+  const srcNodeSet = new Set(srcFiles.map((f) => f.relPath));
 
   const layeredNodes = new Set();
-  const adjacency = new Map();
+  const layeredAdjacency = new Map();
+  const fullSrcAdjacency = new Map();
+  const specifierCache = new Map();
   const pointLightHits = [];
   let layeredFileCount = 0;
 
@@ -603,32 +828,40 @@ export function runArchitectureGuard({
     const masked = maskSource(source, { maskStrings: true });
     const lines = commentFree.split("\n");
     const layer = getLayerForRelPath(file.relPath);
+    const specifiers = extractModuleSpecifiers(source);
+    specifierCache.set(file.relPath, specifiers);
 
-    // === Rule A1: Layered unidirectional dependencies, core purity, and cycle detection ===
+    const fullEdges = [];
+    const layeredEdges = [];
+
     if (layer) {
       layeredFileCount += 1;
       layeredNodes.add(file.relPath);
-      const specifiers = extractModuleSpecifiers(source);
-      const edges = [];
+    }
 
-      for (const spec of specifiers) {
-        // Core layer must never import three
-        if (layer.name === "core" && isThreeSpecifier(spec.specifier)) {
-          violations.push({
-            rule: "A1-core-forbidden-import",
-            severity: "error",
-            file: file.relPath,
-            line: spec.line,
-            message: `src/core/ (L1) 禁止导入 Three.js（检测到 "${spec.specifier}"）`,
-          });
-        }
+    for (const spec of specifiers) {
+      // === Rule A1: Core layer must never import three ===
+      if (layer && layer.name === "core" && isThreeSpecifier(spec.specifier)) {
+        violations.push({
+          rule: "A1-core-forbidden-import",
+          severity: "error",
+          file: file.relPath,
+          line: spec.line,
+          message: `src/core/ (L1) 禁止导入 Three.js（检测到 "${spec.specifier}"）`,
+        });
+      }
 
-        const targetRel = resolveRelativeSpecifier(file.absPath, spec.specifier, resolvedRoot);
-        if (!targetRel) continue;
+      const targetRel = resolveRelativeSpecifier(file.absPath, spec.specifier, resolvedRoot);
+      if (!targetRel) continue;
 
+      if (srcNodeSet.has(targetRel)) {
+        fullEdges.push({ target: targetRel, line: spec.line });
+      }
+
+      if (layer) {
         const targetLayer = getLayerForRelPath(targetRel);
         if (targetLayer) {
-          edges.push({ target: targetRel, line: spec.line });
+          layeredEdges.push({ target: targetRel, line: spec.line });
           if (layer.rank < targetLayer.rank) {
             violations.push({
               rule: "A1-layer-direction",
@@ -640,8 +873,11 @@ export function runArchitectureGuard({
           }
         }
       }
+    }
 
-      adjacency.set(file.relPath, edges);
+    fullSrcAdjacency.set(file.relPath, fullEdges);
+    if (layer) {
+      layeredAdjacency.set(file.relPath, layeredEdges);
 
       // Core layer must never access DOM / browser globals
       if (layer.name === "core") {
@@ -709,9 +945,11 @@ export function runArchitectureGuard({
     }
   }
 
-  // Rule A1: Cycle detection across layered modules
-  const cycles = detectLayerCycles(layeredNodes, adjacency);
-  for (const cycle of cycles) {
+  // Rule A1: Cycle detection across layered modules (zero tolerance)
+  const layeredCycles = detectCycles(layeredNodes, layeredAdjacency);
+  const layeredCycleKeys = new Set();
+  for (const cycle of layeredCycles) {
+    layeredCycleKeys.add(cycle.key);
     violations.push({
       rule: "A1-layer-cycle",
       severity: "error",
@@ -719,6 +957,56 @@ export function runArchitectureGuard({
       line: cycle.line,
       message: `禁止分层模块间循环依赖：${cycle.chain.join(" -> ")}`,
     });
+  }
+
+  // Rule A5: Full-repo src/** cycle detection against frozen baseline (zero new cycles allowed)
+  const fullSrcCycles = detectCycles(srcNodeSet, fullSrcAdjacency);
+  const nonLayeredCycles = fullSrcCycles.filter((cycle) => !layeredCycleKeys.has(cycle.key));
+  const matchedBaselineCycles = [];
+  const newRepoCycles = [];
+
+  for (const cycle of nonLayeredCycles) {
+    if (baseline.cycles.has(cycle.key)) {
+      matchedBaselineCycles.push(cycle);
+    } else {
+      newRepoCycles.push(cycle);
+      violations.push({
+        rule: "A5-repo-cycle",
+        severity: "error",
+        file: cycle.file,
+        line: cycle.line,
+        message: `严禁新增全库循环依赖（未在基线中登记）：${cycle.chain.join(" -> ")}`,
+      });
+    }
+  }
+
+  // Rule A6: Server zero-renderer closure hard lock (server/**)
+  const { serverFiles, hits: serverThreeHits } = scanServerThreeClosures(
+    resolvedRoot,
+    specifierCache
+  );
+  const serverThreeBaselineHits = [];
+  let serverThreeViolations = 0;
+  let accountServiceThreeCount = 0;
+
+  for (const hit of serverThreeHits) {
+    if (hit.entryFile === "server/account/account-service.mjs") {
+      accountServiceThreeCount += 1;
+    }
+    const isBaselined = !hit.hardLocked && baseline.serverThreeImports.has(hit.key);
+    if (isBaselined) {
+      serverThreeBaselineHits.push(hit);
+    } else {
+      serverThreeViolations += 1;
+      const lockLabel = hit.hardLocked ? "（硬锁入口，严禁基线豁免）" : "";
+      violations.push({
+        rule: "A6-server-three-import",
+        severity: "error",
+        file: hit.file,
+        line: hit.line,
+        message: `后端闭包禁止引入 Three.js${lockLabel}：入口 ${hit.entryFile} 经由 ${hit.trail.join(" -> ")} 导入 "${hit.specifier}"`,
+      });
+    }
   }
 
   // Rule A2: Enforce PointLight baseline upper bound
@@ -745,12 +1033,34 @@ export function runArchitectureGuard({
     }
   }
 
+  const rootLegacyFiles = srcFiles.length - layeredFileCount;
+  const layeredCoveragePct =
+    srcFiles.length === 0
+      ? 0
+      : Number(((layeredFileCount / srcFiles.length) * 100).toFixed(2));
+  const layeredCoverage = `${layeredFileCount}/${srcFiles.length} (${layeredCoveragePct.toFixed(2)}%)`;
+
   const tookMs = Date.now() - startMs;
   return {
     ok: violations.length === 0,
     rootDir: resolvedRoot,
     checkedFiles: srcFiles.length,
+    serverFilesChecked: serverFiles.length,
+    totalFilesChecked: srcFiles.length + serverFiles.length,
     layeredFiles: layeredFileCount,
+    rootLegacyFiles,
+    layeredCoveragePct,
+    layeredCoverage,
+    baselineLoaded: baseline.loaded,
+    baselinePath: baseline.path,
+    baselineCycles: matchedBaselineCycles.length,
+    baselineCycleTotal: baseline.cycles.size,
+    detectedRepoCycles: nonLayeredCycles.map((c) => c.key),
+    newRepoCycles: newRepoCycles.map((c) => c.key),
+    serverThreeHits: serverThreeHits.map((h) => h.key),
+    serverThreeBaselineCount: serverThreeBaselineHits.length,
+    serverThreeViolations,
+    accountServiceThreeCount,
     pointLightCount: pointLightHits.length,
     pointLightBaselineMax: maxPointLights,
     buildHardlinkMode: effectiveBuildHardlinkMode,
@@ -764,11 +1074,17 @@ function parseCliArgs(argv) {
   let rootDir = DEFAULT_PROJECT_ROOT;
   let buildHardlinkMode = "warn";
   let strictBuildIsolation = false;
+  let baselinePath = null;
+  let writeBaseline = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--root" && i + 1 < argv.length) {
       rootDir = path.resolve(argv[++i]);
+    } else if (arg === "--baseline" && i + 1 < argv.length) {
+      baselinePath = path.resolve(argv[++i]);
+    } else if (arg === "--write-baseline") {
+      writeBaseline = true;
     } else if (arg === "--strict-build-isolation") {
       strictBuildIsolation = true;
     } else if (arg === "--no-build-hardlink-check") {
@@ -778,11 +1094,44 @@ function parseCliArgs(argv) {
     }
   }
 
-  return { rootDir, buildHardlinkMode, strictBuildIsolation };
+  return { rootDir, buildHardlinkMode, strictBuildIsolation, baselinePath, writeBaseline };
+}
+
+function formatSummaryLine(result) {
+  return (
+    `checkedFiles=${result.checkedFiles}` +
+    ` serverFiles=${result.serverFilesChecked}` +
+    ` layeredCoverage=${result.layeredCoverage}` +
+    ` rootLegacyFiles=${result.rootLegacyFiles}` +
+    ` baselineCycles=${result.baselineCycles}` +
+    ` serverThreeViolations=${result.serverThreeViolations}` +
+    ` pointLights=${result.pointLightCount}/${result.pointLightBaselineMax}` +
+    ` warnings=${result.warnings.length}` +
+    ` took=${result.tookMs}ms`
+  );
 }
 
 function main() {
   const options = parseCliArgs(process.argv.slice(2));
+  if (options.writeBaseline) {
+    const scanResult = runArchitectureGuard({
+      rootDir: options.rootDir,
+      buildHardlinkMode: options.buildHardlinkMode,
+      strictBuildIsolation: options.strictBuildIsolation,
+      baselinePath: options.baselinePath,
+    });
+    const written = writeArchitectureBaseline({
+      rootDir: options.rootDir,
+      baselinePath: options.baselinePath,
+      cycles: scanResult.detectedRepoCycles,
+      serverThreeImports: scanResult.serverThreeHits,
+    });
+    console.log(
+      `[architecture-guard] WROTE baseline=${normalizeRelPath(path.relative(options.rootDir, written.path))} cycles=${written.payload.cycles.length} serverThreeImports=${written.payload.serverThreeImports.length}`
+    );
+    return;
+  }
+
   const result = runArchitectureGuard(options);
 
   if (result.warnings.length > 0) {
@@ -797,15 +1146,11 @@ function main() {
     for (const v of result.violations) {
       console.error(`  - [${v.rule}] ${v.file}:${v.line} ${v.message}`);
     }
-    console.error(
-      `[architecture-guard] checkedFiles=${result.checkedFiles} layeredFiles=${result.layeredFiles} pointLights=${result.pointLightCount}/${result.pointLightBaselineMax} took=${result.tookMs}ms`
-    );
+    console.error(`[architecture-guard] ${formatSummaryLine(result)}`);
     process.exit(1);
   }
 
-  console.log(
-    `[architecture-guard] OK checkedFiles=${result.checkedFiles} layeredFiles=${result.layeredFiles} pointLights=${result.pointLightCount}/${result.pointLightBaselineMax} warnings=${result.warnings.length} took=${result.tookMs}ms`
-  );
+  console.log(`[architecture-guard] OK ${formatSummaryLine(result)}`);
 }
 
 const isDirectRun =

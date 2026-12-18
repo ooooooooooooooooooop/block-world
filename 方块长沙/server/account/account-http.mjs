@@ -1,8 +1,65 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { isIP } from 'node:net';
+import { formatServiceHealthPayload } from '../../src/core/release-contract.mjs';
 import { OAUTH_FLOW_COOKIE, OAUTH_PENDING_COOKIE, OAUTH_TTL_MS } from './account-oauth.mjs';
 import { PROFILE_MAX_BYTES } from './account-service.mjs';
+
+const ACCOUNT_PROTOCOL_VERSION = 1;
+const ACCOUNT_DB_SCHEMA_VERSION = 1;
+
+function readJsonFileSync(fileUrl) {
+  try {
+    return JSON.parse(readFileSync(fileUrl, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+const PACKAGE_VERSION = (() => {
+  const pkg = readJsonFileSync(new URL('../../package.json', import.meta.url));
+  return typeof pkg?.version === 'string' && pkg.version.trim() ? pkg.version.trim() : '0.0.0';
+})();
+
+const BUILD_INFO_COMMIT = (() => {
+  const info = readJsonFileSync(new URL('../../dist/build-info.json', import.meta.url));
+  return typeof info?.commit === 'string' && info.commit.trim() ? info.commit.trim() : null;
+})();
+
+function pickNonEmptyString(...candidates) {
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate.trim();
+    }
+  }
+  return null;
+}
+
+function resolveServiceVersion(explicitVersion) {
+  return (
+    pickNonEmptyString(
+      explicitVersion,
+      process.env.BLOCK_WORLD_VERSION,
+      process.env.RELEASE_VERSION,
+      process.env.APP_VERSION,
+      PACKAGE_VERSION,
+    ) ?? '0.0.0'
+  );
+}
+
+function resolveServiceCommit(explicitCommit) {
+  return (
+    pickNonEmptyString(
+      explicitCommit,
+      process.env.BLOCK_WORLD_COMMIT,
+      process.env.RELEASE_COMMIT,
+      process.env.GIT_COMMIT,
+      process.env.COMMIT_SHA,
+      BUILD_INFO_COMMIT,
+    ) ?? 'unknown'
+  );
+}
 
 export const SESSION_COOKIE = '__Host-block-world-session';
 const ALLOWED_HEADERS = 'Content-Type, X-CSRF-Token, Idempotency-Key, If-Match, If-None-Match';
@@ -122,6 +179,8 @@ function createRateLimiter() {
 
 export function createAccountHttpServer({
   service, allowedOrigins = [], rateLimits = {}, trustedProxyIps = [],
+  version, commit, protocolVersion = ACCOUNT_PROTOCOL_VERSION,
+  dbSchemaVersion, dbPath, dbTarget, dbPathFingerprint,
 } = {}) {
   if (!service) throw new TypeError('An account service is required');
   const origins = new Set(allowedOrigins);
@@ -138,6 +197,35 @@ export function createAccountHttpServer({
   const proxies = new Set(trustedProxyIps.map(canonicalIp));
   if (proxies.has(null)) throw new TypeError('Invalid trusted proxy IP');
   const allowed = createRateLimiter();
+  function buildHealthPayload() {
+    const rawCapabilities = typeof service.getCapabilities === 'function' ? service.getCapabilities() : {};
+    const registrationMode = typeof rawCapabilities?.registrationMode === 'string'
+      ? rawCapabilities.registrationMode
+      : 'closed';
+    const resolvedDbSchemaVersion = dbSchemaVersion !== undefined
+      ? dbSchemaVersion
+      : (typeof service.getDbSchemaVersion === 'function'
+        ? service.getDbSchemaVersion()
+        : ACCOUNT_DB_SCHEMA_VERSION);
+    const resolvedDbTarget = dbTarget ?? dbPath ?? service.getDbPath?.() ?? process.env.ACCOUNT_DB_PATH ?? null;
+    return formatServiceHealthPayload({
+      serviceName: 'account',
+      version: resolveServiceVersion(version),
+      commit: resolveServiceCommit(commit),
+      protocolVersion,
+      dbSchemaVersion: resolvedDbSchemaVersion,
+      dbTarget: resolvedDbTarget,
+      dbPathFingerprint: dbPathFingerprint ?? null,
+      capabilities: {
+        emailAuth: Boolean(rawCapabilities?.emailCodeEnabled),
+        emailCodeEnabled: Boolean(rawCapabilities?.emailCodeEnabled),
+        registrationMode,
+        inviteMode: registrationMode === 'invite',
+        oauthGoogle: Boolean(rawCapabilities?.oauth?.google),
+        oauthGithub: Boolean(rawCapabilities?.oauth?.github),
+      },
+    });
+  }
   return createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
@@ -209,9 +297,9 @@ export function createAccountHttpServer({
     const write = request.method !== 'GET';
     if (write && !trustedOrigin) return deny(403, 'ORIGIN_DENIED');
     if (route === 'GET /v1/public-key') return send(response, 200, { publicKeyPem: service.getPublicKeyPem() });
-    if (route === 'GET /v1/health') return send(response, 200, { ok: true });
 
     try {
+      if (route === 'GET /v1/health') return send(response, 200, buildHealthPayload());
       if (route === 'GET /v1/capabilities') return send(response, 200, service.getCapabilities());
       const pendingToken = cookieFrom(request, OAUTH_PENDING_COOKIE);
       if (route === 'GET /v1/oauth/pending') return sendAuthResult(response, service.oauthPending(pendingToken));

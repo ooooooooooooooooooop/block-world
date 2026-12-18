@@ -1,6 +1,7 @@
 import {createWorldClock} from './world-clock.mjs';
 import {createFrameContext} from './frame-context.mjs';
 import {createSpatialGrid} from './spatial-grid.mjs';
+import {createBuildingDirectory} from './world/building-directory.mjs';
 import {createWorldNpc} from './world-npc.mjs';
 import {createWorldBike} from './world-bike.mjs';
 import {createWorldPhoto} from './world-photo.mjs';
@@ -1130,7 +1131,7 @@ export async function planTaxiRoadTrip(chunks, start, destination, {tier,checkpo
   return null;
 }
 
-export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingHeightEvidenceResolver=null, buildingSourceSha256=null, buildingExteriorCatalog=null, buildingExteriorResolver=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, actorSpatialGridEnabled=true, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, fishingRuleVersion=1, cityAudio, playerAppearance, welcomePreview: initialWelcomePreview = false, welcomeDirectorOptions = null } = {}) {
+export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingHeightEvidenceResolver=null, buildingSourceSha256=null, buildingExteriorCatalog=null, buildingExteriorResolver=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, actorSpatialGridEnabled=true, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, fishingRuleVersion=1, cityAudio, playerAppearance, welcomePreview: initialWelcomePreview = false, welcomeDirectorOptions = null, buildingDirectoryOptions = null } = {}) {
   if (!canvas) throw new TypeError('createWorld requires a canvas');
   if (!manifest || manifest.schemaVersion !== 1) throw new TypeError('Unsupported or missing world manifest schemaVersion');
   const heightEvidenceCatalog=validateBuildingHeightEvidence(buildingHeightEvidence);
@@ -2112,6 +2113,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         ?createChunkedBuildingExteriorResolver(buildingExteriorResolver,exteriorResolverOptions)
         :createBuildingExteriorResolver(exteriorCatalog,exteriorResolverOptions)));
   const entries = new Map(), chunkWaterBounds = new Map(), failed = createChunkFailures(message=>emitNotice(message)), neighborhood = new Set(), restorePins=new Map();
+  const buildingDirectory = createBuildingDirectory(buildingDirectoryOptions ?? undefined);
   function computeChunkWaterBounds(entry) {
     if (!entry?.water?.length) return null;
     const boxes = [];
@@ -3594,39 +3596,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           }
         }
         const buildingId=String(building.id),sourceKey=building.assetSource?.key??null;
-        const buildingKind=buildingName
-          ?(buildingTags?.shop||buildingTags?.amenity||buildingTags?.office||buildingTags?.residential
-            ||(buildingTags?.building&&buildingTags.building!=='yes'?buildingTags.building:null)||'building')
-          :null;
         for(const footprint of footprints){
           entry.buildings.push({id:buildingId,chunkKey:entry.key,volumeId:building.structure?.id??null,height,sourceKey,name:buildingName,tags:buildingTags,...footprint});
-          if(buildingName&&Array.isArray(footprint.polygon)&&footprint.polygon.length>=3){
-            let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
-            for(let p=0;p<footprint.polygon.length;p++){
-              const px=Number(footprint.polygon[p][0]),pz=Number(footprint.polygon[p][1]);
-              if(px<minX)minX=px;
-              if(px>maxX)maxX=px;
-              if(pz<minZ)minZ=pz;
-              if(pz>maxZ)maxZ=pz;
-            }
-            if(Number.isFinite(minX)&&Number.isFinite(maxX)&&Number.isFinite(minZ)&&Number.isFinite(maxZ)){
-              const cx=(minX+maxX)*0.5,cz=(minZ+maxZ)*0.5;
-              const footprintWidthM=Number((maxX-minX).toFixed(1));
-              const footprintDepthM=Number((maxZ-minZ).toFixed(1));
-              const record={id:buildingId,sourceKey,chunkKey:entry.key,name:buildingName,tags:buildingTags,buildingKind,cx,cz,minX,maxX,minZ,maxZ,footprintWidthM,footprintDepthM};
-              const grid=entry.namedBuildingGrid??(entry.namedBuildingGrid=new Map());
-              const minGx=Math.floor(minX/40),maxGx=Math.floor(maxX/40);
-              const minGz=Math.floor(minZ/40),maxGz=Math.floor(maxZ/40);
-              for(let gz=minGz;gz<=maxGz;gz++){
-                for(let gx=minGx;gx<=maxGx;gx++){
-                  const cellKey=`${gx}_${gz}`;
-                  let bucket=grid.get(cellKey);
-                  if(!bucket){bucket=[];grid.set(cellKey,bucket);}
-                  bucket.push(record);
-                }
-              }
-            }
-          }
         }
       }
     }
@@ -3941,7 +3912,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       terrainCellBounds:visualDetails.terrainCellBounds,
       terrainSubcellWindow:visualDetails.terrainSubcellWindow,
       fastBuildingWallSpan:visualDetails.fastBuildingWallSpan,
-      group: new THREE.Group(), roads: [], water: [], buildings: [], namedBuildingGrid: new Map(), surfaceEvidence: [], lastUsed: performance.now(),
+      group: new THREE.Group(), roads: [], water: [], buildings: [], surfaceEvidence: [], lastUsed: performance.now(),
     };
     entry.group.position.set(entry.originX, 0, entry.originZ);
     return entry;
@@ -3953,7 +3924,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   function discardChunkBuild(entry){
     streetCorners?.release(entry);
-    entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();entry.namedBuildingGrid?.clear();placeBindings.release(entry.key);
+    entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();buildingDirectory.evictChunk(entry.key);placeBindings.release(entry.key);
     metroNightGlowUpdaters.delete(entry.key);
     wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);streetLife.releaseChunk(entry.key);emotePisBridge.unmountChunkTransit(entry.key);
     disposeTree(entry.group,(_kind,id,release)=>{
@@ -4334,6 +4305,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         }
       }else freezeStaticGroup(entry.group);
       entries.set(key,entry);
+      buildingDirectory.indexChunk(key,entry.buildings);
       const waterBoxes=computeChunkWaterBounds(entry);
       if(waterBoxes)chunkWaterBounds.set(key,waterBoxes);
       else chunkWaterBounds.delete(key);
@@ -4567,7 +4539,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       mobileWelcomeSkylineState.nextRetryAt=0;
     }
     metroNightGlowUpdaters.delete(entry.key);
-    entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();entry.namedBuildingGrid?.clear();placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);worldRoot.remove(entry.group);
+    entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();buildingDirectory.evictChunk(entry.key);placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);worldRoot.remove(entry.group);
     if(!frameScheduler||!entry.pipelineResources)disposeTree(entry.group,(_kind,id,release)=>{
       if(!entry.pipelineResources?.has(id)&&!entry.pooledGeometries?.has(id))release();
     });
@@ -8661,6 +8633,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     metroNightGlowUpdaters.clear();
     archLighting?.dispose();
     streaming.dispose();
+    buildingDirectory.clear();
     renderPages.dispose();
     inflight.dispose();
     for (const entry of entries.values()) releaseChunk(entry);
@@ -8872,93 +8845,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   canvas.ownerDocument?.defaultView?.addEventListener?.('blur',cancelFishing);
   canvas.ownerDocument?.addEventListener?.('visibilitychange',cancelHiddenFishing);
   function getNearbyBuildingDirectory(x = player.x, z = player.z, maxDistanceM = 28, limit = 8) {
-    const qx = Number(x);
-    const qz = Number(z);
-    if (!Number.isFinite(qx) || !Number.isFinite(qz)) return [];
-    const radius = Number.isFinite(Number(maxDistanceM)) && Number(maxDistanceM) > 0 ? Math.min(80, Number(maxDistanceM)) : 28;
+    const rawRadius = Number(maxDistanceM);
     const rawLimit = Number(limit);
-    const maxResults = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(16, Math.max(1, Math.floor(rawLimit))) : 8;
-    const [cx, cz] = toIndex(qx, qz);
-    const span = Math.min(2, Math.max(1, Math.ceil(radius / size)));
-    const centerGx = Math.floor(qx / 40);
-    const centerGz = Math.floor(qz / 40);
-    const gridSpan = Math.min(2, Math.max(1, Math.ceil(radius / 40)));
-    const minGx = centerGx - gridSpan;
-    const maxGx = centerGx + gridSpan;
-    const minGz = centerGz - gridSpan;
-    const maxGz = centerGz + gridSpan;
-    const results = [];
-    const resultKeys = [];
-    for (let dz = -span; dz <= span; dz++) {
-      for (let dx = -span; dx <= span; dx++) {
-        const entry = entries.get(`${cx + dx}_${cz + dz}`);
-        const grid = entry?.namedBuildingGrid;
-        if (!grid?.size) continue;
-        for (let gz = minGz; gz <= maxGz; gz++) {
-          for (let gx = minGx; gx <= maxGx; gx++) {
-            const bucket = grid.get(`${gx}_${gz}`);
-            if (!bucket) continue;
-            const bucketLimit = Math.min(bucket.length, 32);
-            for (let i = 0; i < bucketLimit; i++) {
-              const b = bucket[i];
-              const ddx = qx < b.minX ? b.minX - qx : (qx > b.maxX ? qx - b.maxX : 0);
-              const ddz = qz < b.minZ ? b.minZ - qz : (qz > b.maxZ ? qz - b.maxZ : 0);
-              const dist = Math.hypot(ddx, ddz);
-              if (dist > radius) continue;
-              const roundedDist = Number(dist.toFixed(1));
-              const dedupKey = b.sourceKey || `${b.chunkKey ?? entry.key}:${b.id}`;
-              let existingIdx = -1;
-              for (let j = 0; j < resultKeys.length; j++) {
-                if (resultKeys[j] === dedupKey) {
-                  existingIdx = j;
-                  break;
-                }
-              }
-              if (existingIdx !== -1) {
-                if (results[existingIdx].distanceMeters <= roundedDist) continue;
-                results.splice(existingIdx, 1);
-                resultKeys.splice(existingIdx, 1);
-              } else if (results.length >= maxResults) {
-                const worst = results[results.length - 1];
-                if (
-                  roundedDist > worst.distanceMeters ||
-                  (roundedDist === worst.distanceMeters && b.name.localeCompare(worst.name) >= 0)
-                ) {
-                  continue;
-                }
-              }
-              const item = {
-                id: b.id,
-                sourceKey: b.sourceKey ?? null,
-                name: b.name,
-                tags: b.tags ? { ...b.tags } : {},
-                buildingKind: b.buildingKind,
-                distanceMeters: roundedDist,
-                footprintWidthM: b.footprintWidthM,
-                footprintDepthM: b.footprintDepthM,
-                chunkKey: b.chunkKey ?? entry.key,
-              };
-              let insertAt = results.length;
-              while (
-                insertAt > 0 &&
-                (roundedDist < results[insertAt - 1].distanceMeters ||
-                  (roundedDist === results[insertAt - 1].distanceMeters &&
-                    b.name.localeCompare(results[insertAt - 1].name) < 0))
-              ) {
-                insertAt--;
-              }
-              results.splice(insertAt, 0, item);
-              resultKeys.splice(insertAt, 0, dedupKey);
-              if (results.length > maxResults) {
-                results.pop();
-                resultKeys.pop();
-              }
-            }
-          }
-        }
-      }
-    }
-    return results;
+    return buildingDirectory.queryNearby({
+      x,
+      z,
+      maxDistanceM: Number.isFinite(rawRadius) && rawRadius > 0 ? rawRadius : 28,
+      limit: Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : 8,
+    });
   }
 
   // Additional queries preserve the published enumerable control surface.
