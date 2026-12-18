@@ -366,6 +366,9 @@ await mkdir(exteriorChunksOut,{recursive:true});
 await runPool(Object.entries(exteriorChunks),32,([key,chunkData])=>
  writeFile(resolve(exteriorChunksOut,`${key}.json`),JSON.stringify(chunkData))
 );
+const {packRuntimePois}=await import('../src/pois-slim.mjs');
+const rawPoisData=JSON.parse(await readFile(resolve(root,'data/pois.json'),'utf8'));
+await writeFile(resolve(out,'data/pois.runtime.json'),JSON.stringify(packRuntimePois(rawPoisData)));
 const publicAreas=JSON.parse(await readFile(resolve(root,'data/public-areas.json'),'utf8'));
 const {validatePublicAreas}=await import('../src/public-areas.mjs');
 validatePublicAreas(publicAreas,manifest,JSON.parse(await readFile(resolve(root,'data/building-assets.json'),'utf8')).sourceSha256);

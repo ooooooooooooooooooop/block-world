@@ -151,7 +151,7 @@ import {compoundAirClearances,compoundEnvironmentObjects} from './scenic-compoun
 import {boundarySpanAt,footprintClearance,boundarySweepInterval,profiledBoundaryTriangles,triangleSweepInterval,triangleSolidHit,triangleSolidSweep} from './space-boundaries.mjs';
 import { resolveWuyiHeight } from './wuyi-heights.mjs';
 import {validateBuildingHeightEvidence} from './building-dimensions.mjs';
-import {validateBuildingExteriors,createBuildingExteriorResolver} from './building-exteriors.mjs';
+import {validateBuildingExteriors,createBuildingExteriorResolver,createChunkedBuildingExteriorResolver} from './building-exteriors.mjs';
 import { createWuyiKit, inWuyi, wuyiStart, wuyiGround } from './wuyi.mjs';
 import {GROUND_FLIGHTS} from './wuyi-underground.mjs';
 import { instanceFacadeRelief } from './facade-relief-instances.mjs';
@@ -1102,12 +1102,15 @@ export async function planTaxiRoadTrip(chunks, start, destination, {tier,checkpo
   return null;
 }
 
-export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, actorSpatialGridEnabled=true, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, fishingRuleVersion=1, cityAudio, playerAppearance, welcomePreview: initialWelcomePreview = false } = {}) {
+export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingSourceSha256=null, buildingExteriorCatalog=null, buildingExteriorResolver=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, actorSpatialGridEnabled=true, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, fishingRuleVersion=1, cityAudio, playerAppearance, welcomePreview: initialWelcomePreview = false } = {}) {
   if (!canvas) throw new TypeError('createWorld requires a canvas');
   if (!manifest || manifest.schemaVersion !== 1) throw new TypeError('Unsupported or missing world manifest schemaVersion');
   const heightEvidence=validateBuildingHeightEvidence(buildingHeightEvidence);
   if(heightEvidence&&heightEvidence.sourceSha256!==buildingSourceSha256)throw new TypeError('建筑高度资料与当前城市源数据版本不一致，请重新导入高度资料。');
   const exteriorCatalog=validateBuildingExteriors(buildingExteriorCatalog,buildingSourceSha256);
+  if(buildingExteriorResolver&&typeof buildingExteriorResolver==='object'&&buildingExteriorResolver.index&&buildingSourceSha256&&buildingExteriorResolver.index.sourceSha256!==buildingSourceSha256){
+    throw new TypeError('Invalid building exterior index identity');
+  }
   const publicAreaKit=validatePublicAreas(publicAreas,manifest,buildingSourceSha256);
   if(streetLifeCatalog===undefined&&manifest.productionScope){
     streetLifeCatalog=await fetch(new URL('../data/street-life.json',import.meta.url))
@@ -2038,9 +2041,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const local=buildingEntry?.siteGrading;
     return local?.active(datum.x,datum.z)?local.datum(datum.x,datum.z,y):y;
   };
-  const exteriorResolver=createBuildingExteriorResolver(exteriorCatalog,{resolveDimensions:b=>resolveWuyiHeight(b,heightEvidence),resolveBase:b=>sourceBase(b.baseDatum),
+  const exteriorResolverOptions={resolveDimensions:b=>resolveWuyiHeight(b,heightEvidence),resolveBase:b=>sourceBase(b.baseDatum),
     baseRevision:()=>buildingEntry?.siteGrading?.fields.length?`${gradingRevision}:${buildingEntry.key}`:gradingRevision,
-    excludedSourceKeys:new Set([...Object.keys(wuyiKit.WUYI.features).map(id=>'way/'+id),...heritageKit.evidence().sourceBindings])});
+    excludedSourceKeys:new Set([...Object.keys(wuyiKit.WUYI.features).map(id=>'way/'+id),...heritageKit.evidence().sourceBindings])};
+  const exteriorResolver=typeof buildingExteriorResolver==='function'
+    ?buildingExteriorResolver(exteriorResolverOptions)
+    :(buildingExteriorResolver&&typeof buildingExteriorResolver.forBuilding==='function'
+      ?buildingExteriorResolver
+      :(buildingExteriorResolver&&typeof buildingExteriorResolver==='object'&&buildingExteriorResolver.index
+        ?createChunkedBuildingExteriorResolver(buildingExteriorResolver,exteriorResolverOptions)
+        :createBuildingExteriorResolver(exteriorCatalog,exteriorResolverOptions)));
   const entries = new Map(), failed = createChunkFailures(message=>emitNotice(message)), neighborhood = new Set(), restorePins=new Map();
   const fxGroundAt=(x,z)=>{const entry=entries.get(chunkKey(x,z,size))??null;const y=entry?sampleTerrain(entry,x,z):NaN;return Number.isFinite(y)?y:NaN;};
   const startupWindow=canvas.ownerDocument?.defaultView;
@@ -2094,8 +2104,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       const scenicDep=!isScenicCompoundsLoaded()&&hasScenicCompoundOverlap({key,originX,originZ,terrain:{size}})
         ?ensureScenicCompoundsLoaded()
         :null;
-      if(modelDep&&scenicDep)return Promise.all([modelDep,scenicDep]);
-      return modelDep||scenicDep||undefined;
+      const exteriorDep=typeof exteriorResolver.ensureChunk==='function'
+        &&(!exteriorResolver.hasChunk||exteriorResolver.hasChunk(key))
+        &&(!exteriorResolver.isChunkLoaded||!exteriorResolver.isChunkLoaded(key))
+        ?exteriorResolver.ensureChunk(key)
+        :null;
+      const deps=[modelDep,scenicDep,exteriorDep].filter(Boolean);
+      if(deps.length>1)return Promise.all(deps);
+      return deps[0]||undefined;
     },
     priority:key=>{
       if(welcomePreview&&canUseWelcomeDirector()&&key===WELCOME_DIRECTOR_CONFIG.requiredChunk)return -6;

@@ -55,6 +55,9 @@ import {applyHudEntryMap} from './hud-entry-map.mjs';
 import {placeBasisCopy,renderBasisDisclosure} from './place-basis-copy.mjs';
 import {buildEmoteWheel} from './emote-wheel-ui.mjs';
 import {buildPisTicker} from './transit-pis-hud.mjs';
+import {buildHomeLivingCard,buildPrecinctActivityCard,buildTransitRideCard} from './expansion-panels-ui.mjs';
+import {expandRuntimePois} from './pois-slim.mjs';
+import {createChunkedBuildingExteriorResolver} from './building-exteriors.mjs';
 import {EMOTES} from './social-emotes.mjs';
 import {buildTaxiRoadGraph,createWorld,planTaxiRoadTrip} from './world.mjs';
 import {runActorFrame} from './actor-motion.mjs';
@@ -198,7 +201,25 @@ const loadHeightEvidenceJson=async()=>{
   if(!r.ok)throw new Error(`${primary} 读取失败 (${r.status})`);
   return expandRuntimeHeightEvidence(await r.json());
 };
+const loadPoisJson=async()=>{
+  const primary='./data/pois.runtime.json';
+  const r=await fetch(primary);
+  if(r.status===404)return loadJson('./data/pois.json');
+  if(!r.ok)throw new Error(`${primary} 读取失败 (${r.status})`);
+  return expandRuntimePois(await r.json());
+};
 const loadBuildingExteriorsJson=async()=>{
+  const indexUrl='./data/building-exteriors-index.json';
+  const idxRes=await fetch(indexUrl);
+  if(idxRes.ok){
+    const index=await idxRes.json();
+    return {
+      __chunkedExteriorConfig:true,
+      index,
+      loadChunkExteriors:key=>loadJson(`./data/building-exteriors-chunks/${key}.json`),
+    };
+  }
+  if(idxRes.status!==404)throw new Error(`${indexUrl} 读取失败 (${idxRes.status})`);
   const primary='./data/building-exteriors.runtime.json';
   const r=await fetch(primary);
   if(r.status===404)return loadJson('./data/building-exteriors.json');
@@ -222,6 +243,7 @@ let walletTicker=null,walletTickerLast=0;
 let audioEventBridge=null,audioBridgeLast=0,lastVignetteFeed=0,lastPisFeed=0,lastStallFeed=0,stallFeedSignature='',foodFeedSignature='',foodFeedSeq=0;
 let emoteWheel=null,emoteConsent=null,emotePointer=null;
 let pisTicker=null,pisLastRefresh=0;
+let expansionDrawer=null,expansionPanels=null;
 function silenceToastAria(el){
   if(!el)return;
   if(typeof el.removeAttribute==='function')el.removeAttribute('role');
@@ -4759,6 +4781,176 @@ function mountV7Overlays(){
       host.appendChild(emoteWheel.el);
     }catch{emoteWheel=null;}
   }
+  if(!expansionPanels&&typeof buildTransitRideCard==='function'&&typeof buildHomeLivingCard==='function'&&typeof buildPrecinctActivityCard==='function'){
+    try{
+      const drawer=document.createElement('aside');
+      drawer.id='v7-expansion-drawer';
+      drawer.className='v7-exp-drawer';
+      drawer.hidden=true;
+      const bar=document.createElement('div');
+      bar.className='v7-exp-drawer-bar';
+      const tabs=document.createElement('div');
+      tabs.className='v7-exp-drawer-tabs';
+      const bodySlot=document.createElement('div');
+      bodySlot.className='v7-exp-drawer-body';
+      let activeKind=null;
+      const tabSpecs=[
+        ['transit','公共交通'],
+        ['home','屋里空间'],
+        ['precinct','高校医院'],
+      ];
+      const tabButtons=new Map();
+      const closeDrawer=()=>{
+        activeKind=null;
+        drawer.hidden=true;
+        bodySlot.replaceChildren?.();
+        while(bodySlot.firstChild)bodySlot.removeChild(bodySlot.firstChild);
+      };
+      const renderCard=async(kind)=>{
+        const targetKind=kind||activeKind||'transit';
+        activeKind=targetKind;
+        for(const [k,btn] of tabButtons){
+          btn.dataset.active=k===targetKind?'true':'false';
+        }
+        const bridges=world?.getExpansionBridges?.()??null;
+        const store=scooterSession?.store??null;
+        let card=null;
+        if(targetKind==='transit'){
+          const transit=bridges?.transit;
+          const intercity=bridges?.intercity;
+          const transitSnap=transit?.getSnapshot?.()??null;
+          const intercitySnap=intercity?.getSnapshot?.()??null;
+          const maglevActive=intercitySnap?.activeMode==='maglev'&&intercitySnap?.maglev?.status&&intercitySnap.maglev.status!=='idle';
+          const snapshot=transitSnap&&(transitSnap.active||transitSnap.mode!=='none')
+            ?transitSnap
+            :(maglevActive?{active:true,mode:'maglev',lineName:t('长沙磁浮快线'),currentStopName:intercitySnap.maglev.currentStationName,nextStopName:intercitySnap.maglev.nextStationName,fare:{amountYuan:intercitySnap.maglev.fareYuan}}:transitSnap);
+          card=buildTransitRideCard(document,{
+            snapshot,
+            t,
+            formatCoins,
+            onBoardBus:()=>{try{const r=transit?.boardBus?.({lineId:'2'});if(r&&!r.ok)toast(t('当前暂无可上车公交线路'));}catch{toast(t('公交乘车暂不可用'));}void renderCard('transit');},
+            onBoardMetro:()=>{try{const r=transit?.boardMetro?.({lineId:'line-2',fromStationId:'station:五一广场',toStationId:'station:光达'});if(r&&!r.ok)toast(t('当前暂无可乘地铁班次'));}catch{toast(t('地铁乘车暂不可用'));}void renderCard('transit');},
+            onStartMaglev:async()=>{try{const r=await intercity?.startMaglevTrip?.({});if(r&&!r.ok)toast(t('磁浮快线暂不可发车'));}catch{toast(t('磁浮快线暂不可用'));}void renderCard('transit');},
+            onSkipStop:()=>{try{transit?.skipToNextStop?.();}catch{}void renderCard('transit');},
+            onAlight:async()=>{try{const r=await transit?.alight?.();if(r&&r.ok===false)toast(t('下车结算未完成，请检查余额'));}catch{}void renderCard('transit');},
+          });
+        }else if(targetKind==='home'){
+          const homeLiving=bridges?.homeLiving;
+          const homeState=homeLiving?.getHomeState?.()??null;
+          const toysState=homeLiving?.getToysState?.()??null;
+          const homeId=homeState?.homeId||'wuyi-studio';
+          let placements=[];
+          let inventory=[];
+          if(store){
+            try{
+              const [placedRes,snapRes]=await Promise.all([
+                store.getHomePlacements?.(homeId),
+                store.snapshot?.(),
+              ]);
+              if(Array.isArray(placedRes?.list))placements=placedRes.list;
+              const inv=snapRes?.snapshot?.inventory;
+              if(inv&&typeof inv==='object'){
+                inventory=Object.entries(inv)
+                  .filter(([,qty])=>Number.isFinite(qty)&&qty>0)
+                  .map(([furnitureId,quantity])=>({furnitureId,quantity}));
+              }
+            }catch{}
+          }
+          const runFurnitureOp=async(fn)=>{
+            if(!store)return;
+            try{
+              await fn(store);
+              const refreshed=await store.getHomePlacements?.(homeId);
+              if(Array.isArray(refreshed?.list))homeLiving?.syncPlacements?.(refreshed.list);
+            }catch{}
+            void renderCard('home');
+          };
+          card=buildHomeLivingCard(document,{
+            homeState,
+            toysState,
+            inventory,
+            placements,
+            t,
+            formatCoins,
+            onPlace:(furnitureId)=>void runFurnitureOp(s=>s.placeFurniture?.({homeId,furnitureId,x:0,z:0,rotation:0,operationId:newEconomyOperationId('furn-place')})),
+            onMove:(instanceId)=>void runFurnitureOp(s=>s.moveFurniture?.({homeId,instanceId,x:1,z:1,rotation:0,operationId:newEconomyOperationId('furn-move')})),
+            onRemove:(instanceId)=>void runFurnitureOp(s=>s.removeFurniture?.({homeId,instanceId,operationId:newEconomyOperationId('furn-remove')})),
+            onToggleInteract:(instanceId)=>{
+              try{homeLiving?.toggleFurnitureInteraction?.(instanceId);}catch{}
+              void runFurnitureOp(s=>s.interactWithFurniture?.({homeId,instanceId,operationId:newEconomyOperationId('furn-act')}));
+            },
+            onDrawDialect:()=>{try{homeLiving?.drawDialectSlip?.();}catch{}void renderCard('home');},
+            onPluckChime:(idx)=>{try{homeLiving?.pluckChime?.(idx);}catch{}void renderCard('home');},
+            onSpinSnack:()=>{try{homeLiving?.spinSnackWheel?.();}catch{}void renderCard('home');},
+          });
+        }else{
+          const precincts=bridges?.precincts;
+          const pos=world?.getState?.();
+          const updateRes=pos&&precincts?.update?precincts.update({x:pos.x,z:pos.z}):null;
+          const nearbyPrecinct=updateRes?.nearestPrecinct??null;
+          card=buildPrecinctActivityCard(document,{
+            nearbyPrecinct,
+            t,
+            formatCoins,
+            onShootBasketball:()=>{try{const r=precincts?.shootBasketball?.({power:0.75,aimOffset:0});if(r?.message)toast(r.message);}catch{}},
+            onRunTrack400m:()=>{try{const r=precincts?.runTrack400m?.({durationSec:92});if(r?.message)toast(r.message);}catch{}},
+            onQuoteHospitalSupply:(itemId)=>{try{const r=precincts?.quoteHospitalSupply?.({itemId,quantity:1});if(r?.ok)toast(`${itemId}: ${formatCoins(r.totalYuan??0)}`);}catch{}},
+            onTriggerHospitalExperience:(experienceId)=>{try{const r=precincts?.triggerHospitalExperience?.({experienceId});if(r?.message)toast(r.message);}catch{}},
+          });
+        }
+        bodySlot.replaceChildren?.();
+        while(bodySlot.firstChild)bodySlot.removeChild(bodySlot.firstChild);
+        if(card)bodySlot.appendChild(card);
+        drawer.hidden=false;
+        return card;
+      };
+      for(const [kind,label] of tabSpecs){
+        const btn=document.createElement('button');
+        btn.type='button';
+        btn.className='v7-exp-btn-chip';
+        btn.textContent=t(label);
+        btn.dataset.expansionTab=kind;
+        btn.onclick=()=>{void renderCard(kind);};
+        tabButtons.set(kind,btn);
+        tabs.appendChild(btn);
+      }
+      const closeBtn=document.createElement('button');
+      closeBtn.type='button';
+      closeBtn.className='v7-exp-btn-chip';
+      closeBtn.textContent='×';
+      closeBtn.setAttribute('aria-label',t('关闭'));
+      closeBtn.onclick=closeDrawer;
+      bar.appendChild(tabs);
+      bar.appendChild(closeBtn);
+      drawer.appendChild(bar);
+      drawer.appendChild(bodySlot);
+      host.appendChild(drawer);
+      const toolbarHost=document.getElementById?.('toolbar');
+      if(toolbarHost&&!document.getElementById?.('expansion-drawer-button')){
+        const trigger=document.createElement('button');
+        trigger.id='expansion-drawer-button';
+        trigger.type='button';
+        trigger.title=t('出行 / 居家');
+        trigger.setAttribute('aria-label',t('出行 / 居家'));
+        trigger.setAttribute('aria-controls','v7-expansion-drawer');
+        const labelSpan=document.createElement('span');
+        labelSpan.textContent=t('生活');
+        trigger.appendChild(labelSpan);
+        trigger.onclick=()=>{if(drawer.hidden)void renderCard(activeKind);else closeDrawer();};
+        toolbarHost.appendChild(trigger);
+      }
+      expansionDrawer=drawer;
+      expansionPanels={
+        el:drawer,
+        open:(kind='transit')=>renderCard(kind),
+        render:(kind)=>renderCard(kind),
+        close:closeDrawer,
+        isOpen:()=>!drawer.hidden,
+        getActiveKind:()=>activeKind,
+      };
+      if(globalThis.window)globalThis.window.__v7ExpansionPanels=expansionPanels;
+    }catch{expansionPanels=null;}
+  }
 }
 let frameMetrics,frameScheduler,lastFrameChunk;
 
@@ -5234,7 +5426,7 @@ async function boot(){try{
  ]);
  const [[worldManifest,poiData,buildingAssets,heightEvidence,exteriorCatalog,publicAreas],environmentObjectsPreload,[districtData,waterBodies]]=await Promise.all([
   Promise.all([
-   manifestPromise,loadJson('./data/pois.json'),
+   manifestPromise,loadPoisJson(),
    loadJson('./data/building-assets.json'),
    loadHeightEvidenceJson(),
    loadBuildingExteriorsJson(),loadJson('./data/public-areas.json'),
@@ -5261,7 +5453,14 @@ async function boot(){try{
    // Preserve a chunks allowance after a slow render. Metrics retain the full sample.
    renderP95:()=>Math.min(frameMetrics.renderP95(),maxRenderReservation),
  }});
-  const worldReady=createWorld({canvas:$('world'),manifest,pois,playerAppearance,environmentObjects,waterBodies,streetLifeCatalog,spawnPrefetch,publicAreas:publicAreaCatalog,buildingHeightEvidence:heightEvidence,buildingSourceSha256:buildingAssets.sourceSha256,buildingExteriorCatalog:exteriorCatalog,facadeLookOptions:{districtContext},visualDetails:{streamingRenderDetails:true},budgetNpcCorridorWidths:perfOptions.get('npcCorridorBudget')!=='0',welcomePreview:true,onStreetFind:(kind,id)=>{if(journey?.recordStreetFind(kind,id))saveProgress();},onFootstep:step=>audio?.footstep(step),
+  if(exteriorCatalog?.__chunkedExteriorConfig&&buildingAssets?.sourceSha256&&exteriorCatalog.index?.sourceSha256!==buildingAssets.sourceSha256){
+   throw new TypeError('Invalid building exterior index identity');
+  }
+  const buildingExteriorResolver=exteriorCatalog?.__chunkedExteriorConfig
+   ?(opts=>createChunkedBuildingExteriorResolver({index:exteriorCatalog.index,loadChunkExteriors:exteriorCatalog.loadChunkExteriors},opts))
+   :null;
+  const resolvedExteriorCatalog=buildingExteriorResolver?null:exteriorCatalog;
+  const worldReady=createWorld({canvas:$('world'),manifest,pois,playerAppearance,environmentObjects,waterBodies,streetLifeCatalog,spawnPrefetch,publicAreas:publicAreaCatalog,buildingHeightEvidence:heightEvidence,buildingSourceSha256:buildingAssets.sourceSha256,buildingExteriorCatalog:resolvedExteriorCatalog,buildingExteriorResolver,facadeLookOptions:{districtContext},visualDetails:{streamingRenderDetails:true},budgetNpcCorridorWidths:perfOptions.get('npcCorridorBudget')!=='0',welcomePreview:true,onStreetFind:(kind,id)=>{if(journey?.recordStreetFind(kind,id))saveProgress();},onFootstep:step=>audio?.footstep(step),
   rendererFactory:options=>{
     const renderer=new WebGLRenderer(options),render=renderer.render.bind(renderer);
     renderer.render=(scene,camera)=>{refreshSignTextures(scene);render(scene,camera);startup.mark('first-3d-frame');};
