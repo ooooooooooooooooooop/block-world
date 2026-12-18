@@ -1,6 +1,6 @@
 {
   "version": "0.1.0",
-  "commit": "717375cb80c3d8bbac70c3c236a0cf9d24855fc5",
+  "commit": "f8a3c1c73f46c3ca7da8279e00a53ef884f4ebca",
   "dirty": true,
   "target": "public",
   "onlineEnabled": true,
@@ -130,10 +130,10 @@
   ],
   "rawSourceVerified": true,
   "bundled": true,
-  "bundleFingerprint": "956dcf6b341bb4f812d136ab6deb1e6619fb36ca710be446cf52c06a73dae4b6",
-  "builtAt": "2026-12-17T12:01:40.943Z",
+  "bundleFingerprint": "e6281df6b50aa6288a4797c6576351b6f189a16f76202b936f3aa8cbc2c803cf",
+  "builtAt": "2026-12-18T18:31:46.550Z",
   "schemaVersion": 1,
   "sourceSha256": "da208bd6d353b989000584442a5dd25741ab198354918957accf9a45c0a288a8",
   "chunks": 515,
-  "cacheVersion": "0a4a7201326f9534377e"
+  "cacheVersion": "a091a16e79f1c8512acc"
 }

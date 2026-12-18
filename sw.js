@@ -1,7 +1,7 @@
 // Build injects a content fingerprint for the offline shell.
-const VERSION = '0a4a7201326f9534377e';
+const VERSION = 'a091a16e79f1c8512acc';
 const SMALL_SHELL = true;
-const cacheVersion = VERSION === 'development' ? 'development-13' : VERSION;
+const cacheVersion = VERSION === 'development' ? 'development-14' : VERSION;
 const scope = new URL(self.registration.scope);
 const prefix = scope.pathname === '/' ? 'bw-' : `bw-scope:${encodeURIComponent(scope.pathname)}:`;
 const SHELL = prefix + 'shell-' + cacheVersion;
@@ -20,11 +20,13 @@ const stampVisualIds = [
   'cs-prd-fccc3ef517', 'cs-prd-fdf01f852b', 'photo-heiwado', 'photo-ifs-pair',
 ];
 const shellPaths = [
-  './', './styles.css?v=99c2fde4', './manifest.webmanifest',
+  './', './styles.css?v=a4705cd2', './manifest.webmanifest',
   // Unbuilt development server fallback; build replaces the entire array.
-  ...["./assets/bundles/app-CHZCOA2O.js","./assets/bundles/chunk-catalog-7HEATL5V.js","./assets/bundles/chunk-chunk-7X3V36CS.js","./assets/bundles/chunk-chunk-EP7RJGEM.js","./assets/bundles/chunk-chunk-GOL67HMX.js","./assets/bundles/chunk-chunk-HZQRIXZS.js","./assets/bundles/chunk-chunk-OVRRD2D2.js","./assets/bundles/chunk-chunk-XY3XEPXB.js","./assets/bundles/chunk-chunk-YYLLTETN.js","./assets/bundles/chunk-GLTFLoader-AYGB6DEO.js","./assets/bundles/chunk-manifest-VAA4PJCO.js","./assets/bundles/chunk-multiplayer-client-GI53SERU.js","./assets/bundles/chunk-multiplayer-peers-N4EPICF4.js","./assets/bundles/chunk-overrides-UEHZ6AE4.js","./assets/bundles/chunk-pwa-PPY45VWE.js","./assets/bundles/chunk-room-protocol-5WB4GZ55.js","./assets/bundles/chunk-worker-34ZFF2TH.js","./assets/bundles/home-menu-NUDSTXI3.js","./assets/bundles/home-shell-3VIHF7EW.js"],
+  ...["./assets/bundles/chunk-app-album-MH23DMHX.js","./assets/bundles/chunk-app-character-creator-KPFJGAB2.js","./assets/bundles/chunk-app-guide-IDE3OWJ6.js","./assets/bundles/chunk-app-map-3EWXP32S.js","./assets/bundles/chunk-app-YMNWZKBN.js","./assets/bundles/chunk-audio-event-bridge-KQF6AFSX.js","./assets/bundles/chunk-catalog-7HEATL5V.js","./assets/bundles/chunk-chunk-3UDR3ZKV.js","./assets/bundles/chunk-chunk-474CWZZC.js","./assets/bundles/chunk-chunk-5AROYR5V.js","./assets/bundles/chunk-chunk-7Q2TG466.js","./assets/bundles/chunk-chunk-7VVOSJ5P.js","./assets/bundles/chunk-chunk-A7PWDNXG.js","./assets/bundles/chunk-chunk-AJ7LPL72.js","./assets/bundles/chunk-chunk-C3IBORXY.js","./assets/bundles/chunk-chunk-D4J7H7JN.js","./assets/bundles/chunk-chunk-FKNN6B4T.js","./assets/bundles/chunk-chunk-GOL67HMX.js","./assets/bundles/chunk-chunk-J6PZLVG4.js","./assets/bundles/chunk-chunk-JIOLIRVA.js","./assets/bundles/chunk-chunk-JQ7XMCVE.js","./assets/bundles/chunk-chunk-JV42B3XI.js","./assets/bundles/chunk-chunk-KMWHZ6AX.js","./assets/bundles/chunk-chunk-LL3KWOTI.js","./assets/bundles/chunk-chunk-NOM2HNX7.js","./assets/bundles/chunk-chunk-OCJ3WNMI.js","./assets/bundles/chunk-chunk-ON474B7D.js","./assets/bundles/chunk-chunk-PKMICFTS.js","./assets/bundles/chunk-chunk-RBHK7Y7Q.js","./assets/bundles/chunk-chunk-TPUDECDE.js","./assets/bundles/chunk-chunk-UPQTDTZK.js","./assets/bundles/chunk-chunk-VO4JFXBF.js","./assets/bundles/chunk-chunk-W3GH47PE.js","./assets/bundles/chunk-chunk-WBZ4DQ7K.js","./assets/bundles/chunk-chunk-WLKB4SQL.js","./assets/bundles/chunk-chunk-XD6GVLDH.js","./assets/bundles/chunk-chunk-YNJMFSNJ.js","./assets/bundles/chunk-chunk-YOHEAZ5V.js","./assets/bundles/chunk-chunk-Z6HUPORG.js","./assets/bundles/chunk-chunk-ZLFNW3TF.js","./assets/bundles/chunk-city-audio-QQDS7LKE.js","./assets/bundles/chunk-custom-postcard-SN4L4A5J.js","./assets/bundles/chunk-expansion-panels-ui-4E2LPEH3.js","./assets/bundles/chunk-GLTFLoader-CNHBNFZQ.js","./assets/bundles/chunk-home-living-bridge-P2OFX3UA.js","./assets/bundles/chunk-i18n-en-L6NJABRT.js","./assets/bundles/chunk-intercity-rail-bridge-S6WNHVHK.js","./assets/bundles/chunk-manifest-VAA4PJCO.js","./assets/bundles/chunk-multiplayer-client-S7FSVNNR.js","./assets/bundles/chunk-multiplayer-peers-I34JVR4Y.js","./assets/bundles/chunk-overrides-UEHZ6AE4.js","./assets/bundles/chunk-postcard-zip-N764TKNA.js","./assets/bundles/chunk-precinct-life-bridge-BEMPDWMP.js","./assets/bundles/chunk-pwa-PPY45VWE.js","./assets/bundles/chunk-room-protocol-2JKHDP6P.js","./assets/bundles/chunk-scenic-compounds-data-A5UAA4HF.js","./assets/bundles/chunk-transit-ride-bridge-W7DTTVOI.js","./assets/bundles/chunk-worker-34ZFF2TH.js","./assets/bundles/chunk-wuyi-circulation-plan-M3ZINVBM.js","./assets/bundles/chunk-wuyi-indoor-retail-DO26OZ4U.js","./assets/bundles/home-menu-HDNSZ2L4.js","./assets/bundles/home-shell-PGL32LGN.js"],
   './data/street-life.json',
+  './data/road-dimensions.json', './data/road-profiles.json',
   './assets/ui/icon-192.png', './assets/ui/icon-512.png',
+  './assets/ui/home/landscape.webp?v=f6b2c97c06', './assets/ui/home/portrait.webp?v=40119c40d1',
   './assets/ui/welcome-cover.webp',
   // The app mounts these images during boot. Lazy image requests may start
   // after the first visit's neighborhood has already finished loading.
@@ -40,9 +42,10 @@ const lazyRoomModules = new Set([
 const shellUrls = new Set(shellPaths.filter(path => !lazyRoomModules.has(path)).map(path => new URL(path, scope).href));
 // Static visitors cache the rest of the app as it loads. No world data or
 // optional media should be downloaded just to install the worker.
-const installUrls = SMALL_SHELL ? ['./','./styles.css?v=99c2fde4','./manifest.webmanifest',
-  ...["./assets/bundles/home-shell-3VIHF7EW.js","./assets/bundles/app-CHZCOA2O.js"],
+const installUrls = SMALL_SHELL ? ['./','./styles.css?v=a4705cd2','./manifest.webmanifest',
+  ...["./assets/bundles/home-shell-PGL32LGN.js"],
   './assets/ui/icon-192.png','./assets/ui/icon-512.png',
+  './assets/ui/home/landscape.webp?v=f6b2c97c06','./assets/ui/home/portrait.webp?v=40119c40d1',
 ].map(path => new URL(path,scope).href) : shellUrls;
 const entry = scope.href;
 
