@@ -7,7 +7,7 @@ import { SCENIC_COMPOUNDS, compoundAirClearances } from './scenic-compounds.mjs'
 import { conflictsWithLandscapeAir } from './landscape-assembly.mjs';
 import { MEMORIAL_FACADES } from './heritage-sites.mjs';
 import { canopyCellPoint, setCanopyAttributes } from './canopy-foliage.mjs';
-import {voxelTreeLook,voxelTreeCrown} from './environment-variants.mjs';
+import {voxelTreeLook} from './environment-variants.mjs';
 import {addEyeLevelStreetscape, intersectionSignalPhase, limitStreetInstances} from './eye-level-streetscape.mjs';
 import {createPlanarIndex} from './planar-index.mjs';
 import {landSurfaceProfile} from './city-surfaces.mjs';
@@ -151,6 +151,251 @@ export const MICRO_DETAIL_SPECS = Object.freeze({
   bollardCap: Object.freeze({ stoneWidth: 0.28, ironWidth: 0.16, height: 0.085, color: 0xb5afa3, materialKey: 'accent', estimated: true }),
   awningRibs: Object.freeze({ spacing: 1.25, ribWidth: 0.055, ribHeight: 0.075, color: 0x394247, materialKey: 'accent', estimated: true }),
 });
+
+// Municipal streetlamp craft palette (Changsha daytime graphite-metallic grey & warm-white diffuser)
+export const STREETSCAPE_LAMP_PALETTE = Object.freeze({
+  plinthStone: 0x8d9399,
+  flangeBase: 0x4a5564,
+  shaftLower: 0x303844,
+  shaftUpper: 0x3b4554,
+  collarMetal: 0x5b6778,
+  armMetal: 0x3e4858,
+  luminaireHood: 0x4b5668,
+  diffuserRim: 0xf4e8d1,
+  diffuserLens: 0xfff1d2,
+});
+
+// Multi-tier Changsha camphor canopy palette (understory shade -> emerald core -> sunlit upper -> warm-green shoots)
+export const CAMPHOR_CANOPY_PALETTE = Object.freeze({
+  understory: Object.freeze([0x2f5f36, 0x35693c, 0x2a5632]),
+  mid: Object.freeze([0x447e43, 0x4d8a48, 0x3e7540, 0x56934d]),
+  upper: Object.freeze([0x65a053, 0x6ea958, 0x5d974e]),
+  tip: Object.freeze([0x8cc15f, 0x9bcc67, 0x7eb558]),
+});
+
+// Normalized multi-tier camphor canopy clusters: [x, bottom, z, sx, sy, sz, tier, yawDelta]
+const CAMPHOR_CANOPY_CLUSTERS = Object.freeze([
+  // Understory shade layer (3 staggered deep-green clusters)
+  Object.freeze([-0.24, 0.00, 0.14, 0.44, 0.25, 0.42, 'understory', 0.18]),
+  Object.freeze([0.23, 0.02, 0.11, 0.42, 0.26, 0.44, 'understory', -0.22]),
+  Object.freeze([0.01, 0.01, -0.24, 0.46, 0.24, 0.40, 'understory', 0.12]),
+  // Mid-crown emerald core + 4 asymmetric bough lobes
+  Object.freeze([0.00, 0.22, 0.00, 0.56, 0.40, 0.54, 'mid', 0.0]),
+  Object.freeze([-0.28, 0.20, -0.06, 0.40, 0.34, 0.44, 'mid', 0.24]),
+  Object.freeze([0.27, 0.24, -0.08, 0.42, 0.35, 0.40, 'mid', -0.20]),
+  Object.freeze([-0.05, 0.23, 0.27, 0.44, 0.33, 0.38, 'mid', 0.16]),
+  Object.freeze([0.06, 0.26, -0.26, 0.40, 0.34, 0.42, 'mid', -0.18]),
+  // Upper sunlit shoulder dome (3 clusters)
+  Object.freeze([-0.14, 0.50, 0.12, 0.40, 0.30, 0.38, 'upper', -0.14]),
+  Object.freeze([0.16, 0.52, -0.09, 0.38, 0.31, 0.40, 'upper', 0.20]),
+  Object.freeze([-0.02, 0.56, -0.14, 0.36, 0.28, 0.34, 'upper', -0.10]),
+  // Sunlit warm-green new-shoot crown tips (2 clusters)
+  Object.freeze([0.07, 0.74, 0.06, 0.30, 0.24, 0.28, 'tip', 0.22]),
+  Object.freeze([-0.10, 0.78, -0.04, 0.24, 0.22, 0.26, 'tip', -0.18]),
+]);
+
+const CANOPY_SHAPE_PROFILE = Object.freeze({
+  camphor: Object.freeze({ spreadX: 1.0, spreadZ: 1.0, heightScale: 1.0 }),
+  umbrella: Object.freeze({ spreadX: 1.06, spreadZ: 1.04, heightScale: 0.94 }),
+  pine: Object.freeze({ spreadX: 0.84, spreadZ: 0.84, heightScale: 1.0 }),
+  willow: Object.freeze({ spreadX: 0.96, spreadZ: 0.96, heightScale: 1.0 }),
+});
+
+export function buildCamphorCanopyVoxels(look, diameter, base, crownHeight, crown) {
+  if (!look || !isFiniteCoord(diameter) || diameter <= 0 || !isFiniteCoord(base) || !isFiniteCoord(crownHeight) || crownHeight <= 0) {
+    return [];
+  }
+  const shape = CANOPY_SHAPE_PROFILE[look.shape] ? look.shape : 'camphor';
+  const profile = CANOPY_SHAPE_PROFILE[shape];
+  const tintSeed = isFiniteCoord(look.tint) ? look.tint : 0;
+  const yaw = isFiniteCoord(look.yaw) ? look.yaw : 0;
+  const cos = Math.cos(yaw), sin = Math.sin(yaw);
+  const cx = isFiniteCoord(crown?.x) ? crown.x : 0;
+  const cz = isFiniteCoord(crown?.z) ? crown.z : 0;
+
+  // Compute strict radial envelope so every rotated voxel stays within diameter / 2.
+  let maxRadial = 0.001;
+  const shaped = CAMPHOR_CANOPY_CLUSTERS.map(([lx, ly, lz, sx, sy, sz, tier, yawDelta], idx) => {
+    const tierTaper = shape === 'pine' ? (tier === 'tip' ? 0.68 : tier === 'upper' ? 0.82 : 1.0) : 1.0;
+    const x = lx * profile.spreadX * tierTaper;
+    const z = lz * profile.spreadZ * tierTaper;
+    const w = sx * profile.spreadX * tierTaper;
+    const d = sz * profile.spreadZ * tierTaper;
+    const extent = Math.hypot(x, z) + Math.hypot(w, d) * 0.5;
+    if (extent > maxRadial) maxRadial = extent;
+    return { x, y: ly, z, w, h: sy, d, tier, yawDelta, idx };
+  });
+  const radiusScale = (diameter * 0.5) / maxRadial;
+  const hScale = crownHeight * profile.heightScale;
+  const yOffset = base + (crownHeight - hScale) * 0.5;
+
+  return shaped.map(({ x, y, z, w, h, d, tier, yawDelta, idx }) => {
+    const palette = CAMPHOR_CANOPY_PALETTE[tier];
+    const color = palette[(idx + Math.floor(tintSeed * palette.length)) % palette.length];
+    const rx = x * radiusScale;
+    const rz = z * radiusScale;
+    const sy = Math.min(crownHeight, h * hScale);
+    const rawY = yOffset + (y + h * 0.5) * hScale;
+    const clampedY = Math.max(base + sy * 0.5, Math.min(base + crownHeight - sy * 0.5, rawY));
+    return {
+      x: cx + rx * cos + rz * sin,
+      y: clampedY,
+      z: cz - rx * sin + rz * cos,
+      ry: yaw + yawDelta,
+      sx: w * radiusScale,
+      sy,
+      sz: d * radiusScale,
+      color,
+      crown,
+      tier,
+    };
+  });
+}
+
+export function buildRefinedStreetlampBoxes(prop, originX = 0, originZ = 0) {
+  if (!prop || typeof prop !== 'object' || typeof prop.kind !== 'string' || !prop.kind.startsWith('streetlamp')) {
+    return [];
+  }
+  if (!isFiniteCoord(prop.x) || !isFiniteCoord(prop.y) || !isFiniteCoord(prop.z)) return [];
+  const ox = isFiniteCoord(originX) ? originX : 0;
+  const oz = isFiniteCoord(originZ) ? originZ : 0;
+  const tx = isFiniteCoord(prop.tx) ? prop.tx : 1;
+  const tz = isFiniteCoord(prop.tz) ? prop.tz : 0;
+  const facing = Array.isArray(prop.facing) && prop.facing.length >= 2 && isFiniteCoord(prop.facing[0]) && isFiniteCoord(prop.facing[1])
+    ? prop.facing
+    : [-tz, tx];
+  const nx = facing[0], nz = facing[1];
+  const ry = Math.atan2(-tz, tx);
+  const municipal = prop.kind !== 'streetlamp';
+  const height = isFiniteCoord(prop.height) && prop.height > 1 ? prop.height : (prop.kind === 'streetlamp-primary' ? 10 : municipal ? 8 : 3.26);
+  const reach = municipal ? 1.65 : 0.23;
+  const p = STREETSCAPE_LAMP_PALETTE;
+  const boxes = [];
+  const add = (u, h, v, sx, sy, sz, color, glow = 0, part = 'lamp') => {
+    boxes.push({
+      x: prop.x + tx * u + nx * v - ox,
+      y: prop.y + h,
+      z: prop.z + tz * u + nz * v - oz,
+      ry,
+      sx,
+      sy,
+      sz,
+      color,
+      glow,
+      signal: 0,
+      lampPart: part,
+    });
+  };
+
+  // Stepped granite plinth + bolted metallic flange collar (strictly within <= 0.28m footprint)
+  add(0, 0.055, 0, 0.28, 0.11, 0.28, p.plinthStone, 0, 'plinth');
+  add(0, 0.17, 0, 0.22, 0.12, 0.22, p.flangeBase, 0, 'flange');
+  add(0, 0.265, 0, 0.165, 0.07, 0.165, p.collarMetal, 0, 'flange-collar');
+
+  // Tapered two-stage graphite-metallic shaft with decorative mid collar & finial cap
+  const lowerW = municipal ? 0.115 : 0.085;
+  const upperW = municipal ? 0.082 : 0.065;
+  const collarW = municipal ? 0.145 : 0.112;
+  const lowerStart = 0.30;
+  const lowerH = Math.max(0.8, (height - lowerStart) * 0.40);
+  const splitY = lowerStart + lowerH;
+  const upperH = Math.max(0.5, height - splitY - 0.04);
+  add(0, lowerStart + lowerH * 0.5, 0, lowerW, lowerH, lowerW, p.shaftLower, 0, 'shaft-lower');
+  add(0, splitY, 0, collarW, 0.08, collarW, p.collarMetal, 0, 'shaft-collar');
+  add(0, splitY + upperH * 0.5, 0, upperW, upperH, upperW, p.shaftUpper, 0, 'shaft-upper');
+  add(0, height + 0.01, 0, municipal ? 0.115 : 0.095, 0.08, municipal ? 0.115 : 0.095, p.collarMetal, 0, 'finial');
+
+  // Refined slender cantilever arm + stepped gusset bracket
+  const armW = municipal ? 0.064 : 0.054;
+  add(0, height - 0.04, reach * 0.5, armW, armW, reach + 0.06, p.armMetal, 0, 'arm');
+  add(0, height - 0.055, 0.03, municipal ? 0.11 : 0.085, 0.10, 0.12, p.collarMetal, 0, 'arm-clamp');
+  if (municipal) {
+    add(0, height - 0.155, 0.22, 0.052, 0.052, 0.36, p.armMetal, 0, 'arm-brace');
+    add(0, height - 0.105, 0.44, 0.046, 0.046, 0.24, p.collarMetal, 0, 'arm-brace-tip');
+  }
+
+  // Die-cast luminaire hood + soft warm-white diffuser bezel + glowing lens
+  const hoodW = municipal ? 0.30 : 0.21;
+  const hoodL = municipal ? 0.46 : 0.23;
+  add(0, height - 0.075, reach, hoodW, 0.055, hoodL, p.luminaireHood, 0, 'hood');
+  add(0, height - 0.122, reach, hoodW - 0.02, 0.044, hoodL - 0.03, p.diffuserRim, 0.32, 'diffuser-rim');
+  add(0, height - 0.156, reach, hoodW - 0.075, 0.03, hoodL - 0.10, p.diffuserLens, 0.78, 'diffuser-lens');
+  return boxes;
+}
+
+export function refineStreetlampAccents(accents, eyeLevelProps, originX = 0, originZ = 0, startIndex = 0) {
+  if (!Array.isArray(accents) || !Array.isArray(eyeLevelProps) || !eyeLevelProps.length) return 0;
+  const lamps = eyeLevelProps.filter(p => p && typeof p.kind === 'string' && p.kind.startsWith('streetlamp'));
+  if (!lamps.length) return 0;
+  const ox = isFiniteCoord(originX) ? originX : 0;
+  const oz = isFiniteCoord(originZ) ? originZ : 0;
+  const from = Math.max(0, Math.floor(isFiniteCoord(startIndex) ? startIndex : 0));
+  // O(A) spatial hash index (2m cells) to avoid O(lamps * accents) quadratic scans in dense chunks.
+  const CELL = 2;
+  const buckets = new Map();
+  for (let i = from; i < accents.length; i++) {
+    const it = accents[i];
+    if (!it || it.signal) continue;
+    const key = `${Math.floor(it.x / CELL)},${Math.floor(it.z / CELL)}`;
+    let list = buckets.get(key);
+    if (!list) { list = []; buckets.set(key, list); }
+    list.push(i);
+  }
+  const removeIndices = new Set();
+  const additions = [];
+  const checkedBuckets = new Set();
+
+  for (const lamp of lamps) {
+    const lx = lamp.x - ox, lz = lamp.z - oz, ly = lamp.y;
+    const municipal = lamp.kind !== 'streetlamp';
+    const reach = municipal ? 1.65 : 0.23;
+    const facing = Array.isArray(lamp.facing) && lamp.facing.length >= 2 ? lamp.facing : [-(lamp.tz || 0), lamp.tx || 1];
+    const headX = lx + facing[0] * reach, headZ = lz + facing[1] * reach;
+    const midX = lx + facing[0] * (reach * 0.5), midZ = lz + facing[1] * (reach * 0.5);
+    const matched = [];
+    checkedBuckets.clear();
+    const probePoints = [[lx, lz], [midX, midZ], [headX, headZ]];
+    for (let pIdx = 0; pIdx < probePoints.length; pIdx++) {
+      const px = probePoints[pIdx][0], pz = probePoints[pIdx][1];
+      const cx = Math.floor(px / CELL), cz = Math.floor(pz / CELL);
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          const bKey = `${cx + dx},${cz + dz}`;
+          if (checkedBuckets.has(bKey)) continue;
+          checkedBuckets.add(bKey);
+          const list = buckets.get(bKey);
+          if (!list) continue;
+          for (let j = 0; j < list.length; j++) {
+            const i = list[j];
+            if (removeIndices.has(i)) continue;
+            const it = accents[i];
+            const dlx = it.x - lx, dlz = it.z - lz;
+            const dBase2 = dlx * dlx + dlz * dlz;
+            const atBase = dBase2 < 0.0025 && Math.abs(it.y - (ly + 0.13)) < 0.05 && Math.abs(it.sy - 0.26) < 0.03;
+            const atShaft = dBase2 < 0.0025 && Math.abs(it.sy - lamp.height) < 0.08;
+            const dmx = it.x - midX, dmz = it.z - midZ;
+            const atArm = (dmx * dmx + dmz * dmz) < 0.0064 && Math.abs(it.y - (ly + lamp.height - 0.04)) < 0.06;
+            const dhx = it.x - headX, dhz = it.z - headZ;
+            const atHead = (dhx * dhx + dhz * dhz) < 0.0064 && Math.abs(it.y - (ly + lamp.height - 0.12)) < 0.06 && it.glow > 0.5;
+            if (atBase || atShaft || atArm || atHead) matched.push(i);
+          }
+        }
+      }
+    }
+    if (matched.length >= 2) {
+      for (const idx of matched) removeIndices.add(idx);
+      additions.push(...buildRefinedStreetlampBoxes(lamp, ox, oz));
+    }
+  }
+  if (!removeIndices.size) return 0;
+  let write = 0;
+  for (let read = 0; read < accents.length; read++) {
+    if (!removeIndices.has(read)) accents[write++] = accents[read];
+  }
+  accents.length = write;
+  accents.push(...additions);
+  return lamps.length;
+}
 
 function isFiniteCoord(v) {
   return typeof v === 'number' && Number.isFinite(v);
@@ -466,7 +711,20 @@ function vergeClear(entry, candidate, supportingRoad, supportingArea, supporting
   });
 }
 
-const naturalColours=[0x779c47,0x608842,0x858e46,0x53783b,0x9cab59];
+export const GROUND_PLANT_PALETTE = Object.freeze({
+  grassBase: Object.freeze([0x3c5f34, 0x446838, 0x385932]),
+  grassMid: Object.freeze([0x4f823f, 0x588d43, 0x4a7b3d]),
+  grassTip: Object.freeze([0x6ea04c, 0x79ab53, 0x679848]),
+  shrubShade: Object.freeze([0x294c31, 0x2f5436]),
+  shrubMid: Object.freeze([0x396b3e, 0x427644, 0x3d7041]),
+  shrubSun: Object.freeze([0x538c49, 0x5e984f]),
+  shrubTip: Object.freeze([0x72ab58, 0x7cb360]),
+  wildflowerPetal: Object.freeze([0xf4efe2, 0xf2d7dc, 0xefe7d6, 0xead0d8]),
+  reedBase: Object.freeze([0x2e5942, 0x346148]),
+  reedLeaf: Object.freeze([0x3f7352, 0x4c855d, 0x5c9668]),
+  reedTip: Object.freeze([0x74ab76, 0x6ba16e]),
+});
+const naturalColours = GROUND_PLANT_PALETTE.grassMid;
 const groundPlantRadius=.55; // Includes the largest cluster and full wind excursion.
 const boundsOfRegion=({polygon})=>{
   let minX=Infinity,minZ=Infinity,maxX=-Infinity,maxZ=-Infinity;
@@ -549,35 +807,65 @@ export function naturalGroundPlants(entry, areas, heightAt, streetTrees=[], view
   return [...plants.values()];
 }
 
-function plantBoxes(plant, ox, oz) {
-  const {x,z,y,kind}=plant, r=hash2D(x,z,144),s=.74+r*.53;
-  const color=naturalColours[Math.floor(r*naturalColours.length)];
-  const boxes=[];
-  const angle=r*Math.PI*2,cos=Math.cos(angle),sin=Math.sin(angle);
-  const box=(dx,bottom,dz,sx,sy,sz,tint,lean=0,sway=1)=>{
-    boxes.push({x:x-ox+(dx*cos-dz*sin)*s,z:z-oz+(dx*sin+dz*cos)*s,y:y+(bottom+sy/2)*s,
-      sx:sx*s,sy:sy*s,sz:sz*s,ry:angle,rz:lean,color:tint,wind:[x,z,y,sway+1]});
+export function plantBoxes(plant, ox = 0, oz = 0) {
+  if (!plant || typeof plant !== 'object' || !Number.isFinite(plant.x) || !Number.isFinite(plant.z) || !Number.isFinite(plant.y)) {
+    return [];
+  }
+  const { x, z, y, kind } = plant;
+  const r = hash2D(x, z, 144);
+  const r2 = hash2D(x, z, 157);
+  const r3 = hash2D(x, z, 173);
+  const s = .74 + r * .53;
+  const pick = (arr, t) => arr[Math.floor(t * arr.length) % arr.length];
+  const boxes = [];
+  const angle = r * Math.PI * 2, cos = Math.cos(angle), sin = Math.sin(angle);
+  const box = (dx, bottom, dz, sx, sy, sz, tint, lean = 0, sway = 1, yawOffset = 0, tiltX = 0) => {
+    boxes.push({
+      x: x - ox + (dx * cos - dz * sin) * s,
+      z: z - oz + (dx * sin + dz * cos) * s,
+      y: y + (bottom + sy / 2) * s,
+      sx: sx * s,
+      sy: sy * s,
+      sz: sz * s,
+      rx: tiltX,
+      ry: angle + yawOffset,
+      rz: lean,
+      color: tint,
+      wind: [x, z, y, sway + 1],
+    });
   };
-  if(kind==='pebbles'){
-    box(-.12,-.03,0,.22,.13,.16,0xa4a69c,0,0);
-    box(-.12,.075,0,.15,.047,.12,0xb2b1a4,0,0);
-    box(.11,-.025,.10,.13,.10,.11,0x888c83,0,0);
-  }else if(kind==='shrub'){
-    box(0,-.02,0,.48,.22,.34,0x566e41,0,.55);
-    box(.03,.15,-.025,.35,.21,.28,color,0,.55);
-    box(.06,.31,-.025,.19,.09,.16,0x809951,0,.55);
-  }else{
-    // Estimated young/short bank reeds, with slightly exaggerated stems for
-    // voxel readability. A tall stand can reach 3 m in the regional flora.
-    const reed=kind==='reeds',h=reed?1.28:.25,w=reed?.016:.059;
-    box(-.11,0,0,w,h*.70,w,color,reed?.10:.26);
-    box(.02,-.01,0,w,h,w,0x758b4b,-.10);
-    box(.15,0,.08,w,h*.61,w,0x9aa05b,reed?-.12:-.35);
-    if(reed)box(.071,h*.94,0,.094,.17,.076,0x887653,-.10);
-    if(kind==='wildflower'){
-      box(.08,0,-.10,.025,.30,.025,0x647a3f);
-      box(.08,.28,-.10,.102,.038,.085,r<.5?0xf1edcf:0xe7d68c);
-    }
+  if (kind === 'pebbles') {
+    box(-.12, -.03, 0, .22, .12, .16, 0xa4a69c, 0, 0, .18);
+    box(-.10, .065, -.01, .14, .045, .11, 0xb5b4a7, 0, 0, -.32);
+    box(.11, -.025, .10, .14, .095, .11, 0x8a8e85, 0, 0, .55);
+  } else if (kind === 'shrub') {
+    // Multi-tier Changsha holly hedge ball / shrub cluster: shaded deep base -> lush mid -> sunlit crown -> tender tip
+    box(0, -.025, 0, .50, .17, .44, pick(GROUND_PLANT_PALETTE.shrubShade, r), 0, .32, 0);
+    box(-.05, .11, .03, .36, .19, .33, pick(GROUND_PLANT_PALETTE.shrubMid, r), 0, .46, .42);
+    box(.06, .13, -.04, .34, .18, .31, pick(GROUND_PLANT_PALETTE.shrubMid, r2), 0, .50, -.52);
+    box(.02, .25, -.02, .29, .14, .26, pick(GROUND_PLANT_PALETTE.shrubSun, r3), 0, .58, .24);
+    box(.04, .35, -.01, .18, .085, .16, pick(GROUND_PLANT_PALETTE.shrubTip, r), 0, .64, -.35);
+  } else if (kind === 'reeds') {
+    // Lush blue-green waterside sedge/reeds cluster without dead brown stakes
+    box(0, -.02, 0, .24, .18, .22, pick(GROUND_PLANT_PALETTE.reedBase, r), 0, .35, .20);
+    box(-.07, .02, .03, .058, .66, .040, pick(GROUND_PLANT_PALETTE.reedLeaf, r), .15, .95, .38, .08);
+    box(.02, .01, -.02, .062, .84, .044, pick(GROUND_PLANT_PALETTE.reedLeaf, r2), -.08, 1.05, -.28, -.06);
+    box(.09, .02, .05, .054, .58, .038, pick(GROUND_PLANT_PALETTE.reedLeaf, r3), -.18, .90, .86, .12);
+    box(-.01, .03, -.07, .052, .72, .038, pick(GROUND_PLANT_PALETTE.reedTip, r2), .10, 1.08, -.74, -.12);
+  } else if (kind === 'wildflower') {
+    // Low leafy cushion dotted with soft warm off-white / pale pink blossoms
+    box(0, -.015, 0, .34, .075, .30, pick(GROUND_PLANT_PALETTE.grassBase, r), 0, .35, .15);
+    box(-.08, .01, .04, .16, .13, .12, pick(GROUND_PLANT_PALETTE.grassMid, r2), .16, .82, .45, .10);
+    box(.08, .01, -.04, .15, .14, .11, pick(GROUND_PLANT_PALETTE.grassTip, r3), -.16, .88, -.52, -.10);
+    box(.06, .13, -.05, .095, .046, .088, pick(GROUND_PLANT_PALETTE.wildflowerPetal, r), -.06, .95, .32);
+    box(-.07, .115, .05, .080, .042, .076, pick(GROUND_PLANT_PALETTE.wildflowerPetal, r2), .08, .92, -.46);
+  } else {
+    // Low, plush 5-tuft staggered lawn grass clump: deep olive base + emerald mid blades + warm-green tips
+    box(0, -.015, 0, .34, .075, .30, pick(GROUND_PLANT_PALETTE.grassBase, r), 0, .35, .12);
+    box(-.09, .01, -.05, .15, .13, .11, pick(GROUND_PLANT_PALETTE.grassMid, r), .18, .85, .35, -.10);
+    box(.10, .01, -.03, .14, .15, .10, pick(GROUND_PLANT_PALETTE.grassMid, r2), -.20, .95, -.48, -.08);
+    box(-.01, .01, .09, .16, .12, .11, pick(GROUND_PLANT_PALETTE.grassMid, r3), .08, .80, 1.08, .18);
+    box(.02, .045, -.01, .13, .13, .11, pick(GROUND_PLANT_PALETTE.grassTip, r2), -.12, 1.05, .64, -.12);
   }
   return boxes;
 }
@@ -616,10 +904,17 @@ function buildInstancedBoxes(items, material, name, capacity=items.length) {
   if (!capacity) return null;
   let geometry = new THREE.BoxGeometry(1, 1, 1);
   if (name === 'streetscape-trunk') {
-    const parts = [geometry];
-    for(const side of [-1,1]){
-      parts.push(new THREE.BoxGeometry(.60,.32,.58).rotateZ(-side*1.12).translate(side*.73,.37,0));
-    }
+    // Tapered camphor trunk with subtle root flare and 4 staggered primary boughs (single merged InstancedMesh)
+    const parts = [
+      new THREE.BoxGeometry(1.26, 0.16, 1.26).translate(0, -0.42, 0),
+      new THREE.BoxGeometry(1.0, 0.56, 1.0).translate(0, -0.14, 0),
+      new THREE.BoxGeometry(0.82, 0.46, 0.82).translate(0, 0.27, 0),
+      new THREE.BoxGeometry(0.50, 0.38, 0.48).rotateZ(-0.98).rotateY(0.32).translate(0.56, 0.34, 0.18),
+      new THREE.BoxGeometry(0.48, 0.36, 0.46).rotateZ(1.04).rotateY(0.28).translate(-0.54, 0.39, -0.16),
+      new THREE.BoxGeometry(0.44, 0.34, 0.46).rotateX(0.96).rotateY(-0.24).translate(-0.14, 0.43, 0.52),
+      new THREE.BoxGeometry(0.42, 0.32, 0.44).rotateX(-1.02).rotateY(-0.30).translate(0.16, 0.46, -0.48),
+    ];
+    geometry.dispose();
     geometry = mergeGeometries(parts);
     parts.forEach(part=>part.dispose());
   }
@@ -718,7 +1013,7 @@ export function createStreetscapeKit(options) {
   };
   matGroundcover.onBeforeCompile=shader=>applyGroundWind(shader,true);
   matGroundcover.customProgramCacheKey=()=>'ground-plant-wind-v1';
-  const matAccent = createMaterial(0xffffff);
+  const matAccent = createMaterial(0xffffff, { roughness: 0.56, metalness: 0.22 });
   const signalColours = {red:1,amber:2,green:3};
   const signalAspect = {value:new THREE.Vector2(3,4)};
   const accentGlow = {value:0};
@@ -1071,9 +1366,8 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
               }
               trunks.push({ x: wx - ox, y: wy + 0.32 + trunkH * 0.5, z: wz - oz, ry: look.yaw, sx: dbh, sy: trunkH, sz: dbh });
               const crown = {x:wx-ox,z:wz-oz,base,anchor,top:wy+height};
-              const cos = Math.cos(look.yaw), sin = Math.sin(look.yaw);
-              for(const {position:[x,y,z],size:[sx,sy,sz],tint} of voxelTreeCrown(look,fitted,base,crown.top-base,{fitRadius:true})){
-                leaves.push({x:crown.x+x*cos+z*sin,y,z:crown.z-x*sin+z*cos,ry:look.yaw,sx,sy,sz,color:tint,crown});
+              for(const leaf of buildCamphorCanopyVoxels(look,fitted,base,crown.top-base,crown)){
+                leaves.push(leaf);
               }
               yield;
             } else if (accents.length < 260) {
@@ -1349,11 +1643,14 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     details.viewLimits=viewLimits;
     function finalizeAccents(){
       const baseCount=accents.length;
-      if(eyeLevelStreetscape)details.eyeLevel=addEyeLevelStreetscape(entry,{
-        accents,heightAt,surfaceAt,reserved:eyeLevelReserved,openings:entry.groundOpenings,greenAreas,
-        clear:(x,z,r,road,area)=>vergeClear(entry,{x,z,radius:r},road,area) &&
-          !priorGroundProps.some(p=>Math.hypot(p.x+ox-x,p.z+oz-z)<r+Math.hypot(p.sx,p.sz)/2+.16),
-      });
+      if(eyeLevelStreetscape){
+        details.eyeLevel=addEyeLevelStreetscape(entry,{
+          accents,heightAt,surfaceAt,reserved:eyeLevelReserved,openings:entry.groundOpenings,greenAreas,
+          clear:(x,z,r,road,area)=>vergeClear(entry,{x,z,radius:r},road,area) &&
+            !priorGroundProps.some(p=>Math.hypot(p.x+ox-x,p.z+oz-z)<r+Math.hypot(p.sx,p.sz)/2+.16),
+        });
+        refineStreetlampAccents(accents, details.eyeLevel?.props, ox, oz, baseCount);
+      }
       if (details.eyeLevel?.details) {
         microCounts.drainGrates = details.eyeLevel.details.drainageGrates?.length ?? 0;
         microCounts.bollardCaps = details.eyeLevel.details.bollards?.length ?? 0;

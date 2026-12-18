@@ -136,9 +136,12 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
   let mode = 'password', capabilities = null, capabilityFailed = false;
   let challengeId = '', accountEmail = '', fieldError = '', cooldownTimer;
   const deadlines = new Map();
+  const challenges = new Map();
   const fields = form.elements;
   const isPending = () => mode === 'invite' || mode === 'email_confirmation';
   const cooldownKey = () => isPending() ? 'oauth-pending' : fields.email.value.trim().toLowerCase();
+  const challengeKey = () => `${cooldownKey()}:${mode}`;
+  const normalizeCode = value => String(value ?? '').replace(/\s+/g, '').slice(0, 6);
   const disabledMessage = '邮箱验证码服务暂不可用，可使用密码登录';
   function clearFieldError() {
     fieldError = '';
@@ -156,7 +159,7 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
   }
   function switchMode(next) {
     mode = next;
-    challengeId = '';
+    challengeId = challenges.get(challengeKey()) || '';
     fields.code.value = fields.password.value = fields.inviteCode.value = '';
     clearFieldError();
     accountNotice('');
@@ -336,6 +339,7 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     accountName = account.nickname || account.displayName || account.username || account.email || t('已登录');
     accountEmail = account.email || '';
     sessionGeneration++;
+    challenges.clear();
     clearReview();
     form.reset();
     switchMode('password');
@@ -364,11 +368,18 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     (flow === 'invite' ? fields.inviteCode : $('auth-send')).focus();
   }
   $('auth-cancel').onclick = () => run(async () => {
-    if (isPending()) await client.cancelOAuth();
+    if (isPending()) {
+      await client.cancelOAuth();
+      challenges.delete('oauth-pending:email_confirmation');
+    }
     switchMode('password');
   });
   function authFailure(error) {
     if (error.code === 'UNAUTHENTICATED') clearSignedInView();
+    if (error.code === 'EMAIL_CODE_EXPIRED') {
+      challenges.delete(challengeKey());
+      challengeId = '';
+    }
     if (error.retryAfterSeconds > 0) {
       $('account-status').textContent = message`请在 ${error.retryAfterSeconds} 秒后重试`;
       deadlines.set(cooldownKey(), Date.now() + error.retryAfterSeconds * 1000);
@@ -397,28 +408,51 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     fieldNotice(fields.email, accountErrors.INVALID_EMAIL);
     return false;
   }
-  fields.email.oninput = () => { challengeId = ''; fields.code.value = ''; clearFieldError(); renderCooldown(); };
+  fields.email.oninput = () => {
+    challengeId = challenges.get(challengeKey()) || '';
+    fields.code.value = '';
+    clearFieldError();
+    renderCooldown();
+  };
+  fields.code.onpaste = event => {
+    const pasted = event?.clipboardData?.getData?.('text') ?? event?.clipboardData?.getData?.('text/plain');
+    if (typeof pasted !== 'string') return;
+    event.preventDefault?.();
+    const current = String(fields.code.value ?? '');
+    const start = typeof fields.code.selectionStart === 'number' ? fields.code.selectionStart : 0;
+    const end = typeof fields.code.selectionEnd === 'number' ? fields.code.selectionEnd : current.length;
+    fields.code.value = normalizeCode(current.slice(0, start) + pasted + current.slice(end));
+  };
+  fields.code.oninput = () => {
+    const cleaned = normalizeCode(fields.code.value);
+    if (fields.code.value !== cleaned) fields.code.value = cleaned;
+  };
   $('auth-send').onclick = () => authWork(async () => {
     if (!capabilities?.emailCodeEnabled) return accountNotice(disabledMessage);
     if (!isPending() && !validEmail()) return;
     const email = fields.email.value.trim();
     const locale = getLocale();
+    const key = challengeKey();
+    const cooldown = cooldownKey();
     let result;
     if (mode === 'bind') {
       if (!fields.password.value) return fieldNotice(fields.password, '请输入当前密码。');
       result = await client.sendBindingCode({email, password:fields.password.value, locale});
     } else if (isPending()) result = await client.sendPendingCode({locale});
     else result = await client.sendCode({email, purpose:mode, locale});
-    challengeId = result.challengeId;
-    deadlines.set(cooldownKey(), Date.now() + result.retryAfterSeconds * 1000);
+    challenges.set(key, result.challengeId);
+    if (key === challengeKey()) challengeId = result.challengeId;
+    deadlines.set(cooldown, Date.now() + result.retryAfterSeconds * 1000);
     accountNotice('如果此邮箱可用，你将收到验证码。');
     fields.code.focus();
   });
   form.onsubmit = event => {
     event.preventDefault();
     void authWork(async () => {
-      const email = fields.email.value.trim(), code = fields.code.value, password = fields.password.value;
+      const email = fields.email.value.trim(), code = normalizeCode(fields.code.value), password = fields.password.value;
+      fields.code.value = code;
       const inviteCode = fields.inviteCode.value.trim();
+      const activeChallengeId = challenges.get(challengeKey()) || '';
       if (mode === 'password') {
         const identifier = fields.identifier.value.trim();
         if (!identifier) return fieldNotice(fields.identifier, '请输入邮箱或账号。');
@@ -428,19 +462,20 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
       if (!isPending() && !validEmail()) return;
       if (mode !== 'invite') {
         if (!/^\d{6}$/.test(code)) return fieldNotice(fields.code, '请输入 6 位数字验证码');
-        if (!challengeId) return fieldNotice(fields.code, '请先发送验证码。');
+        if (!activeChallengeId) return fieldNotice(fields.code, '请先发送验证码。');
       }
       if ((mode === 'register' || mode === 'reset_password') && !password) return fieldNotice(fields.password, '请输入新密码。');
       if (!$('account-invite').hidden && !inviteCode) return fieldNotice(fields.inviteCode, '请输入内测邀请码。');
-      const proof = {email,challengeId,code};
+      const proof = {email, challengeId: activeChallengeId, code};
       if (isPending()) {
-        const body = mode === 'invite' ? {inviteCode} : {challengeId,code};
+        const body = mode === 'invite' ? {inviteCode} : {challengeId: activeChallengeId, code};
         const result = await client.completeOAuth(body);
         if (result.flow === 'email_confirmation') return showPending();
         return signedIn(result);
       }
       if (mode === 'bind') {
         const bound = await client.bindEmail(proof);
+        challenges.delete(challengeKey());
         accountEmail = bound.email;
         switchMode('password');
         return accountNotice('邮箱已绑定。');
@@ -481,6 +516,7 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     clearReview();
     disconnect();
     mode = 'password';
+    challenges.clear();
     accountEmail = challengeId = '';
     clearFieldError();
     form.reset();

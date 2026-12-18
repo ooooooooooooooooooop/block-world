@@ -1,10 +1,11 @@
-import {cp,link,mkdir,mkdtemp,rename,lstat,readFile,writeFile,readdir,rm,stat} from 'node:fs/promises';
+import {cp,mkdir,mkdtemp,rename,lstat,readFile,writeFile,readdir,rm,stat} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {parseArgs} from 'node:util';
 import {createCityContext,loadCityPack,parseEnabledCities} from '../src/city-context.mjs';
 import {accountApiUrl,cityServerUrl} from '../src/online-client.mjs';
+import {copyFileIsolated,copyDirIsolated} from './lib/isolated-copy.mjs';
 const {values}=parseArgs({options:{
  target:{type:'string',default:'local'},cities:{type:'string'},out:{type:'string'},
  'api-base-url':{type:'string'},'official-city-wss':{type:'string'},
@@ -42,7 +43,6 @@ async function existingDirectory(path){
  if(entry&&!entry.isDirectory())throw Error('Unexpected output path: '+path);
  return Boolean(entry);
 }
-const LINK_FALLBACK_CODES=new Set(['EXDEV','EPERM','EEXIST','EMLINK','EACCES']);
 async function runPool(items,concurrency,fn){
  let next=0;
  const limit=Math.max(1,Math.min(concurrency,items.length));
@@ -53,34 +53,6 @@ async function runPool(items,concurrency,fn){
   }
  }
  await Promise.all(Array.from({length:limit},worker));
-}
-async function linkOrCopyFile(src,dest){
- try{await link(src,dest);}
- catch(error){
-  if(!LINK_FALLBACK_CODES.has(error.code))throw error;
-  await cp(src,dest);
- }
-}
-async function linkOrCopyDir(srcDir,destDir,{copyFiles=new Set(),filter=null,concurrency=32}={}){
- const dirs=[''];
- const fileTasks=[];
- for(let i=0;i<dirs.length;i++){
-  const relDir=dirs[i];
-  const absDir=relDir?resolve(srcDir,relDir):srcDir;
-  const entries=await readdir(absDir,{withFileTypes:true});
-  for(const entry of entries){
-   const relPath=relDir?`${relDir}/${entry.name}`:entry.name;
-   const srcPath=resolve(srcDir,relPath);
-   if(filter&&!filter(srcPath,relPath))continue;
-   if(entry.isDirectory())dirs.push(relPath);
-   else if(entry.isFile())fileTasks.push({relPath,srcPath,destPath:resolve(destDir,relPath)});
-   else fileTasks.push({relPath,srcPath,destPath:resolve(destDir,relPath),forceCp:true});
-  }
- }
- await runPool(dirs,concurrency,relDir=>mkdir(relDir?resolve(destDir,relDir):destDir,{recursive:true}));
- await runPool(fileTasks,concurrency,({relPath,srcPath,destPath,forceCp})=>
-  forceCp||copyFiles.has(relPath)?cp(srcPath,destPath):linkOrCopyFile(srcPath,destPath)
- );
 }
 for(const family of ['city-kit','landmarks']){
  const base='assets/models/'+family,catalog=JSON.parse(await readFile(resolve(root,base,'catalog.json'),'utf8'));
@@ -104,31 +76,29 @@ if(!boatAudit.ok)throw new Error('Xiangjiang boat route audit failed: '+JSON.str
 console.log('Xiangjiang boat route audit passed for '+boatAudit.routes.map(r=>r.id).join(', '));
 await mkdir(out,{recursive:true});
 await Promise.all(['index.html','styles.css','manifest.webmanifest','sw.js','src'].map(item=>cp(resolve(root,item),resolve(out,item),{recursive:true})));
-await linkOrCopyDir(resolve(root,'assets'),resolve(out,'assets'),{copyFiles:new Set(['models/city-kit/catalog.json','models/landmarks/catalog.json'])});
+await copyDirIsolated(resolve(root,'assets'),resolve(out,'assets'));
 for(const {directory,context} of cityPacks){
- await linkOrCopyDir(directory,resolve(out,'cities',context.id),{filter:srcPath=>!srcPath.endsWith('README.md')});
+ await copyDirIsolated(directory,resolve(out,'cities',context.id),{filter:srcPath=>!srcPath.endsWith('README.md')});
 }
-await linkOrCopyDir(resolve(root,'shared-assets'),resolve(out,'shared-assets'));
+await copyDirIsolated(resolve(root,'shared-assets'),resolve(out,'shared-assets'));
 await mkdir(resolve(out,'data'),{recursive:true});
 await (await import('./build-far-skyline.mjs')).buildFarSkyline(root,resolve(out,'data/far-skyline.json'));
-const copyOnlyData=new Set(['building-height-evidence.json','world-manifest.json']);
-await runPool(['pois.json','pois.csv','sources.json','world-manifest.json','graph.json','map.json','data-report.json','building-assets.json','building-height-evidence.json','building-exteriors.json','urban-boundary.geojson','district-boundaries.geojson','urban-scope-source.json','road-profiles.json','road-dimensions.json','water-bodies.json','public-areas.json','street-life.json'],32,item=>{
- const src=resolve(root,'data',item),dest=resolve(out,'data',item);
- return copyOnlyData.has(item)?cp(src,dest):linkOrCopyFile(src,dest);
-});
+await runPool(['pois.json','pois.csv','sources.json','world-manifest.json','graph.json','map.json','data-report.json','building-assets.json','building-height-evidence.json','building-exteriors.json','urban-boundary.geojson','district-boundaries.geojson','urban-scope-source.json','road-profiles.json','road-dimensions.json','water-bodies.json','public-areas.json','street-life.json'],32,item=>
+ copyFileIsolated(resolve(root,'data',item),resolve(out,'data',item))
+);
 const narrativesSource=resolve(root,'data/poi-narratives.json'),narrativesOut=resolve(out,'data/poi-narratives.json');
 await mkdir(resolve(out,'data/authoring'),{recursive:true});
-await linkOrCopyFile(resolve(root,'data/authoring/orange-tip.json'),resolve(out,'data/authoring/orange-tip.json'));
+await copyFileIsolated(resolve(root,'data/authoring/orange-tip.json'),resolve(out,'data/authoring/orange-tip.json'));
 await mkdir(resolve(out,'data/transit'),{recursive:true});
 await runPool(['metro-changsha.json','bus-changsha.json','rail-changsha.json','air-maglev-changsha.json'],32,item=>
- linkOrCopyFile(resolve(root,'data/transit',item),resolve(out,'data/transit',item))
+ copyFileIsolated(resolve(root,'data/transit',item),resolve(out,'data/transit',item))
 );
 let narrativesText=null;
 try{narrativesText=await readFile(narrativesSource,'utf8');}catch(e){if(e.code!=='ENOENT')throw e;}
 if(narrativesText!==null){
  let narratives;try{narratives=JSON.parse(narrativesText);}catch(e){throw new Error(`Invalid data/poi-narratives.json: ${e.message}`);}
  if(!(narratives?.schemaVersion===1&&narratives?.contentScope==='expressive-narrative-only'&&narratives?.byId&&typeof narratives.byId==='object'&&!Array.isArray(narratives.byId)))throw new Error('Invalid data/poi-narratives.json structure');
- await linkOrCopyFile(narrativesSource,narrativesOut);
+ await copyFileIsolated(narrativesSource,narrativesOut);
 }else await rm(narrativesOut,{force:true});
 const {validateNpcDialoguesDocument,validateAudioGuidesDocument,selectAudioGuideTargets}=await import('./lib/pack2-validator.mjs');
 async function readOptionalPack2(name){
@@ -143,7 +113,7 @@ const npcText=await readOptionalPack2('npc-dialogues.json'),npcOut=resolve(out,'
 if(npcText!==null){
  const dialogues=parseOptionalPack2('npc-dialogues.json',npcText),validation=validateNpcDialoguesDocument(dialogues);
  if(!(dialogues.contentScope==='expressive-dialogue-only'&&dialogues.byBucket&&typeof dialogues.byBucket==='object'&&!Array.isArray(dialogues.byBucket)&&validation.ok))throw new Error(`Invalid data/npc-dialogues.json structure: ${validation.errors.slice(0,3).map(e=>e.field+' '+e.message).join('; ')}`);
- await linkOrCopyFile(resolve(root,'data/npc-dialogues.json'),npcOut);
+ await copyFileIsolated(resolve(root,'data/npc-dialogues.json'),npcOut);
 }else await rm(npcOut,{force:true});
 const audioText=await readOptionalPack2('audio-guides.json'),audioOut=resolve(out,'data/audio-guides.json');
 if(audioText!==null){
@@ -159,7 +129,7 @@ if(audioText!==null){
   let info;try{info=await stat(file);}catch(e){if(e.code==='ENOENT')throw new Error(`Declared audio file is missing for ${id}: ${entry.audioPath}`);throw e;}
   if(!info.isFile())throw new Error(`Declared audio path is not a file for ${id}: ${entry.audioPath}`);
  });
- await linkOrCopyFile(resolve(root,'data/audio-guides.json'),audioOut);
+ await copyFileIsolated(resolve(root,'data/audio-guides.json'),audioOut);
 }else await rm(audioOut,{force:true});
 const audioV2Text=await readOptionalPack2('audio-guides-v2.json'),audioV2Out=resolve(out,'data/audio-guides-v2.json');
 if(audioV2Text!==null){
@@ -180,7 +150,7 @@ if(audioV2Text!==null){
  }
  for(const [id,stop]of Object.entries(guidesV2.stopsById))v2Checks.push([`stop:${id}`,stop.audioPath]);
  await runPool(v2Checks,32,([label,audioPath])=>checkV2Audio(label,audioPath));
- await linkOrCopyFile(resolve(root,'data/audio-guides-v2.json'),audioV2Out);
+ await copyFileIsolated(resolve(root,'data/audio-guides-v2.json'),audioV2Out);
 }else await rm(audioV2Out,{force:true});
 const audioEnText=await readOptionalPack2('audio-guides-en.json'),audioEnOut=resolve(out,'data/audio-guides-en.json');
 if(audioEnText!==null){
@@ -202,7 +172,7 @@ if(audioEnText!==null){
  }
  for(const [id,stop]of Object.entries(guidesEn.stopsById))enChecks.push([`stop:${id}`,stop.audioPath,true]);
  await runPool(enChecks,32,([label,audioPath,isStop])=>checkEnAudio(label,audioPath,isStop));
- await linkOrCopyFile(resolve(root,'data/audio-guides-en.json'),audioEnOut);
+ await copyFileIsolated(resolve(root,'data/audio-guides-en.json'),audioEnOut);
 }else await rm(audioEnOut,{force:true});
 const textureText=await readOptionalPack2('texture-manifest.json'),textureOut=resolve(out,'data/texture-manifest.json');
 if(textureText!==null){
@@ -217,7 +187,7 @@ if(textureText!==null){
   let info;try{info=await stat(file);}catch(e){if(e.code==='ENOENT')throw new Error(`Declared texture file is missing: ${path}`);throw e;}
   if(!info.isFile())throw new Error(`Declared texture path is not a file: ${path}`);
  });
- await linkOrCopyFile(resolve(root,'data/texture-manifest.json'),textureOut);
+ await copyFileIsolated(resolve(root,'data/texture-manifest.json'),textureOut);
 }else await rm(textureOut,{force:true});
 const visualsText=await readOptionalPack2('poi-visuals.json'),visualsOut=resolve(out,'data/poi-visuals.json');
 if(visualsText!==null){
@@ -241,7 +211,7 @@ if(visualsText!==null){
   let info;try{info=await stat(file);}catch(e){if(e.code==='ENOENT')throw new Error(`Declared visual file is missing for ${record.id}: ${record.path}`);throw e;}
   if(!info.isFile())throw new Error(`Declared visual path is not a file for ${record.id}: ${record.path}`);
  });
- await linkOrCopyFile(resolve(root,'data/poi-visuals.json'),visualsOut);
+ await copyFileIsolated(resolve(root,'data/poi-visuals.json'),visualsOut);
 }else await rm(visualsOut,{force:true});
 const {validPack6Art,validNpcDialoguesV2,validWalkStories,validPoiChronicles}=await import('../src/city-stories.mjs');
 async function assertAssetFile(relPath,baseDir,label){
@@ -258,7 +228,7 @@ if(pack6ArtText!==null){
  for(const banner of pack6Art.banners)pack6Checks.push([banner.path,'assets/ui/banners',`banner:${banner.routeId}`]);
  for(const [role,list]of Object.entries(pack6Art.portraitsByRole))for(const item of list)pack6Checks.push([item.path,'assets/ui/portraits',`portrait:${role}:${item.id}`]);
  await runPool(pack6Checks,32,([relPath,baseDir,label])=>assertAssetFile(relPath,baseDir,label));
- await linkOrCopyFile(resolve(root,'data/pack6-art.json'),pack6ArtOut);
+ await copyFileIsolated(resolve(root,'data/pack6-art.json'),pack6ArtOut);
 }else await rm(pack6ArtOut,{force:true});
 const npcV2Text=await readOptionalPack2('npc-dialogues-v2.json'),npcV2Out=resolve(out,'data/npc-dialogues-v2.json');
 if(npcV2Text!==null){
@@ -274,7 +244,7 @@ if(npcV2Text!==null){
   }
  }
  await runPool(npcV2Checks,32,([relPath,baseDir,label])=>assertAssetFile(relPath,baseDir,label));
- await linkOrCopyFile(resolve(root,'data/npc-dialogues-v2.json'),npcV2Out);
+ await copyFileIsolated(resolve(root,'data/npc-dialogues-v2.json'),npcV2Out);
 }else await rm(npcV2Out,{force:true});
 const walkStoriesText=await readOptionalPack2('walk-stories.json'),walkStoriesOut=resolve(out,'data/walk-stories.json');
 if(walkStoriesText!==null){
@@ -287,7 +257,7 @@ if(walkStoriesText!==null){
   }
  }
  await runPool(walkChecks,32,([relPath,baseDir,label])=>assertAssetFile(relPath,baseDir,label));
- await linkOrCopyFile(resolve(root,'data/walk-stories.json'),walkStoriesOut);
+ await copyFileIsolated(resolve(root,'data/walk-stories.json'),walkStoriesOut);
 }else await rm(walkStoriesOut,{force:true});
 const walkStoriesEnText=await readOptionalPack2('walk-stories-en.json'),walkStoriesEnOut=resolve(out,'data/walk-stories-en.json');
 if(walkStoriesEnText!==null){
@@ -301,20 +271,20 @@ if(walkStoriesEnText!==null){
   }
  }
  await runPool(walkEnChecks,32,([relPath,baseDir,label])=>assertAssetFile(relPath,baseDir,label));
- await linkOrCopyFile(resolve(root,'data/walk-stories-en.json'),walkStoriesEnOut);
+ await copyFileIsolated(resolve(root,'data/walk-stories-en.json'),walkStoriesEnOut);
 }else await rm(walkStoriesEnOut,{force:true});
 const narrativesEnText=await readOptionalPack2('poi-narratives-en.json'),narrativesEnOut=resolve(out,'data/poi-narratives-en.json');
 if(narrativesEnText!==null){
  let narrEn;try{narrEn=JSON.parse(narrativesEnText);}catch(e){throw new Error(`Invalid data/poi-narratives-en.json: ${e.message}`);}
  const {validPoiNarrativesEn}=await import('../src/city-stories.mjs');
  if(!validPoiNarrativesEn(narrEn))throw new Error('Invalid data/poi-narratives-en.json structure');
- await linkOrCopyFile(resolve(root,'data/poi-narratives-en.json'),narrativesEnOut);
+ await copyFileIsolated(resolve(root,'data/poi-narratives-en.json'),narrativesEnOut);
 }else await rm(narrativesEnOut,{force:true});
 const chroniclesText=await readOptionalPack2('poi-chronicles.json'),chroniclesOut=resolve(out,'data/poi-chronicles.json');
 if(chroniclesText!==null){
  let chronicles;try{chronicles=JSON.parse(chroniclesText);}catch(e){throw new Error(`Invalid data/poi-chronicles.json: ${e.message}`);}
  if(!validPoiChronicles(chronicles))throw new Error('Invalid data/poi-chronicles.json structure');
- await linkOrCopyFile(resolve(root,'data/poi-chronicles.json'),chroniclesOut);
+ await copyFileIsolated(resolve(root,'data/poi-chronicles.json'),chroniclesOut);
 }else await rm(chroniclesOut,{force:true});
 const evidenceData = JSON.parse(await readFile(resolve(out, 'data/building-height-evidence.json'), 'utf8'));
 let sourceSha256=null;
@@ -387,13 +357,13 @@ if(manifest.terrain?.grading){
 if(manifest.environmentObjects){
   const binding=manifest.environmentObjects;if(binding.catalogFile!=='data/environment-objects.json')throw new Error('Unsupported environment catalog path');
   const bytes=await readFile(resolve(root,binding.catalogFile));if(createHash('sha256').update(bytes).digest('hex')!==binding.catalogSha256)throw new Error('Environment catalog changed without source/manifest binding');
-  await linkOrCopyFile(resolve(root,binding.catalogFile),resolve(out,binding.catalogFile));
+  await copyFileIsolated(resolve(root,binding.catalogFile),resolve(out,binding.catalogFile));
 }
 if(createHash('sha256').update(await readFile(resolve(root,'data/road-profiles.json'))).digest('hex')!==manifest.roadSections?.profilesSha256)throw new Error('Road profiles changed: regenerate urban data before building.');
 if(manifest.roadSections?.elevationsFile){
   const binding=manifest.roadSections;if(binding.elevationsFile!=='data/bridge-elevations.json')throw new Error('Unsupported bridge elevation evidence path');
   const bytes=await readFile(resolve(root,binding.elevationsFile));if(createHash('sha256').update(bytes).digest('hex')!==binding.elevationsSha256)throw new Error('Bridge elevation evidence changed without manifest binding');
-  await linkOrCopyFile(resolve(root,binding.elevationsFile),resolve(out,binding.elevationsFile));
+  await copyFileIsolated(resolve(root,binding.elevationsFile),resolve(out,binding.elevationsFile));
 }
 if(createHash('sha256').update(await readFile(resolve(root,'data/water-bodies.json'))).digest('hex')!==manifest.waterBodies?.catalogSha256)throw new Error('Water definitions changed: regenerate urban data before building.');
 const chunksOut=resolve(out,'data/chunks');await mkdir(chunksOut,{recursive:true});
@@ -401,17 +371,17 @@ const chunkEntries=Object.entries(manifest.chunks);
 for(const [key,path] of chunkEntries){
   if(!/^-?\d+_-?\d+$/.test(key)||path!==`data/chunks/${key}.json`)throw new Error('Unsafe chunk path: '+path);
 }
-await runPool(chunkEntries,32,([,path])=>linkOrCopyFile(resolve(root,path),resolve(out,path)));
+await runPool(chunkEntries,32,([,path])=>copyFileIsolated(resolve(root,path),resolve(out,path)));
 // Remove only obsolete, strictly named generated JSON files in this exact build directory.
 const obsoleteChunks=(await readdir(chunksOut)).filter(name=>/^-?\d+_-?\d+\.json$/.test(name)&&!manifest.chunks[name.slice(0,-5)]);
 await runPool(obsoleteChunks,32,name=>rm(resolve(chunksOut,name)));
 await mkdir(resolve(out,'vendor/three'),{recursive:true});
-await linkOrCopyFile(resolve(root,'node_modules/three/LICENSE'),resolve(out,'vendor/three/LICENSE'));
+await copyFileIsolated(resolve(root,'node_modules/three/LICENSE'),resolve(out,'vendor/three/LICENSE'));
 if(target!=='public'){
- await runPool(['three.module.js','three.core.js'],32,name=>linkOrCopyFile(resolve(root,'node_modules/three/build',name),resolve(out,'vendor/three',name)));
+ await runPool(['three.module.js','three.core.js'],32,name=>copyFileIsolated(resolve(root,'node_modules/three/build',name),resolve(out,'vendor/three',name)));
  await runPool(['loaders/GLTFLoader.js','utils/BufferGeometryUtils.js','utils/SkeletonUtils.js'],32,async path=>{
   await mkdir(resolve(out,'vendor/three/addons',path,'..'),{recursive:true});
-  await linkOrCopyFile(resolve(root,'node_modules/three/examples/jsm',path),resolve(out,'vendor/three/addons',path));
+  await copyFileIsolated(resolve(root,'node_modules/three/examples/jsm',path),resolve(out,'vendor/three/addons',path));
  });
 }
 // These browser URLs live in source files outside the release write scope.

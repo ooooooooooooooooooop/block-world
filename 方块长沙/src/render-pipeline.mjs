@@ -2,9 +2,12 @@ import * as THREE from 'three';
 import {createColorGrading,TONE_MAPPINGS} from './color-grading.mjs';
 
 export const BLOOM_MIPS = 6;
+export const BLOOM_MIPS_MEDIUM = 4;
 export const BLOOM_THRESHOLD = 1;
 export const BLOOM_KNEE = .5;
 const BLOOM_STRENGTH = 2.8;
+const BLOOM_STRENGTH_EPS = 1e-3;
+const PASS_INTENSITY_EPS = 1e-3;
 // The incoming tent supplies the broad shoulder. Each finer mip keeps its
 // own contribution, including the two levels that resolve small emitters.
 const BLOOM_COARSE_WEIGHTS = [.90,.90,.72,.58,.50];
@@ -15,9 +18,54 @@ export function hdrSamples({quality,mobile,weak}) {
   return quality==='high' || quality==='ultra' ? 4 : quality==='medium' ? 2 : 0;
 }
 
-function useBloom({quality,enabled=true,weak,interior,hour}) {
-  const lightStripsActive=!Number.isFinite(hour) || hour>=17.5 || hour<5.5;
-  return enabled && !weak && !interior && quality!=='low' && lightStripsActive;
+export function resolveBloomStrength(options={}) {
+  const {glow,bloomStrength,artProfileConfig}=options;
+  if (Number.isFinite(glow) && glow<=BLOOM_STRENGTH_EPS) return 0;
+  if (Number.isFinite(bloomStrength)) return Math.max(0,bloomStrength);
+  const profileStrength=artProfileConfig?.bloom?.strength;
+  if (Number.isFinite(profileStrength)) return Math.max(0,profileStrength);
+  return BLOOM_STRENGTH;
+}
+
+export function resolveBloomMipCount(options={}) {
+  const {quality,mobile,bloomMips,artProfileConfig}=options;
+  if (Number.isFinite(bloomMips)) return Math.max(2,Math.min(BLOOM_MIPS,Math.round(bloomMips)));
+  const tierCap=(mobile || quality==='medium') ? BLOOM_MIPS_MEDIUM : BLOOM_MIPS;
+  const profileMips=artProfileConfig?.bloom?.mips;
+  if (Number.isFinite(profileMips)) return Math.max(2,Math.min(tierCap,Math.round(profileMips)));
+  return tierCap;
+}
+
+function useBloom(options={}) {
+  const {quality,enabled=true,weak,interior,hour,sample}=options;
+  if (!enabled || weak || interior || quality==='low') return false;
+  const effectiveHour=Number.isFinite(hour) ? hour : (Number.isFinite(sample?.hour) ? sample.hour : NaN);
+  const lightStripsActive=!Number.isFinite(effectiveHour) || effectiveHour>=17.5 || effectiveHour<5.5;
+  if (!lightStripsActive) return false;
+  return resolveBloomStrength(options)>BLOOM_STRENGTH_EPS;
+}
+
+function isPassActive(pass,name,options={}) {
+  if (typeof pass!=='function') return false;
+  if (pass.enabled===false) return false;
+  if (typeof pass.isEnabled==='function' && !pass.isEnabled(options)) return false;
+  if (typeof pass.isActive==='function' && !pass.isActive(options)) return false;
+  if (Number.isFinite(pass.intensity) && pass.intensity<=PASS_INTENSITY_EPS) return false;
+  if (Number.isFinite(pass.strength) && pass.strength<=PASS_INTENSITY_EPS) return false;
+  if (typeof pass.getIntensity==='function') {
+    const value=pass.getIntensity(options);
+    if (Number.isFinite(value) && value<=PASS_INTENSITY_EPS) return false;
+  }
+  const disabled=options?.disabledPasses;
+  if (disabled && (typeof disabled.has==='function' ? disabled.has(name) : Array.isArray(disabled) && disabled.includes(name))) {
+    return false;
+  }
+  const intensities=options?.passIntensities;
+  if (intensities && Object.hasOwn(intensities,name)) {
+    const value=intensities[name];
+    if (Number.isFinite(value) && value<=PASS_INTENSITY_EPS) return false;
+  }
+  return true;
 }
 
 const vertex = /* glsl */`
@@ -155,7 +203,12 @@ function screenPasses(grading) {
   const scene=new THREE.Scene(), mesh=new THREE.Mesh(geometry,output), camera=new THREE.Camera();
   mesh.frustumCulled=false;
   scene.add(mesh);
-  return {scene,mesh,camera,geometry,down,up,output,source,texel,exposure:extractionUniforms.exposure};
+  return {
+    scene,mesh,camera,geometry,down,up,output,source,texel,
+    exposure:extractionUniforms.exposure,
+    bloomThreshold:extractionUniforms.bloomThreshold,
+    bloomKnee:extractionUniforms.bloomKnee,
+  };
 }
 
 function gpuTimers() {
@@ -235,7 +288,7 @@ export function createRenderPipeline(renderer) {
   const nextPassId=new Map(stages.map(stage=>[stage,0]));
   const viewProjection=new THREE.Matrix4(), prevViewProjection=new THREE.Matrix4();
   let main, mips=[], screen, lost=false, disposed=false, unavailable=false, msaaFailed=false;
-  let stats=emptyStats('idle'), names=[], toneMapping='aces';
+  let stats=emptyStats('idle'), names=[], skippedNames=[], toneMapping='aces';
   let externalTaaActive=false, lastTaaActive=false, hasPrevViewProjection=false, lastJitter=null;
   let g4MemoryProviders={}, lastG4AllocatedSnapshot=null;
 
@@ -271,11 +324,21 @@ export function createRenderPipeline(renderer) {
     return {...breakdown,total};
   }
 
+  function hasActivePass(options) {
+    for (const stagePasses of passes.values()) {
+      for (const [pass,name] of stagePasses) {
+        if (isPassActive(pass,name,options)) return true;
+      }
+    }
+    return false;
+  }
+
   function resolveTaaActive(options) {
     if (typeof options?.taaActive==='boolean') return options.taaActive;
     if (externalTaaActive) return true;
     for (const stagePasses of passes.values()) {
-      for (const pass of stagePasses.keys()) {
+      for (const [pass,name] of stagePasses) {
+        if (!isPassActive(pass,name,options)) continue;
         if (typeof pass?.wantsMsaaDisabled==='function' && pass.wantsMsaaDisabled()) return true;
       }
     }
@@ -286,12 +349,17 @@ export function createRenderPipeline(renderer) {
     return lutEnabled || toneMapping==='agx' ? THREE.CustomToneMapping : TONE_MAPPINGS[toneMapping];
   }
 
+  function releaseBloomTargets() {
+    mips.forEach(mip=>mip.dispose());
+    mips=[];
+    if (screen) screen.output.uniforms.bloom.value=null;
+  }
+
   function releaseTargets() {
     main?.dispose();
-    mips.forEach(mip=>mip.dispose());
     main=undefined;
-    mips=[];
-    if (screen) screen.source.value=screen.output.uniforms.bloom.value=null;
+    releaseBloomTargets();
+    if (screen) screen.source.value=null;
   }
 
   function release() {
@@ -300,6 +368,7 @@ export function createRenderPipeline(renderer) {
     grading.release();
     stats=emptyStats('idle');
     names=[];
+    skippedNames=[];
     lastTaaActive=false;
     hasPrevViewProjection=false;
     lastJitter=null;
@@ -311,7 +380,7 @@ export function createRenderPipeline(renderer) {
     screen=undefined;
   }
 
-  function ensureTargets(samples,bloom,gl) {
+  function ensureTargets(samples,bloomMipCount,gl) {
     renderer.getDrawingBufferSize(size);
     const width=Math.max(1,size.x), height=Math.max(1,size.y);
     if (main && (main.width!==width || main.height!==height || main.samples!==samples)) releaseTargets();
@@ -325,12 +394,12 @@ export function createRenderPipeline(renderer) {
       main=target(width,height,samples,true);
       check(main);
     }
-    if (!bloom) {
-      mips.forEach(mip=>mip.dispose());
-      mips=[];
-    } else if (!mips.length) {
+    if (bloomMipCount<=0) {
+      if (mips.length) releaseBloomTargets();
+    } else if (mips.length!==bloomMipCount) {
+      if (mips.length) releaseBloomTargets();
       let w=width,h=height;
-      for (let level=0;level<BLOOM_MIPS;level++) {
+      for (let level=0;level<bloomMipCount;level++) {
         w=Math.max(1,Math.ceil(w/2)); h=Math.max(1,Math.ceil(h/2));
         const mip=target(w,h,0,false);
         mips.push(mip);
@@ -347,10 +416,11 @@ export function createRenderPipeline(renderer) {
     renderer.render(screen.scene,screen.camera);
   }
 
-  function direct(scene,camera,setGeometryHalo,reason,lut) {
+  function direct(scene,camera,setGeometryHalo,reason,lut,skipped=[]) {
     if (main) releaseTargets();
     stats=emptyStats(reason);
     names=['scene'];
+    skippedNames=skipped;
     lastTaaActive=false;
     setGeometryHalo(false);
     const previous=renderer.toneMapping;
@@ -360,6 +430,16 @@ export function createRenderPipeline(renderer) {
     try {timers.measure('scene',()=>renderer.render(scene,camera));}
     finally {renderer.toneMapping=previous;}
     return false;
+  }
+
+  function collectInactivePassNames(options) {
+    const skipped=[];
+    for (const [stage,stagePasses] of passes) {
+      for (const [pass,name] of stagePasses) {
+        if (!isPassActive(pass,name,options)) skipped.push(`${stage}:${name}`);
+      }
+    }
+    return skipped;
   }
 
   function render(scene,camera,options={},setGeometryHalo=()=>{}) {
@@ -375,9 +455,13 @@ export function createRenderPipeline(renderer) {
     timers.beginFrame(gl);
     const previous=renderer.getRenderTarget?.() ?? null;
     const bloom=useBloom(options);
+    const bloomStrength=bloom ? resolveBloomStrength(options) : 0;
+    const bloomMipCount=bloom ? resolveBloomMipCount(options) : 0;
     const post=!options.interior && !options.weak && options.quality!=='low' &&
-      (bloom || [...passes.values()].some(set=>set.size));
-    if (!post || previous) return direct(scene,camera,setGeometryHalo,'direct',lutEnabled && !previous);
+      (bloom || hasActivePass(options));
+    if (!post || previous) {
+      return direct(scene,camera,setGeometryHalo,'direct',lutEnabled && !previous,collectInactivePassNames(options));
+    }
     if (unavailable || !renderer.extensions?.has?.('EXT_color_buffer_float')) {
       return direct(scene,camera,setGeometryHalo,'unavailable',lutEnabled);
     }
@@ -385,13 +469,13 @@ export function createRenderPipeline(renderer) {
     let samples=taaActive ? 0 : Math.min(hdrSamples(options),renderer.capabilities?.maxSamples??4);
     if (msaaFailed) samples=0;
     try {
-      ensureTargets(samples,bloom,gl);
+      ensureTargets(samples,bloomMipCount,gl);
     } catch {
       releaseTargets();
       if (samples) {
         msaaFailed=true;
         samples=0;
-        try {ensureTargets(samples,bloom,gl);}
+        try {ensureTargets(samples,bloomMipCount,gl);}
         catch {unavailable=true;}
       } else unavailable=true;
       renderer.setRenderTarget(null);
@@ -403,6 +487,7 @@ export function createRenderPipeline(renderer) {
     if (autoReset) info.reset();
     info.autoReset=false;
     names=[];
+    skippedNames=[];
     const measure=(name,operation)=>{
       names.push(name);
       return timers.measure(name,operation);
@@ -425,7 +510,13 @@ export function createRenderPipeline(renderer) {
         prevViewProjection:hasPrevViewProjection ? prevViewProjection : null,
       };
       const run=stage=>{
-        for (const [pass,name] of [...passes.get(stage)]) {
+        const stagePasses=passes.get(stage);
+        if (!stagePasses.size) return;
+        for (const [pass,name] of [...stagePasses]) {
+          if (!isPassActive(pass,name,options)) {
+            skippedNames.push(`${stage}:${name}`);
+            continue;
+          }
           const replacement=measure(`${stage}:${name}`,()=>pass({
             ...context,resolution:size.clone(),colorTexture:source.texture,colorTarget:source,
           }));
@@ -438,16 +529,20 @@ export function createRenderPipeline(renderer) {
       run('beforeBloom');
       renderer.autoClear=false;
       screen.exposure.value=renderer.toneMappingExposure;
-      if (bloom) {
+      if (bloom && mips.length) {
+        const profileBloom=artProfileConfig?.bloom;
+        screen.bloomThreshold.value=Number.isFinite(profileBloom?.threshold) ? profileBloom.threshold : BLOOM_THRESHOLD;
+        screen.bloomKnee.value=Number.isFinite(profileBloom?.knee) ? profileBloom.knee : BLOOM_KNEE;
+        const coarseWeights=Array.isArray(profileBloom?.coarseWeights) ? profileBloom.coarseWeights : BLOOM_COARSE_WEIGHTS;
         measure('bloomDown',()=>{
-          for (const [level,mip] of mips.entries()) {
+          for (let level=0;level<mips.length;level++) {
             screen.down.uniforms.extract.value=level===0;
-            draw(screen.down,level===0 ? source : mips[level-1],mip);
+            draw(screen.down,level===0 ? source : mips[level-1],mips[level]);
           }
         });
         measure('bloomUp',()=>{
           for (let level=mips.length-1;level>0;level--) {
-            screen.up.uniforms.coarseWeight.value=BLOOM_COARSE_WEIGHTS[level-1];
+            screen.up.uniforms.coarseWeight.value=coarseWeights[level-1] ?? BLOOM_COARSE_WEIGHTS[level-1];
             draw(screen.up,mips[level],mips[level-1]);
           }
         });
@@ -459,7 +554,7 @@ export function createRenderPipeline(renderer) {
       renderer.autoClear=autoClear;
       renderer.toneMapping=outputCurve(lutEnabled);
       screen.output.uniforms.bloom.value=context.bloomTexture;
-      screen.output.uniforms.strength.value=bloom ? BLOOM_STRENGTH : 0;
+      screen.output.uniforms.strength.value=bloom ? bloomStrength : 0;
       screen.output.uniforms.fxaa.value=samples===0 && !taaActive;
       measure('composite',()=>draw(screen.output,source,null));
       lastTaaActive=taaActive;
@@ -514,10 +609,10 @@ export function createRenderPipeline(renderer) {
       const g4AllocatedBytes=computeG4AllocatedBytes();
       return {...stats,targets:Number(Boolean(main))+mips.length,bytes:this.bytes,
         g4AllocatedBytes,includesG4Bytes:false,
-        passes:[...names],msaa:main?.samples??0,msaaFallback:msaaFailed,
+        passes:[...names],skippedPasses:[...skippedNames],msaa:main?.samples??0,msaaFallback:msaaFailed,
         fxaa:Boolean(main&&!main.samples&&!lastTaaActive),taa:Boolean(main&&lastTaaActive),
         jitter:lastJitter ? {...lastJitter} : null,
-        bloomMips:mips.length,lut:grading.evidence(),toneMapping,gpuMs:timers.evidence(names),gpuTiming:timers.timing()};
+        bloomActive:mips.length>0,bloomMips:mips.length,lut:grading.evidence(),toneMapping,gpuMs:timers.evidence(names),gpuTiming:timers.timing()};
     },
     dispose() {
       if (disposed) return;

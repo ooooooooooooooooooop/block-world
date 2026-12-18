@@ -111,21 +111,23 @@ export function createAccountService({
   }
 
   function createInvite({ code = randomSecret(), maxUses = 1, expiresAt }) {
-    if (typeof code !== 'string' || !code.length || code.length > 128 || !nonnegative(expiresAt) ||
+    const trimmed = typeof code === 'string' ? code.trim() : null;
+    if (!trimmed || trimmed.length > 128 || !nonnegative(expiresAt) ||
       !Number.isSafeInteger(maxUses) || maxUses < 1) throw new TypeError('Invalid invite');
-    run('INSERT INTO invites (code, maxUses, expiresAt) VALUES (?, ?, ?)', sha256(code), maxUses, expiresAt);
-    return code;
+    run('INSERT INTO invites (code, maxUses, expiresAt) VALUES (?, ?, ?)', sha256(trimmed), maxUses, expiresAt);
+    return trimmed;
   }
 
   function registrationGate(inviteCode, { legacy = false, checkOnly = false } = {}) {
     const config = getRegistrationConfig();
     if (config.mode === 'closed') return error(403, 'REGISTRATION_CLOSED');
     if (config.used >= config.cap) return error(409, 'REGISTRATION_FULL');
-    if (checkOnly || (config.mode !== 'invite' && !(legacy && inviteCode))) return null;
-    if (typeof inviteCode !== 'string' || !inviteCode.length || inviteCode.length > 128) {
+    const trimmed = typeof inviteCode === 'string' ? inviteCode.trim() : undefined;
+    if (checkOnly || (config.mode !== 'invite' && !(legacy && trimmed))) return null;
+    if (!trimmed || trimmed.length > 128) {
       return error(403, 'INVALID_INVITE');
     }
-    const inviteHash = sha256(inviteCode);
+    const inviteHash = sha256(trimmed);
     const invite = get('SELECT * FROM invites WHERE code = ?', inviteHash);
     if (!invite || invite.used >= invite.maxUses || invite.expiresAt <= now()) return error(403, 'INVALID_INVITE');
     run('UPDATE invites SET used = used + 1 WHERE code = ?', inviteHash);
@@ -153,22 +155,23 @@ export function createAccountService({
   function register({ username, password, inviteCode, idempotencyKey } = {}) {
     if (!legacyUsernameRegistrationEnabled) return error(403, 'EMAIL_VERIFICATION_REQUIRED');
     const key = usernameKey(username);
+    const normalizedInvite = typeof inviteCode === 'string' ? inviteCode.trim() : undefined;
     if (!key || !validPassword(password) || (inviteCode !== undefined &&
-      (typeof inviteCode !== 'string' || inviteCode.length > 128)) ||
+      (typeof inviteCode !== 'string' || normalizedInvite.length > 128)) ||
       (idempotencyKey !== undefined && (typeof idempotencyKey !== 'string' ||
         idempotencyKey.length < 1 || idempotencyKey.length > 128))) return error(400, 'INVALID_REGISTRATION');
     const keyHash = idempotencyKey === undefined ? null : sha256(idempotencyKey);
-    const inviteHash = sha256(inviteCode ?? '');
+    const inviteHash = sha256(normalizedInvite ?? '');
     const outcome = transaction(() => {
       if (keyHash) {
         const replay = get(`SELECT a.*, r.inviteHash FROM register_idempotency r
           JOIN accounts a USING (accountId) WHERE r.keyHash = ?`, keyHash);
         if (replay) return { replay };
       }
-      const unavailable = registrationGate(inviteCode, { checkOnly: true });
+      const unavailable = registrationGate(normalizedInvite, { checkOnly: true });
       if (unavailable) return unavailable;
       if (get('SELECT 1 FROM accounts WHERE username = ?', key)) return error(409, 'USERNAME_TAKEN');
-      const gate = registrationGate(inviteCode, { legacy: true });
+      const gate = registrationGate(normalizedInvite, { legacy: true });
       if (gate) return gate;
       const account = insertAccount(key, password);
       if (keyHash) run('INSERT INTO register_idempotency VALUES (?, ?, ?)', keyHash, account.accountId, inviteHash);

@@ -133,6 +133,7 @@ import {clampCameraPitch,createThirdPersonRig,createPassageCameraClearance,snaps
 import {MOVE_SPEED,RUN_SPEED,analogMoveSpeed,dampAngle,dampVelocity,arriveVelocity,bodyHeading} from './motion.mjs';
 import { chunkKey } from './geo.mjs';
 import { createBudgetedChunkStreaming, createChunkStreamingScheduler, fetchChunkBytes, neighborPriority, shouldShortCircuitOfflineChunkLoad } from './chunk-streaming.mjs';
+import { createWelcomeDirector, WELCOME_DIRECTOR_DEFAULTS } from './world/welcome-director.mjs';
 import { createChunkDecodeStepper } from './chunk-worker.mjs';
 import { advanceHour, blendPreset, cityShadowMode, presetClock, readClock, realtimeClock, realtimeHourFromDate, PRESET_HOURS, wrapHour } from './time-of-day.mjs';
 import {createLandmark,setLandmarkTime,createMuseumExterior,MUSEUM_POI_IDS} from './landmarks.mjs';
@@ -1129,7 +1130,7 @@ export async function planTaxiRoadTrip(chunks, start, destination, {tier,checkpo
   return null;
 }
 
-export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingHeightEvidenceResolver=null, buildingSourceSha256=null, buildingExteriorCatalog=null, buildingExteriorResolver=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, actorSpatialGridEnabled=true, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, fishingRuleVersion=1, cityAudio, playerAppearance, welcomePreview: initialWelcomePreview = false } = {}) {
+export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch = null, buildingHeightEvidence=null, buildingHeightEvidenceResolver=null, buildingSourceSha256=null, buildingExteriorCatalog=null, buildingExteriorResolver=null, environmentObjects=null, publicAreas=null, waterBodies=null, streetLifeCatalog, facadeLookOptions=null, visualDetails = {}, actorSpatialGridEnabled=true, reuseCorridorCandidates=true, budgetNpcCorridorWidths=true, fogCullHistoryChunks = true, woodPassBatching = true, scenicStaticBatching = true, frameScheduler, resourceRegistry, useWorker=true, useSlicedPipeline=true, rendererFactory=options=>new THREE.WebGLRenderer(options), sourceModelFactory=createSourceModelKit, onState, onNotice, onWalkStep, onFootstep, onPositionReset, onStreetFind, onStreetActivityComplete, onStreetToyEvent, onStreetToySound, onFishingAction, fishingRuleVersion=1, cityAudio, playerAppearance, welcomePreview: initialWelcomePreview = false, welcomeDirectorOptions = null } = {}) {
   if (!canvas) throw new TypeError('createWorld requires a canvas');
   if (!manifest || manifest.schemaVersion !== 1) throw new TypeError('Unsupported or missing world manifest schemaVersion');
   const heightEvidenceCatalog=validateBuildingHeightEvidence(buildingHeightEvidence);
@@ -1201,7 +1202,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const QUALITY_PRESETS = {
     low: { maxDpr: 0.85, shadows: false, shadowIntervalMs: Infinity, fogNear: 450, fogFar: 1600, cameraFar: 6000, waterWaves: 1, waterBankLights: false },
     medium: { maxDpr: 1.25, shadows: true, shadowIntervalMs: mobile?160:80, fogNear: 600, fogFar: 2100, cameraFar: 6000, waterWaves: 2, waterBankLights: true },
-    high: { maxDpr: mobile ? 1.5 : 2.0, shadows: true, shadowIntervalMs: mobile?120:40, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
+    high: { maxDpr: 1.5, shadows: true, shadowIntervalMs: mobile?120:40, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
     ultra: { maxDpr: 2.0, shadows: true, shadowIntervalMs: 32, fogNear: 820, fogFar: 3200, cameraFar: 6000, waterWaves: 4, waterBankLights: true },
   };
   let qualityMode = mobileProfile.quality ?? (mobile ? 'low' : 'high');
@@ -1254,6 +1255,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const g4ContactShadows = createG4ContactShadows(selectiveBloom, { quality: qualityMode, enabled: false });
   const g4TaaTiltShift = createG4TaaTiltShift(selectiveBloom, { quality: qualityMode, taaEnabled: false, tiltShiftEnabled: false });
   let g4WaterMicroDetail = null;
+  let g4WaterMicroRoot = null;
   let g4CityLifeMicro = null;
   const g4Toggles = {
     g4aSimplifiedGI: true,
@@ -2109,7 +2111,37 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       :(buildingExteriorResolver&&typeof buildingExteriorResolver==='object'&&buildingExteriorResolver.index
         ?createChunkedBuildingExteriorResolver(buildingExteriorResolver,exteriorResolverOptions)
         :createBuildingExteriorResolver(exteriorCatalog,exteriorResolverOptions)));
-  const entries = new Map(), failed = createChunkFailures(message=>emitNotice(message)), neighborhood = new Set(), restorePins=new Map();
+  const entries = new Map(), chunkWaterBounds = new Map(), failed = createChunkFailures(message=>emitNotice(message)), neighborhood = new Set(), restorePins=new Map();
+  function computeChunkWaterBounds(entry) {
+    if (!entry?.water?.length) return null;
+    const boxes = [];
+    for (const wb of entry.water) {
+      const pts = wb?.polygon;
+      if (!Array.isArray(pts) || !pts.length) {
+        boxes.push({
+          minX: entry.originX,
+          maxX: entry.originX + size,
+          minZ: entry.originZ,
+          maxZ: entry.originZ + size,
+        });
+        continue;
+      }
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (let i = 0; i < pts.length; i++) {
+        const pt = pts[i];
+        const px = Array.isArray(pt) ? pt[0] : pt.x;
+        const pz = Array.isArray(pt) ? pt[1] : pt.z;
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (pz < minZ) minZ = pz;
+        if (pz > maxZ) maxZ = pz;
+      }
+      if (Number.isFinite(minX)) {
+        boxes.push({ minX, maxX, minZ, maxZ });
+      }
+    }
+    return boxes.length ? boxes : null;
+  }
   const fxGroundAt=(x,z)=>{const entry=entries.get(chunkKey(x,z,size))??null;const y=entry?sampleTerrain(entry,x,z):NaN;return Number.isFinite(y)?y:NaN;};
   const startupWindow=canvas.ownerDocument?.defaultView;
   const frameContext = createFrameContext({vectorCapacity:0,boxCapacity:0,matrixCapacity:0});
@@ -2146,14 +2178,92 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   canvas.addEventListener?.('webglcontextlost',onBloomContextLost);
   canvas.addEventListener?.('webglcontextrestored',onContextRestored);
-  const pinned=key=>restorePins.has(key)||venueSupports.has(key)||destinationReadiness.isPinned(key)||(welcomePreview&&canUseWelcomeDirector()&&(key===WELCOME_DIRECTOR_CONFIG.requiredChunk||WELCOME_DIRECTOR_CONFIG.extraChunks.includes(key)));
+  const welcomeDirectorConfig = {
+    requiredChunk: WELCOME_DIRECTOR_DEFAULTS.requiredChunk,
+    mobileSkylineChunk: WELCOME_DIRECTOR_DEFAULTS.mobileSkylineChunk,
+    extraChunks: [...WELCOME_DIRECTOR_DEFAULTS.extraChunks],
+    welcomeBurstBudgetMs: WELCOME_DIRECTOR_DEFAULTS.welcomeBurstBudgetMs,
+    mobileWelcomeBurstBudgetMs: WELCOME_DIRECTOR_DEFAULTS.mobileWelcomeBurstBudgetMs,
+    ...(visualDetails.welcomeDirector && typeof visualDetails.welcomeDirector === 'object' ? visualDetails.welcomeDirector : null),
+    ...(welcomeDirectorOptions && typeof welcomeDirectorOptions === 'object' ? welcomeDirectorOptions : null),
+  };
+  const welcomeDirector = createWelcomeDirector({
+    initialMode: initialWelcomePreview ? 'welcome' : 'playing',
+    isMobile: mobile,
+    requiredChunk: welcomeDirectorConfig.requiredChunk,
+    mobileSkylineChunk: welcomeDirectorConfig.mobileSkylineChunk,
+    extraChunks: welcomeDirectorConfig.extraChunks,
+    postRevealChunks: welcomeDirectorConfig.postRevealChunks,
+    welcomeBurstBudgetMs: welcomeDirectorConfig.welcomeBurstBudgetMs,
+    mobileWelcomeBurstBudgetMs: welcomeDirectorConfig.mobileWelcomeBurstBudgetMs,
+    playingBurstBudgetMs: welcomeDirectorConfig.playingBurstBudgetMs,
+    availableChunks: chunkSources,
+  });
+  const MOBILE_WELCOME_SKYLINE_MAX_RETRIES = 3;
+  const MOBILE_WELCOME_SKYLINE_BASE_BACKOFF_MS = 1000;
+  const mobileWelcomeSkylineState = {
+    status: 'idle',
+    attempts: 0,
+    nextRetryAt: 0,
+    generation: 0,
+  };
+  function resetMobileWelcomeSkylineState({ resetAttempts = true } = {}) {
+    mobileWelcomeSkylineState.status = entries.has(welcomeDirectorConfig.mobileSkylineChunk) ? 'loaded' : 'idle';
+    if (resetAttempts) {
+      mobileWelcomeSkylineState.attempts = 0;
+      mobileWelcomeSkylineState.nextRetryAt = 0;
+    }
+    mobileWelcomeSkylineState.generation += 1;
+  }
+  function syncWelcomeDirectorReadiness() {
+    const snap = welcomeDirector.getReadinessSnapshot();
+    if (snap.mode !== 'welcome') return snap;
+    const states = new Map();
+    const keys = new Set([
+      welcomeDirectorConfig.requiredChunk,
+      ...snap.targetChunks,
+      ...snap.postRevealChunks,
+    ]);
+    for (const key of keys) {
+      if (entries.has(key)) states.set(key, 'ready');
+      else if (failed.has(key)) states.set(key, 'failed');
+      else if (inflight.has(key)) states.set(key, 'inflight');
+      else states.set(key, 'pending');
+    }
+    return welcomeDirector.reportChunkStates(states, snap.generation);
+  }
+  function getWelcomeChunkPlan() {
+    if (!welcomePreview || !canUseWelcomeDirector()) {
+      return welcomeDirector.getChunkPlan({ isMobile: mobile, requiredReady: false, lowMemory: false });
+    }
+    const reqChunk = welcomeDirectorConfig.requiredChunk;
+    const requiredReady = entries.has(reqChunk) && !failed.has(reqChunk);
+    const lowMemory = Boolean(memoryGovernor?.getSnapshot().stopPrefetch);
+    return welcomeDirector.getChunkPlan({
+      isMobile: mobile,
+      requiredReady,
+      lowMemory,
+      loadedKeys: entries,
+    });
+  }
+  const pinned=key=>{
+    if(restorePins.has(key)||venueSupports.has(key)||destinationReadiness.isPinned(key))return true;
+    if(welcomePreview&&canUseWelcomeDirector()){
+      const prio=getWelcomeChunkPlan().priorityByKey[key];
+      return prio==='underfoot'||prio==='explicit';
+    }
+    return false;
+  };
   const venueSupports=new Set();
-  const isWelcomeBackdropChunk=key=>welcomePreview&&canUseWelcomeDirector()&&WELCOME_DIRECTOR_CONFIG.extraChunks.includes(key);
+  const isMobileWelcomeSkylineRetained=key=>{
+    if(!mobile||!welcomePreview||!canUseWelcomeDirector())return false;
+    return key===welcomeDirectorConfig.mobileSkylineChunk&&getWelcomeChunkPlan().keepKeys.includes(key);
+  };
   const queueOptions={
     sources:chunkSources,build:commitChunk,keep:key=>{
       if(welcomePreview&&canUseWelcomeDirector()){
-        if(key===WELCOME_DIRECTOR_CONFIG.requiredChunk||key===keyAt(player.x,player.z))return true;
-        return isWelcomeBackdropChunk(key);
+        if(key===keyAt(player.x,player.z))return true;
+        return getWelcomeChunkPlan().keepKeys.includes(key);
       }
       if(bikeAhead.has(key)||pinned(key)||key===keyAt(player.x,player.z))return true;
       if(memoryGovernor?.getSnapshot().stopPrefetch)return false;
@@ -2181,10 +2291,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       return deps[0]||undefined;
     },
     priority:key=>{
-      if(welcomePreview&&canUseWelcomeDirector()&&key===WELCOME_DIRECTOR_CONFIG.requiredChunk)return -6;
       if(welcomePreview&&canUseWelcomeDirector()){
-        const extraIndex=WELCOME_DIRECTOR_CONFIG.extraChunks.indexOf(key);
-        if(extraIndex>=0)return -5+extraIndex*0.1;
+        const plan=getWelcomeChunkPlan();
+        const idx=plan.keepKeys.indexOf(key);
+        if(idx===0&&plan.priorityByKey[key]==='underfoot')return -6;
+        if(idx>=0)return -5+idx*0.1;
       }
       if(key===keyAt(player.x,player.z))return -5;
       if(bikeAhead.has(key))return -4+bikeAhead.get(key);
@@ -2211,19 +2322,23 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     ...queueOptions,scheduler:frameScheduler,resourceRegistry,
     useWorker:useWorker&&typeof globalThis.Worker==='function',
     createWorker:()=>new Worker(new URL('./chunk-worker.mjs',import.meta.url),{type:'module'}),
-    priority:key=>welcomePreview&&canUseWelcomeDirector()&&key===WELCOME_DIRECTOR_CONFIG.requiredChunk
-      ?'underfoot'
-      :(welcomePreview&&canUseWelcomeDirector()&&WELCOME_DIRECTOR_CONFIG.extraChunks.includes(key)
-        ?'explicit'
-        :neighborPriority(key,{cx:Math.floor(player.x/size),cz:Math.floor(player.z/size),
-          fx:forwardX,fz:forwardZ,pinned:pinned(key),ahead:bikeAhead.has(key),nearby:neighborhood.has(key)})),
+    priority:key=>{
+      if(welcomePreview&&canUseWelcomeDirector()){
+        const planPriority=getWelcomeChunkPlan().priorityByKey[key];
+        if(planPriority)return planPriority;
+      }
+      return neighborPriority(key,{cx:Math.floor(player.x/size),cz:Math.floor(player.z/size),
+        fx:forwardX,fz:forwardZ,pinned:pinned(key),ahead:bikeAhead.has(key),nearby:neighborhood.has(key)});
+    },
     maxBackgroundChunks:mobile?1:undefined,
     maxUploadBytesPerFrame:visualDetails.maxUploadBytesPerFrame??(mobile?256*1024:undefined),
     maxMaterialVariantsPerFrame:visualDetails.maxMaterialVariantsPerFrame,
     stageSteps:[startChunkBuild,advanceChunkBuild,prepareChunkPublication],
     onPublish(key,staged){
       const {entry,trackResource}=staged;
-      if(!canCommitChunk(key))throw new DOMException('Chunk no longer fits working set','AbortError');
+      if(!canCommitChunk(key)){
+        throw new DOMException('Chunk no longer fits working set','AbortError');
+      }
       retireDepartingChunks(key);
       evictChunks(key,true,1);
       publishChunk(key,entry,trackResource);
@@ -2240,7 +2355,19 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     },
   }):createChunkBuildQueue(queueOptions);
   const streaming=createChunkStreamingScheduler({
-    pump:()=>inflight.pump(),
+    pump:()=>{
+      if(frameScheduler){
+        if(welcomePreview&&canUseWelcomeDirector()){
+          const plan=getWelcomeChunkPlan();
+          if(Number.isFinite(plan.burstBudgetMs)){
+            return frameScheduler.drainBudget('chunks',{budgetMs:Math.min(3.5,plan.burstBudgetMs)});
+          }
+        }else if([...neighborhood].some(key=>inflight.has(key))){
+          return frameScheduler.drainBudget('chunks',{budgetMs:3.5});
+        }
+      }
+      return inflight.pump();
+    },
     frameScheduler,
     hasNeighborhoodInflight:()=>[...neighborhood].some(key=>inflight.has(key)),
     currentChunkKey:()=>keyAt(player.x,player.z),
@@ -3925,6 +4052,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
 
   function retryStreaming(){
     failed.reconnect();
+    if(mobileWelcomeSkylineState.status!=='loaded'&&!inflight.has(welcomeDirectorConfig.mobileSkylineChunk)){
+      resetMobileWelcomeSkylineState({resetAttempts:true});
+    }
     rideLookahead=null;
     lastNeighborhood='';
     requestNeighborhood();
@@ -3967,7 +4097,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function canCommitChunk(key){
-    return neighborhood.size<maxCache||neighborhood.has(key)||pinned(key)||bikeAhead.has(key)||key===keyAt(player.x,player.z);
+    return neighborhood.size<maxCache||neighborhood.has(key)||pinned(key)||bikeAhead.has(key)||key===keyAt(player.x,player.z)||isMobileWelcomeSkylineRetained(key);
   }
 
   function* prepareStaticShell(entry,detached=false){
@@ -4177,14 +4307,18 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function prepareChunkPublication({staged,trackResource,queueUpload,now,sliceDeadline}){
-    staged.preparation??=prepareDetachedChunk(staged.entry,trackResource,queueUpload);
-    do{
-      if(staged.preparation.next().done){
-        staged.preparation=null;
-        return 'done';
-      }
-    }while(now()<sliceDeadline);
-    return 'continue';
+    if(!staged.preparationDone){
+      staged.preparation??=prepareDetachedChunk(staged.entry,trackResource,queueUpload);
+      do{
+        if(staged.preparation.next().done){
+          staged.preparation=null;
+          staged.preparationDone=true;
+          break;
+        }
+      }while(now()<sliceDeadline);
+      if(!staged.preparationDone)return 'continue';
+    }
+    return 'done';
   }
 
   function publishChunk(key,entry,trackResource){
@@ -4200,6 +4334,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
         }
       }else freezeStaticGroup(entry.group);
       entries.set(key,entry);
+      const waterBoxes=computeChunkWaterBounds(entry);
+      if(waterBoxes)chunkWaterBounds.set(key,waterBoxes);
+      else chunkWaterBounds.delete(key);
       spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;
       worldRoot.add(entry.group);
       registerSceneSources(entry);
@@ -4247,8 +4384,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }
     }
     failed.delete(key);
-    if(welcomePreview&&canUseWelcomeDirector()&&key===WELCOME_DIRECTOR_CONFIG.requiredChunk){
-      requestNeighborhood();
+    if(key===welcomeDirectorConfig.mobileSkylineChunk){
+      mobileWelcomeSkylineState.status='loaded';
+      mobileWelcomeSkylineState.attempts=0;
+      mobileWelcomeSkylineState.nextRetryAt=0;
+    }
+    if(welcomePreview&&canUseWelcomeDirector()){
+      syncWelcomeDirectorReadiness();
+      if(key===WELCOME_DIRECTOR_CONFIG.requiredChunk){
+        requestNeighborhood();
+      }
     }
   }
 
@@ -4416,7 +4561,11 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     });
     residentGeometryBytes-=entry.geometryBytes??0;
     ownedTextureBytes.delete(entry.key);
-    entries.delete(entry.key);spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;
+    entries.delete(entry.key);chunkWaterBounds.delete(entry.key);spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;
+    if(entry.key===welcomeDirectorConfig.mobileSkylineChunk&&!disposed&&mobileWelcomeSkylineState.status==='loaded'){
+      mobileWelcomeSkylineState.status='idle';
+      mobileWelcomeSkylineState.nextRetryAt=0;
+    }
     metroNightGlowUpdaters.delete(entry.key);
     entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();entry.namedBuildingGrid?.clear();placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);worldRoot.remove(entry.group);
     if(!frameScheduler||!entry.pipelineResources)disposeTree(entry.group,(_kind,id,release)=>{
@@ -4550,7 +4699,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const ridePoints=riding()?rideBodyPoints(player,mobility.heading,mobility.vehicleKind):null;
     for(const entry of entries.values()){
       const {key}=entry;
-      if(neighborhood.has(key)||key===currentKey||key===protectedKey||pinned(key)||bikeAhead.has(key))continue;
+      if(neighborhood.has(key)||key===currentKey||key===protectedKey||pinned(key)||bikeAhead.has(key)||isMobileWelcomeSkylineRetained(key))continue;
       if(ridePoints?.some(p=>playerChunkTouches(p,key)))continue;
       candidates.push(entry);
     }
@@ -4593,25 +4742,97 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
   }
 
+  function maybeLoadMobileWelcomeSkyline() {
+    if (disposed || !mobile || !welcomePreview || !canUseWelcomeDirector()) return false;
+    const skylineChunk = welcomeDirectorConfig.mobileSkylineChunk;
+    const plan = getWelcomeChunkPlan();
+    if (!plan.keepKeys.includes(skylineChunk) || !chunkSources[skylineChunk]) {
+      return false;
+    }
+    if (entries.has(skylineChunk)) {
+      mobileWelcomeSkylineState.status = 'loaded';
+      mobileWelcomeSkylineState.attempts = 0;
+      mobileWelcomeSkylineState.nextRetryAt = 0;
+      return false;
+    }
+    if (mobileWelcomeSkylineState.status === 'inflight' || inflight.has(skylineChunk)) {
+      return false;
+    }
+    if (
+      mobileWelcomeSkylineState.status === 'exhausted'
+      || mobileWelcomeSkylineState.attempts >= MOBILE_WELCOME_SKYLINE_MAX_RETRIES
+    ) {
+      return false;
+    }
+    if (mobileWelcomeSkylineState.nextRetryAt > 0 && performance.now() < mobileWelcomeSkylineState.nextRetryAt) {
+      return false;
+    }
+    if (failed.blocked(skylineChunk, false)) {
+      return false;
+    }
+    const requestGen = ++mobileWelcomeSkylineState.generation;
+    const directorGen = welcomeDirector.getReadinessSnapshot().generation;
+    mobileWelcomeSkylineState.status = 'inflight';
+    void Promise.resolve(loadChunkKey(skylineChunk, false)).then((entry) => {
+      if (disposed || requestGen !== mobileWelcomeSkylineState.generation) return;
+      if (entry || entries.has(skylineChunk)) {
+        mobileWelcomeSkylineState.status = 'loaded';
+        mobileWelcomeSkylineState.attempts = 0;
+        mobileWelcomeSkylineState.nextRetryAt = 0;
+        syncWelcomeDirectorReadiness();
+        return;
+      }
+      const activeWelcome = welcomePreview
+        && canUseWelcomeDirector()
+        && welcomeDirector.getReadinessSnapshot().generation === directorGen;
+      const lowMemory = Boolean(memoryGovernor?.getSnapshot().stopPrefetch);
+      if (!activeWelcome || lowMemory) {
+        mobileWelcomeSkylineState.status = 'idle';
+        mobileWelcomeSkylineState.nextRetryAt = 0;
+        return;
+      }
+      mobileWelcomeSkylineState.attempts += 1;
+      if (mobileWelcomeSkylineState.attempts >= MOBILE_WELCOME_SKYLINE_MAX_RETRIES) {
+        mobileWelcomeSkylineState.status = 'exhausted';
+        mobileWelcomeSkylineState.nextRetryAt = Infinity;
+      } else {
+        mobileWelcomeSkylineState.status = 'idle';
+        const baseBackoffMs = Number.isFinite(visualDetails.mobileSkylineRetryBackoffMs)
+          ? Math.max(0, visualDetails.mobileSkylineRetryBackoffMs)
+          : MOBILE_WELCOME_SKYLINE_BASE_BACKOFF_MS;
+        mobileWelcomeSkylineState.nextRetryAt = performance.now() + baseBackoffMs * (2 ** (mobileWelcomeSkylineState.attempts - 1));
+      }
+      syncWelcomeDirectorReadiness();
+    }, () => {
+      if (disposed || requestGen !== mobileWelcomeSkylineState.generation) return;
+      mobileWelcomeSkylineState.status = 'idle';
+    });
+    return true;
+  }
+
   function requestNeighborhood(fx = 0, fz = 0) {
     if (welcomePreview && canUseWelcomeDirector()) {
-      const reqChunk = WELCOME_DIRECTOR_CONFIG.requiredChunk;
-      const targets = mobile ? [reqChunk] : WELCOME_DIRECTOR_CONFIG.extraChunks;
+      const plan = getWelcomeChunkPlan();
+      const reqChunk = welcomeDirectorConfig.requiredChunk;
+      const targets = mobile
+        ? (chunkSources[reqChunk] ? [reqChunk] : [])
+        : plan.keepKeys.filter(key => Boolean(chunkSources[key]));
       const signature = `welcome_${targets.join(',')}`;
       const changed = signature !== lastNeighborhood;
       if (changed) {
         lastNeighborhood = signature;
         neighborhood.clear();
         for (const key of targets) {
-          if (chunkSources[key]) neighborhood.add(key);
+          neighborhood.add(key);
         }
         evictChunks();
       }
       for (const key of targets) {
-        if (chunkSources[key] && !entries.has(key) && (changed || !inflight.has(key))) {
+        if (!entries.has(key) && (changed || !inflight.has(key))) {
           void loadChunkKey(key, true);
         }
       }
+      maybeLoadMobileWelcomeSkyline();
       return;
     }
     if (!Number.isFinite(player.x)) return;
@@ -6394,8 +6615,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const WELCOME_DIRECTOR_CONFIG = {
     hour: 19.05,
     weather: 'clear',
-    requiredChunk: '-4_1',
-    extraChunks: ['-4_1', '-4_0', '-5_1', '-3_0', '-3_1'],
+    requiredChunk: welcomeDirectorConfig.requiredChunk,
+    mobileSkylineChunk: welcomeDirectorConfig.mobileSkylineChunk,
+    extraChunks: welcomeDirectorConfig.extraChunks,
     portraitAspectThreshold: 0.85,
     landscape: {
       position: { x: -3762, y: 46.5, z: 1408 },
@@ -6780,15 +7002,26 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const next=Boolean(active);
     const changed=next!==welcomePreview;
     welcomePreview=next;
+    welcomeDirector.setMode(next ? 'welcome' : 'playing');
+    if (changed) {
+      resetMobileWelcomeSkylineState({ resetAttempts: true });
+    }
     if((changed || (next && (!welcomeSavedState || options))) && typeof syncWelcomeDirectorState==='function'){
       syncWelcomeDirectorState(next, options);
     }
     if (next && !disposed && !mobile && canUseWelcomeDirector()) {
-      for (const key of WELCOME_DIRECTOR_CONFIG.extraChunks) {
+      const plan = getWelcomeChunkPlan();
+      for (const key of plan.keepKeys) {
         if (chunkSources[key]) {
           void loadChunkKey(key, true);
         }
       }
+    }
+    if (next && !disposed && mobile && canUseWelcomeDirector()) {
+      maybeLoadMobileWelcomeSkyline();
+    }
+    if (!next && changed && !disposed) {
+      inflight.cancelStale();
     }
     if (!next && !disposed) {
       if (!spawnChunkHydrated && !options?.skipSpawnHydrate) {
@@ -7482,12 +7715,14 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       if (!g4WaterMicroDetail) {
         g4WaterMicroDetail = createG4WaterMicroDetail({ quality: tier });
         g4WaterMicroDetail.attach(worldRoot);
+        g4WaterMicroRoot = worldRoot.getObjectByName('g4-water-micro-detail');
       } else {
         g4WaterMicroDetail.setQuality(tier);
       }
     } else if (g4WaterMicroDetail) {
       g4WaterMicroDetail.dispose();
       g4WaterMicroDetail = null;
+      g4WaterMicroRoot = null;
     }
 
     // 6) D2 City Life Micro-Detail (lazy mount/dispose so route-b/legacy = 0 DC, 0 bytes)
@@ -7568,31 +7803,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       const camWX = camera.position.x + renderOriginX;
       const camWZ = camera.position.z + renderOriginZ;
       let nearWater = false;
-      for (const entry of entries.values()) {
-        if (!entry.water?.length) continue;
-        for (const wb of entry.water) {
-          const pts = wb?.polygon;
-          if (!Array.isArray(pts) || !pts.length) {
-            const dx = camWX < entry.originX ? entry.originX - camWX : camWX > entry.originX + size ? camWX - (entry.originX + size) : 0;
-            const dz = camWZ < entry.originZ ? entry.originZ - camWZ : camWZ > entry.originZ + size ? camWZ - (entry.originZ + size) : 0;
-            if (dx * dx + dz * dz <= 450 * 450) { nearWater = true; break; }
-            continue;
-          }
-          let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-          for (const pt of pts) {
-            const px = Array.isArray(pt) ? pt[0] : pt.x;
-            const pz = Array.isArray(pt) ? pt[1] : pt.z;
-            if (px < minX) minX = px; if (px > maxX) maxX = px;
-            if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz;
-          }
-          const dx = camWX < minX ? minX - camWX : camWX > maxX ? camWX - maxX : 0;
-          const dz = camWZ < minZ ? minZ - camWZ : camWZ > maxZ ? camWZ - maxZ : 0;
+      for (const boxes of chunkWaterBounds.values()) {
+        for (let i = 0; i < boxes.length; i++) {
+          const b = boxes[i];
+          const dx = camWX < b.minX ? b.minX - camWX : camWX > b.maxX ? camWX - b.maxX : 0;
+          const dz = camWZ < b.minZ ? b.minZ - camWZ : camWZ > b.maxZ ? camWZ - b.maxZ : 0;
           if (dx * dx + dz * dz <= 450 * 450) { nearWater = true; break; }
         }
         if (nearWater) break;
       }
-      const waterMicroRoot = worldRoot.getObjectByName('g4-water-micro-detail');
-      if (waterMicroRoot) waterMicroRoot.visible = nearWater;
+      if (g4WaterMicroRoot) g4WaterMicroRoot.visible = nearWater;
       g4WaterMicroDetail.update(dt, {
         time: g4ElapsedSec,
         isRainNight,
@@ -8413,6 +8633,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     canvas.ownerDocument?.removeEventListener?.('visibilitychange',cancelHiddenFishing);
     g4CinemaHud.dispose();
     if (g4WaterMicroDetail) { g4WaterMicroDetail.dispose(); g4WaterMicroDetail = null; }
+    g4WaterMicroRoot = null;
+    chunkWaterBounds.clear();
     if (g4CityLifeMicro) { g4CityLifeMicro.dispose(); g4CityLifeMicro = null; }
     g4TaaTiltShift.dispose();
     g4CloudShadows.dispose();
@@ -8544,9 +8766,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   function getStreamingStatus() {
     const neighborhoodReady = neighborhood.size > 0 && [...neighborhood].every(key => entries.has(key));
-    const reqChunk = WELCOME_DIRECTOR_CONFIG.requiredChunk;
+    const welcomeSnapshot = canUseWelcomeDirector() ? syncWelcomeDirectorReadiness() : null;
+    const reqChunk = welcomeDirectorConfig.requiredChunk;
     const welcomeChunksReady = canUseWelcomeDirector()
-      ? (entries.has(reqChunk) && !failed.has(reqChunk) && (mobile || neighborhoodReady))
+      ? (welcomeSnapshot?.mode === 'welcome'
+          ? welcomeSnapshot.requiredReady
+          : (entries.has(reqChunk) && !failed.has(reqChunk)))
       : neighborhoodReady;
     return {
       loadedChunks: entries.size,

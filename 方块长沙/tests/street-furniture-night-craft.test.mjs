@@ -9,8 +9,11 @@ import {
  demoStreetCorners,
  evaluateStreetFurnitureNightGlow,
  furnitureEmitters,
+ furnitureParts,
  FURNITURE_LIGHT_PROFILE,
  FURNITURE_PROFILES,
+ FURNITURE_VARIANTS,
+ STREET_FURNITURE_DAYLIGHT_PALETTE,
 } from '../src/street-furniture.mjs';
 
 function assertValidNightGlow(sample, label='sample'){
@@ -171,4 +174,82 @@ test('furnitureEmitters supports optional night glow modulation while keeping le
  assert.ok(blueClear[0].intensity>0&&blueClear[0].intensity<=FURNITURE_LIGHT_PROFILE.candela);
  assert.ok(blueRain[0].intensity>0&&blueRain[0].intensity<blueClear[0].intensity);
  assertWarmAmber(blueClear[0].color,'emitter blue hour');
+});
+
+function rgbOf(hex){
+ return {r:(hex>>16)&0xff,g:(hex>>8)&0xff,b:hex&0xff};
+}
+
+function lumaOf(hex){
+ const {r,g,b}=rgbOf(hex);
+ return (0.2126*r+0.7152*g+0.0722*b)/255;
+}
+
+test('stone-seat-wall & granite railing craft warm-grey granite body, light coping cap and warm timber seating layers',()=>{
+ const wallParts=furnitureParts({
+  id:'wuyi-seat-wall-1',
+  kind:'bench',
+  variant:'stone-seat-wall',
+  form:{id:'stone-seat-wall',shape:FURNITURE_VARIANTS['stone-seat-wall']},
+  dimensions:{...FURNITURE_PROFILES.bench,...FURNITURE_VARIANTS['stone-seat-wall'].dimensions,length:2.5},
+  scale:1,
+ });
+ assert.ok(wallParts.length>=15,'multi-layer granite seat wall');
+ const groundedBodies=wallParts.filter(p=>p.grounded&&p.role==='stone');
+ const copingCaps=wallParts.filter(p=>!p.grounded&&p.role==='stone'&&p.tint===STREET_FURNITURE_DAYLIGHT_PALETTE.graniteCoping);
+ const woodInlays=wallParts.filter(p=>p.role==='wood');
+ assert.ok(groundedBodies.length>=5);
+ assert.equal(copingCaps.length,groundedBodies.length,'every panel has a light granite coping slab');
+ assert.ok(woodInlays.length>=groundedBodies.length*2,'warm timber seat inlays on coping');
+ assert.ok(lumaOf(STREET_FURNITURE_DAYLIGHT_PALETTE.graniteCoping)>lumaOf(STREET_FURNITURE_DAYLIGHT_PALETTE.graniteBody)+0.12);
+ // Coping & wood inlays stay flush at seatHeight (0.45m)
+ for(const p of [...copingCaps,...woodInlays]){
+  assert.ok(p.position[1]+p.size[1]/2<=0.45+1e-6);
+ }
+
+ const railingParts=furnitureParts({
+  id:'wuyi-railing-1',
+  kind:'railing',
+  dimensions:FURNITURE_PROFILES['stone-post-timber-railing'],
+  scale:1,
+ });
+ assert.ok(railingParts.filter(p=>p.role==='stone'&&p.tint===STREET_FURNITURE_DAYLIGHT_PALETTE.graniteBody&&p.grounded).length===3);
+ assert.ok(railingParts.filter(p=>p.role==='stone'&&p.tint===STREET_FURNITURE_DAYLIGHT_PALETTE.graniteCoping).length===3);
+ assert.ok(railingParts.some(p=>p.role==='metal'&&p.tint===STREET_FURNITURE_DAYLIGHT_PALETTE.graphiteFrame));
+ assert.ok(railingParts.some(p=>p.role==='wood'&&p.tint===STREET_FURNITURE_DAYLIGHT_PALETTE.woodWarm));
+});
+
+test('bus-shelter & waste-bin daylight palette uses deep graphite frames, airy canopy glass and clean signage without dead black',()=>{
+ const shelterParts=furnitureParts({
+  id:'wuyi-shelter-1',
+  kind:'bus-shelter',
+  dimensions:FURNITURE_PROFILES['bus-shelter-standard'],
+  scale:1,
+ });
+ const post=shelterParts.find(p=>p.partLabel==='rear-post');
+ const glass=shelterParts.find(p=>p.partLabel==='windscreen-glass');
+ const signPanel=shelterParts.find(p=>p.partLabel==='lightbox-panel');
+ const routeCard=shelterParts.find(p=>p.partLabel==='route-slot-card');
+ const slat=shelterParts.find(p=>p.partLabel==='bench-slat');
+ assert.equal(post.tint,STREET_FURNITURE_DAYLIGHT_PALETTE.graphiteFrame);
+ assert.equal(glass.tint,STREET_FURNITURE_DAYLIGHT_PALETTE.canopyGlass);
+ assert.equal(signPanel.tint,STREET_FURNITURE_DAYLIGHT_PALETTE.signCleanWhite);
+ assert.equal(routeCard.tint,STREET_FURNITURE_DAYLIGHT_PALETTE.signTransitBlue);
+ assert.equal(slat.tint,STREET_FURNITURE_DAYLIGHT_PALETTE.woodWarm);
+ // Subtle blue-cool cast on graphite & airy glass
+ const glassRgb=rgbOf(glass.tint);
+ assert.ok(glassRgb.b>glassRgb.r&&lumaOf(glass.tint)>0.72,'soft translucent daylight glass tint');
+ assert.ok(shelterParts.every(p=>lumaOf(p.tint)>=0.15),'no pure black plastic parts on bus shelter');
+
+ const binParts=furnitureParts({
+  id:'wuyi-bin-1',
+  kind:'waste-bin',
+  dimensions:FURNITURE_PROFILES['sorting-bin-quad'],
+  scale:1,
+ });
+ const base=binParts.find(p=>p.partLabel==='sorting-base');
+ const label=binParts.find(p=>p.partLabel==='bin-label-recyclable');
+ assert.equal(base.tint,STREET_FURNITURE_DAYLIGHT_PALETTE.graphiteFrame);
+ assert.equal(label.tint,STREET_FURNITURE_DAYLIGHT_PALETTE.signCleanWhite);
+ assert.ok(binParts.every(p=>lumaOf(p.tint)>=0.15),'no dead-black recesses on waste sorting bin');
 });

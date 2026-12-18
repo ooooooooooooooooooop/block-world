@@ -10,8 +10,10 @@ const SPECS = {
 };
 const hash = (x,y) => { let n = Math.imul(x+19,374761393)^Math.imul(y+43,668265263); n=Math.imul(n^(n>>>13),1274126177); return ((n^(n>>>16))>>>0)/4294967296; };
 const rgb = hex => [(hex>>16)&255,(hex>>8)&255,hex&255];
-const GROUND_COLOURS = {sand:0xf2efe7, earth:0x977f59, asphalt:0x556872, paving:0xc6b28e, grass:0x79aa4f};
+const GROUND_COLOURS = {sand:0xf2efe7, earth:0x977f59, asphalt:0x3a464e, paving:0xc2b28f, grass:0x5c8444};
 const isCleanGround = kind=>Object.hasOwn(GROUND_COLOURS,kind);
+const GROUND_SURFACES = new Set(['paving','grass','asphalt','sand','earth','yard','gravel','crop','kerb','stone','revetment']);
+const isGroundSurface = kind=>GROUND_SURFACES.has(kind);
 const WORLD_GROUND_REPEAT = 32;
 
 function groundPixels(kind,size,repeatMetres,worldVariation=false) {
@@ -24,23 +26,71 @@ function groundPixels(kind,size,repeatMetres,worldVariation=false) {
     const distance=Math.abs(p-Math.round(p/spacing)*spacing), halfWidth=.028;
     return THREE.MathUtils.clamp((halfWidth+step/2-distance)/step,0,Math.min(1,2*halfWidth/step));
   };
+  const rows=Math.max(1,Math.round(repeatMetres*2)), cols=Math.max(1,Math.round(repeatMetres));
   for(let y=0;y<size;y++)for(let x=0;x<size;x++) {
     const u=(x+.5)*step,v=(y+.5)*step;
     const a=u*2*Math.PI/WORLD_GROUND_REPEAT,b=v*2*Math.PI/WORLD_GROUND_REPEAT;
-    const light=worldVariation ? 1+.024*Math.sin(a+b)+.016*Math.cos(b+.7) : 1;
-    // Only laid paving asserts a slab pattern. Soil, sand, grass and asphalt stay continuous.
-    const seam=kind==='paving'?Math.max(joint(v,.5),joint(u+(Math.floor(v*2)%2)*.5,1)):0;
     const i=(y*size+x)*4;
-    if (seam>0) {
+    if(kind==='paving') {
+      const row=((Math.floor(v*2)%rows)+rows)%rows;
+      const uShifted=u+(row%2)*.5;
+      const col=((Math.floor(uShifted)%cols)+cols)%cols;
+      const lu=uShifted-Math.floor(uShifted), lv=v*2-Math.floor(v*2);
+      const seam=Math.max(joint(v,.5),joint(uShifted,1));
+      const light=worldVariation ? 1+.028*Math.sin(a+b)+.018*Math.cos(b+.7)+.012*Math.sin(2*a-b) : 1;
+      // Granite slab tone & warm-grey / cool-blue-grey mineral shift (subtle on base tile, crisp on 512px world map).
+      const tileTone=(hash(col*3+7,row*5+11)-.5)*(worldVariation?.11:.032);
+      const tileTint=(hash(col*11+3,row*7+19)-.5)*(worldVariation?.075:.022);
+      // Chamfered bevel highlight along top/left slab edge and soft shadow along bottom/right edge.
+      const hiEdge=(lu>.045&&lu<.135?1:0)+(lv>.08&&lv<.22?1:0);
+      const loEdge=(lu>.865&&lu<.955?1:0)+(lv>.78&&lv<.92?1:0);
+      const bevel=(hiEdge-loEdge)*(worldVariation?.038:.010);
+      // Fine natural granite mica / quartz mineral speckles (periodic per tile).
+      const fineSpeck=hash(x%size,y%size);
+      const coarseSpeck=hash(Math.floor(x/2)%size,Math.floor(y/2)%size)-.5;
+      const mineral=worldVariation
+        ? (fineSpeck<.075?-.055:fineSpeck>.935?.048:coarseSpeck*.048)
+        : coarseSpeck*.018;
+      // Subtle gloss sheen undulating diagonally across slabs.
+      const sheen=worldVariation?.016*Math.sin(4*a+3*b+.4):0;
+      const faceGain=light*(1+tileTone+bevel+mineral+sheen);
+      const seamDepth=worldVariation?.48:.14;
+      const seamR=1-seamDepth*seam, seamG=1-(seamDepth*.94)*seam, seamB=1-(seamDepth*.88)*seam;
       sample.copy(linear);
-      sample.r*=light*(1-.13*seam);
-      sample.g*=light*(1-.11*seam);
-      sample.b*=light*(1-.16*seam);
+      sample.r=THREE.MathUtils.clamp(sample.r*faceGain*(1+tileTint*.55)*seamR,0,1);
+      sample.g=THREE.MathUtils.clamp(sample.g*faceGain*(1+tileTint*.12)*seamG,0,1);
+      sample.b=THREE.MathUtils.clamp(sample.b*faceGain*(1-tileTint*.68)*seamB,0,1);
+      sample.getRGB(encoded,THREE.SRGBColorSpace);
+    } else if(kind==='grass'&&worldVariation) {
+      // Subtropical Changsha lawn: deep olive/moss shadows + warm sunlit blade tips, smooth enough for mip/test continuity.
+      const macro=.042*Math.sin(a+b)+.028*Math.cos(b+.7)+.018*Math.sin(2*a-b+.5);
+      const tuft=.022*Math.sin(4*a-3*b+.3)+.018*Math.cos(5*a+4*b-.6);
+      const blades=.011*Math.sin(14*a+11*b)+.009*Math.cos(12*a-16*b+.9);
+      const light=1+macro+tuft+blades;
+      const warmTip=THREE.MathUtils.clamp(macro+tuft,-.09,.09);
+      sample.copy(linear);
+      sample.r=THREE.MathUtils.clamp(sample.r*(light+warmTip*.65),0,1);
+      sample.g=THREE.MathUtils.clamp(sample.g*light,0,1);
+      sample.b=THREE.MathUtils.clamp(sample.b*(light-warmTip*.45),0,1);
+      sample.getRGB(encoded,THREE.SRGBColorSpace);
+    } else if(kind==='asphalt'&&worldVariation) {
+      // Fine deep charcoal asphalt with aggregate micro-texture and subtle wheel-track sheen.
+      const macro=.036*Math.sin(a+b)+.024*Math.cos(b+.7)+.018*Math.sin(3*a+.4);
+      const agg=.020*Math.sin(11*a-9*b+.2)+.016*Math.cos(13*a+15*b-.5)+.012*Math.sin(21*a+17*b);
+      const light=1+macro+agg;
+      const gritTint=.015*Math.sin(17*a-13*b);
+      sample.copy(linear);
+      sample.r=THREE.MathUtils.clamp(sample.r*(light+gritTint),0,1);
+      sample.g=THREE.MathUtils.clamp(sample.g*light,0,1);
+      sample.b=THREE.MathUtils.clamp(sample.b*(light-gritTint*.6),0,1);
       sample.getRGB(encoded,THREE.SRGBColorSpace);
     } else {
+      const light=worldVariation ? 1+.024*Math.sin(a+b)+.016*Math.cos(b+.7) : 1;
       sample.copy(linear).multiplyScalar(light).getRGB(encoded,THREE.SRGBColorSpace);
     }
-    data[i]=Math.round(255*encoded.r);data[i+1]=Math.round(255*encoded.g);data[i+2]=Math.round(255*encoded.b);
+    data[i]=Math.round(255*THREE.MathUtils.clamp(encoded.r,0,1));
+    data[i+1]=Math.round(255*THREE.MathUtils.clamp(encoded.g,0,1));
+    data[i+2]=Math.round(255*THREE.MathUtils.clamp(encoded.b,0,1));
     data[i+3]=255;
   }
   return {data,size,repeatMetres};
@@ -184,6 +234,96 @@ export function extractFacadeReferences(manifestFacades,totalTiles) {
   return references;
 }
 
+const normaliseExternalPath=path=>/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(path)||path.startsWith('/')?path:`/${path.replace(/^\.\//,'')}`;
+const EXTERNAL_FETCH_CACHES=new WeakMap();
+function getExternalFetchCache(request) {
+  let cache=EXTERNAL_FETCH_CACHES.get(request);
+  if(!cache) {
+    cache={manifests:new Map(),blobs:new Map(),prefetchPromises:new Map()};
+    EXTERNAL_FETCH_CACHES.set(request,cache);
+  }
+  return cache;
+}
+function manifestEmissivePath(manifest) {
+  const {atlas}=manifest;
+  return typeof atlas.emissiveAtlas==='string'&&atlas.emissiveAtlas?atlas.emissiveAtlas
+    :typeof manifest.emissiveAtlas==='string'&&manifest.emissiveAtlas?manifest.emissiveAtlas:null;
+}
+function collectSurfaceEntries(manifest,externalGround) {
+  return manifest.surfaces.flatMap(surface=>{
+    const kind=typeof surface?.slotKey==='string'?surface.slotKey.replace(/^surfaces\//,''):'';
+    if(kind==='leaf'||surface?.usage==='disabled'||surface?.usage==='opt-in'&&!externalGround)return [];
+    const spec=Object.hasOwn(SPECS,kind)?SPECS[kind]:null;
+    return [{surface,kind,spec}];
+  });
+}
+function fetchExternalBlobOutcome(path,request,cache) {
+  if(typeof path!=='string'||!path)return Promise.resolve({ok:false,error:new Error('Missing texture path')});
+  const normalised=normaliseExternalPath(path);
+  const cached=cache.blobs.get(normalised);
+  if(cached)return cached;
+  const promise=(async()=>{
+    try {
+      const response=await request.call(globalThis,normalised);
+      if(!response?.ok)throw new Error(`${path}: HTTP ${response?.status??'error'}`);
+      const blob=await response.blob();
+      return {ok:true,blob,path:normalised};
+    } catch(error) {
+      return {ok:false,error};
+    }
+  })();
+  cache.blobs.set(normalised,promise);
+  return promise;
+}
+function prefetchManifestAssets(manifest,request,cache,{externalGround=false}={}) {
+  const {atlas}=manifest;
+  if(typeof atlas.path==='string'&&atlas.path)void fetchExternalBlobOutcome(atlas.path,request,cache);
+  if(typeof atlas.rolesMaskPath==='string'&&atlas.rolesMaskPath)void fetchExternalBlobOutcome(atlas.rolesMaskPath,request,cache);
+  const emissivePath=manifestEmissivePath(manifest);
+  if(emissivePath)void fetchExternalBlobOutcome(emissivePath,request,cache);
+  for(const {surface,spec} of collectSurfaceEntries(manifest,externalGround)) {
+    if(spec&&typeof surface?.path==='string'&&surface.path)void fetchExternalBlobOutcome(surface.path,request,cache);
+  }
+}
+function fetchExternalManifestOutcome(manifestUrl,request,cache,{externalGround=false}={}) {
+  const key=normaliseExternalPath(manifestUrl);
+  const cached=cache.manifests.get(key);
+  if(cached) {
+    if(externalGround)void cached.then(outcome=>{if(outcome.ok)prefetchManifestAssets(outcome.manifest,request,cache,{externalGround:true});});
+    return cached;
+  }
+  const promise=(async()=>{
+    try {
+      const response=await request.call(globalThis,manifestUrl);
+      if(!response?.ok)throw new Error(`HTTP ${response?.status??'error'}`);
+      const manifest=await response.json();
+      if(manifest?.schemaVersion!==1||!manifest.atlas||!Array.isArray(manifest.facades)||!Array.isArray(manifest.surfaces))throw new Error('Unsupported texture manifest');
+      prefetchManifestAssets(manifest,request,cache,{externalGround});
+      return {ok:true,manifest};
+    } catch(error) {
+      return {ok:false,error};
+    }
+  })();
+  cache.manifests.set(key,promise);
+  return promise;
+}
+
+/** Prefetch texture manifest and its referenced atlas/mask/emissive/surface blobs without duplicate fetches. */
+export function prefetchExternalTextureManifest(baseUrl='./data/texture-manifest.json',{fetcher,externalGround=false}={}) {
+  const request=fetcher??(typeof fetch==='function'?fetch:null);
+  if(!request)return Promise.resolve(null);
+  const cache=getExternalFetchCache(request);
+  const key=normaliseExternalPath(baseUrl);
+  const cachedPromise=cache.prefetchPromises.get(key);
+  if(cachedPromise) {
+    if(externalGround)void fetchExternalManifestOutcome(baseUrl,request,cache,{externalGround:true});
+    return cachedPromise;
+  }
+  const promise=fetchExternalManifestOutcome(baseUrl,request,cache,{externalGround}).then(outcome=>outcome.ok?outcome.manifest:null);
+  cache.prefetchPromises.set(key,promise);
+  return promise;
+}
+
 export function createPixelPalette({anisotropy=1,pixelArt=false}={}) {
   const textures=new Map(),overrides=new Map();
   let externalTexturesLoaded=0,facadeAtlasRows=3,facadeMeta=null,facadeEmissiveAtlas=null;
@@ -194,14 +334,15 @@ export function createPixelPalette({anisotropy=1,pixelArt=false}={}) {
   };
   const texture=kind=>{
     if(!textures.has(kind)) {
-      const clean=isCleanGround(kind), broad=clean&&!overrides.has(kind);
-      const pixels=broad?groundPixels(kind,kind==='paving'?512:64,WORLD_GROUND_REPEAT,true):getPixels(kind);
+      const clean=isCleanGround(kind), groundSurface=isGroundSurface(kind), broad=clean&&!overrides.has(kind);
+      const broadSize=kind==='paving'?512:(kind==='grass'||kind==='asphalt')?256:64;
+      const pixels=broad?groundPixels(kind,broadSize,WORLD_GROUND_REPEAT,true):getPixels(kind);
       const {data,size,width=size,height=size,depth,repeatMetres}=pixels;
       const t=depth?new THREE.DataArrayTexture(data,width,height,depth):new THREE.DataTexture(data,width,height,THREE.RGBAFormat);
       t.colorSpace=THREE.SRGBColorSpace;t.magFilter=clean&&!pixelArt?THREE.LinearFilter:THREE.NearestFilter;
-      t.minFilter=clean?THREE.LinearMipmapLinearFilter:THREE.NearestMipmapLinearFilter;t.generateMipmaps=true;t.flipY=false;
+      t.minFilter=groundSurface?THREE.LinearMipmapLinearFilter:THREE.NearestMipmapLinearFilter;t.generateMipmaps=true;t.flipY=false;
       // WebGLTextures clamps this request to the device's supported maximum.
-      t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=clean?16:anisotropy;
+      t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=clean?16:groundSurface?Math.max(8,anisotropy):anisotropy;
       const uvRepeat=broad?SPECS[kind][1]:repeatMetres;
       if(broad)t.repeat.setScalar(uvRepeat/repeatMetres);
       t.userData={pixelSurface:kind,repeatMetres:uvRepeat,sharedSurface:true};t.needsUpdate=true;
@@ -212,8 +353,9 @@ export function createPixelPalette({anisotropy=1,pixelArt=false}={}) {
   const loadExternalTextures=async({manifestUrl='/data/texture-manifest.json',fetcher,decodeImage,externalGround=false}={})=>{
     const hasBrowserDecoder=typeof document!=='undefined'&&typeof document.createElement==='function'&&typeof createImageBitmap==='function';
     if(!decodeImage&&!hasBrowserDecoder)return {loaded:0,fallback:true};
-    const request=fetcher??(typeof fetch==='function'?fetch.bind(globalThis):null);
+    const request=fetcher??(typeof fetch==='function'?fetch:null);
     if(!request)return {loaded:0,fallback:true};
+    const cache=getExternalFetchCache(request);
     const decode=decodeImage??(async blob=>{
       const bitmap=await createImageBitmap(blob,{premultiplyAlpha:'none',colorSpaceConversion:'none'});
       const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;
@@ -223,40 +365,30 @@ export function createPixelPalette({anisotropy=1,pixelArt=false}={}) {
       const image=context.getImageData(0,0,bitmap.width,bitmap.height);bitmap.close?.();
       return {data:new Uint8Array(image.data),width:image.width,height:image.height};
     });
-    const normalisePath=path=>path.startsWith('/')?path:`/${path.replace(/^\.\//,'')}`;
     const loadImage=async path=>{
-      if(typeof path!=='string'||!path)throw new Error('Missing texture path');
-      const response=await request(normalisePath(path));
-      if(!response?.ok)throw new Error(`${path}: HTTP ${response?.status??'error'}`);
-      const image=await decode(await response.blob(),normalisePath(path));
+      const outcome=await fetchExternalBlobOutcome(path,request,cache);
+      if(!outcome.ok)throw outcome.error;
+      const image=await decode(outcome.blob,outcome.path);
       if(!image?.data||!Number.isInteger(image.width)||!Number.isInteger(image.height))throw new Error(`${path}: invalid decoded image`);
       return {...image,data:image.data instanceof Uint8Array?image.data:new Uint8Array(image.data)};
     };
-    let manifest;
-    try {
-      const response=await request(manifestUrl);
-      if(!response?.ok)throw new Error(`HTTP ${response?.status??'error'}`);
-      manifest=await response.json();
-      if(manifest?.schemaVersion!==1||!manifest.atlas||!Array.isArray(manifest.facades)||!Array.isArray(manifest.surfaces))throw new Error('Unsupported texture manifest');
-    } catch(error) {
-      console.warn('外部材质清单未加载：',error.message);
+    const manifestOutcome=await fetchExternalManifestOutcome(manifestUrl,request,cache,{externalGround});
+    if(!manifestOutcome.ok) {
+      console.warn('外部材质清单未加载：',manifestOutcome.error.message);
       return {loaded:0,fallback:true};
     }
+    const {manifest}=manifestOutcome;
     let loaded=0,facadeAtlasLoaded=false;
     const {atlas}=manifest;
-    const emissivePath=typeof atlas.emissiveAtlas==='string'&&atlas.emissiveAtlas?atlas.emissiveAtlas
-      :typeof manifest.emissiveAtlas==='string'&&manifest.emissiveAtlas?manifest.emissiveAtlas:null;
-    // Start independent image reads together. Apply surface overrides in
-    // manifest order so a repeated slot keeps its existing precedence.
+    const emissivePath=manifestEmissivePath(manifest);
+    // Reuse prefetched blob promises and decode concurrently. Apply atlas, emissive,
+    // and surface overrides in deterministic manifest order so pixels match 100%.
     const captureImage=path=>loadImage(path).then(image=>({image}),error=>({error}));
     const atlasImages=Promise.all([captureImage(atlas.path),captureImage(atlas.rolesMaskPath)]);
     const emissiveImage=emissivePath ? captureImage(emissivePath) : null;
-    const surfaceImages=manifest.surfaces.flatMap(surface=>{
-      const kind=typeof surface?.slotKey==='string'?surface.slotKey.replace(/^surfaces\//,''):'';
-      if(kind==='leaf'||surface?.usage==='disabled'||surface?.usage==='opt-in'&&!externalGround)return [];
-      const spec=Object.hasOwn(SPECS,kind)?SPECS[kind]:null;
-      return [{surface,kind,spec,result:spec && captureImage(surface.path)}];
-    });
+    const surfaceImages=collectSurfaceEntries(manifest,externalGround).map(({surface,kind,spec})=>({
+      surface,kind,spec,result:spec && captureImage(surface.path),
+    }));
     try {
       const tileSize=atlas.tileSize??68;
       const [albedo,roles]=(await atlasImages).map(({image,error})=>{

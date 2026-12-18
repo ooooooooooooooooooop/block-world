@@ -129,20 +129,194 @@ export const wuyiStart = {...WUYI.start,x:-2790,z:93,yaw:2.53,pitch:.58};
 const legacyGrade=[{type:'rectangular-plane',bounds:WUYI.sampleBounds,blend:100,origin:[-2864,124],targetY:62.5,gradient:[.0013,.0035]}];
 export function wuyiGround(x,z,sourceY,grading=null){return gradeTerrainHeight(grading?.fields??legacyGrade,x,z,sourceY);}
 
-function texture(draw,size=256){const c=document.createElement('canvas');c.width=c.height=size;const g=c.getContext('2d');draw(g,size);const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.magFilter=THREE.NearestFilter;t.minFilter=THREE.NearestMipmapLinearFilter;t.wrapS=t.wrapT=THREE.RepeatWrapping;return t;}
+function configureFacadeTexture(t,size){
+ t.colorSpace=THREE.SRGBColorSpace;
+ t.magFilter=THREE.LinearFilter;
+ t.minFilter=THREE.LinearMipmapLinearFilter;
+ t.generateMipmaps=true;
+ t.anisotropy=8;
+ t.wrapS=t.wrapT=THREE.RepeatWrapping;
+ t.userData.resolution=size;
+ t.needsUpdate=true;
+ return t;
+}
+function linearFill(g,x0,y0,x1,y1,stops,fallback){
+ if(typeof g?.createLinearGradient==='function'){
+  const grad=g.createLinearGradient(x0,y0,x1,y1);
+  if(grad&&typeof grad.addColorStop==='function'){
+   for(const [offset,color] of stops)grad.addColorStop(offset,color);
+   return grad;
+  }
+ }
+ return fallback;
+}
+function texture(draw,size=512){
+ if(typeof document==='undefined'||typeof document.createElement!=='function'){
+  const fallback=new Uint8Array([234,226,212,255,228,220,206,255,228,220,206,255,234,226,212,255]);
+  const t=new THREE.DataTexture(fallback,2,2,THREE.RGBAFormat);
+  t.userData.headlessFallback=true;
+  return configureFacadeTexture(t,size);
+ }
+ const c=document.createElement('canvas');c.width=c.height=size;
+ const g=c.getContext?.('2d');
+ if(g)draw(g,size);
+ return configureFacadeTexture(new THREE.CanvasTexture(c),size);
+}
 const hash=(a,b)=>{const n=Math.sin(a*127.1+b*311.7)*43758.5453;return n-Math.floor(n);};
-function whiteCladding(){return texture((g,s)=>{g.fillStyle='#e8e9e2';g.fillRect(0,0,s,s);g.strokeStyle='#cfd6d2';g.lineWidth=1;for(let y=-16;y<s+16;y+=16)for(let x=-16;x<s+16;x+=16){g.beginPath();g.moveTo(x,y);g.lineTo(x+8,y+8);g.lineTo(x,y+16);g.lineTo(x-8,y+8);g.closePath();g.stroke();}});}
+function whiteCladding(){return texture((g,s)=>{
+ g.fillStyle=linearFill(g,0,0,0,s,[[0,'#f2ede2'],[.5,'#ebe4d6'],[1,'#e2d9c8']],'#ebe4d6');
+ g.fillRect(0,0,s,s);
+ // Fine dry-hung architectural stone-composite relief with coffered diamond facets.
+ const step=s/16;
+ for(let row=0;row<16;row++)for(let col=0;col<16;col++){
+  const x=col*step,y=row*step,v=hash(col+3,row+11);
+  g.fillStyle=v>.66?'rgba(255,252,246,0.28)':v<.33?'rgba(176,164,146,0.14)':'rgba(241,234,221,0.18)';
+  g.fillRect(x+1,y+1,step-2,step-2);
+  g.fillStyle='rgba(255,253,248,0.42)';
+  g.beginPath();g.moveTo(x+step*.5,y+2);g.lineTo(x+step-2,y+step*.5);g.lineTo(x+step*.5,y+step*.5);g.closePath();g.fill();
+  g.fillStyle='rgba(154,142,124,0.18)';
+  g.beginPath();g.moveTo(x+step*.5,y+step-2);g.lineTo(x+2,y+step*.5);g.lineTo(x+step*.5,y+step*.5);g.closePath();g.fill();
+  g.strokeStyle='#cfc6b6';g.lineWidth=1.1;
+  g.beginPath();g.moveTo(x+step*.5,y+1);g.lineTo(x+step-1,y+step*.5);g.lineTo(x+step*.5,y+step-1);g.lineTo(x+1,y+step*.5);g.closePath();g.stroke();
+ }
+ // Horizontal architectural dry-hung expansion seams and subtle mineral grain.
+ for(let row=0;row<4;row++){
+  const y=row*(s/4);
+  g.fillStyle='#b9ae9c';g.fillRect(0,y,s,2);
+  g.fillStyle='rgba(255,252,245,0.55)';g.fillRect(0,y+2,s,1.5);
+ }
+ for(let i=0;i<320;i++){
+  const gx=hash(i,17)*s,gy=hash(i,31)*s,a=.05+hash(i,47)*.07;
+  g.fillStyle=i%2?`rgba(130,118,100,${a})`:`rgba(255,252,245,${a})`;
+  g.fillRect(gx,gy,1.5,1.5);
+ }
+},512);}
 function heiwadoCladding(){return texture((g,s)=>{
- g.fillStyle='#e9ece8';g.fillRect(0,0,s,s);
- // Small ceramic panels and pale filled flowers are visible in the dated facade photo.
- g.strokeStyle='#dce2dd';g.lineWidth=.65;for(let n=0;n<=s;n+=8){g.beginPath();g.moveTo(n,0);g.lineTo(n,s);g.moveTo(0,n);g.lineTo(s,n);g.stroke();}
- g.fillStyle='#f4f5f0';for(let i=0;i<5;i++){g.save();g.translate(s/2,s*.59);g.rotate(i*Math.PI*2/5);g.beginPath();g.ellipse(0,-s*.19,s*.12,s*.23,0,0,Math.PI*2);g.fill();g.restore();}
+ g.fillStyle=linearFill(g,0,0,0,s,[[0,'#f3efe5'],[.55,'#ece7db'],[1,'#e4ded0']],'#ece7db');
+ g.fillRect(0,0,s,s);
+ // Small ceramic porcelain panels and pale embossed flowers visible in the dated facade photo.
+ const tile=s/32;
+ for(let row=0;row<32;row++)for(let col=0;col<32;col++){
+  const x=col*tile,y=row*tile,tone=hash(col+5,row+19);
+  g.fillStyle=tone>.68?'#f5f2e9':tone<.30?'#e6e0d3':'#eeeae0';
+  g.fillRect(x+.8,y+.8,tile-1.6,tile-1.6);
+  g.fillStyle='rgba(255,253,247,0.45)';g.fillRect(x+.8,y+.8,tile-1.6,1.2);
+  g.fillStyle='rgba(154,144,128,0.16)';g.fillRect(x+.8,y+tile-1.8,tile-1.6,1);
+ }
+ g.strokeStyle='#cfc8ba';g.lineWidth=1;
+ for(let n=0;n<=s;n+=tile){g.beginPath();g.moveTo(n,0);g.lineTo(n,s);g.moveTo(0,n);g.lineTo(s,n);g.stroke();}
+ // Accent vertical porcelain bay joints for crisp daylight reading.
+ g.fillStyle='rgba(168,158,142,0.42)';
+ for(let x=0;x<s;x+=s/4){g.fillRect(x,0,2,s);g.fillStyle='rgba(255,252,246,0.48)';g.fillRect(x+2,0,1.5,s);g.fillStyle='rgba(168,158,142,0.42)';}
+ for(let i=0;i<5;i++){
+  g.save();g.translate(s/2,s*.59);g.rotate(i*Math.PI*2/5);
+  g.fillStyle='rgba(176,166,148,0.22)';
+  g.beginPath();g.ellipse(1.5,-s*.19+2,s*.122,s*.232,0,0,Math.PI*2);g.fill();
+  g.fillStyle='#f8f5ec';
+  g.beginPath();g.ellipse(0,-s*.19,s*.12,s*.23,0,0,Math.PI*2);g.fill();
+  g.strokeStyle='rgba(205,196,180,0.45)';g.lineWidth=1;g.stroke();
+  g.restore();
+ }
 },512);}
 function podiumPanels(glazed=false){return texture((g,s)=>{
- g.fillStyle=glazed?'#718c9c':'#d7d6d0';g.fillRect(0,0,s,s);
- if(glazed){g.fillStyle='#839dac';g.fillRect(3,3,s-6,s*.32);g.fillStyle='#5a7585';g.fillRect(3,s*.69,s-6,s*.3);g.fillStyle='#b4bdbe';for(let column=0;column<FACADE_PATTERNS.glazing.columns;column++)g.fillRect(column*s/FACADE_PATTERNS.glazing.columns,0,2,s);g.fillRect(0,0,s,2);}
- else{g.strokeStyle='#b9bcb9';g.lineWidth=1;for(let row=0;row<3;row++){const y=row*s/3;g.beginPath();g.moveTo(0,y);g.lineTo(s,y);for(let x=-(row%2)*s/8;x<s;x+=s/4){g.moveTo(x,y);g.lineTo(x,y+s/3);}g.stroke();}}
-},128);}
+ if(glazed){
+  // High-craft pale blue-gray low-E commercial curtain wall with clear aluminum mullions,
+  // inter-storey spandrel shadow and subtle warm interior retail depth.
+  const cols=FACADE_PATTERNS.glazing.columns,colW=s/cols;
+  g.fillStyle=linearFill(g,0,0,0,s,[[0,'#546e7f'],[.16,'#88a9bc'],[.48,'#7295aa'],[.82,'#5f7f93'],[1,'#475e6e']],'#7295aa');
+  g.fillRect(0,0,s,s);
+  // Subtle warm interior lighting glow & retail depth per bay.
+  for(let col=0;col<cols;col++){
+   const bx=col*colW,warmth=.14+hash(col+2,7)*.14;
+   g.fillStyle=linearFill(g,bx,s*.22,bx,s*.82,[[0,`rgba(232,208,166,${warmth*.55})`],[.45,`rgba(222,192,144,${warmth})`],[1,`rgba(98,118,132,${warmth*.35})`]],`rgba(222,192,144,${warmth})`);
+   g.fillRect(bx+4,s*.20,colW-8,s*.64);
+   // Faint horizontal interior ceiling louver bands.
+   g.fillStyle='rgba(246,232,204,0.16)';
+   g.fillRect(bx+6,s*.24,colW-12,s*.04);
+   g.fillStyle='rgba(52,70,84,0.18)';
+   g.fillRect(bx+6,s*.52,colW-12,s*.025);
+   // Subtle diagonal sky reflection sheen across each glass pane.
+   g.fillStyle='rgba(220,238,246,0.15)';
+   g.beginPath();g.moveTo(bx+4,s*.18);g.lineTo(bx+colW*.62,s*.18);g.lineTo(bx+colW*.24,s*.82);g.lineTo(bx+4,s*.82);g.closePath();g.fill();
+  }
+  // Top and bottom floor-slab spandrel shadow bands with crisp frit transition.
+  g.fillStyle=linearFill(g,0,0,0,s*.17,[[0,'#3e5260'],[.75,'#4d6575'],[1,'#5a7486']],'#4d6575');
+  g.fillRect(0,0,s,s*.165);
+  g.fillStyle=linearFill(g,0,s*.84,0,s,[[0,'#516a7a'],[.4,'#445a68'],[1,'#384b58']],'#445a68');
+  g.fillRect(0,s*.84,s,s*.16);
+  // Crisp horizontal anodized aluminum transoms + underside shadow lips.
+  for(const [ty,th] of [[0,7],[s*.162,5],[s*.50,3],[s*.838,5],[s-4,4]]){
+   g.fillStyle='#566168';g.fillRect(0,ty+th,s,2);
+   g.fillStyle='#bcc4c8';g.fillRect(0,ty,s,th);
+   g.fillStyle='#e2e7ea';g.fillRect(0,ty,s,Math.max(1,th*.32));
+  }
+  // Crisp vertical champagne-silver aluminum mullions.
+  for(let col=0;col<cols;col++){
+   const x=col*colW;
+   g.fillStyle='#4a545b';g.fillRect(x-1,0,8,s);
+   g.fillStyle='#c4c9cb';g.fillRect(x,0,6,s);
+   g.fillStyle='#e5e9eb';g.fillRect(x+1,0,2,s);
+  }
+  return;
+ }
+ // Warm cream / light champagne dry-hung natural stone cladding (Changsha IFS / Wangfujing / New World style).
+ g.fillStyle=linearFill(g,0,0,0,s,[[0,'#eee6d7'],[.5,'#e6dcc9'],[1,'#dfd3be']],'#e6dcc9');
+ g.fillRect(0,0,s,s);
+ const rows=3,cols=4,rowH=s/rows,colW=s/cols;
+ const tones=['#efe7d8','#e9e0ce','#e4d9c5','#ece3d2'];
+ // Staggered dry-hung stone slabs with quarry variation, bevel catch-lights and recessed mortar joints.
+ for(let row=0;row<rows;row++){
+  const y=row*rowH,offset=(row%2)*(colW*.5);
+  for(let col=-1;col<=cols;col++){
+   const x=col*colW+offset;
+   const idx=Math.floor(hash(col+row*7+13,row+5)*tones.length);
+   g.fillStyle=tones[idx];
+   g.fillRect(x+2,y+2,colW-4,rowH-4);
+   // Subtle top-to-bottom stone face gradation.
+   g.fillStyle=linearFill(g,x,y,x,y+rowH,[[0,'rgba(255,252,245,0.22)'],[.5,'rgba(255,252,245,0)'],[1,'rgba(128,113,92,0.14)']],'rgba(255,252,245,0.08)');
+   g.fillRect(x+2,y+2,colW-4,rowH-4);
+   // Fine horizontal travertine veining inside each slab.
+   for(let v=0;v<3;v++){
+    const vy=y+12+hash(col*11+v,row*17+3)*(rowH-24);
+    g.fillStyle=v%2?'rgba(166,151,129,0.14)':'rgba(255,252,246,0.22)';
+    g.fillRect(x+5,vy,colW-10,1.5);
+   }
+   // Chamfered bevel highlight (top/left) & soft bevel shadow (bottom/right).
+   g.fillStyle='rgba(255,253,248,0.52)';
+   g.fillRect(x+2,y+2,colW-4,2.5);
+   g.fillRect(x+2,y+2,2.5,rowH-4);
+   g.fillStyle='rgba(124,110,90,0.26)';
+   g.fillRect(x+2,y+rowH-4.5,colW-4,2.5);
+   g.fillRect(x+colW-4.5,y+2,2.5,rowH-4);
+   // Crisp vertical dry-hung shadow seam.
+   g.fillStyle='#9b8f7c';
+   g.fillRect(x-1,y,2.5,rowH);
+  }
+  // Crisp horizontal course joint.
+  g.fillStyle='#958976';g.fillRect(0,y-1,s,2.5);
+  g.fillStyle='rgba(255,252,246,0.48)';g.fillRect(0,y+1.5,s,1.5);
+ }
+ // Subtle natural stone mineral speckles across the tile.
+ for(let i=0;i<520;i++){
+  const gx=hash(i,13)*s,gy=hash(i,29)*s,sz=1+hash(i,41)*1.4,a=.05+hash(i,59)*.08;
+  g.fillStyle=i%3?`rgba(138,124,104,${a})`:`rgba(255,252,245,${a*1.1})`;
+  g.fillRect(gx,gy,sz,sz);
+ }
+ // Top & bottom architectural cornice / coping trim lines.
+ g.fillStyle='#f5efe3';g.fillRect(0,0,s,9);
+ g.fillStyle='#c4b69e';g.fillRect(0,9,s,3);
+ g.fillStyle='rgba(92,80,64,0.34)';g.fillRect(0,12,s,4);
+ g.fillStyle='rgba(92,80,64,0.28)';g.fillRect(0,s-13,s,3);
+ g.fillStyle='#cfc2ac';g.fillRect(0,s-10,s,6);
+ g.fillStyle='#8c7f6c';g.fillRect(0,s-4,s,4);
+ // Refined vertical champagne anodized aluminum accent fins at primary bay divisions.
+ for(const fx of [0,s*.5]){
+  g.fillStyle='rgba(88,76,58,0.34)';g.fillRect(fx+8,0,4,s);
+  g.fillStyle='#a99473';g.fillRect(fx,0,8,s);
+  g.fillStyle='#d9c8aa';g.fillRect(fx+1.5,0,3,s);
+  g.fillStyle='#f2e7d2';g.fillRect(fx+2,0,1.2,s);
+ }
+},512);}
 function retailMarble(){const t=texture((g,s)=>{g.fillStyle='#302b2a';g.fillRect(0,0,s,s);for(let i=0;i<9;i++){g.strokeStyle=i%3?'#776653':'#b59c74';g.lineWidth=i%3?1:2;g.beginPath();for(let y=0;y<=s;y+=8){const x=(i*29+Math.sin(y*.026+i)*8+y*.16)%s;y?g.lineTo(x,y):g.moveTo(x,y);}g.stroke();}},128);t.userData.repeatMetres=3;return t;}
 // Abstract display inside the existing L1 pane. Colours and layout are estimates.
 const showcaseBays=[
@@ -241,15 +415,15 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  const lights=windowLights(),glass=mat(0xffffff,{map:surfaces.texture('glass'),metalness:.08,roughness:.28,emissive:0xffffff,emissiveMap:lights,emissiveIntensity:.04}),stone=mat(0xf2eee2,{map:surfaces.texture('stone-facade'),emissive:0xffffff,emissiveMap:lights,emissiveIntensity:.025});
  const pavement=mat(0xffffff,{map:surfaces.texture('paving')}),asphalt=mat(0xffffff,{map:surfaces.texture('asphalt')}),trim=mat(0xd5ddda,{emissive:0x7cadca,emissiveIntensity:0}),dark=mat(0x31464e),cream=mat(0xd9d5c8),wood=mat(0x946d45),leaf=mat(0xffffff,{map:surfaces.texture('leaf')}),trunk=mat(0xffffff,{map:surfaces.texture('bark')}),hedge=mat(0x53733b),glow=mat(0xffeed0,{emissive:0xffdf9d,emissiveIntensity:.15}),red=mat(0xa55743);
  const grass=outdoorGrass??mat(0xffffff,{map:surfaces.texture('grass')});
- const white=mat(0xffffff,{map:whiteCladding(),emissive:0xcbd7d8,emissiveIntensity:.12}),aqua=mat(0xc0e5de,{map:surfaces.texture('glass'),roughness:.24,metalness:.18}),goldLeaf=mat(0xd0b545),bronze=mat(0x785d3c),flower=mat(0xd7a441),sculpture=mat(0xe9ebe1,{metalness:.25,roughness:.4}),clearGlass=mat(0xc9e6df,{transparent:true,opacity:.28,roughness:.18,side:THREE.DoubleSide}),orange=mat(0xd67b2a);
- const heiwadoWhite=mat(0xffffff,{map:heiwadoCladding()});
- const podiumStone=mat(0xffffff,{map:podiumPanels()}),podiumGlass=mat(0xffffff,{map:podiumPanels(true)}),retailMarbleMaterial=mat(0xffffff,{map:retailMarble()});
+ const white=mat(0xf8f5ee,{map:whiteCladding(),roughness:.68,metalness:.06,emissive:0xd9d4c7,emissiveIntensity:.12}),aqua=mat(0xc0e5de,{map:surfaces.texture('glass'),roughness:.24,metalness:.18}),goldLeaf=mat(0xd0b545),bronze=mat(0x785d3c),flower=mat(0xd7a441),sculpture=mat(0xe9ebe1,{metalness:.25,roughness:.4}),clearGlass=mat(0xc9e6df,{transparent:true,opacity:.28,roughness:.18,side:THREE.DoubleSide}),orange=mat(0xd67b2a);
+ const heiwadoWhite=mat(0xfaf7f0,{map:heiwadoCladding(),roughness:.62,metalness:.04});
+ const podiumStone=mat(0xf8f3e8,{map:podiumPanels(),roughness:.78,metalness:.04}),podiumGlass=mat(0xeef6f9,{map:podiumPanels(true),roughness:.22,metalness:.28}),retailMarbleMaterial=mat(0xffffff,{map:retailMarble()});
  const gradientGlass=mat(0xffffff,{vertexColors:true,transparent:true,depthWrite:false,side:THREE.DoubleSide,forceSinglePass:true});
  const paneGlass=mat(0xc9e6df,{transparent:true,opacity:.28,roughness:.18,side:THREE.DoubleSide,forceSinglePass:true});
  // Thin cladding ribbons share the real exterior plane. Depth bias prevents
  // coplanar flicker without expanding the building into its bounding rectangle.
  const ribbonTrim=trim.clone();ribbonTrim.polygonOffset=true;ribbonTrim.polygonOffsetFactor=-1;ribbonTrim.polygonOffsetUnits=-1;
- const facadeMetal=mat(0x3c4244),facadePale=mat(0xdce0d9),facadeLight=mat(0xfff0d2,{emissive:0xffe6b4,emissiveIntensity:.4});
+ const facadeMetal=mat(0x5b5852,{roughness:.38,metalness:.62}),facadePale=mat(0xe8e1d4,{roughness:.72,metalness:.06}),facadeLight=mat(0xfff0d2,{emissive:0xffe6b4,emissiveIntensity:.4});
  const crownTrim=ribbonTrim.clone();
  const crownLighting={day:0,sunset:.07,night:.32,estimated:true};
  crownTrim.emissive.setHex(COMMERCIAL_LIGHT_COLORS.violet).multiplyScalar(8/crownLighting.night);

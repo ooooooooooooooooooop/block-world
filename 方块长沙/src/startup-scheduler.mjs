@@ -51,7 +51,7 @@ export async function driveStartupFrames(ready, { scheduler, requestFrame, cance
   let idleFrames = 0;
   function advance(timestamp) {
     scheduler.beginFrame(timestamp);
-    const slices = scheduler.drainBudget('chunks', { forceUrgent: idleFrames >= 1, budgetMs: 12 });
+    const slices = scheduler.drainBudget('chunks', { forceUrgent: idleFrames >= 1, budgetMs: 6 });
     idleFrames = slices > 0 ? 0 : idleFrames + 1;
     frame = requestFrame(advance);
   }

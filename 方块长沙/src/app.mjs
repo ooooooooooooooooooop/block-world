@@ -47,8 +47,6 @@ import { formatClockHour, PRESET_HOURS } from './time-of-day.mjs';
 import {WebGLRenderer} from 'three';
 import {allowSignFonts,loadCityFonts,refreshSignTextures} from './typography.mjs';
 import {withCompoundPlaces} from './scenic-compounds.mjs';
-import {createCityAudio} from './city-audio.mjs';
-import {createAudioEventBridge} from './audio-event-bridge.mjs';
 import {createWalletTicker} from './wallet-ticker.mjs';
 import {buildSharedRideSheet,buildTaxiSheet} from './mobility-sheet-ui.mjs';
 import {applyHudEntryMap} from './hud-entry-map.mjs';
@@ -1878,6 +1876,7 @@ async function start(){
     resumingJourney=true;
     setWelcomeEntryDisabled(true);
     try{await backgroundSystemsPromise;}
+    catch(error){console.error('后台系统初始化失败',error);}
     finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
   }
   if(!hud||!journey){queueWelcomeEntry('start');return;}
@@ -1925,6 +1924,7 @@ async function continueJourney(){
     resumingJourney=true;
     setWelcomeEntryDisabled(true);
     try{await backgroundSystemsPromise;}
+    catch(error){console.error('后台系统初始化失败',error);}
     finally{resumingJourney=false;setWelcomeEntryDisabled(false);}
   }
   if(!hud||!journey){queueWelcomeEntry('continue');return;}
@@ -2711,7 +2711,7 @@ function selectPoi(p){
     const row=document.createElement('div');row.className='scenic-stop-item';
     const audioBtn=document.createElement('button');audioBtn.type='button';audioBtn.className='secondary scenic-stop-audio';
     audioBtn.dataset.stopGuideId=stopGuide.id;
-    const current=audio.guideState(),active=current.id===stopGuide.id&&['loading','playing'].includes(current.status);
+    const current=audio?.guideState?.()??{id:null,status:'idle'},active=current.id===stopGuide.id&&['loading','playing'].includes(current.status);
     audioBtn.textContent=active?t('停止导览'):t('收听子站导览');
     audioBtn.title=message`${t(stop.name)}语音导览（约 ${guideDuration(stopGuide)} 秒）`;
     audioBtn.onclick=()=>toggleAudioGuide(stopGuide);
@@ -2739,7 +2739,7 @@ function selectPoi(p){
     list.append(row);
    }else if(stopGuideEn){
     const row=document.createElement('div');row.className='scenic-stop-item';
-    const current=audio.guideState(),enActive=current.id===stopGuideEn.id&&['loading','playing'].includes(current.status);
+    const current=audio?.guideState?.()??{id:null,status:'idle'},enActive=current.id===stopGuideEn.id&&['loading','playing'].includes(current.status);
     const enBtn=document.createElement('button');enBtn.type='button';enBtn.className='secondary scenic-stop-audio scenic-stop-audio-en';
     enBtn.dataset.stopGuideEnId=stopGuideEn.id;
     enBtn.textContent=getLocale()==='en'?(enActive?t('停止导览'):t('收听子站导览')):enActive?t('停止 EN'):'EN';
@@ -5020,7 +5020,7 @@ function tick(rafTimestamp){
   const now=performance.now(),start=Math.max(last,now-250);last=now;
   const welcomeReducedMotion=Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
   const welcomeStaticCover=!session.started && welcomeReducedMotion;
-  const preparingWelcome=!session.started && (welcomeStreaming || !world.hasBuiltNeighborhood());
+  const preparingWelcome=welcomeStreaming && !session.started;
   frameScheduler.runStage('sim',()=>{
     if(!manualSimulation && !preparingWelcome && !welcomeStaticCover){
       const advanceClock=explorationVisible()&&!$('smartphone-shell')?.open;
@@ -5078,8 +5078,8 @@ function tick(rafTimestamp){
     if(undergroundMapFocus.isAutoFocused())syncUndergroundMapFocus();
   });
   frameMetrics.recordStage('chunks',0);
-  if(preparingWelcome){
-    frameScheduler.drainBudget('chunks',{forceUrgent:true,budgetMs:12});
+  if(!session.started && welcomeStreaming){
+    frameScheduler.drainBudget('chunks',{forceUrgent:true,budgetMs:6});
   }else{
     world.pumpStreaming();
   }
@@ -5294,6 +5294,8 @@ async function boot(){try{
  const environmentObjectsPromise=fetch('./data/environment-objects.json')
   .then(async r=>r.ok?{ok:true,bytes:await r.arrayBuffer()}:{ok:false})
   .catch(error=>({ok:false,error}));
+ const environmentObjectsReady=Promise.all([manifestPromise,environmentObjectsPromise])
+  .then(([worldManifest,environmentObjectsPreload])=>loadEnvironmentObjects(worldManifest,environmentObjectsPreload));
  const poisPromise=loadPoisJson();
  const buildingAssetsPromise=loadJson('./data/building-assets.json');
  const heightEvidencePromise=loadHeightEvidenceJson();
@@ -5307,7 +5309,7 @@ async function boot(){try{
   const size=Number(m?.chunkSize)||1024;
   return m?.chunks?.['-4_1']?prefetchSpawnChunk({...m,start:{x:-4*size,z:1*size}}):null;
  }).catch(()=>null);
- for(const p of [manifestPromise,poisPromise,buildingAssetsPromise,heightEvidencePromise,exteriorCatalogPromise,publicAreasPromise])p.catch(()=>{});
+ for(const p of [manifestPromise,environmentObjectsReady,poisPromise,buildingAssetsPromise,heightEvidencePromise,exteriorCatalogPromise,publicAreasPromise])p.catch(()=>{});
  const currentCityId=buildInfo?.cityDescriptors?.find(item=>!item.demo)?.id??'changsha';
  const launchUrl=new URL(location.href);
  const legacyLanInvite=location.protocol==='http:' && launchUrl.searchParams.getAll('room').length===1 &&
@@ -5504,17 +5506,16 @@ async function boot(){try{
   if(data){pack6Art=data;hud?.setPack6Art(data);}
   return data;
  });
- const [[worldManifest,poiData,buildingAssets,heightEvidence,exteriorCatalog,publicAreas],environmentObjectsPreload,[districtData,waterBodies]]=await Promise.all([
+ const [[worldManifest,poiData,buildingAssets,heightEvidence,exteriorCatalog,publicAreas],environmentObjects,[districtData,waterBodies]]=await Promise.all([
   Promise.all([
    manifestPromise,poisPromise,
    buildingAssetsPromise,
    heightEvidencePromise,
    exteriorCatalogPromise,publicAreasPromise,
   ]),
-  environmentObjectsPromise,
+  environmentObjectsReady,
   facadeData,
  ]);
- const environmentObjects=await loadEnvironmentObjects(worldManifest,environmentObjectsPreload);
  manifest=worldManifest;
  publicAreaCatalog=publicAreas;
  const placeRecords=Array.isArray(poiData)?poiData:poiData.records;
@@ -5573,13 +5574,14 @@ async function boot(){try{
   await bindEconomy();
   await releaseStaleGarageVehicles();
   taxiReceipt=readPendingTaxiReceipt();
+  const [{ createCityAudio }, { createAudioEventBridge }] = await Promise.all([import('./city-audio.mjs'), import('./audio-event-bridge.mjs')]);
   audio=createCityAudio({foreground:false,preferences:readAudioPreferences(),guidePreferences:readGuideAudioPreferences(),onGuideUnsupported:message=>toast(message)});
-  audio.update(world.getAmbience());
+  audio?.update?.(world.getAmbience());
   const stored=readProgress();
   journey=createJourney({pois,saved:stored?.journey,legacyVisited:stored?.visited||[],distance:stored?.distanceWalked,distanceRidden:stored?.mobility?.distanceRidden});
   visited=new Set(stored?.visited||[]);
   experience=createCityExperience(pois,poiNarratives);
-  hud=createGameHud({world,pois,getRoute:()=>route,getTrail:()=>trail,getJourney:()=>journey,experience,onTrack:trackLookout,onPhoto:openPhotoById,onPostcard:openPostcardLightbox,narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuides,audioGuidesV2,audioGuidesEn,pack6Art,onGuide:toggleAudioGuide,onVoiceClip:playNpcVoice,getGuideState:()=>audio.guideState(),
+  hud=createGameHud({world,pois,getRoute:()=>route,getTrail:()=>trail,getJourney:()=>journey,experience,onTrack:trackLookout,onPhoto:openPhotoById,onPostcard:openPostcardLightbox,narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuides,audioGuidesV2,audioGuidesEn,pack6Art,onGuide:toggleAudioGuide,onVoiceClip:playNpcVoice,getGuideState:()=>audio?.guideState?.()??{id:null,status:'idle'},
    getDeliveryState:deliveryHudState,onDeliveryAction:deliveryAction,getRideChallenge:rideChallengeHudState,onRideChallengeAction:()=>handleAction('ride-leave'),
   });
   if(poiVisuals)hud.setGuideContent({narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuidesV2,audioGuidesEn,poiVisuals});
