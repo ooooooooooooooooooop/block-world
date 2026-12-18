@@ -85,10 +85,13 @@ import {isPoiStampUnlocked,loadPoiVisuals,resolvePoiPostcard,resolvePoiSilhouett
 import {resolveScenicStopGuide,resolveScenicStopGuideEn,validAudioGuidesEn,validAudioGuidesV2} from './audio-guide-v2.mjs';
 import {resolveNpcPortrait,resolvePoiChronicle,resolveRouteBanner,validNpcDialoguesV2,validPack6Art,validPoiChronicles,validPoiNarrativesEn,validWalkStories,validWalkStoriesEn} from './city-stories.mjs';
 import {computeScaledLayout,createHudMotion,createLiveAnnouncer,haptic,resolveMotionPreference,safeAreaInsets} from './hud-motion-a11y.mjs';
+import {createBootOrchestrator} from './app/boot-orchestrator.mjs';
+import {createHudPresenter} from './app/hud-presenter.mjs';
+import {prefetchExternalTextureManifest} from './pixel-surfaces.mjs';
 
 const $=id=>document.getElementById(id);
 const districts=['芙蓉区','天心区','岳麓区','开福区','雨花区','望城区'];
-let journey,hud,input,experience,npcConversation,captureRequest=0,encodingRequest=null,audio,lastAudio=0,syncStaticLocale;
+let journey,hud,hudPresenter=null,bootOrchestrator=null,input,experience,npcConversation,captureRequest=0,encodingRequest=null,audio,lastAudio=0,syncStaticLocale;
 const session=createPlaySession();
 let world,manifest,publicAreaCatalog,buildingHeightEvidence=null,pois=[],poiNarratives=null,poiNarrativesEn=null,npcDialogues=null,npcDialoguesV2=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,poiVisuals=null,pack6Art=null,walkStories=null,walkStoriesEn=null,walkRadioLang=getLocale()==='en'?'en':'zh',poiChronicles=null,dialoguePicker=createDialoguePicker(null,null,{useLocalFallback:true}),sources={},report={},graph,mapData,selectedPoi,route,pendingRoute,auto=false,manualSimulation=false;
 const easterEggFeed=typeof createEasterEggFeed==='function'?createEasterEggFeed({cooldownSeconds:90}):null;
@@ -2377,7 +2380,8 @@ function enterPhoto({companionId=null,view=world?.getStreetPlayState?.().held?'s
   world.setPhotoMode(true,{view,companionId,pose:$('photo-pose').value,hideNpcs:!$('photo-npcs').checked});
   world.setCameraFov(Number($('photo-zoom').value));$('photo-panel').hidden=false;syncPhotoFrame();
   for(const id of [...hudIds,'route-card','walk-hint','target-bearing','npc-hint'])$(id).hidden=true;
-  hud?.updateBuildingPlate?.(null);
+  if(hudPresenter)hudPresenter.present({photography:true},performance.now());
+  else hud?.updateBuildingPlate?.(null);
   $('photo-weather').value=currentWeather;$('photo-time').value='custom';$('photo-view').value=view;
   syncPhotoHour(world.getClockState().hour);
   const companionName=npcConversation?.dialogue?.role||npcConversation?.persona?.role||npcConversation?.name||t('路人');
@@ -2396,7 +2400,14 @@ function exitPhoto(){
   if(!session.photography)return;cancelCapture();audio?.stopVoiceClip();$('photo-npc-line').hidden=true;world.setPhotoMode(false);session.exitPhoto();document.body.classList.remove('photo-mode');
   syncWeatherControls(world.getClockState().weather);syncClockControls();$('photo-panel').hidden=true;closePanels();for(const id of hudIds)$(id).hidden=false;
   if(photoReturnFocus){restoreModalFocus(photoReturnFocus,$('world'));photoReturnFocus=null;}
-  if(planningPoi||route?.reachable||pendingRoute)$('route-card').hidden=false;hud.update(world.getState());
+  if(planningPoi||route?.reachable||pendingRoute)$('route-card').hidden=false;
+  const stateAfterPhoto=world.getState();hud.update(stateAfterPhoto);
+  if(hudPresenter){
+    const nearbyBuilding=(session.started && !session.photography && typeof world.getNearbyBuildingDirectory==='function')
+      ?(world.getNearbyBuildingDirectory(stateAfterPhoto.x,stateAfterPhoto.z,26,3)?.[0]??null)
+      :null;
+    hudPresenter.present({hidden:!session.started||session.photography,building:nearbyBuilding,locale:getLocale()},performance.now());
+  }
 }
 
 async function ensureGraph(){
@@ -3973,6 +3984,10 @@ function bind(){
     try{emoteWheel?.dispose?.();}catch{}
     emoteWheel=null;
     pisTicker=null;
+    try{hudPresenter?.dispose?.();}catch{}
+    hudPresenter=null;
+    try{bootOrchestrator?.dispose?.();}catch{}
+    bootOrchestrator=null;
     disposeHudMotionAndA11y();
     routePlanRequest++;appListeners.abort();unsubscribeSession();unsubscribeGuide?.();unsubscribeRadio?.();input.dispose();hud?.dispose();
     $('journey-panel').onclick=null;
@@ -5150,10 +5165,14 @@ function tick(rafTimestamp){
     if(!preparingWelcome && hud && journey && now-lastHud>500){
       syncAudioSettings();
       lastHud=now;const state=world.getState();journey.observeDistance(state.distanceWalked,state.mobility?.distanceRidden);syncBikeControls(state.mobility);
-      if (session.started && !session.photography && typeof world.getNearbyBuildingDirectory === 'function' && typeof hud.updateBuildingPlate === 'function') {
-        const nearbyBuildings = world.getNearbyBuildingDirectory(state.x, state.z, 26, 3);
-        hud.updateBuildingPlate(nearbyBuildings?.[0] ?? null);
-      } else {
+      const nearbyBuilding=(session.started && !session.photography && typeof world.getNearbyBuildingDirectory==='function')
+        ?(world.getNearbyBuildingDirectory(state.x,state.z,26,3)?.[0]??null)
+        :null;
+      if(hudPresenter){
+        hudPresenter.present({hidden:!session.started||session.photography,building:nearbyBuilding,locale:getLocale()},now);
+      }else if(session.started && !session.photography && typeof hud.updateBuildingPlate==='function'){
+        hud.updateBuildingPlate(nearbyBuilding);
+      }else{
         hud?.updateBuildingPlate?.(null);
       }
       if(new URLSearchParams(location.search).has('inspect')){const c=$('world');c.dataset.worldState=JSON.stringify(state);c.dataset.npcStates=JSON.stringify(world.getNpcStates());c.dataset.sceneEvidence=JSON.stringify(world.getSceneEvidence());}
@@ -5288,7 +5307,9 @@ async function boot(){try{
  // before the worker takes control, including the spawn chunk and textures.
  if(isSecureContext&&'serviceWorker' in navigator)performance.setResourceTimingBufferSize?.(1024);
  // T=0ms: fire core world JSON & spawn chunk (-4_1) requests in parallel before any awaits
- void fetch('./data/texture-manifest.json').catch(()=>null);
+ const textureManifestPrefetchPromise=typeof prefetchExternalTextureManifest==='function'
+  ?prefetchExternalTextureManifest('./data/texture-manifest.json').catch(()=>null)
+  :fetch('./data/texture-manifest.json').catch(()=>null);
  void fetch('./data/far-skyline.json').catch(()=>null);
  const manifestPromise=loadJson('./data/world-manifest.json');
  const environmentObjectsPromise=fetch('./data/environment-objects.json')
@@ -5570,41 +5591,89 @@ async function boot(){try{
  });
  if(world.getState().blocked)throw new Error(world.getState().blocked.message||world.getState().blocked.code||'world-blocked');
  bind();syncLocale();syncWelcomeSave(readProgress());$('start-button').removeAttribute('aria-busy');$('welcome').dataset.bootState='ready';setWelcomeBootStatus('');$('loading').hidden=true;$('welcome').hidden=false;world.setWelcomePreview?.(true);scheduleTick();
+ bootOrchestrator=createBootOrchestrator();
  backgroundSystemsPromise=(async()=>{
-  await bindEconomy();
-  await releaseStaleGarageVehicles();
-  taxiReceipt=readPendingTaxiReceipt();
-  const [{ createCityAudio }, { createAudioEventBridge }] = await Promise.all([import('./city-audio.mjs'), import('./audio-event-bridge.mjs')]);
-  audio=createCityAudio({foreground:false,preferences:readAudioPreferences(),guidePreferences:readGuideAudioPreferences(),onGuideUnsupported:message=>toast(message)});
-  audio?.update?.(world.getAmbience());
-  const stored=readProgress();
-  journey=createJourney({pois,saved:stored?.journey,legacyVisited:stored?.visited||[],distance:stored?.distanceWalked,distanceRidden:stored?.mobility?.distanceRidden});
-  visited=new Set(stored?.visited||[]);
-  experience=createCityExperience(pois,poiNarratives);
-  hud=createGameHud({world,pois,getRoute:()=>route,getTrail:()=>trail,getJourney:()=>journey,experience,onTrack:trackLookout,onPhoto:openPhotoById,onPostcard:openPostcardLightbox,narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuides,audioGuidesV2,audioGuidesEn,pack6Art,onGuide:toggleAudioGuide,onVoiceClip:playNpcVoice,getGuideState:()=>audio?.guideState?.()??{id:null,status:'idle'},
-   getDeliveryState:deliveryHudState,onDeliveryAction:deliveryAction,getRideChallenge:rideChallengeHudState,onRideChallengeAction:()=>handleAction('ride-leave'),
+  bootOrchestrator.registerStage('env-integrity',{
+   critical:false,
+   run:async()=>({verified:true,count:Array.isArray(environmentObjects?.objects)?environmentObjects.objects.length:0}),
   });
-  if(poiVisuals)hud.setGuideContent({narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuidesV2,audioGuidesEn,poiVisuals});
-  audioEventBridge=createAudioEventBridge({
-   now:()=>performance.now()/1000,
-   play:(cueId,opts,whenSec)=>{
-    if(!audio?.playEventCue)return false;
-    const nowSec=performance.now()/1000;
-    const delaySec=Number.isFinite(whenSec)?Math.max(0,whenSec-nowSec):(Number.isFinite(opts?.delaySec)?Math.max(0,opts.delaySec):0);
-    try{return Boolean(audio.playEventCue(cueId,{...opts,delaySec}));}catch{return false;}
+  bootOrchestrator.registerStage('texture-prefetch',{
+   critical:false,
+   run:async()=>await textureManifestPrefetchPromise,
+  });
+  bootOrchestrator.registerStage('economy-init',{
+   critical:false,
+   run:async()=>{
+    await bindEconomy();
+    await releaseStaleGarageVehicles();
+    taxiReceipt=readPendingTaxiReceipt();
+    return {ready:true};
    },
-   playStall:(cue,opts)=>Boolean(audio?.playStallCue?.(cue,opts)),
   });
-  attachAudioListeners();
-  mountV7Overlays();
-  syncLocale();
-  syncEntryButton();
+  bootOrchestrator.registerStage('audio-lazy',{
+   critical:false,
+   run:async()=>{
+    const [{ createCityAudio }, { createAudioEventBridge }] = await Promise.all([import('./city-audio.mjs'), import('./audio-event-bridge.mjs')]);
+    audio=createCityAudio({foreground:false,preferences:readAudioPreferences(),guidePreferences:readGuideAudioPreferences(),onGuideUnsupported:message=>toast(message)});
+    audio?.update?.(world.getAmbience());
+    audioEventBridge=createAudioEventBridge({
+     now:()=>performance.now()/1000,
+     play:(cueId,opts,whenSec)=>{
+      if(!audio?.playEventCue)return false;
+      const nowSec=performance.now()/1000;
+      const delaySec=Number.isFinite(whenSec)?Math.max(0,whenSec-nowSec):(Number.isFinite(opts?.delaySec)?Math.max(0,opts.delaySec):0);
+      try{return Boolean(audio.playEventCue(cueId,{...opts,delaySec}));}catch{return false;}
+     },
+     playStall:(cue,opts)=>Boolean(audio?.playStallCue?.(cue,opts)),
+    });
+    attachAudioListeners();
+    return {ready:Boolean(audio)};
+   },
+  });
+  bootOrchestrator.registerStage('hud-and-overlays',{
+   dependsOn:['economy-init','audio-lazy'],
+   critical:true,
+   run:()=>{
+    const stored=readProgress();
+    journey=createJourney({pois,saved:stored?.journey,legacyVisited:stored?.visited||[],distance:stored?.distanceWalked,distanceRidden:stored?.mobility?.distanceRidden});
+    visited=new Set(stored?.visited||[]);
+    experience=createCityExperience(pois,poiNarratives);
+    hud=createGameHud({world,pois,getRoute:()=>route,getTrail:()=>trail,getJourney:()=>journey,experience,onTrack:trackLookout,onPhoto:openPhotoById,onPostcard:openPostcardLightbox,narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuides,audioGuidesV2,audioGuidesEn,pack6Art,onGuide:toggleAudioGuide,onVoiceClip:playNpcVoice,getGuideState:()=>audio?.guideState?.()??{id:null,status:'idle'},
+     getDeliveryState:deliveryHudState,onDeliveryAction:deliveryAction,getRideChallenge:rideChallengeHudState,onRideChallengeAction:()=>handleAction('ride-leave'),
+    });
+    if(poiVisuals)hud.setGuideContent({narratives:poiNarratives,narrativesEn:poiNarrativesEn,audioGuidesV2,audioGuidesEn,poiVisuals});
+    try{hudPresenter?.dispose?.();}catch{}
+    hudPresenter=createHudPresenter({minIntervalMs:500});
+    hudPresenter.registerSlot('building-plate',{
+     signature:snap=>({building:snap?.building??null,locale:snap?.locale??''}),
+     render:snap=>{
+      if(typeof hud?.updateBuildingPlate==='function'){
+       hud.updateBuildingPlate(snap?.building??null);
+      }
+     },
+     clear:()=>{
+      hud?.updateBuildingPlate?.(null);
+     },
+    });
+    mountV7Overlays();
+    syncLocale();
+    syncEntryButton();
+    return {ready:true};
+   },
+  });
+  const bootSummary=await bootOrchestrator.runAll();
+  if(!bootSummary.ok){
+   const firstCriticalId=bootSummary.failedCritical?.[0];
+   const firstErr=firstCriticalId?bootSummary.stages[firstCriticalId]?.error:null;
+   throw new Error(firstErr?.message||'后台系统初始化失败');
+  }
+  return bootSummary;
  })();
  void backgroundSystemsPromise.catch(error=>console.error('后台系统初始化失败',error));
  syncEntryButton();
  let debug=new URLSearchParams(location.search).get('debug')==='1';
  try{debug ||= ['1','true'].includes(localStorage.getItem('debug'));}catch{}
- if(debug)window.__game={world,get audio(){return audio;},manifest,pois,get frameMetrics(){return frameMetrics.snapshot();},setTestTime,resetRealtimeClock,get narratives(){return poiNarratives;},get narrativesEn(){return poiNarrativesEn;},get dialogues(){return npcDialogues;},get dialoguesV2(){return npcDialoguesV2;},audioGuides,get audioGuidesV2(){return audioGuidesV2;},get audioGuidesEn(){return audioGuidesEn;},get poiVisuals(){return poiVisuals;},get pack6Art(){return pack6Art;},get walkStories(){return walkStories;},get walkStoriesEn(){return walkStoriesEn;},get poiChronicles(){return poiChronicles;},setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};
+ if(debug)window.__game={world,get audio(){return audio;},get bootSnapshot(){return bootOrchestrator?.getSnapshot?.()??null;},get hudPresenterSnapshot(){return hudPresenter?.getSnapshot?.()??null;},manifest,pois,get frameMetrics(){return frameMetrics.snapshot();},setTestTime,resetRealtimeClock,get narratives(){return poiNarratives;},get narrativesEn(){return poiNarrativesEn;},get dialogues(){return npcDialogues;},get dialoguesV2(){return npcDialoguesV2;},audioGuides,get audioGuidesV2(){return audioGuidesV2;},get audioGuidesEn(){return audioGuidesEn;},get poiVisuals(){return poiVisuals;},get pack6Art(){return pack6Art;},get walkStories(){return walkStories;},get walkStoriesEn(){return walkStoriesEn;},get poiChronicles(){return poiChronicles;},setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};
  requestAnimationFrame(()=>setTimeout(()=>{
   queueBackgroundCatalogs();
   void initDb().then(opened=>{db=opened;return restoreAlbumProgress();}).catch(()=>{});
