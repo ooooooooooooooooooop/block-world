@@ -72,6 +72,9 @@ export const DEFAULT_BRIDGE_LIMITS = Object.freeze({
   ambienceFadeInSec: 1.2,
   ambienceFadeOutSec: 1.6,
   ambienceLoopIntervalSec: 4.0,
+  thunderIntervalSec: 8.0,
+  maxThunderDelayS: 18.0,
+  pisCooldownSec: 15.0,
   gainScale: 1.0,
 });
 
@@ -225,9 +228,24 @@ function normalizeUiKind(rawKind) {
 function normalizePisPhase(rawPhase) {
   if (typeof rawPhase !== 'string') return null;
   const low = rawPhase.trim().toLowerCase();
-  if (low === 'arriving' || low === 'approaching') return 'arriving';
-  if (low === 'arrived') return 'arrived';
-  if (low === 'departing') return 'departing';
+  if (low === 'arriving' || low === 'approaching' || low === 'incoming') return 'arriving';
+  if (low === 'arrived' || low === 'stopped' || low === 'boarding') return 'arrived';
+  if (low === 'departing' || low === 'departed') return 'departing';
+  return null;
+}
+
+function normalizeStormWeatherToken(weatherState) {
+  if (!weatherState) return null;
+  const raw = typeof weatherState === 'string'
+    ? weatherState
+    : (typeof weatherState === 'object'
+      ? (weatherState.weather ?? weatherState.kind ?? weatherState.state ?? weatherState.type ?? weatherState.condition ?? weatherState.id)
+      : null);
+  if (typeof raw !== 'string') return null;
+  const low = raw.trim().toLowerCase();
+  if (low === 'storm' || low === 'thunderstorm' || low === 'thunder') {
+    return low;
+  }
   return null;
 }
 
@@ -265,6 +283,9 @@ export function createAudioEventBridge({
   const ambienceFadeInSec = Math.max(0.05, finiteOr(safeLimits.ambienceFadeInSec, DEFAULT_BRIDGE_LIMITS.ambienceFadeInSec));
   const ambienceFadeOutSec = Math.max(0.05, finiteOr(safeLimits.ambienceFadeOutSec, DEFAULT_BRIDGE_LIMITS.ambienceFadeOutSec));
   const ambienceLoopIntervalSec = Math.max(0.5, finiteOr(safeLimits.ambienceLoopIntervalSec, DEFAULT_BRIDGE_LIMITS.ambienceLoopIntervalSec));
+  const defaultThunderIntervalSec = Math.max(1.0, finiteOr(safeLimits.thunderIntervalSec, DEFAULT_BRIDGE_LIMITS.thunderIntervalSec));
+  const maxThunderDelayS = Math.max(1.0, finiteOr(safeLimits.maxThunderDelayS, DEFAULT_BRIDGE_LIMITS.maxThunderDelayS));
+  const pisCooldownSec = Math.max(0, finiteOr(safeLimits.pisCooldownSec, DEFAULT_BRIDGE_LIMITS.pisCooldownSec));
   const baseGainScale = clamp(finiteOr(safeLimits.gainScale, DEFAULT_BRIDGE_LIMITS.gainScale), 0, 1);
 
   const playFn = typeof play === 'function' ? play : null;
@@ -282,9 +303,15 @@ export function createAudioEventBridge({
   // UI per-kind last timestamp
   const uiLastAt = new Map();
 
-  // PIS per-station chime dedupe
+  // PIS per-station chime dedupe & cooldown
   let lastPisStationKey = null;
+  let lastPisStationName = null;
   const pisChimedPhases = new Set();
+  const pisCooldownByKey = new Map();
+
+  // Weather thunder deterministic state
+  let lastThunderDispatchAt = -Infinity;
+  let thunderStrikeSeq = 0;
 
   // Vignette per-kind ambience beds
   const vignetteBeds = new Map();
@@ -488,6 +515,73 @@ export function createAudioEventBridge({
     return dispatchEventBatch(candidates, nowSec);
   }
 
+  function ingestWeather(weatherState, listenerPos = null) {
+    if (disposed || !weatherState) return 0;
+    const stormToken = normalizeStormWeatherToken(weatherState);
+    if (!stormToken) return 0;
+
+    const nowSec = currentNowSec();
+    const wsObj = typeof weatherState === 'object' ? weatherState : null;
+    const intervalSec = clamp(finiteOr(wsObj?.intervalSec, defaultThunderIntervalSec), 1.0, 60.0);
+
+    if (lastThunderDispatchAt !== -Infinity && nowSec - lastThunderDispatchAt < intervalSec) {
+      return 0;
+    }
+
+    const strikePos = parsePosition(wsObj?.lightningPosition ?? wsObj?.strikePosition ?? wsObj?.position);
+    const computedDist = strikePos ? computeDistance3D(strikePos, listenerPos) : null;
+    const explicitDist = wsObj ? (wsObj.distanceM ?? wsObj.lightningDistanceM) : undefined;
+    const deterministicDist = 686 + ((thunderStrikeSeq * 517) % 2401);
+    const distanceM = computedDist !== null
+      ? computedDist
+      : Math.max(0, finiteOr(explicitDist, deterministicDist));
+
+    const delayS = clamp(distanceM / SPEED_OF_SOUND_MPS, 0, maxThunderDelayS);
+    const when = nowSec + delayS;
+
+    let pan = 0;
+    if (strikePos) {
+      pan = computeRelativePan(strikePos, listenerPos);
+    } else if (wsObj && Number.isFinite(wsObj.azimuthRad)) {
+      pan = clamp(Math.sin(wsObj.azimuthRad), -1, 1);
+    } else {
+      pan = clamp(Math.sin(((thunderStrikeSeq * 1.7) % (Math.PI * 2)) - Math.PI) * 0.85, -1, 1);
+    }
+
+    const bucket = Math.floor(nowSec / intervalSec);
+    const dedupeKey = wsObj?.dedupeKey ?? wsObj?.strikeId ?? (
+      `weather|thunder|${stormToken}|${bucket}|${Math.round(distanceM)}`
+    );
+    if (!addBoundedKey(dedupeSet, dedupeOrder, String(dedupeKey))) {
+      dedupedCount++;
+      return 0;
+    }
+
+    const intensity = clamp(finiteOr(wsObj?.intensity ?? wsObj?.stormIntensity, 0.72), 0.05, 1.0);
+    const distAtten = 1 / (1 + distanceM * 0.00015);
+    const rawGain = clamp(intensity * distAtten, 0.05, 1.0);
+
+    const dispatched = dispatchEventBatch([{
+      cueId: 'thunder-distant',
+      rawGain,
+      when,
+      opts: {
+        distanceM: Number(distanceM.toFixed(2)),
+        delayS: Number(delayS.toFixed(3)),
+        pan: Number(pan.toFixed(4)),
+        intensity,
+        weather: stormToken,
+        source: 'weather',
+      },
+    }], nowSec);
+
+    if (dispatched > 0) {
+      lastThunderDispatchAt = nowSec;
+      thunderStrikeSeq++;
+    }
+    return dispatched;
+  }
+
   function ingestVignettes(vignetteState, listenerPos = null, hour = undefined) {
     if (disposed) return 0;
     const { items, defaultHour } = extractVignetteItems(vignetteState);
@@ -562,22 +656,43 @@ export function createAudioEventBridge({
       ? summary.announcement
       : summary;
 
-    const phase = normalizePisPhase(ann.phase ?? summary.phase);
-    if (!phase) return false;
+    const rawPhase = normalizePisPhase(ann.phase ?? summary.phase);
+    if (rawPhase === 'departing') return false;
 
-    const lineId = String(ann.lineId ?? summary.lineId ?? '');
-    const rawStation = phase === 'arrived'
-      ? (ann.currentStopId ?? summary.currentStopId ?? summary.stopId ?? summary.stationId ?? ann.currentStopName ?? summary.stationName ?? '')
-      : (ann.nextStopId ?? summary.nextStopId ?? ann.currentStopId ?? summary.currentStopId ?? summary.stopId ?? summary.stationId ?? ann.nextStopName ?? ann.currentStopName ?? summary.stationName ?? '');
-    const stationKey = `${lineId}|${String(rawStation || 'unknown')}`;
+    const etaSec = finiteOr(
+      ann.etaSec ?? summary.etaSec ?? ann.etaS ?? summary.etaS ?? ann.countdownSec ?? summary.countdownSec,
+      NaN,
+    );
+    const etaTriggered = Number.isFinite(etaSec) && etaSec >= 0 && etaSec <= 20;
+
+    const lineId = String(ann.lineId ?? summary.lineId ?? summary.lineName ?? '');
+    const platformId = String(ann.platformId ?? summary.platformId ?? ann.platform ?? summary.platform ?? '');
+    const rawStation = rawPhase === 'arrived'
+      ? (ann.currentStopId ?? summary.currentStopId ?? summary.stopId ?? summary.stationId ?? ann.currentStopName ?? summary.currentStopName ?? summary.stationName ?? '')
+      : (ann.nextStopId ?? summary.nextStopId ?? ann.currentStopId ?? summary.currentStopId ?? summary.stopId ?? summary.stationId ?? ann.nextStopName ?? summary.nextStopName ?? ann.currentStopName ?? summary.currentStopName ?? summary.stationName ?? '');
+    const stationName = String(
+      ann.nextStopName ?? summary.nextStopName ?? ann.currentStopName ?? summary.currentStopName ?? ann.stationName ?? summary.stopName ?? rawStation ?? '',
+    );
+    const stationKey = `${lineId}|${platformId}|${String(rawStation || stationName || 'unknown')}`;
+
+    const stationSwitched = (lastPisStationKey !== null && stationKey !== lastPisStationKey)
+      || (lastPisStationName !== null && stationName !== '' && stationName !== lastPisStationName);
 
     if (stationKey !== lastPisStationKey) {
       lastPisStationKey = stationKey;
       pisChimedPhases.clear();
     }
+    if (stationName !== '') {
+      lastPisStationName = stationName;
+    }
 
+    let phase = rawPhase;
     if (phase !== 'arriving' && phase !== 'arrived') {
-      return false;
+      if (etaTriggered || stationSwitched) {
+        phase = 'arriving';
+      } else {
+        return false;
+      }
     }
 
     if (pisChimedPhases.has(phase)) {
@@ -586,6 +701,13 @@ export function createAudioEventBridge({
     }
 
     const nowSec = currentNowSec();
+    const cooldownKey = `${stationKey}|${phase}`;
+    const lastChimeAt = pisCooldownByKey.get(cooldownKey);
+    if (lastChimeAt !== undefined && nowSec - lastChimeAt < pisCooldownSec) {
+      dedupedCount++;
+      return false;
+    }
+
     const dispatched = dispatchEventBatch([{
       cueId: 'pis-chime',
       rawGain: 0.75,
@@ -596,13 +718,20 @@ export function createAudioEventBridge({
         intensity: 0.75,
         phase,
         lineId,
-        stationId: String(rawStation || 'unknown'),
+        platformId,
+        stationId: String(rawStation || stationName || 'unknown'),
+        ...(Number.isFinite(etaSec) ? { etaSec } : {}),
         source: 'pis',
       },
     }], nowSec);
 
     if (dispatched > 0) {
       pisChimedPhases.add(phase);
+      pisCooldownByKey.set(cooldownKey, nowSec);
+      if (pisCooldownByKey.size > MAX_DEDUPE_ENTRIES) {
+        const oldestKey = pisCooldownByKey.keys().next().value;
+        if (oldestKey !== undefined) pisCooldownByKey.delete(oldestKey);
+      }
       return true;
     }
     return false;
@@ -762,7 +891,11 @@ export function createAudioEventBridge({
     dedupeOrder.length = 0;
     uiLastAt.clear();
     pisChimedPhases.clear();
+    pisCooldownByKey.clear();
     lastPisStationKey = null;
+    lastPisStationName = null;
+    lastThunderDispatchAt = -Infinity;
+    thunderStrikeSeq = 0;
     for (const bed of vignetteBeds.values()) {
       bed.currentGain = 0;
       bed.targetGain = 0;
@@ -774,6 +907,7 @@ export function createAudioEventBridge({
   return {
     ingestFireworks,
     ingestEcology,
+    ingestWeather,
     ingestVignettes,
     ingestPis,
     ingestStall,

@@ -328,6 +328,7 @@ test('dispose stops all subsequent play and playStall calls', () => {
   assert.equal(h.bridge.stats().disposed, true);
   assert.equal(h.bridge.ingestFireworks([{ type: 'boom', at: 1, delayS: 0, gain: 0.8, position: { x: 10, y: 10, z: 0 } }], { x: 0, y: 0, z: 0 }), 0);
   assert.equal(h.bridge.ingestEcology([{ type: 'thunder', distanceM: 1000, delayS: 2, azimuthRad: 0, intensity: 0.8, timestampS: 1 }]), 0);
+  assert.equal(h.bridge.ingestWeather({ weather: 'storm', distanceM: 1029 }, { x: 0, y: 0, z: 0 }), 0);
   assert.equal(h.bridge.ingestVignettes([{ kind: 'noodle-steam', position: { x: 1, y: 0, z: 0 } }], { x: 0, y: 0, z: 0 }, 8), 0);
   assert.equal(h.bridge.ingestPis({ announcement: { phase: 'arrived', currentStopId: 's1' } }), false);
   assert.equal(h.bridge.ingestStall({ type: 'serve' }), false);
@@ -343,4 +344,123 @@ test('DEFAULT_BRIDGE_LIMITS matches K3/WP-C2 defaults', () => {
   assert.equal(DEFAULT_BRIDGE_LIMITS.maxPerSecond, 12);
   assert.equal(DEFAULT_BRIDGE_LIMITS.ambienceRadiusM, 60);
   assert.equal(DEFAULT_BRIDGE_LIMITS.uiDedupeMs, 80);
+});
+
+test('ingestWeather triggers thunder-distant with physical speed-of-sound delay only in storm/thunderstorm', () => {
+  const h = makeHarness({ thunderIntervalSec: 5.0, maxThunderDelayS: 12.0, maxEventVoices: 2 });
+  const listener = { x: 0, y: 0, z: 0, yaw: 0 };
+
+  // Clear / overcast / light rain must trigger zero thunder events
+  assert.equal(h.bridge.ingestWeather('clear', listener), 0);
+  assert.equal(h.bridge.ingestWeather({ weather: 'overcast' }, listener), 0);
+  assert.equal(h.bridge.ingestWeather({ kind: 'rain' }, listener), 0);
+  assert.equal(h.bridge.ingestWeather({ state: 'light-rain' }, listener), 0);
+  assert.equal(h.played.length, 0);
+
+  // Storm with lightning 1029m to the right (+X) -> delayS = 1029 / 343 = 3.0s, pan = +1
+  const c1 = h.bridge.ingestWeather({
+    weather: 'storm',
+    lightningPosition: { x: 1029, y: 0, z: 0 },
+    intensity: 0.85,
+  }, listener);
+  assert.equal(c1, 1);
+  assert.equal(h.played.length, 1);
+  assert.equal(h.played[0].id, 'thunder-distant');
+  assert.equal(h.played[0].opts.distanceM, 1029);
+  assert.ok(Math.abs(h.played[0].opts.delayS - 3.0) < 1e-3);
+  assert.equal(h.played[0].whenSec, 13.0);
+  assert.ok(h.played[0].opts.pan > 0.99);
+
+  // Polling within deterministic intervalSec (5.0s) is gated
+  h.advance(2.0); // now = 12.0
+  assert.equal(h.bridge.ingestWeather('thunderstorm', listener), 0);
+  assert.equal(h.played.length, 1);
+
+  // Advance past intervalSec -> second strike at huge distance (10000m) is capped at maxThunderDelayS (12.0s)
+  h.advance(3.5); // now = 15.5
+  const c2 = h.bridge.ingestWeather({
+    kind: 'thunderstorm',
+    distanceM: 10000,
+    azimuthRad: -Math.PI / 6,
+  }, listener);
+  assert.equal(c2, 1);
+  assert.equal(h.played.length, 2);
+  assert.equal(h.played[1].opts.delayS, 12.0);
+  assert.equal(h.played[1].whenSec, 27.5);
+  assert.ok(Math.abs(h.played[1].opts.pan - (-0.5)) < 1e-3);
+
+  // Voice limit enforcement: 2 overlapping thunder voices (13..19 and 27.5..33.5);
+  // advance 5.5s -> now = 21.0, schedule at delay 7.0s (when=28.0, overlaps 27.5..33.5 only = 1),
+  // then advance 5.5s -> now = 26.5, schedule at delay 2.0s (when=28.5, overlaps both 27.5..33.5 and 28..34 -> 2 >= maxEventVoices=2 -> dropped!)
+  h.advance(5.5); // now = 21.0
+  assert.equal(h.bridge.ingestWeather({ weather: 'storm', distanceM: 2401 }, listener), 1); // when = 28.0
+  h.advance(5.5); // now = 26.5
+  assert.equal(h.bridge.ingestWeather({ weather: 'storm', distanceM: 686 }, listener), 0); // when = 28.5 -> droppedByVoice
+  assert.equal(h.bridge.stats().droppedByVoice, 1);
+});
+
+test('ingestPis triggers on etaSec <= 20 and station switch, with platform+line cooldown', () => {
+  const h = makeHarness({ pisCooldownSec: 15.0 });
+
+  // Enroute with etaSec > 20 does not chime
+  assert.equal(h.bridge.ingestPis({
+    lineId: 'line-1',
+    platformId: 'plat-a',
+    stationName: '五一广场',
+    phase: 'enroute',
+    etaSec: 25,
+  }), false);
+  assert.equal(h.played.length, 0);
+
+  // Enroute entering etaSec <= 20 triggers pis-chime
+  assert.equal(h.bridge.ingestPis({
+    lineId: 'line-1',
+    platformId: 'plat-a',
+    stationName: '五一广场',
+    phase: 'enroute',
+    etaSec: 18,
+  }), true);
+  assert.equal(h.played.length, 1);
+  assert.equal(h.played[0].id, 'pis-chime');
+  assert.equal(h.played[0].opts.platformId, 'plat-a');
+
+  // Station switch triggers pis-chime even without etaSec
+  h.advance(2.0); // now = 12.0
+  assert.equal(h.bridge.ingestPis({
+    lineId: 'line-1',
+    platformId: 'plat-a',
+    stationName: '橘子洲',
+  }), true);
+  assert.equal(h.played.length, 2);
+
+  // Switching back to 五一广场 within 15s cooldown is suppressed
+  h.advance(3.0); // now = 15.0 (only 5s since 五一广场 chimed at 10.0)
+  assert.equal(h.bridge.ingestPis({
+    lineId: 'line-1',
+    platformId: 'plat-a',
+    stationName: '五一广场',
+    etaSec: 12,
+  }), false);
+  assert.equal(h.played.length, 2);
+  assert.ok(h.bridge.stats().deduped >= 1);
+
+  // After cooldown expires (>= 15s since 10.0 -> now = 26.0), 五一广场 chimes again
+  h.advance(11.0); // now = 26.0
+  assert.equal(h.bridge.ingestPis({
+    lineId: 'line-1',
+    platformId: 'plat-a',
+    stationName: '五一广场',
+    etaSec: 12,
+  }), true);
+  assert.equal(h.played.length, 3);
+});
+
+test('ingestWeather does not lock thunder dedupe on weather state id="storm" across intervals', () => {
+  const h = makeHarness();
+  assert.equal(h.bridge.ingestWeather({ id: 'storm' }, { x: 0, y: 0, z: 0 }), 1);
+  h.advance(10.0);
+  assert.equal(h.bridge.ingestWeather({ id: 'storm' }, { x: 0, y: 0, z: 0 }), 1);
+  h.advance(10.0);
+  assert.equal(h.bridge.ingestWeather({ id: 'storm' }, { x: 0, y: 0, z: 0 }), 1);
+  assert.equal(h.played.filter((p) => p.id === 'thunder-distant').length, 3);
 });

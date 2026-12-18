@@ -6,6 +6,15 @@ import {
   startSharedRide, startTestDrive, tradeInVehicle, updateNightMarketPickup, use,
   endHomeLease, refreshHousingLeases, setHomeSpawn, settleDriverOrder, signHousingContract, updatePrivateGarage,
 } from './economy-core.mjs';
+import {
+  buyFurniture as buyFurnitureCore,
+  furnitureSpec,
+  interactWithFurniture as interactWithFurnitureCore,
+  moveFurniture as moveFurnitureCore,
+  placeFurniture as placeFurnitureCore,
+  validateFurnitureLedger,
+} from './home-furniture.mjs';
+import { evaluateLeaseStatus, housingSpec } from './housing-catalog.mjs';
 // Keep the established storage address so existing profiles open in place.
 const DB_NAME = 'block-changsha-economy-offline';
 const DB_VERSION = 1;
@@ -13,6 +22,226 @@ const STORE_NAME = 'ledger';
 const LEDGER_KEY = 'offline';
 const C = ECONOMY_CODES;
 const cityLifeTransactions = new WeakMap();
+const FURNITURE_ACTIONS = new Set(['buy', 'place', 'move', 'remove', 'interact']);
+const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isFurnitureId = value => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value);
+
+function clonePlain(value) {
+  if (Array.isArray(value)) return value.map(clonePlain);
+  if (!isPlainObject(value)) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, clonePlain(item)]));
+}
+
+function hasHomeAccess(ledger, homeId) {
+  if (isPlainObject(ledger.housingOwnership) && Object.hasOwn(ledger.housingOwnership, homeId) &&
+      ledger.housingOwnership[homeId] === true) return true;
+  const lease = isPlainObject(ledger.housingLeases) && Object.hasOwn(ledger.housingLeases, homeId)
+    ? ledger.housingLeases[homeId] : null;
+  const observed = evaluateLeaseStatus(lease?.homeId === homeId ? lease : null, ledger.nowMs, ledger.lastSeenMs);
+  return observed.canOccupy;
+}
+
+function toFurnitureLedger(state, nowMs) {
+  const homes = isPlainObject(state.homes) ? state.homes : {};
+  const housingOwnership = {};
+  const housingLeases = {};
+  const furniturePlacements = {};
+  for (const [homeId, home] of Object.entries(homes)) {
+    if (!isPlainObject(home)) continue;
+    if (home.owned === true) housingOwnership[homeId] = true;
+    if (isPlainObject(home.lease)) housingLeases[homeId] = home.lease;
+    if (isPlainObject(home.furniturePlacements) && Object.keys(home.furniturePlacements).length > 0) {
+      furniturePlacements[homeId] = clonePlain(home.furniturePlacements);
+    }
+  }
+  const furnitureOwned = {};
+  if (isPlainObject(state.inventory)) {
+    for (const [id, count] of Object.entries(state.inventory)) {
+      if (furnitureSpec(id) && Number.isSafeInteger(count) && count > 0) {
+        furnitureOwned[id] = count;
+      }
+    }
+  }
+  const furnitureOperations = {};
+  const receiptOps = state.receipts?.operations;
+  if (isPlainObject(receiptOps)) {
+    for (const [opId, entry] of Object.entries(receiptOps)) {
+      if (isFurnitureId(opId) && isPlainObject(entry) && FURNITURE_ACTIONS.has(entry.action)) {
+        furnitureOperations[opId] = clonePlain(entry);
+      }
+    }
+  }
+  const ledger = {
+    balance: state.balance,
+    housingOwnership,
+    housingLeases,
+    nowMs: Number.isSafeInteger(nowMs) ? nowMs : (state.lastSeenMs ?? Date.now()),
+    furnitureOwned,
+    furniturePlacements,
+    furnitureOperations,
+  };
+  if (state.lastSeenMs !== undefined) ledger.lastSeenMs = state.lastSeenMs;
+  return ledger;
+}
+
+function applyFurnitureLedger(state, ledger) {
+  const nextHomes = { ...(isPlainObject(state.homes) ? state.homes : {}) };
+  const homeIds = new Set([
+    ...Object.keys(nextHomes),
+    ...Object.keys(ledger.furniturePlacements ?? {}),
+  ]);
+  for (const homeId of homeIds) {
+    const currentHome = nextHomes[homeId];
+    if (!isPlainObject(currentHome)) continue;
+    const placements = ledger.furniturePlacements?.[homeId];
+    if (isPlainObject(placements) && Object.keys(placements).length > 0) {
+      nextHomes[homeId] = { ...currentHome, furniturePlacements: clonePlain(placements) };
+    } else if (Object.hasOwn(currentHome, 'furniturePlacements')) {
+      const { furniturePlacements: _removed, ...restHome } = currentHome;
+      nextHomes[homeId] = restHome;
+    }
+  }
+
+  const nextInventory = { ...(isPlainObject(state.inventory) ? state.inventory : {}) };
+  for (const [id, count] of Object.entries(ledger.furnitureOwned ?? {})) {
+    if (furnitureSpec(id) && Number.isSafeInteger(count) && count > 0) {
+      nextInventory[id] = count;
+    }
+  }
+
+  const nextReceiptOps = { ...(isPlainObject(state.receipts?.operations) ? state.receipts.operations : {}) };
+  const nextOperations = { ...(isPlainObject(state.operations) ? state.operations : {}) };
+  for (const [opId, record] of Object.entries(ledger.furnitureOperations ?? {})) {
+    if (isFurnitureId(opId) && isPlainObject(record) && FURNITURE_ACTIONS.has(record.action)) {
+      nextReceiptOps[opId] = clonePlain(record);
+      if (!Object.hasOwn(nextOperations, opId)) nextOperations[opId] = 'furniture';
+    }
+  }
+
+  return {
+    ...state,
+    balance: ledger.balance,
+    inventory: nextInventory,
+    homes: nextHomes,
+    operations: nextOperations,
+    receipts: {
+      ...(isPlainObject(state.receipts) ? state.receipts : { operations: {}, business: {} }),
+      operations: nextReceiptOps,
+    },
+  };
+}
+
+function removeFurnitureCore(state, input = {}) {
+  if (!validateFurnitureLedger(state)) {
+    return { ok: false, code: 'invalid-ledger', error: 'invalid-ledger', snapshot: state };
+  }
+  if (!isPlainObject(input)) {
+    return { ok: false, code: 'invalid-input', error: 'invalid-input', snapshot: state };
+  }
+  const { homeId, instanceId, operationId } = input;
+  if (!isFurnitureId(operationId)) {
+    return { ok: false, code: 'invalid-operation', error: 'invalid-operation', snapshot: state };
+  }
+  const operations = state.furnitureOperations ?? {};
+  if (Object.hasOwn(operations, operationId)) {
+    return { ok: false, code: 'duplicate-operation', error: 'duplicate-operation', snapshot: state };
+  }
+  const home = housingSpec(homeId);
+  if (!home) {
+    return { ok: false, code: 'unknown-home', error: 'unknown-home', snapshot: state };
+  }
+  if (!hasHomeAccess(state, homeId)) {
+    return { ok: false, code: 'home-access-required', error: 'home-access-required', snapshot: state };
+  }
+  const placements = state.furniturePlacements ?? {};
+  const homePlacements = placements[homeId] ?? {};
+  if (!isFurnitureId(instanceId) || !Object.hasOwn(homePlacements, instanceId)) {
+    return { ok: false, code: 'unknown-instance', error: 'unknown-instance', snapshot: state };
+  }
+  const removed = clonePlain(homePlacements[instanceId]);
+  const nextHomePlacements = { ...homePlacements };
+  delete nextHomePlacements[instanceId];
+  const nextPlacements = { ...placements };
+  if (Object.keys(nextHomePlacements).length > 0) nextPlacements[homeId] = nextHomePlacements;
+  else delete nextPlacements[homeId];
+  const next = {
+    ...state,
+    furnitureOwned: { ...(state.furnitureOwned ?? {}) },
+    furniturePlacements: nextPlacements,
+    furnitureOperations: {
+      ...operations,
+      [operationId]: { action: 'remove', homeId, instanceId, furnitureId: removed.furnitureId },
+    },
+  };
+  return { ok: true, code: 'ok', snapshot: next, instanceId, removed };
+}
+
+function runFurnitureUpdate(state, effectType, coreFn, input) {
+  const read = readEconomyState(state, { includeLedger: true });
+  if (!read.ok) return read;
+  const normalized = read.snapshot;
+  const opId = input?.operationId;
+  if (
+    isFurnitureId(opId) && (
+      (isPlainObject(normalized.operations) && Object.hasOwn(normalized.operations, opId)) ||
+      (isPlainObject(normalized.receipts?.operations) && Object.hasOwn(normalized.receipts.operations, opId))
+    )
+  ) {
+    return {
+      ok: false,
+      code: 'duplicate-operation',
+      error: 'duplicate-operation',
+      snapshot: normalized,
+      effects: [],
+    };
+  }
+  const ledger = toFurnitureLedger(normalized, input?.nowMs);
+  const res = coreFn(ledger, input);
+  if (!res.ok) {
+    return {
+      ok: false,
+      code: res.code,
+      error: res.error ?? res.code,
+      snapshot: normalized,
+      effects: [],
+      ...(res.conflictId !== undefined ? { conflictId: res.conflictId } : {}),
+    };
+  }
+  const nextState = applyFurnitureLedger(normalized, res.snapshot);
+  const { ok: _ok, code: _code, snapshot: _snap, ...details } = res;
+  const effect = { type: effectType, ...(input?.homeId ? { homeId: input.homeId } : {}), ...details };
+  return {
+    ...economyResult(C.OK, nextState, [effect]),
+    ...details,
+  };
+}
+
+function readHomePlacements(state, homeId) {
+  const read = readEconomyState(state, { includeLedger: true });
+  if (!read.ok) return read;
+  const normalized = read.snapshot;
+  if (!housingSpec(homeId)) {
+    return {
+      ok: false,
+      code: 'unknown-home',
+      error: 'unknown-home',
+      homeId: homeId ?? null,
+      placements: {},
+      list: [],
+      snapshot: normalized,
+      effects: [],
+    };
+  }
+  const rawPlacements = normalized.homes?.[homeId]?.furniturePlacements;
+  const placements = isPlainObject(rawPlacements) ? clonePlain(rawPlacements) : {};
+  const list = Object.entries(placements).map(([instanceId, record]) => ({ instanceId, ...record }));
+  return {
+    ...economyResult(C.OK, normalized),
+    homeId,
+    placements,
+    list,
+  };
+}
 
 export function commitCityLifeDebit(store, input, indexedDB) {
   return commitCityLife(store, state => debitCityLife(state, input));
@@ -114,6 +343,7 @@ export function openEconomyStore(options = {}) {
   const { deliveryWorld, canMountScooter, canMountVehicle, pricingContext } = options;
   let closed = false;
   let connection;
+  const listeners = new Set();
   const ready = connect(options).then(db => {
     if (!db) return;
     if (closed) {
@@ -127,11 +357,25 @@ export function openEconomyStore(options = {}) {
     };
   });
 
+  function notify(result) {
+    for (const listener of [...listeners]) {
+      try {
+        listener(result);
+      } catch {
+        // Isolate subscriber errors so persisted commits stay reliable.
+      }
+    }
+  }
+
   async function run(mode, update) {
     await ready;
     if (closed) return economyResult(C.STORE_CLOSED);
     if (!connection) return economyResult(C.DB_UNAVAILABLE);
-    return transact(connection, mode, update);
+    const result = await transact(connection, mode, update);
+    if (mode === 'readwrite' && result?.ok && !result.replayed && listeners.size > 0) {
+      notify(result);
+    }
+    return result;
   }
 
   const store = {
@@ -160,6 +404,7 @@ export function openEconomyStore(options = {}) {
     cancelDelivery: input => run('readwrite', state => cancelDelivery(state, input)),
     close() {
       closed = true;
+      listeners.clear();
       connection?.close();
       connection = undefined;
       return economyResult(C.OK);
@@ -179,5 +424,34 @@ export function openEconomyStore(options = {}) {
     rentVehicle: { value: input => run('readwrite', state => rentVehicle(state, input,
       input?.pricingContext ?? pricingContext)) },
     tradeInVehicle: { value: input => run('readwrite', state => tradeInVehicle(state, input)) },
+    buyFurniture: {
+      value: input => run('readwrite', state => runFurnitureUpdate(state, 'furniture-bought', buyFurnitureCore, input)),
+    },
+    placeFurniture: {
+      value: input => run('readwrite', state => runFurnitureUpdate(state, 'furniture-placed', placeFurnitureCore, input)),
+    },
+    moveFurniture: {
+      value: input => run('readwrite', state => runFurnitureUpdate(state, 'furniture-moved', moveFurnitureCore, input)),
+    },
+    removeFurniture: {
+      value: input => run('readwrite', state => runFurnitureUpdate(state, 'furniture-removed', removeFurnitureCore, input)),
+    },
+    interactWithFurniture: {
+      value: input => run('readwrite', state => runFurnitureUpdate(state, 'furniture-interacted', interactWithFurnitureCore, input)),
+    },
+    getHomePlacements: {
+      value: homeId => run('readonly', state => readHomePlacements(state, homeId)),
+    },
+    subscribe: {
+      value: listener => {
+        if (typeof listener !== 'function') throw new TypeError('listener must be a function');
+        if (!closed) listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    },
   }));
 }
+
+export const createEconomyStore = openEconomyStore;
