@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 
+const FAR_LAYER = 28;
 const REFLECTION_LAYER = 29;
 export const reflectionTier = quality => quality === 'high' || quality === 'ultra';
 
@@ -24,7 +25,7 @@ function ensurePolySlot(buf, index) {
 }
 
 const RE_BRIDGE = /bridge/i;
-const RE_REFLECT_NAME = /^(landmark-|tianxin-|museum-|source-model|heritage-|wuyi-building-|distant-|yuelu-|xiangjiang-bridge)/i;
+const RE_REFLECT_NAME = /^(landmark-|tianxin-|museum-|source-model|heritage-|wuyi-building-|wuyi-facade-|distant-|yuelu-|xiangjiang-bridge|bridge-voxel-detail|intercity-rail-bridge|far-building-skyline|far-skyline|skyline|hlod-super-|hlod-proxy-|building-crown-podium)/i;
 
 export function configureMirrorCamera(camera, mirror, waterY) {
   const position = camera.getWorldPosition(_mirrorPos);
@@ -158,7 +159,7 @@ function hasStaticReflectMaterial(material, staticMaterials) {
   return Boolean(material.userData?.cityFacadeAtlas || staticMaterials.has(material));
 }
 
-function reflectsObject(object, staticMaterials) {
+export function reflectsObject(object, staticMaterials = new Set()) {
   if (object.isLight) return !object.isPointLight;
   if (!object.isMesh || object.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender ||
       object.onAfterRender !== THREE.Object3D.prototype.onAfterRender) return false;
@@ -180,6 +181,7 @@ function reflectsObject(object, staticMaterials) {
 export function createPlanarReflection({uniforms, staticMaterials = new Set()}) {
   const mirror = new THREE.PerspectiveCamera();
   mirror.layers.set(REFLECTION_LAYER);
+  const reflectionVisibleLayers = new THREE.Layers();
   let target, previousCoverage=0, skipNext=false, lastY, frame, valid=false;
   const changedObjects = [];
   const changedMasks = [];
@@ -218,7 +220,12 @@ export function createPlanarReflection({uniforms, staticMaterials = new Set()}) 
       return;
     }
     if (!configureMirrorCamera(camera,mirror,waterY)) { enabled.value=0; valid=false; return; }
-    target ??= new THREE.WebGLRenderTarget(width,height,{type:THREE.HalfFloatType});
+    target ??= new THREE.WebGLRenderTarget(width, height, {
+      type: THREE.HalfFloatType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      generateMipmaps: false,
+    });
     target.setSize(width,height);
     const priorTarget=renderer.getRenderTarget(), priorClear=renderer.autoClear;
     const shadow=renderer.shadowMap, autoShadow=shadow.autoUpdate, needsShadow=shadow.needsUpdate;
@@ -226,8 +233,10 @@ export function createPlanarReflection({uniforms, staticMaterials = new Set()}) 
     changedMasks.length = 0;
     valid=false;
     try {
+      reflectionVisibleLayers.mask = camera.layers.mask;
+      reflectionVisibleLayers.enable(FAR_LAYER);
       scene.traverseVisible(object=>{
-        if (!reflectsObject(object,staticMaterials) || !object.layers.test(camera.layers)) return;
+        if (!reflectsObject(object,staticMaterials) || !object.layers.test(reflectionVisibleLayers)) return;
         changedObjects.push(object);
         changedMasks.push(object.layers.mask);
         object.layers.enable(REFLECTION_LAYER);

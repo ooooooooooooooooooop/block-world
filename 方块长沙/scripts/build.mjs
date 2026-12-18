@@ -440,12 +440,22 @@ const versionedAssets={
  './styles.css':await shortAssetHash('styles.css'),
  './assets/ui/home/landscape.webp':await shortAssetHash('assets/ui/home/landscape.webp'),
  './assets/ui/home/portrait.webp':await shortAssetHash('assets/ui/home/portrait.webp'),
- './assets/ui/home/hero-landscape.mp4':await shortAssetHash('assets/ui/home/hero-landscape.mp4'),
- './assets/ui/home/hero-portrait.mp4':await shortAssetHash('assets/ui/home/hero-portrait.mp4'),
 };
 const indexFile=resolve(out,'index.html');
 {
  let html=await readFile(indexFile,'utf8');
+ if(bundles){
+  const homeShellBundle=bundles.manifest.entries['src/home-shell.mjs']??null;
+  const appBundle=bundles.manifest.entries['src/app.mjs']
+   ??(homeShellBundle
+    ?bundles.manifest.files[homeShellBundle]?.imports?.find(edge=>edge.kind==='dynamic-import'&&/\/(?:chunk-)?app-[A-Z0-9]+\.js$/.test(edge.path))?.path
+     ??bundles.manifest.files[homeShellBundle]?.imports?.find(edge=>edge.kind==='dynamic-import')?.path
+    :null);
+  if(/data-app-entry=(['"])\.\/src\/app\.mjs\1/.test(html)){
+   if(!appBundle)throw new Error('Missing bundled app entry for data-app-entry rewrite');
+   html=html.replace(/data-app-entry=(['"])\.\/src\/app\.mjs\1/g,`data-app-entry=$1./${appBundle}$1`);
+  }
+ }
  for(const [assetPath,assetHash] of Object.entries(versionedAssets)){
   const escaped=assetPath.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
   html=html.replace(new RegExp(`(['"])${escaped}(?!\\?v=)\\1`,'g'),`$1${assetPath}?v=${assetHash}$1`);

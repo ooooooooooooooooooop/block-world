@@ -1205,7 +1205,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     high: { maxDpr: mobile ? 1.5 : 1.75, shadows: true, shadowIntervalMs: mobile?120:40, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
     ultra: { maxDpr: 2.0, shadows: true, shadowIntervalMs: 32, fogNear: 820, fogFar: 3200, cameraFar: 6000, waterWaves: 4, waterBankLights: true },
   };
-  let qualityMode = mobileProfile.quality??'medium';
+  let qualityMode = mobileProfile.quality ?? (mobile ? 'low' : 'high');
   let shadowDirty = true;
   let shadowPageVersion = 0, shadowMode;
   const shouldRefreshShadow=createShadowRefreshPolicy(SHADOW_TARGET_MOVE_METRES,{throttleDirty:mobile}),lastShadowMatrix=new THREE.Matrix4();
@@ -2159,9 +2159,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   canvas.addEventListener?.('webglcontextrestored',onContextRestored);
   const pinned=key=>restorePins.has(key)||venueSupports.has(key)||destinationReadiness.isPinned(key)||(welcomePreview&&canUseWelcomeDirector()&&key===WELCOME_DIRECTOR_CONFIG.requiredChunk);
   const venueSupports=new Set();
+  const isWelcomeBackdropChunk=key=>welcomePreview&&canUseWelcomeDirector()&&entries.has(WELCOME_DIRECTOR_CONFIG.requiredChunk)&&WELCOME_DIRECTOR_CONFIG.extraChunks.includes(key);
   const queueOptions={
     sources:chunkSources,build:commitChunk,keep:key=>{
-      if(welcomePreview&&canUseWelcomeDirector())return key===WELCOME_DIRECTOR_CONFIG.requiredChunk||key===keyAt(player.x,player.z);
+      if(welcomePreview&&canUseWelcomeDirector()){
+        if(key===WELCOME_DIRECTOR_CONFIG.requiredChunk||key===keyAt(player.x,player.z))return true;
+        return isWelcomeBackdropChunk(key);
+      }
       if(bikeAhead.has(key)||pinned(key)||key===keyAt(player.x,player.z))return true;
       if(memoryGovernor?.getSnapshot().stopPrefetch)return false;
       return neighborhood.has(key)||[...entries.values()].some(e=>e.heritageSites?.some(site=>site.owner===key));
@@ -2189,6 +2193,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     },
     priority:key=>{
       if(welcomePreview&&canUseWelcomeDirector()&&key===WELCOME_DIRECTOR_CONFIG.requiredChunk)return -6;
+      if(welcomePreview&&canUseWelcomeDirector()){
+        const extraIndex=WELCOME_DIRECTOR_CONFIG.extraChunks.indexOf(key);
+        if(extraIndex>=0)return 1000+extraIndex*100;
+      }
       if(key===keyAt(player.x,player.z))return -5;
       if(bikeAhead.has(key))return -4+bikeAhead.get(key);
       const [ix,iz]=key.split('_').map(Number);
@@ -2216,8 +2224,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     createWorker:()=>new Worker(new URL('./chunk-worker.mjs',import.meta.url),{type:'module'}),
     priority:key=>welcomePreview&&canUseWelcomeDirector()&&key===WELCOME_DIRECTOR_CONFIG.requiredChunk
       ?'underfoot'
-      :neighborPriority(key,{cx:Math.floor(player.x/size),cz:Math.floor(player.z/size),
-        fx:forwardX,fz:forwardZ,pinned:pinned(key),ahead:bikeAhead.has(key),nearby:neighborhood.has(key)}),
+      :(welcomePreview&&canUseWelcomeDirector()&&WELCOME_DIRECTOR_CONFIG.extraChunks.includes(key)
+        ?'prefetch'
+        :neighborPriority(key,{cx:Math.floor(player.x/size),cz:Math.floor(player.z/size),
+          fx:forwardX,fz:forwardZ,pinned:pinned(key),ahead:bikeAhead.has(key),nearby:neighborhood.has(key)})),
     maxBackgroundChunks:mobile?1:undefined,
     maxUploadBytesPerFrame:visualDetails.maxUploadBytesPerFrame??(mobile?256*1024:undefined),
     maxMaterialVariantsPerFrame:visualDetails.maxMaterialVariantsPerFrame,
@@ -3453,7 +3463,56 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       }),named=placeBindings.get(building.assetSource?.key);let physicalRoot=producedRoot;
       if(named&&producedRoot.isMesh){physicalRoot=new THREE.Group();physicalRoot.add(producedRoot);}entry.group.add(physicalRoot);
       if(named)commit(bindings=>bindings.register({objectId:named.objectId,name:named.name,sourceKeys:[building.assetSource.key],source:{url:'https://www.openstreetmap.org/'+building.assetSource.key,snapshot:'data/chunks/'+entry.key+'.json'}},physicalRoot,{owner:entry.key}));
-      if(!detailed?.userData.noSolidFootprint){const footprints=detailed?.userData.collisionFootprints??[{...buildingSolidFootprint(geometry,{building,dimensions,baseElevation:y}),polygon:detailed?.userData.collisionPolygon??polygon}];for(const footprint of footprints)entry.buildings.push({id:String(building.id),chunkKey:entry.key,volumeId:building.structure?.id??null,height,sourceKey:building.assetSource?.key??null,...footprint});}
+      if(!detailed?.userData.noSolidFootprint){
+        const footprints=detailed?.userData.collisionFootprints??[{...buildingSolidFootprint(geometry,{building,dimensions,baseElevation:y}),polygon:detailed?.userData.collisionPolygon??polygon}];
+        const buildingName=typeof building.name==='string'&&building.name.trim()?building.name.trim():null;
+        const rawTags=building.assetSource?.tags??building.tags;
+        let buildingTags=null;
+        if(rawTags&&typeof rawTags==='object'){
+          for(const tagKey of ['building','shop','amenity','residential','brand','office']){
+            const tagValue=rawTags[tagKey];
+            if(typeof tagValue==='string'&&tagValue.trim()){
+              if(!buildingTags)buildingTags={};
+              buildingTags[tagKey]=tagValue.trim();
+            }
+          }
+        }
+        const buildingId=String(building.id),sourceKey=building.assetSource?.key??null;
+        const buildingKind=buildingName
+          ?(buildingTags?.shop||buildingTags?.amenity||buildingTags?.office||buildingTags?.residential
+            ||(buildingTags?.building&&buildingTags.building!=='yes'?buildingTags.building:null)||'building')
+          :null;
+        for(const footprint of footprints){
+          entry.buildings.push({id:buildingId,chunkKey:entry.key,volumeId:building.structure?.id??null,height,sourceKey,name:buildingName,tags:buildingTags,...footprint});
+          if(buildingName&&Array.isArray(footprint.polygon)&&footprint.polygon.length>=3){
+            let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
+            for(let p=0;p<footprint.polygon.length;p++){
+              const px=Number(footprint.polygon[p][0]),pz=Number(footprint.polygon[p][1]);
+              if(px<minX)minX=px;
+              if(px>maxX)maxX=px;
+              if(pz<minZ)minZ=pz;
+              if(pz>maxZ)maxZ=pz;
+            }
+            if(Number.isFinite(minX)&&Number.isFinite(maxX)&&Number.isFinite(minZ)&&Number.isFinite(maxZ)){
+              const cx=(minX+maxX)*0.5,cz=(minZ+maxZ)*0.5;
+              const footprintWidthM=Number((maxX-minX).toFixed(1));
+              const footprintDepthM=Number((maxZ-minZ).toFixed(1));
+              const record={id:buildingId,sourceKey,chunkKey:entry.key,name:buildingName,tags:buildingTags,buildingKind,cx,cz,minX,maxX,minZ,maxZ,footprintWidthM,footprintDepthM};
+              const grid=entry.namedBuildingGrid??(entry.namedBuildingGrid=new Map());
+              const minGx=Math.floor(minX/40),maxGx=Math.floor(maxX/40);
+              const minGz=Math.floor(minZ/40),maxGz=Math.floor(maxZ/40);
+              for(let gz=minGz;gz<=maxGz;gz++){
+                for(let gx=minGx;gx<=maxGx;gx++){
+                  const cellKey=`${gx}_${gz}`;
+                  let bucket=grid.get(cellKey);
+                  if(!bucket){bucket=[];grid.set(cellKey,bucket);}
+                  bucket.push(record);
+                }
+              }
+            }
+          }
+        }
+      }
     }
     for (const poi of pois) {
       if(refinedPoiIds.has(poi.id)||heritageKit.ownsPoi(poi)||sourceModelKit.ownsPoi(poi)||scenicOwnsPoi(poi))continue;
@@ -3766,7 +3825,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       terrainCellBounds:visualDetails.terrainCellBounds,
       terrainSubcellWindow:visualDetails.terrainSubcellWindow,
       fastBuildingWallSpan:visualDetails.fastBuildingWallSpan,
-      group: new THREE.Group(), roads: [], water: [], buildings: [], surfaceEvidence: [], lastUsed: performance.now(),
+      group: new THREE.Group(), roads: [], water: [], buildings: [], namedBuildingGrid: new Map(), surfaceEvidence: [], lastUsed: performance.now(),
     };
     entry.group.position.set(entry.originX, 0, entry.originZ);
     return entry;
@@ -3778,7 +3837,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   function discardChunkBuild(entry){
     streetCorners?.release(entry);
-    entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);
+    entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();entry.namedBuildingGrid?.clear();placeBindings.release(entry.key);
     metroNightGlowUpdaters.delete(entry.key);
     wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);streetLife.releaseChunk(entry.key);emotePisBridge.unmountChunkTransit(entry.key);
     disposeTree(entry.group,(_kind,id,release)=>{
@@ -4193,12 +4252,15 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       entry.geometryBytes??=chunkGeometryBytes(entry.group,entry.cameraOccluders);
       residentGeometryBytes+=entry.geometryBytes;
     }
-    if(!(welcomePreview&&canUseWelcomeDirector())){
+    if(!(welcomePreview&&canUseWelcomeDirector())||entries.has(WELCOME_DIRECTOR_CONFIG.requiredChunk)){
       for(const owner of new Set((entry.heritageSites??[]).map(s=>s.owner))){
         if(owner&&owner!==key)void loadChunkKey(owner);
       }
     }
     failed.delete(key);
+    if(welcomePreview&&canUseWelcomeDirector()&&key===WELCOME_DIRECTOR_CONFIG.requiredChunk){
+      requestNeighborhood();
+    }
   }
 
   function spawnNpcs(entry) {
@@ -4367,7 +4429,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     ownedTextureBytes.delete(entry.key);
     entries.delete(entry.key);spatialRevision++;walkingGraphCache=null;lightEmittersDirty=true;shadowDirty=true;
     metroNightGlowUpdaters.delete(entry.key);
-    entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);worldRoot.remove(entry.group);
+    entry.ambienceRegions?.dispose();entry.walkSurfaceIndex?.dispose();entry.namedBuildingGrid?.clear();placeBindings.release(entry.key);wuyiKit.releaseEntry(entry);sourceModelKit.releaseEntry(entry);worldRoot.remove(entry.group);
     if(!frameScheduler||!entry.pipelineResources)disposeTree(entry.group,(_kind,id,release)=>{
       if(!entry.pipelineResources?.has(id)&&!entry.pooledGeometries?.has(id))release();
     });
@@ -4545,16 +4607,29 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function requestNeighborhood(fx = 0, fz = 0) {
     if (welcomePreview && canUseWelcomeDirector()) {
       const reqChunk = WELCOME_DIRECTOR_CONFIG.requiredChunk;
-      const signature = `welcome_${reqChunk}`;
+      const reqReady = entries.has(reqChunk);
+      const signature = reqReady ? `welcome_${reqChunk}_full` : `welcome_${reqChunk}`;
       const changed = signature !== lastNeighborhood;
       if (changed) {
         lastNeighborhood = signature;
         neighborhood.clear();
         if (chunkSources[reqChunk]) neighborhood.add(reqChunk);
+        if (reqReady) {
+          for (const extraKey of WELCOME_DIRECTOR_CONFIG.extraChunks) {
+            if (chunkSources[extraKey]) neighborhood.add(extraKey);
+          }
+        }
         evictChunks();
       }
       if (chunkSources[reqChunk] && !entries.has(reqChunk) && (changed || !inflight.has(reqChunk))) {
         void loadChunkKey(reqChunk, true);
+      }
+      if (reqReady) {
+        for (const extraKey of WELCOME_DIRECTOR_CONFIG.extraChunks) {
+          if (chunkSources[extraKey] && !entries.has(extraKey) && !inflight.has(extraKey)) {
+            void loadChunkKey(extraKey, false);
+          }
+        }
       }
       return;
     }
@@ -6210,7 +6285,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     hour: 19.05,
     weather: 'clear',
     requiredChunk: '-4_1',
-    extraChunks: ['-4_1'],
+    extraChunks: ['-4_0', '-5_1', '-3_0', '-4_2', '-5_0', '-3_1'],
     portraitAspectThreshold: 0.85,
     landscape: {
       position: { x: -3762, y: 46.5, z: 1408 },
@@ -8449,8 +8524,63 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   canvas.ownerDocument?.defaultView?.addEventListener?.('blur',cancelFishing);
   canvas.ownerDocument?.addEventListener?.('visibilitychange',cancelHiddenFishing);
+  function getNearbyBuildingDirectory(x = player.x, z = player.z, maxDistanceM = 28, limit = 8) {
+    const qx = Number(x);
+    const qz = Number(z);
+    if (!Number.isFinite(qx) || !Number.isFinite(qz)) return [];
+    const radius = Number.isFinite(Number(maxDistanceM)) && Number(maxDistanceM) > 0 ? Number(maxDistanceM) : 28;
+    const rawLimit = Number(limit);
+    const maxResults = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(16, Math.max(1, Math.floor(rawLimit))) : 8;
+    const [cx, cz] = toIndex(qx, qz);
+    const span = Math.min(2, Math.max(1, Math.ceil(radius / size)));
+    const minGx = Math.floor((qx - radius) / 40);
+    const maxGx = Math.floor((qx + radius) / 40);
+    const minGz = Math.floor((qz - radius) / 40);
+    const maxGz = Math.floor((qz + radius) / 40);
+    const dedup = new Map();
+    for (let dz = -span; dz <= span; dz++) {
+      for (let dx = -span; dx <= span; dx++) {
+        const entry = entries.get(`${cx + dx}_${cz + dz}`);
+        const grid = entry?.namedBuildingGrid;
+        if (!grid?.size) continue;
+        for (let gz = minGz; gz <= maxGz; gz++) {
+          for (let gx = minGx; gx <= maxGx; gx++) {
+            const bucket = grid.get(`${gx}_${gz}`);
+            if (!bucket) continue;
+            for (let i = 0; i < bucket.length; i++) {
+              const b = bucket[i];
+              const ddx = qx < b.minX ? b.minX - qx : (qx > b.maxX ? qx - b.maxX : 0);
+              const ddz = qz < b.minZ ? b.minZ - qz : (qz > b.maxZ ? qz - b.maxZ : 0);
+              const dist = Math.hypot(ddx, ddz);
+              if (dist > radius) continue;
+              const dedupKey = b.sourceKey || `${b.chunkKey ?? entry.key}:${b.id}`;
+              const roundedDist = Number(dist.toFixed(1));
+              const prev = dedup.get(dedupKey);
+              if (prev && prev.distanceMeters <= roundedDist) continue;
+              dedup.set(dedupKey, {
+                id: b.id,
+                sourceKey: b.sourceKey ?? null,
+                name: b.name,
+                tags: b.tags ? { ...b.tags } : {},
+                buildingKind: b.buildingKind,
+                distanceMeters: roundedDist,
+                footprintWidthM: b.footprintWidthM,
+                footprintDepthM: b.footprintDepthM,
+                chunkKey: b.chunkKey ?? entry.key,
+              });
+            }
+          }
+        }
+      }
+    }
+    return [...dedup.values()]
+      .sort((a, b) => a.distanceMeters - b.distanceMeters || a.name.localeCompare(b.name))
+      .slice(0, maxResults);
+  }
+
   // Additional queries preserve the published enumerable control surface.
   return Object.defineProperties(world,{
+    getNearbyBuildingDirectory:{value:getNearbyBuildingDirectory},
     setArtProfile:{value:setArtProfile},
     syncPrivateGarage:{value:syncPrivateGarage},
     garageDeparture:{value:garageDeparture},

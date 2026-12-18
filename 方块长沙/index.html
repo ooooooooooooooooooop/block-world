@@ -102,7 +102,6 @@
       <source media="(max-width: 800px)" srcset="./assets/ui/home/portrait.webp">
       <img src="./assets/ui/home/landscape.webp" alt="" decoding="async" fetchpriority="high">
     </picture>
-    <video id="home-backdrop-video" class="home-backdrop-video" autoplay muted loop playsinline preload="auto" poster="./assets/ui/home/landscape.webp" data-src-landscape="./assets/ui/home/hero-landscape.mp4" data-src-portrait="./assets/ui/home/hero-portrait.mp4" aria-hidden="true" tabindex="-1"></video>
     <header class="home-header">
       <div class="home-brand"><i aria-hidden="true">◆</i><b>方块世界</b><span class="home-brand-sep" aria-hidden="true">·</span><span class="home-brand-city">长沙</span></div>
       <nav class="home-tools" aria-label="首页工具">
@@ -449,7 +448,6 @@
   <button id="graphics-recovery" hidden role="alert">图形上下文丢失，正在恢复。点击刷新页面</button>
   <div id="toast" role="status"></div><div id="flash" hidden></div>
   <footer id="attribution"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a> · <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noreferrer">Terrain Tiles</a> · <a href="https://esa-worldcover.org/en" target="_blank" rel="noreferrer">ESA WorldCover 2021</a></footer>
-  <script type="module" src="./src/home-shell.mjs"></script>
-  <script type="module" src="./src/app.mjs"></script>
+  <script type="module" src="./src/home-shell.mjs" data-app-entry="./src/app.mjs"></script>
 </body>
 </html>

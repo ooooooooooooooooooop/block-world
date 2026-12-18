@@ -2377,6 +2377,7 @@ function enterPhoto({companionId=null,view=world?.getStreetPlayState?.().held?'s
   world.setPhotoMode(true,{view,companionId,pose:$('photo-pose').value,hideNpcs:!$('photo-npcs').checked});
   world.setCameraFov(Number($('photo-zoom').value));$('photo-panel').hidden=false;syncPhotoFrame();
   for(const id of [...hudIds,'route-card','walk-hint','target-bearing','npc-hint'])$(id).hidden=true;
+  hud?.updateBuildingPlate?.(null);
   $('photo-weather').value=currentWeather;$('photo-time').value='custom';$('photo-view').value=view;
   syncPhotoHour(world.getClockState().hour);
   const companionName=npcConversation?.dialogue?.role||npcConversation?.persona?.role||npcConversation?.name||t('路人');
@@ -5145,6 +5146,12 @@ function tick(rafTimestamp){
     if(!preparingWelcome && hud && journey && now-lastHud>500){
       syncAudioSettings();
       lastHud=now;const state=world.getState();journey.observeDistance(state.distanceWalked,state.mobility?.distanceRidden);syncBikeControls(state.mobility);
+      if (session.started && !session.photography && typeof world.getNearbyBuildingDirectory === 'function' && typeof hud.updateBuildingPlate === 'function') {
+        const nearbyBuildings = world.getNearbyBuildingDirectory(state.x, state.z, 26, 3);
+        hud.updateBuildingPlate(nearbyBuildings?.[0] ?? null);
+      } else {
+        hud?.updateBuildingPlate?.(null);
+      }
       if(new URLSearchParams(location.search).has('inspect')){const c=$('world');c.dataset.worldState=JSON.stringify(state);c.dataset.npcStates=JSON.stringify(world.getNpcStates());c.dataset.sceneEvidence=JSON.stringify(world.getSceneEvidence());}
       const foreground=explorationVisible(),newDiscoveries=[];
       if(foreground&&lastWalkPosition){

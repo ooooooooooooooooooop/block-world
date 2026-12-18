@@ -1276,8 +1276,200 @@ export function createRideHud({
   return {update, dispose: () => listeners.abort()};
 }
 
+const BUILDING_PLATE_USAGE_LABELS = Object.freeze({
+  'mixed-use-office': Object.freeze({ zh: '底层商铺 · 写字楼', en: 'Ground Shops · Office' }),
+  'mixed-use': Object.freeze({ zh: '底层商铺 · 住宅', en: 'Ground Shops · Residential' }),
+  residential: Object.freeze({ zh: '住宅小区', en: 'Residential' }),
+  commercial: Object.freeze({ zh: '商业建筑', en: 'Commercial' }),
+  office: Object.freeze({ zh: '写字楼', en: 'Office Tower' }),
+  civic: Object.freeze({ zh: '公共建筑', en: 'Civic Building' }),
+  historic: Object.freeze({ zh: '历史建筑', en: 'Historic Building' }),
+  streetfront: Object.freeze({ zh: '沿街商铺', en: 'Streetfront Shop' }),
+});
+
+const cleanPlateText = value => (typeof value === 'string' ? value.trim() : '');
+
+function extractBuildingPlateShops(info, isEn) {
+  const rawList = Array.isArray(info.groundFloorShops)
+    ? info.groundFloorShops
+    : Array.isArray(info.shops)
+      ? info.shops
+      : Array.isArray(info.tenants)
+        ? info.tenants
+        : [];
+  const seen = new Set();
+  const names = [];
+  for (const item of rawList) {
+    const name = typeof item === 'string'
+      ? cleanPlateText(item)
+      : isEn
+        ? cleanPlateText(item?.nameEn || item?.titleEn || item?.name || item?.title)
+        : cleanPlateText(item?.name || item?.title || item?.nameEn || item?.titleEn);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    names.push(name);
+  }
+  return names;
+}
+
+export function formatBuildingPlate(buildingInfo, locale = getLocale()) {
+  if (!buildingInfo || typeof buildingInfo !== 'object') return null;
+  const isEn = locale === 'en';
+  const buildingName = isEn
+    ? cleanPlateText(buildingInfo.buildingNameEn || buildingInfo.nameEn || buildingInfo.buildingName || buildingInfo.name)
+    : cleanPlateText(buildingInfo.buildingName || buildingInfo.name);
+  const communityName = isEn
+    ? cleanPlateText(buildingInfo.communityNameEn || buildingInfo.communityName)
+    : cleanPlateText(buildingInfo.communityName);
+  const areaName = isEn
+    ? cleanPlateText(buildingInfo.areaEn || buildingInfo.districtEn || buildingInfo.area || buildingInfo.district)
+    : cleanPlateText(buildingInfo.area || buildingInfo.district);
+  const shops = extractBuildingPlateShops(buildingInfo, isEn);
+
+  if (!buildingName && !communityName && !shops.length) return null;
+
+  let title = '';
+  let primaryShop = '';
+  if (buildingName) {
+    const prefix = communityName || areaName;
+    title = prefix && !buildingName.includes(prefix) && !prefix.includes(buildingName)
+      ? `${prefix} · ${buildingName}`
+      : buildingName;
+  } else if (communityName) {
+    title = areaName && !communityName.includes(areaName) && !areaName.includes(communityName)
+      ? `${areaName} · ${communityName}`
+      : communityName;
+  } else {
+    primaryShop = shops[0];
+    title = primaryShop;
+  }
+
+  const buildingKind = cleanPlateText(buildingInfo.buildingKind || buildingInfo.kind || buildingInfo.category).toLowerCase();
+  const upperFloorUsage = cleanPlateText(buildingInfo.upperFloorUsage).toLowerCase();
+  const customUsage = isEn
+    ? cleanPlateText(buildingInfo.usageLabelEn || buildingInfo.usageLabel)
+    : cleanPlateText(buildingInfo.usageLabel);
+  let usage = customUsage;
+  if (!usage) {
+    const usageKey = buildingKind === 'mixed-use' && upperFloorUsage === 'office'
+      ? 'mixed-use-office'
+      : Object.hasOwn(BUILDING_PLATE_USAGE_LABELS, buildingKind)
+        ? buildingKind
+        : (shops.length ? 'streetfront' : '');
+    const pack = usageKey ? BUILDING_PLATE_USAGE_LABELS[usageKey] : null;
+    usage = pack ? (isEn ? pack.en : pack.zh) : '';
+  }
+
+  const listedShops = shops.filter(name => name !== primaryShop && name !== buildingName && name !== title);
+  let shopsLine = '';
+  if (listedShops.length) {
+    const preview = listedShops.slice(0, 3).join(' · ');
+    const extra = listedShops.length - 3;
+    shopsLine = isEn
+      ? `Ground floor: ${preview}${extra > 0 ? ` (+${extra})` : ''}`
+      : `底商：${preview}${extra > 0 ? ` 等 ${listedShops.length} 家` : ''}`;
+  }
+
+  const customInterior = isEn
+    ? cleanPlateText(buildingInfo.interiorHintEn || buildingInfo.interiorHint)
+    : cleanPlateText(buildingInfo.interiorHint);
+  const canEnter = Boolean(buildingInfo.canEnter || buildingInfo.enterable || cleanPlateText(buildingInfo.portalId));
+  const interiorLine = customInterior || (canEnter ? (isEn ? 'Interior accessible' : '可进入室内') : '');
+
+  return Object.freeze({
+    visible: true,
+    title,
+    usage,
+    shopsLine,
+    interiorLine,
+    buildingKind: buildingKind || (shops.length ? 'commercial' : ''),
+  });
+}
+
+function createBuildingPlateElement(doc) {
+  if (typeof doc?.createElement !== 'function' || typeof doc?.body?.appendChild !== 'function') return null;
+  const plate = doc.createElement('aside');
+  plate.id = 'building-plate';
+  plate.className = 'building-plate';
+  plate.hidden = true;
+  plate.setAttribute?.('aria-live', 'polite');
+  plate.setAttribute?.('aria-label', '眼前建筑铭牌');
+  if (plate.style) {
+    Object.assign(plate.style, {
+      position: 'fixed',
+      left: '16px',
+      bottom: '20px',
+      maxWidth: 'min(320px, calc(100vw - 32px))',
+      padding: '10px 14px',
+      borderRadius: '12px',
+      background: 'linear-gradient(145deg, rgba(20, 18, 15, 0.86), rgba(13, 12, 10, 0.78))',
+      border: '1px solid rgba(212, 175, 102, 0.44)',
+      boxShadow: '0 10px 28px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(242, 214, 152, 0.16)',
+      backdropFilter: 'blur(12px)',
+      WebkitBackdropFilter: 'blur(12px)',
+      color: '#f4ebd8',
+      pointerEvents: 'none',
+      zIndex: '18',
+      display: 'grid',
+      gap: '4px',
+    });
+  }
+  const usageEl = doc.createElement('span');
+  usageEl.className = 'building-plate-usage';
+  if (usageEl.dataset) usageEl.dataset.buildingPlateUsage = '';
+  usageEl.hidden = true;
+  if (usageEl.style) {
+    Object.assign(usageEl.style, {
+      fontSize: '11px',
+      letterSpacing: '0.06em',
+      color: '#d7b46a',
+      fontWeight: '600',
+    });
+  }
+  const titleEl = doc.createElement('strong');
+  titleEl.className = 'building-plate-title';
+  if (titleEl.dataset) titleEl.dataset.buildingPlateTitle = '';
+  if (titleEl.style) {
+    Object.assign(titleEl.style, {
+      fontSize: '15px',
+      lineHeight: '1.3',
+      color: '#fbf4e4',
+      fontWeight: '600',
+    });
+  }
+  const shopsEl = doc.createElement('p');
+  shopsEl.className = 'building-plate-shops';
+  if (shopsEl.dataset) shopsEl.dataset.buildingPlateShops = '';
+  shopsEl.hidden = true;
+  if (shopsEl.style) {
+    Object.assign(shopsEl.style, {
+      margin: '0',
+      fontSize: '12px',
+      lineHeight: '1.4',
+      color: 'rgba(244, 235, 216, 0.82)',
+    });
+  }
+  const interiorEl = doc.createElement('span');
+  interiorEl.className = 'building-plate-interior';
+  if (interiorEl.dataset) interiorEl.dataset.buildingPlateInterior = '';
+  interiorEl.hidden = true;
+  if (interiorEl.style) {
+    Object.assign(interiorEl.style, {
+      fontSize: '11px',
+      color: '#e5c98a',
+    });
+  }
+  plate.appendChild?.(usageEl);
+  plate.appendChild?.(titleEl);
+  plate.appendChild?.(shopsEl);
+  plate.appendChild?.(interiorEl);
+  doc.body.appendChild(plate);
+  return plate;
+}
+
 export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,onPostcard=()=>{},narratives=null,narrativesEn=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null,getTrail=()=>null,getDeliveryState,onDeliveryAction,getRideChallenge,onRideChallengeAction}) {
   let signature='',statsSignature='',poiVisuals=null,pack6Art=initialPack6Art,lastTime='day';
+  let buildingPlateSignature=null,buildingPlateMounted=false,buildingPlateNode=null;
   const selectedChapters=new Map();
   const listeners=new AbortController();
   const rideHud=createRideHud({getDeliveryState,onDeliveryAction,getRideChallenge,onRideChallengeAction});
@@ -1344,8 +1536,70 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
       ? narrativesEn?.byId?.[g.poiId]?.detail||t('沿可通行的道路走近并停留，留下到访记录；入口以现场通行条件为准。')
       : t(g.detail);
     return `<li class="${g.done?'done':''}${selected?' selected':''}"><span class="goal-check">${g.done?'✓':g.type==='photo'?'▣':'◇'}</span><div><strong>${escape(goalTitle(g))}</strong><small>${g.done?t('已留下记录'):escape(detail)}</small><span class="lookout-bearing">${escape(t(g.label||''))} · ${formatDistance(g.distance||0)}${g.type==='photo'?t(' · 摄影'):t(' · 到访')}</span></div><button class="track-lookout" data-track="${selected?'':escape(g.id)}" aria-label="${selected?t('取消关注'):(t('关注')+escape(goalTitle(g)))}">${selected?t('取消'):t('关注')}</button></li>`;}
+  function ensureBuildingPlateNode(){
+    const existing=$('building-plate');
+    if(existing)return existing;
+    if(buildingPlateNode)return buildingPlateNode;
+    const created=createBuildingPlateElement(globalThis.document);
+    if(created){
+      buildingPlateNode=created;
+      buildingPlateMounted=true;
+    }
+    return created;
+  }
+  function updateBuildingPlate(buildingInfo){
+    const locale=getLocale();
+    const model=formatBuildingPlate(buildingInfo,locale);
+    const nextSig=model
+      ? `${locale}\x1f1\x1f${model.buildingKind}\x1f${model.usage}\x1f${model.title}\x1f${model.shopsLine}\x1f${model.interiorLine}`
+      : '';
+    if(nextSig===buildingPlateSignature)return model;
+    buildingPlateSignature=nextSig;
+    if(!model){
+      const plate=buildingPlateNode??$('building-plate');
+      if(plate){
+        if(plate.hidden!==true)plate.hidden=true;
+        if(plate.dataset&&plate.dataset.buildingPlateState!=='hidden')plate.dataset.buildingPlateState='hidden';
+      }
+      return null;
+    }
+    const plate=ensureBuildingPlateNode();
+    if(!plate)return model;
+    if(plate.hidden!==false)plate.hidden=false;
+    if(plate.dataset){
+      if(plate.dataset.buildingPlateState!=='visible')plate.dataset.buildingPlateState='visible';
+      if(plate.dataset.buildingKind!==model.buildingKind)plate.dataset.buildingKind=model.buildingKind;
+    }
+    const usageEl=plate.querySelector?.('[data-building-plate-usage]');
+    const titleEl=plate.querySelector?.('[data-building-plate-title]');
+    const shopsEl=plate.querySelector?.('[data-building-plate-shops]');
+    const interiorEl=plate.querySelector?.('[data-building-plate-interior]');
+    if(titleEl){
+      if(usageEl){
+        const hideUsage=!model.usage;
+        if(usageEl.hidden!==hideUsage)usageEl.hidden=hideUsage;
+        write(usageEl,model.usage);
+      }
+      write(titleEl,model.title);
+      if(shopsEl){
+        const hideShops=!model.shopsLine;
+        if(shopsEl.hidden!==hideShops)shopsEl.hidden=hideShops;
+        write(shopsEl,model.shopsLine);
+      }
+      if(interiorEl){
+        const hideInterior=!model.interiorLine;
+        if(interiorEl.hidden!==hideInterior)interiorEl.hidden=hideInterior;
+        write(interiorEl,model.interiorLine);
+      }
+    }else{
+      const fallbackText=[model.usage,model.title,model.shopsLine,model.interiorLine].filter(Boolean).join(' · ');
+      write(plate,fallbackText);
+    }
+    return model;
+  }
   function update(state){
     lastHudState=state;
+    if(state&&Object.hasOwn(state,'nearbyBuilding'))updateBuildingPlate(state.nearbyBuilding);
     const drinkLine=$('drink-status');
     if(drinkLine){
       const {status,statusRemainingMs}=world?.getStreetToyState?.()??{};
@@ -1596,13 +1850,20 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
     ({narratives,narrativesEn,audioGuidesV2,audioGuidesEn,poiVisuals}=content);
     signature='';
   }
-  return {update,syncRideHud:rideHud.update,setPoiVisuals,setPack6Art,setArrivalBanner,setGuideContent,
+  return {update,updateBuildingPlate,syncRideHud:rideHud.update,setPoiVisuals,setPack6Art,setArrivalBanner,setGuideContent,
     placePhoneDelivery:phone?.placePhoneDelivery,
-    resetLocale(){signature=statsSignature=miniFrameKey='';selectedChapters.clear();},
+    resetLocale(){signature=statsSignature=miniFrameKey='';buildingPlateSignature=null;selectedChapters.clear();},
     dispose(){
       phone?.closePhone();
       rideHud.dispose();
       listeners.abort();miniBase=null;miniRoute=[];miniTrail=[];
+      if(buildingPlateMounted&&buildingPlateNode){
+        buildingPlateNode.remove?.();
+      }else{
+        const plate=$('building-plate');
+        if(plate&&!plate.hidden)plate.hidden=true;
+      }
+      buildingPlateNode=null;buildingPlateMounted=false;buildingPlateSignature=null;
       const canvas=$('mini-map');canvas.width=canvas.height=0;
       updateNextStopLabel($('mini-next-stop'),null);
     },
