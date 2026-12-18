@@ -198,6 +198,13 @@ const loadHeightEvidenceJson=async()=>{
   if(!r.ok)throw new Error(`${primary} 读取失败 (${r.status})`);
   return expandRuntimeHeightEvidence(await r.json());
 };
+const loadBuildingExteriorsJson=async()=>{
+  const primary='./data/building-exteriors.runtime.json';
+  const r=await fetch(primary);
+  if(r.status===404)return loadJson('./data/building-exteriors.json');
+  if(!r.ok)throw new Error(`${primary} 读取失败 (${r.status})`);
+  return r.json();
+};
 const buildInfo=globalThis.window?.__BLOCK_CHANGSHA_BUILD__;
 const pageLocation=globalThis.location??globalThis.window?.location;
 const authReturn = /^#auth=(ok|pending|error)$/.exec(pageLocation?.hash??'')?.[1];
@@ -5230,7 +5237,7 @@ async function boot(){try{
    manifestPromise,loadJson('./data/pois.json'),
    loadJson('./data/building-assets.json'),
    loadHeightEvidenceJson(),
-   loadJson('./data/building-exteriors.json'),loadJson('./data/public-areas.json'),
+   loadBuildingExteriorsJson(),loadJson('./data/public-areas.json'),
   ]),
   environmentObjectsPromise,
   facadeData,

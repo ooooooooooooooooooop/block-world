@@ -14,29 +14,71 @@ const frameKey=b=>JSON.stringify([canonicalRing(footprint(b).polygon),(footprint
 const validatedCatalogs=new WeakSet();
 export function validateBuildingExteriors(catalog,sourceSha256=null){
  if(catalog==null)return null;
- if(!sourceSha256&&catalog&&typeof catalog==='object'&&validatedCatalogs.has(catalog))return catalog;
+ if(typeof catalog!=='object')throw new TypeError('Invalid building exterior catalog identity');
+ if(!sourceSha256&&validatedCatalogs.has(catalog))return catalog;
  if(catalog.schemaVersion!==1||catalog.units!=='metres'||catalog.method!=='exposed-source-surfaces'||
     !Number.isFinite(catalog.coordinateStepMeters)||catalog.coordinateStepMeters<=0||catalog.coordinateStepMeters>.1||
     !/^[a-f0-9]{64}$/.test(catalog.sourceSha256??'')||!Array.isArray(catalog.records)||
     sourceSha256&&catalog.sourceSha256!==sourceSha256)throw new TypeError('Invalid building exterior catalog identity');
  for(const [i,r]of catalog.records.entries()){
-  const s=r.source;
-  if(!s?.assetSource?.key||!s.baseDatum||![s.baseDatum.x,s.baseDatum.z,s.baseDatum.elevation].every(Number.isFinite)||
-     !Array.isArray(s.polygon)||s.polygon.length<3||![s.polygon,...(s.holes??[])].every(r=>r.length>=3&&r.every(finitePoint))||!r.neighbours?.length)
+  const s=r?.source;
+  if(!s||typeof s!=='object'||!s.assetSource?.key||!s.baseDatum||![s.baseDatum.x,s.baseDatum.z,s.baseDatum.elevation].every(Number.isFinite)||
+     !Array.isArray(s.polygon)||s.polygon.length<3||(s.holes!==undefined&&!Array.isArray(s.holes))||
+     ![s.polygon,...(s.holes??[])].every(ring=>Array.isArray(ring)&&ring.length>=3&&ring.every(finitePoint))||!Array.isArray(r.neighbours)||!r.neighbours.length)
    throw new TypeError('Invalid exterior source frame');
   const peers=new Set();for(const n of r.neighbours){
-   if(!Number.isInteger(n.peer)||n.peer===i||!catalog.records[n.peer]||peers.has(n.peer)||!Array.isArray(n.walls)||!Array.isArray(n.caps))throw new TypeError('Invalid exterior peer');
+   if(!n||typeof n!=='object'||!Number.isInteger(n.peer)||n.peer===i||!catalog.records[n.peer]||peers.has(n.peer)||!Array.isArray(n.walls)||!Array.isArray(n.caps))throw new TypeError('Invalid exterior peer');
    peers.add(n.peer);
-   for(const w of n.walls)if(!finitePoint(w.a)||!finitePoint(w.b)||!['buried','coincident'].includes(w.kind)||
+   for(const w of n.walls)if(!w||typeof w!=='object'||!finitePoint(w.a)||!finitePoint(w.b)||!['buried','coincident'].includes(w.kind)||
        ![w.from,w.to].every(Number.isFinite)||w.from<0||w.to<=w.from||w.to>Math.hypot(w.b[0]-w.a[0],w.b[1]-w.a[1])+EPS)throw new TypeError('Invalid exterior wall mask');
    for(const c of n.caps){
-    const rings=[c.polygon,...(c.holes??[])];if(!Array.isArray(c.polygon)||!rings.every(r=>r.length>=3&&r.every(finitePoint))||
+    if(!c||typeof c!=='object'||!Array.isArray(c.polygon)||(c.holes!==undefined&&!Array.isArray(c.holes)))throw new TypeError('Invalid exterior cap mask');
+    const rings=[c.polygon,...(c.holes??[])];if(!rings.every(ring=>Array.isArray(ring)&&ring.length>=3&&ring.every(finitePoint))||
       (c.sourceBoundaryEdges??[]).some(e=>!Array.isArray(e)||e.length!==2||!e.every(Number.isInteger)||e[0]<0||!rings[e[0]]||e[1]<0||e[1]>=rings[e[0]].length-1))throw new TypeError('Invalid exterior cap mask');
    }
   }
  }
- if(catalog&&typeof catalog==='object')validatedCatalogs.add(catalog);
+ validatedCatalogs.add(catalog);
  return catalog;
+}
+
+export function slimBuildingExteriorsCatalog(catalog){
+ validateBuildingExteriors(catalog);
+ const records=catalog.records.map(r=>{
+  const s=r.source,hp=s.heightProvenance,bd=s.baseDatum,as=s.assetSource;
+  const source={
+   id:s.id,
+   height:s.height,
+   heightSource:s.heightSource,
+   ...(hp?{heightProvenance:{
+    rawHeightTag:hp.rawHeightTag,
+    rawBuildingLevelsTag:hp.rawBuildingLevelsTag,
+    normalizedHeightMeters:hp.normalizedHeightMeters,
+    adoptedHeightMeters:hp.adoptedHeightMeters,
+    method:hp.method,
+    reviewRequired:hp.reviewRequired,
+   }}:{}),
+   assetSource:{key:as.key,tags:as.tags},
+   baseDatum:{
+    x:bd.x,
+    z:bd.z,
+    elevation:bd.elevation,
+    ...(bd.terrainGrading!==undefined?{terrainGrading:bd.terrainGrading}:{}),
+   },
+   polygon:s.polygon,
+   ...(Array.isArray(s.holes)&&s.holes.length>0?{holes:s.holes}:{}),
+  };
+  return{source,neighbours:r.neighbours};
+ });
+ return{
+  schemaVersion:catalog.schemaVersion,
+  units:catalog.units,
+  method:catalog.method,
+  coordinateStepMeters:catalog.coordinateStepMeters,
+  sourceSha256:catalog.sourceSha256,
+  ...(catalog.chunksSha256!==undefined?{chunksSha256:catalog.chunksSha256}:{}),
+  records,
+ };
 }
 
 // Resolve neighbours with the SAME dimension/base consumers as their visible

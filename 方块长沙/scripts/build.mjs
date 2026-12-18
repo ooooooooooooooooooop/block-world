@@ -353,6 +353,9 @@ await writeFile(resolve(out,'data/building-height-evidence.runtime.json'),JSON.s
  _runtimeCompact:1,
  entries:runtimeEntries,
 }));
+const exteriorCatalogData=JSON.parse(await readFile(resolve(root,'data/building-exteriors.json'),'utf8'));
+const {slimBuildingExteriorsCatalog}=await import('../src/building-exteriors.mjs');
+await writeFile(resolve(out,'data/building-exteriors.runtime.json'),JSON.stringify(slimBuildingExteriorsCatalog(exteriorCatalogData)));
 const publicAreas=JSON.parse(await readFile(resolve(root,'data/public-areas.json'),'utf8'));
 const {validatePublicAreas}=await import('../src/public-areas.mjs');
 validatePublicAreas(publicAreas,manifest,JSON.parse(await readFile(resolve(root,'data/building-assets.json'),'utf8')).sourceSha256);
