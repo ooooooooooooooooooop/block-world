@@ -5457,7 +5457,7 @@ async function boot(){try{
    throw new TypeError('Invalid building exterior index identity');
   }
   const buildingExteriorResolver=exteriorCatalog?.__chunkedExteriorConfig
-   ?(opts=>createChunkedBuildingExteriorResolver({index:exteriorCatalog.index,loadChunkExteriors:exteriorCatalog.loadChunkExteriors},opts))
+   ?Object.assign(opts=>createChunkedBuildingExteriorResolver({index:exteriorCatalog.index,loadChunkExteriors:exteriorCatalog.loadChunkExteriors},opts),{index:exteriorCatalog.index})
    :null;
   const resolvedExteriorCatalog=buildingExteriorResolver?null:exteriorCatalog;
   const worldReady=createWorld({canvas:$('world'),manifest,pois,playerAppearance,environmentObjects,waterBodies,streetLifeCatalog,spawnPrefetch,publicAreas:publicAreaCatalog,buildingHeightEvidence:heightEvidence,buildingSourceSha256:buildingAssets.sourceSha256,buildingExteriorCatalog:resolvedExteriorCatalog,buildingExteriorResolver,facadeLookOptions:{districtContext},visualDetails:{streamingRenderDetails:true},budgetNpcCorridorWidths:perfOptions.get('npcCorridorBudget')!=='0',welcomePreview:true,onStreetFind:(kind,id)=>{if(journey?.recordStreetFind(kind,id))saveProgress();},onFootstep:step=>audio?.footstep(step),
