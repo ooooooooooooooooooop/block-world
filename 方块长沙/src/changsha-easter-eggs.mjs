@@ -959,3 +959,338 @@ export function pickAmbientTopicBoard(rawOptions) {
     sourceType: SOURCE_TYPE,
   });
 }
+
+function makeStreetEncounter({
+  id,
+  district,
+  districts,
+  titleZh,
+  titleEn,
+  scene,
+  sceneEn,
+  ambientSoundZh,
+  ambientSoundEn,
+  soundCues = [],
+  hours = { start: 0, end: 23 },
+  weathers = ['clear', 'mist'],
+  prefersJustStoppedRaining = false,
+  requiresJustStoppedRaining = false,
+  mood = 'urban-warmth',
+  weight = 1,
+}) {
+  return Object.freeze({
+    id,
+    district,
+    districts: Object.freeze([...new Set([district, ...(districts ?? [])])]),
+    title: Object.freeze({ zh: titleZh, en: titleEn }),
+    titleZh,
+    titleEn,
+    scene,
+    sceneEn,
+    ambientSound: Object.freeze({
+      zh: ambientSoundZh,
+      en: ambientSoundEn,
+      cues: Object.freeze([...soundCues]),
+    }),
+    hours: Object.freeze({ ...hours }),
+    weathers: Object.freeze([...weathers]),
+    prefersJustStoppedRaining,
+    requiresJustStoppedRaining,
+    mood,
+    weight,
+    sourceType: SOURCE_TYPE,
+  });
+}
+
+export const CHANGSHA_STREET_ENCOUNTERS = Object.freeze([
+  makeStreetEncounter({
+    id: 'xiangjiang-dusk-huagu-sax',
+    district: 'xiangjiang',
+    districts: ['xiangjiang', 'riverfront'],
+    titleZh: '江畔晚风里的花鼓戏与萨克斯',
+    titleEn: 'Huagu Opera & Dusk Saxophone by the Xiangjiang',
+    scene:
+      '日头落到岳麓山背，湘江风光带的石栏边亮起暖黄路灯。东头几位老口子围着二胡和大筒，字正腔圆地哼起《刘海砍樵》；隔着二十来米树影，一位穿着格子衬衫的中年大叔正迎着江风吹起悠长萨克斯，两段截然不同的调子在晚风里交错，居然谁也不抢谁的拍子。',
+    sceneEn:
+      'As sunset dips behind Yuelu Mountain, warm lamps glow along the Xiangjiang stone balustrade. A cluster of locals hums Huagu opera beside an erhu, while twenty meters away a saxophonist leans into the river breeze—two worlds of melody blending effortlessly over the water.',
+    ambientSoundZh: '大筒与二胡的清亮过门、低沉温润的萨克斯长音、江面拍岸轻浪与散步交谈声',
+    ambientSoundEn: 'Huagu datong strings, mellow dusk saxophone phrasing, gentle river lapping, and evening footsteps',
+    soundCues: ['huagu-datong', 'dusk-saxophone', 'river-lapping'],
+    hours: { start: 17, end: 22 },
+    weathers: ['clear', 'mist', 'cloudy'],
+    mood: 'warm-nostalgia',
+    weight: 1.25,
+  }),
+  makeStreetEncounter({
+    id: 'taiping-alley-orange-cat',
+    district: 'taiping',
+    districts: ['taiping', 'old-street', 'old-neighborhood'],
+    titleZh: '太平街青砖墙根晒太阳的胖橘猫',
+    titleEn: 'Sun-Basking Ginger Cat along Taiping Alley Brick Wall',
+    scene:
+      '午后的斜阳刚巧越过老屋飞檐，落在太平街一段斑驳的青砖墙根和旧木门坎上。一只圆滚滚的胖橘猫把肚皮摊在晒得微烫的青石板上打盹，路过的茶铺老板随手揉了两下它的下巴，它连眼睛都懒得睁开，只象征性地甩了甩蓬松的尾巴尖。',
+    sceneEn:
+      'Afternoon sunlight slips past upturned eaves onto the weathered gray bricks of Taiping Street. A plump ginger cat stretches across a warm flagstone, answering a passing shopkeeper’s chin scratch with nothing more than a lazy flick of its tail tip.',
+    ambientSoundZh: '近处细微的猫咪呼噜声、老木门轻吱呀声、远处巷口油锅轻响与青石板慢脚步',
+    ambientSoundEn: 'Soft feline purring, creaking timber shutters, distant sizzling alley stalls, and unhurried footsteps on flagstones',
+    soundCues: ['cat-purr', 'alley-footsteps', 'wooden-shutter'],
+    hours: { start: 10, end: 17 },
+    weathers: ['clear', 'cloudy'],
+    mood: 'lazy-sunlight',
+    weight: 1.2,
+  }),
+  makeStreetEncounter({
+    id: 'wuyi-underpass-guitar-busker',
+    district: 'wuyi',
+    districts: ['wuyi', 'underpass', 'urban'],
+    titleZh: '五一地下通道的吉他弹唱',
+    titleEn: 'Acoustic Guitar Busker in Wuyi Underpass',
+    scene:
+      '穿过五一广场车水马龙的地面走下台阶，地下过街通道的瓷砖墙面自带一层清澈混响。灯带下，背着旧木吉他的年轻人坐在折叠琴箱上轻轻扫弦，唱起一段慢板民谣；提着奶茶和购物袋的行人经过时脚步不自觉放缓，等副歌落尾才笑着汇入扶梯人潮。',
+    sceneEn:
+      'Below the bustle of Wuyi Square, the tiled pedestrian underpass carries a natural warm reverb. Beneath the strip lights, a young guitarist perched on a worn case strums an unhurried folk chorus as passersby slow their stride to listen before heading up the escalators.',
+    ambientSoundZh: '瓷砖通道里的木吉他扫弦混响、清澈人声哼唱、隐约地铁低频震动与行人不紧不慢的鞋跟声',
+    ambientSoundEn: 'Reverberant acoustic guitar strumming, mellow vocal melody, faint metro rumble, and unhurried tile footsteps',
+    soundCues: ['underpass-guitar-reverb', 'soft-vocals', 'distant-metro-hum'],
+    hours: { start: 15, end: 23 },
+    weathers: ['clear', 'mist', 'rain', 'cloudy'],
+    mood: 'urban-resonance',
+    weight: 1.25,
+  }),
+  makeStreetEncounter({
+    id: 'xiangjiang-post-rain-double-rainbow',
+    district: 'xiangjiang',
+    districts: ['xiangjiang', 'riverfront', 'juzizhou'],
+    titleZh: '雨后湘江水汽散开的双彩虹',
+    titleEn: 'Double Rainbow Rising Over Post-Rain Xiangjiang Mist',
+    scene:
+      '一阵急雨刚收住，湘江宽阔的水面上蒸腾起一层薄薄的乳白水汽。一束澄亮斜阳恰好穿破岳麓山后的云缝，一明一暗两道彩虹完整地跨过橘子洲头与江心货轮的桅杆；湿漉漉的护栏还挂着水珠，空气里满是青草、江水与雨后微凉的泥土香。',
+    sceneEn:
+      'Moments after a passing shower clears, a veil of silver mist lifts off the Xiangjiang. Slanting sunlight breaks over Yuelu’s ridge, arching a vivid primary rainbow and a softer twin bow right over Orange Isle while damp railings glisten in the cool breeze.',
+    ambientSoundZh: '屋檐与树叶残余的滴水声、雨后变得通透的江浪轻拍、远处货轮一声低沉汽笛与江风拂耳',
+    ambientSoundEn: 'Lingering droplets from leaves, crisp post-rain river waves, a distant barge horn, and cool clearing wind',
+    soundCues: ['post-rain-drips', 'river-breeze', 'distant-barge-horn'],
+    hours: { start: 6, end: 20 },
+    weathers: ['clear', 'mist', 'cloudy', 'rain'],
+    prefersJustStoppedRaining: true,
+    requiresJustStoppedRaining: true,
+    mood: 'after-rain-wonder',
+    weight: 1.4,
+  }),
+  makeStreetEncounter({
+    id: 'juzizhou-low-flying-gulls',
+    district: 'juzizhou',
+    districts: ['juzizhou', 'xiangjiang', 'riverfront'],
+    titleZh: '橘子洲头低飞掠水的江鸥',
+    titleEn: 'River Gulls Skimming the Water off Juzizhou Tip',
+    scene:
+      '站在橘子洲头的亲水石阶边，几只雪白带灰翼的江鸥贴着泛起碎金波纹的江面低飞掠过，翅尖几乎点破微卷的浪花，随即借着江心上升气流优雅地斜身盘旋。岸边柳枝被风拂得轻轻晃动，江面拖出一道道转瞬即逝的银亮涟漪。',
+    sceneEn:
+      'Along the water steps at the tip of Juzizhou, several silver-winged river gulls glide inches above sunlit ripples, wingtips nearly brushing the spray before banking into the mid-river updraft past swaying willows.',
+    ambientSoundZh: '江鸥清亮短促的鸣叫、羽翼划开湿润空气的轻扑声、江水拍打洲头石阶的沙沙回响',
+    ambientSoundEn: 'Crisp river gull calls, light wingbeats over the current, and rhythmic water lapping against stone steps',
+    soundCues: ['river-gull-calls', 'wingbeat-breeze', 'stone-step-waves'],
+    hours: { start: 7, end: 18 },
+    weathers: ['clear', 'mist', 'cloudy'],
+    mood: 'river-breeze',
+    weight: 1.2,
+  }),
+  makeStreetEncounter({
+    id: 'old-street-morning-noodle-queue',
+    district: 'old-street',
+    districts: ['old-street', 'old-neighborhood', 'taiping', 'urban'],
+    titleZh: '清晨老粉馆门口的长队与炭火香',
+    titleEn: 'Dawn Queue & Charcoal Broth Aroma at an Old Noodle Shop',
+    scene:
+      '天刚蒙蒙亮，老巷口那家开了二十多年的粉馆刚卸下木门板。炉膛里的蜂窝煤烧得正旺，大铁锅里乳白大骨汤翻滚着白雾，早起的街坊已经排到了拐角电线杆旁；有人干脆把红塑料矮凳当桌子，一勺滚烫的辣椒肉丝码子浇下去，炭火香混着猪油蒜叶味飘满半条巷子。',
+    sceneEn:
+      'At first light, wooden shutters come down at a twenty-year-old neighborhood noodle shop. Coal embers glow beneath a steaming bone-broth cauldron as early regulars form a winding queue—some already perched on low red plastic stools while chili-pork topping and lard aroma fill the lane.',
+    ambientSoundZh: '蜂窝煤炉微弱噼啪声、沸汤下粉的哗啦水汽、瓷碗与筷子清脆碰撞声和街坊熟络的早安寒暄',
+    ambientSoundEn: 'Crackling coal embers, boiling broth steam, clinking porcelain bowls and chopsticks, and warm dawn banter in Changsha dialect',
+    soundCues: ['coal-hearth-crackle', 'boiling-broth-steam', 'bowl-chopstick-clink'],
+    hours: { start: 5, end: 10 },
+    weathers: ['clear', 'mist', 'rain', 'cloudy'],
+    mood: 'morning-hearth',
+    weight: 1.3,
+  }),
+  makeStreetEncounter({
+    id: 'yuelu-pavilion-pine-wind',
+    district: 'yuelu',
+    districts: ['yuelu', 'yuelu-academy', 'campus'],
+    titleZh: '岳麓山半山古亭的松风与檐铃',
+    titleEn: 'Pine Wind & Eave Bells at a Yuelu Hillside Pavilion',
+    scene:
+      '沿着石阶拐进岳麓山半山腰的树荫，一阵带着松针清气的山风顺着山谷穿亭而过，吹得歇脚石凳旁落了几片红枫叶。亭子角落里两位提着鸟笼的大爷正轻声对弈，檐角铜铃偶尔叮当轻响一声，山下城市的车声仿佛被整片山林悄悄滤得极远。',
+    sceneEn:
+      'Stepping into the shaded stone steps halfway up Yuelu Mountain, a pine-scented valley breeze drifts through an old pavilion, nudging maple leaves across the benches. Two elders play a quiet game beside covered birdcages while an eave bell chimes softly above the muffled hum of the city below.',
+    ambientSoundZh: '穿林松涛沙沙声、古亭檐角偶发的清脆铜铃、木棋落盘轻响与林间零星鸟鸣',
+    ambientSoundEn: 'Rustling hillside pines, an occasional bronze eave bell, soft wooden chess pieces on stone, and woodland birdsong',
+    soundCues: ['pine-forest-wind', 'bronze-eave-bell', 'woodland-birds'],
+    hours: { start: 6, end: 18 },
+    weathers: ['clear', 'mist', 'cloudy'],
+    mood: 'mountain-serenity',
+    weight: 1.15,
+  }),
+]);
+
+const STREET_ENCOUNTER_DISTRICT_ALIASES = Object.freeze({
+  xiangjiang: 'xiangjiang',
+  riverfront: 'xiangjiang',
+  dufu: 'xiangjiang',
+  taiping: 'taiping',
+  'taiping-street': 'taiping',
+  taipingjie: 'taiping',
+  wuyi: 'wuyi',
+  'wuyi-square': 'wuyi',
+  'wuyi-underpass': 'wuyi',
+  underpass: 'wuyi',
+  juzizhou: 'juzizhou',
+  'orange-isle': 'juzizhou',
+  'old-street': 'old-street',
+  'old-neighborhood': 'old-street',
+  pozi: 'old-street',
+  yuelu: 'yuelu',
+  'yuelu-academy': 'yuelu',
+  'yuelu-mountain': 'yuelu',
+  campus: 'yuelu',
+  urban: 'urban',
+});
+
+const STREET_ENCOUNTER_WEATHER_ALIASES = Object.freeze({
+  clear: 'clear',
+  sunny: 'clear',
+  fine: 'clear',
+  mist: 'mist',
+  fog: 'mist',
+  haze: 'mist',
+  cloudy: 'cloudy',
+  overcast: 'cloudy',
+  rain: 'rain',
+  rainy: 'rain',
+  drizzle: 'rain',
+  shower: 'rain',
+  storm: 'rain',
+});
+
+function normalizeEncounterDistrict(value) {
+  const raw = normalizeString(value);
+  if (!raw) return 'xiangjiang';
+  const lowered = raw.toLowerCase();
+  return STREET_ENCOUNTER_DISTRICT_ALIASES[lowered] ?? lowered;
+}
+
+function normalizeEncounterWeather(value) {
+  const raw = normalizeString(value);
+  if (!raw) return 'clear';
+  const lowered = raw.toLowerCase();
+  return STREET_ENCOUNTER_WEATHER_ALIASES[lowered] ?? 'clear';
+}
+
+function isNearHourWindow(hour, window) {
+  if (hour === null || !window) return false;
+  const prev = (hour + 23) % 24;
+  const next = (hour + 1) % 24;
+  return hourInWindow(prev, window) || hourInWindow(next, window);
+}
+
+function scoreStreetEncounter(encounter, context) {
+  let score = encounter.weight * 10;
+
+  if (encounter.requiresJustStoppedRaining && !context.justStoppedRaining) {
+    return -1000;
+  }
+
+  if (context.justStoppedRaining && encounter.prefersJustStoppedRaining) {
+    score += 75;
+  }
+
+  if (encounter.district === context.district) {
+    score += 44;
+  } else if (encounter.districts.includes(context.district)) {
+    score += 32;
+  } else {
+    score -= 10;
+  }
+
+  if (hourInWindow(context.hour, encounter.hours)) {
+    score += 24;
+  } else if (isNearHourWindow(context.hour, encounter.hours)) {
+    score += 6;
+  } else {
+    score -= 14;
+  }
+
+  if (encounter.weathers.includes(context.weather)) {
+    score += 14;
+  } else {
+    score -= 12;
+  }
+
+  const tieBreaker =
+    (hashString(
+      `street-encounter:${context.seed}:${context.district}:${context.hour}:${context.weather}:${context.justStoppedRaining}:${encounter.id}`,
+    ) %
+      1000) /
+    1000;
+
+  return score + tieBreaker;
+}
+
+export function evaluateStreetEncounter(rawContext = {}) {
+  const ctxObj = isPlainObject(rawContext) ? rawContext : {};
+  const district = normalizeEncounterDistrict(ctxObj.district);
+  const hour = normalizeHour(ctxObj.hour) ?? 19;
+  const weather = normalizeEncounterWeather(ctxObj.weather);
+  const justStoppedRaining = ctxObj.justStoppedRaining === true;
+  const seed = Math.trunc(toFiniteNumber(ctxObj.seed, 0));
+
+  const context = {
+    district,
+    hour,
+    weather,
+    justStoppedRaining,
+    seed,
+  };
+
+  let bestEncounter = CHANGSHA_STREET_ENCOUNTERS[0];
+  let bestScore = -Infinity;
+
+  for (const encounter of CHANGSHA_STREET_ENCOUNTERS) {
+    const score = scoreStreetEncounter(encounter, context);
+    if (score > bestScore) {
+      bestScore = score;
+      bestEncounter = encounter;
+    }
+  }
+
+  let matchedReason = 'ambient-fallback';
+  if (justStoppedRaining && bestEncounter.prefersJustStoppedRaining) {
+    matchedReason = 'post-rain-phenomenon';
+  } else if (
+    (bestEncounter.district === district || bestEncounter.districts.includes(district)) &&
+    hourInWindow(hour, bestEncounter.hours)
+  ) {
+    matchedReason = 'district-time-harmony';
+  } else if (bestEncounter.district === district || bestEncounter.districts.includes(district)) {
+    matchedReason = 'district-harmony';
+  }
+
+  return Object.freeze({
+    encounter: bestEncounter,
+    id: bestEncounter.id,
+    title: bestEncounter.title,
+    titleZh: bestEncounter.titleZh,
+    titleEn: bestEncounter.titleEn,
+    scene: bestEncounter.scene,
+    sceneEn: bestEncounter.sceneEn,
+    ambientSound: bestEncounter.ambientSound,
+    district,
+    hour,
+    weather,
+    justStoppedRaining,
+    seed,
+    matchedReason,
+    score: Number(bestScore.toFixed(3)),
+    sourceType: SOURCE_TYPE,
+  });
+}

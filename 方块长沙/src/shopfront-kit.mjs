@@ -1,7 +1,14 @@
-// Procedural 3D shopfront kit planner for ground-floor commercial spans.
-// All dimensions, proportions and palettes are stylized authored estimates
-// (estimated: true, provenance: 'authored-estimate'), not surveyed shopfronts.
-// No real text, brand logos, brand colour replicas, prices or QR codes.
+// Procedural 3D shopfront kit planner for ground-floor commercial spans, plus
+// real OSM POI-aligned 3D storefront signs and residential gate steles (WP-R6).
+// Procedural kit dimensions/palettes are authored estimates; aligned OSM signs
+// strictly use real named OSM POI records without fabricating names or coords.
+
+import {
+  STOREFRONT_PROVENANCE,
+  buildAlignedStorefrontSigns,
+  classifyStorefrontPalette,
+  computeStorefrontEmissiveIntensity,
+} from './real-storefront-signs.mjs';
 
 const SEAT = 0.025; // Sink back face into the wall to avoid coplanar z-fighting.
 const MIN_SPAN_LENGTH = 3.0;
@@ -558,4 +565,484 @@ export function planShopfrontKit(ctx) {
   }
 
   return allBoxes;
+}
+
+// ---------------------------------------------------------------------------
+// WP-R6: Real OSM POI-aligned 3D storefront signs & residential gate plaques
+// ---------------------------------------------------------------------------
+
+function clampNum(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function hashSignId(text) {
+  let h = 2166136261 >>> 0;
+  const str = String(text ?? '');
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function resolveGroundElevation(sampleGroundY, worldX, worldZ, fallbackY) {
+  if (typeof sampleGroundY === 'function') {
+    try {
+      const sampled = sampleGroundY(worldX, worldZ);
+      if (typeof sampled === 'number' && Number.isFinite(sampled)) {
+        return sampled;
+      }
+    } catch {
+      // Fallback to recipe elevation on terrain sampling failure.
+    }
+  }
+  return Number.isFinite(fallbackY) ? fallbackY : 0;
+}
+
+function createOsmSignCanvasTexture(THREE, displayName, palette, signWidthM, signHeightM) {
+  const doc = typeof globalThis !== 'undefined' ? globalThis.document : undefined;
+  if (!doc || typeof doc.createElement !== 'function') return null;
+
+  let canvas;
+  let ctx;
+  try {
+    canvas = doc.createElement('canvas');
+    if (!canvas || typeof canvas.getContext !== 'function') return null;
+    const aspect = clampNum(
+      (Number.isFinite(signWidthM) && Number.isFinite(signHeightM) && signHeightM > 0)
+        ? signWidthM / signHeightM
+        : 3.6,
+      2.0,
+      6.0,
+    );
+    const height = 256;
+    const width = Math.round(clampNum(height * aspect, 512, 1024) / 16) * 16;
+    canvas.width = width;
+    canvas.height = height;
+    ctx = canvas.getContext('2d');
+  } catch {
+    return null;
+  }
+  if (!ctx) return null;
+
+  const w = canvas.width;
+  const h = canvas.height;
+  const bgHex = palette.backgroundHex || '#1f3147';
+  const textHex = palette.textHex || '#ece6da';
+  const accentHex = palette.accentHex || '#b89452';
+  const signForm = palette.signForm || 'civic-plaque';
+
+  if ('imageSmoothingEnabled' in ctx) ctx.imageSmoothingEnabled = true;
+  if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+
+  // 1. Backing fill with subtle vertical shading
+  if (typeof ctx.createLinearGradient === 'function') {
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, bgHex);
+    grad.addColorStop(1, bgHex);
+    ctx.fillStyle = grad;
+  } else {
+    ctx.fillStyle = bgHex;
+  }
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle top highlight sheen for realistic fascia / stone depth
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+  ctx.fillRect(0, 0, w, Math.round(h * 0.42));
+
+  // 2. Archetype-specific decorative frame (no fabricated logos or QR codes)
+  const pad = Math.round(h * 0.08);
+  ctx.strokeStyle = accentHex;
+  ctx.lineWidth = signForm === 'granite-stele' ? 6 : 5;
+  ctx.strokeRect(pad, pad, w - pad * 2, h - pad * 2);
+
+  if (signForm === 'guofeng-plaque' || signForm === 'granite-stele' || signForm === 'street-fascia') {
+    // Traditional inner hairline border
+    const inner = pad + 10;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(inner, inner, w - inner * 2, h - inner * 2);
+  } else if (signForm === 'clean-lightbox' || signForm === 'standard-lightbox') {
+    // Clean top accent band
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(pad, pad, w - pad * 2, 14);
+  }
+
+  // Subtle left/right corner accents for guofeng plaques & granite steles
+  if (signForm === 'guofeng-plaque' || signForm === 'granite-stele') {
+    ctx.fillStyle = accentHex;
+    const cap = 16;
+    ctx.fillRect(pad - 2, pad - 2, cap, cap);
+    ctx.fillRect(w - pad - cap + 2, pad - 2, cap, cap);
+    ctx.fillRect(pad - 2, h - pad - cap + 2, cap, cap);
+    ctx.fillRect(w - pad - cap + 2, h - pad - cap + 2, cap, cap);
+  }
+
+  // 3. Antialiased Chinese typography auto-fitted inside frame
+  const fontFamily = palette.fontFamily || '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif';
+  const fontWeight = palette.fontWeight || 700;
+  const maxTextW = w - pad * 2 - 48;
+  let fontSize = Math.round(h * 0.44);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  while (fontSize > 28) {
+    ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+    const measured = typeof ctx.measureText === 'function'
+      ? ctx.measureText(displayName)?.width
+      : displayName.length * fontSize;
+    if (!Number.isFinite(measured) || measured <= maxTextW) break;
+    fontSize = Math.max(28, Math.floor(fontSize * 0.88));
+  }
+
+  ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+
+  // Engraved shadow for contrast
+  if ('shadowColor' in ctx) {
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
+    ctx.shadowBlur = 6;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 3;
+  }
+  ctx.fillStyle = textHex;
+  ctx.fillText(displayName, w * 0.5, h * 0.52);
+
+  if ('shadowColor' in ctx) {
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+  }
+
+  if (typeof THREE.CanvasTexture !== 'function') return null;
+  const texture = new THREE.CanvasTexture(canvas);
+  if (THREE.LinearFilter !== undefined) {
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearFilter;
+  }
+  texture.generateMipmaps = false;
+  if (THREE.SRGBColorSpace !== undefined) {
+    texture.colorSpace = THREE.SRGBColorSpace;
+  }
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
+ * Creates a low-DrawCall Three.js Group of real OSM POI-aligned 3D storefront signs
+ * and residential compound granite steles for a terrain/city chunk.
+ *
+ * Strictly preserves real OSM names & coordinates via `buildAlignedStorefrontSigns`
+ * (zero fabricated shop names or coords, zero dynamic scene lights, zero animation loops).
+ */
+export function createAlignedOsmSignGroup({
+  THREE,
+  pois = [],
+  chunkBounds = null,
+  hour = 19,
+  weather = 'clear',
+  maxSigns = 32,
+  originX = 0,
+  originZ = 0,
+  sampleGroundY = null,
+} = {}) {
+  if (!THREE || typeof THREE.Group !== 'function') {
+    throw new TypeError('createAlignedOsmSignGroup requires a valid THREE namespace');
+  }
+
+  const safeOriginX = Number.isFinite(originX) ? originX : 0;
+  const safeOriginZ = Number.isFinite(originZ) ? originZ : 0;
+
+  const group = new THREE.Group();
+  group.name = 'osm-aligned-storefront-signs';
+
+  const recipes = buildAlignedStorefrontSigns({
+    pois,
+    chunkBounds,
+    maxSigns,
+    hour,
+    weather,
+  });
+
+  const sharedGeometries = [];
+  const sharedEdgeMaterials = new Map();
+  const faceMaterials = [];
+  const textures = [];
+  const signEntries = [];
+  const steleBases = [];
+  let steleInstancedMesh = null;
+  let disposed = false;
+
+  if (recipes.length > 0) {
+    const unitBoardGeo = new THREE.BoxGeometry(1, 1, 1);
+    sharedGeometries.push(unitBoardGeo);
+
+    const getEdgeMaterial = (palette) => {
+      const key = palette.id;
+      let mat = sharedEdgeMaterials.get(key);
+      if (!mat) {
+        const isStele = palette.signForm === 'granite-stele';
+        mat = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(isStele ? palette.backgroundHex : palette.accentHex),
+          roughness: isStele ? 0.88 : 0.46,
+          metalness: isStele ? 0.06 : 0.32,
+        });
+        sharedEdgeMaterials.set(key, mat);
+      }
+      return mat;
+    };
+
+    for (let i = 0; i < recipes.length; i++) {
+      const recipe = recipes[i];
+      const palette = recipe.palette || classifyStorefrontPalette({
+        name: recipe.displayName,
+        category: recipe.category,
+      });
+      const isStele = palette.signForm === 'granite-stele';
+      const initialEmissive = computeStorefrontEmissiveIntensity({ hour, weather, palette });
+
+      const texture = createOsmSignCanvasTexture(
+        THREE,
+        recipe.displayName,
+        palette,
+        recipe.signWidthM,
+        recipe.signHeightM,
+      );
+      if (texture) textures.push(texture);
+
+      const faceMatOpts = {
+        color: texture ? 0xffffff : new THREE.Color(palette.backgroundHex),
+        emissive: new THREE.Color(palette.emissiveHex),
+        emissiveIntensity: initialEmissive,
+        roughness: isStele ? 0.82 : 0.42,
+        metalness: isStele ? 0.08 : 0.14,
+      };
+      if (texture) {
+        faceMatOpts.map = texture;
+        faceMatOpts.emissiveMap = texture;
+      }
+
+      const faceMaterial = new THREE.MeshStandardMaterial(faceMatOpts);
+      faceMaterials.push(faceMaterial);
+
+      const edgeMaterial = getEdgeMaterial(palette);
+      // 6-face BoxGeometry material slots: +X, -X, +Y, -Y use shared edge material; +Z, -Z show the Chinese sign face.
+      const boardMaterials = [
+        edgeMaterial,
+        edgeMaterial,
+        edgeMaterial,
+        edgeMaterial,
+        faceMaterial,
+        faceMaterial,
+      ];
+
+      const boardDepth = isStele ? 0.34 : 0.18;
+      const mesh = new THREE.Mesh(unitBoardGeo, boardMaterials);
+      mesh.name = `osm-sign:${recipe.poiId}`;
+      mesh.scale.set(recipe.signWidthM, recipe.signHeightM, boardDepth);
+
+      const groundY = resolveGroundElevation(sampleGroundY, recipe.worldX, recipe.worldZ, recipe.worldY);
+      const localX = recipe.worldX - safeOriginX;
+      const localZ = recipe.worldZ - safeOriginZ;
+      const localY = groundY + recipe.mountHeightM;
+
+      mesh.position.set(localX, localY, localZ);
+      // Deterministic cardinal street orientation; both front & back faces are readable.
+      const yawStep = hashSignId(recipe.poiId) & 1;
+      const yaw = yawStep === 0 ? 0 : Math.PI * 0.5;
+      mesh.rotation.y = yaw;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+
+      mesh.userData = {
+        poiId: recipe.poiId,
+        displayName: recipe.displayName,
+        paletteId: palette.id,
+        signForm: palette.signForm,
+        category: recipe.category,
+        worldX: recipe.worldX,
+        worldY: groundY,
+        worldZ: recipe.worldZ,
+        signWidthM: recipe.signWidthM,
+        signHeightM: recipe.signHeightM,
+        mountHeightM: recipe.mountHeightM,
+        emissiveIntensity: initialEmissive,
+        hasCanvasTexture: Boolean(texture),
+        provenance: STOREFRONT_PROVENANCE,
+      };
+
+      group.add(mesh);
+
+      signEntries.push({
+        poiId: recipe.poiId,
+        displayName: recipe.displayName,
+        palette,
+        paletteId: palette.id,
+        category: recipe.category,
+        worldX: recipe.worldX,
+        worldY: groundY,
+        worldZ: recipe.worldZ,
+        signWidthM: recipe.signWidthM,
+        signHeightM: recipe.signHeightM,
+        mountHeightM: recipe.mountHeightM,
+        emissiveIntensity: initialEmissive,
+        provenance: STOREFRONT_PROVENANCE,
+        mesh,
+        faceMaterial,
+        texture,
+      });
+
+      if (isStele) {
+        const plinthH = Math.max(0.35, recipe.mountHeightM - recipe.signHeightM * 0.5);
+        steleBases.push({
+          x: localX,
+          y: groundY + plinthH * 0.5,
+          z: localZ,
+          w: recipe.signWidthM + 0.28,
+          h: plinthH,
+          d: boardDepth + 0.22,
+          yaw,
+        });
+      }
+    }
+
+    // Batch all residential compound granite stele plinths into a single InstancedMesh (1 DrawCall).
+    if (steleBases.length > 0 && typeof THREE.InstancedMesh === 'function') {
+      const plinthGeo = new THREE.BoxGeometry(1, 1, 1);
+      sharedGeometries.push(plinthGeo);
+      const plinthMat = new THREE.MeshStandardMaterial({
+        color: 0x3b3f46,
+        roughness: 0.92,
+        metalness: 0.04,
+      });
+      sharedEdgeMaterials.set('__stele-plinth__', plinthMat);
+
+      steleInstancedMesh = new THREE.InstancedMesh(plinthGeo, plinthMat, steleBases.length);
+      steleInstancedMesh.name = 'osm-residential-stele-plinths';
+      steleInstancedMesh.castShadow = true;
+      steleInstancedMesh.receiveShadow = true;
+
+      const dummy = new THREE.Object3D();
+      for (let i = 0; i < steleBases.length; i++) {
+        const b = steleBases[i];
+        dummy.position.set(b.x, b.y, b.z);
+        dummy.rotation.set(0, b.yaw, 0);
+        dummy.scale.set(b.w, b.h, b.d);
+        dummy.updateMatrix();
+        steleInstancedMesh.setMatrixAt(i, dummy.matrix);
+      }
+      if (steleInstancedMesh.instanceMatrix) {
+        steleInstancedMesh.instanceMatrix.needsUpdate = true;
+      }
+      group.add(steleInstancedMesh);
+    }
+  }
+
+  function updateLighting(nextHour = 19, nextWeather = 'clear') {
+    if (disposed) {
+      return { hour: nextHour, weather: nextWeather, count: 0, maxEmissiveIntensity: 0 };
+    }
+    let maxEmissiveIntensity = 0;
+    for (let i = 0; i < signEntries.length; i++) {
+      const entry = signEntries[i];
+      const intensity = computeStorefrontEmissiveIntensity({
+        hour: nextHour,
+        weather: nextWeather,
+        palette: entry.palette,
+      });
+      entry.faceMaterial.emissiveIntensity = intensity;
+      entry.emissiveIntensity = intensity;
+      if (entry.mesh && entry.mesh.userData) {
+        entry.mesh.userData.emissiveIntensity = intensity;
+      }
+      if (intensity > maxEmissiveIntensity) {
+        maxEmissiveIntensity = intensity;
+      }
+    }
+    return {
+      hour: nextHour,
+      weather: nextWeather,
+      count: signEntries.length,
+      maxEmissiveIntensity,
+    };
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+
+    if (typeof group.removeFromParent === 'function') {
+      group.removeFromParent();
+    }
+
+    for (let i = 0; i < textures.length; i++) {
+      if (textures[i] && typeof textures[i].dispose === 'function') {
+        textures[i].dispose();
+      }
+    }
+    textures.length = 0;
+
+    for (let i = 0; i < faceMaterials.length; i++) {
+      if (faceMaterials[i] && typeof faceMaterials[i].dispose === 'function') {
+        faceMaterials[i].dispose();
+      }
+    }
+    faceMaterials.length = 0;
+
+    for (const mat of sharedEdgeMaterials.values()) {
+      if (mat && typeof mat.dispose === 'function') {
+        mat.dispose();
+      }
+    }
+    sharedEdgeMaterials.clear();
+
+    for (let i = 0; i < sharedGeometries.length; i++) {
+      if (sharedGeometries[i] && typeof sharedGeometries[i].dispose === 'function') {
+        sharedGeometries[i].dispose();
+      }
+    }
+    sharedGeometries.length = 0;
+
+    if (steleInstancedMesh && typeof steleInstancedMesh.dispose === 'function') {
+      steleInstancedMesh.dispose();
+    }
+    steleInstancedMesh = null;
+
+    if (typeof group.clear === 'function') {
+      group.clear();
+    }
+    signEntries.length = 0;
+  }
+
+  const publicSigns = Object.freeze(signEntries.map((entry) => ({
+    poiId: entry.poiId,
+    displayName: entry.displayName,
+    paletteId: entry.paletteId,
+    category: entry.category,
+    worldX: entry.worldX,
+    worldY: entry.worldY,
+    worldZ: entry.worldZ,
+    signWidthM: entry.signWidthM,
+    signHeightM: entry.signHeightM,
+    mountHeightM: entry.mountHeightM,
+    get emissiveIntensity() {
+      return entry.emissiveIntensity;
+    },
+    provenance: entry.provenance,
+    mesh: entry.mesh,
+  })));
+
+  group.userData = {
+    provenance: STOREFRONT_PROVENANCE,
+    signCount: publicSigns.length,
+    updateLighting,
+    dispose,
+  };
+
+  return {
+    group,
+    signs: publicSigns,
+    count: publicSigns.length,
+    provenance: STOREFRONT_PROVENANCE,
+    updateLighting,
+    dispose,
+  };
 }

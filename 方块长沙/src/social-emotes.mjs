@@ -1284,3 +1284,253 @@ export function createPairConsent(options = {}) {
     }),
   };
 }
+
+const CHEERS_EMOTE_IDS = new Set(['cheers-clink', 'cheers', 'toast', 'clink']);
+const WATERFRONT_BREEZE_EMOTE_IDS = new Set(['wave', 'deep-breath', 'fan-hand', 'look-around', 'cheer']);
+
+function normalizeReactionHour(hour) {
+  if (typeof hour !== 'number' || !Number.isFinite(hour)) return 19;
+  const wrapped = ((hour % 24) + 24) % 24;
+  return Number.isFinite(wrapped) ? wrapped : 19;
+}
+
+function normalizeReactionWeather(weather) {
+  if (typeof weather !== 'string') return 'clear';
+  const cleaned = weather.trim().toLowerCase();
+  return cleaned || 'clear';
+}
+
+function isRainyWeather(weather) {
+  return (
+    weather === 'rain' ||
+    weather === 'rainy' ||
+    weather === 'drizzle' ||
+    weather === 'shower' ||
+    weather === 'storm' ||
+    weather === 'downpour' ||
+    weather.includes('rain') ||
+    weather.includes('雨')
+  );
+}
+
+function roundWarmth(value) {
+  return Math.round(clamp(finiteOr(value, 0), 0, 1) * 100) / 100;
+}
+
+/**
+ * Evaluates bilingual, context-aware Changsha street social emote reactions.
+ * Pure function with safe fallbacks for NaN / null / undefined inputs.
+ */
+export function evaluateSocialEmoteReaction(input = {}) {
+  const src = input && typeof input === 'object' ? input : {};
+  const rawEmoteId = typeof src.emoteId === 'string' ? src.emoteId.trim() : '';
+  const emoteId = rawEmoteId || 'wave';
+  const emote = EMOTE_BY_ID.get(emoteId) ?? null;
+
+  const hour = normalizeReactionHour(src.hour);
+  const weather = normalizeReactionWeather(src.weather);
+  const holdingDrink = Boolean(src.holdingDrink);
+  const nearWaterfront = Boolean(src.nearWaterfront);
+  const partnerPresent = Boolean(src.partnerPresent);
+
+  const rainy = isRainyWeather(weather);
+  const sharedUmbrella = rainy && partnerPresent;
+  const isCheers = CHEERS_EMOTE_IDS.has(emoteId);
+  const isEvening = hour >= 18 && hour <= 21.5;
+  const isWaterfrontBreeze = nearWaterfront && isEvening && WATERFRONT_BREEZE_EMOTE_IDS.has(emoteId);
+
+  if (sharedUmbrella) {
+    if (holdingDrink && isCheers) {
+      return {
+        bubbleZh: nearWaterfront
+          ? '细雨里同撑一把伞，碰杯敬湘江晚风，干杯！'
+          : '雨里同撑一把伞，举杯敬长沙夜色，干杯！',
+        bubbleEn: nearWaterfront
+          ? 'Sharing one umbrella in the drizzle — clink cups to the Xiang River breeze, cheers!'
+          : 'Under one umbrella in the rain — clink cups to the Changsha night, cheers!',
+        warmthBoost: roundWarmth(nearWaterfront ? 0.48 : 0.44),
+        gestureVariant: 'shared-umbrella-toast',
+        sharedUmbrella: true,
+      };
+    }
+    return {
+      bubbleZh: nearWaterfront
+        ? '下雨了快往伞里靠靠，同撑一把伞看江面雨雾刚好。'
+        : '下雨了同撑一把伞，肩膀靠紧点别淋湿啦！',
+      bubbleEn: nearWaterfront
+        ? 'Step under the umbrella with me — watching the rain mist over the Xiang River together.'
+        : 'Let us share one umbrella in this rain — stay close and keep dry!',
+      warmthBoost: roundWarmth(nearWaterfront ? 0.4 : 0.36),
+      gestureVariant: nearWaterfront ? 'shared-umbrella-waterfront' : 'shared-umbrella-rain',
+      sharedUmbrella: true,
+    };
+  }
+
+  if (holdingDrink && isCheers) {
+    const riverOrEvening = nearWaterfront || (hour >= 17.5 && hour <= 22.5);
+    if (riverOrEvening) {
+      return {
+        bubbleZh: nearWaterfront
+          ? '手里的茶颜举高点，敬湘江晚风，干杯！'
+          : '敬湘江晚风，干杯！今晚这杯茶香刚好。',
+        bubbleEn: nearWaterfront
+          ? 'Raise your tea cup high — to the Xiang River evening breeze, cheers!'
+          : 'To the Xiang River evening breeze — cheers! This cup hits just right.',
+        warmthBoost: roundWarmth(partnerPresent ? 0.38 : 0.28),
+        gestureVariant: 'drink-toast-river-breeze',
+        sharedUmbrella: false,
+      };
+    }
+    return {
+      bubbleZh: '举杯干杯！长沙街头的奶茶香配好心情。',
+      bubbleEn: 'Cheers! Street-side milk tea and good vibes in Changsha.',
+      warmthBoost: roundWarmth(partnerPresent ? 0.34 : 0.24),
+      gestureVariant: 'drink-toast-street',
+      sharedUmbrella: false,
+    };
+  }
+
+  if (isWaterfrontBreeze) {
+    const baseWarmth = (partnerPresent ? 0.32 : 0.24) + (holdingDrink ? 0.04 : 0);
+    return {
+      bubbleZh: holdingDrink
+        ? '江边晚风刚好，端着茶吹吹风，挥手打个招呼！'
+        : partnerPresent
+          ? '江边晚风刚好，和你一起在湘江边挥手吹吹风！'
+          : '江边晚风刚好，湘江岸线的灯火慢慢亮起来了。',
+      bubbleEn: holdingDrink
+        ? 'The riverside evening breeze feels just right — sipping tea and waving along the bank!'
+        : partnerPresent
+          ? 'The riverside evening breeze feels just right — waving and catching the wind by the Xiang River together!'
+          : 'The riverside evening breeze feels just right as lights shimmer along the Xiang River.',
+      warmthBoost: roundWarmth(baseWarmth),
+      gestureVariant: 'waterfront-evening-breeze',
+      sharedUmbrella: false,
+    };
+  }
+
+  if (rainy) {
+    return {
+      bubbleZh: '雨点落下来了，撑好伞慢慢走，路边茶铺还亮着灯。',
+      bubbleEn: 'Raindrops are falling — keep the umbrella steady as warm teahouse lights glow ahead.',
+      warmthBoost: roundWarmth(holdingDrink ? 0.2 : 0.16),
+      gestureVariant: 'rainy-street-solo',
+      sharedUmbrella: false,
+    };
+  }
+
+  if (holdingDrink) {
+    return {
+      bubbleZh: '一手拎着奶茶一边打招呼，长沙街头的松弛感拉满！',
+      bubbleEn: 'Tea cup in one hand, greeting with the other — peak Changsha street chill!',
+      warmthBoost: roundWarmth(partnerPresent ? 0.26 : 0.18),
+      gestureVariant: 'holding-drink-greet',
+      sharedUmbrella: false,
+    };
+  }
+
+  if (emoteId === 'yaode') {
+    return {
+      bubbleZh: '竖个大拇指：要得！这波太地道了！',
+      bubbleEn: 'Thumbs up — "Yaode!" Could not be better!',
+      warmthBoost: roundWarmth(partnerPresent ? 0.28 : 0.2),
+      gestureVariant: 'changsha-yaode',
+      sharedUmbrella: false,
+    };
+  }
+
+  if (emoteId === 'bademan') {
+    return {
+      bubbleZh: '握拳鼓劲：霸得蛮，耐得烦！',
+      bubbleEn: 'Fist pump — "Bademan!" Unstoppable Changsha spirit!',
+      warmthBoost: roundWarmth(partnerPresent ? 0.28 : 0.2),
+      gestureVariant: 'changsha-bademan',
+      sharedUmbrella: false,
+    };
+  }
+
+  if (emoteId === 'slurp-noodles') {
+    return {
+      bubbleZh: '趁热嗦一口扁粉，汤头鲜得眉毛都要飞了！',
+      bubbleEn: 'Slurping hot Changsha flat rice noodles — the broth hits the soul!',
+      warmthBoost: roundWarmth(partnerPresent ? 0.26 : 0.2),
+      gestureVariant: 'changsha-slurp',
+      sharedUmbrella: false,
+    };
+  }
+
+  if (emoteId === 'new-year-bow') {
+    return {
+      bubbleZh: '拱手拜个年，祝你顺顺当当、热热闹闹！',
+      bubbleEn: 'Cupped-fist New Year bow — wishing you warmth and good fortune!',
+      warmthBoost: roundWarmth(partnerPresent ? 0.34 : 0.24),
+      gestureVariant: 'changsha-new-year-bow',
+      sharedUmbrella: false,
+    };
+  }
+
+  if (emoteId === 'high-five') {
+    return {
+      bubbleZh: '啪一声击个掌，默契满分！',
+      bubbleEn: 'Crisp high five — right on cue!',
+      warmthBoost: roundWarmth(partnerPresent ? 0.3 : 0.2),
+      gestureVariant: 'pair-high-five',
+      sharedUmbrella: false,
+    };
+  }
+
+  if (emoteId === 'pair-heart') {
+    return {
+      bubbleZh: '合手比个心，街头气氛一下子暖起来了。',
+      bubbleEn: 'Two halves of a heart — instant street warmth.',
+      warmthBoost: roundWarmth(partnerPresent ? 0.34 : 0.22),
+      gestureVariant: 'pair-heart-duo',
+      sharedUmbrella: false,
+    };
+  }
+
+  if (isCheers) {
+    return {
+      bubbleZh: '凌空碰个杯，下回一定续上热茶！',
+      bubbleEn: 'Air clink for now — next round of hot tea is on us!',
+      warmthBoost: roundWarmth(partnerPresent ? 0.26 : 0.18),
+      gestureVariant: 'pair-cheers-air',
+      sharedUmbrella: false,
+    };
+  }
+
+  const labelZh = emote ? emote.zh : '挥手';
+  const labelEn = emote ? emote.en : 'Wave';
+
+  if (hour >= 22 || hour < 5) {
+    return {
+      bubbleZh: `长沙夜色正浓，街头${labelZh}打个照面，烟火气还没散。`,
+      bubbleEn: `Changsha night is still alive — a quick ${labelEn} in the warm street glow.`,
+      warmthBoost: roundWarmth(partnerPresent ? 0.24 : 0.16),
+      gestureVariant: 'night-market-greet',
+      sharedUmbrella: false,
+    };
+  }
+
+  if (hour >= 5 && hour < 11) {
+    return {
+      bubbleZh: `早安长沙！街头${labelZh}打个招呼，粉香都飘过来了。`,
+      bubbleEn: `Morning in Changsha! A bright ${labelEn} as noodle-shop steam drifts by.`,
+      warmthBoost: roundWarmth(partnerPresent ? 0.22 : 0.15),
+      gestureVariant: 'morning-street-greet',
+      sharedUmbrella: false,
+    };
+  }
+
+  return {
+    bubbleZh: nearWaterfront
+      ? `湘江边微风拂面，朝路过的熟人${labelZh}致意。`
+      : `街头偶遇打个照面，朝对方${labelZh}示意。`,
+    bubbleEn: nearWaterfront
+      ? `A gentle Xiang River breeze while sharing a friendly ${labelEn}.`
+      : `Passing by on a Changsha street with a friendly ${labelEn}.`,
+    warmthBoost: roundWarmth(partnerPresent ? 0.22 : 0.14),
+    gestureVariant: nearWaterfront ? 'waterfront-greet' : 'street-greet',
+    sharedUmbrella: false,
+  };
+}

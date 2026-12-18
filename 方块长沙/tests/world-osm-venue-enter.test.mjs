@@ -1,0 +1,348 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import test from 'node:test';
+import { createSourceModelKit } from '../src/source-model-sites.mjs';
+import { createWorld } from '../src/world.mjs';
+import { CHANGSHA_INTERIOR_PROVENANCE } from '../src/changsha-building-interiors.mjs';
+
+function makeRectPolygon(cx, cz, width, depth) {
+  const hw = width / 2;
+  const hd = depth / 2;
+  return [
+    [cx - hw, cz - hd],
+    [cx + hw, cz - hd],
+    [cx + hw, cz + hd],
+    [cx - hw, cz + hd],
+    [cx - hw, cz - hd],
+  ];
+}
+
+function makeTile(ix, iz, height = 10, buildings = []) {
+  const size = 128;
+  const originX = ix * size;
+  const originZ = iz * size;
+  return {
+    key: `${ix}_${iz}`,
+    ix,
+    iz,
+    terrain: { size, resolution: 17, heights: Array(289).fill(height) },
+    roads: [
+      {
+        id: Math.abs(ix * 31 + iz * 17) + 1,
+        kind: 'residential',
+        width: 12,
+        walkable: true,
+        points: [
+          [originX + 16, height, originZ + 64],
+          [originX + 112, height, originZ + 64],
+        ],
+      },
+    ],
+    buildings,
+  };
+}
+
+function setupMockDom(t) {
+  const gradient = { addColorStop() {} };
+  const drawing = new Proxy({}, { get: (object, key) => object[key] ?? (() => gradient) });
+  globalThis.document = { createElement: () => ({ getContext: () => drawing }) };
+  t.after(() => {
+    delete globalThis.document;
+  });
+  const canvas = {
+    style: {},
+    ownerDocument: {
+      defaultView: {
+        innerWidth: 1280,
+        innerHeight: 720,
+        devicePixelRatio: 1,
+        navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', maxTouchPoints: 0 },
+        matchMedia: () => ({ matches: false }),
+      },
+    },
+    width: 1280,
+    height: 720,
+  };
+  const sourceModelFactory = (options) =>
+    createSourceModelKit({
+      ...options,
+      loadModels: async () => ({ catalog: { models: [], sites: [] }, dispose() {} }),
+    });
+  return { canvas, sourceModelFactory };
+}
+
+function createCapturingRenderer(onRender) {
+  return {
+    shadowMap: {},
+    xr: { enabled: false },
+    info: { render: { calls: 0, triangles: 0 }, memory: { geometries: 0, textures: 0 } },
+    capabilities: { getMaxAnisotropy: () => 1 },
+    getContext: () => ({ getExtension: () => null, getParameter: () => 0 }),
+    state: { buffers: { depth: { getReversed: () => false } } },
+    renderLists: { dispose() {} },
+    getRenderTarget: () => null,
+    getActiveCubeFace: () => 0,
+    getActiveMipmapLevel: () => 0,
+    getClearColor: (color) => color.setHex(0),
+    render(scene, camera) {
+      onRender?.(scene, camera);
+    },
+    setRenderTarget() {},
+    clearDepth() {},
+    setPixelRatio() {},
+    setSize() {},
+    dispose() {},
+  };
+}
+
+const ARCHETYPE_CASES = [
+  {
+    expectedArchetype: 'shop-milktea-bar',
+    building: {
+      id: '800101',
+      name: '茶颜悦色（太平街店）',
+      height: 8,
+      polygon: makeRectPolygon(56, 64, 10, 8),
+      assetSource: {
+        schemaVersion: 1,
+        key: 'way/800101',
+        tags: { building: 'commercial', shop: 'tea', amenity: 'cafe', brand: '茶颜悦色' },
+      },
+    },
+  },
+  {
+    expectedArchetype: 'shop-noodle-house',
+    building: {
+      id: '800102',
+      name: '坡子街老长沙米粉馆',
+      height: 8,
+      polygon: makeRectPolygon(56, 64, 10, 8),
+      assetSource: {
+        schemaVersion: 1,
+        key: 'way/800102',
+        tags: { building: 'commercial', amenity: 'restaurant' },
+      },
+    },
+  },
+  {
+    expectedArchetype: 'shop-convenience-mart',
+    building: {
+      id: '800103',
+      name: '芙蓉兴盛24小时便利店',
+      height: 7,
+      polygon: makeRectPolygon(56, 64, 11, 8),
+      assetSource: {
+        schemaVersion: 1,
+        key: 'way/800103',
+        tags: { building: 'retail', shop: 'convenience' },
+      },
+    },
+  },
+  {
+    expectedArchetype: 'shop-street-barber',
+    building: {
+      id: '800104',
+      name: '星城街头理发店',
+      height: 7,
+      polygon: makeRectPolygon(56, 64, 9, 7),
+      assetSource: {
+        schemaVersion: 1,
+        key: 'way/800104',
+        tags: { building: 'commercial', shop: 'hairdresser' },
+      },
+    },
+  },
+  {
+    expectedArchetype: 'office-tower-lobby',
+    building: {
+      id: '800105',
+      name: '五一金融中心写字楼',
+      height: 42,
+      polygon: makeRectPolygon(58, 64, 16, 12),
+      assetSource: {
+        schemaVersion: 1,
+        key: 'way/800105',
+        tags: { building: 'office', office: 'company' },
+      },
+    },
+  },
+  {
+    expectedArchetype: 'changsha-modern-highrise-3br',
+    building: {
+      id: '800106',
+      name: '橘洲雅苑',
+      height: 28,
+      polygon: makeRectPolygon(57, 64, 14, 12),
+      assetSource: {
+        schemaVersion: 1,
+        key: 'way/800106',
+        tags: { building: 'apartments', residential: 'apartments' },
+      },
+    },
+  },
+  {
+    expectedArchetype: 'changsha-old-walkup-2br',
+    building: {
+      id: '800107',
+      name: '芙蓉老小区步梯宿舍',
+      height: 18,
+      polygon: makeRectPolygon(55, 64, 10, 8),
+      assetSource: {
+        schemaVersion: 1,
+        key: 'way/800107',
+        tags: { building: 'apartments', residential: 'walkup' },
+      },
+    },
+  },
+  {
+    expectedArchetype: 'changsha-riverview-flat',
+    building: {
+      id: '800108',
+      name: '湘江滨江江景大平层',
+      height: 36,
+      polygon: makeRectPolygon(59, 64, 18, 14),
+      assetSource: {
+        schemaVersion: 1,
+        key: 'way/800108',
+        tags: { building: 'apartments', residential: 'apartments' },
+      },
+    },
+  },
+];
+
+test('world.interact() maps all 8 Changsha OSM building archetypes into 3D multi-room interiors and disposes GPU resources on exit', async (t) => {
+  const { canvas, sourceModelFactory } = setupMockDom(t);
+  const originalNow = performance.now.bind(performance);
+  let clockOffsetMs = 0;
+  performance.now = () => originalNow() + clockOffsetMs;
+  t.after(() => {
+    performance.now = originalNow;
+  });
+
+  for (const { expectedArchetype, building } of ARCHETYPE_CASES) {
+    let lastRenderedScene = null;
+    const world = await createWorld({
+      canvas,
+      manifest: {
+        schemaVersion: 1,
+        chunkSize: 128,
+        start: { x: 42, z: 64 },
+        chunks: { '0_0': makeTile(0, 0, 10, [building]) },
+      },
+      rendererFactory: () => createCapturingRenderer((scene) => { lastRenderedScene = scene; }),
+      sourceModelFactory,
+      useWorker: false,
+      useSlicedPipeline: false,
+    });
+
+    try {
+      const nearby = world.getNearbyBuildingDirectory(42, 64, 18, 1);
+      assert.equal(nearby.length, 1, `${expectedArchetype}: expected nearby named building`);
+      assert.equal(nearby[0].name, building.name);
+
+      const enterResult = world.interact();
+      assert.equal(enterResult.found, false, `${expectedArchetype}: must not hijack NPC dialogue path`);
+      assert.equal(enterResult.venueEntered, true, `${expectedArchetype}: interact() should enter OSM building`);
+      assert.equal(enterResult.archetypeId, expectedArchetype);
+      assert.equal(enterResult.venue.name, building.name);
+      assert.equal(enterResult.venue.provenance, CHANGSHA_INTERIOR_PROVENANCE);
+
+      const inside = world.getVenueInteraction();
+      assert.ok(inside, `${expectedArchetype}: getVenueInteraction() must report active dynamic venue`);
+      assert.equal(inside.inside, true);
+      assert.equal(inside.atExit, true);
+      assert.equal(inside.venue.archetypeId, expectedArchetype);
+      assert.ok(inside.venue.roomLayout.rooms.length >= 2, `${expectedArchetype}: must have multi-room layout`);
+
+      // Render inside scene and inspect 3D rooms, zero PointLight, and track GPU resources.
+      world.render();
+      assert.ok(lastRenderedScene, `${expectedArchetype}: indoor scene must render`);
+      assert.equal(lastRenderedScene.name, building.name);
+
+      let pointLights = 0;
+      const geometries = new Set();
+      const materials = new Set();
+      lastRenderedScene.traverse((node) => {
+        if (node.isPointLight) pointLights += 1;
+        if (node.geometry) geometries.add(node.geometry);
+        for (const mat of [node.material].flat()) {
+          if (mat) materials.add(mat);
+        }
+      });
+      assert.equal(pointLights, 0, `${expectedArchetype}: indoor scene must contain strictly 0 PointLight`);
+      assert.ok(geometries.size > 0 && materials.size > 0, `${expectedArchetype}: indoor scene must allocate meshes`);
+
+      for (const room of inside.venue.roomLayout.rooms) {
+        assert.ok(
+          lastRenderedScene.getObjectByName(`room-floor-${room.id}`),
+          `${expectedArchetype}: missing 3D floor mesh for room ${room.id}`,
+        );
+      }
+
+      let disposedCount = 0;
+      const expectedDisposals = geometries.size + materials.size;
+      for (const res of [...geometries, ...materials]) {
+        res.addEventListener('dispose', () => { disposedCount += 1; });
+      }
+
+      // Advance past door cooldown and exit; verify GPU resources are released.
+      clockOffsetMs += 600;
+      assert.equal(world.exitVenue(), true, `${expectedArchetype}: exitVenue() must succeed`);
+      assert.equal(world.getVenueInteraction(), null, `${expectedArchetype}: must be outside after exitVenue()`);
+      assert.equal(
+        disposedCount,
+        expectedDisposals,
+        `${expectedArchetype}: exiting venue must dispose every indoor geometry and material`,
+      );
+    } finally {
+      world.dispose();
+    }
+  }
+});
+
+test('world.interact() ignores unnamed or >18m distant OSM buildings', async (t) => {
+  const { canvas, sourceModelFactory } = setupMockDom(t);
+  const buildings = [
+    {
+      id: '800201',
+      name: null,
+      height: 8,
+      polygon: makeRectPolygon(50, 64, 8, 8),
+      assetSource: { schemaVersion: 1, key: 'way/800201', tags: { building: 'yes' } },
+    },
+    {
+      id: '800202',
+      name: '远方写字楼',
+      height: 30,
+      polygon: makeRectPolygon(90, 64, 10, 10),
+      assetSource: { schemaVersion: 1, key: 'way/800202', tags: { building: 'office', office: 'company' } },
+    },
+  ];
+
+  const world = await createWorld({
+    canvas,
+    manifest: {
+      schemaVersion: 1,
+      chunkSize: 128,
+      start: { x: 40, z: 64 },
+      chunks: { '0_0': makeTile(0, 0, 10, buildings) },
+    },
+    rendererFactory: () => createCapturingRenderer(),
+    sourceModelFactory,
+    useWorker: false,
+    useSlicedPipeline: false,
+  });
+  t.after(() => world.dispose());
+
+  const result = world.interact();
+  assert.equal(result.found, false);
+  assert.notEqual(result.venueEntered, true);
+  assert.equal(world.getVenueInteraction(), null);
+});
+
+test('static guard: world.mjs imports createOsmBuildingVenueSpec and preserves zero PointLight / zero rAF', async () => {
+  const source = await readFile(new URL('../src/world.mjs', import.meta.url), 'utf8');
+  assert.match(source, /import\s*\{[^}]*\bcreateOsmBuildingVenueSpec\b[^}]*\}\s*from\s*'\.\/venue-registry\.mjs'/);
+  const forbidden = [...source.matchAll(/\b(?:PointLight|requestAnimationFrame)\s*(?:\?\.\s*)?\(/g)];
+  assert.equal(forbidden.length, 0, 'world.mjs must have zero PointLight and zero requestAnimationFrame calls');
+});

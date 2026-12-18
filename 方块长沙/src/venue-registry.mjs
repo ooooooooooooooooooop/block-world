@@ -1,9 +1,25 @@
 import streetLife from '../data/street-life.json' with { type: 'json' };
 import { DEALERSHIP_LAYOUTS } from './dealership-world.mjs';
 import { RENTAL_SHOPS } from './rental-shop.mjs';
+import {
+  buildChangshaRoomLayout,
+  CHANGSHA_INTERIOR_PROVENANCE,
+} from './changsha-building-interiors.mjs';
 
 const point = (x, z) => Object.freeze({ x, y: 0, z });
+const roundM = value => Math.round(value * 1000) / 1000;
 const anchors = new Map(streetLife.spots.map(spot => [spot.id, spot]));
+
+const ARCHETYPE_VENUE_KIND = Object.freeze({
+  'changsha-old-walkup-2br': 'residential',
+  'changsha-modern-highrise-3br': 'residential',
+  'changsha-riverview-flat': 'residential',
+  'shop-milktea-bar': 'tea',
+  'shop-noodle-house': 'noodles',
+  'shop-convenience-mart': 'convenience',
+  'shop-street-barber': 'barber',
+  'office-tower-lobby': 'office',
+});
 
 function venue(id, kind, name, anchorId, offsetX, offsetZ, {
   width, depth, serviceId, stationId, pickup = false, rentalShop,
@@ -73,4 +89,101 @@ export const VENUE_REGISTRY = Object.freeze(Object.fromEntries(VENUES.map(entry 
 
 export function getVenue(venueId) {
   return Object.hasOwn(VENUE_REGISTRY, venueId) ? VENUE_REGISTRY[venueId] : null;
+}
+
+export function createOsmBuildingVenueSpec({
+  id,
+  buildingName = '',
+  communityName = '',
+  archetypeId,
+  footprintWidthM,
+  footprintDepthM,
+  floorNumber,
+  doorWorld,
+} = {}) {
+  const roomLayout = buildChangshaRoomLayout({
+    archetypeId,
+    footprintWidthM,
+    footprintDepthM,
+    floorNumber,
+    buildingName,
+    communityName,
+  });
+
+  const venueId = typeof id === 'string' && id.trim()
+    ? id.trim()
+    : `osm-${roomLayout.archetypeId}`;
+  const kind = ARCHETYPE_VENUE_KIND[roomLayout.archetypeId] ?? roomLayout.category ?? 'residential';
+  const displayName = roomLayout.buildingName || roomLayout.communityName || roomLayout.nameZh;
+
+  const doorX = Number.isFinite(doorWorld?.x) ? doorWorld.x : 0;
+  const doorZ = Number.isFinite(doorWorld?.z) ? doorWorld.z : 0;
+  const doorYaw = Number.isFinite(doorWorld?.yaw) ? doorWorld.yaw : 0;
+  const door = Object.freeze({ x: doorX, z: doorZ, yaw: doorYaw });
+  const normalizedDoorWorld = Object.freeze(
+    Number.isFinite(doorWorld?.y)
+      ? { x: doorX, y: doorWorld.y, z: doorZ, yaw: doorYaw }
+      : { x: doorX, z: doorZ, yaw: doorYaw },
+  );
+
+  function outdoor(localX, localZ) {
+    return Object.freeze({
+      x: doorX + localX * Math.cos(doorYaw) + localZ * Math.sin(doorYaw),
+      z: doorZ - localX * Math.sin(doorYaw) + localZ * Math.cos(doorYaw),
+    });
+  }
+
+  const width = roomLayout.footprint.widthM;
+  const depth = roomLayout.footprint.depthM;
+  const height = Math.max(...roomLayout.rooms.map(room => room.floorHeightM));
+  const halfW = width / 2;
+  const halfD = depth / 2;
+
+  const entry = roomLayout.entryPoint;
+  const entryRoom = roomLayout.rooms.find(room => room.id === entry.roomId) ?? roomLayout.rooms[0];
+  const entrySpan = entry.edge === 'north' || entry.edge === 'south'
+    ? entryRoom.bounds.depth
+    : entryRoom.bounds.width;
+  const inset = Math.min(0.85, Math.max(0.42, entrySpan * 0.38));
+
+  let ex = entry.x;
+  let ez = entry.z;
+  if (entry.edge === 'north') ez += inset;
+  else if (entry.edge === 'south') ez -= inset;
+  else if (entry.edge === 'west') ex += inset;
+  else if (entry.edge === 'east') ex -= inset;
+
+  const entrance = point(roundM(ex - halfW), roundM(ez - halfD));
+
+  return Object.freeze({
+    id: venueId,
+    kind,
+    category: roomLayout.category,
+    archetypeId: roomLayout.archetypeId,
+    name: displayName,
+    buildingName: roomLayout.buildingName,
+    communityName: roomLayout.communityName,
+    floorNumber: roomLayout.floorNumber,
+    provenance: CHANGSHA_INTERIOR_PROVENANCE,
+    interiorSource: CHANGSHA_INTERIOR_PROVENANCE,
+    estimated: true,
+    portalId: `venue:${venueId}`,
+    door,
+    doorWorld: normalizedDoorWorld,
+    outdoorReturnPoints: Object.freeze([
+      outdoor(0, 1.25),
+      outdoor(-1.25, 1.35),
+      outdoor(1.25, 1.35),
+      outdoor(0, 2.3),
+    ]),
+    interior: Object.freeze({
+      width,
+      depth,
+      height,
+      entrance,
+    }),
+    roomLayout,
+    stations: Object.freeze([]),
+    clerk: null,
+  });
 }

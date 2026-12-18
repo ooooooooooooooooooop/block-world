@@ -10,7 +10,7 @@ import {createStreetOrders} from './street-orders.mjs';
 import {createStreetTricks} from './street-tricks.mjs';
 import {createStreetHorn,createStreetToys} from './street-toys.mjs';
 import {createRiverPlay,RIVER_FISHING_RANGE_M} from './river-play.mjs';
-import {VENUES,getVenue} from './venue-registry.mjs';
+import {VENUES,getVenue,createOsmBuildingVenueSpec} from './venue-registry.mjs';
 import {createVenueInstance,createVenueTransitionController} from './venue-runtime.mjs';
 import {exposeWorldDebug} from './world-debug.mjs';
 import {bikeBodyPoints,classifyRideBand,stepBike,stepScooter} from './bike-motion.mjs';
@@ -2539,7 +2539,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   venueFront.traverse(node=>{node.userData.renderDomain='mutable-slot';});
   scene.add(venueFront);
-  let shownVenue=null;
+  let shownVenue=null,activeVenueSpec=null;
   let venueYaw=0,venuePitch=0;
   const venues=createVenueTransitionController({checkOutdoorSafe:checkVenueLanding,canUsePortal:canUseVenuePortal});
   const streetFx=new THREE.Group();
@@ -4795,23 +4795,143 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return Boolean(venues.instance||fishingV2&&streetKind(streetSpot)==='river-fishing');
   }
 
-  function getVenueInteraction(){
-    if(disposed)return null;
-    const {instance,position}=venues;
-    if(instance){
-      const venue=getVenue(instance.venueId),station=instance.findStation(position);
-      return {venue,inside:true,position,station,atExit:Math.hypot(position.x-instance.entrance.x,
-        position.z-instance.entrance.z)<=1.4};
-    }
-    const at={x:player.x,y:player.groundY,z:player.z};
-    const venue=VENUES.map(entry=>{
+  function findNearbyStaticVenue(at={x:player.x,y:player.groundY,z:player.z}){
+    return VENUES.map(entry=>{
       const {x,z,yaw}=entry.door;
       const dx=at.x-x,dz=at.z-z;
       const outward=dx*Math.sin(yaw)+dz*Math.cos(yaw);
       return {entry,distance:Math.hypot(dx,dz),near:outward>=0&&outward<=2.8&&
         Math.abs(dx*Math.cos(yaw)-dz*Math.sin(yaw))<=1.3};
     }).filter(item=>item.near).sort((a,b)=>a.distance-b.distance)
-      .find(({entry})=>canUseVenuePortal(entry,at))?.entry;
+      .find(({entry})=>canUseVenuePortal(entry,at))?.entry??null;
+  }
+
+  function resolveOsmBuildingArchetype(building){
+    const tags=building?.tags??{};
+    const shop=String(tags.shop??'').toLowerCase();
+    const amenity=String(tags.amenity??'').toLowerCase();
+    const bld=String(tags.building??'').toLowerCase();
+    const residential=String(tags.residential??'').toLowerCase();
+    const office=String(tags.office??'').toLowerCase();
+    const brand=String(tags.brand??'');
+    const name=String(building?.name??'');
+    const label=`${name} ${brand}`;
+    const width=Number.isFinite(Number(building?.footprintWidthM))?Number(building.footprintWidthM):10;
+    const depth=Number.isFinite(Number(building?.footprintDepthM))?Number(building.footprintDepthM):8;
+    const area=width*depth;
+
+    if(/^(hairdresser|barber|beauty|salon)$/.test(shop)
+      ||/^(barber|hairdresser)$/.test(amenity)
+      ||/理发|美发|发廊|造型|剪发|barber|salon/i.test(label)){
+      return 'shop-street-barber';
+    }
+    if(/^(tea|coffee|beverages|bubble_tea|drinks?)$/.test(shop)
+      ||/^(cafe|tea_house|bubble_tea)$/.test(amenity)
+      ||/茶颜|奶茶|茶饮|茶局|饮品|果茶|咖啡|星巴克|瑞幸|蜜雪|古茗|霸王茶姬|喜茶|奈雪|茶百道|\b(?:tea|cafe|coffee)\b/i.test(label)){
+      return 'shop-milktea-bar';
+    }
+    if(/^(restaurant|fast_food|food_court|pub|bar|biergarten|ice_cream)$/.test(amenity)
+      ||/^(bakery|pastry|deli|food|butcher|seafood|confectionery|pasta)$/.test(shop)
+      ||/粉馆|米粉|面馆|饭店|餐馆|餐厅|小吃|烧烤|龙虾|臭豆腐|糖油粑粑|火锅|湘菜|土菜|煲仔|酒家|酒楼|大排档|夜宵|noodle|restaurant/i.test(label)){
+      return 'shop-noodle-house';
+    }
+    if(shop||/便利店|超市|商店|百货|小卖部|生鲜|零食|药房|药店|罗森|全家|7-?11|美宜佳|芙蓉兴盛|步步高|mart|store/i.test(label)){
+      return 'shop-convenience-mart';
+    }
+    if(office){
+      return 'office-tower-lobby';
+    }
+    const isResidential=Boolean(residential)
+      ||/^(apartments|residential|house|detached|terrace|dormitory|semidetached_house|bungalow)$/.test(bld)
+      ||(!/^(office|commercial|retail|hotel|public|civic|government|hospital|university|college|school|industrial|warehouse)$/.test(bld)
+        &&/小区|家园|雅苑|公馆|花苑|花园|公寓|住宅|宿舍|新村|山庄|华府|御府|江湾|江畔|滨江|大平层|天玺|名邸|一品|家属院|老街/.test(name));
+    if(isResidential){
+      if(/江景|临江|滨江|湘江|江畔|江湾|大平层|天玺|御江|江府|江悦|江山|riverview/i.test(name)
+        ||(area>=220&&Math.max(width,depth)>=16)){
+        return 'changsha-riverview-flat';
+      }
+      if(/^(house|detached|terrace|dormitory|semidetached_house|bungalow)$/.test(bld)
+        ||/^(walkup|old|historic|rural|single_family)$/.test(residential)
+        ||/老小区|步梯|宿舍|家属院|新村|老街|[里巷村院]$/.test(name)
+        ||(area<=110&&Math.max(width,depth)<=11.5)){
+        return 'changsha-old-walkup-2br';
+      }
+      return 'changsha-modern-highrise-3br';
+    }
+    if(/^(office|commercial|retail|hotel|public|civic|government|hospital|university|college|school|train_station|transportation|industrial|warehouse)$/.test(bld)
+      ||/^(bank|post_office|police|townhall|courthouse|hospital|clinic|library|cinema|theatre|community_centre|arts_centre|university|school|college)$/.test(amenity)
+      ||/大厦|中心|写字楼|办公楼|广场|商务|金融|银行|酒店|宾馆|医院|学院|大学|大楼|国际|tower|plaza|office|hotel/i.test(label)){
+      return 'office-tower-lobby';
+    }
+    if(area>=240)return 'office-tower-lobby';
+    if(area>110)return 'changsha-modern-highrise-3br';
+    return 'changsha-old-walkup-2br';
+  }
+
+  function resolveOsmBuildingDoorWorld(position){
+    const baseYaw=finite(player.yaw)?player.yaw:0;
+    const yaws=[baseYaw,baseYaw+Math.PI];
+    const offsets=[0.45,0.2,0.05,0];
+    for(const yaw of yaws){
+      const sin=Math.sin(yaw),cos=Math.cos(yaw);
+      for(const dist of offsets){
+        const x=position.x-sin*dist,z=position.z-cos*dist;
+        const floor=walkingSurface(findEntry(x,z),x,z);
+        if(!Number.isFinite(floor)||Math.abs(floor-position.y)>.6)continue;
+        const candidate={door:{x,z,yaw}};
+        if(canUseVenuePortal(candidate,position)){
+          return {x,y:floor,z,yaw};
+        }
+      }
+    }
+    return null;
+  }
+
+  function buildOsmBuildingVenueSpec(building,position){
+    const doorWorld=resolveOsmBuildingDoorWorld(position);
+    if(!doorWorld)return null;
+    const archetypeId=resolveOsmBuildingArchetype(building);
+    const rawKey=String(building.sourceKey||building.id||archetypeId).replace(/[^a-zA-Z0-9_-]+/g,'-');
+    return createOsmBuildingVenueSpec({
+      id:`osm-${rawKey}`,
+      buildingName:building.name||'',
+      communityName:building.tags?.brand||'',
+      archetypeId,
+      footprintWidthM:building.footprintWidthM,
+      footprintDepthM:building.footprintDepthM,
+      doorWorld,
+    });
+  }
+
+  function tryEnterNearbyOsmBuilding(){
+    if(disposed||venues.instance)return null;
+    const position={x:player.x,y:player.groundY,z:player.z};
+    const [building]=getNearbyBuildingDirectory(position.x,position.z,18,1);
+    if(!building)return null;
+    const venue=buildOsmBuildingVenueSpec(building,position);
+    if(!venue||!enterVenue(venue))return null;
+    return {
+      found:false,
+      venueEntered:true,
+      venue,
+      building,
+      archetypeId:venue.archetypeId,
+      portalId:venue.portalId,
+      placeCandidate:null,
+      message:`已进入「${venue.name}」`,
+    };
+  }
+
+  function getVenueInteraction(){
+    if(disposed)return null;
+    const {instance,position}=venues;
+    if(instance){
+      const venue=getVenue(instance.venueId)??activeVenueSpec,station=instance.findStation(position);
+      return {venue,inside:true,position,station,atExit:Math.hypot(position.x-instance.entrance.x,
+        position.z-instance.entrance.z)<=1.4};
+    }
+    const at={x:player.x,y:player.groundY,z:player.z};
+    const venue=findNearbyStaticVenue(at);
     return venue?{venue,inside:false}:null;
   }
 
@@ -4835,21 +4955,28 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     venueCamera.rotation.set(venuePitch,-venueYaw,0,'YXZ');
   }
 
-  function enterVenue(portalId){
+  function enterVenue(portalIdOrVenue){
     const position={x:player.x,y:player.groundY,z:player.z};
-    const ticket=venues.beginEnter({portalId,position,active:true});
+    const dynamicVenue=portalIdOrVenue&&typeof portalIdOrVenue==='object'?portalIdOrVenue:null;
+    const portalId=dynamicVenue?dynamicVenue.portalId:portalIdOrVenue;
+    const ticket=venues.beginEnter(dynamicVenue
+      ?{portalId,venue:dynamicVenue,position,active:true}
+      :{portalId,position,active:true});
     if(!ticket)return false;
     try{
-      if(!venues.completeEnter(ticket,createVenueInstance(THREE,{venueId:ticket.venueId}),position))return false;
+      const instance=createVenueInstance(THREE,dynamicVenue?{venue:dynamicVenue}:{venueId:ticket.venueId});
+      if(!venues.completeEnter(ticket,instance,position))return false;
     }catch(error){
       venues.cancelEnter(ticket);
       console.warn('Venue preparation failed',error);
       return false;
     }
+    const resolvedVenue=dynamicVenue??getVenue(ticket.venueId);
+    activeVenueSpec=resolvedVenue;
     spawnChunkHydrated=true;
     spawnChunkHydratePromise=null;
     travelVersion++;
-    for(const point of [position,...getVenue(ticket.venueId).outdoorReturnPoints]){
+    for(const point of [position,...(resolvedVenue?.outdoorReturnPoints??[])]){
       for(const key of supportChunkKeys(point.x,point.z))if(entries.has(key))venueSupports.add(key);
     }
     stopMovement();
@@ -4862,6 +4989,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function exitVenue(){
     const landing=venues.exit({active:true});
     if(!landing)return false;
+    activeVenueSpec=null;
     venueSupports.clear();
     renderer.renderLists?.dispose();
     Object.assign(player,{...landing,groundY:landing.y,safe:{...landing}});
@@ -4877,7 +5005,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
 
   function venueServicePosition(token){
     if(!venues.validateServiceToken(token))return null;
-    const venue=getVenue(token.venueId);
+    const venue=getVenue(token.venueId)??activeVenueSpec;
+    if(!venue?.anchorId)return null;
     return streetLife.findNearbyStreetLife(venue.door.x,venue.door.z,40)
       .find(spot=>spot.id===venue.anchorId&&Math.abs(spot.y-player.groundY)<1.2)??null;
   }
@@ -8118,7 +8247,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const placeCandidate=getPlaceInteractionCandidate();
     const near=findInteractionNpc();
     if(!near?.namedNpc&&placeCandidate?.place.priorityOverNpc)return {found:false,placeCandidate};
-    if (!near) return {found:false,placeCandidate,message:'走近一位路人，再按 E 打个招呼。'};
+    if (!near) {
+      if (!placeCandidate && !venues.instance && !findNearbyStaticVenue()) {
+        const osmEntered = tryEnterNearbyOsmBuilding();
+        if (osmEntered) return osmEntered;
+      }
+      return {found:false,placeCandidate,message:'走近一位路人，再按 E 打个招呼。'};
+    }
     if(activeConversation&&activeConversation!==npcId(near))endInteraction();
     activeConversation=npcId(near);holdCitizenActivity(near.citizen,'conversation',{kind:'talk',heading:bodyHeading(player.x-near.root.position.x,player.z-near.root.position.z)},near.root.rotation.y);near.behavior=citizenActivity(near.citizen).kind;
     const context=npcEnvironment(near),atWuyi=inWuyi(player.x,player.z);
@@ -8275,6 +8410,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if (disposed) return;
     cancelFishing();
     venues.dispose();
+    activeVenueSpec=null;
     venueSupports.clear();
     venueFront.removeFromParent();
     venueFront.clear();
@@ -8528,16 +8664,20 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const qx = Number(x);
     const qz = Number(z);
     if (!Number.isFinite(qx) || !Number.isFinite(qz)) return [];
-    const radius = Number.isFinite(Number(maxDistanceM)) && Number(maxDistanceM) > 0 ? Number(maxDistanceM) : 28;
+    const radius = Number.isFinite(Number(maxDistanceM)) && Number(maxDistanceM) > 0 ? Math.min(80, Number(maxDistanceM)) : 28;
     const rawLimit = Number(limit);
     const maxResults = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(16, Math.max(1, Math.floor(rawLimit))) : 8;
     const [cx, cz] = toIndex(qx, qz);
     const span = Math.min(2, Math.max(1, Math.ceil(radius / size)));
-    const minGx = Math.floor((qx - radius) / 40);
-    const maxGx = Math.floor((qx + radius) / 40);
-    const minGz = Math.floor((qz - radius) / 40);
-    const maxGz = Math.floor((qz + radius) / 40);
-    const dedup = new Map();
+    const centerGx = Math.floor(qx / 40);
+    const centerGz = Math.floor(qz / 40);
+    const gridSpan = Math.min(2, Math.max(1, Math.ceil(radius / 40)));
+    const minGx = centerGx - gridSpan;
+    const maxGx = centerGx + gridSpan;
+    const minGz = centerGz - gridSpan;
+    const maxGz = centerGz + gridSpan;
+    const results = [];
+    const resultKeys = [];
     for (let dz = -span; dz <= span; dz++) {
       for (let dx = -span; dx <= span; dx++) {
         const entry = entries.get(`${cx + dx}_${cz + dz}`);
@@ -8547,17 +8687,36 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
           for (let gx = minGx; gx <= maxGx; gx++) {
             const bucket = grid.get(`${gx}_${gz}`);
             if (!bucket) continue;
-            for (let i = 0; i < bucket.length; i++) {
+            const bucketLimit = Math.min(bucket.length, 32);
+            for (let i = 0; i < bucketLimit; i++) {
               const b = bucket[i];
               const ddx = qx < b.minX ? b.minX - qx : (qx > b.maxX ? qx - b.maxX : 0);
               const ddz = qz < b.minZ ? b.minZ - qz : (qz > b.maxZ ? qz - b.maxZ : 0);
               const dist = Math.hypot(ddx, ddz);
               if (dist > radius) continue;
-              const dedupKey = b.sourceKey || `${b.chunkKey ?? entry.key}:${b.id}`;
               const roundedDist = Number(dist.toFixed(1));
-              const prev = dedup.get(dedupKey);
-              if (prev && prev.distanceMeters <= roundedDist) continue;
-              dedup.set(dedupKey, {
+              const dedupKey = b.sourceKey || `${b.chunkKey ?? entry.key}:${b.id}`;
+              let existingIdx = -1;
+              for (let j = 0; j < resultKeys.length; j++) {
+                if (resultKeys[j] === dedupKey) {
+                  existingIdx = j;
+                  break;
+                }
+              }
+              if (existingIdx !== -1) {
+                if (results[existingIdx].distanceMeters <= roundedDist) continue;
+                results.splice(existingIdx, 1);
+                resultKeys.splice(existingIdx, 1);
+              } else if (results.length >= maxResults) {
+                const worst = results[results.length - 1];
+                if (
+                  roundedDist > worst.distanceMeters ||
+                  (roundedDist === worst.distanceMeters && b.name.localeCompare(worst.name) >= 0)
+                ) {
+                  continue;
+                }
+              }
+              const item = {
                 id: b.id,
                 sourceKey: b.sourceKey ?? null,
                 name: b.name,
@@ -8567,15 +8726,28 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
                 footprintWidthM: b.footprintWidthM,
                 footprintDepthM: b.footprintDepthM,
                 chunkKey: b.chunkKey ?? entry.key,
-              });
+              };
+              let insertAt = results.length;
+              while (
+                insertAt > 0 &&
+                (roundedDist < results[insertAt - 1].distanceMeters ||
+                  (roundedDist === results[insertAt - 1].distanceMeters &&
+                    b.name.localeCompare(results[insertAt - 1].name) < 0))
+              ) {
+                insertAt--;
+              }
+              results.splice(insertAt, 0, item);
+              resultKeys.splice(insertAt, 0, dedupKey);
+              if (results.length > maxResults) {
+                results.pop();
+                resultKeys.pop();
+              }
             }
           }
         }
       }
     }
-    return [...dedup.values()]
-      .sort((a, b) => a.distanceMeters - b.distanceMeters || a.name.localeCompare(b.name))
-      .slice(0, maxResults);
+    return results;
   }
 
   // Additional queries preserve the published enumerable control surface.

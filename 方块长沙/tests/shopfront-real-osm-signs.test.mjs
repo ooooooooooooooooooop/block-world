@@ -1,0 +1,274 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import * as THREE from 'three';
+import { createAlignedOsmSignGroup } from '../src/shopfront-kit.mjs';
+import { STOREFRONT_PROVENANCE } from '../src/real-storefront-signs.mjs';
+
+const REAL_POIS_PATH = new URL('../data/pois.json', import.meta.url);
+const SHOPFRONT_KIT_PATH = new URL('../src/shopfront-kit.mjs', import.meta.url);
+
+const REAL_POIS_JSON = JSON.parse(fs.readFileSync(REAL_POIS_PATH, 'utf8'));
+const REAL_POI_RECORDS = REAL_POIS_JSON.records;
+const REAL_POI_BY_ID = new Map(REAL_POI_RECORDS.map((r) => [r.id, r]));
+
+test('createAlignedOsmSignGroup builds 3D sign meshes 100% from real data/pois.json with zero fabrication', () => {
+  const chunkBounds = { minX: -4500, maxX: 4500, minZ: -4500, maxZ: 4500 };
+  const originX = 100;
+  const originZ = -200;
+  const sampleGroundY = (wx, wz) => 38.5 + ((wx + wz) * 0.0001);
+
+  const handle = createAlignedOsmSignGroup({
+    THREE,
+    pois: REAL_POIS_JSON,
+    chunkBounds,
+    hour: 19.05,
+    weather: 'clear',
+    maxSigns: 32,
+    originX,
+    originZ,
+    sampleGroundY,
+  });
+
+  assert.ok(handle.group instanceof THREE.Group);
+  assert.equal(handle.provenance, STOREFRONT_PROVENANCE);
+  assert.ok(handle.count > 0 && handle.count <= 32, `expected 1..32 real OSM signs, got ${handle.count}`);
+  assert.equal(handle.signs.length, handle.count);
+
+  const seenIds = new Set();
+  for (const sign of handle.signs) {
+    const source = REAL_POI_BY_ID.get(sign.poiId);
+    assert.ok(source, `emitted sign poiId ${sign.poiId} must exist in real data/pois.json`);
+    assert.equal(sign.displayName, source.name.trim(), '3D sign displayName must match real OSM name verbatim');
+    assert.equal(sign.worldX, source.world.x, 'worldX must match real OSM world.x');
+    assert.equal(sign.worldZ, source.world.z, 'worldZ must match real OSM world.z');
+    assert.equal(sign.provenance, 'osm-poi-aligned');
+    assert.equal(seenIds.has(sign.poiId), false, 'duplicate poiId emitted');
+    seenIds.add(sign.poiId);
+
+    assert.ok(sign.worldX >= chunkBounds.minX && sign.worldX <= chunkBounds.maxX);
+    assert.ok(sign.worldZ >= chunkBounds.minZ && sign.worldZ <= chunkBounds.maxZ);
+
+    assert.ok(sign.mesh instanceof THREE.Mesh);
+    assert.equal(sign.mesh.userData.displayName, source.name.trim());
+    assert.equal(sign.mesh.userData.poiId, sign.poiId);
+    assert.equal(sign.mesh.userData.provenance, 'osm-poi-aligned');
+
+    const expectedGround = sampleGroundY(sign.worldX, sign.worldZ);
+    assert.ok(Math.abs(sign.mesh.position.x - (sign.worldX - originX)) < 1e-6);
+    assert.ok(Math.abs(sign.mesh.position.z - (sign.worldZ - originZ)) < 1e-6);
+    assert.ok(Math.abs(sign.mesh.position.y - (expectedGround + sign.mountHeightM)) < 1e-6);
+  }
+
+  // Zero Light objects anywhere in the scene graph
+  let lightCount = 0;
+  handle.group.traverse((obj) => {
+    if (obj.isLight) lightCount++;
+  });
+  assert.equal(lightCount, 0, '3D sign group must contain zero lights');
+
+  handle.dispose();
+});
+
+test('updateLighting turns signs softly on at 19.05h blue hour, attenuates in rain, and zeroes at 12.0h noon', () => {
+  const handle = createAlignedOsmSignGroup({
+    THREE,
+    pois: REAL_POI_RECORDS,
+    chunkBounds: { minX: -4500, maxX: 4500, minZ: -4500, maxZ: 4500 },
+    hour: 19.05,
+    weather: 'clear',
+    maxSigns: 16,
+  });
+
+  assert.ok(handle.count > 0);
+
+  // 19.05h blue hour clear: softly illuminated
+  const blueClear = handle.updateLighting(19.05, 'clear');
+  assert.equal(blueClear.count, handle.count);
+  assert.ok(blueClear.maxEmissiveIntensity > 0.1 && blueClear.maxEmissiveIntensity <= 0.65);
+
+  const blueClearIntensities = handle.signs.map((s) => {
+    const faceMat = Array.isArray(s.mesh.material) ? s.mesh.material[4] : s.mesh.material;
+    assert.ok(faceMat.emissiveIntensity > 0 && faceMat.emissiveIntensity <= 0.65);
+    assert.equal(faceMat.emissiveIntensity, s.emissiveIntensity);
+    return faceMat.emissiveIntensity;
+  });
+
+  // 19.05h rain: attenuated below clear
+  const blueRain = handle.updateLighting(19.05, 'rain');
+  assert.ok(blueRain.maxEmissiveIntensity > 0 && blueRain.maxEmissiveIntensity < blueClear.maxEmissiveIntensity);
+  handle.signs.forEach((s, idx) => {
+    const faceMat = Array.isArray(s.mesh.material) ? s.mesh.material[4] : s.mesh.material;
+    assert.ok(faceMat.emissiveIntensity < blueClearIntensities[idx]);
+  });
+
+  // 12.0h noon: strictly zero
+  const noon = handle.updateLighting(12.0, 'clear');
+  assert.equal(noon.maxEmissiveIntensity, 0);
+  for (const s of handle.signs) {
+    const faceMat = Array.isArray(s.mesh.material) ? s.mesh.material[4] : s.mesh.material;
+    assert.equal(faceMat.emissiveIntensity, 0, `${s.displayName} must have 0 emissive at 12.0h noon`);
+    assert.equal(s.emissiveIntensity, 0);
+    assert.equal(s.mesh.userData.emissiveIntensity, 0);
+  }
+
+  // Back to 19.05h blue hour: illuminates again
+  const duskAgain = handle.updateLighting(19.05, 'clear');
+  assert.equal(duskAgain.maxEmissiveIntensity, blueClear.maxEmissiveIntensity);
+
+  handle.dispose();
+});
+
+test('CanvasTexture renders antialiased real Chinese text with LinearFilter and releases cleanly on dispose()', () => {
+  const drawnTexts = [];
+  const createdContexts = [];
+
+  const prevDocument = globalThis.document;
+  globalThis.document = {
+    createElement(tag) {
+      if (tag !== 'canvas') return null;
+      const canvas = {
+        width: 0,
+        height: 0,
+        getContext(kind) {
+          if (kind !== '2d') return null;
+          const ctx = {
+            imageSmoothingEnabled: false,
+            imageSmoothingQuality: 'low',
+            fillStyle: '',
+            strokeStyle: '',
+            lineWidth: 1,
+            font: '',
+            textAlign: '',
+            textBaseline: '',
+            shadowColor: '',
+            shadowBlur: 0,
+            shadowOffsetX: 0,
+            shadowOffsetY: 0,
+            createLinearGradient() {
+              return { addColorStop() {} };
+            },
+            fillRect() {},
+            strokeRect() {},
+            measureText(text) {
+              return { width: String(text).length * 48 };
+            },
+            fillText(text) {
+              drawnTexts.push(text);
+            },
+          };
+          createdContexts.push(ctx);
+          return ctx;
+        },
+      };
+      return canvas;
+    },
+  };
+
+  try {
+    const parent = new THREE.Group();
+    const handle = createAlignedOsmSignGroup({
+      THREE,
+      pois: REAL_POI_RECORDS,
+      chunkBounds: { minX: -4500, maxX: 4500, minZ: -4500, maxZ: 4500 },
+      hour: 19.05,
+      weather: 'clear',
+      maxSigns: 12,
+    });
+    parent.add(handle.group);
+
+    assert.ok(handle.count > 0);
+    assert.equal(drawnTexts.length, handle.count);
+    assert.equal(createdContexts.length, handle.count);
+
+    // Every drawn text must match the real OSM displayName verbatim
+    const expectedNames = handle.signs.map((s) => s.displayName);
+    assert.deepEqual(drawnTexts, expectedNames);
+
+    for (const ctx of createdContexts) {
+      assert.equal(ctx.imageSmoothingEnabled, true, 'antialiased canvas rendering must be enabled');
+      assert.equal(ctx.imageSmoothingQuality, 'high');
+    }
+
+    // Track dispose calls on geometries, materials, and CanvasTextures
+    let geoDisposed = 0;
+    let matDisposed = 0;
+    let texDisposed = 0;
+    const patchedGeos = new Set();
+    const patchedMats = new Set();
+    const patchedTexs = new Set();
+
+    for (const s of handle.signs) {
+      const faceMat = Array.isArray(s.mesh.material) ? s.mesh.material[4] : s.mesh.material;
+      assert.ok(faceMat.map instanceof THREE.CanvasTexture, 'sign face must use CanvasTexture');
+      assert.equal(faceMat.emissiveMap, faceMat.map, 'emissiveMap should reuse sign CanvasTexture');
+      assert.equal(faceMat.map.magFilter, THREE.LinearFilter);
+      assert.equal(faceMat.map.minFilter, THREE.LinearFilter);
+      assert.equal(s.mesh.userData.hasCanvasTexture, true);
+
+      if (!patchedGeos.has(s.mesh.geometry)) {
+        patchedGeos.add(s.mesh.geometry);
+        const orig = s.mesh.geometry.dispose.bind(s.mesh.geometry);
+        s.mesh.geometry.dispose = () => { geoDisposed++; orig(); };
+      }
+
+      const mats = Array.isArray(s.mesh.material) ? s.mesh.material : [s.mesh.material];
+      for (const m of mats) {
+        if (!patchedMats.has(m)) {
+          patchedMats.add(m);
+          const orig = m.dispose.bind(m);
+          m.dispose = () => { matDisposed++; orig(); };
+        }
+      }
+
+      if (!patchedTexs.has(faceMat.map)) {
+        patchedTexs.add(faceMat.map);
+        const orig = faceMat.map.dispose.bind(faceMat.map);
+        faceMat.map.dispose = () => { texDisposed++; orig(); };
+      }
+    }
+
+    handle.dispose();
+    assert.equal(handle.group.parent, null, 'group must detach from parent on dispose');
+    assert.equal(handle.group.children.length, 0, 'group children must be cleared on dispose');
+    assert.equal(geoDisposed, patchedGeos.size, 'all geometries must be disposed');
+    assert.equal(matDisposed, patchedMats.size, 'all materials must be disposed');
+    assert.equal(texDisposed, patchedTexs.size, 'all CanvasTextures must be disposed');
+
+    // Idempotent second dispose & safe post-dispose updateLighting
+    assert.doesNotThrow(() => handle.dispose());
+    const afterDispose = handle.updateLighting(19.05, 'clear');
+    assert.equal(afterDispose.count, 0);
+  } finally {
+    if (prevDocument === undefined) {
+      delete globalThis.document;
+    } else {
+      globalThis.document = prevDocument;
+    }
+  }
+});
+
+test('createAlignedOsmSignGroup rejects unverified, estimated, and fabricated POIs with zero signs', () => {
+  const handle = createAlignedOsmSignGroup({
+    THREE,
+    pois: [
+      { id: 'fake-1', name: '虚构茶饮店', world: { x: 10, z: 20 } },
+      { id: 'node/888001', name: '估算茶馆', world: { x: 40, z: 50 }, source: 'osm', estimated: true },
+      { id: 'node/888002', name: '虚构粉店', world: { x: 80, z: 90 }, osmId: 888002, fabricated: true },
+    ],
+    hour: 19.05,
+    weather: 'clear',
+    maxSigns: 16,
+  });
+
+  assert.equal(handle.count, 0);
+  assert.equal(handle.signs.length, 0);
+  assert.equal(handle.group.children.length, 0);
+  handle.dispose();
+});
+
+test('source guard: zero PointLight and zero requestAnimationFrame in src/shopfront-kit.mjs', () => {
+  const source = fs.readFileSync(SHOPFRONT_KIT_PATH, 'utf8');
+  assert.equal(/\bPointLight\b/.test(source), false, 'shopfront-kit.mjs must contain zero PointLight');
+  assert.equal(/\brequestAnimationFrame\b/.test(source), false, 'shopfront-kit.mjs must contain zero requestAnimationFrame');
+});
