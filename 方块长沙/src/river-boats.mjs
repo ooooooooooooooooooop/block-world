@@ -10,6 +10,56 @@ const glowThreshold = .02;
 const wakeWidth = 18;
 const wakeSeconds = 7;
 
+const clamp01 = (v) => (v <= 0 ? 0 : v >= 1 ? 1 : v);
+const smoothstep01 = (e0, e1, x) => {
+  const t = clamp01((x - e0) / (e1 - e0));
+  return t * t * (3 - 2 * t);
+};
+
+// Blue-hour (18.5-19.5h) to deep-night lighting curve for Xiangjiang river boats.
+// Pure InstancedMesh HDR color scalars & shader-masked cabin windows (zero dynamic lights / zero rAF).
+export function evaluateRiverBoatLightingCurve(sample) {
+  const rawGlow = Number(sample?.glow?.boat);
+  const baseGlow = Number.isFinite(rawGlow) ? clamp01(rawGlow) : 0;
+  if (baseGlow <= glowThreshold) {
+    return {
+      active: false,
+      baseGlow: 0,
+      blueHourBoost: 0,
+      deckGlow: 0,
+      navGlow: 0,
+      cabinWindowGlow: 0,
+    };
+  }
+  const hourRaw = Number(sample?.hour);
+  const hasHour = Number.isFinite(hourRaw);
+  const hour = hasHour ? ((hourRaw % 24) + 24) % 24 : null;
+
+  let blueHourBoost = 0;
+  if (hour !== null) {
+    if (hour >= 17.5 && hour <= 24) {
+      blueHourBoost = smoothstep01(18.0, 19.15, hour);
+    } else if (hour < 6.0) {
+      blueHourBoost = 1 - smoothstep01(4.75, 5.75, hour);
+    }
+  } else {
+    blueHourBoost = smoothstep01(0.45, 0.9, baseGlow);
+  }
+
+  const deckResponse = Math.pow(baseGlow, 0.78);
+  const navResponse = Math.pow(baseGlow, 0.62);
+  const cabinResponse = Math.pow(baseGlow, 0.85);
+
+  return {
+    active: true,
+    baseGlow,
+    blueHourBoost: +blueHourBoost.toFixed(4),
+    deckGlow: +(deckResponse * (1.28 + 0.97 * blueHourBoost)).toFixed(4),
+    navGlow: +(navResponse * (1.55 + 1.0 * blueHourBoost)).toFixed(4),
+    cabinWindowGlow: +(cabinResponse * (0.85 + 0.8 * blueHourBoost)).toFixed(4),
+  };
+}
+
 function createWakeBatch() {
   const geometry=new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2);
   geometry.setAttribute('shoreFade',new THREE.InstancedBufferAttribute(
@@ -217,29 +267,40 @@ const BOAT_DETAIL_MODELS=[detailModel(true),detailModel(false)];
 export const RIVER_BOAT_MAX_MOTION=motion.rain;
 
 function shadeBoatSurface(material,cabin){
+  const cabinWindowUniform = cabin ? { value: 0 } : null;
+  if (cabin) material.userData.cabinWindowUniform = cabinWindowUniform;
   material.onBeforeCompile=shader=>{
+    if (cabin) shader.uniforms.uCabinWindowGlow = cabinWindowUniform;
     shader.vertexShader=shader.vertexShader
       .replace('#include <common>','#include <common>\nvarying vec3 vBoatBox;\nvarying float vBoatPartHeight;')
       .replace('#include <begin_vertex>','#include <begin_vertex>\nvBoatBox = position;\nvBoatPartHeight = length(instanceMatrix[1].xyz);');
     shader.fragmentShader=shader.fragmentShader
-      .replace('#include <common>','#include <common>\nvarying vec3 vBoatBox;\nvarying float vBoatPartHeight;')
+      .replace('#include <common>',`#include <common>\nvarying vec3 vBoatBox;\nvarying float vBoatPartHeight;${cabin ? '\nuniform float uCabinWindowGlow;' : ''}`)
       .replace('#include <color_fragment>',`#include <color_fragment>
         ${cabin?`
           float side = step(0.49, abs(vBoatBox.x)) * step(0.9, vBoatPartHeight);
           float band = step(0.06, vBoatBox.y) * (1.0 - step(0.45, vBoatBox.y));
           float pane = step(0.13, fract((vBoatBox.z + 0.5) * 5.0)) * (1.0 - step(0.84, abs(vBoatBox.z) * 2.0));
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.064, 0.13, 0.16), side * band * pane);
+          float boatWindowMask = side * band * pane;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.064, 0.13, 0.16), boatWindowMask);
         `:`
           float waterline = smoothstep(-0.34, -0.17, vBoatBox.y);
           diffuseColor.rgb *= mix(0.49, 1.0, mix(1.0, waterline, step(0.9, vBoatPartHeight)));
         `}`);
+    if (cabin) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+          totalEmissiveRadiance += vec3(1.0, 0.74, 0.36) * boatWindowMask * uCabinWindowGlow;`
+      );
+    }
   };
   material.customProgramCacheKey=()=>cabin?'river-cabin-panes':'river-hull-waterline';
 }
 
 export function createRiverBoatSystem({worldRoot,routePlan,quality='medium',enabled=true}) {
   let time='day', weather='clear', seconds=0, visible=0, disposed=false;
-  let continuous=false, glow=0;
+  let continuous=false, glow=0, deckGlow=0, navGlow=0, cabinGlow=0;
   let preset=presets[quality]??presets.medium;
   const batches=[], boats=[];
   let root, geometry, hullGeometry, wake;
@@ -336,7 +397,9 @@ export function createRiverBoatSystem({worldRoot,routePlan,quality='medium',enab
         item.scale.set(w,h,l);
         item.updateMatrix();
         mesh.setMatrixAt(index,matrix.multiplyMatrices(carrier.matrix,item.matrix));
-        mesh.setColorAt(index,tint.setHex(color).multiplyScalar(batch>=2&&!continuous&&time==='sunset'?.65:1));
+        const deckShimmer = batch === 2 ? 0.96 + 0.04 * Math.sin(seconds * 1.15 + boat.phase) : 1;
+        const sunsetScale = batch >= 2 && !continuous && time === 'sunset' ? 0.72 : 1;
+        mesh.setColorAt(index,tint.setHex(color).multiplyScalar(deckShimmer * sunsetScale));
       }
       if(preset!==presets.low&&boat.route.speed>0)addWake(boat,station,renderOriginX,renderOriginZ,loadedEntries);
     }
@@ -362,19 +425,46 @@ export function createRiverBoatSystem({worldRoot,routePlan,quality='medium',enab
     setTime(mode){
       if(!['day','sunset','night'].includes(mode))return;
       continuous=false;time=mode;
-      for(const mesh of batches.slice(2))mesh.material.color.setScalar(1);
+      const presetCurve = mode === 'night'
+        ? { deck: 2.25, nav: 2.55, cabin: 1.65 }
+        : mode === 'sunset'
+          ? { deck: 1.15, nav: 1.35, cabin: 0.55 }
+          : { deck: 0, nav: 0, cabin: 0 };
+      deckGlow = presetCurve.deck;
+      navGlow = presetCurve.nav;
+      cabinGlow = presetCurve.cabin;
+      if(batches.length>=4){
+        batches[1].material.emissiveIntensity=cabinGlow;
+        if(batches[1].material.userData.cabinWindowUniform){
+          batches[1].material.userData.cabinWindowUniform.value=cabinGlow;
+        }
+        batches[2].material.color.setScalar(mode==='day'?1:deckGlow);
+        batches[3].material.color.setScalar(mode==='day'?1:navGlow);
+      }
       if(time==='day')clearLights();
     },
     setLightingSample(sample){
-      continuous=true;time=sample.time;
-      glow=sample.glow.boat;
-      for(let i=2;i<batches.length;i++)batches[i].material.color.setScalar(glow);
-      if(glow<=glowThreshold)clearLights();
+      continuous=true;time=sample?.time??'day';
+      const curve=evaluateRiverBoatLightingCurve(sample);
+      glow=curve.baseGlow;
+      deckGlow=curve.deckGlow;
+      navGlow=curve.navGlow;
+      cabinGlow=curve.cabinWindowGlow;
+      if(batches.length>=4){
+        batches[1].material.emissiveIntensity=cabinGlow;
+        if(batches[1].material.userData.cabinWindowUniform){
+          batches[1].material.userData.cabinWindowUniform.value=cabinGlow;
+        }
+        batches[2].material.color.setScalar(deckGlow);
+        batches[3].material.color.setScalar(navGlow);
+      }
+      if(!curve.active)clearLights();
     },
     setWeather(mode){weather=mode;},
     evidence(){return {enabled,estimated:true,visible,seconds,capacity:preset[0],range:preset[1],
       routes:routePlan.routes.map(({id,length,piers})=>({id,length,piers,estimated:true})),
       batches:batches.map(m=>({name:m.name,count:m.count,visible:m.visible})),
+      lighting:{deckGlow,navGlow,cabinWindowGlow:cabinGlow},
       wakes:wake?.count??0,
       drawCalls:batches.filter(m=>m.visible).length+Number(wake?.visible??false)};},
     dispose(){
