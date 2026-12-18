@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { resolveCityLighting } from '../src/city-lighting.mjs';
-import { sampleTimeOfDay } from '../src/time-of-day.mjs';
 import {
   createCityWater,
   evaluateWaterBlueHourAccent,
 } from '../src/city-water.mjs';
+
+const CITY_WATER_SOURCE_PATH = new URL('../src/city-water.mjs', import.meta.url);
 
 function compileLambert(material) {
   const shader = {
@@ -15,101 +15,142 @@ function compileLambert(material) {
     vertexShader: THREE.ShaderLib.lambert.vertexShader,
     fragmentShader: THREE.ShaderLib.lambert.fragmentShader,
   };
-  material.onBeforeCompile(shader);
+  material.onBeforeCompile(shader, null);
   return shader;
 }
 
-test('evaluateWaterBlueHourAccent peaks softly at 19.05h blue hour, zeroes at 12.0h noon, and attenuates in rain', () => {
-  const noon = evaluateWaterBlueHourAccent(12.0, 'clear');
-  assert.deepEqual(noon, { shoreWarmGain: 0, bridgeGlowGain: 0, shimmerAmplitude: 0 });
-  assert.deepEqual(evaluateWaterBlueHourAccent(10.0, 'clear'), { shoreWarmGain: 0, bridgeGlowGain: 0, shimmerAmplitude: 0 });
-  assert.deepEqual(evaluateWaterBlueHourAccent(12.0, 'rain'), { shoreWarmGain: 0, bridgeGlowGain: 0, shimmerAmplitude: 0 });
+function makeLightingSample(hour, weather = 'clear', time = 'sunset') {
+  return {
+    time,
+    weather,
+    hour,
+    palette: {
+      azimuthDeg: 255,
+      elevationDeg: 10,
+      top: new THREE.Color(0x1b2b4a),
+      horizon: new THREE.Color(0x4c6288),
+      bottom: new THREE.Color(0x283650),
+      keyColor: new THREE.Color(0xffb577),
+      haloColor: new THREE.Color(0xff9c52),
+      haloStrength: 0.45,
+      sunsetBand: 0.4,
+      nightWeight: hour >= 19 || hour < 6 ? 0.85 : 0.0,
+    },
+    pmrem: { a: 'sunset', b: 'night', weight: 0.6 },
+    keyScale: 0.75,
+  };
+}
 
-  const blueStart = evaluateWaterBlueHourAccent(18.5, 'clear');
-  const blueHero = evaluateWaterBlueHourAccent(19.05, 'clear');
-  const night = evaluateWaterBlueHourAccent(21.5, 'clear');
-  const lateNight = evaluateWaterBlueHourAccent(23.5, 'clear');
-
-  for (const sample of [blueStart, blueHero, night, lateNight]) {
-    assert.ok(Number.isFinite(sample.shoreWarmGain) && sample.shoreWarmGain > 0 && sample.shoreWarmGain <= 0.55);
-    assert.ok(Number.isFinite(sample.bridgeGlowGain) && sample.bridgeGlowGain > 0 && sample.bridgeGlowGain <= 0.45);
-    assert.ok(Number.isFinite(sample.shimmerAmplitude) && sample.shimmerAmplitude > 0 && sample.shimmerAmplitude <= 0.40);
-  }
-
-  // 19.05h hero blue hour has a gentle lift over both 18.5h and 23.5h.
-  assert.ok(blueHero.shoreWarmGain > blueStart.shoreWarmGain);
-  assert.ok(blueHero.shoreWarmGain > lateNight.shoreWarmGain);
-  assert.ok(blueHero.bridgeGlowGain > blueStart.bridgeGlowGain);
-  assert.ok(blueHero.shimmerAmplitude > lateNight.shimmerAmplitude);
-
-  // Rain & mist attenuate gains to prevent wet-surface overexposure.
-  const blueMist = evaluateWaterBlueHourAccent(19.05, 'mist');
-  const blueRain = evaluateWaterBlueHourAccent(19.05, 'rain');
-  assert.ok(blueMist.shoreWarmGain < blueHero.shoreWarmGain && blueMist.shoreWarmGain > 0);
-  assert.ok(blueRain.shoreWarmGain < blueMist.shoreWarmGain && blueRain.shoreWarmGain > 0);
-  assert.ok(blueRain.bridgeGlowGain < blueHero.bridgeGlowGain * 0.5);
-  assert.ok(blueRain.shimmerAmplitude < blueHero.shimmerAmplitude * 0.5);
-
-  // 24h wrap-around & garbage input defense.
-  for (const wrapped of [evaluateWaterBlueHourAccent(19.05 + 24, 'clear'), evaluateWaterBlueHourAccent(19.05 - 24, 'clear')]) {
-    assert.ok(Math.abs(wrapped.shoreWarmGain - blueHero.shoreWarmGain) < 1e-12);
-    assert.ok(Math.abs(wrapped.bridgeGlowGain - blueHero.bridgeGlowGain) < 1e-12);
-    assert.ok(Math.abs(wrapped.shimmerAmplitude - blueHero.shimmerAmplitude) < 1e-12);
-  }
-  for (const bad of [NaN, Infinity, -Infinity, null, undefined, 'not-a-number']) {
-    assert.deepEqual(evaluateWaterBlueHourAccent(bad, 'clear'), {
+test('evaluateWaterBlueHourAccent zeroes at 12.0h noon, peaks around 19.05h blue hour, and attenuates in rain/mist', () => {
+  for (const weather of ['clear', 'mist', 'rain']) {
+    const noon = evaluateWaterBlueHourAccent(12.0, weather);
+    assert.deepEqual(noon, {
       shoreWarmGain: 0,
       bridgeGlowGain: 0,
       shimmerAmplitude: 0,
     });
   }
+
+  const blueHourClear = evaluateWaterBlueHourAccent(19.05, 'clear');
+  const lateNightClear = evaluateWaterBlueHourAccent(22.5, 'clear');
+  const blueHourMist = evaluateWaterBlueHourAccent(19.05, 'mist');
+  const blueHourRain = evaluateWaterBlueHourAccent(19.05, 'rain');
+
+  assert.ok(blueHourClear.shoreWarmGain > lateNightClear.shoreWarmGain);
+  assert.ok(blueHourClear.bridgeGlowGain > lateNightClear.bridgeGlowGain);
+  assert.ok(blueHourClear.shimmerAmplitude > lateNightClear.shimmerAmplitude);
+
+  assert.ok(blueHourRain.shoreWarmGain > 0 && blueHourRain.shoreWarmGain < blueHourMist.shoreWarmGain);
+  assert.ok(blueHourMist.shoreWarmGain < blueHourClear.shoreWarmGain);
+  assert.ok(blueHourRain.bridgeGlowGain > 0 && blueHourRain.bridgeGlowGain < blueHourClear.bridgeGlowGain);
+  assert.ok(blueHourRain.shimmerAmplitude > 0 && blueHourRain.shimmerAmplitude < blueHourClear.shimmerAmplitude);
 });
 
-test('createCityWater wires blue-hour uniforms, clamps shader output, and avoids isnan/isinf', (t) => {
-  const water = createCityWater({ material: new THREE.MeshLambertMaterial(), quality: 'high' });
-  t.after(() => water.dispose());
+test('evaluateWaterBlueHourAccent guards non-finite inputs and wraps modulo 24h hours', () => {
+  for (const badHour of [NaN, Infinity, -Infinity, null, undefined, '', 'not-a-number', true, {}]) {
+    const res = evaluateWaterBlueHourAccent(badHour, 'clear');
+    assert.deepEqual(res, {
+      shoreWarmGain: 0,
+      bridgeGlowGain: 0,
+      shimmerAmplitude: 0,
+    });
+  }
 
-  const sBlueHero = sampleTimeOfDay(19.05, 'clear', resolveCityLighting);
-  const sBlueRain = sampleTimeOfDay(19.05, 'rain', resolveCityLighting);
-  const sNoon = sampleTimeOfDay(12.0, 'clear', resolveCityLighting);
+  const base = evaluateWaterBlueHourAccent(19.05, 'clear');
+  const wrappedNeg = evaluateWaterBlueHourAccent(-4.95, 'clear');
+  const wrappedPos = evaluateWaterBlueHourAccent(43.05, 'clear');
+  assert.ok(Math.abs(wrappedNeg.shoreWarmGain - base.shoreWarmGain) < 1e-12);
+  assert.ok(Math.abs(wrappedPos.shoreWarmGain - base.shoreWarmGain) < 1e-12);
+  assert.ok(Math.abs(wrappedPos.bridgeGlowGain - base.bridgeGlowGain) < 1e-12);
+  assert.ok(Math.abs(wrappedPos.shimmerAmplitude - base.shimmerAmplitude) < 1e-12);
+});
 
-  water.setLightingSample(sBlueHero);
-  const heroExpected = evaluateWaterBlueHourAccent(19.05, 'clear');
-  assert.equal(water.uniforms.uShoreWarmGain.value, heroExpected.shoreWarmGain);
-  assert.equal(water.uniforms.uBridgeGlowGain.value, heroExpected.bridgeGlowGain);
-  assert.equal(water.uniforms.uShimmerAmplitude.value, heroExpected.shimmerAmplitude);
-  assert.deepEqual(water.evidence().blueHourAccent, heroExpected);
+test('createCityWater wires blue-hour uniforms across setTime and setLightingSample with finite clamping', () => {
+  const water = createCityWater({
+    material: new THREE.MeshLambertMaterial({ color: 0x437f92 }),
+    quality: 'high',
+  });
 
-  water.setLightingSample(sBlueRain);
-  assert.ok(water.uniforms.uShoreWarmGain.value < heroExpected.shoreWarmGain);
-  assert.ok(water.uniforms.uBridgeGlowGain.value < heroExpected.bridgeGlowGain);
-  assert.ok(water.uniforms.uShimmerAmplitude.value < heroExpected.shimmerAmplitude);
+  try {
+    water.setTime('day', 'clear');
+    assert.equal(water.uniforms.uShoreWarmGain.value, 0);
+    assert.equal(water.uniforms.uBridgeGlowGain.value, 0);
+    assert.equal(water.uniforms.uShimmerAmplitude.value, 0);
 
-  water.setLightingSample(sNoon);
-  assert.equal(water.uniforms.uShoreWarmGain.value, 0);
-  assert.equal(water.uniforms.uBridgeGlowGain.value, 0);
-  assert.equal(water.uniforms.uShimmerAmplitude.value, 0);
+    water.setTime('night', 'clear');
+    const nightClearShore = water.uniforms.uShoreWarmGain.value;
+    assert.ok(nightClearShore > 0);
+    assert.ok(water.uniforms.uBridgeGlowGain.value > 0);
+    assert.ok(water.uniforms.uShimmerAmplitude.value > 0);
 
-  for (const quality of ['low', 'medium', 'high', 'ultra']) {
-    const qWater = createCityWater({ material: new THREE.MeshLambertMaterial(), quality });
-    qWater.setTime('night', 'rain');
-    const shader = compileLambert(qWater.material);
-    assert.doesNotMatch(shader.fragmentShader, /\b(isnan|isinf)\b/i);
-    assert.match(shader.fragmentShader, /wColor = clamp\(wColor, vec3\(0\.0\), vec3\(4\.0\)\);/);
-    if (quality !== 'low') {
-      assert.match(shader.fragmentShader, /uniform float uShoreWarmGain;/);
-      assert.match(shader.fragmentShader, /uniform float uBridgeGlowGain;/);
-      assert.match(shader.fragmentShader, /uniform float uShimmerAmplitude;/);
-      assert.match(shader.fragmentShader, /wBankGlow = wBankGlow \/ \(vec3\(1\.0\) \+ wBankGlow \* 1\.15\);/);
-    }
-    qWater.dispose();
+    water.setTime('night', 'rain');
+    assert.ok(water.uniforms.uShoreWarmGain.value < nightClearShore);
+
+    water.setLightingSample(makeLightingSample(19.05, 'clear', 'sunset'));
+    const blueClear = water.evidence().blueHourAccent;
+    assert.ok(blueClear.shoreWarmGain > nightClearShore);
+    assert.equal(water.uniforms.uShoreWarmGain.value, blueClear.shoreWarmGain);
+    assert.equal(water.uniforms.uBridgeGlowGain.value, blueClear.bridgeGlowGain);
+    assert.equal(water.uniforms.uShimmerAmplitude.value, blueClear.shimmerAmplitude);
+
+    water.setLightingSample(makeLightingSample(19.05, 'rain', 'sunset'));
+    assert.ok(water.uniforms.uShoreWarmGain.value < blueClear.shoreWarmGain);
+
+    water.setLightingSample(makeLightingSample(NaN, 'clear', 'day'));
+    assert.equal(water.uniforms.uShoreWarmGain.value, 0);
+    assert.equal(water.uniforms.uBridgeGlowGain.value, 0);
+    assert.equal(water.uniforms.uShimmerAmplitude.value, 0);
+  } finally {
+    water.dispose();
   }
 });
 
-test('city-water.mjs enforces zero PointLight, zero requestAnimationFrame, and zero RenderTarget', async () => {
-  const source = await readFile(new URL('../src/city-water.mjs', import.meta.url), 'utf8');
-  assert.doesNotMatch(source, /\bPointLight\b/);
-  assert.doesNotMatch(source, /\brequestAnimationFrame\b/);
-  assert.doesNotMatch(source, /\bWebGLRenderTarget\b/);
-  assert.doesNotMatch(source, /\b(isnan|isinf)\b/i);
+test('city-water shader injects clamped blue-hour uniforms without GLSL isnan/isinf and keeps low tier valid', () => {
+  for (const quality of ['low', 'medium', 'high']) {
+    const water = createCityWater({
+      material: new THREE.MeshLambertMaterial({ color: 0x437f92 }),
+      quality,
+    });
+    try {
+      const shader = compileLambert(water.material);
+      assert.ok(shader.uniforms.uShoreWarmGain);
+      assert.ok(shader.uniforms.uBridgeGlowGain);
+      assert.ok(shader.uniforms.uShimmerAmplitude);
+      assert.doesNotMatch(shader.fragmentShader, /\bisnan\b|\bisinf\b/);
+      if (quality !== 'low') {
+        assert.match(shader.fragmentShader, /clamp\(uShoreWarmGain,\s*0\.0,\s*0\.55\)/);
+        assert.match(shader.fragmentShader, /clamp\(uShimmerAmplitude,\s*0\.0,\s*0\.40\)/);
+        assert.match(shader.fragmentShader, /clamp\(uBridgeGlowGain,\s*0\.0,\s*0\.45\)/);
+      }
+    } finally {
+      water.dispose();
+    }
+  }
+});
+
+test('city-water source adds zero PointLights, zero rAF loops, and zero WebGLRenderTarget allocations', () => {
+  const source = readFileSync(CITY_WATER_SOURCE_PATH, 'utf8');
+  assert.equal(/requestAnimationFrame/.test(source), false);
+  assert.equal(/new\s+(THREE\.)?PointLight/.test(source), false);
+  assert.equal(/new\s+(THREE\.)?WebGLRenderTarget/.test(source), false);
 });

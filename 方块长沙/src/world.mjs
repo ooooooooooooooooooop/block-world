@@ -1128,7 +1128,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     streetLife[name]=(...args)=>Object.freeze(query(...args).filter(p=>entries.has(p.chunkKey??keyAt(p.x,p.z))));
   }
   const environmentSource=validateEnvironmentCatalog(environmentObjects,manifest);
-  if(manifest.buildingExteriors&&(!exteriorCatalog||exteriorCatalog.chunksSha256!==manifest.buildingExteriors.chunksSha256))throw new TypeError('建筑表面资料与当前地图版本不一致，请重新生成表面计划。');
+  const exteriorChunksSha256=exteriorCatalog?.chunksSha256??buildingExteriorResolver?.index?.chunksSha256??null;
+  if(manifest.buildingExteriors&&(!exteriorChunksSha256||exteriorChunksSha256!==manifest.buildingExteriors.chunksSha256))throw new TypeError('建筑表面资料与当前地图版本不一致，请重新生成表面计划。');
   const size = Number(manifest.chunkSize) || 1024;
   const terrainGrading=manifest.terrain?.grading??null;
   const roadHeightDatum=manifest.roadSections?.heightDatum??null;

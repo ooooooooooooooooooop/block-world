@@ -222,6 +222,7 @@ export function createChunkedBuildingExteriorResolver(config={},options={}){
   }
  };
  return{
+  index:Object.freeze({...index,chunkKeys:Object.freeze([...index.chunkKeys])}),
   hasChunk:chunkKey=>knownChunks.has(chunkKey),
   isChunkLoaded:chunkKey=>loadedChunks.has(chunkKey),
   async ensureChunk(chunkKey){
