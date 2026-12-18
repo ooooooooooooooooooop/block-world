@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createBikeModel } from './bike-model.mjs';
 import { createScooterModel } from './scooter-model.mjs';
 import { vehicleSpec } from './vehicle-contract.mjs';
+import { createVehicleFeedbackFx } from './vehicle-feedback-fx.mjs';
 import { createWedgeGeometry } from './voxel-wedge.mjs';
 
 const dark = 0x283039, rubber = 0x23262b, metal = 0xaab8bd;
@@ -815,7 +816,7 @@ function createVoxelModel(spec) {
   }
 
   update();
-  return { root, update, setLoadout, dispose() {
+  return { root, frame, geometry, lampParts: lamps, update, setLoadout, dispose() {
     root.clear();
     batches.forEach(mesh => mesh.dispose());
     geometry.dispose();
@@ -858,6 +859,27 @@ export function createVehicleModel(vehicleId, { loadout } = {}) {
   if (vehicleId === 'bike' || vehicleId === 'scooter') fitLegacyModel(visual, model, spec.dimensions);
   visual.add(model.root);
   root.add(visual);
+  const isLegacy = vehicleId === 'bike' || vehicleId === 'scooter';
+  const fxGround = isLegacy ? new THREE.Group() : visual;
+  if (isLegacy) {
+    fxGround.name = 'fx-ground';
+    fxGround.scale.set(1 / visual.scale.x, 1 / visual.scale.y, 1 / visual.scale.z);
+    fxGround.position.y = -visual.position.y / visual.scale.y;
+    visual.add(fxGround);
+  }
+  let sharedGeometry = model.geometry;
+  if (!sharedGeometry) {
+    model.root.traverse(node => {
+      if (!sharedGeometry && node.isMesh && node.geometry?.type === 'BoxGeometry') sharedGeometry = node.geometry;
+    });
+  }
+  const feedbackFx = createVehicleFeedbackFx({
+    spec,
+    bodyParent: model.frame ?? fxGround,
+    groundParent: fxGround,
+    sharedGeometry,
+    lampParts: model.lampParts,
+  });
   let disposed = false;
 
   // The shared bike has faceted tires and rotates its whole model when leaning.
@@ -880,8 +902,11 @@ export function createVehicleModel(vehicleId, { loadout } = {}) {
 
   function update(pose) {
     if (disposed) return;
-    model.update(parked.parent ? { ...pose, distance: 0, steer: 0, lean: 0, pitch: 0, speed: 0 } : pose);
+    const isParked = Boolean(parked.parent);
+    model.update(isParked ? { ...pose, distance: 0, steer: 0, lean: 0, pitch: 0, speed: 0 } : pose);
     groundBike();
+    if (isLegacy) fxGround.position.y = -visual.position.y / visual.scale.y;
+    feedbackFx.update(pose, { parked: isParked });
   }
 
   function park() {
@@ -894,6 +919,7 @@ export function createVehicleModel(vehicleId, { loadout } = {}) {
     parked.rotation.y = root.rotation.y;
     root.parent.add(parked);
     parked.add(visual);
+    feedbackFx.update({}, { parked: true });
   }
 
   function unpark() {
@@ -911,6 +937,7 @@ export function createVehicleModel(vehicleId, { loadout } = {}) {
     if (disposed) return;
     unpark();
     disposed = true;
+    feedbackFx.dispose();
     model.dispose();
     visual.clear();
     root.clear();
@@ -918,5 +945,15 @@ export function createVehicleModel(vehicleId, { loadout } = {}) {
   }
 
   setLoadout(loadout);
-  return { vehicleId, chassis: spec.chassis, root, update, park, unpark, setLoadout, dispose };
+  return {
+    vehicleId,
+    chassis: spec.chassis,
+    root,
+    update,
+    park,
+    unpark,
+    setLoadout,
+    getFeedbackState: feedbackFx.getState,
+    dispose,
+  };
 }

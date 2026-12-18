@@ -88,7 +88,6 @@ function makeWorldOptions(t, extra = {}) {
     manifest,
     rendererFactory: () => makeRenderer(extra.onRender),
     sourceModelFactory,
-    quality: extra.quality ?? 'medium',
     visualDetails: extra.visualDetails,
   };
 }
@@ -101,8 +100,8 @@ function countMeshes(root) {
   return count;
 }
 
-test('Wave 6 API methods are non-enumerable and DrawCall guards hold at default medium tier', async (t) => {
-  const world = await createWorld(makeWorldOptions(t, { quality: 'medium' }));
+test('Wave 6 API methods are non-enumerable and DrawCall guards hold on medium tier', async (t) => {
+  const world = await createWorld(makeWorldOptions(t));
   t.after(() => world.dispose());
 
   // Non-enumerable API contract
@@ -120,6 +119,10 @@ test('Wave 6 API methods are non-enumerable and DrawCall guards hold at default 
   const w6 = world.debug.wave6;
   assert.ok(w6, 'world.debug.wave6 should be exposed');
 
+  // Desktop defaults to high tier where seasonal ecology is enabled; switching to medium disables it
+  assert.equal(w6.seasonalEcology.root.visible, true, 'seasonal ecology enabled on desktop default high tier');
+  world.setQuality('medium');
+
   // Daytime non-show window (Wednesday 14:00 CST = 06:00 UTC)
   w6.setDate(new Date('2026-06-17T06:00:00Z'));
   world.update(0.05);
@@ -128,8 +131,8 @@ test('Wave 6 API methods are non-enumerable and DrawCall guards hold at default 
   assert.equal(w6.fireworks.root.visible, false, 'fireworks hidden outside show window');
   assert.ok(w6.fireworks.root.parent, 'fireworks mounted under worldRoot');
 
-  // WP-27: Seasonal ecology must be hidden on medium tier by default (0 DrawCall)
-  assert.equal(w6.seasonalEcology.root.visible, false, 'seasonal ecology hidden on medium tier by default');
+  // WP-27: Seasonal ecology must be hidden on medium tier (0 DrawCall)
+  assert.equal(w6.seasonalEcology.root.visible, false, 'seasonal ecology hidden on medium tier');
   assert.ok(w6.seasonalEcology.root.parent, 'seasonal ecology mounted under worldRoot');
 
   // WP-28: Old street vignettes must be hidden away from Pozi/Taiping streets (0 DrawCall)
@@ -188,14 +191,17 @@ test('WP-26 Juzizhou fireworks activates during Saturday evening show window and
 });
 
 test('WP-27 Seasonal ecology enables on high/ultra or explicit flag and disables on low/medium', async (t) => {
-  const world = await createWorld(makeWorldOptions(t, { quality: 'medium' }));
+  const world = await createWorld(makeWorldOptions(t));
   t.after(() => world.dispose());
 
   const w6 = world.debug.wave6;
-  assert.equal(w6.seasonalEcology.root.visible, false);
+  assert.equal(w6.seasonalEcology.root.visible, true, 'desktop default high tier enables seasonal ecology');
+
+  world.setQuality('medium');
+  assert.equal(w6.seasonalEcology.root.visible, false, 'seasonal ecology disables on medium tier');
 
   world.setQuality('high');
-  assert.equal(w6.seasonalEcology.root.visible, true, 'seasonal ecology enables on high tier');
+  assert.equal(w6.seasonalEcology.root.visible, true, 'seasonal ecology re-enables on high tier');
   w6.setDate(new Date('2026-11-10T07:00:00Z'));
   for (let i = 0; i < 10; i++) world.update(0.2);
   const state = w6.seasonalEcology.getState();
@@ -205,9 +211,14 @@ test('WP-27 Seasonal ecology enables on high/ultra or explicit flag and disables
   world.setQuality('low');
   assert.equal(w6.seasonalEcology.root.visible, false, 'seasonal ecology disables on low tier');
 
-  // Explicit override enables even on low tier
+  // Explicit override enables even on low tier and can be toggled back to tier-driven
   w6.setSeasonalEcologyEnabled(true);
   assert.equal(w6.seasonalEcology.root.visible, true, 'explicit enable overrides low tier');
+  w6.setSeasonalEcologyEnabled(false);
+  assert.equal(w6.seasonalEcology.root.visible, false, 'explicit disable overrides tier');
+  w6.setSeasonalEcologyEnabled(null);
+  world.setQuality('ultra');
+  assert.equal(w6.seasonalEcology.root.visible, true, 'clearing override restores ultra tier enablement');
 });
 
 test('WP-28 Old street vignettes activate lazily when player is inside Pozi Street during operating hours', async (t) => {
@@ -234,6 +245,12 @@ test('WP-28 Old street vignettes activate lazily when player is inside Pozi Stre
   assert.equal(moved, true, 'player should relocate outside old-street activation radius');
   world.update(0.05);
   assert.equal(w6.oldStreetVignettes.root.visible, false, 'old street vignettes must immediately hide after leaving range');
+
+  // Re-entering Pozi Street during operating hours reactivates vignettes cleanly
+  const returned = await world.restore({ x: -3094, z: 724 });
+  assert.equal(returned, true, 'player should re-enter Pozi Street');
+  for (let i = 0; i < 10; i++) world.update(0.1);
+  assert.equal(w6.oldStreetVignettes.root.visible, true, 'old street vignettes re-activate on re-entry');
 });
 
 test('WP-29 Social emotes overlay player joint rotations without mutating mesh tree and expose pair consent', async (t) => {

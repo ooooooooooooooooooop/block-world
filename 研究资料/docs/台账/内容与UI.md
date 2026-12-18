@@ -600,3 +600,24 @@
   - `npm run build`：建筑资产校验通过（`instances: 28031`、`sourceEntities: 26010`、`chunksWithBuildings: 404`），湘江游船航线审计通过（`east, west`），远景天际线（`3107 boxes, 1 draw call, 37284 triangles`），完整打包 `515` 地理分块及 `dist/data/transit/*.json`；
   - `node scripts/guard/repo-guard.mjs --all`：`OK mode=all checked=19258 baseline=478 took=309ms`；
   - `npm run perf:contract`：**31/31** 通过。
+
+
+## R192 Wave 12 玩法精细化与主干统一接线合流（WP12-01~16）（2026-12-18）
+
+- **接线与合流范围**（基线 `HEAD=70d78600c0e8b71e2f3608c98e159c496555823d`，严守 0 新增 `PointLight`、不降预算上限、不修改 `nul` 与 `references/`）：
+  - **WP12-05A 五一异步 Hydration 一致性（[wuyi.mjs](../../方块长沙/src/wuyi.mjs)、[world.mjs](../../方块长沙/src/world.mjs)）**：为 `createWuyiKit` 接入 `onInteriorHydrated` 异步完成回调，统一冷/热启动下 `mountPodiumInterior` 与 `shell.frontages` 挂载顺序，在合批前快照非 IFS 步面并于 hydration 后补执行 `placeBindings.registerSpace`、`registerSourceComponents(entry, placeBindings)` 与 `walkSurfaceIndex` 重建；同时修复白昼切换时 `neonTrim` 残余 `0.03` 发光导致的 1 DrawCall 偏差。
+  - **WP12-07 角色食物动作与道具生命周期（[world.mjs](../../方块长沙/src/world.mjs)）**：`createFoodPlay({ onChange })` 同步调用 `playerMade.syncFoodPlay?.(state, event)`，处理 `hold`/`interrupt`/`deliver`/`stow`/`restore` 手持同步；`world.dispose()` 安全调用 `playerMade.disposeFoodProps?.()`；帧循环 `playerMade.pose(...)` 与 `ridePose(dt)` 均透传 `dt`。
+  - **WP12-08 饮食购买到 `foodPlay` 手持真相源闭环（[world.mjs](../../方块长沙/src/world.mjs)、[app.mjs](../../方块长沙/src/app.mjs)）**：`world` 通过非枚举属性暴露 `foodPlay` / `getFoodPlay` 受控句柄；`app.mjs` 接入 `createFoodPurchaseHandoff`，将 `purchasePreparedFood('milk-tea', ...)`、`purchasePreparedFood('night-market', ...)` 与 `completeNightMarketPickup(...)` 统一接到 `handoff`，以 `foodPlay.getState().held` 作为手持真相源。
+  - **WP12-13 载具动态反馈接线（[world.mjs](../../方块长沙/src/world.mjs)）**：`syncUniversalVehicle` 调用 `universalVehicle.update(...)` 补传 `dt`、`speed`、`braking`、`wetness`（路面湿滑/雨天状态）与 `roadSurface`/`onRoad`。
+  - **WP12-14 室内场馆画质透传（[world.mjs](../../方块长沙/src/world.mjs)）**：`enterVenue` 调用 `createVenueInstance(THREE, ...)` 时透传 `quality: qualityMode`。
+  - **WP12-15 生活快捷操作、分轨音效与常驻声音开关（[app.mjs](../../方块长沙/src/app.mjs)、[index.html](../../方块长沙/index.html)、[styles.css](../../方块长沙/styles.css)）**：`handleAction` 接入 `'phone'`（`U`）、`'inventory'`（`I`）、`'sound'`（`O`）；通过 `bindAudioControls` / `syncAudioControlElements` 接通 `#hud-sound-button` 一键声音开关与 `#sfx-volume` 玩法音效分轨滑块；帧循环 `hud.update(...)` 透传当前手持 `held` 对象；并将 `#hud-sound-button` 独立挂载于极简 HUD 右上角 `#hud-balance` 下方，解决实屏核验中 `#toolbar { display:none !important }` 导致一键声音按钮被隐藏的问题。
+- **已实测验收项（全部退出码 0）**：
+  - 定向单测合并套件：`node --test tests/wuyi-relief-instancing.test.mjs tests/wave12-*.test.mjs tests/story-gameplay-integration.test.mjs tests/photo-ui-integration.test.mjs tests/wave6-world-wiring.test.mjs tests/pwa-sw.test.mjs tests/sw.test.mjs` → **102/102 通过**（含 `wuyi-relief-instancing.test.mjs` 2/2 全绿，Wuyi 主通道 DrawCall `1607 -> 1136 <= 1174`、10 轮 chunk eviction 全绿）。
+  - 性能契约：`npm run perf:contract` → **32/32 通过**。
+  - 构建与资产校验：`npm run build` → 通过（`Built dist; 515 geographical chunks`）。
+  - 架构与仓库守卫：`node scripts/guard/architecture-guard.mjs`（`checkedFiles=363, pointLights=0/0, warnings=0`）与 `node scripts/guard/repo-guard.mjs --all`（`checked=19418, baseline=478`）均通过。
+  - 真实浏览器实屏视觉采集（Chromium `chromium-1255` 驱动真实 `dist/` 构建产物，无 `console.error` / `pageerror`）：
+    - 桌面 `1280×720`：`<canvas id="world">` 真实渲染（`764,006 B`），`#hud-sound-button` 可见（`90×34`）且点击切换有效（`aria-checked: false -> true`，`data-sound-state: off -> on`）。
+    - 手机 `390×844`：`<canvas id="world">` 真实渲染（`259,033 B`），`#hud-sound-button` 可见（`90×34`）且点击切换有效（`aria-checked: false -> true`，`data-sound-state: off -> on`）。
+- **待全量复跑项（本单未执行）**：
+  - 全量 `npm test`（预计约 28 分钟）与 `npm run verify`（含全量单测），待主控后续通过脱离长任务执行全量回归验收。

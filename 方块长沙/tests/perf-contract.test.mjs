@@ -848,6 +848,13 @@ function recordingGL(scheduler, { copyBytes = true } = {}) {
 
 test('production spawn -3_0 retains sliced construction and needs at most 30 upload frames', async t => {
   const { options, records } = cityFixture(t);
+  const createEl = globalThis.document.createElement;
+  globalThis.document.createElement = (...args) => {
+    const el = createEl(...args);
+    const getCtx = el.getContext;
+    el.getContext = (...cargs) => new Proxy(getCtx(...cargs), { get: (target, key) => key === 'getImageData' ? undefined : target[key] });
+    return el;
+  };
   const registry = createResourceRegistry();
   // The review probe uses the real clock and one drain per tick. Ignore
   // historical tails so machine-dependent warm-up cannot starve the probe.
@@ -1142,37 +1149,154 @@ test('driveStartupFrames completes even when every rAF arrives late on a busy ma
   assert.equal(handles.size, 0);
 });
 
-test('source boundaries freeze existing rAF call sites and prohibit PointLight constructors', () => {
-  const src = new URL('../src/', import.meta.url);
-  // WP-1B owns startup wiring. Existing UI-local loops and the startup capability
-  // probe are also frozen here so none of these modules can add another frame driver.
-  const legacyRaf = new Map([
-    ['app-map.mjs', ['if(!ui.mapFrame&&!ui.appSuspended&&!document.hidden&&visible(\'map-panel\'))ui.mapFrame=requestAnimationFrame(()=>{']],
-    ['character-creator-v2.mjs', Array(2).fill('frame = previewWindow.requestAnimationFrame(animate);')],
-    ['world.mjs', ["if(frameScheduler||typeof startupWindow?.requestAnimationFrame==='function')streaming.beginStartup(entry.key);"]],
-  ]);
-  for (const filename of readdirSync(src).filter(name => name.endsWith('.mjs'))) {
-    const source = readFileSync(new URL(filename, src), 'utf8');
-    if (filename === 'chunk-worker.mjs') {
-      assert.doesNotMatch(source, /\b(?:window|document)\s*(?:\?\.|[.\[])|['"`]three(?:[/\w.-]*)['"`]/);
+const REGEX_PREFIX_KEYWORDS = new Set([
+  'return', 'throw', 'case', 'default', 'delete', 'void', 'typeof',
+  'await', 'yield', 'in', 'instanceof', 'new', 'else', 'do', 'of',
+]);
+const IDENT_START = /[A-Za-z_$]/;
+const IDENT_PART = /[A-Za-z0-9_$]/;
+const NUMBER_START = /[0-9]/;
+
+function stripJsComments(source) {
+  let out = '', i = 0, quote = null, templateDepth = 0, expectRegex = true;
+  const braceStack = [];
+  while (i < source.length) {
+    const ch = source[i], next = source[i + 1];
+    if (quote) {
+      out += ch;
+      if (ch === '\\' && i + 1 < source.length) { out += next; i += 2; continue; }
+      if (quote === '`' && ch === '$' && next === '{') {
+        out += next; braceStack.push(0); templateDepth++; quote = null; expectRegex = true; i += 2; continue;
+      }
+      if (ch === quote) { quote = null; expectRegex = false; }
+      i++; continue;
     }
-    if (filename !== 'app.mjs') {
-      const allowed = [...(legacyRaf.get(filename) ?? [])];
-      for (const line of source.split(/\r?\n/).filter(line => /\brequestAnimationFrame\b/.test(line))) {
-        const match = allowed.indexOf(line.trim());
-        assert.ok(match >= 0, `${filename} adds an rAF reference`);
-        allowed.splice(match, 1);
+    if (ch === '/' && next === '/') {
+      while (i < source.length && source[i] !== '\n') { out += ' '; i++; }
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      out += '  '; i += 2;
+      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) {
+        out += source[i] === '\n' ? '\n' : ' ';
+        i++;
+      }
+      if (i < source.length) { out += '  '; i += 2; }
+      continue;
+    }
+    if (ch === '/' && expectRegex) {
+      out += ch; i++;
+      let inCharClass = false;
+      while (i < source.length) {
+        const rc = source[i];
+        if (rc === '\n' || rc === '\r') break;
+        out += rc; i++;
+        if (rc === '\\' && i < source.length && source[i] !== '\n' && source[i] !== '\r') {
+          out += source[i]; i++; continue;
+        }
+        if (rc === '[' && !inCharClass) { inCharClass = true; continue; }
+        if (rc === ']' && inCharClass) { inCharClass = false; continue; }
+        if (rc === '/' && !inCharClass) break;
+      }
+      while (i < source.length && /[a-zA-Z]/.test(source[i])) { out += source[i]; i++; }
+      expectRegex = false;
+      continue;
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') { quote = ch; out += ch; i++; continue; }
+    if (templateDepth > 0) {
+      if (ch === '{') braceStack[braceStack.length - 1]++;
+      else if (ch === '}') {
+        if (braceStack[braceStack.length - 1] === 0) { braceStack.pop(); templateDepth--; quote = '`'; out += ch; i++; continue; }
+        braceStack[braceStack.length - 1]--;
       }
     }
-    const lights = [...source.matchAll(/\bnew\s+(?:THREE\s*\.\s*)?PointLight\b/g)].length;
-    assert.equal(lights, 0, `${filename} adds a PointLight constructor`);
+    if (/\s/.test(ch)) { out += ch; i++; continue; }
+    if ((ch === '+' && next === '+') || (ch === '-' && next === '-')) { out += ch + next; i += 2; continue; }
+    if (IDENT_START.test(ch)) {
+      let word = ch;
+      out += ch; i++;
+      while (i < source.length && IDENT_PART.test(source[i])) { word += source[i]; out += source[i]; i++; }
+      expectRegex = REGEX_PREFIX_KEYWORDS.has(word);
+      continue;
+    }
+    if (NUMBER_START.test(ch) || (ch === '.' && NUMBER_START.test(next))) {
+      out += ch; i++;
+      while (i < source.length && /[0-9A-Za-z_.]/.test(source[i])) { out += source[i]; i++; }
+      expectRegex = false;
+      continue;
+    }
+    expectRegex = !(')]'.includes(ch));
+    out += ch; i++;
   }
+  return out;
+}
+
+// WP-1B owns startup wiring. Existing UI-local loops and the startup capability
+// probes are also frozen here so none of these modules can add another frame driver.
+const LEGACY_RAF_ALLOWLIST = new Map([
+  ['app-map.mjs', ["if(!ui.mapFrame&&!ui.appSuspended&&!document.hidden&&visible('map-panel'))ui.mapFrame=requestAnimationFrame(()=>{"]],
+  ['character-creator-v2.mjs', Array(2).fill('frame = previewWindow.requestAnimationFrame(animate);')],
+  ['world.mjs', [
+    "if (welcomeEntry && (frameScheduler || typeof startupWindow?.requestAnimationFrame === 'function')) {",
+    "if(frameScheduler||typeof startupWindow?.requestAnimationFrame==='function')streaming.beginStartup(entry.key);",
+  ]],
+]);
+
+function auditSourceBoundary(filename, source, legacyRaf = LEGACY_RAF_ALLOWLIST) {
+  const normalized = filename.replaceAll('\\', '/');
+  const code = stripJsComments(source);
+  if (normalized === 'chunk-worker.mjs') {
+    assert.doesNotMatch(code, /\b(?:window|document)\s*(?:\?\.|[.\[])|['"`]three(?:[/\w.-]*)['"`]/);
+  }
+  if (normalized !== 'app.mjs') {
+    const allowed = [...(legacyRaf.get(normalized) ?? [])];
+    for (const line of code.split(/\r?\n/).filter(line => /\brequestAnimationFrame\b/.test(line))) {
+      const match = allowed.indexOf(line.trim());
+      assert.ok(match >= 0, `${normalized} adds an rAF reference: ${line.trim()}`);
+      allowed.splice(match, 1);
+    }
+  }
+  const lights = [...code.matchAll(/\bnew\s+(?:THREE\s*\.\s*)?PointLight\b/g)].length;
+  assert.equal(lights, 0, `${normalized} adds a PointLight constructor`);
+}
+
+test('source boundaries freeze existing rAF call sites and prohibit PointLight constructors', () => {
+  const src = new URL('../src/', import.meta.url);
+  for (const filename of readdirSync(src, { recursive: true }).filter(name => String(name).endsWith('.mjs'))) {
+    const source = readFileSync(new URL(String(filename).replaceAll('\\', '/'), src), 'utf8');
+    auditSourceBoundary(String(filename), source);
+  }
+});
+
+test('source boundary guard allows frozen capability probes and rejects new rAF or PointLight usage', () => {
+  // Positive: frozen world.mjs startup capability probes and comment-only mentions pass.
+  assert.doesNotThrow(() => auditSourceBoundary('world.mjs', [
+    "if (welcomeEntry && (frameScheduler || typeof startupWindow?.requestAnimationFrame === 'function')) {",
+    "if(frameScheduler||typeof startupWindow?.requestAnimationFrame==='function')streaming.beginStartup(entry.key);",
+  ].join('\n')));
+  assert.doesNotThrow(() => auditSourceBoundary('app/hud-presenter.mjs', '/* zero PointLight, zero requestAnimationFrame */ export const x = 1;'));
+
+  // Negative: any new rAF call or unfrozen reference in world.mjs or other modules is rejected.
+  assert.throws(() => auditSourceBoundary('world.mjs', 'startupWindow.requestAnimationFrame(tick);'), /adds an rAF reference/);
+  assert.throws(() => auditSourceBoundary('app/hud-presenter.mjs', 'const id = requestAnimationFrame(step);'), /adds an rAF reference/);
+  // Negative: PointLight constructors are always rejected.
+  assert.throws(() => auditSourceBoundary('world.mjs', 'const light = new THREE.PointLight(0xffffff, 1);'), /PointLight constructor/);
+  assert.throws(() => auditSourceBoundary('app/hud-presenter.mjs', 'const light = new PointLight(0xffffff, 1);'), /PointLight constructor/);
+  // Negative: regex literal containing // inside [...] does not swallow subsequent PointLight or rAF calls.
+  assert.throws(() => auditSourceBoundary('app/hud-presenter.mjs', 'const r = /[//]/; new PointLight();'), /PointLight constructor/);
+  assert.throws(() => auditSourceBoundary('app/hud-presenter.mjs', 'const r = /[//]/; requestAnimationFrame(fn);'), /adds an rAF reference/);
+  assert.throws(() => auditSourceBoundary('app/hud-presenter.mjs', '/[//]/; new PointLight(); requestAnimationFrame(fn);'), /adds an rAF reference/);
+  // Positive: division followed by line comment still strips the comment.
+  assert.doesNotThrow(() => auditSourceBoundary('app/hud-presenter.mjs', 'const x = a / b; // new PointLight(); requestAnimationFrame(fn);'));
+  // Negative: chunk-worker.mjs cannot touch DOM or three.
+  assert.throws(() => auditSourceBoundary('chunk-worker.mjs', "import * as THREE from 'three';"));
+  assert.throws(() => auditSourceBoundary('chunk-worker.mjs', 'const w = window.innerWidth;'));
 });
 
 test('WP-G4-INT unlocks ultra tier, wires G4 passes in order, keeps route-b/legacy zero-regression, and zeroes memory on dispose', async t => {
   const gradient = { addColorStop() {} };
   const drawing = new Proxy({ measureText: text => ({ width: text.length * 10 }) }, {
-    get: (obj, key) => obj[key] ?? (() => gradient),
+    get: (obj, key) => (key === 'getImageData' ? undefined : obj[key] ?? (() => gradient)),
   });
   t.mock.method(globalThis, 'fetch', async () => Response.json({
     key: '0_0',

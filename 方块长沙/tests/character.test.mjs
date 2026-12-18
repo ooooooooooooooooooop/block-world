@@ -420,3 +420,30 @@ test('extreme bodies preserve vehicle contact points and restore unscaled legs o
   assert.ok(observed.every(value=>Number.isFinite(value)&&value>=.85&&value<=1.15));
   t.diagnostic('ride segment scale '+Math.min(...observed).toFixed(3)+' to '+Math.max(...observed).toFixed(3));
 });
+
+test('player food-play integration exposes handheld food API without affecting NPC rig budgets',()=>{
+  const npc=makeBlockPerson({isNpc:true});
+  assert.equal(npc.syncFoodPlay,undefined);
+  assert.equal(npc.root.getObjectByName('food-off-hand'),undefined);
+
+  const player=makeBlockPerson();
+  assert.equal(typeof player.syncFoodPlay,'function');
+  assert.equal(typeof player.disposeFoodProps,'function');
+  player.syncFoodPlay({
+    held:{id:'milk-tea',heldVisual:'tea-cup',biteCount:4,steam:0,selections:['brown-pearl'],milkTea:{cupSize:'large',isHot:false,ice:'less',sweetness:'half',toppings:['brown-pearl'],sipCount:4}},
+    heldState:'held',
+  });
+  player.pose({mode:'idle',dt:.016});
+  assert.equal(player.getFoodActionState().cupSize,'large');
+  assert.equal(player.root.getObjectsByProperty('isPointLight',true).length,0);
+  player.syncFoodPlay(
+    {held:null,heldState:'delivered'},
+    {type:'deliver',deliveredItem:{id:'milk-tea',heldVisual:'tea-cup',biteCount:4,milkTea:{cupSize:'large',isHot:false,sipCount:4}}},
+  );
+  player.pose({mode:'idle',dt:.15});
+  assert.equal(player.getFoodActionState().phase,'deliver');
+  player.pose({mode:'idle',dt:.80});
+  assert.equal(player.getFoodActionState().acting,false);
+  assert.equal(player.root.getObjectByName('street-life-hand').children.length,0);
+  player.disposeFoodProps();
+});

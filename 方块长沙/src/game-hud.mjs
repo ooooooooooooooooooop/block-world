@@ -1467,12 +1467,397 @@ function createBuildingPlateElement(doc) {
   return plate;
 }
 
-export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,onPostcard=()=>{},narratives=null,narrativesEn=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null,getTrail=()=>null,getDeliveryState,onDeliveryAction,getRideChallenge,onRideChallengeAction}) {
+export const AUDIO_STORAGE_KEY = 'block-changsha-audio-v1';
+
+export const LIFE_PRIMARY_ENTRIES = Object.freeze([
+  'inventory-button',
+  'shop-button',
+  'bike-button',
+  'bell-button',
+  'friends-button',
+  'hud-sound-button',
+  'settings-button',
+  'help-button',
+]);
+
+export const OPTIONAL_VISITOR_TOOLS = Object.freeze([
+  'tasks-button',
+  'journey-button',
+  'camera-button',
+  'album-button',
+  'guide-button',
+  'touch-photo',
+]);
+
+const HELD_KIND_LABELS = Object.freeze({
+  food: '手持小吃',
+  drink: '手持饮品',
+  tea: '手持热茶',
+  toy: '手持玩具',
+  'fishing-rod': '手持鱼竿',
+  fish: '手持渔获',
+});
+
+export function resolveHudViewportLayout({ width, height, coarsePointer = false } = {}) {
+  const safeWidth = Number.isFinite(width) && width > 0 ? width : 1280;
+  const safeHeight = Number.isFinite(height) && height > 0 ? height : 720;
+  let mode = 'desktop';
+  if (safeWidth <= 520) mode = 'narrow';
+  else if (safeHeight <= 500 && safeWidth > safeHeight) mode = 'landscape';
+  return Object.freeze({
+    mode,
+    width: safeWidth,
+    height: safeHeight,
+    compact: mode !== 'desktop',
+    touchFriendly: Boolean(coarsePointer || mode !== 'desktop'),
+  });
+}
+
+export function organizeLifeControls(state = {}) {
+  const riding = state?.mobility?.mode === 'ride';
+  const heldKind = typeof state?.held?.kind === 'string' && state.held.kind ? state.held.kind : '';
+  const hasDelivery = state?.delivery?.run?.status === 'active';
+  const layout = resolveHudViewportLayout(state?.viewport);
+
+  let primaryOrder;
+  if (riding) {
+    primaryOrder = [
+      'bike-button',
+      'bell-button',
+      'hud-sound-button',
+      'inventory-button',
+      'shop-button',
+      'friends-button',
+      'settings-button',
+      'help-button',
+    ];
+  } else if (heldKind) {
+    primaryOrder = [
+      'inventory-button',
+      'hud-sound-button',
+      'shop-button',
+      'bike-button',
+      'bell-button',
+      'friends-button',
+      'settings-button',
+      'help-button',
+    ];
+  } else {
+    primaryOrder = [
+      'inventory-button',
+      'shop-button',
+      'hud-sound-button',
+      'friends-button',
+      'bike-button',
+      'bell-button',
+      'settings-button',
+      'help-button',
+    ];
+  }
+
+  const keepVisibleIds = riding
+    ? ['bike-button', 'bell-button', 'hud-sound-button', 'inventory-button', 'settings-button']
+    : ['inventory-button', 'hud-sound-button', 'settings-button'];
+  const compactLabelIds = primaryOrder.filter(id => !keepVisibleIds.includes(id));
+  const heldCue = heldKind
+    ? t(Object.hasOwn(HELD_KIND_LABELS, heldKind) ? HELD_KIND_LABELS[heldKind] : '手持物品')
+    : '';
+
+  return Object.freeze({
+    layout,
+    riding,
+    heldKind,
+    heldCue,
+    hasDelivery,
+    primaryOrder: Object.freeze(primaryOrder),
+    keepVisibleIds: Object.freeze(keepVisibleIds),
+    compactLabelIds: Object.freeze(compactLabelIds),
+    secondaryTools: OPTIONAL_VISITOR_TOOLS,
+  });
+}
+
+export function syncLifeToolbar(doc, state = {}) {
+  const plan = organizeLifeControls(state);
+  const toolbar = doc?.getElementById?.('toolbar');
+  if (!toolbar) return plan;
+
+  if (toolbar.dataset) {
+    if (toolbar.dataset.hudLayout !== plan.layout.mode) toolbar.dataset.hudLayout = plan.layout.mode;
+    if (plan.heldKind) {
+      if (toolbar.dataset.heldKind !== plan.heldKind) toolbar.dataset.heldKind = plan.heldKind;
+    } else if (Object.hasOwn(toolbar.dataset, 'heldKind')) {
+      delete toolbar.dataset.heldKind;
+    }
+  }
+
+  for (const id of LIFE_PRIMARY_ENTRIES) {
+    const button = doc.getElementById?.(id);
+    if (!button?.dataset) continue;
+    const priority = plan.keepVisibleIds.includes(id) ? 'primary' : 'secondary';
+    const compact = plan.compactLabelIds.includes(id) ? 'hide-label' : 'keep';
+    if (button.dataset.lifePriority !== priority) button.dataset.lifePriority = priority;
+    if (button.dataset.lifeCompact !== compact) button.dataset.lifeCompact = compact;
+  }
+
+  const inventoryButton = doc.getElementById?.('inventory-button');
+  if (inventoryButton) {
+    if (inventoryButton.dataset) {
+      if (plan.heldKind) inventoryButton.dataset.heldKind = plan.heldKind;
+      else delete inventoryButton.dataset.heldKind;
+    }
+    const label = plan.heldCue ? `${t('背包')} · ${plan.heldCue}` : t('背包');
+    if (typeof inventoryButton.setAttribute === 'function') {
+      inventoryButton.setAttribute('aria-label', label);
+      inventoryButton.setAttribute('title', label);
+    }
+  }
+
+  return plan;
+}
+
+function resolveDefaultStorage(explicitStorage) {
+  if (explicitStorage !== undefined) return explicitStorage;
+  try {
+    return globalThis?.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function readSavedAudioPreferences(storage, key = AUDIO_STORAGE_KEY) {
+  try {
+    const resolvedStorage = resolveDefaultStorage(storage);
+    if (!resolvedStorage || typeof resolvedStorage.getItem !== 'function') return null;
+    const raw = resolvedStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function persistAudioPreferences(audio, storage, key = AUDIO_STORAGE_KEY) {
+  if (!audio || typeof audio.preferences !== 'function') return { ok: false, error: null };
+  try {
+    const resolvedStorage = resolveDefaultStorage(storage);
+    if (!resolvedStorage || typeof resolvedStorage.setItem !== 'function') return { ok: false, error: null };
+    resolvedStorage.setItem(key, JSON.stringify(audio.preferences()));
+    return { ok: true, error: null };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+
+export function formatAudioControlState(audio) {
+  let evidence = null;
+  let pref = null;
+  let sfx = 0.65;
+  try {
+    evidence = audio?.evidence?.() ?? null;
+    pref = evidence?.preferences ?? audio?.preferences?.() ?? null;
+    if (typeof audio?.sfxVolume === 'function') sfx = audio.sfxVolume();
+    else if (Number.isFinite(evidence?.sfxVolume)) sfx = evidence.sfxVolume;
+    else if (Number.isFinite(pref?.sfxVolume)) sfx = pref.sfxVolume;
+    else if (Number.isFinite(pref?.volume)) sfx = pref.volume;
+  } catch {
+    return {
+      enabled: false,
+      volume: 0.35,
+      sfxVolume: 0.65,
+      musicVolume: 0.4,
+      active: false,
+      issue: 'unavailable',
+      needsUnlock: false,
+      state: 'unavailable',
+      hudLabel: t('声音：暂不可用'),
+      settingsLabel: t('环境声与音乐：关闭'),
+      statusText: t('环境声不可用'),
+    };
+  }
+
+  const enabled = pref?.enabled === true;
+  const volume = Number.isFinite(pref?.volume) ? clamp01(pref.volume) : 0.35;
+  const sfxVolume = Number.isFinite(sfx) ? clamp01(sfx) : 0.65;
+  const musicVolume = Number.isFinite(pref?.musicVolume) ? clamp01(pref.musicVolume) : 0.4;
+  const active = Boolean(evidence?.active);
+  const issue = evidence?.ambienceIssue ?? null;
+  let needsUnlock = false;
+  try { needsUnlock = Boolean(audio?.needsUnlock?.()); } catch { needsUnlock = false; }
+
+  const allZero = volume === 0 && sfxVolume === 0 && musicVolume === 0;
+  let state = 'off';
+  let hudLabel = t('声音：关闭');
+  let statusText = t('开启后随所在环境自然变化');
+
+  if (enabled) {
+    if (issue === 'unavailable') {
+      state = 'unavailable';
+      hudLabel = t('声音：暂不可用');
+      statusText = t('环境声不可用');
+    } else if (issue === 'blocked' || needsUnlock) {
+      state = 'blocked';
+      hudLabel = t('声音：点击恢复');
+      statusText = t('点击或按键后重试环境声');
+    } else if (allZero) {
+      state = 'muted';
+      hudLabel = t('声音：已静音');
+      statusText = t('已静音');
+    } else {
+      state = 'on';
+      hudLabel = t('声音：开启');
+      statusText = active ? t(evidence?.scene?.label || '室外') : t('已暂停');
+    }
+  }
+
+  return {
+    enabled,
+    volume,
+    sfxVolume,
+    musicVolume,
+    active,
+    issue,
+    needsUnlock,
+    state,
+    hudLabel,
+    settingsLabel: t('环境声与音乐：') + (enabled ? t('开启') : t('关闭')),
+    statusText,
+  };
+}
+
+export function syncAudioControlElements(doc, audio) {
+  const snapshot = formatAudioControlState(audio);
+  if (!doc || typeof doc.getElementById !== 'function') return snapshot;
+  const setText = (id, value) => {
+    const node = doc.getElementById(id);
+    if (node && node.textContent !== value) node.textContent = value;
+  };
+  const setRange = (id, valueId, fraction) => {
+    const pct = Math.round(clamp01(fraction) * 100);
+    const input = doc.getElementById(id);
+    if (input) input.value = String(pct);
+    setText(valueId, `${pct}%`);
+  };
+
+  const hudSound = doc.getElementById('hud-sound-button');
+  if (hudSound) {
+    hudSound.setAttribute?.('aria-checked', String(snapshot.enabled));
+    hudSound.setAttribute?.('aria-label', snapshot.hudLabel);
+    hudSound.setAttribute?.('title', snapshot.hudLabel);
+    if (hudSound.dataset) hudSound.dataset.soundState = snapshot.state;
+  }
+
+  const settingsSound = doc.getElementById('sound-button');
+  if (settingsSound) {
+    setText('sound-button', snapshot.settingsLabel);
+    settingsSound.setAttribute?.('aria-checked', String(snapshot.enabled));
+  }
+
+  setRange('sound-volume', 'sound-volume-value', snapshot.volume);
+  setRange('sfx-volume', 'sfx-volume-value', snapshot.sfxVolume);
+  setRange('music-volume', 'music-volume-value', snapshot.musicVolume);
+  setText('sound-status', snapshot.statusText);
+  return snapshot;
+}
+
+export function bindAudioControls({
+  doc = globalThis.document,
+  audio,
+  storage,
+  storageKey = AUDIO_STORAGE_KEY,
+  onSync = null,
+  onPersistError = null,
+} = {}) {
+  const resolvedStorage = resolveDefaultStorage(storage);
+  const controller = new AbortController();
+  const signal = controller.signal;
+  const sync = () => {
+    const snapshot = syncAudioControlElements(doc, audio);
+    try { onSync?.(snapshot); } catch { /* Listener failure must not break audio UI sync. */ }
+    return snapshot;
+  };
+  const persist = () => {
+    const result = persistAudioPreferences(audio, resolvedStorage, storageKey);
+    if (!result.ok && result.error) {
+      try { onPersistError?.(result.error); } catch { /* Ignore callback failure. */ }
+    }
+    return result;
+  };
+
+  async function toggle({ gesture = true } = {}) {
+    if (!audio) return sync();
+    try {
+      if (typeof audio.toggleSound === 'function') {
+        await audio.toggleSound({ gesture });
+      } else {
+        const current = audio.preferences?.();
+        await audio.setEnabled?.(!current?.enabled, { gesture });
+      }
+    } catch {
+      /* Audio context failures degrade gracefully without uncaught errors. */
+    }
+    persist();
+    return sync();
+  }
+
+  async function setVolume(value) {
+    if (!audio) return sync();
+    try { await audio.setVolume?.(clamp01(value)); } catch { /* Graceful degradation. */ }
+    persist();
+    return sync();
+  }
+
+  async function setSfxVolume(value) {
+    if (!audio) return sync();
+    try { await audio.setSfxVolume?.(clamp01(value)); } catch { /* Graceful degradation. */ }
+    persist();
+    return sync();
+  }
+
+  async function setMusicVolume(value) {
+    if (!audio) return sync();
+    try { await audio.setMusicVolume?.(clamp01(value)); } catch { /* Graceful degradation. */ }
+    persist();
+    return sync();
+  }
+
+  const bind = (id, eventName, handler) => {
+    const el = doc?.getElementById?.(id);
+    if (el && typeof el.addEventListener === 'function') {
+      el.addEventListener(eventName, handler, { signal });
+    }
+  };
+
+  bind('hud-sound-button', 'click', () => { void toggle({ gesture: true }); });
+  bind('sound-button', 'click', () => { void toggle({ gesture: true }); });
+  bind('sound-volume', 'input', event => { void setVolume(Number(event.target?.value) / 100); });
+  bind('sfx-volume', 'input', event => { void setSfxVolume(Number(event.target?.value) / 100); });
+  bind('music-volume', 'input', event => { void setMusicVolume(Number(event.target?.value) / 100); });
+
+  const unsubscribe = typeof audio?.onStateChange === 'function'
+    ? audio.onStateChange(() => { sync(); })
+    : () => {};
+
+  sync();
+
+  return {
+    toggle,
+    sync,
+    setVolume,
+    setSfxVolume,
+    setMusicVolume,
+    dispose() {
+      controller.abort();
+      unsubscribe();
+    },
+  };
+}
+
+export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,onPostcard=()=>{},narratives=null,narrativesEn=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,pack6Art:initialPack6Art=null,onGuide=()=>{},onVoiceClip=()=>{},getGuideState=()=>({status:'idle'}),getRoute=()=>null,getTrail=()=>null,getDeliveryState,onDeliveryAction,getRideChallenge,onRideChallengeAction,audio=null,audioStorage=undefined}) {
   let signature='',statsSignature='',poiVisuals=null,pack6Art=initialPack6Art,lastTime='day';
   let buildingPlateSignature=null,buildingPlateMounted=false,buildingPlateNode=null;
   const selectedChapters=new Map();
   const listeners=new AbortController();
   const rideHud=createRideHud({getDeliveryState,onDeliveryAction,getRideChallenge,onRideChallengeAction});
+  const audioControls=audio?bindAudioControls({doc:globalThis.document,audio,storage:audioStorage}):null;
   let lastHudState;
   const phone=bindPhone(listeners,()=>rideHud.update(lastHudState));
   let miniBase, miniBaseKey='', miniFrameKey='', miniSegmentsKey=[], miniRoute=[], miniTrail=[];
@@ -1613,6 +1998,16 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
       if(drinkLine.textContent!==label)drinkLine.textContent=label;
     }
     const deliveryTarget=rideHud.update(state);
+    syncLifeToolbar(globalThis.document,{
+      held:state?.held??null,
+      mobility:state?.mobility??null,
+      delivery:getDeliveryState?.()??null,
+      viewport:{
+        width:globalThis.window?.innerWidth,
+        height:globalThis.window?.innerHeight,
+        coarsePointer:Boolean(globalThis.matchMedia?.('(pointer: coarse)')?.matches),
+      },
+    });
     const journey=getJourney();
     if(!journey)return;
     journey.observeDistance(state.distanceWalked);const data=journey.snapshot();
@@ -1852,9 +2247,13 @@ export function createGameHud({world,pois,getJourney,experience,onTrack,onPhoto,
   }
   return {update,updateBuildingPlate,syncRideHud:rideHud.update,setPoiVisuals,setPack6Art,setArrivalBanner,setGuideContent,
     placePhoneDelivery:phone?.placePhoneDelivery,
+    toggleSound:options=>audioControls?.toggle(options),
+    syncAudioControls:()=>audioControls?.sync(),
+    syncLifeToolbar:lifeState=>syncLifeToolbar(globalThis.document,lifeState),
     resetLocale(){signature=statsSignature=miniFrameKey='';buildingPlateSignature=null;selectedChapters.clear();},
     dispose(){
       phone?.closePhone();
+      audioControls?.dispose();
       rideHud.dispose();
       listeners.abort();miniBase=null;miniRoute=[];miniTrail=[];
       if(buildingPlateMounted&&buildingPlateNode){

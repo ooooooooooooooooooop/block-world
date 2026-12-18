@@ -311,6 +311,36 @@ test('worker version is deterministic and tracks source bytes',async t=>{
   assert.notEqual((await fingerprint(base,source,identity)).version,original.version);
 });
 
+async function collectBuildModules() {
+  const modules = [];
+  async function scan(folder) {
+    let entries;
+    try {
+      entries = await readdir(new URL(`${folder}/`, root), {withFileTypes: true});
+    } catch (error) {
+      if (error.code === 'ENOENT' && folder === 'vendor') return;
+      throw error;
+    }
+    for (const item of entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+      const path = `${folder}/${item.name}`;
+      if (item.isDirectory()) { await scan(path); continue; }
+      if (item.isFile() && /^(src|vendor)\/.*\.m?js$/.test(path)) modules.push('./' + path);
+    }
+  }
+  await scan('src');
+  await scan('vendor');
+  for (const vendorModule of [
+    './vendor/three/addons/loaders/GLTFLoader.js',
+    './vendor/three/addons/utils/BufferGeometryUtils.js',
+    './vendor/three/addons/utils/SkeletonUtils.js',
+    './vendor/three/three.core.js',
+    './vendor/three/three.module.js',
+  ]) {
+    if (!modules.includes(vendorModule)) modules.push(vendorModule);
+  }
+  return modules;
+}
+
 test('built sw.js precaches the offline economy closure and excludes lazy room modules', async () => {
   const closure = await collectStaticImportClosure(offlineEconomyModules);
   assert.ok(source.includes('/* buildModules */'));
@@ -319,9 +349,7 @@ test('built sw.js precaches the offline economy closure and excludes lazy room m
   }
   // verify runs the unit tests before the build. tests/build.mjs checks
   // the deployed worker independently of this simulated install.
-  const modules = (await readdir(new URL('src/', root))).filter(name => name.endsWith('.mjs'))
-    .map(name => './src/' + name);
-  modules.push('./vendor/three/three.module.js', './vendor/three/three.core.js');
+  const modules = await collectBuildModules();
   const version = '12345678901234567890';
   const generated = source.replace("'development'", "'" + version + "'")
     .replace(/\/\* buildModules \*\/ \[[^\]]*\]/, () => JSON.stringify(modules));

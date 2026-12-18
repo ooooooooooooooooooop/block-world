@@ -357,7 +357,7 @@ export function createRiverPlay(options = {}) {
     } else if (phase === 'fighting' && (action === 'reel-start' || action === 'reel-stop')) {
       cast.reeling = action === 'reel-start';
     } else if (phase === 'caught' && ['hold', 'release', 'keep'].includes(action)) {
-      if (action === 'keep' && caught.kind === 'souvenir') return getState();
+      if (action === 'keep' && (caught.kind === 'souvenir' || (caught.ruleVersion === 2 && caught.kind !== 'fish'))) return getState();
       const releaseLine = action === 'release' ? RELEASE_LINES[caught.kind] : null;
       if (action === 'hold') held = caught;
       reset();

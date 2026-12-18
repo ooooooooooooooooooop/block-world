@@ -186,8 +186,9 @@ export function quoteProduct(sku, context = {}) {
 
 export function quoteVehicleRental(vehicleId, mode, context) {
   const model = vehicleSpec(vehicleId);
-  if (!model || (mode !== 'single-rent' && mode !== 'day-rent')) return null;
+  if (!model || !(model.price > 0) || (mode !== 'single-rent' && mode !== 'day-rent')) return null;
   const price = mode === 'single-rent' ? model.singleRentalPrice : model.dayRentalPrice;
+  if (!(price > 0)) return null;
   return model.fixedPrice ? price : quotePrice(price, context);
 }
 

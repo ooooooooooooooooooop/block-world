@@ -379,7 +379,82 @@ export function quoteMilkTeaOrder(order = {}) {
     return menuLabel(`${t(shop.name)}·${t(drink.name)}`,
       [cup.name, sugar.name, temperature.name], extras, t);
   };
-  return { ok: true, code: 'OK', amount, priceYuan: amount, shopId: shop.id, cupLabel: label(name => name), label, effect };
+  return {
+    ok: true,
+    code: 'OK',
+    amount,
+    priceYuan: amount,
+    shopId: shop.id,
+    brandId: shop.id,
+    brandName: shop.name,
+    drinkId: drink.id,
+    drinkName: drink.name,
+    size: cup.id,
+    sweetness: sugar.id,
+    ice: temperature.id,
+    toppings: Object.freeze(extras.map(item => item.id)),
+    cupLabel: label(name => name),
+    label,
+    effect,
+  };
+}
+
+export function buildMilkTeaFoodSpec(orderOrQuote = {}) {
+  if (!orderOrQuote || typeof orderOrQuote !== 'object' || Array.isArray(orderOrQuote)) {
+    return Object.freeze({ ok: false, code: 'INVALID_FOOD_ORDER' });
+  }
+  if (orderOrQuote.ok === false) {
+    return Object.freeze({ ok: false, code: orderOrQuote.code || 'INVALID_FOOD_ORDER' });
+  }
+  const quoteInput = {
+    drinkId: orderOrQuote.drinkId,
+    size: orderOrQuote.size ?? orderOrQuote.cupSize ?? orderOrQuote.sizeId ?? 'medium',
+    sweetness: orderOrQuote.sweetness ?? orderOrQuote.sugar ?? orderOrQuote.sugarId ?? 'full',
+    ice: orderOrQuote.ice ?? orderOrQuote.temperature ?? orderOrQuote.iceId ?? 'normal',
+    toppings: Array.isArray(orderOrQuote.toppings) ? [...orderOrQuote.toppings] : [],
+    ...(orderOrQuote.pricingContext !== undefined ? { pricingContext: orderOrQuote.pricingContext } : {}),
+  };
+  const quote = quoteMilkTeaOrder(quoteInput);
+  if (!quote.ok) return Object.freeze({ ok: false, code: quote.code });
+  if (orderOrQuote.amount !== undefined && orderOrQuote.amount !== quote.amount) {
+    return Object.freeze({ ok: false, code: 'INVALID_FOOD_ORDER' });
+  }
+  if (orderOrQuote.priceYuan !== undefined && orderOrQuote.priceYuan !== quote.priceYuan) {
+    return Object.freeze({ ok: false, code: 'INVALID_FOOD_ORDER' });
+  }
+  const shop = MILK_TEA_BRANDS.find(item => item.id === quote.shopId);
+  const drink = shop.drinks[quote.drinkId];
+  const cup = MILK_TEA_SIZES[quote.size];
+  const sugar = MILK_TEA_SWEETNESS[quote.sweetness];
+  const temperature = MILK_TEA_ICE[quote.ice];
+  const toppingNames = quote.toppings.map(id => MILK_TEA_TOPPINGS[id].name);
+
+  return Object.freeze({
+    ok: true,
+    code: 'OK',
+    kind: 'milk-tea',
+    interactionKind: 'food-milk-tea',
+    id: 'milk-tea',
+    shopId: shop.id,
+    brandId: shop.id,
+    brandName: shop.name,
+    drinkId: drink.id,
+    drinkName: drink.name,
+    cupSize: cup.id,
+    size: cup.id,
+    sizeName: cup.name,
+    sweetness: sugar.id,
+    sweetnessName: sugar.name,
+    ice: temperature.id,
+    iceName: temperature.name,
+    toppings: quote.toppings,
+    toppingNames: Object.freeze(toppingNames),
+    selections: quote.toppings,
+    cupLabel: quote.cupLabel,
+    amount: quote.amount,
+    priceYuan: quote.priceYuan,
+    effect: quote.effect,
+  });
 }
 
 const BRAND_EN = Object.freeze({

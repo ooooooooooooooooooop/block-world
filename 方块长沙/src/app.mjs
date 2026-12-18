@@ -38,6 +38,7 @@ import {quoteTaxiFare} from './taxi-service.mjs';
 import {DELIVERY_ROUTES,getDeliveryRoute} from './delivery-routes.mjs';
 import {qualifyDeliveryPickup} from './delivery.mjs';
 import {FOOD_RECIPES,NOODLE_STYLES} from './food-play.mjs';
+import {createFoodPurchaseHandoff} from './food-purchase-handoff.mjs';
 import {prefetchSpawnChunk} from './chunk-streaming.mjs';
 import {createStartupStages,driveStartupFrames} from './startup-scheduler.mjs';
 import {createFrameBudgetScheduler,DEFAULT_FRAME_BUDGET_MS,DEFAULT_STAGE_QUOTAS_MS} from './frame-budget.mjs';
@@ -66,7 +67,7 @@ import {evaluatePhotoShot} from './photo-scoring.mjs';
 import {planCurrentRoute,resumeDestination} from './route-resume.mjs';
 import {CITY_ITINERARIES,createPassportLedger,UNKNOWN_DISTRICT,DISTRICTS} from './itineraries.mjs';
 import {createBreadcrumbTrail} from './map-navigation.mjs';
-import {MAP_MAX_SCALE,MAP_MIN_SCALE,MAP_PLACE_CLUSTER_SCALE,classifyPostcardSeries,completionReceiptText,createGameHud,createUndergroundMapFocusState,formatWorldTimeText,isUndergroundMapActive,itineraryChapter,itineraryFinale,postcardSeriesLabel,renderPassport,routeProgressText,pickMapMarker,streetPlayControls,taxiRideControls,updateFishingMeter} from './game-hud.mjs';
+import {MAP_MAX_SCALE,MAP_MIN_SCALE,MAP_PLACE_CLUSTER_SCALE,bindAudioControls,classifyPostcardSeries,completionReceiptText,createGameHud,createUndergroundMapFocusState,formatWorldTimeText,isUndergroundMapActive,itineraryChapter,itineraryFinale,postcardSeriesLabel,renderPassport,routeProgressText,pickMapMarker,streetPlayControls,syncAudioControlElements,taxiRideControls,updateFishingMeter} from './game-hud.mjs';
 import {createPlaySession} from './play-session.mjs';
 import {isWeatherMode} from './city-weather.mjs';
 import {bindGameInput,focusModal,restoreModalFocus} from './game-input.mjs';
@@ -474,7 +475,65 @@ const shopKinds=new Set(['tea','tofu','noodles']);
 const teaCounters=typeof MILK_TEA_BRANDS==='undefined'?[]:MILK_TEA_BRANDS;
 const noodleCounters=typeof NOODLE_SHOPS==='undefined'?[]:NOODLE_SHOPS;
 const foodCounters=[...teaCounters,...noodleCounters];
-let noodleShift,preparedFood;
+let noodleShift,preparedFood,foodHandoff,foodHandoffWorld,audioControls;
+const foodHandoffEffects=new Map();
+function getHeldFood(){
+  return world?.foodPlay?.getState?.()?.held??world?.getStreetPlayState?.()?.held??null;
+}
+function hudState(state=world?.getState?.()){
+  return state?{...state,held:getHeldFood()}:state;
+}
+function getFoodHandoff(){
+  const fp=world?.foodPlay;
+  if(!fp||!scooterSession)return null;
+  if(foodHandoff&&foodHandoffWorld===world)return foodHandoff;
+  const wallet={
+    getState:()=>scooterSession.view?.()?.snapshot??phoneEconomy??null,
+    getBalance:()=>scooterSession.view?.()?.snapshot?.balance??phoneEconomy?.balance??0,
+    async debitFood({operationId,kind,order,playerPosition}){
+      const res=await scooterSession.commit(store=>commitFoodOrder(store,{operationId,kind,order,playerPosition}));
+      foodHandoffEffects.set(operationId,res?.effects??[]);
+      if(!res?.ok){
+        return {
+          ok:false,code:res?.code,replayed:false,amount:0,
+          balanceAfter:res?.snapshot?.balance??wallet.getBalance(),
+          snapshot:res?.snapshot??wallet.getState(),effects:res?.effects??[],
+        };
+      }
+      const amount=Math.abs(res.receipt?.amount??0);
+      return {
+        ok:true,code:economyCodes.OK,replayed:Boolean(res.replayed),amount,
+        balanceAfter:res.snapshot?.balance??wallet.getBalance(),
+        snapshot:res.snapshot??wallet.getState(),
+        receipt:res.receipt??null,
+        ticket:res.ticket??res.snapshot?.nightMarketTickets?.[`night-market:${operationId}`]??null,
+        effects:res.effects??[],
+      };
+    },
+    async advanceNightMarket({operationId,action='pickup',playerPosition,handsFull}){
+      const res=await scooterSession.commit(store=>commitNightMarketPickup(store,{
+        operationId,action,playerPosition,
+        handsFull:handsFull??(()=>Boolean(getHeldFood())),
+      }));
+      foodHandoffEffects.set(operationId,res?.effects??[]);
+      if(!res?.ok){
+        return {ok:false,code:res?.code,effects:res?.effects??[],snapshot:res?.snapshot??wallet.getState()};
+      }
+      return {
+        ok:true,code:economyCodes.OK,replayed:Boolean(res.replayed),
+        ticket:res.ticket??res.snapshot?.nightMarketTickets?.[`night-market:${operationId}`]??null,
+        effects:res.effects??[],snapshot:res.snapshot??wallet.getState(),
+      };
+    },
+  };
+  foodHandoff=createFoodPurchaseHandoff({
+    foodPlay:fp,
+    wallet,
+    isHandsFull:()=>Boolean(fp.getState().held),
+  });
+  foodHandoffWorld=world;
+  return foodHandoff;
+}
 const shopLocations=[
   ...RENTAL_SHOPS.map(({anchorId:id,name})=>({id,name})),
   {id:'wuyi-tea',name:{zh:'五一广场 · 湘韵茶铺',en:'Wuyi Square · Xiangyun Tea Stall'}},
@@ -716,18 +775,42 @@ function foodServicePosition(shopId,near,token=venueServiceToken){
 }
 
 async function purchasePreparedFood(kind,order){
+  const handoff=getFoodHandoff();
   if(kind==='night-market'){
+    const hour=world.getClockState({roaming:true}).hour;
+    const weatherNow=world.getState().weather;
+    const operationId=newEconomyOperationId();
+    if(handoff){
+      const res=await handoff.purchaseNightMarket({
+        operationId,order:{...order,hour},hour,weather:weatherNow,rain:weatherNow==='rain',
+        playerPosition:nightMarketPosition,immediatePickup:false,
+      });
+      const effects=foodHandoffEffects.get(operationId)??res.effects??[];
+      foodHandoffEffects.delete(operationId);
+      return {...res,effects};
+    }
     return scooterSession.commit(store=>commitFoodOrder(store,{
-      operationId:newEconomyOperationId(),kind,order:{...order,hour:world.getClockState({roaming:true}).hour},
+      operationId,kind,order:{...order,hour},
       playerPosition:nightMarketPosition,
     }));
   }
   const tea=kind==='milk-tea';
   const near=tea?isNearMilkTeaShop:isNearNoodleShop;
   const token=venueServiceToken;
-  const result=await scooterSession.commit(store=>commitFoodOrder(store,{
-    operationId:newEconomyOperationId(),kind,order,playerPosition:()=>foodServicePosition(order.shopId,near,token),
-  }));
+  const operationId=newEconomyOperationId();
+  let result;
+  if(tea&&handoff){
+    const res=await handoff.purchaseMilkTea({
+      operationId,order,playerPosition:()=>foodServicePosition(order.shopId,near,token),
+    });
+    const effects=foodHandoffEffects.get(operationId)??res.effects??[];
+    foodHandoffEffects.delete(operationId);
+    result={...res,effects};
+  }else{
+    result=await scooterSession.commit(store=>commitFoodOrder(store,{
+      operationId,kind,order,playerPosition:()=>foodServicePosition(order.shopId,near,token),
+    }));
+  }
   const effect=result.effects.find(effect=>effect.type==='prepared-food');
   if(effect&&!economyDisposed){
     preparedFood={...effect,until:performance.now()+effect.durationSec*1000};
@@ -741,11 +824,56 @@ async function purchasePreparedFood(kind,order){
 }
 
 async function completeNightMarketPickup(action,operationId){
-  const result=await scooterSession.commit(store=>commitNightMarketPickup(store,{
-    operationId,action,playerPosition:nightMarketPosition,
-    handsFull:()=>Boolean(preparedFood?.until>performance.now()||world.getStreetPlayState?.().held),
-  }));
-  const effect=result.effects.find(item=>item.type==='night-market-food');
+  const handoff=getFoodHandoff();
+  let result;
+  if(handoff&&(action==='pickup'||action==='eat')){
+    const pickupRes=await handoff.pickupNightMarket({
+      operationId,playerPosition:nightMarketPosition,
+    });
+    if(!pickupRes.ok||action!=='eat'){
+      const effects=foodHandoffEffects.get(operationId)??pickupRes.effects??[];
+      foodHandoffEffects.delete(operationId);
+      result={...pickupRes,effects};
+    }else{
+      const consumeResult=await handoff.consumeHeld();
+      const effectOpId=consumeResult?.order?.operationId??operationId;
+      const ticketResult=consumeResult?.ticketResult??null;
+      const cachedEffects=foodHandoffEffects.get(effectOpId)??foodHandoffEffects.get(operationId);
+      foodHandoffEffects.delete(operationId);
+      if(effectOpId!==operationId)foodHandoffEffects.delete(effectOpId);
+      if(!consumeResult?.ok){
+        result={...(consumeResult??economyResult(economyCodes.TRANSACTION_ABORTED)),effects:[]};
+      }else if(ticketResult&&!ticketResult.ok){
+        result={
+          ...pickupRes,
+          ...consumeResult,
+          ok:false,
+          code:ticketResult.code??consumeResult.code??economyCodes.TRANSACTION_ABORTED,
+          ticketResult,
+          ...(ticketResult.snapshot?{snapshot:ticketResult.snapshot}:{}),
+          effects:[],
+        };
+      }else{
+        const effects=(consumeResult.finished||ticketResult)
+          ?(ticketResult?.effects??cachedEffects??[])
+          :[];
+        result={
+          ...pickupRes,
+          ...consumeResult,
+          ticket:ticketResult?.ticket??pickupRes.ticket??null,
+          ticketResult,
+          ...(ticketResult?.snapshot?{snapshot:ticketResult.snapshot}:{}),
+          effects,
+        };
+      }
+    }
+  }else{
+    result=await scooterSession.commit(store=>commitNightMarketPickup(store,{
+      operationId,action,playerPosition:nightMarketPosition,
+      handsFull:()=>Boolean(getHeldFood()),
+    }));
+  }
+  const effect=result.ok?result.effects?.find(item=>item.type==='night-market-food'):null;
   if(effect&&!economyDisposed){
     preparedFood={...effect,until:performance.now()+effect.durationSec*1000};
     world.reactToNightMarketFood?.();
@@ -753,6 +881,8 @@ async function completeNightMarketPickup(action,operationId){
       type:'apply-drink-status',sku:'hot-milk-tea',target:'self',
     }]));
     toast(t(effect.moodNote));
+    syncStreetPlay();
+  }else if(result.ok&&action==='eat'&&!economyDisposed){
     syncStreetPlay();
   }
   return result;
@@ -3706,7 +3836,7 @@ function readAudioPreferences(){try{return JSON.parse(localStorage.getItem('bloc
 function saveAudioPreferences(){if(!audio)return;try{localStorage.setItem('block-changsha-audio-v1',JSON.stringify(audio.preferences()));}catch{toast(t('声音设置暂未保存，请检查浏览器存储空间。'),{safety:true});}}
 function readGuideAudioPreferences(){try{return JSON.parse(localStorage.getItem('block-changsha-guide-audio-v1')||'null');}catch{return null;}}
 function saveGuideAudioPreferences(){if(!audio)return;try{localStorage.setItem('block-changsha-guide-audio-v1',JSON.stringify(audio.guidePreferences()));}catch{toast(t('导览设置暂未保存，请检查浏览器存储空间。'),{safety:true});}}
-function syncAudioSettings(){if(!audio)return;const e=audio.evidence(),pref=e.preferences,guide=audio.guidePreferences();const text=(id,value)=>{if($(id).textContent!==value)$(id).textContent=value;};text('sound-button',t('环境声与音乐：')+(pref.enabled?t('开启'):t('关闭')));$('sound-button').setAttribute('aria-checked',String(pref.enabled));$('sound-volume').value=Math.round(pref.volume*100);text('sound-volume-value',Math.round(pref.volume*100)+'%');$('music-volume').value=Math.round(pref.musicVolume*100);text('music-volume-value',Math.round(pref.musicVolume*100)+'%');text('sound-status',pref.enabled?(pref.volume===0&&pref.musicVolume===0?t('已静音'):e.active?(e.ambienceIssue==='unavailable'?t('环境声不可用'):e.ambienceIssue==='blocked'?t('点击或按键后重试环境声'):t(e.scene?.label||'室外')):t('已暂停')):t('开启后随所在环境自然变化'));text('guide-sound-button',t('语音导览：')+(guide.enabled?t('开启'):t('关闭')));$('guide-sound-button').setAttribute('aria-checked',String(guide.enabled));$('guide-autoplay-button').textContent=t('自动播报：')+(guide.autoPlay?t('开启'):t('关闭'));$('guide-autoplay-button').setAttribute('aria-checked',String(guide.autoPlay));$('guide-volume').value=Math.round(guide.volume*100);text('guide-volume-value',Math.round(guide.volume*100)+'%');}
+function syncAudioSettings(){if(!audio)return;syncAudioControlElements(document,audio);const guide=audio.guidePreferences();const text=(id,value)=>{if($(id).textContent!==value)$(id).textContent=value;};text('guide-sound-button',t('语音导览：')+(guide.enabled?t('开启'):t('关闭')));$('guide-sound-button').setAttribute('aria-checked',String(guide.enabled));$('guide-autoplay-button').textContent=t('自动播报：')+(guide.autoPlay?t('开启'):t('关闭'));$('guide-autoplay-button').setAttribute('aria-checked',String(guide.autoPlay));$('guide-volume').value=Math.round(guide.volume*100);text('guide-volume-value',Math.round(guide.volume*100)+'%');}
 function audioInForeground(){return session.started&&!document.hidden&&document.hasFocus();}
 function syncAudioActivity(){
   const active=audioInForeground();
@@ -3992,6 +4122,7 @@ function bind(){
     routePlanRequest++;appListeners.abort();unsubscribeSession();unsubscribeGuide?.();unsubscribeRadio?.();input.dispose();hud?.dispose();
     $('journey-panel').onclick=null;
     canvas.onpointerdown=canvas.onpointermove=canvas.onpointerup=canvas.onwheel=canvas.onpointercancel=canvas.onlostpointercapture=null;
+    audioControls?.dispose?.();audioControls=null;
     canvas.width=canvas.height=0;mapBase=null;world.dispose();db?.close();audio?.dispose().catch(console.error);
   });
   listen(window,'pageshow',()=>{
@@ -4003,9 +4134,6 @@ function bind(){
     resumePhotoPage();syncAudioActivity();
   });
   listen(window,'resize',()=>{world.resize();syncPhotoFrame();drawMap();syncHudAccessibility();});
-  $('sound-button').onclick=()=>{if(!audio)return;const update=audio.setEnabled(!audio.preferences().enabled);saveAudioPreferences();syncAudioSettings();void update.then(syncAudioSettings);};
-  $('sound-volume').oninput=e=>{if(!audio)return;audio.setVolume(Number(e.target.value)/100).catch(console.error);saveAudioPreferences();syncAudioSettings();};
-  $('music-volume').oninput=e=>{if(!audio)return;audio.setMusicVolume(Number(e.target.value)/100).catch(console.error);saveAudioPreferences();syncAudioSettings();};
   $('guide-sound-button').onclick=()=>{if(!audio)return;audio.setGuidePreferences({enabled:!audio.guidePreferences().enabled});saveGuideAudioPreferences();syncAudioSettings();};
   $('guide-autoplay-button').onclick=()=>{if(!audio)return;audio.setGuidePreferences({autoPlay:!audio.guidePreferences().autoPlay});saveGuideAudioPreferences();syncAudioSettings();};
   $('guide-volume').oninput=e=>{if(!audio)return;audio.setGuidePreferences({volume:Number(e.target.value)/100});saveGuideAudioPreferences();syncAudioSettings();};
@@ -4016,7 +4144,14 @@ function attachAudioListeners(){
   if(!audio)return;
   unsubscribeGuide?.();
   unsubscribeRadio?.();
-  unsubscribeGuide=audio.onGuideChange(()=>{syncGuidePlayer();syncPoiAudioGuideUi();if(journey&&world&&hud)hud.update(world.getState());});
+  audioControls?.dispose?.();
+  audioControls=bindAudioControls({
+    doc:document,
+    audio,
+    onSync:()=>{syncAudioSettings();},
+    onPersistError:()=>toast(t('声音设置暂未保存，请检查浏览器存储空间。'),{safety:true}),
+  });
+  unsubscribeGuide=audio.onGuideChange(()=>{syncGuidePlayer();syncPoiAudioGuideUi();if(journey&&world&&hud)hud.update(hudState());});
   unsubscribeRadio=audio.onRadioChange(()=>{syncGuidePlayer();syncWalkRadioButtons();});
   syncGuidePlayer();
   syncAudioSettings();
@@ -4335,7 +4470,9 @@ function streetAction(action,value){
   }
   if(action.startsWith('taxi-')){taxiAction(action);syncStreetPlay();return true;}
   if(action==='night-eat'){
-    void reportScooterResult(completeNightMarketPickup('eat',value));
+    void reportScooterResult(
+      completeNightMarketPickup('eat',value).catch(()=>economyResult(economyCodes.TRANSACTION_ABORTED)),
+    );
     return true;
   }
   if(action==='service-shop')return openAppearanceShop(value);
@@ -4549,7 +4686,20 @@ function handleAction(action,value){
   if(action==='ride-reply'&&(!session.panel||session.panel==='friends-panel')){
     return scooterSession?.challengeAction('reply',{accepted:value});
   }
-  const panels={map:'map',album:'album',journey:'journey',guide:'guide',tasks:'tasks',help:'help'};
+  if(action==='sound'){
+    if(audioControls){void audioControls.toggle({gesture:true});}
+    else if(audio){void audio.toggleSound?.({gesture:true}).then(()=>{saveAudioPreferences();syncAudioSettings();});}
+    return;
+  }
+  if(action==='phone'){
+    const shell=$('smartphone-shell');
+    if(!shell)return;
+    if(shell.open){shell.close();return;}
+    if(session.panel)closePanels();
+    $('phone-toggle')?.click();
+    return;
+  }
+  const panels={map:'map',album:'album',journey:'journey',guide:'guide',tasks:'tasks',help:'help',inventory:'inventory'};
   if(panels[action]){
     const id=panels[action]+'-panel';if(session.panel===id){closePanels();return;}
     if(action==='map')openMap();else if(action==='album')openAlbum();else showPanel(id);return;
@@ -5208,7 +5358,7 @@ function tick(rafTimestamp){
       if(auto&&!state.autoWalk){auto=false;$('auto-walk').textContent=t('沿路线前行');}
       if(state.blocked&&auto&&!['chunk-loading','chunk-unavailable','actor-collision','vehicle-collision'].includes(state.blocked.code)){auto=false;world.setAutoWalk(false);$('auto-walk').textContent=t('继续前行');if(state.blocked.message)toast(state.blocked.message,{safety:true});}
       hud.setArrivalBanner(arrivalBanner.update({now,district:foreground?districtAt(state,districtBoundaries):null,newDiscoveries,visible:foreground}));
-      updateInteractionHint();hud.update(state);syncPhoneStatus();syncRouteLocale();updatePassport();
+      updateInteractionHint();hud.update(hudState(state));syncPhoneStatus();syncRouteLocale();updatePassport();
       if(visible('map-panel'))drawMap();
       if(foreground){
         const clockHour=world.getClockState?.({roaming:true})?.hour;

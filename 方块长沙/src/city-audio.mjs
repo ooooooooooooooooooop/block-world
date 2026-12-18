@@ -8,7 +8,16 @@ import {EVENT_CUES,renderEventCue} from './city-audio-event-cues.mjs';
 // A few continuous, non-positional background beds. Region owners hold geometry,
 // not audio devices. These restrained synthetic beds are replaceable at S7.
 export const AMBIENCE_LAYERS=Object.freeze({air:{type:'lowpass',frequency:1150,Q:.4,gain:.13},foliage:{type:'bandpass',frequency:2100,Q:.55,gain:.09},road:{type:'lowpass',frequency:340,Q:.4,gain:.22},water:{type:'bandpass',frequency:760,Q:.45,gain:.13},room:{type:'lowpass',frequency:180,Q:.4,gain:.18}});
-export function audioPreferences(value){return{enabled:value?.enabled===true,volume:Number.isFinite(value?.volume)?unit(value.volume):.35,musicVolume:Number.isFinite(value?.musicVolume)?unit(value.musicVolume):.4};}
+export const DEFAULT_SFX_VOLUME=.65;
+export function resolveSfxVolume(value){
+ if(value&&Object.hasOwn(value,'sfxVolume'))return Number.isFinite(value.sfxVolume)?unit(value.sfxVolume):DEFAULT_SFX_VOLUME;
+ return Number.isFinite(value?.volume)?unit(value.volume):DEFAULT_SFX_VOLUME;
+}
+export function audioPreferences(value){
+ const base={enabled:value?.enabled===true,volume:Number.isFinite(value?.volume)?unit(value.volume):.35,musicVolume:Number.isFinite(value?.musicVolume)?unit(value.musicVolume):.4};
+ if(value&&Object.hasOwn(value,'sfxVolume'))base.sfxVolume=Number.isFinite(value.sfxVolume)?unit(value.sfxVolume):DEFAULT_SFX_VOLUME;
+ return base;
+}
 export function guideAudioPreferences(value){return{enabled:value?.enabled===undefined?true:value.enabled===true,autoPlay:value?.autoPlay===true,volume:Number.isFinite(value?.volume)?Math.max(0,Math.min(1,value.volume)):.85};}
 function noiseBuffer(context){
  const buffer=context.createBuffer(2,Math.round(context.sampleRate*16),context.sampleRate);
@@ -87,7 +96,7 @@ function stop(node){try{node?.stop();}catch{/* Creation can fail before start. *
 function resetParam(param,value){param.cancelScheduledValues(0);param.value=value;}
 
 export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,soundscape=true}={}){
- let output,duckGain,buffer,disposed=false;
+ let output,duckGain,sfxOutput=null,sfxLevel=DEFAULT_SFX_VOLUME,sfxEventVoices=0,buffer,disposed=false;
  const voices=[],initialNodes=[],initialSources=[];
  const track=node=>{initialNodes.push(node);return node;};
  try{
@@ -213,8 +222,32 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
  function random(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;}
  function between([a,b]){return a+(b-a)*random();}
  function countNodes(){
-  return disposed?0:baseNodes+(crowd?3:0)+(lfo?1:0)+modulations.reduce((n,m)=>n+m.depths.length+1,0)+(event?2:0)+(rain?4:0)+(bikeNoise?3:0)+(bell?3:0)+(motor?2:0)+(reverseCue?2:0)+
+  return disposed?0:baseNodes+(sfxOutput?1:0)+(crowd?3:0)+(lfo?1:0)+modulations.reduce((n,m)=>n+m.depths.length+1,0)+(event?2:0)+(rain?4:0)+(bikeNoise?3:0)+(bell?3:0)+(motor?2:0)+(reverseCue?2:0)+
    (passing?.nodes.length??0)+[...stepVoices].reduce((sum,voice)=>sum+voice.nodes.length,0)+[...fishingVoices].reduce((sum,voice)=>sum+voice.nodes.length,0)+[...stallVoices].reduce((sum,voice)=>sum+voice.nodes.length,0)+[...eventVoices].reduce((sum,voice)=>sum+voice.nodes.length,0);
+ }
+ function ensureSfxOutput(){
+  if(disposed)return null;
+  if(sfxOutput)return sfxOutput;
+  let node=null;
+  try{
+   node=context.createGain();
+   node.gain.value=sfxLevel;
+   node.connect(context.destination);
+   sfxOutput=node;
+   return sfxOutput;
+  }catch{
+   disconnect(node);
+   return null;
+  }
+ }
+ function releaseSfxOutput(){
+  if(!sfxOutput)return;
+  try{resetParam(sfxOutput.gain,0);}catch{/* Context may already be closed. */}
+  disconnect(sfxOutput);
+  sfxOutput=null;
+ }
+ function maybeReleaseSfxOutput(){
+  if(sfxOutput&&fishingVoices.size===0&&stallVoices.size===0&&!bell&&sfxEventVoices===0)releaseSfxOutput();
  }
  function recordPeak(){peakNodes=Math.max(peakNodes,countNodes());}
  if(enabled.activity){
@@ -464,6 +497,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
    oscillator.onended=null;stop(oscillator);
   }
   disconnect(branch.gain);
+  maybeReleaseSfxOutput();
  }
  function releaseMotor(branch=motor){
   if(!branch)return;
@@ -486,6 +520,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   for(const src of voice.sources){src.onended=null;stop(src);}
   for(const node of voice.others)disconnect(node);
   fishingVoices.delete(voice);
+  maybeReleaseSfxOutput();
  }
  function releaseAllFishingVoices(){
   for(const voice of [...fishingVoices])releaseFishingVoice(voice);
@@ -498,7 +533,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
  }
  function playFishingCue(rawCue,options={}){
   const cue=normalizeFishingCue(rawCue);
-  if(!cue||disposed||!running||fishingVoices.size>=6)return false;
+  if(!cue||disposed||!running||sfxLevel<=0||fishingVoices.size>=6)return false;
   const now=context.currentTime,spec=FISHING_CUES[cue];
   const rawKey=options?.eventId??options?.dedupeKey??options?.key??null;
   const eventKey=rawKey!=null&&rawKey!==''?String(rawKey):null;
@@ -507,6 +542,8 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   if(previousAt!==undefined&&now-previousAt<spec.cooldown)return false;
   const hasOsc=typeof context.createOscillator==='function';
   if(cue!=='cast'&&!hasOsc)return false;
+  const sfxBus=ensureSfxOutput();
+  if(!sfxBus)return false;
   const voice={sources:[],others:[],nodes:[]};
   const trackSource=node=>{voice.sources.push(node);voice.nodes.push(node);return node;};
   const trackNode=node=>{voice.others.push(node);voice.nodes.push(node);return node;};
@@ -515,7 +552,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   try{
    const env=trackNode(context.createGain());
    env.gain.value=0;
-   env.connect(output);
+   env.connect(sfxBus);
    const end=now+spec.duration;
    let primary=null;
    if(cue==='cast'){
@@ -614,6 +651,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   for(const src of voice.sources){src.onended=null;stop(src);}
   for(const node of voice.others)disconnect(node);
   stallVoices.delete(voice);
+  maybeReleaseSfxOutput();
  }
  function releaseAllStallVoices(){
   for(const voice of [...stallVoices])releaseStallVoice(voice);
@@ -626,7 +664,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
  }
  function playStallCue(rawCue,options={}){
   const cue=normalizeStallCue(rawCue);
-  if(!cue||disposed||!running||stallVoices.size>=6)return false;
+  if(!cue||disposed||!running||sfxLevel<=0||stallVoices.size>=6)return false;
   const now=context.currentTime,spec=STALL_CUES[cue];
   const rawKey=options?.eventId??options?.dedupeKey??options?.key??null;
   const eventKey=rawKey!=null&&rawKey!==''?String(rawKey):null;
@@ -635,6 +673,8 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   if(previousAt!==undefined&&now-previousAt<spec.cooldown)return false;
   const hasOsc=typeof context.createOscillator==='function';
   if((cue==='ladle-clink'||cue==='plate-serve')&&!hasOsc)return false;
+  const sfxBus=ensureSfxOutput();
+  if(!sfxBus)return false;
   const voice={sources:[],others:[],nodes:[]};
   const trackSource=node=>{voice.sources.push(node);voice.nodes.push(node);return node;};
   const trackNode=node=>{voice.others.push(node);voice.nodes.push(node);return node;};
@@ -643,7 +683,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   try{
    const env=trackNode(context.createGain());
    env.gain.value=0;
-   env.connect(output);
+   env.connect(sfxBus);
    const end=now+spec.duration;
    let primary=null;
    if(cue==='tofu-sizzle'){
@@ -724,11 +764,15 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   for(const node of voice.nodes)disconnect(node);
   const remaining=Math.max(0,(eventCueCounts.get(voice.cue)??1)-1);
   if(remaining>0)eventCueCounts.set(voice.cue,remaining);else eventCueCounts.delete(voice.cue);
+  if(voice.isSfx&&eventVoices.has(voice))sfxEventVoices=Math.max(0,sfxEventVoices-1);
   eventVoices.delete(voice);
+  maybeReleaseSfxOutput();
  }
  function releaseAllEventVoices(){
   for(const voice of [...eventVoices])releaseEventVoice(voice);
   eventCueCounts.clear();
+  sfxEventVoices=0;
+  maybeReleaseSfxOutput();
  }
  function pruneEventVoices(now=Number.isFinite(context.currentTime)?context.currentTime:0){
   for(const voice of [...eventVoices])if(voice.end<=now)releaseEventVoice(voice);
@@ -737,6 +781,8 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   if(typeof id!=='string'||!Object.hasOwn(EVENT_CUES,id))return false;
   if(disposed||!running)return false;
   const spec=EVENT_CUES[id];
+  const isSfx=spec.category!=='ambience';
+  if(isSfx&&sfxLevel<=0)return false;
   const now=Number.isFinite(context.currentTime)?context.currentTime:0;
   pruneEventVoices(now);
   if(eventVoices.size>=12)return false;
@@ -747,14 +793,17 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   let startAt=now+delaySec;
   if(Number.isFinite(options?.when))startAt=Math.max(now,options.when);
   if(Number.isFinite(whenSec))startAt=Math.max(now,whenSec);
+  const bus=isSfx?ensureSfxOutput():output;
+  if(!bus)return false;
   let rendered=null;
-  try{rendered=renderEventCue(context,output,buffer,id,{...options,when:startAt});}catch{rendered=null;}
-  if(!rendered)return false;
+  try{rendered=renderEventCue(context,bus,buffer,id,{...options,when:startAt});}catch{rendered=null;}
+  if(!rendered){maybeReleaseSfxOutput();return false;}
   const sources=Array.isArray(rendered.sources)?rendered.sources:[];
   const nodes=Array.isArray(rendered.nodes)?rendered.nodes:[];
   const end=Number.isFinite(rendered.end)?rendered.end:startAt+spec.duration;
-  const voice={cue:id,sources,nodes,end};
+  const voice={cue:id,sources,nodes,end,isSfx};
   eventVoices.add(voice);
+  if(isSfx)sfxEventVoices++;
   eventLastAt.set(id,now);
   eventCueCounts.set(id,(eventCueCounts.get(id)??0)+1);
   eventPlayed++;lastEventCue=id;
@@ -765,7 +814,9 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
  }
  function ringBikeBell(loadout){
   const now=context.currentTime;
-  if(disposed||!running||bell||now-bellAt<.45||typeof context.createOscillator!=='function')return false;
+  if(disposed||!running||sfxLevel<=0||bell||now-bellAt<.45||typeof context.createOscillator!=='function')return false;
+  const sfxBus=ensureSfxOutput();
+  if(!sfxBus)return false;
   const electronic=(loadout===undefined?horn:typeof loadout==='string'?loadout:loadout?.horn)===SCOOTER_PART_IDS.horn;
   const duration=electronic?.23:.185;
   const branch={gain:null,oscillators:[]};
@@ -776,7 +827,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
    envelope.linearRampToValueAtTime(electronic?.078:.10,now+.005);
    if(electronic)envelope.setValueAtTime(.078,now+.14);
    envelope.exponentialRampToValueAtTime(.0001,now+duration);
-   branch.gain.connect(output);
+   branch.gain.connect(sfxBus);
    for(const frequency of electronic?[410,525]:[1250,1900]){
     const oscillator=context.createOscillator();branch.oscillators.push(oscillator);
     if(electronic)oscillator.type='triangle';
@@ -875,7 +926,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
   }
   undergroundState={active:false,decaySeconds:0,dampingHz:AMBIENCE_LAYERS.room.frequency,filterQ:AMBIENCE_LAYERS.room.Q,wetness:0,fadeSeconds:fade,exitFadeSeconds:.85};
   if(crowd){resetParam(crowd.gain.gain,0);crowd.target=0;crowd.appliedGain=0;}
-  resetParam(output.gain,0);resetParam(duckGain.gain,duckGain.gain.value);
+  resetParam(output.gain,0);resetParam(duckGain.gain,duckGain.gain.value);releaseSfxOutput();
  }
  function setTarget(voice,weight,customFade=fade,gainScale=1){
   const target=unit(weight)*voice.maximum;
@@ -929,13 +980,14 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
    if(running){updateEcology(scene);updateStreet(scene);}
   },
   volume(value){if(!disposed)output.gain.setTargetAtTime(Math.max(0,Math.min(1,value)),context.currentTime,.04);},
+  sfxVolume(value){sfxLevel=unit(value);if(!disposed&&sfxOutput)sfxOutput.gain.setTargetAtTime(sfxLevel,context.currentTime,.04);},
   duck(value,fadeTime=.18){
    if(disposed)return;
    if(running===false)resetParam(duckGain.gain,unit(value));
    else duckGain.gain.setTargetAtTime(unit(value),context.currentTime,fadeTime);
   },
-  silence(){if(!disposed){releaseVehicleAudio();releaseAllFishingVoices();releaseAllStallVoices();releaseAllEventVoices();output.gain.cancelScheduledValues(0);output.gain.value=0;}},
-  evidence:()=>({voices:disposed?0:voices.length,bufferBytes:disposed?0:buffer.length*buffer.numberOfChannels*4,fadeTimeConstant:fade,targets:Object.fromEntries(voices.map(v=>[v.kind,v.target])),gains:Object.fromEntries(voices.map(v=>[v.kind,v.gain.gain.value])),master:output.gain.value,duck:duckGain.gain.value,disposed,
+  silence(){if(!disposed){releaseVehicleAudio();releaseAllFishingVoices();releaseAllStallVoices();releaseAllEventVoices();releaseSfxOutput();output.gain.cancelScheduledValues(0);output.gain.value=0;}},
+  evidence:()=>({voices:disposed?0:voices.length,bufferBytes:disposed?0:buffer.length*buffer.numberOfChannels*4,fadeTimeConstant:fade,targets:Object.fromEntries(voices.map(v=>[v.kind,v.target])),gains:Object.fromEntries(voices.map(v=>[v.kind,v.gain.gain.value])),master:output.gain.value,sfx:sfxOutput?sfxOutput.gain.value:sfxLevel,duck:duckGain.gain.value,disposed,
    soundscape:{supported,enabled:{...enabled},running:Boolean(running),nodes:countNodes(),peakNodes,lfo:Boolean(lfo),crowdTarget:crowd?.target??0,
     rain:{active:Boolean(rain),target:rain?.target??0,cutoff:rain?.cutoff??0,failures:rainFailures},
    ecology:{period,greenEntered,deadline,event:event?.kind??null,end:event?.end??null,played},
@@ -952,7 +1004,7 @@ export function createAmbienceGraph(context,{layers=AMBIENCE_LAYERS,fade=.55,sou
    eventLastAt.clear();eventCueCounts.clear();
    for(const v of voices){stop(v.source);disconnect(v.filter);disconnect(v.highpass);disconnect(v.gain);}
    if(crowd){stop(crowd.source);disconnect(crowd.filter);disconnect(crowd.gain);crowd=null;}
-   voices.length=0;water=foliage=room=null;disconnect(output);disconnect(duckGain);buffer=null;
+   voices.length=0;water=foliage=room=null;releaseSfxOutput();disconnect(output);disconnect(duckGain);buffer=null;
   }
  };
 }
@@ -982,6 +1034,7 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
  let observedStep=0;
  const listeners=new Set();
  const radioListeners=new Set();
+ const stateListeners=new Set();
  const mediaListeners=new WeakMap();
  const canPlayMedia=()=>foreground&&!disposed&&guidePref.enabled;
  function watchMedia(element,name,handler){
@@ -1034,10 +1087,26 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
   guideToken++;unwatchMedia(guideElement);pauseMedia(guideElement);
   guide={...guide,status:'paused'};restoreAmbience();notify();
  }
+ const effectiveSfxVolume=()=>Object.hasOwn(pref,'sfxVolume')?pref.sfxVolume:pref.volume;
  const wantsSound=()=>!disposed&&pref.enabled&&active;
  const wantsAmbience=()=>wantsSound()&&pref.volume>0;
+ const wantsSfx=()=>wantsSound()&&effectiveSfxVolume()>0;
  const wantsMusic=()=>wantsSound()&&pref.musicVolume>0;
- const wantsContext=()=>wantsAmbience()||wantsMusic();
+ const wantsContext=()=>wantsAmbience()||wantsSfx()||wantsMusic();
+ function notifyState(){
+  if(!stateListeners.size)return;
+  const snapshot={
+   enabled:pref.enabled,
+   volume:pref.volume,
+   sfxVolume:effectiveSfxVolume(),
+   musicVolume:pref.musicVolume,
+   active,
+   ambienceIssue,
+   contextState:context?.state??'not-created',
+   needsUnlock:Boolean(wantsContext()&&context&&['suspended','interrupted'].includes(context.state)),
+  };
+  for(const listener of stateListeners){try{listener(snapshot);}catch{/* A UI listener cannot break audio state sync. */}}
+ }
  function syncMusic(){
   if(!wantsMusic()||context?.state!=='running'){music?.stop();return;}
   if(pending||!scene||typeof context.decodeAudioData!=='function')return;
@@ -1049,10 +1118,23 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
  function syncGraph(){
   if(!pending&&wantsContext()&&context?.state==='running')ambienceIssue=null;
   syncMusic();
-  if(!wantsAmbience()||context?.state!=='running'){stopAmbience();return;}
-  if(pending||!graph)return;
-  graph.setRunning(true);graph.update(scene?.mix,{...scene,footsteps:[]});graph.volume(pref.volume);
-  graph.duck(isForegroundAudioPlaying()?.28:1);
+  if((!wantsAmbience()&&!wantsSfx())||context?.state!=='running'){stopAmbience();notifyState();return;}
+  if(pending||!graph){notifyState();return;}
+  try{
+   graph.setRunning(true);
+   if(wantsAmbience()){
+    graph.update(scene?.mix,{...scene,footsteps:[]});
+    graph.volume(pref.volume);
+   }else{
+    graph.volume(0);
+   }
+   graph.sfxVolume(wantsSfx()?effectiveSfxVolume():0);
+   graph.duck(isForegroundAudioPlaying()?.28:1);
+  }catch{
+   ambienceIssue='unavailable';
+   stopAmbience();
+  }
+  notifyState();
  }
  function closeContext(){
   if(!context||context.state==='closed')return;
@@ -1063,12 +1145,12 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
  function reconcile({gesture=false}={}){
   if(disposed)return;
   const wanted=wantsContext();
-  if(!wantsAmbience())stopAmbience();
+  if(!wantsAmbience()&&!wantsSfx())stopAmbience();
   if(!wantsMusic())music?.stop();
   if(!context&&wanted){
    try{
     context=contextFactory();
-    if(!context){ambienceIssue='unavailable';return;}
+    if(!context){ambienceIssue='unavailable';notifyState();return;}
     contextsCreated++;
     graph=createAmbienceGraph(context,{soundscape});
     context.addEventListener?.('statechange',syncGraph);
@@ -1076,10 +1158,11 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
     ambienceIssue='unavailable';
     graph?.dispose();graph=null;
     const cleanup=closeContext();context=null;
+    notifyState();
     return cleanup;
    }
   }
-  if(!context||context.state==='closed')return;
+  if(!context||context.state==='closed'){notifyState();return;}
   if(pending?.wanted===wanted&&(!gesture||pending.gesture))return pending.promise;
   if(!pending&&(wanted?context.state==='running':context.state==='suspended')){syncGraph();return;}
   const revision=++generation;
@@ -1093,8 +1176,9 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
     if(!pending&&((context.state==='running')!==wantsContext()))await reconcile();
     return;
    }
-   pending=null;syncGraph();
+   pending=null;
    if(wanted&&(failure||context.state!=='running'))ambienceIssue='blocked';
+   syncGraph();
   })();
   return operation.promise;
  }
@@ -1203,10 +1287,25 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
   return startClip(0);
  }
  return{
-  async setEnabled(enabled){if(disposed)return;pref={...pref,enabled:Boolean(enabled)};await reconcile();},
-  async setActive(value){if(disposed)return;foreground=active=Boolean(value);if(!active){stopAmbience();pauseGuide();pauseRadio();stopVoiceClip();}await reconcile();},
-  async setVolume(volume){if(disposed)return;pref=audioPreferences({...pref,volume});await reconcile();},
-  async setMusicVolume(musicVolume){if(disposed)return;pref=audioPreferences({...pref,musicVolume});await reconcile();},
+  async setEnabled(enabled,{gesture=false}={}){if(disposed)return;pref={...pref,enabled:Boolean(enabled)};try{await reconcile({gesture});}catch{ambienceIssue='unavailable';}notifyState();},
+  async toggleSound({gesture=true}={}){
+   if(disposed)return false;
+   if(pref.enabled&&ambienceIssue==='blocked'){
+    try{await reconcile({gesture});}catch{ambienceIssue='unavailable';}
+    notifyState();
+    return pref.enabled;
+   }
+   pref={...pref,enabled:!pref.enabled};
+   try{await reconcile({gesture});}catch{ambienceIssue='unavailable';}
+   notifyState();
+   return pref.enabled;
+  },
+  async setActive(value){if(disposed)return;foreground=active=Boolean(value);if(!active){stopAmbience();pauseGuide();pauseRadio();stopVoiceClip();}try{await reconcile();}catch{ambienceIssue='unavailable';}notifyState();},
+  async setVolume(volume){if(disposed)return;pref=audioPreferences({...pref,volume});try{await reconcile();}catch{ambienceIssue='unavailable';}notifyState();},
+  async setSfxVolume(sfxVolume){if(disposed)return;pref=audioPreferences({...pref,sfxVolume});try{await reconcile();}catch{ambienceIssue='unavailable';}notifyState();},
+  async setMusicVolume(musicVolume){if(disposed)return;pref=audioPreferences({...pref,musicVolume});try{await reconcile();}catch{ambienceIssue='unavailable';}notifyState();},
+  sfxVolume:()=>effectiveSfxVolume(),
+  onStateChange(listener){if(typeof listener!=='function')return()=>{};stateListeners.add(listener);return()=>stateListeners.delete(listener);},
   footstep(step){
    if(disposed||step.sequence<=observedStep)return;
    observedStep=step.sequence;
@@ -1222,13 +1321,13 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
    }
   },
   retryMusic(){if(disposed)return;music?.retry();syncMusic();},
-  ringBikeBell:loadout=>Boolean(!pending&&wantsAmbience()&&context?.state==='running'&&graph?.ringBikeBell(loadout)),
-  playFishingCue:(cue,options)=>Boolean(!pending&&wantsAmbience()&&context?.state==='running'&&graph?.playFishingCue(cue,options)),
-  playStallCue:(cue,options)=>Boolean(!pending&&wantsAmbience()&&context?.state==='running'&&graph?.playStallCue(cue,options)),
-  playEventCue:(id,options,whenSec)=>Boolean(!pending&&wantsAmbience()&&context?.state==='running'&&graph?.playEventCue(id,options,whenSec)),
+  ringBikeBell:loadout=>Boolean(!pending&&wantsSfx()&&context?.state==='running'&&graph?.ringBikeBell(loadout)),
+  playFishingCue:(cue,options)=>Boolean(!pending&&wantsSfx()&&context?.state==='running'&&graph?.playFishingCue(cue,options)),
+  playStallCue:(cue,options)=>Boolean(!pending&&wantsSfx()&&context?.state==='running'&&graph?.playStallCue(cue,options)),
+  playEventCue:(id,options,whenSec)=>Boolean(!pending&&(EVENT_CUES[id]?.category==='ambience'?wantsAmbience():wantsSfx())&&context?.state==='running'&&graph?.playEventCue(id,options,whenSec)),
   preferences:()=>({...pref}),
   needsUnlock:()=>Boolean(wantsContext()&&context&&['suspended','interrupted'].includes(context.state)),
-  async unlock(){await reconcile({gesture:true});},
+  async unlock(){try{await reconcile({gesture:true});}catch{ambienceIssue='unavailable';}notifyState();},
   async playGuide({id,url,audioPath,title='',name='',transcript='',onUnsupported=null}={}){
    const targetUrl=typeof url==='string'&&url?url:typeof audioPath==='string'&&audioPath?normalizeAudioUrl(audioPath):'';
    if(!canPlayMedia()||!targetUrl)return false;
@@ -1287,11 +1386,11 @@ export function createCityAudio({preferences,guidePreferences:initialGuidePrefer
   guidePreferences:()=>({...guidePref}),
   guideState:guideSnapshot,
   onGuideChange(listener){if(typeof listener!=='function')return()=>{};listeners.add(listener);return()=>listeners.delete(listener);},
-  evidence:()=>({preferences:{...pref},guidePreferences:{...guidePref},guide:guideSnapshot(),voice:voiceSnapshot(),radio:radioSnapshot(),active,disposed,contextsCreated,contextState:context?.state??'not-created',ambienceIssue,scene,graph:graph?.evidence()??null,music:music?.evidence()??null}),
+  evidence:()=>({preferences:{...pref},sfxVolume:effectiveSfxVolume(),guidePreferences:{...guidePref},guide:guideSnapshot(),voice:voiceSnapshot(),radio:radioSnapshot(),active,disposed,contextsCreated,contextState:context?.state??'not-created',ambienceIssue,scene,graph:graph?.evidence()??null,music:music?.evidence()??null}),
   async dispose(){
    if(disposed)return closing;
    disposed=true;foreground=active=false;generation++;pending=null;
-   stopGuide();stopRadio();stopVoiceClip();listeners.clear();radioListeners.clear();
+   stopGuide();stopRadio();stopVoiceClip();listeners.clear();radioListeners.clear();stateListeners.clear();
    context?.removeEventListener?.('statechange',syncGraph);
    music?.stop();stopAmbience();graph?.dispose();scene=null;
    await closeContext();

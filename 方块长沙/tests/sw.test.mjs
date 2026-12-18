@@ -91,15 +91,42 @@ function worker(script) {
   };
 }
 
+async function collectBuildModules() {
+  const modules = [];
+  async function scan(folder) {
+    let entries;
+    try {
+      entries = await readdir(new URL(`${folder}/`, root), {withFileTypes: true});
+    } catch (error) {
+      if (error.code === 'ENOENT' && folder === 'vendor') return;
+      throw error;
+    }
+    for (const item of entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+      const path = `${folder}/${item.name}`;
+      if (item.isDirectory()) { await scan(path); continue; }
+      if (item.isFile() && /^(src|vendor)\/.*\.m?js$/.test(path)) modules.push('./' + path);
+    }
+  }
+  await scan('src');
+  await scan('vendor');
+  for (const vendorModule of [
+    './vendor/three/addons/loaders/GLTFLoader.js',
+    './vendor/three/addons/utils/BufferGeometryUtils.js',
+    './vendor/three/addons/utils/SkeletonUtils.js',
+    './vendor/three/three.core.js',
+    './vendor/three/three.module.js',
+  ]) {
+    if (!modules.includes(vendorModule)) modules.push(vendorModule);
+  }
+  return modules;
+}
+
 test('development and built shells can load vehicle and rendering modules on first offline use', async () => {
   const closure = await offlineModuleClosure();
   assert.ok(closure.has('vendor/three/three.core.js'), 'Three.js core import was not traversed');
   assert.ok(closure.has('data/street-life.json'), 'Rental shop anchor data import was not traversed');
   assert.ok(closure.has('src/browser-crypto.mjs'), 'Taxi settlement ID import was not traversed');
-  const modules = (await readdir(new URL('src/', root)))
-    .filter(name => name.endsWith('.mjs')).map(name => './src/' + name);
-  modules.push('./vendor/three/three.module.js', './vendor/three/three.core.js',
-    './vendor/three/addons/utils/BufferGeometryUtils.js');
+  const modules = await collectBuildModules();
   const injected = source.replace("const VERSION = 'development'", "const VERSION = 'wp31-built'")
     .replace(/\/\* buildModules \*\/ \[[^\]]*\]/, () => JSON.stringify(modules));
   assert.ok(source.includes('/* buildModules */'));

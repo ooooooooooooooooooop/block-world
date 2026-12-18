@@ -216,3 +216,36 @@ test('either movement axis or exit makes the player stand immediately', () => {
   play.enter(bench);
   assert.equal(play.act('exit').phase, 'idle');
 });
+
+test('v2 casts reject keeping non-fish catches such as crayfish while still allowing hold and release', () => {
+  let caughtCrayfish = null;
+  let play = null;
+  for (let seed = 0; seed < 500; seed++) {
+    const candidatePlay = createRiverPlay({seed, ruleVersion: 2});
+    candidatePlay.enter(fishing);
+    candidatePlay.act('cast');
+    for (let i = 0; i < 140 && candidatePlay.getState().phase !== 'biting'; i++) candidatePlay.update(0.1);
+    let state = candidatePlay.act('hook');
+    let reeling = false;
+    for (let i = 0; i < 600 && state.phase === 'fighting'; i++) {
+      if (state.rod.tension <= 0.42) reeling = true;
+      if (state.rod.tension >= (state.telegraph ? 0.49 : 0.58)) reeling = false;
+      candidatePlay.act(reeling ? 'reel-start' : 'reel-stop');
+      state = candidatePlay.update(0.1);
+    }
+    if (state.phase === 'caught' && state.catch?.id === 'crayfish') {
+      play = candidatePlay;
+      caughtCrayfish = state.catch;
+      break;
+    }
+  }
+  assert.ok(caughtCrayfish, 'expected a v2 seed to land crayfish');
+  assert.equal(caughtCrayfish.ruleVersion, 2);
+  const kept = play.act('keep');
+  assert.equal(kept.phase, 'caught');
+  assert.equal(kept.catch, caughtCrayfish);
+  const held = play.act('hold');
+  assert.equal(held.phase, 'idle');
+  assert.equal(held.catch, null);
+  assert.equal(held.held, caughtCrayfish);
+});

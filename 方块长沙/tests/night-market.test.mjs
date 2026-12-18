@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import streetLife from '../data/street-life.json' with { type: 'json' };
 import {
-  advanceNightMarketPickup, createNightMarketPickupTicket, isNearNightMarketStall,
+  advanceNightMarketPickup, buildNightMarketFoodSpec, createNightMarketPickupTicket, isNearNightMarketStall,
   NIGHT_MARKET_STALL, quoteNightMarketOrder, recordNightMarketPickup,
 } from '../src/night-market.mjs';
 
@@ -148,4 +148,42 @@ test('取餐票据跨重载延续，满手保留待取餐，同一订单只领�
     assert.equal(attempt.effect, undefined);
   }
   assert.equal(advanceNightMarketPickup(saved, { ...pickup, operationId: 'second' }).ticket.status, 'picked_up');
+});
+
+test('buildNightMarketFoodSpec 精确映射三类夜市小吃的食品规格、配料与 1:1 实付价格并拒绝伪造价格', () => {
+  const tofuQuote = quote({
+    itemId: 'stinky-tofu',
+    portionId: 'large',
+    spiceId: 'changsha-hot',
+    extras: ['garlic-broth', 'chopped-chili', 'cilantro'],
+  });
+  const tofuSpec = buildNightMarketFoodSpec(tofuQuote);
+  assert.equal(tofuSpec.ok, true);
+  assert.equal(tofuSpec.interactionKind, 'food-stinky-tofu');
+  assert.equal(tofuSpec.id, 'stinky-tofu');
+  assert.equal(tofuSpec.priceYuan, 15);
+  assert.equal(tofuSpec.portionId, 'large');
+  assert.equal(tofuSpec.spiceId, 'changsha-hot');
+  assert.deepEqual(tofuSpec.selections, ['garlic-water', 'chili', 'cilantro']);
+
+  const babaQuote = quote({ itemId: 'sugar-oil-baba', portionId: 'six', flavorId: 'osmanthus' });
+  const babaSpec = buildNightMarketFoodSpec(babaQuote);
+  assert.equal(babaSpec.ok, true);
+  assert.equal(babaSpec.interactionKind, 'food-sugar-oil-baba');
+  assert.equal(babaSpec.priceYuan, 12);
+  assert.equal(babaSpec.flavorId, 'osmanthus');
+  assert.deepEqual(babaSpec.selections, ['osmanthus']);
+
+  const crayfishQuote = quote({ itemId: 'spicy-crayfish', portionId: 'one-jin', flavorId: 'garlic' });
+  const ticket = createNightMarketPickupTicket(crayfishQuote, 'spec-crayfish');
+  const crayfishSpec = buildNightMarketFoodSpec(ticket);
+  assert.equal(crayfishSpec.ok, true);
+  assert.equal(crayfishSpec.interactionKind, 'food-spicy-crayfish');
+  assert.equal(crayfishSpec.priceYuan, 88);
+  assert.equal(crayfishSpec.shellCount, 16);
+  assert.equal(crayfishSpec.ticketId, ticket.id);
+  assert.deepEqual(crayfishSpec.selections, ['garlic']);
+
+  assert.equal(buildNightMarketFoodSpec({ ...tofuQuote, amount: 1 }).code, 'INVALID_FOOD_ORDER');
+  assert.equal(buildNightMarketFoodSpec({ ...crayfishQuote, priceYuan: 9 }).code, 'INVALID_FOOD_ORDER');
 });

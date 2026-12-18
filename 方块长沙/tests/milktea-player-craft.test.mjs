@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildDrinkOrderTicket,
+  buildMilkTeaFoodSpec,
   evaluateSipExperience,
   getMilkTeaProfile,
   MILK_TEA_BRANDS,
@@ -268,4 +269,17 @@ test('existing changsha-milktea catalog exports remain 100% compatible', () => {
   assert.equal(Object.keys(MILK_TEA_TOPPINGS).length, 6);
   assert.ok(getMilkTeaProfile('orchid-latte'));
   assert.equal(quoteMilkTeaOrder({ drinkId: 'orchid-latte' }).amount, 17);
+  const handoffSpec = buildMilkTeaFoodSpec({
+    drinkId: 'taro-milk',
+    size: 'bucket',
+    sweetness: 'three',
+    ice: 'hot',
+    toppings: ['taro-paste', 'cheese-foam'],
+  });
+  assert.equal(handoffSpec.ok, true);
+  assert.equal(handoffSpec.brandId, 'pozi-sweets');
+  assert.equal(handoffSpec.drinkId, 'taro-milk');
+  assert.equal(handoffSpec.cupSize, 'bucket');
+  assert.equal(handoffSpec.priceYuan, 17 + 7 + 3 + 4);
+  assert.deepEqual(handoffSpec.toppings, ['taro-paste', 'cheese-foam']);
 });

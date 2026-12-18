@@ -8,6 +8,16 @@ import {peopleVisual, npcStreetAccessory} from './shared-people-visuals.mjs';
 import {resolveBodyMetrics} from './character-freedom.mjs';
 import {createCharacterDecal} from './character-decal.mjs';
 import {groundGait, MOVE_SPEED, RUN_SPEED} from './motion.mjs';
+import {
+  FOOD_HAND_PRIORITY,
+  isFoodVisual,
+  disposeObject3D,
+  buildFoodMainProp,
+  buildFoodOffHandProp,
+  createFoodActionController,
+} from './character-food-props.mjs';
+
+export {FOOD_HAND_PRIORITY};
 
 export const CHARACTER_PART_BUDGET = 48;
 export const CHARACTER_SURFACE_PART_LIMITS = Object.freeze({cloth:20,skin:7,flat:7,hair:7,leather:4,glow:1});
@@ -230,16 +240,18 @@ export function resolveFishTrophyVisual(visual, options = {}) {
 }
 
 export function setStreetProp(mount, visual, options) {
+  if (isFoodVisual(visual)) {
+    mount.userData.fishTrophy = null;
+    buildFoodMainProp(mount, visual, options);
+    return;
+  }
   const resolved = resolveFishTrophyVisual(visual, options);
   const nextSignature = resolved ? resolved.signature : null;
   if (mount.userData.propSignature === nextSignature && mount.userData.visual === (resolved?.visualLabel ?? null)) return;
-  for (const part of [...mount.children]) {
-    part.geometry.dispose();
-    part.material.dispose();
-    mount.remove(part);
-  }
+  disposeObject3D(mount);
   mount.userData.visual = resolved?.visualLabel ?? null;
   mount.userData.propSignature = nextSignature;
+  mount.userData.foodMeta = null;
   mount.userData.fishTrophy = resolved?.isFish
     ? { speciesId: resolved.speciesId, weightScale: resolved.weightScale, colors: resolved.colors }
     : null;
@@ -773,6 +785,31 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     streetHand.position.set(0,.02,-.043);
     palms[1].add(streetHand);
   }
+  const foodOffHand = isNpc?null:new THREE.Group();
+  if (foodOffHand) {
+    foodOffHand.name = 'food-off-hand';
+    foodOffHand.position.set(0,.02,-.043);
+    foodOffHand.visible = false;
+    palms[0].add(foodOffHand);
+  }
+  const foodController = isNpc ? null : createFoodActionController();
+  let foodOwnedMainProp = false;
+  let foodExpressionOwned = false;
+  const foodMouthPos = new THREE.Vector3();
+  const foodWristQuat = new THREE.Quaternion();
+  function syncFoodVisuals() {
+    if (!foodController || !streetHand) return;
+    const activeSpec = foodController.getActivePropSpec();
+    if (activeSpec) {
+      foodOwnedMainProp = true;
+      buildFoodMainProp(streetHand, activeSpec);
+    } else if (foodOwnedMainProp) {
+      foodOwnedMainProp = false;
+      buildFoodMainProp(streetHand, null);
+    }
+    const offMode = foodController.getOffHandMode();
+    buildFoodOffHandProp(foodOffHand, offMode, activeSpec, foodController.getStickyStretch());
+  }
   const toyMounts = {};
   if (!isNpc) {
     for (const [slot, parent, y, z] of [
@@ -905,7 +942,8 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
   let umbrellaAllowed=false, freeArmX=0, umbrellaShadowChanged=false;
   const syncUmbrella=()=>{
     if(isNpc)return;
-    const open=rainOpen&&umbrellaAllowed&&root.visible&&!streetHand.userData.visual&&!root.userData.streetToyHand&&
+    const open=rainOpen&&umbrellaAllowed&&root.visible&&!streetHand.userData.visual&&
+      !(foodController?.isHoldingOrActing())&&!root.userData.streetToyHand&&
       !root.userData.streetToyPose;
     if(open&&!rainGear){
       rainGear=playerUmbrella();
@@ -941,11 +979,21 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     const hipBob=Math.sqrt((thigh+shin)**2-supportZ**2)-(thigh+shin);
     if(rainGear?.mesh.visible)arms[1].rotation.x=freeArmX;
     const scooter=mode==='scooter', cycling=mode==='bike'||scooter;
+    const swimming=mode==='swim'||mode==='swimming';
     const jumping=mode==='jump';
-    const seated=mode==='seated', carrying=Boolean(streetHand?.userData.visual)&&!cycling;
-    const toy=cycling?null:root.userData.streetToyPose;
-    const toyHand=!cycling&&root.userData.streetToyHand;
+    const seated=mode==='seated';
+    const photographing=mode==='photo'||mode==='selfie'||mode==='camera'||mode==='group-photo';
+    const toy=cycling||swimming?null:root.userData.streetToyPose;
+    const toyHand=!cycling&&!swimming&&root.userData.streetToyHand;
+    const foodSuppressedReason=cycling?'cycling':swimming?'swimming':jumping?'jumping':photographing?'photographing':(toy||toyHand||trick)?'street-toy':null;
+    const foodSuppressed=Boolean(foodSuppressedReason);
+    if(foodController){
+      foodController.step(preservePose?0:dt,{suppressed:foodSuppressed,reason:foodSuppressedReason});
+      syncFoodVisuals();
+    }
+    const carrying=Boolean(streetHand?.userData.visual)&&!cycling&&!swimming&&!jumping;
     if(streetHand)streetHand.visible=carrying&&!toyHand;
+    if(foodOffHand)foodOffHand.visible=Boolean(foodOffHand.children.length)&&!foodSuppressed;
     const leavingRide=wasCycling&&!cycling;
     const blend=preservePose?0:dt>0&&!leavingRide?1-Math.exp(-18*dt):1;
     wasCycling=cycling;
@@ -964,7 +1012,7 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     const pelvisY=cycling?seat[1]+pelvisHeight/2:seated?.60:hipY+hipBob-(thigh+shin)*(1-Math.cos(restAngle));
     pelvis.position.set(0,pelvisY,cycling?seat[2]:0);
     const reachYaw=cycling?steer*.5:0;
-    let leanForward=gaitActive?gait.lean:0, shoulderReach=0;
+    let leanForward=swimming?.85:gaitActive?gait.lean:0, shoulderReach=0;
     if(cycling){
       const sin=Math.sin(steer),cos=Math.cos(steer);
       const scooterGrip=CHARACTER_SCOOTER_CONTACTS.grip, pivot=scooter?CHARACTER_SCOOTER_CONTACTS.steeringPivotZ:steeringPivotZ;
@@ -1003,16 +1051,15 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     torso.position.set(0,hipY,0).applyAxisAngle(X_AXIS,torso.rotation.x).negate().add(pelvis.position);
     torso.position.z-=shoulderReach;
     const neckPivotY=body.crownY-body.headHeight;
-    headFrame.rotation.x=cycling?.53:(toy?.kind==='nod'?Math.sin(toy.progress*Math.PI)*.52:0);
+    headFrame.rotation.x=cycling?.53:swimming?.42:(toy?.kind==='nod'?Math.sin(toy.progress*Math.PI)*.52:0);
     const pivot=neckPivotY-headFrame.position.y;
     headPivot.position.set(0,pivot,0).applyAxisAngle(X_AXIS,headFrame.rotation.x).negate();
     headPivot.position.y+=pivot;
-    const photographing=mode==='photo'||mode==='selfie'||mode==='camera'||mode==='group-photo';
     const headToy=toyMounts.head?.children[0];
     const duck=headToy?.name==='street-toy-bouncing-duck-hat';
     if(duck)headToy.position.y=toy?.kind==='nod'?.15*Math.sin(toy.progress*Math.PI):walking?.062*Math.abs(Math.sin(phase)):0;
     for(const cap of capParts)cap.visible=!duck;
-    umbrellaAllowed=!photo&&(mode==='walk'||mode==='idle'||mode==='stand');
+    umbrellaAllowed=!photo&&!swimming&&(mode==='walk'||mode==='idle'||mode==='stand');
     const open=isNpc&&umbrellaOpen&&(mode==='walk'||mode==='idle')&&!trick;
     const lit=isNpc&&appearance?.nightGlow&&handGlow&&!photographing&&mode!=='stand'&&mode!=='wave';
     const recipeStride=(root.userData.peopleVisual??recipe).stride;
@@ -1053,15 +1100,16 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
       const idleSway=!reducedMotion&&quality!=='low'&&polish&&mode==='idle'?Math.sin(idlePhase)*.025:0;
       const raise=gesture==='sip'||gesture==='blow'||gesture==='horn';
       const clap=trick?.action==='clap';
-      const ax=clap?1.32:raise?1.48:gesture==='gift'?1.57:(carrying||toyHand)&&i===1?(photographing?1.08:.66):jumping?(i?.45:1.20):photographing&&i===0?.83:open&&i===1?.48:lit&&i===0?.31:
+      const swimArmX=swimming?Math.sin(phase+i*Math.PI)*1.15+.65:0;
+      const ax=swimming?swimArmX:clap?1.32:raise?1.48:gesture==='gift'?1.57:(carrying||toyHand)&&i===1?(photographing?1.08:.66):jumping?(i?.45:1.20):photographing&&i===0?.83:open&&i===1?.48:lit&&i===0?.31:
         (i?-1:1)*(swing+idleSway);
-      const az=clap?-side*.52*trickLift:jumping?(i?.20:-.20):wave?2.35+Math.sin(phase*2)*.10:(restAngle?side*Math.PI/36:0);
-      const gripBlend=(open&&i===1||lit&&i===0)?1:blend;
+      const az=swimming?side*.35:clap?-side*.52*trickLift:jumping?(i?.20:-.20):wave?2.35+Math.sin(phase*2)*.10:(restAngle?side*Math.PI/36:0);
+      const gripBlend=(open&&i===1||lit&&i===0||swimming)?1:blend;
       if(gripBlend===1){arm.rotation.x=ax;arm.rotation.z=az;}
       else{arm.rotation.x+=(ax-arm.rotation.x)*gripBlend;arm.rotation.z+=(az-arm.rotation.z)*gripBlend;}
       arm.rotation.y=0;
       const bentArm=(carrying||toyHand)&&i===1||photographing&&i===0;
-      elbow.rotation.set(raise?1.2:gesture==='gift'?0:bentArm?.65:gaitActive?
+      elbow.rotation.set(swimming?.35:raise?1.2:gesture==='gift'?0:bentArm?.65:gaitActive?
         gait.elbow+gait.elbowSwing*Math.cos(phase+i*Math.PI):0,0,0);
       palm.rotation.set(0,0,0);
       if(gaitActive){
@@ -1079,13 +1127,69 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
         foot.rotation.set(-leg.rotation.x+flex,0,0);
         continue;
       }
-      leg.rotation.x+=((seated?Math.PI/2:jumping?(i?.46:.82):walking?swing*.55*(i?1:-1):side*restAngle)-leg.rotation.x)*blend;
+      const swimLegX=swimming?Math.sin(phase*2+i*Math.PI)*.32-.25:0;
+      leg.rotation.x+=((swimming?swimLegX:seated?Math.PI/2:jumping?(i?.46:.82):walking?swing*.55*(i?1:-1):side*restAngle)-leg.rotation.x)*blend;
       leg.rotation.y=leg.rotation.z=0;
-      knee.rotation.x=seated?-Math.PI/2:jumping?(i?-.99:-1.27):0;
+      knee.rotation.x=swimming?-.22:seated?-Math.PI/2:jumping?(i?-.99:-1.27):0;
       knee.rotation.y=knee.rotation.z=0;
       foot.rotation.set(restAngle?-side*restAngle:0,0,0);
     }
-    if(streetHand)streetHand.rotation.x=cycling?0:-arms[1].rotation.x-elbows[1].rotation.x;
+    let foodIkRight=false, foodIkLeft=false;
+    if(foodController&&!foodSuppressed&&foodController.isHoldingOrActing()){
+      // Compute mouth position in rig space for accurate cup/utensil alignment across all body morphs
+      foodMouthPos.copy(mouth.position)
+        .multiply(headFrame.scale)
+        .add(headFrame.position)
+        .add(headPivot.position)
+        .applyEuler(torso.rotation)
+        .add(torso.position);
+      const foodEval=foodController.evaluatePose({
+        body,
+        mouthLocalInRig:foodMouthPos,
+        mainPropMeta:streetHand?.userData.foodMeta??null,
+        offHandPropMeta:foodOffHand?.userData.offHandMeta??null,
+      });
+      if(foodEval.active){
+        if(foodEval.headPitch){
+          headFrame.rotation.x+=foodEval.headPitch;
+          headPivot.position.set(0,pivot,0).applyAxisAngle(X_AXIS,headFrame.rotation.x).negate();
+          headPivot.position.y+=pivot;
+        }
+        if(foodEval.rightTarget){
+          const lowerRot=solveArm(arms[1],elbows[1],foodEval.rightTarget);
+          palms[1].quaternion.copy(lowerRot).invert();
+          if(foodEval.rightWristEuler){
+            foodWristQuat.setFromEuler(foodEval.rightWristEuler);
+            palms[1].quaternion.multiply(foodWristQuat);
+          }
+          foodIkRight=true;
+        }
+        if(foodEval.leftTarget){
+          const lowerRot=solveArm(arms[0],elbows[0],foodEval.leftTarget);
+          palms[0].quaternion.copy(lowerRot).invert();
+          if(foodEval.leftWristEuler){
+            foodWristQuat.setFromEuler(foodEval.leftWristEuler);
+            palms[0].quaternion.multiply(foodWristQuat);
+          }
+          foodIkLeft=true;
+        }
+        if(foodEval.expression){
+          setFaceExpression(foodEval.expression);
+          foodExpressionOwned=true;
+        }else if(foodExpressionOwned){
+          setFaceExpression(null);
+          foodExpressionOwned=false;
+        }
+      }else if(foodExpressionOwned){
+        setFaceExpression(null);
+        foodExpressionOwned=false;
+      }
+    }else if(foodExpressionOwned){
+      setFaceExpression(null);
+      foodExpressionOwned=false;
+    }
+    if(streetHand)streetHand.rotation.set(foodIkRight||cycling?0:-arms[1].rotation.x-elbows[1].rotation.x,0,0);
+    if(foodOffHand)foodOffHand.rotation.set(foodIkLeft||cycling?0:-arms[0].rotation.x-elbows[0].rotation.x,0,0);
     if(toyMounts.hand)toyMounts.hand.rotation.x=streetHand.rotation.x;
     cameraProp.visible=photographing;
     cameraProp.rotation.x=cycling?0:-arms[0].rotation.x-elbows[0].rotation.x;
@@ -1124,9 +1228,62 @@ export function makeBlockPerson(isNpc = false, color = 0x4d88b2, variant = 0, op
     const worldPoint=node=>node.getWorldPosition(new THREE.Vector3());
     return {hands:palms.map(worldPoint),feet:soles.map(worldPoint),seat:worldPoint(seatContact)};
   }
+  function syncFoodPlay(state, event = null) {
+    if (!foodController) return null;
+    const next = foodController.sync(state, event);
+    syncFoodVisuals();
+    syncUmbrella();
+    return next;
+  }
+  function setFoodHeld(held, heldState = null) {
+    if (!foodController) return null;
+    const next = foodController.setHeld(held, heldState);
+    syncFoodVisuals();
+    syncUmbrella();
+    return next;
+  }
+  function triggerFoodEvent(event, held = undefined) {
+    if (!foodController) return false;
+    const ok = foodController.triggerEvent(event, held);
+    syncFoodVisuals();
+    syncUmbrella();
+    return ok;
+  }
+  function getFoodActionState() {
+    return foodController ? foodController.getState() : null;
+  }
+  function disposeFoodProps() {
+    let count = 0;
+    if (streetHand) {
+      count += disposeObject3D(streetHand);
+      streetHand.userData.visual = null;
+      streetHand.userData.propSignature = null;
+      streetHand.userData.foodMeta = null;
+    }
+    if (foodOffHand) {
+      count += disposeObject3D(foodOffHand);
+      foodOffHand.userData.offHandSignature = null;
+      foodOffHand.userData.offHandMeta = null;
+      foodOffHand.visible = false;
+    }
+    foodOwnedMainProp = false;
+    if (foodController) foodController.setHeld(null, 'none');
+    if (foodExpressionOwned) {
+      setFaceExpression(null);
+      foodExpressionOwned = false;
+    }
+    syncUmbrella();
+    return count;
+  }
   applyMorph();
   return {root,arms,legs,pose,getBodyAnchors,getContactPoints,advanceGait,
     setFaceExpression,updateFace,
-    setStreetProp:(visual,options)=>{if(streetHand){setStreetProp(streetHand,visual,options);syncUmbrella();}},
-    ...(!isNpc && {setPlayerAppearance,presentWeather})};
+    setStreetProp:(visual,options)=>{
+      if(streetHand){
+        foodOwnedMainProp=false;
+        setStreetProp(streetHand,visual,options);
+        syncUmbrella();
+      }
+    },
+    ...(!isNpc && {setPlayerAppearance,presentWeather,syncFoodPlay,setFoodHeld,triggerFoodEvent,getFoodActionState,disposeFoodProps})};
 }

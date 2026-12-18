@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FISH_SALE_PREFIX, getMarketSpecies, quoteCatch } from '../src/fish-market.mjs';
-import { FISHING_CATCH_POOL } from '../src/fishing-catalog.mjs';
+import { FISH_SALE_PREFIX, getMarketSpecies, quoteCatch, quoteFishMarketV2 } from '../src/fish-market.mjs';
+import { FISHING_CATCH_POOL, FISHING_CATCH_POOL_V2 } from '../src/fishing-catalog.mjs';
+import { beginFishingCast, createEconomyState, keepCatch, sellCatch } from '../src/economy-core.mjs';
+import { exportPortableProfile, importPortableProfile } from '../src/profile-portable.mjs';
+import { resolveUniversalVehicleEntitlement } from '../src/vehicle-contract.mjs';
 
 test('every market species uses its per-jin rate and the five-coin floor', () => {
   assert.equal(FISH_SALE_PREFIX, 'fish-sale:');
@@ -41,4 +44,59 @@ test('quotes reject unknown species and invalid measurements and ignore caller p
     assert.equal(quoteCatch({ ...catchData, weightG: value }), null);
     assert.equal(quoteCatch({ ...catchData, lengthCm: value }), null);
   }
+});
+
+test('dual-track quotes keep v1 and v2 fish distinct and survive portable cross-mode profile transfer', () => {
+  const legacyCrayfish = { catchId: 'legacy-crayfish', speciesId: 'crayfish', weightG: 52, lengthCm: 11 };
+  const legacyCulter = { catchId: 'legacy-culter', speciesId: 'topmouth-culter', weightG: 590, lengthCm: 38 };
+  const v2BlackCarp = { catchId: 'v2-black-carp', speciesId: 'black-carp', weightG: 3000, lengthCm: 65 };
+
+  assert.equal(quoteCatch(legacyCrayfish), 5);
+  assert.equal(quoteFishMarketV2(legacyCrayfish), null);
+  assert.equal(quoteCatch(v2BlackCarp), null);
+  assert.equal(quoteFishMarketV2(v2BlackCarp), 56);
+  assert.ok(FISHING_CATCH_POOL_V2.some(item => item.id === 'black-carp'));
+
+  let state = {
+    ...createEconomyState(),
+    balance: 200,
+    inventory: { 'bamboo-rod': 1, 'plain-bait-pack': 15, scooter: 1 },
+    fishingLoadout: { rodSku: 'bamboo-rod', baitSku: 'plain-bait-pack' },
+  };
+  state = beginFishingCast(state, { castId: legacyCrayfish.catchId, requirePaidGear: true }).snapshot;
+  state = keepCatch(state, legacyCrayfish).snapshot;
+  state = beginFishingCast(state, { castId: legacyCulter.catchId, requirePaidGear: true }).snapshot;
+  state = keepCatch(state, legacyCulter).snapshot;
+  state = beginFishingCast(state, { castId: v2BlackCarp.catchId, requirePaidGear: true, ruleVersion: 2 }).snapshot;
+  state = keepCatch(state, v2BlackCarp).snapshot;
+
+  const exported = exportPortableProfile({
+    schemaVersion: 3, profileId: 'portable-fisher', catalogVersion: '1', updatedAt: 1000,
+    avatarV2: {}, cityState: {}, economy: state,
+  });
+  const imported = importPortableProfile(exported, null);
+  assert.equal(imported.requiresConfirmation, false);
+  const loaded = imported.profile.economy;
+  assert.equal(resolveUniversalVehicleEntitlement(loaded, 'scooter').mode, 'owned');
+  assert.equal(loaded.inventory['bamboo-rod'], 1);
+  assert.equal(loaded.inventory['plain-bait-pack'], 12);
+
+  // Legacy v1 catches sell cleanly at standard stalls; v2 catches settle at wholesale rates.
+  const soldCrayfish = sellCatch(loaded, { catchId: legacyCrayfish.catchId }, { shopId: 'taiping-stall' });
+  assert.equal(soldCrayfish.ok, true);
+  assert.equal(soldCrayfish.snapshot.balance, 205);
+  const soldCulterV1 = sellCatch(soldCrayfish.snapshot, { catchId: legacyCulter.catchId }, { shopId: 'wuyi-shop' });
+  assert.equal(soldCulterV1.ok, true);
+  assert.equal(soldCulterV1.snapshot.balance, 205 + quoteCatch(legacyCulter, { shopId: 'wuyi-shop' }));
+  const soldBlackCarp = sellCatch(soldCulterV1.snapshot, { catchId: v2BlackCarp.catchId }, { shopId: 'dufu-fishing' });
+  assert.equal(soldBlackCarp.ok, true);
+  assert.equal(soldBlackCarp.snapshot.balance, soldCulterV1.snapshot.balance + quoteFishMarketV2(v2BlackCarp));
+
+  // Player-edited portable profile remains allowed once confirmed (no economy anti-cheat).
+  const edited = JSON.parse(exported);
+  edited.profile.economy.balance = 9999;
+  const confirmed = importPortableProfile(JSON.stringify(edited), null, { confirmEdited: true });
+  assert.equal(confirmed.checksumMismatch, true);
+  assert.equal(confirmed.requiresConfirmation, false);
+  assert.equal(confirmed.profile.economy.balance, 9999);
 });

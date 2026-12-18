@@ -39,6 +39,16 @@ export const NIGHT_MARKET_MENU = Object.freeze({
 });
 
 const shellCounts = Object.freeze({ 'half-jin': 8, 'one-jin': 16, 'two-jin': 32 });
+export const NIGHT_MARKET_FOOD_KINDS = Object.freeze({
+  'stinky-tofu': 'food-stinky-tofu',
+  'sugar-oil-baba': 'food-sugar-oil-baba',
+  'spicy-crayfish': 'food-spicy-crayfish',
+});
+export const NIGHT_MARKET_TO_FOOD_PLAY_TOFU_EXTRAS = Object.freeze({
+  'garlic-broth': 'garlic-water',
+  'chopped-chili': 'chili',
+  cilantro: 'cilantro',
+});
 const fail = code => ({ ok: false, code });
 const failRush = (code, error = code) => ({ ok: false, code, creditedYuan: 0, error });
 const isPlainObject = value => Boolean(value && typeof value === 'object' && !Array.isArray(value));
@@ -243,6 +253,88 @@ export function quoteNightMarketCombo(options = {}) {
 export function createNightMarketPickupTicket(order, operationId) {
   if (!quotes.has(order) || !validId(operationId)) return fail('INVALID_FOOD_ORDER');
   return Object.freeze({ id: `night-market:${operationId}`, operationId, status: 'pending', order });
+}
+
+export function buildNightMarketFoodSpec(orderOrTicket, options = {}) {
+  if (!isPlainObject(orderOrTicket)) return fail('INVALID_FOOD_ORDER');
+  if (orderOrTicket.ok === false) return fail(orderOrTicket.code || 'INVALID_FOOD_ORDER');
+
+  const isTicket = isPlainObject(orderOrTicket.order) && typeof orderOrTicket.operationId === 'string';
+  const sourceOrder = isTicket ? orderOrTicket.order : orderOrTicket;
+  if (!isPlainObject(sourceOrder)) return fail('INVALID_FOOD_ORDER');
+
+  let targetOrder = sourceOrder;
+  if (sourceOrder.kind === 'night-market-combo') {
+    const idx = Number.isInteger(options?.itemIndex) ? options.itemIndex : 0;
+    if (!Array.isArray(sourceOrder.items) || idx < 0 || idx >= sourceOrder.items.length) {
+      return fail('INVALID_FOOD_ORDER');
+    }
+    targetOrder = sourceOrder.items[idx];
+  }
+
+  const itemId = targetOrder.itemId;
+  if (typeof itemId !== 'string' || !Object.hasOwn(NIGHT_MARKET_FOOD_KINDS, itemId)) {
+    return fail('INVALID_FOOD_ORDER');
+  }
+  const portionId = targetOrder.portion?.id ?? targetOrder.portionId;
+  const spiceId = targetOrder.spice?.id ?? targetOrder.spiceId;
+  const flavorId = targetOrder.flavor?.id ?? targetOrder.flavorId;
+  const rawExtras = Array.isArray(targetOrder.extras)
+    ? targetOrder.extras.map(extra => (typeof extra === 'string' ? extra : extra?.id))
+    : [];
+  const resolved = resolveMenuItem(itemId, { portionId, spiceId, flavorId, extras: rawExtras });
+  if (!resolved) return fail('INVALID_FOOD_ORDER');
+
+  const expectedAmount = resolved.unitPrice;
+  if (targetOrder.amount !== undefined && targetOrder.amount !== expectedAmount) {
+    return fail('INVALID_FOOD_ORDER');
+  }
+  if (targetOrder.priceYuan !== undefined && targetOrder.priceYuan !== expectedAmount) {
+    return fail('INVALID_FOOD_ORDER');
+  }
+  if (targetOrder.unitPrice !== undefined && targetOrder.unitPrice !== expectedAmount) {
+    return fail('INVALID_FOOD_ORDER');
+  }
+
+  let selections = [];
+  if (itemId === 'stinky-tofu') {
+    selections = resolved.extras
+      .map(extra => NIGHT_MARKET_TO_FOOD_PLAY_TOFU_EXTRAS[extra.id])
+      .filter(Boolean);
+  } else if (resolved.flavor) {
+    selections = [resolved.flavor.id];
+  }
+
+  return Object.freeze({
+    ok: true,
+    code: 'OK',
+    kind: 'night-market',
+    interactionKind: NIGHT_MARKET_FOOD_KINDS[itemId],
+    id: itemId,
+    itemId,
+    itemName: resolved.item.name,
+    stallId: NIGHT_MARKET_STALL.id,
+    stallName: NIGHT_MARKET_STALL.name,
+    portionId: resolved.portion.id,
+    portionName: resolved.portion.name,
+    spiceId: resolved.spice?.id ?? null,
+    spiceName: resolved.spice?.name ?? null,
+    flavorId: resolved.flavor?.id ?? null,
+    flavorName: resolved.flavor?.name ?? null,
+    extras: Object.freeze(resolved.extras.map(extra => extra.id)),
+    extraNames: Object.freeze(resolved.extras.map(extra => extra.name)),
+    selections: Object.freeze(selections),
+    shellCount: itemId === 'spicy-crayfish' ? shellCounts[resolved.portion.id] : 0,
+    mealLabel: resolved.mealLabel,
+    amount: expectedAmount,
+    priceYuan: expectedAmount,
+    ambiance: sourceOrder.ambiance ?? 'daytime',
+    moodNote: resolved.item.moodNote,
+    warmthBoost: sourceOrder.warmthBoost ?? 1,
+    durationSec: sourceOrder.durationSec ?? 20,
+    rush: sourceOrder.rush ?? null,
+    ...(isTicket ? { ticketId: orderOrTicket.id, operationId: orderOrTicket.operationId } : {}),
+  });
 }
 
 // Commit result.snapshot with the debit in the same ledger transaction. Keep

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {createRoadWetness} from './city-surfaces.mjs';
 import {clearActorPresentation, syncActorPresentation} from './actor-presentation.mjs';
+import {createRainImpactFx} from './rain-impact-fx.mjs';
 
 const COUNTS = Object.freeze({ low: 192, medium: 384, high: 768 });
 const VOLUME = Object.freeze([36, 24, 36]);
@@ -111,7 +112,7 @@ function bindSkyWeather(sky, visibility) {
   material.needsUpdate = true;
 }
 
-export function createCityWeather(scene, { quality = 'medium', mobile = false } = {}) {
+export function createCityWeather(scene, { quality = 'medium', mobile = false, sampleSurface = null } = {}) {
   const roadWetness = createRoadWetness({quality,mobile});
   const uWeatherCelestialVisibility = {value:1};
   let sky;
@@ -121,6 +122,7 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false } 
   let lastCamera;
   let count = Object.hasOwn(COUNTS, quality) ? COUNTS[quality] : COUNTS.medium;
   let mesh = null;
+  let impactFx = null;
   let disposed = false;
   let time = 0;
   let shelter = 'outdoor';
@@ -141,10 +143,19 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false } 
         mesh = createRainBatch();
         mesh.geometry.instanceCount = count;
         scene.add(mesh);
+        impactFx = createRainImpactFx({
+          scene,
+          parent: mesh,
+          quality: effectiveQuality,
+          mobile,
+          cameraRelativeParent: true,
+          sampleSurface,
+        });
       }
       shelter = 'outdoor';
       nearRain = 1;
       if (mesh) mesh.visible = mode === 'rain';
+      impactFx?.setActive(mode === 'rain');
     },
     setQuality(value) {
       if (disposed || !Object.hasOwn(COUNTS, value)) return;
@@ -152,6 +163,10 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false } 
       count = COUNTS[value];
       roadWetness.setQuality(value);
       if (mesh) mesh.geometry.instanceCount = count;
+      if (impactFx) {
+        impactFx.setQuality(value);
+        if (mode === 'rain' && shelter !== 'interior') impactFx.setActive(true);
+      }
     },
     advance(dt) {
       if (disposed || !Number.isFinite(dt) || dt <= 0) return;
@@ -165,6 +180,7 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false } 
       time = (time + dt) % PERIOD;
       const change = dt * 0.85 / 0.15;
       nearRain = shelter === 'bridge' ? Math.max(0.15, nearRain - change) : Math.min(1, nearRain + change);
+      impactFx?.advance(dt);
     },
     syncFrame(camera, originX = 0, originZ = 0, cover = 'outdoor') {
       if (disposed) return;
@@ -175,7 +191,10 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false } 
       if (lastCamera && lastCamera !== camera) clearActorPresentation(lastCamera, presentationOwner);
       lastCamera = camera;
       syncActorPresentation(camera, presentationOwner, mode, effectiveQuality, mobile);
-      if (mode !== 'rain') return;
+      if (mode !== 'rain') {
+        impactFx?.setActive(false);
+        return;
+      }
       shelter = cover;
       mesh.visible = shelter !== 'interior';
       mesh.position.copy(camera.position);
@@ -187,12 +206,16 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false } 
       );
       uTime.value = time / PERIOD;
       uNearRain.value = nearRain;
+      impactFx?.setActive(shelter !== 'interior');
+      impactFx?.syncFrame(camera, originX, originZ, shelter);
     },
     dispose() {
       if (disposed) return;
       disposed = true;
       if (lastCamera) clearActorPresentation(lastCamera, presentationOwner);
       lastCamera = undefined;
+      impactFx?.dispose();
+      impactFx = null;
       if (!mesh) return;
       scene.remove(mesh);
       mesh.geometry.dispose();
@@ -200,8 +223,25 @@ export function createCityWeather(scene, { quality = 'medium', mobile = false } 
       mesh = null;
     },
     evidence() {
-      return { mode, allocated: Boolean(mesh), instances: mesh?.visible ? count : 0,
-        drawCalls: Number(Boolean(mesh?.visible)), shelter, nearRain, disposed };
+      const impact = impactFx?.evidence() ?? {
+        quality: effectiveQuality,
+        enabled: effectiveQuality !== 'low',
+        active: false,
+        activeSplashes: 0,
+        activeRings: 0,
+        drawCalls: 0,
+        disposed,
+      };
+      return {
+        mode,
+        allocated: Boolean(mesh),
+        instances: (mesh?.visible ? count : 0) + impact.activeSplashes + impact.activeRings,
+        drawCalls: Number(Boolean(mesh?.visible)) + impact.drawCalls,
+        shelter,
+        nearRain,
+        disposed,
+        impact,
+      };
     },
   };
 }

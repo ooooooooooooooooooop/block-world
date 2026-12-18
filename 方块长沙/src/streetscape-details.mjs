@@ -13,6 +13,7 @@ import {createPlanarIndex} from './planar-index.mjs';
 import {landSurfaceProfile} from './city-surfaces.mjs';
 import {waterHeightAt} from './water-bodies.mjs';
 import { GATE_KIT_SPECS, gateDetailItems, gateEaveGeometry } from './historic-gate-kit.mjs';
+import { ACCENT_SURFACE, classifyHistoricItem, createStreetscapeMaterials } from './streetscape-materials.mjs';
 
 // Expressive streetscape & architectural visual details (crosswalks, street trees,
 // planters, benches, storefront awnings, glowing Changsha signs, rooftop boxes).
@@ -29,22 +30,6 @@ const memorialLabels = [
   ...Object.values(MEMORIAL_FACADES).map(site=>site.name),
   ...gates.map(gate=>gate.name),
 ];
-
-function memorialLabelTexture() {
-  const canvas=globalThis.document?.createElement('canvas');
-  const context=canvas?.getContext('2d');
-  if (!context) return new THREE.DataTexture(new Uint8Array(4),1,1);
-  canvas.width=256;
-  canvas.height=64*memorialLabels.length;
-  context.font='bold 30px sans-serif';
-  context.fillStyle='#e4c995';
-  context.textAlign='center';
-  context.textBaseline='middle';
-  memorialLabels.forEach((label,i)=>context.fillText(label,128,64*(i+.5)));
-  const texture=new THREE.CanvasTexture(canvas);
-  texture.colorSpace=THREE.SRGBColorSpace;
-  return texture;
-}
 
 function gateFrame(entry, gate, heightAt) {
   const road = entry.roads?.find(r => String(r.id) === gate.road);
@@ -431,8 +416,8 @@ export function describeTreePitDetailBoxes(site, originX = 0, originZ = 0) {
   const barH = MICRO_DETAIL_SPECS.treePitGrate.barHeight;
   const grateBoxes = [];
   for (const offset of [-0.36, 0.36]) {
-    grateBoxes.push({ ...place(offset, 0), y: grateY, ry: yaw, sx: barW, sy: barH, sz: innerSpan, color: grateColor, detailKind: 'tree-pit-grate', estimated: true });
-    grateBoxes.push({ ...place(0, offset), y: grateY, ry: yaw, sx: innerSpan, sy: barH, sz: barW, color: grateColor, detailKind: 'tree-pit-grate', estimated: true });
+    grateBoxes.push({ ...place(offset, 0), y: grateY, ry: yaw, sx: barW, sy: barH, sz: innerSpan, color: grateColor, detailKind: 'tree-pit-grate', surfaceKind: ACCENT_SURFACE.CAST_IRON, surfaceSeed: 0.25, estimated: true });
+    grateBoxes.push({ ...place(0, offset), y: grateY, ry: yaw, sx: innerSpan, sy: barH, sz: barW, color: grateColor, detailKind: 'tree-pit-grate', surfaceKind: ACCENT_SURFACE.CAST_IRON, surfaceSeed: 0.75, estimated: true });
   }
   return { curbBoxes, grateBoxes, estimated: true };
 }
@@ -452,7 +437,7 @@ export function describeDrainGrateBoxes(site, originX = 0, originZ = 0) {
   const cos = Math.cos(yaw), sin = Math.sin(yaw);
   const lx = site.x - ox, lz = site.z - oz;
   const boxes = [
-    { x: lx, y: site.y + h * 0.5, z: lz, ry: yaw, sx: length, sy: h, sz: depth, color: 0x4b5054, detailKind: 'drain-grate-frame', estimated: true },
+    { x: lx, y: site.y + h * 0.5, z: lz, ry: yaw, sx: length, sy: h, sz: depth, color: 0x4b5054, detailKind: 'drain-grate-frame', surfaceKind: ACCENT_SURFACE.CAST_IRON, surfaceSeed: 0.2, estimated: true },
   ];
   const bars = Math.max(2, Math.min(6, Math.floor(isFiniteCoord(site.barCount) ? site.barCount : MICRO_DETAIL_SPECS.streetDrainGrate.barCount)));
   for (let i = 0; i < bars; i++) {
@@ -467,6 +452,8 @@ export function describeDrainGrateBoxes(site, originX = 0, originZ = 0) {
       sz: depth * 0.84,
       color: MICRO_DETAIL_SPECS.streetDrainGrate.color,
       detailKind: 'drain-grate-bar',
+      surfaceKind: ACCENT_SURFACE.CAST_IRON,
+      surfaceSeed: (i + 0.5) / bars,
       estimated: true,
     });
   }
@@ -557,6 +544,76 @@ export function describeAwningRibBoxes(awning, originX = 0, originZ = 0) {
       sz: MICRO_DETAIL_SPECS.awningRibs.ribWidth,
       color: MICRO_DETAIL_SPECS.awningRibs.color,
       detailKind: 'awning-rib',
+      surfaceKind: ACCENT_SURFACE.CAST_IRON,
+      surfaceSeed: (i + 0.5) / count,
+      estimated: true,
+    });
+  }
+  return boxes;
+}
+
+export function buildBenchDetailBoxes(bench, originX = 0, originZ = 0) {
+  if (!bench || typeof bench !== 'object' || !isFiniteCoord(bench.x) || !isFiniteCoord(bench.y) || !isFiniteCoord(bench.z)) {
+    return [];
+  }
+  const ox = isFiniteCoord(originX) ? originX : 0;
+  const oz = isFiniteCoord(originZ) ? originZ : 0;
+  const tx = isFiniteCoord(bench.tx) ? bench.tx : 1;
+  const tz = isFiniteCoord(bench.tz) ? bench.tz : 0;
+  const nx = isFiniteCoord(bench.nx) ? bench.nx : -tz;
+  const nz = isFiniteCoord(bench.nz) ? bench.nz : tx;
+  const side = bench.side === -1 ? -1 : 1;
+  const yaw = isFiniteCoord(bench.ry) ? bench.ry : Math.atan2(tx, tz);
+  const seed = isFiniteCoord(bench.seed) ? bench.seed : hash2D(bench.x, bench.z, 47);
+  const seatColor = typeof bench.color === 'number'
+    ? bench.color
+    : BENCH_COLORS[Math.floor(hash2D(bench.x, bench.z, 43) * BENCH_COLORS.length)];
+  const backColor = new THREE.Color(seatColor).multiplyScalar(0.92).getHex();
+  const lx = bench.x - ox;
+  const lz = bench.z - oz;
+  const boxes = [
+    {
+      x: lx,
+      y: bench.y + 0.43,
+      z: lz,
+      ry: yaw,
+      sx: 0.52,
+      sy: 0.11,
+      sz: 1.75,
+      color: seatColor,
+      detailKind: 'bench-seat',
+      surfaceKind: ACCENT_SURFACE.BENCH_WOOD,
+      surfaceSeed: seed,
+      estimated: true,
+    },
+    {
+      x: lx + nx * side * 0.22,
+      y: bench.y + 0.74,
+      z: lz + nz * side * 0.22,
+      ry: yaw,
+      sx: 0.10,
+      sy: 0.48,
+      sz: 1.75,
+      color: backColor,
+      detailKind: 'bench-backrest',
+      surfaceKind: ACCENT_SURFACE.BENCH_WOOD,
+      surfaceSeed: (seed + 0.37) % 1,
+      estimated: true,
+    },
+  ];
+  for (const end of [-0.81, 0.81]) {
+    boxes.push({
+      x: lx + tx * end,
+      y: bench.y + 0.34,
+      z: lz + tz * end,
+      ry: yaw,
+      sx: 0.50,
+      sy: 0.56,
+      sz: 0.07,
+      color: 0x3b4249,
+      detailKind: 'bench-frame',
+      surfaceKind: ACCENT_SURFACE.CAST_IRON,
+      surfaceSeed: seed,
       estimated: true,
     });
   }
@@ -984,13 +1041,16 @@ function writeBoxInstances(mesh,items,offset=0) {
 }
 
 export function createStreetscapeKit(options) {
-  const { surfaces, createMaterial, streamingRenderDetails = false } = options && typeof options === 'object' ? options : {};
+  const { surfaces, createMaterial, streamingRenderDetails = false, createCanvas, canRenderChar } = options && typeof options === 'object' ? options : {};
   if (!surfaces || typeof surfaces.texture !== 'function' || typeof createMaterial !== 'function') return null;
+  const streetscapeMaterials = createStreetscapeMaterials({ memorialLabels, createCanvas, canRenderChar });
   const matMarking = createMaterial(0xf3f1e8);
   const matPlanter = createMaterial(0xb4b8bc, { map: surfaces.texture('stone') });
   const matTrunk = createMaterial(0x7c5a3c, { map: surfaces.texture('bark') });
-  const matLeaf = createMaterial(0xffffff, { map: surfaces.texture('leaf') });
-  const matGroundcover = createMaterial(0xffffff, { map: matLeaf.map });
+  const leafTexture = surfaces.texture('leaf');
+  const matLeaf = createMaterial(0xffffff, { map: leafTexture });
+  streetscapeMaterials.applyCanopyMaterial(matLeaf);
+  const matGroundcover = createMaterial(0xffffff, { map: leafTexture });
   const groundWind={value:0},groundClock={value:0};
   function applyGroundWind(shader, preserveLeafMap){
     Object.assign(shader.uniforms,{groundWind,groundClock});
@@ -1017,21 +1077,7 @@ export function createStreetscapeKit(options) {
   const signalColours = {red:1,amber:2,green:3};
   const signalAspect = {value:new THREE.Vector2(3,4)};
   const accentGlow = {value:0};
-  matAccent.onBeforeCompile = shader => {
-    applyGroundWind(shader,false);
-    shader.uniforms.signalAspect = signalAspect;
-    shader.uniforms.accentGlow = accentGlow;
-    const varyings = 'varying vec2 vStreetLight;\n';
-    shader.vertexShader = 'attribute vec2 streetLight;\n'+varyings+shader.vertexShader
-      .replace('#include <begin_vertex>','#include <begin_vertex>\nvStreetLight = streetLight;');
-    shader.fragmentShader = 'uniform vec2 signalAspect; uniform float accentGlow;\n'+varyings+shader.fragmentShader
-      .replace('#include <color_fragment>', `#include <color_fragment>
-float activeSignal = vStreetLight.y > 0.5 && (abs(vStreetLight.y - signalAspect.x) < 0.1 ||
-    abs(vStreetLight.y - signalAspect.y) < 0.1) ? 1.0 : 0.0;
-diffuseColor.rgb *= vStreetLight.y > 0.5 && activeSignal < 0.5 ? 0.12 : 1.0;
-totalEmissiveRadiance += diffuseColor.rgb * (accentGlow * vStreetLight.x + activeSignal * 1.15);`);
-  };
-  matAccent.customProgramCacheKey = () => 'street-accent-signal-and-lantern-glow-ground-wind';
+  streetscapeMaterials.applyAccentMaterial(matAccent, { applyGroundWind, signalAspect, accentGlow });
   let signalSeconds = 0;
   function updateSignals(dt) {
     signalSeconds += dt;
@@ -1046,27 +1092,9 @@ totalEmissiveRadiance += diffuseColor.rgb * (accentGlow * vStreetLight.x + activ
     emissiveIntensity: 0.18,
   });
   const matHistoric = new THREE.MeshLambertMaterial({color:0xffffff,emissive:0xe94c27,emissiveIntensity:0});
-  const labelTexture=memorialLabelTexture();
-  matHistoric.onBeforeCompile = shader => {
-    shader.uniforms.memorialLabelMap={value:labelTexture};
-    const varyings='varying float vLanternGlow; varying float vLanternShade; varying vec3 vMemorialLabel;\n';
-    shader.vertexShader = 'attribute float lanternGlow; attribute float lanternShade; attribute float memorialLabel;\n'+varyings+shader.vertexShader
-      .replace('#include <begin_vertex>',`#include <begin_vertex>
-vLanternGlow = lanternGlow;
-vLanternShade = lanternShade;
-vMemorialLabel = vec3(uv, abs(normal.z) > 0.5 ? memorialLabel : 0.0);`);
-    shader.fragmentShader = 'uniform sampler2D memorialLabelMap;\n'+varyings+shader.fragmentShader
-      .replace('#include <color_fragment>',`#include <color_fragment>
-if (vMemorialLabel.z > 0.5) {
-  vec2 labelUV = vec2(vMemorialLabel.x, (vMemorialLabel.y + ${memorialLabels.length}.0 - vMemorialLabel.z) / ${memorialLabels.length}.0);
-  vec4 ink = texture2D(memorialLabelMap, labelUV);
-  diffuseColor.rgb = mix(diffuseColor.rgb, ink.rgb, ink.a);
-}`)
-      .replace('vec3 totalEmissiveRadiance = emissive;', `float lanternShade = mix(0.85, 1.0, 1.0 - abs(2.0 * vMemorialLabel.y - 1.0));
-vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, vLanternShade));`);
-  };
-  matHistoric.customProgramCacheKey = () => 'historic-lantern-glow';
+  streetscapeMaterials.applyHistoricMaterial(matHistoric);
   const matGateEave = new THREE.MeshLambertMaterial({ color: GATE_KIT_SPECS.eave.color });
+  streetscapeMaterials.applyGateEaveMaterial(matGateEave);
 
   const sharedMaterials = [matMarking, matPlanter, matTrunk, matLeaf, matGroundcover, matAccent, matRoof, matSign, matHistoric, matGateEave];
   for (const m of sharedMaterials) m.userData.worldShared = true;
@@ -1373,10 +1401,9 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
             } else if (accents.length < 260) {
               treeOccupied.push([wx,wz]);
               treeEvidence.benches++;
-              // Wooden street bench + small green planter box
+              // Slatted wooden street bench with cast-iron end frames + granite pedestal
               const benchColor = BENCH_COLORS[Math.floor(hash2D(wx, wz, 43) * BENCH_COLORS.length)];
-              accents.push({ x: wx - ox, y: wy + 0.42, z: wz - oz, ry: yaw, sx: 0.52, sy: 0.12, sz: 1.75, color: benchColor });
-              accents.push({ x: wx + nx * side * 0.22 - ox, y: wy + 0.72, z: wz + nz * side * 0.22 - oz, ry: yaw, sx: 0.1, sy: 0.5, sz: 1.75, color: benchColor });
+              accents.push(...buildBenchDetailBoxes({ x: wx, y: wy, z: wz, tx, tz, nx, nz, side, ry: yaw, color: benchColor, seed: hash2D(wx, wz, 47) }, ox, oz));
               planters.push({ x: wx - ox, y: wy + 0.18, z: wz - oz, ry: yaw, sx: 0.48, sy: 0.36, sz: 1.5 });
             } else rejected.budget++;
           }
@@ -1489,6 +1516,9 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
               sy: 0.24,
               sz: awnLen,
               color: awnColor,
+              detailKind: 'storefront-awning',
+              surfaceKind: ACCENT_SURFACE.AWNING_CANVAS,
+              surfaceSeed: hash2D(midX, midZ, 229),
             };
             accents.push(awningBox);
             const ribs = describeAwningRibBoxes(awningBox, 0, 0);
@@ -1540,6 +1570,12 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
         Float32Array.from(historic.items,item=>item.shade),1));
       historicMesh.geometry.setAttribute('memorialLabel',new THREE.InstancedBufferAttribute(
         Float32Array.from(historic.items,item=>item.label),1));
+      const surfaceValues=new Float32Array(historic.items.length*2);
+      for(const [i,item] of historic.items.entries()){
+        const {kind,seed}=classifyHistoricItem(item);
+        surfaceValues.set([kind,seed],i*2);
+      }
+      historicMesh.geometry.setAttribute('historicSurface',new THREE.InstancedBufferAttribute(surfaceValues,2));
       Object.assign(historicMesh.userData,{curated:true,gates:historic.evidence,memorials:historic.memorials});
     }
     const eaveGeometry = gateEaveGeometry(historic.eaveFrames, { x: ox, z: oz });
@@ -1658,10 +1694,17 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
       const mesh=accents.length?buildInstancedBoxes(accents,matAccent,'streetscape-accent',accents.length+(plantsAt?1600:0)):null;
       if(mesh){
         const lightValues=new Float32Array(mesh.instanceMatrix.count*2);
-        for(const [i,item] of accents.entries())lightValues.set([item.glow??0,item.signal??0],i*2);
+        const surfaceValues=new Float32Array(mesh.instanceMatrix.count*2);
+        for(const [i,item] of accents.entries()){
+          lightValues.set([item.glow??0,item.signal??0],i*2);
+          surfaceValues.set([item.surfaceKind??ACCENT_SURFACE.DEFAULT,item.surfaceSeed??0],i*2);
+        }
         const lights=new THREE.InstancedBufferAttribute(lightValues,2);
         lights.count=mesh.count;
         mesh.geometry.setAttribute('streetLight',lights);
+        const surfacesAttr=new THREE.InstancedBufferAttribute(surfaceValues,2);
+        surfacesAttr.count=mesh.count;
+        mesh.geometry.setAttribute('accentSurface',surfacesAttr);
         mesh.geometry.setAttribute('groundPlant',new THREE.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count*4),4));
         if(baseCount<mesh.count||plantsAt){
           const full={count:mesh.count,box:mesh.boundingBox,sphere:mesh.boundingSphere};
@@ -1670,7 +1713,7 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
           mesh.boundingSphere=null;
           mesh.computeBoundingBox();
           mesh.computeBoundingSphere();
-          details.accents={mesh,lights,full,base:{count:baseCount,box:mesh.boundingBox,sphere:mesh.boundingSphere}};
+          details.accents={mesh,lights,surfaces:surfacesAttr,full,base:{count:baseCount,box:mesh.boundingBox,sphere:mesh.boundingSphere}};
           mesh.count=full.count;
           mesh.boundingBox=full.box;
           mesh.boundingSphere=full.sphere;
@@ -1691,7 +1734,7 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     for(const entry of entries){
       const accents=entry.streetscape?.accents;
       if(!accents)continue;
-      const {mesh,lights,base,full}=accents;
+      const {mesh,lights,surfaces:surfacesAttr,base,full}=accents;
       const size=entry.terrain.size;
       const dx=Math.max(entry.originX-cameraWorld.x,cameraWorld.x-entry.originX-size,0);
       const dz=Math.max(entry.originZ-cameraWorld.z,cameraWorld.z-entry.originZ-size,0);
@@ -1701,6 +1744,7 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
       // attributes expose the active prefix while retaining their capacity.
       mesh.count=active.count;
       lights.count=active.count;
+      if(surfacesAttr)surfacesAttr.count=active.count;
       mesh.visible=active.count>0;
       mesh.boundingBox=active.box;
       mesh.boundingSphere=active.sphere;
@@ -1796,6 +1840,7 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
         }
         if(shareAccent){
           accent.lights.count=target.count;
+          if(accent.surfaces)accent.surfaces.count=target.count;
           mesh.boundingBox=ecology.baseBox;
           mesh.boundingSphere=ecology.baseSphere;
         }
@@ -1830,6 +1875,11 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
       if (!mesh) continue;
       if (batch.material === matAccent) {
         mesh.geometry.setAttribute('streetLight', new THREE.InstancedBufferAttribute(new Float32Array(mesh.count * 2), 2));
+        const surfaceValues = new Float32Array(mesh.count * 2);
+        for (const [i, item] of batch.items.entries()) {
+          surfaceValues.set([item.surfaceKind ?? ACCENT_SURFACE.DEFAULT, item.surfaceSeed ?? 0], i * 2);
+        }
+        mesh.geometry.setAttribute('accentSurface', new THREE.InstancedBufferAttribute(surfaceValues, 2));
         mesh.geometry.setAttribute('groundPlant', new THREE.InstancedBufferAttribute(new Float32Array(mesh.count * 4), 4));
       }
       mesh.userData.pointLightCount = 0;
@@ -1839,8 +1889,11 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     return meshes;
   }
 
+  let disposed = false;
   function dispose() {
-    labelTexture.dispose();
+    if (disposed) return;
+    disposed = true;
+    streetscapeMaterials.dispose();
     for (const m of sharedMaterials) m.dispose();
   }
 
@@ -1855,6 +1908,6 @@ vec3 totalEmissiveRadiance = emissive * (vLanternGlow * mix(1.0, lanternShade, v
     setTime,
     setLightingSample,
     dispose,
-    evidence: () => ({ timeMode, role: 'expressive-streetscape-visual', ecology: { ...ecologyEvidence }, pointLightCount: 0 }),
+    evidence: () => ({ timeMode, role: 'expressive-streetscape-visual', ecology: { ...ecologyEvidence }, materials: streetscapeMaterials.evidence(), pointLightCount: 0 }),
   };
 }

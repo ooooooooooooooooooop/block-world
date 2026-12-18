@@ -72,7 +72,7 @@ function appHarness(){
     gallery,fetch:async path=>{covers.push(path);return {ok:true,blob:async()=>new Blob(['cover'])};},
     renderCustomPostcard:async(photo,options)=>{cards.push({photo,options});return new Blob(['card'],{type:'image/png'});},
     performance:{now:()=>now},URL,Blob,CustomEvent,window:{dispatchEvent:event=>events.push(event)},
-    setTimeout:()=>0,clearTimeout:noop,downloadBlob:(blob,name)=>downloads.push({blob,name}),
+    setTimeout:()=>0,clearTimeout:noop,requestAnimationFrame:noop,downloadBlob:(blob,name)=>downloads.push({blob,name}),
     storeAlbumPhoto:async(db,photo)=>{
       if(!written)throw Error('failed transaction');
       return {photo,previousStamps:[],stamps:[]};
@@ -89,12 +89,14 @@ function appHarness(){
     toast=text=>messages.push(text);
     saveProgress=()=>{};
     updatePassport=()=>{};
+    loadCustomPostcardModule=async()=>({renderCustomPostcard});
+    getAlbumController();
   `,Object.assign(context,{messages:notifications}));
   return {context,byId,notifications,downloads,paints,cards,covers,gallery,events,setNow:value=>{now=value;},evaluate:code=>runInContext(code,context),
     setWrite:value=>{written=value;}};
 }
 
-test('welcome opens free roaming on the realtime clock with no story note or tutorial',t=>{
+test('welcome opens free roaming on the realtime clock with no story note or tutorial',async t=>{
   const {evaluate,byId,context}=appHarness();
   const previousDocument=globalThis.document;
   globalThis.document={getElementById:byId,hidden:true};
@@ -105,8 +107,10 @@ test('welcome opens free roaming on the realtime clock with no story note or tut
     world.getClockState=()=>({kind:'realtime',hour:6});
     world.setClockHour=()=>{throw Error('unexpected override');};
     syncAudioActivity=()=>{};bindWelcomeStarts()`);
-  evaluate('characterCreator={open:({enter})=>{if(enter)start();},close(){}}');
+  evaluate(`characterCreator={open:({enter})=>{if(enter)return start();},close(){}};
+    openCharacterCreator=async options=>characterCreator.open(options);`);
   byId('start-button').onclick();
+  await Promise.resolve();
   assert.match(markup,/id="start-button"[^>]*>单人游戏/);
   assert.doesNotMatch(markup,/id="welcome-(photo|egg)"/);
   assert.doesNotMatch(markup,/id="(?:objectives|story-objective|story-note|story-show|story-guide)"/);
@@ -398,6 +402,10 @@ test('all city stop reflections translate and the culmination downloads a standa
   assert.equal(cards[1].options.scoreBadge.score,89);
   assert.ok(Date.now()-Date.parse(cards[1].photo.createdAt)<10000);
   assert.equal(covers.length,1);
+  evaluate('dismissCompletion()');
+  assert.equal(byId('completion-card').hidden,true);
+  await evaluate('saveRoutePostcard()');
+  assert.equal(downloads.length,2);
 });
 
 test('named neighbours show distinct portraits, replayable dialect and rotating story memories',async()=>{

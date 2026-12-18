@@ -37,6 +37,9 @@ import { SCULPTURE_SITE,WUYI_PATHS, inPolygon, pathDistance, isWuyiGarden, heiwa
 import {createPlanarIndex,furnitureBounds} from './planar-index.mjs';
 import {walkSurface,createWalkSurfaceIndex} from './walk-spaces.mjs';
 import {clipGroundWalkPath,registerWalkConnection} from './walk-connections.mjs';
+import {instanceFacadeRelief} from './facade-relief-instances.mjs';
+import {partitionRenderGeometry} from './render-batches.mjs';
+import {batchScenicStaticMeshes} from './scenic-static-batches.mjs';
 
 const IFS_PODIUM_ID='527545435';
 let cachedInteriorData=null;
@@ -75,7 +78,84 @@ function disposeOwnedSubtree(root){
   }
  });
 }
-function refreshEntrySpatial(entry,buildingId,collisionFootprints){
+function findReliefUnitBox(root){
+ let found=null;
+ root?.traverse(o=>{if(!found&&o.isInstancedMesh&&o.name==='facade-relief-instances'&&o.geometry)found=o.geometry;});
+ return found;
+}
+function mergeStaticGroupMeshes(root,{volumeTriangles=8192}={}){
+ const groups=[];
+ root.traverse(o=>{if(o.isGroup)groups.push(o);});
+ for(const group of groups){
+  if(group.children.length<2||group.userData.tianxinRefined)continue;
+  const references=new Map(),batches=new Map();
+  for(const mesh of group.children)if(mesh.isMesh)references.set(mesh.geometry,(references.get(mesh.geometry)??0)+1);
+  for(const mesh of group.children){
+   const material=mesh.material;
+   if(!mesh.isMesh||!material||Array.isArray(material)||mesh.isInstancedMesh||mesh.isSkinnedMesh||!mesh.visible||
+      mesh.userData.sharedGeometry||mesh.userData.facadeRelief||mesh.userData.scenicStaticSource||mesh.userData.scenicStaticBatch||
+      references.get(mesh.geometry)>1||mesh.morphTargetInfluences?.length||
+      mesh.onBeforeRender!==THREE.Object3D.prototype.onBeforeRender||mesh.onAfterRender!==THREE.Object3D.prototype.onAfterRender)continue;
+   const {attributes,morphAttributes}=mesh.geometry;
+   if(!attributes.position||!attributes.normal||Object.keys(morphAttributes).length)continue;
+   if(Object.keys(attributes).some(k=>k!=='position'&&k!=='normal'&&k!=='uv'&&k!=='color'))continue;
+   const volume=Boolean(volumeTriangles&&mesh.userData.buildingVolume);
+   const key=`${material.id}:${volume}:${mesh.castShadow??''}:${mesh.receiveShadow??''}:${mesh.layers.mask??''}:${mesh.renderOrder??''}:${mesh.frustumCulled??''}:${mesh.customDepthMaterial?.uuid??''}:${mesh.customDistanceMaterial?.uuid??''}`;
+   let list=batches.get(key);if(!list){list=[];batches.set(key,list);}
+   list.push(mesh);
+  }
+  const removed=new Set();
+  for(const meshes of batches.values()){
+   if(meshes.length<2)continue;
+   const [source]=meshes,material=source.material;
+   const colorSize=meshes.some(m=>m.geometry.attributes.color?.itemSize===4)?4:3;
+   const positions=[],normals=[],uvs=[],colors=[];
+   for(const mesh of meshes){
+    if(mesh.matrixAutoUpdate)mesh.updateMatrix();
+    const g=mesh.geometry.index?mesh.geometry.toNonIndexed():mesh.geometry.clone();
+    g.applyMatrix4(mesh.matrix);
+    const {position,normal,uv,color}=g.attributes;
+    const start=Math.max(0,mesh.geometry.drawRange.start),end=Math.min(position.count,start+mesh.geometry.drawRange.count);
+    const order=mesh.matrix.determinant()<0?[0,2,1]:[0,1,2];
+    for(let tri=start;tri+2<end;tri+=3)for(const v of order){
+     const i=tri+v;
+     positions.push(position.getX(i),position.getY(i),position.getZ(i));
+     normals.push(normal.getX(i),normal.getY(i),normal.getZ(i));
+     uvs.push(uv?.getX(i)??0,uv?.getY(i)??0);
+     colors.push(color?.getX(i)??1,color?.getY(i)??1,color?.getZ(i)??1);
+     if(colorSize===4)colors.push(color?.itemSize===4?color.getW(i):1);
+    }
+    g.dispose();
+   }
+   const mergedGeometry=new THREE.BufferGeometry();
+   mergedGeometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+   mergedGeometry.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3));
+   mergedGeometry.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
+   mergedGeometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,colorSize));
+   mergedGeometry.computeBoundingSphere();
+   const maxTriangles=volumeTriangles&&source.userData.buildingVolume?volumeTriangles:undefined;
+   const parts=partitionRenderGeometry(mergedGeometry,{maxTriangles});
+   for(const mesh of meshes){removed.add(mesh);mesh.parent=null;mesh.geometry.dispose();}
+   for(const part of parts){
+    if(!part.boundingSphere)part.computeBoundingSphere();
+    const merged=new THREE.Mesh(part,material);
+    merged.castShadow=source.castShadow;merged.receiveShadow=source.receiveShadow;
+    merged.layers.mask=source.layers.mask;merged.renderOrder=source.renderOrder;
+    merged.frustumCulled=source.frustumCulled;
+    merged.customDepthMaterial=source.customDepthMaterial;
+    merged.customDistanceMaterial=source.customDistanceMaterial;
+    group.add(merged);
+   }
+  }
+  if(removed.size){
+   const children=group.children;
+   let write=0;
+   for(const child of children)if(!removed.has(child))children[write++]=child;
+   children.length=write;
+  }
+ }
+}
+function refreshEntrySpatial(entry,buildingId,collisionFootprints,{rebuildWalk=true}={}){
  if(Array.isArray(entry.buildings)&&collisionFootprints){
   const prev=entry.buildings.find(b=>b.id===buildingId);
   if(prev){
@@ -89,7 +169,7 @@ function refreshEntrySpatial(entry,buildingId,collisionFootprints){
    }
   }
  }
- if(entry.walkSurfaceIndex&&entry.group){
+ if(rebuildWalk&&entry.walkSurfaceIndex&&entry.group){
   const oldObstacles=new Set(entry.walkSurfaceIndex.obstacles??[]);
   entry.walkSurfaceIndex.dispose?.();
   if(Array.isArray(entry.furniture)&&oldObstacles.size){
@@ -408,7 +488,7 @@ function sign(group,text,x,y,z,w,h,rotation=0,bg='#243d46',fg='#fff1cb',illumina
 function footprintSurface(polygon,m,y,holes=[]){const s=new THREE.Shape();polygon.forEach(([x,z],i)=>i?s.lineTo(x,-z):s.moveTo(x,-z));s.closePath();for(const ring of holes){const h=new THREE.Path();ring.forEach(([x,z],i)=>i?h.lineTo(x,-z):h.moveTo(x,-z));h.closePath();s.holes.push(h);}const g=new THREE.ShapeGeometry(s);g.rotateX(-Math.PI/2);uvWorld(g,8,8);const o=new THREE.Mesh(g,m);o.position.y=y;o.receiveShadow=true;return o;}
 // Keep authored surfaces inside their owning tile before sampling its terrain.
 export function clipTilePolygon(poly,size=1024){for(const[axis,bound,greater]of[[0,0,true],[0,size,false],[1,0,true],[1,size,false]]){const out=[];for(let i=0;i<poly.length;i++){const a=poly[i],b=poly[(i+1)%poly.length],ai=greater?a[axis]>=bound:a[axis]<=bound,bi=greater?b[axis]>=bound:b[axis]<=bound;if(ai)out.push(a);if(ai!==bi){const t=(bound-a[axis])/(b[axis]-a[axis]);out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]);}}poly=out;if(poly.length<3)return[];}return poly;}
-export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LEVELS,createMaterial=createCityMaterial,environmentSource=null,plantingProfiles=PLANTING_PROFILES,outdoorPavement=null,outdoorGrass=null,prepareOutdoorRoad=null,streamingRenderDetails=false}={}){
+export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LEVELS,createMaterial=createCityMaterial,environmentSource=null,plantingProfiles=PLANTING_PROFILES,outdoorPavement=null,outdoorGrass=null,prepareOutdoorRoad=null,streamingRenderDetails=false,onInteriorHydrated=null}={}){
  const mat=(color,extra={})=>{const m=createMaterial(color,extra);m.userData.worldShared=true;return m;};
  const ownsSurfaces=!surfaces;surfaces??=createPixelPalette({anisotropy});
  const facadeHalos=createFacadeHalos();
@@ -446,7 +526,19 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
  const indoorMaterials={floor:indoorFloor,wall:interiorWall,ceiling:interiorCeiling,back:glow,metal:facadeMetal,glass:paneGlass,light:facadeLight,stone:cream,wood,display:indoorDisplay,mannequin:indoorMannequin};
  const claddingMaterials={podiumStone,podiumGlass,heiwadoWhite,dark,pavement,facadeMetal,facadePale,facadeLight,interiorWall,interiorCeiling};
  const retailMaterials={pavement,cream,dark,trim,clearGlass:paneGlass,gradientGlass,wood,glow,red,orange,aqua,retailMarble:retailMarbleMaterial};
- const buildings=new Map(),objects=new Map(),siteRoots=[],lampPositions=[],releasedEntries=new WeakSet();let currentEnvironmentTime='day',disposed=false,labelsVisible=true;
+ const buildings=new Map(),objects=new Map(),siteRoots=[],lampPositions=[],releasedEntries=new WeakSet();let currentEnvironmentTime='day',disposed=false,labelsVisible=true,fallbackReliefUnitBox=null;
+ function optimizeAsyncSubtrees(roots,entry,sharedUnitBox=null){
+  // If buildChunk has not yet run its instancing + static-merge pass, world.mjs will optimize these roots directly.
+  if(!entry.cameraOccluders)return;
+  for(const root of roots){
+   if(!root)continue;
+   if(entry.instanceWuyiRelief){
+    instanceFacadeRelief(root,()=>sharedUnitBox??findReliefUnitBox(entry.group)??(fallbackReliefUnitBox??=new THREE.BoxGeometry(1,1,1)));
+   }
+   mergeStaticGroupMeshes(root,{volumeTriangles:8192});
+   batchScenicStaticMeshes(root,{includeRetailDetails:streamingRenderDetails});
+  }
+ }
  const signsByEntry=new Map();
  let signGlow=0;
  function setSignGlow(value){
@@ -555,7 +647,9 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
      group.remove(initial.set,initial.ribs);
      disposeOwnedSubtree(initial.set);disposeOwnedSubtree(initial.ribs);
      initial=mountTowerBody(volumes,IFS_CIRCULATION);
-     refreshEntrySpatial(entry,id,group.userData.collisionFootprints);
+     refreshEntrySpatial(entry,id,group.userData.collisionFootprints,{rebuildWalk:false});
+     onInteriorHydrated?.(entry,{id,group,roots:[initial.set,initial.ribs],rebuildWalk:false});
+     optimizeAsyncSubtrees([initial.set,initial.ribs],entry);
     },()=>{});
    }
   }
@@ -607,27 +701,16 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
     }
     group.userData.publicCirculation={id:circulation.id,floors:circulation.floors.map(f=>({id:f.id,level:f.level,y:f.y})),stairs:circulation.stairs,source:circulation.source,mapVersion:circulation.mapVersion,dimensionsEstimated:circulation.dimensionsEstimated};
     group.userData.interiorLoaded=true;
-    return clad;
+    return {clad,circGroup,retailGroup};
    };
-   if(cachedInteriorData){
-    mountPodiumInterior(cachedInteriorData);
-   }else{
-    const initialClad=addCladVolumes(baseVolumes,false,wuyiFacadeRegions({id,polygon:ps,entry,heightMeters:height,baseElevation:y,frontages:shell.frontages,lowerTop,volumes:baseVolumes,levels}));
-    group.userData.interiorLoaded=false;
-    loadWuyiInteriorData().then(data=>{
-     if(disposed||releasedEntries.has(entry)||!objects.get(id)?.has(group))return;
-     for(const label of initialClad.userData._facadeLabels??[]){group.remove(label);disposeOwnedSubtree(label);}
-     group.remove(initialClad);
-     disposeOwnedSubtree(initialClad);
-     mountPodiumInterior(data);
-     refreshEntrySpatial(entry,id,group.userData.collisionFootprints);
-    },()=>{});
-   }
    const localRing=ring=>ring.map(([x,z])=>[x-entry.originX,z-entry.originZ]);
    for(const p of massing.deck){const surface=footprintSurface(localRing(p.polygon),pavement,y+deckTop+.02,p.holes.map(localRing));surface.name='ifs-open-roof-deck';group.add(surface);}
+   const ifsRoofBeds=new THREE.Group();ifsRoofBeds.name='ifs-roof-planting-beds';
    for(const p of massing.plantings){
-    const bed=createPlantingBed({id:`ifs-${p.id}`,region:p,entry,support:{kind:'level',id:levels.id+':'+massing.verticalAnchors.roofDeck+':finished-deck',y:y+deckTop+.02},profile:plantingProfiles.contour,materials:{cover:grass},source:massing.reference});group.add(bed.group);
+    const bed=createPlantingBed({id:`ifs-${p.id}`,region:p,entry,support:{kind:'level',id:levels.id+':'+massing.verticalAnchors.roofDeck+':finished-deck',y:y+deckTop+.02},profile:plantingProfiles.contour,materials:{cover:grass},source:massing.reference});ifsRoofBeds.add(bed.group);
    }
+   batchScenicStaticMeshes(ifsRoofBeds,{includeRetailDetails:true});
+   group.add(ifsRoofBeds);
    group.userData.massing={...massing.reference,levelScheduleId:levels.id,heightBasis:levels.metricBasis,lowerWingTopMeters:lowerTop,roofDeckMeters:deckTop,roofRoomsTopMeters:height,roofPlantingCount:massing.plantings.length,roofSolidCount:massing.roofSolids.length};
    group.userData.roofAccess=massing.reference.roofAccess;
    for(const retail of shell.frontages){
@@ -635,6 +718,23 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
     if(retail.record.id===APPLE_RETAIL.id){group.userData.retail=retail;group.userData.retailFrontage=store.frame;}
    }
    group.userData.retailInstances=shell.frontages.map(f=>({id:f.record.id,unit:f.record.unit??null,tenant:f.record.tenant,source:f.record.source,facadeVersion:f.record.facadeVersion??null}));
+   if(cachedInteriorData){
+    mountPodiumInterior(cachedInteriorData);
+   }else{
+    const initialClad=addCladVolumes(baseVolumes,false,wuyiFacadeRegions({id,polygon:ps,entry,heightMeters:height,baseElevation:y,frontages:shell.frontages,lowerTop,volumes:baseVolumes,levels}));
+    group.userData.interiorLoaded=false;
+    loadWuyiInteriorData().then(data=>{
+     if(disposed||releasedEntries.has(entry)||!objects.get(id)?.has(group))return;
+     const sharedUnitBox=findReliefUnitBox(entry.group);
+     for(const label of initialClad.userData._facadeLabels??[]){group.remove(label);disposeOwnedSubtree(label);}
+     group.remove(initialClad);
+     disposeOwnedSubtree(initialClad);
+     const {clad,circGroup,retailGroup}=mountPodiumInterior(data);
+     refreshEntrySpatial(entry,id,group.userData.collisionFootprints,{rebuildWalk:!onInteriorHydrated});
+     onInteriorHydrated?.(entry,{id,group,roots:[clad,circGroup,retailGroup],rebuildWalk:true});
+     optimizeAsyncSubtrees([clad,circGroup,retailGroup],entry,sharedUnitBox);
+    },()=>{});
+   }
   }
   if(id==='52072595'){
    // Separate commercial podium and office tower. The OSM 40 m is a podium claim.
@@ -681,9 +781,12 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    const worldArc=roofArc.map(([x,z])=>[x+entry.originX,z+entry.originZ]),arcPath=createFacadePath(worldArc),openRing=curved.slice(0,-1),returnStart=openRing[(curveStart-1+openRing.length)%openRing.length],streetPath=createFacadePath([returnStart,...worldArc]);
    const rimPath=createFacadePath(curved,{normalSign:Math.sign(curved.reduce((n,a,i)=>{const b=curved[(i+1)%curved.length];return n+a[0]*b[1]-b[0]*a[1];},0))});
    for(const p of rimPath.panels({offset:-.12})){const a=[p.a[0]-entry.originX,y+height-.18,p.a[1]-entry.originZ],b=[p.b[0]-entry.originX,y+height-.18,p.b[1]-entry.originZ];beam(group,heiwadoWhite,a,b,.30);}
+   const heiwadoRoofBeds=new THREE.Group();heiwadoRoofBeds.name='heiwado-roof-planting-beds';
    for(const [i,p]of arcPath.panels({offset:-1.15}).entries()){
-    const len=p.length;if(len<.5)continue;const centre={x:(p.a[0]+p.b[0])/2,z:(p.a[1]+p.b[1])/2,yaw:Math.atan2(-p.tz,p.tx)},bed=createPlantingBed({id:`heiwado-roof-bed-${i+1}`,region:rectangularPlantingRegion({...centre,width:len+.08,depth:1.12}),coverRegion:rectangularPlantingRegion({...centre,width:len*.72,depth:.62}),entry,support:{kind:'level',id:levels.id+':podium-roof-finish',y:roofY},profile:plantingProfiles.raisedLinear,materials:{base:dark,cover:(i+1)%5===0?flower:hedge},source:{state:'authored-estimate',basis:'existing unverified roof planting retained; dimensions estimated, mounting now follows the same facade path',publicAccess:false}});group.add(bed.group);
+    const len=p.length;if(len<.5)continue;const centre={x:(p.a[0]+p.b[0])/2,z:(p.a[1]+p.b[1])/2,yaw:Math.atan2(-p.tz,p.tx)},bed=createPlantingBed({id:`heiwado-roof-bed-${i+1}`,region:rectangularPlantingRegion({...centre,width:len+.08,depth:1.12}),coverRegion:rectangularPlantingRegion({...centre,width:len*.72,depth:.62}),entry,support:{kind:'level',id:levels.id+':podium-roof-finish',y:roofY},profile:plantingProfiles.raisedLinear,materials:{base:dark,cover:(i+1)%5===0?flower:hedge},source:{state:'authored-estimate',basis:'existing unverified roof planting retained; dimensions estimated, mounting now follows the same facade path',publicAccess:false}});heiwadoRoofBeds.add(bed.group);
    }
+   batchScenicStaticMeshes(heiwadoRoofBeds,{includeRetailDetails:true});
+   group.add(heiwadoRoofBeds);
    group.userData.envelope={version:'path-envelope-r108',source:'https://toki.co.jp/tokistar/en/gallery/heiwado-changsha-city/',epoch:'undated contractor photographs; 2025 brand frontage separately bound',curve:arcPath.points,curveLength:arcPath.length,street:streetPath.points,streetLength:streetPath.length,rim:rimPath.points,roofY,roofPlantingObserved:false,dimensionsEstimated:true};
    // A small equipment room sits wholly inside the original curved footprint and clear of the tower.
    function roofRectInside(px,pz,hx,hz){return[[-hx,-hz],[hx,-hz],[hx,hz],[-hx,hz]].every(([dx,dz])=>inPolygon(px+dx+entry.originX,pz+dz+entry.originZ,curved));}
@@ -916,7 +1019,7 @@ export function createWuyiKit({anisotropy=1,surfaces=null,levelSchedules=WUYI_LE
    if(roots.size){if(buildings.has(id))buildings.set(id,[...roots].at(-1).userData);}else{objects.delete(id);buildings.delete(id);}
   }
  }
- function dispose(){disposed=true;crownTrim.dispose();facadeHalos.dispose();environmentKit.dispose();signsByEntry.clear();siteRoots.length=lampPositions.length=0;objects.clear();buildings.clear();for(const m of pooled){if(!m.map?.userData.sharedSurface)m.map?.dispose();if(m.emissiveMap!==m.map)m.emissiveMap?.dispose();m.dispose();}if(ownsSurfaces)surfaces.dispose();}
+ function dispose(){disposed=true;fallbackReliefUnitBox?.dispose();fallbackReliefUnitBox=null;crownTrim.dispose();facadeHalos.dispose();environmentKit.dispose();signsByEntry.clear();siteRoots.length=lampPositions.length=0;objects.clear();buildings.clear();for(const m of pooled){if(!m.map?.userData.sharedSurface)m.map?.dispose();if(m.emissiveMap!==m.map)m.emissiveMap?.dispose();m.dispose();}if(ownsSurfaces)surfaces.dispose();}
  function setLightingSample(sample){
   clockLighting=true;currentEnvironmentTime=sample.time;
   environmentKit.setLightingSample(sample);

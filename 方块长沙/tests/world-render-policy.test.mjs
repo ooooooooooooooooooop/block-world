@@ -7,7 +7,26 @@ import {addIndoorSignBatches} from '../src/indoor-retail.mjs';
 import {compactDetachedCameraOccluders,nearCameraOccluders,snapshotCameraOccluders} from '../src/camera-rig.mjs';
 import {createPlanarIndex} from '../src/planar-index.mjs';
 import {disposeTree} from '../src/world.mjs';
+import {createWelcomeDirector,WELCOME_DIRECTOR_DEFAULTS} from '../src/world/welcome-director.mjs';
 import {chunkCacheLimit,chunkGeometryBytes,createMobileMemoryGovernor,createRetailPortalSight,createShadowRefreshPolicy,detectMobileRenderProfile,indoorRetailVisible} from '../src/world-render-policy.mjs';
+
+function extractWorldFunction(source, name) {
+  const startToken = `  function ${name}(`;
+  const start = source.indexOf(startToken);
+  assert.notEqual(start, -1, `missing function ${name}`);
+  const end = source.indexOf('\n  }', start + startToken.length);
+  assert.notEqual(end, -1, `missing closing brace for function ${name}`);
+  return source.slice(start, end + 4);
+}
+
+function extractWorldConst(source, name) {
+  const startToken = `  const ${name}=`;
+  const start = source.indexOf(startToken);
+  assert.notEqual(start, -1, `missing const ${name}`);
+  const end = source.indexOf('\n  };', start + startToken.length);
+  assert.notEqual(end, -1, `missing closing brace for const ${name}`);
+  return source.slice(start, end + 5);
+}
 
 test('iPhone and normal Android start sharp while weak phones keep native CSS resolution',()=>{
   const iphone=detectMobileRenderProfile({isMobileUA:true,isAppleMobile:true,shortSidePx:390});
@@ -108,7 +127,6 @@ test('shadow refresh waits for significant movement or sun rotation and honors d
 
 test('NPC shadow refresh tracks rotation and part pose at a fixed position', t => {
   const source = readFileSync(new URL('../src/world.mjs',import.meta.url),'utf8');
-  const extract = (fn, next) => source.slice(source.indexOf('  function '+fn),source.indexOf('\n  '+next));
   const controller = new Function('worldRoot','npcs','peopleBatch','shouldRefreshShadow','performance',`
     let peopleDirty=true, shadowDirty=true, npcShadowDirty=false;
     const shadowMode='full', shadowPageVersion=0;
@@ -119,8 +137,8 @@ test('NPC shadow refresh tracks rotation and part pose at a fixed position', t =
     const renderer={shadowMap:{enabled:true}};
     const sun={position:worldRoot.position.clone().set(0,20,5),target:{position:worldRoot.position},shadow:{camera:{right:80}}};
     const camera={position:worldRoot.position};
-    ${extract('syncNpcBatch(', 'const playerMade')}
-    ${extract('syncShadowUpdate(', 'function syncWeatherFog')}
+    ${extractWorldFunction(source, 'syncNpcBatch')}
+    ${extractWorldFunction(source, 'syncShadowUpdate')}
     return {
       update(){peopleDirty=true;},
       syncNpcBatch,
@@ -200,33 +218,115 @@ test('packed spatial queries preserve cell order, deduplication and scoped bound
 
 test('full cache preserves the working nine and destination pins, and repairs absent neighbors',()=>{
   const source=readFileSync(new URL('../src/world.mjs',import.meta.url),'utf8');
-  const body=source.slice(source.indexOf('  function evictChunks('),source.indexOf('  function playerChunkTouches('));
+  const start=source.indexOf('  function evictChunks(');
+  const end=source.indexOf('  function playerChunkTouches(',start);
+  assert.ok(start!==-1&&end!==-1,'missing evictChunks..playerChunkTouches slice');
+  const body=source.slice(start,end);
+  const getWelcomeChunkPlanSrc=extractWorldFunction(source,'getWelcomeChunkPlan');
+  const isMobileWelcomeSkylineRetainedSrc=extractWorldConst(source,'isMobileWelcomeSkylineRetained');
   const keys=Array.from({length:9},(_,i)=>String(i%3-1)+'_'+String(Math.floor(i/3)-1));
-  const create=new Function('entries','neighborhood','pending','requests','memoryGovernor',`
+  const create=new Function(
+    'entries','neighborhood','pending','requests','memoryGovernor',
+    'mobile','welcomePreview','welcomeDirector','welcomeDirectorConfig','chunkSources','failed',
+    `
     const maxCache=10,trimFoggedHistory=false,player={x:0,z:0},keyAt=()=>'0_0',toIndex=()=>[0,0];
     const pinned=k=>k==='destination',bikeAhead=new Set(),riding=()=>false;
     const inflight={cancelStale(){},has:k=>pending.has(k)},releaseChunk=e=>entries.delete(e.key);
     const supportChunkKeys=()=>neighborhood,ownedTextureBytes=new Map(),fixedTextureBytes=0,frameScheduler=null;
     const resourcePool={getStats:()=>({coldBytes:0,pendingBytes:0}),drainEvictions(){}};
     const loadChunkKey=k=>requests.push(k);
-    let lastNeighborhood='0_0_0_0';
+    const canUseWelcomeDirector=()=>Boolean(chunkSources?.[welcomeDirectorConfig.requiredChunk]);
+    let lastNeighborhood='0_0_0_0',forwardX=0,forwardZ=0;
+    ${getWelcomeChunkPlanSrc}
+    ${isMobileWelcomeSkylineRetainedSrc}
     ${body}
-    return {evictChunks,requestNeighborhood};
+    return {evictChunks,requestNeighborhood,isMobileWelcomeSkylineRetained};
   `);
-  const mobileGovernor={planEviction({pinnedKeys}){
-    assert.deepEqual(pinnedKeys,new Set([...keys,'destination']));
-    return {stopPrefetch:false,releaseKeys:[],evictKeys:['history']};
-  }};
+  const makeWorld=({entries,neighborhood,pending,requests,memoryGovernor,mobile=false,welcomePreview=false,chunkSources={}})=>{
+    const welcomeDirectorConfig={
+      requiredChunk:WELCOME_DIRECTOR_DEFAULTS.requiredChunk,
+      mobileSkylineChunk:WELCOME_DIRECTOR_DEFAULTS.mobileSkylineChunk,
+      extraChunks:[...WELCOME_DIRECTOR_DEFAULTS.extraChunks],
+    };
+    const welcomeDirector=createWelcomeDirector({
+      initialMode:welcomePreview?'welcome':'playing',
+      isMobile:mobile,
+      requiredChunk:welcomeDirectorConfig.requiredChunk,
+      mobileSkylineChunk:welcomeDirectorConfig.mobileSkylineChunk,
+      extraChunks:welcomeDirectorConfig.extraChunks,
+      availableChunks:chunkSources,
+    });
+    return create(
+      entries,neighborhood,pending,requests,memoryGovernor,
+      mobile,welcomePreview,welcomeDirector,welcomeDirectorConfig,chunkSources,new Set(),
+    );
+  };
+  const mobileGovernor={
+    getSnapshot:()=>({stopPrefetch:false}),
+    planEviction({pinnedKeys}){
+      assert.deepEqual(pinnedKeys,new Set([...keys,'destination']));
+      return {stopPrefetch:false,releaseKeys:[],evictKeys:['history']};
+    },
+  };
   for(const memoryGovernor of [null,mobileGovernor]){
     const entries=new Map([...keys,'destination','history'].map((key,i)=>[key,{
       key,lastUsed:i,group:{visible:keys.includes(key)},worldBounds:{distanceToPoint:()=>0},
     }]));
     const pending=new Set(),requests=[];
-    const world=create(entries,new Set(keys),pending,requests,memoryGovernor);
+    const world=makeWorld({entries,neighborhood:new Set(keys),pending,requests,memoryGovernor});
     world.evictChunks('destination',true,1);
     assert.deepEqual([...entries.keys()],[...keys,'destination']);
     entries.delete(keys[0]);entries.delete(keys[1]);pending.add(keys[1]);
     world.requestNeighborhood();
     assert.deepEqual(requests,[keys[0]]);
   }
+
+  // Mobile welcome skyline retention vs eviction branches (using real createWelcomeDirector)
+  const reqChunk=WELCOME_DIRECTOR_DEFAULTS.requiredChunk;
+  const skylineChunk=WELCOME_DIRECTOR_DEFAULTS.mobileSkylineChunk;
+  const welcomeSources=Object.fromEntries([...keys,reqChunk,skylineChunk].map(k=>[k,true]));
+  const makeSkylineEntries=()=>new Map([
+    [skylineChunk,{key:skylineChunk,lastUsed:0,group:{visible:false},worldBounds:{distanceToPoint:()=>0}}],
+    ['history',{key:'history',lastUsed:1,group:{visible:false},worldBounds:{distanceToPoint:()=>0}}],
+    [reqChunk,{key:reqChunk,lastUsed:2,group:{visible:true},worldBounds:{distanceToPoint:()=>0}}],
+    ...keys.map((key,i)=>[key,{key,lastUsed:i+3,group:{visible:true},worldBounds:{distanceToPoint:()=>0}}]),
+  ]);
+
+  // Retained branch: mobile + welcomePreview + requiredReady + !lowMemory
+  const retainedEntries=makeSkylineEntries();
+  const retainedWorld=makeWorld({
+    entries:retainedEntries,neighborhood:new Set(keys),pending:new Set(),requests:[],
+    memoryGovernor:null,mobile:true,welcomePreview:true,chunkSources:welcomeSources,
+  });
+  assert.equal(retainedWorld.isMobileWelcomeSkylineRetained(skylineChunk),true);
+  assert.equal(retainedWorld.isMobileWelcomeSkylineRetained('history'),false);
+  retainedWorld.evictChunks(reqChunk,true,1);
+  assert.equal(retainedEntries.has(skylineChunk),true);
+  assert.equal(retainedEntries.has('history'),false);
+
+  // Eviction branch 1 (reverse condition): lowMemory (stopPrefetch: true) drops skyline retention
+  const lowMemEntries=makeSkylineEntries();
+  const lowMemGovernor={
+    getSnapshot:()=>({stopPrefetch:true}),
+    planEviction:()=>({stopPrefetch:true,releaseKeys:[],evictKeys:[]}),
+  };
+  const lowMemWorld=makeWorld({
+    entries:lowMemEntries,neighborhood:new Set(keys),pending:new Set(),requests:[],
+    memoryGovernor:lowMemGovernor,mobile:true,welcomePreview:true,chunkSources:welcomeSources,
+  });
+  assert.equal(lowMemWorld.isMobileWelcomeSkylineRetained(skylineChunk),false);
+  lowMemWorld.evictChunks(reqChunk,true,1);
+  assert.equal(lowMemEntries.has(skylineChunk),false);
+  assert.equal(lowMemEntries.has('history'),false);
+
+  // Eviction branch 2 (reverse condition): exiting welcomePreview drops skyline retention
+  const playingEntries=makeSkylineEntries();
+  const playingWorld=makeWorld({
+    entries:playingEntries,neighborhood:new Set(keys),pending:new Set(),requests:[],
+    memoryGovernor:null,mobile:true,welcomePreview:false,chunkSources:welcomeSources,
+  });
+  assert.equal(playingWorld.isMobileWelcomeSkylineRetained(skylineChunk),false);
+  playingWorld.evictChunks(reqChunk,true,1);
+  assert.equal(playingEntries.has(skylineChunk),false);
+  assert.equal(playingEntries.has('history'),false);
 });

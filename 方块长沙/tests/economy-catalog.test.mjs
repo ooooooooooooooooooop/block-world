@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ACTIVITIES, CURRENCY, DEFAULT_FISHING_LOADOUT, FISHING_BAITS, FISHING_RODS, PRODUCTS,
-  quoteProduct, VEHICLE_PRODUCTS,
+  ACTIVITIES, CURRENCY, DEFAULT_FISHING_LOADOUT, FISHING_BAITS, FISHING_RODS, FISHING_ROD_RENTAL_SKU, PRODUCTS,
+  quoteProduct, quoteVehicleRental, VEHICLE_PRODUCTS,
 } from '../src/economy-catalog.mjs';
-import { createEconomyState, ECONOMY_CODES, equip, equipVehiclePart, purchase, use } from '../src/economy-core.mjs';
+import {
+  beginFishingCast, createEconomyState, ECONOMY_CODES, equip, equipVehiclePart, purchase, use,
+} from '../src/economy-core.mjs';
 import { quoteCatch } from '../src/fish-market.mjs';
 import {
   normalizeVehicleLoadout, resolveVehicleEntitlement, SCOOTER_PERFORMANCE_PARTS, VEHICLE_PART_SLOTS,
@@ -165,4 +167,33 @@ test('each independent activity has a closed payout range of safe positive integ
     assert.equal(Math.min(...amounts), min);
     assert.equal(Math.max(...amounts), max);
   }
+});
+
+test('non-rentable free bike returns null rental quotes and strict fishing blocks zero-balance defaults', () => {
+  assert.equal(quoteProduct('bike'), null);
+  assert.equal(quoteVehicleRental('bike', 'single-rent'), null);
+  assert.equal(quoteVehicleRental('bike', 'day-rent'), null);
+  assert.equal(quoteVehicleRental('bike', 'single-rent', { shopId: 'vehicle-dealer', hour: 12 }), null);
+  assert.ok(quoteVehicleRental('scooter', 'single-rent') > 0);
+
+  const zeroBalance = createEconomyState();
+  assert.equal(purchase(zeroBalance, { operationId: 'buy-basic-rod', sku: 'basic-rod' }).code, ECONOMY_CODES.ALREADY_OWNED);
+  assert.equal(purchase(zeroBalance, { operationId: 'buy-plain-bait', sku: 'plain-bait' }).code, ECONOMY_CODES.ALREADY_OWNED);
+  assert.equal(beginFishingCast(zeroBalance, { castId: 'zero-strict', requirePaidGear: true }).code,
+    ECONOMY_CODES.INSUFFICIENT_STOCK);
+
+  let state = { ...zeroBalance, balance: 20 };
+  state = purchase(state, { operationId: 'rent-rod', sku: FISHING_ROD_RENTAL_SKU }).snapshot;
+  state = purchase(state, { operationId: 'buy-pack', sku: 'plain-bait-pack' }).snapshot;
+  assert.equal(state.balance, 0);
+  assert.equal(state.inventory['plain-bait-pack'], 20);
+  const firstCast = beginFishingCast(state, {
+    castId: 'paid-1', rodSku: FISHING_ROD_RENTAL_SKU, baitSku: 'plain-bait-pack', requirePaidGear: true,
+  });
+  assert.equal(firstCast.ok, true);
+  assert.equal(firstCast.snapshot.inventory['plain-bait-pack'], 19);
+  assert.equal(firstCast.snapshot.inventory[FISHING_ROD_RENTAL_SKU], undefined);
+  assert.equal(beginFishingCast(firstCast.snapshot, {
+    castId: 'paid-2', rodSku: FISHING_ROD_RENTAL_SKU, baitSku: 'plain-bait-pack', requirePaidGear: true,
+  }).code, ECONOMY_CODES.INSUFFICIENT_STOCK);
 });

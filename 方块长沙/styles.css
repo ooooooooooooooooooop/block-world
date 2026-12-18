@@ -1810,7 +1810,7 @@ body[data-touch] #touch-look {
   font-variant-numeric:tabular-nums;
 }
 #topbar #time-easter-egg { inset-inline-start:0; inset-block-start:100%; }
-#hud-balance, #phone-toggle {
+#hud-balance, #hud-sound-button, #phone-toggle {
   display:none;
   position:fixed;
   z-index:6;
@@ -1829,6 +1829,34 @@ body[data-play-mode="explore"][data-panel=""]:not(.photo-mode) #hud-balance {
   font-weight:700;
   font-variant-numeric:tabular-nums;
   white-space:nowrap;
+}
+body[data-play-mode="explore"][data-panel=""]:not(.photo-mode) #hud-sound-button {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:5px;
+  top:calc(max(12px, env(safe-area-inset-top)) + 40px);
+  min-height:34px;
+  padding:5px 10px;
+  border-radius:999px;
+  font-size:12px;
+  font-weight:600;
+  white-space:nowrap;
+}
+#hud-sound-button svg {
+  width:16px;
+  height:16px;
+  fill:currentColor;
+  flex-shrink:0;
+}
+#hud-sound-button kbd {
+  font-size:10px;
+  opacity:.78;
+}
+#hud-sound-button[data-sound-state="on"] {
+  border-color:#f2cb73;
+  background:#1c3138f2;
+  color:#fff6dc;
 }
 body[data-play-mode="explore"][data-panel=""]:not(.photo-mode) #phone-toggle {
   display:grid;

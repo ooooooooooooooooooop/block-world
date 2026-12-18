@@ -181,6 +181,8 @@ function clearPreview(keepPhoto=false){
 }
 
 function showPreviewImage(){
+  if(ui.photoPageHidden||!ui.previewBlob||(ui.session.panel&&ui.session.panel!=='photo-preview'))return;
+  if(ui.previewUrl)URL.revokeObjectURL(ui.previewUrl);
   ui.previewUrl=URL.createObjectURL(ui.previewBlob);
   $('preview-image').src=ui.previewUrl;
 }
@@ -303,6 +305,7 @@ function openAlbumPhoto(item,trigger){
 }
 
 function renderAlbumPhoto(item){
+  if(ui.photoPageHidden||ui.session.panel!=='album-viewer'||!item?.blob||ui.albumViewerPhoto!==item)return;
   if(ui.albumViewerUrl)URL.revokeObjectURL(ui.albumViewerUrl);
   ui.albumViewerUrl=URL.createObjectURL(item.blob);$('album-full-image').src=ui.albumViewerUrl;
   $('album-photo-title').textContent=t(item.place);

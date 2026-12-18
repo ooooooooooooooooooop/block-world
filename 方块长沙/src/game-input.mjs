@@ -1,9 +1,11 @@
 import {bindTouchControls} from './touch-controls.mjs';
 
 // Physical input is mapped once. Menus and photo mode cannot retain walking keys.
+export const LIFE_ACTION_KEYS = Object.freeze({ KeyU:'phone', KeyI:'inventory', KeyO:'sound' });
 export const ACTION_KEYS = Object.freeze({ Escape:'back', KeyM:'map', KeyC:'camera',
   KeyP:'album', KeyB:'journey', KeyN:'guide', KeyJ:'tasks', KeyH:'help',
-  KeyV:'view', KeyF:'shutter', KeyE:'interact', KeyR:'bike', KeyG:'bell' });
+  KeyV:'view', KeyF:'shutter', KeyE:'interact', KeyR:'bike', KeyG:'bell',
+  ...LIFE_ACTION_KEYS });
 const MOVEMENT = new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown',
   'ArrowLeft','ArrowRight','Space','ShiftLeft','ShiftRight','KeyQ']);
 const TOUCH_RIDE_ACTIONS = ['touch-brake', 'touch-wheelie'];
@@ -130,6 +132,7 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) listen(button, type, endPress);
   }
   listen(win, 'keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const action = ACTION_KEYS[e.code];
     if (e.defaultPrevented) { if (action === 'back') clear(); return; }
     if (action === 'back') { e.preventDefault(); clear(); if (!e.repeat) onAction(action); return; }
@@ -140,11 +143,16 @@ export function bindGameInput({ canvas, movePad, getContext, getModal, onAction,
       return;
     }
     if (!context.started) return;
+    const isTyping = typing(doc.activeElement) || typing(e.target);
+    if (isTyping) return;
     if (context.panel || modal) {
-      if (modal?.id === 'postcard-lightbox' || !['map-panel','journey-panel'].includes(context.panel) ||
-          typing(doc.activeElement) || !['map','journey'].includes(action)) return;
+      if (modal?.id === 'postcard-lightbox') return;
+      const allowSound = action === 'sound';
+      const allowPhoneToggle = action === 'phone' && modal?.id === 'smartphone-shell';
+      const allowPanelToggle = ['map-panel','journey-panel','inventory-panel'].includes(context.panel) &&
+        ['map','journey','inventory'].includes(action);
+      if (!allowSound && !allowPhoneToggle && !allowPanelToggle) return;
     }
-    if (typing(doc.activeElement)) return;
     if ((action==='bike'||action==='bell')&&!context.movement) return;
     if (action) { if (e.repeat) return; e.preventDefault(); onAction(action); inputContext(); return; }
     if (MOVEMENT.has(e.code) && context.movement) {

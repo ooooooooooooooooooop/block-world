@@ -18,7 +18,7 @@ const rendererFactory = () => ({
 
 function fixture(t){
   const gradient={addColorStop(){}};
-  const drawing=new Proxy({measureText:text=>({width:text.length*10})},{get:(object,key)=>object[key]??(()=>gradient)});
+  const drawing=new Proxy({measureText:text=>({width:text.length*10})},{get:(object,key)=>key==='getImageData'?undefined:object[key]??(()=>gradient)});
   const {fetch,document}=globalThis;
   globalThis.fetch=async path=>new Response(readFileSync(file(String(path))));
   globalThis.document={createElement:()=>({getContext:()=>drawing})};
@@ -41,6 +41,25 @@ function fixture(t){
     publicAreas:read('data/public-areas.json'),environmentObjects:read('data/environment-objects.json')};
   return {options,manifest,records};
 }
+
+// Distinguish Wuyi building facade-relief bars / instanced groups from city-wide
+// WP-GEN-4 facade-relief chunks (`city-facade-relief-*` in src/facade-relief.mjs),
+// which also tag `userData.facadeRelief = true` on their own InstancedMeshes.
+function isWuyiFacadeReliefMesh(mesh){
+  if(!mesh?.isMesh)return false;
+  if(mesh.name==='facade-relief-instances')return true;
+  if(typeof mesh.name==='string'&&mesh.name.startsWith('city-facade-relief-'))return false;
+  return Boolean(mesh.userData?.facadeRelief);
+}
+
+test('Wuyi facade-relief classifier includes Wuyi relief meshes and excludes city-wide GEN-4 relief batches',()=>{
+  assert.equal(isWuyiFacadeReliefMesh({isMesh:true,isInstancedMesh:true,name:'facade-relief-instances',userData:{sharedGeometry:true}}),true);
+  assert.equal(isWuyiFacadeReliefMesh({isMesh:true,isInstancedMesh:false,name:'facade-relief-ifs-west-0-vertical',userData:{facadeRelief:{region:'ifs-west-0',kind:'vertical'}}}),true);
+  assert.equal(isWuyiFacadeReliefMesh({isMesh:true,isInstancedMesh:true,name:'unexpected-facade-relief-instanced',userData:{facadeRelief:true}}),true);
+  assert.equal(isWuyiFacadeReliefMesh({isMesh:true,isInstancedMesh:true,name:'city-facade-relief-bands',userData:{decorative:true,estimated:true,facadeRelief:true}}),false);
+  assert.equal(isWuyiFacadeReliefMesh({isMesh:true,isInstancedMesh:true,name:'city-facade-relief-details',userData:{decorative:true,estimated:true,facadeRelief:true}}),false);
+  assert.equal(isWuyiFacadeReliefMesh({isMesh:true,isInstancedMesh:true,name:'city-facade-relief-glow',userData:{decorative:true,estimated:true,facadeRelief:true}}),false);
+});
 
 test('Wuyi relief instancing preserves scene queries and survives ten chunk evictions',async t=>{
   const {options,manifest,records}=fixture(t);
@@ -80,7 +99,7 @@ test('Wuyi relief instancing preserves scene queries and survives ten chunk evic
         calls+=count;
         if(mesh.name==='cap-crown'||mesh.name==='cap-brim')capCalls+=count;
       }
-      if(mesh.isMesh&&(mesh.userData.facadeRelief||mesh.name==='facade-relief-instances')){
+      if(isWuyiFacadeReliefMesh(mesh)){
         geometries.add(mesh.geometry);
         triangles+=mesh.geometry.index.count/3*(mesh.isInstancedMesh?mesh.count:1);
         (mesh.isInstancedMesh?groups:bars).push(mesh);
