@@ -127,6 +127,10 @@ import {applyEmotePose,createPairConsent,getEmote,sampleEmotePose,sampleFaceFram
 import {buildAnnouncement,computeNextArrivals,describeForScreenReader,layoutPisBoard} from './transit-pis.mjs';
 import {createWorldEmotePisBridge} from './world-emote-pis-bridge.mjs';
 import {createWorldAmbientTransitBridge} from './world-ambient-transit-bridge.mjs';
+import {createTransitRideBridge} from './transit-ride-bridge.mjs';
+import {createHomeLivingBridge} from './home-living-bridge.mjs';
+import {createIntercityRailBridge} from './intercity-rail-bridge.mjs';
+import {createPrecinctLifeBridge} from './precinct-life-bridge.mjs';
 import {COURT_TRANSIT} from './wuyi-transit.mjs';
 import {inPolygon} from './wuyi-site.mjs';
 import {clampCameraPitch,createThirdPersonRig,createPassageCameraClearance,snapshotCameraOccluders,compactDetachedCameraOccluders,nearCameraOccluders,portraitFraming,createWalkingStride,STREET_ORBIT_METRES,PHOTO_ORBIT_METRES} from './camera-rig.mjs';
@@ -2504,6 +2508,30 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   });
   worldRoot.add(oldStreetStalls.root);
   const ambientTransitBridge=createWorldAmbientTransitBridge({parent:worldRoot,quality:qualityMode});
+  const transitRideBridge=createTransitRideBridge({scene:worldRoot,groundAt:fxGroundAt});
+  const homeLivingBridge=createHomeLivingBridge({THREE,parent:worldRoot});
+  let intercityRailBridge=null;
+  function ensureIntercityRailBridge(){
+    if(!intercityRailBridge&&!disposed){
+      intercityRailBridge=createIntercityRailBridge({parent:worldRoot});
+    }
+    return intercityRailBridge;
+  }
+  const precinctLifeBridge=createPrecinctLifeBridge({THREE,parent:worldRoot,sampleGroundY:fxGroundAt});
+  function updateExpansionBridges(dt){
+    if(disposed)return;
+    if(transitRideBridge.getActiveMode()!=='none'){
+      transitRideBridge.step(dt);
+    }
+    if(homeLivingBridge.getHomeState().mounted){
+      homeLivingBridge.update(dt);
+    }
+    if(!welcomePreview){
+      const currentHour=Number.isFinite(clockSample?.hour)?clockSample.hour:clock.hour;
+      ensureIntercityRailBridge()?.update(dt,{clockHour:currentHour,weather});
+      precinctLifeBridge.update(player);
+    }
+  }
   let activeSocialEmote=null;
   function readPlayerEmoteBasePose(){
     const copyRot=node=>node?.rotation
@@ -4237,9 +4265,12 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       lastFacadeReliefNightWeight=reliefNightWeight;
       for(const entry of entries.values()) entry.facadeRelief?.setNightWeight?.(reliefNightWeight);
     }
+    const neonHour=clockSample?.hour??clock.hour;
+    const neonReducedMotion=Boolean(visualDetails.reducedMotion||motionPreference?.matches);
     for(const entry of entries.values()){
       if(cityBuildingKit.syncRelief(entry.facadeRelief,x,z))shadowDirty=true;
-      entry.neonTrim?.sync(x,z,qualityMode,facadeGlowCurrent,{hour:clockSample?.hour??clock.hour});
+      entry.neonTrim?.sync(x,z,qualityMode,facadeGlowCurrent,{hour:neonHour});
+      entry.neonTrim?.updateRhythm?.(stepClock,{hour:neonHour,reducedMotion:neonReducedMotion});
       if (Number.isFinite(farShadowCutoff) && entry.group?.visible && entry.worldBounds && !entry.worldBounds.isEmpty()) {
         const dx = x < entry.originX ? entry.originX - x : x > entry.originX + size ? x - (entry.originX + size) : 0;
         const dz = z < entry.originZ ? entry.originZ - z : z > entry.originZ + size ? z - (entry.originZ + size) : 0;
@@ -6813,6 +6844,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     cityWater.advance(dt);
     g4ElapsedSec += Math.max(0, Number.isFinite(dt) ? dt : 0);
     syncG4Environment(dt);
+    updateExpansionBridges(dt);
     if(present){
       cityWeather.advance(presentationDt);
       cityClouds.update(presentationDt,player.x,player.z,renderOriginX,renderOriginZ,player.groundY);
@@ -7962,6 +7994,10 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     worldRoot.remove(oldStreetStalls.root);oldStreetStalls.dispose();
     emotePisBridge.dispose();
     ambientTransitBridge.dispose();
+    transitRideBridge.dispose();
+    homeLivingBridge.dispose();
+    intercityRailBridge?.dispose();
+    precinctLifeBridge.dispose();
     wave6TransitPisLive=null;wave6TransitPisLastRefreshS=-Infinity;
     gradingModels.clear();
     contactShadows.dispose();
@@ -8043,7 +8079,19 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     return result;
   }
 
-  function controls(){return { update, render, resize, pumpStreaming:pumpStreaming, retryStreaming, setWelcomePreview, hasBuiltNeighborhood:()=>neighborhood.size>0 && [...neighborhood].every(key=>entries.has(key)), quickTravelTo, setClockHour, resetRealtimeClock, setClockPlaying:setTimeFlow, setTimeMode:setTime, planWuyiReturnToSurface, requestBikeToggle, ringBikeBell, requestBikeDismount, planWalkingRoute, planPlaceRoute, stopMovement, setCameraFov, setPhotoAspect, setTime, setTimeFlow, setTimeOfDay, restoreClock:restoreClockState, setClockSuspended(value){clockSuspended=Boolean(value);}, setWeather, setQuality, setCameraMode, setPhotoMode, setPhotoView, setPlayerAppearance, endInteraction, capture, setRoute, setAutoWalk, restore, interact, dispose };}
+  function controls(){
+    const api={ update, render, resize, pumpStreaming:pumpStreaming, retryStreaming, setWelcomePreview, hasBuiltNeighborhood:()=>neighborhood.size>0 && [...neighborhood].every(key=>entries.has(key)), quickTravelTo, setClockHour, resetRealtimeClock, setClockPlaying:setTimeFlow, setTimeMode:setTime, planWuyiReturnToSurface, requestBikeToggle, ringBikeBell, requestBikeDismount, planWalkingRoute, planPlaceRoute, stopMovement, setCameraFov, setPhotoAspect, setTime, setTimeFlow, setTimeOfDay, restoreClock:restoreClockState, setClockSuspended(value){clockSuspended=Boolean(value);}, setWeather, setQuality, setCameraMode, setPhotoMode, setPhotoView, setPlayerAppearance, endInteraction, capture, setRoute, setAutoWalk, restore, interact, dispose };
+    Object.defineProperty(api,'getExpansionBridges',{
+      value:()=>({
+        transit:transitRideBridge,
+        homeLiving:homeLivingBridge,
+        get intercity(){return ensureIntercityRailBridge();},
+        precincts:precinctLifeBridge,
+      }),
+      enumerable:false,
+    });
+    return api;
+  }
   const world=exposeWorldDebug(controls(),{
     getScenicArrival,getTravelState,traffic,streetscapeKit,entries,player,
     getWuyiLocationAt,getWuyiUndergroundMap,get spatialRevision(){return spatialRevision;},npcs,bikeSite,riding,

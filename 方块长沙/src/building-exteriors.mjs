@@ -81,6 +81,65 @@ export function slimBuildingExteriorsCatalog(catalog){
  };
 }
 
+export function partitionBuildingExteriorsByChunk(catalog,chunkAssetKeysMap){
+ const slim=slimBuildingExteriorsCatalog(catalog);
+ if(!chunkAssetKeysMap||typeof chunkAssetKeysMap!=='object')throw new TypeError('Invalid chunk asset key map');
+ const byKey=new Map();
+ slim.records.forEach((r,i)=>{
+  const key=r.source.assetSource.key;
+  let list=byKey.get(key);
+  if(!list){list=[];byKey.set(key,list);}
+  list.push(i);
+ });
+ const entries=chunkAssetKeysMap instanceof Map?[...chunkAssetKeysMap.entries()]:Object.entries(chunkAssetKeysMap);
+ entries.sort(([a],[b])=>a<b?-1:a>b?1:0);
+ const meta={
+  schemaVersion:slim.schemaVersion,
+  units:slim.units,
+  method:slim.method,
+  coordinateStepMeters:slim.coordinateStepMeters,
+  sourceSha256:slim.sourceSha256,
+  ...(slim.chunksSha256!==undefined?{chunksSha256:slim.chunksSha256}:{}),
+ };
+ const chunkKeys=[],chunks={};
+ for(const [chunkKey,assetKeys] of entries){
+  if(!assetKeys)continue;
+  const primaryIds=new Set();
+  for(const key of assetKeys){
+   const ids=byKey.get(key);
+   if(ids)for(const id of ids)primaryIds.add(id);
+  }
+  if(!primaryIds.size)continue;
+  const includedIds=new Set(primaryIds);
+  for(const id of primaryIds){
+   for(const n of slim.records[id].neighbours)includedIds.add(n.peer);
+  }
+  const orderedIds=[...includedIds].sort((a,b)=>a-b);
+  const oldToNew=new Map();
+  orderedIds.forEach((oldIdx,newIdx)=>oldToNew.set(oldIdx,newIdx));
+  const records=orderedIds.map(oldIdx=>{
+   const orig=slim.records[oldIdx],neighbours=[];
+   const isPrimary=primaryIds.has(oldIdx);
+   for(const n of orig.neighbours){
+    const mappedPeer=oldToNew.get(n.peer);
+    if(mappedPeer!==undefined)neighbours.push({...n,peer:mappedPeer});
+   }
+   if(!neighbours.length){
+    for(const pId of primaryIds){
+     if(slim.records[pId].neighbours.some(n=>n.peer===oldIdx)){
+      neighbours.push({peer:oldToNew.get(pId),walls:[],caps:[]});
+      break;
+     }
+    }
+   }
+   return isPrimary?{source:orig.source,neighbours}:{source:orig.source,neighbours,peerOnly:true};
+  });
+  chunkKeys.push(chunkKey);
+  chunks[chunkKey]={...meta,chunkKey,records};
+ }
+ return{index:{...meta,chunkKeys},chunks};
+}
+
 // Resolve neighbours with the SAME dimension/base consumers as their visible
 // source. Height edits and GBA adoption must never use stale clipped Y values.
 export function createBuildingExteriorResolver(catalog,{resolveDimensions,resolveBase,baseRevision=()=>0,excludedSourceKeys=new Set()}={}){
@@ -117,6 +176,86 @@ export function createBuildingExteriorResolver(catalog,{resolveDimensions,resolv
   return peers.length?{own,peers,precision:{...BUILDING_EXTERIOR_RULES,coordinateStepMeters:catalog.coordinateStepMeters,
     wallMatchMeters:Math.SQRT2*catalog.coordinateStepMeters+2*BUILDING_EXTERIOR_RULES.localFloat32ToleranceMeters}}:null;
  }};
+}
+
+export function createChunkedBuildingExteriorResolver(config={},options={}){
+ const{
+  index=null,
+  loadChunkExteriors=null,
+  fallbackCatalog=null,
+  resolveDimensions,
+  resolveBase,
+  baseRevision=()=>0,
+  excludedSourceKeys=new Set(),
+ }={...(config??{}),...(options??{})};
+ if(!index){
+  if(fallbackCatalog){
+   const fallback=createBuildingExteriorResolver(fallbackCatalog,{resolveDimensions,resolveBase,baseRevision,excludedSourceKeys});
+   return{forBuilding:b=>fallback.forBuilding(b),ensureChunk:async()=>false,hasChunk:()=>false,isChunkLoaded:()=>false};
+  }
+  return{forBuilding:()=>null,ensureChunk:async()=>false,hasChunk:()=>false,isChunkLoaded:()=>false};
+ }
+ if(typeof index!=='object'||index.schemaVersion!==1||index.units!=='metres'||index.method!=='exposed-source-surfaces'||
+    !Number.isFinite(index.coordinateStepMeters)||index.coordinateStepMeters<=0||index.coordinateStepMeters>.1||
+    !/^[a-f0-9]{64}$/.test(index.sourceSha256??'')||!Array.isArray(index.chunkKeys)||
+    !index.chunkKeys.every(k=>typeof k==='string'&&k.length>0)){
+  throw new TypeError('Invalid building exterior index identity');
+ }
+ if(typeof resolveDimensions!=='function'||typeof resolveBase!=='function'){
+  throw new TypeError('Exterior dimensions/base resolver required');
+ }
+ if(index.chunkKeys.length>0&&typeof loadChunkExteriors!=='function'){
+  throw new TypeError('Exterior chunk loader required');
+ }
+ const fallbackResolver=fallbackCatalog
+  ?createBuildingExteriorResolver(validateBuildingExteriors(fallbackCatalog,index.sourceSha256),{resolveDimensions,resolveBase,baseRevision,excludedSourceKeys})
+  :null;
+ const knownChunks=new Set(index.chunkKeys),loadedChunks=new Set(),inflight=new Map(),bySource=new Map();
+ const mergeShard=shard=>{
+  const chunkResolver=createBuildingExteriorResolver(shard,{resolveDimensions,resolveBase,baseRevision,excludedSourceKeys});
+  for(const r of shard.records){
+   if(r.peerOnly)continue;
+   const assetKey=r.source.assetSource.key;
+   let list=bySource.get(assetKey);
+   if(!list){list=[];bySource.set(assetKey,list);}
+   list.push({resolver:chunkResolver,neighbourCount:r.neighbours.length,source:r.source,key:null});
+  }
+ };
+ return{
+  hasChunk:chunkKey=>knownChunks.has(chunkKey),
+  isChunkLoaded:chunkKey=>loadedChunks.has(chunkKey),
+  async ensureChunk(chunkKey){
+   if(!knownChunks.has(chunkKey))return false;
+   if(loadedChunks.has(chunkKey))return true;
+   if(inflight.has(chunkKey))return inflight.get(chunkKey);
+   const promise=(async()=>{
+    const shard=await loadChunkExteriors(chunkKey);
+    if(!shard||typeof shard!=='object')throw new TypeError(`Invalid exterior chunk payload for ${chunkKey}`);
+    if(typeof shard.chunkKey!=='string'||shard.chunkKey!==chunkKey)throw new TypeError(`Exterior chunk key mismatch: expected ${chunkKey}, got ${shard.chunkKey}`);
+    if(index.chunksSha256!==undefined&&shard.chunksSha256!==index.chunksSha256)throw new TypeError(`Exterior chunk chunksSha256 mismatch for ${chunkKey}`);
+    validateBuildingExteriors(shard,index.sourceSha256);
+    mergeShard(shard);
+    loadedChunks.add(chunkKey);
+    return true;
+   })();
+   inflight.set(chunkKey,promise);
+   try{return await promise;}
+   finally{inflight.delete(chunkKey);}
+  },
+  forBuilding(building){
+   const matches=bySource.get(building?.assetSource?.key);
+   if(matches){
+    const key=frameKey(building);
+    let best=null;
+    for(const m of matches){
+     if(m.key===null)m.key=frameKey(m.source);
+     if(m.key===key&&(!best||m.neighbourCount>best.neighbourCount))best=m;
+    }
+    if(best)return best.resolver.forBuilding(building);
+   }
+   return fallbackResolver?fallbackResolver.forBuilding(building):null;
+  },
+ };
 }
 
 function triangleArea(a,b,c){

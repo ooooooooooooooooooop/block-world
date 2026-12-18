@@ -330,11 +330,14 @@ if(sourceSha256!==null&&sourceSha256!==evidenceData.sourceSha256)throw new Error
 evidenceData._validated = true;
 await writeFile(resolve(out, 'data/building-height-evidence.json'), JSON.stringify(evidenceData));
 const chunkAssetKeys=new Set();
+const chunkAssetKeysByChunk=new Map();
 await runPool(Object.entries(manifest.chunks),32,async([key,path])=>{
  if(!/^-?\d+_-?\d+$/.test(key)||path!==`data/chunks/${key}.json`)throw new Error('Unsafe chunk path: '+path);
  const text=await readFile(resolve(root,path),'utf8');
  const re=/"key"\s*:\s*"((?:way|relation)\/\d+)"/g;
- for(let m;(m=re.exec(text))!==null;)chunkAssetKeys.add(m[1]);
+ const perChunk=new Set();
+ for(let m;(m=re.exec(text))!==null;){chunkAssetKeys.add(m[1]);perChunk.add(m[1]);}
+ chunkAssetKeysByChunk.set(key,perChunk);
 });
 const runtimeEntries={};
 for(const [key,entry] of Object.entries(evidenceData.entries)){
@@ -354,8 +357,15 @@ await writeFile(resolve(out,'data/building-height-evidence.runtime.json'),JSON.s
  entries:runtimeEntries,
 }));
 const exteriorCatalogData=JSON.parse(await readFile(resolve(root,'data/building-exteriors.json'),'utf8'));
-const {slimBuildingExteriorsCatalog}=await import('../src/building-exteriors.mjs');
+const {slimBuildingExteriorsCatalog,partitionBuildingExteriorsByChunk}=await import('../src/building-exteriors.mjs');
 await writeFile(resolve(out,'data/building-exteriors.runtime.json'),JSON.stringify(slimBuildingExteriorsCatalog(exteriorCatalogData)));
+const {index:exteriorIndex,chunks:exteriorChunks}=partitionBuildingExteriorsByChunk(exteriorCatalogData,chunkAssetKeysByChunk);
+await writeFile(resolve(out,'data/building-exteriors-index.json'),JSON.stringify(exteriorIndex));
+const exteriorChunksOut=resolve(out,'data/building-exteriors-chunks');
+await mkdir(exteriorChunksOut,{recursive:true});
+await runPool(Object.entries(exteriorChunks),32,([key,chunkData])=>
+ writeFile(resolve(exteriorChunksOut,`${key}.json`),JSON.stringify(chunkData))
+);
 const publicAreas=JSON.parse(await readFile(resolve(root,'data/public-areas.json'),'utf8'));
 const {validatePublicAreas}=await import('../src/public-areas.mjs');
 validatePublicAreas(publicAreas,manifest,JSON.parse(await readFile(resolve(root,'data/building-assets.json'),'utf8')).sourceSha256);
