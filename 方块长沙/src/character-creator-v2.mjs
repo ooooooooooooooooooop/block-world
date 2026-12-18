@@ -1,259 +1,30 @@
-import {decodePlayerAppearance, PLAYER_APPEARANCE_OPTIONS} from './player-appearance.mjs';
 import * as THREE from 'three';
 import {CHARACTER_BODY, CHARACTER_REFERENCE_EYE_Y, makeBlockPerson} from './character.mjs';
 import {boxSurfaceUV, createPixelPalette} from './pixel-surfaces.mjs';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {peopleVisual} from './shared-people-visuals.mjs';
-import {BODY_MORPH_DEFAULTS, CHARACTER_COLOR_SLOTS, CHARACTER_EXTENSION_KEYS, normalizeCharacterExtensions,
-  decodeDecalPixels, encodeDecalPixels} from './character-freedom.mjs';
 import {MOVE_SPEED, RUN_SPEED} from './motion.mjs';
+import {
+  CHARACTER_V2_OPTIONS,
+  CHARACTER_STYLE_PRESETS,
+  CHARACTER_PREVIEW_ACTIONS,
+  validateCharacterNickname,
+  normalizeCharacterIdentityV2,
+  sameCharacterVisual,
+  createCharacterCreationSession,
+  decodeDecalPixels,
+  encodeDecalPixels,
+} from './core/character-profile-contract.mjs';
 
-// The v1 choices occupy the same indices in v2, including the separate shirt dye.
-const choices = {
-  faceShape: ['方脸', '圆脸', '长脸', '宽脸', '窄下颌'],
-  skinTone: ['浅棕', '浅杏', '暖棕', '暖杏', '深棕', '深褐', '蜜桃', '焦糖'],
-  eyeShape: ['经典眼型', '宽眼', '高眼', '细眼', '垂眼', '上挑眼'],
-  eyeSpacing: ['标准眼距', '近眼距', '远眼距', '紧凑眼距', '开阔眼距'],
-  irisColor: ['墨黑', '琥珀', '榛绿', '深棕', '雾蓝', '石灰'],
-  browShape: ['原版', '平眉', '弯眉', '浓眉', '挑眉', '八字眉'],
-  mouthShape: ['经典嘴型', '宽嘴', '张嘴', '微笑', '薄唇', '嘟嘴'],
-  blush: ['无腮红', '淡珊瑚', '莓子红'],
-  freckles: ['无雀斑', '鼻梁雀斑', '双颊雀斑'],
-  mustache: ['无胡须', '细胡须', '翘胡须'],
-  hairStyle: ['短发', '马尾', '侧梳', '寸头', '发髻', '齐耳短发', '中分', '高马尾', '双辫',
-    '蘑菇头', '层叠卷发', '刺猬头', '半扎发', '过肩发', '侧剃', '双丸子'],
-  hairColor: ['炭棕', '栗棕', '暖栗', '墨黑', '灰褐', '金棕', '酒红', '靛蓝', '铜橘', '冷茶', '银灰', '玫瑰棕'],
-  top: ['圆领上衣', '棒球夹克', '钓鱼马甲', '骑行衫', '立领外套', '宽松卫衣', '格纹衫', '围裙', '条纹针织衫', '拼色风衣'],
-  shirtColor: ['天蓝', '青绿', '陶棕', '浅紫', '苔绿', '玫红'],
-  bottoms: ['直筒裤', '黑牛仔', '多袋工装裤', '束脚裤', '浅牛仔', '七分裤', '卡其长裤', '运动短裤'],
-  shoes: ['经典便鞋', '帆布鞋', '短雨靴', '骑行鞋', '跑鞋', '皮鞋', '登山鞋', '撞色板鞋'],
-  glasses: ['无眼镜', '细方框', '黑宽框', '茶色太阳镜'],
-  hat: ['无帽子', '鸭舌帽', '渔夫帽', '骑行帽', '针织帽'],
-  backpack: ['无背包', '经典双肩包', '帆布斜挎包', '防水卷口包'],
-  earrings: ['无耳饰', '银色耳钉', '金色耳坠'],
+export {
+  CHARACTER_V2_OPTIONS,
+  CHARACTER_STYLE_PRESETS,
+  CHARACTER_PREVIEW_ACTIONS,
+  validateCharacterNickname,
+  normalizeCharacterIdentityV2,
+  sameCharacterVisual,
+  createCharacterCreationSession,
 };
-
-export const CHARACTER_V2_OPTIONS = Object.freeze(Object.fromEntries(
-  Object.entries(choices).map(([field, options]) => [field, Object.freeze(options)]),
-));
-
-const DEFAULT_IDENTITY = Object.freeze({
-  schemaVersion: 2,
-  nickname: '',
-  ...Object.fromEntries(Object.keys(CHARACTER_V2_OPTIONS).map(field => [field, 0])),
-  backpack: 1,
-});
-
-const preset = (id, name, appearance) => Object.freeze({id, name, appearance: Object.freeze(appearance)});
-export const CHARACTER_STYLE_PRESETS = Object.freeze([
-  preset('changsha-trendy', '长沙潮人', {
-    hairStyle: 6, hairColor: 9, top: 1, shirtColor: 3, bottoms: 1, shoes: 7,
-    glasses: 1, hat: 0, backpack: 2, earrings: 1,
-  }),
-  preset('river-angler', '江边钓客', {
-    hairStyle: 3, hairColor: 1, top: 2, shirtColor: 4, bottoms: 2, shoes: 2,
-    glasses: 0, hat: 2, backpack: 3, earrings: 0,
-  }),
-  preset('city-cyclist', '骑行青年', {
-    hairStyle: 7, hairColor: 3, top: 3, shirtColor: 1, bottoms: 3, shoes: 3,
-    glasses: 3, hat: 3, backpack: 1, earrings: 0,
-  }),
-  preset('street-foodie', '街头食客', {
-    hairStyle: 5, hairColor: 8, top: 8, shirtColor: 2, bottoms: 6, shoes: 1,
-    glasses: 0, hat: 1, backpack: 2, earrings: 2,
-  }),
-]);
-
-export const CHARACTER_PREVIEW_ACTIONS = Object.freeze(['idle', 'walk', 'run', 'ride', 'wave']);
-
-const FACE_FIELDS = new Set([
-  'faceShape', 'skinTone', 'eyeShape', 'eyeSpacing', 'irisColor', 'browShape',
-  'mouthShape', 'blush', 'freckles', 'mustache',
-]);
-const ENUM_COLOR_SLOTS = {skinTone:'skin',hairColor:'hair',irisColor:'iris',shirtColor:'shirt'};
-
-export function validateCharacterNickname(raw) {
-  if (typeof raw === 'string' && !raw.trim()) return {ok: false, code: 'NICKNAME_REQUIRED'};
-  if (typeof raw !== 'string' || /[\p{Cc}\p{Cf}]/u.test(raw)) {
-    return {ok: false, code: 'NICKNAME_CHARACTERS'};
-  }
-  const value = raw.trim();
-  if ([...value].length > 12) return {ok: false, code: 'NICKNAME_TOO_LONG'};
-  if (!/^[\p{L}\p{N}]+(?:[ _·-][\p{L}\p{N}]+)*$/u.test(value)) {
-    return {ok: false, code: 'NICKNAME_CHARACTERS'};
-  }
-  return {ok: true, value};
-}
-
-function validChoice(options, value) {
-  return Number.isInteger(value) && value >= 0 && value < options.length;
-}
-
-export function normalizeCharacterIdentityV2(raw, {onInvalidExtension = error=>console.warn(error.message)} = {}) {
-  if (typeof raw === 'string') raw = decodePlayerAppearance(raw);
-  if (!raw || typeof raw !== 'object') return {...DEFAULT_IDENTITY};
-  const version = raw.schemaVersion ?? raw.version;
-  if (version !== undefined && version !== 1 && version !== 2) return {...DEFAULT_IDENTITY};
-  const identity = {...DEFAULT_IDENTITY};
-  const options = version === 1 ? PLAYER_APPEARANCE_OPTIONS : CHARACTER_V2_OPTIONS;
-  for (const [field, values] of Object.entries(options)) {
-    if (Object.hasOwn(raw, field) && validChoice(values, raw[field])) identity[field] = raw[field] || 0;
-  }
-  if (Object.hasOwn(raw, 'nickname')) identity.nickname = validateCharacterNickname(raw.nickname).value ?? '';
-  const eyeStyle = Object.getOwnPropertyDescriptor(raw,'eyeStyle')?.value;
-  if(validChoice(CHARACTER_V2_OPTIONS.eyeShape,eyeStyle)){
-    identity.eyeStyle=eyeStyle;
-    if(!Object.hasOwn(raw,'eyeShape'))identity.eyeShape=eyeStyle;
-  }
-  return {...identity,...normalizeCharacterExtensions(raw,{strict:false,onInvalid:onInvalidExtension})};
-}
-
-export function sameCharacterVisual(a,b,{ignoreDecal=false}={}){
-  return [...Object.keys(CHARACTER_V2_OPTIONS),...CHARACTER_EXTENSION_KEYS]
-    .every(field=>ignoreDecal&&field==='pixelDecal'||JSON.stringify(a[field])===JSON.stringify(b[field]));
-}
-
-export function createCharacterCreationSession({initial, isNewSave = true, view = 'face', angle = 0} = {}) {
-  const original = normalizeCharacterIdentityV2(initial);
-  let identity = original, transaction, action = 'idle';
-  const past = [], future = [];
-  const faceLocked = isNewSave === false;
-  const isLocked = field => faceLocked && (FACE_FIELDS.has(field) ||
-    ['skin','iris','customColors.skin','customColors.iris','nickname'].includes(field));
-  const equal = (a,b) => JSON.stringify(a)===JSON.stringify(b);
-
-  function remember(previous) {
-    if(equal(previous,identity))return false;
-    past.push(previous);
-    if(past.length>64)past.shift();
-    future.length=0;
-    return true;
-  }
-
-  function updateEdit(patch) {
-    if(!patch||typeof patch!=='object'||Array.isArray(patch))return {ok:false,code:'INVALID_OPTION'};
-    const next={...identity};
-    for(const [field,value] of Object.entries(patch)){
-      if(field==='nickname'&&isLocked(field)&&value!==identity.nickname)return {ok:false,code:'NICKNAME_LOCKED_AFTER_CREATION'};
-      if(Object.hasOwn(CHARACTER_V2_OPTIONS,field)){
-        if(!validChoice(CHARACTER_V2_OPTIONS[field],value))return {ok:false,code:'INVALID_OPTION'};
-        if(isLocked(field)&&value!==identity[field])return {ok:false,code:'FACE_LOCKED_AFTER_CREATION'};
-        next[field]=value||0;
-      }else if(CHARACTER_EXTENSION_KEYS.includes(field)||field==='nickname'){
-        if(value===null)delete next[field];
-        else if(field==='bodyMorph'||field==='customColors'){
-          if(!value||typeof value!=='object'||
-            ![Object.prototype,null].includes(Object.getPrototypeOf(value)))return {ok:false,code:'INVALID_OPTION'};
-          const merged={...next[field]};
-          for(const slot of Reflect.ownKeys(value)){
-            const descriptor=Object.getOwnPropertyDescriptor(value,slot);
-            const known=field==='bodyMorph'?Object.hasOwn(BODY_MORPH_DEFAULTS,slot):CHARACTER_COLOR_SLOTS.includes(slot);
-            if(!Object.hasOwn(descriptor,'value')||!known){
-              return {ok:false,code:'INVALID_OPTION'};
-            }
-            if(descriptor.value===null)delete merged[slot];
-            else merged[slot]=descriptor.value;
-          }
-          next[field]=merged;
-        }else next[field]=value;
-      }else return {ok:false,code:'UNKNOWN_OPTION'};
-    }
-    try{
-      Object.assign(next,normalizeCharacterExtensions(next));
-      if(faceLocked&&['skin','iris'].some(slot=>next.customColors?.[slot]!==identity.customColors?.[slot])){
-        return {ok:false,code:'FACE_LOCKED_AFTER_CREATION'};
-      }
-      const previous=identity;
-      identity=normalizeCharacterIdentityV2(next);
-      const changed=transaction?!equal(previous,identity):remember(previous);
-      return {ok:true,changed};
-    }catch{
-      return {ok:false,code:'INVALID_OPTION'};
-    }
-  }
-
-  function setOption(field,value){
-    const slot=ENUM_COLOR_SLOTS[field];
-    if(slot&&Object.hasOwn(identity.customColors??{},slot)){
-      if(isLocked(slot))return {ok:false,code:'FACE_LOCKED_AFTER_CREATION'};
-      return updateEdit({[field]:value,customColors:{[slot]:null}});
-    }
-    return updateEdit({[field]:value});
-  }
-
-  const session={
-    get identity() { return structuredClone(identity); },
-    get preview() { return {angle,view,action}; },
-    get canUndo() { return past.length>0; },
-    get canRedo() { return future.length>0; },
-    isLocked,
-    beginEdit() {
-      if(transaction)return false;
-      transaction=identity;
-      return true;
-    },
-    updateEdit,
-    endEdit({cancel = false} = {}) {
-      if(!transaction)return {ok:true,changed:false};
-      const previous=transaction;
-      transaction=undefined;
-      if(cancel){identity=previous;return {ok:true,changed:false};}
-      return {ok:true,changed:remember(previous)};
-    },
-    setOption,
-    setNickname(value) {
-      const result=validateCharacterNickname(value);
-      return result.ok?updateEdit({nickname:result.value}):result;
-    },
-    clearNickname: () => updateEdit({nickname:''}),
-    applyPreset(id) {
-      const preset=CHARACTER_STYLE_PRESETS.find(entry=>entry.id===id);
-      return preset?updateEdit(preset.appearance):{ok:false,code:'UNKNOWN_PRESET'};
-    },
-    resetOption(field) {
-      const [group,slot]=field.split('.');
-      if(slot&&['bodyMorph','customColors'].includes(group)){
-        return updateEdit({[group]:{[slot]:original[group]?.[slot]??null}});
-      }
-      if(!Object.hasOwn(original,field)&&!CHARACTER_EXTENSION_KEYS.includes(field))return {ok:false,code:'UNKNOWN_OPTION'};
-      const colorSlot=ENUM_COLOR_SLOTS[field];
-      if(colorSlot){
-        return updateEdit({[field]:original[field],customColors:{[colorSlot]:original.customColors?.[colorSlot]??null}});
-      }
-      return updateEdit({[field]:original[field]??null});
-    },
-    undo() {
-      if(transaction||!past.length)return false;
-      future.push(identity);
-      identity=past.pop();
-      return true;
-    },
-    redo() {
-      if(transaction||!future.length)return false;
-      past.push(identity);
-      identity=future.pop();
-      return true;
-    },
-    setAngle(value) {
-      if(!Number.isFinite(value))return false;
-      angle=((value%360)+360)%360;
-      return true;
-    },
-    setView(value) {
-      if(!['face','full','chest'].includes(value))return false;
-      view=value;
-      return true;
-    },
-    setAction(value) {
-      if(!CHARACTER_PREVIEW_ACTIONS.includes(value))return false;
-      action=value;
-      return true;
-    },
-  };
-  session.setAngle(angle);
-  if(!session.setView(view))view='face';
-  return session;
-}
 
 const EXTRA_SKINS = [0xf1b294, 0xa06946];
 const EXTRA_HAIR_COLORS = [0x702d42, 0x344267, 0xaf5530, 0x55483e, 0xb6b8c4, 0x965964];

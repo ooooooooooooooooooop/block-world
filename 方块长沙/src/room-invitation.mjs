@@ -1,14 +1,60 @@
 export const ROOM_PASSCODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export const DEFAULT_ROOM_INVITATION_ORIGIN = 'https://play.wurank.top';
 const passcodePattern = new RegExp('^[' + ROOM_PASSCODE_ALPHABET + ']{6}$');
 const storageKey = 'city.room-invitation.v1';
 const ttl = 10 * 60_000;
+let defaultRoomInvitationOrigin = DEFAULT_ROOM_INVITATION_ORIGIN;
 
 export const isInviteId = value => typeof value === 'string' && /^[\w-]{21}[AQgw]$/.test(value);
 export const isRoomPasscode = value => typeof value === 'string' && passcodePattern.test(value);
 
-export function roomInvitationLink(inviteId) {
+function normalizeHttpOrigin(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.origin !== 'null') {
+      return parsed.origin;
+    }
+  } catch { /* Invalid URL */ }
+  return null;
+}
+
+export function configureRoomInvitationOrigin(origin) {
+  if (origin == null || origin === '') {
+    defaultRoomInvitationOrigin = DEFAULT_ROOM_INVITATION_ORIGIN;
+    return defaultRoomInvitationOrigin;
+  }
+  const normalized = normalizeHttpOrigin(origin);
+  if (!normalized) throw new TypeError('INVALID_ROOM_INVITATION_ORIGIN');
+  defaultRoomInvitationOrigin = normalized;
+  return defaultRoomInvitationOrigin;
+}
+
+export function resolveRoomInvitationOrigin(options) {
+  const explicit = typeof options === 'string'
+    ? options
+    : options?.baseOrigin ?? options?.origin;
+  if (explicit !== undefined && explicit !== null && explicit !== '') {
+    const normalized = normalizeHttpOrigin(explicit);
+    if (!normalized) throw new TypeError('INVALID_ROOM_INVITATION_ORIGIN');
+    return normalized;
+  }
+  const runtimeOrigin = normalizeHttpOrigin(globalThis.location?.origin);
+  if (runtimeOrigin) return runtimeOrigin;
+  const fallback = options && typeof options === 'object' ? options.defaultOrigin : undefined;
+  if (fallback !== undefined && fallback !== null && fallback !== '') {
+    const normalizedFallback = normalizeHttpOrigin(fallback);
+    if (!normalizedFallback) throw new TypeError('INVALID_ROOM_INVITATION_ORIGIN');
+    return normalizedFallback;
+  }
+  return defaultRoomInvitationOrigin;
+}
+
+export function roomInvitationLink(inviteId, options) {
   if (!isInviteId(inviteId)) throw new TypeError('INVALID_ROOM_INVITATION');
-  const url = new URL('https://play.wurank.top/');
+  const url = new URL('/', resolveRoomInvitationOrigin(options));
   url.searchParams.set('room', inviteId);
   return url.href;
 }

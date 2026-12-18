@@ -16,7 +16,7 @@ const hostCommands = [
 
 export function mountServerPanel({container, getCity, getDraft = () => ({}), onSelect, invitationSession,
   initialIntent, roomClient = createRoomClient(), officialAvailable = true,
-  clipboard = globalThis.navigator?.clipboard} = {}) {
+  clipboard = globalThis.navigator?.clipboard, baseOrigin, origin = baseOrigin} = {}) {
   const document = container.ownerDocument;
   const root = make('div');
   const status = make('p');
@@ -25,6 +25,7 @@ export function mountServerPanel({container, getCity, getDraft = () => ({}), onS
   let owned, pendingCreate, busy = false, confirmation, reviewed, controller, disposed = false;
   let selection = initialIntent?.target.type, selectionVersion = 0;
   let selectedInvite = initialIntent && entryInvitation(initialIntent)?.inviteId;
+  let selectedPasscode = initialIntent && entryInvitation(initialIntent)?.passcode;
   const mutations = [];
 
   function make(tag, value) {
@@ -69,6 +70,7 @@ export function mountServerPanel({container, getCity, getDraft = () => ({}), onS
     const intent = createEntryIntent({...getDraft(), cityId: getCity().id, target});
     selection = target.type;
     selectedInvite = target.inviteId;
+    selectedPasscode = target.passcode;
     selectionVersion++;
     onSelect(intent);
     return intent;
@@ -97,7 +99,7 @@ export function mountServerPanel({container, getCity, getDraft = () => ({}), onS
   function showRoom(next) {
     owned = next;
     room.hidden = !next;
-    invite.input.value = next ? roomInvitationLink(next.inviteId) : '';
+    invite.input.value = next ? roomInvitationLink(next.inviteId, origin ? {origin} : undefined) : '';
     passcode.input.value = next?.passcode ?? '';
     roomStatus.textContent = next ? `${next.count}/${next.capacity} 人${next.full ? ' · 已满' : ''}` : '';
   }
@@ -124,13 +126,25 @@ export function mountServerPanel({container, getCity, getDraft = () => ({}), onS
     if (!owned) return;
     const options = {roomId: owned.roomId, ownerToken: owned.ownerToken, kind, signal};
     const previousInvite = owned.inviteId;
+    const previousPasscode = owned.passcode;
     try {
       const next = await roomClient[action](options);
       if (signal.aborted) return;
-      showRoom(action === 'close' ? null : {...owned, ...next});
+      const updated = action === 'close' ? null : {...owned, ...next};
+      showRoom(updated);
       if (action === 'close') {
         create.textContent = '创建私密房';
-        if (selectedInvite === previousInvite) select({type: 'local'});
+        if (selection === 'invitation' && (selectedInvite === previousInvite ||
+            (previousPasscode && selectedPasscode === previousPasscode))) {
+          select({type: 'local'});
+        }
+      } else if (action === 'rotate' && selection === 'invitation') {
+        if (selectedInvite === previousInvite && updated.inviteId && updated.inviteId !== previousInvite) {
+          select({type: 'invitation', inviteId: updated.inviteId});
+        } else if (previousPasscode && selectedPasscode === previousPasscode &&
+            updated.passcode && updated.passcode !== previousPasscode) {
+          select({type: 'invitation', passcode: updated.passcode});
+        }
       }
       status.textContent = action === 'close' ? '房间已关闭。' : action === 'rotate' ? '邀请已更新。' : '';
     } catch (error) {

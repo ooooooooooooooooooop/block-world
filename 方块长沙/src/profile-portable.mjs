@@ -1,8 +1,41 @@
-import {normalizeCharacterExtensions} from './character-freedom.mjs';
+import {
+  normalizeCharacterExtensions,
+  normalizeCharacterIdentityV2,
+} from './core/character-profile-contract.mjs';
 import { photoId, sha256Bytes } from './browser-crypto.mjs';
-import { normalizeCharacterIdentityV2 } from './character-creator-v2.mjs';
-import { createEconomyState } from './economy-core.mjs';
+import { CURRENCY, DEFAULT_FISHING_LOADOUT } from './economy-catalog.mjs';
+import { normalizeDeliveryRun } from './delivery-contract.mjs';
+import { DEFAULT_VEHICLE_LOADOUT } from './scooter-contract.mjs';
 import { VEHICLE_CATALOG } from './vehicle-contract.mjs';
+
+const ECONOMY_SCHEMA_VERSION = 2;
+
+function createDefaultEconomyState() {
+  return {
+    namespace: 'personal',
+    currency: CURRENCY.id,
+    balance: 0,
+    inventory: {},
+    equipment: {},
+    orders: {},
+    settlements: {},
+    operations: {},
+    ledger: [],
+    fishBasket: {},
+    fishReceipts: {},
+    fishingLoadout: { ...DEFAULT_FISHING_LOADOUT },
+    vehicleLoadout: { ...DEFAULT_VEHICLE_LOADOUT },
+    vehicleRental: null,
+    vehicleRide: null,
+    delivery: normalizeDeliveryRun(null),
+    schemaVersion: ECONOMY_SCHEMA_VERSION,
+    driver: { activeOrder: null, reputation: 0, historyReceiptIds: [] },
+    homes: {},
+    garageSlots: {},
+    vehicleLocations: {},
+    receipts: { operations: {}, business: {} },
+  };
+}
 
 export const PORTABLE_PROFILE_SCHEMA_VERSION = 3;
 const FORMAT = 'block-world-portable-profile';
@@ -44,7 +77,7 @@ function copyData(value, depth = 0) {
 
 function normalizeEconomy(raw) {
   requireProfile(isRecord(raw) && nonnegative(own(raw, 'balance')), 'Invalid economy balance');
-  const defaults = createEconomyState();
+  const defaults = createDefaultEconomyState();
   const economy = { namespace: defaults.namespace, currency: defaults.currency };
   for (const key of economyFields) {
     const value = own(raw, key) ?? own(defaults, key);
