@@ -1,9 +1,5 @@
 import {bindHomeMenu} from './home-menu.mjs';
-import {createMapController} from './app-map.mjs';
-import {createGuideController} from './app-guide.mjs';
-import {createAlbumController} from './app-album.mjs';
-import {bindCharacterCreator,readPlayerAppearance} from './app-character-creator.mjs';
-import {encodePlayerAppearance} from './player-appearance.mjs';
+import {encodePlayerAppearance,normalizePlayerAppearance} from './player-appearance.mjs';
 import {normalizeCharacterIdentityV2} from './character-creator-v2.mjs';
 import {bindCarpoolControls,bindLanPanel,bindOnlinePanels} from './lan-panel.mjs';
 import {cityServerUrl,connectCity,createOnlineClient} from './online-client.mjs';
@@ -81,8 +77,6 @@ import {createDistrictFacadeContext} from './building-facade-look.mjs';
 
 
 import {normalizePhotoFilter} from './photo-filters.mjs';
-import {renderCustomPostcard} from './custom-postcard.mjs';
-import {createExportLock,downloadBlob} from './postcard-zip.mjs';
 import {sha256} from './browser-crypto.mjs';
 import {createCityExperience,bearingTo,canQuickTravel,filterPlacesForVisit,hasMapPosition,placeComponents,playerDistrict,productionPlaces} from './city-experience.mjs';
 import {createDialoguePicker,DIALOGUE_ZONE_LABELS,representativeDialogue,resolveDialogueZone,resolveDialogueZoneV2,resolveNpcPersona} from './npc-dialogue.mjs';
@@ -95,7 +89,7 @@ const $=id=>document.getElementById(id);
 const districts=['芙蓉区','天心区','岳麓区','开福区','雨花区','望城区'];
 let journey,hud,input,experience,npcConversation,captureRequest=0,encodingRequest=null,audio,lastAudio=0,syncStaticLocale;
 const session=createPlaySession();
-let world,manifest,publicAreaCatalog,pois=[],poiNarratives=null,poiNarrativesEn=null,npcDialogues=null,npcDialoguesV2=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,poiVisuals=null,pack6Art=null,walkStories=null,walkStoriesEn=null,walkRadioLang=getLocale()==='en'?'en':'zh',poiChronicles=null,dialoguePicker=createDialoguePicker(null,null,{useLocalFallback:true}),sources={},report={},graph,mapData,selectedPoi,route,pendingRoute,auto=false,manualSimulation=false;
+let world,manifest,publicAreaCatalog,buildingHeightEvidence=null,pois=[],poiNarratives=null,poiNarrativesEn=null,npcDialogues=null,npcDialoguesV2=null,audioGuides=null,audioGuidesV2=null,audioGuidesEn=null,poiVisuals=null,pack6Art=null,walkStories=null,walkStoriesEn=null,walkRadioLang=getLocale()==='en'?'en':'zh',poiChronicles=null,dialoguePicker=createDialoguePicker(null,null,{useLocalFallback:true}),sources={},report={},graph,mapData,selectedPoi,route,pendingRoute,auto=false,manualSimulation=false;
 const easterEggFeed=typeof createEasterEggFeed==='function'?createEasterEggFeed({cooldownSeconds:90}):null;
 let announcedRushWaveId=null;
 let currentWeather='clear';
@@ -1601,6 +1595,7 @@ async function saveRoutePostcard(){
       blob=await response.blob();
     }
     const at=new Date(receipt.at||Date.now());
+    const {renderCustomPostcard}=await loadCustomPostcardModule();
     const card=await renderCustomPostcard({...best,blob,createdAt:at.toISOString(),
       albumCaption:[finale.ending,...finale.stats].join(' · ')},{
       frameStyle:'story-commemorative',chapterStamp:finale.title,scoreBadge});
@@ -1793,7 +1788,7 @@ function bindWelcomeStarts(requireAccount){
     startup?.mark('entry-click');
     if(savedCharacter)return continueJourney();
     if(newCharacterConfirmed)return start();
-    characterCreator.open({enter:true});
+    void openCharacterCreator({enter:true});
   }
   const button=$('start-button');
   button.onclick=()=>{
@@ -1897,7 +1892,14 @@ async function continueJourney(){
     if(['16:9','1:1','9:16'].includes(pref?.ratio))$('photo-ratio').value=pref.ratio;
     if(typeof pref?.npcs==='boolean')$('photo-npcs').checked=pref.npcs;
     world.setCameraFov(state.cameraFov||65);
-    playerAppearance=normalizeCharacterIdentityV2(state.characterIdentity??readPlayerAppearance(state.playerAppearance));
+    let appearance=state.characterIdentity;
+    if(!appearance){
+      if(state.playerAppearance){
+        const {readPlayerAppearance}=await loadCharacterCreatorModule();
+        appearance=readPlayerAppearance(state.playerAppearance);
+      }else appearance=normalizePlayerAppearance(undefined);
+    }
+    playerAppearance=normalizeCharacterIdentityV2(appearance);
     enterWorld();
     if(state.helpOpen===true)showPanel('help-panel');
     const destination=resumeDestination(state,journey.exploration,pois);
@@ -1961,7 +1963,12 @@ const albumCaptureWorld={
   },
 };
 
-const {initDb,restoreAlbumProgress,takePhoto,savePhoto,photographyFilters,toastWithRewards,syncPhotographyOptions,setPhotographyFilter,clearStyledPostcard,clearPreview,showPreviewImage,releaseAlbumCardUrls,restoreAlbumCardUrls,clearAlbum,clearAlbumViewer,syncAlbumSelection,renderAlbum,openAlbum,loadAlbum,renderAlbumPhoto,openPhotoById,postcardFilter,exportCustomPostcard,exportAlbumBatch,grantPhotoUnlocks,openAlbumPhoto}=createAlbumController({
+let customPostcardModulePromise=null;
+function loadCustomPostcardModule(){return customPostcardModulePromise??=import('./custom-postcard.mjs');}
+let characterCreatorModulePromise=null,characterCreatorPromise=null,openCharacterCreator=async()=>{};
+function loadCharacterCreatorModule(){return characterCreatorModulePromise??=import('./app-character-creator.mjs');}
+let albumController=null,albumControllerPromise=null,postcardExport=null;
+function albumUiContext(){return {
   $,
   get journey(){return journey;},
   get db(){return db;},set db(value){db=value;},
@@ -2003,11 +2010,59 @@ const {initDb,restoreAlbumProgress,takePhoto,savePhoto,photographyFilters,toastW
   get panelRevision(){return panelRevision;},
   get photoLookupRequest(){return photoLookupRequest;},set photoLookupRequest(value){photoLookupRequest=value;},
   get postcardButtons(){return postcardButtons;}
-});
+};}
+function getAlbumController(){
+  if(albumController)return Promise.resolve(albumController);
+  if(typeof createAlbumController==='function'){
+    if(!postcardExport&&typeof createExportLock==='function')postcardExport=createExportLock();
+    albumController=createAlbumController(albumUiContext());
+    return Promise.resolve(albumController);
+  }
+  return albumControllerPromise??=(async()=>{
+    const [{createAlbumController:create},{createExportLock:createLock}]=await Promise.all([
+      import('./app-album.mjs'),
+      import('./postcard-zip.mjs'),
+    ]);
+    postcardExport??=createLock();
+    albumController=create(albumUiContext());
+    albumController.syncPhotographyOptions();
+    return albumController;
+  })();
+}
+const initDb=()=>getAlbumController().then(c=>c.initDb());
+const restoreAlbumProgress=(...args)=>getAlbumController().then(c=>c.restoreAlbumProgress(...args));
+const takePhoto=(...args)=>getAlbumController().then(c=>c.takePhoto(...args));
+const savePhoto=(...args)=>getAlbumController().then(c=>c.savePhoto(...args));
+const photographyFilters=()=>albumController?albumController.photographyFilters():[];
+const toastWithRewards=(...args)=>albumController?albumController.toastWithRewards(...args):getAlbumController().then(c=>c.toastWithRewards(...args));
+const syncPhotographyOptions=()=>albumController?.syncPhotographyOptions();
+const setPhotographyFilter=(...args)=>{if(albumController)albumController.setPhotographyFilter(...args);else void getAlbumController().then(c=>c.setPhotographyFilter(...args));};
+const clearStyledPostcard=(...args)=>albumController?.clearStyledPostcard(...args);
+const clearPreview=(...args)=>albumController?.clearPreview(...args);
+const showPreviewImage=(...args)=>getAlbumController().then(c=>c.showPreviewImage(...args));
+const releaseAlbumCardUrls=()=>albumController?.releaseAlbumCardUrls();
+const restoreAlbumCardUrls=()=>albumController?.restoreAlbumCardUrls();
+const clearAlbum=(...args)=>albumController?.clearAlbum(...args);
+const clearAlbumViewer=(...args)=>albumController?.clearAlbumViewer(...args);
+const syncAlbumSelection=()=>albumController?.syncAlbumSelection();
+const renderAlbum=(...args)=>getAlbumController().then(c=>c.renderAlbum(...args));
+const openAlbum=(...args)=>getAlbumController().then(c=>c.openAlbum(...args));
+const loadAlbum=(...args)=>getAlbumController().then(c=>c.loadAlbum(...args));
+const renderAlbumPhoto=(...args)=>getAlbumController().then(c=>c.renderAlbumPhoto(...args));
+const openPhotoById=(...args)=>getAlbumController().then(c=>c.openPhotoById(...args));
+const postcardFilter=scope=>albumController?albumController.postcardFilter(scope):'';
+const exportCustomPostcard=(...args)=>getAlbumController().then(c=>c.exportCustomPostcard(...args));
+const exportAlbumBatch=(...args)=>getAlbumController().then(c=>c.exportAlbumBatch(...args));
+const grantPhotoUnlocks=(...args)=>albumController?albumController.grantPhotoUnlocks(...args):getAlbumController().then(c=>c.grantPhotoUnlocks(...args));
+const openAlbumPhoto=(...args)=>getAlbumController().then(c=>c.openAlbumPhoto(...args));
 
 
 async function dbAction(mode,fn){if(!db)db=await initDb();return new Promise((resolve,reject)=>{const tx=db.transaction('photos',mode);let result;try{result=fn(tx.objectStore('photos'));}catch(e){reject(e);return;}tx.oncomplete=()=>resolve(result?.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error(t('存储事务未完成')));});}
-function download(blob,filename){downloadBlob(blob,filename);toast(t('已触发照片下载，请在浏览器下载记录中查看。'));}
+function download(blob,filename){
+  const run=({downloadBlob:dl})=>{dl(blob,filename);toast(t('已触发照片下载，请在浏览器下载记录中查看。'));};
+  if(typeof downloadBlob==='function')run({downloadBlob});
+  else void import('./postcard-zip.mjs').then(run).catch(error=>toast(error?.message||t('下载未完成'),{safety:true}));
+}
 
 
 
@@ -2016,7 +2071,6 @@ const albumDimensions=['type','time','weather','filter'];
 const albumUrls=[];
 const albumCards=new Map(),selectedPhotos=new Set();
 let albumViewerUrl,albumRequest=0,albumItems=null,albumViewerPhoto=null,photoPageHidden=false;
-const postcardExport=createExportLock();
 const postcardButtons=['export-preview-postcard','export-album-postcard'];
 const postcardScopes=['preview','album'];
 const postcardPreviews=new Map();
@@ -2290,7 +2344,8 @@ async function ensureGraph(){
   }
   return graphPromise;
 }
-const {ensureMap,resetMap,syncUndergroundMapFocus,focusUndergroundMap,stopMapDrawing,drawMap}=createMapController({
+let mapController=null,mapControllerPromise=null;
+function mapUiContext(){return {
   mapView,undergroundMapFocus,visible,$,
   get mapPromise(){return mapPromise;},set mapPromise(value){mapPromise=value;},
   get loadJson(){return loadJson;},
@@ -2310,7 +2365,21 @@ const {ensureMap,resetMap,syncUndergroundMapFocus,focusUndergroundMap,stopMapDra
   get journey(){return journey;},
   get filteredPois(){return filteredPois;},
   get visited(){return visited;}
-});
+};}
+function getMapController(){
+  if(mapController)return Promise.resolve(mapController);
+  if(typeof createMapController==='function'){
+    mapController=createMapController(mapUiContext());
+    return Promise.resolve(mapController);
+  }
+  return mapControllerPromise??=import('./app-map.mjs').then(m=>(mapController=m.createMapController(mapUiContext())));
+}
+const ensureMap=()=>getMapController().then(c=>c.ensureMap());
+const resetMap=()=>mapController?.resetMap();
+const syncUndergroundMapFocus=(...args)=>mapController?.syncUndergroundMapFocus(...args)??false;
+const focusUndergroundMap=(...args)=>mapController?.focusUndergroundMap(...args)??false;
+const stopMapDrawing=()=>mapController?.stopMapDrawing();
+const drawMap=()=>mapController?.drawMap();
 
 async function openMap(district=null,trigger){
  if(!session.started)return;
@@ -2341,7 +2410,8 @@ function filteredPois(){
  const scope=district===UNKNOWN_DISTRICT?places.filter(p=>!DISTRICTS.includes(p.district)&&!p.id.startsWith('scene:')):places;
  return filterPlacesForVisit(scope,$('poi-search').value,district===UNKNOWN_DISTRICT?'':district,world?.getMapPose(),p=>getLocale()==='en'?[poiNarrativesEn?.byId?.[p.id]?.englishName,t(p.name)].filter(Boolean):[]);}
 function districtLabel(p){return (p.districts?.length?p.districts:[p.district]).map(name=>t(playerDistrict(name))).join(' / ');}
-const {audioGuideFor,guideDuration,playAudioGuide,toggleAudioGuide,syncGuidePlayer,syncWalkRadioButtons,renderWalkRadioSection,syncPoiAudioGuideUi,appendPoiAudioGuide}=createGuideController({
+let guideController=null,guideControllerPromise=null;
+function guideUiContext(){return {
   $,
   get currentTime(){return currentTime;},
   get audioGuidesV2(){return audioGuidesV2;},
@@ -2357,7 +2427,24 @@ const {audioGuideFor,guideDuration,playAudioGuide,toggleAudioGuide,syncGuidePlay
   get toast(){return toast;},
   get selectedPoi(){return selectedPoi;},
   get visible(){return visible;}
-});
+};}
+function getGuideController(){
+  if(guideController)return Promise.resolve(guideController);
+  if(typeof createGuideController==='function'){
+    guideController=createGuideController(guideUiContext());
+    return Promise.resolve(guideController);
+  }
+  return guideControllerPromise??=import('./app-guide.mjs').then(m=>(guideController=m.createGuideController(guideUiContext())));
+}
+const audioGuideFor=(...args)=>guideController?.audioGuideFor(...args)??null;
+const guideDuration=entry=>guideController?.guideDuration(entry)??0;
+const playAudioGuide=entry=>getGuideController().then(c=>c.playAudioGuide(entry));
+const toggleAudioGuide=entry=>getGuideController().then(c=>c.toggleAudioGuide(entry));
+const syncGuidePlayer=()=>guideController?.syncGuidePlayer();
+const syncWalkRadioButtons=()=>guideController?.syncWalkRadioButtons();
+const renderWalkRadioSection=()=>{if(guideController)guideController.renderWalkRadioSection();else void getGuideController().then(c=>c.renderWalkRadioSection());};
+const syncPoiAudioGuideUi=()=>guideController?.syncPoiAudioGuideUi();
+const appendPoiAudioGuide=(...args)=>{if(guideController)guideController.appendPoiAudioGuide(...args);else void getGuideController().then(c=>c.appendPoiAudioGuide(...args));};
 
 
 
@@ -4860,10 +4947,18 @@ function tick(rafTimestamp){
   if(!welcomeStaticCover)scheduleTick();
 }
 
-async function loadEnvironmentObjects(manifest){
+async function loadEnvironmentObjects(manifest,preloaded=undefined){
  if(!manifest.environmentObjects)return null;
  const binding=manifest.environmentObjects;if(binding.catalogFile!=='data/environment-objects.json')throw new Error(t('环境资料路径不受支持'));
- const response=await fetch('./'+binding.catalogFile);if(!response.ok)throw new Error(t('环境资料加载失败'));const bytes=await response.arrayBuffer();
+ let bytes;
+ if(preloaded!==undefined){
+  if(preloaded.error)throw preloaded.error;
+  if(!preloaded.ok)throw new Error(t('无法加载环境资料'));
+  bytes=preloaded.bytes;
+ }else{
+  const response=await fetch('./'+binding.catalogFile);if(!response.ok)throw new Error(t('无法加载环境资料'));
+  bytes=await response.arrayBuffer();
+ }
  const hash=await sha256(bytes);
  if(hash!==binding.catalogSha256)throw new Error(t('环境资料与当前地图版本不一致'));return JSON.parse(new TextDecoder().decode(bytes));
 }
@@ -4954,22 +5049,39 @@ async function boot(){try{
  }catch{}
  const saved=readProgress();
  syncWelcomeSave(saved);
- playerAppearance=normalizeCharacterIdentityV2(saved?.characterIdentity??readPlayerAppearance(saved?.playerAppearance));
+ let initialAppearance=saved?.characterIdentity;
+ if(!initialAppearance){
+  if(saved?.playerAppearance){
+   const {readPlayerAppearance}=await loadCharacterCreatorModule();
+   initialAppearance=readPlayerAppearance(saved.playerAppearance);
+  }else initialAppearance=normalizePlayerAppearance(undefined);
+ }
+ playerAppearance=normalizeCharacterIdentityV2(initialAppearance);
  const city=await readEntryCity(currentCityId);
  const spawnPresets=resolveSpawnPresets(city);
- characterCreator=bindCharacterCreator({document,spawnPresets,initialSpawnId:city.defaultSpawnPresetId,getAppearance:()=>playerAppearance,isNewSave:()=>!savedCharacter,onConfirm:(value,{enter,spawnId})=>{
-   if(session.started)return;
-   if(savedCharacter){
-     const saved=readProgress();
-     if(saved)localStorage.setItem(PROGRESS_KEY,JSON.stringify({...saved,characterIdentity:value,playerAppearance:encodePlayerAppearance(value)}));
-   }
-   if(!savedCharacter)firstSpawn=pickSpawnPreset(spawnPresets,spawnId);
-   newCharacterConfirmed=!savedCharacter;
-   playerAppearance=value;
-   if(enter)void start();
- }});
+ const ensureCharacterCreator=()=>{
+  if(characterCreator)return Promise.resolve(characterCreator);
+  return characterCreatorPromise??=loadCharacterCreatorModule().then(({bindCharacterCreator})=>{
+   characterCreator=bindCharacterCreator({document,spawnPresets,initialSpawnId:city.defaultSpawnPresetId,getAppearance:()=>playerAppearance,isNewSave:()=>!savedCharacter,onConfirm:(value,{enter,spawnId})=>{
+    if(session.started)return;
+    if(savedCharacter){
+      const saved=readProgress();
+      if(saved)localStorage.setItem(PROGRESS_KEY,JSON.stringify({...saved,characterIdentity:value,playerAppearance:encodePlayerAppearance(value)}));
+    }
+    if(!savedCharacter)firstSpawn=pickSpawnPreset(spawnPresets,spawnId);
+    newCharacterConfirmed=!savedCharacter;
+    playerAppearance=value;
+    if(enter)void start();
+   }});
+   return characterCreator;
+  });
+ };
+ openCharacterCreator=async options=>{
+  const creator=await ensureCharacterCreator();
+  creator.open(options);
+ };
  window.addEventListener('pagehide',event=>{
-   if(!event.persisted)characterCreator.close({restoreFocus:false});
+   if(!event.persisted)characterCreator?.close({restoreFocus:false});
  });
  syncLocale();
  $('welcome-language').onchange=()=>chooseLocale($('welcome-language').value);
@@ -4999,7 +5111,7 @@ async function boot(){try{
    friendCityWss,prepareCharacter(onCreated){
      if(savedCharacter||newCharacterConfirmed||session.started)return false;
      closePanels();
-     characterCreator.open({onCreated});
+     void openCharacterCreator({onCreated});
      return true;
    },
    readProfile:readLocalPortableProfile,applyProfile:applyLocalPortableProfile,
@@ -5036,7 +5148,7 @@ async function boot(){try{
    }
    if(!savedCharacter&&!newCharacterConfirmed&&!session.started){
      closePanels();
-     characterCreator.open({onCreated:()=>{showPanel('server-panel');void enterSelected();}});
+     void openCharacterCreator({onCreated:()=>{showPanel('server-panel');void enterSelected();}});
      return;
    }
    onlinePanels.disconnect();
@@ -5088,11 +5200,12 @@ async function boot(){try{
  // before the worker takes control, including the spawn chunk and textures.
  if(isSecureContext&&'serviceWorker' in navigator)performance.setResourceTimingBufferSize?.(1024);
  const manifestPromise=loadJson('./data/world-manifest.json');
- const environmentObjectsPromise=manifestPromise.then(loadEnvironmentObjects);
+ const environmentObjectsPromise=fetch('./data/environment-objects.json')
+  .then(async r=>r.ok?{ok:true,bytes:await r.arrayBuffer()}:{ok:false})
+  .catch(error=>({ok:false,error}));
  const spawnPrefetch=manifestPromise.then(prefetchSpawnChunk).catch(()=>null);
  const fontsPromise=loadCityFonts();
  void fontsPromise.catch(()=>{});
- const dbPromise=initDb().then(opened=>{db=opened;return opened;}).catch(()=>null);
  void loadOptionalJson('./data/pack6-art.json',validPack6Art).then(data=>{
   if(data){pack6Art=data;hud?.setPack6Art(data);}
   return data;
@@ -5101,14 +5214,15 @@ async function boot(){try{
   loadOptionalJson('./data/district-boundaries.geojson',data=>Array.isArray(data?.features)),
   loadOptionalJson('./data/water-bodies.json',data=>Array.isArray(data?.bodies)),
  ]);
- const [[worldManifest,poiData,heightEvidence,buildingAssets,exteriorCatalog,publicAreas],environmentObjects,[districtData,waterBodies]]=await Promise.all([
+ const [[worldManifest,poiData,buildingAssets,heightEvidence,exteriorCatalog,publicAreas],environmentObjectsPreload,[districtData,waterBodies]]=await Promise.all([
   Promise.all([
-   manifestPromise,loadJson('./data/pois.json'),loadJson('./data/building-height-evidence.json'),
-   loadJson('./data/building-assets.json'),loadJson('./data/building-exteriors.json'),loadJson('./data/public-areas.json'),
+   manifestPromise,loadJson('./data/pois.json'),
+   loadJson('./data/building-assets.json'),loadJson('./data/building-height-evidence.json'),loadJson('./data/building-exteriors.json'),loadJson('./data/public-areas.json'),
   ]),
   environmentObjectsPromise,
   facadeData,
  ]);
+ const environmentObjects=await loadEnvironmentObjects(worldManifest,environmentObjectsPreload);
  manifest=worldManifest;
  publicAreaCatalog=publicAreas;
  const placeRecords=Array.isArray(poiData)?poiData:poiData.records;
@@ -5127,7 +5241,7 @@ async function boot(){try{
    // Preserve a chunks allowance after a slow render. Metrics retain the full sample.
    renderP95:()=>Math.min(frameMetrics.renderP95(),maxRenderReservation),
  }});
- const worldReady=createWorld({canvas:$('world'),manifest,pois,playerAppearance,environmentObjects,waterBodies,streetLifeCatalog,spawnPrefetch,publicAreas:publicAreaCatalog,buildingHeightEvidence:heightEvidence,buildingSourceSha256:buildingAssets.sourceSha256,buildingExteriorCatalog:exteriorCatalog,facadeLookOptions:{districtContext},visualDetails:{streamingRenderDetails:true},budgetNpcCorridorWidths:perfOptions.get('npcCorridorBudget')!=='0',onStreetFind:(kind,id)=>{if(journey?.recordStreetFind(kind,id))saveProgress();},onFootstep:step=>audio?.footstep(step),
+  const worldReady=createWorld({canvas:$('world'),manifest,pois,playerAppearance,environmentObjects,waterBodies,streetLifeCatalog,spawnPrefetch,publicAreas:publicAreaCatalog,buildingHeightEvidence:heightEvidence,buildingSourceSha256:buildingAssets.sourceSha256,buildingExteriorCatalog:exteriorCatalog,facadeLookOptions:{districtContext},visualDetails:{streamingRenderDetails:true},budgetNpcCorridorWidths:perfOptions.get('npcCorridorBudget')!=='0',onStreetFind:(kind,id)=>{if(journey?.recordStreetFind(kind,id))saveProgress();},onFootstep:step=>audio?.footstep(step),
   rendererFactory:options=>{
     const renderer=new WebGLRenderer(options),render=renderer.render.bind(renderer);
     renderer.render=(scene,camera)=>{refreshSignTextures(scene);render(scene,camera);startup.mark('first-3d-frame');};
@@ -5172,7 +5286,7 @@ async function boot(){try{
  if(debug)window.__game={world,audio,manifest,pois,get frameMetrics(){return frameMetrics.snapshot();},setTestTime,resetRealtimeClock,get narratives(){return poiNarratives;},get narrativesEn(){return poiNarrativesEn;},get dialogues(){return npcDialogues;},get dialoguesV2(){return npcDialoguesV2;},audioGuides,get audioGuidesV2(){return audioGuidesV2;},get audioGuidesEn(){return audioGuidesEn;},get poiVisuals(){return poiVisuals;},get pack6Art(){return pack6Art;},get walkStories(){return walkStories;},get walkStoriesEn(){return walkStoriesEn;},get poiChronicles(){return poiChronicles;},setManualSimulation(enabled){manualSimulation=Boolean(enabled);world.setClockSuspended(manualSimulation);},get graph(){return graph;},ensureGraph,planRoute,start,get route(){return route;},get pendingRoute(){return pendingRoute?{poiId:pendingRoute.poi.id,name:pendingRoute.poi.name,roadStart:{...pendingRoute.roadStart}}:null;},takePhoto,get photo(){return previewBlob;},get report(){return report;}};
  requestAnimationFrame(()=>setTimeout(()=>{
   queueBackgroundCatalogs();
-  void dbPromise.then(()=>restoreAlbumProgress());
+  void initDb().then(opened=>{db=opened;return restoreAlbumProgress();}).catch(()=>{});
   const entry=pendingStart;
   pendingStart=null;
   if(entry){
