@@ -186,6 +186,11 @@ test('public beta release', { timeout: 400_000 }, async t => {
       const assetRes = await fetch(`${url}/${rel}?v=${hash}`, { method: 'HEAD' });
       assert.equal(assetRes.status, 200, versioned);
     }
+    const installUrlsBlock = distSw.match(/^const installUrls\s*=\s*SMALL_SHELL\s*\?\s*\[([\s\S]*?)^\]\.map\(/m)?.[1];
+    assert.ok(installUrlsBlock, 'dist/sw.js missing SMALL_SHELL installUrls list');
+    for (const lazyChunk of ['chunk-scenic-compounds-data', 'chunk-wuyi-circulation-plan', 'chunk-wuyi-indoor-retail']) {
+      assert.ok(!installUrlsBlock.includes(lazyChunk), `dist/sw.js installUrls must not include ${lazyChunk}`);
+    }
     assert.equal(info.onlineEnabled, true);
     assert.equal(info.lanControlEnabled, false);
     assert.deepEqual(info.enabledCities, ['changsha']);

@@ -369,3 +369,54 @@ test('versioned stylesheet and home cover URLs precache and serve offline withou
     assert.equal(await res.text(), 'cached:' + new URL(rel, scope).href);
   }
 });
+
+test('public installUrls exclude lazy data and panel chunks while runtime fetch still caches them', async () => {
+  const buildSource = await readFile(new URL('scripts/build.mjs', root), 'utf8');
+  assert.match(buildSource, /lazyBundleChunkPattern\s*=\s*\/\\\/chunk-\(scenic-compounds-data\|wuyi-circulation-plan\|wuyi-indoor-retail\|app-album\|app-character-creator\|app-guide\|app-map\|custom-postcard\|postcard-zip\)-\[\^\/\]\+\\\.js\$\//);
+  const lazyPattern = /\/chunk-(scenic-compounds-data|wuyi-circulation-plan|wuyi-indoor-retail|app-album|app-character-creator|app-guide|app-map|custom-postcard|postcard-zip)-[^/]+\.js$/;
+  const scope = new URL('beta/', origin).href;
+  const allBundles = [
+    './assets/bundles/home-shell-AAAA1111.js',
+    './assets/bundles/app-BBBB2222.js',
+    './assets/bundles/chunk-worker-CCCC3333.js',
+    './assets/bundles/chunk-scenic-compounds-data-DDDD4444.js',
+    './assets/bundles/chunk-wuyi-circulation-plan-EEEE5555.js',
+    './assets/bundles/chunk-wuyi-indoor-retail-FFFF6666.js',
+    './assets/bundles/chunk-app-album-GGGG7777.js',
+  ];
+  const publicEntries = [
+    './assets/bundles/home-shell-AAAA1111.js',
+    './assets/bundles/app-BBBB2222.js',
+    './assets/bundles/chunk-scenic-compounds-data-DDDD4444.js',
+  ].filter(path => !lazyPattern.test(path));
+  const script = source
+    .replace("const VERSION = 'development'", "const VERSION = '12345678901234567890'")
+    .replace('const SMALL_SHELL = false', 'const SMALL_SHELL = true')
+    .replace('/* publicEntries */ []', JSON.stringify(publicEntries))
+    .replace(/\/\* buildModules \*\/ \[[^\]]*\]/, JSON.stringify(allBundles));
+  const sw = worker(script, scope);
+  const requested = [];
+  sw.setNetwork(input => {
+    const href = typeof input === 'string' ? input : input.url;
+    requested.push(href);
+    return new Response('bundle:' + href);
+  });
+  await sw.event('install');
+  assert.ok(requested.includes(new URL('assets/bundles/home-shell-AAAA1111.js', scope).href));
+  assert.ok(requested.includes(new URL('assets/bundles/app-BBBB2222.js', scope).href));
+  for (const lazyRel of [
+    'assets/bundles/chunk-scenic-compounds-data-DDDD4444.js',
+    'assets/bundles/chunk-wuyi-circulation-plan-EEEE5555.js',
+    'assets/bundles/chunk-wuyi-indoor-retail-FFFF6666.js',
+    'assets/bundles/chunk-app-album-GGGG7777.js',
+  ]) {
+    assert.ok(!requested.includes(new URL(lazyRel, scope).href), 'installUrls must not precache ' + lazyRel);
+  }
+  const lazyUrl = 'assets/bundles/chunk-scenic-compounds-data-DDDD4444.js';
+  const onlineRes = await sw.fetch(lazyUrl);
+  assert.equal(onlineRes.status, 200);
+  sw.setNetwork(() => { throw new TypeError('offline'); });
+  const offlineRes = await sw.fetch(lazyUrl);
+  assert.equal(offlineRes.status, 200);
+  assert.equal(await offlineRes.text(), 'bundle:' + new URL(lazyUrl, scope).href);
+});

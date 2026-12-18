@@ -329,6 +329,30 @@ try {
 if(sourceSha256!==null&&sourceSha256!==evidenceData.sourceSha256)throw new Error('Building height evidence OSM SHA mismatch');
 evidenceData._validated = true;
 await writeFile(resolve(out, 'data/building-height-evidence.json'), JSON.stringify(evidenceData));
+const chunkAssetKeys=new Set();
+await runPool(Object.entries(manifest.chunks),32,async([key,path])=>{
+ if(!/^-?\d+_-?\d+$/.test(key)||path!==`data/chunks/${key}.json`)throw new Error('Unsafe chunk path: '+path);
+ const text=await readFile(resolve(root,path),'utf8');
+ const re=/"key"\s*:\s*"((?:way|relation)\/\d+)"/g;
+ for(let m;(m=re.exec(text))!==null;)chunkAssetKeys.add(m[1]);
+});
+const runtimeEntries={};
+for(const [key,entry] of Object.entries(evidenceData.entries)){
+ if(chunkAssetKeys.size>0&&!chunkAssetKeys.has(key))continue;
+ runtimeEntries[key]=entry.footprintIoU===1
+  ?[entry.heightMeters,entry.varianceMeters2]
+  :[entry.heightMeters,entry.varianceMeters2,entry.footprintIoU];
+}
+await writeFile(resolve(out,'data/building-height-evidence.runtime.json'),JSON.stringify({
+ schemaVersion:evidenceData.schemaVersion,
+ units:evidenceData.units,
+ method:evidenceData.method,
+ sourceSha256:evidenceData.sourceSha256,
+ provider:evidenceData.provider,
+ _validated:true,
+ _runtimeCompact:1,
+ entries:runtimeEntries,
+}));
 const publicAreas=JSON.parse(await readFile(resolve(root,'data/public-areas.json'),'utf8'));
 const {validatePublicAreas}=await import('../src/public-areas.mjs');
 validatePublicAreas(publicAreas,manifest,JSON.parse(await readFile(resolve(root,'data/building-assets.json'),'utf8')).sourceSha256);
@@ -466,9 +490,12 @@ const swVersionedAssets={
 for(const assetPath of Object.keys(swVersionedAssets)){
  if(template.split(`'${assetPath}'`).length!==3)throw Error(`Expected two sw.js injection points for ${assetPath}`);
 }
+const lazyBundleChunkPattern=/\/chunk-(scenic-compounds-data|wuyi-circulation-plan|wuyi-indoor-retail|app-album|app-character-creator|app-guide|app-map|custom-postcard|postcard-zip)-[^/]+\.js$/;
+const publicInstallEntries=(bundles?.manifest.pageEntries.map(path=>'./'+path)??[])
+ .filter(path=>!lazyBundleChunkPattern.test(path));
 let worker=template.replace("const VERSION = 'development'", "const VERSION = '"+version+"'")
  .replace(/\/\* buildModules \*\/ \[[^\]]*\]/,()=>JSON.stringify(bundles?Object.keys(bundles.manifest.files).map(path=>'./'+path):modules))
- .replace('/* publicEntries */ []',()=>JSON.stringify(bundles?.manifest.pageEntries.map(path=>'./'+path)??[]))
+ .replace('/* publicEntries */ []',()=>JSON.stringify(publicInstallEntries))
  .replace('const SMALL_SHELL = false',`const SMALL_SHELL = ${target==='public'}`);
 for(const [assetPath,assetHash] of Object.entries(swVersionedAssets)){
  worker=worker.replaceAll(`'${assetPath}'`,`'${assetPath}?v=${assetHash}'`);

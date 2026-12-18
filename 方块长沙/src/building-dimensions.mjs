@@ -14,15 +14,51 @@ export function buildingIdentity(building) {
 }
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const KEY_RE = /^(?:way|relation)\/(\d+)$/;
+const VALIDATED_CATALOGS = new WeakSet();
 // A single data catalog is shared by all streamed instances. Estimates keep
 // their own identity/variance and never become raw OSM height claims.
+export function expandRuntimeHeightEvidence(catalog) {
+  if (!catalog || catalog._runtimeCompact !== 1) return catalog;
+  const src = catalog.entries;
+  if (!src || typeof src !== 'object' || Array.isArray(src)) throw new TypeError('Invalid building height evidence catalog');
+  const entries = {};
+  for (const key in src) {
+    if (!Object.prototype.hasOwnProperty.call(src, key)) continue;
+    const match = KEY_RE.exec(key);
+    const val = src[key];
+    if (!match || !Array.isArray(val) || val.length < 2 || val.length > 3) {
+      throw new TypeError('Invalid building height estimate ' + key);
+    }
+    const heightMeters = val[0], varianceMeters2 = val[1], footprintIoU = val.length === 3 ? val[2] : 1;
+    if (typeof heightMeters !== 'number' || !Number.isFinite(heightMeters) || heightMeters <= 0 ||
+      typeof varianceMeters2 !== 'number' || !Number.isFinite(varianceMeters2) || varianceMeters2 < 0 ||
+      typeof footprintIoU !== 'number' || !Number.isFinite(footprintIoU) || footprintIoU <= 0 || footprintIoU > 1) {
+      throw new TypeError('Invalid building height estimate ' + key);
+    }
+    entries[key] = {
+      heightMeters,
+      varianceMeters2,
+      footprintIoU,
+      recordId: 'osm' + match[1] + 'CHN',
+    };
+  }
+  const {_runtimeCompact, _validated, ...rest} = catalog;
+  const expanded = {...rest, entries};
+  VALIDATED_CATALOGS.add(expanded);
+  Object.defineProperty(expanded, '_validated', { value: true, writable: true, configurable: true, enumerable: false });
+  return expanded;
+}
+
 export function validateBuildingHeightEvidence(catalog) {
   if (catalog == null) return null;
-  if (catalog._validated === true) return catalog;
+  if (catalog._runtimeCompact === 1) return expandRuntimeHeightEvidence(catalog);
+  if (VALIDATED_CATALOGS.has(catalog)) return catalog;
   if (catalog.schemaVersion !== 1 || catalog.units !== 'metres' || catalog.method !== 'external-height-estimate' ||
     catalog.independentMeasurement !== false || catalog.reviewRequired !== true ||
     !SHA256_RE.test(catalog.sourceSha256 ?? '') || !catalog.provider || !catalog.license ||
-    !catalog.entries || Array.isArray(catalog.entries)) throw new TypeError('Invalid building height evidence catalog');
+    !catalog.entries || typeof catalog.entries !== 'object' || Array.isArray(catalog.entries)) {
+    throw new TypeError('Invalid building height evidence catalog');
+  }
   const policy = catalog.policy;
   if (!policy || ![policy.minFootprintIoU, policy.minHeightMeters, policy.maxRelativeStdDev].every(Number.isFinite) ||
     policy.minFootprintIoU < .95 || policy.minFootprintIoU > 1 || policy.minHeightMeters < 2.5 ||
@@ -30,14 +66,16 @@ export function validateBuildingHeightEvidence(catalog) {
   const minHeight = policy.minHeightMeters, minIoU = policy.minFootprintIoU, maxVarRatio = policy.maxRelativeStdDev * policy.maxRelativeStdDev;
   const entries = catalog.entries;
   for (const key in entries) {
+    if (!Object.prototype.hasOwnProperty.call(entries, key)) continue;
     const entry = entries[key], match = KEY_RE.exec(key);
-    if (!match || entry.recordId !== 'osm' + match[1] + 'CHN' ||
+    if (!match || !entry || typeof entry !== 'object' || entry.recordId !== 'osm' + match[1] + 'CHN' ||
       typeof entry.heightMeters !== 'number' || !Number.isFinite(entry.heightMeters) || entry.heightMeters < minHeight ||
       typeof entry.varianceMeters2 !== 'number' || !Number.isFinite(entry.varianceMeters2) || entry.varianceMeters2 < 0 ||
       typeof entry.footprintIoU !== 'number' || !Number.isFinite(entry.footprintIoU) || entry.footprintIoU < minIoU || entry.footprintIoU > 1 ||
       entry.varianceMeters2 / (entry.heightMeters * entry.heightMeters) > maxVarRatio ||
       !SHA256_RE.test(entry.sourceFootprintSha256 ?? '')) throw new TypeError('Invalid building height estimate ' + key);
   }
+  VALIDATED_CATALOGS.add(catalog);
   Object.defineProperty(catalog, '_validated', { value: true, writable: true, configurable: true, enumerable: false });
   return catalog;
 }

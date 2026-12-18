@@ -73,6 +73,7 @@ import {bindGameInput,focusModal,restoreModalFocus} from './game-input.mjs';
 import {nearbyPlaceDestinations} from './place-interactions.mjs';
 import {compileDistrictBoundaries,createArrivalBannerTracker,districtAt} from './arrival-banner.mjs';
 import {createDistrictFacadeContext} from './building-facade-look.mjs';
+import {expandRuntimeHeightEvidence} from './building-dimensions.mjs';
 
 
 
@@ -97,7 +98,7 @@ let previewBlob,previewMeta,previewUrl,currentTime='day',viewMode='third',toastT
 const pendingPhotoSaves=new Set(),savedPhotoIds=new Set();
 const photoScores=new Map();
 let mapPromise,graphPromise,last=performance.now(),lastHud=0,lastSave=0,visited=new Set(),visitSince=new Map();
-let routePlanRequest=0,planningPoi=null,lastRender=0,quickTravelRequest=null,welcomeStreaming=true,welcomeRevealStart=0,welcomeFrames=0;
+let routePlanRequest=0,planningPoi=null,lastRender=0,quickTravelRequest=null,welcomeStreaming=true,welcomeFrames=0;
 let trail,passportLedger,lastWalkPosition,passportSignature='',panelReturnFocus=null;
 let photoReturnFocus=null;
 let parentModal=null;
@@ -190,6 +191,13 @@ const activeModal=()=>$('smartphone-shell')?.open?$('smartphone-shell'):
   visible('postcard-lightbox')?$('postcard-lightbox'):(session.panel??welcomePanel)?$(session.panel??welcomePanel):null;
 const escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const loadJson=async path=>{const r=await fetch(path);if(!r.ok)throw new Error(`${path} 读取失败 (${r.status})`);return r.json();};
+const loadHeightEvidenceJson=async()=>{
+  const primary='./data/building-height-evidence.runtime.json';
+  const r=await fetch(primary);
+  if(r.status===404)return expandRuntimeHeightEvidence(await loadJson('./data/building-height-evidence.json'));
+  if(!r.ok)throw new Error(`${primary} 读取失败 (${r.status})`);
+  return expandRuntimeHeightEvidence(await r.json());
+};
 const buildInfo=globalThis.window?.__BLOCK_CHANGSHA_BUILD__;
 const pageLocation=globalThis.location??globalThis.window?.location;
 const authReturn = /^#auth=(ok|pending|error)$/.exec(pageLocation?.hash??'')?.[1];
@@ -4836,16 +4844,10 @@ function tick(rafTimestamp){
   }
   if(builtWelcomeNeighborhood)performance.mark('city-welcome-neighborhood-ready');
   const streamingStatus=world.getBetaRenderState?.();
-  if(!session.started && !welcomeStaticCover && welcomeRevealStart===0)welcomeRevealStart=now;
-  const welcomeRevealWaitMs=welcomeRevealStart>0?Math.max(0,now-welcomeRevealStart):0;
   const loadedChunks=Number(streamingStatus?.loadedChunks??streamingStatus?.loaded??0);
-  const pendingChunks=Number(streamingStatus?.inflightChunks??streamingStatus?.pending??0);
+  const welcomeChunksReady=streamingStatus?.welcomeChunksReady===true;
   const hasValidWelcomeNeighborhood=streamingStatus
-    ?(loadedChunks>0 && (
-      Boolean(streamingStatus.welcomeChunksReady)
-      || loadedChunks>=2
-      || (loadedChunks>=1 && (pendingChunks===0 || welcomeRevealWaitMs>=2500))
-    ))
+    ?(welcomeChunksReady && loadedChunks>0)
     :(world.hasBuiltNeighborhood() && !world.getTravelState().loading);
   const welcomeNeighborhoodReady=waitingForWelcomeNeighborhood && hasValidWelcomeNeighborhood;
   if(hasValidWelcomeNeighborhood||session.started)welcomeStreaming=false;
@@ -5226,7 +5228,9 @@ async function boot(){try{
  const [[worldManifest,poiData,buildingAssets,heightEvidence,exteriorCatalog,publicAreas],environmentObjectsPreload,[districtData,waterBodies]]=await Promise.all([
   Promise.all([
    manifestPromise,loadJson('./data/pois.json'),
-   loadJson('./data/building-assets.json'),loadJson('./data/building-height-evidence.json'),loadJson('./data/building-exteriors.json'),loadJson('./data/public-areas.json'),
+   loadJson('./data/building-assets.json'),
+   loadHeightEvidenceJson(),
+   loadJson('./data/building-exteriors.json'),loadJson('./data/public-areas.json'),
   ]),
   environmentObjectsPromise,
   facadeData,

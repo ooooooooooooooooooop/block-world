@@ -8006,7 +8006,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const neighborhoodReady = neighborhood.size > 0 && [...neighborhood].every(key => entries.has(key));
     const reqChunk = WELCOME_DIRECTOR_CONFIG.requiredChunk;
     const welcomeChunksReady = canUseWelcomeDirector()
-      ? (entries.has(reqChunk) && !failed.has(reqChunk)) || neighborhoodReady
+      ? entries.has(reqChunk) && !failed.has(reqChunk)
       : neighborhoodReady;
     return {
       loadedChunks: entries.size,
