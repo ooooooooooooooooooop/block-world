@@ -105,23 +105,70 @@ try {
   };
   let page = await context.newPage();
   let resources = observe(page);
+  const readDiag = () => page.evaluate(() => {
+    const world = window.__game?.world;
+    const state = world?.getState?.();
+    return {
+      bootState: document.getElementById('welcome')?.dataset?.bootState ?? null,
+      loadingHeading: document.querySelector('#loading > strong')?.textContent ?? null,
+      x: state?.x ?? null,
+      y: state?.y ?? null,
+      z: state?.z ?? null,
+      activeChunks: state?.activeChunks ?? null,
+      blocked: state?.blocked ?? null,
+      loading: state?.loading ?? null,
+      standingSupport: state && world?.getStandingSupport ? Boolean(world.getStandingSupport(state)) : null,
+    };
+  });
+  const waitWithDiagnostics = async (check, label, deadline) => {
+    while (Date.now() < deadline) {
+      if (await page.evaluate(check)) return;
+      await delay(150);
+    }
+    throw new Error(`Timed out waiting for ${label}: ${JSON.stringify(await readDiag())}`);
+  };
   const world = async () => {
-    await page.waitForFunction(() => {
+    const start = Date.now();
+    const deadline = start + 90_000;
+    await waitWithDiagnostics(() => {
       if (document.querySelector('#loading > strong')?.textContent === '城市暂未准备好') return true;
-      const welcome = document.getElementById('welcome');
+      return document.getElementById('welcome')?.dataset?.bootState === 'ready';
+    }, 'boot ready', deadline);
+    const bootReadyMs = Date.now() - start;
+    const failedBoot = await page.evaluate(() => document.querySelector('#loading > strong')?.textContent === '城市暂未准备好');
+    if (failedBoot) {
+      throw new Error(`World boot failed: ${JSON.stringify(await readDiag())}`);
+    }
+    const standingStart = Date.now();
+    await waitWithDiagnostics(() => {
       const world = window.__game?.world;
       const state = world?.getState();
-      return welcome?.dataset?.bootState === 'ready' && state && !state.loading && !state.blocked && state.activeChunks > 0;
-    });
+      return Boolean(state && state.activeChunks > 0 && !state.blocked && world.getStandingSupport(state));
+    }, 'local standing ready', deadline);
+    const standingReadyMs = Date.now() - standingStart;
+    const queueStart = Date.now();
+    await waitWithDiagnostics(() => {
+      const world = window.__game?.world;
+      const state = world?.getState();
+      return Boolean(state && state.activeChunks > 0 && !state.blocked && world.getStandingSupport(state) && !state.loading);
+    }, 'background queue clear (!loading)', deadline);
+    const queueClearMs = Date.now() - queueStart;
+    console.log(`QA: readiness timings boot=${bootReadyMs}ms standing=${standingReadyMs}ms queueClear=${queueClearMs}ms`);
     assert.ok(await page.evaluate(() => window.__game !== undefined));
     await page.locator('#welcome').waitFor();
   };
   const assertStandingSupport = async () => {
-    await page.waitForFunction(() => {
+    const deadline = Date.now() + 90_000;
+    await waitWithDiagnostics(() => {
       const world = window.__game?.world;
       const state = world?.getState();
-      return Boolean(state && !state.loading && !state.blocked && world.getStandingSupport(state));
-    });
+      return Boolean(state && state.activeChunks > 0 && !state.blocked && world.getStandingSupport(state));
+    }, 'standing support', deadline);
+    await waitWithDiagnostics(() => {
+      const world = window.__game?.world;
+      const state = world?.getState();
+      return Boolean(state && state.activeChunks > 0 && !state.blocked && world.getStandingSupport(state) && !state.loading);
+    }, 'standing support queue clear (!loading)', deadline);
   };
   const openPhoneApp = async appId => {
     await page.locator('#phone-toggle').click();

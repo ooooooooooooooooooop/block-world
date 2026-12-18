@@ -7,6 +7,7 @@ import {join} from 'node:path';
 import {createRequire} from 'node:module';
 import {startRoomServer} from '../server/room-server.mjs';
 import {MAX_PAYLOAD_BYTES, SOCIAL_CAPABILITY} from '../src/room-protocol.mjs';
+import {CHARACTER_BIKE_CONTACTS} from '../src/character.mjs';
 import {resolveChromiumPath,resolvePlaywrightPath} from '../scripts/run-browser-tests.mjs';
 import {
   advanceFishing, castFishing, fishingPhase, graphicsStatus, hookFishing, landFishing, ledger,
@@ -108,14 +109,6 @@ try {
     await page.locator('#character-confirm').click();
     await page.locator('#phone-toggle').waitFor();
     await page.evaluate(()=>window.__game.setTestTime(13));
-    await page.evaluate(async()=>{
-      const {Scene}=await import('three');
-      const add=Scene.prototype.add;
-      Scene.prototype.add=function(...nodes){
-        if(nodes.some(node=>node.name==='room-peer'))window.roomTestScene=this;
-        return add.apply(this,nodes);
-      };
-    });
     assert.deepEqual(sockets,[]);
     assert.deepEqual(modules,[]);
     await openFriends(page);
@@ -161,7 +154,7 @@ try {
 
   const meshSnapshot=page=>page.evaluate(()=>{
     const {world}=window.__game;
-    const scene=window.roomTestScene;
+    const {scene}=world.debug.getRoomTestContext();
     const remote=scene.children.find(node=>node.name==='room-peer');
     const local=scene.children.flatMap(node=>node.children).find(node=>node.name==='block-person-player'&&node.parent!==remote);
     const describe=person=>{
@@ -183,7 +176,7 @@ try {
     if(!evidenceDir)return;
     const png=await page.evaluate(()=>{
       const {world}=window.__game;
-      const scene=window.roomTestScene;
+      const {scene}=world.debug.getRoomTestContext();
       const camera=scene.children.find(node=>node.isPerspectiveCamera);
       const remote=scene.children.find(node=>node.name==='room-peer');
       const head=remote.getObjectByName('head');
@@ -328,12 +321,46 @@ try {
   await restore(b,{x:-3078,z:123.65,yaw:Math.PI/2});
   await peer(a,()=>window.__game.world.inspectFriends().some(p=>p.visible&&Math.abs(p.target.x+3078)<.05));
   await peer(b,()=>window.__game.world.inspectFriends().some(p=>p.visible&&Math.abs(p.target.x+3071)<.05));
-  await a.evaluate(()=>{
+  await a.evaluate(async()=>{
     const {world,setManualSimulation}=window.__game;
+    const deadline=performance.now()+60_000;
+    const maxWalkSteps=100;
+    const batchSize=10;
+    const nextFrame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    const checkDeadline=(phase,walkSteps)=>{
+      if(performance.now()>deadline){
+        const state=world.getState();
+        throw new Error(`chunk crossing timed out during ${phase}: x=${state.x}, walkSteps=${walkSteps}, loading=${state.loading}`);
+      }
+    };
     setManualSimulation(true);
-    for(let i=0;i<100;i++)world.update(1/60,{forward:1},false);
-    world.stopMovement();
-    setManualSimulation(false);
+    try{
+      // Push -4_0 neighbor loading via the existing update path before walking.
+      world.update(1/60,{},false);
+      while(world.getState().loading){
+        checkDeadline('neighbor-preload',0);
+        await nextFrame();
+        world.update(1/60,{},false);
+      }
+      let walkSteps=0;
+      while(walkSteps<maxWalkSteps&&world.getState().x>=-3072){
+        checkDeadline('walk',walkSteps);
+        if(world.getState().loading){
+          await nextFrame();
+          world.update(1/60,{},false);
+          continue;
+        }
+        const steps=Math.min(batchSize,maxWalkSteps-walkSteps);
+        for(let i=0;i<steps;i++){
+          world.update(1/60,{forward:1},false);
+          walkSteps++;
+        }
+        await nextFrame();
+      }
+    }finally{
+      world.stopMovement();
+      setManualSimulation(false);
+    }
   });
   const crossed=await a.evaluate(()=>window.__game.world.getState().x);
   assert.ok(crossed<-3072,`did not cross mapped chunk edge: ${crossed}`);
@@ -363,10 +390,9 @@ try {
     const difference=angle=>Math.abs(Math.atan2(Math.sin(angle-yaw),Math.cos(angle-yaw)));
     return peer?.bike&&difference(peer.target.yaw)<.01&&difference(peer.global.yaw)<.02;
   },turned.after,{timeout:15_000});
-  evidence.bike=await b.evaluate(async()=>{
-    const {Vector3}=await import('three');
-    const {CHARACTER_BIKE_CONTACTS:c}=await import('/src/character.mjs');
-    const peer=window.roomTestScene.children.find(node=>node.name==='room-peer');
+  evidence.bike=await b.evaluate(c=>{
+    const {Vector3,scene}=window.__game.world.debug.getRoomTestContext();
+    const peer=scene.children.find(node=>node.name==='room-peer');
     const bike=peer.getObjectByName('shared-bike');
     const person=peer.getObjectByName('block-person-player');
     const pelvis=person.getObjectByName('pelvis');
@@ -377,7 +403,7 @@ try {
       bike.localToWorld(new Vector3((i?1:-1)*c.gripX,c.gripY,c.steeringPivotZ+c.gripZ)),
     ));
     return {yaw:peer.rotation.y, gripErrors, saddleError:seat.distanceTo(bike.localToWorld(new Vector3(...c.saddle)))};
-  });
+  },CHARACTER_BIKE_CONTACTS);
   assert.equal(evidence.bike.gripErrors.length,2);
   assert.ok([...evidence.bike.gripErrors,evidence.bike.saddleError].every(error=>error<.01),JSON.stringify(evidence.bike));
   evidence.bike.turn=turned;
@@ -422,9 +448,8 @@ try {
   await b.keyboard.press('c');
   await b.locator('#photo-view').selectOption('selfie');
   await b.evaluate(()=>window.__game.world.setTimeOfDay(13));
-  await b.evaluate(async()=>{
-    const {Box3,Vector3}=await import('three');
-    const scene=window.roomTestScene;
+  await b.evaluate(()=>{
+    const {Box3,Vector3,scene}=window.__game.world.debug.getRoomTestContext();
     const camera=scene.children.find(node=>node.isPerspectiveCamera);
     const drawImage=CanvasRenderingContext2D.prototype.drawImage;
     CanvasRenderingContext2D.prototype.drawImage=function(source,...rest){

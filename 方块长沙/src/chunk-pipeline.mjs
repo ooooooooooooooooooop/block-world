@@ -349,13 +349,16 @@ export function createChunkPipeline({
     if (!entry.uploads[entry.uploadIndex]) return publish(entry);
     const urgent = entry.priority === 'underfoot' || entry.priority === 'explicit';
     const deadline = Math.min(ctx.deadline, ctx.now() + sliceTargetMs);
-    do {
+    const maxDescriptors = urgent ? Infinity : 32;
+    let processed = 0;
+    while (processed < maxDescriptors && ctx.now() < deadline && current(entry) && !entry.controller.signal.aborted) {
       if (!advanceUpload(entry.uploads[entry.uploadIndex], ctx, entry.identity, urgent)) break;
+      processed++;
       if (++entry.uploadIndex === entry.uploads.length) {
         ctx.setKind('chunk-publish');
         break;
       }
-    } while (urgent && ctx.now() < deadline && current(entry));
+    }
     return 'continue';
   }
 

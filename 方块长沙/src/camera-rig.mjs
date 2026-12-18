@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {SCENIC_QUERY_LAYER} from './scenic-static-batches.mjs';
 import {CHARACTER_BODY} from './character.mjs';
+import {findFirstOpaqueHit} from './camera-ray-index.mjs';
 const cameraSnapshots=new WeakMap();
 const opaqueQueryData=Object.freeze({});
 const decorativeQueryData=Object.freeze({decorativeVisual:true});
@@ -9,10 +10,7 @@ export const STREET_ORBIT_METRES=2.8;
 export const PHOTO_ORBIT_METRES=9;
 
 function firstOpaqueHit(ray, meshes) {
-  return ray.intersectObjects(meshes, false).find(({object,face})=>{
-    const material=Array.isArray(object.material)?object.material[face?.materialIndex??0]:object.material;
-    return material && !material.transparent && material.opacity > 0;
-  });
+  return findFirstOpaqueHit(ray, meshes);
 }
 
 export function createPassageCameraClearance(camera) {
@@ -192,28 +190,45 @@ export function portraitFraming({width,height,depth=0,fov,aspect,targetHeight=1.
 
 // Preserve CPU query shapes before render batching removes their tight bounds.
 // The geometry is the same source used by batching; these meshes are not drawn.
-export function snapshotCameraOccluders(root) {
+export function* snapshotCameraOccludersSteps(root, batchSize = 64) {
   root.updateWorldMatrix(true,true);
   const inverse = root.matrixWorld.clone().invert(), records = [];
   const matrix = new THREE.Matrix4(), bounds = new THREE.Box3();
   const blockSize = 256, stride = 22;
-  let block;
-  root.traverse(mesh => {
-    if (!mesh.isMesh || !mesh.visible) return;
-    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    if (!materials.some(m => m && !m.transparent && m.opacity > 0)) return;
-    if (mesh.isInstancedMesh) mesh.computeBoundingBox();
-    else if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-    matrix.multiplyMatrices(inverse,mesh.matrixWorld);
-    bounds.copy(mesh.isInstancedMesh ? mesh.boundingBox : mesh.geometry.boundingBox).applyMatrix4(matrix);
-    const offset = (records.length % blockSize) * stride;
-    if (!offset) block = new Float64Array(stride * blockSize);
-    bounds.min.toArray(block,offset);
-    bounds.max.toArray(block,offset+3);
-    matrix.toArray(block,offset+6);
-    const record={mesh,block,offset};records.push(record);cameraSnapshots.set(mesh,record);
-  });
+  const stepBatch = Math.max(1, batchSize | 0);
+  let block, visited = 0;
+  const stack = [root];
+  while (stack.length > 0) {
+    const mesh = stack.pop();
+    const children = mesh.children;
+    for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+    if (mesh.isMesh && mesh.visible) {
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      if (materials.some(m => m && !m.transparent && m.opacity > 0)) {
+        if (mesh.isInstancedMesh) mesh.computeBoundingBox();
+        else if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        matrix.multiplyMatrices(inverse,mesh.matrixWorld);
+        bounds.copy(mesh.isInstancedMesh ? mesh.boundingBox : mesh.geometry.boundingBox).applyMatrix4(matrix);
+        const offset = (records.length % blockSize) * stride;
+        if (!offset) block = new Float64Array(stride * blockSize);
+        bounds.min.toArray(block,offset);
+        bounds.max.toArray(block,offset+3);
+        matrix.toArray(block,offset+6);
+        const record={mesh,block,offset};records.push(record);cameraSnapshots.set(mesh,record);
+      }
+    }
+    visited++;
+    if (visited % stepBatch === 0 && stack.length > 0) yield records.length;
+  }
   return records;
+}
+
+export function snapshotCameraOccluders(root) {
+  const iter = snapshotCameraOccludersSteps(root, Infinity);
+  while (true) {
+    const step = iter.next();
+    if (step.done) return step.value;
+  }
 }
 
 export function compactDetachedCameraOccluders(records) {

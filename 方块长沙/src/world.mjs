@@ -132,7 +132,7 @@ import {createWorldEmotePisBridge} from './world-emote-pis-bridge.mjs';
 import {createWorldAmbientTransitBridge} from './world-ambient-transit-bridge.mjs';
 import {COURT_TRANSIT} from './wuyi-transit.mjs';
 import {inPolygon} from './wuyi-site.mjs';
-import {clampCameraPitch,createThirdPersonRig,createPassageCameraClearance,snapshotCameraOccluders,compactDetachedCameraOccluders,nearCameraOccluders,portraitFraming,createWalkingStride,evaluateCameraLivingFeel,STREET_ORBIT_METRES,PHOTO_ORBIT_METRES} from './camera-rig.mjs';
+import {clampCameraPitch,createThirdPersonRig,createPassageCameraClearance,snapshotCameraOccluders,snapshotCameraOccludersSteps,compactDetachedCameraOccluders,nearCameraOccluders,portraitFraming,createWalkingStride,evaluateCameraLivingFeel,STREET_ORBIT_METRES,PHOTO_ORBIT_METRES} from './camera-rig.mjs';
 import {MOVE_SPEED,RUN_SPEED,analogMoveSpeed,dampAngle,dampVelocity,arriveVelocity,bodyHeading} from './motion.mjs';
 import { chunkKey } from './geo.mjs';
 import { createBudgetedChunkStreaming, createChunkStreamingScheduler, fetchChunkBytes, neighborPriority, shouldShortCircuitOfflineChunkLoad } from './chunk-streaming.mjs';
@@ -3888,6 +3888,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       priorFurniture.push(...gateFeet);
       entry.furnitureIndex=createPlanarIndex(priorFurniture,furnitureBounds);
     }
+    if(sliced)yield;
     const publicFurniture=buildPublicFurniture(entry,environmentKit,scenicFurniture.objects,{
       landuse:data.landuse,decorations:entry.streetscape.occupancy,reserved:reservesFurniture,
       heightAt,roadHeightAt:(x,z,y)=>roadOrTerrainHeight(entry,x,z,y),
@@ -3902,6 +3903,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       objects:publicFurniture.objects.filter(o=>o.proceduralPublicFurniture),batches:publicFurniture.batches};
     entry.furnitureIndex=createPlanarIndex(entry.furniture,furnitureBounds);
     entry.streetscape.occupancy.length=0;
+    if(sliced)yield;
     entry.streetscape.finalizeAccents();
     if(sliced)yield;
     const decorationRoot=entry.streetscape.group,hasDecorations=decorationRoot.parent===entry.group;
@@ -3910,10 +3912,18 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       if(sliced)yield;
       entry.visibleSurfaceOwnership=resolveVisibleSurfaces(entry.group);
       if(sliced)yield;
-      entry.cameraOccluders=snapshotCameraOccluders(entry.group);
+      if(sliced){
+        entry.cameraOccluders=yield* snapshotCameraOccludersSteps(entry.group);
+      }else{
+        const occluderIter=snapshotCameraOccludersSteps(entry.group);
+        let occluderStep=occluderIter.next();
+        while(!occluderStep.done)occluderStep=occluderIter.next();
+        entry.cameraOccluders=occluderStep.value;
+      }
       environment.attachWoodPasses();
       if(!wuyiKit.isInteriorLoaded()&&wuyiGroup)capturePreMergeWalkSurfaces(entry);
       if(entry.instanceWuyiRelief)instanceFacadeRelief(entry.group,()=>reliefUnitBox??=new THREE.BoxGeometry(1,1,1));
+      if(sliced)yield;
       yield* mergeChunkStaticMeshes(entry.group,{volumeTriangles:8192,sliced,fastStaticBatching:visualDetails.fastStaticBatching,
         linearBatchRemoval:visualDetails.linearBatchRemoval,renderPageDomains:renderPagesEnabled});
       compactDetachedCameraOccluders(entry.cameraOccluders);
@@ -4057,11 +4067,19 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const {entry,build}=staged;
     // The destination has to make progress even when a mobile frame arrives late.
     const deadline=mobile&&restorePins.has(entry.key)?Math.max(sliceDeadline,now()+4):sliceDeadline;
+    const phaseMaxMs=entry.phaseMaxMs??={buildNext:0,finishChunkBuild:0,preparePublish:0,upload:0,publish:0};
     buildingEntry=entry;
     try{
       do{
-        if(build.next().done){
+        const t0=now();
+        const step=build.next();
+        const dt=now()-t0;
+        if(dt>phaseMaxMs.buildNext)phaseMaxMs.buildNext=dt;
+        if(step.done){
+          const tf0=now();
           finishChunkBuild(entry,decoded.parsed);
+          const dtf=now()-tf0;
+          if(dtf>phaseMaxMs.finishChunkBuild)phaseMaxMs.finishChunkBuild=dtf;
           staged.build=null;
           setKind('chunk-preparePublish');
           return 'done';

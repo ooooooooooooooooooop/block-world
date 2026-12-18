@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {CHARACTER_BODY,makeBlockPerson} from '../src/character.mjs';
-import {createPassageCameraClearance,createThirdPersonRig,snapshotCameraOccluders,nearCameraOccluders} from '../src/camera-rig.mjs';
+import {createPassageCameraClearance,createThirdPersonRig,snapshotCameraOccluders,snapshotCameraOccludersSteps,nearCameraOccluders} from '../src/camera-rig.mjs';
 import {decorateWuyiEntrances} from '../src/wuyi-entrances.mjs';
 import {GROUND_FLIGHTS,flightOffset} from '../src/wuyi-underground.mjs';
 
@@ -224,4 +224,21 @@ test('instanced source matrices and count invalidate obstruction while leaving t
  const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(8,8,.2),new THREE.MeshBasicMaterial(),2),matrix=new THREE.Matrix4().makeTranslation(0,2,3);mesh.setMatrixAt(0,matrix);mesh.setMatrixAt(1,new THREE.Matrix4().makeTranslation(100,2,3));mesh.instanceMatrix.needsUpdate=true;
  const root=new THREE.Group();root.add(mesh);snapshotCameraOccluders(root);const {rig}=setup(),args={...pose,occluders:[mesh]},first=rig.update(args);assert.equal(rig.update(args).queryReused,true);
  mesh.setMatrixAt(0,new THREE.Matrix4().makeTranslation(0,2,5));mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();mesh.computeBoundingBox();const moved=rig.update({...args,dt:0});assert.equal(moved.performedRayCount,5);assert.ok(moved.solvedDistance>first.solvedDistance);const saved=[...mesh.instanceMatrix.array];mesh.count=0;assert.equal(rig.update(args).blocked,false);assert.deepEqual([...mesh.instanceMatrix.array],saved);
+});
+
+test('snapshotCameraOccludersSteps yields incrementally and matches sync snapshotCameraOccluders',()=>{
+ const root=new THREE.Group();
+ for(let i=0;i<10;i++){const m=wall(i*2,1);root.add(m);}
+ const sync=snapshotCameraOccluders(root);
+ const iter=snapshotCameraOccludersSteps(root,3);
+ let yields=0,step;
+ while(!(step=iter.next()).done){yields++;}
+ const stepped=step.value;
+ assert.ok(yields>=1,'expected at least one incremental yield');
+ assert.equal(stepped.length,sync.length);
+ for(let i=0;i<sync.length;i++){
+  assert.equal(stepped[i].mesh,sync[i].mesh);
+  assert.equal(stepped[i].offset,sync[i].offset);
+  for(let k=0;k<22;k++)assert.equal(stepped[i].block[stepped[i].offset+k],sync[i].block[sync[i].offset+k]);
+ }
 });

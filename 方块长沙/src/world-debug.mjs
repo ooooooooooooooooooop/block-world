@@ -66,6 +66,9 @@ export function createWorldDebug(context){return {
 
 export function exposeWorldDebug(controls,context){
   const debug=createWorldDebug(context);
+  Object.defineProperty(debug,'getRoomTestContext',{
+    value:()=>({Vector3:context.THREE.Vector3,Box3:context.THREE.Box3,scene:context.scene}),
+  });
   Object.defineProperty(controls,'debug',{value:debug});
   // @deprecated Keep top-level aliases for one release, including the two legacy probes.
   for(const name of Object.keys(debug))controls[name]=(...args)=>debug[name](...args);
