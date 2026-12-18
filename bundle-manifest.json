@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "cssHash": "a4705cd2",
+  "cssHash": "0673fe88",
   "entries": {
     "src/app-album.mjs": "assets/bundles/chunk-app-album-MH23DMHX.js",
     "src/app-character-creator.mjs": "assets/bundles/chunk-app-character-creator-KPFJGAB2.js",
+    "src/app.mjs": "assets/bundles/chunk-app-DDOKCTB2.js",
     "src/app-guide.mjs": "assets/bundles/chunk-app-guide-IDE3OWJ6.js",
     "src/app-map.mjs": "assets/bundles/chunk-app-map-3EWXP32S.js",
-    "src/app.mjs": "assets/bundles/chunk-app-YMNWZKBN.js",
     "src/audio-event-bridge.mjs": "assets/bundles/chunk-audio-event-bridge-KQF6AFSX.js",
     "src/city-audio.mjs": "assets/bundles/chunk-city-audio-QQDS7LKE.js",
     "src/custom-postcard.mjs": "assets/bundles/chunk-custom-postcard-SN4L4A5J.js",
@@ -26,10 +26,10 @@
     "src/wuyi-circulation-plan.mjs": "assets/bundles/chunk-wuyi-circulation-plan-M3ZINVBM.js",
     "src/wuyi-indoor-retail.mjs": "assets/bundles/chunk-wuyi-indoor-retail-DO26OZ4U.js",
     "src/home-menu.mjs": "assets/bundles/home-menu-HDNSZ2L4.js",
-    "src/home-shell.mjs": "assets/bundles/home-shell-PGL32LGN.js"
+    "src/home-shell.mjs": "assets/bundles/home-shell-PTYEXRNQ.js"
   },
   "pageEntries": [
-    "assets/bundles/home-shell-PGL32LGN.js"
+    "assets/bundles/home-shell-PTYEXRNQ.js"
   ],
   "preloads": [
     "assets/bundles/chunk-chunk-GOL67HMX.js"
@@ -124,113 +124,9 @@
         }
       ]
     },
-    "assets/bundles/chunk-app-guide-IDE3OWJ6.js": {
-      "bytes": 9056,
-      "sha256": "29754271d08eebf6fc20bc38fcd002f79ee63358f2a38536e9bc2d0648c28293",
-      "imports": [
-        {
-          "path": "assets/bundles/chunk-chunk-PKMICFTS.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-5AROYR5V.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-OCJ3WNMI.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-GOL67HMX.js",
-          "kind": "import-statement"
-        }
-      ]
-    },
-    "assets/bundles/chunk-app-map-3EWXP32S.js": {
-      "bytes": 8323,
-      "sha256": "02257c8a9faee3d0837081981ab07111d01a033fd578bdec441d9ebd1a36a08c",
-      "imports": [
-        {
-          "path": "assets/bundles/chunk-chunk-7Q2TG466.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-FKNN6B4T.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-3UDR3ZKV.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-PKMICFTS.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-5AROYR5V.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-KMWHZ6AX.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-TPUDECDE.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-XD6GVLDH.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-J6PZLVG4.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-Z6HUPORG.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-AJ7LPL72.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-LL3KWOTI.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-ON474B7D.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-RBHK7Y7Q.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-VO4JFXBF.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-OCJ3WNMI.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-7VVOSJ5P.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-C3IBORXY.js",
-          "kind": "import-statement"
-        },
-        {
-          "path": "assets/bundles/chunk-chunk-GOL67HMX.js",
-          "kind": "import-statement"
-        }
-      ]
-    },
-    "assets/bundles/chunk-app-YMNWZKBN.js": {
-      "bytes": 2678580,
-      "sha256": "f27f3c360cacc9e6e152d74fce09fa7a5e89cd5ec55a8ee197659f900c07ad8a",
+    "assets/bundles/chunk-app-DDOKCTB2.js": {
+      "bytes": 2687861,
+      "sha256": "86b3ee61b9739f16fbaf6208456e10c2f8e81c886fa988fe8e6a3fa7137273fa",
       "imports": [
         {
           "path": "assets/bundles/chunk-chunk-YOHEAZ5V.js",
@@ -439,6 +335,110 @@
         {
           "path": "assets/bundles/chunk-pwa-PPY45VWE.js",
           "kind": "dynamic-import"
+        }
+      ]
+    },
+    "assets/bundles/chunk-app-guide-IDE3OWJ6.js": {
+      "bytes": 9056,
+      "sha256": "29754271d08eebf6fc20bc38fcd002f79ee63358f2a38536e9bc2d0648c28293",
+      "imports": [
+        {
+          "path": "assets/bundles/chunk-chunk-PKMICFTS.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-5AROYR5V.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-OCJ3WNMI.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-GOL67HMX.js",
+          "kind": "import-statement"
+        }
+      ]
+    },
+    "assets/bundles/chunk-app-map-3EWXP32S.js": {
+      "bytes": 8323,
+      "sha256": "02257c8a9faee3d0837081981ab07111d01a033fd578bdec441d9ebd1a36a08c",
+      "imports": [
+        {
+          "path": "assets/bundles/chunk-chunk-7Q2TG466.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-FKNN6B4T.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-3UDR3ZKV.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-PKMICFTS.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-5AROYR5V.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-KMWHZ6AX.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-TPUDECDE.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-XD6GVLDH.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-J6PZLVG4.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-Z6HUPORG.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-AJ7LPL72.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-LL3KWOTI.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-ON474B7D.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-RBHK7Y7Q.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-VO4JFXBF.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-OCJ3WNMI.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-7VVOSJ5P.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-C3IBORXY.js",
+          "kind": "import-statement"
+        },
+        {
+          "path": "assets/bundles/chunk-chunk-GOL67HMX.js",
+          "kind": "import-statement"
         }
       ]
     },
@@ -1285,16 +1285,16 @@
         }
       ]
     },
-    "assets/bundles/home-shell-PGL32LGN.js": {
+    "assets/bundles/home-shell-PTYEXRNQ.js": {
       "bytes": 1193,
-      "sha256": "1c7fedcd8d99534c43729b690684c04d1f0d5f2acfaa6b090380c5bd035cb914",
+      "sha256": "92d6eaea7893cc5bddec78bafd79e4381f75d633a77c9fdd58adbd5af23a193f",
       "imports": [
         {
           "path": "assets/bundles/chunk-chunk-GOL67HMX.js",
           "kind": "import-statement"
         },
         {
-          "path": "assets/bundles/chunk-app-YMNWZKBN.js",
+          "path": "assets/bundles/chunk-app-DDOKCTB2.js",
           "kind": "dynamic-import"
         }
       ]
