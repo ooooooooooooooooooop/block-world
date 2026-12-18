@@ -900,6 +900,7 @@ export function createChunkFailures(notify, now=()=>performance.now()){
     reconnect(){for(const record of records.values())if(!record.broken)record.retryAt=0;},
     has:key=>records.has(key),
     delete:key=>records.delete(key),
+    get size(){return records.size;},
   };
 }
 
@@ -2063,7 +2064,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   canvas.addEventListener?.('webglcontextlost',onBloomContextLost);
   canvas.addEventListener?.('webglcontextrestored',onContextRestored);
-  const pinned=key=>restorePins.has(key)||venueSupports.has(key)||destinationReadiness.isPinned(key);
+  const pinned=key=>restorePins.has(key)||venueSupports.has(key)||destinationReadiness.isPinned(key)||(welcomePreview&&WELCOME_DIRECTOR_CONFIG.extraChunks.includes(key));
   const venueSupports=new Set();
   const queueOptions={
     sources:chunkSources,build:commitChunk,keep:key=>{
@@ -2076,6 +2077,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       return sourceModelKit.ensureChunk?.(ix*size,iz*size,size);
     },
     priority:key=>{
+      if(welcomePreview&&key===WELCOME_DIRECTOR_CONFIG.requiredChunk)return -6;
       if(key===keyAt(player.x,player.z))return -5;
       if(bikeAhead.has(key))return -4+bikeAhead.get(key);
       const [ix,iz]=key.split('_').map(Number);
@@ -5976,7 +5978,127 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     syncChunkVisibility();
   }
 
+  const WELCOME_DIRECTOR_CONFIG = {
+    hour: 17.95,
+    weather: 'clear',
+    requiredChunk: '-4_1',
+    extraChunks: ['-4_1', '-4_0', '-5_1'],
+    portraitAspectThreshold: 0.85,
+    landscape: {
+      position: { x: -3725, y: 36.5, z: 1435 },
+      target: { x: -3662, y: 41.5, z: 1255 },
+      fov: 48,
+    },
+    portrait: {
+      position: { x: -3692, y: 43, z: 1418 },
+      target: { x: -3632, y: 31.5, z: 1278 },
+      fov: 58,
+    },
+  };
+  let welcomeSavedState = null;
+  let welcomeDirectorOverride = null;
+
+  function canUseWelcomeDirector() {
+    if (welcomeDirectorOverride?.position && welcomeDirectorOverride?.target) return true;
+    return Boolean(chunkSources?.[WELCOME_DIRECTOR_CONFIG.requiredChunk]);
+  }
+
+  function resolveWelcomeDirectorShot() {
+    if (welcomeDirectorOverride?.position && welcomeDirectorOverride?.target) {
+      return welcomeDirectorOverride;
+    }
+    const aspect = Number.isFinite(camera?.aspect) && camera.aspect > 0 ? camera.aspect : (16 / 9);
+    return aspect < WELCOME_DIRECTOR_CONFIG.portraitAspectThreshold
+      ? WELCOME_DIRECTOR_CONFIG.portrait
+      : WELCOME_DIRECTOR_CONFIG.landscape;
+  }
+
+  function applyWelcomeDirectorCamera() {
+    if (!welcomePreview || !canUseWelcomeDirector()) return false;
+    const shot = resolveWelcomeDirectorShot();
+    const nextFov = Number.isFinite(shot.fov) ? shot.fov : baseFov;
+    if (camera.fov !== nextFov) {
+      camera.fov = nextFov;
+      camera.updateProjectionMatrix();
+    }
+    cameraRig.reset();
+    camera.position.set(shot.position.x - renderOriginX, shot.position.y, shot.position.z - renderOriginZ);
+    camera.lookAt(shot.target.x - renderOriginX, shot.target.y, shot.target.z - renderOriginZ);
+    camera.updateMatrixWorld();
+    bike.root.visible = false;
+    scooter.root.visible = false;
+    handlebars.visible = false;
+    return true;
+  }
+
+  function syncWelcomeDirectorState(active, options) {
+    if (disposed) return;
+    if (active) {
+      if (options && typeof options === 'object') {
+        welcomeDirectorOverride = options.shot ?? null;
+      }
+      if (!welcomeSavedState) {
+        welcomeSavedState = {
+          position: camera.position.clone(),
+          quaternion: camera.quaternion.clone(),
+          fov: camera.fov,
+          near: camera.near,
+          far: camera.far,
+          cameraFeetY,
+          orbitDistance,
+          cruiseYaw,
+          clock: getClockState({ roaming: true }),
+          weather,
+          facade: [facadeGlowCurrent, facadeGlowFrom, facadeGlowTarget, facadeGlowElapsed, facadeGlowDuration],
+        };
+      }
+      const targetWeather = options?.weather ?? WELCOME_DIRECTOR_CONFIG.weather;
+      const targetHour = Number.isFinite(options?.hour) ? options.hour : WELCOME_DIRECTOR_CONFIG.hour;
+      if (isWeatherMode(targetWeather) && weather !== targetWeather) setWeather(targetWeather);
+      setClockHour(targetHour, { playing: false, immediate: true });
+      if (canUseWelcomeDirector()) {
+        const welcomeTargets = mobile
+          ? [WELCOME_DIRECTOR_CONFIG.requiredChunk]
+          : WELCOME_DIRECTOR_CONFIG.extraChunks;
+        for (const key of welcomeTargets) {
+          if (chunkSources?.[key] && !entries.has(key) && !inflight.has(key)) {
+            void loadChunkKey(key, true);
+          }
+        }
+      }
+      updateCamera(0, true);
+      shadowDirty = true;
+      return;
+    }
+    welcomeDirectorOverride = null;
+    if (welcomeSavedState) {
+      const saved = welcomeSavedState;
+      welcomeSavedState = null;
+      restoreClock({ ...saved.clock, weather: saved.weather }, { notify: false, facade: saved.facade });
+      if (saved.clock?.kind === 'realtime') syncRealtimeClock(undefined, false);
+      cameraFeetY = saved.cameraFeetY;
+      orbitDistance = saved.orbitDistance;
+      cruiseYaw = saved.cruiseYaw;
+      camera.fov = saved.fov;
+      camera.near = saved.near;
+      camera.far = saved.far;
+      camera.position.copy(saved.position);
+      camera.quaternion.copy(saved.quaternion);
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      updateCamera(0, true);
+      shadowDirty = true;
+      notifyState(true);
+    }
+  }
+
   function updateCamera(dt=0,forceShelter=true) {
+    if (welcomePreview && typeof applyWelcomeDirectorCamera === 'function' && applyWelcomeDirectorCamera()) {
+      syncPlayerVisibility(photoMode?(photoOptions.view||'first'):cameraMode,null);
+      syncWeatherShelter(forceShelter);
+      syncChunkVisibility();
+      return;
+    }
     const anchorMetrics=playerMade.getBodyAnchors?.()??CHARACTER_BODY;
     cameraFeetY=dt>0&&Number.isFinite(cameraFeetY)?cameraFeetY+(player.y-cameraFeetY)*(1-Math.exp(-18*dt)):player.y;
     const bench=streetKind(streetSpot)==='river-bench'?riverPlay.getState().bench:null;
@@ -6102,8 +6224,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
   }
 
-  function setWelcomePreview(active) {
-    welcomePreview=Boolean(active);
+  function setWelcomePreview(active, options = undefined) {
+    const next=Boolean(active);
+    const changed=next!==welcomePreview;
+    welcomePreview=next;
+    if((changed || (next && options)) && typeof syncWelcomeDirectorState==='function'){
+      syncWelcomeDirectorState(next, options);
+    }
     syncPlayerVisibility(photoMode?(photoOptions.view||'first'):cameraMode,cameraRig.getEvidence());
   }
 
@@ -6657,6 +6784,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     camera.aspect = width / height; camera.updateProjectionMatrix();
     venueCamera.aspect=camera.aspect;
     venueCamera.updateProjectionMatrix();
+    if (welcomePreview && typeof applyWelcomeDirectorCamera === 'function') applyWelcomeDirectorCamera();
   }
 
   function syncShadowUpdate(force = false) {
@@ -7131,7 +7259,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     cityWeather.roadWetness.setTime(stepClock);
     canopyFoliage?.sync({originX:renderOriginX,originZ:renderOriginZ,time:timeMode,weather,
       blend:clockSample?.pmrem,reducedMotion:visualDetails.reducedMotion});
-    traffic.sync({cameraWorld:player, renderOriginX, renderOriginZ, weather,signalSeconds:streetscapeKit.getSignalTime()});
+    traffic.sync({cameraWorld:welcomePreview?cameraWorld:player, renderOriginX, renderOriginZ, weather,signalSeconds:streetscapeKit.getSignalTime()});
     riverBoats.sync({cameraWorld,renderOriginX,renderOriginZ,loadedEntries:entries});
     streetscapeKit.syncAccents(entries.values(),cameraWorld);
     streetscapeKit.syncEcology(entries.values(), {quality:qualityMode, cameraWorld, enabled:ecologyEnabled,
@@ -7143,7 +7271,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     cityWater.syncSurfaceDetails(entries.values(),cameraWorld.x,cameraWorld.z,riverBoatHulls,riverReflectionSource);
     cityWater.syncArchReflections(archLighting?.archRibMaterial, entries.values(), cameraWorld.x, cameraWorld.z);
     cityWeather.syncFrame(camera, renderOriginX, renderOriginZ, cameraShelter);
-    lighting.update(camera,player,renderOriginX,renderOriginZ);
+    lighting.update(camera,welcomePreview?cameraWorld:player,renderOriginX,renderOriginZ);
     artLayerHost.update({
       time: timeMode,
       weather,
@@ -7793,7 +7921,32 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     camera.updateProjectionMatrix();
     if(photoMode){fitPortrait();updateCamera();}
   }
-  function controls(){return { update, render, resize, pumpStreaming:pumpStreaming, retryStreaming, setWelcomePreview, hasBuiltNeighborhood:()=>neighborhood.size>0 && [...neighborhood].every(key=>entries.has(key)), quickTravelTo, setClockHour, resetRealtimeClock, setClockPlaying:setTimeFlow, setTimeMode:setTime, planWuyiReturnToSurface, requestBikeToggle, ringBikeBell, requestBikeDismount, planWalkingRoute, planPlaceRoute, stopMovement, setCameraFov, setPhotoAspect, setTime, setTimeFlow, setTimeOfDay, restoreClock, setClockSuspended(value){clockSuspended=Boolean(value);}, setWeather, setQuality, setCameraMode, setPhotoMode, setPhotoView, setPlayerAppearance, endInteraction, capture, setRoute, setAutoWalk, restore, interact, dispose };}
+  function getStreamingStatus() {
+    const neighborhoodReady = neighborhood.size > 0 && [...neighborhood].every(key => entries.has(key));
+    const reqChunk = WELCOME_DIRECTOR_CONFIG.requiredChunk;
+    const welcomeChunksReady = canUseWelcomeDirector()
+      ? (entries.has(reqChunk) && !failed.has(reqChunk)) || neighborhoodReady
+      : neighborhoodReady;
+    return {
+      loadedChunks: entries.size,
+      inflightChunks: inflight.size,
+      failedChunks: failed.size,
+      neighborhoodReady,
+      welcomeChunksReady,
+    };
+  }
+
+  function restoreClockState(saved, options = undefined) {
+    const result = restoreClock(saved, options);
+    if (welcomeSavedState) {
+      welcomeSavedState.clock = getClockState({ roaming: true });
+      welcomeSavedState.weather = weather;
+      welcomeSavedState.facade = [facadeGlowCurrent, facadeGlowFrom, facadeGlowTarget, facadeGlowElapsed, facadeGlowDuration];
+    }
+    return result;
+  }
+
+  function controls(){return { update, render, resize, pumpStreaming:pumpStreaming, retryStreaming, setWelcomePreview, hasBuiltNeighborhood:()=>neighborhood.size>0 && [...neighborhood].every(key=>entries.has(key)), quickTravelTo, setClockHour, resetRealtimeClock, setClockPlaying:setTimeFlow, setTimeMode:setTime, planWuyiReturnToSurface, requestBikeToggle, ringBikeBell, requestBikeDismount, planWalkingRoute, planPlaceRoute, stopMovement, setCameraFov, setPhotoAspect, setTime, setTimeFlow, setTimeOfDay, restoreClock:restoreClockState, setClockSuspended(value){clockSuspended=Boolean(value);}, setWeather, setQuality, setCameraMode, setPhotoMode, setPhotoView, setPlayerAppearance, endInteraction, capture, setRoute, setAutoWalk, restore, interact, dispose };}
   const world=exposeWorldDebug(controls(),{
     getScenicArrival,getTravelState,traffic,streetscapeKit,entries,player,
     getWuyiLocationAt,getWuyiUndergroundMap,get spatialRevision(){return spatialRevision;},npcs,bikeSite,riding,
@@ -7873,7 +8026,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       mobility.parked=null;
     }},
     getDriverMotion:{value:getDriverMotion},
-    getBetaRenderState:{value:()=>({dpr:pixelRatio,activeQuality:qualityMode,residentChunks:entries.size})},
+    getBetaRenderState:{value:()=>({dpr:pixelRatio,activeQuality:qualityMode,residentChunks:entries.size,...getStreamingStatus()})},
     getVenueInteraction:{value:getVenueInteraction},
     enterVenue:{value:enterVenue},
     exitVenue:{value:exitVenue},

@@ -1,7 +1,7 @@
 // Build injects a content fingerprint for the offline shell.
 const VERSION = 'development';
 const SMALL_SHELL = false;
-const cacheVersion = VERSION === 'development' ? 'development-13' : VERSION;
+const cacheVersion = VERSION === 'development' ? 'development-14' : VERSION;
 const scope = new URL(self.registration.scope);
 const prefix = scope.pathname === '/' ? 'bw-' : `bw-scope:${encodeURIComponent(scope.pathname)}:`;
 const SHELL = prefix + 'shell-' + cacheVersion;
@@ -61,6 +61,7 @@ const shellPaths = [
   ],
   './data/street-life.json',
   './assets/ui/icon-192.png', './assets/ui/icon-512.png',
+  './assets/ui/home/landscape.webp', './assets/ui/home/portrait.webp',
   './assets/ui/welcome-cover.webp',
   // The app mounts these images during boot. Lazy image requests may start
   // after the first visit's neighborhood has already finished loading.
@@ -79,6 +80,7 @@ const shellUrls = new Set(shellPaths.filter(path => !lazyRoomModules.has(path)).
 const installUrls = SMALL_SHELL ? ['./','./styles.css','./manifest.webmanifest',
   .../* publicEntries */ [],
   './assets/ui/icon-192.png','./assets/ui/icon-512.png',
+  './assets/ui/home/landscape.webp','./assets/ui/home/portrait.webp',
 ].map(path => new URL(path,scope).href) : shellUrls;
 const entry = scope.href;
 

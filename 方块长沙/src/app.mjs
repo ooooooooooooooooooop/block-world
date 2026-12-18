@@ -294,7 +294,10 @@ function ensureHudMotionAndA11y(){
     try{
       const mq=matchMediaFn('(prefers-reduced-motion: reduce)');
       if(mq&&typeof mq.addEventListener==='function'){
-        hudMotionMediaListener=()=>{syncHudAccessibility();};
+        hudMotionMediaListener=()=>{
+          syncHudAccessibility();
+          if(world&&!session.started&&!mq.matches){last=performance.now();scheduleTick();}
+        };
         mq.addEventListener('change',hudMotionMediaListener);
         hudMotionMediaQuery=mq;
       }
@@ -1820,6 +1823,7 @@ function enterWorld(){
   trail?.reset();lastWalkPosition=null;arrivalBanner.reset();
   announcedDiscoveries=new Set(Object.keys(journey.snapshot().discoveries));
   session.start();syncAudioActivity();$('welcome').hidden=true;world.setWelcomePreview?.(false);
+  last=performance.now();scheduleTick();
   for(const id of hudIds)$(id).hidden=false;
   hud.update(world.getState());
 }
@@ -1870,6 +1874,7 @@ async function continueJourney(){
     if(savedVehicle&&ownsVehicle)await scooterSession.select(savedVehicle,{restore:true});
     const resume=changed?{...eligibleState,x:manifest.start.x,z:manifest.start.z,y:undefined,
       yaw:0,pitch:-.12,mobility:{distanceRidden:state.mobility?.distanceRidden}}:eligibleState;
+    world.setWelcomePreview?.(false);
     const safeStart=changed?world.getState():null;
     let restored=await world.restore(resume);
     if(changed&&!restored){
@@ -1898,6 +1903,7 @@ async function continueJourney(){
     const destination=resumeDestination(state,journey.exploration,pois);
     if(destination)void planRoute(destination,{track:false,closePanel:false});
   }catch(error){
+    if(!session.started&&!$('welcome').hidden)world.setWelcomePreview?.(true);
     toast(localizedText({zh:`生活进度暂时无法恢复：${error.message}`,en:`Could not restore your progress: ${error.message}`}),{safety:true});
   }finally{
     resumingJourney=false;
@@ -3750,7 +3756,7 @@ function bind(){
     event.preventDefault();
     graphicsPaused=true;
     release();
-    cancelAnimationFrame(tickFrame);
+    cancelAnimationFrame(tickFrame);tickFrame=0;
     saveProgress();
     recovery.hidden=false;
     recovery.textContent=t('图形上下文丢失，正在恢复。点击刷新页面');
@@ -3810,7 +3816,7 @@ function bind(){
   listen(window,'pageshow',()=>{
     if(appSuspended){
       appSuspended=false;last=performance.now();input.clear();mapObserver.observe(canvas);
-      tickFrame=requestAnimationFrame(tick);drawMap();
+      scheduleTick();drawMap();
       if(planningPoi)void planRoute(planningPoi,{track:!planningPoi.itineraryStopKey,closePanel:false});
     }
     resumePhotoPage();syncAudioActivity();
@@ -4654,13 +4660,21 @@ function mountV7Overlays(){
 }
 let frameMetrics,frameScheduler,lastFrameChunk;
 
+function scheduleTick(){
+  if(tickFrame||appSuspended||graphicsPaused)return;
+  tickFrame=requestAnimationFrame(tick);
+}
+
 function tick(rafTimestamp){
+  tickFrame=0;
   if(appSuspended||graphicsPaused)return;
   frameScheduler.beginFrame(rafTimestamp);
   const now=performance.now(),start=Math.max(last,now-250);last=now;
+  const welcomeReducedMotion=Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  const welcomeStaticCover=!session.started && welcomeReducedMotion;
   const preparingWelcome=welcomeStreaming && !session.started;
   frameScheduler.runStage('sim',()=>{
-    if(!manualSimulation && !preparingWelcome){
+    if(!manualSimulation && !preparingWelcome && !welcomeStaticCover){
       const advanceClock=explorationVisible()&&!$('smartphone-shell')?.open;
       const inCarpool=friendsPanel?.isPassenger();
       if(inCarpool)friendsPanel.stepCarpool(now);
@@ -4734,14 +4748,21 @@ function tick(rafTimestamp){
     startup.mark('catalog-warmup');startup.allowWarmup();allowSignFonts();
   }
   if(builtWelcomeNeighborhood)performance.mark('city-welcome-neighborhood-ready');
-  const welcomeNeighborhoodReady=waitingForWelcomeNeighborhood &&
-    (builtWelcomeNeighborhood || !world.getTravelState().loading);
-  if(welcomeNeighborhoodReady||session.started)welcomeStreaming=false;
+  const streamingStatus=world.getBetaRenderState?.();
+  const hasValidWelcomeNeighborhood=streamingStatus
+    ?(streamingStatus.loadedChunks>0 && streamingStatus.welcomeChunksReady)
+    :(world.hasBuiltNeighborhood() && !world.getTravelState().loading);
+  const welcomeNeighborhoodReady=waitingForWelcomeNeighborhood && hasValidWelcomeNeighborhood;
+  if(hasValidWelcomeNeighborhood||session.started)welcomeStreaming=false;
+  const welcomeSceneReady=!welcomeStreaming && hasValidWelcomeNeighborhood && !welcomeStaticCover;
   frameScheduler.runStage('render',()=>{
-    if(!document.hidden && !routePanel &&
+    const shouldRenderWelcome=!welcomeStaticCover || lastRender===0;
+    if(!document.hidden && !routePanel && shouldRenderWelcome &&
        (welcomeNeighborhoodReady || (!waitingForWelcomeNeighborhood && (!menuBackground || lastRender===0 || now-lastRender>=1000/30)))){
       world.render(now);
-      if(!lastRender)$('welcome').dataset.sceneReady='true';
+      if(welcomeSceneReady && $('welcome').dataset.sceneReady!=='true'){
+        $('welcome').dataset.sceneReady='true';
+      }
       lastRender=now;
     }
   });
@@ -4834,7 +4855,7 @@ function tick(rafTimestamp){
     }
     if(now-lastSave>30000){lastSave=now;saveProgress();}
   });
-  tickFrame=requestAnimationFrame(tick);
+  if(!welcomeStaticCover)scheduleTick();
 }
 
 async function loadEnvironmentObjects(manifest){
@@ -5142,7 +5163,7 @@ async function boot(){try{
   },
   playStall:(cue,opts)=>Boolean(audio?.playStallCue?.(cue,opts)),
  });
- bind();mountV7Overlays();syncLocale();syncWelcomeSave(readProgress());$('start-button').removeAttribute('aria-busy');$('welcome').dataset.bootState='ready';setWelcomeBootStatus('');$('loading').hidden=true;$('welcome').hidden=false;world.setWelcomePreview?.(true);tickFrame=requestAnimationFrame(tick);
+ bind();mountV7Overlays();syncLocale();syncWelcomeSave(readProgress());$('start-button').removeAttribute('aria-busy');$('welcome').dataset.bootState='ready';setWelcomeBootStatus('');$('loading').hidden=true;$('welcome').hidden=false;world.setWelcomePreview?.(true);scheduleTick();
  syncEntryButton();
  let debug=new URLSearchParams(location.search).get('debug')==='1';
  try{debug ||= ['1','true'].includes(localStorage.getItem('debug'));}catch{}

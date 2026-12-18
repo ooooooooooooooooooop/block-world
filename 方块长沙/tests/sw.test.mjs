@@ -130,7 +130,7 @@ test('activation removes the previous development caches and preserves the insta
   const sw = worker(source);
   const prefix = `bw-scope:${encodeURIComponent(new URL(scope).pathname)}:`;
   const old = ['shell-development-6', 'data-development-6', 'media-development-6', 'runtime-legacy'].map(name => prefix + name);
-  const current = ['shell-development-13', 'data-development-13', 'media-development-13'].map(name => prefix + name);
+  const current = ['shell-development-14', 'data-development-14', 'media-development-14'].map(name => prefix + name);
   for (const name of [...old, 'other-app']) await sw.caches.open(name);
   await sw.dispatch('install');
   assert.deepEqual(await sw.caches.keys(), [...old, 'other-app', current[0]]);

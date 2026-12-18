@@ -7,7 +7,7 @@ import {registerOffline} from '../src/pwa.mjs';
 const root = new URL('../', import.meta.url);
 const origin = 'https://city.test/';
 const source = await readFile(new URL('sw.js', root), 'utf8');
-const version = 'development-13';
+const version = 'development-14';
 const shell = 'bw-shell-' + version;
 const data = 'bw-data-' + version, media = 'bw-media-' + version;
 const offlineEconomyModules = [
@@ -144,6 +144,7 @@ test('static beta installs only core files and upgrades caches within its scope'
   await sw.caches.open(prefix + 'shell-previous');
   await sw.event('install');
   assert.deepEqual(requested.sort(), ['', 'styles.css', 'manifest.webmanifest', entry,
+    'assets/ui/home/landscape.webp', 'assets/ui/home/portrait.webp',
     'assets/ui/icon-192.png', 'assets/ui/icon-512.png'].map(path => new URL(path, scope).href).sort());
   assert.equal(sw.claimed, false);
   assert.equal(sw.skipped, true);

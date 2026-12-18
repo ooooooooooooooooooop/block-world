@@ -543,85 +543,152 @@ test('home-menu: binds single/multi-city picker, panel triggers, and locale labe
   });
 });
 
-test('home-gallery & home-shell: manages card posters/playback limits and queues boot clicks', async () => {
+test('home-menu: works without .home-subtitle and toggles new/saved start labels', () => {
+  const { doc, root } = createMiniDom();
+  const makeEl = (tag, id, text = '') => {
+    const el = doc.createElement(tag);
+    if (id) el.id = id;
+    el.textContent = text;
+    root.append(el);
+    return el;
+  };
+  makeEl('div', 'home-city');
+  const onlineCity = makeEl('input', 'online-city');
+  onlineCity.value = 'changsha';
+  makeEl('form', 'online-form');
+  const startBtn = makeEl('button', 'start-button');
+  const title = makeEl('h1', 'home-title');
+  makeEl('button', 'home-multiplayer');
+  const official = makeEl('button', 'home-official');
+  official.append(doc.createElement('small'));
+  const settingsBtn = makeEl('button', 'home-settings');
+  const serverBtn = makeEl('button', 'home-server');
+  const accountBtn = makeEl('button', 'welcome-account', '登录 / 注册');
+
+  let savedJson = null;
+  class FakeMutationObserver {
+    observe() {}
+  }
+  withGlobals({
+    MutationObserver: FakeMutationObserver,
+    localStorage: { getItem: () => savedJson },
+  }, () => {
+    setLocale('zh-CN');
+    const api = bindHomeMenu({
+      document: doc,
+      buildInfo: { cityDescriptors: [{ id: 'changsha', shortName: '长沙' }] },
+      showPanel: () => {},
+    });
+    assert.equal(doc.querySelector('.home-subtitle'), null);
+    assert.equal(title.textContent, '方块世界');
+    assert.equal(startBtn.textContent, '进入世界');
+    assert.equal(accountBtn.textContent, '登录');
+    assert.equal(settingsBtn.disabled, false);
+    assert.equal(serverBtn.disabled, false);
+
+    savedJson = JSON.stringify({ visited: ['wuyi'] });
+    api.locale();
+    assert.equal(startBtn.textContent, '继续游玩');
+
+    setLocale('en');
+    api.locale();
+    assert.equal(startBtn.textContent, 'Continue playing');
+    assert.equal(title.textContent, 'Block World');
+    setLocale('zh-CN');
+  });
+});
+
+test('home-shell & retired home-gallery: zero gallery/video playback and single early-click boot queue', async () => {
   const { doc, root } = createMiniDom();
   const welcome = doc.createElement('section');
   welcome.id = 'welcome';
+  welcome.dataset.bootState = 'loading';
   const startBtn = doc.createElement('button');
   startBtn.id = 'start-button';
   const bootStatus = doc.createElement('p');
   bootStatus.id = 'welcome-boot-status';
   welcome.append(startBtn, bootStatus);
 
-  const makeCard = (slot, still) => {
-    const card = doc.createElement('article');
-    card.className = 'media-card';
-    card.dataset.slot = slot;
-    if (still) card.dataset.still = still;
-    const video = doc.createElement('video');
-    video.poster = still ? '' : `poster-${slot}.webp`;
-    video.dataset.src = `clip-${slot}.webm`;
-    card.append(video);
-    welcome.append(card);
-    return { card, video };
+  const legacyGallery = doc.createElement('div');
+  legacyGallery.className = 'home-gallery';
+  const legacyCard = doc.createElement('article');
+  legacyCard.className = 'gallery-card media-card';
+  legacyCard.dataset.slot = 'night';
+  const legacyVideo = doc.createElement('video');
+  legacyVideo.dataset.src = 'clip-night.webm';
+  let videoPlayCalls = 0;
+  legacyVideo.play = () => {
+    videoPlayCalls++;
+    return Promise.resolve();
   };
-  const c1 = makeCard('night');
-  const c2 = makeCard('river');
-  const c3 = makeCard('street', 'night');
+  legacyCard.append(legacyVideo);
+  legacyGallery.append(legacyCard);
+  welcome.append(legacyGallery);
   root.append(welcome);
 
-  let ioCallback = null;
+  let ioInstances = 0;
+  let fetchCalls = 0;
+  let moInstances = 0;
+  let moDisconnects = 0;
   let moCallback = null;
-  class FakeIO {
-    constructor(cb) { ioCallback = cb; }
+  let moOptions = null;
+  class ForbiddenIO {
+    constructor() { ioInstances++; }
     observe() {}
   }
   class FakeMO {
-    constructor(cb) { moCallback = cb; }
-    observe() {}
-    disconnect() {}
+    constructor(cb) {
+      moInstances++;
+      moCallback = cb;
+    }
+    observe(_target, options) { moOptions = options; }
+    disconnect() { moDisconnects++; }
   }
-  const fakeWindow = {
-    addEventListener() {},
-    requestIdleCallback(fn) { fn(); },
-  };
-  const fakeMatchMedia = () => ({ matches: false, addEventListener() {} });
 
   await withGlobals({
     document: doc,
-    window: fakeWindow,
-    matchMedia: fakeMatchMedia,
-    IntersectionObserver: FakeIO,
+    IntersectionObserver: ForbiddenIO,
     MutationObserver: FakeMO,
-    navigator: { connection: { saveData: false } },
-    fetch: () => Promise.resolve({ ok: false }),
+    fetch: () => {
+      fetchCalls++;
+      return Promise.resolve({ ok: false });
+    },
   }, async () => {
-    bindHomeGallery(welcome);
-    assert.equal(c3.video.poster, 'poster-night.webp');
-
-    ioCallback([
-      { target: c1.card, isIntersecting: true },
-      { target: c2.card, isIntersecting: true },
-      { target: c3.card, isIntersecting: true },
-    ]);
-    assert.equal(c1.video.src, 'clip-night.webm');
-    assert.equal(c2.video.src, 'clip-river.webm');
-    assert.equal(c3.video.src, '');
-
-    welcome.hidden = true;
-    moCallback();
-    assert.equal(c1.video.src, '');
-    assert.equal(c2.video.src, '');
-    welcome.hidden = false;
+    assert.equal(bindHomeGallery(welcome), undefined);
+    assert.equal(ioInstances, 0);
+    assert.equal(fetchCalls, 0);
+    assert.equal(legacyVideo.src, '');
+    assert.equal(videoPlayCalls, 0);
 
     await import(`../src/home-shell.mjs?t=${Date.now()}`);
+    assert.equal(ioInstances, 0);
+    assert.equal(fetchCalls, 0);
+    assert.equal(moInstances, 0);
+    assert.equal(legacyVideo.src, '');
+    assert.equal(videoPlayCalls, 0);
+
+    // First early click queues once; duplicate early clicks do not create extra observers.
+    startBtn.click();
     startBtn.click();
     assert.equal(bootStatus.textContent, '正在准备街区…');
+    assert.equal(moInstances, 1);
+    assert.ok(moOptions.attributeFilter.includes('data-boot-state'));
+    assert.ok(moOptions.attributeFilter.includes('data-scene-ready'));
 
     let booted = 0;
+    startBtn.disabled = true;
     startBtn.onclick = () => { booted++; };
     moCallback();
+    assert.equal(booted, 0);
+    assert.equal(moDisconnects, 0);
+
+    startBtn.disabled = false;
+    welcome.dataset.bootState = 'ready';
+    welcome.dataset.sceneReady = 'true';
+    moCallback();
+    moCallback();
     assert.equal(booted, 1);
+    assert.equal(moDisconnects, 1);
   });
 });
 

@@ -373,7 +373,7 @@ const worker=template.replace("const VERSION = 'development'", "const VERSION = 
  .replaceAll(stylesheetPath,bundles?`'./styles.css?v=${bundles.cssHash}'`:stylesheetPath);
 if(worker===template||worker.includes('/* buildModules */'))throw Error('Missing service worker injection');
 await writeFile(resolve(out,'sw.js'),worker);
-if(bundles)buildInfo.cacheVersion=version;
+buildInfo.cacheVersion=version;
 await writeFile(resolve(out,'build-info.json'),JSON.stringify(buildInfo,null,2));
 const indexFile=resolve(out,'index.html');
 const html=await readFile(indexFile,'utf8');
