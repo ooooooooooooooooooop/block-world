@@ -213,10 +213,17 @@ export function createOnlineClient({ apiBaseUrl = '', fetcher = globalThis.fetch
     get linked() { return signedIn && Boolean(baseline); },
     get apiConfigured() { return Boolean(base); },
     async register({ username, password, inviteCode }, idempotencyKey = crypto.randomUUID()) {
-      return (await request('register', {
-        method: 'POST', token: '1', body: { username, password, inviteCode },
-        headers: { 'Idempotency-Key': idempotencyKey },
-      })).data;
+      if (authBusy || signedIn) throw failure('AUTH_BUSY');
+      authBusy = true;
+      authGeneration++;
+      try {
+        return (await request('register', {
+          method: 'POST', token: '1', body: { username, password, inviteCode },
+          headers: { 'Idempotency-Key': idempotencyKey },
+        })).data;
+      } finally {
+        authBusy = false;
+      }
     },
     async capabilities() {
       const options = {token:'1', signal:AbortSignal.timeout(8000)};

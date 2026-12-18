@@ -15,6 +15,7 @@ import { ACTIVITIES, CURRENCY, PRODUCTS, SHARED_MOBILITY_RATES } from '../src/ec
 import { ECONOMY_CODES } from '../src/economy-core.mjs';
 import { VEHICLE_CATALOG } from '../src/vehicle-contract.mjs';
 import { RENTAL_SHOPS } from '../src/rental-shop.mjs';
+import { FURNITURE_CATALOG } from '../src/home-furniture.mjs';
 import { ECONOMY_ACTIVITY_DESCRIPTIONS, ECONOMY_ERROR_MESSAGES, ECONOMY_PRODUCT_DESCRIPTIONS, formatCoins, formatEconomyError, VEHICLE_CATEGORY_LABELS } from '../src/economy-ui.mjs';
 
 const pack = name => readFile(new URL('../data/' + name + '.json', import.meta.url), 'utf8').then(JSON.parse);
@@ -320,4 +321,38 @@ test('account errors and the resend countdown switch language with the form', ()
     setLocale(DEFAULT_LOCALE);
     assert.equal(message`请在 ${12} 秒后重试`, '请在 12 秒后重试');
   } finally { setLocale(DEFAULT_LOCALE); }
+});
+
+test('English covers all 26 home furniture names, interactions, and shop labels without Han leakage', () => {
+  const entries = Object.values(FURNITURE_CATALOG);
+  assert.equal(entries.length, 26);
+  const shopLabels = ['小窝家具（26 件 · 1:1 长沙市价）', '已购置', '购置家具', '家具'];
+  try {
+    setLocale('en');
+    for (const label of shopLabels) {
+      assert.ok(EN[label], `missing EN furniture shop label: ${label}`);
+      const translated = t(label);
+      assert.notEqual(translated, label, `untranslated furniture shop label: ${label}`);
+      assert.doesNotMatch(translated, /[\u4e00-\u9fff]/, `Han leakage in shop label: ${translated}`);
+    }
+    for (const item of entries) {
+      assert.ok(EN[item.name], `missing EN furniture name: ${item.id} (${item.name})`);
+      const translatedName = t(item.name);
+      assert.notEqual(translatedName, item.name, `untranslated furniture name: ${item.id}`);
+      assert.doesNotMatch(translatedName, /[\u4e00-\u9fff]/, `Han leakage in furniture name: ${translatedName}`);
+      assert.doesNotMatch(item.category, /[\u4e00-\u9fff]/, `Han leakage in furniture category: ${item.category}`);
+      for (const inter of item.interactions) {
+        assert.ok(EN[inter.label], `missing EN furniture interaction: ${item.id} (${inter.label})`);
+        const translatedLabel = t(inter.label);
+        assert.notEqual(translatedLabel, inter.label, `untranslated furniture interaction: ${item.id}`);
+        assert.doesNotMatch(translatedLabel, /[\u4e00-\u9fff]/, `Han leakage in furniture interaction: ${translatedLabel}`);
+      }
+    }
+    setLocale(DEFAULT_LOCALE);
+    for (const item of entries) {
+      assert.equal(t(item.name), item.name);
+    }
+  } finally {
+    setLocale(DEFAULT_LOCALE);
+  }
 });

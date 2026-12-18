@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {DELIVERY_ROUTES} from '../src/delivery-routes.mjs';
 import {PRODUCTS} from '../src/economy-catalog.mjs';
-import {economyButton, ledger, withFishingBrowser} from './browser-fishing.mjs';
+import {economyButton, ledger, openStreetShop, reachStreetShop, withFishingBrowser} from './browser-fishing.mjs';
 
 const viewport = {width: 844, height: 390};
 const pickupRoute = DELIVERY_ROUTES.find(route => route.routeId === 'fuqing-street');
@@ -49,14 +49,81 @@ async function openLegacyPlayer(browser, baseUrl, errors, {mobile = false} = {})
         }, 'offline');
       };
     });
+  // Desktop uses a natural zero-balance legacy save (balance: 0);
+  // Mobile uses a pre-seeded high-balance dealership test save (120% of scooter price)
+  // to exercise dealership purchase, vehicle selection, and mobile riding/HUD layout.
   }, {pickup: pickupRoute.pickup, balance: mobile ? Math.ceil(PRODUCTS.scooter.price * 1.2) : 0});
   await page.unroute(fixtureUrl);
   await page.goto(new URL('?debug=1', baseUrl).href);
   await page.locator('#welcome[data-boot-state="ready"]').waitFor({timeout: 120_000});
   await page.locator('#start-button').click();
+  const editorVisible = await page.locator('#character-editor').isVisible().catch(() => false);
+  if (editorVisible) {
+    await page.locator('#character-next').click();
+    await page.locator('#character-nickname').fill('骑手');
+    await page.locator('#character-confirm').click();
+  }
   await page.locator('#topbar').waitFor();
+  await page.locator('#phone-toggle').waitFor();
   await page.waitForFunction(() => !window.__game.world.getState().loading);
+  await page.evaluate(() => window.__game.setTestTime(13));
   return page;
+}
+
+async function openPhoneApp(page, appId, {tap = false} = {}) {
+  const trigger = loc => (tap ? loc.tap() : loc.click());
+  const shell = page.locator('#smartphone-shell');
+  if (!await shell.isVisible()) await trigger(page.locator('#phone-toggle'));
+  await shell.waitFor();
+  await trigger(shell.locator(`[data-phone-app="${appId}"]`));
+}
+
+async function toggleRideViaPhone(page, {tap = false} = {}) {
+  const trigger = loc => (tap ? loc.tap() : loc.click());
+  await openPhoneApp(page, 'shared-ride', {tap});
+  const rideBtn = page.locator('#phone-app-content [data-mobility-action="ride"]');
+  await rideBtn.waitFor();
+  await trigger(rideBtn);
+}
+
+async function openDealershipShop(page, venueId = 'taiping-dealership', {tap = false} = {}) {
+  const trigger = loc => (tap ? loc.tap() : loc.click());
+  const reached = await page.evaluate(async id => {
+    const {VENUES} = await import('/src/venue-registry.mjs');
+    const venue = VENUES.find(v => v.id === id);
+    if (!venue) return null;
+    const {world} = window.__game;
+    const ok = await world.restore({x: venue.door.x, z: venue.door.z, yaw: venue.door.yaw});
+    return ok ? {portalId: venue.portalId} : null;
+  }, venueId);
+  assert.ok(reached, `could not reach dealership door ${venueId}`);
+  await page.waitForFunction(() => !window.__game.world.getState().loading);
+  const enterBtn = page.locator('#street-life-actions [data-street-action="venue-enter"]');
+  await enterBtn.waitFor();
+  await trigger(enterBtn);
+  await page.waitForFunction(() => Boolean(window.__game.world.getVenueInteraction?.()?.inside));
+  const atCounter = await page.evaluate(() => {
+    const {world} = window.__game;
+    for (let step = 0; step < 240; step++) {
+      const vi = world.getVenueInteraction?.();
+      if (vi?.station) return true;
+      const target = vi?.venue?.stations?.[0]?.position;
+      const pos = vi?.position;
+      if (!target || !pos) break;
+      const dx = target.x - pos.x, dz = target.z - pos.z;
+      const command = {
+        forward: dz < -0.1 ? 1 : dz > 0.1 ? -1 : 0,
+        right: dx > 0.1 ? 1 : dx < -0.1 ? -1 : 0,
+      };
+      world.update(0.05, command, false);
+    }
+    return Boolean(world.getVenueInteraction?.()?.station);
+  });
+  assert.ok(atCounter, `could not reach sales counter inside ${venueId}`);
+  const serviceBtn = page.locator('#street-life-actions [data-street-action="venue-service"]');
+  await serviceBtn.waitFor();
+  await trigger(serviceBtn);
+  await page.locator('#shop-panel').waitFor();
 }
 
 async function waitForRide(page, kind) {
@@ -78,38 +145,46 @@ async function checkDesktop(browser, baseUrl, errors) {
   const page = await openLegacyPlayer(browser, baseUrl, errors);
   try {
     assert.equal(await page.evaluate(() => window.__game.world.getState().mobility.distanceRidden), 23);
-    await page.locator('#bike-button').click();
-    await waitForRide(page, 'bike');
     assert.equal((await ledger(page)).balance, 0);
+    await page.keyboard.press('r');
+    assert.equal(await page.evaluate(() => window.__game.world.getState().mobility.mode), 'walk');
 
-    await page.locator('#shop-button').click();
+    await reachStreetShop(page, 'wuyi-tea');
+    await openStreetShop(page, 'milk-tea');
     const bike = page.locator('#vehicle-picker article[data-sku="bike"]');
-    assert.equal(await bike.locator('.economy-price').innerText(), '免费');
+    assert.equal(await bike.locator('.economy-price').count(), 0);
     assert.equal(await bike.getByRole('button').getAttribute('aria-pressed'), 'true');
-    assert.equal(await page.locator('#vehicle-picker article[data-sku="scooter"] h3').innerText(), '电驴');
+    assert.equal(await page.locator('#vehicle-picker article[data-sku="scooter"] h3').innerText(), PRODUCTS.scooter.name);
     const parts = page.locator('#vehicle-preview article');
-    assert.equal(await parts.count(), 7);
-    assert.equal(new Set(await parts.evaluateAll(cards => cards.map(card => card.dataset.sku))).size, 7);
+    assert.equal(await parts.count(), 9);
+    assert.equal(new Set(await parts.evaluateAll(cards => cards.map(card => card.dataset.sku))).size, 9);
     assert.deepEqual((await parts.locator('.economy-badge').allTextContents()).sort(),
-      ['车漆', '车漆', '喇叭', '车尾', '车尾', '车头', '挡风'].sort());
+      ['车漆', '车漆', '喇叭', '车尾', '车尾', '车头', '挡风', '轮胎', '后悬挂'].sort());
     const shop = page.locator('#shop-panel');
     assert.match(await shop.innerText(), /鲜奶茶/);
     assert.doesNotMatch(await shop.innerText(), /热奶茶/);
     for (const id of frozenIds) assert.equal(await page.locator(`#${id}`).count(), 1, id);
     await shop.locator('[data-close]').click();
 
-    await page.locator('#settings-button').click();
+    await openPhoneApp(page, 'settings');
+    await page.locator('#phone-app-content button').first().click();
     await page.locator('#language-setting').selectOption('en');
     assert.equal(await page.locator('html').getAttribute('lang'), 'en');
     await page.locator('#settings-panel [data-close]').click();
-    await page.locator('#shop-button').click();
+    await openStreetShop(page, 'milk-tea');
     assert.match(await shop.innerText(), /Electric scooter/);
     assert.match(await shop.innerText(), /Fresh Milk Tea/);
     await assertNoHan(page, '#shop-panel');
     await shop.locator('[data-close]').click();
 
+    await page.evaluate(async pickup => {
+      await window.__game.world.restore({x: pickup.x, y: pickup.y, z: pickup.z, yaw: 0});
+    }, pickupRoute.pickup);
+    await page.waitForFunction(() => !window.__game.world.getState().loading);
+
+    await openPhoneApp(page, 'delivery');
     const toggle = page.locator('#delivery-toggle');
-    await toggle.click();
+    if (!await page.locator('#delivery-details').isVisible()) await toggle.click();
     const offers = page.locator('#delivery-offers [data-delivery-route]');
     assert.equal(await offers.count(), DELIVERY_ROUTES.length);
     const offer = page.locator(`[data-delivery-route="${pickupRoute.routeId}"]`);
@@ -124,7 +199,7 @@ async function checkDesktop(browser, baseUrl, errors) {
     const active = (await ledger(page)).delivery;
     assert.equal(active.status, 'active');
     assert.equal(active.routeId, pickupRoute.routeId);
-    await toggle.click();
+    if (!await page.locator('#delivery-details').isVisible()) await toggle.click();
     await assertNoHan(page, '#delivery-board');
     await page.locator('#delivery-cancel').click();
     await status.waitFor({state: 'hidden'});
@@ -132,20 +207,24 @@ async function checkDesktop(browser, baseUrl, errors) {
     assert.deepEqual(after.delivery, {...active, status: 'cancelled'});
     assert.equal(after.balance, before.balance);
     assert.deepEqual(after.settlements, before.settlements);
-    await toggle.click();
+    if (!await page.locator('#delivery-details').isVisible()) await toggle.click();
     await offer.waitFor();
     assert.ok(await offer.isEnabled(), 'the cancelled order should be available again');
-    console.log('PASS desktop: legacy free bike, 7 parts in 5 slots, fresh milk tea, English shop/delivery, 10 unique IDs, IndexedDB accept/cancel');
+    await page.keyboard.press('Escape');
+    console.log('PASS desktop: legacy free bike, 9 parts in 7 slots, fresh milk tea, English shop/delivery, 10 unique IDs, IndexedDB accept/cancel');
   } finally {
     await page.context().close();
   }
 }
 
-async function checkLandscapeLayout(page, insets, maxArea) {
-  const layout = await page.evaluate(() => {
-    const groups = ['#topbar', '#minimap-button', '#toolbar', '#touch-move', '#touch-look', '#touch-actions', '#delivery-board'];
+async function checkLandscapeLayout(page, insets, maxArea, {phoneOpen = false} = {}) {
+  const layout = await page.evaluate(phoneOpen => {
+    const groups = phoneOpen
+      ? ['#topbar', '#hud-balance', '#hud-sound-button', '#smartphone-shell']
+      : ['#topbar', '#hud-balance', '#hud-sound-button', '#phone-toggle', '#touch-move', '#touch-actions'];
     const bounds = selector => document.querySelector(selector).getBoundingClientRect().toJSON();
-    const controls = ['#touch-brake', '#touch-wheelie', '#delivery-toggle'].map(selector => {
+    const controlSelectors = phoneOpen ? ['#delivery-toggle'] : ['#touch-brake', '#touch-wheelie', '#phone-toggle'];
+    const controls = controlSelectors.map(selector => {
       const rect = bounds(selector);
       const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
       return {selector, rect, reachable: Boolean(hit?.closest(selector))};
@@ -154,7 +233,7 @@ async function checkLandscapeLayout(page, insets, maxArea) {
       width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth,
       groups: groups.map(selector => ({selector, rect: bounds(selector)})), controls,
     };
-  });
+  }, phoneOpen);
   assert.deepEqual({width: layout.width, height: layout.height}, viewport);
   assert.ok(layout.scrollWidth <= layout.width, 'landscape must not scroll horizontally');
   const groups = layout.groups;
@@ -183,21 +262,56 @@ async function checkMobile(browser, baseUrl, errors) {
     const insets = {top: 12, right: 36, bottom: 16, left: 36};
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Emulation.setSafeAreaInsetsOverride', {insets});
-    await page.locator('#shop-button').tap();
+    await openDealershipShop(page, 'taiping-dealership', {tap: true});
     await economyButton(page, 'shop-panel', 'purchase', 'scooter').tap();
+    await page.waitForFunction(async () => {
+      const {openEconomyStore} = await import('/src/economy-store.mjs');
+      const store = openEconomyStore();
+      try {
+        const res = await store.snapshot();
+        return res.ok && (res.snapshot.inventory?.scooter ?? 0) >= 1;
+      } finally { store.close(); }
+    });
     const choose = economyButton(page, 'shop-panel', 'select-vehicle', 'scooter');
     await choose.tap();
     await page.locator('#vehicle-picker [data-sku="scooter"][aria-pressed="true"]').waitFor();
     await page.locator('#shop-panel [data-close]').tap();
-    await page.locator('#touch-bike').tap();
+    const atExit = await page.evaluate(() => {
+      const {world} = window.__game;
+      for (let step = 0; step < 240; step++) {
+        const vi = world.getVenueInteraction?.();
+        if (!vi?.inside || vi.atExit) return true;
+        const target = vi.venue?.interior?.entrance;
+        const pos = vi.position;
+        if (!target || !pos) break;
+        const dx = target.x - pos.x, dz = target.z - pos.z;
+        world.update(0.05, {
+          forward: dz < -0.1 ? 1 : dz > 0.1 ? -1 : 0,
+          right: dx > 0.1 ? 1 : dx < -0.1 ? -1 : 0,
+        }, false);
+      }
+      return Boolean(window.__game.world.getVenueInteraction?.()?.atExit);
+    });
+    assert.ok(atExit, 'could not return to taiping-dealership exit');
+    await page.evaluate(() => window.__game.world.exitVenue());
+    await page.waitForFunction(() => !window.__game.world.getVenueInteraction?.()?.inside);
+    await openPhoneApp(page, 'shared-ride', {tap: true});
+    const pickupBtn = page.locator('#phone-app-content [data-mobility-action="dealer-pickup"]');
+    const rideBtn = page.locator('#phone-app-content [data-mobility-action="ride"]');
+    if (await pickupBtn.isVisible() && await pickupBtn.isEnabled()) {
+      await pickupBtn.tap();
+    } else {
+      await rideBtn.tap();
+    }
     await waitForRide(page, 'scooter');
     await page.locator('#touch-brake').waitFor();
     await page.locator('#touch-wheelie').waitFor();
     const collapsed = await checkLandscapeLayout(page, insets, 0.25);
-    await page.locator('#delivery-toggle').tap();
+    await openPhoneApp(page, 'delivery', {tap: true});
+    if (!await page.locator('#delivery-details').isVisible()) await page.locator('#delivery-toggle').tap();
     await page.locator('#delivery-details').waitFor();
-    const expanded = await checkLandscapeLayout(page, insets, 0.45);
-    console.log(`PASS mobile: 844×390 touch scooter, unobstructed 44px brake/wheelie; safe-area HUD coverage ${collapsed}% collapsed/ ${expanded}% expanded (limits 25%/45%)`);
+    const expanded = await checkLandscapeLayout(page, insets, 0.45, {phoneOpen: true});
+    console.log(`PASS mobile: 844×390 touch scooter, unobstructed 44px brake/wheelie/phone; safe-area HUD coverage ${collapsed}% collapsed/ ${expanded}% expanded (limits 25%/45%)`);
   } finally {
     await page.context().close();
   }

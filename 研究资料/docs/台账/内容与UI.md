@@ -621,3 +621,22 @@
     - 手机 `390×844`：`<canvas id="world">` 真实渲染（`259,033 B`），`#hud-sound-button` 可见（`90×34`）且点击切换有效（`aria-checked: false -> true`，`data-sound-state: off -> on`）。
 - **待全量复跑项（本单未执行）**：
   - 全量 `npm test`（预计约 28 分钟）与 `npm run verify`（含全量单测），待主控后续通过脱离长任务执行全量回归验收。
+
+
+## R193 Wave 13 真机玩家旅程 E2E 适配与四套件实跑验收（WP13-09 及返修复跑）（2026-12-18 / 2026-12-19）
+
+- **范围与约束**：仅适配 4 套真实浏览器 E2E 测试套件（[browser-account-auth.mjs](../../方块长沙/tests/browser-account-auth.mjs)、[browser-economy.mjs](../../方块长沙/tests/browser-economy.mjs)、[browser-fishing.mjs](../../方块长沙/tests/browser-fishing.mjs)、[browser-scooter.mjs](../../方块长沙/tests/browser-scooter.mjs)）至现行 V2 两步建角（`#start-button` → `#character-next` → `#character-nickname` → `#character-confirm`）与智能手机 `#phone-toggle` / 实景门店交互契约；严守不修改 `src/`、`server/`、`index.html`、`styles.css`、`sw.js`。测试路线明确区分：**自然路径**（`account-auth`、`economy`、`fishing` 以及 `scooter` 桌面端均从零余额自然起手）与 **预置高余额车行测试档**（`scooter` 移动端 `844×390` 为直测车行购车/选车/骑行与横屏安全区布局，在测试前置存档中显式预置 `120%` 车价余额）。
+- **真实 Chromium 实跑结果（`chromium-1255`，SwiftShader，`dist/` 最新构建产物，含 WP13-B1 家具英文词条与 WP13-B2 产品断点修复）**：
+  - **`account-auth`（[browser-account-auth.mjs](../../方块长沙/tests/browser-account-auth.mjs)）**：**PASS**（退出码 `0`，耗时 `40.2s`）。
+    - 根因诊断：原 `:260` 超时属**测试契约问题**——`:259` 提交过期码 `999999` 触发 `EMAIL_CODE_EXPIRED` 后，产品代码 [lan-panel.mjs](../../方块长沙/src/lan-panel.mjs) `:431-434` 按预期清空了失效 `challengeId`，而旧测试未等待 2s 冷却重发验证码即提交 `000042`，被客户端 `:553` 拦截（`请先发送验证码。`），未发出第 3 次 `POST /v1/email/reset-password`。修复测试重发流程后全项通过（4 组视口中英文/无横向溢出/44px 触控/16px 输入、密码/旧号绑邮/邀请注册/恢复码复制/密码重置、Google/GitHub OAuth 303 回调与 CSRF 登出、SW 缓存隔离、离线零鉴权流量）。
+  - **`economy`（[browser-economy.mjs](../../方块长沙/tests/browser-economy.mjs)）**：**PASS**（退出码 `0`，耗时 `138.1s`，自然零余额路径）。
+    - 已实测 PASS 项：中英文两步建角、`wuyi-tea` 实景开店校验、显式断言 `trick-start` HUD 按钮已按 `8ccfb005` 设计移除、`taiping-tofu` 真实出餐挣币（含端碗行走）、购齐全部 8 件街头玩具与 5 件付费钓具、验证跨门店购 `scooter-rental` 被拦截后进 `taiping-dealership` 实购 `scooter-rental` 并恢复禁用断言（`'无需租用'`）、走回门口 `interior.entrance` 离店、`#phone-toggle` → `bag` 背包 SKU 精确集合匹配与全部 8 件玩具特效（穿戴/彩纸泡泡粒子/喇叭冷却/饮品状态）、`#phone-toggle` → `friends` + `#confirm-dialog-accept` 双人入房并在 `wuyi-tea:stool:0/1` 落座（WP13-B2 修复 `wuyi-fashion` 屏蔽后通过）、零拍照/零控制台与 WebGL 错误。
+    - 尚存阻塞：无。
+  - **`scooter`（[browser-scooter.mjs](../../方块长沙/tests/browser-scooter.mjs)）**：**FAIL（尚存 1 项真实移动端弹窗布局重叠阻塞，退出码 `1`，耗时 `109.2s`）**。
+    - 已实测 PASS 项：
+      - **自然零余额路径（桌面端）**：旧存档恢复（`distanceRidden === 23`、`balance === 0`）、离桩按 `R` 拒绝空中召唤单车、`wuyi-tea` 实景商店校验（免费单车、`野路·打工电驴`、7 槽位 9 件改装件、`鲜奶茶`/无 `热奶茶`、10 项冻结 DOM ID）、`#phone-toggle` → `settings` 切换英文与 `assertNoHan('#shop-panel')` 通过（WP13-B1 已补齐 26 件家具英文词条）、`fuqing-street` 配送接单与取消。
+      - **预置高余额车行测试档（移动端 `844×390`，`120%` 车价余额）**：进入 `taiping-dealership` 柜台购买 `scooter` 并恢复选车断言（`select-vehicle` → `#vehicle-picker [data-sku="scooter"][aria-pressed="true"]`，WP13-B2 修复室内拦截后通过）、走回门口 `interior.entrance` 离店、通过手机 `shared-ride` 骑上 `scooter`、`#touch-brake`/`#touch-wheelie`/`#phone-toggle` 无遮挡且收起态安全区 HUD 面积占比 `<=25%`。
+    - 尚存阻塞（真实产品布局缺陷）：移动端 `844×390` 横屏展开手机 `delivery` 详情后执行展开态布局校验（`checkLandscapeLayout(..., {phoneOpen: true})`）时，模态弹窗 `#smartphone-shell`（`top:36..374, left:464..808`）与右上角余额角标 `#hud-balance`（`top:12..46.25, left:730.5..808`）在 `y=36..46.25` 重叠约 `10.25px`。
+  - **`fishing`（[browser-fishing.mjs](../../方块长沙/tests/browser-fishing.mjs)）**：**PASS**（退出码 `0`，耗时 `253.1s`，自然零余额路径）。
+    - 已实测 PASS 项：V2 两步建角、到达 `dufu-fishing` 岸边、`balance === 0` 与空鱼篓校验、按住并松开 `E` 触发 `beginFishingCast`（`requirePaidGear: true`）拦截并弹出 `'请在街边商铺备好鱼竿和鱼饵，再到江边抛竿。'` 提示、`taiping-tofu` 挣币 75 币、`wuyi-tea` 购置并装备 `bamboo-rod`（45 币）与 `plain-bait-pack`（10 币，20 份）、回 `dufu-fishing` 短/长蓄力抛竿与 `missed-bite`/`line-snap`/`hook-slip` 三种逃逸、起鱼入篓与刷新重载一致性、放生与防重放、按 V2 鱼市估价 `quoteFishSale` 卖鱼挣币购买并装备 `elastic-rod` + `quick-bait`、下一竿消耗鱼饵与咬钩校验，0 错误。
+    - 附记（非阻塞产品细节）：[world.mjs](../../方块长沙/src/world.mjs) `:6477` 在 `beginFishingCast` 被 `INSUFFICIENT_STOCK` 拒绝后仅清空 `fishingCast=null`，未同步将 `river.phase` 从 `'charging'` 复位回 `'idle'`（离岸后恢复）。

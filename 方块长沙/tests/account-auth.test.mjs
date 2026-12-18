@@ -314,7 +314,12 @@ test('email capability, legacy registration switch, expected origins and CSRF ar
   const api = await fixture(t, { email: null, oauth: { publicOrigin: 'http://play.example.test' },
     serviceOptions: { legacyUsernameRegistrationEnabled: false } });
   const capabilities = await api.request('/api/account/capabilities');
-  assert.deepEqual(capabilities.body, { emailCodeEnabled: false, oauth: { google: false, github: false }, registrationMode: 'open' });
+  assert.deepEqual(capabilities.body, {
+    emailCodeEnabled: false,
+    usernameRegisterEnabled: false,
+    oauth: { google: false, github: false },
+    registrationMode: 'open',
+  });
   assert.deepEqual((await api.get('capabilities')).body, capabilities.body);
   assert.equal((await api.send('resident@example.test')).body.code, 'EMAIL_CODE_DISABLED');
   assert.equal((await api.send('resident@example.test')).status, 503);

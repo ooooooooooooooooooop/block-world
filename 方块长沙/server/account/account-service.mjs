@@ -493,7 +493,9 @@ export function createAccountService({
     register, login, logout, getSession, restoreWithRecoveryCode, getProfile, putProfile,
     issueCityTicket, getPublicKeyPem: () => publicKeyPem, configureRegistration, getRegistrationConfig,
     getCapabilities: () => ({
-      emailCodeEnabled: emailAuth.enabled, oauth: { ...oauth.capabilities },
+      emailCodeEnabled: emailAuth.enabled,
+      usernameRegisterEnabled: Boolean(legacyUsernameRegistrationEnabled),
+      oauth: { ...oauth.capabilities },
       registrationMode: getRegistrationConfig().mode,
     }),
     getMailMetrics: () => ({ ...emailAuth.metrics }),

@@ -45,7 +45,31 @@ export function resolvePlaywrightPath() {
     }
   }
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  return candidates[0]?.path || '';
+  if (candidates[0]?.path) return candidates[0].path;
+
+  // Fall back to Playwright bundled inside locally installed Electron / IDE apps
+  // (e.g. Antigravity IDE on Windows/macOS/Linux).
+  const appRoots = [
+    process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Programs'),
+    process.env.ProgramFiles,
+    process.env['ProgramFiles(x86)'],
+    process.platform === 'darwin' ? '/Applications' : null,
+  ].filter(Boolean);
+  const ideAppNames = ['Antigravity IDE', 'Antigravity'];
+  const bundledCandidates = [];
+  for (const root of new Set(appRoots)) {
+    for (const appName of ideAppNames) {
+      const candidate = process.platform === 'darwin'
+        ? join(root, `${appName}.app`, 'Contents', 'Resources', 'app', 'node_modules', 'playwright')
+        : join(root, appName, 'resources', 'app', 'node_modules', 'playwright');
+      if (existsSync(join(candidate, 'package.json'))) {
+        const mtimeMs = statSync(candidate).mtimeMs;
+        bundledCandidates.push({ path: candidate, mtimeMs });
+      }
+    }
+  }
+  bundledCandidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return bundledCandidates[0]?.path || '';
 }
 
 export function resolveChromiumPath() {

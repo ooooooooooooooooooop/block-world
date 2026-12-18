@@ -285,10 +285,13 @@ test('world.interact() maps all 8 Changsha OSM building archetypes into 3D multi
         res.addEventListener('dispose', () => { disposedCount += 1; });
       }
 
-      // Advance past door cooldown and exit; verify GPU resources are released.
+      // Advance past door cooldown and exit; verify GPU resources are released and outdoor door prompt is ready.
       clockOffsetMs += 600;
       assert.equal(world.exitVenue(), true, `${expectedArchetype}: exitVenue() must succeed`);
-      assert.equal(world.getVenueInteraction(), null, `${expectedArchetype}: must be outside after exitVenue()`);
+      const afterExit = world.getVenueInteraction();
+      assert.ok(afterExit, `${expectedArchetype}: standing outside enterable OSM building should expose outdoor door prompt`);
+      assert.equal(afterExit.inside, false, `${expectedArchetype}: must be outside after exitVenue()`);
+      assert.equal(afterExit.venue.archetypeId, expectedArchetype);
       assert.equal(
         disposedCount,
         expectedDisposals,
@@ -338,6 +341,168 @@ test('world.interact() ignores unnamed or >18m distant OSM buildings', async (t)
   assert.equal(result.found, false);
   assert.notEqual(result.venueEntered, true);
   assert.equal(world.getVenueInteraction(), null);
+});
+
+test('WP13-06 回归：8 类可进入 OSM 建筑室外 getVenueInteraction 返回推门候选，通过 portalId 连续进出恢复位置与朝向', async (t) => {
+  const { canvas, sourceModelFactory } = setupMockDom(t);
+  const originalNow = performance.now.bind(performance);
+  let clockOffsetMs = 0;
+  performance.now = () => originalNow() + clockOffsetMs;
+  t.after(() => {
+    performance.now = originalNow;
+  });
+
+  for (const { expectedArchetype, building } of ARCHETYPE_CASES) {
+    const world = await createWorld({
+      canvas,
+      manifest: {
+        schemaVersion: 1,
+        chunkSize: 128,
+        start: { x: 42, z: 64 },
+        chunks: { '0_0': makeTile(0, 0, 10, [building]) },
+      },
+      rendererFactory: () => createCapturingRenderer(),
+      sourceModelFactory,
+      useWorker: false,
+      useSlicedPipeline: false,
+    });
+
+    try {
+      const before = world.getState();
+      // 室外靠近可进入 OSM 建筑时，getVenueInteraction() 必须返回推门进入候选
+      const outdoorPortal = world.getVenueInteraction();
+      assert.ok(outdoorPortal, `${expectedArchetype}: outdoor getVenueInteraction() must return candidate`);
+      assert.equal(outdoorPortal.inside, false);
+      assert.equal(outdoorPortal.venue.archetypeId, expectedArchetype);
+      assert.equal(outdoorPortal.venue.name, building.name);
+      assert.ok(outdoorPortal.venue.portalId.startsWith('venue:osm-'));
+
+      // 模拟键盘 E / 触屏互动调用 world.enterVenue(portal.venue.portalId) 连续进出 2 次
+      for (let round = 1; round <= 2; round += 1) {
+        const portal = world.getVenueInteraction();
+        assert.equal(portal?.inside, false, `${expectedArchetype} round ${round}: must be outside before enter`);
+        assert.equal(
+          world.enterVenue(portal.venue.portalId),
+          true,
+          `${expectedArchetype} round ${round}: enterVenue(portalId) must succeed`,
+        );
+        const inside = world.getVenueInteraction();
+        assert.equal(inside?.inside, true, `${expectedArchetype} round ${round}: must be inside`);
+        assert.equal(inside?.venue?.archetypeId, expectedArchetype);
+
+        clockOffsetMs += 600;
+        assert.equal(world.exitVenue(), true, `${expectedArchetype} round ${round}: exitVenue() must succeed`);
+        const after = world.getState();
+        assert.ok(Math.abs(after.x - before.x) < 0.05, `${expectedArchetype} round ${round}: x must restore`);
+        assert.ok(Math.abs(after.z - before.z) < 0.05, `${expectedArchetype} round ${round}: z must restore`);
+        assert.ok(Math.abs(after.yaw - before.yaw) < 1e-6, `${expectedArchetype} round ${round}: yaw must restore`);
+        clockOffsetMs += 600;
+      }
+    } finally {
+      world.dispose();
+    }
+  }
+});
+
+test('WP13-06 回归：不可进入 OSM 建筑（无名/超距/废墟/变电站/私有/自定义拒绝）与摄影模式不返回无效推门提示', async (t) => {
+  const { canvas, sourceModelFactory } = setupMockDom(t);
+  const nonEnterableCases = [
+    {
+      label: 'ruins',
+      building: {
+        id: '800301',
+        name: '废弃老厂房遗迹',
+        height: 6,
+        polygon: makeRectPolygon(52, 64, 10, 8),
+        assetSource: { schemaVersion: 1, key: 'way/800301', tags: { building: 'ruins' } },
+      },
+    },
+    {
+      label: 'transformer_tower',
+      building: {
+        id: '800302',
+        name: '配电房变电站',
+        height: 5,
+        polygon: makeRectPolygon(52, 64, 6, 6),
+        assetSource: { schemaVersion: 1, key: 'way/800302', tags: { building: 'transformer_tower' } },
+      },
+    },
+    {
+      label: 'construction',
+      building: {
+        id: '800303',
+        name: '在建工地围挡',
+        height: 8,
+        polygon: makeRectPolygon(52, 64, 8, 8),
+        assetSource: { schemaVersion: 1, key: 'way/800303', tags: { building: 'construction' } },
+      },
+    },
+  ];
+
+  for (const { label, building } of nonEnterableCases) {
+    const world = await createWorld({
+      canvas,
+      manifest: {
+        schemaVersion: 1,
+        chunkSize: 128,
+        start: { x: 42, z: 64 },
+        chunks: { '0_0': makeTile(0, 0, 10, [building]) },
+      },
+      rendererFactory: () => createCapturingRenderer(),
+      sourceModelFactory,
+      useWorker: false,
+      useSlicedPipeline: false,
+    });
+    try {
+      assert.equal(world.getVenueInteraction(), null, `${label}: non-enterable building must not return door prompt`);
+    } finally {
+      world.dispose();
+    }
+  }
+
+  // 自定义 resolveArchetype 返回 null 时也必须不返回提示；摄影模式下应抑制室外推门提示
+  const suppressedWorld = await createWorld({
+    canvas,
+    manifest: {
+      schemaVersion: 1,
+      chunkSize: 128,
+      start: { x: 42, z: 64 },
+      chunks: { '0_0': makeTile(0, 0, 10, [ARCHETYPE_CASES[0].building]) },
+    },
+    rendererFactory: () => createCapturingRenderer(),
+    sourceModelFactory,
+    useWorker: false,
+    useSlicedPipeline: false,
+    venueSessionOptions: { resolveArchetype: () => null },
+  });
+  try {
+    assert.equal(suppressedWorld.getVenueInteraction(), null, 'resolveArchetype returning null must suppress prompt');
+  } finally {
+    suppressedWorld.dispose();
+  }
+
+  const photoWorld = await createWorld({
+    canvas,
+    manifest: {
+      schemaVersion: 1,
+      chunkSize: 128,
+      start: { x: 42, z: 64 },
+      chunks: { '0_0': makeTile(0, 0, 10, [ARCHETYPE_CASES[0].building]) },
+    },
+    rendererFactory: () => createCapturingRenderer(),
+    sourceModelFactory,
+    useWorker: false,
+    useSlicedPipeline: false,
+  });
+  try {
+    assert.ok(photoWorld.getVenueInteraction(), 'normal mode should see outdoor OSM door prompt');
+    photoWorld.setPhotoMode(true);
+    assert.equal(photoWorld.getVenueInteraction(), null, 'photo mode must suppress outdoor OSM door prompt');
+    photoWorld.setPhotoMode(false);
+    assert.ok(photoWorld.getVenueInteraction(), 'leaving photo mode should restore outdoor OSM door prompt');
+  } finally {
+    photoWorld.dispose();
+  }
 });
 
 test('static guard: world.mjs imports createOsmBuildingVenueSpec and preserves zero PointLight / zero rAF', async () => {

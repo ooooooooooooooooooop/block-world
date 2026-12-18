@@ -10,7 +10,7 @@ import {
 import { canCarryDelivery, quoteDeliveryRoute } from './delivery-routes.mjs';
 import { normalizeDeliveryOrder, validateDeliveryOrderInput } from './delivery.mjs';
 import { STARTER_PHONE_ID } from './phone-catalog.mjs';
-import { FISH_SALE_ACTIVITY_ID, FISH_SALE_PREFIX, quoteCatch, quoteFishMarketV2 } from './fish-market.mjs';
+import { FISH_SALE_ACTIVITY_ID, FISH_SALE_PREFIX, quoteCatch, quoteFishMarketV2, quoteFishSale } from './fish-market.mjs';
 import { FISHING_CATCH_POOL_V2 } from './fishing-catalog.mjs';
 import { advanceNightMarketPickup, quoteNightMarketOrder, recordNightMarketPickup } from './night-market.mjs';
 import { quoteMilkTeaOrder } from './changsha-milktea.mjs';
@@ -565,7 +565,8 @@ export function purchase(state, input, pricingContext) {
   if (sku === DEFAULT_FISHING_LOADOUT.rodSku || sku === DEFAULT_FISHING_LOADOUT.baitSku || sku === STARTER_PHONE_ID) {
     return economyResult(C.ALREADY_OWNED, state);
   }
-  if (product.kind !== 'consumable' && product.kind !== 'fishing-bait') {
+  const isRentalRod = sku === FISHING_ROD_RENTAL_SKU || product.isRental === true;
+  if (product.kind !== 'consumable' && product.kind !== 'fishing-bait' && !isRentalRod) {
     if (stock > 0) return economyResult(C.ALREADY_OWNED, state);
     if (quantity !== 1) return economyResult(C.INVALID_QUANTITY, state);
   }
@@ -1100,8 +1101,7 @@ export function sellCatch(state, input, pricingContext) {
     return economyResult(C.CATCH_NOT_IN_BASKET, state);
   }
   const fish = state.fishBasket[catchId];
-  const amount = receipt.ruleVersion === 2 || pricingContext?.shopId === 'dufu-fishing'
-    ? quoteFishMarketV2(fish) : quoteCatch(fish, pricingContext);
+  const amount = quoteFishSale(fish, pricingContext, { ruleVersion: receipt.ruleVersion });
   if (amount === null) return economyResult(C.INVALID_CATCH, state);
   if (expectedUnitPrice !== undefined && expectedUnitPrice !== amount) {
     return economyResult(C.QUOTE_CHANGED, state);

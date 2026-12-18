@@ -108,12 +108,28 @@ try {
   const world = async () => {
     await page.waitForFunction(() => {
       if (document.querySelector('#loading > strong')?.textContent === '城市暂未准备好') return true;
+      const welcome = document.getElementById('welcome');
       const world = window.__game?.world;
       const state = world?.getState();
-      return state && !state.loading && !state.blocked && state.activeChunks > 1 && world.getStandingSupport(state);
+      return welcome?.dataset?.bootState === 'ready' && state && !state.loading && !state.blocked && state.activeChunks > 0;
     });
     assert.ok(await page.evaluate(() => window.__game !== undefined));
     await page.locator('#welcome').waitFor();
+  };
+  const assertStandingSupport = async () => {
+    await page.waitForFunction(() => {
+      const world = window.__game?.world;
+      const state = world?.getState();
+      return Boolean(state && !state.loading && !state.blocked && world.getStandingSupport(state));
+    });
+  };
+  const openPhoneApp = async appId => {
+    await page.locator('#phone-toggle').click();
+    await page.locator(`#smartphone-shell [data-phone-app="${appId}"]`).click();
+  };
+  const openSettings = async () => {
+    await openPhoneApp('settings');
+    await page.locator('#phone-app-content button').first().click();
   };
   const close = id => page.locator(`[data-close="${id}"]`).click();
   const capture = async () => {
@@ -195,7 +211,7 @@ try {
   };
   const buyInShop = async (sku, expectedPrice) => {
     const beforeBalance = Number(await page.locator('#wallet-balance').textContent());
-    await page.locator('#shop-button').click();
+    await openPhoneApp('garage');
     await page.locator('#shop-panel').waitFor({state: 'visible'});
     const btn = page.locator(`#shop-panel [data-economy-action="purchase"][data-sku="${sku}"]`);
     await btn.waitFor({state: 'visible'});
@@ -206,7 +222,7 @@ try {
     await page.locator('#shop-panel').waitFor({state: 'hidden'});
   };
   const actInInventory = async (action, sku) => {
-    await page.locator('#inventory-button').click();
+    await openPhoneApp('bag');
     await page.locator('#inventory-panel').waitFor({state: 'visible'});
     const btn = page.locator(`#inventory-panel [data-economy-action="${action}"][data-sku="${sku}"]`);
     await btn.waitFor({state: 'visible'});
@@ -257,14 +273,25 @@ try {
   await world();
   await offlineReady(version);
   await page.locator('#start-button').click();
+  await page.locator('#character-editor').waitFor();
+  await page.locator('#character-tab-hair').click();
+  await page.locator(`#character-hairStyle-${choices.hairStyle}`).click();
+  await page.locator('#character-panel-hair .workshop-swatches button').nth(Number(choices.hairColor)).click();
+  await page.locator('#character-tab-wardrobe').click();
+  await page.locator('#character-panel-wardrobe .workshop-swatches button').nth(Number(choices.shirtColor)).click();
+  await page.screenshot({path: artifact('pwa-offline-character-editor.png')});
+  await page.locator('#character-next').click();
+  await page.locator('#character-nickname').fill('星城行者');
   await page.locator('#character-confirm').click();
+  await page.locator('#welcome').waitFor({state: 'hidden'});
+  await assertStandingSupport();
   await page.keyboard.press('b');
   await page.locator('#passport-itineraries [data-passport="start"]').first().click();
   await close('journey-panel');
   assert.equal(await page.evaluate(pose => window.__game.world.restore(pose),
     {x: -2868, z: 120, yaw: 2.5788552532, pitch: .1231323392}), true);
   await page.waitForFunction(() => !window.__game.world.getState().loading);
-  await page.locator('#settings-button').click();
+  await openSettings();
   await page.locator('#quality-setting').selectOption('low');
   await page.locator('#save-progress').click();
   await close('settings-panel');
@@ -286,14 +313,11 @@ try {
 
   await reloadOffline();
   assert.deepEqual(await saved(), before);
-  await page.locator('#character-edit').click();
-  for (const [field, value] of Object.entries(choices)) {
-    await page.locator('#character-' + field).selectOption(value);
-  }
-  await page.screenshot({path: artifact('pwa-offline-character-editor.png')});
-  await page.locator('#character-confirm').click();
+  assert.equal(await page.locator('#character-edit').count(), 0);
+  assert.equal(await page.locator('#character-editor').isVisible(), false);
   await page.locator('#start-button').click();
   await page.locator('#welcome').waitFor({state: 'hidden'});
+  await assertStandingSupport();
   const restored = await page.evaluate(() => window.__game.world.getState());
   assert.ok(Math.hypot(restored.x - before.position.x, restored.z - before.position.z) < .5);
   assert.equal(await page.locator('#quality-setting').inputValue(), before.quality);
@@ -305,7 +329,7 @@ try {
   assert.ok(earnedRound1 >= 20, `expected valid street trick reward, got ${earnedRound1}`);
   await buyInShop('hot-milk-tea', PRODUCTS['hot-milk-tea'].price);
   await actInInventory('use', 'hot-milk-tea');
-  await page.locator('#settings-button').click();
+  await openSettings();
   await page.locator('#save-progress').click();
   await close('settings-panel');
   const offline = await saved();
@@ -320,15 +344,10 @@ try {
 
   await reloadOffline();
   assert.deepEqual(await saved(), offline);
-  await page.locator('#character-edit').click();
-  for (const [field, value] of Object.entries(choices)) {
-    assert.equal(await page.locator('#character-' + field).inputValue(), value);
-  }
-  await page.screenshot({path: artifact('pwa-offline-restored-editor.png')});
-  await page.locator('#character-cancel').click();
-  assert.equal(await page.locator('#character-edit').evaluate(element => element === document.activeElement), true);
+  assert.equal(await page.locator('#character-edit').count(), 0);
   await page.locator('#start-button').click();
   await page.locator('#welcome').waitFor({state: 'hidden'});
+  await assertStandingSupport();
   assert.equal(Number(await page.locator('#wallet-balance').textContent()), offline.economy.balance);
   const restoredAgain = await page.evaluate(() => window.__game.world.getState());
   assert.ok(Math.hypot(restoredAgain.x - offline.position.x, restoredAgain.z - offline.position.z) < .5);

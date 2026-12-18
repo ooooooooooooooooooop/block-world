@@ -7,6 +7,7 @@ import * as protocol from '../src/room-protocol.mjs';
 import {createMultiplayerClient, STATE_INTERVAL_MS} from '../src/multiplayer-client.mjs';
 import {createMultiplayerPeers, interpolatePeer} from '../src/multiplayer-peers.mjs';
 import {CHARACTER_BIKE_CONTACTS, makeBlockPerson} from '../src/character.mjs';
+import {applyCharacterV2Decorations, normalizeCharacterIdentityV2} from '../src/character-creator-v2.mjs';
 import {decodePlayerAppearance} from '../src/player-appearance.mjs';
 
 class Socket extends EventTarget {
@@ -351,7 +352,9 @@ test('remote face meshes and props use the confirmed avatar and posed head ancho
     peers.receive(member,'bubble',0,{presetId:'meal'});
     peers.render(16,2048,-2048,2048,-1024);
     const actual=peers.actors().at(-1).root;
-    const expected=makeBlockPerson({playerAppearance:decodePlayerAppearance(avatar)});
+    const expectedLook=normalizeCharacterIdentityV2(decodePlayerAppearance(avatar));
+    const expected=makeBlockPerson({playerAppearance:expectedLook,appearance:{bag:0}});
+    const expectedDecorations=applyCharacterV2Decorations(expected.root,expectedLook);
     assert.deepEqual(describeFace(actual),describeFace(expected.root));
     assert.equal(actual.getObjectByName('shirt-body').material.color.getHex(),expected.root.getObjectByName('shirt-body').material.color.getHex());
     const hand=actual.getObjectByName('street-life-hand');
@@ -359,6 +362,7 @@ test('remote face meshes and props use the confirmed avatar and posed head ancho
     assert.equal(hand.visible,true);
     const [plate,bubble]=actual.parent.children.filter(node=>node.isSprite);
     const {topY}=expected.getBodyAnchors();
+    expectedDecorations.dispose();
     assert.ok(Math.abs(plate.position.y-topY-.31)<1e-6);
     member.state={...local,mode:'fish',heldItem:'fish-trophy'};
     peers.receive(member,'state',17);

@@ -1,4 +1,5 @@
 import { buildMilkTeaFoodSpec, quoteMilkTeaOrder } from './changsha-milktea.mjs';
+import { getFoodConsumeAction } from './food-play.mjs';
 import {
   createEconomyState,
   debitFoodOrder,
@@ -329,6 +330,7 @@ export function createFoodPurchaseHandoff({ foodPlay, wallet, isHandsFull = null
 
   const inFlight = new Map();
   const completed = new Map();
+  const stowedNightMarket = new Map();
   let activeOrder = null;
   let writeQueue = Promise.resolve();
 
@@ -389,10 +391,45 @@ export function createFoodPurchaseHandoff({ foodPlay, wallet, isHandsFull = null
     }
   }
 
+  function buildNightMarketOrderMeta(operationId, spec, ticket) {
+    return Object.freeze({
+      operationId,
+      kind: 'night-market',
+      stallId: spec.stallId,
+      stallName: spec.stallName,
+      itemId: spec.itemId,
+      itemName: spec.itemName,
+      portionId: spec.portionId,
+      portionName: spec.portionName,
+      spiceId: spec.spiceId,
+      spiceName: spec.spiceName,
+      flavorId: spec.flavorId,
+      flavorName: spec.flavorName,
+      extras: spec.extras,
+      shellCount: spec.shellCount,
+      mealLabel: spec.mealLabel,
+      priceYuan: spec.priceYuan,
+      ticketId: ticket?.id ?? `night-market:${operationId}`,
+      spec,
+    });
+  }
+
   function syncActiveOrder() {
     const foodState = foodPlay.getState();
     if (!foodState.held) {
       activeOrder = null;
+      return null;
+    }
+    if (!activeOrder) {
+      const walletState = wallet.getState?.();
+      const heldTicketId = walletState?.nightMarketHeldTicketId;
+      const ticket = heldTicketId ? walletState?.nightMarketTickets?.[heldTicketId] : null;
+      if (ticket?.status === 'picked_up' && typeof ticket.operationId === 'string') {
+        const spec = buildNightMarketFoodSpec(ticket);
+        if (spec.ok && spec.id === foodState.held.id) {
+          activeOrder = buildNightMarketOrderMeta(ticket.operationId, spec, ticket);
+        }
+      }
     }
     return activeOrder;
   }
@@ -1044,7 +1081,7 @@ export function createFoodPurchaseHandoff({ foodPlay, wallet, isHandsFull = null
       if (!existingTicket) {
         return failResult(FOOD_HANDOFF_CODES.NIGHT_MARKET_TICKET_NOT_FOUND, { operationId, kind: 'night-market' });
       }
-      if (existingTicket.status === 'picked_up' || existingTicket.status === 'eaten') {
+      if (existingTicket.status === 'eaten') {
         const foodState = foodPlay.getState();
         return Object.freeze({
           ok: true,
@@ -1055,6 +1092,83 @@ export function createFoodPurchaseHandoff({ foodPlay, wallet, isHandsFull = null
           ticket: existingTicket,
           held: foodState.held,
           heldState: foodState.heldState,
+        });
+      }
+      if (existingTicket.status === 'picked_up') {
+        const currentOrder = syncActiveOrder();
+        const foodState = foodPlay.getState();
+        if (foodState.held) {
+          if (currentOrder?.operationId === operationId) {
+            return Object.freeze({
+              ok: true,
+              code: FOOD_HANDOFF_CODES.OK,
+              replayed: true,
+              operationId,
+              kind: 'night-market',
+              order: currentOrder,
+              ticket: existingTicket,
+              held: foodState.held,
+              heldState: foodState.heldState,
+            });
+          }
+          if (onHandsFull !== 'replace') {
+            return failResult(FOOD_HANDOFF_CODES.HANDS_FULL, {
+              operationId,
+              kind: 'night-market',
+              ticket: existingTicket,
+            });
+          }
+        } else if (onHandsFull !== 'replace' && checkHandsOccupied()) {
+          return failResult(FOOD_HANDOFF_CODES.HANDS_FULL, {
+            operationId,
+            kind: 'night-market',
+            ticket: existingTicket,
+          });
+        }
+        const saved = stowedNightMarket.get(operationId) ?? null;
+        const spec = saved?.orderMeta?.spec ?? buildNightMarketFoodSpec(existingTicket);
+        if (!spec || spec.ok === false) {
+          return failResult(spec?.code || FOOD_HANDOFF_CODES.INVALID_FOOD_ORDER, {
+            operationId,
+            kind: 'night-market',
+            ticket: existingTicket,
+          });
+        }
+        let resumedOk = false;
+        const prevFoodState = foodPlay.getState();
+        try {
+          if (saved && typeof foodPlay.restore === 'function') {
+            resumedOk = Boolean(foodPlay.restore({ held: saved.held, heldState: saved.heldState }));
+          } else {
+            resumedOk = Boolean(foodPlay.hold(spec));
+          }
+        } catch {
+          resumedOk = false;
+        }
+        if (!resumedOk) {
+          rollbackFoodPlayHold(prevFoodState);
+          return failResult(FOOD_HANDOFF_CODES.FOOD_SYSTEM_UNAVAILABLE, {
+            operationId,
+            kind: 'night-market',
+            ticket: existingTicket,
+          });
+        }
+        stowedNightMarket.delete(operationId);
+        const orderMeta = saved?.orderMeta ?? buildNightMarketOrderMeta(operationId, spec, existingTicket);
+        activeOrder = orderMeta;
+        const afterFoodState = foodPlay.getState();
+        return Object.freeze({
+          ok: true,
+          code: FOOD_HANDOFF_CODES.OK,
+          replayed: false,
+          resumed: true,
+          operationId,
+          kind: 'night-market',
+          spec,
+          order: orderMeta,
+          ticket: existingTicket,
+          held: afterFoodState.held,
+          heldState: afterFoodState.heldState,
         });
       }
 
@@ -1163,6 +1277,7 @@ export function createFoodPurchaseHandoff({ foodPlay, wallet, isHandsFull = null
       if (!beforeState.held) {
         return failResult(FOOD_HANDOFF_CODES.NO_HELD_FOOD);
       }
+      const beforeAction = getFoodConsumeAction(beforeState.held);
       const consumeFn = typeof foodPlay.consume === 'function' ? foodPlay.consume : foodPlay.bite;
       const consumed = Boolean(consumeFn());
       if (!consumed) {
@@ -1170,6 +1285,7 @@ export function createFoodPurchaseHandoff({ foodPlay, wallet, isHandsFull = null
       }
       const afterState = foodPlay.getState();
       const finished = afterState.held === null && afterState.heldState === 'finished';
+      const nextAction = afterState.held ? getFoodConsumeAction(afterState.held) : null;
       let ticketResult = null;
       if (finished) {
         if (orderMeta?.kind === 'night-market' && typeof wallet.advanceNightMarket === 'function') {
@@ -1178,6 +1294,7 @@ export function createFoodPurchaseHandoff({ foodPlay, wallet, isHandsFull = null
             action: 'eat',
           });
         }
+        if (orderMeta?.operationId) stowedNightMarket.delete(orderMeta.operationId);
         activeOrder = null;
       }
       return Object.freeze({
@@ -1185,6 +1302,8 @@ export function createFoodPurchaseHandoff({ foodPlay, wallet, isHandsFull = null
         code: FOOD_HANDOFF_CODES.OK,
         finished,
         remainingBites: afterState.held?.biteCount ?? 0,
+        stepKind: beforeAction.stepKind,
+        nextAction,
         held: afterState.held,
         heldState: afterState.heldState,
         order: orderMeta,
@@ -1209,6 +1328,37 @@ export function createFoodPurchaseHandoff({ foodPlay, wallet, isHandsFull = null
       ok: true,
       code: FOOD_HANDOFF_CODES.OK,
       deliveredOrder: orderMeta,
+      held: afterState.held,
+      heldState: afterState.heldState,
+    });
+  }
+
+  function stowHeld() {
+    const orderMeta = syncActiveOrder();
+    const beforeState = foodPlay.getState();
+    if (!beforeState.held) {
+      return failResult(FOOD_HANDOFF_CODES.NO_HELD_FOOD);
+    }
+    const stowed = typeof foodPlay.stow === 'function'
+      ? Boolean(foodPlay.stow())
+      : Boolean(foodPlay.interrupt('stow', { clearStall: false, clearHeld: true }));
+    if (!stowed) {
+      return failResult(FOOD_HANDOFF_CODES.NO_HELD_FOOD);
+    }
+    if (orderMeta?.kind === 'night-market' && typeof orderMeta.operationId === 'string') {
+      stowedNightMarket.set(orderMeta.operationId, {
+        orderMeta,
+        held: beforeState.held,
+        heldState: beforeState.heldState,
+      });
+    }
+    activeOrder = null;
+    const afterState = foodPlay.getState();
+    return Object.freeze({
+      ok: true,
+      code: FOOD_HANDOFF_CODES.OK,
+      stowedOrder: orderMeta,
+      ticketPreserved: orderMeta?.kind === 'night-market',
       held: afterState.held,
       heldState: afterState.heldState,
     });
@@ -1248,6 +1398,7 @@ export function createFoodPurchaseHandoff({ foodPlay, wallet, isHandsFull = null
     pickupNightMarket,
     consumeHeld,
     biteHeld: consumeHeld,
+    stowHeld,
     deliverHeld,
     interruptHeld,
     getState,

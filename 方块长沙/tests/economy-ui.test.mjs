@@ -648,3 +648,252 @@ test('streetPlayControls removes catch-photo/photo and provides sandbox street a
   const orderReady = streetPlayControls({ order: { phase: 'ready' } });
   assert.deepEqual(orderReady.buttons.map(b => b.action), ['deliver']);
 });
+
+test('rod-rental allows repeat rentals while permanent rods stay owned, and dufu-fishing sells legacy crayfish and v2 fish with exact UI-to-ledger quotes', async () => {
+  const doc = makeMockDoc();
+  let state = { ...createEconomyState(), balance: 400 };
+
+  // Seed legacy v1 crayfish in fish basket (without ruleVersion: 2)
+  state = beginFishingCast(state, { castId: 'legacy-crayfish-1' }).snapshot;
+  state = keepCatch(state, { catchId: 'legacy-crayfish-1', speciesId: 'crayfish', weightG: 52, lengthCm: 11 }).snapshot;
+
+  const basePricing = { shopId: 'riverside-kiosk', hour: 9, weather: 'clear' };
+  const fishMarketPricing = { shopId: 'dufu-fishing' };
+  let opSeq = 0;
+  const nextOp = () => `wp13-op-${++opSeq}`;
+  const recordedExpectedPrices = [];
+
+  const ui = createEconomyUi({
+    doc,
+    getPricingContext: () => basePricing,
+    getLocationContext: () => ({
+      atShop: true,
+      atDealer: true,
+      atFishMarket: true,
+      fishMarketPricing,
+    }),
+    onPurchase: async ({ sku, quantity, expectedUnitPrice }) => {
+      const res = purchase(state, { operationId: nextOp(), sku, quantity, expectedUnitPrice }, basePricing);
+      if (res.ok) state = res.snapshot;
+      return res;
+    },
+    onSelectFishingGear: async ({ rodSku, baitSku }) => {
+      const res = selectFishingGear(state, { operationId: nextOp(), rodSku, baitSku });
+      if (res.ok) state = res.snapshot;
+      return res;
+    },
+    onSellCatch: async ({ catchId, expectedUnitPrice }) => {
+      recordedExpectedPrices.push({ catchId, expectedUnitPrice });
+      const res = sellCatch(state, { catchId, expectedUnitPrice }, { ...basePricing, ...fishMarketPricing });
+      if (res.ok) state = res.snapshot;
+      return res;
+    },
+    onReleaseCatch: async ({ catchId }) => {
+      const res = releaseCatch(state, { catchId });
+      if (res.ok) state = res.snapshot;
+      return res;
+    },
+  });
+
+  ui.render(state);
+
+  // 1. Rent rod-rental once -> button stays enabled (not alreadyOwned), rent again -> stock increments to 2.
+  const rent1 = await ui.handleAction('purchase', 'rod-rental');
+  assert.equal(rent1.ok, true);
+  assert.equal(state.inventory['rod-rental'], 1);
+  const shopAfterFirstRent = doc.getElementById('shop-panel').innerHTML;
+  const rentalBtnMatch = shopAfterFirstRent.match(/<button[^>]*data-economy-action="purchase"[^>]*data-sku="rod-rental"[^>]*>([^<]+)<\/button>/);
+  assert.ok(rentalBtnMatch, 'rod-rental purchase button should render');
+  assert.doesNotMatch(rentalBtnMatch[0], /\sdisabled(?:\s|>)/, 'rod-rental must remain enabled after first rental');
+  assert.equal(rentalBtnMatch[1], '租用');
+
+  const rent2 = await ui.handleAction('purchase', 'rod-rental');
+  assert.equal(rent2.ok, true);
+  assert.equal(state.inventory['rod-rental'], 2);
+
+  // 2. Permanent rods (bamboo-rod / elastic-rod / carbon-rod) become disabled/alreadyOwned after purchase.
+  const buyBamboo = await ui.handleAction('purchase', 'bamboo-rod');
+  assert.equal(buyBamboo.ok, true);
+  assert.equal(state.inventory['bamboo-rod'], 1);
+  const shopAfterBamboo = doc.getElementById('shop-panel').innerHTML;
+  const bambooBtnMatch = shopAfterBamboo.match(/<button[^>]*data-economy-action="purchase"[^>]*data-sku="bamboo-rod"[^>]*>([^<]+)<\/button>/);
+  assert.ok(bambooBtnMatch);
+  assert.match(bambooBtnMatch[0], /\sdisabled(?:\s|>)/, 'permanent rod button must be disabled once owned');
+  assert.equal(bambooBtnMatch[1], '已拥有');
+  const dupBamboo = purchase(state, { operationId: nextOp(), sku: 'bamboo-rod', quantity: 1 }, basePricing);
+  assert.equal(dupBamboo.code, ECONOMY_CODES.ALREADY_OWNED);
+
+  // 3. Buy bait, select rod-rental + paid bait, cast v2, keep v2 fish -> rental stock decrements 2 -> 1.
+  assert.equal((await ui.handleAction('purchase', 'plain-bait-pack')).ok, true);
+  assert.equal((await ui.handleAction('select-rod', 'rod-rental')).ok, true);
+  assert.equal((await ui.handleAction('select-bait', 'plain-bait-pack')).ok, true);
+  const castV2 = beginFishingCast(state, { castId: 'v2-black-carp-1', requirePaidGear: true, ruleVersion: 2 });
+  assert.equal(castV2.ok, true);
+  assert.equal(castV2.snapshot.inventory['rod-rental'], 1);
+  assert.equal(castV2.snapshot.inventory['plain-bait-pack'], 19);
+  const keptV2 = keepCatch(castV2.snapshot, { catchId: 'v2-black-carp-1', speciesId: 'black-carp', weightG: 3000, lengthCm: 65 });
+  assert.equal(keptV2.ok, true);
+  state = keptV2.snapshot;
+  ui.render(state);
+
+  // 4. Sell legacy v1 crayfish at dufu-fishing: UI displayed quote === expectedUnitPrice === ledger payout.
+  const shopBeforeSell = doc.getElementById('shop-panel').innerHTML;
+  const crayfishCard = shopBeforeSell.match(/<article[^>]*data-catch-id="legacy-crayfish-1"[\s\S]*?<\/article>/);
+  assert.ok(crayfishCard, 'legacy crayfish card should render in fish market');
+  assert.match(crayfishCard[0], /5 长沙币/);
+  assert.doesNotMatch(crayfishCard[0], /data-economy-action="sell-catch"[^>]*disabled/);
+
+  const balanceBeforeLegacySell = state.balance;
+  const sellLegacyRes = await ui.handleAction('sell-catch', 'legacy-crayfish-1');
+  assert.equal(sellLegacyRes.ok, true);
+  const legacyExpected = recordedExpectedPrices.find(item => item.catchId === 'legacy-crayfish-1').expectedUnitPrice;
+  const legacyPaid = state.balance - balanceBeforeLegacySell;
+  assert.equal(legacyExpected, 5);
+  assert.equal(legacyPaid, legacyExpected);
+
+  // 5. Sell v2 black-carp at dufu-fishing: UI displayed quote === expectedUnitPrice === ledger payout (56).
+  const balanceBeforeV2Sell = state.balance;
+  const sellV2Res = await ui.handleAction('sell-catch', 'v2-black-carp-1');
+  assert.equal(sellV2Res.ok, true);
+  const v2Expected = recordedExpectedPrices.find(item => item.catchId === 'v2-black-carp-1').expectedUnitPrice;
+  const v2Paid = state.balance - balanceBeforeV2Sell;
+  assert.equal(v2Expected, 56);
+  assert.equal(v2Paid, v2Expected);
+
+  // 6. Duplicate sell attempt is rejected.
+  const dupSell = await ui.handleAction('sell-catch', 'v2-black-carp-1');
+  assert.equal(dupSell.ok, false);
+  assert.equal(dupSell.code, ECONOMY_CODES.CATCH_NOT_IN_BASKET);
+
+  ui.dispose();
+});
+
+test('streetPlayControls shows dynamic food labels with primary interact key and supports en locale', () => {
+  const crayfish1 = streetPlayControls({
+    held: { kind: 'food', visual: 'spicy-crayfish' },
+    food: { held: { id: 'spicy-crayfish', biteCount: 3 } },
+  });
+  assert.equal(crayfish1.buttons[0].action, 'bite');
+  assert.equal(crayfish1.buttons[0].label, '剥虾壳');
+  assert.equal(crayfish1.buttons[0].key, true);
+
+  const crayfish2 = streetPlayControls({
+    held: { kind: 'food', visual: 'spicy-crayfish' },
+    food: { held: { id: 'spicy-crayfish', biteCount: 2 } },
+  });
+  assert.equal(crayfish2.buttons[0].label, '吃虾肉');
+  assert.equal(crayfish2.buttons[0].key, true);
+
+  const crayfish3 = streetPlayControls({
+    held: { kind: 'food', visual: 'spicy-crayfish' },
+    food: { held: { id: 'spicy-crayfish', biteCount: 1 } },
+  });
+  assert.equal(crayfish3.buttons[0].label, '擦擦手');
+  assert.equal(crayfish3.buttons[0].key, true);
+
+  const milkTea = streetPlayControls({
+    held: { kind: 'food', visual: 'tea-cup' },
+    food: { held: { id: 'milk-tea', biteCount: 3 } },
+  });
+  assert.equal(milkTea.buttons[0].label, '喝一口');
+  assert.equal(milkTea.buttons[0].key, true);
+
+  const baba = streetPlayControls({
+    held: { kind: 'food', visual: 'sugar-oil-baba' },
+    food: { held: { id: 'sugar-oil-baba', biteCount: 3 } },
+  });
+  assert.equal(baba.buttons[0].label, '咬一口');
+  assert.equal(baba.buttons[0].key, true);
+
+  const noodles = streetPlayControls({
+    held: { kind: 'food', visual: 'noodle-bowl' },
+    food: { held: { id: 'rice-noodles', biteCount: 3 } },
+  });
+  assert.equal(noodles.buttons[0].label, '嗦一口');
+  assert.equal(noodles.buttons[0].key, true);
+
+  // When a candidate claims the primary key, bite does not duplicate key: true
+  const withCandidate = streetPlayControls({
+    candidate: { interactionKind: 'river-bench' },
+    held: { kind: 'food', visual: 'noodle-bowl' },
+    food: { held: { id: 'rice-noodles', biteCount: 3 } },
+  });
+  const biteBtn = withCandidate.buttons.find(b => b.action === 'bite');
+  assert.equal(biteBtn.label, '嗦一口');
+  assert.equal(biteBtn.key, false);
+
+  try {
+    setLocale('en');
+    const enCrayfish = streetPlayControls({
+      held: { kind: 'food', visual: 'spicy-crayfish' },
+      food: { held: { id: 'spicy-crayfish', biteCount: 3 } },
+    });
+    assert.equal(enCrayfish.buttons[0].label, 'Peel shell');
+    assert.doesNotMatch(enCrayfish.buttons.map(b => b.label).join(' '), /\p{Script=Han}/u);
+  } finally {
+    setLocale(DEFAULT_LOCALE);
+  }
+});
+
+test('night-market panel night-eat does not falsely report 已吃完 on first bites and reports finished on final bite', async () => {
+  const doc = makeMockDoc();
+  const baseState = {
+    ...createEconomyState(),
+    balance: 100,
+    nightMarketHeldTicketId: 'night-market:op-cray-1',
+    nightMarketTickets: {
+      'night-market:op-cray-1': {
+        id: 'night-market:op-cray-1',
+        operationId: 'op-cray-1',
+        status: 'picked_up',
+        order: { itemId: 'spicy-crayfish', portionId: 'half-jin', spiceId: 'medium', flavorId: 'shiso-spicy', extras: [], amount: 48 },
+      },
+    },
+  };
+  const responses = [
+    { ok: true, finished: false, remainingBites: 2, stepKind: 'peel', nextAction: { zh: '吃虾肉', en: 'Eat tail' }, snapshot: baseState },
+    { ok: true, finished: false, remainingBites: 1, stepKind: 'eat', nextAction: { zh: '擦擦手', en: 'Wipe hands' }, snapshot: baseState },
+    {
+      ok: true,
+      finished: true,
+      remainingBites: 0,
+      stepKind: 'cleanup',
+      nextAction: null,
+      snapshot: {
+        ...baseState,
+        nightMarketHeldTicketId: null,
+        nightMarketTickets: {
+          'night-market:op-cray-1': { ...baseState.nightMarketTickets['night-market:op-cray-1'], status: 'eaten' },
+        },
+      },
+    },
+  ];
+  let callIndex = 0;
+  const ui = createEconomyUi({
+    doc,
+    getLocationContext: () => ({ atNightMarket: true, foodShops: [] }),
+    onFoodOrder: async () => ({ ok: true, snapshot: baseState }),
+    onNightMarketPickup: async () => responses[callIndex++],
+  });
+  ui.render(baseState);
+  await ui.handleAction('open-food', 'night-market');
+
+  // Bite 1: peel shell -> must NOT say 已吃完
+  await ui.handleAction('night-eat', 'op-cray-1');
+  const html1 = doc.getElementById('shop-panel').innerHTML;
+  assert.doesNotMatch(html1, /已吃完/);
+  assert.match(html1, /剥完虾壳，还剩 2 步/);
+
+  // Bite 2: eat tail -> must NOT say 已吃完
+  await ui.handleAction('night-eat', 'op-cray-1');
+  const html2 = doc.getElementById('shop-panel').innerHTML;
+  assert.doesNotMatch(html2, /已吃完/);
+  assert.match(html2, /吃完虾肉，还剩 1 步/);
+
+  // Bite 3: cleanup / final step -> now says 已吃完。
+  await ui.handleAction('night-eat', 'op-cray-1');
+  const html3 = doc.getElementById('shop-panel').innerHTML;
+  assert.match(html3, /已吃完。/);
+
+  ui.dispose();
+});

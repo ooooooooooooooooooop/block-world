@@ -257,7 +257,8 @@ await withFishingBrowser(async (browser, staticOrigin) => {
     await field('code').fill('111111');
     await click('account-submit'); await expectField('code','验证码错误，请重新输入。');
     await field('code').fill('999999'); await click('account-submit'); await expectField('code','验证码已过期或次数已用尽，请重新发送。');
-    await field('code').fill('000042'); await complete();
+    await page.waitForFunction(()=>!document.querySelector('#auth-send').disabled);
+    await enterCode(); await complete();
     assert.equal(await el('profile-recovery').inputValue(),'once-reset'); await click('auth-saved'); await logout();
     console.log('PASS password, legacy email binding, code paste, invite registration, recovery copy, reset and field focus');
     for(const [provider,flow] of [['google','ok'],['github','invite'],['google','email_confirmation'],['github','error']]) {

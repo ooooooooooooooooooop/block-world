@@ -871,6 +871,36 @@ function buildBiteOutcome(heldItem, heldRecipe, maxBites, biteIndex, remainingBi
   };
 }
 
+export function getFoodConsumeAction(heldItem) {
+  if (!heldItem || typeof heldItem !== 'object') {
+    return Object.freeze({stepKind: 'bite', zh: '恰一口', en: 'Take a bite'});
+  }
+  const kind = resolveKindFromSpec(heldItem);
+  const itemId = kind ? RECIPES[kind].item.id : (typeof heldItem.id === 'string' ? heldItem.id : null);
+  if (itemId === 'spicy-crayfish') {
+    const maxBites = RECIPES['food-spicy-crayfish'].item.biteCount;
+    const remaining = Number.isInteger(heldItem.biteCount) && heldItem.biteCount > 0 ? heldItem.biteCount : maxBites;
+    if (remaining <= 1) {
+      return Object.freeze({stepKind: 'cleanup', zh: '擦擦手', en: 'Wipe hands'});
+    }
+    const biteIndex = Math.max(0, maxBites - remaining);
+    if (biteIndex % 2 === 0) {
+      return Object.freeze({stepKind: 'peel', zh: '剥虾壳', en: 'Peel shell'});
+    }
+    return Object.freeze({stepKind: 'eat', zh: '吃虾肉', en: 'Eat tail'});
+  }
+  if (itemId === 'milk-tea') {
+    return Object.freeze({stepKind: 'sip', zh: '喝一口', en: 'Take a sip'});
+  }
+  if (itemId === 'sugar-oil-baba') {
+    return Object.freeze({stepKind: 'bite', zh: '咬一口', en: 'Take a bite'});
+  }
+  if (itemId === 'rice-noodles') {
+    return Object.freeze({stepKind: 'slurp', zh: '嗦一口', en: 'Slurp noodles'});
+  }
+  return Object.freeze({stepKind: 'bite', zh: '恰一口', en: 'Take a bite'});
+}
+
 /**
  * Unified Changsha street-food and custom milk-tea state machine.
  *

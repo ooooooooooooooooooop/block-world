@@ -15,7 +15,7 @@ import {resolveNpcPortrait} from './city-stories.mjs';
 import {centeredMapRect,drawMetroMarkers,layoutMetroMarkers} from './metro-map-layer.mjs';
 import {SURFACE_METRO_EXITS} from './wuyi-metro-exits.mjs';
 import { formatClockHour } from './time-of-day.mjs';
-import {NOODLE_STYLES} from './food-play.mjs';
+import {getFoodConsumeAction,NOODLE_STYLES} from './food-play.mjs';
 import {RIVER_CATCH_POOL} from './river-play.mjs';
 import {quoteCatch,quoteFishMarketV2} from './fish-market.mjs';
 import {CURRENCY} from './economy-catalog.mjs';
@@ -356,7 +356,11 @@ export function streetPlayControls(state){
       add('deliver',t('交付'),{key:!candidate});
     }
     if(held){
-      if(held.kind==='food')add('bite',t('恰一口'));
+      const heldFood=food?.held??(held.kind==='food'?held:null);
+      if(held.kind==='food'){
+        const consumeAction=getFoodConsumeAction(heldFood);
+        add('bite',localizedPack(consumeAction.zh,consumeAction.en),{key:!buttons.some(button=>button.key)});
+      }
       if(held.kind==='food'||held.kind==='tea'||held.kind==='drink'||held.giftable)add('share',t('递给旁人'));
       if(held.kind==='toy'||held.usable)add('use-toy',t('使用玩具'));
       add('stow',t('收起手持物'));

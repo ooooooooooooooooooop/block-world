@@ -6,7 +6,7 @@ import { resolveVehicleEntitlement, SCOOTER_PERFORMANCE_PARTS } from './scooter-
 import { ECONOMY_CODES, economyResult } from './economy-core.mjs';
 import { BARBER_SERVICES, BARBER_SHOP, FASHION_ITEMS, SERVICE_SHOPS } from './fashion-barber.mjs';
 import { CHARACTER_V2_OPTIONS } from './character-creator-v2.mjs';
-import { getMarketSpecies, quoteCatch, quoteFishMarketV2 } from './fish-market.mjs';
+import { getMarketSpecies, quoteFishSale } from './fish-market.mjs';
 import { FISHING_CATCH_POOL_V2 } from './fishing-catalog.mjs';
 import { getNightMarketRushWave, NIGHT_MARKET_MENU, NIGHT_MARKET_STALL, quoteNightMarketOrder } from './night-market.mjs';
 import { FURNITURE_CATALOG } from './home-furniture.mjs';
@@ -635,7 +635,7 @@ export function createEconomyUi({
     const items = basketEntries.map(([catchId, fish]) => {
       const species = getMarketSpecies(fish.speciesId);
       const name = fishDisplayName(fish);
-      const price = fishQuote(fish);
+      const price = fishQuote(fish, catchId);
       const rarityLabel = species?.rarity && Object.hasOwn(RARITY_LABELS, species.rarity)
         ? t(RARITY_LABELS[species.rarity])
         : '';
@@ -666,7 +666,7 @@ export function createEconomyUi({
 
   function renderFishingCard(sku, item, { balance, inventory, loadout, usable, inShop }) {
     const isRod = item.kind === 'fishing-rod';
-    const isRental = sku === FISHING_ROD_RENTAL_SKU;
+    const isRental = sku === FISHING_ROD_RENTAL_SKU || item.isRental === true;
     const stock = inventory[sku] ?? 0;
     const owned = stock > 0;
     const active = owned && (isRod ? loadout.rodSku === sku : loadout.baitSku === sku);
@@ -680,7 +680,7 @@ export function createEconomyUi({
 
     const actions = [];
     if (inShop) {
-      const alreadyOwned = isRod && owned;
+      const alreadyOwned = isRod && !isRental && owned;
       const insufficient = usable && !alreadyOwned && balance < price;
       const buttonLabel = !usable
         ? t('暂不可用')
@@ -1167,9 +1167,15 @@ export function createEconomyUi({
     }
   }
 
-  function fishQuote(fish) {
-    return fish.ruleVersion === 2 || getLocationContext().fishMarketPricing?.shopId === 'dufu-fishing'
-      ? quoteFishMarketV2(fish) : quoteCatch(fish, pricingContext);
+  function fishQuote(fish, catchId = fish?.catchId) {
+    const fishMarketPricing = getLocationContext().fishMarketPricing;
+    const saleContext = fishMarketPricing
+      ? { ...pricingContext, ...fishMarketPricing }
+      : pricingContext;
+    const receiptRuleVersion = catchId && Object.hasOwn(snapshot?.fishReceipts ?? {}, catchId)
+      ? snapshot.fishReceipts[catchId]?.ruleVersion
+      : undefined;
+    return quoteFishSale(fish, saleContext, { ruleVersion: receiptRuleVersion });
   }
 
   async function handleAction(action, targetId, changes) {
@@ -1213,8 +1219,40 @@ export function createEconomyUi({
       catch { result = economyResult(C.TRANSACTION_ABORTED); }
       finally { pending = false; }
       if (result.snapshot) snapshot = result.snapshot;
-      if (result.ok) setStatus(() => t(action === 'night-pickup' ? '已取餐。' : '已吃完。'), 'success');
-      else setStatus(formatEconomyError(result.code), 'error', result.code);
+      if (result.ok) {
+        if (action === 'night-pickup') {
+          setStatus(() => t('已取餐。'), 'success');
+        } else {
+          const remaining = typeof result.remainingBites === 'number' ? result.remainingBites : null;
+          const isFinished = result.finished === true || remaining === 0
+            || (result.finished === undefined && remaining === null);
+          if (isFinished) {
+            setStatus(() => t('已吃完。'), 'success');
+          } else {
+            const left = Math.max(1, remaining ?? 1);
+            const nextZh = result.nextAction?.zh ?? '';
+            const nextEn = result.nextAction?.en ?? '';
+            setStatus(() => {
+              if (result.stepKind === 'peel') {
+                return localizedPack(
+                  `剥完虾壳，还剩 ${left} 步${nextZh ? `（下一步：${nextZh}）` : ''}。`,
+                  `Shell peeled, ${left} steps left${nextEn ? ` (next: ${nextEn})` : ''}.`,
+                );
+              }
+              if (result.stepKind === 'eat') {
+                return localizedPack(
+                  `吃完虾肉，还剩 ${left} 步${nextZh ? `（下一步：${nextZh}）` : ''}。`,
+                  `Tail eaten, ${left} step left${nextEn ? ` (next: ${nextEn})` : ''}.`,
+                );
+              }
+              return localizedPack(
+                `已吃一口，还剩 ${left} 口${nextZh ? `（下一步：${nextZh}）` : ''}。`,
+                `Took a bite, ${left} left${nextEn ? ` (next: ${nextEn})` : ''}.`,
+              );
+            }, 'success');
+          }
+        }
+      } else setStatus(formatEconomyError(result.code), 'error', result.code);
       render();
       return result;
     }
@@ -1345,7 +1383,7 @@ export function createEconomyUi({
         return { ok: false, code: C.CATCH_NOT_IN_BASKET };
       }
       const fishName = fishDisplayName(fish);
-      const expectedQuote = fishQuote(fish);
+      const expectedQuote = fishQuote(fish, targetId);
       pending = true;
       let result;
       try {

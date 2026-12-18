@@ -112,8 +112,10 @@ const accountErrors = {
   EMAIL_CODE_DISABLED: '邮箱验证码服务暂不可用，可使用密码登录',
   MAIL_TEMPORARILY_UNAVAILABLE: '邮件暂时无法发送，请稍后重试。',
   EMAIL_ALREADY_REGISTERED: '此邮箱已注册，请返回登录。',
-  INVALID_PASSWORD: '请输入有效的新密码。',
-  INVALID_REGISTRATION: '请输入有效的新密码。',
+  INVALID_PASSWORD: '密码至少 8 位，请输入有效的新密码。',
+  INVALID_REGISTRATION: '请检查用户名、密码（至少 8 位）或邀请码。',
+  EMAIL_VERIFICATION_REQUIRED: '当前服务仅支持邮箱验证码注册。',
+  AUTH_BUSY: '正在处理中，请稍候。',
   EMAIL_ALREADY_BOUND: '此账号已绑定邮箱，无需重复绑定。',
   OAUTH_IDENTITY_CONFLICT: '该第三方账号或邮箱存在绑定冲突，请使用原方式登录。',
   OAUTH_DISABLED: '该第三方登录方式暂未开启。',
@@ -135,14 +137,23 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
   let sessionGeneration = 0;
   let mode = 'password', capabilities = null, capabilityFailed = false;
   let challengeId = '', accountEmail = '', fieldError = '', cooldownTimer;
+  let registerIdempotencyKey = '';
   const deadlines = new Map();
   const challenges = new Map();
   const fields = form.elements;
   const isPending = () => mode === 'invite' || mode === 'email_confirmation';
+  const canEmailCode = () => capabilities?.emailCodeEnabled === true;
+  const canUsernameRegister = () => capabilities?.usernameRegisterEnabled === true;
+  const registerFlow = () => canEmailCode() ? 'email' : (canUsernameRegister() ? 'username' : null);
+  const isUsernameRegisterMode = () => mode === 'register' && registerFlow() === 'username';
+  const isValidUsername = value => typeof value === 'string' && value.length <= 128 &&
+    /^[\p{L}\p{N}][\p{L}\p{N}_.-]{2,31}$/u.test(value.normalize('NFKC').trim().toLowerCase());
+  const resetRegisterKey = () => { registerIdempotencyKey = ''; };
   const cooldownKey = () => isPending() ? 'oauth-pending' : fields.email.value.trim().toLowerCase();
   const challengeKey = () => `${cooldownKey()}:${mode}`;
   const normalizeCode = value => String(value ?? '').replace(/\s+/g, '').slice(0, 6);
   const disabledMessage = '邮箱验证码服务暂不可用，可使用密码登录';
+  const registrationDisabledMessage = '当前服务暂未开放注册，已有账号仍可使用密码登录。';
   function clearFieldError() {
     fieldError = '';
     $('auth-error').textContent = '';
@@ -161,6 +172,7 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     mode = next;
     challengeId = challenges.get(challengeKey()) || '';
     fields.code.value = fields.password.value = fields.inviteCode.value = '';
+    resetRegisterKey();
     clearFieldError();
     accountNotice('');
     renderAccount();
@@ -189,11 +201,14 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
 
   let accountName = '', pendingEntry = null;
   function renderAccount() {
-    $('welcome-account').textContent = client.signedIn ? accountName : t('登录 / 注册');
+    const accountButton = $('welcome-account');
+    accountButton.textContent = client.signedIn ? accountName : t('登录');
+    if (accountButton.dataset) accountButton.dataset.signedIn = String(client.signedIn);
     $('home-signin').hidden = client.signedIn || !onlineEnabled;
     $('account-controls').hidden = !onlineEnabled;
     $('account-unconfigured').hidden = client.apiConfigured;
     const pending = isPending(), password = mode === 'password', binding = mode === 'bind';
+    const usernameRegister = isUsernameRegisterMode();
     const available = onlineEnabled && !offline && client.apiConfigured;
     const choosing = available && !client.signedIn && !pending;
     const headings = {invite:'输入内测邀请码完成建号', email_confirmation:'输入邮箱验证码确认归属',
@@ -208,20 +223,47 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     for (const provider of ['google','github']) $('auth-' + provider).hidden = capabilities?.oauth?.[provider] !== true;
     document.querySelector('.auth-divider').hidden = $('auth-google').hidden && $('auth-github').hidden;
     $('auth-retry').hidden = !available || !capabilityFailed;
-    $('auth-disabled').hidden = !available || (!capabilityFailed && capabilities?.emailCodeEnabled !== false);
+    const disabledEl = $('auth-disabled');
+    let disabledNotice = '';
+    if (available) {
+      if (capabilityFailed) {
+        disabledNotice = '账号服务暂不可用，请重试或继续离线游玩。';
+      } else if (capabilities) {
+        if (!canEmailCode() && !canUsernameRegister()) {
+          disabledNotice = registrationDisabledMessage;
+        } else if (!canEmailCode() && canUsernameRegister()) {
+          disabledNotice = capabilities.registrationMode === 'closed'
+            ? '内测注册暂未开放，已有账号可使用密码登录。'
+            : '邮箱验证码服务暂不可用，可使用用户名和密码注册或登录。';
+        }
+      }
+    }
+    disabledEl.hidden = !disabledNotice;
+    if (disabledNotice) disabledEl.textContent = t(disabledNotice);
     form.hidden = !available || (client.signedIn && !binding);
     $('account-session').hidden = !client.signedIn || binding;
     $('auth-bind').hidden = Boolean(accountEmail) || !capabilities?.emailCodeEnabled;
-    const visible = {identifier:password, email:!pending && !password, code:!password && mode !== 'invite',
+    const visible = {identifier:password || usernameRegister, email:!pending && !password && !usernameRegister,
+      code:!password && mode !== 'invite' && !usernameRegister,
       password:password || binding || mode === 'register' || mode === 'reset_password',
       inviteCode:mode === 'invite' || (mode === 'register' && capabilities?.registrationMode === 'invite')};
     for (const [name, show] of Object.entries(visible)) {
       (name === 'password' ? $('auth-password-field') : fields[name].closest('label')).hidden = !show;
       fields[name].readOnly = working;
     }
+    const identifierLabel = $('auth-identifier-label');
+    if (identifierLabel) identifierLabel.textContent = t(usernameRegister ? '用户名' : '邮箱或用户名');
+    fields.identifier.placeholder = t(usernameRegister ? '输入 3–32 位用户名' : '输入您的邮箱或用户名');
     $('auth-send').hidden = !visible.code;
     $('auth-send').parentElement.hidden = !visible.code;
     fields.password.autocomplete = password || binding ? 'current-password' : 'new-password';
+    const needsPasswordRule = mode === 'register' || mode === 'reset_password';
+    fields.password.placeholder = t(needsPasswordRule ? '密码至少 8 位' : '输入密码');
+    const passwordHint = $('auth-password-hint');
+    if (passwordHint) {
+      passwordHint.hidden = !needsPasswordRule;
+      passwordHint.textContent = t('密码至少 8 位');
+    }
     $('auth-password-label').textContent = t(password ? '密码' : binding ? '当前密码' : mode === 'register' ? '设置密码' : '新密码');
     $('account-submit').textContent = t(pending ? '完成登录' : headings[mode] || '登录');
     $('auth-reset').hidden = !choosing || !password;
@@ -321,8 +363,18 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
   };
 
   function choose(next) {
-    if (next !== 'password' && !capabilities?.emailCodeEnabled) return accountNotice(disabledMessage);
-    if (next === 'register' && capabilities.registrationMode === 'closed') return accountNotice(accountErrors.REGISTRATION_CLOSED);
+    if (next === 'password') return switchMode('password');
+    if (capabilityFailed) return accountNotice('账号服务暂不可用，请重试或稍后再试。');
+    if (!capabilities) {
+      void loadCapabilities();
+      return accountNotice('正在获取账号服务能力，请稍候。');
+    }
+    if (next === 'register') {
+      if (capabilities.registrationMode === 'closed') return accountNotice(accountErrors.REGISTRATION_CLOSED);
+      if (!registerFlow()) return accountNotice(registrationDisabledMessage);
+      return switchMode('register');
+    }
+    if (!canEmailCode()) return accountNotice(disabledMessage);
     switchMode(next);
   }
   $('auth-back').onclick = () => choose('password');
@@ -391,11 +443,18 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
       if (!isPending()) switchMode('password');
       return accountNotice(disabledMessage);
     }
-    const field = {INVALID_EMAIL:'email',INVALID_EMAIL_CODE:'code',EMAIL_CODE_EXPIRED:'code',INVALID_INVITE:'inviteCode',
+    if (error.code === 'EMAIL_VERIFICATION_REQUIRED') {
+      capabilities = {...capabilities, usernameRegisterEnabled:false};
+      resetRegisterKey();
+      if (!isPending()) switchMode('password');
+      return accountNotice(accountErrors.EMAIL_VERIFICATION_REQUIRED);
+    }
+    if (error.code === 'USERNAME_TAKEN') resetRegisterKey();
+    const field = {USERNAME_TAKEN:'identifier',INVALID_EMAIL:'email',INVALID_EMAIL_CODE:'code',EMAIL_CODE_EXPIRED:'code',INVALID_INVITE:'inviteCode',
       INVALID_CREDENTIALS:'password',INVALID_PASSWORD:'password',INVALID_REGISTRATION:'password',EMAIL_ALREADY_REGISTERED:'email'}[error.code];
     const label = mode === 'bind' && error.code === 'EMAIL_ALREADY_REGISTERED'
       ? '此邮箱已被其他账号使用。' : accountErrors[error.code];
-    fieldNotice(fields[field], label || '账号服务暂不可用，请稍后重试。');
+    fieldNotice(fields[field], label || (error instanceof TypeError ? '网络连接失败，请检查网络后重试。' : '账号服务暂不可用，请稍后重试。'));
   }
   function authWork(fn) {
     return run(async () => { clearFieldError(); try { await fn(); } catch (error) { authFailure(error); } });
@@ -408,6 +467,18 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     fieldNotice(fields.email, accountErrors.INVALID_EMAIL);
     return false;
   }
+  fields.identifier.oninput = () => {
+    resetRegisterKey();
+    clearFieldError();
+  };
+  fields.password.oninput = () => {
+    resetRegisterKey();
+    clearFieldError();
+  };
+  fields.inviteCode.oninput = () => {
+    resetRegisterKey();
+    clearFieldError();
+  };
   fields.email.oninput = () => {
     challengeId = challenges.get(challengeKey()) || '';
     fields.code.value = '';
@@ -459,12 +530,30 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
         if (!password) return fieldNotice(fields.password, '请输入密码。');
         return signedIn(await client.login({identifier,password}));
       }
+      if (isUsernameRegisterMode()) {
+        if (capabilities?.registrationMode === 'closed') return accountNotice(accountErrors.REGISTRATION_CLOSED);
+        if (!canUsernameRegister()) return accountNotice(accountErrors.EMAIL_VERIFICATION_REQUIRED);
+        const username = fields.identifier.value.trim();
+        if (!username) return fieldNotice(fields.identifier, '请输入用户名。');
+        if (!isValidUsername(username)) return fieldNotice(fields.identifier, '用户名需为 3–32 位字母、数字或 _.-，且以字母或数字开头。');
+        if (!password) return fieldNotice(fields.password, '请输入新密码。');
+        if (password.length < 8) return fieldNotice(fields.password, '密码至少 8 位。');
+        if (!$('account-invite').hidden && !inviteCode) return fieldNotice(fields.inviteCode, '请输入内测邀请码。');
+        if (!registerIdempotencyKey) registerIdempotencyKey = crypto.randomUUID();
+        const registered = await client.register({
+          username, password, ...(!$('account-invite').hidden && {inviteCode}),
+        }, registerIdempotencyKey);
+        const session = await client.login({identifier: registered.username ?? username, password});
+        resetRegisterKey();
+        return signedIn({...session, ...(registered.recoveryCode && {recoveryCode: registered.recoveryCode})});
+      }
       if (!isPending() && !validEmail()) return;
       if (mode !== 'invite') {
         if (!/^\d{6}$/.test(code)) return fieldNotice(fields.code, '请输入 6 位数字验证码');
         if (!activeChallengeId) return fieldNotice(fields.code, '请先发送验证码。');
       }
       if ((mode === 'register' || mode === 'reset_password') && !password) return fieldNotice(fields.password, '请输入新密码。');
+      if ((mode === 'register' || mode === 'reset_password') && password.length < 8) return fieldNotice(fields.password, '密码至少 8 位。');
       if (!$('account-invite').hidden && !inviteCode) return fieldNotice(fields.inviteCode, '请输入内测邀请码。');
       const proof = {email, challengeId: activeChallengeId, code};
       if (isPending()) {
@@ -517,6 +606,7 @@ export function bindOnlinePanels({ document, openPanel, client, onlineEnabled, r
     disconnect();
     mode = 'password';
     challenges.clear();
+    resetRegisterKey();
     accountEmail = challengeId = '';
     clearFieldError();
     form.reset();

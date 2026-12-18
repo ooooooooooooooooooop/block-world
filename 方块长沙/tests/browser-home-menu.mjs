@@ -265,7 +265,8 @@ async function checkEarlyEntryAndReducedMotion(browser, url) {
 
     release();
     await page.locator('#character-editor').waitFor({timeout: 120_000});
-    await page.locator('#welcome').waitFor({state: 'hidden', timeout: 30_000});
+    await page.locator('#welcome[inert]').waitFor({state: 'attached', timeout: 30_000});
+    await page.locator('#welcome-actions').waitFor({state: 'hidden', timeout: 30_000});
     assert.equal(await page.locator('#character-editor').count(), 1);
     assert.deepEqual(forbiddenRequests, []);
     assert.deepEqual(errors, []);
@@ -449,7 +450,8 @@ async function runHomeMenuSuite() {
         await page.locator('#start-button').click();
         assert.equal(await page.locator('#account-panel').isVisible(), false);
         await page.locator('#character-editor').waitFor();
-        await page.locator('#welcome').waitFor({state: 'hidden', timeout: 30_000});
+        await page.locator('#welcome[inert]').waitFor({state: 'attached', timeout: 30_000});
+        await page.locator('#welcome-actions').waitFor({state: 'hidden', timeout: 30_000});
 
         await page.locator('#character-tab-features').click();
         assert.equal(await page.locator('#character-eyeShape-0').isEnabled(), true);

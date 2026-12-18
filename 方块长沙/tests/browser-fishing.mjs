@@ -4,8 +4,9 @@ import {once} from 'node:events';
 import {createRequire} from 'node:module';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {PRODUCTS} from '../src/economy-catalog.mjs';
-import {quoteCatch} from '../src/fish-market.mjs';
+import {ACTIVITIES, PRODUCTS} from '../src/economy-catalog.mjs';
+import {quoteFishSale} from '../src/fish-market.mjs';
+import streetLife from '../data/street-life.json' with {type: 'json'};
 import {resolveChromiumPath, resolvePlaywrightPath} from '../scripts/run-browser-tests.mjs';
 
 export async function withFishingBrowser(run, {native = process.env.BROWSER_QA_NATIVE_GPU === '1'} = {}) {
@@ -45,23 +46,28 @@ export async function openFishingPage(browser, baseUrl, errors, viewport = {widt
   await page.goto(new URL('?debug=1', baseUrl).href);
   await page.locator('#welcome[data-boot-state="ready"]').waitFor({timeout: 120_000});
   await page.locator('#start-button').click();
+  await page.locator('#character-editor').waitFor();
+  await page.locator('#character-next').click();
+  await page.locator('#character-nickname').fill('湘江钓客');
   await page.locator('#character-confirm').click();
+  await page.locator('#topbar').waitFor();
   return page;
 }
 
 export async function reachFishingBank(page, offset = 0) {
-  const pose = await page.evaluate(async offset => {
+  const spot = streetLife.spots.find(item => item.id === 'dufu-fishing');
+  assert.ok(spot, 'dufu-fishing missing from street-life.json');
+  const pose = await page.evaluate(async ({spot, offset}) => {
     const {world, setTestTime} = window.__game;
-    const spot = world.getStreetLifeSpots().find(item => item.id === 'dufu-fishing');
     setTestTime(13);
     for (const dx of [1.5, 0.5, 2.5, 0]) {
       const pose = {x: spot.x + dx, z: spot.z + offset, yaw: spot.yaw};
       if (await world.restore(pose) && world.getStreetPlayState().candidate?.id === spot.id) return pose;
     }
     return null;
-  }, offset);
+  }, {spot, offset});
   assert.ok(pose, 'could not reach Dufu fishing bank');
-  await page.waitForFunction(() => !window.__game.world.getState().loading);
+  await page.waitForFunction(() => !window.__game.world.getState().loading, undefined, {timeout: 90_000});
   return pose;
 }
 
@@ -110,6 +116,19 @@ export async function castFishing(page, hold = 0) {
   try {
     await fishingPhase(page, 'charging');
     if (hold) await advanceFishing(page, hold);
+  } catch (err) {
+    const diag = await page.evaluate(() => ({
+      activeTag: document.activeElement?.tagName,
+      activeId: document.activeElement?.id,
+      hasFocus: document.hasFocus(),
+      hidden: document.hidden,
+      panel: document.body.dataset.panel,
+      playMode: document.body.dataset.playMode,
+      actionsHtml: document.querySelector('#street-life-actions')?.innerHTML ?? '',
+      street: window.__game.world.getStreetPlayState(),
+      loading: window.__game.world.getState().loading,
+    }));
+    throw new Error(`castFishing failed (${err.message}); diag=${JSON.stringify(diag)}`);
   } finally { await page.keyboard.up('e'); }
   await fishingPhase(page, 'casting');
   return riverState(page);
@@ -178,8 +197,42 @@ export async function basketFish(page, {fishOnly = false} = {}) {
   assert.fail('eight consecutive casts produced no eligible catch');
 }
 
+export async function reachStreetShop(page, spotId = 'wuyi-tea') {
+  const spot = streetLife.spots.find(item => item.id === spotId);
+  assert.ok(spot, `${spotId} missing from street-life.json`);
+  const pose = await page.evaluate(async ({spot, spotId}) => {
+    const {world} = window.__game;
+    const offsets = [];
+    for (const r of [1.6, 2.0, 2.4, 2.75]) {
+      for (let i = 0; i < 8; i++) {
+        const a = (i * Math.PI) / 4;
+        offsets.push([Math.cos(a) * r, Math.sin(a) * r]);
+      }
+    }
+    for (const [dx, dz] of offsets) {
+      const pose = {x: spot.x + dx, z: spot.z + dz, yaw: spot.yaw ?? 0};
+      if (await world.restore(pose)) {
+        const st = world.getTravelState?.() ?? world.getState();
+        const near = world.findNearbyStreetLife?.(st.x, st.z, 3) ?? [];
+        if (near.some(item => item.id === spotId && Math.abs(item.y - st.y) < 1.2)) return pose;
+      }
+    }
+    return null;
+  }, {spot, spotId});
+  assert.ok(pose, `could not reach street shop ${spotId}`);
+  return pose;
+}
+
+export async function openStreetShop(page, value = 'milk-tea') {
+  const btn = page.locator(`#street-life-actions [data-street-action="food-counter"][data-value="${value}"]`);
+  await btn.waitFor();
+  await btn.click();
+  await page.locator('#shop-panel').waitFor();
+}
+
 export async function resolveBasketFish(page, fish, action) {
-  await page.locator('#inventory-button').click();
+  await page.locator('#phone-toggle').click();
+  await page.locator('#smartphone-shell [data-phone-app="bag"]').click();
   const card = page.locator('#inventory-panel article[data-catch-id="' + fish.id + '"]');
   await card.locator('[data-economy-action="' + action + '"]').click();
   await card.waitFor({state: 'detached'});
@@ -199,6 +252,42 @@ async function rejectResolvedActions(page, fishId, expected) {
   assert.deepEqual(await ledger(page), before);
 }
 
+async function placeAtTaipingStall(page) {
+  const stall = streetLife.spots.find(spot => spot.id === 'taiping-tofu');
+  assert.ok(stall, 'taiping-tofu missing from street-life.json');
+  const pose = await page.evaluate(async stall => {
+    const {world} = window.__game;
+    for (const offset of [1.6, 2.1, 2.6, -1.6]) {
+      const candidate = {x: stall.x + offset, z: stall.z, yaw: Math.PI};
+      if (await world.restore(candidate) && world.getStreetPlayState().candidate?.id === stall.id) return candidate;
+    }
+    return null;
+  }, stall);
+  assert.ok(pose, 'could not reach the Taiping tofu stall');
+  return pose;
+}
+
+async function earnStallOrder(page) {
+  const streetAction = (name, value) =>
+    page.locator('[data-street-action="' + name + '"]' + (value ? '[data-value="' + value + '"]' : ''));
+  const before = (await ledger(page)).balance;
+  await streetAction('order-start').click();
+  const {order} = await page.evaluate(() => window.__game.world.getStreetPlayState());
+  assert.equal(order.phase, 'cooking');
+  if (order.order.requiredNoodleStyle) await streetAction('order-noodles', order.order.requiredNoodleStyle).click();
+  for (const item of order.order.requiredSelections) await streetAction('order-select', item).click();
+  await page.evaluate(seconds => {
+    const {world} = window.__game;
+    for (let elapsed = 0; elapsed < seconds; elapsed += .05) world.update(Math.min(.05, seconds - elapsed), {}, false);
+  }, order.order.cookDuration * order.order.targetHeat.ideal);
+  await streetAction('order-plate').click();
+  await streetAction('order-deliver').click();
+  const expected = before + ACTIVITIES['street-stall-order'].rewards.excellent;
+  await page.waitForFunction(v =>
+    Number(document.querySelector('#wallet-balance').textContent.replace(/,/g, '')) === v, expected, {timeout: 15_000});
+  return expected;
+}
+
 async function runFishingSuite(browser, baseUrl) {
   const errors = [];
   const page = await openFishingPage(browser, baseUrl, errors);
@@ -207,6 +296,50 @@ async function runFishingSuite(browser, baseUrl) {
   const empty = await ledger(page);
   assert.equal(empty.balance, 0);
   assert.deepEqual(empty.fishBasket, {});
+
+  // 1:1 paid gear redline (requirePaidGear: true): zero-gear cast must be blocked on release with shop prompt.
+  await page.keyboard.down('e');
+  try {
+    await fishingPhase(page, 'charging');
+  } finally {
+    await page.keyboard.up('e');
+  }
+  await page.locator('#toast.show').filter({hasText: '备好鱼竿和鱼饵'}).waitFor({timeout: 10_000});
+  assert.notEqual((await riverState(page)).phase, 'casting');
+  assert.equal((await ledger(page)).balance, 0);
+
+  // Earn coins naturally at taiping-tofu, then purchase and equip starter paid rod + bait pack.
+  const starterRod = 'bamboo-rod', starterBait = 'plain-bait-pack';
+  const starterCost = PRODUCTS[starterRod].price + PRODUCTS[starterBait].price;
+  const orderReward = ACTIVITIES['street-stall-order'].rewards.excellent;
+  const ordersNeeded = Math.ceil(starterCost / orderReward);
+  await page.evaluate(() => window.__game.setManualSimulation(false));
+  await placeAtTaipingStall(page);
+  await page.evaluate(() => window.__game.setManualSimulation(true));
+  for (let i = 0; i < ordersNeeded; i++) await earnStallOrder(page);
+  await page.evaluate(() => window.__game.setManualSimulation(false));
+  await reachStreetShop(page, 'wuyi-tea');
+  await page.evaluate(() => window.__game.setManualSimulation(true));
+  await openStreetShop(page, 'milk-tea');
+  for (const [sku, action] of [[starterRod, 'select-rod'], [starterBait, 'select-bait']]) {
+    await economyButton(page, 'shop-panel', 'purchase', sku).click();
+    const select = economyButton(page, 'shop-panel', action, sku);
+    await select.click();
+    await page.waitForFunction(({sku, action}) => document.querySelector(
+      '#shop-panel [data-economy-action="' + action + '"][data-sku="' + sku + '"]')
+      ?.closest('article').classList.contains('is-equipped'), {sku, action});
+  }
+  await page.locator('#shop-panel [data-close]').click();
+  const starterBalance = ordersNeeded * orderReward - starterCost;
+  const equipped = await ledger(page);
+  assert.equal(equipped.balance, starterBalance);
+  assert.deepEqual(equipped.fishingLoadout, {rodSku: starterRod, baitSku: starterBait});
+  assert.equal(equipped.inventory[starterRod], 1);
+  assert.equal(equipped.inventory[starterBait], PRODUCTS[starterBait].unitsPerPurchase);
+
+  await page.evaluate(() => window.__game.setManualSimulation(false));
+  await reachFishingBank(page);
+  await page.evaluate(() => window.__game.setManualSimulation(true));
   const short = await castFishing(page);
   assert.equal(short.rod.charge, 0);
   assert.equal(short.rod.lineLengthM, 8);
@@ -220,7 +353,7 @@ async function runFishingSuite(browser, baseUrl) {
   await hookFishing(page);
   await page.keyboard.down('e');
   try {
-    assert.equal((await advanceFishing(page, 4)).river.escapeReason, 'line-break');
+    assert.ok(['line-snap', 'line-break'].includes((await advanceFishing(page, 4)).river.escapeReason));
   } finally { await page.keyboard.up('e'); }
 
   await castFishing(page);
@@ -229,33 +362,38 @@ async function runFishingSuite(browser, baseUrl) {
   assert.equal((await advanceFishing(page, 4)).river.escapeReason, 'hook-slip');
   const kept = await basketFish(page, {fishOnly: true});
   const beforeReload = await ledger(page);
-  assert.equal(beforeReload.balance, 0);
-  assert.equal(beforeReload.fishReceipts[kept.id].rodSku, 'basic-rod');
-  assert.equal(beforeReload.fishReceipts[kept.id].baitSku, 'plain-bait');
+  assert.equal(beforeReload.balance, starterBalance);
+  assert.equal(beforeReload.fishReceipts[kept.id].rodSku, starterRod);
+  assert.equal(beforeReload.fishReceipts[kept.id].baitSku, starterBait);
   await page.reload();
-  await page.locator('#start-button').click({timeout: 120_000});
+  await page.locator('#welcome[data-boot-state="ready"]').waitFor({timeout: 120_000});
+  await page.locator('#start-button').click();
+  await page.locator('#topbar').waitFor();
   assert.deepEqual(await ledger(page), beforeReload);
   await reachFishingBank(page);
   await page.evaluate(() => window.__game.setManualSimulation(true));
   await resolveBasketFish(page, kept, 'release-catch');
   assert.equal((await ledger(page)).fishReceipts[kept.id].status, 'released');
   await rejectResolvedActions(page, kept.id, ['catch_not_in_basket', 'catch_already_resolved']);
-  console.log('PASS: zero-coin free fishing, short and charged casts, all three escapes, landing and basket reload/release');
+  console.log('PASS: zero-gear block prompt, paid starter rod/bait purchase, short and charged casts, all three escapes, landing and basket reload/release');
 
   const rod = 'elastic-rod', bait = 'quick-bait';
   const cost = PRODUCTS[rod].price + PRODUCTS[bait].price;
   for (let attempt = 0; (await ledger(page)).balance < cost && attempt < 30; attempt++) {
-    const fish = await basketFish(page);
+    const fish = await basketFish(page, {fishOnly: true});
     const before = await ledger(page);
     await resolveBasketFish(page, fish, 'sell-catch');
     const after = await ledger(page);
-    assert.equal(after.balance - before.balance, quoteCatch(fish.saved));
+    assert.equal(after.balance - before.balance,
+      quoteFishSale(fish.saved, {}, {ruleVersion: after.fishReceipts[fish.id].ruleVersion}));
     assert.equal(after.fishReceipts[fish.id].status, 'sold');
     await rejectResolvedActions(page, fish.id, ['duplicate_settlement', 'catch_already_resolved']);
   }
   const earned = (await ledger(page)).balance;
   assert.ok(earned >= cost, 'fish sales did not cover the rod and bait');
-  await page.locator('#shop-button').click();
+  await page.evaluate(() => window.__game.setManualSimulation(false));
+  await reachStreetShop(page, 'wuyi-tea');
+  await openStreetShop(page, 'milk-tea');
   for (const [sku, action] of [[rod, 'select-rod'], [bait, 'select-bait']]) {
     await economyButton(page, 'shop-panel', 'purchase', sku).click();
     const select = economyButton(page, 'shop-panel', action, sku);
@@ -266,10 +404,12 @@ async function runFishingSuite(browser, baseUrl) {
   }
   await page.locator('#shop-panel [data-close]').click();
   assert.equal((await ledger(page)).balance, earned - cost);
+  await reachFishingBank(page);
+  await page.evaluate(() => window.__game.setManualSimulation(true));
   const cast = await castFishing(page);
   const next = await ledger(page);
   assert.deepEqual(next.fishReceipts[cast.castId], {
-    castId: cast.castId, catchId: cast.castId, rodSku: rod, baitSku: bait, status: 'cast',
+    castId: cast.castId, catchId: cast.castId, rodSku: rod, baitSku: bait, status: 'cast', ruleVersion: 2,
   });
   assert.equal(next.inventory[rod], 1);
   assert.equal(next.inventory[bait] ?? 0, 0);

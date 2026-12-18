@@ -219,6 +219,7 @@ export function createAccountHttpServer({
       capabilities: {
         emailAuth: Boolean(rawCapabilities?.emailCodeEnabled),
         emailCodeEnabled: Boolean(rawCapabilities?.emailCodeEnabled),
+        usernameRegisterEnabled: Boolean(rawCapabilities?.usernameRegisterEnabled),
         registrationMode,
         inviteMode: registrationMode === 'invite',
         oauthGoogle: Boolean(rawCapabilities?.oauth?.google),

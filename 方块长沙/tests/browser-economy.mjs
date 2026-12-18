@@ -4,8 +4,9 @@ import {once} from 'node:events';
 import {createRequire} from 'node:module';
 import {startRoomServer} from '../server/room-server.mjs';
 import {ACTIVITIES, FISHING_BAITS, FISHING_RODS, PRODUCTS, SCOOTER_RENTAL_SKU, VEHICLE_PRODUCTS} from '../src/economy-catalog.mjs';
+import streetLife from '../data/street-life.json' with {type: 'json'};
 import {resolveChromiumPath, resolvePlaywrightPath} from '../scripts/run-browser-tests.mjs';
-import {ledger} from './browser-fishing.mjs';
+import {ledger, openStreetShop, reachStreetShop} from './browser-fishing.mjs';
 
 const {chromium}=createRequire(import.meta.url)(resolvePlaywrightPath() || 'playwright');
 const server=spawn(process.execPath,['scripts/serve.mjs',process.env.BROWSER_QA_ROOT || 'dist'],{
@@ -14,20 +15,31 @@ const server=spawn(process.execPath,['scripts/serve.mjs',process.env.BROWSER_QA_
 const serverExit=once(server,'exit');
 const errors=[];
 let browser,room,baseUrl;
-const shopPurchases=Object.entries(PRODUCTS).filter(([sku, item]) =>
-  sku!==SCOOTER_RENTAL_SKU && !item.kind.startsWith('fishing-'));
-const toys=shopPurchases.filter(([sku]) => !Object.hasOwn(VEHICLE_PRODUCTS, sku));
+const toys=Object.entries(PRODUCTS).filter(([, item]) =>
+  ['wearable', 'consumable', 'reusable'].includes(item.kind));
 const paidFishing=Object.entries({...FISHING_RODS, ...FISHING_BAITS}).filter(([, item]) => item.price > 0);
-const totalCost=[...shopPurchases,...paidFishing].reduce((sum,[,item])=>sum+item.price,0);
+const totalCost=[...toys,...paidFishing].reduce((sum,[,item])=>sum+item.price,0)+PRODUCTS[SCOOTER_RENTAL_SKU].price;
 const noPhoto='#objectives,#first-photo-hint';
 const click=(page,id)=>page.locator('#'+id).click();
 const close=(page,id)=>page.locator('#'+id+' [data-close]').click();
+const openPhoneApp=async(page,appId)=>{
+  await page.locator('#phone-toggle').click();
+  await page.locator(`#smartphone-shell [data-phone-app="${appId}"]`).click();
+};
 const action=(page,name,value)=>
   page.locator('[data-street-action="'+name+'"]'+(value?'[data-value="'+value+'"]':''));
 const street=page=>page.evaluate(()=>window.__game.world.getStreetPlayState());
-const wallet=async page=>Number(await page.locator('#wallet-balance').textContent());
-const verifyBalance=(page,value)=>page.waitForFunction(value=>
-  document.querySelector('#wallet-balance').textContent===String(value),value);
+const wallet=async page=>(await ledger(page)).balance;
+const verifyBalance=async(page,value)=>{
+  try{
+    await page.waitForFunction(value=>
+      Number(document.querySelector('#wallet-balance').textContent.replace(/,/g,''))===value,value,{timeout:15_000});
+  }catch(err){
+    const actualUi=await page.locator('#wallet-balance').textContent();
+    const actualLedger=(await ledger(page)).balance;
+    throw new Error(`verifyBalance(${value}) failed: ui=${JSON.stringify(actualUi)} ledger=${actualLedger} (${err.message})`);
+  }
+};
 
 async function openPlayer(locale,name) {
   const page=await browser.newPage({viewport:{width:1100,height:740},serviceWorkers:'block'});
@@ -48,29 +60,39 @@ async function openPlayer(locale,name) {
   assert.equal(await page.locator('html').getAttribute('lang'),locale);
   assert.equal(await page.locator('#start-button').textContent(),locale==='en'?'Enter world':'进入世界');
   await click(page,'start-button');
+  await page.locator('#character-editor').waitFor();
+  await page.locator('#character-next').click();
+  await page.locator('#character-nickname').fill(name);
   await page.locator('#character-confirm').click();
   await page.locator('#topbar').waitFor();
+  await page.locator('#phone-toggle').waitFor();
   assert.equal(await page.locator(noPhoto).count(),0);
   assert.equal(await page.locator('[aria-modal="true"]:visible').count(),0);
   await verifyBalance(page,0);
+  await page.evaluate(()=>window.__game.setTestTime(13));
+  await reachStreetShop(page,'wuyi-tea');
   await page.evaluate(()=>window.__game.setManualSimulation(true));
-  await click(page,'shop-button');
+  await openStreetShop(page,'milk-tea');
   assert.equal(await page.locator('#shop-title').textContent(),locale==='en'?'Street Shop':'街头小店');
-  assert.equal(await page.locator('#shop-panel [data-economy-action="purchase"]').count(),shopPurchases.length+paidFishing.length+1);
+  for(const [sku] of [...toys,...paidFishing]){
+    assert.equal(await itemButton(page,'shop-panel','purchase',sku).count(),1,`missing purchase button for ${sku}`);
+  }
+  assert.equal(await itemButton(page,'shop-panel','purchase',SCOOTER_RENTAL_SKU).count(),1);
   await close(page,'shop-panel');
   return {page,name};
 }
 
 async function placeAtStall(page) {
-  const position=await page.evaluate(async()=>{
+  const stall=streetLife.spots.find(spot=>spot.id==='taiping-tofu');
+  assert.ok(stall,'taiping-tofu missing from street-life.json');
+  const position=await page.evaluate(async stall=>{
     const {world}=window.__game;
-    const stall=world.getStreetLifeSpots().find(spot=>spot.id==='taiping-tofu');
     for(const offset of [1.6,2.1,2.6,-1.6]){
       const pose={x:stall.x+offset,z:stall.z,yaw:Math.PI};
       if(await world.restore(pose)&&world.getStreetPlayState().candidate?.id===stall.id) return pose;
     }
     return null;
-  });
+  },stall);
   assert.ok(position,'could not reach the Taiping tofu stall');
   return position;
 }
@@ -114,20 +136,8 @@ async function earnOrder(page,carry=false) {
   assert.equal((await street(page)).held,null);
 }
 
-async function earnTrick(page) {
-  const before=await wallet(page);
-  await action(page,'trick-start').click();
-  let {trick}=await street(page);
-  assert.equal(trick.phase,'active');
-  for(let index=0;index<trick.totalSteps;index++){
-    ({trick}=await street(page));
-    assert.equal(trick.stepIndex,index);
-    const step=trick.currentStep;
-    await advance(page,(step.windowStart+step.windowEnd)/2-trick.elapsedSeconds);
-    await action(page,'trick-input',step.action).click();
-  }
-  await verifyBalance(page,before+ACTIVITIES['street-skill-challenge'].rewards.excellent);
-}
+// Note: street-skill-challenge (`trick-start`) HUD button was removed by design in commit 8ccfb005;
+// main flow explicitly asserts `trick-start` absence rather than calling the removed HUD flow.
 
 const itemButton=(page,panel,operation,sku)=>
   page.locator('#'+panel+' [data-economy-action="'+operation+'"][data-sku="'+sku+'"]');
@@ -135,18 +145,21 @@ const success=(page,panel,text)=>page.locator('#'+panel+' .economy-status[data-t
   .filter({hasText:text}).waitFor();
 
 async function purchaseAndPlay(page) {
-  await page.waitForFunction(()=>!window.__game.world.getState().loading);
+  await page.evaluate(()=>window.__game.setManualSimulation(false));
+  await reachStreetShop(page,'wuyi-tea');
+  await page.evaluate(()=>window.__game.setManualSimulation(true));
   let balance=await wallet(page);
-  await click(page,'shop-button');
-  for(const [sku,product] of shopPurchases){
+  await openStreetShop(page,'milk-tea');
+  for(const [sku,product] of toys){
     await itemButton(page,'shop-panel','purchase',sku).click();
     balance-=product.price;
     await verifyBalance(page,balance);
     await success(page,'shop-panel','已购买'+product.name+'。');
   }
-  const rental=itemButton(page,'shop-panel','purchase',SCOOTER_RENTAL_SKU);
-  assert.equal(await rental.isDisabled(),true);
-  assert.equal((await rental.textContent()).trim(),'无需租用');
+  const rentalAtTea=itemButton(page,'shop-panel','purchase',SCOOTER_RENTAL_SKU);
+  await rentalAtTea.click();
+  await verifyBalance(page,balance);
+  await page.locator('#shop-panel .economy-status[data-tone="error"]').waitFor();
   for(const [sku,product] of paidFishing){
     const openingLedger=await ledger(page);
     const buy=itemButton(page,'shop-panel','purchase',sku);
@@ -165,11 +178,69 @@ async function purchaseAndPlay(page) {
     assert.equal(await buy.isDisabled(),product.kind==='fishing-rod');
   }
   await close(page,'shop-panel');
-  await click(page,'inventory-button');
+  const entered=await page.evaluate(async()=>{
+    const {VENUES}=await import('/src/venue-registry.mjs');
+    const venue=VENUES.find(v=>v.id==='taiping-dealership');
+    if(!venue)return false;
+    const {world}=window.__game;
+    if(!await world.restore({x:venue.door.x,z:venue.door.z,yaw:venue.door.yaw}))return false;
+    return true;
+  });
+  assert.ok(entered,'could not reach taiping-dealership');
+  await page.evaluate(()=>window.__game.setManualSimulation(false));
+  await page.waitForFunction(()=>!window.__game.world.getState().loading);
+  const enterBtn=page.locator('#street-life-actions [data-street-action="venue-enter"]');
+  await enterBtn.waitFor();
+  await enterBtn.click();
+  await page.waitForFunction(()=>Boolean(window.__game.world.getVenueInteraction?.()?.inside));
+  const atCounter=await page.evaluate(()=>{
+    const {world}=window.__game;
+    for(let step=0;step<240;step++){
+      const vi=world.getVenueInteraction?.();
+      if(vi?.station)return true;
+      const target=vi?.venue?.stations?.[0]?.position;
+      const pos=vi?.position;
+      if(!target||!pos)break;
+      const dx=target.x-pos.x,dz=target.z-pos.z;
+      world.update(0.05,{forward:dz<-0.1?1:dz>0.1?-1:0,right:dx>0.1?1:dx<-0.1?-1:0},false);
+    }
+    return Boolean(world.getVenueInteraction?.()?.station);
+  });
+  assert.ok(atCounter,'could not reach sales counter inside taiping-dealership');
+  const serviceBtn=page.locator('#street-life-actions [data-street-action="venue-service"]');
+  await serviceBtn.waitFor();
+  await serviceBtn.click();
+  await page.locator('#shop-panel').waitFor();
+  const rental=itemButton(page,'shop-panel','purchase',SCOOTER_RENTAL_SKU);
+  await rental.click();
+  balance-=PRODUCTS[SCOOTER_RENTAL_SKU].price;
+  await verifyBalance(page,balance);
+  await success(page,'shop-panel','已购买'+PRODUCTS[SCOOTER_RENTAL_SKU].name+'。');
+  assert.equal(await rental.isDisabled(),true);
+  assert.equal((await rental.textContent()).trim(),'无需租用');
+  await close(page,'shop-panel');
+  const atExit=await page.evaluate(()=>{
+    const {world}=window.__game;
+    for(let step=0;step<240;step++){
+      const vi=world.getVenueInteraction?.();
+      if(!vi?.inside||vi.atExit)return true;
+      const target=vi.venue?.interior?.entrance;
+      const pos=vi.position;
+      if(!target||!pos)break;
+      const dx=target.x-pos.x,dz=target.z-pos.z;
+      world.update(0.05,{forward:dz<-0.1?1:dz>0.1?-1:0,right:dx>0.1?1:dx<-0.1?-1:0},false);
+    }
+    return Boolean(window.__game.world.getVenueInteraction?.()?.atExit);
+  });
+  assert.ok(atExit,'could not return to taiping-dealership exit');
+  await page.evaluate(()=>window.__game.world.exitVenue());
+  await page.waitForFunction(()=>!window.__game.world.getVenueInteraction?.()?.inside);
+  await page.evaluate(()=>window.__game.setManualSimulation(true));
+  await openPhoneApp(page,'bag');
+  await page.locator('#inventory-panel').waitFor();
   const inventorySkus=await page.locator('#inventory-panel article[data-sku]')
     .evaluateAll(cards=>cards.map(card=>card.dataset.sku));
-  assert.deepEqual(inventorySkus.sort(),['bike',...Object.keys(PRODUCTS)
-    .filter(sku=>sku!==SCOOTER_RENTAL_SKU)].sort());
+  assert.deepEqual(inventorySkus.sort(),['bike',SCOOTER_RENTAL_SKU,...toys.map(([s])=>s),...paidFishing.map(([s])=>s)].sort());
   for(const [sku,product] of toys){
     const operation=product.kind==='wearable'?'equip':'use';
     await itemButton(page,'inventory-panel',operation,sku).click();
@@ -193,20 +264,23 @@ async function purchaseAndPlay(page) {
 }
 
 async function joinRoom({page,name}) {
-  await click(page,'friends-button');
+  await openPhoneApp(page,'friends');
+  await page.locator('#friends-panel').waitFor();
   await page.locator('#friends-name').fill(name);
   await page.locator('#friends-room').fill('ECONOMY');
   await page.locator('#friends-server').fill(room.url);
   await click(page,'friends-join');
+  await click(page,'confirm-dialog-accept');
   await page.locator('#friends-actions').waitFor();
   await close(page,'friends-panel');
 }
 
 async function sitAtTea(page,index) {
   const seatId='wuyi-tea:stool:'+index;
-  const pose=await page.evaluate(async seatId=>{
+  const tea=streetLife.spots.find(spot=>spot.id==='wuyi-tea');
+  assert.ok(tea,'wuyi-tea missing from street-life.json');
+  const pose=await page.evaluate(async({seatId,tea})=>{
     const {world}=window.__game;
-    const tea=world.getStreetLifeSpots().find(spot=>spot.id==='wuyi-tea');
     const {streetLifeStoolAnchors}=await import('/src/street-life.mjs');
     const anchor=streetLifeStoolAnchors(tea,{roads:[],areas:[],water:[],heightAt:()=>0},0).find(stool=>stool.seatId===seatId);
     const {x,z}=anchor;
@@ -215,7 +289,7 @@ async function sitAtTea(page,index) {
       if(await world.restore(pose)&&world.getPlaceInteractionCandidate()?.anchor.seatId===seatId)return pose;
     }
     return null;
-  },seatId);
+  },{seatId,tea});
   assert.ok(pose,'could not approach '+seatId);
   await action(page,'sit',seatId).click();
   assert.equal((await street(page)).seat?.seatId,seatId);
@@ -246,17 +320,18 @@ try {
   const host=await openPlayer('zh-CN','长沙');
   const {page}=host;
   await placeAtStall(page);
+  assert.equal(await action(page,'trick-start').count(),0,'trick-start HUD button was removed by design in 8ccfb005');
   await earnOrder(page,true);
-  await earnTrick(page);
   const orderReward=ACTIVITIES['street-stall-order'].rewards.excellent;
-  const additionalOrders=Math.ceil(Math.max(0,totalCost-await wallet(page))/orderReward);
+  const maxBaitPrice=Math.max(...paidFishing.filter(([,item])=>item.kind==='fishing-bait').map(([,item])=>item.price));
+  const additionalOrders=Math.ceil(Math.max(0,totalCost+maxBaitPrice-await wallet(page))/orderReward);
   await placeAtStall(page);
   for(let index=0;index<additionalOrders;index++){
     await earnOrder(page);
   }
-  console.log('PASS: income from two activities and sufficient balance earned through short orders');
+  console.log('PASS: income earned through street stall orders');
   await purchaseAndPlay(page);
-  console.log('PASS: both income sources, carrying a bowl while walking, all toy effects, permanent rods and selectable consumable baits');
+  console.log('PASS: street-stall-order income, carrying a bowl while walking, all toy effects, permanent rods, selectable consumable baits, and scooter rental pass lock');
   const guest=await openPlayer('en','Guest');
   room=await startRoomServer({port:0});
   await joinRoom(host);

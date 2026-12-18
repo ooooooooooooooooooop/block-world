@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FISH_SALE_PREFIX, getMarketSpecies, quoteCatch, quoteFishMarketV2 } from '../src/fish-market.mjs';
+import { FISH_SALE_PREFIX, getMarketSpecies, quoteCatch, quoteFishMarketV2, quoteFishSale } from '../src/fish-market.mjs';
 import { FISHING_CATCH_POOL, FISHING_CATCH_POOL_V2 } from '../src/fishing-catalog.mjs';
 import { beginFishingCast, createEconomyState, keepCatch, sellCatch } from '../src/economy-core.mjs';
 import { exportPortableProfile, importPortableProfile } from '../src/profile-portable.mjs';
@@ -99,4 +99,77 @@ test('dual-track quotes keep v1 and v2 fish distinct and survive portable cross-
   assert.equal(confirmed.checksumMismatch, true);
   assert.equal(confirmed.requiresConfirmation, false);
   assert.equal(confirmed.profile.economy.balance, 9999);
+});
+
+test('quoteFishSale and sellCatch handle legacy v1 crayfish at dufu-fishing without downgrading invalid v2 catches', () => {
+  const legacyCrayfish = { catchId: 'legacy-crayfish-dufu', speciesId: 'crayfish', weightG: 52, lengthCm: 11 };
+  const v2BlackCarp = { catchId: 'v2-black-carp-dufu', speciesId: 'black-carp', weightG: 3000, lengthCm: 65 };
+  const dufuContext = { shopId: 'dufu-fishing', hour: 9, weather: 'clear' };
+
+  // Legacy v1 crayfish falls back cleanly to v1 quoteCatch at dufu-fishing.
+  const expectedLegacyQuote = quoteCatch(legacyCrayfish, dufuContext);
+  assert.equal(expectedLegacyQuote, 5);
+  assert.equal(quoteFishSale(legacyCrayfish, dufuContext), expectedLegacyQuote);
+
+  // V2 fish strictly uses quoteFishMarketV2.
+  const expectedV2Quote = quoteFishMarketV2(v2BlackCarp);
+  assert.equal(expectedV2Quote, 56);
+  assert.equal(quoteFishSale({ ...v2BlackCarp, ruleVersion: 2 }, dufuContext), expectedV2Quote);
+  assert.equal(quoteFishSale(v2BlackCarp, dufuContext, { ruleVersion: 2 }), expectedV2Quote);
+
+  // V2 non-fish or invalid records must NEVER downgrade to v1 quoteCatch.
+  assert.equal(quoteFishSale({ ...legacyCrayfish, ruleVersion: 2 }, dufuContext), null);
+  assert.equal(quoteFishSale(legacyCrayfish, dufuContext, { ruleVersion: 2 }), null);
+  assert.equal(quoteFishSale({ speciesId: 'unknown-fish', weightG: 500, lengthCm: 30 }, dufuContext), null);
+  assert.equal(quoteFishSale({ speciesId: 'black-carp', weightG: -10, lengthCm: 50, ruleVersion: 2 }, dufuContext), null);
+
+  let state = {
+    ...createEconomyState(),
+    balance: 100,
+    inventory: { 'bamboo-rod': 1, 'plain-bait-pack': 10 },
+    fishingLoadout: { rodSku: 'bamboo-rod', baitSku: 'plain-bait-pack' },
+  };
+  state = beginFishingCast(state, { castId: legacyCrayfish.catchId, requirePaidGear: true }).snapshot;
+  state = keepCatch(state, legacyCrayfish).snapshot;
+  state = beginFishingCast(state, { castId: v2BlackCarp.catchId, requirePaidGear: true, ruleVersion: 2 }).snapshot;
+  state = keepCatch(state, v2BlackCarp).snapshot;
+
+  // Sell legacy v1 crayfish at dufu-fishing with expectedUnitPrice.
+  const soldLegacy = sellCatch(
+    state,
+    { catchId: legacyCrayfish.catchId, expectedUnitPrice: expectedLegacyQuote },
+    dufuContext,
+  );
+  assert.equal(soldLegacy.ok, true);
+  assert.equal(soldLegacy.snapshot.balance, 100 + expectedLegacyQuote);
+  assert.equal(soldLegacy.effects[0].amount, expectedLegacyQuote);
+  // Duplicate sale is rejected.
+  assert.equal(sellCatch(soldLegacy.snapshot, { catchId: legacyCrayfish.catchId }, dufuContext).code, 'duplicate_settlement');
+
+  // Sell v2 black-carp at dufu-fishing with expectedUnitPrice.
+  const soldV2 = sellCatch(
+    soldLegacy.snapshot,
+    { catchId: v2BlackCarp.catchId, expectedUnitPrice: expectedV2Quote },
+    dufuContext,
+  );
+  assert.equal(soldV2.ok, true);
+  assert.equal(soldV2.snapshot.balance, 100 + expectedLegacyQuote + expectedV2Quote);
+  assert.equal(soldV2.effects[0].amount, expectedV2Quote);
+
+  // Tampered/corrupted v2 crayfish in basket must be rejected with INVALID_CATCH (no fallback to v1).
+  const corruptedV2State = {
+    ...soldV2.snapshot,
+    fishBasket: {
+      ...soldV2.snapshot.fishBasket,
+      'corrupt-v2-crayfish': { catchId: 'corrupt-v2-crayfish', speciesId: 'crayfish', weightG: 52, lengthCm: 11, ruleVersion: 2 },
+      'corrupt-v1-weight': { catchId: 'corrupt-v1-weight', speciesId: 'crayfish', weightG: 0, lengthCm: 11 },
+    },
+    fishReceipts: {
+      ...soldV2.snapshot.fishReceipts,
+      'corrupt-v2-crayfish': { castId: 'corrupt-v2-crayfish', catchId: 'corrupt-v2-crayfish', rodSku: 'bamboo-rod', baitSku: 'plain-bait-pack', status: 'kept', ruleVersion: 2 },
+      'corrupt-v1-weight': { castId: 'corrupt-v1-weight', catchId: 'corrupt-v1-weight', rodSku: 'bamboo-rod', baitSku: 'plain-bait-pack', status: 'kept' },
+    },
+  };
+  assert.equal(sellCatch(corruptedV2State, { catchId: 'corrupt-v2-crayfish' }, dufuContext).code, 'invalid_catch');
+  assert.equal(sellCatch(corruptedV2State, { catchId: 'corrupt-v1-weight' }, dufuContext).code, 'invalid_catch');
 });

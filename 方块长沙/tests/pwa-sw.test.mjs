@@ -208,7 +208,11 @@ test('install precaches the shell and fails on an incomplete response', async ()
   for (const roomPath of lazyRoomModules) {
     assert.ok(!paths.includes(roomPath), `lazyRoomModule must not be precached in shell: ${roomPath}`);
   }
-  assert.deepEqual(paths.filter(path => path.startsWith('/data/')), ['/data/street-life.json']);
+  assert.deepEqual(paths.filter(path => path.startsWith('/data/')).sort(), [
+    '/data/road-dimensions.json',
+    '/data/road-profiles.json',
+    '/data/street-life.json',
+  ]);
   const failed = worker();
   failed.setNetwork(() => new Response('', {status: 201}));
   await assert.rejects(failed.event('install'), /Incomplete offline shell/);

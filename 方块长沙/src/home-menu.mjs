@@ -10,12 +10,19 @@ export function bindHomeMenu({document,buildInfo,showPanel}) {
   const languageToggle = $('welcome-language-toggle');
   const languageSelect = $('welcome-language');
   let picker;
+  const account = $('welcome-account');
   const locale = () => {
     let saved;
     try { saved = JSON.parse(globalThis.localStorage?.getItem(PROGRESS_KEY)); } catch {}
     const en = getLocale()==='en';
     if (languageToggle) {
       languageToggle.setAttribute('aria-label', en ? 'Switch language' : '切换语言');
+    }
+    if (account && account.dataset?.signedIn !== 'true') {
+      const label = account.textContent?.trim() ?? '';
+      if (!label || label === '登录' || label === 'Sign in' || label === '登录 / 注册' || label === 'Sign in / Register') {
+        account.textContent = en ? 'Sign in' : '登录';
+      }
     }
     const startButton = $('start-button');
     if (startButton) startButton.textContent = saved ? (en?'Continue playing':'继续游玩') : (en?'Enter world':'进入世界');
@@ -61,14 +68,7 @@ export function bindHomeMenu({document,buildInfo,showPanel}) {
       languageSelect.dispatchEvent(new Event('change'));
     };
   }
-  const account = $('welcome-account');
   if (account) {
-    // The shared account panel also refreshes this label after authentication changes.
-    const compactLogin = () => {
-      if (account.textContent === t('登录 / 注册')) account.textContent = getLocale() === 'en' ? 'Sign in' : '登录';
-    };
-    new MutationObserver(compactLogin).observe(account,{childList:true});
-    compactLogin();
     account.disabled = false;
   }
   locale();

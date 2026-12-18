@@ -2704,7 +2704,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       holdStreetItem(state.held.heldVisual,'food');
       onStreetFind?.('food',state.held.id);
     }
-    if(event.type==='hold'&&state.held){
+    if((event.type==='hold'||event.type==='restore')&&state.held){
       holdStreetItem(state.held.heldVisual??'tofu-cup','food');
     }
     if(event.type==='bite'){
@@ -5091,9 +5091,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
 
   function resolveOsmBuildingArchetype(building){
+    if(building?.enterable===false)return null;
     const tags=building?.tags??{};
     const shop=String(tags.shop??'').toLowerCase(),amenity=String(tags.amenity??'').toLowerCase();
     const bld=String(tags.building??'').toLowerCase(),residential=String(tags.residential??'').toLowerCase();
+    const access=String(tags.access??'').toLowerCase();
+    if(/^(no|private)$/.test(access))return null;
+    if(/^(no|ruins|roof|shed|bridge|transformer_tower|substation|garages?|carport|wall|construction)$/.test(bld))return null;
     const office=String(tags.office??'').toLowerCase(),brand=String(tags.brand??''),name=String(building?.name??'');
     const label=`${name} ${brand}`;
     const width=Number.isFinite(Number(building?.footprintWidthM))?Number(building.footprintWidthM):10;
@@ -5144,6 +5148,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const venueOpts=venueSessionOptions&&typeof venueSessionOptions==='object'?venueSessionOptions:null;
   const venueEnterRadiusM=Number.isFinite(venueOpts?.enterRadiusM)&&venueOpts.enterRadiusM>0?venueOpts.enterRadiusM:18;
   let activeVenueLease=null,pendingVenueLease=null,venueSessionChain=Promise.resolve();
+  let osmVenueCache=null,venueEntryYaw=null;
   function collectVenueSupportChunks(venue,position){
     const keys=new Set();
     for(const point of [position,...(venue?.outdoorReturnPoints??[])]){
@@ -5183,20 +5188,44 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     onExit:venueOpts?.onExit??null,
   });
 
-  function tryEnterNearbyOsmBuilding(){
-    if(disposed||venues.instance)return null;
-    const position={x:player.x,y:player.groundY,z:player.z};
+  function findNearbyOsmVenueCandidate(position={x:player.x,y:player.groundY,z:player.z}){
+    if(disposed||venues.instance||riding()||passengerView||photoMode||player.jumpOffset||player.jumpVelocity||
+      activeConversation||streetSeat||streetSpot||streetOrders.getState().phase!=='idle'||
+      vehicleCandidate()||streetCandidate()||getPlaceInteractionCandidate()||findInteractionNpc())return null;
     const queryCtx={position,x:position.x,y:position.y,z:position.z,radiusM:venueEnterRadiusM,maxDistanceM:venueEnterRadiusM};
     if(venueOpts?.findStaticVenue&&venueOpts.findStaticVenue(queryCtx))return null;
     const rawBuildings=venueOpts?.queryNearbyBuildings?venueOpts.queryNearbyBuildings(queryCtx):getNearbyBuildingDirectory(position.x,position.z,venueEnterRadiusM,1);
     const [building]=Array.isArray(rawBuildings)?rawBuildings:[];
     if(!building)return null;
-    const archetypeId=(venueOpts?.resolveArchetype?venueOpts.resolveArchetype(building,queryCtx):null)??resolveOsmBuildingArchetype(building);
-    const venue=venueOpts?.buildDynamicVenueSpec?venueOpts.buildDynamicVenueSpec({building,archetype:archetypeId,position,context:queryCtx}):buildOsmBuildingVenueSpec(building,position,archetypeId);
-    if(!venue||!enterVenue(venue,building))return null;
+    const resolvedArchetype=venueOpts?.resolveArchetype?venueOpts.resolveArchetype(building,queryCtx):undefined;
+    const archetypeId=resolvedArchetype===undefined?resolveOsmBuildingArchetype(building):resolvedArchetype;
+    if(!archetypeId)return null;
+    const yaw=finite(player.yaw)?player.yaw:0;
+    const cacheKey=`${building.sourceKey||building.id||''}:${archetypeId}`;
+    if(!venueOpts?.buildDynamicVenueSpec&&osmVenueCache&&osmVenueCache.key===cacheKey
+      &&osmVenueCache.spatialRevision===spatialRevision
+      &&Math.hypot(position.x-osmVenueCache.x,position.z-osmVenueCache.z)<=0.15
+      &&Math.abs(position.y-osmVenueCache.y)<=0.1
+      &&Math.abs(yaw-osmVenueCache.yaw)<=0.15
+      &&canUseVenuePortal(osmVenueCache.venue,position)){
+      return {venue:osmVenueCache.venue,building};
+    }
+    const venue=venueOpts?.buildDynamicVenueSpec
+      ?venueOpts.buildDynamicVenueSpec({building,archetype:archetypeId,position,context:queryCtx})
+      :buildOsmBuildingVenueSpec(building,position,archetypeId);
+    if(!venue||!venue.portalId||!venue.door)return null;
+    if(!venueOpts?.buildDynamicVenueSpec){
+      osmVenueCache={key:cacheKey,spatialRevision,x:position.x,y:position.y,z:position.z,yaw,venue};
+    }
+    return {venue,building};
+  }
+
+  function tryEnterNearbyOsmBuilding(){
+    const candidate=findNearbyOsmVenueCandidate();
+    if(!candidate||!enterVenue(candidate.venue,candidate.building))return null;
     return {
-      found:false,venueEntered:true,venue,building,
-      archetypeId:venue.archetypeId,portalId:venue.portalId,placeCandidate:null,message:`已进入「${venue.name}」`,
+      found:false,venueEntered:true,venue:candidate.venue,building:candidate.building,
+      archetypeId:candidate.venue.archetypeId,portalId:candidate.venue.portalId,placeCandidate:null,message:`已进入「${candidate.venue.name}」`,
     };
   }
 
@@ -5210,7 +5239,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }
     const at={x:player.x,y:player.groundY,z:player.z};
     const venue=findNearbyStaticVenue(at);
-    return venue?{venue,inside:false}:null;
+    if(venue)return {venue,inside:false};
+    const osm=findNearbyOsmVenueCandidate(at);
+    return osm?{venue:osm.venue,building:osm.building,inside:false}:null;
   }
 
   function syncVenueFront(){
@@ -5235,8 +5266,16 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
 
   function enterVenue(portalIdOrVenue,building=null){
     const position={x:player.x,y:player.groundY,z:player.z};
-    const dynamicVenue=portalIdOrVenue&&typeof portalIdOrVenue==='object'?portalIdOrVenue:null;
+    let dynamicVenue=portalIdOrVenue&&typeof portalIdOrVenue==='object'?portalIdOrVenue:null;
+    let resolvedBuilding=building;
     const portalId=dynamicVenue?dynamicVenue.portalId:portalIdOrVenue;
+    if(!dynamicVenue&&typeof portalId==='string'&&!VENUES.some(v=>v.portalId===portalId)){
+      const osm=findNearbyOsmVenueCandidate(position);
+      if(osm&&osm.venue.portalId===portalId){
+        dynamicVenue=osm.venue;
+        resolvedBuilding=resolvedBuilding??osm.building;
+      }
+    }
     const ticket=venues.beginEnter(dynamicVenue
       ?{portalId,venue:dynamicVenue,position,active:true}
       :{portalId,position,active:true});
@@ -5258,7 +5297,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const supportChunks=collectVenueSupportChunks(resolvedVenue,position);
     activeVenueLease=acquireLocalVenueLease(supportChunks);
     const queuedLease=activeVenueLease;
-    const enterArgs={position,venue:resolvedVenue,isDynamic:Boolean(dynamicVenue),building,supportChunks};
+    const enterArgs={position,venue:resolvedVenue,isDynamic:Boolean(dynamicVenue),building:resolvedBuilding,supportChunks};
     venueSessionChain=venueSessionChain.then(async()=>{
       if(disposed)return;
       const st=venueSession.getSnapshot().state;
@@ -5270,6 +5309,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     }).catch(()=>{});
     stopMovement();
     setAutoWalk(false);
+    venueEntryYaw=finite(player.yaw)?player.yaw:0;
+    osmVenueCache=null;
     venueYaw=venuePitch=0;
     syncVenueCamera();
     return true;
@@ -5281,6 +5322,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const exitingVenue=activeVenueSpec;
     activeVenueSpec=null;
     pendingVenueLease=null;
+    osmVenueCache=null;
     venueSessionChain=venueSessionChain.then(async()=>{
       if(disposed)return;
       const st=venueSession.getSnapshot().state;
@@ -5291,6 +5333,8 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     activeVenueLease=null;
     renderer.renderLists?.dispose();
     Object.assign(player,{...landing,groundY:landing.y,safe:{...landing}});
+    if(finite(venueEntryYaw))player.yaw=venueEntryYaw;
+    venueEntryYaw=null;
     playerMade.root.position.set(landing.x,landing.y,landing.z);
     stopMovement();
     stride.reset();
@@ -6542,8 +6586,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     if(action==='trick-cancel')return streetTricks.cancel(value||'manual');
     if(action==='interact'&&streetSeat)return standStreetSeat();
     if(action==='interact'&&streetOrders.getState().phase!=='idle')return false;
-    if(action==='stow'&&streetHeld){
-      holdStreetItem(null);
+    if(action==='stow'&&(streetHeld||foodPlay.getState().held)){
+      if(foodPlay.getState().held)foodPlay.stow();
+      if(streetHeld)holdStreetItem(null);
       riverPlay.act('stow');
       return true;
     }

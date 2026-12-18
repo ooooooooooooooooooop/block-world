@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { appBody } from './helpers/app-vm.mjs';
+import * as i18n from '../src/i18n.mjs';
 import { MILK_TEA_BRANDS } from '../src/changsha-milktea.mjs';
 import { createEconomyState } from '../src/economy-core.mjs';
 import { createFoodPlay } from '../src/food-play.mjs';
@@ -897,4 +900,258 @@ test('交付桥模块遵守零灯光零帧循环与反游客红线', async () =>
   const source = await readFile(new URL('../src/food-purchase-handoff.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /\bPointLight\b|\brequestAnimationFrame\b|backdrop-filter/);
   assert.doesNotMatch(source, /打卡|明信片|印章|摆拍|教程|新手引导|签到|体力/);
+});
+
+test('WP13-04 回归：收起手持物解锁 HANDS_FULL 再买奶茶、保留并恢复夜市票据逐口核销', async () => {
+  const wallet = createEconomyCoreWallet({ ...createEconomyState(), balance: 200 });
+  const foodPlay = createFoodPlay();
+  const handoff = createFoodPurchaseHandoff({
+    foodPlay,
+    wallet,
+    isHandsFull: () => Boolean(foodPlay.getState().held),
+  });
+
+  // 1. 购买并取餐口味虾（48 元，3 步）
+  const issued = await handoff.purchaseNightMarket({
+    operationId: 'wp13-stow-crayfish',
+    order: { itemId: 'spicy-crayfish', portionId: 'half-jin', flavorId: 'shiso-spicy' },
+    immediatePickup: false,
+    playerPos: nearNight,
+  });
+  assert.equal(issued.ok, true);
+  const picked = await handoff.pickupNightMarket({ operationId: 'wp13-stow-crayfish', playerPos: nearNight });
+  assert.equal(picked.ok, true);
+  assert.equal(foodPlay.getState().held?.id, 'spicy-crayfish');
+  assert.equal(foodPlay.getState().held?.biteCount, 3);
+
+  // 2. 第 1 步剥虾壳（剩余 2 步，票据仍为 picked_up）
+  const step1 = await handoff.consumeHeld();
+  assert.equal(step1.ok, true);
+  assert.equal(step1.finished, false);
+  assert.equal(step1.remainingBites, 2);
+  assert.equal(step1.stepKind, 'peel');
+  assert.equal(step1.nextAction?.zh, '吃虾肉');
+  assert.equal(wallet.getState().nightMarketTickets['night-market:wp13-stow-crayfish'].status, 'picked_up');
+
+  // 3. 收起手持物：foodPlay.held 立即清空，票据保持 picked_up 不丢失不静默销票
+  const stowed = handoff.stowHeld();
+  assert.equal(stowed.ok, true);
+  assert.equal(stowed.ticketPreserved, true);
+  assert.equal(foodPlay.getState().held, null);
+  assert.equal(foodPlay.getState().heldState, 'stowed');
+  assert.equal(wallet.getState().nightMarketTickets['night-market:wp13-stow-crayfish'].status, 'picked_up');
+
+  // 4. 收起后再买奶茶不再触发 HANDS_FULL 死锁
+  const teaBuy = await handoff.purchaseMilkTea({
+    operationId: 'wp13-tea-after-stow',
+    order: { drinkId: 'orchid-latte', size: 'medium' },
+    playerPos: nearTea(youlanShop),
+  });
+  assert.equal(teaBuy.ok, true);
+  assert.equal(foodPlay.getState().held?.id, 'milk-tea');
+
+  // 持有奶茶时尝试恢复夜市票据应拒绝（HANDS_FULL）
+  const resumeWhileHoldingTea = await handoff.pickupNightMarket({
+    operationId: 'wp13-stow-crayfish',
+    playerPos: nearNight,
+  });
+  assert.equal(resumeWhileHoldingTea.ok, false);
+  assert.equal(resumeWhileHoldingTea.code, FOOD_HANDOFF_CODES.HANDS_FULL);
+
+  // 喝完奶茶清空双手（不误销夜市票据）
+  while (foodPlay.getState().held) {
+    const sip = await handoff.consumeHeld();
+    assert.equal(sip.ok, true);
+  }
+  assert.equal(wallet.getState().nightMarketTickets['night-market:wp13-stow-crayfish'].status, 'picked_up');
+
+  // 5. 恢复收起的夜市口味虾：保留剩余 2 步并逐口核销为 eaten
+  const resumed = await handoff.pickupNightMarket({
+    operationId: 'wp13-stow-crayfish',
+    playerPos: nearNight,
+  });
+  assert.equal(resumed.ok, true);
+  assert.equal(resumed.resumed, true);
+  assert.equal(foodPlay.getState().held?.id, 'spicy-crayfish');
+  assert.equal(foodPlay.getState().held?.biteCount, 2);
+
+  const step2 = await handoff.consumeHeld();
+  assert.equal(step2.ok, true);
+  assert.equal(step2.finished, false);
+  assert.equal(step2.remainingBites, 1);
+  assert.equal(step2.stepKind, 'eat');
+  assert.equal(step2.nextAction?.zh, '擦擦手');
+
+  const step3 = await handoff.consumeHeld();
+  assert.equal(step3.ok, true);
+  assert.equal(step3.finished, true);
+  assert.equal(step3.remainingBites, 0);
+  assert.equal(step3.stepKind, 'cleanup');
+  assert.equal(step3.ticketResult?.ok, true);
+  assert.equal(step3.ticketResult?.ticket?.status, 'eaten');
+  assert.equal(wallet.getState().nightMarketHeldTicketId, null);
+  assert.equal(foodPlay.getState().held, null);
+});
+
+test('WP13-04 回归：world.mjs stow 同步 foodPlay.stow，app.mjs 消除双按钮并接入米粉堂食 3D 碗嗦粉', async () => {
+  const [worldSource, appSource] = await Promise.all([
+    readFile(new URL('../src/world.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../src/app.mjs', import.meta.url), 'utf8'),
+  ]);
+
+  // 断点 2：world.mjs stow 必须同步 foodPlay.stow() 且 restore 恢复 3D 表现
+  assert.match(worldSource, /if\(action==='stow'&&\(streetHeld\|\|foodPlay\.getState\(\)\.held\)\)\{[\s\S]*?foodPlay\.stow\(\)/);
+  assert.match(worldSource, /if\(\(event\.type==='hold'\|\|event\.type==='restore'\)&&state\.held\)\{/);
+
+  // 断点 1 & 3：app.mjs 持有食物时不并列输出 night-eat，且 bite 与 interact 统一走 consumeHeldFood()
+  assert.match(appSource, /const holdingFood=state\.held\?\.kind==='food'\|\|Boolean\(state\.food\?\.held\);/);
+  assert.match(appSource, /if\(heldTicket\?\.status==='picked_up'&&!state\.spot&&!holdingFood\)/);
+  assert.match(appSource, /if\(action==='bite'\)\{[\s\S]*?consumeHeldFood\(\)/);
+  assert.match(appSource, /if\(state\?\.held\?\.kind==='food'\|\|Boolean\(getHeldFood\(\)\)\)\{[\s\S]*?return streetAction\('bite'\);/);
+
+  // 断点 5：米粉店下单堂食扣款成功后接入 foodPlay.hold 生成 noodle-bowl 且检查 HANDS_FULL
+  assert.match(appSource, /if\(!tea&&world\?\.foodPlay&&getHeldFood\(\)\)\{[\s\S]*?return economyResult\('HANDS_FULL'\);/);
+  assert.match(appSource, /world\.foodPlay\.hold\(\{[\s\S]*?interactionKind:'food-noodles'[\s\S]*?id:'rice-noodles'/);
+
+  // 米粉堂食手持 3D 碗多口嗦粉闭环验证
+  const foodPlay = createFoodPlay();
+  const wallet = createEconomyCoreWallet({ ...createEconomyState(), balance: 100 });
+  const handoff = createFoodPurchaseHandoff({ foodPlay, wallet });
+  const held = foodPlay.hold({
+    interactionKind: 'food-noodles',
+    id: 'rice-noodles',
+    noodleStyle: 'round',
+    selections: ['chili-pork'],
+  });
+  assert.equal(held, true);
+  assert.equal(foodPlay.getState().held?.heldVisual, 'noodle-bowl');
+  assert.equal(foodPlay.getState().held?.biteCount, 3);
+  const s1 = await handoff.consumeHeld();
+  assert.equal(s1.ok, true);
+  assert.equal(s1.finished, false);
+  assert.equal(s1.remainingBites, 2);
+  assert.equal(s1.stepKind, 'slurp');
+  const s2 = await handoff.consumeHeld();
+  assert.equal(s2.ok, true);
+  assert.equal(s2.remainingBites, 1);
+  const s3 = await handoff.consumeHeld();
+  assert.equal(s3.ok, true);
+  assert.equal(s3.finished, true);
+  assert.equal(s3.remainingBites, 0);
+  assert.equal(foodPlay.getState().held, null);
+});
+
+test('WP13-04 异族返修回归：收起夜市小吃 → 买堂食米粉 → 嗦完 3 口米粉 → 再恢复夜市小吃吃完核销', async () => {
+  const wallet = createEconomyCoreWallet({ ...createEconomyState(), balance: 200 });
+  const foodPlay = createFoodPlay();
+  const handoff = createFoodPurchaseHandoff({
+    foodPlay,
+    wallet,
+    isHandsFull: () => Boolean(foodPlay.getState().held),
+  });
+  let syncCalls = 0;
+  let actBiteCalls = 0;
+
+  const stubNode = { hidden: true, style: {}, dataset: {}, children: [], options: [], setAttribute() {}, removeAttribute() {}, replaceChildren() {}, querySelector() { return stubNode; } };
+  const harness = runInNewContext(appBody() + `
+    foodHandoff = __handoff;
+    foodHandoffWorld = __world;
+    world = __world;
+    scooterSession = { view: () => ({ snapshot: __wallet.getState() }) };
+    nightMarketPosition = () => __nearNight;
+    syncStreetPlay = () => { __onSync(); };
+    Object.defineProperty(globalThis, '__syncPhoneEconomy', {
+      value: () => { phoneEconomy = __wallet.getState(); },
+    });
+    phoneEconomy = __wallet.getState();
+    ({ consumeHeldFood, syncPhoneEconomy: () => { phoneEconomy = __wallet.getState(); } });
+  `, {
+    ...i18n,
+    __handoff: handoff,
+    __wallet: wallet,
+    __nearNight: nearNight,
+    __onSync: () => { syncCalls += 1; },
+    __world: {
+      foodPlay,
+      actStreetPlay(action) {
+        if (action === 'bite') {
+          actBiteCalls += 1;
+          return foodPlay.bite();
+        }
+        return false;
+      },
+    },
+    document: { getElementById: () => stubNode, createElement: () => stubNode, body: { classList: { add() {}, remove() {} } } },
+    performance,
+    economyCodes: { OK: 'OK', TRANSACTION_ABORTED: 'TRANSACTION_ABORTED' },
+    economyResult: (code, snapshot = null, effects = []) => ({ ok: code === 'OK', code, snapshot, effects }),
+    createPlaySession: () => ({ panel: null, started: true, photography: false, snapshot: () => ({ movement: true }) }),
+    createDialoguePicker: () => null,
+    createArrivalBannerTracker: () => ({ update() {} }),
+    createUndergroundMapFocusState: () => ({}),
+    RENTAL_SHOPS: [],
+  });
+
+  // 1. 购买并取餐夜市臭豆腐（3 步），吃第 1 口后收起（剩 2 口，票据保持 picked_up）
+  const issued = await handoff.purchaseNightMarket({
+    operationId: 'wp13-combo-tofu',
+    order: { itemId: 'stinky-tofu', portionId: 'small' },
+    immediatePickup: true,
+    playerPos: nearNight,
+  });
+  assert.equal(issued.ok, true);
+  harness.syncPhoneEconomy();
+  const firstNightBite = await harness.consumeHeldFood();
+  assert.equal(firstNightBite.ok, true);
+  assert.equal(firstNightBite.remainingBites, 2);
+
+  const stowed = handoff.stowHeld();
+  assert.equal(stowed.ok, true);
+  assert.equal(foodPlay.getState().held, null);
+  harness.syncPhoneEconomy();
+  assert.equal(wallet.getState().nightMarketTickets['night-market:wp13-combo-tofu'].status, 'picked_up');
+
+  // 2. 购买堂食米粉（直接 foodPlay.hold()，无 activeOrder）
+  const heldNoodles = foodPlay.hold({
+    interactionKind: 'food-noodles',
+    id: 'rice-noodles',
+    noodleStyle: 'round',
+    selections: ['chili-pork'],
+  });
+  assert.equal(heldNoodles, true);
+  assert.equal(foodPlay.getState().held?.id, 'rice-noodles');
+  assert.equal(foodPlay.getState().held?.biteCount, 3);
+  assert.equal(handoff.getState().activeOrder, null);
+
+  // 3. 连续嗦完 3 口米粉：必须优先消费当前手持米粉，绝不误走夜市恢复触发 HANDS_FULL
+  for (let expectedRemaining = 2; expectedRemaining >= 0; expectedRemaining -= 1) {
+    const slurp = await harness.consumeHeldFood();
+    assert.equal(slurp.ok, true, `noodle slurp remaining=${expectedRemaining} must succeed`);
+    assert.notEqual(slurp.code, FOOD_HANDOFF_CODES.HANDS_FULL);
+    assert.equal(foodPlay.getState().held?.biteCount ?? 0, expectedRemaining);
+  }
+  assert.equal(actBiteCalls, 3);
+  assert.equal(foodPlay.getState().held, null);
+  assert.equal(wallet.getState().nightMarketTickets['night-market:wp13-combo-tofu'].status, 'picked_up');
+
+  // 4. 空手后再触发 consumeHeldFood()：进入夜市恢复分支，恢复剩余 2 口并吃掉第 2 口
+  harness.syncPhoneEconomy();
+  const resumedEat = await harness.consumeHeldFood();
+  assert.equal(resumedEat.ok, true);
+  assert.equal(resumedEat.resumed, true);
+  assert.equal(resumedEat.finished, false);
+  assert.equal(resumedEat.remainingBites, 1);
+  assert.equal(foodPlay.getState().held?.id, 'stinky-tofu');
+
+  // 5. 最后一口吃掉并核销夜市票据为 eaten
+  harness.syncPhoneEconomy();
+  const finalEat = await harness.consumeHeldFood();
+  assert.equal(finalEat.ok, true);
+  assert.equal(finalEat.finished, true);
+  assert.equal(finalEat.remainingBites, 0);
+  assert.equal(finalEat.ticketResult?.ok, true);
+  assert.equal(finalEat.ticketResult?.ticket?.status, 'eaten');
+  assert.equal(wallet.getState().nightMarketHeldTicketId, null);
+  assert.equal(foodPlay.getState().held, null);
+  assert.ok(syncCalls >= 4);
 });

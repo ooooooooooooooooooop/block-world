@@ -201,6 +201,8 @@ body:has(:is(.panel,.dialog,#welcome,#photo-panel,#postcard-lightbox):not([hidde
 .poi-stamp-badge.unvisited img.is-silhouette,.stamp-wall-entry.unvisited img.is-silhouette{image-rendering:pixelated;filter:none;opacity:.92}
 #guide-places .guide-place-postcard{display:block;width:100%;height:100%;aspect-ratio:4/3;object-fit:cover;margin:0 0 12px;border:4px solid #eee3cb;box-shadow:2px 3px 0 #10182088;background:#17242b}
 #postcard-lightbox{position:fixed;inset:0;z-index:40;display:grid;place-items:center;padding:4vh 4vw;background:#0a111bdc;backdrop-filter:blur(4px)}
+#confirm-dialog{z-index:45;width:min(440px,90vw)}
+#confirm-dialog-host{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;word-break:break-all;margin:8px 0 0}
 .postcard-lightbox-card{position:relative;width:min(940px,92vw);max-height:92vh;overflow:auto;padding:23px;background:#222b37;border:2px solid #a99570;box-shadow:8px 8px 0 #080d14aa}
 .postcard-lightbox-card h2{margin:0 52px 13px 0;color:#efd18a;font-size:21px}.postcard-lightbox-card .eyebrow{margin-bottom:5px}
 #postcard-lightbox-close{position:absolute;right:16px;top:16px;z-index:1;width:44px;height:44px;min-width:44px;min-height:44px}

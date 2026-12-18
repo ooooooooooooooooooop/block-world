@@ -62,6 +62,7 @@ const shellPaths = [
   './vendor/three/addons/utils/BufferGeometryUtils.js',
   ],
   './data/street-life.json',
+  './data/road-dimensions.json', './data/road-profiles.json',
   './assets/ui/icon-192.png', './assets/ui/icon-512.png',
   './assets/ui/home/landscape.webp', './assets/ui/home/portrait.webp',
   './assets/ui/welcome-cover.webp',

@@ -67,6 +67,131 @@ async function checkCharacterLayout(page){
  return layout;
 }
 
+async function checkCharacterEditorLayout(page){
+ const initialFocusId=await page.evaluate(()=>{
+  const editor=document.querySelector('#character-editor');
+  const active=document.activeElement;
+  return editor&&active&&editor.contains(active)?active.id:null;
+ });
+ assert.equal(initialFocusId,'character-tab-body','Opening #character-editor must move focus to #character-tab-body');
+ await page.keyboard.press('ArrowRight');
+ const arrowRightFocus=await page.evaluate(()=>({
+  id:document.activeElement?.id??null,
+  selected:document.querySelector('#character-tab-features')?.getAttribute('aria-selected'),
+ }));
+ assert.deepEqual(arrowRightFocus,{id:'character-tab-features',selected:'true'});
+ await page.keyboard.press('ArrowLeft');
+ const arrowLeftFocus=await page.evaluate(()=>({
+  id:document.activeElement?.id??null,
+  selected:document.querySelector('#character-tab-body')?.getAttribute('aria-selected'),
+ }));
+ assert.deepEqual(arrowLeftFocus,{id:'character-tab-body',selected:'true'});
+ await page.keyboard.press('Tab');
+ const tabInsideEditor=await page.evaluate(()=>{
+  const editor=document.querySelector('#character-editor');
+  return Boolean(editor&&document.activeElement&&editor.contains(document.activeElement));
+ });
+ assert.equal(tabInsideEditor,true,'Tab focus must stay inside #character-editor');
+ const focusableSelector='button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]';
+ const focusAtLast=await page.evaluate(sel=>{
+  const editor=document.querySelector('#character-editor');
+  const focusable=[...editor.querySelectorAll(sel)].filter(node=>node.tabIndex>=0&&node.getClientRects().length&&!node.closest('[inert]')&&getComputedStyle(node).visibility==='visible');
+  const last=focusable.at(-1);
+  last?.focus();
+  return {count:focusable.length,atLast:Boolean(last&&document.activeElement===last),inside:Boolean(editor&&document.activeElement&&editor.contains(document.activeElement))};
+ },focusableSelector);
+ assert.ok(focusAtLast.count>=2,'#character-editor must have at least 2 focusable visible elements');
+ assert.deepEqual({atLast:focusAtLast.atLast,inside:focusAtLast.inside},{atLast:true,inside:true},'Focus must move to last focusable element inside #character-editor');
+ await page.keyboard.press('Tab');
+ const wrappedToFirst=await page.evaluate(sel=>{
+  const editor=document.querySelector('#character-editor');
+  const focusable=[...editor.querySelectorAll(sel)].filter(node=>node.tabIndex>=0&&node.getClientRects().length&&!node.closest('[inert]')&&getComputedStyle(node).visibility==='visible');
+  const first=focusable[0];
+  return {atFirst:Boolean(first&&document.activeElement===first),inside:Boolean(editor&&document.activeElement&&editor.contains(document.activeElement))};
+ },focusableSelector);
+ assert.deepEqual(wrappedToFirst,{atFirst:true,inside:true},'Tab from last focusable element must wrap to first inside #character-editor');
+ await page.keyboard.press('Shift+Tab');
+ const wrappedToLast=await page.evaluate(sel=>{
+  const editor=document.querySelector('#character-editor');
+  const focusable=[...editor.querySelectorAll(sel)].filter(node=>node.tabIndex>=0&&node.getClientRects().length&&!node.closest('[inert]')&&getComputedStyle(node).visibility==='visible');
+  const last=focusable.at(-1);
+  return {atLast:Boolean(last&&document.activeElement===last),inside:Boolean(editor&&document.activeElement&&editor.contains(document.activeElement))};
+ },focusableSelector);
+ assert.deepEqual(wrappedToLast,{atLast:true,inside:true},'Shift+Tab from first focusable element must wrap to last inside #character-editor');
+ const inspectLayout=()=>page.evaluate(()=>{
+  const editor=document.querySelector('#character-editor');
+  const drawer=document.querySelector('#character-drawer');
+  const options=document.querySelector('#character-options');
+  const selectors=[
+   '#character-cancel','#character-random','#character-action','#character-next',
+   '#character-tab-body','#character-tab-features','#character-tab-hair','#character-tab-wardrobe','#character-tab-decal',
+  ];
+  const nodes=selectors.map(sel=>document.querySelector(sel));
+  const missing=selectors.filter((_,i)=>!nodes[i]);
+  const bounds=nodes.filter(Boolean).map(el=>{
+   const r=el.getBoundingClientRect().toJSON();
+   const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+   return {id:el.id,hitId:hit?.id??hit?.tagName??null,unobstructed:Boolean(hit&&el.contains(hit)),...r};
+  });
+  const overlaps=(a,b)=>a.left<b.right-0.5&&b.left<a.right-0.5&&a.top<b.bottom-0.5&&b.top<a.bottom-0.5;
+  const noHorizontalOverflow=
+   document.documentElement.scrollWidth<=innerWidth+1&&
+   editor.scrollWidth<=editor.clientWidth+1&&
+   drawer.scrollWidth<=drawer.clientWidth+1&&
+   options.scrollWidth<=options.clientWidth+1;
+  const controlsFit=missing.length===0&&bounds.every((r,i)=>
+   r.width>=32&&r.height>=32&&(r.id!=='character-next'||r.height>=40)&&
+   r.left>=-0.5&&r.top>=-0.5&&r.right<=innerWidth+0.5&&r.bottom<=innerHeight+0.5&&
+   r.unobstructed&&bounds.slice(i+1).every(b=>!overlaps(r,b)));
+  return {
+   viewport:[innerWidth,innerHeight],
+   noHorizontalOverflow,
+   overflowY:getComputedStyle(options).overflowY,
+   missing,
+   bounds,
+   valid:noHorizontalOverflow&&controlsFit,
+  };
+ });
+ const layout=await inspectLayout();
+ assert.ok(layout.valid,JSON.stringify(layout));
+ assert.ok(['auto','scroll'].includes(layout.overflowY),`#character-options must be scrollable, got ${layout.overflowY}`);
+ await page.locator('#character-tab-features').click();
+ const lastFeatureControl=page.locator('#character-panel-features .workshop-card-group').last().locator('button:not([disabled])').first();
+ await lastFeatureControl.scrollIntoViewIfNeeded();
+ const scrollCheck=await lastFeatureControl.evaluate(el=>{
+  const options=document.querySelector('#character-options');
+  const nextBtn=document.querySelector('#character-next');
+  const optRect=options.getBoundingClientRect();
+  const elRect=el.getBoundingClientRect();
+  const nextRect=nextBtn.getBoundingClientRect();
+  const elHit=document.elementFromPoint(elRect.x+elRect.width/2,elRect.y+elRect.height/2);
+  const nextHit=document.elementFromPoint(nextRect.x+nextRect.width/2,nextRect.y+nextRect.height/2);
+  const scrollable=options.scrollHeight>options.clientHeight+1;
+  const inOptions=elRect.top>=optRect.top-1&&elRect.bottom<=optRect.bottom+1&&elRect.top>=0&&elRect.bottom<=innerHeight;
+  const nextUnobstructed=nextRect.left>=-0.5&&nextRect.top>=-0.5&&nextRect.right<=innerWidth+0.5&&nextRect.bottom<=innerHeight+0.5&&Boolean(nextHit&&nextBtn.contains(nextHit));
+  return {
+   scrollable,
+   scrollTop:options.scrollTop,
+   scrollHeight:options.scrollHeight,
+   clientHeight:options.clientHeight,
+   inOptions,
+   targetUnobstructed:Boolean(elHit&&el.contains(elHit)),
+   nextUnobstructed,
+   reachable:inOptions&&Boolean(elHit&&el.contains(elHit))&&nextUnobstructed&&(!scrollable||options.scrollTop>0),
+  };
+ });
+ assert.ok(scrollCheck.reachable,JSON.stringify(scrollCheck));
+ await page.locator('#character-tab-body').click();
+ return {
+  viewport:layout.viewport,
+  noHorizontalOverflow:layout.noHorizontalOverflow,
+  controlsValid:layout.valid,
+  keyboardFocusOrder:true,
+  scrollReachable:scrollCheck.reachable,
+  scrollCheck,
+ };
+}
+
 function readPlayerParts(scene){
  const player=scene.getObjectByName('block-person-player');
  if(!player)return null;
@@ -77,13 +202,40 @@ function readPlayerParts(scene){
  }))};
 }
 
+async function completeCharacterCreation(page,{nickname='橘洲行人',hairStyle=null,hairColor=null,shirtColor=null}={}){
+ await page.locator('#character-editor').waitFor({timeout:120000});
+ if(hairStyle!==null||hairColor!==null){
+  await page.locator('#character-tab-hair').click();
+  if(hairStyle!==null)await page.locator(`#character-hairStyle-${hairStyle}`).click();
+  if(hairColor!==null)await page.locator('#character-panel-hair .workshop-swatches button').nth(Number(hairColor)).click();
+ }
+ if(shirtColor!==null){
+  await page.locator('#character-tab-wardrobe').click();
+  await page.locator('#character-panel-wardrobe .workshop-swatches button').nth(Number(shirtColor)).click();
+ }
+ await page.locator('#character-next').click();
+ await page.locator('#character-nickname').fill(nickname);
+ await page.locator('#character-confirm').click();
+}
+
+async function enterNewWorld(page,options={}){
+ await page.locator('#start-button').click();
+ await completeCharacterCreation(page,options);
+}
+
+async function openSettingsViaPhone(page){
+ await page.locator('#phone-toggle').click();
+ await page.locator('#smartphone-shell [data-phone-app="settings"]').click();
+ await page.locator('#phone-app-content button').first().click();
+}
+
 async function checkCharacterCreator(browser,baseUrl,boot){
  const page=await browser.newPage({viewport,deviceScaleFactor:1,serviceWorkers:'block'});
  const firstError=errors.length;
  observe(page);
  const click=id=>page.locator('#'+id).click();
  const settingsSave=async()=>{
-  await click('settings-button');await click('save-progress');
+  await openSettingsViaPhone(page);await click('save-progress');
   await page.locator('[data-close="settings-panel"]').click();
  };
  const saveText=()=>page.evaluate(key=>localStorage.getItem(key),storageKey);
@@ -91,7 +243,6 @@ async function checkCharacterCreator(browser,baseUrl,boot){
  const json=(name,value)=>writeFile(artifact(`character-${name}.json`),JSON.stringify(value,null,2));
  const saveKeys=['x','y','z','yaw','pitch','distanceWalked','visited','journey','routePoiId','routeItineraryStopKey'];
  const comparable=state=>Object.fromEntries(saveKeys.map(key=>[key,state[key]]));
- const input=field=>page.locator('#character-'+field);
  const reload=async()=>{await page.reload({waitUntil:'domcontentloaded'});await boot(page);};
  const worldParts=async()=>{
   const handle=await page.evaluateHandle(async()=>{
@@ -115,19 +266,40 @@ async function checkCharacterCreator(browser,baseUrl,boot){
    await checkCharacterLayout(page);
    await screenshot('desktop-welcome');
    await click('start-button');
-   await page.locator('#character-confirm').click();
-   assert.equal(await page.locator('#start-button').isDisabled(),true);
-   assert.equal(await page.locator('#character-edit').isDisabled(),true);
+   assert.ok((await page.locator('#welcome-boot-status').innerText()).trim().length>0);
+   assert.equal(await page.locator('#character-editor').isVisible(),false);
+   assert.equal(await page.locator('#character-edit').count(),0);
   }finally{releaseManifest();}
-  await page.locator('#topbar').waitFor();
+  await page.locator('#character-editor').waitFor({timeout:120000});
   await page.unroute('**/data/world-manifest.json',gate);
-  await page.waitForFunction(()=>!window.__game.world.getTravelState().loading);
-  const defaultParts=await worldParts();
-  assert.equal(defaultParts.visible,true);
-  await screenshot('default-world');
+  const saveBeforeCancel=await saveText();
+  const desktopEditorLayout=await checkCharacterEditorLayout(page);
+  await page.keyboard.press('Escape');
+  await page.locator('#character-editor').waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>document.activeElement?.id),'start-button','Closing #character-editor must restore focus to #start-button');
+  await page.locator('#welcome-language').selectOption('en',{force:true});
+  await click('start-button');
+  await page.locator('#character-editor').waitFor();
+  const desktopEditorLayoutEn=await checkCharacterEditorLayout(page);
+  await page.keyboard.press('Escape');
+  await page.locator('#character-editor').waitFor({state:'hidden'});
+  assert.equal(await page.evaluate(()=>document.activeElement?.id),'start-button','Closing #character-editor (en) must restore focus to #start-button');
+  await page.locator('#welcome-language').selectOption('zh-CN',{force:true});
+  const saveAfterCancel=await saveText();
+  const cancelByteIdentical=saveAfterCancel===saveBeforeCancel&&saveAfterCancel===null;
+  assert.equal(cancelByteIdentical,true,'Cancelling creation must leave localStorage byte-identical and empty');
+  await screenshot('cancelled');
+  await enterNewWorld(page,{nickname:'橘洲行人',hairStyle:4,hairColor:4,shirtColor:5});
+  await page.locator('#topbar').waitFor();
+  await page.waitForFunction(()=>!window.__game.world.getTravelState().loading,null,{timeout:120000});
+  const changed=await worldParts();
+  assert.equal(changed.visible,true);
+  assert.ok(changed.parts['hair-bun']);
+  assert.equal(changed.parts['shirt-body'].color,'b65861');
+  await screenshot('custom-started-world');
   await page.keyboard.down('w');
   try{await page.waitForFunction(()=>window.__game.world.getState().distanceWalked>.6);}finally{await page.keyboard.up('w');}
-  await click('tools-menu-toggle');await click('camera-button');await click('shutter');
+  await page.keyboard.press('c');await click('shutter');
   await page.waitForFunction(()=>document.querySelector('#preview-image').naturalWidth>0);
   await click('save-photo');
   await page.waitForFunction(()=>document.querySelector('#save-photo').textContent==='已存入相册');
@@ -136,84 +308,55 @@ async function checkCharacterCreator(browser,baseUrl,boot){
   const albumBefore=await page.evaluate(readAlbum,{includeBytes:true});
   assert.equal(albumBefore.photos.length,1);
   assert.ok(albumBefore.photos[0].bytes.length>1000);
-  // Reload a genuine save with the arrival of the appearance field rolled back.
-  const legacy=JSON.parse(await saveText());
+  const after=JSON.parse(await saveText());
+  assert.equal(after.playerAppearance,'p1-0000445');
+  // Reload a genuine save with the appearance field rolled back (legacy save migration).
+  const legacy={...after};
   delete legacy.playerAppearance;
+  delete legacy.characterIdentity;
   await page.addInitScript(({key,legacy})=>{
    if(!sessionStorage.getItem('wp5-legacy-inserted')){
     sessionStorage.setItem('wp5-legacy-inserted','1');localStorage.setItem(key,JSON.stringify(legacy));
    }
   },{key:storageKey,legacy});
   await reload();
+  const expectedLegacyText=JSON.stringify(legacy);
   const original=await saveText();
+  const legacyByteIdentical=original===expectedLegacyText;
+  assert.equal(legacyByteIdentical,true,'Legacy save bytes must remain intact before continue');
   assert.deepEqual(JSON.parse(original),legacy);
+  assert.equal(await page.locator('#character-edit').count(),0);
   await checkCharacterLayout(page);
-  await click('character-edit');
-  await checkCharacterLayout(page);
-  assert.equal(await page.locator('#character-face').evaluate(el=>el===document.activeElement),true);
-  await input('shirtColor').selectOption('3');
-  await page.keyboard.press('Escape');
-  assert.equal(await page.locator('#character-edit').evaluate(el=>el===document.activeElement),true);
-  assert.ok(await saveText()===original,'Cancelling must leave the save byte-identical');
-  await screenshot('cancelled');
   await click('start-button');await page.locator('#topbar').waitFor();
-  assert.deepEqual((await worldParts()).parts,defaultParts.parts);
+  assert.equal(await page.locator('#character-editor').isVisible(),false);
+  const albumAfterContinue=await page.evaluate(readAlbum,{includeBytes:true});
+  assert.deepEqual(albumAfterContinue,albumBefore);
+  const sameAlbumBytes=JSON.stringify(albumAfterContinue)===JSON.stringify(albumBefore);
+  assert.equal(sameAlbumBytes,true);
   await screenshot('legacy-continued');
   await settingsSave();
+  const savedBeforeReload=JSON.parse(await saveText());
   await reload();
-  const beforeText=await saveText(),before=JSON.parse(beforeText);
+  const beforeText=await saveText();
+  const before=JSON.parse(beforeText);
   assert.ok(Math.hypot(before.x-legacy.x,before.z-legacy.z)<.05);
   assert.equal(before.distanceWalked,legacy.distanceWalked);
+  assert.deepEqual(before.visited,legacy.visited);
   assert.deepEqual(before.journey,legacy.journey);
-  await click('character-edit');
-  const choices={hairStyle:'4',hairColor:'4',shirtColor:'5'};
-  const expected='p1-0000445';
-  await page.keyboard.press('Tab');
-  assert.equal(await page.evaluate(()=>document.activeElement.id),'character-full');
-  for(const [field,value] of Object.entries(choices))await input(field).selectOption(value);
-  await screenshot('desktop-face');
-  await click('character-full');await screenshot('desktop-full');
-  assert.equal(await page.locator('#character-full').getAttribute('aria-pressed'),'true');
-  await click('character-confirm');
-  assert.deepEqual(comparable(JSON.parse(await saveText())),comparable(before));
-  await page.locator('#start-button').evaluate(button=>{button.click();button.click();});
-  await page.locator('#topbar').waitFor();
-  const after=JSON.parse(await saveText());
-  assert.equal(after.playerAppearance,expected);
-  assert.deepEqual(comparable(after),comparable(before));
-  assert.deepEqual(await page.evaluate(readAlbum,{includeBytes:true}),albumBefore);
-  const changed=await worldParts();
-  assert.equal(changed.visible,true);
-  assert.equal(changed.parts['hair-cap'].color,'89817b');
-  assert.ok(changed.parts['hair-bun']);
-  assert.equal(changed.parts['shirt-body'].color,'b65861');
-  assert.equal(changed.parts.head.color,defaultParts.parts.head.color);
-  for(const part of ['eye-white','eye-pupil','mouth'])assert.deepEqual(changed.parts[part],defaultParts.parts[part]);
-  await page.mouse.move(50,440);
-  await page.mouse.wheel(0,-750);
-  await page.mouse.down({button:'right'});
-  await page.mouse.move(1250,440,{steps:12});
-  await page.mouse.up({button:'right'});
-  await screenshot('custom-continued-world');
-  await reload();await click('character-edit');
-  for(const [field,value] of Object.entries(choices))assert.equal(await input(field).inputValue(),value);
-  await screenshot('reloaded');await click('character-cancel');
-  await click('start-button');await page.locator('#topbar').waitFor();
-  assert.deepEqual((await worldParts()).parts,changed.parts);
-  await json('save-diff',{legacy,before,after,cancelByteIdentical:true,cosmeticEditPreservedProgress:true,
-   stableKeys:saveKeys,albumPhotoIds:albumBefore.photos.map(photo=>photo.id),sameAlbumBytes:true,defaultParts,changedParts:changed});
-
-  // A fresh look can also enter from the regular Start button.
-  await reload();await click('character-edit');
-  await input('hairStyle').selectOption('1');await input('shirtColor').selectOption('1');
-  await click('character-confirm');await click('start-button');await page.locator('#topbar').waitFor();
-  const started=await worldParts();
-  assert.equal(JSON.parse(await saveText()).playerAppearance,'p1-0000141');
-  assert.equal(started.parts['shirt-body'].color,'459d9a');
-  await screenshot('custom-started-world');
+  assert.equal(before.routePoiId,legacy.routePoiId);
+  assert.equal(before.routeItineraryStopKey,legacy.routeItineraryStopKey);
+  assert.deepEqual(comparable(before),comparable(savedBeforeReload));
+  await reload();
+  const afterSecondReloadText=await saveText();
+  const reloadByteIdentical=afterSecondReloadText===beforeText;
+  assert.equal(reloadByteIdentical,true,'Reloading on welcome with saved progress must keep localStorage byte-identical');
+  await json('save-diff',{legacy,before,after,cancelByteIdentical,legacyByteIdentical,reloadByteIdentical,
+   legacyContinuePreservedProgress:true,cosmeticEditPreservedProgress:'removed-in-v2',
+   stableKeys:saveKeys,albumPhotoIds:albumBefore.photos.map(photo=>photo.id),sameAlbumBytes,changedParts:changed,
+   desktopEditorLayout,desktopEditorLayoutEn});
   assert.deepEqual(errors.slice(firstError),[]);
-  evidence.checks.push({name:'character-editor-legacy-save-and-reload',passed:true});
-  console.log('QA character editor: queued Start, legacy Continue, draft isolation, appearance and album restored');
+  evidence.checks.push({name:'character-editor-legacy-save-and-reload',passed:true,desktopEditorLayoutZh:desktopEditorLayout,desktopEditorLayoutEn});
+  console.log('QA character editor: queued Start, V2 creation, legacy Continue, appearance and album restored');
  }catch(error){await screenshot('desktop-failure').catch(()=>{});throw error;}
  finally{await page.close();}
 }
@@ -231,30 +374,36 @@ async function checkMobile(browser,baseUrl,boot,viewport){
   await boot(page);
   assert.equal(await page.locator('#touch-controls').isVisible(),false);
   await checkCharacterLayout(page);
-  await tap('#character-edit');
-  const layout=await checkCharacterLayout(page);
-  assert.equal(await page.locator('#character-face').evaluate(el=>el===document.activeElement),true);
-
-  await page.keyboard.press('Tab');
-  assert.equal(await page.evaluate(()=>document.activeElement.id),'character-full');
-  await page.locator('#character-confirm').scrollIntoViewIfNeeded();
-  await page.locator('#character-cancel').scrollIntoViewIfNeeded();
+  assert.equal(await page.locator('#character-edit').count(),0);
+  await tap('#start-button');
+  await page.locator('#character-editor').waitFor();
+  const editorLayoutZh=await checkCharacterEditorLayout(page);
   await page.screenshot({path:artifact(`character-zh-${orientation}.png`)});
-  await tap('#character-full');
-  assert.equal(await page.locator('#character-full').getAttribute('aria-pressed'),'true');
   await tap('#character-cancel');
+  await page.locator('#character-editor').waitFor({state:'hidden'});
+  const focusRestoredZh=await page.evaluate(()=>document.activeElement?.id==='start-button');
+  assert.equal(focusRestoredZh,true,'Closing #character-editor (zh) must restore focus to #start-button');
   await page.locator('#welcome-language').selectOption('en',{force:true});
-  await tap('#character-edit');
-  assert.equal(await page.locator('#character-full').textContent(),'Full body');
-  const layoutEn=await checkCharacterLayout(page);
+  await tap('#start-button');
+  await page.locator('#character-editor').waitFor();
+  const editorLayoutEn=await checkCharacterEditorLayout(page);
   await page.screenshot({path:artifact(`character-en-${orientation}.png`)});
   await tap('#character-cancel');
+  await page.locator('#character-editor').waitFor({state:'hidden'});
+  const focusRestoredEn=await page.evaluate(()=>document.activeElement?.id==='start-button');
+  assert.equal(focusRestoredEn,true,'Closing #character-editor (en) must restore focus to #start-button');
   await page.locator('#welcome-language').selectOption('zh-CN',{force:true});
-  await tap('#character-edit');await tap('#character-cancel');
-  assert.equal(await page.locator('#character-edit').evaluate(el=>el===document.activeElement),true);
-  evidence.checks.push({name:`character-touch-layout-${orientation}`,passed:true,layout,layoutEn,keyboardFocusOrder:true,scrollReachable:true});
+  evidence.checks.push({
+   name:`character-touch-layout-${orientation}`,
+   passed:editorLayoutZh.controlsValid&&editorLayoutEn.controlsValid&&editorLayoutZh.scrollReachable&&editorLayoutEn.scrollReachable&&focusRestoredZh&&focusRestoredEn,
+   layout:editorLayoutZh,
+   layoutEn:editorLayoutEn,
+   keyboardFocusOrder:editorLayoutZh.keyboardFocusOrder&&editorLayoutEn.keyboardFocusOrder,
+   scrollReachable:editorLayoutZh.scrollReachable&&editorLayoutEn.scrollReachable,
+   focusRestored:focusRestoredZh&&focusRestoredEn,
+  });
   await tap('#start-button');
-  await page.locator('#character-confirm').click();
+  await completeCharacterCreation(page,{nickname:'触屏行人'});
   await page.locator('#touch-move').waitFor();
   await tap('#tools-menu-toggle');
   await tap('#tools-menu #touch-photo');
@@ -476,8 +625,7 @@ async function checkOfflineTravel(browser,baseUrl,boot){
   });
   await page.goto(new URL('?debug=1',baseUrl).href,{waitUntil:'domcontentloaded'});
   await boot(page);
-  await page.locator('#start-button').click();
-  await page.locator('#character-confirm').click();
+  await enterNewWorld(page);
   await page.keyboard.press('b');
   await page.locator('#passport-itineraries [data-passport="start"]').first().click();
   await close('journey-panel');
@@ -565,8 +713,7 @@ async function checkPhotoStamps(browser,baseUrl,boot){
   await page.addInitScript(()=>localStorage.setItem('block-changsha-quality','low'));
   await page.goto(new URL('?debug=1',baseUrl).href,{waitUntil:'domcontentloaded'});
   await boot(page);
-  await page.locator('#start-button').click();
-  await page.locator('#character-confirm').click();
+  await enterNewWorld(page);
   const initialAlbum=await page.evaluate(readAlbum);
   assert.deepEqual(initialAlbum,{version:2,photos:[],stamps:[]});
   await page.evaluate(()=>{
@@ -800,8 +947,7 @@ try{
  await page.screenshot({path:artifact('welcome.png')});
  console.log('QA ready');
  assert.match(await page.locator('#start-button').textContent(),/^进入世界$/);
- await page.locator('#start-button').click();
- await page.locator('#character-confirm').click();
+ await enterNewWorld(page);
  await page.locator('#topbar').waitFor();
  assert.equal(await page.locator('#objectives').count(),0);
  assert.equal(await page.locator('#first-photo-hint').count(),0);
@@ -1537,15 +1683,14 @@ async function checkWuyiTransit(browser,baseUrl,boot){
    await page.clock.install();
    await page.goto(new URL('?debug=1',baseUrl).href,{waitUntil:'domcontentloaded'});
    await boot(page);
-   await page.locator('#start-button').click();
-   await page.locator('#character-confirm').click();
+   await enterNewWorld(page);
    assert.ok(await page.evaluate(async ({start,mode})=>{
     const {world}=window.__game;
     world.setQuality('low');
     world.setCameraMode(mode);
     return world.restore(start);
    },{start,mode}));
-   await page.waitForFunction(()=>!window.__game.world.getTravelState().loading);
+   await page.waitForFunction(()=>!window.__game.world.getTravelState().loading,null,{timeout:120000});
    assert.ok(await page.evaluate(()=>window.__game.world.getNpcStates()
     .filter(n=>n.pathId==='wuyi-6C-reconstructed-foyer').length<=1),'6C pedestrian throat capacity');
    const ground=await state();
@@ -1722,8 +1867,7 @@ async function checkOrangeTip(browser,baseUrl,boot){
  try{
   await page.goto(new URL('?debug=1',baseUrl).href,{waitUntil:'domcontentloaded'});
   await boot(page);
-  await page.locator('#start-button').click();
-  await page.locator('#character-confirm').click();
+  await enterNewWorld(page);
   await page.evaluate(async id=>{
    const {world,ensureGraph,setManualSimulation}=window.__game;
    setManualSimulation(true);

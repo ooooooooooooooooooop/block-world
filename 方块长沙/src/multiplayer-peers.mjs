@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {makeBlockPerson} from './character.mjs';
+import {applyCharacterV2Decorations, normalizeCharacterIdentityV2} from './character-creator-v2.mjs';
 import {decodePlayerAppearance} from './player-appearance.mjs';
 import {createBikeModel} from './bike-model.mjs';
 import {createScooterModel} from './scooter-model.mjs';
@@ -125,6 +126,7 @@ export function createMultiplayerPeers({scene, surfaces, getLocale, onRideHorn =
     peer.vehicle?.dispose();
     for (const effect of peer.effects.values()) effect.model.removeFromParent();
     visuals?.clear(id);
+    peer.decorations?.dispose();
     const materials = new Set();
     peer.person.root.traverse(part => {
       if (!part.isMesh) return;
@@ -170,7 +172,9 @@ export function createMultiplayerPeers({scene, surfaces, getLocale, onRideHorn =
       const root = new THREE.Group();
       root.name = 'room-peer';
       root.visible = false;
-      const person = makeBlockPerson({surfaces, playerAppearance: decodePlayerAppearance(member.avatar)});
+      const playerLook = normalizeCharacterIdentityV2(decodePlayerAppearance(member.avatar));
+      const person = makeBlockPerson({surfaces, playerAppearance: playerLook, appearance: {bag: 0}});
+      const decorations = applyCharacterV2Decorations(person.root, playerLook);
       person.root.traverse(part => { part.castShadow = false; });
       const nameplate = label(member.name);
       root.add(person.root, nameplate);
@@ -179,7 +183,7 @@ export function createMultiplayerPeers({scene, surfaces, getLocale, onRideHorn =
       const {topY} = person.getBodyAnchors();
       person.root.updateMatrixWorld(true);
       const localTop = headFrame.worldToLocal(person.root.localToWorld(new THREE.Vector3(0, topY, 0)));
-      peer = {id: member.peerId, name: member.name, avatar: member.avatar, root, person, nameplate,
+      peer = {id: member.peerId, name: member.name, avatar: member.avatar, root, person, decorations, nameplate,
         headFrame, topY: localTop.y, phase: 0, target: member.state, effects: new Map()};
       peers.set(peer.id, peer);
     }

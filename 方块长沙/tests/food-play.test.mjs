@@ -11,6 +11,7 @@ import {
   FOOD_ITEM_KINDS,
   FOOD_PLAY_RADIUS,
   FOOD_RECIPES,
+  getFoodConsumeAction,
   MILK_TEA_CUP_OPTIONS,
   NOODLE_STYLES,
 } from '../src/food-play.mjs';
@@ -667,4 +668,35 @@ test('all 5 food recipes and public constants are frozen and contain zero pricin
     assert.equal('price' in option, false);
     assert.equal('priceYuan' in option, false);
   }
+});
+
+test('getFoodConsumeAction returns dynamic step labels for crayfish, milk tea, baba, noodles and tofu', () => {
+  const {play} = observedPlay();
+
+  // Spicy crayfish: 剥虾壳 -> 吃虾肉 -> 擦擦手
+  assert.equal(play.hold({id: 'spicy-crayfish', flavorId: 'shiso-spicy'}), true);
+  assert.deepEqual(getFoodConsumeAction(play.getState().held), {stepKind: 'peel', zh: '剥虾壳', en: 'Peel shell'});
+  assert.equal(play.bite(), true);
+  assert.deepEqual(getFoodConsumeAction(play.getState().held), {stepKind: 'eat', zh: '吃虾肉', en: 'Eat tail'});
+  assert.equal(play.bite(), true);
+  assert.deepEqual(getFoodConsumeAction(play.getState().held), {stepKind: 'cleanup', zh: '擦擦手', en: 'Wipe hands'});
+  assert.equal(play.bite(), true);
+  assert.equal(play.getState().held, null);
+
+  // Milk tea: 喝一口
+  assert.equal(play.hold({id: 'milk-tea', cupSize: 'medium'}), true);
+  assert.deepEqual(getFoodConsumeAction(play.getState().held), {stepKind: 'sip', zh: '喝一口', en: 'Take a sip'});
+
+  // Sugar-oil baba: 咬一口
+  assert.equal(play.hold({id: 'sugar-oil-baba'}), true);
+  assert.deepEqual(getFoodConsumeAction(play.getState().held), {stepKind: 'bite', zh: '咬一口', en: 'Take a bite'});
+
+  // Rice noodles: 嗦一口
+  assert.equal(play.hold({id: 'rice-noodles', noodleStyle: 'round', selections: ['chili-pork']}), true);
+  assert.deepEqual(getFoodConsumeAction(play.getState().held), {stepKind: 'slurp', zh: '嗦一口', en: 'Slurp noodles'});
+
+  // Stinky tofu & fallback: 恰一口
+  assert.equal(play.hold({id: 'stinky-tofu'}), true);
+  assert.deepEqual(getFoodConsumeAction(play.getState().held), {stepKind: 'bite', zh: '恰一口', en: 'Take a bite'});
+  assert.deepEqual(getFoodConsumeAction(null), {stepKind: 'bite', zh: '恰一口', en: 'Take a bite'});
 });

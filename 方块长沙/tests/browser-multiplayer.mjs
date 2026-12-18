@@ -89,14 +89,24 @@ try {
     await page.waitForFunction(()=>window.__game?.world.getState().activeChunks>0);
     await page.waitForFunction(()=>navigator.serviceWorker.controller);
     assert.equal(await page.evaluate(async()=>Boolean(await caches.match('/src/multiplayer-client.mjs'))),false);
-    await page.locator('#character-edit').click();
-    const {code,...face}=appearances[name];
-    for(const [field,value] of Object.entries({...face,skinTone:1,hairStyle:2,hairColor:3,shirtColor:4})){
-      await page.locator('#character-'+field).selectOption(String(value));
-    }
-    await page.locator('#character-confirm').click();
     await page.locator('#start-button').click();
-    await page.locator('#friends-button').waitFor();
+    await page.locator('#character-editor').waitFor();
+    const {code,...face}=appearances[name];
+    // Body tab is active by default (skinTone slot = 'skin').
+    await page.locator('#character-panel-body .workshop-swatches button').nth(1).click();
+    await page.locator('#character-tab-features').click();
+    for(const [field,value] of Object.entries(face)){
+      await page.locator(`#character-${field}-${value}`).click();
+    }
+    await page.locator('#character-tab-hair').click();
+    await page.locator('#character-hairStyle-2').click();
+    await page.locator('#character-panel-hair .workshop-swatches button').nth(3).click();
+    await page.locator('#character-tab-wardrobe').click();
+    await page.locator('#character-panel-wardrobe .workshop-swatches button').nth(4).click();
+    await page.locator('#character-next').click();
+    await page.locator('#character-nickname').fill(name);
+    await page.locator('#character-confirm').click();
+    await page.locator('#phone-toggle').waitFor();
     await page.evaluate(()=>window.__game.setTestTime(13));
     await page.evaluate(async()=>{
       const {Scene}=await import('three');
@@ -108,9 +118,9 @@ try {
     });
     assert.deepEqual(sockets,[]);
     assert.deepEqual(modules,[]);
-    await page.locator('#friends-button').click();
+    await openFriends(page);
     assert.equal(await page.locator('#friends-room').inputValue(),invited?'WAVE3':'');
-    assert.equal(await page.locator('#friends-server').inputValue(),invited?room.url:'');
+    assert.equal(await page.locator('#friends-server').inputValue(),invited?room.url:`ws://${base.host}/__game_room`);
     assert.deepEqual(sockets,[]);
     assert.deepEqual(modules,[]);
     await page.locator('#friends-name').fill(name);
@@ -119,6 +129,7 @@ try {
       await page.locator('#friends-server').fill(room.url);
     }
     await page.locator('#friends-join').click();
+    await page.locator('#confirm-dialog-accept').click();
     await page.locator('#friends-actions').waitFor();
     assert.equal(sockets.length,1);
     assert.equal(modules.length,3);
@@ -128,6 +139,15 @@ try {
   }
   const panel=page=>page.locator('#friends-panel');
   const close=locator=>locator.locator('[data-close]').click();
+  const openFriends=async page=>{
+    await page.locator('#phone-toggle').click();
+    await page.locator('#smartphone-shell [data-phone-app="friends"]').click();
+  };
+  const openSettings=async page=>{
+    await page.locator('#phone-toggle').click();
+    await page.locator('#smartphone-shell [data-phone-app="settings"]').click();
+    await page.locator('#phone-app-content button').first().click();
+  };
   const peer=(page,condition,arg)=>page.waitForFunction(condition,arg);
   const restore=async(page,position)=>{
     assert.equal(await page.evaluate(p=>window.__game.world.restore(p),position),true,JSON.stringify(position));
@@ -243,9 +263,10 @@ try {
   await sendSocial(b,{type:'sit',seatId:firstSeat});
   await b.waitForFunction(({guestId,firstSeat})=>window.roomTestSeat?.peerId===guestId&&window.roomTestSeat.seatId===firstSeat,
     {guestId,firstSeat}, {timeout:5000});
-  await a.locator('#friends-button').click();
+  await openFriends(a);
   await a.locator('#friends-form').waitFor();
   await a.locator('#friends-join').click();
+  await a.locator('#confirm-dialog-accept').click();
   await a.locator('#friends-actions').waitFor();
   await close(panel(a));
   for(const page of [a,b])await peer(page,()=>window.__game.world.inspectFriends()[0]?.visible);
@@ -257,7 +278,7 @@ try {
     assert.deepEqual(sample.remote,evidence.rounds[1].clients.find(client=>client.name===sample.name).remote);
   }
 
-  await a.locator('#friends-button').click();
+  await openFriends(a);
   await a.locator('#friends-copy').click();
   const copied=new URL(await a.evaluate(()=>navigator.clipboard.readText()));
   assert.equal(copied.searchParams.get('room'),'WAVE3');
@@ -267,12 +288,16 @@ try {
   await peer(b,()=>window.__game.world.inspectFriends()[0]?.bubble==='恰饭冒');
   console.log('OK explicit join, invite and dialect bubble');
 
-  await a.locator('#settings-button').click();
+  await openSettings(a);
   await a.locator('#language-setting').selectOption('en');
   await close(a.locator('#settings-panel'));
   for(const [width,height] of [[390,640],[390,844],[844,390]]){
     await a.setViewportSize({width,height});
-    const entry=a.getByRole('button',{name:'Roam with friends'});
+    const phoneToggle=a.locator('#phone-toggle');
+    const toggleBox=await phoneToggle.boundingBox();
+    assert.ok(toggleBox.width>=40&&toggleBox.height>=40);
+    await phoneToggle.click();
+    const entry=a.locator('#smartphone-shell [data-phone-app="friends"]');
     const entryBox=await entry.boundingBox();
     assert.ok(entryBox.width>=40&&entryBox.height>=40);
     await entry.click();
@@ -386,11 +411,11 @@ try {
   await restore(a,{x:-3061.4,z:123.75,yaw:Math.PI});
   await restore(b,{x:-3060,z:123.76,yaw:Math.PI});
   await peer(b,()=>Math.abs(window.__game.world.inspectFriends()[0]?.global.x+3061.4)<.05);
-  await a.locator('#friends-button').click();
+  await openFriends(a);
   await a.locator('#friends-pose').selectOption('raise-fish');
   await a.locator('#friends-strike-pose').click();
   await peer(b,()=>window.__game.world.inspectFriends()[0]?.pose==='raise-fish'&&window.__game.world.inspectFriends()[0]?.held==='fish-trophy');
-  await a.locator('#friends-button').click();
+  await openFriends(a);
   await a.locator('#friends-pose').selectOption('peace');
   await a.locator('#friends-strike-pose').click();
   await peer(b,()=>window.__game.world.inspectFriends()[0]?.pose==='peace');
@@ -528,7 +553,7 @@ try {
   await a.context().close();
   await b.waitForFunction(()=>window.__game.world.inspectFriends().length===0,null,{timeout:5000});
   assert.equal(room.getRoomCount(),1);
-  await b.locator('#friends-button').click();
+  await openFriends(b);
   await b.locator('#friends-leave').click();
   await b.locator('#friends-form').waitFor();
   assert.deepEqual(errors,[]);

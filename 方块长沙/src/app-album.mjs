@@ -267,8 +267,17 @@ function renderAlbum(){
     };
     card.querySelector('.album-open').onclick=event=>openAlbumPhoto(item,event?.currentTarget);
     card.querySelector('[data-action="download"]').onclick=()=>ui.download(item.blob,`方块长沙-${item.place}-${item.id.slice(0,8)}.png`);
-    card.querySelector('[data-action="delete"]').onclick=async()=>{
-      if(!confirm(t('删除这张本地相册照片？下载到设备的文件不受影响。')))return;
+    const deleteBtn=card.querySelector('[data-action="delete"]');
+    deleteBtn.onclick=async event=>{
+      if(typeof ui.confirm!=='function')return;
+      const accepted=await ui.confirm({
+        title:t('删除本地照片'),
+        message:t('删除这张本地相册照片？下载到设备的文件不受影响。'),
+        confirmLabel:t('确认删除'),
+        cancelLabel:t('取消'),
+        trigger:event?.currentTarget??deleteBtn,
+      });
+      if(!accepted)return;
       const revision=ui.panelRevision;
       try{
         await ui.dbAction('readwrite',store=>store.delete(item.id));

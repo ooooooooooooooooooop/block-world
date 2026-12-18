@@ -55,6 +55,13 @@ export function quoteFishMarketV2(catchItem) {
   return Number.isSafeInteger(amount) ? Math.max(1, amount) : null;
 }
 
+export function quoteFishSale(catchItem, context = {}, options = {}) {
+  if (!catchItem || typeof catchItem !== 'object') return null;
+  const ruleVersion = options?.ruleVersion === 2 || catchItem.ruleVersion === 2 ? 2 : 1;
+  if (ruleVersion === 2) return quoteFishMarketV2(catchItem);
+  return quoteCatch(catchItem, context);
+}
+
 const stallPremium = new Map([
   ['wuyi-shop', 4],
   ['taiping-stall', 5],
