@@ -5020,7 +5020,7 @@ function tick(rafTimestamp){
   const now=performance.now(),start=Math.max(last,now-250);last=now;
   const welcomeReducedMotion=Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
   const welcomeStaticCover=!session.started && welcomeReducedMotion;
-  const preparingWelcome=welcomeStreaming && !session.started;
+  const preparingWelcome=!session.started && (welcomeStreaming || !world.hasBuiltNeighborhood());
   frameScheduler.runStage('sim',()=>{
     if(!manualSimulation && !preparingWelcome && !welcomeStaticCover){
       const advanceClock=explorationVisible()&&!$('smartphone-shell')?.open;
@@ -5078,7 +5078,11 @@ function tick(rafTimestamp){
     if(undergroundMapFocus.isAutoFocused())syncUndergroundMapFocus();
   });
   frameMetrics.recordStage('chunks',0);
-  world.pumpStreaming();
+  if(preparingWelcome){
+    frameScheduler.drainBudget('chunks',{forceUrgent:true,budgetMs:12});
+  }else{
+    world.pumpStreaming();
+  }
   // The map and passport own navigation input during route planning.
   // Keep their panels live while the 3D background waits for the new route.
   // Menus need a quiet background, while movement and live photography keep

@@ -14,70 +14,6 @@ function seededRand(seed) {
 export const DEFAULT_CLOUD_ALTITUDE = 620;
 export const MIN_CLOUD_BOTTOM_ALTITUDE = 350;
 
-function clampUnit(value) {
-  return value < 0 ? 0 : value > 1 ? 1 : value;
-}
-
-function clampRange(value, min, max) {
-  return value < min ? min : value > max ? max : value;
-}
-
-function smoothstepRange(edge0, edge1, x) {
-  if (edge0 === edge1) return x < edge0 ? 0 : 1;
-  const t = clampUnit((x - edge0) / (edge1 - edge0));
-  return t * t * (3 - 2 * t);
-}
-
-/**
- * Pure grading curve for Xiangjiang blue-hour voxel clouds.
- * Produces warm amber underside afterglow and deep indigo zenith layering
- * during dusk blue hour (18.4h-19.6h, incl. 19.05h), clean silver-white at
- * midday (10.0h-16.0h), and softly dimmed night clouds (21.5h+).
- */
-export function evaluateBlueHourCloudGrade(hour, weather = 'clear') {
-  if (typeof hour !== 'number' || !Number.isFinite(hour)) {
-    return {
-      undersideWarmMix: 0,
-      zenithIndigoMix: 0,
-      opacityScale: 1,
-      silverRimGain: 1,
-    };
-  }
-
-  const h = ((hour % 24) + 24) % 24;
-  const normalizedWeather = typeof weather === 'string' ? weather.trim().toLowerCase() : 'clear';
-  const isStorm = normalizedWeather === 'storm';
-  const isRain = normalizedWeather === 'rain' || normalizedWeather === 'drizzle';
-  const isOvercast = normalizedWeather === 'overcast' || normalizedWeather === 'cloudy' || normalizedWeather === 'fog';
-
-  // Dusk blue-hour warm underside bell: strictly 0 across [10.0, 16.0] and [21.5, 24)
-  const duskWarm = smoothstepRange(17.2, 18.6, h) * (1 - smoothstepRange(19.35, 20.4, h));
-  // Subtle dawn warmth: strictly 0 across [0, 4.5] and [8.0, 16.0]
-  const dawnWarm = smoothstepRange(4.8, 5.7, h) * (1 - smoothstepRange(6.2, 7.6, h));
-
-  // Zenith twilight indigo: peaks during 18.4h-19.6h, settles into night dome at 21.5h+
-  const duskIndigoPeak = smoothstepRange(17.6, 18.75, h) * (1 - smoothstepRange(19.6, 21.2, h));
-  const deepNightMask = clampUnit(smoothstepRange(20.0, 21.5, h) + (1 - smoothstepRange(4.2, 5.6, h)));
-  const dawnIndigo = smoothstepRange(4.6, 5.6, h) * (1 - smoothstepRange(6.4, 7.8, h));
-
-  const weatherWarmFactor = isStorm ? 0.08 : isRain ? 0.14 : isOvercast ? 0.24 : 1.0;
-  const weatherIndigoFactor = isStorm ? 0.55 : isRain ? 0.68 : isOvercast ? 0.8 : 1.0;
-  const weatherOpacityFactor = isStorm ? 0.88 : isRain ? 0.92 : isOvercast ? 0.96 : 1.0;
-  const weatherRimFactor = isStorm ? 0.35 : isRain ? 0.5 : isOvercast ? 0.7 : 1.0;
-
-  const rawWarm = clampUnit(duskWarm * 0.74 + dawnWarm * 0.36);
-  const rawIndigo = clampUnit(duskIndigoPeak * 0.78 + deepNightMask * 0.48 + dawnIndigo * 0.34);
-  const rawOpacity = (1 - 0.05 * duskIndigoPeak - 0.44 * deepNightMask) * weatherOpacityFactor;
-  const rawSilverRim = (1 + 0.28 * duskWarm + 0.12 * dawnWarm - 0.7 * deepNightMask) * weatherRimFactor;
-
-  return {
-    undersideWarmMix: clampUnit(rawWarm * weatherWarmFactor),
-    zenithIndigoMix: clampUnit(rawIndigo * weatherIndigoFactor),
-    opacityScale: clampRange(rawOpacity, 0.35, 1.0),
-    silverRimGain: clampRange(rawSilverRim, 0.2, 1.5),
-  };
-}
-
 export const DEFAULT_CLOUD_LAYOUT = Object.freeze({
   seed: 20261126,
   cloudCount: 72,
@@ -187,10 +123,6 @@ export function createCityClouds(scene, {
     ...layoutUniforms,
     uCloudShadeContrast: { value: Number.isFinite(cloudShadeContrast) ? Math.max(0, cloudShadeContrast) : 0 },
     uCloudDayFactor: { value: 1.0 },
-    uCloudBlueHourWarm: { value: 0.0 },
-    uCloudBlueHourIndigo: { value: 0.0 },
-    uCloudBlueHourOpacity: { value: 1.0 },
-    uCloudSilverRimGain: { value: 1.0 },
     uCloudSunDir: {
       value: sunDir?.isVector3
         ? sunDir.clone().normalize()
@@ -200,7 +132,7 @@ export function createCityClouds(scene, {
 
   // Faces carry solid, authored shading because the far scene owns no local lights.
   material.userData.cloudUniforms = cloudUniforms;
-  material.customProgramCacheKey = () => 'city-voxel-clouds-v3';
+  material.customProgramCacheKey = () => 'city-voxel-clouds-v2';
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, cloudUniforms);
     shader.vertexShader = shader.vertexShader
@@ -242,10 +174,6 @@ export function createCityClouds(scene, {
         [
           'uniform float uCloudShadeContrast;',
           'uniform float uCloudDayFactor;',
-          'uniform float uCloudBlueHourWarm;',
-          'uniform float uCloudBlueHourIndigo;',
-          'uniform float uCloudBlueHourOpacity;',
-          'uniform float uCloudSilverRimGain;',
           'uniform vec3 uCloudSunDir;',
           'varying vec3 vCloudWorldNormal;',
           'varying vec3 vCloudLocalPos;',
@@ -274,20 +202,10 @@ export function createCityClouds(scene, {
           '    + (baseRadiance * shadowTint * bottomShadow) * bottomMask;',
           '  float lowerSelfShadow = smoothstep(-0.5, 0.1, vCloudLocalPos.y);',
           '  shaded *= mix(0.86, 1.0, mix(1.0, lowerSelfShadow, sideMask));',
-          '  float blueHourWarm = clamp(uCloudBlueHourWarm, 0.0, 1.0);',
-          '  float blueHourIndigo = clamp(uCloudBlueHourIndigo, 0.0, 1.0);',
-          '  float underWeight = clamp(bottomMask + (1.0 - smoothstep(-0.45, 0.15, vCloudLocalPos.y)) * sideMask * 0.35, 0.0, 1.0);',
-          '  float zenithWeight = clamp(topMask + smoothstep(0.0, 0.5, vCloudLocalPos.y) * sideMask * 0.30, 0.0, 1.0);',
-          '  vec3 warmAmber = vec3(1.06, 0.62, 0.34);',
-          '  vec3 deepIndigo = vec3(0.24, 0.34, 0.64);',
-          '  shaded = mix(shaded, shaded * warmAmber + warmAmber * 0.16, blueHourWarm * underWeight * 0.72);',
-          '  shaded = mix(shaded, shaded * deepIndigo + deepIndigo * 0.08, blueHourIndigo * zenithWeight * 0.58);',
           '  float backLit = pow(max(0.0, dot(-viewDir, sunDir)), 3.0);',
           '  float rim = pow(1.0 - abs(dot(n, viewDir)), 2.0);',
           '  float silverMask = backLit * rim * smoothstep(-0.35, 0.45, vCloudLocalPos.y);',
-          '  vec3 rimTint = mix(vec3(0.28, 0.30, 0.33), vec3(0.42, 0.28, 0.18), blueHourWarm * 0.65);',
-          '  shaded += rimTint * silverMask * clamp(uCloudSilverRimGain, 0.2, 1.5);',
-          '  shaded *= mix(0.62, 1.0, clamp(uCloudBlueHourOpacity, 0.0, 1.0));',
+          '  shaded += vec3(0.28, 0.30, 0.33) * silverMask;',
           '  float blend = clamp(shadeAmount, 0.0, 1.0);',
           '  vec3 result = mix(baseRadiance, shaded, blend);',
           '  if (shadeAmount > 1.0) {',
@@ -322,80 +240,42 @@ export function createCityClouds(scene, {
 
   let mode = 'day';
   let angle = 0;
-  let lastGrade = evaluateBlueHourCloudGrade(12, 'clear');
   const skyTint = new THREE.Color();
-  const warmAmberTint = new THREE.Color(0xf2a15a);
-  const zenithIndigoTint = new THREE.Color(0x2b3e78);
-
-  function applyBlueHourGradeToUniforms(grade) {
-    lastGrade = grade;
-    cloudUniforms.uCloudBlueHourWarm.value = grade.undersideWarmMix;
-    cloudUniforms.uCloudBlueHourIndigo.value = grade.zenithIndigoMix;
-    cloudUniforms.uCloudBlueHourOpacity.value = grade.opacityScale;
-    cloudUniforms.uCloudSilverRimGain.value = grade.silverRimGain;
-  }
-
-  function applyGradeToMaterial(baseOpacity, baseEmissiveIntensity, skyTopColor, grade) {
-    const effectiveOpacity = clampRange(baseOpacity * grade.opacityScale, 0.05, 1.0);
-    material.opacity = effectiveOpacity;
-    if (grade.zenithIndigoMix > 0) {
-      material.color.lerp(zenithIndigoTint, 0.34 * grade.zenithIndigoMix);
-    }
-    material.emissive.lerp(skyTopColor, 1 - effectiveOpacity);
-    if (grade.undersideWarmMix > 0) {
-      material.emissive.lerp(warmAmberTint, 0.38 * grade.undersideWarmMix);
-      material.emissiveIntensity = baseEmissiveIntensity + 0.14 * grade.undersideWarmMix;
-    } else if (grade.opacityScale < 0.999) {
-      material.emissiveIntensity = baseEmissiveIntensity * THREE.MathUtils.lerp(0.68, 1.0, grade.opacityScale);
-    } else {
-      material.emissiveIntensity = baseEmissiveIntensity;
-    }
-  }
-
   function setTime(value, weather = 'clear') {
     const palette = resolveCityLighting(value, weather);
     if (!palette) return;
     mode = value;
-    const mappedHour = value === 'sunset' ? 18.85 : value === 'night' ? 22.5 : 12.0;
-    const grade = evaluateBlueHourCloudGrade(mappedHour, weather);
-    applyBlueHourGradeToUniforms(grade);
     const isNightOrRain = value === 'night' || weather === 'rain' || weather === 'storm';
     cloudUniforms.uCloudDayFactor.value = isNightOrRain ? 0 : value === 'sunset' ? 0.85 : 1.0;
     material.color.setHex(palette.cloud.color);
     // Three forces opaque output alpha to one. Retain the palette's opacity
     // field for callers and use it for the sky tint rather than blending draws.
-    material.emissive.setHex(palette.cloud.emissive);
-    applyGradeToMaterial(palette.cloud.opacity, palette.cloud.emissiveIntensity, skyTint.setHex(palette.top), grade);
+    material.opacity = palette.cloud.opacity;
+    material.emissive.setHex(palette.cloud.emissive).lerp(skyTint.setHex(palette.top), 1 - palette.cloud.opacity);
+    material.emissiveIntensity = palette.cloud.emissiveIntensity;
   }
 
   function setLightingSample(sample) {
     if (!sample?.palette?.cloud) return;
     mode = sample.time;
     const weather = sample.weather ?? 'clear';
-    const resolvedHour = typeof sample.hour === 'number' && Number.isFinite(sample.hour)
-      ? sample.hour
-      : sample.time === 'sunset' ? 18.85 : sample.time === 'night' ? 22.5 : 12.0;
-    const grade = evaluateBlueHourCloudGrade(resolvedHour, weather);
-    applyBlueHourGradeToUniforms(grade);
-    const isRainOrStorm = weather === 'rain' || weather === 'storm';
-    const baseDayFactor = (sample.time === 'night' || isRainOrStorm) ? 0 : sample.time === 'sunset' ? 0.85 : 1.0;
-    cloudUniforms.uCloudDayFactor.value = isRainOrStorm
-      ? 0
-      : Math.max(baseDayFactor, grade.undersideWarmMix > 0.01 ? 0.75 * grade.undersideWarmMix : 0);
+    const isNightOrRain = sample.time === 'night' || weather === 'rain' || weather === 'storm';
+    cloudUniforms.uCloudDayFactor.value = isNightOrRain ? 0 : sample.time === 'sunset' ? 0.85 : 1.0;
     if (sample.sunDir?.isVector3 && sample.sunDir.lengthSq() > 1e-6) {
       cloudUniforms.uCloudSunDir.value.copy(sample.sunDir).normalize();
     }
     const palette = sample.palette.cloud;
     material.color.copy(palette.color);
-    material.emissive.copy(palette.emissive);
-    applyGradeToMaterial(palette.opacity, palette.emissiveIntensity, sample.palette.top, grade);
+    material.opacity = palette.opacity;
+    material.emissive.copy(palette.emissive).lerp(sample.palette.top, 1 - palette.opacity);
+    material.emissiveIntensity = palette.emissiveIntensity;
     if (sample.palette.cloudUnderTint !== undefined && (sample.palette.sunsetBand ?? 0) > 0.001) {
       const underTint = sample.palette.cloudUnderTint;
       if (typeof underTint === 'number') skyTint.setHex(underTint);
       else skyTint.copy(underTint);
       const bandWeight = Math.min(1, Math.max(0, sample.palette.sunsetBand));
       material.emissive.lerp(skyTint, 0.55 * bandWeight);
-      material.emissiveIntensity += 0.22 * bandWeight;
+      material.emissiveIntensity = palette.emissiveIntensity + 0.22 * bandWeight;
     }
   }
 
@@ -438,7 +318,6 @@ export function createCityClouds(scene, {
       cloudShadeContrast: cloudUniforms.uCloudShadeContrast.value,
       dayFactor: cloudUniforms.uCloudDayFactor.value,
       sunDir: cloudUniforms.uCloudSunDir.value.toArray(),
-      blueHourGrade: { ...lastGrade },
       allocatedBytes: 0,
       centres: centres.map(centre => ({...centre})),
     }),

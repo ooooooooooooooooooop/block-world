@@ -1,111 +1,3 @@
-const SKY_BLUE_HOUR_CLAMP = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-
-const skySmoothstep = (edge0, edge1, x) => {
-  if (edge1 === edge0) return x >= edge1 ? 1 : 0;
-  const t = SKY_BLUE_HOUR_CLAMP((x - edge0) / (edge1 - edge0), 0, 1);
-  return t * t * (3 - 2 * t);
-};
-
-/**
- * Pure helper evaluating blue-hour sky accent weights for horizon warmth,
- * zenith indigo depth, and star twinkle visibility.
- * - 18.5h–19.5h blue hour: enhances zenith indigo & soft warm horizon transition
- * - 12.0h noon: returns exact 0s to keep crisp clear daylight sky
- * - Rain / fog / mist weather: automatically attenuates star twinkle gain
- */
-export function evaluateBlueHourSkyAccent(hour, weather = 'clear') {
-  if (!Number.isFinite(hour)) {
-    return { horizonWarmth: 0, indigoDepth: 0, starTwinkleGain: 0 };
-  }
-  const h = ((hour % 24) + 24) % 24;
-  const w = typeof weather === 'string' ? weather.trim().toLowerCase() : 'clear';
-  const isRain = w === 'rain' || w === 'storm' || w === 'drizzle' || w === 'heavy_rain';
-  const isFog = w === 'fog' || w === 'mist' || w === 'haze';
-
-  const blueIn = skySmoothstep(17.8, 18.55, h);
-  const blueOut = 1 - skySmoothstep(19.45, 20.3, h);
-  const bluePeak = blueIn * blueOut;
-
-  const horizonWeatherFactor = isRain ? 0.35 : isFog ? 0.65 : 1.0;
-  const indigoWeatherFactor = isRain ? 0.72 : isFog ? 0.82 : 1.0;
-  const starWeatherFactor = isRain ? 0.0 : isFog ? 0.22 : 1.0;
-
-  const nightWindow = h >= 12
-    ? skySmoothstep(18.1, 19.0, h)
-    : 1 - skySmoothstep(4.8, 6.0, h);
-
-  const horizonWarmth = SKY_BLUE_HOUR_CLAMP(bluePeak * horizonWeatherFactor, 0, 1);
-  const indigoDepth = SKY_BLUE_HOUR_CLAMP(bluePeak * indigoWeatherFactor, 0, 1);
-  const starTwinkleGain = SKY_BLUE_HOUR_CLAMP(nightWindow * starWeatherFactor, 0, 1);
-
-  return {
-    horizonWarmth,
-    indigoDepth,
-    starTwinkleGain,
-  };
-}
-
-/**
- * Create sky-dome time and blue-hour accent uniforms with safe defaults
- * (`0.0` / `1.0`) so callers omitting new parameters keep working.
- */
-export function createSkyDomeUniforms(overrides = {}) {
-  const opts = overrides && typeof overrides === 'object' ? overrides : {};
-  const hasHour = opts.hour !== undefined;
-  const accent = hasHour
-    ? evaluateBlueHourSkyAccent(opts.hour, opts.weather ?? 'clear')
-    : { horizonWarmth: 0.0, indigoDepth: 0.0, starTwinkleGain: 1.0 };
-
-  const rawTime = opts.uSkyTime ?? opts.time;
-  const rawWarmth = opts.uBlueHourHorizonWarmth;
-  const rawIndigo = opts.uBlueHourIndigoDepth;
-  const rawTwinkle = opts.uBlueHourStarTwinkle;
-
-  return {
-    uSkyTime: { value: Number.isFinite(rawTime) ? rawTime : 0.0 },
-    uBlueHourHorizonWarmth: {
-      value: Number.isFinite(rawWarmth) ? SKY_BLUE_HOUR_CLAMP(rawWarmth, 0, 1) : accent.horizonWarmth,
-    },
-    uBlueHourIndigoDepth: {
-      value: Number.isFinite(rawIndigo) ? SKY_BLUE_HOUR_CLAMP(rawIndigo, 0, 1) : accent.indigoDepth,
-    },
-    uBlueHourStarTwinkle: {
-      value: Number.isFinite(rawTwinkle) ? SKY_BLUE_HOUR_CLAMP(rawTwinkle, 0, 1) : accent.starTwinkleGain,
-    },
-  };
-}
-
-/**
- * Update sky-dome time and blue-hour accent uniforms from `{ time, hour, weather }`.
- */
-export function updateSkyDomeUniforms(uniforms, options = {}) {
-  if (!uniforms || typeof uniforms !== 'object') return uniforms;
-  const opts = options && typeof options === 'object' ? options : {};
-
-  const setUniform = (name, val) => {
-    if (!Number.isFinite(val)) return;
-    if (uniforms[name] && typeof uniforms[name] === 'object' && 'value' in uniforms[name]) {
-      uniforms[name].value = val;
-    } else {
-      uniforms[name] = { value: val };
-    }
-  };
-
-  const timeVal = opts.time ?? opts.skyTime ?? opts.uSkyTime;
-  if (Number.isFinite(timeVal)) {
-    setUniform('uSkyTime', timeVal);
-  }
-
-  if (opts.hour !== undefined) {
-    const accent = evaluateBlueHourSkyAccent(opts.hour, opts.weather ?? 'clear');
-    setUniform('uBlueHourHorizonWarmth', accent.horizonWarmth);
-    setUniform('uBlueHourIndigoDepth', accent.indigoDepth);
-    setUniform('uBlueHourStarTwinkle', accent.starTwinkleGain);
-  }
-
-  return uniforms;
-}
-
 // Shared linear-space sky scattering function used by visible sky dome, PMREM sky, and water reflections.
 export const sampleCitySkyGLSL = /* glsl */`
 #ifndef CITY_SKY_SAMPLER
@@ -230,10 +122,6 @@ uniform float uCityDomeIntensity;
 uniform float uCityDomeElevation;
 uniform vec3 uMoonDir;
 uniform float uMoonGlow;
-uniform float uSkyTime;
-uniform float uBlueHourHorizonWarmth;
-uniform float uBlueHourIndigoDepth;
-uniform float uBlueHourStarTwinkle;
 ${sampleCitySkyGLSL}
 vec2 yueluRidge(vec3 d, float aa) {
   if (uRidgeStrength <= 0.0 || d.x >= -0.58 || d.y < 0.0 || d.y > 0.22) return vec2(0.0);
@@ -269,12 +157,8 @@ float cityStarHash(vec2 p) {
   p3 += dot(p3, p3.yzx + 33.33);
   return fract((p3.x + p3.y) * p3.z);
 }
-float citySkyDither(vec2 p) {
-  return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
-}
 void main() {
-  float dirLen = length(vSkyDirection);
-  vec3 d = dirLen > 1e-5 ? vSkyDirection / dirLen : vec3(0.0, 1.0, 0.0);
+  vec3 d = normalize(vSkyDirection);
   vec3 dFw = fwidth(d);
   float starGridFw = 72.0 * max(length(dFw.xz), dFw.y) / max(length(d.xz), 1e-4);
   vec3 c = sampleCitySky(d, uSunDir, top, horizon, bottom, uHaloColor, uHaloStrength, uSunsetBand, uCityRainNight);
@@ -303,18 +187,6 @@ void main() {
       float domeFalloff = exp(-max(d.y, 0.0) / domeSpan) * smoothstep(-0.04, 0.02, d.y);
       c += uCityDomeColor * (domeFalloff * uCityDomeIntensity);
     }
-    // Blue-hour zenith indigo richness and soft horizon transition.
-    float blueHourFactor = clamp(uSunsetBand * smoothstep(0.02, 0.45, uNight) * 2.2, 0.0, 1.0);
-    float indigoWeight = max(blueHourFactor, clamp(uBlueHourIndigoDepth, 0.0, 1.0));
-    float horizonWeight = max(blueHourFactor, clamp(uBlueHourHorizonWarmth, 0.0, 1.0));
-    if (indigoWeight > 0.001) {
-      float zenithIndigo = smoothstep(0.15, 0.85, max(d.y, 0.0));
-      c = mix(c, c * vec3(0.86, 0.92, 1.12) + vec3(0.004, 0.008, 0.024), zenithIndigo * indigoWeight * 0.35 * (1.0 - uSkyRain * 0.5));
-    }
-    if (horizonWeight > 0.001) {
-      float softHorizon = exp(-max(d.y, 0.0) / 0.11) * smoothstep(-0.02, 0.025, d.y);
-      c += vec3(0.038, 0.022, 0.016) * (softHorizon * horizonWeight * 0.32 * (1.0 - uSkyRain * 0.65));
-    }
   }
   float disc = smoothstep(uDiscCosOuter, uDiscCosInner, mu) * aboveHorizon;
   c += uKeyColor * disc * mix(2.2, 1.1, uNight);
@@ -338,9 +210,8 @@ void main() {
         float elevFade = smoothstep(0.12, 0.28, d.y) * (1.0 - smoothstep(0.90, 0.985, abs(d.y)));
         float aa = 1.0 - smoothstep(0.35, 0.95, starGridFw);
         float bright = 0.45 + 0.55 * fract(rnd * 97.31);
-        float twinkle = 0.82 + 0.18 * uBlueHourStarTwinkle * sin(uSkyTime * 1.8 + rnd * 191.7 + d.x * 11.0 + d.z * 13.0);
         vec3 starTint = mix(vec3(0.78, 0.87, 1.0), vec3(1.0, 0.92, 0.80), fract(rnd * 53.7));
-        c += starTint * (starCore * elevFade * aa * bright * twinkle * 1.05 * uStarVisibility);
+        c += starTint * (starCore * elevFade * aa * bright * 1.05 * uStarVisibility);
       }
     }
   } else if (uNight > 0.001 && d.y > 0.18) {
@@ -360,12 +231,6 @@ void main() {
       }
     }
   }
-
-  // Lightweight triangular dither (+-0.5/255) to prevent 8-bit sky gradient banding + finite-value clamp.
-  float ditherA = citySkyDither(gl_FragCoord.xy);
-  float ditherB = citySkyDither(gl_FragCoord.xy + vec2(0.37, 0.71));
-  float triDither = (ditherA - ditherB) * (0.5 / 255.0);
-  c = clamp(c + vec3(triDither), vec3(0.0), vec3(64.0));
 
   gl_FragColor = vec4(c, 1.0);
   #include <tonemapping_fragment>

@@ -73,7 +73,6 @@ import {createSelectiveBloom} from './selective-bloom.mjs';
 import {createPlanarReflection,createRiverVisibility,reflectionTier} from './planar-reflection.mjs';
 import {createScreenSpaceReflections} from './screen-space-reflections.mjs';
 import {createCityLighting,resolveCityLighting,SHADOW_TARGET_MOVE_METRES} from './city-lighting.mjs';
-import {createSkyDomeUniforms,updateSkyDomeUniforms} from './sky-dome.mjs';
 import {createCascadedShadows} from './cascaded-shadows.mjs';
 import {createAmbientOcclusion} from './ambient-occlusion.mjs';
 import {createCityClouds} from './city-clouds.mjs';
@@ -1202,7 +1201,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const QUALITY_PRESETS = {
     low: { maxDpr: 0.85, shadows: false, shadowIntervalMs: Infinity, fogNear: 450, fogFar: 1600, cameraFar: 6000, waterWaves: 1, waterBankLights: false },
     medium: { maxDpr: 1.25, shadows: true, shadowIntervalMs: mobile?160:80, fogNear: 600, fogFar: 2100, cameraFar: 6000, waterWaves: 2, waterBankLights: true },
-    high: { maxDpr: mobile ? 1.5 : 1.75, shadows: true, shadowIntervalMs: mobile?120:40, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
+    high: { maxDpr: mobile ? 1.5 : 2.0, shadows: true, shadowIntervalMs: mobile?120:40, fogNear: 700, fogFar: 2600, cameraFar: 6000, waterWaves: 3, waterBankLights: true },
     ultra: { maxDpr: 2.0, shadows: true, shadowIntervalMs: 32, fogNear: 820, fogFar: 3200, cameraFar: 6000, waterWaves: 4, waterBankLights: true },
   };
   let qualityMode = mobileProfile.quality ?? (mobile ? 'low' : 'high');
@@ -1971,16 +1970,6 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   const archStructureMaterial=ARCH_BRIDGES.length?colorMaterial(0xa2a398,{colourSource:{state:'reference-estimate',source:ARCH_BRIDGES[0].source}}):null;
   const archLighting=archStructureMaterial?createArchBridgeLighting(archStructureMaterial):null;
   const lighting=createCityLighting(scene,sun,{renderer,materials,cascades,artProfile:activeArtProfileConfig()});
-  const skyDomeUniforms=lighting.sky?.material?.uniforms??null;
-  if(skyDomeUniforms)Object.assign(skyDomeUniforms,createSkyDomeUniforms({time:0}));
-  function syncSkyDomeUniforms(){
-    if(!skyDomeUniforms)return;
-    updateSkyDomeUniforms(skyDomeUniforms,{
-      time:stepClock,
-      hour:Number.isFinite(clockSample?.hour)?clockSample.hour:clock.hour,
-      weather,
-    });
-  }
   const heightRiverFog=createHeightRiverFog(waterBodies,lighting.atmosphereUniforms);
   const farAtmosphere=createFarAtmospherePass(scene,camera,lighting.sky);
   const cityClouds=createCityClouds(farAtmosphere.scene);
@@ -2157,9 +2146,9 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   }
   canvas.addEventListener?.('webglcontextlost',onBloomContextLost);
   canvas.addEventListener?.('webglcontextrestored',onContextRestored);
-  const pinned=key=>restorePins.has(key)||venueSupports.has(key)||destinationReadiness.isPinned(key)||(welcomePreview&&canUseWelcomeDirector()&&key===WELCOME_DIRECTOR_CONFIG.requiredChunk);
+  const pinned=key=>restorePins.has(key)||venueSupports.has(key)||destinationReadiness.isPinned(key)||(welcomePreview&&canUseWelcomeDirector()&&(key===WELCOME_DIRECTOR_CONFIG.requiredChunk||WELCOME_DIRECTOR_CONFIG.extraChunks.includes(key)));
   const venueSupports=new Set();
-  const isWelcomeBackdropChunk=key=>welcomePreview&&canUseWelcomeDirector()&&entries.has(WELCOME_DIRECTOR_CONFIG.requiredChunk)&&WELCOME_DIRECTOR_CONFIG.extraChunks.includes(key);
+  const isWelcomeBackdropChunk=key=>welcomePreview&&canUseWelcomeDirector()&&WELCOME_DIRECTOR_CONFIG.extraChunks.includes(key);
   const queueOptions={
     sources:chunkSources,build:commitChunk,keep:key=>{
       if(welcomePreview&&canUseWelcomeDirector()){
@@ -2195,7 +2184,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       if(welcomePreview&&canUseWelcomeDirector()&&key===WELCOME_DIRECTOR_CONFIG.requiredChunk)return -6;
       if(welcomePreview&&canUseWelcomeDirector()){
         const extraIndex=WELCOME_DIRECTOR_CONFIG.extraChunks.indexOf(key);
-        if(extraIndex>=0)return 1000+extraIndex*100;
+        if(extraIndex>=0)return -5+extraIndex*0.1;
       }
       if(key===keyAt(player.x,player.z))return -5;
       if(bikeAhead.has(key))return -4+bikeAhead.get(key);
@@ -2225,7 +2214,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     priority:key=>welcomePreview&&canUseWelcomeDirector()&&key===WELCOME_DIRECTOR_CONFIG.requiredChunk
       ?'underfoot'
       :(welcomePreview&&canUseWelcomeDirector()&&WELCOME_DIRECTOR_CONFIG.extraChunks.includes(key)
-        ?'prefetch'
+        ?'explicit'
         :neighborPriority(key,{cx:Math.floor(player.x/size),cz:Math.floor(player.z/size),
           fx:forwardX,fz:forwardZ,pinned:pinned(key),ahead:bikeAhead.has(key),nearby:neighborhood.has(key)})),
     maxBackgroundChunks:mobile?1:undefined,
@@ -4607,28 +4596,20 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
   function requestNeighborhood(fx = 0, fz = 0) {
     if (welcomePreview && canUseWelcomeDirector()) {
       const reqChunk = WELCOME_DIRECTOR_CONFIG.requiredChunk;
-      const reqReady = entries.has(reqChunk);
-      const signature = reqReady ? `welcome_${reqChunk}_full` : `welcome_${reqChunk}`;
+      const targets = mobile ? [reqChunk] : WELCOME_DIRECTOR_CONFIG.extraChunks;
+      const signature = `welcome_${targets.join(',')}`;
       const changed = signature !== lastNeighborhood;
       if (changed) {
         lastNeighborhood = signature;
         neighborhood.clear();
-        if (chunkSources[reqChunk]) neighborhood.add(reqChunk);
-        if (reqReady) {
-          for (const extraKey of WELCOME_DIRECTOR_CONFIG.extraChunks) {
-            if (chunkSources[extraKey]) neighborhood.add(extraKey);
-          }
+        for (const key of targets) {
+          if (chunkSources[key]) neighborhood.add(key);
         }
         evictChunks();
       }
-      if (chunkSources[reqChunk] && !entries.has(reqChunk) && (changed || !inflight.has(reqChunk))) {
-        void loadChunkKey(reqChunk, true);
-      }
-      if (reqReady) {
-        for (const extraKey of WELCOME_DIRECTOR_CONFIG.extraChunks) {
-          if (chunkSources[extraKey] && !entries.has(extraKey) && !inflight.has(extraKey)) {
-            void loadChunkKey(extraKey, false);
-          }
+      for (const key of targets) {
+        if (chunkSources[key] && !entries.has(key) && (changed || !inflight.has(key))) {
+          void loadChunkKey(key, true);
         }
       }
       return;
@@ -6414,7 +6395,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     hour: 19.05,
     weather: 'clear',
     requiredChunk: '-4_1',
-    extraChunks: ['-4_0', '-5_1', '-3_0', '-4_2', '-5_0', '-3_1'],
+    extraChunks: ['-4_1', '-4_0', '-5_1', '-3_0', '-3_1'],
     portraitAspectThreshold: 0.85,
     landscape: {
       position: { x: -3762, y: 46.5, z: 1408 },
@@ -6801,6 +6782,13 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     welcomePreview=next;
     if((changed || (next && (!welcomeSavedState || options))) && typeof syncWelcomeDirectorState==='function'){
       syncWelcomeDirectorState(next, options);
+    }
+    if (next && !disposed && !mobile && canUseWelcomeDirector()) {
+      for (const key of WELCOME_DIRECTOR_CONFIG.extraChunks) {
+        if (chunkSources[key]) {
+          void loadChunkKey(key, true);
+        }
+      }
     }
     if (!next && !disposed) {
       if (!spawnChunkHydrated && !options?.skipSpawnHydrate) {
@@ -7406,7 +7394,6 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
       cityWater.setTime(timeMode, weather);
       cityClouds.setTime(timeMode, weather);
     }
-    syncSkyDomeUniforms();
     syncNightCraftLighting(true);
     refreshWeather();
     syncNpcPoses();notifyState(true);
@@ -7856,7 +7843,6 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     cityWater.syncArchReflections(archLighting?.archRibMaterial, entries.values(), cameraWorld.x, cameraWorld.z);
     cityWeather.syncFrame(camera, renderOriginX, renderOriginZ, cameraShelter);
     lighting.update(camera,welcomePreview?cameraWorld:player,renderOriginX,renderOriginZ);
-    syncSkyDomeUniforms();
     artLayerHost.update({
       time: timeMode,
       weather,
@@ -8560,7 +8546,7 @@ export async function createWorld({ canvas, manifest, pois = [], spawnPrefetch =
     const neighborhoodReady = neighborhood.size > 0 && [...neighborhood].every(key => entries.has(key));
     const reqChunk = WELCOME_DIRECTOR_CONFIG.requiredChunk;
     const welcomeChunksReady = canUseWelcomeDirector()
-      ? entries.has(reqChunk) && !failed.has(reqChunk)
+      ? (entries.has(reqChunk) && !failed.has(reqChunk) && (mobile || neighborhoodReady))
       : neighborhoodReady;
     return {
       loadedChunks: entries.size,

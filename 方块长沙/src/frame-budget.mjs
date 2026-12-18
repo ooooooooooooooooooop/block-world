@@ -192,11 +192,12 @@ export function createFrameBudgetScheduler({
     return time + Math.max(frame.p95.get(task.kind), task.estimatedMs) <= deadline + timeToleranceMs;
   }
 
-  function drainBudget(stage = 'chunks', { forceUrgent = false } = {}) {
+  function drainBudget(stage = 'chunks', { forceUrgent = false, budgetMs = null } = {}) {
     const started = now();
-    const deadline = stageDeadline(stage, started);
+    const hasBurstBudget = Number.isFinite(budgetMs) && budgetMs > 0;
+    const deadline = hasBurstBudget ? started + budgetMs : stageDeadline(stage, started);
     const allowStarvedUrgent = forceUrgent || (urgentStarvedFrames[stage] ?? 0) >= 1;
-    if (enabled && frame.optionalCancelled && !allowStarvedUrgent) {
+    if (enabled && frame.optionalCancelled && !allowStarvedUrgent && !hasBurstBudget) {
       if (hasPendingUrgent(stage, started)) {
         urgentStarvedFrames[stage] = (urgentStarvedFrames[stage] ?? 0) + 1;
       }
@@ -204,14 +205,16 @@ export function createFrameBudgetScheduler({
     }
     observeAge(started);
     let slices = 0;
+    const sliceCap = hasBurstBudget ? Math.max(maxSlicesPerDrain, 64) : maxSlicesPerDrain;
     try {
-      while (slices < maxSlicesPerDrain) {
+      while (slices < sliceCap) {
         const time = now();
-        const task = nextTask(stage, time, deadline, allowStarvedUrgent);
+        if (hasBurstBudget && time >= deadline) break;
+        const task = nextTask(stage, time, deadline, allowStarvedUrgent || hasBurstBudget);
         if (!task) break;
         // Account for queue selection work before admitting the callback.
         const sliceStart = now();
-        if (!canAdmit(task, sliceStart, deadline, allowStarvedUrgent)) {
+        if (hasBurstBudget ? sliceStart >= deadline : !canAdmit(task, sliceStart, deadline, allowStarvedUrgent)) {
           frame.indebted = true;
           break;
         }

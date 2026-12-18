@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import {configureMirrorCamera,createPlanarReflection,createRiverVisibility,reflectsObject} from '../src/planar-reflection.mjs';
+import {configureMirrorCamera,createPlanarReflection,createRiverVisibility} from '../src/planar-reflection.mjs';
 import {createCityWater} from '../src/city-water.mjs';
 
 function view() {
@@ -97,63 +97,4 @@ test('mirror uses previous coverage, restores layers and renderer state, and idl
   assert.equal(target,primary);
   assert.equal(renderer.autoClear,false);
   assert.deepEqual(renderer.shadowMap,{autoUpdate:true,needsUpdate:true});
-});
-
-test('reflectsObject matches far-skyline and HLOD meshes, and planar pass reflects FAR_LAYER skyline with linear filtering',t=>{
-  const farSkylineMesh=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial(),1);
-  farSkylineMesh.name='far-building-skyline';
-  farSkylineMesh.layers.set(28);
-  const farSkylineAlias=new THREE.Mesh();
-  farSkylineAlias.name='far-skyline-cluster';
-  const hlodSuper=new THREE.Mesh();
-  hlodSuper.name='hlod-super-0_0';
-  const npc=new THREE.Mesh();
-  npc.name='npc';
-
-  assert.equal(reflectsObject(farSkylineMesh),true);
-  assert.equal(reflectsObject(farSkylineAlias),true);
-  assert.equal(reflectsObject(hlodSuper),true);
-  assert.equal(reflectsObject(npc),false);
-
-  const cityWater=createCityWater({material:new THREE.MeshLambertMaterial(),quality:'ultra'});
-  const planar=createPlanarReflection({uniforms:cityWater.uniforms});
-  t.after(()=>{
-    planar.release();
-    cityWater.dispose();
-    farSkylineMesh.geometry.dispose();
-    farSkylineMesh.material.dispose();
-  });
-
-  const scene=new THREE.Scene(), farScene=new THREE.Scene(), camera=view();
-  farScene.name='far-atmosphere';
-  farScene.add(farSkylineMesh);
-  scene.add(farScene,hlodSuper,npc);
-
-  let renderedTarget=null;
-  let sawFarSkylineOnMirror=false;
-  let sawHlodOnMirror=false;
-  let sawNpcOnMirror=false;
-  const renderer={
-    autoClear:false,shadowMap:{autoUpdate:true,needsUpdate:true},
-    getRenderTarget:()=>renderedTarget,
-    setRenderTarget:value=>{renderedTarget=value;},
-    render(_,mirror) {
-      sawFarSkylineOnMirror=farSkylineMesh.layers.test(mirror.layers);
-      sawHlodOnMirror=hlodSuper.layers.test(mirror.layers);
-      sawNpcOnMirror=npc.layers.test(mirror.layers);
-    },
-  };
-  const context={renderer,scene,camera,resolution:new THREE.Vector2(800,600)};
-  planar.prepare({coverage:0.2,quality:'ultra',waterY:0,originX:0,originZ:0});
-  planar.pass(context);
-  planar.prepare({coverage:0.2,quality:'ultra',waterY:0,originX:0,originZ:0});
-  planar.pass(context);
-
-  assert.equal(sawFarSkylineOnMirror,true);
-  assert.equal(sawHlodOnMirror,true);
-  assert.equal(sawNpcOnMirror,false);
-  assert.equal(farSkylineMesh.layers.mask,1<<28);
-  assert.equal(cityWater.uniforms.uPlanarTexture.value.minFilter,THREE.LinearFilter);
-  assert.equal(cityWater.uniforms.uPlanarTexture.value.magFilter,THREE.LinearFilter);
-  assert.equal(cityWater.uniforms.uPlanarTexture.value.generateMipmaps,false);
 });

@@ -205,58 +205,6 @@ export const WATER_QUALITY_CONFIG = Object.freeze({
   ultra: Object.freeze({ waveLayers: 3, bankLights: true, pixelLayer3: true, shadowMaskGlint: true }),
 });
 
-const PRESET_ACCENT_HOURS = Object.freeze({
-  morning: 8.5,
-  day: 12.0,
-  sunset: 17.5,
-  night: 21.0,
-});
-
-function smoothstep01(edge0, edge1, x) {
-  if (edge1 <= edge0) return x >= edge1 ? 1 : 0;
-  const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0), 0, 1);
-  return t * t * (3 - 2 * t);
-}
-
-/**
- * Pure blue-hour / night waterfront accent evaluator (18.5h-23.5h, peak ~19.05h).
- * Zeroes out at 12.0h noon and attenuates in rain/mist to prevent overexposure.
- */
-export function evaluateWaterBlueHourAccent(hour, weather = 'clear') {
-  const numericHour = (hour === null || hour === undefined || typeof hour === 'boolean' || (typeof hour === 'string' && hour.trim() === ''))
-    ? NaN
-    : Number(hour);
-  if (!Number.isFinite(numericHour)) {
-    return { shoreWarmGain: 0, bridgeGlowGain: 0, shimmerAmplitude: 0 };
-  }
-  const h = ((numericHour % 24) + 24) % 24;
-  const eveningRise = smoothstep01(17.0, 18.85, h);
-  const dawnFall = 1 - smoothstep01(4.5, 6.0, h);
-  const nightEnvelope = h >= 12.0 ? eveningRise : dawnFall;
-  if (nightEnvelope <= 0) {
-    return { shoreWarmGain: 0, bridgeGlowGain: 0, shimmerAmplitude: 0 };
-  }
-  const blueHourBell = Math.exp(-((h - 19.15) ** 2) / (2 * 0.75 * 0.75));
-  const weatherScale = weather === 'rain' ? 0.42 : weather === 'mist' ? 0.72 : 1.0;
-
-  const shoreWarmGain = THREE.MathUtils.clamp(
-    nightEnvelope * (0.28 + 0.16 * blueHourBell) * weatherScale,
-    0,
-    0.55,
-  );
-  const bridgeGlowGain = THREE.MathUtils.clamp(
-    nightEnvelope * (0.22 + 0.14 * blueHourBell) * weatherScale,
-    0,
-    0.45,
-  );
-  const shimmerAmplitude = THREE.MathUtils.clamp(
-    nightEnvelope * (0.18 + 0.14 * blueHourBell) * weatherScale,
-    0,
-    0.40,
-  );
-  return { shoreWarmGain, bridgeGlowGain, shimmerAmplitude };
-}
-
 function replaceExact(source, anchor, replacement, label) {
   if (!source.includes(anchor)) {
     throw new Error(`city-water shader anchor missing: ${label} (${anchor})`);
@@ -283,9 +231,6 @@ uniform vec3 uWaterDeep;
 uniform float uGlintStrength;
 uniform float uGlintPower;
 uniform float uBankStrength;
-uniform float uShoreWarmGain;
-uniform float uBridgeGlowGain;
-uniform float uShimmerAmplitude;
 uniform int uSourceBankCount;
 uniform vec4 uSourceBanks[${BANK_SEGMENT_LIMIT}];
 uniform int uWakeCount;
@@ -335,9 +280,6 @@ function buildWaterFragmentBody(config) {
     vec2 wFwd = wViewXZ / wViewXZLen;
     vec2 wSide = vec2(-wFwd.y, wFwd.x);
     float wReflectionCenter = clamp(wCamH / (wCamH + 7.0), 0.48, 0.92);
-    float wShoreWarm = clamp(uShoreWarmGain, 0.0, 0.55);
-    float wShimmerAmp = clamp(uShimmerAmplitude, 0.0, 0.40);
-    float wEffectiveBank = clamp(uBankStrength + wShoreWarm * 0.32, 0.0, 0.45);
     for (int i = 0; i < ${BANK_ANCHOR_COUNT}; i++) {
       float wViewFade = uBankWeights[i];
       if (wViewFade <= 0.0) continue;
@@ -346,7 +288,7 @@ function buildWaterFragmentBody(config) {
       float wAnchorDistSq = dot(wAnchorDelta, wAnchorDelta);
       if (wAnchorDistSq >= 760.0 * 760.0) continue;
       wShoreBlend = max(wShoreBlend, wViewFade * (1.0 - smoothstep(20.0 * 20.0, 95.0 * 95.0, wAnchorDistSq)));
-      if (wEffectiveBank <= 0.001) continue;
+      if (uBankStrength <= 0.001) continue;
       vec2 wToAnchor = wAnchor - wCamXZ;
       float wAcross = dot(wToAnchor, wSide);
       if (abs(wAcross) >= 48.0) continue;
@@ -356,26 +298,22 @@ function buildWaterFragmentBody(config) {
       float wWidth = clamp(wAlong * 0.017, 4.0, 15.0);
       vec2 wBandOffset = vec2(
         (wViewXZLen - wAlong * wReflectionCenter) / wLength,
-        (wAcross + dot(wSlope, wSide) * (72.0 + wShimmerAmp * 28.0)) / wWidth
+        (wAcross + dot(wSlope, wSide) * 72.0) / wWidth
       );
       float wBand = exp(-0.5 * dot(wBandOffset, wBandOffset));
       float wDistFade = 1.0 - smoothstep(370.0 * 370.0, 760.0 * 760.0, wAnchorDistSq);
       float wSideFade = 1.0 - smoothstep(36.0, 48.0, abs(wAcross));
       float wForwardFade = smoothstep(0.0, 30.0, wAlong);
-      float wBaseRipple = 0.62 + 0.38 * cos(dot(wSlope, wFwd) * 31.0 + wViewXZLen * 0.10);
-      float wBlueRipple = 0.56 + 0.44 * cos(dot(wSlope, wFwd) * 31.0 + wViewXZLen * 0.10 - uPhase * 2.0);
-      float wRipple = mix(wBaseRipple, wBlueRipple, clamp(wShimmerAmp * 2.0, 0.0, 1.0));
+      float wRipple = 0.62 + 0.38 * cos(dot(wSlope, wFwd) * 31.0 + wViewXZLen * 0.10);
       float wTint = fract(dot(wAnchor, vec2(0.02173, 0.01831)));
       vec3 wWarm = mix(vec3(1.0, 0.49, 0.17), vec3(1.0, 0.84, 0.63), wTint);
-      vec3 wGoldAccent = mix(wWarm, vec3(1.0, 0.72, 0.34), clamp(wShoreWarm * 0.85, 0.0, 0.5));
-      wBankGlow = max(wBankGlow, wGoldAccent * (wBand * wDistFade * wSideFade * wForwardFade * wViewFade * wRipple));
+      wBankGlow = max(wBankGlow, wWarm * (wBand * wDistFade * wSideFade * wForwardFade * wViewFade * wRipple));
     }
     float wBankFogFade = 1.0;
     #if defined( USE_FOG ) && !defined( FOG_EXP2 )
     wBankFogFade = 1.0 - smoothstep(fogNear * 0.65, fogFar * 0.90, vFogDepth);
     #endif
-    wBankGlow *= wEffectiveBank * smoothstep(0.001, 0.01, wEffectiveBank) * wBankFogFade;
-    wBankGlow = wBankGlow / (vec3(1.0) + wBankGlow * 1.15);
+    wBankGlow *= uBankStrength * smoothstep(0.001, 0.01, uBankStrength) * wBankFogFade;
   }
 ` : '';
 
@@ -425,14 +363,7 @@ function buildWaterFragmentBody(config) {
     vec3 wLambertLight = outgoingLight / max(diffuse, vec3(1e-4));
     vec3 wLitBase = wBase * wLambertLight;
 
-    float wNdvClamped = clamp(wNdv, 0.0, 1.0);
-    float wFresnelRaw = 0.02 + 0.98 * pow(1.0 - wNdvClamped, 5.0);
-    float wFresnelSoft = mix(
-      wFresnelRaw,
-      smoothstep(0.0, 0.85, 1.0 - wNdvClamped) * 0.78 + 0.02,
-      clamp(uShoreWarmGain * 0.75, 0.0, 0.35)
-    );
-    float wFresnel = clamp(wFresnelSoft, 0.02, 0.78);
+    float wFresnel = min(0.02 + 0.98 * pow(1.0 - clamp(wNdv, 0.0, 1.0), 5.0), 0.78);
     vec3 wReflDir = reflect(-wV, wN);
     wReflDir.y = max(wReflDir.y, 0.01);
     vec3 wSkyRefl = sampleCitySky(wReflDir, uSunDir, uSkyTop, uHorizon, uSkyBottom, uHaloColor, uHaloStrength * 0.42, uSunsetBand);
@@ -502,14 +433,12 @@ function buildWaterFragmentBody(config) {
         float phase = mix(profile.y, profile.z, t);
         float arch = pow(max(0.0, sin(3.14159265 * phase)), 0.75);
         float ripple = dot(wSlope, side);
-        float wSwayScale = 46.0 + clamp(uShimmerAmplitude, 0.0, 0.40) * 34.0;
-        float band = 1.0 - smoothstep(width * 0.25, width * 3.2, abs(across + ripple * wSwayScale));
+        float band = 1.0 - smoothstep(width * 0.25, width * 3.2, abs(across + ripple * 46.0));
         float shimmer = 0.52 + 0.48 * cos(across * 0.83 + ripple * 64.0 + uPhase * 2.0);
         ribbon = max(ribbon, band * arch * shimmer);
       }
       // Blend towards a bounded warm highlight even when bank lights overlap.
-      float wArchGain = clamp(uArchIntensity * (1.0 + clamp(uBridgeGlowGain, 0.0, 0.45) * 0.65), 0.0, 0.88);
-      wColor = mix(wColor, uArchColor, clamp(ribbon * wArchGain * (1.0 - planarWeight), 0.0, 0.88));
+      wColor = mix(wColor, uArchColor, ribbon * uArchIntensity * (1.0-planarWeight));
     }` : ''}
 
     float shoreWave = 0.23 + 0.10*sin(wMicroPhase + shore*8.0);
@@ -528,7 +457,6 @@ function buildWaterFragmentBody(config) {
       wakeFoam=max(wakeFoam,arm*broken*smoothstep(0.0,1.2,tail)*(1.0-smoothstep(7.0,26.0,tail)));
     }
     wColor=mix(wColor,vec3(0.71,0.86,0.88)*mix(1.0,0.24,uNight),max(foam,wakeFoam*0.58));
-    wColor = clamp(wColor, vec3(0.0), vec3(4.0));
     outgoingLight = wColor;
   }
 `;
@@ -595,9 +523,6 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
     uGlintStrength: { value: 0 },
     uGlintPower: { value: 72.0 },
     uBankStrength: { value: 0 },
-    uShoreWarmGain: { value: 0 },
-    uBridgeGlowGain: { value: 0 },
-    uShimmerAmplitude: { value: 0 },
     uSourceBankCount: { value: 0 },
     uSourceBanks: { value: Array.from({length:BANK_SEGMENT_LIMIT},()=>new THREE.Vector4()) },
     uWakeCount: { value: 0 },
@@ -792,10 +717,6 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
     uniforms.uGlintStrength.value = water.glintStrength;
     uniforms.uGlintPower.value = water.glintPower;
     uniforms.uBankStrength.value = water.bankStrength;
-    const accent = evaluateWaterBlueHourAccent(PRESET_ACCENT_HOURS[value] ?? 12.0, weather);
-    uniforms.uShoreWarmGain.value = accent.shoreWarmGain;
-    uniforms.uBridgeGlowGain.value = accent.bridgeGlowGain;
-    uniforms.uShimmerAmplitude.value = accent.shimmerAmplitude;
   }
 
   function setLightingSample(sample) {
@@ -829,10 +750,6 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
       * sample.keyScale * (weather==='rain'?.42:weather==='mist'?.72:1);
     uniforms.uGlintPower.value = THREE.MathUtils.lerp(x.glintPower,y.glintPower,weight);
     uniforms.uBankStrength.value = THREE.MathUtils.lerp(x.bankStrength,y.bankStrength,weight);
-    const accent = evaluateWaterBlueHourAccent(sample?.hour, sample?.weather);
-    uniforms.uShoreWarmGain.value = accent.shoreWarmGain;
-    uniforms.uBridgeGlowGain.value = accent.bridgeGlowGain;
-    uniforms.uShimmerAmplitude.value = accent.shimmerAmplitude;
   }
 
   function setQuality(nextQuality) {
@@ -1015,11 +932,6 @@ export function createCityWater({ material, quality = 'medium', rippleParent = n
       phase: uniforms.uPhase.value,
       origin: [uniforms.uWorldOrigin.value.x, uniforms.uWorldOrigin.value.y],
       ripples: getRippleState(),
-      blueHourAccent: {
-        shoreWarmGain: uniforms.uShoreWarmGain.value,
-        bridgeGlowGain: uniforms.uBridgeGlowGain.value,
-        shimmerAmplitude: uniforms.uShimmerAmplitude.value,
-      },
     }),
   };
 }
